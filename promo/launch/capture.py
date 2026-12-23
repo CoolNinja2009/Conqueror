@@ -13,6 +13,7 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
+import time
 
 FPS = 60
 
@@ -22,12 +23,14 @@ class Take:
     a little past the target and then comes back."""
 
     def __init__(self, name, seconds, folder, look='liquid-light', size=(1280, 720), zoom=2, seed=1, settings=None,
-                 env=None, clear=None):
+                 env=None, clear=None, seeds=0, after=None):
         # Opaque glass: the desktop of the person who records is not in the video.
         self.settings = {'glass': 'opaque', **(settings or {})}
         self.name, self.seconds, self.folder, self.look = name, seconds, folder, look
         self.size, self.zoom = size, zoom
         self.env, self.clear = env or {}, clear   # clear: the target folder of a copy. The take leaves it empty
+        self.seeds = seeds                        # how many seeds the take makes. All their bytes come back after it
+        self.after = after                        # the take that continues with this state when all seeds are ready
         self.ev, self.path, self.clicks, self.keys = [], [], [], []
         self.t, self.x, self.y = 0.0, size[0] * .62, size[1] * .7
         self.rnd = random.Random(seed)
@@ -127,6 +130,11 @@ def run(take, exe, out, state=None):
     tmp = pathlib.Path(tempfile.mkdtemp(prefix='take-', dir=base))
     if state:
         shutil.copytree(state, tmp / 'state', dirs_exist_ok=True)
+    record(take, exe, out, tmp)
+    finish(take, exe, out, tmp)
+
+
+def record(take, exe, out, tmp):
     env = dict(os.environ)
     env.update(CONQUEROR_STATE_DIR=str(tmp / 'state'), CONQUEROR_NET_DIR=str(tmp / 'net'), CONQUEROR_NET_SHEET='none',
                CONQUEROR_APPEARANCE=take.look, CONQUEROR_WINDOW='%dx%d' % take.size, CONQUEROR_ZOOM=str(take.zoom),
@@ -150,6 +158,9 @@ def run(take, exe, out, state=None):
     (out / f'{take.name}.json').write_text(json.dumps(dict(
         fps=FPS, size=take.size, zoom=take.zoom, seconds=take.seconds, path=take.path, clicks=take.clicks,
         keys=take.keys)))
+
+
+def finish(take, exe, out, tmp):
     if take.clear:   # the copy goes on without the app, so stop it before its state folder goes away
         helper = pathlib.Path(exe).with_name('ConquerorInstant.exe')
         left = subprocess.run([str(helper), '--state', str(tmp / 'state'), '--stop-all']).returncode
@@ -157,6 +168,23 @@ def run(take, exe, out, state=None):
             raise SystemExit(f'{take.name}: {left} copies did not stop. Look at {tmp}')
         for f in pathlib.Path(take.clear).glob('GX*.MP4'):
             f.unlink()
+    if take.seeds:   # never remove the state folder of a seed: it has the hashes and the sources
+        helper = str(pathlib.Path(exe).with_name('ConquerorSeeds.exe'))
+        end = time.time() + 600
+        while take.after and time.time() < end and subprocess.run([helper, '--state', str(tmp / 'state'), '--count']).returncode != take.seeds:
+            time.sleep(1)
+        if take.after:
+            time.sleep(3)
+            record(take.after, exe, out, tmp)
+        call = lambda *o: subprocess.run([helper, '--state', str(tmp / 'state'), *o]).returncode
+        for _ in range(20):   # a shrink job that waits makes a new seed after --bring-back-all, so look again when the helper ended
+            call('--bring-back-all')
+            call('--quit')
+            time.sleep(2)
+            if call('--count') == 0:
+                break
+        else:
+            raise SystemExit(f'{take.name}: some seeds did not come back. Look at {tmp}')
     if take.name == 'setup':
         shutil.copytree(tmp / 'state', out / 'setup-state', dirs_exist_ok=True)
     shutil.rmtree(tmp, ignore_errors=True)

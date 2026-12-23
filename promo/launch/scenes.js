@@ -6,7 +6,7 @@ import {
   spring, Swarm, Territory, Text, THREE, typing, W, Win,
 } from './engine.js';
 
-export const DURATION = 74;
+export const DURATION = 92;
 const step = (t, fps = 12) => Math.floor(t * fps);
 
 // ---- the text that a person types at the start ----------------------------------------------------------------
@@ -24,6 +24,8 @@ function pop(line, t, t0, { gap = .055, f = 2.6, d = .52, out = 1e9, from = 90 }
   });
 }
 const shake = (t, t0, amp, len = .35) => { const u = t - t0; return u < 0 || u > len ? [0, 0] : [noise(u * 46, 5) * amp * (1 - u / len) ** 2, noise(u * 46, 6) * amp * (1 - u / len) ** 2]; };
+
+const JUMP = [776, 200];   // the week of the jump in the storage take
 
 function wing() { const s = new THREE.Shape(); s.absellipse(0, .5, .2, .5, 0, Math.PI * 2); return new THREE.ShapeGeometry(s, 24); }
 /** A letter with wings. */
@@ -43,10 +45,10 @@ class Fly extends THREE.Group {
 
 export function camera(t) {
   let x = 0, y = 0, z = 0, r = 0;
-  for (const [a, amp] of [[8, 26], [16, 40], [16.75, 22], [32.42, 20], [39.55, 18], [61, 44], [62, 12], [62.375, 30], [62.875, 34], [70, 8]]) { const s = shake(t, a, amp); x += s[0]; y += s[1]; }
+  for (const [a, amp] of [[8, 26], [16, 40], [16.75, 22], [29, 16], [40.42, 20], [47.55, 18], [79, 44], [80, 12], [80.375, 30], [80.875, 34], [88, 8]]) { const s = shake(t, a, amp); x += s[0]; y += s[1]; }
   z += keys(t, [[0, 60], [6.4, -30], [7.82, -190], [7.99, -190], [8, 0, () => 1], [10, -30]]) * (t < 10 ? 1 : 0);
-  if (t >= 42 && t < 44.8) r = Math.sin((t - 42) * .8) * .008;
-  if (t >= 66) z = lerp(-110, 40, outExpo((t - 66) / 5));
+  if (t >= 58 && t < 60.8) r = Math.sin((t - 58) * .8) * .008;
+  if (t >= 84) z = lerp(-110, 40, outExpo((t - 84) / 5));
   return { x, y, z, r };
 }
 
@@ -182,7 +184,7 @@ export function buildScenes(world, { icon }) {
     add(rect(C.cobalt));
     const win = add(new Win(clip('instant'))), dim = add(rect(C.ink)), pl = add(new Win(clip('player'), { pointer: false, shade: .8 }));
     const h = add(new Text('The last one already plays', { size: 116, wght: 780, color: C.white, align: 'center' }));
-    const ring = add(new Pen(loop(520, 96, 4, 1.15), { width: 11, seed: 4, color: C.red })), tape = add(rect(C.ink, 1, 150)), note = add(new Hand('*the other 99.9 GB are still on their way', { size: 108, color: C.white }));
+    const ring = add(new Pen(loop(520, 96, 4, 1.15), { width: 11, seed: 4, color: C.red })), tape = add(rect(C.ink, 1, 150)), note = add(new Hand('*the other 99.8 GB are still on their way', { size: 108, color: C.white }));
     return (t) => {
       const [fx, fy, s, sx, sy] = keys(t, [[18, [940, 380, 1.7, 40, -200]], [18.7, [900, 540, 2.0, 0, -200], io], [19.3, [900, 545, 2.04, 0, -200]], [20, [640, 360, 1.16, 0, -170], io], [21.7, [640, 360, 1.2, 0, -170]], [22.4, [1060, 560, 3.0, 0, -80], io], [24, [1062, 560, 3.12, 0, -80]]]);
       win.focus(fx, fy, s, sx, sy); win.rotation.set(0, Math.sin(t * .8) * .012, 0);
@@ -198,10 +200,65 @@ export function buildScenes(world, { icon }) {
       note.position.set(-note.width / 2, 306, 0); note.rotation.z = .016; note.write(t, 22.45, 52); note.visible = t > 22.45;
     };
   });
-  wipe(24, C.lime, { from: [-300, 200], seed: 12 });
+  wipe(24, C.paper, { from: [-300, 200], seed: 12 });
 
-  // 4. 24 s: the address bar, then the tree map -------------------------------------------------------------------
-  scene(24, 30, later(10, (add) => {
+  // 4. 24 s: seeds. First the files that nobody deletes -----------------------------------------------------------
+  scene(24, 26.5, (add) => {
+    add(rect(C.paper));
+    const win = add(new Win(clip('seeds'), { shade: .4 })), h = add(new Text('I might need these someday', { size: 124, wght: 780, align: 'center' })), no = add(new Hand('(I won’t)', { size: 150 }));
+    return (t) => {
+      const [fx, fy, s, sx, sy] = keys(t, [[24, [640, 330, 1.2, 0, -170]], [24.7, [640, 330, 1.22, 0, -170]], [25.4, [640, 330, 1.68, 0, -270], io], [26.5, [646, 334, 1.74, 0, -285]]]);
+      win.focus(fx, fy, s, sx, sy - (1 - outExpo((t - 23.95) * 1.2)) * 900); win.rotation.set(-.03, Math.sin(t * .9) * .014, 0);
+      win.at(keys(t, [[24, .85], [25.2, 2.0, (x) => x], [26.5, 2.04, (x) => x]]));
+      pop(h, t, 24.1); h.position.set(0, 385, 0);
+      no.position.set(400, 150, 0); no.rotation.z = .07; no.write(t, 25.35, 16); no.visible = t > 25.35;
+    };
+  });
+  scene(26.5, 28, (add) => {
+    add(rect(C.paper));
+    const win = add(new Win(clip('seeds'), { shade: .4 })), top = add(rect(C.paper, W * 1.2, 420)), h = add(new Text('So shrink them to seeds', { size: 132, wght: 800, align: 'center' }));
+    return (t) => {
+      const [fx, fy, s, sx, sy] = keys(t, [[26.5, [650, 350, 1.62, 0, -230]], [26.8, [650, 354, 1.62, 0, -230]], [27.45, [800, 450, 1.9, 60, -190], io], [28, [810, 456, 1.98, 60, -190]]]);
+      win.focus(fx, fy, s, sx, sy); win.rotation.set(0, Math.sin(t * .9) * .014, 0);
+      win.at(win.clip.info.clicks[1] + t - 27.5); top.position.set(0, 530, 0); top.rotation.z = .01;
+      pop(h, t, 26.52); h.position.set(0, 385, 0);
+    };
+  });
+  // 28 s: the number loses its air, and what is left is a seed. It falls, and a leaf comes out
+  scene(28, 29.5, (add) => {
+    const bg = add(rect(C.ink)), n = add(new Text('23.9 GB', { size: 430, wdth: 118, wght: 900, color: C.white, align: 'center', track: -.04 }));
+    const steps = ['23.9 GB', '17.2 GB', '9.8 GB', '3.1 GB', '0.4 GB', '0 GB'].map((x) => add(new Text(x, { size: 430, wdth: 118, wght: 900, color: C.white, align: 'center', track: -.04 })));
+    const drop = () => { const q = new THREE.Shape(); q.moveTo(0, .62); q.bezierCurveTo(.16, .3, .42, .12, .42, -.16); q.bezierCurveTo(.42, -.42, .22, -.56, 0, -.56); q.bezierCurveTo(-.22, -.56, -.42, -.42, -.42, -.16); q.bezierCurveTo(-.42, .12, -.16, .3, 0, .62); return new THREE.Mesh(new THREE.ShapeGeometry(q, 32), flat(C.lime)); };
+    const seed = add(drop()), leaf = [0, 1].map(() => add(new THREE.Mesh(wing(), flat(C.lime)))), stem = add(new Pen([[0, 0], [5, 60], [-4, 120], [2, 180]], { width: 13, seed: 3, color: C.lime, wobble: 1 }));
+    n.visible = false;
+    return (t) => {
+      const u = t - 28, q = Math.min(5, Math.floor(clamp(u / .52) * 6)), k = clamp(u / .56), e = k ** 1.7;
+      steps.forEach((x, i) => { x.visible = i === q && u < .6; if (x.visible) { x.draw((j) => ({ wdth: lerp(118, 62, e), y: noise(j + step(t, 24), i) * 14 * k, r: noise(j * 3 + step(t, 24), 9) * .08 * k })); x.scale.set(lerp(1, .13, e), lerp(1.04, .2, e), 1); x.position.set(0, lerp(-150, -20, e), 0); } });
+      const b = spring(u - .5, 3.2, .4), fall = u < .7 ? 0 : Math.min(1, ((u - .7) / .3) ** 2), y = lerp(0, -330, fall), squash = u > 1 ? 1 - Math.exp(-(u - 1) * 9) * Math.cos((u - 1) * 34) * .38 : 1 + fall * .3;
+      seed.visible = u > .5; seed.scale.set(130 * b * (2 - squash), 130 * b * squash, 1); seed.position.set(0, y - (1 - squash) * 40, 0);
+      stem.position.set(0, -262, 0); stem.draw(outExpo(inv(1.02, 1.26, u)), t);
+      leaf.forEach((m, i) => { const g = spring(u - 1.08 - i * .06, 2.8, .45), sd = i ? 1 : -1; m.visible = g > .01; m.position.set(0, -90 + i * 12, 0); m.rotation.z = -sd * (1.12 + Math.sin(t * 5 + i) * .05); m.scale.set(150 * g, 170 * g, 1); });
+      bg.material.color.set(C.ink);
+    };
+  });
+  scene(29.5, 32, (add) => {
+    add(rect(C.cobalt));
+    const win = add(new Win(clip('seeded'), { shade: .5 })), h = add(new Text('Same names. Same sizes. No space.', { size: 104, wght: 780, color: C.white, align: 'center' }));
+    const tape = add(rect(C.ink, 1, 128)), note = add(new Hand('*open one and it grows back from your other copy', { size: 92, color: C.lime })), freed = add(new Pen(loop(262, 72, 5, 1.12), { width: 9, seed: 6 }));
+    return (t) => {
+      const [fx, fy, s, sx, sy] = keys(t, t < 30.5 ? [[29.5, [600, 320, 1.6, 0, -210]], [30.5, [596, 326, 1.68, 0, -240]]] : [[30.5, [660, 330, 1.82, 0, -300]], [32, [656, 332, 1.9, 0, -326]]]);
+      win.focus(fx, fy, s, sx, sy - (1 - outExpo((t - 29.45) * 1.8)) * 500); win.rotation.set(0, Math.sin(t * .9) * .014, 0);
+      win.at(t < 30.5 ? 1.2 + (t - 29.5) : 9.1 + (t - 30.5));
+      freed.position.set(sx + (447 - fx) * s, sy - (81 - fy) * s, 0); freed.draw(t > 30.5 ? inv(30.72, 30.98, t) : 0, t);
+      pop(h, t, 29.52, { gap: .04 }); h.position.set(0, 396, 0);
+      const wide = (note.width + 120) * outExpo(inv(30.5, 30.8, t)); tape.visible = t > 30.5; tape.scale.x = Math.max(.01, wide); tape.position.set(-note.width / 2 - 60 + wide / 2, -416 - wide * .006, 0); tape.rotation.z = -.012;
+      note.position.set(-note.width / 2, -448, 0); note.rotation.z = -.012; note.write(t, 30.56, 72); note.visible = t > 30.56;
+    };
+  });
+  wipe(32, C.lime, { from: [-300, 200], seed: 12 });
+
+  // 5. 32 s: the address bar, then the tree map -------------------------------------------------------------------
+  scene(32, 38, later(18, (add) => {
     add(rect(C.lime));
     const win = add(new Win(clip('tree'), { shade: .34 }));
     const h1 = add(new Text('The address bar takes commands', { size: 108, wght: 760, wdth: 98, align: 'center' }));
@@ -217,10 +274,10 @@ export function buildScenes(world, { icon }) {
       pop(h2, t, 16.45, { out: 18.22 }); h2.visible = t > 16.4; h2.position.set(lerp(-46, 0, fix), lerp(352, 372, fix), 0); h2.rotation.z = lerp(-.046, 0, fix);
     };
   }));
-  wipe(30, C.ink, { from: [500, -200], seed: 5, shades: .16 });
+  wipe(38, C.ink, { from: [500, -200], seed: 5, shades: .16 });
 
-  // 5. 30 s: node_modules ----------------------------------------------------------------------------------------
-  scene(30, 36, later(10, (add) => {
+  // 6. 38 s: node_modules ----------------------------------------------------------------------------------------
+  scene(38, 44, later(18, (add) => {
     add(rect(C.ink));
     const small = add(new Text('It’s always', { size: 96, wght: 560, color: C.white, align: 'center' }));
     const big = add(new Text('node_modules', { size: 250, wght: 100, wdth: 62, color: C.white, align: 'center', track: -.02 }));
@@ -247,10 +304,10 @@ export function buildScenes(world, { icon }) {
       put(there, 478, 480); there.rotation.z = .06; there.write(t, 24.42, 26); there.visible = t > 24.42;
     };
   }));
-  wipe(36, C.red, { from: [-400, -300], seed: 21 });
+  wipe(44, C.red, { from: [-400, -300], seed: 21 });
 
-  // 6. 36 s: the wrong file, and Ctrl+Z --------------------------------------------------------------------------
-  scene(36, 42, later(10, (add) => {
+  // 7. 44 s: the wrong file, and Ctrl+Z --------------------------------------------------------------------------
+  scene(44, 50, later(18, (add) => {
     add(rect(C.red));
     const win = add(new Win(clip('undo'), { shade: .4 }));
     const s1 = 'Deleted the wrong file', h1 = add(new Text(s1, { size: 122, wght: 780, color: C.ink, align: 'center' })), tt = typing(s1, 26.35, 17, 3);
@@ -273,10 +330,41 @@ export function buildScenes(world, { icon }) {
       [[k1, -270, 29.44], [k2, 330, 29.52]].forEach(([k, x, a]) => { k.visible = on; k.position.set(x, -40 - (1 - io1) * 700 - leave * 900, 0); k.rotation.z = (x < 0 ? .05 : -.04) * (2 - io1); k.scale.setScalar(1.45 + (1 - io1) * .4); k.cap.position.y = 34 - press(a) * 28; });
     };
   }));
-  wipe(42, C.paper, { from: [0, 420], seed: 33, n: 34 });
+  wipe(50, C.sky, { from: [500, -200], seed: 5 });
 
-  // 7. 42 s: Git -------------------------------------------------------------------------------------------------
-  scene(42, 48, (add) => {
+  // 8. 50 s: the storage graph -----------------------------------------------------------------------------------
+  scene(50, 54, later(12, (add) => {
+    add(rect(C.sky));
+    const win = add(new Win(clip('storage'), { shade: .4 })), h = add(new Text('See the week your disk filled up', { size: 110, wght: 800, align: 'center' }));
+    const ring = add(new Pen(loop(210, 330, 7, 1.14), { width: 12, seed: 6 })), oh = add(new Hand('oh. that week.', { size: 136 }));
+    return (t) => {
+      const [fx, fy, s, sx, sy] = keys(t, [[38, [860, 170, 2.3, 60, -90]], [39.3, [900, 175, 2.45, 60, -120]], [40, [640, 360, 1.3, 0, -170], io], [40.6, [640, 360, 1.32, 0, -170]], [41.2, [740, 250, 1.95, 0, -180], io], [42, [742, 250, 2.02, 0, -196]]]);
+      win.focus(fx, fy, s, sx, sy - (1 - outExpo((t - 37.95) * 1.3)) * 900); win.rotation.set(0, Math.sin(t * .9) * .016, 0);
+      win.at(keys(t, [[38, 1.7], [39.3, 3.4, (x) => x], [40.0, 4.5, (x) => x], [42, 6.9, (x) => x]]));
+      pop(h, t, 38.06); h.position.set(0, 392, 0);
+      const px = sx + (JUMP[0] - fx) * s, py = sy - (JUMP[1] - fy) * s;
+      ring.position.set(px, py, 0); ring.draw(inv(41.05, 41.35, t), t); oh.position.set(px - 760, py + 60, 0); oh.rotation.z = .06; oh.write(t, 41.3, 26); oh.visible = t > 41.3;
+    };
+  }));
+
+  // 9. 54 s: the disk manager. It is not in the app yet, so the picture says it ------------------------------------
+  scene(54, 58, later(12, (add) => {
+    add(rect(C.pink));
+    const win = add(new Win(clip('disks'), { shade: .4 })), top = add(rect(C.pink, W * 1.2, 420)), h = add(new Text('Take space from D:, give it to C:', { size: 112, wght: 800, align: 'center' }));
+    const tag = add(new THREE.Group()), soon = new Hand('coming later', { size: 92, color: C.white }); tag.add(rect(C.red, soon.width + 80, 116), soon); soon.position.set(-soon.width / 2, -26, 0);
+    return (t) => {
+      const cut = t >= 44.5, [fx, fy, s, sx, sy] = cut ? keys(t, [[44.5, [660, 330, 2.36, 0, -130]], [46, [660, 330, 2.46, 0, -130]]]) : keys(t, [[42, [720, 330, 2.05, 0, -190]], [42.7, [700, 340, 2.1, 0, -190]], [43.3, [660, 356, 2.5, 0, -150], io], [44.5, [672, 358, 2.6, 0, -150]]]);
+      win.focus(fx, fy, s, sx, sy - (1 - outExpo((t - 41.95) * 1.4)) * 900);
+      win.at(cut ? 9.0 + (t - 44.5) : keys(t, [[42, 2.75], [42.6, 3.38, (x) => x], [43.3, 4.95, (x) => x], [43.45, 5.6, (x) => x], [44.35, 6.75, (x) => x], [44.5, 6.9, (x) => x]]));
+      top.position.set(0, 540, 0); top.rotation.z = -.012;
+      pop(h, t, 42.04); h.position.set(0, 392, 0);
+      const e = spring(t - 42.75, 2.4, .5); tag.visible = e > .01; tag.position.set(690, 268, 0); tag.rotation.z = -.075; tag.scale.setScalar(Math.max(.001, lerp(1.9, 1, e))); if (e < .2) tag.scale.setScalar(.001);
+    };
+  }));
+  wipe(58, C.paper, { from: [0, 420], seed: 33, n: 34 });
+
+  // 10. 58 s: Git -------------------------------------------------------------------------------------------------
+  scene(58, 64, later(16, (add) => {
     add(rect(C.paper));
     const N = 230, r = rng(8), pal = ['#7BD62B', '#FF4A6E', '#5B7CFF', '#A55BFF', '#2A36FF', '#0F1016'];
     const bars = Array.from({ length: N }, () => { const m = rect(pal[Math.floor(r() ** 1.3 * 6)], 5, 10); add(m); return { m, h: 12 + r() ** 3 * 60, j: r() }; });
@@ -302,12 +390,13 @@ export function buildScenes(world, { icon }) {
       me.position.set(-262, -350, 0); me.rotation.z = .06; me.write(t, 37.85, 20); me.visible = t > 37.85 && t < 39.2;
       ar.position.set(-190, -262, 0); ar.draw(t < 39.2 ? inv(38.34, 38.54, t) : 0, t); at.position.set(-342, -130, 0); at.draw(t < 39.2 ? inv(38.52, 38.62, t) : 0, t);
     };
-  });
-  wipe(48, C.cobalt, { from: [300, 0], seed: 44, n: 20 });
+  }));
+  wipe(64, C.cobalt, { from: [300, 0], seed: 44, n: 20 });
 
-  // 8. 48 s: the short clips, one on each second -------------------------------------------------------------------
-  const SHORT = [['zip', 'zips', C.cobalt, C.white, 1.55, 1.7], ['quick', 'photos', C.pink, C.ink, 2.5, 4.3], ['code', 'code', C.lime, C.ink, 2.9, 1.9], ['videos', 'videos', C.red, C.white, 4.0, 1.9], ['term', 'terminals', C.sky, C.ink, 3.2, 2.4], ['palette', 'dark mode, obviously', C.ink, C.white, 2.7, 1.5]];
-  SHORT.forEach(([name, word, bg, fg, f0, sp], i) => scene(48 + i, 49 + i, later(8, (add) => {
+  // 11. 64 s: the short clips, one on each second -------------------------------------------------------------------
+  const SHORT = [['zip', 'zips', C.cobalt, C.white, 1.55, 1.7], ['library', 'films', C.pink, C.ink, 1.15, 1.6], ['quick', 'photos', C.lime, C.ink, 2.5, 4.3], ['games', 'games', C.red, C.white, 1.05, 1.6],
+    ['code', 'code', C.sky, C.ink, 2.9, 1.9], ['docs', 'words inside PDFs', C.cobalt, C.white, 3.3, 1.6], ['term', 'terminals', C.pink, C.ink, 3.2, 2.4], ['palette', 'dark mode, obviously', C.ink, C.white, 2.7, 1.5]];
+  SHORT.forEach(([name, word, bg, fg, f0, sp], i) => scene(64 + i, 65 + i, later(24, (add) => {
     add(rect(bg));
     const also = add(new Text('it also does', { size: 72, wght: 560, color: fg })), w = add(new Text(word, { size: 100, wdth: 118, wght: 880, color: fg, align: 'center', track: -.03 }));
     w.o.size = 100 * Math.min(1720 / w.width, 3.7);
@@ -323,8 +412,8 @@ export function buildScenes(world, { icon }) {
     };
   })));
 
-  // 9. 54 s: the appearances -------------------------------------------------------------------------------------
-  scene(54, 58, later(8, (add) => {
+  // 12. 72 s: the appearances -------------------------------------------------------------------------------------
+  scene(72, 76, later(26, (add) => {
     const bg = add(rect(C.cobalt)), S = 7, order = ['light', 'nexus', 'paper', 'ember', 'dark', 'normal', 'nexus', 'ember'], bgs = [C.sky, '#1B1450', '#F0B48A', '#5A2410', C.lime, C.white, C.cobalt, C.red], inkOn = [1, 0, 1, 0, 1, 1, 0, 1];
     const all = add(new THREE.Group()), sh = new Win(clip('skin_light'), { pointer: false, shade: .22 }); sh.face.visible = false; all.add(sh);
     const slabs = Array.from({ length: S }, (_, k) => { const g = new THREE.Group(); g.position.x = -640 + (k + .5) * 1280 / S; all.add(g); const w = {}; for (const n of new Set(order)) { const x = new Win(clip('skin_' + n), { pointer: false, shade: 0 }); x.children[0].visible = x.children[1].visible = false; x.position.x = -g.position.x; x.mat.uniforms.lo.value = k / S; x.mat.uniforms.hi.value = (k + 1) / S; const p = new THREE.Group(); p.add(x); g.add(p); w[n] = { p, x }; } return { g, w }; });
@@ -346,8 +435,8 @@ export function buildScenes(world, { icon }) {
     };
   }));
 
-  // 10. 58 s: the question ----------------------------------------------------------------------------------------
-  scene(58, 61, later(8, (add) => {
+  // 13. 76 s: the question ----------------------------------------------------------------------------------------
+  scene(76, 79, later(26, (add) => {
     add(rect(C.ink));
     const s = 'is it vibecoded slop?', q = add(new Text(s, { size: 128, wght: 500, color: C.white, align: 'center' })), tt = typing(s, 50.2, 19, 14), caret = add(rect(C.lime, 10, 126));
     return (t) => {
@@ -356,12 +445,12 @@ export function buildScenes(world, { icon }) {
       caret.visible = n < s.length || Math.floor((t - 51.5) * 2.4) % 2 === 0; caret.position.set((n >= s.length ? q.width / 2 + 16 : q.ch[n].x + 8) * z, 4, 0);
     };
   }));
-  scene(61, 62, later(8, (add) => {
+  scene(79, 80, later(26, (add) => {
     add(rect(C.red));
     const n = add(new Text('no.', { size: 1000, wdth: 125, wght: 900, color: C.ink, align: 'center', track: -.04 }));
     return (t) => { const e = spring(t - 53 + .03, 3, .5); n.draw((i) => ({ wdth: lerp(80, 122, e), y: noise(i + step(t), 3) * 5 })); n.scale.setScalar(lerp(1.7, 1, e) + (t - 53) * .05); n.position.set(0, -300, 0); };
   }));
-  scene(62, 64, later(8, (add) => {
+  scene(80, 82, later(26, (add) => {
     const bg = add(rect(C.ink));
     const its = add(new Text('it’s', { size: 150, wght: 560, color: C.white })), rage = add(new Text('rage-', { size: 470, wdth: 120, wght: 900, color: C.red, align: 'center', track: -.03 })), rg = add(new Text('rage-', { size: 470, wdth: 120, wght: 900, color: C.lime, align: 'center', track: -.03 }));
     const pro = add(new Text('prompted', { size: 298, wdth: 110, wght: 900, color: C.white, align: 'center', track: -.03 })), craft = add(new Text('craft.', { size: 300, wdth: 100, wght: 200, color: C.ink, align: 'center', track: .02 }));
@@ -378,7 +467,7 @@ export function buildScenes(world, { icon }) {
       under.position.set(0, -165, 0); under.draw(c ? inv(55.62, 55.92, t) : 0, t);
     };
   }));
-  scene(64, 66, later(8, (add) => {
+  scene(82, 84, later(26, (add) => {
     add(rect(C.lime));
     const win = add(new Win(clip('who'), { shade: .4, pointer: false })), h = add(new Text('The app scanned my PC. It says', { size: 92, wght: 720, align: 'center' }));
     const o = add(new Pen(loop(1250, 84, 6, 1.1), { width: 13, seed: 6 })), ok = add(new Hand('ok, 6%', { size: 128 }));
@@ -391,10 +480,10 @@ export function buildScenes(world, { icon }) {
       ok.position.set(612, -300, 0); ok.rotation.z = .07; ok.write(t, 56.72, 24); ok.visible = t > 56.72;
     };
   }));
-  wipe(66, C.cobalt, { from: [0, 0], seed: 51, n: 30, d: .42 });
+  wipe(84, C.cobalt, { from: [0, 0], seed: 51, n: 30, d: .42 });
 
-  // 11. 66 s: the end card. One fly is still here ------------------------------------------------------------------
-  scene(66, 74, later(8, (add) => {
+  // 14. 84 s: the end card. One fly is still here ------------------------------------------------------------------
+  scene(84, 92, later(26, (add) => {
     add(rect(C.cobalt));
     const swarm = add(new Swarm(420, 9));
     const pic = add(picture(icon, [.0755, .0765, .848, .822], .25));

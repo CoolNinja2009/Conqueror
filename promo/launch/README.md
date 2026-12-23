@@ -1,12 +1,13 @@
 # Launch video
 
-This folder makes `Conqueror-Launch.mp4` (74 seconds, 60 frames per second, with a soundtrack). The app in the video is real:
+This folder makes `Conqueror-Launch.mp4` (92 seconds, 60 frames per second, with a soundtrack). The app in the video is real:
 `capture.py` records Conqueror with Bare, and `render.js` puts the recordings into the motion design. The output is not in Git.
 
 | File | Job |
 |---|---|
 | `fixture.py` | Makes the disposable folder `C:\Studio` that the app shows |
 | `card.py` | Makes the disposable folder `C:\Card` with 40 videos and 100 GB, for the instant files scene |
+| `features.py` | Makes the disposable folders for seeds, the storage graph, the Library and the search in documents. `--remove` removes them |
 | `player_take.py` | Records Conqueror Player while the copy runs |
 | `capture.py`, `takes.py` | Record the app with a scripted pointer (`takes.py` has the steps of each take) |
 | `frames.py` | Splits the recordings into pictures |
@@ -28,14 +29,18 @@ not in this repository.
 3. Make the folder for the recordings: `python promo\launch\fixture.py`.
 4. Make the folder of the memory card: `python promo\launch\card.py`. Make an empty folder `G:\Trip` on another NTFS drive,
    or change `TRIP` in `takes.py`. The take `instant` removes its copies from that folder.
-5. Record the take `setup` first. It makes `<takes>\setup-state`, which is the state folder for the other takes.
-6. Record the app: `python promo\launch\capture.py --exe <Conqueror.exe> --state <state folder> --out <takes>`.
+5. Make the folders of the newer features: `python promo\launch\features.py`. It also makes the games.
+6. Record the take `setup` first. It makes `<takes>\setup-state`, which is the state folder for the other takes.
+7. Record the app: `python promo\launch\capture.py --exe <Conqueror.exe> --state <state folder> --out <takes>`.
    The take `who` needs a state folder with a finished scan of "What you are".
-7. Record the player: `python promo\launch\player_take.py <folder of Conqueror.exe> <takes> <state folder>`.
-8. Split the recordings: `python promo\launch\frames.py <takes> <work>`.
-9. Read the letters: `python promo\launch\glyphs.py <fonts> <work>\glyphs.json`.
-10. Look at some stills: `node render.js --work <work> --times 1.6,8.4,53.3`. They are in `<work>\stills`.
-11. Render the video: `bash promo/launch/final.sh <work> Conqueror-Launch.mp4`.
+   The take `seeds` waits until all five files are seeds, records the take `seeded`, and brings all the bytes back.
+   The take `disks` needs a program with the disk manager. It uses made-up disks (`CONQUEROR_DISKS_SAMPLE`).
+8. Remove the folders of step 5 if the target drive has less than 100 GB free. Instant files need the full space.
+9. Record the player: `python promo\launch\player_take.py <folder of Conqueror.exe> <takes> <state folder>`.
+10. Split the recordings: `python promo\launch\frames.py <takes> <work>`.
+11. Read the letters: `python promo\launch\glyphs.py <fonts> <work>\glyphs.json`.
+12. Look at some stills: `node render.js --work <work> --times 1.6,8.4,53.3`. They are in `<work>\stills`.
+13. Render the video: `bash promo/launch/final.sh <work> Conqueror-Launch.mp4`.
 
 Remove `C:\Studio`, `C:\Card` and `G:\Trip` when you have the recordings.
 
@@ -46,4 +51,6 @@ Remove `C:\Studio`, `C:\Card` and `G:\Trip` when you have the recordings.
 - The mistakes are deliberate: the typed "flies", "100 MB" with the correction, the crooked headline, the circle that misses and the deleted file.
 - The copy in the take `instant` reads at 90 MB/s (`CONQUEROR_INSTANT_LIMIT`), as from a slow card. Do not cut between the click on
   Copy and the files, because the text says "in a second".
+- The disk manager is not in `master`. Keep "coming later" in its scene until it is, and keep the sidebar out of the picture there.
+- Do not remove the state folder of a take that has seeds. It has the data that brings the bytes back.
 - Show real app behavior only. Do not draw a screen of the app by hand.

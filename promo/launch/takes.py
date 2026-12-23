@@ -1,4 +1,6 @@
 # The takes that capture.py records. Coordinates are logical pixels of a 1280 x 720 window.
+import os
+
 from capture import Take
 
 S, CARD, TRIP = r'C:\Studio', r'C:\Card\DCIM', 'G:/Trip'
@@ -13,6 +15,7 @@ def all_takes():
     out = []
 
     def T(*a, **k):
+        k['settings'] = {'storage.show': '0', **k.get('settings', {})}   # its row would move the list
         t = Take(*a, **k)
         out.append(t)
         return t
@@ -63,20 +66,35 @@ def all_takes():
     t.at(1.0)
     cmd(t, ':coder C:/Studio/pond/koi.c')
     t.wait(.8).move(700, 400, .4).wheel(3200, 2.2)
-    t = T('videos', 7, S + r'\Videos', look=DARK)
-    t.at(.6)
-    cmd(t, ':view extralarge')
-    t.wait(2.2).move(640, 330, .6).wheel(500, 1.0)
-    t = T('split', 6, S)
-    t.at(1.0)
-    cmd(t, ':split')
-    t.wait(.6).move(960, 300, .5)
     t = T('palette', 6, S)
     t.at(1.1).key('ctrl+k').wait(.35).type('git', 9).wait(.5).key('backspace', 3, .08).type('dark', 9).wait(.35).key('enter')
     t = T('term', 9, S + r'\orbit', look=DARK)
     t.at(1.0)
     cmd(t, ':term')
     t.wait(1.6).type('git log --oneline -8', 22).key('enter')
+
+    # The features of December 23 (features.py makes the folders).
+    t2 = Take('seeded', 11, r'G:\Old projects', settings={'storage.show': '1'})
+    t2.at(3.4).move(430, 402, .8).wait(1.6)
+    cmd(t2, ':seeds', 14)
+    t = T('seeds', 14, r'G:\Old projects', seeds=5, after=t2, settings={'seeds.places': 'F:\\Old projects\n', 'storage.show': '1'})
+    t.at(1.0).click(430, 420, .5).key('ctrl+a').wait(.4)
+    cmd(t, ':shrink', 20)
+    t.wait(2.6).click(915, 554, .7).wait(1).move(760, 520, .6)
+    t = T('storage', 9, r'G:\Studio', settings={'storage.show': '1'})
+    t.at(1.0).move(860, 160, .8).move(925, 158, 1.0).wait(.6).click(1224, 160, .7).wait(1.2).move(776, 163, .8)
+    t = T('library', 7, r'G:\Movies', look=DARK, settings={'library.folders': 'G:\\Movies\n'})
+    cmd(t.at(.6), ':library')
+    t = T('docs', 7, r'G:\Paperwork')
+    cmd(t.at(.6), ':search contents')
+    t.wait(.5).type('deposit', 12)
+    t = T('games', 7, S, look=DARK, env=dict(CONQUEROR_GAMES_ROOT=os.environ['TEMP'] + r'\conq-launch\games'), settings={'games.online': '0'})
+    cmd(t.at(.6), ':games')
+
+    # The disk manager is not in master yet: use a build of its branch. The disks are made up, and no job runs on a disk.
+    t = T('disks', 12, S, env=dict(CONQUEROR_DISKS_SAMPLE='normal'))
+    cmd(t.at(.6), ':disks')
+    t.wait(1.4).click(603, 678, .7).wait(.9).move(816, 370, .6).drag(794, 370, .5).wait(.1).drag(838, 370, .9).wait(.6).click(876, 509, .6).wait(2.5)
 
     # 7. The same folder in each appearance.
     for n, look in [('light', LIGHT), ('nexus', 'nexus'), ('ember', 'theme-ember'), ('normal', 'normal-light'),
