@@ -14,6 +14,7 @@
 #include "ui_props.h"
 #include "ui_persona.h"
 #include "ui_storage.h"
+#include "ui_seeds.h"
 #include "ui_timeline.h"
 #include "ui_git.h"
 #include "git.h"
@@ -763,6 +764,8 @@ void ui_preview(void) {
                 meta("Size", size);
                 meta("Modified", when);
                 meta("Location", where);
+                char seed[NAME_MAX_U8 + 80];
+                if (cloud && ui_seeds_line(wp, seed, sizeof seed)) meta("Content", seed);
                 if (in_tree && tree_in_repo) {
                     const char *gw = git_state_word(tree_git_state);
                     meta("Git", gw[0] ? gw : "Clean");

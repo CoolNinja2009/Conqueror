@@ -49,6 +49,9 @@ fails the file, and the test skips files that are open with changes.
 
 - `python tools/test_instant.py <folder of the programs>` tests the helper of instant files with kills. `--drives` tests lost
   drives and a full disk, and `--speed` measures. The script works only in a new folder below the temporary folder.
+- `python tools/test_seeds.py <folder of the programs>` tests the helper of seeds: it kills the helper at random times while programs
+  read, and a local server gives errors, short answers and wrong bytes. `--seed <n>` repeats a run. `--full` (Linux) fills the disk.
+- `test_seed_sys slow` needs 75 seconds. It is not in `ctest`.
 
 ### macOS
 

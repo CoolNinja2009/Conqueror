@@ -63,6 +63,8 @@ silent use and signatures.
 
 - New folder, rename, bulk rename, delete, cut, copy, paste, drag and drop, shortcuts and Undo (Ctrl+Z).
 - A conflict sheet and a transfer panel.
+- Seeds (`:shrink`): a file that you also have in an archive, in a copy or as a download gives its space back. It keeps its name
+  and size, and its content comes back when you open it. See [Seeds](docs/notes/seeds.md).
 - Archives open as folders. Extract, test, create and change them. This needs the 7-Zip engine, which the MSVC
   build includes and the GCC build does not.
 

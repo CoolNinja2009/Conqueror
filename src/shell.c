@@ -276,7 +276,7 @@ ShellType *shell_type(const FsEntry *e) { return &slot_for(e)->type; }
 /* A symbolic link shows "Link" on Linux. On Windows Explorer shows the type of the name, and so does the list. */
 const char *shell_type_name(const FsEntry *e) {
 #ifndef _WIN32
-    if (e->attrs & FS_ATTR_REPARSE) return "Link";
+    if ((e->attrs & FS_ATTR_REPARSE) && !(e->attrs & FS_ATTR_RECALL)) return "Link";   /* a seed is a link too, but the user sees a file */
 #endif
     return shell_type(e)->name;
 }

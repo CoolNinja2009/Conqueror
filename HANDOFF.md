@@ -9,6 +9,27 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Milestone 27: Seeds
+- Changed: a file with a second source (a copy, an item of an archive, a download link) becomes a seed. It keeps its name and size, and it takes
+  no space. The content comes back when a program opens it. New program `ConquerorSeeds`, new files `src/seed*.c`, `src/ui_seeds*.c`,
+  `src/plat/*/seed.c`, `src/plat/linux/fusefs.c`. Windows uses the Cloud Files API and Linux uses FUSE. The facts are in `docs/notes/seeds.md`.
+  The view (`:seeds`), the sheet (`:shrink`), packets (`.cqseeds`), "Shrink seeds again", guards for the sources, Undo, a log and the setup steps
+  are complete.
+- Changed: a review of the branch found 12 faults. All are corrected. The most important ones:
+  1. A damaged or missing `seeds.db` comes back from its copy.
+  2. Sync, Clean, Undo, a restore, a convert, an archive update and rules could remove the last source of a seed. They now ask or refuse.
+  3. Linux: a seed that moved away lost its record. Now it stays for 30 days as "Not found", and its sources stay protected.
+  4. Linux: a copy, an archive, an upload and a send of a seed had only the link. Now they have its content.
+  5. The uninstall continued without a question when the count of seeds failed.
+- Changed: instant files also has a correction from this branch (`be76bcc`): a video in a large copy does not stop for 30 s. It is not in `master`.
+- Checked: `ctest` 84 of 84 on Windows and 82 of 82 on Linux. `tools/test_seeds.py` killed the helper 12 times on each system, with no wrong byte.
+  The full disk test on Linux had no wrong byte. In the real window, a replace and a sync of the last source ask first, and "Bring back, then delete"
+  brings the seeds back before the sync continues.
+  AddressSanitizer found no fault in the seed code. The deb, rpm, AppImage, Arch and tar.gz packages build and contain `ConquerorSeeds`.
+- Open: the branch `seeds` is not in `master` and not pushed. Not tested: a restart of the PC, a USB drive that the user pulls out, a full disk on
+  Windows, a backup program, OneDrive next to seeds, a real install, update and uninstall with the complete setup program, and the packages on a
+  real Linux computer. Recipes, git sources and `:shrink` in rules are not in this milestone.
+
 ## 2026-12-23, claude, Milestone 26: separate folder windows, and the watch after a restart of Explorer
 - Changed: `plat_fm_set_separate` in `src/plat/win/fm.c` turns on the Windows option "Launch folder windows in a separate process" with the
   Explorer watch, and puts the earlier value back. `fm_helper.c` waits for the end of the taskbar process and connects again.

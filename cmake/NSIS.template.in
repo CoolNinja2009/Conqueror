@@ -187,14 +187,15 @@ FunctionEnd
 !insertmacro WAIT_FOR_CLOSE "un."
 
 ; ConquerorInstant.exe does the copies of instant files, also after Conqueror closes (docs/plans/m22-instant-files.md).
-; It ends here, so that its file can be replaced or removed. A copy that is not complete continues when it starts again.
-!macro END_INSTANT
-  ${If} ${FileExists} "$INSTDIR\ConquerorInstant.exe"
-    ExecWait '"$INSTDIR\ConquerorInstant.exe" --state "$LOCALAPPDATA\${APP}" --quit'
+; ConquerorSeeds.exe gives the bytes of the seeds to other programs (docs/plans/m27-seeds.md).
+; Both end here, so that their files can be replaced or removed. They continue when they start again.
+!macro END_HELPER exe
+  ${If} ${FileExists} "$INSTDIR\${exe}"
+    ExecWait '"$INSTDIR\${exe}" --state "$LOCALAPPDATA\${APP}" --quit'
     StrCpy $R8 0
     ${Do}   ; the process is there for a moment after its work
       ClearErrors
-      FileOpen $R9 "$INSTDIR\ConquerorInstant.exe" a
+      FileOpen $R9 "$INSTDIR\${exe}" a
       ${IfNot} ${Errors}
         FileClose $R9
         ${ExitDo}
@@ -216,6 +217,32 @@ FunctionEnd
       ExecWait '"$INSTDIR\ConquerorInstant.exe" --state "$LOCALAPPDATA\${APP}" --stop-all' $R9
       ${If} $R9 > 0
         MessageBox MB_OK|MB_ICONINFORMATION "One copy couldn't be stopped because its drive isn't connected. Delete its unfinished files there, then copy them again." /SD IDOK
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+; An uninstall brings all seeds back first: without ConquerorSeeds.exe no program can open them. A silent uninstall does the same,
+; and it stops when a seed can't come back. --count gives 254 when the number isn't known: then the safe way is the same.
+!macro STOP_SEEDS
+  ${If} ${FileExists} "$INSTDIR\ConquerorSeeds.exe"
+    ClearErrors
+    ExecWait '"$INSTDIR\ConquerorSeeds.exe" --state "$LOCALAPPDATA\${APP}" --count' $R9
+    ${If} ${Errors}   ; it didn't start. A crash gives a negative number
+      StrCpy $R9 254
+    ${EndIf}
+    ${If} $R9 != 0
+      MessageBox MB_OKCANCEL|MB_ICONINFORMATION "Some of your files are seeds, and they can't open without ${APP}. Setup brings their contents back first, which takes disk space and can take a while." /SD IDOK IDOK +2
+      Abort "${APP} wasn't removed."
+      DetailPrint "Bringing your seeds back..."
+      ClearErrors
+      ExecWait '"$INSTDIR\ConquerorSeeds.exe" --state "$LOCALAPPDATA\${APP}" --bring-back-all' $R9
+      ${If} ${Errors}
+        StrCpy $R9 254
+      ${EndIf}
+      ${If} $R9 != 0
+        MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "Some seeds couldn't come back. In ${APP}, open Seeds to see why.$\r$\n$\r$\nIf you remove ${APP} now, those files won't open until you install it again. Remove it anyway?" /SD IDNO IDYES +2
+        Abort "${APP} wasn't removed."
       ${EndIf}
     ${EndIf}
   ${EndIf}
@@ -392,7 +419,8 @@ Section "${APP}" SecApp
   ${If} ${FileExists} "$INSTDIR\ConquerorOpen.exe"
     ExecWait '"$INSTDIR\ConquerorOpen.exe" --quit'
   ${EndIf}
-  !insertmacro END_INSTANT
+  !insertmacro END_HELPER ConquerorInstant.exe
+  !insertmacro END_HELPER ConquerorSeeds.exe
   ${If} ${FileExists} "$INSTDIR\${UNINSTALLER}"
     ExecWait '"$INSTDIR\${UNINSTALLER}" /S /UPDATE _?=$INSTDIR'
   ${EndIf}
@@ -462,6 +490,9 @@ Section "-Start the helper"
   Exec '"$INSTDIR\ConquerorOpen.exe" --background'
   ${If} ${FileExists} "$LOCALAPPDATA\${APP}\instant\*.*"   ; a copy that was not complete before an update
     Exec '"$INSTDIR\ConquerorInstant.exe" --state "$LOCALAPPDATA\${APP}"'
+  ${EndIf}
+  ${If} ${FileExists} "$LOCALAPPDATA\${APP}\seeds\seeds.db"   ; it stops at once when there are no seeds
+    Exec '"$INSTDIR\ConquerorSeeds.exe" --state "$LOCALAPPDATA\${APP}"'
   ${EndIf}
 SectionEnd
 
@@ -663,9 +694,11 @@ Section "Uninstall"
     StrCpy $R5 1
   ${EndIf}
   ${If} $R5 == 0
+    !insertmacro STOP_SEEDS
     !insertmacro STOP_INSTANT
   ${EndIf}
-  !insertmacro END_INSTANT
+  !insertmacro END_HELPER ConquerorInstant.exe
+  !insertmacro END_HELPER ConquerorSeeds.exe
   ${If} ${FileExists} "$INSTDIR\ConquerorOpen.exe"
     ExecWait '"$INSTDIR\ConquerorOpen.exe" --quit'
     ${If} $R5 == 0

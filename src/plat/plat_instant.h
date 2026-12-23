@@ -110,8 +110,8 @@ bool plat_instant_in_use(void);
 void plat_instant_watch_end(PlatAtomic *quit);
 
 /* Starts this program with these arguments each time the user signs in (on), or no longer. The helper sets it while a copy
- * is not complete. */
-bool plat_instant_at_sign_in(const PlatChar *exe, const PlatChar *args, bool on);
+ * is not complete. label: the name that the system shows for it. */
+bool plat_instant_at_sign_in(const PlatChar *label, const PlatChar *exe, const PlatChar *args, bool on);
 
 /* Only one helper works on a state folder. NULL when another one has the lock. The lock goes with the process. */
 void *plat_instant_lock(const PlatChar *lock_file);

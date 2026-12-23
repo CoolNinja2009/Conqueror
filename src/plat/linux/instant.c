@@ -13,7 +13,7 @@
 
 #include <dirent.h>
 #include <linux/fs.h>
-#include <linux/fuse.h>
+#include "fusefs.h"
 #include <signal.h>
 #include <sys/file.h>
 #include <sys/resource.h>
@@ -36,30 +36,11 @@ extern char **environ;
 #define IN_SIZE (MAX_IO + 8192)
 #define MAX_THREADS 24
 #define NO_ITEM UINT32_MAX
-#define NO_FLUSH (1u << 5)              /* FOPEN_NOFLUSH (Linux 5.16): a close does not wait for this process, so this process can end */
 #define FUSE_MAGIC 0x65735546u         /* statfs of a FUSE mount */
 #define ATTR_WAITS "user.conqueror.waits"      /* the answers of this file system about an item and about itself */
 #define ATTR_MOUNT "user.conqueror.mount"
 #define MAP_MAGIC 0x314D4943u           /* "CIM1" */
 #define INO_BASE 0x4351000000000000ull  /* the file numbers of the items */
-
-/* This file speaks version 7.31 of the protocol (Linux 5.4), and each later kernel accepts it. The kernel refuses a reply
- * with another size, and linux/fuse.h of a later version has longer records. So the sizes of version 7.31 are here: new fields
- * always come at the end of a record. IN: the records before a name or before data. */
-enum {
-    MINOR = 31,
-    OUT_ENTRY = 128, OUT_ATTR = 104, OUT_OPEN = 16, OUT_WRITE = 8, OUT_STATFS = 80, OUT_XATTR = 8, OUT_INIT = 64,
-    OUT_INVAL_INODE = 24, OUT_INVAL_ENTRY = 16,
-    IN_HEADER = 40, IN_CREATE = 16, IN_MKDIR = 8, IN_MKNOD = 16, IN_LINK = 8, IN_RENAME = 8, IN_RENAME2 = 16, IN_WRITE = 40,
-    IN_SETXATTR = 8, IN_GETXATTR = 8, IN_FORGETS = 8
-};
-#define HOLDS(type, n) _Static_assert(sizeof(struct type) >= (n), "linux/fuse.h is older than version 7.31")
-HOLDS(fuse_entry_out, OUT_ENTRY);
-HOLDS(fuse_attr_out, OUT_ATTR);
-HOLDS(fuse_open_out, OUT_OPEN);
-HOLDS(fuse_statfs_out, OUT_STATFS);
-HOLDS(fuse_init_out, OUT_INIT);
-HOLDS(fuse_write_in, IN_WRITE);
 
 enum { IT_NONE, IT_WAITS, IT_COMPLETE, IT_GONE };
 enum { MISSING, LOADING, PRESENT };
@@ -587,22 +568,6 @@ static void notify_name(PlatInstant *p, uint64_t parent, const char *name) {
 static Node *node_of(PlatInstant *p, uint64_t id) { return id == FUSE_ROOT_ID ? &p->root : (Node *)(uintptr_t)id; }
 static uint64_t id_of(const PlatInstant *p, const Node *n) { return n == &p->root ? FUSE_ROOT_ID : (uintptr_t)n; }
 
-static void to_attr(const struct stat *s, struct fuse_attr *a) {
-    memset(a, 0, sizeof *a);
-    a->ino = s->st_ino;
-    a->size = (uint64_t)s->st_size;
-    a->blocks = (uint64_t)s->st_blocks;
-    a->atime = (uint64_t)s->st_atim.tv_sec;  a->atimensec = (uint32_t)s->st_atim.tv_nsec;
-    a->mtime = (uint64_t)s->st_mtim.tv_sec;  a->mtimensec = (uint32_t)s->st_mtim.tv_nsec;
-    a->ctime = (uint64_t)s->st_ctim.tv_sec;  a->ctimensec = (uint32_t)s->st_ctim.tv_nsec;
-    a->mode = s->st_mode;
-    a->nlink = (uint32_t)s->st_nlink;
-    a->uid = s->st_uid;
-    a->gid = s->st_gid;
-    a->rdev = (minor(s->st_rdev) & 0xFF) | major(s->st_rdev) << 8 | (minor(s->st_rdev) & ~0xFFu) << 12;
-    a->blksize = (uint32_t)s->st_blksize;
-}
-
 static void virt_stat(PlatInstant *p, uint32_t item, struct stat *s) {
     const Virt *v = &p->v[item];
     memset(s, 0, sizeof *s);
@@ -661,7 +626,7 @@ static int enter(PlatInstant *p, Node *parent, const char *name, struct fuse_ent
     memset(o, 0, sizeof *o);
     o->nodeid = id_of(p, n);
     o->entry_valid = o->attr_valid = 1;
-    to_attr(&st, &o->attr);
+    fuse_to_attr(&st, &o->attr);
     return 0;
 }
 
@@ -696,7 +661,7 @@ static void do_getattr(PlatInstant *p, const struct fuse_in_header *h) {
     pthread_rwlock_rdlock(&p->tree);
     int e = node_stat(p, node_of(p, h->nodeid), &st);
     pthread_rwlock_unlock(&p->tree);
-    if (!e) to_attr(&st, &o.attr);
+    if (!e) fuse_to_attr(&st, &o.attr);
     reply(p, h->unique, e, &o, OUT_ATTR, NULL, 0);
 }
 
@@ -776,7 +741,7 @@ static void do_setattr(PlatInstant *p, const struct fuse_in_header *h, const str
     }
     if (!e) e = node_stat(p, n, &st);
     pthread_rwlock_unlock(&p->tree);
-    if (!e) to_attr(&st, &o.attr);
+    if (!e) fuse_to_attr(&st, &o.attr);
     reply(p, h->unique, e, &o, OUT_ATTR, NULL, 0);
 }
 
@@ -1373,16 +1338,6 @@ static void *serve(void *arg) {
 
 /* ---- the mount ---------------------------------------------------------------------------------------------------------------------- */
 
-static bool fuse_program(char *out, int cap) { return px_find_program("fusermount3", out, cap) || px_find_program("fusermount", out, cap); }
-
-static bool unmount(const char *path) {
-    char exe[PATH_MAX];
-    if (!fuse_program(exe, sizeof exe)) return false;
-    char *argv[] = { exe, (char *)(uintptr_t)"-u", (char *)(uintptr_t)"-z", (char *)(uintptr_t)"-q", (char *)(uintptr_t)"--",
-                     (char *)(uintptr_t)path, NULL };
-    return px_run(argv, NULL, 20000) == 0;
-}
-
 /* The path of the real folder now: a folder above it can have a new name. */
 static bool base_path(const PlatInstant *p, const char *leaf, char out[PATH_MAX]) {
     char link[40];
@@ -1394,74 +1349,26 @@ static bool base_path(const PlatInstant *p, const char *leaf, char out[PATH_MAX]
     return true;
 }
 
-/* A mount whose program ended. */
-static bool is_dead(const char *path) { struct stat st; return stat(path, &st) && (errno == ENOTCONN || errno == ECONNABORTED); }
-
-static int take_fd(int sock) {
-    char c, control[CMSG_SPACE(sizeof(int))];
-    struct iovec v = { &c, 1 };
-    struct msghdr m = { .msg_iov = &v, .msg_iovlen = 1, .msg_control = control, .msg_controllen = sizeof control };
-    ssize_t n;
-    do n = recvmsg(sock, &m, MSG_CMSG_CLOEXEC); while (n < 0 && errno == EINTR);
-    const struct cmsghdr *h = n > 0 ? CMSG_FIRSTHDR(&m) : NULL;
-    int fd = -1;
-    if (h && h->cmsg_type == SCM_RIGHTS) memcpy(&fd, CMSG_DATA(h), sizeof fd);
-    return fd;
-}
-
-/* fusermount has the right to mount, and it gives the descriptor through a socket. With auto_unmount it waits and takes the
- * mount away when this process ends in any way. */
-static int mount_with(PlatInstant *p, const char *exe, const char *path, bool watch) {
-    int s[2];
-    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, s)) return errno;
-    char env[40], options[128];
-    snprintf(env, sizeof env, "_FUSE_COMMFD=%d", s[0]);
-    /* "none": desktops then do not show the folder as a drive */
-    snprintf(options, sizeof options, "fsname=none,subtype=conqueror,default_permissions%s", watch ? ",auto_unmount" : "");
-    size_t n = 0;
-    while (environ[n]) n++;
-    char **e = malloc((n + 2) * sizeof *e);
-    if (!e) { close(s[0]); close(s[1]); return ENOMEM; }
-    memcpy(e, environ, n * sizeof *e);
-    e[n] = env;
-    e[n + 1] = NULL;
-    char *argv[] = { (char *)(uintptr_t)exe, (char *)(uintptr_t)"-o", options, (char *)(uintptr_t)"--", (char *)(uintptr_t)path, NULL };
-    PxSpawn sp = { .argv = argv, .envp = e, .in = -1, .out = -1, .err = -1, .keep = { s[0], -1, -1, -1 }, .tty = -1 };
-    pid_t pid = px_spawn(&sp);
-    int err = pid < 0 ? errno : 0;
-    free(e);
-    close(s[0]);
-    if (!err) {
-        p->dev = take_fd(s[1]);
-        if (p->dev < 0) err = EPERM;
-        if (watch && !err) px_forget(pid);
-        else while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
-    }
-    if (!err && watch) p->comm = s[1];
-    else close(s[1]);
-    return err;
-}
-
 static int mount_now(PlatInstant *p) {
     char exe[PATH_MAX], path[PATH_MAX];
     if (!fuse_program(exe, sizeof exe)) return ENOTSUP;
     if (!base_path(p, p->loose ? p->hidden : NULL, path)) return ENOENT;
-    int e = mount_with(p, exe, path, true);
-    if (e) e = mount_with(p, exe, path, false);
+    int e = fuse_mount(exe, path, true, &p->dev, &p->comm);
+    if (e) e = fuse_mount(exe, path, false, &p->dev, &p->comm);
     if (e) return e;
     pthread_mutex_lock(&p->state);
     p->mounted = true;
     plat_atomic_inc(&live);
     bool ok = serve_more(p);
     pthread_mutex_unlock(&p->state);
-    if (!ok) { plat_atomic_dec(&live); unmount(path); p->mounted = false; return EAGAIN; }
+    if (!ok) { plat_atomic_dec(&live); fuse_unmount(path); p->mounted = false; return EAGAIN; }
     return 0;
 }
 
 static bool unmount_now(PlatInstant *p) {
     char path[PATH_MAX];
     if (!p->mounted) return true;
-    if (!base_path(p, p->loose ? p->hidden : NULL, path) || !unmount(path)) return false;
+    if (!base_path(p, p->loose ? p->hidden : NULL, path) || !fuse_unmount(path)) return false;
     p->mounted = false;
     return true;
 }
@@ -1493,9 +1400,9 @@ void plat_instant_recover(const PlatChar *root, uint64_t id) {
     char inner[PATH_MAX];
     PxPath path;
     if (!px_path(&path, root)) return;
-    for (int i = 0; i < 4 && is_dead(path.s); i++) unmount(path.s);
+    for (int i = 0; i < 4 && fuse_is_dead(path.s); i++) fuse_unmount(path.s);
     if (snprintf(inner, sizeof inner, "%s/.conqueror-%016llx", path.s, (unsigned long long)id) < (int)sizeof inner)
-        for (int i = 0; i < 4 && is_dead(inner); i++) unmount(inner);
+        for (int i = 0; i < 4 && fuse_is_dead(inner); i++) fuse_unmount(inner);
     px_path_free(&path);
 }
 
@@ -1897,7 +1804,7 @@ static void exec_word(FILE *f, const char *s) {
     fputc('"', f);
 }
 
-bool plat_instant_at_sign_in(const PlatChar *exe, const PlatChar *args, bool on) {
+bool plat_instant_at_sign_in(const PlatChar *label, const PlatChar *exe, const PlatChar *args, bool on) {
     char dir[PATH_MAX], path[PATH_MAX + 64];
     uint32_t hash = 2166136261u;                     /* one file for each state folder */
     for (const wchar_t *c = args; *c; c++) hash = (hash ^ (uint32_t)*c) * 16777619u;
@@ -1911,7 +1818,9 @@ bool plat_instant_at_sign_in(const PlatChar *exe, const PlatChar *args, bool on)
     int e = px_make_dirs(dir, 0700);
     FILE *f = a && prog && (!e || e == EEXIST) ? fopen(path, "we") : NULL;
     if (f) {
-        fputs("[Desktop Entry]\nType=Application\nName=Conqueror file copy\nNoDisplay=true\nExec=", f);
+        char *name = px_u8(label);
+        fprintf(f, "[Desktop Entry]\nType=Application\nName=%s\nNoDisplay=true\nExec=", name ? name : "Conqueror");
+        free(name);
         exec_word(f, prog);
         for (int i = 0; i < n; i++) exec_word(f, a[i]);
         fputc('\n', f);

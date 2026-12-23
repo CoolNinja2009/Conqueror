@@ -158,11 +158,12 @@ static int copy_bytes(int in, int out, uint64_t size, PlatAtomic *cancel, Bytes 
     return copy_plain(in, out, UINT64_MAX, cancel, on, user, &got);
 }
 
-int px_copy_file(const char *from, const char *to, bool replace, PlatAtomic *cancel, Bytes on, void *user) {
+/* follow: from is a link, and the copy gets the bytes of its target. */
+static int copy_file(const char *from, const char *to, bool replace, bool follow, PlatAtomic *cancel, Bytes on, void *user) {
     struct stat st;
     char temp[PATH_MAX];
     int e = 0;
-    if (lstat(from, &st)) return errno;
+    if (follow ? stat(from, &st) : lstat(from, &st)) return errno;
     if (!replace) {
         struct stat t;
         if (lstat(to, &t) == 0) return EEXIST;
@@ -179,7 +180,7 @@ int px_copy_file(const char *from, const char *to, bool replace, PlatAtomic *can
     } else if (!S_ISREG(st.st_mode)) {
         return ENOTSUP;
     } else {
-        int in = open(from, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        int in = open(from, O_RDONLY | O_CLOEXEC | (follow ? 0 : O_NOFOLLOW));
         if (in < 0) return errno;
         int out = new_file(to, temp, sizeof temp);
         if (out < 0) { e = errno; close(in); return e; }
@@ -199,6 +200,20 @@ int px_copy_file(const char *from, const char *to, bool replace, PlatAtomic *can
     if (!e) e = replace ? (rename(temp, to) ? errno : 0) : px_rename_new(temp, to);
     if (e) unlink(temp);
     return e;
+}
+
+int px_copy_file(const char *from, const char *to, bool replace, PlatAtomic *cancel, Bytes on, void *user) {
+    return copy_file(from, to, replace, false, cancel, on, user);
+}
+
+/* A copy of a seed is an ordinary file, as in Windows. A second link would only be a second name of the same file. */
+static bool is_seed(int at, const char *name, const struct stat *s) {
+#ifdef __linux__
+    return S_ISLNK(s->st_mode) && lx_seed_link(at, name);
+#else
+    (void)at; (void)name; (void)s;
+    return false;
+#endif
 }
 
 /* ---- the engine ---- */
@@ -233,6 +248,7 @@ static void measure(Run *r, int at, const char *name, int depth) {
     struct stat st;
     if (stopped(r) || depth > 512 || fstatat(at, name, &st, AT_SYMLINK_NOFOLLOW)) return;
     r->total += ITEM_COST;
+    if (!r->move && is_seed(at, name, &st) && fstatat(at, name, &st, 0)) return;
     if (S_ISREG(st.st_mode)) r->total += (uint64_t)st.st_size;
     if (!S_ISDIR(st.st_mode)) return;
     int fd = openat(at, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -382,7 +398,7 @@ static int transfer(Run *r, const char *from, const char *to, int depth) {
         if (e == EINVAL && S_ISDIR(s.st_mode)) return e;
     }
     if (!S_ISDIR(s.st_mode)) {
-        int e = px_copy_file(from, to, there, r->cb->cancel, bytes, r);
+        int e = copy_file(from, to, there, !r->move && is_seed(AT_FDCWD, from, &s), r->cb->cancel, bytes, r);
         r->done += ITEM_COST;
         report(r, false);
         if (!e && r->move) e = remove_later(r, from, &s, to);
