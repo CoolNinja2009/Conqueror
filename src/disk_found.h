@@ -65,6 +65,7 @@ typedef struct RescueAsk {
     bool only_used, reverse, cool; /* cool: pause when the disk is hot */
     char first[3][1024]; int n_first;     /* folders on the disk that come first, "/Users/Ann" */
 } RescueAsk;
+bool rescue_first(RescueAsk *a, const char *text);       /* folders with ";" between them, also as "D:/Photos". False: more than 3, or one is too long */
 char *rescue_args(const RescueAsk *a);                   /* the args of `rescue`. malloc */
 typedef struct RescueEnd { uint64_t size, rescued, bad, failed, untried; char ended[24]; } RescueEnd;
 void rescue_end_read(RescueEnd *e, const JsonNode *done);

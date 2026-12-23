@@ -234,6 +234,27 @@ bool lost_part_read(LostPart *p, const JsonNode *row) {
 
 /* ---- the rescue ------------------------------------------------------------------------------------------------------------------------ */
 
+bool rescue_first(RescueAsk *a, const char *text) {
+    a->n_first = 0;
+    while (*text) {
+        size_t n = strcspn(text, ";");
+        const char *s = text, *end = text + n;
+        text = end + (*end == ';');
+        while (s < end && (*s == ' ' || *s == '"')) s++;
+        while (end > s && (end[-1] == ' ' || end[-1] == '"')) end--;
+        if (end - s >= 2 && s[1] == ':') s += 2;                 /* the letter of the drive isn't a part of the place on the disk */
+        while (s < end && (*s == '/' || *s == 0x5C)) s++;
+        while (end > s && (end[-1] == '/' || end[-1] == 0x5C)) end--;
+        if (s == end) continue;
+        if (a->n_first == 3 || end - s > 1022) return false;
+        char *o = a->first[a->n_first++];
+        *o++ = '/';
+        for (; s < end; s++) *o++ = *s == 0x5C ? '/' : *s;
+        *o = 0;
+    }
+    return true;
+}
+
 char *rescue_args(const RescueAsk *a) {
     char *t = image_quote(a->target), *q[3] = { 0 };
     size_t n = 300 + (t ? strlen(t) : 0);

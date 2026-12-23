@@ -28,7 +28,7 @@ static struct {                          /* the rescue */
     DiskInfo *disk;                      /* a copy: the list can change */
     int part;                            /* a place in disk->parts, -1: the full disk */
     RescueAsk a;
-    char dir[2048], name[200];
+    char dir[2048], name[200], folders[1100];      /* folders: the ones that come first */
     DiskRead *read;
     DiskReadInfo i;
     char map[4097], state[16], end[500], error[400], message[300];
@@ -151,6 +151,7 @@ static void rescue_start(void) {
     if (strpbrk(S.name, "/:*?\"<>|") || strchr(S.name, 0x5C)) { snprintf(S.error, sizeof S.error, "The name has a character that a file name can't have."); return; }
     if (disk_holds(S.disk, S.dir)) { snprintf(S.error, sizeof S.error, "%s", recover_fail_text("same_disk", NULL)); return; }
     snprintf(S.a.target, sizeof S.a.target, "%s%s%s.img", S.dir, plat_is_sep((unsigned char)S.dir[n - 1]) ? "" : PLAT_SEPS, S.name);
+    if (!rescue_first(&S.a, S.folders)) { snprintf(S.error, sizeof S.error, "Enter at most 3 folders, with a semicolon between them."); return; }
     char *args = rescue_args(&S.a);
     disk_read_free(S.read);
     S.read = args ? dk_read("rescue", S.disk, S.part >= 0 ? &S.disk->parts[S.part] : NULL, args, true) : NULL;
@@ -312,6 +313,8 @@ void dk_rescue_sheet(bool esc) {
             snprintf(t, 300, "The drive needs up to %s of free space. To continue a rescue, choose the same folder and name.", t + 300);
             para(t, L.muted);
             if (S.more) {
+                BareBox f = dk_field_box();
+                bare_column(.width = BARE_GROW, .gap = 5) { dk_label("Folders to read first"); bare_input(S.folders, sizeof S.folders, .id = BARE_ID("dr_first"), .style = &f, .width = BARE_GROW, .caret = L.accent, .placeholder = "Users/Ann/Pictures; Work", .label = "Folders to read first"); }
                 dk_check(BARE_ID("dr_used"), "Leave out the free space", &S.a.only_used);
                 dk_check(BARE_ID("dr_back"), "Read from the end to the start", &S.a.reverse);
                 dk_check(BARE_ID("dr_cool"), "Rest when the disk is hot or very slow", &S.a.cool);

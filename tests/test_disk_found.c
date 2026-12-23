@@ -13,6 +13,8 @@
 #include "plat/plat_sync.h"
 #include "util.h"
 
+#define CHECK_STR(is, want) do { const char *is_ = (is); bool ok_ = !strcmp(is_, want); if (!ok_) printf("  is: %s\n", is_); CHECK(ok_); } while (0)
+
 static Found f;
 #define NOW 134270000000000000ull               /* 2026-06-27 */
 
@@ -156,6 +158,19 @@ TEST(report) {
     json_free(o);
 }
 
+TEST(rescue_folders) {
+    static RescueAsk a;
+    static char big[1100];
+    CHECK(rescue_first(&a, "") && a.n_first == 0);
+    CHECK(rescue_first(&a, " \"D:\\Photos\\2026\\\" ; Users/Ann;;/ ; /x y/") && a.n_first == 3);
+    CHECK_STR(a.first[0], "/Photos/2026");
+    CHECK_STR(a.first[1], "/Users/Ann");
+    CHECK_STR(a.first[2], "/x y");
+    CHECK(!rescue_first(&a, "a;b;c;d"));
+    memset(big, 'a', sizeof big - 1);
+    CHECK(!rescue_first(&a, big));
+}
+
 TEST(rescue) {
     RescueAsk a = { .target = "D:\\a \"b\".img", .depth = RESCUE_ALL };
     char *s = rescue_args(&a), t[400];
@@ -259,6 +274,7 @@ int main(void) {
     RUN(rows);
     RUN(filter);
     RUN(marks);
+    RUN(rescue_folders);
     RUN(many);
     RUN(real_engine);
     fx_end();

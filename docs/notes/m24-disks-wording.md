@@ -348,7 +348,7 @@ Tile in "Test": `Start check`, `Can a PC start from this disk?` The rows: `New P
 ## Primary or logical, and a copy as GPT
 
 - Tile in "Change": `Primary or logical`, `For an MBR disk with many partitions`. The end: `The partition is a logical one, with all its files.` The text tells that the number of the partition changes.
-- In "More options" of a clone and a restore of an MBR disk: `Partition table of the copy`: `MBR, as it is` · `GPT`. With GPT: `For disks above 2 TB and new PCs. A PC starts from the copy only with UEFI.` and
+- In "More options" of a clone and a restore of an MBR disk: `Partition table of the copy`: `MBR, as it is` · `GPT`. With GPT: `For disks above 2 TB and new PCs. A PC starts from the copy only with UEFI, and Windows or Linux on it can need new start files.` and
   `Add an empty partition for start files (260 MB)`.
 - A target with other sectors: `This target has sectors of 4096 bytes, and the source has 512. Conqueror can't copy NTFS to it. Leave out Data (D:), then copy its files.`
 

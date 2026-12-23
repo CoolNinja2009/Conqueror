@@ -671,7 +671,7 @@ static void style_body(void) {
             if (dk_chip(BARE_ID("cl_same"), "MBR, as it is", "MBR, as it is", !S.a.gpt, true, 0)) S.a.gpt = S.a.efi = false;
             if (dk_chip(BARE_ID("cl_gpt"), "GPT", "GPT", S.a.gpt, true, 0)) S.a.gpt = true;
         }
-        if (S.a.gpt) note("For disks above 2 TB and new PCs. A PC starts from the copy only with UEFI.");
+        if (S.a.gpt) note("For disks above 2 TB and new PCs. A PC starts from the copy only with UEFI, and Windows or Linux on it can need new start files.");
         if (S.a.gpt && !has) dk_check(BARE_ID("cl_efi"), "Add an empty partition for start files (260 MB)", &S.a.efi);
     }
     if (was == S.a.gpt && efi == S.a.efi) return;
@@ -689,6 +689,7 @@ static void options_body(void) {
         dk_check(BARE_ID("cl_check"), "Read the target again and check it at the end", &check);
         S.a.no_check = !check;
         if (!one_part()) dk_check(BARE_ID("cl_ids"), "New IDs, so both disks can stay connected", &S.a.new_ids);
+        dk_check(BARE_ID("cl_delta"), "Write only what changed, for a target that has an older copy", &S.a.delta);
         dk_check(BARE_ID("cl_all"), "Include empty space, for a later recovery of deleted files", &S.a.all);
         if (!S.a.all) dk_check(BARE_ID("cl_clean"), "Erase the empty space of the target, so no old files stay there", &S.a.clean);
         if (S.a.disk) dk_check(BARE_ID("cl_bad"), "Go on when a part can't be read", &S.a.skip_bad);
