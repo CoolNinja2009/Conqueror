@@ -1,0 +1,877 @@
+/* disks_native.c: the disks for the elevated helper (disks_engine.h): identities from an open handle, and the writes that
+ * partmove.exe cannot do: MBR tables, blank disks, a full erase, and the names and letters of all disks.
+ *
+ * The rules of each write in this file:
+ *   1. The caller has the identity that the user confirmed. wd_prove reads the disk again on the open handle and compares all of it:
+ *      the serial number, the model, the size, the device path, the GUID or signature and each partition. A difference stops the write.
+ *   2. The handle stays open during the write. Windows gives the number of a disk with an open handle to no other disk, so also a call
+ *      without our handle (FormatEx, WMI) works on the disk that we compared.
+ *   3. A volume is found by its place on that disk, never by its letter, and it is examined again right before the call.
+ *   4. Files that are open on the volume stop the write: the volume must accept a lock first.
+ *
+ * Why these calls: a table goes through the IOCTLs of the disk, so the write uses the handle that we compared. A format uses FormatEx of
+ * fmifs.dll, as Disk Management and partmove.exe do. Only the size of an NTFS partition uses WMI (MSFT_Partition): Windows moves the
+ * files out of the way there, and no IOCTL does that. */
+#define COBJMACROS
+#include "win.h"
+#include <winioctl.h>
+#include <cfgmgr32.h>
+#include <wbemidl.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "disks_engine.h"
+#include "../plat_safety.h"
+
+#define MIB (1024ull * 1024ull)
+#define MAX_VOLUMES 64
+
+struct WdDisk { HANDLE h; int number; bool write, removable; };
+
+/* ---- disks from a file, for the tests ------------------------------------------------------------------------------ */
+
+static wchar_t fixture[1024];
+
+void wd_fixture_init(void) {
+    fixture[0] = 0;
+    if (plat_is_elevated()) return;       /* this process can write to a disk: only the real disks count */
+    DWORD n = GetEnvironmentVariableW(L"CONQUEROR_DISKS_FIXTURE", fixture, 1000);
+    if (!n || n >= 1000) fixture[0] = 0;
+}
+
+bool wd_fixture(void) { return fixture[0] != 0; }
+
+static void fixture_note(const char *fmt, ...) {
+    wchar_t path[1100];
+    swprintf(path, 1100, L"%ls.log", fixture);
+    FILE *f = _wfopen(path, L"ab");
+    if (!f) return;
+    va_list a;
+    va_start(a, fmt);
+    vfprintf(f, fmt, a);
+    va_end(a);
+    fputc('\n', f);
+    fclose(f);
+}
+
+static JsonNode *fixture_read(void) {
+    FILE *f = _wfopen(fixture, L"rb");
+    if (!f) return NULL;
+    char *b = malloc(1 << 20);
+    size_t n = b ? fread(b, 1, 1 << 20, f) : 0;
+    fclose(f);
+    JsonNode *o = b ? json_parse(b, n) : NULL;
+    free(b);
+    return o;
+}
+
+static void text_of(const JsonNode *o, const char *key, char *out, size_t cap) {
+    const char *s = json_get_str(o, key);
+    snprintf(out, cap, "%s", s ? s : "");
+}
+
+static bool flag_of(const JsonNode *o, const char *key) {
+    const JsonNode *n = json_get(o, key);
+    return n && n->type == JSON_TRUE;
+}
+
+static DiskList *fixture_list(uint32_t *err) {
+    static const char *const styles[] = { "blank", "mbr", "gpt", "other" };
+    JsonNode *o = fixture_read();
+    const JsonNode *disks = json_get(o, "disks");
+    DiskList *l = calloc(1, sizeof *l);
+    int n = disks ? disks->count : 0;
+    if (l) l->disks = calloc((size_t)n + 1, sizeof *l->disks);
+    if (!o || !disks || !l || !l->disks) {
+        if (l) free(l->disks);
+        free(l);
+        json_free(o);
+        *err = ERROR_INVALID_DATA;
+        return NULL;
+    }
+    for (const JsonNode *j = disks->child; j; j = j->next) {
+        DiskInfo *d = &l->disks[l->count++];
+        char style[8], bus[16];
+        d->number = (int)json_get_num(j, "number", 0);
+        snprintf(d->path, sizeof d->path, "\\\\.\\PhysicalDrive%d", d->number);
+        d->size = (uint64_t)json_get_num(j, "size", 0);
+        d->sector = d->physical_sector = (uint32_t)json_get_num(j, "sector", 512);
+        text_of(j, "serial", d->serial, sizeof d->serial);
+        text_of(j, "model", d->model, sizeof d->model);
+        text_of(j, "guid", d->guid, sizeof d->guid);
+        text_of(j, "style", style, sizeof style);
+        text_of(j, "bus", bus, sizeof bus);
+        d->bus = !strcmp(bus, "usb") ? DISK_BUS_USB : !strcmp(bus, "sata") ? DISK_BUS_SATA : DISK_BUS_VIRTUAL;
+        d->style = DISK_OTHER;
+        for (int k = 0; k < 4; k++) if (!strcmp(style, styles[k])) d->style = (DiskStyle)k;
+        d->system = flag_of(j, "system");
+        d->read_only = flag_of(j, "read_only");
+        d->usable_start = MIB;
+        d->usable_end = d->size - MIB;
+        d->health.level = DISK_HEALTH_GOOD;
+        d->health.celsius = 30;
+        const JsonNode *parts = json_get(j, "parts");
+        if (!parts || !parts->count) continue;
+        d->parts = calloc((size_t)parts->count, sizeof *d->parts);
+        for (const JsonNode *q = d->parts ? parts->child : NULL; q; q = q->next) {
+            DiskPartInfo *p = &d->parts[d->n_parts++];
+            p->number = (int)json_get_num(q, "number", 0);
+            p->start = (uint64_t)json_get_num(q, "start", 0);
+            p->length = (uint64_t)json_get_num(q, "length", 0);
+            text_of(q, "guid", p->guid, sizeof p->guid);
+            text_of(q, "type", p->type, sizeof p->type);
+            text_of(q, "label", p->label, sizeof p->label);
+            text_of(q, "fs", p->fs, sizeof p->fs);
+            text_of(q, "mount", p->mount, sizeof p->mount);
+            p->system = flag_of(q, "system");
+            p->kind = DISK_PART_DATA;
+        }
+    }
+    json_free(o);
+    return l;
+}
+
+static bool fixture_id(int number, WdId *out) {
+    uint32_t err = 0;
+    DiskList *l = fixture_list(&err);
+    bool found = false;
+    for (int i = 0; l && i < l->count && !found; i++) {
+        const DiskInfo *d = &l->disks[i];
+        if (d->number != number) continue;
+        found = true;
+        memset(out, 0, sizeof *out);
+        out->number = number;
+        out->size = d->size;
+        out->sector = d->sector;
+        out->style = d->style;
+        memcpy(out->serial, d->serial, sizeof out->serial);
+        memcpy(out->model, d->model, sizeof out->model);
+        memcpy(out->guid, d->guid, sizeof out->guid);
+        for (int k = 0; k < d->n_parts && k < WD_ENTRIES; k++) {
+            const DiskPartInfo *p = &d->parts[k];
+            WdEntry *w = &out->e[out->n++];
+            w->number = (uint32_t)p->number;
+            w->start = p->start;
+            w->length = p->length;
+            wchar_t text[48];
+            CLSID g;
+            swprintf(text, 48, L"{%hs}", p->guid);
+            if (p->guid[0] && SUCCEEDED(CLSIDFromString(text, &g))) memcpy(w->id, &g, 16);
+            swprintf(text, 48, L"{%hs}", p->type);
+            if (!strncmp(p->type, "0x", 2)) w->type[0] = (uint8_t)strtoul(p->type, NULL, 16);
+            else if (SUCCEEDED(CLSIDFromString(text, &g))) memcpy(w->type, &g, 16);
+        }
+    }
+    if (l) plat_disks_free(l);
+    return found;
+}
+
+DiskList *wd_list(uint32_t *err) { return wd_fixture() ? fixture_list(err) : plat_disks_read(err); }
+
+/* ---- errors and small calls ---------------------------------------------------------------------------------------- */
+
+static bool fail_win(WdErr *e, const char *what, DWORD err) {
+    const char *code = err == ERROR_ACCESS_DENIED || err == ERROR_PRIVILEGE_NOT_HELD ? "denied"
+                     : err == ERROR_SHARING_VIOLATION || err == ERROR_LOCK_VIOLATION || err == ERROR_BUSY ? "locked"
+                     : err == ERROR_FILE_NOT_FOUND || err == ERROR_DEVICE_NOT_CONNECTED || err == ERROR_NO_SUCH_DEVICE ? "identity"
+                     : err == ERROR_CRC || err == ERROR_IO_DEVICE || err == ERROR_NOT_READY || err == ERROR_GEN_FAILURE ||
+                       err == ERROR_DEVICE_HARDWARE_ERROR || err == ERROR_WRITE_PROTECT ? "io" : "engine";
+    return wd_fail(e, code, "%s failed (Win32 error %lu)", what, err);
+}
+
+static bool ioctl(HANDLE h, DWORD code, const void *in, DWORD in_len, void *out, DWORD out_len, DWORD *got) {
+    DWORD n = 0;
+    if (!DeviceIoControl(h, code, (void *)in, in_len, out, out_len, &n, NULL)) return false;
+    if (got) *got = n;
+    return true;
+}
+
+/* The table as the bytes of a DRIVE_LAYOUT_INFORMATION_EX. A malloc block. */
+static uint8_t *read_layout(HANDLE h, DWORD *len, WdErr *e) {
+    for (DWORD cap = 32 * 1024; cap <= 1024 * 1024; cap *= 2) {
+        uint8_t *b = calloc(1, cap);
+        if (!b) { wd_fail(e, "engine", "Not enough memory."); return NULL; }
+        if (ioctl(h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, NULL, 0, b, cap, len)) return b;
+        DWORD err = GetLastError();
+        free(b);
+        if (err != ERROR_INSUFFICIENT_BUFFER && err != ERROR_MORE_DATA) { fail_win(e, "The read of the partition table", err); return NULL; }
+    }
+    wd_fail(e, "engine", "The partition table is too large.");
+    return NULL;
+}
+
+/* The interface path of the disk with this number: it has the connector (for example the USB port) of a disk without a serial number. */
+static void device_path(int number, char *out, size_t cap) {
+    static const GUID disk_class = { 0x53f56307, 0xb6bf, 0x11d0, { 0x94, 0xf2, 0x00, 0xa0, 0xc9, 0x1e, 0xfb, 0x8b } };
+    out[0] = 0;
+    ULONG len = 0;
+    if (CM_Get_Device_Interface_List_SizeW(&len, (GUID *)&disk_class, NULL, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS || !len)
+        return;
+    len += 1024;
+    wchar_t *list = calloc(len + 1, sizeof *list);
+    if (list && CM_Get_Device_Interface_ListW((GUID *)&disk_class, NULL, list, len, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) == CR_SUCCESS) {
+        for (const wchar_t *p = list; *p; p += wcslen(p) + 1) {
+            HANDLE h = CreateFileW(p, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+            if (h == INVALID_HANDLE_VALUE) continue;
+            STORAGE_DEVICE_NUMBER n;
+            bool same = ioctl(h, IOCTL_STORAGE_GET_DEVICE_NUMBER, NULL, 0, &n, sizeof n, NULL) && (int)n.DeviceNumber == number;
+            CloseHandle(h);
+            if (!same) continue;
+            if (!WideCharToMultiByte(CP_UTF8, 0, p, -1, out, (int)cap, NULL, NULL)) out[0] = 0;
+            break;
+        }
+    }
+    free(list);
+}
+
+/* ---- a disk --------------------------------------------------------------------------------------------------------- */
+
+WdDisk *wd_open(int number, bool write, WdErr *e) {
+    WdDisk *d = calloc(1, sizeof *d);
+    if (!d) { wd_fail(e, "engine", "Not enough memory."); return NULL; }
+    d->number = number;
+    d->write = write;
+    d->h = INVALID_HANDLE_VALUE;
+    if (wd_fixture()) {
+        WdId *id = malloc(sizeof *id);
+        bool there = id && fixture_id(number, id);
+        free(id);
+        if (there) return d;
+        free(d);
+        wd_fail(e, "identity", "The disk isn't connected any more.");
+        return NULL;
+    }
+    wchar_t path[64];
+    swprintf(path, 64, L"\\\\.\\PhysicalDrive%d", number);
+    d->h = CreateFileW(path, GENERIC_READ | (write ? GENERIC_WRITE : 0), FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (d->h == INVALID_HANDLE_VALUE) {
+        fail_win(e, "The open of the disk", GetLastError());
+        free(d);
+        return NULL;
+    }
+    return d;
+}
+
+void wd_close(WdDisk *d) {
+    if (!d) return;
+    if (d->h != INVALID_HANDLE_VALUE) CloseHandle(d->h);
+    free(d);
+}
+
+bool wd_read_id(WdDisk *d, WdId *out, WdErr *e) {
+    if (wd_fixture()) return fixture_id(d->number, out) || wd_fail(e, "identity", "The disk isn't connected any more.");
+    STORAGE_DEVICE_NUMBER num;
+    if (!ioctl(d->h, IOCTL_STORAGE_GET_DEVICE_NUMBER, NULL, 0, &num, sizeof num, NULL)) return fail_win(e, "The read of the disk number", GetLastError());
+    if ((int)num.DeviceNumber != d->number) return wd_fail(e, "identity", "The number of the disk changed.");
+    STORAGE_PROPERTY_QUERY q = { StorageDeviceProperty, PropertyStandardQuery, { 0 } };
+    uint8_t desc[1024];
+    DWORD got = 0;
+    if (!ioctl(d->h, IOCTL_STORAGE_QUERY_PROPERTY, &q, sizeof q, desc, sizeof desc, &got)) return fail_win(e, "The read of the disk name", GetLastError());
+    STORAGE_DEVICE_DESCRIPTOR sd;
+    if (got >= offsetof(STORAGE_DEVICE_DESCRIPTOR, RawPropertiesLength)) {
+        memcpy(&sd, desc, offsetof(STORAGE_DEVICE_DESCRIPTOR, RawPropertiesLength));
+        d->removable = sd.RemovableMedia != 0;
+    }
+    union { DISK_GEOMETRY_EX g; uint8_t b[256]; } geo;       /* also a new card in the same reader has a new size here */
+    if (!ioctl(d->h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, NULL, 0, &geo, sizeof geo, NULL)) return fail_win(e, "The read of the disk size", GetLastError());
+    DWORD len = 0;
+    uint8_t *layout = read_layout(d->h, &len, e);
+    if (!layout) return false;
+    bool ok = wd_id_from(d->number, (uint64_t)geo.g.DiskSize.QuadPart, geo.g.Geometry.BytesPerSector, desc, got, layout, len, out);
+    free(layout);
+    if (!ok) return wd_fail(e, "engine", "The partition table of the disk isn't valid.");
+    device_path(d->number, out->path, sizeof out->path);
+    return true;
+}
+
+bool wd_prove(WdDisk *d, const WdId *want, WdErr *e) {
+    WdId *now = malloc(sizeof *now);
+    if (!now) return wd_fail(e, "engine", "Not enough memory.");
+    bool ok = wd_read_id(d, now, e);
+    const char *diff = ok ? wd_id_diff(want, now) : NULL;
+    free(now);
+    return ok && (!diff || wd_fail(e, "identity", "The disk isn't the disk of the plan: the %s is different. Nothing was written.", diff));
+}
+
+/* ---- volumes -------------------------------------------------------------------------------------------------------- */
+
+typedef struct Vol { wchar_t name[64]; uint64_t start, length; bool spanned; } Vol;     /* name: "\\?\Volume{guid}\" */
+
+static HANDLE open_volume(const wchar_t *name, DWORD access) {
+    wchar_t dev[64];
+    size_t n = wcslen(name);
+    if (n < 2 || n >= 64) return INVALID_HANDLE_VALUE;
+    wcscpy(dev, name);
+    dev[n - 1] = 0;
+    return CreateFileW(dev, access, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+}
+
+/* The place of a volume on this disk. False: it has none there. */
+static bool place_of(const wchar_t *name, int disk, Vol *v) {
+    HANDLE h = open_volume(name, 0);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    union { VOLUME_DISK_EXTENTS x; uint8_t b[sizeof(VOLUME_DISK_EXTENTS) + 64 * sizeof(DISK_EXTENT)]; } u;
+    bool ok = ioctl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, NULL, 0, &u, sizeof u, NULL);
+    CloseHandle(h);
+    if (!ok) return false;
+    for (DWORD i = 0; i < u.x.NumberOfDiskExtents && i < 64; i++) {
+        if ((int)u.x.Extents[i].DiskNumber != disk) continue;
+        wcscpy(v->name, name);
+        v->start = (uint64_t)u.x.Extents[i].StartingOffset.QuadPart;
+        v->length = (uint64_t)u.x.Extents[i].ExtentLength.QuadPart;
+        v->spanned = u.x.NumberOfDiskExtents > 1;
+        return true;
+    }
+    return false;
+}
+
+static int volumes_of(int disk, Vol *out, int cap) {
+    wchar_t name[64];
+    int n = 0;
+    HANDLE f = FindFirstVolumeW(name, 64);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    do {
+        if (n < cap && place_of(name, disk, &out[n])) n++;
+    } while (FindNextVolumeW(f, name, 64));
+    FindVolumeClose(f);
+    return n;
+}
+
+/* The volume of a partition. wait_ms: for a partition that is new. */
+static bool find_volume(int disk, uint64_t start, uint64_t length, DWORD wait_ms, wchar_t out[64], WdErr *e) {
+    Vol *v = calloc(MAX_VOLUMES, sizeof *v);
+    if (!v) return wd_fail(e, "engine", "Not enough memory.");
+    bool found = false;
+    uint64_t end = GetTickCount64() + wait_ms;
+    for (;;) {
+        int n = volumes_of(disk, v, MAX_VOLUMES);
+        for (int i = 0; i < n && !found; i++)
+            if (v[i].start == start && v[i].length <= length && !v[i].spanned) { wcscpy(out, v[i].name); found = true; }
+        if (found || GetTickCount64() >= end) break;
+        Sleep(200);
+    }
+    free(v);
+    return found || wd_fail(e, "engine", "Windows has no volume for the partition.");
+}
+
+/* Right before a call by name: the volume is still at its place. */
+static bool same_volume(const wchar_t *name, int disk, uint64_t start, WdErr *e) {
+    Vol v = { 0 };
+    return (place_of(name, disk, &v) && v.start == start && !v.spanned) ||
+           wd_fail(e, "identity", "The volume of the partition changed. Nothing was written.");
+}
+
+static HANDLE lock_volume(const wchar_t *name, WdErr *e) {
+    HANDLE h = open_volume(name, GENERIC_READ | GENERIC_WRITE);
+    if (h == INVALID_HANDLE_VALUE) { fail_win(e, "The open of the volume", GetLastError()); return h; }
+    for (int i = 0;; i++) {
+        if (ioctl(h, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, NULL)) return h;
+        DWORD err = GetLastError();
+        if (i >= 20 || (err != ERROR_ACCESS_DENIED && err != ERROR_SHARING_VIOLATION)) {
+            wd_fail(e, "locked", "A program uses files on the partition (Win32 error %lu). Close it, then try again.", err);
+            CloseHandle(h);
+            return INVALID_HANDLE_VALUE;
+        }
+        Sleep(250);
+    }
+}
+
+/* Locks and dismounts each volume in the range. The handles stay open until unlock_all. */
+typedef struct Locks { HANDLE h[MAX_VOLUMES]; int n; } Locks;
+
+static void unlock_all(Locks *l) {
+    for (int i = 0; i < l->n; i++) CloseHandle(l->h[i]);
+    l->n = 0;
+}
+
+static bool lock_range(int disk, uint64_t start, uint64_t length, Locks *l, WdErr *e) {
+    l->n = 0;
+    Vol *v = calloc(MAX_VOLUMES, sizeof *v);
+    if (!v) return wd_fail(e, "engine", "Not enough memory.");
+    int n = volumes_of(disk, v, MAX_VOLUMES);
+    bool ok = n < MAX_VOLUMES || wd_fail(e, "engine", "The disk has too many volumes.");
+    for (int i = 0; ok && i < n; i++) {
+        if (v[i].start >= start + length || start >= v[i].start + v[i].length) continue;
+        if (v[i].spanned) { ok = wd_fail(e, "unsupported", "A volume uses more than one disk."); break; }
+        HANDLE h = lock_volume(v[i].name, e);
+        if (h == INVALID_HANDLE_VALUE) { ok = false; break; }
+        l->h[l->n++] = h;
+        if (!ioctl(h, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0, NULL)) ok = fail_win(e, "The dismount of the volume", GetLastError());
+    }
+    free(v);
+    if (!ok) unlock_all(l);
+    return ok;
+}
+
+static bool wide(const char *s, wchar_t *out, int cap) { return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, out, cap) > 0; }
+
+/* ---- names and letters ---------------------------------------------------------------------------------------------- */
+
+bool wd_label(WdDisk *d, const WdId *want, const WdPartRef *p, const char *label, WdErr *e) {
+    if (!wd_prove(d, want, e)) return false;
+    if (wd_fixture()) { fixture_note("label %d %d %s", d->number, p->number, label); return true; }
+    wchar_t name[64], text[128];
+    if (!wide(label, text, 128)) return wd_fail(e, "protocol", "The name isn't valid.");
+    if (!find_volume(d->number, p->start, p->length, 0, name, e) || !wd_prove(d, want, e) || !same_volume(name, d->number, p->start, e)) return false;
+    return SetVolumeLabelW(name, text) || fail_win(e, "The change of the name", GetLastError());
+}
+
+bool wd_letter_free(char letter) {
+    wchar_t dev[3] = { (wchar_t)letter, L':', 0 }, target[1024];
+    if (wd_fixture()) return letter != 'C';
+    /* also a drive of the network or of SUBST, and a letter that a disconnected drive still has in this session */
+    return !(GetLogicalDrives() >> (letter - 'A') & 1) && !QueryDosDeviceW(dev, target, 1024) && GetLastError() == ERROR_FILE_NOT_FOUND;
+}
+
+/* The letters of a volume, "" when none. */
+static void letters_of(const wchar_t *volume, char out[27]) {
+    wchar_t paths[2048];
+    DWORD got = 0;
+    int n = 0;
+    if (GetVolumePathNamesForVolumeNameW(volume, paths, 2048, &got))
+        for (const wchar_t *p = paths; *p; p += wcslen(p) + 1)
+            if (wcslen(p) == 3 && p[1] == L':' && n < 26) out[n++] = (char)towupper(p[0]);
+    out[n] = 0;
+}
+
+static bool set_letter(const wchar_t *volume, const char *letter, WdErr *e) {
+    char have[27];
+    letters_of(volume, have);
+    char use = 0;
+    if (!strcmp(letter, "auto")) {
+        if (have[0]) return true;
+        for (char c = 'D'; c <= 'Z' && !use; c++) if (wd_letter_free(c)) use = c;
+        if (!use) return wd_fail(e, "check", "No drive letter is free.");
+    } else if (strcmp(letter, "none")) {
+        use = letter[0];
+        if (!strchr(have, use) && !wd_letter_free(use)) return wd_fail(e, "check", "The drive letter %c: is in use.", use);
+    }
+    wchar_t root[4] = { (wchar_t)use, L':', L'\\', 0 };
+    if (use && !strchr(have, use) && !SetVolumeMountPointW(root, volume)) return fail_win(e, "The change of the drive letter", GetLastError());
+    for (const char *p = have; *p; p++) {
+        if (*p == use) continue;
+        root[0] = (wchar_t)*p;
+        wchar_t now[64];                 /* never remove a letter that another volume got in the meantime */
+        if (!GetVolumeNameForVolumeMountPointW(root, now, 64) || _wcsicmp(now, volume)) continue;
+        if (!DeleteVolumeMountPointW(root)) return fail_win(e, "The removal of the drive letter", GetLastError());
+    }
+    return true;
+}
+
+bool wd_letter(WdDisk *d, const WdId *want, const WdPartRef *p, const char *letter, WdErr *e) {
+    if (!wd_prove(d, want, e)) return false;
+    if (wd_fixture()) { fixture_note("letter %d %d %s", d->number, p->number, letter); return true; }
+    wchar_t name[64];
+    return find_volume(d->number, p->start, p->length, 0, name, e) && wd_prove(d, want, e) && same_volume(name, d->number, p->start, e) &&
+           set_letter(name, letter, e);
+}
+
+/* ---- format --------------------------------------------------------------------------------------------------------- */
+
+typedef void(WINAPI *FormatExFn)(PWSTR root, DWORD media, PWSTR fs, PWSTR label, BOOLEAN quick, DWORD cluster,
+                                 BOOLEAN(WINAPI *callback)(DWORD, DWORD, void *));
+
+/* The callback gets no pointer of the caller. One format runs at a time: the helper has one job, and one lock on the PC. */
+static struct { WdProgress fn; void *user; bool ended, ok; const char *why; } fmt_state;
+
+static BOOLEAN WINAPI on_format(DWORD command, DWORD modifier, void *info) {
+    (void)modifier;
+    switch (command) {
+    case 0:                                                  /* PROGRESS: percent */
+        if (info && fmt_state.fn) {
+            DWORD v = *(DWORD *)info;
+            fmt_state.fn(fmt_state.user, "format", v > 100 ? 100 : v, 100);
+        }
+        break;
+    case 6: fmt_state.why = "The rights aren't enough."; break;
+    case 7: fmt_state.why = "The partition can't have this file system."; break;
+    case 8: fmt_state.why = "Files are open on the partition."; break;
+    case 16: fmt_state.why = "The cluster size is too small."; break;
+    case 11:                                                 /* DONE: BOOLEAN */
+        fmt_state.ended = true;
+        fmt_state.ok = info && *(BOOLEAN *)info;
+        break;
+    default: break;
+    }
+    return TRUE;
+}
+
+static bool format_volume(WdDisk *d, const wchar_t *name, uint64_t start, const char *fs, const char *label, bool full, WdProgress fn, void *user,
+                          WdErr *e) {
+    HMODULE m = LoadLibraryExW(L"fmifs.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    FormatExFn format = m ? (FormatExFn)(void *)GetProcAddress(m, "FormatEx") : NULL;
+    wchar_t root[64], text[128];
+    wchar_t *system = !strcmp(fs, "NTFS") ? L"NTFS" : !strcmp(fs, "exFAT") ? L"EXFAT" : !strcmp(fs, "FAT32") ? L"FAT32" : NULL;
+    bool ok = true;
+    if (!format) ok = wd_fail(e, "engine", "Windows has no format function.");
+    else if (!system || !wide(label, text, 128)) ok = wd_fail(e, "protocol", "The name or the file system isn't valid.");
+    else if (!same_volume(name, d->number, start, e)) ok = false;
+    if (ok) {
+        wcscpy(root, name);
+        memset(&fmt_state, 0, sizeof fmt_state);
+        fmt_state.fn = fn;
+        fmt_state.user = user;
+        format(root, d->removable ? 11 : 12, system, text, !full, 0, on_format);       /* FMIFS_REMOVABLE, FMIFS_HARDDISK */
+        if (!fmt_state.ended || !fmt_state.ok) ok = wd_fail(e, "engine", "The format failed. %s", fmt_state.why ? fmt_state.why : "");
+    }
+    if (m) FreeLibrary(m);
+    if (!ok) return false;
+    wchar_t got[MAX_PATH + 1] = { 0 };
+    if (!GetVolumeInformationW(name, NULL, 0, NULL, NULL, NULL, got, MAX_PATH + 1) || _wcsicmp(got, system))
+        return wd_fail(e, "engine", "The new file system doesn't answer after the format.");
+    return true;
+}
+
+/* The type byte of an MBR partition follows its new file system. Windows does not need it, other systems do. */
+static void set_mbr_type(const wchar_t *name, uint8_t type) {
+    HANDLE h = open_volume(name, GENERIC_READ | GENERIC_WRITE);
+    if (h == INVALID_HANDLE_VALUE) return;
+    PARTITION_INFORMATION_EX now;
+    SET_PARTITION_INFORMATION_EX set;
+    memset(&set, 0, sizeof set);
+    set.PartitionStyle = PARTITION_STYLE_MBR;
+    set.Mbr.PartitionType = type;
+    if (ioctl(h, IOCTL_DISK_GET_PARTITION_INFO_EX, NULL, 0, &now, sizeof now, NULL) && now.PartitionStyle == PARTITION_STYLE_MBR &&
+        now.Mbr.PartitionType != type)
+        ioctl(h, IOCTL_DISK_SET_PARTITION_INFO_EX, &set, sizeof set, NULL, 0, NULL);
+    CloseHandle(h);
+}
+
+bool wd_format(WdDisk *d, const WdId *want, const WdPartRef *p, const char *fs, const char *label, bool full, WdProgress fn, void *user, WdErr *e) {
+    if (!wd_prove(d, want, e)) return false;
+    if (wd_fixture()) {
+        fixture_note("format %d %d %s %s", d->number, p->number, fs, label);
+        if (fn) fn(user, "format", 100, 100);
+        return true;
+    }
+    wchar_t name[64];
+    if (!find_volume(d->number, p->start, p->length, 0, name, e)) return false;
+    HANDLE lock = lock_volume(name, e);
+    if (lock == INVALID_HANDLE_VALUE) return false;
+    CloseHandle(lock);                                       /* FormatEx takes its own lock */
+    if (!wd_prove(d, want, e) || !format_volume(d, name, p->start, fs, label, full, fn, user, e)) return false;
+    if (want->style == DISK_MBR) set_mbr_type(name, wd_mbr_type(fs));
+    return true;
+}
+
+/* ---- tables --------------------------------------------------------------------------------------------------------- */
+
+static bool write_layout(WdDisk *d, uint8_t *layout, DWORD len, WdErr *e) {
+    if (!ioctl(d->h, IOCTL_DISK_SET_DRIVE_LAYOUT_EX, layout, len, NULL, 0, NULL)) return fail_win(e, "The write of the partition table", GetLastError());
+    ioctl(d->h, IOCTL_DISK_UPDATE_PROPERTIES, NULL, 0, NULL, 0, NULL);
+    return true;
+}
+
+bool wd_delete(WdDisk *d, const WdId *want, const WdPartRef *p, WdErr *e) {
+    if (want->style != DISK_MBR) return wd_fail(e, "unsupported", "Only an MBR partition is deleted here.");
+    if (!wd_prove(d, want, e)) return false;
+    if (wd_fixture()) { fixture_note("delete %d %d", d->number, p->number); return true; }
+    Locks l;
+    if (!lock_range(d->number, p->start, p->length, &l, e)) return false;
+    DWORD len = 0;
+    uint8_t *layout = NULL;
+    bool ok = wd_prove(d, want, e) && (layout = read_layout(d->h, &len, e)) != NULL && wd_mbr_remove(layout, len, p, e) && write_layout(d, layout, len, e);
+    free(layout);
+    unlock_all(&l);
+    if (!ok) return false;
+    WdId *now = malloc(sizeof *now);
+    ok = now && wd_read_id(d, now, e);
+    if (ok && wd_id_part(now, p)) ok = wd_fail(e, "engine", "The partition is still in the table.");
+    free(now);
+    return ok;
+}
+
+/* Finds, formats and names the volume of a partition that this process made. */
+static bool new_volume(WdDisk *d, const WdId *now, uint64_t start, const char *fs, const char *label, const char *letter, WdProgress fn, void *user,
+                       WdErr *e) {
+    const WdEntry *w = NULL;
+    for (int i = 0; i < now->n; i++) if (now->e[i].start == start) w = &now->e[i];
+    if (!w) return wd_fail(e, "engine", "The new partition isn't in the table.");
+    wchar_t name[64];
+    if (!find_volume(d->number, w->start, w->length, 20000, name, e)) return false;
+    /* Windows can open the new volume for a moment to look at it */
+    HANDLE lock = lock_volume(name, e);
+    if (lock == INVALID_HANDLE_VALUE) return false;
+    CloseHandle(lock);
+    return wd_prove(d, now, e) && format_volume(d, name, start, fs, label, false, fn, user, e) && set_letter(name, letter, e);
+}
+
+bool wd_create(WdDisk *d, const WdId *want, uint64_t start, uint64_t length, const char *fs, const char *label, const char *letter, WdProgress fn,
+               void *user, WdErr *e) {
+    if (want->style != DISK_MBR) return wd_fail(e, "unsupported", "Only an MBR partition is made here.");
+    if (!wd_prove(d, want, e)) return false;
+    if (wd_fixture()) { fixture_note("create %d %llu %llu %s %s %s", d->number, start, length, fs, label, letter); return true; }
+    DWORD len = 0;
+    uint8_t *layout = read_layout(d->h, &len, e);
+    bool ok = layout && wd_mbr_add(layout, len, want->size, want->sector, start, length, wd_mbr_type(fs), e) && wd_prove(d, want, e) &&
+              write_layout(d, layout, len, e);
+    free(layout);
+    if (!ok) return false;
+    WdId *now = malloc(sizeof *now);
+    ok = now && wd_read_id(d, now, e) && new_volume(d, now, start, fs, label, letter, fn, user, e);
+    free(now);
+    return ok;
+}
+
+/* ---- erase and set up ----------------------------------------------------------------------------------------------- */
+
+static bool zero_at(HANDLE h, uint64_t at, WdErr *e) {
+    void *b = VirtualAlloc(NULL, MIB, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!b) return wd_fail(e, "engine", "Not enough memory.");
+    LARGE_INTEGER to;
+    to.QuadPart = (LONGLONG)at;
+    DWORD done = 0;
+    bool ok = SetFilePointerEx(h, to, NULL, FILE_BEGIN) && WriteFile(h, b, (DWORD)MIB, &done, NULL) && done == MIB;
+    DWORD err = GetLastError();
+    VirtualFree(b, 0, MEM_RELEASE);
+    return ok || fail_win(e, "The erase of the old partition table", err);
+}
+
+bool wd_erase(WdDisk *d, const WdId *want, DiskStyle style, WdId *now, WdErr *e) {
+    if (!wd_prove(d, want, e)) return false;
+    if (style != DISK_GPT && style != DISK_MBR) return wd_fail(e, "protocol", "The style isn't valid.");
+    if (want->size < 16 * MIB || want->size % want->sector) return wd_fail(e, "check", "The disk is too small.");
+    if (wd_fixture()) {
+        fixture_note("erase %d %s", d->number, style == DISK_GPT ? "gpt" : "mbr");
+        if (now) *now = *want;
+        return true;
+    }
+    CREATE_DISK make;
+    memset(&make, 0, sizeof make);
+    WdId *id = malloc(sizeof *id);
+    if (!id) return wd_fail(e, "engine", "Not enough memory.");
+    GUID guid;
+    if (FAILED(CoCreateGuid(&guid))) { free(id); return wd_fail(e, "engine", "Windows made no new GUID."); }
+    if (style == DISK_GPT) {
+        make.PartitionStyle = PARTITION_STYLE_GPT;
+        make.Gpt.DiskId = guid;
+        make.Gpt.MaxPartitionCount = 128;
+    } else {
+        make.PartitionStyle = PARTITION_STYLE_MBR;
+        make.Mbr.Signature = guid.Data1 ? guid.Data1 : 1;
+    }
+    Locks l;
+    bool ok = lock_range(d->number, 0, want->size, &l, e);
+    if (ok) {
+        ok = wd_prove(d, want, e);
+        if (ok) {
+            /* the first and the last MB have both GPT tables and the marks of other systems, as "clean" of diskpart removes them */
+            if (!ioctl(d->h, IOCTL_DISK_DELETE_DRIVE_LAYOUT, NULL, 0, NULL, 0, NULL) && want->style != DISK_BLANK)
+                ok = fail_win(e, "The removal of the partition table", GetLastError());
+            uint64_t last = (want->size - MIB) / want->sector * want->sector;
+            ok = ok && zero_at(d->h, 0, e) && zero_at(d->h, last, e);
+            if (ok && !ioctl(d->h, IOCTL_DISK_CREATE_DISK, &make, sizeof make, NULL, 0, NULL))
+                ok = fail_win(e, "The write of the new partition table", GetLastError());
+        }
+        unlock_all(&l);
+    }
+    if (ok) {
+        ioctl(d->h, IOCTL_DISK_UPDATE_PROPERTIES, NULL, 0, NULL, 0, NULL);
+        ok = wd_read_id(d, id, e);
+    }
+    if (ok) {
+        /* the same device, and the table that this process made */
+        WdId *w = malloc(sizeof *w);
+        if (!w) ok = wd_fail(e, "engine", "Not enough memory.");
+        else {
+            *w = *want;
+            w->style = style;
+            w->n = 0;
+            w->signature = style == DISK_MBR ? make.Mbr.Signature : 0;
+            w->guid[0] = 0;
+            if (style == DISK_GPT)
+                snprintf(w->guid, sizeof w->guid, "%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x", (unsigned long)guid.Data1, guid.Data2,
+                         guid.Data3, guid.Data4[0], guid.Data4[1], guid.Data4[2], guid.Data4[3], guid.Data4[4], guid.Data4[5], guid.Data4[6],
+                         guid.Data4[7]);
+            const char *diff = wd_id_diff(w, id);
+            if (diff) ok = wd_fail(e, "identity", "The disk changed during the erase: the %s is different.", diff);
+        }
+        free(w);
+    }
+    if (ok && now) *now = *id;
+    free(id);
+    return ok;
+}
+
+static bool one_partition(WdDisk *d, const WdId *empty, const char *fs, uint64_t *start, WdErr *e) {
+    static const GUID basic_data = { 0xebd0a0a2, 0xb9e5, 0x4433, { 0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99, 0xc7 } };
+    DWORD len = 0;
+    uint8_t *b = read_layout(d->h, &len, e);
+    if (!b) return false;
+    DRIVE_LAYOUT_INFORMATION_EX *l = (DRIVE_LAYOUT_INFORMATION_EX *)b;
+    bool ok = true;
+    *start = MIB;
+    if (empty->style == DISK_GPT) {
+        uint64_t lo = (uint64_t)l->Gpt.StartingUsableOffset.QuadPart, hi = lo + (uint64_t)l->Gpt.UsableLength.QuadPart;
+        uint64_t end = (hi < empty->size ? hi : empty->size) / MIB * MIB;
+        GUID id;
+        if (l->PartitionStyle != PARTITION_STYLE_GPT || lo > MIB || end <= 2 * MIB || FAILED(CoCreateGuid(&id)))
+            ok = wd_fail(e, "engine", "The new partition table isn't valid.");
+        else {
+            l->PartitionCount = 1;
+            PARTITION_INFORMATION_EX *p = &l->PartitionEntry[0];
+            memset(p, 0, sizeof *p);
+            p->PartitionStyle = PARTITION_STYLE_GPT;
+            p->StartingOffset.QuadPart = (LONGLONG)MIB;
+            p->PartitionLength.QuadPart = (LONGLONG)(end - MIB);
+            p->PartitionNumber = 1;
+            p->RewritePartition = TRUE;
+            p->Gpt.PartitionType = basic_data;
+            p->Gpt.PartitionId = id;
+            wcscpy(p->Gpt.Name, L"Basic data partition");
+            len = sizeof *l;
+        }
+    } else {
+        uint64_t max = 0xFFFFFFFFull * empty->sector, end = (empty->size < max ? empty->size : max) / MIB * MIB;
+        ok = wd_mbr_add(b, len, empty->size, empty->sector, MIB, end - MIB, wd_mbr_type(fs), e);
+    }
+    ok = ok && wd_prove(d, empty, e) && write_layout(d, b, len, e);
+    free(b);
+    return ok;
+}
+
+bool wd_setup(WdDisk *d, const WdId *want, DiskStyle style, const char *fs, const char *label, WdProgress fn, void *user, WdErr *e) {
+    WdId *now = malloc(sizeof *now);
+    if (!now) return wd_fail(e, "engine", "Not enough memory.");
+    uint64_t start = 0;
+    bool ok = wd_erase(d, want, style, now, e);
+    if (ok && wd_fixture()) fixture_note("setup %d %s %s", d->number, fs, label);
+    else ok = ok && one_partition(d, now, fs, &start, e) && wd_read_id(d, now, e) && new_volume(d, now, start, fs, label, "auto", fn, user, e);
+    free(now);
+    return ok;
+}
+
+/* ---- the size of an NTFS partition (WMI) ---------------------------------------------------------------------------- */
+
+typedef struct Wmi { IWbemLocator *loc; IWbemServices *svc; IWbemClassObject *part; BSTR path; bool com; } Wmi;
+
+static void wmi_close(Wmi *w) {
+    if (w->path) SysFreeString(w->path);
+    if (w->part) IWbemClassObject_Release(w->part);
+    if (w->svc) IWbemServices_Release(w->svc);
+    if (w->loc) IWbemLocator_Release(w->loc);
+    if (w->com) CoUninitialize();
+    memset(w, 0, sizeof *w);
+}
+
+/* A number of WMI: 64-bit values are texts. */
+static bool wmi_num(IWbemClassObject *o, const wchar_t *name, uint64_t *out) {
+    VARIANT v;
+    VariantInit(&v);
+    bool ok = SUCCEEDED(IWbemClassObject_Get(o, name, 0, &v, NULL, NULL));
+    if (ok && v.vt == VT_BSTR && v.bstrVal && v.bstrVal[0] >= L'0' && v.bstrVal[0] <= L'9') *out = _wcstoui64(v.bstrVal, NULL, 10);
+    else if (ok && v.vt == VT_I4) *out = (uint32_t)v.lVal;
+    else ok = false;
+    VariantClear(&v);
+    return ok;
+}
+
+/* The MSFT_Partition of the partition, at the place that the caller compared. */
+static bool wmi_open(Wmi *w, int disk, const WdPartRef *p, WdErr *e) {
+    memset(w, 0, sizeof *w);
+    HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    w->com = SUCCEEDED(hr);
+    wchar_t text[160];
+    swprintf(text, 160, L"SELECT * FROM MSFT_Partition WHERE DiskNumber=%d AND PartitionNumber=%d", disk, p->number);
+    BSTR ns = SysAllocString(L"ROOT\\Microsoft\\Windows\\Storage"), wql = SysAllocString(L"WQL"), query = SysAllocString(text);
+    IEnumWbemClassObject *en = NULL;
+    hr = ns && wql && query ? CoCreateInstance(&CLSID_WbemLocator, NULL, CLSCTX_INPROC_SERVER, &IID_IWbemLocator, (void **)&w->loc) : E_OUTOFMEMORY;
+    if (SUCCEEDED(hr)) hr = IWbemLocator_ConnectServer(w->loc, ns, NULL, NULL, NULL, WBEM_FLAG_CONNECT_USE_MAX_WAIT, NULL, NULL, &w->svc);
+    if (SUCCEEDED(hr)) hr = CoSetProxyBlanket((IUnknown *)w->svc, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, NULL, RPC_C_AUTHN_LEVEL_PKT_PRIVACY,
+                                              RPC_C_IMP_LEVEL_IMPERSONATE, NULL, EOAC_NONE);
+    if (SUCCEEDED(hr)) hr = IWbemServices_ExecQuery(w->svc, wql, query, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, NULL, &en);
+    ULONG n = 0;
+    if (SUCCEEDED(hr)) hr = IEnumWbemClassObject_Next(en, 60000, 1, &w->part, &n);
+    if (en) IEnumWbemClassObject_Release(en);
+    SysFreeString(ns);
+    SysFreeString(wql);
+    SysFreeString(query);
+    if (FAILED(hr) || !n) {
+        w->part = n ? w->part : NULL;
+        wmi_close(w);
+        return wd_fail(e, "engine", "Windows doesn't answer about the partition (0x%08lx).", (unsigned long)hr);
+    }
+    uint64_t start = 0, length = 0;
+    VARIANT v;
+    VariantInit(&v);
+    bool same = wmi_num(w->part, L"Offset", &start) && wmi_num(w->part, L"Size", &length) && start == p->start && length == p->length;
+    if (SUCCEEDED(IWbemClassObject_Get(w->part, L"__PATH", 0, &v, NULL, NULL)) && v.vt == VT_BSTR) w->path = SysAllocString(v.bstrVal);
+    VariantClear(&v);
+    if (same && w->path) return true;
+    wmi_close(w);
+    return wd_fail(e, "identity", "The partition isn't at its place any more.");
+}
+
+/* Calls a method of the partition. size 0: no arguments. out (can be NULL) gets the answer. */
+static bool wmi_call(Wmi *w, const wchar_t *method, uint64_t size, IWbemClassObject **out, WdErr *e) {
+    IWbemClassObject *cls = NULL, *sig = NULL, *in = NULL, *answer = NULL;
+    BSTR name = SysAllocString(method), cname = SysAllocString(L"MSFT_Partition");
+    HRESULT hr = S_OK;
+    if (size) {
+        hr = IWbemServices_GetObject(w->svc, cname, 0, NULL, &cls, NULL);
+        if (SUCCEEDED(hr)) hr = IWbemClassObject_GetMethod(cls, method, 0, &sig, NULL);
+        if (SUCCEEDED(hr)) hr = IWbemClassObject_SpawnInstance(sig, 0, &in);
+        if (SUCCEEDED(hr)) {
+            wchar_t num[32];
+            swprintf(num, 32, L"%llu", (unsigned long long)size);
+            VARIANT v;
+            v.vt = VT_BSTR;
+            v.bstrVal = SysAllocString(num);
+            hr = IWbemClassObject_Put(in, L"Size", 0, &v, 0);
+            VariantClear(&v);
+        }
+    }
+    if (SUCCEEDED(hr)) hr = IWbemServices_ExecMethod(w->svc, w->path, name, 0, NULL, in, &answer, NULL);
+    uint64_t code = 0;
+    bool ok = SUCCEEDED(hr) && answer && wmi_num(answer, L"ReturnValue", &code) && code == 0;
+    if (!ok) {
+        const char *word = code == 40001 || hr == E_ACCESSDENIED || hr == (HRESULT)0x80041003 ? "denied"
+                         : code == 42008 || code == 42002 ? "locked" : "engine";
+        wd_fail(e, word, "Windows didn't change the size of the partition (0x%08lx, code %llu).", (unsigned long)hr, (unsigned long long)code);
+    }
+    if (ok && out) { *out = answer; answer = NULL; }
+    if (answer) IWbemClassObject_Release(answer);
+    if (in) IWbemClassObject_Release(in);
+    if (sig) IWbemClassObject_Release(sig);
+    if (cls) IWbemClassObject_Release(cls);
+    SysFreeString(name);
+    SysFreeString(cname);
+    return ok;
+}
+
+bool wd_resize_range(WdDisk *d, const WdId *want, const WdPartRef *p, uint64_t *min, uint64_t *max, WdErr *e) {
+    if (!wd_prove(d, want, e)) return false;
+    if (wd_fixture()) { *min = p->length / 2; *max = p->length * 2; return true; }
+    Wmi w;
+    IWbemClassObject *a = NULL;
+    if (!wmi_open(&w, d->number, p, e)) return false;
+    bool ok = wmi_call(&w, L"GetSupportedSize", 0, &a, e);
+    if (ok && (!wmi_num(a, L"SizeMin", min) || !wmi_num(a, L"SizeMax", max))) ok = wd_fail(e, "engine", "Windows gave no range for the partition.");
+    if (a) IWbemClassObject_Release(a);
+    wmi_close(&w);
+    return ok;
+}
+
+bool wd_resize(WdDisk *d, const WdId *want, const WdPartRef *p, uint64_t size, WdErr *e) {
+    uint64_t min = 0, max = 0;
+    if (!wd_resize_range(d, want, p, &min, &max, e)) return false;
+    if (size < min || size > max) return wd_fail(e, "check", "The size isn't in the range that the partition permits now.");
+    if (wd_fixture()) { fixture_note("resize %d %d %llu", d->number, p->number, size); return true; }
+    Wmi w;
+    if (!wmi_open(&w, d->number, p, e)) return false;
+    bool ok = wd_prove(d, want, e) && wmi_call(&w, L"Resize", size, NULL, e);
+    wmi_close(&w);
+    if (!ok) return false;
+    WdId *now = malloc(sizeof *now);
+    ok = now && wd_read_id(d, now, e);
+    bool there = false;
+    for (int i = 0; ok && i < now->n; i++) {
+        /* Windows can round the size to a cluster */
+        uint64_t len = now->e[i].length, off = len > size ? len - size : size - len;
+        there = there || (now->e[i].start == p->start && off < MIB);
+    }
+    free(now);
+    return ok && (there || wd_fail(e, "engine", "The partition doesn't have the new size."));
+}

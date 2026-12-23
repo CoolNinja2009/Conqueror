@@ -1,0 +1,92 @@
+Plan a clone for a target that has partitions (--plan-used-target).
+
+Conqueror erases the target right before the clone. The dry run before it must already examine the source and the
+sizes. The flag has no effect with --apply: a clone still needs an empty target.
+
+diff --git a/docs/json-protocol.md b/docs/json-protocol.md
+index d2a48fd..a8eaa47 100644
+--- a/docs/json-protocol.md
++++ b/docs/json-protocol.md
+@@ -41,7 +41,8 @@ The machine interface of `partmove` and `ssdclone`, for the GUI (`GUI-SPEC.md`,
+   `target` of the confirmed plan. The command compares it before the confirmation, on each write
+   handle, and again right before the first write; on a difference it writes nothing. `resume` may
+   omit it: its journal names the disk GUID and the partition GUID. `ssdclone clone` also takes
+-  `--expect-source`, in the same form.
++  `--expect-source`, in the same form. `ssdclone clone --plan-used-target` without `--apply` also plans
++  for a target that has partitions, for a caller that erases it first; an apply never accepts it.
+ - `--stdin-stop` is a global flag: the end of standard input (a pipe that the caller closes) asks
+   the run to stop. A copy stops after the current block, an `allocate` also between two steps, and
+   the last line is `{"event":"stopped","resumable":true|false}` with exit code 98. `true`: the
+diff --git a/src/bin/ssdclone.rs b/src/bin/ssdclone.rs
+index ea55f9f..cc36e54 100644
+--- a/src/bin/ssdclone.rs
++++ b/src/bin/ssdclone.rs
+@@ -66,6 +66,7 @@ fn main() {
+                     decrypt: flag("--decrypt"),
+                     expected_device,
+                     expected_source,
++                    plan_used_target: flag("--plan-used-target"),
+                 },
+             )),
+             _ => Err("bad disk number".into()),
+@@ -136,6 +137,7 @@ struct Opts {
+     decrypt: bool,
+     expected_device: Option<confirm::ExpectedDevice>,
+     expected_source: Option<confirm::ExpectedDevice>,
++    plan_used_target: bool,
+ }
+ 
+ enum Src {
+@@ -388,7 +390,8 @@ fn cmd_clone(src_no: u32, dst_no: u32, o: Opts) -> Result<(), String> {
+     // the target must be truly empty: a Linux/NAS/Storage Spaces disk shows no Windows
+     // volumes but still has partition entries worth refusing to overwrite
+     let (style, parts) = dst.partition_map().map_err(|e| format!("cannot read the target's partition table: {e}"))?;
+-    if !parts.is_empty() {
++    // --plan-used-target: a plan for a target that the caller will erase before the clone. It never applies.
++    if !parts.is_empty() && (apply || !o.plan_used_target) {
+         let name = |s: u32| match s {
+             0 => "MBR",
+             1 => "GPT",
+diff --git a/src/clone_identity_tests.rs b/src/clone_identity_tests.rs
+index cf17b67..798dbb6 100644
+--- a/src/clone_identity_tests.rs
++++ b/src/clone_identity_tests.rs
+@@ -51,6 +51,7 @@ fn clone(dst: Option<String>, src: Option<String>) -> Result<(), String> {
+             decrypt: false,
+             expected_device: parse(dst),
+             expected_source: parse(src),
++            plan_used_target: false,
+         },
+     )
+ }
+@@ -91,5 +92,30 @@ fn a_clone_writes_only_to_the_expected_disk() {
+         assert!(e.contains("source"), "source {what}: {e}");
+         assert!(fake::writes().is_empty(), "source {what}: {:?}", fake::writes());
+     }
++
++    // --plan-used-target: only the dry run accepts a target that has partitions
++    let used = || {
++        let mut w = world();
++        let part = w[0].1.parts[0].clone();
++        w[1].1.parts.push(part);
++        w
++    };
++    let opts = |apply, plan_used_target, e: Option<String>, s: Option<String>| crate::Opts {
++        apply,
++        vss: true,
++        verify: true,
++        strict: false,
++        grow_c: false,
++        decrypt: false,
++        expected_device: e.map(|e| ExpectedDevice::parse(&e).unwrap()),
++        expected_source: s.map(|e| ExpectedDevice::parse(&e).unwrap()),
++        plan_used_target,
++    };
++    fake::reset(used());
++    let (src, dst) = (fake::expectation(3), fake::expectation(4));
++    assert!(crate::cmd_clone(3, 4, opts(false, false, None, None)).unwrap_err().contains("wipe it first"));
++    crate::cmd_clone(3, 4, opts(false, true, None, None)).unwrap();
++    assert!(crate::cmd_clone(3, 4, opts(true, true, Some(dst), Some(src))).unwrap_err().contains("wipe it first"));
++    assert!(fake::writes().is_empty());
+     let _ = std::fs::remove_file(log);
+ }
