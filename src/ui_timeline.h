@@ -7,7 +7,9 @@
 #include "app.h"
 
 /* ui_main(), before the folder: the strip, when the tab shows a folder in a repository. */
-void ui_timeline_strip(Tab *t);
+bool ui_timeline_strip(Tab *t);         /* false: it drew nothing (no repository, or the storage graph has the row) */
+/* The root of the repository of tab t. False without one. */
+bool ui_timeline_root(const Tab *t, wchar_t *root, int cap);
 /* The first call of ui_overlays(): the canvas of the marks, the peek card and the menu of the strip.
  * It draws nothing in a frame without a call of ui_timeline_strip (Clean, Compare, the Editor and other full views). */
 void ui_timeline_overlay(void);

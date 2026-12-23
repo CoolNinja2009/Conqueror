@@ -57,6 +57,13 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:tab window` | Moves the active tab into a new window. |  |  |
 | `:tab reopen` | Opens the tab that you closed last. | Ctrl+Shift+T |  |
 | `:go home` | Shows Home. |  |  |
+| `:storage [open / show / hide]` | Shows or hides the graph of the used space above the file list. `:storage open` opens the large view. | Ctrl+Shift+U |  |
+| `:storage of [folder]` | Opens the storage graph of a folder or a drive in the large view. |  |  |
+| `:storage calculate` | Reads the dates of the files again and makes a new estimate of the past. |  |  |
+| `:storage track` | Turns a daily record of the size of this folder on or off. |  |  |
+| `:storage limit <size>` | Tells you when this folder or drive passes a size, for example `500GB`. `0` removes the limit. |  |  |
+| `:storage export [folder]` | Saves the period on the screen as a table (CSV) in a folder. |  |  |
+| `:storage clear` | Removes the recorded sizes of all folders and drives. Your limits and notes stay. |  |  |
 | `:repos [name]` | Shows your Git repositories on Home, or opens the one you name. |  |  |
 | `:repos remove [folder]` | Removes the repository of this folder, or of the folder you name, from Home. Its files stay. |  |  |
 | `:go pc` | Shows This PC. |  |  |

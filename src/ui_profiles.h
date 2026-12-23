@@ -24,6 +24,7 @@ bool ui_profiles_run(int id, const char *const *argv, int argc);    /* the comma
 /* ---- ui_setup.c: what the user sees ---- */
 
 const char *ui_profile_name(ProfileId p);                           /* "Media fan" */
+void ui_profile_names(ProfileSet set, char *out, size_t cap);      /* "Programmer, Gamer and Power user" */
 void ui_setup_open(void);
 bool ui_setup_open_now(void);
 void ui_setup_sheet(void);

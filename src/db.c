@@ -272,6 +272,41 @@ static const Migration migrations[] = {
       "  read_at   INTEGER NOT NULL,"
       "  PRIMARY KEY (volume, file_id)"
       ") WITHOUT ROWID;" },
+    { 18, "storage_graph",
+      /* The storage graph (storescan.c). key: "vol:<volume>", "dir:<volume>:<file id>" or "pc". Times are unix seconds.
+       * source: 0 an estimate from the file dates, 1 a recorded value. storage_parts: the size of a subfolder each time
+       * that it changed (name '': the files directly in the folder). */
+      "CREATE TABLE storage_points ("
+      "  key    TEXT    NOT NULL,"
+      "  at     INTEGER NOT NULL,"
+      "  used   INTEGER NOT NULL,"
+      "  total  INTEGER NOT NULL DEFAULT 0,"
+      "  files  INTEGER NOT NULL DEFAULT 0,"
+      "  source INTEGER NOT NULL DEFAULT 1,"
+      "  PRIMARY KEY (key, at)"
+      ") WITHOUT ROWID;"
+      "CREATE TABLE storage_parts ("
+      "  key   TEXT    NOT NULL,"
+      "  at    INTEGER NOT NULL,"
+      "  name  TEXT    NOT NULL,"
+      "  bytes INTEGER NOT NULL,"
+      "  delta INTEGER NOT NULL,"
+      "  PRIMARY KEY (key, at, name)"
+      ") WITHOUT ROWID;"
+      "CREATE TABLE storage_places ("
+      "  key        TEXT    PRIMARY KEY,"
+      "  path       TEXT    NOT NULL,"
+      "  tracked    INTEGER NOT NULL DEFAULT 0,"
+      "  size_limit INTEGER NOT NULL DEFAULT 0,"
+      "  scanned_at INTEGER NOT NULL DEFAULT 0,"
+      "  seen_at    INTEGER NOT NULL DEFAULT 0"
+      ") WITHOUT ROWID;"
+      "CREATE TABLE storage_notes ("
+      "  key  TEXT    NOT NULL,"
+      "  at   INTEGER NOT NULL,"
+      "  text TEXT    NOT NULL,"
+      "  PRIMARY KEY (key, at)"
+      ") WITHOUT ROWID;" },
 };
 
 

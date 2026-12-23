@@ -11,6 +11,13 @@
 bool plat_reparse_is_name_surrogate(uint32_t tag) { return IsReparseTagNameSurrogate(tag) != 0; }
 
 uint32_t plat_attrs(const PlatChar *path) { return GetFileAttributesW(path); }
+
+uint64_t plat_file_disk_size(const PlatChar *path, uint64_t size) {
+    DWORD hi = 0, lo = GetCompressedFileSizeW(path, &hi);
+    if (lo == INVALID_FILE_SIZE && GetLastError() != NO_ERROR) return size;
+    uint64_t used = (uint64_t)hi << 32 | lo;
+    return used < size ? used : size;
+}
 bool plat_set_attrs(const PlatChar *path, uint32_t attrs) { return SetFileAttributesW(path, attrs) != 0; }
 
 bool plat_stat(const PlatChar *path, PlatStat *out) {

@@ -971,3 +971,11 @@ Owner request, 2026-12-23: our own UI, with disk-manage below it on Windows and 
 - [ ] `[claude]` **Linux.** Steps 7 and 8: UDisks2, `partclone`, and a trial of the move engine.
 - [ ] `[claude]` **macOS.** Step 9: `diskutil`. It waits for the end of the hold of the port.
 - [ ] `[claude]` **Checks on real hardware.** A spare SSD and a USB stick from the owner (section 10).
+
+### Milestone 25: Storage graph
+
+Owner request, 2026-12-23. The plan is `docs/plans/m25-storage-graph.md`.
+
+- [x] `[claude]` **Storage graph.** The strip, the drop-down with the Git timeline, the large view, the record, the commands and the settings.
+- [ ] `[claude]` **Checks on Linux.** Build `master` in the Arch VM, run the tests and look at captures.
+- [ ] `[claude]` **Checks with a real record.** Look at the solid line, "Removed" and the daily record after some days of use.
