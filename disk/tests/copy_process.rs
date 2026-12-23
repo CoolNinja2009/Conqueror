@@ -1,60 +1,9 @@
 //! The real program, killed at moments that nothing chooses, then started again.
 mod copy_common;
+use copy_common::program::Program;
 use copy_common::*;
-use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{channel, Receiver};
+use serde_json::json;
 use std::time::{Duration, Instant};
-
-struct Program {
-    child: Child,
-    input: ChildStdin,
-    events: Receiver<Value>,
-}
-impl Drop for Program {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-impl Program {
-    fn start(env: &Env) -> Program {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_ConquerorDisk")).arg("copy").arg("--jobs").arg(env.path("jobs")).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-        let input = child.stdin.take().unwrap();
-        let output = BufReader::new(child.stdout.take().unwrap());
-        let (send, events) = channel();
-        std::thread::spawn(move || {
-            for line in output.lines().map_while(Result::ok) {
-                if send.send(serde_json::from_str(&line).unwrap()).is_err() {
-                    break;
-                }
-            }
-        });
-        let p = Program { child, input, events };
-        assert_eq!(p.next()["event"], "ready");
-        p
-    }
-    fn next(&self) -> Value {
-        self.events.recv_timeout(Duration::from_secs(10)).expect("no answer")
-    }
-    fn send(&mut self, op: &str, args: Value) {
-        writeln!(self.input, "{}", json!({"v": 1, "id": 1, "req": "read", "op": op, "args": args})).unwrap();
-    }
-    fn answer(&mut self, op: &str, args: Value) -> (Vec<Value>, Value) {
-        self.send(op, args);
-        let mut rows = Vec::new();
-        loop {
-            let e = self.next();
-            match e["event"].as_str() {
-                Some("row") => rows.push(e),
-                Some("done" | "error" | "stopped") => return (rows, e),
-                _ => {}
-            }
-        }
-    }
-}
 
 #[test]
 fn kills_at_random_moments_lose_nothing() {
