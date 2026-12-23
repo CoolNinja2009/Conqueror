@@ -248,6 +248,15 @@ static const Migration migrations[] = {
       "  digest     TEXT    NOT NULL,"
       "  PRIMARY KEY (plugin, command)"
       ") WITHOUT ROWID;" },
+    { 16, "repositories",
+      /* The Git repositories that a tab opened, for Home (repos.c). norm: the root in lower case. Times are ms since
+       * 1970. removed_at: the user removed it from the list; a later used_at brings it back. */
+      "CREATE TABLE repositories ("
+      "  norm       TEXT    PRIMARY KEY,"
+      "  root       TEXT    NOT NULL,"
+      "  used_at    INTEGER NOT NULL DEFAULT 0,"
+      "  removed_at INTEGER NOT NULL DEFAULT 0"
+      ") WITHOUT ROWID;" },
 };
 
 

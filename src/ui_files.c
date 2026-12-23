@@ -25,6 +25,7 @@
 #include "ui_commands.h"
 #include "ui_tags.h"
 #include "ui_git.h"
+#include "ui_repos.h"
 #include "ui_plugins.h"
 #include "ui_safety.h"
 #include "db.h"
@@ -1871,6 +1872,7 @@ void ui_places(Tab *t) {
             }
             if (do_drives && dn == 0) bare_text("Reading drives", .font = app.font, .size = L.font, .color = L.faint);
             bare_box(.height = 6);
+            if (!do_drives) ui_repos_home(t, w);
         }
     }
 }
