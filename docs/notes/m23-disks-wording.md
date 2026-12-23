@@ -45,28 +45,33 @@ A line about a loss tells the drive, its size and the disk, and that there is no
 
 | Reason | Text |
 | --- | --- |
-| The system disk | `This PC runs from this disk, so it stays as it is.` |
-| A start partition | `This PC starts from this partition, so it stays as it is.` |
-| Locked | `This drive is locked. Unlock it first.` |
+| Another part of the system disk | `This PC runs from this disk, so it stays as it is.` |
+| A partition of the running system | `This PC needs this partition to start, so it stays as it is.` |
+| Locked | `This drive is locked. Unlock it first.` · full disk: `A drive on this disk is locked. Unlock it first.` |
 | Blank disk | `Set up this disk first.` |
-| Layout of the disk | `Conqueror can't change disks with this layout.` |
+| MBR | `This works only on disks with the GPT layout. This disk has MBR.` |
+| Another layout | `The system manages this disk, so Conqueror can't change it.` |
 | File system | `This doesn't work with {fs}.` · `This partition has no file system.` |
 | Kind of partition | `The system needs this partition, so it stays as it is.` |
 | Space | `There isn't enough space for this.` · more space: `No other partition on this disk has space to give.` |
-| Read-only | `This disk is read-only.` |
+| Read-only | `This disk is read-only.` · `This disk is offline.` |
 | No identity | `This disk has no serial number, so a mix-up is possible. You can only set it up.` |
-| Unfinished job | `A job on this disk didn't finish. Continue it first.` |
+| Unfinished job | `A job on this disk didn't finish. Continue it first.` · disk not known: `A disk job didn't finish, and its disk isn't known. So no disk can change now.` |
 | No engine | `A part of Conqueror is missing. Install Conqueror again.` · Linux: `Install {package} to do this.` |
+| A disk that can't be read | `Conqueror can't read this disk, so it can't change it.` |
+| Wrong selection | `Select a partition first.` · `Select unallocated space first.` · `Select a partition or unallocated space first.` |
 | Not on this system | `This isn't available on this system.` |
-| Disk job | `Another disk job is running. Wait until it finishes.` |
-| Other jobs | `Files are being copied. Wait until the copy finishes.` · `{name} is still being copied. Wait until the copy finishes.` · `An archive job is running. Wait until it finishes.` · `A video is being exported. Wait until the export finishes.` |
+| Disk job | `Another disk job is running. Wait until it finishes.` · eject: `A disk job is running. Wait until it finishes.` |
+| Other jobs | `Files are being copied. Wait until the copy finishes.` · `Files are being deleted. Wait until it finishes.` · `{name} is still being copied. Wait until the copy finishes.` · `An archive job is running. Wait until it finishes.` · `A video is being exported. Wait until the export finishes.` |
 
 ## Unfinished job
 
 | Where | Text |
 | --- | --- |
-| Banner | `A disk job didn't finish. Continue it before you change this disk.` · button `Continue` |
-| Banner, bad journal | `A disk job didn't finish, and its record can't be read. Don't change this disk before you copy your files from it.` |
+| Banner | `A disk job on {disk} didn't finish ({n} of {n} steps). Continue it before you change this disk.` · a move: `({size} of {size})` · button `Continue` |
+| Banner, bad record | `A disk job on {disk} didn't finish, and its record can't be read. Copy your files from this disk before you use it again.` |
+| Banner, disk not known | `A disk job didn't finish, and Conqueror can't tell which disk it changed. Copy the files that you want to keep before you use a disk again.` |
+| Banner, disk not connected | `A disk job didn't finish, and its disk isn't connected. Connect it to continue.` |
 | Toast at the start | `A disk job didn't finish.` · button `Show` |
 
 ## Health
@@ -164,7 +169,10 @@ A line about a loss tells the drive, its size and the disk, and that there is no
 | `denied` | `The system didn't allow the change.` |
 | `unsupported` | `This disk can't do that.` |
 | `io` | `The disk couldn't read or write some data. It may be failing, so copy your files from it.` |
-| `engine`, `protocol`, unknown | `The disk job failed.` |
+| others | before the start: `Couldn't check the disk. Nothing changed.` · after it: `The disk job failed.` |
+| `protocol`, after the start | `Conqueror lost the connection to the disk job, so the result isn't known. Look at the disk before you use it.` |
+| `identity`, after the start | `The disk changed or was replaced, so the job stopped. Look at the disk before you use it.` |
+| `check`, after the start | `A check failed, so the job stopped. Look at the disk before you use it.` |
 
 ### Close the window during a job
 

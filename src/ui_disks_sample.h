@@ -2,10 +2,10 @@
  *
  * CONQUEROR_DISKS_SAMPLE=<words> turns it on. Then ui_disks.c reads no disk and opens no session. The words, separated by spaces:
  *   normal, many, empty, error, loading   the list
- *   left, unreadable                      an unfinished job, with or without a readable record
+ *   left, unreadable, unknown             an unfinished job: with a record, with a bad record, on a disk that is not known
  *   noengine                              no engine on this PC
  *   fail                                  the plan has checks that fail
- *   ioerror                               the job stops with an error
+ *   ioerror, lost                         the job stops with an error, or its session ends without an answer
  *   slow                                  the job stays at 42% */
 #ifndef CONQUEROR_UI_DISKS_SAMPLE_H
 #define CONQUEROR_UI_DISKS_SAMPLE_H
