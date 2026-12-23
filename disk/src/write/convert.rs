@@ -194,13 +194,22 @@ fn fat32(dev: Arc<dyn Dev>, volume: &fat::Fat, wanted: &Wanted, to: u32, hidden:
     let sector = u64::from(to);
     let (mut files, mut folders) = (Vec::new(), Vec::new());
     let mut wrong = None;
+    // how many items each folder must have, and how many came
+    let (mut parents, mut have) = (Vec::new(), BTreeMap::new());
     volume.walk(Walk::default(), &mut |_, _| Ok(()), &mut |e| {
+        if e.folder {
+            parents.push((e.path.clone(), volume.children(&e)));
+        }
         if e.path == "/" {
             return Ok(());
         }
+        *have.entry(e.path.rsplit_once('/').map_or("/", |p| if p.0.is_empty() { "/" } else { p.0 }).to_string()).or_insert(0usize) += 1;
         // a file whose clusters are not all there would come to the copy with zeros
         if e.broken || e.extents.iter().any(|x| x.offset.is_none()) {
             wrong.get_or_insert(format!("has a damaged file ({}), so Conqueror can't make a new file system with its files.", e.path));
+        }
+        if e.path.contains('\u{fffd}') {
+            wrong.get_or_insert(format!("has a damaged name ({}), so Conqueror can't make a new file system with its files.", e.path));
         }
         if !volume.sure_name(&e) {
             wrong.get_or_insert(format!("has a file name in an old character set ({}), so Conqueror can't make a new file system with its files.", e.path));
@@ -208,6 +217,10 @@ fn fat32(dev: Arc<dyn Dev>, volume: &fat::Fat, wanted: &Wanted, to: u32, hidden:
         if e.folder { folders.push(e) } else { files.push(e) }
         Ok(())
     })?;
+    // a folder that can't be read to its end would come to the copy with a part of its files
+    if let Some((path, _)) = parents.iter().find(|(path, n)| *n != Some(have.get(path).copied().unwrap_or(0))) {
+        wrong.get_or_insert(format!("has a damaged folder ({path}), so Conqueror can't make a new file system with its files."));
+    }
     if let Some(w) = wrong {
         return Ok(Answer::No(w));
     }

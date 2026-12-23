@@ -236,3 +236,49 @@ fn a_damaged_chain_is_not_a_silent_loss() {
     f.add("target", dirt(50 * MIB), 512);
     assert!(!warned(&f.plan(clone_request(&f, &["target"], json!({}))), "table"));
 }
+
+/// A volume at 1 MiB of a GPT disk, and what a copy to a disk with sectors of `to` bytes gives.
+fn volume_disk(volume: &[u8], to: u32) -> Fake {
+    let f = Fake::default();
+    let mibs = (volume.len() as u64).div_ceil(MIB);
+    f.add("source", gpt_disk(mibs + 3, 512, &[(1, mibs, volume)]), 512);
+    f.add("target", vec![0; (if to == 512 { mibs + 60 } else { 300 } * MIB) as usize], to);
+    f
+}
+
+/// A copy with the files of a FAT must not lose the files of a folder that it can't read to its end.
+#[test]
+fn a_damaged_folder_is_not_a_smaller_folder() {
+    let good = common::fat::build(16).data;
+    let fs = conqueror_disk::fs::open(common::Patched::new(good.clone())).unwrap();
+    let folder = common::walk(&*fs, Default::default()).into_iter().find(|e| e.folder && e.path != "/").unwrap();
+    let place = |i: usize| folder.extents[i].offset.unwrap();
+    let (layout, reserved) = (fs.layout(), 4 * 512);
+    let entry = |i: usize| reserved + ((place(i) - layout.first) / layout.cluster_size + 2) as usize * 2;
+    let small = common::walk(&*fs, Default::default()).into_iter().find(|e| e.path == "/SMALL.TXT").unwrap().id as u16;
+    let plan = |d: &[u8], bad: Option<u64>| {
+        let f = volume_disk(d, 4096);
+        if let Some(at) = bad {
+            f.disk("source").lock().unwrap().bad = vec![(MIB + at, 512)];
+        }
+        f.plan(clone_request(&f, &["target"], json!({})))
+    };
+    assert!(refused(&plan(&good, None)).is_empty());
+    // the chain of the folder: free, a bad cluster, the cluster of a file
+    for v in [0u16, 0xFFF7, small] {
+        let mut d = good.clone();
+        p16(&mut d, entry(0), v);
+        assert_eq!(refused(&plan(&d, None)), ["sector"], "{v:#x}");
+    }
+    assert_eq!(refused(&plan(&good, Some(place(1)))), ["sector"], "a sector of the folder can't be read");
+    // a folder without a cluster
+    let at = good.windows(11).position(|w| w == b"FOTOS_~1   ").unwrap();
+    let mut d = good.clone();
+    p16(&mut d, at + 26, 0);
+    assert_eq!(refused(&plan(&d, None)), ["sector"]);
+    // half of a character in a long name: it would come to the copy as another name
+    let at = good.windows(10).position(|w| w == b"F\0r\0a\0g\0m\0").unwrap();
+    let mut d = good.clone();
+    p16(&mut d, at + 2, 0xD800);
+    assert_eq!(refused(&plan(&d, None)), ["sector"]);
+}
