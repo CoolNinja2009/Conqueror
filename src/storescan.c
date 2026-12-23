@@ -335,6 +335,7 @@ StScan *store_scan_merge(StScan *const *in, int n) {
 #define DRIVES 26
 #define SAMPLE_MS 300000u               /* the drives, always */
 #define LIVE_MS 15000u                  /* a drive that the window shows */
+#define NEW_DRIVE_MS 1000u              /* This PC waits this long for the first answer of a drive */
 #define SETTLE_MS 700u                  /* a folder must stay this long before a scan */
 #define PART_MIN 1000000u
 #define MAX_KNOWN 400
@@ -362,7 +363,7 @@ typedef struct Place {
     StPoint now;
     bool has_now;
     StScan *scan;
-    uint64_t sampled_ms;
+    uint64_t sampled_ms;                /* the last answer of the drive */
     PlatWatch *watch;
     bool changed;                       /* the data must be made again */
     bool tried;                         /* the past of the drive had its scan in this run */
@@ -372,8 +373,10 @@ typedef struct Place {
     bool cur, detail;
     uint64_t cur_ms, used_ms;
     bool queued, scanning, forced, again;   /* again: Calculate, so the estimate is made again */
+    bool reading;                       /* a DriveRead of this drive runs */
     bool has_done, done_denied;
     StScan *done;
+    uint64_t done_total, done_free;     /* the space of the drive after its scan. 0: no answer */
     uint64_t dirty0, dirty1;            /* the first and the last change since the last scan (ms) */
     uint64_t scan_end;
     uint32_t scan_ms;
@@ -390,6 +393,20 @@ typedef struct Order {
     char *text;
 } Order;
 
+/* The values of a drive, from a thread of its own. A disk that sleeps, or a volume that Windows mounts again, can hold a call for
+ * 10 seconds or more. The state thread must not wait for it: the folders and the other drives would wait too. */
+typedef struct DriveRead {
+    struct DriveRead *next;             /* the state thread only */
+    wchar_t *path;
+    bool any;                           /* a window shows the drive, so its type does not matter */
+    uint64_t start;
+    PlatDriveType type;
+    bool has_id;
+    uint64_t volume, total, free_;      /* total 0: no answer */
+    /* with the lock */
+    bool done, orphan;                  /* orphan: store_free did not wait. The thread frees it */
+} DriveRead;
+
 typedef struct Alert { wchar_t *path; StoreKind kind; uint64_t used, limit; } Alert;
 
 static PlatLock lock = PLAT_LOCK_INIT;
@@ -402,7 +419,7 @@ static struct {
     Place *p[MAX_PLACES];
     int n;
     struct { StoreKind kind; wchar_t *path; bool detail; } show[2];
-    bool show_new;
+    bool show_new;                      /* store_show was called, and the state thread did not see it yet */
     Order *orders, **orders_end;
     PlatAtomic cancel;
     Place *scanning;
@@ -415,10 +432,15 @@ static struct {
     bool again_all;                     /* a setting changed: all data must be made again */
     /* the state thread only */
     uint64_t sampled, daily;
-    int drives[DRIVES];
+    bool first;                         /* the drives were asked one time */
+    DriveRead *reads;
+    Order *held;                        /* the orders for a drive that did not answer yet, in their order */
     StScan *pc_from[DRIVES], *pc_scan;  /* the scans that pc_scan came from (references) */
     int pc_from_n;
 } S;
+
+static volatile long slow_ms;
+void store_slow_drives(uint32_t ms) { plat_atomic_set((PlatAtomic *)&slow_ms, (long)ms); }
 
 static void changed(void) {
     plat_atomic_inc((PlatAtomic *)&S.rev);
@@ -872,7 +894,8 @@ static void rebuild_pc(Place *pc) {
     }
     d->scan = st_scan_ref(S.pc_scan);
     for (int i = 0; i < hn; i++) store_data_free(hold[i]);
-    uint64_t before = pc->has_now ? pc->now.used : d->used;
+    /* A drive that came or went is not a change of the used space. */
+    uint64_t before = pc->has_now && pc->now.total == d->total ? pc->now.used : d->used;
     check_limit(pc, before, d->used);
     pc->now = (StPoint){ .at = unix_now(), .used = d->used, .total = d->total, .src = ST_RECORDED };
     pc->has_now = d->n > 0;
@@ -905,10 +928,9 @@ static void sample(Place *p, StPoint now) {
     db_post(save_job, s, save_free);
 }
 
-static bool sample_drive(Place *p) {
-    uint64_t total = 0, free_ = 0;
+static bool drive_value(Place *p, uint64_t total, uint64_t free_) {     /* total 0: the drive gave no answer */
     p->sampled_ms = now_ms();
-    if (!plat_disk_space(p->path, NULL, &total, &free_) || !total) {
+    if (!total) {
         if (p->has_now) p->changed = true;
         p->has_now = false;
         return false;
@@ -986,11 +1008,11 @@ static void known_from_changes(Place *p) {      /* the last size of each subfold
 }
 
 /* A scan ended: the new value, the estimate of the past, the subfolders that changed. */
-static void absorb(Place *p, StScan *s, bool again) {
+static void absorb(Place *p, StScan *s, bool again, uint64_t total, uint64_t free_) {
     st_scan_free(p->scan);
     p->scan = s;
     p->tried = true;
-    if (p->kind == STORE_DRIVE) { if (!sample_drive(p)) return; }
+    if (p->kind == STORE_DRIVE) { if (!drive_value(p, total, free_)) return; }
     else sample(p, (StPoint){ .at = s->at, .used = s->bytes, .files = s->files, .src = ST_RECORDED });
     if ((!p->base_n || again) && p->rec_n) {
         StPoint *b = NULL;
@@ -1026,7 +1048,23 @@ static void absorb(Place *p, StScan *s, bool again) {
 
 /* ---- the state thread --------------------------------------------------------------------------------------- */
 
-static void load(Place *p) {
+static void load_saved(Place *p, bool manual) {
+    db_call(load_job, p);
+    known_from_changes(p);
+    p->loaded = true;
+    plat_lock(&lock);
+    p->manual = manual;
+    plat_unlock(&lock);
+    p->changed = true;
+}
+
+static void path_key(Place *p) {        /* a disk without identities: the path is the key */
+    uint64_t h = 1469598103934665603ull;
+    for (const wchar_t *c = p->path; *c; c++) h = (h ^ (uint64_t)*c) * 1099511628211ull;
+    snprintf(p->key, sizeof p->key, "%s:path:%llx", p->kind == STORE_DRIVE ? "vol" : "dir", (unsigned long long)h);
+}
+
+static void load(Place *p) {            /* a folder or This PC. A drive gets its values from drive_main */
     PlatFileInfo f;
     bool manual = false;
     if (p->kind == STORE_PC) snprintf(p->key, sizeof p->key, "pc");
@@ -1035,51 +1073,115 @@ static void load(Place *p) {
         if (!api) return;
         path_for_api(api, PATH_CAP + 16, p->path);
         if (plat_path_info(api, false, &f)) {
-            if (p->kind == STORE_DRIVE) snprintf(p->key, sizeof p->key, "vol:%llx", (unsigned long long)f.volume);
-            else {
-                int n = snprintf(p->key, sizeof p->key, "dir:%llx:", (unsigned long long)f.volume);
-                bool wide = false;
-                for (int i = 8; i < 16; i++) wide |= f.id[i] != 0;
-                for (int i = 0; i < (wide ? 16 : 8); i++) n += snprintf(p->key + n, sizeof p->key - (size_t)n, "%02x", f.id[i]);
-            }
-        } else {                        /* a disk without identities: the path is the key */
-            uint64_t h = 1469598103934665603ull;
-            for (const wchar_t *c = p->path; *c; c++) h = (h ^ (uint64_t)*c) * 1099511628211ull;
-            snprintf(p->key, sizeof p->key, "%s:path:%llx", p->kind == STORE_DRIVE ? "vol" : "dir", (unsigned long long)h);
+            int n = snprintf(p->key, sizeof p->key, "dir:%llx:", (unsigned long long)f.volume);
+            bool wide = false;
+            for (int i = 8; i < 16; i++) wide |= f.id[i] != 0;
+            for (int i = 0; i < (wide ? 16 : 8); i++) n += snprintf(p->key + n, sizeof p->key - (size_t)n, "%02x", f.id[i]);
+        } else path_key(p);
+        free(api);
+        manual = sizes_place(p->path) != SIZE_PLACE_LOCAL;
+    }
+    load_saved(p, manual);
+}
+
+static bool counted(PlatDriveType t) { return t == PLAT_DRIVE_FIXED || t == PLAT_DRIVE_REMOVABLE || t == PLAT_DRIVE_RAMDISK; }
+
+static void read_free(DriveRead *r) {
+    free(r->path);
+    free(r);
+}
+
+static unsigned drive_main(void *arg) { /* one read of one drive. It uses no place, because store_free does not wait for it */
+    DriveRead *r = arg;
+    long ms = plat_atomic_get((PlatAtomic *)&slow_ms);
+    if (ms) plat_sleep((uint32_t)ms);
+    r->type = plat_drive_type(r->path);
+    if (r->any || counted(r->type)) {
+        PlatFileInfo f;
+        wchar_t *api = malloc(sizeof *api * (PATH_CAP + 16));
+        if (api) {
+            path_for_api(api, PATH_CAP + 16, r->path);
+            r->has_id = plat_path_info(api, false, &f);
+            if (r->has_id) r->volume = f.volume;
         }
         free(api);
-        if (p->kind == STORE_DRIVE) manual = plat_drive_type(p->path) != PLAT_DRIVE_FIXED;
-        else manual = sizes_place(p->path) != SIZE_PLACE_LOCAL;
+        if (!plat_disk_space(r->path, NULL, &r->total, &r->free_)) r->total = 0;
     }
-    db_call(load_job, p);
-    known_from_changes(p);
-    p->loaded = true;
     plat_lock(&lock);
-    p->manual = manual;
+    bool orphan = r->orphan;
+    r->done = true;
+    if (!orphan) plat_event_set(S.ev);
     plat_unlock(&lock);
-    p->changed = true;
-    if (p->kind == STORE_DRIVE) sample_drive(p);
+    if (orphan) read_free(r);
+    return 0;
 }
 
-static void drives_update(bool all) {
+/* Asks a drive for its values. A drive that did not answer yet is not asked again. */
+static void drive_read(const wchar_t *path) {
+    for (DriveRead *r = S.reads; r; r = r->next) if (!plat_path_cmp(r->path, path)) return;
+    DriveRead *r = calloc(1, sizeof *r);
+    if (!r) return;
+    r->path = w_dup(path);
+    r->start = now_ms();
+    plat_lock(&lock);
+    Place *p = find(STORE_DRIVE, path);
+    r->any = p != NULL;
+    if (p) p->reading = true;
+    plat_unlock(&lock);
+    if (r->path && plat_thread_detach(drive_main, r)) {
+        r->next = S.reads;
+        S.reads = r;
+        return;
+    }
+    plat_lock(&lock);
+    if (p) p->reading = false;
+    plat_unlock(&lock);
+    read_free(r);
+}
+
+/* The drives that answered. True while a new drive has a moment to answer, so that This PC does not grow drive by drive. */
+static bool drives_take(void) {
+    bool soon = false;
+    uint64_t t = now_ms();
+    for (DriveRead **at = &S.reads; *at;) {
+        DriveRead *r = *at;
+        plat_lock(&lock);
+        bool done = r->done;
+        Place *p = find(STORE_DRIVE, r->path);
+        if (done && p) p->reading = false;
+        plat_unlock(&lock);
+        if (!done) {
+            soon = soon || ((!p || !p->loaded) && t - r->start < NEW_DRIVE_MS);
+            at = &r->next;
+            continue;
+        }
+        *at = r->next;
+        bool skipped = !r->any && !counted(r->type);    /* only its type was read */
+        if (!p && !skipped) p = place(STORE_DRIVE, r->path);
+        if (p && !skipped) {            /* a window can show a skipped drive since then: state_main asks again */
+            if (!p->loaded) {
+                if (r->has_id) snprintf(p->key, sizeof p->key, "vol:%llx", (unsigned long long)r->volume);
+                else path_key(p);
+                load_saved(p, r->type != PLAT_DRIVE_FIXED);
+            }
+            drive_value(p, r->total, r->free_);
+        }
+        read_free(r);
+    }
+    return soon;
+}
+
+static void drives_update(void) {
     static wchar_t roots[DRIVES][PLAT_PATH_MAX];
     int n = plat_drive_roots(roots[0], PLAT_PATH_MAX, DRIVES);
-    for (int i = 0; i < n; i++) {
-        PlatDriveType t = plat_drive_type(roots[i]);
-        if (t != PLAT_DRIVE_FIXED && t != PLAT_DRIVE_REMOVABLE && t != PLAT_DRIVE_RAMDISK) continue;
-        Place *p = place(STORE_DRIVE, roots[i]);
-        if (!p) continue;
-        if (!p->loaded) load(p);
-        else if (all) sample_drive(p);
-    }
+    for (int i = 0; i < n; i++) drive_read(roots[i]);
     for (int i = 0; i < S.n; i++) {     /* a drive that went away */
         Place *p = S.p[i];
-        if (p->kind != STORE_DRIVE || !p->has_now || p->sampled_ms + SAMPLE_MS / 2 > now_ms()) continue;
-        sample_drive(p);
+        if (p->kind == STORE_DRIVE && p->has_now && p->sampled_ms + SAMPLE_MS / 2 <= now_ms()) drive_read(p->path);
     }
 }
 
-static void order_run(Order *o) {
+static bool order_run(Order *o) {       /* false: the drive did not answer yet, so the order must wait */
     if (o->op == OP_CLEAR) {
         db_call(clear_job, NULL);
         for (int i = 0; i < S.n; i++) {
@@ -1093,10 +1195,11 @@ static void order_run(Order *o) {
             plat_unlock(&lock);
         }
         db_call(count_job, &S.count);
-        return;
+        return true;
     }
     Place *p = place(o->kind, o->path);
-    if (!p) return;
+    if (!p) return true;
+    if (!p->loaded && p->kind == STORE_DRIVE) return false;
     if (!p->loaded) load(p);
     if (o->op == OP_LIMIT) p->limit = o->n, p->told = false;
     else if (o->op == OP_TRACK) p->tracked = o->n != 0;
@@ -1130,6 +1233,7 @@ static void order_run(Order *o) {
     }
     save_place(p);
     p->changed = true;
+    return true;
 }
 
 static void queue(Place *p) {           /* with the lock */
@@ -1259,27 +1363,43 @@ static unsigned state_main(void *arg) {
         }
         plat_lock(&lock);
         S.busy = true;
-        Order *o = S.orders;
+        if (S.held) {                   /* the orders that waited are older */
+            Order **end = &S.held;
+            while (*end) end = &(*end)->next;
+            *end = S.orders;
+            S.orders = S.held;
+            S.held = NULL;
+        }
+        Order *o = S.orders, **held = &S.held;
         S.orders = NULL;
         S.orders_end = &S.orders;
+        S.show_new = false;
         bool tick = S.tick;
         S.tick = false;
         if (S.again_all) for (int i = 0; i < S.n; i++) S.p[i]->changed = true;
         S.again_all = false;
         plat_unlock(&lock);
         show_update();
+        bool soon = drives_take();
         while (o) {
             Order *next = o->next;
-            order_run(o);
-            free(o->path);
-            free(o->text);
-            free(o);
+            if (order_run(o)) {
+                free(o->path);
+                free(o->text);
+                free(o);
+            } else {
+                o->next = NULL;
+                *held = o;
+                held = &o->next;
+            }
             o = next;
         }
         uint64_t t = now_ms();
         if (tick || !S.sampled || t - S.sampled >= SAMPLE_MS) {
             S.sampled = t;
-            drives_update(true);
+            drives_update();
+            soon = soon || !S.first;
+            S.first = true;
             db_call(count_job, &S.count);
         }
         if (t - S.daily > 86400000u) { S.daily = t; db_post(thin_job, NULL, NULL); }
@@ -1287,9 +1407,11 @@ static unsigned state_main(void *arg) {
         for (int i = 0; i < S.n; i++) pc_live = pc_live || (S.p[i]->kind == STORE_PC && S.p[i]->cur);
         for (int i = 0; i < S.n; i++) {
             Place *p = S.p[i];
+            if (!p->loaded && p->kind == STORE_DRIVE) { drive_read(p->path); continue; }
             if (!p->loaded) load(p);
             plat_lock(&lock);
             bool done = p->has_done, denied = p->done_denied, again = p->again;
+            uint64_t total = p->done_total, free_ = p->done_free;
             StScan *s = p->done;
             if (done) {
                 p->done = NULL;
@@ -1297,9 +1419,9 @@ static unsigned state_main(void *arg) {
                 p->failed = denied;
             }
             plat_unlock(&lock);
-            if (s) absorb(p, s, again);
+            if (s) absorb(p, s, again, total, free_);
             else if (done) p->changed = p->tried = true;
-            if (p->kind == STORE_DRIVE && (p->cur || pc_live) && t - p->sampled_ms >= LIVE_MS) sample_drive(p);
+            if (p->kind == STORE_DRIVE && (p->cur || pc_live) && t - p->sampled_ms >= LIVE_MS) drive_read(p->path);
             bool watch = p->kind == STORE_FOLDER && p->cur && !p->manual && !p->failed;
             if (watch && !p->watch) {
                 wchar_t *api = malloc(sizeof *api * (PATH_CAP + 16));
@@ -1318,12 +1440,16 @@ static unsigned state_main(void *arg) {
         for (int i = 0; i < S.n; i++) {
             Place *p = S.p[i];
             if (p->kind == STORE_PC) { pc = p; continue; }
-            if (!p->changed) continue;
+            if (!p->changed || !p->loaded) continue;
             drives = drives || p->kind == STORE_DRIVE;
             rebuild(p);
         }
-        if (pc && (drives || pc->changed || !pc->data)) rebuild_pc(pc);
+        if (pc && (drives || pc->changed || !pc->data)) {
+            if (soon) pc->changed = true;
+            else rebuild_pc(pc);
+        }
         wait = plan();
+        if (pc && soon && wait > NEW_DRIVE_MS / 4) wait = NEW_DRIVE_MS / 4;
         uint64_t left = S.sampled + SAMPLE_MS - now_ms();
         if (left < wait) wait = (uint32_t)left;
         if (wait < 20) wait = 20;
@@ -1405,6 +1531,8 @@ static unsigned scan_main(void *arg) {
             denied = true;
         }
         free(api);
+        uint64_t total = 0, free_ = 0;
+        if (s && !cloud && !plat_disk_space(path, NULL, &total, &free_)) total = 0;
         free(path);
         plat_lock(&lock);
         p->scanning = false;
@@ -1414,6 +1542,8 @@ static unsigned scan_main(void *arg) {
         else {
             st_scan_free(p->done);
             p->done = s;
+            p->done_total = total;
+            p->done_free = free_;
             p->done_denied = !s;
             p->has_done = true;
             p->scan_end = now_ms();
@@ -1455,14 +1585,25 @@ void store_free(void) {
     if (!a || !b) return;               /* a thread waits for a slow disk: the process ends soon */
     for (int i = 0; i < S.n; i++) place_free(S.p[i]);
     S.n = 0;
+    while (S.reads) {
+        DriveRead *r = S.reads;
+        S.reads = r->next;
+        plat_lock(&lock);
+        bool done = r->done;
+        r->orphan = true;
+        plat_unlock(&lock);
+        if (done) read_free(r);
+    }
     for (int i = 0; i < S.pc_from_n; i++) st_scan_free(S.pc_from[i]);
     st_scan_free(S.pc_scan);
-    for (Order *o = S.orders; o;) {
-        Order *next = o->next;
-        free(o->path);
-        free(o->text);
-        free(o);
-        o = next;
+    for (int k = 0; k < 2; k++) {
+        for (Order *o = k ? S.held : S.orders; o;) {
+            Order *next = o->next;
+            free(o->path);
+            free(o->text);
+            free(o);
+            o = next;
+        }
     }
     for (int i = 0; i < S.alert_n; i++) free(S.alerts[i].path);
     free(S.show[0].path);
@@ -1499,6 +1640,7 @@ void store_show(int slot, StoreKind kind, const wchar_t *path, bool detail) {
             for (int k = 0; k < 2; k++) shown = shown || (S.show[k].kind == STORE_FOLDER && !plat_path_cmp(S.show[k].path, q->path));
             if (!shown) q->queued = false;
         }
+        S.show_new = true;
         plat_event_set(S.ev);
     }
     plat_unlock(&lock);
@@ -1615,8 +1757,12 @@ bool store_idle(uint32_t ms) {
     int quiet = 0;
     while (now_ms() < end) {
         plat_lock(&lock);
-        bool busy = S.busy || S.orders || S.tick || S.again_all;
-        for (int i = 0; i < S.n; i++) busy = busy || S.p[i]->queued || S.p[i]->scanning || S.p[i]->has_done || !S.p[i]->ready;
+        bool busy = S.busy || S.orders || S.held || S.show_new || S.tick || S.again_all;
+        for (int i = 0; i < S.n; i++) {
+            const Place *p = S.p[i];
+            busy = busy || p->queued || p->scanning || p->has_done;
+            if (p->kind != STORE_DRIVE || p->cur) busy = busy || !p->ready || p->reading;
+        }
         plat_unlock(&lock);
         quiet = busy ? 0 : quiet + 1;
         if (quiet >= 4) { db_flush(); return true; }
