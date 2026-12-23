@@ -100,6 +100,9 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   confirmation sheet come first. Items go to the Recycle Bin, with Undo. Rules: `:clean safe`, `:clean auto <level>`.
   "Find space to clean here" is in the right-click menu of a folder and of a sidebar place. Home shows "Find space" on a full drive.
   A space bar, a history of the cleans, Settings > Clean, and "Clean this every week" (a rule with `:clean auto`, safe items only, with Undo).
+- **Games (`:games`).** The installed games of Steam, Epic Games, GOG and Xbox, and games without a launcher (usual game folders, added folders,
+  and programs that the user adds by hand). Size, drive totals, cover, last play and play time, with Play, mods, saved games, Show in Tree and Uninstall.
+  Covers and details come from the Steam store (switch in Settings > Playback). Home shows the games played last (`home.games`).
 - **Folder icons.** Folder colours, emblems or your own picture, from the Change icon sheet.
 - **What you are (`:whoami`).** The status line shows a title for the user, for example "Vibecoder 71%", from 80 titles.
   A local neural network gives it from file names, programs and commit subjects. The sheet shows the reasons and all titles.
@@ -275,6 +278,11 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `cleanmap.c`, `cleanmap.h` | The space to clean below each folder, for the marks on the Tree map (`tests/test_cleanmap.c`) |
 | `clean.c`, `clean.h` | The model of the Clean screen (Ravager JSON lines, rows, marks, the levels and the view (`CleanView`: level, filter, sort, headings), the list for `clean --from`, results) and `CleanRun`: the runs of `ravager.exe` on a worker, stop, quit, `RAVAGER_DATA_DIR` (`tests/test_clean.c`, `tests/test_clean_run.c` with the fake program `tests/clean_stub.c`). `cmake/ravager.cmake` builds `ravager.exe` |
 | `ui_clean.c` | The Clean screen: the run object, the Undo record of a clean (`ui_undo_recycle_then`), feedback jobs, the rule clean (`ui_clean_safe` with a level), the history; the screen (`:clean`, through `ui_tools_*`): the level bar, search, sort, Group by, the menus, the Why sheet, the sheets and keys |
+| `games.c`, `games.h` | Games: the list, order, totals, the parsers of the launcher files, the choice of a program in a folder, known mods and save folders (`tests/test_games.c`) |
+| `games_scan.c`, `games_scan.h` | The worker that finds games: registry, manifests, the Galaxy database, game folders and what the user added |
+| `games_online.c`, `games_online.h` | Covers and details of games from the Steam store, with a cache (`tests/test_games_online.c`) |
+| `games_play.c`, `games_play.h` | Counts the play time of a game that Conqueror started |
+| `ui_games.c` | The Games view (through `ui_tools_*`), its menu and actions, the sheet to add or edit a game, the Home block. `tools/make_games_fixture.ps1` makes games for `CONQUEROR_GAMES_ROOT` |
 
 ### Media and player
 

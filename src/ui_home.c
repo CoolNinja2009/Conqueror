@@ -387,6 +387,8 @@ void ui_home(Tab *t) {
             }
         }
 
+        ui_games_home(t, w);   /* the games (ui_games.c); nothing when there are none */
+
         /* the drives as meters, and the files opened lately */
         float left = wide ? w * 0.56f : w, right = wide ? w - left - 22 : w;
         if (wide) bare_row(.width = BARE_GROW, .gap = 22, .align = BARE_START) { lower(t, d, dn, rec, rn, left, right); }

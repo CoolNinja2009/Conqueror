@@ -93,6 +93,9 @@ void      plat_env_block_free(PlatChar *block);
 /* Finds a program the way the system does: in `dir` when given, else the search path. ext: ".exe" or NULL. */
 int  plat_search_path(const PlatChar *dir, const PlatChar *name, const PlatChar *ext, PlatChar *out, int cap);
 
+/* A program of this folder (or below it) runs now. False also when the system does not tell the path of a program. */
+bool plat_proc_runs_in(const PlatChar *dir);
+
 /* The number of logical processors. */
 int  plat_cpu_count(void);
 
