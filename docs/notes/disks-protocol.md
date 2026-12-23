@@ -15,7 +15,7 @@ one object in each line, 64 KiB or less). The view does not know which engine wo
 
 - `id`: a number that the client chooses. Each event of the answer has the same `id`.
 - `req`: `plan`, `apply`, `stop`, `resume`, `status`, `health` or `close`.
-- `disk`: what the user saw: `number` (Windows) or `path` (Linux, `/dev/sdb`), `serial`, `size`, `guid` (or null), `style`.
+- `disk`: what the user saw: `number` (Windows) or `path` (Linux, `/dev/sdb`), `serial`, `size`, `guid` (or null), `style` ("blank", "mbr", "gpt"), `model`.
 - `part`: `number`, `start`, `length`, `guid` (or null). Not present when `op` works on the full disk.
 - An unknown `req`, `op` or member of `args` gives an `error`. The engine never guesses.
 
@@ -40,6 +40,9 @@ one object in each line, 64 KiB or less). The view does not know which engine wo
 
 ## Events
 
+Each event has its name in the member `event`: `{"event":"plan","id":7,...}`. `ready` has `v` and no `id`. An `error` before `ready` can
+have no `id`. The `stop` request has the `id` of its job.
+
 | Event | Members |
 |---|---|
 | `ready` | `v`, `engine` ("disk-manage 0.6.6"), `ops` (the list of `op` that work here) |
@@ -49,7 +52,7 @@ one object in each line, 64 KiB or less). The view does not know which engine wo
 | `done` | `seconds` |
 | `stopped` | `resumable` |
 | `status` | `job`: null, or `op`, `disk`, `part`, `done`, `total`, `error` |
-| `health` | see `DiskHealth` in `src/plat/plat_disks.h` |
+| `health` | the members of `DiskHealth` in `src/plat/plat_disks.h`. `level` is "none", "good", "watch" or "failing" |
 | `error` | `code`, `message` (English, from the engine) |
 
 - A check has `id`, `status` (`ok`, `warn` or `fail`), `detail` and `fix`. `can_apply` is false when one check has `fail`.

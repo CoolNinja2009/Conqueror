@@ -282,6 +282,14 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `recover.c` | The Recycle Bin list, previous versions and the cloud state |
 | `ui_safety.c` | The Recycle Bin view, Previous versions, the "in use" and "Try as administrator" sheet, cloud marks |
 
+### Disks (the plan is `docs/plans/m23-disk-manager.md`)
+
+| File | Job |
+|---|---|
+| `disks.c`, `disks.h` | The model of the Disks view: the bar, what a user can do (`disk_can`), the layout after a change, the request JSON (`tests/test_disks.c`) |
+| `disks_job.c` | One disk job on a worker (plan, apply, stop, health), and the journal of an interrupted job (`docs/notes/disks-protocol.md`, `tests/test_disks_job.c` with the fake engine `tests/disks_stub.c`) |
+| `plat/plat_disks.h` | The reads of the disks and the sessions with the engine |
+
 ### Archives and sizes
 
 | File | Job |
