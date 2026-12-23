@@ -1,0 +1,166 @@
+//! Faults that a review of `logical`, of the copies with another table or sector size, and of the saved tables found. Each test failed
+//! before its correction.
+#![cfg(feature = "write")]
+mod common;
+mod write_common;
+
+use common::{p16, p32, parts};
+use conqueror_disk::dev::MemDev;
+use conqueror_disk::table;
+use serde_json::{json, Value};
+use write_common::*;
+
+/// A disk with zeros, an MBR, and the usual signature. Entries: (slot, type, first, count) in sectors.
+fn mbr(sectors: usize, list: &[(usize, u8, u32, u32)]) -> Vec<u8> {
+    let mut d = vec![0u8; sectors * 512];
+    p32(&mut d, 440, 0x1A2B_3C4D);
+    p16(&mut d, 510, 0xAA55);
+    for (slot, kind, first, count) in list {
+        parts::mbr_entry(&mut d, 446 + slot * 16, 0, *kind, *first, *count);
+    }
+    d
+}
+/// A sector of the chain at `at`: its partition as (type, first, count) from this sector, and its link from the start of the chain.
+fn ebr(d: &mut [u8], at: usize, part: Option<(u8, u32, u32)>, link: Option<(u32, u32)>) {
+    let b = &mut d[at * 512..(at + 1) * 512];
+    b[..446].fill(0);
+    if let Some((kind, first, count)) = part {
+        parts::mbr_entry(b, 446, 0, kind, first, count);
+    }
+    if let Some((first, count)) = link {
+        parts::mbr_entry(b, 462, 0, 5, first, count);
+    }
+    p16(b, 510, 0xAA55);
+}
+fn fake(d: &[u8]) -> Fake {
+    let f = Fake::default();
+    f.add("disk", d.to_vec(), 512);
+    f
+}
+fn logical(f: &Fake, number: u32, to: &str) -> Value {
+    json!({"op": "logical", "number": number, "to": to, "targets": [f.request_disk("disk")]})
+}
+fn refused(p: &Value) -> Vec<String> {
+    let list = p["checks"].as_array().unwrap_or_else(|| panic!("no plan: {p}"));
+    list.iter().filter(|c| c["status"] == "fail").map(|c| c["id"].as_str().unwrap().to_string()).collect()
+}
+fn warned(p: &Value, id: &str) -> bool {
+    p["checks"].as_array().unwrap().iter().any(|c| c["id"] == id && c["status"] == "warn")
+}
+/// Nothing was written.
+fn untouched(f: &Fake, name: &str) -> bool {
+    f.disk(name).lock().unwrap().writes.is_empty()
+}
+/// (number, first sector, sectors) of each partition.
+fn list(d: &[u8]) -> Vec<(u32, u64, u64)> {
+    let dev = MemDev(d.to_vec(), 512);
+    let mut v: Vec<_> = table::read(&dev).partitions(&dev).iter().map(|p| (p.n, p.start / 512, p.length / 512)).collect();
+    v.sort_by_key(|p| p.1);
+    v
+}
+
+/// Two primary partitions, and two logical ones at 6200 and 7100.
+fn chained() -> Vec<u8> {
+    let mut d = mbr(10_000, &[(0, 7, 2048, 1000), (1, 7, 4096, 1000), (2, 0x0F, 6000, 1950)]);
+    ebr(&mut d, 6000, Some((7, 200, 800)), Some((1050, 850)));
+    ebr(&mut d, 7050, Some((7, 50, 800)), None);
+    d
+}
+
+/// A first sector of the chain that can't be read is not a disk without logical partitions.
+#[test]
+fn a_chain_that_can_t_be_read_is_not_an_empty_one() {
+    let d = chained();
+    for bad in [6000u64, 7050] {
+        let f = fake(&d);
+        f.disk("disk").lock().unwrap().bad = vec![(bad * 512, 512)];
+        f.disk("disk").lock().unwrap().bad_reads = vec![(bad * 512, 512)];
+        let mut r = logical(&f, 2, "logical");
+        r["targets"] = json!([f.identified("disk")]);
+        let p = f.apply(r);
+        assert_eq!(refused(&p), ["table"], "{bad}");
+        assert!(untouched(&f, "disk"));
+    }
+    assert_eq!(fake(&d).apply(logical(&fake(&d), 2, "logical"))["event"], "done");
+}
+
+/// An entry of an old program that has only the numbers of cylinders is a partition too.
+#[test]
+fn an_entry_without_a_length_is_not_a_free_one() {
+    let old = [0u8, 1, 1, 0, 0x06, 0xFE, 0x3F, 0x20, 0, 0, 0, 0, 0, 0, 0, 0];
+    // in sector 0: the free entry for a new primary partition
+    let mut d = chained();
+    d[446 + 48..446 + 64].copy_from_slice(&old);
+    for (n, to) in [(5, "primary"), (2, "logical")] {
+        let f = fake(&d);
+        assert_eq!(refused(&f.apply(logical(&f, n, to))), ["table"], "{to}");
+        assert!(untouched(&f, "disk"));
+    }
+    // in the chain
+    let mut d = chained();
+    d[7050 * 512 + 446..7050 * 512 + 462].copy_from_slice(&old);
+    let f = fake(&d);
+    assert_eq!(refused(&f.apply(logical(&f, 2, "logical"))), ["table"]);
+    // a type without a place is an entry that somebody cleared
+    let mut d = chained();
+    d[446 + 48 + 4] = 6;
+    let f = fake(&d);
+    assert_eq!(f.apply(logical(&f, 5, "primary"))["event"], "done");
+}
+
+/// Some programs add a partition in front of the others at the end of the chain, so the chain goes back.
+#[test]
+fn a_chain_that_goes_back() {
+    let mut d = mbr(10_000, &[(0, 7, 2048, 1000), (1, 0x0F, 4000, 5000), (3, 7, 9100, 500)]);
+    // the first sector of the chain has the last partition, and the next one is behind it
+    ebr(&mut d, 4000, Some((7, 3100, 800)), Some((500, 800)));
+    ebr(&mut d, 4500, Some((0x83, 100, 500)), Some((2000, 800)));
+    ebr(&mut d, 6000, Some((0x82, 100, 500)), None);
+    let old: Vec<(u64, u64)> = list(&d).iter().map(|p| (p.1, p.2)).collect();
+    assert_eq!(old, [(2048, 1000), (4600, 500), (6100, 500), (7100, 800), (9100, 500)]);
+    for (n, to) in [(1, "logical"), (4, "logical"), (6, "primary"), (5, "primary")] {
+        let f = fake(&d);
+        let end = f.apply(logical(&f, n, to));
+        assert_eq!(end["event"], "done", "{n} {to}: {end}");
+        let after = f.data("disk");
+        assert_eq!(list(&after).iter().map(|p| (p.1, p.2)).collect::<Vec<_>>(), old, "{n} {to}");
+        // each sector of the new chain is behind the one before it
+        let dev = MemDev(after, 512);
+        let m = table::read(&dev).mbr.unwrap();
+        let at: Vec<u64> = m.logical.iter().map(|l| l.ebr_lba).collect();
+        assert!(at.is_sorted(), "{at:?}");
+    }
+    // two sectors of the chain in front of the first partition
+    let mut d = mbr(10_000, &[(0, 7, 2048, 1000), (1, 0x0F, 4000, 5000)]);
+    ebr(&mut d, 4000, Some((7, 600, 500)), Some((500, 3400)));
+    ebr(&mut d, 4500, Some((7, 2600, 800)), None);
+    for (n, to) in [(5, "primary"), (6, "primary"), (1, "logical")] {
+        let f = fake(&d);
+        let end = f.apply(logical(&f, n, to));
+        assert_eq!(end["event"], "done", "{n} {to}: {end}");
+        assert_eq!(list(&f.data("disk")).iter().map(|p| (p.1, p.2)).collect::<Vec<_>>(), [(2048, 1000), (4600, 500), (7100, 800)], "{n} {to}");
+    }
+}
+
+/// The new sector of the chain goes to an empty sector, when there is one near.
+#[test]
+fn the_new_sector_leaves_old_data_alone() {
+    let mut d = mbr(10_000, &[(0, 7, 2048, 1000), (1, 7, 4096, 1000)]);
+    // the last sectors of a deleted partition, such as the copy of its boot sector
+    let old = common::content(3, 40 * 512);
+    d[4056 * 512..4096 * 512].copy_from_slice(&old);
+    let f = fake(&d);
+    assert_eq!(f.apply(logical(&f, 2, "logical"))["event"], "done");
+    assert!(f.data("disk")[4056 * 512..4096 * 512] == old);
+    assert_eq!(list(&f.data("disk")).len(), 2);
+}
+
+#[test]
+fn partitions_that_can_t_be_logical() {
+    // a hidden extended partition has its own logical partitions
+    for kind in [0x15, 0x1F] {
+        let f = fake(&mbr(10_000, &[(0, 7, 2048, 1000), (1, kind, 4096, 1000)]));
+        assert_eq!(refused(&f.apply(logical(&f, 2, "logical"))), ["type"]);
+        assert!(untouched(&f, "disk"));
+    }
+}
