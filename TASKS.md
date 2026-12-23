@@ -907,3 +907,12 @@ Owner request, 2026-12-22: a copy whose files are ready to use at once, on Windo
   target drive on Windows, Windows Search and a backup program during a copy.
 - [ ] `[claude]` **Extract at once.** The files of a ZIP are in the folder before they are extracted (same engine, new `read`).
 - [ ] `[claude]` **Seeds.** Files that Conqueror makes again from their source when a program opens them (same system interface).
+
+### Milestone 23: Games view
+
+Owner request, 2026-12-23. The plan is `docs/plans/m23-games.md`.
+
+- [x] `[claude]` **Games view.** Games of four launchers and games without a launcher, sizes, drives, actions, the Home block, a sheet to add and edit
+  a game, covers and details from the Steam store, and play time.
+- [ ] `[claude]` **Checks with real launchers.** Play, Uninstall and play time with real games of Steam, Epic Games, GOG Galaxy and Xbox, and
+  the build and a run on Linux.
