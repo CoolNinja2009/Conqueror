@@ -161,6 +161,7 @@ if(WIN32)
     target_link_libraries(conqueror_plat PUBLIC shlwapi shell32 ole32 oleaut32 uuid advapi32 bcrypt windowscodecs gdi32
         user32 comctl32 uxtheme dwmapi propsys cldapi)
     target_link_libraries(conqueror_plat PUBLIC cfgmgr32 wbemuuid)   # the reads of the disk manager (win/disks.c)
+    target_link_libraries(conqueror_plat PUBLIC virtdisk netapi32)   # who uses a volume (win/disks_users.c)
 else()
     include(cmake/linux_plat.cmake)       # the libraries of the platform layer
 endif()
@@ -649,7 +650,8 @@ if(WIN32)
     target_link_libraries(test_disks_admin PRIVATE splorer_core)
     add_dependencies(test_disks_admin disks_engine_stub ConquerorAdmin)
     add_test(NAME disks_admin COMMAND test_disks_admin)
-    set_tests_properties(disks_admin PROPERTIES TIMEOUT 300)
+    # The test also gives the arguments of the helper to the real engines (cmake/disks.cmake), for a disk that no PC has.
+    set_tests_properties(disks_admin PROPERTIES TIMEOUT 300 ENVIRONMENT "CONQUEROR_TEST_ENGINES=${CMAKE_BINARY_DIR}/disks")
     # The safety rules of tools/test_disks.ps1, with a false Windows: it asks for no disk of this PC
     add_test(NAME disks_script COMMAND powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_disks_script.ps1
              -Script ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_disks.ps1)

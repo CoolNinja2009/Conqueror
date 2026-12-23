@@ -11,7 +11,7 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ## 2026-12-23, claude, Milestone 23: the Windows disk manager, its reviews and the first test with rights (branch `disk-manager`)
 - Changed: the Disks view (`src/ui_disks.c`), the session with `ConquerorAdmin.exe` (`src/plat/win/disks*.c`), the engines `partmove.exe` and
-  `ssdclone.exe` with 17 patches (`cmake/patches/disk-manage/`), and `tools/test_disks.ps1`. Two safety reviews gave corrections and tests.
+  `ssdclone.exe` with 18 patches (`cmake/patches/disk-manage/`), and `tools/test_disks.ps1`. Two safety reviews gave corrections and tests.
 - After the merge of master, Disks is a tool of one tab. Captures show it in its tab, not in a new tab, and again after Ctrl+Tab and Ctrl+W.
 - The first run of `tools/test_disks.ps1` as an administrator used only virtual disks: 62 checks, 16 failed. All 16 have one cause. For a
   blank disk, `IOCTL_DISK_GET_DRIVE_LAYOUT_EX` says MBR with no partition and no signature, and the helper then refused each operation as
@@ -29,8 +29,15 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   have different sizes, and a new check proves the rule. One setup came to its format, and `FormatEx` failed after a moment. The name of the volume had a
   backslash at its end, so it was the root folder and not the volume. That is the probable cause, and only the next run can prove it.
 - When our setup fails, the script now lets Windows prepare its virtual disk, so one run tests all operations.
-- Open: the third run with rights. Until it passes, format, setup, create, delete, resize, move, clone, backup and restore have no test
-  on a disk of Windows. After it: a USB stick, then a real hard disk. Do not merge this branch before a run passes.
+- The third run (157 checks, 26 failed) proved setup, format, names, letters and the exchange of a disk. The name for `FormatEx` was the
+  cause in the second run. The 26 have two causes, and most of them follow from the first failure of their case:
+  1. The engine knows `--fs ntfs`, and the helper gave `--fs NTFS`. The stub of the tests accepts all arguments. `test_disks_admin` now
+     also gives each command line to the real `partmove.exe`, for a disk that no PC has.
+  2. Everything held a read-only handle to each new NTFS volume, so no job got its lock. The engine now tells the helper about such a
+     volume (patch 0018), and `disks_users.c` releases it when no file of it is in use. Tests: `volume_users`, and the new case `users`.
+- The message of the app for `locked` said only "Unlock it". It now also names a program that uses the drive.
+- Open: the fourth run with rights. Until it passes, create, delete, resize, move, clone and restore have no complete test on a disk of
+  Windows. After it: a USB stick, then a real hard disk. Do not merge this branch before a run passes.
 - Open: `ConquerorAdmin.exe` can be replaced in a per-user installation (plan, section 11).
 
 ## 2026-12-23, claude, Crash on Home after a folder with groups (branch `disk-manager`)

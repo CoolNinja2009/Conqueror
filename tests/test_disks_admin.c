@@ -288,12 +288,12 @@ TEST(command_lines) {
     target.n = 0;
     strcpy(target.serial, "SN2");
     const char *format = PLAN("format", "," PART ",\"args\":{\"fs\":\"NTFS\",\"label\":\"a b\\\\\",\"full\":false}");
-    CHECK(!strcmp(command(format, false, &id, NULL, false, false, false), EXE "format 907 2 --fs NTFS --label \"a b\\\\\" --json"));
-    CHECK(!strcmp(command(format, true, &id, NULL, false, false, false), EXE "format 907 2 --fs NTFS --label \"a b\\\\\" --json" APPLY));
+    CHECK(!strcmp(command(format, false, &id, NULL, false, false, false), EXE "format 907 2 --fs ntfs --label \"a b\\\\\" --json"));
+    CHECK(!strcmp(command(format, true, &id, NULL, false, false, false), EXE "format 907 2 --fs ntfs --label \"a b\\\\\" --json" APPLY));
     CHECK(strstr(command(PLAN("format", "," PART ",\"args\":{\"fs\":\"exFAT\",\"label\":\"x\\\" --force-system\",\"full\":true}"), true, &id, NULL, false, false, false),
                  "--label \"x\\\" --force-system\" --full --json"));                  /* it stays one argument */
     CHECK(!strcmp(command(PLAN("create", ",\"args\":{\"offset\":2097152,\"size\":10485760,\"fs\":\"FAT32\",\"label\":\"\",\"letter\":\"none\"}"), true, &id, NULL, false, false, false),
-                  EXE "create 907 --size 10485760 --offset 2097152 --fs FAT32 --no-letter --json" APPLY));
+                  EXE "create 907 --size 10485760 --offset 2097152 --fs fat32 --no-letter --json" APPLY));
     CHECK(strstr(command(PLAN("create", ",\"args\":{\"offset\":2097152,\"size\":10485760,\"fs\":\"FAT32\",\"label\":\"\",\"letter\":\"K\"}"), false, &id, NULL, false, false, false), " --letter K --json"));
     CHECK(!strcmp(command(PLAN("delete", "," PART ",\"args\":{}"), true, &id, NULL, false, false, false), EXE "delete 907 2 --json" APPLY));
     CHECK(!strcmp(command(PLAN("resize", "," PART ",\"args\":{}"), false, &id, NULL, false, false, false), EXE "resize 907 2 --by 0 --json"));
@@ -752,7 +752,7 @@ TEST(session_format) {
     CHECK(!strstr(text_file(L"calls.log"), "--apply"));
     CHECK(has(ask("{\"v\":1,\"id\":2,\"req\":\"apply\",\"plan\":1}", 2), "\"event\":\"progress\"") && has(next(2), "{\"event\":\"done\",\"id\":2,\"seconds\":3}"));
     const char *calls = text_file(L"calls.log");
-    CHECK(has(calls, "partmove.exe [format] [907] [1] [--fs] [NTFS] [--label] [New] [--json]\n"));
+    CHECK(has(calls, "partmove.exe [format] [907] [1] [--fs] [ntfs] [--label] [New] [--json]\n"));
     CHECK(has(calls, "[--apply] [--yes] [--stdin-stop]") && has(calls, "[--expect-device] [" EXPECT "]") && has(calls, "env lang=en root=yes leak=no") && !strstr(calls, "leak=yes"));
     /* a plan works one time */
     CHECK(has(ask("{\"v\":1,\"id\":3,\"req\":\"apply\",\"plan\":1}", 3), "\"code\":\"protocol\""));
@@ -1227,7 +1227,152 @@ static bool prepare(void) {
     return true;
 }
 
-int main(void) {
+/* ---- who uses a volume -------------------------------------------------------------------------------------------- */
+
+/* This program again: it holds one file or folder until its standard input ends. A folder of the test is in the place of a volume. */
+static int hold(int argc, wchar_t **argv) {
+    if (argc != 4) return 2;
+    const wchar_t *kind = argv[2], *path = argv[3];
+    DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    HANDLE h = !wcscmp(kind, L"write-folder") ? CreateFileW(path, FILE_ADD_FILE, share, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL)
+             : !wcscmp(kind, L"watch-folder") ? CreateFileW(path, FILE_LIST_DIRECTORY, share, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL)
+                                              : CreateFileW(path, GENERIC_READ, share, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 3;
+    if (!wcscmp(kind, L"map")) {                  /* only the view stays */
+        HANDLE m = CreateFileMappingW(h, NULL, PAGE_READONLY, 0, 0, NULL);
+        if (!m || !MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0)) return 4;
+        CloseHandle(m);
+        CloseHandle(h);
+    }
+    putchar('r');
+    fflush(stdout);
+    getchar();
+    return 0;
+}
+
+static bool users_while(const wchar_t *kind, const wchar_t *path, const wchar_t *volume, WdUsers *u) {
+    SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
+    HANDLE in_r, in_w, out_r, out_w;
+    if (!CreatePipe(&in_r, &in_w, &sa, 0) || !CreatePipe(&out_r, &out_w, &sa, 0)) return false;
+    SetHandleInformation(in_w, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
+    wchar_t exe[MAX_PATH], cmd[2000];
+    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    swprintf(cmd, 2000, L"\"%ls\" --hold %ls \"%ls\"", exe, kind, path);
+    STARTUPINFOW si = { .cb = sizeof si, .dwFlags = STARTF_USESTDHANDLES, .hStdInput = in_r, .hStdOutput = out_w, .hStdError = out_w };
+    PROCESS_INFORMATION pi;
+    bool ok = CreateProcessW(exe, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi) != 0;
+    CloseHandle(in_r);
+    CloseHandle(out_w);
+    char c = 0;
+    DWORD n = 0;
+    if (ok) {
+        ok = ReadFile(out_r, &c, 1, &n, NULL) && n == 1 && c == 'r' && wd_volume_users(volume, u);
+        CloseHandle(in_w);
+        WaitForSingleObject(pi.hProcess, 10000);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    } else CloseHandle(in_w);
+    CloseHandle(out_r);
+    return ok;
+}
+
+TEST(volume_users) {
+    wchar_t folder[MAX_PATH * 2], file[MAX_PATH * 3], near_file[MAX_PATH * 3], volume[MAX_PATH * 2];
+    fx_dir(L"vol");
+    fx_dir(L"vol2");
+    fx_path(folder, L"vol");
+    fx_path(file, L"vol\\a.bin");
+    fx_path(near_file, L"vol2\\a.bin");
+    HANDLE h = CreateFileW(file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    DWORD n = 0;
+    CHECK(h != INVALID_HANDLE_VALUE && WriteFile(h, "0123456789", 10, &n, NULL));
+    CloseHandle(h);
+    CHECK(CopyFileW(file, near_file, FALSE));
+    h = CreateFileW(folder, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    n = GetFinalPathNameByHandleW(h, volume, MAX_PATH * 2, VOLUME_NAME_NT);
+    CloseHandle(h);
+    CHECK(n && n < MAX_PATH * 2);
+    WdUsers u;
+    uint64_t t0 = GetTickCount64();
+    CHECK(wd_volume_users(volume, &u) && !u.files && !u.watchers && !u.who[0]);
+    printf("  all handles and mapped files: %llu ms\n", (unsigned long long)(GetTickCount64() - t0));
+    CHECK(users_while(L"read", file, volume, &u) && u.files == 1 && !strcmp(u.who, "test_disks_admin.exe"));
+    CHECK(users_while(L"map", file, volume, &u) && u.files == 1 && !strcmp(u.who, "test_disks_admin.exe"));
+    CHECK(users_while(L"watch-folder", folder, volume, &u) && !u.files && u.watchers == 1 && !u.who[0]);
+    CHECK(users_while(L"write-folder", folder, volume, &u) && u.files == 1);
+    CHECK(users_while(L"read", near_file, volume, &u) && !u.files && !u.watchers);     /* a longer name is another volume */
+    CHECK(!wd_volume_users(L"", &u));
+    CHECK(!wd_volume_number(L"\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\"));
+    WdErr e = { 0 };
+    CHECK(!wd_release_volume(1000000, 907, &e) && !strcmp(e.code, "locked"));          /* no such volume: nothing happens */
+}
+
+/* The standard output of a program that ends by itself. */
+static bool output_of(const wchar_t *exe, wchar_t *cmd, char *out, DWORD cap) {
+    SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
+    HANDLE r, w;
+    if (!CreatePipe(&r, &w, &sa, 0)) return false;
+    SetHandleInformation(r, HANDLE_FLAG_INHERIT, 0);
+    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+    STARTUPINFOW si = { .cb = sizeof si, .dwFlags = STARTF_USESTDHANDLES, .hStdInput = nul, .hStdOutput = w, .hStdError = nul };
+    PROCESS_INFORMATION pi;
+    bool ok = CreateProcessW(exe, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi) != 0;
+    CloseHandle(w);
+    CloseHandle(nul);
+    DWORD n = 0, more = 0;
+    while (ok && n < cap - 1 && ReadFile(r, out + n, cap - 1 - n, &more, NULL) && more) n += more;
+    out[n] = 0;
+    CloseHandle(r);
+    if (!ok) return false;
+    WaitForSingleObject(pi.hProcess, 10000);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+/* The real engines read each command line up to the disk, and no PC has the disk 907. A stub accepts all arguments, so only this
+ * test finds a value that the engine does not know. */
+TEST(real_engine_arguments) {
+    wchar_t engines[MAX_PATH];
+    if (!GetEnvironmentVariableW(L"CONQUEROR_TEST_ENGINES", engines, MAX_PATH)) { printf("the real engines are not tested: no CONQUEROR_TEST_ENGINES\n"); return; }
+    static WdId id;
+    CHECK(make_id(&id, gpt()));
+    wchar_t journal[MAX_PATH * 2], log[MAX_PATH * 2];
+    fx_path(journal, L"no.journal");
+    fx_path(log, L"engine-args.log");
+    static const char *const all[] = {
+        PLAN("format", "," PART ",\"args\":{\"fs\":\"NTFS\",\"label\":\"a b\",\"full\":false}"),
+        PLAN("format", "," PART ",\"args\":{\"fs\":\"exFAT\",\"label\":\"\",\"full\":true}"),
+        PLAN("format", "," PART ",\"args\":{\"fs\":\"FAT32\",\"label\":\"\",\"full\":true}"),
+        PLAN("create", ",\"args\":{\"offset\":2097152,\"size\":10485760,\"fs\":\"NTFS\",\"label\":\"New\",\"letter\":\"K\"}"),
+        PLAN("create", ",\"args\":{\"offset\":2097152,\"size\":10485760,\"fs\":\"exFAT\",\"label\":\"\",\"letter\":\"none\"}"),
+        PLAN("create", ",\"args\":{\"offset\":2097152,\"size\":10485760,\"fs\":\"FAT32\",\"label\":\"\",\"letter\":\"auto\"}"),
+        PLAN("delete", "," PART ",\"args\":{}"),
+        PLAN("resize", "," PART ",\"args\":{\"size\":536870912}"),
+        PLAN("allocate", "," PART ",\"args\":{\"from\":3,\"size\":1048576}"),
+    };
+    for (int i = 0; i < (int)(sizeof all / sizeof *all); i++) {
+        for (int apply = 0; apply < 2; apply++) {
+            WdReq r;
+            WdErr e = { 0 };
+            if (!wd_parse_request(all[i], &r, &e)) { printf("request %d: %s\n", i, e.text); CHECK(!"the request is good"); continue; }
+            if (!strcmp(r.letter, "K"))           /* the engine wants a letter that is free on this PC */
+                for (char c = 'Z'; c > 'D' && !wd_letter_free(r.letter[0]); c--) r.letter[0] = c;
+            wchar_t exe[MAX_PATH * 2];
+            swprintf(exe, MAX_PATH * 2, L"%ls\\partmove.exe", engines);
+            WdPaths p = { exe, journal, log };
+            wchar_t *cmd = wd_command(&r, &p, apply != 0, &id, NULL, false, false, false);
+            char out[4096] = { 0 };
+            CHECK(cmd && output_of(exe, cmd, out, sizeof out));
+            free(cmd);
+            if (!strstr(out, "PhysicalDrive907") && !strstr(out, "disk 907")) { printf("request %d apply %d: %s\n", i, apply, out); CHECK(!"the engine knows all arguments"); }
+        }
+    }
+}
+
+int wmain(int argc, wchar_t **argv) {
+    if (argc > 1 && !wcscmp(argv[1], L"--hold")) return hold(argc, argv);
     fx_begin(L"disks-admin");
     RUN(requests_ok);
     RUN(requests_refused);
@@ -1241,6 +1386,8 @@ int main(void) {
     RUN(helper_words);
     RUN(engine_file);
     RUN(volume_places);
+    RUN(volume_users);
+    RUN(real_engine_arguments);
 #ifdef CONQUEROR_DEV_TOOLS                              /* without it, the helper reads no disks of a test */
     if (plat_is_elevated()) printf("the helper is not tested: this process has administrator rights, so the helper would work with real disks\n");
     else if (!prepare()) CHECK(!"the programs are not there");

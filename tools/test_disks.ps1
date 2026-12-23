@@ -714,6 +714,52 @@ function Test-Refused($t) {
     [void](Test-Allocated $w 'the same job without the open file' (Start-Allocate $w $null))
 }
 
+# Programs that use the partition. An open file or an attached virtual disk stops the job. A program that only watches the volume loses it.
+function Test-Users($t) {
+    if ($t.kind -ne 'vhd') { throw 'Only a virtual disk of this run gets a second one inside.' }
+    Add-VhdxType
+    if (-not (New-Setup 'setup' $t 'gpt' 'NTFS' 'Used')) { return }
+    $p = @(Get-Data $t)[0]
+    $root = Get-Root $t $p
+    $files = New-Files $root 10
+    # format and delete run in the engine, setup in the helper
+    $values = @{ format = [ordered]@{ fs = 'NTFS'; label = 'New'; full = $false }; delete = $null; setup = [ordered]@{ style = 'gpt'; fs = 'NTFS'; label = 'Again' } }
+    $places = { param($op) if ($op -eq 'setup') { $null } else { @(Get-Data $t)[0] } }
+
+    $f = [IO.File]::Open("${root}open.txt", 'Create', 'ReadWrite', 'None')
+    try {
+        $f.WriteByte(65); $f.Flush($true)
+        foreach ($op in 'format', 'delete', 'setup') {
+            $e = Invoke-Op $t $op (& $places $op) $values[$op]
+            Test-That "an open file stops the $op" ((Test-Code $e 'locked') -and $e.message -like '*powershell.exe uses files*') (ConvertTo-Json $e -Compress -Depth 6)
+            $f.WriteByte(66); $f.Flush($true)                    # the handle is still good
+        }
+    } finally { $f.Dispose() }
+    Test-That 'the open file is complete' ([IO.File]::ReadAllText("${root}open.txt") -eq 'ABBB')
+
+    # the root is proved to be on this virtual disk, so the second one is a file of it
+    $inner = "$(Get-Root $t $p)inner.vhdx"
+    [CqVhdx]::Create($inner, 64 * $MiB, 512)
+    [CqVhdx]::Attach($inner, $true)
+    try {
+        foreach ($op in 'format', 'setup') {
+            $e = Invoke-Op $t $op (& $places $op) $values[$op]
+            Test-That "an attached virtual disk stops the $op" (Test-Code $e 'locked') (ConvertTo-Json $e -Compress -Depth 6)
+        }
+    } finally { try { [CqVhdx]::Attach($inner, $false) } catch { Test-That 'detach the second virtual disk' $false "$_" } }
+    Test-Files 'the files are correct after the refused jobs' (Get-Root $t $p) $files
+
+    foreach ($op in 'format', 'setup', 'delete') {
+        $h = [CqVhdx]::Watch('\\.\' + (Get-Root $t @(Get-Data $t)[0]).Substring(0, 2))
+        try { if (-not (Test-Op "$op while a program watches the volume" $t $op (& $places $op) $values[$op])) { return } } finally { $h.Dispose() }
+        if ($op -ne 'delete') {
+            $now = @(Get-Data $t)[0]
+            Test-That "the $op made a new file system" ((Get-Vol $now).FileSystemLabel -eq $values[$op].label -and -not (Test-Path -LiteralPath "$(Get-Root $t $now)open.txt"))
+        }
+    }
+    Test-That 'the partition is gone' (@(Get-Data $t).Count -eq 0)
+}
+
 # Formats one partition of a virtual disk of this run with another cluster size. The helper has no such choice.
 function Set-Cluster($t, $part, [int]$bytes) {
     if ($t.kind -ne 'vhd') { throw 'Only a virtual disk of this run gets another cluster size.' }
@@ -921,6 +967,14 @@ public static class CqVhdx {
     static extern int AttachVirtualDisk(SafeFileHandle h, IntPtr sd, int flags, int provider, IntPtr p, IntPtr o);
     [DllImport("virtdisk.dll")]
     static extern int DetachVirtualDisk(SafeFileHandle h, int flags, int provider);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr sd, uint how, uint flags, IntPtr template);
+    /* A read-only handle of a volume, as a search program keeps it: FSCTL_LOCK_VOLUME fails while it is open. */
+    public static SafeFileHandle Watch(string volume) {
+        var h = CreateFileW(volume, 0x80000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        if (h.IsInvalid) throw new System.ComponentModel.Win32Exception();
+        return h;
+    }
     static Type Kind() { return new Type { Device = 3, Vendor = new Guid("EC984AEC-A0F9-47e9-901F-71415A66345B") }; }      /* VHDX, Microsoft */
     static void Good(int e) { if (e != 0) throw new System.ComponentModel.Win32Exception(e); }
     public static void Create(string path, long size, int sector) {
@@ -971,9 +1025,9 @@ function Remove-Attached($list) {
 }
 
 $plan = [ordered]@{ gpt = @(2048); mbr = @(2048); blank = @(2048); system = @(); swap = @(2048, 2048, 2048); allocate = @(4096); backup = @(2048); clone = @(2048, 3072)
-    kill = @(4096); detach = @(4096); refused = @(4096); cluster64 = @(4096); sector4k = @(4096) }
+    kill = @(4096); detach = @(4096); refused = @(4096); cluster64 = @(4096); sector4k = @(4096); users = @(2048) }
 # The letters of one PC are not enough for all disks at the same time. No round needs more than 12 of them.
-$rounds = @('gpt', 'mbr', 'blank', 'system', 'swap', 'backup'), @('allocate', 'clone', 'refused'), @('kill', 'detach', 'cluster64', 'sector4k')
+$rounds = @('gpt', 'mbr', 'blank', 'system', 'swap', 'backup'), @('allocate', 'clone', 'refused', 'users'), @('kill', 'detach', 'cluster64', 'sector4k')
 # These disks have no serial number, and the helper refuses two blank disks with the same size. So each one has its own size, except in "swap".
 function New-VhdTarget([string]$case, [int]$i) {
     $more = 4 * [Array]::IndexOf(@($plan.Keys), $case) + $(if ($case -eq 'swap') { 0 } else { $i })
@@ -1007,6 +1061,7 @@ if ($Worker) {
             'kill' { Test-Broken $t[0] 'kill' 4 }
             'detach' { Test-Broken $t[0] 'detach' 3 }
             'refused' { Test-Refused $t[0] }
+            'users' { Test-Users $t[0] }
             'cluster64' { Test-Allocate $t[0] ([Math]::Min($Stops, 3)) 40 65536 }
             'sector4k' {
                 $size = (Get-Target $t[0]).LogicalSectorSize

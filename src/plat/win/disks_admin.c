@@ -317,7 +317,18 @@ static wchar_t *engine_env(void) {
     return b;
 }
 
+/* The engine cannot lock a volume, and tries again for some seconds. A program that only watches the volume loses it here. */
+static void release_busy(WdRun *r, WdErr *why) {
+    int volume = r->busy;
+    r->busy = 0;
+    why->code = NULL;
+    if (r->dry || !r->disk || wd_release_volume(volume, r->disk->number, why)) return;
+    WdErr other = { 0 };
+    if (r->target && wd_release_volume(volume, r->target->number, &other)) why->code = NULL;
+}
+
 static void engine_lines(PlatFile *f, WdRun *r) {
+    WdErr why = { 0 };
     char *b = malloc(ENGINE_LINE);
     size_t n = 0;
     bool skip = false;
@@ -332,6 +343,7 @@ static void engine_lines(PlatFile *f, WdRun *r) {
             WdBuf out = { 0 };
             if (!skip && *from && wd_run_line(r, from, &out)) emit(&out);
             else wd_buf_free(&out);
+            if (r->busy) release_busy(r, &why);
             skip = false;
             from = end + 1;
         }
@@ -344,6 +356,8 @@ static void engine_lines(PlatFile *f, WdRun *r) {
     uint32_t got = 0;
     while (!b && plat_file_read(f, rest, sizeof rest, &got) && got) r->broken = true;
     free(b);
+    /* the engine knows only that the lock failed */
+    if (why.code && r->error.code && !strcmp(r->error.code, "locked")) memcpy(r->error.text, why.text, sizeof why.text);
 }
 
 /* Runs the engine and reads its lines until its end. A dry run ends when this process ends; a job never does: when this process goes away,
@@ -796,7 +810,7 @@ static void run_job(const WdReq *r, Facts *f, int id, HANDLE lock) {
     }
     if (stopped_now(id)) { wd_close(held); wd_close(target); return; }
     WdPaths paths = { exe, S.journal, S.log };
-    WdRun run = { .op = r->op, .id = id };
+    WdRun run = { .op = r->op, .id = id, .disk = &f->id, .target = r->op == DISK_OP_CLONE ? &f->target : NULL };
     wchar_t *cmd = wd_command(r, &paths, true, &f->id, &f->target, f->disk->system, f->journal.kind == WD_JOURNAL_ALLOC, false);
     uint32_t code = 1;
     engine_run(exe, cmd, lock, &run, &code);

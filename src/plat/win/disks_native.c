@@ -426,18 +426,24 @@ static bool same_volume(const wchar_t *name, int disk, uint64_t start, WdErr *e)
            wd_fail(e, "identity", "The volume of the partition changed. Nothing was written.");
 }
 
-static HANDLE lock_volume(const wchar_t *name, WdErr *e) {
-    HANDLE h = open_volume(name, GENERIC_READ | GENERIC_WRITE);
-    if (h == INVALID_HANDLE_VALUE) { fail_win(e, "The open of the volume", GetLastError()); return h; }
+/* A program that uses the volume for a moment gets some time. Then a program that only watches it loses it (disks_users.c), and a
+ * program with open files stops the job. Each try has its own handle: a dismount makes the old handles invalid. */
+static HANDLE lock_volume(const wchar_t *name, int disk, WdErr *e) {
+    WdErr why = { 0 };
     for (int i = 0;; i++) {
+        HANDLE h = open_volume(name, GENERIC_READ | GENERIC_WRITE);
+        if (h == INVALID_HANDLE_VALUE) { fail_win(e, "The open of the volume", GetLastError()); return h; }
         if (ioctl(h, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, NULL)) return h;
         DWORD err = GetLastError();
-        if (i >= 20 || (err != ERROR_ACCESS_DENIED && err != ERROR_SHARING_VIOLATION)) {
-            wd_fail(e, "locked", "A program uses files on the partition (Win32 error %lu). Close it, then try again.", err);
-            CloseHandle(h);
+        CloseHandle(h);
+        if (i >= 45 || (err != ERROR_ACCESS_DENIED && err != ERROR_SHARING_VIOLATION)) {
+            if (why.code) *e = why;
+            else wd_fail(e, "locked", "A program uses files on the partition (Win32 error %lu). Close it, then try again.", err);
             return INVALID_HANDLE_VALUE;
         }
-        Sleep(250);
+        why.code = NULL;
+        if (i % 15 == 9 && wd_release_volume(wd_volume_number(name), disk, &why)) continue;      /* after 1, 2.5 and 4 seconds */
+        Sleep(100);
     }
 }
 
@@ -458,7 +464,7 @@ static bool lock_range(int disk, uint64_t start, uint64_t length, Locks *l, WdEr
     for (int i = 0; ok && i < n; i++) {
         if (v[i].start >= start + length || start >= v[i].start + v[i].length) continue;
         if (v[i].spanned) { ok = wd_fail(e, "unsupported", "A volume uses more than one disk."); break; }
-        HANDLE h = lock_volume(v[i].name, e);
+        HANDLE h = lock_volume(v[i].name, disk, e);
         if (h == INVALID_HANDLE_VALUE) { ok = false; break; }
         l->h[l->n++] = h;
         if (!ioctl(h, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0, NULL)) ok = fail_win(e, "The dismount of the volume", GetLastError());
@@ -619,7 +625,7 @@ bool wd_format(WdDisk *d, const WdId *want, const WdPartRef *p, const char *fs, 
     }
     wchar_t name[64];
     if (!find_volume(d->number, p->start, p->length, 0, name, e)) return false;
-    HANDLE lock = lock_volume(name, e);
+    HANDLE lock = lock_volume(name, d->number, e);
     if (lock == INVALID_HANDLE_VALUE) return false;
     CloseHandle(lock);                                       /* FormatEx takes its own lock */
     if (!wd_prove(d, want, e) || !format_volume(d, name, p->start, fs, label, full, fn, user, e)) return false;
@@ -663,7 +669,7 @@ static bool new_volume(WdDisk *d, const WdId *now, uint64_t start, const char *f
     wchar_t name[64];
     if (!find_volume(d->number, w->start, w->length, 20000, name, e)) return false;
     /* Windows can open the new volume for a moment to look at it */
-    HANDLE lock = lock_volume(name, e);
+    HANDLE lock = lock_volume(name, d->number, e);
     if (lock == INVALID_HANDLE_VALUE) return false;
     CloseHandle(lock);
     return wd_prove(d, now, e) && format_volume(d, name, start, fs, label, false, fn, user, e) && set_letter(name, letter, e);
