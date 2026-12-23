@@ -2,7 +2,7 @@
 //!
 //! A file that is not the one of the plan stays. No link is followed. A file whose new data would go to another place of the disk is only
 //! deleted, and only when the request says so.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -131,8 +131,8 @@ fn inside_fence(copier: &Copier, path: &Path) -> bool {
 }
 
 /// Why the user can't wipe this item. The list has the real paths of the places that the system needs.
-fn refusal(path: &Path, i: &Info, places: &[(PathBuf, bool)]) -> Option<&'static str> {
-    let Some(up) = path.parent() else { return Some("root") };
+fn refusal(path: &Path, i: &Info, places: &[(PathBuf, bool)], mounts: &HashSet<PathBuf>) -> Option<&'static str> {
+    let Some(up) = path.parent().filter(|_| !mounts.contains(path)) else { return Some("root") };
     // another volume can be in a folder
     if i.kind == Kind::Folder && sys::stat(up).is_ok_and(|u| u.id.0 != i.id.0) {
         return Some("root");
@@ -157,12 +157,14 @@ fn scan(copier: &Copier, r: &Request, meter: &mut Meter) -> Result<Plan, Fail> {
     places.extend(fs::canonicalize(&copier.dir).ok().map(|p| (plain(&p), true)));
     places.extend(std::env::current_exe().ok().and_then(|p| fs::canonicalize(p.parent()?).ok()).map(|p| (plain(&p), true)));
     places.extend(copier.hooks.protected.iter().filter_map(|p| fs::canonicalize(p).ok()).map(|p| (plain(&p), true)));
+    // another folder of the same file system has the same volume, so only the list of the system shows it
+    let mounts: HashSet<PathBuf> = sys::mount_points().into_iter().chain(copier.hooks.mounts.iter().filter_map(|p| fs::canonicalize(p).ok())).collect();
     let mut plan = Plan::default();
     let mut top: Vec<(PathBuf, Info)> = Vec::new();
     for p in &r.paths {
         match real(p) {
             Ok((path, _)) if !inside_fence(copier, &path) => plan.refused.push((path, "fence")),
-            Ok((path, i)) => match refusal(&path, &i, &places) {
+            Ok((path, i)) => match refusal(&path, &i, &places, &mounts) {
                 Some(why) => plan.refused.push((path, why)),
                 None => top.push((path, i)),
             },
@@ -198,7 +200,7 @@ fn scan(copier: &Copier, r: &Request, meter: &mut Meter) -> Result<Plan, Fail> {
                             let one = e.and_then(|e| Ok((sys::stat(&e.path())?, e.path())));
                             match one {
                                 // another file system starts here
-                                Ok((i, p)) if i.kind != Kind::Link && i.id.0 != info.id.0 => plan.refused.push((p, "root")),
+                                Ok((i, p)) if i.kind != Kind::Link && i.id.0 != info.id.0 || mounts.contains(&p) => plan.refused.push((p, "root")),
                                 Ok((i, p)) => inner.push((p, i)),
                                 Err(e) => plan.problems.push(problem(&e)),
                             }
@@ -366,7 +368,8 @@ fn wipe(copier: &Copier, e: &Entry, r: &Request, meter: &mut Meter) -> Result<()
         // no other program can write it from here
         let mut f = sys::open_part(&e.path, false).map_err(say)?;
         let i = sys::stat_file(&f).map_err(say)?;
-        if i.kind != Kind::File || i.id != e.info.id || i.size != e.info.size || i.mtime != e.info.mtime {
+        // a new name of the file is one that the user did not see
+        if i.kind != Kind::File || i.id != e.info.id || i.size != e.info.size || i.mtime != e.info.mtime || i.links != e.info.links {
             return Err(Fail::new("changed", "The file changed after the plan, so it stays."));
         }
         let slack = if e.info.size > 0 { sys::slack(e.info.size, e.cluster) } else { 0 };

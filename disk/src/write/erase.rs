@@ -276,28 +276,36 @@ fn check(id: &'static str, status: &'static str, detail: impl Into<String>, fix:
 /// What makes a disk a member of a group of disks. `only`: the partition that the job is for. None: all of the disk.
 pub fn pool(dev: &std::sync::Arc<dyn Dev>, only: Option<(u64, u64)>) -> Option<Check> {
     let mut found = Vec::new();
-    let group = |f: ident::Found| matches!(f.kind, "lvm" | "mdraid" | "zfs" | "spaces" | "ldm").then_some(f.text);
     for p in table::read(&**dev).partitions(&**dev).iter().filter(|p| only.is_none_or(|o| o == (p.start, p.length))) {
         let window = Window::new(dev.clone(), p.start, p.length);
         found.extend(ident::by_type(p).or_else(|| ident::identify(&window).ok()).and_then(group));
     }
     if only.is_none() {
-        found.extend(ident::identify(&**dev).ok().and_then(group));
-        // the RAID of an Intel chipset is in the second last sector
-        let last = dev.size().checked_sub(2 * u64::from(dev.sector()));
-        if last.and_then(|at| read_bytes(&**dev, at, 24).ok()).is_some_and(|b| &b == b"Intel Raid ISM Cfg Sig. ") {
-            found.push("Intel RAID member".into());
-        }
+        found.extend(whole_member(dev));
     }
-    let first = found.into_iter().next()?;
-    Some(check("pool", "fail", format!("The disk is a part of a group of disks: {first}."), "Remove it from its group first. If the group is gone, remove all partitions of this disk first."))
+    found.into_iter().next().map(in_pool)
+}
+/// The group that has the full disk, and not only a partition of it.
+fn whole_member(dev: &std::sync::Arc<dyn Dev>) -> Option<String> {
+    // the RAID of an Intel chipset is in the second last sector
+    let last = dev.size().checked_sub(2 * u64::from(dev.sector()));
+    let intel = || last.and_then(|at| read_bytes(&**dev, at, 24).ok()).is_some_and(|b| &b == b"Intel Raid ISM Cfg Sig. ").then(|| "Intel RAID member".to_string());
+    ident::identify(&**dev).ok().and_then(group).or_else(intel)
+}
+fn group(f: ident::Found) -> Option<String> {
+    matches!(f.kind, "lvm" | "mdraid" | "zfs" | "spaces" | "ldm").then_some(f.text)
+}
+fn in_pool(first: String) -> Check {
+    check("pool", "fail", format!("The disk is a part of a group of disks: {first}."), "Remove it from its group first. If the group is gone, remove all partitions of this disk first.")
 }
 
 /// The checks that need the facts of the system.
 pub fn checks(f: &Facts, dev: &std::sync::Arc<dyn Dev>, e: &Erase, made: &mut Made) -> Vec<Check> {
     let part = made.parts.first().map(|p| (p.start, p.length));
-    // the job for the gaps writes in no partition, and `make` refused the tables of Storage Spaces and dynamic disks
-    let mut out: Vec<Check> = if e.what == What::Gaps { Vec::new() } else { pool(dev, part).into_iter().collect() };
+    // the job for the gaps writes in no partition, and `make` refused the tables of Storage Spaces and dynamic disks. But a RAID of full
+    // disks has its data behind the last partition
+    let pool = if e.what == What::Gaps { whole_member(dev).map(in_pool) } else { pool(dev, part) };
+    let mut out: Vec<Check> = pool.into_iter().collect();
     match f.solid {
         Some(true) => out.push(check("ssd", "warn", "An SSD can keep old data in places that an overwrite doesn't reach.", "Use the erase command of the disk.")),
         None => out.push(check("ssd", "warn", "Conqueror can't tell if this disk has flash memory. Flash memory can keep old data in places that an overwrite doesn't reach.", "")),

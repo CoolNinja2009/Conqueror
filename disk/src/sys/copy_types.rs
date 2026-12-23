@@ -40,6 +40,8 @@ pub struct Volume {
     pub fs: String,
     pub cluster: u64,
     pub free: u64,
+    /// The free space with the part that this user can't fill: a quota, or the reserve of the file system.
+    pub all_free: u64,
     /// The key of the physical disk, for the queue.
     pub disk: String,
     pub removable: bool,
@@ -87,6 +89,21 @@ pub struct Extra {
 /// The ID names one file. Some network shares and file systems give 0 or all ones for each file: such an ID tells nothing.
 pub fn known_id(id: (u64, u64)) -> bool {
     id.1 != 0 && id.1 != u64::MAX
+}
+
+/// The store of free space that the volume of a path shares with other volumes: a btrfs or bcachefs file system, or a ZFS pool. `mountinfo`: the
+/// text of /proc/self/mountinfo. None: the volume shares its space with no other one.
+pub fn store_of(mountinfo: &str, path: &str) -> Option<String> {
+    let plain = |s: &str| s.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\");
+    let lines = mountinfo.lines().filter_map(|l| l.split_once(" - ")).filter_map(|(left, right)| Some((plain(left.split(' ').nth(4)?), right)));
+    // a later mount at the same place is on top
+    let on = lines.filter(|l| std::path::Path::new(path).starts_with(&l.0)).max_by_key(|l| l.0.len())?.1;
+    let mut r = on.split(' ');
+    match (r.next()?, plain(r.next()?)) {
+        (fs @ ("btrfs" | "bcachefs"), source) => Some(format!("{fs} {source}")),
+        ("zfs", source) => Some(format!("zfs {}", source.split('/').next().unwrap_or_default())),
+        _ => None,
+    }
 }
 
 /// The two IDs name one file.

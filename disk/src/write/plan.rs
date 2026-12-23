@@ -249,7 +249,12 @@ pub(super) fn not_understood(dev: &dyn Dev, t: &table::Table) -> Option<String> 
         }
     }
     ranges.sort_unstable();
-    ranges.windows(2).any(|w| w[0].0 + w[0].1 > w[1].0).then(|| "Two partitions overlap.".into())
+    if ranges.windows(2).any(|w| w[0].0 + w[0].1 > w[1].0) {
+        return Some("Two partitions overlap.".into());
+    }
+    // a write to such a partition destroys the entries of the other ones
+    let over = |p: &&Partition| t.areas(dev).iter().any(|a| super::change::overlap(*a, (p.start, p.length)));
+    t.partitions(dev).iter().find(over).map(|p| format!("Partition {} is on top of the table.", p.n))
 }
 
 /// The content of a source partition: from a volume where the request names one, and behind the end of the volume from the disk.

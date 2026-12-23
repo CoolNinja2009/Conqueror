@@ -402,6 +402,10 @@ fn prepare(w: &Wanted, control: &Control, out: &Out) -> Result<From, Stop> {
     if size == 0 {
         return no("empty", "The image is empty.", "Get the file again.");
     }
+    // a packed file can tell each number, and the sums with it must not start again at 0
+    if size > i64::MAX as u64 {
+        return Err(Fail::new("damaged", "The image is damaged: its size is wrong.").into());
+    }
     let dev = stream.dev();
     let mut f = From { stream, info, size, items: Vec::new(), tree: None, set: None, head: Vec::new(), edits: Vec::new(), dev, persist: None, pi: None, notes: Vec::new() };
     if w.files() { files_of(w, &mut f, control)? } else { raw_of(w, &mut f)? }
@@ -676,7 +680,8 @@ fn put(b: &mut [u8], at: usize, v: &[u8]) {
 }
 
 /// Makes the partition table of an image fit to a larger disk: the copy of the GPT goes to the end of the disk. `add`: one more partition.
-/// The result: the copy, and the number of the new partition. A damaged GPT stays as it is.
+/// The result: the copy, and the number of the new partition. A damaged GPT stays as it is, and so does one with a partition at the place of
+/// the copy.
 fn refit(head: &mut [u8], t: &table::Table, size: u64, add: Option<&Entry>) -> Result<(Vec<Put>, u32), Stop> {
     let full = || no("persist", "The partition table of the image has no space for one more partition.", "Write the image without space for changes.");
     let last = size / SECTOR - 1;
@@ -685,7 +690,8 @@ fn refit(head: &mut [u8], t: &table::Table, size: u64, add: Option<&Entry>) -> R
     let gpt = t.main.as_ref().filter(|g| {
         let h = &g.header;
         let list = h.entries_lba * SECTOR + u64::from(h.entry_count) * u64::from(h.entry_size);
-        g.ok() && list <= head.len() as u64 && h.entries_lba >= 2
+        let copy = last - (u64::from(h.entry_count) * u64::from(h.entry_size)).div_ceil(SECTOR).min(last);
+        g.ok() && list <= head.len() as u64 && h.entries_lba >= 2 && g.entries.iter().all(|e| e.last_lba < copy)
     });
     let mbr = t.mbr.as_ref();
     let protective = mbr.is_some_and(|m| m.entries.iter().any(|e| e.kind == 0xEE));
@@ -1155,8 +1161,10 @@ fn one_target(s: &Shared, d: &DiskReq, planned: &Spot, index: usize, rx: Receive
     let (f, control) = (s.from, s.control);
     let dev = s.sys.open_write(&d.path, d.expect.sector)?;
     // the disk behind this handle, and not only behind the path of the plan
-    plan::known(&s.sys.facts(&d.path)?, &d.expect)?;
-    if dev.size() != d.expect.size || dev.sector() != d.expect.sector || tables::layout_hash(&Reading(&*dev))? != d.expect.layout {
+    let facts = s.sys.facts(&d.path)?;
+    plan::known(&facts, &d.expect)?;
+    // the read of the file can be long, so the system can use the disk by now
+    if facts.system || facts.twin || dev.size() != d.expect.size || dev.sector() != d.expect.sector || tables::layout_hash(&Reading(&*dev))? != d.expect.layout {
         return Err(Fail::new("identity", "The target changed while the job started."));
     }
     let ranges = planned.ranges(f);

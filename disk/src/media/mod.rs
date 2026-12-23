@@ -51,7 +51,7 @@ fn signed(size: u64, read: &dyn Fn(u64, u64) -> Option<Vec<u8>>) -> bool {
         // the directory of certificates is the fifth one. Its address is a place in the file
         let first = pe + 24 + if u16le(&head, pe + 24) == 0x20B { 112 } else { 96 };
         let (at, len) = (u64::from(u32le(&head, first + 32)), u64::from(u32le(&head, first + 36)));
-        let c = read(at, len).filter(|_| at > 0 && len > 0 && len <= 1 << 20 && at + len <= size)?;
+        let c = Some(()).filter(|_| at > 0 && len > 0 && len <= 1 << 20 && at + len <= size).and_then(|_| read(at, len))?;
         Some(SIGNERS.iter().any(|s| c.windows(s.len()).any(|w| w == *s)))
     };
     find().unwrap_or(false)

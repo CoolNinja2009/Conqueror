@@ -99,6 +99,10 @@ impl Volume {
             if list.len() as u64 * self.cluster >= most {
                 break;
             }
+            // a circle
+            if list.len() as u64 > self.clusters {
+                return Err(damaged());
+            }
             list.push(at);
             at = self.entry(at)?;
         }

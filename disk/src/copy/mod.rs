@@ -66,10 +66,14 @@ pub struct Hooks {
     pub pack: Option<usize>,
     /// How long a backup looks for a sign of life of another PC that left its lock.
     pub lock_wait: Option<Duration>,
+    /// More places where something else is mounted.
+    pub mounts: Vec<PathBuf>,
+    /// The free space that no program can fill, with `room`.
+    pub kept: u64,
 }
 impl Default for Hooks {
     fn default() -> Hooks {
-        Hooks { block: 1 << 20, read: None, write: None, written: None, volume: None, room: None, fence: None, protected: None, pack: None, lock_wait: None }
+        Hooks { block: 1 << 20, read: None, write: None, written: None, volume: None, room: None, fence: None, protected: None, pack: None, lock_wait: None, mounts: Vec::new(), kept: 0 }
     }
 }
 

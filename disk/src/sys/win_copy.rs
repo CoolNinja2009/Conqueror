@@ -430,12 +430,13 @@ pub fn volume(p: &Path) -> io::Result<Volume> {
         if GetDiskFreeSpaceW(root.as_ptr(), &mut spc, &mut bps, &mut a, &mut b) != 0 {
             v.cluster = u64::from(spc) * u64::from(bps);
         }
-        let mut free = 0u64;
-        check(GetDiskFreeSpaceExW(w.as_ptr(), &mut free, null_mut(), null_mut()) | i32::from(!real.is_dir()))?;
+        let (mut free, mut all) = (0u64, 0u64);
+        check(GetDiskFreeSpaceExW(w.as_ptr(), &mut free, null_mut(), &mut all) | i32::from(!real.is_dir()))?;
         if !real.is_dir() {
-            GetDiskFreeSpaceExW(root.as_ptr(), &mut free, null_mut(), null_mut());
+            GetDiskFreeSpaceExW(root.as_ptr(), &mut free, null_mut(), &mut all);
         }
         v.free = free;
+        v.all_free = all;
         let kind = GetDriveTypeW(root.as_ptr());
         v.removable = kind == 2;
         let end = root.iter().position(|c| *c == 0).unwrap_or(0);
@@ -455,6 +456,15 @@ pub fn volume(p: &Path) -> io::Result<Volume> {
     }
     v.rules();
     Ok(v)
+}
+
+/// NTFS shares its free space with no other volume.
+pub fn store(_: &Path) -> Option<String> {
+    None
+}
+/// A mount in a folder is a junction here, and `stat` shows it.
+pub fn mount_points() -> Vec<PathBuf> {
+    Vec::new()
 }
 
 /// The last name of `p`, which exists, is its real name. A short name of 8.3 form names another file, which has a long name.
