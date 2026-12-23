@@ -562,6 +562,7 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 | `plat/linux/apps/admin_helper.c` | `ConquerorAdmin` for Linux, which `pkexec` starts |
 | `tests/posix/`, `tools/linux/test_source.py` | The Win32 calls of the test fixtures, `test_linux.c`, `test_fileops.c` (killed copies, full disk), and the path separators in tests |
 | `packaging/linux/` | The Linux packages: `all.sh` (all of them), the containers (`Containerfile*`: old glibc, arm64, Alpine), `rust.sh`, `build.sh`, `helpers.sh` (programs of other projects), `package.sh`, `PKGBUILD`, the desktop files |
+| `packaging/rescue/` | The rescue stick (feature 196): `build.sh` makes a raw image from the `.deb`, `rootfs/` is the system, `test.sh` starts it in qemu. See its README.md |
 | `tools/linux/test_a11y.sh` | A test that reads and uses the window as a screen reader (AT-SPI). The bridge is `src/backend/atspi_linux.c` in Bare |
 | `tests/test_names.c` | Unusual file names through each part, on both systems |
 | `tools/linux/test_distros.sh` | Installs the packages in a container of each system, makes a capture and removes them |
