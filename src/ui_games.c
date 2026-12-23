@@ -239,6 +239,7 @@ bool ui_games_open(Tab *t) {
     ui_safety_close();
     ui_clean_close();
     ui_library_close();
+    ui_disks_close();
     U.open = true;
     U.tab = t->uid;
     U.nav = t->nav;

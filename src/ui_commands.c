@@ -525,6 +525,36 @@ static const CmdDef table[] = {
     { UC_GAMES_ADD, "games", "add", "Add a game",
       "Adds a program or a folder of games to Games, for games without a launcher.", "", 0xE7FC /* Game */, 0, { { "path", CMD_ARG_PATH, true, false, NULL } }, 1 },
 
+    /* the Disks view (ui_disks.c). No row has CMD_IN_RULES: rules, scripts, plugins and other computers cannot use them */
+    { UC_DISKS, "disks", NULL, "Disks",
+      "Shows your disks and their partitions, with the space, the health and what you can change.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_FORMAT, "disks", "format", "Format a drive",
+      "Opens the sheet that erases a drive and gives it a new file system.", "", 0xEA99 /* Broom */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_RENAME, "disks", "rename", "Rename a drive",
+      "Opens the sheet that changes the name of a drive.", "", IC_RENAME, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_LETTER, "disks", "letter", "Change a drive letter",
+      "Opens the sheet that changes or removes the letter of a drive.", "", IC_TAG, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_NEW, "disks", "new", "New partition",
+      "Opens the sheet that makes a partition in the unallocated space that is selected in Disks.", "", IC_ADD, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_DELETE, "disks", "delete", "Delete a partition",
+      "Opens the sheet that deletes a partition with all its files.", "", IC_DELETE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_RESIZE, "disks", "resize", "Resize a partition",
+      "Opens the sheet that makes a partition smaller or larger.", "", 0xE799 /* AspectRatio */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_SETUP, "disks", "setup", "Set up a disk",
+      "Opens the sheet that erases a disk, or prepares a new one, with one empty partition.", "", IC_SETTINGS, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_SPACE, "disks", "space", "Give a drive more space",
+      "Opens the sheet that moves empty space from another partition of the same disk.", "", IC_TILES, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_CLONE, "disks", "clone", "Clone a disk",
+      "Opens the sheet that copies a full disk to another disk.", "", IC_COPY, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_IMAGE, "disks", "image", "Save an image of a drive",
+      "Opens the sheet that saves the content of a partition to one file.", "", 0xE74E /* Save */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_RESTORE, "disks", "restore", "Restore an image",
+      "Opens the sheet that puts the content of an image on a partition.", "", IC_HISTORY, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_HEALTH, "disks", "health", "Health of a disk",
+      "Shows the temperature, the wear and the errors of a disk.", "", IC_INFO, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_CONTINUE, "disks", "continue", "Continue a disk job",
+      "Opens the sheet that continues a disk job that didn't finish.", "", IC_REFRESH, 0, { { 0 } }, 0 },
+
     /* tags, labels, the folder filter and smart folders (ui_tags.c) */
     { UC_TAG, "tag", NULL, "Add tags",
       "Adds the tags to the selection. Put commas between two or more tags.", "", IC_TAG,
@@ -1056,6 +1086,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         else snprintf(tag, sizeof tag, "%lc:", folder[0]);
         const char *copy = ui_instant_uses_drive(folder);
         if (copy) { app_toast("%s is still needed to copy %s. Wait until the copy finishes.", tag, copy); ok = false; break; }
+        if (ui_disks_busy()) { app_toast("A disk job is running. Wait until it finishes."); ok = false; break; }
         if (plat_shell_menu_verb("eject", NULL, one, 1)) app_toast("Ejected %s. It's safe to remove.", tag);
         else { app_toast("Couldn't eject %s. Close the files that are open on it, then try again.", tag); ok = false; }
         shell_refresh_drives();
@@ -1134,6 +1165,15 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         wchar_t gf[ADDR_MAX];
         if (argc > 0 && !full_path(t, argv[0], gf, ADDR_MAX)) { app_toast("Enter the full path of a program or a folder."); ok = false; break; }
         ok = argc > 0 || (paths && n == 1) ? ui_games_add(t, paths && n == 1 ? paths[0] : gf) : ui_games_add_by_hand(t);
+        break;
+    }
+    case UC_DISKS: case UC_DISKS_FORMAT: case UC_DISKS_RENAME: case UC_DISKS_LETTER: case UC_DISKS_NEW: case UC_DISKS_DELETE: case UC_DISKS_RESIZE:
+    case UC_DISKS_SETUP: case UC_DISKS_SPACE: case UC_DISKS_CLONE: case UC_DISKS_IMAGE: case UC_DISKS_RESTORE: case UC_DISKS_HEALTH:
+    case UC_DISKS_CONTINUE: {
+        char drive[ADDR_MAX * 3] = "";
+        if (paths && n == 1) u8_from_w(drive, sizeof drive, paths[0], -1);
+        else if (argc > 0) snprintf(drive, sizeof drive, "%s", argv[0]);
+        ok = ui_disks_run((int)id, t, drive[0] ? drive : NULL);
         break;
     }
     case UC_CLEAN_SAFE: {   /* `:clean safe [folder]`: a scan, then a clean of the safe items, in the background */

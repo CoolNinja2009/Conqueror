@@ -822,6 +822,11 @@ static void items_menu(Tab *t) {
             ui_cmd_on(UC_DRIVE_EJECT, t, (const wchar_t *const *)paths, 1);
             return;
         }
+        if (dt != PLAT_DRIVE_CDROM && dt != PLAT_DRIVE_REMOTE && row("cx_disks", IC_SETTINGS, "Manage disk", "", true)) {   /* the Disks view (ui_disks.c) */
+            close_menu();
+            ui_cmd_on(UC_DISKS, t, (const wchar_t *const *)paths, 1);
+            return;
+        }
     }
     if (one_dir && row("cx_term", IC_CMD, "Open in Terminal", "", true)) { close_menu(); ui_cmd_on(UC_TERMINAL, t, (const wchar_t *const *)paths, 1); return; }
     /* the Clean screen for one folder on disk (ui_clean.c) */
