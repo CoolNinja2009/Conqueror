@@ -25,6 +25,9 @@ const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x0056_0000;
 
 pub struct Windows;
 
+#[path = "win_pc_start.rs"]
+mod win_pc_start;
+
 /// The number in "\\.\PhysicalDriveN". No other path is a disk.
 fn disk_number(path: &str) -> Result<u32, Fail> {
     let n = path.strip_prefix("\\\\.\\PhysicalDrive").filter(|n| !n.is_empty() && n.len() <= 4 && n.bytes().all(|c| c.is_ascii_digit()));
@@ -345,6 +348,10 @@ impl Sys for Windows {
 
     fn random(&self, buf: &mut [u8]) -> Result<(), Fail> {
         super::system_random(buf)
+    }
+
+    fn pc_start(&self) -> Option<&dyn super::pc_start::Host> {
+        Some(self)
     }
 }
 

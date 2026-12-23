@@ -401,6 +401,27 @@ impl Sys for Linux {
     fn random(&self, buf: &mut [u8]) -> Result<(), Fail> {
         super::system_random(buf)
     }
+
+    fn pc_start(&self) -> Option<&dyn super::pc_start::Host> {
+        Some(self)
+    }
+}
+
+impl super::pc_start::Host for Linux {
+    fn vars(&self) -> Result<Box<dyn crate::uefi::Vars>, Fail> {
+        crate::uefi_sys::system()
+    }
+    fn partitions(&self, guid: &[u8; 16]) -> Result<Vec<super::pc_start::Place>, Fail> {
+        let mut disks = Vec::new();
+        for e in fs::read_dir("/sys/block")?.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            // no disk of these kinds has a partition that the firmware starts from
+            if !["zram", "ram", "loop", "dm-", "md", "fd", "sr"].iter().any(|s| name.starts_with(s)) {
+                disks.push(format!("/dev/{name}"));
+            }
+        }
+        Ok(super::pc_start::places(self, &disks, guid))
+    }
 }
 
 #[cfg(test)]

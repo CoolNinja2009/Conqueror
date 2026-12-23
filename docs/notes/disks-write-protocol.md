@@ -236,6 +236,56 @@ of `media_check` for the finished stick. A target that failed has `failed`: {`co
 | `sector` | Fail: a raw image on a disk with sectors of 4096 bytes |
 | `size`, `twice`, `unique`, `read_only`, `system_disk`, `mounted`, `image_here` | As for the other operations |
 
+## How the PC starts
+
+Two operations write no sector. They have no source. The code is in `disk/src/write/pc_start.rs`, `start_entries.rs` and `win_start.rs`.
+The plan has the same event `plan` (`loses_data` is false, `parts` is empty), and `apply` needs its `plan` hash. A change of a value that the
+plan read gives `changed`.
+
+### `start_entries`
+
+`{"v":1,"do":"plan","op":"start_entries","change":{...},"undo":"C:\\Users\\a\\old.json"}` has no `targets`. `change` has one member:
+
+| `change` | Meaning |
+|---|---|
+| {"order": [numbers]} | The new `BootOrder` |
+| {"next": number or null} | `BootNext`: the entry of the next start only. null removes it |
+| {"active": [number, true or false]} | The attribute "active" of an entry |
+| {"rename": [number, "text"]} | 1 to 100 characters. The path and the optional data stay byte for byte |
+| {"remove": number} | The entry leaves the order, then it goes |
+| {"add": {"name", "partition", "file"}} | A new entry for a GPT partition (its GUID) and a file such as `\\EFI\\name\\start.efi`. It goes to the end of the order |
+
+- `undo` is a full path of a file that is not there. It is necessary with `change`. The apply saves all start variables in it before the first
+  write. `{"op":"start_entries","restore":"<file>"}` (also with an `undo`) puts them back, and removes the entry that the change made, when
+  nothing changed it since then.
+- The plan also has `entries` (the rows of `start_entries` of the reader, as they are after the change) and `order`. A step is
+  {`n`, `kind`: "variable", `name`, `remove`}.
+- `done`: `written` (count of variables), `undo` (the file, or null), `entries`, `order`. `entries` has at most 40,000 bytes of rows.
+- Checks: `exists`, `damaged`, `order`, `current` (the entry of `BootCurrent` is not removed, made inactive or left out of the order), `active`
+  (one active entry stays in the order), `partition`, `twin`, `full`, `protected`, and the warnings `esp`, `file`, `same`. A damaged `BootOrder`
+  stops all changes of the order.
+- The sequence of the writes keeps the PC able to start after a loss of power: a new entry before the order that names it, and the order without an
+  entry before the entry goes. Each write is read back (`verify`).
+- A PC that started in BIOS mode gives `unsupported`.
+
+### `win_start` (Windows only)
+
+On Linux the answer is `unsupported`.
+
+`{"v":1,"do":"plan","op":"win_start","windows":"D:\\Windows","firmware":"UEFI","targets":[disk],"number":1,"start":1048576,"undo":"C:\\Users\\a\\old"}`
+
+- `firmware`: "UEFI", "BIOS" or "ALL". `number` and `start` name the start partition. `undo` is a folder that is not there.
+- Checks: `windows` (`System32\winload.efi`, and `winload.exe` for BIOS and ALL), `arch` (UEFI and ALL: the processor of this PC), `twin`,
+  `disk` (read-only), `volume`, `format` (UEFI: FAT32. BIOS: NTFS or FAT32), `active` (BIOS and ALL: the active partition of an MBR disk),
+  `space` (40 MiB for the first start files, else 8 MiB), `copy` (the folder is there), and the warnings `system` and `esp`. The disk of the
+  running Windows is permitted, because the operation writes only files.
+- The apply copies the old files (`EFI\Microsoft\Boot`, and for BIOS also `Boot` and `bootmgr`) into `undo`. When Windows has the BCD store
+  open, `bcdedit /export` saves it as `BCD` in `undo`. Then it gives the partition a drive letter when it has none, runs
+  `%SystemRoot%\System32\bcdboot.exe <windows> /s <letter> /f <firmware>`, and removes the letter, also after a failure.
+- `done`: `firmware`, `copy` (the folder), `output` (the text of bcdboot). A failure of bcdboot is `engine`, with its code and text. The writer
+  does not put the old files back by itself.
+- A kill of the writer between the letter and its removal leaves the letter until the user removes it.
+
 ## Events
 
 - `plan`: `op`, `plan`, `can_apply`, `loses_data`, `steps` (`n`, `kind`: "wipe", "copy", "check", "table" or "compare", `partition`, `to`,

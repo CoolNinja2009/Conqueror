@@ -29,6 +29,9 @@ pub mod linux_host;
 pub mod media;
 mod mkext4;
 mod mkfat;
+pub mod pc_start;
+mod start_entries;
+mod win_start;
 pub mod ntfs_fit;
 mod pi;
 mod plan;
@@ -100,7 +103,9 @@ fn plan_event(sys: &dyn dev::Sys, request: &Request) -> Result<Value, Fail> {
 }
 
 fn answer(sys: &dyn dev::Sys, request: &Request, control: &Control, out: &Out) -> Result<(), Fail> {
-    if let Some(c) = &request.change {
+    if let request::Source::PcStart(w) = &request.source {
+        pc_start::answer(sys, request, w, control, out)?;
+    } else if let Some(c) = &request.change {
         let (name, body) = if request.apply { ("done", change::apply(sys, request, c, control, out)?) } else { ("plan", change::plan_json(sys, request, c)?.0) };
         event(out, name, body);
     } else if let request::Source::Media(w) = &request.source {
