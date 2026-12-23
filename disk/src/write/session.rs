@@ -1,5 +1,5 @@
 //! `ConquerorDiskWrite session`: the operations `write_plan` and `write_apply` of docs/notes/disks-write-protocol.md on the standard input
-//! and output. Linux uses it as root (pkexec). On Windows, ConquerorAdmin does this work (src/plat/win/disks_writer.c), with the same rules.
+//! and output, and `care` of docs/notes/disks-read-protocol.md. Linux uses it as root (pkexec). On Windows, ConquerorAdmin does this work (src/plat/win/disks_writer.c), with the same rules.
 //!
 //! The session trusts nothing in a request. It finds each disk by its identity, makes the paths and the `expect` itself, and the engine
 //! examines all of it again. One plan is good for one apply. The end of the input is a stop: a job ends at a safe place, never by force.
@@ -16,6 +16,7 @@ use serde_json::{json, Map, Value};
 use zeroize::Zeroize;
 
 use super::dev::Sys;
+use super::care::{self, Care};
 use super::{change, event, plan, request, run, Control};
 use crate::job::{Fail, Out};
 use crate::table;
@@ -73,6 +74,10 @@ pub trait Host: Send + Sync {
     }
     /// The ext file system in this partition gets all of its space.
     fn grow(&self, path: &str, start: u64, length: u64) -> Result<(), Fail>;
+    /// The care of a disk (care.rs). `go` tells about a stop. The result has the members of the answer.
+    fn care(&self, _path: &str, _care: &Care, _go: &dyn Fn() -> Result<(), Fail>) -> Result<Value, Fail> {
+        Err(Fail::unsupported("This system has no care of disks."))
+    }
 }
 
 /// The identity of a disk in a request.
@@ -558,6 +563,29 @@ fn grow_all(host: &dyn Host, result: &Value, id: i64, out: &Out) {
     }
 }
 
+// ---- care ---------------------------------------------------------------------------------------------------------------------------
+
+/// The rules of `work` in src/plat/win/disks_care.c. There is no plan: the care changes no file and no partition.
+fn run_care(host: &dyn Host, o: &Map<String, Value>, control: &Control) -> Result<Value, Fail> {
+    let care = care::parse(o.get("args"), o.get("part"))?;
+    let want = want_of(o.get("disk"), host.images())?;
+    let _lock = if care.reads() { None } else { Some(host.lock()?) };
+    let k = locate(host, &want, matches!(care, Care::ReadOnly(_)))?;
+    let _held = host.hold(&k.path)?;
+    if k.stamp != host.stamp(&k.path) {
+        return Err(Fail::new("identity", "The disk was replaced. Nothing changed."));
+    }
+    let facts = host.sys(512).facts(&k.path)?;
+    if facts.system && !care.for_the_system() {
+        return Err(Fail::new("check", "The running system uses this disk."));
+    }
+    if facts.twin && matches!(care, Care::ReadOnly(_)) {
+        return Err(Fail::new("identity", "Two disks have the same identity. Disconnect one of them."));
+    }
+    control.go()?;
+    host.care(&k.path, &care, &|| control.go())
+}
+
 // ---- the requests --------------------------------------------------------------------------------------------------------------------
 
 fn fail_line(out: &Out, id: i64, e: &Fail) {
@@ -588,17 +616,25 @@ fn shorten(v: &mut Value) {
     }
 }
 
+/// The work of one request.
+enum Task {
+    Plan(Option<Value>),
+    Apply(Saved),
+    Care(Map<String, Value>),
+}
+
 impl Session {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The work of one request, on its own thread.
-    fn work(&self, id: i64, turn: u64, args: Option<Value>, saved: Option<Saved>, control: &Control) {
+    fn work(&self, id: i64, turn: u64, task: Task, control: &Control) {
         let host = &*self.host;
-        let result = catch_unwind(AssertUnwindSafe(|| match &saved {
-            Some(s) => run_apply(host, s, id, control, &self.out).map(|v| (None, v)),
-            None => make_plan(host, args.as_ref()).map(|(s, plan)| (Some(s), plan)),
+        let result = catch_unwind(AssertUnwindSafe(|| match &task {
+            Task::Apply(s) => run_apply(host, s, id, control, &self.out).map(|v| (None, v)),
+            Task::Plan(args) => make_plan(host, args.as_ref()).map(|(s, plan)| (Some(s), plan)),
+            Task::Care(o) => run_care(host, o, control).map(|v| (None, v)),
         }));
         let result = result.unwrap_or_else(|_| Err(Fail::new("engine", "The writer had a fault and stopped. The target may be incomplete.")));
         let mut state = self.state();
@@ -640,7 +676,7 @@ impl Session {
         if o.get("v").and_then(Value::as_i64) != Some(1) {
             return Err(Fail::protocol("The version is not 1."));
         }
-        if let Some(k) = o.keys().find(|k| !["v", "id", "req", "op", "args", "word", "value"].contains(&k.as_str())) {
+        if let Some(k) = o.keys().find(|k| !["v", "id", "req", "op", "args", "word", "value", "disk", "part"].contains(&k.as_str())) {
             return Err(Fail::protocol(format!("Unknown member: {k}.")));
         }
         let word = |o: &Map<String, Value>, k: &str| o.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
@@ -675,27 +711,32 @@ impl Session {
         if state.work.is_some() {
             return Err(Fail::new("busy", "Another clone or restore is in work."));
         }
-        let args = o.remove("args");
-        let saved = match word(o, "op").as_str() {
+        let op = word(o, "op");
+        if op != "care" && (o.contains_key("disk") || o.contains_key("part")) {
+            return Err(Fail::protocol("The disks of this operation are in `args`."));
+        }
+        let args = if op == "care" { None } else { o.remove("args") };
+        let task = match op.as_str() {
+            "care" => Task::Care(std::mem::take(o)),
             "write_plan" => {
                 state.plan = None;      // also when this plan fails, the one before is not the newest
-                None
+                Task::Plan(args)
             }
             "write_apply" => {
                 let number = object(args.as_ref(), "args", &["write"])?.get("write").and_then(Value::as_u64);
                 match state.plan.take_if(|p| Some(p.number) == number) {
-                    Some(p) => Some(p),
+                    Some(p) => Task::Apply(p),
                     None => return Err(Fail::protocol("The plan isn't the newest plan, or it was used.")),
                 }
             }
             _ => return Err(Fail::protocol("Unknown operation.")),
         };
         state.turns += 1;
-        let (turn, apply, control) = (state.turns, saved.is_some(), Arc::new(Control::default()));
+        let (turn, apply, control) = (state.turns, !matches!(task, Task::Plan(_)), Arc::new(Control::default()));
         state.work = Some(Work { id, turn, apply, control: control.clone() });
         drop(state);
         let me = self.clone();
-        Ok(Some((std::thread::spawn(move || me.work(id, turn, args, saved, &control)), apply)))
+        Ok(Some((std::thread::spawn(move || me.work(id, turn, task, &control)), apply)))
     }
 }
 

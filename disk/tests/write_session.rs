@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use conqueror_disk::job::{Fail, Out};
+use conqueror_disk::write::care::Care;
 use conqueror_disk::write::dev::Sys;
 use conqueror_disk::write::session::{serve, Area, Found, Host};
 use serde_json::{json, Value};
@@ -30,6 +31,7 @@ struct Pc {
     grow_fails: AtomicBool,
     released: Mutex<Vec<(String, Area)>>,
     grown: Mutex<Vec<(String, u64, u64)>>,
+    cared: Mutex<Vec<(String, Care)>>,
 }
 impl Host for Pc {
     fn sys(&self, _: u32) -> Arc<dyn Sys + Send + Sync> {
@@ -61,6 +63,15 @@ impl Host for Pc {
     fn grow(&self, path: &str, start: u64, length: u64) -> Result<(), Fail> {
         self.grown.lock().unwrap().push((path.into(), start, length));
         if self.grow_fails.load(Ordering::Relaxed) { Err(Fail::new("engine", "resize2fs ended with the code 1.")) } else { Ok(()) }
+    }
+    fn care(&self, path: &str, care: &Care, go: &dyn Fn() -> Result<(), Fail>) -> Result<Value, Fail> {
+        self.cared.lock().unwrap().push((path.into(), care.clone()));
+        // a long TRIM
+        while matches!(care, Care::Trim(0, _)) {
+            go()?;
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(if care.reads() { json!({"apm": 128, "aam": -1}) } else { json!({}) })
     }
 }
 
@@ -462,6 +473,48 @@ fn changes_of_full_disks() {
     pc.stuck.lock().unwrap().push("/dev/sdb2".into());
     assert_eq!(c.ask("write_plan", clear("target"))["can_apply"], false);
     untouched(&pc);
+}
+
+/// TRIM, the state, the motor and the levels: the identity, the disk of the system and a stop.
+#[test]
+fn care() {
+    let pc = pc();
+    let mut c = Client::new(&pc);
+    let ask = |id: i64, name: &str, args: Value| json!({"v": 1, "id": id, "req": "read", "op": "care", "disk": shown(&pc, name), "args": args, "part": {"number": 1, "start": MIB, "length": MIB}}).to_string();
+    let mut run = |line: String, id: i64| {
+        c.send(&line);
+        c.end(id).1
+    };
+    let done = run(ask(500, "source", json!({"do": "power"})), 500);
+    assert!(done["event"] == "done" && done["apm"] == 128 && done["aam"] == -1, "{done}");
+    assert_eq!(run(ask(501, "source", json!({"do": "trim"})), 501)["event"], "done");
+    assert_eq!(run(ask(502, "source", json!({"do": "state", "read_only": true})), 502)["event"], "done");
+    assert_eq!(*pc.cared.lock().unwrap(), [Care::Power { apm: None, aam: None }, Care::Trim(MIB, MIB), Care::ReadOnly(true)].map(|c| ("source".to_string(), c)));
+    pc.cared.lock().unwrap().clear();
+    // another disk, a wrong request, an operation that Linux does not have
+    let mut other: Value = serde_json::from_str(&ask(503, "source", json!({"do": "sleep"}))).unwrap();
+    other["disk"]["serial"] = json!("X");
+    assert_eq!(code(&run(other.to_string(), 503)), "identity");
+    assert_eq!(code(&run(ask(504, "source", json!({"do": "sleep", "now": true})), 504)), "protocol");
+    assert_eq!(code(&run(ask(505, "source", json!({"do": "state", "offline": true})), 505)), "unsupported");
+    // the disk of the running system
+    pc.fake.disk("source").lock().unwrap().facts.system = true;
+    assert_eq!(code(&run(ask(506, "source", json!({"do": "sleep"})), 506)), "check");
+    assert_eq!(code(&run(ask(507, "source", json!({"do": "state", "read_only": true})), 507)), "check");
+    assert!(pc.cared.lock().unwrap().is_empty());
+    assert_eq!(run(ask(508, "source", json!({"do": "trim"})), 508)["event"], "done");
+    // a stop
+    let mut long: Value = serde_json::from_str(&ask(509, "source", json!({"do": "trim"}))).unwrap();
+    long["part"]["start"] = json!(0);
+    c.send(&long.to_string());
+    c.send(&ask(510, "source", json!({"do": "power"})));
+    assert_eq!(code(&c.next()), "busy");
+    c.send("{\"v\":1,\"id\":509,\"req\":\"read_stop\"}");
+    assert_eq!(c.end(509).1["event"], "stopped");
+    // the disks of a plan are only in args
+    c.send(&json!({"v": 1, "id": 511, "req": "read", "op": "write_plan", "disk": {}, "args": clone_args(&pc)}).to_string());
+    assert_eq!(code(&c.next()), "protocol");
+    c.close();
 }
 
 #[test]

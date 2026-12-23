@@ -10,6 +10,8 @@ pub mod scsi;
 mod linux;
 #[cfg(target_os = "linux")]
 use linux as plat;
+#[cfg(all(target_os = "linux", feature = "write"))]
+pub use linux::port;
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]

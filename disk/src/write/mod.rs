@@ -9,6 +9,7 @@ use serde_json::{json, Map, Value};
 
 use crate::job::{Fail, Out};
 
+pub mod care;
 mod change;
 mod content;
 pub mod dev;
