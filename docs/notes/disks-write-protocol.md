@@ -111,6 +111,12 @@ the full path of a new file on a local disk that is not the target. The program 
 ```
 
 The undo file is a saved table (`v`, `sector`, `size`, `areas`) with `kind` "undo", and each area also has `new`: the bytes of the repair. A sector that the disk could not read is not in it.
+`marks` (a list of `offset` and `data`) has the disk ID and the serial number or the UUID of the volume, when the repair does not write to them. `undo` compares them first, because two disks of one kind can
+have the same size and the same bytes at the places of the repair.
+
+A repair of a file system stops with `other_fs` when the partition also has the start of a file system of another kind, LUKS, LVM or BitLocker. An old NTFS copy in the last sector stays there after a format with
+another file system. For the same reason, `gpt_repair` and `table_add` refuse a disk that is one volume without a table (`style`, `table`). `table_add` without `type` makes an MBR when the sectors of a new GPT have
+bytes that are not from a GPT.
 
 ## Erase and purge
 
@@ -286,7 +292,7 @@ plan read gives `changed`.
   {`n`, `kind`: "variable", `name`, `remove`}.
 - `done`: `written` (count of variables), `undo` (the file, or null), `entries`, `order`. `entries` has at most 40,000 bytes of rows.
 - Checks: `exists`, `damaged`, `order`, `current` (the entry of `BootCurrent` is not removed, made inactive or left out of the order), `active`
-  (one active entry stays in the order), `partition`, `twin`, `full`, `protected`, and the warnings `esp`, `file`, `same`. A damaged `BootOrder`
+  (one active entry stays in the order. Both are also for the end of a `restore` and for a new order), `partition`, `twin`, `full`, `protected`, and the warnings `esp`, `file`, `same`. A damaged `BootOrder`
   stops all changes of the order.
 - The sequence of the writes keeps the PC able to start after a loss of power: a new entry before the order that names it, and the order without an
   entry before the entry goes. Each write is read back (`verify`).
@@ -303,7 +309,7 @@ On Linux the answer is `unsupported`.
   `disk` (read-only), `volume`, `format` (UEFI: FAT32. BIOS: NTFS or FAT32), `active` (BIOS and ALL: the active partition of an MBR disk),
   `space` (40 MiB for the first start files, else 8 MiB), `copy` (the folder is there), and the warnings `system` and `esp`. The disk of the
   running Windows is permitted, because the operation writes only files.
-- The apply copies the old files (`EFI\Microsoft\Boot`, and for BIOS also `Boot` and `bootmgr`) into `undo`. When Windows has the BCD store
+- The apply copies the old files (`EFI\Microsoft\Boot` and `EFI\Boot`, because bcdboot also writes `bootx64.efi`, and for BIOS also `Boot` and `bootmgr`) into `undo`. When Windows has the BCD store
   open, `bcdedit /export` saves it as `BCD` in `undo`. Then it gives the partition a drive letter when it has none, runs
   `%SystemRoot%\System32\bcdboot.exe <windows> /s <letter> /f <firmware>`, and removes the letter, also after a failure.
 - `done`: `firmware`, `copy` (the folder), `output` (the text of bcdboot). A failure of bcdboot is `engine`, with its code and text. The writer
@@ -356,12 +362,13 @@ The repairs also use these IDs. All in the first part fail:
 | `keep` | Both copies of the GPT are complete and different, or the one of `keep` is damaged |
 | `unsure` | Both FATs are different, and both can be right |
 | `values` | `boot_repair` from "values": the program does not find the MFT or the FATs and folders at a usual place |
+| `other_fs` | Another file system also starts in this partition, or the copies are from different file systems |
 | `boot` | The boot sector is damaged, and this repair needs it. Or the volume is of another type |
 | `fs` | `table_add`: no file system starts there, or it does not fit |
 | `place`, `full` | `table_add`: the range is not possible, or the table has no free entry |
 | `one_fat`, `meta_bg`, `size` | The repair does not work for this form of the file system. One repair changes at most 16 MiB |
 | `undo` | The file for the old bytes is there already, on the target, or in no folder |
-| `file`, `other_disk`, `changed` | `undo`: the file is damaged, from another disk, or the sectors changed after the repair |
+| `file`, `other_disk`, `changed` | `undo`: the file is damaged, from another disk or volume, or the sectors changed after the repair |
 | `new_table`, `new_boot`, `old_code`, `active`, `records`, `groups`, `check_next` | Warnings. `check_next`: repair the file system next |
 
 The kinds of `steps` of the repairs: "table", "gpt_from_main", "gpt_from_backup", "boot", "start_code", "mft", "fat_1", "fat_2", "superblock", "undo" and "check".

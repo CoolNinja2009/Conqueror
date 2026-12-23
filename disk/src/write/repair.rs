@@ -150,7 +150,7 @@ fn place(dev: &dyn Dev, r: &Repair) -> Result<(u32, u64, u64), Stop> {
 pub fn make(r: &Repair, dev: &Arc<dyn Dev>, random: &mut Random) -> Result<Made, Stop> {
     let mut made = match &r.what {
         What::Add { start, length, kind } => add(dev, *start, *length, *kind, random)?,
-        What::Gpt { keep } => gpt(&**dev, *keep)?,
+        What::Gpt { keep } => gpt(dev, *keep)?,
         What::Code => code(&**dev)?,
         What::Undo => undo(&**dev, &r.file)?,
         What::Boot { .. } | What::Mirror | What::Fat | What::Super => {
@@ -199,6 +199,33 @@ pub fn refuse_file(r: &Repair, sys: &dyn Sys, disk: &str) -> Option<&'static str
     }
 }
 
+/// Bytes that tell a disk and its volume from others, and that no system changes in its usual work: the disk ID, and the serial number or
+/// the UUID of the volume that starts at `volume`. `read` gives one sector, or None for a sector that the repair changes.
+fn marks(read: &dyn Fn(u64) -> Option<Vec<u8>>, sector: u64, volume: Option<u64>) -> Vec<(u64, Vec<u8>)> {
+    let part = |at: u64, len: usize| Some(read(at / sector * sector)?.get((at % sector) as usize..)?.get(..len)?.to_vec());
+    let mut list = Vec::new();
+    if part(510, 2).is_some_and(|b| b == [0x55, 0xAA]) {
+        list.push((440, 4));
+    }
+    if part(sector, 8).is_some_and(|b| b == b"EFI PART") {
+        list.push((sector + 56, 16));
+    }
+    if let Some(start) = volume {
+        if part(start + 510, 2).is_some_and(|b| b == [0x55, 0xAA]) {
+            list.push(match part(start, 90).unwrap_or_default() {
+                b if b.get(3..11) == Some(b"NTFS    ") => (start + 72, 8),
+                b if b.get(3..11) == Some(b"EXFAT   ") => (start + 100, 4),
+                b if b.get(82..87) == Some(b"FAT32") => (start + 67, 4),
+                _ => (start + 39, 4),
+            });
+        }
+        if part(start + 1024 + 56, 2).is_some_and(|b| b == [0x53, 0xEF]) {
+            list.push((start + 1024 + 104, 16));
+        }
+    }
+    list.into_iter().filter_map(|(at, len)| Some((at, part(at, len)?))).collect()
+}
+
 /// Saves the old bytes of all sectors that the repair writes. The first write to the disk comes only after this file is on its own disk.
 pub fn keep_old(r: &Repair, fence: &Fence, made: &Made) -> Result<(), Fail> {
     if matches!(r.what, What::Undo) {
@@ -217,7 +244,13 @@ pub fn keep_old(r: &Repair, fence: &Fence, made: &Made) -> Result<(), Fail> {
             areas.push(json!({"offset": p.at + at as u64, "data": hex(&data), "new": hex(&new[at..at + data.len()])}));
         }
     }
-    let body = json!({"v": 1, "kind": "undo", "sector": fence.sector(), "size": fence.size(), "areas": areas}).to_string();
+    let written: Vec<(u64, u64)> = made.stages.iter().flat_map(|s| &s.puts).map(|p| (p.at, p.len())).collect();
+    let of_volume = matches!(r.what, What::Boot { .. } | What::Mirror | What::Fat | What::Super);
+    let volume = made.zone.first().filter(|_| of_volume).map(|z| z.0);
+    let one = |at: u64| Some(at).filter(|at| !written.iter().any(|w| overlap(*w, (*at, sector as u64)))).and_then(|at| fence.read(at, sector).ok()).map(|b| b.to_vec());
+    let own = marks(&one, sector as u64, volume);
+    let own: Vec<Value> = own.iter().map(|(at, b)| json!({"offset": at, "data": hex(b)})).collect();
+    let body = json!({"v": 1, "kind": "undo", "sector": fence.sector(), "size": fence.size(), "marks": own, "areas": areas}).to_string();
     let bad = |e: std::io::Error| Fail::new("undo", format!("Conqueror can't save the old bytes, so it changed nothing: {e}"));
     let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&r.file).map_err(bad)?;
     f.write_all(body.as_bytes()).and_then(|()| f.sync_all()).map_err(|e| {
@@ -242,6 +275,17 @@ fn undo(dev: &dyn Dev, file: &str) -> Result<Made, Stop> {
     let sector = dev.sector() as usize;
     if v["size"] != dev.size() || v["sector"] != dev.sector() {
         return no("other_disk", "The file with the old bytes is from another disk.", "");
+    }
+    // two disks of one kind can have the same size and the same bytes at these places
+    let Some(own) = v["marks"].as_array() else { return damaged() };
+    for m in own {
+        let (Some(at), Some(b)) = (m["offset"].as_u64(), m["data"].as_str().and_then(super::change::bytes_of)) else { return damaged() };
+        if b.len() > 64 || at.checked_add(64).is_none_or(|e| e > dev.size()) {
+            return damaged();
+        }
+        if read_bytes(dev, at, b.len())? != b {
+            return no("other_disk", "The file with the old bytes is from another disk or another volume.", "");
+        }
     }
     let mut made = Made::default();
     let mut puts = Vec::new();
@@ -289,6 +333,15 @@ fn kind_for(fs: &str) -> ([u8; 16], u8) {
     }
 }
 
+/// True when the disk is one volume without a table: a file system, an encrypted volume or a part of LVM. A table would go over its start.
+fn one_volume(dev: &Arc<dyn Dev>) -> bool {
+    let get = |at: u64| read_bytes(&**dev, at, 512).unwrap_or_default();
+    get(0).get(3..11) == Some(b"-FVE-FS-")
+        || (0..4).any(|n| get(n * 512).starts_with(b"LABELONE"))
+        // the mark of an old swap space is not a volume with data
+        || crate::recover::parts::at(dev, 0).is_some_and(|f| f.fs != "swap")
+}
+
 /// A found partition as a new entry. The file system must start there, and its end must be in the range.
 fn add(dev: &Arc<dyn Dev>, start: u64, length: u64, kind: Option<Kind>, random: &mut Random) -> Result<Made, Stop> {
     let sector = u64::from(dev.sector());
@@ -313,16 +366,22 @@ fn add(dev: &Arc<dyn Dev>, start: u64, length: u64, kind: Option<Kind>, random: 
     let mut number = 1;
     if t.style == Style::None {
         let head = crate::boot::look(&**dev);
-        if head.is_some_and(|b| b.main_ok || matches!(b.copy, "same" | "different")) {
+        if head.is_some_and(|b| b.main_ok || matches!(b.copy, "same" | "different")) || one_volume(dev) {
             return no("table", "The disk has one file system and no partition table. A table would damage it.", "");
         }
         let zero = read_bytes(&**dev, 0, sector as usize)?;
         let list = tables::Gpt::list_sectors(128, 128, sector);
         let room = first >= 2 + list && last + 1 + list < sectors;
+        // a GPT also takes the last sectors of the disk. Bytes there, or behind sector 0, can be of another lost partition or of a start program
+        let free = |from: u64, head: u64| {
+            let b = read_bytes(&**dev, from * sector, ((1 + list) * sector) as usize).unwrap_or_default();
+            let gpt = read_bytes(&**dev, head * sector, 8).is_ok_and(|h| h == b"EFI PART");
+            gpt || !b.is_empty() && b.iter().all(|x| *x == 0)
+        };
         let as_gpt = match kind {
             Some(Kind::Guid(_)) => true,
             Some(Kind::Mbr(_)) => false,
-            None => room,
+            None => room && free(1, 1) && free(sectors - 1 - list, sectors - 1),
         };
         if as_gpt && !room {
             return no("place", "A GPT has no space before or after this partition.", "Use a type of an MBR disk, for example 0x07.");
@@ -431,14 +490,15 @@ fn good_gpt(dev: &dyn Dev, g: Option<table::Gpt>) -> Option<Good> {
 }
 
 /// Makes one copy of the GPT from the other one. Sector 0 gets its protective entry when it has none.
-fn gpt(dev: &dyn Dev, keep: Option<bool>) -> Result<Made, Stop> {
+fn gpt(disk: &Arc<dyn Dev>, keep: Option<bool>) -> Result<Made, Stop> {
+    let dev = &**disk;
     let sector = u64::from(dev.sector());
     let sectors = dev.size() / sector;
     let t = table::read(dev);
     if t.mbr.as_ref().is_some_and(|m| m.entries.iter().any(|e| e.used() && e.kind != 0xEE)) {
         return no("style", "The disk has an MBR with partitions, so its GPT is old or a hybrid.", "");
     }
-    if t.mbr.is_none() && crate::boot::look(dev).is_some_and(|b| b.main_ok) {
+    if t.mbr.is_none() && (crate::boot::look(dev).is_some_and(|b| b.main_ok) || one_volume(disk)) {
         return no("style", "The disk has one file system and no partition table. Its GPT is old.", "");
     }
     let last = sectors.saturating_sub(1);
