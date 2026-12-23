@@ -68,7 +68,9 @@ have no `id`. The `stop` request has the `id` of its job.
 3. The disk of the running system is locked for each `op` except `label`, `backup`, `allocate` and the source of `clone`.
 4. When the session ends during a job, stop at a safe place. Never kill the engine during a step with one write.
 5. No request contains a command line or the path of a program.
-6. When two disks have the same serial number, size, model and GUID, refuse each `op` that writes to one of them (`identity`).
+6. When two disks have the same serial number, size, model and GUID, refuse each `op` that writes to one of them (`identity`). Do this
+   also when both have no serial number.
+7. Refuse a disk that has no serial number, no GUID and no known place (`identity`).
 
 ## Windows
 
@@ -83,6 +85,20 @@ have no `id`. The `stop` request has the `id` of its job.
 - A `resume` on a disk with a new number changes only the number in the journal. The GUID of the disk must be the one of the journal.
 - MBR and blank disks, names and letters do not use the engine. All other work is a run of `partmove.exe` or `ssdclone.exe`.
 
+The rules of the helper for the programs and the disks:
+
+- `ConquerorAdmin.exe` has the SHA-256 of `partmove.exe` and `ssdclone.exe` from the build. It compares the file right before each start and
+  keeps it open until the end, so nobody can change it. Another file gives `engine`. The programs that ship have no signature: it would
+  change the hash.
+- The two programs and the helper load DLLs only from System32. The two programs have the C runtime inside. They start the tools of Windows
+  by their full path.
+- The helper holds the disk open during the engine, so its number goes to no other disk.
+- The engine keeps the lock of the job. The lock is free only after the engine ended, also when the helper ended first.
+- A job looks for a stop right before the first write. A stop during the examination writes nothing.
+- When Windows does not tell on which disk a volume is, an erase or a delete does not start (`engine`): that volume can be on the disk.
+
 Tests without rights: `CONQUEROR_DISKS_PLAIN=1` starts the helper without a prompt, `CONQUEROR_DISKS_ADMIN` names the helper,
-`CONQUEROR_DISKS_DIR` has the journal and `CONQUEROR_DISKS_FIXTURE` is a JSON file with disks. An elevated helper ignores the last two.
+`CONQUEROR_DISKS_DIR` has the journal, `CONQUEROR_DISKS_FIXTURE` is a JSON file with disks and `CONQUEROR_DISKS_HASH` is the SHA-256 of the
+program in the place of the engine. An elevated helper ignores the last three. A build with `CONQUEROR_DEV_TOOLS=OFF` (the installer) has
+none of these variables, and also not `CONQUEROR_DISKS_STUB` and `CONQUEROR_DISKS_JOURNAL`.
 Real writes: `tools/test_disks.ps1`.

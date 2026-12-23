@@ -6,11 +6,14 @@
 #include "test.h"
 #include <winioctl.h>
 #include <objbase.h>
+#include <tlhelp32.h>
 
+#include <io.h>
 #include <stdlib.h>
 
 #include "disks.h"
 #include "elevate.h"
+#include "plat/plat_hash.h"
 #include "plat/plat_safety.h"
 #include "plat/plat_sync.h"
 #include "plat/plat_time.h"
@@ -198,6 +201,11 @@ TEST(identity) {
     CHECK(!wd_id_diff(&a, &b));
     b.number = 908;                                  /* Windows can give a disk another number: it is not the identity */
     CHECK(!wd_id_diff(&a, &b));
+    WdId none = a;                                   /* two empty places are no proof that two disks are the same */
+    CHECK(wd_id_known(&none));
+    none.serial[0] = 0; CHECK(wd_id_known(&none));
+    none.guid[0] = 0; none.path[0] = 0; CHECK(!wd_id_known(&none));
+    strcpy(none.path, "x"); CHECK(wd_id_known(&none));
 #define DIFF(change, name) do { b = a; change; const char *d_ = wd_id_diff(&a, &b); CHECK(d_ && !strcmp(d_, name)); } while (0)
     DIFF(strcpy(b.serial, "SN2"), "serial number");
     DIFF(strcpy(b.model, "Other"), "model");
@@ -685,6 +693,24 @@ static bool begin(void) {
     return true;
 }
 
+/* Ends the helper of this test at once: the process with this folder's ConquerorAdmin.exe whose parent is this process. */
+static bool kill_helper(void) {
+    wchar_t want[MAX_PATH * 3], path[MAX_PATH * 3];
+    swprintf(want, MAX_PATH * 3, L"%ls\\ConquerorAdmin.exe", dir);
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W p = { sizeof p };
+    bool killed = false;
+    for (BOOL ok = Process32FirstW(snap, &p); ok; ok = Process32NextW(snap, &p)) {
+        if (p.th32ParentProcessID != GetCurrentProcessId() || _wcsicmp(p.szExeFile, L"ConquerorAdmin.exe")) continue;
+        HANDLE h = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, p.th32ProcessID);
+        DWORD n = MAX_PATH * 3;
+        if (h && QueryFullProcessImageNameW(h, 0, path, &n) && !_wcsicmp(path, want) && TerminateProcess(h, 1)) killed = WaitForSingleObject(h, 10000) == 0;
+        if (h) CloseHandle(h);
+    }
+    CloseHandle(snap);
+    return killed;
+}
+
 static void end(void) {
     if (s) plat_disks_send(s, "{\"v\":1,\"id\":9999,\"req\":\"close\"}");
     plat_disks_close(s);
@@ -954,12 +980,201 @@ TEST(client_and_helper) {
     disks_job_free(j, 10000);
 }
 
+static bool sha256(const wchar_t *path, uint8_t out[32]) {
+    static uint8_t b[1 << 20];
+    FILE *f = _wfopen(path, L"rb");
+    size_t n = f ? fread(b, 1, sizeof b, f) : 0;
+    if (f) fclose(f);
+    PlatHash *h = plat_hash_new(PLAT_HASH_SHA256);
+    bool ok = n && n < sizeof b && h && plat_hash_add(h, b, n) && plat_hash_finish(h, out, 32) == 32;
+    plat_hash_free(h);
+    return ok;
+}
+
+/* The helper of the tests accepts the stub in the place of the two engines. */
+static bool hash_variable(const wchar_t *path) {
+    uint8_t h[32];
+    wchar_t hex[65];
+    if (!sha256(path, h)) return false;
+    for (int i = 0; i < 32; i++) swprintf(hex + 2 * i, 3, L"%02x", h[i]);
+    return SetEnvironmentVariableW(L"CONQUEROR_DISKS_HASH", hex) != 0;
+}
+
+/* Only the file with the hash of the build starts, and nobody can change it while it is open. */
+TEST(engine_file) {
+    wchar_t bin[MAX_PATH], from[MAX_PATH * 2], exe[MAX_PATH * 3], other[MAX_PATH * 3], run[1200];
+    uint8_t want[32];
+    GetModuleFileNameW(NULL, bin, MAX_PATH);
+    wcsrchr(bin, L'\\')[0] = 0;
+    swprintf(from, MAX_PATH * 2, L"%ls\\disks_engine_stub.exe", bin);
+    fx_dir(L"e");
+    fx_path(exe, L"e\\partmove.exe");
+    fx_path(other, L"e\\other.exe");
+    CHECK(CopyFileW(from, exe, FALSE) && sha256(exe, want));
+    WdErr e = { 0 };
+    HANDLE h = wd_engine_open(exe, want, run, 1200, &e);
+    CHECK(h && !e.code && !wcsncmp(run, L"\\\\?\\", 4) && wcsstr(run, L"\\e\\partmove.exe"));
+    /* no write, no removal, no rename of the file or of its folder */
+    CHECK(CreateFileW(exe, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL) == INVALID_HANDLE_VALUE);
+    CHECK(!DeleteFileW(exe) && !MoveFileExW(exe, other, MOVEFILE_REPLACE_EXISTING));
+    wchar_t folder[MAX_PATH * 2], moved[MAX_PATH * 2];
+    fx_path(folder, L"e");
+    fx_path(moved, L"e2");
+    CHECK(!MoveFileW(folder, moved));
+    /* a program starts while the handle is open */
+    STARTUPINFOW si = { sizeof si };
+    PROCESS_INFORMATION pi;
+    bool started = CreateProcessW(run, NULL, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi) != 0;
+    CHECK(started);
+    if (started) { WaitForSingleObject(pi.hProcess, 20000); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); }
+    if (h) CloseHandle(h);
+    /* one more byte at the end */
+    FILE *f = _wfopen(exe, L"ab");
+    CHECK(f && fputc('x', f) != EOF);
+    if (f) fclose(f);
+    CHECK(!wd_engine_open(exe, want, run, 1200, &e) && !strcmp(e.code, "engine") && strstr(e.text, "partmove.exe isn't the file"));
+    CHECK(DeleteFileW(exe) && !wd_engine_open(exe, want, run, 1200, &e) && strstr(e.text, "can't be opened"));
+}
+
+/* What each answer of Windows about a volume means. Only a proof that it is on another disk lets a job continue. */
+TEST(volume_places) {
+    CHECK(wd_volume_where(0, 0, 0, 0, 0, 3) == WD_VOLUME_PLACED);
+    CHECK(wd_volume_where(ERROR_ACCESS_DENIED, 0, 0, 0, 0, 3) == WD_VOLUME_UNKNOWN);
+    CHECK(wd_volume_where(ERROR_FILE_NOT_FOUND, 0, 0, 0, 0, 3) == WD_VOLUME_UNKNOWN);
+    CHECK(wd_volume_where(0, ERROR_INVALID_FUNCTION, 0, FILE_DEVICE_CD_ROM, 0, 0) == WD_VOLUME_ELSEWHERE);
+    CHECK(wd_volume_where(0, ERROR_NOT_READY, 0, FILE_DEVICE_DISK, 4, 3) == WD_VOLUME_ELSEWHERE);
+    CHECK(wd_volume_where(0, ERROR_NOT_READY, 0, FILE_DEVICE_DISK, 3, 3) == WD_VOLUME_UNKNOWN);
+    CHECK(wd_volume_where(0, ERROR_IO_DEVICE, ERROR_IO_DEVICE, 0, 0, 3) == WD_VOLUME_UNKNOWN);
+    CHECK(wd_volume_where(0, ERROR_MORE_DATA, ERROR_INVALID_FUNCTION, 0, 0, 3) == WD_VOLUME_UNKNOWN);
+    CHECK(wd_volume_where(0, ERROR_INVALID_FUNCTION, 0, FILE_DEVICE_VIRTUAL_DISK, 9, 3) == WD_VOLUME_UNKNOWN);
+    /* the volumes of this PC: this disk does not exist, so there are none on it, or an error says why it is not known */
+    WdErr e = { 0 };
+    int n = wd_volume_count(0x7ffffff0, &e);
+    CHECK(n == 0 || (n == -1 && e.code));
+    if (n) printf("  volumes: %s\n", e.text);
+}
+
+/* A disk without a serial number: another disk with the same GUID, size and model, or a disk whose place is not known. */
+#define F_NOSERIAL(number, extra) "{\"number\":" number ",\"serial\":\"\",\"model\":\"Test Disk\",\"size\":4294967296,\"guid\":\"" G_DISK "\",\"style\":\"gpt\",\"bus\":\"usb\"" \
+    extra ",\"parts\":[" F_PARTS "]}"
+#define D_NOSERIAL "\"disk\":{\"number\":907,\"serial\":\"\",\"model\":\"Test Disk\",\"size\":4294967296,\"guid\":\"" G_DISK "\",\"style\":\"gpt\"}"
+TEST(session_no_serial) {
+    if (!begin()) return;
+    const char *label = REQ("1", "label", D_NOSERIAL, "," PART1 ",\"args\":{\"label\":\"N\"}");
+    put(L"disks.json", "{\"disks\":[" F_NOSERIAL("907", "") "]}");
+    CHECK(has(ask(label, 1), "\"can_apply\":true"));
+    put(L"disks.json", "{\"disks\":[" F_NOSERIAL("907", "") "," F_NOSERIAL("911", "") "]}");
+    CHECK(has(ask(label, 1), "\"code\":\"identity\"") && has(got, "Two disks have the same GUID, size and model"));
+    put(L"disks.json", "{\"disks\":[" F_NOSERIAL("907", ",\"place\":\"\"") "]}");           /* the GUID is enough */
+    CHECK(has(ask(label, 1), "\"can_apply\":true"));
+    /* an MBR disk without a serial number: only its place tells which one it is */
+#define F_BARE(place) "{\"disks\":[{\"number\":912,\"serial\":\"\",\"model\":\"Stick\",\"size\":4294967296,\"style\":\"mbr\",\"bus\":\"usb\",\"place\":\"" place "\"," \
+        "\"parts\":[{\"number\":1,\"start\":1048576,\"length\":1073741824,\"type\":\"0x07\",\"fs\":\"NTFS\",\"mount\":\"F:\"}]}]}"
+    const char *bare = REQ("2", "label", "\"disk\":{\"number\":912,\"serial\":\"\",\"model\":\"Stick\",\"size\":4294967296,\"guid\":null,\"style\":\"mbr\"}",
+                           "," P_MBR ",\"args\":{\"label\":\"N\"}");
+    put(L"disks.json", F_BARE(""));
+    CHECK(has(ask(bare, 2), "\"code\":\"identity\""));
+    end();
+}
+
+static HANDLE lock_try(void) {
+    wchar_t p[MAX_PATH * 3];
+    swprintf(p, MAX_PATH * 3, L"%ls\\job.lock", dir);
+    return CreateFileW(p, GENERIC_READ, 0, NULL, OPEN_ALWAYS, 0, NULL);
+}
+
+/* The end of the job of a helper that has no session any more. */
+static bool lock_free(void) {
+    for (int i = 0; i < 200; i++) {
+        HANDLE h = lock_try();
+        if (h != INVALID_HANDLE_VALUE) { CloseHandle(h); return true; }
+        plat_sleep(100);
+    }
+    return false;
+}
+
+/* A stop, or the end of Conqueror, while the apply examines the disk: nothing is written, also no erase before a clone. */
+TEST(session_early_stop) {
+    static const char *const clone_plan = "{\"event\":\"plan\",\"source\":" E_SAME ",\"target\":" E_USED ",\"partitions\":[]}\n{\"event\":\"dry_run\"}\n";
+#define SLOW "{\"delay\":1500,\"disks\":[" F_GPT("SN1", "false") "," F_USED "," F_BLANK "," F_MBR("0x07") "]}"
+    for (int i = 0; i < 6; i++) {
+        if (!begin()) return;
+        put(L"plan.txt", i % 3 == 1 ? clone_plan : E_FORMAT(E_SAME) "\n{\"event\":\"dry_run\"}\n");
+        const char *plan = i % 3 == 0 ? FORMAT("1") : i % 3 == 1 ? REQ("1", "clone", DISK, ",\"args\":{\"target\":" T_USED ",\"grow\":false}")
+                                                                 : REQ("1", "delete", D_MBR, "," P_MBR ",\"args\":{}");
+        CHECK(has(ask(plan, 1), "\"can_apply\":true"));
+        put(L"disks.json", SLOW);
+        CHECK(plat_disks_send(s, "{\"v\":1,\"id\":2,\"req\":\"apply\",\"plan\":1}"));
+        plat_sleep(300);
+        if (i < 3) {
+            CHECK(has(ask("{\"v\":1,\"id\":2,\"req\":\"stop\"}", 2), "{\"event\":\"stopped\",\"id\":2,\"resumable\":false}"));
+            end();
+        } else {
+            plat_disks_close(s);
+            s = NULL;
+            plat_sleep(300);
+            CHECK(lock_free());
+        }
+        CHECK(!text_file(L"disks.json.log")[0] && !strstr(text_file(L"calls.log"), "--apply"));
+    }
+}
+
+/* A changed engine does not start, also when it changes between the plan and the apply. */
+TEST(session_changed_engine) {
+    if (!begin()) return;
+    CHECK(has(ask(FORMAT("1"), 1), "\"can_apply\":true"));
+    wchar_t exe[MAX_PATH * 3];
+    swprintf(exe, MAX_PATH * 3, L"%ls\\partmove.exe", dir);
+    FILE *f = NULL;
+    for (int i = 0; i < 50 && !f; i++) { f = _wfopen(exe, L"ab"); if (!f) plat_sleep(50); }      /* the dry run closes its file */
+    CHECK(f && fputc('x', f) != EOF);
+    if (f) fclose(f);
+    CHECK(has(ask("{\"v\":1,\"id\":2,\"req\":\"apply\",\"plan\":1}", 2), "\"code\":\"engine\"") && has(got, "isn't the file"));
+    CHECK(has(ask(FORMAT("3"), 3), "\"code\":\"engine\""));
+    CHECK(!strstr(text_file(L"calls.log"), "--apply"));
+    end();
+    f = _wfopen(exe, L"rb+");
+    CHECK(f && !fseek(f, -1, SEEK_END) && !_chsize_s(_fileno(f), ftell(f)));
+    if (f) fclose(f);
+}
+
+/* The helper dies in the middle of a job: the engine still works, so the lock is still there. A resume changes the number in the
+ * journal only with the lock. */
+TEST(session_dead_helper) {
+    if (!begin()) return;
+    put(L"apply.txt", "{\"event\":\"progress\",\"phase\":\"copy\",\"done\":1,\"total\":9}\n@wait\n@sleep 2500\n{\"event\":\"progress\",\"phase\":\"copy\",\"done\":2,\"total\":9}\n@exit 98\n");
+    put(L"plan.txt", "{\"event\":\"plan\",\"from\":2,\"to\":1,\"size\":1048576,\"steps\":[],\"checks\":[],\"target\":" E_SAME "}\n{\"event\":\"dry_run\"}\n");
+    CHECK(has(ask(REQ("1", "allocate", DISK, "," PART1 ",\"args\":{\"from\":2,\"size\":1048576}"), 1), "\"can_apply\":true"));
+    CHECK(has(ask("{\"v\":1,\"id\":2,\"req\":\"apply\",\"plan\":1}", 2), "\"event\":\"progress\""));
+    CHECK(kill_helper());
+    plat_sleep(300);
+    HANDLE h = lock_try();
+    CHECK(h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    plat_disks_close(s);
+    s = NULL;
+    /* the resume of a journal with an old number waits for the lock */
+    uint32_t err = 0;
+    put(L"partmove.journal", JOURNAL_TEXT("5", G_DISK));
+    s = plat_disks_session(NULL, &err);
+    CHECK(s != NULL);
+    if (s) {
+        next(0);
+        CHECK(has(ask(REQ("3", "resume", DISK, ",\"args\":{}"), 3), "\"code\":\"busy\""));
+        CHECK(!strcmp(text_file(L"partmove.journal"), JOURNAL_TEXT("5", G_DISK)));
+    }
+    CHECK(lock_free());
+    end();
+}
+
 static bool prepare(void) {
     wchar_t bin[MAX_PATH], from[MAX_PATH * 2], to[MAX_PATH * 3];
     GetModuleFileNameW(NULL, bin, MAX_PATH);
     wcsrchr(bin, L'\\')[0] = 0;
     fx_dir(L"h");
     fx_path(dir, L"h");
+    swprintf(from, MAX_PATH * 2, L"%ls\\disks_engine_stub.exe", bin);
+    if (!hash_variable(from)) return false;
     static const wchar_t *const files[][2] = { { L"ConquerorAdmin.exe", L"ConquerorAdmin.exe" }, { L"disks_engine_stub.exe", L"partmove.exe" }, { L"disks_engine_stub.exe", L"ssdclone.exe" } };
     for (int i = 0; i < 3; i++) {
         swprintf(from, MAX_PATH * 2, L"%ls\\%ls", bin, files[i][0]);
@@ -987,6 +1202,9 @@ int main(void) {
     RUN(mbr_tables);
     RUN(smart);
     RUN(helper_words);
+    RUN(engine_file);
+    RUN(volume_places);
+#ifdef CONQUEROR_DEV_TOOLS                              /* without it, the helper reads no disks of a test */
     if (plat_is_elevated()) printf("the helper is not tested: this process has administrator rights, so the helper would work with real disks\n");
     else if (!prepare()) CHECK(!"the programs are not there");
     else {
@@ -997,9 +1215,14 @@ int main(void) {
         RUN(session_clone);
         RUN(session_resume);
         RUN(session_backup);
+        RUN(session_no_serial);
+        RUN(session_early_stop);
+        RUN(session_changed_engine);
+        RUN(session_dead_helper);
         RUN(session_ends);
         RUN(client_and_helper);
     }
+#endif
     plat_sleep(500);                                 /* the last helper closes its files */
     fx_end();
     return TEST_EXIT();

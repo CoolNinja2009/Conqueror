@@ -36,9 +36,11 @@ static wchar_t fixture[1024];
 
 void wd_fixture_init(void) {
     fixture[0] = 0;
+#ifdef CONQUEROR_DEV_TOOLS
     if (plat_is_elevated()) return;       /* this process can write to a disk: only the real disks count */
     DWORD n = GetEnvironmentVariableW(L"CONQUEROR_DISKS_FIXTURE", fixture, 1000);
     if (!n || n >= 1000) fixture[0] = 0;
+#endif
 }
 
 bool wd_fixture(void) { return fixture[0] != 0; }
@@ -91,6 +93,7 @@ static DiskList *fixture_list(uint32_t *err) {
         *err = ERROR_INVALID_DATA;
         return NULL;
     }
+    Sleep((DWORD)json_get_num(o, "delay", 0));             /* a slow examination, for the tests of a stop */
     for (const JsonNode *j = disks->child; j; j = j->next) {
         DiskInfo *d = &l->disks[l->count++];
         char style[8], bus[16];
@@ -165,6 +168,12 @@ static bool fixture_id(int number, WdId *out) {
         }
     }
     if (l) plat_disks_free(l);
+    JsonNode *o = found ? fixture_read() : NULL;             /* "place": "" is a disk whose place Windows does not tell */
+    const JsonNode *disks = json_get(o, "disks");
+    snprintf(out->path, sizeof out->path, "place-%d", number);
+    for (const JsonNode *j = disks ? disks->child : NULL; j; j = j->next)
+        if ((int)json_get_num(j, "number", 0) == number && json_get_str(j, "place")) text_of(j, "place", out->path, sizeof out->path);
+    json_free(o);
     return found;
 }
 
@@ -260,8 +269,12 @@ void wd_close(WdDisk *d) {
     free(d);
 }
 
+static bool known(const WdId *id, WdErr *e) {
+    return wd_id_known(id) || wd_fail(e, "identity", "The disk has no serial number and no GUID, and Windows doesn't tell where it is connected.");
+}
+
 bool wd_read_id(WdDisk *d, WdId *out, WdErr *e) {
-    if (wd_fixture()) return fixture_id(d->number, out) || wd_fail(e, "identity", "The disk isn't connected any more.");
+    if (wd_fixture()) return fixture_id(d->number, out) ? known(out, e) : wd_fail(e, "identity", "The disk isn't connected any more.");
     STORAGE_DEVICE_NUMBER num;
     if (!ioctl(d->h, IOCTL_STORAGE_GET_DEVICE_NUMBER, NULL, 0, &num, sizeof num, NULL)) return fail_win(e, "The read of the disk number", GetLastError());
     if ((int)num.DeviceNumber != d->number) return wd_fail(e, "identity", "The number of the disk changed.");
@@ -283,7 +296,7 @@ bool wd_read_id(WdDisk *d, WdId *out, WdErr *e) {
     free(layout);
     if (!ok) return wd_fail(e, "engine", "The partition table of the disk isn't valid.");
     device_path(d->number, out->path, sizeof out->path);
-    return true;
+    return known(out, e);
 }
 
 bool wd_prove(WdDisk *d, const WdId *want, WdErr *e) {
@@ -308,34 +321,77 @@ static HANDLE open_volume(const wchar_t *name, DWORD access) {
     return CreateFileW(dev, access, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
 }
 
-/* The place of a volume on this disk. False: it has none there. */
-static bool place_of(const wchar_t *name, int disk, Vol *v) {
+/* The place of a volume on this disk. 1: v has it. 0: Windows says that the volume is not there. -1: not known, *err says why. */
+static int place_of(const wchar_t *name, int disk, Vol *v, DWORD *err) {
     HANDLE h = open_volume(name, 0);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    union { VOLUME_DISK_EXTENTS x; uint8_t b[sizeof(VOLUME_DISK_EXTENTS) + 64 * sizeof(DISK_EXTENT)]; } u;
-    bool ok = ioctl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, NULL, 0, &u, sizeof u, NULL);
-    CloseHandle(h);
-    if (!ok) return false;
+    union { VOLUME_DISK_EXTENTS x; uint8_t b[sizeof(VOLUME_DISK_EXTENTS) + 64 * sizeof(DISK_EXTENT)]; } u = { 0 };
+    STORAGE_DEVICE_NUMBER num = { 0 };
+    DWORD open_err = h == INVALID_HANDLE_VALUE ? GetLastError() : 0, extents_err = 0, number_err = 0;
+    if (!open_err) {
+        if (!ioctl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, NULL, 0, &u, sizeof u, NULL)) extents_err = GetLastError();
+        if (extents_err && !ioctl(h, IOCTL_STORAGE_GET_DEVICE_NUMBER, NULL, 0, &num, sizeof num, NULL)) number_err = GetLastError();
+        CloseHandle(h);
+    }
+    *err = open_err ? open_err : extents_err;
+    WdVolume w = wd_volume_where(open_err, extents_err, number_err, num.DeviceType, num.DeviceNumber, disk);
+    if (w != WD_VOLUME_PLACED) return w == WD_VOLUME_ELSEWHERE ? 0 : -1;
     for (DWORD i = 0; i < u.x.NumberOfDiskExtents && i < 64; i++) {
         if ((int)u.x.Extents[i].DiskNumber != disk) continue;
         wcscpy(v->name, name);
         v->start = (uint64_t)u.x.Extents[i].StartingOffset.QuadPart;
         v->length = (uint64_t)u.x.Extents[i].ExtentLength.QuadPart;
         v->spanned = u.x.NumberOfDiskExtents > 1;
-        return true;
+        return 1;
     }
-    return false;
+    return 0;
 }
 
-static int volumes_of(int disk, Vol *out, int cap) {
+/* All volumes on this disk. -1: the list is not complete, so nobody may think that a partition has no volume. */
+static int volumes_once(int disk, Vol *out, int cap, WdErr *e) {
     wchar_t name[64];
     int n = 0;
+    DWORD err = 0;
     HANDLE f = FindFirstVolumeW(name, 64);
-    if (f == INVALID_HANDLE_VALUE) return 0;
+    if (f == INVALID_HANDLE_VALUE) {
+        fail_win(e, "The list of the volumes", GetLastError());
+        return -1;
+    }
     do {
-        if (n < cap && place_of(name, disk, &out[n])) n++;
-    } while (FindNextVolumeW(f, name, 64));
+        Vol v;
+        int k = place_of(name, disk, &v, &err);
+        if (k < 0) {
+            wd_fail(e, "engine", "Windows doesn't tell on which disk the volume %.48ls is (Win32 error %lu). Disconnect it, then try again.", name, err);
+            n = -1;
+        } else if (k > 0 && n == cap) {
+            wd_fail(e, "engine", "The disk has too many volumes.");
+            n = -1;
+        } else if (k > 0) out[n++] = v;
+    } while (n >= 0 && FindNextVolumeW(f, name, 64));
+    err = GetLastError();
     FindVolumeClose(f);
+    if (n >= 0 && err != ERROR_NO_MORE_FILES) {
+        fail_win(e, "The list of the volumes", err);
+        n = -1;
+    }
+    return n;
+}
+
+/* A volume that comes or goes during the list gives an error, so there is more than one try. */
+static int volumes_of(int disk, Vol *out, int cap, WdErr *e) {
+    for (int i = 0;; i++) {
+        WdErr now = { 0 };
+        int n = volumes_once(disk, out, cap, &now);
+        if (n >= 0) return n;
+        if (i == 4) { *e = now; return -1; }
+        Sleep(200);
+    }
+}
+
+int wd_volume_count(int disk, WdErr *e) {
+    Vol *v = calloc(MAX_VOLUMES, sizeof *v);
+    int n = v ? volumes_of(disk, v, MAX_VOLUMES, e) : -1;
+    if (!v) wd_fail(e, "engine", "Not enough memory.");
+    free(v);
     return n;
 }
 
@@ -344,22 +400,26 @@ static bool find_volume(int disk, uint64_t start, uint64_t length, DWORD wait_ms
     Vol *v = calloc(MAX_VOLUMES, sizeof *v);
     if (!v) return wd_fail(e, "engine", "Not enough memory.");
     bool found = false;
+    WdErr why = { 0 };
     uint64_t end = GetTickCount64() + wait_ms;
     for (;;) {
-        int n = volumes_of(disk, v, MAX_VOLUMES);
+        why.code = NULL;
+        int n = volumes_of(disk, v, MAX_VOLUMES, &why);
         for (int i = 0; i < n && !found; i++)
             if (v[i].start == start && v[i].length <= length && !v[i].spanned) { wcscpy(out, v[i].name); found = true; }
         if (found || GetTickCount64() >= end) break;
         Sleep(200);
     }
     free(v);
+    if (!found && why.code) { *e = why; return false; }
     return found || wd_fail(e, "engine", "Windows has no volume for the partition.");
 }
 
 /* Right before a call by name: the volume is still at its place. */
 static bool same_volume(const wchar_t *name, int disk, uint64_t start, WdErr *e) {
     Vol v = { 0 };
-    return (place_of(name, disk, &v) && v.start == start && !v.spanned) ||
+    DWORD err = 0;
+    return (place_of(name, disk, &v, &err) > 0 && v.start == start && !v.spanned) ||
            wd_fail(e, "identity", "The volume of the partition changed. Nothing was written.");
 }
 
@@ -390,8 +450,8 @@ static bool lock_range(int disk, uint64_t start, uint64_t length, Locks *l, WdEr
     l->n = 0;
     Vol *v = calloc(MAX_VOLUMES, sizeof *v);
     if (!v) return wd_fail(e, "engine", "Not enough memory.");
-    int n = volumes_of(disk, v, MAX_VOLUMES);
-    bool ok = n < MAX_VOLUMES || wd_fail(e, "engine", "The disk has too many volumes.");
+    int n = volumes_of(disk, v, MAX_VOLUMES, e);
+    bool ok = n >= 0;
     for (int i = 0; ok && i < n; i++) {
         if (v[i].start >= start + length || start >= v[i].start + v[i].length) continue;
         if (v[i].spanned) { ok = wd_fail(e, "unsupported", "A volume uses more than one disk."); break; }
