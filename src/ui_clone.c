@@ -1,0 +1,688 @@
+/* ui_clone.c: the sheet of a clone, a restore and a comparison (docs/plans/m24-disk-suite.md, groups D and E). The model is disk_write.c. The
+ * elevated helper starts the disk writer (docs/notes/disks-write-protocol.md), which examines all of it again.
+ *
+ * Steps: Choose, a snapshot of the volumes in use, Plan, Confirm with a word for each target, Run, End. There is one job at a time.
+ * The clone of the disk that Windows runs from stays in ui_disks.c, with its own engine. */
+#include "ui_disks_int.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "copy_jobs.h"
+#include "disk_write.h"
+#include "ui_commands.h"
+#include "ui_disks_sample.h"
+#include "ui_seeds.h"
+#include "util.h"
+#include "plat/plat_ui.h"
+
+#define text(...) dk_text(__VA_ARGS__)
+#define para(...) dk_para(__VA_ARGS__)
+#define IC_IMAGE 0xE7B8u
+#define IC_PAUSE 0xE769u
+#define LAYOUT_H 62.0f
+
+typedef enum Step { C_NONE = 0, C_CHOOSE, C_SNAPSHOT, C_PLAN, C_CONFIRM, C_RUN, C_END } Step;
+
+static struct {
+    Step step;
+    WriteAsk a;
+    WritePlan p;
+    DiskRead *shadow, *read;
+    DiskReadInfo i;
+    int volumes;                         /* the snapshots that are not here yet */
+    DiskInfo *after;
+    char typed[WRITE_TARGETS][160];
+    char error[400], end[900], message[300];
+    wchar_t **root; int n_root, seeds;   /* the drives that are erased, and the seeds that need them */
+    double at;
+    int part;                            /* the chip of the source: 0 the full disk, else a place in a.part + 1 */
+    bool up, more, details, hidden, ask, quit_after, paused, stopping, good, again;
+} S;
+
+static void note(const char *s) { bare_text(s, .font = app.font, .size = 12, .color = L.muted); }
+static void head_of(const char *s) { text(s, L.font, L.text, true); }
+static bool restores(void) { return S.a.op == WRITE_RESTORE || S.a.op == WRITE_RESTORE_PART; }
+static bool one_part(void) { return S.a.op == WRITE_CLONE_PART || S.a.op == WRITE_RESTORE_PART; }
+static void step_set(Step s) { S.step = s; S.at = bare_time(); S.up = false; S.details = false; }
+
+static void roots_free(void) {
+    for (int i = 0; i < S.n_root; i++) free(S.root[i]);
+    free(S.root);
+    S.root = NULL;
+    S.n_root = S.seeds = 0;
+}
+static void reads_free(void) {
+    disk_read_free(S.read);
+    disk_read_free(S.shadow);
+    S.read = S.shadow = NULL;
+    S.a.n_snap = 0;
+}
+static void close_all(void) {
+    reads_free();
+    roots_free();
+    disk_info_free(S.after);
+    write_ask_free(&S.a);
+    memset(&S, 0, sizeof S);
+}
+bool dk_clone_open(void) { return S.step != C_NONE && (!S.hidden || S.ask); }
+bool dk_clone_runs(void) { return S.step == C_RUN; }
+void dk_clone_ask(void) { S.ask = true; }
+
+static void end_with(bool good, const char *s) {
+    snprintf(S.end, sizeof S.end, "%s", s);
+    S.good = good;
+    reads_free();
+    memset(S.typed, 0, sizeof S.typed);
+    step_set(C_END);
+    bare_announce(s, false);
+}
+
+/* ---- the start of each step ------------------------------------------------------------------------------------------------------- */
+
+static void open_for(WriteOp op) {
+    close_all();
+    write_ask_init(&S.a, op);
+    step_set(C_CHOOSE);
+}
+
+bool dk_clone_cmd(int cmd) {
+#ifndef _WIN32
+    (void)cmd;
+    return false;                        /* Linux has the clone of ui_disks.c */
+#else
+    const DiskInfo *d = dk_disk();
+    if (cmd != UC_DISKS_CLONE && cmd != UC_DISKS_CLONE_PART && cmd != UC_DISKS_COMPARE) return false;
+    if (!d) { app_toast("Disks isn't ready yet. Try again."); return true; }
+    if (cmd == UC_DISKS_CLONE && d->system) return false;
+    if (S.step == C_RUN) { S.hidden = false; return true; }
+    if (dk_change_open()) { app_toast("Another disk job is running. Wait until it finishes."); return true; }
+    const DiskPartInfo *p = dk_part();
+    if (cmd == UC_DISKS_CLONE_PART && !p) { app_toast("Select a partition first."); return true; }
+    open_for(cmd == UC_DISKS_COMPARE ? WRITE_COMPARE : cmd == UC_DISKS_CLONE_PART ? WRITE_CLONE_PART : WRITE_CLONE);
+    write_ask_disk(&S.a, d, cmd == UC_DISKS_CLONE_PART ? p->number : 0);
+    if (cmd == UC_DISKS_CLONE_PART) S.part = (int)(p - d->parts) + 1;
+#ifdef CONQUEROR_DEV_TOOLS
+    if (dk_sample()) {                   /* a capture has no mouse: the target is chosen */
+        const DiskList *l = dk_list();
+        for (int i = 0; i < l->count && S.a.n_targets < (disks_sample_has("two") ? 2 : 1); i++) write_target(&S.a, &l->disks[i], true);
+        S.more = disks_sample_has("more");
+    }
+#endif
+    return true;
+#endif
+}
+void dk_clone_image(const ImageInfo *i, const char *password, int part) {
+    if (S.step == C_RUN || dk_change_open()) { app_toast("Another disk job is running. Wait until it finishes."); return; }
+    open_for(part ? WRITE_RESTORE_PART : WRITE_RESTORE);
+    if (!write_ask_image(&S.a, i, password, part)) { close_all(); app_toast("Conqueror can't read this file."); return; }
+#ifdef CONQUEROR_DEV_TOOLS
+    if (dk_sample()) for (int k = 0; k < dk_list()->count && !S.a.n_targets; k++) write_target(&S.a, &dk_list()->disks[k], true);
+#endif
+}
+
+static DiskRead *ask(const char *op, char *args) {      /* args can have a password */
+    DiskRead *r = NULL;
+#ifdef CONQUEROR_DEV_TOOLS
+    if (dk_sample()) r = args ? disks_sample_read(op, NULL, NULL, args, app_wake) : NULL;
+    else
+#endif
+    r = args ? disk_read_start(op, NULL, NULL, args, true, plat_ui_owner(), app_wake) : NULL;
+    if (args) memset(args, 0, strlen(args));
+    free(args);
+    return r;
+}
+static void plan_go(void) {
+    S.read = ask("write_plan", write_ask_json(&S.a));
+    if (S.read) step_set(C_PLAN);
+    else end_with(false, "Couldn't start. Nothing changed.");
+}
+
+/* The mounted NTFS and ReFS volumes of the source give their content from snapshots, so the user can work on. The writer locks the others. */
+static bool snapshots_go(void) {
+    char *args = malloc(400);
+    size_t k = args ? (size_t)snprintf(args, 400, "{\"volumes\":[") : 0;
+    S.volumes = 0;
+    if (!args) return false;
+#ifdef _WIN32
+    for (int i = 0; S.a.disk && !dk_sample() && i < S.a.disk->n_parts && S.volumes < 26; i++) {
+        const DiskPartInfo *p = &S.a.disk->parts[i];
+        bool on = S.a.op == WRITE_COMPARE;
+        for (int m = 0; m < S.a.n; m++) on = on || (S.a.part[m].on && S.a.part[m].number == p->number);
+        if (!on || p->mount[0] == 0 || p->mount[1] != ':' || (_stricmp(p->fs, "NTFS") && _stricmp(p->fs, "ReFS"))) continue;
+        k += (size_t)snprintf(args + k, 400 - k, "%s\"%c:\"", S.volumes ? "," : "", p->mount[0]);
+        S.volumes++;
+    }
+#endif
+    snprintf(args + k, 400 - k, "]}");
+    if (!S.volumes) { free(args); return false; }
+    S.shadow = ask("shadow", args);
+    return S.shadow != NULL;
+}
+
+/* The request must name the disks as they are now: after a stop, the target has another table and another ID. */
+static bool disks_fresh(void) {
+    const DiskList *l = dk_list();
+    if (!l) return false;
+    for (int k = -1; k < S.a.n_targets; k++) {
+        DiskInfo **d = k < 0 ? &S.a.disk : &S.a.target[k];
+        const DiskInfo *now = NULL;
+        if (!*d) continue;
+        for (int i = 0; i < l->count; i++) {
+            const DiskInfo *x = &l->disks[i];
+            if (x->number == (*d)->number && x->size == (*d)->size && !strcmp(x->serial, (*d)->serial) && !strcmp(x->model, (*d)->model)) now = x;
+        }
+        DiskInfo *copy = now ? disk_info_copy(now) : NULL;
+        if (!copy) return false;
+        disk_info_free(*d);
+        *d = copy;
+    }
+    return true;
+}
+
+static void check_go(void) {
+    char why[400];
+    reads_free();
+    S.error[0] = 0;
+    memset(S.typed, 0, sizeof S.typed);
+    if (!disks_fresh()) { snprintf(S.error, sizeof S.error, "One of these disks isn't here. Connect it, then try again."); step_set(C_CHOOSE); return; }
+    for (int i = 0; i < S.a.n_targets && S.a.op != WRITE_COMPARE; i++)
+        if (!dk_can_write(S.a.target[i], S.error, sizeof S.error)) { step_set(C_CHOOSE); return; }
+    if (write_ask_wrong(&S.a, why, sizeof why)) { snprintf(S.error, sizeof S.error, "%s", why); step_set(C_CHOOSE); return; }
+    write_layout(&S.a);
+    if (snapshots_go()) step_set(C_SNAPSHOT); else plan_go();
+}
+
+static void roots_find(void) {
+    roots_free();
+    if (S.a.op == WRITE_COMPARE) return;
+    int n = 1;
+    for (int i = 0; i < S.a.n_targets; i++) n += S.a.target[i]->n_parts;
+    S.root = calloc((size_t)n, sizeof *S.root);
+    for (int i = 0; S.root && i < S.a.n_targets; i++) for (int k = 0; k < S.a.target[i]->n_parts; k++) {
+        const DiskPartInfo *p = &S.a.target[i]->parts[k];
+        wchar_t w[300];
+        if (one_part() && p->number != S.a.into) continue;
+        if (dk_root_of(p->mount, w) && (S.root[S.n_root] = w_dup(w)) != NULL) S.n_root++;
+    }
+    if (S.n_root && !dk_sample()) S.seeds = ui_seeds_lost((const wchar_t *const *)S.root, S.n_root);
+}
+
+static void apply_go(void) {
+    char *args = malloc(40);
+    if (args) snprintf(args, 40, "{\"write\":%d}", S.p.number);
+    if (!dk_sample() && S.n_root) ui_seeds_let_go((const wchar_t *const *)S.root, S.n_root);
+    S.read = ask("write_apply", args);
+    memset(&S.i, 0, sizeof S.i);
+    S.paused = S.stopping = false;
+    if (S.read) step_set(C_RUN); else end_with(false, "Couldn't start. Nothing changed.");
+}
+static void stop_go(void) {
+    if (S.paused) disk_read_say(S.read, "resume", 0);
+    S.paused = false;
+    S.stopping = true;
+    disk_read_stop(S.read);
+}
+
+/* ---- each frame --------------------------------------------------------------------------------------------------------------------- */
+
+static void shadow_step(void) {
+    DiskReadInfo i;
+    for (JsonNode *o; (o = disk_read_row(S.shadow)) != NULL; json_free(o)) {
+        const char *v = json_get_str(o, "volume"), *p = json_get_str(o, "path");
+        for (int k = 0; v && p && v[0] && k < S.a.disk->n_parts && S.a.n_snap < countof(S.a.snap); k++) if (S.a.disk->parts[k].mount[0] == v[0]) {
+            ImageSnap *s = &S.a.snap[S.a.n_snap++];
+            s->number = S.a.disk->parts[k].number;
+            snprintf(s->path, sizeof s->path, "%s", p);
+            S.volumes--;
+            break;
+        }
+    }
+    disk_read_info(S.shadow, &i);
+    if (S.step != C_SNAPSHOT) return;
+    if (i.state >= DISK_READ_DONE) {
+        end_with(false, !strcmp(i.code, "cancelled") ? write_fail_text("cancelled", NULL) : "Windows couldn't make a snapshot of the disk. Nothing changed. Close other backup programs, then try again.");
+    } else if (S.volumes <= 0) plan_go();
+}
+
+static void plan_done(void) {
+    const JsonNode *o = disk_read_result(S.read);
+    if (S.i.state != DISK_READ_DONE || !write_plan_read(&S.p, &S.a, o)) {
+        snprintf(S.message, sizeof S.message, "%s", S.i.message);
+        end_with(false, S.i.state == DISK_READ_FAILED ? write_fail_text(S.i.code, S.i.message) : "Couldn't check the disks. Nothing changed.");
+        return;
+    }
+    disk_read_free(S.read);
+    S.read = NULL;
+    disk_info_free(S.after);
+    S.after = write_after(&S.a);
+    roots_find();
+    if (S.a.op == WRITE_COMPARE && S.p.can_apply && !S.p.loses_data) { apply_go(); return; }      /* a comparison changes nothing */
+    step_set(C_CONFIRM);
+    bare_announce(S.p.can_apply ? "Check the plan, then confirm." : "This can't start.", false);
+}
+
+static void run_done(void) {
+    char t[900];
+    bool quit = S.quit_after, good = false;
+    snprintf(S.message, sizeof S.message, "%s", S.i.message);
+    if (S.i.state == DISK_READ_DONE) {
+        WriteEnd e;
+        write_end_read(&e, &S.a, disk_read_result(S.read));
+        write_end_text(&e, &S.a, t, sizeof t);
+        good = S.a.op == WRITE_COMPARE ? e.same : !e.failed && !e.bad;
+        S.again = e.failed > 0;
+    } else {
+        bool stopped = S.i.state == DISK_READ_STOPPED;
+        S.again = S.a.op != WRITE_COMPARE && !one_part() && (stopped || (strcmp(S.i.code, "identity") && strcmp(S.i.code, "changed") && strcmp(S.i.code, "cancelled")));
+        if (stopped) snprintf(t, sizeof t, S.a.op == WRITE_COMPARE ? "Stopped." : "Stopped. The target isn't complete.");
+        else snprintf(t, sizeof t, "%s", write_fail_text(S.i.code, S.i.message));
+    }
+    if (!dk_sample() && S.n_root) ui_seeds_changed((const wchar_t *const *)S.root, S.n_root, true);
+    bool hidden = S.hidden;
+    S.ask = S.quit_after = S.hidden = false;
+    end_with(good, t);
+    dk_refresh();
+    shell_refresh_drives();
+    if (quit) { close_all(); ui_vedit_window_close(); }       /* the close of the window that waited for this */
+    else if (hidden && !ui_disks_shown()) {
+        app_toast("%s", t);
+        app.toast_cmd = UC_DISKS;
+        app.toast_cmd_label = "Show";
+        if (good) close_all();
+    }
+}
+
+void dk_clone_frame(void) {
+    if (S.step == C_NONE) return;
+    if (S.shadow) shadow_step();
+    if (S.read) {
+        for (JsonNode *o; (o = disk_read_row(S.read)) != NULL;) json_free(o);
+        disk_read_info(S.read, &S.i);
+        if (S.i.state >= DISK_READ_DONE) { if (S.step == C_PLAN) plan_done(); else if (S.step == C_RUN) run_done(); }
+    }
+    if (S.step == C_RUN) bare_wake_in(0.25f);
+}
+void dk_clone_quit(void) { close_all(); }
+
+/* ---- Choose ------------------------------------------------------------------------------------------------------------------------- */
+
+static const char *disk_chip(int i, char *b, size_t cap) { disk_title(&dk_list()->disks[i], b, cap); return b; }
+static const char *part_chip(int i, char *b, size_t cap) {
+    if (!i) return "Full disk";
+    snprintf(b, cap, "%s", S.a.part[i - 1].label);
+    return b;
+}
+static void from_body(float w) {
+    const DiskList *l = dk_list();
+    int part = S.part, hit;
+    bare_column(.width = BARE_GROW, .gap = 7) {
+        head_of("From");
+        if (S.a.disk && l) {
+            int on = disk_find(l, S.a.disk);
+            hit = dk_chips("cl_from", "Disk", w, l->count, disk_chip, on);
+            if (hit >= 0 && hit != on) {
+                if (l->disks[hit].system && S.a.op != WRITE_COMPARE) {      /* the running system has its own sheet */
+                    close_all();
+                    dk_pick(hit, 0);
+                    ui_cmd(UC_DISKS_CLONE, active_tab());
+                    return;
+                }
+                write_ask_disk(&S.a, &l->disks[hit], 0);
+                S.part = 0;
+                if (S.a.op == WRITE_CLONE_PART) S.a.op = WRITE_CLONE;
+                return;
+            }
+        } else bare_row(.width = BARE_GROW, .gap = 9, .align = BARE_CENTER) { ui_icon(IC_IMAGE, 14, L.muted); bare_row(.width = BARE_GROW, .clip = true) text(S.a.file, L.font, L.text, false); }
+        if (S.a.op == WRITE_COMPARE || S.a.n < 1) return;
+        hit = dk_chips("cl_part", "Partition", w, S.a.n + 1, part_chip, part);
+        if (hit < 0 || hit == part) return;
+        S.part = hit;
+        S.a.op = restores() ? hit ? WRITE_RESTORE_PART : WRITE_RESTORE : hit ? WRITE_CLONE_PART : WRITE_CLONE;
+        for (int i = 0; i < S.a.n; i++) S.a.part[i].on = !hit || i == hit - 1;
+        while (S.a.n_targets) { DiskInfo *d = disk_info_copy(S.a.target[0]); if (!d) break; write_target(&S.a, d, false); disk_info_free(d); }
+    }
+}
+
+/* A place for one partition: free space or a partition that goes away. */
+static void place_body(void) {
+    const DiskInfo *d = S.a.n_targets ? S.a.target[0] : NULL;
+    const WritePart *p = S.part > 0 && S.part <= S.a.n ? &S.a.part[S.part - 1] : NULL;
+    int n = 0, shown = 0;
+    if (!d || !p) return;
+    DiskSeg *v = disk_segments(d, 400, 4, 2, &n);
+    bare_column(.width = BARE_GROW, .gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "Place" }) {
+        head_of("Place");
+        for (int i = 0; i < n; i++) {
+            const DiskPartInfo *q = v[i].part;
+            char name[400], z[32], line[80];
+            if (q && (q->kind != DISK_PART_DATA || q->system || (disk_find(dk_list(), S.a.disk) >= 0 && S.a.disk->number == d->number && q->number == p->number))) continue;
+            if (!q && v[i].length < 2 * 1048576ull) continue;
+            if (q) disk_part_title(q, name, sizeof name); else snprintf(name, sizeof name, "Unallocated");
+            bool room = v[i].length >= p->min;
+            disk_size_text(v[i].length, z, sizeof z);
+            snprintf(line, sizeof line, "%s%s", z, !room ? ", too small" : q ? ", will be erased" : "");
+            if (dk_choice(BARE_IDI("cl_place", (uint32_t)i), q ? IC_DRIVE : IC_ADD, name, line, S.a.room && S.a.into == (q ? q->number : 0) && S.a.place >= v[i].start && S.a.place < v[i].start + v[i].length, room))
+                write_place(&S.a, v[i].start, v[i].length, q ? q->number : 0);
+            shown++;
+        }
+        if (!shown) note("This disk has no place for a partition.");
+    }
+    free(v);
+}
+
+static void to_body(void) {
+    const DiskList *l = dk_list();
+    bool many = !one_part() && S.a.op != WRITE_COMPARE;
+    bare_column(.width = BARE_GROW, .gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "To" }) {
+        head_of(S.a.op == WRITE_COMPARE ? "With" : "To");
+        for (int i = 0; l && i < l->count; i++) {
+            const DiskInfo *d = &l->disks[i];
+            const char *no = write_target_no(&S.a, d);
+            char name[160], z[32], line[200];
+            bool on = write_has_target(&S.a, d);
+            if (S.a.disk && !one_part() && disk_find(l, S.a.disk) == i) continue;
+            disk_title(d, name, sizeof name);
+            disk_size_text(d->size, z, sizeof z);
+            snprintf(line, sizeof line, "%s%s%s", no ? no : z, no ? "" : ", ", no ? "" : disk_bus_name(d->bus));
+            if (dk_choice(BARE_IDI("cl_to", (uint32_t)i), d->bus == DISK_BUS_USB ? IC_USB : IC_DRIVE, name, line, on, on || !no)) {
+                write_target(&S.a, d, many ? !on : true);
+                S.error[0] = 0;
+            }
+        }
+        if (many && S.a.n_targets < 2) note("Select more than one disk to write to all of them at the same time.");
+    }
+}
+
+/* The target after the job. The user drags the right edge of a partition. */
+static void layout_bar(void) {
+    static float w = 600;
+    static int held = -1;
+    static float from_x;
+    static uint64_t from;
+    DiskInfo *d = write_after(&S.a);
+    int n = 0;
+    uint64_t room = write_room(&S.a);
+    if (!d || !room) { disk_info_free(d); return; }
+    DiskSeg *v = disk_segments(d, w - 8, 20, 4, &n);
+    bool any = false;
+    bare_stack(.id = BARE_ID("cl_layout"), .width = BARE_GROW, .height = LAYOUT_H + 8, .radius = L.liquid ? 15.0f : 6.0f, .color = dk_well(), .clip = true,
+               .a11y = { .role = BARE_ROLE_GROUP, .label = "Partitions on the target" }) {
+        BareState st = bare_this();
+        if (st.rect.w > 60 && fabsf(st.rect.w - w) > 0.5f) { w = st.rect.w; bare_wake(); }
+        for (int i = 0; i < n; i++) dk_segment(d, &v[i], 0, LAYOUT_H, false, v[i].part ? 0 : 3, i + 1, n, 77);
+        for (int i = 0; i < n; i++) {
+            int k = -1;
+            for (int m = 0; v[i].part && m < S.a.n; m++) if (S.a.part[m].on && S.a.part[m].number == v[i].part->number) k = m;
+            if (k < 0 || !write_can_resize(&S.a, k)) continue;
+            WritePart *p = &S.a.part[k];
+            char label[300], value[32];
+            float to;
+            uint64_t most = write_most(&S.a, k), step = room / 200 > 1048576 ? room / 200 : 1048576;
+            any = true;
+            disk_size_text(p->size, value, sizeof value);
+            snprintf(label, sizeof label, "Size of %s", p->label);
+            BareId id = BARE_IDI("cl_edge", (uint32_t)k);
+            bare_stack(.id = id, .position = BARE_ABSOLUTE, .x = v[i].x + v[i].w - 3, .y = 4, .width = 13, .height = LAYOUT_H, .align = BARE_CENTER, .justify = BARE_CENTER, .focusable = true,
+                       .cursor = BARE_CURSOR_RESIZE_EW, .radius = 5, .border = 1, .border_color = BARE_CLEAR, .focus = { .border_color = L.accent },
+                       .a11y = { .role = BARE_ROLE_SLIDER, .label = label, .value = value, .now = (float)((double)p->size / 1e9), .min = (float)((double)p->min / 1e9), .max = (float)((double)most / 1e9),
+                                 .help = "Left and Right change the size." }) {
+                BareState e = bare_this();
+                bare_box(.width = 5, .height = LAYOUT_H * 0.5f, .radius = 2.5f, .color = e.hovered || e.pressed ? L.accent : L.muted, .passthrough = true);
+                if (e.pressed) {
+                    if (held != k) { held = k; from_x = bare_mouse().x; from = p->size; }
+                    double by = (double)(bare_mouse().x - from_x) / (double)(w - 8) * (double)room, at = (double)from + by;
+                    if (fabsf(bare_mouse().x - from_x) > 1) write_resize(&S.a, k, at < 0 ? 0 : (uint64_t)at);
+                } else if (held == k) held = -1;
+                if (e.focused) {
+                    if (bare_key_pressed(BARE_KEY_RIGHT)) write_resize(&S.a, k, p->size + step);
+                    if (bare_key_pressed(BARE_KEY_LEFT)) write_resize(&S.a, k, p->size > step ? p->size - step : 0);
+                    if (bare_key_pressed(BARE_KEY_HOME)) write_resize(&S.a, k, 0);
+                    if (bare_key_pressed(BARE_KEY_END)) write_resize(&S.a, k, most);
+                }
+                if (bare_a11y_value(id, &to)) write_resize(&S.a, k, to < 0 ? 0 : (uint64_t)((double)to * 1e9));
+            }
+        }
+    }
+    free(v);
+    disk_info_free(d);
+    if (any) note("Drag the edge of a partition to change its size.");
+}
+
+static void parts_body(void) {
+    if (S.a.n < 1) return;
+    bare_column(.width = BARE_GROW, .gap = 8) {
+        head_of("Partitions");
+        if (S.a.n_targets && write_layout(&S.a)) layout_bar();
+        if (S.a.fixed) { note("This disk has logical partitions, so all partitions keep their place and size."); return; }
+        bare_column(.width = BARE_GROW, .gap = 0) for (int i = 0; i < S.a.n; i++) {
+            WritePart *p = &S.a.part[i];
+            char line[400], z[32], to[32];
+            bool on = p->on;
+            disk_size_text(p->length, z, sizeof z);
+            snprintf(line, sizeof line, "%s", p->label[0] ? p->label : "Partition");
+            if (p->fs[0]) dk_join(line, sizeof line, p->fs);
+            dk_join(line, sizeof line, z);
+            if (on && S.a.n_targets && p->size && p->size != p->length) {
+                disk_size_text(p->size, to, sizeof to);
+                if (strcmp(to, z)) { size_t n = strlen(line); snprintf(line + n, sizeof line - n, " \xE2\x86\x92 %s", to); }
+            }
+            dk_check(BARE_IDI("cl_on", (uint32_t)i), line, &on);
+            if (on != p->on) { p->on = on; S.error[0] = 0; for (int k = 0; k < S.a.n; k++) S.a.part[k].want = 0; write_layout(&S.a); }
+        }
+    }
+}
+
+static void options_body(void) {
+    if (ui_button(BARE_ID("cl_more"), S.more ? IC_CHEVRON_U : IC_CHEVRON_D, S.more ? "Fewer options" : "More options", true, false).clicked) S.more = !S.more;
+    if (!S.more) return;
+    bare_column(.width = BARE_GROW, .gap = 2) {
+        bool check = !S.a.no_check;
+        dk_check(BARE_ID("cl_check"), "Read the target again and check it at the end", &check);
+        S.a.no_check = !check;
+        if (!one_part()) dk_check(BARE_ID("cl_ids"), "New IDs, so both disks can stay connected", &S.a.new_ids);
+        dk_check(BARE_ID("cl_all"), "Include empty space, for a later recovery of deleted files", &S.a.all);
+        if (!S.a.all) dk_check(BARE_ID("cl_clean"), "Erase the empty space of the target, so no old files stay there", &S.a.clean);
+        if (S.a.disk) dk_check(BARE_ID("cl_bad"), "Go on when a part can't be read", &S.a.skip_bad);
+    }
+}
+
+/* ---- Confirm, Run and End ------------------------------------------------------------------------------------------------------------- */
+
+static void confirm_body(void) {
+    char line[900], name[200];
+    for (int i = 0; i < S.a.n_targets; i++) {
+        const DiskInfo *d = S.a.target[i];
+        uint64_t start = 0;
+        for (int k = 0; k < d->n_parts; k++) if (d->parts[k].number == S.a.into) start = d->parts[k].start;
+        disk_title(d, name, sizeof name);
+        if (S.a.n_targets > 1) head_of(name);
+        bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) { bare_row(.width = 36) dk_label("Now"); dk_bar(d, one_part() ? start ? start : ~0ull : 0, 1, !one_part(), (uint32_t)i * 2); }
+    }
+    if (S.after) bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) { bare_row(.width = 36) dk_label("After"); dk_bar(S.after, S.a.place, 2, !one_part(), WRITE_TARGETS * 2 + 1); }
+    if (S.p.can_apply && S.p.bytes) {
+        char z[32];
+        disk_size_text(S.p.bytes, z, sizeof z);
+        snprintf(line, sizeof line, S.a.delta ? "At most %s to write. Conqueror compares first, and writes only what is different." : "%s to write.", z);
+        para(line, L.text);
+    }
+    if (!S.p.can_apply) para("This can't start. Correct what is below, then check again.", L.text);
+    int passed = 0;
+    for (int i = 0; i < S.p.n_checks; i++) {
+        const WriteCheck *c = &S.p.check[i];
+        if (c->status == DISK_CHECK_OK) { passed++; continue; }
+        write_check_text(c, line, sizeof line);
+        bare_row(.width = BARE_GROW, .gap = 9, .align = BARE_START) {
+            bare_row(.pad = { 3, 0, 0, 0 }) ui_icon(IC_WARN, 13, c->status == DISK_CHECK_FAIL ? L.danger : L.warn);
+            bare_row(.width = BARE_GROW) para(line, L.text);
+        }
+    }
+    if (passed) {
+        snprintf(line, sizeof line, passed == 1 ? "1 check passed" : "%d checks passed", passed);
+        bare_row(.gap = 8, .align = BARE_CENTER) { ui_icon(IC_CHECK, 12, L.good); dk_label(line); }
+    }
+}
+static const DiskPartInfo *part_lost(const DiskInfo *d) {
+    for (int k = 0; one_part() && k < d->n_parts; k++) if (S.a.into && d->parts[k].number == S.a.into) return &d->parts[k];
+    return NULL;
+}
+static bool words_ok(void) {
+    if (!S.p.loses_data) return true;
+    for (int i = 0; i < S.a.n_targets; i++) if (!disk_confirm_ok(S.a.target[i], S.typed[i])) return false;
+    return S.a.n_targets > 0;
+}
+static void words_body(void) {
+    char line[900], more[400] = "";
+    if (S.seeds == 1) snprintf(more, sizeof more, "A seed on another drive needs a file here. Its content will be lost too. Bring the seed back first to keep it.");
+    else if (S.seeds) snprintf(more, sizeof more, "%d seeds on other drives need files here. Their content will be lost too. Bring the seeds back first to keep them.", S.seeds);
+    for (int i = 0; i < S.a.n_targets; i++) {
+        const DiskInfo *d = S.a.target[i];
+        const DiskPartInfo *p = part_lost(d);
+        char name[160];
+        disk_title(d, name, sizeof name);
+        if (one_part() && !p) snprintf(line, sizeof line, "A new partition goes to the empty space of %s. Its other partitions stay as they are.", name);
+        else dk_loss_text(d, p, line, sizeof line);
+        dk_loss_box(line, i ? "" : more);
+        dk_word_field(BARE_IDI("cl_word", (uint32_t)i), d, S.typed[i], sizeof S.typed[i]);
+    }
+}
+
+static const char *phase_word(void) {
+    if (S.stopping) return "Stopping";
+    if (S.paused) return "Paused";
+    if (S.a.op == WRITE_COMPARE) return "Comparing";
+    if (!strcmp(S.i.phase, "check")) return "Checking";
+    return S.i.total ? restores() ? "Restoring" : "Cloning" : "Starting";
+}
+static float run_part(void) { return S.i.total ? (float)((double)S.i.done / (double)S.i.total) : 0; }
+static void run_text(char *out, size_t cap) {
+    char a[32], b[32];
+    out[0] = 0;
+    if (!S.i.total) return;
+    fmt_size(a, sizeof a, S.i.done);
+    fmt_size(b, sizeof b, S.i.total);
+    snprintf(out, cap, "%s of %s", a, b);
+    if (S.paused || S.stopping) return;
+    char more[60];
+    if (S.i.rate) { fmt_size(a, sizeof a, S.i.rate); snprintf(more, sizeof more, "%s/s", a); dk_join(out, cap, more); }
+    copy_left_text(S.i.left_ms, more, sizeof more);
+    if (more[0]) dk_join(out, cap, more);
+}
+static void run_buttons(uint32_t key) {
+    if (ui_button(BARE_IDI("cl_pause", key), S.paused ? IC_PLAY : IC_PAUSE, S.paused ? "Continue" : "Pause", !S.stopping, false).clicked) {
+        S.paused = !S.paused;
+        disk_read_say(S.read, S.paused ? "pause" : "resume", 0);
+    }
+    if (ui_button(BARE_IDI("cl_stop", key), 0, "Stop", !S.stopping, false).clicked) stop_go();
+}
+
+void dk_clone_card(void) {
+    char t[300];
+    if (S.step != C_RUN || !S.hidden) return;
+    run_text(t, sizeof t);
+    bare_column(.id = BARE_ID("cl_card"), .width = BARE_GROW, .padding = 14, .gap = 8, .radius = L.liquid ? 16.0f : 6.0f, .color = L.field, .border = 1, .border_color = app.high_contrast ? L.edge : BARE_CLEAR,
+                .a11y = { .role = BARE_ROLE_GROUP, .label = phase_word() }) {
+        dk_tank(run_part(), phase_word(), t, "");
+        bare_row(.width = BARE_GROW, .gap = 8) {
+            bare_box(.width = BARE_GROW, .height = 1);
+            run_buttons(1);
+            if (ui_button(BARE_ID("cl_show"), 0, "Show", true, false).clicked) S.hidden = false;
+        }
+    }
+}
+
+static void ask_sheet(void) {
+    bool later = S.a.op != WRITE_COMPARE;
+    SHEET("cl_ask", "A disk job is running", 480) {
+        text("A disk job is running", 17, L.text, true);
+        para(later ? "If it stops, the target isn't complete. You can start it again later, and it writes only what is missing." : "You can stop it. It changes nothing.", L.text);
+        bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
+            bare_box(.width = BARE_GROW, .height = 1);
+            if (ui_button(BARE_ID("cl_ask_stop"), 0, "Stop and close", true, false).clicked) { S.quit_after = true; S.ask = false; stop_go(); }
+            if (ui_button(BARE_ID("cl_ask_keep"), 0, "Keep working", true, true).clicked) S.ask = false;
+        }
+    }
+}
+
+void dk_clone_sheet(bool esc) {
+    static const char *const titles[WRITE_OPS] = { "Clone a disk", "Clone a partition", "Restore an image", "Restore a partition", "Compare disks", "Restore the partition table" };
+    if (S.ask) { if (esc) S.ask = false; else ask_sheet(); return; }
+    const char *title = titles[S.a.op];
+    if (!bare_key_down(BARE_KEY_ENTER) && !bare_key_down(BARE_KEY_SPACE)) S.up = true;      /* the key of the last step is no answer for this one */
+    bool armed = S.up && bare_time() - S.at > 0.45, close = false, back = false, check = false, start = false;
+    bool go = armed && !bare_focused() && bare_key_pressed(BARE_KEY_ENTER);
+    if (!armed) bare_wake_in(0.1f);
+    if (esc) { if (S.step == C_RUN) S.hidden = true; else close_all(); return; }
+    float w = S.step == C_CHOOSE ? 760.0f : 640.0f;
+    if (w > app.win.x - 24) w = app.win.x - 24;
+    char t[400], why[400] = "";
+    bool wrong = S.step == C_CHOOSE && write_ask_wrong(&S.a, why, sizeof why);
+    bool words = S.step == C_CONFIRM && S.p.can_apply && S.p.loses_data;
+    SHEET("cl_sheet", title, w) {
+        bare_row(.width = BARE_GROW, .gap = 11, .align = BARE_CENTER) {
+            ui_icon(restores() ? IC_HISTORY : IC_COPY, 18, L.accent);
+            bare_row(.width = BARE_GROW, .clip = true) text(title, 17, L.text, true);
+            if (S.a.op != WRITE_COMPARE) bare_row(.pad = { 4, 10, 4, 10 }, .radius = L.liquid ? 11.0f : 4.0f, .color = dk_alpha(L.warn, L.dark ? 40 : 50), .border = app.high_contrast ? 1.0f : 0, .border_color = L.warn)
+                text("Experimental", 11.5f, L.text, true);
+        }
+        float most = app.win.y - 190 - (S.error[0] || why[0] ? 40 : 0);
+        bare_column(.id = BARE_IDI("cl_body", (uint32_t)S.step), .width = BARE_GROW, .max_height = most < 90 ? 90 : most, .pad = { 3, 8, 4, 3 }, .gap = S.step == C_CHOOSE ? 15.0f : 10.0f, .scroll = BARE_SCROLL_Y) switch (S.step) {
+            case C_CHOOSE:
+                from_body(w - 60);
+                if (S.step != C_CHOOSE) break;
+                to_body();
+                if (one_part()) place_body(); else if (S.a.op != WRITE_COMPARE) parts_body();
+                if (S.a.op != WRITE_COMPARE) options_body();
+                if (!dk_rights()) note(T_ASK_RIGHTS);
+                break;
+            case C_SNAPSHOT: case C_PLAN:
+                bare_row(.gap = 12, .align = BARE_CENTER, .pad = { 10, 0, 10, 0 }) {
+                    ui_icon(IC_REFRESH, 16, L.accent);
+                    bare_column(.gap = 4) { text(S.step == C_PLAN ? "Checking the disks" ELL : "Making a snapshot of the disk" ELL, L.font, L.text, true); dk_label("Nothing changes yet."); }
+                }
+                break;
+            case C_CONFIRM: confirm_body(); if (words) words_body(); break;
+            case C_RUN:
+                run_text(t, sizeof t);
+                dk_tank(run_part(), phase_word(), t, "");
+                dk_label(S.a.op == WRITE_COMPARE ? "This changes nothing." : "You can stop it. The target isn't complete until the end.");
+                dk_label("Keep this PC on and the disks connected.");
+                break;
+            default:
+                bare_row(.width = BARE_GROW, .gap = 12, .align = BARE_START, .pad = { 6, 0, 6, 0 }) {
+                    ui_icon(S.good ? IC_CHECK : IC_WARN, 18, S.good ? L.good : L.warn);
+                    bare_row(.width = BARE_GROW) para(S.end, L.text);
+                }
+                if (S.details) dk_label(S.message);
+                break;
+        }
+        if (S.step == C_NONE) return;
+        if (S.error[0]) para(S.error, L.danger);
+        else if (wrong && S.a.n_targets) para(why, L.danger);
+        bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
+            if (S.step == C_CONFIRM && ui_button(BARE_ID("cl_back"), 0, "Back", true, false).clicked) back = true;
+            if (S.step == C_END && !S.good && S.message[0] && ui_button(BARE_ID("cl_details"), 0, S.details ? "Less details" : "More details", true, false).clicked) S.details = !S.details;
+            bare_box(.width = BARE_GROW, .height = 1);
+            if (S.step < C_RUN && ui_button(BARE_ID("cl_cancel"), 0, "Cancel", true, false).clicked) close = true;
+            switch (S.step) {
+            case C_CHOOSE: if (ui_button(BARE_ID("cl_next"), 0, S.a.op == WRITE_COMPARE ? "Compare" : "Continue", !wrong, true).clicked && armed) check = true; check = check || (go && !wrong); break;
+            case C_CONFIRM:
+                if (!S.p.can_apply) check = ui_button(BARE_ID("cl_again"), IC_REFRESH, "Check again", true, true).clicked && armed;
+                else start = dk_start_button(BARE_ID("cl_start"), restores() ? "Restore" : "Clone", S.p.loses_data, armed && words_ok());
+                break;
+            case C_RUN: run_buttons(0); if (ui_button(BARE_ID("cl_hide"), 0, "Hide", true, false).clicked) S.hidden = true; break;
+            case C_END:
+                if (S.again && ui_button(BARE_ID("cl_go_on"), 0, "Continue", true, false).clicked && armed) { S.a.delta = true; check = true; }
+                if (ui_button(BARE_ID("cl_done"), 0, "Done", true, true).clicked || go) close = true;
+                break;
+            default: break;
+            }
+        }
+    }
+    if (close) close_all();
+    else if (back) { reads_free(); step_set(C_CHOOSE); }
+    else if (check) check_go();
+    else if (start && S.p.can_apply && words_ok()) apply_go();
+}

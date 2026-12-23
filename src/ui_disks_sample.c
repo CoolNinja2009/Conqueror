@@ -203,7 +203,19 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
     uint32_t ms = 1;
     if (!strncmp(op, "copy_", 5) || !strncmp(op, "hash_", 5)) ms = sample_copy(&l, op, args);
     else if (!strncmp(op, "image_", 6) || !strncmp(op, "vdisk_", 6) || !strncmp(op, "iso_", 4)) ms = sample_image(&l, op, args);
-    else if (!strcmp(op, "facts")) {
+    else if (!strcmp(op, "write_plan")) {
+        ms = 60;
+        line(&l, "{\"event\":\"done\",\"write\":1,\"can_apply\":%s,\"battery\":-1,\"plan\":{\"loses_data\":%s,\"min\":0,\"steps\":[{\"kind\":\"copy\",\"length\":561000000000}],\"parts\":[],\"checks\":[{\"id\":\"same_disk\",\"status\":\"ok\"},{\"id\":\"unique\",\"status\":\"%s\"},"
+             "{\"id\":\"read_only\",\"status\":\"ok\"},{\"id\":\"sector\",\"status\":\"ok\"},{\"id\":\"fit\",\"status\":\"ok\"}%s]}}", disks_sample_has("fail") ? "false" : "true", args && strstr(args, "\"compare\"") ? "false" : "true",
+             disks_sample_has("fail") ? "fail" : "ok", args && !strstr(args, "new_ids") && strstr(args, "\"clone\"") ? ",{\"id\":\"same_ids\",\"status\":\"warn\"}" : "");
+    } else if (!strcmp(op, "write_apply")) {
+        for (int i = 0; i < (disks_sample_has("slow") ? 4000 : 120); i++)
+            line(&l, "{\"event\":\"progress\",\"phase\":\"%s\",\"done\":%llu,\"total\":561000000000,\"rate\":%u,\"left_ms\":%d}", i > 90 && !disks_sample_has("slow") ? "check" : "copy",
+                 disks_sample_has("slow") ? 238000000000ull : (unsigned long long)i * 4600000000ull, 940000000 + rnd() % 9000000, 390000);
+        if (disks_sample_has("ioerror")) line(&l, "{\"event\":\"error\",\"code\":\"io\",\"message\":\"write at 238000000000: error 1117\"}");
+        else line(&l, "{\"event\":\"done\",\"seconds\":604,\"result\":{\"written\":561000000000,\"checked\":true,\"same\":true,\"bad\":[],\"targets\":[{}]}}");
+        ms = 16;
+    } else if (!strcmp(op, "facts")) {
         line(&l, d->bus == DISK_BUS_USB
              ? "{\"event\":\"done\",\"firmware\":\"1.00\",\"rpm\":null,\"link\":{\"now\":\"USB 480 Mb/s\",\"max\":\"USB 5 Gb/s\",\"slow\":\"This disk can do USB 5 Gb/s. Use a faster port or cable.\"},\"trim\":false,\"native_size\":null,\"dco_size\":null,\"hpa\":null,\"bridge\":\"SAT\"}"
              : "{\"event\":\"done\",\"firmware\":\"4B2QJXD7\",\"rpm\":0,\"link\":{\"now\":\"PCIe 4.0 x4\",\"max\":\"PCIe 4.0 x4\",\"slow\":null},\"trim\":true,\"native_size\":null,\"dco_size\":null,\"hpa\":null,\"bridge\":null}");

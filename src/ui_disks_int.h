@@ -8,6 +8,7 @@
 #include "disks_doc.h"
 #include "disks_hist.h"
 #include "disks_read.h"
+#include "disk_images.h"
 
 #define ELL "\xE2\x80\xA6"
 #define DOT "  \xC2\xB7  "
@@ -51,6 +52,30 @@ void dk_check(BareId id, const char *s, bool *on);                     /* a chec
 /* A read for the view: from the disk, or made up for a capture. */
 DiskRead *dk_read(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, bool admin);
 bool dk_rights(void);                                                  /* a read with rights asks no question */
+
+/* The parts of a sheet that changes a disk. tone: 0 plain, 1 it goes away, 2 new, 3 quiet. */
+BareColor dk_well(void);
+BareState dk_segment(const DiskInfo *d, const DiskSeg *g, BareId id, float h, bool sel, int tone, int index, int count, uint32_t salt);
+void dk_bar(const DiskInfo *d, uint64_t start, int tone, bool all, uint32_t key);      /* a small picture. all: the tone is for all partitions */
+void dk_loss_text(const DiskInfo *d, const DiskPartInfo *p, char *out, size_t cap);
+void dk_loss_box(const char *line, const char *more);
+BareState dk_word_field(BareId id, const DiskInfo *d, char *typed, size_t cap);
+bool dk_start_button(BareId id, const char *s, bool danger, bool enabled);
+bool dk_root_of(const char *mount, wchar_t *out);                         /* "D:\\" of a mount. out: 300 */
+bool dk_can_write(const DiskInfo *d, char *why, size_t cap);           /* no other work of Conqueror needs this disk */
+void dk_tank(float f, const char *title, const char *line, const char *left);
+
+/* ---- ui_clone.c ---- */
+
+bool dk_clone_cmd(int cmd);                        /* a command that opens its sheet for the selected disk. False: not one of them, or the sheet of ui_disks.c does it */
+void dk_clone_image(const ImageInfo *i, const char *password, int part);      /* the restore of an image. part 0: the full disk */
+void dk_clone_sheet(bool esc);
+bool dk_clone_open(void);
+bool dk_clone_runs(void);
+void dk_clone_ask(void);                           /* the window closes during a job */
+void dk_clone_card(void);                          /* the job in work, above each page */
+void dk_clone_frame(void);
+void dk_clone_quit(void);
 
 /* ---- ui_disks_health.c ---- */
 

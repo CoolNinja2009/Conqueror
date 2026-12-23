@@ -566,6 +566,10 @@ static const CmdDef table[] = {
       "Opens the sheet that moves empty space from another partition of the same disk.", "", IC_TILES, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_CLONE, "disks", "clone", "Clone a disk",
       "Opens the sheet that copies a full disk to another disk.", "", IC_COPY, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_CLONE_PART, "disks", "clonepart", "Clone a partition",
+      "Opens the sheet that copies one partition to another place or disk.", "", IC_COPY, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_COMPARE, "disks", "compare", "Compare two disks",
+      "Reads two disks and tells if they're the same. It changes nothing.", "", IC_SEARCH, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_IMAGE, "disks", "image", "Save an image of a drive",
       "Opens the sheet that saves the content of a partition to one file.", "", 0xE74E /* Save */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_RESTORE, "disks", "restore", "Restore an image",
@@ -1307,7 +1311,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         break;
     }
     case UC_DISKS: case UC_DISKS_FORMAT: case UC_DISKS_RENAME: case UC_DISKS_LETTER: case UC_DISKS_NEW: case UC_DISKS_DELETE: case UC_DISKS_RESIZE:
-    case UC_DISKS_SETUP: case UC_DISKS_SPACE: case UC_DISKS_CLONE: case UC_DISKS_IMAGE: case UC_DISKS_RESTORE: case UC_DISKS_HEALTH:
+    case UC_DISKS_SETUP: case UC_DISKS_SPACE: case UC_DISKS_CLONE: case UC_DISKS_CLONE_PART: case UC_DISKS_COMPARE: case UC_DISKS_IMAGE: case UC_DISKS_RESTORE: case UC_DISKS_HEALTH:
     case UC_DISKS_CONTINUE: case UC_DISKS_TOOLS: case UC_DISKS_FACTS: case UC_DISKS_TABLE: case UC_DISKS_BOOT: case UC_DISKS_SECTORS: case UC_DISKS_MAP:
     case UC_DISKS_SECTOR: case UC_DISKS_POOLS: case UC_DISKS_PROGRAMS: case UC_DISKS_LARGEST: case UC_DISKS_CLEAN: case UC_DISKS_SCAN: case UC_DISKS_SPEED:
     case UC_DISKS_VALUES: case UC_DISKS_SELFTEST: case UC_DISKS_CHECK: case UC_DISKS_EVENTS: case UC_DISKS_REPORT: case UC_DISKS_HISTORY: case UC_DISKS_LOG: case UC_DISKS_COPIES: case UC_DISKS_IMAGES: {

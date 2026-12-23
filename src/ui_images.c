@@ -1,6 +1,6 @@
 /* ui_images.c: the page Images of the Disks view and its sheets (docs/plans/m24-disk-suite.md, group E): a new image of a disk or a file, the
  * recent images, the partitions and the files of an image, the check, virtual disks and ISO files. ConquerorDisk does the work
- * (docs/notes/disks-image-protocol.md). A restore writes to a disk, so it is a change of the page Disks (ui_disks.c).
+ * (docs/notes/disks-image-protocol.md). A restore writes to a disk, so it has the sheet of a clone (ui_clone.c).
  *
  * An image of a disk that is in use comes from snapshots (disks_shadow.c), so the user can work on. */
 #include "ui_disks_int.h"
@@ -737,6 +737,21 @@ static void image_buttons(void) {
         S.result[0] = 0;
         job_run(W_CHECK, "image_verify", a, leaf_of(S.path), S.path);
     }
+#ifdef _WIN32
+    if (i->format != IMAGE_ISO && ui_button(BARE_ID("im_restore"), 0, "Restore" ELL, !busy && i->size > 0 && !dk_clone_runs(), false).clicked) {
+        ImageInfo *copy = malloc(sizeof *copy);
+        char pass[128];
+        if (!copy) return;
+        *copy = *i;
+        snprintf(copy->path, sizeof copy->path, "%s", S.path);
+        snprintf(pass, sizeof pass, "%s", S.password);
+        sheet_close();
+        dk_clone_image(copy, pass, 0);
+        memset(pass, 0, sizeof pass);
+        free(copy);
+        return;
+    }
+#endif
     wchar_t *wp = w_dup_u8(S.path);
     bool can = wp && plat_vdisk_can(wp, NULL);
     free(wp);

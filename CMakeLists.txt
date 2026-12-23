@@ -264,6 +264,7 @@ add_library(splorer_core STATIC
     src/disks_sess.c
     src/copy_jobs.c
     src/disk_images.c
+    src/disk_write.c
     src/disks_doc.c
     src/disks_read.c
     src/disks_hist.c
@@ -329,6 +330,7 @@ set(conqueror_ui_sources
     src/ui_disks_sample.c
     src/ui_copies.c
     src/ui_images.c
+    src/ui_clone.c
     src/ui_disks_tools.c
     src/ui_disks_watch.c
     src/ui_seeds.c src/ui_seeds_sheet.c
@@ -642,7 +644,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles viewrule disks disks_job disks_doc disks_read disks_hist copy_jobs disk_images)
+foreach(name instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles viewrule disks disks_job disks_doc disks_read disks_hist copy_jobs disk_images disk_write)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)
