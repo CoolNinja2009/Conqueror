@@ -2,7 +2,7 @@
 <labwc_config>
   <core><gap>0</gap></core>
   <windowRules>
-    <windowRule title="Conqueror" serverDecoration="no">
+    <windowRule identifier="Conqueror" serverDecoration="no">
       <action name="Maximize" />
     </windowRule>
   </windowRules>

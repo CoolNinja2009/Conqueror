@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends initramfs-tools
 # the kernel, the system and the disk tools
 RUN apt-get install -y --no-install-recommends linux-image-amd64 systemd systemd-sysv udev dbus dbus-user-session libpam-systemd \
     polkitd pkexec udisks2 partclone ntfs-3g exfatprogs dosfstools e2fsprogs btrfs-progs xfsprogs smartmontools nvme-cli \
-    cryptsetup-bin fdisk gdisk util-linux kmod iproute2 ca-certificates \
+    cryptsetup-bin fdisk gdisk util-linux kmod iproute2 procps ca-certificates \
     network-manager wpasupplicant wireless-regdb
 # firmware for disk, network and graphics controllers
 RUN apt-get install -y --no-install-recommends firmware-linux-free firmware-misc-nonfree firmware-iwlwifi firmware-realtek \
