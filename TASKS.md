@@ -995,7 +995,7 @@ Owner request, 2026-12-23. The plan is `docs/plans/m26-explorer-relief.md`.
 ### Milestone 27: Seeds
 
 Owner request, 2026-12-23. The plan is `docs/plans/m27-seeds.md`, and the facts for users and developers are in `docs/notes/seeds.md`. The branch
-is `seeds`.
+is `seeds`. It is in `master` since 2026-12-23.
 
 - [x] `[claude]` **Seeds.** The helper, Windows (Cloud Files API), Linux (FUSE), sources in copies, archives and links, the sheet, the view, packets,
   the guards, the setup program, the tests.

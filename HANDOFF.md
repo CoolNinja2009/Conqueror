@@ -21,12 +21,12 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   3. Linux: a seed that moved away lost its record. Now it stays for 30 days as "Not found", and its sources stay protected.
   4. Linux: a copy, an archive, an upload and a send of a seed had only the link. Now they have its content.
   5. The uninstall continued without a question when the count of seeds failed.
-- Changed: instant files also has a correction from this branch (`be76bcc`): a video in a large copy does not stop for 30 s. It is not in `master`.
+- Changed: instant files also has a correction from this branch (`be76bcc`): a video in a large copy does not stop for 30 s. It came into `master` with this merge.
 - Checked: `ctest` 84 of 84 on Windows and 82 of 82 on Linux. `tools/test_seeds.py` killed the helper 12 times on each system, with no wrong byte.
   The full disk test on Linux had no wrong byte. In the real window, a replace and a sync of the last source ask first, and "Bring back, then delete"
   brings the seeds back before the sync continues.
   AddressSanitizer found no fault in the seed code. The deb, rpm, AppImage, Arch and tar.gz packages build and contain `ConquerorSeeds`.
-- Open: the branch `seeds` is not in `master` and not pushed. Not tested: a restart of the PC, a USB drive that the user pulls out, a full disk on
+- Open: `seeds` is in `master` since 2026-12-23, not pushed. Not tested: a restart of the PC, a USB drive that the user pulls out, a full disk on
   Windows, a backup program, OneDrive next to seeds, a real install, update and uninstall with the complete setup program, and the packages on a
   real Linux computer. Recipes, git sources and `:shrink` in rules are not in this milestone.
 
