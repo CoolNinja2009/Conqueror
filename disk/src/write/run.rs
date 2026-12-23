@@ -214,10 +214,14 @@ fn random<const N: usize>(sys: &dyn Sys) -> Result<[u8; N], Fail> {
 }
 
 fn guid(sys: &dyn Sys) -> Result<[u8; 16], Fail> {
-    let mut g: [u8; 16] = random(sys)?;
+    Ok(as_guid(random(sys)?))
+}
+
+/// The version and the variant of a GUID in these bytes.
+fn as_guid(mut g: [u8; 16]) -> [u8; 16] {
     g[7] = g[7] & 0x0F | 0x40;
     g[8] = g[8] & 0x3F | 0x80;
-    Ok(g)
+    g
 }
 
 /// Gives the new table its IDs.
@@ -239,9 +243,12 @@ fn new_ids(sys: &dyn Sys, req: &Request, plan: &mut Plan) -> Result<Ids, Fail> {
                 *disk_guid = out.disk.unwrap_or_default();
             }
             for i in added..entries.len() {
-                let twice = entries[..i].iter().any(|e| e.guid == entries[i].guid);
-                if fresh || twice || entries[i].guid == [0; 16] {
+                let old = entries[i].guid;
+                if fresh || old == [0; 16] {
                     entries[i].guid = guid(sys)?;
+                } else if entries[..i].iter().any(|e| e.guid == old) {
+                    // the same ID in each run, so a run after a stop gives the same disk
+                    entries[i].guid = as_guid(Sha256::new().chain_update(old).chain_update(*disk_guid).chain_update(entries[i].n.to_le_bytes()).finalize()[..16].try_into().unwrap_or_default());
                 }
             }
         }

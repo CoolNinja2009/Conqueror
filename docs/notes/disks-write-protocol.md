@@ -70,7 +70,10 @@ The IDs of the checks: `same_disk`, `system_disk`, `twice`, `unique`, `read_only
    against the hashes from the read of the source; (g) the held ranges (the first 128 KiB of each partition, with the new IDs, and the backup boot
    sector of NTFS), then the table: both lists and both headers of a GPT, a flush, and sector 0 last; (h) a read of the held ranges and of the
    table, and the system reads the layout again. A stop before (g) leaves a disk without a table and partitions without a file system, never a
-   disk that looks complete. From (g) on, a stop has no effect.
+   disk that looks complete. From (g) on, a stop has no effect. `clone_part` and `restore_part`
+   write the backup GPT before the main GPT. A run that stopped between the two leaves two copies that differ only in that entry, or one damaged
+   copy. The next run accepts this and writes both copies again. All other differences refuse the run (check `table`). A partition that gets the
+   same partition GUID as one of the target gets a new one, made from the two IDs, so each run gives the same value.
 2. `clone_part` and `restore_part` write only inside the range of the target partition, and one table entry when the partition is new. The writer has
    a fence: a list of the ranges that the plan permits. A write outside of it is a fault of the program: it does not go to the disk, and the job ends with `engine`.
 3. The program refuses: a target that is the source, the disk of the running system or a disk with its page file; two targets with the same path; a target with an

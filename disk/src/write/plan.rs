@@ -588,12 +588,21 @@ fn one_part(sys: &dyn Sys, req: &Request, from: &Origin, target: &Arc<dyn Dev>, 
     }
     let parts = t.partitions(&**target);
     let existing = parts.iter().find(|p| p.start == want.start && p.length == want.length);
+    let torn = !t.differences(&**target).is_empty() && torn(&t, want.start / sector, end / sector - 1);
     let number = match existing {
         Some(p) => {
             plan.table = NewTable::Keep;
+            // an earlier run stopped between the two copies of the GPT: write both again
+            if let Some(g) = t.gpt().filter(|_| torn) {
+                let h = &g.header;
+                let mut entries: Vec<Entry> = g.entries.iter().map(|e| old_entry(e, sector)).collect();
+                // the entry of this run goes last, where a new one is
+                entries.sort_by_key(|e| e.n == p.n);
+                plan.table = NewTable::Gpt { count: h.entry_count, size: h.entry_size, disk_guid: h.disk_guid, entries, boot_code: Vec::new(), change: Some((h.first_usable, h.last_usable)) };
+            }
             p.n
         }
-        None => new_entry(from, &part, target, &t, want, end, plan),
+        None => new_entry(from, &part, target, &t, torn, want, end, plan),
     };
     plan.min = Content::of(Arc::new(Window::new(from.dev.clone(), part.start, part.length)), &Wanted { length: 0, used: true, clean: false })?.min;
     let content = from.content(sys, req, plan, &part, want.length)?;
@@ -601,8 +610,24 @@ fn one_part(sys: &dyn Sys, req: &Request, from: &Origin, target: &Arc<dyn Dev>, 
     Ok(())
 }
 
+/// True when the two copies of a GPT differ only as a stopped change of one partition leaves them: one copy is damaged, or only
+/// the entry of the sectors `first` to `last` is not in both.
+fn torn(t: &table::Table, first: u64, last: u64) -> bool {
+    let Some(good) = t.gpt().filter(|g| g.ok()) else { return false };
+    [&t.main, &t.copy].into_iter().flatten().filter(|g| g.ok()).all(|g| {
+        let (a, b) = (&good.header, &g.header);
+        let only = |x: &table::Gpt, y: &table::Gpt| x.entries.iter().filter(|e| !y.entries.contains(e)).all(|e| (e.first_lba, e.last_lba) == (first, last));
+        (a.disk_guid, a.first_usable, a.last_usable, a.entry_count, a.entry_size) == (b.disk_guid, b.first_usable, b.last_usable, b.entry_count, b.entry_size) && only(good, g) && only(g, good)
+    })
+}
+
+fn old_entry(e: &table::GptEntry, sector: u64) -> Entry {
+    Entry { n: e.n, start: e.first_lba * sector, length: (e.last_lba - e.first_lba + 1) * sector, type_guid: e.type_guid, guid: e.guid, attributes: e.attributes, name: e.name.clone(), ..Default::default() }
+}
+
 /// Adds one entry to the table of the target. The result is its number.
-fn new_entry(from: &Origin, part: &Partition, target: &Arc<dyn Dev>, t: &table::Table, want: Part, end: u64, plan: &mut Plan) -> u32 {
+#[allow(clippy::too_many_arguments)]
+fn new_entry(from: &Origin, part: &Partition, target: &Arc<dyn Dev>, t: &table::Table, torn: bool, want: Part, end: u64, plan: &mut Plan) -> u32 {
     let sector = u64::from(plan.sector);
     let mut entry = from.entry(part);
     (entry.start, entry.length) = (want.start, want.length);
@@ -612,7 +637,7 @@ fn new_entry(from: &Origin, part: &Partition, target: &Arc<dyn Dev>, t: &table::
     let overlaps = |start: u64, length: u64| want.start < start.saturating_add(length) && start < end;
     match t.style {
         Style::Gpt => {
-            if !t.differences(&**target).is_empty() {
+            if !torn && !t.differences(&**target).is_empty() {
                 plan.fail("table", "The two copies of the target's GPT don't agree.", "Repair the table first.");
             }
             let Some(g) = t.gpt() else { return 0 };
@@ -630,20 +655,7 @@ fn new_entry(from: &Origin, part: &Partition, target: &Arc<dyn Dev>, t: &table::
                 (entry.guid, entry.attributes) = ([0; 16], 0);
             }
             entry.n = n;
-            let mut entries: Vec<Entry> = g
-                .entries
-                .iter()
-                .map(|e| Entry {
-                    n: e.n,
-                    start: e.first_lba * sector,
-                    length: (e.last_lba - e.first_lba + 1) * sector,
-                    type_guid: e.type_guid,
-                    guid: e.guid,
-                    attributes: e.attributes,
-                    name: e.name.clone(),
-                    ..Default::default()
-                })
-                .collect();
+            let mut entries: Vec<Entry> = g.entries.iter().map(|e| old_entry(e, sector)).collect();
             entries.push(entry);
             plan.table = NewTable::Gpt { count: h.entry_count, size: h.entry_size, disk_guid: h.disk_guid, entries, boot_code: Vec::new(), change: Some((h.first_usable, h.last_usable)) };
             n
