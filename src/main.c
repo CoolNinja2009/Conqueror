@@ -898,10 +898,7 @@ static void frame(void) {
     if (ui_fm_tick()) want_front_until = precise_ms() + 2000;   /* a late "Show in folder" item came */
     /* the close of the window asks first: the edit of the video editor, then the documents (ui_coder.c) */
     bare_window_guard_close(ui_coder_unsaved() > 0 || ui_vedit_dirty() || ui_vedit_exporting() || ui_disks_busy());
-    if (bare_window_close_asked()) {
-        if (ui_disks_busy()) ui_disks_window_close();   /* a disk job first: it goes on to the other questions after its end */
-        else ui_vedit_window_close();
-    }
+    if (bare_window_close_asked()) ui_vedit_window_close();
     shortcuts();
     ui_theme_frame();
     update_title();
