@@ -425,6 +425,8 @@ bool ui_games_add(Tab *t, const wchar_t *dir) {
     if (!dir && !shell_pick_folder(NULL, w, ADDR_MAX)) return true;
     uint32_t a = plat_attrs(dir ? dir : w);
     if (dir && a != PLAT_ATTR_INVALID && !(a & PLAT_ATTR_DIRECTORY) && path_normalize(n, ADDR_MAX, dir)) {   /* a program */
+        size_t len = wcslen(n), end = wcslen(W_WIDE(W_EXE));
+        if (len <= end || _wcsicmp(n + len - end, W_WIDE(W_EXE))) { app_toast("Choose a program or a folder of games."); return false; }
         if (!ui_games_add_by_hand(t)) return false;
         edit_use_program(n);
         return true;
