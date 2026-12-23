@@ -172,6 +172,7 @@ typedef enum WdVolume { WD_VOLUME_PLACED = 0, WD_VOLUME_ELSEWHERE, WD_VOLUME_UNK
 WdVolume wd_volume_where(uint32_t open_err, uint32_t extents_err, uint32_t number_err, uint32_t type, uint32_t number, int disk);
 /* The number of volumes on a disk, or -1 and *e when Windows does not tell the place of each volume. It changes nothing. */
 int wd_volume_count(int disk, WdErr *e);
+bool wd_volume_gone(const wchar_t *name);                             /* the name "\\?\Volume{...}\" leads to a device that does not exist. false: not sure */
 
 /* An open disk. While it is open, Windows gives its number to no other disk. */
 typedef struct WdDisk WdDisk;
