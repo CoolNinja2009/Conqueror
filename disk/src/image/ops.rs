@@ -1,0 +1,387 @@
+//! The operations of the images. `ConquerorDisk image` has all of them; `serve` has the three that read a disk.
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use serde_json::{json, Map, Value};
+use zeroize::Zeroizing;
+
+use super::make::{self, Source, Target};
+use super::source::{self, Overlay};
+use super::{browse, cqimg, iso, vdisk, verify, Shared, Spec};
+use crate::job::{DiskRef, Fail, Job};
+use crate::sys;
+
+pub type Run = fn(&Job) -> Result<Value, Fail>;
+
+/// The one place that knows the operations. In `serve` mode only those for a disk as the source are there.
+pub fn operation(name: &str, serve: bool) -> Option<Run> {
+    Some(match (name, serve) {
+        ("image_info", _) => info,
+        ("image_make", false) => |j| make_image(j, false),
+        ("image_make", true) => |j| make_image(j, true),
+        ("image_compare", false) => |j| compare(j, false),
+        ("image_compare", true) => |j| compare(j, true),
+        (_, true) => return None,
+        ("image_verify", _) => run_verify,
+        ("image_list", _) => list,
+        ("image_extract", _) => extract,
+        ("vdisk_new", _) => vdisk_new,
+        ("vdisk_resize", _) => vdisk_resize,
+        ("vdisk_compact", _) => vdisk_compact,
+        ("iso_make", _) => iso_make,
+        ("iso_read", _) => iso_read,
+        _ => return None,
+    })
+}
+
+/// The jobs that a `read_say` paused, by the address of their stop flag.
+static PAUSED: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
+
+pub fn say(job: &Arc<AtomicBool>, word: &str) {
+    let mut p = PAUSED.lock().unwrap_or_else(|p| p.into_inner());
+    let set = p.get_or_insert_default();
+    match word {
+        "pause" => set.insert(Arc::as_ptr(job) as usize),
+        "resume" => set.remove(&(Arc::as_ptr(job) as usize)),
+        _ => false,
+    };
+}
+fn paused(job: &Arc<AtomicBool>) -> bool {
+    PAUSED.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|s| s.contains(&(Arc::as_ptr(job) as usize)))
+}
+
+fn object<'a>(v: Option<&'a Value>, what: &str, known: &[&str]) -> Result<&'a Map<String, Value>, Fail> {
+    let o = v.and_then(Value::as_object).ok_or_else(|| Fail::protocol(format!("{what} is missing.")))?;
+    match o.keys().find(|k| !known.contains(&k.as_str())) {
+        Some(k) => Err(Fail::protocol(format!("Unknown member of {what}: {k}."))),
+        None => Ok(o),
+    }
+}
+
+fn text<'a>(o: &'a Map<String, Value>, key: &str) -> Result<Option<&'a str>, Fail> {
+    match o.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if !s.contains('\0') => Ok(Some(s)),
+        _ => Err(Fail::protocol(format!("{key} is not a text."))),
+    }
+}
+
+fn number(o: &Map<String, Value>, key: &str, default: u64) -> Result<u64, Fail> {
+    match o.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(v) => v.as_u64().ok_or_else(|| Fail::protocol(format!("{key} is not a whole number."))),
+    }
+}
+
+fn flag(o: &Map<String, Value>, key: &str, default: bool) -> Result<bool, Fail> {
+    match o.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(v) => v.as_bool().ok_or_else(|| Fail::protocol(format!("{key} is not true or false."))),
+    }
+}
+
+fn absolute(path: Option<&str>) -> Result<PathBuf, Fail> {
+    let p = Path::new(path.filter(|p| !p.is_empty()).ok_or_else(|| Fail::protocol("A path is missing."))?);
+    if !p.is_absolute() {
+        return Err(Fail::protocol("A path is not absolute."));
+    }
+    Ok(p.to_path_buf())
+}
+
+fn password(o: &Map<String, Value>) -> Result<Option<Zeroizing<String>>, Fail> {
+    Ok(text(o, "password")?.filter(|p| !p.is_empty()).map(|p| Zeroizing::new(p.to_string())))
+}
+
+fn spec(v: Option<&Value>, what: &str) -> Result<Spec, Fail> {
+    let o = object(v, what, &["path", "format", "password"])?;
+    Ok(Spec { path: absolute(text(o, "path")?)?, format: text(o, "format")?.map(str::to_string), password: password(o)? })
+}
+
+fn image(job: &Job) -> Result<(Spec, Shared), Fail> {
+    let s = spec(job.args.get("image"), "image")?;
+    let i = super::open(&s, false)?.into();
+    Ok((s, i))
+}
+
+/// A source of `image_make` and `image_compare`: an image, or a disk with its locks.
+struct Opened {
+    source: Source,
+    locks: source::Locks,
+    disk: Option<DiskRef>,
+    /// The partitions that the request left out are in `source.unused`.
+    only: Option<Vec<u32>>,
+}
+
+fn disk_ref(v: &Value) -> Result<DiskRef, Fail> {
+    let wrong = || Fail::protocol("The disk of the request is not valid.");
+    let o = v.as_object().ok_or_else(wrong)?;
+    // a file in the place of a disk is for tests: a process with rights refuses it
+    crate::serve::disk_ref(o, !sys::elevated()).ok_or_else(wrong)
+}
+
+fn open_source(job: &Job, serve: bool, target: Option<&Path>) -> Result<Opened, Fail> {
+    let v = job.args.get("source");
+    if !v.is_some_and(|v| v.get("disk").is_some()) {
+        if serve {
+            return Err(Fail::protocol("The source must be a disk."));
+        }
+        let s = spec(v, "source")?;
+        let image: Shared = super::open(&s, false)?.into();
+        return Ok(Opened { source: Source::image(image), locks: Default::default(), disk: None, only: None });
+    }
+    let o = object(v, "source", &["disk", "parts", "volumes", "lock"])?;
+    let d = disk_ref(o.get("disk").unwrap_or(&Value::Null))?;
+    let only = match o.get("parts") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let list = v.as_array().filter(|a| !a.is_empty() && a.len() <= 1024);
+            let list = list.and_then(|a| a.iter().map(|n| n.as_u64().and_then(|n| u32::try_from(n).ok())).collect::<Option<Vec<u32>>>());
+            Some(list.ok_or_else(|| Fail::protocol("parts is not a list of partition numbers."))?)
+        }
+    };
+    let disk = source::open_disk(&d)?;
+    let parts: Vec<source::Part> = browse::partitions(&*disk).iter().map(|p| (p.0, p.1, p.2)).collect();
+    let mut volumes = Vec::new();
+    let mut taken = Vec::new();
+    for v in o.get("volumes").filter(|v| !v.is_null()).map(|v| v.as_array().filter(|a| a.len() <= 128).ok_or_else(|| Fail::protocol("volumes is not a list."))).transpose()?.into_iter().flatten() {
+        let m = object(Some(v), "a volume", &["number", "path"])?;
+        let n = number(m, "number", u64::MAX)?;
+        let part = parts.iter().find(|p| u64::from(p.0) == n).ok_or_else(|| Fail::protocol("A volume names a partition that the disk doesn't have."))?;
+        let path = text(m, "path")?.unwrap_or("");
+        if taken.contains(&part.0) || !(d.image.is_some() || source::volume_path(path)) {
+            return Err(Fail::protocol("The path of a volume is not valid."));
+        }
+        taken.push(part.0);
+        volumes.push((*part, source::open_volume(path, disk.sector())?));
+    }
+    let lock = flag(o, "lock", true)?;
+    let locks = source::lock_volumes(&d, &source::to_lock(&parts, &taken, only.as_deref()), lock, target)?;
+    let dev = if volumes.is_empty() { disk } else { Arc::new(Overlay::new(disk, volumes)?) };
+    Ok(Opened { source: Source { dev, image: None, unused: Vec::new() }, locks, disk: Some(d), only })
+}
+
+/// What the new image tells about its source.
+fn facts(job: &Job, o: &Opened) -> Result<Value, Fail> {
+    let dev = &o.source.dev;
+    let table = crate::table::read(&**dev);
+    let mut disk = json!({"size": dev.size(), "style": table.style.name()});
+    let kept = o.source.image.as_ref().map(|i| i.info().meta).filter(|m| !m.is_null());
+    match (&o.disk, &kept) {
+        (Some(d), _) => {
+            disk["model"] = json!(d.model);
+            disk["serial"] = json!(d.serial);
+        }
+        (None, Some(m)) => disk = m.get("disk").cloned().unwrap_or(disk),
+        _ => {}
+    }
+    let computer = std::env::var("COMPUTERNAME").ok().or_else(|| std::fs::read_to_string("/etc/hostname").ok()).unwrap_or_default();
+    let areas: Vec<Value> = table.areas(&**dev).iter().take(512).map(|(a, n)| json!([a, n])).collect();
+    Ok(json!({"computer": computer.trim(), "disk": disk, "partitions": browse::describe(job, dev)?, "table_areas": areas, "program": concat!("ConquerorDisk ", env!("CARGO_PKG_VERSION"))}))
+}
+
+fn info(job: &Job) -> Result<Value, Fail> {
+    job.only(&["image"])?;
+    let (_, image) = image(job)?;
+    let info = image.info();
+    let dev = Source::image(image.clone()).dev_of();
+    let style = if info.format == "iso" {
+        let label = iso::read(&*dev, &mut || job.alive()).map(|d| d.label).unwrap_or_default();
+        job.row(json!({"number": 0, "start": 0, "length": dev.size(), "fs": "iso9660", "label": label, "used": dev.size(), "type": ""}));
+        "none"
+    } else {
+        for row in browse::describe(job, &dev)? {
+            job.row(row);
+        }
+        crate::table::read(&*dev).style.name()
+    };
+    let meta = if info.meta.to_string().len() > 40_000 { Value::Null } else { info.meta };
+    Ok(json!({
+        "format": info.format, "kind": info.kind, "size": image.size(), "file_size": info.file_size, "parts": info.parts, "block": info.block,
+        "sector": image.sector(), "encrypted": info.encrypted, "time": info.time, "meta": meta, "uuid": info.uuid, "parent": info.parent, "style": style,
+    }))
+}
+
+fn make_image(job: &Job, serve: bool) -> Result<Value, Fail> {
+    job.only(&["source", "target", "mode", "check", "skip_bad"])?;
+    let start = Instant::now();
+    let t = object(job.args.get("target"), "target", &["path", "format", "kind", "password", "level", "part_size"])?;
+    let path = absolute(text(t, "path")?)?;
+    let format = match text(t, "format")? {
+        Some(f) => super::format_name(f)?,
+        None => {
+            let ending = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+            match ending.as_str() {
+                "cqimg" => "cqimg",
+                "img" | "dd" | "raw" => "raw",
+                "vhd" => "vhd",
+                "vhdx" => "vhdx",
+                _ => return Err(Fail::protocol("The target has no format.")),
+            }
+        }
+    };
+    let fixed = match text(t, "kind")? {
+        None | Some("dynamic") => false,
+        Some("fixed") => true,
+        Some(_) => return Err(Fail::protocol("kind is \"fixed\" or \"dynamic\".")),
+    };
+    let password = password(t)?;
+    let level = number(t, "level", 3)?;
+    let part_size = number(t, "part_size", 0)?;
+    if level > 19 || (part_size > 0 && part_size < cqimg::LEAST_PART) {
+        return Err(Fail::protocol("The level or the size of a part is out of range."));
+    }
+    if format != "cqimg" && (password.is_some() || part_size > 0) {
+        return Err(Fail::protocol("Only a Conqueror image can have a password or parts."));
+    }
+    let by_use = match job.args.get("mode").and_then(Value::as_str).unwrap_or("used") {
+        "used" => true,
+        "all" => false,
+        _ => return Err(Fail::protocol("mode is \"used\" or \"all\".")),
+    };
+    let check = flag(&job.args, "check", true)?;
+    let skip_bad = flag(&job.args, "skip_bad", false)?;
+    let mut o = open_source(job, serve, path.parent())?;
+    o.source.unused = make::unused_ranges(job, &o.source.dev, o.only.as_deref(), by_use)?;
+    let meta = if format == "cqimg" { facts(job, &o)? } else { Value::Null };
+    let target = Target { path: &path, format, fixed, password: password.as_ref().map(|p| p.as_str()), level: level as i32, part_size };
+    let made = make::make(job, &o.source, &target, &meta, check, skip_bad, &|| paused(&job.stop))?;
+    say(&job.stop, "resume");
+    for (offset, length) in made.bad.iter().take(10_000) {
+        job.row(json!({"offset": offset, "length": length}));
+    }
+    Ok(json!({
+        "written": true, "size": made.size, "file_size": made.file_size, "parts": made.parts, "checked": made.checked,
+        "bad": made.bad.len(), "seconds": start.elapsed().as_secs_f64(), "hash": made.hash, "live": o.locks.live,
+    }))
+}
+
+fn compare(job: &Job, serve: bool) -> Result<Value, Fail> {
+    job.only(&["image", "source"])?;
+    let (_, image) = image(job)?;
+    let o = open_source(job, serve, None)?;
+    let mut done = verify::compare(job, image, &o.source)?;
+    done["live"] = json!(o.locks.live);
+    Ok(done)
+}
+
+fn run_verify(job: &Job) -> Result<Value, Fail> {
+    job.only(&["image"])?;
+    verify::verify(job, &spec(job.args.get("image"), "image")?)
+}
+
+fn list(job: &Job) -> Result<Value, Fail> {
+    job.only(&["image", "part", "folder", "from", "count"])?;
+    let (spec, image) = image(job)?;
+    let v = browse::open(job, &spec, image, job.num("part", 0)?)?;
+    let folder = job.args.get("folder").and_then(Value::as_str).unwrap_or("");
+    browse::list(job, &v, folder, job.num("from", 0)?, job.num("count", 1000)?)
+}
+
+fn extract(job: &Job) -> Result<Value, Fail> {
+    job.only(&["image", "part", "items", "folder", "conflict"])?;
+    let items: Option<Vec<String>> = job.args.get("items").and_then(Value::as_array).and_then(|a| a.iter().map(|v| v.as_str().map(str::to_string)).collect());
+    let items = items.filter(|i| !i.is_empty()).ok_or_else(|| Fail::protocol("items is not a list of paths."))?;
+    let folder = absolute(job.args.get("folder").and_then(Value::as_str))?;
+    let keep_both = match job.args.get("conflict").and_then(Value::as_str).unwrap_or("skip") {
+        "skip" => false,
+        "keep_both" => true,
+        _ => return Err(Fail::protocol("conflict is \"skip\" or \"keep_both\".")),
+    };
+    let (spec, image) = image(job)?;
+    let v = browse::open(job, &spec, image, job.num("part", 0)?)?;
+    browse::extract(job, &v, &items, &folder, keep_both)
+}
+
+fn vdisk_new(job: &Job) -> Result<Value, Fail> {
+    job.only(&["path", "format", "kind", "size"])?;
+    let path = absolute(Some(job.text("path")?))?;
+    let fixed = match job.text("kind")? {
+        "fixed" => true,
+        "dynamic" => false,
+        _ => return Err(Fail::protocol("kind is \"fixed\" or \"dynamic\".")),
+    };
+    vdisk::new_disk(&path, super::format_name(job.text("format")?)?, fixed, job.num("size", 0)?)
+}
+
+fn vdisk_resize(job: &Job) -> Result<Value, Fail> {
+    job.only(&["image", "size"])?;
+    vdisk::resize(&spec(job.args.get("image"), "image")?, job.num("size", 0)?)
+}
+
+fn vdisk_compact(job: &Job) -> Result<Value, Fail> {
+    job.only(&["image", "target", "check"])?;
+    let target = absolute(Some(job.text("target")?))?;
+    vdisk::compact(job, &spec(job.args.get("image"), "image")?, &target, flag(&job.args, "check", true)?)
+}
+
+fn iso_make(job: &Job) -> Result<Value, Fail> {
+    job.only(&["folder", "path", "label"])?;
+    let folder = absolute(Some(job.text("folder")?))?;
+    let path = absolute(Some(job.text("path")?))?;
+    let label = job.args.get("label").and_then(Value::as_str).unwrap_or("");
+    let mut told = |p: &Path, text: &str| job.row(json!({"path": browse::short(&p.to_string_lossy()), "text": text}));
+    let parent = path.parent().ok_or_else(|| Fail::protocol("The target has no folder."))?;
+    // the image cannot be a part of its own content
+    if let (Ok(a), Ok(b)) = (std::fs::canonicalize(parent), std::fs::canonicalize(&folder)) {
+        if a.starts_with(&b) {
+            return Err(Fail::protocol("Save the image outside the folder that goes on the disc."));
+        }
+    }
+    let plan = iso::Plan::new(&folder, label, &mut told, &|| job.alive())?;
+    let (free, fat32) = super::out::space(parent)?;
+    if plan.size() > free {
+        return Err(Fail::new("no_space", "There isn't enough free space for the image."));
+    }
+    if fat32 && plan.size() > u64::from(u32::MAX) {
+        return Err(Fail::new("too_large", "The target is FAT32, which can't hold a file of 4 GB or more."));
+    }
+    let summary = plan.summary();
+    let mut out = super::out::Outputs::default();
+    let mut file = out.create(&path)?;
+    plan.write(&mut file, &mut told, &mut |done| {
+        job.progress("write", done, summary.bytes, 0);
+        job.alive()
+    })?;
+    file.sync_all()?;
+    drop(file);
+    let file_size = out.bytes();
+    out.commit()?;
+    Ok(json!({"files": summary.files, "bytes": summary.bytes, "file_size": file_size}))
+}
+
+fn iso_read(job: &Job) -> Result<Value, Fail> {
+    job.only(&["drive", "path", "check"])?;
+    let start = Instant::now();
+    let drive = job.text("drive")?;
+    let path = absolute(Some(job.text("path")?))?;
+    let letter = drive.len() == 2 && drive.ends_with(':') && drive.starts_with(|c: char| c.is_ascii_alphabetic());
+    let name = if cfg!(windows) && letter {
+        format!(r"\\.\{drive}")
+    } else if cfg!(unix) && drive.strip_prefix("/dev/").is_some_and(|n| !n.contains(['/', '.'])) {
+        drive.to_string()
+    } else if !sys::elevated() && Path::new(drive).is_file() {
+        // a file in the place of a drive, for tests
+        drive.to_string()
+    } else {
+        return Err(Fail::protocol("The drive is not valid."));
+    };
+    let raw = source::open_volume(&name, 2048)?;
+    let size = iso::volume_size(&*raw)?;
+    if size == 0 || size > raw.size() {
+        return Err(Fail::new("damaged", "The disc says a size that it doesn't have."));
+    }
+    let dev: Arc<dyn crate::dev::Dev> = Arc::new(crate::dev::Window::new(raw, 0, size));
+    let source = Source { dev, image: None, unused: Vec::new() };
+    let target = Target { path: &path, format: "raw", fixed: true, password: None, level: 0, part_size: 0 };
+    let made = make::make(job, &source, &target, &Value::Null, flag(&job.args, "check", true)?, true, &|| paused(&job.stop))?;
+    for (offset, length) in made.bad.iter().take(10_000) {
+        job.row(json!({"offset": offset, "length": length}));
+    }
+    Ok(json!({
+        "written": true, "size": made.size, "file_size": made.file_size, "parts": 1, "checked": made.checked,
+        "bad": made.bad.len(), "seconds": start.elapsed().as_secs_f64(), "hash": made.hash,
+    }))
+}

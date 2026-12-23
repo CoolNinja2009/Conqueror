@@ -187,6 +187,13 @@ fn short_name(e: &[u8]) -> String {
 }
 
 impl FileSystem for Fat {
+    fn label(&self) -> String {
+        let at = if self.kind == Kind::Fat32 { 71 } else { 43 };
+        let b = read_bytes(&*self.dev, 0, 512).unwrap_or_default();
+        let name: String = b.get(at..at + 11).unwrap_or_default().iter().map(|c| char::from(*c)).collect();
+        let name = name.trim_end_matches([' ', '\0']);
+        if name == "NO NAME" { String::new() } else { name.to_string() }
+    }
     fn kind(&self) -> Kind {
         self.kind
     }
@@ -284,6 +291,7 @@ impl FileSystem for Fat {
                             accessed: dos_time(u16le(e, 18), 0),
                             folder: is_folder,
                             deleted,
+                            attributes: u32::from(e[11]),
                             ..Default::default()
                         })?;
                     }

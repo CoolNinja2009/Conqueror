@@ -6,6 +6,7 @@ pub mod events;
 pub mod facts;
 pub mod fs;
 pub mod ident;
+pub mod image;
 pub mod job;
 pub mod map;
 pub mod scan;

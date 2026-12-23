@@ -89,6 +89,12 @@ pub struct Entry {
     pub system: bool,
     /// NTFS compression unit in bytes. 0: not compressed.
     pub unit: u32,
+    /// The attributes of Windows, or the mode of ext.
+    pub attributes: u32,
+    /// A symbolic link or a junction. Its content is not the content of a file.
+    pub link: bool,
+    /// A device, a pipe or a socket of ext.
+    pub other: bool,
 }
 impl Entry {
     /// The number of pieces on the disk. 0: no space on the disk. 1: in one piece.
@@ -128,6 +134,18 @@ pub trait FileSystem: Send + Sync {
     fn walk(&self, what: Walk, tick: &mut Tick, visit: &mut Visit) -> Result<(), Fail>;
     /// Reads the content of an entry that `walk` gave. The result is the number of bytes: 0 at the end.
     fn read_file(&self, entry: &Entry, offset: u64, buf: &mut [u8]) -> Result<usize, Fail>;
+    /// False: the file system was not closed correctly, so its list of free clusters can be old.
+    fn clean(&self) -> bool {
+        true
+    }
+    /// The name of the volume. Empty: it has none.
+    fn label(&self) -> String {
+        String::new()
+    }
+    /// As `walk` without deleted and system entries, but a file with more than one name (hard links) comes with each one.
+    fn walk_names(&self, tick: &mut Tick, visit: &mut Visit) -> Result<(), Fail> {
+        self.walk(Walk::default(), tick, visit)
+    }
 }
 
 /// Opens the file system of a partition.

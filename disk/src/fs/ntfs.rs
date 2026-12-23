@@ -50,8 +50,12 @@ struct Node {
     parent: u64,
     space: u8,
     name: Box<str>,
+    /// The other names of the file (hard links): (parent, name).
+    more: Vec<(u64, Box<str>)>,
     times: [u64; 3],
     parts: Vec<Part>,
+    attributes: u32,
+    link: bool,
 }
 
 fn time(t: u64) -> Option<i64> {
@@ -165,8 +169,11 @@ fn take(node: &mut Node, r: &[u8], clusters: u64) {
             0x10 => {
                 if let Some(v) = resident(a).filter(|v| v.len() >= 32) {
                     node.times = [u64le(v, 0), u64le(v, 8), u64le(v, 24)];
+                    node.attributes = u32le(v, 32);
                 }
             }
+            // a symbolic link, a junction or a link of the Linux subsystem
+            0xC0 => node.link = resident(a).is_some_and(|v| matches!(u32le(v, 0), 0xA000_000C | 0xA000_0003 | 0xA000_001D)),
             0x30 => {
                 let Some(v) = resident(a).filter(|v| v.len() >= 66) else { continue };
                 let (len, space) = (usize::from(v[64]) * 2, v[65]);
@@ -178,6 +185,11 @@ fn take(node: &mut Node, r: &[u8], clusters: u64) {
                     _ => 0,
                 };
                 if let Some(name) = v.get(66..66 + len).filter(|_| len > 0) {
+                    // a DOS name is only the short form of another one
+                    if !node.name.is_empty() && space != 2 && node.space != 2 && node.more.len() < 1024 {
+                        let other = if rank(space) > rank(node.space) { (node.parent, node.name.clone()) } else { (u64le(v, 0), clean(utf16(name)).into_boxed_str()) };
+                        node.more.push(other);
+                    }
                     if node.name.is_empty() || rank(space) > rank(node.space) {
                         node.name = clean(utf16(name)).into_boxed_str();
                         node.space = space;
@@ -497,33 +509,15 @@ pub fn decompress(mut src: &[u8], out: &mut [u8]) {
     }
 }
 
-impl FileSystem for Ntfs {
-    fn kind(&self) -> Kind {
-        Kind::Ntfs
-    }
-    fn layout(&self) -> Layout {
-        self.layout
-    }
-
-    fn used(&self, f: &mut dyn FnMut(u64, u64) -> Result<(), Fail>) -> Result<(), Fail> {
-        let r = self.record_at(6)?;
-        let mut node = Node::default();
-        take(&mut node, &r, self.layout.clusters);
-        let need = self.layout.clusters.div_ceil(8);
-        let s = self.stream(&mut node.parts, 0x80, "").filter(|s| !s.resident && s.size >= need);
-        let s = s.ok_or_else(|| damaged("the cluster bitmap is wrong"))?;
-        let mut runs = Runs::default();
-        let mut at = 0;
-        while at < need {
-            let take = (need - at).min(PIECE);
-            let data = read_stream(&*self.dev, &s.extents, at, take as usize)?;
-            runs.bits(&data, at * 8, self.layout.clusters - at * 8, f)?;
-            at += take;
-        }
-        runs.end(f)
+impl Ntfs {
+    /// The value of a resident attribute of the record `n`.
+    fn value_of(&self, n: u64, kind: u32) -> Option<Vec<u8>> {
+        let r = self.record_at(n).ok()?;
+        let v = attributes(&r).find(|(k, _)| *k == kind).and_then(|(_, a)| resident(a)).map(<[u8]>::to_vec);
+        v
     }
 
-    fn walk(&self, what: Walk, tick: &mut Tick, visit: &mut Visit) -> Result<(), Fail> {
+    fn entries(&self, what: Walk, all_names: bool, tick: &mut Tick, visit: &mut Visit) -> Result<(), Fail> {
         let mut nodes = self.load(tick)?;
         let mut cache = HashMap::new();
         let orphan: Arc<str> = "/$Orphan".into();
@@ -538,6 +532,8 @@ impl FileSystem for Ntfs {
             // the parts move out, so the node table stays free for the path and the memory shrinks
             let mut parts = std::mem::take(&mut node.parts);
             let (folder, used, parent, times) = (node.folder, node.used, node.parent, node.times);
+            let (attributes, link) = (node.attributes, node.link);
+            let more = if all_names { std::mem::take(&mut node.more) } else { Vec::new() };
             let name = node.name.clone();
             let mut system = number < RESERVED as usize && number != ROOT as usize;
             let path = if number == ROOT as usize {
@@ -559,6 +555,8 @@ impl FileSystem for Ntfs {
                 folder,
                 deleted: !used,
                 system,
+                attributes,
+                link,
                 ..Default::default()
             };
             // the streams of the file
@@ -579,6 +577,13 @@ impl FileSystem for Ntfs {
             if names.iter().any(|n| &**n == "WofCompressedData") {
                 (main.compressed, main.unit) = (true, 0);
             }
+            for (parent, name) in more.iter().filter(|_| !system) {
+                let Some(up) = Self::folder_path(&nodes, &mut cache, *parent, !used) else { continue };
+                let other = join(&up, name);
+                if !up.starts_with("/$Extend") && other != main.path {
+                    visit(Entry { path: other, ..main.clone() })?;
+                }
+            }
             visit(main)?;
             for n in names.iter().take(1000) {
                 let Some(mut s) = self.stream(&mut parts, 0x80, n) else { continue };
@@ -589,6 +594,46 @@ impl FileSystem for Ntfs {
             }
         }
         Ok(())
+    }
+}
+
+impl FileSystem for Ntfs {
+    fn kind(&self) -> Kind {
+        Kind::Ntfs
+    }
+    fn layout(&self) -> Layout {
+        self.layout
+    }
+    fn walk(&self, what: Walk, tick: &mut Tick, visit: &mut Visit) -> Result<(), Fail> {
+        self.entries(what, false, tick, visit)
+    }
+    fn walk_names(&self, tick: &mut Tick, visit: &mut Visit) -> Result<(), Fail> {
+        self.entries(Walk::default(), true, tick, visit)
+    }
+    fn label(&self) -> String {
+        self.value_of(3, 0x60).map_or_else(String::new, |v| clean(utf16(&v)))
+    }
+    fn clean(&self) -> bool {
+        // bit 0 of the flags of $VOLUME_INFORMATION: the volume is dirty
+        self.value_of(3, 0x70).is_some_and(|v| u16le(&v, 10) & 1 == 0)
+    }
+
+    fn used(&self, f: &mut dyn FnMut(u64, u64) -> Result<(), Fail>) -> Result<(), Fail> {
+        let r = self.record_at(6)?;
+        let mut node = Node::default();
+        take(&mut node, &r, self.layout.clusters);
+        let need = self.layout.clusters.div_ceil(8);
+        let s = self.stream(&mut node.parts, 0x80, "").filter(|s| !s.resident && s.size >= need);
+        let s = s.ok_or_else(|| damaged("the cluster bitmap is wrong"))?;
+        let mut runs = Runs::default();
+        let mut at = 0;
+        while at < need {
+            let take = (need - at).min(PIECE);
+            let data = read_stream(&*self.dev, &s.extents, at, take as usize)?;
+            runs.bits(&data, at * 8, self.layout.clusters - at * 8, f)?;
+            at += take;
+        }
+        runs.end(f)
     }
 
     fn read_file(&self, entry: &Entry, offset: u64, buf: &mut [u8]) -> Result<usize, Fail> {
@@ -602,8 +647,12 @@ impl FileSystem for Ntfs {
         if entry.resident {
             let r = self.record_at(entry.id)?;
             let name = entry.path.rsplit('/').next().and_then(|l| l.split_once(':')).map_or("", |(_, s)| s);
-            // a long attribute list can put small data into an extension record: that data is not found here
-            let value = attributes(&r).filter(|(k, a)| *k == 0x80 && &*attribute_name(a) == name).find_map(|(_, a)| resident(a));
+            let find = |r: &[u8]| attributes(r).filter(|(k, a)| *k == 0x80 && &*attribute_name(a) == name).find_map(|(_, a)| resident(a)).map(<[u8]>::to_vec);
+            // a long attribute list can put small data into an extension record
+            let value = match find(&r) {
+                Some(v) => Some(v),
+                None => self.listed(&r)?.into_iter().find_map(|n| self.record_at(n).ok().and_then(|x| find(&x))),
+            };
             let value = value.ok_or_else(|| damaged("the data of the file is missing"))?;
             let from = value.get(offset as usize..).unwrap_or_default();
             let have = from.len().min(n);

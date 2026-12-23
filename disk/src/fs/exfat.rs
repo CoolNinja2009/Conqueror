@@ -108,6 +108,22 @@ struct Set {
 }
 
 impl FileSystem for Exfat {
+    fn clean(&self) -> bool {
+        // bit 1 of VolumeFlags: VolumeDirty
+        read_bytes(&*self.dev, 0, 512).is_ok_and(|b| u16le(&b, 106) & 2 == 0)
+    }
+    fn label(&self) -> String {
+        let mut label = String::new();
+        let mut claimed = Bits::new(self.layout.clusters + 2);
+        let root = self.root_extents(&mut claimed);
+        let _ = self.entries(&root, &mut |e| {
+            if e[0] == 0x83 {
+                label = clean(utf16(&e[2..2 + usize::from(e[1].min(11)) * 2]));
+            }
+            Ok(label.is_empty())
+        });
+        label
+    }
     fn kind(&self) -> Kind {
         Kind::Exfat
     }
@@ -240,6 +256,7 @@ impl FileSystem for Exfat {
                     accessed: time(16),
                     folder: is_folder,
                     deleted: s.deleted,
+                    attributes: u32::from(u16le(&s.file, 4)),
                     ..Default::default()
                 })?;
                 Ok(true)
