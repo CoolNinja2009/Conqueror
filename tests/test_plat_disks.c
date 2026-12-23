@@ -125,6 +125,8 @@ TEST(layout_mbr) {
     n = lay_begin(PARTITION_STYLE_MBR, 4, 0, 0);
     lay_mbr(0, 1, 0, GB, 0x0C, false);                       /* a stick without a partition table */
     CHECK(win_disks_parse_layout(lay.b, n, &d, NULL) && d.style == DISK_OTHER && d.n_parts == 1);
+    n = lay_begin(PARTITION_STYLE_MBR, 0, 0, 0);          /* what Windows 11 answers for a disk without a table */
+    CHECK(win_disks_parse_layout(lay.b, n, &d, NULL) && d.style == DISK_BLANK && d.n_parts == 0);
     n = lay_begin(PARTITION_STYLE_RAW, 0, 0, 0);
     CHECK(win_disks_parse_layout(lay.b, n, &d, NULL) && d.style == DISK_BLANK && d.n_parts == 0);
     free(d.parts);
@@ -353,7 +355,15 @@ TEST(this_pc) {
     l = plat_disks_read(&err);
     printf("  second read: %llu ms\n", (unsigned long long)(GetTickCount64() - t0));
     plat_disks_free(l);
-    CHECK(plat_disks_revision() == before);
+    /* A read by itself changes nothing. A disk that another program connects now does, so there is more than one try. */
+    bool same = plat_disks_revision() == before;
+    for (int i = 0; i < 5 && !same; i++) {
+        Sleep(1000);
+        before = plat_disks_revision();
+        plat_disks_free(plat_disks_read(&err));
+        same = plat_disks_revision() == before;
+    }
+    CHECK(same);
 }
 
 int main(void) {

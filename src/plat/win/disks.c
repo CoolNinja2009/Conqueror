@@ -173,6 +173,8 @@ bool win_disks_parse_layout(const uint8_t *b, size_t len, DiskInfo *d, uint64_t 
         lo = first;
         hi = first + span;
         if (d->size && hi > d->size) return false;
+    } else if (h.PartitionStyle == PARTITION_STYLE_MBR && !count && !h.Mbr.Signature) {
+        style = DISK_BLANK;                          /* Windows calls a disk without a table MBR here, and "RAW" in its other interfaces */
     } else if (h.PartitionStyle == PARTITION_STYLE_MBR) {
         style = DISK_MBR;
         if (hi > TIB2) hi = TIB2;

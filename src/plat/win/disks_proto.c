@@ -958,6 +958,17 @@ static DRIVE_LAYOUT_INFORMATION_EX *mbr_of(uint8_t *b, size_t len, WdErr *e) {
     return l;
 }
 
+/* An MBR table without a partition can come without its four places. cap: the bytes of the block. */
+size_t wd_mbr_places(uint8_t *b, size_t len, size_t cap) {
+    DRIVE_LAYOUT_INFORMATION_EX *l = (DRIVE_LAYOUT_INFORMATION_EX *)b;
+    size_t head = offsetof(DRIVE_LAYOUT_INFORMATION_EX, PartitionEntry), full = head + 4 * sizeof(PARTITION_INFORMATION_EX);
+    if (len < head || l->PartitionStyle != PARTITION_STYLE_MBR || l->PartitionCount || !l->Mbr.Signature || cap < full) return len;
+    memset(b + head, 0, full - head);
+    for (int i = 0; i < 4; i++) l->PartitionEntry[i].PartitionStyle = PARTITION_STYLE_MBR;
+    l->PartitionCount = 4;
+    return full;
+}
+
 bool wd_mbr_add(uint8_t *b, size_t len, uint64_t disk_size, uint32_t sector, uint64_t start, uint64_t length, uint8_t type, WdErr *e) {
     DRIVE_LAYOUT_INFORMATION_EX *l = mbr_of(b, len, e);
     if (!l) return false;

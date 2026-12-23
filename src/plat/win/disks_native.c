@@ -202,7 +202,10 @@ static uint8_t *read_layout(HANDLE h, DWORD *len, WdErr *e) {
     for (DWORD cap = 32 * 1024; cap <= 1024 * 1024; cap *= 2) {
         uint8_t *b = calloc(1, cap);
         if (!b) { wd_fail(e, "engine", "Not enough memory."); return NULL; }
-        if (ioctl(h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, NULL, 0, b, cap, len)) return b;
+        if (ioctl(h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, NULL, 0, b, cap, len)) {
+            *len = (DWORD)wd_mbr_places(b, *len, cap);
+            return b;
+        }
         DWORD err = GetLastError();
         free(b);
         if (err != ERROR_INSUFFICIENT_BUFFER && err != ERROR_MORE_DATA) { fail_win(e, "The read of the partition table", err); return NULL; }

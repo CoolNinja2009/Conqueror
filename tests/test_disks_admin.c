@@ -251,6 +251,10 @@ TEST(identity) {
     L->PartitionStyle = PARTITION_STYLE_RAW;
     CHECK(make_id(&a, sizeof(DRIVE_LAYOUT_INFORMATION_EX)) && a.style == DISK_BLANK && a.n == 0);
     CHECK(wd_expect(&a, text, sizeof text) && !strcmp(text, "v2:4294967296:534e31:-:-"));
+    memset(layout, 0, sizeof layout);                /* the real answer of Windows 11 for a blank disk: 48 bytes, MBR, no place, no signature */
+    CHECK(make_id(&a, 48) && a.style == DISK_BLANK && a.n == 0 && !a.signature);
+    L->Mbr.Signature = 7;
+    CHECK(make_id(&a, 48) && a.style == DISK_MBR && a.n == 0 && a.signature == 7);     /* a table without a partition */
     CHECK(!make_id(&a, 10));
     gpt();
     CHECK(!make_id(&a, 60));                         /* fewer bytes than its count of partitions */
@@ -548,6 +552,15 @@ TEST(mbr_tables) {
     gpt();
     CHECK(!wd_mbr_add(layout, sizeof layout, 4 * GIB, 512, 3 * GIB, 100 * MIB, 7, &e));   /* never on a GPT table */
     CHECK(!wd_mbr_remove(layout, 20, &r, &e));
+
+    memset(layout, 0xAA, sizeof layout);             /* a table without its four places gets them. A blank disk and a GPT table do not */
+    memset(layout, 0, 48);
+    CHECK(wd_mbr_places(layout, 48, sizeof layout) == 48 && !L->PartitionCount);
+    L->Mbr.Signature = 7;
+    CHECK(wd_mbr_places(layout, 48, 100) == 48 && wd_mbr_places(layout, 20, sizeof layout) == 20);
+    size_t four = wd_mbr_places(layout, 48, sizeof layout);
+    CHECK(four == 48 + 4 * sizeof(PARTITION_INFORMATION_EX) && L->PartitionCount == 4 && wd_mbr_places(layout, four, sizeof layout) == four);
+    CHECK(wd_mbr_add(layout, four, 4 * GIB, 512, MIB, GIB, 7, &e) && L->PartitionEntry[0].RewritePartition && !L->PartitionEntry[1].Mbr.PartitionType);
 }
 
 static void attribute(uint8_t *b, int slot, int id, int flags, int value, uint64_t raw) {

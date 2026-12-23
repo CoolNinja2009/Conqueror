@@ -1485,6 +1485,8 @@ static void loss_text(char *out, size_t cap) {
     }
     if (more) { size_t n = strlen(list); snprintf(list + n, sizeof list - n, " and %d more", more); }
     if (list[0]) snprintf(out, cap, "Everything on %s (%s) will be erased, with all its partitions: %s. There is no undo.", disk, size, list);
+    else if (d->style == DISK_BLANK)
+        snprintf(out, cap, "Everything on %s (%s) will be erased. It shows no partitions, but an encrypted disk can look the same. There is no undo.", disk, size);
     else snprintf(out, cap, "Everything on %s (%s) will be erased. There is no undo.", disk, size);
 }
 
