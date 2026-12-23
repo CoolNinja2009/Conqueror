@@ -155,7 +155,7 @@ pub fn identify(dev: &dyn Dev) -> Result<Found, Fail> {
 }
 
 /// Storage Spaces and dynamic disks have their names only in the type of the partition.
-fn by_type(p: &Partition) -> Option<Found> {
+pub fn by_type(p: &Partition) -> Option<Found> {
     if p.mbr_type == Some(0x42) {
         return Some(found("ldm", "Windows dynamic disk"));
     }

@@ -1,5 +1,6 @@
-//! The operations without a source: `edit`, `serial`, `clear`, `layout` and `format_fat32`. This file has the parse of the request, the
-//! checks of each target, the plan and the run. `edit.rs` and `layout.rs` tell what an operation writes, in stages.
+//! The operations without a source: `edit`, `serial`, `clear`, `layout`, `format_fat32`, `erase` and `purge`. This file has the parse of the
+//! request, the checks of each target, the plan and the run. `edit.rs` and `layout.rs` tell what an operation writes, in stages.
+//! `erase` and `purge` have a run of their own (`erase.rs`, `purge.rs`), behind the same checks.
 //!
 //! The plan and the run call the same function, `make_one`. The plan uses numbers that are not random and keeps only the ranges. The run
 //! reads the locked disk again, compares the ranges with the plan, and writes. The fence has the ranges of the plan.
@@ -12,7 +13,7 @@ use super::dev::{Facts, Fence, Reading, Sys};
 use super::plan::{self, Check};
 use super::request::{self, list, number, object, text, DiskReq, Op, Request, Source};
 use super::run::{Control, Progress, CHUNK};
-use super::{edit, event, layout, tables};
+use super::{edit, erase, event, layout, purge, tables};
 use crate::dev::{Aligned, Dev};
 use crate::job::{Fail, Out};
 use crate::table::{self, Style};
@@ -30,6 +31,8 @@ pub enum Work {
     Clear(Style),
     Layout(layout::Wanted),
     Format { number: u32, start: Option<u64>, label: Option<[u8; 11]>, cluster: u64, full: bool },
+    Erase(erase::Erase),
+    Purge(purge::Purge),
 }
 
 #[derive(Debug, Clone)]
@@ -45,7 +48,12 @@ impl Change {
     }
     /// The job owns the full disk, and not only some partitions of it.
     fn whole(&self) -> bool {
-        matches!(self.work, Work::Clear(_) | Work::Layout(_))
+        match &self.work {
+            Work::Clear(_) | Work::Layout(_) => true,
+            Work::Erase(e) => e.what == erase::What::Disk,
+            Work::Purge(p) => !p.key(),
+            _ => false,
+        }
     }
 }
 
@@ -140,10 +148,15 @@ pub struct Made {
     pub zone: Vec<(u64, u64)>,
     /// Checks that warn.
     pub notes: Vec<(&'static str, String)>,
+    /// `erase` and `purge`: the method that runs, and what the event `plan` tells about this target.
+    pub method: &'static str,
+    pub info: Value,
+    /// `erase`: the ranges that get zeros first. A key: all its ranges, and the last one tells where the others are.
+    pub first: Vec<(u64, u64)>,
 }
 impl Made {
     /// The ranges of all writes, sorted and joined.
-    fn ranges(&self) -> Vec<(u64, u64)> {
+    pub fn ranges(&self) -> Vec<(u64, u64)> {
         merge(self.stages.iter().flat_map(|s| &s.puts).map(|p| (p.at, p.len())).collect())
     }
 }
@@ -213,7 +226,7 @@ impl Dev for Part<'_> {
         self.dev.read_at(self.start + offset, buf)
     }
 }
-struct Behind<'a>(&'a Fence);
+pub struct Behind<'a>(pub &'a Fence);
 impl Dev for Behind<'_> {
     fn size(&self) -> u64 {
         self.0.size()
@@ -227,7 +240,7 @@ impl Dev for Behind<'_> {
     }
 }
 
-fn part_number(v: &Value) -> Result<u32, Fail> {
+pub fn part_number(v: &Value) -> Result<u32, Fail> {
     u32::try_from(number(v, "number")?).map_err(|_| Fail::protocol("A partition number is too large."))
 }
 
@@ -248,6 +261,8 @@ pub fn parse(v: &Value) -> Result<Option<Request>, Fail> {
         Some("clear") => ("clear", &["style"]),
         Some("layout") => ("layout", &["style", "parts", "from_table"]),
         Some("format_fat32") => ("format_fat32", &["number", "start", "label", "cluster", "full"]),
+        Some("erase") => ("erase", &["what", "method", "passes", "verify", "number", "start"]),
+        Some("purge") => ("purge", &["method", "passes", "number", "start"]),
         _ => return Ok(None),
     };
     let all = [&["v", "do", "op", "targets", "plan"], known].concat();
@@ -260,13 +275,21 @@ pub fn parse(v: &Value) -> Result<Option<Request>, Fail> {
         Some("apply") => true,
         _ => return Err(Fail::protocol("`do` is not identify, plan or apply.")),
     };
-    let most = if matches!(name, "clear" | "layout") { MOST_TARGETS } else { 1 };
+    let erase = if name == "erase" { Some(erase::parse(o)?) } else { None };
+    let purge = if name == "purge" { Some(purge::parse(o)?) } else { None };
+    let most = match name {
+        "clear" | "layout" => MOST_TARGETS,
+        _ if erase.as_ref().is_some_and(|e| e.what == erase::What::Disk) || purge.as_ref().is_some_and(|p| !p.key()) => erase::MOST_TARGETS,
+        _ => 1,
+    };
     let targets = list(&v["targets"], "targets", most)?.iter().map(|t| request::disk(t, false)).collect::<Result<Vec<_>, _>>()?;
     if targets.is_empty() {
         return Err(Fail::protocol("The request has no target."));
     }
     let start = o.get("start").map(|v| number(v, "start")).transpose()?;
     let work = match name {
+        "erase" => Work::Erase(erase.ok_or_else(|| Fail::protocol("Unknown operation."))?),
+        "purge" => Work::Purge(purge.ok_or_else(|| Fail::protocol("Unknown operation."))?),
         "edit" => Work::Edit(edit::parse(&v["edits"])?),
         "serial" => {
             let serial = match text(&v["serial"], "serial")? {
@@ -309,6 +332,8 @@ fn of_the_table(work: &Work, dev: &dyn Dev) -> Result<Work, Stop> {
     let mut places: Vec<(&mut u32, Option<u64>)> = match &mut work {
         Work::Edit(list) => list.iter_mut().map(|e| (&mut e.number, e.start)).collect(),
         Work::Serial { number, start, .. } | Work::Format { number, start, .. } => vec![(number, *start)],
+        Work::Erase(e) => vec![(&mut e.number, e.start)],
+        Work::Purge(p) => vec![(&mut p.number, p.start)],
         _ => Vec::new(),
     };
     if places.iter().any(|p| p.1.is_some()) {
@@ -340,6 +365,8 @@ fn make_one(work: &Work, dev: &dyn Dev, random: &mut Random) -> Result<Made, Sto
         Work::Clear(style) => layout::clear(dev, *style, random),
         Work::Layout(w) => layout::layout(dev, w, random),
         Work::Format { number, label, cluster, full, .. } => layout::format(dev, *number, *label, *cluster, *full, random),
+        Work::Erase(e) => erase::make(dev, e),
+        Work::Purge(p) => purge::make(dev, p),
     }?;
     let zone = merge(made.zone.clone());
     if !made.ranges().iter().all(|r| zone.iter().any(|z| z.0 <= r.0 && r.0 + r.1 <= z.0.saturating_add(z.1)) && r.0 + r.1 <= dev.size()) {
@@ -349,6 +376,7 @@ fn make_one(work: &Work, dev: &dyn Dev, random: &mut Random) -> Result<Made, Sto
     let given: Vec<(u32, u64)> = match work {
         Work::Edit(list) => list.iter().filter_map(|e| Some((e.number, e.start?))).collect(),
         Work::Serial { number, start, .. } | Work::Format { number, start, .. } => start.map(|s| (*number, s)).into_iter().collect(),
+        Work::Erase(erase::Erase { number, start, .. }) | Work::Purge(purge::Purge { number, start, .. }) => start.map(|s| (*number, s)).into_iter().collect(),
         _ => Vec::new(),
     };
     for p in &mut made.parts {
@@ -357,9 +385,9 @@ fn make_one(work: &Work, dev: &dyn Dev, random: &mut Random) -> Result<Made, Sto
     Ok(made)
 }
 
-struct Spot {
-    made: Made,
-    ranges: Vec<(u64, u64)>,
+pub struct Spot {
+    pub made: Made,
+    pub ranges: Vec<(u64, u64)>,
 }
 
 struct Plan {
@@ -374,7 +402,7 @@ impl Plan {
     }
     fn hash(&self, req: &Request, c: &Change) -> String {
         let targets: Vec<Value> = req.targets.iter().map(plan::identity).collect();
-        let spots: Vec<Value> = self.spots.iter().map(|s| json!([s.ranges, s.made.parts.iter().map(|p| json!([p.number, p.start, p.length, p.fs, p.fs_size])).collect::<Vec<_>>()])).collect();
+        let spots: Vec<Value> = self.spots.iter().map(|s| json!([s.ranges, s.made.method, s.made.parts.iter().map(|p| json!([p.number, p.start, p.length, p.fs, p.fs_size])).collect::<Vec<_>>()])).collect();
         tables::hex(&Sha256::digest(json!({"op": c.name, "args": c.args, "targets": targets, "spots": spots}).to_string().as_bytes()))
     }
 }
@@ -421,10 +449,17 @@ fn make(sys: &dyn Sys, req: &Request, c: &Change) -> Result<Plan, Fail> {
         if refused {
             plan.check(i, "system_disk", "fail", "The running system uses this disk or partition.", "Choose another one, or start the rescue system.");
         }
-        let made = made.unwrap_or_default();
+        let known = made.is_some();
+        let mut made = made.unwrap_or_default();
         for (id, text) in &made.notes {
             plan.check(i, id, "warn", text.clone(), "");
         }
+        let more = match &c.work {
+            Work::Erase(e) if known => erase::checks(&f, &dev, e, &mut made),
+            Work::Purge(p) if known => purge::checks(sys, d, &f, &dev, p, &mut made)?,
+            _ => Vec::new(),
+        };
+        plan.checks.extend(more.into_iter().map(|c| (i, c)));
         for m in f.mounted.iter().filter(|m| !refused && made.locks.iter().any(|l| overlap(*l, (m.start, m.length)))) {
             match sys.lock_source(&d.path, m) {
                 Ok(_) => plan.check(i, "mounted", "warn", format!("Conqueror locks {} during the change. Programs can't use it then.", m.name), ""),
@@ -449,7 +484,7 @@ fn parts_json(spots: &[Spot]) -> Value {
 pub fn plan_json(sys: &dyn Sys, req: &Request, c: &Change) -> Result<Value, Fail> {
     let plan = make(sys, req, c)?;
     let steps = plan.spots.first().map(|s| &s.made.steps[..]).unwrap_or_default().iter().take(300);
-    Ok(json!({
+    let mut out = json!({
         "op": c.name,
         "plan": plan.hash(req, c),
         "can_apply": plan.checks.iter().all(|c| c.1.status != "fail"),
@@ -458,7 +493,22 @@ pub fn plan_json(sys: &dyn Sys, req: &Request, c: &Change) -> Result<Value, Fail
         "parts": parts_json(&plan.spots),
         "min": plan.spots.iter().map(|s| s.made.min).max(),
         "checks": plan.checks.iter().map(|(i, c)| json!({"target": i, "id": c.id, "status": c.status, "detail": c.detail, "fix": c.fix})).collect::<Vec<_>>(),
-    }))
+    });
+    let list = || plan.spots.iter().enumerate().map(|(i, s)| erase::with(&s.made.info, json!({"target": i, "method": some(s.made.method)}))).collect::<Vec<_>>();
+    match &c.work {
+        Work::Erase(e) => out = erase::with(&out, json!({"what": e.what.name(), "method": e.method.name(), "passes": e.passes, "verify": e.verify.name(), "targets": list()})),
+        Work::Purge(p) => {
+            // "auto" with more than one disk can give each disk another command: the list tells it
+            let first = plan.spots.first().map_or("", |s| s.made.method);
+            out = erase::with(&out, json!({"what": if p.key() { "key" } else { "disk" }, "method": some(first), "asked": p.method.name(), "passes": p.passes, "verify": if p.key() { "full" } else { "sample" }, "targets": list()}));
+        }
+        _ => {}
+    }
+    Ok(out)
+}
+
+fn some(text: &str) -> Option<&str> {
+    Some(text).filter(|t| !t.is_empty())
 }
 
 /// The writes of a stage in parts of at most `CHUNK` bytes: (offset, bytes or zeros, length).
@@ -514,10 +564,16 @@ struct Result1 {
     reread: bool,
 }
 
-/// The work on one target: open, compare, lock, write.
-fn one_target(sys: &dyn Sys, d: &DiskReq, c: &Change, spot: &Spot, index: usize, control: &Control, out: &Out) -> Result<Result1, Fail> {
+/// Opens one target for writing behind its fence, compares it with the request again and locks it. It writes nothing.
+pub fn opened(sys: &dyn Sys, d: &DiskReq, c: &Change, spot: &Spot) -> Result<(Fence, Made), Fail> {
     let dev = if c.whole() { sys.open_write(&d.path, d.expect.sector)? } else { sys.open_shared(&d.path, d.expect.sector)? };
     if dev.size() != d.expect.size || dev.sector() != d.expect.sector || tables::layout_hash(&Reading(&*dev))? != d.expect.layout {
+        return Err(Fail::new("identity", "The target changed while the job started."));
+    }
+    // two blank disks have the same table, so ask the system again: the open disk keeps its path from here
+    let facts = sys.facts(&d.path)?;
+    plan::known(&facts, &d.expect)?;
+    if facts.twin || facts.system && !matches!(c.work, Work::Edit(_)) {
         return Err(Fail::new("identity", "The target changed while the job started."));
     }
     let fence = Fence::new(dev, spot.ranges.clone());
@@ -527,6 +583,12 @@ fn one_target(sys: &dyn Sys, d: &DiskReq, c: &Change, spot: &Spot, index: usize,
     if made.ranges() != spot.ranges {
         return Err(Fail::new("changed", "The disk changed since the plan. Make a new plan."));
     }
+    Ok((fence, made))
+}
+
+/// The work on one target: open, compare, lock, write.
+fn one_target(sys: &dyn Sys, d: &DiskReq, c: &Change, spot: &Spot, index: usize, control: &Control, out: &Out) -> Result<Result1, Fail> {
+    let (fence, made) = opened(sys, d, c, spot)?;
     let total = made.stages.iter().flat_map(|s| &s.puts).map(Put::len).sum();
     let mut copy = Progress::new(out, "copy", total, Some(index));
     let mut check = Progress::new(out, "check", total, Some(index));
@@ -559,6 +621,9 @@ pub fn apply(sys: &dyn Sys, req: &Request, c: &Change, control: &Control, out: &
         return Err(Fail::check(c.id, c.detail.clone()));
     }
     control.go()?;
+    if matches!(c.work, Work::Erase(_) | Work::Purge(_)) {
+        return erase::apply(sys, req, c, &plan.spots, control, out);
+    }
     let results: Vec<Result<Result1, Fail>> = std::thread::scope(|s| {
         let work = |i: usize| {
             let run = std::panic::AssertUnwindSafe(|| one_target(sys, &req.targets[i], c, &plan.spots[i], i, control, out));

@@ -7,6 +7,7 @@ use std::io;
 use std::sync::Arc;
 
 use crate::dev::{Aligned, Dev};
+use super::purge::Wire;
 use crate::job::Fail;
 
 /// A file system that the system has mounted on a disk.
@@ -33,6 +34,8 @@ pub struct Facts {
     pub mounted: Vec<Mount>,
     /// Another disk of the system has the same identity.
     pub twin: bool,
+    /// The disk has flash memory and no moving parts. None: not known.
+    pub solid: Option<bool>,
 }
 
 /// One disk that a job writes to. All offsets and lengths are whole sectors, and the memory is an `Aligned`.
@@ -72,6 +75,10 @@ pub trait Sys: Sync {
     }
     /// Locks a mounted file system of a source disk, without write access. The lock ends when the value is dropped.
     fn lock_source(&self, path: &str, mount: &Mount) -> Result<Box<dyn Any + Send + Sync>, Fail>;
+    /// The path for the commands of the disk itself (`purge`). The error tells a person why there is none.
+    fn commands(&self, _path: &str) -> Result<Wire, Fail> {
+        Err(Fail::unsupported("The system doesn't let programs send this command to the disk."))
+    }
     /// Fills `buf` with random bytes.
     fn random(&self, buf: &mut [u8]) -> Result<(), Fail>;
 }
@@ -111,12 +118,21 @@ impl Fence {
         }
     }
     pub fn write(&self, offset: u64, buf: &[u8]) -> Result<(), Fail> {
+        self.put(offset, buf)?.map_err(|e| Fail::new("io", format!("The target disk didn't take a write at {offset}: {e}")))
+    }
+    /// A write that tells the error of the disk apart from a write that the plan does not permit.
+    pub fn put(&self, offset: u64, buf: &[u8]) -> Result<io::Result<()>, Fail> {
         let end = self.whole(offset, buf.len())?;
         let i = self.permits.partition_point(|p| p.0 <= offset);
         if !i.checked_sub(1).is_some_and(|i| end <= self.permits[i].0 + self.permits[i].1) {
             return Err(Fail::new("engine", format!("A write at {offset} is outside of the plan. Nothing was written there.")));
         }
-        self.dev.write_at(offset, buf).map_err(|e| Fail::new("io", format!("The target disk didn't take a write at {offset}: {e}")))
+        Ok(self.dev.write_at(offset, buf))
+    }
+    /// A read that tells the error of the disk apart from a fault of the program.
+    pub fn get(&self, offset: u64, buf: &mut [u8]) -> Result<io::Result<()>, Fail> {
+        self.whole(offset, buf.len())?;
+        Ok(self.dev.read_at(offset, buf))
     }
     pub fn read(&self, offset: u64, len: usize) -> Result<Aligned, Fail> {
         self.whole(offset, len)?;

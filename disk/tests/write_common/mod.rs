@@ -11,6 +11,7 @@ use conqueror_disk::dev::Dev;
 use conqueror_disk::job::{Fail, Out};
 use conqueror_disk::table::{self, Style};
 use conqueror_disk::write::dev::{Facts, Mount, Sys, WriteDev};
+use conqueror_disk::write::purge::Wire;
 use conqueror_disk::write::{self, tables, Control};
 use serde_json::{json, Value};
 
@@ -34,8 +35,27 @@ pub struct Disk {
     pub lies: Vec<u64>,
     /// Each write from this call on fails.
     pub fail_from: Option<usize>,
+    /// A write in these ranges fails.
+    pub bad_writes: Vec<(u64, u64)>,
+    /// A read through the writer in these ranges fails.
+    pub bad_reads: Vec<(u64, u64)>,
+    /// The disk says "yes" to each write in these ranges and keeps its old data.
+    pub ignores: Vec<(u64, u64)>,
+    /// From this call on the disk is gone, with the error of the system for that.
+    pub gone_from: Option<usize>,
     /// The ranges that the writer locked.
     pub locks: Vec<(u64, u64)>,
+}
+
+fn hit(list: &[(u64, u64)], offset: u64, len: usize) -> bool {
+    list.iter().any(|b| b.0 < offset + len as u64 && offset < b.0 + b.1)
+}
+impl Disk {
+    fn gone(&self, calls: usize) -> io::Result<()> {
+        // ERROR_DEVICE_NOT_CONNECTED, ENODEV
+        let code = if cfg!(windows) { 1167 } else { 19 };
+        if self.gone_from.is_some_and(|n| calls >= n) { Err(io::Error::from_raw_os_error(code)) } else { Ok(()) }
+    }
 }
 
 #[derive(Default)]
@@ -59,11 +79,14 @@ pub struct Fake {
     pub holds: Arc<Mutex<Vec<(u64, u64)>>>,
     /// Another disk comes to this path at the open for writing.
     pub swap: Arc<Mutex<Option<String>>>,
+    /// The path for the commands of a disk.
+    pub wires: Arc<Mutex<BTreeMap<String, MakeWire>>>,
 }
+pub type MakeWire = Box<dyn Fn() -> Wire + Send>;
 
 impl Default for Fake {
     fn default() -> Fake {
-        Fake { disks: Default::default(), faults: Default::default(), control: Default::default(), random: Arc::new(Mutex::new(Rng(99))), holds: Default::default(), swap: Default::default() }
+        Fake { disks: Default::default(), faults: Default::default(), control: Default::default(), random: Arc::new(Mutex::new(Rng(99))), holds: Default::default(), swap: Default::default(), wires: Default::default() }
     }
 }
 
@@ -190,8 +213,13 @@ impl WriteDev for Target {
     }
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
         self.fake.call()?;
+        let calls = self.fake.faults.lock().unwrap().calls;
         let d = self.disk.lock().unwrap();
         let end = offset + buf.len() as u64;
+        d.gone(calls)?;
+        if hit(&d.bad_reads, offset, buf.len()) {
+            return Err(io::Error::other("a bad sector"));
+        }
         buf.copy_from_slice(d.data.get(offset as usize..end as usize).ok_or(io::ErrorKind::UnexpectedEof)?);
         for at in d.lies.iter().filter(|a| **a >= offset && **a < end) {
             buf[(at - offset) as usize] ^= 1;
@@ -205,10 +233,21 @@ impl WriteDev for Target {
         if d.fail_from.is_some_and(|n| calls >= n) {
             return Err(io::Error::other("a write fault"));
         }
+        d.gone(calls)?;
+        if hit(&d.bad_writes, offset, buf.len()) {
+            return Err(io::Error::other("a bad sector"));
+        }
         let sector = u64::from(d.sector);
         assert!(offset % sector == 0 && buf.len() as u64 % sector == 0, "a write that is not in whole sectors");
-        d.data[offset as usize..offset as usize + buf.len()].copy_from_slice(buf);
-        d.pending.push((offset, buf.to_vec()));
+        let mut new = buf.to_vec();
+        for (at, len) in &d.ignores {
+            let (from, to) = ((*at).max(offset), (at + len).min(offset + buf.len() as u64));
+            if from < to {
+                new[(from - offset) as usize..(to - offset) as usize].copy_from_slice(&d.data[from as usize..to as usize]);
+            }
+        }
+        d.data[offset as usize..offset as usize + buf.len()].copy_from_slice(&new);
+        d.pending.push((offset, new));
         d.writes.push((offset, buf.len() as u64));
         Ok(())
     }
@@ -259,6 +298,9 @@ impl Sys for Fake {
     }
     fn lock_source(&self, _: &str, m: &Mount) -> Result<Box<dyn Any + Send + Sync>, Fail> {
         if m.name.contains("busy") { Err(Fail::new("locked", "in use")) } else { Ok(Box::new(())) }
+    }
+    fn commands(&self, path: &str) -> Result<Wire, Fail> {
+        self.wires.lock().unwrap().get(path).map(|w| w()).ok_or_else(|| Fail::unsupported("no commands here"))
     }
     fn random(&self, buf: &mut [u8]) -> Result<(), Fail> {
         let mut r = self.random.lock().unwrap();

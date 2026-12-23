@@ -346,3 +346,103 @@ pub fn local_date(secs: i64) -> Option<(u32, u32, u32)> {
         Some(((tm.tm_year + 1900) as u32, (tm.tm_mon + 1) as u32, tm.tm_mday as u32))
     }
 }
+
+/// Only Windows hides the placeholders of cloud programs.
+pub struct Placeholders;
+impl Placeholders {
+    pub fn seen() -> Placeholders {
+        Placeholders
+    }
+}
+
+/// Why new bytes for this file go to another place of the disk than the old ones. None: they replace the old ones.
+pub fn moves(p: &Path, i: &Info) -> io::Result<Option<&'static str>> {
+    const FS_IOC_FIEMAP: u64 = 0xC020_660B;
+    const COUNT: usize = 64;
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Extent {
+        logical: u64,
+        physical: u64,
+        length: u64,
+        r64: [u64; 2],
+        flags: u32,
+        r32: [u32; 3],
+    }
+    #[repr(C)]
+    struct Map {
+        start: u64,
+        length: u64,
+        flags: u32,
+        mapped: u32,
+        count: u32,
+        reserved: u32,
+        extents: [Extent; COUNT],
+    }
+    let f = open_read(p)?;
+    // a file that a program just wrote has no blocks before this
+    if i.sparse && f.sync_all().is_ok() && stat_file(&f)?.sparse {
+        return Ok(Some("sparse"));
+    }
+    let mut start = 0;
+    loop {
+        let mut m = Map { start, length: u64::MAX - start, flags: 1, mapped: 0, count: COUNT as u32, reserved: 0, extents: [Extent::default(); COUNT] };
+        // SAFETY: the structure has the room that `count` tells.
+        if unsafe { libc::ioctl(f.as_raw_fd(), FS_IOC_FIEMAP as _, &mut m) } != 0 {
+            return Ok(None);
+        }
+        for e in m.extents.iter().take(m.mapped as usize) {
+            // encoded (compressed or encrypted), and shared with another file
+            if e.flags & 0x88 != 0 {
+                return Ok(Some("compressed"));
+            }
+            if e.flags & 0x2000 != 0 {
+                return Ok(Some("deduplicated"));
+            }
+            if e.flags & 1 != 0 {
+                return Ok(None);
+            }
+            start = e.logical + e.length;
+        }
+        if m.mapped == 0 {
+            return Ok(None);
+        }
+    }
+}
+/// The file system writes new data to a new place.
+pub fn always_moves(fs: &str) -> bool {
+    matches!(fs, "btrfs" | "zfs" | "bcachefs" | "f2fs" | "nilfs2" | "overlay" | "jffs2" | "ubifs") || fs.starts_with("fuse.")
+}
+
+/// Linux files have no data streams.
+pub fn stream_path(p: &Path, _: &OsStr) -> PathBuf {
+    p.to_path_buf()
+}
+pub fn no_compression(_: &Path) -> io::Result<()> {
+    Ok(())
+}
+/// A share of the network, or a file system in memory.
+pub fn remote(_: &Path, v: &Volume) -> bool {
+    matches!(v.fs.as_str(), "nfs" | "nfs4" | "cifs" | "smb3" | "9p" | "afs" | "ceph" | "tmpfs" | "ramfs" | "overlay") || v.fs.starts_with("fuse.")
+}
+
+/// The places that the system needs: (path, true when also each item inside is protected).
+pub fn protected() -> Vec<(PathBuf, bool)> {
+    let inside = ["/bin", "/boot", "/dev", "/efi", "/etc", "/lib", "/lib32", "/lib64", "/libx32", "/opt", "/proc", "/run/systemd", "/run/udev", "/sbin", "/snap", "/sys", "/usr", "/var/lib"];
+    let mut list: Vec<(PathBuf, bool)> = inside.iter().map(|p| (p.into(), true)).collect();
+    list.extend(["/", "/home", "/root", "/run", "/run/media", "/run/user", "/media", "/mnt", "/srv", "/tmp", "/var", "/var/tmp"].iter().map(|p| (p.into(), false)));
+    list.extend(std::env::var_os("HOME").filter(|v| !v.is_empty()).map(|p| (p.into(), false)));
+    list.extend(fs::read_dir("/home").into_iter().flatten().flatten().map(|e| (e.path(), false)));
+    list
+}
+/// The places of the running system.
+pub fn system_roots() -> Vec<PathBuf> {
+    ["/", "/usr", "/var", "/tmp", "/boot", "/home"].iter().map(PathBuf::from).collect()
+}
+pub fn starts_system(_: &Path, _: &Info) -> bool {
+    false
+}
+/// The bytes from the end of a file to the end of its last block.
+pub fn slack(size: u64, cluster: u64) -> u64 {
+    if size == 0 || cluster == 0 { 0 } else { size.next_multiple_of(cluster) - size }
+}

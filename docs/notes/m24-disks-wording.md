@@ -270,3 +270,11 @@ The group "Recover" on the page Tools has two tiles. Both only read the disk.
 - The state of a file: Complete, Damaged, Overwritten, Not known. The button is "Copy {n} to a folder…". It is not "Restore", because the files never go back to the same disk.
 - For a folder on the same disk: "This folder is on the damaged disk. Choose a folder on another disk, or the lost files can be overwritten."
 - For an SSD that cleared its data: "This SSD has probably cleared deleted files already. Many of them are empty, and no app can bring them back."
+
+## Erase files and free space
+
+- **Erase files** (`:disks erasefiles`). "Conqueror overwrites the data of the files, then deletes them. They don't go to the Recycle Bin, and there is no undo." The user enters the word `erase`.
+  "Overwrite with": Zeros, Random data. "How often": Once, 3 times, 7 times.
+- The limits, always on the sheet: "On an SSD or a memory card, old copies of the data can stay in areas that no app can reach. Only an erase of the full disk covers more."
+- A file that is only deleted does not count as erased, so the end has no tick: "{n} files are only deleted."
+- **Erase free space** (`:disks erasefree`). "Conqueror fills the free space with files of its own, then removes them." No word is necessary, because no file of the user goes away.
