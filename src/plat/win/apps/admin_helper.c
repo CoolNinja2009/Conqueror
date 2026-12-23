@@ -3,8 +3,9 @@
  * Conqueror starts it as an administrator (the UAC prompt) for one copy, move, delete or rename that failed with
  * "access denied". It does that one operation with the same engine as Conqueror (plat_fileop_run, the shell's
  * IFileOperation), shows no window and exits. It also restores items from the Recycle Bin and runs the clean of
- * ravager.exe with administrator rights. The words are in elevate.h. The exit code is 0, or the first Win32
- * error of an item (ERROR_INVALID_PARAMETER when the words are not a valid job).
+ * ravager.exe with administrator rights, and a session of the disk manager (../disks_admin.c). The words are in
+ * elevate.h. The exit code is 0, or the first Win32 error of an item (ERROR_INVALID_PARAMETER when the words are
+ * not a valid job).
  *
  * The helper does not need to run elevated: the test runs it as a normal process on a disposable folder. */
 #include <windows.h>
@@ -17,6 +18,7 @@
 #include "../../plat_fileop.h"
 #include "../../plat_safety.h"
 #include "../../plat_launch.h"
+#include "../disks_engine.h"
 #include "elevate.h"
 #include "util.h"
 
@@ -134,6 +136,7 @@ static uint32_t clean(const ElevJob *j) {
 static uint32_t run(const ElevJob *j) {
     if (j->op == ELEV_RESTORE) return restore(j);
     if (j->op == ELEV_CLEAN) return clean(j);
+    if (j->op == ELEV_DISKS) return wd_session(j->target);
     if (j->op == ELEV_RENAME) return rename_item(j->paths[0], j->target);
     PlatFileOpItem *items = calloc((size_t)j->count, sizeof *items);
     if (!items) return ERROR_NOT_ENOUGH_MEMORY;

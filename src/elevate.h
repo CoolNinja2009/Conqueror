@@ -7,10 +7,14 @@
  *     ConquerorAdmin.exe rename <new name> -- <item>
  *     ConquerorAdmin.exe restore -- <path in the Recycle Bin> <original path>...   (pairs)
  *     ConquerorAdmin.exe clean <pipe name> safe|review -- <list file> [<data folder>]
+ *     ConquerorAdmin.exe disks <pipe name>
  *
  * clean runs `ravager.exe clean --from <list file>` from the folder of the helper (docs/plans/m16-clean-screen.md,
  * section 9). Conqueror is the server of the pipes <pipe name>-out (the JSON lines) and <pipe name>-in (its end is a
  * cancel). Ravager examines each item of the list again, so a changed list can only name real candidates.
+ *
+ * disks is a session of the disk manager over the same two pipes (docs/notes/disks-protocol.md, src/plat/win/disks_admin.c). It has no
+ * paths: all that it does comes from the requests of the protocol.
  *
  * The exit code is 0, or the first Win32 error of an item (clean: the exit code of ravager.exe). */
 #ifndef CONQUEROR_ELEVATE_H
@@ -19,13 +23,13 @@
 #include <stdbool.h>
 #include <wchar.h>
 
-typedef enum ElevOp { ELEV_COPY = 0, ELEV_MOVE, ELEV_RECYCLE, ELEV_DELETE, ELEV_RENAME, ELEV_RESTORE, ELEV_CLEAN } ElevOp;
+typedef enum ElevOp { ELEV_COPY = 0, ELEV_MOVE, ELEV_RECYCLE, ELEV_DELETE, ELEV_RENAME, ELEV_RESTORE, ELEV_CLEAN, ELEV_DISKS } ElevOp;
 typedef enum ElevHow { ELEV_KEEP_BOTH = 0, ELEV_SKIP, ELEV_REPLACE } ElevHow;   /* the values of OpsConflict */
 
 typedef struct ElevJob {
     ElevOp op;
     ElevHow how;              /* copy, move: when the name is taken */
-    wchar_t *target;          /* copy, move: the folder; rename: the new name; clean: the pipe name; else NULL */
+    wchar_t *target;          /* copy, move: the folder; rename: the new name; clean, disks: the pipe name; else NULL */
     wchar_t **paths;
     int count;
     bool review;              /* clean: the list has items of the group "review" */
