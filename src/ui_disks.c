@@ -879,14 +879,25 @@ static void done_text(char *out, size_t cap) {
     }
 }
 
-/* running: the job wrote already, so a text must not promise that nothing changed. */
+/* running: the job wrote already, so a text must not promise that nothing changed. The target of a clone is empty from its start on. */
 static const char *code_text(const char *code, bool running) {
     static const struct { const char *code, *text; } late[] = {
         { "protocol", "Conqueror lost the connection to the disk job, so the result isn't known. Look at the disk before you use it." },
         { "identity", "The disk changed or was replaced, so the job stopped. Look at the disk before you use it." },
         { "check", "A check failed, so the job stopped. Look at the disk before you use it." },
+        { "busy", "Another app used the disk, so the job stopped. Look at the disk before you use it." },
+        { "locked", "The drive is locked, so the job stopped. Look at the disk before you use it." },
+        { "denied", "The system didn't allow a change, so the job stopped. Look at the disk before you use it." },
+        { "unsupported", "The disk didn't accept a change, so the job stopped. Look at the disk before you use it." },
+        { "io", "The disk couldn't read or write some data, so the job stopped. It may be failing, so copy your files from it." },
     };
-    for (int i = 0; running && i < countof(late); i++) if (!strcmp(late[i].code, code)) return late[i].text;
+    if (running) {
+        static char out[sizeof S.end];
+        const char *text = "The disk job failed. Look at the disk before you use it.";
+        for (int i = 0; i < countof(late); i++) if (!strcmp(late[i].code, code)) text = late[i].text;
+        snprintf(out, sizeof out, "%s%s", text, S.op == DISK_OP_CLONE ? " The disk that you cloned to can be empty now." : "");
+        return out;
+    }
     static const struct { const char *code, *text; } t[] = {
         { "cancelled", T_CANCELLED },
         { "identity", "This isn't the disk that you chose. It changed or was replaced, so nothing was written. Refresh, then try again." },
@@ -898,7 +909,7 @@ static const char *code_text(const char *code, bool running) {
         { "io", "The disk couldn't read or write some data. It may be failing, so copy your files from it." },
     };
     for (int i = 0; i < countof(t); i++) if (!strcmp(t[i].code, code)) return t[i].text;
-    return running ? "The disk job failed." : "Couldn't check the disk. Nothing changed.";
+    return "Couldn't check the disk. Nothing changed.";
 }
 
 /* The state of the job, once in each frame. */
