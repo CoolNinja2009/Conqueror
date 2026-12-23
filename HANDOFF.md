@@ -95,6 +95,7 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   look at their sources again, or get the new letter. Capture word: `seeds`. The path with real seeds and a real job has no test yet.
 - Checked: Windows, all 91 tests passed on the merge. With the seed warning, 90 of 91: `plat` failed one time in the parallel run (`plat_replace_file`)
   and passed 5 of 5 times alone. The cause is not known. The test now shows the error code.
+  Linux VM: 83 of 85 passed. `edfixture` has no fixture there and `clean_run` is skipped, as before.
 - Open: a real hard disk, a clone from a removable disk, a pulled cable and a power loss. The label "Experimental" stays.
 - Open: `ConquerorAdmin.exe` can be replaced in a per-user installation (plan, section 11).
 
