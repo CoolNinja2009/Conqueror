@@ -388,6 +388,29 @@ static void check_end(void) {
 
 static bool queue_works(CleanRunKind k) { return k == CLEAN_RUN_FEEDBACK || k == CLEAN_RUN_LIST || k == CLEAN_RUN_UNFOLD; }
 
+/* An item that holds the last source of a seed, or a seed, stays: a clean must not take the content of a file. */
+static void seeds_stay(void) {
+    CleanModel *m = clean_run_lock(C.run);
+    const wchar_t **paths = calloc((size_t)(m->n_items ? m->n_items : 1), sizeof *paths);
+    int *item = calloc((size_t)(m->n_items ? m->n_items : 1), sizeof *item), n = 0, stay = 0;
+    for (int i = 0; paths && item && i < m->n_items; i++)
+        if (m->items[i]->marked && (paths[n] = w_dup_u8(m->items[i]->path)) != NULL) item[n++] = i;
+    const bool some = n && (ui_seeds_needs(paths, n) || ui_seeds_has(paths, n));
+    for (int i = 0; some && i < n; i++) {
+        if (!ui_seeds_uses(paths[i]) && !ui_seeds_has(&paths[i], 1)) continue;
+        clean_mark_item(m, item[i], false);
+        stay++;
+    }
+    if (stay) clean_recount(m);
+    clean_run_unlock(C.run);
+    if (n && !some) ui_seeds_let_go(paths, n);
+    for (int i = 0; i < n; i++) free((void *)paths[i]);
+    free(paths);
+    free(item);
+    if (stay) app_toast(stay == 1 ? "Seeds use 1 of the items, so it stays." : "Seeds use %d of the items, so they stay.", stay);
+}
+static bool start_dry(void) { seeds_stay(); return clean_run_dry(C.run); }
+
 static bool start_clean(void) {
     return C.admin ? clean_run_clean_admin(C.run, plat_ui_owner()) : clean_run_clean(C.run);
 }
@@ -398,7 +421,7 @@ static void start_wanted(void) {
     if (C.want == CLEAN_IDLE || clean_run_busy(C.run)) return;
     CleanRunKind k = C.want;
     C.want = CLEAN_IDLE;
-    bool ok = k == CLEAN_RUN_DRY ? clean_run_dry(C.run) : start_clean();
+    bool ok = k == CLEAN_RUN_DRY ? start_dry() : start_clean();
     if (!ok && k == CLEAN_RUN_CLEAN && !clean_run_clean_ended(C.run)) app_toast("There is nothing to clean.");
     check_end();
 }
@@ -436,7 +459,7 @@ static void auto_frame(void) {
         int n = m->n_marked;
         clean_run_unlock(C.run);
         if (n == 0) { app_toast("The rule found nothing to clean."); return; }
-        if (clean_run_dry(C.run)) C.auto_stage = CLEAN_RUN_DRY;
+        if (start_dry()) C.auto_stage = CLEAN_RUN_DRY;
         else { check_end(); auto_fail("Couldn't check the items."); }
         return;
     }
@@ -578,7 +601,7 @@ static bool start_or_wait(CleanRunKind k) {
         }
     }
     if (!not_busy()) return false;
-    bool ok = k == CLEAN_RUN_DRY ? clean_run_dry(C.run) : start_clean();
+    bool ok = k == CLEAN_RUN_DRY ? start_dry() : start_clean();
     check_end();
     return ok;
 }

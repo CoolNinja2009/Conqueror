@@ -16,6 +16,7 @@
 #include "plat_file.h"
 
 #define PLAT_SEED_BLOCK (4u << 20)            /* each block has its own hash */
+#define PLAT_SEED_MOST (1ull << 44)           /* 16 TB: the number of blocks fits in 32 bits, also in a hostile packet or link */
 
 /* What a seed carries itself, so that a program without the catalogue knows what it is. */
 typedef struct PlatSeedId {
@@ -43,7 +44,8 @@ typedef struct PlatSeedHost {
     void *user;
     /* The calls come from many threads. */
     PlatErr (*give)(void *user, const PlatSeedId *id, const PlatSeedAsk *ask);
-    /* All bytes are there, or a program closed the file: call plat_seeds_finish, on another thread. path can be "" */
+    /* All bytes are there, or a program closed the file: call plat_seeds_finish, on another thread. path can be "".
+     * Linux: with a path that is an ordinary file, a program changed the seed and the file is at its place already */
     void (*finish)(void *user, const PlatSeedId *id, const PlatChar *path);
     void (*moved)(void *user, const PlatSeedId *id, const PlatChar *to);
     void (*removed)(void *user, const PlatSeedId *id);      /* a program deleted the seed */
@@ -58,6 +60,9 @@ typedef struct PlatSeeds PlatSeeds;
 PlatSeedNo plat_seed_can(const PlatChar *path);
 /* The same for the place only, for a file that is not there yet. */
 PlatSeedNo plat_seed_can_be_in(const PlatChar *dir);
+/* The bytes of a source are on its disk, and not only in the memory of the system: a power failure must not take the only complete copy.
+ * False: the system could not do it, and the file is so new that this matters. */
+bool plat_seed_source_sync(const PlatChar *path);
 /* The identity of a seed, without the host and without its bytes. False: it is not a seed. */
 bool plat_seed_read(const PlatChar *path, PlatSeedId *out);
 /* The address from which a browser got the file, and the page with the link ("" when it is not known), in UTF-8. False when the

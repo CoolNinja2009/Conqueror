@@ -389,6 +389,39 @@ bool ui_seeds_needs(const wchar_t *const *paths, int n) {
     return seedview_uses(U.v, paths, n, &u, NULL) && u.lost > 0;
 }
 
+bool ui_seeds_uses(const wchar_t *path) {
+    SeedUse u;
+    return seedview_uses(U.v, &path, 1, &u, NULL);
+}
+
+bool ui_seeds_free_or_say(const wchar_t *const *paths, int n) {
+    SeedUse u;
+    if (seedview_uses(U.v, paths, n, &u, NULL) && u.lost > 0) {
+        char name[NAME_MAX_U8], place[NAME_MAX_U8];
+        leaf_text(name, sizeof name, u.first->path);
+        leaf_text(place, sizeof place, u.place);
+        app_toast("The seed \"%s\" needs \"%s\". Bring the seed back first, then try again.", name, place);
+        return false;
+    }
+    ui_seeds_let_go(paths, n);
+    return true;
+}
+
+void ui_seeds_changed(const wchar_t *const *paths, int n, bool for_good) {
+    enum { MOST = 32 };
+    SeedJob j[MOST];
+    int k = 0;
+    if (!U.v || !(U.v->count[0] + U.v->count[1] + U.v->count[2])) return;
+    if (n > 256) k = MOST + 1;
+    for (int i = 0; i < n && k <= MOST; i++) {
+        if (!paths[i] || !seedview_touches(U.v, paths[i])) continue;
+        if (k < MOST) j[k] = (SeedJob){ .kind = JOB_LOOK, .path = (wchar_t *)paths[i], .to = for_good ? (wchar_t *)paths[i] : NULL };
+        k++;
+    }
+    if (k > MOST) { j[0] = (SeedJob){ .kind = JOB_LOOK }; k = 1; }          /* one look at all is less work */
+    if (k) seedview_add(j, k);
+}
+
 void ui_seeds_let_go(const wchar_t *const *paths, int n) {
 #ifdef _WIN32
     SeedUse u;

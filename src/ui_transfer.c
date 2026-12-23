@@ -487,6 +487,21 @@ static void paste_start(wchar_t **paths, int n, bool move, bool from_cut, uint32
     free(dirs);
 }
 
+/* The items in dest that these items replace. free_list it */
+static wchar_t **replaced_by(wchar_t *const *paths, int n, const wchar_t *dest) {
+    wchar_t **over = calloc((size_t)(n ? n : 1), sizeof *over), p[ADDR_MAX];
+    for (int i = 0; over && i < n; i++) if (path_join(p, ADDR_MAX, dest, path_leaf(paths[i]))) over[i] = w_dup(p);
+    return over;
+}
+static bool rule_can_replace(wchar_t *const *paths, int n, const wchar_t *dest) {
+    wchar_t **over = replaced_by(paths, n, dest);
+    if (!over) return false;
+    const bool can = !ui_seeds_needs((const wchar_t *const *)over, n);
+    if (can) ui_seeds_let_go((const wchar_t *const *)over, n);
+    free_list(over, n);
+    return can;
+}
+
 /* A copy without a conflict: ui_instant.c can take it. True when it looks at the sources now; W has the copy then. */
 static bool instant_try(wchar_t **list, int n, const wchar_t *dest, uint32_t tab, OpsId *ids, OpsId destination) {
     if (!ui_instant_offer((const wchar_t *const *)list, n, dest, tab)) return false;
@@ -560,6 +575,13 @@ static void transfer_into(wchar_t **list, int n, bool move, bool from_cut, uint3
     if (!taken || unattended) {   /* a copy into its own folder gets "name - Copy", as in Explorer */
         if (!move && !taken && !here && !unattended && instant_try(list, n, dest, tab, ids, destination)) return;
         /* a rule gives its own answer (conflict:) and no sheet opens */
+        if (taken && rule_how == OPS_REPLACE && !rule_can_replace(list, n, dest)) {
+            ui_cmd_unattended_note(UI_NOTE_REFUSED, "A seed needs the item.");
+            free_list(list, n);
+            free(ids);
+            memset(Q.taken, 0, sizeof Q.taken);
+            return;
+        }
         paste_start(list, n, move, from_cut, seq, dest, tab, taken ? rule_how : OPS_KEEP_BOTH, ids, destination);
         free_list(list, n);
         free(ids);
@@ -860,9 +882,8 @@ static void held_go(void *ctx) {
     held_free(h);
 }
 static bool replace_asks(void) {
-    wchar_t **over = calloc((size_t)(Q.count ? Q.count : 1), sizeof *over), p[ADDR_MAX];
+    wchar_t **over = replaced_by(Q.paths, Q.count, Q.dest);
     Held *h = calloc(1, sizeof *h);
-    for (int i = 0; over && i < Q.count; i++) if (path_join(p, ADDR_MAX, Q.dest, path_leaf(Q.paths[i]))) over[i] = w_dup(p);
     bool asks = false;
     if (over && h) {
         *h = (Held){ .paths = Q.paths, .ids = Q.ids, .destination = Q.destination, .n = Q.count, .move = Q.move, .from_cut = Q.from_cut, .seq = Q.seq, .tab = Q.tab };
@@ -1108,6 +1129,10 @@ void ui_xfer_update(void) {
         if (ops_item(X.job, i, &now, NULL, NULL) == OPS_ITEM_DONE && now && X.from_dir && X.from_dir[i] && X.from_name && X.from_name[i] &&
             path_join(was, ADDR_MAX, X.from_dir[i], X.from_name[i])) ui_seeds_moved(was, now);
     }
+    const wchar_t **places = calloc((size_t)(X.count ? X.count : 1), sizeof *places);
+    for (int i = 0; places && i < X.count; i++) if (ops_item(X.job, i, &places[i], NULL, NULL) != OPS_ITEM_DONE) places[i] = NULL;
+    if (places) ui_seeds_changed(places, X.count, false);                     /* a replaced item can be a source */
+    free(places);
     const char *verb = copy ? "copied" : X.what == DO_UNDO_COPY ? "removed" : "moved";
     char title[200];
     if (move && X.from_cut && r.done == r.count) clip_moved(X.seq, owner());   /* can't be pasted a second time */
@@ -1255,6 +1280,14 @@ void ui_undo(void) {
             }
         } else if (k) {
             /* a copy's undo removes the copies, to the Recycle Bin as Explorer's does */
+            if (!ui_seeds_free_or_say((const wchar_t *const *)paths, k)) {
+                free(paths);
+                free(dirs);
+                free(names);
+                free(expected);
+                free(ok);
+                return;                                      /* the record stays for a second try */
+            }
             OpsJob *j = ops_delete((const wchar_t *const *)paths, k, true, owner(), app_wake);
             if (j) {
                 job_clear();

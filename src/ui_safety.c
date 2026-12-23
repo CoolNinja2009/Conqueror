@@ -484,6 +484,7 @@ static void bin_undo_free(void *ctx) {
 static void bin_undo_run(void *ctx) {
     BinUndo *u = ctx;
     if (S.phase != PH_IDLE || !u) { app_toast("Wait for the last restore to finish."); bin_undo_free(u); return; }
+    if (!ui_seeds_free_or_say((const wchar_t *const *)u->paths, u->n)) { bin_undo_free(u); return; }
     S.job = ops_delete((const wchar_t *const *)u->paths, u->n, true, plat_ui_owner(), app_wake);
     if (!S.job) { app_toast("Nothing could be undone."); bin_undo_free(u); return; }
     S.bu = u;
@@ -617,6 +618,7 @@ static void rv_undo_run(void *ctx) {
     RvUndo *u = ctx;
     if (S.phase != PH_IDLE || !u) { app_toast("Wait for the last restore to finish."); rv_undo_free(u); return; }
     const wchar_t *one[1] = { u->path };
+    if (!ui_seeds_free_or_say(one, 1)) { rv_undo_free(u); return; }
     S.job = ops_delete(one, 1, true, plat_ui_owner(), app_wake);
     if (!S.job) { app_toast("Nothing could be undone."); rv_undo_free(u); return; }
     rv_clear();
@@ -646,6 +648,7 @@ static void restore_version(const VerItem *v) {
     if (!S.rv_path || !S.rv_version) { rv_clear(); return; }
     if (plat_attrs(S.item) == PLAT_ATTR_INVALID) { rv_copy(); return; }   /* the item is gone: only the copy */
     const wchar_t *one[1] = { S.item };
+    if (!ui_seeds_free_or_say(one, 1)) { rv_clear(); return; }
     S.job = ops_delete(one, 1, true, plat_ui_owner(), app_wake);
     if (!S.job) { app_toast("Couldn't start the restore. Nothing was changed."); rv_clear(); return; }
     S.phase = PH_RV_RECYCLE;

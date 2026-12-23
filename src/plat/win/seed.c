@@ -827,3 +827,26 @@ PlatErr plat_seeds_fill(PlatSeeds *p, const PlatChar *path, const PlatSeedId *id
     CloseHandle(look);
     return e;
 }
+
+bool plat_seed_source_sync(const PlatChar *path) {
+    enum { SETTLED_S = 300 };                                /* Windows writes changed pages to the disk after some seconds */
+    wchar_t *s = cloud_long_path(path);
+    HANDLE h = s ? CreateFileW(s, GENERIC_WRITE, SHARE_ALL, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL) : INVALID_HANDLE_VALUE;
+    bool ok = h != INVALID_HANDLE_VALUE && FlushFileBuffers(h);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    if (!ok && s) {                                          /* read-only, or a program holds it: an old file is on the disk already */
+        FILE_BASIC_INFO b = { 0 };
+        FILETIME t;
+        h = CreateFileW(s, FILE_READ_ATTRIBUTES, SHARE_ALL, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        GetSystemTimeAsFileTime(&t);
+        const LONGLONG now = (LONGLONG)((ULONGLONG)t.dwHighDateTime << 32 | t.dwLowDateTime);
+        if (h != INVALID_HANDLE_VALUE && GetFileInformationByHandleEx(h, FileBasicInfo, &b, sizeof b)) {
+            LONGLONG last = b.ChangeTime.QuadPart > b.CreationTime.QuadPart ? b.ChangeTime.QuadPart : b.CreationTime.QuadPart;
+            if (b.LastWriteTime.QuadPart > last) last = b.LastWriteTime.QuadPart;
+            ok = now - last > SETTLED_S * 10000000ll;
+        }
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    }
+    free(s);
+    return ok;
+}

@@ -33,6 +33,7 @@ static struct {
     uint32_t fail_after;                /* the first block that fails */
     wchar_t to[MAX_PATH * 2], program[96], at[8][MAX_PATH * 2];
     PlatSeedId done;
+    uint64_t placed;                    /* Linux: the seed that the system part put at its place before a change */
 } H = { .lock = PLAT_LOCK_INIT };
 
 static PlatErr give(void *u, const PlatSeedId *id, const PlatSeedAsk *ask) {
@@ -61,10 +62,12 @@ static PlatErr give(void *u, const PlatSeedId *id, const PlatSeedAsk *ask) {
 }
 static void finish(void *u, const PlatSeedId *id, const wchar_t *path) {
     (void)u;
-    (void)path;
+    PlatSeedId is;
+    const bool placed = path && path[0] && !plat_seed_read(path, &is) && plat_attrs(path) != PLAT_ATTR_INVALID;
     plat_lock(&H.lock);
     H.finishes++;
     H.done = *id;
+    if (placed) H.placed = id->seed;
     plat_unlock(&H.lock);
 }
 static void moved(void *u, const PlatSeedId *id, const wchar_t *to) { (void)u; (void)id; plat_lock(&H.lock); H.moves++; wcscpy(H.to, to); plat_unlock(&H.lock); }
@@ -187,7 +190,13 @@ static bool ends(const wchar_t *rel, const PlatSeedId *id) {           /* the se
     wchar_t p[MAX_PATH * 2];
     fx_path(p, rel);
     PlatErr e = PLAT_ERR_NOT_READY;
-    for (int i = 0; i < 100 && (e = plat_seeds_finish(S, p, id)) != PLAT_ERR_SUCCESS; i++) plat_sleep(20);
+    for (int i = 0; i < 100 && (e = plat_seeds_finish(S, p, id)) != PLAT_ERR_SUCCESS; i++) {
+        plat_lock(&H.lock);
+        const bool placed = H.placed == id->seed;
+        plat_unlock(&H.lock);
+        if (placed) { e = PLAT_ERR_SUCCESS; break; }
+        plat_sleep(20);
+    }
     PlatSeedId is;
     if (e) printf("  finish: %u\n", e);
     return !e && !plat_seed_read(p, &is) && plat_seed_can(p) == PLAT_SEED_YES;

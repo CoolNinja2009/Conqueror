@@ -103,6 +103,7 @@ static int rank_of(const SeedWant *w, const SeedSrc *s) {
 }
 
 static bool add_source(SeedWant *w, SeedSrc *s) {        /* takes the strings of s */
+    if (s->kind != SEED_LINK && !seedsrc_lasts(s->place, w->path)) { seedsrc_clear(s, 1); return false; }
     for (int i = 0; i < w->nsrc; i++)
         if (w->src[i].kind == s->kind && seeds_same_path(w->src[i].place, s->place)) { seedsrc_clear(s, 1); return false; }
     int at = 0;

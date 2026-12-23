@@ -140,7 +140,7 @@ static bool read_item(const JsonNode *n, SeedPackItem *it) {
     if (strlen(given) >= countof(name) || w_from_u8(name, countof(name), given, -1) <= 0) return false;
     if (arc_path_check(name, safe, countof(safe), NULL) != ARC_PATH_OK) return false;
     if (!number(json_get_str(n, "size"), &it->id.size) || !number(json_get_str(n, "written"), &it->id.written)) return false;
-    if (it->id.size < SEEDS_MIN_SIZE || !from_hex(json_get_str(n, "sha256"), it->id.sha, 32)) return false;
+    if (it->id.size < SEEDS_MIN_SIZE || it->id.size > PLAT_SEED_MOST || !from_hex(json_get_str(n, "sha256"), it->id.sha, 32)) return false;
     it->id.mode = 0644;
     it->count = (uint32_t)((it->id.size + PLAT_SEED_BLOCK - 1) / PLAT_SEED_BLOCK);
     if (strlen(blocks) != (size_t)it->count * 64) return false;      /* before the size of a hostile packet becomes an allocation */

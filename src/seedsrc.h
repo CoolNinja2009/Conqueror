@@ -35,6 +35,9 @@ bool seedsrc_give(SeedSrc *s, uint64_t size, const uint8_t *blocks, uint32_t cou
 
 /* Looks at the source without a read of its bytes, and updates state. A source with a new name is found by its identity, and place then has the new path.
  * True when something in s changed. A link stays as it is. */
+/* A file at source can keep the bytes of a file at seed. False: it is in a temporary folder or in the memory, and the seed is not. */
+bool seedsrc_lasts(const wchar_t *source, const wchar_t *seed);
+bool seedsrc_there(const SeedSrc *s);                      /* one look at the size and the date, without a change. A link: true */
 bool seedsrc_look(SeedSrc *s);
 /* The size, date and identity of a new source. False: no ordinary file is there. */
 bool seedsrc_identify(SeedSrc *s);

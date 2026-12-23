@@ -22,7 +22,7 @@
 #define GIVES 64
 #define PIECE (1u << 20)
 #define DAY (86400ull * PLAT_FILETIME_PER_SECOND)
-#define LET_GO_MS 120000                   /* a source that the user changes stays free for this time */
+#define LET_GO_MS 600000                   /* a source that the user changes stays free for this time */
 #define SECOND_MS 1000
 
 typedef struct Give { int64_t seed; const PlatSeedAsk *ask; PlatAtomic stop; PlatAtomic64 done; } Give;
@@ -47,7 +47,9 @@ typedef struct Serve {
     Report *first, **last;
     Guard *guard;
     int nguard;
-    Free freed[32];
+    Free *freed;
+    int nfreed;
+    PlatLock guarding;                     /* the guards. Two lanes and the main thread change them */
     struct { int64_t seed; char program[96]; uint64_t at; } logged[16];
     int nlogged;
 } Serve;
@@ -99,14 +101,17 @@ static void place_set(Serve *s, const Seed *r, const wchar_t *path) {
     changed(s);
 }
 
+static void found(Serve *s, const Seed *r) { if (seed_lost(r)) { seedsdb_set_lost(s->db, (int64_t)r->id.seed, 0); changed(s); } }
+
 /* Finds the seed: at its path, or by the identity of its file. free() the result. */
 static wchar_t *locate(Serve *s, const Seed *r) {
     wchar_t root[1024], now[SEEDS_PATH];
-    if (plat_seeds_is(s->sys, r->path, &r->id)) return w_dup(r->path);
+    if (plat_seeds_is(s->sys, r->path, &r->id)) { found(s, r); return w_dup(r->path); }
     if (!plat_drive_root(r->path, root, countof(root)) || !plat_path_from_id(root, r->file.id, now, countof(now))) return NULL;
     const wchar_t *plain = seeds_plain(now);
     if (!plat_seeds_is(s->sys, plain, &r->id)) return NULL;
     place_set(s, r, plain);
+    found(s, r);
     return w_dup(plain);
 }
 
@@ -156,6 +161,13 @@ static wchar_t *locate_far(Serve *s, const Seed *r) {
 #endif
     return at;
 }
+/* For a look at all seeds. When many are away, the searches must not take the helper from its other work. used: starts with 0. */
+static wchar_t *locate_some(Serve *s, const Seed *r, uint64_t *used) {
+    const uint64_t t = plat_ticks_ms();
+    wchar_t *at = *used < 20000 ? locate_far(s, r) : locate(s, r);
+    if (!at) *used += plat_ticks_ms() - t;
+    return at;
+}
 
 /* ---- sources --------------------------------------------------------------------------------------------------------------------------- */
 
@@ -177,7 +189,7 @@ static bool is_freed(Serve *s, const wchar_t *path) {
     const uint64_t now = plat_ticks_ms();
     bool yes = false;
     plat_lock(&s->lock);
-    for (int i = 0; i < countof(s->freed); i++) if (s->freed[i].path && now < s->freed[i].until && seeds_below(path, s->freed[i].path)) yes = true;
+    for (int i = 0; i < s->nfreed; i++) if (now < s->freed[i].until && seeds_below(path, s->freed[i].path)) yes = true;
     plat_unlock(&s->lock);
     return yes;
 }
@@ -187,7 +199,8 @@ static void guards(Serve *s, bool on) {
 #ifdef _WIN32
     Seed *all = NULL;
     int n = 0;
-    if (on && !seedsdb_all(s->db, &all, &n)) return;
+    plat_lock(&s->guarding);
+    if (on && !seedsdb_all(s->db, &all, &n)) { plat_unlock(&s->guarding); return; }
     for (int i = 0; i < s->nguard; i++) s->guard[i].used = false;
     for (int i = 0; i < n; i++) {
         if (all[i].state != SEED_ON) continue;
@@ -214,11 +227,22 @@ static void guards(Serve *s, bool on) {
         free(s->guard[i].path);
         s->guard[i] = s->guard[--s->nguard];
     }
+    plat_unlock(&s->guarding);
     seeds_free(all, n);
 #else
     (void)s;
     (void)on;
 #endif
+}
+
+/* The bytes of the source are on its disk. A guard holds a file that another seed uses already, so it is. */
+static bool settled(Serve *s, const SeedSrc *c) {
+    if (c->kind == SEED_LINK) return true;
+    bool held = false;
+    plat_lock(&s->guarding);
+    for (int i = 0; i < s->nguard && !held; i++) held = seeds_same_path(s->guard[i].path, c->place);
+    plat_unlock(&s->guarding);
+    return held || plat_seed_source_sync(c->place);
 }
 
 /* ---- the bytes for a program ------------------------------------------------------------------------------------------------------------- */
@@ -271,7 +295,7 @@ static PlatErr on_give(void *user, const PlatSeedId *id, const PlatSeedAsk *ask)
     PlatErr e = PLAT_ERR_NOT_FOUND;
     if (!blocks || !same_id(id, &r->id) || id->size != r->id.size || count != (id->size + PLAT_SEED_BLOCK - 1) / PLAT_SEED_BLOCK) goto done;
     log_open(s, r, ask->program);
-    if (r->state == SEED_GONE) { seedsdb_set_state(s->db, (int64_t)id->seed, SEED_ON); changed(s); }      /* it was only away */
+    if (r->state == SEED_GONE || seed_lost(r)) { seedsdb_set_state(s->db, (int64_t)id->seed, SEED_ON); changed(s); }      /* it was only away */
     /* a program gets the last bytes of the disk only when the user frees space */
     if (!room_for(s, r->path, r->id.size, keep_free(s) / 4)) {
         seedsdb_log(s->db, EVENT_FAILED, (int64_t)id->seed, r->path, "space", r->id.size);
@@ -368,7 +392,8 @@ static bool on_in_use(void *user, const PlatChar *dir) {
 static bool on_where(void *user, const PlatSeedId *id, PlatChar *out, int cap) {
     Serve *s = user;
     Seed *r = seedsdb_get(s->db, (int64_t)id->seed);
-    const bool ok = r && same_id(id, &r->id) && (int)wcslen(r->path) < cap;
+    /* a second link to a file that came back: a change through it has no place to go */
+    const bool ok = r && same_id(id, &r->id) && (r->state == SEED_ON || r->state == SEED_SHRINKING) && (int)wcslen(r->path) < cap;
     if (ok) wcscpy(out, r->path);
     seeds_free(r, r ? 1 : 0);
     return ok;
@@ -378,6 +403,13 @@ static void came_back(Serve *s, const Seed *r) {
     if (!seedsdb_came_back(s->db, (int64_t)r->id.seed)) return;
     seedsdb_log(s->db, EVENT_CAME_BACK, (int64_t)r->id.seed, r->path, r->program, r->id.size);
     changed(s);
+}
+
+/* An ordinary file is at the place of the seed. Is it the file that the seed was, or a different one? */
+static bool is_back(const Seed *r) {
+    PlatFileInfo i;
+    return info_at(r->path, true, &i) && !(i.attrs & (PLAT_ATTR_DIRECTORY | PLAT_ATTR_REPARSE_POINT)) &&
+           ((i.size == r->id.size && i.written == r->id.written) || plat_same_file(&i, &r->file));
 }
 
 static void do_report(Serve *s, Report *p) {
@@ -401,10 +433,17 @@ static void do_report(Serve *s, Report *p) {
             free(was);
         }
     } else if (p->did == DID_FINISH && (r->state == SEED_ON || r->state == SEED_SHRINKING)) {
-        PlatErr e = p->path ? plat_seeds_finish(s->sys, p->path, &p->id) : PLAT_ERR_NOT_FOUND;
+        PlatErr e = PLAT_ERR_NOT_FOUND;
+#ifdef _WIN32
+        if (p->path) e = plat_seeds_finish(s->sys, p->path, &p->id);
+#else
+        PlatSeedId is;                                      /* with a path, the system part put the file there already */
+        if (p->path) e = plat_seed_read(p->path, &is) ? plat_seeds_finish(s->sys, p->path, &p->id) : PLAT_ERR_SUCCESS;
+#endif
         if (e == PLAT_ERR_NOT_FOUND) {
             wchar_t *at = locate_far(s, r);
             if (at) e = plat_seeds_finish(s->sys, at, &p->id);
+            else if (is_back(r)) e = PLAT_ERR_SUCCESS;
             free(at);
         }
         if (e == PLAT_ERR_SUCCESS) {
@@ -486,7 +525,7 @@ static bool is_source(Serve *s, const wchar_t *path) {
         for (int m = 0; m < all[k].nsrc && !yes; m++) {
             const SeedSrc *c = &all[k].src[m];
             if (c->kind == SEED_LINK) continue;
-            yes = seeds_same_path(c->place, path) || (have && c->file.size == me.size && info_at(c->place, false, &i) && plat_same_file(&i, &me));
+            yes = seeds_same_path(c->place, path) || (have && plat_same_file(&c->file, &me)) || (have && c->file.size == me.size && info_at(c->place, false, &i) && plat_same_file(&i, &me));
         }
     }
     seeds_free(all, n);
@@ -500,6 +539,7 @@ static bool shrink_once(Serve *s, SeedJob *j, Watch *w, const wchar_t *path, See
     if (no) return fail(j, no == PLAT_SEED_NO_FILE ? FAULT_MISSING : FAULT_PLACE, no);
     if (!info_at(path, true, &m)) return fail(j, FAULT_MISSING, plat_last_error());
     if (m.size < SEEDS_MIN_SIZE) return fail(j, FAULT_SMALL, 0);
+    if (m.size > PLAT_SEED_MOST) return fail(j, FAULT_SYSTEM, PLAT_ERR_NOT_SUPPORTED);
     if (nsrc < 1) return fail(j, FAULT_NO_SOURCE, 0);
     if (is_source(s, path)) return fail(j, FAULT_IS_SOURCE, 0);
     PlatSeedLock *l = plat_seed_lock(path);
@@ -526,8 +566,8 @@ static bool shrink_once(Serve *s, SeedJob *j, Watch *w, const wchar_t *path, See
     /* each source is read completely. One that is not good now is not a source */
     for (int i = 0; i < nsrc; i++) {
         SeedSrc c = src[i];
-        const bool use = seedsrc_identify(&c) && (c.kind == SEED_LINK || !plat_same_file(&c.file, &a)) &&
-                         compare(w, &c, a.size, blocks, count, a.size * (uint64_t)(1 + i));
+        const bool use = (c.kind == SEED_LINK || seedsrc_lasts(c.place, path)) && seedsrc_identify(&c) && (c.kind == SEED_LINK || !plat_same_file(&c.file, &a)) &&
+                         compare(w, &c, a.size, blocks, count, a.size * (uint64_t)(1 + i)) && settled(s, &c);
         src[i] = c;
         if (plat_atomic_get(&w->stop)) goto done;
         if (use) { SeedSrc t = src[r.nsrc]; src[r.nsrc++] = src[i]; src[i] = t; }
@@ -599,9 +639,7 @@ static bool bring_back(Serve *s, SeedJob *j, Watch *w, Seed *r, uint64_t before)
     wchar_t *at = locate_far(s, r);
     if (!at) {
         /* perhaps it is an ordinary file, and the end of that work is not in the catalogue */
-        PlatFileInfo i;
-        const bool file = info_at(r->path, true, &i) && !(i.attrs & PLAT_ATTR_DIRECTORY) && i.size == r->id.size;
-        if (file) { came_back(s, r); return true; }
+        if (is_back(r)) { came_back(s, r); return true; }
         return fail(j, FAULT_MISSING, 0);
     }
     bool ok = false;
@@ -619,13 +657,25 @@ static bool bring_back(Serve *s, SeedJob *j, Watch *w, Seed *r, uint64_t before)
     return ok;
 }
 
-static void let_go(Serve *s, const wchar_t *path) {
+/* No new seed gets path as its source, and no guard holds it: until the end of this job (job), or for LET_GO_MS. */
+static bool let_go(Serve *s, const wchar_t *path, bool job) {
+    const uint64_t now = plat_ticks_ms();
+    int at = -1;
     plat_lock(&s->lock);
-    int at = 0;
-    for (int i = 0; i < countof(s->freed); i++) if (!s->freed[i].path || s->freed[i].until < s->freed[at].until) { at = i; if (!s->freed[i].path) break; }
-    free(s->freed[at].path);
-    s->freed[at] = (Free){ w_dup(path), plat_ticks_ms() + LET_GO_MS };
+    for (int i = 0; i < s->nfreed;) {
+        if (s->freed[i].until <= now) { free(s->freed[i].path); s->freed[i] = s->freed[--s->nfreed]; continue; }
+        if (seeds_same_path(s->freed[i].path, path)) at = i;
+        i++;
+    }
+    if (at < 0) {
+        Free *g = realloc(s->freed, (size_t)(s->nfreed + 1) * sizeof *g);
+        if (g) s->freed = g;
+        wchar_t *p = g ? w_dup(path) : NULL;
+        if (p) { at = s->nfreed++; s->freed[at].path = p; }
+    }
+    if (at >= 0) s->freed[at].until = job ? UINT64_MAX : now + LET_GO_MS;
     plat_unlock(&s->lock);
+    return at >= 0;
 }
 
 /* The user wants to change path: no seed needs it after this. */
@@ -634,11 +684,11 @@ static bool free_path(Serve *s, SeedJob *j, Watch *w) {
     int n;
     bool ok = true;
     uint64_t before = 0;
-    let_go(s, j->path);                                   /* no new seed gets it as its source */
-    plat_lock(&s->commit);
+    if (!let_go(s, j->path, true)) return fail(j, FAULT_SYSTEM, PLAT_ERR_NOT_ENOUGH_MEMORY);
+    plat_lock(&s->commit);                                /* a removal that works now ends first, so its seed is in the list */
     const bool read = seedsdb_all(s->db, &all, &n);
     plat_unlock(&s->commit);
-    if (!read) return fail(j, FAULT_SYSTEM, PLAT_ERR_INVALID_DATA);
+    if (!read) { let_go(s, j->path, false); return fail(j, FAULT_SYSTEM, PLAT_ERR_INVALID_DATA); }
     for (int pass = 0; pass < 2; pass++) {
         for (int i = 0; i < n && ok; i++) {
             bool uses = false, other = false;
@@ -655,7 +705,7 @@ static bool free_path(Serve *s, SeedJob *j, Watch *w) {
         }
     }
     seeds_free(all, n);
-    let_go(s, j->path);
+    let_go(s, j->path, false);
     return ok;
 }
 
@@ -700,7 +750,11 @@ static bool make_again(Serve *s, SeedJob *j) {
     if (!r) return fail(j, FAULT_MISSING, 0);
     const wchar_t *path = j->path ? j->path : r->path;
     wchar_t *there = r->state == SEED_ON ? locate(s, r) : NULL;      /* nothing tells the delete of a seed on Linux */
+    bool some = false;
+    plat_lock(&s->commit);
+    for (int k = 0; k < r->nsrc; k++) some |= r->src[k].kind == SEED_LINK || !is_freed(s, r->src[k].place);
     if (there) fail(j, FAULT_EXISTS, 0);
+    else if (!some) fail(j, FAULT_NO_SOURCE, 0);                      /* the user deletes the last one now */
     else if (info_at(path, true, &i)) fail(j, FAULT_EXISTS, 0);
     else if (!root_ready(s, path, &e)) fail(j, FAULT_SYSTEM, e);
     else {
@@ -712,6 +766,7 @@ static bool make_again(Serve *s, SeedJob *j) {
         seedsdb_set_state(s->db, j->seed, ok ? SEED_ON : SEED_GONE);
         changed(s);
     }
+    plat_unlock(&s->commit);
     free(there);
     seeds_free(r, 1);
     return ok;
@@ -754,13 +809,16 @@ static bool plant(Serve *s, SeedJob *j, Watch *w) {
 }
 
 /* The paths of the seeds again, for one seed or for a folder that has a new name. */
+static void on_again(Serve *s, const Seed *r) {
+    if (r->state == SEED_GONE || seed_lost(r)) { seedsdb_set_state(s->db, (int64_t)r->id.seed, SEED_ON); changed(s); }
+}
 static void seen(Serve *s, const wchar_t *path) {
     PlatSeedId id;
     if (path && plat_seed_read(path, &id)) {
         Seed *r = seedsdb_get(s->db, (int64_t)id.seed);
         if (r && plat_seeds_is(s->sys, path, &r->id)) {
             if (wcscmp(r->path, path)) place_set(s, r, path);
-            if (r->state == SEED_GONE) { seedsdb_set_state(s->db, (int64_t)id.seed, SEED_ON); changed(s); }
+            on_again(s, r);
         }
         seeds_free(r, r ? 1 : 0);
         return;
@@ -781,7 +839,7 @@ static void seen(Serve *s, const wchar_t *path) {
         PlatSeedId in;
         if (plat_seed_read(c, &in)) {
             Seed *r = seedsdb_get(s->db, (int64_t)in.seed);
-            if (r && wcscmp(r->path, c) && plat_seeds_is(s->sys, c, &r->id)) place_set(s, r, c);
+            if (r && plat_seeds_is(s->sys, c, &r->id)) { if (wcscmp(r->path, c)) place_set(s, r, c); on_again(s, r); }
             seeds_free(r, r ? 1 : 0);
         } else if ((e.attrs & PLAT_ATTR_DIRECTORY) && !(e.attrs & PLAT_ATTR_REPARSE_POINT)) seen(s, c);
     }
@@ -817,27 +875,51 @@ static void sources_moved(Serve *s, const wchar_t *was, const wchar_t *now) {
     seeds_free(all, n);
 }
 
-static void set_gone(Serve *s, const Seed *r) {
-    wchar_t root[1024];
-    if (!plat_drive_root(r->path, root, countof(root)) || plat_attrs(root) == PLAT_ATTR_INVALID) return;        /* the drive is away */
+/* The disk of the seed is there. A disk that is not mounted leaves an empty folder of another disk, and another stick can have the same letter. */
+static bool disk_there(const Seed *r) {
+    wchar_t dir[SEEDS_PATH], up[SEEDS_PATH];
+    PlatFileInfo i;
+    if (!path_parent(r->path, dir, countof(dir))) return false;
+    while (!info_at(dir, false, &i)) {
+        if (!path_parent(dir, up, countof(up)) || !wcscmp(up, dir)) return false;
+        wcscpy(dir, up);
+    }
+    return i.volume == r->file.volume;
+}
+
+/* The seed is not at its place. sure: it is deleted. Without a proof its sources stay protected (seed_lost): the seed can be in a folder
+ * that this did not read. */
+static void not_found(Serve *s, const Seed *r, bool sure) {
+    if (!sure && !disk_there(r)) return;
+#ifndef _WIN32
+    const uint64_t now = plat_time_now();
+    if (!sure && !seed_lost(r)) { seedsdb_set_state(s->db, (int64_t)r->id.seed, SEED_ON); seedsdb_set_lost(s->db, (int64_t)r->id.seed, now); changed(s); return; }
+    if (!sure && now < r->back + SEEDS_LOST_DAYS * DAY) return;
+#endif
     seedsdb_set_state(s->db, (int64_t)r->id.seed, SEED_GONE);
     seedsdb_log(s->db, EVENT_DELETED, (int64_t)r->id.seed, r->path, NULL, 0);
     changed(s);
 }
 
-static void look_at_all(Serve *s) {
+/* path: NULL, or only the seeds and the sources at it and below it. deleted: the user deleted path for good. */
+static void look_at_all(Serve *s, const wchar_t *path, bool deleted) {
     Seed *all;
     int n;
+    uint64_t used = 0;
     if (!seedsdb_all(s->db, &all, &n)) return;
     for (int i = 0; i < n && !ending(s); i++) {
         if (all[i].state != SEED_ON && all[i].state != SEED_BACK) continue;
-        for (int k = 0; k < all[i].nsrc; k++) look(s, &all[i], &all[i].src[k]);
+        for (int k = 0; k < all[i].nsrc; k++)
+            if (!path || (all[i].src[k].kind != SEED_LINK && seeds_below(all[i].src[k].place, path))) look(s, &all[i], &all[i].src[k]);
 #ifndef _WIN32
-        if (all[i].state != SEED_ON) continue;
-        wchar_t *at = locate_far(s, &all[i]);                    /* no event tells a move or a delete */
-        PlatFileInfo f;
-        if (!at && !info_at(all[i].path, true, &f)) set_gone(s, &all[i]);
+        if (all[i].state != SEED_ON || (path && !seeds_below(all[i].path, path))) continue;
+        wchar_t *at = deleted ? locate(s, &all[i]) : locate_some(s, &all[i], &used);      /* no event tells a move or a delete */
+        if (!at && is_back(&all[i])) came_back(s, &all[i]);
+        else if (!at) not_found(s, &all[i], deleted);
         free(at);
+#else
+        (void)deleted;                                       /* Windows tells it */
+        (void)used;
 #endif
     }
     seeds_free(all, n);
@@ -881,10 +963,19 @@ static void work_on(Serve *s, SeedJob *j) {
     case JOB_MAKE: ok = make_again(s, j); break;
     case JOB_PLANT: ok = plant(s, j, &w); break;
     case JOB_FREE: ok = j->path && free_path(s, j, &w); guards(s, seedsdb_options(s->db).guard); break;
-    case JOB_LET_GO: if (j->path) let_go(s, j->path); ok = true; guards(s, seedsdb_options(s->db).guard); break;
+    case JOB_LET_GO: ok = !j->path || let_go(s, j->path, false); guards(s, seedsdb_options(s->db).guard); break;
     case JOB_SEEN: if (j->to && j->path) sources_moved(s, j->to, j->path); seen(s, j->path); ok = true; guards(s, seedsdb_options(s->db).guard); break;
-    case JOB_FORGET: ok = seedsdb_forget(s->db, j->seed); changed(s); break;
-    case JOB_LOOK: look_at_all(s); ok = true; break;
+    case JOB_FORGET: {
+        Seed *r = seedsdb_get(s->db, j->seed);
+        wchar_t *at = r && seed_lost(r) ? locate_far(s, r) : NULL;
+        if (r && seed_lost(r) && !at) seedsdb_set_state(s->db, j->seed, SEED_GONE);       /* the user knows that it is deleted */
+        ok = seedsdb_forget(s->db, j->seed);
+        changed(s);
+        free(at);
+        seeds_free(r, r ? 1 : 0);
+        break;
+    }
+    case JOB_LOOK: look_at_all(s, j->path, j->to != NULL); ok = true; break;
     }
     if (ending(s) && !ok && !w.asked && !j->fault) { j->state = JOB_WAITS; j->done = 0; }       /* the next helper does it */
     else j->state = ok ? JOB_DONE : w.asked && !j->fault ? JOB_CANCELLED : JOB_FAILED;
@@ -917,12 +1008,13 @@ static unsigned job_thread(void *arg) {
 static void repair(Serve *s) {
     Seed *all;
     int n;
+    uint64_t used = 0;
     if (!seedsdb_all(s->db, &all, &n)) return;
     for (int i = 0; i < n && !ending(s); i++) {
         Seed *r = &all[i];
         if (r->state != SEED_ON && r->state != SEED_SHRINKING) continue;
         if (r->state == SEED_SHRINKING) plat_seeds_tidy(s->sys, r->path, &r->id);
-        wchar_t *at = locate_far(s, r);
+        wchar_t *at = locate_some(s, r, &used);
         if (at) {
             PlatErr e;
             root_ready(s, at, &e);
@@ -933,14 +1025,12 @@ static void repair(Serve *s) {
             free(at);
             continue;
         }
-        PlatFileInfo f;
-        const bool file = info_at(r->path, true, &f) && !(f.attrs & PLAT_ATTR_DIRECTORY);
-        if (r->state == SEED_SHRINKING && file) {                             /* the bytes did not go */
-            seedsdb_set_state(s->db, (int64_t)r->id.seed, SEED_FULL);
+        if (is_back(r)) {
+            if (r->state == SEED_ON) { came_back(s, r); continue; }
+            seedsdb_set_state(s->db, (int64_t)r->id.seed, SEED_FULL);         /* the bytes did not go */
             seedsdb_forget(s->db, (int64_t)r->id.seed);
             changed(s);
-        } else if (file) came_back(s, r);
-        else set_gone(s, r);
+        } else not_found(s, r, false);
     }
     seeds_free(all, n);
 }
@@ -958,15 +1048,15 @@ static void roots_release(Serve *s) {
     int n, k;
     Seed *all;
     if (!seedsdb_roots(s->db, &r, &n)) return;
+    plat_lock(&s->commit);                                /* no new seed between the list and the release */
     if (!seedsdb_all(s->db, &all, &k)) { all = NULL; k = -1; }
     for (int i = 0; i < n; i++) {
         bool used = k < 0;
         for (int m = 0; m < k && !used; m++) used = (all[m].state == SEED_ON || all[m].state == SEED_SHRINKING) && seeds_below(all[m].path, r[i]);
-        plat_lock(&s->commit);
         if (!used && plat_seeds_release(s->sys, r[i])) seedsdb_root(s->db, r[i], false);
-        plat_unlock(&s->commit);
         free(r[i]);
     }
+    plat_unlock(&s->commit);
     free(r);
     seeds_free(all, SEEDS_MAX(k, 0));
 }
@@ -1038,7 +1128,7 @@ static void serve(Serve *s, const wchar_t *wake_dir, const wchar_t *end_path) {
         const int seeds = seedsdb_count(s->db, true);
         if (seeds != 0 && signed_in != 1) signed_in = sign_in(s, true) ? 1 : -1;
         if (seeds == 0 && signed_in != 0) signed_in = sign_in(s, false) ? 0 : -1;
-        if (plat_atomic_get(&s->dirty) && !busy && now - saved > SECOND_MS) {
+        if (plat_atomic_get(&s->dirty) && now - saved > (busy ? 10 * SECOND_MS : SECOND_MS)) {      /* a long list of jobs must not wait for its copy */
             plat_atomic_set(&s->dirty, 0);
             saved = now;
             seedsdb_backup(s->db);
@@ -1050,7 +1140,7 @@ static void serve(Serve *s, const wchar_t *wake_dir, const wchar_t *end_path) {
             guards(s, seedsdb_options(s->db).guard);
             if (!busy) roots_release(s);
         }
-        if (now - looked > 86400000ull) { looked = now; look_at_all(s); }
+        if (now - looked > 86400000ull) { looked = now; look_at_all(s, NULL, false); }
         if (now - again > (s->o->again_ms ? 200u : 3600000u)) { again = now; shrink_again(s); plat_event_set(s->work[1]); }
         if (seeds || busy) idle = now;
         else if (now - idle > (s->o->idle_ms ? s->o->idle_ms : 5000)) {
@@ -1081,7 +1171,8 @@ static void serve(Serve *s, const wchar_t *wake_dir, const wchar_t *end_path) {
     for (Report *r = s->first, *next; r; r = next) { next = r->next; free(r->path); free(r); }
     for (int i = 0; i < s->nguard; i++) free(s->guard[i].path);
     free(s->guard);
-    for (int i = 0; i < countof(s->freed); i++) free(s->freed[i].path);
+    for (int i = 0; i < s->nfreed; i++) free(s->freed[i].path);
+    free(s->freed);
 }
 
 static bool paths_of(const wchar_t *state_dir, wchar_t *wake, wchar_t *lock, wchar_t *end) {

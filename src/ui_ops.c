@@ -790,6 +790,7 @@ void ui_ops_update(void) {
         sheet = ui_safety_failed(J.permanent ? UI_SAFE_DELETE : UI_SAFE_RECYCLE, (const wchar_t *const *)J.paths, errors,
                                  J.count, NULL);
     free(errors);
+    ui_seeds_changed((const wchar_t *const *)J.paths, J.count, J.permanent);
     keep_outcome(&r);
     ops_free(J.job);
     J.job = NULL;

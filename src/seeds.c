@@ -7,6 +7,7 @@
 #include <string.h>
 #include <wctype.h>
 
+#include "plat/plat_instant.h"
 #include "plat/plat_time.h"
 #include "sqlite3.h"
 #include "util.h"
@@ -192,7 +193,12 @@ static int open_file(const wchar_t *file, bool create, sqlite3 **db) {
     free(u);
     if (rc == SQLITE_OK) {
         sqlite3_busy_timeout(*db, 10000);
-        rc = sqlite3_exec(*db, "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL", NULL, NULL, NULL);
+        /* the change to WAL does not wait for another process that opens the file now */
+        for (int i = 0; i < 100; i++) {
+            rc = sqlite3_exec(*db, "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL", NULL, NULL, NULL);
+            if ((rc & 0xFF) != SQLITE_BUSY && (rc & 0xFF) != SQLITE_LOCKED) break;
+            plat_sleep(20);
+        }
     }
     int v = rc == SQLITE_OK ? version_of(*db) : -1;
     if (rc == SQLITE_OK && !v) {                          /* new, or another process makes it now */
@@ -210,42 +216,89 @@ static int open_file(const wchar_t *file, bool create, sqlite3 **db) {
 
 bool seedsdb_exists(const wchar_t *state_dir) {
     wchar_t p[SEEDS_PATH];
-    return seeds_dir(p, countof(p), state_dir, L"seeds.db") && plat_attrs(p) != PLAT_ATTR_INVALID;
+    /* the copy alone is a catalogue too: seedsdb_open makes the file from it */
+    return (seeds_dir(p, countof(p), state_dir, L"seeds.db") && plat_attrs(p) != PLAT_ATTR_INVALID) ||
+           (seeds_dir(p, countof(p), state_dir, L"seeds-copy.db") && plat_attrs(p) != PLAT_ATTR_INVALID);
 }
 
 static void add_suffix(wchar_t *out, int cap, const wchar_t *file, const wchar_t *suffix) { _snwprintf(out, (size_t)cap, L"%ls%ls", file, suffix); out[cap - 1] = 0; }
 
+/* All of from in a new file at to. False: there is no file at to. */
+static bool copy_db(sqlite3 *from, const wchar_t *to) {
+    plat_delete_file(to);
+    char *u = u8_dup_w(to);
+    sqlite3 *db = NULL;
+    bool ok = false;
+    if (u && sqlite3_open_v2(u, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL) == SQLITE_OK) {
+        sqlite3_backup *c = sqlite3_backup_init(db, "main", from, "main");
+        if (c) { ok = sqlite3_backup_step(c, -1) == SQLITE_DONE; ok &= sqlite3_backup_finish(c) == SQLITE_OK; }
+        ok = ok && sqlite3_exec(db, "PRAGMA journal_mode=DELETE", NULL, NULL, NULL) == SQLITE_OK;      /* one file, that a read-only open can read */
+        ok = ok && version_of(db) == SCHEMA && good_file(db);
+    }
+    if (sqlite3_close(db) != SQLITE_OK) ok = false;
+    free(u);
+    if (!ok) plat_delete_file(to);
+    return ok;
+}
+
+/* The catalogue is damaged or lost, and the copy is there. The copy goes to a new file first: a stop in the middle must not leave an
+ * empty catalogue, because the next backup would replace the good copy with it. The lock: the app and the helper can both see the damage.
+ * 1: the catalogue is open. 0: not now. -1: the copy is damaged too, and it has a new name. */
+static int restore(SeedsDb *d, const wchar_t *state_dir) {
+    static const wchar_t *const part[] = { L"", L"-wal", L"-shm" };
+    wchar_t p[SEEDS_PATH + 32], q[SEEDS_PATH + 32], fresh[SEEDS_PATH + 32], lock_path[SEEDS_PATH];
+    void *lock = NULL;
+    if (!seeds_dir(lock_path, countof(lock_path), state_dir, L"restore-lock")) return 0;
+    for (int i = 0; i < 200 && !lock; i++) { lock = plat_instant_lock(lock_path); if (!lock) plat_sleep(50); }
+    if (!lock) return 0;
+    int r = plat_attrs(d->file) == PLAT_ATTR_INVALID ? -1 : open_file(d->file, false, &d->db);      /* another process was first */
+    if (r < 0) {
+        char *u = u8_dup_w(d->backup);
+        sqlite3 *from = NULL;
+        add_suffix(fresh, countof(fresh), d->file, L".new");
+        bool bad = false, copied = false;
+        if (u && sqlite3_open_v2(u, &from, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK) {
+            if (good_file(from)) copied = copy_db(from, fresh);
+            else {
+                const int e = sqlite3_errcode(from) & 0xFF;      /* OK: the check itself found the damage. An other error can go away */
+                bad = e == SQLITE_CORRUPT || e == SQLITE_NOTADB || e == SQLITE_OK || e == SQLITE_DONE || e == SQLITE_ROW;
+            }
+        }
+        sqlite3_close_v2(from);
+        free(u);
+        r = 0;
+        if (bad) {
+            add_suffix(q, countof(q), d->backup, L".damaged");
+            r = plat_move(d->backup, q, PLAT_MOVE_REPLACE) ? -1 : 0;
+        } else if (copied) {
+            for (int i = 0; i < 3; i++) {                  /* an old log must not go into the new file */
+                add_suffix(p, countof(p), d->file, part[i]);
+                add_suffix(q, countof(q), d->file, L".damaged");
+                wcscat(q, part[i]);
+                if (plat_attrs(p) != PLAT_ATTR_INVALID && !plat_move(p, q, PLAT_MOVE_REPLACE)) plat_delete_file(p);
+            }
+            if (plat_move(fresh, d->file, PLAT_MOVE_WRITE_THROUGH)) r = open_file(d->file, false, &d->db) > 0;
+            else plat_delete_file(fresh);
+        }
+    }
+    plat_instant_unlock(lock);
+    return r;
+}
+
 SeedsDb *seedsdb_open(const wchar_t *state_dir, bool create, bool *restored) {
     SeedsDb *d = calloc(1, sizeof *d);
-    wchar_t dir[SEEDS_PATH], p[SEEDS_PATH + 32], q[SEEDS_PATH + 32];
+    wchar_t dir[SEEDS_PATH];
     if (restored) *restored = false;
     if (!d || !seeds_dir(dir, countof(dir), state_dir, NULL) || !seeds_dir(d->file, countof(d->file), state_dir, L"seeds.db") ||
         !seeds_dir(d->backup, countof(d->backup), state_dir, L"seeds-copy.db")) { free(d); return NULL; }
     if (create) plat_make_dirs(dir);
-    int r = open_file(d->file, create, &d->db);
-    /* the catalogue is damaged, or it is lost and the copy is there: the copy has all seeds */
-    const bool lost = !r && plat_attrs(d->file) == PLAT_ATTR_INVALID;
-    if ((r < 0 || lost) && plat_attrs(d->backup) != PLAT_ATTR_INVALID) {
-        static const wchar_t *const part[] = { L"", L"-wal", L"-shm" };
-        for (int i = 0; i < 3; i++) {
-            add_suffix(p, countof(p), d->file, part[i]);
-            add_suffix(q, countof(q), d->file, L".damaged");
-            wcscat(q, part[i]);
-            if (r < 0) plat_move(p, q, PLAT_MOVE_REPLACE);
-        }
-        sqlite3 *from = NULL, *to = NULL;
-        char *a = u8_dup_w(d->backup), *b = u8_dup_w(d->file);
-        if (a && b && sqlite3_open_v2(a, &from, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK &&
-            sqlite3_open_v2(b, &to, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL) == SQLITE_OK) {
-            sqlite3_backup *c = sqlite3_backup_init(to, "main", from, "main");
-            if (c) { sqlite3_backup_step(c, -1); sqlite3_backup_finish(c); }
-        }
-        sqlite3_close_v2(from);
-        sqlite3_close_v2(to);
-        free(a);
-        free(b);
-        r = open_file(d->file, false, &d->db);
+    /* the copy has all seeds: with a copy, a catalogue that is not there is lost and not new */
+    const bool copy = plat_attrs(d->backup) != PLAT_ATTR_INVALID, lost = copy && plat_attrs(d->file) == PLAT_ATTR_INVALID;
+    int r = lost ? -1 : open_file(d->file, create, &d->db);
+    if (r < 0 && copy) {
+        r = restore(d, state_dir);
         if (r > 0 && restored) *restored = true;
+        if (r < 0 && create) r = open_file(d->file, true, &d->db);
     }
     if (r > 0) return d;
     free(d);
@@ -266,20 +319,9 @@ int seedsdb_version(SeedsDb *d) {
 bool seedsdb_backup(SeedsDb *d) {
     wchar_t tmp[SEEDS_PATH + 32];
     add_suffix(tmp, countof(tmp), d->backup, L".new");
-    plat_delete_file(tmp);
-    char *u = u8_dup_w(tmp);
-    sqlite3 *to = NULL;
-    bool ok = false;
     plat_lock(&d->lock);
-    if (u && sqlite3_open_v2(u, &to, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL) == SQLITE_OK) {
-        sqlite3_backup *c = sqlite3_backup_init(to, "main", d->db, "main");
-        if (c) { ok = sqlite3_backup_step(c, -1) == SQLITE_DONE; ok &= sqlite3_backup_finish(c) == SQLITE_OK; }
-        if (ok) sqlite3_exec(to, "PRAGMA journal_mode=DELETE", NULL, NULL, NULL);      /* one file, that a read-only open can read */
-    }
-    if (sqlite3_close(to) != SQLITE_OK) ok = false;
-    ok = ok && plat_move(tmp, d->backup, PLAT_MOVE_REPLACE | PLAT_MOVE_WRITE_THROUGH);
+    const bool ok = copy_db(d->db, tmp) && plat_move(tmp, d->backup, PLAT_MOVE_REPLACE | PLAT_MOVE_WRITE_THROUGH);
     plat_unlock(&d->lock);
-    free(u);
     return ok;
 }
 
@@ -424,9 +466,11 @@ bool seedsdb_add(SeedsDb *d, Seed *s, const uint8_t *blocks, uint32_t count) {
 
 ONE(seedsdb_set_state, (SeedsDb *d, int64_t id, SeedState st),
     st == SEED_BACK ? run(d, "UPDATE seeds SET state=?, back=? WHERE id=?", "dii", (int)st, (int64_t)plat_time_now(), id)
+    : st == SEED_ON ? run(d, "UPDATE seeds SET state=?, back=0 WHERE id=?", "di", (int)st, id)
                     : run(d, "UPDATE seeds SET state=?, made=CASE WHEN ?=2 THEN ? ELSE made END WHERE id=?", "ddii", (int)st, (int)st, (int64_t)plat_time_now(), id))
 ONE(seedsdb_came_back, (SeedsDb *d, int64_t id),
     run(d, "UPDATE seeds SET state=3, back=? WHERE id=? AND state IN (1,2)", "ii", (int64_t)plat_time_now(), id) && sqlite3_changes(d->db) > 0)
+ONE(seedsdb_set_lost, (SeedsDb *d, int64_t id, uint64_t since), run(d, "UPDATE seeds SET back=? WHERE id=? AND state=2", "ii", (int64_t)since, id))
 ONE(seedsdb_set_file, (SeedsDb *d, int64_t id, const wchar_t *path, const PlatFileInfo *file),
     run(d, "UPDATE seeds SET path=?, key=? WHERE id=?", "wki", path, path, id) &&
     (!file || run(d, "UPDATE seeds SET volume=?, fid=?, fwritten=?, fsize=? WHERE id=?", "ibiii", (int64_t)file->volume, file->id, 16, (int64_t)file->written, (int64_t)file->size, id)))

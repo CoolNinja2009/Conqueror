@@ -46,6 +46,7 @@ typedef struct File {
     int fd;                             /* the open shell, -1 */
     int opens, writers;
     uint32_t blocks, have, wish, last;  /* wish: a program waits for this block. last: the last block that a program read */
+    bool stale;                         /* a write failed: the cache of the kernel is not the file */
     bool wished, all, feeding, whole, changed, published;     /* all: every block is needed. whole: an ordinary file from now on */
     uint32_t failed;                    /* the number of feeds that ended without all */
     PlatErr error;
@@ -108,12 +109,12 @@ static bool id_of_key(const char *s, size_t len, PlatSeedId *id) {
     if (*e++ != '-' || strlen(e) != 64) return false;
     for (int i = 0; i < 32; i++) { char two[3] = { e[i * 2], e[i * 2 + 1], 0 }; id->sha[i] = (uint8_t)strtoul(two, NULL, 16); }
     key_of(id, back);                                        /* only the one correct spelling */
-    return !strcmp(back, t) && id->size && id->size < (uint64_t)INT64_MAX;
+    return !strcmp(back, t) && id->size && id->size <= PLAT_SEED_MOST;
 }
 /* The identity in the target of a link: ".../seeds/mnt/<identity>/<name>". */
-static bool id_of_link(const char *path, PlatSeedId *id) {
+static bool id_of_link_at(int at, const char *path, PlatSeedId *id) {
     char to[PATH_MAX];
-    const ssize_t n = readlink(path, to, sizeof to - 1);
+    const ssize_t n = readlinkat(at, path, to, sizeof to - 1);
     if (n <= 0) return false;
     to[n] = 0;
     char *name = strrchr(to, '/');
@@ -123,6 +124,8 @@ static bool id_of_link(const char *path, PlatSeedId *id) {
     if (!key || key - to < 10 || strncmp(key - 10, "/seeds/mnt", 10)) return false;
     return id_of_key(key + 1, strlen(key + 1), id);
 }
+static bool id_of_link(const char *path, PlatSeedId *id) { return id_of_link_at(AT_FDCWD, path, id); }
+bool lx_seed_link(int at, const char *name) { PlatSeedId id; return id_of_link_at(at, name, &id); }
 static bool is_link_of(const char *path, const PlatSeedId *id) {
     PlatSeedId is;
     return id_of_link(path, &is) && is.seed == id->seed && !memcmp(is.sha, id->sha, 32);
@@ -432,6 +435,23 @@ static bool feed_put(void *to, uint32_t block, const void *bytes, uint32_t n) {
     return more;
 }
 
+/* The path of the file for the user, to free. NULL: a second link to a file that came back, so a change has no place to go. */
+static char *home_of(PlatSeeds *p, const File *f) {
+    wchar_t *w = malloc(PATH_MAX * sizeof *w);
+    char *at = w && p->host.where && p->host.where(p->host.user, &f->id, w, PATH_MAX) ? px_u8(w) : NULL;
+    free(w);
+    return at;
+}
+static bool can_change(PlatSeeds *p, File *f) {
+    pthread_mutex_lock(&f->lock);
+    const bool done = f->changed;
+    pthread_mutex_unlock(&f->lock);
+    char *at = done ? NULL : home_of(p, f);
+    const bool can = done || at;
+    free(at);
+    return can;
+}
+
 static void *feed(void *arg) {
     Feed d = *(Feed *)arg;
     PlatSeeds *p = d.p;
@@ -443,10 +463,14 @@ static void *feed(void *arg) {
     f->error = PLAT_ERR_SUCCESS;
     pthread_mutex_unlock(&f->lock);
     const PlatErr e = p->host.give(p->host.user, &f->id, &ask);
+    char *at = home_of(p, f);                                             /* without a place, the bytes stay only while the file is open */
+    const bool home = at != NULL;
+    free(at);
     pthread_mutex_lock(&f->lock);
     f->feeding = false;
     if (f->error != PLAT_ERR_DISK_FULL) f->error = e;
-    const bool all = f->have == f->blocks && !f->whole;
+    const bool all = home && f->have == f->blocks && !f->whole;
+    if (!home) f->all = false;
     if (all) f->whole = true;
     else if (e || f->error || p->dead) f->failed++;
     if (e) f->all = false;
@@ -506,7 +530,10 @@ static int need(PlatSeeds *p, File *f, uint32_t first, uint32_t last, bool all) 
     const uint32_t failed = f->failed;
     while (!f->whole && !p->dead) {
         int64_t missing = -1;
-        if (all) { if (f->have < f->blocks) missing = 0; }
+        if (all) {
+            if (f->have < f->blocks) missing = 0;
+            else if (!f->feeding) break;                                   /* no place for the file any more */
+        }
         for (uint32_t i = first; !all && i <= last && missing < 0; i++) if (!f->state[i]) missing = i;
         if (missing < 0 && !all) {
             pthread_cond_broadcast(&f->change);                            /* the feed reads ahead */
@@ -635,6 +662,7 @@ static void do_open(PlatSeeds *p, const struct fuse_in_header *h, const struct f
     Handle *x = f ? calloc(1, sizeof *x) : NULL;
     if (!x) { reply(p, h->unique, f ? ENOMEM : EISDIR, NULL, 0); return; }
     x->writes = (in->flags & O_ACCMODE) != O_RDONLY;
+    if (x->writes && !can_change(p, f)) { free(x); reply(p, h->unique, EROFS, NULL, 0); return; }
     pthread_mutex_lock(&p->lock);
     f->refs++;
     pthread_mutex_unlock(&p->lock);
@@ -645,6 +673,7 @@ static void do_open(PlatSeeds *p, const struct fuse_in_header *h, const struct f
         f->opens++;
         if (x->writes) f->writers++;
         if (!f->feeding) { program_of(h->pid, f->program); f->last = 0; }
+        if (f->stale) { o.open_flags &= ~(uint32_t)FOPEN_KEEP_CACHE; f->stale = false; }
     }
     pthread_mutex_unlock(&f->lock);
     if (e) { file_put(p, f, 0); free(x); }
@@ -682,7 +711,13 @@ static PlatErr finish(PlatSeeds *p, File *f, const char *path);
 static int ready_to_change(PlatSeeds *p, File *f, bool empty) {
     int e = 0;
     pthread_mutex_lock(&f->lock);
-    const bool done = f->changed;
+    bool done = f->changed;
+    pthread_mutex_unlock(&f->lock);
+    if (done) return 0;
+    char *at = home_of(p, f);
+    if (!at) return EROFS;                                                   /* the program gets an error, and not a change that nobody finds */
+    pthread_mutex_lock(&f->lock);
+    done = f->changed;
     if (!done && empty) {
         f->whole = true;
         pthread_cond_broadcast(&f->change);
@@ -691,14 +726,10 @@ static int ready_to_change(PlatSeeds *p, File *f, bool empty) {
         f->changed = !e;
     }
     pthread_mutex_unlock(&f->lock);
-    if (done || e) return e;
-    if (!empty) e = need(p, f, 0, f->blocks - 1, true);
-    if (e) return e;
+    if (!done && !e && !empty) e = need(p, f, 0, f->blocks - 1, true);
+    if (done || e) { free(at); return e; }
     hold(p, f, true);
-    wchar_t *w = malloc(PATH_MAX * sizeof *w);
-    char *at = w && p->host.where && p->host.where(p->host.user, &f->id, w, PATH_MAX) ? px_u8(w) : NULL;
-    free(w);
-    wchar_t *to = at && finish(p, f, at) == PLAT_ERR_SUCCESS ? px_wide(at) : NULL;
+    wchar_t *to = finish(p, f, at) == PLAT_ERR_SUCCESS ? px_wide(at) : NULL;
     if (to) p->host.finish(p->host.user, &f->id, to);                       /* the link is gone, so the host needs the path */
     free(to);
     free(at);
@@ -717,6 +748,11 @@ static void do_write(PlatSeeds *p, const struct fuse_in_header *h, const struct 
         const ssize_t w = pwrite(f->fd, (const char *)in + IN_WRITE + k, in->size - k, (off_t)(in->offset + k));
         if (w < 0 && errno == EINTR) continue;
         if (w <= 0) e = w ? errno : EIO; else k += (uint32_t)w;
+    }
+    if (e) {                                                                 /* the kernel keeps the new bytes in its cache, but no file has them */
+        pthread_mutex_lock(&f->lock);
+        f->stale = true;
+        pthread_mutex_unlock(&f->lock);
     }
     reply(p, h->unique, e, &o, OUT_WRITE);
 }
@@ -1133,6 +1169,15 @@ PlatErr plat_seeds_make(PlatSeeds *p, const PlatChar *path, const PlatSeedId *id
     return e;
 }
 
+/* The file has no hole. Its count of blocks can't tell this: the tables of a large file count too. */
+static bool has_all(const char *path, uint64_t size) {
+    struct stat st;
+    const int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    const bool all = fd >= 0 && !fstat(fd, &st) && (uint64_t)st.st_size == size && !fsync(fd) && lseek(fd, 0, SEEK_HOLE) == (off_t)size;
+    if (fd >= 0) close(fd);
+    return all;
+}
+
 /* After a stop between the steps of plat_seeds_shrink. */
 void plat_seeds_tidy(PlatSeeds *p, const PlatChar *path, const PlatSeedId *id) {
     PxPath u;
@@ -1145,7 +1190,7 @@ void plat_seeds_tidy(PlatSeeds *p, const PlatChar *path, const PlatSeedId *id) {
         else if (lstat(u.s, &at)) px_rename_new(temp, u.s);
         else if (is_link_of(u.s, id) && !exchange(temp, u.s)) unlink(temp);   /* the file still has its bytes: it stays a file */
     } else if (is_link_of(u.s, id) && dir_of(u.s, dir) && shell_dir(p, dir, shells) && snprintf(shell, sizeof shell, "%.3900s/%s", shells, key) < (int)sizeof shell &&
-               !lstat(shell, &st) && (uint64_t)st.st_blocks * 512 >= id->size && px_filetime(st.st_mtim.tv_sec, st.st_mtim.tv_nsec) == id->written) {
+               !lstat(shell, &st) && has_all(shell, id->size) && px_filetime(st.st_mtim.tv_sec, st.st_mtim.tv_nsec) == id->written) {
         if (!exchange(shell, u.s)) unlink(shell);                             /* no byte went */
     }
     px_path_free(&u);
@@ -1184,8 +1229,15 @@ static PlatErr publish(File *f, const char *path) {
 }
 
 static PlatErr finish(PlatSeeds *p, File *f, const char *path) {
-    struct stat st;
-    if (!is_link_of(path, &f->id)) return !lstat(path, &st) && S_ISREG(st.st_mode) ? PLAT_ERR_SUCCESS : PLAT_ERR_NOT_FOUND;
+    struct stat st, mine;
+    if (!is_link_of(path, &f->id)) {                                          /* this file is there already, or a different one */
+        pthread_mutex_lock(&f->lock);
+        const bool same = !lstat(path, &st) && S_ISREG(st.st_mode) &&
+                          (f->published || (f->fd >= 0 && !fstat(f->fd, &mine) && st.st_ino == mine.st_ino && st.st_dev == mine.st_dev) ||
+                           ((uint64_t)st.st_size == f->id.size && px_filetime(st.st_mtim.tv_sec, st.st_mtim.tv_nsec) == f->id.written));
+        pthread_mutex_unlock(&f->lock);
+        return same ? PLAT_ERR_SUCCESS : PLAT_ERR_NOT_FOUND;
+    }
     pthread_mutex_lock(&f->lock);
     const PlatErr e = f->published ? PLAT_ERR_NOT_FOUND : f->whole && f->fd >= 0 ? publish(f, path) : PLAT_ERR_NOT_READY;
     if (!e) shell_close(f);
@@ -1250,4 +1302,16 @@ PlatErr plat_seeds_fill(PlatSeeds *p, const PlatChar *path, const PlatSeedId *id
     }
     px_path_free(&u);
     return e;
+}
+
+bool plat_seed_source_sync(const PlatChar *path) {
+    PxPath u;
+    char dir[PATH_MAX];
+    if (!px_path(&u, path)) return false;
+    const int fd = open(u.s, O_RDONLY | O_CLOEXEC);
+    const bool ok = fd >= 0 && (!fsync(fd) || errno == EINVAL || errno == EROFS);      /* a file system without this call has nothing to write */
+    if (fd >= 0) close(fd);
+    if (ok && dir_of(u.s, dir)) sync_dir(dir);
+    px_path_free(&u);
+    return ok;
 }
