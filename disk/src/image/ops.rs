@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 
 use super::make::{self, Source, Target};
 use super::source::{self, Overlay};
-use super::{browse, chain, cqimg, hex, iso, protect, prune, vdisk, verify, Shared, Spec};
+use super::{browse, chain, cqimg, diff, hex, iso, protect, prune, vdisk, verify, Shared, Spec};
 use crate::job::{DiskRef, Fail, Job};
 use crate::sys;
 
@@ -29,6 +29,7 @@ pub fn operation(name: &str, serve: bool) -> Option<Run> {
         ("image_prune_plan", _) => |j| prune_images(j, false),
         ("image_prune", _) => |j| prune_images(j, true),
         ("image_protect", _) => run_protect,
+        ("image_diff", _) => run_diff,
         ("image_list", _) => list,
         ("image_extract", _) => extract,
         ("vdisk_new", _) => vdisk_new,
@@ -340,6 +341,17 @@ fn prune_images(job: &Job, run: bool) -> Result<Value, Fail> {
     }
     let secret = password(&job.args)?;
     prune::run(job, &r, job.text("plan")?, secret.as_ref().map(|p| p.as_str()), &|| job.control.paused.load(Ordering::Relaxed))
+}
+
+fn run_diff(job: &Job) -> Result<Value, Fail> {
+    job.only(&["old", "new", "part", "most"])?;
+    let open = |k: &str| -> Result<Shared, Fail> { Ok(super::open(&spec(job.args.get(k), k)?, false)?.into()) };
+    let (old, new) = (open("old")?, open("new")?);
+    let part = match job.args.get("part") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_u64().ok_or_else(|| Fail::protocol("part is not a whole number."))?),
+    };
+    diff::diff(job, old, new, part, job.num("most", 100_000)?)
 }
 
 fn run_protect(job: &Job) -> Result<Value, Fail> {

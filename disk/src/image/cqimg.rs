@@ -255,7 +255,7 @@ impl CqWriter {
         put(&mut h, 0, MAGIC);
         let g = &o.origin;
         put(&mut h, 8, &(1 + u32::from(g.parent.is_some())).to_le_bytes());
-        put(&mut h, 12, &(ENCRYPTED * u32::from(key.is_some()) | INCREMENTAL * u32::from(g.parent.is_some())).to_le_bytes());
+        put(&mut h, 12, &((ENCRYPTED * u32::from(key.is_some())) | (INCREMENTAL * u32::from(g.parent.is_some()))).to_le_bytes());
         put(&mut h, 16, &BLOCK.to_le_bytes());
         put(&mut h, 20, &o.sector.to_le_bytes());
         put(&mut h, 24, &o.size.to_le_bytes());
@@ -754,6 +754,11 @@ impl CqImage {
     /// The hash that the index keeps for a block.
     pub fn hash_of(&self, i: u64) -> [u8; 32] {
         self.entry(i).map_or([0; 32], |e| e.hash)
+    }
+
+    /// The hash of a block of 1 MiB when the image can give its bytes. Two images with the same proof have the same bytes there.
+    pub fn proof(&self, i: u64) -> Option<[u8; 32]> {
+        self.entry(i).ok().filter(|e| self.block == u64::from(BLOCK) && matches!(e.kind, UNUSED | ZEROS | DATA)).map(|e| e.hash)
     }
 
     fn cached(&self, i: u64) -> io::Result<Arc<Vec<u8>>> {

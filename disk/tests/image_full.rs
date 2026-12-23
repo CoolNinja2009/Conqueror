@@ -14,7 +14,7 @@ use serde_json::json;
 #[test]
 fn a_full_disk_leaves_the_chain_as_it_was() {
     let mut c = chain(71, 4, 9, None);
-    c.disk[3 * MIB..5 * MIB].iter_mut().enumerate().for_each(|(i, b)| *b = (i * i >> 7) as u8);
+    c.disk[3 * MIB..5 * MIB].iter_mut().enumerate().for_each(|(i, b)| *b = ((i * i) >> 7) as u8);
     let make = c.args("new.cqimg", Some("g4.cqimg"), 0);
     let join = json!({"image": c.image("g4.cqimg"), "target": {"path": c.t.path("new.cqimg"), "part_size": 1 << 20}});
     let folder = c.t.0.to_string_lossy().into_owned();

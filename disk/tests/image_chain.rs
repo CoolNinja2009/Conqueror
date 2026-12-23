@@ -292,3 +292,45 @@ fn files_come_out_of_an_incremental_image() {
         assert_eq!(&std::fs::read(Path::new(&t.path("out")).join(path.trim_start_matches('/'))).unwrap(), data, "{path}");
     }
 }
+
+/// Hostile numbers in the header and the trailer with right checksums: no panic, and never wrong bytes without an error.
+#[test]
+fn hostile_headers_of_an_incremental_image() {
+    let c = chain(13, 2, 6, None);
+    let mut rng = Rng(55);
+    for name in ["g1.cqimg", "g2.cqimg"] {
+        let data = std::fs::read(c.t.path(name)).unwrap();
+        let mut opened = 0;
+        for _ in 0..500 {
+            let mut d = data.clone();
+            for _ in 0..1 + rng.below(3) {
+                let len = d.len();
+                let at = match rng.below(3) {
+                    0 => rng.below(200),
+                    1 => rng.below(2800),
+                    _ => len as u64 - 512 + rng.below(116),
+                } as usize;
+                let (value, many) = ([0, 1, 0xFF, 0x80, rng.next() as u8][rng.below(5) as usize], [1, 2, 4, 8][rng.below(4) as usize]);
+                d.iter_mut().skip(at).take(many).for_each(|b| *b = value);
+            }
+            let end = d.len() - 512;
+            for (from, to) in [(0, 4096), (end, end + 512)] {
+                let crc = conqueror_disk::table::crc32(&d[from..to - 4]);
+                d[to - 4..to].copy_from_slice(&crc.to_le_bytes());
+            }
+            std::fs::write(c.t.path(name), &d).unwrap();
+            for open in ["g1.cqimg", "g2.cqimg"] {
+                let spec = conqueror_disk::image::Spec { path: c.t.path(open).into(), format: None, password: None };
+                let Ok(image) = conqueror_disk::image::open(&spec, false) else { continue };
+                opened += 1;
+                let want = &c.made[if open == "g1.cqimg" { 1 } else { 2 }].1;
+                let mut have = vec![0; want.len()];
+                if image.size() == want.len() as u64 && image.read_at(0, &mut have).is_ok() {
+                    assert!(have == *want, "wrong bytes without an error");
+                }
+            }
+        }
+        assert!(opened > 0);
+        std::fs::write(c.t.path(name), data).unwrap();
+    }
+}

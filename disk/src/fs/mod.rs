@@ -68,6 +68,8 @@ pub struct Extent {
 pub struct Entry {
     /// A number of the reader: the MFT record, the inode or the first cluster. `read_file` uses it.
     pub id: u64,
+    /// NTFS: how often the record was in use. A new file in an old record has another value.
+    pub seq: u16,
     /// The full path with "/" separators. The root is "/". A named stream of NTFS is "path:name".
     pub path: String,
     pub size: u64,

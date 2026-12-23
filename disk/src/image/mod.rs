@@ -17,6 +17,7 @@ use crate::job::{Fail, Job};
 pub mod browse;
 pub mod chain;
 pub mod cqimg;
+pub mod diff;
 pub mod iso;
 pub mod make;
 pub mod ops;
