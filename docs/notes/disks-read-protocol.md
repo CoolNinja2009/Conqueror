@@ -62,6 +62,8 @@ is `null`, and it is never 0 in its place.
 | `users` | yes | | `name`, `files`, `watchers`, `mount` | `count`. On Windows, `ConquerorAdmin` answers this one itself |
 | `shadow` | no | `volumes`: drive letters, for example `["C:"]` | `volume`, `path` (the device of the shadow copy) | None. The read stays in work until `read_stop`, then `ConquerorAdmin` removes its shadow copies and answers `stopped`. Windows only, and `ConquerorAdmin` answers it itself |
 | `care` | yes | `do`: "trim", "state" (`offline`, `read_only`), "sleep", "power" (`apm`, `aam`: 0 is off, 1 to 254; without them it only reads), "folder" (`folder`, `on`). "trim" and "folder" need `part` | | `apm`, `aam` after "power" (-1: the disk has no such level). `ConquerorAdmin` does this one itself (`disks_care.c`). It changes no file and no partition. The code `folder`: not an empty folder on a local NTFS drive |
+| `media_info` | no | `file`: a full path. The request has no `disk` | | What an image file is (section "Start media") |
+| `media_check` | yes | | | `uefi`, `bios`, `secure`, `reasons` (a list of texts): if a PC can start from this disk |
 
 - `smart` and `selftest`: an NVMe disk on Windows answers also without rights. The other disks give `denied`, and then the client asks for
   rights.
@@ -71,6 +73,34 @@ is `null`, and it is never 0 in its place.
 - `boot`: `fs` is "ntfs", "fat" (FAT12 and FAT16), "fat32", "exfat", "ext" or "none".
 - `who`: `part` is optional. It stops at 20,000 rows. A partition with a file system that the program cannot read gives "system".
 - `scan` with `mode` "verify": SATA, SCSI and most USB disks. An NVMe disk gives `unsupported`.
+
+## Start media
+
+The code is in `disk/src/media/`. Nothing here writes. The writes are in `disks-write-protocol.md`, section "Start media".
+
+`{"v":1,"id":7,"req":"read","op":"media_info","args":{"file":"C:\\Users\\a\\w.iso"}}` ends with `done`:
+
+| Member | Value |
+|---|---|
+| `kind` | "windows", "linux", "pi" or "other" |
+| `name`, `version`, `arch` | Texts, for example "Windows 11 Pro", "10.0.26100", "x64". An empty text: not known |
+| `label` | The name of the disc, or "" |
+| `size` | The bytes that go to a disk with `media_raw`. null: a packed file that does not tell it |
+| `file_size`, `pack` | The bytes of the file, and "none", "xz", "gz", "zst" or "zip" |
+| `uefi`, `bios`, `secure` | If a stick from this file starts. For a disc that is not `hybrid`, this is the way by files, so `bios` is false |
+| `hybrid` | true: `media_raw` can write the file as it is. It is also true for a raw image |
+| `needs_split` | true: `install.wim` is too large for FAT32. `media_windows` divides it |
+| `persist` | "casper", "debian" or null: the `kind` for `media_linux` |
+| `sum`, `sum_file` | The SHA-256 from a list next to the file (`SHA256SUMS`, `<file>.sha256` and forms like them), and the name of the list. Both can be null. The program does not compare: give `sum` as `sha256` to the writer |
+| `reasons` | Texts for `uefi`, `bios` and `secure` |
+| `by_files` | {`uefi`, `bios`, `secure`, `reasons`} of a stick that `media_files` or `media_windows` makes. null: this is not a disc image, or it is packed |
+
+The operation to offer: "windows" is `media_windows`. "pi" is `media_pi`. A `hybrid` file is `media_raw`, and with `persist` also `media_linux`. A Linux disc that
+is not `hybrid` is `media_files` when `by_files.uefi` is true. The program can read the files of a disc only when the file is not packed.
+
+`secure` tells that the start file has a signature of Microsoft. The program does not check the signature itself, and it does not know the certificates of the PC.
+
+Formats that it refuses with `unsupported`: 7z, RAR, bzip2, a ZIP with no image or more than one image, and the images of virtual machines (they go to a disk with `restore`).
 
 `speed_file` is the only operation that writes to a file system. It writes one temporary file in the folder of the request through the file system, and
 removes it at the end, also after a stop.

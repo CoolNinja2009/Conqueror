@@ -88,6 +88,63 @@ These operations change a disk without a copy. The code is in `change.rs` (the c
   If they do not fit, the EFI, MSR, recovery and BIOS boot partitions keep their sizes and the others become smaller in proportion. If that is not possible, all become smaller.
 - `cluster`: 0 lets the program choose. Other values are powers of two from 512 to 65536. `full` writes zeros over all of the partition and reads them.
 
+## Start media
+
+These operations make a stick that starts a PC or a Raspberry Pi. The code is in `media.rs` (requests, plan, run), `fatfill.rs` (FAT32 with files), `mkext4.rs` and `pi.rs`, and
+the reads are in `disk/src/media/`. `media_info` of `disks-read-protocol.md` tells which operation fits a file. The request has no `source`, no `parts` and no `options`. An
+unknown member is an error. Each operation takes 1 to 8 targets at the same time, and `loses_data` is always true.
+
+`{"v":1,"do":"plan"|"apply","op":"media_raw","file":"<full path>","sha256":"<64 hex digits>","targets":[{"path":...,"expect":{...}}],"plan":"<hash>"}`
+
+| `op` | Work | Members, also `targets`, `file` and `sha256` |
+|---|---|---|
+| `media_raw` | A hybrid ISO or a raw image as it is, also packed: `.xz`, `.gz`, `.zst`, or `.zip` with one image | |
+| `media_windows` | A FAT32 stick with the files of a Windows ISO | `label`, `scheme`, `unattend` |
+| `media_files` | The same for a Linux ISO that starts by its files | `label`, `scheme` |
+| `media_linux` | `media_raw`, and one more ext4 partition for the changes of a live system | `persist`, `kind`, `label` |
+| `media_pi` | `media_raw`, and the settings of the first start | `host`, `user`, `password`, `ssid`, `psk`, `country`, `ssh` |
+
+- `sha256` (optional): the program reads the whole file and compares it before the first write. For a packed file, it is the hash of the packed file. A difference
+  is an `error` with `check` "sha256", and the disk is not changed. The plan does not compare.
+- `label` of a FAT32 volume (optional): at most 11 characters. The default is "WINDOWS" or "LINUX".
+- `scheme` (optional): "gpt" or "mbr". The default is "gpt" for `media_windows` and "mbr" for `media_files`.
+- `unattend` (optional): the XML text of an answer file. It becomes `autounattend.xml` on the stick and replaces the one of the disc.
+- `persist`: bytes. 0 is all of the space behind the image. The least is 64 MiB. `kind`: "casper" (Ubuntu and systems like it) or "debian".
+  `label` (optional): "casper-rw", "writable" or "persistence". Without it, the program chooses by the version of the system.
+- `media_pi`: all members are optional. `user` and `password` go together. `ssid` needs `country` (two letters). `psk` has 8 to 63 characters, or 64 hex digits. Without `psk`, the network is
+  open. `ssh` is true or false. A value that is not possible is an `error` with the code `protocol` and a message for the user, without the value.
+- `password`, `psk` and `unattend` are secrets. They come as plain text on the input of the program. They are not in an event, in the plan or in the text for the hash of the
+  plan: "set" is there in their place. A caller that changes only a secret after the plan gets no `changed`. The stick gets `password` only as a SHA-512-crypt hash. It gets `psk` and
+  `unattend` as plain text, because the system there needs them.
+
+The event `plan` has the members of the other operations and these: `method` ("raw" or "files"), `size` (bytes of the content), `start` ({`uefi`, `bios`, `secure`, `reasons`} of the
+stick), `persist` ({`label`, `word`, `added`} or null) and `first_start` ("cloud-init", "custom.toml", "files" or null). `method` is there also when the file is refused, and `size` and `start` are then null.
+The kinds of `steps`: "wipe", "partition", "image", "files", "check", "persist", "first_start" and "table". `persist.added` is false when the user must add the word at the start.
+A plan of a `.gz` or `.zst` file can be slow: the program unpacks all of it one time to find the size. A `.xz` or `.zip` file tells it.
+
+`progress` has `phase` "read" (the size of a packed file, `total` is 0), "hash" (`sha256`), and "copy" and "check" with `target`.
+
+The event `done`: `seconds`, `written`, `checked`, `sha256` (the value that was compared, or null), `bad` (always empty) and `targets`: [{`path`, `written`, `checked`, `parts`, `reread`, `start`}]. `start` is the answer
+of `media_check` for the finished stick. A target that failed has `failed`: {`code`, `message`} in place of `parts`, `reread` and `start`, and `checked` of the event is then false.
+
+| Check | Meaning |
+|---|---|
+| `start`, `secure`, `bios` | What the stick starts. Never a fail: `warn` for nothing that starts, for a start file without a signature of Microsoft, and for a Windows stick, which starts only with UEFI |
+| `not_hybrid` | Fail: `media_raw` with a disc that starts only as a disc |
+| `not_disc`, `not_windows`, `not_pi` | Fail: the file is of another kind |
+| `packed` | Fail: the program reads the files of a disc only when the file is not packed |
+| `empty` | Fail: the image has no bytes |
+| `no_uefi` | Fail: the disc has no start file for UEFI |
+| `split` | Ok: `install.wim` goes to the stick in parts |
+| `wim_solid` | Fail: `install.wim` or `install.esd` is above 4 GiB and the program cannot divide it |
+| `large_file`, `names` | Fail: FAT32 cannot have a file of 4 GiB or more, or one of the names |
+| `links` | Warning: links of the disc do not go to the stick |
+| `label` | Fail: the start files look for a disc with another name than `label` |
+| `persist`, `persist_word` | Fail: the kind is another one, or the table has no free entry. Warning: the user must add the word |
+| `first_start` | Warning: a setting that this image cannot use |
+| `sector` | Fail: a raw image on a disk with sectors of 4096 bytes |
+| `size`, `twice`, `unique`, `read_only`, `system_disk`, `mounted`, `image_here` | As for the other operations |
+
 ## Events
 
 - `plan`: `op`, `plan`, `can_apply`, `loses_data`, `steps` (`n`, `kind`: "wipe", "copy", "check", "table" or "compare", `partition`, `to`,
@@ -182,6 +239,20 @@ Rules of the operations without a source:
 17. `edit`, `serial` and `format_fat32` lock only the volumes that they change. The other volumes of the disk stay in use.
 18. The disk of the running system refuses all these operations. The exception is an `edit` of a partition that the system does not use (`Facts::system_parts`).
     It refuses the EFI partition and a change of the active flag, and all of them when the facts do not tell what the system uses.
+
+Rules of the start media:
+
+19. The order on each target: the identity with the open handle, the lock, zeros over the first and the last MiB, the content, a flush, a read of all content against the SHA-256 of each
+    MiB of the source, then the FATs and folders, and last the start of the disk with sector 0 as the last sector. A stop or a failure before that leaves a disk without a table.
+20. The file is open without a permission for others to write. The plan has its size and its time. A file that changed gives `changed`.
+21. An image that is smaller than the disk: a valid GPT gets its copy at the end of the disk, and its usable range grows. A damaged GPT stays as it is.
+22. The parts of a split Windows image have at most 4,000 MiB. The program reads them back from one target, unpacks each resource and compares its SHA-1 with the lookup table. A resource
+    with LZMS compression is compared only by the SHA-256 of its bytes. The other targets are compared by the SHA-256 of each MiB, so all have the same bytes.
+23. A Windows stick starts only with UEFI. The start code for BIOS needs a test on a PC, so it is not there, and the plan says so.
+24. `media_linux` changes " quiet splash" in the start entries to the word for the changes, with the same length, and corrects `md5sum.txt` and `sha256sum.txt`. It changes nothing when
+    the disc has signatures (`.sig`) of its GRUB files.
+25. `media_pi` writes to the start partition after the check of the image and before the table. The files depend on the image: `user-data` and `network-config`, or `custom.toml`, or `userconf.txt`,
+    `ssh` and `wpa_supplicant.conf`.
 
 ## The session
 
