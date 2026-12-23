@@ -104,11 +104,12 @@ impl Job {
     /// One event. `body` is an object.
     pub fn event(&self, name: &str, body: Value) {
         let mut o = Map::new();
-        o.insert("event".into(), json!(name));
-        o.insert("id".into(), json!(self.id));
         if let Value::Object(m) = body {
             o.extend(m);
         }
+        // after the body: no member of it can take the place of these two
+        o.insert("event".into(), json!(name));
+        o.insert("id".into(), json!(self.id));
         send(&self.out, &Value::Object(o));
     }
     pub fn row(&self, body: Value) {

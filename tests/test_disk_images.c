@@ -6,6 +6,10 @@
 #include <string.h>
 
 #include "disk_images.h"
+#include "disks_read.h"
+#include "plat/plat_sync.h"
+#include "plat/plat_time.h"
+#include "util.h"
 
 #define CHECK_STR(a, b) CHECK((a) && !strcmp((a), (b)))
 #ifdef _WIN32
@@ -190,11 +194,135 @@ TEST(recent_images) {
     free(l);
 }
 
+/* ---- the real engine ------------------------------------------------------------------------------------------------------------- */
+
+static DiskReadInfo end_info;
+/* Runs one operation to its end. The rows go to `each`. The answer stays in the read. */
+static DiskRead *go(const char *op, char *args, void (*each)(const JsonNode *, void *), void *u) {
+    DiskRead *r = args ? disk_image_start(op, args, NULL) : NULL;
+    uint64_t until = plat_ticks_ms() + 60000;
+    free(args);
+    memset(&end_info, 0, sizeof end_info);
+    while (r && plat_ticks_ms() < until) {
+        disk_read_info(r, &end_info);
+        for (JsonNode *o; (o = disk_read_row(r)) != NULL; json_free(o)) if (each) each(o, u);
+        if (end_info.state >= DISK_READ_DONE) break;
+        plat_sleep(5);
+    }
+    if (end_info.state == DISK_READ_FAILED) printf("  %s: %s, %s\n", op, end_info.code, end_info.message);
+    return r;
+}
+static char *here(const wchar_t *leaf) { wchar_t p[MAX_PATH * 2]; fx_path(p, leaf); return u8_dup_w(p); }
+static void take_part(const JsonNode *o, void *u) { image_info_part(u, o); }
+static void take_name(const JsonNode *o, void *u) { const char *n = json_get_str(o, "name"); size_t k = strlen(u); snprintf((char *)u + k, 200 - k, "%s;", n ? n : "?"); }
+static bool same_file(const wchar_t *a, const wchar_t *b) {
+    wchar_t pa[MAX_PATH * 2], pb[MAX_PATH * 2];
+    fx_path(pa, a);
+    fx_path(pb, b);
+    FILE *f = _wfopen(pa, L"rb"), *g = _wfopen(pb, L"rb");
+    bool same = f && g;
+    for (int c = 0; same && c != EOF;) same = (c = fgetc(f)) == fgetc(g);
+    if (f) fclose(f);
+    if (g) fclose(g);
+    return same;
+}
+static bool convert(const wchar_t *from, const char *from_password, const wchar_t *to, ImageFormat f, const char *password) {
+    ImageAsk a;
+    char *src = here(from), *dir = here(L""), *name = NULL;
+    image_ask_init(&a);
+    image_ask_file(&a, src);
+    snprintf(a.file_password, sizeof a.file_password, "%s", from_password);
+    snprintf(a.folder, sizeof a.folder, "%s", dir);
+    name = u8_dup_w(to);
+    snprintf(a.name, sizeof a.name, "%s", name);
+    a.format = f;
+    snprintf(a.password, sizeof a.password, "%s", password);
+    snprintf(a.again, sizeof a.again, "%s", password);
+    DiskRead *r = go("image_make", image_ask_json(&a), NULL, NULL);
+    ImageEnd e = { 0 };
+    if (end_info.state == DISK_READ_DONE) image_end_read(&e, disk_read_result(r));
+    disk_read_free(r);
+    image_ask_free(&a);
+    free(src); free(dir); free(name);
+    return end_info.state == DISK_READ_DONE && e.written && e.checked && !e.bad && e.size == 6 * 1048576;
+}
+static char *about(const wchar_t *leaf, const char *password, const char *fmt) {      /* fmt: one %s for the image */
+    char *p = here(leaf), *r = image_ref_json(p, password, NULL), *a = r ? malloc(strlen(r) + strlen(fmt)) : NULL;
+    if (a) sprintf(a, fmt, r);
+    free(p); free(r);
+    return a;
+}
+
+/* The full way of the page Images: convert with a password, look, check, convert back; an ISO file, its folders and one file of it. */
+TEST(real_engine) {
+    if (!disks_can_read(false)) { printf("  no ConquerorDisk\n"); return; }
+    wchar_t p[MAX_PATH * 2];
+    fx_path(p, L"disk.img");
+    FILE *f = _wfopen(p, L"wb");
+    CHECK(f != NULL);
+    if (!f) return;
+    uint32_t v = 1;
+    for (int i = 0; i < 6 * 1048576; i++) { v = v * 1664525 + 1013904223; fputc(i / 1048576 == 2 ? 0 : v >> 24, f); }      /* one MiB is empty */
+    fclose(f);
+    CHECK(convert(L"disk.img", "", L"locked", IMAGE_CQ, "se\"cret \xC3\xA9"));
+    CHECK(convert(L"locked.cqimg", "se\"cret \xC3\xA9", L"virtual", IMAGE_VHDX, ""));
+    CHECK(convert(L"virtual.vhdx", "", L"back", IMAGE_RAW, ""));
+    CHECK(same_file(L"disk.img", L"back.img"));
+
+    ImageInfo i = { 0 };
+    DiskRead *r = go("image_info", about(L"locked.cqimg", "wrong", "{\"image\":%s}"), NULL, NULL);
+    CHECK(end_info.state == DISK_READ_FAILED && !strcmp(end_info.code, "password"));
+    disk_read_free(r);
+    r = go("image_info", about(L"locked.cqimg", "se\"cret \xC3\xA9", "{\"image\":%s}"), take_part, &i);
+    CHECK(end_info.state == DISK_READ_DONE && image_info_read(&i, disk_read_result(r)) && i.format == IMAGE_CQ && i.encrypted && i.size == 6 * 1048576 && i.sector == 512);
+    disk_read_free(r);
+    r = go("image_verify", about(L"locked.cqimg", "se\"cret \xC3\xA9", "{\"image\":%s}"), NULL, NULL);
+    CHECK(end_info.state == DISK_READ_DONE && !strcmp(json_get_str(disk_read_result(r), "result"), "ok"));
+    disk_read_free(r);
+
+    char *path = here(L"new.vhd"), *q = image_quote(path), *a = malloc(strlen(q) + 200);
+    sprintf(a, "{\"path\":%s,\"format\":\"vhd\",\"kind\":\"dynamic\",\"size\":67108864}", q);
+    disk_read_free(go("vdisk_new", a, NULL, NULL));
+    CHECK(end_info.state == DISK_READ_DONE);
+    disk_read_free(go("vdisk_resize", about(L"new.vhd", NULL, "{\"image\":%s,\"size\":134217728}"), NULL, NULL));
+    CHECK(end_info.state == DISK_READ_DONE);
+    free(path); free(q);
+
+    fx_dir(L"tree"); fx_dir(L"tree\\sub"); fx_dir(L"out");
+    fx_file(L"tree\\sub\\one.txt", "hello");
+    fx_file(L"tree\\two.txt", "two");
+    char *dir = here(L"tree"), *iso = here(L"tree.iso"), *out = here(L"out"), *qd = image_quote(dir), *qi = image_quote(iso), *qo = image_quote(out), names[200] = "";
+    a = malloc(strlen(qd) + strlen(qi) + 60);
+    sprintf(a, "{\"folder\":%s,\"path\":%s,\"label\":\"Tree\"}", qd, qi);
+    disk_read_free(go("iso_make", a, NULL, NULL));
+    CHECK(end_info.state == DISK_READ_DONE);
+    memset(&i, 0, sizeof i);
+    r = go("image_info", about(L"tree.iso", NULL, "{\"image\":%s}"), take_part, &i);
+    CHECK(end_info.state == DISK_READ_DONE && image_info_read(&i, disk_read_result(r)) && i.format == IMAGE_ISO && i.n_parts == 1);
+    disk_read_free(r);
+    char fmt[600];
+    snprintf(fmt, sizeof fmt, "{\"image\":%%s,\"part\":%d,\"folder\":\"sub\",\"from\":0,\"count\":500}", i.part[0].number);
+    disk_read_free(go("image_list", about(L"tree.iso", NULL, fmt), take_name, names));
+    CHECK_STR(names, "one.txt;");
+    a = about(L"tree.iso", NULL, "{\"image\":%s");
+    a = realloc(a, strlen(a) + strlen(qo) + 120);
+    sprintf(a + strlen(a), ",\"part\":%d,\"conflict\":\"keep_both\",\"folder\":%s,\"items\":[\"sub/one.txt\"]}", i.part[0].number, qo);
+    r = go("image_extract", a, NULL, NULL);
+    CHECK(end_info.state == DISK_READ_DONE && json_get_num(disk_read_result(r), "files", 0) == 1);
+    disk_read_free(r);
+    CHECK(same_file(L"tree\\sub\\one.txt", L"out\\one.txt"));
+    free(dir); free(iso); free(out); free(qd); free(qi); free(qo);
+    disks_session_end(5000);
+}
+
 int main(void) {
+    fx_begin(L"disk-images");
     RUN(request);
     RUN(refused);
     RUN(files);
     RUN(answers);
     RUN(recent_images);
+    RUN(real_engine);
+    fx_end();
     return TEST_EXIT();
 }

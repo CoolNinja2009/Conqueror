@@ -206,7 +206,7 @@ pub fn list(job: &Job, v: &Volume, folder: &str, from: u64, count: u64) -> Resul
         job.alive()?;
         let e = &v.tree.entries[i];
         let kind = if e.folder { "folder" } else if e.link { "link" } else if e.other { "other" } else { "file" };
-        job.row(json!({"name": short(name_of(&e.path)), "kind": kind, "size": e.size, "time": e.modified.map(|t| t.saturating_mul(1000)), "attributes": e.attributes, "id": e.id}));
+        job.row(json!({"name": short(name_of(&e.path)), "kind": kind, "size": e.size, "time": e.modified.map(|t| t.saturating_mul(1000)), "attributes": e.attributes, "file": e.id}));
     }
     Ok(json!({"total": list.len(), "fs": v.fs}))
 }

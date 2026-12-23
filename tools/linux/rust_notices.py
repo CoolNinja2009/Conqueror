@@ -14,7 +14,10 @@ with open(out, "w", encoding="utf-8") as f:
     for p in sorted(packages, key=lambda p: (p["name"], p["version"])):
         f.write("%s\n%s %s: %s\n%s\n%s\n" % ("=" * 78, p["name"], p["version"], p["license"], p.get("repository") or "", "=" * 78))
         folder = os.path.dirname(p["manifest_path"])
-        files = sorted(n for n in os.listdir(folder) if re.match(r"(LICEN[CS]E|COPYING|NOTICE|UNLICENSE)", n, re.I) and os.path.isfile(os.path.join(folder, n)))
+        # also one folder deeper: a library of another project inside the crate (zstd)
+        names = os.listdir(folder)
+        names += [os.path.join(d, n) for d in names if os.path.isdir(os.path.join(folder, d)) for n in os.listdir(os.path.join(folder, d))]
+        files = sorted(n for n in names if re.match(r"(LICEN[CS]E|COPYING|NOTICE|UNLICENSE)", os.path.basename(n), re.I) and os.path.isfile(os.path.join(folder, n)))
         for n in files:
             with open(os.path.join(folder, n), encoding="utf-8", errors="replace") as t:
                 f.write("--- %s\n%s\n\n" % (n, t.read().rstrip()))

@@ -670,6 +670,7 @@ if(WIN32)
     if(TARGET DiskReader)
         add_dependencies(test_disks_read ConquerorAdmin DiskReader)
         add_dependencies(test_copy_jobs DiskReader)
+        add_dependencies(test_disk_images DiskReader)
     endif()
     # The test also gives the arguments of the helper to the real engines (cmake/disks.cmake), for a disk that no PC has.
     set_tests_properties(disks_admin PROPERTIES TIMEOUT 300 ENVIRONMENT "CONQUEROR_TEST_ENGINES=${CMAKE_BINARY_DIR}/disks")

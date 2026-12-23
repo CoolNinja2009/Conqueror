@@ -74,7 +74,7 @@ void write_ask_disk(WriteAsk *a, const DiskInfo *d, int part) {
     a->size = copy->size;
     a->sector = copy->sector;
     a->style = copy->style;
-    for (int i = 0; i < copy->n_parts; i++) {
+    for (int i = 0; i < copy->n_parts && a->style != DISK_BLANK; i++) {      /* without a table, the disk goes over as it is */
         const DiskPartInfo *p = &copy->parts[i];
         char name[300];
         disk_part_title(p, name, sizeof name);
@@ -96,7 +96,7 @@ bool write_ask_image(WriteAsk *a, const ImageInfo *i, const char *password, int 
     a->sector = i->sector > 0 ? (uint32_t)i->sector : 512;
     a->style = !strcmp(i->style, "gpt") ? DISK_GPT : !strcmp(i->style, "mbr") ? DISK_MBR : DISK_BLANK;
     a->fixed = false;
-    for (int k = 0; k < i->n_parts; k++) {
+    for (int k = 0; k < i->n_parts && a->style != DISK_BLANK; k++) {
         const ImagePart *p = &i->part[k];
         char name[200];
         if (p->label[0]) snprintf(name, sizeof name, "%s", p->label); else snprintf(name, sizeof name, "Partition %d", p->number);

@@ -80,7 +80,7 @@ A `source` that is a disk has two more members, for `image_make` and `image_comp
 | `image_make` | `source`, `target` {`path`, `format`, `kind` ("dynamic", "fixed"), `password`, `level` (zstd 1 to 19, 0 none; default 3), `part_size`}, `mode` ("used" (default), "all"), `check` (default true), `skip_bad` (true: put kind 4 for a block that cannot be read, false: `read`) | `bad`: {`offset`, `length`} | `written`, `size`, `file_size`, `parts`, `checked`, `bad` (the number of rows), `seconds`, `hash` (BLAKE3 of all block hashes), `live` |
 | `image_verify` | `image` | `block`, `offset`, `text` for each fault (at most 1000) | `result` ("ok", "damaged"), `blocks`, `bad` |
 | `image_compare` | `image`, `source` | `offset`, `length` of each different range (at most 1000) | `same`, `different` (bytes), `live`. The ranges that the image left out as not used do not count |
-| `image_list` | `image`, `part`, `folder` ("" is the root), `from`, `count` (at most 1000) | `name`, `kind` ("file", "folder", "link", "other"), `size`, `time` (Unix ms), `attributes`, `id` | `total`, `fs` |
+| `image_list` | `image`, `part`, `folder` ("" is the root), `from`, `count` (at most 1000) | `name`, `kind` ("file", "folder", "link", "other"), `size`, `time` (Unix ms), `attributes`, `file` (its number in the file system) | `total`, `fs` |
 | `image_extract` | `image`, `part`, `items` (paths in the file system), `folder` (an existing folder), `conflict` ("skip", "keep_both") | `path`, `code`, `text` for each failure or skip | `files`, `folders`, `bytes`, `failed`, `skipped` |
 | `vdisk_new` | `path`, `format`, `kind`, `size` | | `file_size` |
 | `vdisk_resize` | `image`, `size` | | `size`. Only larger, in place, for VHD and VHDX: first the new structures, then one write of the header. A smaller size gives `unsupported` |
@@ -93,6 +93,7 @@ A `source` that is a disk has two more members, for `image_make` and `image_comp
 - The check of the free space needs the used bytes; a compressed `cqimg` image needs a third of them at the start. A full disk later gives `no_space`.
 - The size of a `vhd` or `vhdx` target is rounded up to whole sectors.
 - A file system that was not closed correctly (NTFS dirty bit, exFAT dirty bit, ext with a journal to replay) counts as fully used with `mode` "used".
+- A disc, and a disk without a partition table, has one partition with the number 0.
 - `iso_read`: `drive` is "E:" or "/dev/sr0". A process without rights also takes a file (for tests).
 - `vdisk_resize` is the one operation that writes to an existing file. It locks the file against other programs, and writes nothing before all checks pass.
 - `image_make` with an image as the source is the conversion (114, 115). A `cqimg` source with "not used" blocks gives zeros in the other formats.
