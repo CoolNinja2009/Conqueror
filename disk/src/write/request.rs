@@ -52,6 +52,8 @@ pub struct DiskReq {
     pub expect: Expect,
     /// (partition number, path): where the content of a source partition comes from.
     pub volumes: Vec<(u32, String)>,
+    /// (partition number of the caller, start): Windows numbers partitions in its own way. Empty: the numbers are those of the table.
+    pub numbers: Vec<(u32, u64)>,
 }
 
 #[derive(Debug, Clone)]
@@ -121,7 +123,7 @@ fn list<'a>(v: &'a Value, what: &str, most: usize) -> Result<&'a [Value], Fail> 
 }
 
 fn disk(v: &Value, source: bool) -> Result<DiskReq, Fail> {
-    let known: &[&str] = if source { &["path", "expect", "volumes"] } else { &["path", "expect"] };
+    let known: &[&str] = if source { &["path", "expect", "volumes", "numbers"] } else { &["path", "expect"] };
     let o = object(v, "disk", known)?;
     let e = object(&v["expect"], "expect", &["serial", "model", "size", "sector", "guid", "style", "layout"])?;
     let want = |key: &str| e.get(key).ok_or_else(|| Fail::protocol(format!("expect.{key} is missing.")));
@@ -145,7 +147,15 @@ fn disk(v: &Value, source: bool) -> Result<DiskReq, Fail> {
             volumes.push((n, text(&one["path"], "path")?));
         }
     }
-    Ok(DiskReq { path: text(&v["path"], "path")?, expect, volumes })
+    let mut numbers = Vec::new();
+    if let Some(all) = o.get("numbers") {
+        for one in list(all, "numbers", 256)? {
+            object(one, "number", &["number", "start"])?;
+            let n = u32::try_from(number(&one["number"], "number")?).map_err(|_| Fail::protocol("A partition number is too large."))?;
+            numbers.push((n, number(&one["start"], "start")?));
+        }
+    }
+    Ok(DiskReq { path: text(&v["path"], "path")?, expect, volumes, numbers })
 }
 
 pub fn parse(line: &str) -> Result<Request, Fail> {
@@ -187,7 +197,7 @@ pub fn parse(line: &str) -> Result<Request, Fail> {
         Some("compare") => Op::Compare,
         _ => return Err(Fail::protocol("Unknown operation.")),
     };
-    let s = object(&v["source"], "source", &["path", "expect", "volumes", "image", "table"])?;
+    let s = object(&v["source"], "source", &["path", "expect", "volumes", "numbers", "image", "table"])?;
     let source = match (op, s.get("image"), s.get("table")) {
         (Op::TableWrite, None, Some(t)) if s.len() == 1 => Source::Table(t.clone()),
         (Op::Restore | Op::RestorePart | Op::Compare, Some(i), None) if s.len() == 1 => Source::Image(i.clone()),

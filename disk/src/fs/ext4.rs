@@ -599,8 +599,8 @@ impl FileSystem for Ext {
     }
 
     fn clean(&self) -> bool {
-        // the journal waits for a replay (RECOVER), or the file system has errors
-        read_bytes(&*self.dev, 1024, 1024).is_ok_and(|s| u32le(&s, 96) & 4 == 0 && u16le(&s, 58) & 2 == 0)
+        // the journal waits for a replay (RECOVER), no journal and not unmounted (bit 0 of s_state is off), or the file system has errors
+        read_bytes(&*self.dev, 1024, 1024).is_ok_and(|s| u32le(&s, 96) & 4 == 0 && u16le(&s, 58) & 3 == 1)
     }
     fn label(&self) -> String {
         let s = read_bytes(&*self.dev, 1024, 1024).unwrap_or_default();

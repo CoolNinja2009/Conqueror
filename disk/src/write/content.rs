@@ -41,6 +41,8 @@ pub struct Wanted {
     pub length: u64,
     pub used: bool,
     pub clean: bool,
+    /// The source is a snapshot, or a lock keeps it still. Then the log of NTFS can have entries, and the bitmap is still correct.
+    pub settled: bool,
 }
 
 struct Fat {
@@ -148,7 +150,10 @@ impl Content {
                 let total = if u16le(&boot, 19) != 0 { u64::from(u16le(&boot, 19)) } else { u64::from(u32le(&boot, 32)) };
                 (total * u64::from(u16le(&boot, 11))).min(source)
             }
-            Some(Kind::Exfat) => u64le(&read_bytes(&*dev, 0, 512)?, 72).saturating_mul(sector).min(source),
+            Some(Kind::Exfat) => {
+                let boot = read_bytes(&*dev, 0, 512)?;
+                u64le(&boot, 72).saturating_mul(1 << boot[108].min(12)).min(source)
+            },
             Some(_) => system.as_ref().map_or(source, |s| s.layout().end().min(source)),
             None => source,
         };
@@ -185,7 +190,9 @@ impl Content {
             content.patches = fit.patches;
         } else {
             let mut ranges = vec![(0, end)];
-            if let (true, Some(s)) = (wanted.used, &system) {
+            // the map of a volume that was not closed well can miss blocks of files: copy all
+            let closed = |s: &dyn fs::FileSystem| s.clean() && (wanted.settled || kind != Some(Kind::Ntfs) || ntfs_fit::closed_well(&*dev));
+            if let Some(s) = system.as_ref().filter(|s| wanted.used && closed(&***s)) {
                 let layout = s.layout();
                 let mut used = vec![(0, layout.first), (layout.end(), source.saturating_sub(layout.end()))];
                 let read = s.used(&mut |at, n| {
