@@ -69,6 +69,10 @@ enum {
 };
 PlatLib *plat_lib_open(const PlatChar *path, uint32_t flags);
 void    *plat_lib_symbol(PlatLib *lib, const char *name);
+#ifndef _WIN32
+/* True when a library with this name is in the folders of the system. It is not loaded. */
+bool     plat_lib_present(const PlatChar *name);
+#endif
 void     plat_lib_close(PlatLib *lib);
 /* Loads libraries from System32 only, unless a call names another folder (SetDefaultDllDirectories). */
 void     plat_lib_safe_search(void);

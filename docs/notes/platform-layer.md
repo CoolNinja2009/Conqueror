@@ -4,6 +4,8 @@ Milestone 6 puts every Win32, COM and Shell call of Conqueror behind small C int
 Windows uses `src/plat/win/`. The milestone 17 preview uses `src/plat/mac/` for a subset of these interfaces.
 The Mac browser shares the command definitions and file interface. It has its own tab state and UI.
 The full Windows application still uses wide paths in many modules. See README.md for the current limits.
+Linux has all of the interface. `src/plat/posix/` has the code that macOS can also use, `src/plat/linux/` has the code for
+the kernel and the desktop of Linux, and `src/plat/sdl/` has the window, the clipboard and drag and drop.
 
 ## The rules
 
@@ -18,6 +20,15 @@ The full Windows application still uses wide paths in many modules. See README.m
    on other systems, so the interface also permits UTF-8 paths.
 5. A function of the layer that fails returns `NULL` or `false` and sets the last error (`plat_last_error()`).
    The `PLAT_ERR_*` values are the Win32 error codes on Windows, so stored codes and messages do not change.
+
+6. `wchar_t` has 32 bits on Linux. Use `plat_utf8_to_utf16` and `plat_utf16_to_utf8` for the text of the UI: they give wide
+   text on each system. Do not write a file or a pipe message from a `wchar_t` array.
+7. A separator is `PLAT_SEP` (wide), `PLAT_SEPC` (narrow) or `PLAT_SEPW` (in a literal). `check_plat` counts the lines with a
+   fixed backslash in each file. When a new line is no path (JSON, a command line), change the number in its list.
+8. In a wide print call, use `%ls` for a wide string and `%hs` for a narrow one. `check_plat` stops `%s`.
+9. A file name of Linux can have bytes that are not UTF-8. They become U+DC80 to U+DCFF in the program and the same bytes on
+   the disk again. Use `name_for_view` (`src/util.c`) to show a name.
+10. A word that is different on each system ("Recycle Bin", "Trash") comes from `src/words.h`.
 
 ## The headers
 
@@ -49,6 +60,8 @@ Each subsystem has its own header next to these, and its Windows file in `src/pl
 | `plat_player_ipc.h`, `plat_player_window.h` | the pipe between Conqueror and the player processes, and the player's window |
 | `plat_pipe_client.h` | the client side of a local service's pipe (used by `src/goz.c`) |
 | `plat_worker.h` | worker processes with a private pipe and a job object (the archive worker) |
+| `plat_font.h` | installed fonts: the file of a font, a font for a character, the icon font (Linux) |
+| `plat_apps.h` | Linux only: the applications for a type, the default application, owner and permissions |
 | `plat_ui.h` | the UI thread's COM apartment, the owner window for menus and dialogs, mouse and menu key state, display names |
 
 ## The test
@@ -58,6 +71,9 @@ folder: Unicode names, long paths (more than 400 characters, `\\?\`), hard links
 denies reading, a missing path, the watcher, threads, a process with a pipe, the environment, dates and icons. It
 does not test the clipboard, the Recycle Bin, shell actions or drag and drop, because these change the user's
 session. The `check_plat` test runs the header check under ctest.
+
+On Linux, `tests/posix/win.h` gives the fixtures of the tests the Win32 calls that they use, and
+`tests/posix/test_linux.c` tests the parts that Windows does not have.
 
 ## How to move a subsystem
 

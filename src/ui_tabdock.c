@@ -192,7 +192,7 @@ void ui_tabdock_overlay(void) {
     bare_column(.id = BARE_ID("tabdock_ghost"), .position = BARE_ABSOLUTE, .x = x, .y = y, .padding = 10, .gap = 4,
                 .max_width = 300, .radius = L.liquid ? 14.0f : 6.0f, .passthrough = true,
                 .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_CLEAR : L.bar,
-                .border = 1, .border_color = L.hairline, .shadow = L.float_shadow) {
+                .border = 1, .border_color = L.edge, .shadow = L.float_shadow) {
         bare_row(.gap = 8, .align = BARE_CENTER) {
             ui_icon(IC_FOLDER, 14, L.muted);
             bare_text(t->title, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .ellipsis = true,
@@ -209,6 +209,11 @@ void ui_tabdock_overlay(void) {
 
 void ui_tabdock_after_frame(void) {
     if (!S.to_ole) return;
+#ifndef _WIN32
+    static int frames;            /* as in ui_dnd_after_frame */
+    if (++frames < 3) { bare_wake(); return; }
+    frames = 0;
+#endif
     int i = index_of(S.uid);
     BareVec2 press = S.press;
     reset();

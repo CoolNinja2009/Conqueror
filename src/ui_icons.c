@@ -235,7 +235,7 @@ static void header(void) {
                 if (!strcmp(icons_emblem(i)->key, S.emblem)) emblem = icons_emblem(i)->label;
             snprintf(choice, sizeof choice, emblem ? "%s, %s" : "%s", icons_colour(S.colour)->label, emblem);
             bare_text(choice, .font = app.font, .size = 13, .weight = BARE_SEMIBOLD, .color = L.text, .nowrap = true);
-            bare_text("Conqueror shows this icon. Windows and other apps show the standard icon.", .font = app.font,
+            bare_text("Conqueror shows this icon. " W_OS " and other apps show the standard icon.", .font = app.font,
                       .size = 12, .color = L.faint);
         }
     }
@@ -254,7 +254,7 @@ void ui_icons_sheet(void) {
         float w = COLUMNS * CELL_W + (COLUMNS - 1) * GAP + 8 + 44;
         bare_column(.id = BARE_ID("fi_sheet"), .width = w, .padding = 22, .gap = 14, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
-                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             header();
             swatches();
             BareBox box = { .padding = 8, .radius = L.liquid ? 10.0f : 4.0f, .color = L.field, .border = 1,

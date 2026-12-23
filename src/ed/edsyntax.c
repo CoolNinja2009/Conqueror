@@ -1,4 +1,5 @@
 /* edsyntax.c: languages, the budgeted tree-sitter parse, the span cache and the symbols (edsyntax.h). */
+#include "../plat/plat_text.h"
 #include "edsyntax.h"
 #include "edsearch.h"
 #include "ed_queries.h"
@@ -55,7 +56,7 @@ static const EdLang *by_shebang(const char *line) {
         const char *start = p;
         while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') p++;
         const char *base = start;
-        for (const char *q = start; q < p; q++) if (*q == '/' || *q == '\\') base = q + 1;
+        for (const char *q = start; q < p; q++) if (plat_is_sep(*q)) base = q + 1;
         size_t n = (size_t)(p - base);
         if (n >= sizeof word) return NULL;
         memcpy(word, base, n);
@@ -79,7 +80,7 @@ static const EdLang *by_shebang(const char *line) {
 const EdLang *edlang_for(const char *name, const char *first_line) {
     const char *dot = NULL;
     for (const char *p = name; p && *p; p++) {
-        if (*p == '/' || *p == '\\') dot = NULL;
+        if (plat_is_sep(*p)) dot = NULL;
         else if (*p == '.') dot = p;
     }
     if (dot && strlen(dot) < 16) {

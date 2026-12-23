@@ -40,7 +40,7 @@ enum { IC_CLOUD = 0xE753, IC_CLOUD_OK = 0xE930, IC_CLOUD_PIN = 0xEC61, IC_SYNC =
 
 typedef enum View { V_NONE, V_BIN, V_VER } View;
 typedef enum Sheet { SH_NONE, SH_FAILED, SH_CLOSE, SH_PURGE, SH_EMPTY, SH_RESTORE } Sheet;
-typedef enum WorkKind { W_BIN, W_VER, W_PURGE, W_ADMIN, W_CLOSE, W_OPEN } WorkKind;
+typedef enum WorkKind { WK_BIN, W_VER, W_PURGE, W_ADMIN, W_CLOSE, W_OPEN } WorkKind;
 /* the steps of a restore of a version, and of the undos */
 typedef enum Phase { PH_IDLE, PH_RV_RECYCLE, PH_RV_COPY, PH_UNDO_RV, PH_UNDO_BIN } Phase;
 
@@ -134,7 +134,7 @@ static void path8(char *out, int cap, const wchar_t *path) { u8_from_w(out, cap,
 static unsigned work_main(void *arg) {
     Work *w = arg;
     switch (w->kind) {
-    case W_BIN: if (rb_list(w->a, &w->bin) < 0) w->error = PLAT_ERR_NOT_ENOUGH_MEMORY; break;
+    case WK_BIN: if (rb_list(w->a, &w->bin) < 0) w->error = PLAT_ERR_NOT_ENOUGH_MEMORY; break;
     case W_VER: if (ver_list(w->a, &w->ver) < 0) w->error = PLAT_ERR_NOT_ENOUGH_MEMORY; break;
     case W_PURGE:
         for (int i = 0; i < w->n; i++) {
@@ -212,7 +212,7 @@ static void load(void) {
     if (!w) return;
     const wchar_t *a = S.view == V_BIN ? S.under : S.item;
     if (a && !(w->a = w_dup(a))) { free(w); return; }
-    S.load = work_start(S.view == V_BIN ? W_BIN : W_VER, w);
+    S.load = work_start(S.view == V_BIN ? WK_BIN : W_VER, w);
 }
 
 static void open_view(Tab *t, View v, const wchar_t *path) {
@@ -319,7 +319,7 @@ static const char *verb_of(UiSafeOp op) {
     switch (op) {
     case UI_SAFE_COPY: return "copied";
     case UI_SAFE_MOVE: return "moved";
-    case UI_SAFE_RECYCLE: return "moved to the Recycle Bin";
+    case UI_SAFE_RECYCLE: return "moved to the " W_BIN;
     case UI_SAFE_DELETE: return "deleted";
     case UI_SAFE_RENAME: return "renamed";
     default: return "changed";
@@ -357,7 +357,7 @@ static void retry(void) {
             app_toast("It still couldn't be renamed.");
             return;   /* the sheet stays */
         }
-        if (e) { app_toast("Couldn't rename to \"%s\" (error %u).", name, e); break; }
+        if (e) { app_toast("Couldn't rename to \"%s\" (" W_ERR_TEXT ").", name, W_ERR_ARG(e)); break; }
         wchar_t parent[ADDR_MAX], now[ADDR_MAX];
         if (path_parent(S.paths[0], parent, ADDR_MAX) && path_join(now, ADDR_MAX, parent, S.target)) {
             ui_undo_rename(now, path_leaf(S.paths[0]));
@@ -375,6 +375,16 @@ static void retry(void) {
     failed_clear();
 }
 
+/* On Linux the helper refuses the Trash, because it would be the Trash of root. And root cannot read the files of an AppImage. */
+static bool admin_possible(void) {
+#ifdef _WIN32
+    return S.denied;
+#else
+    wchar_t v[8];
+    return S.denied && S.op != UI_SAFE_RECYCLE && plat_env_get(L"APPIMAGE", v, 8) == 0;
+#endif
+}
+
 /* "Try as administrator": ConquerorAdmin.exe does the operation for the items that were denied. */
 static void run_as_admin(void) {
     if (S.act) { app_toast("Wait for the last action to finish."); return; }
@@ -390,7 +400,7 @@ static void run_as_admin(void) {
     free(j.paths);
     wchar_t exe[ADDR_MAX];
     int len = plat_exe_path(exe, ADDR_MAX);
-    wchar_t *slash = len ? wcsrchr(exe, L'\\') : NULL;
+    wchar_t *slash = len ? wcsrchr(exe, PLAT_SEP) : NULL;
     Work *w = calloc(1, sizeof *w);
     if (!params || !slash || !w || (size_t)(slash - exe) + 24 >= ADDR_MAX) {
         free(params);
@@ -398,7 +408,7 @@ static void run_as_admin(void) {
         app_toast("Couldn't start the administrator step.");
         return;
     }
-    wcscpy(slash + 1, L"ConquerorAdmin.exe");
+    wcscpy(slash + 1, L"ConquerorAdmin" PLAT_EXE);
     w->exe = w_dup(exe);
     w->params = params;
     w->n = 0;
@@ -413,7 +423,7 @@ bool ui_safety_restore_admin(const wchar_t *const *bins, const wchar_t *const *t
     wchar_t **pairs = calloc((size_t)n * 2, sizeof *pairs);
     wchar_t exe[ADDR_MAX];
     int len = plat_exe_path(exe, ADDR_MAX);
-    wchar_t *slash = len ? wcsrchr(exe, L'\\') : NULL;
+    wchar_t *slash = len ? wcsrchr(exe, PLAT_SEP) : NULL;
     bool ok = w && pairs && slash && (size_t)(slash - exe) + 24 < ADDR_MAX && (w->list = calloc((size_t)n, sizeof *w->list)) != NULL;
     for (int i = 0; ok && i < n; i++) {
         pairs[i * 2] = (wchar_t *)bins[i];
@@ -424,7 +434,7 @@ bool ui_safety_restore_admin(const wchar_t *const *bins, const wchar_t *const *t
     }
     if (ok) {
         ElevJob j = { .op = ELEV_RESTORE, .paths = pairs, .count = n * 2 };
-        wcscpy(slash + 1, L"ConquerorAdmin.exe");
+        wcscpy(slash + 1, L"ConquerorAdmin" PLAT_EXE);
         w->exe = w_dup(exe);
         w->params = elev_build(&j);
         ok = w->exe && w->params;
@@ -446,10 +456,10 @@ static void restore_admin_end(Work *w) {
     int n = 0;
     for (int i = 0; back && !w->error && i < w->n; i++)
         if (plat_attrs(w->list[i]) != PLAT_ATTR_INVALID) back[n++] = w->list[i];
-    if (w->error == PLAT_ERR_CANCELLED) app_toast("The administrator step was canceled. The items stay in the Recycle Bin.");
-    else if (w->error) app_toast("Couldn't start the administrator step (error %u).", w->error);
+    if (w->error == PLAT_ERR_CANCELLED) app_toast("The administrator step was canceled. The items stay in the " W_BIN ".");
+    else if (w->error) app_toast("Couldn't start the administrator step (" W_ERR_TEXT ").", W_ERR_ARG(w->error));
     else if (n == w->n) app_toast(n == 1 ? "Restored 1 item as an administrator." : "Restored %d items as an administrator.", n);
-    else app_toast("Restored %d of %d items as an administrator. The others stay in the Recycle Bin.", n, w->n);
+    else app_toast("Restored %d of %d items as an administrator. The others stay in the " W_BIN ".", n, w->n);
     if (n && w->after) w->after(w->ctx, back, n);
     free(back);
 }
@@ -506,7 +516,7 @@ static void restore_marked(void) {
                 leaf8(name, sizeof name, it->original);
                 const char *r = reason_of(e);
                 if (r) snprintf(why, sizeof why, "\"%s\": %s.", name, r);
-                else snprintf(why, sizeof why, "\"%s\": Windows refused (error %u).", name, e);
+                else snprintf(why, sizeof why, "\"%s\": " W_OS " refused (" W_ERR_TEXT ").", name, W_ERR_ARG(e));
             }
             continue;
         }
@@ -561,7 +571,7 @@ static void open_version(const VerItem *v) {
     /* a file: a read-only copy in the temp folder, so every app can open it */
     wchar_t tmp[ADDR_MAX], dir[ADDR_MAX], name[300], to[ADDR_MAX];
     if (!plat_temp_dir(tmp, ADDR_MAX)) return;
-    _snwprintf(dir, ADDR_MAX, L"%lsConqueror versions\\%llu", tmp, (unsigned long long)now_ms());
+    _snwprintf(dir, ADDR_MAX, L"%lsConqueror versions" PLAT_SEPW L"%llu", tmp, (unsigned long long)now_ms());
     dir[ADDR_MAX - 1] = 0;
     wchar_t item_name[300];
     uint64_t when;
@@ -654,7 +664,7 @@ static void step(void) {
             S.job = NULL;
             S.phase = PH_IDLE;
             app_toast(st == OPS_ITEM_DONE ? "The item was permanently deleted, so the restore stopped."
-                                          : "Couldn't move \"%s\" to the Recycle Bin. Nothing was changed.", S.rv_name);
+                                          : "Couldn't move \"%s\" to the " W_BIN ". Nothing was changed.", S.rv_name);
             rv_clear();
             return;
         }
@@ -698,7 +708,7 @@ static void step(void) {
         S.phase = PH_IDLE;
         uint32_t e = st == OPS_ITEM_DONE && S.rv_recycled ? plat_recycle_restore(S.rv_recycled, S.rv_path) : 1;
         if (!e) app_toast("Undid the restore of \"%s\"", S.rv_name);
-        else app_toast("Couldn't undo the restore of \"%s\". The earlier item is in the Recycle Bin.", S.rv_name);
+        else app_toast("Couldn't undo the restore of \"%s\". The earlier item is in the " W_BIN ".", S.rv_name);
         rv_clear();
         if (S.view == V_VER) load();
         return;
@@ -707,8 +717,8 @@ static void step(void) {
         ops_free(S.job);
         S.job = NULL;
         S.phase = PH_IDLE;
-        if (r.done == r.count) app_toast(r.done == 1 ? "Moved 1 item back to the Recycle Bin" : "Moved %d items back to the Recycle Bin", r.done);
-        else app_toast("Moved %d of %d items back to the Recycle Bin", r.done, r.count);
+        if (r.done == r.count) app_toast(r.done == 1 ? "Moved 1 item back to the " W_BIN : "Moved %d items back to the " W_BIN, r.done);
+        else app_toast("Moved %d of %d items back to the " W_BIN, r.done, r.count);
         bin_undo_free(S.bu);
         S.bu = NULL;
         if (S.view == V_BIN) load();
@@ -726,18 +736,18 @@ static void take_act(void) {
     switch (w->kind) {
     case W_PURGE:
         if (!w->failed) app_toast(w->n == 1 ? "Deleted 1 item permanently" : "Deleted %d items permanently", w->n);
-        else app_toast("Deleted %d of %d items permanently. The rest couldn't be deleted (error %u).",
-                       w->n - w->failed, w->n, w->error);
+        else app_toast("Deleted %d of %d items permanently. The rest couldn't be deleted (" W_ERR_TEXT ").",
+                       w->n - w->failed, w->n, W_ERR_ARG(w->error));
         if (S.view == V_BIN) load();
         break;
     case W_ADMIN: {
         if (w->restore) restore_admin_end(w);
         else if (w->error == PLAT_ERR_CANCELLED) app_toast("The administrator step was canceled. Nothing was changed.");
-        else if (w->error) app_toast("Couldn't start the administrator step (error %u).", w->error);
+        else if (w->error) app_toast("Couldn't start the administrator step (" W_ERR_TEXT ").", W_ERR_ARG(w->error));
         else if (w->code) {
             const char *r = reason_of(w->code);
             if (r) app_toast("It didn't work as an administrator either because %s.", r);
-            else app_toast("It didn't work as an administrator either (error %u).", w->code);
+            else app_toast("It didn't work as an administrator either (" W_ERR_TEXT ").", W_ERR_ARG(w->code));
         } else app_toast("Done as an administrator.");
         Tab *t = active_tab();
         if (t && t->kind == LOC_DIR) tab_reload(t, true);
@@ -752,7 +762,7 @@ static void take_act(void) {
         break;
     }
     case W_OPEN:
-        if (w->error) app_toast("Couldn't make a copy to open (error %u).", w->error);
+        if (w->error) app_toast("Couldn't make a copy to open (" W_ERR_TEXT ").", W_ERR_ARG(w->error));
         else {
             plat_set_attrs(w->b, PLAT_ATTR_READONLY);
             const wchar_t *one[1] = { w->b };
@@ -1012,7 +1022,7 @@ static void bin_view(void) {
     } else {
         snprintf(sub, sizeof sub, "The items deleted from all drives");
     }
-    title_bar(IC_DELETE, "Recycle Bin", sub);
+    title_bar(IC_DELETE, W_BIN, sub);
     int m = marked();
     bool busy = S.load || S.act;
     Tab *t = active_tab();
@@ -1042,9 +1052,9 @@ static void bin_view(void) {
     bare_column(.id = BARE_ID("bin_list"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y,
                 .pad = { BIN_PAD_TOP, BIN_PAD_RIGHT, BIN_PAD_BOTTOM, BIN_PAD_LEFT }) {
         BareState ls = bare_this();
-        if (!S.loaded) empty_card(IC_REFRESH, "Reading the Recycle Bin\xE2\x80\xA6", NULL);
+        if (!S.loaded) empty_card(IC_REFRESH, "Reading the " W_BIN "\xE2\x80\xA6", NULL);
         else if (!S.bin.count)
-            empty_card(IC_DELETE, S.under ? "Nothing from this folder is in the Recycle Bin." : "The Recycle Bin is empty.", NULL);
+            empty_card(IC_DELETE, S.under ? "Nothing from this folder is in the " W_BIN "." : "The " W_BIN " is empty.", NULL);
         bare_visible(k, S.loaded ? S.bin.count : 0, ROW_H) {
             RbItem *it = &S.bin.items[k];
             char name[NAME_MAX_U8], folder[ADDR_MAX * 3], when[64], sz[32];
@@ -1082,10 +1092,10 @@ static void ver_view(void) {
     bare_row(.width = BARE_GROW, .gap = 6, .align = BARE_CENTER, .pad = { 2, 14, 6, 14 }) {
         if (S.loaded) {
             char line[200];
-            snprintf(line, sizeof line, S.ver.count == 1 ? "1 earlier version. Restore moves the current item to the Recycle "
-                                                           "Bin first."
+            snprintf(line, sizeof line, S.ver.count == 1 ? "1 earlier version. Restore moves the current item to the " W_BIN " "
+                                                           "first."
                                                          : "%d earlier versions. Restore moves the current item to the "
-                                                           "Recycle Bin first.",
+                                                           W_BIN " first.",
                      S.ver.count);
             small(line, L.muted);
         }
@@ -1099,7 +1109,7 @@ static void ver_view(void) {
         if (!S.loaded) empty_card(IC_REFRESH, "Looking for earlier versions\xE2\x80\xA6", NULL);
         else if (!S.ver.count)
             empty_card(IC_HISTORY, "There are no earlier versions.",
-                       "Windows keeps earlier versions only when restore points or File History are on.");
+                       W_OS " keeps earlier versions only when restore points or File History are on.");
         bare_visible(k, S.loaded ? S.ver.count : 0, ROW_H) {
             VerItem *v = &S.ver.items[k];
             char when[64], sz[32], src[96];
@@ -1139,7 +1149,7 @@ static void view_body(void) {
 }
 
 void ui_safety_view(void) {
-    const char *label = S.view == V_BIN ? "Recycle Bin" : "Previous versions";
+    const char *label = S.view == V_BIN ? W_BIN : "Previous versions";
     if (!L.liquid) {
         bare_column(.id = BARE_ID("safe_ws"), .width = BARE_GROW, .height = BARE_GROW, .color = L.panel,
                     .a11y = { .role = BARE_ROLE_PANE, .label = label }) {
@@ -1148,8 +1158,8 @@ void ui_safety_view(void) {
         return;
     }
     bare_column(.id = BARE_ID("safe_ws"), .width = BARE_GROW, .height = BARE_GROW, .radius = L.radius, .clip = true,
-                .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.hairline,
-                .shadow = L.float_shadow, .animate = L.panel_anim, .pad = { 6, 4, 4, 4 },
+                .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.panel_edge,
+                .shadow = L.panel_shadow, .animate = L.panel_anim, .pad = { 6, 4, 4, 4 },
                 .a11y = { .role = BARE_ROLE_PANE, .label = label }) {
         view_body();
     }
@@ -1177,7 +1187,7 @@ bool ui_safety_sheet_open(void) { return S.sheet != SH_NONE; }
                .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110))                                                     \
         bare_column(.id = BARE_ID(idv), .width = (w), .padding = 22, .gap = 10, .radius = L.liquid ? 26.0f : 8.0f,   \
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },                                            \
-                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,      \
+                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,      \
                     .shadow = L.float_shadow, .animate = L.ui)
 
 static void sheet_title(uint32_t glyph, const char *s, BareColor c) {
@@ -1197,10 +1207,10 @@ static bool escape_pressed(void) {
 
 static const char *kind_text(PlatLockerKind k) {
     switch (k) {
-    case PLAT_LOCKER_SERVICE: return "Windows service";
-    case PLAT_LOCKER_EXPLORER: return "File Explorer";
+    case PLAT_LOCKER_SERVICE: return W_OS " service";
+    case PLAT_LOCKER_EXPLORER: return W_FM;
     case PLAT_LOCKER_CONSOLE: return "Console app";
-    case PLAT_LOCKER_CRITICAL: return "Part of Windows";
+    case PLAT_LOCKER_CRITICAL: return "Part of " W_OS;
     case PLAT_LOCKER_WINDOW: return "App";
     default: return "App";
     }
@@ -1233,7 +1243,7 @@ static void lockers_box(void) {
         }
         if (S.act && S.act->kind == W_CLOSE) {
             /* Windows waits for the answer of the program; a console program can take 30 seconds to refuse */
-            para("Windows asked the app to close. This can take up to 30 seconds.", L.muted);
+            para(W_OS " asked the app to close. This can take up to 30 seconds.", L.muted);
         }
     }
 }
@@ -1254,7 +1264,7 @@ static void failed_sheet(void) {
                     leaf8(nm, sizeof nm, S.paths[i]);
                     const char *r = reason_of(S.errors[i]);
                     if (r) snprintf(line, sizeof line, "%s: %s", nm, r);
-                    else snprintf(line, sizeof line, "%s: Windows refused (error %u)", nm, S.errors[i]);
+                    else snprintf(line, sizeof line, "%s: " W_OS " refused (" W_ERR_TEXT ")", nm, W_ERR_ARG(S.errors[i]));
                     small(line, L.text);
                 }
                 if (S.n > LISTED) {
@@ -1269,9 +1279,11 @@ static void failed_sheet(void) {
                  "These apps are using the items. Close the items there or close the apps, then select Retry.", L.muted);
             lockers_box();
         }
-        if (S.denied)
-            para("Windows didn't give you permission. You can run this one operation as an administrator. "
-                 "Windows asks you first.", L.muted);
+        if (S.denied && !admin_possible())
+            para(W_OS " didn't give you permission. The owner of the items or an administrator can change the permissions.", L.muted);
+        else if (S.denied)
+            para(W_OS " didn't give you permission. You can run this one operation as an administrator. "
+                 W_OS " asks you first.", L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             if (S.info_only) {
                 bool again = ui_button(BARE_ID("safe_again"), IC_REFRESH, "Look again", true, false).clicked;
@@ -1280,7 +1292,7 @@ static void failed_sheet(void) {
                 else if (done) { S.sheet = SH_NONE; failed_clear(); }
             } else {
                 bool skip = ui_button(BARE_ID("safe_skip"), 0, "Skip", true, false).clicked;
-                bool admin = S.denied && ui_button(BARE_ID("safe_admin"), IC_SHIELD, "Try as administrator", !S.act, false).clicked;
+                bool admin = admin_possible() && ui_button(BARE_ID("safe_admin"), IC_SHIELD, "Try as administrator", !S.act, false).clicked;
                 bool again = ui_button(BARE_ID("safe_retry"), IC_REFRESH, "Retry", true, true).clicked ||
                              bare_key_pressed(BARE_KEY_ENTER);
                 if (skip) { S.sheet = SH_NONE; failed_clear(); }
@@ -1299,7 +1311,7 @@ static void close_sheet(void) {
     snprintf(title, sizeof title, "Close %s?", l->name[0] ? l->name : "the app");
     SHEET("safe_close_ask", title, 480) {
         sheet_title(IC_WARN, title, L.accent);
-        para("Windows asks the app to close, as it does when you shut down. The app can ask you to save "
+        para(W_OS " asks the app to close, as it does when you shut down. The app can ask you to save "
              "your work, or it can refuse to close. Conqueror never forces an app to close.", L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             bool cancel = ui_button(BARE_ID("safe_close_no"), 0, "Cancel", true, false).clicked;
@@ -1322,14 +1334,14 @@ static void purge_sheet(bool all) {
     if (escape_pressed()) { S.sheet = SH_NONE; return; }
     int n = all ? S.bin.count : marked();
     char title[160];
-    if (all && !S.under) snprintf(title, sizeof title, "Empty the Recycle Bin?");
+    if (all && !S.under) snprintf(title, sizeof title, "Empty the " W_BIN "?");
     else if (n == 1) snprintf(title, sizeof title, "Delete 1 item permanently?");
     else snprintf(title, sizeof title, "Delete %d items permanently?", n);
     SHEET("safe_purge", title, 480) {
         sheet_title(IC_DELETE, title, L.danger);
         char line[200];
         snprintf(line, sizeof line, "%s You cannot undo this.",
-                 all && !S.under ? "All the items in the Recycle Bin are permanently deleted." :
+                 all && !S.under ? "All the items in the " W_BIN " are permanently deleted." :
                  n == 1 ? "The item is permanently deleted." : "These items are permanently deleted.");
         para(line, L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
@@ -1351,7 +1363,7 @@ static void restore_sheet(void) {
     snprintf(title, sizeof title, "Restore \"%s\" from %s?", name, when);
     SHEET("safe_restore", title, 500) {
         sheet_title(IC_RESTORE_ITEM, title, L.accent);
-        snprintf(line, sizeof line, "The current \"%s\" goes to the Recycle Bin, and this version takes its place. "
+        snprintf(line, sizeof line, "The current \"%s\" goes to the " W_BIN ", and this version takes its place. "
                  "Ctrl+Z undoes it.", name);
         para(line, L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
@@ -1384,7 +1396,8 @@ void ui_safety_sheet(void) {
 
 bool ui_safety_cloud_here(const Tab *t) {
     if (!t || t->kind != LOC_DIR || !t->path || t->arc || t->remote) return false;
-    if (!S.cloud_dir || _wcsicmp(S.cloud_dir, t->path)) {
+    if (ui_instant_covers(t->path)) return false;   /* our own copy, not a cloud */
+    if (!S.cloud_dir || plat_path_cmp(S.cloud_dir, t->path)) {
         free(S.cloud_dir);
         S.cloud_dir = w_dup(t->path);
         S.cloud_in = plat_cloud_root(t->path);
@@ -1396,6 +1409,13 @@ void ui_safety_cloud_mark(const Tab *t, const FsEntry *e) {
     const uint32_t direct = PLAT_ATTR_PINNED | PLAT_ATTR_UNPINNED | PLAT_ATTR_RECALL_ON_DATA_ACCESS |
                             PLAT_ATTR_RECALL_ON_OPEN | PLAT_ATTR_OFFLINE;
     if (!t || t->arc || t->remote) return;
+    if (ui_instant_covers(t->path)) {   /* a file of a copy that waits for its bytes (ui_instant.c) */
+        if (!(e->attrs & (PLAT_ATTR_RECALL_ON_DATA_ACCESS | PLAT_ATTR_RECALL_ON_OPEN | PLAT_ATTR_OFFLINE))) return;
+        bare_stack(.width = 14, .height = 14, .align = BARE_CENTER, .a11y = { .role = BARE_ROLE_IMAGE, .label = "Still copying" }) {
+            ui_icon(IC_SYNC, 12, L.muted);
+        }
+        return;
+    }
     bool in_root = !(e->attrs & direct) && ui_safety_cloud_here(t);
     CloudState s = cloud_state(e->attrs, in_root);
     if (s == CLOUD_NONE) return;
@@ -1419,7 +1439,7 @@ static void pin(const wchar_t *const *items, int n, bool keep) {
     const char *what = keep ? "Always keep on this device" : "Free up space";
     if (!failed) app_toast(done == 1 ? "%s: 1 item" : "%s: %d items", what, done);
     else if (first == 376) app_toast("%s works only for files in a cloud folder, such as OneDrive.", what);
-    else app_toast("%s: %d of %d items. The rest failed (error %u).", what, done, n, first);
+    else app_toast("%s: %d of %d items. The rest failed (" W_ERR_TEXT ").", what, done, n, W_ERR_ARG(first));
     Tab *t = active_tab();
     if (t && done) tab_reload(t, true);
 }
@@ -1443,14 +1463,14 @@ bool ui_safety_run(int id, Tab *t, const wchar_t *const *items, int n, const wch
         open_view(t, V_BIN, folder);
         return true;
     case UC_RECYCLE_RESTORE: case UC_RECYCLE_PURGE: case UC_RECYCLE_EMPTY:
-        if (!ui_safety_recycle_shown() || !S.loaded) { app_toast("Open the Recycle Bin first (:recycle)."); return false; }
+        if (!ui_safety_recycle_shown() || !S.loaded) { app_toast("Open the " W_BIN " first (:recycle)."); return false; }
         if (S.act || S.load) { app_toast("Wait for the last action to finish."); return false; }
         if (id == UC_RECYCLE_RESTORE) restore_marked();
         else if (id == UC_RECYCLE_PURGE) {
             if (!marked()) { app_toast("Select the items to delete permanently."); return false; }
             S.sheet = SH_PURGE;
         } else {
-            if (!S.bin.count) { app_toast("The Recycle Bin is empty."); return false; }
+            if (!S.bin.count) { app_toast("The " W_BIN " is empty."); return false; }
             S.sheet = SH_EMPTY;
         }
         return true;

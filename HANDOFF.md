@@ -9,6 +9,63 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Milestone 22: instant files (branch `instant-files`)
+- Changed: a large copy shows all its files at once, and any program can open them before their bytes are there. New files:
+  `src/instant.c`, `src/instant_helper.c`, `src/ui_instant.c`, `src/plat/plat_instant.h`, `src/plat/win/instant.c`,
+  `src/plat/linux/instant.c`, `src/plat/posix/file_at.c`, `cmake/instant.cmake`, two test programs and
+  `tools/test_instant.py`. Paste, the transfer panel, Settings > Files, Eject, Delete, the cloud marks and the setup program
+  know these copies. The design, the results and the list of what is not tested are in `docs/plans/m22-instant-files.md`.
+- Checked, Windows: the Release build of `Conqueror` and `ConquerorInstant` without warnings, `test_instant` (9 groups), ctest
+  (see below), 40 kills of the helper, a source that goes away, and captures of the app (copy, reopen, Undo, Stop, the
+  guard for Delete, the setting on and off). The two setup macros ran in small test installers, not in the full installer.
+- Checked, Linux (Arch virtual machine, on top of `linux-port` 0c21c93): the build of `Conqueror`, `test_instant` (10 groups),
+  `test_instant_fs` (12 groups), the address and thread sanitizers, more than 40 kills, a full disk, a source and a target that
+  go away, and captures of the app (copy, reopen after a kill of the helper).
+- ctest on Windows: 59 of 59 tests pass. The tests for the network, the remote program, the context engine, the archive engine
+  and the video editor were not built in this folder and did not run. The change does not touch their files.
+- For the merge with `linux-port` (tested on 0c21c93): `git cherry-pick ae26259..instant-files` stops at three commits. The first
+  two have four small conflicts in the code. The last one has only documents: `HANDOFF.md`, and three files under `docs/notes/`
+  that `linux-port` does not have yet (`features.md`, `testing.md`, `instant-files.md`).
+  1. `CMakeLists.txt`: keep the Linux side. Add `cldapi` to the Windows library list and `instant` to the `foreach` of the tests.
+  2. `src/ui_commands.c`, `UC_DRIVE_EJECT`: keep the Linux code, and put the two lines with `ui_instant_uses_drive` before it.
+  3. `src/ui_safety.c`: keep `plat_path_cmp`, and put the line with `ui_instant_covers` before it.
+  4. `src/ui_settings.c`: keep the unit texts of Linux, and put the toggle `set_instant` before them.
+
+  Then make three additions. Put `include(cmake/instant.cmake)` at the end of `cmake/linux.cmake`. Put `"fuse.conqueror"` in the
+  list of hidden mounts in `src/plat/linux/volumes.c`. Put `ConquerorInstant` in `programs` of `packaging/linux/build.sh`, and make
+  the package `fuse3` a recommended dependency.
+- Open: see "Milestone 22" in TASKS.md. The branch is not merged into `master` and not pushed.
+
+## 2026-12-23, claude, Milestone 21, the Linux version
+- Branches: `linux-port` (from `m15-18`) and `linux` in Bare. Merged into `master` and `main` on 2026-12-23. Nothing is pushed.
+- Changed: `src/plat/posix/`, `src/plat/linux/` and `src/plat/sdl/` have the platform layer. `remote/src/unix.rs` is the Linux part of
+  `ConquerorRemote`. `packaging/linux/` makes the packages, and `tools/linux/` has the tests. The shared files use one separator and one
+  path comparison. Bare has the bridge for screen readers (`src/backend/atspi_linux.c`).
+- Added later: the redesign of Liquid and the instant files (commits of `ui-redesign-liquid` and `instant-files`).
+- Checked after the merge: Linux 70 of 70 tests, 68 of 68 with ASan and UBSan. Windows 69 of 69 tests. The packages installed and started on 15 systems in
+  containers. `docs/notes/linux-log.md` has the report, the decisions and each test.
+- Also corrected for Windows: an upload to S3, a paste into a remote folder, the refresh of a remote folder, and a sign-in with a
+  password in portable mode.
+- Open: a real computer with a real desktop and card, two PCs, a phone, KDE Wallet and Orca. The full list of gaps is in the log.
+
+## 2026-12-22, claude, New design of Liquid and a very small Compact (branch `ui-redesign-liquid`)
+- Changed: the branch `ui-redesign-liquid` of this repository and of `..\Bare`. The two branches belong together, because
+  `BareGlass` has new fields (`fade`, `level`, `slosh`, `ripple`, `liquid`) and the shaders are new.
+  - Bare: `shaders/glass.glsl` has a new model. A lens bends the edge, the lit edge is 1 pixel wide, and a slab can hold
+    liquid with two waves.
+  - `look.c`: `liquid_glass` sets the glass, and `ui_vessel` moves the liquid. The sidebar shows how full the drive is, and
+    the dock shows the progress of a copy. The files have no frame, and they scroll below the header and the dock.
+  - Theme part `density` (`normal`, `compact`) is new. Row heights can be 20. Compact 2.0 uses both.
+  - A built-in theme in the saved state now always uses the text of this version (`ui_theme_load`).
+  - `res/brand*.png` are now in Git. `.gitignore` excluded them, so other checkouts drew a green outline as the app icon.
+- Checked: the full Release build. ctest: 67 of 67 tests pass, with `check_text` and `check_plat`. Bare: 23 of 23. Captures of
+  Liquid (Opaque, Frosted, Clear; dark and light), Compact, Nexus, Ember, Paper, Normal and high contrast: folder, Home, This
+  PC, empty folder, path that does not exist, thumbnails, split view, archive, Git folder, menus, Settings and the palette.
+  Recordings of a drive change (with and without Reduced motion) and of a copy. A live window makes 200 frames per
+  second during the waves (the rate of the screen) and no frames after them.
+- Open: master and the installed app do not have this work. The owner did not see it yet. Not tested: a
+  scale other than 100%, a high load of the GPU by a game, and the Diligent renderer of Bare (changed, but not built).
+
 ## 2026-12-22, claude, Search for a headline feature
 - Changed: `docs/notes/instant-files.md` is new. It has the selected feature (files that are ready to use before their bytes
   are there), the ten candidates, the prior art, the measurements and the limits. No app code changed.

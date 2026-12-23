@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "opts.h"
+#include "picture.h"
 #include "thumbs.h"
 #include "ui.h"
 #include "vis.h"
@@ -100,7 +101,7 @@ static void fmt_time(char *out, size_t cap, double s) {
 }
 
 static const char *base_name(const char *path) {
-    const char *a = strrchr(path, '\\'), *b = strrchr(path, '/');
+    const char *a = strrchr(path, PLAT_SEPC), *b = strrchr(path, '/');
     const char *s = a > b ? a : b;
     return s ? s + 1 : path;
 }
@@ -671,6 +672,7 @@ void ui_frame(void) {
     /* the time and the bar move: a few frames a second while they show (play.c reads the clock each frame) */
     if (!P.pause && !P.idle && (show || P.pip)) bare_wake_in(show ? 0.25f : 0.5f);
     plat_playwin_hide_cursor(P.hide_cursor);
+    plat_playwin_keep_awake(!P.pause && !P.eof && !P.idle);
 
     /* a single click pauses once it's clear it wasn't the first of a double click */
     if (U.click_at > 0 && now() - U.click_at > 0.24) {
@@ -680,7 +682,8 @@ void ui_frame(void) {
     if (U.click_at > 0) bare_wake_in(0.25f);
 
     U.over_ui = false;
-    bare_stack(.id = BARE_ID("root"), .width = BARE_GROW, .height = BARE_GROW, .window_drag = P.pip) {
+    bare_stack(.id = BARE_ID("root"), .width = BARE_GROW, .height = BARE_GROW, .window_drag = P.pip,
+               .image = vis_active() ? 0 : picture_image((int)(size.x * bare_pixel_scale() + 0.5f), (int)(size.y * bare_pixel_scale() + 0.5f))) {
         vis_view(size);   /* the visualiser of an audio-only file: below all controls */
         if (P.pip) {
             pip_controls(size, show);

@@ -28,20 +28,24 @@ Contents:
 You change the appearance in the More menu of the dock, or with `:appearance`.
 
 - **Liquid** is the default and has its own design.
-  - Glass is only on things that float or navigate: the window sheet, the sidebar, the command dock, menus and
-    the command palette.
-  - Content is on flat tinted surfaces with a hairline.
+  - Glass is only on things that float: the sidebar, the active tab, the navigation buttons, the search field, the
+    window buttons, the dock, menus and sheets. It bends what is behind it at its edge.
+  - The files have no frame. They are directly on the window, and they go below the header and the dock when you scroll.
+  - The glass holds liquid. The level in the sidebar shows how full the current drive is: the accent colour,
+    amber above 85% and red above 90%. When you go to a different drive, the level moves and makes waves. After that it
+    is still. The dock fills while a copy or a move goes on. With Reduced motion, the level changes at once.
   - All text uses Inter, which is part of Bare. A name with characters that Inter does not have uses Segoe UI,
     Microsoft YaHei or Malgun Gothic. Examples are Cyrillic, Greek, CJK and Korean characters.
-  - One mark tells "here" everywhere: a thin accent rail. It slides between places in the sidebar and marks
-    selected rows.
+  - One fill in the accent colour tells "here": the current place in the sidebar and the selected rows.
   - Colour has a meaning: the accent, amber for a drive that is more than 85% full, and red for more than 90%.
-    Each known folder has its own colour. The window buttons are amber, green and red.
+    Each known folder has its own colour.
 - **Normal** uses the layout of Windows 11 File Explorer.
 - **Nexus** (`:appearance nexus`) has a dark workspace, a storage gauge, folder tiles, file cards and an Inspect
   pane.
 
-*Settings > Appearance* also has the themes Compact, Ember and Paper. You can change the accent colour, the corners and
+*Settings > Appearance* also has the themes Compact, Ember and Paper. Compact is Liquid at a very small size: rows of
+22 pixels, small text and controls, the path in place of the title, and no dock. Its commands are in the menus, the
+shortcuts and the More button next to the search field. You can change the accent colour, the corners and
 the row height, save the result as your own theme, and import or export a theme file. The format is in
 [the Theme SDK](../theme-sdk/README.md).
 
@@ -327,6 +331,12 @@ The words of these messages are in [file-ops-wording.md](file-ops-wording.md).
 
 - Copy and cut use the Windows Shell OLE data object, with Unicode paths and Shell identities where available.
   Conqueror flushes its clipboard data when it closes, so you can still paste copied files.
+- **A large copy is ready to use at once.** All its files are in the folder after a moment, with their names, sizes and
+  dates, and any program can open them. A program waits only for the parts that it reads. The other bytes follow, also
+  after you close Conqueror or restart the PC. The panel shows the progress and Stop. At the end only ordinary files are
+  left. This applies to a copy without a conflict of 32 MB or 500 files from a removable or network drive, or of 2 GB or
+  20,000 files from a fixed drive, to an NTFS drive. Settings > Files turns it off. See
+  [m22-instant-files.md](../plans/m22-instant-files.md).
 - In a folder, Paste can also save clipboard text as a UTF-8 file, or a screenshot as a PNG, with a name that you
   can edit.
 - **Add to new folder** moves the selection into a folder that you name. Search results from several parents ask

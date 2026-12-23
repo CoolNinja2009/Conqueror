@@ -8,6 +8,11 @@
 
 #include "plat_base.h"
 
+/* The full name of the local pipe `leaf`, for the functions below and for plat_file_open with PLAT_OPEN_ASYNC. Windows:
+ * "\\.\pipe\<leaf>". Linux: a socket in the runtime folder of the user. False when it does not fit. */
+enum { PLAT_PIPE_MAX = 128 };   /* a buffer of this size holds each name */
+bool plat_pipe_name(const PlatChar *leaf, PlatChar *out, int cap);
+
 typedef struct PlatPipeClient PlatPipeClient;
 
 /* True when a system service with this name is registered (running or not). Asks the service manager only. */

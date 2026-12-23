@@ -16,9 +16,9 @@
    moved, as Explorer's own pins follow it). -1 for any other folder. */
 static int place_of(const wchar_t *path) {
     for (int i = 0; i < app.place_count; i++)
-        if (!_wcsicmp(app.places[i].path, path)) return i;
+        if (!plat_path_cmp(app.places[i].path, path)) return i;
     for (int i = 0; i < app.place_count; i++)
-        if (app.places[i].def[0] && !_wcsicmp(app.places[i].def, path)) return i;
+        if (app.places[i].def[0] && !plat_path_cmp(app.places[i].def, path)) return i;
     return -1;
 }
 
@@ -30,7 +30,7 @@ static int place_by_key(const char *key) {
 
 static int place_now(const wchar_t *path) {
     for (int i = 0; i < app.place_count; i++)
-        if (!_wcsicmp(app.places[i].path, path)) return i;
+        if (!plat_path_cmp(app.places[i].path, path)) return i;
     return -1;
 }
 
@@ -78,7 +78,7 @@ static bool set_pin(Pin *p, const wchar_t *path, const char *name, int place) {
 static void name_of(const wchar_t *norm, char *name, size_t cap) {
     name[0] = 0;
     for (int i = 0; i < app.place_count && !name[0]; i++)
-        if (!_wcsicmp(app.places[i].path, norm)) snprintf(name, cap, "%s", app.places[i].name);
+        if (!plat_path_cmp(app.places[i].path, norm)) snprintf(name, cap, "%s", app.places[i].name);
     if (name[0]) return;
     wchar_t shown[PLAT_PATH_MAX];
     if (plat_ui_display_name(norm, shown, countof(shown)))
@@ -169,7 +169,7 @@ static void save(void) {
         wchar_t low[ADDR_MAX];
         wcsncpy(low, app.pins[i].path, ADDR_MAX - 1);
         low[ADDR_MAX - 1] = 0;
-        plat_lower(low, (int)wcslen(low));     /* norm_path: one row whatever the casing it was pinned in */
+        plat_path_fold(low, (int)wcslen(low));     /* norm_path: one row whatever the casing it was pinned in */
         int place = app.pins[i].place;
         char known[64];
         snprintf(known, sizeof known, "known:%s", place >= 0 && app.places[place].key ? app.places[place].key : "");
@@ -189,7 +189,7 @@ int pins_find(const wchar_t *path) {
     wchar_t norm[ADDR_MAX];
     if (!path_normalize(norm, ADDR_MAX, path)) return -1;
     for (int i = 0; i < app.pin_count; i++)
-        if (!_wcsicmp(app.pins[i].path, norm)) return i;
+        if (!plat_path_cmp(app.pins[i].path, norm)) return i;
     return -1;
 }
 
@@ -256,7 +256,7 @@ void pins_follow_places(void) {
     if (n < app.place_count) return;   /* one couldn't be read just now: try again later */
     bool changed = n != app.place_count;
     for (int i = 0; i < n && !changed; i++)
-        if (_wcsicmp(fresh[i].path, app.places[i].path)) changed = true;
+        if (plat_path_cmp(fresh[i].path, app.places[i].path)) changed = true;
     if (!changed) return;
     /* A place can also come back: Windows gave no path for it at the start. Then the indexes move, so find the
        place of each pin again by its key. The keys are fixed strings in shell.c, so they stay valid. */
@@ -273,7 +273,7 @@ void pins_follow_places(void) {
         p->glyph = glyph_of(p->path, place);
         if (place < 0) continue;
         p->glyph = app.places[place].glyph;
-        if (!_wcsicmp(p->path, app.places[place].path)) continue;
+        if (!plat_path_cmp(p->path, app.places[place].path)) continue;
         wchar_t *w = w_dup(app.places[place].path);
         if (!w) continue;
         free(p->path);

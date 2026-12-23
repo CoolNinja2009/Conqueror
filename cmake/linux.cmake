@@ -1,0 +1,81 @@
+# The Linux version: the programs and the tests. CMakeLists.txt includes this file after the libraries that all systems
+# share (Bare, SQLite, the editor, libyaml, Lua, the platform layer and splorer_core).
+
+enable_testing()
+add_custom_target(check_plat ALL
+    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/src -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_plat.cmake
+    COMMENT "Checking the rules of src/plat/" VERBATIM)
+add_dependencies(splorer_core check_plat)
+add_test(NAME check_plat COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/src
+         -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_plat.cmake)
+add_custom_target(check_text ALL
+    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/src
+            -DNSIS=${CMAKE_CURRENT_SOURCE_DIR}/cmake/NSIS.template.in -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_text.cmake
+    COMMENT "Checking the text that users read" VERBATIM)
+add_test(NAME check_text COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/src
+         -DNSIS=${CMAKE_CURRENT_SOURCE_DIR}/cmake/NSIS.template.in -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_text.cmake)
+
+add_executable(Conqueror ${conqueror_ui_sources})
+target_compile_definitions(Conqueror PRIVATE "CONQUEROR_VERSION=\"${PROJECT_VERSION}\"")
+target_compile_options(Conqueror PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(Conqueror PRIVATE splorer_core conqueror_sdl bare conq_editor)
+bare_add_shaders(Conqueror OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/src/generated/timeline_shaders.h SOURCES
+    src/shaders/timeline.glsl
+    src/shaders/timeline_resolve.glsl
+)
+
+add_executable(ConquerorPlayer src/play/play.c src/play/ui.c src/play/mpvlib.c src/play/thumbs.c src/play/opts.c src/play/picture.c)
+target_compile_options(ConquerorPlayer PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(ConquerorPlayer PRIVATE conqueror_sdl bare)
+include(cmake/vis.cmake)
+include(cmake/covers.cmake)
+include(cmake/themes.cmake)
+target_include_directories(Conqueror PRIVATE ${CMAKE_BINARY_DIR}/generated)
+include(cmake/vedit.cmake)
+
+include(cmake/linux_tests.cmake)
+# The headless tests. The list has no test of a part that only Windows has (goz, fm, dialogs).
+add_executable(ConquerorAdmin src/plat/linux/apps/admin_helper.c)      # one operation with pkexec
+target_compile_options(ConquerorAdmin PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(ConquerorAdmin PRIVATE splorer_core)
+add_dependencies(Conqueror ConquerorAdmin)
+add_executable(ConquerorOpen src/plat/linux/apps/open_helper.c)        # folders and "Show in folder" of other programs (D-Bus)
+target_compile_options(ConquerorOpen PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(ConquerorOpen PRIVATE conqueror_plat)
+add_dependencies(Conqueror ConquerorOpen)
+
+foreach(name addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg persona)
+    conqueror_test_source(test_${name} source)
+    add_executable(test_${name} ${source})
+    target_include_directories(test_${name} PRIVATE tests tests/posix)
+    target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS} -Wno-format)     # DWORD has 32 bits here
+    target_link_libraries(test_${name} PRIVATE splorer_core)
+    add_test(NAME ${name} COMMAND test_${name})
+endforeach()
+target_include_directories(test_theme PRIVATE ${CMAKE_BINARY_DIR}/generated)
+target_compile_definitions(test_theme PRIVATE "THEME_SCHEMA=\"${CMAKE_SOURCE_DIR}/docs/theme-sdk/theme.schema.json\"")
+set_tests_properties(edsyntax PROPERTIES RUN_SERIAL TRUE)      # it measures milliseconds
+set_tests_properties(clean_run PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+include(cmake/linux_archives.cmake)
+include(cmake/linux_tools.cmake)
+include(cmake/linux_rust.cmake)
+if(TARGET ConquerorArc)
+    add_dependencies(test_arc ConquerorArc)
+endif()
+conqueror_test_source(clean_stub source)
+add_executable(clean_stub ${source})
+target_include_directories(clean_stub PRIVATE tests tests/posix)
+target_link_libraries(clean_stub PRIVATE conqueror_plat)
+add_dependencies(test_clean_run clean_stub)
+add_dependencies(test_recover ConquerorAdmin)
+conqueror_test_convert(test_covers test_vis test_vis_ffmpeg test_vedit test_vedit_cut test_vedit_export vedit_fake_ffmpeg)
+target_link_libraries(vedit_fake_ffmpeg PRIVATE conqueror_plat)
+foreach(name linux fileops)
+    add_executable(test_${name} tests/posix/test_${name}.c)
+    target_include_directories(test_${name} PRIVATE tests tests/posix src/plat/posix src/plat/linux)
+    target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS} -Wno-format)
+    target_link_libraries(test_${name} PRIVATE splorer_core)
+    add_test(NAME ${name} COMMAND test_${name})
+endforeach()
+
+include(cmake/instant.cmake)      # ConquerorInstant and its tests

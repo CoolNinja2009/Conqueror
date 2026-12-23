@@ -2,12 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-/// CREATE_NO_WINDOW: a console program without a console window.
-pub const NO_WINDOW: u32 = 0x0800_0000;
-
 /// Finds a program: the variable `env` (tests), the folder of ConquerorRemote.exe (and its `tools` folder),
-/// winget's Links folders (its portable packages put a link there), then PATH.
-pub fn find(file: &str, env: &str) -> Option<PathBuf> {
+/// winget's Links folders (its portable packages put a link there) or ~/.local/bin (pipx), then PATH. `name` has no ".exe".
+pub fn find(name: &str, env: &str) -> Option<PathBuf> {
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     if let Some(p) = std::env::var_os(env).filter(|p| !p.is_empty()).map(PathBuf::from) {
         return p.is_file().then_some(p);
     }
@@ -22,10 +20,13 @@ pub fn find(file: &str, env: &str) -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("ProgramFiles") {
         dirs.push(PathBuf::from(p).join("WinGet").join("Links"));
     }
+    if let Some(h) = std::env::var_os("HOME").filter(|_| cfg!(unix)) {
+        dirs.push(PathBuf::from(h).join(".local/bin"));
+    }
     if let Some(path) = std::env::var_os("PATH") {
         dirs.extend(std::env::split_paths(&path));
     }
-    dirs.into_iter().map(|d| d.join(file)).find(|p| p.is_file())
+    dirs.into_iter().map(|d| d.join(&file)).find(|p| p.is_file())
 }
 
 /// A URL for the mark: without a user name and a password.
@@ -51,7 +52,15 @@ pub fn motw_text(host: &str, referrer: &str) -> String {
     s
 }
 
+/// Marks a file as one from the internet, with the attributes that browsers write. False on a disk without attributes.
+#[cfg(unix)]
+pub fn mark(file: &Path, host: &str, referrer: &str) -> bool {
+    let put = |name: &str, u: &str| xattr::set(file, name, clean(u).as_bytes()).is_ok();
+    file.is_file() && put("user.xdg.origin.url", host) && (referrer.is_empty() || put("user.xdg.referrer.url", referrer))
+}
+
 /// Writes Mark-of-the-Web on a file. False on a disk without alternate data streams (FAT32, exFAT).
+#[cfg(windows)]
 pub fn mark(file: &Path, host: &str, referrer: &str) -> bool {
     if !file.is_file() {
         return false;
@@ -61,14 +70,13 @@ pub fn mark(file: &Path, host: &str, referrer: &str) -> bool {
     std::fs::write(PathBuf::from(ads), motw_text(host, referrer)).is_ok()
 }
 
-/// Ends a process and all its children (yt-dlp is a launcher that starts a second process).
-pub async fn kill_tree(pid: u32) {
-    let mut c = tokio::process::Command::new("taskkill.exe");
-    c.args(["/PID", &pid.to_string(), "/T", "/F"]).creation_flags(NO_WINDOW);
-    c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    if let Ok(mut ch) = c.spawn() {
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(10), ch.wait()).await;
-    }
+/// True when a file has the mark.
+#[cfg(test)]
+pub fn marked(file: &Path) -> bool {
+    #[cfg(unix)]
+    return xattr::get(file, "user.xdg.origin.url").unwrap().is_some_and(|v| !v.is_empty());
+    #[cfg(windows)]
+    return std::fs::read_to_string(format!("{}:Zone.Identifier", file.display())).unwrap().contains("ZoneId=3");
 }
 
 #[cfg(test)]
@@ -89,10 +97,7 @@ mod tests {
         let f = d.join("a.bin");
         std::fs::write(&f, b"x").unwrap();
         if mark(&f, "https://example.com/a.bin", "") {
-            let mut ads = f.as_os_str().to_owned();
-            ads.push(":Zone.Identifier");
-            let t = std::fs::read_to_string(PathBuf::from(ads)).unwrap();
-            assert!(t.contains("ZoneId=3"));
+            assert!(marked(&f));
         }
         assert!(!mark(&d.join("none.bin"), "https://example.com/", ""));
         let _ = std::fs::remove_dir_all(&d);

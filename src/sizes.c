@@ -10,6 +10,7 @@
 #include "db.h"
 #include "ops.h"
 #include "util.h"
+#include "words.h"
 #include "plat/plat.h"
 #include "plat/plat_watch.h"
 
@@ -83,18 +84,18 @@ static wchar_t *norm_of(const wchar_t *p) {
         r[0] = r[1] = L'\\';
         memcpy(r + 2, p + 8, (n + 1) * sizeof *r);
         p = r;
-        plat_lower(r, (int)wcslen(r));
+        plat_path_fold(r, (int)wcslen(r));
         size_t k = wcslen(r);
-        while (k > 0 && (r[k - 1] == L'\\' || r[k - 1] == L'/')) r[--k] = 0;
+        while (k > 0 && plat_is_sep(r[k - 1])) r[--k] = 0;
         return r;
     }
     if (!wcsncmp(p, L"\\\\?\\", 4)) p += 4;
     wchar_t *r = _wcsdup(p);
     if (!r) return NULL;
-    for (wchar_t *c = r; *c; c++) if (*c == L'/') *c = L'\\';
-    plat_lower(r, (int)wcslen(r));
+    for (wchar_t *c = r; *c; c++) if (*c == L'/') *c = PLAT_SEP;
+    plat_path_fold(r, (int)wcslen(r));
     size_t k = wcslen(r);
-    while (k > 0 && r[k - 1] == L'\\') r[--k] = 0;
+    while (k > 0 && r[k - 1] == PLAT_SEP) r[--k] = 0;
     return r;
 }
 
@@ -102,7 +103,7 @@ static wchar_t *norm_of(const wchar_t *p) {
 static bool norm_inside(const wchar_t *dir, const wchar_t *path, bool same_too) {
     size_t n = wcslen(dir);
     if (wcsncmp(dir, path, n)) return false;
-    return path[n] == L'\\' || (same_too && path[n] == 0);
+    return path[n] == PLAT_SEP || (same_too && path[n] == 0);
 }
 
 /* ---- hash tables ---- */
@@ -388,11 +389,7 @@ static bool root_present(const wchar_t *path) {
     wchar_t root[PLAT_PATH_MAX];
     const wchar_t *p = path;
     if (!wcsncmp(p, L"\\\\?\\", 4) && wcsncmp(p, L"\\\\?\\UNC\\", 8)) p += 4;
-    if (p[0] && p[1] == L':') {
-        _snwprintf(root, PLAT_PATH_MAX, L"%lc:\\", p[0]);
-        return plat_attrs(root) != PLAT_ATTR_INVALID;
-    }
-    return true;
+    return !plat_drive_root(p, root, PLAT_PATH_MAX) || plat_attrs(root) != PLAT_ATTR_INVALID;
 }
 
 static unsigned worker(void *arg) {
@@ -502,7 +499,7 @@ static int stale_up(const wchar_t *norm, uint64_t now) {
     for (;;) {
         Entry *e = find_norm(p);
         if (e) { mark_stale(e, now); n++; }
-        wchar_t *cut = wcsrchr(p, L'\\');
+        wchar_t *cut = wcsrchr(p, PLAT_SEP);
         if (!cut) break;
         *cut = 0;
         if (!*p) break;
@@ -549,12 +546,12 @@ static void watch_records(Watch *w, bool overflow) {
         wchar_t *full = malloc((dn + (size_t)len + 2) * sizeof *full);
         if (full) {
             memcpy(full, w->norm, dn * sizeof *full);
-            full[dn] = L'\\';
+            full[dn] = PLAT_SEP;
             memcpy(full + dn + 1, name, (size_t)len * sizeof *full);
             full[dn + 1 + (size_t)len] = 0;
-            plat_lower(full + dn + 1, len);
+            plat_path_fold(full + dn + 1, len);
             /* The parent of the item that changed, and every folder above it. */
-            wchar_t *cut = wcsrchr(full, L'\\');
+            wchar_t *cut = wcsrchr(full, PLAT_SEP);
             if (cut) *cut = 0;
             stale_up(full, now);
             free(full);
@@ -703,8 +700,8 @@ SizePlace sizes_place(const wchar_t *dir) {
     plat_unlock(&S.lock);
 
     SizePlace place = SIZE_PLACE_ON_DEMAND;
-    if (n[0] && n[1] == L':' && (n[2] == 0 || n[2] == L'\\')) {
-        wchar_t root[4] = { n[0], L':', L'\\', 0 };
+    wchar_t root[PLAT_PATH_MAX];
+    if (plat_drive_root(dir, root, PLAT_PATH_MAX)) {
         if (plat_drive_type(root) == PLAT_DRIVE_FIXED) place = SIZE_PLACE_LOCAL;
         if (place == SIZE_PLACE_LOCAL) {
             plat_lock(&S.lock);
@@ -895,7 +892,7 @@ static int root_cmp(const void *a, const void *b) {
     const Root *x = a, *y = b;
     const wchar_t *p = x->norm, *q = y->norm;
     for (;; p++, q++) {
-        wchar_t c = *p == L'\\' ? 1 : *p, d = *q == L'\\' ? 1 : *q;
+        wchar_t c = *p == PLAT_SEP ? 1 : *p, d = *q == PLAT_SEP ? 1 : *q;
         if (c != d) return c < d ? -1 : 1;
         if (!c) break;
     }
@@ -1016,7 +1013,7 @@ void sizes_tooltip_text(const char *folder, const SizeInfo *s, char *out, int ca
     else
         snprintf(out, (size_t)cap,
                  "%s\n%s\nExact size: %s bytes\n%s %s, %s %s\nCalculation time: %s\n%s%s\nCounts every listed file "
-                 "inside. A file with several hard links counts once for each name. Junction and symlink folders "
+                 "inside. A file with several hard links counts once for each name. " W_LINK_FOLDERS " "
                  "aren't followed or counted.",
                  folder, size, bytes, files, s->files == 1 ? "file" : "files", folders,
                  s->folders == 1 ? "folder" : "folders", took, state, off);

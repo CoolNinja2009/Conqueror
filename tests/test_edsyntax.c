@@ -214,7 +214,9 @@ static bool same_spans(EdSyntax *a, EdSyntax *b, Doc *d) {
     EdSpan x[512], y[512];
     for (int line = 0; line < d->lines; line++) {
         int n = edsyntax_spans(a, &t, line, x, 512), m = edsyntax_spans(b, &t, line, y, 512);
-        if (n != m || memcmp(x, y, sizeof x[0] * (size_t)n)) {
+        bool same = n == m;
+        for (int i = 0; same && i < n; i++) same = x[i].start == y[i].start && x[i].end == y[i].end && x[i].tok == y[i].tok;
+        if (!same) {
             printf("  line %d differs: %d and %d spans\n", line, n, m);
             return false;
         }

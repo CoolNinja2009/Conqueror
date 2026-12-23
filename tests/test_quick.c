@@ -173,7 +173,13 @@ TEST(formats_and_names) {
     CHECK_WSTR(out, L"C:\\p\\photo.png");
     CHECK(quick_out_path(L"C:\\p\\photo.jpg", QK_FMT_KEEP, taken, (void *)none, out, 260));   /* not the old file */
     CHECK_WSTR(out, L"C:\\p\\photo (2).jpg");
+#ifdef _WIN32
     CHECK(quick_out_path(L"C:\\p\\photo.JPG", QK_FMT_JPEG, taken, (void *)none, out, 260));
+#else
+    CHECK(quick_out_path(L"C:\\p\\photo.JPG", QK_FMT_JPEG, taken, (void *)none, out, 260));   /* a different name */
+    CHECK_WSTR(out, L"C:\\p\\photo.jpg");
+    CHECK(quick_out_path(L"C:\\p\\photo.jpg", QK_FMT_JPEG, taken, (void *)none, out, 260));
+#endif
     CHECK_WSTR(out, L"C:\\p\\photo (2).jpg");
     const wchar_t *used[] = { L"C:\\p\\photo.png", L"C:\\p\\photo (2).png", NULL };
     CHECK(quick_out_path(L"C:\\p\\photo.jpg", QK_FMT_PNG, taken, (void *)used, out, 260));
@@ -183,20 +189,23 @@ TEST(formats_and_names) {
     CHECK(!quick_out_path(L"C:\\p\\photo.jpg", QK_FMT_PNG, NULL, NULL, out, 12));
 }
 
+static void put32(unsigned char *p, int v) { memcpy(p, &v, 4); }
+static void put16(unsigned char *p, short v) { memcpy(p, &v, 2); }
+
 /* A 24-bit BMP of w x h: a gradient, written by hand. */
 static void write_bmp(const wchar_t *path, int w, int h) {
     int row = (w * 3 + 3) & ~3;
     int size = 54 + row * h;
     unsigned char *b = (unsigned char *)calloc(1, (size_t)size);
     b[0] = 'B'; b[1] = 'M';
-    *(int *)(b + 2) = size;
-    *(int *)(b + 10) = 54;
-    *(int *)(b + 14) = 40;
-    *(int *)(b + 18) = w;
-    *(int *)(b + 22) = h;
-    *(short *)(b + 26) = 1;
-    *(short *)(b + 28) = 24;
-    *(int *)(b + 34) = row * h;
+    put32(b + 2, size);
+    put32(b + 10, 54);
+    put32(b + 14, 40);
+    put32(b + 18, w);
+    put32(b + 22, h);
+    put16(b + 26, 1);
+    put16(b + 28, 24);
+    put32(b + 34, row * h);
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
             unsigned char *p = b + 54 + y * row + x * 3;

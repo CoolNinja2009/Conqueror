@@ -30,7 +30,7 @@ static bool has_first(const wchar_t *p, int sn) {
            (sn == 3 && _wcsnicmp(p, L"smb", 3) == 0);
 }
 
-static bool is_sep(wchar_t c) { return c == L'/' || c == L'\\'; }
+static bool is_sep(wchar_t c) { return plat_is_sep(c); }
 
 bool rpath_is_remote(const wchar_t *p) { return scheme_len(p) > 0; }
 

@@ -5,7 +5,9 @@
  * the tab, so the list shows the same item after the close. The kind of the item (quick.c) chooses the view: a
  * picture, the sound player, a font sample, the entries of an archive, the start of a text, or the preview handler
  * of the system (src/plat/win/quick.c) for PDF, Office and the other types that have one. */
+#include "plat/plat_text.h"
 #include "ui_quick.h"
+#include "doc_preview.h"
 #include "ui_plugins.h"
 #include "ui_commands.h"
 #include "quick.h"
@@ -18,6 +20,7 @@
 #include "plat/plat_fileop.h"
 #include "plat/plat_ui.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -107,7 +110,7 @@ static BareFont mono_font(void) {
         mono = app_load_system_font(L"CascadiaMono.ttf", NULL, NULL);
         if (!mono) mono = app_load_system_font(L"consola.ttf", NULL, NULL);
     }
-    return mono ? mono : app.font;
+    return mono ? mono : BARE_MONO;
 }
 
 /* Fonts from files stay loaded (Bare frees no font): the last ones are kept by path, so a second look loads none. */
@@ -270,7 +273,7 @@ static void quick_show(Tab *t, const FsEntry *e, const wchar_t *path) {
     Q.name[0] = 0;
     if (!e && path) {
         wcsncpy(Q.item, path, ADDR_MAX - 1);
-        u8_from_w(Q.name, sizeof Q.name, path_leaf(path), -1);
+        u8_for_view(Q.name, sizeof Q.name, path_leaf(path));
         Q.is_dir = plat_attrs(path) != PLAT_ATTR_INVALID && (plat_attrs(path) & FS_ATTR_DIR);
     }
     app.menu = MENU_NONE;
@@ -364,7 +367,7 @@ static void view_sound(void) {
         snprintf(by, sizeof by, "%s%s%s", Q.au_artist, Q.au_artist[0] && Q.au_album[0] ? "  \xC2\xB7  " : "", Q.au_album);
         if (by[0]) line(by, L.font, L.muted, false);
         if (st.failed) {
-            line("Windows can't play this sound file.", L.font, L.danger, false);
+            line(W_OS " can't play this sound file.", L.font, L.danger, false);
         } else {
             char a[32], b[32], t[80];
             fmt_clock(a, sizeof a, st.pos_ms);
@@ -450,7 +453,7 @@ static void view_archive(void) {
         bare_visible(i, v->count, rh) {
             const AvEntry *a = &v->ents[i];
             char name[ADDR_MAX * 3], size[32] = "";
-            u8_from_w(name, sizeof name, a->path, -1);
+            u8_for_view(name, sizeof name, a->path);
             if (!a->is_dir) fmt_size(size, sizeof size, a->size);
             bare_row(.height = rh, .width = BARE_GROW, .gap = 8, .align = BARE_CENTER, .pad = { 0, 8, 0, 8 }) {
                 ui_icon(a->is_dir ? IC_FOLDER : a->encrypted ? IC_LOCK : IC_DOC, 13, L.muted);
@@ -475,8 +478,36 @@ static void view_info(Tab *t, const FsEntry *e) {
         line(Q.name, 18, L.text, true);
         if (Q.waiting) line("Extracting a copy from the archive\xE2\x80\xA6", L.font, L.muted, false);
         else if (Q.kind == QK_OTHER && !Q.is_dir && !Q.info_only)
-            line("Windows has no preview for this type of file.", L.font, L.muted, false);
+            line(W_OS " has no preview for this type of file.", L.font, L.muted, false);
     }
+}
+
+/* Without a preview handler: page one or the first text from ConquerorDoc (doc_preview.c). false: it has nothing to show. */
+static bool view_doc(const FsEntry *e) {
+#ifdef CONQUEROR_DOC_PREVIEW
+    const DocPreview *doc = e && !e->size ? NULL : doc_preview(Q.path, e ? e->size : 0, e ? e->mtime : 0);
+    BareVec2 d = doc && doc->image ? bare_image_size(doc->image) : (BareVec2){ 0 };
+    if (d.x > 0 && d.y > 0 && Q.body.w > 40 && Q.body.h > 40) {
+        float k = fminf(Q.body.w / d.x, Q.body.h / d.y);
+        bare_column(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER) {
+            bare_box(.width = d.x * k, .height = d.y * k, .radius = 4, .image = doc->image);
+        }
+        return true;
+    }
+    if (doc && doc->text[0]) {
+        bare_column(.id = BARE_ID("ql_doc"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .padding = 18, .radius = 8, .color = L.panel) {
+            bare_text(doc->text, .font = app.font, .size = 15, .color = L.text);
+        }
+        return true;
+    }
+#else
+    (void)e;
+#endif
+    return false;
+}
+
+bool ui_quick_shows_doc(void) {
+    return Q.open && !Q.waiting && !Q.info_only && !Q.is_dir && (Q.kind == QK_PDF || Q.kind == QK_OTHER);
 }
 
 /* The preview handler: it opens once the content area has a size, and follows it. */
@@ -520,7 +551,7 @@ static void quick_sheet(void) {
             close = true;
         bare_column(.id = BARE_ID("ql_panel"), .width = pw, .height = ph, .padding = 14, .gap = 10,
                     .radius = L.liquid ? 24.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                    .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.hairline,
+                    .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.edge,
                     .shadow = L.float_shadow, .animate = L.ui) {
             bare_row(.width = BARE_GROW, .height = 34, .gap = 10, .align = BARE_CENTER, .pad = { 0, 4, 0, 6 }) {
                 uint32_t ic = Q.is_dir ? IC_FOLDER : Q.kind == QK_IMAGE ? IC_PICTURES : Q.kind == QK_VIDEO ? IC_VIDEO
@@ -557,7 +588,7 @@ static void quick_sheet(void) {
                     case QK_TEXT: view_text(); break;
                     case QK_PDF: case QK_OTHER:
                         if (plat_qprev_available(Q.path) || Q.handler_tried) view_handler();
-                        else view_info(t, e);
+                        else if (!view_doc(e)) view_info(t, e);
                         break;
                     default: view_info(t, e); break;
                 }
@@ -569,7 +600,7 @@ static void quick_sheet(void) {
                 if (!Q.is_dir) fmt_size(size, sizeof size, e->size);
             }
             if (Q.img_w > 0) snprintf(dims, sizeof dims, "%d \xC3\x97 %d", Q.img_w, Q.img_h);
-            snprintf(facts, sizeof facts, "%s%s%s%s%s%s%s", e ? shell_type(e)->name : "", size[0] ? "  \xC2\xB7  " : "", size,
+            snprintf(facts, sizeof facts, "%s%s%s%s%s%s%s", e ? shell_type_name(e) : "", size[0] ? "  \xC2\xB7  " : "", size,
                      dims[0] ? "  \xC2\xB7  " : "", dims, when[0] ? "  \xC2\xB7  " : "", when);
             bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER, .pad = { 0, 6, 0, 6 }) {
                 bare_row(.width = BARE_GROW, .clip = true) {
@@ -750,7 +781,7 @@ static void meta_sheet(void) {
                .a11y = { .role = BARE_ROLE_DIALOG, .label = "Edit metadata" }) {
         bare_column(.id = BARE_ID("meta_sheet"), .width = 620, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_CLEAR : L.bar,
-                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             bare_row(.gap = 10, .align = BARE_CENTER) {
                 ui_icon(M.kind == QK_AUDIO ? IC_MUSIC : IC_PICTURES, 18, L.accent);
                 bare_text(M.kind == QK_AUDIO ? "Edit the tags" : "Edit the photo details", .font = app.font, .size = 17,
@@ -876,8 +907,8 @@ static void cu_run(void *ctx) {
     free(items);
     Tab *t = active_tab();
     if (t && t->kind == LOC_DIR) tab_reload(t, true);
-    if (changed || failed) app_toast("Moved %d new pictures to the Recycle Bin. %d stayed because they changed or are in use.", k - failed, changed + failed);
-    else app_toast(k == 1 ? "Moved the new picture to the Recycle Bin." : "Moved the %d new pictures to the Recycle Bin.", k);
+    if (changed || failed) app_toast("Moved %d new pictures to the " W_BIN ". %d stayed because they changed or are in use.", k - failed, changed + failed);
+    else app_toast(k == 1 ? "Moved the new picture to the " W_BIN "." : "Moved the %d new pictures to the " W_BIN ".", k);
     cu_free(u);
 }
 
@@ -978,10 +1009,10 @@ static void conv_finish(void) {
     if (C.failed)
         app_toast("Made %d new pictures. %d pictures couldn't be read or saved.", C.nmade, C.failed);
     else if (stopped)
-        app_toast("Stopped. Made %d new pictures. Ctrl+Z moves them to the Recycle Bin.", C.nmade);
+        app_toast("Stopped. Made %d new pictures. Ctrl+Z moves them to the " W_BIN ".", C.nmade);
     else
-        app_toast(C.nmade == 1 ? "Made 1 new picture next to the old one. Ctrl+Z moves it to the Recycle Bin."
-                               : "Made %d new pictures next to the old ones. Ctrl+Z moves them to the Recycle Bin.", C.nmade);
+        app_toast(C.nmade == 1 ? "Made 1 new picture next to the old one. Ctrl+Z moves it to the " W_BIN "."
+                               : "Made %d new pictures next to the old ones. Ctrl+Z moves them to the " W_BIN ".", C.nmade);
     conv_free_items();
     C.open = false;
 }
@@ -1029,7 +1060,7 @@ static void conv_sheet(void) {
                .a11y = { .role = BARE_ROLE_DIALOG, .label = "Convert pictures" }) {
         bare_column(.id = BARE_ID("conv_sheet"), .width = 560, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_CLEAR : L.bar,
-                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             char title[96], sub[200];
             snprintf(title, sizeof title, C.n == 1 ? "%s 1 picture" : "%s %d pictures", C.resize ? "Resize" : "Convert", C.n);
             snprintf(sub, sizeof sub, "The new files go next to the old files. The old files don't change.%s",
@@ -1148,7 +1179,7 @@ static bool look_run(Tab *t, const wchar_t *const *items, int n) {
             for (int i = 0; i < tab_count(t) && !e; i++) {
                 const FsEntry *x = tab_at(t, i);
                 tab_entry_path(t, x, p, ADDR_MAX);
-                if (_wcsicmp(p, items[0]) == 0) e = x;
+                if (plat_path_cmp(p, items[0]) == 0) e = x;
             }
         } else {
             int p = t->focus ? tab_find(t, t->focus) : -1;

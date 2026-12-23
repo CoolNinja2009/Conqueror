@@ -176,4 +176,10 @@ bool arc_engine_load(const wchar_t *dll_path);
 void arc_engine_run(const ArcRequest *r, const ArcIO *io, bool wrong_password, ArcResult *out);
 
 /* The recovery journal: arc_recover, arc_recover_job and arc_journal_write. */
+#ifdef _WIN32
+#define ARC7_LIBRARY L"7z.dll"        /* the library of 7-Zip, next to the worker */
+#else
+#define ARC7_LIBRARY L"7z.so"
+#endif
+
 #include "journal.h"

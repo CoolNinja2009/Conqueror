@@ -299,7 +299,7 @@ static void make_root_key(void) {
     u[n < (int)sizeof u ? n : (int)sizeof u - 1] = 0;
     for (char *p = u; *p; p++) {
         if (*p >= 'A' && *p <= 'Z') *p = (char)(*p - 'A' + 'a');
-        if (*p == '/') *p = '\\';
+        if (*p == '/') *p = PLAT_SEPC;
     }
     snprintf(TL.root_key, sizeof TL.root_key, "timeline.range:%s", u);
 }
@@ -953,7 +953,7 @@ void ui_timeline_strip(Tab *t) {
         bare_row(.width = BARE_GROW, .pad = { 6, 10, 2, 10 }) {
             bare_row(.id = BARE_ID("tl_strip"), .width = BARE_GROW, .height = STRIP_H, .pad = { 0, 10, 0, 10 },
                      .gap = 2, .align = BARE_CENTER, .radius = STRIP_H * 0.5f, .glass = L.glass_bar,
-                     .color = BARE_CLEAR, .border = 1, .border_color = L.hairline) {
+                     .color = BARE_CLEAR, .border = 1, .border_color = L.edge) {
                 strip_body(t, log);
             }
         }
@@ -1323,7 +1323,7 @@ static void peek_card(const GitLog *log) {
     BareColor bg = L.liquid ? BARE_CLEAR : L.bar;
     bare_column(.id = BARE_ID("tl_peek"), .position = BARE_ABSOLUTE, .x = x, .y = y, .width = PEEK_W, .padding = 12,
                 .gap = 7, .radius = L.liquid ? 14.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                .color = bg, .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .passthrough = true,
+                .color = bg, .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .passthrough = true,
                 .a11y = { .role = BARE_ROLE_NONE }) {
         if (TL.peek == TL_NOW) {
             char s[96];
@@ -1376,7 +1376,7 @@ static void menu(const GitLog *log) {
     int pick = -2;
     bare_column(.id = BARE_ID("tl_menu"), .position = BARE_ABSOLUTE, .x = x, .y = y, .width = w, .padding = 6,
                 .radius = L.liquid ? 18.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.hairline,
+                .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.edge,
                 .shadow = L.float_shadow, .a11y = { .role = BARE_ROLE_MENU, .label = "Git timeline" }) {
         if (TL.menu == MENU_MARK) {
             if (menu_row(BARE_ID("tl_m_open"), "Open", false)) pick = 100;
@@ -1865,7 +1865,7 @@ static void confirm_sheet(BareRect panel) {
     bare_column(.id = BARE_ID("tl_confirm"), .position = BARE_ABSOLUTE, .x = panel.x + (panel.w - w) * 0.5f,
                 .y = panel.y + panel.h * 0.12f, .width = w, .pad = { 20, 22, 18, 22 }, .gap = 10,
                 .radius = L.liquid ? 22.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.hairline,
+                .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.edge,
                 .shadow = L.float_shadow, .a11y = { .role = BARE_ROLE_DIALOG, .label = title }) {
         bare_row(.gap = 10, .align = BARE_CENTER) {
             ui_icon(IC_WARN, 18, L.warn);
@@ -1902,7 +1902,7 @@ static void view_toast_draw(BareRect panel) {
              .justify = BARE_CENTER, .passthrough = true) {
         bare_row(.id = BARE_ID("tl_vtoast"), .pad = { 8, 10, 8, 16 }, .gap = 12, .align = BARE_CENTER,
                  .radius = L.liquid ? 18.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                 .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.hairline,
+                 .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.edge,
                  .shadow = L.float_shadow, .opacity = shown ? 1.0f : BARE_ZERO,
                  .offset = { 0, shown ? 0.0f : 10.0f }, .passthrough = !shown, .animate = L.ui,
                  .a11y = { .label = TL.vt }) {
@@ -2334,9 +2334,9 @@ static void open_file(Tab *t, const char *rel) {
     int n = (int)wcslen(TL.root);
     if (n + 2 >= 2048) return;
     wcscpy(w, TL.root);
-    if (n && w[n - 1] != L'\\') w[n++] = L'\\';
+    if (n && w[n - 1] != PLAT_SEP) w[n++] = PLAT_SEP;
     w_from_u8(w + n, 2048 - n, rel, -1);
-    for (wchar_t *c = w; *c; c++) if (*c == L'/') *c = L'\\';
+    for (wchar_t *c = w; *c; c++) if (*c == L'/') *c = PLAT_SEP;
     if (plat_attrs(w) == PLAT_ATTR_INVALID) { app_toast("This file is no longer on disk."); return; }
     if (!t || !path_parent(w, folder, 2048)) return;
     char name[NAME_MAX_U8];
@@ -2752,7 +2752,7 @@ static void big_view(GitLog *log) {
     Tab *t = active_tab();
     bare_column(.id = BARE_ID("tl_big"), .position = BARE_ABSOLUTE, .x = r.x, .y = r.y, .width = r.w, .height = r.h,
                 .radius = r0 + (r1 - r0) * e, .clip = true, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                .color = L.liquid ? BARE_CLEAR : L.panel, .border = 1, .border_color = L.hairline,
+                .color = L.liquid ? BARE_CLEAR : L.panel, .border = 1, .border_color = L.edge,
                 .shadow = L.float_shadow, .a11y = { .role = BARE_ROLE_DIALOG, .label = "Git timeline" }) {
         /* The content has its final size and place from the start; the panel that grows shows more of it. */
         if (TL.big) {
@@ -2893,7 +2893,7 @@ bool ui_timeline_run(int id, Tab *t, const char *const *argv, int argc) {
     const char *w = argc > 0 && argv[0] ? argv[0] : "";
     bool in_repo = ui_timeline_in_repo(t);
     if (!strcmp(w, "open")) {
-        if (!git_available()) { app_toast("Git isn't installed. Conqueror needs git.exe on the search path."); return false; }
+        if (!git_available()) { app_toast("Git isn't installed. Conqueror needs git" W_EXE " on the search path."); return false; }
         if (!in_repo) { app_toast("This folder isn't in a Git repository."); return false; }
         if (!ui_timeline_on()) ui_timeline_set_on(true);
         GitLog *log = cur_log();
@@ -2902,7 +2902,7 @@ bool ui_timeline_run(int id, Tab *t, const char *const *argv, int argc) {
     }
     bool on = !strcmp(w, "show") ? true : !strcmp(w, "hide") ? false : !ui_timeline_on();
     ui_timeline_set_on(on);
-    if (on && !git_available()) app_toast("Git isn't installed. Conqueror needs git.exe on the search path.");
+    if (on && !git_available()) app_toast("Git isn't installed. Conqueror needs git" W_EXE " on the search path.");
     else if (on && !in_repo) app_toast("This folder isn't in a Git repository.");
     return true;
 }

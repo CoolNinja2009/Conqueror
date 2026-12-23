@@ -29,5 +29,9 @@ void plat_window_own(int64_t owner);
 /* Hides all visible windows of this thread at once (the main window and the windows that it owns). Call it when
  * the frame loop ends: the window leaves the screen while the quit steps still run. */
 void plat_window_hide(void);
+#ifdef __linux__
+/* The window could not open: tells the user why, on the screen and on the standard error. */
+void plat_window_failed(const char *app);
+#endif
 
 #endif

@@ -1,4 +1,5 @@
 /* A compact window with the file manager's navigation, file list and preview. */
+#include "plat/plat_text.h"
 #include "picker.h"
 #include "ui_commands.h"
 #include <stdio.h>
@@ -227,7 +228,7 @@ static void pop_draw(Tab *t) {
         if (x + 460 > app.win.x) x = app.win.x - 468 > 8 ? app.win.x - 468 : 8;
         bare_column(.id = BARE_ID("pick_pop"), .position = BARE_ABSOLUTE, .x = x, .y = y < 8 ? 8 : y, .min_width = width, .max_width = 460,
                     .height = h, .padding = 6, .radius = L.liquid ? 14.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                    .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.hairline,
+                    .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.edge,
                     .shadow = L.float_shadow, .scroll = BARE_SCROLL_Y, .a11y = { .role = BARE_ROLE_MENU, .label = c ? "Options" : "File type" }) {
             for (int i = 0; i < n; i++) {
                 char label[512];
@@ -365,7 +366,7 @@ void picker_frame(void) {
                 if (ui_button(BARE_ID("pick_new"), 0, "New folder", t->kind == LOC_DIR, false).clicked)
                     ui_cmd(UC_NEW_FOLDER, t);
                 for (int i = 0; i < picker.req.n_places && i < 4; i++) {   /* the places of the app */
-                    const char *path = picker.req.places[i], *leaf = strrchr(path, '\\');
+                    const char *path = picker.req.places[i], *leaf = strrchr(path, PLAT_SEPC);
                     if (ui_button(BARE_IDI("pick_place", (uint32_t)i), 0, leaf && leaf[1] ? leaf + 1 : path, true, false).clicked) {
                         wchar_t *w = w_dup_u8(path);
                         if (w) tab_go(t, LOC_DIR, w, NULL);

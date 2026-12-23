@@ -62,7 +62,7 @@ set(SPLORER_FFMPEG_DIR "" CACHE PATH "Folder with ffmpeg.exe, ffprobe.exe and th
 set(splorer_ffmpeg_dir "")
 if(SPLORER_FFMPEG_DIR)
     set(splorer_ffmpeg_dir "${SPLORER_FFMPEG_DIR}")
-elseif(SPLORER_SHIP_FFMPEG)
+elseif(SPLORER_SHIP_FFMPEG AND WIN32)
     # One shared copy for all build folders (the 7-Zip pattern in CMakeLists.txt): the zip is 171 MB. Remove the
     # cache folder to download it again.
     set(SPLORER_DEPS_CACHE "${CMAKE_SOURCE_DIR}/.deps" CACHE PATH "Shared download and build cache for 7-Zip")

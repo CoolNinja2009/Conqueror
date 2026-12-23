@@ -1,10 +1,12 @@
 build*/
+dist-linux/
 out/
 captures/
 *.bmp
 *.mp4
 *.png
 !docs/**/*.png
+!res/brand*.png
 .vs/
 .vscode/
 .deps/

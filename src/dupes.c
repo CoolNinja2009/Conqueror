@@ -153,7 +153,7 @@ static bool cand_add(Cands *c, const wchar_t *dir, const wchar_t *name, uint64_t
     if (!p) return false;
     wmemcpy(p, dir, a);
     size_t k = a;
-    if (k && p[k - 1] != L'\\') p[k++] = L'\\';
+    if (k && p[k - 1] != PLAT_SEP) p[k++] = PLAT_SEP;
     wmemcpy(p + k, name, b + 1);
     Cand *e = &c->v[c->n++];
     memset(e, 0, sizeof *e);
@@ -196,7 +196,7 @@ static bool walk(Run *r, const wchar_t *root, uint64_t min_size, Cands *out, boo
                 if (!p) { ok = false; break; }
                 wmemcpy(p, dir, a);
                 size_t k = a;
-                if (k && p[k - 1] != L'\\') p[k++] = L'\\';
+                if (k && p[k - 1] != PLAT_SEP) p[k++] = PLAT_SEP;
                 wmemcpy(p + k, e.name, b + 1);
                 if (sn == scap) {
                     wchar_t **ns = realloc(stack, (size_t)scap * 2 * sizeof *ns);
@@ -247,7 +247,7 @@ static int by_full(const void *a, const void *b) {
 static int by_time(const void *a, const void *b) {
     const DupFile *x = a, *y = b;
     if (x->time != y->time) return x->time < y->time ? -1 : 1;
-    return _wcsicmp(x->path, y->path);
+    return plat_path_cmp(x->path, y->path);
 }
 
 typedef struct Found { int *idx; int n; } Found;   /* the members of a group, indexes into the candidates */

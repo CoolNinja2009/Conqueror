@@ -4,6 +4,7 @@
  * without one, Home. */
 #include "app.h"
 #include "picker.h"
+#include "plat/plat_font.h"
 #include "plat/plat_ui.h"
 #include "plat/plat_window.h"
 #include "ui_commands.h"
@@ -19,9 +20,11 @@
 #include "doc_preview.h"
 #include "ui_tags.h"
 #include "ui_fm.h"
+#include "plat/plat_fm.h"
 #include "ui_quick.h"
 #include "ui_term.h"
 #include "ui_hashes.h"
+#include "ui_props.h"
 #include "ui_persona.h"
 #include "ui_timeline.h"
 #include "ui_workspace.h"
@@ -371,11 +374,8 @@ void app_end_edit(void) {
 /* ---- start-up ------------------------------------------------------------------------------- */
 
 static BareFont load_font(const wchar_t *file) {
-    wchar_t dir[PLAT_PATH_MAX], path[PLAT_PATH_MAX];
-    plat_os_dir(dir, PLAT_PATH_MAX);
-    _snwprintf(path, PLAT_PATH_MAX, L"%ls\\Fonts\\%ls", dir, file);
-    path[PLAT_PATH_MAX - 1] = 0;
-    if (plat_attrs(path) == PLAT_ATTR_INVALID) return 0;
+    wchar_t path[PLAT_PATH_MAX];
+    if (!plat_font_file(file, path, PLAT_PATH_MAX)) return 0;
     char u8[PLAT_PATH_MAX * 3];
     u8_from_w(u8, sizeof u8, path, -1);
     return bare_font_load(u8);
@@ -386,7 +386,9 @@ static void load_fonts(void) {
      * font for text it can't draw. */
     app.font = 0;
     app.display = 0;
-    app.icons = load_font(L"SegoeIcons.ttf");
+    int size;
+    const void *icons = plat_font_icons(&size);
+    app.icons = icons ? bare_font_from_memory(icons, size) : load_font(L"SegoeIcons.ttf");
     if (!app.icons) app.icons = load_font(L"segmdl2.ttf");
 }
 
@@ -446,13 +448,30 @@ static void open_start(void) {
         plat_args_free(argv);
         return;
     }
+    /* --open [path]: the menu and the desktop of Linux. A path gives a window of its own, like --fm. */
+    bool desk = argv && argc > 1 && !wcscmp(argv[1], L"--open");
+    if (desk && argc == 3) {
+        wchar_t cwd[ADDR_MAX], dir[ADDR_MAX];
+        plat_current_dir(cwd, countof(cwd));
+        AddrResult r;
+        addr_classify(argv[2], cwd, &r);
+        bool folder = r.kind == ADDR_FOLDER || (r.kind == ADDR_FILE && arcview_is_archive_name(r.path));
+        if (folder || (r.kind == ADDR_FILE && path_parent(r.path, dir, countof(dir)))) {
+            app_new_tab(LOC_DIR, folder ? r.path : dir, true);
+            if (!folder) u8_from_w(active_tab()->pending_focus, NAME_MAX_U8, path_leaf(r.path), -1);
+            want_front_until = precise_ms() + 2000;
+            plat_args_free(argv);
+            return;
+        }
+    }
+    int first = desk ? 2 : 1;       /* the argument that is a path */
     int restored = saving ? session_load() : 0;   /* a forced-look capture run neither restores nor saves tabs */
     bool opened = false;
-    if (argv && argc > 1) {
+    if (argv && argc > first) {
         wchar_t cwd[ADDR_MAX], full[ADDR_MAX];
         plat_current_dir(cwd, countof(cwd));
         AddrResult r;
-        addr_classify(argv[1], cwd, &r);
+        addr_classify(argv[first], cwd, &r);
         if (r.kind == ADDR_FOLDER || (r.kind == ADDR_FILE && arcview_is_archive_name(r.path))) {
             app_new_tab(LOC_DIR, r.path, true);   /* an archive opens as a folder (the opt-in association) */
             opened = true;
@@ -463,7 +482,7 @@ static void open_start(void) {
         }
     }
     char missing[ADDR_MAX * 3] = "";
-    if (argv && argc > 1 && !opened) u8_from_w(missing, sizeof missing, path_leaf(argv[1]), -1);
+    if (argv && argc > first && !opened) u8_from_w(missing, sizeof missing, path_leaf(argv[first]), -1);
     plat_args_free(argv);
     if (!opened && !restored) app_new_tab(LOC_HOME, NULL, true);
     if (missing[0]) app_toast("Couldn't find \"%s\". Opened Home instead.", missing);
@@ -787,9 +806,17 @@ bool app_reduced_motion(void) {
     return app.motion == MOTION_SYSTEM ? shell_reduced_motion() : app.motion == MOTION_REDUCED;
 }
 
+#ifdef __linux__
+static PlatAtomic look_news;     /* the desktop told a change (another thread) */
+static void on_look(void) { plat_atomic_set(&look_news, 1); bare_wake(); }
+#endif
+
 static void settings_follow_system(void) {
     /* Cheap registry reads, but not every frame: once a second is plenty for theme changes. */
     static double next;
+#ifdef __linux__
+    if (plat_atomic_set(&look_news, 0)) next = 0;
+#endif
     if (bare_time() < next) return;
     next = bare_time() + 1.0;
     bool dark = app.follow_system_theme ? shell_dark_mode() : app.dark;
@@ -879,19 +906,18 @@ static void frame(void) {
     bare_stack(.id = BARE_ID("root"), .width = app.win.x, .height = app.win.y,
                .image = app.backdrop, .color = L.liquid ? (app.backdrop ? BARE_CLEAR : L.window) : L.window,
                .text_color = L.text) {
-        if (behind && !app.backdrop) ui_backdrop();
-        if (L.liquid && L.part[TP_BACKDROP] != 0) ui_backdrop();
-        else if (L.liquid)
+        if (L.liquid && !app.backdrop) ui_backdrop();
+        if (behind)
             bare_box(.id = BARE_ID("window_glass"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
                      .glass = L.glass_window, .passthrough = true, .animate = L.panel_anim);
         if (L.liquid) {
             /* Liquid: the navigation pane runs the window's height; tabs sit over the folder they show,
              * whose panel carries its own header and dock. */
-            bare_row(.width = BARE_GROW, .height = BARE_GROW, .padding = 10, .gap = 10) {
+            bare_row(.width = BARE_GROW, .height = BARE_GROW, .padding = L.gap, .gap = L.gap) {
                 if (L.part[TP_SIDEBAR] == 0) { ui_sidebar(); ui_rail(); }
-                bare_column(.width = BARE_GROW, .height = BARE_GROW, .gap = 8) {
+                bare_column(.width = BARE_GROW, .height = BARE_GROW, .gap = L.compact ? 2.0f : L.glassy ? 4.0f : 8.0f) {
                     ui_titlebar();
-                    bare_row(.width = BARE_GROW, .height = BARE_GROW, .gap = 10) {
+                    bare_row(.width = BARE_GROW, .height = BARE_GROW, .gap = L.gap) {
                         ui_main();
                         ui_preview();
                     }
@@ -945,6 +971,10 @@ int main(void) {
         int n = 0;
         wchar_t **args = plat_args(&n);
         if (args && n == 3 && !wcscmp(args[1], L"--check-theme")) return ui_theme_check_file(args[2]);
+        if (args && n == 2 && !wcscmp(args[1], L"--version")) { puts("Conqueror " CONQUEROR_VERSION); return 0; }
+#ifdef __linux__
+        if (args && n == 2 && !wcscmp(args[1], L"--file-manager-service")) return plat_fm_service();
+#endif
         if (args) plat_args_free(args);
     }
     if (!picker_parse()) return 2;
@@ -960,6 +990,9 @@ int main(void) {
     app.dark = shell_dark_mode();
     app.reduced_motion = shell_reduced_motion();
     app.high_contrast = shell_high_contrast();
+#ifdef __linux__
+    plat_shell_look_changed(on_look);
+#endif
     app.sidebar = true;
     app.restore_session = true;
     app.col_w[COL_NAME] = 320; app.col_w[COL_MODIFIED] = 170; app.col_w[COL_TYPE] = 150;
@@ -1024,8 +1057,13 @@ int main(void) {
         if (!db_get_text("dialog.size", size, sizeof size) || sscanf(size, "%dx%d", &ww, &wh) != 2) ww = 1000, wh = 660;
     }
     if (win && sscanf(win, "%dx%d", &ww, &wh) != 2) ww = 1280, wh = 800;
-    bare_window_with(.width = ww, .height = wh, .title = picker_active() ? picker_title() : "Conqueror", .frameless = !picker_active(), .min_width = 720,
-                     .min_height = 460, .zoom = zoom ? (float)atof(zoom) : 0);
+    if (!bare_window_with(.width = ww, .height = wh, .title = picker_active() ? picker_title() : "Conqueror", .frameless = !picker_active(), .min_width = 720,
+                     .min_height = 460, .zoom = zoom ? (float)atof(zoom) : 0)) {
+#ifdef __linux__
+        plat_window_failed("Conqueror");
+#endif
+        return 1;
+    }
     mark("window");
     if (app.app_icon != APP_ICON_GRAPHITE) shell_app_icon_set(app.app_icon);   /* the .exe has graphite */
     load_fonts();
@@ -1100,10 +1138,12 @@ int main(void) {
     ui_vedit_quit();                /* the export, the probes, the scans and the preview stop; before ui_files_quit */
     ui_quick_quit();                /* the sound, the preview handler and a convert stop */
     ui_term_quit();                 /* the shell ends */
+    ui_props_quit();
     ui_hashes_quit();               /* a hash job stops */
     ui_persona_quit();              /* a scan for the "What you are" item stops; before git_quit */
     git_quit();                     /* the git worker stops */
     ui_files_quit();
+    ui_instant_quit();              /* the instant copies go on in their own process */
     ui_arc_quit();                  /* stops archive jobs; their temporary files go */
     ui_download_stop();             /* the download threads take no more work; they end after ui_remote_quit */
     ui_tools_quit();                /* the tool worker stops (a sync that runs is cancelled) */

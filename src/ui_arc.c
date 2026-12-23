@@ -434,7 +434,7 @@ static const char *change_refusal(const ArcView *v) {
 /* An update of this archive is running: one at a time, since each one starts from the archive as it is. */
 static bool updating(const wchar_t *archive) {
     for (int i = 0; i < MAX_JOBS; i++)
-        if (jobs[i].used && !jobs[i].ended && jobs[i].kind == J_UPDATE && !_wcsicmp(jobs[i].archive, archive)) return true;
+        if (jobs[i].used && !jobs[i].ended && jobs[i].kind == J_UPDATE && !plat_path_cmp(jobs[i].archive, archive)) return true;
     return false;
 }
 
@@ -483,8 +483,8 @@ static bool reaches_rules(const wchar_t *dest) {
     if (!dest || !dest[0] || !rf || !rf[0]) return false;
     if (rules_in_folder(dest)) return true;
     size_t n = wcslen(dest);
-    while (n > 0 && dest[n - 1] == L'\\') n--;
-    return n > 0 && wcslen(rf) > n && !_wcsnicmp(rf, dest, n) && rf[n] == L'\\';
+    while (n > 0 && dest[n - 1] == PLAT_SEP) n--;
+    return n > 0 && wcslen(rf) > n && !plat_path_ncmp(rf, dest, n) && rf[n] == PLAT_SEP;
 }
 
 static void extract_to(Tab *t, bool selected, const wchar_t *dest) {
@@ -613,7 +613,7 @@ int ui_arc_drag_files(ArcDrag *d, const wchar_t *const **paths) {
         d->done = true;
         wchar_t tmp[PLAT_PATH_MAX];
         plat_temp_dir(tmp, PLAT_PATH_MAX);
-        _snwprintf(d->dir, ADDR_MAX, L"%lsConqueror-open\\drag-%08x", tmp, next_job_id++);
+        _snwprintf(d->dir, ADDR_MAX, L"%lsConqueror-open" PLAT_SEPW L"drag-%08x", tmp, next_job_id++);
         d->dir[ADDR_MAX - 1] = 0;
         if (!make_dest(d->dir) || !(d->paths = calloc((size_t)d->name_count, sizeof *d->paths))) return 0;
         ArcRequest r;
@@ -688,7 +688,7 @@ void ui_arc_open_entry(Tab *t, const FsEntry *e) {
     if (arcview_indices(v, inner, &id, 1, NULL, 0, &idx) != 1) { free(idx); return; }
     wchar_t tmp[PLAT_PATH_MAX], dest[ADDR_MAX], leaf[NAME_MAX_U8];
     plat_temp_dir(tmp, PLAT_PATH_MAX);
-    _snwprintf(dest, ADDR_MAX, L"%lsConqueror-open\\%08x", tmp, next_job_id++);
+    _snwprintf(dest, ADDR_MAX, L"%lsConqueror-open" PLAT_SEPW L"%08x", tmp, next_job_id++);
     dest[ADDR_MAX - 1] = 0;
     if (!make_dest(dest)) { free(idx); app_toast("Couldn't create a temporary folder to open the file."); return; }
     AJob *j = new_job(J_OPEN, archive);
@@ -740,7 +740,7 @@ const wchar_t *ui_arc_preview_path(Tab *t, const FsEntry *e) {
     wchar_t archive[ADDR_MAX], inner[ADDR_MAX];
     ArcView *v = view_of(t, archive, ADDR_MAX, inner, ADDR_MAX);
     if (!v || v->state != AV_READY || !e || fs_is_dir(e) || e->size > (16u << 20)) return NULL;
-    if (PV.id == e->id && PV.gen == v->gen && !_wcsicmp(PV.archive, archive)) return PV.ready ? PV.path : NULL;
+    if (PV.id == e->id && PV.gen == v->gen && !plat_path_cmp(PV.archive, archive)) return PV.ready ? PV.path : NULL;
     preview_forget();
     PV.id = e->id;
     PV.gen = v->gen;
@@ -751,7 +751,7 @@ const wchar_t *ui_arc_preview_path(Tab *t, const FsEntry *e) {
     if (arcview_indices(v, inner, &id, 1, NULL, 0, &idx) != 1) { free(idx); return NULL; }
     wchar_t tmp[PLAT_PATH_MAX], leaf[NAME_MAX_U8];
     plat_temp_dir(tmp, PLAT_PATH_MAX);
-    _snwprintf(PV.dir, ADDR_MAX, L"%lsConqueror-open\\preview-%08x", tmp, next_job_id++);
+    _snwprintf(PV.dir, ADDR_MAX, L"%lsConqueror-open" PLAT_SEPW L"preview-%08x", tmp, next_job_id++);
     PV.dir[ADDR_MAX - 1] = 0;
     w_from_u8(leaf, countof(leaf), e->name, -1);
     AJob *j = make_dest(PV.dir) && path_join(PV.path, ADDR_MAX, PV.dir, leaf) ? new_job(J_PREVIEW, archive) : NULL;
@@ -780,7 +780,7 @@ const wchar_t *ui_arc_preview_path(Tab *t, const FsEntry *e) {
 bool ui_arc_preview_busy(Tab *t, const FsEntry *e) {
     wchar_t archive[ADDR_MAX], inner[ADDR_MAX];
     ArcView *v = e ? view_of(t, archive, ADDR_MAX, inner, ADDR_MAX) : NULL;
-    if (!v || PV.id != e->id || PV.gen != v->gen || _wcsicmp(PV.archive, archive) != 0) return false;
+    if (!v || PV.id != e->id || PV.gen != v->gen || plat_path_cmp(PV.archive, archive) != 0) return false;
     return !PV.ready && PV.job >= 0 && jobs[PV.job].used && jobs[PV.job].kind == J_PREVIEW;
 }
 
@@ -804,16 +804,16 @@ static const char *reason(ArcItemState st, ArcWhy why, uint32_t detail, char *bu
         case ARC_PATH_ABSOLUTE: return "skipped because the path is an absolute path";
         case ARC_PATH_TOO_LONG: return "skipped because the path is too long";
         case ARC_PATH_EMPTY: return "skipped because the name is empty";
-        default: return "skipped because Windows doesn't allow this name";
+        default: return "skipped because " W_OS " doesn't allow this name";
         }
-    case ARC_WHY_ALT_STREAM: return "skipped because Windows doesn't allow this name";
+    case ARC_WHY_ALT_STREAM: return "skipped because " W_OS " doesn't allow this name";
     case ARC_WHY_LINK: return "skipped because links aren't extracted";
     case ARC_WHY_OUTSIDE: return "skipped because the link goes through another link outside the folder";
     case ARC_WHY_ANTI: return "skipped because it only marks a deleted entry";
     case ARC_WHY_NOT_A_FOLDER: return "failed because a file is in the place of one of its folders";
     case ARC_WHY_DATA: return "failed because its data is damaged or the password is wrong";
     case ARC_WHY_WIN32:
-        snprintf(buf, (size_t)cap, "failed (error %u)", detail);
+        snprintf(buf, (size_t)cap, "failed (" W_ERR_TEXT ")", W_ERR_ARG(detail));
         return buf;
     default:
         return st == ARC_ITEM_SKIPPED ? "skipped" : "failed";
@@ -887,7 +887,7 @@ static void job_ended(AJob *j) {
         if (j->res.status == ARC_REFUSED && j->res.refusal == ARC_REFUSE_CHANGED) return;   /* the panel says so */
         if (ok) {
             Tab *t = active_tab();
-            if (j->select[0] && t && t->kind == LOC_DIR && t->path && !_wcsicmp(t->path, j->select_in))
+            if (j->select[0] && t && t->kind == LOC_DIR && t->path && !plat_path_cmp(t->path, j->select_in))
                 tab_select_soon(t, j->select);
             app_toast("Updated \"%s\" in %s.", j->name, j->dest_u8);
             job_drop(j);
@@ -957,7 +957,7 @@ static void job_ended(AJob *j) {
     }
     if (j->kind == J_CREATE && j->res.status == ARC_OK) {
         Tab *t = active_tab();
-        if (t && t->kind == LOC_DIR && t->path && !_wcsicmp(t->path, j->dest)) tab_select_soon(t, j->first);
+        if (t && t->kind == LOC_DIR && t->path && !plat_path_cmp(t->path, j->dest)) tab_select_soon(t, j->first);
     }
 }
 
@@ -1393,7 +1393,7 @@ static void free_paths(wchar_t ***list, int *n) {
 
 /* inner\leaf, or leaf at the archive's root */
 static bool inner_join(wchar_t *out, int cap, const wchar_t *inner, const wchar_t *leaf) {
-    int n = inner[0] ? _snwprintf(out, (size_t)cap, L"%ls\\%ls", inner, leaf) : _snwprintf(out, (size_t)cap, L"%ls", leaf);
+    int n = inner[0] ? _snwprintf(out, (size_t)cap, L"%ls" PLAT_SEPW L"%ls", inner, leaf) : _snwprintf(out, (size_t)cap, L"%ls", leaf);
     if (n < 0 || n >= cap) { out[0] = 0; return false; }
     return true;
 }
@@ -1403,7 +1403,7 @@ static bool taken_in(const ArcView *v, const wchar_t *path) {
     size_t n = wcslen(path);
     for (int i = 0; i < v->count; i++) {
         const wchar_t *p = v->ents[i].path;
-        if (!_wcsnicmp(p, path, n) && (p[n] == 0 || p[n] == L'\\')) return true;
+        if (!plat_path_ncmp(p, path, n) && (p[n] == 0 || p[n] == PLAT_SEP)) return true;
     }
     return false;
 }
@@ -1411,9 +1411,9 @@ static bool taken_in(const ArcView *v, const wchar_t *path) {
 static const char *name_problem(OpsName k, const char *name, char *buf, int cap) {
     switch (k) {
     case OPS_NAME_EMPTY: return "Enter a name.";
-    case OPS_NAME_CHARS: return "Names can't contain \\ / : * ? \" < > |. Choose another name.";
-    case OPS_NAME_RESERVED: snprintf(buf, (size_t)cap, "\"%s\" is reserved by Windows. Choose another name.", name); return buf;
-    case OPS_NAME_DOTS: return "Use a name other than . or .., and remove any space or period at the end.";
+    case OPS_NAME_CHARS: return PLAT_ROOT_LEN == 1 ? "Names can't contain /. Choose another name." : "Names can't contain \\ / : * ? \" < > |. Choose another name.";
+    case OPS_NAME_RESERVED: snprintf(buf, (size_t)cap, "\"%s\" is reserved by " W_OS ". Choose another name.", name); return buf;
+    case OPS_NAME_DOTS: return PLAT_ROOT_LEN == 1 ? "Use a name other than . or .." : "Use a name other than . or .., and remove any space or period at the end.";
     case OPS_NAME_LONG: return "That name is too long. Use 255 characters or fewer.";
     default: return NULL;
     }
@@ -1482,7 +1482,7 @@ static void rename_submit(void) {
         snprintf(R.error, sizeof R.error, "That name is too long. Use 255 characters or fewer.");
         return;
     }
-    if (_wcsicmp(wn, wo) && taken_in(v, to)) {   /* a change of case only is a rename of the same entry */
+    if (plat_path_cmp(wn, wo) && taken_in(v, to)) {   /* a change of case only is a rename of the same entry */
         snprintf(R.error, sizeof R.error, "An item named \"%s\" is already here. Choose another name.", R.name);
         return;
     }
@@ -1637,7 +1637,7 @@ static BareBox field_box(bool error) {
                .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110))                                                     \
         bare_column(.id = BARE_ID(idv), .width = (w), .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,   \
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },                                            \
-                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,      \
+                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,      \
                     .shadow = L.float_shadow, .animate = L.ui)
 
 static void password_answer(bool give) {
@@ -1723,7 +1723,7 @@ static void conflict_sheet(void) {
             body(line, L.muted);
             note("Replace puts the archive entry in place of the existing file.", L.muted);
             char both_help[NAME_MAX_U8 + 120], stem[NAME_MAX_U8];
-            const char *leaf = strrchr(name, '\\') ? strrchr(name, '\\') + 1 : name;
+            const char *leaf = strrchr(name, PLAT_SEPC) ? strrchr(name, PLAT_SEPC) + 1 : name;
             snprintf(stem, sizeof stem, "%s", leaf);
             char *dot = strrchr(stem, '.');
             if (dot && dot != stem) *dot = 0;
@@ -1813,7 +1813,7 @@ static void toggle_row(const char *id, const char *label, bool *val) {
 static void extract_submit(void) {
     wchar_t raw[ADDR_MAX], base_dest[ADDR_MAX], a[ADDR_MAX], in[ADDR_MAX];
     w_from_u8(raw, ADDR_MAX, E.dest, -1);
-    bool absolute = (raw[0] && raw[1] == L':' && (raw[2] == L'\\' || raw[2] == L'/')) || (raw[0] == L'\\' && raw[1] == L'\\');
+    bool absolute = plat_is_abs(raw);
     if (!absolute || !path_normalize(base_dest, ADDR_MAX, raw) || arcview_split(base_dest, a, ADDR_MAX, in, ADDR_MAX)) {
         snprintf(E.error, sizeof E.error, "%s isn't available or you can't write there. Choose another folder, then try "
                                           "again.", E.dest[0] ? E.dest : "This destination");
@@ -1932,8 +1932,8 @@ static void extract_sheet(void) {
         wchar_t archive[ADDR_MAX], inner[ADDR_MAX];
         ArcView *v = view_of(t, archive, ADDR_MAX, inner, ADDR_MAX);
         u8_from_w(name, sizeof name, path_leaf(archive), -1);
-        if (E.selected) snprintf(line, sizeof line, E.count == 1 ? "Extract 1 selected item from \"%s\"."
-                                                                 : "Extract %d selected items from \"%s\".", E.count, name);
+        if (E.selected && E.count == 1) snprintf(line, sizeof line, "Extract 1 selected item from \"%s\".", name);
+        else if (E.selected) snprintf(line, sizeof line, "Extract %d selected items from \"%s\".", E.count, name);
         else snprintf(line, sizeof line, "Extract all %d %s from \"%s\".", v ? v->count : 0,
                       plural(v ? v->count : 0, "entry", "entries"), name);
     }
@@ -2068,7 +2068,7 @@ static void delete_sheet(void) {
     SHEET("arc_dl", title, 480) {
         title_row(IC_DELETE, title, L.danger);
         body(line, L.muted);
-        note("Entries deleted from an archive don't go to the Recycle Bin. You cannot undo this.", L.muted);
+        note("Entries deleted from an archive don't go to the " W_BIN ". You cannot undo this.", L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             bool cancel = ui_button(BARE_ID("arc_dl_cancel"), 0, "Cancel", true, false).clicked;
             bool go = ui_button(BARE_ID("arc_dl_ok"), IC_DELETE, "Delete", true, true).clicked ||
@@ -2180,7 +2180,7 @@ static void compress_submit(void) {
     OpsName k = ops_check_name(out);
     if (k != OPS_NAME_OK) { compress_fail("Name not allowed", name_problem(k, out8, buf, sizeof buf)); return; }
     w_from_u8(raw, ADDR_MAX, K.dest, -1);
-    bool absolute = (raw[0] && raw[1] == L':' && (raw[2] == L'\\' || raw[2] == L'/')) || (raw[0] == L'\\' && raw[1] == L'\\');
+    bool absolute = plat_is_abs(raw);
     uint32_t at = absolute && path_normalize(dest, ADDR_MAX, raw) ? plat_attrs(dest) : PLAT_ATTR_INVALID;
     if (at == PLAT_ATTR_INVALID || !(at & PLAT_ATTR_DIRECTORY) || arcview_split(dest, a, ADDR_MAX, in, ADDR_MAX)) {
         snprintf(buf, sizeof buf, "%s isn't available or you can't write there. Choose another folder, then try again.",
@@ -2635,14 +2635,14 @@ static void outcome(const AJob *j, const char **title, char *text, int cap, bool
         } else if (r->done == 0 && r->failed == 0 && r->refused) {
             *title = "No entries were extracted";
             snprintf(text, (size_t)cap, "Every entry in \"%s\" was skipped because it could write outside %s or uses a "
-                                        "name Windows doesn't allow.", j->name, j->dest_u8);
+                                        "name " W_OS " doesn't allow.", j->name, j->dest_u8);
         } else if (r->failed == 0 && r->refused) {
             *title = r->refused == 1 ? "One entry was skipped" : "Some entries were skipped";
             if (r->refused == 1)
-                snprintf(text, (size_t)cap, "One entry in \"%s\" could write outside %s or uses a name Windows doesn't "
+                snprintf(text, (size_t)cap, "One entry in \"%s\" could write outside %s or uses a name " W_OS " doesn't "
                                             "allow. It was skipped. Review the transfer panel.", j->name, j->dest_u8);
             else
-                snprintf(text, (size_t)cap, "%u entries in \"%s\" could write outside %s or use names Windows doesn't "
+                snprintf(text, (size_t)cap, "%u entries in \"%s\" could write outside %s or use names " W_OS " doesn't "
                                             "allow. They were skipped and the others were extracted. Review the transfer "
                                             "panel.", r->refused, j->name, j->dest_u8);
         } else {
@@ -2715,7 +2715,7 @@ static void outcome(const AJob *j, const char **title, char *text, int cap, bool
             snprintf(text, (size_t)cap, "The original archive was kept and the temporary file was removed. Check free "
                                         "space and permissions in %s, then try again.", j->dest_u8);
         else
-            snprintf(text, (size_t)cap, "Check the destination, then try again (error %u).", r->error);
+            snprintf(text, (size_t)cap, "Check the destination, then try again (" W_ERR_TEXT ").", W_ERR_ARG(r->error));
         return;
     }
 }
@@ -3041,7 +3041,7 @@ static const char *unsafe_reason_text(int check) {
     switch ((ArcPath)check) {
     case ARC_PATH_TRAVERSAL: return "Path leaves the folder";
     case ARC_PATH_ABSOLUTE:  return "Absolute or drive path";
-    case ARC_PATH_BAD_NAME:  return "Reserved or invalid Windows name";
+    case ARC_PATH_BAD_NAME:  return "Reserved or invalid " W_OS " name";
     case ARC_PATH_TOO_LONG:  return "Path too long";
     case ARC_PATH_EMPTY:     return "Empty path";
     default:                 return "Unsafe entry path";
@@ -3280,7 +3280,7 @@ static void repair_sheet(void) {
                 (f.submitted && RP.dest[0])) {
                 wchar_t dest_w[ADDR_MAX];
                 w_from_u8(dest_w, ADDR_MAX, RP.dest, -1);
-                if (!_wcsicmp(dest_w, RP.archive)) {
+                if (!plat_path_cmp(dest_w, RP.archive)) {
                     snprintf(RP.error, sizeof RP.error,
                              "Choose a different name. The new file can't replace the original archive.");
                 } else {
@@ -3682,7 +3682,7 @@ void ui_arc_panel(void) {
         bare_column(.id = BARE_IDI("arc_job", (uint32_t)i), .width = 380, .padding = 16, .gap = 9,
                     .radius = L.liquid ? 20.0f : 8.0f, .a11y = { .role = BARE_ROLE_GROUP, .label = label },
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
-                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             if (j->ended) ended_row(j, i);
             else running_row(j, i);
         }

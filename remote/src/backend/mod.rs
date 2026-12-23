@@ -14,6 +14,10 @@ pub mod adb;
 pub mod dav;
 pub mod ftp;
 pub mod local;
+#[cfg(windows)]
+pub mod mtp;
+#[cfg(unix)]
+#[path = "mtp_none.rs"]
 pub mod mtp;
 pub mod s3;
 pub mod sftp;

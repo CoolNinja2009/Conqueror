@@ -15,6 +15,7 @@
 
 /* ---- names ----------------------------------------------------------------------------------------------- */
 
+#ifdef _WIN32
 static bool reserved_stem(const wchar_t *name) {
     static const wchar_t *const fixed[] = { L"CON", L"PRN", L"AUX", L"NUL" };
     size_t n = 0;
@@ -28,18 +29,26 @@ static bool reserved_stem(const wchar_t *name) {
     if (digit && (!_wcsnicmp(name, L"COM", 3) || !_wcsnicmp(name, L"LPT", 3))) return true;
     return false;
 }
+#endif
 
 OpsName ops_check_name(const wchar_t *name) {
     if (!name) return OPS_NAME_EMPTY;
     size_t n = wcslen(name), spaces = 0;
     while (spaces < n && name[spaces] == L' ') spaces++;
     if (spaces == n) return OPS_NAME_EMPTY;
+#ifndef _WIN32
+    /* Only the separator is not possible, and a name has at most 255 bytes. */
+    if (wcschr(name, PLAT_SEP)) return OPS_NAME_CHARS;
+    if (!wcscmp(name, L".") || !wcscmp(name, L"..")) return OPS_NAME_DOTS;
+    return plat_utf16_to_utf8(name, (int)n, NULL, 0) > 255 ? OPS_NAME_LONG : OPS_NAME_OK;
+#else
     for (size_t i = 0; i < n; i++)
         if (name[i] < 32 || wcschr(L"\\/:*?\"<>|", name[i])) return OPS_NAME_CHARS;
     if (!wcscmp(name, L".") || !wcscmp(name, L"..") || name[n - 1] == L' ' || name[n - 1] == L'.') return OPS_NAME_DOTS;
     if (reserved_stem(name)) return OPS_NAME_RESERVED;
     if (n > 255) return OPS_NAME_LONG;
     return OPS_NAME_OK;
+#endif
 }
 
 static bool remote_exists(const wchar_t *path);
@@ -126,12 +135,19 @@ uint32_t ops_new_text(const wchar_t *dir, const wchar_t *name, const wchar_t *te
 uint32_t ops_new_shortcut(const wchar_t *dir, const wchar_t *target, wchar_t *made, int cap) {
     if (!dir || !target || rpath_is_remote(dir) || rpath_is_remote(target)) return PLAT_ERR_NOT_SUPPORTED;
     wchar_t base[300], name[320], full[32768];
+#ifdef _WIN32
+#define LINK_END L".lnk"
     if (path_is_root(target)) _snwprintf(base, countof(base), L"%lc - Shortcut", target[0]);   /* a drive */
     else _snwprintf(base, countof(base), L"%ls - Shortcut", path_leaf(target));
+#else
+#define LINK_END L""
+    const wchar_t *leaf = path_leaf(target);
+    _snwprintf(base, countof(base), L"%ls - Link", *leaf && !plat_is_sep(*leaf) ? leaf : L"Root");
+#endif
     base[countof(base) - 1] = 0;
     for (int i = 1; i < 1000; i++) {
-        if (i == 1) _snwprintf(name, countof(name), L"%ls.lnk", base);
-        else _snwprintf(name, countof(name), L"%ls (%d).lnk", base, i);
+        if (i == 1) _snwprintf(name, countof(name), L"%ls" LINK_END, base);
+        else _snwprintf(name, countof(name), L"%ls (%d)" LINK_END, base, i);
         name[countof(name) - 1] = 0;
         if (!path_join(full, countof(full), dir, name)) return PLAT_ERR_FILENAME_EXCED_RANGE;
         if (exists(full)) continue;
@@ -180,10 +196,10 @@ bool ops_taken(const wchar_t *dir, const wchar_t *leaf) {
 
 bool ops_inside(const wchar_t *dir, const wchar_t *path) {
     size_t n = wcslen(path);
-    while (n > 3 && (path[n - 1] == L'\\' || path[n - 1] == L'/')) n--;
-    if (_wcsnicmp(dir, path, n)) return false;
+    while (n > PLAT_ROOT_LEN && plat_is_sep(path[n - 1])) n--;
+    if (plat_path_ncmp(dir, path, n)) return false;
     wchar_t next = dir[n];
-    return next == 0 || next == L'\\' || next == L'/' || path[n - 1] == L'\\';
+    return next == 0 || plat_is_sep(next) || path[n - 1] == PLAT_SEP;
 }
 
 uint32_t ops_remove_new_folder(const wchar_t *path, OpsId id) {
@@ -240,7 +256,7 @@ static int item_of(OpsJob *j, const wchar_t *p) {
     int found = -1;
     if (p)
         for (int i = 0; i < j->count && found < 0; i++)
-            if (!_wcsicmp(p, j->items[i].path)) found = i;
+            if (!plat_path_cmp(p, j->items[i].path)) found = i;
     return found;
 }
 
@@ -333,7 +349,7 @@ static void precheck(OpsJob *j, JobItem *it) {
     uint32_t a = plat_attrs(api);
     if (a == PLAT_ATTR_INVALID) { it->state = OPS_ITEM_FAILED; it->error = plat_last_error(); return; }
     if ((a & PLAT_ATTR_DIRECTORY) && ops_inside(it->dir, it->path)) { it->state = OPS_ITEM_INTO_ITSELF; return; }
-    bool onto_itself = !_wcsicmp(target, it->path);
+    bool onto_itself = !plat_path_cmp(target, it->path);
     if (onto_itself && (j->kind == JOB_MOVE || j->how != OPS_KEEP_BOTH)) { it->state = OPS_ITEM_SKIPPED; return; }
     if (j->how == OPS_SKIP && exists(target)) { it->state = OPS_ITEM_SKIPPED; return; }
 }
@@ -379,7 +395,7 @@ static unsigned job_worker(void *arg) {
         }
         if (it->state == OPS_ITEM_DONE) {
             if (!it->now || !exists(it->now)) { it->state = OPS_ITEM_FAILED; it->error = PLAT_ERR_FILE_NOT_FOUND; }
-            else if (j->kind == JOB_MOVE && _wcsicmp(it->now, it->path) && exists(it->path)) {
+            else if (j->kind == JOB_MOVE && plat_path_cmp(it->now, it->path) && exists(it->path)) {
                 it->state = OPS_ITEM_FAILED;   /* a folder merged with one already there, with some of it left */
                 it->error = PLAT_ERR_DIR_NOT_EMPTY;
             } else {
@@ -418,13 +434,13 @@ static OpsJob *job_start(OpsJob *j) {
     /* Remote items: their locations must be connected now (the UI thread knows them); the worker uses the ids. */
     for (int i = 0; i < j->count; i++) {
         JobItem *it = &j->items[i];
-        char inner[8];
+        char inner[ADDR_MAX * 3];
         uint32_t caps;
         bool src = rpath_is_remote(it->path), dst = it->dir && rpath_is_remote(it->dir);
         if (!src && !dst) continue;
         j->remote = true;
-        if (src && !remoteview_target(it->path, &it->src_loc, &caps, inner, 0)) it->src_loc = 0;
-        if (dst && !remoteview_target(it->dir, &it->dst_loc, &caps, inner, 0)) it->dst_loc = 0;
+        if (src && !remoteview_target(it->path, &it->src_loc, &caps, inner, sizeof inner)) it->src_loc = 0;
+        if (dst && !remoteview_target(it->dir, &it->dst_loc, &caps, inner, sizeof inner)) it->dst_loc = 0;
     }
     j->thread = plat_thread_start(j->remote ? remote_worker : job_worker, j);
     if (!j->thread) { job_free(j); return NULL; }
@@ -513,11 +529,19 @@ bool ops_finished(OpsJob *j, OpsResult *r) {
     if (r) *r = j->result;
     return true;
 }
+static void parent_changed(const wchar_t *path) {
+    wchar_t parent[ADDR_MAX];
+    if (rpath_is_remote(path) && path_parent(path, parent, countof(parent))) remoteview_changed(parent);
+}
 
 void ops_free(OpsJob *j) {
     if (!j) return;
     plat_thread_join(j->thread, PLAT_FOREVER);
     plat_thread_free(j->thread);
+    for (int i = 0; j->remote && i < j->count; i++) {     /* nothing watches a remote folder */
+        parent_changed(j->items[i].path);
+        if (j->items[i].dir) remoteview_changed(j->items[i].dir);
+    }
     job_free(j);
 }
 
@@ -546,6 +570,7 @@ static uint32_t remote_new_folder(const wchar_t *full) {
     char inner[ADDR_MAX * 3];
     if (!remote_at(full, &loc, inner, sizeof inner)) return PLAT_ERR_NETWORK_UNREACHABLE;
     int rc = remote_mkdir(loc, inner, NULL);
+    parent_changed(full);
     return rc == REMOTE_OK ? 0 : rc == REMOTE_E_EXISTS ? PLAT_ERR_ALREADY_EXISTS : remoteview_error(rc);
 }
 
@@ -564,6 +589,7 @@ static uint32_t remote_new_data(const wchar_t *full, const void *data, uint32_t 
         if (size != (uint64_t)at + n) return PLAT_ERR_GEN_FAILURE;
         at += n;
     } while (at < count);
+    parent_changed(full);
     return 0;
 }
 
@@ -573,6 +599,8 @@ static uint32_t rq_rename(const wchar_t *path, const wchar_t *to) {
     if (!remote_at(path, &loc, from_in, sizeof from_in) || !remote_at(to, &loc2, to_in, sizeof to_in))
         return PLAT_ERR_NETWORK_UNREACHABLE;
     int rc = remote_rename(loc, from_in, to_in, NULL);
+    parent_changed(path);
+    parent_changed(to);
     return rc == REMOTE_OK ? 0 : rc == REMOTE_E_EXISTS ? PLAT_ERR_ALREADY_EXISTS : remoteview_error(rc);
 }
 

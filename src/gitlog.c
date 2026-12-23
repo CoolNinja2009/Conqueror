@@ -26,8 +26,8 @@ static bool is_hex40(const char *s) {
     return true;
 }
 
-static int64_t fdiv(int64_t a, int64_t b) { int64_t q = a / b; return (a % b != 0 && ((a < 0) != (b < 0))) ? q - 1 : q; }
-static int64_t fmod64(int64_t a, int64_t b) { return a - fdiv(a, b) * b; }
+static int64_t floor_div(int64_t a, int64_t b) { int64_t q = a / b; return (a % b != 0 && ((a < 0) != (b < 0))) ? q - 1 : q; }
+static int64_t fmod64(int64_t a, int64_t b) { return a - floor_div(a, b) * b; }
 
 static double clampd(double v, double a, double b) { return v < a ? a : (v > b ? b : v); }
 static double ease_out(double p) { double q = 1.0 - p; return 1.0 - q * q * q; }
@@ -553,7 +553,7 @@ double tl_t(TlView v, float x, float x0, float width) {
 /* The calendar (Howard Hinnant's algorithms, days since 1970-01-01). */
 static int64_t days_from_civil(int64_t y, int m, int d) {
     y -= m <= 2;
-    int64_t era = fdiv(y, 400);
+    int64_t era = floor_div(y, 400);
     int64_t yoe = y - era * 400;
     int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
     int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
@@ -562,7 +562,7 @@ static int64_t days_from_civil(int64_t y, int m, int d) {
 
 static void civil_from_days(int64_t z, int64_t *y, int *m, int *d) {
     z += 719468;
-    int64_t era = fdiv(z, 146097);
+    int64_t era = floor_div(z, 146097);
     int64_t doe = z - era * 146097;
     int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
     int64_t yy = yoe + era * 400;
@@ -588,7 +588,7 @@ int tl_ticks(TlView v, float px_per_s, float min_px, int utc_offset_s, TlTick *o
     int n = STEPS[si].n;
 
     int64_t s0 = (int64_t)floor(v.t0) + utc_offset_s;   /* local seconds */
-    int64_t day = fdiv(s0, 86400);
+    int64_t day = floor_div(s0, 86400);
     int64_t cur = 0;       /* local seconds of the tick */
     int64_t step = 0;      /* fixed step in seconds for hours, days and weeks */
     int64_t mi = 0, yr = 0;
@@ -603,14 +603,14 @@ int tl_ticks(TlView v, float px_per_s, float min_px, int utc_offset_s, TlTick *o
         step = (int64_t)n * 86400;
     } else if (u == 'w') {
         day -= fmod64(day + 3, 7);                     /* back to Monday (1970-01-01 was a Thursday) */
-        while (fmod64(fdiv(day - 4, 7), n) != 0) day -= 7;
+        while (fmod64(floor_div(day - 4, 7), n) != 0) day -= 7;
         cur = day * 86400;
         step = (int64_t)n * 7 * 86400;
     } else if (u == 'm') {
         int64_t y; int mo, d;
         civil_from_days(day, &y, &mo, &d);
         mi = y * 12 + (mo - 1) / n * n;
-        cur = days_from_civil(fdiv(mi, 12), (int)fmod64(mi, 12) + 1, 1) * 86400;
+        cur = days_from_civil(floor_div(mi, 12), (int)fmod64(mi, 12) + 1, 1) * 86400;
     } else {
         int64_t y; int mo, d;
         civil_from_days(day, &y, &mo, &d);
@@ -623,7 +623,7 @@ int tl_ticks(TlView v, float px_per_s, float min_px, int utc_offset_s, TlTick *o
         double t = (double)(cur - utc_offset_s);
         if (t > v.t1) break;
         if (t >= v.t0) {
-            int64_t cd = fdiv(cur, 86400);
+            int64_t cd = floor_div(cur, 86400);
             int hour = (int)((cur - cd * 86400) / 3600);
             int64_t y; int mo, d;
             civil_from_days(cd, &y, &mo, &d);
@@ -646,7 +646,7 @@ int tl_ticks(TlView v, float px_per_s, float min_px, int utc_offset_s, TlTick *o
         }
         if (u == 'm') {
             mi += n;
-            cur = days_from_civil(fdiv(mi, 12), (int)fmod64(mi, 12) + 1, 1) * 86400;
+            cur = days_from_civil(floor_div(mi, 12), (int)fmod64(mi, 12) + 1, 1) * 86400;
         } else if (u == 'y') {
             yr++;
             cur = days_from_civil(yr, 1, 1) * 86400;

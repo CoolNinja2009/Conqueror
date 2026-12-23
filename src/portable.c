@@ -120,7 +120,7 @@ static void copy_state(const wchar_t *data) {
     static const wchar_t *const subs[] = { L"rules", L"plugins" };
     for (int i = 0; i < 2; i++) {
         wchar_t a[PLAT_PATH_MAX], b[PLAT_PATH_MAX];
-        if (path_join(a, PLAT_PATH_MAX, state, subs[i]) && path_join(b, PLAT_PATH_MAX, data, subs[i]) && _wcsicmp(a, b))
+        if (path_join(a, PLAT_PATH_MAX, state, subs[i]) && path_join(b, PLAT_PATH_MAX, data, subs[i]) && plat_path_cmp(a, b))
             copy_flat(a, b);
     }
 }

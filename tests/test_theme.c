@@ -1,4 +1,4 @@
-/* The theme file: read, checks, write (theme.c), and the themes in the program. */
+/* test-text: as it is. The theme file: read, checks, write (theme.c), and the themes in the program. */
 #include "test.h"
 #include "theme.h"
 #include "themes_builtin.h"

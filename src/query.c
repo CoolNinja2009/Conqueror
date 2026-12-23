@@ -330,7 +330,7 @@ static bool add_text(Query *q, const wchar_t *s, int n, bool neg, bool quoted) {
     if (!t->text) return false;
     t->len = n;
     lower(t->text, n);
-    for (int i = 0; i < n; i++) if (t->text[i] == L'/') t->text[i] = L'\\';
+    for (int i = 0; i < n; i++) if (t->text[i] == L'/') t->text[i] = PLAT_SEP;
     if (sep) q->needs_rel = true;
     q->count++;
     return true;

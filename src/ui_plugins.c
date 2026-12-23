@@ -8,6 +8,7 @@
  * items), a previewer one time for each file, a sidebar section at each load. They run with no_commands, so they can
  * read but not change files. A plugin command goes to ui_rules_run_plugin: the dry run, the command calls and the
  * run log of a rule. */
+#include "plat/plat_text.h"
 #include "ui_plugins.h"
 #include "ui_commands.h"
 #include "ui_rules.h"
@@ -100,13 +101,13 @@ static BareColor with_alpha_c(BareColor c, int a) { c.a = (uint8_t)a; return c; 
 /* ---- small helpers ------------------------------------------------------------------------------------------------- */
 
 static const char *ext_of(const char *name) {
-    const char *dot = strrchr(name, '.'), *sep = strrchr(name, '\\');
+    const char *dot = strrchr(name, '.'), *sep = strrchr(name, PLAT_SEPC);
     if (!dot || (sep && dot < sep) || dot == name) return "";
     return dot + 1;
 }
 
 static const char *base_of(const char *path) {
-    const char *a = strrchr(path, '\\'), *b = strrchr(path, '/');
+    const char *a = strrchr(path, PLAT_SEPC), *b = strrchr(path, '/');
     const char *s = a > b ? a : b;
     return s ? s + 1 : path;
 }
@@ -587,7 +588,7 @@ static void folder_init(void) {
     wchar_t dir[ADDR_MAX];
     wcsncpy(dir, db, ADDR_MAX - 1);
     dir[ADDR_MAX - 1] = 0;
-    wchar_t *sep = wcsrchr(dir, L'\\');
+    wchar_t *sep = wcsrchr(dir, PLAT_SEP);
     if (!sep) return;
     *sep = 0;
     path_join(P.folder, ADDR_MAX, dir, L"plugins");
@@ -679,7 +680,7 @@ bool ui_plugins_run(int id, Tab *t, const char *const *argv, int argc, const wch
         for (int i = 0; i < argc && nl < RULES_RUN_MAX_ITEMS; i++) {
             wchar_t word[ADDR_MAX];
             w_from_u8(word, ADDR_MAX, argv[i], -1);
-            bool full = (word[0] && word[1] == L':') || (word[0] == L'\\' && word[1] == L'\\');
+            bool full = plat_has_root(word);
             if (full || t->kind != LOC_DIR || !t->path) wcsncpy(w, word, ADDR_MAX - 1), w[ADDR_MAX - 1] = 0;
             else if (!path_join(w, ADDR_MAX, t->path, word)) continue;
             if ((list[nl] = malloc(ADDR_MAX * 3)) != NULL) u8_from_w(list[nl++], ADDR_MAX * 3, w, -1);
@@ -1036,7 +1037,7 @@ void ui_plugins_sheet(void) {
                .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("plugin_sheet"), .width = rp ? 680.0f : 600.0f, .padding = 22, .gap = 10,
                     .radius = L.liquid ? 26.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,
                     .shadow = L.float_shadow, .animate = L.ui) {
             if (rp) review_sheet(rp);
             else list_sheet();

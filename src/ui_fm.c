@@ -44,7 +44,7 @@ bool ui_fm_option(int o) { return plat_fm_option((PlatFmOpt)o); }
  * (docs/plans/m14-workspaces.md, section 4). */
 static bool portable_refuses(void) {
     if (!portable_env()) return false;
-    app_toast("You can't change the default file manager in portable mode, which writes nothing to the registry.");
+    app_toast("You can't change the default file manager in portable mode, which writes " W_NOTHING_REG ".");
     return true;
 }
 
@@ -65,7 +65,7 @@ static bool set_user(bool on) {
     }
     PlatErr e = on ? plat_fm_set(PLAT_FM_USER, l) : plat_fm_undo(PLAT_FM_USER);
     if (e != PLAT_ERR_SUCCESS) {
-        app_toast(on ? "Couldn't make Conqueror open folders (error %u)." : "Couldn't give folders back to File Explorer (error %u).",
+        app_toast(on ? "Couldn't make Conqueror open folders (error %u)." : "Couldn't give folders back to " W_FM " (error %u).",
                   (unsigned)e);
         return false;
     }
@@ -75,8 +75,8 @@ static bool set_user(bool on) {
     plat_fm_set_option(PLAT_FM_OPT_DECIDED, true);
     helper_refresh();
     ui_undo_custom("the folder setting", undo_run, NULL, (void *)(intptr_t)(on ? UC_FM_OFF : UC_FM_ON));
-    app_toast(on ? "Folders open in Conqueror. File Explorer still opens the Control Panel and the Recycle Bin."
-                 : "Folders open in File Explorer again.");
+    app_toast(on ? W_FM_NOW
+                 : "Folders open in " W_FM " again.");
     app.toast_undo = true;
     return true;
 }
@@ -84,7 +84,7 @@ static bool set_user(bool on) {
 static bool set_all(bool on) {
     uint32_t code = 1;
     if (!plat_fm_run_helper(on ? L"--set all" : L"--undo all", true, &code)) {
-        app_toast("Windows didn't give administrator rights, so nothing changed.");
+        app_toast(W_OS " didn't give administrator rights, so nothing changed.");
         return false;
     }
     if (code != 0) {
@@ -92,7 +92,7 @@ static bool set_all(bool on) {
         return false;
     }
     plat_fm_set_option(PLAT_FM_OPT_DECIDED, true);
-    app_toast(on ? "Folders open in Conqueror for every user of this PC." : "Folders open in File Explorer again for every user.");
+    app_toast(on ? "Folders open in Conqueror for every user of this PC." : "Folders open in " W_FM " again for every user.");
     return true;
 }
 
@@ -103,7 +103,7 @@ bool ui_fm_run(int id, bool all, const wchar_t *path) {
     case UC_FM_OFF: return all ? set_all(false) : set_user(false);
     case UC_EXPLORER:
         if (!path || !path[0]) { app_toast("Open a folder first."); return false; }
-        if (!plat_fm_open_in_explorer(path)) { app_toast("File Explorer didn't open."); return false; }
+        if (!plat_fm_open_in_explorer(path)) { app_toast(W_FM_FAILED); return false; }
         return true;
     }
     return false;
@@ -152,7 +152,7 @@ void ui_dialogs_set(bool on) {
     dlg_state = -1;
     if (e != PLAT_ERR_SUCCESS) app_toast("Couldn't change the file dialogs of other apps (error %u).", (unsigned)e);
     else app_toast(on ? "Other apps now use Conqueror to open and save files. Start an open app again to see it."
-                      : "Other apps use the Windows dialogs again.");
+                      : "Other apps use the " W_OS " dialogs again.");
 }
 
 /* At start: repairs the registration, and tells one time about a program in which the picker failed twice. */
@@ -169,7 +169,7 @@ static void dialogs_start(void) {
         if (db_get_bool(key, false)) continue;
         db_set_bool(key, true);
         char *name = u8_dup_w(path_leaf(exe[i]));
-        app_toast("The Conqueror dialog failed in %s, so that app uses the Windows dialog. Settings > File dialogs changes it.",
+        app_toast("The Conqueror dialog failed in %s, so that app uses the " W_OS " dialog. Settings > File dialogs changes it.",
                   name ? name : "an app");
         free(name);
         return;
@@ -203,7 +203,7 @@ void ui_fm_start(void) {
     if (any_option()) plat_fm_run_helper(L"--background", false, NULL);   /* exits at once when one already runs */
     UiFmState st = ui_fm_state(false);
     if (st == UI_FM_RESET)
-        app_toast("Windows reset the folder setting, so folders open in File Explorer. Set it again in Settings > Startup.");
+        app_toast(W_OS " reset the folder setting, so folders open in " W_FM ". Set it again in Settings > Startup.");
     else if (st == UI_FM_OFF)
         ask_default();
 }
@@ -225,23 +225,54 @@ void ui_fm_expect_select(const wchar_t *folder) {
 
 /* An item for the folder of this window: the active tab selects it. True when it came. The window takes it only
  * while the active tab shows that folder; else the launcher opens a new window for it. */
+#ifndef __linux__
 static bool take_select(void) {
     if (!expect_until) return false;
     uint64_t now = now_ms();
     if (now > expect_until) { expect_until = 0; return false; }
     bare_wake_in(now - expect_from < EXPECT_FAST_MS ? 0.03f : 0.25f);   /* look again while the launcher can post */
     Tab *t = active_tab();
-    if (!t || t->kind != LOC_DIR || !t->path || _wcsicmp(t->path, expect_norm) != 0) return false;
+    if (!t || t->kind != LOC_DIR || !t->path || plat_path_cmp(t->path, expect_norm) != 0) return false;
     wchar_t name[NAME_MAX_U8];
     if (!plat_fm_take_select(expect_folder, name, NAME_MAX_U8)) return false;
     u8_from_w(t->pending_focus, NAME_MAX_U8, name, -1);
     bare_wake();
     return true;
 }
+#endif
+
+#ifdef __linux__
+/* The launcher asks each window. A tab that shows the folder becomes the active tab and selects the item. */
+static bool take_asked(void) {
+    static bool started;
+    static wchar_t folder[ADDR_MAX], name[NAME_MAX_U8];
+    if (!started) { started = true; plat_fm_listen(bare_wake); }
+    if (!plat_fm_asked(folder, ADDR_MAX, name, NAME_MAX_U8)) return false;
+    Tab *t = NULL;
+    for (int k = -1; k < app.tab_count && !t; k++) {              /* the active tab goes first */
+        Tab *c = k < 0 ? active_tab() : app.tabs[k];
+        if (!c || c->kind != LOC_DIR || !c->path || plat_path_cmp(c->path, folder) != 0) continue;
+        t = c;
+        if (k >= 0) { app.active = k; app.pane = 0; app_show_files(); }
+    }
+    if (t && name[0]) {
+        char u[NAME_MAX_U8];
+        u8_from_w(u, sizeof u, name, -1);
+        tab_select_soon(t, u);
+        bare_wake();
+    }
+    plat_fm_answer(t != NULL);
+    return t != NULL;
+}
+#endif
 
 bool ui_fm_tick(void) {
     static wchar_t last[ADDR_MAX];
+#ifdef __linux__
+    bool front = take_asked();
+#else
     bool front = take_select();
+#endif
     Tab *t = active_tab();
     if (!t || t->kind != LOC_DIR || !t->path || !t->path[0]) return front;
     if (wcscmp(last, t->path) == 0) return front;

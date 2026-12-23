@@ -31,7 +31,7 @@ TEST(json_values) {
     json_free(r);
 
     static const char *const bad[] = { "", "{", "[1,]", "{\"a\" 1}", "\"abc", "tru", "[1] x", "{\"a\":01x}",
-                                       "\"\\q\"", "-", "[\"\x01\"]" };
+                                       "\"\\q\"", "-", "[\"\x01\"]" };      /* no regex: the text stays as it is */
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
         JsonNode *n = json_parse(bad[i], strlen(bad[i]));
         CHECK(n == NULL);

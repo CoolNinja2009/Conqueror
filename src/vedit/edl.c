@@ -1,4 +1,5 @@
 /* edl.c: the edit list (docs/plans/m13-video-edit.md, section 2.2). Pure: no file access, no process. */
+#include "../plat/plat_text.h"
 #include "vedit.h"
 
 #include <stdlib.h>
@@ -180,7 +181,7 @@ int vedit_add_source(VeditList *l, const VeditSource *s) {
     /* The same file again is not a second source: the new clip uses the source that is in the list. */
     int same = -1;
     for (int i = 0; i < l->nsources; i++)
-        if (!_wcsicmp(l->sources[i].path, s->path)) { same = i; break; }
+        if (!plat_path_cmp(l->sources[i].path, s->path)) { same = i; break; }
     VeditKeys *keys = same >= 0 ? NULL : (s->keys ? s->keys : vedit_keys_new());
     /* No undo step when the list has no clip: an undo to an empty timeline is not useful (decision 11). */
     if ((same < 0 && !keys) || !reserve(l, l->nclips + 1) || (l->nclips > 0 && !push_undo(l))) {

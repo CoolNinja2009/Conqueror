@@ -24,10 +24,10 @@ void ui_rail(void) {
     Tab *t = active_tab();
     bool folder = t && t->kind == LOC_DIR && !t->remote && !t->arc, repo = folder && ui_git_column_shown(t);
     const struct { uint32_t icon; const char *name; int cmd; bool on; } b[] = {
-        { IC_HOME, "Home", UC_GO_HOME, t && t->kind == LOC_HOME }, { IC_PC, "This PC", UC_GO_PC, t && t->kind == LOC_THISPC },
+        { IC_HOME, "Home", UC_GO_HOME, t && t->kind == LOC_HOME }, { IC_PC, W_PC, UC_GO_PC, t && t->kind == LOC_THISPC },
         { IC_TILES, "Workspaces", UC_WS_SHOW, false }, { IC_NETWORK, "Conqueror network", UC_NET, false },
         { IC_DOWNLOAD, "Downloads", UC_DOWNLOAD_UI, ui_download_shown() }, { IC_HISTORY, "Git timeline", UC_TIMELINE, false },
-        { IC_DELETE, "Recycle Bin", UC_RECYCLE, ui_safety_recycle_shown() },
+        { IC_DELETE, W_BIN, UC_RECYCLE, ui_safety_recycle_shown() },
     };
     bare_column(.id = BARE_ID("rail"), .width = 44, .height = BARE_GROW, .justify = BARE_CENTER,
                 .a11y = { .role = BARE_ROLE_GROUP, .label = "Shortcuts" }) {
@@ -81,10 +81,10 @@ static void speed_text(const char *what, float now, BareColor ink) {
     }
 }
 
-void ui_drive_graph(wchar_t letter, float width) {
+void ui_drive_graph(const wchar_t *root, float width) {
     static Graph g;
     float r[DRIVE_POINTS], w[DRIVE_POINTS];
-    if (!drive_speed(letter, r, w)) return;
+    if (!drive_speed(root, r, w)) return;
     bare_wake_in(1.0f);
     BareImage img = graph(&g, width, 34, r, w, DRIVE_POINTS, 1024 * 1024);   /* below 1 MB/s it stays low: a quiet drive looks quiet */
     bare_box(.width = width, .height = 34, .image = img, .a11y = { .role = BARE_ROLE_IMAGE, .label = "Read and write speed of the drive in the last 40 seconds" });

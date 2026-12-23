@@ -184,6 +184,8 @@ TEST(refusals_and_failures) {
     CHECK(!ops_inside(a, b));   /* "outer2" isn't inside "outer" */
     CHECK(ops_inside(L"C:\\Windows", L"C:\\"));
 
+    OpsResult r;
+#ifdef _WIN32
     /* a file another program holds without sharing: it fails, and the other one still goes */
     fx_path(a, L"r\\held.txt");
     HANDLE h = CreateFileW(a, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
@@ -191,13 +193,26 @@ TEST(refusals_and_failures) {
     const wchar_t *two[] = { L"r\\held.txt", L"r\\free.txt" };
     j = run(two, 2, L"r\\to", true, OPS_KEEP_BOTH);
     CloseHandle(h);
-    OpsResult r;
     uint32_t err = 0;
     CHECK(ops_finished(j, &r) && r.done == 1 && r.failed == 1);
     CHECK(ops_item(j, 0, NULL, &err, NULL) == OPS_ITEM_FAILED && err != 0);
     CHECK(ops_item(j, 1, NULL, NULL, NULL) == OPS_ITEM_DONE);
     CHECK(has(L"r\\held.txt", "held") && !there(L"r\\to\\held.txt") && has(L"r\\to\\free.txt", "free"));
     ops_free(j);
+#else
+    /* a file that the user cannot read: its copy fails, and the other one still goes */
+    fx_path(a, L"r/held.txt");
+    CHECK(chmod(wx(a), 0) == 0);
+    const wchar_t *two[] = { L"r/held.txt", L"r/free.txt" };
+    j = run(two, 2, L"r/to", false, OPS_KEEP_BOTH);
+    chmod(wx(a), 0644);
+    uint32_t err = 0;
+    CHECK(ops_finished(j, &r) && r.done == 1 && r.failed == 1);
+    CHECK(ops_item(j, 0, NULL, &err, NULL) == OPS_ITEM_FAILED && err != 0);
+    CHECK(ops_item(j, 1, NULL, NULL, NULL) == OPS_ITEM_DONE);
+    CHECK(has(L"r/held.txt", "held") && !there(L"r/to/held.txt") && has(L"r/to/free.txt", "free"));
+    ops_free(j);
+#endif
 
     /* missing source, bad arguments */
     const wchar_t *missing[] = { L"r\\not here.txt" };
@@ -263,6 +278,7 @@ TEST(undo_new_folder) {
     CHECK(!ops_same(zero, zero));
 }
 
+#ifdef _WIN32
 TEST(hdrop_lists) {
     const wchar_t *paths[] = { L"C:\\Temp\\a.txt", L"C:\\Temp\\\x0444\x0430\x0439\x043B \xD83D\xDE00.txt",
                                L"\\\\server\\share\\dir" };
@@ -278,6 +294,7 @@ TEST(hdrop_lists) {
     CHECK(clip_hdrop_make(empty, 1) == NULL && clip_hdrop_make(paths, 0) == NULL);
     CHECK(clip_hdrop_read(NULL, &list) == 0 && list == NULL);
 }
+#endif
 
 TEST(checked_move_leaves_a_replacement_in_place) {
     fx_dir(L"checked destination");
@@ -320,6 +337,7 @@ TEST(clipboard_text_creates_utf8_and_keeps_existing_file) {
     CHECK(ops_new_text(folder, L"..\\unsafe.txt", L"x") == ERROR_INVALID_NAME);
 }
 
+#ifdef _WIN32   /* the OLE data objects; on Linux the clipboard needs a window (tools/linux/test_ui.sh) */
 TEST(shell_file_data_object) {
     HRESULT ole = OleInitialize(NULL);
     CHECK(SUCCEEDED(ole));
@@ -391,6 +409,7 @@ TEST(clipboard_screenshot_encodes_a_png) {
     }
     OleUninitialize();
 }
+#endif
 
 TEST(into_itself_and_onto_itself) {
     /* a folder moved into a folder inside it: refused, and nothing on disk changes */
@@ -541,10 +560,16 @@ int main(void) {
     RUN(cancelling);
     RUN(undo_new_folder);
     RUN(checked_move_leaves_a_replacement_in_place);
+#ifdef _WIN32
     RUN(hdrop_lists);
+#endif
+#ifdef _WIN32
     RUN(shell_file_data_object);
+#endif
     RUN(clipboard_text_creates_utf8_and_keeps_existing_file);
+#ifdef _WIN32
     RUN(clipboard_screenshot_encodes_a_png);
+#endif
     RUN(into_itself_and_onto_itself);
     RUN(multi_folder_move);
     RUN(non_latin_move_and_back);

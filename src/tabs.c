@@ -400,7 +400,7 @@ static void update_sel_stats(Tab *t) {
 
 static void set_title(Tab *t) {
     if (t->kind == LOC_HOME) { strcpy(t->title, "Home"); t->path_u8[0] = 0; return; }
-    if (t->kind == LOC_THISPC) { strcpy(t->title, "This PC"); t->path_u8[0] = 0; return; }
+    if (t->kind == LOC_THISPC) { strcpy(t->title, W_PC); t->path_u8[0] = 0; return; }
     u8_from_w(t->path_u8, sizeof t->path_u8, t->path, -1);
     if (rpath_is_remote(t->path) && path_is_root(t->path)) {   /* "sftp://me@host/": "me@host" */
         const char *s = strstr(t->path_u8, "://");
@@ -410,10 +410,10 @@ static void set_title(Tab *t) {
         return;
     }
     if (path_is_root(t->path)) {
-        Drive d[26];
+        Drive d[DRIVES_MAX];
         int n = shell_drives(d, 26);
         for (int i = 0; i < n; i++)
-            if (_wcsicmp(d[i].root, t->path) == 0) { strcpy(t->title, d[i].label); return; }
+            if (plat_path_cmp(d[i].root, t->path) == 0) { strcpy(t->title, d[i].label); return; }
     }
     u8_from_w(t->title, sizeof t->title, path_leaf(t->path), -1);
 }
@@ -485,7 +485,7 @@ static void start_search(Tab *t) {
         can_run = pattern[0] && fs_find_rg(rg, countof(rg));
         if (pattern[0] && !can_run)
             snprintf(t->search_err, sizeof t->search_err,
-                     "Searching inside files needs ripgrep. Put rg.exe next to Conqueror.exe or in a folder on PATH.");
+                     "Searching inside files needs ripgrep. Put rg" W_EXE " next to Conqueror or in a folder on PATH.");
         if (pattern[0] && can_run && t->kind == LOC_HOME) {
             can_run = false;
             snprintf(t->search_err, sizeof t->search_err,
@@ -921,7 +921,7 @@ void tab_entry_path(const Tab *t, const FsEntry *e, wchar_t *out, int cap) {
     const wchar_t *base = t->path;
     if (e->dir && e->dir[0]) {   /* a search result: its folder below the search's, or (several roots) in full */
         w_from_u8(dir, countof(dir), e->dir, -1);
-        bool absolute = (dir[0] && dir[1] == L':') || (dir[0] == L'\\' && dir[1] == L'\\');
+        bool absolute = plat_has_root(dir);
         if (absolute) base = dir;
         else if (!t->path || !path_join(parent, countof(parent), t->path, dir)) return;
         else base = parent;

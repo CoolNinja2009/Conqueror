@@ -33,14 +33,14 @@ static bool is_file(const wchar_t *path) {
 bool vedit_tools(wchar_t *ffmpeg, wchar_t *ffprobe, int cap) {
     if (!ffmpeg || !ffprobe || cap < 1) return false;
     ffmpeg[0] = ffprobe[0] = 0;
-    bool have_ffmpeg = fs_find_tool(L"CONQUEROR_FFMPEG", L"ffmpeg.exe", ffmpeg, cap);
+    bool have_ffmpeg = fs_find_tool(L"CONQUEROR_FFMPEG", L"ffmpeg" PLAT_EXE, ffmpeg, cap);
     if (!have_ffmpeg) ffmpeg[0] = 0;
-    bool have_ffprobe = fs_find_tool(L"CONQUEROR_FFPROBE", L"ffprobe.exe", ffprobe, cap);
+    bool have_ffprobe = fs_find_tool(L"CONQUEROR_FFPROBE", L"ffprobe" PLAT_EXE, ffprobe, cap);
     if (!have_ffprobe) {
         ffprobe[0] = 0;
         /* ffprobe in the folder of the found ffmpeg */
         wchar_t dir[VEDIT_PATH], p[VEDIT_PATH];
-        if (have_ffmpeg && path_parent(ffmpeg, dir, VEDIT_PATH) && path_join(p, VEDIT_PATH, dir, L"ffprobe.exe") &&
+        if (have_ffmpeg && path_parent(ffmpeg, dir, VEDIT_PATH) && path_join(p, VEDIT_PATH, dir, L"ffprobe" PLAT_EXE) &&
             wcslen(p) < (size_t)cap && is_file(p)) {
             wcscpy(ffprobe, p);
             have_ffprobe = true;
@@ -262,9 +262,11 @@ static bool run_test(const wchar_t *ffmpeg, VeditEnc e, int adapter, volatile lo
         dev[39] = 0;
         argv[n++] = L"-init_hw_device"; argv[n++] = dev; argv[n++] = L"-filter_hw_device"; argv[n++] = L"hw";
     }
+    bool vaapi = info->family == VEDIT_FAM_VAAPI;
+    if (vaapi) { argv[n++] = L"-init_hw_device"; argv[n++] = L"vaapi=hw"; argv[n++] = L"-filter_hw_device"; argv[n++] = L"hw"; }
     argv[n++] = L"-f"; argv[n++] = L"lavfi"; argv[n++] = L"-i"; argv[n++] = L"testsrc2=s=640x360:r=30:d=1";
     argv[n++] = L"-frames:v"; argv[n++] = L"10";
-    argv[n++] = L"-vf"; argv[n++] = d3d12 ? L"format=yuv420p,format=nv12,hwupload" : L"format=yuv420p";
+    argv[n++] = L"-vf"; argv[n++] = d3d12 || vaapi ? L"format=yuv420p,format=nv12,hwupload" : L"format=yuv420p";
     argv[n++] = L"-c:v"; argv[n++] = name;
     if (info->family == VEDIT_FAM_MF_HW) { argv[n++] = L"-hw_encoding"; argv[n++] = L"1"; }
     argv[n++] = L"-b:v"; argv[n++] = L"1000000";
@@ -278,9 +280,9 @@ static unsigned test_thread(void *arg) {
     return 0;
 }
 
-/* The D3D11 device of the decoder starts (the decode of a source uses it with -hwaccel d3d11va). */
+/* The device of the decoder starts (the decode of a source uses it with -hwaccel). */
 static bool test_hwdec(const wchar_t *ffmpeg, volatile long *stop) {
-    const wchar_t *argv[] = { L"-hide_banner", L"-nostdin", L"-v", L"error", L"-init_hw_device", L"d3d11va=dx",
+    const wchar_t *argv[] = { L"-hide_banner", L"-nostdin", L"-v", L"error", L"-init_hw_device", L"" VEDIT_HWDEC "=dx",
                               L"-f", L"lavfi", L"-i", L"nullsrc=s=64x64:d=0.1", L"-frames:v", L"1", L"-f", L"null",
                               L"-" };
     return vedit_run_timed(ffmpeg, argv, COUNT(argv), TEST_MS, stop, NULL, 0) == 0;

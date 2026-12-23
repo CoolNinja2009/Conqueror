@@ -31,12 +31,25 @@ The Mac player helper loads the user's libVLC 3 at run time. The bundle does not
 | [ripgrep](https://github.com/BurntSushi/ripgrep) 16.0.0 | Searching inside files (`rg.exe`, run as a child process) | MIT or Unlicense | fetched by CMake (official Windows release, checked against its published SHA-256), shipped unchanged next to Conqueror.exe with `licenses/ripgrep/` (`COPYING`, `LICENSE-MIT`, `UNLICENSE`) |
 | [7-Zip](https://www.7-zip.org/) 26.06 | Archives: `7z.dll` (the Format7zF bundle), loaded only by the archive worker `ConquerorArc.exe` | LGPL-2.1-or-later, with the unRAR license restriction; some parts BSD 3-clause or BSD 2-clause | source package `7z2606-src.tar.xz` fetched by CMake (checked against its SHA-256) and built unchanged with 7-Zip's own makefiles; `7z.dll` shipped next to Conqueror.exe with `licenses/7-zip/` (`License.txt`, `copying.txt`, `unRarLicense.txt`, `readme.txt`) |
 | [FFmpeg](https://ffmpeg.org/) n8.1.3-1018-g945159fc5b (the [BtbN FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) release `ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-8.1`, tag `autobuild-2026-11-30-12-45`) | The video editor (`:edit`): `ffmpeg.exe` and `ffprobe.exe`, run as child processes to read, cut, join and export video; Conqueror Player also runs `ffmpeg.exe` to read the audio samples for its visualiser | LGPL-3.0-or-later (this build has `--enable-version3`, and no `--enable-gpl` or `--enable-nonfree`); FFmpeg's own code is LGPL-2.1-or-later; the libraries linked into the build keep their own licenses | fetched by CMake, checked against the SHA-256 of the release's `checksums.sha256`, shipped unchanged next to Conqueror.exe with `licenses/ffmpeg/` (`LICENSE.txt` from the zip, `COPYING.GPLv3`, `SOURCE.txt`: where its source is and where the source of each LGPL library is, `NOTICES.md`: the list of the libraries linked into the build, with the version, the license and the source of each, and `notices/`: the copyright lines, the license text and the patent license of each library, from `third_party/ffmpeg/`); `SPLORER_FFMPEG_DIR` names another build; `SPLORER_SHIP_FFMPEG=OFF` leaves it out. Without the bundled programs, Conqueror uses an ffmpeg on PATH |
-| mpv's `client.h` | The libmpv API Conqueror compiles against | ISC | `third_party/mpv/client.h` |
+| mpv's `client.h` and `render.h` | The libmpv API Conqueror compiles against | ISC | `third_party/mpv/` |
 | [mpv](https://mpv.io/) (mpv.exe) | Tracked playback in an mpv the user installed (or winget installed from the get-a-player sheet) | GPL-2.0-or-later or LGPL-2.1-or-later, depending on the build | installed by the user, not shipped |
+
+### Only in the Linux packages
+
+| Component | What for | Licence | Where |
+|---|---|---|---|
+| [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons) | The icons of the window, in place of the icon font of Windows | MIT | `res/icons-linux.ttf`, a part of the font that `tools/linux/make_icon_font.py` makes |
+| [mbedTLS](https://github.com/Mbed-TLS/mbedtls) | Signatures and hashes, in place of BCrypt | Apache-2.0 or GPL-2.0-or-later | fetched by CMake, static |
+| [PDFium](https://pdfium.googlesource.com/pdfium/) Chromium 8206 | First PDF page in ConquerorDoc | BSD 3-clause and bundled licences | the Linux build of the project in the table above, `libpdfium.so` |
+| [7-Zip](https://www.7-zip.org/) 26.06 | `7z.so`, loaded only by ConquerorArc | as in the table above | built from the same source with its `makefile.gcc` files |
+| [ripgrep](https://github.com/BurntSushi/ripgrep) 16.0.0 | `rg`, the static Linux build of its project | MIT or Unlicense | `packaging/linux/helpers.sh` |
+| Rust crates only in the Linux `ConquerorRemote`: [secret-service](https://github.com/open-source-cooperative/secret-service-rs), [zbus](https://github.com/dbus2/zbus), [mdns-sd](https://github.com/keepsimple1/mdns-sd), [arboard](https://github.com/1Password/arboard), [rustix](https://github.com/bytecodealliance/rustix), [xattr](https://github.com/Stebalien/xattr) and their dependencies | The keyring, the search for other computers, the clipboard, attributes of files | MIT, Apache-2.0 or both | `remote/Cargo.lock`; the licenses are in `licenses/Rust crates (ConquerorRemote).txt` |
+| [AppImage type 2 runtime](https://github.com/AppImage/type2-runtime) | The start of the AppImage file | MIT, with libfuse (LGPL-2.1), squashfuse (BSD) and musl (MIT) | `packaging/linux/helpers.sh`, only in the `.AppImage` |
 
 From the system, not redistributed: Segoe UI and Segoe Fluent Icons (Segoe MDL2 Assets on older
 Windows) are loaded from `%WINDIR%\Fonts` at run time. File icons, type names and thumbnails come from
-the Windows shell.
+the Windows shell. On Linux, these parts come from the system: glibc or musl, the Vulkan loader and its drivers, fontconfig, D-Bus, libcurl,
+the X11 and Wayland libraries, libmpv, ffmpeg, `git`, `aria2c` and `yt-dlp`. Conqueror finds most of them at run time.
 
 Build and development only, not shipped: CMake, Ninja, MSVC or MinGW-w64, Python with
 [Pillow](https://python-pillow.org/) (HPND licence) for `tools/make_icon.py` and `tools/make_installer_art.py`. FFmpeg

@@ -196,11 +196,20 @@ pub fn progress_put(sh: &Arc<Shared>, key: String, pos: u64, dur: u64, at: u64) 
 
 /// Watches the clipboard while a peer has clipboard sync on, and sends new text to those peers.
 pub async fn clip_watch(sh: Arc<Shared>) {
-    sh.sync.lock().unwrap().clip_seq = crate::win::clip::seq();
+    let mut fresh = true;
     loop {
         tokio::time::sleep(Duration::from_millis(700)).await;
         let peers = online_with(&sh, OPT_CLIP);
-        let seq = crate::win::clip::seq();
+        // Linux has no counter of clipboard changes: seq reads the text there, so it runs only for a peer that takes it. What
+        // the clipboard had before that peer came is not a change.
+        if cfg!(unix) && peers.is_empty() {
+            fresh = true;
+            continue;
+        }
+        let seq = tokio::task::spawn_blocking(crate::win::clip::seq).await.unwrap_or(0);
+        if std::mem::take(&mut fresh) {
+            sh.sync.lock().unwrap().clip_seq = seq;
+        }
         let changed = {
             let mut s = sh.sync.lock().unwrap();
             let c = seq != s.clip_seq;

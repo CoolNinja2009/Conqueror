@@ -167,18 +167,17 @@ static bool local_file(const char *path, PlatChar *out, int cap) {
     PlatChar *w = malloc(sizeof(PlatChar) * FILE_CAP);
     if (!w) return false;
     bool ok = plat_utf8_to_utf16(path, -1, w, FILE_CAP) > 0;
-    bool absolute = ok && ((w[0] && w[1] == L':' && (w[2] == L'\\' || w[2] == L'/')) ||
-                           ((w[0] == L'\\' || w[0] == L'/') && (w[1] == L'\\' || w[1] == L'/')));
+    bool absolute = ok && (plat_is_abs(w) || (plat_is_sep(w[0]) && plat_is_sep(w[1])));
     if (ok && absolute) ok = (int)wcslen(w) < cap && swprintf(out, (size_t)cap, L"%ls", w) >= 0;
     else if (ok) {
         char *wd = M.mpv_get_property_string(P.mpv, "working-directory");
         PlatChar *dir = malloc(sizeof(PlatChar) * FILE_CAP);
         ok = wd && dir && plat_utf8_to_utf16(wd, -1, dir, FILE_CAP) > 0;
-        if (ok && (w[0] == L'\\' || w[0] == L'/')) dir[2] = 0;   /* \x: the root of the drive of the folder */
+        if (ok && plat_is_sep(w[0])) dir[2] = 0;   /* \x: the root of the drive of the folder */
         if (ok) {
             size_t n = wcslen(dir);
-            bool slash = n && (dir[n - 1] == L'\\' || dir[n - 1] == L'/');
-            int r = swprintf(out, (size_t)cap, slash || w[0] == L'\\' || w[0] == L'/' ? L"%ls%ls" : L"%ls\\%ls", dir, w);
+            bool slash = n && plat_is_sep(dir[n - 1]);
+            int r = swprintf(out, (size_t)cap, slash || plat_is_sep(w[0]) ? L"%ls%ls" : L"%ls" PLAT_SEPW L"%ls", dir, w);
             ok = r > 0 && r < cap;
         }
         if (wd) M.mpv_free(wd);

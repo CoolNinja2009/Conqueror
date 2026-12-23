@@ -5,12 +5,17 @@
 #include "util.h"
 #include "plat/plat.h"
 
-static bool is_sep(wchar_t c) { return c == L'/' || c == L'\\'; }
+static bool is_sep(wchar_t c) { return plat_is_sep(c); }
 
 /* A drive-relative path such as C:x or C:\x. A lowercase letter before a colon is left to ops_check_name as a
  * name with a colon (a:b); both are refused, this picks the reason the tests ask for. */
 static bool drive_at(const wchar_t *s) {
+#ifdef _WIN32
     return s && s[0] >= L'A' && s[0] <= L'Z' && s[1] == L':';
+#else
+    (void)s;
+    return false;   /* a colon is a usual character of a name */
+#endif
 }
 
 ArcPath arc_path_check(const wchar_t *entry, wchar_t *out, size_t cap, OpsName *why) {
@@ -57,7 +62,7 @@ ArcPath arc_path_check(const wchar_t *entry, wchar_t *out, size_t cap, OpsName *
             if (out && cap) out[0] = 0;
             return ARC_PATH_TOO_LONG;
         }
-        if (len) out[len++] = L'\\';
+        if (len) out[len++] = PLAT_SEP;
         wmemcpy(out + len, start, n);
         len += n;
         out[len] = 0;
@@ -68,7 +73,7 @@ ArcPath arc_path_check(const wchar_t *entry, wchar_t *out, size_t cap, OpsName *
 /* ---- arc_path_inside ----------------------------------------------------------------------------------------- */
 
 static bool same_text_ci(const wchar_t *a, size_t an, const wchar_t *b, size_t bn) {
-    return an == bn && plat_equal_ci(a, (int)an, b, (int)bn);
+    return an == bn && plat_path_equal(a, (int)an, b, (int)bn);
 }
 
 static PlatFile *open_existing(const wchar_t *path, wchar_t *api, int api_cap) {
@@ -91,7 +96,7 @@ static wchar_t *final_path(PlatFile *h) {
 /* Trim trailing backslashes, keeping the one in a drive root such as \\?\C:\ so the separator test below works. */
 static void trim_final(wchar_t *s) {
     size_t n = wcslen(s);
-    while (n > 0 && s[n - 1] == L'\\') {
+    while (n > 0 && s[n - 1] == PLAT_SEP) {
         if (n >= 2 && s[n - 2] == L':') break;
         n--;
     }
@@ -103,10 +108,10 @@ static bool inside_final(wchar_t *root_final, wchar_t *target_final) {
     trim_final(target_final);
     size_t rn = wcslen(root_final), tn = wcslen(target_final);
     if (!rn || tn < rn) return false;
-    if (!plat_equal_ci(target_final, (int)rn, root_final, (int)rn)) return false;
+    if (!plat_path_equal(target_final, (int)rn, root_final, (int)rn)) return false;
     if (tn == rn) return true;
-    if (root_final[rn - 1] == L'\\') return true;
-    return target_final[rn] == L'\\';
+    if (root_final[rn - 1] == PLAT_SEP) return true;
+    return target_final[rn] == PLAT_SEP;
 }
 
 static bool has_parent_component(const wchar_t *s) {
@@ -130,14 +135,14 @@ bool arc_path_inside(const wchar_t *root, const wchar_t *rel) {
     wchar_t *rrel = malloc((reln + 1) * sizeof *rrel);
     bool ok = false;
     if (!rbuf || !rrel) goto done;
-    for (size_t i = 0; i < rn; i++) rbuf[i] = is_sep(root[i]) ? L'\\' : root[i];
+    for (size_t i = 0; i < rn; i++) rbuf[i] = is_sep(root[i]) ? PLAT_SEP : root[i];
     rbuf[rn] = 0;
-    while (rn > 0 && rbuf[rn - 1] == L'\\' && !(rn == 3 && rbuf[1] == L':')) rbuf[--rn] = 0;
+    while (rn > 0 && rbuf[rn - 1] == PLAT_SEP && !(rn == 3 && rbuf[1] == L':')) rbuf[--rn] = 0;
     if (!rn) goto done;
 
-    for (size_t i = 0; i < reln; i++) rrel[i] = is_sep(rel[i]) ? L'\\' : rel[i];
+    for (size_t i = 0; i < reln; i++) rrel[i] = is_sep(rel[i]) ? PLAT_SEP : rel[i];
     rrel[reln] = 0;
-    while (reln > 0 && rrel[reln - 1] == L'\\') rrel[--reln] = 0;
+    while (reln > 0 && rrel[reln - 1] == PLAT_SEP) rrel[--reln] = 0;
     if (!reln) goto done;
 
     size_t fn = rn + 1 + reln;
@@ -153,7 +158,7 @@ bool arc_path_inside(const wchar_t *root, const wchar_t *rel) {
     size_t pos = 0;
     wmemcpy(full, rbuf, rn);
     pos = rn;
-    if (full[pos - 1] != L'\\') full[pos++] = L'\\';
+    if (full[pos - 1] != PLAT_SEP) full[pos++] = PLAT_SEP;
     wmemcpy(full + pos, rrel, reln);
     pos += reln;
     full[pos] = 0;
@@ -178,7 +183,7 @@ bool arc_path_inside(const wchar_t *root, const wchar_t *rel) {
             break;
         }
         size_t cut = cn;
-        while (cut > rn && cand[cut - 1] != L'\\') cut--;
+        while (cut > rn && cand[cut - 1] != PLAT_SEP) cut--;
         if (cut <= rn) wmemcpy(cand, rbuf, rn + 1);
         else {
             size_t new_len = cut - 1;

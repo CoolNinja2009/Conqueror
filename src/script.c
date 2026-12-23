@@ -9,6 +9,7 @@
  * a Lua call: the strings stay on the Lua stack, the folder listing is a userdata with __gc and __close, and the
  * work buffers are part of the Script. */
 #include "script.h"
+#include "words.h"
 
 #include "util.h"
 #include "plat/plat.h"
@@ -320,9 +321,10 @@ static int api_error(lua_State *L, const char *fmt, ...) {
 }
 
 static bool is_full(const char *p) {
-    bool drive = ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':' && (p[2] == '\\' || p[2] == '/');
-    bool unc = (p[0] == '\\' || p[0] == '/') && (p[1] == '\\' || p[1] == '/');
-    return drive || unc;
+#ifdef _WIN32
+    if (p[0] == '/' && plat_is_sep(p[1])) return true;   /* "//server/share", which path_normalize changes to "\\\\" */
+#endif
+    return plat_is_abs8(p);
 }
 
 /* The value at idx as a full path after path_normalize, in s->w_full, and pushed as UTF-8. Raises an error for a
@@ -332,9 +334,9 @@ static void push_full_path(lua_State *L, Script *s, int idx, const char *what) {
     const char *p = lua_type(L, idx) == LUA_TSTRING ? lua_tolstring(L, idx, &n) : NULL;
     if (!p) api_error(L, "%s must be a path (text), not %s.", what, luaL_typename(L, idx));
     if (!n || n > WBUF - 1 || !utf8_ok(p, n) || !is_full(p))
-        api_error(L, "%s must be a full path, such as C:\\Data\\a.txt.", what);
+        api_error(L, "%s must be a full path, such as " W_EX_DATA W_EX_SEP "a.txt.", what);
     if (w_from_u8(s->w_in, WBUF, p, (int)n) <= 0 || !path_normalize(s->w_full, WBUF, s->w_in))
-        api_error(L, "%s must be a full path, such as C:\\Data\\a.txt.", what);
+        api_error(L, "%s must be a full path, such as " W_EX_DATA W_EX_SEP "a.txt.", what);
     if (u8_from_w(s->u8, PATH_U8, s->w_full, -1) <= 0) api_error(L, "%s isn't a valid path.", what);
     lua_pushstring(L, s->u8);
 }
@@ -649,7 +651,7 @@ static void push_item(lua_State *L, Script *s, const char *path) {
     lua_createtable(L, 0, 9);
     set_str(L, "path", path);
     const char *nm = path;
-    for (const char *p = path; *p; p++) if (*p == '\\' || *p == '/') nm = p + 1;
+    for (const char *p = path; *p; p++) if (plat_is_sep(*p)) nm = p + 1;
     set_str(L, "name", nm);
     const char *dot = strrchr(nm, '.');
     bool has_ext = dot && dot != nm;

@@ -13,6 +13,13 @@
 #include "plat/plat_hotkey.h"
 #include "plat/plat_watch.h"
 
+#ifdef _WIN32
+#define KEEPS_BIRTH true
+#else
+#define KEEPS_BIRTH false          /* Linux has no call that sets the birth time */
+#include <sys/stat.h>
+#include <sys/xattr.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,10 +41,18 @@ static bool write_file(const wchar_t *path, const char *text) {
     return ok;
 }
 
-/* Runs a command line through cmd.exe, with no window. Returns its exit code, or -1 when it did not start. */
+#ifdef _WIN32
+#define LONG_ROOT L"\\\\?\\%ls"
+#define SHELL_LINE L"cmd.exe /d /c %ls"
+#else
+#define LONG_ROOT L"%ls"
+#define SHELL_LINE L"/bin/sh -c \"%ls\""
+#endif
+
+/* Runs a command line through cmd.exe or sh, with no window. Returns its exit code, or -1 when it did not start. */
 static int run(const wchar_t *line) {
     wchar_t cmd[2048];
-    _snwprintf(cmd, 2048, L"cmd.exe /d /c %ls", line);
+    _snwprintf(cmd, 2048, SHELL_LINE, line);
     cmd[2047] = 0;
     PlatProcSpec spec = { .cmdline = cmd, .flags = PLAT_PROC_NO_WINDOW };
     PlatProc *p = plat_proc_start(&spec);
@@ -98,9 +113,9 @@ static void unicode_names(void) {
 static void long_paths(void) {
     /* \\?\ paths pass the 260-character limit */
     wchar_t p[PLAT_LONG_PATH_MAX];
-    int n = _snwprintf(p, PLAT_LONG_PATH_MAX, L"\\\\?\\%ls", root);
+    int n = _snwprintf(p, PLAT_LONG_PATH_MAX, LONG_ROOT, root);
     int levels = 0;
-    while (n < 400) {
+    while (n < PLAT_PATH_MAX + 140) {
         n += _snwprintf(p + n, (size_t)(PLAT_LONG_PATH_MAX - n), L"\\folder with a long name %02d", levels++);
         CHECK(plat_make_dir(p));
     }
@@ -189,7 +204,11 @@ static void hard_links(void) {
     fx(a, L"original.txt");
     fx(b, L"hard link.txt");
     CHECK(write_file(a, "same"));
+#ifdef _WIN32
     _snwprintf(line, 1024, L"mklink /H \"%ls\" \"%ls\" >nul", b, a);
+#else
+    _snwprintf(line, 1024, L"ln '%ls' '%ls'", a, b);
+#endif
     int code = run(line);
     CHECK(code == 0);
     if (code) return;
@@ -213,7 +232,13 @@ static void junctions(void) {
     CHECK(plat_make_dir(target));
     fx(inside, L"junction target\\inside.txt");
     CHECK(write_file(inside, "x"));
+#ifdef _WIN32
+    const uint32_t link_tag = PLAT_REPARSE_MOUNT_POINT;
     _snwprintf(line, 1024, L"mklink /J \"%ls\" \"%ls\" >nul", link, target);
+#else
+    const uint32_t link_tag = PLAT_REPARSE_SYMLINK;
+    _snwprintf(line, 1024, L"ln -s '%ls' '%ls'", target, link);
+#endif
     int code = run(line);
     CHECK(code == 0);
     if (code) return;
@@ -221,7 +246,7 @@ static void junctions(void) {
     CHECK(a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_REPARSE_POINT) && (a & PLAT_ATTR_DIRECTORY));
     PlatFileInfo own, through, tgt;
     CHECK(plat_path_info(link, true, &own));
-    CHECK(own.reparse_tag == PLAT_REPARSE_MOUNT_POINT);
+    CHECK(own.reparse_tag == link_tag);
     CHECK(plat_reparse_is_name_surrogate(own.reparse_tag));
     CHECK(plat_path_info(link, false, &through) && plat_path_info(target, false, &tgt));
     CHECK(plat_same_file(&through, &tgt));
@@ -231,7 +256,7 @@ static void junctions(void) {
     PlatDir *d = plat_dir_open(root, 0);
     PlatDirEntry e;
     while (d && plat_dir_next(d, &e))
-        if (!wcscmp(e.name, L"junction")) tagged = (e.attrs & PLAT_ATTR_REPARSE_POINT) && e.reparse_tag == PLAT_REPARSE_MOUNT_POINT;
+        if (!wcscmp(e.name, L"junction")) tagged = (e.attrs & PLAT_ATTR_REPARSE_POINT) && e.reparse_tag == link_tag;
     plat_dir_close(d);
     d = plat_dir_open(link, 0);
     while (d && plat_dir_next(d, &e)) if (!wcscmp(e.name, L"inside.txt")) seen = true;
@@ -254,7 +279,11 @@ static void denied_folder(void) {
     fx(file, L"denied\\secret.txt");
     CHECK(write_file(file, "s"));
     /* Everyone (S-1-1-0) may not list it. The owner can still change the rights, so the test can undo it. */
+#ifdef _WIN32
     _snwprintf(line, 1024, L"icacls \"%ls\" /deny *S-1-1-0:(RD) >nul", p);
+#else
+    _snwprintf(line, 1024, L"chmod a-r '%ls'", p);
+#endif
     int code = run(line);
     CHECK(code == 0);
     if (code) return;
@@ -272,7 +301,11 @@ static void undo_denied(void) {
     if (!denied_made) return;
     wchar_t p[PLAT_LONG_PATH_MAX], line[1024];
     fx(p, L"denied");
+#ifdef _WIN32
     _snwprintf(line, 1024, L"icacls \"%ls\" /remove:d *S-1-1-0 >nul", p);
+#else
+    _snwprintf(line, 1024, L"chmod u+r '%ls'", p);
+#endif
     CHECK(run(line) == 0);
 }
 
@@ -358,6 +391,13 @@ static void zone_identifier(void) {
     fx(p, L"downloaded.txt");
     CHECK(write_file(p, "from the internet"));
     CHECK(plat_zone_id(p) == -1);                     /* no stream yet */
+#ifndef _WIN32
+    (void)s;
+    char p8[4096];
+    p8[plat_utf16_to_utf8(p, (int)wcslen(p), p8, (int)sizeof p8 - 1)] = 0;
+    CHECK(setxattr(p8, "user.xdg.origin.url", "https://example.com/", 20, 0) == 0);
+    CHECK(plat_zone_id(p) == 3);
+#else
     _snwprintf(s, PLAT_LONG_PATH_MAX, L"%ls:Zone.Identifier", p);
     CHECK(write_file(s, "[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl=https://example.com/\r\n"));
     CHECK(plat_zone_id(p) == 3);
@@ -365,6 +405,7 @@ static void zone_identifier(void) {
     CHECK(plat_zone_id(p) == 2);
     CHECK(write_file(s, "[ZoneTransfer]\r\n"));   /* a stream with no ZoneId counts as the Internet */
     CHECK(plat_zone_id(p) == 3);
+#endif
     fx(p, L"local.txt");
     CHECK(write_file(p, "made here"));
     CHECK(plat_zone_id(p) == -1);
@@ -381,14 +422,25 @@ static void replace_file(void) {
     PlatFile *f = plat_file_open(t, PLAT_OPEN_WRITE | PLAT_SHARE_ALL);
     CHECK(f && plat_file_set_times(f, created, 0, 0));
     plat_file_close(f);
+#ifdef _WIN32
     _snwprintf(s, PLAT_LONG_PATH_MAX, L"%ls:Zone.Identifier", t);
     CHECK(write_file(s, "[ZoneTransfer]\r\nZoneId=3\r\n"));
+#else
+    (void)s;
+    char t8[4096];
+    t8[plat_utf16_to_utf8(t, (int)wcslen(t), t8, (int)sizeof t8 - 1)] = 0;
+    CHECK(setxattr(t8, "user.xdg.origin.url", "https://example.com/", 20, 0) == 0 && chmod(t8, 0750) == 0);
+#endif
     PlatFileInfo before, after;
-    CHECK(plat_path_info(t, false, &before) && before.created == created);
+    CHECK(plat_path_info(t, false, &before) && (before.created == created || !KEEPS_BIRTH));
     CHECK(write_file(r, "new text, longer"));
     CHECK(plat_replace_file(t, r) == PLAT_ERR_SUCCESS);
     CHECK(plat_attrs(r) == PLAT_ATTR_INVALID);
-    CHECK(plat_path_info(t, false, &after) && after.size == 16 && after.created == created);
+    CHECK(plat_path_info(t, false, &after) && after.size == 16 && (after.created == created || !KEEPS_BIRTH));
+#ifndef _WIN32
+    struct stat ts;
+    CHECK(stat(t8, &ts) == 0 && (ts.st_mode & 07777) == 0750);     /* the rights stay */
+#endif
     CHECK(plat_zone_id(t) == 3);
     char buf[32] = { 0 };
     f = plat_file_open(t, PLAT_OPEN_READ | PLAT_SHARE_ALL);
@@ -427,6 +479,7 @@ static void on_hotkey(int id, void *ctx) {
 
 static void hotkeys(void) {
     PlatHotkeys *h = plat_hotkeys_start(on_hotkey, NULL);
+    if (!h && plat_last_error() == PLAT_ERR_NOT_SUPPORTED) { printf("  no X11 display: skipped\n"); return; }
     CHECK(h != NULL);
     if (!h) return;
     const uint32_t mods = PLAT_MOD_CTRL | PLAT_MOD_ALT | PLAT_MOD_SHIFT;
@@ -482,7 +535,11 @@ static void process_and_pipe(void) {
     PlatFile *r = NULL, *w = NULL;
     CHECK(plat_pipe(&r, &w, 0, false, true));
     if (!r || !w) return;
+#ifdef _WIN32
     wchar_t cmd[] = L"cmd.exe /d /c echo plat-ok& exit 3";
+#else
+    wchar_t cmd[] = L"/bin/sh -c \"echo plat-ok; exit 3\"";
+#endif
     PlatProcSpec spec = { .cmdline = cmd, .flags = PLAT_PROC_NO_WINDOW | PLAT_PROC_INHERIT, .std_out = w, .std_err = w };
     PlatProc *p = plat_proc_start(&spec);
     CHECK(p != NULL);
@@ -584,9 +641,9 @@ int main(void) {
     undo_denied();
     /* the long path is deeper than the shell's delete can go: take it apart from the bottom first */
     wchar_t p[PLAT_LONG_PATH_MAX];
-    int n = _snwprintf(p, PLAT_LONG_PATH_MAX, L"\\\\?\\%ls", root);
+    int n = _snwprintf(p, PLAT_LONG_PATH_MAX, LONG_ROOT, root);
     int levels = 0;
-    while (n < 400) n += _snwprintf(p + n, (size_t)(PLAT_LONG_PATH_MAX - n), L"\\folder with a long name %02d", levels++);
+    while (n < PLAT_PATH_MAX + 140) n += _snwprintf(p + n, (size_t)(PLAT_LONG_PATH_MAX - n), L"\\folder with a long name %02d", levels++);
     while (levels-- > 0) {
         plat_remove_dir(p);
         wchar_t *cut = wcsrchr(p, L'\\');

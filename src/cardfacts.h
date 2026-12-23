@@ -26,7 +26,7 @@ void cardfacts_set_wake(void (*wake)(void));
 /* NULL while the worker reads (or the queue is full). path must be a local file that is on this PC. */
 const CardFacts *cardfacts(const wchar_t *path, uint64_t mtime, uint64_t size, CardKind kind);
 /* The bytes per second of the last DRIVE_POINTS seconds, oldest first. False: no data. Asks for the next second. */
-bool drive_speed(wchar_t letter, float read[DRIVE_POINTS], float write[DRIVE_POINTS]);
+bool drive_speed(const wchar_t *root, float read[DRIVE_POINTS], float write[DRIVE_POINTS]);
 void cardfacts_stop(void);
 
 /* The entries of a ZIP (its central directory) or an uncompressed TAR. False when it is neither or it is damaged. */

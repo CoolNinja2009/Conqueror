@@ -81,7 +81,11 @@ TEST(a_rename_keeps_tags) {
     CHECK(matches("tag:draft", L"sub\\New.txt", false));
     CHECK(!matches("tag:draft", L"old.txt", false));
     restart();
+#ifdef _WIN32
     CHECK(matches("tag:draft", L"sub\\new.TXT", false));
+#else
+    CHECK(matches("tag:draft", L"sub\\New.txt", false) && !matches("tag:draft", L"sub\\new.TXT", false));
+#endif
 }
 
 TEST(saved_through_a_new_file) {

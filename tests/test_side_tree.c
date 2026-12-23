@@ -19,10 +19,10 @@ TEST(read_sort_and_hidden) {
     fx_dir(L"t\\item10");
     fx_dir(L"t\\item2");
     fx_dir(L"t\\Alpha");
-    fx_dir(L"t\\secret");
+    fx_dir(L"t\\" FX_DOT L"secret");
     fx_file(L"t\\file.txt", "x");
     wchar_t sp[MAX_PATH * 2], root[MAX_PATH * 2];
-    fx_path(sp, L"t\\secret");
+    fx_path(sp, L"t\\" FX_DOT L"secret");
     SetFileAttributesW(sp, FILE_ATTRIBUTE_HIDDEN);
     fx_path(root, L"t");
     CHECK(!side_tree_is_open(root));
@@ -34,14 +34,15 @@ TEST(read_sort_and_hidden) {
     CHECK(wait_ready(root, &k, &n) == SIDE_TREE_READY);
     CHECK(n == 4);
     if (n == 4) {
-        CHECK_WSTR(k[0].name, L"Alpha");
-        CHECK_WSTR(k[1].name, L"item2");
-        CHECK_WSTR(k[2].name, L"item10");
-        CHECK_WSTR(k[3].name, L"secret");
-        CHECK(k[3].hidden && !k[0].hidden);
+        const int first = FX_DOT[0] ? 1 : 0, last = first ? 0 : 3;     /* a name with a dot comes first */
+        CHECK_WSTR(k[first].name, L"Alpha");
+        CHECK_WSTR(k[first + 1].name, L"item2");
+        CHECK_WSTR(k[first + 2].name, L"item10");
+        CHECK_WSTR(k[last].name, FX_DOT L"secret");
+        CHECK(k[last].hidden && !k[first].hidden);
         wchar_t want[MAX_PATH * 2];
         fx_path(want, L"t\\Alpha");
-        CHECK_WSTR(k[0].path, want);
+        CHECK_WSTR(k[first].path, want);
     }
     CHECK(side_tree_has_kids(root, false) == 1);
     /* a trailing backslash names the same node */

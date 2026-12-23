@@ -47,7 +47,7 @@ const wchar_t *ui_theme_folder(void) {
     static wchar_t dir[ADDR_MAX];
     if (!dir[0]) {
         db_state_dir(dir, ADDR_MAX - 16);
-        wcscat(dir, L"\\themes");
+        wcscat(dir, PLAT_SEPW L"themes");
     }
     plat_make_dirs(dir);
     return dir;
@@ -149,7 +149,7 @@ static void read_list(void) {
         if ((e.attrs & PLAT_ATTR_DIRECTORY) || n < 9 || _wcsicmp(e.name + n - 8, L".cqtheme")) continue;
         Entry *u = calloc(1, sizeof *u);
         if (!u) break;
-        swprintf(u->file, ADDR_MAX, L"%ls\\%ls", ui_theme_folder(), e.name);
+        swprintf(u->file, ADDR_MAX, L"%ls" PLAT_SEPW L"%ls", ui_theme_folder(), e.name);
         u->ok = load_file(u->file, &u->t, &u->issues);
         if (!u->t.name[0]) u8_from_w(u->t.name, sizeof u->t.name, e.name, -1);
         user[users++] = u;
@@ -160,7 +160,7 @@ static void read_list(void) {
 static void path_of(const char *id, wchar_t *out) {
     wchar_t w[THEME_ID_MAX];
     w_from_u8(w, THEME_ID_MAX, id, -1);
-    swprintf(out, ADDR_MAX, L"%ls\\%ls.cqtheme", ui_theme_folder(), w);
+    swprintf(out, ADDR_MAX, L"%ls" PLAT_SEPW L"%ls.cqtheme", ui_theme_folder(), w);
 }
 
 static bool id_taken(const char *id) {
@@ -255,7 +255,7 @@ bool ui_theme_try(const wchar_t *path) {
     static Theme t;
     trying.ok = load_file(path, &t, &trying.issues);
     PlatStat st;
-    if (_wcsicmp(trying.path, path)) remember();
+    if (plat_path_cmp(trying.path, path)) remember();
     wcsncpy(trying.path, path, ADDR_MAX - 1);
     trying.written = plat_stat(path, &st) ? st.written : 0;
     trying.next = bare_time() + 0.5;
@@ -319,8 +319,8 @@ bool ui_theme_export(void) {
     w_from_u8(id, THEME_ID_MAX, t.id, -1);
     bool ok = dir && text && theme_write(&t, text, THEME_FILE_MAX);
     for (int i = 1; ok && i < 1000; i++) {
-        if (i == 1) swprintf(path, ADDR_MAX, L"%ls\\%ls.cqtheme", dir, id);
-        else swprintf(path, ADDR_MAX, L"%ls\\%ls (%d).cqtheme", dir, id, i);
+        if (i == 1) swprintf(path, ADDR_MAX, L"%ls" PLAT_SEPW L"%ls.cqtheme", dir, id);
+        else swprintf(path, ADDR_MAX, L"%ls" PLAT_SEPW L"%ls (%d).cqtheme", dir, id, i);
         if (plat_attrs(path) == PLAT_ATTR_INVALID) { ok = write_file(path, text); break; }
     }
     char leaf[128];
@@ -362,6 +362,10 @@ void ui_theme_load(void) {
         if (plat_attrs(path) != PLAT_ATTR_INVALID && !(ok = load_file(path, &t, &is)))
             snprintf(notice, sizeof notice, "The theme file \"%s\" has an error, so the last one that worked is in use.", id);
     }
+    /* A built-in theme is always the one of this version. The saved text can be from an older version. (A changed
+     * theme has an ID of its own, so nothing that the user set is lost.) */
+    const Theme *own = !ok && theme_id_ok(id) ? ui_theme_builtin(id) : NULL;
+    if (own) { t = *own; ok = true; }
     if (!ok) ok = theme_parse(text, strlen(text), &t, &is);
     if (ok) { look_set_theme(&t); look_apply_pending(); }
 }
@@ -415,20 +419,23 @@ static void line(float w, BareColor c) { bare_box(.width = w, .height = 4, .radi
 static void picture(const Look *l, float w) {
     BareColor win = l->part[TP_BACKDROP] == 1 && l->liquid ? l->gradient[0] : l->window;
     win.a = 255;
-    BareColor side = solid(l->liquid && l->part[TP_BACKDROP] == 0 ? l->glass_panel.tint : l->side, win);
-    BareColor panel = solid(l->liquid && l->part[TP_BACKDROP] == 0 ? l->glass_panel.tint : l->panel, win);
+    BareColor side = solid(l->glassy ? l->glass_side.tint : l->liquid && l->part[TP_BACKDROP] == 0 ? l->glass_panel.tint : l->side, win);
+    BareColor panel = l->glassy ? win : solid(l->liquid && l->part[TP_BACKDROP] == 0 ? l->glass_panel.tint : l->panel, win);
     float r = l->liquid ? l->radius / 3 : 0, gap = l->liquid ? 5.0f : 0;
     bool right = l->part[TP_SIDEBAR] == 1;
     bare_row(.width = w, .height = 92, .padding = gap, .gap = l->liquid ? gap : 1, .radius = 8, .clip = true, .color = win, .passthrough = true) {
         for (int k = 0; k < 2; k++) {
             if ((k == 0) != right) {
-                bare_column(.width = 42, .height = BARE_GROW, .padding = 6, .gap = 6, .radius = r, .color = side) {
+                bare_column(.width = l->compact ? 34.0f : 42.0f, .height = BARE_GROW, .padding = l->compact ? 5.0f : 6.0f, .gap = l->compact ? 4.0f : 6.0f, .radius = r, .color = side) {
+                    if (l->glassy)      /* the liquid in the glass */
+                        bare_box(.position = BARE_ABSOLUTE, .anchor = BARE_BOTTOM_LEFT, .width = l->compact ? 34.0f : 42.0f, .height = 52,
+                                 .radius = r, .color = solid(BARE_RGBA(l->accent.r, l->accent.g, l->accent.b, 60), side));
                     if (l->part[TP_DRIVES] == 1)
                         bare_box(.width = 18, .height = 18, .radius = 9, .border = 3, .border_color = l->accent);
-                    for (int i = 0; i < 3; i++) line(i == 1 ? 24.0f : 30.0f, i == 1 ? l->accent : l->muted);
+                    for (int i = 0; i < (l->compact ? 7 : 3); i++) line(i == 1 ? 18.0f : 24.0f, i == 1 ? l->accent : l->muted);
                 }
             } else {
-                bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 7, .gap = 6, .radius = r, .color = panel) {
+                bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 7, .gap = l->compact ? 2.0f : 6.0f, .radius = r, .color = panel) {
                     line(44, l->text);
                     if (l->part[TP_TILES] == 1) {
                         bare_row(.gap = 5) for (int i = 0; i < 3; i++) bare_box(.width = 25, .height = 19, .radius = 4, .color = l->hue[i * 2]);
@@ -436,10 +443,10 @@ static void picture(const Look *l, float w) {
                             bare_box(.width = 25, .height = 19, .radius = 4, .color = solid(l->card, panel), .border = 1,
                                      .border_color = i == 1 ? l->accent : l->hairline);
                     } else {
-                        for (int i = 0; i < 4; i++) {
-                            bare_row(.width = BARE_GROW, .height = 12, .pad = { 0, 4, 0, 4 }, .gap = 5, .align = BARE_CENTER,
+                        for (int i = 0; i < (l->compact ? 7 : 4); i++) {
+                            bare_row(.width = BARE_GROW, .height = l->compact ? 7.0f : 12.0f, .pad = { 0, 4, 0, 4 }, .gap = 5, .align = BARE_CENTER,
                                      .radius = l->r_control / 2, .color = i == 1 ? solid(l->sel, panel) : BARE_CLEAR) {
-                                bare_box(.width = 7, .height = 7, .radius = 2, .color = l->hue[i]);
+                                bare_box(.width = l->compact ? 4.0f : 7.0f, .height = l->compact ? 4.0f : 7.0f, .radius = 2, .color = l->hue[i % 5]);
                                 line(i % 2 ? 40.0f : 54.0f, l->text);
                             }
                         }
@@ -543,7 +550,7 @@ static void number(Theme *t, ThemeNumberId id, float v) { t->has_num[id] = true;
 static void change(void) {
     static const ThemeColour accents[] = { { 0, 0, 0, 0 }, { 0x3B, 0x82, 0xF6, 255 }, { 0x14, 0xA3, 0x8B, 255 }, { 0x4C, 0xA6, 0x3A, 255 },
                                            { 0xE0, 0x8A, 0x1E, 255 }, { 0xD9, 0x5B, 0x43, 255 }, { 0xD6, 0x4F, 0x8C, 255 }, { 0x8B, 0x6C, 0xF0, 255 } };
-    static const char *const accent_names[] = { "From Windows", "Blue", "Teal", "Green", "Amber", "Red", "Pink", "Violet" };
+    static const char *const accent_names[] = { "From " W_OS, "Blue", "Teal", "Green", "Amber", "Red", "Pink", "Violet" };
     Theme t = current();
     bool did = false;
     const ThemeColour *now = theme_colour(&t, TC_ACCENT, L.dark);
@@ -557,7 +564,7 @@ static void change(void) {
                        .a11y = { .role = BARE_ROLE_RADIO, .label = accent_names[i], .checked = on, .index = i + 1, .count = countof(accents) }) {
                 BareState s = bare_this();
                 bare_stack(.width = 20, .height = 20, .radius = 10, .color = c, .align = BARE_CENTER, .passthrough = true) {
-                    if (!i) bare_text("W", .font = app.font, .size = 11, .weight = BARE_SEMIBOLD, .color = BARE_WHITE);
+                    if (!i) bare_text(W_OS_LETTER, .font = app.font, .size = 11, .weight = BARE_SEMIBOLD, .color = BARE_WHITE);
                 }
                 if (s.clicked || (s.focused && (bare_key_pressed(BARE_KEY_ENTER) || bare_key_pressed(BARE_KEY_SPACE)))) {
                     did = true;
@@ -620,7 +627,7 @@ void ui_theme_page(void) {
     const Theme *now = look_theme();
     static const struct { const char *name, *note; int cmd; Appearance style; } styles[] = {
         { "Liquid", "Glass over the desktop", UC_LIQUID, APPEAR_LIQUID },
-        { "Normal", "The File Explorer layout", UC_NORMAL, APPEAR_NORMAL },
+        { "Normal", W_NORMAL_IS, UC_NORMAL, APPEAR_NORMAL },
         { "Nexus", "A dark workspace", UC_NEXUS, APPEAR_NEXUS },
     };
     int total = 3 + countof(builtin_themes) + users, n = 0, built = 0;
@@ -680,7 +687,7 @@ void ui_theme_page(void) {
         }
     }
     if (app.high_contrast) {
-        bare_text("High contrast is on in Windows, so its colors are in use.", .font = app.font, .size = 12.5f, .color = L.muted);
+        bare_text("High contrast is on in " W_OS ", so its colors are in use.", .font = app.font, .size = 12.5f, .color = L.muted);
         return;
     }
     bare_column(.width = BARE_GROW, .padding = 14, .gap = 10, .radius = L.liquid ? 14.0f : 6.0f, .color = L.card, .border = 1, .border_color = L.card_border) {

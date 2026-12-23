@@ -89,6 +89,9 @@ bool      plat_file_write(PlatFile *f, const void *buf, uint32_t n, uint32_t *pu
 /* Reads or writes all n bytes (loops on short counts). */
 bool      plat_file_read_all(PlatFile *f, void *buf, size_t n);
 bool      plat_file_write_all(PlatFile *f, const void *buf, size_t n);
+/* Reads at an offset. Several threads can do this with one file. At the end it returns true with got 0. The position of
+ * the other calls can change. */
+bool      plat_file_read_at(PlatFile *f, uint64_t offset, void *buf, uint32_t n, uint32_t *got);
 bool      plat_file_size(PlatFile *f, uint64_t *size);
 typedef enum PlatSeek { PLAT_SEEK_SET, PLAT_SEEK_CUR, PLAT_SEEK_END } PlatSeek;
 bool      plat_file_seek(PlatFile *f, int64_t offset, PlatSeek from, uint64_t *pos);
@@ -189,6 +192,12 @@ bool     plat_disk_space(const PlatChar *path, uint64_t *avail, uint64_t *total,
 uint32_t plat_drive_mask(void);                       /* bit 0: A:, bit 2: C:, ... */
 /* The root of the volume that holds path ("C:\", "\\server\share\", a mounted folder). */
 bool     plat_volume_root(const PlatChar *path, PlatChar *out, int cap);
+/* The root of the drive that holds path, with no access to the disk. Windows: "C:\\" from the letter in the path, and
+ * false for a network share or a mounted folder. Linux: the folder where the volume is mounted, from the mount table. */
+bool     plat_drive_root(const PlatChar *path, PlatChar *out, int cap);
+/* The roots of all drives that the user can open, with cap characters for each root in out. Returns how many (max at
+ * most). Windows: "C:\\" and the others. Linux: "/" and the mounted disks, not the system's own mounts. */
+int      plat_drive_roots(PlatChar *out, int cap, int max);
 /* While on, the system shows no dialog for a missing disk (Windows: SEM_FAILCRITICALERRORS). Returns the earlier
  * mode, to give back to plat_quiet_errors_end. */
 uint32_t plat_quiet_errors_begin(void);

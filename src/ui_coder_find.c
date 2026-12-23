@@ -252,9 +252,9 @@ static void split_match(const EdFindMatch *m, int before, char *pre, int pre_cap
 static void rel_path(const wchar_t *path, char *out, int cap) {
     size_t n = wcslen(K.root);
     const wchar_t *p = path;
-    if (n && !_wcsnicmp(path, K.root, n)) {
+    if (n && !plat_path_ncmp(path, K.root, n)) {
         p = path + n;
-        while (*p == L'\\') p++;
+        while (*p == PLAT_SEP) p++;
     }
     u8_from_w(out, cap, p, -1);
 }
@@ -717,7 +717,7 @@ static void job_free(void) {
                .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110))                                                     \
     bare_column(.id = BARE_ID(idv), .width = (w), .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,         \
                 .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_CLEAR : L.bar,           \
-                .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui)
+                .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui)
 
 static void review_sheet(bool top) {
     if (!K.find) { review_free(); R.kind = SH_NONE; return; }
@@ -790,7 +790,7 @@ static const char *fail_reason(const EdReplaceResult *r) {
     case PLAT_ERR_WRITE_PROTECT: return "the drive is read-only";
     case PLAT_ERR_DISK_FULL: case PLAT_ERR_HANDLE_DISK_FULL: return "the disk is full";
     case PLAT_ERR_NOT_ENOUGH_MEMORY: return "there isn't enough memory";
-    default: return "Windows refused the write";
+    default: return W_OS " refused the write";
     }
 }
 

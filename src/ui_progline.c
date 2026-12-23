@@ -18,6 +18,7 @@
 #include "cliargs.h"
 #include "plat/plat_file.h"
 #include "plat/plat_launch.h"
+#include "plat/plat_shell.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -98,7 +99,7 @@ static unsigned read_help(void *arg) {
     static const wchar_t *const windows[] = { L"/?" };
     wchar_t os[ADDR_MAX];
     int os_len = plat_os_dir(os, ADDR_MAX);
-    bool in_windows = os_len > 0 && !_wcsnicmp(h->path, os, (size_t)os_len) && h->path[os_len] == L'\\';
+    bool in_windows = os_len > 0 && !plat_path_ncmp(h->path, os, (size_t)os_len) && h->path[os_len] == PLAT_SEP;
     const wchar_t *const *tries = in_windows ? windows : general;
     int n_tries = in_windows ? 1 : (int)countof(general);
     char *text = malloc(HELP_TEXT + 1);
@@ -142,12 +143,12 @@ static bool is_script(const wchar_t *p) {
 /* The help of a program: from the list, or a new entry (a console program starts its read now). */
 static Help *help_for(const wchar_t *path) {
     for (int i = 0; i < help_count; i++)
-        if (!_wcsicmp(helps[i]->path, path)) return helps[i];
+        if (!plat_path_cmp(helps[i]->path, path)) return helps[i];
     if (help_count >= (int)countof(helps)) return NULL;
     Help *h = calloc(1, sizeof *h);
     if (!h) return NULL;
     wcsncpy(h->path, path, ADDR_MAX - 1);
-    const wchar_t *slash = wcsrchr(path, L'\\');
+    const wchar_t *slash = wcsrchr(path, PLAT_SEP);
     u8_from_w(h->name, sizeof h->name, slash ? slash + 1 : path, -1);
     char *dot = strrchr(h->name, '.');
     if (dot && (!_stricmp(dot, ".exe") || !_stricmp(dot, ".com"))) *dot = 0;
@@ -205,6 +206,7 @@ static bool has_row(RowKind k, const char *with) {
     return false;
 }
 
+#ifdef _WIN32
 static bool executable(const wchar_t *name, const wchar_t *pathext) {
     const wchar_t *dot = wcsrchr(name, L'.');
     if (!dot) return false;
@@ -218,29 +220,39 @@ static bool executable(const wchar_t *name, const wchar_t *pathext) {
     }
     return false;
 }
+#endif
 
 /* Programs on the search path whose names start with word. */
 static void program_rows(const char *word, int limit) {
     static wchar_t path[32767];
-    wchar_t pathext[512], prefix[512];
+    wchar_t prefix[512];
     if (!word[0] || strpbrk(word, "\\/:\"") || !plat_env_get(L"PATH", path, (int)countof(path))) return;
+#ifdef _WIN32
+    wchar_t pathext[512];
     if (!plat_env_get(L"PATHEXT", pathext, (int)countof(pathext))) wcscpy(pathext, L".COM;.EXE;.BAT;.CMD");
+#endif
     w_from_u8(prefix, (int)countof(prefix), word, -1);
     wchar_t *ctx = NULL;
-    for (wchar_t *dir = wcstok_s(path, L";", &ctx); dir && P.count < limit; dir = wcstok_s(NULL, L";", &ctx)) {
+    for (wchar_t *dir = wcstok_s(path, PLAT_PATH_LIST, &ctx); dir && P.count < limit; dir = wcstok_s(NULL, PLAT_PATH_LIST, &ctx)) {
         size_t dl = wcslen(dir);
         if (dl >= 2 && dir[0] == L'"' && dir[dl - 1] == L'"') { dir[dl - 1] = 0; dir++; dl -= 2; }
         if (!dl || dl > ADDR_MAX - 600) continue;
         wchar_t pattern[ADDR_MAX];
-        _snwprintf(pattern, ADDR_MAX, L"%ls%ls%ls*", dir, dir[dl - 1] == L'\\' ? L"" : L"\\", prefix);
+        _snwprintf(pattern, ADDR_MAX, L"%ls%ls%ls*", dir, dir[dl - 1] == PLAT_SEP ? L"" : PLAT_SEPW, prefix);
         pattern[ADDR_MAX - 1] = 0;
         PlatDir *d = plat_dir_open(pattern, PLAT_DIR_PATTERN);
         PlatDirEntry e;
         while (d && P.count < limit && plat_dir_next(d, &e)) {
-            if ((e.attrs & PLAT_ATTR_DIRECTORY) || !executable(e.name, pathext)) continue;
+            if (e.attrs & PLAT_ATTR_DIRECTORY) continue;
+#ifdef _WIN32
+            if (!executable(e.name, pathext)) continue;
+#else
+            wchar_t full[ADDR_MAX];
+            if (!path_join(full, ADDR_MAX, dir, e.name) || !plat_shell_is_program(full)) continue;
+#endif
             char name[NAME_MAX_U8], where[ADDR_MAX];
             u8_from_w(name, sizeof name, e.name, -1);
-            char *dot = strrchr(name, '.');
+            char *dot = PLAT_ROOT_LEN > 1 ? strrchr(name, '.') : NULL;
             if (dot) *dot = 0;   /* typed without the extension, as the search path finds it */
             if (!_stricmp(name, word) || has_row(ROW_PROGRAM, name)) continue;
             u8_from_w(where, sizeof where, dir, -1);
@@ -261,7 +273,7 @@ static void place_rows(const char *word, int limit) {
 /* Files and folders whose names start with the word ("sub\na" lists "sub\name.txt"). */
 static void path_rows(const char *word, int limit) {
     char dir_part[ADDR_MAX] = "";
-    const char *slash = strrchr(word, '\\');
+    const char *slash = strrchr(word, PLAT_SEPC);
     const char *fwd = strrchr(word, '/');
     if (fwd && (!slash || fwd > slash)) slash = fwd;
     const char *prefix = slash ? slash + 1 : word;
@@ -269,8 +281,8 @@ static void path_rows(const char *word, int limit) {
     if (!slash && word[0] && word[1] == ':' && !word[2]) return;   /* "C:": the next key is the "\" */
     wchar_t w_dir[ADDR_MAX], base[ADDR_MAX], w_prefix[512];
     w_from_u8(w_dir, ADDR_MAX, dir_part, -1);
-    for (wchar_t *c = w_dir; *c; c++) if (*c == L'/') *c = L'\\';
-    bool absolute = (iswalpha(w_dir[0]) && w_dir[1] == L':') || (w_dir[0] == L'\\' && w_dir[1] == L'\\');
+    for (wchar_t *c = w_dir; *c; c++) if (*c == L'/') *c = PLAT_SEP;
+    bool absolute = plat_has_root(w_dir);
     if (absolute) wcscpy(base, w_dir);
     else if (app.addr_workdir[0]) {
         if (!w_dir[0]) wcscpy(base, app.addr_workdir);
@@ -280,7 +292,7 @@ static void path_rows(const char *word, int limit) {
     if (wcspbrk(w_prefix, L"*?<>|\"")) return;
     size_t bl = wcslen(base);
     wchar_t pattern[ADDR_MAX + 8], api[ADDR_MAX + 8];
-    _snwprintf(pattern, ADDR_MAX + 8, L"%ls%ls%ls*", base, bl && base[bl - 1] == L'\\' ? L"" : L"\\", w_prefix);
+    _snwprintf(pattern, ADDR_MAX + 8, L"%ls%ls%ls*", base, bl && base[bl - 1] == PLAT_SEP ? L"" : PLAT_SEPW, w_prefix);
     pattern[ADDR_MAX + 7] = 0;
     path_for_api(api, ADDR_MAX + 8, pattern);
     PlatDir *d = plat_dir_open(api, PLAT_DIR_PATTERN);

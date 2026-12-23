@@ -2,7 +2,8 @@
  *
  * Safety rules, in short:
  * - Extract: every entry goes through arc_path_check before any write, and arc_path_inside after each folder is
- *   made and after each temporary file is made. Links, alternate streams and anti items are never made. Data goes
+ *   made and after each temporary file is made. Alternate streams and anti items are never made. Links
+ *   are never made on Windows, and Linux makes them last (make_link). Data goes
  *   to "<leaf>.conq-<job>-<index>.part" and gets its final name only when it is complete. Real bytes are counted
  *   against the byte limit, and the free space is read again every 64 MiB.
  * - Create and update: the output goes to a temporary sibling, is opened again and tested, and only then gets its
@@ -15,6 +16,10 @@
 #include "../arctools.h"
 #include "../ops.h"
 #include "../plat/plat.h"
+#include "../plat/plat_apps.h"
+#include "../plat/plat_link.h"
+#include "../plat/plat_shell.h"
+#include "../util.h"
 #include "arc7.h"
 #include "engine.h"
 #include "journal.h"
@@ -39,7 +44,7 @@ static wchar_t *wdup(const wchar_t *s) {
 static const wchar_t *leaf_of(const wchar_t *p) {
     const wchar_t *l = p;
     for (const wchar_t *s = p; *s; s++)
-        if (*s == L'\\' || *s == L'/') l = s + 1;
+        if (plat_is_sep(*s)) l = s + 1;
     return l;
 }
 
@@ -51,11 +56,11 @@ static bool ends_ci(const wchar_t *s, const wchar_t *tail) {
 /* The archive path with "\" separators and no leading or trailing separator. */
 static void norm_sep(wchar_t *p) {
     for (wchar_t *s = p; *s; s++)
-        if (*s == L'/') *s = L'\\';
+        if (*s == L'/') *s = PLAT_SEP;
     size_t n = wcslen(p);
-    while (n && p[n - 1] == L'\\') p[--n] = 0;
+    while (n && p[n - 1] == PLAT_SEP) p[--n] = 0;
     size_t k = 0;
-    while (p[k] == L'\\') k++;
+    while (p[k] == PLAT_SEP) k++;
     if (k) memmove(p, p + k, (wcslen(p + k) + 1) * sizeof *p);
 }
 
@@ -70,8 +75,8 @@ static void long_path(wchar_t *out, size_t cap, const wchar_t *p) {
 static void join(wchar_t *out, size_t cap, const wchar_t *a, const wchar_t *b) {
     size_t n = wcslen(a);
     if (!b || !b[0]) swprintf(out, cap, L"%ls", a);
-    else if (n && (a[n - 1] == L'\\' || a[n - 1] == L'/')) swprintf(out, cap, L"%ls%ls", a, b);
-    else swprintf(out, cap, L"%ls\\%ls", a, b);
+    else if (n && plat_is_sep(a[n - 1])) swprintf(out, cap, L"%ls%ls", a, b);
+    else swprintf(out, cap, L"%ls" PLAT_SEPW L"%ls", a, b);
 }
 
 static bool exists(const wchar_t *p, uint32_t *attr) {
@@ -408,7 +413,7 @@ static bool vol_close(VolOut *o) {
 /* The volume callback: one leaf name with no separator or wildcard, checked, in the archive's own folder. */
 static bool open_volume(void *u, const wchar_t *leaf, Arc7In *in) {
     Job *j = u;
-    if (!leaf || !leaf[0] || wcspbrk(leaf, L"\\/:*?\"<>|")) return false;
+    if (!leaf || !leaf[0] || (PLAT_ROOT_LEN > 1 && wcspbrk(leaf, L"\\/:*?\"<>|"))) return false;
     wchar_t checked[PLAT_PATH_MAX];
     if (arc_path_check(leaf, checked, PLAT_PATH_MAX, NULL) != ARC_PATH_OK || wcscmp(checked, leaf)) return false;
     wchar_t path[LONGP];
@@ -539,7 +544,7 @@ static uint64_t free_space(const wchar_t *path) {
     swprintf(dir, LONGP, L"%ls", path);
     for (;;) {
         if (plat_disk_space(dir, &avail, NULL, NULL)) return avail;
-        wchar_t *cut = wcsrchr(dir, L'\\');
+        wchar_t *cut = wcsrchr(dir, PLAT_SEP);
         if (!cut || cut == dir) return UINT64_MAX;
         *cut = 0;
     }
@@ -688,7 +693,7 @@ static ArcStatus open_archive(Job *j, const wchar_t *const *paths, int n, const 
 static ArcStatus open_request(Job *j, Opened *o, bool *split) {
     const wchar_t *name = j->r->archive;
     swprintf(j->arc_dir, LONGP, L"%ls", name);
-    wchar_t *cut = wcsrchr(j->arc_dir, L'\\');
+    wchar_t *cut = wcsrchr(j->arc_dir, PLAT_SEP);
     if (cut) *cut = 0;
     wchar_t **vols = NULL;
     int nv = split_volumes(name, &vols);
@@ -838,6 +843,22 @@ static ArcStatus test_items(Job *j, Opened *o, const uint32_t *indices, uint32_t
 
 /* ---- extract ------------------------------------------------------------------------------------------- */
 
+/* Links in archives. Windows refuses them. Linux makes them, because its archives often have links: after all files, so that no
+ * file goes through a link of the archive, and only when the target stays in the target folder (link_target_ok). */
+static const bool links_on = PLAT_ROOT_LEN == 1;
+#define LINK_MAX_BYTES 4096
+typedef struct Link {
+    uint32_t index;
+    wchar_t *path, *rel, *target;   /* in the archive, on the disk, and what the link says */
+    bool hard;                      /* target: another item of the archive */
+} Link;
+
+/* The Unix permissions of an item, 0 when the archive has none. */
+static uint32_t unix_mode(const Arc7Item *it) {
+    uint32_t m = it->has_posix ? it->posix_mode : it->has_attrib && (it->attrib & 0x8000) ? it->attrib >> 16 : 0;
+    return m & 0777;
+}
+
 typedef struct Ex {
     Job *j;
     Opened *o;
@@ -855,6 +876,12 @@ typedef struct Ex {
     bool has_mtime, has_attrib;
     uint32_t attrib;
     wchar_t rel[LONGP], temp[LONGP], final[LONGP];
+    uint32_t mode;            /* the Unix permissions of the item, 0: none */
+    Link *links;              /* made after all files (make_links) */
+    int link_n, link_cap;
+    bool capture;             /* the data of the item is the target of a link */
+    char target[LINK_MAX_BYTES + 1];
+    uint32_t target_n;
 } Ex;
 
 static bool free_name(const wchar_t *dir, const wchar_t *leaf, wchar_t *out, int cap);
@@ -895,7 +922,7 @@ static bool make_folders(Ex *x, const wchar_t *rel, bool whole, ArcWhy *why, uin
     wchar_t part[LONGP];
     size_t n = wcslen(rel);
     for (size_t i = 0; i <= n; i++) {
-        if (rel[i] != L'\\' && rel[i] != 0) continue;
+        if (rel[i] != PLAT_SEP && rel[i] != 0) continue;
         if (rel[i] == 0 && !whole) break;
         swprintf(part, LONGP, L"%.*ls", (int)i, rel);
         wchar_t path[LONGP], lp[LONGP];
@@ -918,6 +945,128 @@ static bool make_folders(Ex *x, const wchar_t *rel, bool whole, ArcWhy *why, uin
     return true;
 }
 
+static bool add_link(Ex *x, uint32_t index, const wchar_t *path, const wchar_t *target, bool hard) {
+    if (x->link_n == x->link_cap) {
+        int cap = x->link_cap ? x->link_cap * 2 : 16;
+        Link *v = realloc(x->links, (size_t)cap * sizeof *v);
+        if (!v) return false;
+        x->links = v;
+        x->link_cap = cap;
+    }
+    Link *l = &x->links[x->link_n];
+    *l = (Link){ index, wdup(path), wdup(x->rel), wdup(target), hard };
+    x->link_n++;                              /* free_links takes a part that is there */
+    return l->path && l->rel && l->target;
+}
+
+static void free_links(Ex *x) {
+    for (int i = 0; i < x->link_n; i++) { free(x->links[i].path); free(x->links[i].rel); free(x->links[i].target); }
+    free(x->links);
+}
+
+static bool target_write(void *u, const void *data, uint32_t size) {
+    Ex *x = u;
+    if (size > LINK_MAX_BYTES - x->target_n) return false;
+    memcpy(x->target + x->target_n, data, size);
+    x->target_n += size;
+    return true;
+}
+
+/* The permissions of the archive, without the ones that a new file does not get here (umask). */
+static void set_mode(const wchar_t *path, uint32_t mode) {
+    PlatPerms now;
+    if (!plat_perms_get(path, &now)) return;
+    uint32_t may = now.mode | (now.mode & 0444) >> 2 | 0700;
+    plat_perms_set(path, (mode & may) | 0400, 0777, false);
+}
+
+/* The link rel can have the target: it is relative, its ".." parts are all at the start, and there are not more of them than
+ * folders above the link. As each link of the archive has this form, no chain of them goes outside. */
+static bool link_target_ok(const wchar_t *rel, const wchar_t *target) {
+    int up = 0, depth = 0;
+    bool name = false;
+    if (!target[0] || target[0] == L'/') return false;
+    for (const wchar_t *p = rel; *p; p++) depth += *p == PLAT_SEP;
+    for (const wchar_t *p = target; *p; ) {
+        size_t n = wcscspn(p, L"/");
+        if (n == 2 && p[0] == L'.' && p[1] == L'.') { if (name) return false; up++; }
+        else if (n && !(n == 1 && p[0] == L'.')) name = true;
+        p += n + (p[n] != 0);
+    }
+    return up <= depth;
+}
+
+/* No folder above rel is a link. */
+static bool plain_parents(Ex *x, const wchar_t *rel) {
+    wchar_t part[LONGP], path[LONGP];
+    for (size_t i = 0; rel[i]; i++) {
+        if (rel[i] != PLAT_SEP) continue;
+        swprintf(part, LONGP, L"%.*ls", (int)i, rel);
+        join(path, LONGP, x->dest, part);
+        PlatStat st;
+        if (!plat_stat(path, &st) || (st.attrs & PLAT_ATTR_REPARSE_POINT) || !(st.attrs & PLAT_ATTR_DIRECTORY)) return false;
+    }
+    return true;
+}
+
+static void make_link(Ex *x, const Link *l) {
+    Job *j = x->j;
+    ArcWhy why = ARC_WHY_OUTSIDE;
+    uint32_t detail = 0;
+    wchar_t from[LONGP], full[LONGP];
+    if (l->hard) {   /* the other item: checked as a path of the archive, and a plain file on the disk */
+        wchar_t rel[LONGP];
+        PlatStat st;
+        const wchar_t *r = rel;
+        bool ok = arc_path_check(l->target, rel, LONGP, NULL) == ARC_PATH_OK;
+        if (ok && x->base_len) {
+            ok = wcslen(rel) > x->base_len && rel[x->base_len] == PLAT_SEP && !plat_path_ncmp(rel, x->base, x->base_len);
+            r = rel + x->base_len + 1;
+        }
+        if (ok) join(from, LONGP, x->dest, r);
+        if (!ok || !plain_parents(x, r) || !arc_path_inside(x->dest, r) || !plat_stat(from, &st) ||
+            (st.attrs & (PLAT_ATTR_REPARSE_POINT | PLAT_ATTR_DIRECTORY))) {
+            report(j, l->index, l->path, ARC_ITEM_REFUSED, ARC_WHY_OUTSIDE, 0);
+            return;
+        }
+    } else if (!link_target_ok(l->rel, l->target)) {
+        report(j, l->index, l->path, ARC_ITEM_REFUSED, ARC_WHY_OUTSIDE, 0);
+        return;
+    }
+    if (!make_folders(x, l->rel, false, &why, &detail) || !plain_parents(x, l->rel)) {
+        report(j, l->index, l->path, why == ARC_WHY_WIN32 ? ARC_ITEM_FAILED : ARC_ITEM_REFUSED, why == ARC_WHY_WIN32 || why == ARC_WHY_NOT_A_FOLDER ? why : ARC_WHY_OUTSIDE, detail);
+        return;
+    }
+    join(full, LONGP, x->dest, l->rel);
+    PlatStat old;
+    bool replace = false;
+    if (plat_stat(full, &old)) {
+        ArcRule rule = x->rule;
+        bool for_all = false, folder = (old.attrs & PLAT_ATTR_DIRECTORY) && !(old.attrs & PLAT_ATTR_REPARSE_POINT);
+        if (rule == ARC_RULE_ASK && !folder)
+            rule = j->io->conflict ? j->io->conflict(j->io->user, l->rel, 0, 0, old.size, old.written, &for_all) : ARC_RULE_SKIP;
+        if (rule == ARC_RULE_ASK && !folder) { job_stop(j, STOP_CANCEL, 0); return; }
+        if (for_all) x->rule = rule;
+        if (rule == ARC_RULE_KEEP_BOTH) {
+            wchar_t dir[LONGP], name[PLAT_PATH_MAX];
+            swprintf(dir, LONGP, L"%ls", full);
+            wchar_t *cut = wcsrchr(dir, PLAT_SEP);
+            if (cut) *cut = 0;
+            if (free_name(dir, leaf_of(full), name, PLAT_PATH_MAX)) join(full, LONGP, dir, name);
+        } else if (folder || rule != ARC_RULE_REPLACE) {
+            if (folder) report(j, l->index, l->path, ARC_ITEM_FAILED, ARC_WHY_WIN32, PLAT_ERR_ALREADY_EXISTS);
+            else report(j, l->index, l->path, ARC_ITEM_SKIPPED, ARC_WHY_NONE, 0);
+            return;
+        } else replace = true;
+    }
+    wchar_t temp[LONGP];
+    swprintf(temp, LONGP, L"%ls.conq-%08x-%u.part", full, j->tag, l->index);
+    uint32_t e = l->hard ? plat_link_hard(temp, from) : plat_link_create(temp, l->target);
+    if (!e && !plat_move(temp, full, replace ? PLAT_MOVE_REPLACE : 0)) { e = plat_last_error(); plat_delete_file(temp); }
+    if (e) report(j, l->index, l->path, ARC_ITEM_FAILED, ARC_WHY_WIN32, e);
+    else report(j, l->index, l->path, ARC_ITEM_DONE, ARC_WHY_NONE, 0);
+}
+
 static bool ex_begin(void *u, uint32_t index, bool test, Arc7Out *out) {
     Job *j = u;
     Ex *x = j->ctx;
@@ -934,7 +1083,7 @@ static bool ex_begin(void *u, uint32_t index, bool test, Arc7Out *out) {
     if (pc != ARC_PATH_OK) { why = ARC_WHY_PATH; detail = (uint32_t)pc; }
     else if (it.alt_stream) why = ARC_WHY_ALT_STREAM;
     else if (it.anti) why = ARC_WHY_ANTI;
-    else if (is_link(&it)) why = ARC_WHY_LINK;
+    else if (!links_on && is_link(&it)) why = ARC_WHY_LINK;
     else ok = true;
     if (!ok) {
         report(j, index, p, ARC_ITEM_REFUSED, why, detail);
@@ -943,9 +1092,9 @@ static bool ex_begin(void *u, uint32_t index, bool test, Arc7Out *out) {
     }
     if (x->base_len) {   /* written without the base folder's part */
         size_t n = wcslen(x->rel);
-        bool in = n > x->base_len && x->rel[x->base_len] == L'\\' && !_wcsnicmp(x->rel, x->base, x->base_len);
+        bool in = n > x->base_len && x->rel[x->base_len] == PLAT_SEP && !plat_path_ncmp(x->rel, x->base, x->base_len);
         if (!in) {   /* the base folder itself, or an item outside it */
-            bool self = n == x->base_len && !_wcsnicmp(x->rel, x->base, n);
+            bool self = n == x->base_len && !plat_path_ncmp(x->rel, x->base, n);
             report(j, index, p, self ? ARC_ITEM_DONE : ARC_ITEM_SKIPPED, ARC_WHY_NONE, 0);
             arc7_item_free(&it);
             return false;
@@ -967,6 +1116,21 @@ static bool ex_begin(void *u, uint32_t index, bool test, Arc7Out *out) {
         }
         const wchar_t *lf = leaf_of(x->rel);
         if (lf != x->rel) memmove(x->rel, lf, (wcslen(lf) + 1) * sizeof(wchar_t));
+    }
+    if (links_on && is_link(&it)) {
+        bool data = false;
+        if (it.link_target && it.link_target[0]) {
+            if (!add_link(x, index, p, it.link_target, it.hard_link)) job_stop(j, STOP_IO, PLAT_ERR_NOT_ENOUGH_MEMORY);
+        } else {   /* ZIP and 7z: the target is the data of the item */
+            x->active = x->capture = data = true;
+            x->index = index;
+            x->encrypted = it.encrypted;
+            x->target_n = 0;
+            out->user = x;
+            out->write = target_write;
+        }
+        arc7_item_free(&it);
+        return data;
     }
     if (it.is_dir) {
         if (make_folders(x, x->rel, true, &why, &detail)) report(j, index, p, ARC_ITEM_DONE, ARC_WHY_NONE, 0);
@@ -1044,6 +1208,7 @@ static bool ex_begin(void *u, uint32_t index, bool test, Arc7Out *out) {
     x->has_mtime = it.has_mtime;
     x->attrib = it.attrib;
     x->has_attrib = it.has_attrib;
+    x->mode = unix_mode(&it);
     arc7_item_free(&it);
     out->user = x;
     out->write = ex_write;
@@ -1058,6 +1223,19 @@ static void ex_end(void *u, uint32_t index, int result) {
     Arc7Item it;
     arc7_item(x->o->arc, index, &it);
     const wchar_t *p = path_of(x->o, &it);
+    if (x->capture) {
+        x->capture = false;
+        wchar_t target[LINK_MAX_BYTES + 1];
+        x->target[x->target_n] = 0;
+        if (result == ARC7_RES_WRONG_PASSWORD || (x->encrypted && j->have_pw && (result == ARC7_RES_DATA_ERROR || result == ARC7_RES_CRC_ERROR)))
+            job_stop(j, STOP_WRONG_PW, 0);
+        if (result != ARC7_RES_OK) report(j, index, p, ARC_ITEM_FAILED, ARC_WHY_DATA, (uint32_t)result);
+        else if (x->target_n > LINK_MAX_BYTES - 1 || !w_from_u8(target, LINK_MAX_BYTES + 1, x->target, -1) || !target[0])
+            report(j, index, p, ARC_ITEM_REFUSED, ARC_WHY_OUTSIDE, 0);
+        else if (!add_link(x, index, p, target, false)) job_stop(j, STOP_IO, PLAT_ERR_NOT_ENOUGH_MEMORY);
+        arc7_item_free(&it);
+        return;
+    }
     wchar_t lt[LONGP], lf[LONGP];
     long_path(lt, LONGP, x->temp);
     if (x->has_mtime && result == ARC7_RES_OK) plat_file_set_times(x->h, 0, 0, x->mtime);   /* 0 keeps a time */
@@ -1084,7 +1262,7 @@ static void ex_end(void *u, uint32_t index, int result) {
     if (x->keep_both) {
         wchar_t dir[LONGP], name[PLAT_PATH_MAX];
         swprintf(dir, LONGP, L"%ls", x->final);
-        wchar_t *cut = wcsrchr(dir, L'\\');
+        wchar_t *cut = wcsrchr(dir, PLAT_SEP);
         if (cut) *cut = 0;
         if (free_name(dir, leaf_of(x->final), name, PLAT_PATH_MAX)) join(x->final, LONGP, dir, name);
     }
@@ -1092,13 +1270,14 @@ static void ex_end(void *u, uint32_t index, int result) {
     if (x->replace) plat_set_attrs(lf, PLAT_ATTR_NORMAL);
     uint32_t flags = PLAT_MOVE_WRITE_THROUGH | (x->replace ? PLAT_MOVE_REPLACE : 0);
     plat_set_attrs(lt, PLAT_ATTR_NORMAL);
+    if (links_on && x->mode) set_mode(lt, x->mode);
     if (!plat_move(lt, lf, flags)) {
         uint32_t e = plat_last_error();
         plat_delete_file(lt);
         report(j, index, p, ARC_ITEM_FAILED, ARC_WHY_WIN32, e);
     } else {
         if (x->has_attrib) {
-            uint32_t a = x->attrib & (PLAT_ATTR_READONLY | PLAT_ATTR_HIDDEN | PLAT_ATTR_SYSTEM | PLAT_ATTR_ARCHIVE);
+            uint32_t a = x->attrib & ((links_on && x->mode ? 0 : PLAT_ATTR_READONLY) | PLAT_ATTR_HIDDEN | PLAT_ATTR_SYSTEM | PLAT_ATTR_ARCHIVE);
             if (a) plat_set_attrs(lf, a);
         }
         report(j, index, p, ARC_ITEM_DONE, ARC_WHY_NONE, 0);
@@ -1167,12 +1346,14 @@ static ArcStatus op_extract(Job *j, Opened *o) {
     cb.end = ex_end;
     j->phase = ARC_PHASE_READ;
     int hr = arc7_extract(o->arc, idx, idx ? r->index_count : 0, false, &cb);
-    if (x->active) {   /* stopped inside an item */
+    if (x->active && !x->capture) {   /* stopped inside an item */
         plat_file_close(x->h);
         wchar_t lt[LONGP];
         long_path(lt, LONGP, x->temp);
         plat_delete_file(lt);
     }
+    for (int i = 0; i < x->link_n && !j->stop && !job_cancelled(j); i++) make_link(x, &x->links[i]);
+    free_links(x);
     j->ctx = NULL;
     free(x);
     free(idx);
@@ -1192,6 +1373,7 @@ typedef struct NewItem {
     bool is_dir;
     uint64_t size, mtime;
     uint32_t attrib;
+    wchar_t *link;     /* a symbolic link: its target (Linux), else NULL */
 } NewItem;
 
 typedef struct List { NewItem *v; int n, cap; } List;
@@ -1211,7 +1393,7 @@ static NewItem *list_add(List *l) {
 }
 
 static void list_free(List *l) {
-    for (int i = 0; i < l->n; i++) { free(l->v[i].path); free(l->v[i].disk); }
+    for (int i = 0; i < l->n; i++) { free(l->v[i].path); free(l->v[i].disk); free(l->v[i].link); }
     free(l->v);
     memset(l, 0, sizeof *l);
 }
@@ -1232,10 +1414,13 @@ static ArcStatus walk_in(Job *j, List *l, const wchar_t *disk, const wchar_t *na
     long_path(lp, LONGP, disk);
     PlatStat d;
     if (!plat_stat(lp, &d)) { j->res->error = plat_last_error(); return ARC_IO; }
-    if (d.attrs & PLAT_ATTR_REPARSE_POINT) {
+    wchar_t target[LINK_MAX_BYTES];
+    bool link = (d.attrs & PLAT_ATTR_REPARSE_POINT) != 0;
+    if (link && (!links_on || !plat_shell_link_target(lp, target, LINK_MAX_BYTES))) {
         report(j, (uint32_t)l->n, name, ARC_ITEM_REFUSED, ARC_WHY_LINK, 0);
         return ARC_OK;
     }
+    if (link) d.attrs &= ~(uint32_t)PLAT_ATTR_DIRECTORY;     /* the link itself, not the folder that it shows */
     bool is_dir = (d.attrs & PLAT_ATTR_DIRECTORY) != 0;
     if (!is_dir && ((j->r->include_mask && j->r->include_mask[0]) || (j->r->exclude_mask && j->r->exclude_mask[0]))) {
         if (!arc_filter_allows(j->r->include_mask, j->r->exclude_mask, name)) return ARC_OK;
@@ -1255,6 +1440,16 @@ static ArcStatus walk_in(Job *j, List *l, const wchar_t *disk, const wchar_t *na
         it->mtime = d.written;
         it->attrib = d.attrs & (PLAT_ATTR_READONLY | PLAT_ATTR_HIDDEN | PLAT_ATTR_SYSTEM | PLAT_ATTR_ARCHIVE |
                                 PLAT_ATTR_DIRECTORY);
+        PlatPerms pm;
+        if (link) {
+            char u8[LINK_MAX_BYTES * 3];
+            it->link = wdup(target);
+            if (!it->link || !u8_from_w(u8, sizeof u8, target, -1)) return ARC_IO;
+            it->size = strlen(u8);
+            it->attrib = 0x8000 | 0120777u << 16;
+        } else if (links_on && plat_perms_get(lp, &pm)) {
+            it->attrib |= 0x8000 | ((is_dir ? 0040000u : 0100000u) | pm.mode) << 16;
+        }
         if (!it->path || !it->disk) return ARC_IO;
         if (!is_dir) return ARC_OK;
     }
@@ -1299,11 +1494,22 @@ static void up_item(void *u, uint32_t index, Arc7UpdateItem *out) {
     out->size = it->size;
     out->mtime = it->mtime;
     out->attrib = it->attrib;
+    out->link_target = it->link;
 }
 
 static bool empty_read(void *u, void *data, uint32_t size, uint32_t *got) {
     (void)u; (void)data; (void)size;
     *got = 0;
+    return true;
+}
+
+typedef struct TextIn { size_t size, at; char text[LINK_MAX_BYTES * 3]; } TextIn;
+static bool text_read(void *u, void *data, uint32_t size, uint32_t *got) {
+    TextIn *t = u;
+    size_t n = t->size - t->at < size ? t->size - t->at : size;
+    memcpy(data, t->text + t->at, n);
+    t->at += n;
+    *got = (uint32_t)n;
     return true;
 }
 
@@ -1314,6 +1520,16 @@ static bool up_source(void *u, uint32_t index, Arc7In *in) {
     if (up->l->v[index].is_dir) {   /* tar asks for the data of a folder too: there is none */
         memset(in, 0, sizeof *in);
         in->read = empty_read;
+        return true;
+    }
+    if (up->l->v[index].link) {      /* the text of a link is its data */
+        TextIn *t = calloc(1, sizeof *t);
+        if (!t || !u8_from_w(t->text, sizeof t->text, up->l->v[index].link, -1)) { free(t); return false; }
+        t->size = strlen(t->text);
+        memset(in, 0, sizeof *in);
+        in->user = t;
+        in->read = text_read;
+        in->close = free;
         return true;
     }
     const wchar_t *one[1] = { up->l->v[index].disk };
@@ -1436,7 +1652,7 @@ static ArcStatus op_create(Job *j) {
     if (!final || !final[0] || !r->source_count) { j->res->refusal = ARC_REFUSE_DEST; return ARC_REFUSED; }
     wchar_t dir[LONGP];
     swprintf(dir, LONGP, L"%ls", final);
-    wchar_t *cut = wcsrchr(dir, L'\\');
+    wchar_t *cut = wcsrchr(dir, PLAT_SEP);
     uint32_t a = 0;
     if (cut) *cut = 0;
     if (!cut || !exists(dir, &a) || !(a & PLAT_ATTR_DIRECTORY)) {
@@ -1618,7 +1834,7 @@ static ArcStatus op_create(Job *j) {
 static bool under(const wchar_t *p, const wchar_t *path, const wchar_t **rest) {
     size_t n = wcslen(path);
     /* The view merges folder names without case, so the edit does the same. */
-    if (_wcsnicmp(p, path, n) || (p[n] && p[n] != L'\\')) return false;
+    if (plat_path_ncmp(p, path, n) || (p[n] && p[n] != PLAT_SEP)) return false;
     if (rest) *rest = p + n;
     return true;
 }
@@ -1730,7 +1946,7 @@ static ArcStatus op_update(Job *j) {
     for (int a2 = 0; st == ARC_OK && a2 < l.n; a2++)
         if (l.v[a2].props)
             for (int b2 = 0; b2 < l.n; b2++)
-                if (b2 != a2 && !_wcsicmp(l.v[a2].path, l.v[b2].path)) { st = ARC_EXISTS; break; }
+                if (b2 != a2 && !plat_path_cmp(l.v[a2].path, l.v[b2].path)) { st = ARC_EXISTS; break; }
     /* the added items replace old items with the same path */
     int first_new = l.n;
     for (int e = 0; st == ARC_OK && e < ne; e++) {

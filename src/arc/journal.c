@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../plat/plat_text.h"
 #include "../plat/plat_file.h"
 #include "journal.h"
 
@@ -18,8 +19,8 @@ static void jlong(wchar_t *out, size_t cap, const wchar_t *p) {
 
 static void jjoin(wchar_t *out, size_t cap, const wchar_t *a, const wchar_t *b) {
     size_t n = wcslen(a);
-    if (n && (a[n - 1] == L'\\' || a[n - 1] == L'/')) swprintf(out, cap, L"%ls%ls", a, b);
-    else swprintf(out, cap, L"%ls\\%ls", a, b);
+    if (n && plat_is_sep(a[n - 1])) swprintf(out, cap, L"%ls%ls", a, b);
+    else swprintf(out, cap, L"%ls" PLAT_SEPW L"%ls", a, b);
 }
 
 void arc_journal_path(const wchar_t *journal_dir, uint32_t job_id, wchar_t *out, size_t cap) {

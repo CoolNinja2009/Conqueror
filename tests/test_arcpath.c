@@ -31,7 +31,10 @@ TEST(empty_and_absolute) {
     check_refused(L"././", ARC_PATH_EMPTY, OPS_NAME_OK);
 
     const wchar_t *abs[] = { L"/x", L"\\x", L"\\\\server\\s\\x", L"\\\\?\\C:\\x", L"\\\\.\\device",
-                             L"C:x", L"C:\\x", L"C:/x", L"Z:relative" };
+#ifdef _WIN32
+                             L"C:x", L"C:/x", L"Z:relative",
+#endif
+                             L"C:\\x" };
     for (int i = 0; i < countof(abs); i++) check_refused(abs[i], ARC_PATH_ABSOLUTE, OPS_NAME_OK);
 }
 
@@ -40,6 +43,7 @@ TEST(traversal) {
     for (int i = 0; i < countof(bad); i++) check_refused(bad[i], ARC_PATH_TRAVERSAL, OPS_NAME_OK);
 }
 
+#ifdef _WIN32
 TEST(bad_names) {
     check_refused(L"con", ARC_PATH_BAD_NAME, OPS_NAME_RESERVED);
     check_refused(L"CON.txt", ARC_PATH_BAD_NAME, OPS_NAME_RESERVED);
@@ -64,6 +68,18 @@ TEST(bad_names) {
     CHECK(why == OPS_NAME_LONG);
     CHECK(arc_path_check(L"con", out, countof(out), NULL) == ARC_PATH_BAD_NAME);
 }
+#else
+TEST(bad_names) {   /* what an archive of a Linux folder can have is good, and only a long name is not */
+    check_ok(L"con", L"con");
+    check_ok(L"a:b?.txt", L"a:b?.txt");
+    check_ok(L"dir/tab\there.", L"dir/tab\there.");
+    check_refused(L"   ", ARC_PATH_BAD_NAME, OPS_NAME_EMPTY);
+    wchar_t big[300];
+    for (int i = 0; i < 299; i++) big[i] = L'a';
+    big[299] = 0;
+    check_refused(big, ARC_PATH_BAD_NAME, OPS_NAME_LONG);
+}
+#endif
 
 TEST(accepted_names) {
     check_ok(L"a", L"a");
@@ -130,12 +146,14 @@ TEST(inside) {
     CHECK(!arc_path_inside(root, L"..\\outside\\secret.txt"));
     CHECK(!arc_path_inside(root, L"C:\\Windows\\win.ini"));
 
+#ifdef _WIN32
     wcscpy(case_path, root);
     CharLowerBuffW(case_path, (DWORD)wcslen(case_path));
     CHECK(arc_path_inside(case_path, L"ok\\file.txt"));
     wcscpy(case_path, root);
     CharUpperBuffW(case_path, (DWORD)wcslen(case_path));
     CHECK(arc_path_inside(case_path, L"ok\\file.txt"));
+#endif
 
     fx_path(missing, L"pref\\missing-root");
     CHECK(!arc_path_inside(missing, L"ok\\file.txt"));

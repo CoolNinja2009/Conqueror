@@ -101,12 +101,12 @@ static bool is_dir(const wchar_t *path) {
 
 static bool same_dir(const wchar_t *a, const wchar_t *b) {
     size_t na = wcslen(a), nb = wcslen(b);
-    while (na > 3 && a[na - 1] == L'\\') na--;
-    while (nb > 3 && b[nb - 1] == L'\\') nb--;
-    return na == nb && plat_equal_ci(a, (int)na, b, (int)nb);
+    while (na > PLAT_ROOT_LEN && a[na - 1] == PLAT_SEP) na--;
+    while (nb > PLAT_ROOT_LEN && b[nb - 1] == PLAT_SEP) nb--;
+    return na == nb && plat_path_equal(a, (int)na, b, (int)nb);
 }
 
-static bool same_name(const wchar_t *a, const wchar_t *b) { return plat_equal_ci(a, -1, b, -1); }
+static bool same_name(const wchar_t *a, const wchar_t *b) { return plat_path_equal(a, -1, b, -1); }
 
 int rename_plan(const wchar_t *const *paths, int n, const RenameRule *rule, wchar_t **out, RenameIssue *issue) {
     if (n <= 0) return 0;

@@ -73,6 +73,7 @@ static bool write_with_time(const wchar_t *path, const char *text, uint64_t t) {
     return ok != 0;
 }
 
+#ifdef _WIN32
 TEST(path_from_id) {
     wchar_t a[MAX_PATH * 2], out[1024];
     fx_path(a, L"id.txt");
@@ -87,6 +88,7 @@ TEST(path_from_id) {
     DeleteFileW(a);
     CHECK(!plat_path_from_id(fixture_root, info.id, out, 1024));
 }
+#endif
 
 TEST(events) {
     wchar_t a[MAX_PATH * 2], other[MAX_PATH * 2], renamed[MAX_PATH * 2], sub[MAX_PATH * 2], moved[MAX_PATH * 2];
@@ -141,7 +143,11 @@ TEST(events) {
     CHECK(MoveFileW(renamed, moved));
     ms = wait_event(w, 1, EVENT_MS, &e);
     printf("  move to a subfolder: %d ms\n", ms);
+#ifdef _WIN32
     CHECK(ms >= 0 && !e.exists && e.moved_to && _wcsicmp(e.moved_to, moved) == 0);
+#else
+    CHECK(ms >= 0 && !e.exists);          /* Linux gives no path from a file ID without root rights */
+#endif
     if (e.moved_to) printf("  moved_to: %ls\n", e.moved_to);
     free(e.moved_to);
 
@@ -219,7 +225,9 @@ TEST(many_folders) {
 int main(void) {
     woke = CreateEventW(NULL, FALSE, FALSE, NULL);
     fx_begin(L"edwatch");
+#ifdef _WIN32
     RUN(path_from_id);
+#endif
     RUN(events);
     RUN(many_folders);
     fx_end();

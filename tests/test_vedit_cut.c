@@ -826,7 +826,11 @@ TEST(test_replace) {
     printf("  replace: %s; recycled: %ls\n", st == VEDIT_EXPORT_DONE ? "done" : res.err, res.recycled);
     CHECK(st == VEDIT_EXPORT_DONE && res.replaced && !res.replace_fell_back && !res.original_deleted);
     CHECK_WSTR(res.done_path, orig);
+#ifdef _WIN32
     CHECK(wcsstr(res.recycled, L":\\$Recycle.Bin\\") != NULL && wcsstr(res.recycled, L"\\$R") != NULL);
+#else
+    CHECK(wcsstr(res.recycled, L"/files/") != NULL && wcsstr(res.recycled, L"Trash") != NULL);
+#endif
     CHECK(!exists(fallback) && !exists(temp_dir) && items_in(g_journal) == 0);
     vedit_export_free(x);
     VeditSource s;
@@ -854,7 +858,7 @@ static int children_left(void) {
     DWORD me = GetCurrentProcessId();
     if (Process32FirstW(snap, &e)) {
         do {
-            if (e.th32ParentProcessID == me && (!_wcsicmp(e.szExeFile, L"ffmpeg.exe") || !_wcsicmp(e.szExeFile, L"ffprobe.exe"))) n++;
+            if (e.th32ParentProcessID == me && (!_wcsicmp(e.szExeFile, L"ffmpeg" PLAT_EXE) || !_wcsicmp(e.szExeFile, L"ffprobe" PLAT_EXE))) n++;
         } while (Process32NextW(snap, &e));
     }
     CloseHandle(snap);

@@ -46,6 +46,16 @@ uint32_t plat_locker_close(uint32_t pid, uint64_t started);
  * array of malloc strings (free each and the array). Returns the count. */
 int plat_recycle_bins(PlatChar ***out);
 
+/* One item of a trash that has no "$I" records. */
+typedef struct PlatRecycled {
+    const PlatChar *recycled, *original;    /* where it is now, and where it was before the delete */
+    uint64_t size, deleted;                 /* bytes, and the time of the delete (FILETIME, UTC) */
+    bool dir;
+} PlatRecycled;
+/* Gives each item of a folder of plat_recycle_bins to fn (return false to stop). Returns the count, or -1 when the
+ * folder has "$I" records, which recover.c reads itself. Windows: always -1. Linux: a trash folder with files/ and info/. */
+typedef bool (*PlatRecycledFn)(void *user, const PlatRecycled *item);
+int plat_recycle_list(const PlatChar *bin, PlatRecycledFn fn, void *user);
 /* Tells the shell that the Recycle Bin changed (its icon on the desktop). */
 void plat_recycle_changed(void);
 

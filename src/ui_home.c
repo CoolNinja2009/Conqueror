@@ -122,7 +122,7 @@ static void storage_card(const Drive *d, int dn, float w) {
             bare_text("Storage", .font = app.display, .size = 10.5f, .color = L.faint, .nowrap = true,
                       .transform = BARE_UPPERCASE, .letter_spacing = 1.6f, .shadow = L.text_shadow);
             bare_box(.width = BARE_GROW);
-            bare_text("This PC", .font = app.display, .size = 10.5f, .color = L.faint, .nowrap = true,
+            bare_text(W_PC, .font = app.display, .size = 10.5f, .color = L.faint, .nowrap = true,
                       .transform = BARE_UPPERCASE, .letter_spacing = 1.6f, .shadow = L.text_shadow);
         }
         bare_row(.gap = 4, .align = BARE_END) {
@@ -151,10 +151,11 @@ static void storage_card(const Drive *d, int dn, float w) {
                         bare_box(.width = sw * u * grow(0.1f + 0.05f * (float)i), .height = 10, .radius = 2.5f,
                                  .color = ui_fill_color(u));
                     }
-                    char letter[4] = { (char)d[i].root[0], 0 };
-                    if (sw >= 14)
+                    char letter[sizeof d[i].label] = { (char)d[i].root[0], 0 };
+                    if (!d[i].root[1] || d[i].root[1] != L':') snprintf(letter, sizeof letter, "%s", d[i].label);   /* no drive letters */
+                    if (sw >= 14) bare_row(.width = sw, .clip = true)
                         bare_text(letter, .font = app.display, .size = 10.5f, .color = u > 0.85f ? ui_fill_color(u) : L.faint,
-                                  .nowrap = true, .shadow = L.text_shadow);
+                                  .ellipsis = true, .nowrap = true, .shadow = L.text_shadow);
                 }
             }
         }
@@ -350,7 +351,7 @@ void ui_home(Tab *t) {
         shown_nav = t->nav;
         shown_at = bare_time();
     }
-    static Drive d[26];
+    static Drive d[DRIVES_MAX];
     int dn = shell_drives(d, 26);
     static Recent rec[8];
     int rn = shell_recent(rec, 8);

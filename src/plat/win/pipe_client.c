@@ -13,6 +13,10 @@ struct PlatPipeClient {
                                                another writes */
 };
 
+bool plat_pipe_name(const PlatChar *leaf, PlatChar *out, int cap) {
+    return _snwprintf_s(out, (size_t)cap, _TRUNCATE, L"\\\\.\\pipe\\%ls", leaf) > 0;
+}
+
 bool plat_service_installed(const PlatChar *name) {
     SC_HANDLE scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
     if (!scm) return false;

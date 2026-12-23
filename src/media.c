@@ -56,9 +56,9 @@ static struct {
 static bool norm_into(wchar_t *out, const wchar_t *p) {
     size_t n = wcslen(p);
     if (n == 0 || n >= PATH_CAP) return false;
-    for (size_t i = 0; i < n; i++) out[i] = p[i] == L'/' ? L'\\' : p[i];
+    for (size_t i = 0; i < n; i++) out[i] = p[i] == L'/' ? PLAT_SEP : p[i];
     out[n] = 0;
-    plat_lower(out, (int)n);
+    plat_path_fold(out, (int)n);
     return true;
 }
 

@@ -43,6 +43,9 @@ fails the file, and the test skips files that are open with changes.
 - With `CONQUEROR_TEST_VIDEO` set and the players installed, `test_player` also plays in mpv and VLC (Conqueror
   Player and the VLC helper). It stops and closes them, and checks resume after a rename and a restart.
 
+- `python tools/test_instant.py <folder of the programs>` tests the helper of instant files with kills. `--drives` tests lost
+  drives and a full disk, and `--speed` measures. The script works only in a new folder below the temporary folder.
+
 ### macOS
 
 ```sh

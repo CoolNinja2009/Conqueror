@@ -38,7 +38,7 @@ void doc_preview_clear(void) {
 static void start_worker(void) {
     wchar_t self[ADDR_MAX], dir[ADDR_MAX], exe[ADDR_MAX], cmd[96], path[ADDR_MAX + 16];
     if (!plat_exe_path(self, ADDR_MAX) || !path_parent(self, dir, ADDR_MAX) ||
-        !path_join(exe, ADDR_MAX, dir, L"ConquerorDoc.exe")) return;
+        !path_join(exe, ADDR_MAX, dir, L"ConquerorDoc" PLAT_EXE)) return;
     path_for_api(path, ADDR_MAX + 16, D.path);
     uint32_t len = (uint32_t)wcslen(path);
     PlatFile *in = NULL, *send = NULL, *out = NULL;

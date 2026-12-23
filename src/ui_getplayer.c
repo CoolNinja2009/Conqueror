@@ -3,6 +3,7 @@
  * Conqueror finds either one once it's installed (player.c: App Paths, winget's Links folder, VLC's InstallDir), so
  * the next Play uses it. "Don't show this again" keeps the sheet away (the player.offer setting); the default app
  * still plays. Without winget, the button opens the player's download page. */
+#include "plat/plat_launch.h"
 #include "app.h"
 #include "plat/plat_ui.h"
 #include "db.h"
@@ -49,11 +50,10 @@ static unsigned wait_install(void *arg) {
 
 static void install(PlayerKind k) {
     wchar_t cmd[256];
-    swprintf(cmd, 256, L"winget.exe install --exact --id %ls --source winget", k == PLAYER_VLC ? L"VideoLAN.VLC" : L"shinchiro.mpv");
     PlatProcSpec spec = { .cmdline = cmd, .flags = PLAT_PROC_NEW_CONSOLE };
-    PlatProc *proc = plat_proc_start(&spec);
+    PlatProc *proc = plat_launch_install_command(k == PLAYER_VLC ? PLAT_TOOL_VLC : PLAT_TOOL_MPV, cmd, 256) ? plat_proc_start(&spec) : NULL;
     if (!proc) {
-        /* no winget (older Windows, or App Installer removed): the download page */
+        /* no installer (older Windows, or App Installer removed): the download page */
         plat_ui_shell_open(L"open", k == PLAYER_VLC ? L"https://www.videolan.org/vlc/" : L"https://mpv.io/installation/",
                            NULL, NULL, false);
         G.stage = CLOSED;
@@ -77,6 +77,10 @@ static void finish(void) {
         player_set_preferred(G.kind);
         G.stage = DONE;
     } else G.stage = FAILED;
+#ifndef _WIN32
+    /* many terminals end at once while their window stays: say "ready" only when the player is there */
+    if (G.stage == DONE && !player_available(G.kind)) G.stage = CLOSED;
+#endif
 }
 
 static void para(const char *text, BareColor c) {
@@ -89,8 +93,8 @@ static void offer_view(void) {
         bare_text("Play videos with Conqueror", .font = app.font, .size = 17, .weight = BARE_SEMIBOLD, .color = L.text,
                   .shadow = L.text_shadow);
     }
-    para("This video opened in the Windows default player. With mpv or VLC, Conqueror remembers where you stopped and "
-         "marks what you've watched. Install one, and Conqueror uses it automatically.",
+    para("This video opened in " W_DEFAULT_PLAYER ". With " W_PLAYERS ", Conqueror remembers where you stopped and "
+         "marks what you've watched. Install " W_ONE_PLAYER ", and Conqueror uses it automatically.",
          L.muted);
     bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
         bare_row(.id = BARE_ID("gp_never"), .gap = 8, .align = BARE_CENTER, .pad = { 2, 6, 2, 2 }, .radius = L.liquid ? 8.0f : 3.0f,
@@ -104,7 +108,7 @@ static void offer_view(void) {
         }
         bare_box(.width = BARE_GROW);
         bool close = ui_button(BARE_ID("gp_close"), 0, "Not now", true, false).clicked;
-        bool vlc = ui_button(BARE_ID("gp_vlc"), IC_DOWNLOAD, "Install VLC", true, false).clicked;
+        bool vlc = player_has_vlc() && ui_button(BARE_ID("gp_vlc"), IC_DOWNLOAD, "Install VLC", true, false).clicked;
         bool mpv = ui_button(BARE_ID("gp_mpv"), IC_DOWNLOAD, "Install mpv", true, true).clicked;
         if (close || vlc || mpv) {
             if (G.never) db_set_text("player.offer", "off");
@@ -119,14 +123,14 @@ static void status_view(void) {
     char head[96], body[256];
     if (G.stage == INSTALLING) {
         snprintf(head, sizeof head, "Installing %s", name_of(G.kind));
-        snprintf(body, sizeof body, "winget is installing %s in its own window. Answer any questions there. "
+        snprintf(body, sizeof body, W_INSTALLER " is installing %s in its own window. Answer any questions there. "
                  "Conqueror starts to use %s when it's done.", name_of(G.kind), name_of(G.kind));
     } else if (G.stage == DONE) {
         snprintf(head, sizeof head, "%s is ready", name_of(G.kind));
         snprintf(body, sizeof body, "Videos now open in %s, and Conqueror keeps track of what you watch.", name_of(G.kind));
     } else {
         snprintf(head, sizeof head, "%s didn't install", name_of(G.kind));
-        snprintf(body, sizeof body, "winget stopped before it installed %s (code %lu).", name_of(G.kind),
+        snprintf(body, sizeof body, W_INSTALLER " stopped before it installed %s (code %lu).", name_of(G.kind),
                  (unsigned long)G.exit_code);
     }
     bare_row(.gap = 10, .align = BARE_CENTER) {
@@ -156,7 +160,7 @@ void ui_getplayer_sheet(void) {
                .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("gp_sheet"), .width = 520, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1,
-                    .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             if (G.stage == OFFER) offer_view();
             else status_view();
         }

@@ -41,6 +41,8 @@ const wchar_t *db_file(void);          /* the state.db path ("" before db_open) 
 /* The state folder: CONQUEROR_STATE_DIR (portable mode sets it), else %LOCALAPPDATA%\Conqueror. Any thread; it does
  * not make the folder. */
 void           db_state_dir(wchar_t *out, int cap);
+/* The folder for data that Conqueror can make again (posters, the Tree cache). It is the state folder, except on Linux. */
+void           db_cache_dir(wchar_t *out, int cap);
 int            db_schema_version(void);
 int            db_schema_latest(void);
 

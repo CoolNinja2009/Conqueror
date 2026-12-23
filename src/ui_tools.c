@@ -357,7 +357,7 @@ static void run_map_mode(bool force_rescan) {
 static void run_map(void) { run_map_mode(true); }
 
 bool ui_tools_compare(Tab *t, const wchar_t *left, const wchar_t *right) {
-    if (!_wcsicmp(left, right)) { app_toast("Select two different folders."); return false; }
+    if (!plat_path_cmp(left, right)) { app_toast("Select two different folders."); return false; }
     uint32_t la = plat_attrs(left), ra = plat_attrs(right);
     if (la == PLAT_ATTR_INVALID || !(la & PLAT_ATTR_DIRECTORY) || ra == PLAT_ATTR_INVALID || !(ra & PLAT_ATTR_DIRECTORY)) {
         app_toast("Couldn't compare. One of the folders doesn't exist.");
@@ -380,7 +380,7 @@ bool ui_tools_dupes(Tab *t, const wchar_t *root) {
 
 static bool open_map_internal(Tab *t, const wchar_t *root, bool from_view) {
     if (!root || !t || t->arc || t->remote) { app_toast("Choose a local folder for Tree view."); return false; }
-    if (T.tool == TOOL_MAP && T.tab == t->uid && T.map_dir && !_wcsicmp(T.map_dir, root)) {
+    if (T.tool == TOOL_MAP && T.tab == t->uid && T.map_dir && !plat_path_cmp(T.map_dir, root)) {
         T.map_from_view = from_view;
         treecache_request(T.map_dir, false);
         return true;
@@ -397,7 +397,7 @@ static bool open_map_internal(Tab *t, const wchar_t *root, bool from_view) {
 }
 
 bool ui_tools_map(Tab *t, const wchar_t *root) {
-    bool from_view = t && t->mode == VIEW_TREE && !t->tree_bypass && t->path && root && !_wcsicmp(t->path, root);
+    bool from_view = t && t->mode == VIEW_TREE && !t->tree_bypass && t->path && root && !plat_path_cmp(t->path, root);
     return open_map_internal(t, root, from_view);
 }
 
@@ -526,9 +526,9 @@ static void sync_finish(void) {
     if (u && (u->ncopies || u->nrec)) ui_undo_custom("the sync", su_run, su_drop, u);
     else su_free(u);
     if (copied < wanted)
-        app_toast("Sync copied %d of %d items and moved %d to the Recycle Bin. Items in the way stayed. Ctrl+Z undoes the sync.",
+        app_toast("Sync copied %d of %d items and moved %d to the " W_BIN ". Items in the way stayed. Ctrl+Z undoes the sync.",
                   copied, wanted, recycled);
-    else app_toast("Sync done: %d items copied, %d to the Recycle Bin. Ctrl+Z undoes it.", copied, recycled);
+    else app_toast("Sync done: %d items copied, %d to the " W_BIN ". Ctrl+Z undoes it.", copied, recycled);
     after_sync();
 }
 
@@ -580,7 +580,7 @@ static void undo_finish(void) {
     su_free(u);
     T.undo = NULL;
     T.phase = PH_IDLE;
-    if (!left) app_toast("Undid the sync. Moved %d copies to the Recycle Bin and restored %d items.", removed, back);
+    if (!left) app_toast("Undid the sync. Moved %d copies to the " W_BIN " and restored %d items.", removed, back);
     else app_toast("Restored %d items from the sync. Couldn't restore %d, because their names are taken or they're gone.",
                    back, left);
     after_sync();
@@ -707,7 +707,7 @@ static void clean_map_frame(void) {
             T.clean_fresh = false;
         }
         bool want = T.clean_on && T.tool == TOOL_MAP && T.map_dir;
-        bool same = want && T.clean_dir && !_wcsicmp(T.clean_dir, T.map_dir);
+        bool same = want && T.clean_dir && !plat_path_cmp(T.clean_dir, T.map_dir);
         if (p.state != CLEAN_IDLE) {
             if (!same && !p.stopping) clean_run_stop(T.clean);
             return;
@@ -807,6 +807,8 @@ void ui_tools_quit(void) {
 /* ---- drawing helpers ----------------------------------------------------------------------------------------- */
 
 static void text(const char *s, BareColor c, float w) {
+    char b[1024];
+    s = name_for_view(s, b, sizeof b);
     if (w > 0) {
         bare_row(.width = w, .clip = true) {
             bare_text(s, .font = app.font, .size = L.font, .color = c, .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
@@ -965,7 +967,7 @@ static void compare_view(void) {
     } else if (syncing) {
         OpsProgress p = { 0 };
         if (T.job) ops_progress(T.job, &p);
-        progress_line(T.phase == PH_COPY ? "Copying\xE2\x80\xA6" : T.phase == PH_RECYCLE ? "Moving the old items to the Recycle Bin\xE2\x80\xA6"
+        progress_line(T.phase == PH_COPY ? "Copying\xE2\x80\xA6" : T.phase == PH_RECYCLE ? "Moving the old items to the " W_BIN "\xE2\x80\xA6"
                                                                                   : "Undoing the sync\xE2\x80\xA6",
                       (float)p.fraction, T.phase != PH_UNDO_RECYCLE);
     } else if (T.have) {
@@ -1043,8 +1045,8 @@ static const char *rel_of(const wchar_t *path, const wchar_t *root) {
     size_t n = wcslen(root);
     static char out[1024];
     const wchar_t *p = path;
-    if (!_wcsnicmp(path, root, n)) { p = path + n; while (*p == L'\\') p++; }
-    u8_from_w(out, sizeof out, p, -1);
+    if (!plat_path_ncmp(path, root, n)) { p = path + n; while (*p == PLAT_SEP) p++; }
+    u8_for_view(out, sizeof out, p);
     return out;
 }
 
@@ -1790,15 +1792,16 @@ static void map_view(void) {
         if (T.snap->combined || (!T.file_view && T.ntile == MAP_TILES)) small("Some items combined", L.muted);
         bare_box(.width = BARE_GROW);
         if (wide) {
-            Drive drives[26];
+            Drive drives[DRIVES_MAX];
             int count = shell_drives(drives, countof(drives));
+            int here = shell_drive_of(drives, count, T.map_dir);
             for (int i = 0; i < count; i++) {
                 Drive d = drives[i];
-                if (!d.ready || !d.total || !T.map_dir || _wcsnicmp(d.root, T.map_dir, 3)) continue;
-                char total[48], avail[48];
+                if (i != here || !d.ready || !d.total) continue;
+                char total[48], avail[48], tag[128];
                 fmt_size(total, sizeof total, d.total);
                 fmt_size(avail, sizeof avail, d.free);
-                snprintf(line, sizeof line, "%c: %s free of %s", (char)d.root[0], avail, total);
+                snprintf(line, sizeof line, "%s   %s free of %s", shell_drive_tag(&d, tag, sizeof tag), avail, total);
                 small(line, L.muted);
                 bare_row(.width = 105, .height = 6, .radius = 3, .color = L.hairline) {
                     bare_box(.width = 105.0f * (1.0f - (float)((double)d.free / (double)d.total)), .height = 6,
@@ -2035,8 +2038,8 @@ void ui_tools_view(void) {
         return;
     }
     bare_column(.id = BARE_ID("tool_ws"), .width = BARE_GROW, .height = BARE_GROW, .radius = L.radius, .clip = true,
-                .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.hairline,
-                .shadow = L.float_shadow, .animate = L.panel_anim, .pad = { 6, 4, 4, 4 },
+                .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.panel_edge,
+                .shadow = L.panel_shadow, .animate = L.panel_anim, .pad = { 6, 4, 4, 4 },
                 .a11y = { .role = BARE_ROLE_PANE, .label = label }) {
         view_body();
     }
@@ -2121,7 +2124,7 @@ bool ui_tools_sheet_open(void) { return T.sheet != SH_NONE || ui_safety_sheet_op
                .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110))                                                     \
         bare_column(.id = BARE_ID(idv), .width = (w), .padding = 22, .gap = 10, .radius = L.liquid ? 26.0f : 8.0f,   \
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },                                            \
-                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,      \
+                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,      \
                     .shadow = L.float_shadow, .animate = L.ui)
 
 static void para(const char *s, BareColor c) {
@@ -2150,7 +2153,7 @@ static void sync_sheet(void) {
             snprintf(line, sizeof line, "Delete %d items on the right and %d on the left.", tt.del_right, tt.del_left);
             para(line, L.text);
         }
-        para("Replaced and deleted items go to the Recycle Bin first, so you can undo the whole sync.", L.muted);
+        para("Replaced and deleted items go to the " W_BIN " first, so you can undo the whole sync.", L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             bool cancel = ui_button(BARE_ID("cmp_sync_cancel"), 0, "Cancel", true, false).clicked;
             bool ok = ui_button(BARE_ID("cmp_sync_ok"), IC_REFRESH, "Sync", true, true).clicked;

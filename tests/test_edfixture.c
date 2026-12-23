@@ -13,6 +13,7 @@
 #error CONQ_SOURCE_DIR must name the source folder
 #endif
 
+/* test-text: off */
 /* ---- a small reader for expected.json (an array of flat objects) ------------------------------------------------ */
 
 typedef struct Entry {
@@ -146,6 +147,7 @@ static int read_expected(const char *json, Entry *out, int cap) {
     return *p == ']' ? n : -1;
 }
 
+/* test-text: on */
 /* ---- helpers --------------------------------------------------------------------------------------------------- */
 
 static char *read_all(const wchar_t *path, size_t *n) {
@@ -222,6 +224,16 @@ static bool make_fixture(void) {
     wchar_t tmp[MAX_PATH], src[MAX_PATH * 2], cmd[MAX_PATH * 6];
     GetTempPathW(MAX_PATH, tmp);
     _snwprintf(folder, MAX_PATH, L"%lsconq-edfixture-%lu", tmp, GetCurrentProcessId());
+#ifndef _WIN32
+    /* The files come from Windows: CONQUEROR_TEXT_FIXTURE is a folder that make_text_fixture.ps1 -LargeMB 17 made. */
+    (void)src;
+    const char *made = getenv("CONQUEROR_TEXT_FIXTURE");
+    if (!made || !*made) { printf("  CONQUEROR_TEXT_FIXTURE is not set: skipped\n"); exit(77); }
+    char line[MAX_PATH * 4];
+    snprintf(line, sizeof line, "cp -r '%s' '%s'", made, wx(folder));
+    (void)cmd;
+    return system(line) == 0;
+#else
     plat_delete_tree_quiet(folder);
     _snwprintf(src, MAX_PATH * 2, L"%hs/tools/make_text_fixture.ps1", CONQ_SOURCE_DIR);
     for (wchar_t *c = src; *c; c++) if (*c == L'/') *c = L'\\';
@@ -237,6 +249,7 @@ static bool make_fixture(void) {
     plat_proc_free(p);
     if (!ended || code != 0) printf("  FAIL: make_text_fixture.ps1 ended %d, exit code %u\n", ended, code);
     return ended && code == 0;
+#endif
 }
 
 TEST(fixture_files) {
@@ -258,6 +271,9 @@ TEST(fixture_files) {
     for (int i = 0; i < n; i++) {
         Entry *e = &entries[i];
         wchar_t wname[512], file[MAX_PATH * 2], copy[MAX_PATH * 2];
+#ifndef _WIN32
+        for (char *c = e->name; *c; c++) if (*c == 92) *c = '/';      /* a backslash: the list comes from Windows */
+#endif
         CHECK(plat_utf8_to_utf16(e->name, -1, wname, 512) > 0);
         _snwprintf(file, MAX_PATH * 2, L"%ls\\%ls", folder, wname);
         _snwprintf(copy, MAX_PATH * 2, L"%ls\\file-%d.txt", work, i);

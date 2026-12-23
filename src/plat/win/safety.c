@@ -206,6 +206,8 @@ int plat_recycle_bins(PlatChar ***out) {
     return n;
 }
 
+int plat_recycle_list(const PlatChar *bin, PlatRecycledFn fn, void *user) { (void)bin; (void)fn; (void)user; return -1; }
+
 void plat_recycle_changed(void) {
     /* SHUpdateRecycleBinIcon is in shell32 but not in the headers of our target version */
     HMODULE m = GetModuleHandleW(L"shell32.dll");

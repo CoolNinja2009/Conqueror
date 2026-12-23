@@ -1,0 +1,24 @@
+"""Writes the license notices of the Rust crates in ConquerorRemote to one text file, as tools/rust_notices.ps1 does on Windows.
+
+    python3 tools/linux/rust_notices.py <remote/Cargo.toml> <target triple> <output file>
+"""
+import json, os, re, subprocess, sys
+
+manifest, target, out = sys.argv[1:4]
+run = lambda *a: subprocess.run(["cargo", *a, "--manifest-path", manifest, "--locked"], check=True, capture_output=True, text=True).stdout
+tree = run("tree", "-e", "normal", "--target", target, "--prefix", "none", "--format", "{p}")
+wanted = {m.groups() for m in (re.match(r"(\S+) v(\S+)", line) for line in tree.splitlines()) if m}
+packages = [p for p in json.loads(run("metadata", "--format-version", "1"))["packages"] if p["source"] and (p["name"], p["version"]) in wanted]
+with open(out, "w", encoding="utf-8") as f:
+    f.write("ConquerorRemote: the Rust crates that it contains, and their licenses.\nEach crate is used under one of the licenses that it offers.\n\n")
+    for p in sorted(packages, key=lambda p: (p["name"], p["version"])):
+        f.write("%s\n%s %s: %s\n%s\n%s\n" % ("=" * 78, p["name"], p["version"], p["license"], p.get("repository") or "", "=" * 78))
+        folder = os.path.dirname(p["manifest_path"])
+        files = sorted(n for n in os.listdir(folder) if re.match(r"(LICEN[CS]E|COPYING|NOTICE|UNLICENSE)", n, re.I) and os.path.isfile(os.path.join(folder, n)))
+        for n in files:
+            with open(os.path.join(folder, n), encoding="utf-8", errors="replace") as t:
+                f.write("--- %s\n%s\n\n" % (n, t.read().rstrip()))
+        if not files:
+            f.write("(The crate has no license file. Its license is %s.)\n" % p["license"])
+        f.write("\n")
+print("%d crates in %s" % (len(packages), out))

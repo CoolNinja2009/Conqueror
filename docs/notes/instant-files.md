@@ -1,6 +1,7 @@
 # Instant files: the headline feature
 
-Date of the check: 2026-12-22. Status: idea selected and tested with a small probe. No app code exists.
+Date of the check: 2026-12-22. Status: the instant copy is built for Windows and Linux (`docs/plans/m22-instant-files.md`).
+Extract, Paste as, Paste a link and Seeds are not built.
 
 ## The feature
 
@@ -97,7 +98,7 @@ Windows Search, backup programs or a restart of Windows during a copy.
 
 ## Order of work
 
-1. **Instant paste of a folder** from a local drive to NTFS. A new helper process owns the files. The transfer panel
+1. **Instant paste of a folder** from a local drive to NTFS (built, 2026-12-23). A new helper process owns the files. The transfer panel
    shows "Ready to use" and the amount that is left. Test a stop of the process, a restart of Windows, a full disk and
    a removed source at each step.
 2. **Extract** from ZIP. A solid 7z file must be read from its start, so it gets the ordinary extraction at first.

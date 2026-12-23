@@ -237,7 +237,7 @@ bool covers_song_from_name(const char *name, CoverSong *out) {
     memset(out, 0, sizeof *out);
     const char *base = name;
     for (const char *q = name; *q; q++)
-        if (*q == '\\' || *q == '/') base = q + 1;
+        if (plat_is_sep(*q)) base = q + 1;
     char s[COVERS_TEXT * 2];
     copy(s, sizeof s, base, strlen(base));
     char *dot = strrchr(s, '.');
@@ -556,10 +556,10 @@ bool covers_folder(wchar_t *out, int cap) {
         int n = plat_env_get(L"CONQUEROR_STATE_DIR", base, PATH_CAP);
         if (n <= 0 || n >= PATH_CAP) {
             wchar_t *local = plat_known_folder(PLAT_FOLDER_LOCAL_APPDATA, 0);
-            n = local ? swprintf(base, PATH_CAP, L"%ls\\Conqueror", local) : -1;
+            n = local ? swprintf(base, PATH_CAP, L"%ls" PLAT_SEPW PLAT_APP_FOLDER, local) : -1;
             free(local);
         }
-        if (n > 0 && swprintf(folder, PATH_CAP, L"%ls\\covers", base) > 0) {
+        if (n > 0 && swprintf(folder, PATH_CAP, L"%ls" PLAT_SEPW L"covers", base) > 0) {
             if (plat_attrs(folder) == PLAT_ATTR_INVALID) plat_make_dirs(folder);
         } else {
             folder[0] = 0;
@@ -574,7 +574,7 @@ bool covers_folder(wchar_t *out, int cap) {
 static bool cache_file(wchar_t *out, int cap, const wchar_t *prefix, uint64_t hash, const wchar_t *suffix) {
     wchar_t dir[PATH_CAP];
     if (!covers_folder(dir, PATH_CAP)) return false;
-    int n = swprintf(out, (size_t)cap, L"%ls\\%ls%016llx%ls", dir, prefix, (unsigned long long)hash, suffix);
+    int n = swprintf(out, (size_t)cap, L"%ls" PLAT_SEPW L"%ls%016llx%ls", dir, prefix, (unsigned long long)hash, suffix);
     return n > 0 && n < cap;
 }
 
@@ -612,7 +612,7 @@ static struct { bool known, on; uint64_t at; } settings;
 
 static bool settings_path(wchar_t *out) {
     wchar_t dir[PATH_CAP];
-    return covers_folder(dir, PATH_CAP) && swprintf(out, PATH_CAP, L"%ls\\settings.txt", dir) > 0;
+    return covers_folder(dir, PATH_CAP) && swprintf(out, PATH_CAP, L"%ls" PLAT_SEPW L"settings.txt", dir) > 0;
 }
 
 bool covers_enabled(void) {
@@ -709,12 +709,12 @@ static const wchar_t *const beside_exts[] = { L"jpg", L"jpeg", L"png", L"webp" }
 
 /* The path of the candidate i (0 to BESIDE_COUNT - 1) of a song. */
 static bool beside_path(const wchar_t *song, int i, wchar_t *out, int cap) {
-    const wchar_t *slash = wcsrchr(song, L'\\');
+    const wchar_t *slash = wcsrchr(song, PLAT_SEP);
     if (!slash) return false;
     const wchar_t *name = beside_names[i / 4], *ext = beside_exts[i % 4];
     int n;
     if (name) {
-        n = swprintf(out, (size_t)cap, L"%.*ls\\%ls.%ls", (int)(slash - song), song, name, ext);
+        n = swprintf(out, (size_t)cap, L"%.*ls" PLAT_SEPW L"%ls.%ls", (int)(slash - song), song, name, ext);
     } else {
         const wchar_t *dot = wcsrchr(slash, L'.');
         int len = dot ? (int)(dot - song) : (int)wcslen(song);
@@ -749,7 +749,7 @@ bool covers_readable(const wchar_t *picture, wchar_t *out, int cap) {
 static bool cache_named(const char *name, wchar_t *out, int cap) {
     wchar_t dir[PATH_CAP];
     if (!covers_folder(dir, PATH_CAP)) return false;
-    int n = swprintf(out, (size_t)cap, L"%ls\\", dir);
+    int n = swprintf(out, (size_t)cap, L"%ls" PLAT_SEPW, dir);
     if (n <= 0 || n + (int)strlen(name) >= cap) return false;
     for (const char *c = name; *c; c++) out[n++] = (wchar_t)(unsigned char)*c;
     out[n] = 0;
@@ -832,7 +832,7 @@ int covers_set_own(const wchar_t *song, const wchar_t *picture) {
 }
 
 bool covers_is_own(const wchar_t *picture) {
-    const wchar_t *name = wcsrchr(picture, L'\\');
+    const wchar_t *name = wcsrchr(picture, PLAT_SEP);
     name = name ? name + 1 : picture;
     return name[0] == L'u' && name[1] == L'-';
 }

@@ -5,6 +5,9 @@
  *
  * The registry here is a small table, as in test_commands.c. */
 #include "test.h"
+#ifndef _WIN32
+#include <sys/xattr.h>
+#endif
 #include "../src/cmd.h"
 #include "../src/db.h"
 #include "../src/rules.h"
@@ -885,6 +888,10 @@ static bool review_on(const char *file) {
 
 /* Writes the Mark of the Web of a file. */
 static void zone_write(const wchar_t *path, int zone) {
+#ifndef _WIN32
+    if (zone == 3) CHECK(setxattr(wx(path), "user.xdg.origin.url", "https://example.com/", 20, 0) == 0);
+    return;
+#endif
     wchar_t p[MAX_PATH * 2];
     _snwprintf(p, MAX_PATH * 2, L"%ls:Zone.Identifier", path);
     HANDLE h = CreateFileW(p, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
@@ -1006,13 +1013,13 @@ TEST(engine_folder_settle) {
     CHECK(rules_pause("settle.yaml", "settle", true));
     CHECK(status_of("settle.yaml", "settle") == RULE_STATUS_PAUSED);
     fx_file(L"in1\\c.txt", "paused");
-    Sleep(1800);
+    Sleep(3000);   /* the timers of a virtual machine can be late */
     CHECK(rules_queue_count() == 0);
     CHECK(rules_pause("settle.yaml", "settle", false));
     rules_pause_all(true);
     CHECK(rules_paused_all() && status_of("settle.yaml", "settle") == RULE_STATUS_PAUSED);
     fx_file(L"in1\\d.txt", "paused");
-    Sleep(1800);
+    Sleep(3000);
     CHECK(rules_queue_count() == 0);
     rules_pause_all(false);
     CHECK(status_of("settle.yaml", "settle") == RULE_STATUS_ON);
@@ -1595,7 +1602,12 @@ TEST(engine_stale_file) {
     /* Another program has the file open with no sharing: the rules and the row stay. */
     wchar_t p[MAX_PATH * 2];
     _snwprintf(p, MAX_PATH * 2, L"%ls\\stale.yaml", rules_dir);
+#ifdef _WIN32
     HANDLE h = CreateFileW(p, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+#else
+    HANDLE h = CreateFileW(p, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(chmod(wx(p), 0) == 0);          /* no lock of a file on Linux: no right to read it */
+#endif
     CHECK(h != INVALID_HANDLE_VALUE);
     CHECK(rules_reload() == -1);
     CHECK(rules_engine_wait_ready(5000));
@@ -1606,6 +1618,9 @@ TEST(engine_stale_file) {
     CHECK(rules_reload() == -1);   /* still */
     CHECK(status_of("stale.yaml", "stale") == RULE_STATUS_WAITS);
     if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+#ifndef _WIN32
+    CHECK(chmod(wx(p), 0600) == 0);
+#endif
 
     /* The handle is closed: the file can be read again. */
     CHECK(rules_reload() >= 0);
@@ -1666,7 +1681,11 @@ TEST(engine_join) {
     fx_path(j1, L"src\\j1.txt");
     fx_path(j2, L"src\\j2.txt");
     fx_path(j3, L"src\\j3.txt");
+#ifdef _WIN32
     fx_path(j1u, L"src\\J1.TXT");
+#else
+    fx_path(j1u, L"src\\j1.txt");
+#endif
     char j2u8[MAX_PATH * 3];
     fx_path8(j2u8, sizeof j2u8, "src\\j2.txt");
     drain();

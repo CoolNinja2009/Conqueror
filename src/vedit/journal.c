@@ -96,16 +96,21 @@ static bool leaf_ok(const wchar_t *leaf, bool *is_out) {
 /* A full path: "X:\..." or "\\server\share\...", with no empty, "." or ".." part, no "/" and no stream name. */
 static bool full_path_ok(const wchar_t *p) {
     size_t n = wcslen(p);
-    if (n < 4 || n >= VEDIT_PATH) return false;
+    if (n < PLAT_ROOT_LEN + 1 || n >= VEDIT_PATH) return false;
     const wchar_t *rest;
+#ifdef _WIN32
     wchar_t d = (wchar_t)(p[0] | 0x20);
     if (d >= L'a' && d <= L'z' && p[1] == L':' && p[2] == L'\\') rest = p + 3;
     else if (p[0] == L'\\' && p[1] == L'\\' && p[2] != L'?' && p[2] != L'.') rest = p + 2;
     else return false;
     if (wcspbrk(rest, L"/:*?\"<>|")) return false;
+#else
+    if (p[0] != PLAT_SEP) return false;
+    rest = p + 1;
+#endif
     const wchar_t *part = rest;
     for (;;) {
-        const wchar_t *e = wcschr(part, L'\\');
+        const wchar_t *e = wcschr(part, PLAT_SEP);
         size_t len = e ? (size_t)(e - part) : wcslen(part);
         if (len == 0) return false;
         if ((len == 1 && part[0] == L'.') || (len == 2 && part[0] == L'.' && part[1] == L'.')) return false;
@@ -117,7 +122,7 @@ static bool full_path_ok(const wchar_t *p) {
 
 static bool same_folder(const wchar_t *a, const wchar_t *b) {
     wchar_t pa[VEDIT_PATH], pb[VEDIT_PATH];
-    return path_parent(a, pa, VEDIT_PATH) && path_parent(b, pb, VEDIT_PATH) && !_wcsicmp(pa, pb);
+    return path_parent(a, pa, VEDIT_PATH) && path_parent(b, pb, VEDIT_PATH) && !plat_path_cmp(pa, pb);
 }
 
 bool vedit_journal_valid(const VeditJournalData *d) {
@@ -134,7 +139,7 @@ bool vedit_journal_valid(const VeditJournalData *d) {
         if (!leaf_ok(d->leaves[i], &is_out)) return false;
         if (is_out) outs++;
         for (int k = 0; k < i; k++)
-            if (!_wcsicmp(d->leaves[k], d->leaves[i])) return false;
+            if (!plat_path_cmp(d->leaves[k], d->leaves[i])) return false;
     }
     return outs == 1;
 }
@@ -149,9 +154,9 @@ bool vedit_journal_from_plan(const VeditPlan *p, const wchar_t *original, VeditJ
     size_t tl = wcslen(p->temp_dir);
     for (int i = 0; i < p->ntemp; i++) {
         const wchar_t *t = p->temp_files[i];
-        if (!t || wcsncmp(t, p->temp_dir, tl) != 0 || t[tl] != L'\\') return false;
+        if (!t || wcsncmp(t, p->temp_dir, tl) != 0 || t[tl] != PLAT_SEP) return false;
         const wchar_t *leaf = t + tl + 1;
-        if (wcschr(leaf, L'\\') || wcslen(leaf) >= VEDIT_JOURNAL_LEAF) return false;
+        if (wcschr(leaf, PLAT_SEP) || wcslen(leaf) >= VEDIT_JOURNAL_LEAF) return false;
         wcscpy(d->leaves[i], leaf);
     }
     d->nleaves = p->ntemp;

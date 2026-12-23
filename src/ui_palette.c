@@ -41,7 +41,7 @@ static struct {
     uint64_t frame, opened_frame;
     Cand cands[MAX_CANDS];
     int count;
-    Drive drives[26];
+    Drive drives[DRIVES_MAX];
     int drive_count;
     wchar_t go[ADDR_MAX];           /* the text, as a folder that exists */
 } P;
@@ -76,7 +76,7 @@ static int score(const char *label, const char *q) {
         if (k < n) continue;
         if (i == 0) return 1000 - (int)m;
         char before = label[i - 1];
-        if (before == ' ' || before == ':' || before == '(' || before == '\\') return 700 - (int)m;
+        if (before == ' ' || before == ':' || before == '(' || before == PLAT_SEPC) return 700 - (int)m;
         return 500 - (int)m;
     }
     /* the letters in order */
@@ -111,7 +111,7 @@ static void rank(void) {
     P.count = 0;
     P.go[0] = 0;
     /* a folder typed in full */
-    if (P.text[0] && (strchr(P.text, '\\') || strchr(P.text, ':'))) {
+    if (P.text[0] && (strchr(P.text, PLAT_SEPC) || strchr(P.text, ':'))) {
         wchar_t w[ADDR_MAX];
         w_from_u8(w, ADDR_MAX, P.text, -1);
         uint32_t a = plat_attrs(w);
@@ -224,7 +224,7 @@ void ui_palette(void) {
         bare_column(.width = BARE_GROW, .align = BARE_CENTER, .pad = { app.win.y * 0.14f, 0, 0, 0 }, .passthrough = true) {
             bare_column(.id = BARE_IDI("palette", P.seq), .width = w, .padding = 8, .gap = 2, .radius = 18,
                         .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
-                        .border = 1, .border_color = L.hairline, .shadow = L.float_shadow,
+                        .border = 1, .border_color = L.edge, .shadow = L.float_shadow,
                         .opacity = shown ? 1.0f : BARE_ZERO, .scale = shown ? 1.0f : 0.96f,
                         .offset = { 0, shown ? 0.0f : -10.0f }, .animate = L.ui) {
                 /* the field */

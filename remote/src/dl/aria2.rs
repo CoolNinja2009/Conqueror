@@ -5,8 +5,6 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::tools::NO_WINDOW;
-
 /// The fields that the poll reads of each download.
 pub const KEYS: &[&str] = &[
     "gid",
@@ -99,11 +97,11 @@ impl Aria2 {
                 "--max-download-result=1000",
                 "--keep-unfinished-download-result=true",
             ])
-            .creation_flags(NO_WINDOW)
             .kill_on_drop(true)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
+        crate::win::background(&mut c);
         let child = c.spawn().map_err(|e| format!("aria2 did not start: {e}"))?;
         let tls = crate::backend::tls_config().map_err(|e| e.message)?;
         let http = reqwest::Client::builder()
