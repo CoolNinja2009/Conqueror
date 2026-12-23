@@ -291,3 +291,40 @@ pub fn lock_volumes(d: &DiskRef, parts: &[Part], lock: bool, _target: Option<&Pa
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dev::MemDev;
+
+    #[test]
+    fn only_the_partitions_that_the_disk_gives_get_a_lock() {
+        let parts = [(1, 0, 10), (2, 10, 10), (3, 20, 10)];
+        let numbers = |l: Vec<Part>| l.iter().map(|p| p.0).collect::<Vec<_>>();
+        assert_eq!(numbers(to_lock(&parts, &[], None)), [1, 2, 3]);
+        assert_eq!(numbers(to_lock(&parts, &[2], None)), [1, 3]);
+        assert_eq!(numbers(to_lock(&parts, &[2], Some(&[2, 3]))), [3]);
+        // a disk without a table is partition 0, which has no volume of its own
+        assert!(to_lock(&[(0, 0, 30)], &[], None).is_empty());
+    }
+
+    #[test]
+    fn a_volume_path_is_a_shadow_copy_or_a_device() {
+        let good = if cfg!(windows) { r"\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy12" } else { "/dev/sda1" };
+        assert!(volume_path(good));
+        for bad in ["", "C:\\file", r"\\.\PhysicalDrive0", r"\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy1\x", r"\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy", "/dev/../etc/shadow", "/etc/shadow"] {
+            assert!(!volume_path(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn two_volumes_cannot_be_on_top_of_each_other() {
+        let disk: Arc<dyn Dev> = Arc::new(MemDev(vec![0; 4096], 512));
+        let volume: Arc<dyn Dev> = Arc::new(MemDev(vec![1; 1024], 512));
+        assert!(Overlay::new(disk.clone(), vec![((1, 0, 1024), volume.clone()), ((2, 512, 1024), volume.clone())]).is_err());
+        let o = Overlay::new(disk, vec![((1, 512, 2048), volume)]).ok().unwrap();
+        let mut all = vec![9; 4096];
+        o.read_at(0, &mut all).unwrap();
+        assert!(all[..512].iter().all(|b| *b == 0) && all[512..1536].iter().all(|b| *b == 1) && all[1536..].iter().all(|b| *b == 0));
+    }
+}
