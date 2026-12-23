@@ -9,4 +9,4 @@ case $out in "$top"/*) ;; *) echo "The output folder must be in $top."; exit 1 ;
 $PODMAN image exists localhost/conqueror-rescue-deb || $PODMAN build -t conqueror-rescue-deb -f "$here/Containerfile.deb" "$here"
 # shellcheck disable=SC2086
 $PODMAN run --rm --network=none -v "$top:/work" $CQR_DEB_MOUNTS localhost/conqueror-rescue-deb sh -c \
-    "sh /work/$name/packaging/linux/build.sh /work/pack-rescue && sh /work/$name/packaging/linux/package.sh /work/pack-rescue /work/${out#"$top"/} deb"
+    "CONQUEROR_ANY_GLIBC=1 sh /work/$name/packaging/linux/build.sh /work/pack-rescue && sh /work/$name/packaging/linux/package.sh /work/pack-rescue /work/${out#"$top"/} deb"
