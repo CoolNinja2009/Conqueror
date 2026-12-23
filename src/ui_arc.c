@@ -2574,6 +2574,11 @@ bool ui_arc_panel_wanted(void) {
     return false;
 }
 
+bool ui_arc_busy(void) {
+    for (int i = 0; i < MAX_JOBS; i++) if (jobs[i].used && !jobs[i].ended && jobs[i].kind != J_PREVIEW) return true;
+    return false;
+}
+
 static void outcome(const AJob *j, const char **title, char *text, int cap, bool *problem) {
     const ArcResult *r = &j->res;
     *problem = true;

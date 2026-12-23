@@ -891,13 +891,17 @@ static void frame(void) {
     ui_continue_frame();            /* a video of Continue watching or of the library plays after its check (ui_continue.c) */
     ui_library_frame();             /* a new result of the media library, before the keys (ui_library.c) */
     ui_games_frame();               /* the Games view closes when its tab opens another folder */
+    ui_disks_frame();               /* the newest list of disks and the state of a disk job (ui_disks.c) */
     ui_clean_frame();               /* the end of a run of ravager.exe (the Undo record of a clean), the feedback jobs */
     static bool fm_started;         /* the default file manager helper (ui_fm.c), once */
     if (!fm_started) { fm_started = true; ui_fm_start(); }
     if (ui_fm_tick()) want_front_until = precise_ms() + 2000;   /* a late "Show in folder" item came */
     /* the close of the window asks first: the edit of the video editor, then the documents (ui_coder.c) */
-    bare_window_guard_close(ui_coder_unsaved() > 0 || ui_vedit_dirty() || ui_vedit_exporting());
-    if (bare_window_close_asked()) ui_vedit_window_close();
+    bare_window_guard_close(ui_coder_unsaved() > 0 || ui_vedit_dirty() || ui_vedit_exporting() || ui_disks_busy());
+    if (bare_window_close_asked()) {
+        if (ui_disks_busy()) ui_disks_window_close();   /* a disk job first: it goes on to the other questions after its end */
+        else ui_vedit_window_close();
+    }
     shortcuts();
     ui_theme_frame();
     update_title();
@@ -1165,6 +1169,7 @@ int main(void) {
     ui_library_quit();
     library_free();
     treecache_free();               /* before db_close */
+    ui_disks_quit();                /* a disk job stops at a safe place */
     ui_games_quit();                /* the worker that looks for games; waits at most 2 s */
     ui_clean_quit();                /* a clean gets its pipe closed; at most 5 s of wait; ravager.exe is never killed then */
     ui_remote_quit();               /* stops the remote jobs and ConquerorRemote.exe */
