@@ -13,6 +13,7 @@ it and does not repeat its rules. All safety rules of its section 6 apply here t
 | Programs with the GPL (ddrescue, TestDisk, partclone, ntfs-3g) | Use as a reference for behavior, never as a source of code. On Linux, start them as separate programs when the user has them | Conqueror does not take GPL code into its programs |
 | File systems | Use the functions of the system for format and check. Read NTFS, FAT32, exFAT and ext4 with our own readers | A reader can have a fault and lose nothing. A writer cannot |
 | UI | The Disks view gets five pages: Disks, Copy, Rescue, Health, Tools. Each feature is a command in the registry | 200 buttons in one view are not usable. Ctrl+K finds each feature by name |
+| Administrator rights for speed | A job can ask for administrator rights (Windows) or the password (Linux) when they make it faster: a direct read of the MFT and of the full disk past the cache, scans, speed tests and copies. One question is for the full session, and the reason is in the sheet. The Disks view opens without a question, and "Continue without" uses the slower way when there is one | The owner decided this on 2026-12-23. A question at each step would teach the user to accept without a look |
 | A feature that is not ready | It does not show | A disabled row for each future feature makes the view hard to read |
 | Label | Each feature that writes to a disk starts as "Experimental" | It loses the label only after the tests of section 5 on real hardware |
 
