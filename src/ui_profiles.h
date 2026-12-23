@@ -4,6 +4,7 @@
 #define CONQUEROR_UI_PROFILES_H
 
 #include "app.h"
+#include "sidebar.h"
 #include "profiles.h"
 
 /* After settings_load. A new state.db (db_is_new) asks for the panel. */
@@ -23,6 +24,7 @@ bool ui_profiles_run(int id, const char *const *argv, int argc);    /* the comma
 
 /* ---- ui_setup.c: what the user sees ---- */
 
+int ui_profile_side(ProfileSetting s);         /* the part of the sidebar (SidePart) that the setting shows, -1: none */
 const char *ui_profile_name(ProfileId p);                           /* "Media fan" */
 void ui_profile_names(ProfileSet set, char *out, size_t cap);      /* "Programmer, Gamer and Power user" */
 void ui_setup_open(void);

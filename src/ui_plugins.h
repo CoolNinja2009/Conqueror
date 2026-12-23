@@ -38,6 +38,7 @@ void ui_plugins_cells(Tab *t, const FsEntry *e);
 /* Quick look (ui_quick.c): true when a previewer of a plugin that runs has this file; it then draws the preview. */
 bool ui_plugins_preview(const wchar_t *path);
 /* The sidebar (ui_side.c): the sections of plugins. section draws the heading of a section. */
-void ui_plugins_side(void (*section)(const char *label));
+void ui_plugins_side(bool (*section)(const char *label));   /* section draws the header. False: the group shows no rows */
+const char *ui_plugins_side_label(int i);     /* the groups that plugins add now, NULL after the last one */
 
 #endif

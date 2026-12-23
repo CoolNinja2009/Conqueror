@@ -32,8 +32,11 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   Settings > Appearance shows the themes (also Compact, Ember, Paper) and changes the accent, corners, row height and more. A theme is one
   `.cqtheme` file without code: `:appearance use|try|import|export|save|back|folder`, `Conqueror.exe --check-theme <file>`. The SDK is `docs/theme-sdk/`.
 - **Profiles.** At the first start a panel asks what the PC is for: Everyday, Programmer, Media fan, Creator, Student or office, Gamer, Power user,
-  one or more. A profile sets start values, columns, panes and the order of Home, and removes no feature. Settings > Profiles shows what
+  one or more. A profile sets start values, columns, panes, the tools and width of the sidebar and the order of Home, and removes no feature. Settings > Profiles shows what
   changes, keeps what the user set, and goes back. `:profile [use|add|remove|none|setup]`. Home has a block Tools for the profiles.
+- **Sidebar.** Groups that collapse, move and hide (right-click, or the X of a header): Recent, Pinned, Smart folders, Devices, Tools,
+  Network, Recycle Bin and plugin sections. Tools has a row for each tool (Clean, Downloads, Games, Library, editors, Terminal and more).
+  Settings > Sidebar brings them back and sets one of four widths. `:sidebar [show|hide|size|collapse|expand|reset]`.
 - **Navigation.** Tabs (drag between windows), split panes, Back, Forward, Up (also the mouse side buttons), a
   breadcrumb address bar, pinned folders (drag a folder to the Pinned section to pin it), a folder tree under
   drives and pins (chevrons), a Recent section of the folders opened last, This PC, saved folder views (a layout
@@ -84,6 +87,8 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   It also has a metadata editor (EXIF, IPTC, ID3) and a batch image convert and resize.
 - **Code editor (`:coder`).** Tree-sitter syntax colours, find and replace in folders (PCRE2), a diff, a hex
   view, a large-file view and a safe save that keeps the encoding, the BOM and the line endings.
+  Lines that are different from the last commit have marks at the line numbers, in the minimap and in an overview strip, also in the
+  preview pane. Alt+F5 and Alt+Shift+F5 go through them. `:coder changes|next-change|previous-change`.
 - **Automation.** YAML rules with triggers, Lua scripts, a dry run, a run log and undo.
 - **Remote locations.** SFTP, FTP, WebDAV, S3 and phones (ADB, MTP) as folders in tabs, through
   `ConquerorRemote.exe` (Rust).
@@ -210,7 +215,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `look.c` | Liquid, Normal and Nexus: style changes between frames, colours, glass (`liquid_glass`), the liquid (`ui_vessel`), motion and shared widgets |
 | `ui_chrome.c` | The tab strip, the window buttons, the tool bar and the address field |
 | `ui_panels.c` | The main panel, dock, command bar, status line, menus and preview pane (Inspect in Nexus) |
-| `ui_side.c` | The navigation pane: Home, Recent, pins, This PC, drives, Network, the folder tree, Nexus storage rings and tag filters |
+| `ui_side.c`, `ui_side.h` | The navigation pane: the groups and their headers, the rows of the tools, the folder tree, Nexus storage rings and tag filters |
+| `sidebar.c`, `sidebar.h` | The model of the sidebar: which groups and tools are on, collapsed groups, their order, the width (`tests/test_sidebar.c`, `docs/plans/m28-ui-upgrade.md`) |
 | `side_tree.c` | The model of the sidebar folder tree: open nodes, subfolders read on a worker, natural sort |
 | `ui_home.c` | The Home dashboard (Liquid), with "Find space" on a full drive |
 | `repos.c`, `repos.h` | The repositories of Home: saved visits, the scan next to them, HEAD, `git status`, on two workers (`tests/test_repos.c`, `docs/plans/m23-home-repositories.md`) |
@@ -220,7 +226,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_files.c` | The file list: details, list, content, thumbnails, group headings, check boxes, folder states, This PC, Nexus folder tiles and file previews |
 | `cols.c`, `cols.h` | The columns of Details (`COL_*`) and the saved forms of their order, widths and visibility (`tests/test_cols.c`) |
 | `ui_nav.c` | Keyboard movement in the sidebar, Home, This PC and the menus |
-| `ui_edges.c` | Panel edges that the user drags |
+| `ui_edges.c` | Panel edges that the user drags, and the width of the sidebar |
 | `ui_tabdock.c` | Tabs that the user drags in the tab bar and between windows |
 | `ui_context.c` | The right-click menus |
 | `pickmsg.c`, `pickpipe.c`, `docs/notes/dialog-protocol.md` | The messages and the pipe between the dialog DLL and `Conqueror.exe --picker --pipe` (`tests/test_pickmsg.c`) |
@@ -417,6 +423,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ed/edsyntax.c`, `ed/queries/` | Tree-sitter languages, parse, colour spans and symbols |
 | `ed/edsearch.c`, `ui_coder_find.c` | PCRE2 search and replace in folders, and its panel |
 | `ed/eddiff.c` | The line diff |
+| `ed/edmarks.c` | The changed lines of a document against its last commit (`tests/test_edmarks.c`). `BareEditor.marks` in Bare draws them |
 | `ed/edhex.c`, `ui_hex.c` | The hex view |
 | `ed/edbig.c`, `ui_bigtext.c` | The large-file view (files over 16 MB) |
 | `ed/edwatch.c` | Watches the open files for changes on disk |

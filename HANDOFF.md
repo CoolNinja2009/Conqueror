@@ -9,6 +9,20 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Milestone 28: sidebar groups and changed lines (branch `ui-upgrade`)
+- Changed: each group of the sidebar collapses, moves and hides. A new group Tools has 12 tools. Settings > Sidebar brings the parts back and
+  sets the width. Each profile has its own tools and width. New files: `src/sidebar.c`, `src/ui_side.h`. Commands: `:sidebar`.
+- Changed: the code editor and the preview mark the lines that are different from the last commit, at the line numbers, in the minimap and in
+  an overview strip. New file: `src/ed/edmarks.c`. Commands: `:coder changes|next-change|previous-change`. The design is in
+  `docs/plans/m28-ui-upgrade.md`.
+- Changed: the rows of Recent on Home had the same ids in two panes. Now each pane has its own.
+- Checked: `ctest` 86 of 86 on Windows (`gitlog` alone, because it failed one time under a full load). On Linux (Arch VM) 82 of 84 in the full run.
+  `edfixture` needs `CONQUEROR_TEXT_FIXTURE`, and `clean_run` needs `ravager`. Both passed after that. `clean_run` fails sometimes in the VM
+  without `awake.sh`, also in a build without this change. Captures of Liquid, Normal, Nexus and Compact on Windows, and of Liquid and Normal
+  on Linux, are correct. A recording shows the motion of the groups.
+- Open: not pushed. The branch needs the branch `ui-upgrade` of Bare (`BareEditor.marks`, `overview`), which must go to `master` of Bare first.
+  Not checked: high contrast, a screen reader on the new headers, and macOS (it has its own sidebar in `native.m`, without these parts).
+
 ## 2026-12-23, claude, Milestone 23: the merge of the disk manager into `master`
 - Changed: the branch `disk-manager` is in `master`. The owner approved the merge. It is not pushed. The entries below this one tell the work.
 - Checked: Windows, after the merge of the newest `master`: 91 of 91 tests passed. The Linux result is in the next line.
