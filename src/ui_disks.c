@@ -482,22 +482,22 @@ static BareColor fill_color(const DiskPartInfo *p, Tone tone) {
 }
 
 /* The picture of the used space in a box of this size, without its text. Liquid fills from below, the other looks from the left. */
-static BareGlass tank_glass(uint64_t key, float used, BareColor c, bool push) {
+static BareGlass tank_glass(uint64_t key, float used, BareColor c, bool push, bool quiet) {
     BareGlass g = L.glass_side;
     g.depth = 9;
     g.shine = 0.45f;
     g.blur = 8;
     if (used > 0 && used < 0.05f) used = 0.05f;
     ui_vessel(tank(key), &g, used, c, 0.2f, push);
-    g.liquid = alpha(g.liquid, L.dark ? 104 : 96);   /* the liquid is the value here, so it is stronger than in the sidebar */
+    g.liquid = alpha(g.liquid, quiet ? 46 : L.dark ? 104 : 96);   /* the liquid is the value here, so it is stronger than in the sidebar */
     return g;
 }
-static void flat_fill(float w, float h, float used, BareColor c) {
+static void flat_fill(float w, float h, float used, BareColor c, float in) {   /* in: the line stays inside a border of this width */
     float fw = w * used;
     if (used > 0 && fw < 3) fw = 3;
     if (!app.high_contrast) bare_box(.position = BARE_ABSOLUTE, .width = fw, .height = h, .color = alpha(c, L.dark ? 52 : 44), .passthrough = true, .animate = L.ui);
-    bare_box(.position = BARE_ABSOLUTE, .y = h - 4, .width = w, .height = 4, .color = L.track, .passthrough = true);
-    bare_box(.position = BARE_ABSOLUTE, .y = h - 4, .width = fw, .height = 4, .color = c, .passthrough = true, .animate = L.ui);
+    bare_box(.position = BARE_ABSOLUTE, .y = h - 4 - in, .width = w, .height = 4, .color = L.track, .passthrough = true);
+    bare_box(.position = BARE_ABSOLUTE, .y = h - 4 - in, .width = fw, .height = 4, .color = c, .passthrough = true, .animate = L.ui);
 }
 
 static uint32_t part_glyph(const DiskPartInfo *p) {
@@ -523,8 +523,11 @@ static void seg_label(const DiskInfo *d, const DiskSeg *g, char *out, size_t cap
     else if (g->part->has_space) { size_text(g->part->free, fr, sizeof fr); snprintf(out + n, cap - (size_t)n, ", %s free", fr); }
 }
 
-/* One segment. id 0: a picture in a sheet, not a control. */
-static BareState segment(const DiskInfo *d, const DiskSeg *g, BareId id, float h, bool sel, Tone tone, int index, int count, uint32_t salt) {
+/* The bed of a bar: the space that no partition uses. */
+static BareColor well(void) { return L.liquid || app.high_contrast ? L.track : alpha(L.text, L.dark ? 22 : 17); }
+
+/* One segment, `in` from the edges of its bar. id 0: a picture in a sheet, not a control. */
+static BareState segment(const DiskInfo *d, const DiskSeg *g, float in, BareId id, float h, bool sel, Tone tone, int index, int count, uint32_t salt) {
     const DiskPartInfo *p = g->part;
     char label[512], line[96] = "", a[32], b[32];
     seg_label(d, g, label, sizeof label);
@@ -534,30 +537,32 @@ static BareState segment(const DiskInfo *d, const DiskSeg *g, BareId id, float h
     BareColor back = !p ? BARE_CLEAR : glass ? BARE_CLEAR : tone == TONE_ERASE ? alpha(L.danger, 40) : L.liquid ? L.card : app.high_contrast ? L.window : L.card;
     BareColor edge = sel ? L.accent : tone == TONE_ERASE ? L.danger : tone == TONE_NEW ? L.accent : !p || glass ? BARE_CLEAR : L.card_border;
     BareState st = { 0 };
-    bare_stack(.id = id, .position = BARE_ABSOLUTE, .x = g->x, .width = g->w, .height = h, .radius = r, .clip = true,
-               .glass = glass ? tank_glass(tank_key(d, g->start, salt), used, c, push) : (BareGlass){ 0 }, .color = back,
+    bare_stack(.id = id, .position = BARE_ABSOLUTE, .x = g->x + in, .y = in, .width = g->w, .height = h, .radius = r, .clip = true,
+               .glass = glass ? tank_glass(tank_key(d, g->start, salt), used, c, push, tone == TONE_QUIET) : (BareGlass){ 0 }, .color = back,
                .border = sel || tone == TONE_ERASE || tone == TONE_NEW ? 2.0f : 1.0f, .border_color = edge,
                .hover = { .color = id ? (p ? L.card_hover : L.hover) : back }, .passthrough = !id, .animate = L.fast,
                .a11y = { .role = id ? BARE_ROLE_LIST_ITEM : BARE_ROLE_NONE, .label = label, .selected = sel, .focused = sel, .index = index, .count = count }) {
         st = bare_this();
-        if (p && p->has_space && !glass) flat_fill(g->w, h, used, c);
+        if (p && p->has_space && !glass) flat_fill(g->w, h, used, c, sel || tone == TONE_ERASE || tone == TONE_NEW ? 2.0f : 0);
         if (p && !p->has_space && !L.liquid && !app.high_contrast) bare_box(.position = BARE_ABSOLUTE, .width = g->w, .height = h, .color = alpha(L.muted, 18), .passthrough = true);
         float pad = big ? 12.0f : 8.0f, room = g->w - 2 * pad;
         char name[400];
         if (p) part_name(p, name, sizeof name);
         else snprintf(name, sizeof name, "%s", d->style == DISK_BLANK ? "Not set up" : "Unallocated");
         if (room < 46 && p && p->mount[0] && strlen(p->mount) < 4) snprintf(name, sizeof name, "%s", p->mount);
+        if (!p && room >= 46 && bare_text_width(name, &(BareTextStyle){ .font = app.font, .size = L.font }) > room) name[0] = 0;   /* only the size */
         bool fits = room >= 46 || (room >= 14 && p && p->mount[0] && strlen(p->mount) < 4);
         if (!fits) {
             if (p && g->w >= 18) bare_stack(.width = g->w, .height = h, .align = BARE_CENTER, .justify = BARE_CENTER, .passthrough = true)
-                ui_icon(part_glyph(p), big ? 13.0f : 11.0f, L.muted);
+                if (p->mount[0] && strlen(p->mount) < 4 && g->w >= 24) text(p->mount, big ? 12.0f : 11.0f, L.text, true);
+                else ui_icon(part_glyph(p), big ? 13.0f : 11.0f, L.muted);
         } else {
             size_text(g->length, a, sizeof a);
             if (p && p->locked) snprintf(line, sizeof line, "Locked");
             else if (p && p->has_space && room > 128) { size_text(p->free, b, sizeof b); snprintf(line, sizeof line, "%s free of %s", b, a); }
             else snprintf(line, sizeof line, "%s", a);
             bare_column(.width = g->w, .height = h, .pad = { big ? 11.0f : 0, pad, 0, pad }, .gap = 3, .justify = big ? BARE_START : BARE_CENTER, .passthrough = true) {
-                bare_row(.width = BARE_GROW, .gap = 6, .align = BARE_CENTER, .clip = true) {
+                if (name[0]) bare_row(.width = BARE_GROW, .gap = 6, .align = BARE_CENTER, .clip = true) {
                     text(name, big ? L.font + 0.5f : 11.5f, p ? L.text : L.muted, p != NULL);
                     if (p && p->system && big && room > 120) ui_icon(IC_LOCK, 11, L.muted);
                 }
@@ -572,7 +577,7 @@ static BareState segment(const DiskInfo *d, const DiskSeg *g, BareId id, float h
 typedef struct Pic { const DiskInfo *d; uint64_t start; Tone tone; bool all; uint32_t salt; } Pic;
 
 static void small_bar(const Pic *p, uint32_t key) {
-    static float seen[2];
+    static float seen[2];    /* the width of the last frame */
     float w = seen[key & 1];
     char label[1200] = "";
     int n = 0;
@@ -583,13 +588,13 @@ static void small_bar(const Pic *p, uint32_t key) {
         seg_label(p->d, &v[i], one, sizeof one);
         join(label, sizeof label, one);
     }
-    bare_stack(.id = BARE_IDI("dk_small", key), .width = BARE_GROW, .height = SMALL_BAR + 6, .padding = 3, .radius = L.liquid ? 12.0f : 5.0f, .color = L.track,
+    bare_stack(.id = BARE_IDI("dk_small", key), .width = BARE_GROW, .height = SMALL_BAR + 6, .padding = 3, .radius = L.liquid ? 12.0f : 5.0f, .color = well(),
                .clip = true, .a11y = { .role = BARE_ROLE_IMAGE, .label = label }) {
         float now = bare_this().rect.w;
         if (now > 40 && fabsf(now - seen[key & 1]) > 0.5f) { seen[key & 1] = now; bare_wake(); }
         for (int i = 0; i < n; i++) {
             bool hit = p->all ? v[i].part != NULL : v[i].start == p->start;
-            segment(p->d, &v[i], 0, SMALL_BAR, false, hit ? p->tone : TONE_PLAIN, i + 1, n, p->salt);
+            segment(p->d, &v[i], 3, 0, SMALL_BAR, false, hit ? p->tone : TONE_QUIET, i + 1, n, p->salt);
         }
     }
     free(v);
@@ -1010,17 +1015,17 @@ static void size_slider(void) {
     snprintf(value, sizeof value, "%s", size);
     float h = SLIDER_H, x = (float)((double)left / (double)total) * w;
     BareState st = { 0 };
-    bare_stack(.id = BARE_ID("dk_slider"), .width = BARE_GROW, .height = h + 8, .padding = 4, .radius = L.liquid ? 15.0f : 6.0f, .color = L.track, .focusable = true,
+    bare_stack(.id = BARE_ID("dk_slider"), .width = BARE_GROW, .height = h + 10, .radius = L.liquid ? 15.0f : 6.0f, .color = well(), .focusable = true,
                .border = 1, .border_color = BARE_CLEAR, .focus = { .border_color = L.accent }, .cursor = BARE_CURSOR_RESIZE_EW,
                .a11y = { .role = BARE_ROLE_SLIDER, .label = space ? "Space to add" : "Size", .value = value, .now = (float)((double)S.size / 1e9),
                          .min = (float)((double)S.lo / 1e9), .max = (float)((double)S.hi / 1e9), .help = "Left and Right change the size." }) {
         st = bare_this();
         if (st.rect.w > 60 && fabsf(st.rect.w - 10 - w) > 0.5f) { w = st.rect.w - 10; bare_wake(); }
         float lw = x - 3 < 4 ? 4 : x - 3, rw = w - x - 3;
-        bare_stack(.position = BARE_ABSOLUTE, .width = lw, .height = h, .radius = L.liquid ? 12.0f : 4.0f, .clip = true, .color = space ? L.card : L.accent_soft,
+        bare_stack(.position = BARE_ABSOLUTE, .x = 5, .y = 5, .width = lw, .height = h, .radius = L.liquid ? 12.0f : 4.0f, .clip = true, .color = space ? L.card : L.accent_soft,
                    .border = 1, .border_color = L.card_border, .passthrough = true) {
             uint64_t used = p && p->has_space ? p->used : 0;
-            if (used) flat_fill(lw, h, (float)((double)used / (double)left), ui_fill_color((float)((double)used / (double)left)));
+            if (used) flat_fill(lw, h, (float)((double)used / (double)left), ui_fill_color((float)((double)used / (double)left)), 0);
             if (space) {   /* what the partition gets */
                 float bx = (float)((double)base / (double)left) * lw;
                 bare_box(.position = BARE_ABSOLUTE, .x = bx, .width = lw - bx, .height = h, .color = alpha(L.accent, 90), .passthrough = true);
@@ -1034,13 +1039,13 @@ static void size_slider(void) {
                 text(all, 11.5f, L.muted, false);
             }
         }
-        if (rw > 2) bare_column(.position = BARE_ABSOLUTE, .x = x + 3, .width = rw, .height = h, .radius = L.liquid ? 12.0f : 4.0f, .clip = true, .color = space ? L.card : BARE_CLEAR,
+        if (rw > 2) bare_column(.position = BARE_ABSOLUTE, .x = x + 8, .y = 5, .width = rw, .height = h, .radius = L.liquid ? 12.0f : 4.0f, .clip = true, .color = space ? L.card : BARE_CLEAR,
                     .border = 1, .border_color = space ? L.card_border : BARE_CLEAR, .pad = { 0, 10, 4, 12 }, .gap = 2, .justify = BARE_CENTER, .passthrough = true) {
             if (space && g) part_name(g, name, sizeof name); else snprintf(name, sizeof name, "Unallocated");
             if (rw > 70) { text(name, 12.5f, space ? L.text : L.muted, space); text(rest, 11.5f, L.muted, false); }
         }
         float gx = x - 3 < 0 ? 0 : x > w - 3 ? w - 6 : x - 3;
-        bare_box(.position = BARE_ABSOLUTE, .x = gx, .y = 6, .width = 6, .height = h - 12, .radius = 3, .color = L.accent, .passthrough = true);
+        bare_box(.position = BARE_ABSOLUTE, .x = gx + 5, .y = 11, .width = 6, .height = h - 12, .radius = 3, .color = L.accent, .passthrough = true);
     }
     uint64_t was = S.size, step = S.hi - S.lo > 200 * GB_ ? GB_ : (S.hi - S.lo) / 200;
     if (step < 1048576) step = 1048576;
@@ -1608,6 +1613,11 @@ static void confirm_body(void) {
     if (S.details) details_text();
     if (!S.v.can_apply) return;
     if (!S.v.loses_data) { if (S.op != DISK_OP_LETTER) label("Your files stay."); return; }
+}
+
+/* What goes away. This and the word are below the part that scrolls, so they are always in view. */
+static void loss_box(void) {
+    char line[900];
     loss_text(line, sizeof line);
     bare_column(.width = BARE_GROW, .padding = 12, .gap = 6, .radius = L.liquid ? 14.0f : 4.0f, .color = alpha(L.danger, L.dark ? 40 : 26), .border = app.high_contrast ? 1.0f : 0,
                 .border_color = L.danger, .a11y = { .role = BARE_ROLE_GROUP, .label = line }) {
@@ -1620,7 +1630,11 @@ static void confirm_body(void) {
             }
         }
     }
-    char word[160], disk[160];
+}
+
+/* The word that the user enters before data goes away. */
+static void word_field(void) {
+    char word[160], disk[160], line[400];
     disk_confirm_word(loss_disk(), word, sizeof word);
     disk_name(loss_disk(), disk, sizeof disk);
     if (loss_disk()->serial[0]) snprintf(line, sizeof line, "Enter %s to confirm. It's the end of the serial number of %s.", word, disk);
@@ -1643,14 +1657,14 @@ static void run_tank(void) {
     snprintf(pct, sizeof pct, "%d%%", (int)(f * 100));
     progress_text(line, sizeof line);
     snprintf(left, sizeof left, "Step %d of %d", S.v.step, S.v.n_steps);
-    bare_stack(.id = BARE_ID("dk_run"), .width = BARE_GROW, .height = h + 8, .padding = 4, .radius = L.liquid ? 18.0f : 6.0f, .color = L.track,
+    bare_stack(.id = BARE_ID("dk_run"), .width = BARE_GROW, .height = h + 8, .padding = 4, .radius = L.liquid ? 18.0f : 6.0f, .color = well(),
                .a11y = { .role = BARE_ROLE_PROGRESS, .label = phase_text(), .now = f, .min = 0, .max = 1, .value = pct }) {
         float r = bare_this().rect.w;
         if (r > 60 && fabsf(r - 8 - w) > 0.5f) { w = r - 8; bare_wake(); }
         bool glass = L.glassy && !app.high_contrast;
         bare_stack(.width = w, .height = h, .radius = L.liquid ? 14.0f : 4.0f, .clip = true, .color = glass ? BARE_CLEAR : L.card,
-                   .glass = glass ? tank_glass(3, f, L.accent, false) : (BareGlass){ 0 }) {
-            if (!glass) flat_fill(w, h, f, L.accent);
+                   .glass = glass ? tank_glass(3, f, L.accent, false, false) : (BareGlass){ 0 }) {
+            if (!glass) flat_fill(w, h, f, L.accent, 0);
             bare_row(.width = w, .height = h, .pad = { 0, 18, 0, 18 }, .gap = 14, .align = BARE_CENTER, .passthrough = true) {
                 text(pct, 26, L.text, true);
                 bare_column(.width = BARE_GROW, .gap = 3, .clip = true) {
@@ -1709,11 +1723,14 @@ static void op_sheet(bool esc) {
                 bare_row(.pad = { 4, 10, 4, 10 }, .radius = L.liquid ? 11.0f : 4.0f, .color = alpha(L.warn, L.dark ? 40 : 50), .border = app.high_contrast ? 1.0f : 0, .border_color = L.warn)
                     text("Experimental", 11.5f, L.text, true);
         }
-        if (experimental(S.op) && S.step == STEP_CHOOSE) para("Back up your files first.", L.muted);
-        float most = app.win.y - (L.compact ? 150 : 178);
-        bare_column(.id = BARE_ID("dk_body"), .width = BARE_GROW, .max_height = most < 120 ? 120 : most, .gap = 10, .scroll = BARE_SCROLL_Y) {
+        bool ask = S.step == STEP_CONFIRM && S.v.can_apply && S.v.loses_data;
+        float most = app.win.y - (L.compact ? 150 : 178) - (ask ? 178 : 0) - (S.error[0] ? 40 : 0);
+        bare_column(.id = BARE_ID("dk_body"), .width = BARE_GROW, .max_height = most < 70 ? 70 : most, .pad = { 3, 3, 4, 3 }, .gap = 10, .scroll = BARE_SCROLL_Y) {
             switch (S.step) {
-            case STEP_CHOOSE: next = choose_body(); break;
+            case STEP_CHOOSE:
+                if (experimental(S.op)) para("Back up your files first.", L.muted);
+                next = choose_body();
+                break;
             case STEP_PLAN:
                 bare_row(.gap = 12, .align = BARE_CENTER, .pad = { 10, 0, 10, 0 }) {
                     ui_icon(IC_REFRESH, 16, L.accent);
@@ -1734,6 +1751,10 @@ static void op_sheet(bool esc) {
                 if (S.details) details_text();
                 break;
             }
+        }
+        if (ask) bare_column(.width = BARE_GROW, .pad = { 3, 3, 4, 3 }, .gap = 9, .clip = true) {   /* clip: the focus ring of the field shows outside its box */
+            loss_box();
+            word_field();
         }
         if (S.error[0]) para(S.error, L.danger);
         bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
@@ -1861,7 +1882,7 @@ static void health_sheet(bool esc) {
                 if (h->bad_sectors >= 0) { number(v, sizeof v, h->bad_sectors, ""); fact("Bad sectors", v); }
                 if (h->media_errors >= 0) { number(v, sizeof v, h->media_errors, ""); fact("Read and write errors", v); }
                 if (h->unsafe_stops >= 0) { number(v, sizeof v, h->unsafe_stops, ""); fact("Unsafe shutdowns", v); }
-                bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
+                bare_row(.width = BARE_GROW, .pad = { 6, 0, 6, 0 }) bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
             } else {
                 label(T_ONLY_LEVEL);
                 bare_box(.width = 1, .height = 6);
@@ -2047,7 +2068,7 @@ static void disk_block(int i, float w) {
         if (d->error) {
             snprintf(line, sizeof line, "Couldn't read this disk (" W_ERR_TEXT ").", W_ERR_ARG(d->error));
             bare_row(.id = BARE_IDI("dk_bad", (uint32_t)i), .width = BARE_GROW, .height = h + 8, .pad = { 0, 18, 0, 18 }, .gap = 13, .align = BARE_CENTER, .radius = L.liquid ? 17.0f : 5.0f,
-                     .color = L.track, .border = 2, .border_color = here ? L.accent : BARE_CLEAR, .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = line, .selected = here }) {
+                     .color = well(), .border = 2, .border_color = here ? L.accent : BARE_CLEAR, .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = line, .selected = here }) {
                 if (bare_this().clicked) { U.d = i; U.s = 0; bare_focus(0); }
                 if (here) U.sel_rect = bare_this().rect;
                 ui_icon(IC_WARN, 17, L.warn);
@@ -2056,13 +2077,13 @@ static void disk_block(int i, float w) {
                     text("It may be failing, or another app may be using it.", 12, L.muted, false);
                 }
             }
-        } else bare_stack(.id = BARE_IDI("dk_bar", (uint32_t)i), .width = BARE_GROW, .height = h + 8, .padding = 4, .radius = L.liquid ? 17.0f : 5.0f, .color = L.track) {
+        } else bare_stack(.id = BARE_IDI("dk_bar", (uint32_t)i), .width = BARE_GROW, .height = h + 8, .padding = 4, .radius = L.liquid ? 17.0f : 5.0f, .color = well()) {
             row_fit(i, w - 8, L.compact ? 22.0f : 27.0f);
             const Row *r = &U.row[i];
             for (int k = 0; k < r->n; k++) {
                 BareId id = BARE_IDI("dk_seg", (uint32_t)(i * 256 + k));
                 bool sel = here && k == U.s;
-                BareState s = segment(d, &r->seg[k], id, h, sel, TONE_PLAIN, k + 1, r->n, 0);
+                BareState s = segment(d, &r->seg[k], 4, id, h, sel, TONE_PLAIN, k + 1, r->n, 0);
                 if (sel) U.sel_rect = s.rect;
                 if (s.hovered && r->seg[k].w < 130) { char t[512]; seg_label(d, &r->seg[k], t, sizeof t); ui_arc_tip(id, s, t); }
                 if (s.clicked || s.right_clicked) { U.d = i; U.s = k; U.show = -1; bare_focus(0); }
@@ -2166,14 +2187,14 @@ static void body(void) {
         } else if (!U.list || !U.list->count) empty_text(IC_DRIVE, "No disks found.", "Connect a disk, then refresh.");
         else {
             float one = bar_height() + 8 + 26 + (L.compact ? 15 : 27);
-            if (U.show > 0) {
+            if (U.show > 0 && U.list_h > one) {
                 float y = (float)U.d * one, at = ls.scroll.y;
                 if (y < at) bare_scroll_to(BARE_ID("dk_list"), -1, y, false);
                 else if (y + one + 12 > at + U.list_h) bare_scroll_to(BARE_ID("dk_list"), -1, y + one + 12 - U.list_h, false);
                 U.show = -1;    /* also a push of the liquid in this frame */
             }
             for (int i = 0; i < U.list->count; i++) disk_block(i, w - 2 * side - (L.liquid ? 8 : 0));
-            U.show = 0;
+            if (U.show < 0) U.show = 0;
         }
     }
     if (U.read && U.list && U.list->count) details_bar(w);
@@ -2288,6 +2309,7 @@ bool ui_disks_run(int cmd, Tab *t, const char *drive) {
         U.nav = t->nav;
         U.menu = false;
         app_end_edit();
+        if (app.toast_cmd == UC_DISKS) app.toast_at = 0;   /* the view has a banner for it */
         read_start();
         if (!R.thread) want_apply();
         return true;    /* want_apply runs when the list comes */
