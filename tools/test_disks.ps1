@@ -1,0 +1,762 @@
+# Tests the disk manager with real disks: the real ConquerorAdmin.exe, partmove.exe and ssdclone.exe, through the real protocol
+# (docs/notes/disks-protocol.md). It needs an administrator. It asks nothing, shows no window and ends by itself.
+#
+#   tools\test_disks.ps1 -Bin build\bin\Release -Out C:\results\disks.json [-Log C:\results\disks.log] [-Only 'gpt|mbr'] [-Stops 20]
+#       Makes virtual disks (VHDX, with diskpart) in a new folder under %TEMP%, runs one case on each at the same time, and deletes them.
+#       One job at a time works on a PC (the lock of the helper), so the writes of the cases wait for each other.
+#
+#   tools\test_disks.ps1 -RealDisk -Serial <s> -Size <bytes> -Model <m> [-ExpectPartitions '1048576:1073741824,...'] -Bin ... -Out ...
+#       ERASES that one real disk. It must be a USB disk with exactly these values, not of the system, and with exactly the partitions of
+#       -ExpectPartitions (none by default). Each of them must have a readable file system without files.
+#
+#   tools\test_disks.ps1 -CheckSession -Bin ... -Out ...
+#       Without rights: only the start of the helper, a status and a request that is not valid. It writes to no disk.
+#
+# Before each apply the script proves again that the disk is its own: for a virtual disk the bus "File Backed Virtual", the file of this run
+# as its location, and the size; for a real disk the serial number, the model, the size, the bus and no system. The exit code is 0 when all
+# checks pass, 1 when one fails, 2 when the test did not run.
+[CmdletBinding()]
+param([Parameter(Mandatory)][string]$Bin, [Parameter(Mandatory)][string]$Out, [string]$Log, [string]$Only = '.', [int]$Stops = 20, [int]$Minutes = 20,
+      [switch]$RealDisk, [string]$Serial, [uint64]$Size, [string]$Model, [string]$ExpectPartitions = '', [switch]$CheckSession,
+      [string]$Worker, [string]$Run)      # -Worker and -Run: the script starts itself for one case
+Set-StrictMode -Version 1
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$MiB = [uint64]1048576
+$Bin = (Resolve-Path -LiteralPath $Bin).ProviderPath
+$Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
+$Log = if ($Log) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Log) } else { "$Out.log" }
+$journal = Join-Path $env:ProgramData 'Conqueror\disks\partmove.journal'
+$utf8 = New-Object Text.UTF8Encoding $false
+
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+/* Conqueror's end of a session: the server of the two pipes of ConquerorAdmin.exe. */
+public sealed class CqSession {
+    NamedPipeServerStream from, to;
+    Process helper;
+    BlockingCollection<string> lines = new BlockingCollection<string>();
+    public CqSession(string exe) {
+        string name = "ConquerorDisks-" + Guid.NewGuid().ToString("N");
+        from = new NamedPipeServerStream(name + "-out", PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        to = new NamedPipeServerStream(name + "-in", PipeDirection.Out, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        var i = new ProcessStartInfo(exe, "disks \\\\.\\pipe\\" + name) { UseShellExecute = false, CreateNoWindow = true };
+        helper = Process.Start(i);
+        if (!from.WaitForConnectionAsync().Wait(30000) || !to.WaitForConnectionAsync().Wait(30000)) {
+            helper.WaitForExit(1000);
+            throw new Exception("The helper didn't connect" + (helper.HasExited ? ", exit code " + helper.ExitCode : ""));
+        }
+        var t = new Thread(Read) { IsBackground = true };
+        t.Start();
+    }
+    void Read() {
+        try {
+            var r = new StreamReader(from, new UTF8Encoding(false));
+            string s;
+            while ((s = r.ReadLine()) != null) lines.Add(s);
+        } catch (Exception) { }
+        lines.CompleteAdding();
+    }
+    public void Send(string line) {
+        byte[] b = new UTF8Encoding(false).GetBytes(line + "\n");
+        to.Write(b, 0, b.Length);
+        to.Flush();
+    }
+    /* The next line, null after the time. */
+    public string Receive(int ms) {
+        string s;
+        if (lines.TryTake(out s, ms)) return s;
+        if (lines.IsCompleted) throw new Exception("The helper ended the session.");
+        return null;
+    }
+    /* As when Conqueror goes away: the helper stops a job at a safe place and ends. */
+    public bool Close(int ms) {
+        try { to.Dispose(); } catch (IOException) { }
+        bool ok = helper.WaitForExit(ms);
+        from.Dispose();
+        return ok;
+    }
+}
+
+/* The names of a disk as the helper reads them. No access to the data: the handle has no read or write right. */
+public static class CqDisk {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string n, uint a, uint s, IntPtr sa, uint c, uint f, IntPtr t);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle h, uint code, byte[] i, int il, byte[] o, int ol, out int got, IntPtr ov);
+    static string Text(byte[] b, int len, int at) {
+        int off = BitConverter.ToInt32(b, at);
+        if (off <= 0 || off >= len) return "";
+        int n = 0;
+        while (off + n < len && b[off + n] != 0) n++;
+        var s = new StringBuilder();
+        foreach (char c in Encoding.UTF8.GetString(b, off, n)) if (!char.IsControl(c)) s.Append(c);
+        return s.ToString().Trim();
+    }
+    /* serial number, model */
+    public static string[] Names(int number) {
+        using (var h = CreateFileW("\\\\.\\PhysicalDrive" + number, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero)) {
+            byte[] q = new byte[12], o = new byte[1024];
+            int got;
+            if (h.IsInvalid || !DeviceIoControl(h, 0x2D1400, q, q.Length, o, o.Length, out got, IntPtr.Zero))
+                throw new System.ComponentModel.Win32Exception();
+            got = Math.Min(got, BitConverter.ToInt32(o, 4));
+            string vendor = Text(o, got, 12), product = Text(o, got, 16);
+            return new[] { Text(o, got, 24), (vendor + " " + product).Trim() };
+        }
+    }
+}
+'@
+
+# ---- log and checks -----------------------------------------------------------------------------------------------------------------
+
+$script:results = New-Object Collections.ArrayList
+$script:logFile = $Log
+$script:caseName = 'main'
+function Write-Line([string]$s) { [IO.File]::AppendAllText($script:logFile, ('{0:HH:mm:ss.fff} [{1}] {2}{3}' -f (Get-Date), $script:caseName, $s, "`r`n"), $utf8) }
+function Test-That([string]$what, [bool]$ok, [string]$detail = '') {
+    [void]$script:results.Add([pscustomobject]@{ case = $script:caseName; check = $what; ok = $ok; detail = $detail })
+    Write-Line ('{0} {1} {2}' -f $(if ($ok) { 'ok  ' } else { 'FAIL' }), $what, $detail)
+}
+function Add-Note([string]$what, [string]$detail) {      # not a check: something that this run could not prove
+    [void]$script:results.Add([pscustomobject]@{ case = $script:caseName; check = $what; ok = $null; detail = $detail })
+    Write-Line "note $what $detail"
+}
+function Save-Results([string]$path) { [IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject @($script:results) -Depth 4), $utf8) }
+
+# ---- the target ---------------------------------------------------------------------------------------------------------------------
+# A target is @{ kind = 'vhd'; file; size } or @{ kind = 'real'; serial; model; size }. Its number comes from Windows each time.
+
+function Get-Target($t) {
+    $all = @(Get-Disk)
+    if ($t.kind -eq 'vhd') {
+        if (-not $t.file.StartsWith($Run + '\', [StringComparison]::OrdinalIgnoreCase)) { throw "The file $($t.file) isn't of this run." }
+        $mine = @($all | Where-Object { $_.BusType -eq 'File Backed Virtual' -and $_.Location -eq $t.file })
+    } else {
+        $mine = @($all | Where-Object { $_.BusType -eq 'USB' -and $_.Size -eq $t.size } | Where-Object { $n = [CqDisk]::Names($_.Number); $n[0] -ceq $t.serial -and $n[1] -ceq $t.model })
+    }
+    if ($mine.Count -ne 1) { throw "The target isn't there exactly one time ($($mine.Count))." }
+    $d = $mine[0]
+    if ($d.Size -ne $t.size) { throw "The target has the size $($d.Size), not $($t.size)." }
+    if ($d.IsSystem -or $d.IsBoot) { throw 'The target is a disk of the system.' }
+    $d
+}
+
+function Get-DiskRef([int]$number) {
+    $d = Get-Disk -Number $number
+    $n = [CqDisk]::Names($number)
+    $style = switch ([string]$d.PartitionStyle) { 'RAW' { 'blank' } 'MBR' { 'mbr' } 'GPT' { 'gpt' } default { throw "Style $($d.PartitionStyle)" } }
+    $guid = if ($style -eq 'gpt') { $d.Guid.Trim('{}').ToLowerInvariant() } else { $null }
+    [ordered]@{ number = $number; serial = $n[0]; model = $n[1]; size = [uint64]$d.Size; guid = $guid; style = $style }
+}
+function Get-Parts([int]$number) { @(Get-Partition -DiskNumber $number -ErrorAction SilentlyContinue | Sort-Object Offset) }
+# The data partitions: without the reserved ones
+function Get-Data([int]$number) { @(Get-Parts $number | Where-Object { $_.Type -ne 'Reserved' -and $_.Type -ne 'System' -and $_.Type -ne 'Recovery' }) }
+function Get-PartRef($p) {
+    $guid = if ($p.Guid) { ([string]$p.Guid).Trim('{}').ToLowerInvariant() } else { $null }
+    [ordered]@{ number = [int]$p.PartitionNumber; start = [uint64]$p.Offset; length = [uint64]$p.Size; guid = $guid }
+}
+function Get-Vol($p) {
+    foreach ($i in 1..40) {
+        $v = @(Get-Volume -Partition $p -ErrorAction SilentlyContinue)
+        if ($v.Count -eq 1) { return $v[0] }
+        Start-Sleep -Milliseconds 250
+    }
+    throw "The partition $($p.PartitionNumber) has no volume."
+}
+
+# ---- the session --------------------------------------------------------------------------------------------------------------------
+
+$script:s = $null
+$script:id = 0
+function Open-Session {
+    $script:s = New-Object CqSession (Join-Path $Bin 'ConquerorAdmin.exe')
+    $r = Receive-Event 0 60
+    if ($r.event -ne 'ready' -or $r.v -ne 1) { throw "No ready: $($r | ConvertTo-Json -Compress)" }
+    $r
+}
+function Close-Session {
+    if ($script:s) { $ok = $script:s.Close(180000); $script:s = $null; Test-That 'the helper ends with its session' $ok }
+}
+function Send-Request($o) {
+    $line = ConvertTo-Json $o -Compress -Depth 8
+    Write-Line "> $line"
+    $script:s.Send($line)
+}
+function Receive-Event([int]$want, [int]$seconds) {
+    $until = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $until) {
+        $line = $script:s.Receive(500)
+        if ($null -eq $line) { continue }
+        Write-Line "< $line"
+        $e = ConvertFrom-Json $line
+        if (-not $want -or (($e.PSObject.Properties.Name -contains 'id') -and $e.id -eq $want)) { return $e }
+    }
+    throw "No event for $want in $seconds s."
+}
+function Test-Code($e, [string]$code) { $e.event -eq 'error' -and $e.code -eq $code }
+# "busy" can come from another case: its journal is in the middle of a write. -Once: the caller wants this answer.
+function New-Plan([string]$op, $diskRef, $partRef, $values, [switch]$Once) {
+    foreach ($try in 1..60) {
+        $script:id++
+        $o = [ordered]@{ v = 1; id = $script:id; req = 'plan'; op = $op; disk = $diskRef }
+        if ($partRef) { $o.part = $partRef }
+        $o.args = if ($values) { $values } else { @{} }
+        Send-Request $o
+        $e = Receive-Event $script:id 300
+        if ($Once -or -not (Test-Code $e 'busy')) { return $e }
+        Start-Sleep -Milliseconds 700
+    }
+    $e
+}
+
+# Plans and applies on a target of this run. $during gets each progress event. The result: the last event.
+function Invoke-Op($t, [string]$op, $part, $values, [scriptblock]$during, $target) {
+    $until = (Get-Date).AddMinutes($Minutes)
+    while ($true) {
+        $d = Get-Target $t
+        if ($target) { $values.target = Get-DiskRef (Get-Target $target).Number }
+        $p = New-Plan $op (Get-DiskRef $d.Number) $(if ($part) { Get-PartRef $part }) $values
+        if ($p.event -eq 'plan' -and -not $p.can_apply) { return $p }
+        if ($p.event -eq 'plan') {
+            $now = Get-Target $t                                 # the proof, right before the write
+            if ($target) { [void](Get-Target $target) }
+            if ($now.Number -ne $d.Number) { throw 'The target got another number.' }
+            $script:id++
+            Send-Request ([ordered]@{ v = 1; id = $script:id; req = $(if ($op -eq 'resume') { 'resume' } else { 'apply' }); plan = $p.plan })
+            do {
+                $p = Receive-Event $script:id 900
+                if ($p.event -eq 'progress' -and $during) { & $during $p }
+            } while ($p.event -eq 'progress' -or $p.event -eq 'warning')
+        }
+        # another case works now, or its journal is in the middle of a write
+        if ((Test-Code $p 'busy') -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 700; continue }
+        return $p
+    }
+}
+function Test-Op([string]$what, $t, [string]$op, $part, $values, $target) {
+    $e = Invoke-Op $t $op $part $values $null $target
+    $ok = $e.event -eq 'done'
+    Test-That $what $ok $(if ($ok) { "$($e.seconds) s" } else { ConvertTo-Json $e -Compress -Depth 6 })
+    $ok
+}
+
+# ---- files -------------------------------------------------------------------------------------------------------------------------
+
+function Get-Root($part) {
+    $p = Get-Partition -DiskNumber $part.DiskNumber | Where-Object { $_.Offset -eq $part.Offset }
+    if (-not $p.DriveLetter) { throw "The partition at $($part.Offset) has no letter." }
+    "$($p.DriveLetter):\"
+}
+function New-Files([string]$root, [int]$mb) {
+    $rng = New-Object Security.Cryptography.RNGCryptoServiceProvider
+    $b = New-Object byte[] 1048576
+    [void][IO.Directory]::CreateDirectory("${root}data\sub")
+    $list = @{}
+    for ($i = 0; $mb -gt 0; $i++) {
+        $n = [Math]::Min($mb, 1 + ($i * 7) % 16)
+        $mb -= $n
+        $name = if ($i % 2) { "data\f$i.bin" } else { "data\sub\f$i.bin" }
+        $f = New-Object IO.FileStream "$root$name", 'Create', 'Write', 'None', 1048576, 'WriteThrough'
+        for ($k = 0; $k -lt $n; $k++) { $rng.GetBytes($b); $f.Write($b, 0, $b.Length) }
+        $f.Dispose()
+        $list[$name] = (Get-FileHash -LiteralPath "$root$name" -Algorithm SHA256).Hash
+    }
+    $list
+}
+function Test-Files([string]$what, [string]$root, $list) {
+    $bad = @($list.Keys | Where-Object { -not (Test-Path -LiteralPath "$root$_") -or (Get-FileHash -LiteralPath "$root$_" -Algorithm SHA256).Hash -ne $list[$_] })
+    Test-That $what ($bad.Count -eq 0 -and $list.Count -gt 0) $(if ($bad.Count) { "different: $($bad -join ', ')" } else { "$($list.Count) files" })
+}
+function Get-FreeLetter {
+    $used = @([IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name[0] })
+    # the cases run at the same time, so each one starts at another letter
+    $all = 'YXWVUTSRQPONMLK'
+    $from = [Math]::Max(0, [Array]::IndexOf(@($plan.Keys), $script:caseName))
+    for ($i = 0; $i -lt $all.Length; $i++) { $c = $all[($from + $i) % $all.Length]; if ($used -notcontains $c) { return [string]$c } }
+    throw 'No letter is free.'
+}
+
+# ---- the cases ---------------------------------------------------------------------------------------------------------------------
+
+# A new GPT disk with these NTFS partitions: @('name', MB), ...
+function New-Layout($t, $parts) {
+    if (-not (Test-Op 'prepare: setup' $t 'setup' $null ([ordered]@{ style = 'gpt'; fs = 'NTFS'; label = 'All' }))) { return $false }
+    $n = (Get-Target $t).Number
+    if (-not (Test-Op 'prepare: delete' $t 'delete' @(Get-Data $n)[0] $null)) { return $false }
+    $at = $MiB
+    foreach ($q in $parts) {
+        if (-not (Test-Op "prepare: create $($q[0])" $t 'create' $null ([ordered]@{ offset = [uint64]$at; size = $q[1] * $MiB; fs = 'NTFS'; label = $q[0]; letter = 'auto' }))) { return $false }
+        $at += $q[1] * $MiB
+    }
+    $true
+}
+
+# Each operation of the protocol for one style.
+function Test-Style($t, [string]$style) {
+    $gpt = $style -eq 'gpt'
+    if (-not (Test-Op "setup $style" $t 'setup' $null ([ordered]@{ style = $style; fs = 'NTFS'; label = 'First' }))) { return }
+    $n = (Get-Target $t).Number
+    $p = @(Get-Data $n)
+    $v = Get-Vol $p[0]
+    Test-That 'setup gives one NTFS volume with its name and a letter' ($p.Count -eq 1 -and $v.FileSystem -eq 'NTFS' -and $v.FileSystemLabel -eq 'First' -and $v.DriveLetter) "$($v.FileSystem) $($v.FileSystemLabel)"
+    Test-That "the disk is $style" ((Get-Disk -Number $n).PartitionStyle -eq $style)
+    # Without a serial number and a GUID, the helper must refuse each operation that loses data
+    $named = $gpt -or [CqDisk]::Names($n)[0]
+    if ($named) {                                                # a small partition, so also a large real disk is fast
+        [void](Test-Op 'delete the only partition' $t 'delete' $p[0] $null)
+        Test-That 'the table is empty' (@(Get-Parts $n).Count -eq 0)
+        [void](Test-Op 'create NTFS with a letter' $t 'create' $null ([ordered]@{ offset = $MiB; size = 1200 * $MiB; fs = 'NTFS'; label = 'First'; letter = 'auto' }))
+        $p = @(Get-Data $n)
+        if ($p.Count -ne 1) { Test-That 'one partition is there' $false; return }
+    }
+    $files = New-Files (Get-Root $p[0]) 24
+
+    $r = New-Plan 'resize' (Get-DiskRef $n) (Get-PartRef $p[0]) $null
+    Test-That 'a resize without a size gives the range' ($r.event -eq 'plan' -and $r.min -gt 0 -and $r.max -ge $p[0].Size - $MiB -and -not $r.can_apply) "$($r.min) to $($r.max)"
+    $low = if ($r.min) { [uint64]([Math]::Ceiling($r.min / $MiB) * $MiB) } else { 0 }
+    $new = [uint64][Math]::Max(900 * $MiB, $low)
+    [void](Test-Op 'resize: smaller' $t 'resize' $p[0] @{ size = $new })
+    $p = @(Get-Data $n)
+    Test-That 'the partition has the new size' ([Math]::Abs([double]$p[0].Size - $new) -lt $MiB) "$($p[0].Size)"
+    Test-Files 'the files are correct after resize: smaller' (Get-Root $p[0]) $files
+    [void](Test-Op 'resize: larger' $t 'resize' $p[0] @{ size = $new + 100 * $MiB })
+    $p = @(Get-Data $n)
+    Test-Files 'the files are correct after resize: larger' (Get-Root $p[0]) $files
+
+    $at = [uint64]([Math]::Ceiling(($p[0].Offset + $p[0].Size) / $MiB) * $MiB)
+    $r = New-Plan 'create' (Get-DiskRef $n) $null ([ordered]@{ offset = $p[0].Offset; size = 100 * $MiB; fs = 'NTFS'; label = ''; letter = 'none' })
+    Test-That 'create on a used place is refused' ($r.event -eq 'error' -or -not $r.can_apply)
+    [void](Test-Op 'create exFAT without a letter' $t 'create' $null ([ordered]@{ offset = $at; size = 300 * $MiB; fs = 'exFAT'; label = 'Second'; letter = 'none' }))
+    $p = @(Get-Data $n)
+    $two = @($p | Where-Object { $_.Offset -eq $at })
+    Test-That 'the new partition is at its place' ($two.Count -eq 1 -and $two[0].Size -eq 300 * $MiB)
+    if (-not $two.Count) { return }
+    $v = Get-Vol $two[0]
+    Test-That 'it has its file system and name, and no letter' ($v.FileSystem -eq 'exFAT' -and $v.FileSystemLabel -eq 'Second' -and -not $v.DriveLetter)
+    [void](Test-Op 'label' $t 'label' $two[0] @{ label = 'Name 2' })
+    Test-That 'the name is new' ((Get-Vol $two[0]).FileSystemLabel -eq 'Name 2')
+    $letter = Get-FreeLetter
+    [void](Test-Op 'letter' $t 'letter' $two[0] @{ letter = $letter })
+    Test-That 'the letter opens the volume' ([IO.Directory]::Exists("${letter}:\"))
+    $r = New-Plan 'letter' (Get-DiskRef $n) (Get-PartRef $two[0]) @{ letter = 'C' }
+    Test-That 'a letter that is in use is refused' ($r.event -eq 'plan' -and -not $r.can_apply)
+    $kept = New-Files "${letter}:\" 5
+    if ($named) {
+        # an open file stops a format and a delete
+        $f = [IO.File]::Open("${letter}:\data\open.txt", 'Create', 'ReadWrite', 'None')
+        $r = Invoke-Op $t 'format' $two[0] ([ordered]@{ fs = 'NTFS'; label = 'No'; full = $false })
+        Test-That 'an open file stops the format' ($r.event -ne 'done') (ConvertTo-Json $r -Compress -Depth 6)
+        $f.Dispose()
+        Test-Files 'the files are correct after the refused format' "${letter}:\" $kept
+        [void](Test-Op 'format FAT32' $t 'format' $two[0] ([ordered]@{ fs = 'FAT32'; label = 'FAT'; full = $false }))
+        $v = Get-Vol $two[0]
+        Test-That 'the partition has FAT32 and no files' ($v.FileSystem -eq 'FAT32' -and -not (Test-Path "${letter}:\data"))
+        [void](Test-Op 'format NTFS, full' $t 'format' $two[0] ([ordered]@{ fs = 'NTFS'; label = 'Full'; full = $true }))
+        Test-That 'the partition has NTFS' ((Get-Vol $two[0]).FileSystem -eq 'NTFS')
+    } else {
+        foreach ($op in 'format', 'delete') {
+            $r = New-Plan $op (Get-DiskRef $n) (Get-PartRef $two[0]) $(if ($op -eq 'format') { [ordered]@{ fs = 'FAT32'; label = 'FAT'; full = $false } })
+            Test-That "$op without an identity is refused" (Test-Code $r 'identity')
+        }
+        Add-Note 'format and delete' 'This disk has no serial number and no GUID, so the helper refuses them. A real disk with a serial number can prove them.'
+        Test-Files 'the files are correct after the refused operations' "${letter}:\" $kept
+    }
+    [void](Test-Op 'letter: none' $t 'letter' $two[0] @{ letter = $null })
+    Test-That 'the letter is gone' (-not [IO.Directory]::Exists("${letter}:\"))
+    if ($named) {
+        [void](Test-Op 'delete' $t 'delete' $two[0] $null)
+        Test-That 'the partition is gone' (@(Get-Parts $n | Where-Object { $_.Offset -eq $at }).Count -eq 0)
+    }
+    Test-Files 'the first partition has its files at the end' (Get-Root $p[0]) $files
+}
+
+function Test-Blank($t) {
+    $n = (Get-Target $t).Number
+    $ref = Get-DiskRef $n
+    Test-That 'the new disk is blank' ($ref.style -eq 'blank')
+    $r = New-Plan 'create' $ref $null ([ordered]@{ offset = $MiB; size = 100 * $MiB; fs = 'NTFS'; label = ''; letter = 'auto' })
+    Test-That 'create on a blank disk is refused' (Test-Code $r 'unsupported') (ConvertTo-Json $r -Compress -Depth 6)
+    foreach ($change in @(@{ size = $ref.size + 512 }, @{ serial = 'OTHER' }, @{ model = 'Other' }, @{ style = 'gpt' }, @{ number = 999 })) {
+        $bad = [ordered]@{}
+        foreach ($k in $ref.Keys) { $bad[$k] = $ref[$k] }
+        foreach ($k in $change.Keys) { $bad[$k] = $change[$k] }
+        $r = New-Plan 'setup' $bad $null ([ordered]@{ style = 'gpt'; fs = 'NTFS'; label = '' })
+        Test-That "setup with another $($change.Keys) is refused" ($r.event -eq 'error' -and $r.code -in 'identity', 'protocol') $r.code
+    }
+    [void](Test-Op 'setup exFAT' $t 'setup' $null ([ordered]@{ style = 'gpt'; fs = 'exFAT'; label = 'Stick' }))
+    Test-That 'exFAT is there' ((Get-Vol @(Get-Data $n)[0]).FileSystem -eq 'exFAT')
+    [void](Test-Op 'setup again, over partitions' $t 'setup' $null ([ordered]@{ style = 'mbr'; fs = 'NTFS'; label = 'Again' }))
+    Test-That 'the disk has one NTFS partition in an MBR table' ((Get-Disk -Number $n).PartitionStyle -eq 'MBR' -and (Get-Vol @(Get-Data $n)[0]).FileSystem -eq 'NTFS')
+    $script:id++
+    Send-Request ([ordered]@{ v = 1; id = $script:id; req = 'health'; disk = (Get-DiskRef $n) })
+    $r = Receive-Event $script:id 60
+    Test-That 'health answers' ($r.event -eq 'health') $r.level
+}
+
+# The system disk: only plans. No line of this case sends an apply.
+function Test-System {
+    $c = Get-Partition -DriveLetter $env:SystemDrive[0]
+    $ref = Get-DiskRef $c.DiskNumber
+    $part = Get-PartRef $c
+    $plans = @(@('delete', $part, $null), @('format', $part, [ordered]@{ fs = 'NTFS'; label = ''; full = $false }), @('letter', $part, @{ letter = $null }),
+               @('resize', $part, $null), @('setup', $null, [ordered]@{ style = 'gpt'; fs = 'NTFS'; label = '' }))
+    foreach ($q in $plans) {
+        $r = New-Plan $q[0] $ref $q[1] $q[2]
+        Test-That "$($q[0]) on the system disk is refused" (Test-Code $r 'check') $(if ($r.event -eq 'error') { $r.code } else { $r.event })
+    }
+    foreach ($p in @(Get-Parts $c.DiskNumber)) {
+        if ($p.Offset -eq $c.Offset) { continue }
+        $r = New-Plan 'delete' $ref (Get-PartRef $p) $null
+        Test-That "delete of partition $($p.PartitionNumber) of the system disk is refused" ($r.event -eq 'error')
+    }
+}
+
+# A plan, then another disk with the same number. The other disk must get no write.
+function Test-Swap($list) {
+    $blank, $data, $other = $list
+    foreach ($t in $data, $other) { [void](Test-Op 'prepare' $t 'setup' $null ([ordered]@{ style = 'gpt'; fs = 'NTFS'; label = 'Keep' })) }
+    $files = @{}
+    foreach ($t in $data, $other) { $files[$t.file] = New-Files (Get-Root @(Get-Data (Get-Target $t).Number)[0]) 8 }
+    foreach ($t in $list) { Set-Attached $t $false }
+    $cases = @(@($blank, $data, 'setup'), @($data, $other, 'format'), @($data, $other, 'setup'), @($other, $data, 'delete'), @($data, $blank, 'format'))
+    foreach ($q in $cases) {
+        $a, $b, $op = $q
+        Set-Attached $a $true
+        $n = (Get-Target $a).Number
+        $part = if ($op -ne 'setup') { Get-PartRef @(Get-Data $n)[0] }
+        $values = switch ($op) { 'setup' { [ordered]@{ style = 'gpt'; fs = 'NTFS'; label = 'WRONG' } } 'format' { [ordered]@{ fs = 'NTFS'; label = 'WRONG'; full = $false } } default { $null } }
+        $p = New-Plan $op (Get-DiskRef $n) $part $values
+        Test-That "swap ${op}: the plan is good" ($p.event -eq 'plan' -and $p.can_apply)
+        Set-Attached $a $false
+        Set-Attached $b $true
+        $m = (Get-Target $b).Number                              # also the proof: both disks are of this run
+        if ($m -ne $n) { Add-Note "swap $op" "Windows gave the number $m, not $n, so this case proves less." }
+        $e = $null
+        do {
+            [void](Get-Target $b)
+            $script:id++
+            Send-Request ([ordered]@{ v = 1; id = $script:id; req = 'apply'; plan = $p.plan })
+            $e = Receive-Event $script:id 300
+            if (Test-Code $e 'busy') {                           # the plan is used: swap back and plan again
+                Set-Attached $b $false; Set-Attached $a $true
+                Start-Sleep 1
+                $p = New-Plan $op (Get-DiskRef (Get-Target $a).Number) $part $values
+                Set-Attached $a $false; Set-Attached $b $true
+            }
+        } while (Test-Code $e 'busy')
+        Test-That "swap ${op}: the apply is refused" (Test-Code $e 'identity') (ConvertTo-Json $e -Compress)
+        if ($b.file -eq $blank.file) { Test-That 'the blank disk is still blank' ((Get-DiskRef (Get-Target $b).Number).style -eq 'blank') }
+        else { Test-Files "swap ${op}: the other disk has its files" (Get-Root @(Get-Data (Get-Target $b).Number)[0]) $files[$b.file] }
+        Set-Attached $b $false
+    }
+}
+
+# Three partitions. The last one gives space to the first one, so the engine moves the middle one, with stops at random points.
+function Test-Allocate($t, [int]$stops, [int]$mb) {
+    if (Test-Path -LiteralPath $journal) { Add-Note 'allocate' 'An interrupted job of the user is on this PC. This case did not run.'; return }
+    if (-not (New-Layout $t @(@('A', 400), @('B', 900), @('C', 1400)))) { return }
+    $n = (Get-Target $t).Number
+    $p = @(Get-Data $n)
+    if ($p.Count -ne 3) { Test-That 'three partitions' $false; return }
+    [IO.File]::WriteAllText("$Run\$script:caseName.guid", (Get-DiskRef $n).guid)      # so the end of the run knows our journal
+    $ids = @($p | ForEach-Object { $_.Guid })
+    $files = @{}
+    foreach ($x in $p) { $files[$x.Guid] = New-Files (Get-Root $x) $mb }
+    function Find-Part($guid) { @(Get-Data (Get-Target $t).Number | Where-Object { $_.Guid -eq $guid })[0] }
+    function Test-All($when) { foreach ($g in $ids) { Test-Files "$when, $([Array]::IndexOf($ids, $g) + 1)" (Get-Root (Find-Part $g)) $files[$g] } }
+    $seconds = 2.0
+    $did = @{ stopped = 0; closed = 0; done = 0; again = 0 }
+    $random = New-Object Random
+    foreach ($i in 0..$stops) {
+        $a = Find-Part $ids[0]
+        $donor = Find-Part $ids[2]
+        # the first run has no stop and gives the time for the random points
+        $close = $i -and $i % 5 -eq 0
+        $when = if ($i) { $random.NextDouble() * $seconds * $(if ($close) { 0.6 } else { 0.95 }) } else { 1e9 }
+        $script:sent = $false
+        $script:jobClock = $null
+        $during = {
+            param($e)
+            if (-not $script:jobClock) { $script:jobClock = [Diagnostics.Stopwatch]::StartNew() }
+            if (-not $script:sent -and $script:jobClock.Elapsed.TotalSeconds -ge $when) {
+                $script:sent = $true
+                if ($close) { throw 'close' }
+                Send-Request ([ordered]@{ v = 1; id = $script:id; req = 'stop' })
+            }
+        }
+        try { $e = Invoke-Op $t 'allocate' $a ([ordered]@{ from = [int]$donor.PartitionNumber; size = 16 * $MiB }) $during }
+        catch {
+            if ($_.Exception.Message -ne 'close') { throw }
+            Close-Session                                        # Conqueror goes away in the middle of the job
+            [void](Open-Session)
+            $e = [pscustomobject]@{ event = if (Test-Path -LiteralPath $journal) { 'closed' } else { 'done' } }
+        }
+        if (-not $i -and $script:jobClock) { $seconds = [Math]::Max(0.3, $script:jobClock.Elapsed.TotalSeconds) }
+        if ($e.event -eq 'stopped' -and -not $e.resumable) { $did.again++; Test-All "stop $i before the first change: the files are correct"; continue }
+        if ($e.event -eq 'stopped' -or $e.event -eq 'closed') {
+            $did[$(if ($e.event -eq 'closed') { 'closed' } else { 'stopped' })]++
+            $script:id++
+            Send-Request ([ordered]@{ v = 1; id = $script:id; req = 'status' })
+            $r = Receive-Event $script:id 60
+            Test-That "stop ${i}: the status shows the interrupted job" ($r.job -and $r.job.error -eq 'interrupted') (ConvertTo-Json $r -Compress)
+            $r = New-Plan 'setup' (Get-DiskRef (Get-Target $t).Number) $null ([ordered]@{ style = 'gpt'; fs = 'NTFS'; label = '' }) -Once
+            Test-That "stop ${i}: the disk accepts only the resume" ($r.event -eq 'error' -and $r.code -eq 'busy') (ConvertTo-Json $r -Compress -Depth 6)
+            $e = Invoke-Op $t 'resume' $null $null
+        }
+        $ok = $e.event -eq 'done'
+        if ($ok) { $did.done++ }
+        Test-That "allocate ${i} ends" $ok $(if (-not $ok) { ConvertTo-Json $e -Compress -Depth 6 })
+        if (-not $ok) { return }
+        Test-That "allocate ${i}: no journal is left, A is larger" (-not (Test-Path -LiteralPath $journal) -and (Find-Part $ids[0]).Size -ge $a.Size + 15 * $MiB)
+        Test-All "allocate ${i}: the files are correct"
+    }
+    Add-Note 'stops' ("{0} with stop, {1} with the end of the session, {2} before the first change, {3} jobs complete, {4:0.0} s without a stop" -f $did.stopped, $did.closed, $did.again, $did.done, $seconds)
+    if ($stops) { Test-That 'at least one stop was in the middle of a job' ($did.stopped + $did.closed -gt 0) }
+    foreach ($x in @(Get-Data (Get-Target $t).Number)) {
+        $r = Repair-Volume -DriveLetter $x.DriveLetter -Scan
+        Test-That "the file system of partition $($x.PartitionNumber) has no errors" ([string]$r -eq 'NoErrorsFound') "$r"
+    }
+}
+
+function Test-Backup($t, [string]$file) {
+    if (-not (New-Layout $t @(, @('Source', 500)))) { return }
+    $n = (Get-Target $t).Number
+    $p = @(Get-Data $n)[0]
+    $files = New-Files (Get-Root $p) 60
+    if (-not (Test-Op 'backup' $t 'backup' $p @{ file = $file })) { return }
+    Test-That 'the image is there' (Test-Path -LiteralPath $file)
+    $r = New-Plan 'backup' (Get-DiskRef $n) (Get-PartRef $p) @{ file = $file }
+    Test-That 'a backup does not replace a file' ($r.event -eq 'plan' -and -not $r.can_apply)
+    Test-Files 'the source is correct after the backup' (Get-Root $p) $files
+    [void](Test-Op 'format before the restore' $t 'format' $p ([ordered]@{ fs = 'NTFS'; label = 'Empty'; full = $false }))
+    $p = @(Get-Data $n)[0]
+    Test-That 'the files are gone' (-not (Test-Path "$(Get-Root $p)data"))
+    [void](Test-Op 'restore over the partition' $t 'restore' $p ([ordered]@{ file = $file; offset = [uint64]$p.Offset }))
+    $p = @(Get-Data $n)[0]
+    Test-Files 'the files are back' (Get-Root $p) $files
+    $at = [uint64]([Math]::Ceiling(($p.Offset + $p.Size) / $MiB) * $MiB)
+    if (Test-Op 'restore to free space' $t 'restore' $null ([ordered]@{ file = $file; offset = $at })) {
+        $two = @(Get-Data $n | Where-Object { $_.Offset -eq $at })
+        Test-That 'the new partition is at its place' ($two.Count -eq 1)
+        if ($two.Count -eq 1) {
+            if (-not $two[0].DriveLetter) { [void](Test-Op 'letter for the restored partition' $t 'letter' $two[0] @{ letter = (Get-FreeLetter) }) }
+            Test-Files 'the restored partition has the files' (Get-Root $two[0]) $files
+        }
+    }
+}
+
+function Test-Clone($source, $target) {
+    if (-not (New-Layout $source @(@('System', 300), @('Data', 800)))) { return }
+    if (-not (New-Layout $target @(, @('Old', 1000)))) { return }
+    $p = @(Get-Data (Get-Target $source).Number)[1]
+    $files = New-Files (Get-Root $p) 80
+    [void](New-Files (Get-Root @(Get-Data (Get-Target $target).Number)[0]) 4)
+    $e = Invoke-Op $source 'clone' $null ([ordered]@{ target = $null; grow = $false }) $null $target
+    Test-That 'clone over a disk with partitions' ($e.event -eq 'done') (ConvertTo-Json $e -Compress -Depth 6)
+    Test-Files 'the source is correct after the clone' (Get-Root $p) $files
+    if ($e.event -ne 'done') { return }
+    $c = @(Get-Data (Get-Target $target).Number)
+    Test-That 'the target has the partitions of the source' ($c.Count -eq 2 -and $c[1].Size -eq $p.Size)
+    if ($c.Count -ne 2) { return }
+    if (-not $c[1].DriveLetter) { [void](Test-Op 'letter on the clone' $target 'letter' $c[1] @{ letter = (Get-FreeLetter) }) }
+    Test-Files 'the clone has the files' (Get-Root $c[1]) $files
+}
+
+# ---- virtual disks -----------------------------------------------------------------------------------------------------------------
+
+function Invoke-Diskpart([string[]]$lines) {
+    foreach ($l in $lines) { if ($l -match 'vdisk file=' -and -not $l.Contains("`"$Run\")) { throw "diskpart gets only files of this run: $l" } }
+    $f = "$Run\diskpart-$([guid]::NewGuid().ToString('N')).txt"
+    [IO.File]::WriteAllLines($f, $lines, [Text.Encoding]::Default)
+    $i = New-Object Diagnostics.ProcessStartInfo "$env:SystemRoot\System32\diskpart.exe", "/s `"$f`""
+    $i.UseShellExecute = $false; $i.CreateNoWindow = $true; $i.RedirectStandardOutput = $true
+    $p = [Diagnostics.Process]::Start($i)
+    $text = $p.StandardOutput.ReadToEnd()
+    $p.WaitForExit()
+    Remove-Item -LiteralPath $f
+    Write-Line ("diskpart: exit {0}: {1}" -f $p.ExitCode, ($lines -join ' | '))
+    if ($p.ExitCode) { Write-Line $text; throw "diskpart failed with the code $($p.ExitCode)." }
+}
+function Set-Attached($t, [bool]$on) {
+    Invoke-Diskpart @("select vdisk file=`"$($t.file)`"", $(if ($on) { 'attach vdisk' } else { 'detach vdisk' }))
+    foreach ($i in 1..60) {
+        $there = @(Get-Disk | Where-Object { $_.Location -eq $t.file }).Count -eq 1
+        if ($there -eq $on) { return }
+        Start-Sleep -Milliseconds 250
+    }
+    throw "Windows didn't $(if ($on) { 'attach' } else { 'detach' }) the disk."
+}
+
+$plan = [ordered]@{ gpt = @(2048); mbr = @(2048); blank = @(2048); system = @(); swap = @(2048, 2048, 2048); allocate = @(4096); backup = @(2048); clone = @(2048, 3072) }
+function New-VhdTarget([string]$case, [int]$i) { @{ kind = 'vhd'; file = "$Run\$case$i.vhdx"; size = [uint64]$plan[$case][$i] * $MiB } }
+
+function Invoke-Case([string]$case, [scriptblock]$code) {
+    $script:caseName = $case
+    try {
+        $r = Open-Session
+        Test-That 'the session starts with all operations' (@('format', 'label', 'letter', 'create', 'delete', 'resize', 'setup', 'allocate', 'clone', 'backup', 'restore' | Where-Object { $r.ops -notcontains $_ }).Count -eq 0) "$($r.engine): $($r.ops -join ' ')"
+        & $code
+    } catch { Test-That 'the case ran to its end' $false "$_ $($_.ScriptStackTrace)" }
+    try { Close-Session } catch { Test-That 'the session closes' $false "$_" }
+}
+
+if ($Worker) {
+    $script:logFile = "$Run\$Worker.log"
+    $t = @(for ($i = 0; $i -lt $plan[$Worker].Count; $i++) { New-VhdTarget $Worker $i })
+    Invoke-Case $Worker {
+        switch ($Worker) {
+            'gpt' { Test-Style $t[0] 'gpt' }
+            'mbr' { Test-Style $t[0] 'mbr' }
+            'blank' { Test-Blank $t[0] }
+            'system' { Test-System }
+            'swap' { Test-Swap $t }
+            'allocate' { Test-Allocate $t[0] $Stops 40 }
+            'backup' { Test-Backup $t[0] "$Run\backup.pmimg" }
+            'clone' { Test-Clone $t[0] $t[1] }
+        }
+    }
+    Save-Results "$Run\$Worker.json"
+    exit 0
+}
+
+# ---- the run -----------------------------------------------------------------------------------------------------------------------
+
+function Complete-Run([int]$code) {
+    Save-Results $Out
+    $bad = @($script:results | Where-Object { $_.ok -eq $false }).Count
+    "{0} checks, {1} failed. {2}" -f @($script:results | Where-Object { $null -ne $_.ok }).Count, $bad, $Out
+    exit $(if ($code) { $code } elseif ($bad) { 1 } else { 0 })
+}
+function Stop-Run([string]$why) { Test-That 'the test can run' $false $why; Complete-Run 2 }
+
+foreach ($f in $Out, $Log) { [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($f)) }
+[IO.File]::WriteAllText($Log, '', $utf8)
+foreach ($f in 'ConquerorAdmin.exe', 'partmove.exe', 'ssdclone.exe') { if (-not (Test-Path -LiteralPath "$Bin\$f")) { Stop-Run "$f isn't in $Bin." } }
+
+if ($CheckSession) {
+    $script:caseName = 'session'
+    [void](Open-Session)
+    $script:id++
+    Send-Request ([ordered]@{ v = 1; id = $script:id; req = 'status' })
+    $r = Receive-Event $script:id 30
+    Test-That 'status answers' ($r.event -eq 'status')
+    $script:id++
+    Send-Request ([ordered]@{ v = 1; id = $script:id; req = 'apply'; plan = 1; force = $true })
+    Test-That 'a request that is not valid gets an error' (Test-Code (Receive-Event $script:id 30) 'protocol')
+    $names = [CqDisk]::Names((Get-Disk | Select-Object -First 1).Number)
+    Test-That 'the names of a disk can be read' ($names.Count -eq 2 -and $names[1].Length -gt 0)
+    Close-Session
+    Complete-Run 0
+}
+
+$me = New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { Stop-Run 'Start this script as an administrator.' }
+$Run = Join-Path ([IO.Path]::GetFullPath($env:TEMP)) ('Conqueror-disks-' + [guid]::NewGuid().ToString('N').Substring(0, 12))
+$Run = (New-Item -ItemType Directory -Path $Run).FullName
+$hadJournal = Test-Path -LiteralPath $journal
+
+# A journal that this run left: only when it is of a disk of this run. A journal of the user stays.
+function Clear-Journal {
+    if ($hadJournal -or -not (Test-Path -LiteralPath $journal)) { return }
+    $guids = @(Get-ChildItem -LiteralPath $Run -Filter *.guid | ForEach-Object { [IO.File]::ReadAllText($_.FullName).Trim() })
+    $text = [IO.File]::ReadAllText($journal)
+    if ($text -match '(?m)^disk_guid=(\S+)' -and $guids -contains $Matches[1].Trim('{}').ToLowerInvariant()) {
+        Copy-Item -LiteralPath $journal "$Log.journal"
+        Remove-Item -LiteralPath $journal
+        Add-Note 'journal' "A job of this run did not end. Its journal is now $Log.journal."
+    }
+}
+
+if ($RealDisk) {
+    if (-not $Serial -or -not $Size -or -not $Model) { Stop-Run '-RealDisk needs -Serial, -Size and -Model.' }
+    $t = @{ kind = 'real'; serial = $Serial; model = $Model; size = $Size }
+    try {
+        $d = Get-Target $t
+        if ($d.IsOffline -or $d.IsReadOnly) { throw 'The disk is offline or read-only.' }
+        $want = @($ExpectPartitions -split ',' | Where-Object { $_ } | ForEach-Object { $_.Trim() })
+        $have = @(Get-Parts $d.Number)
+        $names = @($have | ForEach-Object { "$($_.Offset):$($_.Size)" })
+        if (($want -join ',') -ne ($names -join ',')) { throw "The disk has the partitions [$($names -join ',')], not [$($want -join ',')]." }
+        foreach ($p in $have) {
+            if ($p.Type -eq 'Reserved') { continue }
+            $v = @(Get-Volume -Partition $p -ErrorAction SilentlyContinue)
+            if ($v.Count -ne 1 -or -not $v[0].FileSystem -or -not $p.DriveLetter) { throw "Partition $($p.PartitionNumber) has no readable volume with a letter, so nobody can prove that it is empty." }
+            $names = @(Get-ChildItem -LiteralPath "$($p.DriveLetter):\" -Force | Where-Object { $_.Name -notin 'System Volume Information', '$RECYCLE.BIN' })
+            if ($names.Count) { throw "Partition $($p.PartitionNumber) holds files." }
+        }
+    } catch { Remove-Item -LiteralPath $Run -Recurse; Stop-Run "$_" }
+    try {
+        Invoke-Case 'real gpt' { Test-Style $t 'gpt' }
+        Invoke-Case 'real mbr' { Test-Style $t 'mbr' }
+        Invoke-Case 'real backup' { Test-Backup $t "$Run\backup.pmimg" }
+        Invoke-Case 'real allocate' { Test-Allocate $t ([Math]::Min($Stops, 5)) 30 }
+        Invoke-Case 'real end' { [void](Test-Op 'setup at the end' $t 'setup' $null ([ordered]@{ style = 'gpt'; fs = 'NTFS'; label = 'Tested' })) }
+    } finally {
+        $script:caseName = 'main'
+        Clear-Journal
+        Remove-Item -LiteralPath $Run -Recurse -Force
+    }
+    Complete-Run 0
+}
+
+$cases = @($plan.Keys | Where-Object { $_ -match "^(?:$Only)$" -or $Only -eq '.' })
+$made = New-Object Collections.ArrayList
+$jobs = @()
+try {
+    if (((New-Object IO.DriveInfo $Run.Substring(0, 1)).AvailableFreeSpace) -lt 6GB) { throw 'The drive of %TEMP% has less than 6 GB free.' }
+    $lines = foreach ($c in $cases) {
+        for ($i = 0; $i -lt $plan[$c].Count; $i++) {
+            $t = New-VhdTarget $c $i
+            [void]$made.Add($t)
+            "create vdisk file=`"$($t.file)`" maximum=$($plan[$c][$i]) type=expandable"
+            'attach vdisk'
+        }
+    }
+    if ($lines) { Invoke-Diskpart $lines }
+    foreach ($t in $made) {
+        foreach ($i in 1..40) { if (@(Get-Disk | Where-Object { $_.Location -eq $t.file }).Count) { break }; Start-Sleep -Milliseconds 250 }
+        [void](Get-Target $t)
+    }
+    foreach ($c in $cases) {
+        $i = New-Object Diagnostics.ProcessStartInfo "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $i.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Bin `"$Bin`" -Out `"$Out`" -Worker $c -Run `"$Run`" -Stops $Stops -Minutes $Minutes"
+        $i.UseShellExecute = $false; $i.CreateNoWindow = $true; $i.RedirectStandardError = $true
+        $p = [Diagnostics.Process]::Start($i)
+        $jobs += @{ name = $c; p = $p; err = $p.StandardError.ReadToEndAsync() }
+    }
+    $until = (Get-Date).AddMinutes($Minutes)
+    foreach ($j in $jobs) {
+        $left = [int][Math]::Max(1000, ($until - (Get-Date)).TotalMilliseconds)
+        $script:caseName = $j.name
+        if (-not $j.p.WaitForExit($left)) {
+            $j.p.Kill()          # only our own PowerShell: the helper sees the end of its pipe and stops the job at a safe place
+            Test-That 'the case ends in time' $false
+        }
+        if (Test-Path -LiteralPath "$Run\$($j.name).json") {
+            foreach ($r in @(Get-Content -LiteralPath "$Run\$($j.name).json" -Raw -Encoding UTF8 | ConvertFrom-Json)) { foreach ($x in @($r)) { [void]$script:results.Add($x) } }
+        } else { Test-That 'the case gives a result' $false $j.err.Result }
+    }
+} catch { $script:caseName = 'main'; Test-That 'the run' $false "$_ $($_.ScriptStackTrace)" }
+finally {
+    $script:caseName = 'main'
+    foreach ($j in $jobs) { if (-not $j.p.HasExited) { $j.p.Kill() } }
+    # a helper that still stops a job works with a file of this run
+    foreach ($i in 1..120) { if (-not @(Get-Process ConquerorAdmin, partmove, ssdclone -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Bin, [StringComparison]::OrdinalIgnoreCase) }).Count) { break }; Start-Sleep 1 }
+    try { Clear-Journal } catch { Test-That 'the journal of this run is gone' $false "$_" }
+    foreach ($t in $made) {
+        try { if (@(Get-Disk | Where-Object { $_.Location -eq $t.file }).Count) { Set-Attached $t $false } } catch { Test-That "detach $($t.file)" $false "$_" }
+    }
+    foreach ($f in Get-ChildItem -LiteralPath $Run -Filter *.log) { [IO.File]::AppendAllText($Log, [IO.File]::ReadAllText($f.FullName), $utf8) }
+    foreach ($i in 1..10) { try { Remove-Item -LiteralPath $Run -Recurse -Force; break } catch { Start-Sleep 1 } }
+    Test-That 'the virtual disks and the folder are gone' (-not (Test-Path -LiteralPath $Run) -and @(Get-Disk | Where-Object { $_.Location -like "$Run\*" }).Count -eq 0)
+}
+Complete-Run 0
