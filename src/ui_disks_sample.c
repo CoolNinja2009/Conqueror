@@ -268,6 +268,20 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
         line(&l, "{\"event\":\"done\",\"files\":1580,\"bytes\":19100000000,\"bad\":0}");
         ms = 16;
     }
+    else if (!strcmp(op, "wipe_plan")) {
+        bool more = args && strstr(args, "\"all\"");
+        if (!more) line(&l, "{\"event\":\"row\",\"path\":\"D:\\\\Old taxes\\\\Shared.xlsx\",\"problem\":\"hard_link\",\"text\":\"x\"}");
+        line(&l, "{\"event\":\"row\",\"path\":\"D:\\\\Old taxes\\\\2019\\\\Receipts.zip\",\"problem\":\"not_in_place\",\"text\":\"x\"}");
+        line(&l, "{\"event\":\"done\",\"plan\":\"s1\",\"can_run\":true,\"files\":%d,\"folders\":4,\"links\":0,\"bytes\":182000000,\"delete_only\":0,\"skipped\":%d,\"refused\":0,\"hard_links\":1,\"not_in_place\":1,\"errors\":0}", more ? 213 : 212, more ? 1 : 2);
+        ms = 100;
+    } else if (!strcmp(op, "wipe_files") || !strcmp(op, "wipe_free")) {
+        bool space = !strcmp(op, "wipe_free");
+        unsigned long long all = space ? 96700000000ull : 182000000ull;
+        for (int i = 1; i <= 100; i++) line(&l, "{\"event\":\"progress\",\"phase\":\"%s\",\"done\":%llu,\"total\":%llu,\"rate\":%u,\"left_ms\":%d,\"file\":\"%s\"}", space ? "fill" : "wipe", all / 100 * (unsigned)i, all, 410000000 + rnd() % 9000000, (100 - i) * 4000, space ? "" : "D:\\\\Old taxes\\\\2021\\\\Letter.pdf");
+        if (space) line(&l, "{\"event\":\"done\",\"result\":\"complete\",\"written\":96690000000,\"removed\":true}");
+        else line(&l, "{\"event\":\"done\",\"result\":\"not_complete\",\"files\":212,\"folders\":2,\"skipped\":2,\"folders_left\":2,\"errors\":0,\"written\":182000000}");
+        ms = disks_sample_has("slow") ? 200 : 16;
+    }
     else if (!strcmp(op, "write_plan")) {
         ms = 60;
         const char *what = args ? args : "";

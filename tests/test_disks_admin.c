@@ -1394,6 +1394,9 @@ TEST(session_writer_change) {
     CHECK(has(ask(CHANGE("23", "erase", T_USED, ",\"what\":\"disk\",\"method\":\"zeros\",\"passes\":1,\"verify\":\"none\",\"number\":1,\"start\":1048576"), 23), "\"code\":\"protocol\""));
     CHECK(has(ask(CHANGE("24", "erase", T_USED "," W_REF, ",\"what\":\"gaps\",\"method\":\"zeros\",\"passes\":1,\"verify\":\"none\""), 24), "\"code\":\"protocol\""));
     CHECK(has(ask(CHANGE("25", "purge", T_USED, ",\"what\":\"disk\",\"method\":\"auto\",\"passes\":1"), 25), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("30", "purge", T_USED, ",\"method\":\"bitlocker_key\""), 30), "\"code\":\"protocol\""));       /* the keys of which partition? */
+    CHECK(has(ask(CHANGE("31", "purge", T_USED, ",\"method\":\"auto\",\"number\":1,\"start\":1048576"), 31), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("32", "purge", T_USED, ",\"method\":\"bitlocker_key\",\"number\":1,\"start\":2097152"), 32), "\"code\":\"identity\""));
     CHECK(has(ask(CHANGE("26", "media_windows", T_USED, ",\"file\":\"C:\\\\i\\\\w.iso\",\"label\":\"WIN\",\"scheme\":\"gpt\""), 26), "\"can_apply\":true"));
     CHECK(has(text_file(L"writer.log"), "\"op\":\"media_windows\"") && has(text_file(L"writer.log"), "}],\"file\":\"C:\\\\i\\\\w.iso\",\"label\":\"WIN\",\"scheme\":\"gpt\"}"));
     CHECK(has(ask(CHANGE("27", "media_raw", T_USED, ",\"file\":\"w.iso\""), 27), "\"code\":\"protocol\""));

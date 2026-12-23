@@ -113,6 +113,18 @@ void dk_disks_choice(struct WriteAsk *a, bool sticks, bool *all);
 
 /* ---- ui_disks_recover.c: the rescue of a damaged disk, and the search for lost files ---- */
 
+/* ---- ui_disks_wipe.c ---- */
+
+bool dk_wipe_cmd(int cmd);                         /* the free space of the selected drive. False: another command */
+bool dk_wipe_open(void);
+bool dk_wipe_runs(void);
+void dk_wipe_ask(void);                            /* the window closes during an erase */
+void dk_wipe_sheet(bool esc);
+void dk_wipe_card(void);
+void dk_wipe_tiles(float w, int cols);
+void dk_wipe_frame(void);
+void dk_wipe_quit(void);
+
 bool dk_recover_cmd(int cmd, const char *file);    /* opens the sheet. False: not one of its commands */
 void dk_recover_open(const char *file);            /* file: an image, or NULL for the selected disk */
 void dk_recover_sheet(bool esc);

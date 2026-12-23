@@ -1129,6 +1129,7 @@ void ui_images_quit(void);
 
 /* ui_copies.c: copies with a check of each file, and hash files (the page Copy of the Disks view) */
 void ui_copy_new(int cmd, const wchar_t *const *paths, int n, const wchar_t *to);     /* the sheet of a new copy: UC_DISKS_COPY, UC_DISKS_CARD or UC_DISKS_MIRROR. to: the target, or NULL */
+bool ui_disks_wipe_files(const wchar_t *const *paths, int n);     /* the sheet that erases files. n 0: the user adds them there */
 bool ui_copy_hashes(bool make, const wchar_t *path);               /* path: a folder to make a hash file for, or a hash file. NULL: the user chooses */
 const char *ui_copies_use_drive(const wchar_t *drive);             /* the copy that runs and needs this drive, or NULL */
 bool ui_copies_busy(void);

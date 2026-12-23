@@ -800,8 +800,8 @@ void dk_recover_sheet(bool esc) {
 /* ---- for the view ------------------------------------------------------------------------------------------------------------------------- */
 
 static const struct { int cmd; uint32_t glyph; const char *name, *line; } cmds[] = {
-    { UC_DISKS_RECOVER, IC_SEARCH, "Recover files", "Deleted, lost or on a drive that doesn't open" },
-    { UC_DISKS_RESCUE, IC_DRIVE, "Rescue a damaged disk", "Copy what it can still read into an image" },
+    { UC_DISKS_RECOVER, IC_SEARCH, "Recover files", "Deleted or lost files" },
+    { UC_DISKS_RESCUE, IC_DRIVE, "Rescue a damaged disk", "Copy what it still reads" },
 };
 bool dk_recover_cmd(int cmd, const char *file) {
     if (cmd == UC_DISKS_RESCUE) { rescue_open(); return true; }

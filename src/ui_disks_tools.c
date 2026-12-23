@@ -1539,7 +1539,10 @@ void dk_tools_page(float w) {
         dk_change_tiles(tw, cols);
         bare_row(.pad = { 10, 0, 0, 2 }) text("Erase and start", L.font + 0.5f, L.text, true);
         dk_media_tiles(tw, cols);
+#else
+        bare_row(.pad = { 10, 0, 0, 2 }) text("Erase", L.font + 0.5f, L.text, true);
 #endif
+        dk_wipe_tiles(tw, cols);
         bare_row(.pad = { 10, 0, 0, 2 }) text("Care", L.font + 0.5f, L.text, true);
         dk_care_tiles(tw, cols);
         bare_row(.pad = { 10, 0, 0, 2 }) text("Guides", L.font + 0.5f, L.text, true);

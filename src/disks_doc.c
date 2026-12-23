@@ -664,6 +664,8 @@ void doc_erase(DiskDoc *d, const JsonNode *result) {
             }
         }
         if (note && !strcmp(note, "ssd")) doc_note(d, DOC_WATCH, "This is an SSD. It keeps spare areas that a normal write can't reach, so small parts of old data can stay there. Only the drive's own erase command clears them.");
+        else if (note && !strcmp(note, "maybe_ssd")) doc_note(d, DOC_WATCH, "This can be an SSD. An SSD keeps spare areas that a normal write can't reach, so small parts of old data can stay there.");
+        if (json_get_str(x, "password")) doc_note(d, DOC_BAD, "The disk still has the password %s. Without it, no PC can use the disk. Remove it with a tool such as hdparm.", json_get_str(x, "password"));
     }
     if (json_get_str(result, "program")) doc_fact(d, DOC_FAINT, "Program", "%s", json_get_str(result, "program"));
 }

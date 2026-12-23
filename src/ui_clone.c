@@ -711,7 +711,7 @@ static const char *phase_word(void) {
     if (S.stopping) return "Stopping";
     if (S.paused) return "Paused";
     if (S.a.op == WRITE_COMPARE) return "Comparing";
-    if (!strcmp(S.i.phase, "check")) return "Checking";
+    if (!strcmp(S.i.phase, "check") || !strcmp(S.i.phase, "test_read") || !strcmp(S.i.phase, "before")) return "Checking";
     if (erases()) return "Erasing";
     if (edits()) return "Writing";
     return S.i.total ? restores() || S.a.op == WRITE_TABLE ? "Restoring" : "Cloning" : "Starting";

@@ -521,7 +521,8 @@ static void add_text(Buf *b, const char *key, const char *s) { if (s[0]) { add(b
 static void add_erase(Buf *b, const WriteAsk *a) {
     static const char *const how[ERASE_HOWS] = { "zeros", "random", "test", "auto", "bitlocker_key", "luks_key" }, *const what[] = { "disk", "partition", "gaps" }, *const check[] = { "none", "sample", "full" };
     const WriteErase *e = &a->erase;
-    add(b, ",\"what\":\"%s\",\"method\":\"%s\"", what[e->what], how[e->how]);
+    if (e->how < ERASE_OWN) add(b, ",\"what\":\"%s\"", what[e->what]);      /* a purge is of the full disk, or of the key of one partition */
+    add(b, ",\"method\":\"%s\"", how[e->how]);
     if (e->how < ERASE_OWN) add(b, ",\"passes\":%d,\"verify\":\"%s\"", e->how == ERASE_TEST ? 1 : e->passes, check[e->how == ERASE_TEST ? ERASE_ALL : e->check]);
     if (e->what == ERASE_PART) add(b, ",\"number\":%d,\"start\":%llu", a->into, (unsigned long long)a->place);
 }

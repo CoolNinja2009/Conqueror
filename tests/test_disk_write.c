@@ -324,7 +324,7 @@ TEST(erases) {
     a.erase.passes = 3;
     CHECK(json_has(&a, "\"method\":\"test\",\"passes\":1,\"verify\":\"full\"}"));        /* the test reads all that it wrote */
     a.erase.how = ERASE_OWN;
-    CHECK(json_has(&a, "{\"op\":\"purge\",") && json_has(&a, ",\"what\":\"disk\",\"method\":\"auto\"}"));
+    CHECK(json_has(&a, "{\"op\":\"purge\",") && json_has(&a, ",\"method\":\"auto\"}") && !json_has(&a, "\"what\""));
 
     write_ask_edit(&a, WRITE_ERASE, &d, 1);
     CHECK(a.erase.what == ERASE_PART && write_one_part(&a) && a.into == 1);
