@@ -39,6 +39,9 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
 - **List layouts.** Details, List, Content, and Thumbnails in three icon sizes. Group by (name, type, date, size),
   a column chooser (right-click the header), columns that the user drags to a new place, item check boxes, a
   Details pane (Alt+Shift+P), and a switch for file name extensions.
+- **Photo columns.** Rating (stars), Dimensions and Date taken in Details (off until the user selects them in the header menu),
+  with Sort and Group by. Stars in the right-click menu and `:rate 0..5` write the rating to the file, with Undo. Thumbnails show
+  the stars, and `rating:>=4` works in search and in the folder filter.
 - **Address bar as a prompt.** Paths, `%VARS%`, programs (`ffmpeg -i clip.mp4`, `>git status`) with completion
   of options from the help text, and `:` commands. Only Enter runs a command.
 - **Command palette (Ctrl+K).** All actions come from one command registry, with their shortcuts.
@@ -183,6 +186,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `side_tree.c` | The model of the sidebar folder tree: open nodes, subfolders read on a worker, natural sort |
 | `ui_home.c` | The Home dashboard (Liquid), with "Find space" on a full drive |
 | `ui_files.c` | The file list: details, list, content, thumbnails, group headings, check boxes, folder states, This PC, Nexus folder tiles and file previews |
+| `cols.c`, `cols.h` | The columns of Details (`COL_*`) and the saved forms of their order, widths and visibility (`tests/test_cols.c`) |
 | `ui_nav.c` | Keyboard movement in the sidebar, Home, This PC and the menus |
 | `ui_edges.c` | Panel edges that the user drags |
 | `ui_tabdock.c` | Tabs that the user drags in the tab bar and between windows |
@@ -283,6 +287,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `media.c` | Video lengths, with a cache |
 | `doc_preview.c`, `doc_preview.h` | Preview process, pipe replies and the selected page or excerpt (preview pane, and Quick look without a preview handler) |
 | `doc_worker.c` | Reads the selected document, extracts Office and OpenDocument text and requests PDF page one |
+| `photo.c`, `photo.h` | Rating, dimensions and date taken of photos, videos and songs: worker threads, the cache `photo_cache` (`tests/test_photo.c`) |
+| `jpeghead.c`, `jpeghead.h` | The same values from the header of a JPEG file, about 20 times faster than Windows (`tests/test_jpeghead.c`) |
 | `posters.c` | Video posters when Windows and Bare cannot make a thumbnail |
 | `covers.c` | Cover art for songs: online search, pictures next to songs, covers that the user chose (cache) |
 | `player.c` | mpv or the VLC helper, followed over JSON IPC (resume points) |
@@ -296,7 +302,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 
 | File | Job |
 |---|---|
-| `quick.c`, `ui_quick.c` | Quick look, the metadata editor and the batch image convert |
+| `quick.c`, `ui_quick.c` | Quick look, the metadata editor, the write job of `:meta` and `:rate` with its Undo, and the batch image convert |
 | `tags.c`, `ui_tags.c` | Tags, colour labels, the folder filter and smart folders |
 | `compare.c`, `dupes.c`, `ui_tools.c` | Compare and sync of folders, duplicate files, and the tool views, including the Tree view body (`ui_tools_map_body`) over `treecache.c` (open files, preview link, high-contrast tiles, Git and tag status dots/columns, zoom, filters and ranked files inside `ui_main`) |
 | `git.c`, `ui_git.c` | Git status worker, paged history, folder totals, process input and output, Git column and branch in the address bar |
@@ -402,7 +408,7 @@ All Win32, COM and Shell code. Each `plat/plat_<area>.h` has its Windows code in
 | `link` | Shortcut files (.lnk) that Create shortcut, Paste shortcut and an Alt drop make |
 | `pipe_client`, `player_ipc`, `player_window` | Named pipes, the player pipe and the player windows |
 | `plat_doc_pdf.h`, `win/apps/doc_pdf.c` | PDFium rendering for the document preview helper |
-| `media`, `quick`, `hash`, `http` | Media properties, preview handlers and codecs, BCrypt hashes and P-256 signatures, WinHTTP |
+| `media`, `quick`, `hash`, `http` | Media properties, the values of a photo (`win/photo.c`, `linux/photo.c`), preview handlers and codecs, BCrypt hashes and P-256 signatures, WinHTTP |
 | `safety`, `fm`, `hotkey` | Restart Manager, Recycle Bin, shadow copies, default file manager, hotkeys |
 | `ui`, `window` | UI requests outside the window, the window place on the screen, the hide of the window at quit |
 

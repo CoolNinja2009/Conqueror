@@ -19,6 +19,7 @@
 #include "player.h"
 #include "db.h"
 #include "rpath.h"
+#include "quick.h"
 #include "clip.h"
 
 #include <stdio.h>
@@ -403,6 +404,48 @@ static bool label_row(Tab *t, int n) {
     return true;
 }
 
+/* The star rating of the items: a click on a star sets it, and a click on the present rating removes it. The row shows
+ * the rating when all the items have the same one. True when one was chosen. */
+static bool star_row(Tab *t, int n) {
+    int now = -1, can = 0, hit = -1;
+    bool all = C.kind == CTX_ITEMS && t && n == t->sel.count;   /* else the menu has only a part of a large selection */
+    for (int i = 0; i < n; i++) can += quick_meta_kind(paths[i]) != QK_OTHER;
+    if (!can) return false;
+    if (C.kind == CTX_ITEMS && t && t->sel.count <= MAX_PATHS)
+        for (int i = 0; i < tab_count(t); i++) {
+            PhotoInfo p;
+            const FsEntry *e = tab_at(t, i);
+            if (!tab_selected(t, e->id) || fs_is_dir(e)) continue;
+            int s = tab_photo(t, e, true, &p) ? p.stars : 0;
+            if (now >= 0 && s != now) { now = 0; break; }
+            now = s;
+        }
+    if (now < 0) now = 0;
+    bare_row(.width = BARE_GROW, .pad = { 4, 8, 4, 12 }, .gap = 2, .align = BARE_CENTER) {
+        bare_text("Rating", .font = app.display, .size = 10.5f, .color = L.faint, .nowrap = true,
+                  .transform = BARE_UPPERCASE, .letter_spacing = 1.4f, .shadow = L.text_shadow);
+        bare_box(.width = BARE_GROW);
+        for (int s = 1; s <= 5; s++) {
+            char label[32];
+            if (s == now) snprintf(label, sizeof label, "Remove the rating");
+            else photo_stars_text(s, label, sizeof label);
+            bare_stack(.id = BARE_IDI("cx_star", C.seq * 16u + (uint32_t)s), .width = 26, .height = 26, .radius = 13,
+                       .align = BARE_CENTER, .hover = { .color = L.hover }, .press = { .scale = 0.9f }, .animate = L.fast,
+                       .a11y = { .role = BARE_ROLE_BUTTON, .label = label, .selected = s == now }) {
+                if (bare_this().clicked) hit = s == now ? 0 : s;
+                ui_icon(s <= now ? IC_STAR_FULL : IC_STAR, 15, s <= now ? L.warn : L.muted);
+            }
+        }
+    }
+    if (hit < 0) return false;
+    close_menu();
+    char stars[4];
+    snprintf(stars, sizeof stars, "%d", hit);
+    const char *arg[1] = { stars };
+    ui_cmd_run(UC_RATE, t, arg, 1, all ? (const wchar_t *const *)paths : NULL, all ? n : 0);   /* NULL: the whole selection */
+    return true;
+}
+
 /* The quick filters of a column header (ui_tags.c gives the choices): a check marks the ones in the filter. */
 static void column_menu(Tab *t) {
     UiTagChoice ch[24];
@@ -423,16 +466,15 @@ static void column_menu(Tab *t) {
 
 /* The column header: a tick for each column that shows. Name always shows. */
 static void columns_menu(Tab *t) {
-    static const int cols[] = { COL_MODIFIED, COL_TYPE, COL_SIZE };
-    static const char *names[] = { "Date modified", "Type", "Size" };
+    static const int cols[] = { COL_MODIFIED, COL_TYPE, COL_SIZE, COL_RATING, COL_DIMS, COL_TAKEN };
+    static const char *names[] = { "Date modified", "Type", "Size", "Rating", "Dimensions", "Date taken" };
     for (int i = 0; i < (int)countof(cols); i++) {
         char id[24];
         snprintf(id, sizeof id, "cx_col_%d", cols[i]);
         bool on = !(app.col_hidden & (1u << cols[i]));
         if (row(id, on ? IC_CHECK : 0, names[i], "", true)) {
             close_menu();
-            app.col_hidden ^= 1u << cols[i];
-            db_set_int("columns.hidden", app.col_hidden);
+            ui_files_column_toggle(cols[i]);
             return;
         }
     }
@@ -739,6 +781,7 @@ static void items_menu(Tab *t) {
     }
     if (C.kind == CTX_ITEMS && t && !t->arc && !t->remote && n > 0) {   /* tags and labels (ui_tags.c) */
         if (label_row(t, n)) return;
+        if (star_row(t, n)) return;
         if (row("cx_tags", IC_TAG, "Tags\xE2\x80\xA6", "", true)) { close_menu(); ui_tags_prompt(":tag "); return; }
     }
     if (row("cx_path", IC_LINK, n > 1 ? "Copy as paths" : "Copy as path", C.kind == CTX_ITEMS ? "Ctrl+Shift+C" : "", n > 0)) {
@@ -839,14 +882,15 @@ static void space_menu(Tab *t) {
     if (t->arc) { archive_menu(t); return; }
     static const char *views[] = { "Details", "List", "Content", "Thumbnails", "Tree" };
     static const int modes[] = { UC_VIEW_DETAILS, UC_VIEW_LIST, UC_VIEW_CONTENT, UC_VIEW_TILES, UC_VIEW_TREE };
-    static const char *sorts[4] = { "Name", "Date", "Type", "Size" };
+    static const char *sorts[5] = { "Name", "Date", "Type", "Size", "Rating" };
     int v = chips("cx_view", "View", views, countof(views), t->mode == VIEW_DETAILS ? 0 : t->mode == VIEW_LIST ? 1
                                                                  : t->mode == VIEW_CONTENT ? 2 : t->mode == VIEW_TREE ? 4 : 3);
     if (v == 4) { close_menu(); ui_cmd(UC_VIEW_TREE, t); return; }
     if (v >= 0) ui_cmd(modes[v], t);
-    int cur = t->sort <= FS_SORT_SIZE ? (int)t->sort : -1;
-    int s = chips("cx_sort", "Sort", sorts, 4, cur);
-    if (s >= 0) tab_set_sort(t, (FsSort)s, s == cur ? !t->desc : (s == FS_SORT_DATE || s == FS_SORT_SIZE));
+    int cur = t->sort <= FS_SORT_SIZE ? (int)t->sort : t->sort == FS_SORT_RATING ? 4 : -1;
+    bool rated = !(app.col_hidden & (1u << COL_RATING)) || cur == 4;   /* only for a user of ratings */
+    int s = chips("cx_sort", "Sort", sorts, rated ? 5 : 4, cur);
+    if (s >= 0) tab_set_sort(t, s == 4 ? FS_SORT_RATING : (FsSort)s, s == cur ? !t->desc : (s == 4 || s == FS_SORT_DATE || s == FS_SORT_SIZE));
     static const char *groups[5] = { "None", "Name", "Type", "Date", "Size" };
     int g = chips("cx_group", "Group", groups, 5, (int)t->group);
     if (g >= 0) ui_cmd(UC_GROUP_NONE + g, t);

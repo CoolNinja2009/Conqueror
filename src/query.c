@@ -20,7 +20,7 @@
 #define DAY 864000000000ull           /* FILETIME units (100 ns) in a day */
 #define NO_END UINT64_MAX
 
-typedef enum TermKind { T_TEXT, T_PATH, T_GLOB, T_REGEX, T_EXT, T_SIZE, T_DATE, T_KIND, T_TAG, T_LABEL } TermKind;
+typedef enum TermKind { T_TEXT, T_PATH, T_GLOB, T_REGEX, T_EXT, T_SIZE, T_DATE, T_KIND, T_TAG, T_LABEL, T_RATING } TermKind;
 
 typedef struct Term {
     TermKind kind;
@@ -86,6 +86,16 @@ static bool parse_range(const wchar_t *s, int n, uint64_t now, PointFn point, ui
     case 4: *lo = 0; *hi = b; break;
     default: *lo = a; *hi = b; break;
     }
+    return true;
+}
+
+/* 0 to 5 stars, or "none". */
+static bool stars_point(const wchar_t *s, int n, uint64_t now, uint64_t *lo, uint64_t *hi) {
+    (void)now;
+    if (is_key(s, n, L"none")) { *lo = 0; *hi = 1; return true; }
+    if (n != 1 || s[0] < L'0' || s[0] > L'5') return false;
+    *lo = (uint64_t)(s[0] - L'0');
+    *hi = *lo + 1;
     return true;
 }
 
@@ -387,6 +397,17 @@ static bool add_term(Query *q, wchar_t *tok, int n, bool neg, bool quoted, int q
             q->count++;
             return true;
         }
+        if (is_key(tok, kl, L"rating") || is_key(tok, kl, L"stars")) {   /* rating: with no value: any rating */
+            t->lo = 1;
+            t->hi = NO_END;
+            if (vn > 0 && !parse_range(v, vn, now, stars_point, &t->lo, &t->hi)) {
+                snprintf(err, (size_t)cap, "rating: needs 0 to 5, none, >=3 or 2..4");
+                return false;
+            }
+            t->kind = T_RATING;
+            q->count++;
+            return true;
+        }
         if (is_key(tok, kl, L"regex") || is_key(tok, kl, L"re")) {
             if (vn <= 0) { snprintf(err, (size_t)cap, "regex: needs a pattern, like regex:^img_\\d+"); return false; }
             if (!re_check(v, vn, err, cap)) return false;
@@ -537,6 +558,14 @@ void query_free(Query *q) {
     free(q);
 }
 
+int (*query_stars)(const QueryItem *it);
+
+bool query_needs_stars(const Query *q) {
+    for (int i = 0; q && i < q->count; i++)
+        if (q->t[i].kind == T_RATING) return true;
+    return false;
+}
+
 bool query_empty(const Query *q) { return !q || q->count == 0; }
 
 static int rank_of(const wchar_t *name, int nl, const wchar_t *term, int len) {
@@ -591,10 +620,11 @@ static bool match(const Query *qc, const QueryItem *it, int *rank, bool path_onl
     ItemTags tags;
     tags.looked = false;
     int r = QUERY_RANK_OTHER;
-    bool ranked = false;
+    bool ranked = false, rated = false;
     for (int i = 0; i < q->count; i++) {
         const Term *t = &q->t[i];
         if (path_only && t->kind >= T_EXT) continue;
+        if (t->kind == T_RATING) { rated = true; continue; }
         bool m = false;
         switch (t->kind) {
         case T_TEXT: m = wcsstr(q->name, t->text) != NULL; break;
@@ -618,12 +648,21 @@ static bool match(const Query *qc, const QueryItem *it, int *rank, bool path_onl
         case T_DATE: m = it->mtime >= t->lo && it->mtime < t->hi; break;
         case T_KIND: m = dir == t->dirs; break;
         case T_TAG: item_tags(it, &tags); m = tags.found && has_tag(tags.lower, t->text, t->len); break;
+        case T_RATING: break;   /* below */
         case T_LABEL: item_tags(it, &tags); m = tags.found && tags.label > 0 && (!t->lo || (uint64_t)tags.label == t->lo); break;
         }
         if (m == t->neg) return false;
         if (!ranked && t->kind == T_TEXT && !t->neg) {
             ranked = true;
             r = rank_of(q->name, nl, t->text, t->len);
+        }
+    }
+    if (rated) {   /* last, because it can read the file: only for an item that passes all other terms */
+        if (it->stars == QUERY_STARS_UNKNOWN) return false;
+        int stars = it->stars > 0 ? it->stars - 1 : !dir && query_stars ? query_stars(it) : -1;
+        for (int i = 0; i < q->count; i++) {
+            const Term *t = &q->t[i];
+            if (t->kind == T_RATING && (stars >= (int64_t)t->lo && (uint64_t)stars < t->hi) == t->neg) return false;
         }
     }
     if (rank) *rank = r;

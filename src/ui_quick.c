@@ -652,10 +652,15 @@ static bool mu_add(MetaUndo *u, const wchar_t *path, const char *prop, const cha
     return true;
 }
 
-/* Writes the values to one file and keeps the old values in u. False when the file did not change. */
-static bool props_write(const wchar_t *path, const char *const *props, const char *const *vals, int n, MetaUndo *u) {
+/* Writes the values to one file and keeps the old values in u. A program that reads the file at this moment (a
+ * thumbnail, the columns of the list) holds it for a short time, so a failed write runs again a few times. */
+typedef enum MetaWrite { MW_OK, MW_FAILED, MW_NO_FIELD } MetaWrite;
+
+static MetaWrite props_try(const wchar_t *path, const char *const *props, const char *const *vals, int n, MetaUndo *u) {
     PlatProps *p = plat_props_open(path, true);
-    if (!p) return false;
+    if (!p) return MW_FAILED;
+    for (int i = 0; i < n; i++)
+        if (!plat_props_writable(p, props[i])) { plat_props_close(p); return MW_NO_FIELD; }
     int before = u ? u->n : 0;
     bool ok = true;
     for (int i = 0; i < n && ok; i++) {
@@ -666,31 +671,186 @@ static bool props_write(const wchar_t *path, const char *const *props, const cha
     if (ok) ok = plat_props_commit(p);
     plat_props_close(p);
     if (!ok && u) mu_trim(u, before);
-    return ok;
+    return ok ? MW_OK : MW_FAILED;
+}
+
+static MetaWrite props_write(const wchar_t *path, const char *const *props, const char *const *vals, int n, MetaUndo *u) {
+    uint32_t a = plat_attrs(path);
+    if (a == PLAT_ATTR_INVALID || (a & (PLAT_ATTR_READONLY | PLAT_ATTR_DIRECTORY))) return MW_FAILED;
+    PhotoKey before = photo_identity(path);
+    MetaWrite r = MW_FAILED;
+    for (int k = 0; k < 6 && r == MW_FAILED; k++) {
+        if (k) plat_sleep(40);
+        r = props_try(path, props, vals, n, u);
+    }
+    if (r == MW_OK) {   /* the rating in the list changes now, not after the next read of the file */
+        int stars = -1;
+        for (int i = 0; i < n; i++)
+            if (strcmp(props[i], "System.Rating") == 0) stars = photo_stars(atoi(vals[i]));
+        photo_changed(path, before, stars);
+    }
+    return r;
+}
+
+/* ---- one metadata job at a time, on a worker: many files, or an undo ---- */
+
+static struct {
+    PlatThread *th;               /* NULL: no job */
+    bool undo;                    /* writes the old values of u back; else writes value to items and fills u */
+    bool pushed;                  /* u is in the undo list */
+    bool dropped;                 /* the undo list let go of u while the job ran: the job frees it at its end */
+    MetaUndo *u;
+    wchar_t **items;
+    int n;
+    const QkField *f;
+    char value[1024];
+    PlatAtomic cancel, finished, done, failed, other, cloud;
+} J;
+
+static bool meta_online_only(const wchar_t *path) {   /* a write would download it */
+    uint32_t a = plat_attrs(path);
+    return a != PLAT_ATTR_INVALID && (a & (PLAT_ATTR_OFFLINE | PLAT_ATTR_RECALL_ON_OPEN | PLAT_ATTR_RECALL_ON_DATA_ACCESS));
+}
+
+static unsigned meta_job(void *arg) {
+    (void)arg;
+    bool os = plat_thread_os_begin(PLAT_APARTMENT_SINGLE);
+    if (J.undo) {
+        for (int i = 0; i < J.u->n && !plat_atomic_get(&J.cancel);) {
+            const char *props[MF * 2], *vals[MF * 2];
+            int j = i, k = 0;
+            for (; j < J.u->n && wcscmp(J.u->v[j].path, J.u->v[i].path) == 0; j++)
+                if (k < MF * 2) { props[k] = J.u->v[j].prop; vals[k++] = J.u->v[j].old; }
+            plat_atomic_inc(props_write(J.u->v[i].path, props, vals, k, NULL) == MW_OK ? &J.done : &J.failed);
+            i = j;
+        }
+    } else {
+        for (int i = 0; i < J.n && !plat_atomic_get(&J.cancel); i++) {
+            QkKind k = quick_meta_kind(J.items[i]);
+            const char *props[1] = { J.f->prop }, *vals[1] = { J.value };
+            if (k == QK_OTHER || !quick_field_find(J.f->name, k)) { plat_atomic_inc(&J.other); continue; }
+            if (meta_online_only(J.items[i])) { plat_atomic_inc(&J.cloud); continue; }
+            MetaWrite w = props_write(J.items[i], props, vals, 1, J.u);
+            plat_atomic_inc(w == MW_OK ? &J.done : w == MW_NO_FIELD ? &J.other : &J.failed);
+        }
+    }
+    if (os) plat_thread_os_end();
+    plat_atomic_set(&J.finished, 1);
+    app_wake();
+    return 0;
+}
+
+static void job_wait(void) {
+    plat_thread_join(J.th, PLAT_FOREVER);
+    plat_thread_free(J.th);
+    J.th = NULL;
+    for (int i = 0; i < J.n; i++) free(J.items[i]);
+    free(J.items);
+    J.items = NULL;
+    J.n = 0;
+    if (J.dropped || J.undo) mu_free(J.u);
+}
+
+static void job_result(void) {
+    int done = (int)J.done, failed = (int)J.failed, other = (int)J.other, cloud = (int)J.cloud;
+    if (J.undo) {
+        if (failed) app_toast("Couldn't restore the old metadata of %d of %d files.", failed, failed + done);
+        else app_toast(done == 1 ? "The metadata change was undone." : "The metadata change of %d files was undone.", done);
+        return;
+    }
+    const char *field = J.f->name;
+    if (strcmp(field, "rating") == 0) {
+        char st[32], left[96] = "", name[NAME_MAX_U8] = "";
+        int stars = photo_stars(atoi(J.value));
+        photo_stars_text(stars, st, sizeof st);
+        if (J.n == 1) u8_from_w(name, sizeof name, path_leaf(J.items[0]), -1);
+        if (other) snprintf(left, sizeof left, other == 1 ? "1 item can't hold a rating." : "%d items can't hold a rating.", other);
+        else if (cloud) snprintf(left, sizeof left, cloud == 1 ? "1 file is only online." : "%d files are only online.", cloud);
+        if (failed || (other && cloud)) {
+            int rest = failed + other + cloud;
+            snprintf(left, sizeof left, rest == 1 ? "1 item couldn't be changed." : "%d items couldn't be changed.", rest);
+        }
+        if (!done && failed) app_toast("Couldn't change the rating. The file might be read-only or open in another app.");
+        else if (!done && cloud) app_toast("Couldn't change the rating because the file is only online. Download it first.");
+        else if (!done) app_toast("This type of file can't hold a rating. JPEG, TIFF, HEIC, MP3, M4A and WMA files can.");
+        else if (left[0] && done == 1) app_toast("Changed the rating of 1 file. %s", left);
+        else if (left[0]) app_toast("Changed the rating of %d files. %s", done, left);
+        else if (J.n == 1) app_toast(stars ? "Rated \"%s\" %s. Ctrl+Z undoes it." : "Removed the rating of \"%s\". Ctrl+Z undoes it.", name, st);
+        else app_toast(stars ? "Rated %d files %s. Ctrl+Z undoes it." : "Removed the rating of %d files. Ctrl+Z undoes it.", done, st);
+        return;
+    }
+    other += cloud;
+    if (done && !failed && !other)
+        app_toast(done == 1 ? "Changed the %s. Ctrl+Z undoes it." : "Changed the %s of %d files. Ctrl+Z undoes it.", field, done);
+    else if (done) app_toast("Changed the %s of %d files. %d couldn't be changed.", field, done, failed + other);
+    else app_toast(other ? "No selected item has the field \"%s\"." : "Couldn't change the %s. Another app might have the files open.", field);
+}
+
+static void mu_run(void *ctx);
+
+static void mu_drop(void *ctx) {   /* the undo list has no place for the record, or it closes */
+    if (J.th && !J.undo && J.u == ctx) J.dropped = true;
+    else mu_free(ctx);
+}
+
+static void mu_push(MetaUndo *u, const char *what) {
+    if (u) ui_undo_custom(what, mu_run, mu_drop, u);
+}
+
+static void job_push(void) {
+    char what[96];
+    snprintf(what, sizeof what, J.n == 1 ? "the %s of 1 file" : "the %s of %d files", J.f->name, J.n);
+    J.pushed = true;
+    mu_push(J.u, what);
+}
+
+static void job_end(void) {
+    if (!J.undo && !J.pushed) {
+        if (J.done) job_push();
+        else J.dropped = true;
+    }
+    job_result();
+    job_wait();
+    if (Q.open) Q.loaded = false;
+}
+
+/* Starts the job. A small job ends in this call, so its message and its Undo are there at once. A longer one goes on
+ * while the window stays usable, and Undo stops it. */
+static bool job_start(void) {
+    J.pushed = J.dropped = false;
+    J.cancel = J.finished = J.done = J.failed = J.other = J.cloud = 0;
+    J.th = plat_thread_start(meta_job, NULL);
+    if (!J.th) { app_toast("Couldn't change the metadata. Try again."); return false; }
+    if (plat_thread_join(J.th, 120)) { job_end(); return true; }
+    if (!J.undo) job_push();
+    return true;
+}
+
+static void job_tick(void) {
+    if (J.th && plat_atomic_get(&J.finished)) job_end();
+}
+
+static bool job_busy(void) {
+    job_tick();
+    if (J.th) app_toast("A metadata change is still running. Try again when it's done.");
+    return J.th != NULL;
 }
 
 static void mu_run(void *ctx) {
     MetaUndo *u = (MetaUndo *)ctx;
-    int failed = 0, files = 0;
-    for (int i = 0; i < u->n;) {
-        int j = i;
-        while (j < u->n && wcscmp(u->v[j].path, u->v[i].path) == 0) j++;
-        const char *props[MF * 2], *vals[MF * 2];
-        int k = 0;
-        for (int x = i; x < j && k < MF * 2; x++, k++) { props[k] = u->v[x].prop; vals[k] = u->v[x].old; }
-        files++;
-        if (!props_write(u->v[i].path, props, vals, k, NULL)) failed++;
-        i = j;
+    if (J.th) {   /* Undo of the job that runs: it stops after the present file */
+        bool same = !J.undo && J.u == u;
+        plat_atomic_set(&J.cancel, same);
+        plat_thread_join(J.th, PLAT_FOREVER);
+        if (same) job_wait();
+        else job_end();
     }
-    if (failed) app_toast("Couldn't restore the old metadata of %d of %d files.", failed, files);
-    else app_toast(files == 1 ? "The metadata change was undone." : "The metadata change of %d files was undone.", files);
-    if (Q.open) Q.loaded = false;
-    mu_free(u);
-}
-
-static void mu_push(MetaUndo *u, const char *what) {
-    if (u && u->n) ui_undo_custom(what, mu_run, mu_free, u);
-    else mu_free(u);
+    if (!u->n) { mu_free(u); app_toast("No file had changed, so there's nothing to undo."); return; }
+    if (Q.open) content_free();
+    memset(&J, 0, sizeof J);
+    J.undo = true;
+    J.u = u;
+    if (!job_start()) mu_free(u);
 }
 
 /* ---- the metadata sheet -------------------------------------------------------------------------------------- */
@@ -708,6 +868,7 @@ static bool meta_open(const wchar_t *path) {
         app_toast("You can edit metadata only in JPEG, TIFF, HEIC, MP3, FLAC, M4A and WMA files.");
         return false;
     }
+    if (job_busy()) return false;
     if (Q.open) content_free();   /* the sound player keeps the file open */
     memset(&M, 0, sizeof M);
     wcsncpy(M.path, path, ADDR_MAX - 1);
@@ -755,7 +916,7 @@ static void meta_save(void) {
     }
     if (!k) { meta_close(); return; }
     MetaUndo *u = (MetaUndo *)calloc(1, sizeof *u);
-    if (!u || !props_write(M.path, props, vals, k, u)) {
+    if (!u || props_write(M.path, props, vals, k, u) != MW_OK) {
         mu_free(u);
         snprintf(M.err, sizeof M.err, "Couldn't save the metadata. Another app might have the file open.");
         return;
@@ -838,24 +999,30 @@ static bool meta_set(const char *field, const char *value, const wchar_t *const 
     char norm[1024];
     const char *why = NULL;
     if (!quick_field_value(f, value, norm, sizeof norm, &why)) { app_toast("%s", why ? why : "That value isn't valid."); return false; }
-    MetaUndo *u = (MetaUndo *)calloc(1, sizeof *u);
-    if (!u) return false;
-    int done = 0, failed = 0, other = 0;
-    if (Q.open) content_free();
-    for (int i = 0; i < n; i++) {
-        QkKind k = quick_meta_kind(items[i]);
-        if (k == QK_OTHER || !quick_field_find(field, k)) { other++; continue; }
-        const char *props[1] = { f->prop }, *vals[1] = { norm };
-        if (props_write(items[i], props, vals, 1, u)) done++;
-        else failed++;
+    if (job_busy()) return false;
+    memset(&J, 0, sizeof J);
+    J.u = (MetaUndo *)calloc(1, sizeof *J.u);
+    J.items = (wchar_t **)calloc((size_t)(n > 0 ? n : 1), sizeof *J.items);
+    for (int i = 0; J.items && i < n; i++) {
+        J.items[J.n] = w_dup(items[i]);
+        if (J.items[J.n]) J.n++;
     }
-    char what[96];
-    snprintf(what, sizeof what, "the %s of %d files", f->name, done);
-    mu_push(u, what);
-    if (done && !failed && !other) app_toast(done == 1 ? "Changed the %s. Ctrl+Z undoes it." : "Changed the %s of %d files. Ctrl+Z undoes it.", f->name, done);
-    else if (done) app_toast("Changed the %s of %d files. %d couldn't be changed.", f->name, done, failed + other);
-    else app_toast(other ? "No selected item has the field \"%s\"." : "Couldn't change the %s. Another app might have the files open.", f->name);
-    return done > 0;
+    J.f = f;
+    snprintf(J.value, sizeof J.value, "%s", norm);
+    if (Q.open) content_free();
+    if (J.u && J.n && job_start()) return true;
+    for (int i = 0; i < J.n; i++) free(J.items[i]);
+    free(J.items);
+    mu_free(J.u);
+    memset(&J, 0, sizeof J);
+    return false;
+}
+
+/* UC_RATE: "0" to "5", or "none". */
+static bool rate(const char *stars, const wchar_t *const *items, int n) {
+    if (n <= 0) { app_toast("Select a picture or a sound file."); return false; }
+    if (!stars) { app_toast("Enter a rating from 0 to 5 stars."); return false; }
+    return meta_set("rating", _stricmp(stars, "none") ? stars : "0", items, n);
 }
 
 /* ---- the batch image convert --------------------------------------------------------------------------------- */
@@ -1127,6 +1294,7 @@ static void conv_sheet(void) {
 /* ---- the frame, the keys and the commands ---------------------------------------------------------------------- */
 
 void ui_quick_sheet(void) {
+    job_tick();
     if (Q.open) quick_sheet();
     else if (Q.loaded || Q.handler_on) content_free();
     if (M.open) meta_sheet();
@@ -1155,6 +1323,10 @@ bool ui_quick_keys(void) {
 }
 
 void ui_quick_quit(void) {
+    if (J.th) {   /* a rating of many files stops after the present file */
+        plat_atomic_set(&J.cancel, 1);
+        job_wait();
+    }
     if (C.running) {
         plat_atomic_set(&C.cancel, 1);
         plat_thread_join(C.th, PLAT_FOREVER);
@@ -1210,6 +1382,8 @@ bool ui_quick_run(int id, Tab *t, const char *const *argv, int argc, const wchar
                 k += snprintf(value + k, sizeof value - (size_t)k, "%s%s", i > 1 ? " " : "", argv[i]);
             return meta_set(argv[0], value, items, n);
         }
+    case UC_RATE:
+        return rate(argc > 0 ? argv[0] : NULL, items, n);
     case UC_IMAGE_CONVERT: case UC_IMAGE_RESIZE: {
         bool resize = id == UC_IMAGE_RESIZE;
         if (!conv_open(t, items, n, resize)) return false;
