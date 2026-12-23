@@ -64,6 +64,9 @@ typedef enum UiCmd {
     /* the tools of a tab (ui_tools.c) */
     UC_COMPARE, UC_DUPLICATES, UC_DISKMAP, UC_CLEAN, UC_CLEAN_SAFE, UC_CLEAN_AUTO,
     UC_CLEAN_SURFACE, UC_CLEAN_MID, UC_CLEAN_DEEP, UC_CLEAN_EXTREME, UC_CLEAN_ALL, UC_GAMES, UC_GAMES_ADD,
+    /* the Disks view (ui_disks.c). These open the view or a sheet, and none starts a change */
+    UC_DISKS, UC_DISKS_FORMAT, UC_DISKS_RENAME, UC_DISKS_LETTER, UC_DISKS_NEW, UC_DISKS_DELETE, UC_DISKS_RESIZE, UC_DISKS_SETUP,
+    UC_DISKS_SPACE, UC_DISKS_CLONE, UC_DISKS_IMAGE, UC_DISKS_RESTORE, UC_DISKS_HEALTH, UC_DISKS_CONTINUE,
     /* tags, labels, the folder filter and smart folders (ui_tags.c) */
     UC_TAG, UC_UNTAG, UC_LABEL, UC_FILTER, UC_FILTER_CLEAR, UC_SMART_SAVE, UC_SMART_OPEN, UC_SMART_REMOVE,
     /* the default file manager (ui_fm.c) */
