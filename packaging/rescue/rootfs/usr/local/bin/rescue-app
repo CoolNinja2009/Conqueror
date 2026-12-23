@@ -1,0 +1,22 @@
+#!/bin/sh
+# Starts Conqueror and opens the Disks view. When the user closes Conqueror, a menu shows.
+# Conqueror has no start option for a command, so this script types ":disks" in the address bar, as a user does.
+open_disks() {
+    n=0
+    until wlrctl toplevel find app_id:Conqueror > /dev/null 2>&1; do
+        sleep 1; n=$((n + 1)); [ $n -lt 180 ] || return
+    done
+    sleep "$delay"
+    wtype -M ctrl -k l -m ctrl -s 800 ':disks' -s 800 -k Return
+    sleep "$delay"
+    echo opened > /run/conqueror-rescue/disks
+}
+delay=3
+systemd-detect-virt -q && delay=15      # a virtual machine without hardware graphics draws slowly
+while :; do
+    open_disks &
+    /usr/bin/conqueror > /tmp/conqueror.log 2>&1
+    echo $? > /run/conqueror-rescue/exit
+    kill $! 2> /dev/null
+    foot --maximized --title="Conqueror rescue" /usr/local/bin/rescue-menu || sleep 5
+done

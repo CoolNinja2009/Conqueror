@@ -1,0 +1,37 @@
+# The root file system of the rescue stick (boot=rescue). It opens only the partition that cqr.part names, and it opens it read-only.
+# It does not look at other disks: a mount of an internal disk can write to it, even a read-only mount of ext4.
+mountroot() {
+    part= toram=auto
+    for o in $(cat /proc/cmdline); do
+        case $o in cqr.part=*) part=${o#cqr.part=} ;; cqr.toram=*) toram=${o#cqr.toram=} ;; esac
+    done
+    [ -n "$part" ] || panic "cqr.part is missing on the kernel command line."
+    for m in loop squashfs overlay vfat nls_cp437 nls_ascii; do modprobe -q "$m"; done
+    dev=/dev/disk/by-partuuid/$part
+    n=0
+    while [ ! -b "$dev" ] && [ $n -lt 60 ]; do udevadm settle; sleep 1; n=$((n + 1)); done
+    [ -b "$dev" ] || panic "The rescue stick did not appear: partition $part."
+    mkdir -p /run/live/medium /run/live/rootfs /run/live/rw
+    mount -t vfat -o ro "$dev" /run/live/medium || panic "Cannot read the rescue stick."
+    sq=/run/live/medium/live/filesystem.squashfs
+    size=$(($(stat -c %s "$sq") / 1024))
+    mem=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
+    # auto: copy to RAM when 2.5 GiB stay free for the system
+    [ "$toram" = auto ] && { toram=no; [ "$mem" -gt $((size + 2621440)) ] && toram=yes; }
+    if [ "$toram" = yes ]; then
+        echo "Copying the system to RAM..."
+        mkdir -p /run/live/ram
+        mount -t tmpfs -o "size=$((size + 16384))k" tmpfs /run/live/ram
+        if cp "$sq" /run/live/ram/; then
+            sq=/run/live/ram/filesystem.squashfs
+        else
+            echo "The copy failed. The stick must stay in the PC."
+            umount /run/live/ram
+        fi
+    fi
+    mount -t squashfs -o loop,ro "$sq" /run/live/rootfs || panic "Cannot mount the system image."
+    case $sq in /run/live/ram/*) umount /run/live/medium ;; esac
+    mount -t tmpfs -o size=75%,mode=755 tmpfs /run/live/rw
+    mkdir -p /run/live/rw/upper /run/live/rw/work
+    mount -t overlay -o lowerdir=/run/live/rootfs,upperdir=/run/live/rw/upper,workdir=/run/live/rw/work overlay "${rootmnt}" || panic "Cannot make the root file system."
+}

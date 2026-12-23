@@ -1,0 +1,22 @@
+[Unit]
+Description=Conqueror rescue session
+After=systemd-user-sessions.service systemd-logind.service dbus.service
+Conflicts=getty@tty1.service
+
+[Service]
+User=rescue
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+ExecStart=/usr/local/bin/rescue-session
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical.target
