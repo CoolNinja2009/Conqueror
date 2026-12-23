@@ -984,6 +984,25 @@ static bool parse_alloc(const char *text, DiskLeft *out) {
     return ok;
 }
 
+/* The jobs that move files: only their steps, and none of their values goes to the user. The engine reads the rest again. */
+static bool parse_files(const char *text, DiskOp op, DiskLeft *out) {
+    uint64_t done, steps;
+    if (!whole(text) || !number_of(text, "done", &done) || !number_of(text, "steps", &steps) || !steps || steps > 100000 || done > steps) return false;
+    size_t cap = strlen(text) + 1;
+    char *v = malloc(cap);
+    bool ok = v != NULL;
+    for (uint64_t i = 0; ok && i < steps; i++) {
+        char key[32];
+        snprintf(key, sizeof key, "s%llu", (unsigned long long)i);
+        ok = value(text, key, v, (int)cap) && strchr(v, ':');
+    }
+    free(v);
+    out->done = done;
+    out->total = steps;
+    out->op = op;
+    return ok;
+}
+
 bool disks_left(DiskLeft *out) {
     if (!out) return false;
     memset(out, 0, sizeof *out);
@@ -1017,9 +1036,15 @@ bool disks_left(DiskLeft *out) {
     }
     ok = ok && out->disk >= 0 && out->disk_guid[0];
     if (ok) {
-        if (!strncmp(text, "kind=alloc\n", 11) || !strncmp(text, "kind=alloc\r\n", 12)) ok = parse_alloc(text, out);
-        else if (!strncmp(text, "kind=", 5)) ok = false;       /* a job that Conqueror does not know */
-        else ok = parse_move(text, out);
+        char kind[16] = "";
+        if (strncmp(text, "kind=", 5)) ok = parse_move(text, out);
+        else if (!value(text, "kind", kind, sizeof kind)) ok = false;
+        else if (!strcmp(kind, "alloc")) ok = parse_alloc(text, out);
+        else if (!strcmp(kind, "split")) ok = parse_files(text, DISK_OP_SPLIT, out);
+        else if (!strcmp(kind, "merge")) ok = parse_files(text, DISK_OP_MERGE, out);
+        else if (!strcmp(kind, "recluster")) ok = parse_files(text, DISK_OP_CLUSTER, out);
+        else if (!strcmp(kind, "fsconvert")) ok = parse_files(text, DISK_OP_CONVERT_FS, out);
+        else ok = false;                                       /* a job that Conqueror does not know */
     }
     if (!ok) {
         out->unreadable = true;
