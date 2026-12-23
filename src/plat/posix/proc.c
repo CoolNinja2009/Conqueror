@@ -479,6 +479,29 @@ bool plat_proc_kill_tree_id(uint32_t pid, uint32_t code) {
     return true;
 }
 
+/* The program or its current folder: a Windows game in Proton or Wine runs as wine, in the folder of the game. */
+bool plat_proc_runs_in(const PlatChar *dir) {
+    char want[4096 * 4], link[300], path[4096];
+    if (wcstombs(want, dir, sizeof want) == (size_t)-1) return false;
+    want[sizeof want - 1] = 0;
+    size_t k = strlen(want);
+    while (k > 1 && want[k - 1] == '/') want[--k] = 0;
+    DIR *d = k > 1 ? opendir("/proc") : NULL;
+    bool found = false;
+    for (struct dirent *e; d && !found && (e = readdir(d)) != NULL;) {
+        if (e->d_name[0] < '1' || e->d_name[0] > '9') continue;
+        for (int i = 0; i < 2 && !found; i++) {
+            snprintf(link, sizeof link, "/proc/%s/%s", e->d_name, i ? "cwd" : "exe");
+            ssize_t n = readlink(link, path, sizeof path - 1);
+            if (n < (ssize_t)k) continue;
+            path[n] = 0;
+            found = !strncmp(path, want, k) && (path[k] == '/' || (i && !path[k]));
+        }
+    }
+    if (d) closedir(d);
+    return found;
+}
+
 uint32_t plat_proc_id(PlatProc *p) { return p ? (uint32_t)p->pid : 0; }
 void plat_proc_free(PlatProc *p) {
     if (!p) return;

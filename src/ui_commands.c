@@ -520,6 +520,10 @@ static const CmdDef table[] = {
       0xEA99 /* Broom */, 0, { FOLDER_OPT("folder") }, 1 },
     { UC_CLEAN_ALL, "clean", "all", "Clean: All",
       "Opens Clean with every item the scan finds.", "", 0xEA99 /* Broom */, 0, { FOLDER_OPT("folder") }, 1 },
+    { UC_GAMES, "games", NULL, "Games",
+      "Shows your installed games, the space they use, and their mods and saved games.", "", 0xE7FC /* Game */, 0, { { 0 } }, 0 },
+    { UC_GAMES_ADD, "games", "add", "Add a game",
+      "Adds a program or a folder of games to Games, for games without a launcher.", "", 0xE7FC /* Game */, 0, { { "path", CMD_ARG_PATH, true, false, NULL } }, 1 },
 
     /* tags, labels, the folder filter and smart folders (ui_tags.c) */
     { UC_TAG, "tag", NULL, "Add tags",
@@ -1123,6 +1127,13 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         else if (argc > 0 && !full_path(t, argv[0], cf, ADDR_MAX)) { app_toast("Enter the full path of a folder."); ok = false; break; }
         ui_clean_level((int)(id - UC_CLEAN_SURFACE));   /* before the open: the first marks of the scan follow the level */
         ok = ui_clean_open(t, (paths && n == 1) || argc > 0 ? cf : NULL);
+        break;
+    }
+    case UC_GAMES: ok = ui_games_open(t); break;
+    case UC_GAMES_ADD: {
+        wchar_t gf[ADDR_MAX];
+        if (argc > 0 && !full_path(t, argv[0], gf, ADDR_MAX)) { app_toast("Enter the full path of a program or a folder."); ok = false; break; }
+        ok = argc > 0 || (paths && n == 1) ? ui_games_add(t, paths && n == 1 ? paths[0] : gf) : ui_games_add_by_hand(t);
         break;
     }
     case UC_CLEAN_SAFE: {   /* `:clean safe [folder]`: a scan, then a clean of the safe items, in the background */

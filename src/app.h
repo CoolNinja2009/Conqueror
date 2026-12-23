@@ -1066,6 +1066,24 @@ bool ui_clean_open(Tab *t, const wchar_t *folder);   /* `:clean [folder]`: shows
 void ui_clean_close(void);                      /* hides the screen (another tool opens in the tab); the model stays */
 bool ui_clean_sheet_open(void);                 /* a sheet of the screen is open */
 
+/* The Games view and the Games block of Home (ui_games.c, docs/plans/m23-games.md). ui_tools.c calls the view, as for Clean. */
+bool ui_games_open(Tab *t);                     /* `:games`: shows the view in the tab, and looks for the games again */
+bool ui_games_add(Tab *t, const wchar_t *dir);  /* a folder with games (NULL asks for it), or a program for the sheet */
+bool ui_games_add_by_hand(Tab *t);              /* the sheet that adds one program as a game */
+bool ui_games_online_on(void);                  /* the saved switch games.online: covers and details from the Steam store */
+void ui_games_online_set(bool on);
+void ui_games_close(void);
+bool ui_games_shown(void);                      /* the active tab shows the view */
+void ui_games_frame(void);                      /* each frame, before the keys */
+void ui_games_view(void);                       /* in place of the folder */
+bool ui_games_keys(void);                       /* true when a key was used */
+bool ui_games_sheet_open(void);                 /* the menu of a game is open */
+void ui_games_sheet(void);                      /* with the overlays */
+void ui_games_home(Tab *t, float w);            /* the block of Home; draws nothing when no game is found or the switch is off */
+bool ui_games_home_on(void);                    /* the saved switch home.games */
+void ui_games_home_set(bool on);
+void ui_games_quit(void);
+
 /* The hex view of a document (ui_hex.c): a window of 4 MB of the file, read-only. */
 typedef struct UiHex UiHex;
 UiHex   *ui_hex_open(const wchar_t *path, uint32_t uid);   /* NULL and the last error when the file cannot be read */

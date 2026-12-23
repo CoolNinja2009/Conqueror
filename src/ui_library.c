@@ -81,6 +81,7 @@ bool ui_library_open(Tab *t, LibPage page) {
     }
     app_show_files();    /* the Editor, the Video editor or Downloads would hide the view */
     ui_clean_close();
+    ui_games_close();
     ui_safety_close();
     U.open = true, U.sheet = false, U.dirty = true;
     U.tab = t->uid, U.nav = t->nav;

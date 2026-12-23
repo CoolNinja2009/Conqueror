@@ -80,6 +80,8 @@ silent use and signatures.
 - Play in mpv, VLC or Conqueror Player, which has an audio visualiser. Conqueror Player needs `libmpv-2.dll`. The
   others need an installed player.
 - Cover art for songs.
+- Games (`:games`) shows your installed games, their size, their mods and saved games, and the play time. You can add
+  a game by hand. Covers come from the Steam store, and a switch in Settings stops that.
 - A video editor (`:edit`) that uses `ffmpeg.exe` and `ffprobe.exe`. The build includes them.
 - A code editor (`:coder`) with syntax colours, find and replace in folders, a diff, a hex view and safe saves.
 
