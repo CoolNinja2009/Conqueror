@@ -60,7 +60,7 @@ bool seedhash_add(SeedHash *h, const void *bytes, size_t n) {
     if (h->failed || h->got + n > h->size || !plat_hash_add(h->all, p, n)) { h->failed = true; return false; }
     h->got += n;
     while (n) {
-        const uint32_t k = (uint32_t)min((uint64_t)n, (uint64_t)(PLAT_SEED_BLOCK - h->in_block));
+        const uint32_t k = (uint32_t)SEEDS_MIN((uint64_t)n, (uint64_t)(PLAT_SEED_BLOCK - h->in_block));
         if (!h->block) h->block = plat_hash_new(PLAT_HASH_SHA256);
         if (!h->block || !plat_hash_add(h->block, p, k)) { h->failed = true; return false; }
         h->in_block += k;
@@ -104,7 +104,7 @@ static bool stream_file(const wchar_t *path, uint64_t size, uint64_t from, SeedT
     for (uint64_t at = from; ok && !enough && at < size;) {
         uint32_t got = 0;
         if (stopped(r)) ok = bad(r, SRC_OK, PLAT_ERR_CANCELLED);
-        else if (!plat_file_read_at(f, at, b, (uint32_t)min(size - at, (uint64_t)PIECE), &got) || !got) {
+        else if (!plat_file_read_at(f, at, b, (uint32_t)SEEDS_MIN(size - at, (uint64_t)PIECE), &got) || !got) {
             const PlatErr e = plat_last_error();
             ok = bad(r, plat_attrs(p) == PLAT_ATTR_INVALID ? missing(path) : SRC_AWAY, e ? e : PLAT_ERR_HANDLE_EOF);
         } else enough = !take(user, b, got);
@@ -124,7 +124,7 @@ static size_t zip_read(void *user, mz_uint64 at, void *buf, size_t n) {
     size_t have = 0;
     while (have < n) {
         uint32_t got = 0;
-        if (!plat_file_read_at(f, at + have, (char *)buf + have, (uint32_t)min(n - have, (size_t)PIECE), &got) || !got) break;
+        if (!plat_file_read_at(f, at + have, (char *)buf + have, (uint32_t)SEEDS_MIN(n - have, (size_t)PIECE), &got) || !got) break;
         have += got;
     }
     return have;
@@ -179,7 +179,7 @@ static int stream_zip(const wchar_t *path, const wchar_t *item, uint64_t size, u
         if (stopped(r)) { ok = bad(r, SRC_OK, PLAT_ERR_CANCELLED); break; }
         const size_t n = mz_zip_reader_extract_iter_read(x, b, PIECE);
         if (!n) { ok = bad(r, plat_attrs(path) == PLAT_ATTR_INVALID ? missing(path) : SRC_BAD, PLAT_ERR_INVALID_DATA); break; }
-        const uint64_t skip = got < from ? min(from - got, (uint64_t)n) : 0;
+        const uint64_t skip = got < from ? SEEDS_MIN(from - got, (uint64_t)n) : 0;
         got += n;
         if (n > skip) enough = !take(user, b + skip, (uint32_t)(n - skip));
     }
@@ -320,7 +320,7 @@ static bool net_take(void *user, const void *bytes, uint32_t n) {
         if (t->head.length && t->head.length != t->size) t->wrong = true;
     }
     if (t->wrong || t->at + n > t->size) { t->wrong = true; return false; }
-    const uint64_t skip = t->at < t->from ? min(t->from - t->at, (uint64_t)n) : 0;
+    const uint64_t skip = t->at < t->from ? SEEDS_MIN(t->from - t->at, (uint64_t)n) : 0;
     t->at += n;
     if (n <= skip) return true;
     t->from = t->at;                                      /* the bytes before this place are given */
@@ -389,7 +389,7 @@ static bool check_take(void *user, const void *bytes, uint32_t n) {
     const uint8_t *p = bytes;
     while (n) {
         if (c->block >= c->count) { c->wrong = true; return false; }
-        const uint32_t want = (uint32_t)min(c->size - (uint64_t)c->block * PLAT_SEED_BLOCK, (uint64_t)PLAT_SEED_BLOCK), k = min(want - c->have, n);
+        const uint32_t want = (uint32_t)SEEDS_MIN(c->size - (uint64_t)c->block * PLAT_SEED_BLOCK, (uint64_t)PLAT_SEED_BLOCK), k = SEEDS_MIN(want - c->have, n);
         memcpy(c->buf + c->have, p, k);
         c->have += k;
         p += k;
