@@ -67,6 +67,8 @@ typedef struct DiskRequest {
     int n_folders;
     bool full, grow, mount;
     bool accept_loss;          /* convert_fs to FAT32: things that FAT32 can't hold go away */
+    bool encrypt;              /* format, Linux: the partition gets LUKS2 with `password`, and the file system is in it */
+    const char *password;      /* with encrypt. The caller keeps it, and wipes it */
 } DiskRequest;
 /* A copy of the disk as it is after the request, for the bar "after". It can be the disk of the next request, so a list of changes that
  * did not start yet has a picture too. NULL when the request is not valid, or has no picture (backup, resume, only the range of a resize).
@@ -81,6 +83,7 @@ char *disk_health_json(const DiskInfo *d, int id);
 char *disk_ref_json(const DiskInfo *d);                       /* the `disk` object of a request, for a read (disks_read.c) */
 
 bool disk_label_ok(const char *fs, const char *label);         /* the length and the characters that this file system permits */
+bool disk_password_ok(const char *password);                   /* for a new encryption: 8 characters or more, up to 255 bytes */
 bool disk_fs_fits(const char *fs, uint64_t size);              /* for example FAT32: 32 MB to 2 TB */
 bool disk_cluster_ok(const char *fs, uint64_t size, uint32_t sector, uint32_t cluster);   /* cluster 0: always */
 bool disk_op_continues(DiskOp op);                             /* a stop leaves a journal, and the job goes on later */

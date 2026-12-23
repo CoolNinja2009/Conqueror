@@ -100,7 +100,7 @@ static bool planned_make(const DiskPlanned *like, const DiskInfo *state, bool sh
 }
 
 bool disk_queue_add(DiskQueue *q, const DiskRequest *r) {
-    if (!r || !r->disk || !disk_queue_takes(r->op) || q->n >= DISK_QUEUE_MAX) return false;
+    if (!r || !r->disk || r->encrypt || !disk_queue_takes(r->op) || q->n >= DISK_QUEUE_MAX) return false;   /* no password waits in a list */
     if (q->n && !disk_queue_is(q, r->disk)) return false;
     /* the caller has the newest state. An older one can have as many partitions, and they are not the same ones */
     const DiskInfo *last = disk_queue_last(q);

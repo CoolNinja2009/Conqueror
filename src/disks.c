@@ -646,6 +646,7 @@ static void space_unknown(DiskPartInfo *p) {
     p->has_space = false;
     p->used = p->free = 0;
     p->encrypted = p->locked = false;
+    p->crypt[0] = 0;
 }
 
 static DiskPartInfo *add_part(DiskInfo *d, uint64_t start, uint64_t length) {
@@ -883,6 +884,18 @@ static bool format_ok(const char *fs, const char *label, uint64_t size) {
     return can_make(fs) && disk_fs_fits(fs, size) && disk_label_ok(fs, label);
 }
 
+#define CRYPT_HEAD (16 * MIB)                  /* the space that the head of LUKS2 takes */
+
+bool disk_password_ok(const char *password) {
+    if (!password || strlen(password) > 255 || !utf8_ok(password)) return false;
+    int n = 0;
+    for (const unsigned char *s = (const unsigned char *)password; *s; s++) {
+        if (*s < 0x20 || *s == 0x7f) return false;
+        n += (*s & 0xc0) != 0x80;
+    }
+    return n >= 8;
+}
+
 /* All rules of one request. The layout preview and the JSON line use it. */
 static bool request_ok(const DiskRequest *r) {
     if (!r || !r->disk || (unsigned)r->op >= DISK_OPS) return false;
@@ -924,6 +937,13 @@ static bool request_ok(const DiskRequest *r) {
 #ifndef _WIN32
         if (r->cluster) return false;
 #endif
+        if (r->encrypt) {       /* never a format without the encryption that the user chose */
+#ifdef _WIN32
+            return false;
+#else
+            return disk_password_ok(r->password) && !is_fs(r->fs, "swap") && p->length > CRYPT_HEAD && format_ok(r->fs, r->label, p->length - CRYPT_HEAD);
+#endif
+        }
         return format_ok(r->fs, r->label, p->length) && disk_cluster_ok(r->fs, p->length, d->sector, r->cluster);
     case DISK_OP_LABEL: return disk_label_ok(p->fs, r->label);
     case DISK_OP_LETTER:
@@ -1088,6 +1108,11 @@ DiskInfo *disk_after(const DiskRequest *r) {
         if (p->kind == DISK_PART_SWAP) p->mount[0] = 0;
         snprintf(p->fs, sizeof p->fs, "%s", r->fs);
         snprintf(p->label, sizeof p->label, "%s", r->label);
+        if (r->encrypt) {
+            p->encrypted = true;
+            p->locked = false;
+            snprintf(p->crypt, sizeof p->crypt, "LUKS");
+        }
         break;
     case DISK_OP_LABEL:
         snprintf(p->label, sizeof p->label, "%s", r->label);
@@ -1181,6 +1206,7 @@ char *disk_request_json(const DiskRequest *r, int id) {
     const DiskPartInfo *p = r->part ? own_part(r->disk, r->part) : NULL;
     char letter[2] = { drive_letter(r->letter), 0 };
     Str b = {0};
+    if (r->encrypt && (b.s = malloc(65536)) != NULL) b.cap = 65536;      /* no realloc, so no copy of the password stays behind */
     envelope(&b, id, "plan");
     k_str(&b, "op", disk_op_word(r->op));
     disk_object(&b, "disk", r->disk);
@@ -1201,6 +1227,7 @@ char *disk_request_json(const DiskRequest *r, int id) {
         k_str(&b, "label", r->label);
         k_bool(&b, "full", r->full);
         if (r->cluster) k_num(&b, "cluster", r->cluster);
+        if (r->encrypt) k_str(&b, "password", r->password);
         break;
     case DISK_OP_LABEL:
         k_str(&b, "label", r->label);
