@@ -344,13 +344,27 @@ static void read_root(Root *r) {
 }
 
 /* One changed path: a file, a folder that is new or has a new name, or something that is gone. */
+/* A folder between the root and the path is hidden. The walk does not go into it. */
+static bool in_hidden(const Root *r, const wchar_t *path) {
+    wchar_t up[LIB_PATH], next[LIB_PATH], api[LIB_PATH + 16];
+    PlatStat st;
+    size_t top = wcslen(r->path);
+    if (!path_parent(path, up, LIB_PATH)) return false;
+    while (wcslen(up) > top) {
+        path_for_api(api, countof(api), up);
+        if (plat_stat(api, &st) && (st.attrs & (PLAT_ATTR_HIDDEN | PLAT_ATTR_SYSTEM))) return true;
+        if (!path_parent(up, next, LIB_PATH)) break;
+        wcscpy(up, next);
+    }
+    return false;
+}
+
 static void read_change(Root *r, const wchar_t *path) {
     wchar_t api[LIB_PATH + 16];
     PlatStat st;
     path_for_api(api, countof(api), path);
     if (!plat_stat(api, &st)) { drop_below(r, path); return; }
-    /* a folder above that is hidden or a link: the walk does not go there */
-    if (st.attrs & (PLAT_ATTR_HIDDEN | PLAT_ATTR_SYSTEM)) { drop_below(r, path); return; }
+    if ((st.attrs & (PLAT_ATTR_HIDDEN | PLAT_ATTR_SYSTEM)) || in_hidden(r, path)) { drop_below(r, path); return; }
     if (st.attrs & PLAT_ATTR_DIRECTORY) {
         if (st.attrs & PLAT_ATTR_REPARSE_POINT) { r->dirty_all = true; return; }
         Walk w = { .root = r };
