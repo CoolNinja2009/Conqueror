@@ -404,6 +404,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_timeline.c`, `shaders/timeline*.glsl` | Git strip, lens, peek card, graph, menu, `:timeline`, search, file history, Git tools, local drafts, edit review, temporary tabs and Back to latest |
 | `ui_gitdiff.c` | Commit comparisons, visible file rows, unified, split and word diffs, read-only snapshots, path search, image previews and media playback via `git_query` |
 | `gitedit.c` | Commit previews, history replay, line staging, merge results, repository management, hosting, Undo and Redo, recovery refs and historical copies (`tests/test_gitedit.c`) |
+| `tools/make_orientation_fixture.py` | Makes JPEG photos with each EXIF orientation. `bare_picture` in Bare turns them (`src/orient.h`, `src/picture.c`) |
 | `tools/make_git_fixture.ps1` | Makes a disposable Git repository under %TEMP% (authors, merge, tags, upstream, uncommitted changes; `-Commits`) |
 | `term.c`, `ui_term.c` | The terminal model and the terminal pane (ConPTY) |
 | `hashes.c`, `ui_hashes.c` | File hashes on a worker, and the Hashes sheet |
