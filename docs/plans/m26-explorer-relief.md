@@ -1,6 +1,8 @@
 # Milestone 26: less work and less memory for File Explorer
 
-Status: design, not approved yet. Windows only.
+Status: the separate folder windows of stage 1 are built. The change reports of stage 1 and stages 2 to 4 are open. Windows only.
+
+The owner prefers a full replacement of the Windows shell (section 8), if a test shows much less memory and CPU time.
 
 The owner wants Conqueror to do most of the background work of File Explorer in a very cheap way, and to free much of the
 memory that Explorer holds.
@@ -101,10 +103,13 @@ the result here. The memory keeper is then the main part.
 | 1, second run | 111 MB | 112 MB | 210 to 212 MB | 159 to 155 | No |
 
 - The process of the window uses up to 135 MB while it exists. In two cases it ended less than 60 s after the close.
-- Not tested: the time until the watch hides a window, `/select,` and a click in the Control Panel. The next fault prevented it.
-- **Fault: the watch stops to work when Explorer restarts.** `watch_start` in `fm_helper.c` makes the `IShellWindows` object and the event
-  connection one time. They belong to the old Explorer process. After a restart, a Win+E window stayed open, with the option on and off.
-  On `TaskbarCreated`, call `watch_stop` and `watch_start`. Repair this before the memory keeper, because the keeper restarts Explorer.
+- With the option on, a Win+E window was visible for 17 to 21 ms. `/select,` and the Control Panel window worked. Not tested: a click
+  inside the Control Panel.
+- **Fault, repaired: the watch stopped to work when Explorer restarted.** The `IShellWindows` object and its events belong to the old
+  process. The message `TaskbarCreated` did not come to the helper in 28 s after a real restart. The helper now waits on the handle of the
+  taskbar process (`shell_follow`), without CPU time. After the end of that process it connects again. In a real restart this took 1 s.
+- Built: `plat_fm_set_separate` saves the earlier value (`SeparateBefore`) and turns the option on together with the watch. A later choice
+  of the user stays. The undo runs when the watch goes off and at the uninstall.
 - The CPU time of Explorer has no value for a quiet PC yet. Builds and tests ran during each sample.
 
 **Which programs.** When the watch catches a window, it writes one log line with the foreground program and the parent of each
@@ -264,5 +269,6 @@ Each stage ends with its tests and a commit, and is useful without the next one.
 3. Stage 3: drives, then the desktop folder if its measurement passes.
 4. Stage 4: game mode.
 
-A full Windows shell needs its own plan. Stage 4 gives the first facts for it: what stops when Explorer is away, and how much memory
-the PC gets back. Stages 1 to 3 do not remove the taskbar and the desktop from Explorer.
+A full Windows shell needs its own plan. First test a bare shell in a separate Windows account. Continue only when it saves 120 MB of RAM
+or more, and when Settings, Store apps and notifications work or have a good substitute. On 2026-12-23, Explorer, Start, the search window
+and the flyouts used 203 MB of RAM together, so this is the most that a new shell can save. Stages 1 to 3 do not remove the taskbar and the desktop from Explorer.

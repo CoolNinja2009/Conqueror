@@ -526,7 +526,7 @@ static void startup(void) {
         }
         divider();
         if (toggle(BARE_ID("set_fm_watch"), "Catch File Explorer windows",
-                   "Moves Win+E and File Explorer folder windows here, for Windows builds that ignore the Win+E setting.",
+                   "Moves Win+E and File Explorer folder windows here. The memory they use comes back when they close.",
                    ui_fm_option(0), fm_ok))
             ui_fm_set_option(0, !ui_fm_option(0));
         divider();

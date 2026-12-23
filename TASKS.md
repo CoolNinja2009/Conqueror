@@ -981,3 +981,12 @@ Owner request, 2026-12-23. The plan is `docs/plans/m25-storage-graph.md`.
 - [x] `[claude]` **Storage graph.** The strip, the drop-down with the Git timeline, the large view, the record, the commands and the settings.
 - [ ] `[claude]` **Checks on Linux.** Build `master` in the Arch VM, run the tests and look at captures.
 - [ ] `[claude]` **Checks with a real record.** Look at the solid line, "Removed" and the daily record after some days of use.
+
+### Milestone 26: Less work for File Explorer
+
+Owner request, 2026-12-23. The plan is `docs/plans/m26-explorer-relief.md`.
+
+- [x] `[claude]` **Separate folder windows.** The Windows option with its undo, and a watch that connects again after a restart of Explorer.
+- [ ] `[claude]` **CPU time on a quiet PC.** Measure Explorer for 10 minutes when no build or test runs.
+- [ ] `[claude]` **Test of a bare shell.** In a separate Windows account. The owner must approve the account first. It decides about the full shell.
+- [ ] `[claude]` **Change reports, memory keeper, drives, game mode.** Wait for the result of the shell test.
