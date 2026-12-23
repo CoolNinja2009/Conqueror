@@ -322,6 +322,13 @@ static void files(void) {
                 ui_seeds_set_guard(!ui_seeds_guard());
             divider();
 #endif
+            const int places = ui_seeds_places();
+            if (places) {
+                char help[120];
+                snprintf(help, sizeof help, places == 1 ? "Conqueror also looks in %d folder that you chose." : "Conqueror also looks in %d folders that you chose.", places);
+                if (action(BARE_ID("set_seeds_places"), "Folders with sources of seeds", help, "Clear")) ui_seeds_clear_places();
+                divider();
+            }
         }
         static const char *const units[] = { "1 KB = 1,000 bytes", "1 KB = 1,024 bytes" W_AS_EXPLORER };
         int u = choice("set_units", "Sizes", "Decimal reads 2 TB for a 2 TB drive" W_COUNTS,

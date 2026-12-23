@@ -432,6 +432,23 @@ The key is `vol:<volume>`, `dir:<volume>:<file id>` or `pc`. The times are Unix 
 
 ---
 
+## Seeds (`seeds/seeds.db`)
+
+Seeds have their own database in the state folder, because the helper `ConquerorSeeds` writes to it when Conqueror is closed.
+`src/seeds.c` owns it. The plan is `docs/plans/m26-seeds.md`. `seeds-copy.db` is the last good backup. Never delete these files while seeds
+exist: they hold the sources and the checksums.
+
+- **seeds**: one row for each seed, with its state, path, size, date, SHA-256, the SHA-256 of each 4 MB block and the file ID.
+- **sources** (`seed`, `kind`, `state`, `place`, `item`): a copy (1), an item of an archive (2) or a link (3), in the order of use.
+- **roots**: the folders that Conqueror registered for the Cloud Files API (Windows).
+- **jobs**: the work that the window gives to the helper, with progress and result.
+- **events**: the activity log.
+- **settings**: "Shrink seeds again", "Protect the sources of seeds" and the free space that must stay.
+
+The folders that the user chose for sources are in `state.db`, in the setting `seeds.places`.
+
+---
+
 ## Scope note: other SQLite tables in `PRODUCT_SPEC.md`
 
 `PRODUCT_SPEC.md` also calls for a per-user fallback filename index (`search_roots` / `fallback_entries`) and cached recursive folder sizes (`folder_sizes`). Keeping those rebuildable tables in a separate `cache.db` (with its own `schema_migrations`) is recommended so users or low-disk cleanup can purge caches independently of `state.db`.
