@@ -25,8 +25,9 @@ The desktop was back 0.6 s after the restart. `ConquerorOpen.exe --background` u
   open at that time. Thus one folder window probably costs about 150 MB until the next restart. We did not see the window itself.
 - **A restart alone does not last.** The next folder window brings the memory back. The first job is to keep these windows out of the
   shell process.
-- The default file manager setting does not prevent this. Explorer still builds a full window for a program that starts
-  `explorer.exe <folder>`. The watch then hides and closes it.
+- The default file manager setting does not prevent this. A window that opens through the shell (for example, the fallback of our
+  launcher) is built in the shell process. A program that starts `explorer.exe <folder>` gets a separate process from Windows already,
+  with each value of the option in section 5.1 (measured).
 - Most of the CPU time of Explorer was in its thread `ChangeNotify`, while tests of Conqueror ran. In 12 s without tests it used
   almost no CPU time. A longer sample on a quiet PC is necessary.
 
@@ -90,6 +91,21 @@ Test it first, with a new Explorer process each time. Use it only when all of th
 `launched_by_explorer` in `fm_helper.c` compares the parent of the launcher only with the shell process. Change it to accept each
 `explorer.exe` of the session, or a click in the Control Panel opens a new window. If the test fails, leave the option as it is and write
 the result here. The memory keeper is then the main part.
+
+**Results on 2026-12-23** (one Libraries window through the launcher, open for 6 s, read about 15 to 25 s after the close):
+
+| `SeparateProcess` | RAM before | RAM after | Private bytes | Threads | Window code in the shell process |
+|---|---|---|---|---|---|
+| 0 | 104 MB | 144 MB | 204 to 260 MB | 153 to 194 | Yes |
+| 1 | 99 MB | 102 MB | 199 to 203 MB | 171 to 171 | No |
+| 1, second run | 111 MB | 112 MB | 210 to 212 MB | 159 to 155 | No |
+
+- The process of the window uses up to 135 MB while it exists. In two cases it ended less than 60 s after the close.
+- Not tested: the time until the watch hides a window, `/select,` and a click in the Control Panel. The next fault prevented it.
+- **Fault: the watch stops to work when Explorer restarts.** `watch_start` in `fm_helper.c` makes the `IShellWindows` object and the event
+  connection one time. They belong to the old Explorer process. After a restart, a Win+E window stayed open, with the option on and off.
+  On `TaskbarCreated`, call `watch_stop` and `watch_start`. Repair this before the memory keeper, because the keeper restarts Explorer.
+- The CPU time of Explorer has no value for a quiet PC yet. Builds and tests ran during each sample.
 
 **Which programs.** When the watch catches a window, it writes one log line with the foreground program and the parent of each
 `explorer.exe` that is not the shell. This is a hint, not a proof. It shows if a part of Conqueror is the cause. We cannot change
