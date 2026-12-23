@@ -1,11 +1,12 @@
 //! `image_verify` and `image_compare`.
 use std::sync::Mutex;
 
+use md5::Digest;
 use serde_json::{json, Value};
 
 use super::cqimg::{self, BLOCK};
 use super::make::{add_range, each_block, Meter, Source};
-use super::{hex, Hole, Shared, Spec};
+use super::{hex, Hole, Image, Shared, Spec};
 use crate::dev::Dev;
 use crate::job::{Fail, Job};
 
@@ -23,6 +24,9 @@ pub fn verify(job: &Job, spec: &Spec) -> Result<Value, Fail> {
     let block = u64::from(BLOCK);
     let count = size.div_ceil(block);
     let faults: Mutex<(u64, Vec<(u64, String)>)> = Mutex::default();
+    if let Some((image, md5)) = other.as_ref().and_then(|o| Some((o, o.md5()?))) {
+        return with_md5(job, &**image, md5);
+    }
     let mut meter = Meter::new(job, "check", size);
     each_block(job, &mut meter, count, |i| {
         let len = (size - i * block).min(block);
@@ -52,6 +56,37 @@ pub fn verify(job: &Job, spec: &Spec) -> Result<Value, Fail> {
         job.row(json!({"block": i, "offset": i * block, "text": text, "file": file(i)}));
     }
     Ok(json!({"result": if bad == 0 { "ok" } else { "damaged" }, "blocks": count, "bad": bad, "uuid": cq.map(|c| hex(&c.head().uuid))}))
+}
+
+/// An image with the MD5 of the disk: all of it in one row.
+fn with_md5(job: &Job, image: &dyn Image, md5: [u8; 16]) -> Result<Value, Fail> {
+    let (size, block) = (image.size(), u64::from(BLOCK));
+    let mut meter = Meter::new(job, "check", size);
+    let mut sum = md5::Md5::new();
+    let mut buf = vec![0; BLOCK as usize];
+    let mut bad = 0u64;
+    let mut at = 0;
+    while at < size {
+        job.alive()?;
+        let part = &mut buf[..(size - at).min(block) as usize];
+        match image.read_at(at, part) {
+            Ok(()) => sum.update(&*part),
+            Err(e) => {
+                bad += 1;
+                if bad <= MOST_FAULTS as u64 {
+                    job.row(json!({"block": at / block, "offset": at, "text": e.to_string(), "file": null}));
+                }
+            }
+        }
+        at += part.len() as u64;
+        meter.at(at);
+    }
+    let same = bad == 0 && sum.finalize()[..] == md5;
+    if bad == 0 && !same {
+        bad = 1;
+        job.row(json!({"block": null, "offset": null, "text": "The MD5 of the disk isn't the one that the image tells.", "file": null}));
+    }
+    Ok(json!({"result": if same { "ok" } else { "damaged" }, "blocks": size.div_ceil(block), "bad": bad, "uuid": null, "md5": same}))
 }
 
 /// The ranges where the image and the source differ. What the image left out as unused does not count.

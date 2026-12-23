@@ -16,18 +16,23 @@ use crate::job::{Fail, Job};
 
 pub mod browse;
 pub mod chain;
+pub mod clonezilla;
 pub mod cqimg;
 pub mod diff;
+pub mod ewf;
 pub mod iso;
 pub mod make;
 pub mod ops;
 pub mod out;
+pub mod packed;
+pub mod partclone;
 pub mod protect;
 pub mod prune;
 pub mod qcow2;
 pub mod raw;
 pub mod source;
 pub mod udf;
+pub mod vdi;
 pub mod vdisk;
 pub mod verify;
 pub mod vhd;
@@ -71,6 +76,10 @@ pub trait Image: Dev {
     }
     /// Some for a Conqueror image: it has the hash of each block, and the images that it needs.
     fn chained(&self) -> Option<&cqimg::CqImage> {
+        None
+    }
+    /// The MD5 of the whole disk that the image tells.
+    fn md5(&self) -> Option<[u8; 16]> {
         None
     }
 }
@@ -301,6 +310,9 @@ pub mod fault {
 
 /// The format of a file, from its content. A raw image has no sign of its own: it needs `format` or a known ending.
 pub fn detect(path: &Path) -> Result<&'static str, Fail> {
+    if clonezilla::is(path) {
+        return Ok("clonezilla");
+    }
     let src = Src::open(path, false)?;
     let size = src.size();
     let head = src.vec(0, size.min(512) as usize)?;
@@ -316,6 +328,15 @@ pub fn detect(path: &Path) -> Result<&'static str, Fail> {
     if head.starts_with(b"QFI\xfb") {
         return Ok("qcow2");
     }
+    if head.starts_with(ewf::MAGIC) {
+        return Ok("ewf");
+    }
+    if vdi::is(&head) {
+        return Ok("vdi");
+    }
+    if partclone::is(path) {
+        return Ok("partclone");
+    }
     if size >= 512 && src.vec(size - 512, 8)? == b"conectix" {
         return Ok("vhd");
     }
@@ -327,13 +348,13 @@ pub fn detect(path: &Path) -> Result<&'static str, Fail> {
         "img" | "dd" | "raw" => Ok("raw"),
         "iso" => Ok("iso"),
         "cqimg" => Err(damaged("the file is not a Conqueror image")),
-        "vhd" | "vhdx" | "vmdk" | "qcow2" => Err(damaged("the start of the file is wrong")),
+        "vhd" | "vhdx" | "vmdk" | "qcow2" | "vdi" | "e01" => Err(damaged("the start of the file is wrong")),
         _ => Err(Fail::unsupported("Conqueror can't tell the format of this file.")),
     }
 }
 
 pub fn format_name(name: &str) -> Result<&'static str, Fail> {
-    ["cqimg", "raw", "vhd", "vhdx", "vmdk", "qcow2", "iso"].into_iter().find(|f| *f == name).ok_or_else(|| Fail::protocol("Unknown format."))
+    ["cqimg", "raw", "vhd", "vhdx", "vmdk", "qcow2", "iso", "vdi", "ewf", "partclone", "clonezilla"].into_iter().find(|f| *f == name).ok_or_else(|| Fail::protocol("Unknown format."))
 }
 
 /// Opens an image for reading.
@@ -354,6 +375,10 @@ pub fn open_as(path: &Path, format: &str, password: Option<&str>, direct: bool) 
         "vhdx" => Box::new(vhdx::Vhdx::open(Src::open(path, direct)?)?),
         "vmdk" => Box::new(vmdk::Vmdk::open(path, direct)?),
         "qcow2" => Box::new(qcow2::Qcow2::open(Src::open(path, direct)?)?),
+        "vdi" => Box::new(vdi::Vdi::open(Src::open(path, direct)?)?),
+        "ewf" => Box::new(ewf::Ewf::open(path, direct)?),
+        "partclone" => Box::new(partclone::Partclone::open(path, direct)?),
+        "clonezilla" => Box::new(clonezilla::Clonezilla::open(path, direct)?),
         _ => return Err(Fail::protocol("Unknown format.")),
     })
 }

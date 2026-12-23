@@ -34,6 +34,10 @@ work on files. For a disk as the source it needs the rights of a read.
 | `vhdx` | yes | yes | fixed and dynamic, 512 and 4096 bytes. A log that is not empty is replayed in memory. Differencing files: `unsupported` |
 | `vmdk` | yes | no | monolithic sparse, flat with a descriptor, stream-optimized |
 | `qcow2` | yes | no | versions 2 and 3, zlib and zstd clusters. A backing file, encryption or an external data file: `unsupported` |
+| `vdi` | yes | no | VirtualBox, version 1.1, dynamic and fixed. A snapshot or another disk that needs a parent: `unsupported` |
+| `ewf` | yes | no | EWF version 1 (`.E01`, `.E02` …), with the checksum of each chunk. `.Ex01`, `.L01` and `.s01`: no |
+| `partclone` | yes | no | One volume without a partition table: image versions 0001 and 0002, not packed, gzip or zstd, in one file or split (`.aa`, `.ab` …) |
+| `clonezilla` | yes | no | A folder of Clonezilla as one disk with 512-byte sectors |
 | `iso` | yes | `iso_make` | ISO 9660 with Joliet or Rock Ridge, and UDF 1.02 to 2.60 (`disk/src/image/udf.rs`). When a disc has both, UDF is read. UDF with a virtual or a sparable partition (CD-RW, packet writes): `unsupported` |
 
 The program finds the format from the content and not from the name. A raw file is a raw image only when `format` says so or its name has a known ending.
@@ -69,6 +73,22 @@ The values of a chain in the header. An image from before they were there has ze
   a prefix of 4 bytes for the kind and the number of the block (u64). The additional data is the UUID of the image and the number. The header is
   additional data of the index. Each image has its own salt, so a key never makes two images. A wrong password gives `password`.
 - An image without its trailer is not complete: `damaged`, with a text that says so.
+
+## Images of other programs
+
+The path of `vdi`, `ewf` and `partclone` is a file; for a set of files it can be any of them. The path of `clonezilla` is the folder. It can also be one of the files `clonezilla-img`, `parts` or
+`disk` in it, or `<disk>-pt.sf`. A folder with more than one disk gives the error `choose`, and the text has the names of the `-pt.sf` files.
+
+- **Operations.** `image_info`, `image_list`, `image_extract`, `image_verify`, `image_compare`, `image_diff` and `image_make` (conversion) work. ConquerorDiskWrite refuses these four formats with `unsupported`: convert
+  the image first.
+- **`meta`.** `ewf`: `md5`, `sha1` (hex or null). `partclone`: `fs`, `used` (bytes), `checks` (false: the image has no checksums that Conqueror can compare). `clonezilla`: `name`, `partitions` (`name`, `start`, `length`, `fs`) and
+  `without` (`name`, `start`, `text`): partitions whose content is not in the folder, or is in a form that Conqueror does not read (LVM, ntfsclone, partimage, bzip2, xz, lz4 and others).
+- **A partition in `without`** gives an error when something reads it, and not zeros. So a conversion of the disk stops, `image_verify` tells "damaged", and the other partitions still open. Show the list to the user.
+- **`image_verify`** of an `ewf` with an MD5 also compares the MD5 of the disk. `done` has `md5` (true, false), and a wrong one is a row with `block` and `offset` null. Without a stored MD5, `done` has no `md5`.
+- **Old images of partclone** (0001) have a weak checksum: it covers only the first byte of each block. gzip and zstd have their own checksum, and Conqueror compares it when a read comes to the end of the file.
+- **Speed.** A gzip or zstd file has no index. The first read of a place reads the file up to there. zstd starts again from the start of the file for a read back, so the file list of a large zstd image can take
+  minutes, and a stop waits for the end of the current read. A conversion reads in one pass.
+- **Logical partitions.** Clonezilla keeps their places only as text. Conqueror makes the chain of their tables new, so these sectors are not a copy.
 
 ## Chains of images
 
@@ -142,7 +162,7 @@ A `source` that is a disk has two more members, for `image_make` and `image_comp
 - `vdisk_resize` is the one operation that writes to an existing file. It locks the file against other programs, and writes nothing before all checks pass.
 - `image_make` with an image as the source is the conversion (114, 115). A `cqimg` source with "not used" blocks gives zeros in the other formats.
 - `progress`: `phase` ("write", "check"; the read and the write are one phase), `done`, `total`, `rate`, `left_ms`. `read_say` with `pause` and `resume` works for `image_make`.
-- More codes: `base`, `parent_gone`, `parent_changed`, `locked`, `read`, `changed`, `exists`, `no_space`, `too_large`, `password` (needed or wrong), `damaged`, `in_use`.
+- More codes: `base`, `parent_gone`, `parent_changed`, `choose`, `locked`, `read`, `changed`, `exists`, `no_space`, `too_large`, `password` (needed or wrong), `damaged`, `in_use`.
 - `sector` and `size` of a target follow the source. VHD gives `unsupported` for a source with sectors of 4096 bytes.
 
 ### `image_join`
@@ -153,7 +173,8 @@ chain. It never changes an old file. The caller can remove the joined images aft
 
 ### `image_prune_plan` and `image_prune`
 
-The plan changes nothing. It looks at the `.cqimg` files of `folder` without a password. A rule with 0 is off. Without a rule, all images stay, so the plan is also a list of the images of a folder.
+The plan changes nothing. It looks at the `.cqimg` files of `folder` without a password. A rule with 0 is off. Without a rule, each point in time stays, so the plan is also a list of the images of a folder.
+Only an image that a joined image in the folder stands for goes (`remove`), also without a rule: the same point in time is there two times.
 
 - `last`: the newest N images. `days`, `weeks`, `months`: the newest image of each of the last N days, weeks (from Monday) and months that have an image. An image stays when one rule keeps it.
   `utc_offset`: minutes from UTC to the time of the user, for the start of a day.
