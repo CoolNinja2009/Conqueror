@@ -16,6 +16,7 @@
 #include "plat/plat_fileop.h"
 #include "vedit.h"
 #include "ui_safety.h"
+#include "ui_seeds.h"
 
 #define LISTED 8   /* names shown in the conflict sheet and in a report of what failed */
 
@@ -294,6 +295,7 @@ static void job_clear(void) {
 static bool job_start_checked(JobWhat what, wchar_t **paths, const wchar_t *const *dirs, const wchar_t *const *names,
                               int n, OpsConflict how, uint32_t tab, const OpsId *expected, OpsId destination) {
     bool move = what == DO_MOVE || what == DO_UNDO_MOVE;
+    if (move) ui_seeds_let_go((const wchar_t *const *)paths, n);
     OpsJob *j = ops_transfer_checked((const wchar_t *const *)paths, dirs, names, n, move, how, owner(), app_wake,
                                      expected, destination);
     if (!j) {
@@ -835,7 +837,47 @@ static void pane_sheet(void) {
     }
 }
 
+/* The files that Replace overwrites can be sources of seeds: the question of ui_seeds.c comes first, and the paste after its answer. */
+typedef struct Held {
+    wchar_t **paths, dest[ADDR_MAX];
+    OpsId *ids, destination;
+    int n;
+    bool move, from_cut;
+    uint32_t seq, tab;
+} Held;
+static void held_free(void *ctx) {
+    Held *h = ctx;
+    free_list(h->paths, h->n);
+    free(h->ids);
+    free(h);
+}
+static void held_go(void *ctx) {
+    Held *h = ctx;
+    const uint32_t a = plat_attrs(h->dest);
+    if (ui_xfer_busy() || ui_ops_busy()) app_toast("Another operation is running, so nothing was replaced.");
+    else if (a == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY)) app_toast("That folder is gone. Nothing was changed.");
+    else paste_start(h->paths, h->n, h->move, h->from_cut, h->seq, h->dest, h->tab, OPS_REPLACE, h->ids, h->destination);
+    held_free(h);
+}
+static bool replace_asks(void) {
+    wchar_t **over = calloc((size_t)(Q.count ? Q.count : 1), sizeof *over), p[ADDR_MAX];
+    Held *h = calloc(1, sizeof *h);
+    for (int i = 0; over && i < Q.count; i++) if (path_join(p, ADDR_MAX, Q.dest, path_leaf(Q.paths[i]))) over[i] = w_dup(p);
+    bool asks = false;
+    if (over && h) {
+        *h = (Held){ .paths = Q.paths, .ids = Q.ids, .destination = Q.destination, .n = Q.count, .move = Q.move, .from_cut = Q.from_cut, .seq = Q.seq, .tab = Q.tab };
+        wcscpy(h->dest, Q.dest);
+        asks = ui_seeds_asks((const wchar_t *const *)over, Q.count, UI_SEEDS_REPLACE, held_go, held_free, h);
+        if (!asks) ui_seeds_let_go((const wchar_t *const *)over, Q.count);
+    }
+    if (over) free_list(over, Q.count);
+    if (asks) { Q.paths = NULL; Q.ids = NULL; Q.count = 0; }
+    else free(h);
+    return asks;
+}
+
 static void question_answer(OpsConflict how) {
+    if (how == OPS_REPLACE && replace_asks()) { question_close(); return; }
     uint32_t a = plat_attrs(Q.dest);
     if (a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY))
         paste_start(Q.paths, Q.count, Q.move, Q.from_cut, Q.seq, Q.dest, Q.tab, how, Q.ids, Q.destination);
@@ -1060,6 +1102,12 @@ void ui_xfer_update(void) {
     if (!ops_finished(X.job, &r)) { bare_wake_in(0.1f); return; }
     ui_sizes_after_ops();
     bool copy = X.what == DO_COPY, move = X.what == DO_MOVE;
+    for (int i = 0; (move || X.what == DO_UNDO_MOVE) && i < X.count; i++) {   /* seeds and their sources have new places */
+        const wchar_t *now = NULL;
+        wchar_t was[ADDR_MAX];
+        if (ops_item(X.job, i, &now, NULL, NULL) == OPS_ITEM_DONE && now && X.from_dir && X.from_dir[i] && X.from_name && X.from_name[i] &&
+            path_join(was, ADDR_MAX, X.from_dir[i], X.from_name[i])) ui_seeds_moved(was, now);
+    }
     const char *verb = copy ? "copied" : X.what == DO_UNDO_COPY ? "removed" : "moved";
     char title[200];
     if (move && X.from_cut && r.done == r.count) clip_moved(X.seq, owner());   /* can't be pasted a second time */
@@ -1143,8 +1191,11 @@ void ui_undo(void) {
     }
     case UNDO_RENAME: {
         u8_from_w(name, sizeof name, u->back_name[0], -1);
+        ui_seeds_let_go((const wchar_t *const *)u->now, 1);
         uint32_t e = ok && ok[0] ? ops_rename(u->now[0], u->back_name[0]) : PLAT_ERR_FILE_NOT_FOUND;
         if (!e) {
+            wchar_t up[ADDR_MAX], back[ADDR_MAX];
+            if (path_parent(u->now[0], up, ADDR_MAX) && path_join(back, ADDR_MAX, up, u->back_name[0])) ui_seeds_moved(u->now[0], back);
             app_toast("Renamed back to \"%s\"", name);
             if (t && !tab_searching(t)) tab_select_soon(t, name);
             else if (t) tab_reload(t, true);
@@ -1162,7 +1213,12 @@ void ui_undo(void) {
         int back = 0;
         if (names && errs) {
             for (int i = 0; i < u->count; i++) names[i] = ok[i] ? u->back_name[i] : NULL;
+            ui_seeds_let_go((const wchar_t *const *)u->now, u->count);
             back = rename_apply((const wchar_t *const *)u->now, names, u->count, errs, NULL);
+            for (int i = 0; i < u->count; i++) {
+                wchar_t up[ADDR_MAX], was[ADDR_MAX];
+                if (names[i] && !errs[i] && path_parent(u->now[i], up, ADDR_MAX) && path_join(was, ADDR_MAX, up, names[i])) ui_seeds_moved(u->now[i], was);
+            }
         }
         int left = u->count - back;
         if (back && !left) app_toast(back == 1 ? "Restored 1 item." : "Restored %d items.", back);
@@ -1389,8 +1445,8 @@ static void transfer_panel(void) {
     bool running = X.job && (bare_time() - X.started > 0.4 || X.cancelling);
     bool archives = ui_arc_panel_wanted();
     bool videos = ui_vedit_panel_wanted();   /* the exports of the video editor */
-    bool instant = ui_instant_panel_wanted();
-    if (!running && !R.open && !archives && !videos && !instant) {
+    bool instant = ui_instant_panel_wanted(), seeds = ui_seeds_panel_wanted();
+    if (!running && !R.open && !archives && !videos && !instant && !seeds) {
         ui_arc_panel();   /* draws nothing yet; keeps the wake for a job that shows soon */
         return;
     }
@@ -1412,6 +1468,7 @@ static void transfer_panel(void) {
                 .gap = 10, .passthrough = true) {
         ui_arc_panel();   /* archive jobs share the panel, above a file transfer */
         ui_vedit_panel();   /* the video exports too (ui_vedit_export.c) */
+        ui_seeds_panel();     /* the work for the seeds (ui_seeds.c) */
         ui_instant_panel();   /* and the copies whose files are ready before their bytes (ui_instant.c) */
         if (running || R.open)
         bare_column(.id = BARE_ID("xfer_panel"), .width = 380, .padding = 16, .gap = 9, .radius = L.liquid ? 20.0f : 8.0f,

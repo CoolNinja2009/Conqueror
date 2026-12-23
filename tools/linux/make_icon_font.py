@@ -10,6 +10,7 @@ The icons fill 80% of their square, and those of Segoe fill all of it. So they g
 import json, os, sys
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.cu2quPen import Cu2QuPen
+from fontTools.pens.reverseContourPen import ReverseContourPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
@@ -70,6 +71,25 @@ def draw(code, name):
     return pen.glyph()
 
 
+def leaf():
+    """0xE8BE, the leaf of the seeds: our own drawing, because the free icons have none with this shape. Units of a 20 x 20 grid, y down."""
+    def outline(pen, d):
+        pen.moveTo((10, 2.1 + d * 1.35))
+        pen.curveTo((13.6 - d * .8, 4.7 + d), (15.5 - d, 7.6), (15.5 - d, 10.2))
+        pen.curveTo((15.5 - d, 13.1), (13.3 - d * .5, 15.2 - d), (10, 15.2 - d))
+        pen.curveTo((6.7 + d * .5, 15.2 - d), (4.5 + d, 13.1), (4.5 + d, 10.2))
+        pen.curveTo((4.5 + d, 7.6), (6.4 + d * .8, 4.7 + d), (10, 2.1 + d * 1.35))
+        pen.closePath()
+    k, pen = UPEM / 20 * SCALE, TTGlyphPen(None)
+    off = UPEM * (1 - SCALE) / 2
+    to = (k, 0, 0, -k, off, UPEM - off)
+    outline(TransformPen(Cu2QuPen(pen, 1.0), to), 0)
+    outline(TransformPen(ReverseContourPen(Cu2QuPen(pen, 1.0)), to), 1.0)
+    stem = TransformPen(pen, to)
+    stem.moveTo((9.5, 8.5)); stem.lineTo((10.5, 8.5)); stem.lineTo((10.5, 17.9)); stem.lineTo((9.5, 17.9)); stem.closePath()
+    return pen.glyph()
+
+
 glyphs = {".notdef": TTGlyphPen(None).glyph(), "space": TTGlyphPen(None).glyph()}
 cmap = {32: "space"}
 for code, name in sorted(ICONS.items()):
@@ -77,6 +97,7 @@ for code, name in sorted(ICONS.items()):
     if g:
         glyphs["uni%04X" % code] = g
         cmap[code] = "uni%04X" % code
+glyphs["uniE8BE"], cmap[0xE8BE] = leaf(), "uniE8BE"
 fb = FontBuilder(UPEM, isTTF=True)
 fb.setupGlyphOrder(list(glyphs))
 fb.setupCharacterMap(cmap)

@@ -11,6 +11,7 @@
 #include "seedpack.h"
 #include "seedserve.h"
 #include "seedsrc.h"
+#include "seedview.h"
 #include "test.h"
 #include "util.h"
 #include <stdlib.h>
@@ -615,6 +616,109 @@ TEST(it_finds_sources) {
     CHECK(other(L"--read", L"game" FX_SEP L"data" FX_SEP L"one.bin", NULL, 1) == 0 && other(L"--read", L"game" FX_SEP L"data" FX_SEP L"twin.bin", NULL, 1) == 0);
 }
 
+/* ---- the model of the window (seedview.h), with the service of this test ---- */
+static const SeedView *view_until(bool (*good)(const SeedView *v)) {
+    for (int i = 0; i < 500; i++) {
+        const SeedView *v = seedview_now();
+        if (v && good(v)) return v;
+        plat_sleep(20);
+    }
+    const SeedView *v = seedview_now();
+    for (int i = 0; v && i < v->n; i++) {
+        printf("  %ls state %d\n", v->seed[i].path, (int)v->seed[i].state);
+        for (int k = 0; k < v->seed[i].nsrc; k++) printf("    %ls state %d\n", v->seed[i].src[k].place, (int)v->seed[i].src[k].state);
+    }
+    for (int i = 0; v && i < v->nroot; i++) printf("  root %ls\n", v->root[i]);
+    CHECK(false);
+    return NULL;
+}
+static bool one_safe(const SeedView *v) { return v->count[SEED_SAFE] == 1 && v->n == 1 && v->seed[0].state == SEED_ON; }
+static bool one_left(const SeedView *v) { return v->count[SEED_ONE] == 1; }
+static bool is_back(const SeedView *v) { return v->n == 1 && v->seed[0].state == SEED_BACK; }
+static bool moved_all(const SeedView *v) { return v->n == 1 && !wcscmp(path_leaf(v->seed[0].path), L"two.bin") && v->seed[0].nsrc == 2 && v->seed[0].src[0].state == SRC_OK && v->seed[0].src[1].state == SRC_GONE; }
+#ifndef _WIN32
+static bool at_risk(const SeedView *v) { return v->count[SEED_RISK] == 1; }
+#endif
+static wchar_t *moved_to(const wchar_t *rel) { static wchar_t p[LONG]; at(p, rel); return p; }
+
+TEST(the_window_follows) {
+    start_files();
+    make(L"b" FX_SEP L"second.bin", 1, SIZE);
+    wchar_t one[LONG], copy[LONG], second[LONG], a[LONG], b[LONG], none[LONG], p[LONG];
+    at(one, ONE); at(copy, COPY); at(second, L"b" FX_SEP L"second.bin"); at(a, L"a"); at(b, L"b"); at(none, L"else"); at(p, L"x.cqseeds");
+    seedview_start(state, NULL, NULL);
+    SeedSrc src[2] = { copy_of(COPY), copy_of(L"b" FX_SEP L"second.bin") };
+    SeedJob j[2] = { { .kind = JOB_SHRINK, .path = one, .src = src, .nsrc = 2 }, { .kind = JOB_SHRINK, .path = none, .src = src, .nsrc = 1 } };
+    const int64_t group = seedview_add(j, 2);
+    seedsrc_clear(src, 2);
+    CHECK(group && seedview_wait(group, 60000));
+    const SeedView *v = view_until(one_safe);
+    SeedGroup g;
+    CHECK(v && seedview_group(v, group, &g) && g.jobs == 2 && g.ended == 2 && g.failed == 1 && g.gained == SIZE && g.bad && g.bad->fault != FAULT_NONE && g.kind == JOB_SHRINK);
+    CHECK(!seedview_group(v, group + 1000, &g));
+    IS_SEED(ONE);
+    CHECK(seedview_at(v, one, false) && !seedview_at(v, copy, true) && v->bytes[SEED_SAFE] == SIZE);
+#ifdef _WIN32
+    CHECK(seedview_covers(v, a));
+#endif
+    CHECK(!seedview_covers(v, L"") && !seedview_covers(v, NULL));
+    /* the questions before a delete */
+    SeedUse u;
+    bool used[2];
+    const wchar_t *both[] = { copy, second }, *all[] = { a, b }, *folder[] = { b };
+    CHECK(seedview_uses(v, both, 1, &u, used) && u.seeds == 1 && !u.lost && used[0]);
+    CHECK(seedview_uses(v, both, 2, &u, used) && u.lost == 1 && u.bytes == SIZE && u.first && used[0] && used[1]);
+    CHECK(seedview_uses(v, folder, 1, &u, NULL) && u.lost == 1);
+    CHECK(!seedview_uses(v, all, 2, &u, NULL));                          /* the seed goes too */
+    CHECK(seedview_touches(v, copy) && seedview_touches(v, a) && !seedview_touches(v, none));
+    /* no link: no packet */
+    const int64_t id = (int64_t)v->seed[0].id.seed;
+    seedview_export(p, a, &id, 1);
+    SeedExport x = { 0 };
+    for (int i = 0; i < 500 && !seedview_exported(&x); i++) plat_sleep(20);
+    CHECK(x.skipped == 1 && !x.written && plat_attrs(p) == PLAT_ATTR_INVALID);
+    /* Conqueror moves a source and the seed, and tells it */
+    CHECK(seedview_wait(seedview_add(&(SeedJob){ .kind = JOB_LET_GO, .path = second }, 1), 10000));
+    CHECK(other(L"--delete", L"b" FX_SEP L"second.bin", NULL, 1) == 0);
+    CHECK(seedview_wait(seedview_add(&(SeedJob){ .kind = JOB_LOOK }, 1), 10000));
+    view_until(one_left);
+    CHECK(seedview_wait(seedview_add(&(SeedJob){ .kind = JOB_LET_GO, .path = copy }, 1), 10000));
+    fx_dir(L"c");
+    CHECK(other(L"--move", COPY, L"c" FX_SEP L"copy.bin", 2) == 0);
+    CHECK(seedview_wait(seedview_add(&(SeedJob){ .kind = JOB_SEEN, .path = moved_to(L"c" FX_SEP L"copy.bin"), .to = copy }, 1), 10000));
+    CHECK(other(L"--move", ONE, L"a" FX_SEP L"two.bin", 2) == 0);
+    CHECK(seedview_wait(seedview_add(&(SeedJob){ .kind = JOB_SEEN, .path = moved_to(L"a" FX_SEP L"two.bin"), .to = one }, 1), 10000));
+    CHECK(seedview_wait(seedview_add(&(SeedJob){ .kind = JOB_LOOK }, 1), 10000));
+    v = view_until(moved_all);
+    CHECK(v && !wcscmp(v->seed[0].src[0].place, moved_to(L"c" FX_SEP L"copy.bin")));
+    /* the settings */
+    seedview_options((SeedOptions){ .again_days = 7, .guard = false });
+    for (int i = 0; i < 500 && seedsdb_options(D).guard; i++) plat_sleep(20);
+    CHECK(seedsdb_options(D).again_days == 7 && !seedsdb_options(D).guard);
+    seeds_wake(state);
+    plat_sleep(300);
+    /* another program moves the source on its drive */
+    const wchar_t *late = L"d.bin";
+    wchar_t d[LONG];
+    at(d, late);
+    CHECK(seedview_wait(seedview_add(&(SeedJob){ .kind = JOB_LET_GO, .path = moved_to(L"c" FX_SEP L"copy.bin") }, 1), 10000));      /* the options need a moment */
+    CHECK(other(L"--move", L"c" FX_SEP L"copy.bin", late, 2) == 0);
+    CHECK(seedview_wait(seedview_add(&(SeedJob){ .kind = JOB_LOOK }, 1), 10000));
+#ifdef _WIN32
+    CHECK(view_until(one_left) != NULL);                                 /* the drive finds a file by its number */
+#else
+    CHECK(view_until(at_risk) != NULL);
+#endif
+    CHECK(other(L"--move", late, L"c" FX_SEP L"copy.bin", 2) == 0);
+    CHECK(seedview_wait(seedview_add(&(SeedJob){ .kind = JOB_LOOK }, 1), 10000));
+    view_until(one_left);
+    CHECK(seedview_wait(seedview_add(&(SeedJob){ .kind = JOB_BACK, .seed = id }, 1), 60000));
+    view_until(is_back);
+    CHECK(other(L"--read", L"a" FX_SEP L"two.bin", NULL, 1) == 0);
+    seedview_quit();
+    CHECK(!seedview_now());
+}
+
 int main(int argc, char **argv) {
     if (argc == 5) return as_other(argc, argv);
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -625,6 +729,7 @@ int main(int argc, char **argv) {
         { "a_source_is_gone", a_source_is_gone }, { "programs_copy_move_change_and_delete", programs_copy_move_change_and_delete },
         { "the_user_needs_a_source", the_user_needs_a_source }, { "a_new_start_continues", a_new_start_continues },
         { "it_shrinks_again", it_shrinks_again }, { "a_job_stops", a_job_stops }, { "packets", packets }, { "it_finds_sources", it_finds_sources },
+        { "the_window_follows", the_window_follows },
     };
     for (int i = 0; i < countof(all); i++) {
         if (argc == 2 && strcmp(argv[1], all[i].name)) continue;

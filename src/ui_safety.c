@@ -10,6 +10,7 @@
  * The UI thread never waits for them. A restore of a version runs through the transfer engine (ops.h): first the
  * item goes to the Recycle Bin, then the version is copied into its place, and Ctrl+Z undoes both. */
 #include "ui_safety.h"
+#include "ui_seeds.h"
 #include "elevate.h"
 #include "ops.h"
 #include "recover.h"
@@ -1397,7 +1398,7 @@ void ui_safety_sheet(void) {
 
 bool ui_safety_cloud_here(const Tab *t) {
     if (!t || t->kind != LOC_DIR || !t->path || t->arc || t->remote) return false;
-    if (ui_instant_covers(t->path)) return false;   /* our own copy, not a cloud */
+    if (ui_instant_covers(t->path) || ui_seeds_covers(t->path)) return false;   /* our own copy or our seeds, not a cloud */
     if (!S.cloud_dir || plat_path_cmp(S.cloud_dir, t->path)) {
         free(S.cloud_dir);
         S.cloud_dir = w_dup(t->path);
@@ -1409,7 +1410,7 @@ bool ui_safety_cloud_here(const Tab *t) {
 void ui_safety_cloud_mark(const Tab *t, const FsEntry *e) {
     const uint32_t direct = PLAT_ATTR_PINNED | PLAT_ATTR_UNPINNED | PLAT_ATTR_RECALL_ON_DATA_ACCESS |
                             PLAT_ATTR_RECALL_ON_OPEN | PLAT_ATTR_OFFLINE;
-    if (!t || t->arc || t->remote) return;
+    if (!t || t->arc || t->remote || ui_seeds_mark(t, e)) return;
     if (ui_instant_covers(t->path)) {   /* a file of a copy that waits for its bytes (ui_instant.c) */
         if (!(e->attrs & (PLAT_ATTR_RECALL_ON_DATA_ACCESS | PLAT_ATTR_RECALL_ON_OPEN | PLAT_ATTR_OFFLINE))) return;
         bare_stack(.width = 14, .height = 14, .align = BARE_CENTER, .a11y = { .role = BARE_ROLE_IMAGE, .label = "Still copying" }) {

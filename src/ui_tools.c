@@ -19,6 +19,7 @@
 #include "ui_commands.h"
 #include "ui_git.h"
 #include "ui_safety.h"
+#include "ui_seeds.h"
 #include "ui_tags.h"
 #include "util.h"
 #include "plat/plat.h"
@@ -257,6 +258,7 @@ static bool open_tool(Tab *t, Tool kind) {
     ui_clean_close(t);   /* the Clean screen would hide the tool */
     ui_library_close(t);
     ui_games_close(t);
+    ui_seeds_close(t);
     T.tool = kind;
     T.tab = t->uid;
     T.nav = t->nav;
@@ -271,6 +273,7 @@ bool ui_tools_shown(void) {
     if (ui_clean_shown()) return true;    /* the Clean screen (ui_clean.c) */
     if (ui_library_shown()) return true;  /* the media library (ui_library.c) */
     if (ui_games_shown()) return true;    /* the Games view (ui_games.c) */
+    if (ui_seeds_shown()) return true;    /* the Seeds view (ui_seeds.c) */
     Tab *t = active_tab();
     return T.tool != TOOL_NONE && t && t->uid == T.tab && t->nav == T.nav;
 }
@@ -283,6 +286,7 @@ const char *ui_tools_tab_title(const Tab *t, uint32_t *glyph) {
     if (ui_clean_on(t)) { *glyph = 0xEA99; return "Clean"; }        /* the icons of the command table */
     if (ui_library_on(t)) { *glyph = 0xE8F1; return "Library"; }
     if (ui_games_on(t)) { *glyph = 0xE7FC; return "Games"; }
+    if (ui_seeds_on(t)) { *glyph = IC_SEED; return "Seeds"; }
     if (!t || t->uid != T.tab || t->nav != T.nav) return NULL;
     if (T.tool == TOOL_COMPARE) { *glyph = IC_VIEW; return "Compare folders"; }
     if (T.tool == TOOL_DUPES) { *glyph = IC_COPY; return "Duplicate files"; }
@@ -290,7 +294,7 @@ const char *ui_tools_tab_title(const Tab *t, uint32_t *glyph) {
 }
 
 bool ui_tools_map_shown(void) {
-    if (ui_safety_shown() || ui_clean_shown() || ui_library_shown() || ui_games_shown()) return false;
+    if (ui_safety_shown() || ui_clean_shown() || ui_library_shown() || ui_games_shown() || ui_seeds_shown()) return false;
     Tab *t = active_tab();
     return T.tool == TOOL_MAP && t && t->uid == T.tab && t->nav == T.nav;
 }
@@ -2063,6 +2067,7 @@ void ui_tools_view(void) {
     if (ui_clean_shown()) { ui_clean_view(); return; }
     if (ui_library_shown()) { ui_library_view(); return; }
     if (ui_games_shown()) { ui_games_view(); return; }
+    if (ui_seeds_shown()) { ui_seeds_view(); return; }
     const char *label = T.tool == TOOL_COMPARE ? "Compare folders" : T.tool == TOOL_DUPES ? "Duplicate files" : "Disk map";
     if (!L.liquid) {
         bare_column(.id = BARE_ID("tool_ws"), .width = BARE_GROW, .height = BARE_GROW, .color = L.panel,
@@ -2086,6 +2091,7 @@ bool ui_tools_keys(void) {
     if (ui_clean_shown()) return ui_clean_keys();
     if (ui_library_shown()) return ui_library_keys();
     if (ui_games_shown()) return ui_games_keys();
+    if (ui_seeds_shown()) return ui_seeds_keys();
     if (!ui_tools_shown() || T.sheet != SH_NONE) return false;
     if (bare_key_pressed(BARE_KEY_ESCAPE)) { close_tool_user(); return true; }
     if (bare_key_pressed(BARE_KEY_F5) && !work_busy() && T.phase == PH_IDLE) {
@@ -2152,7 +2158,7 @@ bool ui_tools_keys(void) {
     return false;
 }
 
-bool ui_tools_sheet_open(void) { return T.sheet != SH_NONE || ui_safety_sheet_open() || ui_clean_sheet_open() || ui_library_sheet_open() || ui_games_sheet_open(); }
+bool ui_tools_sheet_open(void) { return T.sheet != SH_NONE || ui_safety_sheet_open() || ui_clean_sheet_open() || ui_library_sheet_open() || ui_games_sheet_open() || ui_seeds_sheet_open(); }
 
 #define SHEET(idv, lbl, w)                                                                                          \
     bare_stack(.id = BARE_ID(idv "_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,       \
@@ -2204,6 +2210,7 @@ void ui_tools_sheet(void) {
     ui_clean_sheet();
     ui_library_sheet();
     ui_games_sheet();
+    ui_seeds_sheet();
     if (T.sheet == SH_SYNC) {
         if (!ui_tools_shown() || T.tool != TOOL_COMPARE) T.sheet = SH_NONE;
         else sync_sheet();

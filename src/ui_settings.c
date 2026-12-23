@@ -22,6 +22,7 @@
 #include "ui_timeline.h"
 #include "ui_persona.h"
 #include "ui_repos.h"
+#include "ui_seeds.h"
 #include "ui_profiles.h"
 #include "ui_fm.h"
 #include "portable.h"
@@ -307,6 +308,21 @@ static void files(void) {
                    "Shows every file at once and copies the rest in the background, even after you close Conqueror.", instant, true))
             ui_instant_set_enabled(!instant);
         divider();
+        if (ui_seeds_available()) {   /* seeds (ui_seeds.c) */
+            static const char *const again[] = { "Never", "After 1 day", "After 7 days", "After 30 days" };
+            static const int days[] = { 0, 1, 7, 30 };
+            int now = 0;
+            for (int i = 0; i < 4; i++) if (days[i] == ui_seeds_again_days()) now = i;
+            const int pick = choice("set_seeds_again", "Shrink seeds again", "Frees the space of a file that came back when no app uses it for this time.", again, 4, now);
+            if (pick >= 0) ui_seeds_set_again_days(days[pick]);
+            divider();
+#ifdef _WIN32
+            if (toggle(BARE_ID("set_seeds_guard"), "Protect the sources of seeds",
+                       "Stops other apps from changing or deleting a file while a seed needs it.", ui_seeds_guard(), true))
+                ui_seeds_set_guard(!ui_seeds_guard());
+            divider();
+#endif
+        }
         static const char *const units[] = { "1 KB = 1,000 bytes", "1 KB = 1,024 bytes" W_AS_EXPLORER };
         int u = choice("set_units", "Sizes", "Decimal reads 2 TB for a 2 TB drive" W_COUNTS,
                        units, 2, app.size_binary);
