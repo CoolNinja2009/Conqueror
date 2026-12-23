@@ -657,8 +657,14 @@ static const CmdDef table[] = {
       "Formats a partition as a drive for code and builds.", "", 0xE943, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_FILES, "disks", "files", "Files of a partition",
       "Shows and copies the files of a partition that has no drive letter, also from Linux and Mac.", "", IC_FOLDER, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+#ifdef _WIN32
     { UC_DISKS_BITLOCKER, "disks", "bitlocker", "BitLocker",
-      "Unlocks or locks a drive, turns BitLocker on or off, and shows the recovery key.", "", IC_LOCK, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+      "Unlocks or locks a drive, turns BitLocker on or off, and shows the recovery key.",
+#else
+    { UC_DISKS_BITLOCKER, "disks", "encrypt", "Encryption",
+      "Unlocks or locks an encrypted drive, and changes its password.",
+#endif
+      "", IC_LOCK, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_VALUES_EDIT, "disks", "part", "Partition values",
       "Changes the type, the name and the marks of a partition, or hides it.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_LOGICAL, "disks", "logical", "Primary or logical partition",
@@ -966,7 +972,7 @@ bool ui_cmd_here(int id) {
 #else
     return id != UC_MORE && id != UC_PROMPT && id != UC_SHARE && id != UC_VERSIONS && id != UC_KEEP && id != UC_FREE &&
            id != UC_PLAYER_VLC && id != UC_DISKS_MOVE && id != UC_DISKS_SPLIT && id != UC_DISKS_MERGE && id != UC_DISKS_CLUSTER && id != UC_DISKS_CONVERT_FS &&
-           id != UC_DISKS_CONVERT && id != UC_DISKS_FOLDER && id != UC_DISKS_DEFRAG && id != UC_DISKS_CACHE && id != UC_DISKS_COMPRESS && id != UC_DISKS_KEEPS && id != UC_DISKS_DEVDRIVE && id != UC_DISKS_BITLOCKER;
+           id != UC_DISKS_CONVERT && id != UC_DISKS_FOLDER && id != UC_DISKS_DEFRAG && id != UC_DISKS_CACHE && id != UC_DISKS_COMPRESS && id != UC_DISKS_KEEPS && id != UC_DISKS_DEVDRIVE;
 #endif
 }
 

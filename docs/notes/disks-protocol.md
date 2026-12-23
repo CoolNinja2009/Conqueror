@@ -21,7 +21,7 @@ one object in each line, 64 KiB or less). The view does not know which engine wo
 
 | `op` | `args` | Data goes away |
 |---|---|---|
-| `format` | `fs`, `label`, `full`, and optional `cluster` (bytes; 0 or not present: automatic). Linux: only 0 | yes |
+| `format` | `fs`, `label`, `full`, and optional `cluster` (bytes; 0 or not present: automatic). Linux: only 0, and optional `password` (8 characters or more; the partition gets LUKS2 and the file system is in it; not with `swap`) | yes |
 | `label` | `label` | no |
 | `letter` | `letter` ("E"), or null to remove it. Linux: `mount` true or false | no |
 | `create` | `offset`, `size`, `fs`, `label`, `letter` ("auto", "none" or a letter) | no |

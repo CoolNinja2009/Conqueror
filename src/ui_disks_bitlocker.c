@@ -295,10 +295,4 @@ void dk_bl_sheet(bool esc) {
     if (go) start(go);
     else if (close) close_now();
 }
-#else
-bool dk_bl_open(void) { return false; }
-void dk_bl_free(void) {}
-bool dk_bl_cmd(void) { app_toast("This isn't available on this system."); return false; }
-void dk_bl_sheet(bool esc) { (void)esc; }
-const char *dk_bl_why(const DiskInfo *d, const DiskPartInfo *p) { (void)d; (void)p; return "This isn't available on this system."; }
 #endif

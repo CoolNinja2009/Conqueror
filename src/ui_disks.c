@@ -114,6 +114,8 @@ static struct {
     char fs[24], label[128], letter[8], style[8], word[160], size_text[48], file[1024];
     uint64_t size, lo, hi;
     bool full, grow, mount;
+    bool encrypt;              /* format on Linux: with a password */
+    char pass[256], again[256];
     uint32_t cluster;          /* bytes, 0: automatic */
     char stage[1024];          /* the folder that holds the files meanwhile */
     char folders[DISK_FOLDERS][256]; int n_folders;      /* split */
@@ -769,7 +771,16 @@ static void roots_free(void) {
     S.n_root = S.erased = 0;
 }
 
+static void pass_wipe(void) {
+    for (volatile char *v = S.pass; v < S.pass + sizeof S.pass; v++) *v = 0;
+    for (volatile char *v = S.again; v < S.again + sizeof S.again; v++) *v = 0;
+}
+
+static bool encrypt_next;      /* the sheet Encryption opens Format: the next one starts with encryption on */
+static bool sheet_open(DiskOp op);
+
 static void sheet_close(void) {
+    pass_wipe();
     roots_free();
     if (S.job) disks_job_free(S.job, 0);
 #ifdef CONQUEROR_DEV_TOOLS
@@ -780,6 +791,13 @@ static void sheet_close(void) {
     disk_info_free(S.target);
     disk_info_free(S.after);
     memset(&S, 0, sizeof S);
+}
+
+/* The command `:disks format` with the choice "Encrypt with a password" on. */
+void dk_format_encrypted(void) {
+    encrypt_next = true;
+    sheet_open(DISK_OP_FORMAT);
+    encrypt_next = false;
 }
 
 /* "E" for a mount "E:", else "". */
@@ -920,6 +938,7 @@ static bool sheet_open(DiskOp op) {
         S.mount = !p->mount[0];
     }
     S.grow = true;
+    S.encrypt = encrypt_next && op == DISK_OP_FORMAT;
     if (op == DISK_OP_ALLOCATE) {   /* first the partition next to it, then the one with the most space */
         uint64_t most = 0;
         for (int i = 0; i < S.disk->n_parts; i++) {
@@ -960,6 +979,8 @@ static void request(DiskRequest *r) {
     r->size = S.size;
     r->from = part_of(S.from) ? part_of(S.from)->number : 0;
     r->full = S.full;
+    r->encrypt = S.op == DISK_OP_FORMAT && S.encrypt && strcmp(S.fs, "swap");
+    r->password = r->encrypt ? S.pass : NULL;
     r->grow = S.grow;
     r->mount = S.mount;
 }
@@ -968,6 +989,7 @@ static void end_with(bool good, const char *line) {
     disks_hist_job_end(S.log, good ? "done" : S.v.state == DISK_JOB_STOPPED ? "stopped" : "failed", line);
     S.log = 0;
     S.good = good;
+    pass_wipe();
     snprintf(S.end, sizeof S.end, "%s", line);
     set_step(STEP_END);
     S.hidden = false;
@@ -1451,6 +1473,27 @@ static void folder_add(const DiskPartInfo *p) {
     snprintf(S.folders[S.n_folders++], sizeof S.folders[0], "%s", own);
 }
 
+#ifndef _WIN32
+static bool pass_field(const char *id, const char *name, char *buf, size_t cap) {
+    BareBox box = field_box();
+    label(name);
+    BareState f = bare_input(buf, cap, .id = bare_id(id), .style = &box, .width = BARE_GROW, .caret = L.accent, .label = name, .password = true);
+    if (f.changed) S.error[0] = 0;
+    return f.submitted;
+}
+/* The choice "Encrypt with a password" of the Format sheet, with its two fields. true: Enter in a field. */
+static bool encrypt_fields(void) {
+    bool enter = false;
+    dk_check(BARE_ID("dk_crypt"), "Encrypt with a password", &S.encrypt);
+    if (S.encrypt) {
+        enter |= pass_field("dk_pass", "Password", S.pass, sizeof S.pass);
+        enter |= pass_field("dk_again", "Again", S.again, sizeof S.again);
+        para("A lost password can't be replaced, so nobody can open the drive again.", L.warn);
+    }
+    return enter;
+}
+#endif
+
 static bool choose_body(void) {   /* true: Enter in a field, as Continue */
     const DiskPartInfo *p = part_of(S.part);
     char name[400] = "", disk[160], line[700], a[80];
@@ -1465,6 +1508,9 @@ static bool choose_body(void) {   /* true: Enter in a field, as Continue */
         cluster_chips(p, true);
 #endif
         dk_check(BARE_ID("dk_full"), "Check the whole disk for bad sectors (slower)", &S.full);
+#ifndef _WIN32
+        if (strcmp(S.fs, "swap")) enter |= encrypt_fields();
+#endif
         break;
     case DISK_OP_LABEL: enter = name_field(); break;
     case DISK_OP_LETTER:
@@ -1657,6 +1703,11 @@ static void choose_next(bool later) {      /* later: into the list of planned ch
             e = b;
         }
     }
+    if (S.op == DISK_OP_FORMAT && S.encrypt && strcmp(S.fs, "swap")) {
+        if (strcmp(S.pass, S.again)) e = "The passwords are different.";
+        else if (!disk_password_ok(S.pass)) e = "Use a password of at least 8 characters.";
+        else if (later) e = "A format with a password can't wait in the list. Run or clear the list first.";
+    }
     if (S.op == DISK_OP_CLONE && !S.target) e = "Choose the disk to clone to.";
     if (S.op == DISK_OP_RESTORE && !S.file[0]) e = "Choose an image.";
     if (S.op == DISK_OP_SPLIT && !disk_label_ok("NTFS", S.label)) e = "The name is too long, or it has a character that NTFS doesn't permit.";
@@ -1706,7 +1757,9 @@ static const struct { const char *id, *text; } check_texts[] = {
     { "part", "This partition can't change in this way." }, { "parts", "This partition can't change in this way." }, { "type", "This partition can't change in this way." },
     { "fs", "This works only with NTFS." }, { "donor_fs", "This works only with NTFS." }, { "target_fs", "This works only with NTFS." },
     { "label", "The name isn't possible." }, { "letter", "Another drive uses this letter." },
+#ifdef _WIN32
     { "bitlocker", "BitLocker protects this drive. Unlock it or turn BitLocker off first." },
+#endif
     { "system", "Windows runs from this partition." }, { "windows", "Windows runs from this partition." },
     { "boot_esp", "This PC starts from this partition." }, { "esp", "This PC starts from this partition." },
     { "msr", "Windows needs this partition." }, { "recovery", "Windows needs this partition." },
@@ -1792,7 +1845,7 @@ static void plain_step(char *out, size_t cap) {
     if (part_of(S.part)) part_name(part_of(S.part), name, sizeof name);
     size_text(S.size, a, sizeof a);
     switch (S.op) {
-    case DISK_OP_FORMAT: snprintf(out, cap, "Format %s as %s%s", name, S.fs, S.full ? ", and check the whole disk" : ""); break;
+    case DISK_OP_FORMAT: snprintf(out, cap, "Format %s as %s%s%s", name, S.fs, S.encrypt && strcmp(S.fs, "swap") ? " with a password" : "", S.full ? ", and check the whole disk" : ""); break;
     case DISK_OP_LABEL: snprintf(out, cap, S.label[0] ? "Change the name to \"%s\"" : "Remove the name", S.label); break;
     case DISK_OP_LETTER:
 #ifdef _WIN32
@@ -2124,7 +2177,7 @@ static void op_sheet(bool esc) {
         return;
     }
     bool next = false, later = false, back = false, cancel = false, start = false, again = false;
-    bool only = planned(S.disk), list = disk_queue_takes(S.op) && (only || !dk_planned()->n);      /* one list, for one disk */
+    bool only = planned(S.disk), list = disk_queue_takes(S.op) && !S.encrypt && (only || !dk_planned()->n);      /* one list, for one disk */
     SHEET("dk_sheet", title, 600) {
         bare_row(.width = BARE_GROW, .gap = 11, .align = BARE_CENTER) {
             ui_icon(glyph, 18, S.op == DISK_OP_DELETE ? L.danger : L.accent);

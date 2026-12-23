@@ -551,6 +551,28 @@ static JsonNode *parsed(const DiskRequest *r) {
     return n;
 }
 
+TEST(encrypted_format) {
+    CHECK(disk_password_ok("12345678") && disk_password_ok("\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9"));
+    CHECK(!disk_password_ok("1234567") && !disk_password_ok("\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9") && !disk_password_ok("abc\ndefgh") && !disk_password_ok("") && !disk_password_ok(NULL));
+    DiskInfo d = data_disk();
+    DiskRequest r = { .op = DISK_OP_FORMAT, .disk = &d, .part = &data_parts[0], .encrypt = true, .password = "long enough" };
+    strcpy(r.fs, "NTFS");
+    char *line = disk_request_json(&r, 7);
+#ifdef _WIN32
+    CHECK(!line);                                  /* BitLocker has its own way */
+#else
+    CHECK(line && strstr(line, "\"password\":\"long enough\""));
+#endif
+    free(line);
+    r.password = "";                               /* never a format without the encryption that the user chose */
+    CHECK(!disk_request_json(&r, 7));
+    r.encrypt = false;
+    r.password = "long enough";
+    line = disk_request_json(&r, 7);
+    CHECK(line && !strstr(line, "password"));
+    free(line);
+}
+
 TEST(request_json) {
     DiskInfo d = data_disk();
     strcpy(d.serial, "S\"N\\1\t\x01");
@@ -1005,6 +1027,7 @@ int main(void) {
     RUN(the_requests_of_the_new_jobs);
     RUN(the_layout_after_the_new_jobs);
     RUN(chains_of_changes);
+    RUN(encrypted_format);
 #endif
     return TEST_EXIT();
 }
