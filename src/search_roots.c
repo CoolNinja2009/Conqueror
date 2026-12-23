@@ -25,6 +25,16 @@ void search_index_reset(bool remove) {
 int search_root_count(void) { return root_count; }
 const wchar_t *search_root_at(int i) { return i >= 0 && i < root_count ? roots[i] : NULL; }
 
+/* A search in This PC covers each drive that is ready. Network drives stay out: a slow server holds up the walk of
+ * all the others. A network drive has its own search when it is open. */
+int search_pc_drives(Drive *out, int max) {
+    static Drive all[DRIVES_MAX];   /* the UI thread only */
+    int n = shell_drives(all, DRIVES_MAX), k = 0;
+    for (int i = 0; i < n && k < max; i++)
+        if (all[i].ready && all[i].type != PLAT_DRIVE_REMOTE) out[k++] = all[i];
+    return k;
+}
+
 static int root_find(const wchar_t *path) {
     for (int i = 0; i < root_count; i++)
         if (plat_path_equal(roots[i], -1, path, -1)) return i;

@@ -54,7 +54,8 @@ silent use and signatures.
 
 - The address bar takes paths, `%VARS%`, programs and `:` commands. Only Enter runs a command.
 - A command palette (Ctrl+K) with all actions and their shortcuts.
-- Search by name with filters, wildcards, regular expressions and ranks, in this folder or in selected folders.
+- Search by name with filters, wildcards, regular expressions and ranks, in this folder, in selected folders or
+  on all drives (This PC).
 - Search inside files needs `rg.exe`. The build and the installer include it.
 - The installed goz service can give faster folder searches.
 

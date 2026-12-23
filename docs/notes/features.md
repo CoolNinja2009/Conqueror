@@ -275,6 +275,14 @@ folder of the file system is open.
 
 [ripgrep.md](ripgrep.md) has the technical detail.
 
+### Search in This PC
+
+- The search field in This PC searches all drives that are ready, by name. Results show their folder, and the status
+  line shows the number of drives.
+- Network drives are not included. Open a network drive to search it.
+- With goz, each drive asks the index first. Conqueror walks only the drives that goz does not index (for example
+  FAT32 and exFAT). Without goz, it walks all drives in turns, and the first results come early.
+
 ### Global search, the index and goz
 
 - Ctrl+Shift+F searches the folders that you include. Open a folder and choose *Include in global search* from
@@ -294,7 +302,8 @@ folder of the file system is open.
 the goz service is installed (for example by the setup option *Fast search service (goz)*), and off if not.
 Conqueror asks goz for up to 100 candidates first. It checks each candidate against the access of the current
 user to its folders, and applies the full query to the live metadata. If the service is not available,
-Conqueror reads the folders. It marks interrupted indexed results as incomplete. A new query cancels the old one.
+Conqueror reads the folders. It also reads them when goz has no item below the folder, because goz gives "no
+matches" without an error for a drive that it does not index. It marks interrupted indexed results as incomplete. A new query cancels the old one.
 [goz.md](goz.md) has the technical detail.
 
 ## File operations

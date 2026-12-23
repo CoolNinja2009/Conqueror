@@ -9,6 +9,19 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Search in This PC
+- Cause: the search field in This PC took text, but no code started a search there. `tab_update` returned at once for
+  `LOC_THISPC`, and `tab_lists` did not show results for it.
+- Second defect: goz answers "no matches, complete" for a drive that it does not index (FAT32, exFAT). A search in a folder
+  of such a drive showed no results. Now `goz_knows` (`src/fs.c`) asks if goz has an item below the folder. If not, a walk follows.
+- Decision: This PC searches all ready drives, without network drives. Each drive asks goz first, and only the drives
+  without an answer get a walk (`FsOptions.goz`, `GozRoot`). The first page of each drive comes before the rest.
+- Changed: `src/fs.c`, `src/tabs.c`, `src/search_roots.c` (`search_pc_drives`), and texts in `src/ui_files.c`, `src/ui_panels.c`
+  and `src/ui_chrome.c`. Tags now work on the results in This PC.
+- Checked: three new tests in `tests/test_goz.c`. The Release build has no warnings and all 69 tests pass. Captures on a PC with
+  seven drives: results, a file that is only on a FAT32 drive, no matches, clear, open a result and Back.
+- Open: not tested on Linux. There, This PC leaves out /proc, /sys, /dev and /run. Smart folders from This PC are not available.
+
 ## 2026-12-23, claude, Liquid: the address field in Clean and the other full views
 - Cause: in Liquid, only `ui_header` draws the address field, gives it the focus and ends the edit. `ui_main` returned before
   that call when a full view had the place of the folder. The edit then stayed on without a field, and the empty list of

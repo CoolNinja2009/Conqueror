@@ -43,7 +43,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   of options from the help text, and `:` commands. Only Enter runs a command.
 - **Command palette (Ctrl+K).** All actions come from one command registry, with their shortcuts.
 - **Search.** Name search with a query syntax, filters and ranking, content search through `rg.exe`, and
-  search scopes.
+  search scopes: this folder, selected folders (Home, Ctrl+Shift+F) or all drives (This PC).
 - **File operations.** New folder, New text document, Rename, Delete, Cut, Copy, Paste with Explorer and other
   apps, drag and drop (with the right-button menu), shortcuts (Create shortcut, Paste shortcut, Alt-drag), conflict
   sheets, a transfer panel, bulk rename and Undo (Ctrl+Z).
@@ -239,7 +239,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | File | Job |
 |---|---|
 | `query.c` | Query parse, filters, wildcards, regular expressions and ranking |
-| `search_roots.c` | The search scope (selected folders) |
+| `search_roots.c` | The search scopes: selected folders, and the drives of This PC |
 | `catalog.c` | The search index for a root (read on the search worker) |
 
 ### File operations and clipboard

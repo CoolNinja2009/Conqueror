@@ -39,7 +39,7 @@ void ui_tags_set_typing_filters(bool on) {
 /* ---- items ---- */
 
 static bool key_of(Tab *t, const FsEntry *e, TagKey *k) {
-    if (!t || !e || t->arc || t->remote || (t->kind != LOC_DIR && t->kind != LOC_HOME)) return false;
+    if (!t || !e || t->arc || t->remote) return false;
     tab_entry_path(t, e, k->path, TAGS_PATH);
     if (!k->path[0]) return false;
     /* a folder listing's IDs are file IDs on its volume; a search result's are name hashes */
