@@ -283,6 +283,9 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | File | Job |
 |---|---|
 | `media.c` | Video lengths, with a cache |
+| `library.c`, `library.h` | The media library: its folders, the scan worker, the cache `library.cache` and the watches (`tests/test_library.c`) |
+| `libgroup.c`, `libgroup.h` | The items of the library and their groups: films, series with seasons, artists with albums |
+| `libname.c`, `libname.h` | The parser of film, episode and song names, and the key that decides if two names are the same (`tests/test_libname.c`) |
 | `doc_preview.c`, `doc_preview.h` | Preview process, pipe replies and the selected page or excerpt (preview pane, and Quick look without a preview handler) |
 | `doc_worker.c` | Reads the selected document, extracts Office and OpenDocument text and requests PDF page one |
 | `posters.c` | Video posters when Windows and Bare cannot make a thumbnail |
