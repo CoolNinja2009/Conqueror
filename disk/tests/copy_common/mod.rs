@@ -171,6 +171,8 @@ fn writable(dir: &Path) {
 }
 impl Drop for Env {
     fn drop(&mut self) {
+        // the lock of the jobs folder is open while the copier lives
+        self.copier = Copier::new(&self.dir.join("none"), Hooks::default());
         writable(&self.dir);
         let _ = fs::remove_dir_all(&self.dir);
     }
