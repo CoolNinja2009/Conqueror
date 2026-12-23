@@ -9,6 +9,19 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, The open branches together: Milestone 28, the seeds fix and the orientation notes
+- Changed: `ui-upgrade`, `claude/seeds-back-all-6fe6d3` and `claude/nervous-dewdney-4ebfb0` are merged into the branch `claude/nostalgic-fermat-812b94`,
+  from `master` at `da7ba17`. Bare has the branch `integrate-m28` in the worktree `..\Bare-integrate`: `main` and its `ui-upgrade`.
+- Conflicts: only the test lists in `CMakeLists.txt` and `cmake/linux.cmake`, and this file. All log entries are kept.
+- Fault, Linux, also in `master`: "Bring back" could tell of an error (1168) for a seed whose file was back. A program that reads the last byte
+  and the job can finish the same seed. `finish` and `plat_seeds_fill` in `src/plat/linux/seed.c` looked at the link before they had the lock. No
+  file was wrong. The case `small_files_come_back` failed in 7 of 8 runs of `master` and in 5 of 9 of this branch. With the fix, 16 of 16 passed.
+- Fault, in a test: `a_file_becomes_a_seed_and_comes_back` read the event a moment before it was there (9 of 60 runs with 12 copies, `master` too).
+  The test waits for it now: 60 of 60.
+- Fault: in high contrast the new sidebar headers had the colour of disabled text (3.0:1 on a hovered header in Aquatic). They have the text
+  colour now (7.4:1). Checked with captures of Aquatic, Desert and Night sky.
+@@REST@@
+
 ## 2026-12-23, claude, Photos upright in the snapshots of the Git timeline
 - Cause: a snapshot gets its picture from `bare_image_from_memory` in Bare, which did not read the EXIF orientation.
 - Changed in Bare (commit `5b49313` on `main`, not pushed): `bare_image_from_memory` (`src/core/image.c`) turns the photo, with a
