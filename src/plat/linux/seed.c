@@ -1228,17 +1228,23 @@ static PlatErr publish(File *f, const char *path) {
     return PLAT_ERR_SUCCESS;
 }
 
-static PlatErr finish(PlatSeeds *p, File *f, const char *path) {
+/* The file is at the place of its link already, and it is not a different file. f->lock is held. */
+static bool is_there(const File *f, const char *path) {
     struct stat st, mine;
-    if (!is_link_of(path, &f->id)) {                                          /* this file is there already, or a different one */
-        pthread_mutex_lock(&f->lock);
-        const bool same = !lstat(path, &st) && S_ISREG(st.st_mode) &&
-                          (f->published || (f->fd >= 0 && !fstat(f->fd, &mine) && st.st_ino == mine.st_ino && st.st_dev == mine.st_dev) ||
-                           ((uint64_t)st.st_size == f->id.size && px_filetime(st.st_mtim.tv_sec, st.st_mtim.tv_nsec) == f->id.written));
+    return !lstat(path, &st) && S_ISREG(st.st_mode) &&
+           (f->published || (f->fd >= 0 && !fstat(f->fd, &mine) && st.st_ino == mine.st_ino && st.st_dev == mine.st_dev) ||
+            ((uint64_t)st.st_size == f->id.size && px_filetime(st.st_mtim.tv_sec, st.st_mtim.tv_nsec) == f->id.written));
+}
+
+/* A program that reads the last byte and a job can finish the same seed. So the lock comes before the look at the path: the second one
+ * finds the file, and not an error. */
+static PlatErr finish(PlatSeeds *p, File *f, const char *path) {
+    pthread_mutex_lock(&f->lock);
+    if (!is_link_of(path, &f->id)) {
+        const bool same = is_there(f, path);
         pthread_mutex_unlock(&f->lock);
         return same ? PLAT_ERR_SUCCESS : PLAT_ERR_NOT_FOUND;
     }
-    pthread_mutex_lock(&f->lock);
     const PlatErr e = f->published ? PLAT_ERR_NOT_FOUND : f->whole && f->fd >= 0 ? publish(f, path) : PLAT_ERR_NOT_READY;
     if (!e) shell_close(f);
     pthread_mutex_unlock(&f->lock);
@@ -1281,10 +1287,12 @@ PlatErr plat_seeds_fill(PlatSeeds *p, const PlatChar *path, const PlatSeedId *id
     PxPath u;
     struct stat st;
     if (!px_path(&u, path)) return PLAT_ERR_NOT_FOUND;
-    PlatErr e = !lstat(u.s, &st) && S_ISREG(st.st_mode) ? PLAT_ERR_SUCCESS : PLAT_ERR_NOT_FOUND;     /* already an ordinary file */
     File *f = is_link_of(u.s, id) ? file_get(p, id, 0) : NULL;
-    if (f) {
-        pthread_mutex_lock(&f->lock);
+    if (f) pthread_mutex_lock(&f->lock);
+    const bool link = f && is_link_of(u.s, id);                               /* a program that reads the last byte can be faster */
+    PlatErr e = !lstat(u.s, &st) && S_ISREG(st.st_mode) ? PLAT_ERR_SUCCESS : PLAT_ERR_NOT_FOUND;     /* already an ordinary file */
+    if (f && !link) { pthread_mutex_unlock(&f->lock); file_put(p, f, 0); }
+    if (link) {
         int x = shell_open(p, f);
         if (!x) { f->opens++; if (!f->feeding) f->program[0] = 0; }
         pthread_mutex_unlock(&f->lock);
