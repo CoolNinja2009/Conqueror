@@ -233,6 +233,18 @@ void sg_place(SgView *v, StoreKind kind, const wchar_t *path) {
     v->path = w_dup(path);
     v->in.loading = true;
     v->rev = ~0ull;
+    load();
+    v->range = S.range;                 /* the drop-down shows it before the first data */
+}
+
+/* The number of a part belongs to one scan: a new scan can have other numbers. */
+static void keep_part(const StScan *was, const StScan *is) {
+    int part = sg_b.part;
+    if (part <= 0 || was == is) return;
+    sg_b.part = -1;
+    if (!was || !is || part >= was->part_n) return;
+    for (int i = 1; i < is->part_n; i++)
+        if (!wcscmp(is->names + is->parts[i].name, was->names + was->parts[part].name)) { sg_b.part = i; return; }
 }
 
 void sg_pull(SgView *v) {
@@ -242,6 +254,7 @@ void sg_pull(SgView *v) {
         v->rev = rev;
         StoreInfo in;
         store_get(v->kind, v->path, &in);
+        if (v == &sg_big) keep_part(v->in.data ? v->in.data->scan : NULL, in.data ? in.data->scan : NULL);
         store_data_free(v->in.data);
         v->in = in;
         v->hit_data = NULL;
@@ -257,8 +270,7 @@ void sg_pull(SgView *v) {
     if (d && d->n && !v->set) {
         /* The first data of a place can come before its scan: then the estimate moves the start, and the range is set again. */
         v->set = d->n > 2 || (d->scan && !v->in.scanning);
-        load();
-        if (!v->custom) sg_set_range(v, v == &sg_strip || !v->range ? S.range : v->range, 0);
+        if (!v->custom) sg_set_range(v, v->range, 0);
     }
 }
 
@@ -916,6 +928,7 @@ void ui_storage_overlay(void) {
         if (S.card) sg_card(v, v->rect.y + v->rect.h + (L.liquid ? 10.0f : 6.0f));
     }
     menu();
+    if (!sg_b.on && sg_b.p <= 0 && sg_big.kind != STORE_NONE) sg_place(&sg_big, STORE_NONE, NULL);    /* its files take memory */
     if (S.export_to && !sg_b.on) { free(S.export_to); S.export_to = NULL; }
     if (S.export_to && sg_big.in.data && (sg_big.in.data->scan || sg_big.in.failed)) {
         wchar_t *to = S.export_to;
@@ -991,7 +1004,8 @@ bool ui_storage_run(int id, Tab *t, const char *const *argv, int argc, const wch
         return true;
     }
     if (id == UC_STORAGE_CLEAR) { store_clear(); app_toast("Storage history cleared."); return true; }
-    if (sg_b.on) { kind = sg_big.kind; if (!folder && wcslen(sg_big.path) < ADDR_MAX) wcscpy(path, sg_big.path); }
+    bool own = folder && id != UC_STORAGE_EXPORT;       /* for the export, the folder is the place of the table */
+    if (sg_b.on && !own && wcslen(sg_big.path) < ADDR_MAX) { kind = sg_big.kind; wcscpy(path, sg_big.path); }
     if (kind == STORE_NONE) { app_toast("Open a folder, a drive or " W_PC " first."); return false; }
     switch (id) {
     case UC_STORAGE: case UC_STORAGE_OF: ui_storage_open(kind, path); return true;
@@ -1013,8 +1027,11 @@ bool ui_storage_run(int id, Tab *t, const char *const *argv, int argc, const wch
     }
     case UC_STORAGE_LIMIT: {
         uint64_t bytes = 0;
+        char size[80] = "";
+        for (int i = 0; i < argc && argv[i]; i++)       /* "500 MB" is two words */
+            snprintf(size + strlen(size), sizeof size - strlen(size), "%s%s", i ? " " : "", argv[i]);
         if (!strcmp(w, "0") || !strcmp(w, "none")) bytes = 0;
-        else if (!st_parse_size(w, fmt_size_is_binary(), &bytes)) { app_toast("Type a size, for example 500 GB."); return false; }
+        else if (!st_parse_size(size, fmt_size_is_binary(), &bytes)) { app_toast("Type a size, for example 500 GB."); return false; }
         store_set_limit(kind, path, bytes);
         char s[32];
         fmt_size(s, sizeof s, bytes);

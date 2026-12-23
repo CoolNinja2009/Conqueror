@@ -9,6 +9,21 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Milestone 25: the bug check of the storage graph, and the merge into master
+- Method: a full read of the new code, a build with AddressSanitizer (five test programs and nine scripts with input in the app), and edge cases.
+  AddressSanitizer found no memory fault. The read and the app found these faults. Each one is corrected:
+  1. The marks of the Git strip were over the large view. `ui_overlays` now draws the storage graph after the timeline.
+  2. The scan of a drive ran in the background mode of Windows while the user waited for it. In 40 s it read 15,000 files, and now 419,000.
+  3. `:storage limit 500 MB` set 500 GB, and "1,500 GB" was 1.5 GB.
+  4. A folder with a daily record left the memory after 24 other folders, and its record stopped until the next start.
+  5. "Estimate the past from file dates" had no effect until the size changed.
+  6. A size near the limit gave a message again and again.
+  7. The large view could use the data of the place before, for one frame, when a click brought new data.
+  8. Smaller: labels over each other near the limit, "0" four times for an empty folder, "Past day" before the first data, the filter of a
+     folder after a new scan, a long folder name in the export, a drive that goes away during a scan, no text for a deleted folder.
+- Checked: all 82 tests pass on Windows, with 16 new checks for items 3 to 6. "Copy a summary", a network path, a split view and Undo of a profile are correct.
+- Open: no Linux build and no macOS build. The recorded line has only one day of data. Not pushed.
+
 ## 2026-12-23, claude, Milestone 25: Power user starts with the storage graph, and the order of the profiles
 - Changed: `src/profiles.c` has two rules. Settings that fit together give each profile its part, as before. A setting with room for one goes to the
   first profile in `profile_order`: Programmer, Media fan, Gamer, Student or office, Creator, Power user, Everyday. The user's own choice always wins.
@@ -26,7 +41,7 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Checked: the Release build has no compiler warnings and all 82 tests pass on Windows. Captures in Liquid, Normal, Nexus and high contrast, a short
   recording, and an export. A scan of all 8 drives took about 85 s in the background. The median time to build a frame did not change (0.4 ms).
 - Open: no Linux build and no macOS build. The changes in `src/plat/posix/file.c` and `src/plat/mac/file.c` were not compiled.
-  The recorded line has only one day of data. "Copy a summary" was not run in the app. Not pushed and not merged.
+  The recorded line has only one day of data.
 
 ## 2026-12-23, claude, Milestone 24: the profile panel and the fixes of the feature test are in master
 - Changed: merged the fixes of the feature test, the profile panel and "Open tools in a new tab", in this order. Only `HANDOFF.md` and

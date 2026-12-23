@@ -288,6 +288,9 @@ TEST(sizes_as_text) {
     CHECK(st_parse_size("1.5tb", false, &v) && v == 1500 * GB);
     CHECK(st_parse_size("1,5 TB ", false, &v) && v == 1500 * GB);
     CHECK(st_parse_size("200", false, &v) && v == 200 * GB);
+    CHECK(st_parse_size("1,500 GB", false, &v) && v == 1500 * GB);
+    CHECK(st_parse_size("1,250.5 GB", false, &v) && v == 1250500000000ull);
+    CHECK(st_parse_size("500 MB", false, &v) && v == 500000000);
     CHECK(st_parse_size("1 GiB", true, &v) && v == 1073741824);
     CHECK(st_parse_size("10 MB", true, &v) && v == 10485760);
     CHECK(st_parse_size("900 b", false, &v) && v == 900);

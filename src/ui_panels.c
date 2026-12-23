@@ -1129,8 +1129,8 @@ void ui_backdrop(void) {
 /* ---- overlays ---------------------------------------------------------------------------------------------- */
 
 void ui_overlays(void) {
-    ui_storage_overlay();    /* the card, the menus and the large view of the storage graph */
     ui_timeline_overlay();   /* the marks of the Git timeline, its peek card and its menu: under the popups */
+    ui_storage_overlay();    /* the card, the menus and the large view of the storage graph: over the marks of the Git strip */
     ui_address_popup();
     ui_search_menu();
     /* While a menu is open, a click anywhere else only closes it, as with the system's menus: it

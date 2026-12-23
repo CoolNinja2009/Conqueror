@@ -46,7 +46,8 @@ The time axis (zoom, pan, inertia, labels) is the one of the Git timeline (`TlAx
 
 One scan gives a list of items, sorted by date. An item is one file with its name, or a cell: the small files of one hour, one
 subfolder and one type together. When there are more than 200,000 named files, the limit for "small" doubles and more files go
-into cells. Thus the memory has a limit also for a full drive. The scan runs at background priority and reads no file content.
+into cells. Thus the memory has a limit also for a full drive. The scan reads no file content. It runs at low priority
+while the user looks at the place, and in the background mode of Windows when not. On a busy disk that mode was 27 times slower.
 
 Sparse, compressed and large files count with their space on the disk, not with their size (`plat_file_disk_size`).
 
@@ -75,7 +76,7 @@ A folder that nobody opened for a year goes, unless it has a daily record, a lim
 | Log | One row for each hour, day, week or month: the change, the files, the folder and the largest file. A row opens to its files |
 | Folders, Types, Largest files | The same period, by folder, by type and by file. A folder or a drive opens its own graph |
 | Forecast | A dashed line into the future from the last 90 days |
-| Limit | A line at a size that the user sets. A toast tells when the place passes it |
+| Limit | A line at a size that the user sets. A toast tells when the place passes it, and again only after the size was 2% below it |
 | Notes | A text at a date, on the graph and in the log |
 | More | Keep a daily record, Calculate again, Find space to clean, Show in Tree, Export a table (CSV), Copy a summary |
 

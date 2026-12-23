@@ -977,5 +977,5 @@ Owner request, 2026-12-23: our own UI, with disk-manage below it on Windows and 
 Owner request, 2026-12-23. The plan is `docs/plans/m25-storage-graph.md`.
 
 - [x] `[claude]` **Storage graph.** The strip, the drop-down with the Git timeline, the large view, the record, the commands and the settings.
-- [ ] `[claude]` **Checks on Linux.** Build the branch in the Arch VM, run the tests and look at captures.
+- [ ] `[claude]` **Checks on Linux.** Build `master` in the Arch VM, run the tests and look at captures.
 - [ ] `[claude]` **Checks with a real record.** Look at the solid line, "Removed" and the daily record after some days of use.

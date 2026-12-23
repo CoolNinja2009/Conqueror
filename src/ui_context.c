@@ -956,7 +956,7 @@ static void space_menu(Tab *t) {
         ui_cmd_on(UC_CLEAN, t, one, 1);
         return;
     }
-    if (!t->remote && row("cx_storage_here", IC_DRIVE, "Storage graph", "", t->path != NULL)) {
+    if (!t->remote && !t->arc && row("cx_storage_here", IC_DRIVE, "Storage graph", "", t->path != NULL)) {
         const wchar_t *one[] = { t->path };
         close_menu();
         ui_cmd_on(UC_STORAGE_OF, t, one, 1);

@@ -358,6 +358,7 @@ typedef struct Place {
     Known *known;
     int known_n;
     uint64_t limit;
+    bool told;                          /* the message of the limit came. A size near the limit gives one message only */
     StPoint now;
     bool has_now;
     StScan *scan;
@@ -411,6 +412,7 @@ static struct {
     Alert alerts[8];
     int alert_n;
     bool tick, busy;                    /* busy: the state thread works */
+    bool again_all;                     /* a setting changed: all data must be made again */
     /* the state thread only */
     uint64_t sampled, daily;
     int drives[DRIVES];
@@ -427,7 +429,11 @@ uint64_t store_revision(void) { return (uint64_t)plat_atomic_get((PlatAtomic *)&
 bool store_past_on(void) { return db_get_bool("storage.past", true); }
 void store_past_set(bool on) {
     db_set_bool("storage.past", on);
-    if (S.ev) plat_event_set(S.ev);
+    if (!S.on) return;
+    plat_lock(&lock);
+    S.again_all = true;
+    plat_unlock(&lock);
+    plat_event_set(S.ev);
 }
 
 void store_data_free(StoreData *d) {
@@ -485,7 +491,7 @@ static void place_free(Place *p) {
     free(p);
 }
 
-/* State thread, without the lock. A folder that nobody looked at goes when there are many. */
+/* State thread, without the lock. A folder that nobody looked at goes when there are many. One with a daily record stays. */
 static Place *place(StoreKind kind, const wchar_t *path) {
     Place *old = NULL;
     plat_lock(&lock);
@@ -494,7 +500,7 @@ static Place *place(StoreKind kind, const wchar_t *path) {
         int folders = 0, at = -1;
         for (int i = 0; i < S.n; i++) {
             Place *q = S.p[i];
-            if (q->kind != STORE_FOLDER) continue;
+            if (q->kind != STORE_FOLDER || q->tracked) continue;
             folders++;
             if (q->cur || q->queued || q->scanning || q->has_done) continue;
             if (at < 0 || q->used_ms < S.p[at]->used_ms) at = i;
@@ -816,6 +822,17 @@ static void rebuild(Place *p) {
     publish(p, d);
 }
 
+/* The message of the limit: when the size goes over it, and again only after the size was clearly below it. */
+static void check_limit(Place *p, uint64_t before, uint64_t used) {
+    if (!p->limit || used < p->limit - p->limit / 50) p->told = false;
+    if (!p->limit || p->told || before >= p->limit || used < p->limit) return;
+    p->told = true;
+    plat_lock(&lock);
+    if (S.alert_n < countof(S.alerts))
+        S.alerts[S.alert_n++] = (Alert){ w_dup(p->kind == STORE_PC ? L"" : p->path), p->kind, used, p->limit };
+    plat_unlock(&lock);
+}
+
 static void rebuild_pc(Place *pc) {
     StoreData *d = data_new(pc);
     if (!d) return;
@@ -856,11 +873,7 @@ static void rebuild_pc(Place *pc) {
     d->scan = st_scan_ref(S.pc_scan);
     for (int i = 0; i < hn; i++) store_data_free(hold[i]);
     uint64_t before = pc->has_now ? pc->now.used : d->used;
-    if (pc->limit && before < pc->limit && d->used >= pc->limit) {
-        plat_lock(&lock);
-        if (S.alert_n < countof(S.alerts)) S.alerts[S.alert_n++] = (Alert){ w_dup(L""), STORE_PC, d->used, pc->limit };
-        plat_unlock(&lock);
-    }
+    check_limit(pc, before, d->used);
     pc->now = (StPoint){ .at = unix_now(), .used = d->used, .total = d->total, .src = ST_RECORDED };
     pc->has_now = d->n > 0;
     publish(pc, d);
@@ -870,11 +883,7 @@ static void rebuild_pc(Place *pc) {
 static void sample(Place *p, StPoint now) {
     const StPoint *last = p->rec_n ? &p->rec[p->rec_n - 1] : NULL;
     uint64_t before = p->has_now ? p->now.used : last ? last->used : now.used;
-    if (p->limit && before < p->limit && now.used >= p->limit) {
-        plat_lock(&lock);
-        if (S.alert_n < countof(S.alerts)) S.alerts[S.alert_n++] = (Alert){ w_dup(p->path), p->kind, now.used, p->limit };
-        plat_unlock(&lock);
-    }
+    check_limit(p, before, now.used);
     if (!p->has_now || p->now.used != now.used || p->now.total != now.total) p->changed = true;
     p->now = now;
     p->has_now = true;
@@ -1089,7 +1098,7 @@ static void order_run(Order *o) {
     Place *p = place(o->kind, o->path);
     if (!p) return;
     if (!p->loaded) load(p);
-    if (o->op == OP_LIMIT) p->limit = o->n;
+    if (o->op == OP_LIMIT) p->limit = o->n, p->told = false;
     else if (o->op == OP_TRACK) p->tracked = o->n != 0;
     else {
         int64_t at = (int64_t)o->n;
@@ -1255,6 +1264,8 @@ static unsigned state_main(void *arg) {
         S.orders_end = &S.orders;
         bool tick = S.tick;
         S.tick = false;
+        if (S.again_all) for (int i = 0; i < S.n; i++) S.p[i]->changed = true;
+        S.again_all = false;
         plat_unlock(&lock);
         show_update();
         while (o) {
@@ -1325,12 +1336,27 @@ static unsigned state_main(void *arg) {
 
 /* ---- the scan thread ---------------------------------------------------------------------------------------- */
 
+/* With the lock: the user waits for this scan, so it does not run in the background mode of Windows. That mode can take
+ * minutes on a busy disk. */
+static bool waits(const Place *p) {
+    Place *pc = p->kind == STORE_DRIVE ? find(STORE_PC, L"") : NULL;
+    return p->again || p->cur || (pc && pc->cur && pc->detail);
+}
+
+static void background(bool *is, bool want) {       /* the scan thread only */
+    if (*is == want) return;
+    plat_thread_priority(NULL, want ? PLAT_PRIORITY_BACKGROUND_BEGIN : PLAT_PRIORITY_BACKGROUND_END);
+    *is = want;
+}
+
 static void progress(void *ctx, uint64_t files, uint64_t bytes) {
-    (void)ctx;
+    bool front = false;
     plat_lock(&lock);
+    if (S.scanning) front = waits(S.scanning);
     S.prog_files = files;
     S.prog_bytes = bytes;
     plat_unlock(&lock);
+    background(ctx, !front);            /* the large view can open or close during the scan */
     changed();
 }
 
@@ -1349,7 +1375,7 @@ static unsigned scan_main(void *arg) {
             if (q->kind == STORE_FOLDER) rank++;
             if (rank > best) { best = rank; p = q; }
         }
-        bool front = p && (p->cur || p->again) && p->kind == STORE_FOLDER;
+        bool front = p && waits(p), back = false;
         wchar_t *path = NULL;
         bool cloud = false;
         if (p) {
@@ -1366,10 +1392,19 @@ static unsigned scan_main(void *arg) {
         if (!p) { plat_wait(S.scan_ev, PLAT_FOREVER); continue; }
         changed();
         bool denied = false;
-        if (!front) plat_thread_priority(NULL, PLAT_PRIORITY_BACKGROUND_BEGIN);
+        background(&back, !front);
         uint64_t t = now_ms();
-        StScan *s = path ? store_scan(path, cloud, &S.cancel, progress, NULL, &denied) : NULL;
-        if (!front) plat_thread_priority(NULL, PLAT_PRIORITY_BACKGROUND_END);
+        StScan *s = path ? store_scan(path, cloud, &S.cancel, progress, &back, &denied) : NULL;
+        background(&back, false);
+        PlatFileInfo f;
+        wchar_t *api = s ? malloc(sizeof *api * (PATH_CAP + 16)) : NULL;
+        if (api) path_for_api(api, PATH_CAP + 16, path);
+        if (api && !plat_path_info(api, false, &f)) {   /* the disk or the folder went away during the scan: the sum is not complete */
+            st_scan_free(s);
+            s = NULL;
+            denied = true;
+        }
+        free(api);
         free(path);
         plat_lock(&lock);
         p->scanning = false;
@@ -1568,6 +1603,7 @@ bool store_alert(wchar_t *path, int cap, StoreKind *kind, uint64_t *used, uint64
 }
 
 void store_tick_now(void) {
+    if (!S.on) return;
     plat_lock(&lock);
     S.tick = true;
     plat_unlock(&lock);
@@ -1579,7 +1615,7 @@ bool store_idle(uint32_t ms) {
     int quiet = 0;
     while (now_ms() < end) {
         plat_lock(&lock);
-        bool busy = S.busy || S.orders || S.tick;
+        bool busy = S.busy || S.orders || S.tick || S.again_all;
         for (int i = 0; i < S.n; i++) busy = busy || S.p[i]->queued || S.p[i]->scanning || S.p[i]->has_done || !S.p[i]->ready;
         plat_unlock(&lock);
         quiet = busy ? 0 : quiet + 1;

@@ -567,6 +567,10 @@ bool st_parse_size(const char *text, bool binary, uint64_t *out) {
     const char *p = text;
     for (; (*p >= '0' && *p <= '9') || *p == '.' || *p == ','; p++) {
         if (k + 1 >= sizeof num) return false;
+        if (*p == ',') {                /* "1,500" is a thousand and a half. "1,5" is one and a half */
+            size_t d = strspn(p + 1, "0123456789");
+            if (k && d == 3) continue;
+        }
         num[k++] = *p == ',' ? '.' : *p;
     }
     num[k] = 0;
