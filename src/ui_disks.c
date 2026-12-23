@@ -15,6 +15,7 @@
 #include "ui_disks_sample.h"
 #include "ui_library.h"
 #include "ui_safety.h"
+#include "ui_seeds.h"
 #include "ui_vedit.h"
 #include "util.h"
 #include "words.h"
@@ -109,6 +110,9 @@ static struct {
     double at;                 /* the start of the step */
     char error[260], end[260];
     bool good, ask, quit_after, quit_stop;
+    int seeds;                 /* seeds on other drives that lose their last source */
+    wchar_t **root;            /* the drives of the disks when the job starts, for the seeds; the first `erased` ones lose their files */
+    int n_root, erased;
 } S;
 
 static struct {
@@ -331,6 +335,14 @@ static void left_amount(char *out, size_t cap) {
 
 static bool job_runs(void) { return S.open && S.step == STEP_RUN; }
 
+/* "D:\\" for the mount of a partition. */
+static bool root_of(const char *mount, wchar_t *out) {
+    int n = w_from_u8(out, 296, mount, -1);
+    if (n < 1) return false;
+    if (out[n - 1] != PLAT_SEPC) { out[n] = PLAT_SEPC; out[n + 1] = 0; }
+    return true;
+}
+
 /* Work of Conqueror that uses the disk. Copies, archives and exports count for each disk: their folders can be on any of them. */
 static bool in_use(const DiskInfo *d, char *why, size_t cap) {
     if (ui_xfer_busy()) { snprintf(why, cap, "Files are being copied. Wait until the copy finishes."); return true; }
@@ -339,9 +351,7 @@ static bool in_use(const DiskInfo *d, char *why, size_t cap) {
     if (ui_vedit_exporting()) { snprintf(why, cap, "A video is being exported. Wait until the export finishes."); return true; }
     for (int i = 0; d && i < d->n_parts; i++) {
         wchar_t root[300];
-        int n = w_from_u8(root, 296, d->parts[i].mount, -1);
-        if (n < 1) continue;
-        if (root[n - 1] != PLAT_SEPC) { root[n] = PLAT_SEPC; root[n + 1] = 0; }
+        if (!root_of(d->parts[i].mount, root)) continue;
         const char *name = ui_instant_uses_drive(root);
         if (name) { snprintf(why, cap, "%s is still being copied. Wait until the copy finishes.", name); return true; }
     }
@@ -642,7 +652,15 @@ static void set_step(Step s) {
     S.details = S.checks = false;
 }
 
+static void roots_free(void) {
+    for (int i = 0; i < S.n_root; i++) free(S.root[i]);
+    free(S.root);
+    S.root = NULL;
+    S.n_root = S.erased = 0;
+}
+
 static void sheet_close(void) {
+    roots_free();
     if (S.job) disks_job_free(S.job, 0);
 #ifdef CONQUEROR_DEV_TOOLS
     if (sample()) disks_sample_end();
@@ -838,6 +856,41 @@ static void plan_start(void) {
 /* The disk that goes away in a clone is the target. In all other changes it is the disk of the sheet. */
 static const DiskInfo *loss_disk(void) { return S.op == DISK_OP_CLONE && S.target ? S.target : S.disk; }
 
+/* Seeds (ui_seeds.h) keep their content in files on other drives. The sheet tells when the erased drives have the last source of a seed,
+ * and the helper of the seeds closes its files on the disks before a job. */
+static void roots_find(void) {
+    const DiskInfo *lose = loss_disk(), *all[2] = { S.disk, S.target };
+    bool whole = S.op == DISK_OP_CLONE || S.op == DISK_OP_SETUP;
+    wchar_t w[300];
+    roots_free();
+    S.seeds = 0;
+    if (!S.disk) return;
+    S.root = calloc((size_t)(S.disk->n_parts + (S.target ? S.target->n_parts : 0)) + 1, sizeof *S.root);
+    for (int pass = S.v.loses_data ? 0 : 1; S.root && pass < 2; pass++) {          /* the erased ones first */
+        for (int k = 0; k < 2; k++) for (int i = 0; all[k] && i < all[k]->n_parts; i++) {
+            bool erased = S.v.loses_data && all[k] == lose && (whole || i == S.part);
+            if (erased != (pass == 0) || !root_of(all[k]->parts[i].mount, w)) continue;
+            if ((S.root[S.n_root] = w_dup(w)) != NULL) { S.n_root++; S.erased += erased; }
+        }
+    }
+    if (S.erased && !sample()) S.seeds = ui_seeds_lost((const wchar_t *const *)S.root, S.erased);
+#ifdef CONQUEROR_DEV_TOOLS
+    if (S.erased && disks_sample_has("seeds")) S.seeds = 12;
+#endif
+}
+
+/* After a job: the seeds learn that their sources are gone, or that the drive has a new letter. */
+static void roots_done(bool changed) {
+    if (sample() || !S.n_root) return;
+    if (S.erased) ui_seeds_changed((const wchar_t *const *)S.root, S.erased, true);
+    const DiskPartInfo *p = part_of(S.part);
+    wchar_t was[300], now[300];
+    char m[16];
+    snprintf(m, sizeof m, "%s:", S.letter);
+    if (changed && S.op == DISK_OP_LETTER && p && root_of(p->mount, was) && isalpha((unsigned char)S.letter[0]) && !S.letter[1] && root_of(m, now))
+        ui_seeds_moved(was, now);
+}
+
 static void apply(void) {
     char why[260];
     if (S.step != STEP_CONFIRM || !S.v.can_apply || !S.up || (S.v.loses_data && !disk_confirm_ok(loss_disk(), S.word))) return;
@@ -848,6 +901,7 @@ static void apply(void) {
         return;
     }
     set_step(STEP_RUN);
+    if (!sample() && S.op != DISK_OP_LABEL) ui_seeds_let_go((const wchar_t *const *)S.root, S.n_root);
     if (!j_apply()) { read_start(); end_with(false, "The disk job didn't start. Nothing changed."); }
 }
 
@@ -931,12 +985,14 @@ static void job_frame(void) {
     if (st == DISK_JOB_FAILED) {
         read_start();
         S.quit_after = S.ask = false;
+        if (S.step == STEP_RUN) roots_done(false);
         end_with(false, code_text(S.v.code, S.v.check, S.step == STEP_RUN));
     } else if (S.step == STEP_PLAN && st == DISK_JOB_PLANNED) {
         if (S.op == DISK_OP_RESIZE && S.v.max) {   /* the engine knows the limits better */
             S.lo = S.v.min;
             S.hi = S.v.max;
         }
+        roots_find();
         set_step(STEP_CONFIRM);
         bare_announce(S.v.can_apply ? "Check the plan, then confirm." : "This can't start.", false);
     } else if (S.step == STEP_PLAN && st == DISK_JOB_STOPPED) set_step(STEP_CHOOSE);
@@ -944,6 +1000,7 @@ static void job_frame(void) {
         bool quit = S.quit_after;
         read_start();
         shell_refresh_drives();
+        roots_done(st == DISK_JOB_DONE);
         if (st == DISK_JOB_DONE) done_text(line, sizeof line);
         else snprintf(line, sizeof line, S.v.resumable ? "The job stopped. Continue it later in Disks." : "The job stopped before it was complete.");
         S.ask = S.quit_after = false;
@@ -1658,6 +1715,11 @@ static void loss_box(void) {
                 char b[1024];
                 bare_text(name_for_view(line, b, sizeof b), .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.text, .shadow = L.text_shadow);
                 para("Copy the files that you want to keep to another disk first.", L.text);
+                if (S.seeds) {
+                    snprintf(line, sizeof line, S.seeds == 1 ? "A seed on another drive needs a file here. Its content will be lost too. Bring the seed back first to keep it."
+                                                             : "%d seeds on other drives need files here. Their content will be lost too. Bring the seeds back first to keep them.", S.seeds);
+                    para(line, L.text);
+                }
             }
         }
     }

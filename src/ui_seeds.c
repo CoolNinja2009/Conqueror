@@ -384,10 +384,11 @@ bool ui_seeds_play_from(const wchar_t *path, wchar_t *out, int cap) {
 
 /* ---- the guards for sources ------------------------------------------------------------------------------------------------------------------------------ */
 
-bool ui_seeds_needs(const wchar_t *const *paths, int n) {
+int ui_seeds_lost(const wchar_t *const *paths, int n) {
     SeedUse u;
-    return seedview_uses(U.v, paths, n, &u, NULL) && u.lost > 0;
+    return seedview_uses(U.v, paths, n, &u, NULL) ? u.lost : 0;
 }
+bool ui_seeds_needs(const wchar_t *const *paths, int n) { return ui_seeds_lost(paths, n) > 0; }
 
 bool ui_seeds_uses(const wchar_t *path) {
     SeedUse u;

@@ -6,7 +6,8 @@
  *   noengine                              no engine on this PC
  *   fail                                  the plan has checks that fail
  *   ioerror, lost                         the job stops with an error, or its session ends without an answer
- *   slow                                  the job stays at 42% */
+ *   slow                                  the job stays at 42%
+ *   seeds                                 seeds on other drives need files of the drive that is erased */
 #ifndef CONQUEROR_UI_DISKS_SAMPLE_H
 #define CONQUEROR_UI_DISKS_SAMPLE_H
 
