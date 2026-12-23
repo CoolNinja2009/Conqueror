@@ -553,6 +553,7 @@ void ui_download_quit(void) {
 
 bool ui_download_shown(void) { return D.shown; }
 bool ui_download_tab_wanted(void) { return D.tab; }
+void ui_download_tab_add(void) { D.tab = true; }
 
 void ui_download_show(bool on) {
     if (on) {

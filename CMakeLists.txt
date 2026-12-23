@@ -203,6 +203,8 @@ add_library(splorer_core STATIC
     src/arcview.c
     src/arc/journal.c
     src/dirsize.c
+    src/storehist.c
+    src/storescan.c
     src/side_tree.c
     src/sizes.c
     src/clip.c
@@ -222,6 +224,8 @@ add_library(splorer_core STATIC
     src/photo.c
     src/jpeghead.c
     src/cols.c
+    src/profiles.c
+    src/viewrule.c
     src/posters.c
     src/player.c
     src/rules.c
@@ -318,7 +322,12 @@ set(conqueror_ui_sources
     src/ui_quick.c
     src/ui_git.c
     src/ui_repos.c
+    src/ui_profiles.c
+    src/ui_setup.c
     src/ui_timeline.c
+    src/ui_storage.c
+    src/ui_storage_big.c
+    src/ui_storage_draw.c
     src/ui_gitdiff.c
     src/ui_term.c
     src/ui_hashes.c
@@ -387,6 +396,7 @@ endif()
 bare_add_shaders(Conqueror OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/src/generated/timeline_shaders.h SOURCES
     src/shaders/timeline.glsl
     src/shaders/timeline_resolve.glsl
+    src/shaders/storage.glsl
 )
 if(MSVC)
     target_link_options(Conqueror PRIVATE /ENTRY:mainCRTStartup /MANIFEST:NO)   # app.rc carries ours
@@ -616,7 +626,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name instant addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online disks disks_job)
+foreach(name instant addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online disks disks_job profiles viewrule)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)

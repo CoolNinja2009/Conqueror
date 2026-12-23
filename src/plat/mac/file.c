@@ -78,6 +78,10 @@ uint32_t plat_attrs(const char *path) {
     PlatStat s;
     return plat_stat(path, &s) ? s.attrs : PLAT_ATTR_INVALID;
 }
+uint64_t plat_file_disk_size(const char *path, uint64_t size) {
+    struct stat st;
+    return !lstat(path, &st) && (uint64_t)st.st_blocks * 512 < size ? (uint64_t)st.st_blocks * 512 : size;
+}
 bool plat_make_dir(const char *path) { return mkdir(path, 0777) == 0 || fail(errno); }
 bool plat_remove_dir(const char *path) { return rmdir(path) == 0 || fail(errno); }
 bool plat_delete_file(const char *path) { return unlink(path) == 0 || fail(errno); }

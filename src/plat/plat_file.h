@@ -35,6 +35,8 @@
 #define PLAT_REPARSE_CLOUD_MASK  0x9000001Au   /* (tag & 0xFFFF0FFF) == this: a cloud file (OneDrive) */
 bool plat_reparse_is_name_surrogate(uint32_t tag);   /* points to another name (junction, link) */
 
+/* The bytes that a file uses on the disk, at most `size`: less for a sparse or compressed file. `size` on failure. */
+uint64_t plat_file_disk_size(const PlatChar *path, uint64_t size);
 uint32_t plat_attrs(const PlatChar *path);           /* PLAT_ATTR_INVALID and the last error on failure */
 bool     plat_set_attrs(const PlatChar *path, uint32_t attrs);
 

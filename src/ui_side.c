@@ -35,6 +35,7 @@ typedef struct Item {
     int pin;                        /* a pinned folder: its place + 1 (0: not one) */
     bool drag;                      /* the folder can be dragged (to the Pinned section) */
     bool bin;                       /* the Recycle Bin: a drop deletes */
+    int view;                       /* not a folder: the command that opens its view (Home, Library), 0: none */
     int tree;                       /* a folder of the tree: 1 closed, 2 open, 3 no subfolders (0: not in the tree) */
 } Item;
 
@@ -182,6 +183,11 @@ static bool item(const Item *it, int index, bool selected) {
             app_new_tab(LOC_DIR, it->path, !s.middle_clicked);
             clicked = false;
         }
+        if (it->view && it->enabled && (s.middle_clicked || (clicked && bare_key_down(BARE_KEY_CTRL)))) {
+            ui_cmd_new_tab(it->view, !s.middle_clicked);
+            clicked = false;
+        }
+        if (it->view && it->enabled && (s.right_clicked || ns.menu)) ui_ctx_view(it->view);
         if (((s.right_clicked && !chev_hit) || ns.menu) && it->enabled && it->kind == LOC_DIR && it->path) {
             if (it->pinned) ui_ctx_pin(it->path);
             else ui_ctx_path(it->path, true);
@@ -396,11 +402,11 @@ void ui_sidebar(void) {
 
     Item items[SIDE_MAX];   /* Home, Recent and 8 folders, 32 pins, This PC, 26 drives, Network, Recycle Bin */
     int n = 0;
-    items[n++] = (Item){ BARE_ID("side_home"), LOC_HOME, NULL, "Home", IC_HOME, icons_object("home", 18), 0, true, -1 };
+    items[n++] = (Item){ BARE_ID("side_home"), LOC_HOME, NULL, "Home", IC_HOME, icons_object("home", 18), 0, true, -1, .view = UC_GO_HOME };
     int lib_at = -1;        /* the media library (ui_library.c), in place of the folder of the tab */
     if (ui_library_side_on()) {
         lib_at = n;
-        items[n++] = (Item){ BARE_ID("side_library"), LOC_HOME, NULL, "Library", 0xE8F1, 0, 0, true, -1 };
+        items[n++] = (Item){ BARE_ID("side_library"), LOC_HOME, NULL, "Library", 0xE8F1, 0, 0, true, -1, .view = UC_LIBRARY };
     }
     int recent_at = n;
     items[n++] = (Item){ BARE_ID("side_recent"), LOC_HOME, NULL, "Recent", IC_HISTORY, icons_object("clock", 18), 0, true,
@@ -417,7 +423,7 @@ void ui_sidebar(void) {
                              app.pins[i].glyph, icons_for_pin(app.pins[i].path, app.pins[i].like, 18), 0, true, -1, true,
                              .pin = i + 1, .drag = true, .tree = tree_kind(app.pins[i].path) };
     int pc_from = n;
-    items[n++] = (Item){ BARE_ID("side_pc"), LOC_THISPC, NULL, W_PC, IC_PC, icons_object("pc", 18), 0, true, -1 };
+    items[n++] = (Item){ BARE_ID("side_pc"), LOC_THISPC, NULL, W_PC, IC_PC, icons_object("pc", 18), 0, true, -1, .view = UC_GO_PC };
     for (int i = 0; i < dn && n < SIDE_MAX - 2; i++)
         items[n++] = (Item){ BARE_IDI("side_drive", (uint32_t)i), LOC_DIR, drives[i].root, drives[i].label, IC_DRIVE,
                              icons_for_drive(drives[i].root, (int)drives[i].type, 18), 0, drives[i].ready || drives[i].type == 4,
@@ -426,7 +432,7 @@ void ui_sidebar(void) {
     int net_from = n;
     items[n++] = (Item){ BARE_ID("side_net"), LOC_HOME, NULL, "Network", IC_NETWORK, icons_object("network", 18), 0, false, -1 };
     int bin_at = n;   /* the Recycle Bin view (ui_safety.c), in place of the folder of the tab */
-    items[n++] = (Item){ BARE_ID("side_bin"), LOC_HOME, NULL, W_BIN, IC_DELETE, 0, 0, true, -1, .bin = true };
+    items[n++] = (Item){ BARE_ID("side_bin"), LOC_HOME, NULL, W_BIN, IC_DELETE, 0, 0, true, -1, .bin = true, .view = UC_RECYCLE };
 
     int sel = -1;
     if (ui_safety_recycle_shown()) sel = bin_at;
@@ -548,7 +554,7 @@ void ui_sidebar(void) {
                         db_set_bool("side.recent_open", recent_open);
                         R.head = NULL;   /* read the list again when it opens */
                     }
-                    else if (t) { ui_library_close(); tab_go(t, items[i].kind, items[i].path, NULL); }
+                    else if (t) { ui_library_close(t); tab_go(t, items[i].kind, items[i].path, NULL); }
                 }
                 if (items[i].tree && (i < recent_from || i >= recent_to)) tree_rows(items[i].path, 1, t, tree_ok);
             }

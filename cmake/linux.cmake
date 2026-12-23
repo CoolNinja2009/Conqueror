@@ -17,11 +17,15 @@ add_test(NAME check_text COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_D
 
 add_executable(Conqueror ${conqueror_ui_sources})
 target_compile_definitions(Conqueror PRIVATE "CONQUEROR_VERSION=\"${PROJECT_VERSION}\"")
+if(CONQUEROR_DEV_TOOLS)
+    target_compile_definitions(Conqueror PRIVATE CONQUEROR_DEV_TOOLS=1)   # CONQUEROR_GAMES_ROOT and the sample data
+endif()
 target_compile_options(Conqueror PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(Conqueror PRIVATE splorer_core conqueror_sdl bare conq_editor)
 bare_add_shaders(Conqueror OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/src/generated/timeline_shaders.h SOURCES
     src/shaders/timeline.glsl
     src/shaders/timeline_resolve.glsl
+    src/shaders/storage.glsl
 )
 
 add_executable(ConquerorPlayer src/play/play.c src/play/ui.c src/play/mpvlib.c src/play/thumbs.c src/play/opts.c src/play/picture.c)
@@ -44,7 +48,7 @@ target_compile_options(ConquerorOpen PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(ConquerorOpen PRIVATE conqueror_plat)
 add_dependencies(Conqueror ConquerorOpen)
 
-foreach(name addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg persona repos libname library games games_online disks disks_job)
+foreach(name addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg persona repos libname library games games_online disks disks_job profiles viewrule storehist storescan)
     conqueror_test_source(test_${name} source)
     add_executable(test_${name} ${source})
     target_include_directories(test_${name} PRIVATE tests tests/posix)

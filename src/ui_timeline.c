@@ -18,6 +18,7 @@
 #include "gitlog.h"
 #include "ui_git.h"
 #include "ui_gitdiff.h"
+#include "ui_storage.h"
 #include "util.h"
 #include "plat/plat_file.h"
 #include "plat/plat_shell.h"
@@ -373,6 +374,8 @@ static bool tab_root(const Tab *t, wchar_t *root, int cap) {
     if (!git_available()) return false;
     return git_root_of(dir, root, cap);
 }
+
+bool ui_timeline_root(const Tab *t, wchar_t *root, int cap) { return tab_root(t, root, cap); }
 
 bool ui_timeline_in_repo(const Tab *t) {
     wchar_t root[1024];
@@ -766,6 +769,7 @@ static void axis(GitLog *log) {
 }
 
 static void strip_items(Tab *t, GitLog *log, bool big) {
+    if (!big) ui_storage_chooser(true, TL.root);   /* the drop-down: this strip or the storage graph */
     if (ui_icon_button(BARE_ID("tl_older"), IC_BACK, log != NULL, "Older commits").clicked) pan_frac(-0.8f);
     char lab[48];
     range_label(lab, sizeof lab);
@@ -885,7 +889,7 @@ static bool back_latest(Tab *t) {
     return true;
 }
 
-void ui_timeline_strip(Tab *t) {
+bool ui_timeline_strip(Tab *t) {
     TL.frame++;
     ui_git_tick();
     if (!tools.open && tools.job && ge_job_done(tools.job)) {
@@ -900,7 +904,7 @@ void ui_timeline_strip(Tab *t) {
     bool repo = tab_root(t, root, countof(root));
     const wchar_t *leaf = repo ? path_leaf(root) : L"";
     bool copy = !wcsncmp(leaf, L"Conqueror-", 10) && copy_origin(root, origin);
-    if (copy || !ui_timeline_on() || !repo) {
+    if (copy || !ui_timeline_on() || !repo || !ui_storage_git_first(root)) {
         tools.open = false;
         TL.kactive = false;
         if (TL.big || TL.bigp > 0) big_close(true);
@@ -915,7 +919,7 @@ void ui_timeline_strip(Tab *t) {
                 bare_text("Edits stay in this copy.", .font = app.font, .size = 12, .color = L.muted, .nowrap = true);
             }
         }
-        return;
+        return copy;
     }
     ui_git_tick();
     TL.now = (double)time(NULL);
@@ -966,6 +970,7 @@ void ui_timeline_strip(Tab *t) {
             }
         }
     }
+    return true;
 }
 
 /* ---- the canvas --------------------------------------------------------------------------------------------- */
@@ -2921,6 +2926,7 @@ bool ui_timeline_run(int id, Tab *t, const char *const *argv, int argc) {
         if (!ui_timeline_on()) ui_timeline_set_on(true);
         GitLog *log = cur_log();
         wchar_t root[1024];
+        if (tab_root(t, root, countof(root)) && !ui_storage_git_first(root)) ui_storage_choose_git(root, true);
         if (!log || TL.shown_frame != TL.frame || !tab_root(t, root, countof(root)) || wcscmp(root, TL.root)) {   /* the folder opened now: the strip opens the view */
             TL.open_uid = t->uid;
             TL.open_nav = t->nav;
@@ -2930,7 +2936,10 @@ bool ui_timeline_run(int id, Tab *t, const char *const *argv, int argc) {
         ui_timeline_open(log && log->head >= 0 ? log->head : log && log->n ? log->n - 1 : -1);
         return true;
     }
-    bool on = !strcmp(w, "show") ? true : !strcmp(w, "hide") ? false : !ui_timeline_on();
+    wchar_t here[1024];              /* the storage graph has the row: this command brings the timeline back */
+    bool other = tab_root(t, here, countof(here)) && !ui_storage_git_first(here);
+    bool on = !strcmp(w, "show") ? true : !strcmp(w, "hide") ? false : other || !ui_timeline_on();
+    if (on && other) ui_storage_choose_git(here, true);
     ui_timeline_set_on(on);
     if (on && !git_available()) app_toast("Git isn't installed. Conqueror needs git" W_EXE " on the search path.");
     else if (on && !in_repo) app_toast("This folder isn't in a Git repository.");

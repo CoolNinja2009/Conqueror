@@ -254,10 +254,10 @@ static bool open_tool(Tab *t, Tool kind) {
     if (!t || t->kind != LOC_DIR || !t->path) { app_toast("Open a folder first."); return false; }
     if (T.phase != PH_IDLE) { app_toast("Wait until the sync finishes."); return false; }
     close_tool();
-    ui_clean_close();   /* the Clean screen would hide the tool */
-    ui_library_close();
-    ui_games_close();
-    ui_disks_close();
+    ui_clean_close(t);   /* the Clean screen would hide the tool */
+    ui_library_close(t);
+    ui_games_close(t);
+    ui_disks_close(t);
     T.tool = kind;
     T.tab = t->uid;
     T.nav = t->nav;
@@ -275,6 +275,21 @@ bool ui_tools_shown(void) {
     if (ui_disks_shown()) return true;    /* the Disks view (ui_disks.c) */
     Tab *t = active_tab();
     return T.tool != TOOL_NONE && t && t->uid == T.tab && t->nav == T.nav;
+}
+
+const char *ui_tools_tab_title(const Tab *t, uint32_t *glyph) {
+    if (ui_safety_on(t)) {
+        *glyph = ui_safety_bin_on(t) ? IC_DELETE : IC_HISTORY;
+        return ui_safety_bin_on(t) ? W_BIN : "Previous versions";
+    }
+    if (ui_clean_on(t)) { *glyph = 0xEA99; return "Clean"; }        /* the icons of the command table */
+    if (ui_library_on(t)) { *glyph = 0xE8F1; return "Library"; }
+    if (ui_games_on(t)) { *glyph = 0xE7FC; return "Games"; }
+    if (ui_disks_on(t)) { *glyph = IC_DRIVE; return "Disks"; }
+    if (!t || t->uid != T.tab || t->nav != T.nav) return NULL;
+    if (T.tool == TOOL_COMPARE) { *glyph = IC_VIEW; return "Compare folders"; }
+    if (T.tool == TOOL_DUPES) { *glyph = IC_COPY; return "Duplicate files"; }
+    return NULL;   /* the Tree keeps the header of its folder, and the name of the folder in the tab */
 }
 
 bool ui_tools_map_shown(void) {
@@ -363,14 +378,14 @@ static void run_map_mode(bool force_rescan) {
 
 static void run_map(void) { run_map_mode(true); }
 
-/* A tool that the user opens comes to the front: each other full view would hide it. */
-static void to_front(void) {
-    app_show_files();
-    ui_safety_close();
-    ui_clean_close();
-    ui_library_close();
-    ui_games_close();
-    ui_disks_close();
+/* A tool that the user opens comes to the front of its tab: each other full view of that tab would hide it. */
+static void to_front(Tab *t) {
+    if (t == active_tab()) app_show_files();
+    ui_safety_close(t);
+    ui_clean_close(t);
+    ui_library_close(t);
+    ui_games_close(t);
+    ui_disks_close(t);
 }
 
 bool ui_tools_compare(Tab *t, const wchar_t *left, const wchar_t *right) {
@@ -381,7 +396,7 @@ bool ui_tools_compare(Tab *t, const wchar_t *left, const wchar_t *right) {
         return false;
     }
     if (!open_tool(t, TOOL_COMPARE)) return false;
-    to_front();
+    to_front(t);
     set_str(&T.left, left);
     set_str(&T.right, right);
     T.mode = CMP_UPDATE_RIGHT;
@@ -391,7 +406,7 @@ bool ui_tools_compare(Tab *t, const wchar_t *left, const wchar_t *right) {
 
 bool ui_tools_dupes(Tab *t, const wchar_t *root) {
     if (!open_tool(t, TOOL_DUPES)) return false;
-    to_front();
+    to_front(t);
     set_str(&T.root, root);
     run_dupes();
     return true;
@@ -418,7 +433,7 @@ static bool open_map_internal(Tab *t, const wchar_t *root, bool from_view) {
 bool ui_tools_map(Tab *t, const wchar_t *root) {
     bool from_view = t && t->mode == VIEW_TREE && !t->tree_bypass && t->path && root && !plat_path_cmp(t->path, root);
     if (!open_map_internal(t, root, from_view)) return false;
-    to_front();
+    to_front(t);
     return true;
 }
 

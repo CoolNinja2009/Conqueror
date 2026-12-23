@@ -439,6 +439,12 @@ static void pump(void) {
 }
 
 /* Follow folder: a move of the active tab to another folder on disk changes the shell's folder. */
+void ui_term_set_follow(bool on) {
+    load_settings();
+    T.follow = on;
+    db_set_bool("terminal.follow", on);
+}
+
 static void follow_tab(void) {
     if (!T.follow || !T.pty || T.exited || term_alt_screen(T.term)) return;
     Tab *t = active_tab();

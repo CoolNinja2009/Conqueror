@@ -72,11 +72,54 @@ static PlatProc *reader(const wchar_t *rel, uint32_t seed, uint32_t size, const 
     PlatProcSpec s = { .exe = self, .cmdline = cmd, .flags = PLAT_PROC_NO_WINDOW };
     return plat_proc_start(&s);
 }
-static bool other_reads(const wchar_t *rel, uint32_t seed, uint32_t size) {
-    PlatProc *p = reader(rel, seed, size, L"--read");
+/* The other program reads [from, end) in steps. The mode has the three numbers. */
+static PlatProc *stepper(const wchar_t *rel, uint32_t seed, uint32_t from, uint32_t end, uint32_t step) {
+    wchar_t mode[64];
+    swprintf(mode, 64, L"--steps:%u:%u", from, step);
+    return reader(rel, seed, end, mode);
+}
+static bool ok_at_end(PlatProc *p) {
     uint32_t code = 99;
     if (p) { plat_wait(p, 60000); plat_proc_exit_code(p, &code); plat_proc_free(p); }
     return code == 0;
+}
+static bool other_steps(const wchar_t *rel, uint32_t seed, uint32_t from, uint32_t end, uint32_t step) {
+    return ok_at_end(stepper(rel, seed, from, end, step));
+}
+static bool other_reads(const wchar_t *rel, uint32_t seed, uint32_t size) { return ok_at_end(reader(rel, seed, size, L"--read")); }
+
+/* Reads as a player does: small steps through the cache of the system, also from a place that is no multiple of 4 KB. */
+static bool same_steps(const wchar_t *path, uint32_t seed, uint32_t from, uint32_t end, uint32_t step) {
+    PlatFile *f = plat_file_open(path, PLAT_OPEN_READ | PLAT_SHARE_ALL);
+    if (!f) { printf("  no open: %u\n", plat_last_error()); return false; }
+    static uint8_t b[256 * KB];
+    uint32_t at = from, got = 0;
+    bool ok = plat_file_seek(f, at, PLAT_SEEK_SET, NULL);
+    while (ok && at < end) {
+        ok = plat_file_read(f, b, step, &got) && got == step;
+        if (!ok) printf("  read at %u: error %u, %u bytes\n", at, plat_last_error(), got);
+        for (uint32_t i = 0; ok && i < got; i++)
+            if (b[i] != byte_at(seed, at + i)) { printf("  wrong byte at %u\n", at + i); ok = false; }
+        at += got;
+    }
+    plat_file_close(f);
+    return ok;
+}
+
+/* Reads the file again and again for a time. A read can fail, because the helper can be away. A wrong byte is an error. */
+static bool never_wrong(const wchar_t *path, uint32_t seed, uint32_t size, uint32_t ms, uint32_t step) {
+    static uint8_t b[256 * KB];
+    for (uint64_t end = plat_ticks_ms() + ms; plat_ticks_ms() < end; plat_sleep(5)) {
+        PlatFile *f = plat_file_open(path, PLAT_OPEN_READ | PLAT_SHARE_ALL);
+        uint32_t at = 0, got = 0;
+        while (f && at < size && plat_ticks_ms() < end && plat_file_read(f, b, step, &got) && got) {
+            for (uint32_t i = 0; i < got; i++)
+                if (b[i] != byte_at(seed, at + i)) { printf("  wrong byte at %u\n", at + i); plat_file_close(f); return false; }
+            at += got;
+        }
+        if (f) plat_file_close(f);
+    }
+    return true;
 }
 
 typedef struct Serve { InstantOptions o; PlatAtomic quit; PlatThread *t; } Serve;
@@ -259,6 +302,57 @@ TEST(continues_after_an_end_of_the_helper) {
     CHECK(!there(L"out\\renamed\\day 1\\raw\\x.exe") && !there(L"out\\trip"));
 }
 
+/* A program copies a file as Explorer and robocopy do (Windows: CopyFileW, with more than one read at a time). */
+#ifdef _WIN32
+__declspec(dllimport) int __stdcall CopyFileW(const wchar_t *from, const wchar_t *to, int new_only);
+#endif
+static bool other_copies(const wchar_t *rel, const wchar_t *to) {
+    wchar_t p[MAX_PATH * 2], q[MAX_PATH * 2], cmd[MAX_PATH * 6];
+    fx_path(p, rel);
+    fx_path(q, to);
+    int n = 0;
+#ifdef _WIN32
+    const wchar_t *exe = self;
+    win_arg_append(cmd, countof(cmd), &n, exe);
+    win_arg_append(cmd, countof(cmd), &n, L"--copy");
+#else
+    const wchar_t *exe = L"/bin/cp";
+    win_arg_append(cmd, countof(cmd), &n, exe);
+#endif
+    win_arg_append(cmd, countof(cmd), &n, p);
+    win_arg_append(cmd, countof(cmd), &n, q);
+    PlatProcSpec s = { .exe = exe, .cmdline = cmd, .flags = PLAT_PROC_NO_WINDOW };
+    return ok_at_end(plat_proc_start(&s));
+}
+
+TEST(a_program_copies_a_file_that_waits) {
+    enum { FILES = 12, SIZE = 4 * 1024 * 1024 + 5 };
+    wchar_t rel[96], to[96];
+    fx_dir(L"src");
+    fx_dir(L"src\\trip");
+    make(L"src\\trip\\a first.bin", 20, 160 * KB * KB);           /* the copy works on this one */
+    for (int i = 0; i < FILES; i++) {
+        swprintf(rel, 96, L"src\\trip\\b%02d.%ls", i, i % 2 ? L"mkv" : L"bin");
+        make(rel, 21 + i, SIZE);
+    }
+    fx_dir(L"out");
+    fx_dir(L"more");
+    const wchar_t *list[] = { L"src\\trip" };
+    uint64_t id = submit(list, 1, L"out");
+    Serve s;
+    serve_start(&s, 40 * KB);                                       /* CopyFileEx has more than one read open at this speed */
+    CHECK(until(id, INSTANT_COPYING, 10000).state == INSTANT_COPYING);
+    for (int i = FILES - 1; i >= 0; i--) {
+        swprintf(rel, 96, L"out\\trip\\b%02d.%ls", i, i % 2 ? L"mkv" : L"bin");
+        swprintf(to, 96, L"more\\%d.bin", i);
+        if (!waits(rel)) break;
+        CHECK(other_copies(rel, to));
+        CHECK(made(to, 21 + i, SIZE));
+    }
+    CHECK(ended_as(id, INSTANT_DONE));
+    serve_end(&s, false);
+}
+
 TEST(stop_keeps_only_complete_files) {
     tree();
     fx_dir(L"out");
@@ -333,6 +427,99 @@ TEST(a_program_keeps_a_file_open) {
     CHECK(code == 0);
     serve_end(&s, false);
     CHECK(made(L"out\\trip\\day 1\\raw\\last.bin", 5, 2 * KB * KB));
+}
+
+/* A video of this size does not wait for a scan of all its bytes, so a program gets the parts that it reads. */
+#define VIDEO (80 * KB * KB)
+static uint64_t videos(Serve *s, uint32_t limit_kb) {
+    fx_dir(L"src"); fx_dir(L"src\\card"); fx_dir(L"out");
+    make(L"src\\card\\a.mp4", 21, VIDEO);
+    make(L"src\\card\\b.mp4", 22, VIDEO);
+    make(L"src\\card\\c.mp4", 23, VIDEO);
+    const wchar_t *list[] = { L"src\\card" };
+    uint64_t id = submit(list, 1, L"out");
+    serve_start(s, limit_kb);
+    CHECK(until(id, INSTANT_COPYING, 10000).state == INSTANT_COPYING);
+    return id;
+}
+static void videos_end(Serve *s, uint64_t id) {
+    CHECK(instant_stop(state, id));
+    CHECK(ended_as(id, INSTANT_STOPPED));
+    serve_end(s, false);
+}
+
+TEST(a_player_reads_in_small_steps) {
+    Serve s;
+    uint64_t id = videos(&s, 40000);
+    uint64_t t = plat_ticks_ms();
+    CHECK(other_steps(L"out\\card\\c.mp4", 23, 8597, 12 * KB * KB, 32 * KB));    /* not from a multiple of 4 KB */
+    uint64_t u = plat_ticks_ms();
+    CHECK(other_steps(L"out\\card\\b.mp4", 22, 0, 12 * KB * KB, 4 * KB));
+    printf("  12 MB in steps of 32 KB: %llu ms, of 4 KB: %llu ms\n", (unsigned long long)(u - t), (unsigned long long)(plat_ticks_ms() - u));
+    CHECK(waits(L"out\\card\\b.mp4") && waits(L"out\\card\\c.mp4"));     /* the reads were before the end of the copy */
+    videos_end(&s, id);
+}
+
+/* The copy works on a file that a program reads. The program can still go to each place, and open the file again. */
+TEST(a_player_does_not_wait_for_the_copy) {
+    Serve s;
+    uint64_t id = videos(&s, 8000);                          /* 10 seconds for each file */
+    CHECK(other_steps(L"out\\card\\c.mp4", 23, 0, 256 * KB, 32 * KB));
+    plat_sleep(500);
+    uint64_t t = plat_ticks_ms();
+    for (uint32_t i = 5; i > 2; i--) {
+        uint32_t at = i * 13 * KB * KB + 777;
+        CHECK(other_steps(L"out\\card\\c.mp4", 23, at, at + 200 * KB, 32 * KB));
+    }
+    CHECK(other_steps(L"out\\card\\a.mp4", 21, 70 * KB * KB + 1, 70 * KB * KB + 200 * KB, 32 * KB));   /* the copy is at this file */
+    t = plat_ticks_ms() - t;
+    CHECK(waits(L"out\\card\\a.mp4") && waits(L"out\\card\\c.mp4"));
+    printf("  4 opens and seeks: %llu ms\n", (unsigned long long)t);
+    CHECK(t <= 5000);
+    videos_end(&s, id);
+}
+
+/* A second program opens the video while the first one plays it, and the copy is complete and correct at the end. */
+TEST(two_programs_read_one_video) {
+    Serve s;
+    uint64_t id = videos(&s, 60000);
+    PlatProc *r = stepper(L"out\\card\\c.mp4", 23, 8597, 40 * KB * KB, 32 * KB);
+    for (uint32_t i = 0; i < 8; i++) {
+        plat_sleep(30);
+        CHECK(other_steps(L"out\\card\\c.mp4", 23, i * 9 * KB * KB + 5, i * 9 * KB * KB + 100 * KB, 64 * KB));
+    }
+    CHECK(ok_at_end(r));
+    CHECK(ended_as(id, INSTANT_DONE));
+    serve_end(&s, false);
+    InstantStatus st;
+    CHECK(instant_status(state, id, &st) && !st.failed && st.files == 3);
+    CHECK(made(L"out\\card\\a.mp4", 21, VIDEO) && made(L"out\\card\\b.mp4", 22, VIDEO) && made(L"out\\card\\c.mp4", 23, VIDEO));
+}
+
+/* The helper ends, continues and stops while programs read the videos. An answer to Windows at the same time as the end of the
+ * connection stopped the cloud files of the computer until a restart. */
+TEST(the_helper_ends_while_programs_read) {
+    static const wchar_t *const out[] = { L"out\\card\\a.mp4", L"out\\card\\b.mp4", L"out\\card\\c.mp4" };
+    Serve s;
+    uint64_t id = videos(&s, 40000);
+    PlatProc *r[3];
+    for (int i = 0; i < 3; i++) r[i] = reader(out[i], 21 + i, VIDEO, i ? L"--over:5000:32768" : L"--over:5000:4096");
+    for (int round = 0; round < 4 && !broken; round++) {
+        plat_sleep(500);
+        const uint64_t t = plat_ticks_ms();
+        serve_end(&s, true);
+        CHECK(plat_ticks_ms() - t < 5000);
+        serve_start(&s, 40000);
+        CHECK(until(id, INSTANT_COPYING, 10000).state == INSTANT_COPYING);
+    }
+    plat_sleep(300);
+    CHECK(instant_stop(state, id));
+    CHECK(ended_as(id, INSTANT_STOPPED));
+    serve_end(&s, false);
+    for (int i = 0; i < 3; i++) {
+        CHECK(ok_at_end(r[i]));
+        CHECK(!there(out[i]) || made(out[i], 21 + i, VIDEO));
+    }
 }
 
 #ifndef _WIN32
@@ -440,14 +627,33 @@ TEST(the_setup_can_end_it) {
 
 int main(int argc, char **argv) {
     if (argc > 2 && (!strcmp(argv[1], "--submit") || !strcmp(argv[1], "--status"))) return script(argc);
-    if (argc == 5) {                          /* the other program */
+    if (argc >= 4) {                          /* the other program */
         int n;
         wchar_t **a = plat_args(&n);
+#ifdef _WIN32
+        if (!wcscmp(a[1], L"--copy")) {
+            const bool done = CopyFileW(a[2], a[3], 0) != 0;
+            if (!done) printf("  CopyFileW: error %u\n", plat_last_error());
+            plat_args_free(a);
+            return done ? 0 : 1;
+        }
+#endif
         uint32_t seed = (uint32_t)wcstoul(a[3], NULL, 10), size = (uint32_t)wcstoul(a[4], NULL, 10);
         if (!wcscmp(a[1], L"--read")) {
             bool same = same_bytes(a[2], seed, size);
             plat_args_free(a);
             return same ? 0 : 1;
+        }
+        uint32_t from, step;
+        if (swscanf(a[1], L"--steps:%u:%u", &from, &step) == 2) {
+            bool same = same_steps(a[2], seed, from, size, step);
+            plat_args_free(a);
+            return same ? 0 : 1;
+        }
+        if (swscanf(a[1], L"--over:%u:%u", &from, &step) == 2) {
+            bool right = never_wrong(a[2], seed, size, from, step);
+            plat_args_free(a);
+            return right ? 0 : 1;
         }
         PlatFile *f = plat_file_open(a[2], PLAT_OPEN_READ | PLAT_SHARE_READ);   /* no share of a delete or a write */
         plat_args_free(a);
@@ -463,7 +669,9 @@ int main(int argc, char **argv) {
     static void (*const all[])(void) = { finds_the_items, folder_is_ready_at_once, loose_files_leave_the_others_alone,
                                          continues_after_an_end_of_the_helper, stop_keeps_only_complete_files,
                                          changes_of_the_source_and_the_target, the_source_gets_a_new_name, a_program_keeps_a_file_open,
-                                         the_setup_can_end_it,
+                                         the_setup_can_end_it, a_player_reads_in_small_steps, a_player_does_not_wait_for_the_copy,
+                                         two_programs_read_one_video, the_helper_ends_while_programs_read,
+                                         a_program_copies_a_file_that_waits,
 #ifndef _WIN32
                                          the_linux_cases,
 #endif
@@ -471,7 +679,9 @@ int main(int argc, char **argv) {
     static const char *const names[] = { "finds_the_items", "folder_is_ready_at_once", "loose_files_leave_the_others_alone",
                                          "continues_after_an_end_of_the_helper", "stop_keeps_only_complete_files",
                                          "changes_of_the_source_and_the_target", "the_source_gets_a_new_name", "a_program_keeps_a_file_open",
-                                         "the_setup_can_end_it", "the_linux_cases" };
+                                         "the_setup_can_end_it", "a_player_reads_in_small_steps", "a_player_does_not_wait_for_the_copy",
+                                         "two_programs_read_one_video", "the_helper_ends_while_programs_read",
+                                         "a_program_copies_a_file_that_waits", "the_linux_cases" };
     for (int i = 0; i < countof(all); i++) {
         if (argc == 2 && strcmp(argv[1], names[i])) continue;
         broken = false;

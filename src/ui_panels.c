@@ -13,6 +13,7 @@
 #include "ui_hashes.h"
 #include "ui_props.h"
 #include "ui_persona.h"
+#include "ui_storage.h"
 #include "ui_timeline.h"
 #include "ui_git.h"
 #include "git.h"
@@ -414,8 +415,6 @@ static void pane_content(Tab *t, int pane) {
     else ui_places(t);
 }
 
-static bool close_second;   /* the second pane's close button was clicked: close it before the next frame */
-
 /* Split view: the pane's name over it, marked when it has focus; the second one can be closed. */
 static void pane_title(Tab *t, int pane) {
     bool focus = app.pane == pane;
@@ -426,11 +425,8 @@ static void pane_title(Tab *t, int pane) {
                   .weight = focus ? BARE_SEMIBOLD : BARE_REGULAR, .color = focus ? L.text : L.muted,
                   .shadow = L.text_shadow);
         bare_box(.width = BARE_GROW);
-        /* Close at the next frame: app_split frees the second tab, and this frame still draws it after this row. */
-        if (pane == 1 && ui_icon_button(BARE_ID("pane_close"), IC_CLOSE, true, "Close the second pane (Ctrl+W)").clicked) {
-            close_second = true;
-            app_wake();
-        }
+        if (pane == 1 && ui_icon_button(BARE_ID("pane_close"), IC_CLOSE, true, "Close the second pane (Ctrl+W)").clicked)
+            app_split(false);       /* it closes before the next frame, so this frame can still draw it */
     }
     bare_box(.width = BARE_GROW, .height = focus ? 2.0f : 1.0f, .color = focus ? L.accent : L.hairline);
 }
@@ -460,6 +456,11 @@ static void panes(void) {
     }
 }
 
+/* The row above the list: the Git timeline in a repository, else the storage graph (the drop-down of the row chooses). */
+static void history_strip(Tab *t) {
+    if (!ui_timeline_strip(t)) ui_storage_strip(t);
+}
+
 /* The folder with its header, or the Tree. */
 static void folder_panel(Tab *t) {
     if (!t) return;
@@ -469,7 +470,7 @@ static void folder_panel(Tab *t) {
         ui_list_top = 0;   /* Liquid could set it before a change of the appearance */
         bare_column(.id = BARE_ID("main"), .width = BARE_GROW, .height = BARE_GROW, .color = L.panel,
                     .a11y = in_tree ? (BareA11y){ .role = BARE_ROLE_PANE, .label = "Disk map" } : (BareA11y){ 0 }) {
-            ui_timeline_strip(t);   /* the Git timeline, when the folder is in a repository (ui_timeline.c) */
+            history_strip(t);
             if (in_tree) ui_tools_map_body();
             else if (split) panes();
             else if (tab_lists(t)) { if (t->arc) ui_arc_bar(t); ui_folder(t); }
@@ -492,7 +493,7 @@ static void folder_panel(Tab *t) {
         BareRect panel = bare_this().rect;
         if (!over) {
             ui_header();
-            ui_timeline_strip(t);   /* the Git timeline, when the folder is in a repository (ui_timeline.c) */
+            history_strip(t);
         }
         if (in_tree) ui_tools_map_body();
         else if (split) panes();
@@ -504,7 +505,7 @@ static void folder_panel(Tab *t) {
                 float h = bare_this().rect.h;
                 if (h > 0 && fabsf(h - top_h) > 0.5f) { top_h = h; bare_wake_in(0); }
                 ui_header();
-                ui_timeline_strip(t);
+                history_strip(t);
                 ui_folder_bars(t);
             }
         }
@@ -527,10 +528,6 @@ static void (*full_view(void))(void) {
 }
 
 void ui_main(void) {
-    if (close_second) {
-        close_second = false;
-        app_split(false);
-    }
     Tab *t = active_tab();
     if (!t) return;
     frame_no++;
@@ -892,6 +889,7 @@ static void menu(Menu which, float width) {
                 .a11y = { .role = open ? BARE_ROLE_MENU : BARE_ROLE_NONE,
                           .label = which == MENU_SORT ? "Sort" : which == MENU_VIEW ? "View" : "More" },
                 .min_width = min_width, .max_width = app.win.x - 16, .padding = 6, .gap = 1,
+                .max_height = fmaxf(120, up ? at.y - 18 : app.win.y - y - 8), .scroll = BARE_SCROLL_Y,   /* a low window */
                 .radius = L.liquid ? 18.0f : 8.0f,
                 .glass = L.liquid && shown ? L.glass_menu : (BareGlass){ 0 },
                 .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,
@@ -945,6 +943,7 @@ static void menu(Menu which, float width) {
                 ui_cmd_run(UC_TIMELINE, t, arg, 1, NULL, 0);
                 app.menu = MENU_NONE;
             }
+            if (menu_item(BARE_ID("view_storage"), "Storage graph", ui_storage_on(), open)) ui_cmd(UC_STORAGE, t);
             if (menu_item(BARE_ID("view_side"), "Sidebar", app.sidebar, open)) ui_cmd(UC_SHOW_SIDEBAR, t);
             if (menu_item(BARE_ID("view_prev"), "Preview pane", app.preview, open)) ui_cmd(UC_SHOW_PREVIEW, t);
             if (menu_item(BARE_ID("view_details_pane"), "Details pane", app.details && !app.preview, open)) ui_cmd(UC_SHOW_DETAILS, t);
@@ -1131,6 +1130,7 @@ void ui_backdrop(void) {
 
 void ui_overlays(void) {
     ui_timeline_overlay();   /* the marks of the Git timeline, its peek card and its menu: under the popups */
+    ui_storage_overlay();    /* the card, the menus and the large view of the storage graph: over the marks of the Git strip */
     ui_address_popup();
     ui_search_menu();
     /* While a menu is open, a click anywhere else only closes it, as with the system's menus: it

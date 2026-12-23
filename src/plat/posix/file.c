@@ -56,6 +56,15 @@ uint32_t plat_attrs(const PlatChar *path) {
     return ok ? s.attrs : PLAT_ATTR_INVALID;
 }
 
+uint64_t plat_file_disk_size(const PlatChar *path, uint64_t size) {
+    PxPath p;
+    struct stat st;
+    if (!px_path(&p, path)) return size;
+    if (!lstat(p.s, &st) && (uint64_t)st.st_blocks * 512 < size) size = (uint64_t)st.st_blocks * 512;
+    px_path_free(&p);
+    return size;
+}
+
 bool plat_set_attrs(const PlatChar *path, uint32_t attrs) {
     PxPath p;
     struct stat st;

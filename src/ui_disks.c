@@ -2013,6 +2013,8 @@ bool ui_disks_sheet_open(void) { return U.menu || H.open || (S.open && (!S.hidde
 
 /* ---- the view ------------------------------------------------------------------------------------------------------------ */
 
+static void close_view(void) { U.open = U.menu = false; }
+
 static void title_bar(void) {
     char sum[64] = "";
     int n = U.list ? U.list->count : 0;
@@ -2023,7 +2025,7 @@ static void title_bar(void) {
         text(sum, 12.5f, L.muted, false);
         bare_box(.width = BARE_GROW);
         if (ui_icon_button(BARE_ID("dk_refresh"), IC_REFRESH, !R.thread, "Refresh (F5)").clicked) read_start();
-        if (ui_icon_button(BARE_ID("dk_close"), IC_CLOSE, true, "Close (Esc)").clicked) ui_disks_close();
+        if (ui_icon_button(BARE_ID("dk_close"), IC_CLOSE, true, "Close (Esc)").clicked) close_view();
     }
 }
 
@@ -2266,7 +2268,7 @@ static void go(int disk, int seg) {
 
 bool ui_disks_keys(void) {
     if (!ui_disks_shown() || ui_disks_sheet_open()) return false;
-    if (bare_key_pressed(BARE_KEY_ESCAPE)) { ui_disks_close(); return true; }
+    if (bare_key_pressed(BARE_KEY_ESCAPE)) { close_view(); return true; }
     if (bare_key_pressed(BARE_KEY_F5)) { read_start(); return true; }
     if (!U.row) return false;
     if (bare_key_pressed(BARE_KEY_LEFT)) { go(U.d, U.s - 1); return true; }
@@ -2326,12 +2328,12 @@ bool ui_disks_run(int cmd, Tab *t, const char *drive) {
     if (S.open && S.hidden && cmd != UC_DISKS && cmd != UC_DISKS_HEALTH) { S.hidden = false; return true; }
     snprintf(U.want, sizeof U.want, "%s", drive ? drive : "");
     U.want_cmd = cmd == UC_DISKS ? 0 : cmd;
-    if (!ui_disks_shown()) {
-        app_show_files();
-        ui_safety_close();
-        ui_clean_close();
-        ui_library_close();
-        ui_games_close();
+    if (!ui_disks_on(t)) {
+        if (t == active_tab()) app_show_files();   /* each other full view would hide this one */
+        ui_safety_close(t);
+        ui_clean_close(t);
+        ui_library_close(t);
+        ui_games_close(t);
         U.open = true;
         U.tab = t->uid;
         U.nav = t->nav;
@@ -2346,12 +2348,9 @@ bool ui_disks_run(int cmd, Tab *t, const char *drive) {
     return true;
 }
 
-void ui_disks_close(void) { U.open = U.menu = false; }
-
-bool ui_disks_shown(void) {
-    Tab *t = active_tab();
-    return U.open && t && t->uid == U.tab && t->nav == U.nav;
-}
+bool ui_disks_on(const Tab *t) { return U.open && t && t->uid == U.tab && t->nav == U.nav; }
+void ui_disks_close(const Tab *t) { if (ui_disks_on(t)) close_view(); }
+bool ui_disks_shown(void) { return ui_disks_on(active_tab()); }
 
 /* A change is in work: the window must not close, and a drive must not go. */
 bool ui_disks_busy(void) { return job_runs(); }
@@ -2376,7 +2375,7 @@ void ui_disks_frame(void) {
     if (U.again && !R.thread && !job_runs()) read_start();
     if (!U.open) return;
     Tab *t = app_tab_by_uid(U.tab);
-    if (!t || t->nav != U.nav) { ui_disks_close(); if (S.open && S.step != STEP_RUN) sheet_close(); health_close(); return; }   /* the tab went, or it opened another folder */
+    if (!t || t->nav != U.nav) { close_view(); if (S.open && S.step != STEP_RUN) sheet_close(); health_close(); return; }   /* the tab went, or it opened another folder */
     if (!ui_disks_shown()) return;
     if (!sample() && plat_disks_revision() != U.revision && bare_time() - U.read_at > 1.0) U.again = true;   /* a disk came, went or changed */
 }

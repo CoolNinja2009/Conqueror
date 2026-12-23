@@ -272,6 +272,41 @@ static const Migration migrations[] = {
       "  read_at   INTEGER NOT NULL,"
       "  PRIMARY KEY (volume, file_id)"
       ") WITHOUT ROWID;" },
+    { 18, "storage_graph",
+      /* The storage graph (storescan.c). key: "vol:<volume>", "dir:<volume>:<file id>" or "pc". Times are unix seconds.
+       * source: 0 an estimate from the file dates, 1 a recorded value. storage_parts: the size of a subfolder each time
+       * that it changed (name '': the files directly in the folder). */
+      "CREATE TABLE storage_points ("
+      "  key    TEXT    NOT NULL,"
+      "  at     INTEGER NOT NULL,"
+      "  used   INTEGER NOT NULL,"
+      "  total  INTEGER NOT NULL DEFAULT 0,"
+      "  files  INTEGER NOT NULL DEFAULT 0,"
+      "  source INTEGER NOT NULL DEFAULT 1,"
+      "  PRIMARY KEY (key, at)"
+      ") WITHOUT ROWID;"
+      "CREATE TABLE storage_parts ("
+      "  key   TEXT    NOT NULL,"
+      "  at    INTEGER NOT NULL,"
+      "  name  TEXT    NOT NULL,"
+      "  bytes INTEGER NOT NULL,"
+      "  delta INTEGER NOT NULL,"
+      "  PRIMARY KEY (key, at, name)"
+      ") WITHOUT ROWID;"
+      "CREATE TABLE storage_places ("
+      "  key        TEXT    PRIMARY KEY,"
+      "  path       TEXT    NOT NULL,"
+      "  tracked    INTEGER NOT NULL DEFAULT 0,"
+      "  size_limit INTEGER NOT NULL DEFAULT 0,"
+      "  scanned_at INTEGER NOT NULL DEFAULT 0,"
+      "  seen_at    INTEGER NOT NULL DEFAULT 0"
+      ") WITHOUT ROWID;"
+      "CREATE TABLE storage_notes ("
+      "  key  TEXT    NOT NULL,"
+      "  at   INTEGER NOT NULL,"
+      "  text TEXT    NOT NULL,"
+      "  PRIMARY KEY (key, at)"
+      ") WITHOUT ROWID;" },
 };
 
 
@@ -294,6 +329,7 @@ static struct {
     wchar_t file[1024];
     char problem[512];
     int version;
+    bool is_new;                    /* the file had no version: this run made it */
 
     PlatThread *thread;
     PlatLock lock;                  /* the queue, quit and finished flags */
@@ -419,6 +455,7 @@ static Opened open_file(const wchar_t *file, sqlite3 **db, int *rc_out) {
     D.version = version;
     if (version > LATEST) return NEWER;
     if (ro) return READ_ONLY;
+    D.is_new = version == 0;
     rc = migrate(*db, &version);
     D.version = version;
     *rc_out = rc;
@@ -753,6 +790,7 @@ DbStatus db_open(void) {
     if (D.status != DB_CLOSED) return D.status;
     D.problem[0] = 0;
     D.version = 0;
+    D.is_new = false;
     wchar_t dir[900];
     state_dir(dir, countof(dir));
     _snwprintf(D.file, countof(D.file), L"%ls" PLAT_SEPW L"state.db", dir);
@@ -826,6 +864,8 @@ DbStatus db_open(void) {
     }
     return D.status;
 }
+
+bool db_is_new(void) { return D.is_new && D.status == DB_OK; }
 
 void db_close(void) {
     if (D.thread) {
