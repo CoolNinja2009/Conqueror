@@ -53,6 +53,7 @@ void dk_check(BareId id, const char *s, bool *on);                     /* a chec
 /* A read for the view: from the disk, or made up for a capture. */
 DiskRead *dk_read(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, bool admin);
 bool dk_rights(void);                                                  /* a read with rights asks no question */
+bool dk_write_rights(void);                                            /* a clone or a restore asks no question */
 
 /* The parts of a sheet that changes a disk. tone: 0 plain, 1 it goes away, 2 new, 3 quiet. */
 BareColor dk_well(void);

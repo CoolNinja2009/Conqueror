@@ -17,6 +17,8 @@ const char *const write_op_word[WRITE_OPS] = { "clone", "clone_part", "restore",
 static uint64_t up(uint64_t v) { return (v + MIB - 1) / MIB * MIB; }
 static uint64_t down(uint64_t v) { return v / MIB * MIB; }
 static bool one_part(const WriteAsk *a) { return a->op == WRITE_CLONE_PART || a->op == WRITE_RESTORE_PART; }
+/* Linux shows a file system without a partition table as one partition from the start of the disk. */
+static bool no_table(const DiskInfo *d) { return d->style == DISK_BLANK || (d->n_parts == 1 && !d->parts[0].start); }
 static bool has_layout(const WriteAsk *a) { return a->op == WRITE_CLONE || a->op == WRITE_RESTORE; }
 static bool is_fs(const char *fs, const char *name) { return u8_starts_with_ci(fs, name) && strlen(fs) == strlen(name); }
 
@@ -73,7 +75,7 @@ void write_ask_disk(WriteAsk *a, const DiskInfo *d, int part) {
     if (!copy) return;
     a->size = copy->size;
     a->sector = copy->sector;
-    a->style = copy->style;
+    a->style = no_table(copy) ? DISK_BLANK : copy->style;
     for (int i = 0; i < copy->n_parts && a->style != DISK_BLANK; i++) {      /* without a table, the disk goes over as it is */
         const DiskPartInfo *p = &copy->parts[i];
         char name[300];
@@ -127,7 +129,7 @@ const char *write_target_no(const WriteAsk *a, const DiskInfo *d) {
     if (!d->serial[0] && !d->guid[0]) return "It has no serial number";
     if (disk_can(d, NULL, DISK_OP_SETUP) != DISK_CAN) return "Conqueror can't write to it";
     if (a->sector && d->sector != a->sector) return "Another sector size";
-    if (one_part(a) && d->style == DISK_BLANK) return "It has no partition table";
+    if (one_part(a) && no_table(d)) return "It has no partition table";
     if (has_layout(a) && d->size < write_least(a)) return "Too small";
     return NULL;
 }
@@ -187,7 +189,11 @@ bool write_can_resize(const WriteAsk *a, int i) {
 int write_grower(const WriteAsk *a) {
     int best = -1;
     for (int i = 0; i < a->n; i++) {
+#ifdef _WIN32
         bool grows = write_can_resize(a, i) && !u8_starts_with_ci(a->part[i].fs, "FAT");
+#else
+        bool grows = write_can_resize(a, i) && u8_starts_with_ci(a->part[i].fs, "ext");      /* the writer grows only ext there. The others stay, and Resize gives them the free space */
+#endif
         if (grows && (best < 0 || a->part[i].length > a->part[best].length)) best = i;
     }
     return best < 0 ? 0 : a->part[best].number;

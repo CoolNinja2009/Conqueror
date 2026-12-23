@@ -9,6 +9,11 @@
 
 #define CHECK_STR(is, want) do { const char *is_ = (is); bool ok_ = !strcmp(is_, want); if (!ok_) printf("  is: %s\n", is_); CHECK(ok_); } while (0)
 #define MIB 1048576ull
+#ifdef _WIN32
+#define T_NUMBER "\"number\":3,"
+#else
+#define T_NUMBER "\"path\":\"disk3\","
+#endif
 #define GIB (1024 * MIB)
 
 static DiskPartInfo parts[4];
@@ -66,7 +71,14 @@ TEST(layout) {
     write_ask_init(&a, WRITE_CLONE);
     write_ask_disk(&a, &s, 0);
     CHECK(a.n == 4);
+#ifdef _WIN32
     CHECK(write_grower(&a) == 2);
+#else
+    CHECK(!write_grower(&a));                         /* the writer grows only ext on Linux */
+    snprintf(a.part[2].fs, sizeof a.part[2].fs, "ext4");
+    CHECK(write_grower(&a) == 3);
+    a.part[2].fs[0] = 0;
+#endif
     CHECK(a.part[1].min > 10 * GIB && a.part[1].min < 11 * GIB && a.part[3].min == 20 * GIB && a.part[2].min == GIB);
 
     write_target(&a, &same, true);                    /* as on the source, with its gaps */
@@ -75,6 +87,9 @@ TEST(layout) {
     CHECK(a.n_targets == 0);
 
     write_target(&a, &large, true);                   /* the NTFS part gets the rest */
+#ifndef _WIN32
+    a.grow = 2;
+#endif
     CHECK(a.grow == 2 && write_layout(&a) && sound(&a) && a.part[1].size > 470 * GIB && a.part[0].size == 100 * MIB);
     CHECK(write_room(&a) - (a.part[3].to + a.part[3].size) < 2 * MIB);
     a.grow = 0;
@@ -162,6 +177,27 @@ TEST(saved_table) {
     write_ask_free(&a);
 }
 
+/* A stick with a file system and no table: Linux shows one partition from the start of the disk. */
+TEST(no_table) {
+    WriteAsk a;
+    DiskInfo s = disk(1, 8 * GIB), t = disk(3, 16 * GIB);
+    DiskPartInfo one = part(1, 0, 8 * GIB, "FAT32", GIB);
+    s.style = DISK_MBR;
+    s.parts = &one;
+    s.n_parts = 1;
+    write_ask_init(&a, WRITE_CLONE);
+    write_ask_disk(&a, &s, 0);
+    CHECK(!a.n && a.style == DISK_BLANK);
+    write_target(&a, &t, true);
+    char *j = write_ask_json(&a);
+    CHECK(write_layout(&a) && j && !strstr(j, "\"parts\"") && !strstr(j, "\"grow\""));
+    free(j);
+    a.op = WRITE_CLONE_PART;
+    s.number = 5;
+    CHECK(write_target_no(&a, &s) != NULL);
+    write_ask_free(&a);
+}
+
 TEST(targets) {
     WriteAsk a;
     DiskInfo s = source(), t = disk(3, 500 * GIB);
@@ -205,7 +241,7 @@ TEST(images) {
     write_target(&a, &t, true);
     a.new_ids = a.all = a.no_check = true;
     char *j = write_ask_json(&a);
-    CHECK(j && strstr(j, "\"source\":{\"image\":{\"path\":\"C:\\\\a \\\"b\\\".cqimg\",\"password\":\"se\\\"cret\"}},\"targets\":[{\"number\":3,"));
+    CHECK(j && strstr(j, "\"source\":{\"image\":{\"path\":\"C:\\\\a \\\"b\\\".cqimg\",\"password\":\"se\\\"cret\"}},\"targets\":[{" T_NUMBER));
     CHECK(j && strstr(j, "\"from\":3,\"start\":1048576,") && strstr(j, "\"mode\":\"all\",\"check\":false,\"new_ids\":true}"));
     free(j);
     write_ask_free(&a);
@@ -273,6 +309,7 @@ int main(void) {
     RUN(drag);
     RUN(one_partition);
     RUN(saved_table);
+    RUN(no_table);
     RUN(targets);
     RUN(images);
     RUN(plan_and_end);

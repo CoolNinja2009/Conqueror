@@ -172,6 +172,7 @@ void dk_pick(int disk, uint64_t start) {
 }
 bool dk_change_open(void) { return S.open; }
 bool dk_rights(void) { return sample() ? !disks_sample_has("ask") : disks_have_rights(); }
+bool dk_write_rights(void) { return sample() ? !disks_sample_has("ask") : disks_can_write_now(); }
 DiskRead *dk_read(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, bool admin) {
 #ifdef CONQUEROR_DEV_TOOLS
     if (sample()) return disks_sample_read(op, d, p, args, app_wake);
@@ -468,10 +469,8 @@ static const ActDef acts[] = {
     { UC_DISKS_RESTORE, DISK_OP_RESTORE, IC_HISTORY, "Restore image", "Restore image" ELL, false },
     { UC_DISKS_DELETE, DISK_OP_DELETE, IC_DELETE, "Delete", "Delete" ELL, true },
     { UC_DISKS_CLONE, DISK_OP_CLONE, IC_COPY, "Clone disk", "Clone disk" ELL, true },
-#ifdef _WIN32
     { UC_DISKS_CLONE_PART, OP_CLONE_PART, IC_COPY, "Clone partition", "Clone partition" ELL, false },
     { UC_DISKS_COMPARE, OP_COMPARE, IC_SEARCH, "Compare", "Compare with another disk" ELL, false },
-#endif
     { UC_DISKS_SETUP, DISK_OP_SETUP, IC_SETTINGS, "Set up disk", "Set up disk" ELL, false },
     { UC_DISKS_FACTS, OP_FACTS, IC_INFO, "Facts", "Facts" ELL, true },
     { UC_DISKS_HEALTH, OP_HEALTH, 0xEB51 /* Heart */, "Health", "Health", false },

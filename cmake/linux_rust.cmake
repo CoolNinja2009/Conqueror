@@ -53,8 +53,12 @@ set(disk_write_exe ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/ConquerorDiskWrite)
 if(CONQUEROR_DISK_WRITE_EXE)
     add_custom_command(OUTPUT ${disk_write_exe} COMMAND ${CMAKE_COMMAND} -E copy ${CONQUEROR_DISK_WRITE_EXE} ${disk_write_exe} DEPENDS ${CONQUEROR_DISK_WRITE_EXE} VERBATIM)
 elseif(CARGO)
+    set(disk_write_features write)
+    if(CONQUEROR_DEV_TOOLS)
+        set(disk_write_features devtools)      # without root, files can be the disks (tests/test_disks_read.c)
+    endif()
     add_custom_command(OUTPUT ${disk_write_exe}
-        COMMAND ${CARGO} build --release --locked --quiet --bin ConquerorDiskWrite --features write --manifest-path ${CMAKE_SOURCE_DIR}/disk/Cargo.toml
+        COMMAND ${CARGO} build --release --locked --quiet --bin ConquerorDiskWrite --features ${disk_write_features} --manifest-path ${CMAKE_SOURCE_DIR}/disk/Cargo.toml
                 --target-dir ${CONQUEROR_CARGO_DIR}/disk ${cargo_target}
         COMMAND ${CMAKE_COMMAND} -E copy ${cargo_disk_out}/ConquerorDiskWrite ${disk_write_exe}
         DEPENDS ${disk_sources} ${disk_exe} ${CMAKE_SOURCE_DIR}/disk/Cargo.toml ${CMAKE_SOURCE_DIR}/disk/Cargo.lock     # after the reader: both use one folder
@@ -63,6 +67,7 @@ endif()
 if(CONQUEROR_DISK_WRITE_EXE OR CARGO)
     add_custom_target(ConquerorDiskWrite ALL DEPENDS ${disk_write_exe})
     add_dependencies(Conqueror ConquerorDiskWrite)
+    add_dependencies(test_disks_read ConquerorDiskWrite)
 endif()
 foreach(name remote net)     # the C client against the real process, in a fixture folder
     conqueror_test_source(test_${name} source)

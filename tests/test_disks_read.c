@@ -155,6 +155,59 @@ TEST(shared_session) {
 }
 #endif
 
+#ifndef _WIN32
+/* A plan and an apply through the session of ConquerorDiskWrite. Two files are the disks. */
+static uint8_t back[8 << 20];
+static void image_at(const wchar_t *leaf, char *path, int cap, uint8_t first) {
+    wchar_t p[MAX_PATH * 2];
+    fx_path(p, leaf);
+    WideCharToMultiByte(CP_UTF8, 0, p, -1, path, cap, NULL, NULL);
+    FILE *f = _wfopen(p, L"wb");
+    if (!f) { CHECK(!"image"); return; }
+    for (size_t i = 0; i < sizeof back; i++) back[i] = (uint8_t)(first + i / 4096);
+    fwrite(back, 1, sizeof back, f);
+    fclose(f);
+}
+TEST(writer_session) {
+    char from[600], to[600], args[1600];
+    DiskReadInfo i;
+    image_at(L"from.img", from, sizeof from, 1);
+    image_at(L"to.img", to, sizeof to, 77);
+    snprintf(args, sizeof args, "{\"op\":\"clone\",\"source\":{\"disk\":{\"image\":\"%s\",\"sector\":512}},\"targets\":[{\"image\":\"%s\",\"sector\":512}],\"options\":{\"mode\":\"all\",\"check\":true}}", from, to);
+    disks_session_keep(true);          /* as the Disks view: the plan stays until the apply */
+    DiskRead *r = disk_read_start("write_plan", NULL, NULL, args, true, NULL, wake);
+    CHECK(wait_end(r, &i) == DISK_READ_DONE);
+    if (i.state != DISK_READ_DONE) printf("  %s: %s\n", i.code, i.message);
+    int number = (int)json_get_num(disk_read_result(r), "write", 0);
+    CHECK(number == 1);
+    disk_read_free(r);
+    CHECK(disks_can_write_now() && !disks_have_rights());      /* two sessions, and two questions */
+    snprintf(args, sizeof args, "{\"write\":%d}", number);
+    r = disk_read_start("write_apply", NULL, NULL, args, true, NULL, wake);
+    CHECK(wait_end(r, &i) == DISK_READ_DONE);
+    if (i.state != DISK_READ_DONE) printf("  %s: %s\n", i.code, i.message);
+    disk_read_free(r);
+    r = disk_read_start("write_apply", NULL, NULL, args, true, NULL, wake);
+    CHECK(wait_end(r, &i) == DISK_READ_FAILED && !strcmp(i.code, "protocol"));
+    disk_read_free(r);
+    disks_session_keep(false);
+    disks_session_end(5000);
+    FILE *f = fopen(to, "rb");
+    CHECK(f && fread(back, 1, sizeof back, f) == sizeof back);
+    if (f) fclose(f);
+    bool same = true;
+    for (size_t k = 0; k < sizeof back; k++) same = same && back[k] == (uint8_t)(1 + k / 4096);
+    CHECK(same);
+    /* the program is not there */
+    SetEnvironmentVariableW(L"CONQUEROR_DISKS_WRITER", L"/nothing/here");
+    r = disk_read_start("write_apply", NULL, NULL, args, true, NULL, wake);
+    CHECK(wait_end(r, &i) == DISK_READ_FAILED && !strcmp(i.code, "unsupported") && i.message[0]);
+    printf("  %s\n", i.message);
+    disk_read_free(r);
+    SetEnvironmentVariableW(L"CONQUEROR_DISKS_WRITER", NULL);
+}
+#endif
+
 int main(void) {
 #ifndef CONQUEROR_DEV_TOOLS
     printf("this build has no test mode of the disk reader\n");      /* a read would ask for administrator rights */
@@ -170,6 +223,8 @@ int main(void) {
     RUN(canned);
 #ifdef _WIN32
     RUN(shared_session);
+#else
+    if (geteuid()) RUN(writer_session);
 #endif
     disks_session_end(5000);
     fx_end();

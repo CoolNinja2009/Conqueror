@@ -108,7 +108,7 @@ The IDs of the checks: `same_disk`, `image_here` (the image is on the target), `
 
 ## The session
 
-Conqueror does not start the writer. `ConquerorAdmin.exe` does, in the session of `disks-read-protocol.md` (`src/plat/win/disks_writer.c`). Two operations of the session go to it.
+On Windows, Conqueror does not start the writer. `ConquerorAdmin.exe` does, in the session of `disks-read-protocol.md` (`src/plat/win/disks_writer.c`). Two operations of the session go to it.
 Both need administrator rights.
 
 | `op` | `args` | `done` |
@@ -121,6 +121,30 @@ Both need administrator rights.
 3. The helper compares the SHA-256 of the program before each start.
 4. `read_stop`, `pause` and `resume` go to the writer. The helper never ends the process by force.
 5. After a good apply, NTFS volumes that are smaller than their partition grow to its size. A failure there is a `warning`, because the copy itself is good.
+
+### Linux
+
+`ConquerorDiskWrite session` (`disk/src/write/session.rs`) has the same two operations, codes and answers on its standard input and output.
+`src/disks_read.c` starts it with `pkexec`, and only for `write_plan` and `write_apply`. The reads have their own session and their own question.
+The action of polkit is `conqueror.diskwrite` (`packaging/linux/conqueror.policy`). It permits only the argument `session`.
+
+1. The first line is `ready`. A program without root rights answers the error `denied` and ends.
+2. The session looks at the disks in `/sys/block`. It compares the serial number, the size, the partition style and the GUID. Exactly one disk must agree.
+   Two disks that agree give `identity`. The path of a request opens nothing. The model is not compared, because UDisks2 and the kernel give different texts.
+3. A loop device has the identity of its file (`st_dev` and `st_ino`) in the place of a serial number.
+4. The plan refuses a target with a holder (LUKS, LVM, RAID), with the check `mounted`. For one partition, the other partitions of the target must not be mounted.
+5. The apply takes the lock `/run/conqueror-diskwrite.lock`, finds the disks again and compares them with the plan. `diskseq` tells about another disk in the same place.
+6. Then it unmounts the file systems of the target, without force. A file system in use gives `locked`, and nothing is written. A plan unmounts nothing.
+7. The writer opens the target with `O_EXCL` and takes `flock`, so no program mounts it and udev does not look at it during the job.
+8. After the copy, Linux reads the table again (`BLKRRPART`). It tries for 5 seconds when udev has a partition open.
+9. An ext file system in a larger partition grows (`e2fsck -f -p`, then `resize2fs`). Other file systems keep their size, and a `row` with a `warning` tells it.
+10. The end of the input stops a job at a safe place. The session then ends.
+
+The session removes its environment at the start. It starts only `e2fsck` and `resize2fs`, by their full path in `/usr/sbin` or `/usr/bin`.
+It opens a saved table and an image only as a usual file, and not through a link (`O_NOFOLLOW`). It resolves the folders of an image first.
+The disk of the running system can't be a target. Its clone has the older engine (`ConquerorAdmin disks`).
+
+There are no snapshots on Linux. A mounted partition of the source fails the check `mounted`, so the user unmounts it first.
 
 ## Tests without a disk
 
