@@ -924,3 +924,14 @@ Owner request, 2026-12-23: the missing features of the profiles come first, and 
 
 - [x] `[claude]` **Programmer: repositories on Home.** The plan is `docs/plans/m23-home-repositories.md`.
 - [ ] `[claude]` **Repositories, open checks.** The build and the tests on Linux, and a repository on a real network drive.
+
+### Milestone 23: Text search in documents
+
+Owner request, 2026-12-23: the profile "Student or office" needs a content search that finds text in documents. The plan is
+`docs/plans/m23-document-search.md`.
+
+- [x] `[claude]` **Text in PDF, Office and OpenDocument files.** The text mode of `ConquerorDoc`, the search of documents, the
+  text cache, the switches in Settings > Search, the clear row, the tests and the measurement.
+- [ ] `[claude]` **Linux.** The code is shared, but no Linux build ran with it. Build it, run `test_docsearch`, and check that
+  PDFium works with the memory limit (`RLIMIT_DATA`).
+- [ ] `[claude]` **Dates in sheets.** A date is a number in the file, so a search for the date on the screen finds nothing.

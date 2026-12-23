@@ -1,7 +1,9 @@
 /* On Windows fpdfview.h includes windows.h. Keep that dependency here. */
 #include "../../plat_doc_pdf.h"
 #include "../../../doc_preview.h"
+#include "../../../doc_text.h"
 #include <fpdfview.h>
+#include <fpdf_text.h>
 
 static int pdf_read(void *ctx, unsigned long offset, unsigned char *dst, unsigned long n) {
     return plat_file_seek(ctx, offset, PLAT_SEEK_SET, NULL) && plat_file_read_all(ctx, dst, n);
@@ -33,4 +35,65 @@ void plat_pdf_preview(PlatFile *file, uint64_t size, PlatFile *out) {
     }
     if (doc) FPDF_CloseDocument(doc);
     FPDF_DestroyLibrary();
+}
+
+/* The lines of the paper are joined, so a phrase that continues on the next line is found. A line of the text ends
+ * after a sentence, or when it is long. */
+static void page_text(FPDF_TEXTPAGE page, DocText *t) {
+    enum { CHUNK = 16 * 1024, LONG_LINE = 1500 };
+    static unsigned short b[CHUNK + 1];
+    int n = FPDFText_CountChars(page);
+    uint32_t high = 0, before = 0;
+    bool joined = false;                   /* a word that a hyphen divides continues after the line end */
+    for (int at = 0; at < n && doc_text_more(t); at += CHUNK) {
+        int want = n - at < CHUNK ? n - at : CHUNK;
+        int got = FPDFText_GetText(page, at, want, b) - 1;   /* the count includes the NUL */
+        for (int i = 0; i < got; i++) {
+            uint32_t c = b[i];
+            if (c == '\r') continue;
+            if (c == 0xFFFE || c == 2) { joined = true; continue; }
+            if (c == '\n') {
+                if (joined) continue;
+                if (before == '.' || before == '!' || before == '?' || before == ':' || t->n - t->line > LONG_LINE) doc_text_break(t);
+                else doc_text_rune(t, ' ');
+                before = 0;
+                continue;
+            }
+            joined = false;
+            if (c >= 0xD800 && c < 0xDC00) { high = c; continue; }
+            if (c >= 0xDC00 && c < 0xE000) {
+                if (high) doc_text_rune(t, 0x10000 + ((high - 0xD800) << 10) + (c - 0xDC00));
+                high = 0;
+                continue;
+            }
+            doc_text_rune(t, c);
+            if (c > ' ') before = c;
+        }
+    }
+    doc_text_break(t);
+}
+
+void plat_pdf_text(PlatFile *file, uint64_t size, DocText *t) {
+    static bool ready;
+    if (size > UINT32_MAX) { t->status = DOC_TEXT_UNREAD; return; }
+    if (!ready) FPDF_InitLibrary();        /* once: the process reads many documents */
+    ready = true;
+    FPDF_FILEACCESS access = { (unsigned long)size, pdf_read, file };
+    FPDF_DOCUMENT doc = FPDF_LoadCustomDocument(&access, NULL);
+    if (!doc) {
+        t->status = FPDF_GetLastError() == FPDF_ERR_PASSWORD ? DOC_TEXT_PROTECTED : DOC_TEXT_DAMAGED;
+        return;
+    }
+    int pages = FPDF_GetPageCount(doc);
+    for (int i = 0; i < pages && doc_text_more(t); i++) {
+        FPDF_PAGE page = FPDF_LoadPage(doc, i);
+        FPDF_TEXTPAGE text = page ? FPDFText_LoadPage(page) : NULL;
+        if (text) {
+            doc_text_page(t, (unsigned)i + 1);
+            page_text(text, t);
+            FPDFText_ClosePage(text);
+        }
+        if (page) FPDF_ClosePage(page);
+    }
+    FPDF_CloseDocument(doc);
 }

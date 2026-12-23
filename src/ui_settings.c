@@ -10,6 +10,7 @@
 #include "icons.h"
 #include "sizes.h"
 #include "db.h"
+#include "docsearch.h"
 #include "covers.h"
 #include "player.h"
 #include "watch.h"
@@ -281,6 +282,16 @@ static void search(void) {
         if (toggle(BARE_ID("set_index"), "Keep the local search index up to date",
                    "Indexes the folders in your global search, and pauses when this is off.", !paused, true))
             search_index_pause(!paused);
+        divider();
+        bool can = docsearch_available(), docs = tabs_search_documents(), keep = tabs_keep_document_text();
+        if (toggle(BARE_ID("set_docs"), "Search inside documents",
+                   can ? "Contents also finds text in PDF, Office and OpenDocument files."
+                       : "This version of Conqueror can't read documents.", docs, can))
+            tabs_set_search_documents(!docs);
+        divider();
+        if (toggle(BARE_ID("set_doc_text"), "Keep document text for faster searches",
+                   "Keeps up to 256 MB of text from your documents on this PC. Turning this off deletes it.", keep, docs))
+            tabs_set_keep_document_text(!keep);
     }
 }
 
@@ -356,7 +367,7 @@ static void privacy(void) {
             history_keep_commands(!history_keeps_commands());
         divider();
         if (action(BARE_ID("set_clear_hist"), "Clear history",
-                   "Recent locations, searches, closed tabs, commands, playback and thumbnails.", "Clear\xE2\x80\xA6")) {
+                   "Recent locations, searches, closed tabs, commands, playback, thumbnails and document text.", "Clear\xE2\x80\xA6")) {
             open_ = false;
             ui_history_open();
         }

@@ -9,6 +9,8 @@
 #include "remoteview.h"
 #include "rpath.h"
 #include "db.h"
+#include "doccache.h"
+#include "docsearch.h"
 #include "goz.h"
 #include "query.h"
 #include "repos.h"
@@ -659,7 +661,8 @@ static void start_search(Tab *t) {
     if (t->search_prev != keep) fs_release(t->search_prev);
     t->search_prev = keep;
     FsOptions o = { .hidden = app.show_hidden, .sort = t->search_sort, .desc = t->search_desc, .wake = app_wake,
-                    .include_cloud = t->content && t->content_cloud };
+                    .include_cloud = t->content && t->content_cloud, .documents = t->content && tabs_search_documents(),
+                    .document_cache = tabs_keep_document_text() };
     if (t->kind == LOC_HOME) t->search = search_everywhere(q, &o);
     else if (t->kind == LOC_THISPC) t->search = search_pc(q, &o);
     else if (t->remote) {
@@ -690,6 +693,27 @@ void tabs_set_goz(bool on) {
     db_set_bool("search.use_goz", on);
     for (int i = 0; i < app.tab_count; i++) restart_name_search(app.tabs[i]);
     restart_name_search(app.pane2);
+}
+
+bool tabs_search_documents(void) { return db_get_bool("search.documents", true) && docsearch_available(); }
+bool tabs_keep_document_text(void) { return db_get_bool("search.document_text", true); }
+
+static void restart_content_search(Tab *t) {
+    if (t && t->kind == LOC_DIR && t->search && t->content) {
+        stop_search(t);
+        start_search(t);
+    }
+}
+
+void tabs_set_search_documents(bool on) {
+    db_set_bool("search.documents", on);
+    for (int i = 0; i < app.tab_count; i++) restart_content_search(app.tabs[i]);
+    restart_content_search(app.pane2);
+}
+
+void tabs_set_keep_document_text(bool on) {
+    db_set_bool("search.document_text", on);
+    if (!on) doccache_clear();
 }
 
 static void refresh_global(Tab *t) {

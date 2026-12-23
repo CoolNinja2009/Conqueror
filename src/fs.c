@@ -19,6 +19,9 @@
 #include "query.h"
 #include "goz.h"
 #include "catalog.h"
+#include "docsearch.h"
+#include "doc_text.h"
+#include "rgline.h"
 #include "util.h"
 #include "plat/plat.h"
 #include "plat/plat_fsinfo.h"
@@ -89,6 +92,10 @@ struct FsListing {
     bool regex;
     PlatProc *volatile proc;              /* rg, in a job: terminated on release */
     PlatAtomic cloud;
+    PlatLock add_lock;                    /* content searches: rg and the documents add results on two threads */
+    double added;                         /* ... the time of the last publish */
+    DocSearch *volatile docs;
+    PlatAtomic doc_count;
     char message[200];             /* content searches: why it failed */
     GozConn *goz;                         /* indexed searches: the connection in use (guarded by lock) */
     PlatAtomic indexed, index_incomplete;
@@ -356,6 +363,7 @@ static void release(FsListing *l) {
     if (l->walk_free) l->walk_free(l->walk_ctx);
     free(l->walk_rel);
     if (l->proc) plat_proc_free(l->proc);   /* kill on close: this ends rg if it still runs */
+    docsearch_free(l->docs);
     if (l->wake_event) plat_event_free(l->wake_event);
     if (l->thread) plat_thread_free(l->thread);
     free(l->dir);
@@ -1126,7 +1134,7 @@ static void ignore_line(Buf *b, const wchar_t *rel, int len, bool dir) {
 }
 
 /* The metadata-only walk: what rg must not read. False when the root can't be read (err says why). */
-static bool content_prewalk(FsListing *l, Buf *ignore, uint32_t *err) {
+static bool content_prewalk(FsListing *l, Buf *ignore, DocItems *docs, uint32_t *err) {
     enum { CAP = 32768 };
     wchar_t *full = malloc(sizeof(wchar_t) * CAP), *api = malloc(sizeof(wchar_t) * CAP);
     wchar_t *pattern = malloc(sizeof(wchar_t) * CAP), *rel = malloc(sizeof(wchar_t) * CAP);
@@ -1178,6 +1186,8 @@ static bool content_prewalk(FsListing *l, Buf *ignore, uint32_t *err) {
                 continue;
             }
             if (dir && !queue_push(&q, rel, rl)) { *err = PLAT_ERR_NOT_ENOUGH_MEMORY; break; }
+            if (!dir && l->opt.documents && docsearch_is_document(name) &&
+                !docitems_add(docs, rel, rl, fd.size, fd.written, a)) { *err = PLAT_ERR_NOT_ENOUGH_MEMORY; break; }
         }
         plat_dir_close(f);
         free(dir_rel);
@@ -1192,93 +1202,6 @@ static bool content_prewalk(FsListing *l, Buf *ignore, uint32_t *err) {
     free(rel);
     if (ignore->failed && !*err) *err = PLAT_ERR_NOT_ENOUGH_MEMORY;
     return *err == 0;
-}
-
-/* Reads a JSON string at p (its opening quote) into out as UTF-8. Returns the position after it, or NULL. */
-static const char *json_string(const char *p, const char *end, char *out, int cap, int *len) {
-    int n = 0;
-    if (p >= end || *p != '"') return NULL;
-    for (p++; p < end && *p != '"'; p++) {
-        unsigned c = (unsigned char)*p;
-        if (c == '\\' && p + 1 < end) {
-            c = (unsigned char)*++p;
-            switch (c) {
-            case 'n': c = '\n'; break;
-            case 't': c = '\t'; break;
-            case 'r': c = '\r'; break;
-            case 'b': c = '\b'; break;
-            case 'f': c = '\f'; break;
-            case 'u': {
-                if (end - p < 5) return NULL;
-                unsigned u = (unsigned)strtoul((char[5]){ p[1], p[2], p[3], p[4], 0 }, NULL, 16);
-                p += 4;
-                if (u >= 0xD800 && u < 0xDC00 && end - p >= 7 && p[1] == '\\' && p[2] == 'u') {
-                    unsigned lo = (unsigned)strtoul((char[5]){ p[3], p[4], p[5], p[6], 0 }, NULL, 16);
-                    if (lo >= 0xDC00 && lo < 0xE000) { u = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00); p += 6; }
-                }
-                char e[4];
-                int k = u < 0x80 ? (e[0] = (char)u, 1)
-                      : u < 0x800 ? (e[0] = (char)(0xC0 | u >> 6), e[1] = (char)(0x80 | (u & 63)), 2)
-                      : u < 0x10000 ? (e[0] = (char)(0xE0 | u >> 12), e[1] = (char)(0x80 | ((u >> 6) & 63)),
-                                       e[2] = (char)(0x80 | (u & 63)), 3)
-                      : (e[0] = (char)(0xF0 | u >> 18), e[1] = (char)(0x80 | ((u >> 12) & 63)),
-                         e[2] = (char)(0x80 | ((u >> 6) & 63)), e[3] = (char)(0x80 | (u & 63)), 4);
-                for (int i = 0; i < k; i++) if (n < cap - 1) out[n++] = e[i];
-                continue;
-            }
-            default: break;   /* \" \\ \/ */
-            }
-        }
-        if (n < cap - 1) out[n++] = (char)c;
-    }
-    if (p >= end) return NULL;
-    out[n] = 0;
-    if (len) *len = n;
-    return p + 1;
-}
-
-/* Base64 (rg's "bytes", for text that isn't valid UTF-8) into out, then made valid UTF-8. */
-static int from_base64(const char *s, int n, char *out, int cap) {
-    static const char *abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    char *raw = malloc((size_t)n + 1);
-    wchar_t *w = malloc(sizeof(wchar_t) * ((size_t)n + 1));
-    int k = 0, r = 0;
-    unsigned acc = 0;
-    int bits = 0;
-    for (int i = 0; raw && i < n; i++) {
-        const char *c = strchr(abc, s[i]);
-        if (!c || !s[i]) continue;
-        acc = acc << 6 | (unsigned)(c - abc);
-        if ((bits += 6) >= 8) { bits -= 8; raw[k++] = (char)(acc >> bits & 0xFF); }
-    }
-    int wn = raw && w && k ? plat_utf8_to_utf16(raw, k, w, n + 1) : 0;   /* bad bytes: U+FFFD */
-    r = wn > 0 ? plat_utf16_to_utf8(w, wn, out, cap - 1) : 0;
-    free(raw);
-    free(w);
-    out[r > 0 ? r : 0] = 0;
-    return r > 0 ? r : 0;
-}
-
-/* The value of {"text": ...} or {"bytes": ...} after key in [p, end). */
-static const char *json_text_field(const char *p, const char *end, const char *key, char *out, int cap, int *len) {
-    const char *k = strstr(p, key);
-    if (!k || k >= end) return NULL;
-    k += strlen(key);
-    if (!strncmp(k, "{\"text\":", 8)) return json_string(k + 8, end, out, cap, len);
-    if (!strncmp(k, "{\"bytes\":", 9)) {
-        char *tmp = malloc((size_t)cap);
-        int tn = 0;
-        const char *r = tmp ? json_string(k + 9, end, tmp, cap, &tn) : NULL;
-        if (r) *len = from_base64(tmp, tn, out, cap);
-        free(tmp);
-        return r;
-    }
-    return NULL;
-}
-
-static long json_number(const char *p, const char *end, const char *key) {
-    const char *k = strstr(p, key);
-    return k && k < end ? strtol(k + strlen(key), NULL, 10) : -1;
 }
 
 /* A trimmed, single-line snippet around the match at [start, stop) of line. */
@@ -1317,22 +1240,15 @@ static void make_snippet(FsListing *l, FsEntry *e, const char *line, int n, int 
 typedef struct Hit {
     char path[32768];                     /* rg's path, below the root ("sub\\a.txt") */
     int path_len;
-    char *line;                           /* the first matching line */
-    int line_len, start, stop;
-    long line_no;
+    RgMatch m;                            /* the first matching line */
     int hits;
 } Hit;
 
-/* A file rg finished: a result with the file's metadata and its first match. */
-static void add_hit(FsListing *l, Hit *h, const char **dir_cache, wchar_t *dir_w, int *dir_wn) {
-    wchar_t rel[32768], full[32768], api[32768];
-    const char *p = h->path;
-    int pn = h->path_len;
-    if (pn >= 2 && p[0] == '.' && plat_is_sep(p[1])) { p += 2; pn -= 2; }
-    int rn = plat_utf8_to_utf16(p, pn, rel, countof(rel) - 1);
-    if (rn <= 0) return;
-    rel[rn] = 0;
-    for (int i = 0; i < rn; i++) if (rel[i] == L'/') rel[i] = PLAT_SEP;
+/* A file with matches: a result with the file's metadata and its first match (l->add_lock is held). */
+static void add_match(FsListing *l, const wchar_t *rel, const RgMatch *m, int hits, const char *place, const char **dir_cache,
+                      wchar_t *dir_w, int *dir_wn) {
+    wchar_t full[32768], api[32768];
+    int rn = (int)wcslen(rel);
     if (!path_join(full, countof(full), l->dir, rel)) return;
     path_for_api(api, countof(api), full);
     PlatStat fa;
@@ -1351,9 +1267,69 @@ static void add_hit(FsListing *l, Hit *h, const char **dir_cache, wchar_t *dir_w
     if (!add_entry(l, name, (int)wcslen(name), fa.attrs, size, mt, hash_name(rel, rn), *dir_cache, 0))
         return;
     FsEntry *e = entry_at(l, l->total - 1);
-    e->line = (uint32_t)(h->line_no > 0 ? h->line_no : 0);
-    e->hits = (uint16_t)h->hits;
-    if (h->line) make_snippet(l, e, h->line, h->line_len, h->start, h->stop);
+    e->snippet = e->place = NULL;
+    e->line = (uint32_t)(!place && m->line_no > 0 ? m->line_no : 0);
+    e->hits = (uint16_t)(hits < FS_CONTENT_HITS ? hits : FS_CONTENT_HITS);
+    if (place) {
+        size_t n = strlen(place) + 1;
+        char *s = arena(l, n);
+        if (s) memcpy(s, place, n);
+        e->place = s ? s : "";
+    }
+    if (m->line) make_snippet(l, e, m->line, m->line_len, m->start, m->stop);
+}
+
+/* A file rg finished. */
+static void add_hit(FsListing *l, Hit *h, const char **dir_cache, wchar_t *dir_w, int *dir_wn) {
+    wchar_t rel[32768];
+    const char *p = h->path;
+    int pn = h->path_len;
+    if (pn >= 2 && p[0] == '.' && plat_is_sep(p[1])) { p += 2; pn -= 2; }
+    int rn = plat_utf8_to_utf16(p, pn, rel, countof(rel) - 1);
+    if (rn <= 0) return;
+    rel[rn] = 0;
+    for (int i = 0; i < rn; i++) if (rel[i] == L'/') rel[i] = PLAT_SEP;
+    plat_lock(&l->add_lock);
+    add_match(l, rel, &h->m, h->hits, NULL, dir_cache, dir_w, dir_wn);
+    plat_unlock(&l->add_lock);
+}
+
+/* ---- the documents of a content search (docsearch.h) ---- */
+
+/* A document with matches, on the thread of docsearch.c that reads them. */
+static void add_document(void *ctx, const DocHit *h) {
+    FsListing *l = ctx;
+    char place[300] = "";
+    if (h->kind == DOC_MARK_PAGE) snprintf(place, sizeof place, "Page %s", h->place);
+    else if (h->kind == DOC_MARK_SLIDE) snprintf(place, sizeof place, "Slide %s", h->place);
+    else if (h->kind == DOC_MARK_SHEET) snprintf(place, sizeof place, "Sheet \"%s\"", h->place);
+    const char *dir = NULL;
+    wchar_t *dir_w = malloc(sizeof(wchar_t) * 32768);
+    int dir_wn = -1;
+    if (!dir_w) return;
+    plat_lock(&l->add_lock);
+    add_match(l, h->item->rel, h->first, h->hits, place, &dir, dir_w, &dir_wn);
+    search_publish(l, &l->added);
+    plat_unlock(&l->add_lock);
+    free(dir_w);
+}
+
+static unsigned documents_worker(void *arg) {
+    docsearch_run(((FsListing *)arg)->docs);
+    return 0;
+}
+
+/* Starts the search in the documents. NULL when there is nothing to do. */
+static PlatThread *start_documents(FsListing *l, DocItems *docs) {
+    DocSearchSpec spec = { .root = l->dir, .rg = l->rg, .pattern = l->pattern, .regex = l->regex,
+                           .cache = l->opt.document_cache, .online = l->opt.include_cloud,
+                           .all = !plat_atomic_get(&l->skipped), .hit = add_document, .ctx = l };
+    plat_atomic_set(&l->doc_count, docs->n);
+    DocSearch *d = docsearch_new(&spec, docs);
+    if (!d) return NULL;
+    plat_atomic_set_ptr((void *volatile *)&l->docs, d);   /* the listing owns it now; fs_release stops it */
+    if (plat_atomic_get(&l->stop)) docsearch_stop(d);
+    return plat_thread_start(documents_worker, l);
 }
 
 /* One line of rg --json output. */
@@ -1362,39 +1338,17 @@ static void content_line(FsListing *l, const char *s, int n, Hit *h, const char 
     const char *end = s + n;
     if (!strncmp(s, "{\"type\":\"begin\"", 15)) {
         h->hits = 0;
-        free(h->line);
-        h->line = NULL;
+        free(h->m.line);
+        h->m.line = NULL;
         h->path_len = 0;
-        json_text_field(s, end, "\"path\":", h->path, sizeof h->path, &h->path_len);
+        rg_text_field(s, end, "\"path\":", h->path, sizeof h->path, &h->path_len);
     } else if (!strncmp(s, "{\"type\":\"match\"", 15)) {
         if (h->hits++ > 0) return;
-        const char *after_path = json_text_field(s, end, "\"path\":", h->path, sizeof h->path, &h->path_len);
-        if (!after_path) return;
-        /* the whole line (never longer than its JSON), so offsets past the snippet's length still land */
-        h->line = malloc((size_t)n + 1);
-        if (!h->line) return;
-        const char *after_lines = json_text_field(after_path, end, "\"lines\":", h->line, n + 1, &h->line_len);
-        if (!after_lines) { free(h->line); h->line = NULL; return; }
-        h->line_no = json_number(after_lines, end, "\"line_number\":");
-        const char *sub = strstr(after_lines, "\"submatches\":[");
-        if (sub && sub < end) {
-            /* skip the match's own text, then its offsets */
-            const char *m = strstr(sub, "\"match\":");
-            const char *after_match = NULL;
-            if (m && m < end) {
-                char tmp[8];
-                const char *t = strstr(m, ":\"");
-                after_match = t && t < end ? json_string(t + 1, end, tmp, sizeof tmp, NULL) : NULL;
-            }
-            long a = after_match ? json_number(after_match, end, "\"start\":") : -1;
-            long b = after_match ? json_number(after_match, end, "\"end\":") : -1;
-            h->start = a < 0 ? 0 : (int)a;
-            h->stop = b < 0 ? h->start : (int)b;
-        }
+        rg_line_match(s, n, h->path, sizeof h->path, &h->path_len, &h->m);
     } else if (!strncmp(s, "{\"type\":\"end\"", 13)) {
         if (h->hits > 0 && h->path_len > 0) add_hit(l, h, dir_cache, dir_w, dir_wn);
-        free(h->line);
-        h->line = NULL;
+        free(h->m.line);
+        h->m.line = NULL;
         h->hits = 0;
     }
 }
@@ -1402,8 +1356,16 @@ static void content_line(FsListing *l, const char *s, int n, Hit *h, const char 
 static unsigned content_worker(void *arg) {
     FsListing *l = arg;
     Buf ignore = { 0 };
+    DocItems docs = { 0 };
     uint32_t err = 0;
-    if (!content_prewalk(l, &ignore, &err)) {
+    if (l->opt.documents)                 /* rg reads only the bytes of a document */
+        for (int i = 0; docsearch_extensions[i]; i++) {
+            char line[40];                /* files with this extension, and not a folder with such a name */
+            int k = snprintf(line, sizeof line, "*.%s\n!*.%s/\n", docsearch_extensions[i], docsearch_extensions[i]);
+            buf_put(&ignore, line, (size_t)k);
+        }
+    if (!content_prewalk(l, &ignore, &docs, &err)) {
+        docitems_free(&docs);
         free(ignore.p);
         if (!l->stop) fail(l, err);
         release(l);
@@ -1423,12 +1385,14 @@ static unsigned content_worker(void *arg) {
         if (!ign || !plat_file_write(ign, ignore.p, (uint32_t)ignore.n, &w) || w != ignore.n) {
             if (ign) plat_file_close(ign);
             free(ignore.p);
+            docitems_free(&docs);
             snprintf(l->message, sizeof l->message, "Couldn't write the list of files to leave out");
             finish(l);
             return 0;
         }
     }
     free(ignore.p);
+    PlatThread *doc_thread = l->opt.documents ? start_documents(l, &docs) : NULL;
 
     /* rg, started suspended in a job that kills it when we close the job (cancel, exit or crash) */
     wchar_t *cl = malloc(sizeof(wchar_t) * 32768);
@@ -1488,7 +1452,6 @@ static unsigned content_worker(void *arg) {
         int dir_wn = -1;
         bool skipping = false;
         char chunk[1 << 16];
-        double last = 0;
         uint32_t got;
         while (h && line && dir_w && !l->stop && plat_file_read(out_r, chunk, sizeof chunk, &got) && got) {
             for (uint32_t i = 0; i < got; i++) {
@@ -1509,9 +1472,11 @@ static unsigned content_worker(void *arg) {
                 }
                 line[len++] = c;
             }
-            search_publish(l, &last);
+            plat_lock(&l->add_lock);
+            search_publish(l, &l->added);
+            plat_unlock(&l->add_lock);
         }
-        if (h) free(h->line);
+        if (h) free(h->m.line);
         free(h);
         free(line);
         free(dir_w);
@@ -1519,7 +1484,10 @@ static unsigned content_worker(void *arg) {
         plat_wait(proc, 5000);
         uint32_t code = 0;
         plat_proc_exit_code(proc, &code);
-        if (!l->stop && code == 2 && l->total == 0) {
+        plat_lock(&l->add_lock);
+        bool none = l->total == 0;
+        plat_unlock(&l->add_lock);
+        if (!l->stop && code == 2 && none) {
             /* rg refused the pattern: its last line says why ("error: unclosed group") */
             char e[4096];
             uint32_t en = 0;
@@ -1537,6 +1505,10 @@ static unsigned content_worker(void *arg) {
     plat_file_close(out_r);
     plat_file_close(err_r);
     if (ign) plat_file_close(ign);   /* deletes the ignore list */
+    if (doc_thread) {
+        plat_thread_join(doc_thread, PLAT_FOREVER);
+        plat_thread_free(doc_thread);
+    }
     finish(l);
     return 0;
 }
@@ -1689,6 +1661,9 @@ FsSearchProgress fs_search_progress(FsListing *l) {
     p.folders = (int)plat_atomic_get(&l->folders);
     p.skipped = (int)plat_atomic_get(&l->skipped);
     p.cloud = (int)plat_atomic_get(&l->cloud);
+    p.documents = (int)plat_atomic_get(&l->doc_count);
+    DocSearch *docs = plat_atomic_get_ptr((void *volatile *)&l->docs);
+    if (docs) docsearch_progress(docs, &p.documents_read, &p.documents_unread, &p.documents_cached);
     p.truncated = plat_atomic_get(&l->truncated) != 0;
     p.indexed = plat_atomic_get(&l->indexed) != 0;
     p.index_incomplete = plat_atomic_get(&l->index_incomplete) != 0;
@@ -1708,6 +1683,7 @@ void fs_release(FsListing *l) {
     plat_unlock(&l->lock);
     PlatProc *proc = plat_atomic_get_ptr((void *volatile *)&l->proc);
     if (proc) plat_proc_kill(proc, 1);   /* a content search: stop rg now */
+    docsearch_stop(plat_atomic_get_ptr((void *volatile *)&l->docs));
     plat_event_set(l->wake_event);
     release(l);
 }

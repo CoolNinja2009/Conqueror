@@ -22,4 +22,8 @@ PlatFile *plat_worker_pipe_open(uint64_t id);
  * then runs). */
 PlatProc *plat_worker_start(const PlatChar *exe, PlatChar *cmdline, PlatFile *child_in, PlatFile *child_out);
 
+/* In a helper that reads files from outside: this process can not use more memory than this (bytes) from now on, and on
+ * Windows it can not start a process. An allocation above the limit fails. False when the limit could not be set. */
+bool plat_worker_limit(uint64_t memory);
+
 #endif

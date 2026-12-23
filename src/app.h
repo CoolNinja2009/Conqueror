@@ -422,6 +422,11 @@ void  tab_set_sort(Tab *t, FsSort sort, bool desc);
 FsSort tab_sort(const Tab *t);      /* the order on screen: the folder's, or the search's */
 bool tabs_use_goz(void);
 void tabs_set_goz(bool on);
+/* Search inside files: the text of PDF, Office and OpenDocument files, and the cache of that text (docsearch.h). */
+bool tabs_search_documents(void);
+void tabs_set_search_documents(bool on);
+bool tabs_keep_document_text(void);
+void tabs_set_keep_document_text(bool on);   /* off: deletes the kept text */
 void tabs_refresh_global_search(void);
 void tabs_catalog_updated(void);
 int  search_pc_drives(Drive *out, int max);   /* the drives that a search in This PC covers */

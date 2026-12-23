@@ -8,13 +8,15 @@
 #include "posters.h"
 #include "repos.h"
 
+#include "doccache.h"
+
 typedef struct Item {
     const char *title, *help;
     const char *ask, *ask_body, *done;
     const char *one, *many;            /* how many are kept */
 } Item;
 
-enum { IT_LOCATIONS, IT_SEARCHES, IT_CLOSED, IT_COMMANDS, IT_PLAYBACK, IT_THUMBNAILS, IT_COUNT };
+enum { IT_LOCATIONS, IT_SEARCHES, IT_CLOSED, IT_COMMANDS, IT_PLAYBACK, IT_THUMBNAILS, IT_DOCUMENTS, IT_COUNT };
 
 static const Item items[IT_COUNT] = {
     { "Clear recent locations",
@@ -42,6 +44,10 @@ static const Item items[IT_COUNT] = {
       "Removes saved video lengths and posters but keeps playback history.",
       "Clear thumbnails?", "Removes saved video lengths and posters. They're read again when shown.",
       "Thumbnails cleared.", "1 video length", "%d video lengths" },
+    { "Clear document text",
+      "Removes the text kept for searches inside documents but keeps the documents.",
+      "Clear document text?", "Removes the text kept from your documents. It's read again when you search.",
+      "Document text cleared.", "1 document", "%d documents" },
 };
 
 static bool open_;
@@ -62,6 +68,7 @@ static int kept(int i) {
     case IT_CLOSED: return app.closed_count;
     case IT_PLAYBACK: return watch_count();
     case IT_THUMBNAILS: return media_count() + photo_count();
+    case IT_DOCUMENTS: return doccache_count();
     default: return history_count(HIST_COMMAND);
     }
 }
@@ -73,6 +80,7 @@ static void clear(int i) {
     case IT_CLOSED: history_clear_closed(); break;
     case IT_PLAYBACK: watch_clear_all(); break;
     case IT_THUMBNAILS: media_clear(); photo_clear(); posters_clear(); break;
+    case IT_DOCUMENTS: doccache_clear(); break;
     default: history_clear(HIST_COMMAND); break;
     }
     app_toast("%s", items[i].done);
