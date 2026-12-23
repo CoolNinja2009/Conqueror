@@ -9,6 +9,24 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Launch video: the flashy version is back, as a second file
+- Changed: the owner wants to show two versions to friends. `promo/launch/flashy/` has the scenes and the music of the 92 s video, now 128 s.
+  All of it is 1.1 times slower, and `HOLDS` adds slow motion at the places where the text was too fast. The music has the same holds.
+- Changed: the label of the disk manager is now "back up first". It was "coming later".
+- Changed: `render.js --cut flashy`, `final.sh <work> <output> flashy` and `check.mjs flashy` select the flashy version.
+- Checked: 7,656 frames at 2560 x 1440 without a decode error, -14.0 LUFS (plain: -14.1), the cuts on the beat, contact sheets of the full video, and `check.mjs` for the two versions (0 texts too short).
+- Open: no person listened to the two soundtracks yet. The owner selects one version after the friends see them.
+
+## 2026-12-23, claude, Launch video: a slower and plainer version
+- Changed: the owner said that the 92 s video was too fast to read and looked like the work of a large team. The video is now 134 s with 26 shots.
+  It has one background colour, the app in one place, one line of text below it, hard cuts and a red pen. The transitions, the letters that
+  move, the camera movement and the change of colours are gone. Photos, games, code, the terminal and the palette are not in it now.
+- Changed: `scenes.js` is a list of shots (`SHOTS`). `check.mjs` checks that each line of text stays long enough. `music.py` is a slow piano loop
+  and reads its times from `cues.json`. `engine.js` has no transitions now.
+- Changed: the disk manager is in `master`, so its text is now "it can move space between drives" and "it's still experimental, so back up first".
+- Checked: 8,035 frames at 2560 x 1440 without a decode error, -14.1 LUFS, contact sheets of the full video, and `node check.mjs` (0 lines too short).
+- Open: no person listened to the soundtrack yet. The recordings are the same as in the 92 s version.
+
 ## 2026-12-23, claude, The open branches together: Milestone 28, the seeds fix and the orientation notes
 - Changed: `ui-upgrade`, `claude/seeds-back-all-6fe6d3` and `claude/nervous-dewdney-4ebfb0` are merged into the branch `claude/nostalgic-fermat-812b94`,
   from `master` at `da7ba17`. Bare has the branch `integrate-m28` in the worktree `..\Bare-integrate`: `main` and its `ui-upgrade`.
@@ -20,7 +38,23 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   The test waits for it now: 60 of 60.
 - Fault: in high contrast the new sidebar headers had the colour of disabled text (3.0:1 on a hovered header in Aquatic). They have the text
   colour now (7.4:1). Checked with captures of Aquatic, Desert and Night sky.
-@@REST@@
+- Changed: `docs/notes/build.md` tells the three paths that a build in a worktree needs. Without `SPLORER_LIBMPV_DIR` the setup program had no
+  player, and only a status line told it. The first setup program of this night had this fault, and it is replaced.
+- Checked, Windows, developer build: 92 of 93 tests passed. `vedit_cut` failed in the parallel run (a stop took 5.1 s, the limit is 3 s) and passed 3 of 3 times
+  alone. After the last changes, production build: 91 of 93 passed. `disks_job` is skipped there on purpose. `plat` failed in the parallel run
+  (error 1175 of `ReplaceFile`: another program held the file) and passed 3 of 3 times alone. Bare: 24 of 24.
+- Checked, Windows: captures of the sidebar in Liquid, Normal and Nexus, open and collapsed, Settings > Sidebar, the marks in the editor, the storage graph.
+- Checked, Linux VM: the build is correct and 86 of 87 tests passed. The one was `seeds`, with the first fault above. After the fix, a full `seeds` run failed only
+  with the race in the test, and that case passed 60 of 60 times after its change. `tools/test_seeds.py` with 8 rounds: 0 faults. Captures of the
+  sidebar, high contrast, the storage graph (strip and large view), the profile panel and Settings > Profiles are correct.
+- **Stopped, Linux:** at 23:15 the disk of the VM became read-only: one write to `J:` took 32 seconds, and the kernel of the VM waits 30. Windows
+  reports no fault of the drive. The VM needs a restart with `fsck`. Two sessions had heavy work in the VM then: use fewer jobs.
+- Open, Linux: the full test run with the last changes, the packages (`packaging/linux/all.sh`), `tools/linux/test_distros.sh`, and captures of the changed lines.
+  The packages in `Conqueror-linux/dist-linux` are still the old ones. Make the VM folder `~/integrate-m28` again from Git before that.
+- The setup program is `build-int/Conqueror-0.2.0-setup.exe` in this worktree (134.6 MB). Nobody ran it: a real install and uninstall are open.
+- To bring the repositories to this state: first `git merge --ff-only integrate-m28` in Bare, then
+  `git merge --ff-only claude/nostalgic-fermat-812b94` in Conqueror. `master` at `5bdece3` (launch video) is in the branch.
+- Next: `:disks` has no row in the group Tools. The merge of `claude/disk-suite-61e1d0` will have conflicts in `cmake/linux.cmake` and this file.
 
 ## 2026-12-23, claude, Photos upright in the snapshots of the Git timeline
 - Cause: a snapshot gets its picture from `bare_image_from_memory` in Bare, which did not read the EXIF orientation.
@@ -80,7 +114,6 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Checked: Windows, after the merge of the newest `master`: 91 of 91 tests passed. The Linux result is in the next line.
 - Checked: Linux VM: the build is correct and 83 of 85 tests passed. `edfixture` has no fixture there, and `clean_run` does not run there (as before).
 - Open: a real hard disk, a clone from a USB stick, a pulled cable and a power loss have no test. The label "Experimental" stays. See TASKS.md.
-- Open: "coming later" in scene 9 of `promo/launch/scenes.js` can go. The video needs a new render after that.
 - Next: Milestone 24, `docs/plans/m24-disk-suite.md`.
 
 ## 2026-12-23, claude, Milestone 23: the Windows disk manager, its reviews and the first test with rights (branch `disk-manager`)
