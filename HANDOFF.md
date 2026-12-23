@@ -9,6 +9,14 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Milestone 24: the profile panel and the fixes of the feature test are in master
+- Changed: merged the fixes of the feature test, the profile panel and "Open tools in a new tab", in this order. Only `HANDOFF.md` and
+  `TASKS.md` had conflicts.
+- Checked: the Release build has no compiler warnings and all 80 tests pass on Windows. Captures: the panel at a first start, Home with two
+  pairs of profiles, the Library and Games in two tabs, and `:split` two times in Liquid.
+- Open: no Linux build of this merge. The branch `disk-manager` has the fixes for a crash of Home and for a crash of `:tab close` in
+  Liquid. At its merge, keep `split_frame()` and `closed_tabs_free()` in `frame()` of `src/main.c`.
+
 ## 2026-12-23, claude, Tools in a new tab
 - Fault: a tool that opened closed each other tool, also in the other tabs. The `ui_*_close` calls did not look at the tab.
   Also, no row or button of a tool could open a new tab, and a jump to a tab from the palette stayed behind Downloads.
