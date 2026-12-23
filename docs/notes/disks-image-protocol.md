@@ -173,7 +173,8 @@ chain. It never changes an old file. The caller can remove the joined images aft
 
 ### `image_prune_plan` and `image_prune`
 
-The plan changes nothing. It looks at the `.cqimg` files of `folder` without a password. A rule with 0 is off. Without a rule, all images stay, so the plan is also a list of the images of a folder.
+The plan changes nothing. It looks at the `.cqimg` files of `folder` without a password. A rule with 0 is off. Without a rule, each point in time stays, so the plan is also a list of the images of a folder.
+Only an image that a joined image in the folder stands for goes (`remove`), also without a rule: the same point in time is there two times.
 
 - `last`: the newest N images. `days`, `weeks`, `months`: the newest image of each of the last N days, weeks (from Monday) and months that have an image. An image stays when one rule keeps it.
   `utc_offset`: minutes from UTC to the time of the user, for the start of a day.
