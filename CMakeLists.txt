@@ -640,6 +640,10 @@ if(WIN32)
     add_dependencies(test_disks_admin disks_engine_stub ConquerorAdmin)
     add_test(NAME disks_admin COMMAND test_disks_admin)
     set_tests_properties(disks_admin PROPERTIES TIMEOUT 300)
+    # The safety rules of tools/test_disks.ps1, with a false Windows: it asks for no disk of this PC
+    add_test(NAME disks_script COMMAND powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_disks_script.ps1
+             -Script ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_disks.ps1)
+    set_tests_properties(disks_script PROPERTIES TIMEOUT 120)
     if(NOT CONQUEROR_DEV_TOOLS)
         add_test(NAME disks_no_test_variables COMMAND ${CMAKE_COMMAND} "-DFILES=$<TARGET_FILE:Conqueror>;$<TARGET_FILE:ConquerorAdmin>"
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_disks_variables.cmake)
