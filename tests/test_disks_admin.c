@@ -1082,6 +1082,96 @@ TEST(care_requests) {
     CHECK(apm == 128 && aam == 254);
 }
 
+TEST(care_new_requests) {
+    CHECK(!*care_code(CARE("1", DISK, "," PART1, "\"do\":\"defrag\"")) && care_one.what == WD_CARE_DEFRAG && care_one.part.number == 1);
+    CHECK(!*care_code(CARE("1", DISK, "", "\"do\":\"cache\"")) && care_one.what == WD_CARE_CACHE && care_one.on == -1);
+    CHECK(!*care_code(CARE("1", DISK, "", "\"do\":\"cache\",\"on\":false")) && care_one.on == 0);
+    CHECK(!*care_code(CARE("1", DISK, "", "\"do\":\"hibernate\",\"on\":true")) && care_one.what == WD_CARE_HIBERNATE && care_one.on == 1);
+    CHECK(!*care_code(CARE("1", DISK, "", "\"do\":\"keeps\"")) && care_one.what == WD_CARE_KEEPS);
+    CHECK(!*care_code(CARE("1", DISK, "," PART1, "\"do\":\"devdrive\",\"label\":\"Dev_1\"")) && !strcmp(care_one.label, "Dev_1"));
+    static const char *const bad[] = {
+        CARE("1", DISK, "", "\"do\":\"defrag\""), CARE("1", DISK, "," PART1, "\"do\":\"defrag\",\"force\":true"), CARE("1", DISK, "", "\"do\":\"hibernate\""),
+        CARE("1", DISK, "", "\"do\":\"cache\",\"on\":1"), CARE("1", DISK, "", "\"do\":\"keeps\",\"on\":true"), CARE("1", DISK, "", "\"do\":\"devdrive\",\"label\":\"A\""),
+        CARE("1", DISK, "," PART1, "\"do\":\"devdrive\""), CARE("1", DISK, "," PART1, "\"do\":\"devdrive\",\"label\":\"\""),
+        CARE("1", DISK, "," PART1, "\"do\":\"devdrive\",\"label\":\"a\\\" /q\""), CARE("1", DISK, "," PART1, "\"do\":\"devdrive\",\"label\":\"a&b\""),
+    };
+    for (int i = 0; i < (int)(sizeof bad / sizeof bad[0]); i++) CHECK(!strcmp(care_code(bad[i]), "protocol"));
+}
+
+TEST(care_rules) {
+    DiskPartInfo p = { .number = 1, .length = 60ull * GIB, .kind = DISK_PART_DATA };
+    strcpy(p.fs, "NTFS");
+    DiskInfo d = { .bus = DISK_BUS_SATA, .parts = &p, .n_parts = 1 };
+    CHECK(!wd_defrag_why(&d, &p, 1) && wd_defrag_why(&d, &p, 0) && wd_defrag_why(&d, &p, -1));
+    d.bus = DISK_BUS_USB;
+    CHECK(!wd_defrag_why(&d, &p, 1) && wd_defrag_why(&d, &p, -1));      /* a hard disk in a USB case is a hard disk */
+    d.removable = true;
+    CHECK(wd_defrag_why(&d, &p, 1) != NULL);
+    d.removable = false;
+    d.bus = DISK_BUS_NVME;
+    CHECK(wd_defrag_why(&d, &p, 1) != NULL);
+    d.bus = DISK_BUS_SATA;
+    d.health.level = DISK_HEALTH_FAILING;
+    CHECK(wd_defrag_why(&d, &p, 1) && wd_devdrive_why(&d, &p));
+    d.health.level = DISK_HEALTH_GOOD;
+    CHECK(!wd_devdrive_why(&d, &p));
+    p.length = 50ull * GIB - 1;
+    CHECK(wd_devdrive_why(&d, &p) != NULL);
+    p.length = 50ull * GIB;
+    p.locked = true;
+    CHECK(wd_devdrive_why(&d, &p) && wd_defrag_why(&d, &p, 1));
+    p.locked = false;
+    p.system = true;
+    CHECK(wd_devdrive_why(&d, &p) != NULL);
+    p.system = false;
+    d.read_only = true;
+    CHECK(wd_devdrive_why(&d, &p) && wd_defrag_why(&d, &p, 1));
+    CHECK(wd_drive_label_ok("Dev Drive") && !wd_drive_label_ok("") && !wd_drive_label_ok(" x") && !wd_drive_label_ok("x|y") && !wd_drive_label_ok("123456789012345678901234567890123"));
+    wchar_t exe[MAX_PATH], cmd[MAX_PATH * 2];
+    WdCare c = { .what = WD_CARE_DEFRAG };
+    CHECK(wd_care_command(&c, 'F', L"C:\\Windows\\System32", exe, cmd, MAX_PATH) && !wcscmp(cmd, L"\"C:\\Windows\\System32\\Defrag.exe\" F: /O /U"));
+    CHECK(!wd_care_command(&c, '"', L"C:\\Windows\\System32", exe, cmd, MAX_PATH));
+    c.what = WD_CARE_HIBERNATE;
+    c.on = 1;
+    CHECK(wd_care_command(&c, 0, L"C:\\W", exe, cmd, MAX_PATH) && !wcscmp(cmd, L"\"C:\\W\\powercfg.exe\" /hibernate on") && !wcscmp(exe, L"C:\\W\\powercfg.exe"));
+    c.what = WD_CARE_DEVDRIVE;
+    strcpy(c.label, "My code");
+    CHECK(wd_care_command(&c, 'F', L"C:\\W", exe, cmd, MAX_PATH) && !wcscmp(cmd, L"\"C:\\W\\format.com\" F: /DevDrv /Q /V:\"My code\" /Y"));
+    c.what = WD_CARE_STATE;
+    CHECK(!wd_care_command(&c, 'F', L"C:\\W", exe, cmd, MAX_PATH));
+    CHECK(wd_defrag_percent("\t\tDefragmentation:  12% complete...\r\n") == 12 && wd_defrag_percent("Retrim: 5% complete\r        100% complete") == 100);
+    CHECK(wd_defrag_percent("Total fragmented space          = 3%\r\n") == -1 && wd_defrag_percent("no number %") == -1 && wd_defrag_percent("") == -1);
+}
+
+static char tool_text[4000];
+static void tool_part(const char *text, void *user) {
+    (void)user;
+    size_t n = strlen(tool_text);
+    snprintf(tool_text + n, sizeof tool_text - n, "%s", text);
+}
+
+/* The runner of the programs of Windows, with the command processor and ping in their place. */
+TEST(care_programs) {
+    wchar_t sys[MAX_PATH], exe[MAX_PATH + 20], cmd[MAX_PATH + 100];
+    GetSystemDirectoryW(sys, MAX_PATH);
+    uint32_t code = 9;
+    WdErr e = { 0 };
+    swprintf(exe, MAX_PATH + 20, L"%ls\\cmd.exe", sys);
+    swprintf(cmd, MAX_PATH + 100, L"\"%ls\" /c echo 40%% complete& exit 3", exe);
+    tool_text[0] = 0;
+    CHECK(wd_tool_run(exe, cmd, NULL, tool_part, NULL, &code, &e) && code == 3 && wd_defrag_percent(tool_text) == 40);
+    /* a stop ends it, long before it would end */
+    swprintf(exe, MAX_PATH + 20, L"%ls\\PING.EXE", sys);
+    swprintf(cmd, MAX_PATH + 100, L"\"%ls\" -n 120 127.0.0.1", exe);
+    HANDLE stop = CreateEventW(NULL, TRUE, TRUE, NULL);
+    DWORD from = GetTickCount();
+    CHECK(!wd_tool_run(exe, cmd, stop, NULL, NULL, &code, &e) && !strcmp(e.code, "stopped") && GetTickCount() - from < 30000);
+    CloseHandle(stop);
+    swprintf(exe, MAX_PATH + 20, L"%ls\\not-there.exe", sys);
+    CHECK(!wd_tool_run(exe, exe, NULL, NULL, NULL, &code, &e) && !strcmp(e.code, "engine"));
+}
+
+
 TEST(session_care) {
     if (!begin()) return;
     remove_file(L"disks.json.log");
@@ -1099,6 +1189,70 @@ TEST(session_care) {
     const char *log = text_file(L"disks.json.log");
     CHECK(!log || !*log);
     CHECK(has(ask("{\"v\":1,\"id\":7,\"req\":\"status\"}", 7), "\"event\":\"status\""));
+    end();
+}
+
+/* The disks of the new care: a hard disk on SATA with a drive, and one with a partition of 60 GB. */
+#define F_HDD(extra) "{\"disks\":[{\"number\":907,\"serial\":\"SN1\",\"model\":\"Test Disk\",\"size\":4294967296,\"sector\":512,\"guid\":\"" G_DISK "\",\"style\":\"gpt\",\"bus\":\"sata\"" \
+    extra ",\"parts\":[" F_PARTS "]}]}"
+#define G60 "64424509440"
+#define F_DEV(extra) "{\"disks\":[{\"number\":907,\"serial\":\"SN1\",\"model\":\"Test Disk\",\"size\":214748364800,\"sector\":512,\"guid\":\"" G_DISK "\",\"style\":\"gpt\",\"bus\":\"sata\"" \
+    extra ",\"parts\":[{\"number\":1,\"start\":1048576,\"length\":" G60 ",\"guid\":\"" G_PART1 "\",\"type\":\"" G_DATA "\",\"fs\":\"NTFS\",\"mount\":\"E:\"}]}]}"
+#define D_BIG "\"disk\":{\"number\":907,\"serial\":\"SN1\",\"model\":\"Test Disk\",\"size\":214748364800,\"guid\":\"" G_DISK "\",\"style\":\"gpt\"}"
+#define P_BIG "\"part\":{\"number\":1,\"start\":1048576,\"length\":" G60 ",\"guid\":\"" G_PART1 "\"}"
+
+static void care_log(const char *want) {
+    const char *log = text_file(L"disks.json.log");
+    CHECK(log && !strcmp(log, want));
+    if (log && strcmp(log, want)) printf("  log: %s", log);
+    remove_file(L"disks.json.log");
+}
+
+TEST(session_care_tools) {
+    if (!begin()) return;
+    remove_file(L"disks.json.log");
+    const char *defrag = CARE("1", DISK, "," PART1, "\"do\":\"defrag\"");
+    /* a stick, an SSD, an unknown kind, a removable disk and a failing disk get no defragmentation */
+    CHECK(has(ask(defrag, 1), "\"code\":\"check\""));
+    put(L"disks.json", F_HDD(",\"seek\":false"));
+    CHECK(has(ask(defrag, 1), "\"code\":\"check\""));
+    put(L"disks.json", F_HDD(""));
+    CHECK(has(ask(defrag, 1), "\"code\":\"check\"") && has(got, "what kind of disk"));
+    put(L"disks.json", F_HDD(",\"seek\":true,\"removable\":true"));
+    CHECK(has(ask(defrag, 1), "\"code\":\"check\""));
+    put(L"disks.json", F_HDD(",\"seek\":true,\"failing\":true"));
+    CHECK(has(ask(defrag, 1), "\"code\":\"check\"") && has(got, "failing"));
+    const char *log = text_file(L"disks.json.log");
+    CHECK(!log || !*log);
+    put(L"disks.json", F_HDD(",\"seek\":true"));
+    CHECK(has(ask(defrag, 1), "{\"id\":1,\"event\":\"done\"}"));
+    care_log("run Defrag.exe E: /O /U\n");
+    CHECK(has(ask(CARE("2", DISK, "," PART1, "\"do\":\"trim\""), 2), "\"event\":\"done\""));
+    care_log("run Defrag.exe E: /L\n");
+    CHECK(has(ask(CARE("3", DISK, "", "\"do\":\"cache\""), 3), "\"on\":true"));
+    care_log("cache 907 -1\n");
+    CHECK(has(ask(CARE("4", DISK, "", "\"do\":\"cache\",\"on\":false"), 4), "\"on\":false"));
+    care_log("cache 907 0\n");
+    CHECK(has(ask(CARE("5", DISK, "", "\"do\":\"hibernate\",\"on\":false"), 5), "\"event\":\"done\""));
+    care_log("run powercfg.exe /hibernate off\n");
+    CHECK(has(ask(CARE("6", DISK, "", "\"do\":\"keeps\""), 6), "\"used\":5000000000,\"most\":20000000000"));
+    care_log("keeps\n");
+
+    /* a Dev Drive erases: only a partition of 50 GB or more, on a disk without Windows that stays in the PC */
+    const char *dev = CARE("7", D_BIG, "," P_BIG, "\"do\":\"devdrive\",\"label\":\"My code\"");
+    put(L"disks.json", F_DEV(""));
+    CHECK(has(ask(dev, 7), "\"event\":\"done\""));
+    care_log("ready 907 1 E\nrun format.com E: /DevDrv /Q /V:\"My code\" /Y\n");
+    static const char *const refused[] = { F_DEV(",\"system\":true"), F_DEV(",\"failing\":true"), F_DEV(",\"read_only\":true"), F_DEV(",\"removable\":true") };
+    for (int i = 0; i < 4; i++) {
+        put(L"disks.json", refused[i]);
+        CHECK(has(ask(dev, 7), "\"code\":\"check\""));
+    }
+    put(L"disks.json", F_HDD(""));
+    CHECK(has(ask(CARE("8", DISK, "," PART1, "\"do\":\"devdrive\",\"label\":\"D\""), 8), "50 GB"));
+    CHECK(has(ask(CARE("9", "\"disk\":" T_OTHER, "," PART1, "\"do\":\"devdrive\",\"label\":\"D\""), 9), "\"code\":\"identity\""));
+    log = text_file(L"disks.json.log");
+    CHECK(!log || !*log);
     end();
 }
 
@@ -2116,6 +2270,9 @@ int wmain(int argc, wchar_t **argv) {
     fx_begin(L"disks-admin");
     RUN(shadow_requests);
     RUN(care_requests);
+    RUN(care_new_requests);
+    RUN(care_rules);
+    RUN(care_programs);
     RUN(requests_ok);
     RUN(requests_refused);
     RUN(identity);
@@ -2150,6 +2307,7 @@ int wmain(int argc, wchar_t **argv) {
         RUN(session_cluster_of_a_format);
         RUN(session_shadow);
         RUN(session_care);
+        RUN(session_care_tools);
         RUN(session_vdisk);
         RUN(session_writer);
         RUN(session_writer_change);

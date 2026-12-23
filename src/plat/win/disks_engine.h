@@ -297,12 +297,14 @@ int wd_volume_number(const wchar_t *name);                            /* of "\?\
 
 /* ---- the care of a disk (disks_care.c) ---------------------------------------------------------------------------- */
 
-typedef enum WdCareDo { WD_CARE_TRIM, WD_CARE_STATE, WD_CARE_SLEEP, WD_CARE_POWER, WD_CARE_FOLDER } WdCareDo;
+typedef enum WdCareDo { WD_CARE_TRIM, WD_CARE_STATE, WD_CARE_SLEEP, WD_CARE_POWER, WD_CARE_FOLDER, WD_CARE_DEFRAG, WD_CARE_CACHE, WD_CARE_HIBERNATE, WD_CARE_KEEPS, WD_CARE_DEVDRIVE } WdCareDo;
 typedef struct WdCare {
     WdCareDo what;
     WdDiskRef disk;
-    WdPartRef part;               /* trim, folder */
+    WdPartRef part;               /* trim, folder, defrag, devdrive */
     int offline, read_only, on;   /* -1: not in the request */
+    char label[40];               /* devdrive */
+    uint64_t used, most;          /* keeps, the answer: the restore points. most UINT64_MAX: no limit */
     int apm, aam;                 /* -1: only read. 0: off */
     char folder[256];
 } WdCare;
@@ -311,8 +313,22 @@ void wd_care_levels(const uint8_t identify[512], int *apm, int *aam);      /* -1
 void wd_care_init(void (*emit)(WdBuf *), bool (*forget)(int));
 bool wd_care_start(int id, const JsonNode *request, WdErr *e);
 bool wd_care_stop(int id);                                                 /* false: this request is no care */
+bool wd_care_writes(void);                                                 /* a care that no job may run next to */
+/* Why this care is not for this disk, or NULL. seek: wd_disk_seek. */
+const char *wd_defrag_why(const DiskInfo *d, const DiskPartInfo *p, int seek);
+const char *wd_devdrive_why(const DiskInfo *d, const DiskPartInfo *p);
+bool wd_drive_label_ok(const char *label);                                 /* of a Dev Drive: 1 to 32 letters, digits, spaces, "-" and "_" */
+/* The command line of the program of Windows for this care, with its full path in dir (the system folder). False: none. */
+bool wd_care_command(const WdCare *c, char letter, const wchar_t *dir, wchar_t *exe, wchar_t *cmd, int cap);
+int wd_defrag_percent(const char *text);                                   /* the last progress in this output, -1: none */
+/* Runs a console program without a window. stop: an event that ends it as Ctrl+C does, or NULL: it is never ended. */
+bool wd_tool_run(const wchar_t *exe, const wchar_t *cmd, void *stop, void (*part)(const char *text, void *user), void *user, uint32_t *code, WdErr *e);
 void wd_care_end(void);
 bool wd_volume_at(WdDisk *d, const WdPartRef *p, wchar_t out[64], WdErr *e);
+void wd_fixture_log(const char *text);                                     /* a test: what would have been done */
+int wd_disk_seek(int number);                                              /* 1: a hard disk, 0: no seek time, -1: not known */
+bool wd_cache(WdDisk *d, const WdId *want, int set, int *now, WdErr *e);
+bool wd_format_ready(WdDisk *d, const WdId *want, const WdPartRef *p, char letter, WdErr *e);
 bool wd_state(WdDisk *d, const WdId *want, int offline, int read_only, WdErr *e);
 
 #endif
