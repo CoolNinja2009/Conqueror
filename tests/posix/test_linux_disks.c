@@ -1748,7 +1748,7 @@ static void add_bitlocker(void) {
 }
 static char crypt_message[300];
 /* Runs one job on the partition of the list as it is now. change: what happens between the list and the job. */
-static const char *crypt(const char *path, int number, PlatCryptStep step, const char *pass, const char *new_pass, void (*change)(void)) {
+static const char *job(const char *path, int number, PlatCryptStep step, const char *pass, const char *new_pass, void (*change)(void)) {
     static char code_[24];
     uint32_t err;
     DiskList *l = plat_disks_read(&err);
@@ -1796,27 +1796,27 @@ TEST(encrypted_list) {
 TEST(unlock) {
     fresh();
     add_bitlocker();
-    CHECK_STR(crypt("/dev/sdb", 3, PLAT_CRYPT_UNLOCK, "not this one", NULL, NULL), "password");
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_UNLOCK, "not this one", NULL, NULL), "password");
     CHECK(!strstr(crypt_message, "not this one") && !fake_part("sdb", 3)->open);
     clear_log();
-    CHECK_STR(crypt("/dev/sdb", 3, PLAT_CRYPT_UNLOCK, RIGHT, NULL, NULL), "");
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_UNLOCK, RIGHT, NULL, NULL), "");
     CHECK(fake_part("sdb", 3)->open && fake_part("sdb", 3)->mount[0]);
     CHECK(logged("Encrypted.Unlock sdb3") && logged("Filesystem.Mount") && !logged(RIGHT));
     /* BitLocker, with its recovery key or password */
-    CHECK_STR(crypt("/dev/sdg", 4, PLAT_CRYPT_UNLOCK, RIGHT, NULL, NULL), "");
+    CHECK_STR(job("/dev/sdg", 4, PLAT_CRYPT_UNLOCK, RIGHT, NULL, NULL), "");
     CHECK(fake_part("sdg", 4)->open && fake_part("sdg", 4)->mount[0]);
     /* a job that does not fit the state of the drive */
     clear_log();
-    CHECK_STR(crypt("/dev/sdb", 1, PLAT_CRYPT_UNLOCK, RIGHT, NULL, NULL), "identity");
+    CHECK_STR(job("/dev/sdb", 1, PLAT_CRYPT_UNLOCK, RIGHT, NULL, NULL), "identity");
     CHECK(!F_writes);
 }
 
 TEST(unlock_errors) {
     fresh();
     say_no("Unlock", UD_NAME ".Error.NotAuthorizedDismissed");
-    CHECK_STR(crypt("/dev/sdb", 3, PLAT_CRYPT_UNLOCK, RIGHT, NULL, NULL), "cancelled");
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_UNLOCK, RIGHT, NULL, NULL), "cancelled");
     say_no("Mount", UD_NAME ".Error.Failed");
-    CHECK_STR(crypt("/dev/sdb", 3, PLAT_CRYPT_UNLOCK, RIGHT, NULL, NULL), "mount");
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_UNLOCK, RIGHT, NULL, NULL), "mount");
     CHECK(fake_part("sdb", 3)->open);
 }
 
@@ -1830,42 +1830,42 @@ TEST(lock) {
     pthread_mutex_unlock(&F_lock);
     /* a file in use: the unmount fails, and nothing changes */
     say_no("Unmount", UD_NAME ".Error.DeviceBusy");
-    CHECK_STR(crypt("/dev/sdb", 3, PLAT_CRYPT_LOCK, NULL, NULL, NULL), "in_use");
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_LOCK, NULL, NULL, NULL), "in_use");
     CHECK(p->open && p->mount[0] && !logged("Encrypted.Lock"));
     /* the lock itself fails: the drive is mounted again */
     say_no("Lock", UD_NAME ".Error.DeviceBusy");
     clear_log();
-    CHECK_STR(crypt("/dev/sdb", 3, PLAT_CRYPT_LOCK, NULL, NULL, NULL), "in_use");
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_LOCK, NULL, NULL, NULL), "in_use");
     CHECK(p->open && p->mount[0]);
     say_no("", "");
     clear_log();
-    CHECK_STR(crypt("/dev/sdb", 3, PLAT_CRYPT_LOCK, NULL, NULL, NULL), "");
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_LOCK, NULL, NULL, NULL), "");
     CHECK(!p->open && !p->mount[0]);
     CHECK_STR(F_log, "Filesystem.Unmount dm_2d12  0\nFilesystem.Unmount dm_2d12  0\nEncrypted.Lock sdb3  0\n");   /* until NotMounted */
     /* the drive of the system stays open */
     clear_log();
-    CHECK_STR(crypt("/dev/sda", 2, PLAT_CRYPT_LOCK, NULL, NULL, NULL), "locked");
+    CHECK_STR(job("/dev/sda", 2, PLAT_CRYPT_LOCK, NULL, NULL, NULL), "locked");
     CHECK(!F_writes);
 }
 
 TEST(change_password) {
     fresh();
     add_bitlocker();
-    CHECK_STR(crypt("/dev/sdb", 3, PLAT_CRYPT_PASSWORD, "wrong password", "another password", NULL), "password");
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_PASSWORD, "wrong password", "another password", NULL), "password");
     CHECK_STR(fake_part("sdb", 3)->pass, RIGHT);
-    CHECK_STR(crypt("/dev/sdb", 3, PLAT_CRYPT_PASSWORD, RIGHT, "short", NULL), "weak");
-    CHECK_STR(crypt("/dev/sdb", 3, PLAT_CRYPT_PASSWORD, RIGHT, "another password", NULL), "");
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_PASSWORD, RIGHT, "short", NULL), "weak");
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_PASSWORD, RIGHT, "another password", NULL), "");
     CHECK_STR(fake_part("sdb", 3)->pass, "another password");
-    CHECK_STR(crypt("/dev/sdg", 4, PLAT_CRYPT_PASSWORD, RIGHT, "another password", NULL), "unsupported");
+    CHECK_STR(job("/dev/sdg", 4, PLAT_CRYPT_PASSWORD, RIGHT, "another password", NULL), "unsupported");
 }
 
 TEST(crypt_identity) {
     fresh();
     clear_log();
-    CHECK_STR(crypt("/dev/sdb", 3, PLAT_CRYPT_UNLOCK, RIGHT, NULL, other_serial), "identity");
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_UNLOCK, RIGHT, NULL, other_serial), "identity");
     CHECK(!F_writes);
     fresh();
-    CHECK_STR(crypt("/dev/sdb", 3, PLAT_CRYPT_UNLOCK, RIGHT, NULL, unlocked_meanwhile), "identity");
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_UNLOCK, RIGHT, NULL, unlocked_meanwhile), "identity");
     CHECK(!F_writes);
 }
 
