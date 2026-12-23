@@ -6,10 +6,10 @@ mod card;
 mod check;
 mod file;
 pub mod hash;
-mod meter;
-mod plan;
+pub(crate) mod meter;
+pub(crate) mod plan;
 mod report;
-mod request;
+pub(crate) mod request;
 mod run;
 mod store;
 pub mod util;
@@ -62,10 +62,14 @@ pub struct Hooks {
     pub fence: Option<PathBuf>,
     /// One more place that the system needs.
     pub protected: Option<PathBuf>,
+    /// The size of a pack of a backup, so a test needs little data for many packs.
+    pub pack: Option<usize>,
+    /// How long a backup looks for a sign of life of another PC that left its lock.
+    pub lock_wait: Option<Duration>,
 }
 impl Default for Hooks {
     fn default() -> Hooks {
-        Hooks { block: 1 << 20, read: None, write: None, written: None, volume: None, room: None, fence: None, protected: None }
+        Hooks { block: 1 << 20, read: None, write: None, written: None, volume: None, room: None, fence: None, protected: None, pack: None, lock_wait: None }
     }
 }
 
@@ -77,13 +81,15 @@ struct Queue {
 }
 
 pub struct Copier {
-    dir: PathBuf,
+    pub(crate) dir: PathBuf,
     pub hooks: Hooks,
     lock: Mutex<Option<File>>,
     /// The jobs that run in this process, and their state.
     active: Mutex<HashMap<String, &'static str>>,
     queue: Mutex<Queue>,
     tickets: AtomicU64,
+    /// The backup that a read opened last.
+    pub(crate) opened: Mutex<Option<crate::backup::Opened>>,
 }
 
 /// The place of one run: it goes away with this value.
@@ -94,7 +100,7 @@ pub struct Ticket<'a> {
 }
 
 impl<'a> Ticket<'a> {
-    fn new(copier: &'a Copier, job: &str) -> Result<Ticket<'a>, Fail> {
+    pub(crate) fn new(copier: &'a Copier, job: &str) -> Result<Ticket<'a>, Fail> {
         let mut active = copier.active.lock().unwrap();
         if active.contains_key(job) {
             return Err(Fail::new("busy", "This job runs already."));
@@ -106,7 +112,7 @@ impl<'a> Ticket<'a> {
         self.copier.active.lock().unwrap().insert(self.job.clone(), s);
     }
     /// Waits until no other run uses one of the disks. False: a stop.
-    fn wait(&self, disks: Vec<String>, job: &Job, meter: &mut Meter) -> bool {
+    pub(crate) fn wait(&self, disks: Vec<String>, job: &Job, meter: &mut Meter) -> bool {
         self.copier.queue.lock().unwrap().waiting.push((self.number, disks));
         loop {
             {
@@ -146,11 +152,11 @@ impl Drop for Ticket<'_> {
     }
 }
 
-type Op = fn(&Copier, &Job) -> Result<Value, Fail>;
+pub(crate) type Op = fn(&Copier, &Job) -> Result<Value, Fail>;
 
 impl Copier {
     pub fn new(dir: &Path, hooks: Hooks) -> Arc<Copier> {
-        Arc::new(Copier { dir: dir.into(), hooks, lock: Mutex::default(), active: Mutex::default(), queue: Mutex::default(), tickets: AtomicU64::new(1) })
+        Arc::new(Copier { dir: dir.into(), hooks, lock: Mutex::default(), active: Mutex::default(), queue: Mutex::default(), tickets: AtomicU64::new(1), opened: Mutex::default() })
     }
 
     /// The function of an operation of the protocol.
@@ -168,7 +174,7 @@ impl Copier {
             "wipe_free" => wipe_free::run,
             "wipe_plan" => wipe_files::plan,
             "wipe_files" => wipe_files::run,
-            _ => return None,
+            _ => crate::backup::operation(name)?,
         };
         let copier = self.clone();
         Some(Box::new(move |job: &Job| {
@@ -185,6 +191,7 @@ impl Copier {
             *lock = Some(sys::lock(&self.dir.join("lock")).map_err(|_| Fail::new("busy", "Another copy program works with these jobs."))?);
             // what a crash left
             wipe_free::clean_up(&self.dir);
+            crate::backup::clean_up(&self.dir);
         }
         Ok(())
     }

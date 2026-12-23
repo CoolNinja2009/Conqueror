@@ -161,7 +161,7 @@ impl Planner<'_> {
 }
 
 /// The IDs of a path and of each folder above it that is there.
-fn chain(path: &Path) -> Vec<(u64, u64)> {
+pub(crate) fn chain(path: &Path) -> Vec<(u64, u64)> {
     // through links: the real place counts
     let mut at = path;
     let real = loop {
@@ -175,7 +175,7 @@ fn chain(path: &Path) -> Vec<(u64, u64)> {
     };
     real.ancestors().filter_map(|a| sys::stat(a).ok().map(|i| i.id)).filter(|i| sys::known_id(*i)).collect()
 }
-fn id_of(path: &Path) -> Option<(u64, u64)> {
+pub(crate) fn id_of(path: &Path) -> Option<(u64, u64)> {
     std::fs::canonicalize(path).ok().and_then(|p| sys::stat(&p).ok()).map(|i| i.id)
 }
 

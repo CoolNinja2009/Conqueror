@@ -202,6 +202,25 @@ pub fn copy_extra(from: &Path, to: &Path, name: &OsStr) -> io::Result<()> {
     Ok(())
 }
 
+/// The bytes of one extended attribute.
+pub fn read_extra(p: &Path, name: &OsStr) -> io::Result<Vec<u8>> {
+    let (path, n) = (cstr(p.as_os_str())?, cstr(name)?);
+    let mut v = vec![0u8; 64 * 1024];
+    // SAFETY: the buffer has the length of the call.
+    let len = unsafe { libc::lgetxattr(path.as_ptr(), n.as_ptr(), v.as_mut_ptr().cast(), v.len()) };
+    if len < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    v.truncate(len as usize);
+    Ok(v)
+}
+/// Writes one extended attribute.
+pub fn write_extra(p: &Path, name: &OsStr, value: &[u8]) -> io::Result<()> {
+    let (path, n) = (cstr(p.as_os_str())?, cstr(name)?);
+    // SAFETY: the buffers live until the call ends.
+    check(unsafe { libc::lsetxattr(path.as_ptr(), n.as_ptr(), value.as_ptr().cast(), value.len(), 0) })
+}
+
 /// The extra data `name` of `a` is at `b` too, with the same bytes.
 pub fn same_extra(a: &Path, b: &Path, name: &OsStr) -> bool {
     let get = |p: &Path| -> Option<Vec<u8>> {
@@ -332,6 +351,26 @@ pub fn lock(p: &Path) -> io::Result<File> {
     // SAFETY: the call only takes numbers.
     check(unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) })?;
     Ok(f)
+}
+
+/// A lock file that others can read. The holder writes its name into it.
+pub fn lock_shown(p: &Path) -> io::Result<File> {
+    let f = OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o644).custom_flags(libc::O_NOFOLLOW).open(p)?;
+    // SAFETY: the call only takes numbers.
+    check(unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) })?;
+    Ok(f)
+}
+/// The name of this PC.
+pub fn machine() -> String {
+    fs::read_to_string("/proc/sys/kernel/hostname").map(|s| s.trim().to_string()).unwrap_or_default()
+}
+/// The bytes of the file are not on this PC, and a read would load them.
+pub fn away(_: &Info) -> bool {
+    false
+}
+/// Others can't write this file by accident.
+pub fn protect(p: &Path) -> io::Result<()> {
+    set_mode(p, 0o400, false)
 }
 
 /// The local date (year, month, day) of a time in seconds from 1970.
