@@ -221,7 +221,13 @@ TEST(a_file_becomes_a_seed_and_comes_back) {
     seeds_free(s, s ? 1 : 0);
     SeedEvent *e;
     int n;
-    CHECK(seedsdb_events(D, 10, &e, &n) && n == 3 && e[2].what == EVENT_SHRUNK && e[1].what == EVENT_OPENED && e[0].what == EVENT_CAME_BACK);
+    bool read = seedsdb_events(D, 10, &e, &n);
+    for (int i = 0; i < 100 && read && n < 3; i++) {        /* the event comes a moment after the state */
+        seedevents_free(e, n);
+        plat_sleep(20);
+        read = seedsdb_events(D, 10, &e, &n);
+    }
+    CHECK(read && n == 3 && e[2].what == EVENT_SHRUNK && e[1].what == EVENT_OPENED && e[0].what == EVENT_CAME_BACK);
     seedevents_free(e, n);
     /* the user brings it back */
     CHECK(shrink(ONE, copy_of(COPY)));
