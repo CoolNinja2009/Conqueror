@@ -651,6 +651,7 @@ static void window_close_edit(void) {
 }
 
 void ui_vedit_window_close(void) {
+    if (ui_disks_busy()) { ui_disks_window_close(); return; }   /* a disk job first: it comes back here after its end */
     if (vx_busy()) { V.sheet = SHEET_STOP; return; }   /* "Stop the export?" first */
     window_close_edit();
 }

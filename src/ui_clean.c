@@ -939,6 +939,7 @@ bool ui_clean_open(Tab *t, const wchar_t *folder) {
     ui_safety_close();
     ui_library_close();   /* one screen in a tab */
     ui_games_close();
+    ui_disks_close();
     U.open = true;
     U.tab = t->uid;
     U.nav = t->nav;

@@ -861,6 +861,7 @@ void ui_arc_update(void);                       /* each frame */
 bool ui_arc_sheet_open(void);
 void ui_arc_sheet(void);                        /* with the overlays */
 bool ui_arc_panel_wanted(void);
+bool ui_arc_busy(void);                         /* an archive job reads or writes files now */
 void ui_arc_panel(void);                        /* the archive jobs, in the transfer panel */
 bool ui_arc_ready(const Tab *t);                /* t shows a folder of an archive that was listed */
 bool ui_arc_can_extract(const Tab *t, bool selected);
@@ -1083,6 +1084,19 @@ void ui_games_home(Tab *t, float w);            /* the block of Home; draws noth
 bool ui_games_home_on(void);                    /* the saved switch home.games */
 void ui_games_home_set(bool on);
 void ui_games_quit(void);
+
+/* ---- the Disks view (ui_disks.c): `:disks`, docs/plans/m23-disk-manager.md ---- */
+bool ui_disks_run(int cmd, Tab *t, const char *drive);   /* a UC_DISKS_* command: opens the view or a sheet, and never starts a change */
+void ui_disks_close(void);
+bool ui_disks_shown(void);                      /* the active tab shows the view */
+void ui_disks_frame(void);                      /* each frame, before the keys */
+void ui_disks_view(void);                       /* in place of the folder */
+bool ui_disks_keys(void);                       /* true when a key was used */
+bool ui_disks_sheet_open(void);
+void ui_disks_sheet(void);                      /* with the overlays */
+bool ui_disks_busy(void);                       /* a change of a disk is in work: the window must not close */
+void ui_disks_window_close(void);               /* asks "Stop and continue later" or "Keep working" */
+void ui_disks_quit(void);
 
 /* The hex view of a document (ui_hex.c): a window of 4 MB of the file, read-only. */
 typedef struct UiHex UiHex;

@@ -150,6 +150,7 @@ Use one term for one thing. The second column must not occur with that meaning.
 | sidebar | navigation pane (4 lines), left pane | The pane on the left. |
 | permanently | for good (16 lines), forever | A delete that does not use the Recycle Bin. |
 | delete | erase, wipe, trash | The item leaves its folder. Tell where it goes: "to the Recycle Bin" or "permanently". |
+| erase | wipe, destroy, lose | Only in Disks: all files of a partition or a disk go away, without the Recycle Bin and without Undo. Tell which drive, its size and its disk. |
 | remove | delete, clear | The item leaves a list and the file stays: a pin, a tag, a download row, a contact. |
 | clear | remove, reset, wipe | Empties a history or a field. |
 | cleanup | clean (as a noun), cleaning | One run of the Clean screen. "Clean" stays as the name of the screen and as the verb. |
