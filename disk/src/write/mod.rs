@@ -23,6 +23,8 @@ pub mod linux;
 mod mkfat;
 pub mod ntfs_fit;
 mod plan;
+mod repair;
+mod repair_fs;
 mod request;
 mod run;
 mod source;

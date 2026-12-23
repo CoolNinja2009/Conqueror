@@ -13,22 +13,8 @@ use serde_json::{json, Value};
 
 const MIB: usize = 1 << 20;
 
-/// The NTFS volume with what a real one has too: a mirror of the MFT, and the copy of the boot sector after the last sector of the volume.
-fn whole_ntfs() -> Image {
-    let mut i = ntfs::build();
-    p64(&mut i.data, 56, 900);
-    let mft = i.data[4 * 4096..5 * 4096].to_vec();
-    put(&mut i.data, 900 * 4096, &mft);
-    // the clusters of the mirror are in use
-    i.data[3 * 4096 + 900 / 8] |= 1 << (900 % 8);
-    let boot = i.data[..512].to_vec();
-    put(&mut i.data, 1023 * 4096, &boot);
-    i.data.truncate(1023 * 4096 + 512);
-    i
-}
-
 fn all_kinds() -> Vec<(&'static str, Image)> {
-    vec![("ntfs", whole_ntfs()), ("fat32", fat::build(32)), ("exfat", exfat::build()), ("ext4", ext::build()), ("fat16", fat::build(16)), ("fat12", fat::build(12))]
+    vec![("ntfs", ntfs::whole()), ("fat32", fat::build(32)), ("exfat", exfat::build()), ("ext4", ext::build()), ("fat16", fat::build(16)), ("fat12", fat::build(12))]
 }
 
 /// A disk with each file system at a whole MiB. Gives the places.
@@ -125,7 +111,7 @@ fn partitions_of_the_table_are_not_new() {
 
 #[test]
 fn a_partition_at_an_odd_place_needs_a_deep_search() {
-    let i = whole_ntfs();
+    let i = ntfs::whole();
     let mut disk = vec![0; 3 * MIB + 77 * 512];
     disk.extend_from_slice(&i.data);
     disk.resize(disk.len().next_multiple_of(MIB) + 5 * MIB, 0);
@@ -288,7 +274,7 @@ fn states_follow_the_free_space() {
     assert!(files.is_empty());
 
     // the disk cleared the space
-    let mut i = whole_ntfs();
+    let mut i = ntfs::whole();
     i.data[700 * 4096..702 * 4096].fill(0);
     let image = TempImage::new("state-trim", &i.data);
     let (files, _) = find(&image, json!({"how": "deleted"}));
@@ -339,7 +325,7 @@ fn names_from_the_disk_stay_in_the_folder() {
 
 #[test]
 fn a_second_request_keeps_the_names() {
-    let i = whole_ntfs();
+    let i = ntfs::whole();
     let image = TempImage::new("twice", &i.data);
     let (files, _) = find(&image, json!({"how": "all"}));
     let to = Folder::new("twice");
@@ -378,7 +364,7 @@ fn a_real_disk_that_has_the_target_is_refused() {
 #[test]
 fn a_format_leaves_the_end_of_the_old_mft() {
     // the old MFT goes on after the first piece of the new one: records 32 to 47 in the clusters 12 to 15
-    let mut i = whole_ntfs();
+    let mut i = ntfs::whole();
     let record = |n: u32, name: &str, parent: u64, folder: bool, data: Vec<Vec<u8>>| {
         let mut r = vec![0u8; 1024];
         put(&mut r, 0, b"FILE");
@@ -426,7 +412,7 @@ fn a_format_leaves_the_end_of_the_old_mft() {
 
 #[test]
 fn the_start_of_the_mft_comes_from_the_mirror() {
-    let mut i = whole_ntfs();
+    let mut i = ntfs::whole();
     put(&mut i.data, 4 * 4096, &content(3, 1024));
     let image = TempImage::new("mirror", &i.data);
     let (files, _) = find(&image, json!({"how": "all"}));
@@ -559,7 +545,7 @@ fn random_damage_has_no_panic_and_no_endless_loop() {
 
 #[test]
 fn a_disk_with_bad_sectors() {
-    let i = whole_ntfs();
+    let i = ntfs::whole();
     let base: Arc<dyn Dev> = Patched::new(i.data.clone());
     // the boot sector, a record of the MFT and one sector of the deleted file
     let bad = vec![(0u64, 512u64), (4 * 4096 + 1024 * 30, 512), (700 * 4096 + 512, 512)];
