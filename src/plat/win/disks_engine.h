@@ -142,6 +142,7 @@ char *wd_journal_renumber(const char *text, int disk);
 /* ---- tables of MBR disks (the bytes of a DRIVE_LAYOUT_INFORMATION_EX) ----------------------------------------------- */
 
 /* Adds a primary partition in a free slot, or removes one. Only the changed entry gets RewritePartition. */
+size_t wd_mbr_places(uint8_t *layout, size_t len, size_t cap);      /* the new length */
 bool wd_mbr_add(uint8_t *layout, size_t len, uint64_t disk_size, uint32_t sector, uint64_t start, uint64_t length, uint8_t type, WdErr *e);
 bool wd_mbr_remove(uint8_t *layout, size_t len, const WdPartRef *part, WdErr *e);
 uint8_t wd_mbr_type(const char *fs);

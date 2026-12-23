@@ -2,7 +2,7 @@
 # (docs/notes/disks-protocol.md). It needs an administrator. It asks nothing, shows no window and ends by itself.
 #
 #   tools\test_disks.ps1 -Bin build\bin\Release -Out C:\results\disks.json [-Log C:\results\disks.log] [-Only 'gpt|mbr'] [-Stops 20]
-#       Makes virtual disks (VHDX, with diskpart) in a new folder under %TEMP%, runs one case on each at the same time, and deletes them.
+#       Makes virtual disks (VHDX) in a new folder under %TEMP%, runs one case on each at the same time, and deletes them.
 #       One job at a time works on a PC (the lock of the helper), so the writes of the cases wait for each other.
 #
 #   tools\test_disks.ps1 -RealDisk -Serial <s> -Size <bytes> -Model <m> [-ExpectPartitions '1048576:1073741824,...'] -Bin ... -Out ...
@@ -868,40 +868,64 @@ function Invoke-Diskpart([string[]]$lines) {
     Write-Line ("diskpart: exit {0}: {1}" -f $p.ExitCode, ($lines -join ' | '))
     if ($p.ExitCode) { Write-Line $text; throw "diskpart failed with the code $($p.ExitCode)." }
 }
-# The file of a disk with sectors of 4096 bytes. Only the API of Windows can make it: diskpart always takes 512.
-function New-LargeSectorFile($t) {
-    if (-not $t.file.StartsWith($Run + '\', [StringComparison]::OrdinalIgnoreCase)) { throw "The file $($t.file) isn't of this run." }
+# The functions of Windows for virtual disks. Each one gets the path of a file, never the number of a disk. diskpart is the second way:
+# its "detach" takes about 37 seconds for each disk.
+function Add-VhdxType {
+    if ('CqVhdx' -as [type]) { return }
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 public static class CqVhdx {
     [StructLayout(LayoutKind.Sequential)] struct Type { public int Device; public Guid Vendor; }
     [DllImport("virtdisk.dll", CharSet = CharSet.Unicode)]
-    static extern int CreateVirtualDisk(ref Type t, string path, int access, IntPtr sd, int flags, int provider, byte[] p, IntPtr o, out Microsoft.Win32.SafeHandles.SafeFileHandle h);
-    public static void Create(string path, long size) {
+    static extern int CreateVirtualDisk(ref Type t, string path, int access, IntPtr sd, int flags, int provider, byte[] p, IntPtr o, out SafeFileHandle h);
+    [DllImport("virtdisk.dll", CharSet = CharSet.Unicode)]
+    static extern int OpenVirtualDisk(ref Type t, string path, int access, int flags, IntPtr p, out SafeFileHandle h);
+    [DllImport("virtdisk.dll")]
+    static extern int AttachVirtualDisk(SafeFileHandle h, IntPtr sd, int flags, int provider, IntPtr p, IntPtr o);
+    [DllImport("virtdisk.dll")]
+    static extern int DetachVirtualDisk(SafeFileHandle h, int flags, int provider);
+    static Type Kind() { return new Type { Device = 3, Vendor = new Guid("EC984AEC-A0F9-47e9-901F-71415A66345B") }; }      /* VHDX, Microsoft */
+    static void Good(int e) { if (e != 0) throw new System.ComponentModel.Win32Exception(e); }
+    public static void Create(string path, long size, int sector) {
         var p = new byte[184];                                   /* CREATE_VIRTUAL_DISK_PARAMETERS, version 2, on a 64-bit Windows */
         BitConverter.GetBytes(2).CopyTo(p, 0);
         BitConverter.GetBytes(size).CopyTo(p, 24);
-        BitConverter.GetBytes(4096).CopyTo(p, 36);               /* logical sectors */
+        BitConverter.GetBytes(sector).CopyTo(p, 36);             /* logical sectors */
         BitConverter.GetBytes(4096).CopyTo(p, 40);               /* physical sectors */
-        var t = new Type { Device = 3, Vendor = new Guid("EC984AEC-A0F9-47e9-901F-71415A66345B") };
-        Microsoft.Win32.SafeHandles.SafeFileHandle h;
-        int e = CreateVirtualDisk(ref t, path, 0, IntPtr.Zero, 0, 0, p, IntPtr.Zero, out h);
-        if (e != 0) throw new System.ComponentModel.Win32Exception(e);
+        var t = Kind();
+        SafeFileHandle h;
+        Good(CreateVirtualDisk(ref t, path, 0, IntPtr.Zero, 0, 0, p, IntPtr.Zero, out h));
         h.Dispose();
+    }
+    public static void Attach(string path, bool on) {
+        var t = Kind();
+        SafeFileHandle h;
+        Good(OpenVirtualDisk(ref t, path, on ? 0x00030000 : 0x00040000, 0, IntPtr.Zero, out h));       /* attach (read and write), or detach */
+        using (h) Good(on ? AttachVirtualDisk(h, IntPtr.Zero, 4, 0, IntPtr.Zero, IntPtr.Zero)          /* 4: it stays after this handle */
+                          : DetachVirtualDisk(h, 0, 0));
     }
 }
 '@
-    [CqVhdx]::Create($t.file, [long]$t.size)
 }
+function Test-OwnFile([string]$file) { if (-not $file.StartsWith($Run + '\', [StringComparison]::OrdinalIgnoreCase)) { throw "The file $file isn't of this run." } }
+# diskpart always takes sectors of 512 bytes, so it cannot make the disk with 4096.
+function New-VhdFile($t, [int]$sector) { Test-OwnFile $t.file; Add-VhdxType; [CqVhdx]::Create($t.file, [long]$t.size, $sector) }
 function Set-Attached($t, [bool]$on) {
-    Invoke-Diskpart @("select vdisk file=`"$($t.file)`"", $(if ($on) { 'attach vdisk' } else { 'detach vdisk' }))
+    Test-OwnFile $t.file
+    $word = if ($on) { 'attach' } else { 'detach' }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    try { Add-VhdxType; [CqVhdx]::Attach($t.file, $on); Write-Line ('{0} {1}: {2:0.0} s' -f $word, $t.file, $clock.Elapsed.TotalSeconds) } catch {
+        Write-Line "$word with the functions of Windows failed ($_), so diskpart does it"
+        Invoke-Diskpart @("select vdisk file=`"$($t.file)`"", "$word vdisk")
+    }
     foreach ($i in 1..60) {
         $there = @(Get-Disk | Where-Object { $_.Location -eq $t.file }).Count -eq 1
         if ($there -eq $on) { return }
         Start-Sleep -Milliseconds 250
     }
-    throw "Windows didn't $(if ($on) { 'attach' } else { 'detach' }) the disk."
+    throw "Windows didn't $word the disk."
 }
 
 # A case can end with its disk already away (swap, or a failed detach), and diskpart gives an error for such a disk.
@@ -1041,21 +1065,18 @@ try {
         if (-not $wave.Count) { continue }
         $skip = @()
         $made.Clear()
-        $lines = foreach ($c in $wave) {
+        $script:caseName = 'main'
+        foreach ($c in $wave) {
             for ($i = 0; $i -lt $plan[$c].Count; $i++) {
                 $t = New-VhdTarget $c $i
-                if ($c -eq 'sector4k') {                             # diskpart has no choice of the sector size
-                    try { New-LargeSectorFile $t } catch { $script:caseName = $c; Add-Note 'sectors of 4096 bytes' "Windows did not make such a disk: $_"; $script:caseName = 'main'; $skip += $c; continue }
-                    "select vdisk file=`"$($t.file)`""
-                } else { "create vdisk file=`"$($t.file)`" maximum=$($plan[$c][$i]) type=expandable" }
+                try { New-VhdFile $t $(if ($c -eq 'sector4k') { 4096 } else { 512 }) } catch {
+                    if ($c -ne 'sector4k') { throw }
+                    $script:caseName = $c; Add-Note 'sectors of 4096 bytes' "Windows did not make such a disk: $_"; $script:caseName = 'main'; $skip += $c; continue
+                }
                 [void]$made.Add($t)
-                'attach vdisk'
+                Set-Attached $t $true
+                [void](Get-Target $t)
             }
-        }
-        if ($lines) { Invoke-Diskpart $lines }
-        foreach ($t in $made) {
-            foreach ($i in 1..40) { if (@(Get-Disk | Where-Object { $_.Location -eq $t.file }).Count) { break }; Start-Sleep -Milliseconds 250 }
-            [void](Get-Target $t)
         }
         $jobs = @()
         foreach ($c in $wave | Where-Object { $skip -notcontains $_ }) {
