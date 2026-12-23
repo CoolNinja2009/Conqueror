@@ -10,7 +10,7 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 ```
 
 ## 2026-12-23, claude, Milestone 25: the bug check of the storage graph, and the merge into master
-- Method: a full read of the new code, a build with AddressSanitizer (five test programs and nine scripts with input in the app), and edge cases.
+- Method: a full read of the new code, a build with AddressSanitizer (five test programs and ten scripts with input in the app), and edge cases.
   AddressSanitizer found no memory fault. The read and the app found these faults. Each one is corrected:
   1. The marks of the Git strip were over the large view. `ui_overlays` now draws the storage graph after the timeline.
   2. The scan of a drive ran in the background mode of Windows while the user waited for it. In 40 s it read 15,000 files, and now 419,000.
@@ -21,7 +21,7 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   7. The large view could use the data of the place before, for one frame, when a click brought new data.
   8. Smaller: labels over each other near the limit, "0" four times for an empty folder, "Past day" before the first data, the filter of a
      folder after a new scan, a long folder name in the export, a drive that goes away during a scan, no text for a deleted folder.
-- Checked: all 82 tests pass on Windows, with 16 new checks for items 3 to 6. "Copy a summary", a network path, a split view and Undo of a profile are correct.
+- Checked: all 82 tests pass on Windows, with 66 new checks for items 3 to 6 (most of them in loops). "Copy a summary", a network path, a split view and Undo of a profile are correct.
 - Open: no Linux build and no macOS build. The recorded line has only one day of data. Not pushed.
 
 ## 2026-12-23, claude, Milestone 25: Power user starts with the storage graph, and the order of the profiles
@@ -42,6 +42,32 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   recording, and an export. A scan of all 8 drives took about 85 s in the background. The median time to build a frame did not change (0.4 ms).
 - Open: no Linux build and no macOS build. The changes in `src/plat/posix/file.c` and `src/plat/mac/file.c` were not compiled.
   The recorded line has only one day of data.
+
+## 2026-12-23, claude, Instant files: programs that read during the copy (branch `claude/instant-read-327-737d33`)
+- Changed: `src/plat/win/instant.c`, `tests/test_instant.c` (four new tests) and `docs/notes/instant-files.md` (items 2 and 10 to 15).
+  The errors were only in the Windows part. Each one is corrected:
+  1. **Error 327, or zeros without an error.** Windows let a read continue before its bytes were on the disk. The root now has
+     `CF_HYDRATION_POLICY_MODIFIER_VALIDATION_REQUIRED`, and the helper answers `VALIDATE_DATA`.
+  2. **Two transfers for the same bytes.** They lost requests of programs. The helper sends only the required range now.
+  3. **A jam of all cloud files of the computer.** `CfDisconnectSyncRoot` at the same time as an answer of the helper blocked the
+     driver until a restart. The helper now ends its answers before it disconnects (`root_disconnect`).
+  4. **A program that waited for a minute** after the end of the helper. Its request now gets an error first. After a new start, the
+     helper ends old requests that hold the copy (`end_requests`).
+  5. **A jump or an open waited for the copy.** A video of 64 MB or more that a program uses is copied in parts, and the next 8 MB
+     of each program come first.
+  6. **An open waited when some bytes were there.** The rule for the refusal of a security scan did not find that case.
+  7. **A stop waited for the player.** The delete now removes the name at once.
+  8. **The refusal had the wrong error number** (380, and 389 is correct).
+- Checked, Windows: the Release build without warnings. `ctest`: 68 of 69 tests pass, and `clean_run` is skipped, because
+  `ravager.exe` is not in this build folder. The new test for the end of the helper ran 21 times without an error. `ffmpeg` and the muted
+  `ConquerorPlayer.exe` read videos of 60 Mbit/s during a copy at 90 MB/s, with correct bytes and no error in the log. Quit, kill and
+  stop with an open video, 12 rounds of `tools/test_instant.py` and its `--drives` test pass. An earlier state of the fix copied 1 GB
+  to a hard disk in 16.6 s, and the old helper needed 17.6 s.
+- Checked, Linux (Arch virtual machine): no change of the Linux code. `ctest`: 70 of 70 tests pass, with the four new tests. 12 rounds of
+  `tools/test_instant.py` pass, and `ffmpeg` read videos during a copy with correct bytes.
+- Not proved: item 3 comes from the call stacks of the blocked processes. A test without the correction would jam the computer again.
+- Open: a memory map of a video of 64 MB or more fails with error 389 during the copy (item 14 of the note). A read at the exact
+  moment of a disconnect can still wait for about a minute. A stop with an open video took 4 to 8 seconds.
 
 ## 2026-12-23, claude, Milestone 24: the profile panel and the fixes of the feature test are in master
 - Changed: merged the fixes of the feature test, the profile panel and "Open tools in a new tab", in this order. Only `HANDOFF.md` and
