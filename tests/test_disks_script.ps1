@@ -101,6 +101,8 @@ foreach ($fs in 'RAW', '') {
     $t = New-RealFake
     Add-FakePart $t.disk $MiB 'Q' $fs
     Test-Throw "a partition with the file system '$fs' is refused" '*no readable volume*' { Confirm-RealDisk $t '1048576:10485760' $true }
+    Test-Throw 'also with another list' '*has the partitions*' { Confirm-RealDisk $t '0:10485760' $true '' -1 $true }
+    Confirm-RealDisk $t '1048576:10485760' $false '' -1 $true
 }
 Reset-World
 $t = New-RealFake

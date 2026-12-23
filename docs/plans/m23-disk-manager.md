@@ -276,8 +276,8 @@ Examine these points in the step that needs them.
   proved the refusals for the disk of the running Windows, and that Windows makes a disk with 4096-byte sectors. All other cases stopped at
   the setup, because the helper did not know a blank disk. That is corrected. The third run proved setup, format, names and letters, and
   the exchange of a disk between the plan and the job. The fifth run proved all other operations on virtual disks, with stops, a killed
-  engine and a disk that goes away in the middle of a move. Only a format without a drive letter failed (patch 0020, proved by the sixth run). A full NTFS format is not possible on a disk that takes its space when it needs it (a rule of Windows, found by the seventh run). A real disk must give the proof of a full NTFS format. No run used a real
-  disk yet.
+  engine and a disk that goes away in the middle of a move. Only a format without a drive letter failed (patch 0020, proved by the sixth run). A full NTFS format is not possible on a disk that takes its space when it needs it (a rule of Windows, found by the seventh run). A real disk must give the proof of a full NTFS format. The first run on a real disk (a USB stick) found faults
+  that virtual disks do not show. HANDOFF.md has the list.
 - **Programs that watch a volume.** Everything (the search program) keeps a read-only handle to each NTFS volume, for all time. Then
   `FSCTL_LOCK_VOLUME` fails, and with it each job on that volume. `format.com /x` and Disk Management dismount such a volume by force.
   The helper does the same (`disks_users.c`), but only when it finds no file, folder or mapped file of the volume in use, no handle that can write,
