@@ -822,6 +822,11 @@ fn collect(paths: &[String]) -> Result<Vec<Outgoing>, String> {
     Ok(out)
 }
 
+/// A seed on Linux is a link into the folder of ConquerorSeeds. The other computer gets its bytes.
+fn is_seed(path: &Path) -> bool {
+    std::fs::read_link(path).is_ok_and(|t| t.to_str().is_some_and(|t| t.contains("/seeds/mnt/")))
+}
+
 fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<Outgoing>) -> Result<(), String> {
     if depth > wire::MAX_DEPTH {
         return Err(format!("\"{rel}\" has too many folders in folders."));
@@ -832,15 +837,16 @@ fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<Outgoing>) -> Result<
     let before = out.len();
     for e in entries {
         let Ok(ft) = e.file_type() else { continue };
-        if ft.is_symlink() {
+        let seed = ft.is_symlink() && is_seed(&e.path());
+        if ft.is_symlink() && !seed {
             continue;
         }
         let name = e.file_name().to_str().ok_or_else(|| format!("A name in \"{rel}\" is not valid."))?.to_string();
         let child = format!("{rel}/{name}");
         if ft.is_dir() {
             walk(&e.path(), &child, depth + 1, out)?;
-        } else if ft.is_file() {
-            let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+        } else if ft.is_file() || seed {
+            let size = std::fs::metadata(e.path()).map(|m| m.len()).unwrap_or(0);
             out.push(Outgoing { path: e.path(), name: child, size, folder: false });
         }
         if out.len() > wire::MAX_FILES {

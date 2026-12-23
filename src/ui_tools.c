@@ -19,6 +19,7 @@
 #include "ui_commands.h"
 #include "ui_git.h"
 #include "ui_safety.h"
+#include "ui_seeds.h"
 #include "ui_tags.h"
 #include "util.h"
 #include "plat/plat.h"
@@ -64,7 +65,7 @@ typedef struct SyncUndo {
 } SyncUndo;
 
 enum { SH_NONE, SH_SYNC };
-enum { PH_IDLE, PH_RECYCLE, PH_COPY, PH_UNDO_RECYCLE };
+enum { PH_IDLE, PH_ASK, PH_RECYCLE, PH_COPY, PH_UNDO_RECYCLE };
 
 static struct {
     Tool tool;
@@ -258,6 +259,7 @@ static bool open_tool(Tab *t, Tool kind) {
     ui_library_close(t);
     ui_games_close(t);
     ui_disks_close(t);
+    ui_seeds_close(t);
     T.tool = kind;
     T.tab = t->uid;
     T.nav = t->nav;
@@ -273,6 +275,7 @@ bool ui_tools_shown(void) {
     if (ui_library_shown()) return true;  /* the media library (ui_library.c) */
     if (ui_games_shown()) return true;    /* the Games view (ui_games.c) */
     if (ui_disks_shown()) return true;    /* the Disks view (ui_disks.c) */
+    if (ui_seeds_shown()) return true;    /* the Seeds view (ui_seeds.c) */
     Tab *t = active_tab();
     return T.tool != TOOL_NONE && t && t->uid == T.tab && t->nav == T.nav;
 }
@@ -286,6 +289,7 @@ const char *ui_tools_tab_title(const Tab *t, uint32_t *glyph) {
     if (ui_library_on(t)) { *glyph = 0xE8F1; return "Library"; }
     if (ui_games_on(t)) { *glyph = 0xE7FC; return "Games"; }
     if (ui_disks_on(t)) { *glyph = IC_DRIVE; return "Disks"; }
+    if (ui_seeds_on(t)) { *glyph = IC_SEED; return "Seeds"; }
     if (!t || t->uid != T.tab || t->nav != T.nav) return NULL;
     if (T.tool == TOOL_COMPARE) { *glyph = IC_VIEW; return "Compare folders"; }
     if (T.tool == TOOL_DUPES) { *glyph = IC_COPY; return "Duplicate files"; }
@@ -293,7 +297,7 @@ const char *ui_tools_tab_title(const Tab *t, uint32_t *glyph) {
 }
 
 bool ui_tools_map_shown(void) {
-    if (ui_safety_shown() || ui_clean_shown() || ui_library_shown() || ui_games_shown() || ui_disks_shown()) return false;
+    if (ui_safety_shown() || ui_clean_shown() || ui_library_shown() || ui_games_shown() || ui_seeds_shown() || ui_disks_shown()) return false;
     Tab *t = active_tab();
     return T.tool == TOOL_MAP && t && t->uid == T.tab && t->nav == T.nav;
 }
@@ -536,9 +540,15 @@ static void su_free(SyncUndo *u) {
 
 static void su_drop(void *ctx) { su_free(ctx); }
 
-static void su_run(void *ctx) {
+static void su_go(void *ctx) {
     if (T.undo) { su_free(ctx); app_toast("An undo is running. Try again when it finishes."); return; }
     T.undo = ctx;   /* the frame starts it when nothing else runs */
+}
+static void su_run(void *ctx) {
+    SyncUndo *u = ctx;
+    if (ui_seeds_asks((const wchar_t *const *)u->copies, u->ncopies, UI_SEEDS_DELETE, su_go, su_drop, u)) return;
+    ui_seeds_let_go((const wchar_t *const *)u->copies, u->ncopies);
+    su_go(u);
 }
 
 static void after_sync(void) {
@@ -577,6 +587,20 @@ static void sync_copy(void) {
     T.phase = PH_COPY;
 }
 
+static void sync_drop(void *ctx) {
+    (void)ctx;
+    su_free(T.su);
+    T.su = NULL;
+    cmp_plan_free(&T.plan);
+    T.phase = PH_IDLE;
+}
+static void sync_recycle(void *ctx) {
+    (void)ctx;
+    T.job = ops_delete((const wchar_t *const *)T.plan.recycle, T.plan.n_recycle, true, plat_ui_owner(), wake_ui);
+    if (!T.job) { app_toast("Couldn't start the sync. Try again."); sync_drop(NULL); return; }
+    T.phase = PH_RECYCLE;
+}
+
 static void sync_start(void) {
     if (T.phase != PH_IDLE || !T.have) return;
     if (!cmp_plan(&T.cmp, T.left, T.right, &T.plan)) { app_toast("Couldn't plan the sync. Refresh both folders, then try again."); return; }
@@ -584,9 +608,10 @@ static void sync_start(void) {
     T.su = calloc(1, sizeof *T.su);
     if (!T.su) { cmp_plan_free(&T.plan); return; }
     if (!T.plan.n_recycle) { sync_copy(); return; }
-    T.job = ops_delete((const wchar_t *const *)T.plan.recycle, T.plan.n_recycle, true, plat_ui_owner(), wake_ui);
-    if (!T.job) { app_toast("Couldn't start the sync. Try again."); su_free(T.su); T.su = NULL; cmp_plan_free(&T.plan); return; }
-    T.phase = PH_RECYCLE;
+    T.phase = PH_ASK;                          /* the items can be sources of seeds */
+    if (ui_seeds_asks((const wchar_t *const *)T.plan.recycle, T.plan.n_recycle, UI_SEEDS_DELETE, sync_recycle, sync_drop, NULL)) return;
+    ui_seeds_let_go((const wchar_t *const *)T.plan.recycle, T.plan.n_recycle);
+    sync_recycle(NULL);
 }
 
 static void undo_start(void) {
@@ -652,6 +677,7 @@ static void step_sync(void) {
             else { free(u->from[u->nrec]); free(u->recycled[u->nrec]); }
         }
         bool aborted = r.aborted;
+        ui_seeds_changed((const wchar_t *const *)T.plan.recycle, T.plan.n_recycle, false);
         ops_free(T.job);
         T.job = NULL;
         if (aborted) { sync_finish(); return; }
@@ -1003,7 +1029,7 @@ static void compare_view(void) {
     } else if (syncing) {
         OpsProgress p = { 0 };
         if (T.job) ops_progress(T.job, &p);
-        progress_line(T.phase == PH_COPY ? "Copying\xE2\x80\xA6" : T.phase == PH_RECYCLE ? "Moving the old items to the " W_BIN "\xE2\x80\xA6"
+        progress_line(T.phase == PH_ASK ? "Waiting for your answer\xE2\x80\xA6" : T.phase == PH_COPY ? "Copying\xE2\x80\xA6" : T.phase == PH_RECYCLE ? "Moving the old items to the " W_BIN "\xE2\x80\xA6"
                                                                                   : "Undoing the sync\xE2\x80\xA6",
                       (float)p.fraction, T.phase != PH_UNDO_RECYCLE);
     } else if (T.have) {
@@ -2068,6 +2094,7 @@ void ui_tools_view(void) {
     if (ui_library_shown()) { ui_library_view(); return; }
     if (ui_games_shown()) { ui_games_view(); return; }
     if (ui_disks_shown()) { ui_disks_view(); return; }
+    if (ui_seeds_shown()) { ui_seeds_view(); return; }
     const char *label = T.tool == TOOL_COMPARE ? "Compare folders" : T.tool == TOOL_DUPES ? "Duplicate files" : "Disk map";
     if (!L.liquid) {
         bare_column(.id = BARE_ID("tool_ws"), .width = BARE_GROW, .height = BARE_GROW, .color = L.panel,
@@ -2092,6 +2119,7 @@ bool ui_tools_keys(void) {
     if (ui_library_shown()) return ui_library_keys();
     if (ui_games_shown()) return ui_games_keys();
     if (ui_disks_shown()) return ui_disks_keys();
+    if (ui_seeds_shown()) return ui_seeds_keys();
     if (!ui_tools_shown() || T.sheet != SH_NONE) return false;
     if (bare_key_pressed(BARE_KEY_ESCAPE)) { close_tool_user(); return true; }
     if (bare_key_pressed(BARE_KEY_F5) && !work_busy() && T.phase == PH_IDLE) {
@@ -2159,7 +2187,7 @@ bool ui_tools_keys(void) {
 }
 
 bool ui_tools_sheet_open(void) { return T.sheet != SH_NONE || ui_safety_sheet_open() || ui_clean_sheet_open() || ui_library_sheet_open() || ui_games_sheet_open() ||
-                                            ui_disks_sheet_open(); }
+                                            ui_seeds_sheet_open() || ui_disks_sheet_open(); }
 
 #define SHEET(idv, lbl, w)                                                                                          \
     bare_stack(.id = BARE_ID(idv "_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,       \
@@ -2212,6 +2240,7 @@ void ui_tools_sheet(void) {
     ui_library_sheet();
     ui_games_sheet();
     ui_disks_sheet();
+    ui_seeds_sheet();
     if (T.sheet == SH_SYNC) {
         if (!ui_tools_shown() || T.tool != TOOL_COMPARE) T.sheet = SH_NONE;
         else sync_sheet();

@@ -117,6 +117,49 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: `allocate` gives `unsupported`. The trial of the move engine passed on files, with limits (see `docs/notes/linux-log.md`).
 - Open: SMART of a real SATA disk, the password question on a desktop, a real USB stick, and the Disks view with this engine.
 
+## 2026-12-23, claude, Installer script in a new build folder, and the labels of the storage strip
+- Changed: `tools/make_installer.ps1` builds the new target `installer_files` (`cmake/packaging.cmake`): Conqueror, `ConquerorRemote.exe` and
+  `ravager.exe`. Before, it built only the Conqueror target. A new build folder had no `ravager.exe`, so CPack failed, and the installer could get
+  an old `ConquerorRemote.exe` from `remote/target` without an error.
+- Changed: in `src/ui_storage.c`, "Past year" went over "Storage" for about six frames at the start and when a tab went to a repository. The
+  label was not in the first frame, and the chip moved to its place with an animation. Now the label is in the first frame, and a chip
+  (`sg_chip`) does not animate its place.
+- Checked: the script made a complete installer in a build folder from which both programs were removed. Recordings of the start and of the change
+  to a repository have no frame with an overlap. Captures at four widths in Normal, and in Liquid and Nexus, are correct. `ctest`: 82 of 83.
+- Open: not pushed. `storescan` failed in the full run at `tests/test_storescan.c:263` (no scan in 10 s after a rename). It passed three times alone and
+  in six copies at the same time. With eight copies in a loop, 8 of 40 runs failed at line 335 (`store_idle(10000)`). The test does not contain
+  the changed files. The cause is not known: a time limit that is too short, or a scan that does not start.
+
+## 2026-12-23, claude, Milestone 27: Seeds
+- Changed: a file with a second source (a copy, an item of an archive, a download link) becomes a seed. It keeps its name and size, and it takes
+  no space. The content comes back when a program opens it. New program `ConquerorSeeds`, new files `src/seed*.c`, `src/ui_seeds*.c`,
+  `src/plat/*/seed.c`, `src/plat/linux/fusefs.c`. Windows uses the Cloud Files API and Linux uses FUSE. The facts are in `docs/notes/seeds.md`.
+  The view (`:seeds`), the sheet (`:shrink`), packets (`.cqseeds`), "Shrink seeds again", guards for the sources, Undo, a log and the setup steps
+  are complete.
+- Changed: a review of the branch found 12 faults. All are corrected. The most important ones:
+  1. A damaged or missing `seeds.db` comes back from its copy.
+  2. Sync, Clean, Undo, a restore, a convert, an archive update and rules could remove the last source of a seed. They now ask or refuse.
+  3. Linux: a seed that moved away lost its record. Now it stays for 30 days as "Not found", and its sources stay protected.
+  4. Linux: a copy, an archive, an upload and a send of a seed had only the link. Now they have its content.
+  5. The uninstall continued without a question when the count of seeds failed.
+- Changed: instant files also has a correction from this branch (`be76bcc`): a video in a large copy does not stop for 30 s. It came into `master` with this merge.
+- Checked: `ctest` 84 of 84 on Windows and 82 of 82 on Linux. `tools/test_seeds.py` killed the helper 12 times on each system, with no wrong byte.
+  The full disk test on Linux had no wrong byte. In the real window, a replace and a sync of the last source ask first, and "Bring back, then delete"
+  brings the seeds back before the sync continues.
+  AddressSanitizer found no fault in the seed code. The deb, rpm, AppImage, Arch and tar.gz packages build and contain `ConquerorSeeds`.
+- Open: `seeds` is in `master` since 2026-12-23, not pushed. Not tested: a restart of the PC, a USB drive that the user pulls out, a full disk on
+  Windows, a backup program, OneDrive next to seeds, a real install, update and uninstall with the complete setup program, and the packages on a
+  real Linux computer. Recipes, git sources and `:shrink` in rules are not in this milestone.
+
+## 2026-12-23, claude, Milestone 26: separate folder windows, and the watch after a restart of Explorer
+- Changed: `plat_fm_set_separate` in `src/plat/win/fm.c` turns on the Windows option "Launch folder windows in a separate process" with the
+  Explorer watch, and puts the earlier value back. `fm_helper.c` waits for the end of the taskbar process and connects again.
+  `launched_by_explorer` accepts each `explorer.exe` of the session. New text for "Catch File Explorer windows" in Settings.
+- Checked: `fm`, `dialogs`, `check_plat` and `check_text` pass. Live on build 26300: one folder window through the shell left 40 MB in
+  Explorer before and 1 to 3 MB after. After a real restart of Explorer, the new helper connected in 1 s and caught a folder window.
+- Open: the installed Conqueror has the old helper until the next install. A click inside the Control Panel, the uninstaller and the CPU
+  time on a quiet PC are not tested. The plan is `docs/plans/m26-explorer-relief.md`.
+
 ## 2026-12-23, claude, Milestone 25: the bug check of the storage graph, and the merge into master
 - Method: a full read of the new code, a build with AddressSanitizer (five test programs and ten scripts with input in the app), and edge cases.
   AddressSanitizer found no memory fault. The read and the app found these faults. Each one is corrected:

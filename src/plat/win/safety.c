@@ -438,7 +438,10 @@ bool plat_cloud_root(const PlatChar *path) {
     BYTE info[1024];   /* CF_SYNC_ROOT_BASIC_INFO: an id and a variable-length identity */
     DWORD got = 0;
     HRESULT hr = Cf.root_info(path, CF_SYNC_ROOT_INFO_BASIC_, info, sizeof info, &got);
-    return SUCCEEDED(hr) || hr == HRESULT_FROM_WIN32(ERROR_MORE_DATA);
+    if (FAILED(hr) && hr != HRESULT_FROM_WIN32(ERROR_MORE_DATA)) return false;
+    /* the roots of instant files and of seeds ("Conqueror", "Conqueror Seeds") are no cloud: all is on this PC */
+    struct { DWORD status; WCHAR name[256], version[256]; } who = { 0 };         /* CF_SYNC_ROOT_PROVIDER_INFO */
+    return FAILED(Cf.root_info(path, 2 /* CF_SYNC_ROOT_INFO_PROVIDER */, &who, sizeof who, &got)) || wcsncmp(who.name, L"Conqueror", 9);
 }
 
 uint32_t plat_cloud_pin(const PlatChar *path, bool keep) {

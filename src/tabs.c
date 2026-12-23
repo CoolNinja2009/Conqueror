@@ -4,6 +4,8 @@
  * filtering and refreshes. Back and Forward restore the item that had focus
  * and the scroll position; Up selects the folder we came out of. */
 #include "app.h"
+#include "ui_commands.h"
+#include "ui_seeds.h"
 #include "picker.h"
 #include "arcview.h"
 #include "remoteview.h"
@@ -1165,6 +1167,7 @@ void tab_open(Tab *t, const FsEntry *e) {
         tab_go(t, LOC_DIR, p, NULL);
         return;
     }
+    if (ui_seeds_is_packet(p)) { ui_cmd_on(UC_SEEDS_PLANT, t, (const wchar_t *[]){ p }, 1); return; }
     /* Media plays in Conqueror's own player (the "player" setting: Conqueror Player, else VLC), whatever Windows'
        default app for the type is (owner request, 2026-12-17). A video resumes where its progress is kept; with no
        player, the default app opens it and Conqueror offers a player. */
@@ -1173,6 +1176,7 @@ void tab_open(Tab *t, const FsEntry *e) {
         ui_ops_play(t, e, true, PLAYER_PREFERRED);
         return;
     }
+    ui_seeds_opens(p);
     /* A song plays from the start, with the player's visualiser. With no player, the default app opens it. */
     if (!fs_is_dir(e) && player_is_audio(p) && (player_available(PLAYER_MPV) || player_available(PLAYER_VLC)) &&
         player_play(p, 0, PLAYER_PREFERRED) == PLAYER_STARTED)

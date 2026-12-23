@@ -261,10 +261,13 @@ add_library(splorer_core STATIC
     src/instant.c
     src/disks.c
     src/disks_job.c
+    src/seeds.c src/seedsrc.c src/seedfind.c src/seedserve.c src/seedpack.c src/seedview.c
 )
 target_include_directories(splorer_core PUBLIC src)
 target_compile_options(splorer_core PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(splorer_core PUBLIC conqueror_plat sqlite3 yaml lua54)
+include(cmake/zip.cmake)      # miniz, for seeds
+target_link_libraries(splorer_core PRIVATE conqueror_zip)
 # The JSON reader (src/json.c, in conq_covers of cmake/covers.cmake) reads the manifests of plugins (src/plugins.c).
 target_link_libraries(splorer_core PUBLIC conq_covers)
 
@@ -317,6 +320,7 @@ set(conqueror_ui_sources
     src/ui_games.c
     src/ui_disks.c
     src/ui_disks_sample.c
+    src/ui_seeds.c src/ui_seeds_sheet.c
     src/ui_tags.c
     src/ui_fm.c
     src/ui_instant.c
@@ -627,7 +631,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name instant addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online disks disks_job profiles viewrule)
+foreach(name instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles viewrule disks disks_job)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)
@@ -754,6 +758,7 @@ if(SPLORER_ARCHIVES)
 endif()
 
 include(cmake/instant.cmake)      # ConquerorInstant: the copies of instant files
+include(cmake/seeds.cmake)        # ConquerorSeeds: the bytes of the seeds
 
 # Large-folder benchmark: bench_fs <folder> (make one with tools/make_fixture.ps1).
 add_executable(bench_fs tests/bench_fs.c)

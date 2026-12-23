@@ -537,3 +537,46 @@ PlatErr plat_fm_set_option_value(PlatFmOpt o, uint32_t value) {
 }
 
 PlatErr plat_fm_set_option(PlatFmOpt o, bool on) { return plat_fm_set_option_value(o, on); }
+
+/* ---- folder windows in a separate process ------------------------------------------------------------------- */
+
+#define SEPARATE_SAVED L"SeparateBefore"   /* the earlier value, or SEPARATE_NONE when there was none */
+#define SEPARATE_NONE  0xFFFFFFFFu
+
+PlatErr plat_fm_set_separate(bool on) {
+    wchar_t adv[300], own[300];
+    if (test_root[0]) {
+        swprintf(adv, 300, L"%ls\\Advanced", test_root);
+        swprintf(own, 300, L"%ls\\DefaultFM", test_root);
+    } else {
+        wcscpy_s(adv, 300, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced");
+        wcscpy_s(own, 300, L"Software\\Conqueror\\DefaultFM");
+    }
+    DWORD before = 0, size = sizeof before;
+    LSTATUS st = RegGetValueW(HKEY_CURRENT_USER, own, SEPARATE_SAVED, RRF_RT_REG_DWORD, NULL, &before, &size);
+    if (st != ERROR_SUCCESS && st != ERROR_FILE_NOT_FOUND) return (PlatErr)st;
+    bool saved = st == ERROR_SUCCESS;
+    if (saved == on) return PLAT_ERR_SUCCESS;
+
+    DWORD now = 0;
+    size = sizeof now;
+    st = RegGetValueW(HKEY_CURRENT_USER, adv, L"SeparateProcess", RRF_RT_REG_DWORD, NULL, &now, &size);
+    if (st != ERROR_SUCCESS && st != ERROR_FILE_NOT_FOUND) return (PlatErr)st;
+    bool there = st == ERROR_SUCCESS;
+
+    if (on) {   /* the saved copy first: without it there is no undo */
+        before = there ? now : SEPARATE_NONE;
+        st = RegSetKeyValueW(HKEY_CURRENT_USER, own, SEPARATE_SAVED, REG_DWORD, &before, sizeof before);
+        if (st != ERROR_SUCCESS) return (PlatErr)st;
+        DWORD one = 1;
+        st = RegSetKeyValueW(HKEY_CURRENT_USER, adv, L"SeparateProcess", REG_DWORD, &one, sizeof one);
+        if (st != ERROR_SUCCESS) RegDeleteKeyValueW(HKEY_CURRENT_USER, own, SEPARATE_SAVED);
+        return (PlatErr)st;
+    }
+    if (there && now == 1) {   /* another value is a later choice of the user: it stays */
+        st = before == SEPARATE_NONE ? RegDeleteKeyValueW(HKEY_CURRENT_USER, adv, L"SeparateProcess")
+                                     : RegSetKeyValueW(HKEY_CURRENT_USER, adv, L"SeparateProcess", REG_DWORD, &before, sizeof before);
+        if (st != ERROR_SUCCESS) return (PlatErr)st;   /* keep the saved copy: the undo can run again */
+    }
+    return (PlatErr)RegDeleteKeyValueW(HKEY_CURRENT_USER, own, SEPARATE_SAVED);
+}
