@@ -57,6 +57,8 @@ export const SHOTS = [
 let sum = 0;
 for (const s of SHOTS) { s.a = sum; sum = Math.round((sum + s.d) * 60) / 60; s.b = sum; }
 export const DURATION = sum;
+export const LOOK = { shutter: .5, grain: 0, drift: 0 };
+export const warp = (t) => t;
 const shot = (n) => SHOTS.find((s) => s.name === n);
 /** music.py reads these times. */
 export const CUES = {

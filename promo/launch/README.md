@@ -1,7 +1,11 @@
 # Launch video
 
-This folder makes `Conqueror-Launch.mp4` (about 134 seconds, 60 frames per second, with a soundtrack). The app in the video is real:
-`capture.py` records Conqueror with Bare, and `render.js` puts the recordings into the video. The video must look like the work of one person with a screen recorder. The output is not in Git.
+This folder makes two versions of the launch video from the same recordings, at 60 frames per second with a soundtrack. The output is not in Git.
+
+- `Conqueror-Launch-plain.mp4` (134 seconds) looks like the work of one person with a screen recorder.
+- `Conqueror-Launch-flashy.mp4` (128 seconds) has large text that moves, a colour for each scene, transitions and a beat.
+
+The app in the video is real: `capture.py` records Conqueror with Bare, and `render.js` puts the recordings into the video.
 
 | File | Job |
 |---|---|
@@ -12,8 +16,10 @@ This folder makes `Conqueror-Launch.mp4` (about 134 seconds, 60 frames per secon
 | `capture.py`, `takes.py` | Record the app with a scripted pointer (`takes.py` has the steps of each take) |
 | `frames.py` | Splits the recordings into pictures |
 | `glyphs.py` | Reads the letter outlines of Archivo and Caveat, at different weights and widths |
-| `engine.js` | The parts: text, window, pen, handwriting |
-| `scenes.js` | The script: the list `SHOTS` has each shot, its text and its times |
+| `engine.js` | The parts: text, window, pen, handwriting, and the tiles and files of the flashy version |
+| `scenes.js` | The script of the plain version: the list `SHOTS` has each shot, its text and its times |
+| `flashy/scenes.js` | The script of the flashy version. `HOLDS` has the places where the time is slower, so that a person can read the text |
+| `flashy/music.py` | The soundtrack of the flashy version: 109 BPM, with the same holds |
 | `check.mjs` | Checks that each line of text stays long enough to read |
 | `main.js`, `index.html` | The frame loop, with a little motion blur (three.js) |
 | `render.js` | Renders stills or video in headless Edge |
@@ -40,12 +46,15 @@ not in this repository.
 9. Record the player: `python promo\launch\player_take.py <folder of Conqueror.exe> <takes> <state folder>`.
 10. Split the recordings: `python promo\launch\frames.py <takes> <work>`.
 11. Read the letters: `python promo\launch\glyphs.py <fonts> <work>\glyphs.json`.
-12. Look at some stills: `node render.js --work <work> --times 1.6,8.4,53.3`. They are in `<work>\stills`.
-13. Render the video: `bash promo/launch/final.sh <work> Conqueror-Launch.mp4`.
+12. Look at some stills: `node render.js --work <work> --times 1.6,8.4,53.3`. They are in `<work>\stills`. Add `--cut flashy` for the flashy version.
+13. Render the plain version: `bash promo/launch/final.sh <work> Conqueror-Launch-plain.mp4`.
+14. Render the flashy version: `bash promo/launch/final.sh <work> Conqueror-Launch-flashy.mp4 flashy`.
 
 Remove `C:\Studio`, `C:\Card` and `G:\Trip` when you have the recordings.
 
 ## Rules for a change
+
+The first four rules are for the plain version only. In the flashy version, each cut is on the beat, and `node check.mjs flashy` must pass.
 
 - Keep it plain: one background colour, the app in one place, one line of text below it, and hard cuts. Do not add transitions, camera
   movement, letters that move or a different colour for each scene. The owner asked for a video that one person could make.

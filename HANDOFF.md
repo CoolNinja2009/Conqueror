@@ -9,6 +9,14 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Launch video: the flashy version is back, as a second file
+- Changed: the owner wants to show two versions to friends. `promo/launch/flashy/` has the scenes and the music of the 92 s video, now 128 s.
+  All of it is 1.1 times slower, and `HOLDS` adds slow motion at the places where the text was too fast. The music has the same holds.
+- Changed: the label of the disk manager is now "back up first". It was "coming later".
+- Changed: `render.js --cut flashy`, `final.sh <work> <output> flashy` and `check.mjs flashy` select the flashy version.
+- Checked: 7,656 frames at 2560 x 1440 without a decode error, -14.0 LUFS (plain: -14.1), the cuts on the beat, contact sheets of the full video, and `check.mjs` for the two versions (0 texts too short).
+- Open: no person listened to the two soundtracks yet. The owner selects one version after the friends see them.
+
 ## 2026-12-23, claude, Launch video: a slower and plainer version
 - Changed: the owner said that the 92 s video was too fast to read and looked like the work of a large team. The video is now 134 s with 26 shots.
   It has one background colour, the app in one place, one line of text below it, hard cuts and a red pen. The transitions, the letters that
