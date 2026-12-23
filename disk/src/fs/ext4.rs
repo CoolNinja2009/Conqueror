@@ -401,6 +401,9 @@ impl Ext {
             folder,
             encrypted: flags & FL_ENCRYPT != 0,
             compressed: flags & FL_COMPRESSED != 0,
+            attributes: u32::from(u16le(inode, 0)),
+            link: mode == 0xA000,
+            other: !matches!(mode, 0x8000 | 0x4000 | 0xA000),
             ..Default::default()
         };
         // a short link is in the block map
@@ -469,55 +472,15 @@ impl Ext {
     }
 }
 
-impl FileSystem for Ext {
-    fn kind(&self) -> Kind {
-        self.kind
-    }
-    fn layout(&self) -> Layout {
-        self.layout
-    }
-
-    fn used(&self, f: &mut dyn FnMut(u64, u64) -> Result<(), Fail>) -> Result<(), Fail> {
-        let meta = if self.groups.iter().any(|g| g.uninit) { self.metadata() } else { Vec::new() };
-        let clusters = self.layout.clusters;
-        let per = self.per_group / self.ratio;
-        let mut runs = Runs::default();
-        for (g, d) in self.groups.iter().enumerate() {
-            let base = g as u64 * per;
-            if base >= clusters {
-                break;
-            }
-            let count = per.min(clusters - base);
-            if d.uninit {
-                // the bitmap is not written: only the metadata in this group is used
-                let (from, to) = (self.group_start(g as u64), self.group_start(g as u64 + 1));
-                let mut next = base;
-                let start = meta.partition_point(|m| m.0 + m.1 <= from);
-                for (s, n, _) in meta[start..].iter().take_while(|m| m.0 < to) {
-                    let a = ((s.max(&from) - self.first_block) / self.ratio).max(next);
-                    let b = ((s + n).min(to) - self.first_block).div_ceil(self.ratio).min(base + count);
-                    if a < b {
-                        runs.add(a, b - a, f)?;
-                        next = b;
-                    }
-                }
-                continue;
-            }
-            if d.block_bitmap >= self.blocks {
-                return Err(damaged("a block bitmap is not on the volume"));
-            }
-            let map = read_bytes(&*self.dev, d.block_bitmap * self.bs, self.bs as usize)?;
-            runs.bits(&map, base, count, f)?;
-        }
-        runs.end(f)
-    }
-
-    fn walk(&self, what: Walk, tick: &mut Tick, visit: &mut Visit) -> Result<(), Fail> {
+impl Ext {
+    fn entries(&self, what: Walk, all_names: bool, tick: &mut Tick, visit: &mut Visit) -> Result<(), Fail> {
         // metadata blocks and inodes that the walk used: each one counts one time
         let mut seen = Bits::new(self.blocks);
         let mut inodes = Bits::new(self.inodes + 1);
         let mut folder_blocks = Bits::new(self.blocks);
         let mut cache = Cache::default();
+        // the files with more than one name, for `all_names`
+        let mut hard = std::collections::HashMap::<u64, Entry>::new();
         if what.system {
             self.system_entries(&mut Bits::new(self.blocks), visit)?;
         }
@@ -559,7 +522,13 @@ impl FileSystem for Ext {
                 Self::names(&block, &mut names);
                 for (n, name) in names.drain(..) {
                     let path = join(&folder.path, &name);
-                    if n > self.inodes || path.len() > PATH_MOST || !inodes.take(n) {
+                    if n > self.inodes || path.len() > PATH_MOST {
+                        continue;
+                    }
+                    if !inodes.take(n) {
+                        if let Some(first) = hard.get(&n) {
+                            visit(Entry { path, ..first.clone() })?;
+                        }
                         continue;
                     }
                     let Some(i) = self.inode(n, &mut cache) else { continue };
@@ -570,12 +539,73 @@ impl FileSystem for Ext {
                     let e = self.entry_of(n, path, &i, &mut seen);
                     if e.folder {
                         queue.push((e.clone(), i));
+                    } else if all_names && u16le(&i, 26) > 1 && hard.len() < 1 << 20 {
+                        hard.insert(n, e.clone());
                     }
                     visit(e)?;
                 }
             }
         }
         Ok(())
+    }
+}
+
+impl FileSystem for Ext {
+    fn kind(&self) -> Kind {
+        self.kind
+    }
+    fn layout(&self) -> Layout {
+        self.layout
+    }
+    fn walk(&self, what: Walk, tick: &mut Tick, visit: &mut Visit) -> Result<(), Fail> {
+        self.entries(what, false, tick, visit)
+    }
+    fn walk_names(&self, tick: &mut Tick, visit: &mut Visit) -> Result<(), Fail> {
+        self.entries(Walk::default(), true, tick, visit)
+    }
+    fn used(&self, f: &mut dyn FnMut(u64, u64) -> Result<(), Fail>) -> Result<(), Fail> {
+        let meta = if self.groups.iter().any(|g| g.uninit) { self.metadata() } else { Vec::new() };
+        let clusters = self.layout.clusters;
+        let per = self.per_group / self.ratio;
+        let mut runs = Runs::default();
+        for (g, d) in self.groups.iter().enumerate() {
+            let base = g as u64 * per;
+            if base >= clusters {
+                break;
+            }
+            let count = per.min(clusters - base);
+            if d.uninit {
+                // the bitmap is not written: only the metadata in this group is used
+                let (from, to) = (self.group_start(g as u64), self.group_start(g as u64 + 1));
+                let mut next = base;
+                let start = meta.partition_point(|m| m.0 + m.1 <= from);
+                for (s, n, _) in meta[start..].iter().take_while(|m| m.0 < to) {
+                    let a = ((s.max(&from) - self.first_block) / self.ratio).max(next);
+                    let b = ((s + n).min(to) - self.first_block).div_ceil(self.ratio).min(base + count);
+                    if a < b {
+                        runs.add(a, b - a, f)?;
+                        next = b;
+                    }
+                }
+                continue;
+            }
+            if d.block_bitmap >= self.blocks {
+                return Err(damaged("a block bitmap is not on the volume"));
+            }
+            let map = read_bytes(&*self.dev, d.block_bitmap * self.bs, self.bs as usize)?;
+            runs.bits(&map, base, count, f)?;
+        }
+        runs.end(f)
+    }
+
+    fn clean(&self) -> bool {
+        // the journal waits for a replay (RECOVER), or the file system has errors
+        read_bytes(&*self.dev, 1024, 1024).is_ok_and(|s| u32le(&s, 96) & 4 == 0 && u16le(&s, 58) & 2 == 0)
+    }
+    fn label(&self) -> String {
+        let s = read_bytes(&*self.dev, 1024, 1024).unwrap_or_default();
+        let name = s.get(120..136).unwrap_or_default();
+        clean(String::from_utf8_lossy(name.split(|c| *c == 0).next().unwrap_or_default()).into_owned())
     }
 
     fn read_file(&self, entry: &Entry, offset: u64, buf: &mut [u8]) -> Result<usize, Fail> {

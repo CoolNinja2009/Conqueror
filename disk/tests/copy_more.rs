@@ -478,10 +478,10 @@ fn the_server_loop() {
     assert_eq!(events[0]["event"], "ready");
     let errors: Vec<&Value> = events.iter().filter(|e| e["event"] == "error").collect();
     assert_eq!(errors.len(), 2, "{events:?}");
-    // the disk program refuses the words and the operations of the copy
+    // the disk program refuses the operations of the copy and wrong words. A pause is for image_make, and without a read it does nothing
     let sink = Sink::default();
     let out: conqueror_disk::job::Out = Arc::new(std::sync::Mutex::new(Box::new(sink.clone())));
-    let input = format!("{}\n{}\n", lines[0], json!({"v": 1, "id": 4, "req": "read_say", "word": "pause"}));
+    let input = format!("{}\n{}\n{}\n", lines[0], json!({"v": 1, "id": 4, "req": "read_say", "word": "pause"}), json!({"v": 1, "id": 5, "req": "read_say", "word": "dance"}));
     conqueror_disk::serve::serve(std::io::Cursor::new(input), out, false);
     assert_eq!(sink.events().iter().filter(|e| e["code"] == "protocol").count(), 2, "{:?}", sink.events());
 }

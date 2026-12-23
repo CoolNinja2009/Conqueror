@@ -1,0 +1,31 @@
+#!/bin/sh
+# How the files of this folder were made (qemu-img 10.0.13 in a Debian 13 container, 2026-12-23). flat-flat.vmdk has the
+# same bytes as disk.img, so it is not kept. Run in an empty folder /work:
+# apt-get install qemu-utils dosfstools mtools e2fsprogs fdisk
+set -eu
+cd /work
+rm -rf tree refs && mkdir -p tree/sub refs
+i=0; while [ $i -lt 200 ]; do echo "line $i of a text that compresses well"; i=$((i+1)); done > tree/text.txt
+# bytes that are the same on each run and do not compress
+python3 -c 'import random,sys; random.seed(7); sys.stdout.buffer.write(bytes(random.getrandbits(8) for _ in range(40000)))' > tree/sub/noise.bin
+truncate -s 8M raw.img
+printf 'label: dos\nstart=2048, size=8192, type=6\nstart=10240, size=6144, type=83\n' | sfdisk -q raw.img
+mkfs.vfat --offset 2048 -F 12 -i 1234ABCD -n FATPART raw.img 4096
+mcopy -i raw.img@@1M -s tree/text.txt tree/sub ::
+mke2fs -q -t ext4 -L extpart -d tree -E offset=5242880 -b 1024 -N 64 -O ^has_journal raw.img 3m
+c() { out=$1; shift; qemu-img convert -f raw "$@" raw.img "refs/$out"; }
+c fixed.vhd -O vpc -o subformat=fixed,force_size
+c dynamic.vhd -O vpc -o subformat=dynamic,force_size
+c dynamic.vhdx -O vhdx -o subformat=dynamic,block_size=1M
+c fixed.vhdx -O vhdx -o subformat=fixed,block_size=1M
+c sparse.vmdk -O vmdk -o subformat=monolithicSparse
+c stream.vmdk -O vmdk -o subformat=streamOptimized
+c flat.vmdk -O vmdk -o subformat=monolithicFlat
+c v2.qcow2 -O qcow2 -o compat=0.10
+c v3.qcow2 -O qcow2 -o compat=1.1
+c zlib.qcow2 -c -O qcow2
+c zstd.qcow2 -c -O qcow2 -o compression_type=zstd
+cp raw.img refs/disk.img
+for f in refs/*; do gzip -9 -n "$f"; done
+ls -l refs
+qemu-img --version | head -1

@@ -22,8 +22,14 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
         ["serve", "--images"] => conqueror_disk::serve::run(true),
+        ["image"] => conqueror_disk::serve::run_image(false),
+        ["image", "--images"] if conqueror_disk::sys::elevated() => {
+            eprintln!("--images is only for tests without administrator rights");
+            ExitCode::from(2)
+        }
+        ["image", "--images"] => conqueror_disk::serve::run_image(true),
         _ => {
-            eprintln!("usage: ConquerorDisk serve | copy --jobs <folder> | version");
+            eprintln!("usage: ConquerorDisk serve | copy --jobs <folder> | image | version");
             ExitCode::from(2)
         }
     }

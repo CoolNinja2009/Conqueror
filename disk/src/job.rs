@@ -36,6 +36,8 @@ impl From<std::io::Error> for Fail {
         let code = match e.kind() {
             std::io::ErrorKind::PermissionDenied => "denied",
             std::io::ErrorKind::Unsupported => "unsupported",
+            std::io::ErrorKind::InvalidData => "damaged",
+            std::io::ErrorKind::StorageFull => "no_space",
             _ => "io",
         };
         Fail::new(code, e.to_string())

@@ -57,9 +57,29 @@ pub fn run(images: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// `ConquerorDisk image`: the same loop with the operations of the images only.
+pub fn run_image(images: bool) -> ExitCode {
+    listen(std::io::stdin().lock(), Arc::new(Mutex::new(Box::new(std::io::stdout()))), images, true);
+    ExitCode::SUCCESS
+}
+
 /// Reads requests until the end of the input. All reads stop before it returns.
 pub fn serve(input: impl Read, out: Out, images: bool) {
-    run_loop(input, out, images, &Program { find: Box::new(operation), line: LINE, most: MOST, say: false });
+    let find = |n: &str| operation(n).or_else(|| image_operation(n, true));
+    run_loop(input, out, images, &Program { find: Box::new(find), line: LINE, most: MOST, say: true });
+}
+
+/// The operations of the images. `disk`: only the ones that read a disk with rights.
+fn image_operation(name: &str, disk: bool) -> Option<Run> {
+    crate::image::ops::operation(name, disk).map(|run| Box::new(run) as Run)
+}
+
+/// The loop of both modes. `image`: the mode of the images.
+pub fn listen(input: impl Read, out: Out, images: bool, image: bool) {
+    if !image {
+        return serve(input, out, images);
+    }
+    run_loop(input, out, images, &Program { find: Box::new(|n| image_operation(n, false)), line: LINE, most: MOST, say: true });
 }
 
 /// The loop for the operations of `program`.
@@ -86,7 +106,10 @@ pub fn run_loop(input: impl Read, out: Out, images: bool, program: &Program) {
             continue;
         }
         threads.retain(|t| !t.is_finished());
-        let (id, request) = match parse(&line, images, program) {
+        let parsed = parse(&line, images, program);
+        // a request can have a password
+        zeroize::Zeroize::zeroize(&mut line);
+        let (id, request) = match parsed {
             Ok(r) => r,
             Err((id, e)) => {
                 error(&out, id, &e);
@@ -218,7 +241,7 @@ fn parse(line: &[u8], images: bool, program: &Program) -> Result<(i64, Request),
     Ok((id, Request::Run((run, disk, part, args))))
 }
 
-fn disk_ref(d: &Map<String, Value>, images: bool) -> Option<DiskRef> {
+pub(crate) fn disk_ref(d: &Map<String, Value>, images: bool) -> Option<DiskRef> {
     let text = |k: &str| d.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     if let Some(path) = d.get("image") {
         let sector = d.get("sector").map_or(Some(512), Value::as_u64).filter(|s| [512, 1024, 2048, 4096].contains(s))?;
