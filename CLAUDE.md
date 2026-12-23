@@ -304,7 +304,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `plat/win/disks_smart.c` | SMART of SATA and USB disks |
 | `cmake/disks.cmake`, `cmake/patches/disk-manage/` | The build of the disk engines, and our patches (the first line of each patch tells its subject). `cmake/disks_hashes.cmake` puts the SHA-256 of the engines into `ConquerorAdmin.exe` |
 | `tools/check_disks_variables.cmake` | The ctest of a build without developer tools: no variable for a test engine is in the programs |
-| `tools/test_disks.ps1` | Real writes on virtual disks, or on one named USB disk (`-RealDisk` erases it). It needs an administrator. `tests/test_disks_script.ps1` tests its safety rules with a false Windows |
+| `tools/test_disks.ps1` | Real writes on virtual disks, or on one named USB disk (`-RealDisk` reads all of it, then erases it). It needs an administrator. `tests/test_disks_script.ps1` tests its safety rules with a false Windows |
 
 ### Archives and sizes
 
