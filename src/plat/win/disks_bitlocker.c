@@ -14,7 +14,7 @@
 
 #include "disks_engine.h"
 
-enum { KEY_ANY = 0, KEY_TPM = 1, KEY_NUMBERS = 3, KEY_PASSWORD = 8 };
+enum { KEY_ANY = 0, KEY_TPM = 1, KEY_FILE = 2, KEY_NUMBERS = 3, KEY_PASSWORD = 8 };
 
 /* ---- the calls ---------------------------------------------------------------------------------------------------------- */
 
@@ -25,10 +25,12 @@ static uint32_t get(WdBlVol *v, const wchar_t *method, const wchar_t *name, uint
     *out = a.number;
     return r;
 }
-/* The IDs of the keys of this kind. */
-static int keys(WdBlVol *v, uint32_t kind, wchar_t id[WD_BL_KEYS][WD_BL_ID]) {
+/* The IDs of the keys of this kind. An error is not "no key": *bad becomes its code. */
+static int keys(WdBlVol *v, uint32_t kind, wchar_t id[WD_BL_KEYS][WD_BL_ID], uint32_t *bad) {
     WdBlArg a[2] = { { .name = L"KeyProtectorType", .kind = WD_BL_NUMBER, .number = kind }, { .name = L"VolumeKeyProtectorID", .kind = WD_BL_LIST, .out = true, .list = id } };
-    return call(v, L"GetKeyProtectors", a, 2) ? 0 : (int)a[1].number;
+    uint32_t r = call(v, L"GetKeyProtectors", a, 2);
+    if (r && r != 0x80310008) *bad = r;                      /* FVE_E_NOT_ACTIVATED: a drive without keys */
+    return r ? 0 : (int)a[1].number;
 }
 static uint32_t drop(WdBlVol *v, const wchar_t *id) {
     WdBlArg a = { .name = L"VolumeKeyProtectorID", .kind = WD_BL_TEXT, .text = (wchar_t *)id };
@@ -39,7 +41,8 @@ static bool failed(WdErr *e, const char *what, uint32_t r) {
     const char *code = r == 0x80310027 || r == 0x80310035 ? "password"                              /* FVE_E_FAILED_AUTHENTICATION, FVE_E_INVALID_PASSWORD_FORMAT */
                      : r == 0x80310080 || r == 0x80310081 || r == 0x803100A4 ? "weak"               /* the rules of Windows for a password */
                      : r == 0x80310000 ? "locked" : r == 0x80070005 ? "denied"
-                     : r == 0x8028400F || r == 0x80310002 || r == 0x80310015 || r == 0x80310049 || r == 0x8031005A ? "unsupported"      /* no TPM, no license */
+                     : r == 0x8028400F || r == 0x80284008 || r == 0x80310002 || r == 0x80310015 || r == 0x80310023 || r == 0x8031003F || r == 0x80310049 || r == 0x8031005A
+                       ? "unsupported"                                                              /* no TPM or it is off, no license, a drive of another Windows */
                      : r == 0x80070020 || r == 0x80070021 || r == 0x800700AA ? "in_use" : "engine";
     return wd_fail(e, code, "%s failed (0x%08x).", what, r);
 }
@@ -60,28 +63,30 @@ int wd_bl_numbers(const char *s, char out[56]) {
     for (int g = 0; g < 8; g++) {
         unsigned v = 0;
         for (int i = 0; i < 6; i++) { v = v * 10 + (unsigned)(d[g * 6 + i] - '0'); *o++ = d[g * 6 + i]; }
-        if (v % 11 || v >= 720896) { out[0] = 0; return -1; }
+        if (v % 11 || v >= 720896) { SecureZeroMemory(d, sizeof d); SecureZeroMemory(out, 56); return -1; }
         *o++ = g < 7 ? '-' : 0;
     }
+    SecureZeroMemory(d, sizeof d);
     return 1;
 }
 
 /* ---- the steps ---------------------------------------------------------------------------------------------------------- */
 
 static bool state(WdBlVol *v, WdBl *b, WdErr *e) {
-    uint32_t lock = 0, on = 0, test = 0;
+    uint32_t lock = 0, on = 0, test = 0, bad = 0;
     wchar_t id[WD_BL_KEYS][WD_BL_ID];
     uint32_t r = get(v, L"GetLockStatus", L"LockStatus", &lock);
     if (r) return failed(e, "The read of BitLocker", r);
     b->locked = lock == 1;
-    b->tpm = keys(v, KEY_TPM, id) > 0 || keys(v, 4, id) > 0 || keys(v, 5, id) > 0 || keys(v, 6, id) > 0;
-    b->password = keys(v, KEY_PASSWORD, id) > 0;
-    b->n_keys = keys(v, KEY_NUMBERS, b->id);
-    b->n_all = keys(v, KEY_ANY, id);
-    for (int i = 0; i < WD_BL_KEYS; i++) b->key[i][0] = 0;
+    b->tpm = keys(v, KEY_TPM, id, &bad) > 0 || keys(v, 4, id, &bad) > 0 || keys(v, 5, id, &bad) > 0 || keys(v, 6, id, &bad) > 0;
+    b->password = keys(v, KEY_PASSWORD, id, &bad) > 0;
+    b->n_keys = keys(v, KEY_NUMBERS, b->id, &bad);
+    b->n_all = keys(v, KEY_ANY, id, &bad);
+    SecureZeroMemory(b->key, sizeof b->key);
     b->conversion = b->percent = 0;
     b->protects = b->restart = false;
-    if (b->locked) return true;
+    if (b->locked) return true;                              /* its keys are only a help for the user, so an error of them does not stop the unlock */
+    if (bad) return failed(e, "The read of the keys", bad);
     WdBlArg a[] = { { .name = L"PrecisionFactor", .kind = WD_BL_NUMBER, .number = 0 }, { .name = L"ConversionStatus", .kind = WD_BL_NUMBER, .out = true }, { .name = L"EncryptionPercentage", .kind = WD_BL_NUMBER, .out = true } };
     r = call(v, L"GetConversionStatus", a, 3);
     if (r) return failed(e, "The read of BitLocker", r);
@@ -108,35 +113,68 @@ static bool drop_all(WdBlVol *v, const WdBl *b, WdErr *e) {
     return !r || failed(e, "The remove of the keys", r);
 }
 
+static bool good_key(const wchar_t *key) {
+    char text[WD_BL_ID], out[56];
+    int n = WideCharToMultiByte(CP_UTF8, 0, key, -1, text, sizeof text, NULL, NULL);
+    bool ok = n > 0 && wd_bl_numbers(text, out) == 1;
+    SecureZeroMemory(text, sizeof text);
+    SecureZeroMemory(out, sizeof out);
+    return ok;
+}
+
 static bool prepare(WdBlVol *v, WdBl *b, WdErr *e) {
+    wchar_t id[WD_BL_ID] = L"", key[WD_BL_ID];
     if (b->locked || b->conversion || b->restart) return wd_fail(e, "changed", "BitLocker is on for this drive already, or it waits for a restart.");
     if (!drop_all(v, b, e)) return false;                    /* of a start that the user left */
-    WdBlArg a[] = { { .name = L"VolumeKeyProtectorID", .kind = WD_BL_TEXT, .out = true, .text = b->id[0], .cap = WD_BL_ID } };
+    WdBlArg a[] = { { .name = L"VolumeKeyProtectorID", .kind = WD_BL_TEXT, .out = true, .text = id, .cap = WD_BL_ID } };
     uint32_t r = call(v, L"ProtectKeyWithNumericalPassword", a, 1);      /* Windows makes the numbers */
     if (r) return failed(e, "A new recovery key", r);
     b->n_keys = 1;
-    if (read_keys(v, b, e) && b->key[0][0]) return true;
-    drop(v, b->id[0]);
-    return e->code ? false : wd_fail(e, "engine", "Windows gave no recovery key.");
+    wcscpy(b->id[0], id);
+    bool ok = read_keys(v, b, e);
+    if (ok && !good_key(b->key[0])) ok = wd_fail(e, "engine", "Windows gave no recovery key.");
+    if (!ok) { drop(v, id); return false; }
+    /* The drive must have this key and no other: the user can save only what is on the screen. The key goes with its own ID. */
+    wcscpy(key, b->key[0]);
+    ok = state(v, b, e);
+    if (ok && (b->n_keys != 1 || _wcsicmp(b->id[0], id))) ok = wd_fail(e, "changed", "Another program changed the keys of the drive.");
+    if (ok) wcscpy(b->key[0], key);
+    SecureZeroMemory(key, sizeof key);
+    return ok;
+}
+
+/* Did the start of BitLocker work, although its call gave an error? 1: yes, 0: no, -1: Windows does not tell. */
+static int began(WdBlVol *v) {
+    uint32_t test = 0;
+    WdBlArg a[] = { { .name = L"PrecisionFactor", .kind = WD_BL_NUMBER, .number = 0 }, { .name = L"ConversionStatus", .kind = WD_BL_NUMBER, .out = true }, { .name = L"EncryptionPercentage", .kind = WD_BL_NUMBER, .out = true } };
+    if (call(v, L"GetConversionStatus", a, 3)) return -1;
+    if (a[1].number) return 1;
+    if (v->type != 0) return 0;
+    return get(v, L"GetHardwareTestStatus", L"TestStatus", &test) ? -1 : test == 2;
 }
 
 static bool encrypt(WdBlVol *v, WdBl *b, const wchar_t *secret, const wchar_t *id, bool full, WdErr *e) {
-    bool there = false;
     wchar_t mine[WD_BL_ID] = L"";
     if (b->locked || b->conversion || b->restart) return wd_fail(e, "changed", "BitLocker is on for this drive already, or it waits for a restart.");
-    for (int i = 0; i < b->n_keys; i++) there |= !_wcsicmp(b->id[i], id);
-    if (!there) return wd_fail(e, "changed", "The recovery key that the user saved isn't on the drive any more.");
+    /* Only the key that the user saved opens the drive, and the password that comes now. A company can add its own key (type 7). */
+    if (b->n_keys != 1 || _wcsicmp(b->id[0], id)) return wd_fail(e, "changed", "The recovery key that the user saved isn't on the drive any more, or there is another one.");
+    if (b->password || b->tpm) return wd_fail(e, "changed", "Another program added a key to the drive.");
     if ((v->type == 0) == (secret[0] != 0)) return wd_fail(e, "protocol", "The Windows drive uses the chip of the PC, and another drive uses a password.");
-    WdBlArg a[] = { { .name = L"PassPhrase", .kind = WD_BL_TEXT, .text = (wchar_t *)secret }, { .name = L"VolumeKeyProtectorID", .kind = WD_BL_TEXT, .out = true, .text = mine, .cap = WD_BL_ID } };
+    WdBlArg a[] = { { .name = L"Passphrase", .kind = WD_BL_TEXT, .text = (wchar_t *)secret }, { .name = L"VolumeKeyProtectorID", .kind = WD_BL_TEXT, .out = true, .text = mine, .cap = WD_BL_ID } };
     uint32_t r = secret[0] ? call(v, L"ProtectKeyWithPassphrase", a, 2) : call(v, L"ProtectKeyWithTPM", a + 1, 1);
     if (r) return failed(e, secret[0] ? "The password" : "The use of the TPM", r);
     /* a removable drive gets the method that older Windows can read; the others get what Windows chooses */
     WdBlArg how[] = { { .name = L"EncryptionMethod", .kind = WD_BL_NUMBER, .number = v->type == 2 ? 3u : 0u }, { .name = L"EncryptionFlags", .kind = WD_BL_NUMBER, .number = full ? 0u : 1u } };
     /* the drive of Windows: first a restart proves that the TPM opens the drive, then Windows encrypts */
-    r = call(v, v->type == 0 ? L"EncryptAfterHardwareTest" : L"Encrypt", how, 2);
+    const wchar_t *method = v->type == 0 ? L"EncryptAfterHardwareTest" : L"Encrypt";
+    r = call(v, method, how, 2);
+    if (r == 0x80070057 && how[0].number) { how[0].number = 0; r = call(v, method, how, 2); }      /* a policy has another method */
     if (!r) return true;
-    if (mine[0]) drop(v, mine);
-    return failed(e, "The start of BitLocker", r);
+    /* A lost answer is not a lost start. The key of a drive that already encrypts must stay. */
+    int on = began(v);
+    if (on > 0) return true;
+    if (!on && mine[0]) drop(v, mine);
+    return failed(e, on ? "Windows doesn't tell if BitLocker started. The start" : "The start of BitLocker", r);
 }
 
 bool wd_bl_work(WdBlVol *v, WdBl *b, WdErr *e) {
@@ -160,7 +198,11 @@ bool wd_bl_work(WdBlVol *v, WdBl *b, WdErr *e) {
         r = call(v, kind ? L"UnlockWithNumericalPassword" : L"UnlockWithPassphrase", &a, 1);
         SecureZeroMemory(digits, sizeof digits);
         SecureZeroMemory(w, sizeof w);
-        if (r) ok = failed(e, "The unlock", r);
+        if (r) {
+            ok = failed(e, "The unlock", r);
+            /* the drive has no password (FVE_E_PROTECTOR_NOT_FOUND), or the text can't be one: for the user, both are a wrong password */
+            if (!kind && (r == 0x80310033 || !strcmp(e->code, "weak"))) e->code = "password";
+        }
         break;
     }
     case WD_BL_LOCK: {
@@ -182,28 +224,31 @@ bool wd_bl_work(WdBlVol *v, WdBl *b, WdErr *e) {
         if (r) ok = failed(e, "The end of BitLocker", r);
         break;
     case WD_BL_PAUSE: {                                      /* the drive of Windows: until the next start only */
-        WdBlArg a = { .name = L"DisableCount", .kind = WD_BL_NUMBER, .number = v->type == 0 ? 1u : 0u };
+        WdBlArg a = { .name = L"DisableCount", .kind = WD_BL_NUMBER, .number = 1 };
         if (b->locked) { ok = wd_fail(e, "locked", "The drive is locked."); break; }
-        r = call(v, L"DisableKeyProtectors", &a, 1);
+        r = call(v, L"DisableKeyProtectors", &a, v->type == 0 ? 1 : 0);      /* the count is only for the drive of Windows */
         if (r) ok = failed(e, "The pause of BitLocker", r);
         break;
     }
-    case WD_BL_RESUME:
+    case WD_BL_RESUME: {
+        wchar_t file[WD_BL_KEYS][WD_BL_ID];
+        uint32_t bad = 0;
+        if (b->locked) { ok = wd_fail(e, "locked", "The drive is locked."); break; }
+        /* with only a TPM, a new main board or a cleared TPM takes all files */
+        if (!b->n_keys && !b->password && !keys(v, KEY_FILE, file, &bad)) { ok = bad ? failed(e, "The read of the keys", bad) : wd_fail(e, "check", "The drive has no recovery key and no password."); break; }
         r = call(v, L"EnableKeyProtectors", NULL, 0);
         if (r) ok = failed(e, "The start of the protection", r);
         break;
     }
+    }
     SecureZeroMemory(secret, sizeof secret);
     SecureZeroMemory(b->secret, sizeof b->secret);
     /* what is true now, after a change */
-    if (ok && b->step != WD_BL_READ && b->step != WD_BL_KEY) {
-        wchar_t key[WD_BL_ID];
+    if (ok && b->step != WD_BL_READ && b->step != WD_BL_KEY && b->step != WD_BL_PREPARE) {
         WdErr no = { 0 };
-        wcscpy(key, b->key[0]);
         ok = state(v, b, &no) || wd_fail(e, "engine", "The change is made, but Windows doesn't tell the new state.");
-        if (b->step == WD_BL_PREPARE) wcscpy(b->key[0], key);
-        SecureZeroMemory(key, sizeof key);
     }
+    if (!ok) SecureZeroMemory(b->key, sizeof b->key);
     return ok;
 }
 
@@ -279,8 +324,9 @@ static uint32_t wmi_call(WdBlVol *v, const wchar_t *method, WdBlArg *a, int n) {
         if (FAILED(IWbemClassObject_Get(out, a[i].name, 0, &x, NULL, NULL))) r = E_UNEXPECTED;
         else if (a[i].kind == WD_BL_NUMBER) { if (x.vt == VT_I4) a[i].number = (uint32_t)x.lVal; else r = E_UNEXPECTED; }
         else if (a[i].kind == WD_BL_TEXT) {
-            if (x.vt == VT_BSTR && wcslen(x.bstrVal) < (size_t)a[i].cap && plain(x.bstrVal)) { wcscpy(a[i].text, x.bstrVal); SecureZeroMemory(x.bstrVal, SysStringByteLen(x.bstrVal)); }
+            if (x.vt == VT_BSTR && x.bstrVal && wcslen(x.bstrVal) < (size_t)a[i].cap && plain(x.bstrVal)) wcscpy(a[i].text, x.bstrVal);
             else r = E_UNEXPECTED;
+            if (x.vt == VT_BSTR && x.bstrVal) SecureZeroMemory(x.bstrVal, SysStringByteLen(x.bstrVal));
         } else {
             a[i].number = 0;
             LONG lo = 0, hi = -1;
