@@ -441,6 +441,9 @@ function Test-Style($t, [string]$style) {
     [void](Test-Op 'letter: none' $t 'letter' $two[0] @{ letter = $null })
     Test-That 'the letter is gone' (-not @(Get-Data $t | Where-Object { $_.Offset -eq $at })[0].DriveLetter)
     if ($named) {
+        [void](Test-Op 'format NTFS, full, without a letter' $t 'format' $two[0] ([ordered]@{ fs = 'NTFS'; label = 'Full 2'; full = $true }))
+        $v = Get-Vol @(Get-Data $t | Where-Object { $_.Offset -eq $at })[0]
+        Test-That 'it has the name of the full format, and no letter' ($v.FileSystem -eq 'NTFS' -and $v.FileSystemLabel -eq 'Full 2' -and -not $v.DriveLetter)
         [void](Test-Op 'delete' $t 'delete' $two[0] $null)
         Test-That 'the partition is gone' (@(Get-Parts $t | Where-Object { $_.Offset -eq $at }).Count -eq 0)
     }

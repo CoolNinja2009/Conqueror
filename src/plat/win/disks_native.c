@@ -550,16 +550,17 @@ typedef void(WINAPI *FormatExFn)(PWSTR root, DWORD media, PWSTR fs, PWSTR label,
                                  BOOLEAN(WINAPI *callback)(DWORD, DWORD, void *));
 
 /* The callback gets no pointer of the caller. One format runs at a time: the helper has one job, and one lock on the PC. */
-static struct { WdProgress fn; void *user; bool ended, ok; DWORD last; const char *why; } fmt_state;
+static struct { WdProgress fn; void *user; bool ended, ok, wrote; DWORD last; const char *why; } fmt_state;
 
 static BOOLEAN WINAPI on_format(DWORD command, DWORD modifier, void *info) {
     (void)modifier;
     if (command && command != 11) fmt_state.last = command;
     switch (command) {
     case 0:                                                  /* PROGRESS: percent */
-        if (info && fmt_state.fn) {
+        if (info) {
             DWORD v = *(DWORD *)info;
-            fmt_state.fn(fmt_state.user, "format", v > 100 ? 100 : v, 100);
+            if (v) fmt_state.wrote = true;
+            if (fmt_state.fn) fmt_state.fn(fmt_state.user, "format", v > 100 ? 100 : v, 100);
         }
         break;
     case 6: fmt_state.why = "The rights aren't enough."; break;
@@ -589,13 +590,14 @@ static bool format_volume(WdDisk *d, const wchar_t *name, uint64_t start, const 
     if (ok) {
         wcscpy(root, name);
         root[wcslen(root) - 1] = 0;                          /* the volume. With a backslash at its end, the name is its root folder */
-        /* a quick format fails for a moment while another program looks at the volume, most of all when the volume is new */
+        /* A format fails for a moment while another program looks at the volume, most of all when the volume is new. A full format
+         * can take hours, so it runs again only when it did not start to write. */
         for (int i = 0; ok; i++) {
             memset(&fmt_state, 0, sizeof fmt_state);
             fmt_state.fn = fn;
             fmt_state.user = user;
             format(root, d->removable ? 11 : 12, system, text, !full, 0, on_format);   /* FMIFS_REMOVABLE, FMIFS_HARDDISK */
-            if ((fmt_state.ended && fmt_state.ok) || full || i == 5 || (fmt_state.why && fmt_state.last != 8)) break;
+            if ((fmt_state.ended && fmt_state.ok) || (full && fmt_state.wrote) || i == 5 || (fmt_state.why && fmt_state.last != 8)) break;
             Sleep(1000);
             ok = same_volume(name, d->number, start, e);     /* d is open, so its number is still this disk */
         }
