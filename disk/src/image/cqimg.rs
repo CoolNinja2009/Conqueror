@@ -375,7 +375,7 @@ impl CqWriter {
 const AT_DIGEST: usize = 148;
 const AT_NAME: usize = 180;
 const AT_STANDS: usize = AT_NAME + 2 + MOST_NAME;
-const AT_SOURCE: usize = AT_STANDS + 2 + MOST_STANDS * 48;
+pub const AT_SOURCE: usize = AT_STANDS + 2 + MOST_STANDS * 48;
 
 /// The header of an image. It needs no password.
 pub struct Start {

@@ -179,9 +179,15 @@ Only an image that a joined image in the folder stands for goes (`remove`), also
 - `last`: the newest N images. `days`, `weeks`, `months`: the newest image of each of the last N days, weeks (from Monday) and months that have an image. An image stays when one rule keeps it.
   `utc_offset`: minutes from UTC to the time of the user, for the start of a day.
 - `max_bytes`: the oldest images go until the rest fits. When even the images that must stay are larger, this rule does nothing, and `fits` is false.
-- The rules apply to the images of each source. A disk without a serial number has no source: then each chain is one source. `one_source` true: all images of the folder are from one source.
+- The rules apply to the images of each source. A disk without a serial number has no source: then each chain is one source. `one_source` true: the request is from one job, and all images without a source are
+  from one source. When the folder has images of more than one source, the images of a source without a good image all stay (`other`): another PC can save to the same folder.
 - **Rule 14.** For each source, the newest image and the newest good one always stay. An image is good when its UUID is in `verified`, or when it stands for such an image. The caller keeps this list
   from `done` of `image_make` with `checked` true and of `image_verify` with `result` "ok". Without a good one, the newest image counts.
+  The first UUID in `verified` is the one of the last check. This image always stays, also when the clock of the PC was wrong and its time is old.
+- An image with a time more than one day after now stays (`future`), and it is not the newest one. An image is never older than the image before it.
+- A protected image always stays (`protected`). It can go into a join, and the new file is protected.
+- A joined image takes the place of the old one only when it is complete.
+- A file `<name>.cqimg.part` that is not older than two days counts as an image that a job makes now: the image that it names stays, with all before it.
 - An image that a kept image needs goes into a join, or it stays with `why` "needed": when two or more kept images need it, and with `joins` false.
 - An image with a missing parent, a damaged file, a copy of an image, and all that such a file needs always stay.
 
@@ -189,7 +195,7 @@ A row of the plan: `file`, `uuid`, `time`, `size`, `parts`, `encrypted`, `verifi
 
 | `action` | Meaning |
 |---|---|
-| `keep` | It stays. `why`: "newest", "good", "last", "day", "week", "month", "no_rule", "needed" |
+| `keep` | It stays. `why`: "newest", "good", "last", "day", "week", "month", "no_rule", "protected", "future", "other", "needed" |
 | `join` | The point in time stays. A new file takes its place, and it has the blocks of the images in `with` (UUIDs, the oldest first) |
 | `remove` | It goes |
 | `broken` | An image that it needs is missing. It stays |
@@ -217,8 +223,8 @@ folder, and `what` tells if the content is also different. A folder has a row on
 ### `image_protect`
 
 It protects all files of one image, not its chain. Windows: the attribute "read-only", and an entry in the access list that denies a write, a delete and a change of the attributes to the group
-"Users". `on` false removes exactly this entry. FAT32 and exFAT have only the attribute. Linux: it removes the write permission. `image_prune` removes the protection of a file before it removes
-the file, and a joined image gets the protection of the old one.
+"Users". `on` false removes exactly this entry. FAT32 and exFAT have only the attribute. Linux: it removes the write permission. `image_prune` never removes a protected
+image. When it joins one, it removes the protection of the old file, and the new file gets it.
 
 It stops a delete in Explorer, a program that overwrites its files, and most malware that encrypts files. It does **not** stop:
 

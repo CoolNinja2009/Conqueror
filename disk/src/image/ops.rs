@@ -336,12 +336,15 @@ fn prune_images(job: &Job, run: bool) -> Result<Value, Fail> {
         max_bytes: number(k, "max_bytes", 0)?,
         offset,
         joins: flag(&job.args, "joins", true)?,
+        now: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64),
+        own: flag(&job.args, "one_source", false)?,
     };
+    let latest = job.args.get("verified").and_then(|v| v.get(0)).and_then(Value::as_str).map(str::to_ascii_lowercase);
     let verified = match job.args.get("verified") {
         None | Some(Value::Null) => Default::default(),
         Some(v) => v.as_array().and_then(|a| a.iter().map(|v| v.as_str().map(str::to_ascii_lowercase)).collect()).ok_or_else(|| Fail::protocol("verified is not a list of UUIDs."))?,
     };
-    let r = prune::Request { folder: &folder, keep, verified, one_source: flag(&job.args, "one_source", false)? };
+    let r = prune::Request { folder: &folder, keep, verified, latest, one_source: flag(&job.args, "one_source", false)? };
     if !run {
         return prune::plan(job, &r);
     }

@@ -28,7 +28,7 @@ pub(super) fn changed(name: &str) -> Fail {
 }
 
 /// The ending of the images that a search in a folder looks at.
-fn is_image(path: &Path) -> bool {
+pub fn is_image(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("cqimg"))
 }
 

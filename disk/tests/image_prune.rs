@@ -14,7 +14,7 @@ const DAY: i64 = 86_400_000;
 
 fn item(n: u8, parent: Option<u8>, time: i64) -> Item {
     let id = |n: u8| ([n; 16], [n; 32]);
-    Item { id: id(n), parent: parent.map(id), stands: Vec::new(), group: [0; 16], time, size: 100, verified: false, pinned: false }
+    Item { id: id(n), parent: parent.map(id), stands: Vec::new(), group: [0; 16], time, size: 100, verified: false, pinned: false, latest: false, protected: false }
 }
 fn keep() -> Keep {
     Keep { joins: true, ..Default::default() }
@@ -113,14 +113,15 @@ fn a_random_plan_never_breaks_a_kept_image() {
             }
             l.push(x);
         }
-        let k = Keep { last: rng.below(5), days: rng.below(4), weeks: rng.below(3), months: rng.below(3), max_bytes: [0, 0, 120, 400][rng.below(4) as usize], offset: 0, joins: rng.below(4) > 0 };
+        let k = Keep { last: rng.below(5), days: rng.below(4), weeks: rng.below(3), months: rng.below(3), max_bytes: [0, 0, 120, 400][rng.below(4) as usize], offset: 0, joins: rng.below(4) > 0, now: 0, own: false };
         let d = decide(&l, &k);
         let (goes, joins): (Vec<bool>, HashSet<usize>) = (d.actions.iter().map(|a| matches!(a, Action::Remove | Action::Join)).collect(), d.joins.iter().map(|j| j.last).collect());
-        // the folder after the run: (what it stands for, its parent)
+        // the folder after the run: (what it stands for, its parent). A joined image that is not complete takes the place of no other one.
         let mut after: Vec<(Vec<_>, Option<_>)> = Vec::new();
         for (i, x) in l.iter().enumerate().filter(|(i, _)| !goes[*i]) {
             assert!(!joins.contains(&i));
-            after.push(([vec![x.id], x.stands.clone()].concat(), x.parent));
+            let stands = if d.actions[i] == Action::Broken { Vec::new() } else { x.stands.clone() };
+            after.push(([vec![x.id], stands].concat(), x.parent));
         }
         for j in &d.joins {
             assert!(k.joins && d.actions[j.last] == Action::Join && !j.with.is_empty());
