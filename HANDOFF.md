@@ -9,6 +9,15 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Crash on Home after a folder with groups (branch `disk-manager`)
+- Cause: `close_listing` (`src/tabs.c`) removed the list of a tab but not its view (groups, filter, order). Home makes no new view,
+  so `tab_count` gave the old count and `tab_at` gave NULL. `ui_cmd_context` and the right-click menu then read address 0x20.
+- Changed: `close_listing` also removes the view. New test `tools/test_stale_list.py <Conqueror.exe>`.
+- Checked: the test crashes without the change (`ui_cmd_context`) and passes with it. The full `ctest` run had 78 of 79 passes. `edsearch`
+  failed in the parallel run and passed 3 of 3 times alone. Its cause is not known.
+- Open: a second crash, not corrected here. In Liquid, `:split` that closes a split view crashes: `folder_panel` reads `split` before
+  `ui_header()`, the command there frees `app.pane2`, and `panes()` draws it. The session of the profile panel has the details.
+
 ## 2026-12-23, claude, Milestone 23: plan of the disk manager
 - Changed: `docs/plans/m23-disk-manager.md` (new) and its tasks in TASKS.md. No code.
 - Decision: our own view on all systems. Windows uses disk-manage 0.6.6 with two patches, and Windows itself for MBR and blank disks.

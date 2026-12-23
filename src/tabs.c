@@ -808,6 +808,10 @@ static void close_listing(Tab *t) {
     t->list = t->next = NULL;
     t->watch = NULL;
     memset(&t->snap, 0, sizeof t->snap);
+    free(t->view);   /* positions in the old list. Home and This PC make no new view, so it must not stay */
+    t->view = NULL;
+    t->view_count = t->view_cap = 0;
+    t->group_count = 0;
     t->view_version = (uint64_t)-1;
 }
 
