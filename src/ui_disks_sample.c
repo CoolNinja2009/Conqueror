@@ -260,6 +260,12 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
             line(&l, "{\"event\":\"done\",\"uefi\":true,\"timeout\":1}");
         }
     }
+    else if (!strcmp(op, "rescue_report")) {
+        static const struct { const char *path; unsigned size, missing; } f[] = { { "/Photos/2019/IMG_2204.JPG", 6200000, 65536 }, { "/Photos/2019/IMG_2207.JPG", 5900000, 4096 }, { "/Video/Goa trip.mp4", 2100000000, 12582912 },
+            { "/Documents/Taxes 2021.pdf", 812000, 812000 }, { "/Music/Mixtape.flac", 48000000, 131072 } };
+        for (int i = 0; i < (int)(sizeof f / sizeof *f); i++) line(&l, "{\"event\":\"row\",\"area\":\"file\",\"part\":1,\"kind\":\"file\",\"path\":\"%s\",\"size\":%u,\"missing\":%u,\"at\":0}", f[i].path, f[i].size, f[i].missing);
+        line(&l, "{\"event\":\"done\",\"files\":5,\"missing\":13594560,\"unread\":16777216,\"fs\":[\"ntfs\"],\"listed\":5}");
+    }
     else if (!strcmp(op, "rescue")) {
         for (int i = 0; i < (disks_sample_has("slow") ? 3000 : 150); i++) {
             char m[601];

@@ -279,7 +279,7 @@ The group "Erase and start" on the page Tools has two tiles. The sheets have the
 The group "Recover" on the page Tools has two tiles. Both only read the disk.
 
 - **Rescue a damaged disk.** "How far": Good parts only, Up to the bad places, Everything. The map has four colours: Read, Can't be read, Not finished, Not tried. The end: "All of the disk is in the image." or
-  "{n} couldn't be read. All the rest is in the image." Then: "Recover files…".
+  "{n} couldn't be read. All the rest is in the image." Then: "Recover files…". "Damaged files" lists each file with a bad place, with `File`, `Size`, `Missing` ("All of it" when nothing is left).
 - **Deleted files of an image.** The button `Deleted files…` in the Files view of an image opens the same search. It needs no administrator rights.
 - **Recover files.** "Stop using this disk now. Each new file on it can overwrite a lost one." The search: Deleted files, All files, Files by their type. "Look for lost partitions" adds the partitions that
   the table does not have, with "Looks complete", "Partly there" or "Not certain".

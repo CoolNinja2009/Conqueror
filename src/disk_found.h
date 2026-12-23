@@ -69,6 +69,10 @@ char *rescue_args(const RescueAsk *a);                   /* the args of `rescue`
 typedef struct RescueEnd { uint64_t size, rescued, bad, failed, untried; char ended[24]; } RescueEnd;
 void rescue_end_read(RescueEnd *e, const JsonNode *done);
 void rescue_end_text(const RescueEnd *e, char *out, size_t cap);
+/* The answer of `rescue_report`: a table of the files with a bad place, and one sentence for its head. */
+struct DiskDoc;
+void rescue_report_row(struct DiskDoc *d, const JsonNode *row);
+void rescue_report_end(const JsonNode *done, char *out, size_t cap);
 bool rescue_end_good(const RescueEnd *e);                /* every byte is in the image */
 const char *recover_fail_text(const char *code, const char *message);     /* of a rescue and of a recovery */
 

@@ -36,6 +36,10 @@ static struct {                          /* the rescue */
     RescueEnd e;
     bool hidden, paused, stop, more, good, again;
     double at;
+    DiskRead *report;                    /* the files in the image that have a bad place */
+    DiskDoc hit;
+    char hits[300];
+    bool show;
 } S;
 
 static struct {                          /* the search */
@@ -88,8 +92,34 @@ static void folder_row(const char *id, char *dir, size_t cap, char *error) {
 
 static void rescue_free(void) {
     disk_read_free(S.read);
+    disk_read_free(S.report);
+    if (S.hit.line) dk_doc_forget();
+    doc_clear(&S.hit);
     disk_info_free(S.disk);
     memset(&S, 0, sizeof S);
+}
+/* The image is a file of the user, so this read needs no rights, and the damaged disk rests. */
+static void report_start(void) {
+    char *q = image_quote(S.a.target), *args = q ? malloc(strlen(q) + 16) : NULL;
+    if (args) { sprintf(args, "{\"target\":%s}", q); S.report = dk_read("rescue_report", NULL, NULL, args, false); }
+    free(args);
+    free(q);
+    doc_clear(&S.hit);
+    dk_doc_forget();
+    snprintf(S.hits, sizeof S.hits, S.report ? "Looking for the files" ELL : "The list couldn't be made. Try again.");
+    S.show = true;
+}
+static void report_frame(void) {
+    DiskReadInfo i;
+    if (!S.report) return;
+    for (JsonNode *o; (o = disk_read_row(S.report)) != NULL; json_free(o)) { rescue_report_row(&S.hit, o); dk_doc_forget(); }
+    disk_read_info(S.report, &i);
+    if (i.state < DISK_READ_DONE) return;
+    if (i.state == DISK_READ_DONE) rescue_report_end(disk_read_result(S.report), S.hits, sizeof S.hits);
+    else snprintf(S.hits, sizeof S.hits, "%s", recover_fail_text(i.code, i.message));
+    disk_read_free(S.report);
+    S.report = NULL;
+    bare_announce(S.hits, false);
 }
 bool dk_rescue_runs(void) { return S.step == R_RUN; }
 bool dk_rescue_open(void) { return S.step != R_NONE && !S.hidden; }
@@ -135,6 +165,7 @@ static void rescue_start(void) {
 }
 
 static void rescue_frame(void) {
+    report_frame();
     if (S.step != R_RUN) return;
     for (JsonNode *o; (o = disk_read_row(S.read)) != NULL; json_free(o)) {
         const char *area = json_get_str(o, "area"), *t;
@@ -257,7 +288,7 @@ static const char *depth_line(RescueDepth d) {
 }
 
 void dk_rescue_sheet(bool esc) {
-    bool close = false, start = false, armed = bare_time() - S.at > 0.25, go = armed && bare_key_pressed(BARE_KEY_ENTER);
+    bool close = false, start = false, files = false, armed = bare_time() - S.at > 0.25, go = armed && bare_key_pressed(BARE_KEY_ENTER);
     char t[500];
     if (esc) { if (S.step == R_RUN) { S.hidden = true; return; } close = true; }
     SHEET("dr_sheet", "Rescue a damaged disk", 640) {
@@ -295,7 +326,14 @@ void dk_rescue_sheet(bool esc) {
             bare_row(.width = BARE_GROW, .gap = 12, .align = BARE_START, .pad = { 6, 0, 6, 0 }) { ui_icon(S.good ? IC_CHECK : IC_WARN, 18, S.good ? L.good : L.warn); bare_row(.width = BARE_GROW) para(S.end, L.text); }
             map_strip((app.win.x < 664 ? app.win.x - 24 : 640.0f) - 46);
             text(S.a.target, 12.5f, L.muted, false);
-            para("Next, take your files from the image. Or restore the image to a new disk: Images, Open image, Restore.", L.text);
+            if (S.show) {
+                float most = app.win.y - 430, all = (float)S.hit.n * 26 + 16;
+                para(S.hits, L.text);
+                if (S.hit.n) bare_column(.id = BARE_ID("dr_hits"), .width = BARE_GROW, .height = all < most ? all : most < 140 ? 140 : most, .scroll = BARE_SCROLL_Y, .focusable = true, .a11y = { .role = BARE_ROLE_LIST, .label = "Damaged files" }) {
+                    BareState s = bare_this();
+                    dk_doc(&S.hit, "dr_hit", s.rect.w - 12, s.scroll.y, s.rect.h > 0 ? s.rect.h : most);
+                }
+            } else para("Next, take your files from the image. Or restore the image to a new disk: Images, Open image, Restore.", L.text);
         }
         failed_box(S.error, S.message);
         bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
@@ -309,19 +347,21 @@ void dk_rescue_sheet(bool esc) {
                 rescue_buttons(0);
                 if (ui_button(BARE_ID("dr_hide"), 0, "Hide", true, false).clicked) S.hidden = true;
             } else {
+                if (!S.good && !S.show && S.map[0] && ui_button(BARE_ID("dr_report"), 0, "Damaged files", armed, false).clicked) report_start();
+                if (S.show && S.hit.n && !S.report && ui_button(BARE_ID("dr_save"), 0xE74E, "Save list" ELL, true, false).clicked) dk_save_doc(&S.hit, "Damaged files", DOC_TEXT);
                 if (S.again && ui_button(BARE_ID("dr_again"), 0, "Continue", true, false).clicked && armed) start = true;
-                if (ui_button(BARE_ID("dr_files"), IC_FOLDER, "Recover files" ELL, armed, true).clicked) {
-                    char file[2300];
-                    snprintf(file, sizeof file, "%s", S.a.target);
-                    rescue_free();
-                    dk_recover_open(file, NULL);
-                    return;
-                }
+                if (ui_button(BARE_ID("dr_files"), IC_FOLDER, "Recover files" ELL, armed, true).clicked) files = true;
                 if (ui_button(BARE_ID("dr_done"), 0, "Done", true, false).clicked) close = true;
             }
         }
     }
-    if (close) rescue_free(); else if (start) rescue_start();
+    if (files) {
+        char file[2300];
+        snprintf(file, sizeof file, "%s", S.a.target);
+        rescue_free();
+        dk_recover_open(file, NULL);
+    } else if (close) rescue_free();
+    else if (start) { S.show = false; rescue_start(); }
 }
 
 /* ---- the search ------------------------------------------------------------------------------------------------------------------------- */
@@ -580,7 +620,7 @@ static void choose_body(float w) {
     char t[400], z[32];
     bool back = false;
     bool busy = F.read != NULL;
-    para("Stop using this disk now. Each new file on it can overwrite a lost one. Conqueror only reads the disk, and it copies what it finds to another disk.", L.text);
+    para(F.image[0] ? "Conqueror reads only the image, so the damaged disk can rest. It copies what it finds to a folder." : "Stop using this disk now. Each new file on it can overwrite a lost one. Conqueror only reads the disk, and it copies what it finds to another disk.", L.text);
     if (n_parts()) {
         int hit = dk_chips("dr_part", "Where to look", w, n_parts(), part_word, F.part);
         if (hit >= 0) { F.part = hit; F.error[0] = 0; }

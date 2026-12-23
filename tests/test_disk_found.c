@@ -6,6 +6,7 @@
 
 #include "disk_found.h"
 #include "disks.h"
+#include "disks_doc.h"
 #include "disks_read.h"
 #include "disk_images.h"
 #include "plat/plat_disks.h"
@@ -131,6 +132,30 @@ TEST(lost_partitions) {
     json_free(o);
 }
 
+TEST(report) {
+    DiskDoc d = { 0 };
+    char t[300];
+    const char *one = "{\"area\":\"file\",\"kind\":\"file\",\"path\":\"/a.jpg\",\"size\":1000,\"missing\":1000,\"at\":0}";
+    JsonNode *o = json_parse(one, strlen(one));
+    CHECK(o != NULL);
+    rescue_report_row(&d, o);
+    json_free(o);
+    const char *w = "{\"area\":\"warning\",\"code\":\"file_system\",\"part\":2,\"text\":\"No file system.\"}", *s = "{\"files\":1,\"missing\":1000,\"unread\":4096}", *none = "{\"files\":0,\"unread\":4096}";
+    o = json_parse(w, strlen(w));
+    rescue_report_row(&d, o);
+    json_free(o);
+    CHECK(d.n == 3 && d.line[0].kind == DOC_COLS && d.line[1].kind == DOC_ROW && !strcmp(d.line[1].cell[0], "/a.jpg") && !strcmp(d.line[1].cell[2], "All of it") && d.line[2].kind == DOC_NOTE);
+    doc_clear(&d);
+    o = json_parse(s, strlen(s));
+    rescue_report_end(o, t, sizeof t);
+    CHECK(strstr(t, "1 file has") != NULL);
+    json_free(o);
+    o = json_parse(none, strlen(none));
+    rescue_report_end(o, t, sizeof t);
+    CHECK(strstr(t, "No file") != NULL);
+    json_free(o);
+}
+
 TEST(rescue) {
     RescueAsk a = { .target = "D:\\a \"b\".img", .depth = RESCUE_ALL };
     char *s = rescue_args(&a), t[400];
@@ -229,6 +254,7 @@ int main(void) {
     fx_begin(L"disk-found");
     RUN(lost_partitions);
     RUN(rescue);
+    RUN(report);
     RUN(where_a_file_is);
     RUN(rows);
     RUN(filter);

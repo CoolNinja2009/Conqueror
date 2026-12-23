@@ -107,8 +107,7 @@ A file whose record is in an unread sector is not in the list, because the image
 
 - Send `read_stop` and wait for `stopped` before the program ends. A killed process loses at most the last 5 s of work.
 - Do not start a disk job that writes to the source disk while a rescue reads it.
-- `ConquerorAdmin` sends `read_say` only to its writer now (`disks_reader.c`). To pause a rescue or to change its limit through it,
-  it must send the line to `ConquerorDisk` also.
+- `ConquerorAdmin` sends `read_say` with "pause", "resume" and "limit" to `ConquerorDisk` when the number is not one of its writer (`disks_reader.c`).
 
 ## How the algorithm works
 

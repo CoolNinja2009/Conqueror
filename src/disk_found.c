@@ -7,6 +7,7 @@
 
 #include "disk_images.h"
 #include "disks.h"
+#include "disks_doc.h"
 #include "query.h"
 #include "util.h"
 #include "plat/plat_text.h"
@@ -309,4 +310,30 @@ bool disk_holds(const DiskInfo *d, const char *path) {
         if (k == n && (path[k] == 0 || path[k] == '/' || path[k] == 0x5C || m[n - 1] == '/' || m[n - 1] == 0x5C)) return true;
     }
     return false;
+}
+
+void rescue_report_row(DiskDoc *d, const JsonNode *o) {
+    const char *area = json_get_str(o, "area"), *path = json_get_str(o, "path"), *t = json_get_str(o, "text");
+    char size[32], gone[32];
+    if (area && !strcmp(area, "warning")) {
+        int part = (int)json_get_num(o, "part", 0);
+        if (t && part) doc_note(d, DOC_WATCH, "Partition %d: %s", part, t); else if (t) doc_note(d, DOC_WATCH, "%s", t);
+        return;
+    }
+    if (!area || strcmp(area, "file") || !path) return;
+    uint64_t all = (uint64_t)json_get_num(o, "size", 0), missing = (uint64_t)json_get_num(o, "missing", 0);
+    bool head = false;
+    for (int i = d->n - 1; i >= 0 && !head; i--) head = d->line[i].kind == DOC_ROW;
+    if (!head) doc_cols(d, 3, "File", "Size", "Missing");
+    disk_size_text(all, size, sizeof size);
+    disk_size_text(missing, gone, sizeof gone);
+    doc_row(d, missing >= all ? DOC_BAD : DOC_PLAIN, 3, path, size, missing >= all ? "All of it" : gone);
+}
+void rescue_report_end(const JsonNode *done, char *out, size_t cap) {
+    char z[32], n[32];
+    uint64_t files = (uint64_t)json_get_num(done, "files", 0), unread = (uint64_t)json_get_num(done, "unread", 0);
+    disk_number_text(n, sizeof n, files);
+    disk_size_text(unread, z, sizeof z);
+    if (files) snprintf(out, cap, "%s %s a part that the disk couldn't read. The others are complete, except for files whose names couldn't be read either.", n, files == 1 ? "file has" : "files have");
+    else snprintf(out, cap, "No file that Conqueror can see has a missing part. The %s that couldn't be read can be free space, or files whose names couldn't be read either.", z);
 }
