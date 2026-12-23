@@ -665,6 +665,100 @@ TEST(a_job_stops) {
     CHECK(other(L"--read", ONE, NULL, 1) == 0);
 }
 
+/* A shrink that waits or works when the user brings all back must not make a seed after that. */
+#define BIG (48 * MB)
+#define BIG_COPY L"b" FX_SEP L"big.bin"
+static const wchar_t *const waits[] = { L"a" FX_SEP L"0.bin", L"a" FX_SEP L"1.bin", L"a" FX_SEP L"2.bin", L"c" FX_SEP L"3.bin" };
+static int64_t add_shrink(const wchar_t *rel) {
+    wchar_t p[LONG];
+    at(p, rel);
+    SeedSrc src = copy_of(BIG_COPY);
+    SeedJob j = { .kind = JOB_SHRINK, .path = p, .src = &src, .nsrc = 1, .group = seedsdb_group(D) };
+    CHECK(seedsdb_job_add(D, &j));
+    seedsrc_clear(&src, 1);
+    return j.id;
+}
+static SeedJob job_now(int64_t id) {
+    SeedJob *j, out = { 0 };
+    int n;
+    if (!seedsdb_jobs(D, &j, &n)) return out;
+    for (int i = 0; i < n; i++) if (j[i].id == id) { out = j[i]; out.path = out.to = NULL; }
+    seedjobs_free(j, n);
+    return out;
+}
+static int bring_all(const wchar_t *rel) {
+    wchar_t p[LONG];
+    if (rel) at(p, rel);
+    plat_atomic_set(&quit, 0);
+    return seeds_bring_back(state, rel ? p : NULL, &O);
+}
+/* The service does all that still waits. No file is a seed after that, and each one has its bytes. */
+static void stays_whole(const int64_t *id, int n) {
+    if (!serving) serve_start();
+    seeds_wake(state);
+    for (int i = 0; i < n; i++) {
+        wchar_t p[LONG];
+        at(p, waits[i]);
+        wait_job(id[i]);
+        CHECK(done.state == JOB_CANCELLED || done.state == JOB_DONE);        /* a stop is no fault. The end of the first one can come before the stop */
+        CHECK(on_disk(waits[i]) >= BIG && same(p, 1, BIG));
+    }
+    CHECK(seeds_on_disk(state) == 0);
+}
+TEST(bring_back_all_stops_the_shrinks) {
+    int64_t id[countof(waits)];
+    start_files();
+    fx_dir(L"c");
+    make(BIG_COPY, 1, BIG);
+    for (int i = 0; i < countof(waits); i++) make(waits[i], 1, BIG);
+    CHECK(shrink(ONE, copy_of(COPY)));
+    /* one seed, one shrink that works, and the others wait */
+    for (int i = 0; i < countof(waits); i++) id[i] = add_shrink(waits[i]);
+    seeds_wake(state);
+    for (int i = 0; i < 3000 && job_now(id[0]).state == JOB_WAITS; i++) plat_sleep(2);
+    CHECK(bring_all(NULL) == 0 && seeds_on_disk(state) == 0);
+    CHECK(job_now(id[3]).state == JOB_CANCELLED);
+    stays_whole(id, countof(waits));
+    CHECK(state_of(ONE) == SEED_BACK);
+    /* no seed and no service, and one job is from a helper that was killed: the question of the setup program before an uninstall */
+    serve_stop();
+    for (int i = 0; i < countof(waits); i++) id[i] = add_shrink(waits[i]);
+    SeedJob j = job_now(id[0]);
+    j.state = JOB_WORKS;
+    CHECK(seedsdb_job_set(D, &j));
+    CHECK(bring_all(NULL) == 0 && seeds_on_disk(state) == 0);
+    stays_whole(id, countof(waits));
+    /* "Bring back all seeds" of the window stops the jobs before it, and not the ones after it */
+    serve_stop();
+    for (int i = 0; i < countof(waits); i++) id[i] = add_shrink(waits[i]);
+    SeedJob all = { .kind = JOB_BACK_ALL, .group = seedsdb_group(D) };
+    CHECK(seedsdb_job_add(D, &all));
+    serve_start();
+    CHECK(wait_job(all.id));
+    stays_whole(id, countof(waits));
+    CHECK(run_job(JOB_AGAIN, id_of(ONE), NULL, NULL, NULL, 0));
+    IS_SEED(ONE);
+}
+
+/* With a path, only the jobs there stop. */
+TEST(bring_back_a_folder_stops_its_shrinks) {
+    int64_t id[countof(waits)];
+    start_files();
+    fx_dir(L"c");
+    make(BIG_COPY, 1, BIG);
+    for (int i = 0; i < countof(waits); i++) make(waits[i], 1, BIG);
+    CHECK(shrink(ONE, copy_of(COPY)));
+    for (int i = 0; i < countof(waits); i++) id[i] = add_shrink(waits[i]);
+    seeds_wake(state);
+    CHECK(bring_all(L"a") == 0);
+    CHECK(state_of(ONE) == SEED_BACK);
+    CHECK(wait_job(id[3]));
+    IS_SEED(waits[3]);
+    CHECK(seeds_on_disk(state) == 1);
+    CHECK(bring_all(L"c") == 0);
+    stays_whole(id, countof(waits));
+}
+
 static void write_text(const wchar_t *rel, const char *s) {
     wchar_t p[LONG];
     at(p, rel);
@@ -1054,7 +1148,10 @@ int main(int argc, char **argv) {
 #ifndef _WIN32
         { "a_seed_that_is_not_found", a_seed_that_is_not_found },
 #endif
-        { "it_shrinks_again", it_shrinks_again }, { "a_job_stops", a_job_stops }, { "packets", packets }, { "it_finds_sources", it_finds_sources },
+        { "it_shrinks_again", it_shrinks_again }, { "a_job_stops", a_job_stops },
+        { "bring_back_all_stops_the_shrinks", bring_back_all_stops_the_shrinks },
+        { "bring_back_a_folder_stops_its_shrinks", bring_back_a_folder_stops_its_shrinks },
+        { "packets", packets }, { "it_finds_sources", it_finds_sources },
         { "small_files_come_back", small_files_come_back }, { "the_recycle_bin", the_recycle_bin }, { "the_window_follows", the_window_follows },
     };
     for (int i = 0; i < countof(all); i++) {
