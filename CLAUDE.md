@@ -35,7 +35,8 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   breadcrumb address bar, pinned folders (drag a folder to the Pinned section to pin it), a folder tree under
   drives and pins (chevrons), a Recent section of the folders opened last, This PC, saved folder views (a layout
   change is kept for its folder, as in Explorer), and the session restored at start. F11 shows the window on the
-  whole screen. Removable drives have Eject.
+  whole screen. Removable drives have Eject. Ctrl+click, middle-click and the right-click menu open a folder or a tool
+  (Library, Recycle Bin, Downloads) in a new tab, and Ctrl+Enter does it in the palette. Each tab keeps its own tool.
 - **Repositories on Home.** The Git repositories used last, with the branch, the number of local changes and the age. A click opens
   the folder. The right-click menu has Git timeline, Open with Code, Find in folder and Remove from this list. `:repos [name]`,
   `:repos remove`, Settings > Layout > Home.

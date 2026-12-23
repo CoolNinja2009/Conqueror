@@ -9,6 +9,16 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Tools in a new tab
+- Fault: a tool that opened closed each other tool, also in the other tabs. The `ui_*_close` calls did not look at the tab.
+  Also, no row or button of a tool could open a new tab, and a jump to a tab from the palette stayed behind Downloads.
+- Changed: `ui_clean_close`, `ui_library_close`, `ui_games_close` and `ui_safety_close` get the tab and close only there. New
+  `ui_*_on(tab)`. `ui_cmd_has_view`, `ui_cmd_new_tab` and `ui_cmd_click` (`src/ui_commands.c`) open a view in a new tab.
+  The sidebar, the icon rail, the palette and "Show all" of Games use them. `ui_tools_tab_title` gives a tab the name of its tool.
+- Checked: captures of six pairs of tools in two tabs (four failed before), the menu, Ctrl+click, the palette and the rail.
+- Open: compare, duplicates and the Tree share one state (`T` in `src/ui_tools.c`), so only one of these three can be open.
+  The middle click has no capture, because `BARE_EVENTS` has no middle button.
+
 ## 2026-12-23, claude, Milestone 23: plan of the disk manager
 - Changed: `docs/plans/m23-disk-manager.md` (new) and its tasks in TASKS.md. No code.
 - Decision: our own view on all systems. Windows uses disk-manage 0.6.6 with two patches, and Windows itself for MBR and blank disks.

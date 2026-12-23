@@ -137,11 +137,13 @@ void ui_titlebar(void) {
                 Tab *t = app.tabs[i];
                 bool on = i == app.active && !coder_on && !vedit_on && !dl_on;
                 BareId tab_id = BARE_IDI("tab", t->uid);
+                uint32_t tool_glyph = 0;   /* a tool in place of the folder gives the tab its name and icon */
+                const char *tool = ui_tools_tab_title(t, &tool_glyph);
                 bool tab_hot = ui_dnd_hot(tab_id);
                 bare_row(.id = tab_id, .width = tab_w, .height = h, .pad = { 0, 6, 0, 12 }, .gap = 8,
                          .color = tab_hot ? L.accent_soft : BARE_CLEAR,
                          .border = tab_hot ? 1.0f : 0, .border_color = L.accent,
-                         .a11y = { .role = BARE_ROLE_TAB, .label = t->title, .selected = on, .index = i + 1,
+                         .a11y = { .role = BARE_ROLE_TAB, .label = tool ? tool : t->title, .selected = on, .index = i + 1,
                                    .count = slots },
                          .align = BARE_CENTER, .radius = L.part[TP_TABS] == 1 ? L.r_control - 1 : L.liquid ? h / 2 : 8,
                          .hover = { .color = on ? BARE_CLEAR : L.hover }, .animate = L.fast,
@@ -166,8 +168,9 @@ void ui_titlebar(void) {
                         }
                     }
                     ui_tabdock_tab(i, s);   /* drag: a new place, a new window, or another window */
-                    tab_glyph(t, L.compact ? 14.0f : 16.0f, on ? L.text : L.muted);
-                    bare_text(t->title, .font = app.font, .size = L.font, .color = on ? L.text : L.muted,
+                    if (tool) ui_icon(tool_glyph, L.compact ? 12.0f : 14.0f, on ? L.text : L.muted);
+                    else tab_glyph(t, L.compact ? 14.0f : 16.0f, on ? L.text : L.muted);
+                    bare_text(tool ? tool : t->title, .font = app.font, .size = L.font, .color = on ? L.text : L.muted,
                               .weight = on && L.liquid ? BARE_SEMIBOLD : BARE_REGULAR, .nowrap = true, .ellipsis = true,
                               .shadow = L.text_shadow, .animate = L.fast);
                     bare_box(.width = BARE_GROW);

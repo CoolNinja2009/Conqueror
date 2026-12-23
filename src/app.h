@@ -827,6 +827,7 @@ void ui_ops_rename_path(Tab *t, const wchar_t *path);
 void ui_tree_changed(void);
 void ui_tree_changed_path(const wchar_t *path);
 void ui_ctx_path(const wchar_t *path, bool dir);
+void ui_ctx_view(int cmd);              /* a command that opens a view (Library, Downloads): Open, Open in new tab */
 void ui_ctx_repo(const wchar_t *path);  /* a repository of Home: adds Git timeline, Code, Find in folder and Remove */
 void ui_ctx_pin(const wchar_t *path);   /* a pinned folder in the sidebar: adds Move up and Move down */
 void ui_ctx_space(void);
@@ -1009,6 +1010,7 @@ void ui_download_frame(void);                   /* each frame, before the keys: 
 bool ui_download_shown(void);
 void ui_download_show(bool on);                 /* on: hides the Editor tab and the video editor */
 bool ui_download_tab_wanted(void);              /* the tab strip shows the "Downloads" tab */
+void ui_download_tab_add(void);                 /* the tab goes in the strip; the view that shows stays */
 void ui_download_close_tab(void);               /* the X of the tab: the downloads go on */
 bool ui_download_keys(void);                    /* the keys of the workspace; true when one was used */
 void ui_download_workspace(void);               /* in place of the folder (ui_main) */
@@ -1025,6 +1027,7 @@ void ui_tools_frame(void);                      /* each frame, before the keys: 
 void ui_tools_quit(void);
 bool ui_tools_shown(void);                      /* the active tab shows a tool */
 bool ui_tools_map_shown(void);                  /* the active tab shows Tree view (disk map) */
+const char *ui_tools_tab_title(const Tab *t, uint32_t *glyph);   /* the tool in place of the folder of t, for the tab bar (NULL: none) */
 /* Selected item in Tree view for Preview/Details/Inspect. Returns false if nothing is selected (or not in Tree). */
 bool ui_tools_map_preview(wchar_t *path, int cap, FsEntry *entry_out, bool *is_combined, double *pct_out);
 const wchar_t *ui_tools_map_dir(void);          /* currently viewed folder in Tree view, or NULL */
@@ -1063,7 +1066,8 @@ void ui_clean_level(int level);                 /* the level of the screen (0 Su
 bool ui_clean_safe(const wchar_t *folder, int level, char *why, int cap);   /* `:clean safe|auto` (rules): scan, dry run, clean
                                                    of the safe items that no program uses; false and why when it can't start */
 bool ui_clean_open(Tab *t, const wchar_t *folder);   /* `:clean [folder]`: shows the screen in the tab; scans, or shows the last result */
-void ui_clean_close(void);                      /* hides the screen (another tool opens in the tab); the model stays */
+bool ui_clean_on(const Tab *t);                 /* the tab t has the screen */
+void ui_clean_close(const Tab *t);              /* hides the screen when the tab t has it (another tool opens there); the model stays */
 bool ui_clean_sheet_open(void);                 /* a sheet of the screen is open */
 
 /* The Games view and the Games block of Home (ui_games.c, docs/plans/m23-games.md). ui_tools.c calls the view, as for Clean. */
@@ -1072,7 +1076,8 @@ bool ui_games_add(Tab *t, const wchar_t *dir);  /* a folder with games (NULL ask
 bool ui_games_add_by_hand(Tab *t);              /* the sheet that adds one program as a game */
 bool ui_games_online_on(void);                  /* the saved switch games.online: covers and details from the Steam store */
 void ui_games_online_set(bool on);
-void ui_games_close(void);
+bool ui_games_on(const Tab *t);                  /* the tab t has the view */
+void ui_games_close(const Tab *t);              /* hides the view when the tab t has it */
 bool ui_games_shown(void);                      /* the active tab shows the view */
 void ui_games_frame(void);                      /* each frame, before the keys */
 void ui_games_view(void);                       /* in place of the folder */

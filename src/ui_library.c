@@ -79,10 +79,10 @@ bool ui_library_open(Tab *t, LibPage page) {
         U.page = p >= 0 && p < LIB_PAGES ? (LibPage)p : LIB_PAGE_FILMS;
         U.newest = db_get_int("library.sort", 0) == 1;
     }
-    app_show_files();    /* the Editor, the Video editor or Downloads would hide the view */
-    ui_clean_close();
-    ui_games_close();
-    ui_safety_close();
+    if (t == active_tab()) app_show_files();   /* the Editor, the Video editor or Downloads would hide the view */
+    ui_clean_close(t);
+    ui_games_close(t);
+    ui_safety_close(t);
     U.open = true, U.sheet = false, U.dirty = true;
     U.tab = t->uid, U.nav = t->nav;
     if (page != LIB_PAGE_LAST) set_page(page);
@@ -94,22 +94,21 @@ bool ui_library_open(Tab *t, LibPage page) {
 
 void ui_library_open_folders(Tab *t) { if (ui_library_open(t, LIB_PAGE_LAST)) U.sheet = true; }
 
-void ui_library_close(void) {
+static void close_view(void) {
     U.open = U.sheet = false;
     U.filter[0] = 0;
     U.in = false;
 }
 
-bool ui_library_shown(void) {
-    Tab *t = active_tab();
-    return U.open && t && t->uid == U.tab;
-}
+bool ui_library_on(const Tab *t) { return U.open && t && t->uid == U.tab; }
+void ui_library_close(const Tab *t) { if (ui_library_on(t)) close_view(); }
+bool ui_library_shown(void) { return ui_library_on(active_tab()); }
 bool ui_library_sheet_open(void) { return ui_library_shown() && U.sheet; }
 
 void ui_library_frame(void) {
     if (!U.open) return;
     Tab *t = app_tab_by_uid(U.tab);
-    if (!t || t->nav != U.nav) { ui_library_close(); return; }
+    if (!t || t->nav != U.nav) { close_view(); return; }
     uint32_t drives = plat_drive_mask();
     if (drives != U.drives) {           /* a drive came: a folder of the library can be on it */
         if (U.drives) library_open();
@@ -140,7 +139,7 @@ static void go_in(const char *name, int year) {
 }
 
 static void go_back(void) {
-    if (!U.in) { ui_library_close(); return; }
+    if (!U.in) { close_view(); return; }
     U.in = false, U.dirty = true;
     U.want_scroll = U.back;
 }
@@ -620,7 +619,7 @@ static void top(void) {
             if (ui_button(BARE_ID("lib_folders"), IC_FOLDER, "Folders", true, false).clicked) U.sheet = true;
             if (ui_icon_button(BARE_ID("lib_scan"), IC_REFRESH, !library_status().reading, "Read the folders again (F5)").clicked) library_rescan();
         }
-        if (ui_icon_button(BARE_ID("lib_close"), IC_CLOSE, true, "Close").clicked) ui_library_close();
+        if (ui_icon_button(BARE_ID("lib_close"), IC_CLOSE, true, "Close").clicked) close_view();
     }
     if (!library_folders()) return;
     bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER, .pad = { 2, 14, 8, 14 }) {
