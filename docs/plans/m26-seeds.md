@@ -109,7 +109,7 @@ macOS: `plat_seed_can` says "not supported". The menu does not show Seeds there.
 6. **Seed packet** (`.cqseeds`): a small file with the names, sizes, hashes and links of a folder. On a different PC, **Plant** makes all
    files of the folder as seeds. They come from the internet when a program opens them. Only files with a link can be in a packet.
 7. **Who opened it**: the log shows which program brought a file back.
-8. **Space guard**: a file does not come back when less than 1 GB would stay free.
+8. **Space guard**: a file does not come back when less than 1 GB (2% on a drive below 50 GB) would stay free.
 9. **Without Conqueror**: `ConquerorSeeds --bring-back <file or folder>` and `--bring-back-all`. The setup program asks before an uninstall.
 
 Not in this milestone: recipes (a converted video or a build output) because their bytes are seldom the same, and a git remote.
@@ -123,8 +123,10 @@ Not in this milestone: recipes (a converted video or a build output) because the
 | `src/seedserve.c`, `src/seedserve.h` | The helper: jobs, give the bytes to a program, start checks, shrink again, sources that moved |
 | `src/seed_helper.c`, `cmake/seeds.cmake` | `ConquerorSeeds`: the program |
 | `src/seedpack.c`, `src/seedpack.h` | The seed packet: write, read, checks |
-| `src/ui_seeds.c` | The sheet, the view, the marks, the guards for sources, the commands |
-| `src/plat/plat_seed.h`, `plat/win/seed.c`, `plat/linux/seed.c` | The system part |
+| `src/seedfind.c`, `src/seedfind.h` | Finds sources: near the file, in the folders of the user, on all drives |
+| `src/seedview.c`, `src/seedview.h` | The model of the window: a copy of the catalogue, the marks, new jobs |
+| `src/ui_seeds.c`, `src/ui_seeds_sheet.c` | The view, the marks, the guards for sources and the commands; the sheets |
+| `src/plat/plat_seed.h`, `plat/win/seed.c`, `plat/linux/seed.c`, `plat/linux/fusefs.c` | The system part |
 
 ## Tests
 

@@ -63,6 +63,9 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   sheets, a transfer panel, bulk rename and Undo (Ctrl+Z).
 - **Instant files.** A large copy shows all its files at once and any program can open them. The bytes follow, also after
   Conqueror closes (Settings > Files, "Use large copies right away"). Windows (NTFS) and Linux.
+- **Seeds (`:shrink`, `:seeds`).** A file with another copy (a file, an item of an archive, a download link) gives its space back and keeps its
+  name and size. The bytes come back when a program opens it, and each block is checked. The view has sources, a safety mark, Bring back, Check
+  sources, deleted seeds and an activity log. Seed packets (`.cqseeds`) make the files on a different PC from links. Windows (NTFS) and Linux.
 - **Archives.** Archives open as folders. Extract, test, add, Quick ZIP and Quick 7z run through 7-Zip in a
   separate process (`ConquerorArc.exe`) with a recovery journal.
 - **Folder sizes.** Folder sizes in the list and Tree (View > Tree, `:view tree`, `:diskmap`), a saved per-folder nested disk map with smart caching and live watch updates, file open (double-click/Enter), Quick look (Space), Preview/Details/Inspect pane, zoom, type filters, files by size, right-click actions and drag and drop.
@@ -294,6 +297,10 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `seedfind.c`, `seedfind.h` | Finds sources for files: near the file, on all drives, and the saved download address |
 | `seedserve.c`, `seedserve.h`, `seed_helper.c` | The helper `ConquerorSeeds`: jobs, bytes for programs, repairs, guards of the sources, "shrink again" |
 | `seedpack.c`, `seedpack.h` | The seed packet `.cqseeds`: write, read and check |
+| `seedview.c`, `seedview.h` | The model of the window: a copy of the catalogue, the marks, which seeds need an item, new jobs |
+| `ui_seeds.c`, `ui_seeds.h` | The Seeds view, the marks in the list, the commands, the panel, the guards for sources, Undo of a delete, the play from a copy |
+| `ui_seeds_sheet.c` | The sheets: Shrink to seed, the question before a source goes, Plant |
+| `tools/test_seeds.py` | Kills the helper of seeds while programs read, with archives and a faulty local server; `--full` for a full disk |
 | `tools/test_instant.py` | Kills the helper of instant files, removes drives, fills a disk and measures |
 | `clip.c`, `clipboard_files.c` | Files on the clipboard, and virtual files (for example e-mail attachments) |
 | `ui_dnd.c` | Drag and drop as in Explorer |
