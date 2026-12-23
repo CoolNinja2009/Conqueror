@@ -12,13 +12,13 @@ You need podman (without root is sufficient). The build makes no loop device and
 2. Run `sh packaging/rescue/build.sh <conqueror.deb> <work folder>`.
 
 The image and its SHA-256 are in the work folder, with `conqueror-rescue-x86_64.packages.tsv`. The build downloads only the Debian image
-`debian:trixie-slim` and packages from the Debian archive. It needs about 4 GB of free space.
+`debian:trixie-slim` and packages from the Debian archive. It needs about 4 GB of free space for podman and the work folder, and the test needs about 2 GB more.
 
 `make-deb.sh <parent folder> <output folder>` builds in a container without a network. It needs the sources that `packaging/linux/all.sh`
 puts in the parent folder: `deps`, `downloads`, `tools` (Rust and ravager), `cargo-home` and `Ravager`. Set `CQR_DEB_MOUNTS` to add `-v`
 options of podman when a folder is in a different place. The package needs the glibc of Debian 13, so it is only for the stick.
 
-`PODMAN` can name a command with options. On a system where `/var/tmp` is read-only, set `image_copy_tmp_dir` in `containers.conf`.
+`PODMAN` can name a command with options, for example other storage folders.
 
 ## Write the stick
 
