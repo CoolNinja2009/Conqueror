@@ -494,7 +494,7 @@ static bool is_source(Serve *s, const wchar_t *path) {
 }
 
 /* path becomes a seed with these sources. The record of an earlier seed at path goes. */
-static bool shrink(Serve *s, SeedJob *j, Watch *w, const wchar_t *path, SeedSrc *src, int nsrc) {
+static bool shrink_once(Serve *s, SeedJob *j, Watch *w, const wchar_t *path, SeedSrc *src, int nsrc) {
     PlatFileInfo a, b, m;
     const PlatSeedNo no = plat_seed_can(path);
     if (no) return fail(j, no == PLAT_SEED_NO_FILE ? FAULT_MISSING : FAULT_PLACE, no);
@@ -547,7 +547,8 @@ static bool shrink(Serve *s, SeedJob *j, Watch *w, const wchar_t *path, SeedSrc 
         still &= there;
     }
     if (!one || !still) fail(j, FAULT_NO_SOURCE, 0);
-    else if (!plat_seed_lock_info(l, &b) || b.size != a.size || b.written != a.written) fail(j, FAULT_CHANGED, 0);
+    else if (!plat_seed_lock_info(l, &b)) fail(j, FAULT_IN_USE, plat_last_error());      /* a program opened the file, and the lock is gone */
+    else if (b.size != a.size || b.written != a.written) fail(j, FAULT_CHANGED, 0);
     else if (!root_ready(s, path, &e)) fail(j, FAULT_SYSTEM, e);
     else {
         r.file = a;
@@ -576,6 +577,17 @@ done:
     seedhash_free(h);
     free(buf);
     return ok;
+}
+
+/* A virus scanner or the search of the system opens a new file for a moment. So a file in use gets some more tries. */
+static bool shrink(Serve *s, SeedJob *j, Watch *w, const wchar_t *path, SeedSrc *src, int nsrc) {
+    const uint64_t end = plat_ticks_ms() + 4000;
+    for (uint32_t pause = 100;; pause *= 2) {
+        if (shrink_once(s, j, w, path, src, nsrc)) return true;
+        if (j->fault != FAULT_IN_USE || plat_ticks_ms() + pause > end || plat_atomic_get(&w->stop) || ending(s)) return false;
+        j->fault = FAULT_NONE;
+        plat_sleep(pause);
+    }
 }
 
 /* Fills the seed on another thread, for the progress and the stop. */
