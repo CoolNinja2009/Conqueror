@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "db.h"
+#include "libname.h"
 #include "media.h"
 #include "player.h"
 #include "posters.h"
@@ -183,10 +184,9 @@ static bool picture_button(BareId id, uint32_t glyph, const char *name) {
 }
 
 static void card(const WatchItem *it, const RecheckResult *f, int i, float w) {
-    char name[NAME_MAX_U8], left[48] = "", spoken[96], button[NAME_MAX_U8 + 48];
-    u8_for_view(name, sizeof name, path_leaf(f->key.path));
-    char *dot = strrchr(name, '.');
-    if (dot && dot != name) *dot = 0;
+    char path[ADDR_MAX * 3], name[NAME_MAX_U8], left[48] = "", spoken[96], button[NAME_MAX_U8 + 48];
+    u8_for_view(path, sizeof path, f->key.path);
+    libname_label(path, name, sizeof name);   /* the title that the Library shows, not "The.Glass.Harbor.2019.1080p" */
     WatchInfo info = it->info;
     int64_t length;
     if (info.duration_ms <= 0 && media_duration(f->key.path, f->key.size, f->key.mtime, f->attrs, &length)) info.duration_ms = length;
