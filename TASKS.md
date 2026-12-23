@@ -951,3 +951,16 @@ Owner request, 2026-12-23. The plan is `docs/plans/m23-games.md`.
   a game, covers and details from the Steam store, and play time.
 - [ ] `[claude]` **Checks with real launchers.** Play, Uninstall and play time with real games of Steam, Epic Games, GOG Galaxy and Xbox, and
   the build and a run on Linux.
+
+### Milestone 23: Disk manager
+
+Owner request, 2026-12-23: our own UI, with disk-manage below it on Windows and a strong engine on each other system. The plan is
+`docs/plans/m23-disk-manager.md`. Read its safety rules (section 6) before each step. Never use a real disk in a test.
+
+- [ ] `[claude]` **Disk map and health.** Steps 1 and 2: `:disks`, the bars, health. No administrator rights and no write code.
+- [ ] `[claude]` **The Windows engine.** Step 3: the fixed version of disk-manage, two patches, the elevated session, the stub tests.
+- [ ] `[claude]` **Daily work.** Step 4: format, rename, letter, create, delete, resize, and the setup of blank and MBR disks.
+- [ ] `[claude]` **Large jobs.** Steps 5 and 6: more space for a partition, clone, image and restore, with the label "Experimental".
+- [ ] `[claude]` **Linux.** Steps 7 and 8: UDisks2, `partclone`, and a trial of the move engine.
+- [ ] `[claude]` **macOS.** Step 9: `diskutil`. It waits for the end of the hold of the port.
+- [ ] `[claude]` **Checks on real hardware.** A spare SSD and a USB stick from the owner (section 10).

@@ -9,6 +9,14 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Milestone 23: plan of the disk manager
+- Changed: `docs/plans/m23-disk-manager.md` (new) and its tasks in TASKS.md. No code.
+- Decision: our own view on all systems. Windows uses disk-manage 0.6.6 with two patches, and Windows itself for MBR and blank disks.
+  Linux uses UDisks2 and `partclone`, and macOS uses `diskutil`.
+- Checked: the source and the documents of disk-manage. A normal process can read the disk layout and the NVMe health on this PC.
+  `move`, `allocate`, `create`, `delete`, `format` and `resize` ignore `--expect-device`, so patch 1 is necessary before any write.
+- Open: disk-manage was not built and not started. Section 12 of the plan has the points that are not verified.
+
 ## 2026-12-23, claude, Milestone 23: the five profile branches together (branch `profiles-merge`)
 - Changed: merged Programmer, Creator, Student or office, Media fan and Gamer, in this order. Migration 16 is the table of
   repositories and migration 17 is the photo cache.
