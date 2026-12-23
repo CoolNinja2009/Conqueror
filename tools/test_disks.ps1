@@ -8,7 +8,9 @@
 #   tools\test_disks.ps1 -RealDisk -Serial <s> -Size <bytes> -Model <m> [-ExpectPartitions '1048576:1073741824,...'] -Bin ... -Out ...
 #       ERASES that one real disk. It must be a USB disk with exactly these values, not of the system, and with exactly the partitions of
 #       -ExpectPartitions (none by default). Each of them must have a readable file system without files. A disk without a readable table
-#       can hold an encrypted volume, so it needs -AllowRaw. When the disk goes away one time or is another disk, the whole run stops.
+#       can hold an encrypted volume, so it needs -AllowRaw. The first step reads the whole disk and reports the bad areas with their places.
+#       An allocate runs only after a complete read without an error. A large disk takes hours. When the disk goes away one time or is
+#       another disk, the whole run stops.
 #
 #   tools\test_disks.ps1 -CheckSession -Bin ... -Out ...
 #       Without rights: only the start of the helper, a status and a request that is not valid. It writes to no disk.
@@ -71,6 +73,7 @@ public sealed class CqSession {
         to.Write(b, 0, b.Length);
         to.Flush();
     }
+    public int HelperId { get { return helper.Id; } }
     /* The next line, null after the time. */
     public string Receive(int ms) {
         string s;
@@ -317,13 +320,13 @@ function Get-FreeLetter {
 
 # ---- the cases ---------------------------------------------------------------------------------------------------------------------
 
-# A new GPT disk with these NTFS partitions: @('name', MB), ...
+# A new GPT disk with these partitions: @('name', MB), or @('name', MB, 'exFAT'), ...
 function New-Layout($t, $parts) {
     if (-not (Test-Op 'prepare: setup' $t 'setup' $null ([ordered]@{ style = 'gpt'; fs = 'NTFS'; label = 'All' }))) { return $false }
     if (-not (Test-Op 'prepare: delete' $t 'delete' @(Get-Data $t)[0] $null)) { return $false }
     $at = $MiB
     foreach ($q in $parts) {
-        if (-not (Test-Op "prepare: create $($q[0])" $t 'create' $null ([ordered]@{ offset = [uint64]$at; size = $q[1] * $MiB; fs = 'NTFS'; label = $q[0]; letter = 'auto' }))) { return $false }
+        if (-not (Test-Op "prepare: create $($q[0])" $t 'create' $null ([ordered]@{ offset = [uint64]$at; size = $q[1] * $MiB; fs = $(if ($q.Count -gt 2) { $q[2] } else { 'NTFS' }); label = $q[0]; letter = 'auto' }))) { return $false }
         $at += $q[1] * $MiB
     }
     $true
@@ -494,70 +497,197 @@ function Test-Swap($list) {
     }
 }
 
-# Three partitions. The last one gives space to the first one, so the engine moves the middle one, with stops at random points.
-function Test-Allocate($t, [int]$stops, [int]$mb) {
-    if (Test-Path -LiteralPath $journal) { Add-Note 'allocate' 'An interrupted job of the user is on this PC. This case did not run.'; return }
-    if (-not (New-Layout $t @(@('A', 400), @('B', 900), @('C', 1400)))) { return }
+# ---- an allocate -------------------------------------------------------------------------------------------------------------------
+
+# The text of the journal, '' when there is none. The helper and the engine must be able to replace it at any time.
+function Read-Journal {
+    try { $f = New-Object IO.FileStream $journal, 'Open', 'Read', 'ReadWrite, Delete' }
+    catch { if ($_.Exception.InnerException -is [IO.FileNotFoundException] -or $_.Exception.InnerException -is [IO.DirectoryNotFoundException]) { return '' }; throw }
+    try { (New-Object IO.StreamReader $f).ReadToEnd() } finally { $f.Dispose() }
+}
+# The GUID of the disk of the journal
+function Get-JournalDisk { if ((Read-Journal) -match '(?m)^disk_guid=(\S+)') { $Matches[1].Trim('{}').ToLowerInvariant() } else { '' } }
+# A journal of a disk that no case of this run has: it is of the user
+function Test-UserJournal {
+    if (-not (Read-Journal)) { return $false }
+    $guids = @(Get-ChildItem -LiteralPath $Run -Filter *.guid | ForEach-Object { [IO.File]::ReadAllText($_.FullName).Trim() })
+    $guids -notcontains (Get-JournalDisk)
+}
+
+# Three partitions with files: A gets space, B must move, C gives it. $null: something did not work, and it is in the results.
+function New-Work($t, $mb, [string]$middle = 'NTFS', [int]$cluster = 0) {
+    if ($t.kind -eq 'real' -and $t.surface -ne 'clean') { Add-Note 'allocate' "This case did not run. The surface of the disk: $($t.surface)"; return }
+    if (Test-UserJournal) { Add-Note 'allocate' 'An interrupted job of the user is on this PC. This case did not run.'; return }
+    if (-not (New-Layout $t @(@('A', 400), @('B', 900, $middle), @('C', 1400)))) { return }
     $p = @(Get-Data $t)
     if ($p.Count -ne 3) { Test-That 'three partitions' $false; return }
-    [IO.File]::WriteAllText("$Run\$script:caseName.guid", (Get-DiskRef (Get-Target $t)).guid)      # so the end of the run knows our journal
-    $ids = @($p | ForEach-Object { $_.Guid })
-    $files = @{}
-    foreach ($x in $p) { $files[$x.Guid] = New-Files (Get-Root $t $x) $mb }
-    function Find-Part($guid) { @(Get-Data $t | Where-Object { $_.Guid -eq $guid })[0] }
-    function Test-All($when) { foreach ($g in $ids) { Test-Files "$when, $([Array]::IndexOf($ids, $g) + 1)" (Get-Root $t (Find-Part $g)) $files[$g] } }
-    $seconds = 2.0
-    $did = @{ stopped = 0; closed = 0; done = 0; again = 0 }
-    $random = New-Object Random
-    foreach ($i in 0..$stops) {
-        $a = Find-Part $ids[0]
-        $donor = Find-Part $ids[2]
-        # the first run has no stop and gives the time for the random points
-        $close = $i -and $i % 5 -eq 0
-        $when = if ($i) { $random.NextDouble() * $seconds * $(if ($close) { 0.6 } else { 0.95 }) } else { 1e9 }
-        $script:sent = $false
-        $script:jobClock = $null
-        $during = {
-            param($e)
-            if (-not $script:jobClock) { $script:jobClock = [Diagnostics.Stopwatch]::StartNew() }
-            if (-not $script:sent -and $script:jobClock.Elapsed.TotalSeconds -ge $when) {
-                $script:sent = $true
-                if ($close) { throw 'close' }
-                Send-Request ([ordered]@{ v = 1; id = $script:id; req = 'stop' })
-            }
-        }
-        try { $e = Invoke-Op $t 'allocate' $a ([ordered]@{ from = [int]$donor.PartitionNumber; size = 16 * $MiB }) $during }
-        catch {
-            if ($_.Exception.Message -ne 'close') { throw }
-            Close-Session                                        # Conqueror goes away in the middle of the job
-            [void](Open-Session)
-            $e = [pscustomobject]@{ event = if (Test-Path -LiteralPath $journal) { 'closed' } else { 'done' } }
-        }
-        if (-not $i -and $script:jobClock) { $seconds = [Math]::Max(0.3, $script:jobClock.Elapsed.TotalSeconds) }
-        if ($e.event -eq 'stopped' -and -not $e.resumable) { $did.again++; Test-All "stop $i before the first change: the files are correct"; continue }
-        if ($e.event -eq 'stopped' -or $e.event -eq 'closed') {
-            $did[$(if ($e.event -eq 'closed') { 'closed' } else { 'stopped' })]++
-            $script:id++
-            Send-Request ([ordered]@{ v = 1; id = $script:id; req = 'status' })
-            $r = Receive-Event $script:id 60
-            Test-That "stop ${i}: the status shows the interrupted job" ($r.job -and $r.job.error -eq 'interrupted') (ConvertTo-Json $r -Compress)
-            $r = New-Plan 'setup' (Get-DiskRef (Get-Target $t)) $null ([ordered]@{ style = 'gpt'; fs = 'NTFS'; label = '' }) -Once
-            Test-That "stop ${i}: the disk accepts only the resume" ($r.event -eq 'error' -and $r.code -eq 'busy') (ConvertTo-Json $r -Compress -Depth 6)
-            $e = Invoke-Op $t 'resume' $null $null
-        }
-        $ok = $e.event -eq 'done'
-        if ($ok) { $did.done++ }
-        Test-That "allocate ${i} ends" $ok $(if (-not $ok) { ConvertTo-Json $e -Compress -Depth 6 })
-        if (-not $ok) { return }
-        Test-That "allocate ${i}: no journal is left, A is larger" (-not (Test-Path -LiteralPath $journal) -and (Find-Part $ids[0]).Size -ge $a.Size + 15 * $MiB)
-        Test-All "allocate ${i}: the files are correct"
-    }
-    Add-Note 'stops' ("{0} with stop, {1} with the end of the session, {2} before the first change, {3} jobs complete, {4:0.0} s without a stop" -f $did.stopped, $did.closed, $did.again, $did.done, $seconds)
-    if ($stops) { Test-That 'at least one stop was in the middle of a job' ($did.stopped + $did.closed -gt 0) }
+    if ($cluster) { foreach ($x in $p) { Set-Cluster $t $x $cluster } }
+    $guid = (Get-DiskRef (Get-Target $t)).guid
+    [IO.File]::WriteAllText("$Run\$script:caseName.guid", $guid)      # so the end of the run knows our journal
+    $w = @{ t = $t; guid = $guid; ids = @($p | ForEach-Object { $_.Guid }); files = @{} }
+    for ($i = 0; $i -lt 3; $i++) { $w.files[$w.ids[$i]] = New-Files (Get-Root $t $p[$i]) @($mb)[$i % @($mb).Count] }
+    $w
+}
+function Find-Part($w, [int]$i) { @(Get-Data $w.t | Where-Object { $_.Guid -eq $w.ids[$i] })[0] }
+function Test-Work($w, [string]$when) { foreach ($i in 0..2) { Test-Files "$when, $($i + 1)" (Get-Root $w.t (Find-Part $w $i)) $w.files[$w.ids[$i]] } }
+function Test-OurJournal($w) { (Get-JournalDisk) -eq $w.guid }
+function Start-Allocate($w, [scriptblock]$during) {
+    $a = Find-Part $w 0
+    $w.size = $a.Size
+    Invoke-Op $w.t 'allocate' $a ([ordered]@{ from = [int](Find-Part $w 2).PartitionNumber; size = 16 * $MiB }) $during
+}
+# After an interruption: the status, no other job on this disk, then the rest of the job
+function Resume-Work($w, [string]$what) {
+    $script:id++
+    Send-Request ([ordered]@{ v = 1; id = $script:id; req = 'status' })
+    $r = Receive-Event $script:id 60
+    Test-That "${what}: the status shows the interrupted job" ($r.job -and $r.job.error -eq 'interrupted') (ConvertTo-Json $r -Compress)
+    $r = New-Plan 'setup' (Get-DiskRef (Get-Target $w.t)) $null ([ordered]@{ style = 'gpt'; fs = 'NTFS'; label = '' }) -Once
+    Test-That "${what}: the disk accepts only the resume" (Test-Code $r 'busy') (ConvertTo-Json $r -Compress -Depth 6)
+    Invoke-Op $w.t 'resume' $null $null
+}
+function Test-Allocated($w, [string]$what, $e) {
+    $ok = $e.event -eq 'done'
+    Test-That "$what ends" $ok $(if (-not $ok) { ConvertTo-Json $e -Compress -Depth 6 })
+    if (-not $ok) { return $false }
+    Test-That "${what}: no journal is left, A is larger" (-not (Test-OurJournal $w) -and (Find-Part $w 0).Size -ge $w.size + 15 * $MiB)
+    Test-Work $w "${what}: the files are correct"
+    $true
+}
+function Test-Volumes($t) {
     foreach ($x in @(Get-Data $t)) {
         $r = Repair-Volume -DriveLetter (Get-Root $t $x)[0] -Scan
         Test-That "the file system of partition $($x.PartitionNumber) has no errors" ([string]$r -eq 'NoErrorsFound') "$r"
     }
+}
+
+# The last partition gives space to the first one, so the engine moves the middle one, with stops at random points.
+function Test-Allocate($t, [int]$stops, [int]$mb, [int]$cluster = 0) {
+    $w = New-Work $t $mb 'NTFS' $cluster
+    if (-not $w) { return }
+    $seconds = 2.0
+    $did = @{ stopped = 0; closed = 0; done = 0; again = 0 }
+    $random = New-Object Random
+    foreach ($i in 0..$stops) {
+        # the first run has no stop and gives the time for the random points
+        $close = $i -and $i % 5 -eq 0
+        $when = if ($i) { $random.NextDouble() * $seconds * $(if ($close) { 0.6 } else { 0.95 }) } else { 1e9 }
+        $script:hit = $false
+        $script:jobClock = $null
+        $during = {
+            param($e)
+            if (-not $script:jobClock) { $script:jobClock = [Diagnostics.Stopwatch]::StartNew() }
+            if (-not $script:hit -and $script:jobClock.Elapsed.TotalSeconds -ge $when) {
+                $script:hit = $true
+                if ($close) { throw 'close' }
+                Send-Request ([ordered]@{ v = 1; id = $script:id; req = 'stop' })
+            }
+        }
+        try { $e = Start-Allocate $w $during }
+        catch {
+            if ($_.Exception.Message -ne 'close') { throw }
+            Close-Session                                        # Conqueror goes away in the middle of the job
+            [void](Open-Session)
+            $e = [pscustomobject]@{ event = if (Test-OurJournal $w) { 'closed' } elseif ((Find-Part $w 0).Size -gt $w.size) { 'done' } else { 'stopped' }; resumable = $false }
+        }
+        if (-not $i -and $script:jobClock) { $seconds = [Math]::Max(0.3, $script:jobClock.Elapsed.TotalSeconds) }
+        if ($e.event -eq 'stopped' -and -not $e.resumable) { $did.again++; Test-Work $w "stop $i before the first change: the files are correct"; continue }
+        if ($e.event -eq 'stopped' -or $e.event -eq 'closed') {
+            $did[[string]$e.event]++
+            $e = Resume-Work $w "stop $i"
+        }
+        if (-not (Test-Allocated $w "allocate $i" $e)) { return }
+        $did.done++
+    }
+    Add-Note 'stops' ("{0} with stop, {1} with the end of the session, {2} before the first change, {3} jobs complete, {4:0.0} s without a stop" -f $did.stopped, $did.closed, $did.again, $did.done, $seconds)
+    if ($stops) { Test-That 'at least one stop was in the middle of a job' ($did.stopped + $did.closed -gt 0) }
+    Test-Volumes $t
+}
+
+# The engine of this session: the partmove.exe of -Bin whose parent is our helper. The object holds the process, so its number cannot
+# become the number of another one. $null: it is not there exactly one time.
+function Open-Process([int]$id) { $p = [Diagnostics.Process]::GetProcessById($id); [void]$p.Handle; $p }
+function Get-Engine {
+    $path = "$Bin\partmove.exe"
+    $all = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($script:s.HelperId)" | Where-Object {
+        $_.ParentProcessId -eq $script:s.HelperId -and $_.ExecutablePath -and ($_.ExecutablePath -replace '^\\\\\?\\', '') -eq $path })
+    if ($all.Count -ne 1) { return $null }
+    $p = Open-Process $all[0].ProcessId
+    if (($p.MainModule.FileName -replace '^\\\\\?\\', '') -ne $path -or [Math]::Abs(($p.StartTime - $all[0].CreationDate).TotalSeconds) -gt 1) { return $null }
+    $p
+}
+
+# In the middle of a copy the engine dies ('kill') or the disk goes away ('detach'). Then the job continues.
+function Test-Broken($t, [string]$how, [int]$rounds) {
+    $w = New-Work $t @(20, 400, 20)                              # enough data in B, so the copy takes some time
+    if (-not $w) { return }
+    $middle = 0
+    $random = New-Object Random
+    foreach ($i in 1..$rounds) {
+        $what = "$how $i"
+        $script:hit = $false
+        $script:wait = $random.Next(1, 6)
+        $script:engine = $null
+        $during = {
+            param($e)
+            if ($how -eq 'kill' -and -not $script:engine) { $script:engine = Get-Engine }      # it takes a moment, so before the copy
+            if ($script:hit -or $e.phase -eq 'examine' -or -not $e.done) { return }
+            if (--$script:wait -gt 0) { return }
+            if ($how -eq 'kill') { if ($script:engine) { $script:hit = $true; $script:engine.Kill() } }
+            else { $script:hit = $true; Set-Attached $t $false }
+        }
+        $e = Start-Allocate $w $during
+        if ($how -eq 'detach' -and $script:hit) { Set-Attached $t $true }
+        if ($e.event -eq 'done') { Add-Note $what 'The job was complete before it.' }
+        else {
+            Test-That "${what}: the job ends with an error" ($script:hit -and $e.event -eq 'error') (ConvertTo-Json $e -Compress -Depth 6)
+            if (-not $script:hit) { return }
+            if ((Read-Journal) -match '(?m)^inner=copy:') { $middle++ }
+            if (Test-OurJournal $w) { $e = Resume-Work $w $what }
+            else { Test-Work $w "$what before the first change: the files are correct"; continue }
+        }
+        if (-not (Test-Allocated $w $what $e)) { return }
+    }
+    Test-That "at least one $how was in the middle of a copy" ($middle -gt 0) "$middle of $rounds"
+    Test-Volumes $t
+}
+
+# Two reasons to refuse an allocate before its first change.
+function Test-Refused($t) {
+    function Get-Table { @(Get-Parts $t | ForEach-Object { "$($_.Offset):$($_.Size):$($_.Type):$($_.Guid)" }) -join ' ' }
+    $w = New-Work $t 20 'exFAT'
+    if (-not $w) { return }
+    $table = Get-Table
+    $e = Start-Allocate $w $null
+    $c = @($e.checks | Where-Object { $_.id -eq 'move_fs' -and $_.status -eq 'fail' }).Count
+    Test-That 'an exFAT partition in the middle stops the plan' ($e.event -eq 'plan' -and -not $e.can_apply -and $c -eq 1) (ConvertTo-Json $e -Compress -Depth 6)
+    Test-That 'nothing changed' ((Get-Table) -eq $table -and -not (Test-OurJournal $w))
+    Test-Work $w 'the files are correct after the refused plan'
+
+    if (-not (Test-Op 'format the middle with NTFS' $t 'format' (Find-Part $w 1) ([ordered]@{ fs = 'NTFS'; label = 'B'; full = $false }))) { return }
+    $root = Get-Root $t (Find-Part $w 1)
+    $w.files[$w.ids[1]] = New-Files $root 20
+    $table = Get-Table
+    $f = [IO.File]::Open("${root}data\open.txt", 'Create', 'ReadWrite', 'None')
+    try { $e = Start-Allocate $w $null } finally { $f.Dispose() }
+    Test-That 'an open file on the partition that must move stops the job' ($e.event -ne 'done') (ConvertTo-Json $e -Compress -Depth 6)
+    Test-That 'the reason is the open file' ($e.event -eq 'error' -and $e.check -eq 'in_use')
+    Test-That 'nothing changed' ((Get-Table) -eq $table -and -not (Test-OurJournal $w))
+    if ($e.event -eq 'done') { return }
+    Test-Work $w 'the files are correct after the refused job'
+    [void](Test-Allocated $w 'the same job without the open file' (Start-Allocate $w $null))
+}
+
+# Formats one partition of a virtual disk of this run with another cluster size. The helper has no such choice.
+function Set-Cluster($t, $part, [int]$bytes) {
+    if ($t.kind -ne 'vhd') { throw 'Only a virtual disk of this run gets another cluster size.' }
+    $root = Get-Root $t $part
+    $v = @(Get-Volume -Partition $part -ErrorAction Stop)
+    if ($v.Count -ne 1 -or "$($v[0].DriveLetter):\" -ne $root -or (Get-Root $t $part) -ne $root) { throw "The partition at $($part.Offset) has another volume." }
+    # by the name of the volume: it is never the name of another one
+    [void](Format-Volume -Path $v[0].Path -FileSystem NTFS -AllocationUnitSize $bytes -NewFileSystemLabel $v[0].FileSystemLabel -Force -Confirm:$false -ErrorAction Stop)
+    $size = (Get-Vol $part).AllocationUnitSize
+    Test-That "the partition at $($part.Offset) has clusters of $bytes bytes" ($size -eq $bytes) "$size"
 }
 
 function Test-Backup($t, [string]$file) {
@@ -603,6 +733,101 @@ function Test-Clone($source, $target) {
     Test-Files 'the clone has the files' (Get-Root $target $c[1]) $files
 }
 
+# ---- the surface -------------------------------------------------------------------------------------------------------------------
+
+function Add-ScanType {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+/* Finds the areas of a disk that do not read. It never writes. */
+public sealed class CqScan {
+    public long Done;                    /* all bytes before this place were asked for */
+    public bool Complete;
+    public string Why = "";
+    public List<long[]> Bad = new List<long[]>();       /* start, end */
+    readonly Func<long, int, int> read;  /* place, bytes: 0 or the Win32 error */
+    readonly int most;
+    CqScan(Func<long, int, int> r, int m) { read = r; most = m; }
+
+    /* The disk is away: nothing after this error says something about the surface. */
+    static bool Gone(int e) { return e == 1167 || e == 433 || e == 21 || e == 55 || e == 1617 || e == 6 || e == 2 || e == 31; }
+
+    bool Range(long at, long end, int piece) {
+        for (; at < end; at += piece) {
+            int n = (int)Math.Min(piece, end - at), e = read(at, n);
+            if (e == 0) continue;
+            if (Gone(e)) { Why = "The disk went away at " + at + " (Win32 error " + e + ")."; return false; }
+            if (piece > 4096) { if (!Range(at, at + n, piece > 65536 ? 65536 : 4096)) return false; continue; }
+            if (Bad.Count > 0 && Bad[Bad.Count - 1][1] == at) Bad[Bad.Count - 1][1] = at + n;
+            else if (Bad.Count == most) { Why = "The disk has more than " + most + " bad areas."; return false; }
+            else Bad.Add(new[] { at, at + n });
+        }
+        return true;
+    }
+    public static CqScan Run(long size, int most, Func<long, int, int> read, Action<long> progress) {
+        var s = new CqScan(read, most);
+        const int block = 4194304;
+        for (; s.Done < size; s.Done = Math.Min(size, s.Done + block)) {
+            if (progress != null) progress(s.Done);
+            if (!s.Range(s.Done, Math.Min(size, s.Done + block), block)) return s;
+        }
+        s.Complete = size > 0;
+        return s;
+    }
+}
+
+/* A disk that is open only to read, past the cache of Windows. */
+public sealed class CqReader : IDisposable {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string n, uint a, uint s, IntPtr sa, uint c, uint f, IntPtr t);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetFilePointerEx(Microsoft.Win32.SafeHandles.SafeFileHandle h, long at, IntPtr now, uint from);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool ReadFile(Microsoft.Win32.SafeHandles.SafeFileHandle h, IntPtr b, int n, out int got, IntPtr o);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr VirtualAlloc(IntPtr at, UIntPtr n, uint type, uint protect);
+    [DllImport("kernel32.dll")]
+    static extern bool VirtualFree(IntPtr at, UIntPtr n, uint type);
+    readonly Microsoft.Win32.SafeHandles.SafeFileHandle h;
+    readonly IntPtr b;
+    public CqReader(int number) {
+        h = CreateFileW("\\\\.\\PhysicalDrive" + number, 0x80000000, 3, IntPtr.Zero, 3, 0x20000000, IntPtr.Zero);
+        if (h.IsInvalid) throw new System.ComponentModel.Win32Exception();
+        b = VirtualAlloc(IntPtr.Zero, (UIntPtr)4194304, 0x3000, 4);
+        if (b == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+    }
+    public int Read(long at, int n) {
+        int got;
+        if (!SetFilePointerEx(h, at, IntPtr.Zero, 0) || !ReadFile(h, b, n, out got, IntPtr.Zero)) return Marshal.GetLastWin32Error();
+        return got == n ? 0 : 38;
+    }
+    public Func<long, int, int> Reader { get { return Read; } }
+    public void Dispose() { h.Dispose(); VirtualFree(b, UIntPtr.Zero, 0x8000); }
+}
+'@
+}
+function Open-Reader([int]$number) { New-Object CqReader $number }
+
+# Reads all of a real disk. Only a complete read without an error permits an allocate (New-Work).
+function Test-Surface($t) {
+    $t.surface = 'it was not read to its end.'
+    $d = Get-Target $t
+    $r = Open-Reader $d.Number
+    try {
+        if ((Get-Target $t).Number -ne $d.Number) { throw 'The target got another number.' }
+        $script:shown = [Diagnostics.Stopwatch]::StartNew()
+        $s = [CqScan]::Run([long]$d.Size, 200, $r.Reader, [Action[long]] { param($at)
+            if ($script:shown.Elapsed.TotalSeconds -ge 60) { $script:shown.Restart(); Write-Line ('surface: {0:0.0} %' -f (100.0 * $at / $d.Size)) } })
+    } finally { $r.Dispose() }
+    [void](Get-Target $t)                                        # still the same disk
+    foreach ($b in $s.Bad) { Add-Note 'bad area' "from byte $($b[0]) to byte $($b[1]) ($($b[1] - $b[0]) bytes)" }
+    Test-That 'the whole surface was read' $s.Complete "$($s.Done) of $($d.Size) bytes. $($s.Why)"
+    $t.surface = if (-not $s.Complete) { "it was read only to byte $($s.Done)." } elseif ($s.Bad.Count) { "it has $($s.Bad.Count) bad areas." } else { 'clean' }
+    Add-Note 'surface' $t.surface
+}
+
 # ---- the real disk -----------------------------------------------------------------------------------------------------------------
 
 # The only place that accepts a real disk. After it, $t has the names that each later check compares.
@@ -642,6 +867,32 @@ function Invoke-Diskpart([string[]]$lines) {
     Write-Line ("diskpart: exit {0}: {1}" -f $p.ExitCode, ($lines -join ' | '))
     if ($p.ExitCode) { Write-Line $text; throw "diskpart failed with the code $($p.ExitCode)." }
 }
+# The file of a disk with sectors of 4096 bytes. Only the API of Windows can make it: diskpart always takes 512.
+function New-LargeSectorFile($t) {
+    if (-not $t.file.StartsWith($Run + '\', [StringComparison]::OrdinalIgnoreCase)) { throw "The file $($t.file) isn't of this run." }
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class CqVhdx {
+    [StructLayout(LayoutKind.Sequential)] struct Type { public int Device; public Guid Vendor; }
+    [DllImport("virtdisk.dll", CharSet = CharSet.Unicode)]
+    static extern int CreateVirtualDisk(ref Type t, string path, int access, IntPtr sd, int flags, int provider, byte[] p, IntPtr o, out Microsoft.Win32.SafeHandles.SafeFileHandle h);
+    public static void Create(string path, long size) {
+        var p = new byte[184];                                   /* CREATE_VIRTUAL_DISK_PARAMETERS, version 2, on a 64-bit Windows */
+        BitConverter.GetBytes(2).CopyTo(p, 0);
+        BitConverter.GetBytes(size).CopyTo(p, 24);
+        BitConverter.GetBytes(4096).CopyTo(p, 36);               /* logical sectors */
+        BitConverter.GetBytes(4096).CopyTo(p, 40);               /* physical sectors */
+        var t = new Type { Device = 3, Vendor = new Guid("EC984AEC-A0F9-47e9-901F-71415A66345B") };
+        Microsoft.Win32.SafeHandles.SafeFileHandle h;
+        int e = CreateVirtualDisk(ref t, path, 0, IntPtr.Zero, 0, 0, p, IntPtr.Zero, out h);
+        if (e != 0) throw new System.ComponentModel.Win32Exception(e);
+        h.Dispose();
+    }
+}
+'@
+    [CqVhdx]::Create($t.file, [long]$t.size)
+}
 function Set-Attached($t, [bool]$on) {
     Invoke-Diskpart @("select vdisk file=`"$($t.file)`"", $(if ($on) { 'attach vdisk' } else { 'detach vdisk' }))
     foreach ($i in 1..60) {
@@ -652,7 +903,9 @@ function Set-Attached($t, [bool]$on) {
     throw "Windows didn't $(if ($on) { 'attach' } else { 'detach' }) the disk."
 }
 
-$plan = [ordered]@{ gpt = @(2048); mbr = @(2048); blank = @(2048); system = @(); swap = @(2048, 2048, 2048); allocate = @(4096); backup = @(2048); clone = @(2048, 3072) }
+$plan = [ordered]@{ gpt = @(2048); mbr = @(2048); blank = @(2048); system = @(); swap = @(2048, 2048, 2048); allocate = @(4096); backup = @(2048); clone = @(2048, 3072)
+    kill = @(4096); detach = @(4096); refused = @(4096); cluster64 = @(4096); sector4k = @(4096) }
+$second = 'kill', 'detach', 'refused', 'cluster64', 'sector4k'   # after the others: the letters of one PC are not enough for all disks
 function New-VhdTarget([string]$case, [int]$i) { @{ kind = 'vhd'; file = "$Run\$case$i.vhdx"; size = [uint64]$plan[$case][$i] * $MiB } }
 
 function Invoke-Case([string]$case, [scriptblock]$code) {
@@ -679,6 +932,15 @@ if ($Worker) {
             'allocate' { Test-Allocate $t[0] $Stops 40 }
             'backup' { Test-Backup $t[0] "$Run\backup.pmimg" }
             'clone' { Test-Clone $t[0] $t[1] }
+            'kill' { Test-Broken $t[0] 'kill' 4 }
+            'detach' { Test-Broken $t[0] 'detach' 3 }
+            'refused' { Test-Refused $t[0] }
+            'cluster64' { Test-Allocate $t[0] ([Math]::Min($Stops, 3)) 40 65536 }
+            'sector4k' {
+                $size = (Get-Target $t[0]).LogicalSectorSize
+                Test-That 'the disk has sectors of 4096 bytes' ($size -eq 4096) "$size"
+                Test-Allocate $t[0] ([Math]::Min($Stops, 3)) 40
+            }
         }
     }
     Save-Results "$Run\$Worker.json"
@@ -725,7 +987,7 @@ $hadJournal = Test-Path -LiteralPath $journal
 function Clear-Journal {
     if ($hadJournal -or -not (Test-Path -LiteralPath $journal)) { return }
     $guids = @(Get-ChildItem -LiteralPath $Run -Filter *.guid | ForEach-Object { [IO.File]::ReadAllText($_.FullName).Trim() })
-    $text = [IO.File]::ReadAllText($journal)
+    $text = Read-Journal
     if ($text -match '(?m)^disk_guid=(\S+)' -and $guids -contains $Matches[1].Trim('{}').ToLowerInvariant()) {
         Copy-Item -LiteralPath $journal "$Log.journal"
         Remove-Item -LiteralPath $journal
@@ -740,6 +1002,8 @@ if ($RealDisk) {
         Confirm-RealDisk $t $ExpectPartitions $AllowRaw
     } catch { Remove-Item -LiteralPath $Run -Recurse; Stop-Run "$_" }
     try {
+        Add-ScanType
+        Invoke-Case 'real surface' { Test-Surface $t }
         Invoke-Case 'real gpt' { Test-Style $t 'gpt' }
         Invoke-Case 'real mbr' { Test-Style $t 'mbr' }
         Invoke-Case 'real backup' { Test-Backup $t "$Run\backup.pmimg" }
@@ -753,49 +1017,65 @@ if ($RealDisk) {
     Complete-Run 0
 }
 
+# A helper that still stops a job works with a file of this run.
+function Wait-Helpers {
+    foreach ($i in 1..120) { if (-not @(Get-Process ConquerorAdmin, partmove, ssdclone -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Bin, [StringComparison]::OrdinalIgnoreCase) }).Count) { break }; Start-Sleep 1 }
+}
+
 $cases = @($plan.Keys | Where-Object { $_ -match "^(?:$Only)$" -or $Only -eq '.' })
 $made = New-Object Collections.ArrayList
 $jobs = @()
 try {
-    if (((New-Object IO.DriveInfo $Run.Substring(0, 1)).AvailableFreeSpace) -lt 6GB) { throw 'The drive of %TEMP% has less than 6 GB free.' }
-    $lines = foreach ($c in $cases) {
-        for ($i = 0; $i -lt $plan[$c].Count; $i++) {
-            $t = New-VhdTarget $c $i
-            [void]$made.Add($t)
-            "create vdisk file=`"$($t.file)`" maximum=$($plan[$c][$i]) type=expandable"
-            'attach vdisk'
+    if (((New-Object IO.DriveInfo $Run.Substring(0, 1)).AvailableFreeSpace) -lt 10GB) { throw 'The drive of %TEMP% has less than 10 GB free.' }
+    foreach ($wave in @(, @($cases | Where-Object { $second -notcontains $_ })) + @(, @($cases | Where-Object { $second -contains $_ }))) {
+        if (-not $wave.Count) { continue }
+        $skip = @()
+        $made.Clear()
+        $lines = foreach ($c in $wave) {
+            for ($i = 0; $i -lt $plan[$c].Count; $i++) {
+                $t = New-VhdTarget $c $i
+                if ($c -eq 'sector4k') {                             # diskpart has no choice of the sector size
+                    try { New-LargeSectorFile $t } catch { $script:caseName = $c; Add-Note 'sectors of 4096 bytes' "Windows did not make such a disk: $_"; $script:caseName = 'main'; $skip += $c; continue }
+                    "select vdisk file=`"$($t.file)`""
+                } else { "create vdisk file=`"$($t.file)`" maximum=$($plan[$c][$i]) type=expandable" }
+                [void]$made.Add($t)
+                'attach vdisk'
+            }
         }
-    }
-    if ($lines) { Invoke-Diskpart $lines }
-    foreach ($t in $made) {
-        foreach ($i in 1..40) { if (@(Get-Disk | Where-Object { $_.Location -eq $t.file }).Count) { break }; Start-Sleep -Milliseconds 250 }
-        [void](Get-Target $t)
-    }
-    foreach ($c in $cases) {
-        $i = New-Object Diagnostics.ProcessStartInfo "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-        $i.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Bin `"$Bin`" -Out `"$Out`" -Worker $c -Run `"$Run`" -Stops $Stops -Minutes $Minutes"
-        $i.UseShellExecute = $false; $i.CreateNoWindow = $true; $i.RedirectStandardError = $true
-        $p = [Diagnostics.Process]::Start($i)
-        $jobs += @{ name = $c; p = $p; err = $p.StandardError.ReadToEndAsync() }
-    }
-    $until = (Get-Date).AddMinutes($Minutes)
-    foreach ($j in $jobs) {
-        $left = [int][Math]::Max(1000, ($until - (Get-Date)).TotalMilliseconds)
-        $script:caseName = $j.name
-        if (-not $j.p.WaitForExit($left)) {
-            $j.p.Kill()          # only our own PowerShell: the helper sees the end of its pipe and stops the job at a safe place
-            Test-That 'the case ends in time' $false
+        if ($lines) { Invoke-Diskpart $lines }
+        foreach ($t in $made) {
+            foreach ($i in 1..40) { if (@(Get-Disk | Where-Object { $_.Location -eq $t.file }).Count) { break }; Start-Sleep -Milliseconds 250 }
+            [void](Get-Target $t)
         }
-        if (Test-Path -LiteralPath "$Run\$($j.name).json") {
-            foreach ($r in @(Get-Content -LiteralPath "$Run\$($j.name).json" -Raw -Encoding UTF8 | ConvertFrom-Json)) { foreach ($x in @($r)) { [void]$script:results.Add($x) } }
-        } else { Test-That 'the case gives a result' $false $j.err.Result }
+        $jobs = @()
+        foreach ($c in $wave | Where-Object { $skip -notcontains $_ }) {
+            $i = New-Object Diagnostics.ProcessStartInfo "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+            $i.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Bin `"$Bin`" -Out `"$Out`" -Worker $c -Run `"$Run`" -Stops $Stops -Minutes $Minutes"
+            $i.UseShellExecute = $false; $i.CreateNoWindow = $true; $i.RedirectStandardError = $true
+            $p = [Diagnostics.Process]::Start($i)
+            $jobs += @{ name = $c; p = $p; err = $p.StandardError.ReadToEndAsync() }
+        }
+        $until = (Get-Date).AddMinutes($Minutes)
+        foreach ($j in $jobs) {
+            $left = [int][Math]::Max(1000, ($until - (Get-Date)).TotalMilliseconds)
+            $script:caseName = $j.name
+            if (-not $j.p.WaitForExit($left)) {
+                $j.p.Kill()          # only our own PowerShell: the helper sees the end of its pipe and stops the job at a safe place
+                Test-That 'the case ends in time' $false
+            }
+            if (Test-Path -LiteralPath "$Run\$($j.name).json") {
+                foreach ($r in @(Get-Content -LiteralPath "$Run\$($j.name).json" -Raw -Encoding UTF8 | ConvertFrom-Json)) { foreach ($x in @($r)) { [void]$script:results.Add($x) } }
+            } else { Test-That 'the case gives a result' $false $j.err.Result }
+        }
+        Wait-Helpers
+        Clear-Journal                                            # a case that failed must not stop the next ones
+        foreach ($t in $made) { Set-Attached $t $false }
     }
 } catch { $script:caseName = 'main'; Test-That 'the run' $false "$_ $($_.ScriptStackTrace)" }
 finally {
     $script:caseName = 'main'
     foreach ($j in $jobs) { if (-not $j.p.HasExited) { $j.p.Kill() } }
-    # a helper that still stops a job works with a file of this run
-    foreach ($i in 1..120) { if (-not @(Get-Process ConquerorAdmin, partmove, ssdclone -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Bin, [StringComparison]::OrdinalIgnoreCase) }).Count) { break }; Start-Sleep 1 }
+    Wait-Helpers
     try { Clear-Journal } catch { Test-That 'the journal of this run is gone' $false "$_" }
     foreach ($t in $made) {
         try { if (@(Get-Disk | Where-Object { $_.Location -eq $t.file }).Count) { Set-Attached $t $false } } catch { Test-That "detach $($t.file)" $false "$_" }

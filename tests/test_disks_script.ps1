@@ -202,5 +202,128 @@ $script:answer = { param($o)
 Test-Swap $list
 Confirm-That 'a new number in the busy retry sends no second apply' (@($script:sent | Where-Object { $_.req -eq 'apply' }).Count -eq 1)
 
+function Restore-Function([string[]]$names) {
+    foreach ($f in $tree.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and $names -contains $_.Name }) { . ([scriptblock]::Create(($f.Extent.Text -replace '^function ', 'function script:'))) }
+}
+Restore-Function 'Get-Data', 'Get-Root', 'Test-Op'
+
+# ---- the read of the surface ----
+Add-ScanType
+function Invoke-Scan([long]$size, [int]$most, $bad, [int]$code = 23) {
+    $script:asked = 0
+    [CqScan]::Run($size, $most, [Func[long, int, int]] { param($at, $n)
+        if ($at % 4096 -or $at + $n -gt $size) { throw "a read at $at with $n bytes" }
+        $script:asked++
+        foreach ($b in $bad) { if ($at -lt $b[1] -and $at + $n -gt $b[0]) { return $code } }
+        0 }, $null)
+}
+$size = [long](9 * $MiB + 8192)
+$r = Invoke-Scan $size 9 @()
+Confirm-That 'a good disk is read to its end, in large blocks' ($r.Complete -and -not $r.Bad.Count -and $r.Done -eq $size -and $script:asked -eq 3)
+$r = Invoke-Scan $size 9 @(@(5000000, 5000001), @(4193792, 4194816), @($size, $size))
+Confirm-That 'bad areas have their places' ($r.Complete -and (($r.Bad | ForEach-Object { $_ -join '-' }) -join ' ') -eq '4190208-4198400 4997120-5001216')
+$r = Invoke-Scan $size 9 @(, @(($size - 1), $size))
+Confirm-That 'the last bytes count' ($r.Complete -and $r.Bad.Count -eq 1 -and $r.Bad[0][1] -eq $size)
+$r = Invoke-Scan $size 2 @(@(0, 1), @(100000, 100001), @(200000, 200001))
+Confirm-That 'too many bad areas end the read' (-not $r.Complete -and $r.Why -like '*more than 2*' -and $r.Done -eq 0)
+$r = Invoke-Scan $size 9 @(, @(5000000, 5000001)) 1167
+Confirm-That 'a disk that went away is not a good disk' (-not $r.Complete -and $r.Why -like '*went away*' -and -not $r.Bad.Count)
+
+function Open-Reader($number) {
+    $script:opened = $number
+    $o = [pscustomobject]@{ Reader = [Func[long, int, int]] { param($at, $n) if ($at -eq $script:badAt) { 23 } else { 0 } } }
+    $o | Add-Member -MemberType ScriptMethod -Name Dispose -Value { }
+    $o
+}
+foreach ($q in @(-1, 'clean'), @(($MiB * 8), '*1 bad areas*')) {
+    Reset-World
+    $t = New-RealFake
+    Confirm-RealDisk $t '' $false
+    $caught = $null
+    $w = New-Work $t 1
+    Confirm-That 'no allocate before the read of the surface' ($null -eq $w -and -not $script:sent.Count)
+    $script:badAt = $q[0]
+    Test-Surface $t
+    Confirm-That "the surface is $($q[1])" ($t.surface -like $q[1] -and $script:opened -eq 5 -and -not $script:sent.Count)
+    if ($q[0] -ge 0) {
+        Test-Allocate $t 1 1
+        Test-Broken $t 'kill' 1
+        Confirm-That 'a disk with a bad area gets no allocate' (-not $script:sent.Count)
+        Confirm-That 'the report has its place' (@($script:results | Where-Object { $_.check -eq 'bad area' -and $_.detail -like "from byte $($MiB * 8) *" }).Count -eq 1)
+    } else {
+        Test-Throw 'a clean disk gets the job' 'sent' { $script:answer = { throw 'sent' }; New-Work $t 1 }
+    }
+}
+Reset-World
+$t = New-RealFake
+Confirm-RealDisk $t '' $false
+$script:disks = @()
+Test-Throw 'a disk that is gone has no surface' '*' { Test-Surface $t }
+Confirm-That 'and stays without an allocate' ($t.surface -ne 'clean')
+
+# ---- the journal of the user ----
+$Run = Join-Path ([IO.Path]::GetTempPath()) ('cq-script-' + [guid]::NewGuid().ToString('N'))
+[void](New-Item -ItemType Directory $Run)
+Remove-Item function:Get-ChildItem
+try {
+    $journal = "$Run\partmove.journal"
+    Confirm-That 'no journal' ((Read-Journal) -eq '' -and -not (Test-UserJournal))
+    [IO.File]::WriteAllText($journal, "kind=alloc`ndisk=5`ndisk_guid=AAAA`nend`n")
+    Confirm-That 'a journal of another disk is of the user' (Test-UserJournal)
+    [IO.File]::WriteAllText("$Run\kill.guid", 'aaaa')
+    Confirm-That 'a journal of a case is not' (-not (Test-UserJournal) -and (Test-OurJournal @{ guid = 'aaaa' }) -and -not (Test-OurJournal @{ guid = 'bbbb' }))
+} finally { [IO.Directory]::Delete($Run, $true) }
+
+# ---- only the engine of this session can die ----
+$Bin = 'Z:\bin'
+$script:s = [pscustomobject]@{ HelperId = 40 }
+$now = Get-Date
+function Get-CimInstance { param($Class, $Filter) $script:processes }
+function Open-Process([int]$id) { $script:opened = $id; $script:process }
+function New-FakeProcess([int]$parent, [string]$path) { [pscustomobject]@{ ProcessId = 41; ParentProcessId = $parent; ExecutablePath = $path; CreationDate = $now } }
+$script:process = [pscustomobject]@{ MainModule = [pscustomobject]@{ FileName = 'Z:\bin\partmove.exe' }; StartTime = $now }
+$good = New-FakeProcess 40 '\\?\Z:\bin\partmove.exe'
+foreach ($q in @('ours', @(, $good), $true), @('another parent', @(, (New-FakeProcess 39 'Z:\bin\partmove.exe')), $false), @('another folder', @(, (New-FakeProcess 40 'C:\x\partmove.exe')), $false),
+               @('another program', @(, (New-FakeProcess 40 'Z:\bin\ssdclone.exe')), $false), @('two', @($good, $good), $false), @('none', @(), $false)) {
+    $script:processes = $q[1]
+    $script:opened = 0
+    Confirm-That "the engine: $($q[0])" ([bool](Get-Engine) -eq $q[2] -and ($script:opened -eq 41) -eq $q[2])
+}
+$script:processes = @(, $good)
+$script:process.StartTime = $now.AddSeconds(9)
+Confirm-That 'a new process with the same number is not the engine' ($null -eq (Get-Engine))
+$script:process.StartTime = $now
+$script:process.MainModule.FileName = 'C:\x\partmove.exe'
+Confirm-That 'also not one with another file' ($null -eq (Get-Engine))
+
+# ---- a break in the middle of a copy ----
+function New-Work { @{ size = 1 } }
+function Get-Engine { $o = [pscustomobject]@{ x = 1 }; $o | Add-Member -MemberType ScriptMethod -Name Kill -Value { [void]$script:did.Add("kill at $($script:at)"); $script:dead = $true }; if ($script:hasEngine) { $o } }
+function Set-Attached($t, [bool]$on) { [void]$script:did.Add("attached $on at $($script:at)"); if (-not $on) { $script:dead = $true } }
+function Start-Allocate($w, $during) {
+    $script:dead = $false
+    foreach ($e in @([pscustomobject]@{ phase = 'examine'; done = 5 }, [pscustomobject]@{ phase = 'copy'; done = 0 }) + @(1..9 | ForEach-Object { [pscustomobject]@{ phase = 'copy'; done = $_ } })) {
+        $script:at = "$($e.phase) $($e.done)"
+        & $during $e
+        if ($script:dead) { return [pscustomobject]@{ event = 'error'; code = 'engine' } }
+    }
+    [pscustomobject]@{ event = 'done' }
+}
+function Read-Journal { "inner=copy:1:1`n" }
+function Test-OurJournal { $true }
+function Resume-Work { [void]$script:did.Add('resume'); [pscustomobject]@{ event = 'done' } }
+function Test-Allocated { $true }
+function Test-Work { }
+function Test-Volumes { }
+foreach ($q in @('kill', $true, '^kill at copy [1-5],resume$'), @('kill', $false, '^$'), @('detach', $true, '^attached False at copy [1-5],attached True at copy [1-5],resume$')) {
+    Reset-World
+    $script:did = New-Object Collections.ArrayList
+    $script:hasEngine = $q[1]
+    Test-Broken @{ kind = 'vhd' } $q[0] 1
+    $did = $script:did -join ','
+    Confirm-That "$($q[0]), engine $($q[1]): $did" ($did -match $q[2])
+}
+Test-Throw 'only a virtual disk gets other clusters' '*Only a virtual disk*' { Set-Cluster @{ kind = 'real' } $null 65536 }
+
 "$script:count checks, $script:failed failed"
 exit $(if ($script:failed) { 1 } else { 0 })
