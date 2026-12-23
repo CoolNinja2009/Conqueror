@@ -967,16 +967,16 @@ Owner request, 2026-12-23: our own UI, with disk-manage below it on Windows and 
 
 ### Milestone 24: Disk suite
 
-Owner request, 2026-12-23: all features of the large disk managers and cloners. The plan is `docs/plans/m24-disk-suite.md`, with 230
+Owner request, 2026-12-23: all features of the large disk managers and cloners. The plan is `docs/plans/m24-disk-suite.md`, with 272
 numbered features in nine stages. The work starts when Milestone 23 is in master.
 
-- [ ] Compare the feature list with the current products, and correct the plan
+- [x] Compare the feature list with the current products, and correct the plan
 - [ ] Stage 1: facts, health, scans, speed and reports (reads only)
 - [ ] Stage 2: safe transfers with a check of each file
-- [ ] Stage 3: clones, images and virtual disks
+- [ ] Stage 3: clones, images, virtual disks and the first rescue stick
 - [ ] Stage 4: partition work (cut, move, copy), the list of planned changes, care
 - [ ] Stage 5: erase and start media
 - [ ] Stage 6: rescue and recovery
 - [ ] Stage 7: incremental images, schedules and profiles
 - [ ] Stage 8: conversions and merge
-- [ ] Stage 9: encryption, pools, other file systems and the rescue stick
+- [ ] Stage 9: encryption, pools, other file systems and sticks with several systems
