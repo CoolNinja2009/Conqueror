@@ -19,6 +19,7 @@
 static const struct { int cmd, op; uint32_t glyph; const char *name, *line; } cmds[] = {      /* the group Change on the page Tools */
     { UC_DISKS_VALUES_EDIT, WRITE_EDIT, IC_TAG, "Partition values", "Type, name, hidden, active" },
     { UC_DISKS_SERIAL, WRITE_SERIAL, IC_RENAME, "Serial number", "A new one for a drive" },
+    { UC_DISKS_LOGICAL, WRITE_LOGICAL, IC_TILES, "Primary or logical", "For an MBR disk with many partitions" },
     { UC_DISKS_FAT32, WRITE_FAT32, 0xEA99, "Format with FAT32", "Also above 32 GB" },
     { UC_DISKS_LAYOUT, WRITE_LAYOUT, IC_TILES, "New layout", "For one or more disks" },
     { UC_DISKS_CLEAR, WRITE_CLEAR, IC_DELETE, "Remove all partitions", "For one or more disks" },
@@ -32,7 +33,8 @@ bool dk_edit_can(int cmd, const DiskInfo *d, const DiskPartInfo *p, char *why, s
     else if (!p) snprintf(why, cap, "Select a partition first.");
     else if (!dk_can_write(d, why, cap)) return false;
     else if (disk_queue_is(dk_planned(), d)) snprintf(why, cap, "This disk has planned changes. Run them or clear the list first.");
-    else if (op != WRITE_EDIT && p->kind != DISK_PART_DATA) snprintf(why, cap, "This partition has no files of yours.");
+    else if (op != WRITE_EDIT && op != WRITE_LOGICAL && p->kind != DISK_PART_DATA) snprintf(why, cap, "This partition has no files of yours.");
+    else if (op == WRITE_LOGICAL && d->style != DISK_MBR) snprintf(why, cap, "Only an MBR disk has logical partitions. A GPT disk doesn't need them.");
     else if (op == WRITE_SERIAL && (!p->fs[0] || p->locked)) snprintf(why, cap, "This partition has no file system that Conqueror knows.");
     else {
         static WriteAsk a;                                   /* only its operation counts */
@@ -42,7 +44,7 @@ bool dk_edit_can(int cmd, const DiskInfo *d, const DiskPartInfo *p, char *why, s
     }
     return !why[0];
 }
-bool dk_edit_part(int op) { return op == WRITE_EDIT || op == WRITE_SERIAL || op == WRITE_FAT32; }
+bool dk_edit_part(int op) { return op == WRITE_EDIT || op == WRITE_SERIAL || op == WRITE_FAT32 || op == WRITE_LOGICAL; }
 
 static void head(const char *s) { text(s, L.font, L.text, true); }
 static void field(const char *id, const char *name, const char *hint, char *buf, size_t cap, float w) {
@@ -177,6 +179,10 @@ void dk_edit_body(WriteAsk *a, float w) {
     case WRITE_EDIT: values_body(a, w); break;
     case WRITE_SERIAL: serial_body(a); break;
     case WRITE_FAT32: fat32_body(a); break;
+    case WRITE_LOGICAL:
+        para(a->edit.to_logical ? "This partition is a primary one. An MBR disk can have only 4 of them. As a logical partition, it makes room for more." : "This partition is a logical one. As a primary partition, an older PC can start from it.", L.text);
+        para("The files stay where they are. The number of the partition changes, so a Linux system that uses the number can fail to start.", L.muted);
+        break;
     case WRITE_CLEAR: disks_body(a); style_chips(a, true); break;
     default: disks_body(a); layout_body(a); break;
     }

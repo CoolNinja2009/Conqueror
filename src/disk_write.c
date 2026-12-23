@@ -10,14 +10,15 @@
 #include "util.h"
 
 #define MIB 1048576ull
+#define EFI (260 * MIB)            /* enough for FAT32 on a disk with sectors of 4096 bytes */
 #define DOT "  \xC2\xB7  "
 
-const char *const write_op_word[WRITE_OPS] = { "clone", "clone_part", "restore", "restore_part", "compare", "table_write", "edit", "serial", "clear", "layout", "format_fat32", "erase", "media_raw", "gpt_repair" };
+const char *const write_op_word[WRITE_OPS] = { "clone", "clone_part", "restore", "restore_part", "compare", "table_write", "edit", "serial", "clear", "layout", "format_fat32", "erase", "media_raw", "gpt_repair", "logical" };
 
 static uint64_t up(uint64_t v) { return (v + MIB - 1) / MIB * MIB; }
 static uint64_t down(uint64_t v) { return v / MIB * MIB; }
 static bool one_part(const WriteAsk *a) {
-    return a->op == WRITE_CLONE_PART || a->op == WRITE_RESTORE_PART || a->op == WRITE_EDIT || a->op == WRITE_SERIAL || a->op == WRITE_FAT32 ||
+    return a->op == WRITE_CLONE_PART || a->op == WRITE_RESTORE_PART || a->op == WRITE_EDIT || a->op == WRITE_SERIAL || a->op == WRITE_FAT32 || a->op == WRITE_LOGICAL ||
            (a->op == WRITE_ERASE && a->erase.what == ERASE_PART) || (a->op == WRITE_FIX && write_fix_part(a->fix.what));
 }
 bool write_one_part(const WriteAsk *a) { return one_part(a); }
@@ -126,7 +127,7 @@ bool write_ask_image(WriteAsk *a, const ImageInfo *i, const char *password, int 
 
 bool write_is_edit(WriteOp op) { return op >= WRITE_EDIT && op < WRITE_OPS; }
 static bool diff_ci(const char *a, const char *b) { return !is_fs(a, b); }
-static bool edits_part(const WriteAsk *a) { return a->op == WRITE_FIX || a->op == WRITE_EDIT || a->op == WRITE_SERIAL || a->op == WRITE_FAT32; }
+static bool edits_part(const WriteAsk *a) { return a->op == WRITE_FIX || a->op == WRITE_LOGICAL || a->op == WRITE_EDIT || a->op == WRITE_SERIAL || a->op == WRITE_FAT32; }
 
 static const struct { const char *guid, *mbr, *name; } types[] = {
     { "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7", "0x07", "Files" },
@@ -198,6 +199,7 @@ void write_ask_edit(WriteAsk *a, WriteOp op, const DiskInfo *d, int part) {
         a->into = part;
         a->place = d->parts[i].start;
         a->room = d->parts[i].length;
+        a->edit.to_logical = !d->parts[i].logical;
         snprintf(a->edit.was.type, sizeof a->edit.was.type, "%s", d->parts[i].type);
         snprintf(a->edit.was.name, sizeof a->edit.was.name, "%s", d->parts[i].name);
         snprintf(a->edit.label, sizeof a->edit.label, "%.11s", d->parts[i].label);
@@ -349,6 +351,7 @@ static bool edit_wrong(const WriteAsk *a, char *why, size_t cap) {
     else if (a->op == WRITE_EDIT && units(e->now.name) > 36) snprintf(why, cap, "The name can have at most 36 characters.");
     else if (a->op == WRITE_EDIT && e->mbr && e->now.hidden != e->was.hidden && diff_ci(e->now.type, e->was.type)) snprintf(why, cap, "Change the type or hide the partition, not both at once.");
     else if (a->op == WRITE_EDIT && e->known && !e->new_guid && same_values(&e->was, &e->now)) snprintf(why, cap, "Nothing is different yet.");
+    else if (a->op == WRITE_LOGICAL && !e->mbr) snprintf(why, cap, "A GPT disk has no logical partitions, and it doesn't need them.");
     else if (a->op == WRITE_SERIAL && !serial_ok(e->serial)) snprintf(why, cap, "A serial number has 8, 16 or 32 digits, from 0 to 9 and A to F.");
     else if (a->op == WRITE_LAYOUT && e->layout == LAYOUT_SAVED && !a->file[0]) snprintf(why, cap, "Choose the file with the layout.");
     else if (a->op == WRITE_LAYOUT && e->layout == LAYOUT_EQUAL && (e->count < 2 || e->count > (e->mbr ? 4 : 16))) snprintf(why, cap, e->mbr ? "An MBR disk can have 2 to 4 equal partitions." : "Choose 2 to 16 partitions.");
@@ -368,11 +371,20 @@ const char *write_target_no(const WriteAsk *a, const DiskInfo *d) {
     if (d->health.level == DISK_HEALTH_FAILING) return "It's failing";
     if (!d->serial[0] && !d->guid[0]) return "It has no serial number";
     if (disk_can(d, NULL, DISK_OP_SETUP) != DISK_CAN) return "Conqueror can't write to it";
-    if (a->sector && d->sector != a->sector) return "Another sector size";
+    if (a->sector && d->sector != a->sector) {                    /* the writer makes a new table for the other sectors, but not one with logical partitions */
+        bool can = has_layout(a) && a->n && a->style != DISK_BLANK && !write_fixed(a) && (d->sector == 512 || d->sector == 4096) && (a->sector == 512 || a->sector == 4096);
+        if (!can) return "Another sector size";
+    }
+    if (a->n_targets && a->sector && !write_has_target(a, d) && d->sector != a->target[0]->sector) return "Another sector size than the first one";
     if (one_part(a) && no_table(d)) return "It has no partition table";
     if (has_layout(a) && d->size < write_least(a)) return "Too small";
     return NULL;
 }
+bool write_can_gpt(const WriteAsk *a) { return has_layout(a) && a->style == DISK_MBR && a->n > 0; }
+/* A disk with sectors of 4096 bytes needs another NTFS and exFAT than one with 512, and Conqueror has no safe way to make it. */
+static bool sector_bound(const char *fs) { return is_fs(fs, "NTFS") || is_fs(fs, "exFAT") || is_fs(fs, "ReFS"); }
+bool write_other_sector(const WriteAsk *a) { return has_layout(a) && a->n_targets && a->sector && a->target[0]->sector != a->sector; }
+bool write_fixed(const WriteAsk *a) { return a->fixed && !(a->gpt && write_can_gpt(a)); }
 bool write_has_target(const WriteAsk *a, const DiskInfo *d) {
     for (int i = 0; i < a->n_targets; i++) if (same_disk(a->target[i], d)) return true;
     return false;
@@ -405,12 +417,13 @@ void write_place(WriteAsk *a, uint64_t start, uint64_t length, int into) {
 uint64_t write_room(const WriteAsk *a) {
     uint64_t size = 0;
     for (int i = 0; i < a->n_targets; i++) if (!i || a->target[i]->size < size) size = a->target[i]->size;
+    if (a->gpt && a->efi && write_can_gpt(a)) size = size > EFI ? size - EFI : 0;      /* the new partition is behind the others */
     return size > 2 * MIB ? down(size - MIB) : 0;                 /* the last MiB has the second GPT */
 }
 uint64_t write_least(const WriteAsk *a) {
     uint64_t end = MIB;
     if (!a->n || a->style == DISK_BLANK) return a->size;
-    if (a->fixed) {
+    if (write_fixed(a)) {
         for (int i = 0; i < a->n; i++) if (a->part[i].start + a->part[i].length > end) end = a->part[i].start + a->part[i].length;
         return end + MIB;
     }
@@ -418,7 +431,7 @@ uint64_t write_least(const WriteAsk *a) {
     return up(end) + MIB;
 }
 bool write_can_resize(const WriteAsk *a, int i) {
-    if (i < 0 || i >= a->n || a->fixed || !has_layout(a) || !a->part[i].on) return false;
+    if (i < 0 || i >= a->n || write_fixed(a) || !has_layout(a) || !a->part[i].on) return false;
     const char *fs = a->part[i].fs;                               /* a larger partition with a file system that can't grow helps nobody */
 #ifdef _WIN32
     return is_fs(fs, "NTFS") || (a->part[i].min < a->part[i].length);
@@ -465,7 +478,7 @@ bool write_layout(WriteAsk *a) {
     uint64_t room = write_room(a);
     if (!room) return false;
     if (!a->n) return true;                                       /* a disk without a table goes over as it is */
-    if (a->fixed) {
+    if (write_fixed(a)) {
         for (int i = 0; i < a->n; i++) { a->part[i].to = a->part[i].start; a->part[i].size = a->part[i].length; }
         return write_least(a) <= room + MIB;
     }
@@ -473,7 +486,7 @@ bool write_layout(WriteAsk *a) {
     WritePart *grow = NULL;
     for (int i = 0; i < a->n; i++) {
         WritePart *p = &a->part[i];
-        p->size = p->want ? p->want < p->min ? p->min : p->want : p->length;
+        p->size = p->want ? p->want < p->min ? p->min : p->want : p->length < p->min ? p->min : p->length;
         own = own || (p->on && p->want);
         if (p->on && p->number == a->grow) grow = p;
     }
@@ -546,6 +559,8 @@ bool write_ask_wrong(const WriteAsk *a, char *why, size_t cap) {
         if (no) return say(why, cap, "%s can't be the target. %s.", name, no);
     }
     if (one_part(a) && !a->room) return say(why, cap, "Choose a place on the disk.");
+    for (int i = 0; write_other_sector(a) && i < a->n; i++) if (a->part[i].on && sector_bound(a->part[i].fs))
+        return say(why, cap, "This target has sectors of %u bytes, and the source has %u. Conqueror can't copy %s to it. Leave out %s, then copy its files.", a->target[0]->sector, a->sector, a->part[i].fs, a->part[i].label[0] ? a->part[i].label : "this partition");
     WriteAsk *t = malloc(sizeof *t);                              /* the layout changes only places: a flat copy is enough */
     if (!t) return say(why, cap, "Not enough memory.");
     *t = *a;
@@ -684,7 +699,8 @@ static void add_edit(Buf *b, const WriteAsk *a) {
             add(b, "%s%s%s]}", ro && !y->read_only ? "\"read_only\"" : "", both ? "," : "", rq && !y->required ? "\"required\"" : "");
         }
         add(b, "}]");
-    } else if (a->op == WRITE_SERIAL) add(b, ",\"number\":%d,\"start\":%llu,\"serial\":\"%s\"", e->number, (unsigned long long)a->place, e->serial[0] ? e->serial : "new");
+    } else if (a->op == WRITE_LOGICAL) add(b, ",\"number\":%d,\"start\":%llu,\"to\":\"%s\"", e->number, (unsigned long long)a->place, e->to_logical ? "logical" : "primary");
+    else if (a->op == WRITE_SERIAL) add(b, ",\"number\":%d,\"start\":%llu,\"serial\":\"%s\"", e->number, (unsigned long long)a->place, e->serial[0] ? e->serial : "new");
     else if (a->op == WRITE_CLEAR) add(b, ",\"style\":\"%s\"", e->none ? "none" : e->mbr ? "mbr" : "gpt");
     else if (a->op == WRITE_FAT32) {
         add(b, ",\"number\":%d,\"start\":%llu,\"cluster\":%d,\"full\":%s", e->number, (unsigned long long)a->place, e->cluster, e->full ? "true" : "false");
@@ -731,7 +747,7 @@ char *write_ask_json(const WriteAsk *a) {
         for (int i = 0; i < a->n_snap; i++) { add(&b, "%s{\"number\":%d,\"path\":", i ? "," : "", a->snap[i].number); add_owned(&b, image_quote(a->snap[i].path)); add(&b, "}"); }
         add(&b, "]");
     }
-    if (one_part(a) || (has_layout(a) && a->n && !a->fixed)) {
+    if (one_part(a) || (has_layout(a) && a->n && !write_fixed(a))) {
         bool first = true;
         add(&b, ",\"parts\":[");
         for (int i = 0; i < a->n; i++) {
@@ -747,6 +763,7 @@ char *write_ask_json(const WriteAsk *a) {
     if (a->new_ids) add(&b, ",\"new_ids\":true");
     if (a->delta) add(&b, ",\"delta\":true");
     if (a->skip_bad) add(&b, ",\"skip_bad\":true");
+    if (a->gpt && write_can_gpt(a)) add(&b, a->efi ? ",\"style\":\"gpt\",\"efi\":%llu" : ",\"style\":\"gpt\"", (unsigned long long)EFI);
     add(&b, "}}");
     if (b.bad) { if (b.s) memset(b.s, 0, b.n); free(b.s); return NULL; }
     return b.s;
@@ -784,7 +801,7 @@ DiskInfo *write_after(const WriteAsk *a) {
     free(old);
     d->parts = now;
     d->n_parts = n;
-    if (has_layout(a)) d->style = a->style;
+    if (has_layout(a)) d->style = a->gpt && write_can_gpt(a) ? DISK_GPT : a->style;
     if (erased) d->style = DISK_BLANK;
     return d;
 }
@@ -853,13 +870,13 @@ void write_check_text(const WriteCheck *c, char *out, size_t cap) {
         { "twice", "The same disk is in the list two times.", false },
         { "unique", "Two disks look the same. Disconnect one of them, then check again.", false },
         { "read_only", "The target is read-only.", false },
-        { "sector", "The disks have different sector sizes. Conqueror can't copy between them.", false },
+        { "sector", "", true },
         { "mounted", "", true },
         { "size", "The target is too small.", false },
         { "same_ids", "The copy gets the same disk ID as the source. Don't connect both at the same time, or turn on \"New IDs\".", false },
-        { "boot", "With new IDs, a system on the copy may not start.", false },
+        { "boot", "", true },
         { "number", "This partition isn't on the disk anymore. Read the disks again.", false },
-        { "style", "The partition table of this disk can't have this value.", false },
+        { "style", "", true },
         { "guid_used", "Another partition has this ID.", false },
         { "active", "Only a primary partition can be active.", false },
         { "serial_form", "NTFS needs 16 digits, FAT32 and exFAT need 8, and ext4 needs 32.", false },
@@ -936,7 +953,8 @@ void write_end_text(const WriteEnd *e, const WriteAsk *a, char *out, size_t cap)
     }
     if (a->op == WRITE_TABLE) { snprintf(out, cap, "The partition table is back."); return; }
     if (write_is_edit(a->op)) {
-        static const char *const t[] = { "The partition has its new values.", "The drive has its new serial number.", "The disk has no partitions.", "The partitions are ready.", "The drive is ready.", "", "", "" };
+        static const char *const t[] = { "The partition has its new values.", "The drive has its new serial number.", "The disk has no partitions.", "The partitions are ready.", "The drive is ready.", "", "", "", "" };
+        if (a->op == WRITE_LOGICAL && e->good) { snprintf(out, cap, a->edit.to_logical ? "The partition is a logical one, with all its files." : "The partition is a primary one, with all its files."); return; }
         if (a->op == WRITE_ERASE) { erase_end(e, a, out, cap); return; }
         if (a->op == WRITE_MEDIA && e->good) {
             bool pi = a->media.info.kind == MEDIA_PI;

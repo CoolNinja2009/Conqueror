@@ -206,7 +206,7 @@ TEST(targets) {
     CHECK(!write_target_no(&a, &t) && write_target_no(&a, &s));
     t.system = true; CHECK(write_target_no(&a, &t)); t.system = false;
     t.read_only = true; CHECK(write_target_no(&a, &t)); t.read_only = false;
-    t.sector = 4096; CHECK(write_target_no(&a, &t)); t.sector = 512;
+    t.sector = 520; CHECK(write_target_no(&a, &t)); t.sector = 512;
     t.error = 5; CHECK(write_target_no(&a, &t)); t.error = 0;
     t.serial[0] = t.guid[0] = 0; CHECK(write_target_no(&a, &t));
     a.op = WRITE_COMPARE;                             /* a comparison only reads */
@@ -533,6 +533,79 @@ TEST(media) {
     CHECK(!a.media.password[0]);
 }
 
+TEST(logical) {
+    static WriteAsk a;
+    char why[200];
+    WriteEnd e = { .good = 1 };
+    DiskInfo d = disk(3, 100 * GIB);
+    d.parts = parts;
+    d.n_parts = 2;
+    parts[0] = part(1, MIB, 50 * GIB, "NTFS", GIB);
+    parts[1] = part(5, 60 * GIB, 10 * GIB, "NTFS", GIB);
+    write_ask_edit(&a, WRITE_LOGICAL, &d, 1);
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "GPT"));
+    d.style = DISK_MBR;
+    parts[1].logical = true;
+    write_ask_edit(&a, WRITE_LOGICAL, &d, 1);
+    CHECK(write_one_part(&a) && !write_ask_wrong(&a, why, sizeof why) && json_has(&a, "\"op\":\"logical\"") && json_has(&a, "\"number\":1,\"start\":1048576,\"to\":\"logical\"}"));
+    CHECK(!write_after(&a));
+    write_end_text(&e, &a, why, sizeof why);
+    CHECK_STR(why, "The partition is a logical one, with all its files.");
+    write_ask_edit(&a, WRITE_LOGICAL, &d, 5);
+    CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "\"number\":5,\"start\":64424509440,\"to\":\"primary\"}"));
+    write_ask_free(&a);
+}
+
+TEST(copy_as_gpt) {
+    static WriteAsk a;
+    char why[400];
+    DiskInfo d = source(), t = disk(2, 100 * GIB), big = disk(4, 200 * GIB);
+    write_ask_init(&a, WRITE_CLONE);
+    write_ask_disk(&a, &d, 0);
+    CHECK(!write_can_gpt(&a));
+    a.gpt = a.efi = true;
+    write_target(&a, &t, true);
+    CHECK(json_has(&a, "\"check\":true}}"));                        /* a GPT disk is one already */
+    a.gpt = a.efi = false;
+
+    d.style = DISK_MBR;
+    parts[3].logical = true;
+    write_ask_disk(&a, &d, 0);
+    write_target(&a, &t, true);
+    CHECK(write_can_gpt(&a) && write_fixed(&a) && !json_has(&a, "\"parts\"") && json_has(&a, "\"check\":true}}"));
+    a.gpt = true;
+    CHECK(!write_fixed(&a) && write_layout(&a) && sound(&a) && json_has(&a, "\"parts\"") && json_has(&a, "\"style\":\"gpt\"}") && !json_has(&a, "efi"));
+    uint64_t room = write_room(&a);
+    a.efi = true;
+    CHECK(room - write_room(&a) == 260 * MIB && write_layout(&a) && sound(&a) && json_has(&a, "\"style\":\"gpt\",\"efi\":272629760}"));
+    DiskInfo *after = write_after(&a);
+    CHECK(after && after->style == DISK_GPT);
+    disk_info_free(after);
+    CHECK(!write_ask_wrong(&a, why, sizeof why));
+
+    /* a target with sectors of 4096 bytes: not with logical partitions, and not for NTFS and exFAT */
+    big.sector = 4096;
+    write_ask_disk(&a, &d, 0);
+    a.gpt = a.efi = false;
+    CHECK(write_target_no(&a, &big) != NULL);
+    a.gpt = true;
+    CHECK(!write_target_no(&a, &big));
+    write_target(&a, &big, true);
+    CHECK(a.n_targets == 1 && write_other_sector(&a) && write_ask_wrong(&a, why, sizeof why) && strstr(why, "NTFS"));
+    a.part[1].on = false;
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "exFAT"));
+    a.part[3].on = false;
+    CHECK(!write_ask_wrong(&a, why, sizeof why));
+    CHECK(write_target_no(&a, &t) != NULL);                    /* one job has one sector size */
+    big.sector = 520;
+    CHECK(write_target_no(&a, &big) != NULL);
+    write_ask_init(&a, WRITE_CLONE_PART);
+    write_ask_disk(&a, &d, 1);
+    big.sector = 4096;
+    CHECK(write_target_no(&a, &big) != NULL);
+    write_ask_free(&a);
+}
+
 TEST(edits) {
     static WriteAsk a;
     char why[200];
@@ -655,5 +728,7 @@ int main(void) {
     RUN(too_many_partitions);
     RUN(images);
     RUN(plan_and_end);
+    RUN(logical);
+    RUN(copy_as_gpt);
     return TEST_EXIT();
 }

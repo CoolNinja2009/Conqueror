@@ -661,6 +661,8 @@ static const CmdDef table[] = {
       "Unlocks or locks a drive, turns BitLocker on or off, and shows the recovery key.", "", IC_LOCK, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_VALUES_EDIT, "disks", "part", "Partition values",
       "Changes the type, the name and the marks of a partition, or hides it.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_LOGICAL, "disks", "logical", "Primary or logical partition",
+      "Changes a primary partition of an MBR disk to a logical one, or back. The files stay.", "", IC_TILES, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_SERIAL, "disks", "serial", "Serial number of a drive",
       "Gives a drive a new serial number. Its files don't change.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_FAT32, "disks", "fat32", "Format with FAT32",
@@ -1400,7 +1402,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_DISKS_CONTINUE: case UC_DISKS_TOOLS: case UC_DISKS_FACTS: case UC_DISKS_TABLE: case UC_DISKS_BOOT: case UC_DISKS_SECTORS: case UC_DISKS_MAP:
     case UC_DISKS_SECTOR: case UC_DISKS_STARTS: case UC_DISKS_PCSTART: case UC_DISKS_POOLS: case UC_DISKS_PROGRAMS: case UC_DISKS_LARGEST: case UC_DISKS_CLEAN: case UC_DISKS_SCAN: case UC_DISKS_SPEED:
     case UC_DISKS_VALUES: case UC_DISKS_SELFTEST: case UC_DISKS_CHECK: case UC_DISKS_EVENTS: case UC_DISKS_REPORT: case UC_DISKS_HISTORY: case UC_DISKS_LOG: case UC_DISKS_PLANNED:
-    case UC_DISKS_TRIM: case UC_DISKS_STATE: case UC_DISKS_FOLDER: case UC_DISKS_LEVELS: case UC_DISKS_PARK: case UC_DISKS_DEFRAG: case UC_DISKS_CACHE: case UC_DISKS_COMPRESS: case UC_DISKS_KEEPS: case UC_DISKS_DEVDRIVE: case UC_DISKS_BITLOCKER: case UC_DISKS_FILES: case UC_DISKS_VALUES_EDIT: case UC_DISKS_SERIAL: case UC_DISKS_FAT32:
+    case UC_DISKS_TRIM: case UC_DISKS_STATE: case UC_DISKS_FOLDER: case UC_DISKS_LEVELS: case UC_DISKS_PARK: case UC_DISKS_DEFRAG: case UC_DISKS_CACHE: case UC_DISKS_COMPRESS: case UC_DISKS_KEEPS: case UC_DISKS_DEVDRIVE: case UC_DISKS_BITLOCKER: case UC_DISKS_FILES: case UC_DISKS_VALUES_EDIT: case UC_DISKS_SERIAL: case UC_DISKS_LOGICAL: case UC_DISKS_FAT32:
     case UC_DISKS_WIPE_SPACE: case UC_DISKS_RECOVER: case UC_DISKS_RESCUE: case UC_DISKS_FIX: case UC_DISKS_ERASE: case UC_DISKS_CLEAR: case UC_DISKS_LAYOUT: case UC_DISKS_MOVE: case UC_DISKS_SPLIT: case UC_DISKS_MERGE: case UC_DISKS_REPAIR: case UC_DISKS_CLUSTER: case UC_DISKS_CONVERT_FS: case UC_DISKS_CONVERT: case UC_DISKS_COPIES: case UC_DISKS_IMAGES: case UC_DISKS_BACKUPS: {
         char drive[ADDR_MAX * 3] = "";
         if (paths && n == 1) u8_from_w(drive, sizeof drive, paths[0], -1);

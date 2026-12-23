@@ -50,7 +50,7 @@ static struct {
 } S;
 
 static const char *const titles[] = { "Clone a disk", "Clone a partition", "Restore an image", "Restore a partition", "Compare disks", "Restore the partition table",
-    "Partition values", "Serial number", "Remove all partitions", "New layout", "Format with FAT32", "Erase", "Start stick", "Repair damage" };
+    "Partition values", "Serial number", "Remove all partitions", "New layout", "Format with FAT32", "Erase", "Start stick", "Repair damage", "Primary or logical" };
 _Static_assert(countof(titles) == WRITE_OPS, "each operation has a title");
 
 static void check_go(void);
@@ -641,7 +641,7 @@ static void parts_body(void) {
     bare_column(.width = BARE_GROW, .gap = 8) {
         head_of("Partitions");
         if (S.a.n_targets && write_layout(&S.a)) layout_bar();
-        if (S.a.fixed) { note("This disk has logical partitions, so all partitions keep their place and size."); return; }
+        if (write_fixed(&S.a)) { note("This disk has logical partitions, so all partitions keep their place and size."); return; }
         bare_column(.width = BARE_GROW, .gap = 0) for (int i = 0; i < S.a.n; i++) {
             WritePart *p = &S.a.part[i];
             char line[400], z[32], to[32];
@@ -660,9 +660,30 @@ static void parts_body(void) {
     }
 }
 
+/* The kind of the table on the target. Only an MBR disk has a choice: Conqueror has no safe way for a GPT disk to an MBR copy. */
+static void style_body(void) {
+    if (!write_can_gpt(&S.a)) return;
+    bool was = S.a.gpt, efi = S.a.efi, has = false;
+    for (int i = 0; S.a.disk && i < S.a.disk->n_parts; i++) has = has || S.a.disk->parts[i].kind == DISK_PART_EFI;
+    bare_column(.width = BARE_GROW, .gap = 7) {
+        head_of("Partition table of the copy");
+        bare_row(.width = BARE_GROW, .gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "Partition table of the copy" }) {
+            if (dk_chip(BARE_ID("cl_same"), "MBR, as it is", "MBR, as it is", !S.a.gpt, true, 0)) S.a.gpt = S.a.efi = false;
+            if (dk_chip(BARE_ID("cl_gpt"), "GPT", "GPT", S.a.gpt, true, 0)) S.a.gpt = true;
+        }
+        if (S.a.gpt) note("For disks above 2 TB and new PCs. A PC starts from the copy only with UEFI.");
+        if (S.a.gpt && !has) dk_check(BARE_ID("cl_efi"), "Add an empty partition for start files (260 MB)", &S.a.efi);
+    }
+    if (was == S.a.gpt && efi == S.a.efi) return;
+    S.error[0] = 0;
+    for (int k = 0; k < S.a.n; k++) { S.a.part[k].want = 0; if (write_fixed(&S.a)) S.a.part[k].on = true; }
+    write_layout(&S.a);
+}
+
 static void options_body(void) {
     if (ui_button(BARE_ID("cl_more"), S.more ? IC_CHEVRON_U : IC_CHEVRON_D, S.more ? "Fewer options" : "More options", true, false).clicked) S.more = !S.more;
     if (!S.more) return;
+    style_body();
     bare_column(.width = BARE_GROW, .gap = 2) {
         bool check = !S.a.no_check;
         dk_check(BARE_ID("cl_check"), "Read the target again and check it at the end", &check);
@@ -740,7 +761,7 @@ static void words_body(void) {
 }
 
 static const char *start_word(void) {
-    static const char *const t[] = { "Change", "Change", "Remove all", "Make partitions", "Format", "Erase", "Write", "Repair" };
+    static const char *const t[] = { "Change", "Change", "Remove all", "Make partitions", "Format", "Erase", "Write", "Repair", "Change" };
     return edits() ? t[S.a.op - WRITE_EDIT] : restores() || S.a.op == WRITE_TABLE ? "Restore" : "Clone";
 }
 static const char *phase_word(void) {

@@ -8,7 +8,7 @@
 
 enum { WRITE_PARTS = 128, WRITE_TARGETS = 8 };
 typedef enum WriteOp { WRITE_CLONE = 0, WRITE_CLONE_PART, WRITE_RESTORE, WRITE_RESTORE_PART, WRITE_COMPARE, WRITE_TABLE,
-    WRITE_EDIT, WRITE_SERIAL, WRITE_CLEAR, WRITE_LAYOUT, WRITE_FAT32, WRITE_ERASE, WRITE_MEDIA, WRITE_FIX, WRITE_OPS } WriteOp;
+    WRITE_EDIT, WRITE_SERIAL, WRITE_CLEAR, WRITE_LAYOUT, WRITE_FAT32, WRITE_ERASE, WRITE_MEDIA, WRITE_FIX, WRITE_LOGICAL, WRITE_OPS } WriteOp;
 extern const char *const write_op_word[WRITE_OPS];
 
 typedef struct WritePart {
@@ -28,6 +28,7 @@ typedef struct WriteEdit {
     int number;                    /* the partition */
     bool known;                    /* `was` has the values of the disk */
     WriteValues was, now;
+    bool to_logical;               /* WRITE_LOGICAL: a primary partition becomes a logical one. Else back */
     bool new_guid;
     char serial[40];               /* "": a new one */
     bool mbr;                      /* the style of a clear and a layout */
@@ -90,6 +91,7 @@ typedef struct WriteAsk {
     int into;                      /* the number of the partition that is there, 0: free space */
     int grow;                      /* the number of the partition that gets the rest, 0: none */
     bool all, clean, new_ids, no_check, delta, skip_bad, eject;
+    bool gpt, efi;                 /* an MBR disk becomes a GPT disk on the target. efi: with a new and empty partition for the start files */
     ImageSnap snap[32]; int n_snap;
     WriteEdit edit;
     WriteErase erase;
@@ -106,6 +108,9 @@ bool write_is_edit(WriteOp op);                                        /* it has
 void write_ask_edit(WriteAsk *a, WriteOp op, const DiskInfo *d, int part);
 void write_ask_fix(WriteAsk *a, WriteFix what, const DiskInfo *d, int part);
 void write_ask_lost(WriteAsk *a, const DiskInfo *d, uint64_t start, uint64_t length, const char *fs, const char *label);      /* a lost partition goes back into the table */
+bool write_can_gpt(const WriteAsk *a);                                 /* the source is an MBR disk, so its copy can be a GPT disk */
+bool write_fixed(const WriteAsk *a);                                   /* logical partitions keep their places. Not in a GPT copy: it has none */
+bool write_other_sector(const WriteAsk *a);                            /* the target has another sector size than the source */
 bool write_fix_part(WriteFix what);                                    /* it repairs one partition */
 /* NULL: this repair can help here. Else why not. p: the selected partition or NULL. */
 const char *write_fix_no(WriteFix what, const DiskInfo *d, const DiskPartInfo *p);

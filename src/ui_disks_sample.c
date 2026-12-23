@@ -341,8 +341,8 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
         const char *what = args ? args : "";
         erase_plan = strstr(what, "\"op\":\"erase\"") != NULL;
         bool layout = strstr(what, "\"op\":\"layout\"") != NULL, fix = strstr(what, "\"undo\"") != NULL;
-        if (layout || fix || strstr(what, "\"op\":\"edit\"") || strstr(what, "\"op\":\"serial\"") || strstr(what, "\"op\":\"clear\"") || strstr(what, "\"op\":\"format_fat32\"") || strstr(what, "\"op\":\"erase\"") || strstr(what, "\"op\":\"media_")) {      /* ui_disks_edit.c */
-            bool keeps = fix || strstr(what, "\"op\":\"edit\"") || strstr(what, "\"op\":\"serial\"");
+        if (layout || fix || strstr(what, "\"op\":\"edit\"") || strstr(what, "\"op\":\"serial\"") || strstr(what, "\"op\":\"logical\"") || strstr(what, "\"op\":\"clear\"") || strstr(what, "\"op\":\"format_fat32\"") || strstr(what, "\"op\":\"erase\"") || strstr(what, "\"op\":\"media_")) {      /* ui_disks_edit.c */
+            bool keeps = fix || strstr(what, "\"op\":\"logical\"") || strstr(what, "\"op\":\"edit\"") || strstr(what, "\"op\":\"serial\"");
             line(&l, "{\"event\":\"done\",\"write\":1,\"can_apply\":true,\"battery\":-1,\"plan\":{\"loses_data\":%s,\"min\":0,\"steps\":[],\"parts\":[%s],\"checks\":[{\"id\":\"read_only\",\"status\":\"ok\"},{\"id\":\"table\",\"status\":\"ok\"}]}}",
                  keeps ? "false" : "true", layout ? "{\"target\":0,\"from\":0,\"number\":1,\"start\":1048576,\"length\":64019759104,\"min\":0}" : "");
         } else
