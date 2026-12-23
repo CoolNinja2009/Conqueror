@@ -326,10 +326,14 @@ TEST(folder_search_cancel) {
     EdFind *f = edfind_start(&spec, NULL, NULL, err, (int)sizeof err);
     CHECK(f != NULL);
     if (!f) return;
-    Sleep(150);
+    /* Wait for the worker to reach a slow line. A fixed time is too short on a busy computer. */
     EdFindProgress pr;
-    edfind_progress(f, &pr);
-    CHECK(!pr.done);
+    DWORD start = GetTickCount();
+    do {
+        Sleep(20);
+        edfind_progress(f, &pr);
+    } while (!pr.done && !pr.slow_lines && GetTickCount() - start < 20000);
+    CHECK(!pr.done && pr.slow_lines > 0);
     DWORD t0 = GetTickCount();
     edfind_cancel(f);
     CHECK(edfind_wait(f, 5000));
