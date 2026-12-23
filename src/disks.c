@@ -291,6 +291,7 @@ DiskWhyNot disk_can(const DiskInfo *d, const DiskSeg *seg, DiskOp op) {
 
     bool reads = op == DISK_OP_BACKUP || op == DISK_OP_CLONE;
     if ((d->read_only || d->offline) && !reads) return DISK_NOT_READONLY;
+    if (d->health.level == DISK_HEALTH_FAILING && !reads && op != DISK_OP_LETTER && op != DISK_OP_RESUME) return DISK_NOT_HEALTH;
     if (op != DISK_OP_RESUME && any_part(d, true, false)) return DISK_NOT_MOVING;
     if (system_disk(d) && op != DISK_OP_LABEL && !reads && op != DISK_OP_ALLOCATE && op != DISK_OP_RESUME)
         return p && p->system ? DISK_NOT_BOOT : DISK_NOT_SYSTEM;

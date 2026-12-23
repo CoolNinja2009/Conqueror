@@ -466,6 +466,7 @@ bool wd_can(DiskWhyNot why, WdErr *e) {
     case DISK_NOT_KIND: return wd_fail(e, "check", "This kind of partition stays as it is.");
     case DISK_NOT_ROOM: return wd_fail(e, "check", "The disk has no room for this.");
     case DISK_NOT_READONLY: return wd_fail(e, "check", "The disk is read-only or offline.");
+    case DISK_NOT_HEALTH: return wd_fail(e, "check", "The disk is failing. A change can be its last work.");
     case DISK_NOT_IDENTITY: return wd_fail(e, "identity", "The disk has no serial number and no GUID, so another disk can look the same.");
     case DISK_NOT_MOVING: return wd_fail(e, "busy", "An interrupted job has to continue first.");
     default: return wd_fail(e, "unsupported", "The engine can't do this here.");

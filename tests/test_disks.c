@@ -223,6 +223,10 @@ TEST(what_a_user_can_do) {
     DiskSeg s = seg_of(&stick);
     CHECK(disk_can(&u, &s, DISK_OP_FORMAT) == DISK_NOT_IDENTITY);
     CHECK(disk_can(&u, &s, DISK_OP_DELETE) == DISK_NOT_IDENTITY);
+    DiskInfo bad = g;                                        /* rule 17: a failing disk permits only what reads it */
+    bad.health.level = DISK_HEALTH_FAILING;
+    CHECK(disk_can(&bad, &a, DISK_OP_FORMAT) == DISK_NOT_HEALTH && disk_can(&bad, NULL, DISK_OP_SETUP) == DISK_NOT_HEALTH && disk_can(&bad, &a, DISK_OP_RESIZE) == DISK_NOT_HEALTH);
+    CHECK(disk_can(&bad, &a, DISK_OP_BACKUP) != DISK_NOT_HEALTH && disk_can(&bad, NULL, DISK_OP_CLONE) != DISK_NOT_HEALTH);
     CHECK(disk_can(&u, NULL, DISK_OP_SETUP) == DISK_CAN);
     CHECK(disk_can(&u, &s, DISK_OP_LABEL) == DISK_CAN);
     CHECK(disk_can(&u, &s, DISK_OP_RESIZE) == DISK_NOT_FS);      /* NTFS only on Windows; FAT32 nowhere */

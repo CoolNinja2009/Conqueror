@@ -33,7 +33,8 @@ DiskSeg *disk_segments(const DiskInfo *d, float width, float min_w, float gap, i
 /* Why the user cannot do this. DISK_CAN: they can. The view has one text for each. */
 typedef enum DiskWhyNot {
     DISK_CAN = 0, DISK_NOT_SYSTEM, DISK_NOT_BOOT, DISK_NOT_LOCKED, DISK_NOT_STYLE, DISK_NOT_FS, DISK_NOT_KIND, DISK_NOT_ROOM,
-    DISK_NOT_READONLY, DISK_NOT_IDENTITY, DISK_NOT_MOVING, DISK_NOT_ENGINE, DISK_NOT_HERE
+    DISK_NOT_READONLY, DISK_NOT_IDENTITY, DISK_NOT_MOVING, DISK_NOT_ENGINE, DISK_NOT_HERE,
+    DISK_NOT_HEALTH            /* a failing disk: each write can be its last work */
 } DiskWhyNot;
 /* seg NULL: the full disk. The rules of docs/notes/disks-protocol.md; the engine examines all of them again. */
 DiskWhyNot disk_can(const DiskInfo *d, const DiskSeg *seg, DiskOp op);

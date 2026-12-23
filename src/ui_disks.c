@@ -372,6 +372,7 @@ static void why_text(DiskWhyNot w, const DiskInfo *d, const DiskPartInfo *p, Dis
         s = op == DISK_OP_ALLOCATE ? "No other partition on this disk has space to give." : "There isn't enough space for this.";
         break;
     case DISK_NOT_READONLY: s = d->offline ? "This disk is offline." : "This disk is read-only."; break;
+    case DISK_NOT_HEALTH: s = "This disk is failing, and each change can be its last work. Copy your files, or save an image."; break;
     case DISK_NOT_IDENTITY: s = "This disk has no serial number, so a mix-up is possible. You can only set it up."; break;
     case DISK_NOT_MOVING: s = "A job on this disk didn't finish. Continue it first."; break;
     case DISK_NOT_ENGINE: if (d->error || !d->size) s = "Conqueror can't read this disk, so it can't change it."; break;

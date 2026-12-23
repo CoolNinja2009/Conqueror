@@ -156,7 +156,7 @@ Say "snapshot", not "shadow copy".
 |---|---|
 | Titles | Clone a disk, Clone a partition, Restore an image, Restore a partition, Compare disks |
 | Groups | From, To, With (a comparison), Partitions, Place (one partition) |
-| A disk that can't be the target | This PC runs from it · Read-only · Too small · Another sector size · It has no serial number · It has no partition table · Couldn't read this disk |
+| A disk that can't be the target | This PC runs from it · Read-only · Too small · Another sector size · It has no serial number · It has no partition table · It's failing · Couldn't read this disk |
 | Sizes | Drag the edge of a partition to change its size. |
 | Logical partitions | This disk has logical partitions, so all partitions keep their place and size. |
 | Options | Read the target again and check it at the end · New IDs, so both disks can stay connected · Include empty space, for a later recovery of deleted files · Erase the empty space of the target, so no old files stay there · Go on when a part can't be read |

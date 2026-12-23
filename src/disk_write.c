@@ -123,6 +123,7 @@ const char *write_target_no(const WriteAsk *a, const DiskInfo *d) {
     if (a->op == WRITE_COMPARE) return NULL;
     if (d->system) return "This PC runs from it";
     if (d->read_only || d->offline) return "Read-only";
+    if (d->health.level == DISK_HEALTH_FAILING) return "It's failing";
     if (!d->serial[0] && !d->guid[0]) return "It has no serial number";
     if (disk_can(d, NULL, DISK_OP_SETUP) != DISK_CAN) return "Conqueror can't write to it";
     if (a->sector && d->sector != a->sector) return "Another sector size";
