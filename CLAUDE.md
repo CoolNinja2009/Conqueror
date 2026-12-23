@@ -95,7 +95,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
 - **Default file manager.** An opt-in setting that opens folders in Conqueror in place of Explorer
   (`ConquerorOpen.exe`). It is off in the app until the user sets it, the installer offers it, and one click turns it off. "Show in folder" of other apps
   selects the file in Conqueror.
-- **Clean (`:clean [folder]`).** Ravager finds caches, build output and old files. Five levels (Surface, Mid-level, Deep, Extreme, All; keys 1 to 5),
+- **Clean (`:clean [folder]`).** Ravager finds caches, build output and old files. Five levels (Surface, Mid-level, Deep, Extreme, All; keys 1 to 5; a level marks all that it shows),
   search, sort, Group by (category, app, drive, project, level), right-click menus, "Why is it here?" and keys. A dry run and a
   confirmation sheet come first. Items go to the Recycle Bin, with Undo. Rules: `:clean safe`, `:clean auto <level>`.
   "Find space to clean here" is in the right-click menu of a folder and of a sidebar place. Home shows "Find space" on a full drive.

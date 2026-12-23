@@ -737,6 +737,35 @@ TEST(levels_hide_and_mark) {
     clean_free(&m);
 }
 
+/* The Clean screen sets view.mark_review: a level marks all that it shows, so the button gives the size of the level. A
+ * rule does not set it (the default), and then only the safe items get a first mark. */
+TEST(level_marks_all_it_shows) {
+    CleanModel m;
+    clean_init(&m);
+    CHECK(!m.view.mark_review);
+    m.view.mark_review = true;
+    make_scan(&m);   /* c5 (50 bytes, Surface) is blocked, c6 (9000, Mid) and c7 (10, Deep) are review */
+    CHECK(m.n_marked == 6 && m.marked_size == 10010 && !m.items[4]->marked);
+    clean_set_level(&m, CLEAN_LEVEL_SURFACE);
+    CHECK(m.n_marked == 2 && m.marked_size == 600);
+    clean_set_level(&m, CLEAN_LEVEL_MID);
+    CHECK(m.n_marked == 3 && m.marked_size == 9600 && m.items[5]->marked);
+    clean_set_level(&m, CLEAN_LEVEL_DEEP);
+    CHECK(m.n_marked == 6 && m.marked_size == 10010 && m.items[6]->marked);
+    /* a mark that the user removed stays away at a deeper level; clean_mark_level gives all of them again */
+    clean_mark_item(&m, 5, false);
+    clean_set_level(&m, CLEAN_LEVEL_ALL);
+    CHECK(!m.items[5]->marked && m.n_marked == 5);
+    CHECK(clean_mark_level(&m) == 1 && m.n_marked == 6 && !m.items[4]->marked);
+    /* the setting stays through a new scan, and a hidden item arrives with no mark */
+    clean_set_level(&m, CLEAN_LEVEL_SURFACE);
+    CHECK(clean_mark_level(&m) == 0 && m.n_marked == 2);
+    clean_reset(&m);
+    make_scan(&m);
+    CHECK(m.view.mark_review && m.n_marked == 2 && !m.items[5]->marked);
+    clean_free(&m);
+}
+
 TEST(level_field_wins) {
     CleanModel m;
     clean_init(&m);
@@ -903,6 +932,7 @@ int main(void) {
     RUN(why_texts);
     RUN(level_words_and_times);
     RUN(levels_hide_and_mark);
+    RUN(level_marks_all_it_shows);
     RUN(level_field_wins);
     RUN(filter_sort_and_headings);
     RUN(history_text);

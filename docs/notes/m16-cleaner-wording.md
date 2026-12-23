@@ -23,6 +23,7 @@ The screen never says "delete". An item is "cleaned" when it is in the Recycle B
 | Scan progress, button | Cancel |
 | Scan cancelled | The scan was stopped. The list is not complete. |
 | Summary, with items | {count} items, {size}. {size} is safe to clean. |
+| Summary, items that a program uses | {count} items are in use. (They get no mark, so the button has fewer items than the list.) |
 | Summary, no item | Nothing to clean here. |
 | Some folders not read | {count} folders couldn't be read. |
 | Group heading | Safe to clean |
@@ -67,11 +68,17 @@ shows the size of its items. The keys 1 to 5 choose a level. Conqueror keeps the
 | Surface | Caches that apps rebuild on their own. |
 | Mid-level | Also package caches, old installers and crash dumps. |
 | Deep | Also the build output and the dependencies of projects. |
-| Extreme | Also virtual environments, AI models, and old or leftover items. They're unmarked under "Review first", so check each one before you clean it. |
+| Extreme | Also virtual environments, AI models, and old or leftover items. |
 | All | Everything the scan found. |
 
+- A level marks all that it shows, also the items of "Review first". So the primary button gives the size of the level.
+  An item that a program uses gets no mark. The first level is Surface, until the user chooses one.
+- While items of "Review first" have marks, the help line adds, with a warning icon: The items under "Review first" are
+  marked too, so check them before you clean.
 - A level hides items. A hidden item loses its mark, and a clean never moves it. When a level shows an item again,
-  it gets its first mark again (a safe item that no program uses).
+  it gets its first mark again. An item that stays in the list keeps the mark that the user gave or removed. A click on
+  the level that is on gives all its marks again. "Mark only the safe items" (Select) removes the review items.
+- A rule (`:clean safe`, `:clean auto`) moves only the safe items of its level, never an item of "Review first".
 - The level of an item comes from Ravager (`level`). When a line has none: shader and appcache are Surface,
   pkgcache and leftover are Mid-level, build is Deep, ai, orphan, stale and Python environments are Extreme.
 
@@ -247,6 +254,7 @@ These are the category codes of the rule pack `2026.12.6` (`ravager rules --json
 | Title | Move to Recycle Bin? |
 | Title, nothing can move | Nothing can be cleaned |
 | Body | {count} items, {size}, will move to the Recycle Bin. You can undo this. |
+| Body, with items of Review first (warning colour) | {count} items, {size}, are from "Review first". Check them before you move them. One item: {count} item, {size}, is from "Review first". Check it before you move it. |
 | Body, with kept items | {count} items, {size}, will move to the Recycle Bin. {count} items will stay. |
 | Body, with long paths | {count} folders have very long paths. Conqueror packs them before the move and unpacks them when you undo. |
 | Body, with one long path | 1 folder has a very long path. Conqueror packs it before the move and unpacks it when you undo. |

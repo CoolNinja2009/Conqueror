@@ -9,6 +9,16 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Clean: a level marks all that it shows
+- Changed: the owner expected the button to give the size of the level ("All 65.4 GB" gave "Clean 17.8 GB"). Now each level
+  marks all its items, also those of "Review first" (`CleanView.mark_review`, `clean_mark_level` in `src/clean.c`). A click on
+  the level that is on gives all its marks again. The help line and the sheet "Move to Recycle Bin?" warn about the review
+  items, and the summary gives the number of items in use. The first level is now Surface, until the user chooses one.
+  Rules (`:clean safe`, `:clean auto`) do not set `mark_review`, so they move only safe items. Also the wording note.
+- Checked: the Release build, and each of the 69 tests passes (three ctest runs in `build-m17`; the tests that do not use Clean
+  were not all built again). Captures in Liquid of a fixture: the first level, All, and the sheet. No clean was started.
+- Open: no capture in Normal. The Git strip draws over the Clean screen when the folder is in a repository (not from this change).
+
 ## 2026-12-23, claude, Milestone 22: instant files (branch `instant-files`)
 - Changed: a large copy shows all its files at once, and any program can open them before their bytes are there. New files:
   `src/instant.c`, `src/instant_helper.c`, `src/ui_instant.c`, `src/plat/plat_instant.h`, `src/plat/win/instant.c`,

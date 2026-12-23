@@ -304,8 +304,8 @@ static void clean_page(void) {
     heading("Clean");
     CARD() {   /* ui_clean.c, docs/notes/m16-cleaner-wording.md */
         static const char *const levels[] = { "Surface", "Mid-level", "Deep", "Extreme", "All" };
-        int cur = (int)db_get_int("clean.level", 4);
-        if (cur < 0 || cur > 4) cur = 4;
+        int cur = (int)db_get_int("clean.level", 0);   /* CLEAN_LEVEL_FIRST */
+        if (cur < 0 || cur > 4) cur = 0;
         int pick = choice("set_clean_level", "Level",
                           "Surface shows caches, Deep adds build output, and Extreme adds virtual environments.",
                           levels, 5, cur);
