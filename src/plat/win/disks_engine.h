@@ -45,7 +45,8 @@ typedef struct WdReq {
     DiskStyle style;              /* setup, convert */
     char file[1024];
     uint64_t offset, size;        /* size 0 for a resize: only the range */
-    int from;
+    int from;                     /* allocate, merge: the second partition. Its number alone is not sure: Windows counts again after a delete */
+    uint64_t from_start;
     uint32_t cluster;             /* format (0: Windows selects it), cluster */
     char stage[1024];             /* cluster, convert_fs to FAT32 */
     char folders[DISK_FOLDERS][256];
@@ -312,6 +313,7 @@ void wd_care_init(void (*emit)(WdBuf *), bool (*forget)(int));
 bool wd_care_start(int id, const JsonNode *request, WdErr *e);
 bool wd_care_stop(int id);                                                 /* false: this request is no care */
 void wd_care_end(void);
+bool wd_fixture_trim(int disk, const char *letter);                        /* true: a test disk, which only gets a note */
 bool wd_volume_at(WdDisk *d, const WdPartRef *p, wchar_t out[64], WdErr *e);
 bool wd_state(WdDisk *d, const WdId *want, int offline, int read_only, WdErr *e);
 

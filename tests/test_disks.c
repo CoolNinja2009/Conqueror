@@ -676,7 +676,12 @@ TEST(who_can_use_the_new_jobs) {
     CHECK(disk_can(&g, &a, DISK_OP_SPLIT) == DISK_NOT_ROOM);
     g = data_disk();
     data_parts[0].encrypted = true;
-    CHECK(disk_can(&g, &a, DISK_OP_MOVE) == DISK_NOT_ENCRYPTED && disk_can(&g, &a, DISK_OP_SPLIT) == DISK_CAN);
+    CHECK(disk_can(&g, &a, DISK_OP_MOVE) == DISK_NOT_ENCRYPTED && disk_can(&g, &a, DISK_OP_SPLIT) == DISK_NOT_ENCRYPTED);      /* the folders would come to a partition without BitLocker */
+    CHECK(disk_can(&g, &a, DISK_OP_CLUSTER) == DISK_NOT_ENCRYPTED && disk_can(&g, &a, DISK_OP_CONVERT_FS) == DISK_NOT_ENCRYPTED && disk_can(&g, &a, DISK_OP_REPAIR) == DISK_CAN);
+    data_parts[0].encrypted = false;
+    data_parts[1].encrypted = true;
+    CHECK(disk_can(&g, &a, DISK_OP_MERGE) == DISK_NOT_ENCRYPTED);                /* the files of the second one too */
+    data_parts[1].encrypted = false;
     data_parts[0].encrypted = false;
     data_parts[0].locked = true;
     for (int i = 0; i < 6; i++) CHECK(disk_can(&g, &a, on_part[i]) == DISK_NOT_LOCKED);
@@ -766,7 +771,7 @@ TEST(the_requests_of_the_new_jobs) {
     r.n_folders = DISK_FOLDERS + 1; REFUSED(r);
 
     r = (DiskRequest) { .op = DISK_OP_MERGE, .disk = &d, .part = &data_parts[0], .from = 2 };
-    ARGS(r, "{\"from\":2}");
+    ARGS(r, "{\"from\":2,\"from_start\":118112649216}");
     r.from = 1; REFUSED(r);
     r.from = 3; REFUSED(r);
 

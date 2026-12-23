@@ -115,9 +115,10 @@ static DiskList *fixture_list(uint32_t *err) {
         for (int k = 0; k < 4; k++) if (!strcmp(style, styles[k])) d->style = (DiskStyle)k;
         d->system = flag_of(j, "system");
         d->read_only = flag_of(j, "read_only");
+        d->offline = flag_of(j, "offline");
         d->usable_start = MIB;
         d->usable_end = d->size - MIB;
-        d->health.level = DISK_HEALTH_GOOD;
+        d->health.level = flag_of(j, "failing") ? DISK_HEALTH_FAILING : DISK_HEALTH_GOOD;
         d->health.celsius = 30;
         const JsonNode *parts = json_get(j, "parts");
         if (!parts || !parts->count) continue;
@@ -133,7 +134,11 @@ static DiskList *fixture_list(uint32_t *err) {
             text_of(q, "fs", p->fs, sizeof p->fs);
             text_of(q, "mount", p->mount, sizeof p->mount);
             p->system = flag_of(q, "system");
-            p->kind = DISK_PART_DATA;
+            p->locked = flag_of(q, "locked");
+            p->encrypted = p->locked || flag_of(q, "encrypted");
+            char kind[12];
+            text_of(q, "kind", kind, sizeof kind);
+            p->kind = !strcmp(kind, "efi") ? DISK_PART_EFI : !strcmp(kind, "msr") ? DISK_PART_MSR : !strcmp(kind, "recovery") ? DISK_PART_RECOVERY : DISK_PART_DATA;
         }
     }
     json_free(o);
@@ -1256,6 +1261,11 @@ bool wd_resize(WdDisk *d, const WdId *want, const WdPartRef *p, uint64_t size, W
 bool wd_volume_at(WdDisk *d, const WdPartRef *p, wchar_t out[64], WdErr *e) {
     if (wd_fixture()) { out[0] = 0; fixture_note("volume %d %d", d->number, p->number); return true; }
     return find_volume(d->number, p->start, p->length, 0, out, e) && same_volume(out, d->number, p->start, e);
+}
+
+bool wd_fixture_trim(int disk, const char *letter) {
+    if (wd_fixture()) fixture_note("trim %d %.1s", disk, letter);
+    return wd_fixture();
 }
 
 /* -1: as it is. A disk that goes offline or read-only gives its volumes back first, so no program loses a write. Windows keeps the state. */

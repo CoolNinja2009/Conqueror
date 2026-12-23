@@ -420,7 +420,7 @@ static void why_text(DiskWhyNot w, const DiskInfo *d, const DiskPartInfo *p, Dis
             "There isn't enough space for this.";
         break;
     case DISK_NOT_READONLY: s = d->offline ? "This disk is offline." : "This disk is read-only."; break;
-    case DISK_NOT_ENCRYPTED: s = "BitLocker encrypts this drive. Turn off BitLocker first."; break;
+    case DISK_NOT_ENCRYPTED: s = op == DISK_OP_MERGE && p && !p->encrypted ? "BitLocker encrypts the next drive. Turn off BitLocker first." : "BitLocker encrypts this drive. Turn off BitLocker first."; break;
     case DISK_NOT_HEALTH: s = "This disk is failing, and each change can be its last work. Copy your files, or save an image."; break;
     case DISK_NOT_IDENTITY: s = "This disk has no serial number, so a mix-up is possible. You can only set it up."; break;
     case DISK_NOT_MOVING: s = "A job on this disk didn't finish. Continue it first."; break;
@@ -440,7 +440,7 @@ bool dk_can_write(const DiskInfo *d, char *why, size_t cap) {
     why[0] = 0;
     if (left_unknown()) snprintf(why, cap, "A disk job didn't finish, and its disk isn't known. So no disk can change now.");
     else if (is_left(d)) snprintf(why, cap, "A job on this disk didn't finish. Continue it first.");
-    else if (S.open || dk_planned_runs()) snprintf(why, cap, "Another disk job is running. Wait until it finishes.");
+    else if (S.open || dk_clone_runs() || dk_planned_runs()) snprintf(why, cap, "Another disk job is running. Wait until it finishes.");
     else return !in_use(d, why, cap);
     return false;
 }

@@ -189,13 +189,13 @@ static bool args_of(const JsonNode *a, WdReq *r, WdErr *e) {
         break;
     case DISK_OP_RESIZE: names[n++] = "size"; need = 0; break;
     case DISK_OP_SETUP: names[n++] = "style"; names[n++] = "fs"; names[n++] = "label"; break;
-    case DISK_OP_ALLOCATE: names[n++] = "from"; names[n++] = "size"; break;
+    case DISK_OP_ALLOCATE: names[n++] = "from"; names[n++] = "from_start"; names[n++] = "size"; break;
     case DISK_OP_CLONE: names[n++] = "target"; names[n++] = "grow"; break;
     case DISK_OP_BACKUP: names[n++] = "file"; break;
     case DISK_OP_RESTORE: names[n++] = "file"; names[n++] = "offset"; break;
     case DISK_OP_MOVE: names[n++] = "offset"; break;
     case DISK_OP_SPLIT: names[n++] = "folders"; names[n++] = "label"; names[n++] = "letter"; break;
-    case DISK_OP_MERGE: names[n++] = "from"; break;
+    case DISK_OP_MERGE: names[n++] = "from"; names[n++] = "from_start"; break;
     case DISK_OP_CLUSTER: names[n++] = "size"; names[n++] = "stage"; break;
     case DISK_OP_CONVERT: names[n++] = "style"; break;
     case DISK_OP_CONVERT_FS: names[n++] = "fs"; names[n++] = "stage"; names[n++] = "accept_loss"; need = 1; break;
@@ -223,13 +223,13 @@ static bool args_of(const JsonNode *a, WdReq *r, WdErr *e) {
         if (!num_of(a, "size", UINT64_MAX, &r->size, e)) return false;
         return r->size > 0 || wd_fail(e, "protocol", "The size isn't valid.");
     case DISK_OP_SETUP: return style_of(a, r, e) && fs_of(a, r, e) && label_of(a, r, e);
-    case DISK_OP_ALLOCATE: return int_of(a, "from", 1000, &r->from, e) && num_of(a, "size", UINT64_MAX, &r->size, e);
+    case DISK_OP_ALLOCATE: return int_of(a, "from", 1000, &r->from, e) && num_of(a, "from_start", UINT64_MAX, &r->from_start, e) && num_of(a, "size", UINT64_MAX, &r->size, e);
     case DISK_OP_CLONE: return disk_of(json_get(a, "target"), "target", &r->target, e) && bool_of(a, "grow", &r->grow, e);
     case DISK_OP_BACKUP: return path_of(a, "file", r->file, sizeof r->file, e);
     case DISK_OP_RESTORE: return path_of(a, "file", r->file, sizeof r->file, e) && num_of(a, "offset", UINT64_MAX, &r->offset, e);
     case DISK_OP_MOVE: return num_of(a, "offset", UINT64_MAX, &r->offset, e);
     case DISK_OP_SPLIT: return folders_of(a, r, e) && label_of(a, r, e) && new_letter_of(a, r, e);
-    case DISK_OP_MERGE: return int_of(a, "from", 1000, &r->from, e);
+    case DISK_OP_MERGE: return int_of(a, "from", 1000, &r->from, e) && num_of(a, "from_start", UINT64_MAX, &r->from_start, e);
     case DISK_OP_CLUSTER: return cluster_of(a, "size", false, r, e) && path_of(a, "stage", r->stage, sizeof r->stage, e);
     case DISK_OP_CONVERT: return style_of(a, r, e);
     case DISK_OP_CONVERT_FS: {
