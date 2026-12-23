@@ -53,8 +53,9 @@ have no `id`. The `stop` request has the `id` of its job.
 | `stopped` | `resumable` |
 | `status` | `job`: null, or `op`, `disk`, `part`, `done`, `total`, `error` |
 | `health` | the members of `DiskHealth` in `src/plat/plat_disks.h`. `level` is "none", "good", "watch" or "failing" |
-| `error` | `code`, `message` (English, from the engine) |
+| `error` | `code`, `message` (English, from the engine), and `check` (optional): the id of the check that refused the job before its first change |
 
+- The `phase` `examine` is the read of all that a move will read and write. It comes before the first change.
 - A check has `id`, `status` (`ok`, `warn` or `fail`), `detail` and `fix`. `can_apply` is false when one check has `fail`.
 - The last event of a `plan` is `plan` or `error`. The last event of a job is `done`, `stopped` or `error`.
 - `code`: `identity` (the disk is not the disk of the request), `busy`, `locked`, `check`, `denied`, `unsupported`, `engine`, `io`, `protocol`.
@@ -78,7 +79,8 @@ have no `id`. The `stop` request has the `id` of its job.
 
 - `ops` in `ready` has only what works: without `partmove.exe` there is no `allocate`, `backup` and `restore`, without `ssdclone.exe` no `clone`.
 - One job works at a time on the PC. An `apply` during the job of another window gets `busy`.
-- The `error` of `status` is null for a job in work, `interrupted` for a job that can continue, or `unreadable` for a damaged journal.
+- The `error` of `status` is null for a job in work, `interrupted` for a job that can continue, or `unreadable` for a damaged journal. A journal without its last line
+  `end` is damaged.
 - A new `plan` ends the dry run of the plan before it. That one gets `busy`.
 - A `stop` during an operation with one write (for example a format) has no effect. The last event is then `done`.
 - `clone` erases the target first, also when it has partitions. A stop after that leaves an empty target, and `resumable` is false.

@@ -20,7 +20,7 @@
 #define WD_ENTRIES 256          /* the most table entries of a disk that this code changes */
 
 /* An error of the protocol: its code, and one English sentence. code NULL: no error. */
-typedef struct WdErr { const char *code; char text[400]; } WdErr;
+typedef struct WdErr { const char *code; char text[400], check[24]; } WdErr;   /* check: the check that refused a job before its first change */
 bool wd_fail(WdErr *e, const char *code, const char *fmt, ...);       /* always false */
 
 /* ---- requests ---------------------------------------------------------------------------------------------------- */

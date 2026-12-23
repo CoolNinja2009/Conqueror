@@ -1,0 +1,716 @@
+Read all that a move will read and write before its first change.
+
+A bad sector stopped a move for ever, after the partition had the type of a move. An allocate reads the pieces of all its
+moves before it makes the donor smaller. An error is "pre-check failed [unreadable]", and it leaves no journal. The event
+"error" has the member "check", and the read has the progress phase "examine".
+
+diff --git a/src/alloc.rs b/src/alloc.rs
+index 58580c4..0baf803 100644
+--- a/src/alloc.rs
++++ b/src/alloc.rs
+@@ -397,6 +397,10 @@ pub trait AllocStore {
+     fn save(&mut self, j: &AllocJournal) -> Result<(), String>;
+     /// The whole operation finished; the journal file goes away.
+     fn remove(&mut self) -> Result<(), String>;
++    /// A journal of this job is there already: this run continues it.
++    fn exists(&self) -> bool;
++    /// `engine::examine` read `done` of `total` bytes.
++    fn examined(&mut self, _done: u64, _total: u64) {}
+ }
+ 
+ impl AllocJournal {
+@@ -651,6 +655,12 @@ impl<S: AllocStore> JournalStore for Shim<'_, S> {
+         self.j.inner = None;
+         self.store.save(self.j)
+     }
++    fn exists(&self) -> bool {
++        self.store.exists()
++    }
++    fn examined(&mut self, done: u64, total: u64) {
++        self.store.examined(done, total)
++    }
+ }
+ 
+ /// Run the composite to completion, resuming whatever `j` says is already done.
+@@ -686,6 +696,20 @@ pub fn run<D: Dev, S: AllocStore, O: Ops>(
+     if !files.is_empty() {
+         ops.files_preflight(&files)?;
+     }
++    // everything that a move needs is proved before the first step, because after a shrink the
++    // partitions are already between two layouts
++    let mut examined = false;
++    if j.done == 0 && j.inner.is_none() {
++        let kept = store.exists();
++        if let Err(e) = before_the_first_step(d, store, &j, kept) {
++            // nothing is changed: a journal that a crash left before the first change goes away
++            if kept && engine::refused_by(&e).is_some() && untouched(&l, &j) {
++                store.remove()?;
++            }
++            return Err(e);
++        }
++        examined = true;
++    }
+     // the durable record exists before the first step's mutation
+     store.save(&j)?;
+     while j.done < j.steps.len() {
+@@ -702,7 +726,7 @@ pub fn run<D: Dev, S: AllocStore, O: Ops>(
+             Step::WinreEnable { num, .. } => ops.winre(true, *num)?,
+             Step::Shrink { part, from_len, new_len, .. }
+             | Step::Extend { part, from_len, new_len, .. } => resize_step(d, ops, part, *from_len, *new_len)?,
+-            Step::Move { .. } => move_step(d, store, &mut j, &step, crash.chunks, i as u64 + 1, on_progress)?,
++            Step::Move { .. } => move_step(d, store, &mut j, &step, crash.chunks, i as u64 + 1, examined, on_progress)?,
+             Step::NtfsShrink { part, from_len, new_len, .. } => ops.ntfs_shrink(part, *from_len, *new_len)?,
+             Step::Files { from, src, to, dst, .. } => ops.files(from, src, to, dst)?,
+             Step::Delete { part, start, len, .. } => delete_step(d, ops, part, *start, *len)?,
+@@ -719,6 +743,35 @@ pub fn run<D: Dev, S: AllocStore, O: Ops>(
+     store.remove()
+ }
+ 
++/// Read all that the moves will read and write: a sector that cannot be read must stop the job
++/// before the shrink, not in the middle of a move.
++fn before_the_first_step<D: Dev, S: AllocStore>(d: &D, store: &mut S, j: &AllocJournal, kept: bool) -> Result<(), String> {
++    let ranges: Vec<(u64, u64)> = j
++        .steps
++        .iter()
++        .filter_map(|s| match *s {
++            Step::Move { from, to, length, .. } => Some((from.min(to), length + from.abs_diff(to))),
++            _ => None,
++        })
++        .collect();
++    if ranges.is_empty() {
++        return Ok(());
++    }
++    engine::examine(d, ranges, kept, &mut |done, total| store.examined(done, total))
++}
++
++/// Is the disk still as the plan found it? A crash can come after a step and before its record.
++/// Windows' recovery environment is not on the disk layout, so a plan that turns it off counts as
++/// started.
++fn untouched(l: &Layout, j: &AllocJournal) -> bool {
++    j.steps.iter().all(|s| match s {
++        Step::WinreDisable { .. } => false,
++        Step::Shrink { part, from_len, .. } | Step::Extend { part, from_len, .. } => l.find_id(part).is_some_and(|p| p.length == *from_len),
++        Step::Move { part, from, orig_type, .. } => l.find_id(part).is_some_and(|p| p.start == *from && p.ptype == *orig_type),
++        _ => true,
++    })
++}
++
+ /// Idempotent delete: gone with nothing else in its range is a delete a crash
+ /// cut off before its done; another partition there means the disk changed.
+ fn delete_step<D: Dev, O: Ops>(d: &D, ops: &mut O, part: &Guid, start: u64, len: u64) -> Result<(), String> {
+@@ -770,6 +823,7 @@ fn fs_covers<D: Dev>(d: &D, start: u64, len: u64) -> bool {
+     }
+ }
+ 
++#[allow(clippy::too_many_arguments)]
+ fn move_step<D: Dev, S: AllocStore>(
+     d: &D,
+     store: &mut S,
+@@ -777,6 +831,7 @@ fn move_step<D: Dev, S: AllocStore>(
+     step: &Step,
+     crash_chunks: Option<u64>,
+     n: u64,
++    examined: bool,
+     on_progress: &mut dyn FnMut(u64, u64, u64),
+ ) -> Result<(), String> {
+     let Step::Move { num, part, orig_type, from, to, length } = *step else { return Ok(()) };
+@@ -805,7 +860,13 @@ fn move_step<D: Dev, S: AllocStore>(
+         }
+     };
+     let mut shim = Shim { store, j };
+-    engine::run(d, &mut shim, inner, crash_chunks, &mut |done, total| on_progress(n, done, total))
++    engine::run_with(d, &mut shim, inner, crash_chunks, &mut |done, total| on_progress(n, done, total), !examined).map_err(|e| {
++        // the move did not start, but the steps before it are done
++        match engine::refused_by(&e) {
++            Some(id) => format!("step {n} cannot start, the steps before it are done ({id}): {e}"),
++            None => e,
++        }
++    })
+ }
+ 
+ #[cfg(test)]
+@@ -1131,6 +1192,9 @@ mod tests {
+             self.text = None;
+             Ok(())
+         }
++        fn exists(&self) -> bool {
++            self.text.is_some()
++        }
+     }
+ 
+     #[test]
+diff --git a/src/engine.rs b/src/engine.rs
+index b923e59..10c58d0 100644
+--- a/src/engine.rs
++++ b/src/engine.rs
+@@ -63,6 +63,62 @@ pub trait Dev {
+ pub trait JournalStore {
+     fn save(&mut self, j: &Journal) -> Result<(), String>;
+     fn remove(&mut self) -> Result<(), String>;
++    /// A journal of this job is there already: this run continues it.
++    fn exists(&self) -> bool;
++    /// `examine` read `done` of `total` bytes.
++    fn examined(&mut self, _done: u64, _total: u64) {}
++}
++
++/// How the message of a check starts that failed while the job had changed nothing. In the
++/// brackets is the id of the check.
++const REFUSED: &str = "pre-check failed [";
++
++/// The message of a check that stops a job before its first change.
++pub(crate) fn refusal(id: &str, why: &str) -> String {
++    format!("{REFUSED}{id}]: {why}")
++}
++
++/// The id of the check, when `e` is such a message.
++pub fn refused_by(e: &str) -> Option<&str> {
++    e.strip_prefix(REFUSED)?.split_once(']').map(|(id, _)| id)
++}
++
++/// Bytes of one read of `examine`.
++const EXAMINE: u64 = 4 << 20;
++
++/// Read the ranges (offset, length) of the disk once, before the first change. A sector that
++/// cannot be read would stop a copy at that place on each resume, with the partition half moved.
++/// A stop works between two reads.
++pub(crate) fn examine<D: Dev>(
++    d: &D,
++    mut ranges: Vec<(u64, u64)>,
++    resumable: bool,
++    progress: &mut dyn FnMut(u64, u64),
++) -> Result<(), String> {
++    ranges.sort_unstable();
++    let mut merged: Vec<(u64, u64)> = Vec::new(); // (start, end)
++    for (o, l) in ranges {
++        match merged.last_mut() {
++            Some(m) if o <= m.1 => m.1 = m.1.max(o + l),
++            _ => merged.push((o, o + l)),
++        }
++    }
++    let total = merged.iter().map(|(a, b)| b - a).sum();
++    let mut buf = d.buffer(EXAMINE.min(total) as usize);
++    let mut done = 0;
++    for (a, b) in merged {
++        let mut at = a;
++        while at < b {
++            crate::stop::check(resumable)?;
++            let n = EXAMINE.min(b - at);
++            d.read_at(at, &mut buf.as_mut()[..n as usize])
++                .map_err(|e| refusal("unreadable", &format!("the disk cannot read its bytes {at} to {}: {e}", at + n)))?;
++            at += n;
++            done += n;
++            progress(done, total);
++        }
++    }
++    Ok(())
+ }
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -384,11 +440,23 @@ fn check_state(j: &Journal, p: &Part) -> Result<(), String> {
+ /// piece, where total is the bytes actually copied — the partition length for a full
+ /// copy, less when NTFS lets the move skip free clusters.
+ pub fn run<D: Dev, S: JournalStore>(
++    d: &D,
++    store: &mut S,
++    j: Journal,
++    crash_after: Option<u64>,
++    progress: &mut dyn FnMut(u64, u64),
++) -> Result<(), String> {
++    run_with(d, store, j, crash_after, progress, true)
++}
++
++/// `read_first` false: this process already read the source and the destination of the move.
++pub(crate) fn run_with<D: Dev, S: JournalStore>(
+     d: &D,
+     store: &mut S,
+     mut j: Journal,
+     crash_after: Option<u64>,
+     progress: &mut dyn FnMut(u64, u64),
++    read_first: bool,
+ ) -> Result<(), String> {
+     // The journal must describe this disk as it is now; otherwise we would copy blindly.
+     let l = d.layout()?;
+@@ -420,7 +488,29 @@ pub fn run<D: Dev, S: JournalStore>(
+         // journal carries could predate writes Windows made after remounting it. Only
+         // past Hide does the list become fixed: the MOVING type protects the source and
+         // done = 0 is durable, so from Copy on the journal's list is the one to finish.
+-        j.extents = read_extents(d, j.old_start, j.length)?;
++        let extents = read_extents(d, j.old_start, j.length);
++        if p.ptype == guid::MOVING {
++            j.extents = extents?;
++        } else {
++            // the source pieces and the whole destination. On an error nothing is changed, so
++            // also a journal that a crash left before the first change goes away
++            let kept = store.exists();
++            let r = extents.map_err(|e| refusal("unreadable", &e)).and_then(|x| {
++                j.extents = x;
++                if !read_first {
++                    return Ok(());
++                }
++                let mut ranges: Vec<(u64, u64)> = j.pieces().iter().map(|&(o, l)| (j.old_start + o, l)).collect();
++                ranges.push((j.new_start, j.length));
++                examine(d, ranges, kept, &mut |done, total| store.examined(done, total))
++            });
++            if let Err(e) = r {
++                if kept && refused_by(&e).is_some() {
++                    store.remove()?;
++                }
++                return Err(e);
++            }
++        }
+         store.save(&j)?;
+         if p.ptype != guid::MOVING {
+             // retype so that Windows will not assign it a letter again, even after a crash / reboot
+diff --git a/src/identity_tests.rs b/src/identity_tests.rs
+index ef5a08b..8f64abc 100644
+--- a/src/identity_tests.rs
++++ b/src/identity_tests.rs
+@@ -323,14 +323,27 @@ fn stops_leave_a_resumable_or_clean_disk() {
+         let expect = fake::expectation(DISK);
+         run(*cmd, args, Some(&expect)).unwrap();
+         let clean = raw(DISK);
+-        fake::reset(world());
+-        stop::after(Some(0));
+-        let mut r = run(*cmd, args, Some(&expect));
++        // a stop during the read before the first change: no write and no journal
++        let mut r = Ok(());
++        let mut early = 0;
++        for n in 0.. {
++            fake::reset(world());
++            stop::after(Some(n));
++            r = run(*cmd, args, Some(&expect));
++            if r != Err(stop::ENDED.into()) {
++                break;
++            }
++            assert!(fake::writes().is_empty(), "{:?}", fake::writes());
++            assert!(!std::path::Path::new(&j).exists());
++            early += 1;
++        }
++        assert!(early >= 2, "{early} stops before the first change");
+         let mut stops = 0;
+         while let Err(e) = r {
+             assert_eq!(e, stop::RESUMABLE);
+             stops += 1;
+-            stop::after(Some(0));
++            // more time for each run: the read before a move of a resumed job begins again
++            stop::after(Some(stops / 2));
+             r = crate::cmd_resume(&["--journal".into(), j.clone(), "--apply".into()]);
+         }
+         stop::after(None);
+diff --git a/src/json.rs b/src/json.rs
+index 6be0706..fb24642 100644
+--- a/src/json.rs
++++ b/src/json.rs
+@@ -205,10 +205,14 @@ pub fn error_doc(msg: &str) -> Obj {
+     o
+ }
+ 
+-/// `{"event":"error","message":"…"}` — the last line of a failed run.
++/// `{"event":"error","message":"…"}` — the last line of a failed run. With `"check":"<id>"` a
++/// check stopped the run before its first change.
+ pub fn error_event(msg: &str) -> Obj {
+     let mut o = event("error");
+     o.str("message", msg);
++    if let Some(id) = crate::engine::refused_by(msg) {
++        o.str("check", id);
++    }
+     o
+ }
+ 
+@@ -515,6 +519,14 @@ pub fn move_progress(done: u64, total: u64, rate: u64) -> Obj {
+     o
+ }
+ 
++/// `{"event":"progress","phase":"examine","done":…,"total":…,"rate":…}` while a move or an
++/// allocate reads its source and its target, before the first change.
++pub fn examine_progress(done: u64, total: u64, rate: u64) -> Obj {
++    let mut o = event("progress");
++    o.str("phase", "examine").num("done", done).num("total", total).num("rate", rate);
++    o
++}
++
+ /// `{"event":"done","start":…,"seconds":…}` for partmove runs.
+ pub fn move_done(start: u64, seconds: u64) -> Obj {
+     let mut o = event("done");
+@@ -2218,6 +2230,14 @@ mod tests {
+         assert_eq!(d.render(), r#"{"version":1,"x":"y"}"#);
+         assert_eq!(error_doc("nope").render(), r#"{"version":1,"error":"nope"}"#);
+         assert_eq!(error_event("boom").render(), r#"{"event":"error","message":"boom"}"#);
++        assert_eq!(
++            error_event("pre-check failed [unreadable]: no").render(),
++            r#"{"event":"error","message":"pre-check failed [unreadable]: no","check":"unreadable"}"#
++        );
++        assert_eq!(
++            examine_progress(1, 2, 3).render(),
++            r#"{"event":"progress","phase":"examine","done":1,"total":2,"rate":3}"#
++        );
+         assert_eq!(dry_run().render(), r#"{"event":"dry_run"}"#);
+         assert_eq!(move_done(1 << 20, 7).render(), r#"{"event":"done","start":1048576,"seconds":7}"#);
+     }
+diff --git a/src/main.rs b/src/main.rs
+index 559d3dc..991b16b 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -61,6 +61,42 @@ fn write_journal(path: &Path, text: &str) -> Result<(), String> {
+     win::rename_durable(&tmp, path)
+ }
+ 
++thread_local! {
++    /// The end of the read before the first change: the rate of the copy starts there.
++    static EXAMINED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
++}
++
++/// Bytes in a second since the copy began.
++fn copy_rate(done: u64, t0: std::time::Instant) -> f64 {
++    done as f64 / EXAMINED.get().unwrap_or(t0).elapsed().as_secs_f64().max(0.001)
++}
++
++/// The progress of the read before the first change, about four times in a second.
++fn show_examined(done: u64, total: u64) {
++    thread_local! {
++        static T: std::cell::Cell<Option<(std::time::Instant, std::time::Instant)>> = const { std::cell::Cell::new(None) };
++    }
++    let now = std::time::Instant::now();
++    let (start, last) = T.get().unwrap_or((now, now));
++    if done < total && T.get().is_some() && last.elapsed().as_millis() < 250 {
++        return;
++    }
++    T.set((done < total).then_some((start, now)));
++    if done == total {
++        EXAMINED.set(Some(now));
++    }
++    let secs = start.elapsed().as_secs_f64();
++    let rate = if secs < 0.1 { 0.0 } else { done as f64 / secs }; // the first event comes after the first read
++    if json::enabled() {
++        json::emit(&json::examine_progress(done, total, rate as u64));
++    } else {
++        eprint!("\rread {:>3}%  {}  {:.0} MiB/s   ", done * 100 / total.max(1), mib(done), rate / MIB as f64);
++        if done == total {
++            eprintln!();
++        }
++    }
++}
++
+ struct FileJournal<'a>(&'a Path);
+ 
+ impl JournalStore for FileJournal<'_> {
+@@ -71,6 +107,14 @@ impl JournalStore for FileJournal<'_> {
+     fn remove(&mut self) -> Result<(), String> {
+         std::fs::remove_file(self.0).map_err(|e| format!("remove journal: {e}"))
+     }
++
++    fn exists(&self) -> bool {
++        self.0.exists()
++    }
++
++    fn examined(&mut self, done: u64, total: u64) {
++        show_examined(done, total)
++    }
+ }
+ 
+ struct FileAllocJournal<'a>(&'a Path);
+@@ -83,6 +127,14 @@ impl AllocStore for FileAllocJournal<'_> {
+     fn remove(&mut self) -> Result<(), String> {
+         std::fs::remove_file(self.0).map_err(|e| format!("remove journal: {e}"))
+     }
++
++    fn exists(&self) -> bool {
++        self.0.exists()
++    }
++
++    fn examined(&mut self, done: u64, total: u64) {
++        show_examined(done, total)
++    }
+ }
+ 
+ struct Opts {
+@@ -1827,14 +1879,14 @@ fn run_alloc(j: AllocJournal, o: &Opts) -> Result<(), String> {
+         if json::enabled() {
+             if done == total || last_emit.get().elapsed().as_millis() >= 250 {
+                 last_emit.set(std::time::Instant::now());
+-                let rate = ((copied.get() + done) as f64 / t0.elapsed().as_secs_f64().max(0.001)) as u64;
++                let rate = copy_rate(copied.get() + done, t0) as u64;
+                 json::emit(&json::alloc_progress(n, done, total, copied.get() + done, total_copy.get(), rate));
+             }
+         } else {
+             let pct = done * 100 / total;
+             if pct != last_pct.get() {
+                 last_pct.set(pct);
+-                let rate = (copied.get() + done) as f64 / MIB as f64 / t0.elapsed().as_secs_f64().max(0.001);
++                let rate = copy_rate(copied.get() + done, t0) / MIB as f64;
+                 eprint!("\rcopy {pct:>3}%  {}  {rate:.0} MiB/s   ", mib(done));
+             }
+         }
+@@ -3870,14 +3922,13 @@ fn run(j: Journal, o: &Opts) -> Result<(), String> {
+             // progress events are throttled to ~4/s, plus one at 100%
+             if done == len || last_emit.elapsed().as_millis() >= 250 {
+                 last_emit = std::time::Instant::now();
+-                let rate = (done as f64 / t0.elapsed().as_secs_f64().max(0.001)) as u64;
+-                json::emit(&json::move_progress(done, len, rate));
++                json::emit(&json::move_progress(done, len, copy_rate(done, t0) as u64));
+             }
+         } else {
+             let pct = done * 100 / len;
+             if pct != last_pct {
+                 last_pct = pct;
+-                let rate = done as f64 / MIB as f64 / t0.elapsed().as_secs_f64().max(0.001);
++                let rate = copy_rate(done, t0) / MIB as f64;
+                 eprint!("\rcopy {pct:>3}%  {}  {rate:.0} MiB/s   ", mib(done));
+             }
+         }
+diff --git a/src/preos.rs b/src/preos.rs
+index 28b5337..16a3ea4 100644
+--- a/src/preos.rs
++++ b/src/preos.rs
+@@ -1121,6 +1121,9 @@ impl<S: Store> alloc::AllocStore for StoreShim<'_, S> {
+     fn remove(&mut self) -> Result<(), String> {
+         self.store.remove()
+     }
++    fn exists(&self) -> bool {
++        true // the host wrote the queue before it started the image
++    }
+ }
+ 
+ /// Run (or resume) the queued steps through the shared composite runner: journal
+diff --git a/tests/alloc_pbt.rs b/tests/alloc_pbt.rs
+index b063712..9af6f26 100644
+--- a/tests/alloc_pbt.rs
++++ b/tests/alloc_pbt.rs
+@@ -183,6 +183,8 @@ struct MemDev {
+     cache: RefCell<std::collections::BTreeMap<u64, Vec<u8>>>,
+     layout: Rc<RefCell<Layout>>,
+     fault: Fault,
++    /// [lo, hi) of the disk that never reads again
++    bad: Cell<Option<(u64, u64)>>,
+ }
+ 
+ impl MemDev {
+@@ -236,6 +238,12 @@ impl Dev for MemDev {
+         if self.fault.tick() {
+             return Err(CRASH.into());
+         }
++        if let Some((lo, hi)) = self.bad.get()
++            && off < hi
++            && off + buf.len() as u64 > lo
++        {
++            return Err(format!("read at {off} failed (Win32 error 23)"));
++        }
+         let d = self.data.borrow();
+         buf.copy_from_slice(&d[off as usize..off as usize + buf.len()]);
+         Ok(())
+@@ -338,6 +346,9 @@ impl AllocStore for MemAllocStore {
+             Ok(())
+         }
+     }
++    fn exists(&self) -> bool {
++        self.text.borrow().is_some()
++    }
+ }
+ 
+ struct World {
+@@ -422,7 +433,7 @@ impl World {
+         }
+         let fault = Fault { budget: Rc::new(Cell::new(None)), rng: Rc::new(Cell::new(g.seed ^ 0x9e37)) };
+         World {
+-            dev: MemDev { ss: Geo::SS, data: RefCell::new(disk.clone()), cache: Default::default(), layout: Rc::new(RefCell::new(layout)), fault },
++            dev: MemDev { ss: Geo::SS, data: RefCell::new(disk.clone()), cache: Default::default(), layout: Rc::new(RefCell::new(layout)), fault, bad: Cell::new(None) },
+             journal: Rc::new(RefCell::new(None)),
+             winre_on: Rc::new(Cell::new(true)),
+             geo: g.clone(),
+@@ -831,7 +842,7 @@ impl StateMachineTest for World {
+                 match w.attempt(Some(budget), chunks) {
+                     Ok(()) => assert!(w.done()),
+                     // "simulated crash" is the engine's chunk-level crash switch
+-                    Err(e) => assert!(e == CRASH || e == engine::SIMULATED_CRASH, "unexpected failure: {e}"),
++                    Err(e) => assert!(e.ends_with(CRASH) || e == engine::SIMULATED_CRASH, "unexpected failure: {e}"),
+                 }
+             }
+             T::Run => {
+@@ -921,6 +932,12 @@ proptest! {
+             w.check();
+             match r {
+                 Ok(()) => prop_assert!(w.done()),
++                Err(e) if e == stop::ENDED => {
++                    // before the first step: nothing to continue, and nothing changed
++                    prop_assert!(w.journal.borrow().is_none());
++                    prop_assert_eq!(&w.layout().parts, &w.orig_parts);
++                    prop_assert!(w.winre_on.get());
++                }
+                 Err(e) => {
+                     prop_assert_eq!(e, stop::RESUMABLE);
+                     let j = AllocJournal::from_text(w.journal.borrow().as_ref().unwrap()).unwrap();
+@@ -935,6 +952,64 @@ proptest! {
+     }
+ }
+ 
++/// target | recovery | donor, with a shrink and two moves
++fn plain_geo() -> Geo {
++    Geo { len_t: 2 * MIB, size: 2 * MIB, mids: vec![(MIB, 0, guid::RECOVERY)], donor_gap: 0, len_d: 6 * MIB, winre: Some(3), ntfs: true, seed: 5 }
++}
++
++#[test]
++fn a_sector_that_never_reads_stops_the_job_before_the_shrink() {
++    let g = plain_geo();
++    let first = g.cand_starts()[0];
++    let last = g.d_end(); // the moves write up to here
++    for at in [first, first + 700 * 512, g.d_start(), g.d_start() + 5 * 512, last - 512] {
++        for left_journal in [false, true] {
++            let w = World::new(&g);
++            if left_journal {
++                *w.journal.borrow_mut() = Some(alloc::plan(&w.layout(), g.donor_num(), 2, g.size, None).journal(DISK).to_text());
++            }
++            w.dev.bad.set(Some((at, at + 512)));
++            let before = w.snapshot();
++            let e = w.attempt(None, None).unwrap_err();
++            assert_eq!(engine::refused_by(&e), Some("unreadable"), "{e}");
++            assert!(w.snapshot() == before, "byte {at}: the disk or the recovery environment changed");
++            assert!(w.journal.borrow().is_none(), "byte {at}");
++        }
++    }
++    // outside of the moves nothing is read: the target keeps its place
++    let w = World::new(&g);
++    w.dev.bad.set(Some((g.t_start() + 4096, g.t_start() + 4608)));
++    w.attempt(None, None).unwrap();
++    assert!(w.done());
++}
++
++#[test]
++fn a_sector_that_dies_later_stops_the_job_between_two_moves() {
++    // the first move is done, then the job continues in another process and the place of the
++    // second one does not read: that partition stays as it is, and the message names no check
++    // that "changed nothing"
++    let g = plain_geo();
++    let w = World::new(&g);
++    w.attempt(None, Some(1)).unwrap_err();
++    let mut j = AllocJournal::from_text(w.journal.borrow().as_ref().unwrap()).unwrap();
++    while !matches!((&j.steps[j.done], &j.inner), (Step::Move { num: 3, .. }, None)) {
++        w.attempt(Some(1), None).unwrap_err();
++        w.attempt(Some(12), None).unwrap_err();
++        j = AllocJournal::from_text(w.journal.borrow().as_ref().unwrap()).unwrap();
++    }
++    let rec = g.cand_starts()[0];
++    w.dev.bad.set(Some((rec + 512, rec + 1024)));
++    let part = w.part(3);
++    let e = w.attempt(None, None).unwrap_err();
++    assert!(e.contains("cannot start") && e.contains("unreadable"), "{e}");
++    assert_eq!(engine::refused_by(&e), None);
++    assert_eq!(w.part(3), part);
++    w.check();
++    w.dev.bad.set(None);
++    w.attempt(None, None).unwrap();
++    assert!(w.done());
++}
++
+ prop_state_machine! {
+     #![proptest_config(ProptestConfig { cases: 400, failure_persistence: None, ..ProptestConfig::default() })]
+     #[test]
+diff --git a/tests/pbt.rs b/tests/pbt.rs
+index f29e758..6ffbd8d 100644
+--- a/tests/pbt.rs
++++ b/tests/pbt.rs
+@@ -200,6 +200,8 @@ struct MemDev {
+     denied: Cell<u64>,
+     /// the media changes one bit of the nth write from now (0: of the next one)
+     flip: Cell<Option<u64>>,
++    /// [lo, hi) of the disk that never reads again
++    bad: Cell<Option<(u64, u64)>>,
+ }
+ 
+ impl MemDev {
+@@ -255,6 +257,12 @@ impl Dev for MemDev {
+         if self.fault.tick() {
+             return Err(CRASH.into());
+         }
++        if let Some((lo, hi)) = self.bad.get()
++            && off < hi
++            && off + buf.len() as u64 > lo
++        {
++            return Err(format!("read at {off} failed (Win32 error 23)"));
++        }
+         let d = self.data.borrow();
+         buf.copy_from_slice(&d[off as usize..off as usize + buf.len()]);
+         Ok(())
+@@ -334,6 +342,10 @@ impl JournalStore for MemStore {
+         }
+         if crash { Err(CRASH.into()) } else { Ok(()) }
+     }
++
++    fn exists(&self) -> bool {
++        self.text.borrow().is_some()
++    }
+ }
+ 
+ struct World {
+@@ -433,6 +445,7 @@ impl World {
+                 mounted: Cell::new(None),
+                 denied: Cell::new(0),
+                 flip: Cell::new(None),
++                bad: Cell::new(None),
+             },
+             journal: Rc::new(RefCell::new(None)),
+             orig_disk: disk,
+@@ -698,7 +711,7 @@ impl StateMachineTest for World {
+                 w.dev.fault.rng.set(seed);
+                 match w.attempt(Some(budget)) {
+                     Ok(()) => assert!(w.done()),
+-                    Err(e) => assert_eq!(e, CRASH, "unexpected failure"),
++                    Err(e) => assert!(e.ends_with(CRASH), "unexpected failure: {e}"),
+                 }
+             }
+             Step::Run => {
+@@ -770,6 +783,12 @@ proptest! {
+             w.check();
+             match r {
+                 Ok(()) => prop_assert!(w.done()),
++                Err(e) if e == stop::ENDED => {
++                    // before the first change: nothing to continue, and nothing changed
++                    prop_assert_eq!(saved_done(&w), None);
++                    prop_assert_eq!(w.dev.written.get(), written);
++                    prop_assert_eq!(w.part(), w.orig_parts[1].clone());
++                }
+                 Err(e) => {
+                     prop_assert_eq!(e, stop::RESUMABLE);
+                     let now = saved_done(&w).expect("a stop keeps the journal");
+@@ -925,6 +944,42 @@ fn moves_both_directions_and_fixes_ntfs() {
+     }
+ }
+ 
++#[test]
++fn a_sector_that_never_reads_stops_the_move_before_its_first_change() {
++    // each sector of the source and of the destination in turn. A new move and one whose
++    // journal a crash left before the type changed: both end with nothing changed and nothing
++    // to continue, so the partition stays usable
++    for right in [true, false] {
++        for left_journal in [false, true] {
++            let g = simple_geo(right);
++            let (lo, hi) = g.region();
++            for at in (lo..hi).step_by(512) {
++                let w = World::new(&g);
++                if left_journal {
++                    *w.journal.borrow_mut() = Some(w.plan().unwrap().to_text());
++                }
++                w.dev.bad.set(Some((at, at + 512)));
++                let before = (w.dev.data.borrow().clone(), w.part());
++                let e = w.attempt(None).unwrap_err();
++                assert_eq!(engine::refused_by(&e), Some("unreadable"), "sector {at}: {e}");
++                assert!((w.dev.data.borrow().clone(), w.part()) == before, "sector {at} (right {right}): something changed");
++                assert_eq!(*w.journal.borrow(), None, "sector {at} (right {right})");
++            }
++        }
++    }
++    // free space of the source is not part of the move, so a bad sector there does not stop it
++    let g = extents_like_free(true);
++    let w = World::new(&g);
++    w.dev.bad.set(Some((g.old() + 100 * 4096, g.old() + 101 * 4096)));
++    w.attempt(None).unwrap();
++    assert!(w.done());
++}
++
++/// `big_sparse_geo` with a destination that has none of the source's bytes
++fn extents_like_free(right: bool) -> Geo {
++    Geo { dist: 8200, max_chunk: 64, ..big_sparse_geo(right) }
++}
++
+ #[test]
+ fn a_write_that_the_disk_changed_stops_the_move() {
+     // each write of the move in turn lands with one wrong bit. A piece: the run says so, the

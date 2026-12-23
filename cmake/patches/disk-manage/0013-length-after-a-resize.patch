@@ -1,0 +1,178 @@
+Compare the length after a resize with the plan before the next step.
+
+The plan fails when a length is not a whole number of MiB (check "length"), because Windows can round it.
+
+diff --git a/src/alloc.rs b/src/alloc.rs
+index 9d8a093..60bdf7e 100644
+--- a/src/alloc.rs
++++ b/src/alloc.rs
+@@ -349,6 +349,17 @@ pub fn plan(l: &Layout, donor_num: u32, target_num: u32, size: u64, winre: Optio
+         );
+     }
+ 
++    // Windows can round a size that is not a whole number of MiB, and then the next steps would
++    // start at another place than the plan says
++    for (p, resized) in [(a, true), (b, donor_shift > 0)] {
++        if resized && !p.length.is_multiple_of(MIB) {
++            checks.push(
++                Check::new("length", Status::Fail, crate::lang::t("パーティションの長さ", "Partition length"), format!("#{} has {} bytes, not a whole number of MiB", p.number, p.length))
++                    .fix(crate::lang::t("先に Windows でこのパーティションのサイズを MiB 単位に変更してください", "change the size of this partition to a whole number of MiB first")),
++            );
++        }
++    }
++
+     if size_ok && donor_len_ok && checks.iter().all(|c| c.status != Status::Fail) {
+         // WinRE is disabled before anything touches its partition and re-enabled
+         // after the moves, so a stranded mid-move state is never the live WinRE.
+@@ -742,7 +753,19 @@ pub fn run<D: Dev, S: AllocStore, O: Ops>(
+             Step::WinreDisable { num, .. } => ops.winre(false, *num)?,
+             Step::WinreEnable { num, .. } => ops.winre(true, *num)?,
+             Step::Shrink { part, from_len, new_len, .. }
+-            | Step::Extend { part, from_len, new_len, .. } => resize_step(d, ops, part, *from_len, *new_len)?,
++            | Step::Extend { part, from_len, new_len, .. } => {
++                if let Err(e) = resize_step(d, ops, part, *from_len, *new_len) {
++                    if e.starts_with(WRONG_LENGTH) {
++                        // no partition is between two places, and a resume could only end here
++                        // again: the job is over, with the recovery environment on
++                        if let (Step::Shrink { .. }, Some(num)) = (&step, winre_step(&j)) {
++                            ops.winre(true, num)?;
++                        }
++                        store.remove()?;
++                    }
++                    return Err(e);
++                }
++            }
+             Step::Move { .. } => move_step(d, store, &mut j, &step, crash.chunks, i as u64 + 1, examined, on_progress)?,
+             Step::NtfsShrink { part, from_len, new_len, .. } => ops.ntfs_shrink(part, *from_len, *new_len)?,
+             Step::Files { from, src, to, dst, .. } => ops.files(from, src, to, dst)?,
+@@ -821,6 +844,7 @@ fn delete_step<D: Dev, O: Ops>(d: &D, ops: &mut O, part: &Guid, start: u64, len:
+ fn resize_step<D: Dev, O: Ops>(d: &D, ops: &mut O, part: &Guid, from_len: u64, new_len: u64) -> Result<(), String> {
+     let l = d.layout()?;
+     let p = l.find_id(part).ok_or_else(|| "journal's partition is gone".to_string())?;
++    let start = p.start;
+     // A crash may land between the partition-length write and the filesystem
+     // extend (Resize-Partition does the second half itself; the PreOS path
+     // writes the GPT entry and FSCTL_EXTEND_VOLUME separately). At the goal
+@@ -835,7 +859,24 @@ fn resize_step<D: Dev, O: Ops>(d: &D, ops: &mut O, part: &Guid, from_len: u64, n
+             p.length, from_len, new_len
+         ));
+     }
+-    ops.resize(part, new_len)
++    ops.resize(part, new_len)?;
++    // the next steps rely on the exact end of this partition: believe only the table
++    let l = d.layout()?;
++    match l.find_id(part) {
++        Some(p) if p.start == start && p.length == new_len => Ok(()),
++        Some(p) => Err(format!("{WRONG_LENGTH}: partition #{} has {} bytes, not {new_len}; no partition moved after that", p.number, p.length)),
++        None => Err("the partition is gone after its resize".into()),
++    }
++}
++
++const WRONG_LENGTH: &str = "Windows made another size";
++
++/// The partition of the plan's WinreDisable step.
++fn winre_step(j: &AllocJournal) -> Option<u32> {
++    j.steps.iter().find_map(|s| match s {
++        Step::WinreDisable { num, .. } => Some(*num),
++        _ => None,
++    })
+ }
+ 
+ /// Whether the filesystem on the partition at `start` already fills `len`
+@@ -929,6 +970,19 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn a_resized_partition_has_whole_mib() {
++        for (i, resized) in [(1usize, true), (2, false), (3, true)] {
++            let mut l = layout();
++            l.parts[i].length -= 4096;
++            let p = plan(&l, 4, 2, 20 * MIB, None);
++            let bad = p.checks.iter().any(|c| c.id == "length" && c.status == Status::Fail);
++            assert_eq!(bad, resized, "partition {}: {:?}", i + 1, p.checks);
++            assert_eq!(p.ok(), !resized);
++            assert_eq!(p.steps.is_empty(), resized);
++        }
++    }
++
+     #[test]
+     fn only_ntfs_moves() {
+         let fs = |s: &str| Some(s.to_string());
+diff --git a/tests/alloc_pbt.rs b/tests/alloc_pbt.rs
+index 6c3a24c..76c8671 100644
+--- a/tests/alloc_pbt.rs
++++ b/tests/alloc_pbt.rs
+@@ -304,6 +304,8 @@ struct MemOps {
+     layout: Rc<RefCell<Layout>>,
+     winre_on: Rc<Cell<bool>>,
+     fault: Fault,
++    /// Windows makes a size that is so many bytes larger
++    round: u64,
+ }
+ 
+ impl Ops for MemOps {
+@@ -312,7 +314,7 @@ impl Ops for MemOps {
+         if !crash || self.fault.coin() {
+             let mut l = self.layout.borrow_mut();
+             let p = l.parts.iter_mut().find(|p| p.id == *part).ok_or("resize: no such partition")?;
+-            p.length = new_len;
++            p.length = new_len + self.round;
+         }
+         if crash {
+             Err(CRASH.into())
+@@ -371,6 +373,7 @@ struct World {
+     dev: MemDev,
+     journal: Rc<RefCell<Option<String>>>,
+     winre_on: Rc<Cell<bool>>,
++    round: Cell<u64>,
+     geo: Geo,
+     orig_disk: Vec<u8>,
+     orig_parts: Vec<Part>,
+@@ -452,6 +455,7 @@ impl World {
+             dev: MemDev { ss: Geo::SS, data: RefCell::new(disk.clone()), cache: Default::default(), layout: Rc::new(RefCell::new(layout)), fault, bad: Cell::new(None), open_file: Cell::new(None) },
+             journal: Rc::new(RefCell::new(None)),
+             winre_on: Rc::new(Cell::new(true)),
++            round: Cell::new(0),
+             geo: g.clone(),
+             orig_disk: disk,
+             orig_parts: parts,
+@@ -515,7 +519,7 @@ impl World {
+         self.dev.fault.budget.set(budget);
+         let mut store = MemAllocStore { text: self.journal.clone(), fault: self.dev.fault.clone() };
+         let mut ops =
+-            MemOps { layout: self.dev.layout.clone(), winre_on: self.winre_on.clone(), fault: self.dev.fault.clone() };
++            MemOps { layout: self.dev.layout.clone(), winre_on: self.winre_on.clone(), fault: self.dev.fault.clone(), round: self.round.get() };
+         let r = alloc::run(&self.dev, &mut store, &mut ops, j, alloc::Crash { step: None, chunks }, &mut |_, _, _| {}, &mut |_, _, _| {});
+         self.dev.fault.budget.set(None);
+         // also after a complete run: what the tool reported must be on the media. After a failed
+@@ -894,6 +898,7 @@ impl StateMachineTest for World {
+                         layout: w.dev.layout.clone(),
+                         winre_on: w.winre_on.clone(),
+                         fault: w.dev.fault.clone(),
++                        round: 0,
+                     };
+                     let r = alloc::run(
+                         &w.dev,
+@@ -1021,6 +1026,21 @@ fn an_open_file_on_a_partition_that_must_move_stops_the_job_before_the_shrink()
+     assert!(w.done());
+ }
+ 
++#[test]
++fn a_size_that_windows_rounded_stops_the_job_before_the_next_step() {
++    let g = plain_geo();
++    let w = World::new(&g);
++    w.round.set(65536);
++    let data = w.dev.data.borrow().clone();
++    let e = w.attempt(None, None).unwrap_err();
++    assert!(e.contains("another size"), "{e}");
++    // the donor is smaller, but no partition moved, and there is nothing to continue
++    assert!(*w.dev.data.borrow() == data);
++    assert_eq!(w.part(3), w.orig_parts[2]);
++    assert!(w.winre_on.get(), "the recovery environment works again");
++    assert!(w.journal.borrow().is_none());
++}
++
+ #[test]
+ fn a_sector_that_dies_later_stops_the_job_between_two_moves() {
+     // the first move is done, then the job continues in another process and the place of the

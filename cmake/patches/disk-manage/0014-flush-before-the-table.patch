@@ -1,0 +1,213 @@
+Flush, with the error checked, before a restore or a clone writes the partition table, and again before "done".
+
+diff --git a/src/bin/ssdclone.rs b/src/bin/ssdclone.rs
+index 8acc4e6..a0be230 100644
+--- a/src/bin/ssdclone.rs
++++ b/src/bin/ssdclone.rs
+@@ -566,6 +566,7 @@ fn cmd_clone(src_no: u32, dst_no: u32, o: Opts) -> Result<(), String> {
+     let tail_len = (1 + hdr.entries_bytes().div_ceil(ss)) * ss;
+     win::write_aligned(&dst, 0, &vec![0u8; head as usize])?;
+     win::write_aligned(&dst, (total_lba * ss) - tail_len, &vec![0u8; tail_len as usize])?;
++    Dev::flush(&dst)?;
+     dst.refresh();
+ 
+     // 2. partition contents
+@@ -634,9 +635,7 @@ fn cmd_clone(src_no: u32, dst_no: u32, o: Opts) -> Result<(), String> {
+     }
+ 
+     // 3. GPT (backup, primary, protective MBR), then check it reads back valid
+-    for (off, data) in &target_gpt {
+-        win::write_aligned(&dst, *off, data)?;
+-    }
++    gpt::write_table(&target_gpt, &mut |off, data| win::write_aligned(&dst, off, data), &mut || Dev::flush(&dst))?;
+     gpt::verify_target(&target_gpt, |off, len| win::read_sector(&dst, off, len))?;
+     dst.refresh();
+     let primary = gpt::Header::parse(&win::read_sector(&dst, ss, ss)?)?;
+diff --git a/src/fake.rs b/src/fake.rs
+index b3ad51e..3ce09b7 100644
+--- a/src/fake.rs
++++ b/src/fake.rs
+@@ -72,6 +72,10 @@ struct World {
+     disks: BTreeMap<u32, FakeDisk>,
+     /// everything that changed something, in order
+     writes: Vec<String>,
++    /// the same with each flush as "flush"
++    order: Vec<String>,
++    /// this many operations of `order` succeed, then each one fails: the disk went away
++    good: Option<usize>,
+     /// how often a disk was identified (each identity reads the device property once), and how
+     /// often before the first write
+     identities: u64,
+@@ -118,6 +122,29 @@ pub fn identities_before_first_write() -> u64 {
+     WORLD.with(|w| w.borrow().before_first_write.unwrap_or(0))
+ }
+ 
++pub fn order() -> Vec<String> {
++    WORLD.with(|w| w.borrow().order.clone())
++}
++
++/// `n` writes and flushes succeed from now, the next ones fail.
++pub fn die_after(n: usize) {
++    WORLD.with(|w| w.borrow_mut().good = Some(n));
++}
++
++fn alive(w: &mut World, what: &str) -> Result<(), String> {
++    match &mut w.good {
++        Some(0) => return Err(format!("{what} failed (Win32 error 1167)")),
++        Some(n) => *n -= 1,
++        None => {}
++    }
++    w.order.push(what.into());
++    Ok(())
++}
++
++pub fn flush() -> Result<(), String> {
++    WORLD.with(|w| alive(&mut w.borrow_mut(), "flush"))
++}
++
+ fn wrote(w: &mut World, what: String) {
+     w.before_first_write.get_or_insert(w.identities);
+     w.writes.push(what);
+@@ -173,6 +200,9 @@ pub fn ioctl(n: u32, code: u32, input: &[u8], out: &mut [u8]) -> Result<usize, S
+             }
+             w.identities += 1;
+         }
++        if code == IOCTL_DISK_SET_DRIVE_LAYOUT_EX {
++            alive(w, "table")?;
++        }
+         let d = w.disks.get_mut(&n).ok_or("the fake disk is gone")?;
+         match code {
+             IOCTL_DISK_GET_DRIVE_GEOMETRY_EX => {
+@@ -263,6 +293,7 @@ pub fn read(n: u32, off: u64, buf: &mut [u8]) -> Result<(), String> {
+ pub fn write(n: u32, off: u64, buf: &[u8]) -> Result<(), String> {
+     WORLD.with(|w| {
+         let w = &mut *w.borrow_mut();
++        alive(w, &format!("write {off}+{}", buf.len()))?;
+         let d = w.disks.get_mut(&n).ok_or("the fake disk is gone")?;
+         let at = off as usize;
+         d.bytes.get_mut(at..at + buf.len()).ok_or("write past the end")?.copy_from_slice(buf);
+diff --git a/src/gpt.rs b/src/gpt.rs
+index 0ab982b..75a8023 100644
+--- a/src/gpt.rs
++++ b/src/gpt.rs
+@@ -218,6 +218,21 @@ pub fn build_target(src: &Header, raw_entries: &[u8], sector_size: u64, total_lb
+     ])
+ }
+ 
++/// Write the table of a disk whose partitions already have their data: what is still in the
++/// write cache becomes durable first, so a power cut never leaves a table that points at data
++/// which did not arrive, and the table itself is durable before the job is done.
++pub fn write_table(
++    table: &[(u64, Vec<u8>)],
++    write: &mut dyn FnMut(u64, &[u8]) -> Result<(), String>,
++    flush: &mut dyn FnMut() -> Result<(), String>,
++) -> Result<(), String> {
++    flush()?;
++    for (off, data) in table {
++        write(*off, data)?;
++    }
++    flush()
++}
++
+ /// Compare all five writes at the planned offsets. Never follow offsets from
+ /// a potentially corrupt header to decide which sectors to verify.
+ pub fn verify_target(expected: &[(u64, Vec<u8>)], mut read: impl FnMut(u64, u64) -> Result<Vec<u8>, String>) -> Result<(), String> {
+@@ -246,6 +261,23 @@ pub(crate) fn protective_mbr(sector_size: usize, total_lba: u64) -> Vec<u8> {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn a_table_comes_after_the_data_of_its_partitions() {
++        // "f" a flush, a number a write at that place; the nth operation fails
++        let run = |fail: usize| {
++            let log = std::cell::RefCell::new(Vec::<String>::new());
++            let step = |what: String| {
++                log.borrow_mut().push(what);
++                if log.borrow().len() == fail { Err("no".to_string()) } else { Ok(()) }
++            };
++            let r = write_table(&[(9, vec![1]), (5, vec![2])], &mut |at, _| step(at.to_string()), &mut || step("f".into()));
++            (r.is_ok(), log.into_inner().join(" "))
++        };
++        assert_eq!(run(0), (true, "f 9 5 f".into()));
++        assert_eq!(run(1), (false, "f".into()), "no table when the data is not durable");
++        assert_eq!(run(4), (false, "f 9 5 f".into()), "not done when the table is not durable");
++    }
++
+     #[test]
+     fn every_gpt_region_must_match_before_clone_success() {
+         for ss in [512, 4096] {
+diff --git a/src/identity_tests.rs b/src/identity_tests.rs
+index cf062bb..3e8f0e2 100644
+--- a/src/identity_tests.rs
++++ b/src/identity_tests.rs
+@@ -521,3 +521,36 @@ fn an_allocate_moves_only_ntfs() {
+         assert!(!std::path::Path::new(&j).exists());
+     }
+ }
++
++/// The entry of a restored partition comes only after its data is on the media.
++#[test]
++fn a_restore_makes_the_partition_after_a_flush() {
++    let file = image(); // takes no lock
++    let _g = lock();
++    fake::reset(world());
++    let expect = fake::expectation(DISK);
++    run(crate::cmd_restore, &[&file, "7", "--new"], Some(&expect)).unwrap();
++    let order = fake::order();
++    let table = order.iter().position(|o| o == "table").unwrap();
++    assert_eq!(order[table - 1], "flush", "{order:?}");
++    assert_eq!(order.last().unwrap(), "flush", "{order:?}");
++    // a disk that cannot make the data durable gets no partition
++    fake::reset(world());
++    let before = fake::snapshot(DISK).1;
++    fake::die_after(table - 1);
++    run(crate::cmd_restore, &[&file, "7", "--new"], Some(&expect)).unwrap_err();
++    assert_eq!(fake::snapshot(DISK).1, before);
++    // over a partition: the last thing before the end is the flush
++    fake::reset(world());
++    run(crate::cmd_restore, &[&file, "7", "--part", "2"], Some(&expect)).unwrap();
++    assert_eq!(fake::order().last().unwrap(), "flush", "{:?}", fake::order());
++}
++
++/// The same for a clone: no line of ssdclone writes the table on its own.
++#[test]
++fn a_clone_writes_its_table_after_a_flush() {
++    let main = include_str!("bin/ssdclone.rs");
++    let from = main.find("// 3. GPT").unwrap();
++    let to = main[from..].find("gpt::verify_target(").unwrap() + from;
++    assert!(main[from..to].contains("gpt::write_table(") && !main[from..to].contains("for "));
++}
+diff --git a/src/main.rs b/src/main.rs
+index 2f698fe..e808024 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -6534,6 +6534,8 @@ fn cmd_restore(args: &[String]) -> Result<(), String> {
+     if ntfs {
+         win::fix_hidden_sectors(&dst_w, &e, ss)?;
+     }
++    // the data must be on the media before a table entry points at it, and before "done"
++    Dev::flush(&dst_w)?;
+ 
+     // Publish (--new): the GPT entry lands only now — the commit point. A grown
+     // restore publishes at the image's partition length first: Resize-Partition
+@@ -6548,6 +6550,7 @@ fn cmd_restore(args: &[String]) -> Result<(), String> {
+             attrs: head.attrs,
+         };
+         dst_w.create_partition(&np)?;
++        Dev::flush(&dst_w)?;
+         runlog::note(&[plan_line, format!("created partition #{}: {} {} bytes at {}", np.number, np.ptype, np.length, np.start)]);
+         if plan.grow_fs(ntfs) {
+             win::resize_partition(disk, np.number, &np.id, plan.length)?;
+diff --git a/src/win.rs b/src/win.rs
+index 7b2b49c..b4743e0 100644
+--- a/src/win.rs
++++ b/src/win.rs
+@@ -367,7 +367,7 @@ impl Disk {
+     fn flush_as(&self, what: &str) -> Result<(), String> {
+         #[cfg(test)]
+         if fake::number(self.h.0).is_some() {
+-            return Ok(());
++            return fake::flush();
+         }
+         if unsafe { FlushFileBuffers(self.h.0) } == 0 {
+             return Err(last_err(what));
