@@ -8,7 +8,8 @@
 #   tools\test_disks.ps1 -RealDisk -Serial <s> -Size <bytes> -Model <m> [-ExpectPartitions '1048576:1073741824,...'] -Bin ... -Out ...
 #       ERASES that one real disk. It must be a USB disk with exactly these values, not of the system, and with exactly the partitions of
 #       -ExpectPartitions (none by default). Each of them must have a readable file system without files. A disk without a readable table
-#       can hold an encrypted volume, so it needs -AllowRaw. The first step reads the whole disk and reports the bad areas with their places.
+#       can hold an encrypted volume, so it needs -AllowRaw. A disk with files needs -EraseNames 'a|b|c' (all names in its root folder) and
+#       -EraseFiles <n> (the number of its files): only a disk with one partition and exactly these files is erased. The first step reads the whole disk and reports the bad areas with their places.
 #       An allocate runs only after a complete read without an error. A large disk takes hours. When the disk goes away one time or is
 #       another disk, the whole run stops.
 #
@@ -20,7 +21,7 @@
 # checks pass, 1 when one fails, 2 when the test did not run.
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Bin, [Parameter(Mandatory)][string]$Out, [string]$Log, [string]$Only = '.', [int]$Stops = 20, [int]$Minutes = 20,
-      [switch]$RealDisk, [string]$Serial, [uint64]$Size, [string]$Model, [string]$ExpectPartitions = '', [switch]$AllowRaw, [switch]$CheckSession,
+      [switch]$RealDisk, [string]$Serial, [uint64]$Size, [string]$Model, [string]$ExpectPartitions = '', [switch]$AllowRaw, [string]$EraseNames = '', [int]$EraseFiles = -1, [switch]$CheckSession,
       [string]$Worker, [string]$Run)      # -Worker and -Run: the script starts itself for one case
 Set-StrictMode -Version 1
 $ErrorActionPreference = 'Stop'
@@ -454,12 +455,13 @@ function Test-Style($t, [string]$style) {
     Test-Files 'the first partition has its files at the end' (Get-Root $t $p[0]) $files
 }
 
-# A full format reads all sectors. This disk has its full size from the start, so Windows permits it.
+# A full format reads all sectors. Only NTFS refuses it on a VHDX (also on one with its full size on the drive), so a real disk must
+# prove NTFS (Test-Style does it on its small partition: a full format of a whole stick takes about an hour).
 function Test-Full($t) {
     if (-not (New-Setup 'setup gpt' $t 'gpt' 'NTFS' 'First')) { return }
     foreach ($letter in 'as it is', 'none') {
         if ($letter -eq 'none') { [void](Test-Op 'letter: none' $t 'letter' @(Get-Data $t)[0] @{ letter = $null }) }
-        foreach ($fs in 'NTFS', 'exFAT', 'FAT32') {
+        foreach ($fs in 'exFAT', 'FAT32') {
             $name = "FULL $($fs.Length)"
             [void](Test-Op "format $fs, full, letter $letter" $t 'format' @(Get-Data $t)[0] ([ordered]@{ fs = $fs; label = $name; full = $true }))
             $p = @(Get-Data $t)[0]
@@ -941,7 +943,7 @@ function Test-Surface($t) {
 # ---- the real disk -----------------------------------------------------------------------------------------------------------------
 
 # The only place that accepts a real disk. After it, $t has the names that each later check compares.
-function Confirm-RealDisk($t, [string]$expect, [bool]$raw) {
+function Confirm-RealDisk($t, [string]$expect, [bool]$raw, [string]$eraseNames = '', [int]$eraseFiles = -1) {
     $d = Get-Target $t
     if (-not $d.Path -or -not $d.UniqueId) { throw 'The disk has no device path or no unique name.' }
     $t.path = $d.Path
@@ -958,7 +960,12 @@ function Confirm-RealDisk($t, [string]$expect, [bool]$raw) {
         $v = @(Get-Volume -Partition $p -ErrorAction Stop)
         if ($v.Count -ne 1 -or -not $v[0].FileSystem -or $v[0].FileSystem -eq 'RAW' -or -not $p.DriveLetter) { throw "Partition $($p.PartitionNumber) has no readable volume with a letter, so nobody can prove that it is empty." }
         $names = @(Get-ChildItem -LiteralPath (Get-Root $t $p) -Force -ErrorAction Stop | Where-Object { $_.Name -notin 'System Volume Information', '$RECYCLE.BIN' })
-        if ($names.Count) { throw "Partition $($p.PartitionNumber) holds files." }
+        if (-not $names.Count) { continue }
+        if (-not $eraseNames -or $have.Count -ne 1) { throw "Partition $($p.PartitionNumber) holds files." }
+        $listed = @($eraseNames -split '\|' | Sort-Object) -join '|'
+        $found = @($names | ForEach-Object { $_.Name } | Sort-Object) -join '|'
+        $files = @($names | ForEach-Object { if ($_.PSIsContainer) { Get-ChildItem -LiteralPath $_.FullName -Recurse -Force -File -ErrorAction Stop } else { $_ } }).Count
+        if ($listed -cne $found -or $files -ne $eraseFiles) { throw "Partition $($p.PartitionNumber) holds other files than the list: [$found], $files files." }
     }
 }
 
@@ -1005,7 +1012,7 @@ public static class CqVhdx {
     }
     static Type Kind() { return new Type { Device = 3, Vendor = new Guid("EC984AEC-A0F9-47e9-901F-71415A66345B") }; }      /* VHDX, Microsoft */
     static void Good(int e) { if (e != 0) throw new System.ComponentModel.Win32Exception(e); }
-    public static void Create(string path, long size, int sector, bool whole) {
+    public static void Create(string path, long size, int sector) {
         var p = new byte[184];                                   /* CREATE_VIRTUAL_DISK_PARAMETERS, version 2, on a 64-bit Windows */
         BitConverter.GetBytes(2).CopyTo(p, 0);
         BitConverter.GetBytes(size).CopyTo(p, 24);
@@ -1013,7 +1020,7 @@ public static class CqVhdx {
         BitConverter.GetBytes(4096).CopyTo(p, 40);               /* physical sectors */
         var t = Kind();
         SafeFileHandle h;
-        Good(CreateVirtualDisk(ref t, path, 0, IntPtr.Zero, whole ? 1 : 0, 0, p, IntPtr.Zero, out h));          /* 1: the file has its full size at once */
+        Good(CreateVirtualDisk(ref t, path, 0, IntPtr.Zero, 0, 0, p, IntPtr.Zero, out h));
         h.Dispose();
     }
     public static void Attach(string path, bool on) {
@@ -1028,7 +1035,7 @@ public static class CqVhdx {
 }
 function Test-OwnFile([string]$file) { if (-not $file.StartsWith($Run + '\', [StringComparison]::OrdinalIgnoreCase)) { throw "The file $file isn't of this run." } }
 # diskpart always takes sectors of 512 bytes, so it cannot make the disk with 4096.
-function New-VhdFile($t, [int]$sector) { Test-OwnFile $t.file; Add-VhdxType; [CqVhdx]::Create($t.file, [long]$t.size, $sector, $t.whole) }
+function New-VhdFile($t, [int]$sector) { Test-OwnFile $t.file; Add-VhdxType; [CqVhdx]::Create($t.file, [long]$t.size, $sector) }
 function Set-Attached($t, [bool]$on) {
     Test-OwnFile $t.file
     $word = if ($on) { 'attach' } else { 'detach' }
@@ -1059,7 +1066,7 @@ $rounds = @('gpt', 'mbr', 'blank', 'system', 'swap', 'backup'), @('allocate', 'c
 # These disks have no serial number, and the helper refuses two blank disks with the same size. So each one has its own size, except in "swap".
 function New-VhdTarget([string]$case, [int]$i) {
     $more = 4 * [Array]::IndexOf(@($plan.Keys), $case) + $(if ($case -eq 'swap') { 0 } else { $i })
-    @{ kind = 'vhd'; file = "$Run\$case$i.vhdx"; size = [uint64]($plan[$case][$i] + $more) * $MiB; whole = $case -eq 'full' }
+    @{ kind = 'vhd'; file = "$Run\$case$i.vhdx"; size = [uint64]($plan[$case][$i] + $more) * $MiB }
 }
 
 function Invoke-Case([string]$case, [scriptblock]$code) {
@@ -1155,7 +1162,7 @@ if ($RealDisk) {
     if (-not $Serial -or -not $Size -or -not $Model) { Stop-Run '-RealDisk needs -Serial, -Size and -Model.' }
     $t = @{ kind = 'real'; serial = $Serial; model = $Model; size = $Size }
     try {
-        Confirm-RealDisk $t $ExpectPartitions $AllowRaw
+        Confirm-RealDisk $t $ExpectPartitions $AllowRaw $EraseNames $EraseFiles
     } catch { Remove-Item -LiteralPath $Run -Recurse; Stop-Run "$_" }
     try {
         Add-ScanType

@@ -54,8 +54,11 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   `untfs.dll` asks `DP_DRIVE::IsThinlyProvisioned` and refuses a full NTFS format when the disk takes its space only when it needs it. A VHDX that grows
   is such a disk. The six disks of the owner are not. The plan now has a failed check `full` for such a disk (`wd_thin`), and the error of a
   format has the Windows error that `FormatEx` gives (patch 0021). A full format runs again only when it did not start to write.
-- The new case `full` of the script uses a VHDX with its full size on the drive. It does a full format of NTFS, exFAT and FAT32.
-- Open: a short run of the cases `gpt` and `full` with rights. After it: a USB stick, then a real hard disk. Do not merge this branch before a run passes.
+- The eighth run (cases `gpt` and `full`, 54 checks, 4 failed) proved the refusal of the plan, and full formats of exFAT and FAT32 with and without
+  a letter. The four failures were a fault of the test: Windows also counts a VHDX with its full size on the drive as such a disk. So the case
+  `full` does not ask for NTFS on a virtual disk. All other checks on virtual disks passed in the runs 5 to 8.
+- `-RealDisk` can now erase a disk with files, but only with the exact list of its root folder and the number of its files.
+- Open: a full NTFS format, the MBR operations and the large jobs on a real disk (first a USB stick). After it: a USB stick, then a real hard disk. Do not merge this branch before a run passes.
 - Open: `ConquerorAdmin.exe` can be replaced in a per-user installation (plan, section 11).
 
 ## 2026-12-23, claude, Crash on Home after a folder with groups (branch `disk-manager`)
