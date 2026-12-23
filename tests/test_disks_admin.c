@@ -1100,6 +1100,119 @@ TEST(care_new_requests) {
     for (int i = 0; i < (int)(sizeof bad / sizeof bad[0]); i++) CHECK(!strcmp(care_code(bad[i]), "protocol"));
 }
 
+/* A made-up drive with BitLocker. It writes down each method that changes something. */
+static struct { uint32_t conversion, fail; const wchar_t *fail_at; bool locked, test; int n; uint32_t kind[8]; int next; char log[400]; wchar_t pass[64]; } bl;
+static uint32_t bl_call(WdBlVol *v, const wchar_t *m, WdBlArg *a, int n) {
+    if (bl.fail_at && !wcscmp(m, bl.fail_at)) return bl.fail;
+    if (!wcscmp(m, L"GetLockStatus")) { a[0].number = bl.locked; return 0; }
+    if (!wcscmp(m, L"GetProtectionStatus")) { a[0].number = bl.conversion == 1; return 0; }
+    if (!wcscmp(m, L"GetHardwareTestStatus")) { a[0].number = bl.test ? 2 : 0; return 0; }
+    if (!wcscmp(m, L"GetConversionStatus")) { a[1].number = bl.conversion; a[2].number = bl.conversion == 1 ? 100 : 0; return bl.locked ? 0x80310000 : 0; }
+    if (!wcscmp(m, L"GetKeyProtectors")) {
+        a[1].number = 0;
+        for (int i = 0; i < 8; i++) if (bl.kind[i] && (!a[0].number || bl.kind[i] == a[0].number)) swprintf(a[1].list[a[1].number++], WD_BL_ID, L"{K%d}", i);
+        return 0;
+    }
+    if (!wcscmp(m, L"GetKeyProtectorNumericalPassword")) { wcscpy(a[1].text, L"000011-000022"); return 0; }
+    size_t k = strlen(bl.log);
+    snprintf(bl.log + k, sizeof bl.log - k, "%ls;", m);
+    if (!wcscmp(m, L"DeleteKeyProtectors")) memset(bl.kind, 0, sizeof bl.kind);
+    if (!wcscmp(m, L"DeleteKeyProtector")) bl.kind[_wtoi(a[0].text + 2)] = 0;
+    uint32_t kind = !wcscmp(m, L"ProtectKeyWithNumericalPassword") ? 3 : !wcscmp(m, L"ProtectKeyWithPassphrase") ? 8 : !wcscmp(m, L"ProtectKeyWithTPM") ? 1 : 0;
+    if (kind) { bl.kind[bl.next] = kind; swprintf(a[n - 1].text, WD_BL_ID, L"{K%d}", bl.next++); }
+    if (!wcscmp(m, L"Encrypt")) { bl.conversion = 2; snprintf(bl.log + strlen(bl.log), 20, "%u,%u;", a[0].number, a[1].number); }
+    if (!wcscmp(m, L"EncryptAfterHardwareTest")) bl.test = true;
+    if (!wcscmp(m, L"Decrypt")) bl.conversion = 3;
+    if (!wcscmp(m, L"Lock")) { if (a[0].number) return 1; bl.locked = true; }
+    if (!wcscmp(m, L"UnlockWithPassphrase") || !wcscmp(m, L"UnlockWithNumericalPassword")) { if (wcscmp(a[0].text, bl.pass)) return 0x80310027; bl.locked = false; }
+    (void)v;
+    return 0;
+}
+static WdBl bl_b;
+static const char *bl_do(int type, WdBlStep step, const char *secret, const char *id) {
+    static WdErr e;
+    WdBlVol v = { NULL, type, bl_call };
+    memset(&e, 0, sizeof e);
+    memset(&bl_b, 0, sizeof bl_b);
+    bl_b.step = step;
+    snprintf(bl_b.secret, sizeof bl_b.secret, "%s", secret);
+    snprintf(bl_b.want, sizeof bl_b.want, "%s", id);
+    bl.log[0] = 0;
+    bool ok = wd_bl_work(&v, &bl_b, &e);
+    CHECK(ok == !e.code && !bl_b.secret[0] && !(secret[0] && strstr(e.text, secret)));      /* no error text has the password */
+    return ok ? "" : e.code;
+}
+
+TEST(bitlocker_requests) {
+    #define BL(args) CARE("1", DISK, "," PART1, "\"do\":\"bitlocker\"," args)
+    CHECK(!*care_code(BL("\"step\":\"read\"")) && care_one.what == WD_CARE_BITLOCKER && care_one.bl.step == WD_BL_READ);
+    CHECK(!*care_code(BL("\"step\":\"unlock\",\"secret\":\"abc\"")) && !strcmp(care_one.bl.secret, "abc"));
+    CHECK(!*care_code(BL("\"step\":\"encrypt\",\"id\":\"{K0}\",\"full\":true")) && care_one.bl.full && !strcmp(care_one.bl.want, "{K0}"));
+    static const char *const bad[] = { BL("\"step\":\"wipe\""), BL("\"full\":true"), BL("\"step\":\"unlock\""), BL("\"step\":\"unlock\",\"secret\":\"\""), BL("\"step\":\"lock\",\"secret\":\"a\""),
+        BL("\"step\":\"encrypt\",\"secret\":\"abcdefgh\""), BL("\"step\":\"decrypt\",\"id\":\"{K0}\""), BL("\"step\":\"read\",\"force\":true"), CARE("1", DISK, "", "\"do\":\"bitlocker\",\"step\":\"read\"") };
+    for (int i = 0; i < (int)(sizeof bad / sizeof *bad); i++) CHECK(!strcmp(care_code(bad[i]), "protocol"));
+}
+
+TEST(bitlocker_key_text) {
+    char out[56];
+    CHECK(wd_bl_numbers("000011-000022-000033-000044-000055-000066-000077-720885", out) == 1 && !strcmp(out, "000011-000022-000033-000044-000055-000066-000077-720885"));
+    CHECK(wd_bl_numbers("000011000022000033000044000055000066000077 720885", out) == 1 && !strcmp(out + 49, "720885"));
+    CHECK(wd_bl_numbers("000012-000022-000033-000044-000055-000066-000077-720885", out) == -1 && !out[0]);      /* not a multiple of 11 */
+    CHECK(wd_bl_numbers("000011-000022-000033-000044-000055-000066-000077-720896", out) == -1);
+    CHECK(!wd_bl_numbers("12345678", out) && !wd_bl_numbers("", out) && !wd_bl_numbers("my password", out) && !wd_bl_numbers("0000110000220000330000440000550000660000777208850", out));
+}
+
+TEST(bitlocker_encrypts) {
+    memset(&bl, 0, sizeof bl);
+    CHECK(!strcmp(bl_do(1, WD_BL_ENCRYPT, "long password", "{K0}"), "changed") && !bl.log[0]);                 /* no recovery key, no encryption */
+    CHECK(!*bl_do(1, WD_BL_PREPARE, "", "") && !strcmp(bl.log, "ProtectKeyWithNumericalPassword;") && bl_b.n_keys == 1 && !wcscmp(bl_b.key[0], L"000011-000022") && !wcscmp(bl_b.id[0], L"{K0}"));
+    CHECK(!strcmp(bl_do(1, WD_BL_ENCRYPT, "long password", "{K7}"), "changed") && !bl.log[0]);                 /* another key than the saved one */
+    CHECK(!strcmp(bl_do(1, WD_BL_ENCRYPT, "", "{K0}"), "protocol") && !strcmp(bl_do(0, WD_BL_ENCRYPT, "long password", "{K0}"), "protocol") && !bl.log[0]);
+    bl.fail_at = L"Encrypt"; bl.fail = 0x80310015;
+    CHECK(!strcmp(bl_do(1, WD_BL_ENCRYPT, "long password", "{K0}"), "unsupported") && strstr(bl.log, "DeleteKeyProtector;") && bl.kind[0] == 3 && !bl.kind[1]);      /* only its own key goes */
+    bl.fail_at = L"ProtectKeyWithPassphrase"; bl.fail = 0x80310080;
+    CHECK(!strcmp(bl_do(1, WD_BL_ENCRYPT, "short", "{K0}"), "weak") && !strstr(bl.log, "Encrypt") && !bl.conversion);
+    bl.fail_at = NULL;
+    CHECK(!*bl_do(2, WD_BL_ENCRYPT, "long password", "{K0}") && !strcmp(bl.log, "ProtectKeyWithPassphrase;Encrypt;3,1;") && bl_b.conversion == 2 && bl_b.password);
+    CHECK(!strcmp(bl_do(2, WD_BL_CANCEL, "", ""), "changed") && !bl.log[0] && !strcmp(bl_do(2, WD_BL_PREPARE, "", ""), "changed") && !bl.log[0]);      /* the keys of an encrypted drive never go */
+    CHECK(!strcmp(bl_do(2, WD_BL_LOCK, "", ""), "changed"));
+    /* a start that the user left */
+    memset(&bl, 0, sizeof bl);
+    bl_do(1, WD_BL_PREPARE, "", "");
+    CHECK(!*bl_do(1, WD_BL_PREPARE, "", "") && !strcmp(bl.log, "DeleteKeyProtectors;ProtectKeyWithNumericalPassword;") && bl_b.n_keys == 1);
+    CHECK(!*bl_do(1, WD_BL_CANCEL, "", "") && !strcmp(bl.log, "DeleteKeyProtectors;") && !bl_b.n_keys);
+    /* the drive of Windows: the TPM, and a restart first */
+    memset(&bl, 0, sizeof bl);
+    bl_do(0, WD_BL_PREPARE, "", "");
+    CHECK(!*bl_do(0, WD_BL_ENCRYPT, "", "{K0}") && !strcmp(bl.log, "ProtectKeyWithTPM;EncryptAfterHardwareTest;") && bl_b.restart && bl_b.tpm && !bl_b.conversion);
+    CHECK(!strcmp(bl_do(0, WD_BL_PREPARE, "", ""), "changed") && !*bl_do(0, WD_BL_CANCEL, "", "") && !strcmp(bl.log, "DeleteKeyProtectors;"));
+}
+
+TEST(bitlocker_locks) {
+    memset(&bl, 0, sizeof bl);
+    bl.conversion = 1;
+    bl.kind[0] = 2;                                          /* only a key file: nobody could type something here */
+    CHECK(!strcmp(bl_do(1, WD_BL_LOCK, "", ""), "check") && !bl.log[0]);
+    bl.kind[1] = 8;
+    CHECK(!strcmp(bl_do(0, WD_BL_LOCK, "", ""), "check") && !bl.log[0]);
+    CHECK(!*bl_do(1, WD_BL_LOCK, "", "") && bl.locked && bl_b.locked);
+    wcscpy(bl.pass, L"P\u00e4ss word");
+    CHECK(!strcmp(bl_do(1, WD_BL_UNLOCK, "wrong word", ""), "password") && bl.locked);
+    CHECK(!strcmp(bl_do(1, WD_BL_KEY, "", ""), "locked") && !strcmp(bl_do(1, WD_BL_DECRYPT, "", ""), "locked") && !bl.log[0]);
+    CHECK(!*bl_do(1, WD_BL_UNLOCK, "P\xC3\xA4ss word", "") && !bl.locked && !strcmp(bl.log, "UnlockWithPassphrase;"));
+    bl.locked = true;
+    wcscpy(bl.pass, L"000011-000022-000033-000044-000055-000066-000077-720885");
+    CHECK(!*bl_do(1, WD_BL_UNLOCK, "000011000022000033000044000055000066000077720885", "") && !strcmp(bl.log, "UnlockWithNumericalPassword;"));
+    CHECK(!*bl_do(1, WD_BL_DECRYPT, "", "") && bl.conversion == 3 && !*bl_do(1, WD_BL_DECRYPT, "", "") && !bl.log[0]);
+    WdBuf o = { 0 };
+    bl.kind[2] = 3;
+    bl.conversion = 1;
+    bl_do(1, WD_BL_KEY, "", "");
+    wd_bl_answer(&o, &bl_b);
+    CHECK(has(o.s, "\"state\":\"on\"") && has(o.s, "\"keys\":[{\"id\":\"{K2}\",\"key\":\"000011-000022\"}]") && has(o.s, "\"drive\":\"fixed\""));
+    wd_buf_free(&o);
+}
+
 TEST(care_rules) {
     DiskPartInfo p = { .number = 1, .length = 60ull * GIB, .kind = DISK_PART_DATA };
     strcpy(p.fs, "NTFS");
@@ -2402,6 +2515,10 @@ int wmain(int argc, wchar_t **argv) {
     RUN(shadow_requests);
     RUN(care_requests);
     RUN(care_new_requests);
+    RUN(bitlocker_requests);
+    RUN(bitlocker_key_text);
+    RUN(bitlocker_encrypts);
+    RUN(bitlocker_locks);
     RUN(care_rules);
     RUN(care_programs);
     RUN(requests_ok);

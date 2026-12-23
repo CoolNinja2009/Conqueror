@@ -298,7 +298,31 @@ int wd_volume_number(const wchar_t *name);                            /* of "\?\
 
 /* ---- the care of a disk (disks_care.c) ---------------------------------------------------------------------------- */
 
-typedef enum WdCareDo { WD_CARE_TRIM, WD_CARE_STATE, WD_CARE_SLEEP, WD_CARE_POWER, WD_CARE_FOLDER, WD_CARE_DEFRAG, WD_CARE_CACHE, WD_CARE_HIBERNATE, WD_CARE_KEEPS, WD_CARE_DEVDRIVE } WdCareDo;
+typedef enum WdCareDo { WD_CARE_TRIM, WD_CARE_STATE, WD_CARE_SLEEP, WD_CARE_POWER, WD_CARE_FOLDER, WD_CARE_DEFRAG, WD_CARE_CACHE, WD_CARE_HIBERNATE, WD_CARE_KEEPS, WD_CARE_DEVDRIVE, WD_CARE_BITLOCKER } WdCareDo;
+
+/* BitLocker of one drive (disks_bitlocker.c) */
+enum { WD_BL_KEYS = 8, WD_BL_ID = 64, WD_BL_SECRET = 260 };
+typedef enum WdBlStep { WD_BL_READ = 0, WD_BL_KEY, WD_BL_UNLOCK, WD_BL_LOCK, WD_BL_PREPARE, WD_BL_CANCEL, WD_BL_ENCRYPT, WD_BL_DECRYPT, WD_BL_PAUSE, WD_BL_RESUME } WdBlStep;
+typedef struct WdBl {
+    WdBlStep step;
+    char secret[WD_BL_SECRET * 3], want[WD_BL_ID];      /* the password or the recovery key; the ID of the key that the user saved */
+    bool full;                                          /* also the free space */
+    /* the answer */
+    int type;                                           /* 0 Windows, 1 fixed, 2 removable */
+    uint32_t conversion, percent;                       /* 0 off, 1 on, 2 encrypting, 3 decrypting, 4 and 5 the same but stopped */
+    bool locked, protects, restart, tpm, password;      /* restart: BitLocker starts after the next start of Windows */
+    int n_keys, n_all;
+    wchar_t id[WD_BL_KEYS][WD_BL_ID], key[WD_BL_KEYS][WD_BL_ID];
+} WdBl;
+typedef enum WdBlKind { WD_BL_NUMBER = 0, WD_BL_TEXT, WD_BL_FLAG, WD_BL_LIST } WdBlKind;
+typedef struct WdBlArg { const wchar_t *name; WdBlKind kind; bool out; uint32_t number; wchar_t *text; int cap; wchar_t (*list)[WD_BL_ID]; } WdBlArg;      /* LIST: number is the count */
+typedef struct WdBlVol WdBlVol;
+struct WdBlVol { void *self; int type; uint32_t (*call)(WdBlVol *, const wchar_t *method, WdBlArg *a, int n); };      /* a method of Win32_EncryptableVolume. 0: good */
+bool wd_bl_read(const JsonNode *args, WdBl *b, WdErr *e);
+bool wd_bl_work(WdBlVol *v, WdBl *b, WdErr *e);
+bool wd_bl_run(const wchar_t *volume, WdBl *b, WdErr *e);      /* on the drive of Windows with this name, "\\\\?\\Volume{...}\\" */
+void wd_bl_answer(WdBuf *out, const WdBl *b);
+int wd_bl_numbers(const char *text, char out[56]);             /* 1: a recovery key, 0: another text, -1: a key with a wrong digit */
 typedef struct WdCare {
     WdCareDo what;
     WdDiskRef disk;
@@ -308,6 +332,7 @@ typedef struct WdCare {
     uint64_t used, most;          /* keeps, the answer: the restore points. most UINT64_MAX: no limit */
     int apm, aam;                 /* -1: only read. 0: off */
     char folder[256];
+    WdBl bl;
 } WdCare;
 bool wd_care_read(const JsonNode *request, WdCare *c, WdErr *e);
 void wd_care_levels(const uint8_t identify[512], int *apm, int *aam);      /* -1: the disk has no such level */

@@ -71,6 +71,7 @@ bool wd_care_read(const JsonNode *o, WdCare *c, WdErr *e) {
         { "power", WD_CARE_POWER, " apm aam ", false }, { "folder", WD_CARE_FOLDER, " folder on ", true },
         { "defrag", WD_CARE_DEFRAG, "", true }, { "cache", WD_CARE_CACHE, " on ", false }, { "hibernate", WD_CARE_HIBERNATE, " on ", false },
         { "keeps", WD_CARE_KEEPS, "", false }, { "devdrive", WD_CARE_DEVDRIVE, " label ", true },
+        { "bitlocker", WD_CARE_BITLOCKER, " step secret id full ", true },
     };
     const JsonNode *a = json_get(o, "args"), *p = json_get(o, "part");
     const char *word = json_get_str(a, "do");
@@ -95,6 +96,7 @@ bool wd_care_read(const JsonNode *o, WdCare *c, WdErr *e) {
     if (!flag_of(a, "offline", &c->offline, e) || !flag_of(a, "read_only", &c->read_only, e) || !flag_of(a, "on", &c->on, e) || !level_of(a, "apm", &c->apm, e) || !level_of(a, "aam", &c->aam, e)) return false;
     if (c->what == WD_CARE_STATE && c->offline < 0 && c->read_only < 0) return wd_fail(e, "protocol", "The request has no state.");
     if (c->what == WD_CARE_HIBERNATE && c->on < 0) return wd_fail(e, "protocol", "The request has no state.");
+    if (c->what == WD_CARE_BITLOCKER && !wd_bl_read(a, &c->bl, e)) return false;
     if (c->what == WD_CARE_DEVDRIVE) {
         const char *l = json_get_str(a, "label");
         if (!l || !wd_drive_label_ok(l)) return wd_fail(e, "protocol", "The name isn't valid.");
@@ -451,18 +453,19 @@ static bool sleep_now(HANDLE h, bool usb, WdErr *e) {
     return true;
 }
 
+static bool bl_reads(const WdCare *c) { return c->what == WD_CARE_BITLOCKER && (c->bl.step == WD_BL_READ || c->bl.step == WD_BL_KEY); }
 /* The rules, on what Windows says now. */
 static bool permitted(const WdCare *c, const DiskList *l, const DiskInfo *d, const DiskPartInfo *p, const WdId *id, WdErr *e) {
     bool system = d->system, state = c->what == WD_CARE_STATE, on = c->what == WD_CARE_FOLDER && c->on == 1;
     for (int i = 0; i < d->n_parts; i++) system = system || d->parts[i].system;
     if (c->part.number && !p) return wd_fail(e, "identity", "The partition changed.");
-    bool only = c->what == WD_CARE_POWER || c->what == WD_CARE_SLEEP || c->what == WD_CARE_HIBERNATE || (c->what == WD_CARE_CACHE && c->on < 0);
+    bool only = c->what == WD_CARE_POWER || c->what == WD_CARE_SLEEP || c->what == WD_CARE_HIBERNATE || (c->what == WD_CARE_CACHE && c->on < 0) || bl_reads(c);
     if (!only && (!wd_no_twin(l, d, e) || !wd_no_journal(id, e))) return false;
     if (system && (state || c->what == WD_CARE_SLEEP || (c->what == WD_CARE_FOLDER && p->system))) return wd_fail(e, "check", "The disk has the running Windows.");
     /* a disk of a pool or a dynamic disk: Windows can lose the volumes of the other disks too. The way back stays open */
     if (d->style == DISK_OTHER && (c->what == WD_CARE_DEVDRIVE || (state && (c->offline == 1 || c->read_only == 1)))) return wd_can(DISK_NOT_STYLE, e);
     if ((c->what == WD_CARE_DEVDRIVE || (state && c->offline == 1)) && wd_reader_uses(d->number)) return wd_fail(e, "busy", "A read of this disk is in work.");
-    if (on && p->kind != DISK_PART_DATA) return wd_can(DISK_NOT_KIND, e);
+    if ((on || c->what == WD_CARE_BITLOCKER) && p->kind != DISK_PART_DATA) return wd_can(DISK_NOT_KIND, e);
     return !((on || c->what == WD_CARE_TRIM || c->what == WD_CARE_DEFRAG || c->what == WD_CARE_DEVDRIVE) && p->locked) || wd_can(DISK_NOT_LOCKED, e);
 }
 
@@ -483,13 +486,18 @@ static bool work_locked(WdCare *c, int request, WdErr *e) {
     else if (ok && c->what == WD_CARE_DEFRAG) ok = defrag(c, d, p, request, e);
     else if (ok && c->what == WD_CARE_HIBERNATE) ok = hibernate(c, request, e);
     else if (ok) {
-        bool write = c->what != WD_CARE_FOLDER && c->what != WD_CARE_DEVDRIVE;
+        bool write = c->what != WD_CARE_FOLDER && c->what != WD_CARE_DEVDRIVE && c->what != WD_CARE_BITLOCKER;
         WdDisk *h = wd_open(c->disk.number, write, e);
         wchar_t volume[64];
         if (!h || !wd_prove(h, &id, e)) ok = false;
         else if (c->what == WD_CARE_STATE) ok = wd_state(h, &id, c->offline, c->read_only, e);
         else if (c->what == WD_CARE_CACHE) ok = wd_cache(h, &id, c->on, &c->on, e);
         else if (c->what == WD_CARE_DEVDRIVE) ok = dev_drive(c, h, &id, d, p, request, e);
+        else if (c->what == WD_CARE_BITLOCKER) {
+            ok = wd_volume_at(h, &c->part, volume, e);
+            if (ok && wd_fixture()) wd_fixture_log("bitlocker");
+            else if (ok) ok = wd_bl_run(volume, &c->bl, e);
+        }
         else if (c->what == WD_CARE_FOLDER) ok = wd_volume_at(h, &c->part, volume, e) && (wd_fixture() || in_folder(c, volume, e));
         else {
             wchar_t path[64];
@@ -511,7 +519,7 @@ static bool work_locked(WdCare *c, int request, WdErr *e) {
 /* No care while a job is in work, also a job of another window: it can use this disk, or the folder for its files can be on it. A job does
  * not start while the care works. */
 static bool work(WdCare *c, int request, WdErr *e) {
-    if (c->what == WD_CARE_KEEPS || (c->what == WD_CARE_CACHE && c->on < 0) || (c->what == WD_CARE_POWER && c->apm < 0 && c->aam < 0)) return work_locked(c, request, e);      /* it only reads */
+    if (c->what == WD_CARE_KEEPS || bl_reads(c) || (c->what == WD_CARE_CACHE && c->on < 0) || (c->what == WD_CARE_POWER && c->apm < 0 && c->aam < 0)) return work_locked(c, request, e);      /* it only reads */
     HANDLE lock = wd_job_lock(e);
     if (lock == INVALID_HANDLE_VALUE) return false;
     bool ok = work_locked(c, request, e);
@@ -533,10 +541,12 @@ static unsigned care_thread(void *arg) {
         if (j->c.what == WD_CARE_POWER) wd_put(&b, ",\"apm\":%d,\"aam\":%d", j->c.apm, j->c.aam);
         if (j->c.what == WD_CARE_CACHE) wd_put(&b, ",\"on\":%s", j->c.on ? "true" : "false");
         if (j->c.what == WD_CARE_KEEPS) wd_put(&b, ",\"used\":%llu,\"most\":%lld", (unsigned long long)j->c.used, j->c.most == UINT64_MAX ? -1ll : (long long)j->c.most);
+        if (j->c.what == WD_CARE_BITLOCKER) wd_bl_answer(&b, &j->c.bl);
         wd_put(&b, "}");
     } else if (!strcmp(e.code, "stopped")) wd_put(&b, "{\"id\":%d,\"event\":\"stopped\"}", j->id);
     else wd_error_line(&b, j->id, &e);
     int id = j->id;
+    SecureZeroMemory(j, sizeof *j);                     /* a password and recovery keys */
     free(j);
     InterlockedExchange(&C.writes, 0);
     InterlockedExchange(&C.id, 0);
@@ -556,7 +566,7 @@ bool wd_care_start(int id, const JsonNode *o, WdErr *e) {
     Job *j = calloc(1, sizeof *j);
     if (!j) return wd_fail(e, "engine", "Not enough memory.");
     j->id = id;
-    if (!wd_care_read(o, &j->c, e)) { free(j); return false; }
+    if (!wd_care_read(o, &j->c, e)) { SecureZeroMemory(j, sizeof *j); free(j); return false; }
     ResetEvent(C.stop);
     InterlockedExchange(&C.writes, j->c.what == WD_CARE_DEFRAG || j->c.what == WD_CARE_DEVDRIVE);
     InterlockedExchange(&C.id, id);
