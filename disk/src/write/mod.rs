@@ -1,5 +1,5 @@
 //! ConquerorDiskWrite: clones disks, restores images and writes partition tables (docs/notes/disks-write-protocol.md). This module
-//! is the only code of the crate that writes to a disk, and only the second program has it (feature `write`).
+//! is the only code of the crate that writes to a disk or sends it a command that removes data, and only the second program has it (feature `write`).
 use std::io::{BufRead, BufReader, Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::Ordering;
@@ -13,9 +13,11 @@ mod change;
 mod content;
 pub mod dev;
 mod edit;
+pub mod erase;
 #[cfg(any(feature = "devtools", test))]
 pub mod files;
 mod ids;
+pub mod keys;
 mod kinds;
 mod layout;
 #[cfg(target_os = "linux")]
@@ -23,6 +25,7 @@ pub mod linux;
 mod mkfat;
 pub mod ntfs_fit;
 mod plan;
+pub mod purge;
 mod request;
 mod run;
 mod source;

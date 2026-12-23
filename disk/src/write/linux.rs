@@ -9,8 +9,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use super::dev::{Facts, Mount, Sys, WriteDev};
+use super::purge::{Admin, NvmePort, Wire};
 use crate::dev::{read_exact_at, Aligned, Dev};
 use crate::job::{DiskRef, Fail};
+use crate::smart::linux as commands;
 use crate::sys::{serials, sys_text};
 
 const BLKGETSIZE64: libc::c_ulong = 0x8008_1272;
@@ -170,6 +172,15 @@ impl WriteDev for Disk {
     }
 }
 
+impl NvmePort for commands::Nvme {
+    fn nsid(&self) -> io::Result<u32> {
+        self.namespace()
+    }
+    fn admin(&self, c: &Admin, data: &mut [u8], seconds: u32) -> io::Result<()> {
+        self.send(c.opcode, c.nsid, (c.cdw10, c.cdw11), data, seconds)
+    }
+}
+
 struct Source {
     file: File,
     size: u64,
@@ -206,6 +217,12 @@ impl Sys for Linux {
         }
         let mut facts = Facts { serials: serials(&dir), model: model(&dir), size: ioctl_size(&file)?, sector: sector.max(512) as u32, ..Default::default() };
         facts.read_only = sys_text(&dir, "ro").as_deref() == Some("1");
+        // a USB case can say "moving parts" for flash memory
+        facts.solid = match sys_text(&dir, "queue/rotational").as_deref() {
+            Some("0") => Some(true),
+            Some("1") if crate::facts::usb_folder(&dir).is_none() => Some(false),
+            _ => None,
+        };
 
         let read = |p: &str| fs::read_to_string(p).unwrap_or_default();
         let lines = mount_lines(&read("/proc/self/mounts"), &read("/proc/swaps"));
@@ -299,6 +316,22 @@ impl Sys for Linux {
             return vec![(0, u64::MAX)];
         }
         partitions(name).into_iter().filter(|p| all.contains(&p.0)).map(|p| (p.1, p.2)).collect()
+    }
+
+    fn commands(&self, path: &str) -> Result<Wire, Fail> {
+        let name = disk_name(path)?;
+        let dir = fs::canonicalize(format!("/sys/block/{name}")).map_err(|_| Fail::protocol("This is not a whole disk."))?;
+        if crate::facts::usb_folder(&dir).is_some() {
+            return Err(Fail::unsupported("The USB case doesn't pass the erase command safely. Connect the disk directly to the PC."));
+        }
+        let file = Arc::new(flags(path, false, libc::O_NONBLOCK | libc::O_NOFOLLOW)?);
+        if name.starts_with("nvme") {
+            Ok(Wire::Nvme(Box::new(commands::Nvme(file))))
+        } else if name.starts_with("sd") {
+            Ok(Wire::Ata(Box::new(commands::Sg(file))))
+        } else {
+            Err(Fail::unsupported("This kind of disk has no erase command."))
+        }
     }
 
     fn lock_source(&self, _: &str, mount: &Mount) -> Result<Box<dyn Any + Send + Sync>, Fail> {

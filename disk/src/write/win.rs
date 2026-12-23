@@ -280,11 +280,21 @@ impl Sys for Windows {
         facts.system = !used.is_empty();
         facts.system_parts = Some(used);
         facts.read_only = ioctl(&h, IOCTL_DISK_IS_WRITABLE, &[], &mut []).is_err_and(|e| e.raw_os_error() == Some(19));
+        // a USB case can say "moving parts" for flash memory
+        facts.solid = match crate::facts::seek_penalty(&h) {
+            Some(true) if crate::facts::usb_vendor(i64::from(n)) != 0 => None,
+            penalty => penalty.map(|p| !p),
+        };
         facts.twin = (0..MOST_DISKS)
             .filter(|other| *other != n)
             .filter_map(|other| identity(other).ok())
             .any(|(_, o)| o.serial == i.serial && o.model == i.model && o.size == i.size);
         Ok(facts)
+    }
+
+    fn commands(&self, _: &str) -> Result<super::purge::Wire, Fail> {
+        // Windows refuses Format, Sanitize and the security commands of ATA outside of Windows PE
+        Err(Fail::unsupported("Windows doesn't let programs send the erase command to a disk."))
     }
 
     fn open(&self, path: &str, _: u32) -> Result<Arc<dyn Dev>, Fail> {

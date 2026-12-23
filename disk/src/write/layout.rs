@@ -206,7 +206,7 @@ fn wipe(size: u64, more: Vec<(u64, u64)>) -> Stage {
 }
 
 /// The first and the last MiB of a range: no old file system shows again.
-fn ends(start: u64, length: u64) -> [(u64, u64); 2] {
+pub fn ends(start: u64, length: u64) -> [(u64, u64); 2] {
     let n = MIB.min(length);
     [(start, n), (start + length - n, n)]
 }
@@ -232,7 +232,7 @@ fn new_table(style: Style, size: u64, sector: u64, mut entries: Vec<Entry>, rand
 }
 
 /// The size of the disk in whole sectors. A disk that is too small for a table is refused.
-fn disk_size(dev: &dyn Dev) -> Result<u64, Stop> {
+pub fn disk_size(dev: &dyn Dev) -> Result<u64, Stop> {
     let sector = u64::from(dev.sector());
     let size = dev.size() / sector * sector;
     if size < 4 * MIB {

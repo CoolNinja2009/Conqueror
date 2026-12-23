@@ -12,6 +12,8 @@ use crate::sys;
 
 const SG_IO: u64 = 0x2285;
 const NVME_IOCTL_ADMIN_CMD: u64 = 0xC048_4E41;
+#[cfg(feature = "write")]
+const NVME_IOCTL_ID: u64 = 0x4E40;
 
 #[repr(C)]
 struct SgIoHdr {
@@ -39,7 +41,7 @@ struct SgIoHdr {
     info: u32,
 }
 
-struct Sg(Arc<File>);
+pub(crate) struct Sg(pub(crate) Arc<File>);
 
 impl Port for Sg {
     fn send(&self, cdb: &[u8], data: Data, seconds: u32) -> io::Result<Reply> {
@@ -60,7 +62,7 @@ impl Port for Sg {
             dxferp: ptr,
             cmdp: cdb.as_ptr(),
             sbp: sense.as_mut_ptr(),
-            timeout: seconds * 1000,
+            timeout: seconds.saturating_mul(1000),
             flags: 0,
             pack_id: 0,
             usr_ptr: std::ptr::null_mut(),
@@ -109,17 +111,30 @@ struct NvmeCmd {
     result: u32,
 }
 
-struct Nvme(Arc<File>);
+pub(crate) struct Nvme(pub(crate) Arc<File>);
 
 impl Nvme {
     fn admin(&self, opcode: u8, nsid: u32, cdw10: u32, data: &mut [u8]) -> io::Result<()> {
+        self.send(opcode, nsid, (cdw10, 0), data, 10)
+    }
+    /// The number of the namespace that the file names.
+    #[cfg(feature = "write")]
+    pub(crate) fn namespace(&self) -> io::Result<u32> {
+        // SAFETY: the call has no argument.
+        match unsafe { libc::ioctl(self.0.as_raw_fd(), NVME_IOCTL_ID as _) } {
+            n if n > 0 => Ok(n as u32),
+            _ => Err(io::Error::last_os_error()),
+        }
+    }
+    pub(crate) fn send(&self, opcode: u8, nsid: u32, (cdw10, cdw11): (u32, u32), data: &mut [u8], seconds: u32) -> io::Result<()> {
         let mut c = NvmeCmd {
             opcode,
             nsid,
             cdw10,
+            cdw11,
             addr: if data.is_empty() { 0 } else { data.as_mut_ptr() as u64 },
             data_len: data.len() as u32,
-            timeout_ms: 10_000,
+            timeout_ms: seconds.saturating_mul(1000),
             ..NvmeCmd::default()
         };
         // SAFETY: the data lives until the end of the call.
