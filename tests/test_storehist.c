@@ -117,8 +117,12 @@ TEST(joined) {
     int c = st_buckets(p, n, s, (double)T0, (double)(T0 + 10 * DAY), ST_DAY, 0, b, 20);
     CHECK(c == 11);
     uint64_t gone = 0;
-    for (int i = 0; i < c; i++) { gone += st_removed(&b[i]); CHECK(st_removed(&b[i]) < 5 * GB); }
+    for (int i = 0; i < c; i++) { gone += b[i].removed; CHECK(b[i].removed < 5 * GB); }
     CHECK(gone > 18 * GB && gone < 21 * GB);
+    /* the same time as an estimate only: nobody knows what went away */
+    for (int i = 0; i < n; i++) p[i].src = ST_ESTIMATE;
+    c = st_buckets(p, n, s, (double)T0, (double)(T0 + 10 * DAY), ST_DAY, 0, b, 20);
+    for (int i = 0; i < c; i++) CHECK(b[i].removed == 0);
     free(p);
     /* st_close: the same shape, and another one */
     StPoint x[] = { { 0, 0, 0, 0, 0 }, { 100, 100, 0, 0, 0 } }, y[] = { { 0, 1, 0, 0, 0 }, { 50, 50, 0, 0, 0 }, { 100, 100, 0, 0, 0 } },

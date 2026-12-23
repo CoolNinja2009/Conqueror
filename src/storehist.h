@@ -89,6 +89,7 @@ typedef struct StBucket {
     int64_t t0, t1;
     double start, end;                  /* the used space at t0 and t1 */
     uint64_t added;                     /* the files that came in this period and are still there */
+    uint64_t removed;                   /* what went away. Only the recorded part of the period can tell it */
     uint32_t files;
     int item;                           /* the largest file with a name (an index of StScan.items), or -1 */
     int part;                           /* the part that got the most, or -1 */
@@ -96,8 +97,6 @@ typedef struct StBucket {
 /* The steps from t0 to t1, the oldest first. When cap is too small, the newest ones win. */
 int  st_buckets(const StPoint *p, int n, const StScan *scan, double t0, double t1, StStep step, int utc_off,
                 StBucket *out, int cap);
-/* What went away in a period: the files that came, minus the change. 0 when nothing did. */
-uint64_t st_removed(const StBucket *b);
 
 typedef struct StStats {
     double start, end, high, low;

@@ -64,7 +64,7 @@ static struct {
     float *stack;
     int stack_n, stack_k;
     int stack_id[STACK];
-    char stack_name[STACK][80];
+    char stack_name[STACK][80], stack_rest[80];   /* stack_rest: one drive is the rest */
     double stack_peak;
     /* the calendar */
     int year;
@@ -428,6 +428,8 @@ static void stack_make(SgView *v, int samples) {
     if (key == G.stack_key) return;
     G.stack_key = key;
     G.stack_k = 0;
+    snprintf(G.stack_rest, sizeof G.stack_rest, "Everything else");
+    int rest = 0;
     G.stack_n = samples;
     G.stack_peak = 0;
     float *f = realloc(G.stack, sizeof *f * (size_t)samples * (STACK + 1));
@@ -448,7 +450,7 @@ static void stack_make(SgView *v, int samples) {
                     G.stack_id[row] = row;
                     snprintf(G.stack_name[row], sizeof G.stack_name[row], "%s", dv[i].label);
                     G.stack_k++;
-                }
+                } else snprintf(G.stack_rest, sizeof G.stack_rest, "%s", rest++ ? "Everything else" : dv[i].label);
             }
             store_data_free(in.data);
         }
@@ -681,7 +683,11 @@ static void waiting(SgView *v, const char *what) {
     fmt_size(sz, sizeof sz, v->in.bytes);
     if (v->in.failed) snprintf(msg, sizeof msg, "Couldn't read this folder.");
     else if (can) snprintf(msg, sizeof msg, "Conqueror doesn't calculate this folder automatically.");
-    else if (v->in.scanning && v->in.files) snprintf(msg, sizeof msg, "%s %llu files, %s", what, (unsigned long long)v->in.files, sz);
+    else if (v->in.scanning && v->in.files) {
+        char num[32];
+        sg_count(num, sizeof num, v->in.files);
+        snprintf(msg, sizeof msg, "%s %s files, %s", what, num, sz);
+    }
     else snprintf(msg, sizeof msg, "%s", what);
     bare_column(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 10) {
         t_(msg, 13, L.muted, false);
@@ -735,13 +741,6 @@ static void graph(SgView *v, float h) {
                 number_mark(v, x, fmaxf(y, v->top - 8), i, (double)G.jumps[i].t0, (double)G.jumps[i].t1);
             }
         if (v->hover || v->kact) sg_hit(v);
-        if (v->in.scanning && !d->scan) {
-            bare_row(.position = BARE_ABSOLUTE, .anchor = BARE_TOP_RIGHT, .x = -24, .y = 2, .gap = 8, .align = BARE_CENTER) {
-                char msg[100];
-                snprintf(msg, sizeof msg, "Reading the dates\xE2\x80\xA6 %llu files", (unsigned long long)v->in.files);
-                t_(msg, 11.5f, L.muted, false);
-            }
-        }
     }
 }
 
@@ -755,7 +754,7 @@ static void legend(const SgView *v) {
             bare_row(.gap = 6, .align = BARE_CENTER) {
                 bare_box(.width = 10, .height = 10, .radius = 2, .color = stack_color(rest ? STACK : i));
                 char nm[40];
-                snprintf(nm, sizeof nm, "%.36s", rest ? "Everything else" : G.stack_name[i]);
+                snprintf(nm, sizeof nm, "%.36s", rest ? G.stack_rest : G.stack_name[i]);
                 t_(nm, 11.5f, L.text, false);
             }
         }
@@ -806,7 +805,12 @@ static void range_band(SgView *v) {
             for (int i = 0; i < SR_COUNT; i++)
                 if (segment("sb_range", i, word[i], !v->custom && v->range == i)) sg_set_range(v, i, 0.25f);
         bare_box(.width = BARE_GROW);
-        if (sg_b.form == SF_TOTAL && v->in.data && v->in.data->recorded_from) {
+        if (v->in.scanning) {
+            char num[32], msg[100];
+            sg_count(num, sizeof num, v->in.files);
+            snprintf(msg, sizeof msg, "Reading the dates\xE2\x80\xA6 %s files", num);
+            t_(msg, 11.5f, L.muted, false);
+        } else if (sg_b.form == SF_TOTAL && v->in.data && v->in.data->recorded_from) {
             char s[40], line[100];
             sg_step_text(s, sizeof s, v->in.data->recorded_from, ST_DAY);
             snprintf(line, sizeof line, "Dashed: estimate from file dates. Recorded since %s", s);
@@ -837,14 +841,20 @@ static void figures(SgView *v) {
             char fr[32];
             fmt_size(fr, sizeof fr, d->total - d->used);
             snprintf(b, sizeof b, "%s free", fr);
-        } else snprintf(b, sizeof b, d->scan ? "%llu files" : "", d->scan ? (unsigned long long)d->scan->files : 0ull);
+        } else if (d->scan) {
+            char num[32];
+            sg_count(num, sizeof num, d->scan->files);
+            snprintf(b, sizeof b, "%s %s", num, d->scan->files == 1 ? "file" : "files");
+        } else b[0] = 0;
         figure("Used now", a, b);
         sg_delta(a, sizeof a, s->end - s->start);
         if (s->start > 1e6 && fabs(s->end - s->start) < s->start * 10) snprintf(b, sizeof b, "%+.0f%%", (s->end - s->start) / s->start * 100);
         else b[0] = 0;
         figure("Change", a, b);
         fmt_size(a, sizeof a, s->added);
-        snprintf(b, sizeof b, "%u %s", s->files, s->files == 1 ? "file" : "files");
+        char came[32];
+        sg_count(came, sizeof came, s->files);
+        snprintf(b, sizeof b, "%s %s", came, s->files == 1 ? "file" : "files");
         figure("New files", d->scan ? a : "\xE2\x80\x93", d->scan ? b : "");
         fmt_size(a, sizeof a, s->removed);
         bool rec = d->recorded_from && G.p1 > (double)d->recorded_from;
@@ -965,13 +975,15 @@ static void step_row(SgView *v, int i, double top) {
     double delta = b->end - b->start;
     sg_step_text(when, sizeof when, b->t0, G.step);
     sg_delta(ch, sizeof ch, delta);
-    if (b->files) snprintf(files, sizeof files, "%u %s", b->files, b->files == 1 ? "file" : "files");
+    char count[32];
+    sg_count(count, sizeof count, b->files);
+    if (b->files) snprintf(files, sizeof files, "%s %s", count, b->files == 1 ? "file" : "files");
     if (d->scan && b->part >= 0) {
         part_name(d->scan, b->part, part, sizeof part);
         if (b->part == 0) snprintf(part, sizeof part, "This folder");
     }
     if (d->scan && b->item >= 0) u8_for_view(who, sizeof who, d->scan->names + d->scan->items[b->item].name);
-    uint64_t gone = (double)d->recorded_from < (double)b->t1 ? st_removed(b) : 0;
+    uint64_t gone = b->removed;
     bool open = is_open(b->t0);
     bare_row(.id = BARE_IDI("sb_row", (uint32_t)(b->t0 / 3600)), .width = BARE_GROW, .height = ROW_H, .pad = { 0, 12, 0, 8 }, .gap = 12, .align = BARE_CENTER,
              .radius = 6, .hover = { .color = L.hover }, .cursor = BARE_CURSOR_HAND, .focusable = true,
@@ -1065,7 +1077,9 @@ static void group_list(SgView *v, float scroll, float h) {
         else part_name(d->scan, g->id, name, sizeof name);
         fmt_size(sz, sizeof sz, g->bytes);
         sg_delta(add, sizeof add, (double)g->added);
-        snprintf(files, sizeof files, "%u new", g->added_files);
+        char count[32];
+        sg_count(count, sizeof count, g->added_files);
+        snprintf(files, sizeof files, "%s new", count);
         snprintf(share, sizeof share, "%.0f%%", d->used ? (double)g->bytes / (double)d->used * 100 : 0);
         BareColor c = L.accent;
         if (types) c = g->id == 7 || !g->id || g->id > 8 ? sg_hue(-1) : sg_hue(g->id == 8 ? 6 : g->id - 1);

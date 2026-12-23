@@ -287,18 +287,30 @@ void st_date(char *out, int cap, int64_t t, bool hours, int utc_off) {
 
 /* ---- periods ----------------------------------------------------------------------------------------------- */
 
-static void fill(StBucket *b, const StPoint *p, int n, const StScan *scan, uint64_t *by_part) {
+/* The first recorded point. An estimate knows only the files that are still there, so it can't tell what went away. */
+static int64_t recorded(const StPoint *p, int n) {
+    for (int i = 0; i < n; i++) if (p[i].src == ST_RECORDED) return p[i].at;
+    return INT64_MAX;
+}
+
+static void fill(StBucket *b, const StPoint *p, int n, const StScan *scan, uint64_t *by_part, int64_t rec) {
     b->start = st_value(p, n, (double)b->t0);
     b->end = st_value(p, n, (double)b->t1);
-    b->added = 0;
+    b->added = b->removed = 0;
     b->files = 0;
     b->item = b->part = -1;
-    if (!scan) return;
+    int64_t since = rec > b->t0 ? rec : b->t0;
+    double came = 0;
+    if (!scan) {
+        if (since < b->t1 && st_value(p, n, (double)since) > b->end) b->removed = (uint64_t)(st_value(p, n, (double)since) - b->end);
+        return;
+    }
     int lo = st_item_after(scan, b->t0 - 1), hi = st_item_after(scan, b->t1 - 1);
     for (int i = lo; i < hi; i++) {
         const StItem *it = &scan->items[i];
         b->added += it->size;
         b->files += it->count;
+        if (it->at >= since) came += (double)it->size;
         if (it->name != ST_NONE && (b->item < 0 || it->size > scan->items[b->item].size)) b->item = i;
         if (by_part) by_part[it->part] += it->size;
     }
@@ -307,12 +319,10 @@ static void fill(StBucket *b, const StPoint *p, int n, const StScan *scan, uint6
         if (by_part[k] && (b->part < 0 || by_part[k] > by_part[b->part])) b->part = k;
     }
     for (int i = lo; by_part && i < hi; i++) by_part[scan->items[i].part] = 0;
-}
-
-uint64_t st_removed(const StBucket *b) {
-    double r = (double)b->added - (b->end - b->start);
+    if (since >= b->t1) return;
+    double r = came - (b->end - st_value(p, n, (double)since));
     /* Files that only change their size, and rounding, make a small difference: this is not a delete. */
-    return r > 1000000 && r > (double)b->added * 0.01 ? (uint64_t)r : 0;
+    if (r > 1000000 && r > came * 0.01) b->removed = (uint64_t)r;
 }
 
 int st_buckets(const StPoint *p, int n, const StScan *scan, double t0, double t1, StStep step, int utc_off, StBucket *out,
@@ -324,11 +334,12 @@ int st_buckets(const StPoint *p, int n, const StScan *scan, double t0, double t1
     int64_t from = (int64_t)t1 - len * (int64_t)(cap - 1);
     if (from > t) t = st_step_start(from, step, utc_off);
     uint64_t *by = scan && scan->part_n ? calloc((size_t)scan->part_n, sizeof *by) : NULL;
+    int64_t rec = recorded(p, n);
     int c = 0;
     while ((double)t < t1 && c < cap) {
         StBucket b = { .t0 = t, .t1 = st_step_next(t, step, utc_off) };
         t = b.t1;
-        fill(&b, p, n, scan, by);
+        fill(&b, p, n, scan, by, rec);
         out[c++] = b;
     }
     free(by);
@@ -339,7 +350,8 @@ void st_stats(const StPoint *p, int n, const StScan *scan, double t0, double t1,
     memset(out, 0, sizeof *out);
     if (t1 <= t0) return;
     StBucket all = { .t0 = (int64_t)t0, .t1 = (int64_t)t1 };
-    fill(&all, p, n, scan, NULL);
+    int64_t rec = recorded(p, n);
+    fill(&all, p, n, scan, NULL, rec);
     out->start = all.start;
     out->end = all.end;
     out->added = all.added;
@@ -352,7 +364,7 @@ void st_stats(const StPoint *p, int n, const StScan *scan, double t0, double t1,
         if (v > out->high) out->high = v;
         if (v < out->low) out->low = v;
     }
-    out->removed = st_removed(&all);
+    out->removed = all.removed;
     double days = (t1 - t0) / DAY;
     out->per_day = (all.end - all.start) / (days > 1 ? days : 1);
     /* the largest day: only the values, then the files of that day */
@@ -367,7 +379,7 @@ void st_stats(const StPoint *p, int n, const StScan *scan, double t0, double t1,
         }
         v = w;
     }
-    if (out->best.t1) fill(&out->best, p, n, scan, NULL);
+    if (out->best.t1) fill(&out->best, p, n, scan, NULL, rec);
 }
 
 static int by_size_of_jump(const void *a, const void *b) {
@@ -632,7 +644,7 @@ char *st_csv(const StPoint *p, int n, const StScan *scan, double t0, double t1, 
         bool rec = false;
         for (int k = 0; k < n && !rec; k++) rec = p[k].src == ST_RECORDED && p[k].at <= b[i].t1;
         add(&t, "%s,%.0f,%.0f,%llu,%llu,%u,", d, b[i].end, b[i].end - b[i].start, (unsigned long long)b[i].added,
-            (unsigned long long)st_removed(&b[i]), b[i].files);
+            (unsigned long long)b[i].removed, b[i].files);
         if (b[i].item >= 0) {
             wchar_t *w = malloc(sizeof *w * 33000);
             if (w && st_item_path(scan, &scan->items[b[i].item], w, 33000)) cell(&t, w);

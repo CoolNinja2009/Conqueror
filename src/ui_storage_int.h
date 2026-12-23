@@ -59,6 +59,7 @@ void   sg_hit(SgView *v);               /* the step at v->cur */
 void   sg_card(SgView *v, float y);     /* the card under or over the graph */
 void   sg_labels(SgView *v, float y);
 void   sg_step_text(char *out, int cap, int64_t t0, StStep step);      /* "Wed, Dec 23" */
+void   sg_count(char *out, int cap, uint64_t n);                       /* "142,508" */
 void   sg_delta(char *out, int cap, double d);                         /* "+35 GB" */
 bool   sg_chip(BareId id, uint32_t icon, const char *label, bool arrow, bool on, BareRect *rect);
 void   sg_menu_open(SgMenu m, float x, float y, SgView *v, const wchar_t *path, int64_t at);

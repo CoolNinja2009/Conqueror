@@ -109,6 +109,26 @@ TEST(one_scan) {
     }
 }
 
+/* A sparse file uses less space than its size. The graph shows the used space. */
+TEST(files_with_holes) {
+    wchar_t p[MAX_PATH * 2];
+    fx_dir(L"holes");
+    fx_path(p, L"holes\\disk.img");
+    HANDLE h = CreateFileW(p, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    CHECK(h != INVALID_HANDLE_VALUE);
+#ifdef _WIN32
+    DWORD got;
+    CHECK(DeviceIoControl(h, 0x000900C4 /* FSCTL_SET_SPARSE */, NULL, 0, NULL, 0, &got, NULL));
+#endif
+    LARGE_INTEGER end = { .QuadPart = 200 << 20 };
+    CHECK(SetFilePointerEx(h, end, NULL, FILE_BEGIN) && SetEndOfFile(h));
+    CloseHandle(h);
+    fx_path(p, L"holes");
+    StScan *s = store_scan(p, true, NULL, NULL, NULL, NULL);
+    CHECK(s && s->files == 1 && s->bytes < 1 << 20);
+    st_scan_free(s);
+}
+
 TEST(saved_state) {
     StoreInfo in = { 0 };
     CHECK(scans(root(), &in));
@@ -256,6 +276,7 @@ int main(void) {
     CHECK(db_open() == DB_OK);
     store_load(NULL);
     RUN(one_scan);
+    RUN(files_with_holes);
     RUN(saved_state);
     RUN(after_a_restart_and_a_rename);
     RUN(drives);
