@@ -9,7 +9,9 @@
 #       ERASES that one real disk. It must be a USB disk with exactly these values, not of the system, and with exactly the partitions of
 #       -ExpectPartitions (none by default). Each of them must have a readable file system without files. A disk without a readable table
 #       can hold an encrypted volume, so it needs -AllowRaw. A disk with files needs -EraseNames 'a|b|c' (all names in its root folder) and
-#       -EraseFiles <n> (the number of its files): only a disk with one partition and exactly these files is erased. The first step reads the whole disk and reports the bad areas with their places.
+#       -EraseFiles <n> (the number of its files): only a disk with one partition and exactly these files is erased.
+#       -AllowUnreadable also accepts partitions without a readable file system, as a failed run leaves them. -SurfaceClean: a run before this
+#       one read the whole disk without an error, so this one does not. -Only selects cases (gpt, mbr, backup, allocate). The first step reads the whole disk and reports the bad areas with their places.
 #       An allocate runs only after a complete read without an error. A large disk takes hours. When the disk goes away one time or is
 #       another disk, the whole run stops.
 #
@@ -21,7 +23,7 @@
 # checks pass, 1 when one fails, 2 when the test did not run.
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Bin, [Parameter(Mandatory)][string]$Out, [string]$Log, [string]$Only = '.', [int]$Stops = 20, [int]$Minutes = 20,
-      [switch]$RealDisk, [string]$Serial, [uint64]$Size, [string]$Model, [string]$ExpectPartitions = '', [switch]$AllowRaw, [string]$EraseNames = '', [int]$EraseFiles = -1, [switch]$CheckSession,
+      [switch]$RealDisk, [string]$Serial, [uint64]$Size, [string]$Model, [string]$ExpectPartitions = '', [switch]$AllowRaw, [string]$EraseNames = '', [int]$EraseFiles = -1, [switch]$AllowUnreadable, [switch]$SurfaceClean, [switch]$CheckSession,
       [string]$Worker, [string]$Run)      # -Worker and -Run: the script starts itself for one case
 Set-StrictMode -Version 1
 $ErrorActionPreference = 'Stop'
@@ -383,6 +385,14 @@ function Test-Style($t, [string]$style) {
 
     $r = New-Plan 'resize' (Get-DiskRef (Get-Target $t)) (Get-PartRef $p[0]) $null
     Test-That 'a resize without a size gives the range' ($r.event -eq 'plan' -and $r.min -gt 0 -and $r.max -ge $p[0].Size - $MiB -and -not $r.can_apply) "$($r.min) to $($r.max)"
+    if ($r.event -ne 'plan') {                                   # does Windows itself give a range, now, later, or after a new look at the disks?
+        foreach ($try in 'now', 'after 5 seconds', 'after Update-HostStorageCache') {
+            if ($try -like '*seconds') { Start-Sleep 5 } elseif ($try -like '*Cache') { Update-HostStorageCache }
+            $n = (Get-Target $t).Number
+            try { $s = Get-PartitionSupportedSize -DiskNumber $n -PartitionNumber $p[0].PartitionNumber -ErrorAction Stop; $s = "$($s.SizeMin) to $($s.SizeMax)" } catch { $s = "$($_.FullyQualifiedErrorId) $_" }
+            Add-Note "the range from Windows, $try" $s
+        }
+    }
     $low = if ($r.min) { [uint64]([Math]::Ceiling($r.min / $MiB) * $MiB) } else { 0 }
     $new = [uint64][Math]::Max(900 * $MiB, $low)
     [void](Test-Op 'resize: smaller' $t 'resize' $p[0] @{ size = $new })
@@ -416,6 +426,10 @@ function Test-Style($t, [string]$style) {
     # without this letter on our partition, "${letter}:\" can be a disk of the user
     $root = Get-Root $t $two[0]
     Test-That 'the letter opens the volume' ($root -eq "${letter}:\" -and [IO.Directory]::Exists($root))
+    # a second letter takes the place of the first
+    $letter = Get-FreeLetter
+    if (-not (Test-Op 'another letter' $t 'letter' $two[0] @{ letter = $letter })) { return }
+    Test-That 'only the new letter is there' ((Get-Root $t $two[0]) -eq "${letter}:\" -and -not [IO.Directory]::Exists($root) -and [IO.Directory]::Exists("${letter}:\"))
     $r = New-Plan 'letter' (Get-DiskRef (Get-Target $t)) (Get-PartRef $two[0]) @{ letter = 'C' }
     Test-That 'a letter that is in use is refused' ($r.event -eq 'plan' -and -not $r.can_apply)
     $kept = New-Files (Get-Root $t $two[0]) 5
@@ -622,8 +636,13 @@ function Test-Allocated($w, [string]$what, $e) {
 }
 function Test-Volumes($t) {
     foreach ($x in @(Get-Data $t)) {
-        $r = Repair-Volume -DriveLetter (Get-Root $t $x)[0] -Scan
-        Test-That "the file system of partition $($x.PartitionNumber) has no errors" ([string]$r -eq 'NoErrorsFound') "$r"
+        $root = Get-Root $t $x
+        if ($t.kind -eq 'vhd') { $r = [string](Repair-Volume -DriveLetter $root[0] -Scan) } else {
+            # Windows makes no snapshot of a removable disk, and Repair-Volume needs one. Without options, chkdsk changes nothing.
+            $text = & "$env:SystemRoot\System32\chkdsk.exe" $root.Substring(0, 2) 2>&1 | Out-String
+            $r = if ($LASTEXITCODE -eq 0) { 'NoErrorsFound' } else { "chkdsk $LASTEXITCODE $text" }
+        }
+        Test-That "the file system of partition $($x.PartitionNumber) has no errors" ($r -eq 'NoErrorsFound') "$r"
     }
 }
 
@@ -943,7 +962,7 @@ function Test-Surface($t) {
 # ---- the real disk -----------------------------------------------------------------------------------------------------------------
 
 # The only place that accepts a real disk. After it, $t has the names that each later check compares.
-function Confirm-RealDisk($t, [string]$expect, [bool]$raw, [string]$eraseNames = '', [int]$eraseFiles = -1) {
+function Confirm-RealDisk($t, [string]$expect, [bool]$raw, [string]$eraseNames = '', [int]$eraseFiles = -1, [bool]$unreadable = $false) {
     $d = Get-Target $t
     if (-not $d.Path -or -not $d.UniqueId) { throw 'The disk has no device path or no unique name.' }
     $t.path = $d.Path
@@ -958,6 +977,7 @@ function Confirm-RealDisk($t, [string]$expect, [bool]$raw, [string]$eraseNames =
     foreach ($p in $have) {
         if ($p.Type -eq 'Reserved') { continue }
         $v = @(Get-Volume -Partition $p -ErrorAction Stop)
+        if ($unreadable -and (-not $v.Count -or ($v.Count -eq 1 -and [string]$v[0].FileSystem -in '', 'RAW', 'Unknown'))) { continue }
         if ($v.Count -ne 1 -or -not $v[0].FileSystem -or $v[0].FileSystem -eq 'RAW' -or -not $p.DriveLetter) { throw "Partition $($p.PartitionNumber) has no readable volume with a letter, so nobody can prove that it is empty." }
         $names = @(Get-ChildItem -LiteralPath (Get-Root $t $p) -Force -ErrorAction Stop | Where-Object { $_.Name -notin 'System Volume Information', '$RECYCLE.BIN' })
         if (-not $names.Count) { continue }
@@ -1162,15 +1182,16 @@ if ($RealDisk) {
     if (-not $Serial -or -not $Size -or -not $Model) { Stop-Run '-RealDisk needs -Serial, -Size and -Model.' }
     $t = @{ kind = 'real'; serial = $Serial; model = $Model; size = $Size }
     try {
-        Confirm-RealDisk $t $ExpectPartitions $AllowRaw $EraseNames $EraseFiles
+        Confirm-RealDisk $t $ExpectPartitions $AllowRaw $EraseNames $EraseFiles $AllowUnreadable
     } catch { Remove-Item -LiteralPath $Run -Recurse; Stop-Run "$_" }
     try {
         Add-ScanType
-        Invoke-Case 'real surface' { Test-Surface $t }
-        Invoke-Case 'real gpt' { Test-Style $t 'gpt' }
-        Invoke-Case 'real mbr' { Test-Style $t 'mbr' }
-        Invoke-Case 'real backup' { Test-Backup $t "$Run\backup.pmimg" }
-        Invoke-Case 'real allocate' { Test-Allocate $t ([Math]::Min($Stops, 5)) 30 }
+        $on = { param($c) $Only -eq '.' -or $c -match "^(?:$Only)$" }
+        if ($SurfaceClean) { $t.surface = 'clean' } else { Invoke-Case 'real surface' { Test-Surface $t } }
+        if (& $on 'gpt') { Invoke-Case 'real gpt' { Test-Style $t 'gpt' } }
+        if (& $on 'mbr') { Invoke-Case 'real mbr' { Test-Style $t 'mbr' } }
+        if (& $on 'backup') { Invoke-Case 'real backup' { Test-Backup $t "$Run\backup.pmimg" } }
+        if (& $on 'allocate') { Invoke-Case 'real allocate' { Test-Allocate $t ([Math]::Min($Stops, 5)) 30 } }
         Invoke-Case 'real end' { [void](Test-Op 'setup at the end' $t 'setup' $null ([ordered]@{ style = 'gpt'; fs = 'NTFS'; label = 'Tested' })) }
     } finally {
         $script:caseName = 'main'

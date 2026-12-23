@@ -1,0 +1,174 @@
+Work on removable disks: no letter with --no-letter, and a backup or a clone without a snapshot.
+
+Windows makes no snapshot of a volume on a removable disk (VSS_E_VOLUME_NOT_SUPPORTED). The volume is locked and dismounted
+until the end of the copy, and the data comes from the disk.
+
+diff --git a/src/bin/ssdclone.rs b/src/bin/ssdclone.rs
+index 96ea301..deeb474 100644
+--- a/src/bin/ssdclone.rs
++++ b/src/bin/ssdclone.rs
+@@ -508,8 +508,23 @@ fn cmd_clone(src_no: u32, dst_no: u32, o: Opts) -> Result<(), String> {
+         json::emit(&plan_event(&src_id, &dst_id, &hdr.disk_guid, &o, &encrypted, &plans, &placed, ss, dst.size.saturating_sub(used_end)));
+     }
+     if apply && !volumes.is_empty() {
+-        let s = set.insert(vss::snapshot_set(&volumes, o.strict)?);
+-        plans = entries.iter().map(|e| plan_partition(&src, e, ss, &o, Some(&*s))).collect::<Result<_, _>>()?;
++        match vss::snapshot_set(&volumes, o.strict) {
++            Ok(s) => {
++                let s = set.insert(s);
++                plans = entries.iter().map(|e| plan_partition(&src, e, ss, &o, Some(&*s))).collect::<Result<_, _>>()?;
++            }
++            // a removable disk: lock its volumes until `src` is dropped, and copy them as they are.
++            // A volume that must go plain needs the snapshot.
++            Err(e) if vss::no_snapshots(&e) && decrypted.is_empty() => {
++                for p in plans.iter().filter(|p| p.volume.is_some()) {
++                    src.lock_volume(p.offset, p.len)?;
++                }
++                json::warn("Windows makes no snapshots of this disk: its volumes are locked during the clone");
++                let raw = Opts { vss: false, expected_device: None, expected_source: None, ..o };
++                plans = entries.iter().map(|e| plan_partition(&src, e, ss, &raw, None)).collect::<Result<_, _>>()?;
++            }
++            Err(e) => return Err(e),
++        }
+     }
+     for p in &mut plans {
+         let e = p.entry.clone();
+diff --git a/src/fake.rs b/src/fake.rs
+index 928e6ba..8cbe2a0 100644
+--- a/src/fake.rs
++++ b/src/fake.rs
+@@ -86,6 +86,8 @@ struct World {
+     bad_formats: u32,
+     /// and they fail after they wrote something
+     late: bool,
++    /// Windows gives this letter to a volume at its format, as on a removable disk
++    automount: Option<String>,
+ }
+ 
+ thread_local! {
+@@ -105,6 +107,10 @@ pub fn fail_formats(n: u32) {
+     WORLD.with(|w| w.borrow_mut().bad_formats = n);
+ }
+ 
++pub fn automount(letter: &str) {
++    WORLD.with(|w| w.borrow_mut().automount = Some(letter.to_string()));
++}
++
+ pub fn fail_formats_late(n: u32) {
+     WORLD.with(|w| {
+         let mut w = w.borrow_mut();
+@@ -383,6 +389,9 @@ pub fn format(root: &str) -> Result<(), String> {
+         return Err("the file system driver failed to write the volume".into());
+     }
+     log(format!("format {root}"));
++    if let Some(l) = WORLD.with(|w| w.borrow().automount.clone()) {
++        part(root, |p| p.letter = Some(l));
++    }
+     Ok(())
+ }
+ 
+diff --git a/src/identity_tests.rs b/src/identity_tests.rs
+index 5025301..8198dcb 100644
+--- a/src/identity_tests.rs
++++ b/src/identity_tests.rs
+@@ -615,6 +615,22 @@ fn a_restore_writes_the_first_sector_last() {
+     assert!(late > 0);
+ }
+ 
++/// Windows gives a new volume on a removable disk a letter in spite of the GPT attribute. `--no-letter` removes it.
++#[test]
++fn no_letter_on_a_removable_disk() {
++    let _g = lock();
++    let args: &[&str] = &["7", "--size", "8M", "--fs", "exfat", "--no-letter"];
++    fake::reset(world());
++    let expect = fake::expectation(DISK);
++    fake::reset(world());
++    fake::automount("Z:");
++    let r = run(crate::cmd_create, args, Some(&expect));
++    assert!(r.is_ok(), "{r:?}");
++    let left = fake::volumes().iter().filter(|v| fake::letters(&v.dev).iter().any(|l| l == "Z:")).count();
++    assert_eq!(left, 0, "{:?}", fake::writes());
++    assert!(fake::writes().iter().any(|w| w.starts_with("letter of ")), "{:?}", fake::writes());
++}
++
+ /// A format that fails while another program looks at the volume runs again. A full one does not when it wrote something.
+ #[test]
+ fn a_format_runs_again() {
+diff --git a/src/main.rs b/src/main.rs
+index 1b254c8..7c84a64 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -4884,7 +4884,13 @@ fn run_create(
+                 runlog::note(&[format!("letter {c}: assigned")]);
+             }
+         }
+-        partops::Letter::No => {}
++        // Windows gives a volume on a removable disk a letter in spite of the GPT attribute
++        partops::Letter::No => {
++            for l in dev.as_deref().map(win::volume_letters).unwrap_or_default() {
++                win::unmount_letter(&l)?;
++                runlog::note(&[format!("letter {l} removed")]);
++            }
++        }
+     }
+     done(t0);
+     Ok(())
+@@ -6034,9 +6040,21 @@ fn backup_apply(
+     // prompt leaves nothing behind), then plan the real extents from it
+     let mut set = None;
+     let mut snap: Option<(win::RawVol, String)> = None;
+-    if geom.is_some() && mounted.is_some() {
+-        let volume = mounted.clone().unwrap();
+-        set = Some(vss::snapshot_set(std::slice::from_ref(&volume), strict)?);
++    let volume = mounted.clone().filter(|_| geom.is_some());
++    if let Some(volume) = volume {
++        match vss::snapshot_set(std::slice::from_ref(&volume), strict) {
++            Ok(s) => set = Some(s),
++            // a removable disk: the lock keeps the volume still (dismounted) until `src` is dropped,
++            // and the bitmap comes from the disk, as for a volume that is not mounted
++            Err(e) if vss::no_snapshots(&e) => {
++                src.lock_volume(sp.start, sp.length)?;
++                json::warn("Windows makes no snapshot of this volume: it is locked during the backup");
++            }
++            Err(e) => return Err(e),
++        }
++    }
++    if let (Some(_), Some(volume)) = (&set, &mounted) {
++        let volume = volume.clone();
+         let dev = set.as_ref().unwrap().device(&volume)
+             .ok_or(format!("{volume}: not in the VSS snapshot set"))?
+             .to_string();
+@@ -6044,7 +6062,7 @@ fn backup_apply(
+     }
+     let mut exts = backup_extents(src, sp, ss, geom.as_ref().unwrap_or(&NtfsGeom {
+         bytes_per_sector: ss, cluster_size: ss, total_sectors: sp.length / ss,
+-    }), snap.as_ref().map(|(v, d)| (v, d.as_str())), mounted.is_none() && geom.is_some(), left_out)?;
++    }), snap.as_ref().map(|(v, d)| (v, d.as_str())), snap.is_none() && geom.is_some(), left_out)?;
+ 
+     // the map geometry: fixed-size blocks of stored semantics, one SHA-256
+     // each, so the next incremental can diff without reading the base's bytes
+diff --git a/src/vss.rs b/src/vss.rs
+index 184df1a..9167013 100644
+--- a/src/vss.rs
++++ b/src/vss.rs
+@@ -378,6 +378,20 @@ impl Drop for SnapshotSet {
+ /// Snapshot all `volumes` in one set and report the writers. A failed writer only means its data
+ /// is crash-consistent (what the copy would be without writers, and what the application has to
+ /// survive after a power cut anyway), so that is a warning unless `strict`.
++/// `e` of `snapshot_set`: Windows makes no snapshot of such a volume at all (a removable disk).
++/// Not for a snapshot that failed: that one says something about the data.
++pub fn no_snapshots(e: &str) -> bool {
++    e.contains("0x8004230c")
++}
++
++#[test]
++fn only_a_volume_without_snapshots() {
++    let e = check(0x8004_230Cu32 as i32, "AddToSnapshotSet X").unwrap_err();
++    assert!(no_snapshots(&e), "{e}");
++    let e = check(0x8004_230Eu32 as i32, "AddToSnapshotSet X").unwrap_err();
++    assert!(!no_snapshots(&e), "{e}");
++}
++
+ pub fn snapshot_set(volumes: &[String], strict: bool) -> Result<SnapshotSet, String> {
+     use partmove::json;
+     let set = SnapshotSet::create(volumes, CONTEXT)?;

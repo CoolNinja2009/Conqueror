@@ -525,7 +525,7 @@ static bool set_letter(const wchar_t *volume, const char *letter, WdErr *e) {
         if (!strchr(have, use) && !wd_letter_free(use)) return wd_fail(e, "check", "The drive letter %c: is in use.", use);
     }
     wchar_t root[4] = { (wchar_t)use, L':', L'\\', 0 };
-    if (use && !strchr(have, use) && !SetVolumeMountPointW(root, volume)) return fail_win(e, "The change of the drive letter", GetLastError());
+    /* a volume has one letter at most, so the old one goes first (SetVolumeMountPointW fails with error 87 while it is there) */
     for (const char *p = have; *p; p++) {
         if (*p == use) continue;
         root[0] = (wchar_t)*p;
@@ -533,7 +533,12 @@ static bool set_letter(const wchar_t *volume, const char *letter, WdErr *e) {
         if (!GetVolumeNameForVolumeMountPointW(root, now, 64) || _wcsicmp(now, volume)) continue;
         if (!DeleteVolumeMountPointW(root)) return fail_win(e, "The removal of the drive letter", GetLastError());
     }
-    return true;
+    root[0] = (wchar_t)use;
+    if (!use || strchr(have, use) || SetVolumeMountPointW(root, volume)) return true;
+    DWORD err = GetLastError();
+    root[0] = (wchar_t)have[0];
+    if (have[0]) SetVolumeMountPointW(root, volume);         /* the old letter again */
+    return fail_win(e, "The change of the drive letter", err);
 }
 
 bool wd_letter(WdDisk *d, const WdId *want, const WdPartRef *p, const char *letter, WdErr *e) {
@@ -741,6 +746,21 @@ static bool zero_at(HANDLE h, uint64_t at, WdErr *e) {
     return ok || fail_win(e, "The erase of the old partition table", err);
 }
 
+/* The number that Windows raises for each new medium in the drive (a card in a reader). */
+static bool media_count(HANDLE h, DWORD *out) { return ioctl(h, IOCTL_STORAGE_CHECK_VERIFY2, NULL, 0, out, sizeof *out, NULL); }
+
+/* After a change of the table, a removable disk is not ready for a moment. True: try again, it is ready and still has the same medium. */
+static bool ready_again(WdDisk *d, uint64_t size, DWORD count, int *tries) {
+    while (GetLastError() == ERROR_NOT_READY && ++*tries <= 50) {
+        DWORD now = 0;
+        union { DISK_GEOMETRY_EX g; uint8_t b[256]; } geo;
+        Sleep(100);
+        if (media_count(d->h, &now) && ioctl(d->h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, NULL, 0, &geo, sizeof geo, NULL))
+            return now == count && (uint64_t)geo.g.DiskSize.QuadPart == size;
+    }
+    return false;
+}
+
 bool wd_erase(WdDisk *d, const WdId *want, DiskStyle style, WdId *now, WdErr *e) {
     if (!wd_prove(d, want, e)) return false;
     if (style != DISK_GPT && style != DISK_MBR) return wd_fail(e, "protocol", "The style isn't valid.");
@@ -770,12 +790,20 @@ bool wd_erase(WdDisk *d, const WdId *want, DiskStyle style, WdId *now, WdErr *e)
         ok = wd_prove(d, want, e);
         if (ok) {
             /* the first and the last MB have both GPT tables and the marks of other systems, as "clean" of diskpart removes them */
-            if (!ioctl(d->h, IOCTL_DISK_DELETE_DRIVE_LAYOUT, NULL, 0, NULL, 0, NULL) && want->style != DISK_BLANK)
-                ok = fail_win(e, "The removal of the partition table", GetLastError());
+            /* The zeros go first, while our locks keep all volumes: without a table, Windows mounts a removable disk as one volume. */
             uint64_t last = (want->size - MIB) / want->sector * want->sector;
-            ok = ok && zero_at(d->h, 0, e) && zero_at(d->h, last, e);
-            if (ok && !ioctl(d->h, IOCTL_DISK_CREATE_DISK, &make, sizeof make, NULL, 0, NULL))
-                ok = fail_win(e, "The write of the new partition table", GetLastError());
+            DWORD count = 0;
+            int tries = 0;
+            bool counted = media_count(d->h, &count);
+            ok = zero_at(d->h, 0, e) && zero_at(d->h, last, e);
+            while (ok && !ioctl(d->h, IOCTL_DISK_DELETE_DRIVE_LAYOUT, NULL, 0, NULL, 0, NULL) && want->style != DISK_BLANK) {
+                DWORD err = GetLastError();
+                if (!counted || !ready_again(d, want->size, count, &tries)) ok = fail_win(e, "The removal of the partition table", err);
+            }
+            while (ok && !ioctl(d->h, IOCTL_DISK_CREATE_DISK, &make, sizeof make, NULL, 0, NULL)) {
+                DWORD err = GetLastError();
+                if (!counted || !ready_again(d, want->size, count, &tries)) ok = fail_win(e, "The write of the new partition table", err);
+            }
         }
         unlock_all(&l);
     }

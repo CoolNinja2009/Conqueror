@@ -11,7 +11,7 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ## 2026-12-23, claude, Milestone 23: the Windows disk manager, its reviews and the first test with rights (branch `disk-manager`)
 - Changed: the Disks view (`src/ui_disks.c`), the session with `ConquerorAdmin.exe` (`src/plat/win/disks*.c`), the engines `partmove.exe` and
-  `ssdclone.exe` with 21 patches (`cmake/patches/disk-manage/`), and `tools/test_disks.ps1`. Two safety reviews gave corrections and tests.
+  `ssdclone.exe` with 22 patches (`cmake/patches/disk-manage/`), and `tools/test_disks.ps1`. Two safety reviews gave corrections and tests.
 - After the merge of master, Disks is a tool of one tab. Captures show it in its tab, not in a new tab, and again after Ctrl+Tab and Ctrl+W.
 - The first run of `tools/test_disks.ps1` as an administrator used only virtual disks: 62 checks, 16 failed. All 16 have one cause. For a
   blank disk, `IOCTL_DISK_GET_DRIVE_LAYOUT_EX` says MBR with no partition and no signature, and the helper then refused each operation as
@@ -58,7 +58,19 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   a letter. The four failures were a fault of the test: Windows also counts a VHDX with its full size on the drive as such a disk. So the case
   `full` does not ask for NTFS on a virtual disk. All other checks on virtual disks passed in the runs 5 to 8.
 - `-RealDisk` can now erase a disk with files, but only with the exact list of its root folder and the number of its files.
-- Open: a full NTFS format, the MBR operations and the large jobs on a real disk (first a USB stick). After it: a USB stick, then a real hard disk. Do not merge this branch before a run passes.
+- **The first real disk** (a USB stick of 32 GB, erased with the permission of the owner; 111 checks, 10 failed, 41 minutes). The read of the full disk,
+  the setup in GPT and MBR, a full NTFS format, and moves with 3 stops were correct. No file was wrong. The faults:
+  1. A change of a letter failed with error 87 when the volume already had a letter. No virtual test did that. The old letter goes first now, and
+     comes back when the new one fails.
+  2. Windows gives a volume on a removable GPT disk a letter in spite of the attribute. `--no-letter` removes it (patch 0022).
+  3. Windows makes no snapshot of a removable disk, so a backup failed, and a clone from such a disk would fail too. Both lock the volumes and read the disk
+     (patch 0022). The clone from a removable disk has no test yet.
+  4. The last setup failed with error 21 after the removal of the table, and left a disk without a file system. The zeros go first now, and the
+     calls for the table try again while the disk is not ready and has the same medium.
+  5. `GetSupportedSize` failed with code 4 on the MBR stick, so an MBR partition got no new size there. The cause is not known. The script asks Windows itself now.
+  6. `Repair-Volume -Scan` needs a snapshot too. The script uses `chkdsk` without options on a real disk.
+- `vis` failed one time in the parallel run ("samples_read > before") and passed 3 of 3 times alone. This branch does not change it.
+- Open: a second run on the stick (cases gpt, mbr, backup, allocate). After it: a USB stick, then a real hard disk. Do not merge this branch before a run passes.
 - Open: `ConquerorAdmin.exe` can be replaced in a per-user installation (plan, section 11).
 
 ## 2026-12-23, claude, Crash on Home after a folder with groups (branch `disk-manager`)
