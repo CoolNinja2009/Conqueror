@@ -850,3 +850,8 @@ bool plat_seed_source_sync(const PlatChar *path) {
     free(s);
     return ok;
 }
+
+bool plat_seed_in_memory(const PlatChar *path) {
+    wchar_t root[MAX_PATH];
+    return plat_drive_root(path, root, MAX_PATH) && GetDriveTypeW(root) == DRIVE_RAMDISK;
+}

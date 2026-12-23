@@ -714,11 +714,12 @@ static void set_sort(Sort s) { U.sort = s; U.stale = true; db_set_int("seeds.sor
 
 static bool can(const Seed *s, Act a) {
     switch (a) {
-    case ACT_OPEN: case ACT_BACK: case ACT_CHECK: return on_disk(s);
+    case ACT_OPEN: case ACT_BACK: return on_disk(s) && !seed_lost(s);
+    case ACT_CHECK: return on_disk(s);
     case ACT_FOLDER: case ACT_COPY: return s->state != SEED_GONE;
     case ACT_AGAIN: return s->state == SEED_BACK;
-    case ACT_MAKE: return s->state == SEED_GONE && s->nsrc;
-    case ACT_FORGET: return s->state == SEED_BACK || s->state == SEED_GONE;
+    case ACT_MAKE: return (s->state == SEED_GONE || seed_lost(s)) && s->nsrc;
+    case ACT_FORGET: return s->state == SEED_BACK || s->state == SEED_GONE || seed_lost(s);
     case ACT_PACK:
         for (int i = 0; i < s->nsrc && on_disk(s); i++) if (s->src[i].kind == SEED_LINK) return true;
         return false;
@@ -865,14 +866,15 @@ static void row(const Seed *s, int k, float row_h, Cols c, Act *act, const Seed 
     if (s->nsrc > 1) { const size_t n = strlen(from); snprintf(from + n, sizeof from - n, "  +%d", s->nsrc - 1); }
     games_played_text(used, sizeof used, used_at(s), plat_time_now());
     fmt_size(size, sizeof size, s->id.size);
-    snprintf(label, sizeof label, "%s, %s, %s, %s, %s", name, dir8, from, on_disk(s) ? sd_health_text(h) : "", size);
+    const bool lost = seed_lost(s);                                      /* only Linux: nothing tells Conqueror that a seed moved */
+    snprintf(label, sizeof label, "%s, %s, %s, %s, %s", name, dir8, from, lost ? "Not found" : on_disk(s) ? sd_health_text(h) : "", size);
     bare_row(.id = BARE_IDI("sd_row", (uint32_t)k), .width = BARE_GROW, .height = row_h, .pad = { 0, 14, 0, 12 }, .gap = 12, .align = BARE_CENTER,
              .radius = L.liquid ? 10.0f : 4.0f, .color = sel ? L.sel : BARE_CLEAR, .hover = { .color = sel ? L.sel_hover : L.hover },
              .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = label, .selected = sel, .index = k + 1, .count = U.n }) {
         const BareState st = bare_this();
         bool child = false;
         if (sel) U.sel_rect = st.rect;
-        ui_icon(IC_SEED, 16, on_disk(s) ? sd_health_color(h) : L.faint);
+        ui_icon(IC_SEED, 16, on_disk(s) && !lost ? sd_health_color(h) : L.faint);
         bare_column(.width = BARE_GROW, .gap = 2, .clip = true) {
             sd_text(name, L.font, L.text, true);
             sd_text(dir8, 12, L.muted, false);
@@ -880,7 +882,7 @@ static void row(const Seed *s, int k, float row_h, Cols c, Act *act, const Seed 
         if (c.acts) bare_row(.width = 68, .justify = BARE_END, .align = BARE_CENTER, .gap = 2) {
             if (st.hovered || sel) {
                 Act a = ACT_NONE;
-                const Act first = U.page == PAGE_BACK ? ACT_AGAIN : U.page == PAGE_GONE ? ACT_MAKE : ACT_BACK;
+                const Act first = U.page == PAGE_BACK ? ACT_AGAIN : U.page == PAGE_GONE || lost ? ACT_MAKE : ACT_BACK;
                 if (ui_icon_button(BARE_IDI("sd_act", (uint32_t)k), first == ACT_AGAIN ? IC_SEED : IC_UNDO, can(s, first),
                                    first == ACT_AGAIN ? "Shrink again" : first == ACT_MAKE ? "Make the seed again" : "Bring back").clicked) a = first;
                 const BareState m = ui_icon_button(BARE_IDI("sd_more", (uint32_t)k), IC_MORE, true, "More");
@@ -890,7 +892,8 @@ static void row(const Seed *s, int k, float row_h, Cols c, Act *act, const Seed 
         }
         if (c.from) bare_row(.width = FROM_W, .clip = true) { sd_text(from, L.font, s->nsrc ? L.muted : L.danger, false); }
         if (c.safe) bare_row(.width = SAFE_W, .gap = 7, .align = BARE_CENTER, .clip = true) {
-            if (on_disk(s)) {
+            if (lost) sd_text("Not found", L.font, L.muted, false);
+            else if (on_disk(s)) {
                 bare_box(.width = 7, .height = 7, .radius = 3.5f, .color = sd_health_color(h));
                 sd_text(sd_health_text(h), L.font, h == SEED_RISK ? L.danger : L.muted, false);
             }

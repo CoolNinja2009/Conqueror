@@ -1315,3 +1315,14 @@ bool plat_seed_source_sync(const PlatChar *path) {
     px_path_free(&u);
     return ok;
 }
+
+bool plat_seed_in_memory(const PlatChar *path) {
+    PxPath u;
+    struct statfs f;
+    if (!px_path(&u, path)) return false;
+    bool there = !statfs(u.s, &f);
+    char dir[PATH_MAX];
+    if (!there && dir_of(u.s, dir)) there = !statfs(dir, &f);                /* the file itself can be away */
+    px_path_free(&u);
+    return there && ((uint32_t)f.f_type == 0x01021994 /* tmpfs */ || (uint32_t)f.f_type == 0x858458F6 /* ramfs */);
+}

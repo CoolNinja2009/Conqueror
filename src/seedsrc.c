@@ -466,10 +466,6 @@ bool seedsrc_identify(SeedSrc *s) {
     return true;
 }
 
-static bool in_memory(const wchar_t *path) {
-    wchar_t root[1024];
-    return plat_drive_root(path, root, countof(root)) && plat_drive_type(root) == PLAT_DRIVE_RAMDISK;
-}
 static bool is_temporary(const wchar_t *path) {
     wchar_t temp[SEEDS_PATH];
     if (plat_temp_dir(temp, countof(temp)) > 0 && temp[0] && seeds_below(path, temp)) return true;
@@ -479,7 +475,7 @@ static bool is_temporary(const wchar_t *path) {
     return false;
 }
 bool seedsrc_lasts(const wchar_t *source, const wchar_t *seed) {
-    return (!is_temporary(source) || is_temporary(seed)) && (!in_memory(source) || in_memory(seed));
+    return (!is_temporary(source) || is_temporary(seed)) && (!plat_seed_in_memory(source) || plat_seed_in_memory(seed));
 }
 
 bool seedsrc_there(const SeedSrc *s) {

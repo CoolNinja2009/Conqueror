@@ -38,7 +38,12 @@ Conqueror reads the complete source and compares it with the file before it remo
   `ConquerorSeeds --bring-back-all` before you remove the package. If you did not, install Conqueror again. The seeds then work.
 - On Windows a deleted seed does not go to the Recycle Bin. Windows removes it at once. Undo makes it again, and so does the tab Deleted in
   the Seeds view. A folder with seeds in it goes to the Recycle Bin as usual.
-- A copy of a seed to a different folder is an ordinary, complete file.
+- A copy of a seed to a different folder is an ordinary, complete file. An archive, an upload and a send have its content too.
+  On Linux this is true for copies that Conqueror makes, and for `cp`. A program that copies the link itself (`cp -a`, `cp -r`, some file managers) makes a
+  second name of the same seed. You can read through it, but a change through it gets an error after the seed came back.
+- A source must be on a real disk. A file in memory (`/tmp` on many Linux systems) or in a temporary folder cannot be a source.
+- Linux does not tell Conqueror when a different program moves or deletes a seed. Conqueror looks for it. The list shows **Not found** for a seed
+  that it does not find, and its sources stay protected for 30 days. Remove it from the list, or make it again.
 
 ## Seed packets
 
