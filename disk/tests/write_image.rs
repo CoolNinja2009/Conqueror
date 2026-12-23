@@ -160,3 +160,17 @@ fn only_the_changed_blocks_of_a_chain_come_back() {
         assert!(before == f.data("target"));
     }
 }
+
+/// A restore from a format of another program is not possible: the user converts the image first.
+#[test]
+fn a_foreign_image_needs_a_conversion() {
+    let t = Tmp::new();
+    let f = fake(32);
+    for (name, head) in [("a.vdi", [&[0; 64][..], &0xBEDA_107Fu32.to_le_bytes()].concat()), ("a.E01", b"EVF\x09\x0d\x0a\xff\x00\x01\x01\x00\x00\x00".to_vec())] {
+        let mut d = head;
+        d.resize(4096, 0);
+        let p = t.write(name, &d);
+        let plan = f.plan(json!({"op": "restore", "source": {"image": {"path": p}}, "targets": [f.request_disk("target")]}));
+        assert_eq!((plan["event"].as_str(), plan["code"].as_str()), (Some("error"), Some("unsupported")), "{plan}");
+    }
+}

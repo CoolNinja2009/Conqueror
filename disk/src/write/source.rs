@@ -20,6 +20,11 @@ pub fn image(object: &Value) -> Result<Arc<dyn Dev>, Fail> {
         format: object["format"].as_str().map(str::to_string),
         password: object["password"].as_str().map(|p| Zeroizing::new(p.to_string())),
     };
+    let format = spec.format.clone().map_or_else(|| image::detect(&spec.path), |f| image::format_name(&f))?;
+    // a read back in a packed file can take very long, and such an image can have parts without data
+    if matches!(format, "partclone" | "clonezilla" | "ewf" | "vdi") {
+        return Err(Fail::unsupported("Conqueror can't restore this format directly. Convert it to a Conqueror image first."));
+    }
     let dev: Arc<dyn Dev> = Arc::from(image::open(&spec, false)? as Box<dyn Dev>);
     if dev.size() == 0 || dev.size() % u64::from(dev.sector().max(1)) != 0 {
         return Err(Fail::new("damaged", "The image isn't a whole number of sectors."));
