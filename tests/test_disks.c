@@ -337,7 +337,7 @@ TEST(labels_file_systems_and_words) {
 static const DiskPartInfo *find(const DiskInfo *d, int number) {
     for (int i = 0; i < d->n_parts; i++)
         if (d->parts[i].number == number) return &d->parts[i];
-    static const DiskPartInfo none;                /* a missing partition fails the check, and the test goes on */
+    static const DiskPartInfo none = { 0 };                /* a missing partition fails the check, and the test goes on */
     return &none;
 }
 
