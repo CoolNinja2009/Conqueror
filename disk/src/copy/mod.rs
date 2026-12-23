@@ -1,0 +1,385 @@
+//! The safe copy (`ConquerorDisk copy`, docs/notes/disks-copy-protocol.md). It works only through the file system.
+//!
+//! `plan` decides, `run` does, `file` copies one file. The jobs are folders of the jobs folder (`store`).
+mod card;
+mod check;
+mod file;
+pub mod hash;
+mod meter;
+mod plan;
+mod report;
+mod request;
+mod run;
+mod store;
+pub mod util;
+
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use crate::job::{Fail, Job, Out};
+use crate::serve::{Program, Run};
+use crate::sys::copy::{self as sys, Kind, Volume};
+use meter::Meter;
+use store::{read_job, read_log, read_plan, write_job, write_whole, Item, What, Writer};
+use util::*;
+
+/// The longest request: a selection of thousands of files is one list.
+const LINE: u64 = 4 << 20;
+const MOST: usize = 32;
+
+/// Places where a test brings faults in. The program uses none.
+#[derive(Clone)]
+pub struct Hooks {
+    /// The size of one read of a source.
+    pub block: usize,
+    /// An error for a read of a source: (path, offset, length).
+    pub read: Option<Arc<dyn Fn(&Path, u64, usize) -> Option<io::Error> + Send + Sync>>,
+    /// An error for a write of a part file: (path, offset).
+    pub write: Option<Arc<dyn Fn(&Path, u64) -> Option<io::Error> + Send + Sync>>,
+    /// Runs after the write of a part file, before its check.
+    pub written: Option<Arc<dyn Fn(&Path) + Send + Sync>>,
+    /// Changes what the system tells about the volume of a target.
+    pub volume: Option<Arc<dyn Fn(&Path, &mut Volume) + Send + Sync>>,
+}
+impl Default for Hooks {
+    fn default() -> Hooks {
+        Hooks { block: 1 << 20, read: None, write: None, written: None, volume: None }
+    }
+}
+
+/// The disks that are in work, and the runs that wait for them in their order.
+#[derive(Default)]
+struct Queue {
+    running: Vec<(u64, Vec<String>)>,
+    waiting: Vec<(u64, Vec<String>)>,
+}
+
+pub struct Copier {
+    dir: PathBuf,
+    pub hooks: Hooks,
+    lock: Mutex<Option<File>>,
+    /// The jobs that run in this process, and their state.
+    active: Mutex<HashMap<String, &'static str>>,
+    queue: Mutex<Queue>,
+    tickets: AtomicU64,
+}
+
+/// The place of one run: it goes away with this value.
+pub struct Ticket<'a> {
+    copier: &'a Copier,
+    job: String,
+    number: u64,
+}
+
+impl<'a> Ticket<'a> {
+    fn new(copier: &'a Copier, job: &str) -> Result<Ticket<'a>, Fail> {
+        let mut active = copier.active.lock().unwrap();
+        if active.contains_key(job) {
+            return Err(Fail::new("busy", "This job runs already."));
+        }
+        active.insert(job.into(), "running");
+        Ok(Ticket { copier, job: job.into(), number: copier.tickets.fetch_add(1, Ordering::Relaxed) })
+    }
+    fn state(&self, s: &'static str) {
+        self.copier.active.lock().unwrap().insert(self.job.clone(), s);
+    }
+    /// Waits until no other run uses one of the disks. False: a stop.
+    fn wait(&self, disks: Vec<String>, job: &Job, meter: &mut Meter) -> bool {
+        self.copier.queue.lock().unwrap().waiting.push((self.number, disks));
+        loop {
+            {
+                let mut q = self.copier.queue.lock().unwrap();
+                let Some(mut at) = q.waiting.iter().position(|w| w.0 == self.number) else { return false };
+                if job.control.first.swap(false, Ordering::Relaxed) {
+                    let w = q.waiting.remove(at);
+                    q.waiting.insert(0, w);
+                    at = 0;
+                }
+                let mine = q.waiting[at].1.clone();
+                let taken = |other: &(u64, Vec<String>)| other.1.iter().any(|d| mine.contains(d));
+                if !q.running.iter().any(taken) && !q.waiting[..at].iter().any(taken) {
+                    let w = q.waiting.remove(at);
+                    q.running.push(w);
+                    drop(q);
+                    self.state("running");
+                    return true;
+                }
+            }
+            if job.stop.load(Ordering::Relaxed) {
+                return false;
+            }
+            self.state("waiting");
+            meter.say(false);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+impl Drop for Ticket<'_> {
+    fn drop(&mut self) {
+        let mut q = self.copier.queue.lock().unwrap();
+        q.running.retain(|w| w.0 != self.number);
+        q.waiting.retain(|w| w.0 != self.number);
+        drop(q);
+        self.copier.active.lock().unwrap().remove(&self.job);
+    }
+}
+
+type Op = fn(&Copier, &Job) -> Result<Value, Fail>;
+
+impl Copier {
+    pub fn new(dir: &Path, hooks: Hooks) -> Arc<Copier> {
+        Arc::new(Copier { dir: dir.into(), hooks, lock: Mutex::default(), active: Mutex::default(), queue: Mutex::default(), tickets: AtomicU64::new(1) })
+    }
+
+    /// The function of an operation of the protocol.
+    pub fn operation(self: &Arc<Self>, name: &str) -> Option<Run> {
+        let op: Op = match name {
+            "copy_plan" => plan::run,
+            "copy_run" => run::run,
+            "copy_jobs" => Copier::jobs,
+            "copy_items" => Copier::items,
+            "copy_deleted" => Copier::deleted,
+            "copy_report" => report::run,
+            "copy_forget" => Copier::forget,
+            "hash_make" => check::make,
+            "hash_check" => check::check,
+            _ => return None,
+        };
+        let copier = self.clone();
+        Some(Box::new(move |job: &Job| {
+            copier.lock()?;
+            op(&copier, job)
+        }))
+    }
+
+    /// One process at a time uses the jobs folder.
+    fn lock(&self) -> Result<(), Fail> {
+        let mut lock = self.lock.lock().unwrap();
+        if lock.is_none() {
+            fs::create_dir_all(&self.dir).map_err(|e| fail_of(&e, "write"))?;
+            *lock = Some(sys::lock(&self.dir.join("lock")).map_err(|_| Fail::new("busy", "Another copy program works with these jobs."))?);
+        }
+        Ok(())
+    }
+
+    /// The job of the request and its folder.
+    fn job_dir(&self, job: &Job) -> Result<(String, PathBuf), Fail> {
+        let id = job.text("job")?;
+        if id.len() != 16 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err(Fail::protocol("The job is not valid."));
+        }
+        let dir = self.dir.join(id);
+        if !dir.join("job.json").is_file() {
+            return Err(Fail::new("gone", "This job is not there."));
+        }
+        Ok((id.into(), dir))
+    }
+
+    /// Writes a new job.
+    fn create(&self, request: &serde_json::Map<String, Value>, targets: &[Value], totals: &Value, items: &[Item]) -> Result<String, Fail> {
+        let write = |e: io::Error| fail_of(&e, "write");
+        let mut plan = Vec::new();
+        for i in items {
+            writeln!(plan, "{}", i.to_json()).map_err(write)?;
+        }
+        for _ in 0..100 {
+            let n = self.tickets.fetch_add(1, Ordering::Relaxed);
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+            let id = format!("{:016x}", xxhash_rust::xxh64::xxh64(&[now.to_le_bytes(), n.to_le_bytes()].concat(), u64::from(std::process::id())));
+            let dir = self.dir.join(&id);
+            match fs::create_dir(&dir) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(write(e)),
+            }
+            write_whole(&dir.join("plan.jsonl"), &plan).map_err(write)?;
+            let meta = json!({"v": 1, "job": id, "state": "planned", "made": now_ms(), "ended": null, "request": request, "targets": targets, "totals": totals});
+            write_job(&dir, &meta).map_err(write)?;
+            return Ok(id);
+        }
+        Err(fail("io"))
+    }
+
+    fn jobs(&self, job: &Job) -> Result<Value, Fail> {
+        job.only(&[])?;
+        let mut all = Vec::new();
+        for e in fs::read_dir(&self.dir).map_err(|e| fail_of(&e, "read"))?.flatten() {
+            if let Some(meta) = read_job(&e.path()) {
+                all.push((meta["made"].as_u64().unwrap_or(0), e.file_name().to_string_lossy().into_owned(), meta));
+            }
+        }
+        all.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        for (made, id, meta) in &all {
+            job.alive()?;
+            let dir = self.dir.join(id);
+            let stored = meta["state"].as_str().unwrap_or("");
+            let state = match self.active.lock().unwrap().get(id) {
+                Some(s) => s.to_string(),
+                None if stored == "running" => "interrupted".into(),
+                None => stored.into(),
+            };
+            let log = read_log(&dir).unwrap_or_default();
+            let (mut done_files, mut done_bytes, mut failed, mut in_use) = (0u64, 0u64, 0u64, 0u64);
+            for i in read_plan(&dir).unwrap_or_default().iter().filter(|i| matches!(i.what, What::File | What::Link)) {
+                let writes = i.dest.iter().enumerate().filter(|(_, d)| d.action.writes());
+                if (0..i.dest.len()).any(|t| log.of(i.n, t).is_some_and(|s| s.state == "failed")) {
+                    failed += 1;
+                    in_use += u64::from((0..i.dest.len()).any(|t| log.of(i.n, t).is_some_and(|s| s.state == "failed" && s.code == "in_use")));
+                } else if writes.clone().count() > 0 && writes.clone().all(|(t, _)| log.done(i.n, t)) {
+                    done_files += 1;
+                    done_bytes += i.size;
+                }
+            }
+            let r = &meta["request"];
+            let text = |k: &str, d: &str| r[k].as_str().unwrap_or(d).to_string();
+            job.row(clip(json!({"job": id, "title": text("title", ""), "mode": text("mode", "copy"), "state": state, "sources": r["sources"],
+                "targets": r["targets"], "files": meta["totals"]["files"], "bytes": meta["totals"]["bytes"], "done_files": done_files,
+                "done_bytes": done_bytes, "failed": failed, "in_use": in_use, "deletes": meta["totals"]["deletes"], "made": made, "ended": meta["ended"],
+                "eject": r["eject"] == true, "check": if r["mode"] == "move" { "read_back".into() } else { text("check", "read_back") },
+                "hash_file": r["hash_file"] == true})));
+        }
+        Ok(json!({"count": all.len()}))
+    }
+
+    fn items(&self, job: &Job) -> Result<Value, Fail> {
+        job.only(&["job", "from", "count", "show"])?;
+        let (_, dir) = self.job_dir(job)?;
+        let from = job.num("from", 0)?;
+        let count = job.num("count", 1000)?.min(1000);
+        let show = job.args.get("show").and_then(Value::as_str).unwrap_or("all");
+        if !["all", "failed", "conflict", "same", "delete"].contains(&show) {
+            return Err(Fail::protocol("show is not valid."));
+        }
+        let meta = read_job(&dir).ok_or_else(|| fail("gone"))?;
+        let roots: Vec<String> = meta["targets"].as_array().into_iter().flatten().map(|t| t["path"].as_str().unwrap_or("").to_string()).collect();
+        let log = read_log(&dir).map_err(|e| fail_of(&e, "read"))?;
+        let mut total = 0u64;
+        for i in read_plan(&dir).map_err(|e| fail_of(&e, "read"))? {
+            job.alive()?;
+            let ts: Vec<usize> = if i.what == What::Delete { vec![i.target] } else { (0..i.dest.len()).collect() };
+            let dest = |t: usize| if i.what == What::Delete { &i.dest[0] } else { &i.dest[t] };
+            let failed = ts.iter().find_map(|&t| log.of(i.n, t).filter(|s| s.state == "failed"));
+            let planned = i.dest.iter().find_map(|d| d.code.as_deref());
+            let writes: Vec<usize> = ts.iter().copied().filter(|&t| dest(t).action.writes()).collect();
+            let wanted = match show {
+                "failed" => failed.is_some() || planned.is_some(),
+                "conflict" => i.dest.iter().any(|d| matches!(d.action.name(), "replace" | "keep_both") || (d.action.name() == "skip" && d.code.is_none())),
+                "same" => i.dest.iter().any(|d| d.action.name() == "same") && i.what != What::Folder,
+                "delete" => i.what == What::Delete,
+                _ => true,
+            };
+            if !wanted {
+                continue;
+            }
+            total += 1;
+            if total <= from || total > from + count {
+                continue;
+            }
+            let t = writes.first().copied().unwrap_or(ts.first().copied().unwrap_or(0));
+            let state = if failed.is_some() {
+                "failed"
+            } else if i.what == What::Delete {
+                if log.of(i.n, t).is_some_and(|s| s.state == "deleted") { "deleted" } else { "" }
+            } else if !writes.is_empty() && writes.iter().all(|&t| log.of(i.n, t).is_some_and(|s| s.state == "checked")) {
+                "checked"
+            } else if !writes.is_empty() && writes.iter().all(|&t| log.done(i.n, t)) {
+                "copied"
+            } else {
+                ""
+            };
+            let logged = log.of(i.n, t);
+            let rel = logged.map(|s| s.to.as_str()).filter(|s| !s.is_empty()).unwrap_or(&dest(t).to);
+            let root = roots.get(t).map_or("", String::as_str).trim_end_matches(['\\', '/']);
+            let to = format!("{root}{}{}", std::path::MAIN_SEPARATOR, rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+            let code = failed.map(|s| s.code.clone()).or_else(|| planned.map(str::to_string)).unwrap_or_default();
+            job.row(clip(json!({"n": i.n, "kind": i.what.name(), "path": i.path, "to": to, "size": i.size, "time": i.mtime.div_euclid(1_000_000),
+                "action": dest(t).action.name(), "state": state, "code": code, "hash": logged.map_or("", |s| s.hash.as_str())})));
+        }
+        Ok(json!({"total": total}))
+    }
+
+    /// Conqueror tells what went to the Recycle Bin.
+    fn deleted(&self, job: &Job) -> Result<Value, Fail> {
+        job.only(&["job", "items"])?;
+        let (id, dir) = self.job_dir(job)?;
+        let _ticket = Ticket::new(self, &id)?;
+        let list = job.args.get("items").and_then(Value::as_array).ok_or_else(|| Fail::protocol("items is missing."))?;
+        let targets: HashMap<u64, usize> = read_plan(&dir).map_err(|e| fail_of(&e, "read"))?.iter().filter(|i| i.what == What::Delete).map(|i| (u64::from(i.n), i.target)).collect();
+        let mut log = Writer::open(&dir).map_err(|e| fail_of(&e, "write"))?;
+        let mut count = 0;
+        for x in list {
+            let (Some(n), Some(ok)) = (x["n"].as_u64(), x["ok"].as_bool()) else {
+                return Err(Fail::protocol("An item is not valid."));
+            };
+            let Some(&t) = targets.get(&n) else { continue };
+            let state = if ok { "deleted" } else { "failed" };
+            let code = if ok { "" } else { "io" };
+            log.line(json!({"n": n, "t": t, "state": state, "code": code, "text": x["text"].as_str().unwrap_or("")})).map_err(|e| fail_of(&e, "write"))?;
+            count += 1;
+        }
+        log.flush().map_err(|e| fail_of(&e, "write"))?;
+        Ok(json!({"count": count}))
+    }
+
+    /// Removes the job and its part files. It removes no other file of a target.
+    fn forget(&self, job: &Job) -> Result<Value, Fail> {
+        job.only(&["job"])?;
+        let (id, dir) = self.job_dir(job)?;
+        let _ticket = Ticket::new(self, &id)?;
+        let meta = read_job(&dir).ok_or_else(|| fail("gone"))?;
+        let roots: Vec<Option<PathBuf>> = meta["targets"].as_array().into_iter().flatten().map(|t| t["path"].as_str().and_then(sys::long)).collect();
+        let sources: Vec<PathBuf> = meta["request"]["sources"].as_array().into_iter().flatten().filter_map(|s| s.as_str().and_then(sys::long)).collect();
+        let mut parts = 0u64;
+        for i in read_plan(&dir).map_err(|e| fail_of(&e, "read"))?.iter().filter(|i| matches!(i.what, What::File | What::Link)) {
+            for (t, d) in i.dest.iter().enumerate() {
+                let Some(Some(root)) = roots.get(t) else { continue };
+                let Ok(to) = safe_path(root, &d.to, false) else { continue };
+                let part = beside(&to, &id, i.n, "part");
+                if sys::stat(&part).is_ok_and(|s| s.kind != Kind::Folder) {
+                    file::remove_part(&part);
+                    parts += u64::from(sys::stat(&part).is_err());
+                }
+            }
+            if let Some(source) = sys::long(&i.path).filter(|p| sources.iter().any(|s| p.starts_with(s))) {
+                let aside = beside(&source, &id, i.n, "moved");
+                if sys::stat(&source).is_err() && sys::stat(&aside).is_ok() {
+                    let _ = sys::rename(&aside, &source, false);
+                }
+            }
+        }
+        for root in roots.iter().flatten() {
+            file::remove_part(&root.join(format!(".cq-{id}-0.part")));
+        }
+        for name in ["job.json", "job.json.tmp", "plan.jsonl", "plan.jsonl.tmp", "log.jsonl"] {
+            match fs::remove_file(dir.join(name)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(fail_of(&e, "write")),
+                _ => {}
+            }
+        }
+        let _ = fs::remove_dir(&dir);
+        Ok(json!({"parts": parts}))
+    }
+}
+
+/// The loop of `ConquerorDisk copy`.
+pub fn serve(input: impl Read, out: Out, copier: Arc<Copier>) {
+    let find = Box::new(move |name: &str| copier.operation(name));
+    crate::serve::run_loop(input, out, false, &Program { find, line: LINE, most: MOST, say: true });
+}
+
+pub fn run(jobs: &Path) -> ExitCode {
+    let Ok(jobs) = std::path::absolute(jobs) else {
+        eprintln!("the jobs folder is not valid");
+        return ExitCode::from(2);
+    };
+    serve(std::io::stdin().lock(), Arc::new(Mutex::new(Box::new(std::io::stdout()))), Copier::new(&jobs, Hooks::default()));
+    ExitCode::SUCCESS
+}

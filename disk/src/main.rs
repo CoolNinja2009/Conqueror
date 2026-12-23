@@ -1,8 +1,15 @@
-//! ConquerorDisk: reads disks for the Disks view of Conqueror. The protocol is docs/notes/disks-read-protocol.md.
+//! ConquerorDisk: reads disks for the Disks view of Conqueror (docs/notes/disks-read-protocol.md), and copies files with a check of
+//! each file (docs/notes/disks-copy-protocol.md).
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let os: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if let [copy, jobs, folder] = os.as_slice() {
+        if copy == "copy" && jobs == "--jobs" {
+            return conqueror_disk::copy::run(std::path::Path::new(folder));
+        }
+    }
+    let args: Vec<String> = os.iter().map(|a| a.to_string_lossy().into_owned()).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["version"] => {
@@ -16,7 +23,7 @@ fn main() -> ExitCode {
         }
         ["serve", "--images"] => conqueror_disk::serve::run(true),
         _ => {
-            eprintln!("usage: ConquerorDisk serve | version");
+            eprintln!("usage: ConquerorDisk serve | copy --jobs <folder> | version");
             ExitCode::from(2)
         }
     }
