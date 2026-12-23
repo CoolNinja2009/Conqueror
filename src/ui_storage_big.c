@@ -229,12 +229,17 @@ static void toggle_open(int64_t t0) {
 
 static uint64_t mix(uint64_t h, uint64_t v) { return (h ^ v) * 1099511628211ull; }
 
+/* The step of the log for a period: the one that the user chose, else one that fits. */
+static StStep log_step(double t0, double t1) {
+    if (sg_b.step >= 0) return (StStep)sg_b.step;
+    return t1 - t0 <= DAY * 1.01 ? ST_HOUR : st_step_for(t1 - t0);
+}
+
 static void build_log(const StoreData *d) {
     enum { CAP = 3000 };
     if (!G.steps) G.steps = malloc(sizeof *G.steps * CAP);
     if (!G.steps) return;
-    G.step = sg_b.step >= 0 ? (StStep)sg_b.step : st_step_for(G.p1 - G.p0);
-    if (sg_b.step < 0 && G.p1 - G.p0 <= DAY * 1.01) G.step = ST_HOUR;
+    G.step = log_step(G.p0, G.p1);
     G.step_n = st_buckets(d->pts, d->n, d->scan, G.p0, G.p1, G.step, sg_utc_off(), G.steps, CAP);
     for (int i = G.step_n - 1; i >= 0; i--) {       /* the newest first */
         const StBucket *b = &G.steps[i];
@@ -315,15 +320,16 @@ static double nice_step(double span, int lines) {
     return unit * p * (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10);
 }
 
-static void gridlines(SgView *v, double max_line) {
+static void gridlines(SgView *v, double max_line, double limit) {
     double span = v->ymax - v->ymin;
     if (span <= 0) return;
-    double step = nice_step(span, v->base - v->top > 260 ? 5 : 4);
+    double step = fmax(nice_step(span, v->base - v->top > 260 ? 5 : 4), 1000);     /* the labels have no part of a KB */
     for (double y = ceil(v->ymin / step) * step; y <= v->ymax * 1.0001; y += step) {
         float py = sg_y(v, y);
         if (py > v->base + 1 || py < v->top - 4) continue;
         if (y > 0) sg_line(&v->cv, v->x0, py, v->x0 + v->xw, py, 1, app.high_contrast ? L.text : L.muted, 0.16f, 0, 0);
         if (max_line > 0 && fabsf(py - sg_y(v, max_line)) < 13) continue;   /* the label of the maximum is there */
+        if (limit > 0 && fabsf(py - sg_y(v, limit)) < 13) continue;
         char s[32];
         if (y < 1) snprintf(s, sizeof s, "0");
         else fmt_size(s, sizeof s, (uint64_t)y);
@@ -332,11 +338,12 @@ static void gridlines(SgView *v, double max_line) {
     }
 }
 
-static void flag_line(SgView *v, double at, BareColor c, const char *label, float dash) {
+/* push: how far the label goes down, so it is not over the label of the maximum. */
+static void flag_line(SgView *v, double at, BareColor c, const char *label, float dash, float push) {
     if (at > v->yhi * 1.001 || at < v->ylo) return;
     float y = sg_y(v, at);
     sg_line(&v->cv, v->x0, y, v->x0 + v->xw, y, 1.25f, c, 0.8f, 0, dash);
-    bare_row(.position = BARE_ABSOLUTE, .x = 0, .y = y - 8, .width = v->x0 - 8, .height = 16, .justify = BARE_END, .align = BARE_CENTER,
+    bare_row(.position = BARE_ABSOLUTE, .x = 0, .y = y - 8 + push, .width = v->x0 - 8, .height = 16, .justify = BARE_END, .align = BARE_CENTER,
              .passthrough = true) { t_(label, 11, L.text, true); }
 }
 
@@ -374,7 +381,8 @@ static void number_mark(SgView *v, float x, float y, int k, double t0, double t1
         if (bare_this().clicked) {
             sg_big_list(SL_LOG, -1, -1);
             sg_big_select(t0, t1);
-            if (!is_open((int64_t)t0)) toggle_open(st_step_start((int64_t)t0, st_step_for(t1 - t0), sg_utc_off()));
+            int64_t row = st_step_start((int64_t)t0, log_step(t0, t1), sg_utc_off());
+            if (!is_open(row)) toggle_open(row);
         }
         bare_text(s, .font = app.font_semibold, .size = 10.5f, .color = L.text, .nowrap = true);
     }
@@ -396,16 +404,19 @@ static void form_total(SgView *v) {
     } else sg_scale(v, 0, d->total ? (double)d->total : fmax(hi, d->limit < hi * 2 ? (double)d->limit : 0) * 1.12 + 1);
     char s[40];
     bool max_on = d->total && (double)d->total <= v->ymax * 1.001;
-    gridlines(v, max_on ? (double)d->total : 0);
+    gridlines(v, max_on ? (double)d->total : 0, (double)d->limit);
     period_band(v);
     sg_total(v, 2, sg_b.future);
     if (max_on) {
         char t[32];
         fmt_size(t, sizeof t, d->total);
         snprintf(s, sizeof s, "Max %s", t);
-        flag_line(v, (double)d->total, L.muted, s, 0);
+        flag_line(v, (double)d->total, L.muted, s, 0, 0);
     }
-    if (d->limit) flag_line(v, (double)d->limit, L.danger, "Limit", 5);
+    if (d->limit) {
+        float under = max_on ? sg_y(v, (double)d->limit) - sg_y(v, (double)d->total) : 99;
+        flag_line(v, (double)d->limit, L.danger, "Limit", 5, under >= 0 && under < 15 ? 15 - under : 0);
+    }
     if (v->tmax > v->now && v->ax.view.t1 > v->now) {     /* where the forecast starts */
         float x = sg_x(v, v->now);
         sg_line(&v->cv, x, v->top - 4, x, v->base, 1, L.muted, 0.4f, 0, 4);
@@ -500,7 +511,7 @@ static void form_stack(SgView *v) {
     if (!G.stack || G.stack_n != samples) return;
     sg_scale(v, 0, d->total && !sg_b.fit ? (double)d->total : G.stack_peak * 1.1 + 1);
     bool max_on = d->total && (double)d->total <= v->ymax * 1.001;
-    gridlines(v, max_on ? (double)d->total : 0);
+    gridlines(v, max_on ? (double)d->total : 0, 0);
     float dx = v->xw / (samples - 1);
     float *low = calloc((size_t)samples, sizeof *low);
     if (!low) return;
@@ -527,7 +538,7 @@ static void form_stack(SgView *v) {
         char t[32], s[40];
         fmt_size(t, sizeof t, d->total);
         snprintf(s, sizeof s, "Max %s", t);
-        flag_line(v, (double)d->total, L.muted, s, 0);
+        flag_line(v, (double)d->total, L.muted, s, 0, 0);
     }
     period_band(v);
 }
@@ -542,7 +553,7 @@ static void form_changes(SgView *v) {
     double up = 1, down = 0;
     for (int i = 0; i < n; i++) up = fmax(up, b[i].end - b[i].start), down = fmax(down, b[i].start - b[i].end);
     sg_scale(v, -down * 1.1, up * 1.1);
-    double span = v->ymax - v->ymin, s = nice_step(span, 4);
+    double span = v->ymax - v->ymin, s = fmax(nice_step(span, 4), 1000);
     for (double y = ceil(v->ymin / s) * s; y <= v->ymax; y += s) {
         float py = sg_y(v, y);
         char t[40];
@@ -810,7 +821,8 @@ static void range_band(SgView *v) {
             sg_count(num, sizeof num, v->in.files);
             snprintf(msg, sizeof msg, "Reading the dates\xE2\x80\xA6 %s files", num);
             t_(msg, 11.5f, L.muted, false);
-        } else if (sg_b.form == SF_TOTAL && v->in.data && v->in.data->recorded_from) {
+        } else if (v->in.failed && v->in.data && v->in.data->n) t_("Couldn't read this folder. The graph shows the last values.", 11.5f, L.muted, false);
+        else if (sg_b.form == SF_TOTAL && v->in.data && v->in.data->recorded_from) {
             char s[40], line[100];
             sg_step_text(s, sizeof s, v->in.data->recorded_from, ST_DAY);
             snprintf(line, sizeof line, "Dashed: estimate from file dates. Recorded since %s", s);
@@ -1127,6 +1139,7 @@ static void list(SgView *v) {
         BareState s = bare_this();
         float h = s.rect.h > 0 ? s.rect.h : 400;
         if (!d || !d->n) continue;
+        if (d != G.data) { bare_wake(); continue; }     /* a click in this frame brought new data: the rows are of the old one */
         bool need = sg_b.list != SL_LOG;
         if (need && !d->scan) { waiting(v, "Reading the dates of the files\xE2\x80\xA6"); continue; }
         int n = sg_b.list == SL_LOG ? G.row_n : sg_b.list == SL_FILES ? G.file_n : G.group_n;
@@ -1215,6 +1228,8 @@ bool sg_export(SgView *v, const wchar_t *to) {
     if (ok && to) wcscpy(dir, to);
     if (ok) {
         for (char *c = name; *c; c++) if (strchr("\\/:*?\"<>|", *c)) *c = '_';
+        size_t cut = strlen(name);      /* a file name has 255 characters at most */
+        if (cut > 150) { for (cut = 150; cut && ((uint8_t)name[cut] & 0xC0) == 0x80; cut--) {} name[cut] = 0; }
         st_date(date, sizeof date, (int64_t)v->now, false, sg_utc_off());
         size_t len = 0;
         char *csv = st_csv(hold->pts, hold->n, hold->scan, p0, p1, st_step_for(p1 - p0), sg_utc_off(), &len);
@@ -1337,7 +1352,10 @@ void sg_big_draw(void) {
                 .a11y = { .role = BARE_ROLE_DIALOG, .label = "Storage graph" }) {
         if (sg_b.on) {
             float fade = sg_clamp((e - 0.35f) / 0.65f, 0, 1);
+            StoreData *hold = v->in.data;       /* a click can bring another place: the rows of this frame still use this one */
+            if (hold) plat_atomic_inc(&hold->refs);
             bare_column(.width = to.w, .height = to.h, .offset = { to.x - r.x, to.y - r.y }, .opacity = fade > 0.001f ? fade : BARE_ZERO) { content(v, to.h); }
+            store_data_free(hold);
         }
     }
     if (!full) return;

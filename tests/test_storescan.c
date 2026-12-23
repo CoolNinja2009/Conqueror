@@ -175,6 +175,68 @@ TEST(saved_state) {
     store_data_free(d);
 }
 
+TEST(one_message_near_the_limit) {
+    wchar_t p[600];
+    StoreKind k;
+    uint64_t used, limit;
+    store_set_limit(STORE_FOLDER, root(), 6500000);     /* now 6001000 */
+    CHECK(store_idle(5000));
+    int told = 0;
+    for (int i = 0; i < 6; i++) {       /* over, under, over: always near the limit */
+        sized(L"place\\swing.bin", i % 2 ? 490000 : 510000, now_);
+        store_calculate(STORE_FOLDER, root());
+        CHECK(store_idle(20000));
+        while (store_alert(p, 600, &k, &used, &limit)) told++;
+    }
+    CHECK(told == 1);
+    fx_path(p, L"place\\swing.bin");
+    CHECK(plat_delete_file(p));
+    store_calculate(STORE_FOLDER, root());
+    CHECK(store_idle(20000));
+    sized(L"place\\swing.bin", 600000, now_);
+    store_calculate(STORE_FOLDER, root());
+    CHECK(store_idle(20000));
+    CHECK(store_alert(p, 600, &k, &used, &limit) && used == 6601000);       /* it was clearly under the limit */
+    fx_path(p, L"place\\swing.bin");
+    CHECK(plat_delete_file(p));
+    store_calculate(STORE_FOLDER, root());
+    store_set_limit(STORE_FOLDER, root(), 6000000);
+    CHECK(store_idle(20000));
+    while (store_alert(p, 600, &k, &used, &limit)) {}
+}
+
+TEST(the_estimate_follows_its_setting) {
+    StoreInfo in = { 0 };
+    CHECK(scans(root(), &in) && in.data->pts[0].src == ST_ESTIMATE);
+    store_data_free(in.data);
+    store_past_set(false);
+    CHECK(store_idle(5000));
+    CHECK(store_get(STORE_FOLDER, root(), &in) && in.data && in.data->pts[0].src == ST_RECORDED);
+    store_data_free(in.data);
+    store_past_set(true);
+    CHECK(store_idle(5000));
+    CHECK(store_get(STORE_FOLDER, root(), &in) && in.data && in.data->pts[0].src == ST_ESTIMATE);
+    store_data_free(in.data);
+}
+
+TEST(a_daily_record_stays_in_memory) {
+    StoreInfo in = { 0 };
+    CHECK(store_get(STORE_FOLDER, root(), &in) && in.data && in.data->tracked);
+    store_data_free(in.data);
+    fx_dir(L"many2");
+    for (int i = 0; i < 40; i++) {      /* more folders than the memory keeps */
+        wchar_t rel[60], p[600];
+        swprintf(rel, 60, L"many2\\d%d", i);
+        fx_dir(rel);
+        fx_path(p, rel);
+        store_show(0, STORE_FOLDER, p, false);
+        CHECK(store_idle(5000));
+    }
+    bool there = store_get(STORE_FOLDER, root(), &in);
+    CHECK(there && in.data && in.data->tracked);
+    store_data_free(in.data);
+}
+
 TEST(after_a_restart_and_a_rename) {
     store_show(0, STORE_NONE, NULL, false);
     store_free();
@@ -278,6 +340,9 @@ int main(void) {
     RUN(one_scan);
     RUN(files_with_holes);
     RUN(saved_state);
+    RUN(one_message_near_the_limit);
+    RUN(the_estimate_follows_its_setting);
+    RUN(a_daily_record_stays_in_memory);
     RUN(after_a_restart_and_a_rename);
     RUN(drives);
     RUN(only_the_folder_on_the_screen);
