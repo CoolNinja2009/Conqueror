@@ -8,15 +8,21 @@ open_disks() {
         [ $n -lt 300 ] || { echo "no window" > /run/conqueror-rescue/disks; return; }
     done
     sleep "$delay"
-    wtype -M ctrl -k l -m ctrl -s 800 ':disks' -s 800 -k Return
-    sleep "$delay"
-    echo opened > /run/conqueror-rescue/disks
+    # The window title is "<tab> - Conqueror". It tells if the view opened. If not, type again.
+    for try in 1 2 3; do
+        wtype -M ctrl -k l -m ctrl -s 800 ':disks' -s 800 -k Return
+        sleep "$delay"
+        title=$(wlrctl toplevel list | sed -n 's/^Conqueror: //p')
+        case $title in Disks*) echo opened > /run/conqueror-rescue/disks; return ;; esac
+        wtype -k Escape
+    done
+    echo "not open: $title" > /run/conqueror-rescue/disks
 }
 delay=3
 systemd-detect-virt -q && delay=15      # a virtual machine without hardware graphics draws slowly
 while :; do
     open_disks &
-    /usr/bin/conqueror > /tmp/conqueror.log 2>&1
+    /usr/lib/conqueror/Conqueror > /tmp/conqueror.log 2>&1
     echo $? > /run/conqueror-rescue/exit
     kill $! 2> /dev/null
     foot --maximized --title="Conqueror rescue" /usr/local/bin/rescue-menu || sleep 5

@@ -12,7 +12,7 @@ while [ ! -f /run/conqueror-rescue/disks ] && [ $n -lt 1200 ]; do sleep 1; n=$((
     echo "swaps=$(tail -n +2 /proc/swaps | wc -l)"
     echo "disk_mounts=$(grep -E '^/dev/(sd|nvme|mmcblk|vd|md|dm-)' /proc/mounts | grep -v ' /run/live/medium ' | wc -l)"
     echo "medium=$(grep -c ' /run/live/medium ' /proc/mounts)"
-    echo "conqueror=$(pgrep -f '^(/usr/bin/conqueror|/usr/lib/conqueror/Conqueror)$' | wc -l)"
+    echo "conqueror=$(pgrep -f '^/usr/lib/conqueror/Conqueror$' | wc -l)"
     ps -u rescue -o pid=,comm=,args= | sed 's/^/ps /'
     echo "failed_units=$(systemctl --failed --plain --no-legend | awk '{ print $1 }' | tr '\n' ' ')"
     echo "ssh=$(command -v sshd | wc -l)"
