@@ -1,4 +1,5 @@
-/* test_disk_write.c: the choice, the layout, the request and the texts of a clone and a restore (disk_write.h). It opens no disk. */
+/* test-text: as it is
+ * test_disk_write.c: the choice, the layout, the request and the texts of a clone and a restore (disk_write.h). It opens no disk. */
 #include "test.h"
 
 #include <stdlib.h>
