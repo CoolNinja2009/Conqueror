@@ -73,6 +73,7 @@ add_executable(disks_stub ${source})
 target_include_directories(disks_stub PRIVATE tests tests/posix)
 target_link_libraries(disks_stub PRIVATE conqueror_plat)
 add_dependencies(test_disks_job disks_stub)
+set_tests_properties(disks_job PROPERTIES SKIP_RETURN_CODE 77)      # without CONQUEROR_DEV_TOOLS
 conqueror_disks_fake(test_disks_job ${CMAKE_CURRENT_SOURCE_DIR}/tests/disks_fake.c)
 conqueror_test_convert(test_covers test_vis test_vis_ffmpeg test_vedit test_vedit_cut test_vedit_export vedit_fake_ffmpeg)
 target_link_libraries(vedit_fake_ffmpeg PRIVATE conqueror_plat)
