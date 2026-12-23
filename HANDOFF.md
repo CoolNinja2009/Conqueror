@@ -64,6 +64,19 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   were not all built again). Captures in Liquid of a fixture: the first level, All, and the sheet. No clean was started.
 - Open: no capture in Normal. The Git strip draws over the Clean screen when the folder is in a repository (not from this change).
 
+## 2026-12-23, claude, Milestone 23: repositories on Home (branch `claude/profile-programmer-25599f`)
+- Changed: Home has a block "Repositories" in Liquid, Normal and Nexus. New files: `src/repos.c` (the model, on two workers),
+  `src/ui_repos.c` (the block and `:repos`), `tests/test_repos.c` and the plan `docs/plans/m23-home-repositories.md`. Small edits
+  in `ui_home.c`, `ui_files.c`, `ui_context.c`, `ui_commands.c`, `ui_settings.c`, `ui_history.c`, `tabs.c`, `main.c` and `db.c`.
+- `src/db.c`: this branch uses migration 16. Another branch that adds a migration must take the next number at the merge.
+- `src/ui_timeline.c`: `:timeline open` right after a folder opens now waits for the commits, and then opens the large view.
+- Checked: the Release build of all targets without compiler warnings. In the first run of ctest, 64 of 70 tests passed on a PC
+  with 100% load. `git`, `gitlog`, `gitedit`, `vis` and `vis_ffmpeg` passed in a second run. `repos` was too slow under load. It
+  is corrected and passes. Captures of the empty list and the full list in all looks, the menu, Remove, Undo, the timeline,
+  `:repos`, the keys and Settings, and a recording of a click. All repositories were fixtures under %TEMP%.
+- Open: no build or test on Linux (the code is shared, and `cmake/linux.cmake` has the test). No test with a real network drive or
+  a removable drive. macOS does not have the block.
+
 ## 2026-12-23, claude, Milestone 22: instant files (branch `instant-files`)
 - Changed: a large copy shows all its files at once, and any program can open them before their bytes are there. New files:
   `src/instant.c`, `src/instant_helper.c`, `src/ui_instant.c`, `src/plat/plat_instant.h`, `src/plat/win/instant.c`,
