@@ -139,6 +139,7 @@ static int as_other(int argc, char **argv) {
         ok = f != NULL;
         if (f) plat_file_close(f);
     }
+    plat_args_free(a);
     return ok ? 0 : 1;
 }
 
@@ -167,7 +168,9 @@ static bool run_job(SeedJobKind kind, int64_t seed, const wchar_t *rel, const wc
     CHECK(seedsdb_job_add(D, &j));
     seedsrc_clear(src, nsrc);
     seeds_wake(state);
-    return wait_job(j.id);
+    const bool ok = wait_job(j.id);
+    if (!ok) printf("  job %d: fault %d, error %u\n", kind, (int)done.fault, (unsigned)done.error);      /* some tests want this */
+    return ok;
 }
 static bool shrink(const wchar_t *rel, SeedSrc src) { return run_job(JOB_SHRINK, 0, rel, NULL, &src, 1); }
 static Seed *record(const wchar_t *rel) { wchar_t p[LONG]; at(p, rel); return seedsdb_at(D, p, true); }
@@ -175,7 +178,10 @@ static int state_of(const wchar_t *rel) { Seed *s = record(rel); const int st = 
 static int64_t id_of(const wchar_t *rel) { Seed *s = record(rel); const int64_t id = s ? (int64_t)s->id.seed : 0; seeds_free(s, s ? 1 : 0); return id; }
 static bool becomes(const wchar_t *rel, int st) {
     for (int i = 0; i < 400; i++) { if (state_of(rel) == st) return true; plat_sleep(20); }
-    printf("  %ls stays in state %d\n", rel, state_of(rel));
+    printf("  %ls stays in state %d, %llu bytes on the disk\n", rel, state_of(rel), (unsigned long long)on_disk(rel));
+    SeedEvent *e;
+    int n;
+    if (seedsdb_events(D, 8, &e, &n)) { for (int i = 0; i < n; i++) printf("  event %d: %ls %s\n", (int)e[i].what, e[i].path, e[i].text ? e[i].text : ""); seedevents_free(e, n); }
     return false;
 }
 #define IS_SEED(rel) CHECK(state_of(rel) == SEED_ON && on_disk(rel) < 65536)
@@ -368,6 +374,11 @@ TEST(programs_copy_move_change_and_delete) {
     CHECK(other(L"--move", ONE, L"a" FX_SEP L"moved.bin", 1) == 0);
 #ifndef _WIN32
     CHECK(run_job(JOB_SEEN, 0, L"a" FX_SEP L"moved.bin", NULL, NULL, 0));       /* Conqueror tells it */
+    CHECK(other(L"--move", L"a" FX_SEP L"moved.bin", L"b" FX_SEP L"far.bin", 1) == 0);
+    CHECK(run_job(JOB_LOOK, 0, NULL, NULL, NULL, 0) && state_of(L"b" FX_SEP L"far.bin") == SEED_ON);      /* nobody tells it: the helper looks */
+    CHECK(other(L"--move", L"b" FX_SEP L"far.bin", L"a" FX_SEP L"moved.bin", 1) == 0);
+    CHECK(other(L"--read", L"a" FX_SEP L"moved.bin", NULL, 1) == 0 && becomes(L"a" FX_SEP L"moved.bin", SEED_BACK));       /* and at the end of a read */
+    CHECK(run_job(JOB_AGAIN, id_of(L"a" FX_SEP L"moved.bin"), NULL, NULL, NULL, 0));
 #endif
     CHECK(becomes(L"a" FX_SEP L"moved.bin", SEED_ON));
     IS_SEED(L"a" FX_SEP L"moved.bin");
@@ -469,7 +480,8 @@ TEST(it_shrinks_again) {
     CHECK(other(L"--read", ONE, NULL, 1) == 0 && becomes(ONE, SEED_BACK));
     CHECK(becomes(ONE, SEED_ON));
     IS_SEED(ONE);
-    CHECK(other(L"--change", ONE, NULL, 1) == 0 && becomes(ONE, SEED_BACK));
+    CHECK(other(L"--change", ONE, NULL, 1) == 0);
+    CHECK(becomes(ONE, SEED_BACK));
     plat_sleep(2500);
     CHECK(state_of(ONE) == SEED_BACK && on_disk(ONE) >= SIZE);       /* a file with new bytes stays */
 }
@@ -527,7 +539,11 @@ TEST(packets) {
     CHECK(other(L"--delete", L"planted" FX_SEP L"one.bin", NULL, 1) == 0);
     seeds_free(s, 1);
     /* packets that are not safe */
+#ifdef _WIN32
     static const char *const name[] = { "../x.bin", "/x.bin", "a/../../x.bin", "C:/x.bin", "", "." };
+#else
+    static const char *const name[] = { "../x.bin", "/x.bin", "a/../../x.bin", "", "." };      /* "C:" is an ordinary name here */
+#endif
     char sum[65], text[1024], blocks[129];
     memset(sum, 'a', 64);
     memset(blocks, 'b', 128);

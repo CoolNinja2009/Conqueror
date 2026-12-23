@@ -87,6 +87,10 @@ void          plat_seed_unlock(PlatSeedLock *l);
 PlatErr plat_seeds_shrink(PlatSeeds *p, PlatSeedLock *l, const PlatSeedId *id);
 /* Makes a new seed at path. No file is there. */
 PlatErr plat_seeds_make(PlatSeeds *p, const PlatChar *path, const PlatSeedId *id);
+/* The seed id is at path, and it belongs to the data folder of p: a portable Conqueror has its own numbers. */
+bool plat_seeds_is(PlatSeeds *p, const PlatChar *path, const PlatSeedId *id);
+/* After a stop of the process in plat_seeds_shrink: makes a seed or a complete file from what is there. */
+void plat_seeds_tidy(PlatSeeds *p, const PlatChar *path, const PlatSeedId *id);
 /* Gets all bytes (through host->give) and makes the seed an ordinary file. */
 PlatErr plat_seeds_fill(PlatSeeds *p, const PlatChar *path, const PlatSeedId *id);
 /* After host->finish. PLAT_ERR_SUCCESS: an ordinary file is at path now. PLAT_ERR_NOT_READY: it has not all its bytes.

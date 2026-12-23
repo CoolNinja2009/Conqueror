@@ -72,15 +72,27 @@ Decisions:
 
 ## Linux
 
-- A seed is a symbolic link into one FUSE file system of the helper: `<data folder>/conqueror/seeds/mnt/<identity>/<name>`. The user can
+- A seed is a symbolic link into one FUSE file system of the helper: `<data folder>/seeds/mnt/<identity>/<name>`. The user can
   rename or move the link. The folder of the user is not covered by a file system.
 - Without the helper the link points to nothing: "No such file". No program sees zeros.
-- The identity is in the target of the link: number, size, date and the start of the hash. So Conqueror shows the size without the helper.
-- A read waits only for its own block, because each block has its hash. So a video plays at once.
-- When all blocks are there, the complete file replaces the link in one step.
-- A write brings the complete file back first.
+- The identity is in the target of the link: number, size, date, permissions and hash. So Conqueror shows the size without the helper.
+- The first file itself stays without its bytes (they are holes) in a "shell" folder on the same disk: `<data folder>/seeds/shell`, or
+  `.conqueror-seeds` in the highest folder of a different disk where the user can write. So its permissions, attributes and number are
+  the same when it comes back.
+- The change to a seed: a lease (`F_SETLEASE`) shows each open of another program. `RENAME_EXCHANGE` puts the link in the place of
+  the file, the file moves to the shell folder, and only then its bytes go. A stop between the steps leaves a complete file.
+- A read waits only for its own block, because each block has its hash. So a video plays at once. When the half is there, the helper gets
+  the other blocks too.
+- When all blocks are there, the complete file replaces the link in one step. When all programs close the file before that, the bytes go again.
+- A write brings the complete file back to its place first. When that is not possible, a mark (`user.conqueror.changed`) on the shell
+  tells that it is the only copy.
+- No event tells that another program moved or deleted a seed. Conqueror tells the helper about its own changes (`JOB_SEEN`). For
+  other programs the helper reads the folders near the last place, for 4 seconds at most.
+- A seed belongs to one data folder. The helper of a portable copy does not touch the seeds of another copy.
 - `fanotify` was refused: it needs administrator rights, and a program sees zeros when the helper ends.
 - A mount over each single file was refused: a program could not rename or delete the file, and a limit of 1,000 mounts applies.
+- FAT, exFAT, NTFS and network drives are refused: they have no links or no holes.
+- A program in a Flatpak or Snap box perhaps cannot open the mount. It then gets "No such file".
 
 macOS: `plat_seed_can` says "not supported". The menu does not show Seeds there.
 
@@ -92,7 +104,7 @@ macOS: `plat_seed_can` says "not supported". The menu does not show Seeds there.
    that the user names, and for the download address that the browser saved (`Zone.Identifier`, `user.xdg.origin.url`).
    A GitHub or Hugging Face address also gives the hash of the publisher.
 3. **Seeds view** (`:seeds`): the space that you got, all seeds with source, safety and last use. Bring back one or all, check the sources.
-4. **Safety mark**: Safe (two sources on different drives, or one source on a different drive that was checked in the last 30 days), One source, At risk.
+4. **Safety mark**: Safe (two good sources or more), One source, At risk (no good source).
 5. **Shrink again**: a file that came back can go back to a seed after 1, 7 or 30 days without use (off at the start).
 6. **Seed packet** (`.cqseeds`): a small file with the names, sizes, hashes and links of a folder. On a different PC, **Plant** makes all
    files of the folder as seeds. They come from the internet when a program opens them. Only files with a link can be in a packet.

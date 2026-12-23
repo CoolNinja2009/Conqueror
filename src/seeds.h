@@ -15,8 +15,11 @@
 #include "plat/plat_sync.h"
 
 #define SEEDS_MIN_SIZE (1u << 20)          /* a smaller file gives too little */
+#define SEEDS_MAX(a, b) ((a) > (b) ? (a) : (b))
 #define SEEDS_FREE (1ull << 30)            /* so much space stays free when a file comes back */
 #define SEEDS_SOURCES 8                    /* sources of one seed */
+#define SEEDS_MIN(a, b) ((a) < (b) ? (a) : (b))
+#define SEEDS_MAX(a, b) ((a) > (b) ? (a) : (b))
 #define SEEDS_PATH 4096                    /* characters of a path buffer */
 
 typedef enum SeedKind { SEED_COPY = 1, SEED_ARCHIVE, SEED_LINK } SeedKind;

@@ -14,6 +14,11 @@
 
 #define MB (1024u * 1024u)
 #define SIZE (9 * MB + 77)
+#ifdef _WIN32
+#define FOLLOW false                    /* a seed is a file with a mark */
+#else
+#define FOLLOW true                     /* a seed is a link */
+#endif
 static wchar_t self[MAX_PATH * 2], state[MAX_PATH * 2];
 static PlatSeeds *S;
 
@@ -46,7 +51,7 @@ static PlatErr give(void *u, const PlatSeedId *id, const PlatSeedAsk *ask) {
         if (H.fail_after && (uint32_t)n >= H.fail_after) { free(b); return bad; }
         if (H.order) n = (int64_t)(blocks - 1 - sent);
         const uint64_t at = (uint64_t)n * PLAT_SEED_BLOCK;
-        const uint32_t len = (uint32_t)min(id->size - at, (uint64_t)PLAT_SEED_BLOCK);
+        const uint32_t len = (uint32_t)(id->size - at < PLAT_SEED_BLOCK ? id->size - at : PLAT_SEED_BLOCK);
         for (uint32_t i = 0; i < len; i++) b[i] = byte_at(id->seed, at + i);
         if (!ask->put(ask->to, (uint32_t)n, b, len)) break;
         sent++;
@@ -170,7 +175,10 @@ static PlatSeedId shrink(const wchar_t *rel, uint64_t seed, uint32_t size) {
     CHECK(on_disk(p) < 65536);
     CHECK(plat_seed_can(p) == PLAT_SEED_IS_SEED);
     PlatFileInfo now;
-    CHECK(plat_path_info(p, false, &now) && now.size == size && now.written == i.written);
+    memset(&now, 0, sizeof now);
+    if (!plat_path_info(p, FOLLOW, &now)) printf("  info: %u\n", plat_last_error());
+    if (now.size != size || now.written != i.written) printf("  size %llu, date %llu and %llu\n", (unsigned long long)now.size, (unsigned long long)now.written, (unsigned long long)i.written);
+    CHECK(now.size == size && now.written == i.written);
     PlatSeedId is;
     CHECK(plat_seed_read(p, &is) && is.seed == seed && is.size == size && is.written == i.written && !memcmp(is.sha, id.sha, 32));
     return id;
@@ -328,7 +336,9 @@ TEST(without_the_host_nothing_is_wrong) {
     fx_path(p, L"a\\one.bin");
     fx_path(dir, L"a");
     CHECK(plat_seeds_root_for(S, dir, root, countof(root)));
+#ifdef _WIN32
     CHECK(!plat_seeds_release(S, root));                          /* a seed is in it */
+#endif
     plat_seeds_close(S);
     uint64_t t = plat_ticks_ms();
     CHECK(!other(L"--read", L"a\\one.bin", NULL, 1, SIZE));

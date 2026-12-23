@@ -701,6 +701,13 @@ PlatErr plat_seeds_shrink(PlatSeeds *p, PlatSeedLock *l, const PlatSeedId *id) {
     return PLAT_ERR_SUCCESS;
 }
 
+bool plat_seeds_is(PlatSeeds *p, const PlatChar *path, const PlatSeedId *id) {
+    PlatSeedId is;
+    (void)p;
+    return plat_seed_read(path, &is) && is.seed == id->seed && is.size == id->size && !memcmp(is.sha, id->sha, sizeof is.sha);
+}
+void plat_seeds_tidy(PlatSeeds *p, const PlatChar *path, const PlatSeedId *id) { (void)p; (void)path; (void)id; }     /* Windows does it in one step */
+
 PlatErr plat_seeds_make(PlatSeeds *p, const PlatChar *path, const PlatSeedId *id) {
     const SeedId is = { ID_MAGIC, 1, *id };
     CF_PLACEHOLDER_CREATE_INFO ci = { 0 };

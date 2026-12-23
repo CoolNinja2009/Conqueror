@@ -483,6 +483,7 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 | `plat/posix/` | Code for all POSIX systems: files, text, sync, time, processes, PTY, copy and move, pipes, hashes, signatures |
 | `plat/linux/system.c`, `volumes.c`, `known.c` | Futex, mounts, drives, volume labels and known folders |
 | `plat/linux/watch.c`, `trash.c`, `safety.c`, `http.c` | inotify, the trash, users of a file and pkexec, libcurl |
+| `plat/linux/fusefs.c`, `fusefs.h` | The FUSE mount that instant files and seeds share (`fusermount3`, sizes of the protocol) |
 | `plat/linux/desktop.c`, `shell.c`, `shell_menu.c`, `launch.c`, `link.c` | MIME types and applications, type names, eject, open, links |
 | `plat/linux/apps.c`, `ui_props.c`, `ui_props.h` | Properties with permissions, and Open with (Linux only) |
 | `plat/plat_font.h`, `plat/linux/font.c`, `plat/win/font.c` | Installed fonts and the icon font of Linux |
