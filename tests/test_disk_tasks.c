@@ -110,21 +110,31 @@ TEST(schedule) {
 TEST(requests) {
     DiskTask t = files("Photos");
     snprintf(t.leave, sizeof t.leave, "*.tmp; cache");
-    char *s = task_args(&t, NULL);
+    char *s = task_args(&t, NULL, true);
     CHECK_STR(s, "{\"store\":\"E:\\\\Backup\\\\Photos\",\"name\":\"Photos\",\"sources\":[\"C:\\\\Photos\"],\"filters\":{\"exclude\":[\"*.tmp\",\"cache\"]}}");
     free(s);
     snprintf(t.only, sizeof t.only, "*.jpg");
-    s = task_args(&t, "a\"b");
+    s = task_args(&t, "a\"b", false);
     CHECK(s && strstr(s, "{\"include\":[\"*.jpg\"],\"exclude\":[") && strstr(s, "\"password\":\"a\\\"b\"}"));
     free(s);
     t.keep = (TaskKeep){ 5, 0, 8, 0, 1 };
     s = task_prune_args(&t, NULL, NULL, 330);
     CHECK_STR(s, "{\"store\":\"E:\\\\Backup\\\\Photos\",\"name\":\"Photos\",\"keep\":{\"last\":5,\"weeks\":8,\"years\":1}}");
     free(s);
+    snprintf(t.store, sizeof t.store, "0a1b");                         /* a planned run goes only to the store that it knows */
+    s = task_prune_args(&t, NULL, NULL, 330);
+    CHECK(s && strstr(s, ",\"store_id\":\"0a1b\""));
+    free(s);
+    s = task_args(&t, NULL, true);
+    CHECK(s && strstr(s, ",\"store_id\":\"0a1b\""));
+    free(s);
+    s = task_args(&t, NULL, false);
+    CHECK(s && !strstr(s, "store_id"));
+    free(s);
     t.keep = (TaskKeep){ 0 };
     CHECK(!task_prune_args(&t, NULL, NULL, 0));                        /* without a rule, nothing goes away */
     t.kind = TASK_IMAGE;
-    CHECK(!task_args(&t, NULL));
+    CHECK(!task_args(&t, NULL, true));
     t.keep.years = 3;
     CHECK(!task_prune_args(&t, NULL, NULL, 0));                        /* images have no rule for years, so an empty rule must not go out */
     t.keep.last = 3;
@@ -304,10 +314,10 @@ TEST(real_engine) {
     free(s);
     char first[80] = "";
     for (int i = 0; i < 3; i++) {
-        DiskRead *r = go("backup_run", task_args(&t, "pass \"1\""));
+        DiskRead *r = go("backup_run", task_args(&t, "pass \"1\"", i > 0));
         if (!r) return;
         task_end(&t, disk_read_result(r), 1000 + i);
-        CHECK(t.result == TASK_GOOD);
+        CHECK(t.result == TASK_GOOD && strlen(t.store) == 32);
         const char *v = json_get_str(disk_read_result(r), "version");
         if (!i) snprintf(first, sizeof first, "%s", v ? v : "");
         disk_read_free(r);

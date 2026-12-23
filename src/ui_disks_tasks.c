@@ -10,6 +10,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wctype.h>
+#include <ctype.h>
 
 #include "copy_jobs.h"
 #include "db.h"
@@ -52,6 +54,7 @@ static struct {
     char told[TASK_MOST][17]; int n_told;      /* a message told that this job waits */
     Post *post;
     double off_at;                     /* the PC turns off at this time */
+    DiskRead *close;                    /* the program lets go of a store */
 } T;
 /* The one job in work. */
 static struct {
@@ -203,6 +206,7 @@ static bool tell_once(const char *id) {
 }
 static void show_button(void) { app.toast_cmd = UC_DISKS_BACKUPS; app.toast_cmd_label = "Show"; }
 
+static void store_release(void);
 static void run_drop(void) {
     disk_read_free(R.read);
     json_free(R.done);
@@ -222,6 +226,7 @@ static void run_over(void) {
         if (off && good && t->off) { T.off_at = bare_time() + 60; ui_cmd(UC_DISKS_BACKUPS, active_tab()); }
     }
     run_drop();
+    if (S.kind != K_OPEN) store_release();
 }
 static void run_failed(const char *why) {
     DiskTask *t = task_fresh(R.id);
@@ -245,6 +250,8 @@ static DiskRead *ask(const char *op, char *args) {           /* args can have a 
 static const char *fail_text(const DiskReadInfo *i) {
     if (!strcmp(i->code, "busy")) return "Another Conqueror window uses the copies. Close it, then try again.";
     if (!strcmp(i->code, "engine")) return disks_can_read(false) ? "The backup program stopped. Try again." : "The program that makes backups isn't here. Install Conqueror again.";
+    if (!strcmp(i->code, "other_store")) return "This drive has another backup. Connect the drive of this job.";
+    if (!strcmp(i->code, "gone") || !strcmp(i->code, "not_store")) return "The backup isn't on this drive any more. Select Back up to start a new one.";
     if (!strcmp(i->code, "password")) return "That's not the password of this backup.";
     return i->message[0] ? i->message : "That didn't work.";
 }
@@ -336,7 +343,7 @@ static bool run_begin(DiskTask *t, Phase p, const char *password, bool by_hand, 
         return false;
     }
     char *a = NULL;
-    if (p == R_MAKE) a = task_args(t, pass());
+    if (p == R_MAKE) a = task_args(t, pass(), !by_hand);
     else {
         char dir[2300];
         char *q = task_folder(t, dir, sizeof dir) ? image_quote(dir) : NULL, *w = R.password[0] ? image_quote(R.password) : NULL;
@@ -516,8 +523,22 @@ static void items_free(void) {
     B.n_f = B.total = 0;
     B.listed = false;
 }
+static void close_step(void) {
+    DiskReadInfo i;
+    if (!T.close) return;
+    for (JsonNode *o; (o = disk_read_row(T.close)) != NULL;) json_free(o);
+    disk_read_info(T.close, &i);
+    if (i.state >= DISK_READ_DONE) { disk_read_free(T.close); T.close = NULL; }
+}
+/* The program keeps a store open after a read, so an eject would fail. */
+static void store_release(void) {
+    if (dk_sample() || T.close) return;
+    char *a = malloc(3);
+    if (a) { memcpy(a, "{}", 3); T.close = ask("backup_close", a); }
+}
 static void backup_close(void) {
     disk_read_free(B.read);
+    store_release();
     items_free();
     free(B.v);
     volatile char *p = B.password;
@@ -575,6 +596,9 @@ static void edit_save(void) {
         snprintf(n.note, sizeof n.note, "%s", t->note);
         snprintf(n.base, sizeof n.base, "%s", same ? t->base : "");
         n.small = same ? t->small : 0;
+        snprintf(n.store, sizeof n.store, "%s", same ? t->store : "");
+        memcpy(n.checked, t->checked, sizeof n.checked);
+        n.n_checked = t->n_checked;
         if (t->when != n.when || t->hour != n.hour || t->minute != n.minute || t->days != n.days || t->day != n.day) n.made = clock_ms();     /* no run for a time that is over */
         task_free(t);
         *t = n;
@@ -1242,8 +1266,16 @@ bool ui_backup_run(const char *name) {
 }
 bool dk_backup_runs(void) { return R.phase != R_NONE || B.restoring; }
 
+void ui_backup_let_go(const wchar_t *drive) {
+    if (S.kind == K_OPEN && towupper(drive[0]) == toupper((unsigned char)B.store[0])) backup_close();
+    for (int i = 0; T.close && i < 40; i++) {                /* less than one second: the end of a read, and the close of some files */
+        close_step();
+        if (T.close) plat_sleep(20);
+    }
+}
 void dk_backup_frame(void) {
     run_step();
+    close_step();
     if (S.kind == K_OPEN) backup_step();
     schedule_step();
     if (T.post && plat_atomic_get(&T.post->done)) {
@@ -1254,10 +1286,12 @@ void dk_backup_frame(void) {
         if (bare_time() < T.off_at) bare_wake_in(0.5f);
         else { T.off_at = 0; if (!dk_sample() && !plat_power_off()) app_toast("Couldn't turn off this PC."); }
     }
-    if (R.phase || B.read) bare_wake_in(0.25f);
+    if (R.phase || B.read || T.close) bare_wake_in(0.25f);
 }
 void dk_backup_quit(void) {
     dk_backup_free();
+    disk_read_free(T.close);
+    T.close = NULL;
     if (R.read) disk_read_stop(R.read);
     run_drop();
     if (T.look) {                      /* a drive that does not answer must not hold the end of the program */

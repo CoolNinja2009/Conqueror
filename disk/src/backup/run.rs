@@ -282,9 +282,12 @@ fn examine(sh: &Shared, pool: &SyncSender<Piece>, t: &Task, buf: &mut Vec<u8>) -
             i.link = sys::read_link(&t.at.path).map_err(read)?;
             return Ok(Got::Item(Box::new(i), false));
         }
+        if info.kind == Kind::Folder {
+            return Err(Halt::File(Fail::new("changed", "A folder came in the place of a file.")));
+        }
+        // a socket or a pipe has no bytes to keep, so the version is complete without it
         if info.kind != Kind::File {
-            let text = if info.kind == Kind::Folder { "A folder came in the place of a file." } else { "This is a device or a pipe, not a file." };
-            return Err(Halt::File(Fail::new("changed", text)));
+            return Ok(Got::Problem(Problem { warning: true, ..Problem::new(&t.at.shown, "special", "This is a device, a socket or a pipe, not a file.") }));
         }
         if !sh.filters.wanted(&t.at.rel, Some(info.size), info.mtime) {
             return Ok(Got::Skip);
@@ -308,7 +311,7 @@ fn examine(sh: &Shared, pool: &SyncSender<Piece>, t: &Task, buf: &mut Vec<u8>) -
             {
                 i.extras = read_extras(sh, pool, &t.at.path, buf)?;
             }
-            sh.tick(info.size)?;
+            sh.pace.pass(info.size);
             return Ok(Got::Item(Box::new(i), false));
         }
         if sys::away(&info) {
@@ -751,7 +754,7 @@ fn earlier(r: &Reader, versions: &[Version], name: &str, source: &[u8]) -> Optio
 }
 
 pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
-    job.only(&["store", "sources", "filters", "password", "name", "full_read", "limit", "level", "shadow"])?;
+    job.only(&["store", "store_id", "sources", "filters", "password", "name", "full_read", "limit", "level", "shadow"])?;
     let started = Instant::now();
     let place = Place::of(job)?;
     let shadow = shadows(job)?;
@@ -887,7 +890,7 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
         let _ = super::care::join_index(&store);
     }
     let v = |k: &str| record[k].clone();
-    Ok(json!({"version": id, "files": c.files, "folders": c.folders, "links": c.links, "bytes": c.bytes, "read_files": c.read_files, "read_bytes": c.read_bytes,
+    Ok(json!({"store_id": hex(&store.head.store), "version": id, "files": c.files, "folders": c.folders, "links": c.links, "bytes": c.bytes, "read_files": c.read_files, "read_bytes": c.read_bytes,
         "same": c.files - c.read_files, "new_bytes": v("new_bytes"), "stored_bytes": v("stored_bytes"), "failed": c.failed, "in_use": c.in_use, "online": c.online,
         "complete": c.failed == 0, "checked": checked, "seconds": started.elapsed().as_secs_f64()}))
 }

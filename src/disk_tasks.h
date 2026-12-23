@@ -40,6 +40,7 @@ typedef struct DiskTask {
     int64_t made, last;                /* Unix ms */
     TaskResult result;
     char note[300];                    /* the result in words */
+    char store[33];                    /* TASK_FILES: the ID of the backup from the last run. A planned run goes only to this one, because another stick can have the same letter */
     char base[2300]; int small;        /* TASK_IMAGE: the last image, and the number of images since the last full one */
     char checked[TASK_CHECKED][37]; int n_checked;      /* TASK_IMAGE: the UUIDs of the images that a check found good, the newest first. The newest one never goes */
 } DiskTask;
@@ -64,7 +65,8 @@ int64_t task_next(const DiskTask *t);
 bool task_due(const DiskTask *t, int64_t now);
 bool task_due_connect(const DiskTask *t, int64_t now);         /* its drive connected now */
 
-char *task_args(const DiskTask *t, const char *password);      /* the args of backup_run. malloc */
+/* The args of backup_run, malloc. planned: with the ID of the store, so it makes no new store. A run by hand can start one on an empty drive. */
+char *task_args(const DiskTask *t, const char *password, bool planned);
 /* backup_prune, or image_prune_plan (plan NULL) and image_prune. NULL: each backup stays. offset: minutes from UTC, for images. malloc */
 char *task_prune_args(const DiskTask *t, const char *password, const char *plan, int offset);
 void task_checked(DiskTask *t, const char *uuid);

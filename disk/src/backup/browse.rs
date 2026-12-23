@@ -17,7 +17,7 @@ use crate::sys::copy as sys;
 pub fn reader(copier: &Copier, job: &Job) -> Result<Arc<Reader>, Fail> {
     let place = Place::of(job)?;
     let mut opened = super::add::hold(&copier.opened);
-    if let Some(o) = opened.as_ref().filter(|o| o.dir == place.dir && o.password == place.password) {
+    if let Some(o) = opened.as_ref().filter(|o| o.dir == place.dir && o.password == place.password && place.id.as_ref().is_none_or(|i| *i == crate::image::hex(&o.reader.store.head.store))) {
         if o.reader.store.index_files().is_ok_and(|f| !f.is_empty() && f == o.reader.index().files) {
             return Ok(o.reader.clone());
         }
@@ -88,7 +88,7 @@ pub fn version_row(v: &Version) -> Value {
 }
 
 pub fn list(copier: &Copier, job: &Job) -> Result<Value, Fail> {
-    job.only(&["store", "password", "name"])?;
+    job.only(&["store", "store_id", "password", "name"])?;
     // the list needs no index
     let store = Store::open(&Place::of(job)?, &copier.hooks)?;
     let name = job.args.get("name").and_then(Value::as_str);
@@ -101,7 +101,7 @@ pub fn list(copier: &Copier, job: &Job) -> Result<Value, Fail> {
     }
     let packs = store.packs(false)?;
     let free = sys::volume(&store.dir).map_or(0, |v| v.free);
-    Ok(json!({"count": count, "encrypted": store.head.encrypted, "made": store.head.made, "packs": packs.len(), "stored": packs.values().sum::<u64>(), "free": free}))
+    Ok(json!({"store_id": crate::image::hex(&store.head.store), "count": count, "encrypted": store.head.encrypted, "made": store.head.made, "packs": packs.len(), "stored": packs.values().sum::<u64>(), "free": free}))
 }
 
 pub(super) fn item_row(i: &Item) -> Value {
@@ -129,7 +129,7 @@ fn link_text(d: &[u8]) -> String {
 
 /// The items of one folder of a version. Without a path: the sources.
 pub fn browse(copier: &Copier, job: &Job) -> Result<Value, Fail> {
-    job.only(&["store", "password", "version", "path", "from", "count"])?;
+    job.only(&["store", "store_id", "password", "version", "path", "from", "count"])?;
     let mut page = Page::of(job)?;
     let r = reader(copier, job)?;
     let v = r.store.version(job.text("version")?)?;
@@ -163,7 +163,7 @@ pub fn browse(copier: &Copier, job: &Job) -> Result<Value, Fail> {
 
 /// The versions in which a file (or a folder) is not the one of the version before.
 pub fn versions(copier: &Copier, job: &Job) -> Result<Value, Fail> {
-    job.only(&["store", "password", "path", "name"])?;
+    job.only(&["store", "store_id", "password", "path", "name"])?;
     let path = path_of(job.args.get("path").unwrap_or(&Value::Null))?;
     let r = reader(copier, job)?;
     let name = job.args.get("name").and_then(Value::as_str);
@@ -226,7 +226,7 @@ fn covers(r: &Reader, v: &Version, path: &[u8]) -> Result<bool, Fail> {
 
 /// The problems of a run.
 pub fn problems(copier: &Copier, job: &Job) -> Result<Value, Fail> {
-    job.only(&["store", "password", "version", "from", "count"])?;
+    job.only(&["store", "store_id", "password", "version", "from", "count"])?;
     let mut page = Page::of(job)?;
     let r = reader(copier, job)?;
     let v = r.store.version(job.text("version")?)?;
@@ -244,7 +244,7 @@ pub fn problems(copier: &Copier, job: &Job) -> Result<Value, Fail> {
 
 /// What is different from version `a` to version `b`.
 pub fn diff(copier: &Copier, job: &Job) -> Result<Value, Fail> {
-    job.only(&["store", "password", "a", "b", "from", "count"])?;
+    job.only(&["store", "store_id", "password", "a", "b", "from", "count"])?;
     let page = Page::of(job)?;
     let r = reader(copier, job)?;
     let (a, b) = (r.store.version(job.text("a")?)?, r.store.version(job.text("b")?)?);

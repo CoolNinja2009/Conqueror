@@ -1295,6 +1295,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         if (copy) { app_toast("The copy of %s still uses %s. Wait until it finishes, or stop it.", copy, tag); ok = false; break; }
         if (ui_disks_busy()) { app_toast("A disk job is running. Wait until it finishes."); ok = false; break; }
         ui_seeds_let_go(one, 1);   /* the helper of the seeds can hold their sources open */
+        ui_backup_let_go(folder);
         if (plat_shell_menu_verb("eject", NULL, one, 1)) app_toast("Ejected %s. It's safe to remove.", tag);
         else { app_toast("Couldn't eject %s. Close the files that are open on it, then try again.", tag); ok = false; }
         shell_refresh_drives();

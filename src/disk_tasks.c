@@ -222,13 +222,14 @@ static void masks(Buf *b, const char *k, const char *s, bool *any) {
     }
     if (some) put(b, "]");
 }
-char *task_args(const DiskTask *t, const char *password) {
+char *task_args(const DiskTask *t, const char *password, bool planned) {
     Buf b = { 0 };
     char store[2300];
     bool any = false;
     if (t->kind != TASK_FILES || !t->n_sources || !task_folder(t, store, sizeof store)) return NULL;
     put(&b, "{\"store\":");
     quoted(&b, store);
+    if (planned) member(&b, "store_id", t->store);
     member(&b, "name", t->name);
     put(&b, ",\"sources\":[");
     for (int i = 0; i < t->n_sources; i++) { if (i) put(&b, ","); quoted(&b, t->source[i]); }
@@ -250,7 +251,7 @@ char *task_prune_args(const DiskTask *t, const char *password, const char *plan,
     if (!any || !task_folder(t, folder, sizeof folder)) return NULL;
     say(&b, "{\"%s\":", t->kind == TASK_FILES ? "store" : "folder");
     quoted(&b, folder);
-    if (t->kind == TASK_FILES) member(&b, "name", t->name);
+    if (t->kind == TASK_FILES) { member(&b, "store_id", t->store); member(&b, "name", t->name); }
     if (password) member(&b, "password", password);
     put(&b, ",\"keep\":{");
     any = false;
@@ -287,6 +288,8 @@ void task_end(DiskTask *t, const JsonNode *done, int64_t now) {
     char files[40], bytes[40], bad[40];
     uint64_t failed = num(done, "failed");
     bool all = yes(done, "complete") && !failed;
+    const char *id = json_get_str(done, "store_id");
+    if (id && strlen(id) < sizeof t->store) snprintf(t->store, sizeof t->store, "%s", id);
     t->last = now;
     t->result = all ? TASK_GOOD : TASK_PART;
     disk_number_text(files, sizeof files, num(done, "files"));
@@ -338,6 +341,7 @@ char *tasks_write(const DiskTasks *l, bool share) {
             member(&b, "mark", t->program_mark);
             member(&b, "note", t->note);
             member(&b, "base", t->base);
+            member(&b, "store", t->store);
             if (t->n_checked) {
                 put(&b, ",\"checked\":[");
                 for (int k = 0; k < t->n_checked; k++) { if (k) put(&b, ","); quoted(&b, t->checked[k]); }
@@ -407,6 +411,7 @@ static bool task_read(DiskTask *t, const JsonNode *o, bool share) {
         text_of(o, "mark", t->program_mark, sizeof t->program_mark);
         text_of(o, "note", t->note, sizeof t->note);
         text_of(o, "base", t->base, sizeof t->base);
+        text_of(o, "store", t->store, sizeof t->store);
         x = json_get(o, "checked");
         for (int c = x && x->type == JSON_ARRAY ? x->count : 0; c-- > 0;) task_checked(t, json_str(json_at(x, c)));
         t->small = in((int)json_get_num(o, "small", 0), 0, 1000);

@@ -63,6 +63,8 @@ States of a job: `planned`, `running`, `paused`, `interrupted` (the process ende
   `limit` with a member `value`.
 - `read_stop` stops a run after the block in work. The job is `stopped`, and a later `copy_run` continues it.
 
+The operations `backup_...` of the same program are in `disks-backup-protocol.md`.
+
 ## Overwrite of files and free space
 
 These operations change files on purpose. The rules 1 to 5 above are for copies. They make no job for `copy_jobs`. `read_stop` stops them, and `read_say` with `pause`

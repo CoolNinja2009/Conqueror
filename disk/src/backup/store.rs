@@ -1,4 +1,5 @@
 //! The folder of a store: its files, its lock, the index in memory and the reads of blocks.
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, Write};
@@ -143,6 +144,8 @@ pub struct Store {
 pub struct Place {
     pub dir: PathBuf,
     pub password: Option<Zeroizing<String>>,
+    /// The ID of the store that must be there. A drive letter can belong to another drive now.
+    pub id: Option<String>,
 }
 impl Place {
     pub fn of(job: &Job) -> Result<Place, Fail> {
@@ -152,7 +155,8 @@ impl Place {
             Some(Value::String(s)) => Some(Zeroizing::new(s.clone())).filter(|p| !p.is_empty()),
             _ => return Err(Fail::protocol("password is not valid.")),
         };
-        Ok(Place { dir, password })
+        let id = job.args.get("store_id").filter(|v| !v.is_null()).map(|_| job.text("store_id").map(str::to_string)).transpose()?;
+        Ok(Place { dir, password, id })
     }
     fn word(&self) -> Option<&str> {
         self.password.as_ref().map(|p| p.as_str())
@@ -170,6 +174,9 @@ impl Store {
             Err(e) if ["gone", "damaged"].contains(&e.code) => (head_of_packs(&dir)?.ok_or_else(|| if e.code == "gone" { not_store() } else { e })?, true),
             Err(e) => return Err(e),
         };
+        if place.id.as_ref().is_some_and(|i| *i != hex(&head.store)) {
+            return Err(Fail::new("other_store", "Another backup is at this place. Connect the drive with the correct one."));
+        }
         let keys = Keys::new(&head, place.word(), false)?;
         Ok(Store { dir, head, keys, hooks: hooks.clone(), headless })
     }
@@ -185,7 +192,7 @@ impl Store {
                 }
                 return Ok((s, lock));
             }
-            Err(e) if create && (e.code == "gone" || e.code == "not_store") => {}
+            Err(e) if create && place.id.is_none() && (e.code == "gone" || e.code == "not_store") => {}
             Err(e) => return Err(e),
         }
         fs::create_dir_all(&place.dir).map_err(write)?;
@@ -325,7 +332,7 @@ impl Store {
         self.dir.join("index").join(format!("{name}.cqi"))
     }
     /// Writes the lists of some packs as index files. The names of the files.
-    pub fn write_index<'a>(&self, packs: impl Iterator<Item = (&'a PackInfo, &'a [Entry])>) -> Result<Vec<String>, Fail> {
+    pub fn write_index<'a>(&self, packs: impl Iterator<Item = (&'a PackInfo, Cow<'a, [Entry]>)>) -> Result<Vec<String>, Fail> {
         let mut names = Vec::new();
         let (mut body, mut count, mut blocks) = (Vec::new(), 0, 0);
         let mut packs = packs.peekable();
@@ -601,15 +608,6 @@ impl Index {
     pub fn has(&self, id: &Id) -> bool {
         self.at(id).is_some()
     }
-    /// The entries of each pack.
-    pub fn by_pack(&self) -> Vec<Vec<Entry>> {
-        let mut out = vec![Vec::new(); self.packs.len()];
-        for e in &self.entries {
-            out[e.pack as usize].push(*e);
-        }
-        out.iter_mut().for_each(|l| l.sort_by_key(|e| e.at));
-        out
-    }
 }
 
 // ---- reads of blocks
@@ -653,7 +651,7 @@ impl Reader {
         let id = index.packs[e.pack as usize].id;
         let p = self.pack(&id)?;
         let stored = read_at(&p.0, u64::from(e.at), e.len as usize).map_err(|e| if e.kind() == io::ErrorKind::UnexpectedEof { damaged("a pack is too short") } else { fail_of(&e, "read") })?;
-        format::decode(&p.1, &self.store.keys, e, stored).map_err(|e| damaged(e))
+        format::decode(&p.1, &self.store.keys, e, stored).map_err(damaged)
     }
 
     pub fn get(&self, id: &Id) -> Result<Arc<Vec<u8>>, Fail> {
@@ -789,5 +787,57 @@ impl Drop for Lock {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `cargo test --release --lib three_million -- --ignored --nocapture`: the index of 2 TB or of some million files.
+    #[test]
+    #[ignore]
+    fn three_million_blocks() {
+        fn memory(what: &str, t: Instant) {
+            #[cfg(windows)]
+            let text = {
+                let script = format!("$p = Get-Process -Id {}; '{{0:n0}} MiB, peak {{1:n0}} MiB' -f ($p.WorkingSet64 / 1MB), ($p.PeakWorkingSet64 / 1MB)", std::process::id());
+                String::from_utf8(std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).output().unwrap().stdout).unwrap()
+            };
+            #[cfg(unix)]
+            let text = fs::read_to_string("/proc/self/status").unwrap().lines().filter(|l| l.starts_with("VmHWM") || l.starts_with("VmRSS")).collect::<String>();
+            println!("{what}: {:.1} s, {}", t.elapsed().as_secs_f64(), text.trim());
+        }
+        let dir = std::env::temp_dir().join(format!("cq-copy-index-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let place = Place { dir: dir.clone(), password: None, id: None };
+        let alive = || Ok(());
+        let (store, lock) = Store::open_to_change(&place, &Hooks::default(), true, &alive).unwrap();
+        let mut packs = Vec::new();
+        for p in 0..10_000u32 {
+            let id: Uid = blake3::hash(&p.to_le_bytes()).as_bytes()[..16].try_into().unwrap();
+            let path = store.pack_path(&id);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, [0; 512]).unwrap();
+            let list: Vec<Entry> = (0..300u32).map(|i| Entry { id: *blake3::hash(&[p.to_le_bytes(), i.to_le_bytes()].concat()).as_bytes(), pack: p, at: 400, len: 50, size: 50, kind: 1, flag: 0 }).collect();
+            packs.push((PackInfo { id, class: 0, size: 512 }, list));
+        }
+        store.write_index(packs.iter().map(|(p, l)| (p, l.into()))).unwrap();
+        drop(packs);
+        memory("before", Instant::now());
+        let t = Instant::now();
+        let ix = Index::load(&store, true, false, &alive).unwrap();
+        assert_eq!(ix.entries.len(), 3_000_000);
+        memory("load", t);
+        drop(ix);
+        let t = Instant::now();
+        super::super::care::join_index(&store).unwrap();
+        memory("join", t);
+        drop(lock);
+        for e in fs::read_dir(dir.join("index")).unwrap().flatten() {
+            remove(&e.path()).unwrap();
+        }
+        remove(&dir.join(STORE)).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

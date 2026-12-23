@@ -155,7 +155,7 @@ fn shake(root: &Path, dice: &mut Dice, round: u64) {
                 let mut b = fs::read(&p).unwrap();
                 let i = dice.next(b.len() as u64 + 1) as usize;
                 // the same size now and then: only the time tells
-                if !b.is_empty() && n % 2 == 0 { { let n = b.len().min(9999); b[i % n] ^= 1 } } else { b.splice(i..i, *b"more") ; }
+                if !b.is_empty() && n % 2 == 0 { let n = b.len().min(9999); b[i % n] ^= 1 } else { b.splice(i..i, *b"more"); }
                 fs::write(&p, b).unwrap();
             }
         }
@@ -344,14 +344,16 @@ fn flipped_bits() {
             assert_ne!(c.done["result"], "ok", "round {round} {at} {p:?}");
             assert_eq!(c.done["marked"], true);
             // a file is complete or it is not there
-            let r = b.good("backup_restore", json!({"version": v, "to": b.env.text(&format!("o{round}"))}));
+            let r = b.call("backup_restore", json!({"version": v, "to": b.env.text(&format!("o{round}"))}));
+            // without the list of the sources there is nothing to start with
+            assert!(r.error.is_none() || r.error.as_deref() == Some("damaged"));
             let out = b.env.path(&format!("o{round}/s"));
             let got = if out.exists() { scan(&out) } else { Tree::new() };
             for (path, x) in got.iter().filter(|x| x.1.0 == 'f') {
                 assert_eq!(x, &tree[path], "{path}");
             }
             let lost = tree.values().filter(|x| x.0 == 'f').count() - got.values().filter(|x| x.0 == 'f').count();
-            assert!(lost == 0 || r.done["failed"].as_u64().unwrap() > 0);
+            assert!(lost == 0 || r.error.is_some() || r.done["failed"].as_u64().unwrap() > 0);
             // the store heals itself: the block comes back with the next run, and a repair puts the lists in order
             b.run();
             b.good("backup_repair", json!({}));
@@ -532,7 +534,7 @@ fn one_change_at_a_time() {
     let (job, sink) = b.env.job(b.args(json!({"sources": [b.env.text("s")], "limit": 2_000_000})));
     std::thread::scope(|s| {
         let run = s.spawn(|| b.env.run_job("backup_run", &job, &sink));
-        while !sink.events().iter().any(|e| e["phase"] == "read") {
+        while !run.is_finished() && !sink.events().iter().any(|e| e["phase"] == "read") {
             std::thread::sleep(Duration::from_millis(5));
         }
         let args = json!({"store": b.env.text("store"), "sources": [b.env.text("s")]});
@@ -683,6 +685,95 @@ fn conflicts_of_a_restore() {
     }
 }
 
+/// Each source has its name in the version, also a file. The bytes can come from a shadow copy.
+#[test]
+fn a_file_as_a_source_and_a_shadow_copy() {
+    let b = Backup::new("single", small());
+    b.env.write("live/docs/a.txt", b"now");
+    b.env.write("live/one.txt", b"one now");
+    b.env.write("shadow/docs/a.txt", b"a moment ago");
+    b.env.write("shadow/one.txt", b"one ago");
+    let sources = json!([b.env.text("live/docs"), b.env.text("live/one.txt")]);
+    let shadow = json!([{"volume": b.env.text("live"), "path": b.env.text("shadow")}]);
+    let v = b.good("backup_run", json!({"sources": sources, "shadow": shadow})).done;
+    assert_eq!((&v["files"], &v["complete"]), (&json!(2), &json!(true)));
+    let top = b.good("backup_browse", json!({"version": v["version"]}));
+    let paths: Vec<&str> = top.rows().iter().map(|r| r["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, [b.env.text("live/docs"), b.env.text("live/one.txt")]);
+    b.good("backup_restore", json!({"version": v["version"], "to": b.env.text("o")}));
+    assert_eq!((b.env.read("o/docs/a.txt"), b.env.read("o/one.txt")), (b"a moment ago".to_vec(), b"one ago".to_vec()));
+    // to the old place: the source that is a file, and the source that is away
+    fs::remove_dir_all(b.env.path("live")).unwrap();
+    let r = b.good("backup_restore", json!({"version": v["version"]}));
+    assert_eq!((&r.done["files"], &r.done["failed"]), (&json!(2), &json!(0)), "{:?}", r.rows());
+    assert_eq!((b.env.read("live/docs/a.txt"), b.env.read("live/one.txt")), (b"a moment ago".to_vec(), b"one ago".to_vec()));
+    // a filter works for the name of a source that is a file
+    let f = b.good("backup_run", json!({"sources": [b.env.text("live/one.txt")], "filters": {"include": ["*.jpg"]}})).done;
+    assert_eq!(f["files"], 0);
+}
+
+/// Another drive can have the letter of the drive with the backup.
+#[test]
+fn the_store_of_another_drive() {
+    let b = Backup::new("id", small());
+    b.env.write("s/a", b"x");
+    let id = b.good("backup_run", json!({"sources": [b.env.text("s")]})).done["store_id"].clone();
+    assert_eq!(b.good("backup_list", json!({"store_id": id})).done["store_id"], id);
+    assert_eq!(b.good("backup_browse", json!({"store_id": id, "version": b.run()})).rows().len(), 1);
+    fs::rename(b.env.path("store"), b.env.path("away")).unwrap_or_else(|_| {
+        b.env.call("backup_close", json!({}));
+        fs::rename(b.env.path("store"), b.env.path("away")).unwrap();
+    });
+    let args = json!({"sources": [b.env.text("s")], "store_id": id});
+    assert_eq!(b.call("backup_run", args.clone()).error.unwrap(), "gone");
+    fs::create_dir(b.env.path("store")).unwrap();
+    assert_eq!(b.call("backup_run", args.clone()).error.unwrap(), "not_store");
+    assert_eq!(fs::read_dir(b.env.path("store")).unwrap().count(), 0);
+    b.run();
+    for (op, more) in [("backup_run", args), ("backup_prune", json!({"store_id": id, "keep": {"last": 1}})), ("backup_list", json!({"store_id": id})), ("backup_versions", json!({"store_id": id, "path": b.env.text("s/a")}))] {
+        assert_eq!(b.call(op, more).error.unwrap(), "other_store", "{op}");
+    }
+}
+
+#[test]
+fn a_pause() {
+    let b = Backup::new("pause", small());
+    for i in 0..50 {
+        b.env.write(&format!("s/{i}"), &data(i, 50_000));
+    }
+    let (job, sink) = b.env.job(b.args(json!({"sources": [b.env.text("s")]})));
+    job.control.paused.store(true, Ordering::Relaxed);
+    std::thread::scope(|s| {
+        let run = s.spawn(|| b.env.run_job("backup_run", &job, &sink));
+        // no check before the end of the pause: a failure would leave the run in its pause
+        let until = std::time::Instant::now() + Duration::from_secs(60);
+        while !sink.events().iter().any(|e| e["phase"] == "paused") && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let (early, last) = (run.is_finished(), sink.events().last().unwrap()["phase"].clone());
+        job.control.paused.store(false, Ordering::Relaxed);
+        assert_eq!(run.join().unwrap().done["files"], 50);
+        assert_eq!((early, last), (false, json!("paused")));
+    });
+}
+
+/// The new name of one file is the name of another file of the version.
+#[test]
+fn new_names_that_meet() {
+    let b = Backup::new("meet", small());
+    b.env.write("s/a.txt", b"first");
+    b.env.write("s/a (2).txt", b"the second");
+    b.env.write("s/a (3).txt", b"the third one");
+    let v = b.run();
+    b.env.write("o/s/a.txt", b"mine");
+    let r = b.good("backup_restore", json!({"version": v, "to": b.env.text("o")}));
+    assert_eq!((&r.done["files"], &r.done["failed"]), (&json!(3), &json!(0)), "{:?}", r.rows());
+    let mut all: Vec<Vec<u8>> = scan(&b.env.path("o/s")).into_values().map(|x| x.2).collect();
+    all.sort();
+    assert_eq!(all, [b"first".to_vec(), b"mine".to_vec(), b"the second".to_vec(), b"the third one".to_vec()]);
+}
+
 /// The places that a run and a restore must not touch.
 #[test]
 fn stores_and_sources_in_each_other() {
@@ -802,6 +893,26 @@ fn a_prune_keeps_the_last_good_version() {
         assert_eq!(b.call("backup_prune", bad).error.unwrap(), "protocol");
     }
     assert_eq!(b.call("backup_prune", json!({"versions": ["00000001-00000000"]})).error.unwrap(), "gone");
+}
+
+/// Nobody knows what a version with a damaged file needs. Only the user removes it.
+#[test]
+fn a_damaged_version_in_a_prune() {
+    let b = Backup::new("prune-damaged", small());
+    b.env.write("s/a", &data(1, 100_000));
+    let one = b.run();
+    b.env.write("s/a", &data(2, 100_000));
+    let two = b.run();
+    change(&b.env.path(&format!("store/versions/{one}.cqv")), |x| x[300] ^= 1);
+    let before = b.files("packs");
+    assert_eq!(b.call("backup_prune", json!({"keep": {"last": 1}})).error.unwrap(), "damaged");
+    assert_eq!(b.files("packs"), before);
+    let p = b.good("backup_prune", json!({"versions": [one]}));
+    assert_eq!((&p.done["kept"], &p.done["deleted"]), (&json!(1), &json!(1)));
+    assert!(p.done["freed"].as_u64().unwrap() > 90_000);
+    assert_eq!(b.good("backup_repair", json!({})).done["versions_restored"], 0);
+    assert_eq!(b.check(json!("all")).done["result"], "ok");
+    assert_eq!(b.restored(&two, "o")["/a"].2, data(2, 100_000));
 }
 
 /// The rules look at each name alone.
@@ -1003,6 +1114,60 @@ mod windows {
     }
 }
 
+#[cfg(unix)]
+mod linux {
+    use super::*;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+
+    #[test]
+    fn names_modes_links_and_pipes() {
+        let b = Backup::new("linux", small());
+        let root = b.env.path("s");
+        fs::create_dir_all(root.join("d")).unwrap();
+        for n in [&b"a\xff\xfe"[..], b"a", b"A", b"a\nb", b"back\\slash", b"c:x", b" "] {
+            fs::write(root.join(OsStr::from_bytes(n)), n).unwrap();
+        }
+        fs::set_permissions(root.join("a"), fs::Permissions::from_mode(0o4751)).unwrap();
+        fs::set_permissions(root.join("d"), fs::Permissions::from_mode(0o2750)).unwrap();
+        symlink("no/such/place", root.join("way")).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(root.join("pipe")).status().unwrap().success());
+        // the file system of the test folder can have no attributes
+        let extra = std::process::Command::new("setfattr").args(["-n", "user.note", "-v", "hello"]).arg(root.join("A")).status().is_ok_and(|s| s.success());
+        let a = b.good("backup_run", json!({"sources": [b.env.text("s")]}));
+        assert_eq!((a.rows().len(), &a.done["files"], &a.done["links"]), (1, &json!(7), &json!(1)), "{:?}", a.rows());
+        assert_eq!((a.codes(), &a.done["complete"]), (vec!["special".to_string()], &json!(true)));
+        let v = a.done["version"].clone();
+        let r = b.good("backup_restore", json!({"version": v, "to": b.env.text("o")}));
+        assert_eq!(r.done["failed"], 0, "{:?}", r.rows());
+        fs::remove_file(root.join("pipe")).unwrap();
+        let want = scan(&root);
+        assert_eq!(scan(&b.env.path("o/s")).into_iter().map(|x| (x.0, x.1.2)).collect::<Vec<_>>(), want.into_iter().map(|x| (x.0, x.1.2)).collect::<Vec<_>>());
+        let mode = |p: &str| fs::metadata(b.env.path(p)).unwrap().mode() & 0o7777;
+        // a restore gives no program the rights of another user
+        println!("modes {:o} {:o}", mode("o/s/a"), mode("o/s/d"));
+        assert_eq!((mode("o/s/a") & 0o777, mode("o/s/d") & 0o777), (0o751, 0o750));
+        if extra {
+            let o = std::process::Command::new("getfattr").args(["--only-values", "-n", "user.note"]).arg(b.env.path("o/s/A")).output().unwrap();
+            assert_eq!(o.stdout, b"hello");
+        }
+        println!("extended attributes: {extra}");
+    }
+}
+
+/// The most memory that this process had, in MiB.
+fn peak() -> u64 {
+    #[cfg(windows)]
+    let text = {
+        let script = format!("(Get-Process -Id {}).PeakWorkingSet64 / 1KB", std::process::id());
+        String::from_utf8(std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).output().unwrap().stdout).unwrap()
+    };
+    #[cfg(unix)]
+    let text = fs::read_to_string("/proc/self/status").unwrap().lines().find_map(|l| l.strip_prefix("VmHWM:")).unwrap().replace("kB", "");
+    text.trim().parse::<f64>().unwrap() as u64 / 1024
+}
+
 /// `cargo test --release --test backup -- --ignored --nocapture`: 100,000 small files, with the times.
 #[test]
 #[ignore]
@@ -1019,17 +1184,18 @@ fn a_hundred_thousand_files() {
         ("backup_run", json!({"sources": [b.env.text("s")]})),
         ("backup_run", json!({"sources": [b.env.text("s")]})),
         ("backup_run", json!({"sources": [b.env.text("s")], "full_read": true})),
+        ("backup_repair", json!({})),
         ("backup_list", json!({})),
         ("backup_check", json!({"read": "index"})),
         ("backup_check", json!({"read": "all"})),
     ] {
         let t = std::time::Instant::now();
         let a = b.good(op, args);
-        println!("{op}: {:.1} s {}", t.elapsed().as_secs_f64(), a.done);
+        println!("{op}: {:.1} s, peak {} MiB {}", t.elapsed().as_secs_f64(), peak(), a.done);
     }
     let v = b.good("backup_list", json!({})).rows()[0]["version"].as_str().unwrap().to_string();
     let t = std::time::Instant::now();
     let a = b.good("backup_restore", json!({"version": v, "to": b.env.text("o")}));
-    println!("backup_restore: {:.1} s {}", t.elapsed().as_secs_f64(), a.done);
+    println!("backup_restore: {:.1} s, peak {} MiB {}", t.elapsed().as_secs_f64(), peak(), a.done);
     assert_eq!(a.done["files"], 100_000);
 }

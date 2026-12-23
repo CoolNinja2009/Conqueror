@@ -1120,6 +1120,7 @@ void ui_disks_window_close(void);               /* asks "Stop and continue later
 void ui_disks_quit(void);
 
 /* ui_disks_tasks.c: backup jobs */
+void ui_backup_let_go(const wchar_t *drive);                       /* before an eject: closes the backup of this drive that the user looks at */
 bool ui_backup_run(const char *name);                              /* starts the job now. A job erases nothing, so a rule can do it */
 
 /* ui_images.c: images, virtual disks and ISO files (the page Images of the Disks view) */
