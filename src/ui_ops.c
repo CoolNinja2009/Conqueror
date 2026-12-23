@@ -344,7 +344,7 @@ void ui_ops_group(Tab *t, const wchar_t *const *paths, int n) {
             return;
         }
         if (i == 0) wcscpy(S.dir, parent);
-        else if (_wcsicmp(S.dir, parent)) S.choose_parent = true;
+        else if (plat_path_cmp(S.dir, parent)) S.choose_parent = true;
     }
     wchar_t name[300] = L"New folder";
     if (!S.choose_parent) ops_free_name(S.dir, L"New folder", name, countof(name));
@@ -417,6 +417,7 @@ void ui_ops_delete(Tab *t, bool permanent) {
     }
     free(es);
     if (!S.count) { close_sheet(); return; }
+    if (ui_instant_needs((const wchar_t *const *)S.paths, S.count)) { close_sheet(); return; }
     S.kind = SHEET_DELETE;
     S.permanent = permanent || rpath_is_remote(S.paths[0]);   /* a remote location has no Recycle Bin */
     S.tab = t->uid;
@@ -452,7 +453,7 @@ static void delete_paths(const wchar_t *const *paths, int n, bool permanent, boo
     S.paths = calloc((size_t)n, sizeof *S.paths);
     for (int i = 0; S.paths && i < n; i++) {
         if (!paths[i] || !paths[i][0] || !(S.paths[S.count] = w_dup(paths[i]))) continue;
-        if (S.count < DELETE_LISTED) u8_from_w(S.listed[S.count], NAME_MAX_U8, path_leaf(paths[i]), -1);
+        if (S.count < DELETE_LISTED) u8_for_view(S.listed[S.count], NAME_MAX_U8, path_leaf(paths[i]));
         if (S.count == 0) {
             uint32_t a = plat_attrs(paths[i]);
             S.is_dir = a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY);
@@ -460,6 +461,11 @@ static void delete_paths(const wchar_t *const *paths, int n, bool permanent, boo
         S.count++;
     }
     if (!S.count) { close_sheet(); return; }
+    if (ui_instant_needs((const wchar_t *const *)S.paths, S.count)) {
+        ui_cmd_unattended_note(UI_NOTE_REFUSED, "The item is still being copied.");
+        close_sheet();
+        return;
+    }
     S.permanent = permanent || rpath_is_remote(S.paths[0]);   /* a remote location has no Recycle Bin */
     S.tab = t->uid;
     S.kind = SHEET_DELETE;
@@ -471,9 +477,9 @@ static void delete_paths(const wchar_t *const *paths, int n, bool permanent, boo
 static const char *name_problem(OpsName k, const char *name, char *buf, int cap) {
     switch (k) {
     case OPS_NAME_EMPTY: return S.kind == SHEET_NEW || S.kind == SHEET_GROUP ? "Enter a folder name." : "Enter a name.";
-    case OPS_NAME_CHARS: return "Names can't contain \\ / : * ? \" < > |. Choose another name.";
-    case OPS_NAME_RESERVED: snprintf(buf, (size_t)cap, "\"%s\" is reserved by Windows. Choose another name.", name); return buf;
-    case OPS_NAME_DOTS: return "Use a name other than . or .., and remove any space or period at the end.";
+    case OPS_NAME_CHARS: return "Names can't contain " W_BAD_CHARS ". Choose another name.";
+    case OPS_NAME_RESERVED: snprintf(buf, (size_t)cap, "\"%s\" is reserved by " W_OS ". Choose another name.", name); return buf;
+    case OPS_NAME_DOTS: return PLAT_ROOT_LEN == 1 ? "Use a name other than . or .." : "Use a name other than . or .., and remove any space or period at the end.";
     case OPS_NAME_LONG: return "That name is too long. Use 255 characters or fewer.";
     default: return NULL;
     }
@@ -514,7 +520,7 @@ static void win_error(uint32_t e, const char *name) {
         snprintf(S.error, sizeof S.error, "Choose a parent folder outside the selected items.");
         break;
     default:
-        snprintf(S.error, sizeof S.error, "Windows couldn't make the change (error %u).", e);
+        snprintf(S.error, sizeof S.error, W_OS " couldn't make the change (" W_ERR_TEXT ").", W_ERR_ARG(e));
         break;
     }
 }
@@ -524,7 +530,7 @@ static void submit_group(Tab *t, const wchar_t *name) {
     if (S.choose_parent) {
         wchar_t input[ADDR_MAX];
         w_from_u8(input, ADDR_MAX, S.parent, -1);
-        bool absolute = path_is_unc(input) || (input[0] && input[1] == L':' && (input[2] == L'\\' || input[2] == L'/'));
+        bool absolute = plat_is_abs(input);
         if (!absolute || !path_normalize(S.dir, ADDR_MAX, input)) {
             snprintf(S.error, sizeof S.error, "Enter the full path to an existing destination folder.");
             return;
@@ -734,9 +740,9 @@ void ui_ops_update(void) {
         /* the sheet tells what failed */
     } else if (r.done == 0 && (r.aborted || r.failed == 0)) app_toast("Canceled. No items were changed.");
     else if (r.failed == 0 && r.count == 1)
-        app_toast(J.permanent ? "Permanently deleted \"%s\"" : "Moved \"%s\" to the Recycle Bin", J.first);
+        app_toast(J.permanent ? "Permanently deleted \"%s\"" : "Moved \"%s\" to the " W_BIN, J.first);
     else if (r.failed == 0)
-        app_toast(J.permanent ? "Permanently deleted %d items" : "Moved %d items to the Recycle Bin", r.done);
+        app_toast(J.permanent ? "Permanently deleted %d items" : "Moved %d items to the " W_BIN, r.done);
     else if (r.done == 0)
         app_toast(r.count == 1 ? "\"%s\" couldn't be deleted. It may be open in another app, or you may not have permission."
                                : "None of the items could be deleted. They may be open in another app, or you may not have permission.",
@@ -841,11 +847,11 @@ static void delete_sheet(void) {
     char title[96], line[NAME_MAX_U8 + 200];
     bool one = S.count == 1;
     if (!S.permanent) {
-        if (one) snprintf(title, sizeof title, S.is_dir ? "Move folder to Recycle Bin?" : "Move to Recycle Bin?");
-        else snprintf(title, sizeof title, "Move %d items to Recycle Bin?", S.count);
-        if (one) snprintf(line, sizeof line, S.is_dir ? "Move \"%s\" and its contents to the Recycle Bin?"
-                                                      : "Move \"%s\" to the Recycle Bin?", S.listed[0]);
-        else snprintf(line, sizeof line, "Move the selected items to the Recycle Bin?");
+        if (one) snprintf(title, sizeof title, S.is_dir ? "Move folder to " W_BIN "?" : "Move to " W_BIN "?");
+        else snprintf(title, sizeof title, "Move %d items to " W_BIN "?", S.count);
+        if (one) snprintf(line, sizeof line, S.is_dir ? "Move \"%s\" and its contents to the " W_BIN "?"
+                                                      : "Move \"%s\" to the " W_BIN "?", S.listed[0]);
+        else snprintf(line, sizeof line, "Move the selected items to the " W_BIN "?");
         sheet_title(IC_DELETE, title, L.accent);
         body(line, L.muted);
     } else {
@@ -853,7 +859,7 @@ static void delete_sheet(void) {
         else snprintf(title, sizeof title, "Delete %d items permanently?", S.count);
         if (one) snprintf(line, sizeof line, S.is_dir ? "Delete \"%s\" and its contents? This can't be undone."
                                                       : "Delete \"%s\"? This can't be undone.", S.listed[0]);
-        else snprintf(line, sizeof line, "Delete these items? This can't be undone. They don't go to the Recycle Bin.");
+        else snprintf(line, sizeof line, "Delete these items? This can't be undone. They don't go to the " W_BIN ".");
         sheet_title(IC_WARN, title, L.danger);
         body(line, L.muted);
         if (!one) {
@@ -919,7 +925,7 @@ void ui_ops_sheet(void) {
                .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("ops_sheet"), .width = 480, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
-                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             if (S.kind == SHEET_DELETE) delete_sheet();
             else if (S.kind == SHEET_CLOUD) cloud_sheet();
             else name_sheet();

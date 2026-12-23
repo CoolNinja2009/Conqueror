@@ -97,10 +97,16 @@ TEST(raw_commits) {
 
 static int run_git_in(const wchar_t *dir, const wchar_t *args) {
     wchar_t cmd[4096];
+    const wchar_t *cwd = NULL;
+#ifdef _WIN32
     _snwprintf(cmd, 4096, L"cmd.exe /d /c \"cd /d \"%ls\" && git %ls >NUL 2>NUL\"", dir, args);
+#else
+    _snwprintf(cmd, 4096, L"git %ls", args);
+    cwd = dir;
+#endif
     STARTUPINFOW si = { sizeof si };
     PROCESS_INFORMATION pi;
-    if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) return -1;
+    if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, cwd, &si, &pi)) return -1;
     WaitForSingleObject(pi.hProcess, 120000);
     DWORD code = 1;
     GetExitCodeProcess(pi.hProcess, &code);
@@ -230,10 +236,12 @@ TEST(real_edits) {
     }
     strcpy(save.name, "../escape");
     CHECK(!ge_save_blob(repo, &save, &r));
+#ifdef _WIN32
     strcpy(save.name, "target.txt:stream");
     CHECK(!ge_save_blob(repo, &save, &r));
     strcpy(save.name, "NUL");
     CHECK(!ge_save_blob(repo, &save, &r));
+#endif
 
     /* A locked recovery reference must prevent publication of the edit. */
     fx_dir(L"r\\.git\\refs\\conqueror");

@@ -28,13 +28,15 @@ impl Local {
 }
 
 fn entry(name: String, md: &std::fs::Metadata) -> Entry {
-    use std::os::windows::fs::MetadataExt;
-    let attrs = md.file_attributes();
     let mut flags = 0;
-    if attrs & 1 != 0 {
+    if md.permissions().readonly() {
         flags |= proto::F_READONLY;
     }
-    if attrs & 2 != 0 {
+    #[cfg(windows)]
+    let hidden = std::os::windows::fs::MetadataExt::file_attributes(md) & 2 != 0;
+    #[cfg(unix)]
+    let hidden = name.starts_with('.');
+    if hidden {
         flags |= proto::F_HIDDEN;
     }
     Entry {

@@ -1,0 +1,14 @@
+# The build container of the Linux packages. Ubuntu 22.04 has an old C library (glibc 2.35), so one build starts on all newer
+# systems. Conqueror links only the C library. SDL and the app load the desktop libraries at run time.
+#   podman build -t conqueror-build packaging/linux
+FROM docker.io/library/ubuntu:22.04
+ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl build-essential ninja-build git python3 \
+    pkg-config patchelf file zstd xz-utils bzip2 unzip dpkg-dev fakeroot rpm desktop-file-utils squashfs-tools \
+    libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev \
+    libwayland-dev wayland-protocols libdecor-0-dev libdrm-dev libgbm-dev libgl1-mesa-dev libegl1-mesa-dev libgles-dev \
+    libdbus-1-dev libibus-1.0-dev libudev-dev libasound2-dev libpulse-dev libpipewire-0.3-dev && rm -rf /var/lib/apt/lists/*
+# CMake 3.24 or later is necessary, and Ubuntu 22.04 has 3.22
+RUN curl -fsSLo /tmp/cmake.tgz https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-linux-x86_64.tar.gz && \
+    echo "0a00a79ae6bf9f829d9b88a9b1a770db7a5d6fc188cc18cdec698916ec9c257a  /tmp/cmake.tgz" | sha256sum -c && \
+    tar -xzf /tmp/cmake.tgz -C /usr/local --strip-components=1 --no-same-owner && rm /tmp/cmake.tgz

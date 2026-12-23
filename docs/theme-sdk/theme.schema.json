@@ -90,13 +90,13 @@
     },
     "row_height": {
      "type": "number",
-     "minimum": 24.0,
+     "minimum": 20.0,
      "maximum": 56.0,
      "description": "A row in Details"
     },
     "sidebar_row_height": {
      "type": "number",
-     "minimum": 26.0,
+     "minimum": 20.0,
      "maximum": 56.0,
      "description": "A row in the navigation pane"
     },
@@ -252,6 +252,13 @@
       "show"
      ],
      "description": "A column of icons between the navigation pane and the files"
+    },
+    "density": {
+     "enum": [
+      "normal",
+      "compact"
+     ],
+     "description": "The size of the controls: tabs, buttons, fields and spaces"
     }
    }
   },

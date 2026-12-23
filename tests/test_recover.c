@@ -64,7 +64,11 @@ TEST(info_records) {
     CHECK(!rb_parse_info(v1, 20, orig, 300, NULL, NULL));
     CHECK(rb_under(L"C:\\a\\b\\c.txt", L"C:\\a"));
     CHECK(rb_under(L"C:\\a\\b\\c.txt", L"C:\\a\\"));
+#ifdef _WIN32
     CHECK(rb_under(L"C:\\a", L"c:\\A"));
+#else
+    CHECK(rb_under(L"C:\\a", L"C:\\a") && !rb_under(L"C:\\a", L"C:\\A"));
+#endif
     CHECK(!rb_under(L"C:\\ab\\c.txt", L"C:\\a"));
     CHECK(rb_under(L"C:\\x.txt", L"C:\\"));
 }
@@ -169,6 +173,7 @@ TEST(file_history_names) {
     CHECK(!ver_fh_name(L" (2026_12_18 10_00_00 UTC).docx", item, 260, NULL));
 }
 
+#ifdef _WIN32
 TEST(versions_from_roots) {
     /* a "volume" (the fixture folder vol), two snapshots of it, and File History data */
     fx_dir(L"vol");
@@ -253,6 +258,7 @@ TEST(versions_from_roots) {
     CHECK_WSTR(out, fh);
     CHECK(!ver_fh_data("<x>nothing</x>", NULL, NULL, out, MAX_PATH * 2));
 }
+#endif
 
 /* ---- cloud files --------------------------------------------------------------------------------------------- */
 
@@ -275,7 +281,11 @@ TEST(cloud_states) {
     fx_file(L"plain.txt", "x");
     fx_path(p, L"plain.txt");
     CHECK(!plat_cloud_root(fixture_root));
+#ifdef _WIN32
     CHECK(plat_cloud_pin(p, true) == 376);   /* ERROR_CLOUD_FILE_NOT_IN_SYNC_ROOT */
+#else
+    CHECK(plat_cloud_pin(p, true) == PLAT_ERR_NOT_SUPPORTED);
+#endif
     CHECK(!(GetFileAttributesW(p) & FILE_ATTRIBUTE_PINNED));
 }
 
@@ -341,7 +351,7 @@ static DWORD run_helper(const wchar_t *params) {
     wchar_t exe[MAX_PATH], cmd[4096];
     GetModuleFileNameW(NULL, exe, MAX_PATH);
     wchar_t *slash = wcsrchr(exe, L'\\');
-    if (slash) wcscpy(slash + 1, L"ConquerorAdmin.exe");
+    if (slash) wcscpy(slash + 1, L"ConquerorAdmin" PLAT_EXE);
     _snwprintf(cmd, 4096, L"\"%ls\" %ls", exe, params);
     STARTUPINFOW si = { sizeof si };
     PROCESS_INFORMATION pi;
@@ -403,8 +413,15 @@ TEST(helper_runs) {
     free(cmd);
     CHECK(!exists(p));
     /* restore: a path that is not in the Recycle Bin is refused. clean: the pipe must be a pipe, not a file */
+#ifndef _WIN32
+    CHECK(run_helper(L"recycle -- /C/x") == PLAT_ERR_NOT_SUPPORTED);       /* the Trash of root is not that of the user */
+    CHECK(run_helper(L"restore -- /C/x /C/y") == PLAT_ERR_NOT_SUPPORTED);
+    CHECK(run_helper(L"clean /C/x safe -- /C/list.jsonl") == PLAT_ERR_NOT_SUPPORTED);
+    CHECK(run_helper(L"rename a/b -- /C/x") == PLAT_ERR_INVALID_NAME && run_helper(L"copy to keep -- /C/x") == PLAT_ERR_INVALID_PARAMETER);
+#else
     CHECK(run_helper(L"restore -- C:\\Windows\\notepad.exe C:\\x.exe") == ERROR_INVALID_PARAMETER);
     CHECK(run_helper(L"clean C:\\x safe -- C:\\list.jsonl") == ERROR_INVALID_NAME);
+#endif
     /* words that are not a job */
     CHECK(run_helper(L"format -- C:\\") == ERROR_INVALID_PARAMETER);
     CHECK(run_helper(L"") == ERROR_INVALID_PARAMETER);
@@ -427,8 +444,13 @@ TEST(lockers) {
         CHECK(l[0].pid == GetCurrentProcessId() && l[0].self);
         CHECK(l[0].name[0] != 0);
         CHECK(l[0].started != 0);
+#ifdef _WIN32
         CHECK(plat_locker_close(l[0].pid, l[0].started) == ERROR_ACCESS_DENIED);   /* never this process */
+#else
+        CHECK(plat_locker_close(l[0].pid, l[0].started) != 0);
+#endif
     }
+#ifdef _WIN32          /* Linux deletes a file that is open */
     /* a delete of the file fails with "in use", so that the UI can show the sheet with the programs */
     OpsJob *j = ops_delete(paths, 1, true, NULL, NULL);
     CHECK(j != NULL);
@@ -442,6 +464,7 @@ TEST(lockers) {
     CHECK(e == ERROR_SHARING_VIOLATION || e == ERROR_LOCK_VIOLATION);
     CHECK(exists(p));
     if (j) ops_free(j);
+#endif
     CloseHandle(h);
     CHECK(plat_lockers(paths, 1, l, 8) == 0);
     CHECK(!plat_locker_front(GetCurrentProcessId(), 1));   /* not the same start time */
@@ -453,7 +476,9 @@ int main(void) {
     RUN(list_fixture_bin);
     RUN(real_bin_round_trip);
     RUN(file_history_names);
+#ifdef _WIN32
     RUN(versions_from_roots);
+#endif
     RUN(cloud_states);
     RUN(helper_words);
     RUN(helper_runs);

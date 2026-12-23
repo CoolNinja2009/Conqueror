@@ -153,17 +153,23 @@ typedef enum VeditCodec { VEDIT_H264 = 0, VEDIT_HEVC, VEDIT_AV1, VEDIT_CODECS } 
 typedef enum VeditEnc {
     VEDIT_ENC_NONE = 0,
     /* the graphics card */
-    VEDIT_ENC_H264_NVENC, VEDIT_ENC_H264_QSV, VEDIT_ENC_H264_AMF, VEDIT_ENC_H264_D3D12, VEDIT_ENC_H264_MF_HW,
-    VEDIT_ENC_HEVC_NVENC, VEDIT_ENC_HEVC_QSV, VEDIT_ENC_HEVC_AMF, VEDIT_ENC_HEVC_D3D12, VEDIT_ENC_HEVC_MF_HW,
-    VEDIT_ENC_AV1_NVENC,  VEDIT_ENC_AV1_QSV,  VEDIT_ENC_AV1_AMF,  VEDIT_ENC_AV1_D3D12,  VEDIT_ENC_AV1_MF_HW,
+    VEDIT_ENC_H264_NVENC, VEDIT_ENC_H264_QSV, VEDIT_ENC_H264_AMF, VEDIT_ENC_H264_D3D12, VEDIT_ENC_H264_MF_HW, VEDIT_ENC_H264_VAAPI,
+    VEDIT_ENC_HEVC_NVENC, VEDIT_ENC_HEVC_QSV, VEDIT_ENC_HEVC_AMF, VEDIT_ENC_HEVC_D3D12, VEDIT_ENC_HEVC_MF_HW, VEDIT_ENC_HEVC_VAAPI,
+    VEDIT_ENC_AV1_NVENC,  VEDIT_ENC_AV1_QSV,  VEDIT_ENC_AV1_AMF,  VEDIT_ENC_AV1_D3D12,  VEDIT_ENC_AV1_MF_HW, VEDIT_ENC_AV1_VAAPI,
     /* the processor */
     VEDIT_ENC_X264, VEDIT_ENC_OPENH264, VEDIT_ENC_H264_MF, VEDIT_ENC_MPEG4,
     VEDIT_ENC_X265,
     VEDIT_ENC_SVTAV1, VEDIT_ENC_AOM, VEDIT_ENC_RAV1E,
     VEDIT_ENC_COUNT
 } VeditEnc;
+/* The decoder of the graphics card. */
+#ifdef _WIN32
+#define VEDIT_HWDEC "d3d11va"
+#else
+#define VEDIT_HWDEC "vaapi"
+#endif
 typedef enum VeditFamily {
-    VEDIT_FAM_NVENC, VEDIT_FAM_QSV, VEDIT_FAM_AMF, VEDIT_FAM_D3D12, VEDIT_FAM_MF_HW, VEDIT_FAM_SOFTWARE
+    VEDIT_FAM_NVENC, VEDIT_FAM_QSV, VEDIT_FAM_AMF, VEDIT_FAM_D3D12, VEDIT_FAM_MF_HW, VEDIT_FAM_VAAPI, VEDIT_FAM_SOFTWARE
 } VeditFamily;
 typedef struct VeditEncInfo {
     const char *name;       /* the ffmpeg encoder name ("h264_nvenc") */
@@ -184,7 +190,7 @@ typedef struct VeditCaps {
     signed char works[VEDIT_ENC_COUNT];
     bool hw_tested;
     int  d3d12_adapter;     /* the adapter of D3D12 that passed the test: -1 the default adapter */
-    bool hwdec;             /* the D3D11 decoder device of ffmpeg starts (-hwaccel d3d11va) */
+    bool hwdec;             /* the decoder device of ffmpeg starts (-hwaccel VEDIT_HWDEC) */
 } VeditCaps;
 
 /* "8.000000", "-0.033333", "2" to microseconds, exact (no double). False for "N/A" and for bad text. */

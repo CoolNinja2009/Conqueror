@@ -12,7 +12,11 @@
  *   noout    Ends with code 0 and makes no output.
  * Each mode adds its process id to the file in VEDIT_FAKE_PIDS (one number on each line), when the variable is set.
  * The hang mode also adds the process id of its child before it writes progress lines. */
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "posix/win.h"
+#endif
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -124,3 +128,7 @@ int wmain(int argc, wchar_t **argv) {
     fprintf(stderr, "vedit_fake_ffmpeg: unknown mode\n");
     return 2;
 }
+
+#ifndef _WIN32
+int main(int argc, char **argv) { return wmain(argc, wx_args(argc, argv)); }
+#endif

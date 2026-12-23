@@ -80,7 +80,7 @@ fn entry(name: String, a: &FileAttributes) -> Entry {
 }
 
 async fn key_files(ssh: &mut client::Handle<Keys>, user: &str) -> bool {
-    let Some(home) = std::env::var_os("USERPROFILE") else { return false };
+    let Some(home) = std::env::home_dir() else { return false };
     let hash = ssh.best_supported_rsa_hash().await.ok().flatten().flatten();
     for name in ["id_ed25519", "id_ecdsa", "id_rsa"] {
         let p = Path::new(&home).join(".ssh").join(name);

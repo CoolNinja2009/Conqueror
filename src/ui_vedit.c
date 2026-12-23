@@ -10,6 +10,7 @@
  * preview thread. The export queue (ui_vedit_export.c) has the export thread and the recovery thread. The edit does
  * not own an export: each export has its own copy of the plan, so the editor stays usable while exports run.
  * ui_vedit_quit stops and joins all threads. The texts come from docs/notes/m13-wording.md. */
+#include "plat/plat_text.h"
 #include "ui_vedit.h"
 #include "ui_commands.h"
 #include "db.h"
@@ -32,7 +33,7 @@
 /* ---- wording (docs/notes/m13-wording.md) ------------------------------------------------------------------------ */
 
 static const char *const T_TAB = "Video editor";
-static const char *const T_NO_FFMPEG = "Can't find ffmpeg. Put ffmpeg.exe and ffprobe.exe next to Conqueror.exe "
+static const char *const T_NO_FFMPEG = "Can't find ffmpeg. Put ffmpeg" W_EXE " and ffprobe" W_EXE " next to Conqueror "
                                        "or in a folder on PATH, then use :edit again.";
 static const char *const T_ARCHIVE = "You can't edit a video in an archive. Extract it first.";
 static const char *const T_NO_LIBMPV = "Install Conqueror Player to see the video here.";
@@ -53,7 +54,7 @@ static const char *const T_FULL_VIDEOS = "The editor opens 16 videos at most.";
 static const char *const T_NO_CLIPS = "The timeline has no clip.";
 static const char *const T_ORIGINAL = "The original file doesn't change.";
 static const char *const T_CHANGED = "The video changed on disk. Open it again with :edit.";
-static const char *const T_REPLACE_NOTE = "The original goes to the Recycle Bin. Undo puts it back.";
+static const char *const T_REPLACE_NOTE = "The original goes to the " W_BIN ". Undo puts it back.";
 static const char *const T_STOP_TITLE = "Stop the export?";
 static const char *const T_STOP_BODY = "An export is running. If you close the window, it stops and no file is made.";
 
@@ -412,7 +413,7 @@ static int scan_percent(void) {
 
 /* ---- hooks for the export queue (ui_vedit_export.c) --------------------------------------------------------------- */
 
-static bool same_path(const wchar_t *a, const wchar_t *b) { return a && b && !_wcsicmp(a, b); }
+static bool same_path(const wchar_t *a, const wchar_t *b) { return a && b && !plat_path_cmp(a, b); }
 
 void vedit_let_go(const wchar_t *path) {
     if (!V.list) return;
@@ -1556,7 +1557,7 @@ void ui_vedit_workspace(void) {
         return;
     }
     bare_column(.id = BARE_ID("vedit_ws"), .width = BARE_GROW, .height = BARE_GROW, .radius = L.radius, .clip = true,
-                .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.hairline,
+                .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.panel_edge,
                 .shadow = L.float_shadow, .animate = L.panel_anim, .pad = { 6, 4, 4, 4 },
                 .a11y = { .role = BARE_ROLE_PANE, .label = T_TAB }) {
         workspace_body();
@@ -1570,16 +1571,18 @@ bool ui_vedit_sheet_open(void) { return V.sheet != SHEET_NONE; }
 /* NULL when the name is good. Otherwise the message for the sheet. */
 static const char *bad_name(const char *s) {
     static const char *const reserved[] = { "con", "prn", "aux", "nul" };
-    if (!s[0]) return "A name can't have these characters: \\ / : * ? \" < > |";
+    if (!s[0]) return PLAT_ROOT_LEN == 1 ? "Enter a name without the character /" : "A name can't have these characters: \\ / : * ? \" < > |";
     for (const char *p = s; *p; p++)
-        if (strchr("\\/:*?\"<>|", *p)) return "A name can't have these characters: \\ / : * ? \" < > |";
+        if (strchr(PLAT_NAME_BAD, *p)) return PLAT_ROOT_LEN == 1 ? "A name can't have the character /" : "A name can't have these characters: \\ / : * ? \" < > |";
+    bool any_name = PLAT_ROOT_LEN == 1;      /* Linux has no names of devices */
+    if (any_name) return NULL;
     /* The stem is the text before the first dot. Windows does not allow a device name as a stem. */
     size_t stem = strcspn(s, ".");
     while (stem > 0 && s[stem - 1] == ' ') stem--;
     for (size_t i = 0; i < sizeof reserved / sizeof *reserved; i++)
-        if (stem == 3 && !_strnicmp(s, reserved[i], 3)) return "Windows doesn't allow this name. Use another name.";
+        if (stem == 3 && !_strnicmp(s, reserved[i], 3)) return W_OS " doesn't allow this name. Use another name.";
     if (stem == 4 && (!_strnicmp(s, "com", 3) || !_strnicmp(s, "lpt", 3)) && s[3] >= '1' && s[3] <= '9')
-        return "Windows doesn't allow this name. Use another name.";
+        return W_OS " doesn't allow this name. Use another name.";
     /* The extension and a number can go after the name: keep room for them in the 255 units of a leaf. */
     int units = 0;
     for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
@@ -1764,7 +1767,7 @@ static void export_sheet(void) {
                .justify = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("vedit_sheet"), .width = 520, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_CLEAR : L.bar,
-                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             bare_text("Export video", .font = app.font, .size = 16, .weight = BARE_SEMIBOLD, .color = L.text,
                       .shadow = L.text_shadow);
             bool copy_ok = X.check == VEDIT_COPY_OK;
@@ -1792,7 +1795,7 @@ static void export_sheet(void) {
                         bool can = !V.caps_ok || vedit_pick_encoders(&V.caps, (VeditCodec)i, !X.no_gpu, pk, 2) > 0 ||
                                    (testing && !X.no_gpu);
                         const char *help = can ? NULL : X.no_gpu ? "The processor has no encoder for this format."
-                                                                 : "This PC has no encoder for this format.";
+                                                                 : W_PC " has no encoder for this format.";
                         if (chip(BARE_IDI("ve_codec", i), formats[i], X.codec == i, can, i + 1, VEDIT_CODECS, help))
                             X.codec = i;
                     }
@@ -1873,7 +1876,7 @@ static void stop_sheet(void) {
                .justify = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("vedit_stop_sheet"), .width = 460, .padding = 22, .gap = 14,
                     .radius = L.liquid ? 26.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                    .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.hairline,
+                    .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.edge,
                     .shadow = L.float_shadow, .animate = L.ui) {
             ui_icon(IC_WARN, 20, L.accent);
             bare_text(T_STOP_TITLE, .font = app.font, .size = 16, .weight = BARE_SEMIBOLD, .color = L.text,
@@ -1900,7 +1903,7 @@ static void close_sheet(void) {
                .justify = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("vedit_close_sheet"), .width = 460, .padding = 22, .gap = 14,
                     .radius = L.liquid ? 26.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                    .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.hairline,
+                    .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.edge,
                     .shadow = L.float_shadow, .animate = L.ui) {
             ui_icon(IC_WARN, 20, L.accent);
             bare_text("Close the video editor?", .font = app.font, .size = 16, .weight = BARE_SEMIBOLD, .color = L.text,

@@ -279,9 +279,10 @@ int clean_mark_invert(CleanModel *m);
 int clean_mark_older(CleanModel *m, int days, int64_t now);   /* marks the items not used for `days` days or more */
 int clean_mark_app(CleanModel *m, const char *app, bool on);  /* the field app (or rule when app is empty) */
 int clean_mark_group_safe(CleanModel *m);     /* the first marks again: safe items that no program uses */
-/* The bytes of the marked visible items on each drive ("C:", or "\\" for network paths). Returns the number of
+/* The bytes of the marked visible items on each drive ("C:" or a mounted volume, or "" for network folders). Returns the number of
  * drives (at most cap). */
-int clean_drive_totals(const CleanModel *m, char drive[][8], uint64_t *bytes, int cap);
+#define CLEAN_DRIVE 96
+int clean_drive_totals(const CleanModel *m, char drive[][CLEAN_DRIVE], uint64_t *bytes, int cap);
 /* Marks the visible items of one project folder (the field project). Returns the number of changed marks. */
 int clean_mark_project(CleanModel *m, const char *project, bool on);
 

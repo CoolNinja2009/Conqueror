@@ -1,4 +1,4 @@
-/* ui_clean.c: the Clean screen (docs/plans/m16-clean-screen.md). Ravager (ravager.exe) finds the candidates and moves
+/* ui_clean.c: the Clean screen (docs/plans/m16-clean-screen.md). Ravager (ravager" W_EXE ") finds the candidates and moves
  * the items to the Recycle Bin. Conqueror shows the list, makes the Undo record and writes the feedback.
  *
  * Part 1 (step 2) has no drawing: the one run object (clean.h), the end of each run, the Undo record of a clean and
@@ -39,6 +39,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef _WIN32
+#define W_CLEAN_ADMIN " " W_OS " asks for your permission."
+#else
+#define W_CLEAN_ADMIN ""        /* no such step on Linux: as administrator, the items would go to the Trash of root */
+#endif
 
 /* ==== Part 1 (step 2): the runs, the Undo record and the feedback. No drawing. ==================================== */
 
@@ -85,7 +91,7 @@ static CleanRun *run(void) {
 }
 
 static void leaf8(char *out, size_t cap, const char *path) {
-    const char *s = path ? strrchr(path, '\\') : NULL;
+    const char *s = path ? strrchr(path, PLAT_SEPC) : NULL;
     snprintf(out, cap, "%s", s ? s + 1 : (path ? path : ""));
 }
 
@@ -190,7 +196,7 @@ static void after_undo(void *ctx, const wchar_t *const *restored, int n) {
     if (!u) return;
     for (int i = 0; i < n; i++) {
         for (int k = 0; k < u->n; k++) {
-            if (!u->paths[k] || _wcsicmp(u->paths[k], restored[i]) != 0 || u->folded[k] <= 0) continue;
+            if (!u->paths[k] || plat_path_cmp(u->paths[k], restored[i]) != 0 || u->folded[k] <= 0) continue;
             char *p = u8_dup_w(restored[i]);
             if (p) pend_add(CLEAN_RUN_UNFOLD, NULL, p);
             free(p);
@@ -319,17 +325,17 @@ static void clean_ended(CleanRunResult result) {
                            : "Nothing was cleaned. The list shows why.");
         }
     } else if (result == CLEAN_RES_FAILED) {   /* the program ended with no `done` line: the counts are not sure */
-        app_toast("Clean stopped unexpectedly. Items moved to the Recycle Bin: %d.", n_cl);
+        app_toast("Clean stopped unexpectedly. Items moved to the " W_BIN ": %d.", n_cl);
     } else if (n_undo < n_cl) {               /* Undo cannot restore all the moved items */
-        app_toast("Moved %d items (%s) to the Recycle Bin. Undo can restore %d of them.", n_cl, size, n_undo);
+        app_toast("Moved %d items (%s) to the " W_BIN ". Undo can restore %d of them.", n_cl, size, n_undo);
     } else if (n_kept == 0 && n_cl == 1) {
-        app_toast("Moved \"%s\" (%s) to the Recycle Bin.", first, size);
+        app_toast("Moved \"%s\" (%s) to the " W_BIN ".", first, size);
     } else if (n_kept == 0) {
-        app_toast("Moved %d items (%s) to the Recycle Bin.", n_cl, size);
+        app_toast("Moved %d items (%s) to the " W_BIN ".", n_cl, size);
     } else if (rule) {
-        app_toast("Moved %d of %d items (%s) to the Recycle Bin. The other %d stayed.", n_cl, n_cl + n_kept, size, n_kept);
+        app_toast("Moved %d of %d items (%s) to the " W_BIN ". The other %d stayed.", n_cl, n_cl + n_kept, size, n_kept);
     } else {
-        app_toast("Moved %d of %d items to the Recycle Bin. The list shows the other %d.", n_cl, n_cl + n_kept, n_kept);
+        app_toast("Moved %d of %d items to the " W_BIN ". The list shows the other %d.", n_cl, n_cl + n_kept, n_kept);
     }
     if (n_undo > 0) {   /* docs/notes/m16-cleaner-wording.md: Undo on the toast; no record, no button */
         app.toast_undo = true;
@@ -737,7 +743,7 @@ static int by_size_desc(const void *a, const void *b) {
 }
 static int by_name(const void *a, const void *b) {
     const char *x = sort_results[*(const int *)a].path, *y = sort_results[*(const int *)b].path;
-    const char *lx = x ? strrchr(x, '\\') : NULL, *ly = y ? strrchr(y, '\\') : NULL;
+    const char *lx = x ? strrchr(x, PLAT_SEPC) : NULL, *ly = y ? strrchr(y, PLAT_SEPC) : NULL;
     return _stricmp(lx ? lx + 1 : (x ? x : ""), ly ? ly + 1 : (y ? y : ""));
 }
 
@@ -803,11 +809,11 @@ static bool screen_has(const wchar_t *const *paths, int n) {
     if (!U.have) return false;
     if (!U.scope) return true;
     size_t len = wcslen(U.scope);
-    bool slash = len > 0 && U.scope[len - 1] == L'\\';
+    bool slash = len > 0 && U.scope[len - 1] == PLAT_SEP;
     for (int i = 0; i < n; i++) {
         if (!paths[i]) continue;
-        if (!_wcsicmp(paths[i], U.scope)) return true;
-        if (_wcsnicmp(paths[i], U.scope, len) == 0 && (slash || paths[i][len] == L'\\')) return true;
+        if (!plat_path_cmp(paths[i], U.scope)) return true;
+        if (plat_path_ncmp(paths[i], U.scope, len) == 0 && (slash || paths[i][len] == PLAT_SEP)) return true;
     }
     return false;
 }
@@ -903,7 +909,7 @@ bool ui_clean_open(Tab *t, const wchar_t *folder) {
         uint32_t a = plat_attrs(folder);
         if (a == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY)) { app_toast("Couldn't find that folder."); return false; }
     }
-    bool same = U.have && ((!folder && !U.scope) || (folder && U.scope && !_wcsicmp(folder, U.scope)));
+    bool same = U.have && ((!folder && !U.scope) || (folder && U.scope && !plat_path_cmp(folder, U.scope)));
     if (same) {
         if (!clean_run_busy(C.run)) {   /* the result of the earlier scan: remove what is not there now */
             CleanModel *m = clean_run_lock(C.run);
@@ -974,7 +980,7 @@ static void folder_of(char *out, size_t cap, const char *path, const char *leaf)
 }
 
 static const char *leaf_of(const char *path) {
-    const char *s = path ? strrchr(path, '\\') : NULL;
+    const char *s = path ? strrchr(path, PLAT_SEPC) : NULL;
     return s ? s + 1 : (path ? path : "");
 }
 
@@ -986,7 +992,7 @@ static void tail_fit(char *out, size_t cap, const char *s, float size, float max
     if (maxw <= 0 || bare_text_width(out, &st) <= maxw) return;
     const char *p = s;
     for (;;) {
-        const char *b = strchr(p, '\\');
+        const char *b = strchr(p, PLAT_SEPC);
         if (!b || !b[1]) break;
         p = b + 1;
         snprintf(out, cap, ELL "\\%s", p);
@@ -1324,8 +1330,8 @@ static void title_bar(bool busy) {
         char f[ADDR_MAX * 3];
         u8_from_w(f, sizeof f, U.scope, -1);
         size_t l = strlen(f);
-        while (l > 3 && f[l - 1] == '\\') f[--l] = 0;   /* "C:\" keeps its text */
-        const char *name = strrchr(f, '\\');
+        while (l > PLAT_ROOT_LEN && f[l - 1] == PLAT_SEPC) f[--l] = 0;   /* "C:\" keeps its text */
+        const char *name = strrchr(f, PLAT_SEPC);
         snprintf(title, sizeof title, "Clean: %s", name && name[1] ? name + 1 : f);
         snprintf(full, sizeof full, "Clean: %s", f);
     } else {
@@ -1566,9 +1572,9 @@ static void bin_line(void) {
     bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER, .pad = { 0, 14, 6, 14 }) {
         ui_icon(IC_INFO, 13, L.muted);
         bare_row(.width = BARE_GROW, .clip = true) {
-            small("Cleaned items go to the Recycle Bin. Disk space comes back when you empty it.", L.muted);
+            small("Cleaned items go to the " W_BIN ". Disk space comes back when you empty it.", L.muted);
         }
-        if (ui_button(BARE_ID("cl_bin"), IC_DELETE, "Open Recycle Bin", true, false).clicked) ui_cmd(UC_RECYCLE, active_tab());
+        if (ui_button(BARE_ID("cl_bin"), IC_DELETE, "Open " W_BIN, true, false).clicked) ui_cmd(UC_RECYCLE, active_tab());
     }
 }
 
@@ -1582,9 +1588,9 @@ static void bottom_bar(const Snap *sn, bool busy) {
     } else {
         snprintf(label, sizeof label, "Clean");
     }
-    char drives[200] = "";
+    char drives[400] = "";
     if (sn->n_marked > 0) {
-        char d[8][8];
+        char d[8][CLEAN_DRIVE];
         uint64_t b[8];
         CleanModel *m = clean_run_lock(C.run);
         int nd = clean_drive_totals(m, d, b, 8);
@@ -1593,9 +1599,9 @@ static void bottom_bar(const Snap *sn, bool busy) {
         for (int i = 0; i < nd && l < sizeof drives - 60; i++) {
             char ds[32], fs[32] = "";
             fmt_size(ds, sizeof ds, b[i]);
-            bool net = !strcmp(d[i], "\\\\");
+            bool net = !d[i][0];
             if (!net) {   /* the free space of the drive now (a cache: it changes slowly) */
-                static char c_drive[8][8];
+                static char c_drive[8][CLEAN_DRIVE];
                 static uint64_t c_free[8], c_at[8];
                 int slot = -1;
                 for (int k = 0; k < 8; k++) if (!strcmp(c_drive[k], d[i])) { slot = k; break; }
@@ -1603,8 +1609,9 @@ static void bottom_bar(const Snap *sn, bool busy) {
                 if (slot < 0) slot = 0;
                 uint64_t now = plat_ticks_ms();
                 if (strcmp(c_drive[slot], d[i]) || now - c_at[slot] > 3000) {
-                    wchar_t root[8];
-                    swprintf(root, 8, L"%c:\\", d[i][0]);
+                    wchar_t root[CLEAN_DRIVE + 2];
+                    int rn = w_from_u8(root, CLEAN_DRIVE, d[i], -1);
+                    if (rn == 2 && PLAT_ROOT_LEN == 3) { root[2] = PLAT_SEP; root[3] = 0; }      /* "C:" */
                     uint64_t avail = 0;
                     c_free[slot] = plat_disk_space(root, &avail, NULL, NULL) ? avail : 0;
                     c_at[slot] = now;
@@ -1619,7 +1626,7 @@ static void bottom_bar(const Snap *sn, bool busy) {
             l += (size_t)snprintf(drives + l, sizeof drives - l, "%s%s on %s%s", i ? ", " : "Frees ", ds,
                                   net ? "network folders" : d[i], fs);
         }
-        if (l) snprintf(drives + l, sizeof drives - l, " after you empty the Recycle Bin.");
+        if (l) snprintf(drives + l, sizeof drives - l, " after you empty the " W_BIN ".");
     }
     bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER, .justify = BARE_END, .pad = { 8, 14, 10, 14 }) {
         bare_row(.width = BARE_GROW, .clip = true) { if (drives[0]) small(drives, L.muted); }
@@ -1705,8 +1712,8 @@ void ui_clean_view(void) {
         return;
     }
     bare_column(.id = BARE_ID("clean_ws"), .width = BARE_GROW, .height = BARE_GROW, .radius = L.radius, .clip = true,
-                .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.hairline,
-                .shadow = L.float_shadow, .animate = L.panel_anim, .pad = { 6, 4, 4, 4 },
+                .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.panel_edge,
+                .shadow = L.panel_shadow, .animate = L.panel_anim, .pad = { 6, 4, 4, 4 },
                 .a11y = { .role = BARE_ROLE_PANE, .label = label }) {
         screen_body();
     }
@@ -1850,7 +1857,7 @@ bool ui_clean_keys(void) {
                .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110))                                                     \
         bare_column(.id = BARE_ID(idv), .width = (w), .padding = 22, .gap = 10, .radius = L.liquid ? 26.0f : 8.0f,   \
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },                                            \
-                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,      \
+                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,      \
                     .shadow = L.float_shadow, .animate = L.ui)
 
 static void sheet_title(uint32_t glyph, const char *s, BareColor c) {
@@ -1875,7 +1882,7 @@ static void check_sheet(bool esc) {
 /* Move: only a click starts the clean. Enter and Space (on a button that has the focus) do not. */
 static void confirm_sheet(bool esc) {
     bool none = U.n_mv == 0;
-    const char *title = none ? "Nothing can be cleaned" : "Move to Recycle Bin?";
+    const char *title = none ? "Nothing can be cleaned" : "Move to " W_BIN "?";
     bool close = esc, move = false, admin = false;
     SHEET("cl_confirm", title, 620) {
         CleanModel *m = clean_run_lock(C.run);
@@ -1886,9 +1893,9 @@ static void confirm_sheet(bool esc) {
             fmt_size(sz, sizeof sz, U.mv_bytes);
             if (U.n_stay) {
                 count_text(stay, sizeof stay, U.n_stay);
-                snprintf(line, sizeof line, "%s, %s, will move to the Recycle Bin. %s will stay.", cnt, sz, stay);
+                snprintf(line, sizeof line, "%s, %s, will move to the " W_BIN ". %s will stay.", cnt, sz, stay);
             } else {
-                snprintf(line, sizeof line, "%s, %s, will move to the Recycle Bin. You can undo this.", cnt, sz);
+                snprintf(line, sizeof line, "%s, %s, will move to the " W_BIN ". You can undo this.", cnt, sz);
             }
             para(line, L.muted);
             if (U.mv_folded == 1)
@@ -1953,11 +1960,11 @@ static void confirm_sheet(bool esc) {
             char cnt[32], sz[32], line[300];
             count_text(cnt, sizeof cnt, U.n_admin);
             fmt_size(sz, sizeof sz, U.admin_bytes);
-            snprintf(line, sizeof line, "%s, %s, can move only with administrator rights. Windows asks for your permission.", cnt, sz);
+            snprintf(line, sizeof line, "%s, %s, can move only with administrator rights." W_CLEAN_ADMIN, cnt, sz);
             para(line, L.muted);
         }
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
-            if (U.n_admin) {
+            if (U.n_admin && W_CLEAN_ADMIN[0]) {
                 BareState b = ui_button(BARE_ID("cl_confirm_admin"), IC_SHIELD, none ? "Move as administrator" : "Move all as administrator", true, false);
                 if (b.clicked && !bare_key_pressed(BARE_KEY_ENTER) && !bare_key_pressed(BARE_KEY_SPACE)) move = admin = true;
             }
@@ -1984,7 +1991,7 @@ static void confirm_sheet(bool esc) {
 static void stopped_sheet(bool esc) {
     char body[400], detail[1400], cnt[32];
     count_text(cnt, sizeof cnt, C.stopped_done);
-    snprintf(body, sizeof body, "The cleanup stopped because a check after a move failed. %s %s in the Recycle Bin.", cnt,
+    snprintf(body, sizeof body, "The cleanup stopped because a check after a move failed. %s %s in the " W_BIN ".", cnt,
              C.stopped_done == 1 ? "is" : "are");
     snprintf(detail, sizeof detail, "\"%s\": %s", C.stopped_name, C.stopped_text);
     bool close = esc, bin = false;
@@ -1993,7 +2000,7 @@ static void stopped_sheet(bool esc) {
         para(body, L.text);
         para(detail, L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
-            if (ui_button(BARE_ID("cl_stopped_bin"), IC_DELETE, "Open Recycle Bin", true, false).clicked) bin = true;
+            if (ui_button(BARE_ID("cl_stopped_bin"), IC_DELETE, "Open " W_BIN, true, false).clicked) bin = true;
             if (ui_button(BARE_ID("cl_stopped_close"), 0, "Close", true, true).clicked) close = true;
         }
     }
@@ -2293,7 +2300,7 @@ static void menu_draw(void) {
     char t1[200], t2[200];
     bare_column(.id = BARE_ID("cl_menu"), .position = BARE_ABSOLUTE, .x = x, .y = y, .width = w, .padding = 6,
                 .radius = L.liquid ? 18.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.hairline, .shadow = L.float_shadow,
+                .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.edge, .shadow = L.float_shadow,
                 .a11y = { .role = BARE_ROLE_MENU, .label = "Clean" }) {
         switch (U.menu) {
         case CM_ITEM:
@@ -2326,7 +2333,7 @@ static void menu_draw(void) {
             menu_line();
             if (menu_row(BARE_ID("cl_m_hexp"), "Expand all", true, false)) pick = MA_EXPAND_ALL;
             if (menu_row(BARE_ID("cl_m_hcol"), "Collapse all", true, false)) pick = MA_COLLAPSE_ALL;
-            if (menu_row(BARE_ID("cl_m_hopen"), "Open the folder", U.by == CLEAN_BY_PROJECT && mi.head[0] && mi.head[1] == ':', false))
+            if (menu_row(BARE_ID("cl_m_hopen"), "Open the folder", U.by == CLEAN_BY_PROJECT && mi.head[0] && (mi.head[0] == PLAT_SEPC || mi.head[1] == ':'), false))
                 pick = MA_OPEN_HEAD;
             break;
         case CM_GROUP:
@@ -2356,7 +2363,7 @@ static void menu_draw(void) {
                 if (menu_row(BARE_ID("cl_m_lrule"), "Clean this every week", true, false)) pick = MA_RULE;
                 if (menu_row(BARE_ID("cl_m_lhist"), "History", true, false)) pick = MA_HISTORY;
                 if (menu_row(BARE_ID("cl_m_lkept"), "Kept items", true, false)) pick = MA_KEPT;
-                if (menu_row(BARE_ID("cl_m_lbin"), "Open Recycle Bin", true, false)) pick = MA_BIN;
+                if (menu_row(BARE_ID("cl_m_lbin"), "Open " W_BIN, true, false)) pick = MA_BIN;
             } else {
                 if (menu_row(BARE_ID("cl_m_mcopy"), "Copy the list", U.have, false)) pick = MA_COPY_LIST;
             }
@@ -2494,7 +2501,7 @@ static void history_sheet(bool esc) {
         char line[300], sz[32];
         fmt_size(sz, sizeof sz, (uint64_t)(tb > 0 ? tb : 0));
         if (tc > 0)
-            snprintf(line, sizeof line, "Moved %lld %s (%s) to the Recycle Bin in %lld %s. Undo doesn't change this total.",
+            snprintf(line, sizeof line, "Moved %lld %s (%s) to the " W_BIN " in %lld %s. Undo doesn't change this total.",
                      (long long)ti, ti == 1 ? "item" : "items", sz, (long long)tc, tc == 1 ? "cleanup" : "cleanups");
         else
             snprintf(line, sizeof line, "No cleanups yet.");
@@ -2511,14 +2518,14 @@ static void history_sheet(bool esc) {
                     fmt_size(s2, sizeof s2, e->bytes);
                     const char *kind = !strcmp(e->kind, "rule") ? "Rule" : !strcmp(e->kind, "undo") ? "Undo" : "Clean screen";
                     if (!strcmp(e->kind, "undo")) snprintf(what, sizeof what, e->items == 1 ? "Restored 1 item" : "Restored %d items", e->items);
-                    else snprintf(what, sizeof what, e->items == 1 ? "Moved 1 item (%s)" : "Moved %d items (%s)", e->items, s2);
-                    if (e->items == 1 && strcmp(e->kind, "undo")) snprintf(what, sizeof what, "Moved 1 item (%s)", s2);
+                    else if (e->items == 1) snprintf(what, sizeof what, "Moved 1 item (%s)", s2);
+                    else snprintf(what, sizeof what, "Moved %d items (%s)", e->items, s2);
                     bare_row(.id = BARE_IDI("cl_hist", (uint32_t)k), .width = BARE_GROW, .height = 44, .gap = 10, .align = BARE_CENTER,
                              .pad = { 0, 10, 0, 10 }, .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = what }) {
                         bare_column(.width = BARE_GROW, .gap = 1, .clip = true) {
                             bare_text(what, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .shadow = L.text_shadow);
                             char sub[700];
-                            snprintf(sub, sizeof sub, "%s  \xC2\xB7  %s", kind, e->scope[0] ? e->scope : "This PC");
+                            snprintf(sub, sizeof sub, "%s  \xC2\xB7  %s", kind, e->scope[0] ? e->scope : W_PC);
                             small(sub, L.faint);
                         }
                         small(when, L.muted);

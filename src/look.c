@@ -1,10 +1,10 @@
 /* look.c: the three appearances and the small widgets they share.
  *
- * Liquid: the window is a pane of glass. The live desktop is drawn behind
- * everything (bare_window_backdrop) and every surface is glass that bends and
- * frosts it, with only a breath of tint: the colour comes from what's behind.
- * Filenames sit on the most frosted surface so they stay crisp over any
- * wallpaper, with a soft shadow under the text.
+ * Liquid: two layers. The content (the file list, a workspace) has no frame and
+ * lies on the window, a soft and strongly tinted picture of the desktop. What
+ * floats over it is glass: the sidebar, the capsules, the tab, the dock, menus.
+ * The rows scroll under the header and the dock, so the glass has something to
+ * bend, also with Opaque glass, where the desktop does not show at all.
  *
  * Normal: Windows 11 Explorer's layout. System accent, Inter, flat surfaces,
  * square-ish hover tiles, the usual selection blue.
@@ -20,6 +20,7 @@
  * the shapes and drops the desktop behind them. */
 #include "app.h"
 #include "db.h"
+#include "plat/plat_font.h"
 #include "ui_theme.h"
 
 #include <math.h>
@@ -32,8 +33,7 @@
 static bool inter_has(uint32_t c) {
     return c < 0x100 || c == 0x131 || c == 0x152 || c == 0x153 || c == 0x2BB || c == 0x2BC || c == 0x2C6 ||
            c == 0x2DA || c == 0x2DC || (c >= 0x2000 && c <= 0x206F) || c == 0x2074 || c == 0x20AC || c == 0x2122 ||
-           (c >= 0x2190 && c <= 0x2193) || c == 0x2212 || c == 0x2215 || c == 0x2713 || c == 0x2715 || c == 0xFEFF ||
-           c == 0xFFFD;
+           (c >= 0x2190 && c <= 0x2193) || c == 0x2212 || c == 0x2215 || c == 0x2713 || c == 0x2715 || c == 0xFEFF;
 }
 
 static bool is_hangul(uint32_t c) { return (c >= 0x1100 && c <= 0x11FF) || (c >= 0x3130 && c <= 0x318F) || (c >= 0xAC00 && c <= 0xD7AF); }
@@ -51,24 +51,61 @@ static BareFont fallback(BareFont *slot, const wchar_t *r, const wchar_t *s, con
     return *slot == (BareFont)-1 ? 0 : *slot;
 }
 
+/* The font that the system prefers for a character (Linux). A font can draw the whole block of the character, so one
+ * font is kept for each block of 256 characters. */
+static BareFont system_fallback(uint32_t c) {
+    static struct { uint32_t block; BareFont font; } cache[32];
+    static struct { wchar_t path[PLAT_PATH_MAX]; BareFont font; } loaded[12];
+    static int n, nl;
+    for (int i = 0; i < n; i++) if (cache[i].block == c >> 8) return cache[i].font;
+    if (n == (int)countof(cache)) return 0;
+    wchar_t path[PLAT_PATH_MAX];
+    BareFont f = 0;
+    if (plat_font_for_char(c, false, path, PLAT_PATH_MAX)) {
+        int k = 0;
+        while (k < nl && wcscmp(loaded[k].path, path)) k++;
+        if (k < nl) f = loaded[k].font;
+        else if (nl < (int)countof(loaded)) {
+            char u8[PLAT_PATH_MAX * 3];
+            u8_from_w(u8, sizeof u8, path, -1);
+            f = bare_font_load(u8);
+            wchar_t bold[PLAT_PATH_MAX];
+            if (f && plat_font_for_char(c, true, bold, PLAT_PATH_MAX) && wcscmp(bold, path)) {
+                u8_from_w(u8, sizeof u8, bold, -1);
+                BareFont b = bare_font_load(u8);
+                if (b) bare_font_add_face(f, b, BARE_BOLD, false);
+            }
+            wcscpy(loaded[nl].path, path);
+            loaded[nl++].font = f;
+        }
+    }
+    cache[n].block = c >> 8;
+    return cache[n++].font = f;
+}
+
 BareFont ui_text_font(BareFont font, const char *text) {
     if (font != app.font && font != app.display) return font;   /* icons, mono, or a font chosen on purpose */
     if (!text) return font;
     bool other = false, cjk = false, hangul = false;
+    uint32_t miss = 0;      /* the first character of the most special script */
     for (const unsigned char *p = (const unsigned char *)text; *p;) {
         uint32_t c = *p;
         int n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
         if (n > 1) {
             c &= 0x3F >> (n - 1);
-            for (int i = 1; i < n && (p[i] & 0xC0) == 0x80; i++) c = (c << 6) | (p[i] & 0x3F);
+            int i = 1;
+            for (; i < n && (p[i] & 0xC0) == 0x80; i++) c = (c << 6) | (p[i] & 0x3F);
+            if (i < n || *p < 0xC2) { c = 0xFFFD; n = i; }   /* not UTF-8 */
         }
         for (int i = 0; i < n && *p; i++) p++;
         if (inter_has(c)) continue;
+        if (!miss || (!cjk && !hangul && (is_cjk(c) || is_hangul(c)))) miss = c;
         if (is_hangul(c)) hangul = true;
         else if (is_cjk(c)) cjk = true;
         else other = true;
     }
-    BareFont f = 0;
+    BareFont f = miss ? system_fallback(miss) : 0;
+    if (f) return f;
     if (hangul) f = fallback(&app.hangul, L"malgun.ttf", NULL, L"malgunbd.ttf");
     else if (cjk) f = fallback(&app.cjk, L"msyh.ttc", NULL, L"msyhbd.ttc");
     else if (other) f = fallback(&app.wide, L"segoeui.ttf", L"seguisb.ttf", L"segoeuib.ttf");
@@ -172,7 +209,7 @@ static void apply_theme(Look *l, const Theme *t) {
         { TC_SEL_HOVER, &l->sel_hover }, { TC_SEL_BORDER, &l->sel_border }, { TC_CARD, &l->card },
         { TC_CARD_HOVER, &l->card_hover }, { TC_CARD_BORDER, &l->card_border }, { TC_ACCENT_SOFT, &l->accent_soft },
         { TC_RAIL, &l->rail }, { TC_TRACK, &l->track }, { TC_DANGER, &l->danger }, { TC_WARN, &l->warn },
-        { TC_GOOD, &l->good }, { TC_GLASS, &l->glass_panel.tint }, { TC_MENU, &l->glass_menu.tint },
+        { TC_GOOD, &l->good }, { TC_GLASS, &l->glass_side.tint }, { TC_MENU, &l->glass_menu.tint },
         { TC_SEARCH_GLOW, &l->search_glow }, { TC_SEL_GLOW, &l->sel_glow }, { TC_DESKTOP, &l->hue[0] },
         { TC_DOWNLOADS, &l->hue[1] }, { TC_DOCUMENTS, &l->hue[2] }, { TC_PICTURES, &l->hue[3] },
         { TC_MUSIC, &l->hue[4] }, { TC_VIDEOS, &l->hue[5] },
@@ -186,8 +223,8 @@ static void apply_theme(Look *l, const Theme *t) {
     for (int i = 0; i < (int)countof(sizes); i++) if (t->has_num[sizes[i].id]) *sizes[i].to = t->num[sizes[i].id];
     if (l->liquid && l->radius < 1 && t->has_num[TN_RADIUS]) l->radius = 1;   /* Bare reads 0 as "not set" */
     if (t->has_num[TN_SHADOW]) l->float_shadow.color.a = (uint8_t)fminf(255, l->float_shadow.color.a * t->num[TN_SHADOW]);
-    if (!app.opaque_glass) {
-        BareGlass *all[] = { &l->glass_panel, &l->glass_window, &l->glass_bar, &l->glass_menu };
+    if (l->glassy) {
+        BareGlass *all[] = { &l->glass_side, &l->glass_dock, &l->glass_knob, &l->glass_menu };
         for (int i = 0; i < 4; i++) {
             if (t->has_num[TN_BLUR]) all[i]->blur = t->num[TN_BLUR] > 0 ? t->num[TN_BLUR] : BARE_ZERO;
             if (t->has_num[TN_REFRACTION]) all[i]->refraction = t->num[TN_REFRACTION] > 0 ? t->num[TN_REFRACTION] : BARE_ZERO;
@@ -233,6 +270,51 @@ void look_update(void) {
     look_focus_ring(false);
 }
 
+/* Liquid. The window is one quiet sheet of content: the desktop, soft and far away, or a plain surface with a little of
+ * the accent in it (Opaque). Glass is only on what floats over the content: the sidebar, the capsules of the header, the
+ * tab, the dock, menus and sheets. A capsule is clear, so the rows that scroll under it bend at its edge. No glass has a
+ * border: the shader draws the edge from the light. */
+static void liquid_glass(Look *l) {
+    bool d = l->dark, clear = app.clear_glass && !app.opaque_glass, solid = app.opaque_glass;
+    l->glassy = true;
+    l->window = d ? rgba(24, 26, 32, 255) : rgba(243, 244, 248, 255);
+    l->panel = l->side = BARE_CLEAR;
+    l->glass_panel = (BareGlass){ 0 };
+    l->panel_edge = BARE_CLEAR;
+    l->panel_shadow = (BareShadow){ 0 };
+    l->edge = d ? BARE_CLEAR : rgba(20, 24, 40, 20);
+    l->hairline = d ? rgba(255, 255, 255, 20) : rgba(20, 24, 40, 24);
+    l->text_shadow = clear ? (d ? (BareShadow){ 0, 1, 3, 0, rgba(0, 0, 0, 130) } : (BareShadow){ 0, 1, 2, 0, rgba(255, 255, 255, 140) })
+                           : (BareShadow){ 0 };
+    l->float_shadow = (BareShadow){ 0, 14, 40, -8, rgba(0, 0, 0, d ? 120 : 44) };
+    /* White text keeps 7:1 over a white desktop (Frosted), and 4.5:1 (Clear). */
+    l->glass_window = (BareGlass){ .refraction = BARE_ZERO, .depth = 1, .blur = clear ? 14.0f : 44.0f, .dispersion = BARE_ZERO,
+                                   .shine = BARE_ZERO, .tint = with_alpha(l->window, clear ? (d ? 160 : 170) : d ? 196 : 222) };
+    l->glass_side = (BareGlass){ .refraction = 0.7f, .depth = 14, .blur = 18, .dispersion = 0.5f, .shine = 0.8f,
+                                 .tint = d ? rgba(66, 71, 86, clear ? 50 : 84) : rgba(255, 255, 255, clear ? 110 : 170) };
+    l->glass_bar = (BareGlass){ .refraction = 0.9f, .depth = 13, .blur = 5, .dispersion = 0.9f, .shine = 1.0f,
+                                .tint = d ? rgba(74, 80, 97, 92) : rgba(255, 255, 255, 150) };
+    l->glass_knob = l->glass_bar;
+    l->glass_dock = (BareGlass){ .refraction = 1.0f, .depth = 17, .blur = 5, .dispersion = 1.0f, .shine = 1.05f,
+                                 .tint = d ? rgba(44, 48, 60, 128) : rgba(255, 255, 255, 140) };
+    l->glass_menu = (BareGlass){ .refraction = 0.9f, .depth = 14, .blur = 30, .dispersion = 0.6f, .shine = 0.85f,
+                                 .tint = d ? rgba(38, 41, 51, 196) : rgba(250, 250, 253, 206) };
+    l->glass_strip = (BareGlass){ .refraction = BARE_ZERO, .depth = 1, .blur = 24, .dispersion = BARE_ZERO, .shine = BARE_ZERO,
+                                  .tint = with_alpha(l->window, solid ? 120 : d ? 72 : 34), .fade = l->compact ? 8.0f : 16.0f };
+    l->field = d ? rgba(255, 255, 255, 16) : rgba(20, 24, 40, 12);
+    l->field_border = d ? rgba(255, 255, 255, 26) : rgba(20, 24, 40, 34);
+    l->hover = d ? rgba(255, 255, 255, 18) : rgba(20, 24, 40, 14);
+    l->press = d ? rgba(255, 255, 255, 30) : rgba(20, 24, 40, 26);
+    l->card = d ? rgba(255, 255, 255, 11) : rgba(255, 255, 255, 150);
+    l->card_hover = d ? rgba(255, 255, 255, 20) : rgba(255, 255, 255, 220);
+    l->card_border = d ? rgba(255, 255, 255, 10) : rgba(20, 24, 40, 18);
+    /* The selection is one fill, with no border and no marker. */
+    l->accent_soft = with_alpha(l->accent, d ? 50 : 44);
+    l->sel = with_alpha(l->accent, d ? 58 : 50);
+    l->sel_hover = with_alpha(l->accent, d ? 76 : 68);
+    l->sel_border = BARE_CLEAR;
+}
+
 Look look_build(Appearance style, const Theme *theme) {
     Look l;
     memset(&l, 0, sizeof l);
@@ -263,39 +345,12 @@ Look look_build(Appearance style, const Theme *theme) {
         l.sel_hover = with_alpha(l.accent, d ? 118 : 92);
         l.sel_border = with_alpha(mix(l.accent, BARE_WHITE, 0.35f), d ? 150 : 170);
         l.danger = rgba(255, 105, 97, 255);
-        l.text_shadow = d ? (BareShadow){ 0, 1, 3, 0, rgba(0, 0, 0, 120) } : (BareShadow){ 0, 1, 2, 0, rgba(255, 255, 255, 120) };
         l.float_shadow = (BareShadow){ 0, 18, 44, -6, rgba(0, 0, 0, d ? 110 : 55) };
-        float frost = app.clear_glass ? 6.0f : 22.0f;
-        /* Dark glass stays dark enough for white text over anything behind it, a white page included:
-         * the window sheet and the panel tint compound to ~6:1 over pure white (frosted). */
-        l.glass_panel = (BareGlass){ .refraction = 0.75f, .depth = 28, .blur = frost, .dispersion = 0.55f,
-                                     .shine = 1.15f, .light = 20,
-                                     .tint = d ? rgba(20, 22, 34, app.clear_glass ? 60 : 120) : rgba(255, 255, 255, app.clear_glass ? 60 : 105) };
-        /* The window itself is one sheet of glass: the desktop stays recognisable through it, softened
-         * enough that its text doesn't compete with ours in the gaps between panels. */
-        l.glass_window = (BareGlass){ .refraction = 0.5f, .depth = 16, .blur = app.clear_glass ? 6.0f : 14.0f,
-                                      .dispersion = 0.4f, .shine = 0.9f, .light = 20,
-                                      .tint = d ? rgba(12, 14, 22, app.clear_glass ? 70 : 110) : rgba(240, 242, 248, app.clear_glass ? 90 : 150) };
-        l.glass_bar = (BareGlass){ .refraction = 1.0f, .depth = 22, .blur = app.clear_glass ? 3.0f : 12.0f,
-                                   .dispersion = 0.8f, .shine = 1.35f, .light = 20,
-                                   .tint = d ? rgba(30, 32, 48, 22) : rgba(255, 255, 255, 90) };
-        l.glass_knob = (BareGlass){ .refraction = 1.0f, .depth = 12, .blur = 1.5f, .dispersion = 1.0f, .shine = 1.7f,
-                                    .tint = d ? rgba(255, 255, 255, 26) : rgba(255, 255, 255, 90) };
-        l.glass_menu = (BareGlass){ .refraction = 0.7f, .depth = 20, .blur = 28, .dispersion = 0.5f, .shine = 1.2f,
-                                    .tint = d ? rgba(22, 24, 38, 120) : rgba(250, 250, 255, 150) };
-        if (app.opaque_glass) {   /* solid surfaces: the same shapes and edges, nothing shows through */
-            BareGlass *all[] = { &l.glass_panel, &l.glass_window, &l.glass_bar, &l.glass_menu };
-            BareColor solid[] = { d ? rgba(30, 33, 46, 255) : rgba(246, 247, 251, 255),
-                                  d ? rgba(18, 20, 30, 255) : rgba(226, 230, 240, 255),
-                                  d ? rgba(40, 43, 58, 255) : rgba(255, 255, 255, 255),
-                                  d ? rgba(36, 39, 54, 255) : rgba(252, 252, 255, 255) };
-            for (int i = 0; i < 4; i++) {
-                all[i]->tint = solid[i];
-                all[i]->refraction = all[i]->dispersion = all[i]->blur = BARE_ZERO;
-            }
-            l.panel = BARE_CLEAR;
-            l.text_shadow = (BareShadow){ 0 };
-        }
+        /* The flat glass of a theme with its own backdrop (Nexus). Liquid's own glass is below (liquid_glass). */
+        l.glass_panel = l.glass_window = (BareGlass){ .refraction = 0.75f, .depth = 14, .blur = 22, .dispersion = 0.5f, .shine = 0.8f,
+                                                      .tint = d ? rgba(20, 22, 34, 120) : rgba(255, 255, 255, 105) };
+        l.glass_menu = (BareGlass){ .refraction = 0.7f, .depth = 14, .blur = 28, .dispersion = 0.5f, .shine = 0.8f,
+                                    .tint = d ? rgba(26, 29, 38, 176) : rgba(250, 250, 253, 190) };
         l.card = d ? rgba(255, 255, 255, 10) : rgba(255, 255, 255, 120);
         l.card_hover = d ? rgba(255, 255, 255, 18) : rgba(255, 255, 255, 175);
         l.card_border = d ? rgba(255, 255, 255, 22) : rgba(255, 255, 255, 200);
@@ -370,16 +425,6 @@ Look look_build(Appearance style, const Theme *theme) {
         l.caption = 12;
         l.title = 20;
     }
-    if (l.liquid && app.opaque_glass && !l.dark) {
-        /* Light glass draws its edges and fields in white, which shows only against the desktop behind it.
-         * On a solid white surface they need ink instead. */
-        l.hairline = rgba(0, 0, 0, 26);
-        l.field = rgba(0, 0, 0, 8);
-        l.field_border = rgba(0, 0, 0, 44);
-        l.card = rgba(0, 0, 0, 4);
-        l.card_hover = rgba(0, 0, 0, 10);
-        l.card_border = rgba(0, 0, 0, 22);
-    }
     {   /* the few colours besides the accent; brighter on dark, deeper on light */
         bool d = l.dark;
         l.warn = d ? rgba(255, 196, 64, 255) : rgba(196, 128, 0, 255);
@@ -398,15 +443,26 @@ Look look_build(Appearance style, const Theme *theme) {
             l.track = mix(shell_contrast()->window, l.text, 0.25f);
         }
     }
+    l.compact = l.part[TP_DENSITY] == 1 && !app.high_contrast;
+    l.gap = l.compact ? 5.0f : 10.0f;
+    l.ctl = l.compact ? 26.0f : 38.0f;
+    l.btn = l.compact ? 22.0f : l.liquid ? 32.0f : 32.0f;
+    l.edge = l.panel_edge = l.hairline;
+    l.panel_shadow = l.float_shadow;
     if (l.liquid && l.part[TP_BACKDROP] != 0) {   /* the desktop is not behind the panels: they are flat */
         l.glass_panel = l.glass_bar = l.glass_knob = (BareGlass){ 0 };
-        l.text_shadow = (BareShadow){ 0 };
-        l.float_shadow = (BareShadow){ 0, 7, 24, 0, rgba(0, 0, 0, l.dark ? 88 : 40) };
+        l.float_shadow = l.panel_shadow = (BareShadow){ 0, 7, 24, 0, rgba(0, 0, 0, l.dark ? 88 : 40) };
         l.panel = l.dark ? rgba(20, 23, 32, 240) : rgba(255, 255, 255, 240);
         l.side = l.panel;
-    } else if (l.liquid) l.side = l.panel;
+        l.glass_dock = l.glass_menu;
+    } else if (l.liquid) liquid_glass(&l);
     if (nexus) apply_theme(&l, nexus);
     if (theme) apply_theme(&l, theme);
+    if (l.glassy) {   /* the surfaces that take the window colour, when a theme changed it */
+        l.glass_window.tint = with_alpha(l.window, l.glass_window.tint.a);
+        l.glass_strip.tint = with_alpha(l.window, l.glass_strip.tint.a);
+        l.glass_bar = l.glass_knob;
+    }
     bool calm = app.reduced_motion;
     float slow = theme && theme->has_num[TN_SPEED] ? 1 / theme->num[TN_SPEED] : 1;
     l.fast = calm ? BARE_INSTANT : BARE_EASE(0.12f * slow, BARE_EASE_OUT);
@@ -433,6 +489,11 @@ float ui_pivot(float at, float from, float size) {
 }
 
 void ui_section(const char *index, const char *label) {
+    if (L.glassy) {
+        bare_text(label, .font = app.font, .size = L.caption - 0.5f, .weight = BARE_SEMIBOLD, .color = L.faint, .nowrap = true,
+                  .shadow = L.text_shadow);
+        return;
+    }
     if (!L.liquid) {
         bare_text(label, .font = app.font, .size = 13, .weight = BARE_SEMIBOLD, .color = L.muted, .nowrap = true);
         return;
@@ -444,6 +505,49 @@ void ui_section(const char *index, const char *label) {
                   .letter_spacing = 1.8f, .shadow = L.text_shadow);
         bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
     }
+}
+
+/* ---- the liquid in the glass ------------------------------------------------------------------------- */
+
+void ui_vessel(UiVessel *v, BareGlass *g, float level, BareColor colour, float force, bool push) {
+    const float to[3] = { colour.r, colour.g, colour.b };
+    double now = bare_time();
+    float dt = v->at > 0 ? (float)(now - v->at) : 0;
+    v->at = now;
+    if (dt > 0.05f) dt = 0.05f;          /* also after a rest: the waves start from here */
+    level = level < 0 ? 0 : level > 1 ? 1 : level;
+    if (!v->set || app.reduced_motion) {
+        *v = (UiVessel){ .level = level, .target = level, .at = now, .set = true };
+        for (int i = 0; i < 3; i++) v->rgb[i] = to[i];
+    } else {
+        if (level != v->target || push) {
+            float by = level - v->target;
+            v->slosh_v += (push ? 34.0f : by < 0 ? -60.0f : 60.0f) * force;
+            v->ripple_v += (26.0f + 40.0f * fabsf(by)) * force;
+            if (v->slosh_v > 90 * force) v->slosh_v = 90 * force;
+            if (v->slosh_v < -90 * force) v->slosh_v = -90 * force;
+            if (v->ripple_v > 60 * force) v->ripple_v = 60 * force;
+            v->target = level;
+        }
+        for (float left = dt; left > 0; left -= 0.008f) {   /* small steps: two damped springs, one for each standing wave */
+            float h = left < 0.008f ? left : 0.008f;
+            v->slosh_v += (-46.0f * v->slosh - 2.6f * v->slosh_v) * h;
+            v->slosh += v->slosh_v * h;
+            v->ripple_v += (-150.0f * v->ripple - 4.0f * v->ripple_v) * h;
+            v->ripple += v->ripple_v * h;
+            v->level += (v->target - v->level) * (1 - expf(-5.0f * h));
+            for (int i = 0; i < 3; i++) v->rgb[i] += (to[i] - v->rgb[i]) * (1 - expf(-6.0f * h));
+        }
+        float off = fabsf(to[0] - v->rgb[0]) + fabsf(to[1] - v->rgb[1]) + fabsf(to[2] - v->rgb[2]);
+        bool still = off < 2 && fabsf(v->slosh) + fabsf(v->ripple) < 0.12f && fabsf(v->slosh_v) + fabsf(v->ripple_v) < 0.8f &&
+                     fabsf(v->target - v->level) < 0.0008f;
+        if (still) { v->slosh = v->slosh_v = v->ripple = v->ripple_v = 0; v->level = v->target; for (int i = 0; i < 3; i++) v->rgb[i] = to[i]; }
+        else bare_wake_in(0);
+    }
+    g->level = v->level;
+    g->slosh = v->slosh;
+    g->ripple = v->ripple;
+    g->liquid = with_alpha(BARE_RGB((uint8_t)v->rgb[0], (uint8_t)v->rgb[1], (uint8_t)v->rgb[2]), L.dark ? 46 : 58);
 }
 
 /* ---- widgets ------------------------------------------------------------------------ */
@@ -492,7 +596,7 @@ BareState ui_icon_button(BareId id, uint32_t cp, bool enabled, const char *tip) 
 }
 
 BareState ui_icon_button_help(BareId id, uint32_t cp, bool enabled, const char *tip, const char *help) {
-    float s = L.liquid ? 34.0f : 32.0f;
+    float s = L.btn;
     BareState st = { 0 };
     bare_stack(.id = id, .width = s, .height = s, .radius = L.liquid ? s / 2 : 4, .align = BARE_CENTER,
                .a11y = { .role = BARE_ROLE_BUTTON, .label = tip, .disabled = !enabled, .help = help },
@@ -502,7 +606,7 @@ BareState ui_icon_button_help(BareId id, uint32_t cp, bool enabled, const char *
                .focus = { .border_color = L.accent }, .border = 1, .border_color = BARE_CLEAR,
                .animate = L.fast) {
         st = bare_this();
-        ui_icon(cp, L.liquid ? 15.0f : 14.0f, enabled ? L.text : L.faint);
+        ui_icon(cp, L.compact ? 11.0f : 14.0f, enabled ? L.text : L.faint);
     }
     if (!enabled) st.clicked = false;
     if (enabled && st.focused && bare_key_pressed(BARE_KEY_ENTER)) st.clicked = true;
@@ -517,10 +621,9 @@ BareState ui_button_named(BareId id, uint32_t cp, const char *label, const char 
     BareState st = { 0 };
     BareColor fg = !enabled ? L.faint : primary ? L.on_accent : L.text;
     BareColor bg = primary ? (!enabled ? L.field : L.liquid ? with_alpha(L.accent, 200) : L.accent) : BARE_CLEAR;
-    bare_row(.id = id, .height = L.liquid ? 34.0f : 32.0f, .pad = { 0, 12, 0, cp ? 10.0f : 12.0f }, .gap = 8,
+    bare_row(.id = id, .height = L.compact ? 26.0f : L.liquid ? 34.0f : 32.0f, .pad = { 0, 12, 0, cp ? 10.0f : 12.0f }, .gap = 8,
              .a11y = { .role = BARE_ROLE_BUTTON, .label = name, .disabled = !enabled },
              .align = BARE_CENTER, .radius = L.liquid ? 17.0f : 4.0f, .color = bg,
-             .glass = primary && L.liquid ? L.glass_knob : (BareGlass){ 0 },
              .cursor = enabled ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED, .focusable = enabled,
              .hover = { .color = enabled ? (primary ? with_alpha(L.accent, 230) : L.hover) : BARE_CLEAR },
              .press = { .scale = enabled && L.liquid ? 0.95f : 0, .color = enabled && !primary ? L.press : BARE_CLEAR },

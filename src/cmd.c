@@ -3,6 +3,7 @@
 
 #include "plat/plat_file.h"
 #include "util.h"
+#include "words.h"
 
 #include <ctype.h>
 #include <wctype.h>
@@ -158,14 +159,14 @@ static bool is_url(const char *s) {
 
 static bool is_name(const char *s) {
     if (!*s || !strcmp(s, ".") || !strcmp(s, "..")) return false;
-    return !strpbrk(s, "\\/:*?\"<>|");
+    return !strpbrk(s, PLAT_NAME_BAD);
 }
 
 /* The item at `s`, full or relative to ctx->dir. */
 static uint32_t attrs_of(const char *s, const CmdContext *ctx) {
     static wchar_t w[CMD_LINE_MAX], full[CMD_LINE_MAX], dir[CMD_LINE_MAX], api[CMD_LINE_MAX + 8];
     w_from_u8(w, CMD_LINE_MAX, s, -1);
-    bool absolute = (iswalpha(w[0]) && w[1] == L':') || (w[0] == L'\\' && w[1] == L'\\');
+    bool absolute = plat_has_root(w);
     if (absolute) wcscpy(full, w);
     else if (ctx && ctx->dir && ctx->dir[0]) {
         w_from_u8(dir, CMD_LINE_MAX, ctx->dir, -1);
@@ -201,7 +202,7 @@ static bool check_arg(const CmdArg *a, const char *v, const CmdContext *ctx, cha
     case CMD_ARG_TEXT: return true;
     case CMD_ARG_NAME:
         if (is_name(v)) return true;
-        snprintf(why, (size_t)cap, "A name can't contain \\ / : * ? \" < > |.");
+        snprintf(why, (size_t)cap, "A name can't contain " W_BAD_CHARS ".");
         return false;
     case CMD_ARG_PATH: case CMD_ARG_FOLDER: {
         uint32_t at = attrs_of(v, ctx);

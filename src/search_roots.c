@@ -27,7 +27,7 @@ const wchar_t *search_root_at(int i) { return i >= 0 && i < root_count ? roots[i
 
 static int root_find(const wchar_t *path) {
     for (int i = 0; i < root_count; i++)
-        if (plat_equal_ci(roots[i], -1, path, -1)) return i;
+        if (plat_path_equal(roots[i], -1, path, -1)) return i;
     return -1;
 }
 
@@ -98,7 +98,7 @@ void search_root_toggle(const wchar_t *path) {
     RootChange *change = calloc(1, sizeof *change);
     if (!change) { free(added); return; }
     if (added) change->path = u8_dup_w(normal);
-    plat_lower(normal, (int)wcslen(normal));
+    plat_path_fold(normal, (int)wcslen(normal));
     change->key = u8_dup_w(normal);
     if (!change->key || (added && !change->path)) { change_free(change); free(added); return; }
     db_post(save_change, change, change_free);

@@ -1,0 +1,8 @@
+# SFTP (2022), FTP (2121) and WebDAV (8088) with the user "ana", for tests/posix/test_servers.c.
+FROM docker.io/library/debian:12
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends openssh-server vsftpd apache2 apache2-utils > /dev/null
+RUN useradd -m -s /bin/bash ana && echo "ana:fixture-pass" | chpasswd && mkdir -p /run/sshd /var/run/vsftpd/empty /srv/dav && chown www-data /srv/dav
+RUN printf "listen=YES\nlisten_port=2121\nlocal_enable=YES\nwrite_enable=YES\nanonymous_enable=NO\npasv_min_port=21100\npasv_max_port=21110\npasv_address=127.0.0.1\nseccomp_sandbox=NO\n" > /etc/vsftpd.conf
+RUN echo > /etc/apache2/ports.conf && rm /etc/apache2/sites-enabled/* && a2enmod -q dav dav_fs && htpasswd -bc /etc/apache2/dav.pw ana fixture-pass \
+ && printf "ServerName localhost\nListen 8088\nDavLockDB /tmp/davlock\n<VirtualHost *:8088>\nDocumentRoot /srv/dav\n<Directory /srv/dav>\nDav On\nAuthType Basic\nAuthName dav\nAuthUserFile /etc/apache2/dav.pw\nRequire valid-user\n</Directory>\n</VirtualHost>\n" > /etc/apache2/sites-enabled/dav.conf
+CMD /usr/sbin/sshd -p 2022 && (vsftpd /etc/vsftpd.conf &) && apachectl -D FOREGROUND

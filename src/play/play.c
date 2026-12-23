@@ -5,6 +5,8 @@
  * size: the controls, and the surface that takes every click and key. When the Bare window moves or resizes, the
  * video window follows within the same message.
  *
+ * Where mpv cannot draw in a window of ours (Linux), there is one window, and picture.c gives mpv's picture to Bare.
+ *
  * Everything else is mpv's. The command line takes mpv's options (--name=value, --name, --no-name) and files, so
  * Conqueror starts it exactly like mpv.exe (--input-ipc-server, --start, --) and follows it over mpv's own IPC.
  * mpv's config folder, input.conf and scripts load as usual, and keys go to mpv as keypresses, so every default
@@ -18,11 +20,16 @@
 #include "bare.h"
 #include "mpvlib.h"
 #include "opts.h"
+#include "picture.h"
 #include "thumbs.h"
 #include "ui.h"
 #include "vis.h"
 #include "../plat/plat.h"
+#include "../plat/plat_font.h"
 #include "../plat/plat_player_window.h"
+#ifdef __linux__
+#include "../plat/plat_window.h"
+#endif
 
 Player P;
 
@@ -308,7 +315,7 @@ static void load_user_scripts(void) {
     wchar_t dir[PLAT_PATH_MAX], pattern[PLAT_PATH_MAX + 4];
     bool ok = out.format == MPV_FORMAT_STRING && w16(out.u.string, dir, PLAT_PATH_MAX);
     M.mpv_free_node_contents(&out);
-    if (!ok || _snwprintf(pattern, PLAT_PATH_MAX + 4, L"%ls\\*", dir) < 0) return;
+    if (!ok || _snwprintf(pattern, PLAT_PATH_MAX + 4, L"%ls" PLAT_SEPW L"*", dir) < 0) return;
     pattern[PLAT_PATH_MAX + 3] = 0;
     PlatDirEntry fd;
     PlatDir *h = plat_dir_open(pattern, PLAT_DIR_PATTERN);
@@ -319,7 +326,7 @@ static void load_user_scripts(void) {
         if (!folder && !script_file(fd.name)) continue;
         wchar_t path[PLAT_PATH_MAX * 2];
         char u8s[PLAT_PATH_MAX * 6];
-        if (_snwprintf(path, PLAT_PATH_MAX * 2, L"%ls\\%ls", dir, fd.name) < 0) continue;
+        if (_snwprintf(path, PLAT_PATH_MAX * 2, L"%ls" PLAT_SEPW L"%ls", dir, fd.name) < 0) continue;
         path[PLAT_PATH_MAX * 2 - 1] = 0;
         if (u8(path, u8s, sizeof u8s)) mpv_cmd("load-script", u8s, NULL);
     }
@@ -331,7 +338,8 @@ static bool start_mpv(void) {
     if (!P.mpv) return false;
     char wid[32];
     snprintf(wid, sizeof wid, "%lld", (long long)plat_playwin_video_id());
-    M.mpv_set_option_string(P.mpv, "wid", wid);
+    bool own_window = plat_playwin_video_id() != 0;               /* else picture.c shows the picture */
+    if (own_window) M.mpv_set_option_string(P.mpv, "wid", wid);
     M.mpv_set_option_string(P.mpv, "config", "yes");             /* the user's mpv.conf, input.conf and scripts */
     M.mpv_set_option_string(P.mpv, "osc", "no");                 /* our controls instead of mpv's */
     M.mpv_set_option_string(P.mpv, "load-scripts", "no");        /* load_user_scripts: all but other controls */
@@ -350,9 +358,18 @@ static bool start_mpv(void) {
     M.mpv_set_option_string(P.mpv, "osd-font-size", "40");
     M.mpv_set_option_string(P.mpv, "autocreate-playlist", "filter");   /* the rest of the folder: next, previous, up next */
     M.mpv_set_option_string(P.mpv, "directory-filter-types", "video");
+    M.mpv_set_option_string(P.mpv, "directory-mode", "ignore");  /* a subfolder is not the next video */
     opts_load_config();                                          /* options kept from the settings panel */
+    if (!own_window) {
+        M.mpv_set_option_string(P.mpv, "vo", "libmpv");
+        M.mpv_set_option_string(P.mpv, "hwdec", "auto-copy-safe");   /* the pixels must come to the memory */
+    }
     if (M.mpv_initialize(P.mpv) < 0) return false;
     opts_load_config();                                          /* again: over what the user's mpv.conf set */
+    if (!own_window) {
+        M.mpv_set_property_string(P.mpv, "vo", "libmpv");
+        if (!picture_start(P.mpv)) return false;
+    }
     /* the config may have turned these on again; ours win */
     M.mpv_set_property_string(P.mpv, "input-vo-keyboard", "no");
     M.mpv_set_property_string(P.mpv, "input-cursor", "no");
@@ -393,7 +410,7 @@ static void on_frame(void *user, const void *pixels, int w, int h, int pitch, bo
 
 static bool attach_windows(void) {
     if (!plat_playwin_attach(&hooks)) return false;
-    bare_window_frames(on_frame, NULL);
+    if (plat_playwin_video_id()) bare_window_frames(on_frame, NULL);
     return true;
 }
 
@@ -461,8 +478,9 @@ void win_pip(bool on) {
 void win_minimize(void) { plat_playwin_minimize(); }
 
 void win_direct(bool on) {
-    bare_window_frames(on ? NULL : on_frame, NULL);
-    bare_background(on ? BARE_RGBA(0, 0, 0, 255) : BARE_RGBA(0, 0, 0, 0));   /* clear: the video shows */
+    bool own_window = plat_playwin_video_id() != 0;
+    bare_window_frames(on || !own_window ? NULL : on_frame, NULL);
+    bare_background(on || !own_window ? BARE_RGBA(0, 0, 0, 255) : BARE_RGBA(0, 0, 0, 0));   /* clear: the video shows */
     plat_playwin_set_direct(on);
     bare_wake();
 }
@@ -470,11 +488,8 @@ void win_direct(bool on) {
 /* ---- main ---- */
 
 static BareFont load_system_font(const wchar_t *file) {
-    wchar_t dir[PLAT_PATH_MAX], path[PLAT_PATH_MAX * 2];
-    plat_os_dir(dir, PLAT_PATH_MAX);
-    _snwprintf(path, PLAT_PATH_MAX * 2, L"%ls\\Fonts\\%ls", dir, file);
-    path[PLAT_PATH_MAX * 2 - 1] = 0;
-    if (plat_attrs(path) == PLAT_ATTR_INVALID) return 0;
+    wchar_t path[PLAT_PATH_MAX];
+    if (!plat_font_file(file, path, PLAT_PATH_MAX)) return 0;
     char u8s[PLAT_PATH_MAX * 3];
     u8(path, u8s, sizeof u8s);
     return bare_font_load(u8s);
@@ -490,14 +505,24 @@ int main(int argc, char **argv) {
     P.plpos = -1;
     P.chapter = -1;
     if (!mpvlib_load(NULL)) {
+#ifdef _WIN32
         plat_playwin_warn(L"A part of the player is missing. Install Conqueror again with its player.");
+#else
+        plat_playwin_warn(L"The library of mpv (libmpv.so.2) is missing. Install mpv with the packages of your system.");
+#endif
         return 2;
     }
     if (!bare_window_with(.width = 960, .height = 540, .title = "Conqueror Player", .frameless = true,
-                          .min_width = 240, .min_height = 135, .no_snapshot = true))
+                          .min_width = 240, .min_height = 135, .no_snapshot = true)) {
+#ifdef __linux__
+        plat_window_failed("Conqueror Player");
+#endif
         return 2;
+    }
     if (!attach_windows()) return 2;
-    P.icons = load_system_font(L"SegoeIcons.ttf");
+    int size;
+    const void *icons = plat_font_icons(&size);
+    P.icons = icons ? bare_font_from_memory(icons, size) : load_system_font(L"SegoeIcons.ttf");
     if (!P.icons) P.icons = load_system_font(L"segmdl2.ttf");
     if (!start_mpv()) {
         plat_playwin_warn(L"mpv couldn't start.");
@@ -505,7 +530,7 @@ int main(int argc, char **argv) {
     }
     vis_init();
     apply_args();
-    bare_background(BARE_RGBA(0, 0, 0, 0));   /* clear: the video shows wherever there are no controls */
+    bare_background(BARE_RGBA(0, 0, 0, plat_playwin_video_id() ? 0 : 255));   /* clear: the video shows wherever there are no controls */
     while (!P.quit && bare_frame()) {
         pump();
         if (P.quit) break;
@@ -513,6 +538,7 @@ int main(int argc, char **argv) {
     }
     thumbs_close();
     vis_shutdown();
+    picture_stop();
     M.mpv_terminate_destroy(P.mpv);   /* tells IPC clients (Conqueror) it ended */
     P.mpv = NULL;
     plat_playwin_destroy();

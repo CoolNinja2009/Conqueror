@@ -94,6 +94,7 @@ TEST(groups_in_replacement) {
     n = edregex_substitute(re, "me@host", 7, 0, "<${user}>", out, (int)sizeof out);
     CHECK(n == 4 && !memcmp(out, "<me>", 4));
     edregex_free(re);
+    /* test-text: off */
     /* Without ED_FIND_REGEX the replacement is literal text: "$" and the backslash are not special. */
     re = edregex_compile("a", 0, err, (int)sizeof err);
     CHECK(re != NULL);
@@ -108,6 +109,7 @@ TEST(groups_in_replacement) {
     CHECK(edregex_substitute(re, "ba", 2, 0, "x", out, (int)sizeof out) == -1);   /* no match at 0 */
     edregex_free(re);
 }
+/* test-text: on */
 
 TEST(empty_matches) {
     int a, b;
@@ -203,9 +205,9 @@ TEST(folder_search_counts) {
     CHECK(write_bytes(L"tree\\sub\\deep\\c.md", "nothing\nhello\r\nhello hello\r\n", 28));
     CHECK(write_bytes(L"tree\\empty.txt", "", 0));
     CHECK(write_bytes(L"tree\\bom.txt", "\xEF\xBB\xBF" "hello\n", 9));
-    CHECK(write_bytes(L"tree\\hidden.txt", "hello\n", 6));
+    CHECK(write_bytes(L"tree\\" FX_DOT L"hidden.txt", "hello\n", 6));
     wchar_t p[MAX_PATH * 2];
-    fx_path(p, L"tree\\hidden.txt");
+    fx_path(p, L"tree\\" FX_DOT L"hidden.txt");
     SetFileAttributesW(p, FILE_ATTRIBUTE_HIDDEN);
     CHECK(write_bytes(L"tree\\bin.dat", "hello\0world", 11));
     CHECK(write_bytes(L"tree\\bad.txt", "hello \xC3\x28\n", 9));
@@ -368,7 +370,11 @@ TEST(folder_replace) {
     Sleep(20);
     CHECK(write_bytes(L"rep\\changed.txt", "foo=55\n", 7));
     wchar_t open_path[MAX_PATH * 2];
+#ifdef _WIN32
     fx_path(open_path, L"rep\\OPEN.txt");   /* another case of the same name */
+#else
+    fx_path(open_path, L"rep\\open.txt");
+#endif
     EdOpenSet *set = edopenset_new();
     EdOpenEntry entry = { open_path, 0, { 0 } };   /* the path only */
     CHECK(set && edopenset_put(set, &entry, 1));

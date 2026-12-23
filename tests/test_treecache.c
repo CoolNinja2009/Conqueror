@@ -124,7 +124,9 @@ TEST(live_watch_incremental_updates) {
     /* Add file deep inside alpha. */
     write_sized(L"tc_root\\alpha\\deep\\extra.bin", 500, 'x');
     TreeInfo info = { 0 };
-    CHECK(wait_ready(root, true, 4500, true, &info));
+    bool ready = wait_ready(root, true, 4500, true, &info);
+    CHECK(ready);
+    if (!ready) return;
     CHECK(info.snap->total_files == 5);
     treecache_snap_release(info.snap);
     TreeStats after = treecache_stats();
@@ -143,6 +145,7 @@ TEST(live_watch_incremental_updates) {
     fx_path(from, L"tc_root\\alpha\\deep");
     fx_path(to, L"tc_root\\beta\\deep");
     CHECK(MoveFileW(from, to) != 0);
+    Sleep(300);   /* the size of the tree stays the same, so it says nothing about the event */
     CHECK(wait_ready(root, true, 5000, true, &info));
     CHECK(treecache_find_rel(info.snap, L"alpha\\deep", NULL) == TREE_NONE);
     uint32_t moved = treecache_find_rel(info.snap, L"beta\\deep", NULL);

@@ -1,0 +1,6 @@
+# The build container of the package for Alpine Linux (musl). ConquerorRemote is a static program from the other container.
+#   podman build -t conqueror-build-alpine -f packaging/linux/Containerfile.alpine packaging/linux
+FROM docker.io/library/alpine:3.22
+RUN apk add --no-cache build-base cmake ninja git python3 pkgconf patchelf file tar xz linux-headers bash \
+    libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxscrnsaver-dev libxtst-dev libxfixes-dev libxkbcommon-dev \
+    wayland-dev wayland-protocols libdecor-dev libdrm-dev mesa-dev dbus-dev eudev-dev alsa-lib-dev pulseaudio-dev pipewire-dev

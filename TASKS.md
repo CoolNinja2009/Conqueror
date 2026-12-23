@@ -889,4 +889,21 @@ Exit when the criteria of section 7 of the design pass.
 Owner request, 2026-12-22. The plan is `docs/plans/m21-linux-port.md`. It is one unattended run of one lead session, with at most two other
 sessions. The Open and Save dialogs of other apps are not in it (owner). Before the run, the owner runs `tools/linux/prepare.ps1` one time.
 
-- [ ] `[claude]` **Linux version.** Phases 0 to 10 of the plan. The log of the run is `docs/notes/linux-log.md`.
+- [x] `[claude]` **Linux version.** Phases 0 to 10 of the plan, on the branch `linux-port` with the Bare branch `linux`. The log of the
+  run is `docs/notes/linux-log.md`: decisions, tests, gaps.
+- [x] `[claude]` **Merge.** `linux` is in `main` of Bare, and `linux-port` is in `master`, with the redesign of Liquid and the instant files.
+- [ ] `[claude]` **Linux on real hardware.** A real desktop (GNOME, KDE), a real graphics card with VAAPI, two PCs in one network,
+  a phone, KDE Wallet and Orca. No test of the run covers these.
+
+### Milestone 22: Instant files
+
+Owner request, 2026-12-22: a copy whose files are ready to use at once, on Windows and other systems. The plan is
+`docs/plans/m22-instant-files.md`, and the reasons are in `docs/notes/instant-files.md`. The branch is `instant-files`.
+
+- [x] `[claude]` **Instant copy.** The engine, the helper `ConquerorInstant`, the Windows backend (Cloud Files API), the Linux
+  backend (FUSE), the panel, the setting, the guards for delete and eject, the setup program and the tests.
+- [x] `[claude]` **Merge with the Linux version.** The branch `linux-port` has the commits.
+- [ ] `[claude]` **Checks with real devices.** A restart of the PC during a copy, a camera card, a phone, a server, a full or lost
+  target drive on Windows, Windows Search and a backup program during a copy.
+- [ ] `[claude]` **Extract at once.** The files of a ZIP are in the folder before they are extracted (same engine, new `read`).
+- [ ] `[claude]` **Seeds.** Files that Conqueror makes again from their source when a program opens them (same system interface).

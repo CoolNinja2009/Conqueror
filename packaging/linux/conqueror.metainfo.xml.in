@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>conqueror.desktop</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-or-later</project_license>
+  <name>Conqueror</name>
+  <summary>File manager with tabs, search and archives</summary>
+  <description>
+    <p>Conqueror is a file manager. It has tabs, split panes, a command palette, name and content search, archives as folders,
+    folder sizes, tags, a code editor and a Git timeline.</p>
+  </description>
+  <launchable type="desktop-id">conqueror.desktop</launchable>
+  <provides><binary>conqueror</binary></provides>
+  <content_rating type="oars-1.1"/>
+  <releases><release version="@VERSION@" date="@DATE@"/></releases>
+</component>

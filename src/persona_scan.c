@@ -5,6 +5,9 @@
 #include "watch.h"
 #include "plat/plat.h"
 #include "plat/plat_paths.h"
+#ifndef _WIN32
+#include "plat/plat_apps.h"
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -77,14 +80,14 @@ static int push(PersonaScan *s, int len, const char *name) {
     wchar_t w[400];
     int n = w_from_u8(w, countof(w), name, -1);
     if (n <= 0 || len + n + 2 >= PATH_CAP) return 0;
-    if (len && s->path[len - 1] != L'\\') s->path[len++] = L'\\';
+    if (len && !plat_is_sep(s->path[len - 1])) s->path[len++] = PLAT_SEP;
     memcpy(s->path + len, w, sizeof(wchar_t) * (size_t)(n + 1));
     return len + n;
 }
 
 static bool is_known(PersonaScan *s) {
     for (int i = 0; i < 6; i++)
-        if (s->known[i] && !_wcsicmp(s->known[i], s->path)) return true;
+        if (s->known[i] && !plat_path_cmp(s->known[i], s->path)) return true;
     return false;
 }
 
@@ -153,7 +156,7 @@ static void walk(PersonaScan *s, int len, int depth, const char *name, bool at_p
         if (at_drive && !_stricmp(n, "users")) continue;
         int child = push(s, len, n);
         if (!child) continue;
-        if (s->profile && !_wcsicmp(s->profile, s->path)) continue;
+        if (s->profile && !plat_path_cmp(s->profile, s->path)) continue;
         if (kind == PERSONA_DIR_GAMES) { count_games(s); continue; }
         persona_add_dir(s->raw, n);
         walk(s, child, depth + 1, n, false, false);
@@ -164,6 +167,7 @@ static void walk(PersonaScan *s, int len, int depth, const char *name, bool at_p
 
 /* ---- programs --------------------------------------------------------------------------------------------------- */
 
+#ifdef _WIN32
 /* The shortcuts below s->path, each as one program. */
 static void walk_shortcuts(PersonaScan *s, int len, int depth) {
     if (plat_atomic_get(&s->cancel) || depth > 6) return;
@@ -206,6 +210,8 @@ static void program_dirs(PersonaScan *s) {
     plat_dir_close(d);
 }
 
+#endif
+
 static int count_items(PersonaScan *s, const wchar_t *folder) {
     if (!folder) return 0;
     wcsncpy(s->path, folder, PATH_CAP - 1);
@@ -220,6 +226,10 @@ static int count_items(PersonaScan *s, const wchar_t *folder) {
     return n;
 }
 
+#ifndef _WIN32
+static void add_program(void *user, const char *name) { persona_add_app(((PersonaScan *)user)->raw, name, true); }
+static void programs(PersonaScan *s) { plat_apps_names(add_program, s); }      /* the applications of the menu */
+#else
 static void programs(PersonaScan *s) {
     static const wchar_t *const menus[] = { L"%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs",
                                             L"%ProgramData%\\Microsoft\\Windows\\Start Menu\\Programs" };
@@ -233,6 +243,7 @@ static void programs(PersonaScan *s) {
         if (n > 0 && s->path[0] != L'%') program_dirs(s);
     }
 }
+#endif
 
 /* ---- Git ----------------------------------------------------------------------------------------------------------- */
 
@@ -290,20 +301,27 @@ static unsigned scan_main(void *arg) {
                                                 PLAT_FOLDER_PICTURES, PLAT_FOLDER_MUSIC,     PLAT_FOLDER_VIDEOS };
         for (int i = 0; i < 6; i++) s->known[i] = plat_known_folder(ids[i], 0);
         wchar_t home[PATH_CAP];
-        if (plat_env_get(L"USERPROFILE", home, PATH_CAP) > 0) s->profile = w_dup(home);
+        if (plat_env_expand(L"%USERPROFILE%", home, PATH_CAP) > 0 && home[0] != L'%') s->profile = w_dup(home);
         if (s->profile) {
             wcscpy(s->path, s->profile);
             walk(s, (int)wcslen(s->path), 0, "", true, false);
         }
         int drives = 0;
-        uint32_t mask = plat_drive_mask();
-        for (int i = 0; i < 26; i++) {
-            wchar_t root[4] = { (wchar_t)(L'A' + i), L':', L'\\', 0 };
-            if (!(mask & (1u << i)) || plat_drive_type(root) != PLAT_DRIVE_FIXED) continue;
+        enum { ROOTS = 26, ROOT_CAP = 512 };
+        wchar_t *roots = calloc(ROOTS, ROOT_CAP * sizeof *roots);
+        int n = roots ? plat_drive_roots(roots, ROOT_CAP, ROOTS) : 0;
+        for (int i = 0; i < n && i < ROOTS; i++) {
+            const wchar_t *root = roots + (size_t)i * ROOT_CAP;
+            if (plat_drive_type(root) != PLAT_DRIVE_FIXED) continue;
             drives++;
+            size_t len = wcslen(root);
+#ifndef _WIN32                          /* "/" has the system, and the disk of the home folder was read above */
+            if (len == 1 || (s->profile && !plat_path_ncmp(s->profile, root, len))) continue;
+#endif
             wcscpy(s->path, root);
-            walk(s, 3, 0, "", false, true);
+            walk(s, (int)len, 0, "", false, true);
         }
+        free(roots);
         persona_set(s->raw, "drives", drives);
         persona_set(s->raw, "desktop", count_items(s, s->known[0]));
         persona_set(s->raw, "downloads", count_items(s, s->known[1]));

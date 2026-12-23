@@ -80,9 +80,11 @@ TEST(reads_and_keeps_a_length) {
     ms = 0;
     CHECK(media_duration(p, size, mtime, attrs, &ms) && ms == direct);
     CHECK(media_waiting() == 0);
+#ifdef _WIN32
     /* another spelling of the same path finds it */
     CharUpperW(p);
     CHECK(media_duration(p, size, mtime, attrs, &ms) && ms == direct);
+#endif
 }
 
 TEST(a_changed_file_is_read_again) {

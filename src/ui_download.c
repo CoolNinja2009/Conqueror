@@ -9,6 +9,7 @@
  *
  * Two threads talk to the process: the watch thread reads the events, and the worker thread runs the requests one
  * after the other. The UI thread never waits for the pipe. */
+#include "plat/plat_launch.h"
 #include "app.h"
 #include "db.h"
 #include "remote.h"
@@ -179,7 +180,7 @@ static void ffmpeg_folder(char *out, int cap) {
     wchar_t ffmpeg[PLAT_PATH_MAX], ffprobe[PLAT_PATH_MAX];
     vedit_tools(ffmpeg, ffprobe, PLAT_PATH_MAX);
     if (!ffmpeg[0]) return;
-    wchar_t *slash = wcsrchr(ffmpeg, L'\\');
+    wchar_t *slash = wcsrchr(ffmpeg, PLAT_SEP);
     if (slash) *slash = 0;
     u8_from_w(out, cap, ffmpeg, -1);
 }
@@ -401,7 +402,7 @@ static void finished(const RemoteDlEvent *e) {
         const wchar_t *p = path;
         ui_net_send(e->send_to, &p, 1);
     } else if (!D.shown) {
-        app_toast("Downloaded \"%s\".%s", e->name, (e->flags & REMOTE_DLF_NO_MARK) ? " Windows couldn't mark this file as downloaded from the internet." : "");
+        app_toast("Downloaded \"%s\".%s", e->name, (e->flags & REMOTE_DLF_NO_MARK) ? " Couldn't mark this file as downloaded from the internet." : "");
     }
 }
 
@@ -518,7 +519,7 @@ void ui_download_frame(void) {
         plat_proc_exit_code(D.install, &code);
         plat_proc_free(D.install);
         D.install = NULL;
-        if (code) app_toast("winget stopped before it installed %s (code %lu).", D.install_name, (unsigned long)code);
+        if (code) app_toast(W_INSTALLER " stopped before it installed %s (code %lu).", D.install_name, (unsigned long)code);
         else app_toast("%s is installed. Downloads waiting for it start in a few seconds.", D.install_name);
     }
 }
@@ -658,14 +659,13 @@ static unsigned wait_install(void *arg) {
     return 0;
 }
 
-static void install(const char *name, const wchar_t *id) {
-    if (D.install) { app_toast("winget is installing %s. Wait until it finishes.", D.install_name); return; }
+static void install(const char *name, PlatTool tool) {
+    if (D.install) { app_toast(W_INSTALLER " is installing %s. Wait until it finishes.", D.install_name); return; }
     wchar_t cmd[256];
-    swprintf(cmd, 256, L"winget.exe install --exact --id %ls --source winget", id);
     PlatProcSpec spec = { .cmdline = cmd, .flags = PLAT_PROC_NEW_CONSOLE };
-    PlatProc *p = plat_proc_start(&spec);
+    PlatProc *p = plat_launch_install_command(tool, cmd, 256) ? plat_proc_start(&spec) : NULL;
     if (!p) {
-        plat_ui_shell_open(L"open", !wcscmp(id, L"aria2.aria2") ? L"https://aria2.github.io/" : L"https://github.com/yt-dlp/yt-dlp#installation",
+        plat_ui_shell_open(L"open", tool == PLAT_TOOL_ARIA2 ? L"https://aria2.github.io/" : L"https://github.com/yt-dlp/yt-dlp#installation",
                            NULL, NULL, false);
         return;
     }
@@ -673,7 +673,7 @@ static void install(const char *name, const wchar_t *id) {
     D.install_name = name;
     plat_atomic_set(&D.install_done, 0);
     plat_thread_detach(wait_install, p);
-    app_toast("winget is installing %s in its own window. Answer any questions there.", name);
+    app_toast(W_INSTALLER " is installing %s in its own window. Answer any questions there.", name);
 }
 
 /* ---- commands ------------------------------------------------------------------------------------------------- */
@@ -759,7 +759,7 @@ static bool any_waits_for(uint32_t tool) {
     return false;
 }
 
-static void banner(const char *msg, BareId id, const char *button, const char *name, const wchar_t *pkg) {
+static void banner(const char *msg, BareId id, const char *button, const char *name, PlatTool pkg) {
     bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER, .pad = { 8, 12, 8, 12 }, .radius = L.liquid ? 12.0f : 4.0f,
              .color = L.accent_soft, .a11y = { .role = BARE_ROLE_TEXT, .label = msg }) {
         ui_icon(IC_INFO, 16, L.accent);
@@ -816,11 +816,11 @@ static void toolbar(void) {
         if (ui_icon_button(BARE_ID("dl_limits"), IC_SPEED, true, "Speed limits and downloads at the same time").clicked) ui_cmd(UC_DL_LIMITS, active_tab());
     }
     if (D.have_all && !(D.all.flags & REMOTE_DLT_ARIA2) && any_waits_for(REMOTE_DLT_ARIA2))
-        banner("Files, torrents and magnet links need aria2. Install it with winget, and the downloads start.",
-               BARE_ID("dl_get_aria2"), "Install aria2", "aria2", L"aria2.aria2");
+        banner("Files, torrents and magnet links need aria2. Install it, and the downloads start.",
+               BARE_ID("dl_get_aria2"), "Install aria2", "aria2", PLAT_TOOL_ARIA2);
     else if (D.have_all && !(D.all.flags & REMOTE_DLT_YTDLP) && any_waits_for(REMOTE_DLT_YTDLP))
-        banner("Video pages need yt-dlp. Install it with winget, and the downloads start.", BARE_ID("dl_get_ytdlp"),
-               "Install yt-dlp", "yt-dlp", L"yt-dlp.yt-dlp");
+        banner("Video pages need yt-dlp. Install it, and the downloads start.", BARE_ID("dl_get_ytdlp"),
+               "Install yt-dlp", "yt-dlp", PLAT_TOOL_YTDLP);
     else if (D.have_all && D.all.error[0] && any_waits_for(REMOTE_DLT_ARIA2)) {
         bare_row(.width = BARE_GROW, .pad = { 0, 12, 4, 12 }) { text(D.all.error, L.danger, 0); }
     }
@@ -1037,7 +1037,8 @@ static void general(const RemoteDlEvent *e) {
     if (e->limit) { fmt_speed(e->limit, a, sizeof a); kv("Speed limit", a, L.text); }
     if (e->send_to[0]) kv("Send to", ui_net_peer_name(e->send_to), L.text);
     if (e->state == REMOTE_DL_FINISHED || e->state == REMOTE_DL_SEEDING)
-        kv("Mark", (e->flags & REMOTE_DLF_NO_MARK) ? "Windows couldn't mark this file as downloaded from the internet." :
+        kv("Mark", (e->flags & REMOTE_DLF_NO_MARK) ? "Couldn't mark this file as downloaded from the internet." :
+                   PLAT_ROOT_LEN == 1 ? "The files are marked as downloaded from the internet." :
                    "Windows marked the files as downloaded from the internet and asks before it runs them.", L.text);
     if (e->error[0]) kv("Error", e->error, L.danger);
 }
@@ -1361,8 +1362,8 @@ void ui_download_workspace(void) {
         return;
     }
     bare_column(.id = BARE_ID("dl_ws"), .width = BARE_GROW, .height = BARE_GROW, .radius = L.radius, .clip = true,
-                .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.hairline,
-                .shadow = L.float_shadow, .animate = L.panel_anim, .pad = { 6, 4, 4, 4 },
+                .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.panel_edge,
+                .shadow = L.panel_shadow, .animate = L.panel_anim, .pad = { 6, 4, 4, 4 },
                 .a11y = { .role = BARE_ROLE_PANE, .label = T_TAB }) {
         workspace_body();
     }
@@ -1426,7 +1427,7 @@ static bool escape;
                .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110))                                                     \
         bare_column(.id = BARE_ID(idv), .width = (w), .padding = 22, .gap = 10, .radius = L.liquid ? 26.0f : 8.0f,   \
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },                                            \
-                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,      \
+                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,      \
                     .shadow = L.float_shadow, .animate = L.ui)
 
 static void title_row(uint32_t glyph, const char *t) {
@@ -1706,7 +1707,7 @@ static void remove_sheet(void) {
         snprintf(line, sizeof line, "Remove \"%s\" from the list?%s", e->name[0] ? e->name : e->url,
                  e->state == REMOTE_DL_FINISHED ? "" : " The download stops, and the part already on disk stays.");
         para(line, L.muted);
-        if (can_delete) check_row(BARE_ID("dl_rm_files"), "Also put the downloaded files in the Recycle Bin", &S.audio);
+        if (can_delete) check_row(BARE_ID("dl_rm_files"), "Also put the downloaded files in the " W_BIN, &S.audio);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             bool cancel = ui_button(BARE_ID("dl_rm_cancel"), 0, "Cancel", true, false).clicked;
             bool ok = ui_button(BARE_ID("dl_rm_ok"), IC_DELETE, "Remove", true, true).clicked;

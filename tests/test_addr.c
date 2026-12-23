@@ -58,6 +58,7 @@ TEST(existing_paths_navigate_or_open) {
     CHECK(r.kind == ADDR_FOLDER);
     CHECK_WSTR(r.path, want);
 
+#ifdef _WIN32
     addr_classify(L"%SystemRoot%", NULL, &r);                         /* environment variables */
     CHECK(r.kind == ADDR_FOLDER);
     wchar_t sysroot[MAX_PATH];
@@ -86,6 +87,22 @@ TEST(existing_paths_navigate_or_open) {
     addr_classify(L"C:/Windows/", NULL, &r);
     CHECK(r.kind == ADDR_FOLDER);
     CHECK(_wcsicmp(r.path, L"C:\\Windows") == 0);
+#else
+    addr_classify(L"$HOME", NULL, &r);
+    CHECK(r.kind == ADDR_FOLDER);
+    addr_classify(L"~", NULL, &r);
+    CHECK(r.kind == ADDR_FOLDER);
+    addr_classify(L"/", NULL, &r);
+    CHECK(r.kind == ADDR_FOLDER);
+    CHECK_WSTR(r.path, L"/");
+    addr_classify(L"NESTED/DEEPER/", cwd, &r);                       /* the capitals count */
+    CHECK(r.kind == ADDR_UNRESOLVED && r.looks_like_path);
+    fx_dir(L"Projects/cost $HOME?");                                 /* a name on the disk wins over a variable */
+    fx_path(want, L"Projects/cost $HOME?");
+    addr_classify(L"cost $HOME?", cwd, &r);
+    CHECK(r.kind == ADDR_FOLDER);
+    CHECK_WSTR(r.path, want);
+#endif
 }
 
 TEST(existing_paths_win_over_command_names) {
@@ -97,6 +114,7 @@ TEST(existing_paths_win_over_command_names) {
     CHECK(r.kind == ADDR_CMD);
 }
 
+#ifdef _WIN32
 TEST(cmd_forms) {
     addr_classify(L"cmd.exe", cwd, &r);
     CHECK(r.kind == ADDR_CMD);
@@ -121,7 +139,28 @@ TEST(cmd_forms) {
     addr_classify(L">", cwd, &r);
     CHECK(r.kind == ADDR_CMD);
 }
+#else
+TEST(cmd_forms) {
+    AddrLaunch l;
+    addr_classify(L"bash", cwd, &r);
+    CHECK(r.kind == ADDR_CMD);
+    CHECK(addr_build(&r, cwd, &l) && l.console && l.app[0] == L'/');
+    CHECK_WSTR(l.workdir, cwd);
+    addr_classify(L"sh -c 'ls | wc -l'", cwd, &r);
+    CHECK(r.kind == ADDR_EXEC);
+    CHECK_WSTR(r.args, L"-c 'ls | wc -l'");
+    CHECK(addr_build(&r, cwd, &l) && l.console);                      /* no window of its own: in a terminal */
+    CHECK(wcsstr(l.cmdline, L"sh' -c 'ls | wc -l'\nexec /") != NULL);
+    addr_classify(L">git log --format=\"%h x\"", cwd, &r);
+    CHECK(r.kind == ADDR_CMD_PREFIX);
+    CHECK(addr_build(&r, cwd, &l) && l.console);
+    CHECK(wcsstr(l.cmdline, L" -c \"git log --format=\\\"%h x\\\"\nexec /") != NULL);
+    addr_classify(L">", cwd, &r);
+    CHECK(r.kind == ADDR_CMD);
+}
+#endif
 
+#ifdef _WIN32
 TEST(programs_resolve_with_arguments) {
     addr_classify(L"notepad notes.txt", cwd, &r);
     CHECK(r.kind == ADDR_EXEC);
@@ -139,6 +178,22 @@ TEST(programs_resolve_with_arguments) {
     CHECK(r.kind == ADDR_EXEC && r.script);
     CHECK_WSTR(r.args, L"one two");
 }
+#else
+TEST(programs_resolve_with_arguments) {
+    addr_classify(L"sleep notes.txt", cwd, &r);
+    CHECK(r.kind == ADDR_EXEC && wcsstr(r.path, L"/sleep"));
+    CHECK_WSTR(r.args, L"notes.txt");
+    wchar_t p[MAX_PATH * 2];
+    fx_path(p, L"run me.bat");
+    addr_classify(L"\"../run me.bat\" one two", cwd, &r);              /* no permission to run it */
+    CHECK(r.kind == ADDR_UNRESOLVED);
+    CHECK(chmod(wx(p), 0755) == 0);
+    addr_classify(L"\"../run me.bat\" one two", cwd, &r);
+    CHECK(r.kind == ADDR_EXEC);
+    CHECK_WSTR(r.path, p);
+    CHECK_WSTR(r.args, L"one two");
+}
+#endif
 
 TEST(protocols_and_shell_targets_go_to_the_shell) {
     addr_classify(L"ms-settings:display", cwd, &r);
@@ -150,8 +205,10 @@ TEST(protocols_and_shell_targets_go_to_the_shell) {
     CHECK(r.kind == ADDR_SHELL);
     addr_classify(L"https://example.com/a b", NULL, &r);
     CHECK(r.kind == ADDR_SHELL);
+    #ifdef _WIN32
     addr_classify(L"C:", NULL, &r);                                   /* a drive is not a scheme */
     CHECK(r.kind == ADDR_FOLDER);
+#endif
 }
 
 TEST(misspelled_paths_and_text_never_run) {
@@ -176,12 +233,13 @@ TEST(virtual_locations_have_no_working_folder) {
     CHECK(!addr_build(&r, NULL, &l));
     addr_classify(L">dir", NULL, &r);
     CHECK(r.needs_folder);
-    addr_classify(L"notepad", NULL, &r);
+    addr_classify(L"sort", NULL, &r);
     CHECK(r.kind == ADDR_EXEC && r.needs_folder);
     addr_classify(L"nested", NULL, &r);                               /* relative needs a folder too */
     CHECK(r.kind != ADDR_FOLDER);
 }
 
+#ifdef _WIN32
 TEST(unc_folders_go_through_pushd) {
     const wchar_t *unc = L"\\\\server\\share\\dir";
     AddrLaunch l;
@@ -199,6 +257,7 @@ TEST(unc_folders_go_through_pushd) {
     CHECK(addr_build(&r, unc, &l));
     CHECK(wcsstr(l.cmdline, L"& echo \"a&b\"\"") != NULL);
 }
+#endif
 
 TEST(ampersands_in_names_are_plain_characters) {
     wchar_t want[MAX_PATH * 2];
@@ -244,6 +303,7 @@ TEST(quoted_paths_and_trailing_spaces) {
     CHECK(r.kind == ADDR_UNRESOLVED && r.looks_like_path);
 }
 
+#ifdef _WIN32
 TEST(cmd_c_with_ampersands) {
     AddrLaunch l;
     addr_classify(L"cmd /c echo a & echo b", cwd, &r);             /* "&" stays with cmd, not the shell */
@@ -260,7 +320,9 @@ TEST(cmd_c_with_ampersands) {
     CHECK(r.kind == ADDR_CMD_TAIL && r.keep_open);
     CHECK_WSTR(r.args, L"/k dir & cd ..");
 }
+#endif
 
+#ifdef _WIN32
 TEST(unc_folder_with_spaces_and_ampersands) {
     const wchar_t *unc = L"\\\\server\\share\\my dir & more";
     AddrLaunch l;
@@ -275,6 +337,7 @@ TEST(unc_folder_with_spaces_and_ampersands) {
     CHECK(addr_build(&r, unc, &l));
     CHECK(wcsstr(l.cmdline, L"pushd \"\\\\server\\share\\my dir & more\"") != NULL);
 }
+#endif
 
 TEST(folder_suggestions) {
     wchar_t list[8][ADDR_MAX];
@@ -313,11 +376,17 @@ int main(void) {
     RUN(protocols_and_shell_targets_go_to_the_shell);
     RUN(misspelled_paths_and_text_never_run);
     RUN(virtual_locations_have_no_working_folder);
+#ifdef _WIN32
     RUN(unc_folders_go_through_pushd);
+#endif
     RUN(ampersands_in_names_are_plain_characters);
     RUN(quoted_paths_and_trailing_spaces);
+#ifdef _WIN32
     RUN(cmd_c_with_ampersands);
+#endif
+#ifdef _WIN32
     RUN(unc_folder_with_spaces_and_ampersands);
+#endif
     RUN(folder_suggestions);
     RUN(literal_program_arguments);
     fx_end();

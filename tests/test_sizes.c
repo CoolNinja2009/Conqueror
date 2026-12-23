@@ -2,6 +2,7 @@
  * subtree watcher, a move between two folders, invalidation of ancestors, automatic calculation off, places,
  * a folder that is gone, a rename, distinct roots, the bounded queue and the display text.
  * Fixtures and the state database are only under fixture_root. */
+#include "../src/words.h"
 #include "test.h"
 #include "sizes.h"
 #include "db.h"
@@ -206,6 +207,7 @@ TEST(auto_off) {
     sizes_set_auto(true);
 }
 
+#ifdef _WIN32
 TEST(places) {
     uint64_t t = now_ms();
     CHECK(sizes_place(L"\\\\server\\share\\x") == SIZE_PLACE_ON_DEMAND);
@@ -217,6 +219,12 @@ TEST(places) {
     SizeInfo s = sizes_get(1, 12345);
     CHECK(s.state == SIZE_NONE && s.why == SIZE_WHY_ON_DEMAND);
 }
+#else
+TEST(places) {
+    CHECK(sizes_place(fixture_root) == SIZE_PLACE_LOCAL);
+    CHECK(sizes_place(L"") == SIZE_PLACE_ON_DEMAND);
+}
+#endif
 
 TEST(gone_folder) {
     fx_dir(L"gone");
@@ -250,7 +258,7 @@ TEST(rename_keeps_total) {
 }
 
 TEST(distinct_roots) {
-    const wchar_t *p[] = { L"C:\\A", L"C:\\A\\B", L"C:\\A\\B\\c.txt", L"C:\\AB", L"c:\\a\\", L"C:\\A B" };
+    const wchar_t *p[] = { L"C:\\A", L"C:\\A\\B", L"C:\\A\\B\\c.txt", L"C:\\AB", L"C:\\A\\", L"C:\\A B" };
     bool keep[6];
     CHECK(sizes_distinct_roots(p, 6, keep) == 3);
     CHECK(keep[0] && !keep[1] && !keep[2] && keep[3] && !keep[4] && keep[5]);
@@ -297,7 +305,7 @@ TEST(text) {
     fmt_size(size, sizeof size, 1234567);
     snprintf(want, sizeof want, "Docs\n%s\nExact size: 1,234,567 bytes\n1 file, 2 folders\nCalculation time: 0.8 s\n"
              "Cached result. Choose Recalculate to update it.\nCounts every listed file inside. A file with several "
-             "hard links counts once for each name. Junction and symlink folders aren't followed or counted.", size);
+             "hard links counts once for each name. " W_LINK_FOLDERS " aren't followed or counted.", size);
     CHECK(!strcmp(out, want));
     s.recalculating = true;
     sizes_spoken_text(&s, out, sizeof out);

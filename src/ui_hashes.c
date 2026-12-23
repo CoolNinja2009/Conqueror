@@ -68,7 +68,7 @@ bool ui_hashes_run(const wchar_t *path) {
     close_sheet();
     H.path = w_dup(path);
     if (!H.path) return false;
-    u8_from_w(H.name, sizeof H.name, path_leaf(path), -1);
+    u8_for_view(H.name, sizeof H.name, path_leaf(path));
     H.size = st.size;
     H.pasted[0] = 0;
     H.copied_at = -10;
@@ -159,7 +159,7 @@ void ui_hashes_sheet(void) {
                .a11y = { .role = BARE_ROLE_DIALOG, .label = "Hashes" }, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("hash_sheet"), .width = 740, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1,
-                    .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             bare_row(.gap = 10, .align = BARE_CENTER) {
                 ui_icon(IC_LOCK, 18, L.accent);
                 bare_text("Hashes", .font = app.font, .size = 17, .weight = BARE_SEMIBOLD, .color = L.text, .shadow = L.text_shadow);

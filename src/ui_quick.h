@@ -14,6 +14,8 @@ bool ui_quick_keys(void);
 void ui_quick_sheet(void);
 /* Stops the sound, unloads the preview handler and stops a convert that runs (at exit). */
 void ui_quick_quit(void);
+/* The sheet shows a document of doc_preview.c, so the preview pane must not clear it. */
+bool ui_quick_shows_doc(void);
 /* UC_QUICK, UC_META, UC_IMAGE_CONVERT and UC_IMAGE_RESIZE. items: the items of the command (the selection when
  * there is no menu or path). */
 bool ui_quick_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t *const *items, int n);

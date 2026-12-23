@@ -1,9 +1,17 @@
-/* test.h: a tiny test runner and disposable fixtures under %TEMP%. */
+/* test.h: a tiny test runner and disposable fixtures under %TEMP%.
+ * On POSIX systems the build changes the \\ of a text in a test file to / (cmake/linux_tests.cmake), so that the paths fit. */
 #ifndef SPLORER_TEST_H
 #define SPLORER_TEST_H
 
 #ifdef _WIN32
 #include <windows.h>
+#define FX_SEP L"\\"
+#define FX_DOT L""       /* before a name that the test hides */
+#else
+#include "posix/win.h"
+#include <locale.h>
+#define FX_SEP L"/"
+#define FX_DOT L"."      /* a name with a dot is hidden */
 #endif
 #include <stdio.h>
 #include <string.h>
@@ -19,11 +27,10 @@ static int test_failures, test_checks;
 #define RUN(name) do { printf("%s\n", #name); name(); } while (0)
 #define TEST_EXIT() (printf("%d checks, %d failed\n", test_checks, test_failures), test_failures ? 1 : 0)
 
-#ifdef _WIN32
 static wchar_t fixture_root[MAX_PATH];
 
 static void fx_path(wchar_t *out, const wchar_t *rel) {
-    _snwprintf(out, MAX_PATH * 2, L"%ls\\%ls", fixture_root, rel);
+    _snwprintf(out, MAX_PATH * 2, L"%ls" FX_SEP L"%ls", fixture_root, rel);
 }
 static void fx_dir(const wchar_t *rel) { wchar_t p[MAX_PATH * 2]; fx_path(p, rel); CreateDirectoryW(p, NULL); }
 static void fx_file(const wchar_t *rel, const char *data) {
@@ -38,14 +45,14 @@ static void fx_file(const wchar_t *rel, const char *data) {
 
 static void fx_remove_tree(const wchar_t *dir) {
     wchar_t pat[MAX_PATH * 2];
-    _snwprintf(pat, MAX_PATH * 2, L"%ls\\*", dir);
+    _snwprintf(pat, MAX_PATH * 2, L"%ls" FX_SEP L"*", dir);
     WIN32_FIND_DATAW fd;
     HANDLE f = FindFirstFileW(pat, &fd);
     if (f != INVALID_HANDLE_VALUE) {
         do {
             if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
             wchar_t p[MAX_PATH * 2];
-            _snwprintf(p, MAX_PATH * 2, L"%ls\\%ls", dir, fd.cFileName);
+            _snwprintf(p, MAX_PATH * 2, L"%ls" FX_SEP L"%ls", dir, fd.cFileName);
             if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) fx_remove_tree(p);
             else { SetFileAttributesW(p, FILE_ATTRIBUTE_NORMAL); DeleteFileW(p); }
         } while (FindNextFileW(f, &fd));
@@ -56,6 +63,9 @@ static void fx_remove_tree(const wchar_t *dir) {
 
 /* A fresh fixture folder for this run: %TEMP%\Conqueror-<name>-<pid>. */
 static void fx_begin(const wchar_t *name) {
+#ifndef _WIN32
+    setlocale(LC_CTYPE, "C.UTF-8");      /* printf stops at wide text without it */
+#endif
     wchar_t tmp[MAX_PATH];
     GetTempPathW(MAX_PATH, tmp);
     _snwprintf(fixture_root, MAX_PATH, L"%lsConqueror-%ls-%lu", tmp, name, GetCurrentProcessId());
@@ -66,6 +76,5 @@ static void fx_begin(const wchar_t *name) {
     wcscpy(fixture_root, full);
 }
 static void fx_end(void) { fx_remove_tree(fixture_root); }
-#endif
 
 #endif

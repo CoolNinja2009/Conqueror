@@ -1,0 +1,14 @@
+# The Arch package. It takes the files that build.sh made: CONQUEROR_WORK=<work folder> makepkg -d
+pkgname=conqueror
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc="File manager with tabs, search and archives"
+arch=(x86_64 aarch64)
+license=(AGPL-3.0-or-later)
+depends=(glibc vulkan-icd-loader)
+optdepends=('vulkan-swrast: draw without a graphics driver' 'mpv: Conqueror Player' 'ffmpeg: video editor and posters' 'git: Git timeline' 'polkit: change files as administrator'
+            'fuse3: use large copies right away' 'xdg-utils: open links' 'shared-mime-info: names and pictures of file types')
+options=(!strip !debug)
+package() {
+    cp -a "$CONQUEROR_WORK/deb/usr" "$pkgdir/"
+}

@@ -10,6 +10,7 @@
 #include "util.h"
 #include "watch.h"
 #include "plat/plat.h"
+#include "plat/plat_pipe_client.h"
 #include "plat/plat_player_ipc.h"
 
 #define CONNECT_MS 10000       /* mpv has this long to open its pipe */
@@ -18,7 +19,7 @@
 typedef struct Player {
     PlatProc *process;         /* NULL in tests */
     const char *name;          /* "mpv" or "vlc", for watch history */
-    wchar_t pipe[96];
+    wchar_t pipe[PLAT_PIPE_MAX];
     wchar_t file[WATCH_PATH];
     PlatThread *thread;
     struct Player *next;
@@ -54,16 +55,20 @@ bool player_find_mpv(wchar_t *out, int cap) {
     wchar_t exe[PLAT_PATH_MAX * 2], dir[PLAT_PATH_MAX * 2];
     if (plat_exe_path(exe, countof(exe)) > 0 && path_parent(exe, dir, countof(dir))) {
         /* our own player (libmpv in a Conqueror window), when it was installed with its libmpv */
+#ifndef _WIN32
+        /* the packages of the system bring libmpv */
+        if (path_join(out, cap, dir, L"ConquerorPlayer") && is_file(out) && plat_lib_present(L"libmpv.so.2")) return true;
+#endif
         wchar_t dll[PLAT_PATH_MAX * 2];
-        if (path_join(out, cap, dir, L"ConquerorPlayer.exe") && is_file(out) &&
+        if (path_join(out, cap, dir, L"ConquerorPlayer" PLAT_EXE) && is_file(out) &&
             ((path_join(dll, countof(dll), dir, L"libmpv-2.dll") && is_file(dll)) ||
-             (path_join(dll, countof(dll), dir, L"mpv\\libmpv-2.dll") && is_file(dll))))
+             (path_join(dll, countof(dll), dir, L"mpv" PLAT_SEPW L"libmpv-2.dll") && is_file(dll))))
             return true;
-        static const wchar_t *const beside[] = { L"mpv.exe", L"mpv\\mpv.exe" };
+        static const wchar_t *const beside[] = { L"mpv" PLAT_EXE, L"mpv" PLAT_SEPW L"mpv" PLAT_EXE };
         for (int i = 0; i < countof(beside); i++)
             if (path_join(out, cap, dir, beside[i]) && is_file(out)) return true;
     }
-    if (plat_search_path(NULL, L"mpv.exe", NULL, out, cap) > 0 && is_file(out)) return true;
+    if (plat_search_path(NULL, L"mpv" PLAT_EXE, NULL, out, cap) > 0 && is_file(out)) return true;
     /* winget installs mpv as a portable app with a link in its Links folder, which joins PATH only for programs
      * started after it */
     static const wchar_t *const links[] = { L"%LOCALAPPDATA%\\Microsoft\\WinGet\\Links\\mpv.exe",
@@ -106,11 +111,21 @@ static bool has_libvlc(const wchar_t *dir) {
     return dir[0] && path_join(dll, WATCH_PATH, dir, L"libvlc.dll") && is_file(dll);
 }
 
+bool player_has_vlc(void) {
+#ifdef _WIN32
+    return true;
+#else
+    wchar_t dir[WATCH_PATH], helper[WATCH_PATH];
+    return plat_env_get(L"CONQUEROR_VLC_HELPER", helper, WATCH_PATH) > 0 ||
+           (app_dir(dir, WATCH_PATH) && path_join(helper, WATCH_PATH, dir, L"ConquerorVLC") && is_file(helper));
+#endif
+}
+
 bool player_find_vlc(wchar_t *helper, int hcap, wchar_t *vlc_dir, int dcap) {
     wchar_t dir[WATCH_PATH];
     if (!app_dir(dir, WATCH_PATH)) return false;
     if (!(plat_env_get(L"CONQUEROR_VLC_HELPER", helper, hcap) > 0 && is_file(helper)) &&
-        !(path_join(helper, hcap, dir, L"ConquerorVLC.exe") && is_file(helper)))
+        !(path_join(helper, hcap, dir, L"ConquerorVLC" PLAT_EXE) && is_file(helper)))
         return false;
     /* LibVLC: the copy shipped in our vlc folder, CONQUEROR_VLC_DIR, then an installed VLC */
     if (path_join(vlc_dir, dcap, dir, L"vlc") && has_libvlc(vlc_dir)) return true;
@@ -131,13 +146,13 @@ PlayerKind player_preferred(void) {
 
 PlayerKind player_default_app(const wchar_t *path) {
     const wchar_t *ext = path ? wcsrchr(path, L'.') : NULL;
-    if (!ext || wcschr(ext, L'\\')) return PLAYER_PREFERRED;
+    if (!ext || wcschr(ext, PLAT_SEP)) return PLAYER_PREFERRED;
     wchar_t exe[PLAT_PATH_MAX];
     if (!plat_player_open_with(ext, exe, PLAT_PATH_MAX)) return PLAYER_PREFERRED;
-    const wchar_t *leaf = wcsrchr(exe, L'\\');
+    const wchar_t *leaf = wcsrchr(exe, PLAT_SEP);
     leaf = leaf ? leaf + 1 : exe;
-    if (!_wcsicmp(leaf, L"vlc.exe") || !_wcsicmp(leaf, L"ConquerorVLC.exe")) return PLAYER_VLC;
-    if (!_wcsicmp(leaf, L"mpv.exe") || !_wcsicmp(leaf, L"mpv.com") || !_wcsicmp(leaf, L"ConquerorPlayer.exe")) return PLAYER_MPV;
+    if (!_wcsicmp(leaf, L"vlc" PLAT_EXE) || !_wcsicmp(leaf, L"ConquerorVLC" PLAT_EXE)) return PLAYER_VLC;
+    if (!_wcsicmp(leaf, L"mpv" PLAT_EXE) || !_wcsicmp(leaf, L"mpv.com") || !_wcsicmp(leaf, L"ConquerorPlayer" PLAT_EXE)) return PLAYER_MPV;
     return PLAYER_PREFERRED;
 }
 
@@ -145,7 +160,7 @@ PlayerKind player_default_app(const wchar_t *path) {
 static void ext_of(const wchar_t *path, char *out, int cap) {
     out[0] = 0;
     const wchar_t *ext = path ? wcsrchr(path, L'.') : NULL;
-    if (!ext || wcschr(ext, L'\\') || wcschr(ext, L'/')) return;
+    if (!ext || wcschr(ext, PLAT_SEP) || wcschr(ext, L'/')) return;
     int n = 0;
     for (const wchar_t *p = ext + 1; *p; p++) {
         if (n + 1 >= cap || *p > 127) { out[0] = 0; return; }
@@ -311,7 +326,7 @@ static void begin(Track *t, const wchar_t *path) {
 }
 
 static bool same_path(const Track *t, const wchar_t *p) {
-    return t->have_key && plat_equal_ci(t->key.path, -1, p, -1);
+    return t->have_key && plat_path_equal(t->key.path, -1, p, -1);
 }
 
 /* One message from mpv. False: stop following. */
@@ -325,7 +340,7 @@ static bool handle(Track *t, const char *msg, const wchar_t *dir) {
             wchar_t p[WATCH_PATH], full[WATCH_PATH];
             if (!jwstr(data, p, WATCH_PATH)) return true;
             /* mpv gives the path as it was opened; a relative one is against its working folder */
-            if (!(p[0] && p[1] == L':') && !(p[0] == L'\\' && p[1] == L'\\') && dir[0]) {
+            if (!plat_has_root(p) && dir[0]) {
                 wchar_t joined[WATCH_PATH];
                 if (path_join(joined, WATCH_PATH, dir, p)) wcscpy(p, joined);
             }
@@ -510,8 +525,10 @@ PlayerResult player_play(const wchar_t *path, int64_t start_ms, PlayerKind kind)
     pl->name = vlc ? "vlc" : "mpv";
     uint8_t r[16];
     if (!plat_random(r, sizeof r)) { free(pl); return PLAYER_FAILED; }
-    int n = swprintf(pl->pipe, countof(pl->pipe), L"\\\\.\\pipe\\conqueror-%hs-", pl->name);
-    for (int i = 0; i < 16; i++) n += swprintf(pl->pipe + n, countof(pl->pipe) - (size_t)n, L"%02x", r[i]);
+    wchar_t leaf[64];
+    int n = swprintf(leaf, countof(leaf), L"conqueror-%hs-", pl->name);
+    for (int i = 0; i < 16; i++) n += swprintf(leaf + n, countof(leaf) - (size_t)n, L"%02x", r[i]);
+    if (!plat_pipe_name(leaf, pl->pipe, countof(pl->pipe))) { free(pl); return PLAYER_FAILED; }
     wcsncpy(pl->file, path, WATCH_PATH - 1);
 
     size_t cap = WATCH_PATH * 3 + 512;

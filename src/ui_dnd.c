@@ -240,11 +240,11 @@ static void link_drop(wchar_t *const *paths, int count, const wchar_t *dir) {
         if (e) err = e;
         else made++;
     }
-    if (made && !err) app_toast(made == 1 ? "Created a shortcut" : "Created %d shortcuts", made);
-    else if (made) app_toast("Created %d shortcuts. Some couldn't be created (error %lu).", made, (unsigned long)err);
-    else app_toast("Couldn't create the shortcut (error %lu).", (unsigned long)err);
+    if (made && !err) app_toast(made == 1 ? "Created a " W_SHORTCUT : "Created %d " W_SHORTCUT "s", made);
+    else if (made) app_toast("Created %d " W_SHORTCUT "s. Some couldn't be created (" W_ERROR " %lu).", made, (unsigned long)err);
+    else app_toast("Couldn't create the " W_SHORTCUT " (" W_ERROR " %lu).", (unsigned long)err);
     for (int i = 0; i < app.tab_count; i++)
-        if (app.tabs[i]->kind == LOC_DIR && app.tabs[i]->path && !_wcsicmp(app.tabs[i]->path, dir)) tab_reload(app.tabs[i], false);
+        if (app.tabs[i]->kind == LOC_DIR && app.tabs[i]->path && !plat_path_cmp(app.tabs[i]->path, dir)) tab_reload(app.tabs[i], false);
 }
 
 /* A web link in plain text: one line that starts with a scheme such as "https://". */
@@ -281,7 +281,7 @@ static void text_drop(const wchar_t *text, bool url, const wchar_t *dir) {
             base[n] = 0;
         }
         for (wchar_t *p = base; *p; p++)
-            if (wcschr(L"<>:\"/\\|?*", *p)) *p = L'_';
+            if (wcschr(L"<>:\"/" PLAT_SEPW L"|?*", *p)) *p = L'_';
     }
     if (!free_file_name(dir, base, url ? L".url" : L".txt", name, (int)countof(name))) {
         app_toast("Couldn't find a free name for the file.");
@@ -303,14 +303,14 @@ static void text_drop(const wchar_t *text, bool url, const wchar_t *dir) {
     char leaf[NAME_MAX_U8];
     u8_from_w(leaf, sizeof leaf, name, -1);
     if (err) {
-        app_toast("Couldn't save \"%s\" (error %lu).", leaf, (unsigned long)err);
+        app_toast("Couldn't save \"%s\" (" W_ERROR " %lu).", leaf, (unsigned long)err);
         return;
     }
     wchar_t full[ADDR_MAX];
     if (path_join(full, ADDR_MAX, dir, name)) ui_undo_new_file(full, leaf);
     app_toast(url ? "Saved the link as \"%s\"" : "Saved the text as \"%s\"", leaf);
     for (int i = 0; i < app.tab_count; i++)
-        if (app.tabs[i]->kind == LOC_DIR && app.tabs[i]->path && !_wcsicmp(app.tabs[i]->path, dir)) {
+        if (app.tabs[i]->kind == LOC_DIR && app.tabs[i]->path && !plat_path_cmp(app.tabs[i]->path, dir)) {
             tab_reload(app.tabs[i], false);
             if (i == app.active) tab_select_soon(app.tabs[i], leaf);
         }
@@ -324,16 +324,16 @@ static void pin_drop(wchar_t *const *paths, int count, int at) {
 static bool same_volume(const wchar_t *a, const wchar_t *b) {
     wchar_t va[PLAT_PATH_MAX], vb[PLAT_PATH_MAX];
     if (!plat_volume_root(a, va, PLAT_PATH_MAX) || !plat_volume_root(b, vb, PLAT_PATH_MAX)) return false;
-    return _wcsicmp(va, vb) == 0;
+    return plat_path_cmp(va, vb) == 0;
 }
 
 static bool parent_is(const wchar_t *path, const wchar_t *dir) {
     wchar_t parent[ADDR_MAX];
     if (!path_parent(path, parent, ADDR_MAX)) return false;
     size_t na = wcslen(parent), nb = wcslen(dir);
-    while (na > 3 && parent[na - 1] == L'\\') na--;
-    while (nb > 3 && dir[nb - 1] == L'\\') nb--;
-    return na == nb && !_wcsnicmp(parent, dir, na);
+    while (na > PLAT_ROOT_LEN && parent[na - 1] == PLAT_SEP) na--;
+    while (nb > PLAT_ROOT_LEN && dir[nb - 1] == PLAT_SEP) nb--;
+    return na == nb && !plat_path_ncmp(parent, dir, na);
 }
 
 /* Shortcuts can go in this folder: a folder on this PC, not in an archive, and not of archive entries. */
@@ -408,7 +408,7 @@ static void open_with_drop(const wchar_t *program, wchar_t *const *paths, int co
     wchar_t workdir[ADDR_MAX];
     bool has_dir = path_parent(program, workdir, countof(workdir));
     if (!plat_shell_run(program, args, has_dir ? workdir : NULL))
-        app_toast("Couldn't open these files with the app (error %lu).", (unsigned long)plat_last_error());
+        app_toast("Couldn't open these files with the app (" W_ERROR " %lu).", (unsigned long)plat_last_error());
     free(args);
 }
 
@@ -464,7 +464,7 @@ static void describe(PlatDragData *data) {
     if (D.effect != PLAT_DROP_NONE && D.hot_pin) {
         plat_dnd_describe(data, PLAT_DROP_IMAGE_LINK, L"Pin to sidebar", NULL);
     } else if (D.effect != PLAT_DROP_NONE && D.hot_bin) {
-        plat_dnd_describe(data, PLAT_DROP_IMAGE_MOVE, L"Move to %1", L"Recycle Bin");
+        plat_dnd_describe(data, PLAT_DROP_IMAGE_MOVE, L"Move to %1", W_WIDE(W_BIN));
     } else if (D.refusal == REFUSE_PIN) {
         plat_dnd_describe(data, PLAT_DROP_IMAGE_NONE, L"Only folders can be pinned", NULL);
     } else if (D.effect != PLAT_DROP_NONE && D.hot_peer) {
@@ -476,7 +476,7 @@ static void describe(PlatDragData *data) {
     } else if (D.effect != PLAT_DROP_NONE) {
         PlatDropImage image = D.hot_execute || D.effect == PLAT_DROP_LINK ? PLAT_DROP_IMAGE_LINK
                             : D.effect == PLAT_DROP_MOVE ? PLAT_DROP_IMAGE_MOVE : PLAT_DROP_IMAGE_COPY;
-        const wchar_t *msg = D.hot_execute ? L"Open with %1" : D.effect == PLAT_DROP_LINK ? L"Create shortcut in %1"
+        const wchar_t *msg = D.hot_execute ? L"Open with %1" : D.effect == PLAT_DROP_LINK ? L"Create " W_WIDE(W_SHORTCUT) L" in %1"
                            : D.effect == PLAT_DROP_MOVE ? L"Move to %1" : L"Copy to %1";
         const wchar_t *name = path_is_root(D.hot_dir) ? D.hot_dir : path_leaf(D.hot_dir);
         plat_dnd_describe(data, image, msg, name);
@@ -576,7 +576,7 @@ static uint32_t dt_drop_at(uint32_t ks, int x, int y, uint32_t allowed) {
             uint32_t can = D.allowed & (PLAT_DROP_COPY | PLAT_DROP_MOVE);
             if (ui_arc_in_archive(D.hot_dir)) can &= PLAT_DROP_COPY;
             if (links_ok(D.hot_dir)) can |= PLAT_DROP_LINK;
-            static const wchar_t *const labels[4] = { L"Move here", L"Copy here", L"Create shortcuts here", L"Cancel" };
+            static const wchar_t *const labels[4] = { L"Move here", L"Copy here", L"Create " W_WIDE(W_SHORTCUT) L"s here", L"Cancel" };
             e = plat_dnd_choose(x, y, can, e, labels);
             D.effect = e;
         }
@@ -789,7 +789,7 @@ void ui_dnd_frame(void) {
             uint32_t can = D.allowed & (PLAT_DROP_COPY | PLAT_DROP_MOVE);
             if (D.from_arc || ui_arc_in_archive(D.hot_dir)) can &= PLAT_DROP_COPY;
             if (links_ok(D.hot_dir)) can |= PLAT_DROP_LINK;
-            static const wchar_t *const labels[4] = { L"Move here", L"Copy here", L"Create shortcuts here", L"Cancel" };
+            static const wchar_t *const labels[4] = { L"Move here", L"Copy here", L"Create " W_WIDE(W_SHORTCUT) L"s here", L"Cancel" };
             e = plat_dnd_choose(sx, sy, can, e, labels);
         }
         if (e != PLAT_DROP_NONE && D.hot_pin) {
@@ -820,6 +820,12 @@ void ui_dnd_frame(void) {
 
 void ui_dnd_after_frame(void) {
     if (!D.to_ole) return;
+#ifndef _WIN32
+    /* the drag loop draws nothing, and the frame without the label can still wait for the screen */
+    static int frames;
+    if (++frames < 3) { bare_wake(); return; }
+    frames = 0;
+#endif
     D.to_ole = false;
     zones_publish();
     drag_out();
@@ -843,7 +849,7 @@ void ui_dnd_overlay(void) {
         snprintf(label, sizeof label, "Pin to sidebar");
         glyph = IC_PIN;
     } else if (D.effect != PLAT_DROP_NONE && D.hot_bin) {
-        snprintf(label, sizeof label, "Move to Recycle Bin");
+        snprintf(label, sizeof label, "Move to " W_BIN);
         glyph = IC_DELETE;
     } else if (D.effect != PLAT_DROP_NONE) {
         dir_name(D.hot_dir, where, sizeof where);
@@ -852,7 +858,7 @@ void ui_dnd_overlay(void) {
             u8_from_w(dev, sizeof dev, D.hot_dir, -1);
             snprintf(label, sizeof label, "Send to %s", ui_net_peer_name(dev));
         } else if (D.hot_execute) snprintf(label, sizeof label, "Open with %s", where);
-        else if (D.effect == PLAT_DROP_LINK) snprintf(label, sizeof label, "Create shortcut in %s", where);
+        else if (D.effect == PLAT_DROP_LINK) snprintf(label, sizeof label, "Create " W_SHORTCUT " in %s", where);
         else snprintf(label, sizeof label, "%s to %s", D.effect == PLAT_DROP_MOVE ? "Move" : "Copy", where);
         glyph = D.hot_peer ? IC_SHARE : D.hot_execute ? IC_DOC : D.effect == PLAT_DROP_LINK ? IC_LINK : D.effect == PLAT_DROP_MOVE ? IC_CUT : IC_COPY;
     } else if (D.refusal == REFUSE_ITSELF) {
@@ -872,7 +878,7 @@ void ui_dnd_overlay(void) {
         glyph = IC_INFO;
         tint = L.muted;
     } else if (D.refusal == REFUSE_LINK) {
-        snprintf(label, sizeof label, "Shortcuts can't be made here");
+        snprintf(label, sizeof label, W_SHORTCUTS " can't be made here");
         glyph = IC_INFO;
         tint = L.muted;
     } else {
@@ -884,7 +890,7 @@ void ui_dnd_overlay(void) {
     bare_column(.id = BARE_ID("dnd_ghost"), .position = BARE_ABSOLUTE, .x = x, .y = y, .padding = 10, .gap = 4,
                 .max_width = 320, .radius = L.liquid ? 14.0f : 6.0f, .passthrough = true,
                 .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_CLEAR : L.bar,
-                .border = 1, .border_color = L.hairline, .shadow = L.float_shadow) {
+                .border = 1, .border_color = L.edge, .shadow = L.float_shadow) {
         bare_row(.gap = 8, .align = BARE_CENTER) {
             ui_icon(D.count == 1 ? IC_DOC : IC_FOLDER, 14, L.muted);
             bare_text(what, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .ellipsis = true,

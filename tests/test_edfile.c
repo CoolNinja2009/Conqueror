@@ -11,10 +11,16 @@
  * "test_edfile --child-save <path> <seed>" is the child of the crash test: it saves two texts in turn, without
  * end, until the parent kills it. */
 #include "test.h"
+#ifndef _WIN32
+#include <sys/xattr.h>
+#endif
 #include "edfile.h"
 #include "edhex.h"
 
 #include <aclapi.h>
+#ifndef _WIN32
+#include <sys/xattr.h>
+#endif
 #include <stdlib.h>
 #undef small   /* rpcndr.h (through aclapi.h) defines it; the loader test uses the name */
 
@@ -690,14 +696,22 @@ TEST(locked_target) {
     EdLoad *r = edload_read(p, 0, NULL);
     CHECK(r != NULL);
     if (!r) return;
+#ifdef _WIN32
     HANDLE h = CreateFileW(p, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);   /* no sharing */
     CHECK(h != INVALID_HANDLE_VALUE);
+#else
+    CHECK(chmod(wx(fixture_root), 0555) == 0);       /* no right to make or replace a file */
+#endif
     Lines l = split(r->text, r->len);
     set_line(&l, 0, "changed");
     PlatErr err = 0;
     EdSave s = save_lines(p, &r->info, &l, false, &err, NULL);
     CHECK(s == ED_SAVE_FAILED && err != PLAT_ERR_SUCCESS);
+#ifdef _WIN32
     CloseHandle(h);
+#else
+    CHECK(chmod(wx(fixture_root), 0755) == 0);
+#endif
     CHECK(same_bytes(p, "original\n", 9));
     CHECK(tmp_files() == 0);
     lines_free(&l);
@@ -708,8 +722,13 @@ TEST(zone_identifier_survives) {
     wchar_t p[MAX_PATH * 2], s[MAX_PATH * 2];
     fx_path(p, L"downloaded.txt");
     CHECK(write_bytes(p, "from the internet\n", 18));
+#ifdef _WIN32
     _snwprintf(s, MAX_PATH * 2, L"%ls:Zone.Identifier", p);
     CHECK(write_bytes(s, "[ZoneTransfer]\r\nZoneId=3\r\n", 26));
+#else
+    (void)s;
+    CHECK(setxattr(wx(p), "user.xdg.origin.url", "https://example.com/", 20, 0) == 0);
+#endif
     CHECK(plat_zone_id(p) == 3);
     EdLoad *r = edload_read(p, 0, NULL);
     CHECK(r != NULL);
@@ -724,6 +743,7 @@ TEST(zone_identifier_survives) {
     edload_free(r);
 }
 
+#ifdef _WIN32
 /* The save keeps the hidden attribute, the creation time and the Zone.Identifier stream. */
 TEST(save_keeps_metadata) {
     wchar_t p[MAX_PATH * 2], s[MAX_PATH * 2];
@@ -773,6 +793,35 @@ TEST(save_keeps_metadata) {
     lines_free(&l);
     edload_free(r);
 }
+
+#else
+/* The save keeps the mode and the extended attributes, also the address of a download. A symbolic link stays a link. */
+TEST(save_keeps_metadata) {
+    wchar_t p[MAX_PATH * 2], ln[MAX_PATH * 2];
+    fx_path(p, L".hidden.txt");
+    fx_path(ln, L"link.txt");
+    CHECK(write_bytes(p, "hidden text\r\n", 13));
+    CHECK(chmod(wx(p), 0750) == 0);
+    CHECK(symlink(".hidden.txt", wx(ln)) == 0);
+    bool xattrs = setxattr(wx(p), "user.xdg.origin.url", "https://example.org/x", 21, 0) == 0;
+    CHECK(xattrs && plat_zone_id(p) == 3);
+    EdLoad *r = edload_read(ln, 0, NULL);
+    CHECK(r && r->info.kind == ED_KIND_TEXT && r->info.read_only == 0);
+    if (!r) return;
+    Lines l = split(r->text, r->len);
+    set_line(&l, 0, "hidden text, edited");
+    PlatErr err;
+    CHECK(save_lines(ln, &r->info, &l, false, &err, NULL) == ED_SAVE_OK);
+    CHECK(same_bytes(p, "hidden text, edited\r\n", 21));
+    struct stat st;
+    CHECK(lstat(wx(ln), &st) == 0 && S_ISLNK(st.st_mode));
+    CHECK(stat(wx(p), &st) == 0 && (st.st_mode & 07777) == 0750);
+    CHECK(plat_zone_id(p) == 3);
+    CHECK(tmp_files() == 0);
+    lines_free(&l);
+    edload_free(r);
+}
+#endif
 
 /* Another program (a virus scanner) has the file open with delete sharing during the save. ReplaceFileW then
  * renames the file away first ("<name>~RF<hex>.TMP"), and a crash at that time leaves no file at the path. The
@@ -1105,6 +1154,7 @@ TEST(fail_replace_removed_target) {
     case_end(&c);
 }
 
+#ifdef _WIN32
 TEST(fail_target_held_open) {
     Case c;
     CHECK(case_begin(&c, L"held", 4000));
@@ -1117,6 +1167,7 @@ TEST(fail_target_held_open) {
     case_intact(&c, "held open, after the close");
     case_end(&c);
 }
+#endif
 
 TEST(fail_stop_before_replace) {
     Case c;
@@ -1684,7 +1735,9 @@ int main(void) {
     RUN(fail_changed_on_disk);
     RUN(fail_replace_refused);
     RUN(fail_replace_removed_target);
+#ifdef _WIN32
     RUN(fail_target_held_open);
+#endif
     RUN(fail_stop_before_replace);
     RUN(crash_during_save);
     RUN(loader_tickets);

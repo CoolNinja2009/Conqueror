@@ -9,6 +9,7 @@
 #include "player.h"
 #include "util.h"
 #include "watch.h"
+#include "plat/plat_pipe_client.h"
 
 typedef struct Fake {
     wchar_t name[96];
@@ -49,7 +50,13 @@ static int fake_no;
 
 static void fake_start(Fake *f, const char **lines) {
     memset(f, 0, sizeof *f);
+#ifdef _WIN32
     _snwprintf(f->name, 96, L"\\\\.\\pipe\\conqueror-test-mpv-%lu-%d", GetCurrentProcessId(), ++fake_no);
+#else
+    wchar_t leaf[64];
+    swprintf(leaf, 64, L"conqueror-test-mpv-%u-%d", (unsigned)GetCurrentProcessId(), ++fake_no);
+    CHECK(plat_pipe_name(leaf, f->name, 96));
+#endif
     f->lines = lines;
     f->ready = CreateEventW(NULL, FALSE, FALSE, NULL);
     f->go = CreateEventW(NULL, FALSE, FALSE, NULL);
@@ -425,6 +432,7 @@ TEST(real_resume_after_rename_and_restart) {
     CHECK(watch_find(&key, &info) && info.position_ms >= resume + 1000 && info.position_ms < resume + 6000 && !info.completed);
 }
 
+#ifdef _WIN32
 TEST(finding_vlc) {
     /* the helper is built next to the tests; an empty vlc folder doesn't count, CONQUEROR_VLC_DIR does */
     wchar_t helper[MAX_PATH * 2], dir[MAX_PATH * 2], fake[MAX_PATH * 2];
@@ -443,6 +451,7 @@ TEST(finding_vlc) {
     }
     SetEnvironmentVariableW(L"CONQUEROR_VLC_DIR", had ? old : NULL);
 }
+#endif
 
 int main(void) {
     fx_begin(L"player");
@@ -460,7 +469,9 @@ int main(void) {
     RUN(audio_plays_without_watch_history);
     RUN(quitting_saves_and_returns);
     RUN(finding_mpv);
+#ifdef _WIN32
     RUN(finding_vlc);
+#endif
     RUN(real_mpv);
     RUN(real_vlc);
     RUN(real_resume_after_rename_and_restart);

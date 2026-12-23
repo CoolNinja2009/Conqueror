@@ -1,4 +1,5 @@
 /* quick.c: the rules of Quick look, of the metadata editor and of the batch image convert (see quick.h). */
+#include "plat/plat_text.h"
 #include "quick.h"
 #include "arcview.h"
 
@@ -13,7 +14,7 @@
 static const wchar_t *ext_of(const wchar_t *name) {
     const wchar_t *leaf = name;
     for (const wchar_t *p = name; *p; p++)
-        if (*p == L'\\' || *p == L'/') leaf = p + 1;
+        if (plat_is_sep(*p)) leaf = p + 1;
     const wchar_t *dot = wcsrchr(leaf, L'.');
     return dot && dot != leaf ? dot + 1 : L"";
 }
@@ -351,7 +352,7 @@ bool quick_out_path(const wchar_t *src, QkFormat f, bool (*exists)(const wchar_t
     if (!src || !out || cap < 8) return false;
     const wchar_t *leaf = src;
     for (const wchar_t *p = src; *p; p++)
-        if (*p == L'\\' || *p == L'/') leaf = p + 1;
+        if (plat_is_sep(*p)) leaf = p + 1;
     const wchar_t *dot = wcsrchr(leaf, L'.');
     if (dot == leaf) dot = NULL;
     size_t stem = dot ? (size_t)(dot - src) : wcslen(src);
@@ -366,7 +367,7 @@ bool quick_out_path(const wchar_t *src, QkFormat f, bool (*exists)(const wchar_t
         out[stem] = 0;
         wcscat(out, tail);
         if (ext[0]) { wcscat(out, L"."); wcscat(out, ext); }
-        if (_wcsicmp(out, src) == 0) continue;
+        if (plat_path_cmp(out, src) == 0) continue;
         if (exists && exists(out, ctx)) continue;
         return true;
     }

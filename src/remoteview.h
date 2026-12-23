@@ -50,6 +50,8 @@ FsListing *remoteview_listing(const wchar_t *path, const FsOptions *o);
 uint64_t remoteview_touch(const wchar_t *path);
 /* Lists the folder again (Refresh, or after a change made here). */
 void remoteview_refresh(const wchar_t *path);
+/* Something in this folder changed (a transfer, a new folder): lists it again when a tab showed it. */
+void remoteview_changed(const wchar_t *path);
 /* A path for a tab that opens a location without a folder: its home folder ("sftp://me@host" ->
  * "sftp://me@host/home/me"). False until the location is connected. */
 bool remoteview_home(const wchar_t *path, wchar_t *out, int cap);

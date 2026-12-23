@@ -32,13 +32,13 @@ void side_tree_set_wake(void (*fn)(void)) { wake_fn = fn; }
 /* The length of the path without the backslashes at its end (a drive root "C:\\" keeps its one). */
 static int trimmed_len(const wchar_t *p) {
     int n = (int)wcslen(p);
-    while (n > 3 && p[n - 1] == L'\\') n--;
+    while (n > PLAT_ROOT_LEN && p[n - 1] == PLAT_SEP) n--;
     return n;
 }
 
 static bool same_path(const wchar_t *a, const wchar_t *b) {
     int an = trimmed_len(a), bn = trimmed_len(b);
-    return plat_cmp_ci(a, an, b, bn) == 0;
+    return plat_path_equal(a, an, b, bn);
 }
 
 /* The caller holds the lock. */
@@ -91,7 +91,7 @@ static Kids *read_kids(const wchar_t *dir, bool *ok) {
     int cap = 64, n = 0;
     Temp *tmp = malloc((size_t)cap * sizeof *tmp);
     int dir_len = trimmed_len(dir);
-    bool root = dir_len > 0 && dir[dir_len - 1] == L'\\';   /* "C:\" already has its backslash */
+    bool root = dir_len > 0 && dir[dir_len - 1] == PLAT_SEP;   /* "C:\" already has its backslash */
     PlatDirEntry e;
     while (tmp && n < SIDE_TREE_MAX_KIDS && plat_dir_next(d, &e)) {
         if (!(e.attrs & PLAT_ATTR_DIRECTORY)) continue;
@@ -107,7 +107,7 @@ static Kids *read_kids(const wchar_t *dir, bool *ok) {
         if (!path) break;
         wmemcpy(path, dir, (size_t)dir_len);
         int at = dir_len;
-        if (!root) path[at++] = L'\\';
+        if (!root) path[at++] = PLAT_SEP;
         wmemcpy(path + at, e.name, (size_t)nl + 1);
         Temp *t = &tmp[n++];
         t->kid.path = path;

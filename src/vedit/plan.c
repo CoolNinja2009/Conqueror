@@ -499,7 +499,7 @@ static bool encode_args(const Enc1 *E, VeditEnc e, VeditPlan *p, Args *a, int *o
     const VeditSource *s0 = &l->sources[l->clips[0].source];
     const VeditEncInfo *info = vedit_enc_info(e);
     int n = l->nclips;
-    bool d3d12 = info->family == VEDIT_FAM_D3D12;
+    bool d3d12 = info->family == VEDIT_FAM_D3D12, vaapi = info->family == VEDIT_FAM_VAAPI;
 
     /* The size of the picture, step by step. */
     int w = s0->width, h = s0->height;
@@ -541,8 +541,8 @@ static bool encode_args(const Enc1 *E, VeditEnc e, VeditPlan *p, Args *a, int *o
         snprintf(t, sizeof t, "fade=t=out:st=%s:d=%s", st, t2);
         cat(vfx, (int)sizeof vfx, ",", t);
     }
-    /* Direct3D 12 takes frames in the memory of the card: the last filter copies them there. */
-    if (d3d12) cat(vfx, (int)sizeof vfx, ",", "format=nv12,hwupload");
+    /* Direct3D 12 and VAAPI take frames in the memory of the card: the last filter copies them there. */
+    if (d3d12 || vaapi) cat(vfx, (int)sizeof vfx, ",", "format=nv12,hwupload");
     if (speed != 1.0) { atempo_chain(t, sizeof t, speed); cat(afx, (int)sizeof afx, ",", t); }
     if (f->gain_db != 0.0) { fmt_num(t2, sizeof t2, f->gain_db); snprintf(t, sizeof t, "volume=%sdB", t2); cat(afx, (int)sizeof afx, ",", t); }
     if (f->fade_in_s > 0) { fmt_num(t2, sizeof t2, f->fade_in_s); snprintf(t, sizeof t, "afade=t=in:st=0:d=%s", t2); cat(afx, (int)sizeof afx, ",", t); }
@@ -557,6 +557,7 @@ static bool encode_args(const Enc1 *E, VeditEnc e, VeditPlan *p, Args *a, int *o
 
     /* The inputs. */
     a_common(a);
+    if (vaapi) { a_str(a, "-init_hw_device"); a_str(a, "vaapi=hw"); a_str(a, "-filter_hw_device"); a_str(a, "hw"); }
     if (d3d12) {
         char dev[48];
         if (E->caps->d3d12_adapter >= 0) snprintf(dev, sizeof dev, "d3d12va=hw:%d", E->caps->d3d12_adapter);
@@ -571,7 +572,7 @@ static bool encode_args(const Enc1 *E, VeditEnc e, VeditPlan *p, Args *a, int *o
         char ss[48], tt[48];
         int64_t start = c->in_us - s->start_us - 500;
         a_str(a, "-protocol_whitelist"); a_str(a, "file");
-        if (E->hwdec && decode_on_gpu(s)) { a_str(a, "-hwaccel"); a_str(a, "d3d11va"); }
+        if (E->hwdec && decode_on_gpu(s)) { a_str(a, "-hwaccel"); a_str(a, VEDIT_HWDEC); }
         if (start > 0) { fmt_s(ss, sizeof ss, start); a_str(a, "-ss"); a_str(a, ss); }
         fmt_s(tt, sizeof tt, c->out_us - c->in_us);
         a_str(a, "-t"); a_str(a, tt);
@@ -668,6 +669,9 @@ static bool encode_args(const Enc1 *E, VeditEnc e, VeditPlan *p, Args *a, int *o
         break;
     case VEDIT_FAM_D3D12:
         a_str(a, "-rc_mode"); a_str(a, "VBR");
+        a_str(a, "-b:v"); a_str(a, x); a_str(a, "-maxrate"); a_str(a, x2); a_str(a, "-bufsize"); a_str(a, x3);
+        break;
+    case VEDIT_FAM_VAAPI:        /* the driver takes the kind of rate control that it has */
         a_str(a, "-b:v"); a_str(a, x); a_str(a, "-maxrate"); a_str(a, x2); a_str(a, "-bufsize"); a_str(a, x3);
         break;
     case VEDIT_FAM_MF_HW:

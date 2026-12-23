@@ -118,6 +118,8 @@ void ui_commands_init(void);
 /* Runs a command. argv: the words after the command and its subcommand (from the ":" line), or NULL. paths: the
  * items of a menu (NULL: the PATH words of argv, else the selection). Shows a message and returns false when the
  * command can't run here. */
+/* False for a command that this system does not have ("Show more options" and Command Prompt on Linux). */
+bool ui_cmd_here(int id);
 bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t *const *paths, int n);
 static inline bool ui_cmd(int id, Tab *t) { return ui_cmd_run(id, t, NULL, 0, NULL, 0); }
 static inline bool ui_cmd_on(int id, Tab *t, const wchar_t *const *paths, int n) {

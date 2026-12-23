@@ -45,12 +45,17 @@ static void hello(CleanModel *m) {
     clean_feed(m, h, sizeof h - 1);
 }
 
+#ifdef _WIN32
+#define ODD_CASE "c:\\\\DATA\\\\Cache"
+#else
+#define ODD_CASE "/C/Data/cache"
+#endif
 TEST(marks_and_sums) {
     TreeNode n[7];
     TreeSnap s = snap(n);
     CleanModel m;
     hello(&m);
-    add(&m, "a", "c:\\\\DATA\\\\Cache", 100, "safe", "surface");
+    add(&m, "a", ODD_CASE, 100, "safe", "surface");
     add(&m, "b", "C:\\\\Data\\\\Work\\\\build", 200, "review", "deep");
     add(&m, "c", "C:\\\\Data\\\\Work\\\\small\\\\tmp", 40, "safe", "surface");   /* part of "Other items" */
     add(&m, "d", "C:\\\\Data\\\\gone", 999, "safe", "surface");

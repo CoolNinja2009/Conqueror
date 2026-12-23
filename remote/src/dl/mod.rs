@@ -86,7 +86,7 @@ fn now_ms() -> u64 {
 }
 
 /// The folder of the download files: CONQUEROR_DL_DIR, else <CONQUEROR_STATE_DIR>\downloads, else
-/// %LOCALAPPDATA%\Conqueror\downloads.
+/// the folder "downloads" in win::state_dir.
 pub fn default_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("CONQUEROR_DL_DIR").filter(|d| !d.is_empty()) {
         return PathBuf::from(d);
@@ -94,8 +94,7 @@ pub fn default_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("CONQUEROR_STATE_DIR").filter(|d| !d.is_empty()) {
         return PathBuf::from(d).join("downloads");
     }
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("Conqueror").join("downloads")
+    crate::win::state_dir().join("downloads")
 }
 
 #[derive(Clone, Default)]
@@ -321,9 +320,9 @@ fn err(code: u16, msg: impl Into<String>) -> Reply {
     Reply::Error { code, message: msg.into() }
 }
 
-/// A path from aria2 (it can use "/") in the Windows form.
+/// A path from aria2 (it can use "/") in the form of this system.
 fn win_path(p: &str) -> String {
-    p.replace('/', "\\")
+    if cfg!(windows) { p.replace('/', "\\") } else { p.into() }
 }
 
 fn local_torrent(url: &str) -> bool {
@@ -404,7 +403,11 @@ impl Dl {
             .use_preconfigured_tls(tls)
             .connect_timeout(Duration::from_secs(20))
             .read_timeout(Duration::from_secs(30))
-            .user_agent(concat!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Conqueror/", env!("CARGO_PKG_VERSION")))
+            .user_agent(if cfg!(windows) {
+                concat!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Conqueror/", env!("CARGO_PKG_VERSION"))
+            } else {
+                concat!("Mozilla/5.0 (X11; Linux x86_64) Conqueror/", env!("CARGO_PKG_VERSION"))
+            })
             .build()
             .ok()?;
         let _ = self.http.set(c.clone());
@@ -729,7 +732,7 @@ impl Dl {
             p.collect()
         };
         for p in pids {
-            tools::kill_tree(p).await;
+            crate::win::kill_tree(p).await;
         }
         if let Some(a) = self.aria.lock().await.take() {
             a.stop().await;
@@ -769,7 +772,7 @@ impl Dl {
             let _ = self.aria_call("aria2.forcePause", vec![json!(gid)]).await;
         }
         if let Some(p) = pid {
-            tools::kill_tree(p).await;
+            crate::win::kill_tree(p).await;
         }
     }
 
@@ -805,7 +808,7 @@ impl Dl {
             let _ = self.aria_call("aria2.forceRemove", vec![json!(gid)]).await;
         }
         if let Some(p) = pid {
-            tools::kill_tree(p).await;
+            crate::win::kill_tree(p).await;
         }
         self.remove_item(id);
     }
@@ -872,7 +875,7 @@ impl Dl {
             p
         };
         for p in pids {
-            tools::kill_tree(p).await;
+            crate::win::kill_tree(p).await;
         }
     }
 
@@ -937,7 +940,7 @@ impl Dl {
             let _ = self.aria_call("aria2.forcePause", vec![json!(gid)]).await;
         }
         if let Some(p) = pid {
-            tools::kill_tree(p).await;
+            crate::win::kill_tree(p).await;
         }
     }
 
@@ -969,7 +972,7 @@ impl Dl {
                 let mut st = me.st.lock().unwrap();
                 if st.ytdlp_path.is_none() {
                     // A check can come before the first look of the timer (the list at start).
-                    st.ytdlp_path = tools::find("yt-dlp.exe", "CONQUEROR_YTDLP");
+                    st.ytdlp_path = tools::find("yt-dlp", "CONQUEROR_YTDLP");
                 }
                 let yt = st.ytdlp_path.clone();
                 let Some(it) = st.find(id) else { return };
@@ -1104,8 +1107,8 @@ impl Dl {
             let mut st = self.st.lock().unwrap();
             let stale = st.tools_at.is_none_or(|t| t.elapsed() > Duration::from_secs(5));
             if stale && (st.aria2_path.is_none() || st.ytdlp_path.is_none()) {
-                st.aria2_path = tools::find("aria2c.exe", "CONQUEROR_ARIA2");
-                st.ytdlp_path = tools::find("yt-dlp.exe", "CONQUEROR_YTDLP");
+                st.aria2_path = tools::find("aria2c", "CONQUEROR_ARIA2");
+                st.ytdlp_path = tools::find("yt-dlp", "CONQUEROR_YTDLP");
                 st.tools_at = Some(Instant::now());
             }
         }
@@ -1149,7 +1152,7 @@ impl Dl {
                 self.st.lock().unwrap().aria2_error = "aria2 is not installed.".into();
                 return;
             };
-            let _ = std::fs::create_dir_all(&dir);
+            let _ = crate::win::private_dir(&dir);
             match Aria2::start(&aria2::Start { exe: &exe, dir: &dir, down, up, active }).await {
                 Ok(a) => {
                     *guard = Some(a);
@@ -1345,7 +1348,8 @@ impl Dl {
         tokio::spawn(async move {
             let mut c = tokio::process::Command::new(&exe);
             c.args(&args).env("PYTHONIOENCODING", "utf-8").env("PYTHONUTF8", "1");
-            c.creation_flags(tools::NO_WINDOW).kill_on_drop(true);
+            crate::win::background(&mut c);
+            c.kill_on_drop(true);
             c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
             let mut child = match c.spawn() {
                 Ok(ch) => ch,
@@ -1366,7 +1370,7 @@ impl Dl {
                     }
                 };
                 if stale {
-                    tools::kill_tree(p).await;
+                    crate::win::kill_tree(p).await;
                     return;
                 }
             }
@@ -1526,7 +1530,7 @@ impl Dl {
         let marker_changed = st.marker != Some(busy);
         st.marker = Some(busy);
         drop(st);
-        let _ = std::fs::create_dir_all(&self.dir);
+        let _ = crate::win::private_dir(&self.dir);
         let tmp = self.dir.join("downloads.json.tmp");
         if let Ok(text) = serde_json::to_vec_pretty(&v) {
             if std::fs::write(&tmp, text).is_ok() {

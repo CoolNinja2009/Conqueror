@@ -143,7 +143,7 @@ pub fn device_id(dir: &Path) -> [u8; 16] {
         return d;
     }
     let d: [u8; 16] = super::identity::random();
-    let _ = std::fs::create_dir_all(dir);
+    let _ = crate::win::private_dir(dir);
     let _ = write_atomic(&path, hex::encode(d).as_bytes());
     d
 }

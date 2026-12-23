@@ -35,16 +35,25 @@ rustls-platform-verifier = "0.7"
 httpdate = "1"
 bytes = "1"
 percent-encoding = "2"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_NetworkManagement_WNet", "Win32_System_SystemServices", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_WindowsAndMessaging"] }
 snow = "0.10.3"
 argon2 = "0.6.0"
 chacha20poly1305 = "0.11.0"
 zeroize = "1.9.2"
 getrandom = "0.3"
-windows = { version = "0.62", features = ["Foundation", "Security_Credentials", "Security_Cryptography", "Storage_Streams", "Win32_Foundation", "Win32_NetworkManagement_Dns", "Win32_Networking_NetworkListManager", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Devices_PortableDevices", "Win32_UI_Shell"] }
 socket2 = "0.6"
 serde_json = "1"
 spake2 = { version = "0.5.0-pre.0", features = ["getrandom"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_NetworkManagement_WNet", "Win32_System_SystemServices", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Foundation", "Security_Credentials", "Security_Cryptography", "Storage_Streams", "Win32_Foundation", "Win32_NetworkManagement_Dns", "Win32_Networking_NetworkListManager", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Devices_PortableDevices", "Win32_UI_Shell"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+xattr = "1"
+secret-service = { version = "5", features = ["rt-tokio-crypto-rust"] }
+mdns-sd = { version = "0.17", default-features = false, features = ["async"] }
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 
 [profile.release]
 lto = "thin"

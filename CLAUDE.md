@@ -21,11 +21,12 @@ This map is only useful when it is correct. All agents must keep it correct.
 ## What Conqueror offers
 
 Conqueror is a Windows 11 file manager in C11 on the Bare UI framework (`..\Bare`). The main features below
-describe Windows. The macOS 14 preview has a smaller set of features. See the macOS section of README.md.
+describe Windows. The Linux version has nearly all of them. The macOS 14 preview has a smaller set of features. See the macOS section of README.md.
 
+- **Linux.** The features of Windows in X11 and Wayland, with packages for the common systems. The Linux section of README.md has the differences.
 - **macOS preview.** Tabs, folder history, live refresh, search, copy, rename, Trash, Quick Look, media and ZIP or 7z creation and tests.
 
-- **Appearances and themes.** Liquid uses glass and Normal uses the Windows 11 Explorer layout. Both follow the Windows theme and accent colour.
+- **Appearances and themes.** Liquid uses glass that holds liquid: its level in the sidebar shows how full the drive is, and the dock fills during a copy. Normal uses the Windows 11 Explorer layout. Both follow the Windows theme and accent colour.
   Nexus (`:appearance nexus`) has a dark workspace, a storage gauge, folder tiles, file cards and an Inspect pane.
   All respect reduced motion and high contrast. Nexus also has an icon rail, a drive graph, sound waves and archive names on cards, and the commits of a file.
   Settings > Appearance shows the themes (also Compact, Ember, Paper) and changes the accent, corners, row height and more. A theme is one
@@ -46,6 +47,8 @@ describe Windows. The macOS 14 preview has a smaller set of features. See the ma
 - **File operations.** New folder, New text document, Rename, Delete, Cut, Copy, Paste with Explorer and other
   apps, drag and drop (with the right-button menu), shortcuts (Create shortcut, Paste shortcut, Alt-drag), conflict
   sheets, a transfer panel, bulk rename and Undo (Ctrl+Z).
+- **Instant files.** A large copy shows all its files at once and any program can open them. The bytes follow, also after
+  Conqueror closes (Settings > Files, "Use large copies right away"). Windows (NTFS) and Linux.
 - **Archives.** Archives open as folders. Extract, test, add, Quick ZIP and Quick 7z run through 7-Zip in a
   separate process (`ConquerorArc.exe`) with a recovery journal.
 - **Folder sizes.** Folder sizes in the list and Tree (View > Tree, `:view tree`, `:diskmap`), a saved per-folder nested disk map with smart caching and live watch updates, file open (double-click/Enter), Quick look (Space), Preview/Details/Inspect pane, zoom, type filters, files by size, right-click actions and drag and drop.
@@ -113,10 +116,11 @@ The full requirements are in PRODUCT_SPEC.md. The milestone order is in its "Del
 | `Conqueror.exe` | `src/main.c` and all of `src/` | The file manager |
 | `ConquerorDoc.exe` | `src/doc_worker.c`, `src/plat/win/apps/doc_pdf.c` | One document preview with miniz or PDFium |
 | `ConquerorArc.exe` | `src/arc/worker.c`, `src/arc/engine.c` | One archive job in its own process, with `7z.dll` |
+| `ConquerorInstant.exe` | `src/instant_helper.c`, `src/instant.c`, through `cmake/instant.cmake` | The copies of instant files. It lives on when Conqueror closes |
 | `ConquerorPlayer.exe` | `src/play/` | Conqueror's own video player (libmpv) and the visualiser |
 | `ConquerorVLC.exe` | `src/plat/win/apps/vlc_helper.c` | The VLC playback helper (LibVLC 3.0) |
 | `ConquerorDialog.dll` | `src/plat/win/apps/dialog_shim.c` | The Open and Save dialogs of other apps (64-bit and 32-bit) |
-| `ConquerorOpen.exe` | `src/plat/win/apps/fm_helper.c` | The default file manager launcher, with the shell window for "Show in folder" |
+| `ConquerorOpen.exe` | `src/plat/win/apps/fm_helper.c`, Linux: `src/plat/linux/apps/open_helper.c` | The default file manager launcher, with the shell window for "Show in folder" |
 | `ConquerorAdmin.exe` | `src/plat/win/apps/admin_helper.c` | The elevated helper for one copy, move, delete or rename |
 | `ConquerorRemote.exe` | `remote/src/` (Rust) | Remote locations, the network and downloads. The only process with sockets |
 | `ConquerorContext.exe` | `context/src/` (Rust), through `cmake/context.cmake` (only with `CONQUEROR_DEV_TOOLS=ON`) | The context engine: `profile` reads AI agent session traces and reports tokens, cost and their causes. No network code |
@@ -131,6 +135,8 @@ ctest --test-dir build-msvc -C Release
 ```
 
 - Bare must be in `..\Bare`. Use `-DBARE_DIR=<path>` for a different folder.
+- On Linux: `cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release`, `ninja -C build-linux`, `ctest --test-dir build-linux`. Packages:
+  `packaging/linux/all.sh`. See the Linux section of README.md.
 - On macOS, see README.md for the universal build, the tests and the `mac_dmg` target.
 - Use a separate build folder for each task (for example `build-m14-git`). Many build folders already exist.
 - The headless tests are `tests/test_<name>.c`. To add a test, add `<name>` to the `foreach` list near
@@ -150,7 +156,7 @@ ctest --test-dir build-msvc -C Release
 - **Add a Windows call.** Declare a `plat_*` function in `src/plat/plat_<area>.h`. Write it in
   `src/plat/win/<area>.c`. The build finds a new file in `src/plat/win/` by itself.
 - **Add saved state.** Read the caller rules in `src/db.h`, then add the table to `src/db.c`.
-- **Add UI text.** Follow `docs/notes/product-voice.md` (rules and terms for all areas). Take the words from the
+- **Add UI text.** Take words that are different on each system from `src/words.h`. Follow `docs/notes/product-voice.md` (rules and terms for all areas). Take the words from the
   wording note of the area in `docs/notes/*-wording.md`. `tools/list_text.ps1` lists the text that is in the code.
 - **Add a setting.** Add it to its section in `src/ui_settings.c`.
 
@@ -170,7 +176,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_nexus.c` | The icon rail, the drive graph, the shape of Inspect, the commit graph of a file and tag chips (theme parts) |
 | `cardfacts.c`, `cardfacts.h` | The worker for file cards: sound waves, names in ZIP and TAR, and the speed of a drive (`tests/test_cardfacts.c`) |
 | `nexus_art.c`, `nexus_art.h` | Pixels of the Nexus folder, graphs and the sloped panel, and the kind of a folder (`tests/test_nexus_art.c`) |
-| `look.c` | Liquid, Normal and Nexus: style changes between frames, colours, glass, motion and shared widgets |
+| `look.c` | Liquid, Normal and Nexus: style changes between frames, colours, glass (`liquid_glass`), the liquid (`ui_vessel`), motion and shared widgets |
 | `ui_chrome.c` | The tab strip, the window buttons, the tool bar and the address field |
 | `ui_panels.c` | The main panel, dock, command bar, status line, menus and preview pane (Inspect in Nexus) |
 | `ui_side.c` | The navigation pane: Home, Recent, pins, This PC, drives, Network, the folder tree, Nexus storage rings and tag filters |
@@ -189,9 +195,11 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_settings.c` | The Settings panel (Ctrl+comma) |
 | `ui_history.c` | The Clear history sheet |
 | `util.c` | Strings, UTF-16 and UTF-8, paths, sizes and dates |
+| `words.h` | The words of the UI that are different on each system (Recycle Bin or Trash, shortcut or link), examples of paths |
 | `json.c` | A small JSON reader |
 | `tools/list_text.ps1` | Lists the text that a user reads (string literals of the UI files and the installer), for `docs/notes/product-voice.md` |
 | `tools/check_text.cmake` | The `check_text` build check: forbidden words and forms in string literals and in the installer text |
+| `tools/make_icon.py`, `res/brand*.png` | Makes the app icons, and the picture of the app name in the sidebar (in Git, so each checkout has it) |
 | `app.rc`, `version.rc.in` | The manifest, icons and images of the app, and the version data template for each C program (`conqueror_version_info` in `CMakeLists.txt`) |
 
 ### Folders, tabs and state
@@ -206,7 +214,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `history.c` | Recent folders, searches and commands |
 | `db.c` | All saved state in SQLite, and the state folder (`db_state_dir`) |
 | `shell.c` | File and folder picker routing, shell icons and type names, known folders, drives, theme settings |
-| `shell_recent.c` | Recent files from the Windows Recent folder, for Home |
+| `shell_recent.c` | Recent files from the Windows Recent folder or the desktop list of Linux, for Home |
 | `shell_menu.c` | The Windows shell context menu ("Show more options") and its verbs |
 | `icons.c`, `icons_table.h`, `ui_icons.c` | Conqueror's folder icons (`res/icons.pack`) and the Change icon sheet |
 | `watch.c` | Watch history of videos (by volume and file ID) |
@@ -240,6 +248,9 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 |---|---|
 | `ops.c`, `ui_ops.c` | Name checks, New folder, Rename, Delete (IFileOperation), with sheets and toasts |
 | `ui_transfer.c` | Cut, Copy, Paste, the conflict sheet and the transfer panel |
+| `instant.c`, `instant.h` | The engine of instant files: scan, job files, order of the work, resume and stop (`tests/test_instant.c`, `docs/plans/m22-instant-files.md`) |
+| `ui_instant.c` | Instant files in the app: the start from a paste, the panel rows, the end of a job, the guards for delete and eject |
+| `tools/test_instant.py` | Kills the helper of instant files, removes drives, fills a disk and measures |
 | `clip.c`, `clipboard_files.c` | Files on the clipboard, and virtual files (for example e-mail attachments) |
 | `ui_dnd.c` | Drag and drop as in Explorer |
 | `rename.c`, `ui_rename.c` | Bulk rename (F2 with more than one item) |
@@ -270,7 +281,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | File | Job |
 |---|---|
 | `media.c` | Video lengths, with a cache |
-| `doc_preview.c`, `doc_preview.h` | Preview process, pipe replies and the selected page or excerpt |
+| `doc_preview.c`, `doc_preview.h` | Preview process, pipe replies and the selected page or excerpt (preview pane, and Quick look without a preview handler) |
 | `doc_worker.c` | Reads the selected document, extracts Office and OpenDocument text and requests PDF page one |
 | `posters.c` | Video posters when Windows and Bare cannot make a thumbnail |
 | `covers.c` | Cover art for songs: online search, pictures next to songs, covers that the user chose (cache) |
@@ -278,6 +289,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_getplayer.c` | The sheet when Play finds no player (winget) |
 | `play/play.c`, `play/ui.c` | `ConquerorPlayer.exe` and its controls |
 | `play/mpvlib.c`, `play/opts.c`, `play/thumbs.c` | libmpv load, mpv options and seek thumbnails |
+| `play/picture.c` | Linux: the thread that takes the picture of libmpv from memory, for one window |
 | `play/vis*.c`, `play/shaders/` | The audio visualiser (analysis, sample feed, styles, options) |
 
 ### Quick look, tags and power tools
@@ -341,6 +353,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `remote/src/net/` | The network: identity, peers, shares, sync, wire format |
 | `remote/src/dl/` | aria2 and yt-dlp downloads |
 | `remote/src/proto.rs`, `server.rs`, `win.rs` | The pipe protocol, the server loop and the only `unsafe` Windows code |
+| `remote/src/unix.rs` | `win.rs` for Linux: the socket, the keyring (Secret Service), the clipboard, mDNS, folders and processes |
 
 ### Context engine (`context/`, Rust)
 
@@ -385,12 +398,49 @@ All Win32, COM and Shell code. Each `plat/plat_<area>.h` has its Windows code in
 | `fileop`, `shell`, `shell_menu` | IFileOperation, shell icons and names, file dialogs, modal picker wait and output, the shell context menu |
 | `clip`, `dnd` | The clipboard and OLE drag and drop |
 | `launch`, `proc`, `worker`, `pty` | Open items, processes and the registry, helper processes, ConPTY |
+| `instant` | Files that a folder shows before their bytes are there: Cloud Files API (`win/instant.c`), FUSE (`linux/instant.c`, `posix/file_at.c`, `tests/posix/test_instant_fs.c`) |
 | `link` | Shortcut files (.lnk) that Create shortcut, Paste shortcut and an Alt drop make |
 | `pipe_client`, `player_ipc`, `player_window` | Named pipes, the player pipe and the player windows |
 | `plat_doc_pdf.h`, `win/apps/doc_pdf.c` | PDFium rendering for the document preview helper |
 | `media`, `quick`, `hash`, `http` | Media properties, preview handlers and codecs, BCrypt hashes and P-256 signatures, WinHTTP |
 | `safety`, `fm`, `hotkey` | Restart Manager, Recycle Bin, shadow copies, default file manager, hotkeys |
 | `ui`, `window` | UI requests outside the window, the window place on the screen, the hide of the window at quit |
+
+### Linux version
+
+Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat/sdl/`. The state is in `docs/notes/linux-log.md`.
+
+| File | Job |
+|---|---|
+| `cmake/linux.cmake`, `cmake/linux_plat.cmake`, `cmake/linux_flags.cmake`, `cmake/linux_tests.cmake` | The Linux programs, libraries, flags and tests |
+| `cmake/linux_archives.cmake`, `plat/posix/arc7_posix.h`, `tests/posix/test_arclinks.c` | `7z.so`, `ConquerorArc`, and links and permissions in archives (`arc/engine.c`) |
+| `cmake/linux_tools.cmake` | `ConquerorDoc` with PDFium, and `ravager` |
+| `cmake/linux_rust.cmake`, `tools/linux/rust_notices.py` | `ConquerorRemote` with cargo, its tests and the licenses of its crates |
+| `tests/posix/test_servers.c`, `tools/linux/servers/`, `tools/linux/test_desktop.sh` | Remote locations against real servers in containers; the keyring, the clipboard and mDNS (by hand) |
+| `plat/plat_compat.h`, `plat/posix/compat.c` | The Microsoft C functions and the wide printf for Linux |
+| `plat/posix/` | Code for all POSIX systems: files, text, sync, time, processes, PTY, copy and move, pipes, hashes, signatures |
+| `plat/linux/system.c`, `volumes.c`, `known.c` | Futex, mounts, drives, volume labels and known folders |
+| `plat/linux/watch.c`, `trash.c`, `safety.c`, `http.c` | inotify, the trash, users of a file and pkexec, libcurl |
+| `plat/linux/desktop.c`, `shell.c`, `shell_menu.c`, `launch.c`, `link.c` | MIME types and applications, type names, eject, open, links |
+| `plat/linux/apps.c`, `ui_props.c`, `ui_props.h` | Properties with permissions, and Open with (Linux only) |
+| `plat/plat_font.h`, `plat/linux/font.c`, `plat/win/font.c` | Installed fonts and the icon font of Linux |
+| `tools/linux/make_icon_font.py`, `res/icons-linux.ttf` | The icon font from Fluent UI System Icons. A new icon needs a row in the script |
+| `plat/linux/image.c`, `typeicon.c`, `appdata.c` | Pictures, own type icons and the data in the program |
+| `plat/linux/media.c`, `quick.c`, `hotkey.c`, `fm.c` | Media lengths, sound, EXIF and tags, hotkeys, default file manager |
+| `plat/sdl/clip.c`, `dnd.c`, `window.c` | Clipboard, drops and the window, through SDL3 |
+| `plat/sdl/drag_x11.c`, `drag_wayland.c` | Drags out of the window (files and tabs) in X11 (XDND) and Wayland |
+| `plat/sdl/player_window.c` | The window, keys and wheel of the player for libmpv |
+| `tools/linux/test_drag.sh`, `x11_session.sh`, `kwin_session.sh`, `kwin_input.c`, `kwin_shot.py` | A drag test, and the X11 and Wayland sessions without a screen for tests |
+| `plat/linux/apps/open_helper.c`, `tools/linux/test_open.sh` | `ConquerorOpen` for Linux: folders and "Show in folder" of other programs (D-Bus `org.freedesktop.FileManager1`), and its test |
+| `plat/linux/fm.c` | The setting for folders on Linux (`mimeapps.list`, the D-Bus file), and the sockets that find a window for "Show in folder" |
+| `plat/linux/look.c`, `dbus.c`, `tools/linux/test_look.sh` | The look of the desktop (dark, accent, contrast, motion) from the portal or `gsettings`, libdbus at run time, and a test |
+| `plat/linux/recent.c` | The files that programs opened lately (`recently-used.xbel`), for Home |
+| `plat/linux/apps/admin_helper.c` | `ConquerorAdmin` for Linux, which `pkexec` starts |
+| `tests/posix/`, `tools/linux/test_source.py` | The Win32 calls of the test fixtures, `test_linux.c`, `test_fileops.c` (killed copies, full disk), and the path separators in tests |
+| `packaging/linux/` | The Linux packages: `all.sh` (all of them), the containers (`Containerfile*`: old glibc, arm64, Alpine), `rust.sh`, `build.sh`, `helpers.sh` (programs of other projects), `package.sh`, `PKGBUILD`, the desktop files |
+| `tools/linux/test_a11y.sh` | A test that reads and uses the window as a screen reader (AT-SPI). The bridge is `src/backend/atspi_linux.c` in Bare |
+| `tests/test_names.c` | Unusual file names through each part, on both systems |
+| `tools/linux/test_distros.sh` | Installs the packages in a container of each system, makes a capture and removes them |
 
 ### macOS preview
 

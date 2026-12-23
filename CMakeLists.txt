@@ -8,8 +8,8 @@ set(CMAKE_C_EXTENSIONS OFF)
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     include(cmake/macos.cmake)
     return()
-elseif(NOT WIN32)
-    message(FATAL_ERROR "Conqueror is a Windows application")
+elseif(NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "Conqueror builds for Windows, Linux and macOS")
 endif()
 
 # The developer tools: ConquerorContext.exe and the sample data of the network sheets (for captures). The installer
@@ -19,12 +19,18 @@ option(CONQUEROR_DEV_TOOLS "Build the developer tools and the sample data for ca
 # The version data of a program: its Properties sheet and its row in Task Manager. src/version.rc.in is the template.
 set(CONQUEROR_COPYRIGHT "Copyright (C) 2026 CoolN. Licensed under AGPL-3.0-or-later.")
 function(conqueror_version_info target description)
+    if(NOT WIN32)
+        return()        # Linux programs have no version data
+    endif()
     configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/version.rc.in ${CMAKE_BINARY_DIR}/version/${target}.rc @ONLY)
     target_sources(${target} PRIVATE ${CMAKE_BINARY_DIR}/version/${target}.rc)
 endfunction()
 
 # Bare lives next to this repository by default (../Bare).
 set(BARE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Bare" CACHE PATH "Path to the Bare framework")
+if(NOT WIN32)
+    include(cmake/linux_flags.cmake)      # before Bare: the flags are for all code
+endif()
 add_subdirectory(${BARE_DIR} bare)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
@@ -37,7 +43,9 @@ else()
         -Wno-format-truncation   # display strings are cut on purpose (snprintf into fixed buffers)
         -Werror=implicit-function-declaration)
 endif()
-add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+if(WIN32)
+    add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+endif()
 
 # SQLite for saved state (settings, pins, tabs, views, history), fetched at configure time and checked
 # against the SHA3-256 that sqlite.org publishes. To update: take the new zip's path and hash from the
@@ -55,7 +63,7 @@ target_compile_definitions(sqlite3 PRIVATE
     SQLITE_THREADSAFE=2 SQLITE_DQS=0 SQLITE_DEFAULT_MEMSTATUS=0 SQLITE_DEFAULT_WAL_SYNCHRONOUS=1
     SQLITE_DEFAULT_FOREIGN_KEYS=1 SQLITE_LIKE_DOESNT_MATCH_BLOBS SQLITE_MAX_EXPR_DEPTH=0
     SQLITE_OMIT_DEPRECATED SQLITE_OMIT_SHARED_CACHE SQLITE_OMIT_LOAD_EXTENSION
-    SQLITE_USE_ALLOCA SQLITE_WIN32_MALLOC)
+    SQLITE_USE_ALLOCA $<$<BOOL:${WIN32}>:SQLITE_WIN32_MALLOC>)
 if(MSVC)
     target_compile_options(sqlite3 PRIVATE /W0 /utf-8)
 else()
@@ -132,15 +140,24 @@ file(WRITE ${CMAKE_BINARY_DIR}/notices/lua.txt "${lua_notice}\n")
 # The platform layer (src/plat/): every Win32, COM and Shell call of Conqueror, behind small C interfaces. Each
 # subsystem adds its Windows file to src/plat/win/; the glob takes it in. tools/check_plat.cmake fails the build
 # when a file outside src/plat/ includes a Windows header.
-file(GLOB conqueror_plat_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/plat/win/*.c)
+if(WIN32)
+    file(GLOB conqueror_plat_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/plat/win/*.c)
+else()
+    file(GLOB conqueror_plat_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/plat/posix/*.c
+         ${CMAKE_CURRENT_SOURCE_DIR}/src/plat/linux/*.c)
+endif()
 add_library(conqueror_plat STATIC ${conqueror_plat_sources})
 target_include_directories(conqueror_plat PUBLIC src/plat)
 target_compile_options(conqueror_plat PRIVATE ${SPLORER_WARNINGS})
 if(WIN32)
     set_source_files_properties(src/plat/win/dialogs.c PROPERTIES COMPILE_DEFINITIONS "CONQUEROR_VERSION_W=L\"${PROJECT_VERSION}\"")
 endif()
-target_link_libraries(conqueror_plat PUBLIC shlwapi shell32 ole32 oleaut32 uuid advapi32 bcrypt windowscodecs gdi32
-    user32 comctl32 uxtheme dwmapi propsys)
+if(WIN32)
+    target_link_libraries(conqueror_plat PUBLIC shlwapi shell32 ole32 oleaut32 uuid advapi32 bcrypt windowscodecs gdi32
+        user32 comctl32 uxtheme dwmapi propsys cldapi)
+else()
+    include(cmake/linux_plat.cmake)       # the libraries of the platform layer
+endif()
 
 # Everything below the UI: filesystem, shell, address bar. No Bare, so the
 # headless tests link it without a window.
@@ -200,6 +217,7 @@ add_library(splorer_core STATIC
     src/plugins.c
     src/portable.c
     src/elevate.c
+    src/instant.c
 )
 target_include_directories(splorer_core PUBLIC src)
 target_compile_options(splorer_core PRIVATE ${SPLORER_WARNINGS})
@@ -207,7 +225,7 @@ target_link_libraries(splorer_core PUBLIC conqueror_plat sqlite3 yaml lua54)
 # The JSON reader (src/json.c, in conq_covers of cmake/covers.cmake) reads the manifests of plugins (src/plugins.c).
 target_link_libraries(splorer_core PUBLIC conq_covers)
 
-add_executable(Conqueror WIN32
+set(conqueror_ui_sources
     src/main.c
     src/picker.c
     src/pickpipe.c
@@ -253,6 +271,7 @@ add_executable(Conqueror WIN32
     src/ui_clean.c
     src/ui_tags.c
     src/ui_fm.c
+    src/ui_instant.c
     src/ui_quick.c
     src/ui_git.c
     src/ui_timeline.c
@@ -273,8 +292,14 @@ add_executable(Conqueror WIN32
     src/ui_bigtext.c
     src/play/mpvlib.c
     src/play/thumbs.c
-    src/app.rc
 )
+if(NOT WIN32)
+    list(APPEND conqueror_ui_sources src/ui_props.c)      # Windows shows its own Properties and "Open with"
+    include(cmake/linux.cmake)            # the programs and the tests of the Linux version
+    return()
+endif()
+add_executable(Conqueror WIN32 ${conqueror_ui_sources} src/app.rc)
+target_compile_definitions(Conqueror PRIVATE "CONQUEROR_VERSION=\"${PROJECT_VERSION}\"")
 target_compile_options(Conqueror PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(Conqueror PRIVATE splorer_core bare conq_editor)
 conqueror_version_info(Conqueror "Conqueror")
@@ -331,11 +356,11 @@ endif()
 # Conqueror Player (src/play): libmpv with controls drawn by Bare. It loads libmpv-2.dll at run time from next to
 # itself, so it builds without it; SPLORER_LIBMPV_DIR (a folder with libmpv-2.dll, such as shinchiro's
 # mpv-dev-x86_64 build) is copied next to it, and the installer ships it.
-add_executable(ConquerorPlayer WIN32 src/play/play.c src/play/ui.c src/play/mpvlib.c src/play/thumbs.c src/play/opts.c src/app.rc)
+add_executable(ConquerorPlayer WIN32 src/play/play.c src/play/ui.c src/play/mpvlib.c src/play/thumbs.c src/play/opts.c src/play/picture.c src/app.rc)
 target_compile_options(ConquerorPlayer PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(ConquerorPlayer PRIVATE conqueror_plat bare)
 conqueror_version_info(ConquerorPlayer "Conqueror Player")
-# The executable icon is tracked. The optional in-app artwork is generated locally.
+# The icon and the brand images are tracked, so each checkout builds the same program.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/res/Conqueror.ico")
     target_compile_definitions(Conqueror PRIVATE SPLORER_HAS_ICON)
     target_compile_definitions(ConquerorPlayer PRIVATE SPLORER_HAS_ICON)
@@ -550,7 +575,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name addr cliargs fs search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona)
+foreach(name instant addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)
@@ -632,6 +657,8 @@ if(SPLORER_ARCHIVES)
     add_dependencies(Conqueror ConquerorArc)
     add_dependencies(test_arc ConquerorArc)
 endif()
+
+include(cmake/instant.cmake)      # ConquerorInstant: the copies of instant files
 
 # Large-folder benchmark: bench_fs <folder> (make one with tools/make_fixture.ps1).
 add_executable(bench_fs tests/bench_fs.c)

@@ -115,21 +115,29 @@ bool u8_contains_ci(const char *s, int s_len, const char *needle, int needle_len
 }
 
 bool path_is_unc(const wchar_t *p) {
+#ifdef _WIN32
     return p && p[0] == L'\\' && p[1] == L'\\' && p[2] != L'?' && p[2] != L'.';
+#else
+    (void)p;
+    return false;
+#endif
 }
 
-/* Length of the root: "C:\" = 3, "\\server\share\" up to and including the share's backslash, a remote
+/* Length of the root: "/" = 1 on Linux, "C:\" = 3, "\\server\share\" up to and including the share's backslash, a remote
  * location's "sftp://host/" (rpath.h). */
 static int root_len(const wchar_t *p) {
     if (!p || !p[0]) return 0;
     int remote = rpath_root_len(p);
     if (remote) return remote;
+#ifndef _WIN32
+    if (p[0] == PLAT_SEP) return 1;
+#endif
     if (iswalpha(p[0]) && p[1] == L':') return p[2] == L'\\' ? 3 : 2;
     if (path_is_unc(p)) {
         const wchar_t *s = p + 2;
-        const wchar_t *a = wcschr(s, L'\\');
+        const wchar_t *a = wcschr(s, PLAT_SEP);
         if (!a) return (int)wcslen(p);
-        const wchar_t *b = wcschr(a + 1, L'\\');
+        const wchar_t *b = wcschr(a + 1, PLAT_SEP);
         if (!b) return (int)wcslen(p);
         return (int)(b - p) + 1;
     }
@@ -146,7 +154,7 @@ bool path_parent(const wchar_t *p, wchar_t *out, int cap) {
     int r = root_len(p);
     int n = (int)wcslen(p);
     if (r == 0 || n <= r) return false;
-    wchar_t sep = rpath_is_remote(p) ? L'/' : L'\\';   /* remote folders: "/" between the parts */
+    wchar_t sep = rpath_is_remote(p) ? L'/' : PLAT_SEP;   /* remote folders: "/" between the parts */
     int i = n - 1;
     while (i >= r && p[i] != sep) i--;
     int keep = i < r ? r : i;
@@ -160,13 +168,13 @@ const wchar_t *path_leaf(const wchar_t *p) {
     int n = (int)wcslen(p);
     int r = root_len(p);
     if (n <= r) return p;
-    const wchar_t *s = wcsrchr(p, rpath_is_remote(p) ? L'/' : L'\\');
+    const wchar_t *s = wcsrchr(p, rpath_is_remote(p) ? L'/' : PLAT_SEP);
     return s ? s + 1 : p;
 }
 
 bool path_join(wchar_t *out, int cap, const wchar_t *dir, const wchar_t *name) {
     size_t a = wcslen(dir), b = wcslen(name);
-    wchar_t sc = rpath_is_remote(dir) ? L'/' : L'\\';
+    wchar_t sc = rpath_is_remote(dir) ? L'/' : PLAT_SEP;
     bool sep = a > 0 && dir[a - 1] != sc;
     if (a + b + (sep ? 1 : 0) + 1 > (size_t)cap) return false;
     memcpy(out, dir, a * sizeof(wchar_t));
@@ -179,19 +187,24 @@ bool path_join(wchar_t *out, int cap, const wchar_t *dir, const wchar_t *name) {
 bool path_normalize(wchar_t *out, int cap, const wchar_t *p) {
     wchar_t tmp[32768];
     int n = 0;
-    for (const wchar_t *s = p; *s && n < countof(tmp) - 1; s++) tmp[n++] = *s == L'/' ? L'\\' : *s;
+    for (const wchar_t *s = p; *s && n < countof(tmp) - 1; s++) tmp[n++] = *s == L'/' ? PLAT_SEP : *s;
     tmp[n] = 0;
+#ifdef _WIN32
     if (n == 2 && iswalpha(tmp[0]) && tmp[1] == L':') { tmp[2] = L'\\'; tmp[3] = 0; }   /* "C:" means the root here */
+#endif
     int len = plat_full_path(tmp, out, cap);
     if (len == 0) return false;
     int r = root_len(out);
-    while (len > r && out[len - 1] == L'\\') out[--len] = 0;
-    if (r == 2 && len == 2) { if (cap < 4) return false; out[2] = L'\\'; out[3] = 0; }
+    while (len > r && out[len - 1] == PLAT_SEP) out[--len] = 0;
+    if (r == 2 && len == 2) { if (cap < 4) return false; out[2] = PLAT_SEP; out[3] = 0; }
     if (iswlower(out[0]) && out[1] == L':') out[0] = (wchar_t)towupper(out[0]);
     return true;
 }
 
 void path_disk_case(wchar_t *p, int cap) {
+#ifndef _WIN32
+    (void)p; (void)cap;   /* the case is a part of the name */
+#else
     int r = root_len(p);
     if (!r) return;
     wchar_t *out = malloc(sizeof(wchar_t) * (size_t)cap), *api = malloc(sizeof(wchar_t) * 32768);
@@ -204,9 +217,9 @@ void path_disk_case(wchar_t *p, int cap) {
     const wchar_t *s = p + r;
     bool ok = true;
     while (*s && ok) {
-        const wchar_t *e = wcschr(s, L'\\');
+        const wchar_t *e = wcschr(s, PLAT_SEP);
         int len = e ? (int)(e - s) : (int)wcslen(s);
-        if (n && out[n - 1] != L'\\') { if (n + 1 >= cap) { ok = false; break; } out[n++] = L'\\'; }
+        if (n && out[n - 1] != PLAT_SEP) { if (n + 1 >= cap) { ok = false; break; } out[n++] = PLAT_SEP; }
         if (n + len >= cap) { ok = false; break; }
         wmemcpy(out + n, s, (size_t)len);
         out[n + len] = 0;
@@ -225,12 +238,12 @@ void path_disk_case(wchar_t *p, int cap) {
     if (ok) wcscpy(p, out);
     free(out);
     free(api);
+#endif
 }
 
 void path_for_api(wchar_t *out, int cap, const wchar_t *p) {
-
     size_t n = wcslen(p);
-    if (n < 240 || wcsncmp(p, L"\\\\?\\", 4) == 0) {
+    if (PLAT_ROOT_LEN == 1 || n < 240 || wcsncmp(p, L"\\\\?\\", 4) == 0) {
         wcsncpy(out, p, (size_t)cap - 1);
         out[cap - 1] = 0;
         return;
@@ -306,3 +319,37 @@ void fmt_time(char *out, int cap, uint64_t filetime) {
 }
 
 uint64_t now_ms(void) { return plat_ticks_ms(); }
+
+/* The length of the UTF-8 character at s, 0 when the bytes are not a character. */
+static int u8_len(const unsigned char *s) {
+    if (s[0] < 0x80) return 1;
+    int n = s[0] >= 0xC2 && s[0] < 0xE0 ? 2 : s[0] >= 0xE0 && s[0] < 0xF0 ? 3 : s[0] >= 0xF0 && s[0] < 0xF5 ? 4 : 0;
+    for (int i = 1; i < n; i++) if ((s[i] & 0xC0) != 0x80) return 0;
+    if ((s[0] == 0xE0 && s[1] < 0xA0) || (s[0] == 0xED && s[1] > 0x9F) || (s[0] == 0xF0 && s[1] < 0x90) || (s[0] == 0xF4 && s[1] > 0x8F)) return 0;
+    return n;
+}
+
+const char *name_for_view(const char *s, char *buf, size_t cap) {
+    const unsigned char *p = (const unsigned char *)s;
+    bool good = true;
+    for (int n; *p && good; p += n) {
+        n = u8_len(p);
+        good = n && *p >= 32 && *p != 127;
+    }
+    if (good || cap < 4) return s;
+    size_t o = 0;
+    for (p = (const unsigned char *)s; *p && o + 4 < cap; ) {
+        int n = u8_len(p);
+        if (n && *p >= 32 && *p != 127) { memcpy(buf + o, p, (size_t)n); o += (size_t)n; p += n; }
+        else { memcpy(buf + o, "\xEF\xBF\xBD", 3); o += 3; p++; }
+    }
+    buf[o] = 0;
+    return buf;
+}
+
+void u8_for_view(char *out, int cap, const wchar_t *w) {
+    char b[1024];
+    u8_from_w(out, cap, w, -1);
+    const char *s = name_for_view(out, b, sizeof b);
+    if (s != out) snprintf(out, (size_t)cap, "%s", s);
+}

@@ -8,6 +8,8 @@
 #include <stdint.h>
 #include <wchar.h>
 
+#include "plat/plat_text.h"   /* PLAT_SEP, plat_is_sep, plat_path_cmp */
+
 #define countof(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 /* UTF-16 -> UTF-8 into out (always NUL-terminated). len < 0: up to the NUL. Returns bytes written. */
@@ -44,6 +46,11 @@ bool  win_arg_append(wchar_t *cmd, int cap, int *n, const wchar_t *arg);
 bool  path_is_unc(const wchar_t *p);
 
 /* Sizes and times for display. */
+/* A name as the UI shows it. A control character and a byte that is not UTF-8 (both can be in a Linux name) become
+ * U+FFFD. Returns s itself when it needs no change, else buf. Never use the result as a path. */
+const char *name_for_view(const char *s, char *buf, size_t cap);
+/* u8_from_w and name_for_view: a name that is only shown. */
+void u8_for_view(char *out, int cap, const wchar_t *w);
 void  fmt_size(char *out, int cap, uint64_t bytes);   /* "12.4 GB"; decimal unless fmt_size_units(true) */
 void  fmt_size_units(bool binary);                      /* true: 1 KB is 1,024 bytes, as Explorer */
 bool  fmt_size_is_binary(void);

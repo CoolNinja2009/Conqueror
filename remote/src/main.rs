@@ -1,14 +1,23 @@
 //! ConquerorRemote.exe --pipe \\.\pipe\ConquerorRemote-<id> --parent <pid> [--test-root <folder>]
 //!
+//! On Linux the pipe is a socket in the runtime folder of the user: --pipe /run/user/1000/conqueror/ConquerorRemote-<id>.
+//!
 //! Conqueror starts this process on first use. The process makes the pipe (only this Windows user can open it),
 //! accepts one client, checks that the client is the parent process, and serves it until the pipe closes.
-#![windows_subsystem = "windows"]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 #![deny(unsafe_code)]
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const PIPE_PREFIX: &str = r"\\.\pipe\ConquerorRemote-";
+#[cfg(windows)]
+fn good_pipe(p: &str) -> bool {
+    p.starts_with(r"\\.\pipe\ConquerorRemote-") && p.len() <= 200
+}
+#[cfg(unix)]
+fn good_pipe(p: &str) -> bool {
+    p.starts_with('/') && p.contains("/ConquerorRemote-") && p.len() < 108
+}
 
 fn main() -> ExitCode {
     let mut pipe = None;
@@ -24,7 +33,7 @@ fn main() -> ExitCode {
         }
     }
     let (Some(pipe), Some(parent)) = (pipe, parent) else { return ExitCode::from(2) };
-    if !pipe.starts_with(PIPE_PREFIX) || pipe.len() > 200 {
+    if !good_pipe(&pipe) {
         return ExitCode::from(2);
     }
     let rt = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
@@ -37,10 +46,16 @@ fn main() -> ExitCode {
             Err(_) => return ExitCode::from(4),
         };
         // The parent connects at once; a pipe that nobody opens in a minute is a failed start.
+        #[cfg(windows)]
         match tokio::time::timeout(std::time::Duration::from_secs(60), server.connect()).await {
             Ok(Ok(())) => {}
             _ => return ExitCode::from(5),
         }
+        #[cfg(unix)]
+        let server = match tokio::time::timeout(std::time::Duration::from_secs(60), server.accept()).await {
+            Ok(Ok(s)) => s, // the socket has no name from here on
+            _ => return ExitCode::from(5),
+        };
         // Only the process that started this one may talk to it.
         if conqueror_remote::win::pipe_client_pid(&server).ok() != Some(parent) {
             return ExitCode::from(6);

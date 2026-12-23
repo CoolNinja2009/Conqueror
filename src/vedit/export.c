@@ -21,6 +21,7 @@
 #include "vedit.h"
 #include "ops.h"
 #include "util.h"
+#include "../words.h"
 #include "plat_base.h"
 #include "plat_file.h"
 #include "plat_fileop.h"
@@ -51,7 +52,7 @@ static const char *const T_NO_OUT   = "The export failed. No file was made. ffmp
 static const char *const T_NO_START = "The export failed. No file was made. ffmpeg didn't start.";
 static const char *const T_MOVE     = "The export failed. Couldn't move the new video to its folder.";
 static const char *const T_NO_NAME  = "The export failed. No free name was found.";
-static const char *const T_FELL     = "Couldn't move the original to the Recycle Bin. The new video is saved as %s.";
+static const char *const T_FELL     = "Couldn't move the original to the " W_BIN ". The new video is saved as %s.";
 static const char *const T_FELL_PUT = "Couldn't move the new video to the path of the original. The new video is saved as %s.";
 static const char *const T_BACK     = " The original is back at its path.";
 static const char *const T_LEFT_BIN = " The original is in the Recycle Bin. The new video stays in the hidden folder %s. Conqueror moves it to its folder at the next start.";
@@ -130,13 +131,13 @@ static bool plan_ok(const VeditPlan *p, bool replace) {
         const wchar_t *out = plain(s->argv[s->argc - 1], buf, COUNT(buf));
         bool found = false;
         for (int t = 0; t < p->ntemp; t++)
-            if (!_wcsicmp(out, p->temp_files[t])) found = true;
+            if (!plat_path_cmp(out, p->temp_files[t])) found = true;
         if (!found) return false;
         }
     for (int i = 0; i < p->nsources; i++) {
-        if (!_wcsicmp(p->sources[i].path, p->final_path)) return false;
+        if (!plat_path_cmp(p->sources[i].path, p->final_path)) return false;
         for (int t = 0; t < p->ntemp; t++)
-            if (!_wcsicmp(p->sources[i].path, p->temp_files[t])) return false;
+            if (!plat_path_cmp(p->sources[i].path, p->temp_files[t])) return false;
     }
     if (p->list_index >= 0 && (p->list_index >= p->ntemp || !p->list_text ||
                                wcscmp(path_leaf(p->temp_files[p->list_index]), L"list.ffconcat") != 0))
@@ -320,7 +321,8 @@ static bool clean_up(const VeditPlan *p, bool made_dir, bool keep_out) {
     wchar_t dir[VEDIT_PATH + 8];
     api_of(dir, COUNT(dir), p->temp_dir);
     while (!plat_remove_dir(dir)) {
-        if (plat_attrs(dir) == PLAT_ATTR_INVALID || !all || plat_ticks_ms() >= deadline) break;
+        if (plat_attrs(dir) == PLAT_ATTR_INVALID || !all) break;
+        if (plat_ticks_ms() >= deadline) { all = false; break; }   /* the journal lets the next start remove it */
         plat_sleep(DELETE_WAIT_MS);
     }
     return all;

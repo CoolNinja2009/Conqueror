@@ -44,7 +44,12 @@ int shell_pick_files(const wchar_t *initial, const wchar_t *title, wchar_t ***ou
 }
 
 static bool code_executable(const wchar_t *path) {
+#ifdef _WIN32
     return _wcsicmp(path_leaf(path), L"Code.exe") == 0 && plat_shell_is_program(path);
+#else
+    const wchar_t *leaf = path_leaf(path);          /* the packages of the systems have three names for it */
+    return (!wcscmp(leaf, L"code") || !wcscmp(leaf, L"code-oss") || !wcscmp(leaf, L"codium")) && plat_shell_is_program(path);
+#endif
 }
 
 static bool code_path(wchar_t *out, int cap) {
@@ -53,9 +58,15 @@ static bool code_path(wchar_t *out, int cap) {
         w_from_u8(out, cap, setting, -1);
         return code_executable(out);
     }
+#ifndef _WIN32
+    static const wchar_t *const names[] = { L"code", L"code-oss", L"codium" };
+    for (int i = 0; i < countof(names); i++)
+        if (fs_find_tool(L"CONQUEROR_CODE", names[i], out, cap) && code_executable(out)) return true;
+    return false;
+#else
     static const struct { PlatKnownFolder base; const wchar_t *leaf; } installs[] = {
         { PLAT_FOLDER_LOCAL_APPDATA, L"Programs\\Microsoft VS Code\\Code.exe" },
-        { PLAT_FOLDER_PROGRAM_FILES, L"Microsoft VS Code\\Code.exe" },
+        { PLAT_FOLDER_PROGRAM_FILES, L"Microsoft VS Code" PLAT_SEPW L"Code.exe" },
     };
     for (int i = 0; i < countof(installs); i++) {
         wchar_t *base = plat_known_folder(installs[i].base, PLAT_KNOWN_DONT_VERIFY);
@@ -65,13 +76,14 @@ static bool code_path(wchar_t *out, int cap) {
         if (found) return true;
     }
     return fs_find_tool(L"CONQUEROR_CODE", L"Code.exe", out, cap) && code_executable(out);
+#endif
 }
 
 void ui_locate_code(void) {
-    static const PlatFileType types[] = { { L"VS Code executable", L"Code.exe" } };
+    static const PlatFileType types[] = { { L"VS Code executable", W_WIDE(W_CODE) } };
     wchar_t exe[ADDR_MAX];
-    if (!picker_one(NULL, false, L"Locate Code.exe", types, 1, exe, ADDR_MAX)) return;
-    if (!code_executable(exe)) { app_toast("Select Code.exe from your VS Code installation."); return; }
+    if (!picker_one(NULL, false, L"Locate " W_WIDE(W_CODE), types, 1, exe, ADDR_MAX)) return;
+    if (!code_executable(exe)) { app_toast("Select " W_CODE " from your VS Code installation."); return; }
     char path[ADDR_MAX * 3];
     u8_from_w(path, sizeof path, exe, -1);
     db_set_text("integrations.code", path);
@@ -79,10 +91,10 @@ void ui_locate_code(void) {
 }
 
 void ui_locate_mpv(void) {
-    static const PlatFileType types[] = { { L"mpv executable", L"mpv.exe;mpv.com;ConquerorPlayer.exe" } };
+    static const PlatFileType types[] = { { L"mpv executable", PLAT_SEPC == '/' ? L"mpv;ConquerorPlayer" : L"mpv.exe;mpv.com;ConquerorPlayer.exe" } };
     wchar_t exe[ADDR_MAX];
-    if (!picker_one(NULL, false, L"Locate mpv.exe", types, 1, exe, ADDR_MAX)) return;
-    if (!player_set_mpv(exe)) { app_toast("Select an executable file, such as mpv.exe."); return; }
+    if (!picker_one(NULL, false, L"Locate mpv" PLAT_EXE, types, 1, exe, ADDR_MAX)) return;
+    if (!player_set_mpv(exe)) { app_toast("Select an executable file, such as mpv" W_EXE "."); return; }
     app_toast("Saved the mpv location.");
 }
 
@@ -90,7 +102,7 @@ void ui_open_code(const wchar_t *const *paths, int n) {
     if (!paths || n <= 0) { app_toast("Select files or open a folder first."); return; }
     wchar_t exe[ADDR_MAX], workdir[ADDR_MAX];
     if (!code_path(exe, ADDR_MAX) || !path_parent(exe, workdir, ADDR_MAX)) {
-        app_toast("VS Code is unavailable. Use Locate Code in Ctrl+K to choose Code.exe.");
+        app_toast("VS Code is unavailable. Use Locate Code in Ctrl+K to choose " W_CODE ".");
         return;
     }
     wchar_t cmd[32767];
@@ -110,7 +122,7 @@ void ui_open_code(const wchar_t *const *paths, int n) {
     PlatProcSpec spec = { .exe = exe, .cmdline = cmd, .cwd = workdir };
     PlatProc *proc = plat_proc_start(&spec);
     if (!proc) {
-        app_toast("Couldn't open VS Code (error %lu).", (unsigned long)plat_last_error());
+        app_toast("Couldn't open VS Code (" W_ERROR " %lu).", (unsigned long)plat_last_error());
         return;
     }
     plat_proc_free(proc);
@@ -261,6 +273,14 @@ static TypeSlot *slot_for(const FsEntry *e) {
 
 ShellType *shell_type(const FsEntry *e) { return &slot_for(e)->type; }
 
+/* A symbolic link shows "Link" on Linux. On Windows Explorer shows the type of the name, and so does the list. */
+const char *shell_type_name(const FsEntry *e) {
+#ifndef _WIN32
+    if (e->attrs & FS_ATTR_REPARSE) return "Link";
+#endif
+    return shell_type(e)->name;
+}
+
 BareImage shell_big_icon(const FsEntry *e) {
     TypeSlot *s = slot_for(e);
     if (!s->type.big && plat_atomic_cas(&s->want_big, 1, 0) == 0) {
@@ -292,7 +312,7 @@ static int path_index(const wchar_t *path) {
 
 static PathIcon *path_icon_find(const wchar_t *path) {
     for (int i = 0; i < path_icon_count; i++)
-        if (_wcsicmp(path_icons[i].path, path) == 0) return &path_icons[i];
+        if (plat_path_cmp(path_icons[i].path, path) == 0) return &path_icons[i];
     return NULL;
 }
 
@@ -375,9 +395,9 @@ int shell_places(Place *out, int max) {
 /* ---- drives (background) -------------------------------------------------------------------- */
 
 static PlatLock drive_lock = PLAT_LOCK_INIT;
-static Drive drives[26];
-static int drive_icon_index[26];
-static BareImage drive_icons[26][2];
+static Drive drives[DRIVES_MAX];
+static int drive_icon_index[DRIVES_MAX];
+static BareImage drive_icons[DRIVES_MAX][2];
 static int drive_count;
 static PlatEvent *drive_event;
 static PlatThread *drive_thread;
@@ -387,16 +407,16 @@ static unsigned drive_worker(void *arg) {
     (void)arg;
     bool com = plat_thread_os_begin(PLAT_APARTMENT_SINGLE);
     while (!drive_stop) {
-        Drive found[26];
-        int idx[26];
+        static Drive found[DRIVES_MAX];   /* only this thread */
+        static wchar_t roots[DRIVES_MAX][PLAT_PATH_MAX];
+        int idx[DRIVES_MAX];
         int n = 0;
-        uint32_t mask = plat_drive_mask();
         uint32_t old_mode = plat_quiet_errors_begin();
-        for (int i = 0; i < 26 && !drive_stop; i++) {
-            if (!(mask & (1u << i))) continue;
+        int count = plat_drive_roots(roots[0], PLAT_PATH_MAX, DRIVES_MAX);
+        for (int i = 0; i < count && !drive_stop; i++) {
             Drive *d = &found[n];
             memset(d, 0, sizeof *d);
-            _snwprintf(d->root, countof(d->root), L"%c:\\", 'A' + i);
+            wcscpy(d->root, roots[i]);
             d->type = (uint32_t)plat_drive_type(d->root);
             uint64_t total, freeb;
             d->ready = plat_disk_space(d->root, NULL, &total, &freeb);
@@ -405,7 +425,11 @@ static unsigned drive_worker(void *arg) {
             idx[n] = -1;
             if (plat_shell_item(d->root, name, countof(name), &idx[n]))
                 u8_from_w(d->label, sizeof d->label, name, -1);
-            if (!d->label[0]) snprintf(d->label, sizeof d->label, "Drive (%c:)", 'A' + i);
+            if (!d->label[0]) {
+                char root8[100];
+                u8_from_w(root8, sizeof root8, d->root, -1);
+                snprintf(d->label, sizeof d->label, "Drive (%s)", root8);
+            }
             n++;
         }
         plat_quiet_errors_end(old_mode);
@@ -434,6 +458,38 @@ int shell_drives(Drive *out, int max) {
     return n;
 }
 
+int shell_drive_of(const Drive *d, int n, const wchar_t *path) {
+    int best = -1;
+    size_t len = 0;
+    for (int i = 0; path && i < n; i++) {
+        size_t k = wcslen(d[i].root);
+        if (k > PLAT_ROOT_LEN && plat_is_sep(d[i].root[k - 1])) k--;
+        if (k <= len || plat_path_ncmp(path, d[i].root, k)) continue;
+        if (path[k] && !plat_is_sep(path[k]) && !plat_is_sep(d[i].root[k - 1])) continue;
+        best = i;
+        len = k;
+    }
+    return best;
+}
+
+bool shell_is_drive(const wchar_t *path) {
+    if (path_is_root(path)) return true;
+    bool found = false;
+    plat_lock_shared(&drive_lock);
+    for (int i = 0; i < drive_count && !found; i++) found = drives[i].root[0] && plat_path_cmp(drives[i].root, path) == 0;
+    plat_unlock_shared(&drive_lock);
+    return found;
+}
+
+const char *shell_drive_tag(const Drive *d, char *out, int cap) {
+#ifdef _WIN32
+    snprintf(out, (size_t)cap, "%c:", (char)d->root[0]);
+#else
+    snprintf(out, (size_t)cap, "%s", d->label);
+#endif
+    return out;
+}
+
 void shell_refresh_drives(void) { if (drive_event) plat_event_set(drive_event); }
 
 BareImage shell_drive_icon(const wchar_t *root, bool big) {
@@ -441,7 +497,7 @@ BareImage shell_drive_icon(const wchar_t *root, bool big) {
     int idx = -1, slot = -1;
     plat_lock_shared(&drive_lock);
     for (int i = 0; i < drive_count; i++)
-        if (_wcsicmp(drives[i].root, root) == 0) {
+        if (plat_path_cmp(drives[i].root, root) == 0) {
             slot = i;
             idx = drive_icon_index[i];
             img = drive_icons[i][big ? 1 : 0];
@@ -460,6 +516,18 @@ BareImage shell_drive_icon(const wchar_t *root, bool big) {
 
 /* ---- system settings ------------------------------------------------------------------------ */
 
+#ifdef __linux__
+static PlatLook desktop(void) {
+    PlatLook l;
+    plat_shell_look(&l);
+    return l;
+}
+bool shell_dark_mode(void) { return desktop().dark; }
+BareColor shell_accent(void) {
+    PlatLook l = desktop();
+    return l.has_accent ? BARE_RGB(l.accent[0], l.accent[1], l.accent[2]) : BARE_RGB(0, 120, 212);
+}
+#else
 bool shell_dark_mode(void) {
     uint32_t v = 1;
     if (!plat_reg_dword(PLAT_REG_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
@@ -474,6 +542,7 @@ BareColor shell_accent(void) {
         return BARE_RGB(v & 255, (v >> 8) & 255, (v >> 16) & 255);   /* stored as 0xAABBGGRR */
     return BARE_RGB(0, 120, 212);
 }
+#endif
 
 bool shell_reduced_motion(void) {
     return !plat_shell_animations();
@@ -483,10 +552,29 @@ bool shell_reduced_motion(void) {
 static BareContrast last_contrast;
 
 bool shell_high_contrast(void) {
-    return bare_system_contrast(&last_contrast);
+    if (bare_system_contrast(&last_contrast)) return true;
+#ifdef __linux__
+    /* A Linux desktop only says that the user wants more contrast. The colours are black and white, with a clear selection. */
+    PlatLook l = desktop();
+    if (l.contrast && !getenv("BARE_CONTRAST")) {
+        BareColor white = BARE_RGB(255, 255, 255), black = BARE_RGB(0, 0, 0);
+        last_contrast = (BareContrast){ .on = true, .window = l.dark ? black : white, .text = l.dark ? white : black,
+            .hot = l.dark ? BARE_RGB(255, 255, 0) : BARE_RGB(0, 0, 160), .gray = l.dark ? BARE_RGB(170, 170, 170) : BARE_RGB(85, 85, 85),
+            .highlight = l.dark ? BARE_RGB(26, 235, 255) : BARE_RGB(55, 0, 110), .highlight_text = l.dark ? black : white,
+            .button = l.dark ? black : white, .button_text = l.dark ? white : black };
+        return true;
+    }
+#endif
+    return false;
 }
 
 const BareContrast *shell_contrast(void) { return &last_contrast; }
+
+const char *shell_error_text(uint32_t error) {
+    static char text[300];
+    if (plat_error_text(error, text, (int)sizeof text) <= 0) snprintf(text, sizeof text, "error %u", error);
+    return text;
+}
 
 void shell_copy_paths(const wchar_t *const *paths, int count) {
     size_t chars = 1;

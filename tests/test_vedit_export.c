@@ -24,9 +24,13 @@
 #include "plat_fileop.h"
 #include "plat_proc.h"
 
+#ifdef _WIN32
 #include <aclapi.h>
-#include <bcrypt.h>
+#endif
+#include "plat/plat_hash.h"
+#ifdef _WIN32
 #include <sddl.h>
+#endif
 #include <tlhelp32.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -101,16 +105,13 @@ static bool file_is(const wchar_t *path, const char *data) {
 static bool sha256_file(const wchar_t *path, uint8_t out[32]) {
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (f == INVALID_HANDLE_VALUE) return false;
-    BCRYPT_ALG_HANDLE alg = NULL;
-    BCRYPT_HASH_HANDLE h = NULL;
-    bool ok = BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, NULL, 0) == 0 &&
-              BCryptCreateHash(alg, &h, NULL, 0, NULL, 0, 0) == 0;
+    PlatHash *h = plat_hash_new(PLAT_HASH_SHA256);
+    bool ok = h != NULL;
     static unsigned char buf[1 << 16];
     DWORD got = 0;
-    while (ok && ReadFile(f, buf, sizeof buf, &got, NULL) && got) ok = BCryptHashData(h, buf, got, 0) == 0;
-    if (ok) ok = BCryptFinishHash(h, out, 32, 0) == 0;
-    if (h) BCryptDestroyHash(h);
-    if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+    while (ok && ReadFile(f, buf, sizeof buf, &got, NULL) && got) ok = plat_hash_add(h, buf, got);
+    if (ok) ok = plat_hash_finish(h, out, 32) == 32;
+    plat_hash_free(h);
     CloseHandle(f);
     return ok;
 }
@@ -179,8 +180,8 @@ static bool our_program(HANDLE h) {
     DWORD n = PATH_CAP;
     if (!QueryFullProcessImageNameW(h, 0, img, &n)) return false;
     const wchar_t *leaf = leaf_of(img);
-    return !_wcsicmp(leaf, L"ffmpeg.exe") || !_wcsicmp(leaf, L"ffprobe.exe") ||
-           !_wcsicmp(leaf, L"vedit_fake_ffmpeg.exe") || !_wcsicmp(leaf, L"test_vedit_export.exe");
+    return !_wcsicmp(leaf, L"ffmpeg" PLAT_EXE) || !_wcsicmp(leaf, L"ffprobe" PLAT_EXE) ||
+           !_wcsicmp(leaf, L"vedit_fake_ffmpeg" PLAT_EXE) || !_wcsicmp(leaf, L"test_vedit_export" PLAT_EXE);
 }
 
 /* ---- the fixture of a case ------------------------------------------------------------------------------------- */
@@ -599,7 +600,11 @@ static void drop_recycled(const wchar_t *recycled) {
 static void restore_source(Case *c, const wchar_t *recycled) {
     wchar_t back[PATH_CAP];
     _snwprintf(back, PATH_CAP, L"%ls\\restored.mp4", c->dir);
+#ifdef _WIN32
     CHECK(wcsstr(recycled, L":\\$Recycle.Bin\\") != NULL && wcsstr(recycled, L"\\$R") != NULL);
+#else
+    CHECK(wcsstr(recycled, L"/files/") != NULL && wcsstr(recycled, L"Trash") != NULL);
+#endif
     uint32_t e = plat_recycle_restore(recycled, back);
     CHECK(e == 0);
     if (e) { printf("  the restore failed: %u\n", e); drop_recycled(recycled); return; }
@@ -613,6 +618,7 @@ static void restore_source(Case *c, const wchar_t *recycled) {
 
 /* ---- the deny entry of cases 5 and 14 -------------------------------------------------------------------------- */
 
+#ifdef _WIN32
 struct Deny { PSECURITY_DESCRIPTOR old_sd; PACL old_dacl, new_dacl; };
 
 /* A deny entry for FILE_ADD_FILE and FILE_ADD_SUBDIRECTORY on a folder, for the user of this process. */
@@ -650,6 +656,22 @@ static void deny_remove(const wchar_t *dir, Deny *d) {
     if (d->old_sd) LocalFree(d->old_sd);
     memset(d, 0, sizeof *d);
 }
+#else
+struct Deny { mode_t old; };
+
+static bool deny_add(const wchar_t *dir, Deny *d) {
+    struct stat st;
+    memset(d, 0, sizeof *d);
+    if (stat(wx(dir), &st)) return false;
+    d->old = st.st_mode & 07777;
+    return chmod(wx(dir), 0555) == 0;
+}
+
+static void deny_remove(const wchar_t *dir, Deny *d) {
+    if (d->old) chmod(wx(dir), d->old);
+    memset(d, 0, sizeof *d);
+}
+#endif
 
 /* ---- the cases ------------------------------------------------------------------------------------------------- */
 
@@ -1106,6 +1128,7 @@ TEST(case_replace) {
 
 /* 13. Replace while another handle has the original open without delete sharing: the recycle fails, the new video
  * gets the fallback name, and the original keeps its bytes. */
+#ifdef _WIN32      /* a lock does not stop a move on Linux */
 TEST(case_replace_locked) {
     Case *c = &g_case;
     wchar_t done[VEDIT_PATH] = L"";
@@ -1128,11 +1151,13 @@ TEST(case_replace_locked) {
     }
     case_end(c, done);
 }
+#endif
 
 /* 14a. Replace, and the output can get no name after the original went to the Recycle Bin: the test holds a handle
  * on the output with no delete sharing, so that both moves fail. The export puts the original back at its path and
  * fails. The handle also stops the delete of the output, so the journal stays; the recovery then removes the
  * output. */
+#ifdef _WIN32      /* a lock does not stop a move on Linux */
 TEST(case_replace_out_locked) {
     Case *c = &g_case;
     if (case_begin(c, L"14a-replace-out-locked", g_m8)) {
@@ -1159,6 +1184,7 @@ TEST(case_replace_out_locked) {
     }
     case_end(c, NULL);
 }
+#endif
 
 /* 14b. Replace, and the output can get no name after the original went to the Recycle Bin: the test adds a deny
  * entry for new files on the folder, so that both moves and the restore of the original fail. The output is then
@@ -1185,6 +1211,7 @@ TEST(case_replace_folder_denied) {
                 /* the state before the remove of the deny entry */
                 CHECK(st == VEDIT_EXPORT_FAILED);
                 CHECK(strstr(g_res.err, "Couldn't move the new video") != NULL);
+#ifdef _WIN32
                 CHECK(strstr(g_res.err, "The original is in the Recycle Bin.") != NULL);
                 CHECK(strstr(g_res.err, "hidden folder .conqueror-edit-") != NULL);
                 CHECK(g_res.recycled[0] != 0 && !g_res.original_deleted);
@@ -1197,16 +1224,26 @@ TEST(case_replace_folder_denied) {
                 CHECK(jd && find_journal(c->journal, jpath) && vedit_journal_read(jpath, jd) &&
                       jd->state == VEDIT_JOURNAL_REPLACED && !_wcsicmp(jd->recycled, g_res.recycled));
                 free(jd);
+#else
+                /* the Trash cannot take the original out of this folder either: it stays at its path */
+                printf("    text: %s\n", g_res.err);
+                CHECK(g_res.recycled[0] == 0 && !g_res.original_deleted && !g_res.replaced && !exists(fallback));
+                CHECK(item_same(c, item_named(c, L"source.mp4")) && !exists(temp_out));
+#endif
             }
             deny_remove(c->dir, &d);   /* also when a check failed */
             g_deny = NULL;
             if (blocked) {
                 Rec rec = { 0 };
                 CHECK(vedit_recover(c->journal, rec_report, &rec) == 1);
+#ifdef _WIN32
                 CHECK(rec.published == 1 && rec.kept == 0 && !_wcsicmp(rec.path, c->source));
-                CHECK(!exists(temp_dir));
                 int64_t dur = 0;
                 CHECK(probe_ok(c->source, &dur) && llabs(dur - S(2)) <= S(0.2));
+#else
+                CHECK(rec.cleaned == 1 && rec.published == 0 && rec.kept == 0);
+#endif
+                CHECK(!exists(temp_dir));
             } else {
                 CHECK(st == VEDIT_EXPORT_DONE && g_res.replaced);
             }
@@ -1219,6 +1256,7 @@ TEST(case_replace_folder_denied) {
 
 /* ---- the end checks -------------------------------------------------------------------------------------------- */
 
+#ifdef _WIN32
 /* Counts the items of the Recycle Bin of this user on the volume of the fixture that came from the fixture folder,
  * and removes them. */
 static int bin_items_of_fixture(void) {
@@ -1266,6 +1304,19 @@ static int bin_items_of_fixture(void) {
     FindClose(f);
     return n;
 }
+#else
+/* The items in the Trash folders that came from the fixture folder. The test removes none. */
+static int bin_items_of_fixture(void) {
+    char line[PATH_MAX];
+    int n = 0;
+    snprintf(line, sizeof line, "grep -l -r '%s' /tmp/.Trash-%u/info \"${XDG_DATA_HOME:-$HOME/.local/share}/Trash/info\" 2>/dev/null",
+             wx(leaf_of(fixture_root)), (unsigned)getuid());
+    FILE *f = popen(line, "r");
+    while (f && fgets(line, sizeof line, f)) { n++; printf("  a fixture item in the Trash: %s", line); }
+    if (f) pclose(f);
+    return n;
+}
+#endif
 
 /* No ffmpeg.exe, ffprobe.exe or vedit_fake_ffmpeg.exe that the tests started still runs. */
 static int children_left(void) {
@@ -1277,8 +1328,8 @@ static int children_left(void) {
     DWORD me = GetCurrentProcessId();
     if (Process32FirstW(snap, &e)) {
         do {
-            bool fake = !_wcsicmp(e.szExeFile, L"vedit_fake_ffmpeg.exe");
-            bool tool = !_wcsicmp(e.szExeFile, L"ffmpeg.exe") || !_wcsicmp(e.szExeFile, L"ffprobe.exe");
+            bool fake = !_wcsnicmp(e.szExeFile, L"vedit_fake_ffmp", 15);
+            bool tool = !_wcsicmp(e.szExeFile, L"ffmpeg" PLAT_EXE) || !_wcsicmp(e.szExeFile, L"ffprobe" PLAT_EXE);
             if (fake || (tool && e.th32ParentProcessID == me)) {
                 printf("  still runs: %ls (%lu)\n", e.szExeFile, (unsigned long)e.th32ProcessID);
                 n++;
@@ -1432,7 +1483,7 @@ int wmain(int argc, wchar_t **argv) {
     GetModuleFileNameW(NULL, g_self, VEDIT_PATH);
     wcscpy(g_fake, g_self);
     wchar_t *slash = wcsrchr(g_fake, L'\\');
-    if (slash) wcscpy(slash + 1, L"vedit_fake_ffmpeg.exe");
+    if (slash) wcscpy(slash + 1, L"vedit_fake_ffmpeg" PLAT_EXE);
     g_have_fake = exists(g_fake);
     CHECK(g_have_fake);
     printf("fake:    %ls\n", g_fake);
@@ -1470,8 +1521,10 @@ int wmain(int argc, wchar_t **argv) {
         RUN(case_fake_crash_noout);
         RUN(case_crash);
         RUN(case_replace);
+#ifdef _WIN32
         RUN(case_replace_locked);
         RUN(case_replace_out_locked);
+#endif
         RUN(case_replace_folder_denied);
         RUN(case_hardware);
         RUN(case_hw_decode);
@@ -1481,3 +1534,6 @@ int wmain(int argc, wchar_t **argv) {
     CHECK(!exists(fixture_root));
     return TEST_EXIT();
 }
+#ifndef _WIN32
+int main(int argc, char **argv) { return wmain(argc, wx_args(argc, argv)); }
+#endif

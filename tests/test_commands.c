@@ -5,6 +5,7 @@
  * (edit.exe on PATH, a folder named "edit"), quoting, placeholders, and text that must never run when it is
  * typed, completed or chosen with the arrows. A case that fails now is kept with a "// FAILS:" note. */
 #include "test.h"
+#include "plat/plat.h"
 #include "../src/addr.h"
 #include "../src/cmd.h"
 
@@ -68,13 +69,19 @@ TEST(colon_text_is_a_command_not_a_folder_or_program) {
     wchar_t bin[MAX_PATH * 2], sys[MAX_PATH], src[MAX_PATH], dst[MAX_PATH * 2];
     fx_path(bin, L"bin");
     CreateDirectoryW(bin, NULL);
+#ifdef _WIN32
     GetSystemDirectoryW(sys, MAX_PATH);
     _snwprintf(src, MAX_PATH, L"%ls\\cmd.exe", sys);
     _snwprintf(dst, MAX_PATH * 2, L"%ls\\edit.exe", bin);
+#else
+    wcscpy(sys, L"/usr/bin");
+    _snwprintf(src, MAX_PATH, L"%ls/true", sys);
+    _snwprintf(dst, MAX_PATH * 2, L"%ls/edit", bin);
+#endif
     CHECK(CopyFileW(src, dst, FALSE));
     static wchar_t path[32768], old[32768];
     GetEnvironmentVariableW(L"PATH", old, 32768);
-    _snwprintf(path, 32768, L"%ls;%ls", bin, old);
+    _snwprintf(path, 32768, L"%ls%c%ls", bin, PLAT_SEP == L'/' ? ':' : ';', old);
     SetEnvironmentVariableW(L"PATH", path);
 
     static AddrResult r;
@@ -101,10 +108,17 @@ TEST(colon_text_is_a_command_not_a_folder_or_program) {
     wchar_t err[256];
     CHECK(!addr_run(&r, fixture_root, err, 256));
 
+#ifdef _WIN32
     /* Windows can't make a folder named ":edit" (":" is not allowed in a name), so it can't take the command */
     wchar_t colon[MAX_PATH * 2];
     fx_path(colon, L":edit");
     CHECK(!CreateDirectoryW(colon, NULL));
+#else
+    /* Linux can: the command still wins */
+    wchar_t colon[MAX_PATH * 2];
+    fx_path(colon, L":edit");
+    CHECK(CreateDirectoryW(colon, NULL));
+#endif
     addr_classify(L":edit", fixture_root, &r);
     CHECK(r.kind == ADDR_COMMAND);
 

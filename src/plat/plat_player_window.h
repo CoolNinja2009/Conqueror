@@ -40,7 +40,7 @@ typedef struct PlatPlayHooks {
 bool     plat_playwin_attach(const PlatPlayHooks *hooks);
 /* Closes the video and face windows. */
 void     plat_playwin_destroy(void);
-/* The video window as a number, for mpv's "wid" option. */
+/* The video window as a number, for mpv's "wid" option. 0: there is none, and the player draws the picture itself. */
 intptr_t plat_playwin_video_id(void);
 /* Shows a frame that Bare drew (premultiplied alpha, top-down rows) in the face window. A frame of another size
  * than the window (mid-resize) is not shown. */
@@ -68,6 +68,8 @@ void plat_playwin_square_corners(bool square);
 void plat_playwin_set_pip(bool on);
 /* Hides the mouse pointer over the window (or shows it again). */
 void plat_playwin_hide_cursor(bool hide);
+/* The screen stays on while this is true. (On Windows, mpv does this for its own window.) */
+void plat_playwin_keep_awake(bool on);
 /* True when the mouse pointer is on the window or on the video, and no other window covers it there. */
 bool plat_playwin_mouse_inside(void);
 /* Direct mode (the visualiser): on hides the video window and the face window, so that Bare's window shows its own

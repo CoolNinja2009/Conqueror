@@ -275,7 +275,7 @@ void ui_remote_open_entry(Tab *t, const FsEntry *e) {
     w_from_u8(leaf, countof(leaf), e->name, -1);
     path_join(src, ADDR_MAX, t->path, leaf);
     plat_temp_dir(tmp, PLAT_PATH_MAX);
-    _snwprintf(dest, ADDR_MAX, L"%lsConqueror-open\\r%08x", tmp, ++open_counter);
+    _snwprintf(dest, ADDR_MAX, L"%lsConqueror-open" PLAT_SEPW L"r%08x", tmp, ++open_counter);
     dest[ADDR_MAX - 1] = 0;
     PlatErr pe = plat_make_dirs(dest);
     if (pe != PLAT_ERR_SUCCESS && pe != PLAT_ERR_ALREADY_EXISTS) {
@@ -319,7 +319,7 @@ static BareBox field_box(bool error) {
                .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110))                                                     \
         bare_column(.id = BARE_ID(idv), .width = (w), .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,   \
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },                                            \
-                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,      \
+                    .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,      \
                     .shadow = L.float_shadow, .animate = L.ui)
 
 static void check_row(BareId id, const char *text, bool *on) {
@@ -368,7 +368,7 @@ static void sign_in_sheet(RemoteView *v) {
         BareState fp = bare_input(S.pw, sizeof S.pw, .id = BARE_ID("rm_auth_pw"), .style = &pb, .width = BARE_GROW,
                                   .caret = L.accent, .password = true, .label = "Password");
         if (fu.submitted) bare_focus(BARE_ID("rm_auth_pw"));
-        check_row(BARE_ID("rm_auth_save"), "Remember the password in Windows Credential Manager", &S.save);
+        check_row(BARE_ID("rm_auth_save"), "Remember the password in " W_KEYS, &S.save);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             bool cancel = ui_button(BARE_ID("rm_auth_cancel"), 0, "Cancel", true, false).clicked;
             bool ok = ui_button(BARE_ID("rm_auth_ok"), 0, v->wrong ? "Try again" : "Sign in", S.user[0] != 0, true).clicked ||

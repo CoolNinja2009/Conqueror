@@ -14,6 +14,7 @@
  * --dry-run and no feedback with a decision. CONQUEROR_STATE_DIR is a folder of the fixture, so RAVAGER_DATA_DIR is a
  * folder of the fixture too. The scan of the PC (for the stop) only reads, and its lines stay in memory. */
 #include "test.h"
+#include "plat/plat_base.h"
 #include "clean.h"
 #include "fs.h"
 
@@ -290,7 +291,7 @@ TEST(not_found) {
     CleanRun *r = clean_run_new(on_wake);
     CHECK(r != NULL);
     if (!r) return;
-    clean_run_set_exe(r, L"C:\\no such folder\\ravager.exe");
+    clean_run_set_exe(r, L"C:\\no such folder\\ravager" PLAT_EXE);
     CHECK(!clean_run_scan(r, NULL));
     clean_run_poll(r, &poll_buf);
     CHECK(poll_buf.state == CLEAN_IDLE && poll_buf.ended == 1);
@@ -399,7 +400,9 @@ TEST(scan_and_dry_run) {
     char line[MAX_PATH * 8], esc[MAX_PATH * 8];
     size_t k = 0;
     for (const char *c = proj8; *c && k + 2 < sizeof esc; c++) {
+        /* test-text: off (a JSON escape, not a path) */
         if (*c == '\\' || *c == '"') esc[k++] = '\\';
+        /* test-text: on */
         esc[k++] = *c;
     }
     esc[k] = 0;
@@ -453,14 +456,15 @@ TEST(stop_scan) {
 
 /* The clean with administrator rights, with no prompt: a copy of ConquerorAdmin.exe that has the stub next to it as
  * ravager.exe. The output and the cancel go through the pipes of plat_admin_pipe. */
+#ifdef _WIN32
 TEST(stub_admin_clean) {
     wchar_t here[MAX_PATH * 2], admin[MAX_PATH * 2], rav[MAX_PATH * 2];
     wcscpy(here, stub);
     wchar_t *slash = wcsrchr(here, L'\\');
-    if (slash) wcscpy(slash + 1, L"ConquerorAdmin.exe");
+    if (slash) wcscpy(slash + 1, L"ConquerorAdmin" PLAT_EXE);
     fx_dir(L"adm");
-    fx_path(admin, L"adm\\ConquerorAdmin.exe");
-    fx_path(rav, L"adm\\ravager.exe");
+    fx_path(admin, L"adm\\ConquerorAdmin" PLAT_EXE);
+    fx_path(rav, L"adm\\ravager" PLAT_EXE);
     CHECK(CopyFileW(here, admin, FALSE) && CopyFileW(stub, rav, FALSE));
     DeleteFileW(marker);
     stub_mode(L"admin");
@@ -507,6 +511,7 @@ TEST(stub_admin_clean) {
     clean_run_free(r);
     stub_mode(NULL);
 }
+#endif
 
 int main(void) {
     fx_begin(L"clean_run");
@@ -518,7 +523,7 @@ int main(void) {
     /* the stub is next to this test program */
     GetModuleFileNameW(NULL, stub, MAX_PATH * 2);
     wchar_t *slash = wcsrchr(stub, L'\\');
-    if (slash) wcscpy(slash + 1, L"clean_stub.exe");
+    if (slash) wcscpy(slash + 1, L"clean_stub" PLAT_EXE);
     fx_path(marker, L"stub-mark.txt");
     SetEnvironmentVariableW(L"CLEAN_STUB_MARK", marker);
     CHECK(GetFileAttributesW(stub) != INVALID_FILE_ATTRIBUTES);
@@ -526,9 +531,11 @@ int main(void) {
     RUN(stub_failures);
     RUN(stub_queue_stop);
     RUN(stub_quit);
+#ifdef _WIN32
     RUN(stub_admin_clean);
+#endif
     RUN(stub_data_dir_not_made);
-    if (!fs_find_tool(L"CONQUEROR_RAVAGER", L"ravager.exe", ravager, 32768)) {
+    if (!fs_find_tool(L"CONQUEROR_RAVAGER", L"ravager" PLAT_EXE, ravager, 32768)) {
         printf("ravager.exe was not found: part 2 skipped\n");
         fx_end();
         int e = TEST_EXIT();

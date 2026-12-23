@@ -257,7 +257,16 @@ TEST(utf16) {
     for (uint32_t i = 0; i < count; i++) {
         wchar_t w[48];
         int k = _snwprintf(w, 48, L"Zeile %06u äöü € \U0001D11E\r\n", i);
-        for (int j = 0; j < k; j++) { buf[n++] = (uint8_t)(w[j] & 0xFF); buf[n++] = (uint8_t)(w[j] >> 8); }
+        for (int j = 0; j < k; j++) {
+            uint32_t u = (uint32_t)w[j];
+            if (u > 0xFFFF) {                 /* a wchar_t of 32 bits */
+                uint32_t hi = 0xD800 + ((u - 0x10000) >> 10);
+                buf[n++] = (uint8_t)(hi & 0xFF);
+                buf[n++] = (uint8_t)(hi >> 8);
+                w[j] = (wchar_t)(0xDC00 + ((u - 0x10000) & 0x3FF));
+            }
+            buf[n++] = (uint8_t)(w[j] & 0xFF); buf[n++] = (uint8_t)(w[j] >> 8);
+        }
     }
     CHECK(write_bytes(path, buf, n));
     free(buf);

@@ -11,6 +11,7 @@
 #include "sizes.h"
 #include "ui_term.h"
 #include "ui_hashes.h"
+#include "ui_props.h"
 #include "ui_persona.h"
 #include "ui_timeline.h"
 #include "ui_git.h"
@@ -81,7 +82,7 @@ static void command_bar(Tab *t) {
             if (ui_icon_button(BARE_ID("cmd_copy"), IC_COPY, ui_xfer_can_copy(t), "Copy (Ctrl+C)").clicked) ui_xfer_copy(t, false);
             if (ui_icon_button(BARE_ID("cmd_paste"), IC_PASTE, ui_xfer_can_paste(t), "Paste (Ctrl+V)").clicked) ui_xfer_paste(t);
             if (ui_icon_button(BARE_ID("cmd_rename"), IC_RENAME, ui_ops_can_rename(t), "Rename (F2)").clicked) ui_ops_rename(t);
-            if (ui_icon_button(BARE_ID("cmd_share"), IC_SHARE, ui_ops_can_share(t), "Share").clicked) ui_ops_share(t);
+            if (ui_cmd_here(UC_SHARE) && ui_icon_button(BARE_ID("cmd_share"), IC_SHARE, ui_ops_can_share(t), "Share").clicked) ui_ops_share(t);
             if (ui_icon_button(BARE_ID("cmd_delete"), IC_DELETE, ui_ops_can_delete(t), "Delete (Shift+Delete: permanently)").clicked)
                 ui_ops_delete(t, bare_key_down(BARE_KEY_SHIFT));
             sep();
@@ -178,15 +179,15 @@ void ui_summary(Tab *t, char *out, int cap) {
             if (loading && k < cap) snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  loading\xE2\x80\xA6");
         }
     } else {
-        Drive d[26];
+        Drive d[DRIVES_MAX];
         int dn = shell_drives(d, 26);
         if (t->kind == LOC_HOME) {
             PlatDate st;
             plat_date_now(&st);
             char d8[128] = "";
             plat_format_date(d8, sizeof d8, &st, PLAT_DATE_LONG);
-            snprintf(out, (size_t)cap, "%s%s%d places  \xC2\xB7  %d drives", d8, d8[0] ? "  \xC2\xB7  " : "",
-                     app.place_count, dn);
+            snprintf(out, (size_t)cap, "%s%s%d places  \xC2\xB7  %d drive%s", d8, d8[0] ? "  \xC2\xB7  " : "",
+                     app.place_count, dn, dn == 1 ? "" : "s");
         } else {
             snprintf(out, (size_t)cap, dn == 1 ? "1 drive" : "%d drives", dn);
         }
@@ -204,15 +205,14 @@ static void status_line(Tab *t) {
         bare_box(.width = BARE_GROW);
         if (app.win.x >= 760) ui_persona_chip();   /* "Vibecoder 71%" (ui_persona.c) */
         if (L.part[TP_STATUS] == 1 && t->kind == LOC_DIR && t->path && !t->remote && app.win.x >= 1200) {
-            Drive drives[26];
+            Drive drives[DRIVES_MAX];
             int n = shell_drives(drives, countof(drives));
-            for (int i = 0; i < n; i++) {
-                if (!drives[i].ready || _wcsnicmp(t->path, drives[i].root, 3)) continue;
-                char size[32], label[64];
+            int i = shell_drive_of(drives, n, t->path);
+            if (i >= 0 && drives[i].ready) {
+                char size[32], label[200], tag[128];
                 fmt_size(size, sizeof size, drives[i].free);
-                snprintf(label, sizeof label, "%c: %s free", (char)drives[i].root[0], size);
+                snprintf(label, sizeof label, "%s %s free", shell_drive_tag(&drives[i], tag, sizeof tag), size);
                 bare_text(label, .font = app.font, .size = 12, .color = L.faint, .nowrap = true);
-                break;
             }
         }
         if (L.part[TP_STATUS] == 1 && t->kind == LOC_DIR && t->path && !t->remote && !t->arc && git_available() && app.win.x >= 1200) {
@@ -270,17 +270,32 @@ static BareState dock_button_help(BareId id, uint32_t glyph, bool enabled, bool 
     return st;
 }
 
-static void dock_sep(void) { bare_box(.width = 1, .height = 24, .color = L.hairline); }
+static void dock_sep(void) {
+    if (L.glassy) bare_box(.width = 10);   /* space makes the groups */
+    else bare_box(.width = 1, .height = 24, .color = L.hairline);
+}
+
+void ui_more_menu(BareRect at) { open_menu(MENU_MORE, at); }
+
+/* The dock fills with the liquid of the glass as a copy or a move goes on, and drains after it. */
+static BareGlass dock_glass(void) {
+    static UiVessel v;
+    BareGlass g = L.glass_dock;
+    float done = 0;
+    bool busy = ui_xfer_fraction(&done);
+    if (L.glassy) ui_vessel(&v, &g, busy ? 0.08f + 0.92f * done : 0, L.accent, 0.12f, false);
+    return g;
+}
 
 static void dock(Tab *t, BareRect panel) {
     if (L.part[TP_DOCK] == 2) return;   /* the theme hides it: the menus and the shortcuts have the same commands */
     bool dir = t->kind == LOC_DIR;
     int selected = dir && L.part[TP_DOCK] == 0 ? t->sel.count : 0;
-    bare_row(.position = BARE_ABSOLUTE, .y = panel.h > 0 ? panel.h - 66 : 0, .width = BARE_GROW, .justify = BARE_CENTER,
+    bare_row(.position = BARE_ABSOLUTE, .y = panel.h > 0 ? panel.h - (L.glassy ? 60 : 66) : 0, .width = BARE_GROW, .justify = BARE_CENTER,
              .passthrough = true, .opacity = panel.h > 0 ? 1.0f : BARE_ZERO) {
         bare_row(.id = BARE_ID("dock"), .height = 50, .pad = { 0, 6, 0, 6 }, .gap = 2, .align = BARE_CENTER, .radius = 25,
-                 .glass = L.glass_menu, .color = L.dark ? BARE_RGBA(40, 42, 58, 60) : BARE_RGBA(255, 255, 255, 90),
-                 .border = 1, .border_color = L.hairline, .shadow = { 0, 14, 34, -6, BARE_RGBA(0, 0, 0, L.dark ? 140 : 70) },
+                 .glass = dock_glass(), .color = L.glassy ? BARE_CLEAR : L.dark ? BARE_RGBA(40, 42, 58, 60) : BARE_RGBA(255, 255, 255, 90),
+                 .border = 1, .border_color = L.edge, .shadow = { 0, 14, 34, -6, BARE_RGBA(0, 0, 0, L.dark ? 140 : L.glassy ? 50 : 70) },
                  .animate = L.ui, .animate_layout = L.ui) {
             /* the selection chip, when there is one */
             bare_row(.id = BARE_ID("dock_sel"), .width = selected ? BARE_FIT : BARE_ZERO, .height = 38, .clip = true,
@@ -346,7 +361,7 @@ static void dock(Tab *t, BareRect panel) {
                 if (dock_button(BARE_ID("cmd_copy"), IC_COPY, ui_xfer_can_copy(t), false, "Copy").clicked) ui_xfer_copy(t, false);
                 if (dock_button(BARE_ID("cmd_paste"), IC_PASTE, ui_xfer_can_paste(t), false, "Paste").clicked) ui_xfer_paste(t);
                 if (dock_button(BARE_ID("cmd_rename"), IC_RENAME, ui_ops_can_rename(t), false, "Rename").clicked) ui_ops_rename(t);
-                if (dock_button(BARE_ID("cmd_share"), IC_SHARE, ui_ops_can_share(t), false, "Share").clicked) ui_ops_share(t);
+                if (ui_cmd_here(UC_SHARE) && dock_button(BARE_ID("cmd_share"), IC_SHARE, ui_ops_can_share(t), false, "Share").clicked) ui_ops_share(t);
                 if (dock_button(BARE_ID("cmd_delete"), IC_DELETE, ui_ops_can_delete(t), false, "Delete").clicked)
                     ui_ops_delete(t, bare_key_down(BARE_KEY_SHIFT));
                 if (dock_button(BARE_ID("cmd_qzip"), IC_ZIP, ui_arc_can_compress(t), false, "Quick ZIP").clicked)
@@ -439,6 +454,7 @@ void ui_main(void) {
     bool in_tree = ui_tools_map_shown();
     bool split = app.split && app.pane2 && !in_tree;
     if (!L.liquid) {
+        ui_list_top = 0;   /* Liquid could set it before a change of the appearance */
         bare_column(.id = BARE_ID("main"), .width = BARE_GROW, .height = BARE_GROW, .color = L.panel,
                     .a11y = in_tree ? (BareA11y){ .role = BARE_ROLE_PANE, .label = "Disk map" } : (BareA11y){ 0 }) {
             ui_timeline_strip(t);   /* the Git timeline, when the folder is in a repository (ui_timeline.c) */
@@ -451,17 +467,35 @@ void ui_main(void) {
         }
         return;
     }
+    /* The rows of a folder scroll under the header, which is drawn after them (L.glass_strip). A split view, an archive and
+     * the disk map have bars of their own between the header and the rows, so there the header is above them. */
+    bool over = L.glassy && !in_tree && !split && tab_lists(t) && !t->arc;
+    static float top_h;
+    if (top_h <= 0) top_h = L.compact ? 60.0f : 130.0f;
+    ui_list_top = over ? top_h : 0;
     bare_column(.id = BARE_ID("main"), .width = BARE_GROW, .height = BARE_GROW, .radius = L.radius, .clip = true,
-                .glass = L.glass_panel, .color = L.panel, .border = 1, .border_color = L.hairline,
-                .shadow = L.float_shadow, .animate = L.panel_anim,
+                .glass = L.glass_panel, .color = L.panel, .border = L.glassy ? 0.0f : 1.0f, .border_color = L.panel_edge,
+                .shadow = L.panel_shadow, .animate = L.panel_anim,
                 .a11y = in_tree ? (BareA11y){ .role = BARE_ROLE_PANE, .label = "Disk map" } : (BareA11y){ 0 }) {
         BareRect panel = bare_this().rect;
-        ui_header();
-        ui_timeline_strip(t);   /* the Git timeline, when the folder is in a repository (ui_timeline.c) */
+        if (!over) {
+            ui_header();
+            ui_timeline_strip(t);   /* the Git timeline, when the folder is in a repository (ui_timeline.c) */
+        }
         if (in_tree) ui_tools_map_body();
         else if (split) panes();
         else pane_content(t, 0);
         ui_term_pane();   /* the terminal, when it is open (ui_term.c) */
+        if (over) {
+            bare_column(.id = BARE_ID("header_strip"), .position = BARE_ABSOLUTE, .x = 0, .y = 0, .width = BARE_GROW,
+                        .pad = { 0, 0, L.glass_strip.fade * 0.5f, 0 }, .glass = t->scroll_y > 0.5f ? L.glass_strip : (BareGlass){ 0 }, .animate = L.fast) {
+                float h = bare_this().rect.h;
+                if (h > 0 && fabsf(h - top_h) > 0.5f) { top_h = h; bare_wake_in(0); }
+                ui_header();
+                ui_timeline_strip(t);
+                ui_folder_bars(t);
+            }
+        }
         panel.h -= ui_term_height();   /* the dock stays above the terminal */
         if (L.part[TP_STATUS] == 1 && !in_tree) {
             status_line(t);
@@ -510,7 +544,7 @@ void ui_preview(void) {
     bool coder = !tree_combined && ui_coder_preview_wants_path(t, e, explicit_path, show && !det, copy, copy_busy);
 #ifdef CONQUEROR_DOC_PREVIEW
     bool try_doc = show && !det && !coder && !tree_combined && e && !fs_is_dir(e) && (in_tree || (t && !t->remote));
-    if (!try_doc) doc_preview_clear();
+    if (!try_doc && !ui_quick_shows_doc()) doc_preview_clear();
 #endif
     bool tree_tag_ok = false;
     TagInfo tree_tag_info = { 0 };
@@ -562,12 +596,12 @@ void ui_preview(void) {
     bare_column(.id = BARE_ID("preview"), .width = show ? w : BARE_ZERO, .height = BARE_GROW, .clip = true,
                 .a11y = { .role = show ? BARE_ROLE_PANE : BARE_ROLE_NONE, .label = det ? "Details" : "Preview" },
                 .radius = L.radius, .glass = L.liquid && show ? L.glass_panel : (BareGlass){ 0 }, .image = shape,
-                .color = shape ? BARE_CLEAR : L.liquid ? (show ? L.side : BARE_CLEAR) : L.panel,
-                .border = L.liquid && show && !shape ? 1.0f : 0, .border_color = L.hairline,
-                .shadow = L.liquid && show && !shape ? L.float_shadow : (BareShadow){ 0 },
+                .color = shape ? BARE_CLEAR : L.glassy ? (show ? L.card : BARE_CLEAR) : L.liquid ? (show ? L.side : BARE_CLEAR) : L.panel,
+                .border = L.liquid && show && !shape && !L.glassy ? 1.0f : 0, .border_color = L.panel_edge,
+                .shadow = L.liquid && show && !shape ? L.panel_shadow : (BareShadow){ 0 },
                 .animate = L.panel_anim, .animate_layout = ui_edge_anim(UI_EDGE_PREVIEW, L.panel_anim)) {
         inspect_at = bare_this().rect;
-        if (show) ui_edge_panel(UI_EDGE_PREVIEW, bare_this().rect, L.liquid ? 10.0f : 0);
+        if (show) ui_edge_panel(UI_EDGE_PREVIEW, bare_this().rect, L.liquid ? L.gap : 0);
         if (L.part[TP_PREVIEW] == 1 && show && !det) {
             bare_row(.width = BARE_GROW, .height = shape ? 52.0f : 40.0f, .pad = { shape ? 18.0f : 4.0f, 16, 4, 18 }, .gap = 8, .align = BARE_CENTER,
                      .color = shape ? BARE_CLEAR : L.card) {
@@ -688,7 +722,7 @@ void ui_preview(void) {
                     fmt_size(raw, sizeof raw, e->size);
                     snprintf(size, sizeof size, "%s (%.2f%%)", raw, tree_pct);
                 } else if (!fs_is_dir(e)) fmt_size(size, sizeof size, e->size);
-                meta("Type", shell_type(e)->name);
+                meta("Type", shell_type_name(e));
                 meta("Size", size);
                 meta("Modified", when);
                 meta("Location", where);
@@ -820,7 +854,7 @@ static void menu(Menu which, float width) {
                 .min_width = min_width, .max_width = app.win.x - 16, .padding = 6, .gap = 1,
                 .radius = L.liquid ? 18.0f : 8.0f,
                 .glass = L.liquid && shown ? L.glass_menu : (BareGlass){ 0 },
-                .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,
                 .shadow = L.float_shadow, .opacity = shown ? 1.0f : BARE_ZERO, .scale = shown ? 1.0f : 0.92f,
                 /* it grows out of its button: the pivot is the button's centre, on the menu's near edge */
                 .pivot = { ui_pivot(at.x + at.w * 0.5f, x, width), up ? 1.0f : BARE_ZERO },
@@ -905,7 +939,7 @@ static void menu(Menu which, float width) {
             menu_sep();
 
             if (menu_item(BARE_ID("more_copy"), "Copy path", false, open && t->kind == LOC_DIR)) { ui_cmd(UC_COPY_PATH, t); app.menu = MENU_NONE; }
-            if (menu_item(BARE_ID("more_cmd"), "Open Command Prompt here", false, open && t->kind == LOC_DIR)) {
+            if (ui_cmd_here(UC_PROMPT) && menu_item(BARE_ID("more_cmd"), "Open Command Prompt here", false, open && t->kind == LOC_DIR)) {
                 ui_cmd(UC_PROMPT, t);
                 app.menu = MENU_NONE;
             }
@@ -935,7 +969,7 @@ static void toast(void) {
              .passthrough = true) {
         bare_row(.id = BARE_ID("toast"), .max_width = 640, .pad = { 10, 18, 10, 16 }, .gap = 10, .align = BARE_CENTER,
                  .radius = L.liquid ? 20.0f : 8.0f, .glass = L.liquid && shown ? L.glass_menu : (BareGlass){ 0 },
-                 .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                 .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,
                  .shadow = L.float_shadow, .opacity = shown ? 1.0f : BARE_ZERO,
                  .offset = { 0, shown ? 0.0f : -12.0f }, .scale = shown ? 1.0f : 0.92f,
                  .passthrough = !(shown && button), .animate = L.ui) {
@@ -970,7 +1004,7 @@ static void review_sheet(void) {
                .align = BARE_CENTER, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("review"), .width = 560, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
-                    .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             app.suggest_hovered = true;   /* keeps the address bar in edit mode behind the sheet */
             bare_row(.gap = 10, .align = BARE_CENTER) {
                 ui_icon(IC_CMD, 18, L.accent);
@@ -1003,14 +1037,22 @@ static void review_sheet(void) {
 
 /* ---- the light behind the glass ------------------------------------------------------------------------- */
 
+static BareColor toward(BareColor a, BareColor b, float k) {
+    return BARE_RGB((int)(a.r + (b.r - a.r) * k), (int)(a.g + (b.g - a.g) * k), (int)(a.b + (b.b - a.b) * k));
+}
+
 void ui_backdrop(void) {
-    if (L.part[TP_BACKDROP] != 0) {
+    if (L.part[TP_BACKDROP] != 0 || app.opaque_glass) {
         if (L.part[TP_BACKDROP] == 2) return;   /* solid: the window colour */
+        /* Liquid with Opaque glass: the window colour, with a little of the accent where the light comes from */
+        BareColor sky_of[4] = { toward(L.window, L.accent, L.dark ? 0.07f : 0.07f), toward(L.window, L.hue[0], L.dark ? 0.05f : 0.04f),
+                                toward(L.window, BARE_BLACK, L.dark ? 0.10f : 0.01f), toward(L.window, L.hue[5], L.dark ? 0.06f : 0.05f) };
+        const BareColor *want = L.part[TP_BACKDROP] == 1 ? L.gradient : sky_of;
         static BareImage sky;
         static BareColor of[4];
-        if (!sky || memcmp(of, L.gradient, sizeof of)) {   /* the four corners of the theme, mixed */
+        if (!sky || memcmp(of, want, sizeof of)) {   /* the four corners, mixed */
             static BareColor pixels[64][64];
-            memcpy(of, L.gradient, sizeof of);
+            memcpy(of, want, sizeof of);
             for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
                 float w[4] = { (63.0f - x) * (63 - y), x * (63.0f - y), (63.0f - x) * y, (float)x * y }, r = 0, g = 0, b = 0;
                 for (int i = 0; i < 4; i++) { r += of[i].r * w[i]; g += of[i].g * w[i]; b += of[i].b * w[i]; }
@@ -1072,9 +1114,10 @@ void ui_overlays(void) {
     ui_download_sheet();
     ui_tools_sheet();
     ui_hashes_sheet();
+    ui_props_sheet();
     ui_persona_sheet();
     ui_ctx_overlay();
-    ui_sizes_overlay();
+    if (!ui_props_open()) ui_sizes_overlay();
     ui_palette();
     ui_dnd_overlay();
     toast();

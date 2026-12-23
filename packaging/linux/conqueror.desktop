@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Conqueror
+GenericName=File manager
+Comment=Open, find and manage files and folders
+Exec=conqueror --open %f
+Icon=conqueror
+Terminal=false
+StartupNotify=true
+StartupWMClass=conqueror
+Categories=System;FileTools;FileManager;Utility;
+MimeType=inode/directory;
+Keywords=files;folders;explorer;archive;search;

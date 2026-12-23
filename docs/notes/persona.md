@@ -21,7 +21,7 @@ this feature adds none.
 
 - The names, sizes and dates of files. It does not read the contents of a file.
 - The profile folder of the user and each fixed drive.
-- The names of the Start menu shortcuts and of the folders in Program Files.
+- The names of the Start menu shortcuts and of the folders in Program Files. On Linux, the names of the applications in the menu.
 - The subjects and the trailers of the commits of the user (by `user.email`), for a maximum of 60 repositories and
   300 commits in each.
 - The totals of the watch history.

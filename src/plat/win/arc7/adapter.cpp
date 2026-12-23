@@ -1,14 +1,22 @@
 /* adapter.cpp: 7z.dll's COM interfaces behind the C interface of src/arc/arc7.h. Only the 7-Zip headers are used
  * (no 7-Zip .cpp file is compiled in). The reference counts are written by hand. No policy here: see
  * src/arc/engine.c. It is in src/plat/win/ because 7-Zip's headers include the Windows headers. */
+#ifdef _WIN32
 #undef WIN32_LEAN_AND_MEAN       /* 7-Zip's headers need the COM part of windows.h */
+#else
+#include "Common/MyWindows.h"
+#endif
 #include "Common/MyInitGuid.h"   /* first: it makes the IID_ values of the headers below real definitions */
 
 #include "7zip/Archive/IArchive.h"
 #include "7zip/IPassword.h"
 #include "7zip/PropID.h"
 
+#ifdef _WIN32
 #include <oleauto.h>
+#else
+#include "../../posix/arc7_posix.h"
+#endif
 #include <stdlib.h>
 #include <string.h>
 
@@ -249,6 +257,16 @@ public:
         case kpidIsDir: value->vt = VT_BOOL; value->boolVal = it.is_dir ? VARIANT_TRUE : VARIANT_FALSE; break;
         case kpidSize: value->vt = VT_UI8; value->uhVal.QuadPart = it.size; break;
         case kpidAttrib: value->vt = VT_UI4; value->ulVal = it.attrib; break;
+        case kpidPosixAttrib:         /* tar; 0x8000: the high half has the Unix mode */
+            if (it.attrib & 0x8000) { value->vt = VT_UI4; value->ulVal = it.attrib >> 16; }
+            break;
+        case kpidSymLink:
+            if (it.link_target) {
+                value->vt = VT_BSTR;
+                value->bstrVal = SysAllocString(it.link_target);
+                return value->bstrVal ? S_OK : E_OUTOFMEMORY;
+            }
+            break;
         case kpidIsAnti: value->vt = VT_BOOL; value->boolVal = VARIANT_FALSE; break;
         case kpidMTime:
             if (it.mtime) {
@@ -495,6 +513,7 @@ extern "C" bool arc7_item(Arc7 *a, uint32_t i, Arc7Item *it) {
     for (int k = 0; k < 2; k++) {
         if (arc->GetProperty(i, link_ids[k], &v) == S_OK && v.vt == VT_BSTR && v.bstrVal && v.bstrVal[0]) {
             it->link = true;
+            it->hard_link = k == 1;
             if (!it->link_target) it->link_target = dup_w(v.bstrVal);
         }
         PropVariantClear(&v);

@@ -12,6 +12,7 @@
 #include "vis_draw.h"
 #include "vis_shaders.h"
 #include "../plat/plat.h"
+#include "../plat/plat_font.h"
 
 #define PI_F 3.14159265f
 #define MARGIN 16.0f
@@ -31,10 +32,8 @@ static bool cascadia_tried;
 static BareFont load_cascadia(void) {
     if (cascadia_tried) return cascadia;
     cascadia_tried = true;
-    PlatChar dir[PLAT_PATH_MAX], path[PLAT_PATH_MAX * 2];
-    if (plat_os_dir(dir, PLAT_PATH_MAX) <= 0) return 0;
-    if (swprintf(path, PLAT_PATH_MAX * 2, L"%ls\\Fonts\\CascadiaMono.ttf", dir) < 0) return 0;
-    if (plat_attrs(path) == PLAT_ATTR_INVALID) return 0;
+    PlatChar path[PLAT_PATH_MAX * 2];
+    if (!plat_font_file(L"CascadiaMono.ttf", path, PLAT_PATH_MAX * 2)) return 0;
     char u8[PLAT_PATH_MAX * 6];
     if (plat_utf16_to_utf8(path, -1, u8, (int)sizeof u8) <= 0) return 0;
     cascadia = bare_font_load(u8);

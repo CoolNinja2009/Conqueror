@@ -295,8 +295,8 @@ ArcJob *arc_start(const ArcRequest *r, void *owner, void (*wake_fn)(void)) {
     /* ConquerorArc.exe next to this program; a build without the archive engine has none */
     wchar_t exe[PLAT_PATH_MAX];
     int n = plat_exe_path(exe, PLAT_PATH_MAX);
-    wchar_t *cut = n ? wcsrchr(exe, L'\\') : NULL;
-    if (cut && (size_t)(cut + 1 - exe) + 17 < PLAT_PATH_MAX) proto_copy(cut + 1, 17, L"ConquerorArc.exe");
+    wchar_t *cut = n ? wcsrchr(exe, PLAT_SEP) : NULL;
+    if (cut && (size_t)(cut + 1 - exe) + 17 < PLAT_PATH_MAX) proto_copy(cut + 1, sizeof L"ConquerorArc" PLAT_EXE / sizeof(wchar_t), L"ConquerorArc" PLAT_EXE);
     else cut = NULL;
     if (!cut || plat_attrs(exe) == PLAT_ATTR_INVALID) {
         finish(j, ARC_NOT_AVAILABLE);

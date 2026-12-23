@@ -14,6 +14,7 @@
  *
  * The export thread wakes the UI through app_wake. The engine calls the wake at most 4 times in a second, and at each
  * change of state. The texts come from docs/notes/m13-wording.md, section "Export". */
+#include "plat/plat_text.h"
 #include "ui_vedit.h"
 #include "ui_commands.h"
 #include "db.h"
@@ -199,7 +200,7 @@ bool vx_busy(void) { return Q.x != NULL || Q.nwait > 0; }
 int vx_count(void) { return (Q.x ? 1 : 0) + Q.nwait; }
 
 bool vx_holding(const wchar_t *path) {
-    return Q.x && Q.holding && path && Q.original[0] && !_wcsicmp(path, Q.original);
+    return Q.x && Q.holding && path && Q.original[0] && !plat_path_cmp(path, Q.original);
 }
 
 bool vx_stop(bool all) {
@@ -233,10 +234,10 @@ static void finish(VeditExportState s, const VeditResult *r) {
     char name[256] = "";
     if (r->done_path[0]) u8_from_w(name, sizeof name, path_leaf(r->done_path), -1);
     if (s == VEDIT_EXPORT_DONE && r->replaced && r->original_deleted) {
-        app_toast("Replaced %s. The original was too large for the Recycle Bin, so it was deleted permanently.", name);
+        app_toast("Replaced %s. The original was too large for the " W_BIN ", so it was deleted permanently.", name);
     } else if (s == VEDIT_EXPORT_DONE && r->replaced && r->recycled[0]) {
         ui_undo_replace(r->done_path, r->recycled, name);
-        app_toast("Replaced %s. The original is in the Recycle Bin.", name);
+        app_toast("Replaced %s. The original is in the " W_BIN ".", name);
         app.toast_undo = ui_undo_available();
         if (app.toast_undo) bare_wake_in(6.2f);
     } else if (s == VEDIT_EXPORT_DONE) {
@@ -362,7 +363,7 @@ void ui_vedit_panel(void) {
     bare_column(.id = BARE_ID("vedit_export_card"), .width = CARD_W, .padding = 16, .gap = 9,
                 .radius = L.liquid ? 20.0f : 8.0f, .a11y = { .role = BARE_ROLE_GROUP, .label = T_LABEL },
                 .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
-                .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
         if (!busy_card()) {   /* the card of a failed export */
             bare_row(.width = BARE_GROW, .gap = 8) {
                 ui_icon(IC_WARN, 16, L.danger);

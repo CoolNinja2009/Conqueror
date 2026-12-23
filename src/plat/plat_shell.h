@@ -65,6 +65,14 @@ bool plat_shell_run(const PlatChar *program, const PlatChar *args, const PlatCha
 /* The system setting for animation of the controls in windows (Windows: SPI_GETCLIENTAREAANIMATION). True when
  * the system cannot tell. */
 bool plat_shell_animations(void);
+#ifdef __linux__
+/* The files that programs opened lately, the newest first. */
+void plat_shell_recent(int max, void (*fn)(void *ctx, const PlatChar *path, uint64_t at), void *ctx);
+/* The look that the user chose for the desktop. The first call waits for a short time for the answer of the desktop. */
+typedef struct PlatLook { bool dark, has_accent, contrast, animations; uint8_t accent[3]; } PlatLook;
+void plat_shell_look(PlatLook *out);
+void plat_shell_look_changed(void (*fn)(void));      /* fn runs on another thread after a change */
+#endif
 /* Puts text on the clipboard (Unicode text), in place of what is there. */
 bool plat_shell_clip_text(const PlatChar *text);
 /* A data resource of the program's file (Windows: RT_RCDATA with this id): its bytes and size. NULL when the

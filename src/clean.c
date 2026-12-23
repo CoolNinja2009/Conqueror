@@ -7,6 +7,7 @@
  * standard output to the model under its lock, and keeps the last bytes of standard error. It has no Bare code. All
  * Windows calls go through plat_*. */
 #include "clean.h"
+#include "words.h"
 
 #include "db.h"
 #include "elevate.h"
@@ -17,6 +18,7 @@
 #include "plat/plat_file.h"
 #include "plat/plat_launch.h"
 #include "plat/plat_paths.h"
+#include "plat/plat_pipe_client.h"
 #include "plat/plat_proc.h"
 #include "plat/plat_safety.h"
 #include "plat/plat_sync.h"
@@ -332,14 +334,27 @@ static bool matches_filter(const CleanItem *it, const char *f) {
            has_text(clean_category_text(it->category), f) || has_text(it->category, f);
 }
 
+/* The drive of an item: "C:", or the mounted volume on Linux. "" for a network folder. */
+static const char *drive_of(const CleanItem *it, char *buf, size_t cap) {
+    buf[0] = 0;
+    if (!it->path) return buf;
+#ifdef _WIN32
+    if (it->path[0] && it->path[1] == ':') snprintf(buf, cap, "%c:", toupper((unsigned char)it->path[0]));
+#else
+    wchar_t *p = w_dup_u8(it->path), root[PLAT_PATH_MAX];
+    if (p && plat_drive_root(p, root, PLAT_PATH_MAX) && plat_drive_type(root) != PLAT_DRIVE_REMOTE) u8_from_w(buf, (int)cap, root, -1);
+    free(p);
+#endif
+    return buf;
+}
+
 /* The key of the heading of an item for the view (it->category, the app, the drive, the project or the level). */
 static const char *cat_key(const CleanModel *m, const CleanItem *it, char *buf, size_t cap) {
     switch (m->view.by) {
     case CLEAN_BY_APP:
         return it->app && it->app[0] ? it->app : it->rule && it->rule[0] ? it->rule : "Other";
     case CLEAN_BY_DRIVE:
-        if (it->path && it->path[0] && it->path[1] == ':') { snprintf(buf, cap, "%c:", toupper((unsigned char)it->path[0])); return buf; }
-        return "Network";
+        return drive_of(it, buf, cap)[0] ? buf : "Network";
     case CLEAN_BY_PROJECT:
         return it->project && it->project[0] ? it->project : "No project";
     case CLEAN_BY_LEVEL:
@@ -411,7 +426,7 @@ static CleanSort sort_by;   /* clean_rows_build sets it before qsort (one thread
 static CleanBy sort_heads;
 
 static const char *leaf_name(const char *p) {
-    const char *s = p ? strrchr(p, '\\') : NULL;
+    const char *s = p ? strrchr(p, PLAT_SEPC) : NULL;
     return s ? s + 1 : (p ? p : "");
 }
 
@@ -747,19 +762,18 @@ int clean_history_parse(const char *text, CleanHist *out, int cap) {
     return n;
 }
 
-int clean_drive_totals(const CleanModel *m, char drive[][8], uint64_t *bytes, int cap) {
+int clean_drive_totals(const CleanModel *m, char drive[][CLEAN_DRIVE], uint64_t *bytes, int cap) {
     int n = 0;
     for (int i = 0; i < m->n_items; i++) {
         const CleanItem *it = m->items[i];
         if (!it->marked || it->hidden) continue;
-        char d[8];
-        if (it->path[0] && it->path[1] == ':') snprintf(d, sizeof d, "%c:", toupper((unsigned char)it->path[0]));
-        else snprintf(d, sizeof d, "\\\\");
+        char d[CLEAN_DRIVE];
+        drive_of(it, d, sizeof d);
         int k = 0;
         while (k < n && strcmp(drive[k], d)) k++;
         if (k == n) {
             if (n >= cap) continue;
-            snprintf(drive[n], 8, "%s", d);
+            snprintf(drive[n], CLEAN_DRIVE, "%s", d);
             bytes[n++] = 0;
         }
         bytes[k] += it->size;
@@ -878,8 +892,8 @@ int clean_find_id(const CleanModel *m, const char *id) {
 }
 
 static char fold_ch(char c) {
-    if (c == '/') return '\\';
-    if (c >= 'A' && c <= 'Z') return (char)(c - 'A' + 'a');
+    if (c == '/') return PLAT_SEPC;
+    if (PLAT_ROOT_LEN > 1 && c >= 'A' && c <= 'Z') return (char)(c - 'A' + 'a');
     return c;
 }
 
@@ -1220,7 +1234,7 @@ const char *clean_category_text(const char *code) {
 #define HOLDS_SECRET "It holds keys or passwords."
 #define SYSTEM_FOLDER "It is a system folder."
 #define BLOCK_AFTER "A check after the move failed."
-#define NO_BIN "Windows didn't let it go to the Recycle Bin."
+#define NO_BIN W_OS " didn't let it go to the " W_BIN "."
 
 static const Text whys[] = {
     {"missing", "It's gone."},
@@ -1248,14 +1262,14 @@ static const Text whys[] = {
     {"ai_config", "It holds settings of an AI tool."},
     {"root", SYSTEM_FOLDER}, {"system", SYSTEM_FOLDER}, {"own_data", SYSTEM_FOLDER},
     {"not_fixed_drive", "It isn't on a fixed drive of this PC."},
-    {"no_recycle_bin", "The Recycle Bin is off for this drive."},
-    {"too_large_for_bin", "It is larger than the Recycle Bin of this drive."},
-    {"bin_full", "The Recycle Bin of this drive has no room for it. Empty the Recycle Bin, then clean again."},
-    {"bin_unknown", "Couldn't read the size of the Recycle Bin on this drive."},
+    {"no_recycle_bin", "The " W_BIN " is off for this drive."},
+    {"too_large_for_bin", "It is larger than the " W_BIN " of this drive."},
+    {"bin_full", "The " W_BIN " of this drive has no room for it. Empty the " W_BIN ", then clean again."},
+    {"bin_unknown", "Couldn't read the size of the " W_BIN " on this drive."},
     {"permanent_delete", NO_BIN}, {"unexpected_item", NO_BIN},
-    {"path_too_long", "Its path is too long for the Recycle Bin."},
+    {"path_too_long", "Its path is too long for the " W_BIN "."},
     {"no_hold_link", "This drive can't protect the file during the move."},
-    {"move_failed", "Windows couldn't move it."},
+    {"move_failed", W_OS " couldn't move it."},
     {"after_check", BLOCK_AFTER}, {"partial_move", BLOCK_AFTER},
 };
 
@@ -1364,8 +1378,7 @@ static void run_wake(CleanRun *r) {
 
 static bool path_absolute(const wchar_t *p) {
     if (!p) return false;
-    bool drive = ((p[0] >= L'A' && p[0] <= L'Z') || (p[0] >= L'a' && p[0] <= L'z')) && p[1] == L':' && p[2] == L'\\';
-    return drive || (p[0] == L'\\' && p[1] == L'\\');
+    return plat_is_abs(p);
 }
 
 /* Keeps the last bytes of standard error in tail (a C string). */
@@ -1553,7 +1566,7 @@ static void err_text(ProcOut *po, const char *text) {
 /* Starts ConquerorAdmin.exe for the clean of r->list_file (elevate.h) and waits until it is the client of the two pipes.
  * NULL on failure, with the text in po. When the user says no at the prompt, po->user_stop is set. */
 static PlatProc *admin_start(CleanRun *r, PlatFile **out_r, PlatFile **in_w, ProcOut *po) {
-    wchar_t base[80], name[96], data[PLAT_LONG_PATH_MAX];
+    wchar_t base[PLAT_PIPE_MAX], name[PLAT_PIPE_MAX], data[PLAT_LONG_PATH_MAX];
     uint64_t rnd[2];
     PlatProc *proc = NULL;
     wchar_t *params = NULL, *exe = calloc(EXE_CAP, sizeof *exe);
@@ -1561,14 +1574,14 @@ static PlatProc *admin_start(CleanRun *r, PlatFile **out_r, PlatFile **in_w, Pro
     if (exe && r->admin_override && wcslen(r->admin_override) < EXE_CAP) wcscpy(exe, r->admin_override);
     else if (exe) {
         int len = plat_exe_path(exe, EXE_CAP - 24);
-        wchar_t *slash = len ? wcsrchr(exe, L'\\') : NULL;
-        if (slash) wcscpy(slash + 1, L"ConquerorAdmin.exe");
+        wchar_t *slash = len ? wcsrchr(exe, PLAT_SEP) : NULL;
+        if (slash) wcscpy(slash + 1, L"ConquerorAdmin" PLAT_EXE);
         else exe[0] = 0;
     }
     clean_data_dir(data, countof(data), &wanted);
     if (exe && exe[0] && plat_random(rnd, sizeof rnd)) {
-        swprintf(base, countof(base), L"\\\\.\\pipe\\ConquerorClean-%016llx%016llx", (unsigned long long)rnd[0],
-                 (unsigned long long)rnd[1]);
+        swprintf(name, countof(name), L"ConquerorClean-%016llx%016llx", (unsigned long long)rnd[0], (unsigned long long)rnd[1]);
+        if (!plat_pipe_name(name, base, countof(base) - 4)) base[0] = 0;
         wchar_t *paths[2] = { r->list_file, data };
         ElevJob j = { .op = ELEV_CLEAN, .target = base, .review = r->review, .paths = paths, .count = wanted ? 2 : 1 };
         params = elev_build(&j);
@@ -1605,7 +1618,7 @@ static PlatProc *admin_start(CleanRun *r, PlatFile **out_r, PlatFile **in_w, Pro
         if (s < 0 || ended) {
             po->exit_code = ended ? (int)code : -1;
             err_text(po, code == PLAT_ERR_ACCESS_DENIED
-                         ? "Use the administrator rights of your own Windows account. Another account has another Recycle Bin."
+                         ? "Use the administrator rights of your own " W_OS " account. Another account has another " W_BIN "."
                          : "The administrator step ended before the cleanup. Nothing was moved.");
             plat_proc_free(proc);   /* no kill: it has no pipe, so it ends */
             return NULL;
@@ -1946,7 +1959,7 @@ static bool begin(CleanRun *r, CleanRunKind kind) {
             found = a != PLAT_ATTR_INVALID && !(a & PLAT_ATTR_DIRECTORY) && wcslen(r->exe_override) < EXE_CAP;
             if (found) wcscpy(r->exe, r->exe_override);
         } else {
-            found = fs_find_tool(L"CONQUEROR_RAVAGER", L"ravager.exe", r->exe, EXE_CAP);
+            found = fs_find_tool(L"CONQUEROR_RAVAGER", L"ravager" PLAT_EXE, r->exe, EXE_CAP);
         }
     }
     if (!found) {
@@ -1977,7 +1990,7 @@ static bool launch(CleanRun *r, CleanRunKind kind) {
         plat_atomic_set(&r->busy, 0);
         if (r->list_file) plat_delete_file(r->list_file);
         free_work(r);
-        end_now(r, kind, CLEAN_RES_FAILED, "Windows couldn't start the task.");
+        end_now(r, kind, CLEAN_RES_FAILED, W_OS " couldn't start the task.");
         return false;
     }
     run_wake(r);

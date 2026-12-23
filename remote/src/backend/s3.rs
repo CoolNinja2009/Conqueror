@@ -385,7 +385,8 @@ impl Backend for S3 {
         }
         let resp = self.req(Method::HEAD, Some(key(path)), &[], &[]).send().await.map_err(http_err)?;
         if resp.status().is_success() {
-            let size = resp.content_length().unwrap_or(0);
+            // The header: content_length() is the size of the body, and an answer to HEAD has none.
+            let size = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(0);
             let mtime = resp
                 .headers()
                 .get("last-modified")

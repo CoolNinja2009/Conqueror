@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Conqueror Player
+GenericName=Media player
+Comment=Play videos and music
+Exec=/usr/lib/conqueror/ConquerorPlayer %f
+Icon=conqueror
+Terminal=false
+StartupNotify=true
+StartupWMClass=conqueror-player
+Categories=AudioVideo;Audio;Video;Player;
+MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/mpeg;video/mp2t;video/ogg;video/x-flv;video/x-ms-wmv;video/3gpp;audio/mpeg;audio/mp4;audio/flac;audio/x-flac;audio/ogg;audio/opus;audio/x-vorbis+ogg;audio/x-opus+ogg;audio/wav;audio/x-wav;audio/aac;audio/x-ms-wma;
+Keywords=video;music;movie;song;

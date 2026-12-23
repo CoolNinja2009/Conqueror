@@ -286,7 +286,7 @@ void ui_sizes_overlay(void) {
     bare_column(.id = BARE_ID("size_tip"), .position = BARE_ABSOLUTE, .x = x, .y = y, .width = w, .padding = 10,
                 .a11y = { .role = BARE_ROLE_TOOLTIP, .label = TT.text }, .passthrough = true,
                 .radius = L.liquid ? 12.0f : 6.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
-                .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.hairline,
+                .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,
                 .shadow = L.float_shadow, .opacity = shown ? 1.0f : BARE_ZERO, .offset = { 0, shown ? 0.0f : -4.0f },
                 .animate = L.fast) {
         TT.box = bare_this().rect;

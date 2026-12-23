@@ -1,3 +1,4 @@
+/* test-text: as it is */
 /* The editor's third parties (cmake/editor.cmake): each tree-sitter grammar loads, each embedded query compiles,
  * a small source of each language parses without an error node, and each symbol query finds a name. PCRE2 matches
  * UTF-8 text with a Unicode class, refuses bad UTF-8, and has JIT off. No files: this test makes no fixture. */

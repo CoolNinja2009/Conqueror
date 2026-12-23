@@ -75,10 +75,10 @@ static char *norm_path(const wchar_t *p) {
     size_t n = wcslen(p);
     if (n >= WATCH_PATH) return NULL;
     wchar_t w[WATCH_PATH];
-    for (size_t i = 0; i < n; i++) w[i] = p[i] == L'/' ? L'\\' : p[i];
-    while (n > 3 && w[n - 1] == L'\\') n--;
+    for (size_t i = 0; i < n; i++) w[i] = p[i] == L'/' ? PLAT_SEP : p[i];
+    while (n > PLAT_ROOT_LEN && w[n - 1] == PLAT_SEP) n--;
     w[n] = 0;
-    plat_lower(w, (int)n);
+    plat_path_fold(w, (int)n);
     return u8_dup_w(w);
 }
 

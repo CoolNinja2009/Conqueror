@@ -1,4 +1,5 @@
 /* File picker model and process boundary. No target is created or written here. */
+#include "plat/plat_text.h"
 #include "picker.h"
 #include "db.h"
 #include "ops.h"
@@ -239,7 +240,7 @@ void picker_accept(Tab *t) {
         int k = 0;
         for (int i = 0; all && i < n_typed; i++) {
             wchar_t *one = w_dup_u8(typed[i]), full[ADDR_MAX];
-            bool abs = one && (path_is_unc(one) || (one[0] && one[1] == L':'));
+            bool abs = one && plat_has_root(one);
             uint32_t a = PLAT_ATTR_INVALID;
             if (one && (abs || (t->path && path_join(full, ADDR_MAX, t->path, one))) && path_normalize(path, ADDR_MAX, abs ? one : full))
                 a = plat_attrs(path);
@@ -261,7 +262,7 @@ void picker_accept(Tab *t) {
     if (!name) return;
     wchar_t vars[ADDR_MAX];
     if (wcschr(name, L'%') && plat_env_expand(name, vars, ADDR_MAX) > 0 && wcscmp(vars, name) &&
-        (path_is_unc(vars) || (vars[0] && vars[1] == L':'))) {
+        plat_has_root(vars)) {
         wchar_t *full = _wcsdup(vars);
         if (full) { free(name); name = full; }
     }
@@ -272,7 +273,7 @@ void picker_accept(Tab *t) {
         return;
     }
     wchar_t joined[ADDR_MAX];
-    bool absolute = path_is_unc(name) || (name[0] && name[1] == L':' && (name[2] == L'\\' || name[2] == L'/'));
+    bool absolute = plat_is_abs(name);
     if (p->mode == PICK_SAVE && !(p->options & PO_NO_VALIDATE) && path_leaf(name)[0] && ops_check_name(path_leaf(name)) != OPS_NAME_OK) {
         p->error = "Enter a valid file name.";
         free(name);

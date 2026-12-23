@@ -9,6 +9,7 @@
 
 #include "theme.h"
 #include "plat/plat.h"
+#include "words.h"
 
 #include "bare.h"
 
@@ -69,6 +70,16 @@ typedef struct Look {
     BareGlass glass_bar;            /* tool bar, tabs */
     BareGlass glass_knob;           /* sliding indicators */
     BareGlass glass_menu;
+    BareGlass glass_side;           /* the sidebar: a slab over the window */
+    BareGlass glass_dock;           /* the dock: the rows below it show through */
+    BareGlass glass_strip;          /* the header, over rows that scroll under it: frost that dissolves downward */
+    bool glassy;                    /* Liquid itself, not a theme with flat panels (Nexus): content has no frame */
+    bool compact;                   /* TP_DENSITY: small controls */
+    BareColor edge;                 /* the border of a glass surface. Clear in dark Liquid: the glass draws its own edge */
+    BareColor panel_edge;           /* the border of a content panel */
+    BareShadow panel_shadow;
+    float gap;                      /* around and between the panels */
+    float ctl, btn;                 /* the height of a capsule or a field, and of a button in it */
     float radius;                   /* panels */
     float row_h, side_row_h;
     float font, caption, title;       /* text sizes */
@@ -86,6 +97,16 @@ typedef struct Look {
 } Look;
 
 extern Look L;
+/* The liquid in a piece of glass: the level, and the waves that go on after a change of it. */
+typedef struct UiVessel { float level, target, slosh, slosh_v, ripple, ripple_v; float rgb[3]; double at; bool set; } UiVessel;
+/* Fills *g to a level from 0 (empty) to 1. push: the liquid gets a push although the level is the same.
+ * force: the size of the waves, 1 for a tall panel and less for a thin bar. */
+void ui_vessel(UiVessel *v, BareGlass *g, float level, BareColor colour, float force, bool push);
+bool ui_xfer_fraction(float *done);     /* true while a copy or a move runs; *done: 0 to 1 */
+extern float ui_list_top;          /* the height of the header that lies over the rows of the folder (ui_main), or 0 */
+typedef struct Tab Tab;
+void ui_folder_bars(Tab *t); /* the bars of the folder in that header: the filter and the columns (ui_files.c) */
+void ui_more_menu(BareRect at);     /* the More menu, at a button */
 float ui_pivot(float at, float from, float size);   /* .pivot: where `at` is in a box from `from`, 0 to 1 */
 void look_choose(Appearance style);
 /* The look of an appearance with a theme over it (NULL: none). It changes nothing: the theme cards draw with it. */
@@ -127,14 +148,15 @@ void        shell_init(void);
 void        shell_quit(void);
 /* By folder / extension, cached. Never touches the file. */
 ShellType  *shell_type(const FsEntry *e);
+const char *shell_type_name(const FsEntry *e);   /* the text for the Type column */
 ShellType  *shell_folder_type(void);
 BareImage   shell_big_icon(const FsEntry *e);
 BareImage   shell_path_icon(const wchar_t *path, bool big);   /* special folders and drives, cached */
 void        shell_path_icon_prefetch(const wchar_t *path);   /* the slow shell lookup now, before the window */
 
 typedef struct Place {
-    wchar_t path[260];             /* PLAT_PATH_MAX; where Windows (and Explorer) has the folder now */
-    wchar_t def[260];              /* its default place (C:\Users\<name>\Music), "" if unknown */
+    wchar_t path[PLAT_PATH_MAX];   /* where Windows (and Explorer) has the folder now */
+    wchar_t def[PLAT_PATH_MAX];    /* its default place (C:\Users\<name>\Music), "" if unknown */
     const char *key;               /* "music": what a pinned known folder is stored as, so it follows a move */
     char name[128];
     uint32_t glyph;
@@ -170,18 +192,24 @@ void settings_load(void);
 void settings_save(void);           /* every frame: writes only what changed */
 
 typedef struct Drive {
-    wchar_t root[8];                /* "C:\" */
+    wchar_t root[PLAT_PATH_MAX];    /* "C:\", or the folder of a mounted disk on Linux */
     char label[128];                /* "Local Disk (C:)" */
     uint64_t total, free;
     PlatDriveType type;             /* PLAT_DRIVE_FIXED ... */
     bool ready;
 } Drive;
+#define DRIVES_MAX 26
 int  shell_drives(Drive *out, int max);  /* the latest from the background refresh */
+int  shell_drive_of(const Drive *d, int n, const wchar_t *path);   /* the drive that holds path, -1 when none does */
+bool shell_is_drive(const wchar_t *path);   /* the root of a drive, or the folder of a mounted disk on Linux */
+const char *shell_drive_tag(const Drive *d, char *out, int cap);   /* a short name: "C:", or the label on Linux */
 void shell_refresh_drives(void);         /* asks the worker for fresh numbers */
 BareImage shell_drive_icon(const wchar_t *root, bool big);   /* once the worker has read the drive */
 
+const char *shell_error_text(uint32_t error);   /* "The disk is full"; the text stays until the next call (UI thread) */
+
 typedef struct Recent {
-    wchar_t lnk[PLAT_PATH_MAX];          /* the shortcut in the Recent folder */
+    wchar_t lnk[PLAT_PATH_MAX];          /* the shortcut in the Recent folder (Windows) */
     wchar_t target[PLAT_PATH_MAX];
     char name[256];                 /* the target's name */
     char folder[PLAT_PATH_MAX * 3];      /* ... and its folder */
@@ -721,7 +749,25 @@ bool ui_ops_last(UiJobOutcome *out);          /* delete */
 
 /* A sheet, a menu or the palette is open (main.c): the keys go there, and rules wait. */
 bool app_sheet_open(void);
+/* Instant files (ui_instant.c): a large copy shows all its files at once, and the bytes follow. */
+bool ui_instant_enabled(void);
+void ui_instant_set_enabled(bool on);
+bool ui_instant_offer(const wchar_t *const *paths, int n, const wchar_t *dest, uint32_t tab);   /* true: ask for the answer */
+int  ui_instant_answer(void);                 /* 0: not yet, 1: it is an instant job, -1: make an ordinary copy */
+void ui_instant_update(void);                 /* each frame */
+void ui_instant_quit(void);                   /* the jobs go on */
+bool ui_instant_undo(void);                   /* stops a copy that is the last thing that the user did */
+bool ui_instant_needs(const wchar_t *const *paths, int n);   /* a job uses one of the items: tells the user */
+const char *ui_instant_uses_drive(const wchar_t *root);      /* the name of the copy, or NULL */
+bool ui_instant_covers(const wchar_t *dir);   /* items of dir can be files that still wait for their bytes */
+bool ui_instant_panel_wanted(void);
+void ui_instant_panel(void);                  /* in the transfer panel */
+void ui_xfer_plain_copy(const wchar_t *const *paths, int n, const wchar_t *dest, uint32_t tab);   /* never an instant copy */
+
 bool ui_undo_available(void);
+uint32_t ui_undo_mark(void);                  /* changes with each new Undo record */
+bool ui_undo_copies(const wchar_t *const *to, int n, const char *what);   /* false: none of the items is there */
+void ui_undo_toast(void);                     /* the toast on the screen offers Undo */
 void ui_undo(void);
 void ui_undo_new_folder(const wchar_t *path, const char *name);
 void ui_undo_new_file(const wchar_t *path, const char *name);
