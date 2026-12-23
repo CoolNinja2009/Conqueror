@@ -44,6 +44,8 @@ static struct {
     int64_t log;                         /* the row of the log, or 0 */
     bool off;                            /* the PC turns off at the end */
     double off_at;
+    DiskDoc cert;                        /* the certificate of an erase */
+    int cert_format;
 } S;
 
 static const char *const titles[WRITE_OPS] = { "Clone a disk", "Clone a partition", "Restore an image", "Restore a partition", "Compare disks", "Restore the partition table",
@@ -76,6 +78,7 @@ static void close_all(void) {
     roots_free();
     disk_info_free(S.after);
     write_ask_free(&S.a);
+    doc_clear(&S.cert);
     memset(&S, 0, sizeof S);
 }
 bool dk_clone_open(void) { return S.step != C_NONE && (!S.hidden || S.ask); }
@@ -392,6 +395,7 @@ static void run_done(void) {
         write_end_text(&e, &S.a, t, sizeof t);
         good = S.a.op == WRITE_COMPARE ? e.same : !e.failed && !e.bad;
         S.again = e.failed > 0 && !edits();
+        if (erases()) { doc_clear(&S.cert); doc_erase(&S.cert, json_get(disk_read_result(S.read), "result")); }
     } else {
         bool stopped = S.i.state == DISK_READ_STOPPED;
         S.again = S.a.op != WRITE_COMPARE && !edits() && !one_part() && (stopped || (strcmp(S.i.code, "identity") && strcmp(S.i.code, "changed") && strcmp(S.i.code, "cancelled")));
@@ -817,6 +821,12 @@ void dk_clone_sheet(bool esc) {
                     bare_row(.width = BARE_GROW) para(S.end, L.text);
                 }
                 if (S.details) dk_label(S.message);
+                if (S.cert.n) bare_row(.width = BARE_GROW, .gap = 6, .align = BARE_CENTER) {
+                    static const char *const f[] = { "HTML", "Text", "JSON" };
+                    static const DocFormat as[] = { DOC_HTML, DOC_TEXT, DOC_JSON };
+                    if (ui_button(BARE_ID("cl_cert"), 0xE74E, "Save certificate" ELL, true, false).clicked) dk_save_doc(&S.cert, S.a.n_targets > 1 ? "Certificate of the erase of disks" : "Certificate of the erase", as[S.cert_format]);
+                    for (int i = 0; i < 3; i++) if (dk_chip(BARE_IDI("cl_cert_fmt", (uint32_t)i), f[i], f[i], S.cert_format == i, true, 0)) S.cert_format = i;
+                }
                 if (S.off_at > 0) bare_row(.width = BARE_GROW, .gap = 12, .align = BARE_CENTER) {
                     int left = (int)(S.off_at - bare_time()) + 1;
                     snprintf(t, sizeof t, left == 1 ? "This PC turns off in 1 second." : "This PC turns off in %d seconds.", left);

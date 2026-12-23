@@ -335,6 +335,22 @@ TEST(erases) {
     write_target(&a, &e, true);
     CHECK(a.n_targets == 1);                                   /* one partition is on one disk */
     write_ask_edit(&a, WRITE_ERASE, &d, 0);
+    static const struct { const char *json; bool good, purge; const char *has; } ends[] = {
+        { "{\"result\":{\"checked\":true,\"targets\":[{\"result\":\"complete\",\"level\":\"clear\",\"bad_bytes\":0}]}}", true, false, "The disk is erased and checked." },
+        { "{\"result\":{\"checked\":true,\"targets\":[{\"result\":\"complete\",\"level\":\"purge\"}]}}", true, true, "erased and checked" },
+        { "{\"result\":{\"checked\":false,\"targets\":[{\"result\":\"stopped\",\"level\":null}]}}", false, false, "Only a part is erased" },
+        { "{\"result\":{\"checked\":false,\"targets\":[{\"result\":\"not_complete\",\"level\":\"purge\",\"bad_bytes\":4096}]}}", false, false, "Old data can still be there" },
+        { "{\"result\":{\"checked\":false,\"targets\":[{\"result\":\"not_complete\",\"failed\":{\"code\":\"io\",\"message\":\"m\"}}]}}", false, false, "stopped answering" },
+    };
+    for (int i = 0; i < 5; i++) {
+        WriteEnd end;
+        char text[900];
+        JsonNode *o = json_parse(ends[i].json, strlen(ends[i].json));
+        write_end_read(&end, &a, o);
+        write_end_text(&end, &a, text, sizeof text);
+        CHECK((end.good == 1) == ends[i].good && end.purge == ends[i].purge && strstr(text, ends[i].has));
+        json_free(o);
+    }
     a.erase.what = ERASE_PART;
     CHECK(write_ask_wrong(&a, why, sizeof why));               /* no partition is chosen */
     d.system = true;

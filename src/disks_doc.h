@@ -42,6 +42,9 @@ void doc_health(DiskDoc *d, const DiskHealth *h);
 void doc_answer_row(DiskDoc *d, const char *op, const DiskInfo *disk, const JsonNode *row, const JsonNode *prev);
 void doc_answer_end(DiskDoc *d, const char *op, const DiskInfo *disk, const JsonNode *done);
 
+/* The certificate of an erase from the `result` of its `done` (docs/notes/disks-write-protocol.md). It says "Purge" only when the engine says it. */
+void doc_erase(DiskDoc *d, const JsonNode *result);
+
 /* The values of a `smart` answer for the history. False: it has none. */
 bool disk_point_of(const JsonNode *done, DiskHealthPoint *out);
 

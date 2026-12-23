@@ -758,7 +758,6 @@ void write_end_read(WriteEnd *e, const WriteAsk *a, const JsonNode *done) {
     e->seconds = num(done, "seconds");
     e->written = num(o, "written");
     e->checked = yes(o, "checked");
-    e->purge = json_get_str(o, "level") && !strcmp(json_get_str(o, "level"), "purge");
     e->same = yes(o, "same");
     e->different = num(o, "different");
     for (const JsonNode *x = bad ? bad->child : NULL; x; x = x->next) e->bad += num(x, "length");
@@ -766,11 +765,23 @@ void write_end_read(WriteEnd *e, const WriteAsk *a, const JsonNode *done) {
     for (const JsonNode *x = all ? all->child : NULL; x; x = x->next, i++) {
         const JsonNode *f = json_get(x, "failed"), *left = json_get(json_get(x, "start_files"), "left");
         for (const JsonNode *l = left ? left->child : NULL; l; l = l->next) if (l->type == JSON_STRING && l->string[0] == '/') e->start_left++;
-        if (!f || f->type != JSON_OBJECT) { e->good++; continue; }
+        const char *result = json_get_str(x, "result");          /* an erase tells the truth about each target, also without an error */
+        bool part = result && strcmp(result, "complete");
+        if (a->op == WRITE_ERASE) {
+            const char *level = json_get_str(x, "level");
+            if (!i) e->purge = true;
+            if (part || !level || strcmp(level, "purge") || (f && f->type == JSON_OBJECT)) e->purge = false;
+            e->bad += num(x, "bad_bytes");
+        }
+        if ((!f || f->type != JSON_OBJECT) && !part) { e->good++; continue; }
         e->failed++;
         if (e->why[0]) continue;
         char name[160] = "A disk";
         if (i < a->n_targets) disk_title(a->target[i], name, sizeof name);
+        if (!f || f->type != JSON_OBJECT) {
+            snprintf(e->why, sizeof e->why, strcmp(result, "stopped") ? "%s isn't erased completely. Old data can still be there." : "%s: stopped. Only a part is erased.", name);
+            continue;
+        }
         snprintf(e->why, sizeof e->why, "%s isn't complete: %s", name, write_fail_text(json_get_str(f, "code"), json_get_str(f, "message")));
     }
 }

@@ -843,6 +843,7 @@ static void items_menu(Tab *t) {
     if (n > 0 && (!t || (!t->arc && !t->remote)) && !rpath_is_remote(paths[0]) && !(n == 1 && shell_is_drive(paths[0]))) {
         if (C.kind == CTX_ITEMS && row("cx_copy_check", IC_COPY, "Copy with a check\xE2\x80\xA6", "", true)) { close_menu(); ui_cmd_on(UC_DISKS_COPY, t, (const wchar_t *const *)paths, n); return; }
         if (n == 1 && !one_dir && ui_is_image(paths[0]) && row("cx_image", 0xE7B8u, "Open image", "", true)) { close_menu(); ui_cmd_on(UC_DISKS_IMAGE_OPEN, t, (const wchar_t *const *)paths, 1); return; }
+        if (n == 1 && !one_dir && ui_is_media(paths[0]) && row("cx_stick", 0xE88Eu, "Make a start stick\xE2\x80\xA6", "", true)) { close_menu(); ui_cmd_on(UC_DISKS_STICK, t, (const wchar_t *const *)paths, 1); return; }
         if (n == 1 && !one_dir && copy_is_hash_file(paths[0]) && row("cx_hash_check", IC_CHECK, "Check the files", "", true)) { close_menu(); ui_cmd_on(UC_DISKS_VERIFY, t, (const wchar_t *const *)paths, 1); return; }
     }
     if (n > 0 && (!t || (!t->arc && !t->remote)) && !rpath_is_remote(paths[0]) &&

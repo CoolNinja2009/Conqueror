@@ -968,6 +968,13 @@ void ui_image_cmd(int cmd, const wchar_t *path) {
     free(p);
 }
 
+bool ui_is_media(const wchar_t *path) {
+    char *p = u8(path);
+    size_t n = p ? strlen(p) : 0;
+    bool is = n > 4 && (!_stricmp(p + n - 4, ".iso") || !_stricmp(p + n - 4, ".img"));
+    free(p);
+    return is;
+}
 bool ui_is_image(const wchar_t *path) {
     char *p = u8(path);
     bool is = p && image_is(p);

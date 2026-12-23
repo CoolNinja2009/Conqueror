@@ -60,7 +60,7 @@ static const Guide guides[] = {
         { "Copy your files to another drive", "Conqueror reads each copy again, so you know that it's complete before the originals go.", "Copy" ELL, UC_DISKS_COPY, ON_NONE },
         { "Save an image of the disk of " SYS, "It helps when you miss a file next month. Keep it on another drive, with a password.", "Save an image" ELL, UC_DISKS_IMAGE, ON_SYSTEM },
         { "Sign out of your accounts", "Do this in your browser, your mail and your games, and remove this PC from your accounts. Some apps count the PCs.", NULL, 0, ON_NONE },
-        { "Empty the other disks of the PC", "Select each disk that isn't the one of " SYS ", then set it up new.", "Show disks", UC_DISKS, ON_NONE },
+        { "Erase the other disks of the PC", "Conqueror writes over every byte of each disk that isn't the one of " SYS ". You can save a certificate for the buyer.", "Erase" ELL, UC_DISKS_ERASE, ON_NONE },
 #ifdef _WIN32
         { "Reset Windows and clean the drive", "Windows can't erase the disk that it runs from. Its own reset can. Choose \"Remove everything\", then turn on \"Clean data\".", "Open Settings", GO_RESET, ON_NONE } } },
 #else

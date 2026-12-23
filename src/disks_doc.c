@@ -603,6 +603,71 @@ static void facts_end(DiskDoc *d, const DiskInfo *disk, const JsonNode *o) {
     }
 }
 
+/* ---- the certificate of an erase ---- */
+
+static const char *erase_method(const char *m) {
+    static const struct { const char *id, *text; } t[] = {
+        { "zeros", "Overwritten with zeros" }, { "random", "Overwritten with random data" }, { "test", "Overwritten with a test pattern, read back, then with zeros" },
+        { "nvme_format_user", "NVMe Format, user data erase" }, { "nvme_format_crypto", "NVMe Format, cryptographic erase" }, { "nvme_sanitize_block", "NVMe Sanitize, block erase" },
+        { "nvme_sanitize_crypto", "NVMe Sanitize, cryptographic erase" }, { "nvme_sanitize_overwrite", "NVMe Sanitize, overwrite" }, { "ata_secure", "ATA Secure Erase" },
+        { "ata_enhanced", "ATA Enhanced Secure Erase" }, { "bitlocker_key", "The keys of BitLocker overwritten" }, { "luks_key", "The keys of LUKS overwritten" },
+    };
+    for (int i = 0; m && i < (int)(sizeof t / sizeof *t); i++) if (!strcmp(m, t[i].id)) return t[i].text;
+    return m ? m : "Not known";
+}
+static void utc_text(char *out, size_t cap, const char *s) {     /* 2026-12-24T01:02:03Z as 2026-12-24 01:02:03 UTC */
+    if (!s || strlen(s) < 20 || s[10] != 'T') { snprintf(out, cap, "%s", s ? s : "Not known"); return; }
+    snprintf(out, cap, "%.10s %.8s UTC", s, s + 11);
+}
+void doc_erase(DiskDoc *d, const JsonNode *result) {
+    const JsonNode *all = json_get(result, "targets");
+    char a[96], z[48], n[48];
+    int bad_rows = 0;
+    for (const JsonNode *x = all && all->type == JSON_ARRAY ? all->child : NULL; x; x = x->next) {
+        const char *model = json_get_str(x, "model"), *serial = json_get_str(x, "serial"), *word = json_get_str(x, "result"), *level = json_get_str(x, "level"), *note = json_get_str(x, "note"), *verify = json_get_str(x, "verify");
+        const JsonNode *f = json_get(x, "failed"), *checked = json_get(x, "checked"), *list = json_get(x, "bad");
+        bool ok = word && !strcmp(word, "complete") && !(f && f->type == JSON_OBJECT), stopped = word && !strcmp(word, "stopped");
+        doc_head(d, "%s", model && model[0] ? model : "Disk");
+        doc_fact(d, ok ? DOC_GOOD : DOC_BAD, "Result", "%s", ok ? "Erased completely" : stopped ? "Stopped. Only a part is erased" : "Not erased completely");
+        doc_fact(d, serial && serial[0] ? DOC_PLAIN : DOC_WATCH, "Serial number", "%s", serial && serial[0] ? serial : "The disk gives none");
+        disk_size_text((uint64_t)json_get_num(x, "size", 0), z, sizeof z);
+        disk_number_text(n, sizeof n, (uint64_t)json_get_num(x, "size", 0));
+        doc_fact(d, DOC_PLAIN, "Size", "%s (%s bytes)", z, n);
+        doc_fact(d, DOC_PLAIN, "Method", "%s", erase_method(json_get_str(x, "method")));
+        if (json_get_num(x, "passes", 0) > 1) doc_fact(d, DOC_PLAIN, "Passes", "%d", (int)json_get_num(x, "passes", 1));
+        if (ok && level && !strcmp(level, "purge")) doc_fact(d, DOC_PLAIN, "Level", "Purge");
+        else if (ok && level && !strcmp(level, "clear")) doc_fact(d, DOC_PLAIN, "Level", "Clear");
+        else if (ok && level) doc_fact(d, DOC_PLAIN, "Level", "Only the keys are gone. The locked data is still there");
+        disk_number_text(n, sizeof n, (uint64_t)json_get_num(x, "bytes_written", 0));
+        doc_fact(d, DOC_PLAIN, "Bytes written", "%s", n);
+        disk_number_text(n, sizeof n, (uint64_t)json_get_num(x, "bytes_read", 0));
+        doc_fact(d, DOC_PLAIN, "Bytes read back", "%s", n);
+        disk_number_text(n, sizeof n, (uint64_t)json_get_num(x, "samples", 0));
+        if (checked && checked->type == JSON_TRUE && verify && !strcmp(verify, "sample")) doc_fact(d, DOC_GOOD, "Check", "%s samples have no old data", n);
+        else if (checked && checked->type == JSON_TRUE) doc_fact(d, DOC_GOOD, "Check", "All of it was read back");
+        else doc_fact(d, DOC_WATCH, "Check", "No complete check");
+        utc_text(a, sizeof a, json_get_str(x, "start"));
+        doc_fact(d, DOC_PLAIN, "Start", "%s", a);
+        utc_text(a, sizeof a, json_get_str(x, "end"));
+        doc_fact(d, DOC_PLAIN, "End", "%s", a);
+        if (f && f->type == JSON_OBJECT) doc_note(d, DOC_BAD, "%s", json_get_str(f, "message") ? json_get_str(f, "message") : "The disk stopped answering.");
+        uint64_t bad = (uint64_t)json_get_num(x, "bad_bytes", 0);
+        if (bad) {
+            disk_size_text(bad, z, sizeof z);
+            doc_note(d, DOC_BAD, "%s couldn't be erased. Old data can still be there.", z);
+            doc_cols(d, 2, "Place", "Length");
+            for (const JsonNode *b = list && list->type == JSON_ARRAY ? list->child : NULL; b && bad_rows < 200; b = b->next, bad_rows++) {
+                char p[48], l[48];
+                disk_number_text(p, sizeof p, (uint64_t)json_get_num(b, "offset", 0));
+                disk_number_text(l, sizeof l, (uint64_t)json_get_num(b, "length", 0));
+                doc_row(d, DOC_BAD, 2, p, l);
+            }
+        }
+        if (note && !strcmp(note, "ssd")) doc_note(d, DOC_WATCH, "This is an SSD. It keeps spare areas that a normal write can't reach, so small parts of old data can stay there. Only the drive's own erase command clears them.");
+    }
+    if (json_get_str(result, "program")) doc_fact(d, DOC_FAINT, "Program", "%s", json_get_str(result, "program"));
+}
+
 static DiskLevel level_of(const char *s) {
     return !strcmp(s, "good") ? DISK_HEALTH_GOOD : !strcmp(s, "watch") ? DISK_HEALTH_WATCH : !strcmp(s, "failing") ? DISK_HEALTH_FAILING : DISK_HEALTH_NONE;
 }

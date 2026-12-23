@@ -157,6 +157,34 @@ TEST(saved_forms) {
     doc_clear(&all);
 }
 
+static char *certificate(const char *json) {
+    DiskDoc d = { 0 };
+    JsonNode *o = json_parse(json, strlen(json));
+    CHECK(o != NULL);
+    doc_erase(&d, o);
+    char *t = doc_export(&d, "Certificate", NULL, DOC_TEXT);
+    json_free(o);
+    doc_clear(&d);
+    return t;
+}
+TEST(erase_certificate) {
+    char *t = certificate("{\"result\":\"complete\",\"program\":\"ConquerorDiskWrite 1\",\"targets\":[{\"model\":\"M1\",\"serial\":\"S1\",\"size\":1000000000,\"method\":\"zeros\",\"passes\":1,\"verify\":\"sample\",\"level\":\"clear\",\"note\":\"ssd\","
+        "\"result\":\"complete\",\"bytes_written\":1000000000,\"bytes_read\":5000,\"samples\":2000,\"checked\":true,\"bad\":[],\"bad_bytes\":0,\"start\":\"2026-12-24T01:02:03Z\",\"end\":\"2026-12-24T02:02:03Z\"}]}");
+    CHECK(t && strstr(t, "Erased completely") && strstr(t, "Clear") && !strstr(t, "Purge") && strstr(t, "2,000 samples have no old data") && strstr(t, "2026-12-24 01:02:03 UTC") && strstr(t, "This is an SSD"));
+    free(t);
+    t = certificate("{\"targets\":[{\"model\":\"M2\",\"serial\":\"\",\"size\":5,\"method\":\"ata_secure\",\"level\":\"purge\",\"result\":\"complete\",\"checked\":true,\"verify\":\"sample\",\"samples\":3}]}");
+    CHECK(t && strstr(t, "Purge") && strstr(t, "ATA Secure Erase") && strstr(t, "The disk gives none"));
+    free(t);
+    /* nothing good about a run that did not end, whatever the level says */
+    t = certificate("{\"targets\":[{\"model\":\"M3\",\"level\":\"purge\",\"result\":\"stopped\",\"checked\":false},{\"model\":\"M4\",\"level\":\"purge\",\"result\":\"complete\",\"failed\":{\"code\":\"io\",\"message\":\"Gone.\"}},"
+        "{\"model\":\"M5\",\"result\":\"not_complete\",\"bad_bytes\":4096,\"bad\":[{\"offset\":8192,\"length\":4096}]}]}");
+    CHECK(t && !strstr(t, "Purge") && !strstr(t, "Erased completely") && strstr(t, "Only a part is erased") && strstr(t, "Gone.") && strstr(t, "8,192") && strstr(t, "No complete check"));
+    free(t);
+    t = certificate("{\"targets\":7}");
+    CHECK(t != NULL);
+    free(t);
+}
+
 int main(void) {
     RUN(capacity_in_the_name);
     RUN(facts_of_a_disk);
@@ -164,5 +192,6 @@ int main(void) {
     RUN(health_and_scan);
     RUN(answers_without_members_are_safe);
     RUN(saved_forms);
+    RUN(erase_certificate);
     return TEST_EXIT();
 }

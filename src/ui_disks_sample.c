@@ -78,6 +78,7 @@ static void disk(DiskInfo *d, int number, const char *model, const char *serial,
 /* ---- the reads ---- */
 
 typedef struct Lines { char **v; int n, cap; } Lines;
+static bool erase_plan;                 /* the last plan was of an erase: its end has a certificate */
 static void line(Lines *l, const char *fmt, ...) {
     char b[16000];
     va_list a;
@@ -214,6 +215,7 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
     else if (!strcmp(op, "write_plan")) {
         ms = 60;
         const char *what = args ? args : "";
+        erase_plan = strstr(what, "\"op\":\"erase\"") != NULL;
         bool layout = strstr(what, "\"op\":\"layout\"") != NULL;
         if (layout || strstr(what, "\"op\":\"edit\"") || strstr(what, "\"op\":\"serial\"") || strstr(what, "\"op\":\"clear\"") || strstr(what, "\"op\":\"format_fat32\"") || strstr(what, "\"op\":\"erase\"") || strstr(what, "\"op\":\"media_")) {      /* ui_disks_edit.c */
             bool keeps = strstr(what, "\"op\":\"edit\"") || strstr(what, "\"op\":\"serial\"");
@@ -228,6 +230,9 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
             line(&l, "{\"event\":\"progress\",\"phase\":\"%s\",\"done\":%llu,\"total\":561000000000,\"rate\":%u,\"left_ms\":%d}", i > 90 && !disks_sample_has("slow") ? "check" : "copy",
                  disks_sample_has("slow") ? 238000000000ull : (unsigned long long)i * 4600000000ull, 940000000 + rnd() % 9000000, 390000);
         if (disks_sample_has("ioerror")) line(&l, "{\"event\":\"error\",\"code\":\"io\",\"message\":\"write at 238000000000: error 1117\"}");
+        else if (erase_plan)
+            line(&l, "{\"event\":\"done\",\"seconds\":604,\"result\":{\"result\":\"complete\",\"program\":\"ConquerorDiskWrite 0.1.0\",\"written\":64023257088,\"checked\":true,\"bad\":[],\"targets\":[{\"model\":\"SanDisk Ultra USB 3.0\",\"serial\":\"4C530001230817\",\"size\":64023257088,"
+                 "\"method\":\"zeros\",\"passes\":1,\"verify\":\"sample\",\"level\":\"clear\",\"result\":\"complete\",\"bytes_written\":64023257088,\"bytes_read\":2230321152,\"samples\":2000,\"checked\":true,\"bad\":[],\"bad_bytes\":0,\"start\":\"2026-12-24T01:02:03Z\",\"end\":\"2026-12-24T01:12:07Z\"}]}}");
         else line(&l, "{\"event\":\"done\",\"seconds\":604,\"result\":{\"written\":561000000000,\"checked\":true,\"same\":true,\"bad\":[],\"targets\":[{}]}}");
         ms = 16;
     } else if (!strcmp(op, "facts")) {
