@@ -848,6 +848,72 @@ TEST(session_shadow) {
     end();
 }
 
+#define T_OTHER "{\"number\":908,\"serial\":\"SN9\",\"model\":\"Test Disk\",\"size\":8589934592,\"guid\":\"99999999-2222-3333-4444-555555555555\",\"style\":\"gpt\"}"
+
+/* ---- the care of a disk (disks_care.c) ---- */
+
+static WdCare care_one;
+static const char *care_code(const char *line) {
+    static WdErr e;
+    memset(&e, 0, sizeof e);
+    JsonNode *o = json_parse(line, strlen(line));
+    bool ok = o && wd_care_read(o, &care_one, &e);
+    json_free(o);
+    return ok ? "" : e.code ? e.code : "?";
+}
+#define CARE(id, disk, rest, args) "{\"v\":1,\"id\":" id ",\"req\":\"read\",\"op\":\"care\"," disk rest ",\"args\":{" args "}}"
+#define FOLDER(f) CARE("1", DISK, "," PART1, "\"do\":\"folder\",\"on\":true,\"folder\":\"" f "\"")
+
+TEST(care_requests) {
+    CHECK(!*care_code(CARE("1", DISK, "", "\"do\":\"state\",\"offline\":true")) && care_one.what == WD_CARE_STATE && care_one.offline == 1 && care_one.read_only == -1 && care_one.disk.number == 907);
+    CHECK(!*care_code(CARE("1", DISK, "", "\"do\":\"state\",\"read_only\":false")) && care_one.offline == -1 && care_one.read_only == 0);
+    CHECK(!*care_code(CARE("1", DISK, "", "\"do\":\"power\"")) && care_one.apm == -1 && care_one.aam == -1);
+    CHECK(!*care_code(CARE("1", DISK, "", "\"do\":\"power\",\"apm\":128,\"aam\":0")) && care_one.apm == 128 && care_one.aam == 0);
+    CHECK(!*care_code(CARE("1", DISK, "", "\"do\":\"sleep\"")) && !*care_code(CARE("1", DISK, "," PART1, "\"do\":\"trim\"")) && care_one.part.start == 1048576);
+    CHECK(!*care_code(FOLDER("D:\\\\Drives\\\\Photos")) && !strcmp(care_one.folder, "D:\\Drives\\Photos") && care_one.on == 1);
+    CHECK(!strcmp(care_code(CARE("1", DISK, "", "\"do\":\"erase\"")), "unsupported"));
+    static const char *const bad[] = {
+        CARE("1", DISK, "", "\"do\":\"state\""), CARE("1", DISK, "", "\"do\":\"state\",\"offline\":1"), CARE("1", DISK, "", "\"do\":\"state\",\"offline\":true,\"force\":true"),
+        CARE("1", DISK, "", "\"do\":\"trim\""), CARE("1", DISK, "", "\"do\":\"power\",\"apm\":255"), CARE("1", DISK, "", "\"do\":\"power\",\"apm\":-1"), CARE("1", DISK, "", "\"do\":\"power\",\"aam\":1.5"),
+        CARE("1", DISK, "", "\"do\":\"sleep\",\"apm\":1"), "{\"v\":1,\"id\":1,\"req\":\"read\",\"op\":\"care\",\"args\":{\"do\":\"sleep\"}}",
+        FOLDER("D:\\\\"), FOLDER("Photos"), FOLDER("D:\\\\a\\\\..\\\\b"), FOLDER("D:\\\\a\\\\"), FOLDER("\\\\\\\\pc\\\\share\\\\a"), FOLDER("D:\\\\a b."), FOLDER("D:/a/b"), FOLDER("D:\\\\a:b"),
+        FOLDER("\\\\\\\\?\\\\D:\\\\a"),
+    };
+    for (int i = 0; i < (int)(sizeof bad / sizeof *bad); i++) CHECK(!strcmp(care_code(bad[i]), "protocol"));
+
+    uint8_t id[512] = { 0 };
+    int apm, aam;
+    wd_care_levels(id, &apm, &aam);
+    CHECK(apm == -1 && aam == -1);
+    id[83 * 2 + 1] = 0x42; id[83 * 2] = 0x08;            /* both are there */
+    wd_care_levels(id, &apm, &aam);
+    CHECK(apm == 0 && aam == 0);
+    id[86 * 2] = 0x08; id[86 * 2 + 1] = 0x02;            /* and on */
+    id[91 * 2] = 128; id[94 * 2] = 254; id[94 * 2 + 1] = 0x80;
+    wd_care_levels(id, &apm, &aam);
+    CHECK(apm == 128 && aam == 254);
+}
+
+TEST(session_care) {
+    if (!begin()) return;
+    remove_file(L"disks.json.log");
+    CHECK(has(ask(CARE("1", DISK, "", "\"do\":\"state\",\"offline\":true"), 1), "{\"id\":1,\"event\":\"done\"}"));
+    CHECK(!strcmp(text_file(L"disks.json.log"), "state 907 1 -1\n"));
+    remove_file(L"disks.json.log");
+    CHECK(has(ask(CARE("2", DISK, "," PART1, "\"do\":\"folder\",\"on\":true,\"folder\":\"D:\\\\a\""), 2), "\"event\":\"done\""));
+    CHECK(!strcmp(text_file(L"disks.json.log"), "volume 907 1\n"));
+    /* another partition, another disk, the disk of Windows */
+    CHECK(has(ask(CARE("3", DISK, ",\"part\":{\"number\":1,\"start\":1048576,\"length\":4096}", "\"do\":\"trim\""), 3), "\"code\":\"identity\""));
+    CHECK(has(ask(CARE("4", "\"disk\":" T_OTHER, "", "\"do\":\"state\",\"offline\":true"), 4), "\"code\":\"identity\""));
+    put(L"disks.json", "{\"disks\":[" F_GPT("SN1", "true") "]}");
+    remove_file(L"disks.json.log");
+    CHECK(has(ask(CARE("5", DISK, "", "\"do\":\"state\",\"read_only\":true"), 5), "\"code\":\"check\"") && has(ask(CARE("6", DISK, "", "\"do\":\"sleep\""), 6), "\"code\":\"check\""));
+    const char *log = text_file(L"disks.json.log");
+    CHECK(!log || !*log);
+    CHECK(has(ask("{\"v\":1,\"id\":7,\"req\":\"status\"}", 7), "\"event\":\"status\""));
+    end();
+}
+
 #define JOURNAL_TEXT(disk, guid) "kind=alloc\ndisk=" disk "\ndisk_guid=" guid "\nsize=1048576\ntarget=" G_PART1 "\ndonor=" G_PART2 "\ndone=1\nsteps=2\ns0=a:b\ns1=c:d\nend\n"
 
 static HANDLE lock_try(void) {
@@ -1642,6 +1708,7 @@ int wmain(int argc, wchar_t **argv) {
     if (argc > 1 && !wcscmp(argv[1], L"--hold")) return hold(argc, argv);
     fx_begin(L"disks-admin");
     RUN(shadow_requests);
+    RUN(care_requests);
     RUN(requests_ok);
     RUN(requests_refused);
     RUN(identity);
@@ -1664,6 +1731,7 @@ int wmain(int argc, wchar_t **argv) {
         RUN(session_swapped);
         RUN(session_rules);
         RUN(session_shadow);
+        RUN(session_care);
         RUN(session_vdisk);
         RUN(session_writer);
         RUN(session_writer_grow);

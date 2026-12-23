@@ -261,6 +261,11 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
         line(&l, "{\"event\":\"row\",\"at\":0,\"offset\":298337652736,\"length\":20971520}");
         line(&l, "{\"event\":\"row\",\"at\":20971520,\"offset\":401337652736,\"length\":7428600}");
         line(&l, "{\"event\":\"done\",\"size\":28400120,\"pieces\":2}");
+    } else if (!strcmp(op, "care")) {
+        ms = 40;
+        for (int i = 0; i < (disks_sample_has("slow") ? 4000 : 10); i++) line(&l, "{\"event\":\"progress\",\"phase\":\"care\",\"done\":0,\"total\":0}");
+        if (disks_sample_has("ioerror")) line(&l, "{\"event\":\"error\",\"code\":\"locked\",\"message\":\"The volume is in use.\"}");
+        else line(&l, "{\"event\":\"done\",\"apm\":%d,\"aam\":%d}", args && strstr(args, "\"apm\":1}") ? 1 : 128, args && strstr(args, "\"aam\":128") ? 128 : 254);
     } else if (!strcmp(op, "users")) {
         line(&l, "{\"event\":\"row\",\"name\":\"Code.exe\",\"files\":12,\"watchers\":0,\"mount\":\"D:\"}");
         line(&l, "{\"event\":\"row\",\"name\":\"Everything.exe\",\"files\":0,\"watchers\":1,\"mount\":\"D:\"}");

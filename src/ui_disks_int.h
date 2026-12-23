@@ -106,6 +106,15 @@ void dk_guide_sheet(bool esc);
 bool dk_guide_open(void);
 void dk_guide_tiles(float w, int cols);
 
+/* ---- ui_disks_care.c: TRIM, the state, a folder, noise and power, the motor ---- */
+
+bool dk_is_care(int cmd);
+bool dk_care_cmd(int cmd);                         /* opens the sheet. False: it can't open */
+void dk_care_sheet(bool esc);
+bool dk_care_open(void);
+void dk_care_tiles(float w, int cols);
+void dk_care_free(void);
+
 /* ---- ui_disks_health.c ---- */
 
 void dk_health_page(float w);

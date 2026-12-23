@@ -2023,12 +2023,13 @@ void ui_disks_sheet(void) {
     if (dk_tool_open()) { dk_tool_sheet(esc); return; }
     if (dk_clone_open()) { dk_clone_sheet(esc); return; }
     if (dk_planned_open()) { dk_planned_sheet(esc); return; }
+    if (dk_care_open()) { dk_care_sheet(esc); return; }
     if (dk_guide_open()) { dk_guide_sheet(esc); return; }
     if (dk_image_open()) { dk_image_sheet(esc); return; }
     if (dk_copy_open()) { dk_copy_sheet(esc); return; }
     if (U.menu) { if (ui_disks_shown()) menu_sheet(esc); else U.menu = false; }
 }
-bool ui_disks_sheet_open(void) { return U.menu || dk_tool_open() || dk_copy_open() || dk_image_open() || dk_clone_open() || dk_guide_open() || dk_planned_open() || (S.open && (!S.hidden || S.ask)); }
+bool ui_disks_sheet_open(void) { return U.menu || dk_tool_open() || dk_care_open() || dk_copy_open() || dk_image_open() || dk_clone_open() || dk_guide_open() || dk_planned_open() || (S.open && (!S.hidden || S.ask)); }
 
 /* ---- the view ------------------------------------------------------------------------------------------------------------ */
 
@@ -2369,6 +2370,7 @@ static bool cmd_run(int cmd) {
     if (planned(disk_now()) && (cmd == UC_DISKS_CLONE_PART || cmd == UC_DISKS_COMPARE || cmd == UC_DISKS_CLONE)) { app_toast("This disk has planned changes. Run them or clear the list first."); return true; }
     if (dk_clone_cmd(cmd)) return true;
     if (dk_is_tool(cmd)) return dk_tool_cmd(cmd, U.want_file[0] ? U.want_file : NULL);
+    if (dk_is_care(cmd)) return dk_care_cmd(cmd);
     if (cmd == UC_DISKS_PLANNED) { dk_page(DK_DISKS); return dk_planned_show(); }
     if (cmd == UC_DISKS_CONTINUE) return sheet_open(DISK_OP_RESUME);
     for (int i = 0; i < countof(acts); i++) if (acts[i].cmd == cmd) return sheet_open((DiskOp)acts[i].op);
@@ -2462,7 +2464,7 @@ void ui_disks_frame(void) {
     if (U.again && !R.thread && !job_runs() && !dk_clone_runs() && !dk_planned_writes()) read_start();
     if (!U.open) return;
     Tab *t = app_tab_by_uid(U.tab);
-    if (!t || t->nav != U.nav) { close_view(); if (S.open && S.step != STEP_RUN) sheet_close(); dk_tool_free(); return; }   /* the tab went, or it opened another folder */
+    if (!t || t->nav != U.nav) { close_view(); if (S.open && S.step != STEP_RUN) sheet_close(); dk_tool_free(); dk_care_free(); return; }   /* the tab went, or it opened another folder */
     if (!ui_disks_shown()) return;
     if (!sample() && plat_disks_revision() != U.revision && bare_time() - U.read_at > 1.0) U.again = true;   /* a disk came, went or changed */
 }
@@ -2475,7 +2477,7 @@ void ui_disks_quit(void) {
     if (S.job) disks_job_free(S.job, 30000);   /* a job in work stops at a safe place first */
     S.job = NULL;
     sheet_close();
-    dk_tool_free();
+    dk_tool_free(); dk_care_free();
     dk_health_free();
     dk_watch_quit();
     disks_session_end(5000);

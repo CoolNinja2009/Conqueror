@@ -1136,3 +1136,26 @@ bool wd_resize(WdDisk *d, const WdId *want, const WdPartRef *p, uint64_t size, W
     free(now);
     return ok && (there || wd_fail(e, "engine", "The partition doesn't have the new size."));
 }
+
+/* ---- the state of a disk (disks_care.c) ---------------------------------------------------------------------------------------- */
+
+bool wd_volume_at(WdDisk *d, const WdPartRef *p, wchar_t out[64], WdErr *e) {
+    if (wd_fixture()) { out[0] = 0; fixture_note("volume %d %d", d->number, p->number); return true; }
+    return find_volume(d->number, p->start, p->length, 0, out, e) && same_volume(out, d->number, p->start, e);
+}
+
+/* -1: as it is. A disk that goes offline or read-only gives its volumes back first, so no program loses a write. Windows keeps the state. */
+bool wd_state(WdDisk *d, const WdId *want, int offline, int read_only, WdErr *e) {
+    SET_DISK_ATTRIBUTES a = { sizeof a, TRUE, { 0 }, 0, 0, { 0 } };
+    Locks l = { 0 };
+    if (!wd_prove(d, want, e)) return false;
+    if (wd_fixture()) { fixture_note("state %d %d %d", d->number, offline, read_only); return true; }
+    if (offline >= 0) { a.AttributesMask |= DISK_ATTRIBUTE_OFFLINE; if (offline) a.Attributes |= DISK_ATTRIBUTE_OFFLINE; }
+    if (read_only >= 0) { a.AttributesMask |= DISK_ATTRIBUTE_READ_ONLY; if (read_only) a.Attributes |= DISK_ATTRIBUTE_READ_ONLY; }
+    if ((offline == 1 || read_only == 1) && !lock_range(d->number, 0, want->size, &l, e)) return false;
+    bool ok = wd_prove(d, want, e);
+    if (ok && !ioctl(d->h, IOCTL_DISK_SET_DISK_ATTRIBUTES, &a, sizeof a, NULL, 0, NULL)) ok = fail_win(e, "The change of the state", GetLastError());
+    unlock_all(&l);
+    if (ok) ioctl(d->h, IOCTL_DISK_UPDATE_PROPERTIES, NULL, 0, NULL, 0, NULL);
+    return ok;
+}

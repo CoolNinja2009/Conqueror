@@ -192,6 +192,18 @@ In the sheet of a change: `Add to list`, next to `Continue`. When the disk has p
 | The end | All {n} changes are done. · The list stopped at "{change}". {why} {n} changes are done. The rest stays in the list. |
 | The disk changed | {disk} changed, so its planned changes are gone. |
 
+## The care of a disk
+
+The group Care on the page Tools. None of these changes a file, so there is no plan and no word to type. The button has the shield when Windows asks.
+
+| Tile | Second line | In the sheet | Button | At the end |
+|---|---|---|---|---|
+| TRIM | Keeps an SSD fast | Tells the SSD which space is free, so it can prepare that space for new files. Your files don't change. | Run TRIM | The SSD knows which space is free. |
+| Disk state | Offline or read-only | Offline: The drives of the disk go away until you turn this off. Read-only: No app can change or delete a file on the disk. | Change | The disk has its new state. |
+| Show in a folder | A drive without a letter | The drive shows in an empty folder on another drive. It keeps its letter too. | Show there, Remove | The drive shows in the folder. |
+| Noise and power | Levels of a hard disk | Some hard disks have levels for noise and power. Many disks go back to their own levels when the PC restarts. | Read levels, Change | The disk has its new levels. |
+| Stop the motor | For a hard disk at rest | Conqueror writes the cache of the disk first, then the motor stops. It starts again when an app opens a file on the disk. | Stop motor | The motor stops. |
+
 ## The guides
 
 Tiles: `Move Windows to a new SSD` · `Save a failing disk` · `Make space on C:` · `Sell or give away this PC`. The texts of the steps are in `src/ui_disks_guide.c`. The name of a step tells what to do, and its text tells why it

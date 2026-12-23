@@ -274,4 +274,24 @@ bool wd_volume_programs(const wchar_t *volume, WdUsers *u);
 bool wd_release_volume(int number, int disk, WdErr *e);
 int wd_volume_number(const wchar_t *name);                            /* of "\?\Volume{...}\". 0: no such volume */
 
+/* ---- the care of a disk (disks_care.c) ---------------------------------------------------------------------------- */
+
+typedef enum WdCareDo { WD_CARE_TRIM, WD_CARE_STATE, WD_CARE_SLEEP, WD_CARE_POWER, WD_CARE_FOLDER } WdCareDo;
+typedef struct WdCare {
+    WdCareDo what;
+    WdDiskRef disk;
+    WdPartRef part;               /* trim, folder */
+    int offline, read_only, on;   /* -1: not in the request */
+    int apm, aam;                 /* -1: only read. 0: off */
+    char folder[256];
+} WdCare;
+bool wd_care_read(const JsonNode *request, WdCare *c, WdErr *e);
+void wd_care_levels(const uint8_t identify[512], int *apm, int *aam);      /* -1: the disk has no such level */
+void wd_care_init(void (*emit)(WdBuf *), bool (*forget)(int));
+bool wd_care_start(int id, const JsonNode *request, WdErr *e);
+bool wd_care_stop(int id);                                                 /* false: this request is no care */
+void wd_care_end(void);
+bool wd_volume_at(WdDisk *d, const WdPartRef *p, wchar_t out[64], WdErr *e);
+bool wd_state(WdDisk *d, const WdId *want, int offline, int read_only, WdErr *e);
+
 #endif

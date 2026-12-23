@@ -61,6 +61,7 @@ is `null`, and it is never 0 in its place.
 | `events` | no | `days` | `time` (Unix seconds), `level` ("error", "warning", "info"), `source`, `code`, `text` | `count` |
 | `users` | yes | | `name`, `files`, `watchers`, `mount` | `count`. On Windows, `ConquerorAdmin` answers this one itself |
 | `shadow` | no | `volumes`: drive letters, for example `["C:"]` | `volume`, `path` (the device of the shadow copy) | None. The read stays in work until `read_stop`, then `ConquerorAdmin` removes its shadow copies and answers `stopped`. Windows only, and `ConquerorAdmin` answers it itself |
+| `care` | yes | `do`: "trim", "state" (`offline`, `read_only`), "sleep", "power" (`apm`, `aam`: 0 is off, 1 to 254; without them it only reads), "folder" (`folder`, `on`). "trim" and "folder" need `part` | | `apm`, `aam` after "power" (-1: the disk has no such level). `ConquerorAdmin` does this one itself (`disks_care.c`). It changes no file and no partition. The code `folder`: not an empty folder on a local NTFS drive |
 
 - `smart` and `selftest`: an NVMe disk on Windows answers also without rights. The other disks give `denied`, and then the client asks for
   rights.
@@ -71,5 +72,5 @@ is `null`, and it is never 0 in its place.
 - `who`: `part` is optional. It stops at 20,000 rows. A partition with a file system that the program cannot read gives "system".
 - `scan` with `mode` "verify": SATA, SCSI and most USB disks. An NVMe disk gives `unsupported`.
 
-`speed_file` is the only operation that writes. It writes one temporary file in the folder of the request through the file system, and
+`speed_file` is the only operation that writes to a file system. It writes one temporary file in the folder of the request through the file system, and
 removes it at the end, also after a stop.
