@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../plat_care.h"
 #include "disks_engine.h"
 #include "../plat_file.h"
 #include "../plat_launch.h"
@@ -116,6 +117,7 @@ static DiskList *fixture_list(uint32_t *err) {
         d->system = flag_of(j, "system");
         d->read_only = flag_of(j, "read_only");
         d->offline = flag_of(j, "offline");
+        d->removable = flag_of(j, "removable");
         d->usable_start = MIB;
         d->usable_end = d->size - MIB;
         d->health.level = flag_of(j, "failing") ? DISK_HEALTH_FAILING : DISK_HEALTH_GOOD;
@@ -1256,16 +1258,65 @@ bool wd_resize(WdDisk *d, const WdId *want, const WdPartRef *p, uint64_t size, W
     return ok && (there || wd_fail(e, "engine", "The partition doesn't have the new size."));
 }
 
+/* ---- the care of a disk (disks_care.c) ---------------------------------------------------------------------------------------- */
+
+void wd_fixture_log(const char *text) {
+    if (wd_fixture()) fixture_note("%s", text);
+}
+
+/* A test disk says "seek": true (a hard disk) or false (an SSD). Without the member, the kind is not known. */
+int wd_disk_seek(int number) {
+    if (!wd_fixture()) return plat_disk_seek(number);
+    JsonNode *o = fixture_read();
+    const JsonNode *disks = json_get(o, "disks");
+    int out = -1;
+    for (const JsonNode *j = disks ? disks->child : NULL; j; j = j->next) {
+        const JsonNode *n = (int)json_get_num(j, "number", -1) == number ? json_get(j, "seek") : NULL;
+        if (n) out = n->type == JSON_TRUE;
+    }
+    json_free(o);
+    return out;
+}
+
+/* set: 0 or 1, or -1 to only read. *now: the state after it. */
+bool wd_cache(WdDisk *d, const WdId *want, int set, int *now, WdErr *e) {
+    if (!wd_prove(d, want, e)) return false;
+    if (wd_fixture()) { fixture_note("cache %d %d", d->number, set); *now = set < 0 ? 1 : set; return true; }
+    DISK_CACHE_INFORMATION c = { 0 };
+    DWORD got = 0;
+    if (!ioctl(d->h, IOCTL_DISK_GET_CACHE_INFORMATION, NULL, 0, &c, sizeof c, &got))
+        return wd_fail(e, "unsupported", "The disk doesn't tell its write cache (Win32 error %lu).", GetLastError());
+    if (set >= 0 && (c.WriteCacheEnabled != 0) != set) {
+        c.WriteCacheEnabled = (BOOLEAN)set;
+        if (!wd_prove(d, want, e)) return false;
+        if (!ioctl(d->h, IOCTL_DISK_SET_CACHE_INFORMATION, &c, sizeof c, NULL, 0, NULL))
+            return wd_fail(e, "unsupported", "The disk didn't take the setting (Win32 error %lu).", GetLastError());
+        if (!ioctl(d->h, IOCTL_DISK_GET_CACHE_INFORMATION, NULL, 0, &c, sizeof c, &got)) return wd_fail(e, "io", "The setting can't be read again.");
+        if ((c.WriteCacheEnabled != 0) != set) return wd_fail(e, "unsupported", "The disk kept its setting.");
+    }
+    *now = c.WriteCacheEnabled != 0;
+    return true;
+}
+
+/* All that has to be true just before format.com formats the drive with this letter: it is still the partition of the plan on the disk of
+ * the plan, and no program has a file open on it. The lock proves the last part; it ends here, because format.com takes its own. */
+bool wd_format_ready(WdDisk *d, const WdId *want, const WdPartRef *p, char letter, WdErr *e) {
+    if (!wd_prove(d, want, e)) return false;
+    if (wd_fixture()) { fixture_note("ready %d %d %c", d->number, p->number, letter); return true; }
+    wchar_t name[64], at[64], root[4] = { (wchar_t)letter, L':', L'\\', 0 };
+    if (!find_volume(d->number, p->start, p->length, 0, name, e) || !same_volume(name, d->number, p->start, e)) return false;
+    if (!GetVolumeNameForVolumeMountPointW(root, at, 64) || _wcsicmp(at, name)) return wd_fail(e, "identity", "The letter doesn't belong to the partition any more. Nothing was written.");
+    Locks l = { 0 };
+    if (!lock_range(d->number, p->start, p->length, &l, e)) return false;
+    unlock_all(&l);
+    return wd_prove(d, want, e);
+}
+
 /* ---- the state of a disk (disks_care.c) ---------------------------------------------------------------------------------------- */
 
 bool wd_volume_at(WdDisk *d, const WdPartRef *p, wchar_t out[64], WdErr *e) {
     if (wd_fixture()) { out[0] = 0; fixture_note("volume %d %d", d->number, p->number); return true; }
     return find_volume(d->number, p->start, p->length, 0, out, e) && same_volume(out, d->number, p->start, e);
-}
-
-bool wd_fixture_trim(int disk, const char *letter) {
-    if (wd_fixture()) fixture_note("trim %d %.1s", disk, letter);
-    return wd_fixture();
 }
 
 /* -1: as it is. A disk that goes offline or read-only gives its volumes back first, so no program loses a write. Windows keeps the state. */

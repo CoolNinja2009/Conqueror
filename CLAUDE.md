@@ -136,6 +136,8 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   The page Images (`:disks images`) saves a disk or a partition as one file (Conqueror image, VHDX, VHD or raw), also while Windows runs, shows its files, copies
   single files from it, checks and converts it. It makes virtual disks and ISO files. "Open image" is in the right-click menu of an image file.
   Clone (`:disks clone`, `:disks clonepart`) copies a disk or a partition to one or more disks, with new sizes and a check. An image goes back to a disk with Restore. `:disks compare` compares two disks.
+  The group Care in Tools has TRIM (with the weekly optimization of Windows), defragmentation of a hard disk, the write cache, the compression of a folder,
+  the space that Windows keeps (with hibernation) and Dev Drive (`:disks defrag|cache|compress|keeps|devdrive`, Windows).
   "Partition table" in Tools saves the table as a file and puts it back. Four guides (`:disks guide`) show the steps to a new SSD, for a failing disk, a full C: and the sale of a PC.
   Tools also changes the type, name, marks and serial number of a partition (`:disks part`, `:disks serial`), formats large drives with FAT32 (`:disks fat32`), gives one or more disks a new
   layout (`:disks layout`) or removes all partitions (`:disks clear`). Its group Care has TRIM, offline and read-only, a drive in a folder, noise and power, and the stop of the motor.
@@ -341,7 +343,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_disks_int.h` | What the files of the Disks view share |
 | `ui_disks_guide.c` | The guides on the page Tools (new SSD, failing disk, full C:, sale of the PC): `guides[]`, the sheet with its steps, `:disks guide` |
 | `ui_disks_edit.c` | The group Change on the page Tools: partition values, serial number, FAT32, a new layout, no partitions. It draws what the user chooses; the sheet and its steps are in `ui_clone.c` |
-| `ui_disks_care.c`, `plat/win/disks_care.c` | The group Care on the page Tools: TRIM, offline and read-only, a drive in a folder, noise and power, the motor. The second file does it in `ConquerorAdmin.exe` (request `care`) |
+| `ui_disks_care.c`, `plat/win/disks_care.c` | The group Care on the page Tools: TRIM, offline and read-only, a drive in a folder, noise and power, the motor, defragmentation, the write cache, the space that Windows keeps, compression of a folder, Dev Drive. The second file does the work with rights in `ConquerorAdmin.exe` (request `care`) |
 | `ui_disks_media.c` | The group "Erase and start" on the page Tools: an erase with its certificate, and a stick that starts a PC. It draws what the user chooses; the sheet and its steps are in `ui_clone.c` |
 | `disk_found.c`, `disk_found.h` | The model of the recovery: the list of found files (filter, order, marks), lost partitions, the request and the end of a rescue (`tests/test_disk_found.c`) |
 | `ui_disks_recover.c` | The group "Recover" on the page Tools: the rescue of a damaged disk with its map and card, and the search for lost partitions and files with a preview |
@@ -359,6 +361,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `disk_write.c`, `disk_write.h` | The model of a clone, a restore and a comparison: targets, the layout with new sizes, the request, the plan, the end (`tests/test_disk_write.c`) |
 | `ui_clone.c` | The sheet of a clone (disk or partition), a restore and a comparison: Choose, Snapshot, Plan, Confirm, Run, End, and its card. The clone of the running Windows disk is in `ui_disks.c` |
 | `plat/win/disks_shadow.c` | In `ConquerorAdmin.exe`: shadow copies, so a copy can read files that programs have open |
+| `plat/plat_care.h`, `plat/win/care.c`, `plat/win/pack.c`, `plat/linux/care.c` | Care without rights: the kind of a disk, the weekly optimization, the space that Windows keeps, and the compression of a folder with the WOF driver and a check of each file (`tests/test_compress.c`) |
 | `disks_doc.c`, `disks_doc.h` | `DiskDoc`: facts and tables from the answers, and their text, HTML and JSON (`tests/test_disks_doc.c`) |
 | `disks_hist.c`, `disks_hist.h` | The history of the disks in SQLite, what changed, what became worse, the life of an SSD (`tests/test_disks_hist.c`) |
 | `disk/src/` | `ConquerorDisk` (Rust): `serve.rs` and `job.rs` (the protocol), `dev.rs`, `ident.rs` and `sys/` (disks and images), `fs/`, `map.rs` and `boot.rs` (file systems), `table.rs`, `smart/`, `scan.rs`, `speed.rs`, `facts.rs`, `check.rs`, `events.rs`. `copy/` is the copy engine (`ConquerorDisk copy`), which works only through the file system. Tests: `disk/tests/` |

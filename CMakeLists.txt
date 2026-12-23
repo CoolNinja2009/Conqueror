@@ -162,6 +162,7 @@ if(WIN32)
         user32 comctl32 uxtheme dwmapi propsys cldapi)
     target_link_libraries(conqueror_plat PUBLIC cfgmgr32 wbemuuid)   # the reads of the disk manager (win/disks.c)
     target_link_libraries(conqueror_plat PUBLIC virtdisk netapi32)   # who uses a volume (win/disks_users.c)
+    target_link_libraries(conqueror_plat PUBLIC wofutil taskschd)   # the care of disks without rights (win/pack.c, win/care.c)
 else()
     include(cmake/linux_plat.cmake)       # the libraries of the platform layer
 endif()
@@ -653,7 +654,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles viewrule disks disks_job disks_queue disks_doc disks_read disks_hist copy_jobs disk_images disk_write disk_found)
+foreach(name instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles viewrule disks disks_job disks_queue disks_doc disks_read disks_hist copy_jobs disk_images disk_write disk_found compress)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)

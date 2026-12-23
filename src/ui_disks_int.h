@@ -152,7 +152,7 @@ void dk_guide_sheet(bool esc);
 bool dk_guide_open(void);
 void dk_guide_tiles(float w, int cols);
 
-/* ---- ui_disks_care.c: TRIM, the state, a folder, noise and power, the motor ---- */
+/* ---- ui_disks_care.c: TRIM, the state, a folder, noise and power, the motor, defragmentation, the cache, compression, the Dev Drive ---- */
 
 bool dk_is_care(int cmd);
 bool dk_care_cmd(int cmd);                         /* opens the sheet. False: it can't open */
@@ -160,7 +160,9 @@ void dk_care_sheet(bool esc);
 bool dk_care_open(void);
 void dk_care_tiles(float w, int cols);
 bool dk_tile(BareId id, uint32_t glyph, const char *name, const char *line, const char *why, bool shield, float w);
-void dk_care_free(void);
+void dk_care_free(void);                           /* the sheet closes, unless a format is in work */
+bool dk_care_writes(void);                         /* a format of a Dev Drive is in work */
+void dk_care_quit(void);
 
 /* ---- ui_disks_health.c ---- */
 

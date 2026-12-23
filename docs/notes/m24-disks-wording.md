@@ -194,7 +194,7 @@ In the sheet of a change: `Add to list`, next to `Continue`. When the disk has p
 
 ## The care of a disk
 
-The group Care on the page Tools. None of these changes a file, so there is no plan and no word to type. The button has the shield when Windows asks.
+The group Care on the page Tools. Only Dev Drive changes files: it formats, so it asks for the word. The others change no file. There is no plan. The button has the shield when Windows asks.
 
 | Tile | Second line | In the sheet | Button | At the end |
 |---|---|---|---|---|
@@ -203,6 +203,13 @@ The group Care on the page Tools. None of these changes a file, so there is no p
 | Show in a folder | A drive without a letter | The drive shows in an empty folder on another drive. It keeps its letter too. | Show there, Remove | The drive shows in the folder. |
 | Noise and power | Levels of a hard disk | Some hard disks have levels for noise and power. Many disks go back to their own levels when the PC restarts. | Read levels, Change | The disk has its new levels. |
 | Stop the motor | For a hard disk at rest | Conqueror writes the cache of the disk first, then the motor stops. It starts again when an app opens a file on the disk. | Stop motor | The motor stops. |
+| Defragment | For a hard disk | Puts the pieces of each file together, so a hard disk reads them faster. Your files don't change. This can take hours. Keep Disks open: when you close it, the work stops. | Defragment, Stop | The drive is defragmented. |
+| Write cache | Speed or safety | With the cache on, the disk says that data is written before it is. A power cut or a pulled cable can then lose files or damage the drive. Some disks go back to their own setting when the PC restarts. | Read the setting, Change | The disk has the new setting. |
+| Compress a folder | Apps and games take less space | Apps open the files as before, and a file that an app changes gets its full size again. Method: Fast, Balanced, Smaller, Smallest. | Compress, Undo compression, Stop | "{n} files compressed.", "{a} before, {b} now." |
+| Space that Windows keeps | Hibernation, page file, restore points | The sizes of the three files and of the restore points. Before hibernation goes off: fast startup goes away too. | Read the restore points, Restore point settings, Page file settings, Turn off hibernation, Turn on hibernation | (the sheet shows the new sizes) |
+| Dev Drive | A faster drive for code | The loss box of a format, the name and the word. It needs a current Windows 11 and 50 GB or more. It can't stop. | Format as Dev Drive | The Dev Drive is ready. |
+
+The tile TRIM has the second line "Weekly optimization: on", "off" or "not this drive". Its sheet tells the same and has "Open Optimize Drives". Conqueror makes no schedule of its own.
 
 ## Changes of the partition table
 

@@ -1105,7 +1105,7 @@ static bool on_request(const char *line) {
     } else {
         bool job = r->kind == WD_APPLY || r->kind == WD_RESUME;
         plat_lock(&S.lock);
-        if (S.job || wd_writer_writes()) wd_fail(&e, "busy", "A disk job is in work.");
+        if (S.job || wd_writer_writes() || wd_care_writes()) wd_fail(&e, "busy", "A disk job is in work.");
         else if (S.n_queue == QUEUE) wd_fail(&e, "busy", "Too many requests wait.");
         else {
             if (r->kind == WD_PLAN) {
