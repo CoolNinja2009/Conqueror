@@ -19,8 +19,9 @@ int seeds_serve(const wchar_t *state_dir, const SeedServeOptions *o);
 /* ---- for the setup program and the command line ---- */
 int  seeds_on_disk(const wchar_t *state_dir);                            /* the number of seeds, -1 when the catalogue cannot be read */
 bool seeds_end_helper(const wchar_t *state_dir, uint32_t wait_ms);       /* false: it still runs. The seeds stay closed for programs */
-/* Brings back the seeds at path and below it (NULL: all). It starts the work in this process when no helper runs. Returns the number
- * of seeds that are left there. */
+/* Brings back the seeds at path and below it (NULL: all). First it stops the jobs that make seeds there, so a file that is not a seed yet
+ * stays complete. It starts the work in this process when no helper runs. Returns the number of seeds that are left there, -1 when the
+ * catalogue cannot be read. After a 0, no job from before makes a seed there. */
 int  seeds_bring_back(const wchar_t *state_dir, const wchar_t *path, const SeedServeOptions *o);
 bool seeds_below(const wchar_t *path, const wchar_t *dir);               /* path is dir or is below it */
 
