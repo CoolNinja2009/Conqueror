@@ -136,7 +136,7 @@ static uint32_t clean(const ElevJob *j) {
 static uint32_t run(const ElevJob *j) {
     if (j->op == ELEV_RESTORE) return restore(j);
     if (j->op == ELEV_CLEAN) return clean(j);
-    if (j->op == ELEV_DISKS) return wd_session(j->target);
+    if (j->op == ELEV_DISKS) return wd_session(j->target, &wd_engine_hashes);
     if (j->op == ELEV_RENAME) return rename_item(j->paths[0], j->target);
     PlatFileOpItem *items = calloc((size_t)j->count, sizeof *items);
     if (!items) return ERROR_NOT_ENOUGH_MEMORY;
@@ -169,6 +169,7 @@ static uint32_t run(const ElevJob *j) {
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR line, int show) {
     (void)inst; (void)prev; (void)line; (void)show;
+    plat_lib_safe_search();     /* DLLs only from System32: a normal user can often write to the folder of this program */
     plat_quiet_all_errors();
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);

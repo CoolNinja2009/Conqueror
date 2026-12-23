@@ -1,0 +1,112 @@
+Give the check of the file systems that must move an id (move_fs).
+
+An allocate stopped only at the move when a partition between the two was not NTFS.
+
+diff --git a/src/alloc.rs b/src/alloc.rs
+index 7da2fc8..9d8a093 100644
+--- a/src/alloc.rs
++++ b/src/alloc.rs
+@@ -223,6 +223,23 @@ pub fn slide<'a>(l: &'a Layout, a: &'a Part, b: &'a Part, size: u64) -> (Vec<(&'
+     (out, free)
+ }
+ 
++/// The check of the file systems on the partitions that must move, as (partition number, the name
++/// that Windows gives; None: no mounted volume). The move hides an NTFS volume while it is between
++/// two places and copies only its used clusters. Another file system can be mounted half moved.
++pub fn move_fs_check(moves: &[(u32, Option<String>)]) -> Check {
++    let name = crate::lang::t("移動するファイルシステム", "File systems to move");
++    let bad: Vec<String> = moves
++        .iter()
++        .filter(|(_, fs)| fs.as_deref() != Some("NTFS"))
++        .map(|(n, fs)| format!("#{n} ({})", fs.as_deref().filter(|f| !f.is_empty()).unwrap_or(crate::lang::t("不明", "unknown"))))
++        .collect();
++    if bad.is_empty() {
++        return Check::new("move_fs", Status::Ok, name, "NTFS");
++    }
++    Check::new("move_fs", Status::Fail, name, format!("{} must move, but only NTFS can move", bad.join(", ")))
++        .fix(crate::lang::t("NTFS 以外のパーティションが間にない組み合わせを選んでください", "choose two partitions with only NTFS partitions between them"))
++}
++
+ /// Plan the composite. `winre` is the partition number of the running Windows'
+ /// WinRE partition when reagentc knows one, so the step list can bracket its move
+ /// with /disable and /enable. Pure: all refusals surface as failed checks.
+@@ -912,6 +929,18 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn only_ntfs_moves() {
++        let fs = |s: &str| Some(s.to_string());
++        assert_eq!(move_fs_check(&[]).status, Status::Ok);
++        assert_eq!(move_fs_check(&[(4, fs("NTFS")), (3, fs("NTFS"))]).status, Status::Ok);
++        for other in [fs("exFAT"), fs("FAT32"), fs("RAW"), fs("ReFS"), fs(""), None] {
++            let c = move_fs_check(&[(4, fs("NTFS")), (3, other.clone())]);
++            assert_eq!((c.id, c.status), ("move_fs", Status::Fail), "{other:?}");
++            assert!(c.detail.contains("#3") && !c.detail.contains("#4"), "{}", c.detail);
++        }
++    }
++
+     #[test]
+     fn plan_simple() {
+         let p = plan(&layout(), 4, 2, 20 * MIB, None);
+diff --git a/src/fake.rs b/src/fake.rs
+index 43bf9b6..b3ad51e 100644
+--- a/src/fake.rs
++++ b/src/fake.rs
+@@ -297,7 +297,8 @@ pub fn letters(dev: &str) -> Vec<String> {
+ }
+ 
+ pub fn info(dev: &str) -> Option<(String, String)> {
+-    part(dev, |p| (p.label.clone(), "NTFS".to_string()))
++    // a volume with the name "exFAT" has that file system
++    part(dev, |p| (p.label.clone(), if p.label == "exFAT" { "exFAT" } else { "NTFS" }.to_string()))
+ }
+ 
+ fn log(what: String) {
+diff --git a/src/identity_tests.rs b/src/identity_tests.rs
+index 7ce09fe..cf062bb 100644
+--- a/src/identity_tests.rs
++++ b/src/identity_tests.rs
+@@ -496,3 +496,28 @@ fn a_journal_that_is_open_for_a_moment_is_still_written() {
+     assert_eq!(std::fs::read(&j).unwrap(), b"old");
+     t.join().unwrap();
+ }
++
++/// A partition that must move and is not NTFS fails the plan, and an apply writes nothing.
++#[test]
++fn an_allocate_moves_only_ntfs() {
++    let _g = lock();
++    let j = journal();
++    let args = ["7", "--from", "3", "--to", "1", "--size", "4M", "--journal", &j];
++    for (label, ok) in [("exFAT", false), ("Data", true)] {
++        let mut w = world();
++        let last = w[0].1.parts[1].clone();
++        w[0].1.parts[1].length = 8 << 20;
++        w[0].1.parts[1].label = label.into();
++        w[0].1.parts.push(FakePart { number: 3, start: last.start + (8 << 20), length: 16 << 20, id: guid::Guid([0x33; 16]), label: "Donor".into(), ..last });
++        fake::reset(w);
++        let expect = fake::expectation(DISK);
++        let r = run(crate::cmd_allocate, &args, Some(&expect));
++        if ok {
++            r.unwrap();
++        } else {
++            assert!(r.unwrap_err().contains("pre-check failed"));
++            assert!(fake::writes().is_empty(), "{:?}", fake::writes());
++        }
++        assert!(!std::path::Path::new(&j).exists());
++    }
++}
+diff --git a/src/main.rs b/src/main.rs
+index 1c53dba..2f698fe 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -1368,6 +1368,9 @@ fn host_checks(d: &Disk, l: &engine::Layout, vols: &[win::Volume], p: &mut alloc
+         }
+     }
+ 
++    let moving: Vec<(u32, Option<String>)> = p.moves.iter().map(|&n| (n, fs(n))).collect();
++    p.checks.push(alloc::move_fs_check(&moving));
++
+     // BitLocker (the FVE header on the first sector): a moved volume refuses (BitLocker's
+     // driver blocks raw writes into it, see bitlocker::move_refusal); the donor and the
+     // target are resized by Windows in place, which works encrypted once they are unlocked

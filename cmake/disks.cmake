@@ -3,24 +3,34 @@
 # CMakeLists.txt after cmake/ravager.cmake.
 #
 # The source is the archive of exactly one commit, checked against its SHA-256. cmake/patches/disk-manage/*.patch
-# change it: 0001 compares the target disk before each write, 0002 stops a long job when standard input ends, 0003
-# plans a clone for a target that Conqueror erases first. The
+# change it: each file tells its subject in its first line. The
 # patched source and cargo's target folder are in SPLORER_DEPS_CACHE. The name of the folder has a hash of the
 # patches, so a changed patch gives a new folder, and all build folders share one.
 #
 # Without cargo, git or the source, the build gives a warning and has no DiskEngines target. The disk manager then
 # shows the disks and cannot change them.
+#
+# ConquerorAdmin has the SHA-256 of the two programs and starts no other file (wd_engine_open in disks_admin.c). So the
+# programs that ship are the copies in ${CMAKE_BINARY_DIR}/disks, whose hash is in disks_hashes.c. Do not sign, strip
+# or change them after that: cmake/sign_staged.cmake does not name them.
 
 set(DISK_MANAGE_VERSION 0.6.6)
 set(disks_commit e7407a39ed96100d08fc746be94461d90ddc2852)   # the tag v0.6.6
 set(disks_sha256 8e4baaac98a1f7f439a82829735f0eccf7ca6693b003571e7f093f00c032c3f8)
 set(SPLORER_DEPS_CACHE "${CMAKE_SOURCE_DIR}/.deps" CACHE PATH "Shared download and build cache")
 
+# Without the engines all hashes are 0, and ConquerorAdmin starts no engine.
+set(disks_own "${CMAKE_BINARY_DIR}/disks")
+set(disks_no_hashes "${disks_own}/no_engine.c")
+file(CONFIGURE OUTPUT "${disks_no_hashes}" CONTENT "#include \"plat/win/disks_engine.h\"\nconst WdHashes wd_engine_hashes = { { 0 }, { 0 } };\n")
+target_include_directories(ConquerorAdmin PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+
 find_program(CARGO cargo HINTS "$ENV{USERPROFILE}/.cargo/bin" "$ENV{CARGO_HOME}/bin")
 find_package(Git QUIET)
 if(NOT CARGO OR NOT GIT_FOUND)
     message(WARNING "partmove.exe and ssdclone.exe are not built: cargo or git was not found. The disk manager will "
                     "show the disks and will not change them.")
+    target_sources(ConquerorAdmin PRIVATE "${disks_no_hashes}")
     return()
 endif()
 
@@ -51,6 +61,7 @@ if(NOT EXISTS "${disks_dir}/ready")
             file(REMOVE "${disks_archive}")
             message(WARNING "partmove.exe and ssdclone.exe are not built: the source of disk-manage could not be "
                             "downloaded (${disks_status}). The disk manager will not change disks.")
+            target_sources(ConquerorAdmin PRIVATE "${disks_no_hashes}")
             return()
         endif()
         file(SHA256 "${disks_archive}" disks_hash)
@@ -87,23 +98,37 @@ if(disks_multi_config)
     string(APPEND disks_out "/$<CONFIG>")
 endif()
 set(disks_target "${disks_dir}/target")
-set(disks_built "${disks_target}/release/partmove.exe" "${disks_target}/release/ssdclone.exe")
+set(disks_built "${disks_own}/partmove.exe" "${disks_own}/ssdclone.exe")
+# The C runtime is in the programs, because vcruntime140.dll is in the folder of Conqueror, where a normal user can often
+# write. The programs then need only DLLs of Windows, and DEPENDENTLOADFLAG (LOAD_LIBRARY_SEARCH_SYSTEM32) lets Windows
+# look for those only in System32.
+set(disks_cargo "${CMAKE_COMMAND}" -E env "RUSTFLAGS=-Ctarget-feature=+crt-static -Clink-arg=/DEPENDENTLOADFLAG:0x800" "${CARGO}")
 file(GLOB_RECURSE disks_sources "${disks_src}/src/*.rs")
 add_custom_command(
-    OUTPUT "${disks_out}/partmove.exe" "${disks_out}/ssdclone.exe"
-    COMMAND "${CARGO}" build --release --locked --quiet --bin partmove --bin ssdclone
+    OUTPUT ${disks_built} "${disks_own}/disks_hashes.c"
+    COMMAND ${disks_cargo} build --release --locked --quiet --bin partmove --bin ssdclone
             --manifest-path "${disks_src}/Cargo.toml" --target-dir "${disks_target}"
+    COMMAND "${CMAKE_COMMAND}" "-DFROM=${disks_target}/release" "-DTO=${disks_own}" -P "${CMAKE_CURRENT_LIST_DIR}/disks_hashes.cmake"
+    DEPENDS ${disks_sources} "${disks_src}/Cargo.toml" "${disks_src}/Cargo.lock" "${disks_dir}/ready" "${CMAKE_CURRENT_LIST_DIR}/disks_hashes.cmake"
+    COMMENT "Building partmove.exe and ssdclone.exe (cargo)"
+    USES_TERMINAL VERBATIM)
+add_custom_command(
+    OUTPUT "${disks_out}/partmove.exe" "${disks_out}/ssdclone.exe"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${disks_out}"
     COMMAND "${CMAKE_COMMAND}" -E copy ${disks_built} "${disks_out}"
     COMMAND "${CMAKE_COMMAND}" -E touch "${disks_out}/partmove.exe" "${disks_out}/ssdclone.exe"
-    DEPENDS ${disks_sources} "${disks_src}/Cargo.toml" "${disks_src}/Cargo.lock" "${disks_dir}/ready"
-    COMMENT "Building partmove.exe and ssdclone.exe (cargo)"
-    USES_TERMINAL VERBATIM)
-add_custom_target(DiskEngines ALL DEPENDS "${disks_out}/partmove.exe" "${disks_out}/ssdclone.exe")
+    DEPENDS ${disks_built}
+    COMMENT "Copying the disk engines" VERBATIM)
+add_custom_target(DiskEngines ALL DEPENDS "${disks_out}/partmove.exe" "${disks_out}/ssdclone.exe" "${disks_own}/disks_hashes.c")
+target_sources(ConquerorAdmin PRIVATE "${disks_own}/disks_hashes.c")
+add_dependencies(ConquerorAdmin DiskEngines)
+# The helper beside the engines starts exactly these files.
+add_test(NAME disk_hashes COMMAND "${CMAKE_COMMAND}" "-DFROM=${disks_out}" "-DCHECK=${disks_own}/disks_hashes.c"
+         -P "${CMAKE_CURRENT_LIST_DIR}/disks_hashes.cmake")
 
 # The tests of the engines, with the tests of the patches: no write to another disk, and stop and resume.
 add_test(NAME disk_engines
-         COMMAND "${CARGO}" test --release --locked --quiet
+         COMMAND ${disks_cargo} test --release --locked --quiet
                  --manifest-path "${disks_src}/Cargo.toml" --target-dir "${disks_target}")
 set_tests_properties(disk_engines PROPERTIES TIMEOUT 1800)
 

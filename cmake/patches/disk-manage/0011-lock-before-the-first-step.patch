@@ -1,0 +1,208 @@
+Lock and release every volume that must move before the first step of an allocate.
+
+An open file stops the job (check "in_use") before the donor is smaller, and not at the move.
+
+diff --git a/src/alloc.rs b/src/alloc.rs
+index 0baf803..7da2fc8 100644
+--- a/src/alloc.rs
++++ b/src/alloc.rs
+@@ -743,8 +743,9 @@ pub fn run<D: Dev, S: AllocStore, O: Ops>(
+     store.remove()
+ }
+ 
+-/// Read all that the moves will read and write: a sector that cannot be read must stop the job
+-/// before the shrink, not in the middle of a move.
++/// A volume that cannot be locked, or a sector that cannot be read, must stop the job before the
++/// shrink and not at a move: lock and free each volume that must move, and read all that the moves
++/// will read and write. The read can take long, so the locks are tried again after it.
+ fn before_the_first_step<D: Dev, S: AllocStore>(d: &D, store: &mut S, j: &AllocJournal, kept: bool) -> Result<(), String> {
+     let ranges: Vec<(u64, u64)> = j
+         .steps
+@@ -757,7 +758,19 @@ fn before_the_first_step<D: Dev, S: AllocStore>(d: &D, store: &mut S, j: &AllocJ
+     if ranges.is_empty() {
+         return Ok(());
+     }
+-    engine::examine(d, ranges, kept, &mut |done, total| store.examined(done, total))
++    let l = d.layout()?;
++    let free = || -> Result<(), String> {
++        for s in &j.steps {
++            if let Step::Move { num, part, .. } = s {
++                let p = l.find_id(part).ok_or("journal's partition is gone")?;
++                d.try_lock(p.start, p.length).map_err(|e| engine::refusal("in_use", &format!("partition #{num} must move, but it is in use: {e}")))?;
++            }
++        }
++        Ok(())
++    };
++    free()?;
++    engine::examine(d, ranges, kept, &mut |done, total| store.examined(done, total))?;
++    free()
+ }
+ 
+ /// Is the disk still as the plan found it? A crash can come after a step and before its record.
+@@ -1175,6 +1188,9 @@ mod tests {
+             self.data.borrow_mut()[off as usize..off as usize + buf.len()].copy_from_slice(buf);
+             Ok(())
+         }
++        fn try_lock(&self, _start: u64, _len: u64) -> Result<(), String> {
++            Ok(())
++        }
+         fn lock_volume(&self, _s: u64, _l: u64) -> Result<(), String> {
+             Ok(())
+         }
+diff --git a/src/engine.rs b/src/engine.rs
+index 10c58d0..74573d7 100644
+--- a/src/engine.rs
++++ b/src/engine.rs
+@@ -57,6 +57,8 @@ pub trait Dev {
+     /// Keep every volume overlapping [start, start+len) locked + dismounted until the
+     /// Dev is dropped.
+     fn lock_volume(&self, start: u64, len: u64) -> Result<(), String>;
++    /// Lock the same volumes and free them at once: an error when a file on one of them is open.
++    fn try_lock(&self, start: u64, len: u64) -> Result<(), String>;
+ }
+ 
+ /// Where the journal lives; must not be on the disk being modified.
+@@ -881,6 +883,9 @@ mod tests {
+             self.0.borrow_mut()[off as usize..off as usize + buf.len()].copy_from_slice(buf);
+             Ok(())
+         }
++        fn try_lock(&self, _start: u64, _len: u64) -> Result<(), String> {
++            Ok(())
++        }
+         fn lock_volume(&self, _: u64, _: u64) -> Result<(), String> {
+             Ok(())
+         }
+diff --git a/src/preos.rs b/src/preos.rs
+index 16a3ea4..5b2ae3a 100644
+--- a/src/preos.rs
++++ b/src/preos.rs
+@@ -1387,6 +1387,9 @@ mod tests {
+         fn write_at(&self, _: u64, _: &[u8]) -> Result<(), String> {
+             Err("unused".into())
+         }
++        fn try_lock(&self, _start: u64, _len: u64) -> Result<(), String> {
++            Ok(())
++        }
+         fn lock_volume(&self, _: u64, _: u64) -> Result<(), String> {
+             Err("unused".into())
+         }
+diff --git a/src/win.rs b/src/win.rs
+index 6c6c478..7b2b49c 100644
+--- a/src/win.rs
++++ b/src/win.rs
+@@ -643,6 +643,11 @@ impl Dev for Disk {
+         }
+         Ok(())
+     }
++
++    fn try_lock(&self, start: u64, len: u64) -> Result<(), String> {
++        // the handles close here, and Windows mounts the volumes again at their next use
++        lock_volumes_overlapping(self.number, start, len).map(drop)
++    }
+ }
+ 
+ /// One enumerated volume: GUID device path (no trailing backslash) and every disk extent
+diff --git a/tests/alloc_pbt.rs b/tests/alloc_pbt.rs
+index 9af6f26..6c3a24c 100644
+--- a/tests/alloc_pbt.rs
++++ b/tests/alloc_pbt.rs
+@@ -185,6 +185,8 @@ struct MemDev {
+     fault: Fault,
+     /// [lo, hi) of the disk that never reads again
+     bad: Cell<Option<(u64, u64)>>,
++    /// a file is open on the volume that covers this byte, once `try_lock` passed n times
++    open_file: Cell<Option<(u64, u32)>>,
+ }
+ 
+ impl MemDev {
+@@ -277,8 +279,22 @@ impl Dev for MemDev {
+         Ok(())
+     }
+ 
+-    fn lock_volume(&self, _start: u64, _len: u64) -> Result<(), String> {
+-        Ok(())
++    fn lock_volume(&self, start: u64, len: u64) -> Result<(), String> {
++        match self.open_file.get() {
++            Some((at, _)) if at >= start && at < start + len => Err("cannot lock: files open".into()),
++            _ => Ok(()),
++        }
++    }
++
++    fn try_lock(&self, start: u64, len: u64) -> Result<(), String> {
++        match self.open_file.get() {
++            Some((at, 0)) if at >= start && at < start + len => Err("cannot lock: files open".into()),
++            Some((at, n)) if n > 0 => {
++                self.open_file.set(Some((at, n - 1)));
++                Ok(())
++            }
++            _ => Ok(()),
++        }
+     }
+ }
+ 
+@@ -433,7 +449,7 @@ impl World {
+         }
+         let fault = Fault { budget: Rc::new(Cell::new(None)), rng: Rc::new(Cell::new(g.seed ^ 0x9e37)) };
+         World {
+-            dev: MemDev { ss: Geo::SS, data: RefCell::new(disk.clone()), cache: Default::default(), layout: Rc::new(RefCell::new(layout)), fault, bad: Cell::new(None) },
++            dev: MemDev { ss: Geo::SS, data: RefCell::new(disk.clone()), cache: Default::default(), layout: Rc::new(RefCell::new(layout)), fault, bad: Cell::new(None), open_file: Cell::new(None) },
+             journal: Rc::new(RefCell::new(None)),
+             winre_on: Rc::new(Cell::new(true)),
+             geo: g.clone(),
+@@ -983,6 +999,28 @@ fn a_sector_that_never_reads_stops_the_job_before_the_shrink() {
+     assert!(w.done());
+ }
+ 
++#[test]
++fn an_open_file_on_a_partition_that_must_move_stops_the_job_before_the_shrink() {
++    let g = plain_geo();
++    for at in [g.cand_starts()[0], g.d_start()] {
++        // there from the start, and opened during the long read
++        for n in [0, 2] {
++            let w = World::new(&g);
++            w.dev.open_file.set(Some((at + 4096, n)));
++            let before = w.snapshot();
++            let e = w.attempt(None, None).unwrap_err();
++            assert_eq!(engine::refused_by(&e), Some("in_use"), "{e}");
++            assert!(w.snapshot() == before, "byte {at}: the disk or the recovery environment changed");
++            assert!(w.journal.borrow().is_none(), "byte {at}");
++        }
++    }
++    // the target keeps its place: Windows makes it larger with its files open
++    let w = World::new(&g);
++    w.dev.open_file.set(Some((g.t_start() + 4096, 0)));
++    w.attempt(None, None).unwrap();
++    assert!(w.done());
++}
++
+ #[test]
+ fn a_sector_that_dies_later_stops_the_job_between_two_moves() {
+     // the first move is done, then the job continues in another process and the place of the
+diff --git a/tests/pbt.rs b/tests/pbt.rs
+index 6ffbd8d..f68ff7a 100644
+--- a/tests/pbt.rs
++++ b/tests/pbt.rs
+@@ -309,6 +309,9 @@ impl Dev for MemDev {
+         Ok(())
+     }
+ 
++    fn try_lock(&self, _start: u64, _len: u64) -> Result<(), String> {
++        Ok(())
++    }
+     fn lock_volume(&self, start: u64, len: u64) -> Result<(), String> {
+         if let Some((lo, hi)) = self.mounted.get()
+             && start < hi
+diff --git a/tests/preos_pbt.rs b/tests/preos_pbt.rs
+index 3204d69..7de20b7 100644
+--- a/tests/preos_pbt.rs
++++ b/tests/preos_pbt.rs
+@@ -166,6 +166,9 @@ impl Dev for MemDev {
+         }
+     }
+ 
++    fn try_lock(&self, _start: u64, _len: u64) -> Result<(), String> {
++        Ok(())
++    }
+     fn lock_volume(&self, _start: u64, _len: u64) -> Result<(), String> {
+         Ok(())
+     }

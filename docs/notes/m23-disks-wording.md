@@ -144,7 +144,7 @@ A line about a loss tells the drive, its size and the disk, and that there is no
 
 | Where | Text |
 | --- | --- |
-| Phases | `Formatting` · `Copying` · `Moving` · `Checking the copy` · `Making a snapshot` · `Changing the layout` · `Working` |
+| Phases | `Checking the disk` (the read before a move) · `Formatting` · `Copying` · `Moving` · `Checking the copy` · `Making a snapshot` · `Changing the layout` · `Working` |
 | Progress | `{size} of {size}` · `{size}/s` · `About {n} min left` · `About {n} h left` · `Less than a minute left` · `Step {n} of {n}` |
 | Stop, safe | `Stop waits for a safe place. You can continue later.` |
 | Stop, clone | `If you stop, the new disk isn't complete.` |
@@ -170,9 +170,17 @@ A line about a loss tells the drive, its size and the disk, and that there is no
 | `unsupported` | `This disk can't do that.` |
 | `io` | `The disk couldn't read or write some data. It may be failing, so copy your files from it.` |
 | others | before the start: `Couldn't check the disk. Nothing changed.` · after it: `The disk job failed.` |
+| a refusal of a check before the first change | the text of the check, then `Nothing changed.` |
 | `protocol`, after the start | `Conqueror lost the connection to the disk job, so the result isn't known. Look at the disk before you use it.` |
 | `identity`, after the start | `The disk changed or was replaced, so the job stopped. Look at the disk before you use it.` |
 | `check`, after the start | `A check failed, so the job stopped. Look at the disk before you use it.` |
+| `busy`, after the start | `Another app used the disk, so the job stopped. Look at the disk before you use it.` |
+| `locked`, after the start | `The drive is locked, so the job stopped. Look at the disk before you use it.` |
+| `denied`, after the start | `The system didn't allow a change, so the job stopped. Look at the disk before you use it.` |
+| `unsupported`, after the start | `The disk didn't accept a change, so the job stopped. Look at the disk before you use it.` |
+| `io`, after the start | `The disk couldn't read or write some data, so the job stopped. It may be failing, so copy your files from it.` |
+| Other codes, after the start | `The disk job failed. Look at the disk before you use it.` |
+| A clone, at the end of each text after the start | `The disk that you cloned to can be empty now.` |
 
 ### Close the window during a job
 
@@ -212,6 +220,10 @@ An unknown `id` shows the text of the engine alone.
 | `slot` | `Partition table` | `The disk has no place for one more partition.` |
 | `part`, `parts`, `type` | `Partition` | `This partition can't change in this way.` |
 | `fs`, `donor_fs`, `target_fs` | `File system` | `This works only with NTFS.` |
+| `unreadable` | `Unreadable areas` | `The disk has an area that can't be read.` |
+| `in_use` | `No open files` | `A file is open on a partition that must move. Close the apps that use it.` |
+| `move_fs` | `File systems between them` | `A partition between these two can't move, because it doesn't use NTFS.` |
+| `length` | `Whole sizes` | `A partition has an uneven size. Make it a little smaller or larger first.` |
 | `label` | `Name` | `The name isn't possible.` |
 | `letter` | `Letter` | `Another drive uses this letter.` |
 | `bitlocker` | `BitLocker` | `BitLocker protects this drive. Unlock it or turn BitLocker off first.` |

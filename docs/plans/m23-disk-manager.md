@@ -120,6 +120,21 @@ commands, but only `wipe`, `restore` and `ssdclone clone` compare it. `delete`, 
 - `--stdin-stop`: when the standard input ends, the job stops after the current block of a copy, or after the current step.
 - The journal then has the correct position, and `resume` continues. The commands with one write have no stop.
 
+### Later patches: a move that survives a bad disk
+
+Two safety reviews found these faults. Each patch has a test that fails without it.
+
+- **Before the first change.** The engine locks and releases each volume that must move, and it reads all source pieces and the full target
+  range of all moves. A bad sector or an open file stops the job there, with the check `unreadable` or `in_use`. No journal is left.
+- **During a move.** The engine reads back each piece and compares it before the journal counts it. A resumed move writes the last pieces
+  again whose source is still whole: at most half the move distance and at most 256 MiB.
+- **After a resize.** The engine compares the length in the table with the plan. A length that is not a whole number of MiB fails the plan
+  (`length`), and so does a partition in the middle that is not NTFS (`move_fs`).
+- **Restore and clone.** The data is flushed before the partition table changes, and the table before `done`. A restore over a partition
+  empties the boot sector first and writes the real one last.
+- **The journal.** Its last line is `end`. The engine, the helper and the view refuse a journal without it. Each place must be whole
+  sectors. The engine tries the rename of the journal again for about 5 seconds.
+
 Keep the patches in `cmake/patches/disk-manage/` with one subject in each file. Offer them to the project only after the owner agrees.
 
 ### The elevated session
@@ -227,6 +242,8 @@ Steps 1 and 2 are useful alone and carry no risk for data. They can go out befor
 
 - **Never use a real disk in a test.** `tools/test_disks.ps1` makes its own VHDX files in a temporary folder. It continues only when the
   bus is "File Backed Virtual" and the disk belongs to a file that this run made. It needs an administrator, so it is not in `ctest`.
+  Its cases include a dead engine and a detached disk in the middle of a copy, 4096-byte sectors, clusters of 64 KB, an exFAT partition
+  that must move and an open file. `-RealDisk` reads the whole disk first. A bad area is reported with its place, and then no allocate runs.
 - `ctest` has the model and the stub. The stub replays saved plans and events: a broken line, an unknown event, an unknown `id`, version 2,
   an error after `plan`, no end, and an exit code without an event.
 - Use one VHDX for each case, so the cases can run at the same time.
@@ -242,16 +259,22 @@ Steps 1 and 2 are useful alone and carry no risk for data. They can go out befor
 |---|---|
 | A fault in disk-manage destroys data | One fixed version, our own tests before each update, no `--force-system`, the label "Experimental" for large jobs |
 | The project stops. It is two months old and has almost one author | We have the source of a fixed commit and the license permits our own copy |
-| The two patches do not fit a new version | They are small, and their tests fail when a command ignores the identity |
-| A security program blocks a tool that writes to disks | The programs are separate files with our signature. The map does not need them |
+| The patches do not fit a new version | Each one is small and has one subject, and its tests fail without it |
+| A security program blocks a tool that writes to disks | The programs are separate files. They have no signature, because the helper compares their hash. The map does not need them |
 | The user stops the PC in the middle of a move | The journal continues. The next start of Conqueror shows "A disk job didn't finish" with Continue |
+| A sector becomes bad during a move, after the read of all sectors | The move stops with its journal. The partition stays hidden until the sector reads again. No copy of the files exists in this case, so "Back up your files first" stays on the sheet |
+| A USB bridge ignores a flush, and the power goes | Reduced. A resume writes the last pieces again. Open: a move of a short distance has only small pieces to write again, more than half the distance can be lost, and nothing repairs writes that get lost after the last piece, when the partition table changes. The read after a write can come from the cache of the disk |
+| Another program replaces `partmove.exe` or `ssdclone.exe` in the folder of Conqueror, which a normal process can write in a per-user installation | `ConquerorAdmin.exe` has their SHA-256 and starts no other file. They need no DLL of that folder |
+| Another program replaces `ConquerorAdmin.exe` itself, or `vcruntime140.dll` beside it, in a per-user installation | Open. The next UAC prompt then gives the rights to that program. The same is true for each program that a user installs for one account. Only an installation in Program Files prevents it |
 | Rust or the download is missing | As with Ravager: a warning, no engine, and the view shows only the map and the health |
 
 ## 12. Not verified yet
 
 Examine these points in the step that needs them.
 
-- disk-manage was read, not built and not started. Its results in this plan come from its documents and its source.
+- The engines are built, and their tests pass on disks in memory. No elevated run of `tools/test_disks.ps1` was made yet: neither on virtual
+  disks nor on a real one. The run must also show that Windows can detach a virtual disk during a copy, and that it makes a disk with
+  4096-byte sectors (`CreateVirtualDisk`, because `diskpart` has no such choice).
 - "Set up this disk" through the Storage Management API: the exact methods, and the behavior with a USB stick (step 4).
 - Sleep during a job (step 5). `win.rs` has no call that prevents it, so the helper must do this (rule 9).
 - A resize of NTFS and exFAT through UDisks2 on the systems that we support (step 7).

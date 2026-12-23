@@ -1,0 +1,106 @@
+A backup never replaces a file.
+
+The image was renamed over a file that appeared during the backup. Now a file stops the backup at its start, and the
+last rename fails when one appears later.
+
+diff --git a/src/identity_tests.rs b/src/identity_tests.rs
+index cbc1458..ef5a08b 100644
+--- a/src/identity_tests.rs
++++ b/src/identity_tests.rs
+@@ -413,3 +413,35 @@ fn windows_tools_start_by_their_full_path() {
+         assert!(file == "win.rs" || text.contains("system_dlls_only();"), "{file} does not limit its DLL search");
+     }
+ }
++
++#[test]
++fn a_backup_never_replaces_a_file() {
++    let _g = lock();
++    let file = scratch().join("mine.pmimg");
++    std::fs::write(&file, "mine").unwrap();
++    let world = || {
++        let mut w = world();
++        w[0].1.parts[0].ptype = guid::BASIC_DATA;
++        ntfs_boot(&mut w[0].1.bytes[MIB as usize..]);
++        w
++    };
++    fake::reset(world());
++    let expect = fake::expectation(DISK);
++    let e = run(crate::cmd_backup, &["7", "1", "--to", &file.display().to_string()], Some(&expect)).unwrap_err();
++    assert!(e.contains("already exists"), "{e}");
++    assert_eq!(std::fs::read(&file).unwrap(), b"mine");
++
++    // a file that appears during the backup: only the last rename can see it
++    let tmp = scratch().join("mine.pmimg.tmp");
++    std::fs::write(&tmp, "image").unwrap();
++    assert!(crate::win::rename_new(&tmp, &file).is_err());
++    assert_eq!(std::fs::read(&file).unwrap(), b"mine");
++    assert_eq!(std::fs::read(&tmp).unwrap(), b"image");
++    let fresh = scratch().join("fresh.pmimg");
++    let _ = std::fs::remove_file(&fresh);
++    crate::win::rename_new(&tmp, &fresh).unwrap();
++    assert_eq!(std::fs::read(&fresh).unwrap(), b"image");
++    let body = include_str!("main.rs").split("fn backup_apply(").nth(1).unwrap();
++    let body = &body[..body.find("fn cmd_restore(").unwrap()];
++    assert!(body.contains("rename_new(") && !body.contains("rename_durable("));
++}
+diff --git a/src/main.rs b/src/main.rs
+index 4246854..559d3dc 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -5906,7 +5906,7 @@ type Recheck<'a> = &'a dyn Fn(&std::fs::File) -> Result<(), String>;
+ /// The apply half of `backup` and `schedule run`: snapshot (or raw-bitmap) the
+ /// source's extents, diff them against a proven `--base` when the new image is
+ /// an incremental, write the whole image to `<file>.tmp`, re-read and verify it,
+-/// and only then durably rename it over `file`. Returns (image file bytes,
++/// and only then durably rename it to `file`, which must not exist. Returns (image file bytes,
+ /// stored data bytes). Checks and the confirmation gate are the caller's.
+ /// `sched` is a scheduled run's: the `.tmp` is born SYSTEM/Administrators-only,
+ /// and the callback re-proves the destination on the new file's handle before
+@@ -5928,6 +5928,11 @@ fn backup_apply(
+     sched: Option<Recheck<'_>>,
+ ) -> Result<(u64, u64), String> {
+     let protect = sched.is_some();
++    // an image never replaces a file: refused here before the long read, and rename_new refuses
++    // a file that appears during it
++    if std::fs::symlink_metadata(file).is_ok() {
++        return Err(format!("{file} already exists; nothing was written"));
++    }
+     let ss = src.sector_size as u64;
+     let bs = image::block_size(geom.map(|g| g.cluster_size).unwrap_or(ss));
+     win::enable_backup_privilege(); // to list the snapshots' System Volume Information
+@@ -6184,7 +6189,7 @@ fn backup_apply(
+     })();
+     let flen = match vres {
+         Ok(flen) => {
+-            win::rename_durable(&tmppath, &fpath)?;
++            win::rename_new(&tmppath, &fpath)?;
+             unfinished.0 = None;
+             drop(base_guards);
+             flen
+diff --git a/src/win.rs b/src/win.rs
+index ee0b7e9..8318490 100644
+--- a/src/win.rs
++++ b/src/win.rs
+@@ -1296,11 +1296,20 @@ pub fn set_normal_attributes(path: &Path) -> Result<(), String> {
+ /// itself reach the disk before returning. A plain rename can be lost to a power failure
+ /// (directory metadata is only cached), which would roll a journal back to an older state.
+ pub fn rename_durable(from: &Path, to: &Path) -> Result<(), String> {
++    move_durable(from, to, MOVEFILE_REPLACE_EXISTING)
++}
++
++/// The same, but a file that is already at `to` stays and the rename fails.
++pub fn rename_new(from: &Path, to: &Path) -> Result<(), String> {
++    move_durable(from, to, 0)
++}
++
++fn move_durable(from: &Path, to: &Path, how: u32) -> Result<(), String> {
+     use std::os::windows::ffi::OsStrExt;
+     let w = |p: &Path| p.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<u16>>();
+     let (f, t) = (w(from), w(to));
+-    if unsafe { MoveFileExW(f.as_ptr(), t.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) } == 0 {
+-        return Err(last_err(&format!("rename {}", from.display())));
++    if unsafe { MoveFileExW(f.as_ptr(), t.as_ptr(), how | MOVEFILE_WRITE_THROUGH) } == 0 {
++        return Err(last_err(&format!("rename {} to {}", from.display(), to.display())));
+     }
+     // MOVEFILE_WRITE_THROUGH only waits for a copy+delete move; a same-volume
+     // rename leaves the directory entry in the cache. FAT (the ESP that holds a

@@ -53,11 +53,16 @@ bool plat_disks_can_change(char *missing, int cap) {
 
 PlatDiskSession *plat_disks_session(void *owner, uint32_t *err) {
     uint32_t e = 0;
-    wchar_t exe[1024], base[200], name[220], params[260], flag[8];
+    wchar_t exe[1024], base[200], name[220], params[260];
     uint64_t rnd[2];
-    bool plain = GetEnvironmentVariableW(L"CONQUEROR_DISKS_PLAIN", flag, 8) == 1 && flag[0] == L'1';
+    bool plain = false;
+    DWORD n = 0;
+#ifdef CONQUEROR_DEV_TOOLS
+    wchar_t flag[8];
+    plain = GetEnvironmentVariableW(L"CONQUEROR_DISKS_PLAIN", flag, 8) == 1 && flag[0] == L'1';
+    if (plain) n = GetEnvironmentVariableW(L"CONQUEROR_DISKS_ADMIN", exe, 1024);
+#endif
     PlatDiskSession *s = calloc(1, sizeof *s);
-    DWORD n = plain ? GetEnvironmentVariableW(L"CONQUEROR_DISKS_ADMIN", exe, 1024) : 0;
     if (!s) e = ERROR_NOT_ENOUGH_MEMORY;
     else if ((!n || n >= 1024) && !beside(L"ConquerorAdmin.exe", exe, 1024)) e = ERROR_FILE_NOT_FOUND;
     else if (!plat_random(rnd, sizeof rnd)) e = ERROR_GEN_FAILURE;

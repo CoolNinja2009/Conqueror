@@ -1,0 +1,149 @@
+A restore over a partition empties the first sector first and writes the real one last.
+
+A restore that stopped in the middle never looks like a good volume.
+
+diff --git a/src/identity_tests.rs b/src/identity_tests.rs
+index 3e8f0e2..7e018c4 100644
+--- a/src/identity_tests.rs
++++ b/src/identity_tests.rs
+@@ -181,6 +181,11 @@ fn convert() {
+ 
+ /// A version-1 image of a 16 MiB partition with one extent of 1 MiB.
+ fn image() -> String {
++    image_at("part.pmimg", 4 * MIB)
++}
++
++/// 1 MiB of data at `off` in an image of a 16 MiB partition.
++fn image_at(name: &str, off: u64) -> String {
+     use partmove::image::{self, ExtentEnt, Head};
+     let head = Head {
+         version: 1,
+@@ -198,12 +203,12 @@ fn image() -> String {
+         data_bytes: MIB,
+     };
+     let mut b = image::head_bytes(&head, 1);
+-    b.extend(image::table_bytes(&[ExtentEnt { off: 4 * MIB, len: MIB, stored: MIB }]));
++    b.extend(image::table_bytes(&[ExtentEnt { off, len: MIB, stored: MIB }]));
+     b.extend((0..MIB).map(|i| (i % 251) as u8));
+     let mut h = partmove::preos::Sha256::default();
+     h.update(&b);
+     b.extend(h.finish());
+-    let file = scratch().join("part.pmimg");
++    let file = scratch().join(name);
+     std::fs::write(&file, b).unwrap();
+     file.display().to_string()
+ }
+@@ -554,3 +559,58 @@ fn a_clone_writes_its_table_after_a_flush() {
+     let to = main[from..].find("gpt::verify_target(").unwrap() + from;
+     assert!(main[from..to].contains("gpt::write_table(") && !main[from..to].contains("for "));
+ }
++
++/// A restore over a partition that ends at any operation leaves a partition without a first
++/// sector, never one that looks like a good volume with old and new data.
++#[test]
++fn a_restore_writes_the_first_sector_last() {
++    let file = image_at("boot.pmimg", 0); // takes no lock
++    let _g = lock();
++    let args = [&file as &str, "7", "--part", "2"];
++    let (start, new): (usize, Vec<u8>) = (17 << 20, (0..MIB).map(|i| (i % 251) as u8).collect());
++    let mut w = world();
++    ntfs_boot(&mut w[0].1.bytes[start..start + 512]);
++    let old = w[0].1.bytes[start..start + 512].to_vec();
++    let mut cuts = 0;
++    for n in 0.. {
++        fake::reset(w.clone());
++        let expect = fake::expectation(DISK);
++        fake::die_after(n);
++        let r = run(crate::cmd_restore, &args, Some(&expect));
++        let disk = fake::snapshot(DISK).0;
++        let boot = &disk[start..start + 512];
++        if r.is_ok() {
++            assert!(disk[start..start + new.len()] == new);
++            break;
++        }
++        cuts += 1;
++        if boot == &old[..] {
++            assert_eq!(n, 0, "the first write empties the first sector");
++        } else if boot == &new[..512] {
++            // the data before it was flushed
++            let order = fake::order();
++            assert!(disk[start + 512..start + new.len()] == new[512..]);
++            assert_eq!(order[order.len() - 2], "flush", "{order:?}");
++        } else {
++            assert!(boot.iter().all(|b| *b == 0), "cut {n}");
++        }
++    }
++    assert!(cuts >= 5, "{cuts} cuts");
++    // a stop leaves the same
++    let mut late = 0;
++    for n in 0.. {
++        fake::reset(w.clone());
++        let expect = fake::expectation(DISK);
++        partmove::stop::after(Some(n));
++        let r = run(crate::cmd_restore, &args, Some(&expect));
++        partmove::stop::after(None);
++        if r.is_ok() {
++            break;
++        }
++        if !fake::writes().is_empty() {
++            assert!(fake::snapshot(DISK).0[start..start + 512].iter().all(|b| *b == 0));
++            late += 1;
++        }
++    }
++    assert!(late > 0);
++}
+diff --git a/src/main.rs b/src/main.rs
+index e808024..713b9c2 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -6489,6 +6489,15 @@ fn cmd_restore(args: &[String]) -> Result<(), String> {
+         Some(ws) => ws.iter().map(|w| (w.img, w.ext, w.slice, w.off, w.len)).collect(),
+         None => exts.iter().enumerate().map(|(i, e)| (chain.len() - 1, i, 0, e.off, e.len)).collect(),
+     };
++    // Over a partition, the first sector is empty from the first write until all other data is on
++    // the media: a restore that stopped in the middle never looks like a good volume. (A new
++    // partition has no table entry until the end.)
++    let mut first: Option<Vec<u8>> = None;
++    if matches!(mode, image::Mode::Part(_)) {
++        win::write_aligned(&dst_w, tgt_start, &vec![0u8; ss as usize])?;
++        Dev::flush(&dst_w)?;
++        first = Some(vec![0u8; ss as usize]);
++    }
+     for (img_i, ext_i, slice, woff, wlen) in pieces {
+         partmove::stop::check(false)?;
+         let img = &vchain[img_i];
+@@ -6497,9 +6506,17 @@ fn cmd_restore(args: &[String]) -> Result<(), String> {
+         let mut stored = vec![0u8; e.stored as usize];
+         files[img_i].seek(SeekFrom::Start(pos)).and_then(|_| files[img_i].read_exact(&mut stored))
+             .map_err(|err| format!("{}: {err}", chain[img_i].0.display()))?;
+-        let raw = image::decode_extent(&stored, e.len, img.head.compressed)
++        let mut raw = image::decode_extent(&stored, e.len, img.head.compressed)
+             .map_err(|err| format!("extent at {}: {err}", e.off))?;
+-        let body = &raw[slice as usize..(slice + wlen) as usize];
++        let body = &mut raw[slice as usize..(slice + wlen) as usize];
++        if let Some(f) = &mut first
++            && woff < ss
++        {
++            // keep the first sector for the end
++            let (at, n) = (woff as usize, body.len().min((ss - woff) as usize));
++            f[at..at + n].copy_from_slice(&body[..n]);
++            body[..n].fill(0);
++        }
+         win::write_aligned(&dst_w, tgt_start + woff, body)?;
+         // read back and compare — the write is verified piece by piece
+         let back = win::read_sector(&dst_w, tgt_start + woff, wlen)?;
+@@ -6531,6 +6548,14 @@ fn cmd_restore(args: &[String]) -> Result<(), String> {
+         last_lba: (tgt_start + plan.length) / ss - 1,
+         attrs: head.attrs,
+     };
++    if let Some(mut f) = first {
++        Dev::flush(&dst_w)?;
++        partmove::layout::set_hidden_sectors(&mut f, e.first_lba);
++        win::write_aligned(&dst_w, tgt_start, &f)?;
++        if win::read_sector(&dst_w, tgt_start, ss)? != f {
++            return Err("verify failed: the first sector of the partition".into());
++        }
++    }
+     if ntfs {
+         win::fix_hidden_sectors(&dst_w, &e, ss)?;
+     }
