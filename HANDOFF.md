@@ -27,6 +27,23 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   passes all 76 tests, and captures show the five features.
 - Open: section 10 (decisions of the owner) and section 11 (real devices, launchers and camera files) of the report.
 
+## 2026-12-23, claude, Milestone 24: profiles, the first-start panel and views that match the content
+- Changed: the model is in `src/profiles.c` (table, rule, own values, Home order). `src/ui_profiles.c` connects it to the settings and has `:profile`,
+  Undo, the first start and the block Tools. `src/ui_setup.c` draws the panel and Settings > Profiles. `src/viewrule.c` is the rule for the
+  content, and `src/views.c` uses it.
+- Home of all looks draws its blocks in the order of `ui_home_order`. New switches in Settings: Tools and Recent (Layout > Home), "Views that match
+  the content" (Files). Without a profile, all is as before.
+- Decisions: the highest wish wins, so the order of the clicks has no effect. An empty set goes back. A value that the user changed
+  stays. Only a new `state.db` gets the panel, and only at a start without a folder. The network sheet waits for the answer.
+- Corrected on the way: Home in a pane below 300 px used the width of the window. The first frame of a list used an estimated
+  width, so tiles moved. The status line jumped up while a folder was read.
+- Corrected after a crash report: a command in the address bar (`:split`, `:profile none`) closed the second pane while the frame still drew it, in
+  Liquid and Nexus. `app_split` now closes the pane before the next frame, for each caller. Look at the exit code of a capture run: a
+  picture can exist after a crash.
+- Checked: the Release build has no compiler warnings and all 80 tests pass on Windows. Captures of the panel, Settings and Home for each
+  profile and three pairs in Liquid, Normal and Nexus, high contrast, 720x460, and real first starts. Recordings of a folder change.
+- Open: no Linux build. No run with a screen reader or with reduced motion on.
+
 ## 2026-12-23, claude, Milestone 23: the five profile branches together (branch `profiles-merge`)
 - Changed: merged Programmer, Creator, Student or office, Media fan and Gamer, in this order. Migration 16 is the table of
   repositories and migration 17 is the photo cache.

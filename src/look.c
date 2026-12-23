@@ -178,8 +178,8 @@ void look_apply_pending(void) {
         /* The theme default never overwrites a saved folder view. */
         for (int i = 0; i <= app.tab_count; i++) {
             Tab *t = i == app.tab_count ? app.pane2 : app.tabs[i];
-            if (t && t->kind == LOC_DIR && t->view_from == VIEW_FROM_NONE) {
-                t->mode = nexus ? VIEW_TILES : VIEW_DETAILS;
+            if (t && t->kind == LOC_DIR && t->view_from == VIEW_FROM_NONE) {   /* the start view of the new look */
+                views_content_look(t);
                 t->reveal = true;
             }
         }

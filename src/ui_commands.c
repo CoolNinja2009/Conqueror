@@ -21,6 +21,7 @@
 #include "ui_timeline.h"
 #include "ui_gitdiff.h"
 #include "ui_repos.h"
+#include "ui_profiles.h"
 #include "ui_safety.h"
 #include "ui_workspace.h"
 #include "ui_theme.h"
@@ -645,6 +646,19 @@ static const CmdDef table[] = {
     { UC_REPOS_REMOVE, "repos", "remove", "Remove from the list of repositories",
       "Removes the repository of this folder, or of the folder you name, from Home. Its files stay.", "", IC_CLOSE, 0,
       { FOLDER_OPT("folder") }, 1 },
+    /* the profiles (ui_profiles.c) */
+    { UC_PROFILE, "profile", NULL, "Profiles", "Shows what Conqueror is set up for, in Settings.", "", IC_PERSON, 0, { { 0 } }, 0 },
+    { UC_PROFILE_USE, "profile", "use", "Use profiles",
+      "Sets Conqueror up for the profiles you name: everyday, programmer, media, creator, office, gamer or power.", "", IC_PERSON, 0,
+      { { "profiles", CMD_ARG_TEXT, false, true, NULL } }, 1 },
+    { UC_PROFILE_ADD, "profile", "add", "Add a profile", "Adds profiles to the ones that are on.", "", IC_ADD, 0,
+      { { "profiles", CMD_ARG_TEXT, false, true, NULL } }, 1 },
+    { UC_PROFILE_REMOVE, "profile", "remove", "Remove a profile", "Removes profiles and keeps what you set yourself.", "", IC_CLOSE, 0,
+      { { "profiles", CMD_ARG_TEXT, false, true, NULL } }, 1 },
+    { UC_PROFILE_NONE, "profile", "none", "Use no profile", "Removes all profiles and brings back the settings from before.", "",
+      IC_BACK, 0, { { 0 } }, 0 },
+    { UC_PROFILE_SETUP, "profile", "setup", "Choose what you use this PC for", "Shows the panel of the first start again.", "",
+      IC_PERSON, 0, { { 0 } }, 0 },
     /* safety and recovery (ui_safety.c) */
     { UC_IN_USE, "inuse", NULL, "Show what uses it",
       "Shows the apps that have a file open, with Switch to and Close.", "", IC_LOCK, SEL,
@@ -1239,6 +1253,10 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         ok = ui_repos_show(t, name);
         break;
     }
+    case UC_PROFILE: ui_settings_open_profiles(); break;
+    case UC_PROFILE_USE: case UC_PROFILE_ADD: case UC_PROFILE_REMOVE: case UC_PROFILE_NONE: case UC_PROFILE_SETUP:
+        ok = ui_profiles_run(id, argv, argc);
+        break;
     case UC_REPOS_REMOVE:
         if (one_folder(t, paths, n, argv, argc, folder)) ok = ui_repos_remove(folder);
         else { app_toast("Open a folder first"); ok = false; }

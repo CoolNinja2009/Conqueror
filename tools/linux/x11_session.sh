@@ -6,7 +6,7 @@ export DISPLAY=:77 GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11 LIBGL
 export XDG_RUNTIME_DIR=/tmp/xs-run XDG_CONFIG_HOME=/tmp/xs-conf XDG_STATE_HOME=/tmp/xs-state XDG_CACHE_HOME=/tmp/xs-cache XDG_SESSION_TYPE=x11
 unset WAYLAND_DISPLAY
 rm -rf /tmp/xs-*; mkdir -p -m 700 /tmp/xs-run /tmp/xs-conf /tmp/xs-state /tmp/xs-cache /tmp/xs-cq/net /tmp/xs-pic
-export CONQUEROR_STATE_DIR=/tmp/xs-cq CONQUEROR_NET_DIR=/tmp/xs-cq/net CONQUEROR_PORTABLE=1 CONQUEROR_NET_SHEET=none
+export CONQUEROR_STATE_DIR=/tmp/xs-cq CONQUEROR_NET_DIR=/tmp/xs-cq/net CONQUEROR_PORTABLE=1 CONQUEROR_NET_SHEET=none CONQUEROR_PROFILE_PANEL=none
 Xvfb :77 -screen 0 1280x1024x24 >/tmp/xs-xvfb.log 2>&1 & XP=$!
 for i in $(seq 50); do xdotool getdisplaygeometry >/dev/null 2>&1 && break; sleep .1; done
 xfwm4 --compositor=off >/tmp/xs-wm.log 2>&1 & WM=$!

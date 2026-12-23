@@ -24,6 +24,7 @@
 #include "ui_commands.h"
 #include "ui_tags.h"
 #include "ui_continue.h"
+#include "ui_profiles.h"
 #include "ui_git.h"
 #include "ui_repos.h"
 #include "ui_plugins.h"
@@ -337,10 +338,20 @@ static bool folder_state(Tab *t) {
         if (action == 1) ui_cmd(UC_FILTER_CLEAR, t);
         return true;
     }
+    /* Views that match the content: no row shows before its view is known, so the list never jumps. */
+    if (t->view_fit == VIEW_FIT_WAIT && !searching && (s->count || s->status == FS_LOADING)) {
+        if (now_ms() - t->opened_at < 250) { bare_box(.width = BARE_GROW, .height = BARE_GROW); return true; }
+        searching_dots("Loading");
+        return true;
+    }
     if (s->status == FS_LOADING && s->count == 0) {
         /* nothing for a moment (most folders arrive within it), then a quiet pulse */
         double wait = (double)(now_ms() - t->opened_at) / 1000.0;
-        if (wait < 0.25) { bare_wake_in(0.26f - (float)wait); return true; }
+        if (wait < 0.25) {
+            bare_wake_in(0.26f - (float)wait);
+            bare_box(.width = BARE_GROW, .height = BARE_GROW);     /* the status bar stays at the bottom */
+            return true;
+        }
         searching_dots(searching ? "Searching" : "Loading");
         return true;
     }
@@ -880,8 +891,16 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                      .pad = { 0, 8, 0, 10 }, .align = BARE_CENTER, .a11y = { .role = details ? BARE_ROLE_CELL : 0 }) {
                 if (app.check_boxes) item_box(t, e, sel, sel || s.hovered, 0, 0, false);
                 float is = content ? 40.0f : L.compact ? 16.0f : L.liquid && !L.glassy ? 24.0f : 20.0f;
-                BareImage folder = icons_for_entry(t, e, is);
-                if (folder) bare_box(.width = is, .height = is, .image = folder);
+                BareImage folder = icons_for_entry(t, e, is), art = 0;
+                if (content && !fs_is_dir(e) && is_audio_ext(e->name + e->ext)) {   /* Content: the cover of a song */
+                    wchar_t song[ADDR_MAX];
+                    tab_entry_path(t, e, song, countof(song));
+                    bool cloud = (e->attrs & (FS_ATTR_OFFLINE | FS_ATTR_RECALL | PLAT_ATTR_RECALL_ON_OPEN)) != 0;
+                    int px = (int)(is * bare_pixel_scale());
+                    if (!t->arc && !t->remote) art = ui_song_picture(song, e->size, e->mtime, cloud, px, px);
+                }
+                if (art) bare_box(.width = is, .height = is, .radius = L.r_chip, .image = art, .image_fit = BARE_FIT_COVER);
+                else if (folder) bare_box(.width = is, .height = is, .image = folder);
                 else if (ty->icon) bare_box(.width = is, .height = is, .image = ty->icon);
                 else ui_icon(fs_is_dir(e) ? IC_FOLDER : IC_DOC, 16, L.muted);
                 char nbuf[NAME_MAX_U8];
@@ -1771,6 +1790,7 @@ void ui_folder(Tab *t) {
     ui_tags_tick();
     ui_git_tick();   /* new git results (ui_git.c) */
     columns_over = false;
+    if (t->view_w <= 0) t->view_w = bare_this().rect.w;   /* the first frame of a list: the panel has a width, the list not yet */
     if (ui_list_top <= 0) ui_tags_filter_bar(t);   /* the folder filter (ui_tags.c) */
     if (folder_state(t)) return;
     if (t->mode == VIEW_TILES) tiles(t);
@@ -1874,6 +1894,28 @@ static void heading(const char *text) {
               .shadow = L.text_shadow);
 }
 
+/* The cards of the drives, or of the known folders. */
+static void place_grid(Tab *t, const Drive *d, int dn, float w, bool do_drives) {
+    heading(do_drives ? "Drives" : (t->kind == LOC_HOME ? "Quick access" : "Folders"));
+    /* both sections share one grid, so their cards line up; they grow to fill the row */
+    float gap = 12;
+    int cols = (int)((w + gap) / (280 + gap));
+    if (cols < 1) cols = 1;
+    float cw = (w - gap * (float)(cols - 1)) / (float)cols;
+    int count = do_drives ? dn : app.place_count;
+    for (int r = 0; r * cols < count; r++) {
+        bare_row(.id = PIDI(do_drives ? "drow" : "prow", (uint32_t)r), .gap = gap) {
+            for (int c = 0; c < cols && r * cols + c < count; c++) {
+                int i = r * cols + c;
+                if (do_drives) drive_card(t, &d[i], i, cw);
+                else place_card(t, &app.places[i], i, cw);
+            }
+        }
+    }
+    if (do_drives && dn == 0) bare_text("Reading drives", .font = app.font, .size = L.font, .color = L.faint);
+    bare_box(.height = 6);
+}
+
 void ui_places(Tab *t);
 void ui_places(Tab *t) {
     static Drive d[DRIVES_MAX];
@@ -1887,30 +1929,24 @@ void ui_places(Tab *t) {
         if (!L.liquid)   /* Liquid's header already names it */
             bare_text(t->kind == LOC_HOME ? "Home" : W_PC, .font = app.font, .size = L.title,
                       .weight = BARE_SEMIBOLD, .color = L.text, .nowrap = true, .shadow = L.text_shadow);
-        for (int pass = 0; pass < 2; pass++) {
-            bool drives_first = t->kind == LOC_THISPC;
-            bool do_drives = (pass == 0) == drives_first;
-            heading(do_drives ? "Drives" : (t->kind == LOC_HOME ? "Quick access" : "Folders"));
-            /* both sections share one grid, so their cards line up; they grow to fill the row */
-            float gap = 12;
-            int cols = (int)((w + gap) / (280 + gap));
-            if (cols < 1) cols = 1;
-            float cw = (w - gap * (float)(cols - 1)) / (float)cols;
-            int count = do_drives ? dn : app.place_count;
-            for (int r = 0; r * cols < count; r++) {
-                bare_row(.id = PIDI(do_drives ? "drow" : "prow", (uint32_t)r), .gap = gap) {
-                    for (int c = 0; c < cols && r * cols + c < count; c++) {
-                        int i = r * cols + c;
-                        if (do_drives) drive_card(t, &d[i], i, cw);
-                        else place_card(t, &app.places[i], i, cw);
-                    }
+        if (t->kind == LOC_THISPC) {
+            place_grid(t, d, dn, w, true);
+            place_grid(t, d, dn, w, false);
+        } else {   /* Home: the blocks in the order of the profiles (ui_profiles.c) */
+            HomeBlock order[HB_COUNT];
+            ui_home_order(order);
+            for (int i = 0; i < HB_COUNT; i++) {
+                switch (order[i]) {
+                case HB_QUICK: place_grid(t, d, dn, w, false); break;
+                case HB_DRIVES: place_grid(t, d, dn, w, true); break;
+                case HB_TOOLS: ui_home_tools(t, w); break;
+                case HB_CONTINUE: ui_continue_home(t, w); break;   /* ui_continue.c */
+                case HB_REPOS: ui_repos_home(t, w); break;
+                case HB_GAMES: ui_games_home(t, w); break;         /* nothing when there are no games */
+                case HB_RECENT: ui_home_recent(t, w); break;
+                default: break;
                 }
             }
-            if (!do_drives && t->kind == LOC_HOME) ui_continue_home(t, w);   /* ui_continue.c */
-            if (do_drives && dn == 0) bare_text("Reading drives", .font = app.font, .size = L.font, .color = L.faint);
-            bare_box(.height = 6);
-            if (!do_drives) ui_repos_home(t, w);
-            if (t->kind == LOC_HOME && pass == 0) ui_games_home(t, w);   /* after Quick access; nothing when there are no games */
         }
     }
 }
