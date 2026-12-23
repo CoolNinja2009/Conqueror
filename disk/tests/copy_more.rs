@@ -23,8 +23,10 @@ fn hash_files_and_their_check() {
     assert!(text.contains(" *s/same\n") && text.contains(" *s/sub/b c.txt\n"));
     let check = env.call("hash_check", json!({"file": env.text("t/Trip_ 1.sha256")}));
     assert_eq!((check.done["same"].as_u64(), check.done["new"].as_u64()), (Some(3), Some(0)), "{:?}", check.events);
-    // a second job does not replace the file
+    // the same list is not written again, and another list does not replace the file
     env.copy(&["s"], &["t"], json!({"title": "Trip: 1", "hash_file": true}));
+    assert!(!env.exists("t/Trip_ 1 (2).sha256"));
+    env.copy(&["s/a"], &["t"], json!({"title": "Trip: 1", "hash_file": true}));
     assert!(env.exists("t/Trip_ 1 (2).sha256"));
 
     env.write("t/s/a", b"abd");
@@ -32,7 +34,7 @@ fn hash_files_and_their_check() {
     env.write("t/s/extra", b"1");
     let check = env.call("hash_check", json!({"file": env.text("t/Trip_ 1.sha256")}));
     let d = &check.done;
-    assert_eq!((d["different"].as_u64(), d["missing"].as_u64(), d["new"].as_u64()), (Some(1), Some(1), Some(2)), "{:?}", check.events);
+    assert_eq!((d["different"].as_u64(), d["missing"].as_u64(), d["new"].as_u64()), (Some(1), Some(1), Some(3)), "{:?}", check.events);
 }
 
 #[test]

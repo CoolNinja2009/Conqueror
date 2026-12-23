@@ -63,7 +63,7 @@ fn tiff<R: Read + Seek>(b: &mut Bytes<R>, base: u64, tags: &mut Tags) -> Option<
         let Some(&at) = folders.get(i) else { break };
         let count = u16_(&b.at(base + at, 2)?).min(512) as usize;
         let list = b.at(base + at + 2, count * 12)?;
-        for e in list.chunks_exact(12) {
+        for e in list.as_chunks::<12>().0 {
             let (tag, len, value) = (u16_(e), u32_(&e[4..]), u32_(&e[8..]));
             let mut text = || -> Option<Vec<u8>> {
                 let len = (len as usize).min(128);

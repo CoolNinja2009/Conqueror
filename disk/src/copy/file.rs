@@ -152,7 +152,8 @@ fn write_part(file: File, part: &Path, blocks: Receiver<Msg>, sparse: bool, hook
 
 /// The read of the source after an error: small blocks, then sectors, three times each. `bad` gets the count of the bytes that
 /// can't be read, which stay zeros.
-fn read_hard(src: &File, path: &Path, at: u64, buf: &mut [u8], size: usize, rules: &Rules, meter: &Meter, bad: &mut u64) -> Result<(), Result<io::Error, Abort>> {
+fn read_hard(from: (&File, &Path), at: u64, buf: &mut [u8], size: usize, rules: &Rules, meter: &Meter, bad: &mut u64) -> Result<(), Result<io::Error, Abort>> {
+    let (src, path) = from;
     for (i, piece) in buf.chunks_mut(size).enumerate() {
         let pos = at + (i * size) as u64;
         let mut last = None;
@@ -169,7 +170,7 @@ fn read_hard(src: &File, path: &Path, at: u64, buf: &mut [u8], size: usize, rule
         }
         let Some(e) = last else { continue };
         if size > SECTOR {
-            read_hard(src, path, pos, piece, SECTOR, rules, meter, bad)?;
+            read_hard(from, pos, piece, SECTOR, rules, meter, bad)?;
         } else if rules.fill {
             piece.fill(0);
             *bad += piece.len() as u64;
@@ -251,7 +252,7 @@ fn pump(source: &Path, size: u64, parts: &[(usize, PathBuf, File)], sparse: bool
             }
             let mut buf = vec![0u8; (size - at).min(block as u64) as usize];
             if let Err(e) = read_source(&src, source, at, &mut buf, rules.hooks) {
-                let hard = if code_of(&e) == "damaged" { read_hard(&src, source, at, &mut buf, SMALL, rules, meter, &mut bad) } else { Err(Ok(e)) };
+                let hard = if code_of(&e) == "damaged" { read_hard((&src, source), at, &mut buf, SMALL, rules, meter, &mut bad) } else { Err(Ok(e)) };
                 match hard {
                     Ok(()) => {}
                     Err(Ok(e)) => break Err(ReadEnd::Source(e)),
@@ -318,6 +319,9 @@ pub fn remove_part(part: &Path) {
     sys::writable(part);
     let _ = sys::remove_link(part);
 }
+
+/// A part that is ready: the final path, the part path and the open part. Or the outcome when no copy is needed.
+type Ready = Result<Option<(PathBuf, PathBuf, File)>, Result<Done, Fail>>;
 
 /// The state of the place where a file goes, before any work.
 enum Place {
@@ -525,7 +529,7 @@ pub fn copy_file(source: &Path, n: u32, wants: &[Want], rules: &Rules, meter: &m
         let mut finals: Vec<(usize, PathBuf, PathBuf)> = Vec::new();
         open.retain(|&k| {
             let w = &wants[k];
-            let ready = (|| -> Result<Option<(PathBuf, PathBuf, File)>, Result<Done, Fail>> {
+            let ready = (|| -> Ready {
                 let final_path = safe_path(w.root, &w.to, true).map_err(Err)?;
                 let part = beside(&final_path, rules.job, n, "part");
                 match examine(w, &final_path, source, &before, rules).map_err(Err)? {

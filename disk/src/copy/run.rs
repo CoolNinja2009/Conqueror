@@ -127,7 +127,19 @@ impl Run<'_> {
         })
     }
 
+    /// A drive that goes away can leave an empty folder of another volume at its place. Nothing may go there.
+    fn examine_targets(&mut self) {
+        for t in self.targets.iter_mut().filter(|t| t.dead.is_none()) {
+            let here = std::fs::canonicalize(&t.root).and_then(|p| sys::stat(&p));
+            let same = here.is_ok_and(|i| i.kind == Kind::Folder && (i.id.0 == t.volume.mount || self.copier.hooks.volume.is_some()));
+            if !same {
+                t.dead = Some(Fail::new("gone", "The target or its drive is no longer there."));
+            }
+        }
+    }
+
     fn folder(&mut self, item: &Item) -> Result<(), Fail> {
+        self.examine_targets();
         for t in 0..self.targets.len() {
             let d = item.dest[t].clone();
             if let Some(code) = &d.code {
@@ -223,6 +235,7 @@ impl Run<'_> {
         if retry && !(0..self.targets.len()).any(|t| self.log.log.of(item.n, t).is_some_and(|s| s.state == "failed")) {
             return Ok(None);
         }
+        self.examine_targets();
         let moving = self.req.mode == Mode::Move;
         let mut pending = Vec::new();
         for t in 0..self.targets.len() {
@@ -528,6 +541,11 @@ fn write_hash_file(root: &Path, title: &str, algo: &str, job: &str, text: &str) 
     sys::set_mode(&part, 0o644, false)?;
     for k in 1..1000 {
         let name = if k == 1 { base.clone() } else { numbered(&base, k) };
+        // a continued job does not add the same file again
+        if std::fs::read(root.join(&name)).is_ok_and(|b| b == text.as_bytes()) {
+            remove_part(&part);
+            return Ok(());
+        }
         match sys::rename(&part, &root.join(name), false) {
             Ok(()) => return Ok(()),
             Err(e) if code_of(&e) == "changed" => {}
@@ -661,8 +679,12 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
     }
     if !stopped {
         run.folders_end(&items)?;
-        if run.req.hash_file {
-            stopped = run.hash_files(&items, &mut meter)? == Some(Abort::Stop);
+        while run.req.hash_file && !stopped {
+            match run.hash_files(&items, &mut meter)? {
+                Some(Abort::Stop) => stopped = true,
+                Some(Abort::Pause) => stopped = !wait_pause(job, &mut meter),
+                None => break,
+            }
         }
     }
     run.log.flush().map_err(broken)?;

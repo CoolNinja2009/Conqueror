@@ -14,10 +14,13 @@ const MOST: usize = 8;
 /// The function of one operation.
 pub type Run = Box<dyn FnOnce(&Job) -> Result<Value, Fail> + Send>;
 
+/// Gives the function of an operation by its name.
+pub type Find = Box<dyn Fn(&str) -> Option<Run>>;
+
 /// What a program of this loop can do.
 pub struct Program {
     /// The operation with this name, or None.
-    pub find: Box<dyn Fn(&str) -> Option<Run>>,
+    pub find: Find,
     /// The longest request line.
     pub line: u64,
     /// The most requests in work at the same time.

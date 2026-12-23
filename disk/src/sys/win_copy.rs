@@ -279,7 +279,7 @@ pub fn make_link(p: &Path, data: &[u8]) -> io::Result<()> {
     // the print name: the form that a person wrote
     let (off, len) = (20 + n(12), n(14));
     let text = data.get(off..off + len).filter(|t| !t.is_empty()).ok_or(first)?;
-    let target: Vec<u16> = text.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).chain([0]).collect();
+    let target: Vec<u16> = text.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).chain([0]).collect();
     let w = wide(p.as_os_str());
     let flags = u32::from(folder != 0) | 2;
     // SAFETY: both texts end with 0.

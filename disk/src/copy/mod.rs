@@ -35,19 +35,24 @@ use util::*;
 const LINE: u64 = 4 << 20;
 const MOST: usize = 32;
 
+pub type ReadFault = Arc<dyn Fn(&Path, u64, usize) -> Option<io::Error> + Send + Sync>;
+pub type WriteFault = Arc<dyn Fn(&Path, u64) -> Option<io::Error> + Send + Sync>;
+pub type PartHook = Arc<dyn Fn(&Path) + Send + Sync>;
+pub type VolumeHook = Arc<dyn Fn(&Path, &mut Volume) + Send + Sync>;
+
 /// Places where a test brings faults in. The program uses none.
 #[derive(Clone)]
 pub struct Hooks {
     /// The size of one read of a source.
     pub block: usize,
     /// An error for a read of a source: (path, offset, length).
-    pub read: Option<Arc<dyn Fn(&Path, u64, usize) -> Option<io::Error> + Send + Sync>>,
+    pub read: Option<ReadFault>,
     /// An error for a write of a part file: (path, offset).
-    pub write: Option<Arc<dyn Fn(&Path, u64) -> Option<io::Error> + Send + Sync>>,
+    pub write: Option<WriteFault>,
     /// Runs after the write of a part file, before its check.
-    pub written: Option<Arc<dyn Fn(&Path) + Send + Sync>>,
+    pub written: Option<PartHook>,
     /// Changes what the system tells about the volume of a target.
-    pub volume: Option<Arc<dyn Fn(&Path, &mut Volume) + Send + Sync>>,
+    pub volume: Option<VolumeHook>,
 }
 impl Default for Hooks {
     fn default() -> Hooks {

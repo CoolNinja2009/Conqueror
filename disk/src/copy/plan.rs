@@ -415,7 +415,7 @@ fn holds_left_out(req: &Request, folder: &Path, below: &str, depth: usize) -> bo
 
 /// The items of a mirror that are only in the target. `sources`: the source folders that go into `target/rel`.
 /// When one of them can't be read, nothing below this folder is on the list.
-fn deletes(p: &mut Planner, t: usize, target: &Target, rel: &str, sources: &[PathBuf], below: &str, out: &mut Vec<Item>, depth: usize) -> Result<(), Fail> {
+fn deletes(p: &mut Planner, (t, target): (usize, &Target), rel: &str, sources: &[PathBuf], below: &str, out: &mut Vec<Item>, depth: usize) -> Result<(), Fail> {
     p.job.alive()?;
     let folds = target.volume.folds;
     let mut have: HashMap<String, Vec<PathBuf>> = HashMap::new();
@@ -443,7 +443,7 @@ fn deletes(p: &mut Planner, t: usize, target: &Target, rel: &str, sources: &[Pat
                 }
                 // a folder can hold files that the filters leave out: then each of the other files is on the list by itself
                 if folder && depth < DEEP && holds_left_out(p.req, &path, &sub, depth + 1) {
-                    deletes(p, t, target, &to, &[], &sub, out, depth + 1)?;
+                    deletes(p, (t, target), &to, &[], &sub, out, depth + 1)?;
                     continue;
                 }
                 if !folder && !p.req.wanted(&sub, Some(info.size), info.mtime) {
@@ -455,7 +455,7 @@ fn deletes(p: &mut Planner, t: usize, target: &Target, rel: &str, sources: &[Pat
             Some(s) if info.kind == Kind::Folder && depth < DEEP && !p.req.excluded(&sub, true) => {
                 let folders: Vec<PathBuf> = s.iter().filter(|s| sys::stat(s).is_ok_and(|i| i.kind == Kind::Folder)).cloned().collect();
                 if folders.len() == s.len() {
-                    deletes(p, t, target, &to, &folders, &sub, out, depth + 1)?;
+                    deletes(p, (t, target), &to, &folders, &sub, out, depth + 1)?;
                 }
             }
             Some(_) => {}
@@ -547,7 +547,7 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
             for (rel, sources) in groups {
                 if !unknown.contains(&folded(&rel, target.volume.folds)) {
                     let mut found = Vec::new();
-                    deletes(&mut p, t, target, &rel, &sources, "", &mut found, 0)?;
+                    deletes(&mut p, (t, target), &rel, &sources, "", &mut found, 0)?;
                     // a name that the plan itself uses is not one to delete
                     gone.extend(found.into_iter().filter(|g: &Item| !kept.contains(&folded(&g.path, target.volume.folds))));
                 }
