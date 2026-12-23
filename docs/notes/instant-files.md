@@ -109,6 +109,11 @@ Windows Search, backup programs or a restart of Windows during a copy.
     refuses that request as in item 2. The error is 389. Players read with `ReadFile`, so this limit does not affect them.
 15. **Delete with POSIX semantics.** The ordinary delete keeps the name until the last program closes the file. Then a stop
     waits for a player.
+16. **A copy by another program needs complete files.** `CopyFile` (Explorer, robocopy) reads in the kernel. It fails with
+    error 379 when a file is only partly on the disk, with and without `VALIDATION_REQUIRED`. The policy `FULL` has no such
+    error, because each read waits for the complete file. So a copy without a large video or sound file (64 MB) uses `FULL`.
+    A copy with one stays `PROGRESSIVE`, so that the video plays at once. In such a folder, a copy by another program can
+    still fail until the files are complete.
 
 ## Order of work
 
