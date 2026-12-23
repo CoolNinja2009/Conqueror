@@ -1,4 +1,4 @@
-/* seeds.h: the catalogue of the seeds (docs/plans/m26-seeds.md). A seed is a file without its bytes that Conqueror makes again from
+/* seeds.h: the catalogue of the seeds (docs/plans/m27-seeds.md). A seed is a file without its bytes that Conqueror makes again from
  * a source. The catalogue is the SQLite file <state folder>/seeds/seeds.db. Conqueror and the helper ConquerorSeeds both open it:
  * Conqueror adds jobs, and the helper does them (seedserve.c). Each call reads or writes the disk, so do not call it on the UI thread.
  *

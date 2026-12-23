@@ -3,7 +3,7 @@
 A seed is a file that takes no space on the disk. It keeps its name, its size, its place and its dates. Its content is in a
 different place: a copy, an archive or a download address. When a program opens the seed, the content comes back from there.
 
-The design and the reasons are in `docs/plans/m26-seeds.md`. The words of the app are in `docs/notes/seeds-wording.md`.
+The design and the reasons are in `docs/plans/m27-seeds.md`. The words of the app are in `docs/notes/seeds-wording.md`.
 
 ## Use
 

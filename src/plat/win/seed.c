@@ -1,6 +1,6 @@
 /* seed.c: seeds with the Cloud Files API (plat_seed.h). A seed is a placeholder without its bytes, in a sync root of the
  * process ConquerorSeeds. instant.c has the facts about the API that both files need. The facts about seeds, measured on Windows 11
- * build 26300, are in docs/plans/m26-seeds.md. The most important ones:
+ * build 26300, are in docs/plans/m27-seeds.md. The most important ones:
  * - The policy is FULL: a program gets its first byte when all bytes are there. With another policy CopyFile fails (error 379).
  * - CfUnregisterSyncRoot deletes each seed. So only plat_seeds_release calls it, after a walk that found no seed.
  * - Windows removes the bytes of a complete placeholder when a program asks for that. So a file with its bytes becomes an ordinary

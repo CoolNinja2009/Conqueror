@@ -1,5 +1,5 @@
 /* plat_seed.h: seeds, files that keep their name and size but have no bytes on the disk (see plat_base.h). When a program
- * opens one, the host gives the bytes again. The design is docs/plans/m26-seeds.md. src/seedserve.c is the host.
+ * opens one, the host gives the bytes again. The design is docs/plans/m27-seeds.md. src/seedserve.c is the host.
  *
  * - Windows (win/seed.c): placeholders of the Cloud Files API on NTFS. A program gets its first byte when all bytes are there.
  * - Linux (linux/seed.c): symbolic links into one FUSE file system. A program gets a block when this block is there.

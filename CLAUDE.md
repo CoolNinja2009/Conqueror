@@ -292,7 +292,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_transfer.c` | Cut, Copy, Paste, the conflict sheet and the transfer panel |
 | `instant.c`, `instant.h` | The engine of instant files: scan, job files, order of the work, resume and stop (`tests/test_instant.c`, `docs/plans/m22-instant-files.md`) |
 | `ui_instant.c` | Instant files in the app: the start from a paste, the panel rows, the end of a job, the guards for delete and eject |
-| `seeds.c`, `seeds.h` | Seeds (files without their bytes): the catalogue `seeds.db` with sources, jobs, log and settings (`tests/test_seeds.c`, `docs/plans/m26-seeds.md`) |
+| `seeds.c`, `seeds.h` | Seeds (files without their bytes): the catalogue `seeds.db` with sources, jobs, log and settings (`tests/test_seeds.c`, `docs/plans/m27-seeds.md`) |
 | `seedsrc.c`, `seedsrc.h`, `cmake/zip.cmake` | The sources of a seed: read and compare a copy, an item of an archive or a link. miniz for ZIP streams |
 | `seedfind.c`, `seedfind.h` | Finds sources for files: near the file, on all drives, and the saved download address |
 | `seedserve.c`, `seedserve.h`, `seed_helper.c` | The helper `ConquerorSeeds`: jobs, bytes for programs, repairs, guards of the sources, "shrink again" |
