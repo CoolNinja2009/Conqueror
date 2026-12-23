@@ -497,3 +497,104 @@ pub fn local_date(secs: i64) -> Option<(u32, u32, u32)> {
         Some((u32::from(local.wYear), u32::from(local.wMonth), u32::from(local.wDay)))
     }
 }
+
+const COMPRESSED: u32 = 0x800;
+// The names of the system, not numbers: the number after GET is DELETE, which changes the file.
+use windows_sys::Win32::System::Ioctl::{FSCTL_GET_EXTERNAL_BACKING, FSCTL_SET_COMPRESSION};
+const TAG_DEDUP: u32 = 0x8000_0013;
+
+#[link(name = "ntdll")]
+extern "system" {
+    fn RtlSetThreadPlaceholderCompatibilityMode(mode: i8) -> i8;
+}
+/// While this value lives, the thread sees which files are placeholders of a cloud program. Windows hides it from most programs.
+pub struct Placeholders(i8);
+impl Placeholders {
+    pub fn seen() -> Placeholders {
+        // SAFETY: the call takes a number. 2 is PHCM_EXPOSE_PLACEHOLDERS.
+        Placeholders(unsafe { RtlSetThreadPlaceholderCompatibilityMode(2) })
+    }
+}
+impl Drop for Placeholders {
+    fn drop(&mut self) {
+        if self.0 >= 0 {
+            // SAFETY: as above.
+            unsafe { RtlSetThreadPlaceholderCompatibilityMode(self.0) };
+        }
+    }
+}
+
+/// Why new bytes for this file go to another place of the disk than the old ones. None: they replace the old ones. It opens no data, so
+/// a cloud program does not bring the file back.
+pub fn moves(p: &Path, i: &Info) -> io::Result<Option<&'static str>> {
+    if i.attrs & REPARSE != 0 {
+        let tag = read_link(p).ok().and_then(|d| d.get(1..5).map(|t| u32::from_le_bytes([t[0], t[1], t[2], t[3]])));
+        return Ok(Some(if tag == Some(TAG_DEDUP) { "deduplicated" } else { "placeholder" }));
+    }
+    // offline, recall on open, recall on data access
+    if i.attrs & (0x1000 | 0x4_0000 | 0x40_0000) != 0 {
+        return Ok(Some("placeholder"));
+    }
+    for (bit, why) in [(ENCRYPTED, "encrypted"), (COMPRESSED, "compressed"), (SPARSE, "sparse")] {
+        if i.attrs & bit != 0 {
+            return Ok(Some(why));
+        }
+    }
+    // the compression of system files (compact.exe /exe) has no attribute
+    let f = raw(p, FILE_READ_ATTRIBUTES, ALL, OPEN_EXISTING, NOFOLLOW)?;
+    let (mut b, mut got) = ([0u8; 64], 0u32);
+    // SAFETY: the buffer lives until the call ends.
+    let backed = unsafe { DeviceIoControl(f.as_raw_handle() as HANDLE, FSCTL_GET_EXTERNAL_BACKING, null(), 0, b.as_mut_ptr().cast(), b.len() as u32, &mut got, null_mut()) } != 0;
+    Ok(backed.then_some("compressed"))
+}
+/// The file system writes new data to a new place.
+pub fn always_moves(fs: &str) -> bool {
+    fs.eq_ignore_ascii_case("ReFS")
+}
+
+/// New files in this folder get no compression.
+pub fn no_compression(folder: &Path) -> io::Result<()> {
+    if stat(folder)?.attrs & COMPRESSED == 0 {
+        return Ok(());
+    }
+    let f = raw(folder, GENERIC_READ | GENERIC_WRITE, ALL, OPEN_EXISTING, NOFOLLOW)?;
+    let (none, mut got) = (0u16, 0u32);
+    // SAFETY: the buffer lives until the call ends.
+    check(unsafe { DeviceIoControl(f.as_raw_handle() as HANDLE, FSCTL_SET_COMPRESSION, (&raw const none).cast(), 2, null_mut(), 0, &mut got, null_mut()) })
+}
+
+/// A share of the network. `real`: the path from `canonicalize`.
+pub fn remote(real: &Path, _: &Volume) -> bool {
+    real.to_string_lossy().starts_with("\\\\?\\UNC\\")
+}
+
+/// The places that the system needs: (path, true when also each item inside is protected).
+pub fn protected() -> Vec<(PathBuf, bool)> {
+    let mut list = Vec::new();
+    for (name, inside) in [
+        ("SystemRoot", true), ("ProgramFiles", true), ("ProgramFiles(x86)", true), ("ProgramW6432", true), ("ProgramData", false),
+        ("USERPROFILE", false), ("PUBLIC", false), ("ALLUSERSPROFILE", false), ("APPDATA", false), ("LOCALAPPDATA", false),
+    ] {
+        if let Some(p) = std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from) {
+            list.push((p, inside));
+        }
+    }
+    let users = std::env::var_os("USERPROFILE").map(PathBuf::from).and_then(|p| p.parent().map(Path::to_path_buf));
+    // the folder of all users, and each folder in it
+    list.extend(users.iter().map(|u| (u.clone(), false)));
+    list.extend(users.iter().flat_map(std::fs::read_dir).flatten().flatten().map(|e| (e.path(), false)));
+    list
+}
+/// The place of the running system.
+pub fn system_roots() -> Vec<PathBuf> {
+    vec![PathBuf::from(format!("{}\\", std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into())))]
+}
+/// A file that starts the system, in the root of a drive.
+pub fn starts_system(p: &Path, i: &Info) -> bool {
+    i.attrs & 4 != 0 && p.parent().is_some_and(|u| u.parent().is_none())
+}
+/// The bytes from the end of a file to the end of its last cluster. The end of the file moves there, so the write reaches them.
+pub fn slack(size: u64, cluster: u64) -> u64 {
+    // a very small file is inside of the MFT, and a larger size would move it out
+    if size < 4096 || cluster == 0 { 0 } else { size.next_multiple_of(cluster) - size }
+}

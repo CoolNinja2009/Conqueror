@@ -1,6 +1,7 @@
 //! The safe copy (`ConquerorDisk copy`, docs/notes/disks-copy-protocol.md). It works only through the file system.
 //!
-//! `plan` decides, `run` does, `file` copies one file. The jobs are folders of the jobs folder (`store`).
+//! `plan` decides, `run` does, `file` copies one file. The jobs are folders of the jobs folder (`store`). `wipe_files` and `wipe_free`
+//! overwrite files and the free space of a volume.
 mod card;
 mod check;
 mod file;
@@ -12,6 +13,8 @@ mod request;
 mod run;
 mod store;
 pub mod util;
+mod wipe_files;
+mod wipe_free;
 
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -53,10 +56,16 @@ pub struct Hooks {
     pub written: Option<PartHook>,
     /// Changes what the system tells about the volume of a target.
     pub volume: Option<VolumeHook>,
+    /// The bytes that `wipe_free` finds free, so a test never fills a drive, and if the running system is on that volume.
+    pub room: Option<(u64, bool)>,
+    /// `wipe_files` refuses each item outside of this folder, so a fault in a test can't reach the files of the PC.
+    pub fence: Option<PathBuf>,
+    /// One more place that the system needs.
+    pub protected: Option<PathBuf>,
 }
 impl Default for Hooks {
     fn default() -> Hooks {
-        Hooks { block: 1 << 20, read: None, write: None, written: None, volume: None }
+        Hooks { block: 1 << 20, read: None, write: None, written: None, volume: None, room: None, fence: None, protected: None }
     }
 }
 
@@ -156,6 +165,9 @@ impl Copier {
             "copy_forget" => Copier::forget,
             "hash_make" => check::make,
             "hash_check" => check::check,
+            "wipe_free" => wipe_free::run,
+            "wipe_plan" => wipe_files::plan,
+            "wipe_files" => wipe_files::run,
             _ => return None,
         };
         let copier = self.clone();
@@ -171,6 +183,8 @@ impl Copier {
         if lock.is_none() {
             fs::create_dir_all(&self.dir).map_err(|e| fail_of(&e, "write"))?;
             *lock = Some(sys::lock(&self.dir.join("lock")).map_err(|_| Fail::new("busy", "Another copy program works with these jobs."))?);
+            // what a crash left
+            wipe_free::clean_up(&self.dir);
         }
         Ok(())
     }
