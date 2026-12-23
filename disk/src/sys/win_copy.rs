@@ -483,6 +483,23 @@ pub fn lock(p: &Path) -> io::Result<File> {
     OpenOptions::new().read(true).write(true).create(true).truncate(false).share_mode(0).custom_flags(0).access_mode(GENERIC_READ | GENERIC_WRITE).open(p)
 }
 
+/// A lock file that others can read. The holder writes its name into it.
+pub fn lock_shown(p: &Path) -> io::Result<File> {
+    raw(p, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT)
+}
+/// The name of this PC.
+pub fn machine() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default()
+}
+/// The bytes of the file are not on this PC, and a read would load them: offline, recall on open, recall on data access.
+pub fn away(i: &Info) -> bool {
+    i.attrs & (0x1000 | 0x4_0000 | 0x40_0000) != 0
+}
+/// Others can't write this file by accident.
+pub fn protect(p: &Path) -> io::Result<()> {
+    set_attrs(p, READONLY)
+}
+
 /// The local date (year, month, day) of a time in seconds from 1970.
 pub fn local_date(secs: i64) -> Option<(u32, u32, u32)> {
     let v = u64::try_from(secs.checked_mul(10_000_000)?.checked_add(EPOCH)?).ok()?;

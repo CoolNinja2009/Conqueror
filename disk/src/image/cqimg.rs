@@ -70,6 +70,14 @@ struct Key(Aes256Gcm, [u8; 32]);
 
 /// The key and the value that shows if a password is right.
 fn derive(password: &str, salt: &[u8; 16], kdf: Kdf) -> Result<Key, Fail> {
+    let key = stretch(password, salt, kdf)?;
+    let check = *blake3::keyed_hash(&key, b"cqimg key check v1").as_bytes();
+    let cipher = Aes256Gcm::new_from_slice(&*key).map_err(|_| Fail::new("io", "Conqueror couldn't make the key."))?;
+    Ok(Key(cipher, check))
+}
+
+/// The key of a password: Argon2id. The backups use it too.
+pub(crate) fn stretch(password: &str, salt: &[u8; 16], kdf: Kdf) -> Result<Zeroizing<[u8; 32]>, Fail> {
     // the upper limits of the protocol, so a file cannot ask for hours of work
     if !(8..=1 << 20).contains(&kdf.memory) || !(1..=20).contains(&kdf.passes) || !(1..=8).contains(&kdf.lanes) {
         return Err(damaged("the values for the key are not possible"));
@@ -80,9 +88,7 @@ fn derive(password: &str, salt: &[u8; 16], kdf: Kdf) -> Result<Key, Fail> {
     argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params)
         .hash_password_into(password.as_bytes(), salt, &mut *key)
         .map_err(failed)?;
-    let check = *blake3::keyed_hash(&key, b"cqimg key check v1").as_bytes();
-    let cipher = Aes256Gcm::new_from_slice(&*key).map_err(|_| Fail::new("io", "Conqueror couldn't make the key."))?;
-    Ok(Key(cipher, check))
+    Ok(key)
 }
 
 fn nonce(kind: &[u8; 4], number: u64) -> [u8; 12] {

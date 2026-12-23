@@ -1,5 +1,7 @@
 //! A jobs folder and a tree of files in one temporary folder. No test touches anything outside it.
 #![allow(dead_code)]
+pub mod program;
+
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};

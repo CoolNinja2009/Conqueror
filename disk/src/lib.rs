@@ -1,4 +1,5 @@
 //! The library of ConquerorDisk. Each operation of docs/notes/disks-read-protocol.md is one function `run(&Job) -> Result<Value, Fail>`.
+pub mod backup;
 pub mod boot;
 pub mod check;
 pub mod copy;
