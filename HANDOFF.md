@@ -70,7 +70,10 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   5. `GetSupportedSize` failed with code 4 on the MBR stick, so an MBR partition got no new size there. The cause is not known. The script asks Windows itself now.
   6. `Repair-Volume -Scan` needs a snapshot too. The script uses `chkdsk` without options on a real disk.
 - `vis` failed one time in the parallel run ("samples_read > before") and passed 3 of 3 times alone. This branch does not change it.
-- Open: a second run on the stick (cases gpt, mbr, backup, allocate). After it: a USB stick, then a real hard disk. Do not merge this branch before a run passes.
+- **The second run on the stick** stopped after 2 seconds, before a write. Windows shows a disk with one volume and no partition table as MBR with one
+  partition at byte 0. Our Windows code called it "Managed by the system", so Conqueror refused its setup. The Linux code already had the correct rule.
+  Such a disk is MBR now. It permits setup, format, name and letter. The plan refuses create, delete and resize (check `part`).
+- Open: a third run on the stick (cases gpt, mbr, backup, allocate). After it: a USB stick, then a real hard disk. Do not merge this branch before a run passes.
 - Open: `ConquerorAdmin.exe` can be replaced in a per-user installation (plan, section 11).
 
 ## 2026-12-23, claude, Crash on Home after a folder with groups (branch `disk-manager`)

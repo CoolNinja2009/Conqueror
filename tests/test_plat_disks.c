@@ -124,7 +124,10 @@ TEST(layout_mbr) {
     CHECK(win_disks_parse_layout(lay.b, n, &d, NULL) && d.style == DISK_OTHER);
     n = lay_begin(PARTITION_STYLE_MBR, 4, 0, 0);
     lay_mbr(0, 1, 0, GB, 0x0C, false);                       /* a stick without a partition table */
-    CHECK(win_disks_parse_layout(lay.b, n, &d, NULL) && d.style == DISK_OTHER && d.n_parts == 1);
+    CHECK(win_disks_parse_layout(lay.b, n, &d, NULL) && d.style == DISK_MBR && d.n_parts == 1 && !d.parts[0].start);
+    n = lay_begin(PARTITION_STYLE_MBR, 1, 0, 0);             /* the same from Windows 11, for a stick without a file system */
+    lay_mbr(0, 1, 0, GB, 0x04, false);
+    CHECK(win_disks_parse_layout(lay.b, n, &d, NULL) && d.style == DISK_MBR && d.n_parts == 1);
     n = lay_begin(PARTITION_STYLE_MBR, 0, 0, 0);          /* what Windows 11 answers for a disk without a table */
     CHECK(win_disks_parse_layout(lay.b, n, &d, NULL) && d.style == DISK_BLANK && d.n_parts == 0);
     n = lay_begin(PARTITION_STYLE_RAW, 0, 0, 0);

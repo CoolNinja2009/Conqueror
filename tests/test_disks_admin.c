@@ -785,6 +785,20 @@ TEST(session_thin) {
     end();
 }
 
+/* A stick with one volume and no partition table: it can get a setup and a format, and no change of a table that is not there. */
+TEST(session_no_table) {
+    if (!begin()) return;
+#define P_ALL "\"part\":{\"number\":1,\"start\":0,\"length\":4294967296,\"guid\":null}"
+    put(L"disks.json", "{\"disks\":[{\"number\":910,\"serial\":\"SN4\",\"model\":\"Old Disk\",\"size\":4294967296,\"sector\":512,\"style\":\"mbr\",\"bus\":\"usb\","
+        "\"parts\":[{\"number\":1,\"start\":0,\"length\":4294967296,\"type\":\"0x04\"}]}]}");
+    CHECK(has(ask(REQ("1", "delete", D_MBR, "," P_ALL ",\"args\":{}"), 1), "\"can_apply\":false") && has(got, "\"id\":\"part\",\"status\":\"fail\""));
+    CHECK(has(ask(REQ("2", "resize", D_MBR, "," P_ALL ",\"args\":{\"size\":1073741824}"), 2), "\"can_apply\":false"));
+    CHECK(has(ask(REQ("3", "create", D_MBR, ",\"args\":{\"offset\":1048576,\"size\":104857600,\"fs\":\"NTFS\",\"label\":\"\",\"letter\":\"none\"}"), 3), "\"can_apply\":false"));
+    CHECK(has(ask(REQ("4", "format", D_MBR, "," P_ALL ",\"args\":{\"fs\":\"FAT32\",\"label\":\"New\",\"full\":false}"), 4), "\"can_apply\":true"));
+    CHECK(has(ask(REQ("5", "setup", D_MBR, ",\"args\":{\"style\":\"gpt\",\"fs\":\"NTFS\",\"label\":\"\"}"), 5), "\"can_apply\":true"));
+    end();
+}
+
 /* The disk with the number of the plan is another disk at the apply: no write, and the engine gets no apply. */
 TEST(session_swapped) {
     if (!begin()) return;

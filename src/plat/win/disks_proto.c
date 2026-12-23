@@ -967,7 +967,13 @@ static DRIVE_LAYOUT_INFORMATION_EX *mbr_of(uint8_t *b, size_t len, WdErr *e) {
         wd_fail(e, "engine", "The partition table isn't a usable MBR table.");
         return NULL;
     }
-    for (DWORD i = 0; i < l->PartitionCount; i++) l->PartitionEntry[i].RewritePartition = FALSE;
+    for (DWORD i = 0; i < l->PartitionCount; i++) {
+        if (l->PartitionEntry[i].PartitionLength.QuadPart > 0 && !l->PartitionEntry[i].StartingOffset.QuadPart) {
+            wd_fail(e, "engine", "The disk has a volume but no partition table.");
+            return NULL;
+        }
+        l->PartitionEntry[i].RewritePartition = FALSE;
+    }
     return l;
 }
 
