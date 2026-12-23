@@ -1,0 +1,24 @@
+#!/bin/sh
+# Writes the state of the rescue system to the virtio port of the test (conqueror-rescue-report.service).
+port=/dev/virtio-ports/org.conqueror.rescue
+n=0
+while [ ! -f /run/conqueror-rescue/disks ] && [ $n -lt 1200 ]; do sleep 1; n=$((n + 1)); done
+{
+    echo "disks_view=$(cat /run/conqueror-rescue/disks 2> /dev/null)"
+    sb=$(od -An -tu1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c 2> /dev/null | awk '{ print $NF }')
+    [ -d /sys/firmware/efi ] && echo firmware=uefi || echo firmware=bios
+    echo "secureboot=${sb:-0}"
+    echo "hostname=$(hostname)"
+    echo "swaps=$(tail -n +2 /proc/swaps | wc -l)"
+    echo "disk_mounts=$(grep -E '^/dev/(sd|nvme|mmcblk|vd|md|dm-)' /proc/mounts | grep -v ' /run/live/medium ' | wc -l)"
+    echo "medium=$(grep -c ' /run/live/medium ' /proc/mounts)"
+    echo "conqueror=$(pgrep -f '^/usr/lib/conqueror/Conqueror$' | wc -l)"
+    ps -u rescue -o pid=,comm=,args= | sed 's/^/ps /'
+    echo "failed_units=$(systemctl --failed --plain --no-legend | awk '{ print $1 }' | tr '\n' ' ')"
+    echo "ssh=$(command -v sshd | wc -l)"
+    echo "polkit=$(runuser -u rescue -- sh -c 'pkcheck --action-id conqueror.admin --process $$' > /dev/null 2>&1 && echo yes || echo no)"
+    echo "pkexec=$(runuser -u rescue -- pkexec id -u 2>&1 | tail -1)"
+    lsblk -rno NAME,SIZE,FSTYPE,MOUNTPOINTS | sed 's/^/lsblk /'
+    sed 's/^/log /' /tmp/conqueror.log 2> /dev/null | tail -20
+    echo done
+} > "$port"

@@ -3,6 +3,7 @@
 #   podman run --rm --network=none -v <parent folder>:/work conqueror-build sh /work/Conqueror-linux/packaging/linux/build.sh /work/pack-x86_64
 # ARCH=aarch64 makes the arm64 build in the container conqueror-build-arm64, and LIBC=-musl the build for Alpine in
 # conqueror-build-alpine (first with ONLY=remote in conqueror-build: ConquerorRemote is one static program there).
+# CONQUEROR_ANY_GLIBC=1 permits a newer glibc (packaging/rescue: the programs run on only one system).
 # The parent folder has Conqueror-linux, Bare-linux and deps (<name>-src of each library). Without deps, CMake downloads them.
 set -e
 src=$(cd "$(dirname "$0")/../.." && pwd); top=$(dirname "$src"); work=$1; shift

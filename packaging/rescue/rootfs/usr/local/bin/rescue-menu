@@ -1,0 +1,13 @@
+#!/bin/sh
+# The menu after Conqueror closed. The end of this script starts Conqueror again.
+while :; do
+    printf '\nConqueror rescue\n\n  1  Start Conqueror\n  2  Network (Wi-Fi)\n  3  Terminal\n  4  Restart\n  5  Power off\n\nType a number and press Enter: '
+    read -r a || exit 0
+    case $a in
+    1) exit 0 ;;
+    2) nmtui ;;
+    3) bash ;;
+    4) systemctl reboot ;;
+    5) systemctl poweroff ;;
+    esac
+done

@@ -1,0 +1,2 @@
+# No program mounts a disk without a command of the user.
+SUBSYSTEM=="block", ENV{UDISKS_AUTO}="0"

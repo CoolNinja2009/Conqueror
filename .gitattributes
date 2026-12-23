@@ -1,5 +1,6 @@
 *.sh text eol=lf
 /packaging/linux/* text eol=lf
+/packaging/rescue/** text eol=lf
 
 # The patches must match the LF source that they change (cmake/disks.cmake).
 /cmake/patches/**/*.patch -text

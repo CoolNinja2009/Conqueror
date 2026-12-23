@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<labwc_config>
+  <core><gap>0</gap></core>
+  <windowRules>
+    <windowRule identifier="Conqueror" serverDecoration="no">
+      <action name="Maximize" />
+    </windowRule>
+  </windowRules>
+  <keyboard>
+    <keybind key="F12"><action name="ShowMenu" menu="root-menu" atCursor="no" /></keybind>
+    <keybind key="C-A-Delete"><action name="ShowMenu" menu="root-menu" atCursor="no" /></keybind>
+    <keybind key="A-Tab"><action name="NextWindow" /></keybind>
+    <keybind key="A-F4"><action name="Close" /></keybind>
+  </keyboard>
+  <mouse>
+    <default />
+    <context name="Root">
+      <mousebind button="Right" action="Press"><action name="ShowMenu" menu="root-menu" /></mousebind>
+    </context>
+  </mouse>
+</labwc_config>

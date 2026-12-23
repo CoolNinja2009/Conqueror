@@ -1,0 +1,13 @@
+# Only for test.sh: a virtual machine with this virtio port gets a report of the state. A real PC does not have the port.
+[Unit]
+Description=Report of the rescue system to the test
+After=systemd-udev-settle.service
+Wants=systemd-udev-settle.service
+ConditionPathExists=/dev/virtio-ports/org.conqueror.rescue
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/rescue-report
+
+[Install]
+WantedBy=graphical.target
