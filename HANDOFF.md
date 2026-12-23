@@ -9,6 +9,20 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Milestone 23: photo and media columns (branch `claude/profile-creator-fc889e`)
+- Changed: three columns in Details (Rating, Dimensions, Date taken), Sort and Group by with them, stars in the right-click menu
+  and on thumbnails, `:rate`, and the search term `rating:`. New files: `src/cols.c`, `src/photo.c`, `src/jpeghead.c`,
+  `src/plat/win/photo.c`, `src/plat/linux/photo.c` and three tests. The writes of `:meta` and `:rate` now run on a worker
+  (`src/ui_quick.c`). `docs/plans/m23-photo-columns.md` has the design, the measurements and the list of what is not tested.
+- Checked: see "Results" in the plan. Release build without warnings, ctest (72 of 72), captures in Liquid, Normal and Nexus, one recording.
+- For the merge: this branch has migration 17. The branch for repositories has 16. Keep the numbers in rising order in `src/db.c`.
+  Merge the repositories branch first, or both before the app runs: a state with 17 does not get 16 later (`db.c` uses the
+  highest number). If this branch goes first and the app runs, give the table of repositories the number 18.
+  `tests/test_db.c` compares the highest version now, not the count of rows, so a gap in the numbers is correct.
+- `arcengine` failed in one of the full ctest runs, and then passed in 11 runs, alone and with load. The reason is not known. This
+  change does not touch its files.
+- Open: see "Milestone 23" in TASKS.md. The branch is not merged into `master` and not pushed.
+
 ## 2026-12-23, claude, Milestone 22: instant files (branch `instant-files`)
 - Changed: a large copy shows all its files at once, and any program can open them before their bytes are there. New files:
   `src/instant.c`, `src/instant_helper.c`, `src/ui_instant.c`, `src/plat/plat_instant.h`, `src/plat/win/instant.c`,
