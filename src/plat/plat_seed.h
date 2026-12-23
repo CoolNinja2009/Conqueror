@@ -63,6 +63,8 @@ PlatSeedNo plat_seed_can_be_in(const PlatChar *dir);
 /* The bytes of a source are on its disk, and not only in the memory of the system: a power failure must not take the only complete copy.
  * False: the system could not do it, and the file is so new that this matters. */
 bool plat_seed_source_sync(const PlatChar *path);
+/* The file is on a disk in memory: it goes at a restart. */
+bool plat_seed_in_memory(const PlatChar *path);
 /* The identity of a seed, without the host and without its bytes. False: it is not a seed. */
 bool plat_seed_read(const PlatChar *path, PlatSeedId *out);
 /* The address from which a browser got the file, and the page with the link ("" when it is not known), in UTF-8. False when the

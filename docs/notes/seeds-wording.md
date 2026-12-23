@@ -11,6 +11,7 @@ other place is its **source**. A **packet** is **planted**. Do not write "placeh
 | Sheet, a file without a source | No source found |
 | Sheet, a file that must stay | Stays as the source of another file here |
 | Safety | Safe / One source / At risk |
+| A seed that Conqueror doesn't find (Linux) | Not found |
 | Panel | Shrinking {count} files / Bringing back the seeds |
 | Toast after a shrink | Freed {size}. {count} files are seeds. |
 | Toast after a return | The files are ordinary files again. |
@@ -19,6 +20,8 @@ other place is its **source**. A **packet** is **planted**. Do not write "placeh
 | Toast after it | Deleted "{name}". Seeds don't go to the Recycle Bin. |
 | Toast after Undo | The seed is back. / The seeds are back. |
 | Delete of a source | If you delete it permanently, the content of these seeds is lost. This can't be undone. Bring the seeds back first to keep them. |
+| A different action, a seed needs the file | The seed "{name}" needs "{file}". Bring the seed back first, then try again. |
+| A rule with replace | A seed needs the item. |
 | Buttons of that sheet | Bring back, then delete / Delete anyway / Cancel |
 | No source is ready | No source is ready, so this file can't come back now. Connect the drive or put the source back. |
 | Plant | The files take no space until you open them. Then their content comes from the internet, and Conqueror checks it against the packet. Only plant a packet from someone you trust. |
