@@ -172,6 +172,9 @@ fn make(host: &dyn Host, s: &Snapshot, change: &Change, made: &mut Made) -> Resu
             if current.is_some_and(|c| order.contains(&c) && !wanted.contains(&c)) {
                 checks.fail("current", "The new order doesn't have the entry that started this PC.", "Keep it in the order.");
             }
+            if bootable && !wanted.iter().any(|n| is_active(s, *n)) {
+                checks.fail("active", "No active entry is in the new order.", "Put an active entry in the order.");
+            }
             made.writes.push(order_write(s, wanted));
         }
         Change::Next(None) => made.writes.push(("BootNext".into(), None)),
@@ -333,6 +336,16 @@ fn put_back(s: &Snapshot, file: &Saved, made: &mut Made) {
             checks.fail("current", "The restore removes the entry that started this PC.", "Start the PC with another entry first.");
         }
         made.writes.push((name.clone(), None));
+    }
+    // the file can be older than a new installation, or from another PC
+    let new = after(s, &made.writes);
+    let (old_order, order) = (s.order().unwrap_or_default(), new.order().unwrap_or_default());
+    let fine = |c: u16| (!old_order.contains(&c) || order.contains(&c)) && (!is_active(s, c) || is_active(&new, c));
+    if made.checks.can_apply() && !current.is_none_or(fine) {
+        made.checks.fail("current", "The file doesn't have the entry that started this PC in its order, or not as an active one.", "Change the entries one by one.");
+    }
+    if made.checks.can_apply() && old_order.iter().any(|n| is_active(s, *n)) && !order.iter().any(|n| is_active(&new, *n)) {
+        made.checks.fail("active", "The order of the file has no active entry.", "Change the entries one by one.");
     }
 }
 
