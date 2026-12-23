@@ -1,7 +1,8 @@
 /* watch.c: folder watches with inotify (plat_watch.h).
  *
  * A watch is one epoll descriptor with an inotify descriptor and a timer in it. The kernel watches one folder at a time,
- * so a watch with subfolders has a thread that adds the folders below: the window does not wait for a large tree. The
+ * so a watch with subfolders has a thread that adds the folders below: the window does not wait for a large tree. That
+ * thread also looks for items that changed after the start and before their folder had its watch (the late items). The
  * timer is the second way: it reports "anything can have changed" when the kernel has no more watches, and for network
  * file systems, where inotify sees only the changes of this computer. */
 #include "linux.h"
@@ -30,6 +31,10 @@ struct PlatWatch {
     int slot_cap;
     PlatThread *walker;
     PlatAtomic stop, full;
+    struct timespec began;
+    char **late;                                            /* paths below the root, with lock */
+    int late_n;
+    bool late_all, late_wake;                               /* more than MAX_LATE; the timer is for them */
     Item *item;
     int item_n, item_cap;
     size_t bytes;
@@ -37,7 +42,7 @@ struct PlatWatch {
     PlatChar name[PATH_MAX];
 };
 
-enum { FALLBACK_S = 10, FALLBACK_TREE_S = 60 };
+enum { FALLBACK_S = 10, FALLBACK_TREE_S = 60, MAX_LATE = 512 };
 
 static void every(PlatWatch *w, int seconds) {
     struct itimerspec t = { { seconds, 0 }, { seconds, 0 } };
@@ -106,7 +111,23 @@ static bool add_dir(PlatWatch *w, const char *rel) {
     return true;
 }
 
-static bool add_tree(PlatWatch *w, const char *rel, int depth) {
+/* Notes an item that changed since the start of the watch. The time of the kernel moves in ticks, so an equal time counts. */
+static void note_late(PlatWatch *w, const char *rel, const char *name, const struct stat *st) {
+    if (st->st_ctim.tv_sec < w->began.tv_sec ||
+        (st->st_ctim.tv_sec == w->began.tv_sec && st->st_ctim.tv_nsec < w->began.tv_nsec)) return;
+    size_t n = strlen(rel) + strlen(name) + 2;
+    plat_lock(&w->lock);
+    if (!w->late) w->late = calloc(MAX_LATE, sizeof *w->late);
+    char *s = w->late && w->late_n < MAX_LATE ? malloc(n) : NULL;
+    if (s) {
+        snprintf(s, n, "%s%s%s", rel, rel[0] && name[0] ? "/" : "", name);
+        w->late[w->late_n++] = s;
+    } else w->late_all = true;
+    plat_unlock(&w->lock);
+}
+
+/* first: the thread of the start, which also looks for late items. */
+static bool add_tree(PlatWatch *w, const char *rel, int depth, bool first) {
     char path[PATH_MAX];
     if (w->stop || depth > 128) return true;
     if (!add_dir(w, rel)) return false;
@@ -115,18 +136,21 @@ static bool add_tree(PlatWatch *w, const char *rel, int depth) {
     DIR *d = fd >= 0 ? fdopendir(fd) : NULL;
     if (!d) { if (fd >= 0) close(fd); return true; }
     bool ok = true;
+    struct stat own;
+    if (first && rel[0] && fstat(fd, &own) == 0) note_late(w, rel, "", &own);
     for (struct dirent *e; ok && !w->stop && (e = readdir(d)) != NULL; ) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
         bool dir = e->d_type == DT_DIR;
-        if (e->d_type == DT_UNKNOWN) {
-            struct stat st;
-            dir = fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISDIR(st.st_mode);
+        struct stat st;
+        if ((e->d_type == DT_UNKNOWN || (first && !dir)) && fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+            dir = S_ISDIR(st.st_mode);
+            if (first && !dir) note_late(w, rel, e->d_name, &st);
         }
         if (!dir) continue;
         char *sub = malloc(strlen(rel) + strlen(e->d_name) + 2);
         if (!sub) break;
         sprintf(sub, "%s%s%s", rel, rel[0] ? "/" : "", e->d_name);
-        ok = add_tree(w, sub, depth + 1);
+        ok = add_tree(w, sub, depth + 1, first);
         free(sub);
     }
     closedir(d);
@@ -136,10 +160,18 @@ static bool add_tree(PlatWatch *w, const char *rel, int depth) {
 static unsigned walk(void *arg) {
     PlatWatch *w = arg;
     plat_thread_priority(NULL, PLAT_PRIORITY_BACKGROUND_BEGIN);
-    if (!add_tree(w, "", 0)) {
+    if (!add_tree(w, "", 0, true)) {
         w->full = 1;
         every(w, FALLBACK_TREE_S);
+        return 0;
     }
+    plat_lock(&w->lock);
+    if (w->late_n || w->late_all) {
+        struct itimerspec now = { .it_value = { 0, 1 } };
+        w->late_wake = true;
+        timerfd_settime(w->timer, 0, &now, NULL);           /* the reader takes them as events */
+    }
+    plat_unlock(&w->lock);
     return 0;
 }
 
@@ -189,6 +221,7 @@ static PlatWatch *start(const PlatChar *path, bool subtree, uint32_t what, uint3
     if (subtree) w->mask |= IN_CREATE | IN_MOVED_TO | IN_MOVED_FROM;
     size_t n = w->root ? strlen(w->root) : 0;
     while (n > 1 && w->root[n - 1] == '/') w->root[--n] = 0;
+    clock_gettime(CLOCK_REALTIME_COARSE, &w->began);         /* the clock of the file times */
     struct stat st;
     int e = 0;
     if (!w->root || stat(w->root, &st)) e = w->root ? errno : ENOMEM;
@@ -242,6 +275,8 @@ static void end(PlatWatch *w) {
     if (w->timer >= 0) close(w->timer);
     clear(w);
     for (int i = 0; i < w->dir_n; i++) free(w->dirs[i].rel);
+    for (int i = 0; i < w->late_n; i++) free(w->late[i]);
+    free(w->late);
     free(w->dirs);
     free(w->slot);
     free(w->item);
@@ -332,7 +367,19 @@ static void add_new_tree(PlatWatch *w, const char *rel, int depth) {
 /* Reads all events that wait. */
 static void drain(PlatWatch *w) {
     uint64_t ticks;
-    if (read(w->timer, &ticks, sizeof ticks) > 0) w->overflow = true;
+    if (read(w->timer, &ticks, sizeof ticks) > 0) {
+        plat_lock(&w->lock);
+        if (w->late_wake) {
+            w->late_wake = false;
+            if (w->late_all) w->overflow = true;
+            for (int i = 0; i < w->late_n; i++) {
+                if (w->items) add_item(w, "", w->late[i], PLAT_WATCH_MODIFIED);
+                free(w->late[i]);
+            }
+            w->late_n = 0;
+        } else w->overflow = true;
+        plat_unlock(&w->lock);
+    }
     _Alignas(struct inotify_event) char buf[32768];
     for (;;) {
         ssize_t n = read(w->in, buf, sizeof buf / 2), seen = 0;
@@ -384,7 +431,7 @@ static void drain(PlatWatch *w) {
             if (dir && w->subtree && (e->mask & (IN_CREATE | IN_MOVED_TO))) {
                 char sub[PATH_MAX];
                 if ((size_t)snprintf(sub, sizeof sub, "%s%s%s", rel, rel[0] ? "/" : "", e->name) < sizeof sub) {
-                    if (!add_tree(w, sub, 0) && !w->full) { w->full = 1; every(w, FALLBACK_TREE_S); }
+                    if (!add_tree(w, sub, 0, false) && !w->full) { w->full = 1; every(w, FALLBACK_TREE_S); }
                     if (e->mask & IN_CREATE) add_new_tree(w, sub, 0);
                 }
             }

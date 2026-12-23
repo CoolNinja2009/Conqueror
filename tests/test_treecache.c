@@ -124,7 +124,9 @@ TEST(live_watch_incremental_updates) {
     /* Add file deep inside alpha. */
     write_sized(L"tc_root\\alpha\\deep\\extra.bin", 500, 'x');
     TreeInfo info = { 0 };
-    CHECK(wait_ready(root, true, 4500, true, &info));
+    bool ready = wait_ready(root, true, 4500, true, &info);
+    CHECK(ready);
+    if (!ready) return;
     CHECK(info.snap->total_files == 5);
     treecache_snap_release(info.snap);
     TreeStats after = treecache_stats();
