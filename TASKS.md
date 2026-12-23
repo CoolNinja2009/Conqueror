@@ -986,9 +986,9 @@ numbered features in nine stages. The work starts when Milestone 23 is in master
   slower way without rights (section 1 of the plan). Stage 1 uses it first.
 - [x] Stage 1: facts, health, scans, speed and reports (reads only). Open: the reads with rights on real disks (HANDOFF.md)
 - [x] Stage 2: safe transfers with a check of each file. Open: real sticks, network drives, a full or lost disk (HANDOFF.md), and Linux after the VM is repaired
-- [ ] Stage 3: clones, images, virtual disks and the first rescue stick
-- [ ] Stage 4: partition work (cut, move, copy), the list of planned changes, care
-- [ ] Stage 5: erase and start media
+- [x] Stage 3: clones, images, virtual disks and the first rescue stick. Open: real disks (HANDOFF.md), and 90, 231 to 233
+- [x] Stage 4: partition work (cut, move, copy), the list of planned changes, care. Open: real disks (HANDOFF.md), 130, and 149 on Linux
+- [x] Stage 5: erase and start media. Open: real disks, sticks and PCs (HANDOFF.md), and 179 and 180 on Windows (the commands of the disk work only in the rescue system)
 - [ ] Stage 6: rescue and recovery
 - [ ] Stage 7: incremental images, schedules and profiles
 - [ ] Stage 8: conversions and merge

@@ -9,6 +9,37 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-24, claude, Milestone 24, stage 5: erase and start sticks, and how a PC starts (branch `claude/disk-suite-61e1d0`)
+
+- **Erase** (`:disks erase`): a disk, a partition or free space, with a check and a certificate. A test that writes and reads all of the disk. The removal of a BitLocker or LUKS key.
+  The erase commands of NVMe and ATA disks work only on Linux and on the rescue stick, because Windows does not send them.
+- **Erase of files and of free space** (`:disks erasefiles`, `:disks erasefree`), through the file system and without administrator rights.
+- **Start stick** (`:disks stick`): Windows (with a split of a large `install.wim`), Linux (as an image, from the files, or with a partition that keeps files), Raspberry Pi with the values of the first start.
+- **How this PC starts** (`:disks pcstart`, features 197 and 168 of stage 6): the start entries of UEFI, and new start files for a Windows. Conqueror saves the old values first.
+- **Safety review** by an agent that did not write the code: 13 faults corrected, each with a test in `disk/tests/review_stage5.rs`. The worst: a partition that lies on the backup GPT was permitted as a target, an erase
+  of the gaps did not see RAID data at the end of a disk, and a hard link that came after the plan lost its data.
+- Decision: 3 and 7 passes only when the user selects them. A list of sticks shows only USB and removable disks until "Show all disks". A Windows stick starts only with UEFI.
+- **Checked:** 576 Rust tests on Windows, the C models, captures of the sheets. The sample sheets show no real disk.
+- **Open, needs real hardware:** each erase and purge on a real disk, a real Windows or Linux ISO (no such file was on this PC), a start of a PC and of a Raspberry Pi from a stick, Secure Boot, an `install.wim` above 4 GB
+  in the real Windows Setup, the firmware calls of the start entries, and the real `bcdboot.exe`.
+- **Small, not corrected:** the Wi-Fi password and the password of a Raspberry Pi stay in the memory of the writer until it ends. A stop during a plan reads the image to its end first.
+
+## 2026-12-24, claude, Milestone 24, stage 4: partitions, the list of planned changes, care (branch `claude/disk-suite-61e1d0`)
+
+- **Partitions:** move, split, merge, another cluster size, FAT32 to NTFS and back, MBR to GPT and back, repair, type, name, marks, serial number, FAT32 on large
+  drives, a new layout for one or more disks, and the removal of all partitions. The engine of disk-manage has the patches 0040 to 0042 for the moves.
+- **A list of planned changes** runs more than one change of a disk after one confirmation and stops at the first failure.
+- **Care:** TRIM with the weekly optimization, defragmentation, write cache, folder compression, the space that Windows keeps, Dev Drive, offline and read-only,
+  a drive in a folder, noise and power, sleep time, motor stop.
+- Decision: a change of the partition values is refused on the disk of the running Windows. That disk permits only MBR to GPT. BitLocker drives do not permit
+  split, merge, cluster size and file system changes. Feature 130 (a resize of the running Windows with a restart) is refused, because it has no safe way back.
+- **Safety review** by an agent that did not write the code. Its faults have corrections and tests. Not corrected: `ext_serial` on an ext4 volume with one block group and
+  checksums can leave a wrong checksum after a loss of power. The primary copy then needs `:disks fix`.
+- **Tests:** files, disks in memory that lose power, and the fake engine. No real disk was written.
+- **Open, needs a real disk and the administrator prompt:** all of the changes above on a real disk, `mbr2gpt`, a loss of power in a move, TRIM through `Defrag.exe`, the format of a Dev Drive,
+  the write cache and the power values. `tools/test_disks.ps1` got `from_start` and did not run after that.
+- **Not on Linux:** move, split, merge, cluster size, convert, a drive in a folder (149), defragmentation, cache, compression, Dev Drive.
+
 ## 2026-12-24, claude, Milestone 24, stage 3: clones, images, virtual disks (branch `claude/disk-suite-61e1d0`)
 
 - **Images** (page Images): one file of a disk or a partition (Conqueror image, VHDX, VHD, raw), also while Windows runs. View, single files, check, convert,

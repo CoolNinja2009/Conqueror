@@ -450,7 +450,8 @@ TEST(media) {
     DiskInfo d = disk(3, 32 * GIB), e = disk(4, 32 * GIB), small = disk(5, 4 * GIB);
     write_ask_media(&a, "C:\\i\\w.iso");
     CHECK(write_ask_wrong(&a, why, sizeof why));               /* the file is not read yet */
-    CHECK(info_of(&a, "{\"kind\":\"windows\",\"name\":\"Windows 11\",\"label\":\"CCCOMA_X64FRE EN\",\"size\":5000000000,\"uefi\":true,\"needs_split\":true,\"sum\":null}"));
+    CHECK(info_of(&a, "{\"kind\":\"windows\",\"name\":\"Windows 11\",\"label\":\"CCCOMA_X64FRE EN\",\"size\":5000000000,\"uefi\":false,\"needs_split\":true,\"sum\":null,\"pack\":\"none\",\"by_files\":{\"uefi\":true,\"bios\":false,\"secure\":true}}"));
+    CHECK(a.media.info.uefi && !a.media.info.bios && a.media.info.secure);      /* the way by files, not the disc itself */
     CHECK_STR(a.media.label, "CCCOMA_X64F");
     CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "stick"));
     write_target(&a, &d, true);
@@ -472,9 +473,16 @@ TEST(media) {
     CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "\"op\":\"media_linux\"") && json_has(&a, ",\"persist\":8589934592,\"kind\":\"casper\"}"));
     a.media.keep_gb = 64;
     CHECK(write_ask_wrong(&a, why, sizeof why));
-    CHECK(info_of(&a, "{\"kind\":\"linux\",\"size\":3000000000,\"hybrid\":false}") && a.media.files);
+    CHECK(info_of(&a, "{\"kind\":\"linux\",\"size\":3000000000,\"hybrid\":false,\"by_files\":{\"uefi\":true}}") && a.media.files);
     a.media.keep_gb = 0;
     CHECK(json_has(&a, "\"op\":\"media_files\""));
+
+    CHECK(info_of(&a, "{\"kind\":\"linux\",\"size\":3000000000,\"hybrid\":false,\"by_files\":{\"uefi\":false,\"reasons\":[\"No start file.\"]}}"));
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "can't start"));
+    CHECK_STR(a.media.info.reason, "No start file.");
+    CHECK(info_of(&a, "{\"kind\":\"linux\",\"size\":null,\"file_size\":900000000,\"pack\":\"xz\",\"hybrid\":true,\"persist\":\"casper\",\"by_files\":null}"));
+    CHECK(!a.media.files && !a.media.info.persist[0] && !a.media.info.size && !write_ask_wrong(&a, why, sizeof why) && json_has(&a, "\"op\":\"media_raw\""));
+    CHECK(info_of(&a, "{\"kind\":\"windows\",\"size\":null,\"pack\":\"zip\",\"hybrid\":false}") && write_ask_wrong(&a, why, sizeof why) && strstr(why, "packed"));
 
     write_ask_media(&a, "/i/p.img");
     CHECK(info_of(&a, "{\"kind\":\"pi\",\"size\":3000000000}"));
@@ -492,6 +500,16 @@ TEST(media) {
     CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "country"));
     snprintf(a.media.country, sizeof a.media.country, "IN");
     CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "\"ssid\":\"Home\",\"psk\":\"12345678\",\"country\":\"IN\",\"ssh\":false}"));
+    static WritePlan p;
+    const char *told = "{\"write\":3,\"can_apply\":true,\"plan\":{\"loses_data\":true,\"persist\":{\"label\":\"persistence\",\"word\":\"persistence\",\"added\":false}}}";
+    JsonNode *o = json_parse(told, strlen(told));
+    CHECK(write_plan_read(&p, &a, o));
+    CHECK_STR(a.media.word, "persistence");
+    json_free(o);
+    char end[600];
+    WriteEnd done = { .good = 1, .checked = true };
+    write_end_text(&done, &a, end, sizeof end);
+    CHECK(strstr(end, "add the word persistence") != NULL);
     write_ask_free(&a);
     CHECK(!a.media.password[0]);
 }

@@ -122,6 +122,15 @@ void dk_disks_choice(struct WriteAsk *a, bool sticks, bool *all);
 
 /* ---- ui_disks_recover.c: the rescue of a damaged disk, and the search for lost files ---- */
 
+/* ---- ui_disks_start.c: how this PC starts ---- */
+
+bool dk_start_cmd(int cmd);                        /* false: another command */
+bool dk_start_open(void);
+bool dk_start_runs(void);
+void dk_start_sheet(bool esc);
+void dk_start_frame(void);
+void dk_start_quit(void);
+
 /* ---- ui_disks_wipe.c ---- */
 
 bool dk_wipe_cmd(int cmd);                         /* the free space of the selected drive. False: another command */

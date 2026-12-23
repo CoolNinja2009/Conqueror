@@ -601,6 +601,8 @@ static const CmdDef table[] = {
       "Shows the partitions that belong to a pool, a RAID or a dynamic disk, or that are encrypted.", "", IC_TILES, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_STARTS, "disks", "starts", "Check if a disk starts a PC",
       "Looks for the start files of new (UEFI) and old (BIOS) PCs on a disk or a stick.", "", IC_PLAY, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_PCSTART, "disks", "pcstart", "How this PC starts",
+      "Shows and changes the start entries of the PC (UEFI), and makes new start files for Windows.", "", IC_PLAY, 0, { { 0 } }, 0 },
     { UC_DISKS_PROGRAMS, "disks", "programs", "Programs that use a disk",
       "Lists the programs with open files on a disk.", "", 0xE71D /* AllApps */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_LARGEST, "disks", "largest", "Largest files of a drive",
@@ -1391,7 +1393,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_DISKS: case UC_DISKS_FORMAT: case UC_DISKS_RENAME: case UC_DISKS_LETTER: case UC_DISKS_NEW: case UC_DISKS_DELETE: case UC_DISKS_RESIZE:
     case UC_DISKS_SETUP: case UC_DISKS_SPACE: case UC_DISKS_CLONE: case UC_DISKS_CLONE_PART: case UC_DISKS_COMPARE: case UC_DISKS_IMAGE: case UC_DISKS_RESTORE: case UC_DISKS_HEALTH:
     case UC_DISKS_CONTINUE: case UC_DISKS_TOOLS: case UC_DISKS_FACTS: case UC_DISKS_TABLE: case UC_DISKS_BOOT: case UC_DISKS_SECTORS: case UC_DISKS_MAP:
-    case UC_DISKS_SECTOR: case UC_DISKS_STARTS: case UC_DISKS_POOLS: case UC_DISKS_PROGRAMS: case UC_DISKS_LARGEST: case UC_DISKS_CLEAN: case UC_DISKS_SCAN: case UC_DISKS_SPEED:
+    case UC_DISKS_SECTOR: case UC_DISKS_STARTS: case UC_DISKS_PCSTART: case UC_DISKS_POOLS: case UC_DISKS_PROGRAMS: case UC_DISKS_LARGEST: case UC_DISKS_CLEAN: case UC_DISKS_SCAN: case UC_DISKS_SPEED:
     case UC_DISKS_VALUES: case UC_DISKS_SELFTEST: case UC_DISKS_CHECK: case UC_DISKS_EVENTS: case UC_DISKS_REPORT: case UC_DISKS_HISTORY: case UC_DISKS_LOG: case UC_DISKS_PLANNED:
     case UC_DISKS_TRIM: case UC_DISKS_STATE: case UC_DISKS_FOLDER: case UC_DISKS_LEVELS: case UC_DISKS_PARK: case UC_DISKS_DEFRAG: case UC_DISKS_CACHE: case UC_DISKS_COMPRESS: case UC_DISKS_KEEPS: case UC_DISKS_DEVDRIVE: case UC_DISKS_VALUES_EDIT: case UC_DISKS_SERIAL: case UC_DISKS_FAT32:
     case UC_DISKS_WIPE_SPACE: case UC_DISKS_RECOVER: case UC_DISKS_RESCUE: case UC_DISKS_FIX: case UC_DISKS_ERASE: case UC_DISKS_CLEAR: case UC_DISKS_LAYOUT: case UC_DISKS_MOVE: case UC_DISKS_SPLIT: case UC_DISKS_MERGE: case UC_DISKS_REPAIR: case UC_DISKS_CLUSTER: case UC_DISKS_CONVERT_FS: case UC_DISKS_CONVERT: case UC_DISKS_COPIES: case UC_DISKS_IMAGES: case UC_DISKS_BACKUPS: {

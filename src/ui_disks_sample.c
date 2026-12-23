@@ -244,10 +244,21 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
     else if (!strcmp(op, "media_info")) {
         bool win = args && strstr(args, "Win"), pi = args && strstr(args, "rasp");
         ms = 400;
-        line(&l, win ? "{\"event\":\"done\",\"kind\":\"windows\",\"name\":\"Windows 11\",\"version\":\"25H2\",\"arch\":\"x64\",\"label\":\"WIN11_25H2\",\"size\":6100000000,\"uefi\":true,\"bios\":true,\"secure\":true,\"hybrid\":false,\"needs_split\":true,\"persist\":null,\"sum\":null}"
+        line(&l, win ? "{\"event\":\"done\",\"kind\":\"windows\",\"name\":\"Windows 11\",\"version\":\"25H2\",\"arch\":\"x64\",\"label\":\"WIN11_25H2\",\"size\":6100000000,\"file_size\":6100000000,\"pack\":\"none\",\"uefi\":false,\"bios\":false,\"secure\":false,\"hybrid\":false,\"needs_split\":true,\"persist\":null,\"sum\":null,\"reasons\":[],"
+               "\"by_files\":{\"uefi\":true,\"bios\":false,\"secure\":true,\"reasons\":[]}}"
              : pi ? "{\"event\":\"done\",\"kind\":\"pi\",\"name\":\"Raspberry Pi OS\",\"version\":\"\",\"arch\":\"arm64\",\"label\":\"bootfs\",\"size\":5800000000,\"uefi\":false,\"bios\":false,\"secure\":false,\"hybrid\":true,\"needs_split\":false,\"persist\":null,\"sum\":null}"
              : "{\"event\":\"done\",\"kind\":\"linux\",\"name\":\"Ubuntu\",\"version\":\"26.04\",\"arch\":\"x64\",\"label\":\"Ubuntu 26.04\",\"size\":6200000000,\"uefi\":true,\"bios\":true,\"secure\":true,\"hybrid\":true,\"needs_split\":false,\"persist\":\"casper\","
                "\"sum\":\"9f2c41d8e07b6a35c1d4f8e2b7a09c6d5e3f1a2b4c6d8e0f1a3b5c7d9e1f2a4b\"}");
+    }
+    else if (!strcmp(op, "start_entries")) {
+        if (disks_sample_has("bios")) line(&l, "{\"event\":\"done\",\"uefi\":false,\"timeout\":null}");
+        else {
+            line(&l, "{\"event\":\"row\",\"number\":0,\"name\":\"Windows Boot Manager\",\"active\":true,\"order\":0,\"next\":false,\"current\":true,\"partition\":\"00000001-0000-4000-8000-000000000001\",\"file\":\"\\\\EFI\\\\Microsoft\\\\Boot\\\\bootmgfw.efi\",\"readable\":true}");
+            line(&l, "{\"event\":\"row\",\"number\":4,\"name\":\"ubuntu\",\"active\":true,\"order\":1,\"next\":true,\"current\":false,\"partition\":\"5a7a0001-0000-4000-8000-0000000000ff\",\"file\":\"\\\\EFI\\\\ubuntu\\\\shimx64.efi\",\"readable\":true}");
+            line(&l, "{\"event\":\"row\",\"number\":2,\"name\":\"UEFI: Network\",\"active\":false,\"order\":2,\"next\":false,\"current\":false,\"partition\":null,\"file\":null,\"readable\":true}");
+            line(&l, "{\"event\":\"row\",\"number\":9,\"name\":\"\",\"active\":false,\"order\":null,\"next\":false,\"current\":false,\"partition\":null,\"file\":null,\"readable\":false}");
+            line(&l, "{\"event\":\"done\",\"uefi\":true,\"timeout\":1}");
+        }
     }
     else if (!strcmp(op, "rescue")) {
         for (int i = 0; i < (disks_sample_has("slow") ? 3000 : 150); i++) {

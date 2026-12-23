@@ -124,8 +124,8 @@ static void info_text(const WriteMedia *m, char *out, size_t cap) {
     snprintf(out, cap, "%s", i->name[0] ? i->name : i->kind == MEDIA_WINDOWS ? "Windows" : i->kind == MEDIA_LINUX ? "Linux" : i->kind == MEDIA_PI ? "Raspberry Pi OS" : "Disk image");
     if (i->version[0]) dk_join(out, cap, i->version);
     if (i->arch[0]) dk_join(out, cap, i->arch);
-    disk_size_text(i->size, z, sizeof z);
-    dk_join(out, cap, z);
+    if (i->size) { disk_size_text(i->size, z, sizeof z); dk_join(out, cap, z); }
+    if (i->packed) dk_join(out, cap, "Packed");
     if (i->kind != MEDIA_PI) dk_join(out, cap, i->uefi && i->bios ? "Starts on new and old PCs" : i->uefi ? "Starts on PCs with UEFI" : i->bios ? "Starts only on old PCs (BIOS)" : "Conqueror sees nothing that can start");
 }
 
@@ -157,10 +157,12 @@ static void media_body(WriteAsk *a, float w, bool reading, bool *all) {
         }
     }
     if (!m->known) return;
+    if (m->info.reason[0] && !m->info.uefi && !m->info.bios && m->info.kind != MEDIA_PI) para(m->info.reason, L.muted);
     head("Sticks");
     dk_disks_choice(a, true, all);
     if (m->info.kind == MEDIA_WINDOWS || m->files) field("dm_label", "Name", "No name", m->label, 12, 200, false);
     if (m->info.kind == MEDIA_WINDOWS) {
+        if (m->info.uefi && !m->info.bios) para("The stick starts PCs with UEFI. Each PC for Windows 11 has it.", L.muted);
         if (m->info.bios && (hit = pick("dm_table", "Partition table", 2, tables, m->mbr)) >= 0) m->mbr = hit == 1;
         if (m->info.split) para("One file is larger than FAT32 permits. Conqueror splits it, and Windows Setup knows how to join it.", L.muted);
     } else if (m->info.kind == MEDIA_LINUX) {
@@ -197,6 +199,7 @@ void dk_media_body(WriteAsk *a, float w, bool reading, bool *all) { if (a->op ==
 static const struct { int cmd, op; uint32_t glyph; const char *name, *line; } cmds[] = {
     { UC_DISKS_ERASE, WRITE_ERASE, IC_DELETE, "Erase", "A disk, a partition or free space" },
     { UC_DISKS_STICK, WRITE_MEDIA, IC_DRIVE, "Start stick", "Windows, Linux or Raspberry Pi" },
+    { UC_DISKS_PCSTART, -1, IC_PLAY, "How this PC starts", "Start order, entries, start files" },
 };
 int dk_media_op(int cmd) { for (int i = 0; i < countof(cmds); i++) if (cmds[i].cmd == cmd) return cmds[i].op; return -1; }
 void dk_media_tiles(float w, int cols) {

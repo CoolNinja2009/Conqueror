@@ -270,6 +270,8 @@ The group "Erase and start" on the page Tools has two tiles. The sheets have the
 - The end: "The disk is erased and checked." A target that is not complete: "{disk} isn't erased completely. Old data can still be there." A stop: "{disk}: stopped. Only a part is erased."
 - **Certificate.** "Save certificate…" with HTML, Text and JSON. It has the disk, the method, the check, the times and each bad place. "Purge" is only there when a command of the disk completed and its
   check passed. An overwrite is "Clear".
+- A stick from the files of a disc: "The stick starts PCs with UEFI. Each PC for Windows 11 has it." A file that can't start: "A PC can't start from this file. Choose another file." A packed Windows file: "The file is packed.
+  Unpack it, then choose the file in it."
 - **Start stick.** Only USB and removable disks show until "Show all disks". The right-click menu of an ISO or IMG file has "Make a start stick…".
 
 ## Recover
@@ -278,6 +280,7 @@ The group "Recover" on the page Tools has two tiles. Both only read the disk.
 
 - **Rescue a damaged disk.** "How far": Good parts only, Up to the bad places, Everything. The map has four colours: Read, Can't be read, Not finished, Not tried. The end: "All of the disk is in the image." or
   "{n} couldn't be read. All the rest is in the image." Then: "Recover files…".
+- **Deleted files of an image.** The button `Deleted files…` in the Files view of an image opens the same search. It needs no administrator rights.
 - **Recover files.** "Stop using this disk now. Each new file on it can overwrite a lost one." The search: Deleted files, All files, Files by their type. "Look for lost partitions" adds the partitions that
   the table does not have, with "Looks complete", "Partly there" or "Not certain".
 - The state of a file: Complete, Damaged, Overwritten, Not known. The button is "Copy {n} to a folder…". It is not "Restore", because the files never go back to the same disk.
@@ -301,6 +304,17 @@ Tile in the group "Recover": `Repair damage` with `Table, boot sector, file tabl
 - Below: `Conqueror saves the old sectors in a file on another disk first, so you can take the repair back.` The button: `Repair`. The job: `Repairing`.
 - A lost partition in Recover files has the button `Put it back…`. The text says to copy the files first.
 - The ends: `Both partition tables are good again.` · `The drive has its boot sector back.` · `The old sectors are back.`
+
+## How this PC starts
+
+Tile in "Erase and start": `How this PC starts`, `Start order, entries, start files`. The words: "start entry" for an entry of UEFI, "start order" for `BootOrder`. The app doesn't say "boot".
+
+- The marks of an entry: `Started this time` · `Next start` · `Off` · `Not in the order`. The buttons: `Earlier` · `Later` · `Start once` · `Turn off` · `Rename…` · `Remove`.
+- The entry that started the PC: `This PC started with this entry, so you can't turn it off or remove it.`
+- Before a change: one sentence with the result, for example `The next start uses ubuntu. After that, the PC starts as usual.` Then `Conqueror saves the old values first, so you can take this back.`
+- With BitLocker: `BitLocker can ask for the recovery key at the next start. Have it ready first.`
+- A PC in the BIOS mode: `This PC started in the old BIOS mode, so it has no start entries.`
+- `New start files for Windows…`: `Use this when a PC doesn't find Windows, for example after a clone or when the start partition is damaged.`
 
 ## Start check
 

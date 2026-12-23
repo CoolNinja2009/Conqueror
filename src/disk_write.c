@@ -227,15 +227,22 @@ bool write_media_info(WriteMedia *m, const JsonNode *done) {
     copy_str(i->persist, sizeof i->persist, done, "persist");
     copy_str(i->sum, sizeof i->sum, done, "sum");
     i->size = (uint64_t)json_get_num(done, "size", 0);
-    i->uefi = is_true(done, "uefi");
-    i->bios = is_true(done, "bios");
-    i->secure = is_true(done, "secure");
+    const char *pack = json_get_str(done, "pack");
+    i->packed = pack && strcmp(pack, "none");
+    if (i->packed && i->kind == MEDIA_WINDOWS) i->kind = MEDIA_OTHER;      /* its files can't be read, so it goes to the stick as it is */
     i->hybrid = is_true(done, "hybrid");
     i->split = is_true(done, "needs_split");
+    m->files = i->kind == MEDIA_LINUX && !i->hybrid && !i->packed;
+    if (i->packed) i->persist[0] = 0;
+    const JsonNode *files = json_get(done, "by_files"), *how = files && files->type == JSON_OBJECT && (m->files || i->kind == MEDIA_WINDOWS) ? files : done;
+    i->uefi = is_true(how, "uefi");
+    i->bios = is_true(how, "bios");
+    i->secure = is_true(how, "secure");
+    const char *reason = json_str(json_at(json_get(how, "reasons"), 0));
+    snprintf(i->reason, sizeof i->reason, "%s", reason ? reason : "");
     int n = 0;                                                 /* FAT32: 11 characters, and only simple ones */
     for (const char *c = i->label; *c && n < 11; c++) if ((*c >= '0' && *c <= '9') || (*c >= 'A' && *c <= 'Z') || (*c >= 'a' && *c <= 'z') || *c == '_' || *c == '-') m->label[n++] = *c;
     m->label[n] = 0;
-    m->files = i->kind == MEDIA_LINUX && !i->hybrid;
     if (!m->sum[0]) snprintf(m->sum, sizeof m->sum, "%s", i->sum);
     return m->known = true;
 }
@@ -251,9 +258,12 @@ static bool user_ok(const char *s) {
 }
 static bool media_wrong(const WriteAsk *a, char *why, size_t cap) {
     const WriteMedia *m = &a->media;
-    bool raw = m->info.kind != MEDIA_WINDOWS && !m->files;
+    bool raw = m->info.kind != MEDIA_WINDOWS && !m->files, starts = m->info.uefi || m->info.bios || m->info.kind == MEDIA_PI;
     if (!a->file[0]) snprintf(why, cap, "Choose a file first.");
     else if (!m->known) snprintf(why, cap, "Conqueror reads the file first.");
+    else if (m->info.packed && !m->info.hybrid) snprintf(why, cap, "The file is packed. Unpack it, then choose the file in it.");
+    else if (m->info.kind != MEDIA_PI && !m->info.hybrid && !starts) snprintf(why, cap, "A PC can't start from this file. Choose another file.");
+    else if (m->info.kind == MEDIA_OTHER && !m->info.hybrid) snprintf(why, cap, "Conqueror can't make a start stick from this file. Choose another file.");
     else if (m->sum[0] && !sum_ok(m->sum)) snprintf(why, cap, "A SHA-256 has 64 digits, from 0 to 9 and A to F.");
     else if (m->info.kind == MEDIA_PI && !host_ok(m->host)) snprintf(why, cap, "The name of the device can have letters, digits and hyphens.");
     else if (m->info.kind == MEDIA_PI && (m->user[0] || m->password[0]) && !user_ok(m->user)) snprintf(why, cap, "A user name has small letters and digits, and starts with a letter.");
@@ -772,6 +782,11 @@ bool write_plan_read(WritePlan *p, WriteAsk *a, const JsonNode *done) {
             if (num(x, "min")) a->part[i].min = num(x, "min");
             if (num(x, "length")) { a->part[i].to = num(x, "start"); a->part[i].size = num(x, "length"); }
         }
+    if (a->op == WRITE_MEDIA) {
+        const JsonNode *keep = json_get(o, "persist"), *added = json_get(keep, "added");
+        copy_str(a->media.word, sizeof a->media.word, keep, "word");
+        if (!added || added->type != JSON_FALSE) a->media.word[0] = 0;
+    }
     if (!p->number) p->can_apply = false;
     return o != NULL;
 }
@@ -874,7 +889,8 @@ void write_end_text(const WriteEnd *e, const WriteAsk *a, char *out, size_t cap)
             if (e->good > 1) snprintf(out, cap, "%d %s are ready and checked.", e->good, pi ? "cards" : "sticks");
             else snprintf(out, cap, pi ? "The card is ready and checked. Put it in the Raspberry Pi." : "The stick is ready and checked. To start from it, open the boot menu of the PC.");
             size_t n = strlen(out);
-            if (e->failed) snprintf(out + n, cap - n, " %s", e->why);
+            if (a->media.word[0]) n += (size_t)snprintf(out + n, cap - n, " To keep your files on it, press E in the start menu and add the word %s to the line that starts with linux.", a->media.word);
+            if (e->failed && n < cap) snprintf(out + n, cap - n, " %s", e->why);
             return;
         }
         static const char *const fixed[FIXES] = { "The partition is back in the table.", "Both partition tables are good again.", "The disk has new start code.", "The drive has its boot sector back.",

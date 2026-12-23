@@ -46,12 +46,14 @@ typedef enum EraseHow { ERASE_ZEROS = 0, ERASE_RANDOM, ERASE_TEST, ERASE_OWN, ER
 typedef enum EraseCheck { ERASE_NO_CHECK = 0, ERASE_SAMPLES, ERASE_ALL } EraseCheck;
 typedef struct WriteErase { EraseWhat what; EraseHow how; int passes; EraseCheck check; } WriteErase;
 
-/* A stick that starts a PC, from a file. info comes from the read `media_info`. */
+/* A stick that starts a PC, from a file. info comes from the read `media_info`: uefi, bios and secure are for the way that Conqueror writes this file.
+ * size is 0 when a packed file does not tell it. */
 typedef enum MediaKind { MEDIA_OTHER = 0, MEDIA_WINDOWS, MEDIA_LINUX, MEDIA_PI } MediaKind;
-typedef struct MediaInfo { MediaKind kind; char name[128], version[64], arch[32], label[40], persist[16], sum[65]; uint64_t size; bool uefi, bios, secure, hybrid, split; } MediaInfo;
+typedef struct MediaInfo { MediaKind kind; char name[128], version[64], arch[32], label[40], persist[16], sum[65]; uint64_t size; bool uefi, bios, secure, hybrid, split, packed; char reason[200]; } MediaInfo;
 typedef struct WriteMedia {
     MediaInfo info;
     bool known;
+    char word[24];                     /* from the plan: the word that the user adds at the start, so the system keeps its files. "": not necessary */
     char label[16], sum[72];           /* sum: the SHA-256 that the file must have, "": none */
     bool mbr, files;                   /* files: copy the files of a Linux image in place of its bytes */
     int keep_gb;                       /* Linux: the partition for the files of the user */
