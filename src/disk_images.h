@@ -21,6 +21,7 @@ typedef struct ImageAsk {
     char *file;                    /* a file */
     char file_password[128];
     bool part[IMAGE_ASK_PARTS]; /* by the place in disk->parts. None: the full disk */
+    bool behind;                   /* the partition of the call is behind the last place of `part` */
     char folder[2048], name[200];  /* the target. name has no ending */
     ImageFormat format;
     bool fixed;                    /* VHD, VHDX: the full size at once */

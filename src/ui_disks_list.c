@@ -27,6 +27,7 @@ static struct {
     bool open, ask, hidden;
     int sel;                   /* the change whose state shows */
     char word[160], error[300], end[600];
+    char warn[6][400]; int n_warn;     /* what the checks of the run said without a stop: the end shows it */
     double at;
     bool up, focus;
     /* the run */
@@ -37,7 +38,7 @@ static struct {
     DiskJobView v;
     uint32_t rev;
     int64_t log;
-    bool good, stop, quit;
+    bool good, stop, quit, table;
     wchar_t **root;            /* the drives of the disk, for the seeds. The first `erased` ones lose their files */
     int n_root, erased;
     DiskInfo *fake;            /* captures: the disk after the changes that are done */
@@ -165,7 +166,7 @@ static void roots_find(void) {
 }
 
 static void read_again(void) {
-    P.serial = dk_list_serial() + 1;
+    P.serial = dk_list_serial() + (dk_reading() ? 2 : 1);      /* a read that is in work can have the disk as it was before the change */
     P.run = RUN_READ;
     dk_refresh();
 }
@@ -217,7 +218,8 @@ static void run_start(void) {
     memset(&P.v, 0, sizeof P.v);
     P.done = 0;
     P.all = P.q.n;
-    P.stop = P.quit = false;
+    P.stop = P.quit = P.table = false;
+    P.n_warn = 0;
     roots_find();
     if (!dk_sample() && P.n_root) ui_seeds_let_go((const wchar_t *const *)P.root, P.n_root);
     disk_info_free(P.fake);
@@ -271,7 +273,10 @@ static void log_begin(void) {
     if (dk_sample()) return;
     disk_planned_text(&P.q.v[0], title, sizeof title);
     disk_title(P.q.v[0].before, disk, sizeof disk);
-    P.log = disks_hist_job_begin(disk, title, title);
+    char steps[1800];
+    int n = snprintf(steps, sizeof steps, "%s", title);
+    if (n >= 0 && n < (int)sizeof steps) dk_table_write(steps + n, sizeof steps - (size_t)n);
+    P.log = disks_hist_job_begin(disk, title, steps);
 }
 
 static void step_job(void) {
@@ -292,6 +297,16 @@ static void step_job(void) {
         else if (!P.v.can_apply) finish_with(why ? why : "A check failed.");
         else if (P.v.loses_data && op != DISK_OP_FORMAT && op != DISK_OP_DELETE && op != DISK_OP_SETUP) finish_with("It would erase files.");
         else {
+            if (!P.table) { P.table = true; dk_table_forget(); dk_table_read(P.q.v[0].before); }
+            if (dk_table_waits()) { P.rev = rev - 1; return; }      /* the copy of the partition table first */
+            P.table = false;
+            for (int i = 0; i < P.v.n_checks; i++) if (P.v.checks[i].status == DISK_CHECK_WARN) {
+                const char *s;
+                bool known = false;
+                dk_check_text(&P.v.checks[i], &s);
+                for (int k = 0; k < P.n_warn; k++) known = known || !strcmp(P.warn[k], s);
+                if (!known && P.n_warn < countof(P.warn)) snprintf(P.warn[P.n_warn++], sizeof P.warn[0], "%s", s);
+            }
             log_begin();
             P.run = RUN_WORK;
             if (!j_apply()) finish_with("The disk job didn't start.");
@@ -364,6 +379,7 @@ static void loss_lines(char *line, size_t cap) {
     }
     size_t k = strlen(names);
     if (all) snprintf(names + k, sizeof names - k, " and %d more", all);
+    if (!n) snprintf(names, sizeof names, "this disk");      /* Set up of a disk on which the system sees no partition */
     disk_size_text(files, used, sizeof used);
     snprintf(line, cap, "Everything on %s will be erased%s%s%s. There is no undo.", names, files ? ", with " : "", files ? used : "", files ? " of files" : "");
 }
@@ -455,6 +471,10 @@ static void run_sheet(bool esc) {
             bare_row(.width = BARE_GROW, .gap = 12, .align = BARE_START, .pad = { 6, 0, 6, 0 }) {
                 ui_icon(P.good ? IC_CHECK : IC_WARN, 18, P.good ? L.good : L.warn);
                 bare_row(.width = BARE_GROW) para(P.end, L.text);
+            }
+            for (int i = 0; i < P.n_warn; i++) bare_row(.width = BARE_GROW, .gap = 9, .align = BARE_START) {
+                bare_row(.pad = { 3, 0, 0, 0 }) ui_icon(IC_WARN, 13, L.warn);
+                bare_row(.width = BARE_GROW) para(P.warn[i], L.text);
             }
         } else {
             if (P.q.n) disk_planned_text(&P.q.v[0], what, sizeof what);

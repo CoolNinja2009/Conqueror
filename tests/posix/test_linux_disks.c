@@ -941,8 +941,11 @@ TEST(protocol_errors) {
         CHECK_STR(code(&t), "protocol");
     }
     CHECK(!plat_disks_send(t.s, "two\nlines"));
-    static const char *const NO[] = { "{\"v\":1,\"id\":90,\"req\":\"plan\",\"op\":\"allocate\"}", "{\"v\":1,\"id\":90,\"req\":\"plan\",\"op\":\"resume\"}", "{\"v\":1,\"id\":90,\"req\":\"resume\",\"plan\":1}" };
-    for (int i = 0; i < 3; i++) {
+    static const char *const NO[] = { "{\"v\":1,\"id\":90,\"req\":\"plan\",\"op\":\"allocate\"}", "{\"v\":1,\"id\":90,\"req\":\"plan\",\"op\":\"resume\"}", "{\"v\":1,\"id\":90,\"req\":\"resume\",\"plan\":1}",
+#define NEW_OP(op) "{\"v\":1,\"id\":90,\"req\":\"plan\",\"op\":\"" op "\"}"
+        NEW_OP("move"), NEW_OP("split"), NEW_OP("merge"), NEW_OP("cluster"), NEW_OP("convert"), NEW_OP("convert_fs"), NEW_OP("repair"),
+        "{\"v\":1,\"id\":90,\"req\":\"plan\",\"op\":\"format\",\"args\":{\"fs\":\"ext4\",\"label\":\"\",\"full\":false,\"cluster\":4096}}" };
+    for (size_t i = 0; i < sizeof NO / sizeof *NO; i++) {
         plat_disks_send(t.s, NO[i]);
         t.id = 90;
         CHECK_STR(talk_wait(&t, NULL, 10), "error");

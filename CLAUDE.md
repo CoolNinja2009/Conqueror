@@ -137,6 +137,11 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   single files from it, checks and converts it. It makes virtual disks and ISO files. "Open image" is in the right-click menu of an image file.
   Clone (`:disks clone`, `:disks clonepart`) copies a disk or a partition to one or more disks, with new sizes and a check. An image goes back to a disk with Restore. `:disks compare` compares two disks.
   "Partition table" in Tools saves the table as a file and puts it back. Four guides (`:disks guide`) show the steps to a new SSD, for a failing disk, a full C: and the sale of a PC.
+  Tools also changes the type, name, marks and serial number of a partition (`:disks part`, `:disks serial`), formats large drives with FAT32 (`:disks fat32`), gives one or more disks a new
+  layout (`:disks layout`) or removes all partitions (`:disks clear`). Its group Care has TRIM, offline and read-only, a drive in a folder, noise and power, and the stop of the motor.
+  `:disks move|split|merge|cluster|convertfs|convert` change partitions and keep their files, and `:disks repair` corrects a file system.
+  A list of planned changes runs more than one change of a disk after one confirmation.
+  Before each change, Conqueror saves the partition table. Tools > Partition table > Restore puts it back.
   Tools > Disk jobs (`:disks log`) is the log of each change, step by step. Conqueror tells about a new disk, a full drive and worse health (Settings > Files, "Messages about disks").
 - **Folder icons.** Folder colours, emblems or your own picture, from the Change icon sheet.
 - **What you are (`:whoami`).** The status line shows a title for the user, for example "Vibecoder 71%", from 80 titles.
@@ -163,7 +168,7 @@ The full requirements are in PRODUCT_SPEC.md. The milestone order is in its "Del
 | `ConquerorAdmin.exe` | `src/plat/win/apps/admin_helper.c` | The elevated helper for one copy, move, delete or rename, and the session of the disk manager |
 | `partmove.exe`, `ssdclone.exe` | disk-manage 0.6.6 (Rust) with our patches, through `cmake/disks.cmake` | The disk engines. Only `ConquerorAdmin.exe` starts them |
 | `ConquerorDisk.exe` | `disk/src/` (Rust), through `cmake/disk_reader.cmake` | The disk reader: facts, health, scans, speed, tables and file systems. It never writes to a disk. With `copy` it is the engine of the copies with a check |
-| `ConquerorDiskWrite.exe` | `disk/src/write/` (Rust), through `cmake/disk_reader.cmake` | The disk writer: clones, restores, tables and comparisons. Only `ConquerorAdmin.exe` starts it, after a check of its SHA-256 (`docs/notes/disks-write-protocol.md`). On Linux, `pkexec` starts it with `session` |
+| `ConquerorDiskWrite.exe` | `disk/src/write/` (Rust), through `cmake/disk_reader.cmake` | The disk writer: clones, restores, tables, comparisons, changes of partitions, new layouts and FAT32. Only `ConquerorAdmin.exe` starts it, after a check of its SHA-256 (`docs/notes/disks-write-protocol.md`). On Linux, `pkexec` starts it with `session` |
 | `ConquerorRemote.exe` | `remote/src/` (Rust) | Remote locations, the network and downloads. The only process with sockets |
 | `ConquerorContext.exe` | `context/src/` (Rust), through `cmake/context.cmake` (only with `CONQUEROR_DEV_TOOLS=ON`) | The context engine: `profile` reads AI agent session traces and reports tokens, cost and their causes. No network code |
 | `ravager.exe` | `..\Ravager` (Go), through `cmake/ravager.cmake` | The cleaner tool behind the Clean screen: scan, clean to the Recycle Bin, feedback |
@@ -333,9 +338,12 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_disks.c` | The Disks view (through `ui_tools_*`), the menu, the sheets of each change (Choose, Plan, Confirm, Run), the health sheet, the banner of an interrupted job. The words are in `docs/notes/m23-disks-wording.md` |
 | `ui_disks_int.h` | What the files of the Disks view share |
 | `ui_disks_guide.c` | The guides on the page Tools (new SSD, failing disk, full C:, sale of the PC): `guides[]`, the sheet with its steps, `:disks guide` |
+| `ui_disks_edit.c` | The group Change on the page Tools: partition values, serial number, FAT32, a new layout, no partitions. It draws what the user chooses; the sheet and its steps are in `ui_clone.c` |
+| `ui_disks_care.c`, `plat/win/disks_care.c` | The group Care on the page Tools: TRIM, offline and read-only, a drive in a folder, noise and power, the motor. The second file does it in `ConquerorAdmin.exe` (request `care`) |
 | `disks_queue.c`, `disks_queue.h`, `ui_disks_list.c` | The list of planned changes of a disk: the states, the order, the check of the real disk before each change; its sheet and its run (`tests/test_disks_queue.c`) |
 | `ui_disks_tools.c` | The page Tools: the table of the tools (`tools[]`), the sheet of a tool, the maps, the hex view, the document in a sheet, save and copy |
 | `ui_disks_health.c` | The page Health: values, graphs over time, the life of an SSD |
+| `ui_disks_saved.c` | A copy of the partition table before each change, in the folder `tables` of the state folder |
 | `ui_disks_watch.c` | The disks in the background: the history, and the messages about a new disk, a full drive and worse health |
 | `disks_sess.c`, `disks_sess.h` | One session with a disk program over pipes: lines, end, exit code |
 | `disks_read.c`, `disks_read.h` | Reads of disks (`disk_read_start`): one session with rights, one without, one for the copies, one for the images and (Linux) one with the disk writer, shared by all reads and changes (`docs/notes/disks-read-protocol.md`, `tests/test_disks_read.c`) |
@@ -350,7 +358,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `disks_hist.c`, `disks_hist.h` | The history of the disks in SQLite, what changed, what became worse, the life of an SSD (`tests/test_disks_hist.c`) |
 | `disk/src/` | `ConquerorDisk` (Rust): `serve.rs` and `job.rs` (the protocol), `dev.rs`, `ident.rs` and `sys/` (disks and images), `fs/`, `map.rs` and `boot.rs` (file systems), `table.rs`, `smart/`, `scan.rs`, `speed.rs`, `facts.rs`, `check.rs`, `events.rs`. `copy/` is the copy engine (`ConquerorDisk copy`), which works only through the file system. Tests: `disk/tests/` |
 | `disk/src/image/` | Images and virtual disks (`ConquerorDisk image`, and `image_make` of a disk in `serve`): one file for each format, the pipeline, browse and extract, `source.rs` (shadow copies, locks). `docs/notes/disks-image-protocol.md`, tests `disk/tests/image*.rs`, references of `qemu-img` in `disk/tests/data/` |
-| `disk/src/write/`, `disk/src/bin/ConquerorDiskWrite.rs` | `ConquerorDiskWrite` (cargo feature `write`): `plan.rs` (identity, checks, layout), `content.rs`, `ntfs_fit.rs` (a smaller NTFS), `run.rs` (the copy), `start.rs` (the start files after new IDs), `tables.rs`, `win.rs`, `linux.rs`. `session.rs` and `linux_host.rs` are the session of Linux: the identity of the disks, one plan and one apply, the unmount, the growth of ext (`docs/notes/disks-write-protocol.md`, `disk/tests/write*.rs`, `disk/tests/review_write.rs`, `tools/linux/test_disk_write.py` with real file systems in a container) |
+| `disk/src/write/`, `disk/src/bin/ConquerorDiskWrite.rs` | `ConquerorDiskWrite` (cargo feature `write`): `plan.rs` (identity, checks, layout), `content.rs`, `ntfs_fit.rs` (a smaller NTFS), `kinds.rs` (the type of a partition), `run.rs` (the copy), `start.rs` (the start files after new IDs), `tables.rs`, `win.rs`, `linux.rs`. Without a source: `change.rs` (the stages), `edit.rs` (table values, serial numbers), `layout.rs` (clear, new layout, format), `mkfat.rs` (FAT32), tests `disk/tests/write_edit.rs`. `session.rs` and `linux_host.rs` are the session of Linux: the identity of the disks, one plan and one apply, the unmount, the growth of ext (`docs/notes/disks-write-protocol.md`, `disk/tests/write*.rs`, `disk/tests/review_write.rs`, `tools/linux/test_disk_write.py` with real file systems in a container) |
 | `plat/win/disks_reader.c`, `cmake/disk_reader.cmake`, `cmake/disk_reader_hash.cmake` | In `ConquerorAdmin.exe`: the start of `ConquerorDisk.exe` with rights after a check of its SHA-256. The build of the reader |
 | `plat/win/disks_writer.c` | In `ConquerorAdmin.exe`: the plans and runs of `ConquerorDiskWrite.exe`: identities, locks, pause, stop, and the growth of NTFS after a clone |
 | `plat/plat_vdisk.h`, `plat/win/vdisk.c`, `plat/linux/vdisk.c` | Open and close a virtual disk or an ISO file as a drive |

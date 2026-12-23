@@ -205,6 +205,13 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
     else if (!strncmp(op, "image_", 6) || !strncmp(op, "vdisk_", 6) || !strncmp(op, "iso_", 4)) ms = sample_image(&l, op, args);
     else if (!strcmp(op, "write_plan")) {
         ms = 60;
+        const char *what = args ? args : "";
+        bool layout = strstr(what, "\"op\":\"layout\"") != NULL;
+        if (layout || strstr(what, "\"op\":\"edit\"") || strstr(what, "\"op\":\"serial\"") || strstr(what, "\"op\":\"clear\"") || strstr(what, "\"op\":\"format_fat32\"")) {      /* ui_disks_edit.c */
+            bool keeps = strstr(what, "\"op\":\"edit\"") || strstr(what, "\"op\":\"serial\"");
+            line(&l, "{\"event\":\"done\",\"write\":1,\"can_apply\":true,\"battery\":-1,\"plan\":{\"loses_data\":%s,\"min\":0,\"steps\":[],\"parts\":[%s],\"checks\":[{\"id\":\"read_only\",\"status\":\"ok\"},{\"id\":\"table\",\"status\":\"ok\"}]}}",
+                 keeps ? "false" : "true", layout ? "{\"target\":0,\"from\":0,\"number\":1,\"start\":1048576,\"length\":64019759104,\"min\":0}" : "");
+        } else
         line(&l, "{\"event\":\"done\",\"write\":1,\"can_apply\":%s,\"battery\":-1,\"plan\":{\"loses_data\":%s,\"min\":0,\"steps\":[{\"kind\":\"copy\",\"length\":561000000000}],\"parts\":[],\"checks\":[{\"id\":\"same_disk\",\"status\":\"ok\"},{\"id\":\"unique\",\"status\":\"%s\"},"
              "{\"id\":\"read_only\",\"status\":\"ok\"},{\"id\":\"sector\",\"status\":\"ok\"},{\"id\":\"fit\",\"status\":\"ok\"}%s]}}", disks_sample_has("fail") ? "false" : "true", args && strstr(args, "\"compare\"") ? "false" : "true",
              disks_sample_has("fail") ? "fail" : "ok", args && !strstr(args, "new_ids") && strstr(args, "\"clone\"") ? ",{\"id\":\"same_ids\",\"status\":\"warn\"}" : "");
@@ -238,7 +245,7 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
             line(&l, "{\"event\":\"row\",\"area\":\"%s\",\"name\":\"Disk ID\",\"value\":\"%s\",\"offset\":%llu,\"length\":16}", area[k], d->guid, at + 56);
         }
         for (int i = 0; i < d->n_parts; i++)
-            line(&l, "{\"event\":\"row\",\"area\":\"entry\",\"n\":%d,\"type\":\"\",\"type_name\":\"Basic data\",\"guid\":\"%s\",\"first\":%llu,\"last\":%llu,\"flags\":\"0x0000000000000000\",\"name\":\"%s\"}", d->parts[i].number, d->parts[i].guid,
+            line(&l, "{\"event\":\"row\",\"area\":\"entry\",\"n\":%d,\"type\":\"ebd0a0a2-b9e5-4433-87c0-68b6b72699c7\",\"type_name\":\"Basic data\",\"guid\":\"%s\",\"first\":%llu,\"last\":%llu,\"flags\":\"0x0000000000000000\",\"name\":\"%s\"}", d->parts[i].number, d->parts[i].guid,
                  (unsigned long long)(d->parts[i].start / 512), (unsigned long long)((d->parts[i].start + d->parts[i].length) / 512 - 1), d->parts[i].label);
         line(&l, "{\"event\":\"done\",\"style\":\"gpt\",\"main\":\"ok\",\"copy\":\"ok\",\"differences\":[],\"saved\":\"{}\"}");
     } else if (!strcmp(op, "boot")) {
@@ -261,6 +268,11 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
         line(&l, "{\"event\":\"row\",\"at\":0,\"offset\":298337652736,\"length\":20971520}");
         line(&l, "{\"event\":\"row\",\"at\":20971520,\"offset\":401337652736,\"length\":7428600}");
         line(&l, "{\"event\":\"done\",\"size\":28400120,\"pieces\":2}");
+    } else if (!strcmp(op, "care")) {
+        ms = 40;
+        for (int i = 0; i < (disks_sample_has("slow") ? 4000 : 10); i++) line(&l, "{\"event\":\"progress\",\"phase\":\"care\",\"done\":0,\"total\":0}");
+        if (disks_sample_has("ioerror")) line(&l, "{\"event\":\"error\",\"code\":\"locked\",\"message\":\"The volume is in use.\"}");
+        else line(&l, "{\"event\":\"done\",\"apm\":%d,\"aam\":%d}", args && strstr(args, "\"apm\":1}") ? 1 : 128, args && strstr(args, "\"aam\":128") ? 128 : 254);
     } else if (!strcmp(op, "users")) {
         line(&l, "{\"event\":\"row\",\"name\":\"Code.exe\",\"files\":12,\"watchers\":0,\"mount\":\"D:\"}");
         line(&l, "{\"event\":\"row\",\"name\":\"Everything.exe\",\"files\":0,\"watchers\":1,\"mount\":\"D:\"}");
@@ -422,7 +434,7 @@ void disks_sample_apply(double now) { J.state = DISK_JOB_RUNNING; J.at = now; }
 void disks_sample_stop(double now) { J.state = DISK_JOB_STOPPING; J.at = now; }
 void disks_sample_end(void) { J.state = DISK_JOB_IDLE; }
 
-static bool large(void) { return J.op == DISK_OP_ALLOCATE || J.op == DISK_OP_CLONE || J.op == DISK_OP_BACKUP || J.op == DISK_OP_RESTORE || J.op == DISK_OP_RESUME; }
+static bool large(void) { return J.op == DISK_OP_ALLOCATE || J.op == DISK_OP_CLONE || J.op == DISK_OP_BACKUP || J.op == DISK_OP_RESTORE || J.op == DISK_OP_RESUME || (J.op > DISK_OP_RESUME && J.op != DISK_OP_REPAIR && J.op != DISK_OP_CONVERT); }
 
 static void step_time(double now) {
     double t = now - J.at;
@@ -485,6 +497,9 @@ void disks_sample_view(DiskJobView *v, double now) {
             add_step(v, "move", i, J.p.start, J.p.start - J.size, i == J.p.number && J.p.used ? J.p.used : GB);
         add_step(v, "extend", J.p.number, J.p.length, J.p.length + J.size, 0);
     }
+    if (J.op == DISK_OP_SPLIT) { add_step(v, "shrink", J.p.number, J.p.length, J.p.length - 100 * GB, 0); add_step(v, "create", 0, 0, 0, 100 * GB); add_step(v, "files", 0, 0, 0, 82 * GB); }
+    if (J.op == DISK_OP_MERGE) { add_step(v, "files", J.from.number, 0, 0, 96 * GB); add_step(v, "delete", J.from.number, 0, 0, 0); add_step(v, "extend", J.p.number, J.p.length, J.p.length + J.from.length, 0); }
+    if (J.op == DISK_OP_CLUSTER || J.op == DISK_OP_CONVERT_FS) { add_step(v, "stage", J.p.number, 0, 0, 0); add_step(v, "format", J.p.number, 0, 0, 0); add_step(v, "restore", J.p.number, 0, 0, 0); }
     if (J.op == DISK_OP_CLONE) { add_step(v, "table", 0, 0, 0, 0); add_step(v, "copy", 0, 0, 0, 1200 * GB); add_step(v, "verify", 0, 0, 0, 0); }
     if (J.state >= DISK_JOB_RUNNING) {
         double t = disks_sample_has("slow") ? 0.42 : (now - J.at) / (large() ? 6.0 : 1.0);

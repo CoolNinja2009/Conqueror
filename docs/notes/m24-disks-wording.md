@@ -192,6 +192,40 @@ In the sheet of a change: `Add to list`, next to `Continue`. When the disk has p
 | The end | All {n} changes are done. · The list stopped at "{change}". {why} {n} changes are done. The rest stays in the list. |
 | The disk changed | {disk} changed, so its planned changes are gone. |
 
+## The care of a disk
+
+The group Care on the page Tools. None of these changes a file, so there is no plan and no word to type. The button has the shield when Windows asks.
+
+| Tile | Second line | In the sheet | Button | At the end |
+|---|---|---|---|---|
+| TRIM | Keeps an SSD fast | Tells the SSD which space is free, so it can prepare that space for new files. Your files don't change. | Run TRIM | The SSD knows which space is free. |
+| Disk state | Offline or read-only | Offline: The drives of the disk go away until you turn this off. Read-only: No app can change or delete a file on the disk. | Change | The disk has its new state. |
+| Show in a folder | A drive without a letter | The drive shows in an empty folder on another drive. It keeps its letter too. | Show there, Remove | The drive shows in the folder. |
+| Noise and power | Levels of a hard disk | Some hard disks have levels for noise and power. Many disks go back to their own levels when the PC restarts. | Read levels, Change | The disk has its new levels. |
+| Stop the motor | For a hard disk at rest | Conqueror writes the cache of the disk first, then the motor stops. It starts again when an app opens a file on the disk. | Stop motor | The motor stops. |
+
+## Changes of the partition table
+
+The group Change on the page Tools has twelve tiles. Move, Split, Merge, Repair, Cluster size, Change the file system, and GPT or MBR use the sheets of `ui_disks.c`. Partition values, Serial
+number, Format with FAT32, New layout and Remove all partitions use the sheet of the disk writer. The menu of a disk has "More changes…", which opens
+this page. The steps Plan, Confirm, Run and End are those of a clone, without "You can stop it": a change of a table ends in a second.
+
+- **Move.** To the front, To the end, To a clean start (only when the start is not at a full MiB). "All its files move with it. For a large partition this takes hours."
+- **Split.** "Add folder…" takes folders in the root of the drive only: "Choose a folder directly on this drive, not inside another folder."
+- **Merge.** The next partition goes away: "[F:] gets the files and the space of [G:]."
+- **Cluster size** and **NTFS to FAT32** need an empty folder on another drive: "Folder for the files meanwhile".
+- **Repair.** Windows does it. "This can take a while and can't stop halfway."
+- **GPT or MBR.** For the disk of Windows only to GPT, with the note about UEFI.
+- The buttons: Move, Split, Merge, Repair, Change. All have "Experimental", except Repair.
+- **Partition values.** "What it's for" has chips: Files, Start of the PC (EFI), Recovery, Linux, Linux swap, Linux LVM. The marks: Hidden, Read-only, Needed by the PC, Active (MBR). "Read values"
+  has the shield. Without a change: "Nothing is different yet."
+- **Serial number.** An empty field means that Conqueror makes one. The note tells that some apps ask for their license again.
+- **Format with FAT32.** The note tells the limit of 4 GB for a file. "Write zeros to all of it" is the full format.
+- **New layout.** One partition, Equal partitions, Start partition and files, From a file. The disk writer makes FAT32 only. For another file system the user formats the partition later.
+- **Remove all partitions.** The table that stays: GPT, MBR, for older devices, or None.
+- The buttons: Change, Format, Make partitions, Remove all. The ends: "The partition has its new values.", "The drive has its new serial number.", "The drive is ready.", "The partitions are
+  ready.", "The disk has no partitions."
+
 ## The guides
 
 Tiles: `Move Windows to a new SSD` · `Save a failing disk` · `Make space on C:` · `Sell or give away this PC`. The texts of the steps are in `src/ui_disks_guide.c`. The name of a step tells what to do, and its text tells why it

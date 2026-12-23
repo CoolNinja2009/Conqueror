@@ -52,6 +52,12 @@ DkPage dk_page_now(void);
 void dk_check(BareId id, const char *s, bool *on);                     /* a check box with its text */
 /* A read for the view: from the disk, or made up for a capture. */
 DiskRead *dk_read(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, bool admin);
+/* ui_disks_saved.c: a copy of the partition table before a change. Read it with the plan, wait for it, then write it when the change starts */
+void dk_table_read(const DiskInfo *d);
+bool dk_table_waits(void);
+void dk_table_write(char *out, size_t cap);                            /* out: lines for the log of the job, each after a line end */
+void dk_table_forget(void);
+bool dk_tables_folder(wchar_t *out, int cap);
 bool dk_rights(void);                                                  /* a read with rights asks no question */
 bool dk_write_rights(void);                                            /* a clone or a restore asks no question */
 
@@ -65,6 +71,7 @@ BareState dk_word_field(BareId id, const DiskInfo *d, char *typed, size_t cap);
 bool dk_start_button(BareId id, const char *s, bool danger, bool enabled);
 bool dk_root_of(const char *mount, wchar_t *out);                         /* "D:\\" of a mount. out: 300 */
 bool dk_can_write(const DiskInfo *d, char *why, size_t cap);           /* no other work of Conqueror needs this disk */
+bool dk_reading(void);                                                 /* a read of the disks is in work */
 uint32_t dk_list_serial(void);                                         /* goes up with each read of the disks that ended */
 const char *dk_code_text(const char *code, const char *check, bool running);   /* the text of an error of a disk job */
 bool dk_check_text(const DiskCheck *c, const char **out);
@@ -84,6 +91,18 @@ void dk_clone_ask(void);                           /* the window closes during a
 void dk_clone_card(void);                          /* the job in work, above each page */
 void dk_clone_frame(void);
 void dk_clone_quit(void);
+
+int dk_more_tiles(void);                           /* the changes of ui_disks.c on the page Tools */
+void dk_more_tile_run(int i, float w);
+
+/* ---- ui_disks_edit.c: what the user chooses for a change without a source. The sheet is the one of ui_clone.c ---- */
+
+struct WriteAsk;
+int dk_edit_op(int cmd);                           /* the WriteOp of a command, -1: none */
+bool dk_edit_part(int op);                         /* it changes one partition */
+bool dk_edit_can(int cmd, const DiskInfo *d, const DiskPartInfo *p, char *why, size_t cap);
+void dk_edit_body(struct WriteAsk *a, float w);
+void dk_change_tiles(float w, int cols);
 
 /* ---- ui_disks_list.c: the planned changes ---- */
 
@@ -106,6 +125,16 @@ void dk_guide_show(const char *word);              /* "ssd", "failing", "full" o
 void dk_guide_sheet(bool esc);
 bool dk_guide_open(void);
 void dk_guide_tiles(float w, int cols);
+
+/* ---- ui_disks_care.c: TRIM, the state, a folder, noise and power, the motor ---- */
+
+bool dk_is_care(int cmd);
+bool dk_care_cmd(int cmd);                         /* opens the sheet. False: it can't open */
+void dk_care_sheet(bool esc);
+bool dk_care_open(void);
+void dk_care_tiles(float w, int cols);
+bool dk_tile(BareId id, uint32_t glyph, const char *name, const char *line, const char *why, bool shield, float w);
+void dk_care_free(void);
 
 /* ---- ui_disks_health.c ---- */
 

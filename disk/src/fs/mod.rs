@@ -138,6 +138,11 @@ pub trait FileSystem: Send + Sync {
     fn clean(&self) -> bool {
         true
     }
+    /// True: the log has changes, or it can't be read, so the list of free clusters can be old although `clean` is true. A mounted
+    /// volume is so each time. A snapshot or a lock of the volume has a list that is right.
+    fn log_open(&self) -> bool {
+        false
+    }
     /// The name of the volume. Empty: it has none.
     fn label(&self) -> String {
         String::new()

@@ -304,3 +304,43 @@ pub fn build() -> Image {
         cluster: CS as u64,
     }
 }
+
+/// NTFS with a $Volume (its flags) and a $LogFile that is clean or not.
+pub fn with_log(flags: u16, clean_log: bool) -> Vec<u8> {
+    let mut d = build().data;
+    let mut info = vec![0u8; 12];
+    info[8] = 3;
+    info[9] = 1;
+    info[10..12].copy_from_slice(&flags.to_le_bytes());
+    // the log is at cluster 1000, which the bitmap has as used after this
+    let log = [(Some(1000u64), 2u64)];
+    for (n, a) in [(2usize, attr_runs(0x80, "", 0, 0, &log, 8192, 8192, 0)), (3, attr(0x70, "", 0, &info))] {
+        let mut r = vec![0u8; 1024];
+        r[..4].copy_from_slice(b"FILE");
+        for (at, v) in [(4, 48u16), (6, 3), (16, 1), (18, 1), (20, 56), (22, 1)] {
+            r[at..at + 2].copy_from_slice(&v.to_le_bytes());
+        }
+        r[28..32].copy_from_slice(&1024u32.to_le_bytes());
+        r[56..56 + a.len()].copy_from_slice(&a);
+        let end = 56 + a.len();
+        r[end..end + 4].fill(0xFF);
+        r[24..28].copy_from_slice(&(end as u32 + 8).to_le_bytes());
+        // the update sequence: the number 1 at the end of each sector
+        r[48] = 1;
+        for (i, tail) in [510usize, 1022].into_iter().enumerate() {
+            let old = [r[tail], r[tail + 1]];
+            r[50 + i * 2..52 + i * 2].copy_from_slice(&old);
+            r[tail..tail + 2].copy_from_slice(&[1, 0]);
+        }
+        d[4 * 4096 + n * 1024..][..1024].copy_from_slice(&r);
+    }
+    for page in [1000 * 4096, 1001 * 4096] {
+        d[page..page + 4].copy_from_slice(b"RSTR");
+        d[page + 0x18] = 0x30;
+        d[page + 0x30] = 5;
+        // the list of the clients: empty when the log was closed
+        d[page + 0x30 + 12..page + 0x30 + 14].copy_from_slice(&(if clean_log { 0xFFFFu16 } else { 0 }).to_le_bytes());
+    }
+    d[3 * 4096 + 1000 / 8] |= 3;
+    d
+}

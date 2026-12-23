@@ -21,7 +21,7 @@ one object in each line, 64 KiB or less). The view does not know which engine wo
 
 | `op` | `args` | Data goes away |
 |---|---|---|
-| `format` | `fs`, `label`, `full` | yes |
+| `format` | `fs`, `label`, `full`, and optional `cluster` (bytes; 0 or not present: automatic). Linux: only 0 | yes |
 | `label` | `label` | no |
 | `letter` | `letter` ("E"), or null to remove it. Linux: `mount` true or false | no |
 | `create` | `offset`, `size`, `fs`, `label`, `letter` ("auto", "none" or a letter) | no |
@@ -32,11 +32,64 @@ one object in each line, 64 KiB or less). The view does not know which engine wo
 | `clone` | `target` (a `disk` object), `grow` | yes, on the target |
 | `backup` | `file` | no |
 | `restore` | `file`, `offset` | yes, when `part` is present |
+| `move` | `offset`: the new start of `part`, in the free space directly next to it | no |
+| `split` | `folders` (1 to 16 names of folders in the root), `label`, `letter` ("auto", "none" or a letter): a new partition gets these folders | no |
+| `merge` | `from` (the number of the next partition): `part` gets its files and its place | no |
+| `cluster` | `size` (bytes), `stage` (an empty folder on another volume) | no |
+| `convert` | `style` ("gpt" or "mbr") of the full disk | no |
+| `convert_fs` | `fs` ("ntfs" or "fat32"). Only for "fat32": `stage`, and optional `accept_loss` | only with `accept_loss` |
+| `repair` | | no |
 
 - `apply` has `plan` (the number of a plan). It carries no other value. A plan works one time, in the session that made it, and only when
   it is the newest plan.
 - `resume` has `plan` too. A `plan` with `"op":"resume"` comes before it.
 - `stop` stops a job at a safe place. The answer is the last event of the job.
+
+## Jobs that keep the files
+
+These are `move`, `split`, `merge`, `cluster`, `convert`, `convert_fs` and `repair`. They work only on Windows. Linux answers `unsupported`, and
+they are not in its `ops`. `disk_can` in `src/disks.c` has all rules of the table. The helper uses the same function on the disk that it read.
+
+| `op` | Which partition | Not possible |
+|---|---|---|
+| `move` | NTFS on GPT, with 1 MB or more of free space next to it | A volume with BitLocker, also when it is open |
+| `split` | NTFS on GPT | A full partition table, or too little free space |
+| `merge` | NTFS on GPT. The next partition is NTFS too | The files of the next partition do not fit in the free space of `part` |
+| `cluster` | NTFS on GPT | A size that is not a power of two from 512 to 65,536, or more than 2^32 clusters |
+| `convert` | All partitions stay at their place | To MBR: more than four partitions, or an end after 2 TB. To GPT: no space at the start or the end of the disk |
+| `convert_fs` | On GPT. To NTFS: FAT or FAT32. To FAT32: NTFS from 32 MB to 32 GB | exFAT |
+| `repair` | NTFS, FAT or exFAT on GPT and MBR, with a drive letter on MBR | The partition of the running Windows |
+
+- All of them refuse a failing disk, a locked partition, and a recovery, EFI or reserved partition.
+- `merge`, `cluster`, `convert` and `convert_fs` remove a file system or a table. So they need a disk with a serial number or a GUID (rule 2).
+- `folders` has names only. A name with a backslash, `..`, a `$` at the start or `System Volume Information` gives `protocol`.
+- The helper examines each folder before the plan and before the apply. The folder must be there, on the correct volume, and not a link.
+- `stage` must be empty. The engine marks it, moves the files into it, and removes it at the end.
+- `accept_loss` lets the engine leave out what FAT32 cannot hold, for example a file of 4 GB or more. Without it, such a file stops the plan.
+- The `plan` of a job with files also has `files` and `bytes`. A step of the kind `files` moves files. The kind `move` moves a partition.
+- The other new kinds of a step are `create`, `resize`, `stage`, `restore` and `convert`. The number 0 is a partition that is not there yet.
+- `convert` to MBR removes the reserved partition of Microsoft, because MBR has none. The plan shows it as a step `delete`.
+
+`repair` has two dry runs. The first examines if the repair can start. The second is `chkdsk` without `/f`, which only reads. Its result is the
+check `errors` (`ok` or `warn`) or `cleanup` (`warn`). A `warn` does not stop the repair. An apply ends with `done` when Windows repaired all
+errors, and with `engine` when errors stay.
+
+The partition of the running Windows gets no repair. Windows can do it only at its next start, and Conqueror does not order that.
+
+### An interrupted job
+
+| `op` | Journal | What a crash leaves |
+|---|---|---|
+| `move` | yes | The only whole copy is in the old and the new place together. The disk waits for `resume` |
+| `split`, `merge` | yes | Each file is whole in one of the two partitions |
+| `cluster`, `convert_fs` to FAT32 | yes | After the format, the only copy of the files is in `stage` |
+| `convert` of a data disk | no | One write of one sector changes the style. The same request again completes the work |
+| `convert` of the Windows disk, `convert_fs` to NTFS, `repair` | no | The programs of Windows do the work. They have no stop and no resume |
+
+- A `resume` needs `part` null, as before. The `op` of `status` is the word of the interrupted job.
+- There is one journal on the PC. While a journal is there, no other job with a journal starts, also not on another disk (`busy`).
+- A journal of `cluster` or `convert_fs` stops all changes on all disks. Its folder can be on each of them.
+- A `resume` on the Windows disk works only for `allocate`.
 
 ## Events
 
@@ -70,7 +123,8 @@ have no `id`. The `stop` request has the `id` of its job.
    difference, write nothing and send `identity`.
 2. When a disk has no serial number and no GUID, the engine refuses each `op` that loses data, except `setup`. For `setup`, compare the size,
    the model and the device path.
-3. The disk of the running system is locked for each `op` except `label`, `backup`, `allocate` and the source of `clone`.
+3. The disk of the running system is locked for each `op` except `label`, `backup`, `allocate` and the source of `clone`. On Windows, `convert`
+   from MBR to GPT is permitted too: `mbr2gpt` of Windows does it. The disk then has three primary partitions or less and no logical partition.
 4. When the session ends during a job, stop at a safe place. Never kill the engine during a step with one write.
 5. No request contains a command line or the path of a program.
 6. When two disks have the same serial number, size, model and GUID, refuse each `op` that writes to one of them (`identity`). Do this
@@ -81,7 +135,7 @@ have no `id`. The `stop` request has the `id` of its job.
 
 `src/plat/win/disks_admin.c` is the engine side in `ConquerorAdmin.exe`.
 
-- `ops` in `ready` has only what works: without `partmove.exe` there is no `allocate`, `backup` and `restore`, without `ssdclone.exe` no `clone`.
+- `ops` in `ready` has only what works: without `partmove.exe` there is no `allocate`, `backup`, `restore` and no job that keeps the files, without `ssdclone.exe` no `clone`.
 - One job works at a time on the PC. An `apply` during the job of another window gets `busy`.
 - The `error` of `status` is null for a job in work, `interrupted` for a job that can continue, or `unreadable` for a damaged journal. A journal without its last line
   `end` is damaged.
@@ -89,7 +143,7 @@ have no `id`. The `stop` request has the `id` of its job.
 - A `stop` during an operation with one write (for example a format) has no effect. The last event is then `done`.
 - `clone` erases the target first, also when it has partitions. A stop after that leaves an empty target, and `resumable` is false.
 - A `resume` on a disk with a new number changes only the number in the journal. The GUID of the disk must be the one of the journal.
-- MBR and blank disks, names and letters do not use the engine. All other work is a run of `partmove.exe` or `ssdclone.exe`.
+- MBR and blank disks, names and letters do not use the engine, except `convert`. A `repair` on an MBR disk starts `chkdsk.exe` directly. All other work is a run of `partmove.exe` or `ssdclone.exe`.
 
 The rules of the helper for the programs and the disks:
 
@@ -100,11 +154,13 @@ The rules of the helper for the programs and the disks:
   by their full path.
 - The helper holds the disk open during the engine, so its number goes to no other disk.
 - The engine keeps the lock of the job. The lock is free only after the engine ended, also when the helper ended first.
+- `--allow-system-disk` goes to the engine only for `allocate`, its `resume`, and `convert` to GPT. The helper never gives `--force-system`.
+- `repair` and `convert_fs` to NTFS take the volume from all programs. When a program has files open there, the job does not start (`locked`).
 - A job looks for a stop right before the first write. A stop during the examination writes nothing.
 - When Windows does not tell on which disk a volume is, an erase or a delete does not start (`engine`): that volume can be on the disk.
 
 Tests without rights: `CONQUEROR_DISKS_PLAIN=1` starts the helper without a prompt, `CONQUEROR_DISKS_ADMIN` names the helper,
-`CONQUEROR_DISKS_DIR` has the journal, `CONQUEROR_DISKS_FIXTURE` is a JSON file with disks and `CONQUEROR_DISKS_HASH` is the SHA-256 of the
+`CONQUEROR_DISKS_DIR` has the journal, `CONQUEROR_DISKS_FIXTURE` is a JSON file with disks (also `folders`, `chkdsk` and `chkdsk_repair`) and `CONQUEROR_DISKS_HASH` is the SHA-256 of the
 program in the place of the engine. An elevated helper ignores the last three. A build with `CONQUEROR_DEV_TOOLS=OFF` (the installer) has
 none of these variables, and also not `CONQUEROR_DISKS_STUB` and `CONQUEROR_DISKS_JOURNAL`.
 Real writes: `tools/test_disks.ps1`.

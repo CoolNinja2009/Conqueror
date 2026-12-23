@@ -484,17 +484,50 @@ bool wd_no_twin(const DiskList *l, const DiskInfo *mine, WdErr *e) {
     return true;
 }
 
-/* An interrupted move has the only copy of some data: its disk waits for its end. */
+/* An interrupted move has the only copy of some data: its disk waits for its end. A job with a folder for the files has that copy on another
+ * disk, and the journal does not name that disk with its identity. So all disks wait. */
 bool wd_no_journal(const WdId *id, WdErr *e) {
     Facts *f = calloc(1, sizeof *f);
     if (!f) return wd_fail(e, "engine", "Not enough memory.");
     read_journal(f);
-    bool waits = f->bad_journal || (f->has_journal && !strcmp(f->journal.guid, id->guid));
+    bool waits = f->bad_journal || (f->has_journal && (f->journal.kind == WD_JOURNAL_STAGE || !strcmp(f->journal.guid, id->guid)));
     free(f);
     return !waits || wd_fail(e, "busy", "An interrupted job has to continue first.");
 }
 
 const WdErr *wd_store_error(void) { return S.store.code ? &S.store : NULL; }
+
+/* The engine writes a journal for these. It has one file for it, so a job of another disk that waits stops them too. */
+static bool has_steps(const WdReq *r) {
+    return r->op == DISK_OP_ALLOCATE || r->op == DISK_OP_MOVE || r->op == DISK_OP_SPLIT || r->op == DISK_OP_MERGE || r->op == DISK_OP_CLUSTER ||
+           (r->op == DISK_OP_CONVERT_FS && r->stage[0]);
+}
+
+/* The folder that holds the files while the partition gets its new file system: empty, on another volume of a disk that can take a write. */
+static bool stage_ready(const WdReq *r, const Facts *f, WdErr *e) {
+    char drive[3] = { r->stage[0] >= 'a' ? (char)(r->stage[0] - 32) : r->stage[0], ':', 0 };
+    for (int i = 0; i < f->list->count; i++) {
+        const DiskInfo *d = &f->list->disks[i];
+        for (int k = 0; k < d->n_parts; k++) {
+            const DiskPartInfo *p = &d->parts[k];
+            if (strcmp(p->mount, drive)) continue;
+            if (p == f->part) return wd_fail(e, "check", "The folder for the files is on the partition that changes.");
+            if (d->read_only || d->offline) return wd_can(DISK_NOT_READONLY, e);
+            if (d->health.level == DISK_HEALTH_FAILING) return wd_fail(e, "check", "The disk with the folder for the files is failing.");
+            if (p->locked) return wd_can(DISK_NOT_LOCKED, e);
+            WdPartRef at = { .number = p->number, .start = p->start, .length = p->length };
+            return wd_folder(d->number, &at, r->stage, true, e);
+        }
+    }
+    return wd_fail(e, "check", "The folder for the files isn't on a disk that Conqueror can examine.");
+}
+
+static bool folders_ready(const WdReq *r, const Facts *f, WdErr *e) {
+    for (int i = 0; i < r->n_folders; i++) if (!wd_folder(f->id.number, &r->part, r->folders[i], false, e)) return false;
+    if (r->op == DISK_OP_SPLIT && r->letter[0] && !r->letter[1] && !wd_letter_free(r->letter[0]))
+        return wd_fail(e, "check", "The drive letter %s: is in use.", r->letter);
+    return !r->stage[0] || stage_ready(r, f, e);
+}
 
 /* Reads the disks and applies all rules. A plan and its apply both start with it. NULL and *e when the operation must not run. */
 static Facts *examine(const WdReq *r, WdErr *e) {
@@ -521,10 +554,18 @@ static Facts *examine(const WdReq *r, WdErr *e) {
     /* the rules of the shared model, on what this process read */
     DiskSeg seg = { f->part, r->has_part ? r->part.start : r->offset, r->has_part ? r->part.length : r->size ? r->size : DISK_FREE_MIN, 0, 0 };
     bool in_disk = r->has_part || r->op == DISK_OP_CREATE || r->op == DISK_OP_RESTORE;
-    if (!wd_can(disk_can(f->disk, in_disk ? &seg : NULL, r->op), e)) goto bad;
+    DiskWhyNot why = disk_can(f->disk, in_disk ? &seg : NULL, r->op);
+    if (r->op == DISK_OP_REPAIR && why == DISK_NOT_BOOT) {
+        wd_fail(e, "check", "Windows runs from this partition, so Windows can repair it only at its next start. Conqueror doesn't order that.");
+        goto bad;
+    }
+    if (!wd_can(why, e)) goto bad;
     if (r->op != DISK_OP_RESUME) {
         DiskRequest q = { .op = r->op, .disk = f->disk, .part = f->part, .target = f->target_disk, .offset = r->offset, .size = r->size,
-                          .from = r->from, .full = r->full, .grow = r->grow };
+                          .from = r->from, .full = r->full, .grow = r->grow, .cluster = r->cluster, .n_folders = r->n_folders,
+                          .accept_loss = r->accept_loss };
+        memcpy(q.folders, r->folders, sizeof q.folders);
+        snprintf(q.stage, sizeof q.stage, "%s", r->stage);
         snprintf(q.fs, sizeof q.fs, "%s", r->fs);
         snprintf(q.label, sizeof q.label, "%s", r->label);
         snprintf(q.letter, sizeof q.letter, "%s", r->letter);
@@ -537,6 +578,7 @@ static Facts *examine(const WdReq *r, WdErr *e) {
     }
 
     read_journal(f);
+    bool journal = f->has_journal && r->op != DISK_OP_RESUME;
     if (r->op == DISK_OP_RESUME) {
         if (f->bad_journal) { wd_fail(e, "engine", "The journal of the interrupted job can't be read."); goto bad; }
         if (!f->has_journal) { wd_fail(e, "check", "No interrupted job is on this PC."); goto bad; }
@@ -548,11 +590,12 @@ static Facts *examine(const WdReq *r, WdErr *e) {
                 wd_fail(e, "identity", "Two disks have the GUID of the interrupted job. Disconnect the other one.");
                 goto bad;
             }
-    } else if (f->bad_journal || (f->has_journal && (r->op == DISK_OP_ALLOCATE || !strcmp(f->journal.guid, f->id.guid) ||
-                                                     (r->op == DISK_OP_CLONE && !strcmp(f->journal.guid, f->target.guid))))) {
+    } else if (f->bad_journal || (journal && (has_steps(r) || f->journal.kind == WD_JOURNAL_STAGE || !strcmp(f->journal.guid, f->id.guid) ||
+                                              (r->op == DISK_OP_CLONE && !strcmp(f->journal.guid, f->target.guid))))) {
         wd_fail(e, "busy", "An interrupted job has to continue first.");
         goto bad;
     }
+    if (!folders_ready(r, f, e)) goto bad;
     return f;
 bad:
     facts_free(f);
@@ -562,12 +605,13 @@ bad:
 /* label, letter and setup never use the engine; an MBR disk never does. */
 static bool is_native(const WdReq *r) {
     return r->op == DISK_OP_LABEL || r->op == DISK_OP_LETTER || r->op == DISK_OP_SETUP ||
-           (r->disk.style == DISK_MBR && (r->op == DISK_OP_FORMAT || r->op == DISK_OP_CREATE || r->op == DISK_OP_DELETE || r->op == DISK_OP_RESIZE));
+           (r->disk.style == DISK_MBR && (r->op == DISK_OP_FORMAT || r->op == DISK_OP_CREATE || r->op == DISK_OP_DELETE || r->op == DISK_OP_RESIZE ||
+                                          r->op == DISK_OP_REPAIR));
 }
 
 static bool is_long(const WdReq *r) {
     return r->op == DISK_OP_ALLOCATE || r->op == DISK_OP_RESUME || r->op == DISK_OP_CLONE || r->op == DISK_OP_BACKUP || r->op == DISK_OP_RESTORE ||
-           (r->op == DISK_OP_FORMAT && r->full);
+           (r->op == DISK_OP_FORMAT && r->full) || r->op > DISK_OP_RESUME;       /* move and all operations after it */
 }
 
 bool wd_battery_low(int *percent) {
@@ -595,7 +639,17 @@ static const wchar_t *program_of(const WdReq *r, WdErr *e) {
 
 static bool loses_data(const WdReq *r) {
     return r->op == DISK_OP_FORMAT || r->op == DISK_OP_DELETE || r->op == DISK_OP_SETUP || r->op == DISK_OP_CLONE ||
-           (r->op == DISK_OP_RESTORE && r->has_part);
+           (r->op == DISK_OP_RESTORE && r->has_part) || (r->op == DISK_OP_CONVERT_FS && r->accept_loss);
+}
+
+/* What the check that only reads found: the plan of a repair. */
+static void found_check(WdRun *run, WdVerdict v, const char *summary) {
+    char text[600];
+    if (v == WD_CLEAN) { wd_check(&run->checks, "errors", DISK_CHECK_OK, "Windows found no errors.", NULL); return; }
+    snprintf(text, sizeof text, "%s%s%s", v == WD_CLEANUP ? "The file system needs some work, but Windows found no errors."
+                                                          : "Windows found errors, or it can't check all of the partition while it is in use.",
+             summary[0] ? " " : "", summary);
+    wd_check(&run->checks, v == WD_CLEANUP ? "cleanup" : "errors", DISK_CHECK_WARN, text, "Start the repair.");
 }
 
 static bool native_plan(const WdReq *r, const Facts *f, WdRun *run, WdErr *e) {
@@ -641,6 +695,19 @@ static bool native_plan(const WdReq *r, const Facts *f, WdRun *run, WdErr *e) {
                              r->size > r->part.length ? r->size - r->part.length : r->part.length - r->size);
         break;
     }
+    case DISK_OP_REPAIR: {
+        if (!f->part->mount[0]) {
+            wd_check(&run->checks, "letter", DISK_CHECK_FAIL, "Windows can check a partition only when it has a drive letter.", "Give the partition a drive letter.");
+            break;
+        }
+        WdVerdict v = WD_NO_VERDICT;
+        WdDisk *d = wd_open(r->disk.number, false, e);
+        bool ok = d && wd_chkdsk(d, &f->id, &r->part, false, NULL, &S.cancel_dry, &v, e);
+        wd_close(d);
+        if (!ok) return false;
+        found_check(run, v, "");
+        break;
+    }
     case DISK_OP_SETUP:
         wd_step(&run->steps, &run->n_steps, "erase", 0, 0, 0, r->disk.size);
         wd_step(&run->steps, &run->n_steps, "create", 1, 1024 * 1024, 1024 * 1024, r->disk.size - 2 * 1024 * 1024);
@@ -653,6 +720,18 @@ static bool native_plan(const WdReq *r, const Facts *f, WdRun *run, WdErr *e) {
         wd_step(&run->steps, &run->n_steps, disk_op_word(r->op), part, r->has_part ? r->part.start : r->offset, r->has_part ? r->part.start : r->offset,
                 r->has_part ? r->part.length : r->size);
     return true;
+}
+
+/* The second part of the plan of a repair: chkdsk without /f. The caller holds the disk. */
+static void look_for_errors(const WdReq *r, const Facts *f, const wchar_t *exe, WdRun *run) {
+    WdRun look = { .op = r->op, .id = r->id, .dry = true, .req = r, .disk = &f->id };
+    WdPaths paths = { exe, S.journal, S.log };
+    wchar_t *cmd = wd_command_check(r, &paths, &f->id);
+    uint32_t code = 0;
+    if (engine_run(exe, cmd, NULL, &look, &code) && look.has_plan && !look.error.code && look.verdict != WD_NO_VERDICT) found_check(run, look.verdict, look.summary);
+    else wd_check(&run->checks, "errors", DISK_CHECK_FAIL, look.error.code ? look.error.text : "Windows didn't check the partition.", NULL);
+    free(cmd);
+    wd_run_free(&look);
 }
 
 static bool engine_plan(const WdReq *r, Facts *f, WdRun *run, WdErr *e) {
@@ -678,6 +757,7 @@ static bool engine_plan(const WdReq *r, Facts *f, WdRun *run, WdErr *e) {
     uint32_t code = 1;
     bool started = engine_run(exe, cmd, NULL, run, &code);
     free(cmd);
+    if (started && r->op == DISK_OP_REPAIR && run->has_dry_run && !run->error.code && !run->checks.failed && !S.cancel_dry) look_for_errors(r, f, exe, run);
     wd_close(held);
     wd_close(held_target);
     if (!started) { *e = run->error; return false; }
@@ -734,6 +814,7 @@ static void do_plan(const WdReq *r) {
                run.checks.json.s ? run.checks.json.s : "", run.steps.s ? run.steps.s : "");
         if (run.min) wd_put(&b, ",\"min\":%llu", (unsigned long long)run.min);
         if (run.max) wd_put(&b, ",\"max\":%llu", (unsigned long long)run.max);
+        if (run.files) wd_put(&b, ",\"files\":%llu,\"bytes\":%llu", (unsigned long long)run.files, (unsigned long long)run.bytes);
         wd_put(&b, "}");
         if (run.checks.json.bad || run.steps.bad || !wd_buf_ok(&b)) ok = wd_fail(&e, "engine", "The plan is too long.");
         if (ok && !S.plan) S.plan = calloc(1, sizeof *S.plan);
@@ -778,7 +859,7 @@ static void native_progress(void *user, const char *phase, uint64_t done, uint64
     emit(&b);
 }
 
-static bool native_job(const WdReq *r, const WdId *id, int job, WdErr *e) {
+static bool native_job(const WdReq *r, const WdId *id, int job, HANDLE lock, WdErr *e) {
     Native n = { job, r->op == DISK_OP_SETUP ? 3 : r->op == DISK_OP_CREATE ? 2 : 1, r->op == DISK_OP_SETUP ? 3 : r->op == DISK_OP_CREATE ? 2 : 1, UINT64_MAX };
     WdDisk *d = wd_open(r->disk.number, r->op != DISK_OP_LABEL && r->op != DISK_OP_LETTER, e);
     if (!d) return false;
@@ -786,11 +867,17 @@ static bool native_job(const WdReq *r, const WdId *id, int job, WdErr *e) {
     switch (r->op) {
     case DISK_OP_LABEL: ok = wd_label(d, id, &r->part, r->label, e); break;
     case DISK_OP_LETTER: ok = wd_letter(d, id, &r->part, r->letter, e); break;
-    case DISK_OP_FORMAT: ok = wd_format(d, id, &r->part, r->fs, r->label, r->full, native_progress, &n, e); break;
+    case DISK_OP_FORMAT: ok = wd_format(d, id, &r->part, r->fs, r->label, r->full, r->cluster, native_progress, &n, e); break;
     case DISK_OP_CREATE: ok = wd_create(d, id, r->offset, r->size, r->fs, r->label, r->letter, native_progress, &n, e); break;
     case DISK_OP_DELETE: ok = wd_delete(d, id, &r->part, e); break;
     case DISK_OP_RESIZE: ok = wd_resize(d, id, &r->part, r->size, e); break;
     case DISK_OP_SETUP: ok = wd_setup(d, id, r->style, r->fs, r->label, native_progress, &n, e); break;
+    case DISK_OP_REPAIR: {
+        WdVerdict v = WD_NO_VERDICT;
+        native_progress(&n, "repair", 0, 0);         /* chkdsk tells no progress that this process can read */
+        ok = wd_chkdsk(d, id, &r->part, true, lock, NULL, &v, e) && (v != WD_ERRORS || wd_fail(e, "engine", "Windows didn't repair the file system."));
+        break;
+    }
     default: wd_fail(e, "engine", "This operation has no code here."); break;
     }
     wd_close(d);
@@ -815,7 +902,7 @@ static void run_job(const WdReq *r, Facts *f, int id, HANDLE lock) {
     if (stopped_now(id)) return;                  /* a stop, or the end of the session, during the examination */
     uint64_t t0 = plat_ticks_ms();
     if (is_native(r)) {
-        if (native_job(r, &f->id, id, &e)) {
+        if (native_job(r, &f->id, id, lock, &e)) {
             WdBuf b = { 0 };
             wd_put(&b, "{\"event\":\"done\",\"id\":%d,\"seconds\":%llu}", id, (unsigned long long)((plat_ticks_ms() - t0) / 1000));
             emit_last(&b);
@@ -834,6 +921,12 @@ static void run_job(const WdReq *r, Facts *f, int id, HANDLE lock) {
         if (ok) f->target = *now;
         free(now);
         if (!ok) { wd_close(held); wd_close(target); job_error(id, &e); return; }
+    }
+    /* chkdsk and convert take the volume away from all programs. A program with open files must stop the job, as for a format. */
+    if ((r->op == DISK_OP_REPAIR || (r->op == DISK_OP_CONVERT_FS && !r->stage[0])) && !wd_quiet(held, &f->id, &r->part, &e)) {
+        wd_close(held);
+        job_error(id, &e);
+        return;
     }
     if (stopped_now(id)) { wd_close(held); wd_close(target); return; }
     WdPaths paths = { exe, S.journal, S.log };
@@ -921,7 +1014,7 @@ static void do_status(int id) {
         if (f) read_journal(f);
         if (f && f->has_journal)
             wd_put(&b, "{\"op\":\"%s\",\"disk\":%d,\"part\":null,\"done\":%llu,\"total\":%llu,\"error\":\"interrupted\"}",
-                   f->journal.kind == WD_JOURNAL_ALLOC ? "allocate" : "resume", f->journal.disk, (unsigned long long)f->journal.done,
+                   disk_op_word(f->journal.op), f->journal.disk, (unsigned long long)f->journal.done,
                    (unsigned long long)f->journal.total);
         else if (f && f->bad_journal) wd_put(&b, "{\"op\":\"resume\",\"disk\":null,\"part\":null,\"done\":0,\"total\":0,\"error\":\"unreadable\"}");
         else wd_put(&b, "null");
@@ -1028,7 +1121,7 @@ static bool on_request(const char *line) {
 static void send_ready(void) {
     WdBuf b = { 0 };
     wd_put(&b, "{\"event\":\"ready\",\"v\":1,\"engine\":\"disk-manage 0.6.6\",\"ops\":[\"label\",\"letter\",\"setup\",\"format\",\"create\",\"delete\",\"resize\"");
-    if (S.have_partmove) wd_put(&b, ",\"allocate\",\"backup\",\"restore\"");
+    if (S.have_partmove) wd_put(&b, ",\"allocate\",\"backup\",\"restore\",\"move\",\"split\",\"merge\",\"cluster\",\"convert\",\"convert_fs\",\"repair\"");
     if (S.have_ssdclone) wd_put(&b, ",\"clone\"");
     wd_put(&b, "]}");
     emit(&b);

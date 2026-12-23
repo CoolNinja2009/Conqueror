@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::dev::{Facts, Mount, Sys, WriteDev};
-use super::session::{Found, Host};
+use super::session::{Area, Found, Host};
 use crate::dev::{read_exact_at, Dev, FileDev};
 use crate::job::Fail;
 
@@ -115,10 +115,10 @@ impl Host for FilesHost {
     fn hold(&self, path: &str) -> Result<Box<dyn Any + Send>, Fail> {
         Ok(Box::new(File::open(path)?))
     }
-    fn stuck(&self, _: &str, _: Option<(u64, u64)>) -> Result<Vec<String>, Fail> {
+    fn stuck(&self, _: &str, _: &Area) -> Result<Vec<String>, Fail> {
         Ok(Vec::new())
     }
-    fn release(&self, _: &str, _: Option<(u64, u64)>) -> Result<(), Fail> {
+    fn release(&self, _: &str, _: &Area) -> Result<(), Fail> {
         Ok(())
     }
     fn lock(&self) -> Result<Box<dyn Any + Send>, Fail> {

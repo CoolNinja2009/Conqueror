@@ -226,6 +226,25 @@ TEST(targets) {
     write_ask_free(&a);
 }
 
+/* More partitions than the model has places for: a clone without the last ones would be wrong in silence. */
+TEST(too_many_partitions) {
+    static DiskPartInfo many[WRITE_PARTS + 1];
+    WriteAsk a;
+    char why[300];
+    DiskInfo s = disk(1, 200 * GIB), t = disk(3, 500 * GIB);
+    for (int i = 0; i <= WRITE_PARTS; i++) many[i] = part(i + 1, MIB + (uint64_t)i * GIB, GIB, "NTFS", MIB);
+    s.parts = many;
+    for (int n = WRITE_PARTS; n <= WRITE_PARTS + 1; n++) {
+        s.n_parts = n;
+        write_ask_init(&a, WRITE_CLONE);
+        write_ask_disk(&a, &s, 0);
+        write_target(&a, &t, true);
+        CHECK(write_ask_wrong(&a, why, sizeof why) == (n > WRITE_PARTS));
+        CHECK(n <= WRITE_PARTS || strstr(why, "more than 128 partitions"));
+        write_ask_free(&a);
+    }
+}
+
 TEST(images) {
     ImageInfo i = { 0 };
     WriteAsk a;
@@ -304,13 +323,135 @@ TEST(plan_and_end) {
     write_ask_free(&a);
 }
 
+static void row(WriteAsk *a, const char *text) { JsonNode *o = json_parse(text, strlen(text)); CHECK(o != NULL); write_values_row(a, o); json_free(o); }
+static bool json_has(const WriteAsk *a, const char *want) {
+    char *s = write_ask_json(a);
+    JsonNode *o = s ? json_parse(s, strlen(s)) : NULL;
+    bool ok = o && strstr(s, want);
+    if (!ok) printf("  is: %s\n  want: %s\n", s ? s : "NULL", want);
+    json_free(o);
+    free(s);
+    return ok;
+}
+#define T_FILES "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"
+
+TEST(edits) {
+    static WriteAsk a;
+    char why[200];
+    DiskInfo d = disk(3, 100 * GIB);
+    d.parts = parts;
+    d.n_parts = 1;
+    parts[0] = part(1, MIB, 50 * GIB, "NTFS", GIB);
+    snprintf(parts[0].type, sizeof parts[0].type, T_FILES);
+    write_ask_edit(&a, WRITE_EDIT, &d, 1);
+    CHECK(a.n_targets == 1 && !a.edit.known && a.into == 1);
+    row(&a, "{\"area\":\"entry\",\"n\":1,\"first\":4096,\"type\":\"x\",\"flags\":\"0x0\",\"name\":\"other\"}");
+    CHECK(!a.edit.known);
+    row(&a, "{\"area\":\"entry\",\"n\":3,\"first\":2048,\"type\":\"" T_FILES "\",\"flags\":\"0xd000000000000001\",\"name\":\"Data\"}");
+    CHECK(a.edit.known && a.edit.was.hidden && a.edit.was.read_only && a.edit.was.required && !a.edit.was.active);
+    CHECK_STR(a.edit.now.name, "Data");
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "different"));
+    a.edit.now.read_only = a.edit.now.required = a.edit.now.hidden = false;
+    CHECK(!write_ask_wrong(&a, why, sizeof why));
+    CHECK(json_has(&a, "\"edits\":[{\"number\":1,\"start\":1048576,\"hidden\":false,\"attributes\":{\"set\":[],\"clear\":[\"read_only\",\"required\"]}}]}"));
+    a.edit.now = a.edit.was;
+    snprintf(a.edit.now.name, sizeof a.edit.now.name, "A \"b\"");
+    a.edit.new_guid = true;
+    snprintf(a.edit.now.type, sizeof a.edit.now.type, "DE94BBA4-06D1-4D40-A16A-BFD50179D6AC");
+    CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "\"type\":\"DE94BBA4-06D1-4D40-A16A-BFD50179D6AC\",\"name\":\"A \\\"b\\\"\",\"guid\":\"new\"}]"));
+    snprintf(a.edit.now.type, sizeof a.edit.now.type, "0x07");
+    CHECK(write_ask_wrong(&a, why, sizeof why));
+    CHECK(!strstr(why, "0x07"));
+
+    d.style = DISK_MBR;
+    d.guid[0] = 0;
+    snprintf(parts[0].type, sizeof parts[0].type, "0x17");
+    write_ask_edit(&a, WRITE_EDIT, &d, 1);
+    row(&a, "{\"area\":\"entry\",\"n\":1,\"first\":2048,\"type\":\"0x17\",\"flags\":\"0x80\",\"name\":\"\"}");
+    CHECK(a.edit.known && a.edit.mbr && a.edit.was.hidden && a.edit.was.active);
+    a.edit.now.hidden = a.edit.now.active = false;
+    CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "{\"number\":1,\"start\":1048576,\"active\":false,\"hidden\":false}"));
+    snprintf(a.edit.now.type, sizeof a.edit.now.type, "0x07");
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "not both"));
+    CHECK(!write_after(&a));
+
+    write_ask_edit(&a, WRITE_SERIAL, &d, 1);
+    CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "\"op\":\"serial\"") && json_has(&a, "\"number\":1,\"start\":1048576,\"serial\":\"new\"}"));
+    snprintf(a.edit.serial, sizeof a.edit.serial, "1A2B-3C4D");
+    CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "\"serial\":\"1A2B-3C4D\"}"));
+    snprintf(a.edit.serial, sizeof a.edit.serial, "1A2B-3C4");
+    CHECK(write_ask_wrong(&a, why, sizeof why));
+    snprintf(a.edit.serial, sizeof a.edit.serial, "\"1234567");
+    CHECK(write_ask_wrong(&a, why, sizeof why));
+
+    write_ask_edit(&a, WRITE_FAT32, &d, 1);
+    snprintf(a.edit.label, sizeof a.edit.label, "PHOTOS");
+    a.edit.cluster = 32768;
+    CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "\"op\":\"format_fat32\"") && json_has(&a, "\"number\":1,\"start\":1048576,\"cluster\":32768,\"full\":false,\"label\":\"PHOTOS\"}"));
+
+    write_ask_edit(&a, WRITE_CLEAR, &d, 0);
+    CHECK(json_has(&a, "\"op\":\"clear\"") && json_has(&a, "\"style\":\"gpt\"}"));
+    a.edit.none = true;
+    CHECK(json_has(&a, "\"style\":\"none\"}"));
+    DiskInfo e = disk(4, 200 * GIB);
+    write_target(&a, &e, true);
+    CHECK(a.n_targets == 2);                                /* more than one disk in one job */
+    DiskInfo *after = write_after(&a);
+    CHECK(after && after->n_parts == 0);
+    disk_info_free(after);
+
+    write_ask_edit(&a, WRITE_LAYOUT, &d, 0);
+    write_target(&a, &e, true);
+    CHECK(a.n_targets == 2 && json_has(&a, "\"style\":\"gpt\",\"parts\":[{\"type\":\"data\",\"fs\":\"fat32\"}]}"));
+    a.edit.layout = LAYOUT_EQUAL;
+    a.edit.count = 3;
+    a.edit.mbr = true;
+    snprintf(a.edit.label, sizeof a.edit.label, "LONGLABEL12");
+    CHECK(json_has(&a, "\"label\":\"LONGLABEL1\"},{\"type\":\"data\",\"fs\":\"fat32\",\"label\":\"LONGLABEL2\"},{\"type\":\"data\",\"fs\":\"fat32\",\"label\":\"LONGLABEL3\"}]}"));
+    a.edit.count = 5;
+    CHECK(write_ask_wrong(&a, why, sizeof why));
+    a.edit.layout = LAYOUT_START;
+    a.edit.plain = true;
+    CHECK(json_has(&a, "\"parts\":[{\"size\":536870912,\"type\":\"efi\",\"fs\":\"fat32\"},{\"type\":\"data\"}]}"));
+    static WritePlan p;
+    static const char plan[] = "{\"write\":4,\"can_apply\":true,\"battery\":-1,\"plan\":{\"loses_data\":true,\"min\":0,\"steps\":[],\"checks\":[],\"parts\":["
+        "{\"target\":0,\"from\":0,\"number\":1,\"start\":1048576,\"length\":536870912,\"min\":0},{\"target\":0,\"from\":0,\"number\":2,\"start\":537919488,\"length\":1073741824,\"min\":0},"
+        "{\"target\":1,\"from\":0,\"number\":1,\"start\":1048576,\"length\":536870912,\"min\":0}]}}";
+    JsonNode *o = json_parse(plan, sizeof plan - 1);
+    CHECK(write_plan_read(&p, &a, o) && p.can_apply && p.loses_data && p.number == 4);
+    json_free(o);
+    after = write_after(&a);
+    CHECK(after && after->n_parts == 2 && after->parts[1].start == 537919488);
+    disk_info_free(after);
+    a.edit.layout = LAYOUT_SAVED;
+    CHECK(write_ask_wrong(&a, why, sizeof why));
+    snprintf(a.file, sizeof a.file, "C:\\t.json");
+    CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "],\"from_table\":\"C:\\\\t.json\"}"));
+    WriteEnd end;
+    static const char done[] = "{\"seconds\":3,\"result\":{\"written\":5,\"checked\":true,\"bad\":[],\"targets\":[{\"path\":\"x\"},{\"path\":\"y\"}]}}";
+    o = json_parse(done, sizeof done - 1);
+    write_end_read(&end, &a, o);
+    write_end_text(&end, &a, why, sizeof why);
+    CHECK_STR(why, "2 disks are ready.");
+    json_free(o);
+    int n = 0;
+    const char *type, *name;
+    while (write_type_at(n, true, &type, &name)) { CHECK(write_type_ok(type, true) && write_type_name(type)); n++; }
+    CHECK(n == 7);
+    for (n = 0; write_type_at(n, false, &type, &name); n++) CHECK(write_type_ok(type, false) && write_type_name(type));
+    CHECK(n == 6 && !write_type_name("0x99"));
+    write_ask_free(&a);
+}
+
 int main(void) {
+    RUN(edits);
     RUN(layout);
     RUN(drag);
     RUN(one_partition);
     RUN(saved_table);
     RUN(no_table);
     RUN(targets);
+    RUN(too_many_partitions);
     RUN(images);
     RUN(plan_and_end);
     return TEST_EXIT();

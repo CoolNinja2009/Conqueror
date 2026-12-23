@@ -194,6 +194,71 @@ fn a_volume_stands_for_a_partition() {
     assert_eq!(ask("image_make", json!({"source": source, "target": {"path": t.path("b.cqimg")}})).code(), "protocol");
 }
 
+/// Windows counts the partitions of an MBR without its empty entries, so its number 2 can be the entry 3. The request tells where each is.
+#[test]
+fn the_numbers_of_the_caller_name_partitions_by_their_start() {
+    let mut data = empty_disk(8192);
+    common::parts::mbr_entry(&mut data, 462, 0, 0x83, 2048, 2048); // entry 2
+    common::parts::mbr_entry(&mut data, 478, 0, 0x83, 4096, 2048); // entry 3
+    data[2048 * 512..][..5].copy_from_slice(b"first");
+    data[4096 * 512..][..6].copy_from_slice(b"second");
+    let t = Tmp::new();
+    let raw = t.write("disk.img", &data);
+    let volume = t.write("shadow.img", &[7; 2048 * 512]);
+    let mut source = disk(&raw, 512);
+    source["numbers"] = json!([{"number": 1, "start": 2048 * 512}, {"number": 2, "start": 4096 * 512}]);
+    source["parts"] = json!([2]);
+    ask("image_make", json!({"source": source, "target": {"path": t.path("a.cqimg")}, "mode": "all"})).done();
+    let back = image_common::read_image(&t.path("a.cqimg"), None);
+    assert!(back[4096 * 512..].starts_with(b"second") && back[2048 * 512..].starts_with(&[0; 5]));
+    // a snapshot stands for the same partition
+    source["volumes"] = json!([{"number": 2, "path": volume}]);
+    ask("image_make", json!({"source": source, "target": {"path": t.path("b.cqimg")}, "mode": "all"})).done();
+    let back = image_common::read_image(&t.path("b.cqimg"), None);
+    assert!(back[4096 * 512..][..2048 * 512].iter().all(|b| *b == 7) && back[2048 * 512..].starts_with(&[0; 5]));
+    // a number with another start ends the job, and no image stays
+    source["numbers"] = json!([{"number": 1, "start": 2048 * 512}, {"number": 2, "start": 6144 * 512}]);
+    assert_eq!(ask("image_make", json!({"source": source, "target": {"path": t.path("c.cqimg")}})).code(), "identity");
+    source["numbers"] = json!([{"number": 1, "start": 2048 * 512}]);
+    assert_eq!(ask("image_make", json!({"source": source, "target": {"path": t.path("c.cqimg")}})).code(), "identity");
+    assert!(!Path::new(&t.path("c.cqimg")).exists());
+}
+
+/// The bitmap of an NTFS volume with changes in its log can miss clusters of files: all its bytes go into the image.
+#[test]
+fn an_ntfs_with_changes_in_its_log_goes_over_in_full() {
+    let mark = b"these bytes are in a cluster that the bitmap calls free";
+    let t = Tmp::new();
+    for (name, clean, snapshot, comes) in [("closed", true, false, false), ("log", false, false, true), ("snapshot", false, true, false)] {
+        let mut data = ntfs::with_log(0, clean);
+        let used = common::used(&*conqueror_disk::fs::open(common::Patched::new(data.clone())).unwrap());
+        // the partition starts where these free clusters are one block of the image, from 4 MiB
+        let (first, start) = (704u64, 2560usize);
+        assert!(!used.iter().any(|u| u.0 < first + 256 && first < u.0 + u.1));
+        let place = (4 << 20) + 5000;
+        data[first as usize * 4096 + 5000..][..mark.len()].copy_from_slice(mark);
+        let volume = t.write(&format!("{name}.shadow"), &data);
+        let mut whole = empty_disk(start + data.len() / 512);
+        common::parts::mbr_entry(&mut whole, 446, 0, 0x07, start as u32, (data.len() / 512) as u32);
+        whole[start * 512..].copy_from_slice(&data);
+        let raw = t.write(&format!("{name}.img"), &whole);
+        let mut source = disk(&raw, 512);
+        if snapshot {
+            source["volumes"] = json!([{"number": 1, "path": volume}]);
+        }
+        let out = t.path(&format!("{name}.cqimg"));
+        ask("image_make", json!({"source": source, "target": {"path": out}})).done();
+        let back = image_common::read_image(&out, None);
+        assert_eq!(back[place..].starts_with(mark), comes, "{name}");
+        if !snapshot {
+            // a compact virtual disk leaves out the same blocks
+            let small = t.path(&format!("{name}.small.img"));
+            ask("vdisk_compact", json!({"image": {"path": raw}, "target": small})).done();
+            assert_eq!(std::fs::read(&small).unwrap()[place..].starts_with(mark), comes, "{name}");
+        }
+    }
+}
+
 #[test]
 fn hostile_names_stay_in_the_folder() {
     use conqueror_disk::image::browse::safe_name;

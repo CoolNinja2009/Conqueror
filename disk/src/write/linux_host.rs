@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use super::dev::Sys;
 use super::linux::{btrfs_devices, class_name, disk_name, flags, number, of_the_system, partitions, under, Linux};
-use super::session::{Found, Host};
+use super::session::{Area, Found, Host};
 use crate::job::Fail;
 use crate::sys::{serials, sys_text};
 
@@ -48,14 +48,21 @@ fn loop_serial(dir: &Path) -> Option<String> {
     m.is_file().then(|| format!("{:x}-{:x}", m.dev(), m.ino()))
 }
 
-/// The partitions of a disk with bytes in the range. Without a range: all of them, and the disk itself.
-fn in_range(name: &str, range: Option<(u64, u64)>) -> (BTreeSet<String>, BTreeSet<String>) {
+/// The partitions of a disk that the job takes, and the ones that must not be in use. The disk itself is one of them: a file system without
+/// a partition table is on it.
+fn in_area(name: &str, parts: Vec<(String, u64, u64)>, area: &Area) -> (BTreeSet<String>, BTreeSet<String>) {
     let (mut mine, mut rest) = (BTreeSet::new(), BTreeSet::new());
-    for (part, start, length) in partitions(name) {
-        let hit = range.is_none_or(|r| start < r.0.saturating_add(r.1) && r.0 < start + length);
-        if hit { mine.insert(part) } else { rest.insert(part) };
+    let (ranges, whole) = match area {
+        Area::Disk => (vec![(0, u64::MAX)], true),
+        Area::Part(at, length) => (vec![(*at, *length)], false),
+        // no program can have both: Linux refuses the mount of a disk while a partition of it is mounted
+        Area::Shared(list) => (list.clone(), true),
+    };
+    for (part, start, length) in parts {
+        let hit = ranges.iter().any(|r| start < r.0.saturating_add(r.1) && r.0 < start.saturating_add(length));
+        if hit { mine.insert(part) } else if !matches!(area, Area::Shared(_)) { rest.insert(part) } else { false };
     }
-    if range.is_none() { mine.insert(name.to_string()) } else { rest.insert(name.to_string()) };
+    if whole { mine.insert(name.to_string()) } else { rest.insert(name.to_string()) };
     (mine, rest)
 }
 
@@ -140,8 +147,9 @@ impl Host for LinuxHost {
         Ok(Box::new(flags(path, false, libc::O_NONBLOCK | libc::O_NOFOLLOW)?))
     }
 
-    fn stuck(&self, path: &str, range: Option<(u64, u64)>) -> Result<Vec<String>, Fail> {
-        let (mine, rest) = in_range(disk_name(path)?, range);
+    fn stuck(&self, path: &str, area: &Area) -> Result<Vec<String>, Fail> {
+        let name = disk_name(path)?;
+        let (mine, rest) = in_area(name, partitions(name), area);
         let mut list: Vec<String> = mine.iter().chain(&rest).filter(|d| holders(d)).map(|d| format!("/dev/{d}")).collect();
         for d in rest.iter().filter(|d| !holders(d)) {
             if !users_of(&BTreeSet::from([d.clone()]))?.is_empty() {
@@ -151,8 +159,9 @@ impl Host for LinuxHost {
         Ok(list)
     }
 
-    fn release(&self, path: &str, range: Option<(u64, u64)>) -> Result<(), Fail> {
-        let (mine, _) = in_range(disk_name(path)?, range);
+    fn release(&self, path: &str, area: &Area) -> Result<(), Fail> {
+        let name = disk_name(path)?;
+        let (mine, _) = in_area(name, partitions(name), area);
         let points = users_of(&mine)?;
         if points.iter().any(|p| of_the_system(p)) {
             return Err(Fail::new("check", "The running system uses the target."));
@@ -246,6 +255,17 @@ mod tests {
         assert_eq!(list, ["/mnt/b", "/run/media/me/My disk/in", "/run/media/me/My disk"]);
     }
 
+    #[test]
+    fn the_area_of_a_job() {
+        let parts = || vec![("sdb1".to_string(), 1 << 20, 1 << 20), ("sdb2".to_string(), 2 << 20, 1 << 20), ("sdb3".to_string(), 3 << 20, 1 << 20)];
+        let names = |s: &BTreeSet<String>| s.iter().cloned().collect::<Vec<_>>().join(" ");
+        let of = |a: Area| { let (m, r) = in_area("sdb", parts(), &a); (names(&m), names(&r)) };
+        assert_eq!(of(Area::Disk), ("sdb sdb1 sdb2 sdb3".into(), "".into()));
+        assert_eq!(of(Area::Part(2 << 20, 1 << 20)), ("sdb2".into(), "sdb sdb1 sdb3".into()));
+        assert_eq!(of(Area::Shared(vec![(1 << 20, 1 << 20), (3 << 20, 512)])), ("sdb sdb1 sdb3".into(), "".into()));
+        assert_eq!(in_area("sdb", Vec::new(), &Area::Shared(vec![(0, 1 << 30)])).0.len(), 1);
+    }
+
     /// Only /sys and /proc: no device opens.
     #[test]
     fn the_disks_of_this_pc() {
@@ -259,7 +279,7 @@ mod tests {
             let name = disk_name(&d.path).unwrap();
             assert!(d.size > 0 && !LinuxHost.stamp(&d.path).is_empty());
             if all.contains(name) {
-                let points = users_of(&in_range(name, None).0).unwrap();
+                let points = users_of(&in_area(name, partitions(name), &Area::Disk).0).unwrap();
                 assert!(points.iter().any(|p| of_the_system(p)), "{}: {points:?}", d.path);
             }
         }

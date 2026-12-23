@@ -1,0 +1,274 @@
+Stop a file job at each step, and prove that its journal is whole.
+
+A stop had no effect on split, merge, recluster and fsconvert. They now stop before each step, before each file and
+between two blocks of a file, and a resume continues there. Their journals end with a last line, and a journal without
+that line is refused. The removal of a journal tries again when another program has the file open.
+
+diff --git a/src/fmove.rs b/src/fmove.rs
+index 15f6bd9..ddd13ae 100644
+--- a/src/fmove.rs
++++ b/src/fmove.rs
+@@ -148,6 +148,7 @@ pub fn move_tree(
+     fs.mkdir(dst)?;
+     let mut done = Tally::default();
+     for e in &entries {
++        crate::stop::check(true)?; // between two files: resume walks what is left
+         let s = join(src, &e.rel);
+         let d = join(dst, &e.rel);
+         match e.kind {
+diff --git a/src/fsconvert.rs b/src/fsconvert.rs
+index 7d6a555..22754c8 100644
+--- a/src/fsconvert.rs
++++ b/src/fsconvert.rs
+@@ -572,10 +572,12 @@ impl FcJournal {
+         for (i, d) in self.drops.iter().enumerate() {
+             let _ = writeln!(s, "d{i}={}", hex(d));
+         }
++        s.push_str(crate::engine::JOURNAL_END);
+         s
+     }
+ 
+     pub fn from_text(text: &str) -> Result<FcJournal, String> {
++        let text = crate::engine::whole_journal(text)?;
+         let mut proof = None;
+         let (mut disk, mut disk_guid, mut stage, mut stage_id, mut moved, mut done, mut nsteps, mut ndrops) =
+             (None, None, None, None, None, None, None, None);
+@@ -691,6 +693,7 @@ pub fn fc_run<S: FcStore, O: FcOps>(
+     }
+     fc_validate(&j, &ops.layout()?)?;
+     while j.done < j.steps.len() {
++        crate::stop::check(true)?;
+         let n = j.done as u64 + 1;
+         if crash.step == Some(n) {
+             return Err(crate::engine::SIMULATED_CRASH.into());
+@@ -1138,6 +1141,33 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn fc_stops_anywhere_and_resumes() {
++        let stage = "Q:\\fc\\s";
++        let mut n = 0;
++        loop {
++            let mut store = MemStore { saved: Vec::new(), removed: false };
++            let mut ops = WorldOps { w: World::new() };
++            let j = fc_journal(&ops.w, stage, 0);
++            crate::stop::after(Some(n));
++            let r = fc_run(&mut store, &mut ops, j.clone(), FcCrash::default(), &mut |_, _| {}, &mut |_, _| {});
++            crate::stop::after(None);
++            if r.is_ok() {
++                break;
++            }
++            assert_eq!(r.unwrap_err(), crate::stop::RESUMABLE);
++            let last = store.saved.last().cloned().unwrap_or(j.clone());
++            fc_run(&mut store, &mut ops, last, FcCrash::default(), &mut |_, _| {}, &mut |_, _| {}).unwrap();
++            let root = format!("V{}", ops.w.part);
++            assert!(ops.w.src.nodes.contains_key(&format!("{root}\\keep.txt")) && ops.w.src.nodes.contains_key(&format!("{root}\\sub\\j.txt")));
++            assert!(store.removed && !ops.w.src.nodes.contains_key(stage));
++            let text = j.to_text();
++            assert!((0..text.len()).all(|k| FcJournal::from_text(&text[..k]).is_err()));
++            n += 1;
++        }
++        assert!(n > 4, "the file moves have safe points too: {n}");
++    }
++
+     #[test]
+     fn fc_keep_marker_until_completion_is_durable() {
+         struct FailOnDone(Option<FcJournal>);
+diff --git a/src/main.rs b/src/main.rs
+index 7c84a64..5b40071 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -2391,7 +2391,7 @@ impl splitmerge::SmStore for FileSmJournal<'_> {
+         write_journal(self.0, &j.to_text())
+     }
+     fn remove(&mut self) -> Result<(), String> {
+-        std::fs::remove_file(self.0).map_err(|e| format!("remove journal: {e}"))
++        remove_journal(self.0)
+     }
+ }
+ 
+@@ -2955,7 +2955,7 @@ impl recluster::Store for FileRcJournal<'_> {
+         write_journal(self.0, &j.to_text())
+     }
+     fn remove(&mut self) -> Result<(), String> {
+-        std::fs::remove_file(self.0).map_err(|e| format!("remove journal: {e}"))
++        remove_journal(self.0)
+     }
+ }
+ 
+@@ -7976,7 +7976,7 @@ impl preos::Store for FilePreosJournal<'_> {
+     }
+ 
+     fn remove(&mut self) -> Result<(), String> {
+-        std::fs::remove_file(self.0).map_err(|e| format!("remove journal: {e}"))
++        remove_journal(self.0)
+     }
+ }
+ 
+@@ -9758,7 +9758,7 @@ impl fsconvert::FcStore for FileFcJournal<'_> {
+         write_journal(self.0, &j.to_text())
+     }
+     fn remove(&mut self) -> Result<(), String> {
+-        std::fs::remove_file(self.0).map_err(|e| format!("remove journal: {e}"))
++        remove_journal(self.0)
+     }
+ }
+ 
+diff --git a/src/recluster.rs b/src/recluster.rs
+index e247b02..9c2c84e 100644
+--- a/src/recluster.rs
++++ b/src/recluster.rs
+@@ -260,10 +260,12 @@ impl Journal {
+         for (i, st) in self.steps.iter().enumerate() {
+             let _ = writeln!(s, "s{i}={}", step_text(st));
+         }
++        s.push_str(crate::engine::JOURNAL_END);
+         s
+     }
+ 
+     pub fn from_text(text: &str) -> Result<Journal, String> {
++        let text = crate::engine::whole_journal(text)?;
+         let mut proof = None;
+         let (mut disk, mut disk_guid, mut stage, mut stage_id, mut moved, mut done, mut nsteps) = (None, None, None, None, None, None, None);
+         let mut raw: Vec<(usize, String)> = Vec::new();
+@@ -369,6 +371,7 @@ pub fn run<S: Store, O: Ops>(
+     }
+     validate(&j, &ops.layout()?)?;
+     while j.done < j.steps.len() {
++        crate::stop::check(true)?;
+         let n = j.done as u64 + 1;
+         if crash.step == Some(n) {
+             return Err(crate::engine::SIMULATED_CRASH.into());
+@@ -719,6 +722,33 @@ mod tests {
+         assert!(k > 2);
+     }
+ 
++    #[test]
++    fn stops_anywhere_and_resumes() {
++        let base = world();
++        let mut want = base.clone();
++        run(&mut Store::default(), &mut want, journal(), Crash::default(), &mut |_, _| {}, &mut |_, _| {}).unwrap();
++        let mut n = 0;
++        loop {
++            let (mut w, mut st) = (base.clone(), Store::default());
++            crate::stop::after(Some(n));
++            let r = run(&mut st, &mut w, journal(), Crash::default(), &mut |_, _| {}, &mut |_, _| {});
++            crate::stop::after(None);
++            assert_no_loss(&w);
++            if r.is_ok() {
++                break;
++            }
++            assert_eq!(r.unwrap_err(), crate::stop::RESUMABLE);
++            let j = st.saved.clone().unwrap_or_else(journal);
++            run(&mut st, &mut w, j, Crash::default(), &mut |_, _| {}, &mut |_, _| {}).unwrap();
++            assert!(st.removed);
++            assert_eq!(w.fs.nodes, want.fs.nodes, "n={n}");
++            n += 1;
++        }
++        assert!(n > 6, "the file moves have safe points too: {n}");
++        let text = journal().to_text();
++        assert!((0..text.len()).all(|k| Journal::from_text(&text[..k]).is_err()));
++    }
++
+     #[test]
+     fn format_refuses_a_damaged_stage() {
+         // stage holds only part of the tally when Format runs: refuse
+diff --git a/src/splitmerge.rs b/src/splitmerge.rs
+index 67c4b8a..774cda2 100644
+--- a/src/splitmerge.rs
++++ b/src/splitmerge.rs
+@@ -365,10 +365,12 @@ impl SmJournal {
+         for (i, st) in self.steps.iter().enumerate() {
+             let _ = writeln!(s, "s{i}={}", step_text(st));
+         }
++        s.push_str(crate::engine::JOURNAL_END);
+         s
+     }
+ 
+     pub fn from_text(text: &str) -> Result<SmJournal, String> {
++        let text = crate::engine::whole_journal(text)?;
+         let (mut kind, mut disk, mut disk_guid, mut done, mut nsteps) = (None, None, None, None, None);
+         let mut raw: Vec<(usize, String)> = Vec::new();
+         for line in text.lines() {
+@@ -525,6 +527,7 @@ pub fn run<S: SmStore, O: Ops>(
+     }
+     validate(&j, &ops.layout()?)?;
+     while j.done < j.steps.len() {
++        crate::stop::check(true)?;
+         let n = j.done as u64 + 1;
+         if crash.step == Some(n) {
+             return Err(crate::engine::SIMULATED_CRASH.into());
+@@ -958,6 +961,40 @@ mod tests {
+         crash_everywhere(&p, &w, &|w| assert_eq!(w.l.parts[0].length, 60 * GIB));
+     }
+ 
++    /// A stop at any safe point, then a resume from the last saved journal: the same end as
++    /// without the stop. And a journal that lost its end is refused.
++    #[test]
++    fn stops_anywhere_and_resumes() {
++        let w = world();
++        for p in [
++            plan_split(&w.l, 1, &[photos()], 0, 4096, g(3), "P", None),
++            plan_merge(&w.l, 1, 2, "_merged_B", 30 * GIB, Tally { files: 2, bytes: 9001 }, 4096),
++        ] {
++            let mut want = w.clone();
++            run(&mut Store::default(), &mut want, journal(&p), Crash::default(), &mut |_, _| {}, &mut |_, _| {}).unwrap();
++            let mut n = 0;
++            loop {
++                let (mut w, mut st) = (w.clone(), Store::default());
++                crate::stop::after(Some(n));
++                let r = run(&mut st, &mut w, journal(&p), Crash::default(), &mut |_, _| {}, &mut |_, _| {});
++                crate::stop::after(None);
++                if r.is_ok() {
++                    break;
++                }
++                assert_eq!(r.unwrap_err(), crate::stop::RESUMABLE);
++                assert!(!st.removed);
++                let j = st.saved.clone().unwrap_or_else(|| journal(&p));
++                run(&mut st, &mut w, j, Crash::default(), &mut |_, _| {}, &mut |_, _| {}).unwrap();
++                assert!(st.removed);
++                assert_eq!(w.fs.nodes, want.fs.nodes, "n={n}");
++                n += 1;
++            }
++            assert!(n > p.steps.len() as u64, "the file moves have safe points too: {n}");
++            let text = journal(&p).to_text();
++            assert!((0..text.len()).all(|k| SmJournal::from_text(&text[..k]).is_err()));
++        }
++    }
++
+     /// A split plan the --preos rewrite produces: resize + create on the host,
+     /// the folders deferred to the reserve step's file list.
+     fn preos_plan() -> (Plan, Guid) {
+diff --git a/src/stage.rs b/src/stage.rs
+index 77f4777..aec3cf2 100644
+--- a/src/stage.rs
++++ b/src/stage.rs
+@@ -30,6 +30,7 @@ pub fn digest(fs: &dyn Fs, root: &str, skip: &[&str], destination: Option<&str>)
+     entries.sort_by(|a, b| a.rel.cmp(&b.rel));
+     let mut hash = Sha256::default();
+     for e in entries {
++        crate::stop::check(true)?; // the proof only reads
+         if let Some(dst) = destination {
+             if !fs.carries(&e, &fmove::join(dst, &e.rel)) {
+                 continue;
+diff --git a/src/winfs.rs b/src/winfs.rs
+index 2b8fd5d..b512e20 100644
+--- a/src/winfs.rs
++++ b/src/winfs.rs
+@@ -423,6 +423,7 @@ fn stream(s: &H, d: &H, src: &str, dst: &str) -> Result<Streams, String> {
+         if n == 0 {
+             break;
+         }
++        partmove::stop::check(true)?; // resume removes the partial copy and starts this file again
+         let chunk = &buf[..n as usize];
+         st.feed(chunk)?;
+         let mut off = 0usize;
+@@ -480,6 +481,7 @@ fn hash_stream(s: &H, path: &str) -> Result<Streams, String> {
+         }
+         if st.hashed() {
+             while st.body_left > 0 {
++                partmove::stop::check(true)?;
+                 let k = st.body_left.min(BUF as u64) as usize;
+                 if read_full(s, &mut buf[..k], &mut rc, path)? != k {
+                     return Err(format!("read {path}: backup stream ended early"));

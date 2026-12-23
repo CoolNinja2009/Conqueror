@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use conqueror_disk::job::{Fail, Out};
 use conqueror_disk::write::dev::Sys;
-use conqueror_disk::write::session::{serve, Found, Host};
+use conqueror_disk::write::session::{serve, Area, Found, Host};
 use serde_json::{json, Value};
 use write_common::*;
 
@@ -28,7 +28,7 @@ struct Pc {
     battery: Mutex<Option<u32>>,
     stamp: Mutex<u32>,
     grow_fails: AtomicBool,
-    released: Mutex<Vec<(String, Option<(u64, u64)>)>>,
+    released: Mutex<Vec<(String, Area)>>,
     grown: Mutex<Vec<(String, u64, u64)>>,
 }
 impl Host for Pc {
@@ -45,11 +45,11 @@ impl Host for Pc {
     fn hold(&self, _: &str) -> Result<Box<dyn Any + Send>, Fail> {
         Ok(Box::new(()))
     }
-    fn stuck(&self, _: &str, _: Option<(u64, u64)>) -> Result<Vec<String>, Fail> {
+    fn stuck(&self, _: &str, _: &Area) -> Result<Vec<String>, Fail> {
         Ok(self.stuck.lock().unwrap().clone())
     }
-    fn release(&self, path: &str, range: Option<(u64, u64)>) -> Result<(), Fail> {
-        self.released.lock().unwrap().push((path.into(), range));
+    fn release(&self, path: &str, area: &Area) -> Result<(), Fail> {
+        self.released.lock().unwrap().push((path.into(), area.clone()));
         if self.busy.load(Ordering::Relaxed) { Err(Fail::new("locked", "A program uses files.")) } else { Ok(()) }
     }
     fn lock(&self) -> Result<Box<dyn Any + Send>, Fail> {
@@ -184,7 +184,7 @@ fn one_plan_one_apply() {
     assert_eq!(code(&c.ask("write_apply", json!({"write": 2}))), "protocol");
     let done = c.ask("write_apply", json!({"write": 1}));
     assert!(done["event"] == "done" && done["result"]["event"] == "done" && done["result"]["targets"][0]["written"] == true && done["result"]["checked"] == true, "{done}");
-    assert_eq!(*pc.released.lock().unwrap(), [("target".to_string(), None)]);
+    assert_eq!(*pc.released.lock().unwrap(), [("target".to_string(), Area::Disk)]);
     let (from, to) = (pc.fake.data("source"), pc.fake.data("target"));
     let (a, b) = (partitions(&from, 512), partitions(&to, 512));
     assert_eq!(a, b);
@@ -366,6 +366,104 @@ fn requests_that_are_wrong() {
     untouched(&pc);
 }
 
+/// The operations without a source: some partitions of one disk.
+#[test]
+fn changes_of_a_partition() {
+    let pc = pc();
+    let mut c = Client::new(&pc);
+    let places = partitions(&pc.fake.data("source"), 512);
+    pc.fake.disk("source").lock().unwrap().data[places[0].0 as usize + 38] = 0x29;      // this FAT16 has a serial number
+    let before = pc.fake.data("source");
+    let ask = |op: &str, more: Value| {
+        let mut a = json!({"op": op, "targets": [shown(&pc, "source")]});
+        a.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        a
+    };
+    let edit = |number: u32, start: u64| ask("edit", json!({"edits": [{"number": number, "start": start, "name": "Data"}]}));
+    // the number and the start must agree with the disk, and the start is necessary
+    assert_eq!(code(&c.ask("write_plan", edit(1, places[1].0))), "identity");
+    assert_eq!(code(&c.ask("write_plan", edit(2, places[1].0 + 512))), "identity");
+    for bad in [
+        ask("edit", json!({"edits": [{"number": 1, "name": "Data"}]})),
+        ask("edit", json!({"edits": []})),
+        ask("edit", json!({"edits": [{"number": 1, "start": places[0].0, "name": "x"}], "source": {}})),
+        ask("serial", json!({"number": 1, "serial": "new"})),
+        ask("format_fat32", json!({"number": 3, "start": -1})),
+        ask("format_fat32", json!({"number": 3, "start": places[2].0, "path": "/dev/sda"})),
+        ask("clear", json!({"style": "gpt", "number": 1})),
+        json!({"op": "edit", "targets": [shown(&pc, "source"), shown(&pc, "target")], "edits": [{"number": 1, "start": places[0].0, "name": "x"}]}),
+    ] {
+        assert_eq!(code(&c.ask("write_plan", bad.clone())), "protocol", "{bad}");
+    }
+    assert!(pc.fake.disk("source").lock().unwrap().writes.is_empty() && pc.released.lock().unwrap().is_empty());
+
+    let run = |c: &mut Client, a: Value| {
+        let p = c.ask("write_plan", a);
+        assert!(p["event"] == "done" && p["can_apply"] == true && p["plan"]["event"] == "plan", "{p}");
+        let done = c.ask("write_apply", json!({"write": p["write"]}));
+        assert!(done["event"] == "done" && done["result"]["event"] == "done" && done["result"]["targets"][0]["checked"] == true, "{done}");
+        p
+    };
+    let p = run(&mut c, edit(2, places[1].0));
+    assert_eq!(p["plan"]["loses_data"], false);
+    assert_eq!(*pc.released.lock().unwrap(), [("source".to_string(), Area::Shared(vec![places[1]]))]);
+    pc.released.lock().unwrap().clear();
+    run(&mut c, ask("serial", json!({"number": 1, "start": places[0].0, "serial": "1A2B-3C4D"})));
+    assert_eq!(*pc.released.lock().unwrap(), [("source".to_string(), Area::Shared(vec![places[0]]))]);
+    let after = pc.fake.data("source");
+    assert_eq!(partitions(&after, 512), places);
+    places[..2].iter().for_each(|p| assert_eq!(files(&before, p.0, p.1), files(&after, p.0, p.1)));
+    assert_eq!(after[places[0].0 as usize + 39..][..4], [0x4D, 0x3C, 0x2B, 0x1A]);
+
+    // the app shows the disk as it was before the plan: a program changed it meanwhile
+    let stale = edit(3, places[2].0);
+    let p = c.ask("write_plan", stale);
+    assert_eq!(p["can_apply"], true, "{p}");
+    pc.fake.disk("source").lock().unwrap().data[512 + 56] ^= 1;
+    assert_eq!(c.ask("write_apply", json!({"write": p["write"]}))["event"], "error");
+}
+
+/// `clear` and `layout` take up to 16 disks, and never the one of the running system.
+#[test]
+fn changes_of_full_disks() {
+    let pc = pc();
+    let mut c = Client::new(&pc);
+    let names: Vec<String> = (0..17).map(|i| format!("stick{i}")).collect();
+    names.iter().for_each(|n| pc.fake.add(n, dirt(48 * MIB), 512));
+    let ask = |n: usize| json!({"op": "layout", "targets": names[..n].iter().map(|n| shown(&pc, n)).collect::<Vec<_>>(), "style": "gpt", "parts": [{"share": 100}]});
+    assert_eq!(code(&c.ask("write_plan", ask(17))), "protocol");
+    let p = c.ask("write_plan", ask(16));
+    assert!(p["can_apply"] == true && p["plan"]["loses_data"] == true, "{p}");
+    let done = c.ask("write_apply", json!({"write": p["write"]}));
+    assert!(done["event"] == "done" && done["result"]["targets"].as_array().unwrap().len() == 16, "{done}");
+    assert!(names[..16].iter().all(|n| partitions(&pc.fake.data(n), 512).len() == 1));
+    let released = pc.released.lock().unwrap().clone();
+    assert!(released.len() == 16 && released.iter().all(|r| r.1 == Area::Disk), "all disks are free before the first write");
+
+    let clear = |n: &str| json!({"op": "clear", "targets": [shown(&pc, n)], "style": "none"});
+    let mut twice = clear(&names[0]);
+    twice["targets"] = json!([shown(&pc, &names[0]), shown(&pc, &names[0])]);
+    assert_eq!(code(&c.ask("write_plan", twice)), "protocol");
+    pc.fake.disk("source").lock().unwrap().facts.system = true;
+    pc.fake.disk("source").lock().unwrap().facts.system_parts = Some(vec![(MIB, MIB)]);
+    assert_eq!(code(&c.ask("write_plan", clear("source"))), "check");
+    // also a change that the engine permits: the partition is not one that the system uses
+    let last = *partitions(&pc.fake.data("source"), 512).last().unwrap();
+    let edit = json!({"op": "edit", "targets": [shown(&pc, "source")], "edits": [{"number": 3, "start": last.0, "name": "x"}]});
+    assert_eq!(code(&c.ask("write_plan", edit)), "check");
+    assert!(pc.fake.disk("source").lock().unwrap().writes.is_empty());
+
+    // it became the disk of the system after the plan
+    let p = c.ask("write_plan", clear("target"));
+    pc.fake.disk("target").lock().unwrap().facts.system = true;
+    assert_eq!(code(&c.ask("write_apply", json!({"write": p["write"]}))), "check");
+    pc.fake.disk("target").lock().unwrap().facts.system = false;
+    // LUKS or LVM holds it
+    pc.stuck.lock().unwrap().push("/dev/sdb2".into());
+    assert_eq!(c.ask("write_plan", clear("target"))["can_apply"], false);
+    untouched(&pc);
+}
+
 #[test]
 fn saved_tables() {
     let pc = pc();
@@ -435,7 +533,7 @@ fn one_partition() {
     assert_eq!(p["can_apply"], true, "{p}");
     let done = c.ask("write_apply", json!({"write": 1}));
     assert_eq!(done["event"], "done", "{done}");
-    assert_eq!(*pc.released.lock().unwrap(), [("target".to_string(), Some((20 * MIB, 20 * MIB)))]);
+    assert_eq!(*pc.released.lock().unwrap(), [("target".to_string(), Area::Part(20 * MIB, 20 * MIB))]);
     assert_eq!(pc.fake.data("target")[MIB as usize..][..7], *b"keep me");
 }
 

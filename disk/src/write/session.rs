@@ -16,14 +16,17 @@ use serde_json::{json, Map, Value};
 use zeroize::Zeroize;
 
 use super::dev::Sys;
-use super::{event, plan, request, run, Control};
+use super::{change, event, plan, request, run, Control};
 use crate::job::{Fail, Out};
+use crate::table;
 
 const LINE: u64 = 65536;
 /// The longest answer. The client reads lines of at most 64 KiB.
 const ANSWER: usize = 60_000;
 const TABLE: u64 = 4 << 20;
 const MOST_TARGETS: usize = 8;
+/// `clear` and `layout` have no source, so more disks can be in work.
+const MOST_CHANGED: usize = 16;
 const MIB: u64 = 1 << 20;
 
 /// A disk of the system, from facts that need no open.
@@ -32,6 +35,16 @@ pub struct Found {
     pub path: String,
     pub serials: Vec<String>,
     pub size: u64,
+}
+
+/// The part of a disk that a job needs for itself, as ranges (offset, length).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Area {
+    Disk,
+    /// The rest of the disk stays, but no other partition can be mounted: the system must read the new table at once.
+    Part(u64, u64),
+    /// The other partitions stay in use.
+    Shared(Vec<(u64, u64)>),
 }
 
 /// What the session needs from the system besides `Sys`.
@@ -48,10 +61,10 @@ pub trait Host: Send + Sync {
     }
     /// While the value lives, the path stays with this disk.
     fn hold(&self, path: &str) -> Result<Box<dyn Any + Send>, Fail>;
-    /// The devices on the disk that `release` cannot free. `range`: the only part of the disk that the job writes.
-    fn stuck(&self, path: &str, range: Option<(u64, u64)>) -> Result<Vec<String>, Fail>;
-    /// Unmounts the file systems of the disk, or of the range. An error with the code `locked` when a program uses one of them.
-    fn release(&self, path: &str, range: Option<(u64, u64)>) -> Result<(), Fail>;
+    /// The devices on the disk that `release` cannot free.
+    fn stuck(&self, path: &str, area: &Area) -> Result<Vec<String>, Fail>;
+    /// Unmounts the file systems of the area. An error with the code `locked` when a program uses one of them.
+    fn release(&self, path: &str, area: &Area) -> Result<(), Fail>;
     /// One job at a time on the PC.
     fn lock(&self) -> Result<Box<dyn Any + Send>, Fail>;
     /// The charge in percent, when it is too low for a long job.
@@ -86,8 +99,7 @@ struct Saved {
     number: u64,
     can_apply: bool,
     writes: bool,
-    /// `clone_part` and `restore_part`: the rest of the target stays.
-    range: Option<(u64, u64)>,
+    area: Area,
     sector: u32,
     source: Option<Known>,
     targets: Vec<Known>,
@@ -283,8 +295,101 @@ fn part_name(all: &[String]) -> String {
 
 // ---- plan --------------------------------------------------------------------------------------------------------------------------
 
+/// The members of the operations without a source, besides `op` and `targets`. True: it is for some partitions of one disk.
+fn change_of(op: &str) -> Option<(bool, &'static [&'static str])> {
+    Some(match op {
+        "edit" => (true, &["edits"]),
+        "serial" => (true, &["number", "start", "serial"]),
+        "clear" => (false, &["style"]),
+        "layout" => (false, &["style", "parts", "from_table"]),
+        "format_fat32" => (true, &["number", "start", "label", "cluster", "full"]),
+        _ => return None,
+    })
+}
+
+/// The number and the start of a partition in a request. The start is necessary: a number alone can be another partition by now.
+fn place(v: &Value) -> Result<(u64, u64), Fail> {
+    let n = |k: &str| v.get(k).and_then(Value::as_u64);
+    n("number").filter(|n| *n <= u64::from(u32::MAX)).zip(n("start")).ok_or_else(|| Fail::protocol("The request has no partition, or it has no start."))
+}
+
+/// What the user saw is what the disk has now.
+fn same_places(host: &dyn Host, k: &Known, sector: u32, places: &[(u64, u64)]) -> Result<(), Fail> {
+    if places.is_empty() {
+        return Ok(());
+    }
+    let dev = host.sys(sector).open(&k.path, sector)?;
+    let t = table::read(&*dev);
+    let parts = t.partitions(&*dev);
+    let there = |p: &(u64, u64)| parts.iter().any(|q| (u64::from(q.n), q.start) == *p) || t.style == table::Style::None && *p == (0, 0);
+    if places.iter().all(there) { Ok(()) } else { Err(Fail::new("identity", "The partition isn't at its place anymore.")) }
+}
+
+/// The disk of the running system is never a target of a change, also when the engine permits a small one.
+fn no_system(host: &dyn Host, k: &Known, sector: u32) -> Result<(), Fail> {
+    if host.sys(sector).facts(&k.path)?.system { Err(Fail::new("check", "The running system uses this disk.")) } else { Ok(()) }
+}
+
+/// The targets and the body of an operation without a source: the rules of `parse_change` in src/plat/win/disks_writer.c.
+fn plan_change(host: &dyn Host, a: &Value, op: &str, part: bool, known: &[&str]) -> Result<(Saved, Value), Fail> {
+    let a = object(Some(a), "args", &[&["op", "targets"], known].concat())?;
+    let most = if part { 1 } else { MOST_CHANGED };
+    let wanted = a.get("targets").and_then(Value::as_array).filter(|t| (1..=most).contains(&t.len())).ok_or_else(|| Fail::protocol("The request has no targets, or too many."))?;
+    let targets = wanted.iter().map(|t| want_of(Some(t), host.images())).collect::<Result<Vec<_>, _>>()?;
+    let places = match (op, part) {
+        ("edit", _) => a.get("edits").and_then(Value::as_array).filter(|l| !l.is_empty()).ok_or_else(|| Fail::protocol("The request has no partition."))?.iter().map(place).collect::<Result<Vec<_>, _>>()?,
+        (_, true) => vec![place(&Value::Object(a.clone()))?],
+        _ => Vec::new(),
+    };
+    let mut body = Map::from_iter([("v".to_string(), json!(1)), ("op".to_string(), json!(op))]);
+    for key in known.iter().filter(|k| a.contains_key(**k)) {
+        let v = if *key == "from_table" { saved_table(a[*key].as_str().unwrap_or_default())? } else { a[*key].clone() };
+        body.insert(key.to_string(), v);
+    }
+
+    let (_, targets) = examine(host, None, &targets)?;
+    let sector = targets[0].expect["sector"].as_u64().unwrap_or(512) as u32;
+    for t in &targets {
+        no_system(host, t, sector)?;
+        same_places(host, t, sector, &places)?;
+    }
+    body.insert("targets".into(), targets.iter().map(|k| json!({"path": k.path, "expect": k.expect})).collect());
+    let mut saved = Saved { number: 0, can_apply: false, writes: true, area: Area::Disk, sector, source: None, targets, body, hash: String::new() };
+    let request = asked(&saved, false)?;
+    let change = request.change.as_ref().ok_or_else(|| Fail::protocol("The operation isn't known."))?;
+    let (mut plan, locks) = change::plan_json(&*host.sys(sector), &request, change)?;
+    plan["event"] = json!("plan");
+    if part {
+        saved.area = Area::Shared(locks);
+    }
+    finish_plan(host, &mut saved, &mut plan)?;
+    Ok((saved, plan))
+}
+
+/// The hash, and the check of the devices on the targets that a job cannot free.
+fn finish_plan(host: &dyn Host, saved: &mut Saved, plan: &mut Value) -> Result<(), Fail> {
+    saved.hash = plan["plan"].as_str().unwrap_or_default().to_string();
+    let mut can = plan["can_apply"] == true;
+    for (i, t) in saved.targets.iter().enumerate().filter(|_| saved.writes) {
+        let stuck = host.stuck(&t.path, &saved.area)?;
+        if !stuck.is_empty() {
+            can = false;
+            let check = json!({"target": i, "id": "mounted", "status": "fail", "detail": format!("{} on the target is in use.", part_name(&stuck)), "fix": "Unmount it, or lock it when it's encrypted."});
+            plan["checks"].as_array_mut().map(|c| c.push(check));
+        }
+    }
+    plan["can_apply"] = json!(can);
+    saved.can_apply = can;
+    Ok(())
+}
+
 /// The request for the engine, with its checks. The `plan` event of the engine is in the answer.
 fn make_plan(host: &dyn Host, args: Option<&Value>) -> Result<(Saved, Value), Fail> {
+    if let Some((a, op)) = args.and_then(|a| Some((a, a.get("op")?.as_str()?))) {
+        if let Some((part, known)) = change_of(op) {
+            return plan_change(host, a, op, part, known);
+        }
+    }
     let a = object(args, "args", &["op", "source", "targets", "parts", "grow", "options"])?;
     let op = text(a, "op")?;
     let source = object(a.get("source"), "source", &["disk", "image", "table"])?;
@@ -328,24 +433,13 @@ fn make_plan(host: &dyn Host, args: Option<&Value>) -> Result<(Saved, Value), Fa
             body.insert(key.into(), v.clone());
         }
     }
-    let mut saved = Saved { number: 0, can_apply: false, writes: op != "compare", range: None, sector, source, targets, body, hash: String::new() };
+    let mut saved = Saved { number: 0, can_apply: false, writes: op != "compare", area: Area::Disk, sector, source, targets, body, hash: String::new() };
     let request = asked(&saved, false)?;
     if request.op.one_part() {
-        saved.range = request.parts.first().map(|p| (p.start, p.length));
+        saved.area = request.parts.first().map_or(Area::Disk, |p| Area::Part(p.start, p.length));
     }
     let mut plan = super::plan_event(&*host.sys(sector), &request)?;
-    saved.hash = plan["plan"].as_str().unwrap_or_default().to_string();
-    let mut can = plan["can_apply"] == true;
-    for t in saved.targets.iter().filter(|_| saved.writes) {
-        let stuck = host.stuck(&t.path, saved.range)?;
-        if !stuck.is_empty() {
-            can = false;
-            let check = json!({"id": "mounted", "status": "fail", "detail": format!("{} on the target is in use.", part_name(&stuck)), "fix": "Unmount it, or lock it when it's encrypted."});
-            plan["checks"].as_array_mut().map(|c| c.push(check));
-        }
-    }
-    plan["can_apply"] = json!(can);
-    saved.can_apply = can;
+    finish_plan(host, &mut saved, &mut plan)?;
     Ok((saved, plan))
 }
 
@@ -419,16 +513,23 @@ fn run_apply(host: &dyn Host, s: &Saved, id: i64, control: &Control, out: &Out) 
         }
     }
     let request = asked(s, true)?;
+    for t in targets.iter().filter(|_| request.change.is_some()) {
+        no_system(host, t, s.sector)?;
+    }
     control.go()?;
     if s.writes {
         for t in &s.targets {
-            host.release(&t.path, s.range)?;
+            host.release(&t.path, &s.area)?;
         }
     }
     let start = Instant::now();
     let relay: Out = Arc::new(Mutex::new(Box::new(Relay { to: out.clone(), id, line: Vec::new() })));
-    let mut result = run::job(&*host.sys(s.sector), &request, control, &relay)?;
-    if s.writes {
+    let sys = host.sys(s.sector);
+    let mut result = match &request.change {
+        Some(c) => change::apply(&*sys, &request, c, control, &relay)?,
+        None => run::job(&*sys, &request, control, &relay)?,
+    };
+    if s.writes && request.change.is_none() {
         grow_all(host, &result, id, out);
     }
     result["event"] = json!("done");

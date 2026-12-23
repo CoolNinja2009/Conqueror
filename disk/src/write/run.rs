@@ -38,7 +38,7 @@ impl Control {
     }
 }
 
-struct Progress<'a> {
+pub(super) struct Progress<'a> {
     out: &'a Out,
     phase: &'static str,
     total: u64,
@@ -47,11 +47,11 @@ struct Progress<'a> {
     said: Instant,
 }
 impl<'a> Progress<'a> {
-    fn new(out: &'a Out, phase: &'static str, total: u64, target: Option<usize>) -> Progress<'a> {
+    pub(super) fn new(out: &'a Out, phase: &'static str, total: u64, target: Option<usize>) -> Progress<'a> {
         let now = Instant::now();
         Progress { out, phase, total, target, start: now, said: now.checked_sub(Duration::from_secs(1)).unwrap_or(now) }
     }
-    fn at(&mut self, done: u64) {
+    pub(super) fn at(&mut self, done: u64) {
         if self.said.elapsed() < Duration::from_millis(200) && done < self.total {
             return;
         }

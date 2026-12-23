@@ -96,6 +96,18 @@ struct Opened {
     disk: Option<DiskRef>,
     /// The partitions that the request left out are in `source.unused`.
     only: Option<Vec<u32>>,
+    /// The partitions whose content is from a snapshot or has a lock.
+    settled: Vec<u32>,
+}
+
+/// The number of a partition in the table for its number in the request: `numbers` tells where the caller sees each one.
+fn by_start(numbers: &[(u32, u64)], parts: &[source::Part], n: u32) -> Result<u32, Fail> {
+    if numbers.is_empty() {
+        return Ok(n);
+    }
+    let start = numbers.iter().find(|x| x.0 == n).map(|x| x.1);
+    let part = parts.iter().find(|p| Some(p.1) == start);
+    part.map(|p| p.0).ok_or_else(|| Fail::new("identity", format!("The disk has no partition at the place of partition {n}. Read the disks again.")))
 }
 
 fn disk_ref(v: &Value) -> Result<DiskRef, Fail> {
@@ -113,11 +125,11 @@ fn open_source(job: &Job, serve: bool, target: Option<&Path>) -> Result<Opened, 
         }
         let s = spec(v, "source")?;
         let image: Shared = super::open(&s, false)?.into();
-        return Ok(Opened { source: Source::image(image), locks: Default::default(), disk: None, only: None });
+        return Ok(Opened { source: Source::image(image), locks: Default::default(), disk: None, only: None, settled: Vec::new() });
     }
-    let o = object(v, "source", &["disk", "parts", "volumes", "lock"])?;
+    let o = object(v, "source", &["disk", "parts", "volumes", "numbers", "lock"])?;
     let d = disk_ref(o.get("disk").unwrap_or(&Value::Null))?;
-    let only = match o.get("parts") {
+    let mut only = match o.get("parts") {
         None | Some(Value::Null) => None,
         Some(v) => {
             let list = v.as_array().filter(|a| !a.is_empty() && a.len() <= 1024);
@@ -127,12 +139,22 @@ fn open_source(job: &Job, serve: bool, target: Option<&Path>) -> Result<Opened, 
     };
     let disk = source::open_disk(&d)?;
     let parts: Vec<source::Part> = browse::partitions(&*disk).iter().map(|p| (p.0, p.1, p.2)).collect();
+    let mut numbers = Vec::new();
+    for v in o.get("numbers").filter(|v| !v.is_null()).map(|v| v.as_array().filter(|a| a.len() <= 1024).ok_or_else(|| Fail::protocol("numbers is not a list."))).transpose()?.into_iter().flatten() {
+        let m = object(Some(v), "a number", &["number", "start"])?;
+        let n = u32::try_from(number(m, "number", u64::MAX)?).map_err(|_| Fail::protocol("A partition number is too large."))?;
+        numbers.push((n, number(m, "start", u64::MAX)?));
+    }
+    for n in only.iter_mut().flatten() {
+        *n = by_start(&numbers, &parts, *n)?;
+    }
     let mut volumes = Vec::new();
     let mut taken = Vec::new();
     for v in o.get("volumes").filter(|v| !v.is_null()).map(|v| v.as_array().filter(|a| a.len() <= 128).ok_or_else(|| Fail::protocol("volumes is not a list."))).transpose()?.into_iter().flatten() {
         let m = object(Some(v), "a volume", &["number", "path"])?;
-        let n = number(m, "number", u64::MAX)?;
-        let part = parts.iter().find(|p| u64::from(p.0) == n).ok_or_else(|| Fail::protocol("A volume names a partition that the disk doesn't have."))?;
+        let n = u32::try_from(number(m, "number", u64::MAX)?).map_err(|_| Fail::protocol("A partition number is too large."))?;
+        let n = by_start(&numbers, &parts, n)?;
+        let part = parts.iter().find(|p| p.0 == n).ok_or_else(|| Fail::protocol("A volume names a partition that the disk doesn't have."))?;
         let path = text(m, "path")?.unwrap_or("");
         if taken.contains(&part.0) || !(d.image.is_some() || source::volume_path(path)) {
             return Err(Fail::protocol("The path of a volume is not valid."));
@@ -141,9 +163,15 @@ fn open_source(job: &Job, serve: bool, target: Option<&Path>) -> Result<Opened, 
         volumes.push((*part, source::open_volume(path, disk.sector())?));
     }
     let lock = flag(o, "lock", true)?;
-    let locks = source::lock_volumes(&d, &source::to_lock(&parts, &taken, only.as_deref()), lock, target)?;
+    let mut locks = source::lock_volumes(&d, &source::to_lock(&parts, &taken, only.as_deref()), lock, target)?;
+    let settled = [taken, locks.locked.clone()].concat();
+    // the answer has the numbers of the caller
+    for n in &mut locks.live {
+        let start = parts.iter().find(|p| p.0 == *n).map(|p| p.1);
+        *n = numbers.iter().find(|x| Some(x.1) == start).map_or(*n, |x| x.0);
+    }
     let dev = if volumes.is_empty() { disk } else { Arc::new(Overlay::new(disk, volumes)?) };
-    Ok(Opened { source: Source { dev, image: None, unused: Vec::new() }, locks, disk: Some(d), only })
+    Ok(Opened { source: Source { dev, image: None, unused: Vec::new() }, locks, disk: Some(d), only, settled })
 }
 
 /// What the new image tells about its source.
@@ -227,7 +255,7 @@ fn make_image(job: &Job, serve: bool) -> Result<Value, Fail> {
     let check = flag(&job.args, "check", true)?;
     let skip_bad = flag(&job.args, "skip_bad", false)?;
     let mut o = open_source(job, serve, path.parent())?;
-    o.source.unused = make::unused_ranges(job, &o.source.dev, o.only.as_deref(), by_use)?;
+    o.source.unused = make::unused_ranges(job, &o.source.dev, o.only.as_deref(), &o.settled, by_use)?;
     let meta = if format == "cqimg" { facts(job, &o)? } else { Value::Null };
     let target = Target { path: &path, format, fixed, password: password.as_ref().map(|p| p.as_str()), level: level as i32, part_size };
     let made = make::make(job, &o.source, &target, &meta, check, skip_bad, &|| job.control.paused.load(Ordering::Relaxed))?;

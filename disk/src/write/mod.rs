@@ -9,15 +9,20 @@ use serde_json::{json, Map, Value};
 
 use crate::job::{Fail, Out};
 
+mod change;
 mod content;
 pub mod dev;
+mod edit;
 #[cfg(any(feature = "devtools", test))]
 pub mod files;
 mod ids;
+mod kinds;
+mod layout;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(target_os = "linux")]
 pub mod linux_host;
+mod mkfat;
 pub mod ntfs_fit;
 mod plan;
 mod request;
@@ -87,7 +92,10 @@ fn plan_event(sys: &dyn dev::Sys, request: &Request) -> Result<Value, Fail> {
 }
 
 fn answer(sys: &dyn dev::Sys, request: &Request, control: &Control, out: &Out) -> Result<(), Fail> {
-    if request.op == request::Op::Identify {
+    if let Some(c) = &request.change {
+        let (name, body) = if request.apply { ("done", change::apply(sys, request, c, control, out)?) } else { ("plan", change::plan_json(sys, request, c)?.0) };
+        event(out, name, body);
+    } else if request.op == request::Op::Identify {
         event(out, "done", plan::identify(sys, &request.targets[0].path)?);
     } else if request.apply {
         let done = run::job(sys, request, control, out)?;

@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 
 use super::content::{Content, Piece, Wanted};
 use super::dev::{Facts, Sys};
+use super::kinds::{self, BASIC};
 use super::request::{DiskReq, Expect, Op, Part, Request, Source};
 use super::tables::{self, Entry};
 use crate::dev::{read_bytes, Dev, Window};
@@ -139,7 +140,7 @@ impl Plan {
     }
 }
 
-fn identity(d: &DiskReq) -> Value {
+pub(super) fn identity(d: &DiskReq) -> Value {
     let e = &d.expect;
     json!([d.path, e.serial, e.model, e.size, e.sector, e.guid, e.style, e.layout, d.volumes, d.numbers])
 }
@@ -178,7 +179,7 @@ pub fn known(f: &Facts, e: &Expect) -> Result<(), Fail> {
 }
 
 /// Compares what the caller saw with the disk that opens now. All members must agree.
-fn prove(sys: &dyn Sys, d: &DiskReq) -> Result<(Facts, Arc<dyn Dev>), Fail> {
+pub(super) fn prove(sys: &dyn Sys, d: &DiskReq) -> Result<(Facts, Arc<dyn Dev>), Fail> {
     let f = sys.facts(&d.path)?;
     let e = &d.expect;
     known(&f, e)?;
@@ -199,7 +200,7 @@ fn prove(sys: &dyn Sys, d: &DiskReq) -> Result<(Facts, Arc<dyn Dev>), Fail> {
 }
 
 /// Why the writer does not understand this table well enough to copy it.
-fn not_understood(dev: &dyn Dev, t: &table::Table) -> Option<String> {
+pub(super) fn not_understood(dev: &dyn Dev, t: &table::Table) -> Option<String> {
     let sector = u64::from(dev.sector());
     let sectors = dev.size() / sector;
     let mut ranges: Vec<(u64, u64)> = Vec::new();
@@ -618,13 +619,16 @@ fn one_part(sys: &dyn Sys, req: &Request, from: &Origin, target: &Arc<dyn Dev>, 
     let parts = t.partitions(&**target);
     let existing = parts.iter().find(|p| p.start == want.start && p.length == want.length);
     let torn = !t.differences(&**target).is_empty() && torn(&t, want.start / sector, end / sector - 1);
-    if let Some(g) = t.gpt().filter(|_| existing.is_none() || torn) {
+    let mut fixed = !torn && !t.differences(&**target).is_empty();
+    if let Some(g) = t.gpt() {
         // the writer puts the lists at sector 2 and at the end of the disk. Some boards have their loader at sector 2.
         let h = &g.header;
         let list = tables::Gpt::list_sectors(h.entry_count, h.entry_size, sector);
         let backup = (target.size() / sector - 1).saturating_sub(list);
         let moved = t.main.as_ref().is_some_and(|m| m.ok() && m.header.entries_lba != 2);
-        if moved || h.first_usable < 2 + list || g.entries.iter().any(|e| e.first_lba < 2 + list || e.last_lba >= backup) {
+        let unusual = moved || h.first_usable < 2 + list || g.entries.iter().any(|e| e.first_lba < 2 + list || e.last_lba >= backup);
+        fixed = fixed || unusual;
+        if unusual && (existing.is_none() || torn) {
             plan.fail("table", "The list of the target's GPT is not at its usual place.", "Choose a partition that is there already, or another disk.");
             return Ok(());
         }
@@ -646,6 +650,10 @@ fn one_part(sys: &dyn Sys, req: &Request, from: &Origin, target: &Arc<dyn Dev>, 
     };
     plan.min = Content::of(from.device(sys, req, plan, &part)?.0, &Wanted { length: 0, used: true, clean: false, settled: false })?.min;
     let content = from.content(sys, req, plan, &part, want.length)?;
+    let source = Some(from.entry(&part)).filter(|_| from.table.style == t.style);
+    if !kinds::correct(&mut plan.table, &t, &**target, number, source.as_ref(), content.kind, fixed) {
+        plan.check("type", "warn", "The partition keeps its type, which is not for this file system, because Conqueror can't change this partition table.", "Repair the table first.");
+    }
     plan.jobs.push(Job { from: part.n, number, start: want.start, length: want.length, old_first: part.start / sector, content, partition: true });
     Ok(())
 }
@@ -661,8 +669,12 @@ fn torn(t: &table::Table, first: u64, last: u64) -> bool {
     })
 }
 
-fn old_entry(e: &table::GptEntry, sector: u64) -> Entry {
+pub fn old_entry(e: &table::GptEntry, sector: u64) -> Entry {
     Entry { n: e.n, start: e.first_lba * sector, length: (e.last_lba - e.first_lba + 1) * sector, type_guid: e.type_guid, guid: e.guid, attributes: e.attributes, name: e.name.clone(), ..Default::default() }
+}
+
+pub fn old_mbr_entry(n: u32, e: &table::MbrEntry, sector: u64) -> Entry {
+    Entry { n, start: u64::from(e.first_lba) * sector, length: u64::from(e.sectors) * sector, mbr_type: e.kind, boot: e.boot, ..Default::default() }
 }
 
 /// Adds one entry to the table of the target. The result is its number.
@@ -719,7 +731,7 @@ fn new_entry(from: &Origin, part: &Partition, target: &Arc<dyn Dev>, t: &table::
                 .iter()
                 .enumerate()
                 .filter(|(_, e)| e.used())
-                .map(|(i, e)| Entry { n: i as u32 + 1, start: u64::from(e.first_lba) * sector, length: u64::from(e.sectors) * sector, mbr_type: e.kind, boot: e.boot, ..Default::default() })
+                .map(|(i, e)| old_mbr_entry(i as u32 + 1, e, sector))
                 .chain([entry.clone()])
                 .collect();
             let boot_code = read_bytes(&**target, 0, 440).unwrap_or_default();
@@ -728,8 +740,6 @@ fn new_entry(from: &Origin, part: &Partition, target: &Arc<dyn Dev>, t: &table::
         }
     }
 }
-
-const BASIC: [u8; 16] = [0xA2, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44, 0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7];
 
 /// The jobs of `compare`: each partition of the source against its place on the target.
 fn compare(sys: &dyn Sys, req: &Request, from: &Origin, target: &Arc<dyn Dev>, plan: &mut Plan) -> Result<(), Fail> {
@@ -918,7 +928,7 @@ pub fn make(sys: &dyn Sys, req: &Request) -> Result<Plan, Fail> {
         Op::ClonePart | Op::RestorePart => one_part(sys, req, &from, &targets[0].2, &mut plan)?,
         Op::Compare => compare(sys, req, &from, &targets[0].2, &mut plan)?,
         Op::TableWrite => saved_table(&from, &mut plan)?,
-        Op::Identify => return Err(Fail::protocol("identify has no plan.")),
+        Op::Identify | Op::Change => return Err(Fail::protocol("This operation has no plan here.")),
     }
     // the answers have the numbers of the caller
     if let Source::Disk(DiskReq { numbers, .. }) = &req.source {

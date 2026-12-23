@@ -6,7 +6,7 @@ use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::dev::{Facts, Mount, Sys, WriteDev};
@@ -119,6 +119,10 @@ struct Disk {
     file: File,
     size: u64,
     sector: u32,
+    /// The name in /sys/block when other partitions of the disk can stay mounted.
+    shared: Option<String>,
+    /// The partitions of a shared disk that `lock` holds.
+    held: Mutex<Vec<File>>,
 }
 impl WriteDev for Disk {
     fn size(&self) -> u64 {
@@ -152,20 +156,43 @@ impl WriteDev for Disk {
         }
         Ok(())
     }
-    fn lock(&self, _: &[(u64, u64)]) -> Result<(), Fail> {
+    fn lock(&self, ranges: &[(u64, u64)]) -> Result<(), Fail> {
         // O_EXCL holds the disk: the open fails when a file system on it is mounted
+        let Some(name) = &self.shared else { return Ok(()) };
+        let parts = partitions(name);
+        if parts.is_empty() {
+            // a file system without a partition table is on the disk itself
+            let file = flags(&format!("/dev/{name}"), false, libc::O_EXCL | libc::O_NOFOLLOW).map_err(|e| Fail::new("locked", format!("/dev/{name} is in use: {e}")))?;
+            self.held.lock().unwrap().push(file);
+        }
+        for (part, start, length) in parts {
+            if !ranges.iter().any(|r| r.0 < start.saturating_add(length) && start < r.0.saturating_add(r.1)) {
+                continue;
+            }
+            let file = patient(5, || flags(&format!("/dev/{part}"), false, libc::O_EXCL | libc::O_NOFOLLOW)).map_err(|e| Fail::new("locked", format!("/dev/{part} is in use: {e}")))?;
+            self.held.lock().unwrap().push(file);
+        }
         Ok(())
     }
     fn forget(&self) -> Result<(), Fail> {
         self.reread()
     }
     fn reread(&self) -> Result<(), Fail> {
+        for f in self.held.lock().unwrap().drain(..) {
+            // the partition has its own cache, with the old bytes
+            // SAFETY: the call has no argument.
+            unsafe { libc::ioctl(f.as_raw_fd(), BLKFLSBUF as _) };
+        }
         // udev can have a new partition open for a moment, and then the kernel says EBUSY
-        let done = patient(|| {
+        let done = patient(if self.shared.is_some() { 1 } else { 5 }, || {
             // SAFETY: the call has no argument.
             if unsafe { libc::ioctl(self.file.as_raw_fd(), BLKRRPART as _) } != 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
         });
-        done.map_err(|e| Fail::new("io", format!("Linux didn't read the table again: {e}")))
+        done.map_err(|e| {
+            // places and sizes are the same as before. udev reads the new names and types when the disk closes
+            let busy = self.shared.is_some() && e.raw_os_error() == Some(libc::EBUSY);
+            Fail::new(if busy { "busy" } else { "io" }, format!("Linux didn't read the table again: {e}"))
+        })
     }
 }
 
@@ -194,14 +221,21 @@ pub(super) fn flags(path: &str, write: bool, extra: i32) -> io::Result<File> {
 }
 
 /// Tries a call again for some seconds while the answer is "busy".
-fn patient<T>(mut call: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+fn patient<T>(seconds: u64, mut call: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let start = Instant::now();
     loop {
         match call() {
-            Err(e) if matches!(e.raw_os_error(), Some(libc::EBUSY | libc::EWOULDBLOCK)) && start.elapsed() < Duration::from_secs(5) => std::thread::sleep(Duration::from_millis(100)),
+            Err(e) if matches!(e.raw_os_error(), Some(libc::EBUSY | libc::EWOULDBLOCK)) && start.elapsed() < Duration::from_secs(seconds) => std::thread::sleep(Duration::from_millis(100)),
             other => return other,
         }
     }
+}
+
+/// udev looks at no disk that has this lock (systemd: "Locking Block Device Access"), so it opens no partition during the job.
+fn quiet(file: &File) -> Result<(), Fail> {
+    // SAFETY: the call takes an open file and a number.
+    patient(5, || if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 { Err(io::Error::last_os_error()) } else { Ok(()) })
+        .map_err(|e| Fail::new("locked", format!("Another program works on the target: {e}")))
 }
 
 impl Sys for Linux {
@@ -222,6 +256,7 @@ impl Sys for Linux {
         let parts = partitions(name);
         let mine: BTreeSet<&str> = parts.iter().map(|p| p.0.as_str()).chain([name]).collect();
         let mut used = BTreeSet::new();
+        let mut system = Vec::new();
         let root = fs::metadata("/")?.dev();
         let root = fs::canonicalize(format!("/sys/dev/block/{}:{}", libc::major(root), libc::minor(root))).ok();
         let root = root.and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
@@ -235,10 +270,14 @@ impl Sys for Linux {
                 under(&other, &mut all);
             }
             for hit in all.iter().filter(|d| mine.contains(d.as_str())) {
-                facts.system |= of_the_system(&point) || unknown && !user_place(&point);
+                if of_the_system(&point) || unknown && !user_place(&point) {
+                    system.push(parts.iter().find(|p| &p.0 == hit).map_or((0, facts.size), |p| (p.1, p.2)));
+                }
                 used.insert(hit.clone());
             }
         }
+        facts.system = !system.is_empty();
+        facts.system_parts = Some(system);
         // a partition that another device holds is in use too
         for (part, ..) in &parts {
             if fs::read_dir(format!("/sys/class/block/{part}/holders")).is_ok_and(|mut h| h.next().is_some()) {
@@ -268,16 +307,21 @@ impl Sys for Linux {
 
     fn open_write(&self, path: &str, sector: u32) -> Result<Box<dyn WriteDev>, Fail> {
         disk_name(path)?;
-        let file = patient(|| flags(path, true, libc::O_EXCL | libc::O_DIRECT | libc::O_NOFOLLOW)).map_err(|e| match e.raw_os_error() {
+        let file = patient(5, || flags(path, true, libc::O_EXCL | libc::O_DIRECT | libc::O_NOFOLLOW)).map_err(|e| match e.raw_os_error() {
             Some(libc::EBUSY) => Fail::new("locked", "The target is in use. Unmount all of its file systems first."),
             _ => e.into(),
         })?;
-        // udev looks at no disk that has this lock (systemd: "Locking Block Device Access"), so it opens no partition during the job
-        // SAFETY: the call takes an open file and a number.
-        patient(|| if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 { Err(io::Error::last_os_error()) } else { Ok(()) })
-            .map_err(|e| Fail::new("locked", format!("Another program works on the target: {e}")))?;
+        quiet(&file)?;
         let size = ioctl_size(&file)?;
-        Ok(Box::new(Disk { file, size, sector }))
+        Ok(Box::new(Disk { file, size, sector, shared: None, held: Mutex::new(Vec::new()) }))
+    }
+
+    fn open_shared(&self, path: &str, sector: u32) -> Result<Box<dyn WriteDev>, Fail> {
+        let name = disk_name(path)?.to_string();
+        let file = flags(path, true, libc::O_DIRECT | libc::O_NOFOLLOW)?;
+        quiet(&file)?;
+        let size = ioctl_size(&file)?;
+        Ok(Box::new(Disk { file, size, sector, shared: Some(name), held: Mutex::new(Vec::new()) }))
     }
 
     fn open_volume(&self, path: &str, sector: u32) -> Result<Arc<dyn Dev>, Fail> {
@@ -310,6 +354,15 @@ impl Sys for Linux {
 
     fn lock_source(&self, _: &str, mount: &Mount) -> Result<Box<dyn Any + Send + Sync>, Fail> {
         Err(Fail::new("locked", format!("{} is mounted.", mount.name)))
+    }
+
+    /// The session unmounts it before the first write. A partition that LUKS, LVM or RAID holds stays in use.
+    fn free_target(&self, _: &str, mount: &Mount) -> Result<String, Fail> {
+        let name = mount.name.strip_prefix("/dev/").unwrap_or_default();
+        match fs::read_dir(format!("/sys/class/block/{name}/holders")).is_ok_and(|mut h| h.next().is_none()) {
+            true => Ok(format!("Conqueror unmounts {} for the change.", mount.name)),
+            false => Err(Fail::new("locked", format!("{} is in use.", mount.name))),
+        }
     }
 
     fn random(&self, buf: &mut [u8]) -> Result<(), Fail> {

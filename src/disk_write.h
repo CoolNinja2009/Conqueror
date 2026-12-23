@@ -7,7 +7,8 @@
 #include "disk_images.h"
 
 enum { WRITE_PARTS = 128, WRITE_TARGETS = 8 };
-typedef enum WriteOp { WRITE_CLONE = 0, WRITE_CLONE_PART, WRITE_RESTORE, WRITE_RESTORE_PART, WRITE_COMPARE, WRITE_TABLE, WRITE_OPS } WriteOp;
+typedef enum WriteOp { WRITE_CLONE = 0, WRITE_CLONE_PART, WRITE_RESTORE, WRITE_RESTORE_PART, WRITE_COMPARE, WRITE_TABLE,
+    WRITE_EDIT, WRITE_SERIAL, WRITE_CLEAR, WRITE_LAYOUT, WRITE_FAT32, WRITE_OPS } WriteOp;
 extern const char *const write_op_word[WRITE_OPS];
 
 typedef struct WritePart {
@@ -20,6 +21,25 @@ typedef struct WritePart {
     uint64_t want;                 /* the size that the user set, 0: none */
 } WritePart;
 
+/* The changes without a source: the values of a partition, a serial number, a disk without partitions, a new layout, and FAT32. */
+typedef enum WriteLayout { LAYOUT_ONE = 0, LAYOUT_EQUAL, LAYOUT_START, LAYOUT_SAVED, LAYOUTS } WriteLayout;
+typedef struct WriteValues { char type[40], name[128]; bool hidden, active, read_only, required; } WriteValues;
+typedef struct WriteEdit {
+    int number;                    /* the partition */
+    bool known;                    /* `was` has the values of the disk */
+    WriteValues was, now;
+    bool new_guid;
+    char serial[40];               /* "": a new one */
+    bool mbr;                      /* the style of a clear and a layout */
+    bool none;                     /* clear: the disk stays without a table */
+    WriteLayout layout;
+    int count;                     /* LAYOUT_EQUAL */
+    bool plain;                    /* the partitions of a layout get no file system */
+    char label[16];
+    int cluster;                   /* bytes, 0: automatic */
+    bool full;
+} WriteEdit;
+
 typedef struct WriteAsk {
     WriteOp op;
     DiskInfo *disk;                /* the source, or NULL: */
@@ -30,6 +50,7 @@ typedef struct WriteAsk {
     uint32_t sector;
     DiskStyle style;
     WritePart part[WRITE_PARTS]; int n;
+    bool more;                     /* the source has more partitions than fit in `part`: no job */
     bool fixed;                    /* the table has logical partitions: all go, and none gets another size */
     DiskInfo *target[WRITE_TARGETS]; int n_targets;
     uint64_t place, room;          /* one partition: its range on the target */
@@ -37,6 +58,7 @@ typedef struct WriteAsk {
     int grow;                      /* the number of the partition that gets the rest, 0: none */
     bool all, clean, new_ids, no_check, delta, skip_bad, eject;
     ImageSnap snap[32]; int n_snap;
+    WriteEdit edit;
 } WriteAsk;
 
 void write_ask_init(WriteAsk *a, WriteOp op);
@@ -44,6 +66,13 @@ void write_ask_free(WriteAsk *a);                                      /* it als
 void write_ask_disk(WriteAsk *a, const DiskInfo *d, int part);         /* part: the number of one partition, 0: the disk */
 void write_ask_table(WriteAsk *a, const char *file, const DiskInfo *d);  /* a saved partition table goes back to this disk */
 bool write_ask_image(WriteAsk *a, const ImageInfo *i, const char *password, int part);
+bool write_is_edit(WriteOp op);                                        /* it has no source */
+void write_ask_edit(WriteAsk *a, WriteOp op, const DiskInfo *d, int part);
+void write_values_row(WriteAsk *a, const JsonNode *row);               /* a row of the read `table` (docs/notes/disks-read-protocol.md) */
+const char *write_type_name(const char *type);                         /* NULL: a type that the user does not see often */
+/* The types that the sheet offers for this style. i from 0. False: there are no more. */
+bool write_type_at(int i, bool mbr, const char **type, const char **name);
+bool write_type_ok(const char *type, bool mbr);
 /* NULL: this disk can be a target. Else a short reason, for its row. */
 const char *write_target_no(const WriteAsk *a, const DiskInfo *d);
 bool write_has_target(const WriteAsk *a, const DiskInfo *d);

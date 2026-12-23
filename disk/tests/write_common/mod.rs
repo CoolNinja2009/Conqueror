@@ -34,6 +34,8 @@ pub struct Disk {
     pub lies: Vec<u64>,
     /// Each write from this call on fails.
     pub fail_from: Option<usize>,
+    /// The ranges that the writer locked.
+    pub locks: Vec<(u64, u64)>,
 }
 
 #[derive(Default)]
@@ -218,7 +220,8 @@ impl WriteDev for Target {
         }
         Ok(())
     }
-    fn lock(&self, _: &[(u64, u64)]) -> Result<(), Fail> {
+    fn lock(&self, ranges: &[(u64, u64)]) -> Result<(), Fail> {
+        self.disk.lock().unwrap().locks.extend(ranges);
         Ok(())
     }
     fn forget(&self) -> Result<(), Fail> {

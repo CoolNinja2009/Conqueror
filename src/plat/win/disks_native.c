@@ -23,7 +23,11 @@
 #include <string.h>
 
 #include "disks_engine.h"
+#include "../plat_file.h"
+#include "../plat_launch.h"
+#include "../plat_proc.h"
 #include "../plat_safety.h"
+#include "../plat_sync.h"
 
 #define MIB (1024ull * 1024ull)
 #define MAX_VOLUMES 64
@@ -652,8 +656,8 @@ static BOOLEAN WINAPI on_format(DWORD command, DWORD modifier, void *info) {
     return TRUE;
 }
 
-static bool format_volume(WdDisk *d, const wchar_t *name, uint64_t start, const char *fs, const char *label, bool full, WdProgress fn, void *user,
-                          WdErr *e) {
+static bool format_volume(WdDisk *d, const wchar_t *name, uint64_t start, const char *fs, const char *label, bool full, uint32_t cluster, WdProgress fn,
+                          void *user, WdErr *e) {
     HMODULE m = LoadLibraryExW(L"fmifs.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
     FormatExFn format = m ? (FormatExFn)(void *)GetProcAddress(m, "FormatEx") : NULL;
     wchar_t root[64], text[128];
@@ -671,7 +675,7 @@ static bool format_volume(WdDisk *d, const wchar_t *name, uint64_t start, const 
             memset(&fmt_state, 0, sizeof fmt_state);
             fmt_state.fn = fn;
             fmt_state.user = user;
-            format(root, d->removable ? 11 : 12, system, text, !full, 0, on_format);   /* FMIFS_REMOVABLE, FMIFS_HARDDISK */
+            format(root, d->removable ? 11 : 12, system, text, !full, cluster, on_format);   /* FMIFS_REMOVABLE, FMIFS_HARDDISK */
             if ((fmt_state.ended && fmt_state.ok) || (full && fmt_state.wrote) || i == 5 || (fmt_state.why && fmt_state.last != 8)) break;
             Sleep(1000);
             ok = same_volume(name, d->number, start, e);     /* d is open, so its number is still this disk */
@@ -753,10 +757,12 @@ void wd_wake_volumes(int disk) {
     free(all);
 }
 
-bool wd_format(WdDisk *d, const WdId *want, const WdPartRef *p, const char *fs, const char *label, bool full, WdProgress fn, void *user, WdErr *e) {
+bool wd_format(WdDisk *d, const WdId *want, const WdPartRef *p, const char *fs, const char *label, bool full, uint32_t cluster, WdProgress fn,
+               void *user, WdErr *e) {
     if (!wd_prove(d, want, e)) return false;
     if (wd_fixture()) {
-        fixture_note("format %d %d %s %s", d->number, p->number, fs, label);
+        if (cluster) fixture_note("format %d %d %s %s %u", d->number, p->number, fs, label, cluster);
+        else fixture_note("format %d %d %s %s", d->number, p->number, fs, label);
         if (fn) fn(user, "format", 100, 100);
         return true;
     }
@@ -766,9 +772,117 @@ bool wd_format(WdDisk *d, const WdId *want, const WdPartRef *p, const char *fs, 
     HANDLE lock = lock_volume(name, d->number, e);
     if (lock == INVALID_HANDLE_VALUE) return false;
     CloseHandle(lock);                                       /* FormatEx takes its own lock */
-    if (!wd_prove(d, want, e) || !format_volume(d, name, p->start, fs, label, full, fn, user, e)) return false;
+    if (!wd_prove(d, want, e) || !format_volume(d, name, p->start, fs, label, full, cluster, fn, user, e)) return false;
     if (want->style == DISK_MBR) set_mbr_type(name, wd_mbr_type(fs));
     return true;
+}
+
+/* ---- the check of a file system, and folders ------------------------------------------------------------------------- */
+
+bool wd_quiet(WdDisk *d, const WdId *want, const WdPartRef *p, WdErr *e) {
+    if (!wd_prove(d, want, e)) return false;
+    if (wd_fixture()) return true;
+    wchar_t name[64];
+    if (!find_volume(d->number, p->start, p->length, 0, name, e)) return false;
+    HANDLE lock = lock_volume(name, d->number, e);
+    if (lock == INVALID_HANDLE_VALUE) return false;
+    CloseHandle(lock);
+    return true;
+}
+
+bool wd_chkdsk(WdDisk *d, const WdId *want, const WdPartRef *p, bool repair, void *lock, const volatile bool *cancel, WdVerdict *verdict,
+               WdErr *e) {
+    *verdict = WD_NO_VERDICT;
+    if (repair ? !wd_quiet(d, want, p, e) : !wd_prove(d, want, e)) return false;
+    if (wd_fixture()) {
+        JsonNode *o = fixture_read();
+        *verdict = wd_verdict_of((uint32_t)json_get_num(o, repair ? "chkdsk_repair" : "chkdsk", 0));
+        json_free(o);
+        fixture_note("chkdsk %d %d%s", d->number, p->number, repair ? " repair" : "");
+        return true;
+    }
+    wchar_t name[64], sys[MAX_PATH], exe[MAX_PATH + 16], cmd[64];
+    char letters[27];
+    if (!find_volume(d->number, p->start, p->length, 0, name, e)) return false;
+    letters_of(name, letters);
+    if (!letters[0]) return wd_fail(e, "check", "Windows can check a partition only when it has a drive letter.");
+    if (!GetSystemDirectoryW(sys, MAX_PATH)) return fail_win(e, "The search for chkdsk", GetLastError());
+    swprintf(exe, MAX_PATH + 16, L"%ls\\chkdsk.exe", sys);
+    swprintf(cmd, 64, L"chkdsk.exe %lc:%ls", (wchar_t)letters[0], repair ? L" /f /x" : L"");      /* /x: no question, there is no console */
+    PlatFile keep = { .h = lock };
+    PlatFile *nul = plat_file_open(L"NUL", PLAT_OPEN_READ | PLAT_OPEN_WRITE | PLAT_SHARE_READ | PLAT_SHARE_WRITE | PLAT_OPEN_INHERIT);
+    wchar_t *env = wd_engine_env();
+    PlatProc *q = NULL;
+    /* d is open, so its number is still this disk; the letter leads to the volume at the place that was compared */
+    bool same = wd_prove(d, want, e) && same_volume(name, d->number, p->start, e);
+    if (same && nul && env) {
+        PlatProcSpec spec = { .exe = exe, .cmdline = cmd, .cwd = sys, .env = env, .keep = lock ? &keep : NULL,
+                              .flags = PLAT_PROC_NO_WINDOW | PLAT_PROC_INHERIT | PLAT_PROC_UNICODE_ENV | (repair ? 0u : PLAT_PROC_KILL_ON_CLOSE),
+                              .std_in = nul, .std_out = nul, .std_err = nul };
+        bool create_failed = false;
+        q = plat_launch_helper(&spec, &create_failed);
+    }
+    DWORD err = GetLastError();
+    if (nul) plat_file_close(nul);
+    free(env);
+    if (!same) return false;
+    if (!q) return fail_win(e, "The start of chkdsk", err);
+    uint32_t code = 3;
+    bool ended = false;
+    while (!plat_wait(q, 200))
+        if (!repair && !ended && cancel && *cancel) { plat_proc_kill(q, 3); ended = true; }        /* it only reads */
+    if (!plat_proc_exit_code(q, &code)) code = 3;
+    plat_proc_free(q);
+    if (ended) return wd_fail(e, "busy", "A newer request ended this plan.");
+    *verdict = wd_verdict_of(code);
+    return true;
+}
+
+/* The fixture has "folders": [{"disk":907,"part":2,"path":"E:\\Stage","files":0}]. */
+static bool fixture_folder(int disk, int part, const char *path, bool empty, WdErr *e) {
+    JsonNode *o = fixture_read();
+    const JsonNode *l = json_get(o, "folders");
+    int there = 0;
+    for (const JsonNode *j = l ? l->child : NULL; j; j = j->next) {
+        const char *s = json_get_str(j, "path");
+        if ((int)json_get_num(j, "disk", 0) == disk && (int)json_get_num(j, "part", 0) == part && s && !strcmp(s, path)) there = json_get_num(j, "files", 0) > 0 ? 2 : 1;
+    }
+    json_free(o);
+    if (!there) return wd_fail(e, "check", "The folder %s isn't on the partition.", path);
+    return !empty || there == 1 || wd_fail(e, "check", "The folder %s isn't empty.", path);
+}
+
+bool wd_folder(int disk, const WdPartRef *p, const char *path, bool empty, WdErr *e) {
+    if (wd_fixture()) return fixture_folder(disk, p->number, path, empty, e);
+    wchar_t name[64], text[1024], full[1100], real[1200];
+    if (!find_volume(disk, p->start, p->length, 0, name, e)) return false;
+    if (!wide(path, text, 1024)) return wd_fail(e, "protocol", "The path of the folder isn't valid.");
+    if (path[1] == ':') swprintf(full, 1100, L"\\\\?\\%ls", text);
+    else swprintf(full, 1100, L"%ls%ls", name, text);
+    /* the last part must not be a link. A link above it shows in the real path, which has the name of the volume at its start. */
+    HANDLE h = CreateFileW(full, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (h == INVALID_HANDLE_VALUE) return wd_fail(e, "check", "The folder %s can't be opened (Win32 error %lu).", path, GetLastError());
+    FILE_ATTRIBUTE_TAG_INFO tag = { 0 };
+    bool folder = GetFileInformationByHandleEx(h, FileAttributeTagInfo, &tag, sizeof tag) && (tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+                  !(tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
+    DWORD n = GetFinalPathNameByHandleW(h, real, 1200, FILE_NAME_NORMALIZED | VOLUME_NAME_GUID);
+    CloseHandle(h);
+    if (!folder) return wd_fail(e, "check", "%s isn't a folder, or it is a link.", path);
+    if (!n || n >= 1200 || _wcsnicmp(real, name, wcslen(name))) return wd_fail(e, "check", "The folder %s isn't on the partition.", path);
+    if (!empty) return true;
+    size_t at = wcslen(full);
+    if (at + 3 > 1100) return wd_fail(e, "check", "The path of the folder is too long.");
+    wcscpy(full + at, L"\\*");
+    WIN32_FIND_DATAW f;
+    HANDLE s = FindFirstFileW(full, &f);
+    bool more = s != INVALID_HANDLE_VALUE, none = more;
+    while (more && none) {
+        none = !wcscmp(f.cFileName, L".") || !wcscmp(f.cFileName, L"..");
+        more = FindNextFileW(s, &f) != 0;
+    }
+    if (s != INVALID_HANDLE_VALUE) FindClose(s);
+    return none || wd_fail(e, "check", "The folder %s isn't empty.", path);
 }
 
 /* ---- tables --------------------------------------------------------------------------------------------------------- */
@@ -810,7 +924,7 @@ static bool new_volume(WdDisk *d, const WdId *now, uint64_t start, const char *f
     HANDLE lock = lock_volume(name, d->number, e);
     if (lock == INVALID_HANDLE_VALUE) return false;
     CloseHandle(lock);
-    return wd_prove(d, now, e) && format_volume(d, name, start, fs, label, false, fn, user, e) && set_letter(name, letter, e);
+    return wd_prove(d, now, e) && format_volume(d, name, start, fs, label, false, 0, fn, user, e) && set_letter(name, letter, e);
 }
 
 bool wd_create(WdDisk *d, const WdId *want, uint64_t start, uint64_t length, const char *fs, const char *label, const char *letter, WdProgress fn,
@@ -1135,4 +1249,27 @@ bool wd_resize(WdDisk *d, const WdId *want, const WdPartRef *p, uint64_t size, W
     }
     free(now);
     return ok && (there || wd_fail(e, "engine", "The partition doesn't have the new size."));
+}
+
+/* ---- the state of a disk (disks_care.c) ---------------------------------------------------------------------------------------- */
+
+bool wd_volume_at(WdDisk *d, const WdPartRef *p, wchar_t out[64], WdErr *e) {
+    if (wd_fixture()) { out[0] = 0; fixture_note("volume %d %d", d->number, p->number); return true; }
+    return find_volume(d->number, p->start, p->length, 0, out, e) && same_volume(out, d->number, p->start, e);
+}
+
+/* -1: as it is. A disk that goes offline or read-only gives its volumes back first, so no program loses a write. Windows keeps the state. */
+bool wd_state(WdDisk *d, const WdId *want, int offline, int read_only, WdErr *e) {
+    SET_DISK_ATTRIBUTES a = { sizeof a, TRUE, { 0 }, 0, 0, { 0 } };
+    Locks l = { 0 };
+    if (!wd_prove(d, want, e)) return false;
+    if (wd_fixture()) { fixture_note("state %d %d %d", d->number, offline, read_only); return true; }
+    if (offline >= 0) { a.AttributesMask |= DISK_ATTRIBUTE_OFFLINE; if (offline) a.Attributes |= DISK_ATTRIBUTE_OFFLINE; }
+    if (read_only >= 0) { a.AttributesMask |= DISK_ATTRIBUTE_READ_ONLY; if (read_only) a.Attributes |= DISK_ATTRIBUTE_READ_ONLY; }
+    if ((offline == 1 || read_only == 1) && !lock_range(d->number, 0, want->size, &l, e)) return false;
+    bool ok = wd_prove(d, want, e);
+    if (ok && !ioctl(d->h, IOCTL_DISK_SET_DISK_ATTRIBUTES, &a, sizeof a, NULL, 0, NULL)) ok = fail_win(e, "The change of the state", GetLastError());
+    unlock_all(&l);
+    if (ok) ioctl(d->h, IOCTL_DISK_UPDATE_PROPERTIES, NULL, 0, NULL, 0, NULL);
+    return ok;
 }

@@ -4,6 +4,7 @@
  *   calls.log   gets one line for each start: the name of the program and all arguments, then the variables that the test wants
  *   plan.txt    the lines for a dry run
  *   apply.txt   the lines for an apply
+ *   check.txt   the lines for `check` without --repair: the second part of the plan of a repair
  * With the name ConquerorDiskWrite.exe it is in the place of the disk writer: writer.log gets each line of its input, and its answers are in
  * identify-<number of the disk>.txt, write_plan.txt and write_apply.txt.
  * A line that starts with '@' is an order: @wait (until standard input ends), @line (one more line of the
@@ -36,12 +37,13 @@ int main(int argc, char **argv) {
     snprintf(path, sizeof path, "%s\\calls.log", dir);
     FILE *log = fopen(path, "ab");
     if (!log) return 91;
-    int apply = 0;
+    int apply = 0, looks = argc > 1 && !strcmp(argv[1], "check");
     const char *journal = NULL;
     fprintf(log, "%s", name);
     for (int i = 1; i < argc; i++) {
         fprintf(log, " [%s]", argv[i]);
         if (!strcmp(argv[i], "--apply")) apply = 1;
+        if (!strcmp(argv[i], "--repair")) looks = 0;
         if (!strcmp(argv[i], "--journal") && i + 1 < argc) journal = argv[i + 1];
     }
     const char *lang = getenv("DISK_MANAGE_LANG"), *root = getenv("SystemRoot"), *other = getenv("CONQUEROR_DISKS_FIXTURE");
@@ -49,7 +51,7 @@ int main(int argc, char **argv) {
     fclose(log);
 
     static char line_in[1 << 20];
-    snprintf(path, sizeof path, "%s\\%s", dir, apply ? "apply.txt" : "plan.txt");
+    snprintf(path, sizeof path, "%s\\%s", dir, apply ? "apply.txt" : looks ? "check.txt" : "plan.txt");
     if (!_stricmp(name, "ConquerorDiskWrite.exe")) {
         if (!heard(dir, line_in, sizeof line_in)) return 93;
         const char *disk = strstr(line_in, "PhysicalDrive");

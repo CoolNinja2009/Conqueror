@@ -135,6 +135,7 @@ pub fn open_disk(d: &DiskRef) -> Result<Arc<dyn Dev>, Fail> {
 pub struct Locks {
     _held: Vec<Box<dyn std::any::Any>>,
     pub live: Vec<u32>,
+    pub locked: Vec<u32>,
 }
 
 fn locked(drive: &str) -> Fail {
@@ -164,6 +165,7 @@ pub fn lock_volumes(d: &DiskRef, parts: &[Part], lock: bool, target: Option<&Pat
         }
         let held = win::lock(&v.name).map_err(|_| locked(&v.drive))?;
         out._held.push(Box::new(held));
+        out.locked.push(p.0);
     }
     Ok(out)
 }
@@ -288,6 +290,7 @@ pub fn lock_volumes(d: &DiskRef, parts: &[Part], lock: bool, _target: Option<&Pa
         }
         let held = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_EXCL).open(&device).map_err(|_| locked(&device))?;
         out._held.push(Box::new(held));
+        out.locked.push(p.0);
     }
     Ok(out)
 }
