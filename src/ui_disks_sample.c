@@ -151,7 +151,7 @@ static uint32_t sample_copy(Lines *l, const char *op, const char *args) {
                 "\"targets\":[{\"path\":\"E:\\\\Backup\",\"free\":611000000000,\"needs\":184000000000,\"fs\":\"NTFS\",\"disk\":\"2\",\"removable\":true}]}", args && strstr(args, "mirror") ? 6 : 0);
         return 60;
     } else if (!strcmp(op, "copy_items")) {
-        bool failed = args && strstr(args, "\"failed\""), del = args && strstr(args, "\"delete\""), clash = args && strstr(args, "\"conflict\"");
+        bool failed = args && strstr(args, "\"failed\""), del = args && (strstr(args, "\"delete\"") || strstr(args, "\"remove\"")), clash = args && strstr(args, "\"conflict\"");
         int n = failed ? 3 : del || clash ? 6 : 500;
         static const char *const code[] = { "in_use", "damaged", "denied" };
         for (int i = 0; i < n; i++)
@@ -161,7 +161,7 @@ static uint32_t sample_copy(Lines *l, const char *op, const char *args) {
     } else if (!strcmp(op, "copy_run")) {
         for (int i = 0; i < 400; i++)
             line(l, "{\"event\":\"progress\",\"phase\":\"%s\",\"done\":%llu,\"total\":368000000000,\"rate\":%u,\"files\":%d,\"file\":\"%s\",\"left_ms\":%d}", i % 9 > 6 ? "check" : "copy", 140000000000ull + (unsigned long long)i * 90000000, 402000000 + rnd() % 9000000, 5120 + i, file[i / 5 % 6], 560000 - i * 200);
-        line(l, "{\"event\":\"done\",\"copied\":12479,\"checked\":12479,\"bytes\":184000000000,\"skipped\":310,\"failed\":1,\"in_use\":1,\"deletes\":0,\"seconds\":920}");
+        line(l, "{\"event\":\"done\",\"copied\":12479,\"checked\":12479,\"bytes\":184000000000,\"skipped\":310,\"same\":310,\"failed\":1,\"in_use\":1,\"deletes\":0,\"seconds\":920}");
         return 200;
     } else if (!strcmp(op, "hash_check")) {
         for (int i = 1; i < 20; i++) line(l, "{\"event\":\"progress\",\"phase\":\"check\",\"done\":%d00000000,\"total\":2000000000,\"rate\":500000000,\"files\":%d,\"file\":\"%s\"}", i, i * 10, file[i % 6]);
