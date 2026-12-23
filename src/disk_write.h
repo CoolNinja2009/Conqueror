@@ -30,6 +30,7 @@ typedef struct WriteAsk {
     uint32_t sector;
     DiskStyle style;
     WritePart part[WRITE_PARTS]; int n;
+    bool more;                     /* the source has more partitions than fit in `part`: no job */
     bool fixed;                    /* the table has logical partitions: all go, and none gets another size */
     DiskInfo *target[WRITE_TARGETS]; int n_targets;
     uint64_t place, room;          /* one partition: its range on the target */

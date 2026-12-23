@@ -91,7 +91,8 @@ void image_ask_disk(ImageAsk *a, const DiskInfo *d, const DiskPartInfo *p) {
     a->file = NULL;
     a->disk = disk_info_copy(d);
     memset(a->part, 0, sizeof a->part);
-    for (int i = 0; a->disk && p && i < d->n_parts && i < IMAGE_ASK_PARTS; i++) a->part[i] = &d->parts[i] == p;
+    a->behind = p != NULL;
+    for (int i = 0; a->disk && p && i < d->n_parts && i < IMAGE_ASK_PARTS; i++) if (&d->parts[i] == p) { a->part[i] = true; a->behind = false; }
     if (!p) disk_title(d, t, sizeof t);
     else if (p->label[0] || !p->mount[0]) { DiskPartInfo q = *p; q.mount[0] = 0; disk_part_title(&q, t, sizeof t); }      /* a file name has no ':' */
     else snprintf(t, sizeof t, "Drive %.60s", p->mount[1] == ':' ? (char[2]){ p->mount[0] } : p->mount);
@@ -106,6 +107,7 @@ bool image_ask_file(ImageAsk *a, const char *path) {
     disk_info_free(a->disk);
     free(a->file);
     a->disk = NULL;
+    a->behind = false;
     a->file = c;
     const char *dot = strrchr(leaf, '.');
     snprintf(a->name, sizeof a->name, "%.*s", dot && dot != leaf ? (int)(dot - leaf) : 150, leaf);
@@ -138,6 +140,7 @@ bool image_ask_wrong(const ImageAsk *a, char *why, size_t cap) {
     const char *w = NULL;
     uint64_t size = a->disk ? a->disk->size : 0;
     if (!a->disk && !a->file) w = "Choose what goes into the image.";
+    else if (a->behind) w = "Conqueror can choose only from the first 128 partitions of a disk.";
     else if (!a->folder[0]) w = "Choose a folder for the image.";
     else if (!a->name[0]) w = "Give the image a name.";
     else if (strpbrk(a->name, "/:*?\"<>|") || strchr(a->name, 0x5C)) w = "The name has a character that a file name can't have.";
@@ -186,6 +189,10 @@ char *image_ask_json(const ImageAsk *a) {
             for (int i = 0; i < a->disk->n_parts && i < IMAGE_ASK_PARTS; i++) if (a->part[i]) { say(&b, "%s%d", first ? "" : ",", a->disk->parts[i].number); first = false; }
             say(&b, "]");
         }
+        /* the engine has its own numbers: it finds each partition by its start */
+        say(&b, ",\"numbers\":[");
+        for (int i = 0; i < a->disk->n_parts; i++) say(&b, "%s{\"number\":%d,\"start\":%" PRIu64 "}", i ? "," : "", a->disk->parts[i].number, a->disk->parts[i].start);
+        say(&b, "]");
         if (a->n_snap) {
             say(&b, ",\"volumes\":[");
             for (int i = 0; i < a->n_snap; i++) { say(&b, "%s{\"number\":%d,\"path\":", i ? "," : "", a->snap[i].number); quoted(&b, a->snap[i].path); say(&b, "}"); }

@@ -237,10 +237,10 @@ static bool examine(Plan *p, WdErr *e) {
     if (ok && !p->image && d->style == DISK_OTHER) ok = wd_fail(e, "unsupported", "Conqueror can't read the layout of this kind of disk.");
     for (int i = 0; ok && i < p->n; i++) {
         if (!wd_same_disk(l, &p->target_ref[i], &d, &p->target[i].id, e)) { ok = false; break; }
-        if (d->system) ok = wd_fail(e, "check", "The target has the running Windows.");
+        if (d->system && !p->compare) ok = wd_fail(e, "check", "The target has the running Windows.");
         else if (!p->target[i].id.serial[0] && !p->target[i].id.guid[0]) ok = wd_fail(e, "identity", "The target has no serial number and no GUID, so another disk can look the same.");
         else if (!p->image && p->target_ref[i].number == p->source_ref.number) ok = wd_fail(e, "check", "The target is the source.");
-        else ok = wd_can(disk_can(d, NULL, DISK_OP_SETUP), e) && wd_no_twin(l, d, e) && wd_no_journal(&p->target[i].id, e);
+        else ok = (p->compare || wd_can(disk_can(d, NULL, DISK_OP_SETUP), e)) && wd_no_twin(l, d, e) && wd_no_journal(&p->target[i].id, e);
         for (int k = 0; ok && k < i; k++) if (p->target_ref[k].number == p->target_ref[i].number) ok = wd_fail(e, "protocol", "Two targets are one disk.");
     }
     if (ok && !p->image) ok = wd_no_journal(&p->source.id, e);

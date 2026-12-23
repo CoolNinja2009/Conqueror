@@ -48,7 +48,7 @@ void write_ask_free(WriteAsk *a) {
 }
 
 static void part_add(WriteAsk *a, int number, uint64_t start, uint64_t length, uint64_t used, const char *fs, const char *label, const char *mount, bool on) {
-    if (a->n == WRITE_PARTS) return;
+    if (a->n == WRITE_PARTS) { a->more = true; return; }      /* a clone without a partition is not a clone of the disk */
     WritePart *p = &a->part[a->n++];
     memset(p, 0, sizeof *p);
     p->number = number;
@@ -67,7 +67,7 @@ void write_ask_disk(WriteAsk *a, const DiskInfo *d, int part) {
     disk_info_free(a->disk);
     a->disk = copy;
     a->n = a->grow = 0;
-    a->fixed = false;
+    a->fixed = a->more = false;
     a->file[0] = 0;
     targets_free(a);
     if (!copy) return;
@@ -102,7 +102,7 @@ bool write_ask_image(WriteAsk *a, const ImageInfo *i, const char *password, int 
     a->size = i->size;
     a->sector = i->sector > 0 ? (uint32_t)i->sector : 512;
     a->style = !strcmp(i->style, "gpt") ? DISK_GPT : !strcmp(i->style, "mbr") ? DISK_MBR : DISK_BLANK;
-    a->fixed = false;
+    a->fixed = a->more = false;
     for (int k = 0; k < i->n_parts && a->style != DISK_BLANK; k++) {
         const ImagePart *p = &i->part[k];
         char name[200];
@@ -287,6 +287,7 @@ bool write_ask_wrong(const WriteAsk *a, char *why, size_t cap) {
     char z[32];
     why[0] = 0;
     if (!a->disk && !a->file[0]) return say(why, cap, "Choose what to copy.");
+    if (a->more && a->op != WRITE_COMPARE) return say(why, cap, "The source has more than %d partitions. Conqueror can't copy it.", WRITE_PARTS);
     for (int i = 0; i < a->n; i++) on += a->part[i].on;
     if (a->n && !on && a->op != WRITE_TABLE) return say(why, cap, "Choose at least one partition.");
     if (one_part(a) && on != 1) return say(why, cap, "Choose one partition.");

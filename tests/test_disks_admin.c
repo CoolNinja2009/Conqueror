@@ -1017,6 +1017,8 @@ TEST(session_writer_rules) {
     put(L"disks.json", "{\"disks\":[" F_GPT("SN1", "true") "," F_USED "]}");
     CHECK(has(ask(W_PLAN("15"), 15), "\"can_apply\":true"));                                              /* as the source it is in order */
     CHECK(has(ask(W_PLAN_IN("16", "clone", W_SRC(T_USED), W_SYS, W_OPT), 16), "\"code\":\"check\""));
+    /* a comparison only reads, so the disk of the running Windows can be the target */
+    CHECK(has(ask(W_PLAN_IN("18", "compare", W_SRC(T_USED), W_SYS, W_OPT), 18), "\"can_apply\":true"));
     put(L"partmove.journal", JOURNAL_TEXT("908", G_USED));
     CHECK(has(ask(W_PLAN("17"), 17), "\"code\":\"busy\""));
     remove_file(L"partmove.journal");
