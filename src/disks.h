@@ -64,6 +64,8 @@ void disk_info_free(DiskInfo *d);
 DiskInfo *disk_info_copy(const DiskInfo *d);
 /* The JSON line of a plan request. A malloc string, NULL when the request is not valid. */
 char *disk_request_json(const DiskRequest *r, int id);
+/* The JSON line of a health request (the client of the job uses it). A malloc string, NULL on failure. */
+char *disk_health_json(const DiskInfo *d, int id);
 
 bool disk_label_ok(const char *fs, const char *label);         /* the length and the characters that this file system permits */
 bool disk_fs_fits(const char *fs, uint64_t size);              /* for example FAT32: 32 MB to 2 TB */
