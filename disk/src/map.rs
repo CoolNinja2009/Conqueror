@@ -17,7 +17,7 @@ const WORST: usize = 20;
 const PATH_SHOWN: usize = 1000;
 
 /// A path for one line of the answer: not too long, and without control characters, which JSON writes with six bytes.
-fn shown(path: &str) -> String {
+pub(crate) fn shown(path: &str) -> String {
     let mut out = String::new();
     for c in path.chars() {
         if out.len() + c.len_utf8() > PATH_SHOWN {
@@ -156,7 +156,7 @@ pub fn run_map(job: &Job) -> Result<Value, Fail> {
 }
 
 /// Ranges of bytes as (start, end), sorted and without overlap.
-fn merge(mut list: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+pub(crate) fn merge(mut list: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
     list.retain(|r| r.0 < r.1);
     list.sort_unstable();
     let mut out: Vec<(u64, u64)> = Vec::new();
@@ -169,7 +169,7 @@ fn merge(mut list: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
     out
 }
 /// The parts of `from` that `without` does not cover. Both are merged.
-fn minus(from: &[(u64, u64)], without: &[(u64, u64)]) -> Vec<(u64, u64)> {
+pub(crate) fn minus(from: &[(u64, u64)], without: &[(u64, u64)]) -> Vec<(u64, u64)> {
     let mut out = Vec::new();
     for &(mut a, b) in from {
         let start = without.partition_point(|w| w.1 <= a);

@@ -47,6 +47,10 @@ fn operation(name: &str) -> Option<Run> {
         "selftest" => crate::smart::run_selftest,
         "check" => crate::check::run,
         "events" => crate::events::run,
+        "rescue" => crate::rescue::run,
+        "rescue_info" => crate::rescue::saved::info,
+        "rescue_mark" => crate::rescue::saved::mark,
+        "rescue_report" => crate::rescue::saved::report,
         _ => return None,
     };
     Some(Box::new(run))

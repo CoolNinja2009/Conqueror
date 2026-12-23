@@ -96,6 +96,11 @@ impl Job {
         Job { id, disk, part, args, stop, control: Arc::default(), out, said: Mutex::new(long_ago) }
     }
 
+    /// Where the events go, for a job that says more from other places.
+    pub fn out(&self) -> Out {
+        self.out.clone()
+    }
+
     /// Ends the read when the client asked for it. Call it in each loop.
     pub fn alive(&self) -> Result<(), Fail> {
         if self.stop.load(Ordering::Relaxed) { Err(Fail::stopped()) } else { Ok(()) }
