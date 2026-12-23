@@ -343,7 +343,6 @@ static void read_root(Root *r) {
     if (!there && r->watch) { plat_watch_close(r->watch); r->watch = NULL; }
 }
 
-/* One changed path: a file, a folder that is new or has a new name, or something that is gone. */
 /* A folder between the root and the path is hidden. The walk does not go into it. */
 static bool in_hidden(const Root *r, const wchar_t *path) {
     wchar_t up[LIB_PATH], next[LIB_PATH], api[LIB_PATH + 16];
@@ -359,6 +358,7 @@ static bool in_hidden(const Root *r, const wchar_t *path) {
     return false;
 }
 
+/* One changed path: a file, a folder that is new or has a new name, or something that is gone. */
 static void read_change(Root *r, const wchar_t *path) {
     wchar_t api[LIB_PATH + 16];
     PlatStat st;
