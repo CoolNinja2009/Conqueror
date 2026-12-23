@@ -385,6 +385,7 @@ static bool in_use(const DiskInfo *d, char *why, size_t cap) {
     if (ui_ops_busy()) { snprintf(why, cap, "Files are being deleted. Wait until it finishes."); return true; }
     if (ui_arc_busy()) { snprintf(why, cap, "An archive job is running. Wait until it finishes."); return true; }
     if (ui_vedit_exporting()) { snprintf(why, cap, "A video is being exported. Wait until the export finishes."); return true; }
+    if (d && dk_rescue_uses(d)) { snprintf(why, cap, "A rescue uses this disk. Wait until it finishes, or stop it."); return true; }
     for (int i = 0; d && i < d->n_parts; i++) {
         wchar_t root[300];
         if (!root_of(d->parts[i].mount, root)) continue;
@@ -2247,13 +2248,16 @@ void ui_disks_sheet(void) {
     if (dk_tool_open()) { dk_tool_sheet(esc); return; }
     if (dk_clone_open()) { dk_clone_sheet(esc); return; }
     if (dk_planned_open()) { dk_planned_sheet(esc); return; }
+    if (dk_recover_asks()) { dk_recover_ask_sheet(esc); return; }
+    if (dk_rescue_open()) { dk_rescue_sheet(esc); return; }
+    if (dk_recover_shown()) { dk_recover_sheet(esc); return; }
     if (dk_care_open()) { dk_care_sheet(esc); return; }
     if (dk_guide_open()) { dk_guide_sheet(esc); return; }
     if (dk_image_open()) { dk_image_sheet(esc); return; }
     if (dk_copy_open()) { dk_copy_sheet(esc); return; }
     if (U.menu) { if (ui_disks_shown()) menu_sheet(esc); else U.menu = false; }
 }
-bool ui_disks_sheet_open(void) { return U.menu || dk_tool_open() || dk_care_open() || dk_copy_open() || dk_image_open() || dk_clone_open() || dk_guide_open() || dk_planned_open() || (S.open && (!S.hidden || S.ask)); }
+bool ui_disks_sheet_open(void) { return U.menu || dk_tool_open() || dk_recover_asks() || dk_rescue_open() || dk_recover_shown() || dk_care_open() || dk_copy_open() || dk_image_open() || dk_clone_open() || dk_guide_open() || dk_planned_open() || (S.open && (!S.hidden || S.ask)); }
 
 /* ---- the view ------------------------------------------------------------------------------------------------------------ */
 
@@ -2448,6 +2452,7 @@ static void body(void) {
     if (w < 200) w = app.win.x - 300;
     title_bar();
     if (dk_clone_runs()) bare_row(.width = BARE_GROW, .pad = { 4, side, 8, side }) dk_clone_card();
+    if (dk_rescue_runs()) bare_row(.width = BARE_GROW, .pad = { 4, side, 8, side }) dk_rescue_card();
     if (S.open && S.hidden && S.step == STEP_RUN) {
         char s[300], t[200];
         progress_text(t, sizeof t);
@@ -2591,7 +2596,8 @@ static bool cmd_run(int cmd) {
     if (cmd == UC_DISKS_COPIES) { dk_page(DK_COPY); return true; }
     if (cmd == UC_DISKS_IMAGES) { dk_page(DK_IMAGES); return true; }
     if (cmd == UC_DISKS_IMAGE) { ui_image_cmd(cmd, NULL); return true; }
-    if (planned(disk_now()) && (cmd == UC_DISKS_CLONE_PART || cmd == UC_DISKS_COMPARE || cmd == UC_DISKS_CLONE || dk_edit_op(cmd) >= 0)) { app_toast("This disk has planned changes. Run them or clear the list first."); return true; }
+    if (dk_recover_cmd(cmd, U.want_file[0] ? U.want_file : NULL)) return true;
+    if (planned(disk_now()) && (cmd == UC_DISKS_CLONE_PART || cmd == UC_DISKS_COMPARE || cmd == UC_DISKS_CLONE || dk_edit_op(cmd) >= 0 || cmd == UC_DISKS_ERASE)) { app_toast("This disk has planned changes. Run them or clear the list first."); return true; }
     if (dk_clone_cmd(cmd, U.want_file[0] ? U.want_file : NULL)) return true;
     if (dk_is_tool(cmd)) return dk_tool_cmd(cmd, U.want_file[0] ? U.want_file : NULL);
     if (dk_is_care(cmd)) return dk_care_cmd(cmd);
@@ -2657,20 +2663,22 @@ static bool run_file(int cmd, Tab *t, const wchar_t *file) {
 }
 bool ui_disks_where(Tab *t, const wchar_t *file) { return run_file(UC_DISKS_WHERE, t, file); }
 bool ui_disks_stick(Tab *t, const wchar_t *file) { return run_file(UC_DISKS_STICK, t, file); }
+bool ui_disks_recover_file(Tab *t, const wchar_t *file) { return run_file(UC_DISKS_RECOVER, t, file); }
 
 bool ui_disks_on(const Tab *t) { return U.open && t && t->uid == U.tab && t->nav == U.nav; }
 void ui_disks_close(const Tab *t) { if (ui_disks_on(t)) close_view(); }
 bool ui_disks_shown(void) { return ui_disks_on(active_tab()); }
 
 /* A change is in work: the window must not close, and a drive must not go. */
-bool ui_disks_busy(void) { return job_runs() || dk_clone_runs() || dk_planned_runs(); }
-void ui_disks_window_close(void) { if (dk_clone_runs()) dk_clone_ask(); else if (dk_planned_runs()) dk_planned_ask(); else S.ask = true; }
+bool ui_disks_busy(void) { return job_runs() || dk_rescue_runs() || dk_recover_runs() || dk_clone_runs() || dk_planned_runs(); }
+void ui_disks_window_close(void) { if (dk_clone_runs()) dk_clone_ask(); else if (dk_planned_runs()) dk_planned_ask(); else if (job_runs()) S.ask = true; else dk_recover_ask(); }
 
 void ui_disks_frame(void) {
     static bool started;
     ui_copies_frame();
     ui_images_frame();
     dk_clone_frame();
+    dk_recover_frame();
     U.frame++;
     read_take();
     dk_planned_frame();
@@ -2700,6 +2708,7 @@ void ui_disks_quit(void) {
     dk_table_forget();
     ui_copies_quit();
     dk_planned_quit();
+    dk_recover_quit();                         /* it saves the map of a rescue */
     dk_clone_quit();                           /* before the snapshots of the images: it stops a clone at a safe place */
     ui_images_quit();
     if (S.job) disks_job_free(S.job, 30000);   /* a job in work stops at a safe place first */

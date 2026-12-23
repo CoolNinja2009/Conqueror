@@ -21,6 +21,7 @@ typedef struct DiskReadInfo {
     uint64_t left_ms;          /* a copy: the time that is left, 0: not known, */
     uint64_t files;            /* the files that are complete, */
     char file[600];            /* and the file in work */
+    uint64_t rescued, bad, failed, untried, errors;      /* a rescue (docs/notes/disks-rescue-protocol.md) */
     char code[24];             /* FAILED: the code of the protocol, or "cancelled" */
     char message[300];         /* English, for "More details" */
 } DiskReadInfo;

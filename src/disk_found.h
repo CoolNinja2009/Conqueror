@@ -43,8 +43,34 @@ const char *found_str(const Found *f, uint32_t at);
 void found_mark(Found *f, int i, bool on);         /* i: a place in file[] */
 void found_mark_view(Found *f, bool on);           /* all that show */
 bool found_view_marked(const Found *f);            /* all that show have the mark, and there is one */
-/* The args of `recover_files` for at most `most` marked files from file[*next] on. NULL: no more. head: the members before `items`, without braces. */
+/* The args of `recover_files` for at most `most` marked files from file[*next] on, and at most 48 KB, because one line of the protocol has a limit.
+ * NULL: no more. head: the members before `items`, without braces. */
 char *found_ask(const Found *f, int *next, int most, const char *head);
 FoundKind found_kind(const char *name);
+
+/* ---- a lost partition (`find_partitions`) ---- */
+
+typedef struct LostPart { uint64_t start, length; char fs[24], label[128], why[200]; int score; bool in_table; } LostPart;      /* in_table: a partition of the table has this place now */
+bool lost_part_read(LostPart *p, const JsonNode *row);
+
+/* ---- the rescue of a damaged disk (docs/notes/disks-rescue-protocol.md) ---- */
+
+typedef enum RescueDepth { RESCUE_QUICK = 0, RESCUE_CAREFUL, RESCUE_ALL } RescueDepth;
+typedef struct RescueAsk {
+    char target[2300];             /* the image file */
+    RescueDepth depth;
+    bool only_used, reverse, cool; /* cool: pause when the disk is hot */
+    char first[3][1024]; int n_first;     /* folders on the disk that come first, "/Users/Ann" */
+} RescueAsk;
+char *rescue_args(const RescueAsk *a);                   /* the args of `rescue`. malloc */
+typedef struct RescueEnd { uint64_t size, rescued, bad, failed, untried; char ended[24]; } RescueEnd;
+void rescue_end_read(RescueEnd *e, const JsonNode *done);
+void rescue_end_text(const RescueEnd *e, char *out, size_t cap);
+bool rescue_end_good(const RescueEnd *e);                /* every byte is in the image */
+const char *recover_fail_text(const char *code, const char *message);     /* of a rescue and of a recovery */
+
+/* The file or the folder is on this disk, as its drives tell. */
+struct DiskInfo;
+bool disk_holds(const struct DiskInfo *d, const char *path);
 
 #endif

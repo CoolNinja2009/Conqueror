@@ -235,3 +235,27 @@ comes now. A guide never says that a step has no risk. Below the steps: `Mark ea
 
 Tile `Disk jobs`: `What Conqueror changed, step by step`. Rows: `Disk` · `Started` · `Step {n}` · `Result` · `Time`. A job without an end: `Not finished, or
 Conqueror closed during it`. No jobs: `No disk jobs yet. Each format, resize, clone or other change of a disk gets a row here.`
+
+## Erase and start sticks
+
+The group "Erase and start" on the page Tools has two tiles. The sheets have the steps of a clone.
+
+- **Erase.** The user selects what to erase: "Full disk", the partition, or "Unallocated space". With a selected partition, the sheet starts with that partition. The methods: "Command of the disk"
+  (Linux only), "Remove the BitLocker key", "Write zeros", "Write random data", "Erase and test". "How often": Once, 3 times, 7 times. "Check at the end": None, Samples, Everything.
+- For an SSD: "An SSD keeps some old data in areas that no app can reach."
+- The end: "The disk is erased and checked." A target that is not complete: "{disk} isn't erased completely. Old data can still be there." A stop: "{disk}: stopped. Only a part is erased."
+- **Certificate.** "Save certificate…" with HTML, Text and JSON. It has the disk, the method, the check, the times and each bad place. "Purge" is only there when a command of the disk completed and its
+  check passed. An overwrite is "Clear".
+- **Start stick.** Only USB and removable disks show until "Show all disks". The right-click menu of an ISO or IMG file has "Make a start stick…".
+
+## Recover
+
+The group "Recover" on the page Tools has two tiles. Both only read the disk.
+
+- **Rescue a damaged disk.** "How far": Good parts only, Up to the bad places, Everything. The map has four colours: Read, Can't be read, Not finished, Not tried. The end: "All of the disk is in the image." or
+  "{n} couldn't be read. All the rest is in the image." Then: "Recover files…".
+- **Recover files.** "Stop using this disk now. Each new file on it can overwrite a lost one." The search: Deleted files, All files, Files by their type. "Look for lost partitions" adds the partitions that
+  the table does not have, with "Looks complete", "Partly there" or "Not certain".
+- The state of a file: Complete, Damaged, Overwritten, Not known. The button is "Copy {n} to a folder…". It is not "Restore", because the files never go back to the same disk.
+- For a folder on the same disk: "This folder is on the damaged disk. Choose a folder on another disk, or the lost files can be overwritten."
+- For an SSD that cleared its data: "This SSD has probably cleared deleted files already. Many of them are empty, and no app can bring them back."

@@ -1532,6 +1532,8 @@ void dk_tools_page(float w) {
                 if (!some) break;
             }
         }
+        bare_row(.pad = { 10, 0, 0, 2 }) text("Recover", L.font + 0.5f, L.text, true);
+        dk_recover_tiles(tw, cols);
 #ifdef _WIN32
         bare_row(.pad = { 10, 0, 0, 2 }) text("Change", L.font + 0.5f, L.text, true);
         dk_change_tiles(tw, cols);

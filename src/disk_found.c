@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "disk_images.h"
+#include "disks.h"
 #include "query.h"
 #include "util.h"
 #include "plat/plat_text.h"
@@ -175,7 +176,7 @@ char *found_ask(const Found *f, int *next, int most, const char *head) {
     char *s = malloc(cap);
     if (!s) return NULL;
     len = (size_t)snprintf(s, cap, "{%s%s\"items\":[", head, head[0] ? "," : "");
-    for (; i < f->n && n < most; i++) {
+    for (; i < f->n && n < most && len < 48000; i++) {
         if (!f->file[i].on) continue;
         char *q = image_quote(found_str(f, f->file[i].id));
         size_t m = q ? strlen(q) : 0;
@@ -191,4 +192,104 @@ char *found_ask(const Found *f, int *next, int most, const char *head) {
     if (!n) { free(s); return NULL; }
     snprintf(s + len, cap - len, "]}");
     return s;
+}
+
+/* ---- lost partitions ------------------------------------------------------------------------------------------------------------------ */
+
+bool lost_part_read(LostPart *p, const JsonNode *row) {
+    memset(p, 0, sizeof *p);
+    double start = json_get_num(row, "start", -1), length = json_get_num(row, "length", 0);
+    if (start < 0 || length < 1) return false;
+    p->start = (uint64_t)start;
+    p->length = (uint64_t)length;
+    p->score = (int)json_get_num(row, "score", 0);
+    const char *fs = json_get_str(row, "fs"), *label = json_get_str(row, "label");
+    snprintf(p->fs, sizeof p->fs, "%s", fs ? fs : "");
+    snprintf(p->label, sizeof p->label, "%s", label ? label : "");
+    const JsonNode *o = json_get(row, "overlaps"), *w = json_get(row, "why");
+    p->in_table = o && o->type == JSON_ARRAY && o->count > 0;
+    size_t n = 0;
+    for (const JsonNode *x = w && w->type == JSON_ARRAY ? w->child : NULL; x && n + 4 < sizeof p->why; x = x->next)
+        if (json_str(x)) n += (size_t)snprintf(p->why + n, sizeof p->why - n, "%s%s", n ? " " : "", json_str(x));
+    return true;
+}
+
+/* ---- the rescue ------------------------------------------------------------------------------------------------------------------------ */
+
+char *rescue_args(const RescueAsk *a) {
+    char *t = image_quote(a->target), *q[3] = { 0 };
+    size_t n = 300 + (t ? strlen(t) : 0);
+    bool ok = t != NULL;
+    for (int i = 0; i < a->n_first && i < 3; i++) { q[i] = image_quote(a->first[i]); ok = ok && q[i]; if (q[i]) n += strlen(q[i]) + 2; }
+    char *s = ok ? malloc(n) : NULL;
+    if (s) {
+        size_t k = (size_t)snprintf(s, n, "{\"target\":%s,\"phases\":\"%s\",\"retries\":%d,\"%s\":%s,\"cells\":600", t, a->depth == RESCUE_QUICK ? "quick" : a->depth == RESCUE_CAREFUL ? "trim" : "all", a->depth == RESCUE_ALL ? 3 : 0,
+                                    a->only_used ? "only_used" : "first", a->only_used ? "true" : "\"used\"");
+        if (a->reverse) k += (size_t)snprintf(s + k, n - k, ",\"reverse\":true");
+        if (a->cool) k += (size_t)snprintf(s + k, n - k, ",\"max_temp\":55,\"slow_ms\":2000,\"rest_s\":60");
+        for (int i = 0; i < a->n_first && i < 3; i++) k += (size_t)snprintf(s + k, n - k, "%s%s", i ? "," : ",\"files\":[", q[i]);
+        snprintf(s + k, n - k, "%s}", a->n_first ? "]" : "");
+    }
+    free(t);
+    for (int i = 0; i < 3; i++) free(q[i]);
+    return s;
+}
+
+void rescue_end_read(RescueEnd *e, const JsonNode *done) {
+    memset(e, 0, sizeof *e);
+    const char *w = json_get_str(done, "ended");
+    snprintf(e->ended, sizeof e->ended, "%s", w ? w : "");
+    e->size = (uint64_t)json_get_num(done, "size", 0);
+    e->rescued = (uint64_t)json_get_num(done, "rescued", 0);
+    e->bad = (uint64_t)json_get_num(done, "bad", 0);
+    e->failed = (uint64_t)json_get_num(done, "failed", 0);
+    e->untried = (uint64_t)json_get_num(done, "untried", 0);
+}
+bool rescue_end_good(const RescueEnd *e) { return e->size && e->rescued == e->size && !e->bad && !e->failed && !e->untried; }
+void rescue_end_text(const RescueEnd *e, char *out, size_t cap) {
+    char a[32], b[32];
+    disk_size_text(e->bad + e->failed, a, sizeof a);
+    disk_size_text(e->untried, b, sizeof b);
+    if (!strcmp(e->ended, "gone")) { snprintf(out, cap, "The disk doesn't answer anymore. What is read is safe in the image. Turn the disk off and on, then continue."); return; }
+    if (rescue_end_good(e)) { snprintf(out, cap, "All of the disk is in the image."); return; }
+    if (e->bad + e->failed && e->untried) snprintf(out, cap, "%s couldn't be read, and %s isn't tried yet.", a, b);
+    else if (e->bad + e->failed) snprintf(out, cap, "%s couldn't be read. All the rest is in the image.", a);
+    else snprintf(out, cap, "What was asked is in the image. %s isn't tried yet.", b);
+}
+
+const char *recover_fail_text(const char *code, const char *message) {
+    static const struct { const char *code, *text; } t[] = {
+        { "cancelled", "You didn't give permission. Nothing was read." },
+        { "same_disk", "This folder is on the damaged disk. Choose a folder on another disk, or the lost files can be overwritten." },
+        { "exists", "A file with this name is already there. Choose another name." },
+        { "identity", "This image is from another disk. Choose another name." },
+        { "damaged", "The image or its map is damaged, so Conqueror can't continue it." },
+        { "locked", "Another rescue writes this image." },
+        { "no_space", "The drive of the image is full. Free up space, then continue." },
+        { "too_large", "FAT32 can't hold a file this large. Choose a drive with NTFS or exFAT." },
+        { "denied", "The system didn't permit it. Choose another folder." },
+        { "io", "A disk stopped answering. Check the cable, then continue." },
+        { "read", "This part of the disk can't be read. Rescue the disk first, then recover files from the image." },
+        { "unsupported", "Conqueror doesn't know this file system. Look for files by their type." },
+        { "busy", "Another disk job uses this disk. Wait until it finishes." },
+        { "engine", "The disk reader didn't start. Install Conqueror again." },
+    };
+    for (int i = 0; code && i < (int)(sizeof t / sizeof *t); i++) if (!strcmp(code, t[i].code)) return t[i].text;
+    return message && message[0] ? message : "Something went wrong. Nothing on the disk changed.";
+}
+
+bool disk_holds(const DiskInfo *d, const char *path) {
+    for (int i = 0; d && i < d->n_parts; i++) {
+        const char *m = d->parts[i].mount;
+        size_t n = strlen(m), k = 0;
+        if (n < 2) continue;                  /* "/" holds the other disks too: the engine decides */
+        for (; k < n && path[k]; k++) {
+            char a = m[k], b = path[k];
+            if (a >= 'A' && a <= 'Z') a += 32;
+            if (b >= 'A' && b <= 'Z') b += 32;
+            if (a != b && !((a == '/' || a == 0x5C) && (b == '/' || b == 0x5C))) break;
+        }
+        if (k == n && (path[k] == 0 || path[k] == '/' || path[k] == 0x5C || m[n - 1] == '/' || m[n - 1] == 0x5C)) return true;
+    }
+    return false;
 }

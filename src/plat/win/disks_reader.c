@@ -293,9 +293,17 @@ void wd_reader_request(const JsonNode *o, const char *line, int busy_disk) {
         if (known && !wd_shadow_stop(id) && !wd_writer_stop(id) && !wd_care_stop(id) && R.in) send(line);
         return;
     }
-    if (!strcmp(req, "read_say")) {               /* no read of ConquerorDisk listens here */
+    if (!strcmp(req, "read_say")) {               /* to a job of the writer, or to a rescue of ConquerorDisk */
         const char *w = json_get_str(o, "word");
-        if (w) wd_writer_say(id, w);
+        if (!w || wd_writer_say(id, w) || (strcmp(w, "pause") && strcmp(w, "resume") && strcmp(w, "limit"))) return;
+        plat_lock(&R.lock);
+        bool known = false;
+        for (int i = 0; i < R.n; i++) known = known || (R.read[i].id == id && R.read[i].disk != -2000);
+        plat_unlock(&R.lock);
+        double v = json_get_num(o, "value", 0);
+        char say[120];                            /* only what Conqueror understands goes on */
+        snprintf(say, sizeof say, "{\"v\":1,\"id\":%d,\"req\":\"read_say\",\"word\":\"%s\",\"value\":%.0f}", id, w, v > 0 && v < 1e12 ? v : 0);
+        if (known && R.in) send(say);
         return;
     }
     double dn = json_get_num(disk, "number", -1);

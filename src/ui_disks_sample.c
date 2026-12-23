@@ -212,6 +212,62 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
              : "{\"event\":\"done\",\"kind\":\"linux\",\"name\":\"Ubuntu\",\"version\":\"26.04\",\"arch\":\"x64\",\"label\":\"Ubuntu 26.04\",\"size\":6200000000,\"uefi\":true,\"bios\":true,\"secure\":true,\"hybrid\":true,\"needs_split\":false,\"persist\":\"casper\","
                "\"sum\":\"9f2c41d8e07b6a35c1d4f8e2b7a09c6d5e3f1a2b4c6d8e0f1a3b5c7d9e1f2a4b\"}");
     }
+    else if (!strcmp(op, "rescue")) {
+        for (int i = 0; i < (disks_sample_has("slow") ? 3000 : 150); i++) {
+            char m[601];
+            int at = disks_sample_has("slow") ? 372 : i * 4;
+            for (int k = 0; k < 600; k++) m[k] = k >= at ? '?' : (k > 118 && k < 124) || k == 251 || k == 252 || (k > 305 && k < 309) ? (k & 1 ? '-' : '/') : k == 180 || k == 181 ? '*' : '+';
+            m[600] = 0;
+            line(&l, "{\"event\":\"row\",\"area\":\"map\",\"cells\":\"%s\"}", m);
+            line(&l, "{\"event\":\"progress\",\"phase\":\"copy\",\"pass\":1,\"tier\":1,\"done\":%llu,\"total\":4000787030016,\"rescued\":%llu,\"rate\":%u,\"left_ms\":21400000,\"bad\":4194304,\"failed\":29360128,\"untried\":1,\"errors\":214}",
+                 (unsigned long long)at * 6667978383ull, (unsigned long long)at * 6667978383ull, 71000000 + rnd() % 3000000);
+        }
+        line(&l, "{\"event\":\"done\",\"ended\":\"complete\",\"size\":4000787030016,\"rescued\":4000770252800,\"bad\":16777216,\"failed\":0,\"untried\":0,\"errors\":514,\"seconds\":61204}");
+        ms = 16;
+    } else if (!strcmp(op, "find_partitions")) {
+        line(&l, "{\"event\":\"row\",\"id\":1,\"start\":1048576,\"length\":1200000000000,\"fs\":\"ntfs\",\"label\":\"Family\",\"score\":94,\"why\":[],\"overlaps\":[]}");
+        line(&l, "{\"event\":\"row\",\"id\":2,\"start\":1200001048576,\"length\":800000000000,\"fs\":\"exfat\",\"label\":\"\",\"score\":61,\"why\":[],\"overlaps\":[]}");
+        line(&l, "{\"event\":\"done\",\"count\":2}");
+        ms = 300;
+    } else if (!strcmp(op, "find_files")) {
+        static const char *const f[][3] = { { "Pictures/2024 Norway", "IMG_%04d.JPG", "complete" }, { "Pictures/2024 Norway", "IMG_%04d.CR3", "complete" }, { "Documents/House", "Invoice %d.pdf", "complete" }, { "Videos", "MVI_%04d.MP4", "partly" }, { "", "f%06d.docx", "unknown" }, { "Music/Live", "Track %d.flac", "gone" } };
+        for (int i = 0; i < 200; i++) {
+            char all[3000] = "";
+            size_t n = 0;
+            for (int k = 0; k < 8; k++) {
+                const char *const *y = f[(i * 7 + k * 5) % 6];
+                char name[60];
+                snprintf(name, sizeof name, y[1], (i * 8 + k) * 37 % 9000 + 10);
+                n += (size_t)snprintf(all + n, sizeof all - n, "%s{\"id\":\"%d\",\"path\":\"%s\",\"name\":\"%s\",\"size\":%u,\"modified\":%llu,\"state\":\"%s\",\"lost\":%s}", k ? "," : "", i * 8 + k, y[0], name, 90000 + rnd() % 24000000,
+                                      1719800000000ull + (unsigned long long)rnd() * 60000 % 40000000000ull, y[2], y[0][0] ? "false" : "true");
+            }
+            line(&l, "{\"event\":\"row\",\"files\":[%s]}", all);
+            line(&l, "{\"event\":\"progress\",\"phase\":\"files\",\"done\":%d,\"total\":200,\"rate\":0,\"left_ms\":90000}", i + 1);
+        }
+        line(&l, "{\"event\":\"done\",\"count\":1600,\"trim\":%s}", d && d->bus != DISK_BUS_USB ? "true" : "false");
+        ms = disks_sample_has("slow") ? 60 : 4;
+    } else if (!strcmp(op, "peek")) {           /* a small picture (BMP), or some text */
+        static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        enum { W = 48, H = 32, N = 54 + W * H * 3 };
+        static unsigned char b[N + 2];
+        static char t[N * 4 / 3 + 8];
+        int n = N, k = 0;
+        memset(b, 0, sizeof b);
+        b[0] = 'B'; b[1] = 'M'; b[2] = N & 255; b[3] = N >> 8; b[10] = 54; b[14] = 40; b[18] = W; b[22] = H; b[26] = 1; b[28] = 24;
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+            unsigned char *p = b + 54 + (y * W + x) * 3;
+            bool sky = y > 11 + (x > 14 && x < 34 ? 9 - (x > 24 ? x - 24 : 24 - x) : 0);
+            p[0] = (unsigned char)(sky ? 150 + y * 3 : 60); p[1] = (unsigned char)(sky ? 120 + y * 2 : 80 + y * 3); p[2] = (unsigned char)(sky ? 90 + y : 40 + x);
+        }
+        for (int i = 0; i < n; i += 3) { unsigned v = (unsigned)b[i] << 16 | (unsigned)b[i + 1] << 8 | b[i + 2]; for (int q = 18; q >= 0; q -= 6) t[k++] = b64[v >> q & 63]; }
+        t[k] = 0;
+        line(&l, "{\"event\":\"done\",\"size\":%d,\"data\":\"%s\"}", n, t);
+        ms = 80;
+    } else if (!strcmp(op, "recover_files")) {
+        for (int i = 1; i <= 100; i++) line(&l, "{\"event\":\"progress\",\"done\":%d,\"total\":100,\"files\":%d,\"file\":\"Pictures/2024 Norway/IMG_%04d.JPG\"}", i * 4000000, i, i);
+        line(&l, "{\"event\":\"done\",\"files\":1580,\"bytes\":19100000000,\"bad\":0}");
+        ms = 16;
+    }
     else if (!strcmp(op, "write_plan")) {
         ms = 60;
         const char *what = args ? args : "";

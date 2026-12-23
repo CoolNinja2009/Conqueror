@@ -125,6 +125,11 @@ static void read_event(DiskRead *r, JsonNode *o) {
         r->i.rate = whole(o, "rate");
         r->i.left_ms = whole(o, "left_ms");
         r->i.files = whole(o, "files");
+        r->i.rescued = whole(o, "rescued");
+        r->i.bad = whole(o, "bad");
+        r->i.failed = whole(o, "failed");
+        r->i.untried = whole(o, "untried");
+        r->i.errors = whole(o, "errors");
         p = json_get_str(o, "file");
         if (p) snprintf(r->i.file, sizeof r->i.file, "%s", p);
     } else if (!strcmp(e, "done")) {

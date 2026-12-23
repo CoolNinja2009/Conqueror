@@ -338,6 +338,7 @@ set(conqueror_ui_sources
     src/ui_disks_list.c
     src/ui_disks_care.c
     src/ui_disks_media.c
+    src/ui_disks_recover.c
     src/ui_disks_saved.c
     src/ui_disks_edit.c
     src/ui_disks_watch.c

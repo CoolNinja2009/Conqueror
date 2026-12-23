@@ -111,6 +111,25 @@ void dk_media_file(const char *file);              /* the user chose a file: ui_
 void dk_media_tiles(float w, int cols);
 void dk_disks_choice(struct WriteAsk *a, bool sticks, bool *all);
 
+/* ---- ui_disks_recover.c: the rescue of a damaged disk, and the search for lost files ---- */
+
+bool dk_recover_cmd(int cmd, const char *file);    /* opens the sheet. False: not one of its commands */
+void dk_recover_open(const char *file);            /* file: an image, or NULL for the selected disk */
+void dk_recover_sheet(bool esc);
+bool dk_recover_shown(void);
+bool dk_recover_runs(void);                        /* it copies files now */
+void dk_recover_ask(void);                         /* the window closes during a rescue or a copy */
+bool dk_recover_asks(void);
+void dk_recover_ask_sheet(bool esc);
+void dk_rescue_sheet(bool esc);
+bool dk_rescue_open(void);
+bool dk_rescue_runs(void);
+bool dk_rescue_uses(const DiskInfo *d);
+void dk_rescue_card(void);
+void dk_recover_tiles(float w, int cols);
+void dk_recover_frame(void);
+void dk_recover_quit(void);
+
 /* ---- ui_disks_list.c: the planned changes ---- */
 
 const DiskQueue *dk_planned(void);
