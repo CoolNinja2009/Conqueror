@@ -775,6 +775,35 @@ static void seen(Serve *s, const wchar_t *path) {
     if (d) plat_dir_close(d);
 }
 
+/* Conqueror moved the item from was to now. A system that cannot find a file by its identity needs this for the sources. */
+static void sources_moved(Serve *s, const wchar_t *was, const wchar_t *now) {
+    Seed *all;
+    int n;
+    if (!seedsdb_all(s->db, &all, &n)) return;
+    for (int i = 0; i < n; i++) {
+        for (int k = 0; k < all[i].nsrc; k++) {
+            SeedSrc *c = &all[i].src[k], to;
+            wchar_t p[SEEDS_PATH];
+            if (c->kind == SEED_LINK || !seeds_below(c->place, was)) continue;
+            const wchar_t *rest = c->place + wcslen(was);
+            if (wcslen(now) + wcslen(rest) >= countof(p) || !seedsrc_copy(&to, c)) continue;
+            wcscpy(p, now);
+            wcscat(p, rest);
+            free(to.place);
+            to.place = w_dup(p);
+            const PlatFileInfo old = c->file;
+            /* a move to another disk gives the file a new identity. Its size and its date stay */
+            if (to.place && seedsrc_identify(&to) && to.file.size == old.size && to.file.written == old.written) {
+                to.state = c->state == SRC_BAD ? SRC_BAD : SRC_OK;
+                seedsdb_set_src(s->db, &to);
+                changed(s);
+            }
+            seedsrc_clear(&to, 1);
+        }
+    }
+    seeds_free(all, n);
+}
+
 static void set_gone(Serve *s, const Seed *r) {
     wchar_t root[1024];
     if (!plat_drive_root(r->path, root, countof(root)) || plat_attrs(root) == PLAT_ATTR_INVALID) return;        /* the drive is away */
@@ -840,7 +869,7 @@ static void work_on(Serve *s, SeedJob *j) {
     case JOB_PLANT: ok = plant(s, j, &w); break;
     case JOB_FREE: ok = j->path && free_path(s, j, &w); guards(s, seedsdb_options(s->db).guard); break;
     case JOB_LET_GO: if (j->path) let_go(s, j->path); ok = true; guards(s, seedsdb_options(s->db).guard); break;
-    case JOB_SEEN: seen(s, j->path); ok = true; break;
+    case JOB_SEEN: if (j->to && j->path) sources_moved(s, j->to, j->path); seen(s, j->path); ok = true; guards(s, seedsdb_options(s->db).guard); break;
     case JOB_FORGET: ok = seedsdb_forget(s->db, j->seed); changed(s); break;
     case JOB_LOOK: look_at_all(s); ok = true; break;
     }

@@ -10,6 +10,7 @@
 #include "icons.h"
 #include "rpath.h"
 #include "sizes.h"
+#include "ui_seeds.h"
 #include "util.h"
 #include "plat/plat_file.h"
 #include "plat/plat_quick.h"
@@ -204,6 +205,8 @@ void ui_details_draw_path(Tab *t, const FsEntry *e, const wchar_t *explicit_path
             } else {
                 fmt_size(buf, sizeof buf, e->size);
                 row("Size", buf);
+                char seed[NAME_MAX_U8 + 80];
+                if (disk && ui_seeds_line(wp, seed, sizeof seed)) row("Content", seed);
             }
             if (!dir && ext_in(x, media) && disk) {
                 int64_t ms;

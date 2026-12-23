@@ -29,6 +29,7 @@
  * goes through clean_ended, as for the screen: one Undo record, the toast with Undo and the feedback. While a rule
  * clean works, the screen does not open, and it cannot start while the screen is open. */
 #include "app.h"
+#include "ui_seeds.h"
 #include "clean.h"
 #include "db.h"
 #include "ui_commands.h"
@@ -934,6 +935,7 @@ bool ui_clean_open(Tab *t, const wchar_t *folder) {
     ui_safety_close(t);
     ui_library_close(t);   /* one screen in a tab */
     ui_games_close(t);
+    ui_seeds_close(t);
     U.open = true;
     U.tab = t->uid;
     U.nav = t->nav;

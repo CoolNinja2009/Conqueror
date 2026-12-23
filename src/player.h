@@ -61,6 +61,8 @@ bool player_is_audio(const wchar_t *path);
 
 /* Plays path from start_ms (0: the beginning) in the player asked for. */
 PlayerResult player_play(const wchar_t *path, int64_t start_ms, PlayerKind kind);
+/* The same for the video path, but the player reads the copy at from (a seed has no bytes, its source has them). */
+PlayerResult player_play_from(const wchar_t *path, const wchar_t *from, int64_t start_ms, PlayerKind kind);
 
 void player_set_wake(void (*wake)(void));   /* called after each saved checkpoint, from the player's thread */
 int  player_running(void);                  /* players being followed */

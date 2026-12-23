@@ -235,7 +235,7 @@ add_library(splorer_core STATIC
     src/portable.c
     src/elevate.c
     src/instant.c
-    src/seeds.c src/seedsrc.c src/seedfind.c src/seedserve.c src/seedpack.c
+    src/seeds.c src/seedsrc.c src/seedfind.c src/seedserve.c src/seedpack.c src/seedview.c
 )
 target_include_directories(splorer_core PUBLIC src)
 target_compile_options(splorer_core PRIVATE ${SPLORER_WARNINGS})
@@ -292,6 +292,7 @@ set(conqueror_ui_sources
     src/ui_tools.c
     src/ui_clean.c
     src/ui_games.c
+    src/ui_seeds.c src/ui_seeds_sheet.c
     src/ui_tags.c
     src/ui_fm.c
     src/ui_instant.c

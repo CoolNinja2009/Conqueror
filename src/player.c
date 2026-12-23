@@ -20,7 +20,7 @@ typedef struct Player {
     PlatProc *process;         /* NULL in tests */
     const char *name;          /* "mpv" or "vlc", for watch history */
     wchar_t pipe[PLAT_PIPE_MAX];
-    wchar_t file[WATCH_PATH];
+    wchar_t file[WATCH_PATH], from[WATCH_PATH];   /* from: the copy that it reads, or "" */
     PlatThread *thread;
     struct Player *next;
 } Player;
@@ -304,6 +304,7 @@ typedef struct Track {
     double pos, dur;           /* seconds; -1 unknown */
     bool paused, ready, seeking;
     uint64_t saved_at;
+    const wchar_t *from, *file;   /* the player reads from in place of file, or NULL */
 } Track;
 
 static void save(Track *t, WatchEvent ev) {
@@ -345,6 +346,7 @@ static bool handle(Track *t, const char *msg, const wchar_t *dir) {
                 if (path_join(joined, WATCH_PATH, dir, p)) wcscpy(p, joined);
             }
             if (!path_normalize(full, WATCH_PATH, p)) return true;
+            if (t->from && plat_path_equal(t->from, -1, full, -1)) wcscpy(full, t->file);   /* the copy of a seed */
             if (!same_path(t, full)) {
                 save(t, WATCH_PROGRESS);
                 begin(t, full);
@@ -410,13 +412,15 @@ static PlatFile *connect_pipe(const Player *pl) {
 static unsigned follow(void *arg) {
     Player *pl = arg;
     wchar_t dir[WATCH_PATH] = L"";
-    path_parent(pl->file, dir, WATCH_PATH);
+    path_parent(pl->from[0] ? pl->from : pl->file, dir, WATCH_PATH);
     PlatFile *h = connect_pipe(pl);
     PlatEvent *io = plat_event_new(true, false);
     char *buf = malloc(LINE_MAX_BYTES + 1);
     Track *t = calloc(1, sizeof *t);
     if (!h || !io || !buf || !t) goto done;
     t->name = pl->name;
+    t->from = pl->from[0] ? pl->from : NULL;
+    t->file = pl->file;
     begin(t, pl->file);
     static const char *const observe =
         "{\"command\":[\"observe_property\",1,\"path\"]}\n"
@@ -509,7 +513,9 @@ static void arg_put(wchar_t *cmd, size_t cap, const wchar_t *a) {
     cmd[n] = 0;
 }
 
-PlayerResult player_play(const wchar_t *path, int64_t start_ms, PlayerKind kind) {
+PlayerResult player_play(const wchar_t *path, int64_t start_ms, PlayerKind kind) { return player_play_from(path, path, start_ms, kind); }
+
+PlayerResult player_play_from(const wchar_t *path, const wchar_t *from, int64_t start_ms, PlayerKind kind) {
     wchar_t exe[WATCH_PATH], vlc_dir[WATCH_PATH];
     if (kind == PLAYER_PREFERRED) {
         kind = player_preferred();
@@ -530,6 +536,7 @@ PlayerResult player_play(const wchar_t *path, int64_t start_ms, PlayerKind kind)
     for (int i = 0; i < 16; i++) n += swprintf(leaf + n, countof(leaf) - (size_t)n, L"%02x", r[i]);
     if (!plat_pipe_name(leaf, pl->pipe, countof(pl->pipe))) { free(pl); return PLAYER_FAILED; }
     wcsncpy(pl->file, path, WATCH_PATH - 1);
+    if (from != path && !path_normalize(pl->from, WATCH_PATH, from)) pl->from[0] = 0;
 
     size_t cap = WATCH_PATH * 3 + 512;
     wchar_t *cmd = calloc(cap, sizeof *cmd), a[WATCH_PATH + 32];
@@ -550,10 +557,10 @@ PlayerResult player_play(const wchar_t *path, int64_t start_ms, PlayerKind kind)
         arg_put(cmd, cap, a);
     }
     arg_put(cmd, cap, L"--");
-    arg_put(cmd, cap, path);
+    arg_put(cmd, cap, from);
 
     wchar_t dir[WATCH_PATH] = L"";
-    path_parent(path, dir, WATCH_PATH);
+    path_parent(from, dir, WATCH_PATH);
     PlatProcSpec spec = { .exe = exe, .cmdline = cmd, .cwd = dir[0] ? dir : NULL, .flags = vlc ? 0 : PLAT_PROC_NO_WINDOW };
     PlatProc *proc = plat_proc_start(&spec);
     free(cmd);

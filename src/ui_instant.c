@@ -7,6 +7,7 @@
  *
  * A job goes on when Conqueror closes. The next Conqueror shows it again. */
 #include "app.h"
+#include "ui_seeds.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -110,6 +111,7 @@ static void scan_free(void) {
 
 bool ui_instant_offer(const wchar_t *const *paths, int n, const wchar_t *dest, uint32_t tab) {
     if (S.thread || n < 1 || I.n >= MAX_JOBS || !ui_instant_enabled() || !ready()) return false;
+    if (ui_seeds_near(dest)) return false;   /* one folder has one owner: a folder with seeds gets an ordinary copy */
     /* A few small files need no thread and no wait. */
     InstantTotals t = { 0 };
     wchar_t root[ADDR_MAX];

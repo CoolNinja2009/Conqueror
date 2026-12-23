@@ -76,7 +76,7 @@ typedef enum SeedJobKind {
     JOB_PLANT,                             /* path: a seed packet. to: the folder */
     JOB_FREE,                              /* path: a source that the user wants to change. The seeds from it come back first */
     JOB_LET_GO,                            /* path: a source that the user deletes, moves or changes in any case */
-    JOB_SEEN,                              /* path: a seed is at this path, or a folder with seeds has this path now */
+    JOB_SEEN,                              /* path: a seed or a folder with seeds or sources is there now. to: its path before (can be NULL) */
     JOB_FORGET,                            /* seed: a record that is no seed any more */
     JOB_LOOK,                              /* looks at all sources, without a read of their bytes */
 } SeedJobKind;

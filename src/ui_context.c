@@ -13,6 +13,7 @@
 #include "plat/plat_ui.h"
 #include "ui_commands.h"
 #include "ui_safety.h"
+#include "ui_seeds.h"
 #include "ui_rules.h"
 #include "ui_tags.h"
 #include "covers.h"
@@ -820,6 +821,17 @@ static void items_menu(Tab *t) {
         if (label_row(t, n)) return;
         if (star_row(t, n)) return;
         if (row("cx_tags", IC_TAG, "Tags\xE2\x80\xA6", "", true)) { close_menu(); ui_tags_prompt(":tag "); return; }
+    }
+    /* seeds (ui_seeds.c) */
+    if (n > 0 && ((C.kind == CTX_ITEMS && ui_seeds_can(t)) || (C.kind == CTX_PATH && one_dir && !shell_is_drive(paths[0]) && !rpath_is_remote(paths[0]) && ui_seeds_available())) &&
+        row("cx_shrink", IC_SEED, "Shrink to seed\xE2\x80\xA6", "", true)) {
+        close_menu();
+        ui_cmd_on(UC_SHRINK, t, (const wchar_t *const *)paths, n);
+        return;
+    }
+    if (n > 0 && ui_seeds_has((const wchar_t *const *)paths, n)) {
+        if (row("cx_seed_back", IC_UNDO, "Bring back", "", true)) { close_menu(); ui_cmd_on(UC_SEEDS_BACK, t, (const wchar_t *const *)paths, n); return; }
+        if (row("cx_seed_pack", IC_SEED, "Save seed packet", "", true)) { close_menu(); ui_cmd_on(UC_SEEDS_PACK, t, (const wchar_t *const *)paths, n); return; }
     }
     if (row("cx_path", IC_LINK, n > 1 ? "Copy as paths" : "Copy as path", C.kind == CTX_ITEMS ? "Ctrl+Shift+C" : "", n > 0)) {
         close_menu();

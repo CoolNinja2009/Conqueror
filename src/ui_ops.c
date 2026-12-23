@@ -13,6 +13,7 @@
 #include "ui_commands.h"
 #include "ui_net.h"
 #include "ui_safety.h"
+#include "ui_seeds.h"
 #include "plat/plat_fileop.h"
 
 typedef enum SheetKind { SHEET_NONE = 0, SHEET_NEW, SHEET_RENAME, SHEET_DELETE, SHEET_GROUP, SHEET_TEXT, SHEET_PNG, SHEET_CLOUD } SheetKind;
@@ -53,7 +54,10 @@ static struct {
     char first[NAME_MAX_U8];
     wchar_t **paths;           /* the items of the job, for the outcome */
     int count;
+    void *seeds;               /* the seeds that a permanent delete removes, for Undo (ui_seeds.c) */
 } J;
+
+static bool seeds_ask(bool permanent);   /* below */
 
 /* The outcome of the last delete job (ui_ops_last). */
 static struct {
@@ -224,7 +228,10 @@ void ui_ops_play_file(const WatchKey *k, bool resume, PlayerKind kind) {
     ui_net_progress_play(k);                      /* newer progress from a peer comes first (ui_net.c) */
     WatchInfo w;
     int64_t start = resume && watch_find(k, &w) ? watch_resume_ms(&w) : 0;
-    switch (player_play(k->path, start, kind)) {
+    wchar_t from[WATCH_PATH];   /* a seed plays from its copy at once, and the progress stays with the seed */
+    const bool seed = ui_seeds_play_from(k->path, from, WATCH_PATH);
+    if (!seed) ui_seeds_opens(k->path);
+    switch (player_play_from(k->path, seed ? from : k->path, start, kind)) {
     case PLAYER_STARTED: break;
     case PLAYER_MISSING:
         if (kind == PLAYER_PREFERRED) ui_getplayer_offer(k->path);   /* neither: the default app, and an offer */
@@ -422,6 +429,7 @@ void ui_ops_delete(Tab *t, bool permanent) {
     free(es);
     if (!S.count) { close_sheet(); return; }
     if (ui_instant_needs((const wchar_t *const *)S.paths, S.count)) { close_sheet(); return; }
+    if (seeds_ask(permanent)) return;
     S.kind = SHEET_DELETE;
     S.permanent = permanent || rpath_is_remote(S.paths[0]);   /* a remote location has no Recycle Bin */
     S.tab = t->uid;
@@ -430,6 +438,31 @@ void ui_ops_delete(Tab *t, bool permanent) {
 static void start_delete(void);
 
 static void delete_paths(const wchar_t *const *paths, int n, bool permanent, bool confirmed);
+
+/* The delete goes on after the question about the seeds that need an item (ui_seeds_asks): that sheet was the confirmation. */
+typedef struct Later { wchar_t **paths; int n; bool permanent; } Later;
+static void later_free(void *ctx) {
+    Later *l = ctx;
+    for (int i = 0; i < l->n; i++) free(l->paths[i]);
+    free(l->paths);
+    free(l);
+}
+static void later_go(void *ctx) {
+    Later *l = ctx;
+    delete_paths((const wchar_t *const *)l->paths, l->n, l->permanent, true);
+    later_free(l);
+}
+/* True: the question is open, and it has S.paths now. */
+static bool seeds_ask(bool permanent) {
+    Later *l = calloc(1, sizeof *l);
+    if (!l) return false;
+    *l = (Later){ S.paths, S.count, permanent };
+    if (!ui_seeds_asks((const wchar_t *const *)S.paths, S.count, permanent ? UI_SEEDS_DELETE_PERMANENT : UI_SEEDS_DELETE, later_go, later_free, l)) { free(l); return false; }
+    S.paths = NULL;
+    S.count = 0;
+    close_sheet();
+    return true;
+}
 
 void ui_ops_delete_paths(const wchar_t *const *paths, int n, bool permanent) { delete_paths(paths, n, permanent, false); }
 
@@ -470,6 +503,12 @@ static void delete_paths(const wchar_t *const *paths, int n, bool permanent, boo
         close_sheet();
         return;
     }
+    if (unattended && ui_seeds_needs((const wchar_t *const *)S.paths, S.count)) {
+        ui_cmd_unattended_note(UI_NOTE_REFUSED, "A seed needs the item.");
+        close_sheet();
+        return;
+    }
+    if (!unattended && !confirmed && seeds_ask(permanent)) return;
     S.permanent = permanent || rpath_is_remote(S.paths[0]);   /* a remote location has no Recycle Bin */
     S.tab = t->uid;
     S.kind = SHEET_DELETE;
@@ -603,6 +642,8 @@ static void submit_name(void) {
         else snprintf(S.error, sizeof S.error, "Couldn't start the change. Try again.");
         return;
     }
+    const wchar_t *source = S.path;
+    if (!made) ui_seeds_let_go(&source, 1);
     uint32_t e = made ? ops_new_folder(S.dir, wname) : ops_rename(S.path, wname);
     named_done(e, made, t, S.dir, S.path, wname, S.name, true);
 }
@@ -633,6 +674,7 @@ static void named_done(uint32_t e, bool made, Tab *t, const wchar_t *dir, const 
     }
     ui_tree_changed_path(made ? dir : (now[0] ? now : path));
     if (!made && now[0]) icons_moved(path, now);   /* a folder keeps the icon it was given */
+    if (!made && now[0]) ui_seeds_moved(path, now);
     if (sheet) close_sheet();
     app_toast(made ? "Created \"%s\"" : "Renamed to \"%s\"", name);
     if (now[0]) {
@@ -648,6 +690,9 @@ static void named_done(uint32_t e, bool made, Tab *t, const wchar_t *dir, const 
 }
 
 static void start_delete(void) {
+    ui_seeds_let_go((const wchar_t *const *)S.paths, S.count);
+    free(J.seeds);
+    J.seeds = S.permanent ? ui_seeds_before_delete((const wchar_t *const *)S.paths, S.count) : NULL;
     J.job = ops_delete((const wchar_t *const *)S.paths, S.count, !S.permanent, plat_ui_owner(), app_wake);
     if (!J.job) {
         app_toast("Couldn't start deleting. Nothing was changed.");
@@ -726,6 +771,9 @@ void ui_ops_update(void) {
         if (recycled) can_undo = ui_undo_recycle((const wchar_t *const *)J.paths, recycled, J.count, J.first);
         free(recycled);
     }
+    if (J.seeds && r.done > 0 && !r.failed && !r.aborted) can_undo = ui_seeds_after_delete(J.seeds, J.first);   /* Undo makes them again */
+    else free(J.seeds);
+    J.seeds = NULL;
     bool sheet = false;   /* items that a program uses or that need an administrator: the sheet of ui_safety.c */
     uint32_t *errors = r.failed ? calloc((size_t)J.count, sizeof *errors) : NULL;
     for (int i = 0; errors && i < J.count; i++) {

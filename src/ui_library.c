@@ -3,6 +3,7 @@
  * A page is a list of rows of different heights (headings, rows of cards, episodes, songs). The rows are made again when the
  * snapshot, the search, the sort or the width changes, and only the rows on the screen are declared. */
 #include "ui_library.h"
+#include "ui_seeds.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -82,6 +83,7 @@ bool ui_library_open(Tab *t, LibPage page) {
     if (t == active_tab()) app_show_files();   /* the Editor, the Video editor or Downloads would hide the view */
     ui_clean_close(t);
     ui_games_close(t);
+    ui_seeds_close(t);
     ui_safety_close(t);
     U.open = true, U.sheet = false, U.dirty = true;
     U.tab = t->uid, U.nav = t->nav;
