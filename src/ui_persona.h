@@ -18,6 +18,9 @@ void ui_persona_sheet(void);
 /* The scan stops. */
 void ui_persona_quit(void);
 
+/* The first title of the last scan (persona_title_id and others), or -1 when the user made no scan. It starts no scan. */
+int ui_persona_title(void);
+
 /* The settings: the item is shown; the rude titles ("Gooner", "Pirate", ...) can be the result. */
 bool ui_persona_on(void);
 void ui_persona_set_on(bool on);

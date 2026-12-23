@@ -294,6 +294,7 @@ static struct {
     wchar_t file[1024];
     char problem[512];
     int version;
+    bool is_new;                    /* the file had no version: this run made it */
 
     PlatThread *thread;
     PlatLock lock;                  /* the queue, quit and finished flags */
@@ -419,6 +420,7 @@ static Opened open_file(const wchar_t *file, sqlite3 **db, int *rc_out) {
     D.version = version;
     if (version > LATEST) return NEWER;
     if (ro) return READ_ONLY;
+    D.is_new = version == 0;
     rc = migrate(*db, &version);
     D.version = version;
     *rc_out = rc;
@@ -753,6 +755,7 @@ DbStatus db_open(void) {
     if (D.status != DB_CLOSED) return D.status;
     D.problem[0] = 0;
     D.version = 0;
+    D.is_new = false;
     wchar_t dir[900];
     state_dir(dir, countof(dir));
     _snwprintf(D.file, countof(D.file), L"%ls" PLAT_SEPW L"state.db", dir);
@@ -826,6 +829,8 @@ DbStatus db_open(void) {
     }
     return D.status;
 }
+
+bool db_is_new(void) { return D.is_new && D.status == DB_OK; }
 
 void db_close(void) {
     if (D.thread) {

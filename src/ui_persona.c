@@ -56,6 +56,8 @@ static void classify(void) {
 
 static bool have(void) { return P.raw && P.shares && P.order && P.applies; }
 
+int ui_persona_title(void) { return have() && P.shares[P.order[0]] > 0.05f ? P.order[0] : -1; }
+
 void ui_persona_set_rude(bool on) {
     db_set_bool("persona.rude", on);
     classify();

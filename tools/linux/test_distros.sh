@@ -56,7 +56,7 @@ done
 [ -n "$tools" ] && { sh -c "$tools" > /tmp/log 2>&1 || { tail -5 /tmp/log; exit 4; }; }
 capture() {   # name, program
     mkdir -p "/tmp/$1/net" /tmp/run /tmp/files/folder; chmod 700 /tmp/run; echo text > /tmp/files/text.txt
-    CONQUEROR_STATE_DIR=/tmp/$1 CONQUEROR_NET_DIR=/tmp/$1/net CONQUEROR_PORTABLE=1 CONQUEROR_NET_SHEET=none SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=x11 \
+    CONQUEROR_STATE_DIR=/tmp/$1 CONQUEROR_NET_DIR=/tmp/$1/net CONQUEROR_PORTABLE=1 CONQUEROR_NET_SHEET=none CONQUEROR_PROFILE_PANEL=none SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=x11 \
         XDG_RUNTIME_DIR=/tmp/run DISPLAY=:9 BARE_CAPTURE=/out/$name-$1.png BARE_CAPTURE_FRAMES=90 timeout 90 "$2" /tmp/files > /tmp/log 2>&1 || { say "$1: exit code $?"; tail -5 /tmp/log; return 1; }
     n=$(gzip -c "/out/$name-$1.png" 2>/dev/null | wc -c); say "$1: a picture of $((n / 1024)) KB after gzip"   # an empty picture has about 4 KB
     [ "$n" -gt 60000 ]

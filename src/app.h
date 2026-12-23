@@ -330,6 +330,7 @@ typedef struct Tab {
     ViewMode mode;
     float col_w[COL_COUNT];
     int view_from;                  /* the saved view in use: VIEW_FROM_* */
+    int view_fit;                   /* no saved view: the view that fits the content (VIEW_FIT_*, or a ViewFit) */
     GroupBy group;                  /* Group by */
     GroupBy view_group;             /* the group of the last view */
     int *group_start;               /* the view position where each group starts (group_count of them) */
@@ -357,6 +358,13 @@ typedef struct Tab {
  * it, or all folders. Entering a folder applies the nearest: its own, then the closest subtree, then all
  * folders. With none saved, Details. A layout change saves the folder's own view at once (as in Explorer). */
 enum { VIEW_FROM_NONE = 0, VIEW_FROM_FOLDER, VIEW_FROM_SUBTREE, VIEW_FROM_ALL };
+/* Views that match the content (viewrule.h, the setting `views.content`). The decision comes once for each visit. */
+enum { VIEW_FIT_WAIT = -1 };        /* the list shows nothing until the content is known */
+bool views_content_on(void);
+void views_content_set(bool on);
+void views_content_start(Tab *t);   /* a folder opened, after views_apply */
+void views_content_update(Tab *t);  /* t->snap is new: decides when enough items are there */
+void views_content_look(Tab *t);    /* the look changed: its start view, or the one that fits */
 void views_load(void);
 void views_free(void);
 void views_apply(Tab *t);           /* on entering a folder (tabs.c) */
@@ -390,6 +398,7 @@ void ui_history_sheet(void);
 
 /* The Settings panel (ui_settings.c): every saved preference, in sections. */
 void ui_settings_open(void);
+void ui_settings_open_profiles(void);   /* at the page Profiles (ui_setup.c) */
 bool ui_settings_open_now(void);
 void ui_settings_sheet(void);
 
@@ -556,7 +565,7 @@ extern App app;
 extern uint32_t ui_pane;            /* the pane being drawn (0 or 1): keeps the two panes' element IDs apart */
 BareFont app_load_system_font(const wchar_t *regular, const wchar_t *semibold, const wchar_t *bold);   /* Windows\Fonts; 0 if missing */
 void app_size_units(bool binary);   /* 1 KB is 1,024 bytes (binary) or 1,000; saved, every size redrawn */
-void app_split(bool on);            /* opens the second pane on the focused tab's folder, or closes it */
+void app_split(bool on);            /* opens the second pane on the focused tab's folder, or closes it before the next frame */
 void ui_focus_pane(int pane);       /* split view: the pane the keys and commands act on */
 Tab *app_other_pane(void);          /* the pane without focus, when split */
 Tab *app_tab_by_uid(uint32_t uid);  /* a tab in the strip or the second pane */

@@ -31,6 +31,9 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   All respect reduced motion and high contrast. Nexus also has an icon rail, a drive graph, sound waves and archive names on cards, and the commits of a file.
   Settings > Appearance shows the themes (also Compact, Ember, Paper) and changes the accent, corners, row height and more. A theme is one
   `.cqtheme` file without code: `:appearance use|try|import|export|save|back|folder`, `Conqueror.exe --check-theme <file>`. The SDK is `docs/theme-sdk/`.
+- **Profiles.** At the first start a panel asks what the PC is for: Everyday, Programmer, Media fan, Creator, Student or office, Gamer, Power user,
+  one or more. A profile sets start values, columns, panes and the order of Home, and removes no feature. Settings > Profiles shows what
+  changes, keeps what the user set, and goes back. `:profile [use|add|remove|none|setup]`. Home has a block Tools for the profiles.
 - **Navigation.** Tabs (drag between windows), split panes, Back, Forward, Up (also the mouse side buttons), a
   breadcrumb address bar, pinned folders (drag a folder to the Pinned section to pin it), a folder tree under
   drives and pins (chevrons), a Recent section of the folders opened last, This PC, saved folder views (a layout
@@ -42,6 +45,8 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
 - **List layouts.** Details, List, Content, and Thumbnails in three icon sizes. Group by (name, type, date, size),
   a column chooser (right-click the header), columns that the user drags to a new place, item check boxes, a
   Details pane (Alt+Shift+P), and a switch for file name extensions.
+- **Views that match the content.** A folder of mostly pictures or videos opens as thumbnails and a folder of songs with covers, when it has no saved
+  view (Settings > Files, off until a profile or the user turns it on).
 - **Photo columns.** Rating (stars), Dimensions and Date taken in Details (off until the user selects them in the header menu),
   with Sort and Group by. Stars in the right-click menu and `:rate 0..5` write the rating to the file, with Undo. Thumbnails show
   the stars, and `rating:>=4` works in search and in the folder filter.
@@ -211,6 +216,9 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `tests/test_dialogs.c`, `tests/dialog_host.c`, `tools/test_dialogs.ps1` | The DLL without a registration, a native test app, and tests with WinForms and WPF |
 | `picker.c`, `picker.h`, `ui_picker.c` | Picker arguments, filters, results, subprocess client and the Bare file dialog |
 | `ui_settings.c` | The Settings panel (Ctrl+comma) |
+| `profiles.c`, `profiles.h` | The profiles: the table of settings, the rule for more than one profile, own values, go back, the order of Home (`tests/test_profiles.c`, `docs/plans/m24-profiles.md`) |
+| `ui_profiles.c`, `ui_profiles.h` | The profiles in the app: read and write of the settings, `:profile`, Undo, the first start, the block Tools of Home |
+| `ui_setup.c` | The panel of the first start and Settings > Profiles, with the model of the window |
 | `ui_history.c` | The Clear history sheet |
 | `util.c` | Strings, UTF-16 and UTF-8, paths, sizes and dates |
 | `words.h` | The words of the UI that are different on each system (Recycle Bin or Trash, shortcut or link), examples of paths |
@@ -228,6 +236,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `tabs.c` | A tab: location, history, listing, filter, search, sort, Group by order and selection (by file ID) |
 | `session.c` | The open and closed tabs, saved so a restart continues |
 | `views.c` | Saved folder views: sort, layout, Group by, column widths |
+| `viewrule.c`, `viewrule.h` | The view that matches the content of a folder: counts, limits, time (`tests/test_viewrule.c`). `views.c` uses it |
 | `pins.c` | The pinned folders of the sidebar |
 | `history.c` | Recent folders, searches and commands |
 | `db.c` | All saved state in SQLite, and the state folder (`db_state_dir`) |
