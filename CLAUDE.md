@@ -67,7 +67,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   separate process (`ConquerorArc.exe`) with a recovery journal.
 - **Folder sizes.** Folder sizes in the list and Tree (View > Tree, `:view tree`, `:diskmap`), a saved per-folder nested disk map with smart caching and live watch updates, file open (double-click/Enter), Quick look (Space), Preview/Details/Inspect pane, zoom, type filters, files by size, right-click actions and drag and drop.
 - **Storage graph (Ctrl+Shift+U, `:storage`).** A row above the file list with the used space over time, for the open folder, a drive (with its
-  maximum) and This PC. In a repository, a drop-down changes between it and the Git timeline (Git is first for Programmer). The past is an
+  maximum) and This PC. In a repository, a drop-down changes between it and the Git timeline (Git is first for Programmer, the graph for Power user). The past is an
   estimate from file dates (dashed), then a record. The large view has Total, Folders, Types, Changes and Calendar, a log, periods, a
   forecast, a limit, notes, a daily record and a CSV export.
 - **Media.** Video posters and lengths, watch history with Continue watching (also a block on Home), and mpv, VLC or Conqueror
@@ -221,7 +221,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `tests/test_dialogs.c`, `tests/dialog_host.c`, `tools/test_dialogs.ps1` | The DLL without a registration, a native test app, and tests with WinForms and WPF |
 | `picker.c`, `picker.h`, `ui_picker.c` | Picker arguments, filters, results, subprocess client and the Bare file dialog |
 | `ui_settings.c` | The Settings panel (Ctrl+comma) |
-| `profiles.c`, `profiles.h` | The profiles: the table of settings, the rule for more than one profile, own values, go back, the order of Home (`tests/test_profiles.c`, `docs/plans/m24-profiles.md`) |
+| `profiles.c`, `profiles.h` | The profiles: the table of settings, the rules for more than one profile (share, or the first in `profile_order`), own values, go back, the order of Home (`tests/test_profiles.c`, `docs/plans/m24-profiles.md`) |
 | `ui_profiles.c`, `ui_profiles.h` | The profiles in the app: read and write of the settings, `:profile`, Undo, the first start, the block Tools of Home |
 | `ui_setup.c` | The panel of the first start and Settings > Profiles, with the model of the window |
 | `ui_history.c` | The Clear history sheet |

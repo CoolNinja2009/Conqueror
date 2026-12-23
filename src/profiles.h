@@ -1,7 +1,8 @@
 /* profiles.h: the profiles ("what is this PC for?") and the settings that each one starts with (docs/plans/m24-profiles.md).
  *
- * The chosen profiles are a set of bits, so the order of the choice has no effect. For each setting, the highest value that a
- * chosen profile wishes wins: the one that shows more. A setting without a wish gets its base value.
+ * The chosen profiles are a set of bits, so the order of the choice has no effect. Two rules join them (section 2.1 of the plan):
+ * a setting that profiles can share gets the highest wish, the one that shows more. A setting with room for one thing gets the
+ * wish of the first profile in profile_order. A setting without a wish gets its base value.
  *
  * No UI, no database, no Windows headers. ui_profiles.c reads and writes the real settings and gives them here as numbers. */
 #ifndef CONQUEROR_PROFILES_H
@@ -24,19 +25,30 @@ typedef enum ProfileSetting {
     /* Home */
     PS_CONTINUE, PS_REPOS, PS_GAMES, PS_TOOLS, PS_RECENT,
     /* the window */
-    PS_LIBRARY, PS_TIMELINE, PS_GITFIRST, PS_PANE, PS_SPLIT, PS_TERM_FOLLOW,
+    PS_LIBRARY, PS_TIMELINE, PS_PANE, PS_SPLIT, PS_TERM_FOLLOW,
     /* folders */
     PS_CONTENT, PS_ICONS, PS_LENGTH, PS_RATING, PS_DIMS, PS_TAKEN, PS_HIDDEN,
     /* on for all from the start: a profile only turns them on again when the user asks for that */
     PS_EXT, PS_SIZES, PS_DOCS, PS_TAGS, PS_INSTANT, PS_STORAGE,
+    /* an order and not a part: the strip that a repository shows first. 1: Git, 0: the storage graph */
+    PS_GITFIRST,
     PS_COUNT
 } ProfileSetting;
 
 enum { PANE_NONE, PANE_DETAILS, PANE_PREVIEW };        /* PS_PANE */
 enum { RECENT_BY_LOOK, RECENT_ON, RECENT_OFF };        /* PS_RECENT. By look: Liquid and Nexus show the block, Normal does not */
 
+typedef enum ProfileRule {
+    PR_SHARE,                           /* the wishes fit together: the highest one wins */
+    PR_ONE,                             /* there is room for one: the first profile in profile_order wins */
+} ProfileRule;
+
+/* Who goes first when there is room for one: a profile for one kind of work before a general one. Home uses the same order. */
+extern const ProfileId profile_order[PF_COUNT];
+
 typedef struct ProfileRow {
     const char *key;                    /* its name in the saved record */
+    ProfileRule rule;
     int app;                            /* the value without a profile */
     int base;                           /* the value when no chosen profile has a wish */
     int wish[PF_COUNT];                 /* -1: no wish */
@@ -49,6 +61,10 @@ const char *profile_id(ProfileId p);    /* "media-fan": in the saved set and in 
 int profile_value(ProfileSet set, ProfileSetting s);
 /* The chosen profiles that wish this value: whose part it is. 0 when it is a base value. */
 ProfileSet profile_from(ProfileSet set, ProfileSetting s);
+/* The chosen profiles that wish another value and don't get it. Only a PR_ONE setting has them. */
+ProfileSet profile_over(ProfileSet set, ProfileSetting s);
+/* The first profile of the set in profile_order. PF_COUNT for an empty set. */
+ProfileId profile_first(ProfileSet set);
 
 /* ---- the apply ---- */
 

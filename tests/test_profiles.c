@@ -62,17 +62,24 @@ TEST(each_profile) {
     for (int s = 0; s < PS_COUNT; s++) CHECK(profile_value(0, (ProfileSetting)s) == profile_row((ProfileSetting)s)->app);
 }
 
-/* All sets: the value is the highest wish, a larger set never takes a part away, and Everyday takes nothing from another. */
+/* All sets. A shared setting has the highest wish, and a larger set never takes a part away. A setting with room for one has the
+ * wish of the first profile in the order. */
 TEST(each_set) {
     for (ProfileSet set = 1; set <= PF_ALL; set++) {
         for (int s = 0; s < PS_COUNT; s++) {
             const ProfileRow *r = profile_row((ProfileSetting)s);
             int v = profile_value(set, (ProfileSetting)s), best = -1;
-            for (int p = 0; p < PF_COUNT; p++) if ((set & PF_BIT(p)) && r->wish[p] > best) best = r->wish[p];
+            ProfileSet want = 0;                            /* the profiles with a wish */
+            for (int p = 0; p < PF_COUNT; p++) if ((set & PF_BIT(p)) && r->wish[p] >= 0) want |= PF_BIT(p);
+            for (int p = 0; p < PF_COUNT; p++) if ((want & PF_BIT(p)) && r->wish[p] > best) best = r->wish[p];
+            if (r->rule == PR_ONE && want) best = r->wish[profile_first(want)];
             CHECK(v == (best < 0 ? r->base : best));
             CHECK((profile_from(set, (ProfileSetting)s) != 0) == (best >= 0));
             CHECK((profile_from(set, (ProfileSetting)s) & ~set) == 0);
-            for (int p = 0; p < PF_COUNT; p++) CHECK(profile_value(set | PF_BIT(p), (ProfileSetting)s) >= v);
+            CHECK((profile_from(set, (ProfileSetting)s) | profile_over(set, (ProfileSetting)s)) == (r->rule == PR_ONE ? want : profile_from(set, (ProfileSetting)s)));
+            CHECK((profile_from(set, (ProfileSetting)s) & profile_over(set, (ProfileSetting)s)) == 0);
+            CHECK(profile_value(set | PF_BIT(PF_EVERYDAY), (ProfileSetting)s) >= v || r->rule == PR_ONE);
+            for (int p = 0; p < PF_COUNT && r->rule == PR_SHARE; p++) CHECK(profile_value(set | PF_BIT(p), (ProfileSetting)s) >= v);
         }
         HomeBlock o[HB_COUNT];
         uint32_t seen = 0;
@@ -80,6 +87,28 @@ TEST(each_set) {
         for (int i = 0; i < HB_COUNT; i++) seen |= 1u << o[i];
         CHECK(seen == (1u << HB_COUNT) - 1);                /* each block one time */
     }
+}
+
+/* Room for one: the strip that a repository shows first. */
+TEST(who_goes_first) {
+    ProfileSet power = PF_BIT(PF_POWER), code = PF_BIT(PF_PROGRAMMER);
+    CHECK(profile_value(power, PS_GITFIRST) == 0 && profile_value(power, PS_TIMELINE) == 1 && profile_value(power, PS_STORAGE) == 1);
+    CHECK(profile_value(code, PS_GITFIRST) == 1 && profile_over(code, PS_GITFIRST) == 0);
+    CHECK(profile_value(code | power, PS_GITFIRST) == 1);
+    CHECK(profile_from(code | power, PS_GITFIRST) == code && profile_over(code | power, PS_GITFIRST) == power);
+    CHECK(profile_value(PF_ALL & ~code, PS_GITFIRST) == 0 && profile_value(PF_ALL, PS_GITFIRST) == 1);
+    CHECK(profile_over(PF_ALL, PS_HIDDEN) == 0);            /* a shared setting has no loser */
+    uint32_t seen = 0;
+    for (int i = 0; i < PF_COUNT; i++) seen |= PF_BIT(profile_order[i]);
+    CHECK(seen == PF_ALL && profile_first(0) == PF_COUNT && profile_first(PF_ALL) == PF_PROGRAMMER);
+    /* Home has the same order: the top block of two profiles is the one of the first */
+    for (int i = 0; i < PF_COUNT; i++)
+        for (int k = i + 1; k < PF_COUNT; k++) {
+            HomeBlock a[HB_COUNT], both[HB_COUNT];
+            profile_home_order(PF_BIT(profile_order[i]), a);
+            profile_home_order(PF_BIT(profile_order[i]) | PF_BIT(profile_order[k]), both);
+            CHECK(a[0] == both[0] || a[0] == HB_QUICK);
+        }
 }
 
 /* The clicks in each order, with an apply after each click, end in the same settings. */
@@ -243,6 +272,7 @@ int main(void) {
     RUN(table_is_complete);
     RUN(each_profile);
     RUN(each_set);
+    RUN(who_goes_first);
     RUN(order_of_clicks);
     RUN(own_values_stay);
     RUN(go_back);

@@ -18,8 +18,8 @@ than one profile, or none. The parts for the profiles are in `master` (`docs/pla
 
 ## 2. Decisions
 
-1. **The set decides, not the clicks.** The chosen profiles are a bit set. For each setting, the highest value of the
-   chosen profiles wins ("the one that shows more wins"). Thus the order of the clicks cannot have an effect.
+1. **The set decides, not the clicks.** The chosen profiles are a bit set, and section 2.1 has the rules that join them. Thus the
+   order of the clicks cannot have an effect.
 2. **Everyday is the start value of each setting that no profile asks for.** It is a profile with no wish except views
    that match the content. Together with other profiles it takes nothing away.
 3. **No profile and Everyday are different.** "No profile" is the state of an existing installation: all start values
@@ -41,6 +41,32 @@ than one profile, or none. The parts for the profiles are in `master` (`docs/pla
 12. **Esc is Skip. To close the window is no answer**, so the panel comes again at the next start.
 13. **A click on a profile in the list never applies it.** Only the button does.
 
+### 2.1 Which profile wins
+
+From the strongest to the weakest:
+
+1. **The choice at the place.** In a repository, the drop-down of the strip. It is only for that repository.
+2. **The value that the user set** (decision 5). A profile does not change it.
+3. **The chosen profiles**, with one of two rules:
+   - **Share.** The wishes fit together: blocks, columns, strips and switches. Each profile gets its parts, so the highest value wins.
+   - **One.** There is room for one thing. The first profile in the order below wins.
+4. **The base value**, when no chosen profile has a wish.
+
+The order for "one" is: Programmer, Media fan, Gamer, Student or office, Creator, Power user, Everyday. A profile for one kind of work
+comes before a general profile. The top block of Home follows the same order (section 4), so there is only one order to learn.
+
+| Room for one | Wishes | Result |
+|---|---|---|
+| The strip that a repository shows first (`strip.git_first`) | Programmer: Git. Power user: the storage graph | Power user: the storage graph. Both: Git |
+| The pane at the side | Creator, Student or office: preview | No conflict today |
+| The size of thumbnails | Creator: extra large | No conflict today |
+
+The loser loses only the first place. Both strips stay on, and the drop-down shows the other one. The panel and Settings > Profiles
+name the winner: "First in a repository: Git timeline. Programmer goes before Power user here."
+
+A new setting gets its rule in the table of `src/profiles.c`. When a row changes for profiles that people use, add it to `table_update`
+in `src/ui_profiles.c` and increase `TABLE_VERSION`. The new value then comes one time, and what the user set stays.
+
 ## 3. The table (`src/profiles.c`)
 
 "App" is the start value without a profile. "Base" is the value when profiles are chosen and none asks for the setting.
@@ -53,9 +79,9 @@ than one profile, or none. The parts for the profiles are in `master` (`docs/pla
 | Tools on Home (`home.tools`) | off | off | all but Everyday |
 | Recent files on Home (`home.recent`) | by look | by look | Everyday, Student or office |
 | Library in the sidebar (`side.library`) | on | off | Media fan |
-| Git timeline strip (`timeline.show`) | on | off | Programmer |
-| Git timeline first in a repository (`strip.git_first`) | on | off | Programmer |
-| Storage graph strip (`storage.show`) | on | on | Gamer |
+| Git timeline strip (`timeline.show`) | on | off | Programmer, Power user |
+| Git timeline first in a repository (`strip.git_first`, room for one) | on | off | Programmer: on. Power user: off |
+| Storage graph strip (`storage.show`) | on | on | Gamer, Power user |
 | Views that match the content (`views.content`) | off | off | Everyday, Media fan, Creator |
 | Size of thumbnails (`icon_size`) | large | large | Creator: extra large |
 | Pane at the side (`preview_pane`, `details_pane`) | none | none | Creator, Student or office: preview |
@@ -92,6 +118,7 @@ Without a profile, the order is the order of today.
 - `profiles.chosen`: the ids of the chosen profiles, for example `media-fan programmer`. Not there: no choice.
 - `profiles.applied`: `key=before>set` for each setting that a profile set. It answers "is this the user's own value?" and
   it is the source of "Go back".
+- `profiles.table`: the version of the table that the values came from (`TABLE_VERSION`). Not there: 1.
 - `profiles.setup`: `ask` until the user answers the panel. Only a new `state.db` gets it. An update of an existing
   installation has no such key and shows no panel. A state file that is damaged or that cannot be written gets none.
 
@@ -139,6 +166,6 @@ choice. Settings > Profiles marks a row "Suggested" when the user already ran `:
 
 ## 9. Tests
 
-- `tests/test_profiles.c`: the table, each profile, all 127 sets against each order of the clicks, own values, add, remove,
+- `tests/test_profiles.c`: the table, each profile, who goes first, all 127 sets against each order of the clicks, own values, add, remove,
   go back, the saved forms and the order of Home.
 - `tests/test_viewrule.c`: the counts, the limits, the ignored files, the time rule and the decision that stays.
