@@ -845,9 +845,12 @@ material. This milestone changes text and package contents only. Part B needs Pa
   AGPL-3.0-or-later and 0.2.0, as for the other programs. Decide the value of the `license` field.
 - [x] `[claude]` **Part D: contents of the production build.** (2026-12-22: done. `CONQUEROR_DEV_TOOLS`, the
   `export-ignore` lines and the commit rule in AGENTS.md.)
-- [ ] `[claude]` **Part D, rest.** `CONQUEROR_TEST_SNAPSHOTS` in `src/recover.c` can show false versions in a
+- [x] `[claude]` **Part D, rest.** `CONQUEROR_TEST_SNAPSHOTS` in `src/recover.c` can show false versions in a
   production build. Put it behind `CONQUEROR_DEV_TOOLS` (the definition must reach `splorer_core` and its tests).
   Search the staged install folder with a strings tool (Part D, step 4 of the design).
+  (2026-12-23: done. The matches and their causes are in the HANDOFF.md entry of this date.)
+- [ ] `[claude]` **Build paths in the programs.** `Conqueror.exe` (71 places) and `ConquerorPlayer.exe` (14 places) hold the
+  full path of source files. The path gives the user name of the person who built the program.
 - [x] `[claude]` **Part E: README.md.** (2026-12-22: done. 191 lines. The detail is in `docs/notes/features.md`,
   `build.md` and `testing.md`.)
 - [x] `[deepseek]` (claude) **Part F, step 1: the text check.** (2026-12-22: done. `tools/check_text.cmake`, nine
