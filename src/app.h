@@ -31,8 +31,10 @@ static inline BareState ui_input_(char *buf, int cap, BareInput *in, const char 
 #define bare_input(buf, cap, ...) ui_input_((buf), (int)(cap), &(BareInput){ __VA_ARGS__ }, __FILE__, __LINE__)
 
 #include "addr.h"
+#include "cols.h"
 #include "fs.h"
 #include "media.h"
+#include "photo.h"
 #include "player.h"
 #include "util.h"
 #include "watch.h"
@@ -250,8 +252,7 @@ typedef enum LocKind { LOC_HOME = 0, LOC_THISPC, LOC_DIR } LocKind;
 typedef enum ViewMode { VIEW_DETAILS = 0, VIEW_TILES, VIEW_LIST, VIEW_CONTENT, VIEW_TREE } ViewMode;   /* append-only for saved_views/session */
 enum { ICONS_MEDIUM = 0, ICONS_LARGE, ICONS_EXTRA_LARGE };   /* app.icon_size: the pictures of Thumbnails */
 /* Group by, as in Explorer: the list shows a heading over each group (tabs.c sorts the groups). */
-typedef enum GroupBy { GROUP_NONE = 0, GROUP_NAME, GROUP_TYPE, GROUP_DATE, GROUP_SIZE } GroupBy;
-enum { COL_NAME, COL_MODIFIED, COL_TYPE, COL_SIZE, COL_LENGTH, COL_TAGS, COL_GIT, COL_COUNT };
+typedef enum GroupBy { GROUP_NONE = 0, GROUP_NAME, GROUP_TYPE, GROUP_DATE, GROUP_SIZE, GROUP_RATING, GROUP_TAKEN } GroupBy;
 
 typedef struct Visit {
     LocKind kind;
@@ -294,6 +295,7 @@ typedef struct Tab {
     int view_count, view_cap;
     uint64_t view_version;
     uint64_t view_watch_revision;
+    uint64_t view_photo_revision, view_photo_at;   /* the photo facts (photo.c) of the last order, group or filter */
     uint64_t view_sizes_revision, view_sizes_at;   /* sort by Size: folder totals (sizes.c) of the last order */
     char view_filter[256];
     bool continue_watching, last_watched;
@@ -453,6 +455,9 @@ void  tab_select_range(Tab *t, int a, int b);
 void  tab_entry_path(const Tab *t, const FsEntry *e, wchar_t *out, int cap);
 /* A video's watch-history key from what the listing knows (no disk access); false for anything else. */
 bool  tab_watch_key(const Tab *t, const FsEntry *e, WatchKey *k);
+/* The rating, the picture size and the photo date of an item (photo.h). drawn: the item is on the screen in this frame, so
+ * its file is read soon. False when there are none (yet). */
+bool  tab_photo(Tab *t, const FsEntry *e, bool drawn, PhotoInfo *out);
 void  tab_open(Tab *t, const FsEntry *e);   /* folder: go there; file: its default app */
 void  tab_open_selection(Tab *t);
 void  tab_select_soon(Tab *t, const char *name);   /* once it's listed, within a few seconds */
@@ -484,7 +489,7 @@ typedef struct App {
     bool show_hidden;
     bool show_ext;                  /* file name extensions show in the list (Explorer's View > Show) */
     uint32_t col_hidden;            /* a bit for each COL_* that the user hid (the header's menu) */
-    int col_seq[4];                 /* the order of Date modified, Type, Size and Length (the user drags headers) */
+    int col_seq[COLS_MOVABLE];      /* the order of the columns that the user can drag (cols.h) */
     int icon_size;                  /* ICONS_*: Thumbnails */
     bool check_boxes;               /* item check boxes, as in Explorer */
     bool preview;
@@ -668,6 +673,7 @@ bool ui_mouse_went_down(void);                  /* a mouse button went down this
 bool ui_menu_key(void);                         /* the keyboard's Menu key went down this frame */
 void ui_ctx_place(float x, float y);            /* the next context menu opens here, keyed, not at the mouse */
 void ui_ctx_columns(void);                      /* the column header: which columns show */
+void ui_files_column_toggle(int c);              /* shows or hides a column (COL_*), and saves it */
 void ui_files_load_columns(void);               /* at start: the saved order of the columns */
 void ui_nav_reveal(int region, BareId scroller);   /* inside a scroll column: keep the keys' item in view */
 static inline bool ui_nav_page_ring(BareId id) {

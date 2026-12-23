@@ -15,7 +15,7 @@
 
 #define WS_NAME_MAX 61              /* 60 characters (UTF-8 bytes) and the NUL */
 #define WS_MAX_TABS 64
-#define WS_COLS 8                   /* column widths kept for each tab (app.h COL_COUNT is not more than this) */
+#define WS_COLS 10                  /* column widths kept for each tab (app.h COL_COUNT is not more than this) */
 #define WS_MAX 200                  /* workspaces */
 
 typedef enum WsKind { WS_HOME = 0, WS_THISPC = 1, WS_DIR = 2 } WsKind;

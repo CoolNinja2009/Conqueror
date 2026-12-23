@@ -174,6 +174,82 @@ static void order_folders_by_size(Tab *t) {
     free(s);
 }
 
+/* ---- the photo facts (photo.h): Sort, Group by and the filter use all files of the listing ---- */
+
+/* The key of an entry. False for an item that has no facts: a folder, a remote file, an item of an archive. */
+static bool photo_key(const Tab *t, const FsEntry *e, PhotoKey *k, wchar_t *path) {
+    if (fs_is_dir(e) || t->arc || t->remote || !t->shown || photo_kind_u8(e->name + e->ext) == PHOTO_NO) return false;
+    path[0] = 0;
+    uint32_t vol = !e->dir && t->list && t->shown == t->list ? fs_volume(t->list) : 0;
+    if (vol && e->id) { *k = (PhotoKey){ vol, e->id, e->size, e->mtime }; return true; }
+    tab_entry_path(t, e, path, ADDR_MAX);   /* the ID of a search result is the hash of its name */
+    return path[0] && photo_key_path(path, e->size, e->mtime, k);
+}
+
+/* The facts from memory. ask: a file that is not read yet goes in the second queue of this tab. */
+static bool photo_of(Tab *t, const FsEntry *e, bool ask, PhotoInfo *out) {
+    wchar_t path[ADDR_MAX];
+    PhotoKey k;
+    bool wait;
+    memset(out, 0, sizeof *out);
+    if (!photo_key(t, e, &k, path)) return false;
+    bool have = photo_see(&k, out, &wait);
+    if (wait && ask && !photo_queued(&k)) {
+        if (!path[0]) tab_entry_path(t, e, path, ADDR_MAX);
+        if (path[0]) photo_bulk(t->uid, &k, path, e->attrs);
+    }
+    return have;
+}
+
+bool tab_photo(Tab *t, const FsEntry *e, bool drawn, PhotoInfo *out) {
+    if (!drawn) return photo_of(t, e, false, out);
+    wchar_t path[ADDR_MAX];
+    PhotoKey k;
+    bool wait;
+    memset(out, 0, sizeof *out);
+    if (!photo_key(t, e, &k, path)) return false;
+    bool have = photo_see(&k, out, &wait);
+    if (!wait) return have;
+    if (!path[0]) tab_entry_path(t, e, path, ADDR_MAX);
+    return path[0] ? photo_show(&k, path, e->attrs, out) : have;
+}
+
+static bool photo_sort(FsSort s) { return s == FS_SORT_RATING || s == FS_SORT_DIMS || s == FS_SORT_TAKEN; }
+
+static bool uses_photos(const Tab *t) {
+    if (t->mode == VIEW_TREE) return false;
+    return photo_sort(tab_sort(t)) || t->group == GROUP_RATING || t->group == GROUP_TAKEN ||
+           (t->qf_query && query_needs_stars(t->qf_query));
+}
+
+typedef struct PhotoPosition { int position, order; uint64_t value; bool desc; } PhotoPosition;
+
+static int compare_photos(const void *left, const void *right) {
+    const PhotoPosition *a = left, *b = right;
+    if (!a->value != !b->value) return a->value ? -1 : 1;   /* files without a value come last, either way */
+    if (a->value != b->value) return (a->value < b->value) != a->desc ? -1 : 1;
+    return a->order - b->order;
+}
+
+/* The files after the folders (folders come first in every sort), in order of a photo column. fs.c sorted them by name. */
+static void order_by_photo(Tab *t) {
+    FsSort by = tab_sort(t);
+    int first = 0, n = t->view_count;
+    while (first < n && fs_is_dir(fs_at(t->shown, &t->snap, t->view[first]))) first++;
+    if (n - first < 1) return;
+    PhotoPosition *s = malloc(sizeof *s * (size_t)(n - first));
+    if (!s) return;
+    for (int i = first; i < n; i++) {
+        PhotoInfo p;
+        photo_of(t, fs_at(t->shown, &t->snap, t->view[i]), true, &p);
+        uint64_t v = by == FS_SORT_RATING ? (uint64_t)p.stars : by == FS_SORT_DIMS ? (uint64_t)p.w * (uint64_t)p.h : p.taken;
+        s[i - first] = (PhotoPosition){ t->view[i], i, v, tab_desc(t) };
+    }
+    qsort(s, (size_t)(n - first), sizeof *s, compare_photos);
+    for (int i = first; i < n; i++) t->view[i] = s[i - first].position;
+    free(s);
+}
+
 /* The folder filter (ui_tags.c): the entry passes the terms of qf. Its folder is given for tag: and label:. */
 static bool quick_pass(Tab *t, const FsEntry *e) {
     wchar_t full[ADDR_MAX], name[NAME_MAX_U8];
@@ -181,7 +257,12 @@ static bool quick_pass(Tab *t, const FsEntry *e) {
     tab_entry_path(t, e, full, countof(full));
     int fl = (int)wcslen(full);
     QueryItem it = { name, nl, name, nl, e->attrs, fs_is_dir(e) ? 0 : e->size, e->mtime, full[0] ? full : NULL,
-                     fl > nl ? fl - nl - 1 : 0 };
+                     fl > nl ? fl - nl - 1 : 0, 0 };
+    if (query_needs_stars(t->qf_query)) {   /* the UI thread does not wait for a read: a file without a value does not pass yet */
+        PhotoInfo p;
+        bool other = fs_is_dir(e) || photo_kind_u8(e->name + e->ext) == PHOTO_NO;   /* it can't have a rating */
+        it.stars = other ? 0 : photo_of(t, e, true, &p) ? p.stars + 1 : QUERY_STARS_UNKNOWN;
+    }
     return query_match(t->qf_query, &it, NULL);
 }
 
@@ -228,6 +309,31 @@ static void date_edges(uint64_t edge[7]) {
     plat_time_from_local(&last, &edge[5]);
     d.month = 1;
     plat_time_from_local(&d, &edge[6]);
+}
+
+/* Rating: 1 to 5 for five stars to one star, then the files without a rating. Date taken: the newest month first, then the
+ * files without a date. Folders are first. */
+#define NO_MONTH 200000
+static int photo_group_rank(Tab *t, const FsEntry *e) {
+    if (fs_is_dir(e)) return 0;
+    PhotoInfo p;
+    photo_of(t, e, true, &p);
+    if (t->group == GROUP_RATING) return p.stars ? 6 - p.stars : 6;
+    PlatDate d;
+    return p.taken && plat_time_to_local(p.taken, &d) ? NO_MONTH - (d.year * 12 + d.month) : NO_MONTH;
+}
+
+static void photo_group_label(GroupBy g, int rank, char *out, int cap) {
+    static const char *const months[] = { "January", "February", "March", "April", "May", "June", "July", "August", "September",
+                                          "October", "November", "December" };
+    if (rank == 0) snprintf(out, (size_t)cap, "Folders");
+    else if (g == GROUP_RATING && rank < 6) photo_stars_text(6 - rank, out, cap);
+    else if (g == GROUP_RATING) snprintf(out, (size_t)cap, "No rating");
+    else if (rank >= NO_MONTH) snprintf(out, (size_t)cap, "No date taken");
+    else {
+        int m = NO_MONTH - rank - 1;   /* year * 12 + month - 1 */
+        snprintf(out, (size_t)cap, "%s %d", months[m % 12], m / 12);
+    }
 }
 
 static int group_rank(GroupBy g, const FsEntry *e, const uint64_t edge[7]) {
@@ -277,7 +383,8 @@ static void group_view(Tab *t) {
     date_edges(edge);
     for (int i = 0; i < n; i++) {
         const FsEntry *e = fs_at(t->shown, &t->snap, t->view[i]);
-        k[i] = (GroupKey){ t->view[i], group_rank(t->group, e, edge), i, type_key(t->group, e) };
+        bool photo = t->group == GROUP_RATING || t->group == GROUP_TAKEN;
+        k[i] = (GroupKey){ t->view[i], photo ? photo_group_rank(t, e) : group_rank(t->group, e, edge), i, type_key(t->group, e) };
     }
     qsort(k, (size_t)n, sizeof *k, compare_group);
     for (int i = 0; i < n; i++) {
@@ -303,6 +410,10 @@ int tab_group_label(Tab *t, int g, char *out, int cap) {
     int pos = t->group_start[g];
     const FsEntry *e = tab_at(t, pos);
     if (!e) return pos;
+    if (t->group == GROUP_RATING || t->group == GROUP_TAKEN) {
+        photo_group_label(t->group, photo_group_rank(t, e), out, cap);
+        return pos;
+    }
     uint64_t edge[7] = { 0 };
     if (t->group == GROUP_DATE) date_edges(edge);
     int r = group_rank(t->group, e, edge);
@@ -321,6 +432,12 @@ static void rebuild_view(Tab *t, uint64_t watch_revision) {
     if (strcmp(t->qf, t->view_qf) != 0) parse_quick(t);
     bool quick = t->qf_query != NULL;
     if (quick) t->view_tags_revision = tags_revision();
+    bool by_photo = photo_sort(tab_sort(t));
+    if (uses_photos(t)) {
+        t->view_photo_revision = photo_revision();
+        t->view_photo_at = now_ms();
+        photo_keep(t->uid);   /* before the files: a queue without an owner is empty */
+    }
     bool by_size = by_folder_size(t);
     if (by_size) {
         t->view_sizes_revision = sizes_revision();
@@ -329,7 +446,7 @@ static void rebuild_view(Tab *t, uint64_t watch_revision) {
     /* search results are already the matches, and text inside files says nothing about names */
     bool filter_names = t->filter[0] && t->shown == t->list && !t->content;
     bool grouped = t->group != GROUP_NONE && !t->continue_watching && !t->last_watched;
-    if (!picker_filtering() && !filter_names && !quick && !t->continue_watching && !t->last_watched && !by_size && !grouped) {
+    if (!picker_filtering() && !filter_names && !quick && !t->continue_watching && !t->last_watched && !by_size && !by_photo && !grouped) {
         free(t->view);
         t->view = NULL;
         t->view_count = t->view_cap = 0;
@@ -365,6 +482,7 @@ static void rebuild_view(Tab *t, uint64_t watch_revision) {
     }
     t->view_count = n;
     if (by_size && !order) order_folders_by_size(t);
+    if (by_photo && !order) order_by_photo(t);
     if (grouped) group_view(t);
 }
 
@@ -1138,6 +1256,15 @@ void tab_update(Tab *t) {
         uint64_t since = now_ms() - t->view_sizes_at;
         if (since >= 500) sizes_moved = true;
         else bare_wake_in((float)(500 - since) / 1000.0f);
+    }
+    /* The same for the photo facts. Without its queue (the tab was not on the screen), the tab asks for its files again. */
+    if (uses_photos(t)) {
+        if (!photo_keep(t->uid)) sizes_moved = true;
+        else if (photo_revision() != t->view_photo_revision) {
+            uint64_t since = now_ms() - t->view_photo_at, gap = t->snap.count < 2000 ? 100 : 500;
+            if (since >= gap) sizes_moved = true;
+            else bare_wake_in((float)(gap - since) / 1000.0f);
+        }
     }
     bool tags_moved = t->qf_query && tags_revision() != t->view_tags_revision;   /* tag: and label: */
     if (t->snap.version != t->view_version || strcmp(t->filter, t->view_filter) != 0 ||

@@ -89,7 +89,7 @@ static const QkField fields[] = {
     { "keywords", "Keywords", "System.Keywords", QK_T_LIST, true, false },
     { "authors", "Authors", "System.Author", QK_T_LIST, true, false },
     { "copyright", "Copyright", "System.Copyright", QK_T_TEXT, true, false },
-    { "rating", "Rating (0 to 5 stars)", "System.Rating", QK_T_RATING, true, false },
+    { "rating", "Rating (0 to 5 stars)", "System.Rating", QK_T_RATING, true, true },
     { "date-taken", "Date taken", "System.Photo.DateTaken", QK_T_DATE, true, false },
     { "comment", "Comment", "System.Comment", QK_T_TEXT, true, true },
 };
