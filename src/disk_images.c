@@ -11,8 +11,8 @@
 #include "plat/plat_file.h"
 #include "util.h"
 
-const char *const image_format_word[IMAGE_FORMATS] = { "cqimg", "vhdx", "vhd", "raw", "vmdk", "qcow2", "iso" };
-const char *const image_format_end[IMAGE_FORMATS] = { ".cqimg", ".vhdx", ".vhd", ".img", ".vmdk", ".qcow2", ".iso" };
+const char *const image_format_word[IMAGE_FORMATS] = { "cqimg", "vhdx", "vhd", "raw", "vmdk", "qcow2", "iso", "vdi", "ewf", "partclone", "clonezilla" };
+const char *const image_format_end[IMAGE_FORMATS] = { ".cqimg", ".vhdx", ".vhd", ".img", ".vmdk", ".qcow2", ".iso", ".vdi", ".e01", ".partclone", "clonezilla-img" };
 /* FAT32 holds less than 4 GB in one file. A DVD and a Blu-ray disc have some space for their file system. */
 const uint64_t image_part_size[IMAGE_PARTS] = { 0, 4000000000ull, 4600000000ull, 24900000000ull };
 
@@ -224,7 +224,7 @@ static bool ends(const char *s, const char *tail) {
 }
 bool image_is(const char *path) {
     for (int i = 0; i < IMAGE_FORMATS; i++) if (ends(path, image_format_end[i])) return true;
-    return ends(path, ".dd") || ends(path, ".vhds");
+    return ends(path, ".dd") || ends(path, ".vhds") || ends(path, "-ptcl-img") || ends(path, "-ptcl-img.gz.aa") || ends(path, "-ptcl-img.zst.aa") || ends(path, "-pt.sf");
 }
 bool image_can_attach(ImageFormat f) { return f == IMAGE_VHD || f == IMAGE_VHDX || f == IMAGE_ISO; }
 bool image_can_grow(ImageFormat f) { return f == IMAGE_VHD || f == IMAGE_VHDX; }
@@ -234,7 +234,7 @@ ImageFormat image_format_of(const char *word) {
     return (ImageFormat)i;
 }
 const char *image_format_name(ImageFormat f) {
-    static const char *const n[] = { "Conqueror image", "VHDX", "VHD", "Raw image", "VMDK", "QCOW2", "ISO", "Image" };
+    static const char *const n[] = { "Conqueror image", "VHDX", "VHD", "Raw image", "VMDK", "QCOW2", "ISO", "VDI", "E01", "Partclone image", "Clonezilla folder", "Image" };
     return n[f <= IMAGE_FORMATS ? f : IMAGE_FORMATS];
 }
 
@@ -272,6 +272,16 @@ bool image_info_read(ImageInfo *i, const JsonNode *o) {
     const char *kind = json_get_str(o, "kind"), *parent = json_get_str(o, "parent");
     i->dynamic = kind && strcmp(kind, "fixed");
     i->has_parent = parent && *parent;
+    i->is_protected = yes(o, "protected");
+    const JsonNode *chain = json_get(o, "chain"), *out = json_get(json_get(o, "meta"), "without");
+    i->chain = chain && chain->type == JSON_ARRAY ? chain->count : 0;
+    take(i->before, sizeof i->before, json_at(chain, 1), "file");
+    i->without[0] = 0;
+    size_t n = 0;
+    for (int k = 0; out && out->type == JSON_ARRAY && k < out->count && n < sizeof i->without; k++) {
+        const char *s = json_get_str(json_at(out, k), "name");
+        if (s) n += (size_t)snprintf(i->without + n, sizeof i->without - n, "%s%s", n ? ", " : "", s);
+    }
     i->encrypted = yes(o, "encrypted");
     i->size = whole(o, "size");
     i->file_size = whole(o, "file_size");
@@ -282,6 +292,17 @@ bool image_info_read(ImageInfo *i, const JsonNode *o) {
     const JsonNode *disk = json_get(json_get(o, "meta"), "disk");
     take(i->from, sizeof i->from, disk, "model");
     return i->format != IMAGE_FORMATS && i->size;
+}
+char *image_diff_json(const char *old_path, const char *path, const char *password, int number) {
+    char *a = image_ref_json(old_path, password, NULL), *b = image_ref_json(path, password, NULL);
+    size_t n = (a ? strlen(a) : 0) + (b ? strlen(b) : 0) + 80;
+    char *j = a && b ? malloc(n) : NULL;
+    if (j) snprintf(j, n, "{\"old\":%s,\"new\":%s,\"part\":%d,\"most\":20000}", a, b, number);
+    if (a) memset(a, 0, strlen(a));
+    if (b) memset(b, 0, strlen(b));
+    free(a);
+    free(b);
+    return j;
 }
 void image_end_read(ImageEnd *e, const JsonNode *o) {
     memset(e, 0, sizeof *e);
@@ -304,6 +325,9 @@ void image_end_text(const ImageEnd *e, char *out, size_t cap) {
 const char *image_fail_text(const char *code, const char *message) {
     static const struct { const char *code, *text; } t[] = {
         { "password", "That password doesn't open this image." },
+        { "parent_gone", "An image before this one isn't in the folder. Put it back, then try again." },
+        { "parent_changed", "An image before this one was changed, so this one can't be read." },
+        { "choose", "This folder has more than one disk. Open the file that ends with -pt.sf of the disk that you want." },
         { "exists", "A file with this name exists. Choose another name." },
         { "no_space", "The target drive doesn't have enough space." },
         { "too_large", "The target drive can't hold a file of this size. Save the image in parts of 4 GB." },

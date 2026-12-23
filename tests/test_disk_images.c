@@ -172,6 +172,8 @@ TEST(files) {
     free(j);
     image_ask_free(&a);
     CHECK(image_is("a.CQIMG") && image_is("b.vhdx") && image_is("c.dd") && !image_is("d.txt") && !image_is(".iso"));
+    CHECK(image_is("a.vdi") && image_is("a.E01") && image_is("sda-pt.sf") && image_is("sda1.ntfs-ptcl-img.gz.aa") && !image_is("sda1.txt"));
+    CHECK(image_format_of("clonezilla") >= IMAGE_FOREIGN && image_format_of("iso") < IMAGE_FOREIGN);
     CHECK(image_format_of("qcow2") == IMAGE_QCOW2 && image_format_of("odd") == IMAGE_FORMATS && image_format_of(NULL) == IMAGE_FORMATS);
 }
 
@@ -188,6 +190,14 @@ TEST(answers) {
     CHECK(image_info_read(&i, o) && i.format == IMAGE_CQ && i.dynamic && i.encrypted && !i.has_parent && i.files == 2 && i.size == 4000000000ull);
     CHECK_STR(i.from, "Test Disk");
     json_free(o);
+    o = parse("{\"format\":\"clonezilla\",\"size\":5,\"protected\":true,\"parent\":\"a.cqimg\",\"chain\":[{\"file\":\"b.cqimg\"},{\"file\":\"a.cqimg\"}],\"meta\":{\"without\":[{\"name\":\"sda2\"},{\"name\":\"sda3\"}]}}");
+    CHECK(image_info_read(&i, o) && i.format == IMAGE_CLONEZILLA && i.is_protected && i.has_parent && i.chain == 2);
+    CHECK_STR(i.before, "a.cqimg");
+    CHECK_STR(i.without, "sda2, sda3");
+    json_free(o);
+    char *d = image_diff_json("a", "b", "p", 3);
+    CHECK(d && strstr(d, "\"old\":{\"path\":\"a\"") && strstr(d, "\"new\":{\"path\":\"b\"") && strstr(d, "\"part\":3"));
+    free(d);
     o = parse("{\"format\":\"new\",\"size\":5}");
     CHECK(!image_info_read(&i, o));
     json_free(o);

@@ -135,7 +135,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   after a restart. It also copies camera cards into a folder for each date, and makes and checks hash files. "Copy with a check" is in the right-click menu.
   The page Backup (`:disks backups`) has jobs that save files or a disk each day, week or month, or when a drive connects, with rules for old backups, a password and a check.
   It shows each backup as folders, what changed, and all versions of a file, and gives files back. `:disks run <name>` and `Conqueror.exe --job <name>` start a job.
-  The page Images (`:disks images`) saves a disk or a partition as one file (Conqueror image, VHDX, VHD or raw), also while Windows runs, shows its files, copies
+  The page Images (`:disks images`) saves a disk or a partition as one file (Conqueror image, VHDX, VHD or raw), also while Windows runs, shows its files and what changed, reads VDI, E01 and Clonezilla, copies
   single files from it, checks and converts it. It makes virtual disks and ISO files. "Open image" is in the right-click menu of an image file.
   Clone (`:disks clone`, `:disks clonepart`) copies a disk or a partition to one or more disks, with new sizes and a check. An image goes back to a disk with Restore. `:disks compare` compares two disks.
   The group Care in Tools has TRIM (with the weekly optimization of Windows), defragmentation of a hard disk, the write cache, the compression of a folder,

@@ -7,7 +7,8 @@
 #include "json.h"
 
 enum { IMAGE_ASK_PARTS = 128, IMAGE_RECENT = 30 };
-typedef enum ImageFormat { IMAGE_CQ = 0, IMAGE_VHDX, IMAGE_VHD, IMAGE_RAW, IMAGE_WRITES, IMAGE_VMDK = IMAGE_WRITES, IMAGE_QCOW2, IMAGE_ISO, IMAGE_FORMATS } ImageFormat;
+typedef enum ImageFormat { IMAGE_CQ = 0, IMAGE_VHDX, IMAGE_VHD, IMAGE_RAW, IMAGE_WRITES, IMAGE_VMDK = IMAGE_WRITES, IMAGE_QCOW2, IMAGE_ISO, IMAGE_VDI, IMAGE_FOREIGN = IMAGE_VDI, IMAGE_EWF, IMAGE_PARTCLONE,
+    IMAGE_CLONEZILLA, IMAGE_FORMATS } ImageFormat;
 typedef enum ImageLevel { IMAGE_FAST = 0, IMAGE_NORMAL, IMAGE_SMALL, IMAGE_PLAIN, IMAGE_LEVELS } ImageLevel;
 typedef enum ImageParts { IMAGE_ONE = 0, IMAGE_FAT, IMAGE_DVD, IMAGE_BLURAY, IMAGE_PARTS } ImageParts;
 extern const char *const image_format_word[IMAGE_FORMATS];
@@ -57,7 +58,10 @@ typedef struct ImagePart { int number; uint64_t start, length, used; char fs[24]
 typedef struct ImageInfo {
     char path[2048], from[300];    /* from: the disk that was the source, or "" */
     ImageFormat format;
-    bool dynamic, encrypted, has_parent;
+    bool dynamic, encrypted, has_parent, is_protected;      /* protected: no rule removes it */
+    char before[300];              /* the file name of the image before it in the chain, or "" */
+    int chain;                     /* the images that a read needs, this one too */
+    char without[600];             /* a folder of Clonezilla: the partitions that Conqueror can't read */
     uint64_t size, file_size;
     int files, sector;
     int64_t time;                  /* Unix ms, 0: not known */
@@ -66,6 +70,8 @@ typedef struct ImageInfo {
 } ImageInfo;
 bool image_info_part(ImageInfo *i, const JsonNode *row);
 bool image_info_read(ImageInfo *i, const JsonNode *done);
+/* image_diff: what changed from the image `old_path` to `path`, in the partition `number`. malloc */
+char *image_diff_json(const char *old_path, const char *path, const char *password, int number);
 
 typedef struct ImageEnd { uint64_t size, file_size, bad, seconds; int files; bool written, checked; } ImageEnd;
 void image_end_read(ImageEnd *e, const JsonNode *done);

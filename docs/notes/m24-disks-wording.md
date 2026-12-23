@@ -320,3 +320,11 @@ Tile in "Test": `Start check`, `Can a PC start from this disk?` The rows: `New P
 - `Put back` tells what happens to the files of today: `A file that's there now stays, and the restored one gets a new name.`
 - `Remove this job?` `Its schedule stops. The backups that it made stay in their folder.`
 - `Turn off this PC after a good backup` shows `This PC turns off in {n} seconds.` with `Cancel`.
+
+## The image sheet: chains, changes and images of other programs
+
+- An incremental image: `This image has only what changed. It needs the image before it, in the same folder.`
+- `What changed` compares with the image before it. For an image without one, `What changed…` asks for the older image. The rows start with `New`, `Changed`, `Renamed` or `Deleted`.
+- `Keep this image, also when a rule removes old backups`.
+- The formats of other programs: `VDI` · `E01` · `Partclone image` · `Clonezilla folder`. Conqueror only reads them, so Restore doesn't show. Convert the image first.
+- `Conqueror can't read these partitions of the folder: sda2, sda3`.

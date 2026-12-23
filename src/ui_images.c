@@ -48,7 +48,8 @@ typedef struct Job {
     DkImageDone done; void *ctx;       /* a backup job waits for the end */
 } Job;
 
-typedef struct File { char *name; uint64_t size; int64_t time; char kind; bool on; } File;
+typedef struct File { char *name; uint64_t size; int64_t time; char kind, change; bool on; } File;      /* change: a place in changes[] */
+static const char *const changes[] = { "new", "gone", "changed", "renamed" }, *const change_say[] = { "New", "Deleted", "Changed", "Renamed" };
 
 static struct {
     Kind kind;
@@ -58,8 +59,9 @@ static struct {
     /* an image */
     ImageInfo info;
     char path[2300], password[128];
-    bool known, files, wrong;
-    DiskRead *read;            /* image_info, image_list */
+    bool known, files, wrong, diff;      /* diff: the files that changed since the image `old` */
+    char old[2300];
+    DiskRead *read, *guard;    /* image_info, image_list, image_diff; image_protect */
     int part;                  /* the place in info.part */
     char folder[2048];
     File *file; int n_file, total; bool listed;
@@ -124,6 +126,7 @@ static void files_free(void) {
 }
 static void sheet_close(void) {
     disk_read_free(S.read);
+    disk_read_free(S.guard);
     files_free();
     image_ask_free(&S.a);
     memset(&S, 0, sizeof S);
@@ -154,7 +157,7 @@ static void image_show(const char *path) {
 }
 static void list_ask(void) {
     char more[64];
-    if (S.read || !S.known || S.part >= S.info.n_parts) return;
+    if (S.read || S.diff || !S.known || S.part >= S.info.n_parts) return;
     char *r = image_ref_json(S.path, S.password, NULL), *f = image_quote(S.folder);
     size_t n = (r ? strlen(r) : 0) + (f ? strlen(f) : 0) + 120;
     char *a = r && f ? malloc(n) : NULL;
@@ -174,6 +177,49 @@ static void folder_open(const char *path) {
     snprintf(S.folder, sizeof S.folder, "%s", p);
     S.error[0] = 0;
     list_ask();
+}
+
+/* The files that changed from another image to this one. */
+static void diff_ask(void) {
+    if (!S.known || S.part >= S.info.n_parts) return;
+    disk_read_free(S.read);
+    files_free();
+    S.files = S.diff = true;
+    S.error[0] = 0;
+    S.read = ask_free("image_diff", image_diff_json(S.old, S.path, S.password, S.info.part[S.part].number));
+    if (!S.read) snprintf(S.error, sizeof S.error, "Couldn't start. Try again.");
+}
+static char *u8(const wchar_t *w);
+static void diff_open(void) {
+    const char *leaf = leaf_of(S.path);
+    if (S.info.before[0]) snprintf(S.old, sizeof S.old, "%.*s%.*s", (int)(leaf - S.path), S.path, 290, S.info.before);
+    else {
+        wchar_t **v = NULL;
+        int n = dk_sample() ? 0 : shell_pick_files(NULL, L"Choose the older image", &v);
+        char *p = n > 0 ? u8(v[0]) : NULL;
+        for (int i = 0; i < n; i++) free(v[i]);
+        free(v);
+        if (!p) return;
+        snprintf(S.old, sizeof S.old, "%s", p);
+        free(p);
+    }
+    diff_ask();
+}
+static void protect_ask(bool on) {
+    char *p = image_quote(S.path), *a = p ? malloc(strlen(p) + 40) : NULL;
+    if (a) sprintf(a, "{\"path\":%s,\"on\":%s}", p, on ? "true" : "false");
+    free(p);
+    disk_read_free(S.guard);
+    S.guard = ask_free("image_protect", a);
+}
+static void guard_step(void) {
+    DiskReadInfo i;
+    disk_read_info(S.guard, &i);
+    if (i.state < DISK_READ_DONE) return;
+    if (i.state == DISK_READ_DONE) { const JsonNode *x = json_get(disk_read_result(S.guard), "protected"); S.info.is_protected = x && x->type == JSON_TRUE; }
+    else snprintf(S.error, sizeof S.error, "%s", image_fail_text(i.code, i.message));
+    disk_read_free(S.guard);
+    S.guard = NULL;
 }
 
 static void read_step(void) {
@@ -200,7 +246,7 @@ static void read_step(void) {
         return;
     }
     for (JsonNode *o; (o = disk_read_row(S.read)) != NULL; json_free(o)) {
-        const char *n = json_get_str(o, "name"), *k = json_get_str(o, "kind");
+        const char *n = json_get_str(o, S.diff ? "path" : "name"), *k = json_get_str(o, "kind"), *c = S.diff ? json_get_str(o, "change") : NULL;
         if (!n) continue;
         if (!(S.n_file & (S.n_file - 1))) {
             File *v = realloc(S.file, (size_t)(S.n_file ? S.n_file * 2 : 1) * sizeof *v);
@@ -214,11 +260,13 @@ static void read_step(void) {
         f->size = (uint64_t)json_get_num(o, "size", 0);
         f->time = (int64_t)json_get_num(o, "time", 0);
         f->kind = k && !strcmp(k, "folder") ? 1 : k && !strcmp(k, "link") ? 2 : 0;
+        for (int x = 0; c && x < countof(changes); x++) if (!strcmp(c, changes[x])) f->change = (char)(x + 1);
         S.n_file++;
     }
     if (i.state < DISK_READ_DONE) return;
-    if (i.state == DISK_READ_DONE) S.total = (int)json_get_num(disk_read_result(S.read), "total", 0);
-    else snprintf(S.error, sizeof S.error, "%s", image_fail_text(i.code, i.message));
+    if (S.diff) S.total = S.n_file;
+    else if (i.state == DISK_READ_DONE) S.total = (int)json_get_num(disk_read_result(S.read), "total", 0);
+    if (i.state != DISK_READ_DONE) snprintf(S.error, sizeof S.error, "%s", image_fail_text(i.code, i.message));
     S.listed = true;
     disk_read_free(S.read);
     S.read = NULL;
@@ -654,14 +702,18 @@ static void info_bar(float w) {
         bare_column(.id = id, .width = pw, .height = BARE_GROW, .pad = { 9, 8, 6, 10 }, .gap = 2, .radius = L.liquid ? 12.0f : 5.0f, .clip = true, .focusable = true, .cursor = BARE_CURSOR_HAND,
                     .color = L.field, .border = on ? 2.0f : 1.0f, .border_color = on ? L.accent : L.edge, .hover = { .color = L.hover }, .a11y = { .role = BARE_ROLE_BUTTON, .label = name }) {
             BareState s = bare_this();
-            if (s.clicked && !on) { S.part = i; if (S.files) folder_open(""); }
+            if (s.clicked && !on) { S.part = i; if (S.diff) diff_ask(); else if (S.files) folder_open(""); }
             if (pw > 70) { text(name, 12.5f, L.text, true); text(t, 11.5f, L.muted, false); }
             ui_arc_tip(id, s, pw > 70 ? NULL : name);
         }
     }
 }
 static void files_body(float h) {
-    bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
+    if (S.diff) {
+        char t[400];
+        snprintf(t, sizeof t, "Changes since %.300s", leaf_of(S.old));
+        text(t, L.font, L.muted, false);
+    } else bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
         if (ui_icon_button(BARE_ID("im_up"), IC_UP, S.folder[0] != 0, "Up").clicked) {
             char p[2048];
             snprintf(p, sizeof p, "%s", S.folder);
@@ -674,7 +726,7 @@ static void files_body(float h) {
     float all = (float)S.n_file * ROW_H;
     bare_column(.id = BARE_ID("im_files"), .width = BARE_GROW, .height = h, .scroll = BARE_SCROLL_Y, .a11y = { .role = BARE_ROLE_LIST, .label = "Files" }) {
         BareState s = bare_this();
-        if (!S.n_file) bare_row(.width = BARE_GROW, .height = h - 10, .justify = BARE_CENTER, .align = BARE_CENTER) text(S.error[0] ? "" : S.listed ? "This folder is empty." : "Reading" ELL, L.font, L.muted, false);
+        if (!S.n_file) bare_row(.width = BARE_GROW, .height = h - 10, .justify = BARE_CENTER, .align = BARE_CENTER) text(S.error[0] ? "" : S.listed ? S.diff ? "Nothing changed." : "This folder is empty." : S.diff ? "Looking for changes" ELL : "Reading" ELL, L.font, L.muted, false);
         int from = (int)(s.scroll.y / ROW_H) - 3, to = from + (int)(h / ROW_H) + 8;
         if (from < 0) from = 0;
         if (to > S.n_file) to = S.n_file;
@@ -687,14 +739,15 @@ static void files_body(float h) {
                      .hover = { .color = f->on ? dk_alpha(L.accent, 60) : L.hover }, .a11y = { .role = BARE_ROLE_ROW, .label = f->name }) {
                 BareState r = bare_this();
                 char z[32] = "", when[60] = "";
-                if (r.double_clicked && f->kind == 1) open = true; else if (r.clicked) f->on = !f->on;
+                if (S.diff) ; else if (r.double_clicked && f->kind == 1) open = true; else if (r.clicked) f->on = !f->on;
                 ui_icon(f->on ? IC_CHECK : f->kind == 1 ? IC_FOLDER : f->kind == 2 ? IC_LINK : IC_DOC, 13, f->on ? L.accent : L.muted);
+                if (S.diff) bare_row(.width = 74) text(f->change ? change_say[f->change - 1] : "", L.font, L.muted, false);
                 bare_row(.width = BARE_GROW, .clip = true) text(f->name, L.font, L.text, false);
                 if (f->kind == 0) fmt_size(z, sizeof z, f->size);
                 if (f->time) fmt_time(when, sizeof when, (uint64_t)f->time * 10000 + 116444736000000000ull);
                 text(when, 12, L.muted, false);
                 bare_row(.width = 76, .justify = BARE_END) text(z, 12, L.muted, false);
-                if (f->kind == 1) { if (ui_icon_button(BARE_IDI("im_in", (uint32_t)i), IC_CHEVRON_R, true, "Open").clicked) open = true; } else bare_box(.width = 30);
+                if (f->kind == 1 && !S.diff) { if (ui_icon_button(BARE_IDI("im_in", (uint32_t)i), IC_CHEVRON_R, true, "Open").clicked) open = true; } else bare_box(.width = 30);
             }
             if (open) {
                 char p[2048];
@@ -764,7 +817,16 @@ static void image_body(float w, float most) {
         if (i->time > 0) { fmt_time(t, sizeof t, (uint64_t)i->time * 10000 + 116444736000000000ull); fact("Made", t); }
         fact("Place", S.path);
     }
-    if (i->has_parent) note("This image needs the image before it.");
+    if (i->has_parent) {
+        snprintf(t, sizeof t, i->chain > 2 ? "This image has only what changed. It needs the %d images before it, in the same folder." : "This image has only what changed. It needs the image before it, in the same folder.", i->chain - 1);
+        note(t);
+    }
+    if (i->without[0]) { snprintf(t, sizeof t, "Conqueror can't read these partitions of the folder: %.300s", i->without); note(t); }
+    if (i->format == IMAGE_CQ) {
+        bool on = i->is_protected;
+        dk_check(BARE_ID("im_protect"), "Keep this image, also when a rule removes old backups", &on);
+        if (on != i->is_protected && !S.guard) { i->is_protected = on; protect_ask(on); }
+    }
 }
 static void image_buttons(void) {
     ImageInfo *i = &S.info;
@@ -773,6 +835,10 @@ static void image_buttons(void) {
     if (S.files) {
         int n = 0;
         char t[60];
+        if (S.diff) {
+            if (ui_button(BARE_ID("im_back"), IC_BACK, "Image", true, false).clicked) { S.files = S.diff = false; S.error[0] = 0; disk_read_free(S.read); S.read = NULL; files_free(); }
+            return;
+        }
         for (int k = 0; k < S.n_file; k++) n += S.file[k].on;
         snprintf(t, sizeof t, n ? "Extract %d" ELL : "Extract" ELL, n);
         if (ui_button(BARE_ID("im_back"), IC_BACK, "Image", true, false).clicked) { S.files = false; S.error[0] = 0; }
@@ -780,6 +846,7 @@ static void image_buttons(void) {
         return;
     }
     if (ui_button(BARE_ID("im_browse"), IC_FOLDER, "Files", i->n_parts > 0, false).clicked) { S.files = true; folder_open(""); }
+    if (ui_button(BARE_ID("im_diff"), 0, i->before[0] ? "What changed" : "What changed" ELL, i->n_parts > 0, false).clicked) diff_open();
     if (ui_button(BARE_ID("im_verify"), IC_CHECK, "Check", !busy, false).clicked) {
         char *r = image_ref_json(S.path, S.password, NULL), *a = r ? malloc(strlen(r) + 20) : NULL;
         if (a) sprintf(a, "{\"image\":%s}", r);
@@ -788,7 +855,7 @@ static void image_buttons(void) {
         S.result[0] = 0;
         job_run(W_CHECK, "image_verify", a, leaf_of(S.path), S.path);
     }
-    if (i->format != IMAGE_ISO && ui_button(BARE_ID("im_restore"), 0, "Restore" ELL, !busy && i->size > 0 && !dk_clone_runs(), false).clicked) {
+    if (i->format < IMAGE_ISO && ui_button(BARE_ID("im_restore"), 0, "Restore" ELL, !busy && i->size > 0 && !dk_clone_runs(), false).clicked) {
         ImageInfo *copy = malloc(sizeof *copy);
         char pass[128];
         if (!copy) return;
@@ -1090,6 +1157,7 @@ void ui_images_frame(void) {
         disk_read_info(j->read, &j->i);
         if (j->i.state >= DISK_READ_DONE) job_end(j);
     }
+    if (S.guard) guard_step();
     if (S.read) read_step();
     if (C.n) bare_wake_in(0.25f);
 }
