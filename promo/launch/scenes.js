@@ -347,18 +347,19 @@ export function buildScenes(world, { icon }) {
     };
   }));
 
-  // 9. 54 s: the disk manager. It is not in the app yet, so the picture says it ------------------------------------
+  // 9. 54 s: the disk manager. It is not in the app yet, so the picture says it. Keep its label "Experimental" in the
+  // picture. Keep the lock icon of the sample C: out of it: the app needs BitLocker off here ------------------------------------
   scene(54, 58, later(12, (add) => {
     add(rect(C.pink));
-    const win = add(new Win(clip('disks'), { shade: .4 })), top = add(rect(C.pink, W * 1.2, 420)), h = add(new Text('Take space from D:, give it to C:', { size: 112, wght: 800, align: 'center' }));
+    const win = add(new Win(clip('disks'), { shade: .4 })), top = add(rect(C.pink, W * 1.2, 420)), h = add(new Text('Move space between drives', { size: 94, wght: 800, align: 'center' }));
     const tag = add(new THREE.Group()), soon = new Hand('coming later', { size: 92, color: C.white }); tag.add(rect(C.red, soon.width + 80, 116), soon); soon.position.set(-soon.width / 2, -26, 0);
     return (t) => {
-      const cut = t >= 44.5, [fx, fy, s, sx, sy] = cut ? keys(t, [[44.5, [660, 330, 2.36, 0, -130]], [46, [660, 330, 2.46, 0, -130]]]) : keys(t, [[42, [720, 330, 2.05, 0, -190]], [42.7, [700, 340, 2.1, 0, -190]], [43.3, [660, 356, 2.5, 0, -150], io], [44.5, [672, 358, 2.6, 0, -150]]]);
-      win.focus(fx, fy, s, sx, sy - (1 - outExpo((t - 41.95) * 1.4)) * 900);
+      const cut = t >= 44.5, [fx, fy, s, sx, sy] = cut ? keys(t, [[44.5, [660, 300, 2.36, 0, -130]], [46, [660, 300, 2.42, 0, -130]]]) : keys(t, [[42, [760, 455, 2.05, 0, -190]], [42.6, [750, 455, 2.1, 0, -190]], [42.8, [735, 425, 2.15, 0, -185]], [43.3, [672, 374, 2.5, 0, -150], io], [44.5, [676, 372, 2.56, 0, -150]]]);
+      win.focus(fx, fy, s, sx - (1 - outExpo((t - 41.95) * 1.4)) * 1900, sy);
       win.at(cut ? 9.0 + (t - 44.5) : keys(t, [[42, 2.75], [42.6, 3.38, (x) => x], [43.3, 4.95, (x) => x], [43.45, 5.6, (x) => x], [44.35, 6.75, (x) => x], [44.5, 6.9, (x) => x]]));
       top.position.set(0, 540, 0); top.rotation.z = -.012;
-      pop(h, t, 42.04); h.position.set(0, 392, 0);
-      const e = spring(t - 42.75, 2.4, .5); tag.visible = e > .01; tag.position.set(690, 268, 0); tag.rotation.z = -.075; tag.scale.setScalar(Math.max(.001, lerp(1.9, 1, e))); if (e < .2) tag.scale.setScalar(.001);
+      pop(h, t, 42.04); h.position.set(-250, 392, 0);
+      const e = spring(t - 42.75, 2.4, .5); tag.visible = e > .01; tag.position.set(706, 425, 0); tag.rotation.z = -.075; tag.scale.setScalar(Math.max(.001, lerp(1.9, 1, e))); if (e < .2) tag.scale.setScalar(.001);
     };
   }));
   wipe(58, C.paper, { from: [0, 420], seed: 33, n: 34 });
