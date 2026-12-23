@@ -10,6 +10,7 @@
 #include "ui_repos.h"
 #include "ui_tags.h"
 #include "ui_term.h"
+#include "ui_storage.h"
 #include "ui_timeline.h"
 
 #include <stdio.h>
@@ -47,6 +48,8 @@ static int value(ProfileSetting s) {
     case PS_RECENT: return !db_has("home.recent") ? RECENT_BY_LOOK : db_get_bool("home.recent", true) ? RECENT_ON : RECENT_OFF;
     case PS_LIBRARY: return ui_library_side_on();
     case PS_TIMELINE: return ui_timeline_on();
+    case PS_GITFIRST: return ui_storage_git_default();
+    case PS_STORAGE: return ui_storage_on();
     case PS_PANE:
         if (app.details) return PANE_DETAILS;
         return (nexus_pane() ? db_get_bool("preview_pane", false) : app.preview) ? PANE_PREVIEW : PANE_NONE;
@@ -81,6 +84,8 @@ static void set_value(ProfileSetting s, int v) {
         break;
     case PS_LIBRARY: ui_library_side_set(on); break;
     case PS_TIMELINE: ui_timeline_set_on(on); break;
+    case PS_GITFIRST: ui_storage_git_default_set(on); break;
+    case PS_STORAGE: ui_storage_set_on(on); break;
     case PS_PANE:   /* settings_save (main.c) writes the same values; a forced look saves nothing by itself */
         app.details = v == PANE_DETAILS;
         if (!nexus_pane()) app.preview = v == PANE_PREVIEW;

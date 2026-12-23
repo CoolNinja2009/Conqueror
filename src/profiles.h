@@ -24,11 +24,11 @@ typedef enum ProfileSetting {
     /* Home */
     PS_CONTINUE, PS_REPOS, PS_GAMES, PS_TOOLS, PS_RECENT,
     /* the window */
-    PS_LIBRARY, PS_TIMELINE, PS_PANE, PS_SPLIT, PS_TERM_FOLLOW,
+    PS_LIBRARY, PS_TIMELINE, PS_GITFIRST, PS_PANE, PS_SPLIT, PS_TERM_FOLLOW,
     /* folders */
     PS_CONTENT, PS_ICONS, PS_LENGTH, PS_RATING, PS_DIMS, PS_TAKEN, PS_HIDDEN,
     /* on for all from the start: a profile only turns them on again when the user asks for that */
-    PS_EXT, PS_SIZES, PS_DOCS, PS_TAGS, PS_INSTANT,
+    PS_EXT, PS_SIZES, PS_DOCS, PS_TAGS, PS_INSTANT, PS_STORAGE,
     PS_COUNT
 } ProfileSetting;
 

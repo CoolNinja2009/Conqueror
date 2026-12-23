@@ -266,6 +266,18 @@ TEST(who) {
     st_scan_free(s);
 }
 
+TEST(stack) {
+    StItem it[] = { { 10, 5, 1, 1, FILM, 1, 1 }, { 20, 7, 1, 2, FILM, 2, 2 }, { 30, 11, 1, 0, NOTES, 0, 5 } };
+    StScan *s = scan_new(it, 3);
+    int ids[] = { 2, 1 };
+    float v[15];
+    st_stack(s, false, ids, 2, 0, 40, 5, v);
+    CHECK(v[0] == 0 && v[1] == 0 && v[2] == 7 && v[4] == 7);      /* part 2 */
+    CHECK(v[5] == 0 && v[6] == 5 && v[9] == 5);                   /* part 1 */
+    CHECK(v[12] == 0 && v[13] == 11 && v[14] == 11);              /* the others */
+    st_scan_free(s);
+}
+
 TEST(sizes_as_text) {
     uint64_t v = 0;
     CHECK(st_parse_size("500 GB", false, &v) && v == 500 * GB);
@@ -291,6 +303,7 @@ int main(void) {
     RUN(csv_is_safe);
     RUN(future);
     RUN(who);
+    RUN(stack);
     RUN(sizes_as_text);
     return TEST_EXIT();
 }

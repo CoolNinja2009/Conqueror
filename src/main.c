@@ -32,6 +32,7 @@
 #include "ui_hashes.h"
 #include "ui_props.h"
 #include "ui_persona.h"
+#include "ui_storage.h"
 #include "ui_timeline.h"
 #include "ui_workspace.h"
 #include "ui_plugins.h"
@@ -552,7 +553,7 @@ bool app_sheet_open(void) {
            ui_settings_open_now() || ui_getplayer_open() || ui_rename_open_now() || ui_icons_open_now() || app.review_open || ui_ctx_open() ||
            ui_palette_open() || ui_rules_sheet_open() || ui_coder_sheet_open() || ui_vedit_sheet_open() ||
            ui_download_sheet_open() || ui_tools_sheet_open() || ui_quick_open_now() || ui_hashes_open() || ui_persona_open() ||
-           ui_workspace_sheet_open() || ui_plugins_sheet_open() || ui_timeline_menu_open() || ui_setup_open_now();
+           ui_workspace_sheet_open() || ui_plugins_sheet_open() || ui_timeline_menu_open() || ui_storage_menu_open() || ui_setup_open_now();
 }
 
 static void shortcuts(void) {
@@ -603,6 +604,7 @@ static void shortcuts(void) {
     if (!in_field && ui_download_keys()) return;
     /* The Git timeline strip (when its axis has the focus): Esc, Left, Right, Enter before any tool handles Esc. */
     if (!in_field && ui_timeline_keys()) return;
+    if (!in_field && ui_storage_keys()) return;    /* the storage graph, in the same way */
     /* A tool of the tab (ui_tools.c): Esc, F5, Backspace. */
     if (!in_field && ui_tools_keys()) return;
 
@@ -703,6 +705,7 @@ static void shortcuts(void) {
     if (bare_key_pressed(BARE_KEY_ESCAPE) && app.menu) { app.menu = MENU_NONE; return; }
     if (ctrl() && shift() && bare_key_pressed(BARE_KEY_N)) { app_end_edit(); ui_ops_new_folder(t); return; }
     if (ctrl() && shift() && bare_key_pressed(BARE_KEY_G)) { ui_cmd(UC_TIMELINE, t); return; }
+    if (ctrl() && shift() && bare_key_pressed(BARE_KEY_U)) { ui_cmd(UC_STORAGE, t); return; }
     if (ctrl() && !shift() && bare_key_pressed(BARE_KEY_N)) { app_end_edit(); ui_cmd(UC_WINDOW_NEW, t); return; }
     if (!in_field && ctrl() && !shift() && bare_key_pressed(BARE_KEY_Z)) { ui_undo(); return; }
     if (in_field) return;
@@ -1043,6 +1046,7 @@ int main(void) {
     tags_load();
     sizes_load(app_wake);
     treecache_load(app_wake);
+    store_load(app_wake);
     library_load(app_wake);         /* the media library: its folders only. The worker starts when the view opens */
     cardfacts_set_wake(app_wake);
     mark("loads");
@@ -1188,6 +1192,8 @@ int main(void) {
     ui_library_quit();
     library_free();
     treecache_free();               /* before db_close */
+    ui_storage_quit();
+    store_free();                   /* before db_close */
     ui_games_quit();                /* the worker that looks for games; waits at most 2 s */
     ui_clean_quit();                /* a clean gets its pipe closed; at most 5 s of wait; ravager.exe is never killed then */
     ui_remote_quit();               /* stops the remote jobs and ConquerorRemote.exe */

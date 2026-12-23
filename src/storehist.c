@@ -527,6 +527,23 @@ int st_files(const StScan *s, double t0, double t1, int part, int type, int *out
     return n;
 }
 
+void st_stack(const StScan *s, bool by_type, const int *ids, int k, double t0, double t1, int samples, float *out) {
+    if (samples <= 0) return;
+    memset(out, 0, sizeof *out * (size_t)samples * (size_t)(k + 1));
+    if (!s || k > 32) return;
+    double sum[33] = { 0 }, step = samples > 1 ? (t1 - t0) / (samples - 1) : 0;
+    int i = 0;
+    for (int x = 0; x < samples; x++) {
+        double t = t0 + step * x;
+        for (; i < s->n && (double)s->items[i].at <= t; i++) {
+            int id = by_type ? s->items[i].type : s->items[i].part, g = 0;
+            while (g < k && ids[g] != id) g++;
+            sum[g] += (double)s->items[i].size;
+        }
+        for (int g = 0; g <= k; g++) out[g * samples + x] = (float)sum[g];
+    }
+}
+
 /* ---- text -------------------------------------------------------------------------------------------------- */
 
 bool st_parse_size(const char *text, bool binary, uint64_t *out) {

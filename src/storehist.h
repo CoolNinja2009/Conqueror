@@ -125,6 +125,10 @@ int st_groups(const StScan *s, bool by_type, double t0, double t1, bool by_added
 /* The largest files with a name from t0 to t1, the largest first. part, type: -1 for all. */
 int st_files(const StScan *s, double t0, double t1, int part, int type, int *out, int cap);
 
+/* The bytes of k groups (parts or file types) at `samples` times from t0 to t1, from the dates of the files that are there
+ * now. out has (k + 1) rows of `samples` values: the last row has all other files. */
+void st_stack(const StScan *s, bool by_type, const int *ids, int k, double t0, double t1, int samples, float *out);
+
 /* ---- text ---- */
 
 /* "500 GB", "1.5tb", "200" (GB). False for other text and for 0. */
