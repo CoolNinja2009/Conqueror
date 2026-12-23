@@ -281,7 +281,13 @@ static bool fs_labelable(const char *fs) {
     return is_fs(fs, "ntfs") || is_fs(fs, "exfat") || fs_is_fat(fs) || fs_is_ext(fs) || is_fs(fs, "btrfs") || is_fs(fs, "xfs");
 }
 
-static bool fs_repairable(const char *fs) { return is_fs(fs, "ntfs") || is_fs(fs, "exfat") || fs_is_fat(fs); }
+static bool fs_repairable(const char *fs) {
+#ifdef _WIN32
+    return is_fs(fs, "ntfs") || is_fs(fs, "exfat") || fs_is_fat(fs);
+#else
+    return fs_is_ext(fs) || is_fs(fs, "xfs") || is_fs(fs, "exfat") || fs_is_fat(fs);      /* only Windows repairs NTFS */
+#endif
+}
 
 /* The place that a partition can move in: from the end of the partition before it to the start of the next one. */
 static void room_of(const DiskInfo *d, const DiskPartInfo *p, uint64_t *lo, uint64_t *hi) {
@@ -371,7 +377,7 @@ DiskWhyNot disk_can(const DiskInfo *d, const DiskSeg *seg, DiskOp op) {
     if ((op == DISK_OP_SETUP || op == DISK_OP_CLONE || op == DISK_OP_CONVERT) && any_part(d, false, true)) return DISK_NOT_LOCKED;
 
 #ifndef _WIN32
-    if (op == DISK_OP_ALLOCATE || op >= DISK_OP_RESUME) return DISK_NOT_ENGINE;
+    if (op == DISK_OP_ALLOCATE || (op >= DISK_OP_RESUME && op != DISK_OP_REPAIR)) return DISK_NOT_ENGINE;
 #endif
     if (d->style == DISK_BLANK && op != DISK_OP_SETUP) return DISK_NOT_STYLE;
     if ((op == DISK_OP_ALLOCATE || op == DISK_OP_RESTORE || (op >= DISK_OP_RESUME && op != DISK_OP_CONVERT && op != DISK_OP_REPAIR)) && d->style != DISK_GPT) return DISK_NOT_STYLE;
@@ -386,6 +392,9 @@ DiskWhyNot disk_can(const DiskInfo *d, const DiskSeg *seg, DiskOp op) {
 
     if (p) {
         bool data = p->kind == DISK_PART_DATA;
+#ifndef _WIN32
+        data = data || (op == DISK_OP_FORMAT && p->kind == DISK_PART_SWAP);
+#endif
         if (p->kind == DISK_PART_MOVING) return DISK_NOT_MOVING;
         switch (op) {
         case DISK_OP_FORMAT: case DISK_OP_LABEL: case DISK_OP_LETTER: case DISK_OP_RESIZE: case DISK_OP_ALLOCATE:
@@ -504,7 +513,7 @@ int disk_filesystems(const char **out, int max) {
 #ifdef _WIN32
     static const char *const all[] = { "NTFS", "exFAT", "FAT32" };
 #else
-    static const char *const all[] = { "ext4", "btrfs", "xfs", "NTFS", "exFAT", "FAT32" };
+    static const char *const all[] = { "ext4", "btrfs", "xfs", "f2fs", "NTFS", "exFAT", "FAT32", "swap" };
 #endif
     int n = 0;
     for (int i = 0; i < countof(all) && n < max; i++) out[n++] = all[i];
@@ -527,6 +536,8 @@ bool disk_fs_fits(const char *fs, uint64_t size) {
     if (is_fs(fs, "ext4")) return size >= 8 * MIB && size <= 1024ull * 1024 * TIB;
     if (is_fs(fs, "btrfs")) return size >= 256 * MIB;
     if (is_fs(fs, "xfs")) return size >= 300 * MIB;
+    if (is_fs(fs, "f2fs")) return size >= 100 * MIB && size <= 16 * TIB;
+    if (is_fs(fs, "swap")) return size >= MIB && size <= 16 * TIB;
     return false;
 }
 
@@ -539,7 +550,8 @@ bool disk_cluster_ok(const char *fs, uint64_t size, uint32_t sector, uint32_t cl
 }
 
 bool disk_label_ok(const char *fs, const char *label) {
-    if (!fs || !label || !fs_labelable(fs)) return false;
+    if (!fs || !label) return false;
+    if (!fs_labelable(fs) && !is_fs(fs, "f2fs") && !is_fs(fs, "swap")) return false;      /* the last two get a label only when they are made */
     bool fat = fs_is_fat(fs), exfat = is_fs(fs, "exfat");
     size_t bytes = 0;
     int units = 0;          /* UTF-16 units */
@@ -557,6 +569,7 @@ bool disk_label_ok(const char *fs, const char *label) {
     if (exfat) return units <= 11;
     if (is_fs(fs, "ntfs")) return units <= 32 && bytes < 128;
     if (is_fs(fs, "xfs")) return bytes <= 12;
+    if (is_fs(fs, "swap")) return bytes <= 15;
     if (fs_is_ext(fs)) return bytes <= 16 && !strchr(label, '/');
     return bytes < 128;     /* btrfs: 255, but DiskRequest.label holds 127 */
 }
@@ -912,7 +925,7 @@ static bool request_ok(const DiskRequest *r) {
         bool mbr = !strcmp(r->style, "mbr");
         if (!mbr && strcmp(r->style, "gpt")) return false;
         if (mbr && d->size / (d->sector ? d->sector : 512) > 0xFFFFFFFFull) return false;
-        return d->size > 2 * MIB && format_ok(r->fs, r->label, d->size - 2 * MIB);
+        return d->size > 2 * MIB && !is_fs(r->fs, "swap") && format_ok(r->fs, r->label, d->size - 2 * MIB);
     }
     case DISK_OP_ALLOCATE: {
         const DiskPartInfo *from = part_number(d, r->from);
@@ -1050,6 +1063,8 @@ DiskInfo *disk_after(const DiskRequest *r) {
     switch (r->op) {
     case DISK_OP_FORMAT:
         space_unknown(p);
+        p->kind = is_fs(r->fs, "swap") ? DISK_PART_SWAP : DISK_PART_DATA;
+        if (p->kind == DISK_PART_SWAP) p->mount[0] = 0;
         snprintf(p->fs, sizeof p->fs, "%s", r->fs);
         snprintf(p->label, sizeof p->label, "%s", r->label);
         break;
@@ -1067,6 +1082,7 @@ DiskInfo *disk_after(const DiskRequest *r) {
     case DISK_OP_CREATE:
         p = add_part(c, r->offset, r->size);
         if (!p) goto fail;
+        if (is_fs(r->fs, "swap")) p->kind = DISK_PART_SWAP;
         snprintf(p->fs, sizeof p->fs, "%s", r->fs);
         snprintf(p->label, sizeof p->label, "%s", r->label);
         if (drive_letter(r->letter)) snprintf(p->mount, sizeof p->mount, "%c:", drive_letter(r->letter));

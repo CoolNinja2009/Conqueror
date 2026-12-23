@@ -206,6 +206,6 @@ void dk_change_tiles(float w, int cols) {
         int n = i - more;
         char why[300];
         dk_edit_can(cmds[n].cmd, d, dk_part(), why, sizeof why);
-        if (dk_tile(BARE_IDI("de_tile", (uint32_t)n), cmds[n].glyph, cmds[n].name, cmds[n].line, why, !dk_rights(), w)) ui_cmd(cmds[n].cmd, active_tab());
+        if (dk_tile(BARE_IDI("de_tile", (uint32_t)n), cmds[n].glyph, cmds[n].name, cmds[n].line, why, !dk_write_rights(), w)) ui_cmd(cmds[n].cmd, active_tab());
     }
 }

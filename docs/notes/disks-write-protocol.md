@@ -201,8 +201,8 @@ Both need administrator rights.
 
 ### Linux
 
-`ConquerorDiskWrite session` (`disk/src/write/session.rs`) has the same two operations, codes and answers on its standard input and output.
-`src/disks_read.c` starts it with `pkexec`, and only for `write_plan` and `write_apply`. The reads have their own session and their own question.
+`ConquerorDiskWrite session` (`disk/src/write/session.rs`) has the same two operations, codes and answers on its standard input and output. It also answers `care`.
+`src/disks_read.c` starts it with `pkexec`, and only for `write_plan`, `write_apply` and `care`. The reads have their own session and their own question.
 The action of polkit is `conqueror.diskwrite` (`packaging/linux/conqueror.policy`). It permits only the argument `session`.
 
 1. The first line is `ready`. A program without root rights answers the error `denied` and ends.
@@ -223,6 +223,15 @@ The action of polkit is `conqueror.diskwrite` (`packaging/linux/conqueror.policy
 The session removes its environment at the start. It starts only `e2fsck` and `resize2fs`, by their full path in `/usr/sbin` or `/usr/bin`.
 It opens a saved table and an image only as a usual file, and not through a link (`O_NOFOLLOW`). It resolves the folders of an image first.
 The disk of the running system can't be a target. Its clone has the older engine (`ConquerorAdmin disks`).
+
+`care` (`disk/src/write/care.rs`, `docs/notes/disks-read-protocol.md`) has no plan. The session finds the disk by its identity as for an apply, and takes the same lock, except to
+read the levels. The disk of the running system permits only TRIM and the levels.
+
+- "trim": the partition must agree by start and length. The folder comes from `/proc/self/mountinfo`, never from the request. `FITRIM` runs in parts of 1% or
+  1 GiB, with a look for a stop between them. Btrfs gets one call, because its addresses are not places in the file system.
+- "state": only `read_only`. The file systems of the disk unmount first, without force. Then `BLKROSET` sets the disk and each partition. The kernel forgets it at a restart.
+- "sleep": only a disk with a motor. SYNCHRONIZE CACHE must be good before START STOP UNIT or STANDBY IMMEDIATE.
+- "power": IDENTIFY DEVICE and SET FEATURES through SG_IO, as on Windows. UDisks2 is not used, because it saves such a level for each later start.
 
 There are no snapshots on Linux. A mounted partition of the source fails the check `mounted`, so the user unmounts it first.
 

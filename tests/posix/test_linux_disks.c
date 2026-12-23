@@ -503,7 +503,7 @@ static void signal_job(const char *path, double progress, bool add) {
 static void set_fs(FDisk *d, FPart *p, const char *fs, const char *label) {
     static int made;
     snprintf(p ? p->id : d->id, 24, "%s", fs);
-    snprintf(p ? p->usage : d->usage, 16, "%s", fs[0] ? "filesystem" : "");
+    snprintf(p ? p->usage : d->usage, 16, "%s", !strcmp(fs, "swap") ? "other" : fs[0] ? "filesystem" : "");
     snprintf(p ? p->fsid : d->fsid, 40, "made-%d", ++made);
     if (!p) return;
     snprintf(p->label, sizeof p->label, "%s", label);
@@ -943,7 +943,7 @@ TEST(protocol_errors) {
     CHECK(!plat_disks_send(t.s, "two\nlines"));
     static const char *const NO[] = { "{\"v\":1,\"id\":90,\"req\":\"plan\",\"op\":\"allocate\"}", "{\"v\":1,\"id\":90,\"req\":\"plan\",\"op\":\"resume\"}", "{\"v\":1,\"id\":90,\"req\":\"resume\",\"plan\":1}",
 #define NEW_OP(op) "{\"v\":1,\"id\":90,\"req\":\"plan\",\"op\":\"" op "\"}"
-        NEW_OP("move"), NEW_OP("split"), NEW_OP("merge"), NEW_OP("cluster"), NEW_OP("convert"), NEW_OP("convert_fs"), NEW_OP("repair"),
+        NEW_OP("move"), NEW_OP("split"), NEW_OP("merge"), NEW_OP("cluster"), NEW_OP("convert"), NEW_OP("convert_fs"),
         "{\"v\":1,\"id\":90,\"req\":\"plan\",\"op\":\"format\",\"args\":{\"fs\":\"ext4\",\"label\":\"\",\"full\":false,\"cluster\":4096}}" };
     for (size_t i = 0; i < sizeof NO / sizeof *NO; i++) {
         plat_disks_send(t.s, NO[i]);
@@ -1045,6 +1045,62 @@ TEST(format) {
     CHECK_STR(plan(&t, "/dev/sdb", 2, "format", "{\"fs\":\"f2fs\"}"), "plan");
     CHECK_STR(check_of(&t, "tool"), "fail");
     CHECK(strstr(t.all, "mkfs.f2fs") != NULL);
+    talk_close(&t);
+}
+
+TEST(swap_and_f2fs) {
+    Talk t;
+    fresh();
+    CHECK(talk_open(&t));
+    /* the mounted partition becomes a swap partition: no mount after it */
+    CHECK_STR(plan(&t, "/dev/sdb", 1, "format", "{\"fs\":\"swap\",\"label\":\"s1\"}"), "plan");
+    CHECK(can_apply(&t) && json_get(t.last, "steps")->count == 2);
+    CHECK_STR(apply(&t), "done");
+    CHECK_STR(F_log, "Filesystem.Unmount sdb1  0\nBlock.Format sdb1 swap 0\n");
+    clear_log();
+    CHECK_STR(plan(&t, "/dev/sdb", 1, "format", "{\"fs\":\"ext4\",\"label\":\"\"}"), "plan");      /* and back */
+    CHECK_STR(apply(&t), "done");
+    CHECK_STR(F_log, "Block.Format sdb1 ext4 0\n");
+    CHECK_STR(plan(&t, "/dev/sdb", 1, "format", "{\"fs\":\"swap\",\"label\":\"1234567890123456\"}"), "plan");
+    CHECK_STR(check_of(&t, "label"), "fail");
+    CHECK_STR(plan(&t, "/dev/sdb", 0, "setup", "{\"style\":\"gpt\",\"fs\":\"swap\"}"), "error");
+    CHECK_STR(code(&t), "protocol");
+    talk_close(&t);
+}
+
+TEST(repair) {
+    Talk t;
+    fresh();
+    CHECK(talk_open(&t));
+    CHECK_STR(plan(&t, "/dev/sdb", 1, "repair", "{}"), "plan");
+    CHECK(can_apply(&t) && !yes(&t, "loses_data") && json_get(t.last, "steps")->count == 3 && !F_writes);
+    CHECK_STR(apply(&t), "done");
+    CHECK_STR(F_log, "Filesystem.Unmount sdb1  0\nFilesystem.Repair sdb1  0\nFilesystem.Mount sdb1  0\n");
+    /* errors stay, or the program fails: the partition is mounted again */
+    clear_log();
+    F_repair_says_no = true;
+    CHECK_STR(plan(&t, "/dev/sdb", 1, "repair", "{}"), "plan");
+    CHECK_STR(apply(&t), "error");
+    CHECK_STR(code(&t), "engine");
+    CHECK(logged("Filesystem.Mount sdb1"));
+    F_repair_says_no = false;
+    clear_log();
+    say_no("Repair", UD_NAME ".Error.NotAuthorized");
+    CHECK_STR(plan(&t, "/dev/sdb", 1, "repair", "{}"), "plan");
+    CHECK_STR(apply(&t), "error");
+    CHECK_STR(code(&t), "denied");
+    CHECK(logged("Filesystem.Mount sdb1"));
+    say_no("", "");
+    /* NTFS, the running system, no partition, a new value */
+    clear_log();
+    CHECK_STR(plan(&t, "/dev/sdb", 2, "repair", "{}"), "plan");
+    CHECK_STR(check_of(&t, "fs"), "fail");
+    CHECK_STR(plan(&t, "/dev/sda", 3, "repair", "{}"), "plan");
+    CHECK_STR(check_of(&t, "windows"), "fail");
+    CHECK_STR(apply(&t), "error");
+    CHECK_STR(plan(&t, "/dev/sdb", 0, "repair", "{}"), "error");
+    CHECK_STR(plan(&t, "/dev/sdb", 1, "repair", "{\"full\":true}"), "error");
+    CHECK(!F_writes);
     talk_close(&t);
 }
 
@@ -1675,6 +1731,8 @@ int main(int argc, char **argv) {
     RUN(identity_in_a_job);
     RUN(no_identity);
     RUN(label_and_mount);
+    RUN(swap_and_f2fs);
+    RUN(repair);
     RUN(create_and_delete);
     RUN(resize);
     RUN(errors_of_udisks);

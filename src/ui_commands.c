@@ -628,7 +628,13 @@ static const CmdDef table[] = {
     { UC_DISKS_TRIM, "disks", "trim", "TRIM for an SSD",
       "Tells an SSD which space is free, so it stays fast.", "", 0xE945, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_STATE, "disks", "state", "State of a disk",
-      "Takes a disk offline or makes it read-only, and back.", "", IC_LOCK, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+      
+#ifdef _WIN32
+      "Takes a disk offline or makes it read-only, and back."
+#else
+      "Makes a disk read-only, and back."
+#endif
+     , "", IC_LOCK, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_FOLDER, "disks", "folder", "Show a drive in a folder",
       "Shows a drive in an empty folder on another drive.", "", IC_FOLDER, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_LEVELS, "disks", "levels", "Noise and power of a disk",
@@ -919,7 +925,8 @@ bool ui_cmd_here(int id) {
     return true;
 #else
     return id != UC_MORE && id != UC_PROMPT && id != UC_SHARE && id != UC_VERSIONS && id != UC_KEEP && id != UC_FREE &&
-           id != UC_PLAYER_VLC;
+           id != UC_PLAYER_VLC && id != UC_DISKS_MOVE && id != UC_DISKS_SPLIT && id != UC_DISKS_MERGE && id != UC_DISKS_CLUSTER && id != UC_DISKS_CONVERT_FS &&
+           id != UC_DISKS_CONVERT && id != UC_DISKS_FOLDER;
 #endif
 }
 

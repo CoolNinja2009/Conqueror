@@ -210,12 +210,26 @@ TEST(what_a_user_can_do) {
     data_parts[1].kind = DISK_PART_MOVING;       /* nothing but Continue */
     for (int op = 0; op < DISK_OP_RESUME; op++) CHECK(disk_can(&g, op == DISK_OP_SETUP || op == DISK_OP_CLONE ? NULL : &a, (DiskOp)op) != DISK_CAN);
     CHECK(disk_can(&g, &a, DISK_OP_DELETE) == DISK_NOT_MOVING);
-#ifndef _WIN32                                       /* Linux has none of these */
+#ifndef _WIN32                                       /* Linux has only the repair, and not for NTFS */
     for (int op = DISK_OP_MOVE; op < DISK_OPS; op++) CHECK(disk_can(&g, op == DISK_OP_CONVERT ? NULL : &b, (DiskOp)op) != DISK_CAN);
 #else
     CHECK(disk_can(&g, NULL, DISK_OP_RESUME) == DISK_CAN);
 #endif
     data_parts[1].kind = DISK_PART_DATA;
+#ifndef _WIN32
+    static const char *const fixes[] = { "ext4", "xfs", "exFAT", "FAT32" }, *const no_fixes[] = { "NTFS", "btrfs", "f2fs", "" };
+    for (int i = 0; i < 4; i++) {
+        strcpy(data_parts[1].fs, fixes[i]);
+        CHECK(disk_can(&g, &b, DISK_OP_REPAIR) == DISK_CAN);
+        for (int op = DISK_OP_MOVE; op < DISK_OP_REPAIR; op++) CHECK(disk_can(&g, op == DISK_OP_CONVERT ? NULL : &b, (DiskOp)op) != DISK_CAN);
+        strcpy(data_parts[1].fs, no_fixes[i]);
+        CHECK(disk_can(&g, &b, DISK_OP_REPAIR) == DISK_NOT_FS);
+    }
+    data_parts[1].kind = DISK_PART_SWAP;            /* a swap partition can become a file system again */
+    CHECK(disk_can(&g, &b, DISK_OP_FORMAT) == DISK_CAN && disk_can(&g, &b, DISK_OP_LABEL) == DISK_NOT_KIND);
+    data_parts[1].kind = DISK_PART_DATA;
+    strcpy(data_parts[1].fs, "NTFS");
+#endif
 
     /* no serial number and no GUID: nothing that loses data, except setup */
     DiskPartInfo stick = part_at(1, MB, 30 * GB, DISK_PART_DATA, "FAT32");
@@ -322,6 +336,8 @@ TEST(labels_file_systems_and_words) {
     CHECK(disk_label_ok("exFAT", "\xc3\xa9t\xc3\xa9 2026") && !disk_label_ok("exFAT", "123456789012") && !disk_label_ok("exFAT", "a*b"));
     CHECK(disk_label_ok("ext4", "1234567890123456") && !disk_label_ok("ext4", "12345678901234567") && !disk_label_ok("ext4", "a/b"));
     CHECK(!disk_label_ok("xfs", "1234567890123") && disk_label_ok("btrfs", "root"));
+    CHECK(disk_label_ok("f2fs", "photos \xc3\xa9") && disk_label_ok("swap", "123456789012345") && !disk_label_ok("swap", "1234567890123456"));
+    CHECK(!disk_fs_fits("f2fs", 99 * MB) && disk_fs_fits("f2fs", GB) && !disk_fs_fits("f2fs", 17 * TB) && disk_fs_fits("swap", MB) && !disk_fs_fits("swap", 0));
     CHECK(!disk_label_ok("", "x") && !disk_label_ok("zfs", "x") && !disk_label_ok(NULL, "x"));
     CHECK(!disk_fs_fits("FAT32", 31 * MB) && disk_fs_fits("FAT32", 32 * MB) && disk_fs_fits("FAT32", 2 * TB));
     CHECK(!disk_fs_fits("FAT32", 2 * TB + MB) && disk_fs_fits("NTFS", 20 * TB) && !disk_fs_fits("zfs", GB));
@@ -330,7 +346,7 @@ TEST(labels_file_systems_and_words) {
 #ifdef _WIN32
     CHECK(n == 3 && !strcmp(fs[0], "NTFS"));
 #else
-    CHECK(n == 6 && !strcmp(fs[0], "ext4"));
+    CHECK(n == 8 && !strcmp(fs[0], "ext4"));
 #endif
     CHECK(disk_filesystems(fs, 1) == 1);
     for (int op = 0; op < DISK_OPS; op++) CHECK(disk_op_of(disk_op_word((DiskOp)op)) == op);

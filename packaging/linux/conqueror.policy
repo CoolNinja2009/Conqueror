@@ -25,8 +25,8 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/conqueror/ConquerorDisk</annotate>
   </action>
   <action id="conqueror.diskwrite">
-    <description>Clone and restore disks as administrator</description>
-    <message>Conqueror needs your permission to clone or restore disks. It can erase a disk, but only after you confirm the plan.</message>
+    <description>Change, clone and restore disks as administrator</description>
+    <message>Conqueror needs your permission to change, clone or restore disks. It can erase a disk, but only after you confirm the plan.</message>
     <icon_name>conqueror</icon_name>
     <defaults>
       <allow_any>auth_admin</allow_any>
