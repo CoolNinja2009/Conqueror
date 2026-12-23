@@ -99,6 +99,11 @@ Windows Search, backup programs or a restart of Windows during a copy.
     4 KB. Players and `ffmpeg` do that. With the modifier, the helper must answer each `VALIDATE_DATA` callback.
 11. **Send each byte once.** Two transfers for the same bytes at one time can lose the request of a program. They can also
     stop all cloud files of the computer until a restart. So the helper sends only the required range.
+    Windows breaks this rule itself. After each answer it asks for the page that follows, also when a program asked for that
+    page. Then Windows sometimes forgets to ask for the validation, and the read of the program waited 20 to 35 seconds.
+    Two rules prevent that: the request that starts directly after a page gets its answer first, and the helper asks again
+    for a small range without a validation after 60 ms. Each rule alone was not sufficient (measured: 12 of 96 runs had a
+    long wait before, 0 of 192 with both). Do not ask again for large ranges or more than one time: a read then got an error.
 12. **Do not answer during a disconnect.** `CfDisconnectSyncRoot` and `CfExecute` at the same time can wait for each other
     in the kernel. The effect is the same as in item 11. So the helper waits for its callbacks before it disconnects.
     Windows also does not end a fetch without an answer. Its program waits for about a minute, and so does each later

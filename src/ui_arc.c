@@ -10,6 +10,7 @@
 #include "plat/plat_fileop.h"
 #include "plat/plat_ui.h"
 #include "ui_commands.h"
+#include "ui_seeds.h"
 #include "arcpath.h"
 #include "arctools.h"
 #include "arcview.h"
@@ -943,7 +944,8 @@ static void job_ended(AJob *j) {
         return;
     }
     if (ok && j->res.status == ARC_OK && j->recycle_count > 0) {
-        PlatFileOpItem *items = calloc((size_t)j->recycle_count, sizeof *items);
+        /* the message tells why the files stay */
+        PlatFileOpItem *items = ui_seeds_free_or_say((const wchar_t *const *)j->recycle_after, j->recycle_count) ? calloc((size_t)j->recycle_count, sizeof *items) : NULL;
         if (items) {
             for (int ri = 0; ri < j->recycle_count; ri++) items[ri].path = j->recycle_after[ri];
             bool aborted = false;
@@ -1422,6 +1424,8 @@ static const char *name_problem(OpsName k, const char *name, char *buf, int cap)
 /* One update of v's archive: the engine writes a temporary sibling, checks it, then puts it in place. The archive
  * must be as it was listed (size and time); encrypted entries keep their password, and hidden names stay hidden. */
 static void start_update(ArcView *v, const ArcUpdateOp *ops, int n, const wchar_t *folder, const char *select) {
+    const wchar_t *one[1] = { v->archive };
+    if (!ui_seeds_free_or_say(one, 1)) return;          /* the archive can be the source of seeds */
     AJob *j = new_job(J_UPDATE, v->archive);
     if (!j) return;
     if (!path_parent(v->archive, j->dest, ADDR_MAX)) j->dest[0] = 0;

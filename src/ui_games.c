@@ -4,6 +4,7 @@
  * the games; the UI thread owns the list that it takes. GOG and Xbox save no size, so sizes.h calculates it.
  * Conqueror never changes a game: Play and Uninstall open the launcher, Windows or the uninstaller of the game. */
 #include "app.h"
+#include "ui_seeds.h"
 #include "db.h"
 #include "games_online.h"
 #include "games_play.h"
@@ -240,6 +241,7 @@ bool ui_games_open(Tab *t) {
     ui_clean_close(t);
     ui_library_close(t);
     ui_disks_close(t);
+    ui_seeds_close(t);
     U.open = true;
     U.tab = t->uid;
     U.nav = t->nav;

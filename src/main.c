@@ -12,6 +12,7 @@
 #include "ui_rules.h"
 #include "ui_continue.h"
 #include "ui_library.h"
+#include "ui_seeds.h"
 #include "arcview.h"
 #include "sizes.h"
 #include "treecache.h"
@@ -934,6 +935,7 @@ static void frame(void) {
     ui_tools_frame();               /* the results of the tools and the steps of a sync, before the keys */
     ui_continue_frame();            /* a video of Continue watching or of the library plays after its check (ui_continue.c) */
     ui_library_frame();             /* a new result of the media library, before the keys (ui_library.c) */
+    ui_seeds_frame();               /* the state of the seeds and the ends of their jobs, before the keys (ui_seeds.c) */
     ui_games_frame();               /* the Games view closes when its tab opens another folder */
     ui_disks_frame();               /* the newest list of disks and the state of a disk job (ui_disks.c) */
     ui_clean_frame();               /* the end of a run of ravager.exe (the Undo record of a clean), the feedback jobs */
@@ -1221,6 +1223,7 @@ int main(void) {
     ui_disks_quit();                /* a disk job stops at a safe place */
     ui_storage_quit();
     store_free();                   /* before db_close */
+    ui_seeds_quit();                /* the jobs go on in ConquerorSeeds; before db_close */
     ui_games_quit();                /* the worker that looks for games; waits at most 2 s */
     ui_clean_quit();                /* a clean gets its pipe closed; at most 5 s of wait; ravager.exe is never killed then */
     ui_remote_quit();               /* stops the remote jobs and ConquerorRemote.exe */

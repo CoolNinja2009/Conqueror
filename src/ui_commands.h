@@ -67,6 +67,8 @@ typedef enum UiCmd {
     /* the Disks view (ui_disks.c). These open the view or a sheet, and none starts a change */
     UC_DISKS, UC_DISKS_FORMAT, UC_DISKS_RENAME, UC_DISKS_LETTER, UC_DISKS_NEW, UC_DISKS_DELETE, UC_DISKS_RESIZE, UC_DISKS_SETUP,
     UC_DISKS_SPACE, UC_DISKS_CLONE, UC_DISKS_IMAGE, UC_DISKS_RESTORE, UC_DISKS_HEALTH, UC_DISKS_CONTINUE,
+    /* seeds (ui_seeds.c) */
+    UC_SEEDS, UC_SHRINK, UC_SEEDS_BACK, UC_SEEDS_BACK_ALL, UC_SEEDS_CHECK, UC_SEEDS_PACK, UC_SEEDS_PLANT,
     /* tags, labels, the folder filter and smart folders (ui_tags.c) */
     UC_TAG, UC_UNTAG, UC_LABEL, UC_FILTER, UC_FILTER_CLEAR, UC_SMART_SAVE, UC_SMART_OPEN, UC_SMART_REMOVE,
     /* the default file manager (ui_fm.c) */

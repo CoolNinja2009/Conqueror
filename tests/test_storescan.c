@@ -28,6 +28,14 @@ static void sized(const wchar_t *rel, uint32_t size, int64_t created) {
     plat_file_close(f);
 }
 
+/* The item of a size. Linux has no call that sets the date of creation, so there the items have no order in time. */
+static const StItem *of_size(const StScan *s, uint64_t size) {
+    static const StItem none = { 0 };
+    for (int i = 0; i < s->n; i++) if (s->items[i].size == size) return &s->items[i];
+    CHECK(!"no item of this size");
+    return &none;
+}
+
 static const wchar_t *root(void) {
     static wchar_t p[MAX_PATH * 2];
     fx_path(p, L"place");
@@ -59,18 +67,15 @@ TEST(one_scan) {
     if (!s) return;
     CHECK(s->n == 3 && s->files == 3 && s->folders == 3 && s->bytes == 5001000 && s->skipped == 0);
     CHECK(s->part_n == 3);
-    int txt = 0, mp4 = 1, zip = 2;
+    const StItem *text = of_size(s, 1000), *film = of_size(s, 3000000), *zip = of_size(s, 2000000);
 #ifdef _WIN32
-    CHECK(s->items[0].at == now_ - 100 * DAY && s->items[1].at == now_ - 50 * DAY && s->items[2].size == 2000000);
-#else
-    /* No program can set the date on which a file came to a Linux disk, so the three files have the date of now, in any order. */
-    for (int i = 0; i < s->n; i++) *(s->items[i].size == 1000 ? &txt : s->items[i].size == 3000000 ? &mp4 : &zip) = i;
+    CHECK(text == &s->items[0] && text->at == now_ - 100 * DAY && film == &s->items[1] && film->at == now_ - 50 * DAY && zip == &s->items[2]);
 #endif
-    CHECK(s->items[mp4].type == 1 && s->items[zip].type == 4 && s->items[zip].size == 2000000);
-    CHECK(s->items[mp4].part == s->items[zip].part && s->items[txt].part == 0);
-    CHECK_WSTR(s->names + s->parts[s->items[mp4].part].name, L"old");
+    CHECK(film->type == 1 && zip->type == 4);
+    CHECK(film->part == zip->part && text->part == 0);
+    CHECK_WSTR(s->names + s->parts[film->part].name, L"old");
     wchar_t p[600], want[600];
-    CHECK(st_item_path(s, &s->items[zip], p, 600));
+    CHECK(st_item_path(s, zip, p, 600));
     fx_path(want, L"place\\old\\deep\\c.zip");
     CHECK_WSTR(p, want);
 
@@ -78,9 +83,7 @@ TEST(one_scan) {
     StScan *two[2] = { s, s }, *m = store_scan_merge(two, 2);
     CHECK(m && m->n == 6 && m->part_n == 3 && m->bytes == 2 * s->bytes);
     if (m) {
-        int last = 5;
-        while (last > 0 && m->items[last].size != 2000000) last--;
-        CHECK(st_item_path(m, &m->items[last], p, 600));
+        CHECK(st_item_path(m, of_size(m, 2000000), p, 600));
         CHECK_WSTR(p, want);
         CHECK_WSTR(m->names + m->parts[2].name, root());
         st_scan_free(m);
@@ -142,14 +145,10 @@ TEST(saved_state) {
     CHECK(scans(root(), &in));
     if (!in.data) return;
     StoreData *d = in.data;
-#ifdef _WIN32
-    CHECK(d->used == 5001000 && d->total == 0 && d->n >= 5);
-#else
-    CHECK(d->used == 5001000 && d->total == 0 && d->n >= 2);        /* all files are new, see one_scan */
-#endif
+    CHECK(d->used == 5001000 && d->total == 0 && d->n >= 2);
     CHECK(d->pts[0].src == ST_ESTIMATE && d->pts[d->n - 1].src == ST_RECORDED);
 #ifdef _WIN32
-    CHECK(fabs(st_value(d->pts, d->n, (double)(now_ - 30 * DAY)) - 3001000) < 2000);
+    CHECK(d->n >= 5 && fabs(st_value(d->pts, d->n, (double)(now_ - 30 * DAY)) - 3001000) < 2000);
 #endif
     CHECK(d->change_n == 0);
     store_data_free(d);

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "app.h"
+#include "ui_seeds.h"
 #include "icons.h"
 #include "rename.h"
 
@@ -116,6 +117,7 @@ static void apply(void) {
     int asked = 0;
     for (int i = 0; i < R.n; i++)
         if (R.issue[i] == RENAME_OK) { names[i] = R.out[i]; asked++; }
+    ui_seeds_let_go((const wchar_t *const *)R.paths, R.n);
     int done = rename_apply((const wchar_t *const *)R.paths, names, R.n, errs, now);
 
     /* Undo: the ones that changed, with their old names */
@@ -127,6 +129,7 @@ static void apply(void) {
             moved[k] = now[i];
             olds[k] = path_leaf(R.paths[i]);
             icons_moved(R.paths[i], now[i]);   /* a folder keeps the icon it was given */
+            ui_seeds_moved(R.paths[i], now[i]);
             k++;
         }
         if (names[i] && errs[i] && first_err < 0) first_err = i;

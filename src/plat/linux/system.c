@@ -54,6 +54,23 @@ static void fill(const struct statx *x, const char *leaf, PxStat *o) {
 
 enum { WANT = STATX_BASIC_STATS | STATX_BTIME };
 
+/* A seed is a link to ".../seeds/mnt/<seed>-<size>-<written>-<mode>-<hash>/<name>" (seed.c). Its size is in the link, so a list does not
+ * wait for the program that gives the bytes. The mark tells thumbnails and searches that a read brings the whole file back. */
+static bool is_seed(int dirfd, const char *name, uint64_t *size) {
+    char to[PATH_MAX];
+    const ssize_t n = readlinkat(dirfd, name, to, sizeof to - 1);
+    if (n < 80) return false;
+    to[n] = 0;
+    const char *id = strstr(to, "/seeds/mnt/");
+    if (!id) return false;
+    id += 11;
+    if (strspn(id, "0123456789abcdef-") < 70) return false;
+    const char *second = strchr(id, '-');
+    char *end = NULL;
+    *size = second ? strtoull(second + 1, &end, 16) : 0;
+    return *size && *end == '-';
+}
+
 bool px_stat_at(int dirfd, const char *name, bool follow, PxStat *out) {
     struct statx x;
     if (statx(dirfd, name, (follow ? 0 : AT_SYMLINK_NOFOLLOW) | AT_NO_AUTOMOUNT, WANT, &x)) return false;
@@ -62,7 +79,9 @@ bool px_stat_at(int dirfd, const char *name, bool follow, PxStat *out) {
     fill(&x, leaf, out);
     if (!follow && S_ISLNK(x.stx_mode)) {
         struct statx to;
-        if (statx(dirfd, name, AT_NO_AUTOMOUNT, STATX_TYPE | STATX_SIZE, &to) == 0) {
+        uint64_t size;
+        if (is_seed(dirfd, name, &size)) { out->size = size; out->attrs |= PLAT_ATTR_RECALL_ON_DATA_ACCESS; }
+        else if (statx(dirfd, name, AT_NO_AUTOMOUNT, STATX_TYPE | STATX_SIZE, &to) == 0) {
             if (S_ISDIR(to.stx_mode)) out->attrs |= PLAT_ATTR_DIRECTORY;
             else out->size = to.stx_size;              /* the list shows the size of the file that opens */
         }

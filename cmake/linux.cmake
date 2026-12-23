@@ -93,3 +93,4 @@ endforeach()
 set_tests_properties(linux_disks PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 
 include(cmake/instant.cmake)      # ConquerorInstant and its tests
+include(cmake/seeds.cmake)        # ConquerorSeeds and its tests

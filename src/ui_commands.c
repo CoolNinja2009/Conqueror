@@ -24,6 +24,7 @@
 #include "ui_repos.h"
 #include "ui_profiles.h"
 #include "ui_safety.h"
+#include "ui_seeds.h"
 #include "ui_workspace.h"
 #include "ui_theme.h"
 #include "ui_plugins.h"
@@ -526,6 +527,22 @@ static const CmdDef table[] = {
       "Shows your installed games, the space they use, and their mods and saved games.", "", 0xE7FC /* Game */, 0, { { 0 } }, 0 },
     { UC_GAMES_ADD, "games", "add", "Add a game",
       "Adds a program or a folder of games to Games, for games without a launcher.", "", 0xE7FC /* Game */, 0, { { "path", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_SEEDS, "seeds", NULL, "Seeds",
+      "Shows your seeds: files that take no space, because their content comes back from another copy.", "", 0xE8BE /* Leaf */, 0, { { 0 } }, 0 },
+    { UC_SHRINK, "shrink", NULL, "Shrink to seed",
+      "Finds another copy of the selected files, then frees their space. They come back when you open them.", "", 0xE8BE, CHG | SEL,
+      { PATHS("items") }, 1 },
+    { UC_SEEDS_BACK, "seeds", "back", "Bring back",
+      "Makes the selected seeds ordinary files again.", "", 0xE7A7 /* Undo */, CHG | SEL, { PATHS("items") }, 1 },
+    { UC_SEEDS_BACK_ALL, "seeds", "back-all", "Bring back all seeds",
+      "Makes all seeds ordinary files again.", "", 0xE7A7, 0, { { 0 } }, 0 },
+    { UC_SEEDS_CHECK, "seeds", "check", "Check the sources of the seeds",
+      "Reads all sources and compares them with the seeds.", "", 0xE73E /* Check */, 0, { { 0 } }, 0 },
+    { UC_SEEDS_PACK, "seeds", "pack", "Save a seed packet",
+      "Saves a small file with the links of the selected seeds, so another PC can make the same files.", "", 0xE8BE, SEL, { PATHS("items") }, 1 },
+    { UC_SEEDS_PLANT, "seeds", "plant", "Plant a seed packet",
+      "Makes the files of a packet as seeds. Their content comes from the internet when you open them.", "", 0xE8BE, 0,
+      { { "packet", CMD_ARG_PATH, true, false, NULL } }, 1 },
 
     /* the Disks view (ui_disks.c). No row has CMD_IN_RULES: rules, scripts, plugins and other computers cannot use them */
     { UC_DISKS, "disks", NULL, "Disks",
@@ -985,6 +1002,7 @@ static bool disk_only(int id) {
     case UC_SIZE_CALC: case UC_SIZE_RECALC: case UC_SEARCH_INCLUDE: case UC_CONTENTS: case UC_WATCHED: case UC_UNWATCH:
     case UC_PLAY: case UC_PLAY_OVER: case UC_MORE: case UC_CUT: case UC_COPY: case UC_COPY_PATH: case UC_OPEN_WITH:
     case UC_FOLDER_ICON: case UC_COVER_ADD: case UC_COVER_REMOVE: case UC_HASH: case UC_IN_USE: case UC_VERSIONS: case UC_KEEP: case UC_FREE:
+    case UC_SHRINK: case UC_SEEDS_BACK: case UC_SEEDS_PACK:
         return true;
     default:
         return false;
@@ -1121,6 +1139,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         const char *copy = ui_instant_uses_drive(folder);
         if (copy) { app_toast("%s is still needed to copy %s. Wait until the copy finishes.", tag, copy); ok = false; break; }
         if (ui_disks_busy()) { app_toast("A disk job is running. Wait until it finishes."); ok = false; break; }
+        ui_seeds_let_go(one, 1);   /* the helper of the seeds can hold their sources open */
         if (plat_shell_menu_verb("eject", NULL, one, 1)) app_toast("Ejected %s. It's safe to remove.", tag);
         else { app_toast("Couldn't eject %s. Close the files that are open on it, then try again.", tag); ok = false; }
         shell_refresh_drives();
@@ -1195,6 +1214,21 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         break;
     }
     case UC_GAMES: ok = ui_games_open(t); break;
+    case UC_SEEDS: ok = ui_seeds_open(t); break;
+    case UC_SEEDS_BACK_ALL: ok = ui_seeds_back_all(); break;
+    case UC_SEEDS_CHECK: ok = ui_seeds_check(); break;
+    case UC_SHRINK: case UC_SEEDS_BACK: case UC_SEEDS_PACK:
+        items_get(&it, t, paths, n, argv, argc, 0);
+        if (!it.n) { app_toast("Select the items first"); ok = false; break; }
+        ok = id == UC_SHRINK ? ui_seeds_shrink(it.list, it.n) : id == UC_SEEDS_BACK ? ui_seeds_back(it.list, it.n) : ui_seeds_pack(it.list, it.n, NULL);
+        break;
+    case UC_SEEDS_PLANT: {
+        wchar_t packet[ADDR_MAX];
+        if (paths && n == 1 && wcslen(paths[0]) < ADDR_MAX) wcscpy(packet, paths[0]);
+        else if (argc > 0 && !full_path(t, argv[0], packet, ADDR_MAX)) { app_toast("Enter the full path of a seed packet."); ok = false; break; }
+        ok = ui_seeds_plant((paths && n == 1) || argc > 0 ? packet : NULL);
+        break;
+    }
     case UC_GAMES_ADD: {
         wchar_t gf[ADDR_MAX];
         if (argc > 0 && !full_path(t, argv[0], gf, ADDR_MAX)) { app_toast("Enter the full path of a program or a folder."); ok = false; break; }
@@ -1977,7 +2011,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
 
 bool ui_cmd_has_view(int id) {
     switch (id) {
-    case UC_GO_HOME: case UC_GO_PC: case UC_DOWNLOAD_UI: case UC_LIBRARY: case UC_RECYCLE: case UC_GAMES: case UC_CLEAN:
+    case UC_GO_HOME: case UC_GO_PC: case UC_DOWNLOAD_UI: case UC_LIBRARY: case UC_RECYCLE: case UC_GAMES: case UC_SEEDS: case UC_CLEAN:
     case UC_CLEAN_SURFACE: case UC_CLEAN_MID: case UC_CLEAN_DEEP: case UC_CLEAN_EXTREME: case UC_CLEAN_ALL:
     case UC_DUPLICATES: case UC_DISKMAP: case UC_DISKS:
         return true;
@@ -1992,6 +2026,7 @@ static bool has_tool(int id, const Tab *t) {
     case UC_LIBRARY: return ui_library_on(t);
     case UC_RECYCLE: return ui_safety_bin_on(t);
     case UC_GAMES: return ui_games_on(t);
+    case UC_SEEDS: return ui_seeds_on(t);
     case UC_CLEAN: return ui_clean_on(t);
     case UC_DISKS: return ui_disks_on(t);
     default: return false;
