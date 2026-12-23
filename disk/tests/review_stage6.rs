@@ -3,10 +3,12 @@
 #![cfg(feature = "write")]
 mod chain_common;
 mod common;
+mod copy_common;
 mod image_common;
 mod write_common;
 
 use common::{exfat, fat, ntfs, parts, put};
+use conqueror_disk::backup::format::{magic, open_whole, whole, Head, Keys};
 use conqueror_disk::image::prune::{decide, Action, Item, Keep};
 use image_common::ask;
 use serde_json::{json, Value};
@@ -339,4 +341,44 @@ fn an_image_that_a_job_makes_keeps_its_parent() {
     c.make("z.cqimg", None, 0);
     prune(&c, json!({"one_source": true}));
     assert_eq!(images(&c), ["g0.cqimg", "g1.cqimg", "new.cqimg.part", "z.cqimg"]);
+}
+
+// ---- old versions of files
+
+/// Changes the name of the PC in the record of a version, as if another PC made it.
+fn other_pc(store: &std::path::Path, id: &str) {
+    let read = |p: std::path::PathBuf| std::fs::read(p).unwrap();
+    let own = Head::read(&read(store.join("conqueror-backup.cqs")), magic::STORE).unwrap();
+    let keys = Keys::new(&own, None, false).unwrap();
+    let path = store.join("versions").join(format!("{id}.cqv"));
+    let (_, body) = open_whole(&read(path.clone()), magic::VERSION, &own, &keys).unwrap();
+    let mut v: Value = serde_json::from_slice(&body).unwrap();
+    v["machine"] = json!("OTHER-PC");
+    let head = own.other(magic::VERSION, 0).unwrap();
+    let mut p = std::fs::metadata(&path).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    p.set_readonly(false);
+    std::fs::set_permissions(&path, p).unwrap();
+    std::fs::write(&path, whole(&head, &keys, v.to_string().as_bytes()).unwrap()).unwrap();
+}
+
+/// Two PCs save files to one store with jobs of the same name.
+#[test]
+fn the_rule_of_one_pc_leaves_the_versions_of_another() {
+    let e = copy_common::Env::with("two-pcs", Default::default());
+    let mut ids = Vec::new();
+    for i in 0..4 {
+        e.write("s/a.txt", format!("text {i}").as_bytes());
+        let a = e.call("backup_run", json!({"store": e.text("store"), "sources": [e.text("s")], "name": "Documents"}));
+        assert!(a.error.is_none(), "{:?}", a.error);
+        ids.push(a.done["version"].as_str().unwrap().to_string());
+    }
+    other_pc(&e.path("store"), &ids[0]);
+    other_pc(&e.path("store"), &ids[1]);
+    let a = e.call("backup_prune", json!({"store": e.text("store"), "keep": {"last": 1}, "name": "Documents"}));
+    assert!(a.error.is_none(), "{:?}", a.error);
+    let list = e.call("backup_list", json!({"store": e.text("store")}));
+    let mut left: Vec<String> = list.rows().iter().map(|r| r["version"].as_str().unwrap().to_string()).collect();
+    left.sort();
+    assert_eq!(left, [&ids[0][..], &ids[1], &ids[3]]);
 }

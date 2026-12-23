@@ -488,6 +488,10 @@ impl Version {
     pub fn name(&self) -> &str {
         self.meta["name"].as_str().unwrap_or("")
     }
+    /// The PC that made the version.
+    pub fn machine(&self) -> &str {
+        self.meta["machine"].as_str().unwrap_or("")
+    }
     pub fn made(&self) -> i64 {
         self.meta["made"].as_i64().unwrap_or(0)
     }
