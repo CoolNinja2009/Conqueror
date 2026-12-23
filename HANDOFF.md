@@ -49,10 +49,13 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Checked for patch 0020: 88 of 89 tests. `instant` failed one time in the parallel run ("scan refused: 50" in
   `the_helper_ends_while_programs_read`) and passed 4 of 4 times alone. Error 50 is the refusal that makes the app copy in the usual way.
   Its cause under load is not known, and this branch does not change `src/instant.c`.
-- The sixth run (only `gpt`, 37 checks, 2 failed) proved patch 0020. It came to a full format for the first time. That failed after about a second,
-  before it wrote. The probable cause is a program that looks at the volume, as for a quick format, but this is not proved. A full format now
-  also runs again when it did not start to write, and the error has the steps of `FormatEx` and the time (patch 0021).
-- Open: a short run of the case `gpt` with rights, for patch 0021. After it: a USB stick, then a real hard disk. Do not merge this branch before a run passes.
+- The sixth run (only `gpt`, 37 checks, 2 failed) proved patch 0020. It came to a full format for the first time. That failed before it wrote.
+- The seventh run (only `gpt`, 39 checks, 4 failed) gave the same fault in 3 ms, at each of 6 tries. The cause is a rule of Windows:
+  `untfs.dll` asks `DP_DRIVE::IsThinlyProvisioned` and refuses a full NTFS format when the disk takes its space only when it needs it. A VHDX that grows
+  is such a disk. The six disks of the owner are not. The plan now has a failed check `full` for such a disk (`wd_thin`), and the error of a
+  format has the Windows error that `FormatEx` gives (patch 0021). A full format runs again only when it did not start to write.
+- The new case `full` of the script uses a VHDX with its full size on the drive. It does a full format of NTFS, exFAT and FAT32.
+- Open: a short run of the cases `gpt` and `full` with rights. After it: a USB stick, then a real hard disk. Do not merge this branch before a run passes.
 - Open: `ConquerorAdmin.exe` can be replaced in a per-user installation (plan, section 11).
 
 ## 2026-12-23, claude, Crash on Home after a folder with groups (branch `disk-manager`)

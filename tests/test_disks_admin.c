@@ -666,12 +666,14 @@ static void remove_file(const wchar_t *name) {
 
 #define F_PARTS "{\"number\":1,\"start\":1048576,\"length\":1073741824,\"guid\":\"" G_PART1 "\",\"type\":\"" G_DATA "\",\"fs\":\"NTFS\",\"mount\":\"E:\"}," \
                 "{\"number\":2,\"start\":2147483648,\"length\":1073741824,\"guid\":\"" G_PART2 "\",\"type\":\"" G_DATA "\",\"fs\":\"NTFS\",\"mount\":\"\"}"
-#define F_GPT(serial, system) "{\"number\":907,\"serial\":\"" serial "\",\"model\":\"Test Disk\",\"size\":4294967296,\"sector\":512,\"guid\":\"" G_DISK "\",\"style\":\"gpt\",\"bus\":\"usb\"," \
+#define F_GPT(serial, system) "{" F_GPT_IN(serial, system)
+#define F_GPT_IN(serial, system) "\"number\":907,\"serial\":\"" serial "\",\"model\":\"Test Disk\",\"size\":4294967296,\"sector\":512,\"guid\":\"" G_DISK "\",\"style\":\"gpt\",\"bus\":\"usb\"," \
                       "\"system\":" system ",\"parts\":[" F_PARTS "]}"
 #define F_USED "{\"number\":908,\"serial\":\"SN2\",\"model\":\"Test Disk\",\"size\":8589934592,\"sector\":512,\"guid\":\"99999999-2222-3333-4444-555555555555\",\"style\":\"gpt\",\"bus\":\"usb\"," \
                "\"parts\":[{\"number\":1,\"start\":1048576,\"length\":1073741824,\"guid\":\"aaaaaaaa-0000-0000-0000-000000000009\",\"type\":\"" G_DATA "\",\"fs\":\"NTFS\"}]}"
 #define F_BLANK "{\"number\":909,\"serial\":\"\",\"model\":\"No Name\",\"size\":4294967296,\"sector\":512,\"style\":\"blank\",\"bus\":\"usb\"}"
-#define F_MBR(type) "{\"number\":910,\"serial\":\"SN4\",\"model\":\"Old Disk\",\"size\":4294967296,\"sector\":512,\"style\":\"mbr\",\"bus\":\"usb\"," \
+#define F_MBR(type) "{" F_MBR_IN(type)
+#define F_MBR_IN(type) "\"number\":910,\"serial\":\"SN4\",\"model\":\"Old Disk\",\"size\":4294967296,\"sector\":512,\"style\":\"mbr\",\"bus\":\"usb\"," \
               "\"parts\":[{\"number\":1,\"start\":1048576,\"length\":1073741824,\"type\":\"" type "\",\"fs\":\"NTFS\",\"mount\":\"F:\"}]}"
 #define F_ALL "{\"disks\":[" F_GPT("SN1", "false") "," F_USED "," F_BLANK "," F_MBR("0x07") "]}"
 #define D_BLANK "\"disk\":{\"number\":909,\"serial\":\"\",\"model\":\"No Name\",\"size\":4294967296,\"guid\":null,\"style\":\"blank\"}"
@@ -767,6 +769,19 @@ TEST(session_format) {
     CHECK(has(ask("{\"v\":1,\"id\":9,\"req\":\"apply\",\"plan\":4}", 9), "\"code\":\"protocol\""));
     CHECK(has(ask("{\"v\":1,\"id\":10,\"req\":\"resume\",\"plan\":4}", 10), "\"code\":\"protocol\""));
     CHECK(!strstr(text_file(L"calls.log"), "--apply"));
+    end();
+}
+
+/* Windows refuses a full NTFS format on a disk that takes its space when it needs it. The plan tells it. */
+TEST(session_thin) {
+    if (!begin()) return;
+#define FULL(id, disk, part, fs, full) REQ(id, "format", disk, "," part ",\"args\":{\"fs\":\"" fs "\",\"label\":\"New\",\"full\":" full "}")
+    CHECK(has(ask(FULL("1", DISK, PART1, "NTFS", "true"), 1), "\"can_apply\":true") && !strstr(got, "\"id\":\"full\""));
+    put(L"disks.json", "{\"disks\":[{\"thin\":true," F_GPT_IN("SN1", "false") ",{\"thin\":true," F_MBR_IN("0x07") "]}");
+    CHECK(has(ask(FULL("2", DISK, PART1, "NTFS", "true"), 2), "\"can_apply\":false") && has(got, "\"id\":\"full\",\"status\":\"fail\""));
+    CHECK(has(ask(FULL("3", DISK, PART1, "NTFS", "false"), 3), "\"can_apply\":true"));
+    CHECK(has(ask(FULL("4", D_MBR, P_MBR, "NTFS", "true"), 4), "\"can_apply\":false"));
+    CHECK(has(ask(FULL("5", D_MBR, P_MBR, "exFAT", "true"), 5), "\"can_apply\":true"));
     end();
 }
 

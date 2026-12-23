@@ -251,6 +251,7 @@ An unknown `id` shows the text of the engine alone.
 | `style` | `Layout` | `The layout of the disk doesn't permit this.` |
 | `contents` | `Content` | `The disk is part of a group that the system manages.` |
 | `battery`, `power` | `Power` | `The battery is low. Connect the charger first.` |
+| `full` | `Bad sectors` | `Windows can't check this type of disk for bad sectors. Turn off that option.` |
 | `mounted`, `busy` | `Not in use` | `Another app is using this drive. Close its files first.` |
 | `identity`, `serial` | `Identity` | `The disk doesn't have a clear identity.` |
 
