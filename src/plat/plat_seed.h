@@ -11,6 +11,8 @@
 #define CONQUEROR_PLAT_SEED_H
 
 #include "plat_base.h"
+
+#define PLAT_ERR_SEEDS_OTHER 378u          /* plat_seeds_attach: another program with another data folder has this folder (Windows) */
 #include "plat_file.h"
 
 #define PLAT_SEED_BLOCK (4u << 20)            /* each block has its own hash */

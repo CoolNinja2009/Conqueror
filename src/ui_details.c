@@ -171,7 +171,9 @@ void ui_details_draw_path(Tab *t, const FsEntry *e, const wchar_t *explicit_path
             else tab_entry_path(t, e, wp, countof(wp));
             u8_from_w(p, sizeof p, wp, -1);
             bool disk = wp[0] && (tree_mode || (!t->arc && !rpath_is_remote(wp)));
-            bool pic = !dir && ext_in(x, pics);
+            /* a file whose bytes are not here (a cloud file, a seed): a look at it must not bring them */
+            bool online = disk && (e->attrs & (PLAT_ATTR_OFFLINE | PLAT_ATTR_RECALL_ON_OPEN | PLAT_ATTR_RECALL_ON_DATA_ACCESS)) != 0;
+            bool pic = !dir && ext_in(x, pics) && !online;
             DetInfo di = { 0 };
             bool have = disk && det_get(wp, e->mtime, pic, &di);
             /* the large picture: a thumbnail of a picture or a video, else the icon */
@@ -183,7 +185,7 @@ void ui_details_draw_path(Tab *t, const FsEntry *e, const wchar_t *explicit_path
             }
             float k = bare_pixel_scale();
             int dw = ((int)(128 * k) + 63) / 64 * 64;
-            BareImage img = thumb ? bare_picture(!tree_mode && t->arc ? copy8 : p, .width = dw, .height = dw, .still = true) : 0;
+            BareImage img = thumb ? bare_picture(!tree_mode && t->arc ? copy8 : p, .width = dw, .height = dw, .still = true, .cached_only = online) : 0;
             bare_stack(.width = BARE_GROW, .height = 128, .align = BARE_CENTER) {
                 if (img) bare_box(.width = 128, .height = 128, .radius = L.liquid ? 12.0f : 4.0f, .image = img,
                                   .image_fit = BARE_FIT_COVER);
