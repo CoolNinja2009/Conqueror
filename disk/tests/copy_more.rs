@@ -366,7 +366,9 @@ fn streams_attributes_and_times() {
     fs::write(format!("{}:extra", fat.text("s/a")), b"2").unwrap();
     fat.write("s/mark", b"3");
     fs::write(format!("{}:Zone.Identifier", fat.text("s/mark")), b"4").unwrap();
-    let job = fat.planned(&["s"], &["t", "u"], json!({"mode": "move"}));
+    let plan = fat.plan(&["s"], &["t", "u"], json!({"mode": "move"}));
+    assert_eq!(plan.codes(), ["streams", "streams"], "{:?}", plan.events);
+    let job = plan.done["job"].as_str().unwrap().to_string();
     fat.run(&job);
     assert!(fat.exists("s/a") && !fat.exists("s/mark"));
     let report = fat.text("r.txt");
@@ -434,9 +436,28 @@ fn a_shadow_copy_gives_the_bytes() {
     let job = env.planned(&["live/a"], &["t", "u"], json!({"mode": "move"}));
     let volume = format!("{}{}", env.text("live"), std::path::MAIN_SEPARATOR);
     let done = env.call("copy_run", json!({"job": job, "shadow": [{"volume": volume, "path": env.text("shadow")}]}));
-    assert_eq!(done.done["checked"], 1, "{:?}", done.events);
+    assert_eq!((done.done["checked"].as_u64(), done.done["failed"].as_u64()), (Some(1), Some(1)), "{:?}", done.events);
+    assert_eq!(done.codes(), ["changed"]);
     assert_eq!(env.read("t/a"), b"then");
     assert_eq!(env.read("live/a"), b"now", "the file is not the one of the shadow copy, so it stays");
+}
+
+/// Another program holds the source so that nobody can rename it: the copy is good, and the move says that the source stays.
+#[cfg(windows)]
+#[test]
+fn a_source_that_cannot_go_is_told() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let env = Env::new("stays");
+    env.write("s/a", b"held");
+    let job = env.planned(&["s/a"], &["t", "u"], json!({"mode": "move"}));
+    // shares reads and writes, not the removal
+    let held = fs::OpenOptions::new().read(true).share_mode(3).open(env.path("s/a")).unwrap();
+    let done = env.run(&job);
+    assert_eq!((done.done["checked"].as_u64(), done.done["failed"].as_u64(), done.done["in_use"].as_u64()), (Some(1), Some(1), Some(1)), "{:?}", done.events);
+    assert_eq!(env.read("s/a"), b"held");
+    drop(held);
+    assert_eq!(env.run(&job).done["failed"], 0);
+    assert!(!env.exists("s/a"));
 }
 
 /// The loop of the program: a run that pauses and goes on by `read_say`.

@@ -42,6 +42,8 @@ struct Run<'a> {
     fresh: HashSet<(u32, usize)>,
     /// The first finished files of the hard link groups: (n, hash).
     links: HashMap<(u64, u64), u32>,
+    /// The items of a move whose copy is good and whose source could not go, and why.
+    stays: HashMap<u32, &'static str>,
     bytes: u64,
 }
 
@@ -362,6 +364,14 @@ impl Run<'_> {
         self.remove_source(item, &source, meter)
     }
 
+    /// A move could not remove a source that it had to remove. The copy is good, so the log keeps its state.
+    fn stays(&mut self, item: &Item, code: &'static str, why: &str) -> Result<(), Fail> {
+        let text = format!("The source stays: {why}");
+        self.stays.insert(item.n, code);
+        self.job.row(clip(json!({"n": item.n, "path": item.path, "target": self.targets[0].shown, "code": code, "text": text})));
+        self.log.line(json!({"n": item.n, "t": 0, "state": "warning", "text": text})).map_err(broken)
+    }
+
     /// Rule 4: a move removes a source only when each target has its checked copy.
     fn remove_source(&mut self, item: &Item, source: &Path, meter: &mut Meter) -> Result<Option<Abort>, Fail> {
         if self.req.mode != Mode::Move || item.what == What::Folder {
@@ -379,7 +389,7 @@ impl Run<'_> {
             let Some(path) = self.final_path(item, t) else { return Ok(None) };
             if item.what == What::File {
                 if now.size != s.size || now.mtime != s.mtime {
-                    return Ok(None);
+                    return self.stays(item, "changed", "it changed after the copy.").map(|()| None);
                 }
                 // a check of an earlier run: the copy is read again
                 if !self.fresh.contains(&(item.n, t)) {
@@ -387,7 +397,7 @@ impl Run<'_> {
                     match of_disk(&path, self.req.algorithm, &mut tick) {
                         Ok((hash, true)) if !s.hash.is_empty() && hash == s.hash => {}
                         Err(Stop::Told(a)) => return Ok(Some(a)),
-                        _ => return Ok(None),
+                        _ => return self.stays(item, "different", "a copy is different from it.").map(|()| None),
                     }
                 }
                 (size, mtime) = (s.size, s.mtime);
@@ -397,9 +407,9 @@ impl Run<'_> {
         // the source gets another name first: when a target was the same file under another path, that target goes away too, and
         // the name comes back
         let aside = beside(source, &self.id, item.n, "moved");
-        let kept = |run: &mut Run, text: String| run.log.line(json!({"n": item.n, "t": 0, "state": "warning", "text": text})).map_err(broken);
         if let Err(e) = sys::rename(source, &aside, false) {
-            kept(self, format!("The source stays: {e}"))?;
+            let f = fail_of(&e, "remove");
+            self.stays(item, f.code, &f.text)?;
             return Ok(None);
         }
         let id = sys::stat(&aside).map(|i| i.id).unwrap_or_default();
@@ -420,7 +430,8 @@ impl Run<'_> {
             Ok(()) => sys::sync_folder(source.parent().unwrap_or(source)),
             Err(e) => {
                 sys::rename(&aside, source, false).map_err(|back| Fail::new("io", format!("The source has the name {} now: {back}", sys::show(&aside))))?;
-                kept(self, format!("The source stays: {e}"))?;
+                let f = fail_of(&e, "remove");
+                self.stays(item, f.code, &f.text)?;
             }
         }
         Ok(None)
@@ -443,11 +454,13 @@ impl Run<'_> {
                     all = false;
                     continue;
                 }
+                let extras = sys::extras(&source, self.req.permissions).unwrap_or_default();
                 if d.action != Action::Copy {
+                    // a folder that was there before does not get them, so the source folder keeps them
+                    all &= extras.is_empty();
                     continue;
                 }
                 let mut done = Done::default();
-                let extras = sys::extras(&source, self.req.permissions).unwrap_or_default();
                 if self.targets[t].volume.streams {
                     for x in extras {
                         #[cfg(windows)]
@@ -461,6 +474,7 @@ impl Run<'_> {
                     }
                 } else if !extras.is_empty() {
                     done.warnings.push("The target can't keep the extra data of this folder.".into());
+                    all = false;
                 }
                 if self.req.permissions {
                     if let Err(e) = sys::copy_rights(&source, &path) {
@@ -627,7 +641,7 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
 
     let log = Writer::open(&dir).map_err(broken)?;
     let read_back = req.check == Check::ReadBack;
-    let mut run = Run { copier, job, id: id.clone(), req, targets, log, sources, shadow, fresh: HashSet::new(), links: HashMap::new(), bytes: 0 };
+    let mut run = Run { copier, job, id: id.clone(), req, targets, log, sources, shadow, fresh: HashSet::new(), links: HashMap::new(), stays: HashMap::new(), bytes: 0 };
     let mut meter = Meter::new(job, limit);
     let weight = |i: &Item| if i.what == What::File && i.dest.iter().any(|d| d.action.writes()) { i.size.saturating_mul(1 + u64::from(read_back)) } else { 0 };
     meter.total = items.iter().map(weight).sum();
@@ -720,6 +734,10 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
             }
         } else {
             skipped += 1;
+        }
+        if let Some(code) = run.stays.get(&item.n) {
+            failed += 1;
+            in_use += u64::from(*code == "in_use");
         }
     }
     Ok(json!({"copied": copied, "checked": checked, "bytes": run.bytes, "skipped": skipped, "failed": failed, "in_use": in_use,

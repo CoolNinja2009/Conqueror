@@ -119,6 +119,9 @@ States of a job: `planned`, `running`, `paused`, `interrupted` (the process ende
 - Before a move removes a source, it gives the source the name `.cq-<job>-<n>.moved` and examines each target again. When a target is the source
   itself under another path (a share of the same folder, for example), the name comes back. A continued job reads each target again and compares
   the hash before it removes a source.
+- When a move can't remove a source that it has to remove (a program holds it, or it changed after the copy), the run gives a failure row and
+  counts it in `failed` (and in `in_use`). The state of the copy stays "checked". The plan gives a `warning` row with `problem` "streams" for each
+  target that can't keep the extra data of some files.
 - A move keeps the source when the target can't keep its alternate data streams or extended attributes. The mark of a download
   (`Zone.Identifier`) alone does not keep it.
 - A file that was filled after a read error has a name of its own, replaces nothing, and counts as failed. A move keeps the source. A continue

@@ -559,6 +559,18 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
         }
     }
 
+    // a target without streams or extended attributes loses them: one warning for each such target
+    for (t, target) in targets.iter().enumerate().filter(|(_, x)| !x.volume.streams) {
+        let loses = items.iter().filter(|i| i.what != What::Delete && i.dest[t].action.writes()).any(|i| {
+            let extras = sys::long(&i.path).and_then(|p| sys::extras(&p, req.permissions).ok()).unwrap_or_default();
+            extras.iter().any(|x| x.name != ":Zone.Identifier:$DATA")
+        });
+        if loses {
+            let shown = sys::show(&target.root);
+            p.problem("streams", "warning", &shown, "This target can't keep the extra data of some files. A move keeps those sources.");
+        }
+    }
+
     // the space that each target needs
     // a move on one volume to one target only renames, so it needs no space
     let rename_only = req.mode == Mode::Move && targets.len() == 1;
