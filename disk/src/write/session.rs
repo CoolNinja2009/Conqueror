@@ -321,6 +321,7 @@ fn change_of(a: &Value, op: &str) -> Option<(Scope, &'static [&'static str])> {
     Some(match op {
         "edit" => (Scope::Parts, &["edits"]),
         "serial" => (Scope::Parts, &["number", "start", "serial"]),
+        "logical" => (Scope::Parts, &["number", "start", "to"]),
         "clear" => (Scope::Disks, &["style"]),
         "layout" => (Scope::Disks, &["style", "parts", "from_table"]),
         "format_fat32" => (Scope::Parts, &["number", "start", "label", "cluster", "full"]),

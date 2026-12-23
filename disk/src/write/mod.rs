@@ -26,6 +26,7 @@ mod layout;
 pub mod linux;
 #[cfg(target_os = "linux")]
 pub mod linux_host;
+mod logical;
 pub mod media;
 mod mkext4;
 mod mkfat;

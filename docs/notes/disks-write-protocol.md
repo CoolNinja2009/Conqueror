@@ -52,13 +52,14 @@ A saved table: {`v`: 1, `sector`, `size` (of the disk that it came from), `areas
 
 ## Operations without a source
 
-These operations change a disk without a copy. The code is in `change.rs` (the common order), `edit.rs`, `layout.rs` and `mkfat.rs`. The request has no `source`, no
-`parts` of a clone and no `options`. An unknown member is an error. `edit`, `serial` and `format_fat32` take one target. `clear` and `layout` take 1 to 16 targets.
+These operations change a disk without a copy. The code is in `change.rs` (the common order), `edit.rs`, `logical.rs`, `layout.rs` and `mkfat.rs`. The request has no `source`, no
+`parts` of a clone and no `options`. An unknown member is an error. `edit`, `serial`, `logical` and `format_fat32` take one target. `clear` and `layout` take 1 to 16 targets.
 
 | `op` | Work | Members | `loses_data` |
 |---|---|---|---|
 | `edit` | Changes values of partitions in the table | `edits` | false |
 | `serial` | Gives a volume a new serial number or UUID | `number`, `serial` | false |
+| `logical` | A primary partition of an MBR disk becomes a logical one, or a logical one becomes a primary one. It stays at its place | `number`, `start`, `to`: "logical" or "primary" | false |
 | `clear` | Removes all partitions | `style`: "none", "gpt" or "mbr" | true |
 | `layout` | Writes a new table, with FAT32 volumes when the request asks for them | `style`, and `parts` or `from_table` | true |
 | `format_fat32` | Makes an empty FAT32 volume in a partition | `number`, `label`, `cluster`, `full` | true |
@@ -66,13 +67,14 @@ These operations change a disk without a copy. The code is in `change.rs` (the c
 ```
 {"v":1,"do":"plan","op":"edit","targets":[{...}],"edits":[{"number":1,"name":"Data","guid":"new","hidden":true}]}
 {"v":1,"do":"plan","op":"serial","targets":[{...}],"number":1,"serial":"1A2B-3C4D"}
+{"v":1,"do":"plan","op":"logical","targets":[{...}],"number":2,"start":1074790400,"to":"logical"}
 {"v":1,"do":"plan","op":"clear","targets":[{...},{...}],"style":"gpt"}
 {"v":1,"do":"plan","op":"layout","targets":[{...}],"style":"gpt","parts":[{"size":314572800,"type":"efi","fs":"fat32","label":"EFI"},{"share":50},{}]}
 {"v":1,"do":"plan","op":"format_fat32","targets":[{...}],"number":1,"label":"USB","cluster":0,"full":false}
 ```
 
 - `edits`: a list of {`number`, `start`, and one or more of the members below}. A partition is in the list one time.
-- `start` (`edit`, `serial` and `format_fat32`): the first byte of the partition. Windows counts partitions without the empty entries of the table, so its number can be the one of
+- `start` (`edit`, `serial`, `logical` and `format_fat32`): the first byte of the partition. Windows counts partitions without the empty entries of the table, so its number can be the one of
   another partition. With `start`, the program finds the partition by its place, and `number` is only the name in the answers. `ConquerorAdmin` refuses a request without it.
   - `type`: a GUID for GPT, or two hex digits for MBR ("0x07"). It does not go with `hidden` on an MBR partition.
   - `name` (GPT): at most 36 units of UTF-16. `guid` (GPT): "new" or a GUID.
@@ -81,6 +83,7 @@ These operations change a disk without a copy. The code is in `change.rs` (the c
   - `hidden`: on GPT the attributes `hidden` and `no_letter`. On MBR the types 0x01, 0x04, 0x06, 0x07, 0x0B, 0x0C and 0x0E and their forms with 0x10.
 - `serial`: "new", or the hex digits as the user reads them. Dashes are permitted. NTFS has 16 digits, FAT and exFAT have 8, and ext2, ext3 and ext4 have 32.
   `number` 0 is the volume of a disk without a table.
+- `logical`: `parts` of the answers has the partition with its new number of the table (5 and more for a logical one).
 - `parts` of a `layout`: a list of {`size` in bytes, or `share` in percent, or neither; `type`, `name`, `fs`, `label`, `cluster`}. The fixed sizes go first. A share is a part of
   the space that they leave. The parts without a size divide the rest. `type` is "data", "efi", "msr", "recovery", "linux", "swap" or a GUID. `fs` is "fat32" or null: the
   system makes the other file systems later. Each part starts at a multiple of 1 MiB, with sectors of 512 and of 4096 bytes.
@@ -338,7 +341,10 @@ The operations without a source also use these IDs. All can fail, and `table`, `
 | `style` | The value is not possible with this style of table (for example a name on MBR) |
 | `type` | The program does not give a partition this type, or the type has no hidden form |
 | `guid_used` | The disk or another partition has this GUID |
-| `active` | A logical partition cannot be active |
+| `active` | A logical partition cannot be active. An active partition does not become a logical one |
+| `extended` | `logical`: a primary partition is between this one and the extended partition, or a logical one is between two others. A disk has only one extended partition |
+| `place` | `logical`: a logical partition needs a free sector before it, and there is none. The space behind the MBR counts only when it has no boot loader |
+| `full` | `logical`: the table has no free entry for one more primary partition |
 | `serial_form` | The number of digits is not the one of this file system |
 | `uuid_sums` | The checksums or the encryption of this ext file system use its UUID. `tune2fs -U` can change it |
 | `volume` | Fail: the file system is damaged, or its journal has open changes. Warning: a copy of the boot sector is missing |
@@ -421,7 +427,11 @@ Rules of the operations without a source:
     Then they write the FAT32 volumes, and the table last. Other bytes of old files stay on the disk: this is not a safe erase.
 16. `format_fat32` makes the old volume invalid first and writes the boot sector last. It corrects the type of the partition: a GPT partition gets the type "basic data" when its type is not
     valid for FAT32, and an MBR partition gets 0x0C. The largest volume is 2 TiB with sectors of 512 bytes.
-17. `edit`, `serial` and `format_fat32` lock only the volumes that they change. The other volumes of the disk stay in use.
+17. `edit`, `serial` and `format_fat32` lock only the volumes that they change. The other volumes of the disk stay in use. `logical` locks its partition and all logical partitions.
+    `logical` never writes to a sector of the old chain (EBR). Each sector of the chain that changes gets a new place: a free sector in the same gap before its partition. Then one write of
+    sector 0 names the new chain. So the old or the new table is complete at each moment, and the saved table (`table_write`) is the undo. The program reads the new table in memory
+    before the first write, and all partitions must be there with their places and types. The check `boot` always warns, because the number of the partition changes.
+    An extended partition starts at the first sector of its chain after the change. Free space in it before the first logical partition, or behind the last one that leaves it, can become free space outside of it.
 18. The disk of the running system refuses all these operations. The exception is an `edit` of a partition that the system does not use (`Facts::system_parts`).
     It refuses the EFI partition and a change of the active flag, and all of them when the facts do not tell what the system uses.
 
@@ -481,10 +491,10 @@ The action of polkit is `conqueror.diskwrite` (`packaging/linux/conqueror.policy
 3. A loop device has the identity of its file (`st_dev` and `st_ino`) in the place of a serial number.
 4. The plan refuses a target with a holder (LUKS, LVM, RAID), with the check `mounted`. For one partition, the other partitions of the target must not be mounted.
 5. The apply takes the lock `/run/conqueror-diskwrite.lock`, finds the disks again and compares them with the plan. `diskseq` tells about another disk in the same place.
-   The operations without a source follow the rules of `parse_change` in `src/plat/win/disks_writer.c`: `edit`, `serial` and `format_fat32` need `start`, for one disk. The number and
+   The operations without a source follow the rules of `parse_change` in `src/plat/win/disks_writer.c`: `edit`, `serial`, `logical` and `format_fat32` need `start`, for one disk. The number and
    the start must be the ones of the table on the disk, else the code is `identity`. `clear` and `layout` take 1 to 16 disks. Here the other partitions of the disk can stay mounted.
    The session refuses all of them for the disk of the running system (`check`), also an `edit` that the engine permits.
-6. Then it unmounts the file systems of the target, without force. An `edit`, a `serial` and a `format_fat32` unmount only the partitions that they change. A file system in use gives `locked`, and nothing is written. A plan unmounts nothing.
+6. Then it unmounts the file systems of the target, without force. An `edit`, a `serial`, a `logical` and a `format_fat32` unmount only the partitions that they change. A file system in use gives `locked`, and nothing is written. A plan unmounts nothing.
 7. The writer opens the target with `O_EXCL` and takes `flock`, so no program mounts it and udev does not look at it during the job.
 8. After the copy, Linux reads the table again (`BLKRRPART`). It tries for 5 seconds when udev has a partition open.
 9. An ext file system in a larger partition grows (`e2fsck -f -p`, then `resize2fs`). Other file systems keep their size, and a `row` with a `warning` tells it.

@@ -434,6 +434,44 @@ fn changes_of_a_partition() {
     assert_eq!(c.ask("write_apply", json!({"write": p["write"]}))["event"], "error");
 }
 
+/// A primary partition of an MBR disk becomes a logical one, and comes back.
+#[test]
+fn a_logical_partition() {
+    let pc = pc();
+    let mut d = dirt(48 * MIB);
+    d[..MIB as usize].fill(0);
+    common::p32(&mut d, 440, 0x1A2B_3C4D);
+    common::parts::mbr_entry(&mut d, 446, 0, 0x07, 2048, 20480);
+    common::parts::mbr_entry(&mut d, 462, 0, 0x07, 24576, 40960);
+    common::p16(&mut d, 510, 0xAA55);
+    pc.fake.add("mbr", d.clone(), 512);
+    let mut c = Client::new(&pc);
+    let ask = |number: u32, start: u64, to: &str| json!({"op": "logical", "targets": [shown(&pc, "mbr")], "number": number, "start": start, "to": to});
+    let start = 24576 * 512;
+    let mut no_start = ask(2, start, "logical");
+    no_start.as_object_mut().unwrap().remove("start");
+    let mut more = ask(2, start, "logical");
+    more["undo"] = json!("/x");
+    let mut two = ask(2, start, "logical");
+    two["targets"] = json!([shown(&pc, "mbr"), shown(&pc, "target")]);
+    for bad in [no_start, more, two, ask(2, start, "both")] {
+        assert_eq!(code(&c.ask("write_plan", bad.clone())), "protocol", "{bad}");
+    }
+    assert_eq!(code(&c.ask("write_plan", ask(2, start + 512, "logical"))), "identity");
+    for (number, to, now) in [(2, "logical", 5), (5, "primary", 2)] {
+        let p = c.ask("write_plan", ask(number, start, to));
+        assert!(p["can_apply"] == true && p["plan"]["loses_data"] == false && p["plan"]["parts"][0]["number"] == now, "{p}");
+        let done = c.ask("write_apply", json!({"write": p["write"]}));
+        assert!(done["event"] == "done" && done["result"]["targets"][0]["checked"] == true, "{done}");
+        assert_eq!(pc.released.lock().unwrap().pop(), Some(("mbr".to_string(), Area::Shared(vec![(start, 40960 * 512)]))));
+        let after = pc.fake.data("mbr");
+        assert_eq!(partitions(&after, 512), [(MIB, 10 * MIB), (start, 20 * MIB)]);
+        assert!(d[MIB as usize..11 * MIB as usize] == after[MIB as usize..11 * MIB as usize] && d[start as usize..] == after[start as usize..]);
+    }
+    pc.fake.disk("mbr").lock().unwrap().facts.system = true;
+    assert_eq!(code(&c.ask("write_plan", ask(2, start, "logical"))), "check");
+}
+
 /// `clear` and `layout` take up to 16 disks, and never the one of the running system.
 #[test]
 fn changes_of_full_disks() {
