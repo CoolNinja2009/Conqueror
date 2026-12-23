@@ -11,7 +11,7 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ## 2026-12-23, claude, Milestone 23: the Windows disk manager, its reviews and the first test with rights (branch `disk-manager`)
 - Changed: the Disks view (`src/ui_disks.c`), the session with `ConquerorAdmin.exe` (`src/plat/win/disks*.c`), the engines `partmove.exe` and
-  `ssdclone.exe` with 18 patches (`cmake/patches/disk-manage/`), and `tools/test_disks.ps1`. Two safety reviews gave corrections and tests.
+  `ssdclone.exe` with 19 patches (`cmake/patches/disk-manage/`), and `tools/test_disks.ps1`. Two safety reviews gave corrections and tests.
 - After the merge of master, Disks is a tool of one tab. Captures show it in its tab, not in a new tab, and again after Ctrl+Tab and Ctrl+W.
 - The first run of `tools/test_disks.ps1` as an administrator used only virtual disks: 62 checks, 16 failed. All 16 have one cause. For a
   blank disk, `IOCTL_DISK_GET_DRIVE_LAYOUT_EX` says MBR with no partition and no signature, and the helper then refused each operation as
@@ -36,8 +36,12 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   2. Everything held a read-only handle to each new NTFS volume, so no job got its lock. The engine now tells the helper about such a
      volume (patch 0018), and `disks_users.c` releases it when no file of it is in use. Tests: `volume_users`, and the new case `users`.
 - The message of the app for `locked` said only "Unlock it". It now also names a program that uses the drive.
-- Open: the fourth run with rights. Until it passes, create, delete, resize, move, clone and restore have no complete test on a disk of
-  Windows. After it: a USB stick, then a real hard disk. Do not merge this branch before a run passes.
+- The fourth run (208 checks, 15 failed, 21 minutes) proved create, delete, resize, restore, all refusals, and one move that the script
+  killed and then continued. The search for open files took up to 60 seconds with rights: Windows does not tell the name of a folder
+  handle while a service waits for its changes. The engine gave up after 10 seconds. The helper now asks a second handle, which never waits
+  (test: 100 busy folders). Also corrected: the reason of a lock got lost in `lock_volume`; a volume that is not ready after a dismount;
+  a volume of another disk that goes away during the list; a quick format that fails one time on a new volume (patch 0019).
+- Open: the fifth run with rights. Until it passes, move and clone have no complete test on a disk of Windows. After it: a USB stick, then a real hard disk. Do not merge this branch before a run passes.
 - Open: `ConquerorAdmin.exe` can be replaced in a per-user installation (plan, section 11).
 
 ## 2026-12-23, claude, Crash on Home after a folder with groups (branch `disk-manager`)

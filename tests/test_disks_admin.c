@@ -1229,13 +1229,23 @@ static bool prepare(void) {
 
 /* ---- who uses a volume -------------------------------------------------------------------------------------------- */
 
+static HANDLE busy_folder(const wchar_t *path) {
+    return CreateFileW(path, FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+}
+static DWORD WINAPI wait_for_change(void *h) {
+    uint8_t b[1024];
+    DWORD n;
+    ReadDirectoryChangesW(h, b, sizeof b, FALSE, FILE_NOTIFY_CHANGE_FILE_NAME, &n, NULL, NULL);
+    return 0;
+}
+
 /* This program again: it holds one file or folder until its standard input ends. A folder of the test is in the place of a volume. */
 static int hold(int argc, wchar_t **argv) {
     if (argc != 4) return 2;
     const wchar_t *kind = argv[2], *path = argv[3];
     DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     HANDLE h = !wcscmp(kind, L"write-folder") ? CreateFileW(path, FILE_ADD_FILE, share, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL)
-             : !wcscmp(kind, L"watch-folder") ? CreateFileW(path, FILE_LIST_DIRECTORY, share, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL)
+             : !wcscmp(kind, L"watch-folder") || !wcscmp(kind, L"busy-folder") ? CreateFileW(path, FILE_LIST_DIRECTORY, share, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL)
                                               : CreateFileW(path, GENERIC_READ, share, NULL, OPEN_EXISTING, 0, NULL);
     if (h == INVALID_HANDLE_VALUE) return 3;
     if (!wcscmp(kind, L"map")) {                  /* only the view stays */
@@ -1243,6 +1253,10 @@ static int hold(int argc, wchar_t **argv) {
         if (!m || !MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0)) return 4;
         CloseHandle(m);
         CloseHandle(h);
+    }
+    if (!wcsncmp(kind, L"busy", 4)) {             /* a synchronous call that waits: the name of this handle does not come */
+        for (int i = 0; i < 100; i++) CloseHandle(CreateThread(NULL, 65536, wait_for_change, busy_folder(path), STACK_SIZE_PARAM_IS_A_RESERVATION, NULL));
+        Sleep(300);
     }
     putchar('r');
     fflush(stdout);
@@ -1301,6 +1315,11 @@ TEST(volume_users) {
     CHECK(users_while(L"map", file, volume, &u) && u.files == 1 && !strcmp(u.who, "test_disks_admin.exe"));
     CHECK(users_while(L"watch-folder", folder, volume, &u) && !u.files && u.watchers == 1 && !u.who[0]);
     CHECK(users_while(L"write-folder", folder, volume, &u) && u.files == 1);
+    /* services wait for changes of 100 folders: the answer comes as fast as before, and it is complete */
+    t0 = GetTickCount64();
+    CHECK(users_while(L"busy-folder", folder, volume, &u) && !u.files && u.watchers == 101);
+    CHECK(GetTickCount64() - t0 < 15000);
+    printf("  with 100 busy folders: %llu ms\n", (unsigned long long)(GetTickCount64() - t0));
     CHECK(users_while(L"read", near_file, volume, &u) && !u.files && !u.watchers);     /* a longer name is another volume */
     CHECK(!wd_volume_users(L"", &u));
     CHECK(!wd_volume_number(L"\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\"));
