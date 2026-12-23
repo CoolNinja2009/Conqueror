@@ -82,6 +82,11 @@ pub struct Extra {
     pub size: u64,
 }
 
+/// The two IDs name one file. Some network shares give 0 for each file: such an ID tells nothing.
+pub fn same_id(a: (u64, u64), b: (u64, u64)) -> bool {
+    a.1 != 0 && a == b
+}
+
 pub fn other(text: &str) -> io::Error {
     io::Error::other(text.to_string())
 }

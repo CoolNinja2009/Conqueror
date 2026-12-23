@@ -332,10 +332,10 @@ fn examine(want: &Want, final_path: &Path, source: &Path, src: &Info, rules: &Ru
         Err(e) => return Err(fail_of(&e, "write")),
         Ok(i) => i,
     };
-    if want.replace && there.kind == Kind::File && want.old == Some((there.size, there.mtime)) && there.id != src.id {
+    if want.replace && there.kind == Kind::File && want.old == Some((there.size, there.mtime)) && !sys::same_id(there.id, src.id) {
         return Ok(Place::Free);
     }
-    let alike = there.kind == Kind::File && there.id != src.id && there.size == src.size && there.mtime.abs_diff(src.mtime) < want.volume.step.max(1) as u64;
+    let alike = there.kind == Kind::File && !sys::same_id(there.id, src.id) && there.size == src.size && there.mtime.abs_diff(src.mtime) < want.volume.step.max(1) as u64;
     if !alike {
         return Err(Fail::new("changed", "A file with this name came after the plan."));
     }

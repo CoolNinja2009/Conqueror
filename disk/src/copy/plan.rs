@@ -128,7 +128,7 @@ impl Planner<'_> {
                     if self.req.excluded(&below, true) {
                         continue;
                     }
-                    if !self.seen.insert(info.id) {
+                    if info.id.1 != 0 && !self.seen.insert(info.id) {
                         let shown = sys::show(&path);
                         self.problem("loop", "warning", &shown, "This folder is in the copy already.");
                         continue;
@@ -170,7 +170,7 @@ fn chain(path: &Path) -> Vec<(u64, u64)> {
             },
         }
     };
-    real.ancestors().filter_map(|a| sys::stat(a).ok().map(|i| i.id)).collect()
+    real.ancestors().filter_map(|a| sys::stat(a).ok().map(|i| i.id)).filter(|i| i.1 != 0).collect()
 }
 fn id_of(path: &Path) -> Option<(u64, u64)> {
     std::fs::canonicalize(path).ok().and_then(|p| sys::stat(&p).ok()).map(|i| i.id)
@@ -200,7 +200,7 @@ fn overlaps(p: &mut Planner, roots: &[usize], targets: &[Target]) {
             if other == r {
                 continue;
             }
-            let same = oi.id == info.id && (info.kind == Kind::Folder || o.path == path);
+            let same = o.path == path || (info.kind == Kind::Folder && sys::same_id(oi.id, info.id));
             let inside = oi.kind == Kind::Folder && path.parent().is_some_and(|up| chain(up).contains(&oi.id));
             if same || inside {
                 p.block("sources", &shown, "A source is in the list two times, or inside another source.");
@@ -214,13 +214,13 @@ fn overlaps(p: &mut Planner, roots: &[usize], targets: &[Target]) {
             }
             let dest = if req.mode == Mode::Card { t.root.clone() } else { t.root.join(&name) };
             let Some(di) = sys::stat(&dest).ok() else { continue };
-            let same = di.id == info.id;
+            let same = sys::same_id(di.id, info.id);
             // a copy of a file beside itself with "keep both" is a new file
             if same && !(what == What::File && req.conflict == Conflict::KeepBoth && req.mode != Mode::Move) {
                 p.block("same", &shown, "The source and the target are the same.");
                 return;
             }
-            if info.kind == Kind::Folder && di.kind == Kind::Folder && chain(&path).iter().skip(1).any(|id| *id == di.id) {
+            if info.kind == Kind::Folder && di.kind == Kind::Folder && chain(&path).iter().skip(1).any(|id| sys::same_id(*id, di.id)) {
                 p.block("inside", &shown, "The source is inside the place where its copy goes.");
                 return;
             }
@@ -244,7 +244,7 @@ fn verdict(req: &Request, what: What, src: &Info, src_path: &Path, to: &Path, ex
     let skip = Verdict::Take(Action::Skip, None);
     match what {
         What::File if existing.kind == Kind::File => {
-            if existing.id == src.id {
+            if sys::same_id(existing.id, src.id) {
                 return if keep { Verdict::OtherName } else { skip };
             }
             let updates = matches!(req.mode, Mode::Changes | Mode::Mirror);

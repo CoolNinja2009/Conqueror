@@ -25,7 +25,7 @@ struct Target {
     volume: Volume,
     /// Why nothing can go to this target.
     dead: Option<Fail>,
-    failed: u64,
+    failed: HashSet<u32>,
 }
 
 struct Run<'a> {
@@ -56,7 +56,7 @@ impl Run<'_> {
     }
 
     fn fail_item(&mut self, item: &Item, t: usize, f: &Fail) -> Result<(), Fail> {
-        self.targets[t].failed += 1;
+        self.targets[t].failed.insert(item.n);
         let path = item.path.clone();
         let target = self.targets[t].shown.clone();
         self.job.row(clip(json!({"n": item.n, "path": path, "target": target, "code": f.code, "text": f.text})));
@@ -70,13 +70,14 @@ impl Run<'_> {
         let state = if d.checked { "checked" } else { "copied" };
         if d.damaged {
             // the file is there, but it is not a copy of the source: it counts as a failure
-            self.targets[t].failed += 1;
+            self.targets[t].failed.insert(item.n);
             let text = "Parts of this file can't be read. The copy has zeros there.";
             let target = self.targets[t].shown.clone();
             self.job.row(clip(json!({"n": item.n, "path": item.path, "target": target, "code": "damaged", "text": text})));
             return self.log.line(json!({"n": item.n, "t": t, "state": "failed", "code": "damaged", "text": text, "to": d.to, "damaged": true})).map_err(broken);
         }
         self.fresh.insert((item.n, t));
+        self.targets[t].failed.remove(&item.n);
         self.log
             .line(json!({"n": item.n, "t": t, "state": state, "hash": d.hash, "size": d.size, "mtime": d.mtime, "to": d.to, "keep": d.keep_source}))
             .map_err(broken)
@@ -185,7 +186,7 @@ impl Run<'_> {
             let to = safe_path(&target.root, &d.to, true)?;
             match sys::stat(&to) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(to),
-                Ok(i) if replace && i.kind == Kind::File && d.old == Some((i.size, i.mtime)) && i.id != info.id => Ok(to),
+                Ok(i) if replace && i.kind == Kind::File && d.old == Some((i.size, i.mtime)) && !sys::same_id(i.id, info.id) => Ok(to),
                 Ok(_) => Err(Fail::new("changed", "A file with this name came after the plan.")),
                 Err(e) => Err(fail_of(&e, "write")),
             }
@@ -296,8 +297,10 @@ impl Run<'_> {
             return Ok(None);
         }
         let read = self.read_path(&item.path).unwrap_or_else(|| source.clone());
-        let group = (info.links > 1).then_some(info.id);
-        let first = group.and_then(|g| self.links.get(&g).copied());
+        // a move removes the other names one by one, so a later name can have a count of 1
+        let known = self.links.get(&info.id).copied();
+        let group = (info.id.1 != 0 && (info.links > 1 || known.is_some())).then_some(info.id);
+        let first = group.and(known);
         let first_state: Vec<Option<State>> = (0..self.targets.len()).map(|t| first.filter(|f| self.log.log.done(*f, t)).and_then(|f| self.log.log.of(f, t).cloned())).collect();
         let mut wants = Vec::new();
         for &t in &pending {
@@ -386,9 +389,9 @@ impl Run<'_> {
             kept(self, format!("The source stays: {e}"))?;
             return Ok(None);
         }
-        let id = sys::stat(&aside).map(|i| i.id).ok();
+        let id = sys::stat(&aside).map(|i| i.id).unwrap_or_default();
         let all_there = finals.iter().all(|f| {
-            sys::stat(f).is_ok_and(|i| Some(i.id) != id && match item.what {
+            sys::stat(f).is_ok_and(|i| !sys::same_id(i.id, id) && match item.what {
                 What::Link => i.kind == Kind::Link && sys::read_link(f).ok() == sys::read_link(&aside).ok(),
                 _ => i.kind == Kind::File && i.size == size,
             })
@@ -502,7 +505,7 @@ impl Run<'_> {
             }
             if let Err(e) = write_hash_file(&self.targets[t].root, &self.req.title, algo.name(), &self.id, &text) {
                 let f = fail_of(&e, "write");
-                self.targets[t].failed += 1;
+                self.targets[t].failed.insert(0);
                 self.job.row(clip(json!({"n": 0, "path": "", "target": self.targets[t].shown, "code": f.code, "text": format!("The hash file: {}", f.text)})));
             }
         }
@@ -601,7 +604,7 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
             Ok(v) => (v, None),
             Err(f) => (Volume::default(), Some(f)),
         };
-        targets.push(Target { shown: sys::show(&root), root, volume, dead, failed: 0 });
+        targets.push(Target { shown: sys::show(&root), root, volume, dead, failed: HashSet::new() });
     }
 
     let log = Writer::open(&dir).map_err(broken)?;
@@ -667,8 +670,8 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
     meta["state"] = json!(if stopped { "stopped" } else { "done" });
     meta["ended"] = json!(now_ms());
     write_job(&dir, &meta).map_err(broken)?;
-    for t in run.targets.iter().filter(|t| t.failed > 0) {
-        job.row(json!({"target": t.shown, "failed": t.failed}));
+    for t in run.targets.iter().filter(|t| !t.failed.is_empty()) {
+        job.row(json!({"target": t.shown, "failed": t.failed.len()}));
     }
     if stopped {
         return Err(Fail::stopped());
