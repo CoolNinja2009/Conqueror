@@ -17,15 +17,15 @@
 #define text(...) dk_text(__VA_ARGS__)
 #define para(...) dk_para(__VA_ARGS__)
 
-static const struct { WriteFix what; const char *name, *line; } fixes[] = {
-    { FIX_GPT, "Partition table", "The disk shows as empty, or its partitions are gone. Uses the second table at the end of the disk" },
-    { FIX_BOOT, "Boot sector", "The drive shows as RAW, or an app asks to format it. Uses the copy that the drive has" },
-    { FIX_BOOT_NEW, "New boot sector", "When the copy is damaged too. Conqueror calculates the values from the files on the drive" },
-    { FIX_MFT, "Start of the NTFS file table", "The drive has a boot sector but doesn't open. Uses the mirror of the first records" },
-    { FIX_FAT, "FAT table", "Files on a stick or a card have wrong content. Uses the second table when the first one is damaged" },
-    { FIX_EXT4, "Superblock of ext4", "A Linux drive doesn't mount. Uses one of its copies" },
-    { FIX_MBR_CODE, "Start code of an MBR disk", "An old PC doesn't start from this disk. The partitions stay as they are" },
-    { FIX_BACK, "Take back a repair", "Puts the old sectors back, from the file that Conqueror saved" },
+static const struct { WriteFix what; const char *name, *sign, *work; } fixes[] = {        /* sign: what the user sees when this part is damaged */
+    { FIX_GPT, "Partition table", "The disk shows as empty", "A GPT disk has a second table at its end. Conqueror makes the damaged one again from the good one." },
+    { FIX_BOOT, "Boot sector", "The drive shows as RAW", "The drive has a copy of its first sector. Conqueror checks the copy, then puts it back." },
+    { FIX_BOOT_NEW, "New boot sector", "RAW, and its copy is damaged too", "Conqueror calculates the first sector from the files on the drive. Try \"Boot sector\" first." },
+    { FIX_MFT, "Start of the NTFS file table", "The drive doesn't open", "NTFS keeps a second copy of the first records of its file table. Conqueror puts them back." },
+    { FIX_FAT, "FAT table", "Files on a stick have wrong content", "The drive has two tables that say where its files are. Conqueror uses the second one when the first is damaged." },
+    { FIX_EXT4, "Superblock of ext4", "A Linux drive doesn't mount", "The drive has copies of its first block. Conqueror uses the newest good one." },
+    { FIX_MBR_CODE, "Start code of an MBR disk", "An old PC doesn't start from it", "Conqueror writes new start code. The partitions stay as they are." },
+    { FIX_BACK, "Take back a repair", "Puts the old sectors back", "Choose the file that Conqueror saved before the repair." },
 };
 
 /* "<state>/tables/repair-20261224-013355 Model.json". The disk of the system can't be a target, so this is another disk. */
@@ -34,7 +34,9 @@ void dk_fix_undo_file(WriteAsk *a) {
     char title[200], name[300];
     PlatDate t;
     a->fix.undo[0] = 0;
-    if (!a->n_targets || !dk_tables_folder(dir, ADDR_MAX) || !plat_make_dirs(dir)) return;
+    if (!a->n_targets || !dk_tables_folder(dir, ADDR_MAX)) return;
+    plat_make_dirs(dir);
+    if (plat_attrs(dir) == PLAT_ATTR_INVALID) return;
     char *u = u8_dup_w(dir);
     disk_title(a->target[0], title, sizeof title);
     plat_date_now(&t);
@@ -52,6 +54,24 @@ bool dk_fix_start(WriteAsk *a, const DiskInfo *d, const DiskPartInfo *p) {
     a->edit.number = p ? p->number : 0;                    /* the partition of the other choices */
     dk_fix_undo_file(a);
     return a->n_targets > 0;
+}
+
+void dk_fix_confirm(const WriteAsk *a) {
+    char line[1400], where[400] = "";
+    const char *name = "Put the lost partition back into the table";
+    if (!a->n_targets) return;
+    for (int i = 0; i < countof(fixes); i++) if (fixes[i].what == a->fix.what) name = fixes[i].name;
+    disk_title(a->target[0], where, sizeof where);
+    for (int i = 0; i < a->target[0]->n_parts; i++) if (write_fix_part(a->fix.what) && a->target[0]->parts[i].number == a->into) {
+        char part[200];
+        disk_part_title(&a->target[0]->parts[i], part, sizeof part);
+        dk_join(where, sizeof where, part);
+    }
+    text(name, L.font, L.text, true);
+    text(where, 12.5f, L.muted, false);
+    if (a->fix.what == FIX_BACK) snprintf(line, sizeof line, "The old sectors come from %s.", a->file);
+    else snprintf(line, sizeof line, "The old sectors go into %s.", a->fix.undo);
+    para(line, L.muted);
 }
 
 void dk_fix_body(WriteAsk *a) {
@@ -78,7 +98,7 @@ void dk_fix_body(WriteAsk *a) {
         for (int i = 0; i < countof(fixes); i++) {
             const char *no = write_fix_no(fixes[i].what, d, p);
             if (no && write_fix_part(fixes[i].what) && p) continue;                        /* it isn't for this file system */
-            if (dk_choice(BARE_IDI("df_what", (uint32_t)i), fixes[i].what == FIX_BACK ? IC_HISTORY : IC_DRIVE, fixes[i].name, no ? no : fixes[i].line, a->fix.what == fixes[i].what, !no) && a->fix.what != fixes[i].what) hit = i;
+            if (dk_choice(BARE_IDI("df_what", (uint32_t)i), fixes[i].what == FIX_BACK ? IC_HISTORY : IC_DRIVE, fixes[i].name, no ? no : fixes[i].sign, a->fix.what == fixes[i].what, !no) && a->fix.what != fixes[i].what) hit = i;
         }
     if (hit >= 0) {
         char undo[sizeof a->fix.undo];
@@ -91,6 +111,7 @@ void dk_fix_body(WriteAsk *a) {
         snprintf(a->fix.undo, sizeof a->fix.undo, "%s", undo);
         return;                                            /* the disk of this body is another object now */
     }
+    for (int i = 0; i < countof(fixes); i++) if (fixes[i].what == a->fix.what) para(fixes[i].work, L.text);
     if (a->fix.what == FIX_GPT) {
         static const char *const k[] = { "The good one", "The main table", "The copy" };
         dk_label("If both tables are good but different, keep");

@@ -109,6 +109,7 @@ void dk_change_tiles(float w, int cols);
 bool dk_fix_start(struct WriteAsk *a, const DiskInfo *d, const DiskPartInfo *p);      /* the first choice. False: the disk can't be a target */
 void dk_fix_undo_file(struct WriteAsk *a);         /* sets a new file for the old sectors */
 void dk_fix_body(struct WriteAsk *a);
+void dk_fix_confirm(const struct WriteAsk *a);          /* what the repair does, and where the old sectors go */
 void dk_clone_lost(const DiskInfo *d, uint64_t start, uint64_t length, const char *fs, const char *label);      /* ui_clone.c: a lost partition goes back into the table */
 
 /* ---- ui_disks_media.c: an erase, and a stick that starts a PC. The sheet is the one of ui_clone.c too ---- */

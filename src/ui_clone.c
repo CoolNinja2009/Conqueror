@@ -49,8 +49,9 @@ static struct {
     int cert_format;
 } S;
 
-static const char *const titles[WRITE_OPS] = { "Clone a disk", "Clone a partition", "Restore an image", "Restore a partition", "Compare disks", "Restore the partition table",
-    "Partition values", "Serial number", "Remove all partitions", "New layout", "Format with FAT32", "Erase", "Start stick" };
+static const char *const titles[] = { "Clone a disk", "Clone a partition", "Restore an image", "Restore a partition", "Compare disks", "Restore the partition table",
+    "Partition values", "Serial number", "Remove all partitions", "New layout", "Format with FAT32", "Erase", "Start stick", "Repair damage" };
+_Static_assert(countof(titles) == WRITE_OPS, "each operation has a title");
 
 static void check_go(void);
 static void note(const char *s) { bare_text(s, .font = app.font, .size = 12, .color = L.muted); }
@@ -677,13 +678,15 @@ static void options_body(void) {
 
 static void confirm_body(void) {
     char line[900], name[200];
+    int tone = S.p.loses_data || !S.p.can_apply ? 1 : 0;
+    if (S.a.op == WRITE_FIX) dk_fix_confirm(&S.a);
     for (int i = 0; i < S.a.n_targets; i++) {
         const DiskInfo *d = S.a.target[i];
         uint64_t start = 0;
         for (int k = 0; k < d->n_parts; k++) if (d->parts[k].number == S.a.into) start = d->parts[k].start;
         disk_title(d, name, sizeof name);
         if (S.a.n_targets > 1) head_of(name);
-        bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) { bare_row(.width = 36) dk_label("Now"); dk_bar(d, one_part() ? start ? start : ~0ull : 0, 1, !one_part(), (uint32_t)i * 2); }
+        bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) { bare_row(.width = 36) dk_label("Now"); dk_bar(d, one_part() ? start ? start : ~0ull : 0, tone, !one_part(), (uint32_t)i * 2); }
     }
     if (S.after) bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) { bare_row(.width = 36) dk_label("After"); dk_bar(S.after, S.a.place, 2, !one_part(), WRITE_TARGETS * 2 + 1); }
     if (S.p.can_apply && S.p.bytes) {
