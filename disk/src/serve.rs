@@ -47,6 +47,8 @@ fn operation(name: &str) -> Option<Run> {
         "selftest" => crate::smart::run_selftest,
         "check" => crate::check::run,
         "events" => crate::events::run,
+        "media_info" => crate::media::run_info,
+        "media_check" => crate::media::run_check,
         _ => return None,
     };
     Some(Box::new(run))

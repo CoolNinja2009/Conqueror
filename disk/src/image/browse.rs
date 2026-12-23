@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 
 use super::out::{rename_new, space};
-use super::{is_zero, iso, Shared, Spec};
+use super::{is_zero, udf, Shared, Spec};
 use crate::dev::{Dev, Window};
 use crate::fs::{self as filesystem, Entry, FileSystem};
 use crate::job::{Fail, Job};
@@ -168,7 +168,7 @@ pub fn open(job: &Job, spec: &Spec, image: Shared, part: u64) -> Result<Volume, 
         Some(t) => t,
         None => {
             let entries = match &reader {
-                Reader::Disc(d) => iso::read(&**d, &mut || job.alive())?.entries,
+                Reader::Disc(d) => udf::read_any(&**d, &mut || job.alive())?.0.entries,
                 Reader::Fs(f) => {
                     let mut list = Vec::new();
                     let ntfs = name == "ntfs";

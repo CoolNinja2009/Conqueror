@@ -23,6 +23,7 @@ pub mod out;
 pub mod qcow2;
 pub mod raw;
 pub mod source;
+pub mod udf;
 pub mod vdisk;
 pub mod verify;
 pub mod vhd;

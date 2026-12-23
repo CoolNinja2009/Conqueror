@@ -29,3 +29,7 @@ cp raw.img refs/disk.img
 for f in refs/*; do gzip -9 -n "$f"; done
 ls -l refs
 qemu-img --version | head -1
+# The files media_* are the references for the start media (2026-12-24, on Windows 11). media_plain*.bin are made texts with numbers of x86
+# calls. media_lzx15.bin and media_lzx21.bin are the data of a CAB file: makecab /D CompressionType=LZX /D CompressionMemory=15 (or 21).
+# media_wim.lzx is such data without its header of 33 bits and with the block size as a WIM has it. media_xpress.bin comes from
+# RtlCompressBuffer with COMPRESSION_FORMAT_XPRESS_HUFF. media_udf*.iso are discs of IMAPI2FS with UDF 1.02 and 2.50.

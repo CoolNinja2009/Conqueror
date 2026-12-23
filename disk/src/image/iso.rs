@@ -1,4 +1,4 @@
-//! ISO 9660 with Joliet or Rock Ridge: the reader of a disc image, and `iso_make`. UDF is not read.
+//! ISO 9660 with Joliet or Rock Ridge: the reader of a disc image, and `iso_make`. `udf.rs` reads UDF.
 use std::collections::{HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -49,7 +49,7 @@ fn record(b: &[u8]) -> Option<Record<'_>> {
 }
 
 /// Days from 1970-01-01 of a date.
-fn days(y: i64, m: i64, d: i64) -> i64 {
+pub(super) fn days(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
@@ -107,6 +107,7 @@ fn rock(dev: &dyn Dev, area: &[u8]) -> Rock {
     out
 }
 
+#[derive(Debug)]
 pub struct Disc {
     pub entries: Vec<Entry>,
     pub label: String,
