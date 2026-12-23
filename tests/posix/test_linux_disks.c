@@ -3,7 +3,7 @@
  * Without arguments: the tests. They start a private dbus-daemon, put a small UDisks2 of their own on it (CONQUEROR_DISKS_BUS), and give
  * the code a folder with its own /sys, /proc and /run. No real disk is read or written. Exit code 77: dbus-daemon is missing.
  *
- * "test_linux_disks tool list" and "test_linux_disks tool run <device> <partition or 0> <op> <args as JSON> [stop after ms]" use the real
+ * "test_linux_disks tool list", "tool health <device>" and "test_linux_disks tool run <device> <partition or 0> <op> <args as JSON> [stop after ms]" use the real
  * UDisks2 for tools/linux/test_disks.sh. "run" refuses each device that is not a loop device with its file in $DISKS_ONLY_BELOW. */
 #include "disks_lx.h"
 #include "disks.h"
@@ -1543,6 +1543,20 @@ static int tool(int argc, char **argv) {
             }
         }
         plat_disks_free(l);
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[0], "health")) {     /* only reads */
+        Talk h;
+        DiskList *l = plat_disks_read(&err);
+        const DiskInfo *d = disk_named(l, argv[1]);
+        char *line = d && talk_open(&h) ? disk_health_json(d, ++h.id) : NULL;
+        if (!line) return 1;
+        plat_disks_send(h.s, line);
+        talk_wait(&h, NULL, 60);
+        printf("%s", h.all);
+        free(line);
+        plat_disks_free(l);
+        talk_close(&h);
         return 0;
     }
     if (argc < 5 || strcmp(argv[0], "run")) return 64;

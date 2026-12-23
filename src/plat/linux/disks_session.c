@@ -374,7 +374,10 @@ static End settle(S *s, Kept *k, uint64_t from, uint64_t to, bool new_table, See
             }
             if (same) {
                 int part = part_at(d, from);
-                if (seen(d, x, part, &s->plan)) return keep_disk(k, d, x) ? DONE : fail(s, "engine", "There is not sufficient memory.");
+                /* udev reads a new partition in steps. Its GUID and its type must be there before they go into the plan */
+                bool all = true;
+                for (int n = 0; d->style == DISK_GPT && n < d->n_parts; n++) all = all && d->parts[n].guid[0] && d->parts[n].type[0];
+                if (all && seen(d, x, part, &s->plan)) return keep_disk(k, d, x) ? DONE : fail(s, "engine", "There is not sufficient memory.");
                 snprintf(why, sizeof why, "UDisks2 does not show the result of this step: %s.", what);
             }
         }
@@ -592,6 +595,9 @@ static void plan_label(Plan *p, const DiskPartInfo *q, const LxPart *x) {
     step(p, "label", q->number, 0, 0, 0);
     if (p->take_off) step(p, "mount", q->number, 0, 0, 0);
 }
+/* ntfsresize sets this mark, and ntfs3 does not mount a volume that has it. Conqueror does not remove the mark, because it protects the files. */
+#define NTFS_FIRST "Windows must examine this partition first. Start Windows one time."
+#define NTFS_NOTE "Windows examines this partition at its next start. Linux possibly cannot mount it before that."
 static void plan_resize(S *s, Plan *p, const DiskInfo *d, const LxDisk *dx, const DiskPartInfo *q, const LxPart *x, bool range_only) {
     check_table(p, d, dx);
     if (q->encrypted && !q->locked) check(p, "bitlocker", ST_FAIL, "Conqueror cannot change the size of an encrypted partition.", NULL);
@@ -631,6 +637,7 @@ static void plan_resize(S *s, Plan *p, const DiskInfo *d, const LxDisk *dx, cons
     p->take_off = p->was_mounted && !(mode & on) && (mode & off);
     p->put_on = !p->was_mounted && !(mode & off) && (mode & on);
     if (v && !(mode & (on | off))) check(p, "fs", ST_FAIL, shrink ? "This file system cannot become smaller." : "This file system cannot become larger.", NULL);
+    if (!strcmp(x->id, "ntfs")) check(p, "chkdsk", ST_WARN, NTFS_NOTE, NULL);
     if (p->take_off) step(p, "unmount", q->number, 0, 0, 0);
     if (p->put_on) step(p, "mount", q->number, 0, 0, 0);
     if (shrink) {
@@ -727,6 +734,7 @@ static void plan_backup(Plan *p, const DiskPartInfo *q, const LxPart *x) {
         if (room < p->copy_bytes) check(p, "dest_space", q->has_space ? ST_FAIL : ST_WARN, b, "Use another disk.");
         else check(p, "dest_space", ST_OK, b, NULL);
     }
+    if (lstat(p->file, &st) == 0) check(p, "image", S_ISREG(st.st_mode) ? ST_WARN : ST_FAIL, "A file with this name is there. The new image takes its place.", NULL);
     if (p->was_mounted) step(p, "unmount", q->number, 0, 0, 0);
     step(p, "copy", q->number, 0, 0, p->copy_bytes);
     if (p->was_mounted) step(p, "mount", q->number, 0, 0, 0);
@@ -774,6 +782,7 @@ static void plan_clone(Plan *p, const DiskInfo *d, const LxDisk *x, const DiskIn
         const char *id = x->parts[d->n_parts - 1].id;
         p->grow = (!strncmp(id, "ext", 3) || !strcmp(id, "ntfs") || !strcmp(id, "vfat")) && end > q->start + q->length + MIB && !q->encrypted;
         if (p->grow) step(p, "grow", q->number, q->length, end - q->start, 0);
+        if (p->grow && !strcmp(id, "ntfs")) check(p, "chkdsk", ST_WARN, NTFS_NOTE, NULL);
         else check(p, "grow", ST_WARN, "The last partition keeps its size.", NULL);
     } else p->grow = false;
 }
@@ -1219,7 +1228,7 @@ static End check_fs(S *s) {
     const LxVal *a = lx_at(v, 0);
     bool good = a && a->u;
     lx_val_free(v);
-    return good ? DONE : fail(s, "check", "The file system has errors. Repair it first. Nothing was changed.");
+    return good ? DONE : fail(s, "check", !strcmp(p->px.id, "ntfs") ? NTFS_FIRST : "The file system has errors. Repair it first.");
 }
 static End size_fs(S *s, uint64_t to) {
     Plan *p = &s->plan;
@@ -1234,8 +1243,21 @@ static End size_fs(S *s, uint64_t to) {
     opts_end(&q);
     job_names(s, p->px.fs_obj, p->px.obj, NULL);
     LxVal *v = call(s, q.m);
+    if (!v && !strcmp(p->px.id, "ntfs") && strstr(s->text, "scheduled for check")) return fail(s, "check", NTFS_FIRST);     /* nothing was written */
     if (!v) return fail_call(s, "Resize of the file system");
     lx_val_free(v);
+    const char *label = p->disk.d.parts[p->part].label;
+    if (!strcmp(p->px.id, "vfat") && label[0] && !mounted) {
+        /* the new size removes the label from the boot sector, and the next check calls that an error. Write the same label again */
+        if (guard(s, &k) < 0) return FAILED;
+        q = msg(p->px.fs_obj, "Filesystem", "SetLabel");
+        arg_text(&q, label);
+        opts(&q);
+        opts_end(&q);
+        job_names(s, p->px.fs_obj, p->px.obj, NULL);
+        if (!(v = call(s, q.m))) return fail_call(s, "SetLabel");
+        lx_val_free(v);
+    }
     return DONE;
 }
 static End size_part(S *s) {
@@ -1285,27 +1307,30 @@ static End run_resize(S *s) {
         if (e == DONE) end_step(s);
         else if (changed) warning(s, "The file system is smaller than its partition now. This is safe. A new change of the size completes it.");
     } else {
+        bool checked = false;
         if (p->size != length) {
             if (e == DONE) e = begin(s, 0);
+            if (e == DONE && offline) { e = check_fs(s); checked = true; }     /* before the first write */
             if (e == DONE) e = size_part(s);
             if (e == DONE) { end_step(s); changed = true; }
         }
         if (e == DONE) e = begin(s, p->size - length);
-        if (e == DONE && offline) e = check_fs(s);
+        if (e == DONE && offline && !checked) e = check_fs(s);
         if (e == DONE) e = size_fs(s, 0);
         if (e == DONE) end_step(s);
         else if (changed) warning(s, "The partition is larger than its file system now. This is safe. A new change of the size completes it.");
     }
     if (p->put_on || p->take_off) {
         /* the mount state of before, also after an error or a stop. The end of the job stays the same */
-        bool said = s->said_error, stop = s->stop;
+        bool mounted = true, said = s->said_error, stop = s->stop;
         s->stop = false;
         if (e == DONE) begin(s, 0);
         s->said_error = true;                          /* no second error */
         if (p->put_on) take_off(s, &p->disk, start, false);
-        else mount_at(s, start, true);
+        else mounted = mount_at(s, start, true) == DONE;
         s->said_error = said;
         s->stop = stop;
+        if (!mounted) warning(s, "The partition was not mounted again.");
         if (e == DONE) end_step(s);
     }
     return e;
@@ -1459,7 +1484,7 @@ static End verify_image(S *s, const char *file) {
     char tool[PATH_MAX], in[PATH_MAX];
     if (!lx_tool("partclone.chkimg", tool, sizeof tool)) { warning(s, "The image was not examined, because partclone.chkimg is missing."); return DONE; }
     snprintf(in, sizeof in, "%s", file);
-    char *argv[] = { tool, "-s", in, "-L", "/dev/null", "-q", NULL };
+    char *argv[] = { tool, "-s", in, "-L", "/dev/null", NULL };
     PxSpawn sp = { .exe = tool, .argv = argv, .in = -1, .out = -1, .err = -1, .keep = { -1, -1, -1, -1 }, .with_us = true, .tty = -1 };
     pid_t pid = px_spawn(&sp);
     if (pid < 0) return fail(s, "engine", "partclone.chkimg did not start.");
@@ -1484,8 +1509,12 @@ static End run_backup(S *s) {
     }
     if (guard(s, &k) < 0) return FAILED;
     snprintf(part, sizeof part, "%s.part", p->file);
-    int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0) return fail(s, "io", "The image file cannot be made.");
+    int fd = open(part, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) {
+        End why = fail(s, "io", errno == EEXIST ? "A file with this name and \".part\" is there already. Move it away or use another name." : "The image file cannot be made.");
+        if (p->was_mounted) mount_at(s, start, true);
+        return why;
+    }
     LxAdminJob j = { .op = "backup", .part = p->disk.d.parts[p->part].number };
     e = admin_disk(s, &j.disk, &p->disk) ? run_admin(s, &j, fd) : FAILED;
     lx_admin_job_free(&j);
@@ -1497,9 +1526,10 @@ static End run_backup(S *s) {
         s->stop = false;
         if (e == DONE) begin(s, 0);
         s->said_error = true;
-        mount_at(s, start, true);
+        bool mounted = mount_at(s, start, true) == DONE;
         s->said_error = said;
         s->stop = stop;
+        if (!mounted) warning(s, "The partition was not mounted again.");
         if (e == DONE) end_step(s);
     }
     if (e == DONE) e = begin(s, p->copy_bytes);
@@ -1542,14 +1572,20 @@ static End run_restore(S *s) {
     if (e == STOPPED) warning(s, "The partition has only a part of the image. Format it or restore the image again.");
     if (e != DONE) return e;
     end_step(s);
-    LxVal *v = plain_call(s, p->disk.x.obj, "Block", "Rescan");      /* so that the list shows the new file system */
-    lx_val_free(v);
+    /* so that the list shows the new file system. Only the partition: a rescan of the disk makes the kernel add all partitions again */
+    int i = refresh(s) ? find_path(s, p->disk.d.path) : -1, n = i < 0 ? -1 : part_at(&s->now.list->disks[i], start);
+    if (n >= 0) lx_val_free(plain_call(s, s->now.x[i].parts[n].obj, "Block", "Rescan"));
     return DONE;
 }
 static End run_clone(S *s) {
     Plan *p = &s->plan;
     End e = clear_disk(s, &p->target, true);
     if (e != DONE || (e = clear_disk(s, &p->disk, false)) != DONE) return e;
+    int src = guard_disk(s, &p->disk);
+    if (src < 0) return FAILED;
+    LxPart from = { 0 };                               /* the last partition of the source: the target must show the same file system */
+    if (p->disk.d.n_parts) from = s->now.x[src].parts[p->disk.d.n_parts - 1];
+    if (guard_disk(s, &p->target) < 0) return FAILED;
     LxAdminJob j = { .op = "clone" };
     e = admin_disk(s, &j.disk, &p->disk) && admin_disk(s, &j.target, &p->target) ? run_admin(s, &j, -1) : FAILED;
     lx_admin_job_free(&j);
@@ -1563,10 +1599,23 @@ static End run_clone(S *s) {
     Step grow = p->steps[p->n_steps - 1];
     DiskPartInfo last = p->disk.d.parts[p->disk.d.n_parts - 1];
     if (begin(s, 0) != DONE) return DONE;
-    for (uint64_t until = plat_ticks_ms() + 20000; ; plat_sleep(200)) {
+    bool asked = false;
+    for (uint64_t until = plat_ticks_ms() + 30000, since = 0; ; plat_sleep(200)) {
         int i = refresh(s) ? find_path(s, p->target.d.path) : -1, k = i < 0 ? -1 : part_at(&s->now.list->disks[i], last.start);
         const DiskInfo *d = i < 0 ? NULL : &s->now.list->disks[i];
-        if (k >= 0 && d->n_parts == p->disk.d.n_parts && d->parts[k].length == last.length && s->now.x[i].parts[k].has_fs) {
+        /* udev reads the new table in steps, so an early list has no GUIDs or old ones. Wait for exactly the table of the source */
+        bool same = k >= 0 && d->n_parts == p->disk.d.n_parts && d->style == p->disk.d.style && !strcmp(d->guid, p->disk.d.guid)
+                 && s->now.x[i].seq == p->target.x.seq && !strcmp(d->serial, p->target.d.serial) && d->size == p->target.d.size
+                 && s->now.x[i].parts[k].has_fs && !strcmp(s->now.x[i].parts[k].id, from.id) && !strcmp(s->now.x[i].parts[k].uuid, from.uuid);
+        for (int n = 0; same && n < d->n_parts; n++) {
+            const DiskPartInfo *a = &d->parts[n], *b = &p->disk.d.parts[n];
+            same = a->start == b->start && a->length == b->length && !strcasecmp(a->guid, b->guid) && !strcmp(a->type, b->type);
+        }
+        /* the kernel can still remove all partitions and add them again, so the table must stay for a time. A guard comes before each write */
+        if (same && !asked) { asked = true; lx_val_free(plain_call(s, s->now.x[i].parts[k].obj, "Block", "Rescan")); same = false; }
+        if (!same) since = 0;
+        else if (!since) since = plat_ticks_ms();
+        if (same && plat_ticks_ms() - since > 2000) {
             if (!keep_disk(&p->disk, d, &s->now.x[i])) return fail(s, "engine", "There is not sufficient memory.");
             p->part = k;
             p->px = s->now.x[i].parts[k];
@@ -1577,7 +1626,7 @@ static End run_clone(S *s) {
     p->was_mounted = p->put_on = p->take_off = false;
     p->size = grow.to;
     if (p->disk.d.parts[p->part].mount[0] && (e = take_off(s, &p->disk, last.start, false)) != DONE) return e;
-    if ((e = size_part(s)) != DONE || (e = check_fs(s)) != DONE || (e = size_fs(s, 0)) != DONE) return e;
+    if ((e = check_fs(s)) != DONE || (e = size_part(s)) != DONE || (e = size_fs(s, 0)) != DONE) return e;
     end_step(s);
     return DONE;
 }

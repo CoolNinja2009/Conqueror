@@ -292,7 +292,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `plat/linux/disks.c`, `disks_lx.h` | Linux: the list from one UDisks2 call or from `/sys/block`, the devices of the running system, health, and the watch for changes |
 | `plat/linux/disks_session.c` | Linux: the engine: plans with checks, the identity check before each write, the UDisks2 calls, and the start of `ConquerorAdmin disks` |
 | `plat/linux/disks_admin.c` | Linux: clone, backup and restore as root with `partclone`, after a check of the open device |
-| `tests/posix/test_linux_disks.c`, `tools/linux/test_disks.sh`, `disks_guest.sh` | A small UDisks2 on a private bus; the real UDisks2 with loop devices; the same in a qemu guest without root on the PC |
+| `tests/posix/test_linux_disks.c`, `tools/linux/test_disks.sh`, `disks_guest.sh`, `test_disks_admin.py` | A small UDisks2 on a private bus; the real UDisks2 with loop devices; the same in a qemu guest without root on the PC; wrong jobs for `ConquerorAdmin disks` |
 
 ### Archives and sizes
 
