@@ -18,6 +18,7 @@
 #include "ui_continue.h"
 #include "ui_library.h"
 #include "ui_tags.h"
+#include "ui_storage.h"
 #include "ui_timeline.h"
 #include "ui_persona.h"
 #include "ui_repos.h"
@@ -230,6 +231,19 @@ static void layout(void) {
         if (toggle(BARE_ID("set_timeline"), "Show the Git timeline in repositories",
                    "A strip of the commits above the file list (Ctrl+Shift+G).", ui_timeline_on(), true))
             ui_timeline_set_on(!ui_timeline_on());
+        divider();
+        if (toggle(BARE_ID("set_storage"), "Show the storage graph",
+                   "The used space over time, above the file list of folders, drives and " W_PC " (Ctrl+Shift+U).", ui_storage_on(), true))
+            ui_storage_set_on(!ui_storage_on());
+        divider();
+        if (toggle(BARE_ID("set_git_first"), "Start with the Git timeline in repositories",
+                   "The drop-down at the start of the strip changes it for one repository.", ui_storage_git_default(),
+                   ui_storage_on() && ui_timeline_on()))
+            ui_storage_git_default_set(!ui_storage_git_default());
+        divider();
+        if (toggle(BARE_ID("set_storage_past"), "Estimate the past from file dates",
+                   "The storage graph also shows the time before Conqueror kept a record.", store_past_on(), ui_storage_on()))
+            store_past_set(!store_past_on());
         divider();
         if (toggle(BARE_ID("set_persona"), "Show what you are in the status line",
                    "A title such as Programmer or Binge watcher, from the names of your files. Nothing leaves this computer.",

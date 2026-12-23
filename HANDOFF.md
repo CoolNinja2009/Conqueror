@@ -9,6 +9,40 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Milestone 25: the bug check of the storage graph, and the merge into master
+- Method: a full read of the new code, a build with AddressSanitizer (five test programs and ten scripts with input in the app), and edge cases.
+  AddressSanitizer found no memory fault. The read and the app found these faults. Each one is corrected:
+  1. The marks of the Git strip were over the large view. `ui_overlays` now draws the storage graph after the timeline.
+  2. The scan of a drive ran in the background mode of Windows while the user waited for it. In 40 s it read 15,000 files, and now 419,000.
+  3. `:storage limit 500 MB` set 500 GB, and "1,500 GB" was 1.5 GB.
+  4. A folder with a daily record left the memory after 24 other folders, and its record stopped until the next start.
+  5. "Estimate the past from file dates" had no effect until the size changed.
+  6. A size near the limit gave a message again and again.
+  7. The large view could use the data of the place before, for one frame, when a click brought new data.
+  8. Smaller: labels over each other near the limit, "0" four times for an empty folder, "Past day" before the first data, the filter of a
+     folder after a new scan, a long folder name in the export, a drive that goes away during a scan, no text for a deleted folder.
+- Checked: all 82 tests pass on Windows, with 66 new checks for items 3 to 6 (most of them in loops). "Copy a summary", a network path, a split view and Undo of a profile are correct.
+- Open: no Linux build and no macOS build. The recorded line has only one day of data. Not pushed.
+
+## 2026-12-23, claude, Milestone 25: Power user starts with the storage graph, and the order of the profiles
+- Changed: `src/profiles.c` has two rules. Settings that fit together give each profile its part, as before. A setting with room for one goes to the
+  first profile in `profile_order`: Programmer, Media fan, Gamer, Student or office, Creator, Power user, Everyday. The user's own choice always wins.
+- Power user has the storage graph first and the Git timeline in the drop-down. With Programmer, Git is first in a repository. The panel and
+  Settings > Profiles name the winner. `table_update` gives the new values one time to profiles that are already in use.
+- Checked: all 82 tests pass on Windows. Captures of both cases, of the panel, and of an older Power user state after the update.
+- Open: the same as the entry below.
+
+## 2026-12-23, claude, Milestone 25: the storage graph (branch `storage-graph`)
+- Changed: the model is `src/storehist.c`, the workers and the saved state are `src/storescan.c` (migration 18). `src/ui_storage.c` draws the
+  strip and has the commands, `src/ui_storage_big.c` is the large view, and `src/ui_storage_draw.c` draws the shapes. Two new values in the profiles.
+- Decisions: only the open folder is read. The past is an estimate from the creation dates, and "Removed" counts only recorded time.
+  Sparse and compressed files count with their space on the disk (new `plat_file_disk_size`). Git is first without a profile, too.
+- Also changed: the right-click menu and the Sort, View and More menus stay in a low window and scroll.
+- Checked: the Release build has no compiler warnings and all 82 tests pass on Windows. Captures in Liquid, Normal, Nexus and high contrast, a short
+  recording, and an export. A scan of all 8 drives took about 85 s in the background. The median time to build a frame did not change (0.4 ms).
+- Open: no Linux build and no macOS build. The changes in `src/plat/posix/file.c` and `src/plat/mac/file.c` were not compiled.
+  The recorded line has only one day of data.
+
 ## 2026-12-23, claude, Instant files: programs that read during the copy (branch `claude/instant-read-327-737d33`)
 - Changed: `src/plat/win/instant.c`, `tests/test_instant.c` (four new tests) and `docs/notes/instant-files.md` (items 2 and 10 to 15).
   The errors were only in the Windows part. Each one is corrected:

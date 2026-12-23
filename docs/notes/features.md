@@ -493,6 +493,21 @@ Limits:
 - One view draws up to 12,000 tiles. Zoom into a folder for more detail.
 - The list of files does not include combined items.
 
+### Storage graph
+
+- A row above the file list shows the used space over time, in a folder, a drive and This PC. Ctrl+Shift+U opens the large view.
+- A drive has a line at its maximum. This PC adds the local drives. A folder has no maximum.
+- The dashed part is an estimate from the dates of the files that are there now. The solid part is recorded by Conqueror.
+- Conqueror calculates only the folder that is open. A network or cloud folder waits for Calculate.
+- In a repository, the drop-down at the start of the row changes between the Git timeline and the storage graph. The choice stays for
+  that repository. The Programmer profile starts with Git and the Power user profile with the storage graph. With both, Git is first.
+- The large view has five forms (keys 1 to 5): Total, Folders (Drives in This PC), Types, Changes and Calendar.
+- Drag over the graph to select a period. The figures and the lists then show only that period. The numbers mark the largest steps.
+- The log has a row for each hour, day, week or month. A row opens to its folders and files. Ctrl+F finds a name.
+- Click a folder or a drive in the list to open its own graph. Backspace goes back.
+- The More menu has a storage limit with a message, notes, a daily record, Export a table (CSV), Copy a summary, Find space to clean and Show in Tree.
+- Settings > Layout turns the row, the order in repositories and the estimate on or off. The Clear history sheet removes the record.
+
 ## Videos and audio
 
 ### Watch history

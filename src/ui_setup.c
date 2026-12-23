@@ -27,12 +27,14 @@ static const struct { const char *name, *line; uint32_t icon; uint8_t rgb[3]; } 
 static const char *const parts[PS_COUNT] = {
     [PS_CONTINUE] = "Continue watching on Home", [PS_REPOS] = "Repositories on Home", [PS_GAMES] = "Games on Home",
     [PS_TOOLS] = "Tools on Home", [PS_RECENT] = "Recent files on Home", [PS_LIBRARY] = "Library in the sidebar",
-    [PS_TIMELINE] = "Git timeline", [PS_PANE] = "Preview pane", [PS_SPLIT] = "Two panes at the start",
+    [PS_TIMELINE] = "Git timeline", [PS_GITFIRST] = "First strip in a repository",
+    [PS_PANE] = "Preview pane", [PS_SPLIT] = "Two panes at the start",
     [PS_TERM_FOLLOW] = "Terminal that follows the folder", [PS_CONTENT] = "Views that match the content",
     [PS_ICONS] = "Extra large thumbnails", [PS_LENGTH] = "Length column", [PS_RATING] = "Rating column",
     [PS_DIMS] = "Dimensions column", [PS_TAKEN] = "Date taken column", [PS_HIDDEN] = "Hidden items",
     [PS_EXT] = "File name extensions", [PS_SIZES] = "Folder sizes", [PS_DOCS] = "Text search in documents",
     [PS_TAGS] = "Tags column", [PS_INSTANT] = "Large copies ready right away",
+    [PS_STORAGE] = "Storage graph",
 };
 #define OPTIONAL_PARTS PS_EXT       /* the parts from here on are on for everyone */
 
@@ -54,11 +56,10 @@ static BareColor hue(ProfileId p) {
 
 static BareColor fade(BareColor c, int a) { c.a = (uint8_t)a; return c; }
 
-/* The colour of a part: that of the profile that brings it. A part of no profile is gray. */
+/* The colour of a part: that of the profile that brings it, the first one in profile_order. A part of no profile is gray. */
 static BareColor part_hue(ProfileSet set, ProfileSetting s) {
-    ProfileSet from = profile_from(set, s);
-    for (int p = PF_COUNT - 1; p >= 0; p--) if (from & PF_BIT(p)) return hue((ProfileId)p);
-    return L.faint;
+    ProfileId p = profile_first(profile_from(set, s));
+    return p < PF_COUNT ? hue(p) : L.faint;
 }
 
 static bool shows(ProfileSetting s, int v) {
@@ -244,7 +245,17 @@ static void model_folder(ProfileSet set, const int v[PS_COUNT], float w, float h
     Model m = { "pf_fold", set, v, 0 };
     WINDOW("pf_win", 1, w, h, "A small picture of a folder") {
         float x = model_side(&m, w, h) + 7, r = w - 8, y = 9, b = h - 8;
-        if (shows(PS_TIMELINE, v[PS_TIMELINE])) {
+        bool git = v[PS_TIMELINE] && (v[PS_GITFIRST] || !v[PS_STORAGE]);     /* the strip that a repository shows first */
+        if (!git && v[PS_STORAGE]) {    /* the storage graph: a line that rises */
+            BareColor c = part_hue(set, PS_STORAGE);
+            for (int i = 0; i < 16; i++) {
+                float s = (r - x) / 16, t = (float)i / 15, k = 2 + 8 * t * t + (i > 9 ? 2.0f : 0.0f);
+                bar(mid(&m), x + s * (float)i, y + 12 - k, s, k, 0, fade(c, 90));
+                bar(mid(&m), x + s * (float)i, y + 12 - k, s, 1.5f, 0, c);
+            }
+            y += 17;
+        }
+        if (git) {
             BareColor c = part_hue(set, PS_TIMELINE);
             bar(mid(&m), x, y + 5, r - x, 1.5f, 1, fade(c, 120));
             for (int i = 0; i < 7; i++) bar(mid(&m), x + (r - x - 6) * (float)(i * i) / 36.0f, y + 2, 6, 7, 2, c);
@@ -321,9 +332,11 @@ static void add_word(char *out, size_t cap, const char *w) {
 
 /* What one profile brings: "Repositories on Home, tools on Home, Git timeline". */
 static void brings(ProfileId p, char *out, size_t cap) {
+    int git = profile_row(PS_GITFIRST)->wish[p];     /* 0: the storage graph is first, and the last words name it */
     out[0] = 0;
     for (int s = 0; s < PS_COUNT; s++)
-        if (profile_row((ProfileSetting)s)->wish[p] > 0) add_word(out, cap, parts[s]);
+        if (s != PS_GITFIRST && !(s == PS_STORAGE && git == 0) && profile_row((ProfileSetting)s)->wish[p] > 0) add_word(out, cap, parts[s]);
+    if (git >= 0) add_word(out, cap, git ? "Git first in a repository" : "Storage graph first in a repository");
 }
 
 static void line(BareColor c, const char *title, const char *text) {
@@ -336,6 +349,22 @@ static void line(BareColor c, const char *title, const char *text) {
     }
 }
 
+/* The strip that a repository shows first: who decides it, when two profiles want another one or when it changes. */
+static void first_strip(ProfileSet set, const ProfilePlan *plan) {
+    ProfileSetting s = PS_GITFIRST;
+    ProfileSet over = profile_over(set, s);
+    bool kept = plan->step[s] == PSTEP_KEPT;
+    int git = kept ? plan->from[s] : plan->to[s];
+    if (!over && plan->step[s] != PSTEP_CHANGE) return;
+    char text[300], losers[160];
+    ui_profile_names(over, losers, sizeof losers);
+    if (kept) snprintf(text, sizeof text, "You set this yourself, so your profiles don't change it.");
+    else if (over) snprintf(text, sizeof text, "%s goes before %s here. The drop-down of the strip changes it for one repository.",
+                            profiles[profile_first(profile_from(set, s))].name, losers);
+    else snprintf(text, sizeof text, "The drop-down of the strip changes it for one repository.");
+    line(kept ? L.warn : part_hue(set, s), git ? "First in a repository: Git timeline" : "First in a repository: storage graph", text);
+}
+
 static void words(ProfileSet set) {
     char text[700];
     if (!set) {
@@ -345,6 +374,9 @@ static void words(ProfileSet set) {
     }
     for (int p = 0; p < PF_COUNT; p++)
         if (set & PF_BIT(p)) { brings((ProfileId)p, text, sizeof text); line(hue((ProfileId)p), profiles[p].name, text); }
+    ProfilePlan plan;
+    ui_profiles_plan(set, false, &plan);
+    if (profile_over(set, PS_GITFIRST)) first_strip(set, &plan);
 }
 
 /* ---- the panel of the first start ------------------------------------------------------------------------------ */
@@ -406,9 +438,10 @@ void ui_setup_sheet(void) {
 
 void ui_profiles_page_reset(void) { S.draft = ui_profiles_chosen(); S.force = false; }
 
-static void changes(const ProfilePlan *plan) {
+static void changes(ProfileSet set, const ProfilePlan *plan) {
     char on[900] = "", off[900] = "", kept[900] = "";
     for (int s = 0; s < PS_COUNT; s++) {
+        if (s == PS_GITFIRST) continue;         /* first_strip */
         bool to = shows((ProfileSetting)s, plan->to[s]), from = shows((ProfileSetting)s, plan->from[s]);
         const char *name = s == PS_PANE && (plan->from[s] == PANE_DETAILS || plan->to[s] == PANE_DETAILS) ? "Details pane" : parts[s];
         if (plan->step[s] == PSTEP_KEPT) add_word(kept, sizeof kept, name);
@@ -417,7 +450,8 @@ static void changes(const ProfilePlan *plan) {
     if (on[0]) line(L.good, "Turns on", on);
     if (off[0]) line(L.faint, "Turns off", off);
     if (kept[0]) line(L.warn, "Stays as you set it", kept);
-    if (!on[0] && !off[0] && !kept[0]) line(L.faint, "No setting changes", "Only the order of Home can change.");
+    first_strip(set, plan);
+    if (!on[0] && !off[0] && !kept[0] && plan->step[PS_GITFIRST] == PSTEP_SAME) line(L.faint, "No setting changes", "Only the order of Home can change.");
 }
 
 void ui_profiles_page(void) {
@@ -448,7 +482,7 @@ void ui_profiles_page(void) {
                 S.force = false;
             }
         }
-        if (dirty) changes(&plan);
+        if (dirty) changes(S.draft, &plan);
         else if (!chosen) line(L.faint, "No profile is on", "Conqueror uses its own start values and what you set yourself.");
         else words(chosen);
         if (dirty && !S.draft && chosen)
