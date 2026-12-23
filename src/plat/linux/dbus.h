@@ -2,6 +2,7 @@
 #ifndef CONQUEROR_LX_DBUS_H
 #define CONQUEROR_LX_DBUS_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 typedef struct { const char *name, *message; unsigned bits; void *pad; } LxBusError;
@@ -39,10 +40,47 @@ typedef struct LxDbus {
     unsigned (*message_iter_open_container)(LxIter *, int, const char *, LxIter *);
     unsigned (*message_iter_close_container)(LxIter *, LxIter *);
     unsigned (*message_iter_append_basic)(LxIter *, int, const void *);
+    LxBus *(*connection_open_private)(const char *, LxBusError *);
+    unsigned (*bus_register)(LxBus *, LxBusError *);
+    void (*connection_close)(LxBus *);
+    void (*connection_unref)(LxBus *);
+    const char *(*message_get_path)(LxMsg *);
+    const char *(*message_get_interface)(LxMsg *);
+    const char *(*message_get_error_name)(LxMsg *);
+    uint32_t (*message_get_reply_serial)(LxMsg *);
+    unsigned (*connection_get_unix_fd)(LxBus *, int *);
 } LxDbus;
 
 extern LxDbus lx_dbus;
 /* A connection of its own to the session bus. NULL without the library or without a bus. */
 LxBus *lx_dbus_session(void);
+/* The same for the system bus. The tests give the address of their own bus in CONQUEROR_DISKS_BUS. */
+LxBus *lx_dbus_system(void);
+void lx_dbus_close(LxBus *c);                          /* NULL-safe; only for a connection of these two functions */
+
+/* The arguments of a message as a tree of plain values, so that a reader needs no iterators. */
+typedef struct LxVal LxVal;
+struct LxVal {
+    char type;                 /* 's': text (also a path, a signature and an array of bytes), 'n': an integer or a boolean, 'd', 'a': an array or
+                                  a struct, '{': a dictionary */
+    const char *key;           /* an entry of a dictionary: its key when that is a text, else "" */
+    const char *s;             /* 's', else "" */
+    uint64_t u;                /* 'n'. A negative number is there as int64_t */
+    double d;
+    LxVal *child, *next;       /* 'a' and '{': the first value; the next value of the same list */
+    int n;
+};
+/* The root is an 'a' with one value for each argument. NULL without memory. Free it with lx_val_free. */
+LxVal *lx_val_read(LxMsg *m);
+void lx_val_free(LxVal *root);
+/* NULL-safe. A missing value or a wrong type gives NULL, "" or def. */
+const LxVal *lx_get(const LxVal *dict, const char *key);
+const LxVal *lx_at(const LxVal *array, int i);
+const char *lx_text(const LxVal *dict, const char *key);
+uint64_t lx_num(const LxVal *dict, const char *key, uint64_t def);
+double lx_real(const LxVal *dict, const char *key, double def);
+
+/* One entry of an open a{sv} container. type is a basic type ('s', 'b', 't', 'o'); for 'b' the value is an unsigned. */
+void lx_opt(LxIter *dict, const char *key, int type, const void *value);
 
 #endif
