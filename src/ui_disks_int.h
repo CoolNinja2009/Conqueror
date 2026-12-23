@@ -27,7 +27,7 @@
                 .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.edge, \
                 .shadow = L.float_shadow, .animate = L.ui)
 
-typedef enum DkPage { DK_DISKS = 0, DK_COPY, DK_IMAGES, DK_HEALTH, DK_TOOLS, DK_PAGES } DkPage;
+typedef enum DkPage { DK_DISKS = 0, DK_COPY, DK_IMAGES, DK_BACKUP, DK_HEALTH, DK_TOOLS, DK_PAGES } DkPage;
 
 /* ---- ui_disks.c ---- */
 
@@ -204,6 +204,21 @@ void dk_images_page(float w);
 void dk_image_sheet(bool esc);
 bool dk_image_open(void);
 void dk_image_free(void);
+/* An image for a backup job. It shows on the page Images too. done gets the end: code is "" after a good one, and result is NULL after a failure. */
+typedef void (*DkImageDone)(void *ctx, bool good, const char *code, const char *say, const JsonNode *result);
+bool dk_image_task(const ImageAsk *a, DkImageDone done, void *ctx);      /* one at a time */
+void dk_image_task_info(DiskReadInfo *i, char *line, size_t cap);
+void dk_image_task_stop(void);
+
+/* ---- ui_disks_tasks.c: the page Backup ---- */
+
+void dk_backup_page(float w);
+void dk_backup_sheet(bool esc);
+bool dk_backup_open(void);
+void dk_backup_free(void);
+bool dk_backup_runs(void);
+void dk_backup_frame(void);
+void dk_backup_quit(void);
 
 /* ---- ui_disks_tools.c ---- */
 

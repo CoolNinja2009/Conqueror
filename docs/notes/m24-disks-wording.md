@@ -23,7 +23,7 @@ The names of file systems, tables and connections stay as they are (NTFS, GPT, N
 
 | Where | Text |
 | --- | --- |
-| Pages | `Disks` · `Health` · `Tools` |
+| Pages | `Disks` · `Copy` · `Images` · `Backup` · `Health` · `Tools` |
 | Groups of tools | `Look` · `Test` · `Reports` |
 | Tools | `Facts` · `Partition table` · `Boot sector` · `Sector viewer` · `Map` · `What is in a sector` · `Where is a file` · `Pools and encryption` · `Programs` · `Largest files` · `Clean` · `Surface scan` · `Speed test` · `Self-test` · `All health values` · `Check the file system` · `System events` · `Report` · `Changes of the partitions` |
 | A tool that can't start | `Select a disk first.` · `Select a partition first.` · `Select a drive that you can open first.` · `This drive is locked. Unlock it first.` |
@@ -305,3 +305,18 @@ Tile in the group "Recover": `Repair damage` with `Table, boot sector, file tabl
 ## Start check
 
 Tile in "Test": `Start check`, `Can a PC start from this disk?` The rows: `New PCs (UEFI)`, `Secure Boot`, `Old PCs (BIOS)`. The last line: `Conqueror looks at the files. Only a start of a PC proves that it works.`
+
+## The page Backup
+
+"Backup" is the noun and the page, "back up" is the verb and the button. A saved task is a "job". One result of a job is "a backup", never "a version" or "a snapshot".
+
+- The buttons: `Back up files` · `Back up a disk` · `Open a backup` · `Import` · `Export`. Empty: `No backup jobs yet.` `A job saves your files or a disk again and again. You can go back to each day.`
+- A card: the name, from where to where, the last result with its time, and the schedule. `Due` · `Its drive isn't connected` · `Only when you start it`.
+- The sheet: `Back up`, `Save to`, `Name`, `When` (`By hand`, `Each day`, `Each week`, `Each month`), `Also when its drive connects, once a day at most`, `Old backups`, `More options`.
+- The rule for old backups in one sentence: `Keeps the last 5, and one for each of 14 days, 8 weeks and 12 months. The last good one always stays.`
+- The password: `Conqueror asks for the password at each backup, and doesn't save it. Nobody can open the backup without it.`
+- A program after a backup needs a second mark: `I trust this program, and it can start by itself`.
+- The list of backups: `What changed`, `Damaged`, `{n} missing`. The files of one: `Other versions`, `Put back`, `Copy to…`.
+- `Put back` tells what happens to the files of today: `A file that's there now stays, and the restored one gets a new name.`
+- `Remove this job?` `Its schedule stops. The backups that it made stay in their folder.`
+- `Turn off this PC after a good backup` shows `This PC turns off in {n} seconds.` with `Cancel`.

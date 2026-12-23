@@ -408,7 +408,7 @@ static bool task_read(DiskTask *t, const JsonNode *o, bool share) {
         text_of(o, "note", t->note, sizeof t->note);
         text_of(o, "base", t->base, sizeof t->base);
         x = json_get(o, "checked");
-        for (int k = x && x->type == JSON_ARRAY ? x->count : 0; k-- > 0;) task_checked(t, json_str(json_at(x, k)));
+        for (int c = x && x->type == JSON_ARRAY ? x->count : 0; c-- > 0;) task_checked(t, json_str(json_at(x, c)));
         t->small = in((int)json_get_num(o, "small", 0), 0, 1000);
         t->made = (int64_t)json_get_num(o, "made", 0);
         t->last = (int64_t)json_get_num(o, "last", 0);
@@ -501,7 +501,14 @@ void task_keep_text(const DiskTask *t, char *out, size_t cap) {
     bool any = t->keep.last > 0;
     out[0] = 0;
     if (any) snprintf(out, cap, t->keep.last == 1 ? "Keeps the last one" : "Keeps the last %d", t->keep.last);
-    for (int i = 0; i < 4; i++) if (v[i].n > 0) { more(out, cap, any ? ", and one for each of %d %s" : "Keeps one for each of %d %s", v[i].n, v[i].n == 1 ? v[i].one : v[i].many); any = true; }
+    int left = 0;
+    bool first = true;
+    for (int i = 0; i < 4; i++) left += v[i].n > 0;
+    for (int i = 0; i < 4; i++) if (v[i].n > 0) {
+        more(out, cap, "%s%d %s", !first ? --left > 1 ? ", " : " and " : any ? ", and one for each of " : "Keeps one for each of ", v[i].n, v[i].n == 1 ? v[i].one : v[i].many);
+        first = false;
+    }
+    any |= !first;
     if (!any) snprintf(out, cap, "Keeps all backups");
 }
 char *task_web_text(const DiskTask *t, const char *machine) {

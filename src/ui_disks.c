@@ -2282,9 +2282,10 @@ void ui_disks_sheet(void) {
     if (dk_guide_open()) { dk_guide_sheet(esc); return; }
     if (dk_image_open()) { dk_image_sheet(esc); return; }
     if (dk_copy_open()) { dk_copy_sheet(esc); return; }
+    if (dk_backup_open()) { dk_backup_sheet(esc); return; }
     if (U.menu) { if (ui_disks_shown()) menu_sheet(esc); else U.menu = false; }
 }
-bool ui_disks_sheet_open(void) { return U.menu || dk_tool_open() || dk_wipe_open() || dk_recover_asks() || dk_rescue_open() || dk_recover_shown() || dk_care_open() || dk_copy_open() || dk_image_open() || dk_clone_open() || dk_guide_open() || dk_planned_open() || (S.open && (!S.hidden || S.ask)); }
+bool ui_disks_sheet_open(void) { return U.menu || dk_tool_open() || dk_wipe_open() || dk_recover_asks() || dk_rescue_open() || dk_recover_shown() || dk_care_open() || dk_copy_open() || dk_backup_open() || dk_image_open() || dk_clone_open() || dk_guide_open() || dk_planned_open() || (S.open && (!S.hidden || S.ask)); }
 
 /* ---- the view ------------------------------------------------------------------------------------------------------------ */
 
@@ -2310,7 +2311,7 @@ static void title_bar(void) {
         text("Disks", 16, L.text, true);
         if (app.win.x > 900) text(sum, 12.5f, L.muted, false);
         bare_row(.gap = 4, .pad = { 0, 0, 0, 8 }, .a11y = { .role = BARE_ROLE_TAB_LIST, .label = "Pages" }) {
-            static const char *const pages[DK_PAGES] = { "Disks", "Copy", "Images", "Health", "Tools" };
+            static const char *const pages[DK_PAGES] = { "Disks", "Copy", "Images", "Backup", "Health", "Tools" };
             for (int i = 0; i < DK_PAGES; i++) if (chip(BARE_IDI("dk_page", (uint32_t)i), pages[i], pages[i], (int)U.page == i, true, 0)) dk_page((DkPage)i);
         }
         bare_box(.width = BARE_GROW);
@@ -2510,6 +2511,7 @@ static void body(void) {
         notice(BARE_ID("dk_planned"), IC_LIST, L.accent, s, "Show the list", UC_DISKS_PLANNED);
     }
     if (U.page == DK_IMAGES) { dk_images_page(w); return; }
+    if (U.page == DK_BACKUP) { dk_backup_page(w); return; }
     if (U.page == DK_COPY) { dk_copy_page(w); return; }      /* it needs no list of disks */
     if (U.page != DK_DISKS && U.read && U.list && U.list->count) {
         if (U.page == DK_HEALTH) dk_health_page(w); else dk_tools_page(w);
@@ -2581,7 +2583,7 @@ bool ui_disks_keys(void) {
     if (!ui_disks_shown() || ui_disks_sheet_open()) return false;
     if (bare_key_pressed(BARE_KEY_ESCAPE)) { close_view(); return true; }
     if (bare_key_pressed(BARE_KEY_F5)) { read_start(); return true; }
-    if (!U.row || U.page == DK_COPY || U.page == DK_IMAGES) return false;
+    if (!U.row || U.page == DK_COPY || U.page == DK_IMAGES || U.page == DK_BACKUP) return false;
     if (U.page != DK_DISKS) {   /* the disk of the page */
         if (bare_focused()) return false;
         if (bare_key_pressed(BARE_KEY_LEFT)) { go(U.d - 1, 0); return true; }
@@ -2623,6 +2625,7 @@ static bool cmd_run(int cmd) {
     if (cmd == UC_DISKS_TOOLS) { dk_page(DK_TOOLS); return true; }
     if (cmd == UC_DISKS_COPIES) { dk_page(DK_COPY); return true; }
     if (cmd == UC_DISKS_IMAGES) { dk_page(DK_IMAGES); return true; }
+    if (cmd == UC_DISKS_BACKUPS) { dk_page(DK_BACKUP); return true; }
     if (cmd == UC_DISKS_IMAGE) { ui_image_cmd(cmd, NULL); return true; }
     if (dk_wipe_cmd(cmd)) return true;
     if (dk_recover_cmd(cmd, U.want_file[0] ? U.want_file : NULL)) return true;
@@ -2654,7 +2657,7 @@ static void want_apply(void) {
 /* Each command of the group `disks`. It opens the view or a sheet, and it never starts a change. drive: "D:", or NULL for the selection. */
 bool ui_disks_run(int cmd, Tab *t, const char *drive) {
     if (!t) return false;
-    if (S.open && S.hidden && cmd != UC_DISKS && cmd != UC_DISKS_HEALTH && cmd != UC_DISKS_TOOLS && cmd != UC_DISKS_COPIES && cmd != UC_DISKS_IMAGES && !dk_is_tool(cmd)) { S.hidden = false; return true; }
+    if (S.open && S.hidden && cmd != UC_DISKS && cmd != UC_DISKS_HEALTH && cmd != UC_DISKS_TOOLS && cmd != UC_DISKS_COPIES && cmd != UC_DISKS_IMAGES && cmd != UC_DISKS_BACKUPS && !dk_is_tool(cmd)) { S.hidden = false; return true; }
     snprintf(U.want, sizeof U.want, "%s", drive ? drive : "");
     U.want_cmd = cmd == UC_DISKS ? 0 : cmd;
     if (!ui_disks_on(t)) {
@@ -2713,6 +2716,7 @@ void ui_disks_frame(void) {
     static bool started;
     ui_copies_frame();
     ui_images_frame();
+    dk_backup_frame();
     dk_clone_frame();
     dk_recover_frame();
     dk_wipe_frame();
@@ -2748,6 +2752,7 @@ void ui_disks_quit(void) {
     dk_wipe_quit();
     dk_recover_quit();                         /* it saves the map of a rescue */
     dk_clone_quit();                           /* before the snapshots of the images: it stops a clone at a safe place */
+    dk_backup_quit();
     ui_images_quit();
     if (S.job) disks_job_free(S.job, 30000);   /* a job in work stops at a safe place first */
     S.job = NULL;

@@ -1,4 +1,4 @@
-/* plat_http.h: a simple HTTPS GET (see plat_base.h). The cover art search of the player uses it (src/covers.c).
+/* plat_http.h: a simple HTTPS GET, and a POST of JSON for backup jobs (see plat_base.h). The cover art search of the player uses it (src/covers.c).
  * Windows: WinHTTP. The call blocks: use it on a worker thread only. */
 #ifndef CONQUEROR_PLAT_HTTP_H
 #define CONQUEROR_PLAT_HTTP_H

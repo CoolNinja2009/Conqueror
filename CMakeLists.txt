@@ -344,6 +344,7 @@ set(conqueror_ui_sources
     src/ui_disks_fix.c
     src/ui_disks_recover.c
     src/ui_disks_wipe.c
+    src/ui_disks_tasks.c
     src/ui_disks_saved.c
     src/ui_disks_edit.c
     src/ui_disks_watch.c
@@ -685,6 +686,7 @@ if(WIN32)
         add_dependencies(test_disks_read ConquerorAdmin DiskReader)
         add_dependencies(test_copy_jobs DiskReader)
         add_dependencies(test_disk_images DiskReader)
+        add_dependencies(test_disk_tasks DiskReader)
     endif()
     # The test also gives the arguments of the helper to the real engines (cmake/disks.cmake), for a disk that no PC has.
     set_tests_properties(disks_admin PROPERTIES TIMEOUT 300 ENVIRONMENT "CONQUEROR_TEST_ENGINES=${CMAKE_BINARY_DIR}/disks")

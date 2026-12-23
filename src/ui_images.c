@@ -45,6 +45,7 @@ typedef struct Job {
     DiskReadInfo i;
     bool paused, stop, keep;   /* keep: the sheet shows its end too */
     double started;
+    DkImageDone done; void *ctx;       /* a backup job waits for the end */
 } Job;
 
 typedef struct File { char *name; uint64_t size; int64_t time; char kind; bool on; } File;
@@ -314,6 +315,45 @@ static void make_start(void) {
     sheet_close();
     page_show();
 }
+/* The end of an image for a backup job. The job of this page goes first, because done can start the next one. */
+static void task_end_say(Job *j, bool good, const char *code, const char *say, const JsonNode *o) {
+    DkImageDone done = j->done;
+    void *ctx = j->ctx;
+    DiskRead *r = j->read;
+    char c[64], t[400];
+    snprintf(c, sizeof c, "%s", code);
+    snprintf(t, sizeof t, "%s", say);
+    j->read = NULL;
+    job_free(j);
+    done(ctx, good, c, t, o);
+    disk_read_free(r);                 /* o is a part of it */
+}
+bool dk_image_task(const ImageAsk *a, DkImageDone done, void *ctx) {
+    char file[2300], title[260], args[400];
+    if (!image_ask_target(a, file, sizeof file)) return false;
+    snprintf(title, sizeof title, "%.200s%s", a->name, image_format_end[a->format]);
+    Job *j = job_new(W_MAKE, title, file);
+    if (!j) return false;
+    j->ask = malloc(sizeof *j->ask);
+    if (!j->ask) { job_free(j); return false; }
+    *j->ask = *a;                      /* the caller frees its own disk */
+    j->ask->file = NULL;
+    j->ask->disk = disk_info_copy(a->disk);
+    if (!j->ask->disk) { job_free(j); return false; }
+    if (!dk_sample() && snapshots(j->ask, args, sizeof args, &j->volumes)) j->shadow = disk_read_start("shadow", NULL, NULL, args, true, plat_ui_owner(), app_wake);
+    if (!j->shadow && !make_begin(j)) { job_free(j); return false; }
+    j->done = done;
+    j->ctx = ctx;
+    return true;
+}
+static Job *task_job(void) { for (int i = 0; i < C.n; i++) if (C.job[i].done) return &C.job[i]; return NULL; }
+void dk_image_task_stop(void) {
+    Job *j = task_job();
+    if (!j) return;
+    j->stop = true;
+    if (j->read) disk_read_stop(j->read);
+}
+
 static void shadow_step(Job *j) {
     DiskReadInfo i;
     for (JsonNode *o; (o = disk_read_row(j->shadow)) != NULL; json_free(o)) {
@@ -332,6 +372,7 @@ static void shadow_step(Job *j) {
     if (j->stop) disk_read_stop(j->shadow);
     if (j->volumes <= 0 && i.state == DISK_READ_RUNNING) { if (!make_begin(j)) disk_read_stop(j->shadow); }
     else if (i.state >= DISK_READ_DONE) {
+        if (j->done) { task_end_say(j, false, i.state == DISK_READ_FAILED ? "shadow" : "stopped", i.state == DISK_READ_FAILED ? "Windows couldn't make a snapshot of the disk. Close other backup programs, then try again." : "Stopped. The earlier backups are still there.", NULL); return; }
         if (i.state == DISK_READ_FAILED) app_toast("%s", !strcmp(i.code, "cancelled") ? image_fail_text("cancelled", NULL) : "Windows couldn't make a snapshot of the disk. Close other backup programs, then try again.");
         job_free(j);
     }
@@ -369,6 +410,11 @@ static void job_end(Job *j) {
         case W_DETACH: snprintf(t, sizeof t, "Detached"); break;
     } else if (j->i.state == DISK_READ_STOPPED) snprintf(t, sizeof t, "Stopped. No file is left.");
     else snprintf(t, sizeof t, "%s", image_fail_text(j->i.code, j->i.message));
+    if (j->done) {
+        if (j->i.state == DISK_READ_DONE) recent_put(j->file, true);
+        task_end_say(j, good, j->i.state == DISK_READ_FAILED ? j->i.code : j->i.state == DISK_READ_STOPPED ? "stopped" : "", t, j->i.state == DISK_READ_DONE ? o : NULL);
+        return;
+    }
     if (S.kind == K_IMAGE && !strcmp(S.path, j->file)) {
         snprintf(S.result, sizeof S.result, "%s", t);
         S.good = good;
@@ -678,6 +724,11 @@ static void job_text(const Job *j, char *out, size_t cap) {
     if (j->i.rate) { fmt_size(a, sizeof a, j->i.rate); snprintf(left, sizeof left, "%s/s", a); dk_join(out, cap, left); }
     copy_left_text(j->i.left_ms, left, sizeof left);
     if (left[0]) dk_join(out, cap, left);
+}
+void dk_image_task_info(DiskReadInfo *i, char *line, size_t cap) {
+    Job *j = task_job();
+    memset(i, 0, sizeof *i);
+    if (j) { *i = j->i; job_text(j, line, cap); } else if (cap) line[0] = 0;
 }
 static void job_buttons(Job *j, int k) {
     if (j->work == W_MAKE && j->read && ui_button(BARE_IDI("im_pause", (uint32_t)k), j->paused ? IC_PLAY : 0xE769, j->paused ? "Continue" : "Pause", true, false).clicked) {

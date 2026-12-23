@@ -133,6 +133,8 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   a map of files, the file in a sector, a surface scan, a speed test, self-tests, a check of the file system, system events and reports (text, HTML, JSON).
   The page Copy (`:disks copies`) copies, moves or mirrors files with a check of each file by its hash, to one or more targets, with pause and a continue
   after a restart. It also copies camera cards into a folder for each date, and makes and checks hash files. "Copy with a check" is in the right-click menu.
+  The page Backup (`:disks backups`) has jobs that save files or a disk each day, week or month, or when a drive connects, with rules for old backups, a password and a check.
+  It shows each backup as folders, what changed, and all versions of a file, and gives files back. `:disks run <name>` and `Conqueror.exe --job <name>` start a job.
   The page Images (`:disks images`) saves a disk or a partition as one file (Conqueror image, VHDX, VHD or raw), also while Windows runs, shows its files, copies
   single files from it, checks and converts it. It makes virtual disks and ISO files. "Open image" is in the right-click menu of an image file.
   Clone (`:disks clone`, `:disks clonepart`) copies a disk or a partition to one or more disks, with new sizes and a check. An image goes back to a disk with Restore. `:disks compare` compares two disks.
@@ -221,7 +223,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 
 | File | Job |
 |---|---|
-| `main.c` | The window, the frame loop, global shortcuts and the command line (`Conqueror [folder]`, `--disks` opens the Disks view) |
+| `main.c` | The window, the frame loop, global shortcuts and the command line (`Conqueror [folder]`, `--disks` opens the Disks view, `--job <name>` starts a backup job) |
 | `app.h` | The shared app state (`App`, `Tab`) that all `ui_*.c` files use |
 | `theme.c`, `theme.h` | The theme format: the lists of colours, sizes and parts, parse, write and contrast (`tests/test_theme.c`) |
 | `ui_theme.c`, `themes/`, `cmake/themes.cmake` | Built-in and own themes, the start guard, the `:appearance` commands and the Appearance page of Settings |
@@ -359,6 +361,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `disks_read.c`, `disks_read.h` | Reads of disks (`disk_read_start`): one session with rights, one without, one for the copies, one for the images and (Linux) one with the disk writer, shared by all reads and changes (`docs/notes/disks-read-protocol.md`, `tests/test_disks_read.c`) |
 | `copy_jobs.c`, `copy_jobs.h` | The model of a copy with a check: the request, the jobs, the plan, the end, the texts (`docs/notes/disks-copy-protocol.md`, `tests/test_copy_jobs.c`) |
 | `ui_copies.c` | The page Copy: the sheets, the copies in work (also in the transfer panel), the removes of a mirror, hash files |
+| `disk_tasks.c`, `disk_tasks.h` | The model of saved backup jobs: the checks, the schedule, the requests, the file `backups.json`, import and export (`tests/test_disk_tasks.c`) |
+| `ui_disks_tasks.c` | The page Backup: the jobs, their sheet, the runs by schedule, the list of backups with their files, versions and changes, and the restore |
 | `disk_images.c`, `disk_images.h` | The model of images and virtual disks: the request, the formats, the facts, the recent images (`docs/notes/disks-image-protocol.md`, `tests/test_disk_images.c`) |
 | `ui_images.c` | The page Images: a new image, the partitions and files of an image, check, convert, virtual disks and ISO files |
 | `disk_write.c`, `disk_write.h` | The model of a clone, a restore and a comparison: targets, the layout with new sizes, the request, the plan, the end (`tests/test_disk_write.c`) |

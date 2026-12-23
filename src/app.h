@@ -1119,6 +1119,9 @@ bool ui_disks_busy(void);                       /* a change of a disk is in work
 void ui_disks_window_close(void);               /* asks "Stop and continue later" or "Keep working" */
 void ui_disks_quit(void);
 
+/* ui_disks_tasks.c: backup jobs */
+bool ui_backup_run(const char *name);                              /* starts the job now. A job erases nothing, so a rule can do it */
+
 /* ui_images.c: images, virtual disks and ISO files (the page Images of the Disks view) */
 void ui_image_cmd(int cmd, const wchar_t *path);                   /* UC_DISKS_IMAGE, UC_DISKS_IMAGE_OPEN, UC_DISKS_VDISK or UC_DISKS_ISO */
 bool ui_is_media(const wchar_t *path);                             /* an ISO or a raw image that a start stick can take */

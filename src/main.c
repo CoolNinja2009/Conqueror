@@ -449,6 +449,7 @@ static bool saving;                 /* settings_load: off for a run whose look w
 /* The last session's tabs (when that's on), then the start location from the command line as the active tab: a
  * folder, or a file's folder with the file selected. Home when there's neither. */
 static double precise_ms(void);
+static char want_job[200];          /* --job "<name>": starts this backup job with the first frame */
 static bool want_disks;             /* --disks: open the Disks view with the first frame (the rescue stick starts so) */
 static double want_front_until;   /* --fm: bring the window to the front once it is on the screen (until this time) */
 
@@ -510,7 +511,8 @@ static bool open_start(void) {
         }
     }
     want_disks = argv && argc == 2 && !wcscmp(argv[1], L"--disks");
-    int first = desk || want_disks ? 2 : 1;       /* the argument that is a path */
+    if (argv && argc == 3 && !wcscmp(argv[1], L"--job")) { u8_from_w(want_job, sizeof want_job, argv[2], -1); want_disks = true; }
+    int first = want_job[0] ? 3 : desk || want_disks ? 2 : 1;       /* the argument that is a path */
     bool plain = !want_disks && !(argv && argc > first);
     int restored = saving ? session_load() : 0;   /* a forced-look capture run neither restores nor saves tabs */
     bool opened = false;
@@ -943,7 +945,8 @@ static void frame(void) {
     ui_clean_frame();               /* the end of a run of ravager.exe (the Undo record of a clean), the feedback jobs */
     static bool fm_started;         /* the default file manager helper (ui_fm.c), once */
     if (!fm_started) { fm_started = true; ui_fm_start(); }
-    if (want_disks) { want_disks = false; ui_cmd(UC_DISKS, active_tab()); }
+    if (want_disks) { want_disks = false; ui_cmd(want_job[0] ? UC_DISKS_BACKUPS : UC_DISKS, active_tab()); }
+    if (want_job[0]) { ui_backup_run(want_job); want_job[0] = 0; }
     if (ui_fm_tick()) want_front_until = precise_ms() + 2000;   /* a late "Show in folder" item came */
     /* the close of the window asks first: the edit of the video editor, then the documents (ui_coder.c) */
     bare_window_guard_close(ui_coder_unsaved() > 0 || ui_vedit_dirty() || ui_vedit_exporting() || ui_disks_busy());

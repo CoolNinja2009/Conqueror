@@ -704,6 +704,12 @@ static const CmdDef table[] = {
     { UC_DISKS_ISO, "disks", "iso", "New ISO file\xE2\x80\xA6",
       "Makes an ISO file from a folder, or from a CD or DVD.", "", IC_FOLDER, 0, { { "folder", CMD_ARG_PATH, true, false, NULL } }, 1 },
 
+    /* backup jobs (ui_disks_tasks.c) */
+    { UC_DISKS_BACKUPS, "disks", "backups", "Backups",
+      "Shows the backup jobs of your files and disks, and gives back files from a backup.", "", 0xE823, 0, { { 0 } }, 0 },
+    { UC_DISKS_RUN, "disks", "run", "Start a backup job",
+      "Starts a backup job by its name, for example from a rule.", "", 0xE768, CMD_IN_RULES | CMD_NO_PALETTE, { { "name", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+
     /* copies with a check of each file (ui_copies.c) */
     { UC_DISKS_COPIES, "disks", "copies", "Copies with a check",
       "Shows the copies that run, that wait and that are finished.", "", IC_COPY, 0, { { 0 } }, 0 },
@@ -1388,13 +1394,14 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_DISKS_SECTOR: case UC_DISKS_STARTS: case UC_DISKS_POOLS: case UC_DISKS_PROGRAMS: case UC_DISKS_LARGEST: case UC_DISKS_CLEAN: case UC_DISKS_SCAN: case UC_DISKS_SPEED:
     case UC_DISKS_VALUES: case UC_DISKS_SELFTEST: case UC_DISKS_CHECK: case UC_DISKS_EVENTS: case UC_DISKS_REPORT: case UC_DISKS_HISTORY: case UC_DISKS_LOG: case UC_DISKS_PLANNED:
     case UC_DISKS_TRIM: case UC_DISKS_STATE: case UC_DISKS_FOLDER: case UC_DISKS_LEVELS: case UC_DISKS_PARK: case UC_DISKS_DEFRAG: case UC_DISKS_CACHE: case UC_DISKS_COMPRESS: case UC_DISKS_KEEPS: case UC_DISKS_DEVDRIVE: case UC_DISKS_VALUES_EDIT: case UC_DISKS_SERIAL: case UC_DISKS_FAT32:
-    case UC_DISKS_WIPE_SPACE: case UC_DISKS_RECOVER: case UC_DISKS_RESCUE: case UC_DISKS_FIX: case UC_DISKS_ERASE: case UC_DISKS_CLEAR: case UC_DISKS_LAYOUT: case UC_DISKS_MOVE: case UC_DISKS_SPLIT: case UC_DISKS_MERGE: case UC_DISKS_REPAIR: case UC_DISKS_CLUSTER: case UC_DISKS_CONVERT_FS: case UC_DISKS_CONVERT: case UC_DISKS_COPIES: case UC_DISKS_IMAGES: {
+    case UC_DISKS_WIPE_SPACE: case UC_DISKS_RECOVER: case UC_DISKS_RESCUE: case UC_DISKS_FIX: case UC_DISKS_ERASE: case UC_DISKS_CLEAR: case UC_DISKS_LAYOUT: case UC_DISKS_MOVE: case UC_DISKS_SPLIT: case UC_DISKS_MERGE: case UC_DISKS_REPAIR: case UC_DISKS_CLUSTER: case UC_DISKS_CONVERT_FS: case UC_DISKS_CONVERT: case UC_DISKS_COPIES: case UC_DISKS_IMAGES: case UC_DISKS_BACKUPS: {
         char drive[ADDR_MAX * 3] = "";
         if (paths && n == 1) u8_from_w(drive, sizeof drive, paths[0], -1);
         else if (argc > 0) snprintf(drive, sizeof drive, "%s", argv[0]);
         ok = ui_disks_run((int)id, t, drive[0] ? drive : NULL);
         break;
     }
+    case UC_DISKS_RUN: ok = argc > 0 && ui_backup_run(argv[0]); break;
     case UC_DISKS_GUIDE: ok = argc > 0 && ui_disks_guide(t, argv[0]); break;
     case UC_DISKS_COPY: case UC_DISKS_CARD: case UC_DISKS_MIRROR: {
         const wchar_t *one[1] = { folder };

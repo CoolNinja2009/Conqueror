@@ -5,8 +5,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "disk_images.h"
 #include "disk_tasks.h"
+#include "disks_read.h"
+#include "plat/plat_disks.h"
+#include "plat/plat_sync.h"
 #include "plat/plat_time.h"
+#include "util.h"
 
 #define CHECK_INT(a, b) CHECK((long long)(a) == (long long)(b))
 #define CHECK_STR(a, b) do { const char *a_ = (a), *b_ = (b); if (!a_ || !b_ || strcmp(a_, b_)) printf("  got  %s\n  want %s\n", a_ ? a_ : "NULL", b_ ? b_ : "NULL"); CHECK(a_ && b_ && !strcmp(a_, b_)); } while (0)
@@ -241,7 +246,10 @@ TEST(texts) {
     CHECK(!strncmp(s, "Monday to Friday at ", 20));
     t.keep = (TaskKeep){ 5, 0, 1, 12, 0 };
     task_keep_text(&t, s, sizeof s);
-    CHECK_STR(s, "Keeps the last 5, and one for each of 1 week, and one for each of 12 months");
+    CHECK_STR(s, "Keeps the last 5, and one for each of 1 week and 12 months");
+    t.keep = (TaskKeep){ 0, 7, 4, 3, 1 };
+    task_keep_text(&t, s, sizeof s);
+    CHECK_STR(s, "Keeps one for each of 7 days, 4 weeks, 3 months and 1 year");
     t.keep = (TaskKeep){ 0 };
     task_keep_text(&t, s, sizeof s);
     CHECK_STR(s, "Keeps all backups");
@@ -251,7 +259,87 @@ TEST(texts) {
     task_free(&t);
 }
 
+/* The real ConquerorDisk takes the requests of a job. */
+static DiskReadInfo info;
+static char rows[4000];
+static DiskRead *go(const char *op, char *args) {
+    DiskRead *r = args ? !strncmp(op, "backup_", 7) ? disk_copy_start(op, args, NULL) : disk_image_start(op, args, NULL) : NULL;
+    CHECK(r != NULL);
+    free(args);
+    rows[0] = 0;
+    for (int i = 0; r && i < 6000; i++) {
+        for (JsonNode *o; (o = disk_read_row(r)) != NULL; json_free(o)) {
+            const char *n = json_get_str(o, "name"), *v = json_get_str(o, "version");
+            size_t k = strlen(rows);
+            snprintf(rows + k, sizeof rows - k, "%s|%s;", n ? n : "", v ? v : "");
+        }
+        disk_read_info(r, &info);
+        if (info.state >= DISK_READ_DONE) break;
+        plat_sleep(10);
+    }
+    if (r && info.state != DISK_READ_DONE) printf("  %s: %s, %s\n", op, info.code, info.message);
+    CHECK(r && info.state == DISK_READ_DONE);
+    return r;
+}
+TEST(real_engine) {
+    if (!disks_can_read(false)) { printf("  no ConquerorDisk\n"); return; }
+    wchar_t p[MAX_PATH * 2];
+    fx_dir(L"state");
+    fx_path(p, L"state");
+    SetEnvironmentVariableW(L"CONQUEROR_STATE_DIR", p);
+    fx_dir(L"from"); fx_dir(L"to");
+    fx_file(L"from" FX_SEP L"one.txt", "one");
+    fx_file(L"from" FX_SEP L"two.tmp", "two");
+    DiskTask t;
+    task_init(&t, TASK_FILES, "00000000000000aa", 1);
+    snprintf(t.name, sizeof t.name, "Fixture");
+    snprintf(t.leave, sizeof t.leave, "*.tmp");
+    fx_path(p, L"from");
+    char *s = u8_dup_w(p);
+    task_source(&t, s);
+    free(s);
+    fx_path(p, L"to");
+    s = u8_dup_w(p);
+    snprintf(t.to, sizeof t.to, "%s", s);
+    free(s);
+    char first[80] = "";
+    for (int i = 0; i < 3; i++) {
+        DiskRead *r = go("backup_run", task_args(&t, "pass \"1\""));
+        if (!r) return;
+        task_end(&t, disk_read_result(r), 1000 + i);
+        CHECK(t.result == TASK_GOOD);
+        const char *v = json_get_str(disk_read_result(r), "version");
+        if (!i) snprintf(first, sizeof first, "%s", v ? v : "");
+        disk_read_free(r);
+        fx_file(L"from" FX_SEP L"one.txt", i ? "three" : "changed");
+    }
+    char folder[2300], *q = task_folder(&t, folder, sizeof folder) ? image_quote(folder) : NULL, *a = malloc(strlen(q) + 200);
+    sprintf(a, "{\"store\":%s,\"password\":\"pass \\\"1\\\"\"}", q);
+    disk_read_free(go("backup_list", a));
+    CHECK(strstr(rows, first) != NULL);
+    t.keep = (TaskKeep){ 1, 0, 0, 0, 0 };
+    disk_read_free(go("backup_prune", task_prune_args(&t, "pass \"1\"", NULL, 0)));
+    a = malloc(strlen(q) + 200);
+    sprintf(a, "{\"store\":%s,\"password\":\"pass \\\"1\\\"\"}", q);
+    disk_read_free(go("backup_list", a));
+    CHECK(rows[0] && !strstr(rows, first) && !strstr(strchr(rows, ';') + 1, ";"));      /* only the newest one is there */
+    free(q);
+    /* the rules for images, in a folder with one image of a file */
+    fx_file(L"to" FX_SEP L"Fixture" FX_SEP L"disk.img", "0123456789");
+    t.kind = TASK_IMAGE;
+    t.keep = (TaskKeep){ 2, 0, 1, 0, 0 };
+    task_checked(&t, "00000000-0000-0000-0000-000000000001");
+    DiskRead *r = go("image_prune_plan", task_prune_args(&t, NULL, NULL, 60));
+    const char *plan = r ? json_get_str(disk_read_result(r), "plan") : NULL;
+    CHECK(plan && plan[0]);
+    if (plan) disk_read_free(go("image_prune", task_prune_args(&t, NULL, plan, 60)));
+    disk_read_free(r);
+    task_free(&t);
+    disks_session_end(5000);
+}
+
 int main(void) {
+    fx_begin(L"disk-tasks");
     RUN(checks);
     RUN(schedule);
     RUN(requests);
@@ -259,5 +347,7 @@ int main(void) {
     RUN(list);
     RUN(disks);
     RUN(texts);
+    RUN(real_engine);
+    fx_end();
     return TEST_EXIT();
 }

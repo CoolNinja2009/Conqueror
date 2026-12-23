@@ -177,6 +177,37 @@ static uint32_t sample_copy(Lines *l, const char *op, const char *args) {
 }
 
 /* The images (docs/notes/disks-image-protocol.md) */
+static uint32_t sample_backup(Lines *l, const char *op, const char *args) {
+    if (!strcmp(op, "backup_list")) {
+        for (int i = 0; i < 14; i++) line(l, "{\"event\":\"row\",\"version\":\"%08d-a\",\"made\":%lld,\"files\":%d,\"bytes\":%lld,\"new_bytes\":%d,\"failed\":%d,\"complete\":%s,\"damaged\":%s}", 40 - i, 1798050000000ll - i * 86400000ll,
+            18204 - i * 13, 96400000000ll - i * 80000000ll, 20000000 + (int)(rnd() % 90000000) * 3, i == 3 ? 2 : 0, i == 3 ? "false" : "true", i == 9 ? "true" : "false");
+        line(l, "{\"event\":\"done\",\"count\":14}");
+    } else if (!strcmp(op, "backup_browse")) {
+        bool top = args && strstr(args, "\"path\":null");
+        static const char *const n[] = { "Letters", "House", "Taxes 2026", "Budget.xlsx", "Garden plan.pdf", "Letter to Sam.docx", "Notes.txt", "Recipes.docx" };
+        if (top) for (int i = 0; i < 2; i++) line(l, "{\"event\":\"row\",\"name\":\"%s\",\"path\":\"%s\",\"kind\":\"folder\",\"size\":0,\"time\":1797000000000}", i ? "Pictures" : "Documents", i ? "Pictures" : "Documents");
+        else for (int i = 0; i < 8; i++) line(l, "{\"event\":\"row\",\"name\":\"%s\",\"path\":\"Documents\\\\%s\",\"kind\":\"%s\",\"size\":%d,\"time\":%lld}", n[i], n[i], i < 3 ? "folder" : "file", i < 3 ? 0 : (int)(rnd() % 9000000), 1797000000000ll - i * 700000000ll);
+        line(l, "{\"event\":\"done\",\"total\":%d}", top ? 2 : 8);
+    } else if (!strcmp(op, "backup_versions")) {
+        for (int i = 0; i < 5; i++) line(l, "{\"event\":\"row\",\"version\":\"%08d-a\",\"made\":%lld,\"kind\":\"file\",\"size\":%d,\"state\":\"%s\"}", 40 - i * 3, 1798050000000ll - i * 3 * 86400000ll, 84000 - i * 2100, i == 4 ? "new" : i == 2 ? "deleted" : "changed");
+        line(l, "{\"event\":\"done\",\"count\":5}");
+    } else if (!strcmp(op, "backup_diff")) {
+        static const char *const f[] = { "Budget.xlsx", "Notes.txt", "Letters\\\\Rent.docx", "House\\\\Offer 2.pdf", "House\\\\Offer 1.pdf" }, *const s[] = { "changed", "changed", "new", "new", "deleted" };
+        for (int i = 0; i < 5; i++) line(l, "{\"event\":\"row\",\"path\":\"Documents\\\\%s\",\"state\":\"%s\",\"kind\":\"file\",\"size\":%d,\"time\":1798000000000}", f[i], s[i], (int)(rnd() % 900000));
+        line(l, "{\"event\":\"done\",\"total\":5}");
+    } else if (!strcmp(op, "backup_restore")) {
+        for (int i = 0; i < 20; i++) line(l, "{\"event\":\"progress\",\"phase\":\"copy\",\"done\":%d,\"total\":200000000,\"rate\":210000000,\"left_ms\":1000}", i * 10000000);
+        line(l, "{\"event\":\"done\",\"files\":12,\"failed\":0,\"complete\":true}");
+        return 60;
+    } else if (!strcmp(op, "backup_prune")) line(l, "{\"event\":\"done\",\"deleted\":[],\"kept\":14}");
+    else if (!strcmp(op, "backup_check")) line(l, "{\"event\":\"done\",\"result\":\"ok\",\"versions\":14}");
+    else {
+        for (int i = 0; i < 200; i++) line(l, "{\"event\":\"progress\",\"phase\":\"%s\",\"done\":%llu,\"total\":96400000000,\"rate\":%u,\"left_ms\":%d}", i < 8 ? "scan" : i > 150 ? "check" : "copy", (unsigned long long)i * 480000000, 410000000 + rnd() % 90000000, (200 - i) * 1200);
+        line(l, "{\"event\":\"done\",\"version\":\"00000041-a\",\"files\":18210,\"new_bytes\":31000000,\"failed\":0,\"complete\":true}");
+        return 100;
+    }
+    return 1;
+}
 static uint32_t sample_image(Lines *l, const char *op, const char *args) {
     bool iso = args && strstr(args, ".iso"), vhd = args && strstr(args, ".vhdx");
     if (!strcmp(op, "image_info")) {
@@ -202,7 +233,8 @@ static uint32_t sample_image(Lines *l, const char *op, const char *args) {
 DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, void (*wake)(void)) {
     Lines l = { 0 };
     uint32_t ms = 1;
-    if (!strncmp(op, "copy_", 5) || !strncmp(op, "hash_", 5)) ms = sample_copy(&l, op, args);
+    if (!strncmp(op, "backup_", 7)) ms = sample_backup(&l, op, args);
+    else if (!strncmp(op, "copy_", 5) || !strncmp(op, "hash_", 5)) ms = sample_copy(&l, op, args);
     else if (!strncmp(op, "image_", 6) || !strncmp(op, "vdisk_", 6) || !strncmp(op, "iso_", 4)) ms = sample_image(&l, op, args);
     else if (!strcmp(op, "media_info")) {
         bool win = args && strstr(args, "Win"), pi = args && strstr(args, "rasp");
