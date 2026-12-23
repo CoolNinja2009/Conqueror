@@ -1018,7 +1018,7 @@ void ui_header(void) {
                     bare_box(.width = 8);
                     ui_git_branch(t, true);
                 }
-                if (!app.editing && app.win.x >= 900) {     /* Liquid has no status line: "Vibecoder 71%" is here */
+                if (!app.editing && app.win.x >= 900 && !tight) {     /* Liquid has no status line: "Vibecoder 71%" is here */
                     bare_box(.width = BARE_GROW);
                     ui_persona_chip();
                 }

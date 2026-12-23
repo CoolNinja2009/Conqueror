@@ -279,7 +279,7 @@ void ui_persona_sheet(void) {
                .a11y = { .role = BARE_ROLE_DIALOG, .label = "What you are" }, .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110)) {
         bare_column(.id = BARE_ID("persona_sheet"), .width = 620, .padding = 22, .gap = 12, .radius = L.liquid ? 26.0f : 8.0f,
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1,
-                    .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+                    .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             bare_row(.gap = 10, .align = BARE_CENTER) {
                 ui_icon(IC_PERSON, 18, L.accent);
                 bare_text("What you are", .font = app.font, .size = 17, .weight = BARE_SEMIBOLD, .color = L.text, .shadow = L.text_shadow);
