@@ -380,7 +380,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_rules.c` | Rule runs, the dry run sheet and the Rules sheet (also the runs of plugin commands), and the weekly clean rule file (`ui_rules_new_clean`) |
 | `plugins.c`, `ui_plugins.c` | Plugins: manifest, digest, signature and trust; their commands, columns, previews, sidebar and review sheet |
 | `tools/make_media_fixture.py` | Makes a disposable folder of films, series and music, and a watch history for captures (`--history <state folder>`) |
-| `tools/test_stale_list.py` | Goes from a folder with groups to Home and opens a menu there, on a hidden desktop. Gives the address of a crash |
+| `tools/test_stale_list.py` | Runs the app on a hidden desktop: Home after a folder with groups, and `:tab close` in Liquid. Gives the address of a crash |
 | `tools/test_picker.ps1` | Exercises file picker modes, prompts and return values in a disposable directory |
 | `tools/sign_plugin.ps1` | Makes a signing key and signs a plugin (`plugin.sig`) |
 
