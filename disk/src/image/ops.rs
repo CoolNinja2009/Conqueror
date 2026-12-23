@@ -397,6 +397,14 @@ fn list(job: &Job) -> Result<Value, Fail> {
 
 fn extract(job: &Job) -> Result<Value, Fail> {
     job.only(&["image", "part", "items", "folder", "conflict"])?;
+    let (items, folder, keep_both) = extract_args(job)?;
+    let (spec, image) = image(job)?;
+    let v = browse::open(job, &spec, image, job.num("part", 0)?)?;
+    browse::extract(job, &v, &items, &folder, keep_both)
+}
+
+/// The members `items`, `folder` and `conflict` of a copy.
+fn extract_args(job: &Job) -> Result<(Vec<String>, PathBuf, bool), Fail> {
     let items: Option<Vec<String>> = job.args.get("items").and_then(Value::as_array).and_then(|a| a.iter().map(|v| v.as_str().map(str::to_string)).collect());
     let items = items.filter(|i| !i.is_empty()).ok_or_else(|| Fail::protocol("items is not a list of paths."))?;
     let folder = absolute(job.args.get("folder").and_then(Value::as_str))?;
@@ -405,8 +413,43 @@ fn extract(job: &Job) -> Result<Value, Fail> {
         "keep_both" => true,
         _ => return Err(Fail::protocol("conflict is \"skip\" or \"keep_both\".")),
     };
-    let (spec, image) = image(job)?;
-    let v = browse::open(job, &spec, image, job.num("part", 0)?)?;
+    Ok((items, folder, keep_both))
+}
+
+/// The file system of the partition of a request on a disk.
+fn disk_volume(job: &Job, fresh: bool) -> Result<browse::Volume, Fail> {
+    let (dev, part) = job.open_part()?;
+    let d = job.disk()?;
+    let key = d.image.as_ref().map_or_else(|| format!("{}|{}|{}|{}", d.number, d.path, d.serial, d.size), |i| i.0.clone());
+    browse::open_part(job, dev, key, part.start, fresh)
+}
+
+/// `fs_list`: one folder of a partition of a disk. The first page of the top folder reads the file system again.
+pub fn fs_list(job: &Job) -> Result<Value, Fail> {
+    job.only(&["folder", "from", "count"])?;
+    let folder = job.args.get("folder").and_then(Value::as_str).unwrap_or("");
+    let from = job.num("from", 0)?;
+    let v = disk_volume(job, from == 0 && folder.trim_matches('/').is_empty())?;
+    browse::list(job, &v, folder, from, job.num("count", 1000)?)
+}
+
+/// `fs_extract`: copies files of a partition of a disk into a folder of another disk.
+pub fn fs_extract(job: &Job) -> Result<Value, Fail> {
+    job.only(&["items", "folder", "conflict"])?;
+    let (items, folder, keep_both) = extract_args(job)?;
+    let folder = std::fs::canonicalize(folder).map_err(|_| Fail::protocol("The target folder isn't there."))?;
+    let d = job.disk()?;
+    if d.image.is_none() {
+        crate::rescue::target::refuse_same_disk(&folder, d).map_err(|e| {
+            if e.text.starts_with("The image") {
+                Fail::new(e.code, "The files would be on the disk that Conqueror copies them from. Choose a folder on another disk.")
+            } else {
+                e
+            }
+        })?;
+    }
+    // the places of the content must be the ones of now
+    let v = disk_volume(job, true)?;
     browse::extract(job, &v, &items, &folder, keep_both)
 }
 

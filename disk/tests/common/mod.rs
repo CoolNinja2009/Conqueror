@@ -1,10 +1,14 @@
 //! Builders of small disk images from the on-disk formats, and helpers for the tests.
 #![allow(dead_code)]
+pub mod apfs;
+pub mod btrfs;
 pub mod exfat;
 pub mod ext;
 pub mod fat;
+pub mod hfsplus;
 pub mod ntfs;
 pub mod parts;
+pub mod xfs;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -236,6 +240,11 @@ impl Drop for TempImage {
 
 /// Changes random bytes in the structures, many times, and reads all. No panic, and no read takes long.
 pub fn hostile(image: &Image, seed: u64, rounds: u32, one: fn(Arc<Patched>)) {
+    hostile_with(image, seed, rounds, one, |_| {});
+}
+
+/// As `hostile`. `fix` changes the damaged image before the read, for example to make the checksums right again.
+pub fn hostile_with(image: &Image, seed: u64, rounds: u32, one: fn(Arc<Patched>), fix: fn(&mut Patched)) {
     let base = Arc::new(image.data.clone());
     let meta = image.meta.clone();
     let total: u64 = meta.iter().map(|m| m.1).sum();
@@ -265,7 +274,9 @@ pub fn hostile(image: &Image, seed: u64, rounds: u32, one: fn(Arc<Patched>)) {
             }
             patches.retain(|at, _| *at < base.len() as u64);
             tell.send(Some(round)).unwrap();
-            one(Arc::new(Patched { base: base.clone(), patches, sector: 512 }));
+            let mut damaged = Patched { base: base.clone(), patches, sector: 512 };
+            fix(&mut damaged);
+            one(Arc::new(damaged));
         }
         tell.send(None).unwrap();
     });

@@ -140,7 +140,8 @@ impl Content {
     pub fn of(dev: Arc<dyn Dev>, wanted: &Wanted) -> Result<Content, Fail> {
         let source = dev.size();
         let sector = u64::from(dev.sector().max(1));
-        let system = fs::open(dev.clone()).ok();
+        // a reader that only lists does not decide what a clone leaves out: its file system is as an unknown one
+        let system = fs::open(dev.clone()).ok().filter(|s| !s.kind().list_only());
         let kind = system.as_ref().map(|s| s.kind());
         // the volume: the bytes that the file system says it has
         let volume = match kind {

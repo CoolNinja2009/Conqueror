@@ -149,6 +149,51 @@ pub struct Volume {
     pub fs: &'static str,
 }
 
+/// Reads all names of a file system.
+fn entries(job: &Job, reader: &Reader, name: &str) -> Result<Vec<Entry>, Fail> {
+    Ok(match reader {
+        Reader::Disc(d) => udf::read_any(&**d, &mut || job.alive())?.0.entries,
+        Reader::Fs(f) => {
+            let mut list = Vec::new();
+            let ntfs = name == "ntfs";
+            f.walk_names(&mut |_, _| job.alive(), &mut |e| {
+                // a named stream of NTFS is not a file of its own
+                if ntfs && name_of(&e.path).contains(':') {
+                    return Ok(());
+                }
+                if list.len() >= 1 << 22 {
+                    return Err(Fail::new("too_large", "This file system has too many files to show."));
+                }
+                list.push(e);
+                Ok(())
+            })?;
+            list
+        }
+    })
+}
+
+/// The reader and the tree of the last request, or a new read when `fresh` or the key is different.
+fn volume(job: &Job, reader: Reader, name: &'static str, key: Key, fresh: bool) -> Result<Volume, Fail> {
+    let cached = LAST.lock().unwrap_or_else(|p| p.into_inner()).as_ref().filter(|c| !fresh && c.0 == key).map(|c| c.1.clone());
+    let tree = match cached {
+        Some(t) => t,
+        None => {
+            let t = Arc::new(Tree::new(entries(job, &reader, name)?));
+            *LAST.lock().unwrap_or_else(|p| p.into_inner()) = Some((key, t.clone()));
+            t
+        }
+    };
+    Ok(Volume { reader, tree, fs: name })
+}
+
+/// The file system of a partition of a disk. `disk` names the disk and the place of the partition.
+pub fn open_part(job: &Job, dev: Arc<dyn Dev>, disk: String, start: u64, fresh: bool) -> Result<Volume, Fail> {
+    let length = dev.size();
+    let f = filesystem::open(dev)?;
+    let name = f.kind().name();
+    volume(job, Reader::Fs(f), name, (PathBuf::from(disk), length, None, start), fresh)
+}
+
 pub fn open(job: &Job, spec: &Spec, image: Shared, part: u64) -> Result<Volume, Fail> {
     let format = image.info().format;
     let dev: Arc<dyn Dev> = super::make::Source::image(image).dev_of();
@@ -162,36 +207,16 @@ pub fn open(job: &Job, spec: &Spec, image: Shared, part: u64) -> Result<Volume, 
         (Reader::Fs(f), name)
     };
     let meta = fs::metadata(&spec.path)?;
-    let key = (spec.path.clone(), meta.len(), meta.modified().ok(), part);
-    let cached = LAST.lock().unwrap_or_else(|p| p.into_inner()).as_ref().filter(|c| c.0 == key).map(|c| c.1.clone());
-    let tree = match cached {
-        Some(t) => t,
-        None => {
-            let entries = match &reader {
-                Reader::Disc(d) => udf::read_any(&**d, &mut || job.alive())?.0.entries,
-                Reader::Fs(f) => {
-                    let mut list = Vec::new();
-                    let ntfs = name == "ntfs";
-                    f.walk_names(&mut |_, _| job.alive(), &mut |e| {
-                        // a named stream of NTFS is not a file of its own
-                        if ntfs && name_of(&e.path).contains(':') {
-                            return Ok(());
-                        }
-                        if list.len() >= 1 << 22 {
-                            return Err(Fail::new("too_large", "This file system has too many files to show."));
-                        }
-                        list.push(e);
-                        Ok(())
-                    })?;
-                    list
-                }
-            };
-            let t = Arc::new(Tree::new(entries));
-            *LAST.lock().unwrap_or_else(|p| p.into_inner()) = Some((key, t.clone()));
-            t
+    volume(job, reader, name, (spec.path.clone(), meta.len(), meta.modified().ok(), part), false)
+}
+
+impl Volume {
+    fn note(&self) -> Option<&'static str> {
+        match &self.reader {
+            Reader::Fs(f) => f.note(),
+            Reader::Disc(_) => None,
         }
-    };
-    Ok(Volume { reader, tree, fs: name })
+    }
 }
 
 /// A text of a row, short enough for one line of the protocol.
@@ -208,7 +233,11 @@ pub fn list(job: &Job, v: &Volume, folder: &str, from: u64, count: u64) -> Resul
         let kind = if e.folder { "folder" } else if e.link { "link" } else if e.other { "other" } else { "file" };
         job.row(json!({"name": short(name_of(&e.path)), "kind": kind, "size": e.size, "time": e.modified.map(|t| t.saturating_mul(1000)), "attributes": e.attributes, "file": e.id}));
     }
-    Ok(json!({"total": list.len(), "fs": v.fs}))
+    let mut done = json!({"total": list.len(), "fs": v.fs});
+    if let Some(note) = v.note() {
+        done["note"] = json!(note);
+    }
+    Ok(done)
 }
 
 /// A name that the target folder can take: no `..`, no separator, no drive, no stream and no reserved name.

@@ -34,6 +34,8 @@ fn operation(name: &str) -> Option<Run> {
     let run: fn(&Job) -> Result<Value, Fail> = match name {
         "facts" => crate::facts::run,
         "identify" => crate::ident::run,
+        "fs_list" => crate::image::ops::fs_list,
+        "fs_extract" => crate::image::ops::fs_extract,
         "table" => crate::table::run,
         "boot" => crate::boot::run,
         "sectors" => crate::sectors::run,

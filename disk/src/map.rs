@@ -213,12 +213,17 @@ fn who_in(job: &Job, system: &dyn FileSystem, base: u64, ranges: &[(u64, u64)], 
     let layout = system.layout();
     let wanted = merge(ranges.clone());
     let mut used = vec![(0, layout.first)];
-    system.used(&mut |at, n| {
+    let read = system.used(&mut |at, n| {
         job.alive()?;
         let a = layout.first + at * layout.cluster_size;
         used.extend(inside(&wanted, a, a + n * layout.cluster_size));
         Ok(())
-    })?;
+    });
+    match read {
+        // no map of free space: what is not of a file belongs to the file system
+        Err(e) if e.code == "unsupported" => used.extend(wanted.iter().copied()),
+        other => other?,
+    }
     let used = merge(used);
     let mut covered: Vec<(u64, u64)> = Vec::new();
     let mut hits = 0usize;
