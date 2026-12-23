@@ -2,6 +2,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use super::convert::Made;
 use super::ntfs_fit;
 use crate::dev::{read_bytes, Dev};
 use crate::fs::{self, u16le, u32le, u64le, Kind};
@@ -34,6 +35,8 @@ pub struct Content {
     pub held_pieces: Vec<Piece>,
     /// New bytes by their offset in the target partition.
     pub patches: BTreeMap<u64, Vec<u8>>,
+    /// `dev` is a volume that the program makes.
+    pub made: Option<Arc<Made>>,
 }
 
 pub struct Wanted {
@@ -176,7 +179,7 @@ impl Content {
             }
             _ => volume,
         };
-        let mut content = Content { dev: dev.clone(), volume, min, kind, pieces: Vec::new(), held: Vec::new(), held_pieces: Vec::new(), patches: BTreeMap::new() };
+        let mut content = Content { dev: dev.clone(), volume, min, kind, pieces: Vec::new(), held: Vec::new(), held_pieces: Vec::new(), patches: BTreeMap::new(), made: None };
         let length = wanted.length;
         if length == 0 || length < min {
             return Ok(content);
@@ -254,7 +257,30 @@ impl Content {
     /// Bytes that are not from a file system: the whole range, one to one.
     pub fn plain(dev: Arc<dyn Dev>) -> Content {
         let size = dev.size();
-        Content { dev, volume: size, min: size, kind: None, pieces: vec![Piece { at: 0, len: size, src: Some(0) }], held: Vec::new(), held_pieces: Vec::new(), patches: BTreeMap::new() }
+        Content { dev, volume: size, min: size, kind: None, pieces: vec![Piece { at: 0, len: size, src: Some(0) }], held: Vec::new(), held_pieces: Vec::new(), patches: BTreeMap::new(), made: None }
+    }
+
+    /// A partition that the program can't fill: a check of the plan tells why, so no run comes to it.
+    pub fn none(dev: Arc<dyn Dev>, kind: Option<Kind>, min: u64) -> Content {
+        Content { dev, volume: 0, min, kind, pieces: Vec::new(), held: Vec::new(), held_pieces: Vec::new(), patches: BTreeMap::new(), made: None }
+    }
+
+    /// A new volume. Its bytes behind `used` are free clusters.
+    pub fn made(volume: Made, kind: Kind, min: u64, used: u64, wanted: &Wanted) -> Content {
+        let size = volume.size();
+        let volume = Arc::new(volume);
+        let mut pieces = vec![Piece { at: 0, len: used, src: Some(0) }];
+        if wanted.clean && wanted.length > used {
+            pieces.push(Piece { at: used, len: wanted.length - used, src: None });
+        }
+        let held = vec![(0, HEAD.min(size))];
+        let (pieces, held_pieces) = split(pieces, &held);
+        Content { dev: volume.clone(), volume: size, min, kind: Some(kind), pieces, held, held_pieces, patches: BTreeMap::new(), made: Some(volume) }
+    }
+
+    /// The place on the source partition of the content at `at`.
+    pub fn origin(&self, at: u64, len: u64) -> u64 {
+        self.made.as_ref().map_or(at, |m| m.origin(at, len).unwrap_or(0))
     }
 
     /// Puts the new bytes over `buf`, which has the bytes at `at` of the target partition.

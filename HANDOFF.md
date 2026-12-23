@@ -9,6 +9,14 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-24, claude, Milestone 24, stage 8: conversions in the disk writer (branch `m24-convert`)
+- Changed: `ConquerorDiskWrite` clones and restores to a disk with another sector size (feature 80, `disk/src/write/convert.rs`), makes a GPT copy of an MBR disk with an
+  optional EFI partition (88, options `style` and `efi`), and changes a primary partition to a logical one and back (139, op `logical`, `disk/src/write/logical.rs`).
+- Changed: the gates in `src/plat/win/disks_writer.c` and `disk/src/write/session.rs` permit the new members. The protocol is `docs/notes/disks-write-protocol.md`.
+- Decision: NTFS and exFAT do not go to a disk with another sector size. The plan refuses these partitions, because no test here can prove the result.
+- Checked: `disk/tests/write_convert.rs`, `write_logical.rs` and `write_session.rs`, and `tests/test_disks_admin.c`. `sfdisk`, `e2fsck` and `blkid` accepted results on Linux.
+- Open: no UI. No test on a real 4Kn disk, no mount by Windows, and no start of a PC from a GPT copy.
+
 ## 2026-12-24, claude, Milestone 24, stage 5: erase and start sticks, and how a PC starts (branch `claude/disk-suite-61e1d0`)
 
 - **Erase** (`:disks erase`): a disk, a partition or free space, with a check and a certificate. A test that writes and reads all of the disk. The removal of a BitLocker or LUKS key.

@@ -1472,6 +1472,19 @@ TEST(session_writer) {
     end();
 }
 
+/* The copy of an MBR disk becomes a GPT disk: `style` and `efi` go to the program, and other values of them do not. */
+TEST(session_writer_style) {
+    if (!begin()) return;
+    writer_files();
+#define W_STYLE(id, options) W_PLAN_IN(id, "clone", "{\"disk\":" W_REF "}", T_USED, ",\"options\":{\"mode\":\"used\"" options "}")
+    static const char *const bad[] = { W_STYLE("1", ",\"style\":\"mbr\""), W_STYLE("1", ",\"style\":true"), W_STYLE("1", ",\"efi\":1048576"), W_STYLE("1", ",\"style\":\"gpt\",\"efi\":-1"), W_STYLE("1", ",\"style\":\"gpt\",\"efi\":\"1\"") };
+    for (int i = 0; i < 5; i++) CHECK(has(ask(bad[i], 1), "\"code\":\"protocol\""));
+    CHECK(!text_file(L"writer.log")[0]);
+    CHECK(has(ask(W_STYLE("2", ",\"style\":\"gpt\",\"efi\":272629760"), 2), "\"can_apply\":true"));
+    CHECK(has(text_file(L"writer.log"), ",\"options\":{\"mode\":\"used\",\"style\":\"gpt\",\"efi\":272629760}}"));
+    end();
+}
+
 /* The changes without a source: their members go to the program, and nothing else. The disk of Windows, a second disk and a wrong member stop them. */
 TEST(session_writer_change) {
     if (!begin()) return;
@@ -1514,6 +1527,13 @@ TEST(session_writer_change) {
     CHECK(has(ask(CHANGE("35", "boot_repair", T_USED, ",\"undo\":\"C:\\\\r.json\",\"from\":\"backup\""), 35), "\"code\":\"protocol\""));    /* which partition? */
     CHECK(has(ask(CHANGE("36", "boot_repair", T_USED, ",\"undo\":\"C:\\\\r.json\",\"from\":\"backup\",\"number\":1,\"start\":2097152"), 36), "\"code\":\"identity\""));
     CHECK(has(ask(CHANGE("37", "undo", T_USED, ""), 37), "\"code\":\"protocol\""));
+    /* a primary partition and a logical one: the start is necessary, and it needs no file for the old sectors */
+    CHECK(has(ask(CHANGE("38", "logical", T_USED, ",\"number\":1,\"start\":1048576,\"to\":\"logical\""), 38), "\"can_apply\":true"));
+    CHECK(has(text_file(L"writer.log"), "\"op\":\"logical\",\"targets\":[{") && has(text_file(L"writer.log"), "}],\"number\":1,\"start\":1048576,\"to\":\"logical\"}"));
+    CHECK(has(ask(CHANGE("39", "logical", T_USED, ",\"number\":1,\"to\":\"primary\""), 39), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("40", "logical", T_USED, ",\"number\":1,\"start\":2097152,\"to\":\"primary\""), 40), "\"code\":\"identity\""));
+    CHECK(has(ask(CHANGE("41", "logical", T_USED, ",\"number\":1,\"start\":1048576,\"to\":\"primary\",\"undo\":\"C:\\\\r.json\""), 41), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("42", "logical", T_USED "," W_REF, ",\"number\":1,\"start\":1048576,\"to\":\"logical\""), 42), "\"code\":\"protocol\""));
     CHECK(has(ask(CHANGE("32", "purge", T_USED, ",\"method\":\"bitlocker_key\",\"number\":1,\"start\":2097152"), 32), "\"code\":\"identity\""));
     CHECK(has(ask(CHANGE("26", "media_windows", T_USED, ",\"file\":\"C:\\\\i\\\\w.iso\",\"label\":\"WIN\",\"scheme\":\"gpt\""), 26), "\"can_apply\":true"));
     CHECK(has(text_file(L"writer.log"), "\"op\":\"media_windows\"") && has(text_file(L"writer.log"), "}],\"file\":\"C:\\\\i\\\\w.iso\",\"label\":\"WIN\",\"scheme\":\"gpt\"}"));
@@ -1523,6 +1543,7 @@ TEST(session_writer_change) {
     put(L"disks.json", "{\"disks\":[" F_GPT("SN1", "true") "]}");
     CHECK(has(ask(CHANGE("30", "erase", W_REF, ",\"what\":\"disk\",\"method\":\"zeros\",\"passes\":1,\"verify\":\"none\""), 30), "\"code\":\"check\""));      /* the running Windows */
     CHECK(has(ask(CHANGE("10", "edit", W_REF, EDITS), 10), "\"code\":\"check\""));
+    CHECK(has(ask(CHANGE("10", "logical", W_REF, ",\"number\":1,\"start\":1048576,\"to\":\"logical\""), 10), "\"code\":\"check\""));
     /* the helper itself keeps the partitions that are not of the user, and the disks that must not get a write */
     static const struct { const char *disk, *code; } kept[] = { { F_ONE("\"style\":\"gpt\",", "\"kind\":\"efi\","), "check" }, { F_ONE("\"style\":\"gpt\",", "\"kind\":\"recovery\","), "check" },
         { F_ONE("\"style\":\"gpt\",", "\"locked\":true,"), "locked" }, { F_ONE("\"style\":\"gpt\",\"failing\":true,", ""), "check" }, { F_ONE("\"style\":\"gpt\",\"read_only\":true,", ""), "check" } };
@@ -2560,6 +2581,7 @@ int wmain(int argc, wchar_t **argv) {
         RUN(session_care_tools);
         RUN(session_vdisk);
         RUN(session_writer);
+        RUN(session_writer_style);
         RUN(session_writer_change);
         RUN(session_writer_grow);
         RUN(session_writer_start);

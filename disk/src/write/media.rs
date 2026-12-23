@@ -161,6 +161,8 @@ pub fn parse(v: &Value) -> Result<Option<Request>, Fail> {
         check: true,
         delta: false,
         skip_bad: false,
+        gpt: false,
+        efi: 0,
         plan: o.get("plan").map_or(Ok(String::new()), |p| text(p, "plan"))?,
         change: None,
     }))
@@ -529,7 +531,7 @@ fn files_of(w: &Wanted, f: &mut From, control: &Control) -> Result<(), Stop> {
     let time = |p: &str| disc.entries.iter().find(|e| e.path == p).and_then(|e| e.modified);
     let times: std::collections::HashMap<&str, Option<i64>> = disc.entries.iter().map(|e| (e.path.as_str(), e.modified)).collect();
     let image_time = image.and_then(|i| time(&i.path));
-    let files = f.items.iter().map(|i| File { path: i.path.clone(), size: i.size, time: times.get(i.path.as_str()).copied().unwrap_or(image_time) }).collect();
+    let files = f.items.iter().map(|i| File { path: i.path.clone(), size: i.size, time: times.get(i.path.as_str()).copied().unwrap_or(image_time), attributes: 0x20 }).collect();
     let folders: Vec<String> = disc.entries.iter().filter(|e| e.folder).map(|e| e.path.clone()).collect();
     f.tree = Some(Tree::new(files, &folders)?);
     if links > 0 {

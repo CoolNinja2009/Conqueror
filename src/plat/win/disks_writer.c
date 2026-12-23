@@ -343,7 +343,7 @@ static bool place(const JsonNode *o, Plan *p, WdErr *e) {
     return true;
 }
 
-/* A change without a source: `edit`, `serial`, `clear`, `layout` and `format_fat32`. 0: another operation. -1: *e. */
+/* A change without a source: `edit`, `serial`, `logical`, `clear`, `layout`, `format_fat32`, the erases, the start media and the repairs. 0: another operation. -1: *e. */
 static int parse_change(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
     static const struct { const char *op; bool part; const char *known[12]; int n; } all[] = {
         { "edit", true, { "op", "targets", "edits" }, 3 }, { "serial", true, { "op", "targets", "number", "start", "serial" }, 5 }, { "clear", false, { "op", "targets", "style" }, 3 },
@@ -355,24 +355,25 @@ static int parse_change(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
         { "table_add", false, { "op", "targets", "start", "length", "type", "undo" }, 6 }, { "gpt_repair", false, { "op", "targets", "keep", "undo" }, 4 }, { "mbr_code", false, { "op", "targets", "undo" }, 3 },
         { "boot_repair", true, { "op", "targets", "number", "start", "from", "undo" }, 6 }, { "mft_mirror", true, { "op", "targets", "number", "start", "undo" }, 5 },
         { "fat_repair", true, { "op", "targets", "number", "start", "undo" }, 5 }, { "ext4_super", true, { "op", "targets", "number", "start", "undo" }, 5 },
-        { "undo", false, { "op", "targets", "file" }, 3 },
+        { "undo", false, { "op", "targets", "file" }, 3 }, { "logical", true, { "op", "targets", "number", "start", "to" }, 5 },
     };
     const char *op = json_get_str(a, "op");
     const JsonNode *t = json_get(a, "targets");
-    const int count = (int)(sizeof all / sizeof *all), fixes = 12, back = 19;      /* from `fixes` on: repairs of a disk */
+    const int count = (int)(sizeof all / sizeof *all), fixes = 12, back = 19;      /* from `fixes` to `back`: repairs of a disk */
     int k = 0;
     while (k < count && (!op || strcmp(op, all[k].op))) k++;
     if (k == count) return 0;
     if (!only(a, all[k].known, all[k].n, e)) return -1;
     const char *what = json_get_str(a, "what"), *method = json_get_str(a, "method");
     bool erase = k == 5 || k == 6, key = k == 6 && method && (!strcmp(method, "bitlocker_key") || !strcmp(method, "luks_key"));
+    const bool fix = k >= fixes && k < back;
     bool part = all[k].part || key || (erase && what && !strcmp(what, "partition"));
     if (!t || t->type != JSON_ARRAY || t->count < 1 || t->count > (part || k >= fixes || (erase && what && strcmp(what, "disk")) ? 1 : TARGETS)) { wd_fail(e, "protocol", "The request has no targets, or too many."); return -1; }
     for (const JsonNode *x = t->child; x; x = x->next) if (!ref_ok(x, &p->target_ref[p->n++], e)) return -1;
     p->image = p->change = true;
-    p->one_part = part || (erase && what && !strcmp(what, "gaps")) || (k >= fixes && k != back);      /* the disk keeps its other partitions */
+    p->one_part = part || (erase && what && !strcmp(what, "gaps")) || fix;      /* the disk keeps its other partitions */
     if (erase && !part && (json_get(a, "number") || json_get(a, "start"))) { wd_fail(e, "protocol", "Only the erase of a partition has a number."); return -1; }
-    if (k >= fixes && k != back && !full_path(json_get_str(a, "undo"))) { wd_fail(e, "protocol", "The file for the old sectors needs a full path."); return -1; }
+    if (fix && !full_path(json_get_str(a, "undo"))) { wd_fail(e, "protocol", "The file for the old sectors needs a full path."); return -1; }
     if (((k > 6 && k < fixes) || k == back) && !full_path(json_get_str(a, "file"))) { wd_fail(e, "protocol", "The file needs a full path."); return -1; }
     p->volume = part && k != 0 && !erase && k < fixes;            /* an erase removes the data of any partition, but not on the disk of Windows */
     if (k == 0) {
@@ -460,7 +461,7 @@ static int parse_start(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
 static bool parse(const JsonNode *a, Plan *p, WdBuf *image, WdBuf *volumes, WdBuf *rest, WdErr *e) {
     static const char *const top[] = { "op", "source", "volumes", "targets", "parts", "grow", "options" };
     static const char *const flags[] = { "new_ids", "check", "delta", "skip_bad", "clean" };
-    static const char *const opt[] = { "mode", "new_ids", "check", "delta", "skip_bad", "clean" };
+    static const char *const opt[] = { "mode", "new_ids", "check", "delta", "skip_bad", "clean", "style", "efi" };
     static const char *const src[] = { "disk", "image", "table" }, *const img[] = { "path", "format", "password" }, *const part[] = { "from", "start", "length" }, *const vol[] = { "number", "path" };
     const char *op = json_get_str(a, "op");
     const JsonNode *s = json_get(a, "source"), *t = json_get(a, "targets"), *v = json_get(a, "volumes"), *q = json_get(a, "parts"), *o = json_get(a, "options"), *i = json_get(s, "image"), *table = json_get(s, "table");
@@ -506,7 +507,7 @@ static bool parse(const JsonNode *a, Plan *p, WdBuf *image, WdBuf *volumes, WdBu
         wd_put(rest, "]");
     }
     if (json_get(a, "grow")) { if (!whole(a, "grow", &n)) return wd_fail(e, "protocol", "The partition that grows isn't valid."); wd_put(rest, ",\"grow\":%llu", (unsigned long long)n); }
-    if (!only(o, opt, 6, e)) return false;
+    if (!only(o, opt, 8, e)) return false;
     const char *mode = json_get_str(o, "mode");
     if (!mode || (strcmp(mode, "used") && strcmp(mode, "all"))) return wd_fail(e, "protocol", "The mode of the request isn't valid.");
     wd_put(rest, ",\"options\":{\"mode\":\"%s\"", mode);
@@ -515,6 +516,11 @@ static bool parse(const JsonNode *a, Plan *p, WdBuf *image, WdBuf *volumes, WdBu
         if (x && x->type != JSON_TRUE && x->type != JSON_FALSE) return wd_fail(e, "protocol", "An option of the request isn't valid.");
         if (x) wd_put(rest, ",\"%s\":%s", flags[c], x->type == JSON_TRUE ? "true" : "false");
     }
+    const JsonNode *style = json_get(o, "style"), *efi = json_get(o, "efi");           /* an MBR disk becomes a GPT disk */
+    if (style && (!json_str(style) || strcmp(json_str(style), "gpt"))) return wd_fail(e, "protocol", "The kind of the new table isn't valid.");
+    if (efi && (!style || !whole(o, "efi", &n))) return wd_fail(e, "protocol", "The size of the EFI partition isn't valid.");
+    if (style) wd_put(rest, ",\"style\":\"gpt\"");
+    if (efi) wd_put(rest, ",\"efi\":%llu", (unsigned long long)n);
     wd_put(rest, "}");
     return true;
 }

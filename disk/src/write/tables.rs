@@ -112,7 +112,7 @@ impl Gpt {
     }
 }
 
-fn chs(lba: u64) -> [u8; 3] {
+pub(super) fn chs(lba: u64) -> [u8; 3] {
     let (c, h, s) = (lba / (255 * 63), lba / 63 % 255, lba % 63 + 1);
     if c > 1023 {
         return [0xFE, 0xFF, 0xFF];

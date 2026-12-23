@@ -12,6 +12,7 @@ use crate::job::{Fail, Out};
 pub mod care;
 mod change;
 mod content;
+mod convert;
 pub mod dev;
 mod edit;
 pub mod erase;
@@ -26,6 +27,7 @@ mod layout;
 pub mod linux;
 #[cfg(target_os = "linux")]
 pub mod linux_host;
+mod logical;
 pub mod media;
 mod mkext4;
 mod mkfat;

@@ -434,6 +434,79 @@ fn changes_of_a_partition() {
     assert_eq!(c.ask("write_apply", json!({"write": p["write"]}))["event"], "error");
 }
 
+/// A primary partition of an MBR disk becomes a logical one, and comes back.
+#[test]
+fn a_logical_partition() {
+    let pc = pc();
+    let mut d = dirt(48 * MIB);
+    d[..MIB as usize].fill(0);
+    common::p32(&mut d, 440, 0x1A2B_3C4D);
+    common::parts::mbr_entry(&mut d, 446, 0, 0x07, 2048, 20480);
+    common::parts::mbr_entry(&mut d, 462, 0, 0x07, 24576, 40960);
+    common::p16(&mut d, 510, 0xAA55);
+    pc.fake.add("mbr", d.clone(), 512);
+    let mut c = Client::new(&pc);
+    let ask = |number: u32, start: u64, to: &str| json!({"op": "logical", "targets": [shown(&pc, "mbr")], "number": number, "start": start, "to": to});
+    let start = 24576 * 512;
+    let mut no_start = ask(2, start, "logical");
+    no_start.as_object_mut().unwrap().remove("start");
+    let mut more = ask(2, start, "logical");
+    more["undo"] = json!("/x");
+    let mut two = ask(2, start, "logical");
+    two["targets"] = json!([shown(&pc, "mbr"), shown(&pc, "target")]);
+    for bad in [no_start, more, two, ask(2, start, "both")] {
+        assert_eq!(code(&c.ask("write_plan", bad.clone())), "protocol", "{bad}");
+    }
+    assert_eq!(code(&c.ask("write_plan", ask(2, start + 512, "logical"))), "identity");
+    for (number, to, now) in [(2, "logical", 5), (5, "primary", 2)] {
+        let p = c.ask("write_plan", ask(number, start, to));
+        assert!(p["can_apply"] == true && p["plan"]["loses_data"] == false && p["plan"]["parts"][0]["number"] == now, "{p}");
+        let done = c.ask("write_apply", json!({"write": p["write"]}));
+        assert!(done["event"] == "done" && done["result"]["targets"][0]["checked"] == true, "{done}");
+        assert_eq!(pc.released.lock().unwrap().pop(), Some(("mbr".to_string(), Area::Shared(vec![(start, 40960 * 512)]))));
+        let after = pc.fake.data("mbr");
+        assert_eq!(partitions(&after, 512), [(MIB, 10 * MIB), (start, 20 * MIB)]);
+        assert!(d[MIB as usize..11 * MIB as usize] == after[MIB as usize..11 * MIB as usize] && d[start as usize..] == after[start as usize..]);
+    }
+    pc.fake.disk("mbr").lock().unwrap().facts.system = true;
+    assert_eq!(code(&c.ask("write_plan", ask(2, start, "logical"))), "check");
+}
+
+/// The options `style` and `efi` go to the plan and to the apply. A disk with other sectors has its own size in `expect`.
+#[test]
+fn a_gpt_copy_of_an_mbr_disk() {
+    let pc = pc();
+    let ext = common::ext::build().data;
+    let mut d = vec![0u8; 12 * MIB as usize];
+    common::p32(&mut d, 440, 0x1A2B_3C4D);
+    common::parts::mbr_entry(&mut d, 446, 0, 0x83, 2048, 20480);
+    common::p16(&mut d, 510, 0xAA55);
+    d[MIB as usize..MIB as usize + ext.len()].copy_from_slice(&ext);
+    pc.fake.add("source", d.clone(), 512);
+    pc.fake.add("target", dirt(64 * MIB), 512);
+    pc.fake.add("large", dirt(64 * MIB), 4096);
+    let mut c = Client::new(&pc);
+    let ask = |target: &str, options: Value| {
+        let mut a = clone_args(&pc);
+        a["targets"] = json!([shown(&pc, target)]);
+        options.as_object().unwrap().iter().for_each(|(k, v)| a["options"][k] = v.clone());
+        a
+    };
+    for bad in [json!({"style": "mbr"}), json!({"efi": 34 * MIB}), json!({"style": "gpt", "efi": "34"})] {
+        assert_eq!(code(&c.ask("write_plan", ask("target", bad.clone()))), "protocol", "{bad}");
+    }
+    // ext with blocks of 1024 bytes does not work on the disk with large sectors
+    let p = c.ask("write_plan", ask("large", json!({})));
+    assert!(p["can_apply"] == false && p["plan"]["checks"][0]["id"] == "sector", "{p}");
+    let p = c.ask("write_plan", ask("target", json!({"style": "gpt", "efi": 34 * MIB})));
+    assert!(p["can_apply"] == true && p["plan"]["parts"].as_array().unwrap().len() == 2, "{p}");
+    let done = c.ask("write_apply", json!({"write": p["write"]}));
+    assert!(done["event"] == "done" && done["result"]["targets"][0]["checked"] == true, "{done}");
+    let after = pc.fake.data("target");
+    assert_eq!(partitions(&after, 512), [(MIB, 10 * MIB), (29 * MIB, 34 * MIB)]);
+    assert!(files(&after, MIB, 10 * MIB) == files(&d, MIB, 10 * MIB) && pc.fake.data("source") == d);
+}
+
 /// `clear` and `layout` take up to 16 disks, and never the one of the running system.
 #[test]
 fn changes_of_full_disks() {

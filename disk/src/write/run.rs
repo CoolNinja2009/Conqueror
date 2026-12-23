@@ -93,7 +93,7 @@ fn read_source(job: &Job, at: u64, buf: &mut [u8], skip: bool, bad: &mut Vec<Bad
     let dev = &job.content.dev;
     let Err(first) = dev.read_at(at, buf) else { return Ok(()) };
     let sector = dev.sector() as usize;
-    let place = job.old_first * sector as u64 + at;
+    let place = job.old_start + job.content.origin(at, buf.len() as u64);
     if !skip {
         return Err(Fail::new("read", format!("The source disk can't be read at {place}: {first}")));
     }
@@ -105,9 +105,10 @@ fn read_source(job: &Job, at: u64, buf: &mut [u8], skip: bool, bad: &mut Vec<Bad
             continue;
         }
         out.fill(0);
+        let place = job.old_start + job.content.origin(at + off, out.len() as u64);
         match bad.last_mut() {
-            Some(b) if b.offset + b.length == place + off => b.length += out.len() as u64,
-            _ => bad.push(Bad { partition: job.from, offset: place + off, length: out.len() as u64 }),
+            Some(b) if b.offset + b.length == place => b.length += out.len() as u64,
+            _ => bad.push(Bad { partition: job.from, offset: place, length: out.len() as u64 }),
         }
         if bad.len() > 10_000 {
             return Err(Fail::new("read", "The source disk has too many bad places. Make a rescue copy instead."));
@@ -248,7 +249,8 @@ fn new_ids(sys: &dyn Sys, req: &Request, plan: &mut Plan) -> Result<Ids, Fail> {
     match &mut plan.table {
         NewTable::Gpt { entries, disk_guid, change, .. } => {
             let added = if change.is_some() { entries.len().saturating_sub(1) } else { 0 };
-            if fresh && change.is_none() {
+            // an MBR disk has no GUID that the GPT of its copy can keep
+            if (fresh || req.gpt) && change.is_none() {
                 let new = guid(sys)?;
                 out.swaps.guid(*disk_guid, new);
                 out.disk = Some(new);
@@ -273,8 +275,7 @@ fn new_ids(sys: &dyn Sys, req: &Request, plan: &mut Plan) -> Result<Ids, Fail> {
                 *signature = u32::from_le_bytes(random(sys)?).max(1);
                 out.signature = Some(*signature);
             }
-            let sector = u64::from(plan.sector);
-            out.swaps.mbr((old, *signature), plan.jobs.iter().filter(|j| j.partition).map(|j| (j.old_first * sector, j.start)).collect());
+            out.swaps.mbr((old, *signature), plan.jobs.iter().filter(|j| j.partition).map(|j| (j.old_start, j.start)).collect());
         }
         _ => {}
     }
@@ -449,7 +450,7 @@ fn run_targets(sys: &dyn Sys, req: &Request, plan: &mut Plan, targets: &[Target]
                 if let (Some(new), Some(old)) = (serial, ids::serial(head)) {
                     swaps.serial(old, *new, job.content.kind == Some(Kind::Ntfs));
                 }
-                ids::apply(head, tail.map(Vec::as_mut_slice), *serial, (job.old_first, job.start / sector));
+                ids::apply(head, tail.map(Vec::as_mut_slice), *serial, (job.old_first(plan), job.start / sector));
             }
             for ((at, _), data) in job.content.held.iter().zip(&parts) {
                 let data = aligned(data);
@@ -595,7 +596,7 @@ pub fn compare(sys: &dyn Sys, req: &Request, plan: &Plan, control: &Control, out
             // the IDs that a clone changes are not a difference
             let mut head = Aligned::new(*len as usize);
             if i == 0 && job.partition && target.read_at(job.start + at, &mut head).is_ok() {
-                ids::apply(&mut want, None, ids::serial(&head), (job.old_first, job.start / sector));
+                ids::apply(&mut want, None, ids::serial(&head), (job.old_first(plan), job.start / sector));
             } else if job.content.kind == Some(Kind::Ntfs) && want.len() >= 512 && u16le(&want, 510) == 0xAA55 {
                 if let Ok(()) = target.read_at(job.start + at, &mut head) {
                     want[0x1C..0x20].copy_from_slice(&head[0x1C..0x20]);

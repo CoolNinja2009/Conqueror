@@ -122,6 +122,8 @@ pub struct File {
     pub path: String,
     pub size: u64,
     pub time: Option<i64>,
+    /// The attributes of its entry: 0x20 for a usual file.
+    pub attributes: u8,
 }
 
 enum Kid {
@@ -135,6 +137,13 @@ struct Folder {
     kids: BTreeMap<String, (String, [u8; 11], bool, Kid)>,
     taken: HashSet<[u8; 11]>,
     slots: usize,
+    attributes: u8,
+    time: Option<i64>,
+}
+impl Folder {
+    fn new(parent: usize, slots: usize) -> Folder {
+        Folder { parent, kids: BTreeMap::new(), taken: HashSet::new(), slots, attributes: 0x10, time: None }
+    }
 }
 
 /// The folders and files of a new volume.
@@ -156,8 +165,7 @@ pub struct Volume32 {
 impl Tree {
     /// `folders`: also the empty ones.
     pub fn new(files: Vec<File>, folders: &[String]) -> Result<Tree, Stop> {
-        let new = |parent| Folder { parent, kids: BTreeMap::new(), taken: HashSet::new(), slots: 0 };
-        let mut t = Tree { files: Vec::new(), folders: vec![new(0)] };
+        let mut t = Tree { files: Vec::new(), folders: vec![Folder::new(0, 0)] };
         // the short names of the start files must not depend on the order
         for f in folders {
             t.folder(f)?;
@@ -183,12 +191,19 @@ impl Tree {
                 None => {
                     let i = self.folders.len();
                     self.child(at, name, path, Kid::Folder(i))?;
-                    self.folders.push(Folder { parent: at, kids: BTreeMap::new(), taken: HashSet::new(), slots: 2 });
+                    self.folders.push(Folder::new(at, 2));
                     i
                 }
             };
         }
         Ok(at)
+    }
+
+    /// The attributes and the time of a folder of this tree.
+    pub fn folder_facts(&mut self, path: &str, attributes: u8, time: Option<i64>) {
+        if let Ok(i) = self.folder(path) {
+            (self.folders[i].attributes, self.folders[i].time) = (attributes & 0x27 | 0x10, time);
+        }
     }
 
     fn child(&mut self, folder: usize, name: &str, path: &str, kid: Kid) -> Result<(), Stop> {
@@ -254,8 +269,8 @@ impl Tree {
             }
             for (name, short, long, kid) in f.kids.values() {
                 let slot = match kid {
-                    Kid::Folder(k) => own(folders[*k]),
-                    Kid::File(k) => Slot { attributes: 0x20, cluster: files[*k], size: self.files[*k].size as u32, time: self.files[*k].time },
+                    Kid::Folder(k) => Slot { attributes: self.folders[*k].attributes, time: self.folders[*k].time, ..own(folders[*k]) },
+                    Kid::File(k) => Slot { attributes: self.files[*k].attributes & 0x27, cluster: files[*k], size: self.files[*k].size as u32, time: self.files[*k].time },
                 };
                 b.extend(entries(name, short, *long, &slot));
             }

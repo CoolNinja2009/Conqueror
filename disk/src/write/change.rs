@@ -1,5 +1,5 @@
-//! The operations without a source: `edit`, `serial`, `clear`, `layout`, `format_fat32`, `erase`, `purge` and the repairs. This file has the parse of the
-//! request, the checks of each target, the plan and the run. `edit.rs` and `layout.rs` tell what an operation writes, in stages.
+//! The operations without a source: `edit`, `serial`, `logical`, `clear`, `layout`, `format_fat32`, `erase`, `purge` and the repairs. This file has the parse of the
+//! request, the checks of each target, the plan and the run. `edit.rs`, `layout.rs` and `logical.rs` tell what an operation writes, in stages.
 //! `erase` and `purge` have a run of their own (`erase.rs`, `purge.rs`), behind the same checks.
 //!
 //! The plan and the run call the same function, `make_one`. The plan uses numbers that are not random and keeps only the ranges. The run
@@ -14,7 +14,7 @@ use super::dev::{Facts, Fence, Reading, Sys};
 use super::plan::{self, Check};
 use super::request::{self, list, number, object, text, DiskReq, Op, Request, Source};
 use super::run::{Control, Progress, CHUNK};
-use super::{edit, erase, event, layout, purge, repair, tables};
+use super::{edit, erase, event, layout, logical, purge, repair, tables};
 use crate::dev::{Aligned, Dev};
 use crate::job::{Fail, Out};
 use crate::table::{self, Style};
@@ -29,6 +29,8 @@ pub enum Work {
     Edit(Vec<edit::Edit>),
     /// The new serial number as the user reads it. None: a new one.
     Serial { number: u32, start: Option<u64>, serial: Option<Vec<u8>> },
+    /// A primary partition becomes a logical one (true), or a logical one becomes a primary one.
+    Logical { number: u32, start: Option<u64>, logical: bool },
     Clear(Style),
     Layout(layout::Wanted),
     Format { number: u32, start: Option<u64>, label: Option<[u8; 11]>, cluster: u64, full: bool },
@@ -47,7 +49,7 @@ pub struct Change {
 }
 impl Change {
     fn loses_data(&self) -> bool {
-        !matches!(self.work, Work::Edit(_) | Work::Serial { .. } | Work::Repair(_))
+        !matches!(self.work, Work::Edit(_) | Work::Serial { .. } | Work::Logical { .. } | Work::Repair(_))
     }
     /// The job owns the full disk, and not only some partitions of it.
     pub fn whole(&self) -> bool {
@@ -261,6 +263,7 @@ pub fn parse(v: &Value) -> Result<Option<Request>, Fail> {
     let (name, known): (&'static str, &[&str]) = match v["op"].as_str() {
         Some("edit") => ("edit", &["edits"]),
         Some("serial") => ("serial", &["number", "start", "serial"]),
+        Some("logical") => ("logical", &["number", "start", "to"]),
         Some("clear") => ("clear", &["style"]),
         Some("layout") => ("layout", &["style", "parts", "from_table"]),
         Some("format_fat32") => ("format_fat32", &["number", "start", "label", "cluster", "full"]),
@@ -305,6 +308,7 @@ pub fn parse(v: &Value) -> Result<Option<Request>, Fail> {
             };
             Work::Serial { number: part_number(&v["number"])?, start, serial }
         }
+        "logical" => Work::Logical { number: part_number(&v["number"])?, start, logical: logical::parse(&v["to"])? },
         "clear" => Work::Clear(match v["style"].as_str() {
             Some("none") => Style::None,
             Some("gpt") => Style::Gpt,
@@ -329,6 +333,8 @@ pub fn parse(v: &Value) -> Result<Option<Request>, Fail> {
         check: true,
         delta: false,
         skip_bad: false,
+        gpt: false,
+        efi: 0,
         plan: o.get("plan").map_or(Ok(String::new()), |p| text(p, "plan"))?,
         change: Some(Change { name, work, args: Value::Object(args) }),
     }))
@@ -371,6 +377,7 @@ fn make_one(work: &Work, disk: &Arc<dyn Dev>, random: &mut Random) -> Result<Mad
     let mut made = match &own {
         Work::Edit(list) => edit::edit(dev, list, random),
         Work::Serial { number, serial, .. } => edit::serial(dev, *number, serial.as_deref(), random),
+        Work::Logical { number, start, logical } => logical::make(disk, *number, *start, *logical),
         Work::Clear(style) => layout::clear(dev, *style, random),
         Work::Layout(w) => layout::layout(dev, w, random),
         Work::Format { number, label, cluster, full, .. } => layout::format(dev, *number, *label, *cluster, *full, random),

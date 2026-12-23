@@ -33,3 +33,4 @@ qemu-img --version | head -1
 # calls. media_lzx15.bin and media_lzx21.bin are the data of a CAB file: makecab /D CompressionType=LZX /D CompressionMemory=15 (or 21).
 # media_wim.lzx is such data without its header of 33 bits and with the block size as a WIM has it. media_xpress.bin comes from
 # RtlCompressBuffer with COMPRESSION_FORMAT_XPRESS_HUFF. media_udf*.iso are discs of IMAPI2FS with UDF 1.02 and 2.50.
+# ext4_4k.img (2026-12-24): mkfs.ext4 1.47.4 -b 4096 -I 256 -L FOURK -d <folder with folder/file1.txt to file40.txt and numbers.txt> with 24 MiB.

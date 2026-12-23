@@ -321,6 +321,7 @@ fn change_of(a: &Value, op: &str) -> Option<(Scope, &'static [&'static str])> {
     Some(match op {
         "edit" => (Scope::Parts, &["edits"]),
         "serial" => (Scope::Parts, &["number", "start", "serial"]),
+        "logical" => (Scope::Parts, &["number", "start", "to"]),
         "clear" => (Scope::Disks, &["style"]),
         "layout" => (Scope::Disks, &["style", "parts", "from_table"]),
         "format_fat32" => (Scope::Parts, &["number", "start", "label", "cluster", "full"]),
@@ -479,7 +480,7 @@ fn make_plan(host: &dyn Host, args: Option<&Value>, control: &Control, out: &Out
     if !fits {
         return Err(Fail::protocol("The source doesn't agree with the operation."));
     }
-    if object(a.get("options"), "options", &["mode", "new_ids", "check", "delta", "skip_bad", "clean"])?.get("mode").is_none() {
+    if object(a.get("options"), "options", &["mode", "new_ids", "check", "delta", "skip_bad", "clean", "style", "efi"])?.get("mode").is_none() {
         return Err(Fail::protocol("The mode of the request isn't valid."));
     }
     let wanted = a.get("targets").and_then(Value::as_array).filter(|t| (1..=MOST_TARGETS).contains(&t.len())).ok_or_else(|| Fail::protocol("The request has no targets, or too many."))?;

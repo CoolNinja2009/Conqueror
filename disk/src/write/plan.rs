@@ -8,8 +8,10 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use super::content::{Content, Piece, Wanted};
+use super::convert::{self, Answer};
 use super::dev::{Facts, Sys};
 use super::kinds::{self, BASIC};
+use super::mkfat;
 use super::request::{DiskReq, Expect, Op, Part, Request, Source};
 use super::tables::{self, Entry};
 use crate::dev::{read_bytes, Dev, Window};
@@ -35,11 +37,17 @@ pub struct Job {
     pub number: u32,
     pub start: u64,
     pub length: u64,
-    /// The first sector of the partition on the source, for the "hidden sectors" of its boot sector.
-    pub old_first: u64,
+    /// The place of the partition on the source.
+    pub old_start: u64,
     pub content: Content,
     /// A partition, and not the gap behind an MBR.
     pub partition: bool,
+}
+impl Job {
+    /// The first sector of the partition on the source, for the "hidden sectors" of its boot sector.
+    pub fn old_first(&self, plan: &Plan) -> u64 {
+        self.old_start / u64::from(plan.old_sector)
+    }
 }
 
 pub enum NewTable {
@@ -72,7 +80,10 @@ pub struct Target {
 }
 
 pub struct Plan {
+    /// The sector size of the targets.
     pub sector: u32,
+    /// The sector size of the source.
+    pub old_sector: u32,
     pub jobs: Vec<Job>,
     pub table: NewTable,
     pub targets: Vec<Target>,
@@ -134,7 +145,7 @@ impl Plan {
             "source": self.source,
             "targets": targets,
             "parts": self.jobs.iter().map(|j| json!([j.from, j.number, j.start, j.length])).collect::<Vec<_>>(),
-            "options": [req.used, req.clean, req.new_ids, req.check, req.delta, req.skip_bad],
+            "options": [req.used, req.clean, req.new_ids, req.check, req.delta, req.skip_bad, req.gpt, req.efi],
         });
         tables::hex(&Sha256::digest(v.to_string().as_bytes()))
     }
@@ -368,6 +379,21 @@ impl Origin {
         Ok((Arc::new(disk), false))
     }
 
+    /// The smallest length of a partition on the target.
+    fn min(&self, sys: &dyn Sys, req: &Request, plan: &mut Plan, p: &Partition) -> Result<u64, Fail> {
+        let dev = self.device(sys, req, plan, p)?.0;
+        match self.convert(dev, &Wanted { length: 0, used: true, clean: false, settled: false }, plan, p)? {
+            Answer::Content(c) => Ok(c.min),
+            Answer::No(_) => Ok(p.length),
+        }
+    }
+
+    fn convert(&self, dev: Arc<dyn Dev>, wanted: &Wanted, plan: &Plan, p: &Partition) -> Result<Answer, Fail> {
+        // Microsoft reserved and BIOS boot
+        let plain = p.type_guid.is_some_and(|g| matches!(table::guid_text(&g).as_str(), "e3c9e316-0b5c-4db8-817d-f92df00215ae" | "21686148-6449-6e6f-744e-656564454649"));
+        convert::content(dev, wanted, plan.sector, p.start / u64::from(plan.old_sector), plain)
+    }
+
     /// The content of one partition. Mounted file systems are locked first.
     fn content(&self, sys: &dyn Sys, req: &Request, plan: &mut Plan, p: &Partition, length: u64) -> Result<Content, Fail> {
         let (dev, snapshot) = self.device(sys, req, plan, p)?;
@@ -387,10 +413,18 @@ impl Origin {
             }
         }
         let wanted = Wanted { length, used: req.used, clean: req.clean, settled };
-        match Content::of(dev.clone(), &wanted) {
-            Ok(c) => {
+        match self.convert(dev.clone(), &wanted, plan, p) {
+            Ok(Answer::No(why)) => {
+                let what = if p.n == 0 { "The disk".into() } else { format!("Partition {}", p.n) };
+                plan.fail("sector", format!("{what} {why}"), "Leave this partition out, and copy its files to a new partition of the target.");
+                Ok(Content::none(dev, None, p.length))
+            }
+            Ok(Answer::Content(c)) => {
                 if length > 0 && length < c.min {
                     plan.fail("fs_size", format!("Partition {} needs at least {} bytes. Its new place has {length}.", p.n, c.min), "Choose a larger partition.");
+                }
+                if c.made.is_some() {
+                    plan.check("new_fs", "warn", format!("Partition {} gets a new FAT32 file system with the same files, because its old one is for sectors of {} bytes. Deleted files don't come to the copy.", p.n, plan.old_sector), "");
                 }
                 Ok(c)
             }
@@ -478,19 +512,30 @@ fn whole_disk(sys: &dyn Sys, req: &Request, from: &Origin, plan: &mut Plan) -> R
         if !req.parts.is_empty() || req.grow.is_some() {
             plan.fail("table", "The source has no partition table, so there are no partitions to choose.", "");
         }
-        let size = from.dev.size();
+        if req.gpt {
+            plan.fail("style", "The source has no partition table, so it can't become a GPT disk.", "Copy it as it is.");
+        }
+        let size = from.dev.size() / sector * sector;
         plan.min = size;
         let content = from.content(sys, req, plan, &from.parts[0].clone(), size)?;
-        plan.jobs.push(Job { from: 0, number: 0, start: 0, length: size, old_first: 0, content, partition: true });
+        plan.jobs.push(Job { from: 0, number: 0, start: 0, length: size, old_start: 0, content, partition: true });
         if smallest < size {
             plan.fail("size", "The target is too small.", "Use a larger disk.");
         }
         return Ok(());
     }
     let (count, size) = gpt_shape(&from.table);
-    let gpt = from.table.style == Style::Gpt;
+    let gpt = from.table.style == Style::Gpt || req.gpt;
+    let converts = req.gpt && from.table.style != Style::Gpt;
+    if req.gpt && !converts {
+        plan.fail("style", "The source is a GPT disk already.", "Copy it as it is.");
+        return Ok(());
+    }
+    let mixed = plan.sector != plan.old_sector;
     let kept = if gpt { reserve(count, size, sector) } else { 0 };
     let limit = smallest.saturating_sub(kept);
+    // the place of a new EFI partition: the end of the disk, so the space behind the last partition stays in one piece
+    let mut efi = limit.saturating_sub(req.efi) / MIB * MIB;
     let logical = from.table.mbr.as_ref().is_some_and(|m| !gpt && m.entries.iter().any(|e| e.used() && e.extended()));
 
     let mut chosen: Vec<(Partition, Option<Part>)> = Vec::new();
@@ -510,11 +555,16 @@ fn whole_disk(sys: &dyn Sys, req: &Request, from: &Origin, plan: &mut Plan) -> R
         return Err(Fail::protocol("The partition of `grow` is not in the source."));
     }
 
+    if logical && mixed {
+        plan.fail("logical", "The table of logical partitions counts in sectors, so Conqueror can't copy it to a disk with another sector size.", "Choose GPT for the copy.");
+        return Ok(());
+    }
+
     let mut items = Vec::new();
     for (part, _) in &chosen {
         // the smallest length first: the layout needs it
-        let min = if logical { part.length } else { Content::of(from.device(sys, req, plan, part)?.0, &Wanted { length: 0, used: true, clean: false, settled: false })?.min };
-        items.push(Item { part: part.clone(), min, start: part.start, length: part.length });
+        let min = if logical { part.length } else { from.min(sys, req, plan, part)? };
+        items.push(Item { part: part.clone(), min, start: part.start, length: part.length.next_multiple_of(sector).max(min) });
     }
     if logical {
         if !req.parts.is_empty() || req.grow.is_some() {
@@ -526,8 +576,8 @@ fn whole_disk(sys: &dyn Sys, req: &Request, from: &Origin, plan: &mut Plan) -> R
             plan.fail("size", "The target is too small. Logical partitions keep their places.", "Use a larger disk.");
         }
     } else if req.parts.is_empty() {
-        plan.min = up(items.iter().fold(MIB, |end, i| up(end).saturating_add(i.min)).saturating_add(kept));
-        if !arrange(&mut items, limit, req.grow) {
+        plan.min = up(items.iter().fold(MIB, |end, i| up(end).saturating_add(i.min)).saturating_add(kept).saturating_add(req.efi));
+        if !arrange(&mut items, if req.efi > 0 { efi } else { limit }, req.grow) {
             plan.fail("size", format!("The target is too small. It needs at least {} bytes.", plan.min), "Use a larger disk.");
             pack(&mut items, true);
         }
@@ -547,6 +597,27 @@ fn whole_disk(sys: &dyn Sys, req: &Request, from: &Origin, plan: &mut Plan) -> R
         plan.min = up(end.saturating_add(kept));
         if end > limit {
             plan.fail("size", "The partitions don't fit on the target.", "Use a larger disk or smaller partitions.");
+        } else if req.efi > 0 && end > efi {
+            // the first space between two partitions that is large enough
+            let mut from = MIB;
+            let hole = items.iter().find_map(|i| {
+                let at = from;
+                from = up(i.start.saturating_add(i.length));
+                (i.start >= at && i.start - at >= req.efi).then_some(at)
+            });
+            match hole {
+                Some(at) => efi = at,
+                None => plan.fail("efi", "The partitions leave no space for the EFI partition.", "Make a partition smaller, or use a larger disk."),
+            }
+        }
+    }
+    if req.efi > 0 {
+        let least = mkfat::smallest(sector, 0);
+        if req.efi < least {
+            plan.fail("efi", format!("An EFI partition needs at least {least} bytes on this disk."), "Choose a larger EFI partition.");
+        }
+        if items.iter().any(|i| i.part.mbr_type == Some(0xEF)) {
+            plan.fail("efi", "The source has an EFI partition already.", "Copy it without a new one.");
         }
     }
     if gpt && (2 + tables::Gpt::list_sectors(count, size, sector)) * sector > MIB {
@@ -566,15 +637,38 @@ fn whole_disk(sys: &dyn Sys, req: &Request, from: &Origin, plan: &mut Plan) -> R
     let fits = plan.can_apply();
     for i in &items {
         let content = from.content(sys, req, plan, &i.part, if fits { i.length } else { 0 })?;
-        plan.jobs.push(Job { from: i.part.n, number: i.part.n, start: i.start, length: i.length, old_first: i.part.start / sector, content, partition: true });
+        plan.jobs.push(Job { from: i.part.n, number: i.part.n, start: i.start, length: i.length, old_start: i.part.start, content, partition: true });
+    }
+    if converts {
+        for (e, j) in entries.iter_mut().zip(&plan.jobs) {
+            let old = e.mbr_type;
+            if !kinds::change_style(e, j.content.kind) {
+                plan.checks.push(Check { id: "style", status: "fail", detail: format!("Partition {} has the type 0x{old:02X}, and Conqueror doesn't know its type for a GPT disk.", e.n), fix: "Leave this partition out.".into() });
+            }
+        }
+        plan.check("boot", "warn", "A PC starts from the copy only with UEFI. Windows needs new start files on it.", "Make the start files of Windows after the copy.");
+    } else if mixed && !gpt {
+        for (e, j) in entries.iter_mut().zip(&plan.jobs).filter(|(_, j)| j.content.made.is_some()) {
+            e.mbr_type = kinds::fat32(e.mbr_type);
+            debug_assert_eq!(e.n, j.number);
+        }
+        plan.check("boot", "warn", format!("The start code of the source is for sectors of {} bytes, so it doesn't come to the copy. A PC can't start from the copy.", plan.old_sector), "");
+    }
+    if req.efi > 0 && plan.can_apply() {
+        let n = (1..).find(|n| !entries.iter().any(|e| e.n == *n)).unwrap_or(0);
+        let mut serial = [0; 4];
+        sys.random(&mut serial)?;
+        let content = convert::efi(plan.sector, efi, req.efi, serial)?;
+        plan.jobs.push(Job { from: 0, number: n, start: efi, length: req.efi, old_start: 0, content, partition: true });
+        entries.push(Entry { n, start: efi, length: req.efi, type_guid: kinds::EFI, name: "EFI system partition".into(), ..Default::default() });
     }
     plan.table = match from.table.style {
-        Style::Gpt => NewTable::Gpt {
+        _ if gpt => NewTable::Gpt {
             count: count.max(entries.iter().map(|e| e.n).max().unwrap_or(0)),
             size,
             disk_guid: from.table.gpt().map(|g| g.header.disk_guid).unwrap_or_default(),
             entries,
-            boot_code: boot_code(from),
+            boot_code: if converts || mixed { Vec::new() } else { boot_code(from) },
             change: None,
         },
         _ => {
@@ -594,11 +688,11 @@ fn whole_disk(sys: &dyn Sys, req: &Request, from: &Origin, plan: &mut Plan) -> R
             }
             // the loader behind the MBR, before the first partition
             let first = entries.iter().map(|e| e.start).chain(m.entries.iter().filter(|e| e.used()).map(|e| u64::from(e.first_lba) * sector)).min().unwrap_or(MIB).min(MIB);
-            if first > sector {
+            if first > sector && !mixed {
                 let content = Content::plain(Arc::new(Window::new(from.dev.clone(), sector, first - sector)));
-                plan.jobs.insert(0, Job { from: 0, number: 0, start: sector, length: first - sector, old_first: 1, content, partition: false });
+                plan.jobs.insert(0, Job { from: 0, number: 0, start: sector, length: first - sector, old_start: sector, content, partition: false });
             }
-            NewTable::Mbr { signature: m.disk_signature, boot_code: boot_code(from), entries, ebrs, change: false }
+            NewTable::Mbr { signature: m.disk_signature, boot_code: if mixed { Vec::new() } else { boot_code(from) }, entries, ebrs, change: false }
         }
     };
     Ok(())
@@ -654,13 +748,13 @@ fn one_part(sys: &dyn Sys, req: &Request, from: &Origin, target: &Arc<dyn Dev>, 
         }
         None => new_entry(from, &part, target, &t, torn, want, end, plan),
     };
-    plan.min = Content::of(from.device(sys, req, plan, &part)?.0, &Wanted { length: 0, used: true, clean: false, settled: false })?.min;
+    plan.min = from.min(sys, req, plan, &part)?;
     let content = from.content(sys, req, plan, &part, want.length)?;
     let source = Some(from.entry(&part)).filter(|_| from.table.style == t.style);
     if !kinds::correct(&mut plan.table, &t, &**target, number, source.as_ref(), content.kind, fixed) {
         plan.check("type", "warn", "The partition keeps its type, which is not for this file system, because Conqueror can't change this partition table.", "Repair the table first.");
     }
-    plan.jobs.push(Job { from: part.n, number, start: want.start, length: want.length, old_first: part.start / sector, content, partition: true });
+    plan.jobs.push(Job { from: part.n, number, start: want.start, length: want.length, old_start: part.start, content, partition: true });
     Ok(())
 }
 
@@ -793,7 +887,7 @@ fn compare(sys: &dyn Sys, req: &Request, from: &Origin, target: &Arc<dyn Dev>, p
             h.1 = h.1.min(end.saturating_sub(h.0));
             h.1 > 0
         });
-        plan.jobs.push(Job { from: p.n, number: p.n, start, length, old_first: p.start / sector, content, partition: true });
+        plan.jobs.push(Job { from: p.n, number: p.n, start, length, old_start: p.start, content, partition: true });
     }
     Ok(())
 }
@@ -876,7 +970,7 @@ fn by_table(req: &Request, from: &Origin) -> Result<Request, Fail> {
 }
 
 pub fn make(sys: &dyn Sys, req: &Request) -> Result<Plan, Fail> {
-    let mut plan = Plan { sector: 512, jobs: Vec::new(), table: NewTable::None, targets: Vec::new(), checks: Vec::new(), min: 0, locks: Vec::new(), source: Value::Null };
+    let mut plan = Plan { sector: 512, old_sector: 512, jobs: Vec::new(), table: NewTable::None, targets: Vec::new(), checks: Vec::new(), min: 0, locks: Vec::new(), source: Value::Null };
     if (req.op.one_part() || req.op == Op::Compare) && req.targets.len() > 1 {
         return Err(Fail::protocol("This operation takes one target."));
     }
@@ -886,7 +980,9 @@ pub fn make(sys: &dyn Sys, req: &Request) -> Result<Plan, Fail> {
         targets.push((d, facts, dev));
     }
     let from = Origin::open(sys, req, &mut plan)?;
-    plan.sector = from.dev.sector();
+    plan.old_sector = from.dev.sector();
+    plan.sector = targets.first().map_or(plan.old_sector, |t| t.1.sector);
+    let converts = matches!(req.op, Op::Clone | Op::Restore | Op::ClonePart | Op::RestorePart) && matches!(plan.old_sector, 512 | 4096);
     let translated = by_table(req, &from)?;
     let req = &translated;
 
@@ -921,7 +1017,9 @@ pub fn make(sys: &dyn Sys, req: &Request) -> Result<Plan, Fail> {
             plan.fail("read_only", "The target is write-protected.", "");
         }
         if f.sector != plan.sector {
-            plan.fail("sector", format!("The source has sectors of {} bytes and the target of {}.", plan.sector, f.sector), "Use a disk with the same sector size.");
+            plan.fail("sector", "The targets have different sector sizes.", "Use a separate copy for each sector size.");
+        } else if f.sector != plan.old_sector && !converts {
+            plan.fail("sector", format!("The source has sectors of {} bytes and the target of {}.", plan.old_sector, f.sector), "Use a disk with the same sector size.");
         }
         plan.targets.push(Target { path: d.path.clone(), size: f.size });
     }
@@ -939,7 +1037,7 @@ pub fn make(sys: &dyn Sys, req: &Request) -> Result<Plan, Fail> {
     // the answers have the numbers of the caller
     if let Source::Disk(DiskReq { numbers, .. }) = &req.source {
         for j in plan.jobs.iter_mut().filter(|j| j.partition && !numbers.is_empty()) {
-            j.from = numbers.iter().find(|n| n.1 == j.old_first * u64::from(plan.sector)).map_or(0, |n| n.0);
+            j.from = numbers.iter().find(|n| n.1 == j.old_start).map_or(0, |n| n.0);
         }
     }
     if writes && req.op != Op::TableWrite {

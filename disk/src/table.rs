@@ -18,7 +18,7 @@ pub struct MbrEntry {
     pub sectors: u32,
 }
 impl MbrEntry {
-    fn read(b: &[u8]) -> MbrEntry {
+    pub fn read(b: &[u8]) -> MbrEntry {
         let three = |at: usize| [b[at], b[at + 1], b[at + 2]];
         MbrEntry { boot: b[0], chs_first: three(1), kind: b[4], chs_last: three(5), first_lba: u32le(b, 8), sectors: u32le(b, 12) }
     }
@@ -217,29 +217,42 @@ fn sector_at(dev: &dyn Dev, lba: u64) -> Option<Vec<u8>> {
     read_bytes(dev, lba.checked_mul(sector)?, sector as usize).ok()
 }
 
-/// The logical partitions of the extended partition `ext`.
-fn chain(dev: &dyn Dev, ext: MbrEntry) -> Vec<Logical> {
+/// The chain of an extended partition: its logical partitions, each sector that the reader visits, and what is wrong with it.
+#[derive(Debug, Clone, Default)]
+pub struct Chain {
+    pub logical: Vec<Logical>,
+    /// Also the sectors of the chain that have no partition.
+    pub sectors: Vec<u64>,
+    /// The chain ends before its last link, or it has entries that this program does not use.
+    pub damaged: bool,
+}
+
+/// Follows the chain of the extended partition `ext`.
+pub fn chain(dev: &dyn Dev, ext: MbrEntry) -> Chain {
     let base = u64::from(ext.first_lba);
-    let mut list = Vec::new();
+    let mut c = Chain::default();
     let mut at = base;
-    let mut seen = Vec::new();
-    while list.len() < MOST_LOGICAL && !seen.contains(&at) {
-        seen.push(at);
-        let Some(b) = sector_at(dev, at) else { break };
-        if b.len() < 512 || u16le(&b, 510) != 0xAA55 {
-            break;
-        }
+    while c.logical.len() < MOST_LOGICAL && !c.sectors.contains(&at) {
+        c.sectors.push(at);
+        let Some(b) = sector_at(dev, at).filter(|b| b.len() >= 512 && u16le(b, 510) == 0xAA55) else {
+            // an extended partition without partitions can have no sector of its chain yet
+            c.damaged = at != base;
+            return c;
+        };
         let entry = MbrEntry::read(&b[446..462]);
         if entry.used() && !entry.extended() {
-            list.push(Logical { ebr_lba: at, first_lba: at + u64::from(entry.first_lba), entry });
+            c.logical.push(Logical { ebr_lba: at, first_lba: at + u64::from(entry.first_lba), entry });
         }
         let link = MbrEntry::read(&b[462..478]);
+        c.damaged |= entry.used() && entry.extended() || link.used() && !link.extended() || b[478..510].iter().any(|x| *x != 0);
         if !link.extended() || link.first_lba == 0 {
-            break;
+            return c;
         }
         at = base + u64::from(link.first_lba);
     }
-    list
+    // a circle, or too many
+    c.damaged = true;
+    c
 }
 
 /// The GPT whose header is at `lba`. None: that sector has no GPT signature.
@@ -309,7 +322,7 @@ pub fn read(dev: &dyn Dev) -> Table {
             && !crate::fs::fat::looks_like(b);
         if plausible && m.entries.iter().any(MbrEntry::used) {
             if let Some(e) = m.entries.iter().find(|e| e.used() && e.extended()) {
-                m.logical = chain(dev, *e);
+                m.logical = chain(dev, *e).logical;
             }
             t.style = Style::Mbr;
             t.mbr = Some(m);
