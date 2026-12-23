@@ -8,14 +8,10 @@ open_disks() {
         [ $n -lt 300 ] || { echo "no window" > /run/conqueror-rescue/disks; return; }
     done
     sleep "$delay"
-    # The window title is "<tab> - Conqueror". It tells if the view opened. If not, type again.
-    for try in 1 2 3; do
-        pkexec /usr/local/bin/rescue-keys "$delay"
-        sleep "$delay"
-        title=$(wlrctl toplevel list | sed -n 's/^Conqueror: //p')
-        case $title in Disks*) echo opened > /run/conqueror-rescue/disks; return ;; esac
-    done
-    echo "not open: $title" > /run/conqueror-rescue/disks
+    # The window title keeps the name of the location, so this script cannot see if the view opened.
+    if pkexec /usr/local/bin/rescue-keys "$delay"; then r=sent; else r=failed; fi
+    sleep "$delay"
+    echo "$r" > /run/conqueror-rescue/disks
 }
 delay=3
 systemd-detect-virt -q && delay=15      # a virtual machine without hardware graphics draws slowly

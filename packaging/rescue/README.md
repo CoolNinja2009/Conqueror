@@ -69,7 +69,8 @@ needs no qemu on the PC. It makes a GPT disk (with NTFS, ext4 and a swap partiti
 - after power off by the power button, that the stick and both test disks are byte-for-byte the same as before.
 
 The report comes through a virtio port that only the test machine has (`rootfs/usr/local/bin/rescue-report`). The test saves a picture of
-the screen (`screen.png`). Without `/dev/kvm` one start takes about 10 minutes. `test.py` has a second control socket
+the screen (`screen.png`). **Look at the picture**: it must show the Disks view with the three disks. The report tells only that the keys
+for the view went out. Without `/dev/kvm` one start takes about 10 minutes. `test.py` has a second control socket
 (`/tmp/qmp-hand.sock`) to send keys to a start that fails.
 
 ## Limits

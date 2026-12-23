@@ -140,7 +140,7 @@ def one(mode):
         if not report or report[-1] != "done":
             bad.append("no report from the system")
         else:
-            want = {"disks_view": "opened", "swaps": "0", "disk_mounts": "0", "conqueror": "1", "ssh": "0", "polkit": "yes",
+            want = {"disks_view": "sent", "swaps": "0", "disk_mounts": "0", "conqueror": "1", "ssh": "0", "polkit": "yes",
                     "pkexec": "0", "hostname": "conqueror-rescue", "firmware": "bios" if mode == "bios" else "uefi",
                     "secureboot": "1" if mode == "secureboot" else "0"}
             bad += [f"{k} is {values.get(k)!r}, not {v!r}" for k, v in want.items() if values.get(k) != v]
