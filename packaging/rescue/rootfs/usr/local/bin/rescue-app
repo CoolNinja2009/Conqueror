@@ -1,23 +1,19 @@
 #!/bin/sh
-# Starts Conqueror and opens the Disks view. When the user closes Conqueror, a menu shows.
-# Conqueror has no start option for a command, so this script uses the command palette, as a user does (rescue-keys).
-open_disks() {
+# Starts Conqueror with its Disks view. When the user closes Conqueror, a menu shows.
+wait_window() {
     n=0
     until wlrctl toplevel find app_id:Conqueror > /dev/null 2>&1; do
         sleep 1; n=$((n + 1))
         [ $n -lt 300 ] || { echo "no window" > /run/conqueror-rescue/disks; return; }
     done
     sleep "$delay"
-    # The window title keeps the name of the location, so this script cannot see if the view opened.
-    if pkexec /usr/local/bin/rescue-keys "$delay"; then r=sent; else r=failed; fi
-    sleep "$delay"
-    echo "$r" > /run/conqueror-rescue/disks
+    echo shown > /run/conqueror-rescue/disks
 }
 delay=3
-systemd-detect-virt -q && delay=15      # a virtual machine without hardware graphics draws slowly
+systemd-detect-virt -q && delay=30      # a virtual machine without hardware graphics draws slowly
 while :; do
-    open_disks &
-    /usr/lib/conqueror/Conqueror > /tmp/conqueror.log 2>&1
+    wait_window &
+    /usr/lib/conqueror/Conqueror --disks > /tmp/conqueror.log 2>&1
     echo $? > /run/conqueror-rescue/exit
     kill $! 2> /dev/null
     foot --maximized --title="Conqueror rescue" /usr/local/bin/rescue-menu || sleep 5

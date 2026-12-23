@@ -1,10 +1,5 @@
 # The root file system of the rescue stick: Debian trixie with the signed Debian kernel, and Conqueror from its .deb.
 # build.sh makes this image and then exports it into a squashfs. It does not run as a container.
-FROM docker.io/library/debian:trixie-slim AS keys
-RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev linux-libc-dev
-COPY rescue-keys.c /tmp/
-RUN gcc -O2 -Wall -Wextra -o /rescue-keys /tmp/rescue-keys.c
-
 FROM docker.io/library/debian:trixie-slim
 ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
 RUN sed -i 's/^Components: main.*/Components: main non-free-firmware/' /etc/apt/sources.list.d/debian.sources
@@ -27,7 +22,6 @@ RUN apt-get install -y --no-install-recommends labwc wlrctl foot fonts-dejavu-co
 COPY conqueror.deb /tmp/conqueror.deb
 RUN apt-get install -y --no-install-recommends /tmp/conqueror.deb && rm /tmp/conqueror.deb
 COPY rootfs/ /
-COPY --from=keys /rescue-keys /usr/local/bin/rescue-keys
 RUN chmod 755 /usr/local/bin/rescue-* /etc/initramfs-tools/scripts/rescue && \
     useradd --create-home --uid 1000 --shell /bin/bash --groups video,render,input rescue && passwd --lock root && \
     systemctl enable conqueror-rescue.service conqueror-rescue-report.service NetworkManager.service && \

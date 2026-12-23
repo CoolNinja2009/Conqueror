@@ -10,7 +10,7 @@ PODMAN=${PODMAN:-podman}
 commit=$(git -C "$here" rev-parse --short HEAD 2>/dev/null || echo unknown)
 commit=${CQR_COMMIT:-$commit}
 rm -rf "$work/context" "$work/out"; mkdir -p "$work/context" "$work/out"
-cp -r "$here/Containerfile.root" "$here/Containerfile.tools" "$here/rootfs" "$here/rescue-keys.c" "$work/context/"
+cp -r "$here/Containerfile.root" "$here/Containerfile.tools" "$here/rootfs" "$work/context/"
 cp "$deb" "$work/context/conqueror.deb"
 # Builds without -t and tags after: "build -t" of an image that is in the cache copies it through /var/tmp.
 image() {
