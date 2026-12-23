@@ -491,8 +491,8 @@ bool sg_chip(BareId id, uint32_t icon, const char *label, bool arrow, bool on, B
     BareColor hot = L.dark ? BARE_RGBA(255, 255, 255, 28) : BARE_RGBA(0, 0, 0, 18);
     bare_row(.id = id, .height = 26, .pad = { 0, arrow ? 9.0f : 11.0f, 0, 11 }, .gap = 6, .align = BARE_CENTER, .radius = 13,
              .color = fill, .border = 1, .border_color = on ? L.accent : L.hairline, .hover = { .color = on ? fill : hot },
-             .press = { .scale = 0.97f }, .animate = L.fast, .cursor = BARE_CURSOR_HAND, .focusable = true,
-             .a11y = { .role = BARE_ROLE_BUTTON, .label = label, .checked = on }) {
+             .press = { .scale = 0.97f }, .animate = L.fast, .animate_layout = BARE_INSTANT,   /* a chip that slides goes over the one before it */
+             .cursor = BARE_CURSOR_HAND, .focusable = true, .a11y = { .role = BARE_ROLE_BUTTON, .label = label, .checked = on }) {
         clicked = bare_this().clicked;
         if (rect) *rect = bare_this().rect;
         if (icon) ui_icon(icon, 12, on ? L.accent : L.muted);
@@ -699,7 +699,7 @@ static void strip_body(Tab *t, SgView *v) {
     if (sg_b.on || sg_b.p > 0) { if (sg_big.kind == v->kind) sg_b.from = me; }
     wchar_t root[1024];
     if (ui_timeline_root(t, root, countof(root))) ui_storage_chooser(false, root);
-    else if (me.w > 620) {
+    else if (me.w > 620 || me.w <= 0) {   /* 0: the first frame, before the layout */
         bare_row(.pad = { 0, 6, 0, 8 }, .gap = 6, .align = BARE_CENTER) {
             ui_icon(IC_DRIVE, 12, L.muted);
             bare_text("Storage", .font = app.font, .size = 12, .color = L.text, .nowrap = true, .shadow = L.text_shadow);

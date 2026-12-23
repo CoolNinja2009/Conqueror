@@ -9,6 +9,19 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Installer script in a new build folder, and the labels of the storage strip
+- Changed: `tools/make_installer.ps1` builds the new target `installer_files` (`cmake/packaging.cmake`): Conqueror, `ConquerorRemote.exe` and
+  `ravager.exe`. Before, it built only the Conqueror target. A new build folder had no `ravager.exe`, so CPack failed, and the installer could get
+  an old `ConquerorRemote.exe` from `remote/target` without an error.
+- Changed: in `src/ui_storage.c`, "Past year" went over "Storage" for about six frames at the start and when a tab went to a repository. The
+  label was not in the first frame, and the chip moved to its place with an animation. Now the label is in the first frame, and a chip
+  (`sg_chip`) does not animate its place.
+- Checked: the script made a complete installer in a build folder from which both programs were removed. Recordings of the start and of the change
+  to a repository have no frame with an overlap. Captures at four widths in Normal, and in Liquid and Nexus, are correct. `ctest`: 82 of 83.
+- Open: not pushed. `storescan` failed in the full run at `tests/test_storescan.c:263` (no scan in 10 s after a rename). It passed three times alone and
+  in six copies at the same time. With eight copies in a loop, 8 of 40 runs failed at line 335 (`store_idle(10000)`). The test does not contain
+  the changed files. The cause is not known: a time limit that is too short, or a scan that does not start.
+
 ## 2026-12-23, claude, Milestone 27: Seeds
 - Changed: a file with a second source (a copy, an item of an archive, a download link) becomes a seed. It keeps its name and size, and it takes
   no space. The content comes back when a program opens it. New program `ConquerorSeeds`, new files `src/seed*.c`, `src/ui_seeds*.c`,
