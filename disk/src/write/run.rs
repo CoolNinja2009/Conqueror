@@ -159,12 +159,13 @@ impl Target {
         }
     }
     /// Writes a buffer. With `delta`, only when the target has other bytes.
-    fn put(&self, at: u64, data: &[u8], delta: bool) -> Result<(), Fail> {
+    /// The bytes that it wrote: none when the target has them already.
+    fn put(&self, at: u64, data: &[u8], delta: bool) -> Result<u64, Fail> {
         // a block that cannot be read is simply written
         if delta && self.fence.read(at, data.len()).is_ok_and(|old| old[..] == *data) {
-            return Ok(());
+            return Ok(0);
         }
-        self.fence.write(at, data)
+        self.fence.write(at, data).map(|()| data.len() as u64)
     }
     fn verify(&self, at: u64, want: &[u8]) -> Result<(), Fail> {
         if self.fence.read(at, want.len())?[..] != *want {
@@ -319,7 +320,7 @@ fn copy(plan: &Plan, req: &Request, targets: &[Target], control: &Control, out: 
                 for (at, data) in receive {
                     if t.alive() && !control.stop.load(Ordering::Relaxed) {
                         match t.put(at, &data, req.delta) {
-                            Ok(()) => _ = written.fetch_add(data.len() as u64, Ordering::Relaxed),
+                            Ok(n) => _ = written.fetch_add(n, Ordering::Relaxed),
                             Err(e) => t.fail(e, out),
                         }
                     }
@@ -427,8 +428,7 @@ fn run_targets(sys: &dyn Sys, req: &Request, plan: &mut Plan, targets: &[Target]
             }
             for ((at, _), data) in job.content.held.iter().zip(&parts) {
                 let data = aligned(data);
-                t.put(job.start + at, &data, req.delta)?;
-                written.fetch_add(data.len() as u64, Ordering::Relaxed);
+                written.fetch_add(t.put(job.start + at, &data, req.delta)?, Ordering::Relaxed);
             }
             t.fence.flush()?;
             if req.check {

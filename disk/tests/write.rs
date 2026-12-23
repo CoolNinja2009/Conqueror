@@ -125,6 +125,15 @@ fn stop_and_power_loss_at_many_places_then_delta() {
 }
 
 #[test]
+fn delta_writes_only_what_differs() {
+    let f = fake(32);
+    let first = f.apply(clone_request(&f, &["target"], json!({})));
+    let again = f.apply(clone_request(&f, &["target"], json!({"delta": true})));
+    // only the heads, which a run clears first
+    assert!(again["written"].as_u64().unwrap() <= 3 * 128 * 1024 && first["written"].as_u64().unwrap() > MIB, "{again}");
+}
+
+#[test]
 fn a_target_that_lies_fails_the_check() {
     let f = fake(32);
     f.disk("target").lock().unwrap().lies = vec![partitions(&f.data("source"), 512)[2].0 + 4096];

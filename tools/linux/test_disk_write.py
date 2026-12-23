@@ -195,7 +195,7 @@ def clone(source, target, options, **more):
 
 def partitions(disk):
     table = json.loads(run("sfdisk", "--json", disk))["partitiontable"]
-    return [(p["start"] * 512, p["size"] * 512) for p in table["partitions"]]
+    return [(p["start"] * 512, p["size"] * 512) for p in table["partitions"] if p["type"] != "5"]
 
 
 def prove(name, disk, want):
@@ -334,6 +334,133 @@ def high_mft():
         os.remove(path)
 
 
+def sha(path, start=0, length=None):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        f.seek(start)
+        left = os.path.getsize(path) - start if length is None else length
+        while left > 0:
+            block = f.read(min(left, MIB))
+            if not block:
+                break
+            h.update(block)
+            left -= len(block)
+    return h.hexdigest()
+
+
+def act(op, source, target, **more):
+    """One op other than clone: plan, then apply."""
+    request = {"v": 1, "do": "plan", "op": op, "source": source, "targets": [disk_of(target)], **more}
+    plan = writer(request)
+    if op != "compare" and (plan["event"] != "plan" or not plan["can_apply"]):
+        return plan
+    request.update(do="apply", plan=plan.get("plan", ""))
+    return writer(request)
+
+
+def part_of(disk, index, out):
+    start, length = partitions(disk)[index]
+    sparse(out, length)
+    run("dd", f"if={disk}", f"of={out}", "bs=1M", f"skip={start // MIB}", f"count={length // MIB}", "conv=notrunc,sparse", "status=none")
+    return out
+
+
+def ext4_is_good(name, disk, index, want):
+    part = part_of(disk, index, f"{WORK}/part.img")
+    out = run("e2fsck", "-fn", part, ok=(0, 4, 8))
+    check(f"{name}: e2fsck -fn", "WARNING" not in out and "?" not in out, out)
+    shutil.rmtree(f"{WORK}/got", ignore_errors=True)
+    os.makedirs(f"{WORK}/got")
+    run("debugfs", "-R", f"rdump /sub {WORK}/got", part)
+    check(f"{name}: the files are the same", tree(f"{WORK}/got") == want)
+    os.remove(part)
+
+
+def other_ops(source, want):
+    size = os.path.getsize(source)
+    target = f"{WORK}/target.img"
+
+    sparse(target, size)
+    done = act("restore", {"image": {"path": source}}, target)
+    check("restore from a raw image: written and checked", done["event"] == "done" and done["checked"], done)
+    prove("restore", target, want)
+    done = act("compare", disk_of(source), target)
+    check("compare after restore: no difference", done.get("different") == 0, done)
+    with open(target, "r+b") as f:
+        f.seek(partitions(target)[3][0] + 5000)
+        f.write(b"changed!")
+    done = act("compare", disk_of(source), target)
+    check("compare finds a changed block", done.get("different", 0) > 0, done)
+    done = act("restore", {"image": {"path": source}}, target, options={"delta": True})
+    check("restore with delta writes only little", done["event"] == "done" and done["written"] < 8 * MIB, done)
+    check("restore with delta: the disk is as before", act("compare", disk_of(source), target).get("different") == 0)
+    os.remove(target)
+
+    # one partition into the free space of a disk, then over it again
+    ext = partitions(source)[3][1]
+    for op, from_ in (("clone_part", None), ("restore_part", {"image": {"path": source}})):
+        sparse(target, 160 * MIB)
+        run("sfdisk", "-q", target, input="label: gpt\nstart=2048, size=32768\n")
+        with open(target, "r+b") as f:
+            f.seek(MIB)
+            f.write(os.urandom(16 * MIB))
+        kept = sha(target, MIB, 16 * MIB)
+        parts = [{"from": 4, "start": 32 * MIB, "length": ext + 8 * MIB}]
+        done = act(op, from_ or disk_of(source), target, parts=parts)
+        check(f"{op} into free space: written and checked", done["event"] == "done" and done["checked"], done)
+        out = run("sgdisk", "-v", target)
+        check(f"{op}: sgdisk -v", "No problems found" in out, out)
+        check(f"{op}: the other partition did not change", sha(target, MIB, 16 * MIB) == kept and len(partitions(target)) == 2)
+        ext4_is_good(op, target, 1, want[3])
+        done = act(op, from_ or disk_of(source), target, parts=parts)
+        check(f"{op} over the same partition", done["event"] == "done" and len(partitions(target)) == 2, done)
+        os.remove(target)
+
+    # the table of a disk, saved as the writer saves it, onto a larger disk
+    areas = []
+    with open(source, "rb") as f:
+        for at, length in ((0, 512), (512, 512), (1024, 128 * 128), (size - 512 - 128 * 128, 128 * 128), (size - 512, 512)):
+            f.seek(at)
+            areas.append({"offset": at, "data": f.read(length).hex()})
+    sparse(target, size + 16 * MIB)
+    done = act("table_write", {"table": {"v": 1, "sector": 512, "size": size, "areas": areas}}, target)
+    check("table_write: done", done["event"] == "done", done)
+    out = run("sgdisk", "-v", target)
+    check("table_write onto a larger disk: sgdisk -v", "No problems found" in out, out)
+    check("table_write: the same partitions", partitions(target) == partitions(source))
+    os.remove(target)
+
+    # MBR with logical partitions
+    disk = f"{WORK}/mbr.img"
+    sparse(disk, 128 * MIB)
+    run("sfdisk", "-q", disk, input="label: dos\nstart=2048, size=40960, type=83\nstart=43008, type=5\n"
+                                    "start=45056, size=98304, type=83\nstart=145408, size=65536, type=c\n")
+    spots = partitions(disk)
+    content = f"{WORK}/content"
+    for i, (start, length) in enumerate(spots):
+        image = f"{WORK}/fs.img"
+        sparse(image, length)
+        if i < 2:
+            run("mke2fs", "-q", "-F", "-t", "ext4", "-d", content, image)
+        else:
+            run("mkfs.vfat", "-F", "16", image)
+        run("dd", f"if={image}", f"of={disk}", "bs=1M", f"seek={start // MIB}", "conv=notrunc,sparse", "status=none")
+        os.remove(image)
+    sparse(target, 160 * MIB)
+    plan, done = clone(disk, target, {})
+    check("MBR with logical partitions: written and checked", done["event"] == "done" and done["checked"], done)
+    out = run("sfdisk", "--verify", target)
+    check("MBR: sfdisk --verify", "No errors detected" in out, out)
+    check("MBR: the same partitions", partitions(target) == partitions(disk), (partitions(target), partitions(disk)))
+    for i in (0, 1):
+        ext4_is_good(f"MBR partition {i + 1}", target, i, tree(content))
+    part = part_of(target, 2, f"{WORK}/part.img")
+    out = run("fsck.fat", "-n", part, ok=(0, 1))
+    check("MBR logical FAT: fsck.fat -n", out.count("\n") <= 2, out)
+    for path in (part, target, disk):
+        os.remove(path)
+
+
 os.makedirs(WORK, exist_ok=True)
 os.chmod(WORK, 0o777)
 high_mft()
@@ -371,6 +498,8 @@ for cluster in CLUSTERS:
     case(f"{cluster} smaller disk, automatic", source, want, size - (lengths[0] - mins[0]) // MIB * MIB + 4 * MIB)
     with open(source, "rb") as f:
         check(f"{cluster}: the source did not change", hashlib.file_digest(f, "sha256").hexdigest() == before)
+    if cluster == CLUSTERS[0]:
+        other_ops(source, want)
     os.remove(source)
 print(f"{len(failures)} failures", failures)
 sys.exit(1 if failures else 0)
