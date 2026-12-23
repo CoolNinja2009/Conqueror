@@ -147,6 +147,16 @@ const wchar_t *sg_item(const StScan *s, int i, wchar_t *out, int cap) {
     return s && i >= 0 && i < s->n && st_item_path(s, &s->items[i], out, cap) ? out : NULL;
 }
 
+void sg_count(char *out, int cap, uint64_t n) {
+    char d[24];
+    int len = snprintf(d, sizeof d, "%llu", (unsigned long long)n), k = 0;
+    for (int i = 0; i < len && k < cap - 2; i++) {
+        if (i && (len - i) % 3 == 0) out[k++] = ',';
+        out[k++] = d[i];
+    }
+    out[k] = 0;
+}
+
 void sg_delta(char *out, int cap, double d) {
     char v[32];
     fmt_size(v, sizeof v, (uint64_t)fabs(d));
@@ -437,7 +447,11 @@ void sg_card(SgView *v, float y) {
             double ch = v->hit.end - v->hit.start;
             if (fabs(ch) >= 1 || v->hit.files) {
                 sg_delta(delta, sizeof delta, ch);
-                if (v->hit.files) snprintf(change, sizeof change, "%s  \xC2\xB7  %u new %s", delta, v->hit.files, v->hit.files == 1 ? "file" : "files");
+                if (v->hit.files) {
+                    char num[32];
+                    sg_count(num, sizeof num, v->hit.files);
+                    snprintf(change, sizeof change, "%s  \xC2\xB7  %s new %s", delta, num, v->hit.files == 1 ? "file" : "files");
+                }
                 else snprintf(change, sizeof change, "%s", delta);
                 bare_row(.gap = 8, .align = BARE_CENTER) {
                     bare_box(.width = 7, .height = 7, .radius = 2, .color = ch >= 0 ? sg_grow() : sg_shrink());
@@ -562,9 +576,10 @@ static void strip_input(SgView *v, BareState s) {
 }
 
 static void progress_text(const SgView *v, char *out, int cap) {
-    char sz[32];
+    char sz[32], num[32];
+    sg_count(num, sizeof num, v->in.files);
     fmt_size(sz, sizeof sz, v->in.bytes);
-    if (v->in.scanning && v->in.files) snprintf(out, (size_t)cap, "Calculating\xE2\x80\xA6 %llu files, %s", (unsigned long long)v->in.files, sz);
+    if (v->in.scanning && v->in.files) snprintf(out, (size_t)cap, "Calculating\xE2\x80\xA6 %s files, %s", num, sz);
     else snprintf(out, (size_t)cap, "Calculating\xE2\x80\xA6");
 }
 

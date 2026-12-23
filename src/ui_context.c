@@ -286,6 +286,7 @@ static void run_native(void) {
 /* ---- drawing ----------------------------------------------------------------------------------------------- */
 
 static int row_index;
+static float menu_scroll;           /* how far a menu higher than the window has moved */
 static bool mouse_moved;            /* this frame: hovering takes the highlight back from the keyboard */
 
 /* One row: an icon, the label, its shortcut. Returns true when chosen (click, or Enter on it). */
@@ -301,6 +302,9 @@ static bool row(const char *id, uint32_t icon, const char *label, const char *ke
              .cursor = enabled ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED, .animate = L.fast) {
         BareState s = bare_this();
         if (s.hovered && mouse_moved) { C.hot = me; C.keyed = false; }
+        float under = s.rect.y + s.rect.h + 6 - (C.box.y + C.box.h), over = C.box.y + 6 - s.rect.y;
+        if (hot && s.rect.h > 0 && (under > 0.5f || over > 0.5f))     /* the arrows went to a row that is not on the screen */
+            bare_scroll_to(BARE_IDI("ctx_menu", C.seq), -1, menu_scroll + (under > 0.5f ? under : -over), true);
         chosen = enabled && (s.clicked || (hot && bare_key_pressed(BARE_KEY_ENTER)));
         bare_stack(.width = 16, .align = BARE_CENTER) {
             if (icon) ui_icon(icon, 14, enabled ? L.muted : L.faint);
@@ -1043,7 +1047,7 @@ void ui_ctx_overlay(void) {
     bool shown = C.frame != C.opened_frame;
     row_index = 0;
     bare_column(.id = BARE_IDI("ctx_menu", C.seq), .position = BARE_ABSOLUTE, .x = x, .y = y, .min_width = min_w,
-                .max_width = app.win.x - 16, .padding = 6,
+                .max_width = app.win.x - 16, .padding = 6, .max_height = app.win.y - 16, .scroll = BARE_SCROLL_Y,   /* a low window */
                 .a11y = { .role = BARE_ROLE_MENU, .label = "Actions" },
                 .gap = 1, .radius = 14, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
                 .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,
@@ -1052,6 +1056,7 @@ void ui_ctx_overlay(void) {
                 .pivot = { ui_pivot(C.at.x, x, w), y < C.at.y ? 1.0f : BARE_ZERO },
                 .offset = { 0, shown ? 0.0f : y < C.at.y ? 6.0f : -6.0f }, .animate = L.ui) {
         C.box = bare_this().rect;
+        menu_scroll = bare_this().scroll.y;
         if (C.kind == CTX_SPACE) space_menu(t);
         else if (C.kind == CTX_COLUMN) column_menu(t);
         else if (C.kind == CTX_COLUMNS) columns_menu(t);

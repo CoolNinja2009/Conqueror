@@ -186,7 +186,7 @@ StScan *store_scan(const wchar_t *root, bool cloud, PlatAtomic *cancel, void (*p
             continue;
         }
         if (d.id) s->folders++;
-        size_t len = wcslen(d.path);
+        size_t len = wcslen(d.path), api_len = wcslen(api);
         bool sep = len && d.path[len - 1] != PLAT_SEP;
         PlatDirEntry e;
         while (plat_dir_next(h, &e)) {
@@ -220,11 +220,21 @@ StScan *store_scan(const wchar_t *root, bool cloud, PlatAtomic *cancel, void (*p
             int64_t at = unix_of(e.created);
             if (at <= 0 || at > now) at = unix_of(e.written);
             if (at > now) at = now;
-            s->bytes += e.size;
+            /* Sparse and compressed files use less space than their size. Large files too: Linux has no mark for a sparse file. */
+            uint64_t size = e.size;
+            if (size && ((e.attrs & (PLAT_ATTR_SPARSE | PLAT_ATTR_COMPRESSED)) || size >= (64u << 20))) {
+                size_t k = wcslen(e.name);
+                if (api_len + sep + k + 1 < PATH_CAP + 16) {
+                    if (sep) api[api_len] = PLAT_SEP;
+                    wmemcpy(api + api_len + sep, e.name, k + 1);
+                    size = plat_file_disk_size(api, size);
+                }
+            }
+            s->bytes += size;
             s->files++;
-            s->parts[d.part].bytes += e.size;
+            s->parts[d.part].bytes += size;
             s->parts[d.part].files++;
-            item_add(&b, (StItem){ .at = at, .size = e.size, .count = 1, .dir = d.id, .part = d.part,
+            item_add(&b, (StItem){ .at = at, .size = size, .count = 1, .dir = d.id, .part = d.part,
                                    .type = treecache_group_of(e.name) }, e.name);
             if (b.bad) break;
         }
