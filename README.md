@@ -65,6 +65,8 @@ silent use and signatures.
 - A conflict sheet and a transfer panel.
 - Seeds (`:shrink`): a file that you also have in an archive, in a copy or as a download gives its space back. It keeps its name
   and size, and its content comes back when you open it. See [Seeds](docs/notes/seeds.md).
+- Sidebar: groups that you can collapse, move and hide, with a row for each tool. *Settings > Sidebar* brings them back.
+- Code editor and preview: marks on the lines that are different from the last commit, also in the minimap.
 - Archives open as folders. Extract, test, create and change them. This needs the 7-Zip engine, which the MSVC
   build includes and the GCC build does not.
 
