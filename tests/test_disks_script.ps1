@@ -30,7 +30,7 @@ function Get-Partition {
     $r
 }
 function Get-Volume { param($Partition, $ErrorAction) [pscustomobject]@{ FileSystem = $Partition.fs; FileSystemLabel = 'x'; DriveLetter = $Partition.DriveLetter } }
-function Get-ChildItem { param($LiteralPath, [switch]$Force, $ErrorAction) $script:items }
+function Get-ChildItem { param($LiteralPath, [switch]$Force, [switch]$Recurse, [switch]$File, $ErrorAction) if ($Recurse) { $script:inside } else { $script:items } }
 function Set-Attached($t, [bool]$on) { $t.disk.Number = $t.number; $script:disks = @($script:disks | Where-Object { $_ -ne $t.disk }) + @(if ($on) { $t.disk }) }
 function New-Files([string]$root, [int]$mb) { [void]$script:wrote.Add($root); @{ a = 1 } }
 function Test-Files { }
@@ -109,6 +109,17 @@ Test-Throw 'another list of partitions is refused' '*has the partitions*' { Conf
 Confirm-RealDisk $t '1048576:10485760' $false
 $script:items = @([pscustomobject]@{ Name = 'letter.txt' })
 Test-Throw 'a partition with files is refused' '*holds files*' { Confirm-RealDisk $t '1048576:10485760' $false }
+# a disk with files is erased only with the exact list of its root folder and the number of its files
+$script:items = @([pscustomobject]@{ Name = 'letter.txt'; PSIsContainer = $false }, [pscustomobject]@{ Name = '[BOOT]'; PSIsContainer = $true; FullName = 'Q:\[BOOT]' },
+    [pscustomobject]@{ Name = 'System Volume Information'; PSIsContainer = $true; FullName = 'Q:\System Volume Information' })
+$script:inside = @([pscustomobject]@{ Name = 'a' }, [pscustomobject]@{ Name = 'b' })
+foreach ($bad in @('letter.txt', 3), @('letter.txt|[BOOT]|more', 3), @('letter.txt|[boot]', 3), @('letter.txt|[BOOT]', 2), @('letter.txt|[BOOT]', -1)) {
+    Test-Throw "the list '$($bad[0])' with $($bad[1]) files is refused" '*other files than the list*' { Confirm-RealDisk $t '1048576:10485760' $false $bad[0] $bad[1] }
+}
+Test-Throw 'the number of files alone is refused' '*holds files*' { Confirm-RealDisk $t '1048576:10485760' $false '' 3 }
+Confirm-RealDisk $t '1048576:10485760' $false '[BOOT]|letter.txt' 3
+Add-FakePart $t.disk (20 * $MiB) 'R'
+Test-Throw 'a disk with two partitions and files is refused' '*holds files*' { Confirm-RealDisk $t '1048576:10485760,20971520:10485760' $false '[BOOT]|letter.txt' 3 }
 
 # ---- one failed check of a real disk ends the run (G) ----
 foreach ($change in 'gone', 'path', 'unique') {
