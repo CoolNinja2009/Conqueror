@@ -1,0 +1,268 @@
+/* The scan and the saved state of the storage graph (src/storescan.c), with real files under %TEMP%. */
+#include "test.h"
+#include "db.h"
+#include "sizes.h"
+#include "storescan.h"
+#include "util.h"
+#include "plat/plat.h"
+#include "plat/plat_file.h"
+#include "plat/plat_fsinfo.h"
+#include "plat/plat_watch.h"
+
+#include <math.h>
+#include <stdlib.h>
+
+#define DAY 86400ll
+static int64_t now_;
+
+static void sized(const wchar_t *rel, uint32_t size, int64_t created) {
+    wchar_t p[MAX_PATH * 2];
+    fx_path(p, rel);
+    PlatFile *f = plat_file_open(p, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS | PLAT_SHARE_ALL);
+    if (!f) { CHECK(!"open"); return; }
+    char *z = calloc(1, size + 1);
+    plat_file_write_all(f, z, size);
+    free(z);
+    uint64_t ft = PLAT_FILETIME_UNIX_EPOCH + (uint64_t)created * PLAT_FILETIME_PER_SECOND;
+    plat_file_set_times(f, ft, 0, ft);
+    plat_file_close(f);
+}
+
+static const wchar_t *root(void) {
+    static wchar_t p[MAX_PATH * 2];
+    fx_path(p, L"place");
+    return p;
+}
+
+static bool scans(const wchar_t *path, StoreInfo *in) {      /* shows the folder, and waits for its scan */
+    store_show(0, STORE_FOLDER, path, true);
+    for (int i = 0; i < 400; i++) {
+        plat_sleep(25);
+        if (store_get(STORE_FOLDER, path, in) && in->data && in->data->scan && !in->scanning && !in->queued) return true;
+        store_data_free(in->data);
+        in->data = NULL;
+    }
+    return false;
+}
+
+TEST(one_scan) {
+    fx_dir(L"place");
+    fx_dir(L"place\\old");
+    fx_dir(L"place\\old\\deep");
+    fx_dir(L"place\\empty");
+    sized(L"place\\a.txt", 1000, now_ - 100 * DAY);
+    sized(L"place\\old\\b.mp4", 3000000, now_ - 50 * DAY);
+    sized(L"place\\old\\deep\\c.zip", 2000000, now_ - 10 * DAY);
+    bool denied = true;
+    StScan *s = store_scan(root(), true, NULL, NULL, NULL, &denied);
+    CHECK(s && !denied);
+    if (!s) return;
+    CHECK(s->n == 3 && s->files == 3 && s->folders == 3 && s->bytes == 5001000 && s->skipped == 0);
+    CHECK(s->part_n == 3);
+    CHECK(s->items[0].at == now_ - 100 * DAY && s->items[1].at == now_ - 50 * DAY && s->items[2].size == 2000000);
+    CHECK(s->items[1].type == 1 && s->items[2].type == 4);
+    CHECK(s->items[1].part == s->items[2].part && s->items[0].part == 0);
+    CHECK_WSTR(s->names + s->parts[s->items[1].part].name, L"old");
+    wchar_t p[600], want[600];
+    CHECK(st_item_path(s, &s->items[2], p, 600));
+    fx_path(want, L"place\\old\\deep\\c.zip");
+    CHECK_WSTR(p, want);
+
+    /* two scans as one */
+    StScan *two[2] = { s, s }, *m = store_scan_merge(two, 2);
+    CHECK(m && m->n == 6 && m->part_n == 3 && m->bytes == 2 * s->bytes);
+    if (m) {
+        CHECK(st_item_path(m, &m->items[5], p, 600));
+        CHECK_WSTR(p, want);
+        CHECK_WSTR(m->names + m->parts[2].name, root());
+        st_scan_free(m);
+    }
+    st_scan_free(s);
+    fx_path(p, L"not here");
+    CHECK(!store_scan(p, true, NULL, NULL, NULL, &denied) && denied);
+    PlatAtomic stop = 1;
+    fx_dir(L"many");
+    for (int i = 0; i < 700; i++) {
+        wchar_t rel[60];
+        swprintf(rel, 60, L"many\\f%d.txt", i);
+        sized(rel, (uint32_t)(i + 1), now_ - i * 60);
+    }
+    fx_path(p, L"many");
+    CHECK(!store_scan(p, true, &stop, NULL, NULL, &denied) && !denied);
+
+    /* more files than names: the small ones become cells, and no byte goes away */
+    store_scan_limit(100);
+    s = store_scan(p, true, NULL, NULL, NULL, NULL);
+    store_scan_limit(200000);
+    CHECK(s && s->files == 700 && s->n < 200);
+    if (s) {
+        uint64_t sum = 0;
+        uint32_t files = 0;
+        for (int i = 0; i < s->n; i++) {
+            sum += s->items[i].size;
+            files += s->items[i].count;
+            if (i) CHECK(s->items[i].at >= s->items[i - 1].at);
+            if (s->items[i].name == ST_NONE) CHECK(st_item_path(s, &s->items[i], want, 600) && !wcscmp(want, p));
+        }
+        CHECK(sum == 700 * 701 / 2 && files == 700);
+        st_scan_free(s);
+    }
+}
+
+TEST(saved_state) {
+    StoreInfo in = { 0 };
+    CHECK(scans(root(), &in));
+    if (!in.data) return;
+    StoreData *d = in.data;
+    CHECK(d->used == 5001000 && d->total == 0 && d->n >= 5);
+    CHECK(d->pts[0].src == ST_ESTIMATE && d->pts[d->n - 1].src == ST_RECORDED);
+    CHECK(fabs(st_value(d->pts, d->n, (double)(now_ - 30 * DAY)) - 3001000) < 2000);
+    CHECK(d->change_n == 0);
+    store_data_free(d);
+
+    store_set_limit(STORE_FOLDER, root(), 6000000);
+    store_note(STORE_FOLDER, root(), now_ - 5 * DAY, "Moved the videos");
+    store_note(STORE_FOLDER, root(), now_ - 8 * DAY, "First");
+    store_set_tracked(STORE_FOLDER, root(), true);
+    CHECK(store_idle(5000));
+
+    /* a new file: the watch sees it, and the limit is passed */
+    sized(L"place\\old\\new.bin", 4000000, now_);
+    store_calculate(STORE_FOLDER, root());
+    CHECK(store_idle(20000));
+    CHECK(store_get(STORE_FOLDER, root(), &in) && in.data);
+    d = in.data;
+    CHECK(d->used == 9001000 && d->limit == 6000000 && d->tracked && d->note_n == 2);
+    CHECK(d->note_n == 2 && !strcmp(d->notes[0].text, "First") && !strcmp(d->notes[1].text, "Moved the videos"));
+    CHECK(d->change_n == 1 && d->changes[0].delta == 4000000 && !strcmp(d->changes[0].name, "old"));
+    store_data_free(d);
+    wchar_t p[600];
+    StoreKind k;
+    uint64_t used, limit;
+    CHECK(store_alert(p, 600, &k, &used, &limit) && k == STORE_FOLDER && used == 9001000 && limit == 6000000);
+    CHECK_WSTR(p, root());
+    CHECK(!store_alert(p, 600, &k, &used, &limit));
+    store_note(STORE_FOLDER, root(), now_ - 8 * DAY, "");
+
+    /* a file goes away */
+    fx_path(p, L"place\\old\\b.mp4");
+    CHECK(plat_delete_file(p));
+    store_calculate(STORE_FOLDER, root());
+    CHECK(store_idle(20000));
+    CHECK(store_get(STORE_FOLDER, root(), &in) && in.data);
+    d = in.data;
+    CHECK(d->used == 6001000 && d->change_n == 2 && d->changes[1].delta == -3000000 && d->note_n == 1);
+    store_data_free(d);
+}
+
+TEST(after_a_restart_and_a_rename) {
+    store_show(0, STORE_NONE, NULL, false);
+    store_free();
+    db_close();
+    CHECK(db_open() == DB_OK);
+    wchar_t to[600];
+    fx_path(to, L"renamed");
+    CHECK(plat_move(root(), to, 0));
+    store_load(NULL);
+    StoreInfo in = { 0 };
+    CHECK(scans(to, &in));
+    if (in.data) {                      /* the file ID is the same, so the limit, the note and the changes are there */
+        CHECK(in.data->limit == 6000000 && in.data->note_n == 1 && in.data->tracked && in.data->change_n == 2);
+        CHECK(in.data->recorded_from >= now_ - 5);
+        store_data_free(in.data);
+    }
+    CHECK(store_idle(10000));
+    CHECK(store_count() >= 1);
+}
+
+TEST(drives) {
+    wchar_t dr[PLAT_PATH_MAX];
+    CHECK(plat_drive_root(fixture_root, dr, PLAT_PATH_MAX));
+    store_past_set(false);              /* a test must not read a whole drive */
+    store_show(0, STORE_DRIVE, dr, false);
+    store_show(1, STORE_PC, NULL, false);
+    store_tick_now();
+    CHECK(store_idle(10000));
+    StoreInfo in;
+    CHECK(store_get(STORE_DRIVE, dr, &in) && in.data);
+    uint64_t total = 0, one = 0;
+    plat_disk_space(dr, NULL, &total, NULL);
+    if (in.data) {
+        CHECK(in.data->total == total && in.data->used > 0 && in.data->used < total && in.data->n >= 1 && !in.scanning);
+        one = in.data->used;
+        store_data_free(in.data);
+    }
+    CHECK(store_get(STORE_PC, NULL, &in) && in.data);
+    if (in.data) {
+        CHECK(in.data->total >= total && in.data->used + 100000000 >= one && in.data->n >= 1);
+        store_data_free(in.data);
+    }
+}
+
+TEST(only_the_folder_on_the_screen) {
+    wchar_t p[600];
+    fx_path(p, L"many");
+    store_show(1, STORE_NONE, NULL, false);
+    store_show(0, STORE_FOLDER, p, false);
+    plat_sleep(100);
+    store_show(0, STORE_NONE, NULL, false);     /* the tab went on before the settle time */
+    plat_sleep(1200);
+    StoreInfo in;
+    if (store_get(STORE_FOLDER, p, &in)) {
+        CHECK(!in.scanning && !in.queued && (!in.data || !in.data->scan));
+        store_data_free(in.data);
+    }
+}
+
+static bool insert_job(sqlite3 *db, void *ctx) {
+    (void)ctx;
+    char sql[400];
+    sqlite3_exec(db, "INSERT INTO storage_places(key,path,seen_at) VALUES('vol:test','X',4000000000)", NULL, NULL, NULL);
+    for (int i = 0; i < 400; i++) {     /* 100 days ago: a row for each 15 minutes. 400 rows are a little more than 4 days */
+        snprintf(sql, sizeof sql, "INSERT INTO storage_points(key,at,used,total,source) VALUES('vol:test',%lld,%d,1000,1)",
+                 (long long)(now_ - 100 * DAY + i * 900), i);
+        if (sqlite3_exec(db, sql, NULL, NULL, NULL) != SQLITE_OK) return false;
+    }
+    return true;
+}
+static bool rows_job(sqlite3 *db, void *ctx) {
+    sqlite3_stmt *st;
+    if (sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM storage_points WHERE key='vol:test'", -1, &st, NULL) != SQLITE_OK) return false;
+    if (sqlite3_step(st) == SQLITE_ROW) *(int *)ctx = sqlite3_column_int(st, 0);
+    sqlite3_finalize(st);
+    return true;
+}
+
+TEST(old_rows_become_fewer) {
+    store_free();
+    CHECK(db_call(insert_job, NULL));
+    store_load(NULL);                   /* the start thins the table */
+    CHECK(store_idle(10000));
+    int n = 0;
+    CHECK(db_call(rows_job, &n));
+    CHECK(n >= 5 && n <= 8);
+    store_clear();
+    CHECK(store_idle(10000));
+    CHECK(db_call(rows_job, &n) && n == 0);
+}
+
+int main(void) {
+    fx_begin(L"storescan");
+    wchar_t state[MAX_PATH * 2];
+    fx_dir(L"state");
+    fx_path(state, L"state");
+    SetEnvironmentVariableW(L"CONQUEROR_STATE_DIR", state);
+    now_ = (int64_t)((plat_time_now() - PLAT_FILETIME_UNIX_EPOCH) / PLAT_FILETIME_PER_SECOND);
+    CHECK(db_open() == DB_OK);
+    store_load(NULL);
+    RUN(one_scan);
+    RUN(saved_state);
+    RUN(after_a_restart_and_a_rename);
+    RUN(drives);
+    RUN(only_the_folder_on_the_screen);
+    RUN(old_rows_become_fewer);
+    store_free();
+    db_close();
+    fx_end();
+    return TEST_EXIT();
+}

@@ -304,6 +304,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `arcview.c`, `ui_arc.c` | Archives as folders, the Extract bar, right-click archive actions, and full WinRAR/7-Zip archive sheets |
 | `dirsize.c` | The recursive folder size scanner |
 | `sizes.c`, `ui_sizes.c` | Folder sizes in the list, and their settings |
+| `storehist.c`, `storehist.h` | The model of the storage graph: points, the estimate from file dates, periods, jumps, forecast, CSV (`tests/test_storehist.c`, `docs/plans/m25-storage-graph.md`) |
+| `storescan.c`, `storescan.h` | The workers of the storage graph: the scan by date, samples of the drives, saved points, watch, limits and notes (`tests/test_storescan.c`) |
 | `diskmap.c` | The squarified treemap layout |
 | `treecache.c`, `treecache.h` | Smart Tree view cache: immutable ref-counted snapshots, `.ctree` disk cache, live `PlatWatch` incremental subtree updates and offline reconciliation (`tests/test_treecache.c`) |
 | `cleanmap.c`, `cleanmap.h` | The space to clean below each folder, for the marks on the Tree map (`tests/test_cleanmap.c`) |
