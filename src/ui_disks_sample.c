@@ -152,9 +152,10 @@ void disks_sample_free(DiskList *l) {
 
 bool disks_sample_left(DiskLeft *out) {
     memset(out, 0, sizeof *out);
+    if (disks_sample_has("unknown")) { *out = (DiskLeft){ .op = DISK_OP_RESUME, .disk = -1, .unreadable = true }; return true; }
     bool bad = disks_sample_has("unreadable");
     if (!bad && !disks_sample_has("left")) return false;
-    *out = (DiskLeft){ .op = DISK_OP_ALLOCATE, .disk = 1, .done = 96 * GB, .total = 420 * GB, .unreadable = bad };
+    *out = (DiskLeft){ .op = DISK_OP_ALLOCATE, .disk = 1, .done = bad ? 0 : 3, .total = bad ? 0 : 8, .unreadable = bad };
     snprintf(out->disk_guid, sizeof out->disk_guid, "00000002-1111-4000-8000-000000000000");
     return true;
 }
@@ -193,7 +194,7 @@ static void step_time(double now) {
     double t = now - J.at;
     if (J.state == DISK_JOB_PLANNING && t > 0.6) { J.state = DISK_JOB_PLANNED; J.at = now; }
     if (J.state == DISK_JOB_RUNNING && t > (large() ? 6.0 : 1.0) && !disks_sample_has("slow")) {
-        J.state = disks_sample_has("ioerror") ? DISK_JOB_FAILED : DISK_JOB_DONE;
+        J.state = disks_sample_has("ioerror") || disks_sample_has("lost") ? DISK_JOB_FAILED : DISK_JOB_DONE;
         J.at = now;
     }
     if (J.state == DISK_JOB_STOPPING && t > 1.0) { J.state = DISK_JOB_STOPPED; J.at = now; }
@@ -257,8 +258,9 @@ void disks_sample_view(DiskJobView *v, double now) {
         snprintf(v->phase, sizeof v->phase, "%s", large() ? "copy" : J.op == DISK_OP_FORMAT ? "format" : "");
     }
     if (J.state == DISK_JOB_FAILED) {
-        snprintf(v->code, sizeof v->code, "io");
-        v->message = dup("read error at offset 734003200: the device is not ready (os error 21)");
+        bool lost = disks_sample_has("lost");
+        snprintf(v->code, sizeof v->code, "%s", lost ? "protocol" : "io");
+        v->message = dup(lost ? "The engine ended without an answer." : "read error at offset 734003200: the device is not ready (os error 21)");
     }
 }
 

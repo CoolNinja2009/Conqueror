@@ -311,9 +311,22 @@ static void row_fit(int i, float w, float min_w) {
 
 /* ---- what the user can do --------------------------------------------------------------------------------------- */
 
-static bool is_left(const DiskInfo *d) {
-    if (!U.left_on) return false;
-    return U.left.disk_guid[0] && d->guid[0] ? !strcmp(U.left.disk_guid, d->guid) : U.left.disk == d->number;
+/* The unfinished job is on a disk that nobody knows. The number alone is not sure, because it can change with each start of the PC. */
+static bool left_unknown(void) { return U.left_on && (U.left.disk < 0 || !U.left.disk_guid[0]); }
+static bool is_left(const DiskInfo *d) { return U.left_on && !left_unknown() && !strcmp(U.left.disk_guid, d->guid); }
+static const DiskInfo *left_disk(void) {
+    for (int i = 0; U.list && i < U.list->count; i++) if (is_left(&U.list->disks[i])) return &U.list->disks[i];
+    return NULL;
+}
+/* "3 of 8 steps" or "96 GB of 420 GB": a job of More space counts steps, and a move counts bytes. */
+static void left_amount(char *out, size_t cap) {
+    char a[32], b[32];
+    out[0] = 0;
+    if (U.left.unreadable || !U.left.total) return;
+    if (U.left.op == DISK_OP_ALLOCATE) { snprintf(out, cap, "%d of %d steps", (int)U.left.done, (int)U.left.total); return; }
+    size_text(U.left.done, a, sizeof a);
+    size_text(U.left.total, b, sizeof b);
+    snprintf(out, cap, "%s of %s", a, b);
 }
 
 static bool job_runs(void) { return S.open && S.step == STEP_RUN; }
@@ -335,15 +348,18 @@ static bool in_use(const DiskInfo *d, char *why, size_t cap) {
     return false;
 }
 
-/* The text for an action that is not possible. */
+/* The text for an action that is not possible. p NULL: the full disk or unallocated space. */
 static void why_text(DiskWhyNot w, const DiskInfo *d, const DiskPartInfo *p, DiskOp op, char *out, size_t cap) {
     const char *s = "This isn't available on this system.";
     switch (w) {
     case DISK_CAN: s = ""; break;
     case DISK_NOT_SYSTEM: s = "This PC runs from this disk, so it stays as it is."; break;
-    case DISK_NOT_BOOT: s = "This PC starts from this partition, so it stays as it is."; break;
-    case DISK_NOT_LOCKED: s = "This drive is locked. Unlock it first."; break;
-    case DISK_NOT_STYLE: s = d->style == DISK_BLANK ? "Set up this disk first." : "Conqueror can't change disks with this layout."; break;
+    case DISK_NOT_BOOT: s = "This PC needs this partition to start, so it stays as it is."; break;
+    case DISK_NOT_LOCKED: s = p ? "This drive is locked. Unlock it first." : "A drive on this disk is locked. Unlock it first."; break;
+    case DISK_NOT_STYLE:
+        s = d->style == DISK_BLANK ? "Set up this disk first." : d->style == DISK_MBR ? "This works only on disks with the GPT layout. This disk has MBR." :
+            "The system manages this disk, so Conqueror can't change it.";
+        break;
     case DISK_NOT_FS:
         if (p && p->fs[0]) { snprintf(out, cap, "This doesn't work with %s.", p->fs); return; }
         s = "This partition has no file system.";
@@ -352,16 +368,18 @@ static void why_text(DiskWhyNot w, const DiskInfo *d, const DiskPartInfo *p, Dis
     case DISK_NOT_ROOM:
         s = op == DISK_OP_ALLOCATE ? "No other partition on this disk has space to give." : "There isn't enough space for this.";
         break;
-    case DISK_NOT_READONLY: s = "This disk is read-only."; break;
+    case DISK_NOT_READONLY: s = d->offline ? "This disk is offline." : "This disk is read-only."; break;
     case DISK_NOT_IDENTITY: s = "This disk has no serial number, so a mix-up is possible. You can only set it up."; break;
     case DISK_NOT_MOVING: s = "A job on this disk didn't finish. Continue it first."; break;
-    case DISK_NOT_ENGINE:
-        if (U.missing[0]) { snprintf(out, cap, "Install %s to do this.", U.missing); return; }
-        s = "A part of Conqueror is missing. Install Conqueror again.";
-        break;
+    case DISK_NOT_ENGINE: if (d->error || !d->size) s = "Conqueror can't read this disk, so it can't change it."; break;
+    case DISK_NOT_HERE: s = op == DISK_OP_CREATE ? "Select unallocated space first." : op == DISK_OP_RESTORE ? "Select a partition or unallocated space first." : "Select a partition first."; break;
     default: break;
     }
     snprintf(out, cap, "%s", s);
+}
+static void no_engine_text(char *out, size_t cap) {
+    if (U.missing[0]) snprintf(out, cap, "Install %s to do this.", U.missing);
+    else snprintf(out, cap, "A part of Conqueror is missing. Install Conqueror again.");
 }
 
 /* True when the action is possible for this segment (NULL: the full disk) now. */
@@ -370,8 +388,9 @@ static bool can(const DiskInfo *d, const DiskSeg *g, DiskOp op, char *why, size_
     if (!d) { snprintf(why, cap, "Select a disk first."); return false; }
     if (d->error) { snprintf(why, cap, "Couldn't read this disk (" W_ERR_TEXT ").", W_ERR_ARG(d->error)); return false; }
     DiskWhyNot w = disk_can(d, op == DISK_OP_SETUP || op == DISK_OP_CLONE ? NULL : g, op);
+    if (left_unknown()) { snprintf(why, cap, "A disk job didn't finish, and its disk isn't known. So no disk can change now."); return false; }
     if (is_left(d)) w = DISK_NOT_MOVING;
-    else if (w == DISK_CAN && !U.can) w = DISK_NOT_ENGINE;
+    if (w == DISK_CAN && !U.can) { no_engine_text(why, cap); return false; }
     why_text(w, d, g ? g->part : NULL, op, why, cap);
     if (w != DISK_CAN) return false;
     if (S.open) { snprintf(why, cap, "Another disk job is running. Wait until it finishes."); return false; }
@@ -706,13 +725,16 @@ static bool sheet_open(DiskOp op) {
     if (op == DISK_OP_RESUME) {
         int at = -1;
         for (int i = 0; U.list && i < U.list->count; i++) if (is_left(&U.list->disks[i])) at = i;
-        if (at < 0 || U.left.unreadable) { app_toast(U.left.unreadable ? "The record of the job can't be read." : "No disk job is unfinished."); return false; }
+        if (at < 0 || U.left.unreadable) {
+            app_toast(!U.left_on ? "No disk job is unfinished." : U.left.unreadable ? "The record of the job can't be read." : "Connect the disk of the unfinished job first.");
+            return false;
+        }
         d = &U.list->disks[at];
         U.d = at;
         U.s = 0;
         U.show = 1;
         g = NULL;
-        if (!U.can) { why_text(DISK_NOT_ENGINE, d, NULL, op, why, sizeof why); app_toast("%s", why); return false; }
+        if (!U.can) { no_engine_text(why, sizeof why); app_toast("%s", why); return false; }
         if (in_use(d, why, sizeof why)) { app_toast("%s", why); return false; }
     } else if (!can(d, g, op, why, sizeof why)) { app_toast("%s", why); return false; }
     memset(&S, 0, sizeof S);
@@ -804,7 +826,7 @@ static void plan_start(void) {
     S.after = disk_after(&r);
     S.error[0] = S.word[0] = 0;
     set_step(STEP_PLAN);
-    if (!j_plan(&r)) end_with(false, "The disk job failed.");
+    if (!j_plan(&r)) end_with(false, "Couldn't check the disk. Nothing changed.");
     else S.rev = j_revision() - 1;
 }
 
@@ -821,7 +843,7 @@ static void apply(void) {
         return;
     }
     set_step(STEP_RUN);
-    if (!j_apply()) end_with(false, "The disk job failed.");
+    if (!j_apply()) { read_start(); end_with(false, "The disk job didn't start. Nothing changed."); }
 }
 
 static void done_text(char *out, size_t cap) {
@@ -852,7 +874,14 @@ static void done_text(char *out, size_t cap) {
     }
 }
 
-static const char *code_text(const char *code) {
+/* running: the job wrote already, so a text must not promise that nothing changed. */
+static const char *code_text(const char *code, bool running) {
+    static const struct { const char *code, *text; } late[] = {
+        { "protocol", "Conqueror lost the connection to the disk job, so the result isn't known. Look at the disk before you use it." },
+        { "identity", "The disk changed or was replaced, so the job stopped. Look at the disk before you use it." },
+        { "check", "A check failed, so the job stopped. Look at the disk before you use it." },
+    };
+    for (int i = 0; running && i < countof(late); i++) if (!strcmp(late[i].code, code)) return late[i].text;
     static const struct { const char *code, *text; } t[] = {
         { "cancelled", T_CANCELLED },
         { "identity", "This isn't the disk that you chose. It changed or was replaced, so nothing was written. Refresh, then try again." },
@@ -864,7 +893,7 @@ static const char *code_text(const char *code) {
         { "io", "The disk couldn't read or write some data. It may be failing, so copy your files from it." },
     };
     for (int i = 0; i < countof(t); i++) if (!strcmp(t[i].code, code)) return t[i].text;
-    return "The disk job failed.";
+    return running ? "The disk job failed." : "Couldn't check the disk. Nothing changed.";
 }
 
 /* The state of the job, once in each frame. */
@@ -880,7 +909,7 @@ static void job_frame(void) {
     if (st == DISK_JOB_FAILED) {
         read_start();
         S.quit_after = S.ask = false;
-        end_with(false, code_text(S.v.code));
+        end_with(false, code_text(S.v.code, S.step == STEP_RUN));
     } else if (S.step == STEP_PLAN && st == DISK_JOB_PLANNED) {
         if (S.op == DISK_OP_RESIZE && S.v.max) {   /* the engine knows the limits better */
             S.lo = S.v.min;
@@ -1123,7 +1152,7 @@ static void letter_grid(bool automatic) {
 
 static bool choose_body(void) {   /* true: Enter in a field, as Continue */
     const DiskPartInfo *p = part_of(S.part);
-    char name[400] = "", disk[160], line[700], a[32];
+    char name[400] = "", disk[160], line[700], a[80];
     bool enter = false;
     if (p) part_name(p, name, sizeof name);
     disk_name(S.disk, disk, sizeof disk);
@@ -1249,7 +1278,11 @@ static bool choose_body(void) {   /* true: Enter in a field, as Continue */
         }
         break;
     }
-    default: para("The last job stopped before it finished. It continues from the place where it stopped, and your files stay.", L.text); break;
+    default:
+        para("The last job stopped before it finished. It continues from the place where it stopped, and your files stay.", L.text);
+        left_amount(a, sizeof a);
+        if (a[0]) { snprintf(line, sizeof line, "Finished before it stopped: %s", a); label(line); }
+        break;
     }
     return enter;
 }
@@ -2044,7 +2077,7 @@ static void disk_block(int i, float w) {
 static void details_bar(float w) {
     const DiskInfo *d = disk_now();
     const DiskSeg *g = seg_now();
-    if (!d || !g) return;
+    if (!d || (!g && !d->error)) return;
     const DiskPartInfo *p = d->error ? NULL : g->part;
     char name[400], line[260] = "", a[64], disk[160], why[260];
     disk_name(d, disk, sizeof disk);
@@ -2106,8 +2139,19 @@ static void body(void) {
         join(s, sizeof s, t);
         notice(BARE_ID("dk_strip"), IC_REFRESH, L.accent, s, "Show", 0);
     } else if (U.left_on && U.read && !S.open) {
-        if (U.left.unreadable) notice(BARE_ID("dk_left"), IC_WARN, L.danger, "A disk job didn't finish, and its record can't be read. Don't change this disk before you copy your files from it.", NULL, 0);
-        else notice(BARE_ID("dk_left"), IC_WARN, L.warn, "A disk job didn't finish. Continue it before you change this disk.", "Continue", UC_DISKS_CONTINUE);
+        const DiskInfo *l = left_disk();
+        char s[420], n[160], t[80];
+        if (l) disk_name(l, n, sizeof n);
+        left_amount(t, sizeof t);
+        if (left_unknown()) notice(BARE_ID("dk_left"), IC_WARN, L.danger, "A disk job didn't finish, and Conqueror can't tell which disk it changed. Copy the files that you want to keep before you use a disk again.", NULL, 0);
+        else if (!l) notice(BARE_ID("dk_left"), IC_WARN, L.warn, "A disk job didn't finish, and its disk isn't connected. Connect it to continue.", NULL, 0);
+        else if (U.left.unreadable) {
+            snprintf(s, sizeof s, "A disk job on %s didn't finish, and its record can't be read. Copy your files from this disk before you use it again.", n);
+            notice(BARE_ID("dk_left"), IC_WARN, L.danger, s, NULL, 0);
+        } else {
+            snprintf(s, sizeof s, "A disk job on %s didn't finish%s%s%s. Continue it before you change this disk.", n, t[0] ? " (" : "", t, t[0] ? ")" : "");
+            notice(BARE_ID("dk_left"), IC_WARN, L.warn, s, "Continue", UC_DISKS_CONTINUE);
+        }
     }
     bare_column(.id = BARE_ID("dk_list"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .pad = { 2, side, 10, side }) {
         BareState ls = bare_this();
@@ -2148,8 +2192,10 @@ void ui_disks_view(void) {
 
 static void say_selection(void) {
     char t[512];
-    if (!disk_now() || !seg_now()) return;
-    seg_label(disk_now(), seg_now(), t, sizeof t);
+    if (!disk_now()) return;
+    if (disk_now()->error) { disk_name(disk_now(), t, sizeof t); join(t, sizeof t, "can't be read"); }
+    else if (seg_now()) seg_label(disk_now(), seg_now(), t, sizeof t);
+    else return;
     bare_announce(t, true);
 }
 
@@ -2162,7 +2208,8 @@ static void go(int disk, int seg) {
         seg = 0;
         for (int k = 0; k < U.row[U.d].n; k++) if (U.row[U.d].seg[k].x <= mid) seg = k;
     }
-    U.s = seg < 0 ? 0 : seg >= U.row[U.d].n ? U.row[U.d].n - 1 : seg;
+    if (seg >= U.row[U.d].n) seg = U.row[U.d].n - 1;
+    U.s = seg < 0 ? 0 : seg;
     U.show = 1;
     bare_focus(0);
     say_selection();
@@ -2276,12 +2323,12 @@ void ui_disks_frame(void) {
 #endif
         if (on) { app_toast("A disk job didn't finish."); app.toast_cmd = UC_DISKS; app.toast_cmd_label = "Show"; }
     }
+    if (U.again && !R.thread && !job_runs()) read_start();
     if (!U.open) return;
     Tab *t = app_tab_by_uid(U.tab);
     if (!t || t->nav != U.nav) { ui_disks_close(); if (S.open && S.step != STEP_RUN) sheet_close(); health_close(); return; }   /* the tab went, or it opened another folder */
     if (!ui_disks_shown()) return;
     if (!sample() && plat_disks_revision() != U.revision && bare_time() - U.read_at > 1.0) U.again = true;   /* a disk came, went or changed */
-    if (U.again && !R.thread && !job_runs()) read_start();
 }
 
 void ui_disks_quit(void) {
