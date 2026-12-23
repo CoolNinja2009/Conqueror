@@ -445,6 +445,16 @@ static void varg(Cmd *c, const char *v) {
     warg(c, w);
 }
 
+/* The engine knows a file system only in small letters. */
+static void farg(Cmd *c, const char *fs) {
+    char low[16];
+    size_t n = strlen(fs);
+    if (n >= sizeof low) { c->bad = true; return; }
+    for (size_t i = 0; i <= n; i++) low[i] = (char)(fs[i] >= 'A' && fs[i] <= 'Z' ? fs[i] + 32 : fs[i]);
+    warg(c, L"--fs");
+    varg(c, low);
+}
+
 static void narg(Cmd *c, uint64_t v) {
     wchar_t w[32];
     swprintf(w, 32, L"%llu", (unsigned long long)v);
@@ -478,7 +488,7 @@ wchar_t *wd_command(const WdReq *r, const WdPaths *p, bool apply, const WdId *id
     switch (r->op) {
     case DISK_OP_FORMAT:
         warg(&c, L"format"); narg(&c, disk); narg(&c, part);
-        warg(&c, L"--fs"); varg(&c, r->fs);
+        farg(&c, r->fs);
         if (r->label[0]) { warg(&c, L"--label"); varg(&c, r->label); }
         if (r->full) warg(&c, L"--full");
         break;
@@ -486,7 +496,7 @@ wchar_t *wd_command(const WdReq *r, const WdPaths *p, bool apply, const WdId *id
         warg(&c, L"create"); narg(&c, disk);
         warg(&c, L"--size"); narg(&c, r->size);
         warg(&c, L"--offset"); narg(&c, r->offset);
-        warg(&c, L"--fs"); varg(&c, r->fs);
+        farg(&c, r->fs);
         if (r->label[0]) { warg(&c, L"--label"); varg(&c, r->label); }
         if (!strcmp(r->letter, "none")) warg(&c, L"--no-letter");
         else if (strcmp(r->letter, "auto")) { warg(&c, L"--letter"); varg(&c, r->letter); }
@@ -834,6 +844,9 @@ bool wd_run_line(WdRun *r, const char *line, WdBuf *out) {
     } else if (r->dry) {
         if (!strcmp(name, "plan")) take_plan(r, o);
         else if (!strcmp(name, "dry_run")) r->has_dry_run = true;
+    } else if (!strcmp(name, "busy")) {
+        uint64_t n = 0;
+        if (get_num(o, "volume", &n) && n >= 1 && n <= 1000000) r->busy = (int)n;
     } else if (!strcmp(name, "progress")) {
         send = progress(r, o, out);
     } else if (!strcmp(name, "step")) {

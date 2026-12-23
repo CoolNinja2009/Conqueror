@@ -164,7 +164,7 @@ A line about a loss tells the drive, its size and the disk, and that there is no
 | `cancelled` | `Windows needs your permission to change a disk. Nothing changed.` |
 | `identity` | `This isn't the disk that you chose. It changed or was replaced, so nothing was written. Refresh, then try again.` |
 | `busy` | `Another app is using this disk. Close its files, then try again.` |
-| `locked` | `This drive is locked. Unlock it, then try again.` |
+| `locked` | `A program uses this drive, or the drive is locked. Close its files or unlock it, then try again.` |
 | `check` | `A check failed, so nothing changed.` |
 | `denied` | `The system didn't allow the change.` |
 | `unsupported` | `This disk can't do that.` |
@@ -175,7 +175,7 @@ A line about a loss tells the drive, its size and the disk, and that there is no
 | `identity`, after the start | `The disk changed or was replaced, so the job stopped. Look at the disk before you use it.` |
 | `check`, after the start | `A check failed, so the job stopped. Look at the disk before you use it.` |
 | `busy`, after the start | `Another app used the disk, so the job stopped. Look at the disk before you use it.` |
-| `locked`, after the start | `The drive is locked, so the job stopped. Look at the disk before you use it.` |
+| `locked`, after the start | `A program uses the drive, or the drive is locked, so the job stopped. Look at the disk before you use it.` |
 | `denied`, after the start | `The system didn't allow a change, so the job stopped. Look at the disk before you use it.` |
 | `unsupported`, after the start | `The disk didn't accept a change, so the job stopped. Look at the disk before you use it.` |
 | `io`, after the start | `The disk couldn't read or write some data, so the job stopped. It may be failing, so copy your files from it.` |

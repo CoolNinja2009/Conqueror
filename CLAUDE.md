@@ -314,6 +314,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `plat/win/disks_admin.c`, `disks_engine.h` | In `ConquerorAdmin.exe`: the session, the plans, the one apply, the lock, the journal folder, the engine processes (`tests/test_disks_admin.c` with `tests/disks_engine_stub.c`) |
 | `plat/win/disks_proto.c` | Pure: requests, the identity of a disk, the command lines and events of the engine, the journal, MBR tables |
 | `plat/win/disks_native.c` | The writes without the engine: MBR and blank disks, erase, names, letters. Also the disks from a file for the tests |
+| `plat/win/disks_users.c` | Who uses a volume, and the release of a volume that a program only watches (Everything), before a job |
 | `plat/win/disks_smart.c` | SMART of SATA and USB disks |
 | `cmake/disks.cmake`, `cmake/patches/disk-manage/` | The build of the disk engines, and our patches (the first line of each patch tells its subject). `cmake/disks_hashes.cmake` puts the SHA-256 of the engines into `ConquerorAdmin.exe` |
 | `tools/check_disks_variables.cmake` | The ctest of a build without developer tools: no variable for a test engine is in the programs |

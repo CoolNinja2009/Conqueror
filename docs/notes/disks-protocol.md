@@ -62,6 +62,7 @@ have no `id`. The `stop` request has the `id` of its job.
 - On Linux, `error` comes after the cleanup of a job (for example, after a partition is mounted again).
 - The last event of a `plan` is `plan` or `error`. The last event of a job is `done`, `stopped` or `error`.
 - `code`: `identity` (the disk is not the disk of the request), `busy`, `locked`, `check`, `denied`, `unsupported`, `engine`, `io`, `protocol`.
+- `locked`: BitLocker locks the partition, or a program uses files on it. `message` names the program when the helper knows it.
 
 ## Rules for each engine
 

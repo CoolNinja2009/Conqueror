@@ -4,6 +4,7 @@
  *   disks_proto.c   pure: requests, identities, the lines of partmove.exe and ssdclone.exe, command lines, MBR tables
  *   disks_smart.c   the health of SATA and USB disks (SMART); its interpretation is pure
  *   disks_native.c  the disks themselves: handles, identities, and the writes that the engine cannot do (MBR, blank disks)
+ *   disks_users.c   who uses a volume, and the release of a volume that no file needs
  *   disks_admin.c   the session with Conqueror, the plans, the jobs, the journal folder and the processes of the engine */
 #ifndef CONQUEROR_DISKS_ENGINE_H
 #define CONQUEROR_DISKS_ENGINE_H
@@ -115,7 +116,7 @@ typedef struct WdRun {
     int id;                       /* of the request */
     bool dry;
     const WdReq *req;             /* a dry run: the request, */
-    const WdId *disk, *target;    /* and the disks that the plan must name */
+    const WdId *disk, *target;    /* and the disks that the plan must name. A job: its disks, for the release of a volume */
     /* results */
     bool has_plan, has_dry_run, has_done, has_stopped, resumable, broken;
     WdErr error;                  /* of the engine, or a plan that does not agree with the request */
@@ -123,6 +124,7 @@ typedef struct WdRun {
     WdBuf steps;
     int n_steps, step, steps_of;
     uint64_t min, max, seconds;
+    int busy;                     /* N of \Device\HarddiskVolumeN that the engine cannot lock now. The reader sets it back to 0 */
 } WdRun;
 /* One line of the engine. True: out has a line for Conqueror (progress, warning). The last events wait for the end of the process. */
 bool wd_run_line(WdRun *r, const char *line, WdBuf *out);
@@ -206,5 +208,16 @@ void *wd_engine_open(const wchar_t *path, const uint8_t want[32], wchar_t *run, 
 
 /* The session of ConquerorAdmin.exe: pipe is the name without "-in" and "-out". The exit code. */
 uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes);
+
+/* ---- who uses a volume (disks_users.c) ----------------------------------------------------------------------------- */
+
+/* files: files, mapped files and handles that can write. watchers: handles that only read the volume or its root folder. */
+typedef struct WdUsers { int files, watchers; char who[128]; } WdUsers;     /* who: the program of the first of the files */
+/* volume: "\Device\HarddiskVolumeN" (a test: any folder, as Windows names it). False: not known. */
+bool wd_volume_users(const wchar_t *volume, WdUsers *u);
+/* Dismounts \Device\HarddiskVolume<number> on this disk, so handles that only watch it become invalid. False with a reason: a
+ * file of it is in use. The caller then takes its lock at once, with a new handle. */
+bool wd_release_volume(int number, int disk, WdErr *e);
+int wd_volume_number(const wchar_t *name);                            /* of "\?\Volume{...}\". 0: no such volume */
 
 #endif
