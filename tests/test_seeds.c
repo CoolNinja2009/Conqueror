@@ -1,7 +1,10 @@
 /* test_seeds.c: seeds with the catalogue, the sources and the service, on the real system part. The service runs on a thread of this
  * process, and the other programs are this test in a new process.
  *
- *   test_seeds [name]     all tests, or one */
+ *   test_seeds [name]             all tests, or one
+ *   test_seeds --add <state>      for tools/test_seeds.py: adds the jobs of the standard input, one in each line, with tabs:
+ *                                 shrink <path> (copy|link <place>, or archive <place> <item>)... | back <path> | again <path> | check
+ *   test_seeds --list <state>     the open jobs and the failed jobs, then the seeds: state, health, path */
 #include "arc.h"
 #include "miniz.h"
 #include "plat/plat_paths.h"
@@ -751,8 +754,80 @@ TEST(the_window_follows) {
     CHECK(!seedview_now());
 }
 
+/* ---- for tools/test_seeds.py ---- */
+static int add_jobs(void) {
+    static char line[32768];
+    int bad = 0;
+    SeedsDb *d = seedsdb_open(state, true, NULL);
+    if (!d) return 2;
+    while (fgets(line, sizeof line, stdin)) {
+        char *w[32];
+        int n = 0;
+        line[strcspn(line, "\r\n")] = 0;
+        for (char *c = line; c && n < countof(w); n++) { w[n] = c; c = strchr(c, '\t'); if (c) *c++ = 0; }
+        SeedSrc src[SEEDS_SOURCES] = { 0 };
+        SeedJob j = { .src = src };
+        wchar_t *path = n > 1 ? w_dup_u8(w[1]) : NULL;
+        if (!strcmp(w[0], "check")) j.kind = JOB_CHECK;
+        else if (path && !strcmp(w[0], "shrink")) {
+            j.kind = JOB_SHRINK;
+            j.path = path;
+            for (int i = 2; i + 1 < n && j.nsrc < SEEDS_SOURCES; i += 2) {
+                SeedSrc *s = &src[j.nsrc++];
+                s->kind = !strcmp(w[i], "copy") ? SEED_COPY : !strcmp(w[i], "link") ? SEED_LINK : SEED_ARCHIVE;
+                s->place = w_dup_u8(w[i + 1]);
+                if (s->kind == SEED_ARCHIVE && i + 2 < n) s->item = w_dup_u8(w[++i + 1]);
+                seedsrc_identify(s);                       /* a source that is away stays in the job: the helper decides */
+            }
+        } else if (path) {
+            Seed *all;
+            int k = 0;
+            j.kind = !strcmp(w[0], "back") ? JOB_BACK : JOB_AGAIN;
+            if (seedsdb_all(d, &all, &k)) {
+                for (int i = 0; i < k; i++) if (seeds_same_path(all[i].path, path)) j.seed = (int64_t)all[i].id.seed;
+                seeds_free(all, k);
+            }
+        }
+        if (j.kind == JOB_CHECK || j.kind == JOB_SHRINK || j.seed) bad += !seedsdb_job_add(d, &j);
+        seedsrc_clear(src, j.nsrc);
+        free(path);
+    }
+    seedsdb_close(d);
+    seeds_wake(state);
+    return bad ? 1 : 0;
+}
+
+static int list_all(void) {
+    SeedsDb *d = seedsdb_open(state, false, NULL);
+    SeedJob *jobs;
+    Seed *all;
+    int n = 0, open = 0, failed = 0;
+    if (!d || !seedsdb_jobs(d, &jobs, &n)) return 2;
+    for (int i = 0; i < n; i++) { open += jobs[i].state < JOB_DONE; failed += jobs[i].state == JOB_FAILED; }
+    printf("jobs\t%d\t%d\n", open, failed);
+    for (int i = 0; i < n; i++) if (jobs[i].state == JOB_FAILED) printf("failed\t%d\t%d\t%u\n", (int)jobs[i].kind, (int)jobs[i].fault, (unsigned)jobs[i].error);
+    seedjobs_free(jobs, n);
+    if (!seedsdb_all(d, &all, &n)) return 2;
+    for (int i = 0; i < n; i++) {
+        static char u[LONG * 3];
+        u8_from_w(u, sizeof u, all[i].path, -1);
+        printf("seed\t%d\t%d\t%s\n", (int)all[i].state, (int)seed_health(&all[i]), u);
+    }
+    seeds_free(all, n);
+    seedsdb_close(d);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 5) return as_other(argc, argv);
+    if (argc == 3 && (!strcmp(argv[1], "--add") || !strcmp(argv[1], "--list"))) {
+        int k = 0;
+        wchar_t **a = plat_args(&k);
+        plat_quiet_all_errors();
+        wcsncpy(state, a[2], countof(state) - 1);
+        plat_args_free(a);
+        return !strcmp(argv[1], "--add") ? add_jobs() : list_all();
+    }
     setvbuf(stdout, NULL, _IONBF, 0);
     plat_exe_path(self, countof(self));
     static const struct { const char *name; void (*run)(void); } all[] = {
