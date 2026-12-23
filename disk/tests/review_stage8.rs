@@ -2,6 +2,7 @@
 //! before its correction.
 #![cfg(feature = "write")]
 mod common;
+mod image_common;
 mod write_common;
 
 use common::{p16, p32, parts};
@@ -281,4 +282,82 @@ fn a_damaged_folder_is_not_a_smaller_folder() {
     let mut d = good.clone();
     p16(&mut d, at + 2, 0xD800);
     assert_eq!(refused(&plan(&d, None)), ["sector"]);
+}
+
+/// The start of an old file system stays when another program makes a RAID, a volume group or a pool in its partition.
+#[test]
+fn an_old_file_system_does_not_hide_the_new_owner() {
+    let fat = common::fat::build(16).data;
+    // data in the clusters that are free for the old FAT
+    let fill = |mut d: Vec<u8>| {
+        let from = d.len() / 2;
+        let noise = common::content(77, d.len() - from);
+        d[from..].copy_from_slice(&noise);
+        d
+    };
+    let mut raid = fill(fat.clone());
+    p32(&mut raid, 4096, 0xa92b_4efc);
+    p32(&mut raid, 4100, 1);
+    let mut group = fill(fat.clone());
+    group[512..520].copy_from_slice(b"LABELONE");
+    group[536..544].copy_from_slice(b"LVM2 001");
+    let mut pool = fill(fat.clone());
+    pool[130 * 1024..130 * 1024 + 8].copy_from_slice(&0x00ba_b10c_u64.to_le_bytes());
+    for (what, d) in [("raid", raid), ("group", group), ("pool", pool)] {
+        // an image leaves out what is free
+        let t = image_common::Tmp::new();
+        let raw = t.write("source.bin", &d);
+        let args = json!({"source": image_common::disk(&raw, 512), "target": {"path": t.path("a.cqimg")}, "mode": "used"});
+        assert_eq!(image_common::ask("image_make", args).done()["written"], true);
+        assert!(image_common::read_image(&t.path("a.cqimg"), None) == d, "{what}: the image is not complete");
+        let f = volume_disk(&d, 512);
+        let end = f.apply(clone_request(&f, &["target"], json!({})));
+        assert_eq!(end["event"], "done", "{what}: {end}");
+        assert!(f.data("target")[MIB as usize..][..d.len()] == d[..], "{what}: the copy is not complete");
+        let f = volume_disk(&d, 4096);
+        assert_eq!(refused(&f.plan(clone_request(&f, &["target"], json!({})))), ["sector"], "{what}");
+    }
+    // the mark of a mirror is at the end: the file system is in use, but a new one is not a part of the mirror
+    let mut mirror = fat.clone();
+    mirror.resize(mibs_of(&mirror), 0);
+    let at = ((mirror.len() / 512 - 16) & !7) * 512;
+    p32(&mut mirror, at, 0xa92b_4efc);
+    p32(&mut mirror, at + 4, 1);
+    let f = volume_disk(&mirror, 4096);
+    assert_eq!(refused(&f.plan(clone_request(&f, &["target"], json!({})))), ["sector"]);
+}
+fn mibs_of(d: &[u8]) -> usize {
+    d.len().div_ceil(MIB as usize) * MIB as usize
+}
+
+/// The BIOS start partition has the code of a boot loader. An old file system in it does not decide what the copy has.
+#[test]
+fn a_start_partition_with_an_old_file_system() {
+    let mut d = common::fat::build(12).data;
+    let from = d.len() / 2;
+    let noise = common::content(78, d.len() - from);
+    d[from..].copy_from_slice(&noise);
+    for to in [512, 4096] {
+        let f = volume_disk(&d, to);
+        {
+            let disk = f.disk("source");
+            let mut disk = disk.lock().unwrap();
+            bios_start(&mut disk.data);
+        }
+        let end = f.apply(clone_request(&f, &["target"], json!({})));
+        assert_eq!(end["event"], "done", "{to}: {end}");
+        assert!(f.data("target")[MIB as usize..][..d.len()] == d[..], "{to}");
+    }
+}
+/// The first partition of a GPT gets the type of a BIOS start partition ("Hah!IdontNeedEFI").
+fn bios_start(d: &mut [u8]) {
+    let size = d.len();
+    for (header, at) in [(512, 1024), (size - 512, size - 512 - 128 * 128)] {
+        d[at..at + 16].copy_from_slice(b"Hah!IdontNeedEFI");
+        let sum = table::crc32(&d[at..at + 128 * 128]);
+        p32(d, header + 88, sum);
+        p32(d, header + 16, 0);
+        let sum = table::crc32(&d[header..header + 92]);
+        p32(d, header + 16, sum);
+    }
 }

@@ -115,6 +115,33 @@ fn mdraid(dev: &dyn Dev, head: &[u8]) -> Option<Found> {
     None
 }
 
+/// What has the bytes of a partition in which the start of an old file system is still there: an encryption, a volume group, a RAID member, a
+/// pool, or a second file system. The map of the old file system does not say which bytes are in use then. A RAID member with its mark at the
+/// end is not in the list, because its file system is in use. None: the file system at the start has the bytes, or there is none.
+pub fn over(dev: &dyn Dev) -> Option<String> {
+    let mut head = Vec::new();
+    while head.len() < 256 * 1024 && (head.len() as u64) < dev.size() {
+        // a sector that nobody can read must not hide the marks behind it
+        let len = (dev.size() - head.len() as u64).min(4096);
+        let part = get(dev, head.len() as u64, len);
+        head.extend(if part.is_empty() { vec![0; len as usize] } else { part });
+    }
+    let one = |at: usize| u32le(&head, at) == RAID_MAGIC && u32le(&head, at + 4) == 1;
+    if one(0) || one(4096) {
+        return Some("a Linux RAID".into());
+    }
+    if zfs(&head) {
+        return Some("a ZFS pool".into());
+    }
+    let first = at_start(&head)?;
+    if matches!(first.kind, "luks" | "lvm") {
+        return Some(first.text);
+    }
+    let old = matches!(first.kind, "ntfs" | "exfat" | "fat") || first.kind == "ext" && u16le(&head, 510) == 0xAA55 && fat::looks_like(&head);
+    let second = u16le(&head, 1080) == 0xEF53 && u32le(&head, 1048) <= 6 || u32le(&head, 1024) == 0xF2F5_2010 || has(&head, 1024, b"H+\x00\x04") || has(&head, 1024, b"HX\x00\x05");
+    (old && second).then(|| "more than one file system".into())
+}
+
 /// The labels of ZFS: the uberblocks are in the second half of the first 256 KiB.
 fn zfs(head: &[u8]) -> bool {
     head.get(128 * 1024..).is_some_and(|u| u.as_chunks::<1024>().0.iter().any(|c| c[..8] == 0x00ba_b10c_u64.to_le_bytes() || c[..8] == 0x00ba_b10c_u64.to_be_bytes()))

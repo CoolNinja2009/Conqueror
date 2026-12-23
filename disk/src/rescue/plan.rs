@@ -103,12 +103,12 @@ struct Found {
     used: Ranges,
 }
 
-/// The areas of one file system. `start` and `length`: where it is in the source.
-fn one(core: &Arc<Mutex<Core>>, system: &dyn FileSystem, start: u64, length: u64, want: &Want, found: &mut Found) {
+/// The areas of one file system. `sure`: the partition has only this one. `start` and `length`: where it is in the source.
+fn one(core: &Arc<Mutex<Core>>, system: &dyn FileSystem, sure: bool, start: u64, length: u64, want: &Want, found: &mut Found) {
     let layout = system.layout();
     let clip = |a: u64, b: u64| (start + a.min(length), start + b.min(length));
     if want.used || want.only_used {
-        let old = !system.clean() || system.log_open();
+        let old = !sure || !system.clean() || system.log_open();
         let mut used = vec![clip(0, layout.first), clip(layout.end(), length)];
         // NTFS keeps a copy of the boot sector in the last sector of the partition
         used.push(clip(length.saturating_sub(lock(core).sector), length));
@@ -191,8 +191,13 @@ pub fn tiers(core: &Arc<Mutex<Core>>, want: &Want, partition: bool) -> Result<Ve
         if lock(core).ended.is_some() {
             break;
         }
-        match fs::open(Arc::new(Window::new(dev.clone(), start, length))) {
-            Ok(system) => one(core, &*system, start, length, want, &mut found),
+        let part = Arc::new(Window::new(dev.clone(), start, length));
+        match fs::open(part.clone()) {
+            // an old file system below a RAID, a volume group or a pool does not say what is free
+            Ok(system) => {
+                let sure = !want.only_used || crate::ident::over(&*part).is_none();
+                one(core, &*system, sure, start, length, want, &mut found);
+            }
             // the run ends: that is not a fault of the file system
             Err(_) if lock(core).ended.is_some() => break,
             Err(_) => {

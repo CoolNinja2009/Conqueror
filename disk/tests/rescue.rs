@@ -584,6 +584,23 @@ fn the_used_areas_come_first_and_the_free_ones_can_stay() {
     }
 }
 
+/// A volume group in the partition of an old FAT: the list of the FAT does not say which areas have data.
+#[test]
+fn an_old_file_system_does_not_tell_what_is_used() {
+    let mut data = fat::build(16).data;
+    let from = data.len() / 2;
+    let noise = content(31, data.len() - from);
+    data[from..].copy_from_slice(&noise);
+    data[512..520].copy_from_slice(b"LABELONE");
+    data[536..544].copy_from_slice(b"LVM2 001");
+    let faults = Faults::new(data);
+    let folder = Folder::new("owner");
+    let done = run(&faults, &folder, json!({"only_used": true, "block": 4096})).unwrap();
+    assert_eq!((&done["ended"], &done["left"]), (&json!("complete"), &json!(0)));
+    assert!(std::fs::read(folder.image()).unwrap() == faults.data);
+    no_second_read(&faults);
+}
+
 #[test]
 fn the_files_of_the_request_come_first() {
     let image = ntfs::build();

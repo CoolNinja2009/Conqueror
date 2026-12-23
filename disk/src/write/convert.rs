@@ -121,9 +121,12 @@ fn why(s: Stop) -> Result<String, Fail> {
 }
 
 /// The content of the partition `dev` for a disk with sectors of `to` bytes. `hidden`: the first sector of the partition in its boot sector.
-/// `plain`: the type of the partition says that its bytes don't belong to a file system.
+/// `plain`: the type of the partition says that its bytes don't belong to a file system, so an old one in it says nothing.
 pub fn content(dev: Arc<dyn Dev>, wanted: &Wanted, to: u32, hidden: u64, plain: bool) -> Result<Answer, Fail> {
     let from = dev.sector();
+    if plain {
+        return Content::whole(Arc::new(Resized { dev, sector: to }), wanted).map(Answer::Content);
+    }
     if from == to {
         return Content::of(dev, wanted).map(Answer::Content);
     }
@@ -137,9 +140,12 @@ pub fn content(dev: Arc<dyn Dev>, wanted: &Wanted, to: u32, hidden: u64, plain: 
     let system = match fs::open(dev.clone()) {
         Ok(s) => s,
         // the header of a swap area is in pages of 4096 bytes
-        Err(_) if plain || head.get(4086..4096) == Some(b"SWAPSPACE2") => return same(dev),
+        Err(_) if head.get(4086..4096) == Some(b"SWAPSPACE2") => return same(dev),
         Err(_) => return Ok(Answer::No(format!("has a content that Conqueror can't read, so it can't tell if this works on a disk with sectors of {to} bytes."))),
     };
+    if let Some(owner) = crate::ident::over(&*dev) {
+        return Ok(Answer::No(format!("has {owner}, and Conqueror can't tell if this works on a disk with sectors of {to} bytes.")));
+    }
     match system.kind() {
         Kind::Ext2 | Kind::Ext3 | Kind::Ext4 => {
             let block = 1024u64 << u32le(&head, 1024 + 24).min(6);
@@ -149,6 +155,10 @@ pub fn content(dev: Arc<dyn Dev>, wanted: &Wanted, to: u32, hidden: u64, plain: 
             same(dev)
         }
         Kind::Fat12 | Kind::Fat16 | Kind::Fat32 => {
+            // the mark of a mirror near the end does not come to a new file system
+            if crate::ident::identify(&*dev)?.kind == "mdraid" {
+                return no("a FAT volume of a Linux RAID");
+            }
             let volume = fat::Fat::open(dev.clone())?;
             fat32(dev, &volume, wanted, to, hidden)
         }

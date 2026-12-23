@@ -489,10 +489,13 @@ Rules of a copy to another sector size or another style (`disk/src/write/convert
 35. A target with another sector size gets the table with new LBA values. Each partition starts at a multiple of 1 MiB. The content decides for each partition:
     - ext2, ext3 and ext4 with blocks of at least one sector of the target, swap, the reserved partition of Microsoft and the BIOS start partition go over byte for byte.
     - FAT12, FAT16 and FAT32 become a new FAT32 with the same files, folders, long names, attributes, times of change, label and serial number. The start code, the short names and the
-      times of creation and of access do not come to the copy. A volume with a damaged file or with a short name in an old character set is refused.
+      times of creation and of access do not come to the copy. A volume with a damaged file or folder, or with a short name in an old character set, is refused.
+      A FAT volume of a Linux RAID is refused too.
     - NTFS and exFAT are refused, except when the volume was made for the sector size of the target. A 4Kn disk needs an NTFS with file records of 4096 bytes, so a change is a new
       MFT, and no test here can prove one.
     - BitLocker, LUKS and unknown contents are refused.
+    - The start of an old file system can stay in a partition of a Linux RAID (version 1.1 or 1.2), LUKS, LVM or ZFS. Its map does not say which bytes are in use. So such a partition is
+      refused here, and a copy with the same sector size, an image and a rescue take all of its bytes. The BIOS start partition and the reserved partition of Microsoft are always copied completely.
     A copy with the table of the source has each sector of the chain, also the ones without a partition. When the chain is damaged or an entry of the MBR has no length, partitions can be
     missing: then a copy to another sector size or style refuses, and a copy with the same table warns (check `table`).
 36. The start code of an MBR and the space behind it do not go to a disk with another sector size.
