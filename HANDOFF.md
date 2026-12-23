@@ -9,6 +9,28 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Photos upright in the snapshots of the Git timeline
+- Cause: a snapshot gets its picture from `bare_image_from_memory` in Bare, which did not read the EXIF orientation.
+- Changed in Bare (commit `5b49313` on `main`, not pushed): `bare_image_from_memory` (`src/core/image.c`) turns the photo, with a
+  test in `tests/test_gpu.c`. `bare_image_decode` stays as it is: it gives the pixels as stored, for textures and icons.
+- Checked: the Release build without compiler warnings, all 69 tests, and all 24 tests of Bare. Captures of snapshots with all eight
+  orientations in Normal, one each in Liquid and Nexus. The captures before the change show the fault.
+- Open: a snapshot decodes its picture on the UI thread, as before. The turn adds about 11 ms for a photo of 12 megapixels.
+  Not tested on Linux.
+
+## 2026-12-23, claude, Photos upright by their EXIF orientation
+- Cause: `bare_picture` (`src/picture.c` in Bare) gives the pixels of a JPEG as the camera stored them. stb_image and WIC do not
+  turn them. All thumbnails, the file cards, the preview pane, the Details pane and Quick look use this function.
+- Changed in Bare (commit `d414f48` on `main`, not pushed): the new file `src/orient.h` reads the orientation and turns the pixels,
+  and `src/picture.c` uses it on the decode threads, after it makes the picture small. The new test is `tests/test_orient.c`.
+- Changed here: `tools/make_orientation_fixture.py`, `docs/notes/testing.md`, `docs/notes/features.md` and the map. No code of
+  Conqueror changed.
+- Checked with that commit of Bare: the Release build without compiler warnings, all 69 tests, and all 24 tests of Bare. Captures before and after: Thumbnails in Liquid, Normal and Nexus, and the preview pane and Quick look with all eight
+  orientations in Normal, one each in Liquid and Nexus. Photos with bad EXIF data show as they are stored.
+- Scroll in 10,000 photos (four runs each, hidden window, 700 frames): the UI pass was 0.38 ms before and 0.37 ms after. The time
+  between frames was 10.5 ms before and 9.8 ms after. The difference is noise. A turn takes less than 0.05 ms on a decode thread.
+- Open: the snapshots of the Git timeline (see the entry above). HEIC and WebP files with an orientation were not tested. No test on Linux and no recording.
+
 ## 2026-12-23, claude, Seeds: "bring back all" stops the shrinks first
 - Fault: `ConquerorSeeds --bring-back-all` gave 0, and the shrinks that still waited then made new seeds. It read the seeds one time and waited
   only for its own jobs. With no seed yet, it gave 0 at once, also when shrinks waited. An uninstall could leave seeds without a helper.
