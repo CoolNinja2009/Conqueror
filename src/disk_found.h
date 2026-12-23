@@ -79,5 +79,7 @@ const char *recover_fail_text(const char *code, const char *message);     /* of 
 /* The file or the folder is on this disk, as its drives tell. */
 struct DiskInfo;
 bool disk_holds(const struct DiskInfo *d, const char *path);
+/* True: this folder is on the drive that is open at mount ("D:", "C:\\Drives\\Data"), also through another letter or a share of this PC. */
+bool disk_same_drive(const char *mount, const wchar_t *folder);
 
 #endif

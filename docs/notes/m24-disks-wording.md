@@ -354,6 +354,8 @@ Tile in "Care": `BitLocker`, `Encrypt, lock or unlock a drive`. A locked drive h
 - Off: `Only the used space` (`Fast. For a new drive`) · `The full drive` (`For a drive that had files before`) · `Continue`.
 - The recovery key: `Save this recovery key first. If you forget the password or the PC breaks, this is the only way to your files. Nobody can make a new one, also not Microsoft.` The check box: `I saved the recovery key outside this drive`. Without it, `Encrypt` stays off.
 - On: `Recovery key` · `Pause until restart` · `Protect again` · `Turn off…` · `Lock`.
+- `Protect again` on a drive that only the TPM opens: `This drive has no recovery key and no password, so a fault of the TPM would lock you out. Add a recovery key in the settings of Windows first.`
+- Without a key from Windows: `Windows gave no recovery key. Nothing changed.` The key on the encrypted drive itself: `Choose a folder on another drive.`
 - The drive of Windows: `Restart this PC. Windows first tests that the TPM can open the drive. Then it encrypts, and you can use the PC meanwhile.` `Don't encrypt`.
 - In work: `Encrypting: {n}%`. `You can close this and use the drive. Windows goes on, also after a restart.`
 

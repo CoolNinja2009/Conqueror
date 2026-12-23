@@ -71,7 +71,7 @@ is `null`, and it is never 0 in its place.
 - `find_partitions`, `find_files`, `peek` and `recover_files` are in `disks-recover-protocol.md`.
 - "bitlocker" of `care` answers `state` ("off", "on", "encrypting", "decrypting", "locked", "unknown"), `percent`, `stands` (the work has a pause), `protects`, `restart` (the test of the TPM waits for a restart),
   `drive` ("windows", "fixed", "removable"), `tpm`, `password` and `keys` (`id`, and `key` only after "key" and "prepare"). "prepare" makes a recovery key and encrypts nothing. "encrypt" needs the `id` of
-  this key, so no drive is encrypted before the user got the key. No secret goes into a log or into the text of an error. The codes of its errors: `password`, `weak`, `locked`, `denied`, `in_use`, `check`.
+  this key, so no drive is encrypted before the user got the key. It gives `changed` when the drive has another recovery key, a password or a TPM key already. "resume" gives `check` when only a TPM opens the drive. No secret goes into a log or into the text of an error. The codes of its errors: `password`, `weak`, `locked`, `denied`, `in_use`, `check`.
 - `fs_list` and `fs_extract` are `image_list` and `image_extract` of `disks-image-protocol.md` for a partition of a disk. They only read the disk.
   They read NTFS, FAT, exFAT, ext2, ext3, ext4, XFS, btrfs, HFS+ and APFS. `fs_extract` refuses a target folder on the source disk.
   Names follow the rules of `image_extract`: a name that Windows does not permit is skipped with a row.

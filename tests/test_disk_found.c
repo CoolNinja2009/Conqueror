@@ -196,6 +196,35 @@ TEST(where_a_file_is) {
     CHECK(disk_holds(&d, "/mnt/x/a") && !disk_holds(&d, "/mnt/xy"));
 }
 
+/* A folder can be on a drive although its path has another letter: a drive in a folder, `subst`, a share of this PC. The drive tells its serial. */
+TEST(on_the_same_drive) {
+    wchar_t p[MAX_PATH * 2], full[MAX_PATH * 2 + 8] = L"\\\\?\\";
+    fx_dir(L"mount");
+    fx_dir(L"out");
+    fx_path(p, L"mount");
+    char *mount = u8_dup_w(p), root[4] = "";
+    CHECK(disk_same_drive(mount, p));
+    fx_path(p, L"out");
+    CHECK(disk_same_drive(mount, p));                      /* the paths have nothing in common, and it is the same drive */
+    CHECK(p[1] == L':');
+    snprintf(root, sizeof root, "%c:", (char)p[0]);
+    wcscat(full, p);
+    CHECK(disk_same_drive(root, p) && disk_same_drive(root, full));
+    CHECK(disk_same_drive("Q:\\nowhere", L"q:\\nowhere\\a") && disk_same_drive("Q:", L"q:\\a") && !disk_same_drive("Q:\\nowhere", p) && !disk_same_drive("Q:\\no", L"Q:\\nowhere"));      /* a drive that doesn't answer: only the paths */
+    CHECK(!disk_same_drive("", p) && !disk_same_drive(NULL, p));
+    free(mount);
+#ifdef _WIN32
+    for (wchar_t r[4] = L"C:\\"; r[0] <= L'Z'; r[0]++) {      /* another drive of this PC, when it has one */
+        DWORD a = 0, b = 0;
+        wchar_t here[4] = { p[0], L':', L'\\', 0 };
+        if (GetDriveTypeW(r) != DRIVE_FIXED || !GetVolumeInformationW(r, NULL, 0, &a, NULL, NULL, NULL, 0) || !GetVolumeInformationW(here, NULL, 0, &b, NULL, NULL, NULL, 0) || a == b) continue;
+        CHECK(!disk_same_drive(root, r));
+        printf("  another drive was there\n");
+        break;
+    }
+#endif
+}
+
 /* The real ConquerorDisk finds a document in an image, and saves it. */
 static DiskReadInfo info;
 static DiskRead *go(const char *op, char *args, Found *f) {
@@ -256,6 +285,7 @@ int main(void) {
     RUN(rescue);
     RUN(report);
     RUN(where_a_file_is);
+    RUN(on_the_same_drive);
     RUN(rows);
     RUN(filter);
     RUN(marks);
