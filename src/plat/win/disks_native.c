@@ -587,9 +587,12 @@ static bool format_volume(WdDisk *d, const wchar_t *name, uint64_t start, const 
     if (m) FreeLibrary(m);
     if (!ok) return false;
     wchar_t got[MAX_PATH + 1] = { 0 };
-    if (!GetVolumeInformationW(name, NULL, 0, NULL, NULL, NULL, got, MAX_PATH + 1) || _wcsicmp(got, system))
-        return wd_fail(e, "engine", "The new file system doesn't answer after the format.");
-    return true;
+    for (int i = 0; i < 25; i++) {                           /* Windows mounts the new file system at the first question */
+        got[0] = 0;
+        if (GetVolumeInformationW(name, NULL, 0, NULL, NULL, NULL, got, MAX_PATH + 1) && !_wcsicmp(got, system)) return true;
+        Sleep(200);
+    }
+    return wd_fail(e, "engine", "The new file system doesn't answer after the format.");
 }
 
 /* The type byte of an MBR partition follows its new file system. Windows does not need it, other systems do. */
