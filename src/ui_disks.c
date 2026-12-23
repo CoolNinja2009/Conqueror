@@ -158,6 +158,7 @@ bool dk_sample(void) {
 
 const DiskList *dk_list(void) { return U.list; }
 uint32_t dk_list_serial(void) { return U.serial; }
+bool dk_reading(void) { return R.thread != NULL; }
 static const DiskInfo *disk_now(void) { return U.list && U.d >= 0 && U.d < U.list->count ? &U.list->disks[U.d] : NULL; }
 static const DiskSeg *seg_now(void) {
     if (!disk_now() || !U.row || U.s < 0 || U.s >= U.row[U.d].n) return NULL;

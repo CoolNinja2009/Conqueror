@@ -64,6 +64,7 @@ BareState dk_word_field(BareId id, const DiskInfo *d, char *typed, size_t cap);
 bool dk_start_button(BareId id, const char *s, bool danger, bool enabled);
 bool dk_root_of(const char *mount, wchar_t *out);                         /* "D:\\" of a mount. out: 300 */
 bool dk_can_write(const DiskInfo *d, char *why, size_t cap);           /* no other work of Conqueror needs this disk */
+bool dk_reading(void);                                                 /* a read of the disks is in work */
 uint32_t dk_list_serial(void);                                         /* goes up with each read of the disks that ended */
 const char *dk_code_text(const char *code, const char *check, bool running);   /* the text of an error of a disk job */
 bool dk_check_text(const DiskCheck *c, const char **out);
