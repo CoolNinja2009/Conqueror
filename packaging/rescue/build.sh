@@ -12,8 +12,14 @@ commit=${CQR_COMMIT:-$commit}
 rm -rf "$work/context" "$work/out"; mkdir -p "$work/context" "$work/out"
 cp -r "$here/Containerfile.root" "$here/Containerfile.tools" "$here/rootfs" "$work/context/"
 cp "$deb" "$work/context/conqueror.deb"
-$PODMAN build -t conqueror-rescue-tools -f "$work/context/Containerfile.tools" "$work/context"
-$PODMAN build -t conqueror-rescue-root -f "$work/context/Containerfile.root" "$work/context"
+# Builds without -t and tags after: "build -t" of an image that is in the cache copies it through /var/tmp.
+image() {
+    $PODMAN build --iidfile "$work/iid" -f "$work/context/$2" "$work/context"
+    $PODMAN tag "$(cat "$work/iid")" "$1"
+}
+image conqueror-rescue-tools Containerfile.tools
+image conqueror-rescue-root Containerfile.root
+rm "$work/iid"
 $PODMAN rm -f conqueror-rescue-export > /dev/null 2>&1 || true
 $PODMAN create --name conqueror-rescue-export localhost/conqueror-rescue-root /bin/true > /dev/null
 tools() { $PODMAN run --rm -i --network=none -v "$work/out:/out" -v "$here:/rescue:ro" localhost/conqueror-rescue-tools "$@"; }
