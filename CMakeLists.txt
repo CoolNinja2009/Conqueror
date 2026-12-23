@@ -159,6 +159,23 @@ else()
     include(cmake/linux_plat.cmake)       # the libraries of the platform layer
 endif()
 
+# The fake of plat_disks_session for test_disks_job, while the platform layer of this system has none.
+function(conqueror_disks_fake target fake)
+    if(WIN32)
+        file(GLOB sources src/plat/win/*.c)
+    else()
+        file(GLOB sources src/plat/linux/*.c src/plat/posix/*.c)
+    endif()
+    foreach(f ${sources})
+        file(STRINGS ${f} found REGEX "^PlatDiskSession *\\* *plat_disks_session")
+        if(found)
+            return()
+        endif()
+    endforeach()
+    target_sources(${target} PRIVATE ${fake})
+    target_compile_definitions(${target} PRIVATE DISKS_FAKE)
+endfunction()
+
 # Everything below the UI: filesystem, shell, address bar. No Bare, so the
 # headless tests link it without a window.
 add_library(splorer_core STATIC
@@ -231,6 +248,8 @@ add_library(splorer_core STATIC
     src/portable.c
     src/elevate.c
     src/instant.c
+    src/disks.c
+    src/disks_job.c
 )
 target_include_directories(splorer_core PUBLIC src)
 target_compile_options(splorer_core PRIVATE ${SPLORER_WARNINGS})
@@ -592,7 +611,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name instant addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online)
+foreach(name instant addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online disks disks_job)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)
@@ -631,6 +650,14 @@ add_dependencies(test_clean_run clean_stub ConquerorAdmin)
 if(TARGET Ravager)
     add_dependencies(test_clean_run Ravager)
 endif()
+
+# tests/disks_stub.c is a program in the place of the disk engine for test_disks_job: it writes to no disk. While
+# src/plat/ has no plat_disks_session, the test has its own (tests/disks_fake.c).
+add_executable(disks_stub tests/disks_stub.c)
+target_compile_options(disks_stub PRIVATE ${SPLORER_WARNINGS})
+add_dependencies(test_disks_job disks_stub)
+conqueror_disks_fake(test_disks_job tests/disks_fake.c)
+set_tests_properties(disks_job PROPERTIES TIMEOUT 300)
 
 # The platform rule (AGENTS.md): only src/plat/ may include Windows headers. Every build checks it, and so does ctest.
 # Calls to Windows functions without their headers already fail the build (/we4013).
