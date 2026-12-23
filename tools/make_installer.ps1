@@ -6,6 +6,9 @@ make_installer.ps1: builds Conqueror (MSVC, Release) and its setup wizard.
 Writes <build folder>\Conqueror-<version>-setup.exe. Needs Visual Studio 2022 and NSIS 3
 (https://nsis.sourceforge.io). The installer ships ripgrep: CMake fetches its pinned release, or -Rg names
 another rg.exe, whose license files must be next to it, as they are in ripgrep's release zip.
+
+The build has no developer tools (CONQUEROR_DEV_TOOLS=OFF). The build folder keeps this value: to develop in the
+same folder, configure it again with -DCONQUEROR_DEV_TOOLS=ON.
 #>
 param([string]$Rg = '', [string]$Build = '')
 # exit codes are checked below: 'Stop' would make Windows PowerShell treat cmake's warnings on stderr as failures
@@ -19,7 +22,8 @@ if (-not $nsis -and -not (Get-Command makensis -ErrorAction SilentlyContinue)) {
 }
 if ($nsis) { $env:PATH = "$nsis;$env:PATH" }
 
-$configure = @('-S', $root, '-B', $Build, '-G', 'Visual Studio 17 2022', '-A', 'x64', "-DSPLORER_RG_EXE=$Rg")
+$configure = @('-S', $root, '-B', $Build, '-G', 'Visual Studio 17 2022', '-A', 'x64', "-DSPLORER_RG_EXE=$Rg",
+    '-DCONQUEROR_DEV_TOOLS=OFF')
 # once SDL3 and ripgrep have been fetched, don't go online for them again
 if ((Test-Path (Join-Path $Build '_deps\sdl3-src')) -and ($Rg -or (Test-Path (Join-Path $Build '_deps\ripgrep-src')))) {
     $configure += '-DFETCHCONTENT_FULLY_DISCONNECTED=ON'

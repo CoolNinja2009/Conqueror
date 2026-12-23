@@ -106,9 +106,9 @@ static bool run_on_items(int id, const char *arg, const wchar_t *const *paths, i
     int label = 0;
     if (id == UC_LABEL) {
         label = tags_label_parse(arg);
-        if (label < 0) { app_toast("Type a color: red, orange, yellow, green, blue, purple, gray or none."); return false; }
+        if (label < 0) { app_toast("Enter a color: red, orange, yellow, green, blue, purple, gray or none."); return false; }
     } else if (!arg || !arg[0]) {
-        app_toast(id == UC_TAG ? "Type the tags: :tag NAME, NAME" : "Type the tags, or all: :untag NAME");
+        app_toast(id == UC_TAG ? "Enter the tags: :tag NAME, NAME" : "Enter the tags or all: :untag NAME");
         return false;
     }
     if (n <= 0) { app_toast("Select the items first."); return false; }
@@ -148,9 +148,9 @@ bool ui_tags_run(int id, Tab *t, const char *const *argv, int argc, const wchar_
         t->qf_open = false;
         return true;
     case UC_SMART_SAVE: {
-        if (!arg[0]) { app_toast("Type a name: :smart save NAME"); return false; }
+        if (!arg[0]) { app_toast("Enter a name: :smart save NAME"); return false; }
         const char *query = t->filter[0] ? t->filter : t->qf;
-        if (!query[0]) { app_toast("Type a search first, then save it."); return false; }
+        if (!query[0]) { app_toast("Enter a search first, then save it."); return false; }
         if (t->content) { app_toast("A search inside files can't be a smart folder. Search by name."); return false; }
         if (t->kind == LOC_DIR && (t->arc || t->remote)) { app_toast("Smart folders work only in folders on this PC."); return false; }
         if (t->kind != LOC_DIR && t->kind != LOC_HOME) { app_toast("Open a folder first."); return false; }

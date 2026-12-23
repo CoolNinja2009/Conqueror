@@ -215,7 +215,7 @@ static bool check_arg(const CmdArg *a, const char *v, const CmdContext *ctx, cha
     }
     case CMD_ARG_URL:
         if (is_url(v)) return true;
-        snprintf(why, (size_t)cap, "\"%s\" isn't a link. Type a link such as https://example.com/file.", v);
+        snprintf(why, (size_t)cap, "\"%s\" isn't a link. Enter a link such as https://example.com/file.", v);
         return false;
     case CMD_ARG_NUMBER:
         if (is_number(v)) return true;
@@ -223,7 +223,7 @@ static bool check_arg(const CmdArg *a, const char *v, const CmdContext *ctx, cha
         return false;
     case CMD_ARG_DURATION:
         if (cmd_duration(v, &secs)) return true;
-        snprintf(why, (size_t)cap, "\"%s\" isn't a time. Type 90s, 5m, 1h30m or 1:30.", v);
+        snprintf(why, (size_t)cap, "\"%s\" isn't a time. Enter 90s, 5m, 1h30m or 1:30.", v);
         return false;
     case CMD_ARG_PEER:
         snprintf(why, (size_t)cap, "No computers are paired yet. Paired computers come with Conqueror network.");
@@ -289,7 +289,7 @@ bool cmd_parse(const char *line, const CmdContext *ctx, CmdParse *out) {
             return false;
         }
         if (!words[count - 1][1]) {
-            fail(out, CMD_NO_PEERS, at[count - 1], "Type the name of a paired computer after @.", 0, 0);
+            fail(out, CMD_NO_PEERS, at[count - 1], "Enter the name of a paired computer after @.", 0, 0);
             return false;
         }
         snprintf(out->peer, sizeof out->peer, "%s", words[count - 1] + 1);
@@ -314,16 +314,16 @@ bool cmd_parse(const char *line, const CmdContext *ctx, CmdParse *out) {
         if (!d) {
             if (count > 1) {
                 fail(out, CMD_UNKNOWN_SUB, at[1], "", 0, 0);
-                snprintf(out->error, sizeof out->error, ":%s has no \"%s\". Type :help %s.", name, words[1], name);
+                snprintf(out->error, sizeof out->error, ":%s has no \"%s\". Enter :help %s.", name, words[1], name);
             } else {
-                fail(out, CMD_NEEDS_SUB, at[0], ":%s needs one more word. Type :help %s.", name, name);
+                fail(out, CMD_NEEDS_SUB, at[0], ":%s needs one more word. Enter :help %s.", name, name);
             }
             return false;
         }
     } else {
         d = cmd_find(name, NULL);
         if (!d) {
-            fail(out, CMD_UNKNOWN, at[0], "There is no command :%s. Type :help for the list.", name, 0);
+            fail(out, CMD_UNKNOWN, at[0], "There's no command :%s. Enter :help for the list.", name, 0);
             return false;
         }
     }
@@ -356,7 +356,7 @@ bool cmd_parse(const char *line, const CmdContext *ctx, CmdParse *out) {
         if ((d->flags & CMD_SELECTION) && (a->type == CMD_ARG_PATH) && a->many) continue;
         out->status = CMD_MISSING_ARG;
         out->error_at = (int)strlen(line);
-        snprintf(out->error, sizeof out->error, "Type %s: %s.", a->name, type_word(a->type));
+        snprintf(out->error, sizeof out->error, "Enter %s: %s.", a->name, type_word(a->type));
         return false;
     }
     out->status = CMD_OK;
@@ -379,7 +379,7 @@ bool cmd_help(const char *name, char *out, int cap) {
     out[0] = 0;
     char u[256];
     if (!name || !name[0]) {
-        n += snprintf(out + n, (size_t)(cap - n), "Commands (type :help <command> for more):\n");
+        n += snprintf(out + n, (size_t)(cap - n), "Commands (enter :help <command> for more):\n");
         for (int i = 0; i < ALL && n < cap; i++) {
             const CmdDef *d = D(i);
             if (!on_line(d)) continue;
@@ -398,7 +398,7 @@ bool cmd_help(const char *name, char *out, int cap) {
         if (!on_line(d) || strcmp(d->name, name)) continue;
         cmd_usage(d, u, sizeof u);
         n += snprintf(out + n, (size_t)(cap - n), "%s  %s%s\n", u, d->help,
-                      (d->flags & CMD_CHANGES_FILES) ? " It changes files: it shows what it will do first." : "");
+                      (d->flags & CMD_CHANGES_FILES) ? " It changes files, so it shows what it will do first." : "");
         for (int k = 0; k < d->arg_count && n < cap; k++) {
             const CmdArg *a = &d->args[k];
             if (a->type != CMD_ARG_CHOICE || !a->choices) continue;
@@ -545,7 +545,7 @@ bool cmd_expand(const char *line, const CmdContext *ctx, char *out, int cap, cha
     const char *p = line;
     for (; *p && n < cap - 1;) {
         if (!strncmp(p, "{sel}", 5)) {
-            if (!ctx || ctx->sel_count <= 0) { snprintf(err, (size_t)err_cap, "{sel} has no value: select items first."); return false; }
+            if (!ctx || ctx->sel_count <= 0) { snprintf(err, (size_t)err_cap, "{sel} has no value. Select items first."); return false; }
             if (ctx->sel_over) { snprintf(err, (size_t)err_cap, "{sel} has more than 256 items."); return false; }
             for (int i = 0; i < ctx->sel_count; i++) {
                 if (!quotable(ctx->sel[i], "{sel}", err, err_cap)) return false;
@@ -554,12 +554,12 @@ bool cmd_expand(const char *line, const CmdContext *ctx, char *out, int cap, cha
             }
             p += 5;
         } else if (!strncmp(p, "{dir}", 5)) {
-            if (!ctx || !ctx->dir || !ctx->dir[0]) { snprintf(err, (size_t)err_cap, "{dir} has no value: open a folder first."); return false; }
+            if (!ctx || !ctx->dir || !ctx->dir[0]) { snprintf(err, (size_t)err_cap, "{dir} has no value. Open a folder first."); return false; }
             if (!quotable(ctx->dir, "{dir}", err, err_cap)) return false;
             n = put_quoted(out, n, cap, ctx->dir, inq);
             p += 5;
         } else if (!strncmp(p, "{clip}", 6)) {
-            if (!ctx || !ctx->clip || !ctx->clip[0]) { snprintf(err, (size_t)err_cap, "{clip} has no value: the clipboard has no text."); return false; }
+            if (!ctx || !ctx->clip || !ctx->clip[0]) { snprintf(err, (size_t)err_cap, "{clip} has no value because the clipboard has no text."); return false; }
             char first[CMD_LINE_MAX];
             int k = 0;
             while (ctx->clip[k] && ctx->clip[k] != '\n' && ctx->clip[k] != '\r' && k < CMD_LINE_MAX - 1) { first[k] = ctx->clip[k]; k++; }

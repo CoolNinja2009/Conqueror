@@ -67,6 +67,88 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: master and the installed app do not have this work. The owner did not see it yet. Not tested: a
   scale other than 100%, a high load of the GPU by a game, and the Diligent renderer of Bare (changed, but not built).
 
+## 2026-12-22, claude, Search for a headline feature
+- Changed: `docs/notes/instant-files.md` is new. It has the selected feature (files that are ready to use before their bytes
+  are there), the ten candidates, the prior art, the measurements and the limits. No app code changed.
+- Checked: throwaway probes of the Windows Cloud Files API in a disposable folder, without administrator rights. The note
+  has the results. The probes removed their registrations and test files. The code of the probes is not in the repository.
+- Open: the cause of the whole-file request at each open is not proved (probably Defender). A copy from a slow drive, a phone or
+  a server, and a restart of Windows during a copy, are not tested.
+
+## 2026-12-22, claude, Launch video
+- Changed: `promo/launch/` is new. It has the source of `Conqueror-Launch.mp4` (66 seconds, 2560 x 1440, 60 frames per second):
+  the disposable folder, the scripted recordings, the motion design (three.js), the soundtrack (numpy) and a README.md.
+  The video is in the root of the repository and is not in Git. CLAUDE.md has a line for the folder.
+- Checked: the finished file decodes without errors. It has 3,960 frames, and the soundtrack is at -13.6 LUFS. The hits at 8 and 53
+  seconds agree with the cuts to one frame. All cuts and a contact sheet of the full video were examined. No app code changed, so there
+  was no build. No person listened to the soundtrack yet.
+- Open: the video says "Coming soon", because there is no public release. Change the end card in `scenes.js` when there is one.
+  Possible defect: when `:coder` opens the editor from a folder in a Git repository, the Git strip is drawn over the first
+  lines of the editor.
+
+## 2026-12-22, claude, Merge of branch `m15-18` into master
+- Changed: `master` now has the work of `m15-18` (themes, Nexus, the clean with administrator rights, the Tree map marks, the
+  file dialogs, the plan of the Linux version) together with milestone 20 and the "What you are" item. 14 conflicts in 11
+  files were resolved. The new text of the branch follows `docs/notes/product-voice.md`. The README text of the branch is
+  now in `docs/notes/features.md`, with a short line in README.md.
+- Checked: the full Release build. ctest: 67 of 67 tests pass, with `check_text` and `check_plat`. `tools/test_picker.ps1` passes.
+  `tools/test_dialogs.ps1`: 14 cases pass, and the 2 `legacy` cases fail on purpose. Captures of Normal, Nexus and Liquid
+  show the status line with both features. The start time is the same as before the merge (2.1 seconds with a capture).
+- Ravager: its branch `conqueror-integration` is now on `main` of `..\Ravager` (8f15d1a, not pushed). A default build has the
+  clean levels and the clean with administrator rights.
+- Open: `ConquerorDialog-<version>.dll` has no version data yet.
+
+## 2026-12-22, claude, Milestone 20, Parts B to F: production text
+- Changed: the text of the app (about 950 literals in `src/`, messages of `ConquerorRemote.exe`, test expectations,
+  18 wording notes) follows `docs/notes/product-voice.md`. Home in Liquid shows the day of the week as its heading
+  and has no greeting. Five instruction lines for standard gestures are gone. New: `src/version.rc.in` (version
+  data for each C program), the option `CONQUEROR_DEV_TOOLS` (OFF in `tools/make_installer.ps1`: no
+  `ConquerorContext.exe`, no sample data of `CONQUEROR_NET_SHEET`), `export-ignore` lines, `tools/check_text.cmake`
+  with the `check_text` target and test, README.md for a user (191 lines) with `docs/notes/features.md`, `build.md`
+  and `testing.md`. Sonnet agents wrote the changes, Opus wrote the installer part and reviewed the text.
+- Checked: a clean worktree with only these changes (the shared folder had unfinished work of a second session).
+  Release build with no error. ctest: 61 of 61 tests pass. `check_text` and `check_plat`
+  pass. Both configurations of `CONQUEROR_DEV_TOOLS` configure. The version data of six programs is correct.
+  Captures of Home and Settings in Liquid and Normal show no cut text.
+- Open: the tasks that milestone 20 lists as open in TASKS.md. Not checked on a screen: most sheets and toasts
+  (their text changed, their layout did not), Nexus, the installer wizard and the Mac build. The label terms
+  changed: "Sidebar" (was "Navigation pane"), "Startup" (was "Start-up"), "cleanup" as the noun of Clean,
+  "Delete permanently" (was "Delete for good"). The Git history keeps two old assistant trailers.
+
+## 2026-12-22, claude, "What you are": titles that apply, and persons with many titles
+
+- Cause: the owner saw "Audiophile <1%" with 2,380 lossless files. Two faults. The generator made persons with
+  one to three titles only, so a disk with full material for many titles was outside the training data and the
+  result was not stable. The reasons called 80 KB sound files "songs".
+- Changed: `tools/persona/dataset.py` makes one to eight titles with an amount for each, neutral names, and small
+  partial scans. A second label tells if a title applies. `train.py` trains two values for each title (share and
+  applies) with 192 and 96 hidden units. `persona_classify_all` in `src/persona.c` gives both.
+- Changed: the sheet (`src/ui_persona.c`) shows a check mark for each title that applies, lists such titles also
+  with a small share, keeps the blurb of the first title below its name, and uses the heading "<Title> does not
+  apply to you. The scan found:" for a title that does not apply. The reasons show the mean file size.
+- Checks: `test_persona` 116 checks pass. On generated profiles: first title correct 70% (a person has up to eight
+  titles now), applies found 92%, right 94%. This computer: Systems programmer 19%, then Beat maker, Open source
+  maintainer, Modder, Vibecoder; Audiophile does not apply (its lossless files are 80 KB each).
+- Not done: the Liquid and Nexus looks were not captured again.
+
+## 2026-12-22, claude, "What you are" item of the status line
+- Changed: added the classifier that gives the user a title ("Vibecoder 40%") from 80 titles. `tools/persona/spec.py`
+  is the model (titles, 90 file groups, 947 name words, 187 commit words, 306 programs, 27 scalars).
+  `tools/persona/dataset.py` makes 400,000 training profiles from it. `tools/persona/train.py` trains an MLP
+  (1,737 inputs, 128, 64, 80) and writes `src/persona_table.h`, `src/persona_weights.h` (8-bit weights) and
+  `tests/persona_vectors.h`. `src/persona.c` has the counts, the inputs, the forward pass, the reasons and the saved
+  form. `src/persona_scan.c` is the scan worker. `src/ui_persona.c` has the item (status line in Normal and Nexus,
+  header trail in Liquid), the sheet and two settings. The command is `:whoami [scan]`. `watch.c` got `watch_stats`.
+  The note is `docs/notes/persona.md`. CLAUDE.md has the rows.
+- Checked: `test_persona` (112 checks), `commands`, `watch` and `check_plat` pass in `build-persona`. On generated
+  profiles that the network did not see, the first title is correct for 87% and is in the first three for 99.8%.
+  A real scan of this computer in the app read 396,839 files in about one minute and gave Vibecoder 40%, Systems
+  programmer 18%. Captures of Normal and Liquid show the item and the sheet. The commit has only the hunks of this
+  task: the tree of the commit alone was not compiled, because another session has changes in the same files.
+- Open: the data set is generated, not measured, so the titles are as good as `spec.py`. A file in a cloned
+  repository counts the same as a file of the user. No button to correct a wrong title. The macOS preview has no item.
+  The first scan starts only from the sheet ("Start the scan"); later scans start by themselves after seven days.
+
 ## 2026-12-22, claude, M15 themes and Nexus, M16 rest, M17 tests, M18 Open and Save dialogs
 - Branch `m15-18`. It is not merged. The elevated clean needs the Ravager branch `conqueror-integration` in `..\Ravager`.
 - Changed M15: `theme.c`, `ui_theme.c`, `themes/`, `docs/theme-sdk/`, the Appearance page. Nexus is a theme file now. New: `ui_nexus.c`,

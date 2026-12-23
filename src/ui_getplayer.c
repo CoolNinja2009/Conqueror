@@ -33,7 +33,7 @@ static bool offer_off(void) {
 bool ui_getplayer_open(void) { return G.stage != CLOSED && !G.hidden; }
 
 void ui_getplayer_offer(const wchar_t *video) {
-    if (!plat_ui_shell_open(L"open", video, NULL, NULL, false)) app_toast("No app here plays this video");
+    if (!plat_ui_shell_open(L"open", video, NULL, NULL, false)) app_toast("No app on this PC can play this video.");
     if (offer_off() || G.stage == INSTALLING) return;   /* one install at a time */
     G.stage = OFFER;
     G.never = false;
@@ -93,8 +93,8 @@ static void offer_view(void) {
         bare_text("Play videos with Conqueror", .font = app.font, .size = 17, .weight = BARE_SEMIBOLD, .color = L.text,
                   .shadow = L.text_shadow);
     }
-    para("This video opened in " W_OS_OWN " default player. With " W_PLAYERS ", Conqueror remembers where you stopped, marks "
-         "what you've watched and resumes with one click. Install " W_ONE_PLAYER " and Conqueror connects to it by itself.",
+    para("This video opened in " W_DEFAULT_PLAYER ". With " W_PLAYERS ", Conqueror remembers where you stopped and "
+         "marks what you've watched. Install " W_ONE_PLAYER ", and Conqueror uses it automatically.",
          L.muted);
     bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
         bare_row(.id = BARE_ID("gp_never"), .gap = 8, .align = BARE_CENTER, .pad = { 2, 6, 2, 2 }, .radius = L.liquid ? 8.0f : 3.0f,
@@ -123,14 +123,14 @@ static void status_view(void) {
     char head[96], body[256];
     if (G.stage == INSTALLING) {
         snprintf(head, sizeof head, "Installing %s", name_of(G.kind));
-        snprintf(body, sizeof body, W_INSTALLER " is installing %s in its own window. Answer it there if it asks anything; "
-                 "Conqueror picks %s up when it's done.", name_of(G.kind), name_of(G.kind));
+        snprintf(body, sizeof body, W_INSTALLER " is installing %s in its own window. Answer any questions there. "
+                 "Conqueror starts to use %s when it's done.", name_of(G.kind), name_of(G.kind));
     } else if (G.stage == DONE) {
         snprintf(head, sizeof head, "%s is ready", name_of(G.kind));
-        snprintf(body, sizeof body, "Play now opens videos in %s, and Conqueror keeps track of what you watch.", name_of(G.kind));
+        snprintf(body, sizeof body, "Videos now open in %s, and Conqueror keeps track of what you watch.", name_of(G.kind));
     } else {
         snprintf(head, sizeof head, "%s didn't install", name_of(G.kind));
-        snprintf(body, sizeof body, W_INSTALLER " stopped before %s was installed (code %lu). Its window said why.", name_of(G.kind),
+        snprintf(body, sizeof body, W_INSTALLER " stopped before it installed %s (code %lu).", name_of(G.kind),
                  (unsigned long)G.exit_code);
     }
     bare_row(.gap = 10, .align = BARE_CENTER) {

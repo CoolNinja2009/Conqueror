@@ -83,7 +83,7 @@ void ui_locate_code(void) {
     static const PlatFileType types[] = { { L"VS Code executable", W_WIDE(W_CODE) } };
     wchar_t exe[ADDR_MAX];
     if (!picker_one(NULL, false, L"Locate " W_WIDE(W_CODE), types, 1, exe, ADDR_MAX)) return;
-    if (!code_executable(exe)) { app_toast("Select the program \"" W_CODE "\" from your VS Code installation."); return; }
+    if (!code_executable(exe)) { app_toast("Select " W_CODE " from your VS Code installation."); return; }
     char path[ADDR_MAX * 3];
     u8_from_w(path, sizeof path, exe, -1);
     db_set_text("integrations.code", path);
@@ -102,7 +102,7 @@ void ui_open_code(const wchar_t *const *paths, int n) {
     if (!paths || n <= 0) { app_toast("Select files or open a folder first."); return; }
     wchar_t exe[ADDR_MAX], workdir[ADDR_MAX];
     if (!code_path(exe, ADDR_MAX) || !path_parent(exe, workdir, ADDR_MAX)) {
-        app_toast("VS Code is unavailable. Use Locate Code in Ctrl+K to choose its executable.");
+        app_toast("VS Code is unavailable. Use Locate Code in Ctrl+K to choose " W_CODE ".");
         return;
     }
     wchar_t cmd[32767];

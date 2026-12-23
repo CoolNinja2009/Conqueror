@@ -164,7 +164,7 @@ pub fn check_user(user: &str) -> Result<String, IdError> {
 
 pub fn check_password(pw: &str) -> Result<(), IdError> {
     if pw.chars().count() < MIN_PASSWORD {
-        return Err(IdError::Invalid("Use 12 characters or more for the password."));
+        return Err(IdError::Invalid("Use at least 12 characters for the password."));
     }
     Ok(())
 }

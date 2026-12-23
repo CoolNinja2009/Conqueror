@@ -8,6 +8,12 @@ add_custom_target(check_plat ALL
 add_dependencies(splorer_core check_plat)
 add_test(NAME check_plat COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/src
          -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_plat.cmake)
+add_custom_target(check_text ALL
+    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/src
+            -DNSIS=${CMAKE_CURRENT_SOURCE_DIR}/cmake/NSIS.template.in -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_text.cmake
+    COMMENT "Checking the text that users read" VERBATIM)
+add_test(NAME check_text COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/src
+         -DNSIS=${CMAKE_CURRENT_SOURCE_DIR}/cmake/NSIS.template.in -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_text.cmake)
 
 add_executable(Conqueror ${conqueror_ui_sources})
 target_compile_definitions(Conqueror PRIVATE "CONQUEROR_VERSION=\"${PROJECT_VERSION}\"")
@@ -38,7 +44,7 @@ target_compile_options(ConquerorOpen PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(ConquerorOpen PRIVATE conqueror_plat)
 add_dependencies(Conqueror ConquerorOpen)
 
-foreach(name addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg)
+foreach(name addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg persona)
     conqueror_test_source(test_${name} source)
     add_executable(test_${name} ${source})
     target_include_directories(test_${name} PRIVATE tests tests/posix)

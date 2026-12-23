@@ -33,30 +33,30 @@
 /* ---- wording (docs/notes/m13-wording.md) ------------------------------------------------------------------------ */
 
 static const char *const T_TAB = "Video editor";
-static const char *const T_NO_FFMPEG = "Conqueror did not find ffmpeg. Put ffmpeg" W_EXE " and ffprobe" W_EXE " next to "
-                                       "Conqueror or in a folder on PATH. Then use :edit again.";
-static const char *const T_ARCHIVE = "You can not edit a video in an archive. Extract it first.";
+static const char *const T_NO_FFMPEG = "Can't find ffmpeg. Put ffmpeg" W_EXE " and ffprobe" W_EXE " next to Conqueror "
+                                       "or in a folder on PATH, then use :edit again.";
+static const char *const T_ARCHIVE = "You can't edit a video in an archive. Extract it first.";
 static const char *const T_NO_LIBMPV = "Install Conqueror Player to see the video here.";
 static const char *const T_NO_EDIT = "Open a video with :edit first.";
 static const char *const T_NO_SEL = "Select a clip first.";
 static const char *const T_EMPTY_CLIP = "The editor has no clip to paste.";
 static const char *const T_AT_EDGE = "The playhead is at the edge of the clip.";
-static const char *const T_WAIT_KEYS = "Conqueror still reads the keyframes. Try again in a moment.";
-static const char *const T_LOADING = "Conqueror reads the video.";
+static const char *const T_WAIT_KEYS = "The keyframes are still loading. Try again in a moment.";
+static const char *const T_LOADING = "Reading the video\xE2\x80\xA6";
 static const char *const T_SWITCH = "Cut on keyframes";
 static const char *const T_SWITCH_TIP = "On: each cut moves to a keyframe, and the export can copy the video with no "
                                         "quality loss. Off: each cut stays on the frame that you chose, and the export "
                                         "encodes the video again.";
 static const char *const T_PANEL_NOTE = "The preview shows the crop, the rotation, the color and the speed.";
-static const char *const T_EMPTY = "Select a video and choose \"Edit video\", or type :edit and a file name.";
+static const char *const T_EMPTY = "Select a video and choose \"Edit video\", or enter :edit and a file name.";
 static const char *const T_FULL_CLIPS = "The timeline has 256 clips at most.";
 static const char *const T_FULL_VIDEOS = "The editor opens 16 videos at most.";
 static const char *const T_NO_CLIPS = "The timeline has no clip.";
-static const char *const T_ORIGINAL = "The original file does not change.";
+static const char *const T_ORIGINAL = "The original file doesn't change.";
 static const char *const T_CHANGED = "The video changed on disk. Open it again with :edit.";
 static const char *const T_REPLACE_NOTE = "The original goes to the " W_BIN ". Undo puts it back.";
 static const char *const T_STOP_TITLE = "Stop the export?";
-static const char *const T_STOP_BODY = "An export runs. When you close the window, the export stops and no file is made.";
+static const char *const T_STOP_BODY = "An export is running. If you close the window, it stops and no file is made.";
 
 /* ---- state ------------------------------------------------------------------------------------------------------ */
 
@@ -301,9 +301,9 @@ static void edit_free(void) {
 static bool video_ok(const wchar_t *path) {
     char name[256];
     u8_from_w(name, sizeof name, path_leaf(path), -1);
-    if (wcslen(path) >= VEDIT_PATH) { app_toast("Conqueror could not read this video."); return false; }
+    if (wcslen(path) >= VEDIT_PATH) { app_toast("Couldn't read this video."); return false; }
     uint32_t a = attrs_api(path);
-    if (a == PLAT_ATTR_INVALID) { app_toast("\"%s\" is not there.", name); return false; }
+    if (a == PLAT_ATTR_INVALID) { app_toast("Can't find \"%s\".", name); return false; }
     if (a & PLAT_ATTR_DIRECTORY) { app_toast("Name a video to add it."); return false; }
     return true;
 }
@@ -314,7 +314,7 @@ static bool edit_start(const wchar_t *path) {
     if (!vedit_tools(ffmpeg, ffprobe, VEDIT_PATH)) { app_toast("%s", T_NO_FFMPEG); return false; }
     edit_free();
     V.list = vedit_list_new();
-    if (!V.list) { app_toast("Conqueror is out of memory."); return false; }
+    if (!V.list) { app_toast("There isn't enough memory."); return false; }
     wcscpy(V.ffmpeg, ffmpeg);
     wcscpy(V.ffprobe, ffprobe);
     V.open = true;
@@ -324,7 +324,7 @@ static bool edit_start(const wchar_t *path) {
     V.scroll = 0;
     V.clean = V.list->changes;
     memset(V.names, 0, sizeof V.names);
-    if (!probe_start(path)) { edit_free(); app_toast("Conqueror could not read this video."); return false; }
+    if (!probe_start(path)) { edit_free(); app_toast("Couldn't read this video."); return false; }
     ui_vedit_show(true);
     return true;
 }
@@ -355,7 +355,7 @@ static void probe_frame(void) {
         int before = V.list->nsources;
         int i = vedit_add_source(V.list, &p->src);
         if (i < 0) {
-            app_toast("%s", V.list->why == VEDIT_WHY_FULL ? T_FULL_VIDEOS : "Conqueror could not read this video.");
+            app_toast("%s", V.list->why == VEDIT_WHY_FULL ? T_FULL_VIDEOS : "Couldn't read this video.");
         } else if (i < before) {
             /* The same file again: the list added a clip of the source that it has. The scan runs already. */
             if (p->src.keys) vedit_keys_free(p->src.keys);
@@ -377,7 +377,7 @@ static void probe_frame(void) {
             after_change();
         }
     } else if (!p->ok) {
-        app_toast("%s", p->err[0] ? p->err : "Conqueror could not read this video.");
+        app_toast("%s", p->err[0] ? p->err : "Couldn't read this video.");
     }
     free(p);
     while (V.nqueue && !V.probe) {
@@ -714,7 +714,7 @@ static bool number_in(const char *s, double lo, double hi, double *out) {
         char a[24], b[24];
         fmt_num(a, sizeof a, lo);
         fmt_num(b, sizeof b, hi);
-        app_toast("Type a value from %s to %s.", a, b);
+        app_toast("Enter a value from %s to %s.", a, b);
         return false;
     }
     *out = v;
@@ -837,7 +837,7 @@ bool ui_vedit_run(int id, Tab *t, const char *const *argv, int argc, const wchar
         return true;
     case UC_EDIT_CROP: {
         if (argc == 0) { f.crop_w = f.crop_h = f.crop_x = f.crop_y = 0; return set_filters(&f); }
-        if (argc < 4) { app_toast("Type the width, the height, the left and the top."); return false; }
+        if (argc < 4) { app_toast("Enter the width, height, left and top."); return false; }
         int pw, ph;
         picture_size(&pw, &ph);
         double cw, ch, cx, cy;
@@ -860,7 +860,7 @@ bool ui_vedit_run(int id, Tab *t, const char *const *argv, int argc, const wchar
         return set_filters(&f);
     case UC_EDIT_COLOR: {
         if (argc == 0) { V.filters = true; return true; }
-        if (argc < 3) { app_toast("Type the brightness, the contrast and the saturation."); return false; }
+        if (argc < 3) { app_toast("Enter the brightness, contrast and saturation."); return false; }
         double b, c, s;
         if (!number_in(argv[0], -1, 1, &b) || !number_in(argv[1], 0.5, 2, &c) || !number_in(argv[2], 0, 3, &s)) return false;
         f.brightness = b, f.contrast = c, f.saturation = s;
@@ -1023,7 +1023,7 @@ static void header(void) {
         char len[32];
         fmt_us(len, sizeof len, length_us());
         int n = V.list->nclips;
-        snprintf(state, sizeof state, n == 1 ? "%d clip \xC2\xB7 %s" : "%d clips \xC2\xB7 %s", n, len);
+        snprintf(state, sizeof state, n == 1 ? "%d clip  \xC2\xB7  %s" : "%d clips  \xC2\xB7  %s", n, len);
     } else {
         snprintf(name, sizeof name, "%s", T_TAB);
     }
@@ -1095,7 +1095,7 @@ static void preview_area(void) {
         else if (ps >= 0 && V.hold[ps] == HOLD_GONE) center_text(T_CHANGED);   /* Replace removed the file */
         else if (ps >= 0 && V.hold[ps] == HOLD_REPLACE) {}                     /* Replace holds the file: no frame */
         else if (!vprev_ready()) center_text(T_NO_LIBMPV);
-        else if (vprev_failed()) center_text("Conqueror could not read this video.");
+        else if (vprev_failed()) center_text("Couldn't read this video.");
         else {
             int w = 0, h = 0;
             BareImage img = vprev_frame(&w, &h);
@@ -1253,7 +1253,7 @@ static void transport(void) {
         int pc = scan_percent();
         if (pc >= 0) {
             char scan[80];
-            snprintf(scan, sizeof scan, "Conqueror reads the keyframes: %d%%", pc);
+            snprintf(scan, sizeof scan, "Reading the keyframes: %d%%", pc);
             small_text(scan, L.muted);
         }
         bare_row(.id = BARE_ID("ve_keys"), .pad = { 4, 8, 4, 8 }, .gap = 8, .align = BARE_CENTER,
@@ -1571,18 +1571,18 @@ bool ui_vedit_sheet_open(void) { return V.sheet != SHEET_NONE; }
 /* NULL when the name is good. Otherwise the message for the sheet. */
 static const char *bad_name(const char *s) {
     static const char *const reserved[] = { "con", "prn", "aux", "nul" };
-    if (!s[0]) return PLAT_ROOT_LEN == 1 ? "Enter a name that does not have the character /" : "A name can not have these characters: \\ / : * ? \" < > |";
+    if (!s[0]) return PLAT_ROOT_LEN == 1 ? "Enter a name without the character /" : "A name can't have these characters: \\ / : * ? \" < > |";
     for (const char *p = s; *p; p++)
-        if (strchr(PLAT_NAME_BAD, *p)) return PLAT_ROOT_LEN == 1 ? "A name can not have the character /" : "A name can not have these characters: \\ / : * ? \" < > |";
+        if (strchr(PLAT_NAME_BAD, *p)) return PLAT_ROOT_LEN == 1 ? "A name can't have the character /" : "A name can't have these characters: \\ / : * ? \" < > |";
     bool any_name = PLAT_ROOT_LEN == 1;      /* Linux has no names of devices */
     if (any_name) return NULL;
     /* The stem is the text before the first dot. Windows does not allow a device name as a stem. */
     size_t stem = strcspn(s, ".");
     while (stem > 0 && s[stem - 1] == ' ') stem--;
     for (size_t i = 0; i < sizeof reserved / sizeof *reserved; i++)
-        if (stem == 3 && !_strnicmp(s, reserved[i], 3)) return W_OS " does not allow this name. Use another name.";
+        if (stem == 3 && !_strnicmp(s, reserved[i], 3)) return W_OS " doesn't allow this name. Use another name.";
     if (stem == 4 && (!_strnicmp(s, "com", 3) || !_strnicmp(s, "lpt", 3)) && s[3] >= '1' && s[3] <= '9')
-        return W_OS " does not allow this name. Use another name.";
+        return W_OS " doesn't allow this name. Use another name.";
     /* The extension and a number can go after the name: keep room for them in the 255 units of a leaf. */
     int units = 0;
     for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
@@ -1692,10 +1692,11 @@ static void sheet_estimate(void) {
         if (!p->copy && p->nsteps) {
             char enc[96];
             vx_enc_text(p->steps[0].enc, enc, sizeof enc);
-            if (testing) snprintf(X.enc_note, sizeof X.enc_note, "Encoder: %s. Conqueror tests the graphics card.", enc);
+            if (testing) snprintf(X.enc_note, sizeof X.enc_note, "Encoder: %s. Testing the graphics card\xE2\x80\xA6",
+                                  enc);
             else if (p->steps[0].alt) {
                 const VeditEncInfo *next = vedit_enc_info(p->steps[0].alt->enc);
-                snprintf(X.enc_note, sizeof X.enc_note, "Encoder: %s. If it fails, Conqueror uses %s.", enc,
+                snprintf(X.enc_note, sizeof X.enc_note, "Encoder: %s. If it fails, %s takes over.", enc,
                          next ? next->label : "the next encoder");
             } else snprintf(X.enc_note, sizeof X.enc_note, "Encoder: %s.", enc);
         }
@@ -1703,7 +1704,7 @@ static void sheet_estimate(void) {
     } else {
         /* HEVC or AV1 while the cards are tested: the test can still find an encoder. */
         if (testing && X.encode && X.codec != VEDIT_H264)
-            snprintf(X.err, sizeof X.err, "Conqueror tests the graphics card. Try again in a moment.");
+            snprintf(X.err, sizeof X.err, "The graphics card test is still running. Try again in a moment.");
         else snprintf(X.err, sizeof X.err, "%s", err);
         X.estimate[0] = 0;
         X.enc_note[0] = 0;
@@ -1721,7 +1722,7 @@ static void export_start(void) {
     wchar_t name[512], folder[VEDIT_PATH];
     VeditOptions o = sheet_options(name, 512, folder, VEDIT_PATH);
     VeditPlan *p = vedit_plan_new();
-    if (!p) { app_toast("Conqueror is out of memory."); return; }
+    if (!p) { app_toast("There isn't enough memory."); return; }
     char err[300];
     if (!vedit_plan_build(V.list, &o, V.caps_ok ? &V.caps : NULL, V.ffmpeg, p, err, (int)sizeof err)) {
         snprintf(X.err, sizeof X.err, "%s", err);
@@ -1802,8 +1803,8 @@ static void export_sheet(void) {
                 VeditEnc hw[2];
                 bool gpu_ok = V.caps_ok && V.caps.hw_tested &&
                               vedit_pick_encoders(&V.caps, (VeditCodec)X.codec, true, hw, 1) == 1 && vedit_enc_hardware(hw[0]);
-                const char *gpu_why = gpu_ok ? NULL : testing ? "Conqueror tests the graphics card."
-                                                              : W_PC " has no graphics card that can encode this format.";
+                const char *gpu_why = gpu_ok ? NULL : testing ? "Testing the graphics card\xE2\x80\xA6"
+                                                              : "This PC has no graphics card that can encode this format.";
                 bare_row(.gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "Encoder" }) {
                     if (chip(BARE_ID("ve_gpu_on"), "Graphics card", !X.no_gpu && gpu_ok, gpu_ok, 1, 2, gpu_why))
                         X.no_gpu = false;
@@ -1907,7 +1908,7 @@ static void close_sheet(void) {
             ui_icon(IC_WARN, 20, L.accent);
             bare_text("Close the video editor?", .font = app.font, .size = 16, .weight = BARE_SEMIBOLD, .color = L.text,
                       .shadow = L.text_shadow);
-            bare_text("The edit is not saved. The video files do not change.", .font = app.font, .size = L.font,
+            bare_text("The edit is not saved. The video files don't change.", .font = app.font, .size = L.font,
                       .color = L.muted, .shadow = L.text_shadow);
             bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
                 if (ui_button(BARE_ID("ve_keep"), 0, "Keep editing", true, false).clicked) pressed = 2;

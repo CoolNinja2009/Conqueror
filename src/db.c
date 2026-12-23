@@ -754,8 +754,8 @@ DbStatus db_open(void) {
                 char leaf[600];
                 u8_from_w(leaf, sizeof leaf, path_leaf(moved), -1);
                 snprintf(D.problem, sizeof D.problem,
-                         "Conqueror could not read its saved settings and started a fresh settings file. Your "
-                         "files were not changed. The old settings file is kept as %s.", leaf);
+                         "Couldn't read your saved settings, so Conqueror started new ones. Your files weren't "
+                         "changed, and the old settings file is kept as %s.", leaf);
                 D.status = DB_FRESH;
             }
         } else {
@@ -779,7 +779,7 @@ DbStatus db_open(void) {
             break;
         default:
             snprintf(D.problem, sizeof D.problem,
-                     "Conqueror couldn't open its settings file (%s), so changes you make now won't be saved.",
+                     "Couldn't open the settings file (%s), so changes you make now won't be saved.",
                      sqlite3_errstr(rc));
             break;
         }
@@ -798,7 +798,7 @@ DbStatus db_open(void) {
         sqlite3_close_v2(D.db);
         D.db = NULL;
         D.status = DB_NOT_SAVED;
-        snprintf(D.problem, sizeof D.problem, "Conqueror couldn't start saving settings, so changes you make now "
+        snprintf(D.problem, sizeof D.problem, "Couldn't start saving settings, so changes you make now "
                                               "won't be saved.");
     }
     return D.status;

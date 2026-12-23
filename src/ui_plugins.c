@@ -166,7 +166,7 @@ static bool run_ended(Script **run, bool *ok, char *err, int cap) {
             script_free(*run);
             *run = NULL;
             *ok = false;
-            snprintf(err, (size_t)cap, "The script did not stop in time.");
+            snprintf(err, (size_t)cap, "The script didn't stop in time.");
             return true;
         }
         return false;
@@ -232,7 +232,7 @@ static ColCache *cache_for(Tab *t, const Plugin *p, int col) {
         c->run = run;
         c->nav = t->nav;
         c->count = count;
-        if (!run) snprintf(c->err, sizeof c->err, "The script did not start.");
+        if (!run) snprintf(c->err, sizeof c->err, "The script didn't start.");
         return c;
     }
     cache_clear(c);
@@ -245,7 +245,7 @@ static ColCache *cache_for(Tab *t, const Plugin *p, int col) {
     snprintf(c->digest, sizeof c->digest, "%s", p->digest);
     c->run = run;
     c->touched = P.frame;
-    if (!run) snprintf(c->err, sizeof c->err, "The script did not start.");
+    if (!run) snprintf(c->err, sizeof c->err, "The script didn't start.");
     return c;
 }
 
@@ -295,7 +295,8 @@ void ui_plugins_header(Tab *t) {
         const PluginColumn *col = &s[i].p->col[s[i].col];
         ColCache *c = cache_for(t, s[i].p, s[i].col);
         char help[300] = "";
-        if (c && c->err[0]) snprintf(help, sizeof help, "The plugin \"%s\" did not fill this column: %s", s[i].p->name, c->err);
+        if (c && c->err[0]) snprintf(help, sizeof help, "The plugin \"%s\" didn't fill this column: %s",
+                                           s[i].p->name, c->err);
         else snprintf(help, sizeof help, "From the plugin \"%s\".", s[i].p->name);
         bare_row(.id = BARE_IDI("pcol", t->uid * 64u + (uint32_t)i), .width = col->width > 0 ? col->width : 100.0f,
                  .height = 28, .align = BARE_CENTER, .pad = { 0, 0, 0, 8 }, .radius = L.liquid ? 8.0f : 0.0f,
@@ -391,7 +392,7 @@ bool ui_plugins_preview(const wchar_t *path) {
         const char *one[1] = { u };
         ScriptStart s = run_spec(p, p->prev[v].script, "preview", one, 1);
         P.pv.run = s.text ? script_start(&s) : NULL;
-        if (!P.pv.run) { P.pv.done = true; snprintf(P.pv.err, sizeof P.pv.err, "The script did not start."); }
+        if (!P.pv.run) { P.pv.done = true; snprintf(P.pv.err, sizeof P.pv.err, "The script didn't start."); }
     }
     char note[300];
     if (!P.pv.done) {
@@ -400,7 +401,7 @@ bool ui_plugins_preview(const wchar_t *path) {
         return true;
     }
     if (!P.pv.text) {
-        snprintf(note, sizeof note, "The plugin \"%s\" could not make a preview. %s", p->name, P.pv.err);
+        snprintf(note, sizeof note, "The plugin \"%s\" couldn't make a preview. %s", p->name, P.pv.err);
         bare_text(note, .font = app.font, .size = 13, .color = L.muted);
         return true;
     }
@@ -665,7 +666,7 @@ bool ui_plugins_run(int id, Tab *t, const char *const *argv, int argc, const wch
     int k = id - UC_PLUGIN_BASE;
     if (k < 0 || k >= P.ndefs) return false;
     const Plugin *p = plugins_find(P.map[k].pid);
-    if (!p || !plugins_runs(p)) { app_toast("This plugin is not trusted now. Review it first."); return false; }
+    if (!p || !plugins_runs(p)) { app_toast("This plugin isn't trusted. Review it first."); return false; }
     const PluginCommand *c = &p->cmd[P.map[k].cmd];
     /* the items: the menu's, the typed paths (relative to the folder of the tab), else the selection */
     char **list = calloc(RULES_RUN_MAX_ITEMS, sizeof *list);
@@ -779,7 +780,7 @@ bool ui_plugins_off(const char *id) {
     if (!p) { app_toast("There is no plugin \"%s\".", id ? id : ""); return false; }
     char name[81];
     snprintf(name, sizeof name, "%s", p->name[0] ? p->name : p->id);
-    if (!plugins_turn_off(p->id, p->digest)) { app_toast("Conqueror couldn't turn off the plugin \"%s\".", name); return false; }
+    if (!plugins_turn_off(p->id, p->digest)) { app_toast("Couldn't turn off the plugin \"%s\".", name); return false; }
     refresh();
     app_toast("Turned off the plugin \"%s\". Review it to turn it on again.", name);
     return true;
@@ -809,14 +810,14 @@ bool ui_plugins_new(const char *raw) {
     load();
     const Plugin *p = plugins_find(id);
     if (!p || !plugins_mark_created(p->id, p->digest)) {
-        app_toast("Made the plugin \"%s\", but it has an error. Show the plugins to see it.", id);
+        app_toast("Created the plugin \"%s\", but it has an error. Show the plugins to see it.", id);
         return false;
     }
     refresh();
     wchar_t folder[ADDR_MAX], wid[PLUGIN_ID_MAX];
     w_from_u8(wid, PLUGIN_ID_MAX, id, -1);
     if (path_join(folder, ADDR_MAX, f, wid)) app_new_tab(LOC_DIR, folder, true);
-    app_toast("Made the plugin \"%s\". Change its files, then choose Review.", id);
+    app_toast("Created the plugin \"%s\". Change its files, then choose Review.", id);
     return true;
 }
 
@@ -825,31 +826,31 @@ bool ui_plugins_portable(const char *word) {
     char data[ADDR_MAX * 3];
     if (!word || !word[0]) {
         u8_from_w(data, (int)sizeof data, portable_data_dir(), -1);
-        if (now && next) app_toast("Portable mode is on. The state is in %s.", data);
+        if (now && next) app_toast("Portable mode is on. Your data is in %s.", data);
         else if (now) app_toast("Portable mode stops at the next start.");
         else if (next) app_toast("Portable mode starts at the next start.");
-        else app_toast("Portable mode is off. Type :portable on to keep the state next to the program.");
+        else app_toast("Portable mode is off. Enter :portable on to keep your data next to the app.");
         return true;
     }
     bool on = !_stricmp(word, "on");
-    if (!on && _stricmp(word, "off")) { app_toast("Type :portable on or :portable off."); return false; }
-    if (on == next) { app_toast(on ? "Portable mode is on already." : "Portable mode is off already."); return true; }
+    if (!on && _stricmp(word, "off")) { app_toast("Enter :portable on or :portable off."); return false; }
+    if (on == next) { app_toast(on ? "Portable mode is already on." : "Portable mode is already off."); return true; }
     char why[300];
     if (!portable_set(on, why, (int)sizeof why)) { app_toast("%s", why); return false; }
     if (on) {
         wchar_t d[ADDR_MAX];
         if (path_join(d, ADDR_MAX, portable_exe_dir(), PORTABLE_DATA)) u8_from_w(data, (int)sizeof data, d, -1);
         else data[0] = 0;
-        app_toast("Portable mode starts at the next start. Conqueror copied the state to %s.", data);
+        app_toast("Portable mode starts at the next start. Your data was copied to %s.", data);
     } else {
-        app_toast("Portable mode stops at the next start. The files in ConquerorData do not change.");
+        app_toast("Portable mode stops at the next start. The files in ConquerorData don't change.");
     }
     return true;
 }
 
 static const char *state_help(const Plugin *p) {
     switch (p->state) {
-    case PLUGIN_NEEDS_REVIEW: return "It does not run until you review it.";
+    case PLUGIN_NEEDS_REVIEW: return "It doesn't run until you review it.";
     case PLUGIN_TRUSTED: return "You trust this version.";
     case PLUGIN_PUBLISHER: return "You trust its publisher.";
     case PLUGIN_CREATED: return "You made it here.";
@@ -870,7 +871,8 @@ static void what_line(const char *text) {
 static void adds(const Plugin *p) {
     char t[600];
     for (int i = 0; i < p->ncmd; i++) {
-        snprintf(t, sizeof t, "The command :%s %s, \"%s\". It can change files: a dry run shows before its first run.",
+        snprintf(t, sizeof t, "The command :%s %s, \"%s\". It can change files, so a dry run shows before "
+                 "its first run.",
                  p->id, p->cmd[i].word, p->cmd[i].label);
         what_line(t);
     }
@@ -905,7 +907,7 @@ static void review_sheet(const Plugin *p) {
     snprintf(title, sizeof title, "Review the plugin \"%s\"", p->name[0] ? p->name : p->id);
     snprintf(facts, sizeof facts, ":%s  \xC2\xB7  version %s%s%s", p->id, p->version[0] ? p->version : "?",
              p->publisher[0] ? "  \xC2\xB7  from " : "", p->publisher);
-    if (!p->has_sig) snprintf(sig, sizeof sig, "It is not signed. Conqueror can't tell who made it.");
+    if (!p->has_sig) snprintf(sig, sizeof sig, "It isn't signed, so Conqueror can't tell who made it.");
     else if (p->sig_ok) snprintf(sig, sizeof sig, "Signed by %s. The signature matches the files%s", p->sig_publisher,
                                  p->key_trusted ? ", and you trust this publisher." : ".");
     else snprintf(sig, sizeof sig, "The signature does not match the files. Do not use this plugin.");
@@ -957,11 +959,11 @@ static void review_sheet(const Plugin *p) {
     if (act == 1) {
         if (can && !plugins_runs(p)) keep_off(p);
     } else if (plugins_trust(p->id, S.digest, act == 3)) {
-        if (act == 3) app_toast("You trust the publisher %s. The plugin \"%s\" runs.", p->sig_publisher, name);
-        else app_toast("The plugin \"%s\" runs now.", name);
+        if (act == 3) app_toast("You trust the publisher %s. The plugin \"%s\" is on.", p->sig_publisher, name);
+        else app_toast("The plugin \"%s\" is on.", name);
         refresh();
     } else {
-        app_toast("Conqueror couldn't save the trust of the plugin \"%s\".", name);
+        app_toast("Couldn't save your trust in the plugin \"%s\".", name);
     }
     back_or_close();
 }

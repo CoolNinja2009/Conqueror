@@ -2,11 +2,13 @@
 
 Use these strings in Normal and Liquid. Replace `{name}`, `{source}`, `{destination}`, `{count}`, `{done}`, `{failed}`, and `{skipped}` with the displayed value. Quote item names in messages. Use the singular row for one item and the plural row for more than one. Show **Undo** only when a verified inverse is available; hide it after a canceled or failed operation unless specific completed items can be reversed safely. The transfer panel lists each completed, failed, skipped, and canceled item by name. Treat CON, PRN, AUX, NUL, COM1–COM9, and LPT1–LPT9 as reserved names, including when followed by an extension.
 
+The rules for all areas are in `docs/notes/product-voice.md`.
+
 | Where it appears | Title | Body | Buttons |
 | --- | --- | --- | --- |
 | New folder, name field | New folder | Enter a name in `{destination}`. | Create, Cancel |
 | New folder, empty name | Name required | Enter a folder name. | Keep editing |
-| New folder or Rename, forbidden character | Name not allowed | Names cannot contain \ / : * ? " < > &#124;. Choose another name. | Keep editing |
+| New folder or Rename, forbidden character | Name not allowed | Names can't contain \ / : * ? " < > &#124;. Choose another name. | Keep editing |
 | New folder or Rename, reserved name | Name not allowed | `{name}` is reserved by Windows. Choose another name. | Keep editing |
 | New folder or Rename, period or trailing space | Name not allowed | Use a name other than `.` or `..`, and remove any space or period at the end. | Keep editing |
 | New folder, name taken | Folder already exists | A folder named `{name}` is already here. Choose another name. | Keep editing |
@@ -17,7 +19,7 @@ Use these strings in Normal and Liquid. Replace `{name}`, `{source}`, `{destinat
 | Rename, extension changed | Change file extension? | Changing the extension may make `{name}` harder to open. | Change, Keep editing |
 | Rename, file open elsewhere | File in use | Close `{name}` in the other app, then try again. | Retry, Cancel |
 | Rename, success toast | Item renamed | Renamed to `{name}`. | Undo, Dismiss |
-| Bulk rename, preview | Rename {count} items | Review the old and new names before saving. | Rename, Cancel |
+| Bulk rename, preview | Rename {count} items | Check the old and new names before you rename. | Rename, Cancel |
 | Bulk rename, duplicate proposed names | Names already in use | Two or more items would have the same name. Change the proposed names. | Keep editing |
 | Bulk rename, success toast | Items renamed | Renamed {count} items. | Undo, Dismiss |
 | Recycle confirmation, one file | Move to Recycle Bin? | Move `{name}` to the Recycle Bin? | Move, Cancel |
@@ -33,10 +35,10 @@ Use these strings in Normal and Liquid. Replace `{name}`, `{source}`, `{destinat
 | Permanent delete success toast, many items | Items deleted | Permanently deleted {count} items. | Dismiss |
 | Copy, destination review | Copy {count} items | From `{source}` to `{destination}`. | Copy, Cancel |
 | Move, destination review | Move {count} items | From `{source}` to `{destination}`. | Move, Cancel |
-| Add to New Folder, name field | Add to New Folder | Create a folder in `{destination}` and move {count} items into it. Enter a name. | Create and move, Cancel |
-| Add to New Folder, multiple parents | Choose a destination | These items come from different folders. Choose where to create the new folder. | Choose folder, Cancel |
-| Add to New Folder, folder within itself | Can't move this folder | Choose a destination outside `{name}`. | Choose folder, Cancel |
-| Add to New Folder, success toast | Folder created | Moved {count} items into `{name}`. | Undo, Dismiss |
+| Add to new folder, name field | Add to new folder | Create a folder in `{destination}` and move {count} items into it. Enter a name. | Create and move, Cancel |
+| Add to new folder, multiple parents | Choose a destination | These items come from different folders. Choose where to create the new folder. | Choose folder, Cancel |
+| Add to new folder, folder within itself | Can't move this folder | Choose a destination outside `{name}`. | Choose folder, Cancel |
+| Add to new folder, success toast | Folder created | Moved {count} items into `{name}`. | Undo, Dismiss |
 | Copy or move, collision | Name already in use | `{destination}` already contains `{name}`. Choose what to do with this item. | Replace, Skip, Keep both, Cancel |
 | Copy or move, collision scope | Apply to remaining conflicts? | Use this choice for the remaining name conflicts in this job? Review the affected names first. | Apply to all, This item only, Cancel |
 | Copy, success toast, one item | Copy complete | Copied `{name}` to `{destination}`. | Undo, Dismiss |
@@ -54,13 +56,13 @@ Use these strings in Normal and Liquid. Replace `{name}`, `{source}`, `{destinat
 | Transfer panel, path too long | Path too long | Shorten the name or choose a folder closer to the drive root, then retry `{name}`. | Retry, Skip |
 | Transfer panel, missing selected item | Item no longer available | `{name}` changed or was removed. Refresh the folder and select it again. | Refresh, Cancel |
 | Undo, changed item or collision | Can't undo yet | `{name}` has changed or its original name is in use. Review the conflict before restoring it. | Review conflict, Cancel |
-| Undo, partial success | Some items could not be restored | {done} restored and {failed} could not be restored. Review the transfer panel. | View details, Dismiss |
+| Undo, partial success | Some items could not be restored | Restored {done} of {count} items. Skipped {failed} that changed since or couldn't be renamed. | View details, Dismiss |
 | Undo, success toast | Change undone | Restored {count} items. | Dismiss |
 | Undo, unavailable | Undo unavailable | The completed change can no longer be safely reversed. Review the items before making another change. | View details, Dismiss |
 | Undo of a delete, one item | Change undone | Restored `{name}` from the Recycle Bin. | Dismiss |
 | Undo of a delete, many items | Change undone | Restored {count} items from the Recycle Bin. | Dismiss |
-| Undo of a delete, partial | Change undone | Restored {done} of {count} items. {failed} changed since or their names are in use, so they stay in the Recycle Bin. | Dismiss |
-| Undo of a delete, names taken | Nothing restored | Nothing was restored: the original names are in use now. | Dismiss |
-| Undo of a delete, not in the bin | Nothing restored | Nothing was restored. The items are not in the Recycle Bin now. | Dismiss |
+| Undo of a delete, partial | Change undone | Restored {done} of {count} items. Left in the Recycle Bin: {failed} that changed since or whose names are taken. | Dismiss |
+| Undo of a delete, names taken | Nothing restored | Nothing was restored because the original names are taken. | Dismiss |
+| Undo of a delete, not in the bin | Nothing restored | Nothing was restored. The items are no longer in the Recycle Bin. | Dismiss |
 
 For one selected item, show its name rather than a count in the destination review. A toast with **Undo** is shown only after the operation and its inverse have been verified; otherwise omit **Undo** and keep **Dismiss**. For permanent deletion, show the affected item names in the confirmation list, including for a folder and a multiple-item selection. Choosing **Delete permanently** after the Recycle Bin size warning opens the matching permanent delete confirmation.

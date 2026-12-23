@@ -337,7 +337,7 @@ static void push_full_path(lua_State *L, Script *s, int idx, const char *what) {
         api_error(L, "%s must be a full path, such as " W_EX_DATA W_EX_SEP "a.txt.", what);
     if (w_from_u8(s->w_in, WBUF, p, (int)n) <= 0 || !path_normalize(s->w_full, WBUF, s->w_in))
         api_error(L, "%s must be a full path, such as " W_EX_DATA W_EX_SEP "a.txt.", what);
-    if (u8_from_w(s->u8, PATH_U8, s->w_full, -1) <= 0) api_error(L, "%s is not a valid path.", what);
+    if (u8_from_w(s->u8, PATH_U8, s->w_full, -1) <= 0) api_error(L, "%s isn't a valid path.", what);
     lua_pushstring(L, s->u8);
 }
 
@@ -532,10 +532,10 @@ static int sb_run(lua_State *L) {
     }
     size_t cl;
     const char *command = luaL_checklstring(L, 1, &cl);
-    if (!cl || cl >= sizeof s->call.command) return api_error(L, "The command name is not valid.");
+    if (!cl || cl >= sizeof s->call.command) return api_error(L, "The command name isn't valid.");
     for (size_t i = 0; i < cl; i++)
         if ((unsigned char)command[i] < 0x20 || (unsigned char)command[i] > 0x7E)
-            return api_error(L, "The command name is not valid.");
+            return api_error(L, "The command name isn't valid.");
     int nwords = lua_gettop(L) - 2;
     if (nwords < 0) nwords = 0;
     if (nwords > CMD_MAX_ARGS) return api_error(L, "A command call can have %d words at most.", CMD_MAX_ARGS);
@@ -546,7 +546,7 @@ static int sb_run(lua_State *L) {
             return api_error(L, "Word %d of the command must be text, not %s.", i - 2, luaL_typename(L, i));
         size_t wl;
         const char *w = lua_tolstring(L, i, &wl);   /* a number becomes text in place */
-        if (wl > CMD_LINE_MAX || !utf8_ok(w, wl)) return api_error(L, "Word %d of the command is not valid text.", i - 2);
+        if (wl > CMD_LINE_MAX || !utf8_ok(w, wl)) return api_error(L, "Word %d of the command isn't valid text.", i - 2);
     }
 
     /* The items: a new table of full paths (the strings stay there during the wait). */
@@ -820,7 +820,7 @@ static unsigned script_main(void *arg) {
             size_t n = 0;
             const char *m = lua_type(L, -1) == LUA_TSTRING ? lua_tolstring(L, -1, &n) : NULL;
             if (m) copy_cut(err, sizeof err, m, n);
-            else snprintf(err, sizeof err, "The script stopped with an error that is not text.");
+            else snprintf(err, sizeof err, "The script stopped with an error that isn't text.");
         } else ok = true;
         lua_close(L);
         s->L = NULL;

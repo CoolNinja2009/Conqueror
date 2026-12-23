@@ -71,9 +71,9 @@ static unsigned job_main(void *arg) {
     PlatFile *f = plat_file_open(api, PLAT_OPEN_READ | PLAT_SHARE_READ | PLAT_SHARE_WRITE | PLAT_SHARE_DELETE |
                                           PLAT_OPEN_SEQUENTIAL);
     uint64_t size = 0;
-    if (!buf) snprintf(j->error, sizeof j->error, "There is not enough memory.");
-    else if (!f) snprintf(j->error, sizeof j->error, "Conqueror can't open the file.");
-    else if (!open_all(h)) snprintf(j->error, sizeof j->error, W_OS " can't make the hashes.");
+    if (!buf) snprintf(j->error, sizeof j->error, "There isn't enough memory.");
+    else if (!f) snprintf(j->error, sizeof j->error, "Couldn't open the file.");
+    else if (!open_all(h)) snprintf(j->error, sizeof j->error, W_OS " couldn't calculate the hashes.");
     else {
         plat_file_size(f, &size);
         plat_atomic_set64(&j->total, (int64_t)size);
@@ -81,11 +81,11 @@ static unsigned job_main(void *arg) {
         for (;;) {
             if (plat_atomic_get(&j->cancel)) { end = HASH_JOB_CANCELLED; break; }
             uint32_t got = 0;
-            if (!plat_file_read(f, buf, PART, &got)) { snprintf(j->error, sizeof j->error, "The read of the file failed."); break; }
+            if (!plat_file_read(f, buf, PART, &got)) { snprintf(j->error, sizeof j->error, "Couldn't read the file."); break; }
             if (!got) { end = HASH_JOB_DONE; break; }
             bool ok = true;
             for (int k = 0; k < HASH_KINDS; k++) ok = plat_hash_add(h[k], buf, got) && ok;
-            if (!ok) { snprintf(j->error, sizeof j->error, W_OS " can't make the hashes."); break; }
+            if (!ok) { snprintf(j->error, sizeof j->error, W_OS " couldn't calculate the hashes."); break; }
             done += got;
             plat_atomic_set64(&j->done, (int64_t)done);
             if (done >= next_wake) {
@@ -97,7 +97,7 @@ static unsigned job_main(void *arg) {
             if (done > size) plat_atomic_set64(&j->total, (int64_t)done);   /* the file grew while it was read */
             char hex[HASH_KINDS][65];
             if (finish_all(h, hex)) memcpy(j->hex, hex, sizeof hex);
-            else { end = HASH_JOB_FAILED; snprintf(j->error, sizeof j->error, W_OS " can't make the hashes."); }
+            else { end = HASH_JOB_FAILED; snprintf(j->error, sizeof j->error, W_OS " couldn't calculate the hashes."); }
         }
     }
     for (int k = 0; k < HASH_KINDS; k++) plat_hash_free(h[k]);

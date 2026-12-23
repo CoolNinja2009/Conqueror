@@ -6,7 +6,7 @@ areas write. When a wording note and this note disagree, this note is correct, a
 
 This note itself follows the writing rules of CLAUDE.md. The app text follows the rules below. The two sets are
 different in three places: app text uses contractions, app text uses American spelling, and a toast can be a
-fragment ("Clean history cleared.").
+fragment ("Cleanup history cleared.").
 
 The counts in this note come from `tools/list_text.ps1` and `grep` on 2026-12-22. They show how much each rule
 changes.
@@ -30,9 +30,9 @@ says it to a different person, write it again.
 
 | Not this | This |
 |---|---|
-| A scan or a clean works now. The rule did not clean. | A scan or a clean is running, so the rule didn't run. |
+| A scan or a clean works now. The rule did not clean. | A scan or a cleanup is running, so the rule didn't run. |
 | A rule cleans now. Wait until it is complete. | A rule is cleaning. Wait until it finishes. |
-| The history of the cleans is clear. | Clean history cleared. |
+| The history of the cleans is clear. | Cleanup history cleared. |
 | The disk did not take the mark of the internet. | Windows couldn't mark this file as downloaded from the internet. |
 | The folder is not there now. | That folder is gone. |
 
@@ -101,11 +101,12 @@ A name that the user must enter or find stays: `git.exe`, `winget`, `mpv`, `aria
 
 Tell the cause in words when Conqueror knows it. Put the code at the end as "(error 5)". Today the text has three
 forms: "Windows reported error %u" (15 lines), "Windows error 0x%08X" (9 lines) and "(error %u)" (4 lines). Use
-the last form only, with the decimal code.
+the last form only. A Win32 code is decimal: "(error 5)". An HRESULT is hexadecimal, because a person searches for
+it in that form: "(error 0x80070005)".
 
 | Not this | This |
 |---|---|
-| Couldn't make the rules file (Windows error 0x%08X). | Couldn't create the rules file (error %u). |
+| Couldn't make the rules file (Windows error 0x%08X). | Couldn't create the rules file (error 0x%08X). |
 | Deleted 3 of 5 items for good. Windows reported error 5. | Deleted 3 of 5 items permanently. 2 couldn't be deleted (error 5). |
 
 ### 1.10 Warnings stay complete
@@ -124,7 +125,7 @@ get it back, and what the safe choice is.
 | Exclamation mark | Never. |
 | Ellipsis | The one character `…` (`\xE2\x80\xA6`), never three full stops (23 lines). Use it at the end of a command that opens a sheet for more input ("Compress…"), and for work in progress ("Connecting…"). |
 | Dash | Do not join two phrases with a dash. Use a full stop or a comma. A dash alone is correct as the mark of an empty value. |
-| Separator | The middle dot with a space on each side (` · `) between two values on one line. |
+| Separator | The middle dot with two spaces on each side (`"  \xC2\xB7  "`) between two values on one line. The two spaces give the correct gap in the UI font. |
 | Colon | Correct after a label that has a value ("Size: 2 GB"). Do not use it to join two sentences. Use a full stop, "so" or "because". |
 | Semicolon | Never (12 lines). |
 | Brackets | Only for a shortcut, a unit, an example value or an error code. Not for a second thought. |
@@ -151,6 +152,7 @@ Use one term for one thing. The second column must not occur with that meaning.
 | delete | erase, wipe, trash | The item leaves its folder. Tell where it goes: "to the Recycle Bin" or "permanently". |
 | remove | delete, clear | The item leaves a list and the file stays: a pin, a tag, a download row, a contact. |
 | clear | remove, reset, wipe | Empties a history or a field. |
+| cleanup | clean (as a noun), cleaning | One run of the Clean screen. "Clean" stays as the name of the screen and as the verb. |
 | select | pick (8 lines), click, check, highlight | Marks an item in a list. Also for a control, so the line is correct for the mouse and the keyboard. |
 | choose | pick, select | A decision between options: a folder, a format, a player. |
 | enter | type, input, key in | Text that the user puts in a field. Not "type", which also means the kind of a file. |
@@ -161,7 +163,7 @@ Use one term for one thing. The second column must not occur with that meaning.
 | picture | image, photo | "photo" stays in the names of folders and apps. |
 | sound | audio | What the user hears. "audio file" stays for the kind of file. |
 | File Explorer | Explorer, Windows Explorer | The Windows app. 24 lines write "Explorer" only. |
-| Settings | preferences, options | "Settings > Start-up" for a place in Settings. |
+| Settings | preferences, options | "Settings > Startup" for a place in Settings. |
 | window | dialog, sheet, popup | Do not name the container when the line is correct without it. |
 | try again | retry | In a sentence. "Retry" is correct as a button. |
 | couldn't | failed to, was unable to, unable | "Failed" is correct as a state in a list ("3 failed"). |

@@ -449,7 +449,7 @@ static bool repo_state(const wchar_t *root, char *branch, size_t bcap, char *why
     why[0] = 0;
     GitOutput o;
     if (!GIT(&o, L"rev-parse", L"--absolute-git-dir", L"--show-object-format", L"--symbolic-full-name", L"HEAD")) {
-        snprintf(why, wcap, "Git could not read the repository.");
+        snprintf(why, wcap, "Git couldn't read the repository.");
         return false;
     }
     char *line[3] = { 0 };
@@ -461,7 +461,7 @@ static bool repo_state(const wchar_t *root, char *branch, size_t bcap, char *why
         line[n++] = s;
     }
     bool ok = n == 3;
-    if (!ok) snprintf(why, wcap, "Git could not read the repository.");
+    if (!ok) snprintf(why, wcap, "Git couldn't read the repository.");
     static const struct { const char *file, *what; } busy[] = {
         { "rebase-merge", "A rebase" }, { "rebase-apply", "A rebase" }, { "MERGE_HEAD", "A merge" },
         { "CHERRY_PICK_HEAD", "A cherry-pick" }, { "REVERT_HEAD", "A revert" }, { "BISECT_LOG", "A bisect" } };
@@ -519,16 +519,16 @@ bool ge_check(const wchar_t *root, const GeRequest *rq, GeCheck *out) {
     if (why[0]) return refuse(out, ran, "%s", why);
     if (!GIT_LINE(out->tip, L"rev-parse", L"--verify", L"-q", L"HEAD^{commit}") || !is_oid(out->tip))
         return refuse(out, true, "The branch has no commits.");
-    if (!is_oid(rq->oid)) return refuse(out, true, "Git could not read this commit.");
+    if (!is_oid(rq->oid)) return refuse(out, true, "Git couldn't read this commit.");
     wchar_t oid[48];
     wide(oid, 48, rq->oid);
     int anc = GIT_CODE(L"merge-base", L"--is-ancestor", oid, L"HEAD");
-    if (anc < 0) return refuse(out, false, "Git could not read the repository.");
-    if (anc == 1) return refuse(out, true, "This commit is not in the history of %s.", short_ref(out->branch));
-    if (anc != 0) return refuse(out, true, "Git could not read this commit.");
+    if (anc < 0) return refuse(out, false, "Git couldn't read the repository.");
+    if (anc == 1) return refuse(out, true, "This commit isn't in the history of %s.", short_ref(out->branch));
+    if (anc != 0) return refuse(out, true, "Git couldn't read this commit.");
 
     GitOutput t;
-    if (!read_commit(root, rq->oid, &t)) return refuse(out, true, "Git could not read this commit.");
+    if (!read_commit(root, rq->oid, &t)) return refuse(out, true, "Git couldn't read this commit.");
     char parents[2][41];
     int np = ge_parents(t.data, t.len, parents, 2);
     bool sig = ge_signed(t.data, t.len);
@@ -548,29 +548,29 @@ bool ge_check(const wchar_t *root, const GeRequest *rq, GeCheck *out) {
         if (rq->date[0] && !author_stamp(rq->date, &stamp))
             return refuse(out, true, "Use a UTC date from 1970 to 3000 in YYYY-MM-DD HH:MM:SS format.");
         if (bad_ident(rq->name) || bad_ident(rq->email))
-            return refuse(out, true, "Type a name and an e-mail. They can not have <, > or a line break.");
+            return refuse(out, true, "Enter a name and an email. They can't have <, > or a line break.");
         if (foreign)
-            return refuse(out, true, "This commit has the text encoding %s. Conqueror can not change its author.", encname);
+            return refuse(out, true, "This commit has the text encoding %s, so its author can't be changed.", encname);
     }
     if (rq->kind == GE_SQUASH) {
         if (np == 0) return refuse(out, true, "This commit has no parent commit. There is nothing to squash it into.");
-        if (np > 1) return refuse(out, true, "Conqueror can not squash a merge commit.");
+        if (np > 1) return refuse(out, true, "A merge commit can't be squashed.");
         GitOutput p;
-        if (!read_commit(root, parents[0], &p)) return refuse(out, true, "Git could not read the parent commit.");
+        if (!read_commit(root, parents[0], &p)) return refuse(out, true, "Git couldn't read the parent commit.");
         char pp[2][41];
         int pn = ge_parents(p.data, p.len, pp, 2);
         if (ge_signed(p.data, p.len)) out->signed_n++;
         git_output_free(&p);
-        if (pn > 1) return refuse(out, true, "Conqueror can not squash a merge commit.");
+        if (pn > 1) return refuse(out, true, "A merge commit can't be squashed.");
         snprintf(out->base, sizeof out->base, "%s", parents[0]);
     }
     if (!GIT_LINE(out->committer, L"var", L"GIT_COMMITTER_IDENT") || !out->committer[0])
-        return refuse(out, true, "Git has no name and e-mail for you. Set user.name and user.email in Git.");
+        return refuse(out, true, "Git has no name and email for you. Set user.name and user.email in Git.");
 
     Objs range = { 0 };
     if (!load_range(root, rq->oid, out->tip, &range)) {
         objs_free(&range);
-        return refuse(out, true, "Git could not read the commits after this commit.");
+        return refuse(out, true, "Git couldn't read the commits after this commit.");
     }
     out->count = range.n + 1;
     out->signed_n += sig;
@@ -612,7 +612,7 @@ bool ge_check(const wchar_t *root, const GeRequest *rq, GeCheck *out) {
             return true;
         }
     }
-    return refuse(out, false, "Git could not check which branches contain this commit. Check the repository.");
+    return refuse(out, false, "Git couldn't check which branches contain this commit. Check the repository.");
 }
 
 /* ---- the edit -------------------------------------------------------------------------------------------------- */
@@ -738,17 +738,17 @@ static bool rewrite(const wchar_t *root, const GeRequest *rq, const GeCheck *chk
     char clean[GE_MSG_MAX];
     if (rq->kind != GE_AUTHOR && !ge_clean_message(rq->message, clean, sizeof clean)) return fail(r, "The message is empty.");
     if (rq->kind == GE_AUTHOR && (bad_ident(rq->name) || bad_ident(rq->email)))
-        return fail(r, "Type a name and an e-mail. They can not have <, > or a line break.");
+        return fail(r, "Enter a name and an email. They can't have <, > or a line break.");
 
     GitOutput t = { 0 }, p = { 0 };
     Objs range = { 0 }, made = { 0 };
     Map map = { 0 };
     GeBuf b = { 0 };
     bool ok = read_commit(root, rq->oid, &t);
-    if (!ok) { fail(r, "Git could not read this commit."); goto done; }
-    if (rq->kind == GE_SQUASH && !(ok = read_commit(root, c.base, &p))) { fail(r, "Git could not read the parent commit."); goto done; }
-    if (!(ok = load_range(root, rq->oid, c.tip, &range))) { fail(r, "Git could not read the commits after this commit."); goto done; }
-    if (!(ok = map_init(&map, range.n + 2))) { fail(r, "There is not enough memory."); goto done; }
+    if (!ok) { fail(r, "Git couldn't read this commit."); goto done; }
+    if (rq->kind == GE_SQUASH && !(ok = read_commit(root, c.base, &p))) { fail(r, "Git couldn't read the parent commit."); goto done; }
+    if (!(ok = load_range(root, rq->oid, c.tip, &range))) { fail(r, "Git couldn't read the commits after this commit."); goto done; }
+    if (!(ok = map_init(&map, range.n + 2))) { fail(r, "There isn't enough memory."); goto done; }
 
     /* the edited commit */
     if (rq->kind == GE_MESSAGE) {
@@ -783,7 +783,7 @@ static bool rewrite(const wchar_t *root, const GeRequest *rq, const GeCheck *chk
     char id[41];
     if (!ok || !ge_object_id(b.p, b.len, id) || !objs_add(&made, id, b.p, b.len)) {
         ok = false;
-        fail(r, "Conqueror could not make the new commit.");
+        fail(r, "Couldn't create the new commit.");
         goto done;
     }
     map_put(&map, rq->oid, id);
@@ -804,7 +804,7 @@ static bool rewrite(const wchar_t *root, const GeRequest *rq, const GeCheck *chk
              ge_object_id(b.p, b.len, id) && objs_add(&made, id, b.p, b.len);
         if (ok) map_put(&map, o->oid, id);
     }
-    if (!ok) { fail(r, "Conqueror could not make the new commits."); goto done; }
+    if (!ok) { fail(r, "Couldn't create the new commits."); goto done; }
 
     /* the tree of the tip must not change */
     const Obj *old_tip = range.n ? &range.v[range.n - 1] : NULL;
@@ -813,7 +813,7 @@ static bool rewrite(const wchar_t *root, const GeRequest *rq, const GeCheck *chk
     const Obj *new_tip = &made.v[made.n - 1];
     ok = (old_tip ? ge_header(old_tip->raw, old_tip->len, "tree", &ov, &on) : ge_header(t.data, t.len, "tree", &ov, &on)) &&
          ge_header(new_tip->raw, new_tip->len, "tree", &nv, &nn) && on == nn && !memcmp(ov, nv, on);
-    if (!ok) { fail(r, "The files of the new tip are not the same. Nothing changed."); goto done; }
+    if (!ok) { fail(r, "The files of the new tip aren't the same. Nothing changed."); goto done; }
 
     if (preview) {
         memcpy(r->new_tip, new_tip->oid, 41);
@@ -823,7 +823,7 @@ static bool rewrite(const wchar_t *root, const GeRequest *rq, const GeCheck *chk
         ok = fail(r, "The result differs from the preview. Review the edit again.");
         goto done;
     }
-    if (!(ok = write_objects(root, &made))) { fail(r, "Git did not accept the new commits. Nothing changed."); goto done; }
+    if (!(ok = write_objects(root, &made))) { fail(r, "Git didn't accept the new commits. Nothing changed."); goto done; }
 
     wchar_t base_oid[48];
     wide(base_oid, 48, c.base);
@@ -831,12 +831,12 @@ static bool rewrite(const wchar_t *root, const GeRequest *rq, const GeCheck *chk
     if (!GIT_LINE(remote, L"for-each-ref", L"--contains", base_oid, L"--count=1",
                   L"--format=%(refname:strip=2)", L"refs/remotes") || strcmp(remote, c.upstream)) {
         ok = false;
-        fail(r, "Git could not confirm the same remote branches. Review the commit again.");
+        fail(r, "Git couldn't confirm the same remote branches. Review the commit again.");
         goto done;
     }
     char prune[128], commands[1024];
     if (!(ok = recovery_plan(root, r->undo_ref, prune))) {
-        fail(r, "Git could not read the Undo references. Check the repository.");
+        fail(r, "Git couldn't read the Undo references. Check the repository.");
         goto done;
     }
     snprintf(commands, sizeof commands, "create %s %s\nupdate %s %s %s\n%s",
@@ -846,7 +846,7 @@ static bool rewrite(const wchar_t *root, const GeRequest *rq, const GeCheck *chk
     if (!update_refs(root, reason, commands)) {
         r->undo_ref[0] = 0;
         ok = false;
-        fail(r, "The branch moved after the check or Git could not save the edit and Undo together. Check the branch and repository locks.");
+        fail(r, "The branch moved after the check or Git couldn't save the edit and Undo together. Check the branch and repository locks.");
         goto done;
     }
     r->ok = true;
@@ -880,16 +880,16 @@ static bool move_edit(const wchar_t *root, const GeResult *edit, char *err, int 
     char remote[512], type[32];
     if (!GIT_LINE(remote, L"for-each-ref", L"--contains", source, L"--count=1",
                   L"--format=%(refname)", L"refs/remotes") || remote[0]) {
-        if (err && cap) snprintf(err, (size_t)cap, "Git cannot confirm that this tip is local. Check the remote branches.");
+        if (err && cap) snprintf(err, (size_t)cap, "Git can't confirm that this tip is local. Check the remote branches.");
         return false;
     }
     if (!GIT_LINE(type, L"--no-lazy-fetch", L"cat-file", L"-t", target) || strcmp(type, "commit")) {
-        if (err && cap) snprintf(err, (size_t)cap, "Git cannot find the saved commit. Check the repository.");
+        if (err && cap) snprintf(err, (size_t)cap, "Git can't find the saved commit. Check the repository.");
         return false;
     }
     snprintf(commands, sizeof commands, "update %s %s %s\n", branch, to, from);
     if (update_refs(root, redo ? L"conqueror: redo" : L"conqueror: undo", commands)) return true;
-    if (err && cap) snprintf(err, (size_t)cap, "Conqueror can not %s this edit. Check the branch tip and repository locks.",
+    if (err && cap) snprintf(err, (size_t)cap, "Couldn't %s this edit. Check the branch tip and repository locks.",
                              redo ? "redo" : "undo");
     return false;
 }
@@ -912,14 +912,14 @@ bool ge_save_blob(const wchar_t *root, const GeRequest *rq, GeResult *out) {
     const wchar_t *args[] = { L"--no-lazy-fetch", L"cat-file", L"blob", oid };
     GitOutput data;
     if (!git(root, &data, (size_t)64 << 20, countof(args), args))
-        return fail(out, "Git could not read the file. Save a local file of 64 MiB or less.");
+        return fail(out, "Git couldn't read the file. Save a local file of 64 MiB or less.");
     if (data.code) {
         git_output_free(&data);
-        return fail(out, "Git could not find the file in the local repository.");
+        return fail(out, "Git couldn't find the file in the local repository.");
     }
     uint32_t error = ops_new_data(rq->folder, name, data.data, (uint32_t)data.len);
     git_output_free(&data);
-    if (error) return fail(out, "Could not save a new file. Check folder access or choose an unused name.");
+    if (error) return fail(out, "Couldn't save a new file. Check folder access or choose an unused name.");
     out->ok = true;
     return true;
 }
@@ -934,15 +934,15 @@ bool ge_create_ref(const wchar_t *root, const GeRequest *rq, GeResult *out) {
     snprintf(ref, sizeof ref, "refs/%s/%s", rq->kind == GE_BRANCH ? "heads" : "tags", rq->name);
     wchar_t name[300], oid[41];
     if (!w_from_u8(name, countof(name), ref, -1) || GIT_CODE(L"check-ref-format", name) != 0)
-        return fail(out, "Git cannot use this name. Check the punctuation and remove any spaces.");
+        return fail(out, "Git can't use this name. Check the punctuation and remove any spaces.");
     wide(oid, 41, rq->oid);
     char type[32];
     if (!GIT_LINE(type, L"--no-lazy-fetch", L"cat-file", L"-t", oid) || strcmp(type, "commit"))
-        return fail(out, "Git cannot find this commit locally. Refresh the timeline.");
+        return fail(out, "Git can't find this commit locally. Refresh the timeline.");
     /* Pass the name as a separate argument. The zero old ID requires a new ref. */
     if (GIT_CODE(L"update-ref", L"--no-deref", L"-m", L"conqueror: create reference",
                  name, oid, L"0000000000000000000000000000000000000000") != 0)
-        return fail(out, "Git could not create this name. Check for an existing name or a repository lock.");
+        return fail(out, "Git couldn't create this name. Check for an existing name or a repository lock.");
     out->ok = true;
     memcpy(out->new_oid, rq->oid, 41);
     return true;
@@ -1370,7 +1370,7 @@ bool ge_tool(const wchar_t *root, GePanel *p) {
     else if (ok && p->tool == GT_MERGE) ok = tool_merge(root, p, path);
     else if (ok) ok = tool_manage(root, p, path, value);
     snprintf(p->status, sizeof p->status, "%s", !ok ?
-        "Git could not finish. Check the inputs, conflicts and repository status, then reload." :
+        "Git couldn't finish. Check the inputs, conflicts and repository status, then reload." :
         !p->apply ? "Loaded" : p->tool == GT_MERGE ? "Resolution staged and written to the working file." :
         p->current && p->tool >= GT_REBASE && p->tool <= GT_REVERT ? "Updated the current branch. The previous tip is in Recovery." :
         (p->tool >= GT_REBASE && p->tool <= GT_REVERT) || p->tool == GT_RECOVER || p->tool == GT_HOST ?

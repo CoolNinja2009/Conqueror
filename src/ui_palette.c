@@ -235,7 +235,7 @@ void ui_palette(void) {
                     if (P.frame <= P.opened_frame + 1) bare_focus(BARE_ID("pal_field"));
                     BareState f = bare_input(P.text, sizeof P.text, .id = BARE_ID("pal_field"), .style = &plain,
                                              .text_style = &ts, .width = BARE_GROW, .caret = L.accent,
-                                             .placeholder = "Type a command, a place, a drive or a path",
+                                             .placeholder = "Search commands, places, drives or paths",
                                              .label = "Command or place");
                     if (f.submitted && P.count) chosen = &P.cands[P.hot < P.count ? P.hot : 0];
                     bare_stack(.height = 22, .pad = { 0, 7, 0, 7 }, .radius = L.r_chip, .align = BARE_CENTER,

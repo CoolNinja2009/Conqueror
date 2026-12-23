@@ -4,6 +4,8 @@ Use these strings in Liquid, Normal and Nexus. Replace `{count}`, `{size}`, `{na
 and `{code}` with the displayed value. Use sentence case. Use each string exactly as it is written. The plan is
 `docs/plans/m16-clean-screen.md`.
 
+The rules for all areas are in `docs/notes/product-voice.md`.
+
 The screen never says "delete". An item is "cleaned" when it is in the Recycle Bin.
 
 ## The screen
@@ -11,7 +13,7 @@ The screen never says "delete". An item is "cleaned" when it is in the Recycle B
 | Where | Text |
 | --- | --- |
 | Command label | Clean |
-| Command help | Find caches, build output and old files that you can move to the Recycle Bin. |
+| Command help | Finds caches, build output and old files that you can move to the Recycle Bin. |
 | Right-click menu of a folder and of the folder background | Find space to clean here |
 | Home, a fixed or removable drive that is 85% full or more, button | Find space |
 | Home, the button, accessible name | Find space to clean on {drive label} |
@@ -22,14 +24,14 @@ The screen never says "delete". An item is "cleaned" when it is in the Recycle B
 | Scan cancelled | The scan was stopped. The list is not complete. |
 | Summary, with items | {count} items, {size}. {size} is safe to clean. |
 | Summary, no item | Nothing to clean here. |
-| Some folders not read | {count} folders could not be read. |
+| Some folders not read | {count} folders couldn't be read. |
 | Group heading | Safe to clean |
 | Group heading | Review first |
 | Group help, Safe to clean | Apps make these items again when they need them. |
-| Group help, Review first | Old or left items. Look at each one before you clean it. |
+| Group help, Review first | Old or leftover items. Check each one before you clean it. |
 | Row, in use | In use by {app} |
 | Row, in use, tip | Close {app}, then scan again. |
-| Row, shared files, tip | Other folders also use {size} of these files. That space stays. |
+| Row, shared files, tip | Other folders also use {size} of these files, so that space isn't freed. |
 | Recycle Bin line | Cleaned items go to the Recycle Bin. Disk space comes back when you empty it. |
 | Recycle Bin line, button | Open Recycle Bin |
 | Buttons | Scan again, Kept items, Close |
@@ -37,7 +39,7 @@ The screen never says "delete". An item is "cleaned" when it is in the Recycle B
 | Primary button, one item | Clean 1 item ({size}) |
 | Primary button, nothing marked | Clean |
 | Count in a heading, in the summary and in a sheet | {count} items. A count of 1 gives "1 item", "1 folder" and "1 item is". |
-| Folder not found (`:clean {folder}`) | There is no folder with this path. |
+| Folder not found (`:clean {folder}`) | Couldn't find that folder. |
 | Details strip, file count | {count} files. A count of 1 gives "1 file". |
 | Details strip, rule | Rule: {rule} |
 | Details strip, in use | In use by {app}. Close {app}, then scan again. |
@@ -51,8 +53,8 @@ The screen never says "delete". An item is "cleaned" when it is in the Recycle B
 | Space bar legend | {heading} {size}, and "{heading} (review)" for a heading of Review first. The rest: Other {size}. A click goes to the heading. |
 | Level help, a deeper level adds space | {help line} {level} adds {size} ({key}). |
 | Title bar button | History (key H) |
-| Empty list, search | No item matches the search. |
-| Empty list, level | No item has this level. Choose a deeper level. |
+| Empty list, search | No items match the search. |
+| Empty list, level | Nothing at this level. Choose a deeper level. |
 | Row mark of a heavy item | Extreme |
 
 ## Levels
@@ -62,11 +64,11 @@ shows the size of its items. The keys 1 to 5 choose a level. Conqueror keeps the
 
 | Level | Help line |
 | --- | --- |
-| Surface | Caches that apps make again by themselves. |
+| Surface | Caches that apps rebuild on their own. |
 | Mid-level | Also package caches, old installers and crash dumps. |
 | Deep | Also the build output and the dependencies of projects. |
-| Extreme | Also virtual environments, AI models, and old or left items. They are in "Review first" with no mark. Look at each one before you clean it. |
-| All | All the items that the scan found. |
+| Extreme | Also virtual environments, AI models, and old or leftover items. They're unmarked under "Review first", so check each one before you clean it. |
+| All | Everything the scan found. |
 
 - A level hides items. A hidden item loses its mark, and a clean never moves it. When a level shows an item again,
   it gets its first mark again (a safe item that no program uses).
@@ -101,12 +103,12 @@ The search finds a part of the name, the folder, the app, the rule, the reason o
 | Where | Text |
 | --- | --- |
 | Marks, toast | {what}: {count} items changed. |
-| Marks, no change | No mark changed. |
+| Marks, no change | No marks changed. |
 | Copy path, toast | Path copied |
 | Copy details, toast | Details copied |
 | Copy the list, toast | Copied the list ({count} items). |
-| Busy, toast | Wait until the current scan or clean is complete. |
-| Open, the folder is gone | The folder is not there now. |
+| Busy, toast | Wait until the current scan or cleanup finishes. |
+| Open, the folder is gone | That folder is gone. |
 
 ## Settings > Clean
 
@@ -114,11 +116,11 @@ The search finds a part of the name, the folder, the app, the rule, the reason o
 | --- | --- |
 | Page | Clean |
 | Level, title | Level |
-| Level, help | What the Clean screen shows. Surface: caches. Deep: also build output. Extreme: also virtual environments. |
+| Level, help | Surface shows caches, Deep adds build output, and Extreme adds virtual environments. |
 | Switch | Find space on full drives |
 | Switch, help | Home shows a Find space button on a drive that is 85% full or more. |
 | Row | Clean. Find caches, build output and old files that you can move to the Recycle Bin. Button: Open |
-| Row | History of the cleans. {count} cleans, {size} moved to the Recycle Bin. Or: No clean yet. Button: Clear |
+| Row | Cleanup history. {count} cleanups, {size} moved to the Recycle Bin. Or: No cleanups yet. Button: Clear |
 
 ## Clean this every week
 
@@ -129,7 +131,7 @@ The rule runs `:clean auto <level> <folder>` each Sunday at 10:00. The rule gets
 | --- | --- |
 | List menu | Clean this every week |
 | Rule name | Clean {folder name} every week |
-| Toast | Made the rule {file}. It cleans each Sunday at 10:00. Type :rules show to change it. |
+| Toast | Created the rule {file}, which cleans every Sunday at 10:00. Enter :rules show to change it. |
 | Toast, no free name | Couldn't find a free name in the rules folder. |
 
 ## History
@@ -139,13 +141,13 @@ Conqueror keeps the last 100 cleans and the totals in state.db. Undo adds a line
 | Where | Text |
 | --- | --- |
 | Title | History |
-| Totals | Conqueror moved {count} items ({size}) to the Recycle Bin in {count} cleans. Undo does not change this total. |
-| No clean | No clean yet. |
+| Totals | Moved {count} items ({size}) to the Recycle Bin in {count} cleanups. Undo doesn't change this total. |
+| No clean | No cleanups yet. |
 | Row, a clean | Moved {count} items ({size}) |
-| Row, an Undo | Undo put back {count} items |
+| Row, an Undo | Restored {count} items |
 | Row, second line | Clean screen, Rule or Undo. {folder}, or This PC |
-| Buttons | Clear the history, Close |
-| Clear, toast | The history of the cleans is clear. |
+| Buttons | Clear history, Close |
+| Clear, toast | Cleanup history cleared. |
 
 ## The sheet "Why is it here?"
 
@@ -155,15 +157,15 @@ Keep, Always keep and Close.
 
 | Reason code | Text |
 | --- | --- |
-| detector | A built-in check of Ravager found it. |
-| regenerable | A program can make it again. |
+| detector | A built-in check found it. |
+| regenerable | An app can rebuild it. |
 | project:{kind} | It is in a {kind} project. |
 | marker:{file} | The project has {file}. |
 | proof:{file} | The folder above has {file}, so it is build output. |
 | age_days:{n} | Not changed for {n} days. |
-| bulk_access | Its files were read all at one time (a tool, not a person). |
-| git_untracked | Git does not track it. |
-| last_access | The age comes from the last access to its files. |
+| bulk_access | A tool, not a person, read its files all at once. |
+| git_untracked | Git doesn't track it. |
+| last_access | Its age is based on when its files were last opened. |
 | feedback | Your earlier choices changed its place in the list. |
 | model:{feature}:{+ or -} | The ranker: {it looks like build output, a cache, settings, your work} ({for or against} a clean). |
 | other codes | The code as it is |
@@ -190,11 +192,11 @@ Keep, Always keep and Close.
 
 | Command | Label | Help |
 | --- | --- | --- |
-| `:clean surface [folder]` | Clean: Surface (caches) | Opens Clean at the Surface level: caches that apps make again by themselves. |
-| `:clean mid [folder]` | Clean: Mid-level | Opens Clean at the Mid-level: also package caches, old installers and crash dumps. |
-| `:clean deep [folder]` | Clean: Deep (build output) | Opens Clean at the Deep level: also the build output and the dependencies of projects. |
-| `:clean extreme [folder]` | Clean: Extreme (virtual environments) | Opens Clean at the Extreme level: also virtual environments, AI models, and old or left items. |
-| `:clean all [folder]` | Clean: All | Opens Clean with all the items that the scan finds. |
+| `:clean surface [folder]` | Clean: Surface (caches) | Opens Clean at the Surface level, with caches that apps rebuild on their own. |
+| `:clean mid [folder]` | Clean: Mid-level | Opens Clean at the Mid-level, which adds package caches, old installers and crash dumps. |
+| `:clean deep [folder]` | Clean: Deep (build output) | Opens Clean at the Deep level, which adds build output and project dependencies. |
+| `:clean extreme [folder]` | Clean: Extreme (virtual environments) | Opens Clean at the Extreme level, which adds virtual environments, AI models, and old or leftover items. |
+| `:clean all [folder]` | Clean: All | Opens Clean with every item the scan finds. |
 
 ## The clean of a rule (`:clean safe [folder]`, `:clean auto <level> [folder]`)
 
@@ -204,20 +206,20 @@ are the same as for the screen, except the rows below.
 | Where | Text |
 | --- | --- |
 | Command label | Clean the safe items |
-| Command help | Moves the safe items that no program uses to the Recycle Bin, with no list. For a rule. Undo puts them back. |
+| Command help | Moves safe items that no app is using to the Recycle Bin, without a list. For rules. Undo puts them back. |
 | Rule dry run, a folder | Move the safe items in {folder} to the Recycle Bin |
 | Rule dry run, the PC | Move the safe items of this PC to the Recycle Bin |
 | `clean auto`, label | Clean the safe items of a level |
-| `clean auto`, help | Moves the safe items of a level (surface, mid, deep, extreme or all) that no program uses to the Recycle Bin, with no list. For a rule. Undo puts them back. |
+| `clean auto`, help | Moves the safe items of a level (surface, mid, deep, extreme or all) that no app is using to the Recycle Bin, without a list. For rules. Undo puts them back. |
 | `clean auto`, dry run, a folder | Move the safe items of the level {level} in {folder} to the Recycle Bin |
 | `clean auto`, dry run, the PC | Move the safe items of the level {level} on this PC to the Recycle Bin |
 | Nothing found, toast | The rule found nothing to clean. |
-| No item cleaned, toast | The rule cleaned no item. Open Clean to see the reasons. |
-| Some items stay, toast | Moved {done} of {count} items ({size}) to the Recycle Bin. {count} items stay. |
-| Failed, toast | The rule did not clean. {the text of the failure} |
-| Busy, rule log and toast | A scan or a clean works now. The rule did not clean. |
+| No item cleaned, toast | The rule didn't clean anything. Open Clean to see why. |
+| Some items stay, toast | Moved {done} of {count} items ({size}) to the Recycle Bin. The other {count} stayed. |
+| Failed, toast | The rule didn't run. {the text of the failure} |
+| Busy, rule log and toast | A scan or a cleanup is running, so the rule didn't run. |
 | Screen open, rule log and toast | The Clean screen is open. Close it, then run the rule again. |
-| `:clean` during a rule clean | A rule cleans now. Wait until it is complete. |
+| `:clean` during a rule clean | A rule is cleaning. Wait until it finishes. |
 
 ## Categories
 
@@ -243,7 +245,7 @@ These are the category codes of the rule pack `2026.12.6` (`ravager rules --json
 | --- | --- |
 | Dry run in progress | Checking {count} items… |
 | Title | Move to Recycle Bin? |
-| Title, nothing can move | Nothing can be cleaned now |
+| Title, nothing can move | Nothing can be cleaned |
 | Body | {count} items, {size}, will move to the Recycle Bin. You can undo this. |
 | Body, with kept items | {count} items, {size}, will move to the Recycle Bin. {count} items will stay. |
 | Body, with long paths | {count} folders have very long paths. Conqueror packs them before the move and unpacks them when you undo. |
@@ -263,24 +265,24 @@ These are the category codes of the rule pack `2026.12.6` (`ravager rules --json
 | After Stop | Stopping after this item… |
 | Toast, all cleaned | Moved {count} items ({size}) to the Recycle Bin. |
 | Toast, one item | Moved "{name}" ({size}) to the Recycle Bin. |
-| Toast, some kept | Moved {done} of {count} items to the Recycle Bin. {count} items stay: see the list. |
-| Toast, none cleaned | No item was cleaned. See the list for the reasons. |
+| Toast, some kept | Moved {done} of {count} items to the Recycle Bin. The list shows the other {count}. |
+| Toast, none cleaned | Nothing was cleaned. The list shows why. |
 | Toast, Undo cannot restore all | Moved {count} items ({size}) to the Recycle Bin. Undo can restore {done} of them. |
-| Toast, the program stopped in the clean | The cleaner program stopped. {done} items are in the Recycle Bin. |
+| Toast, the program stopped in the clean | Clean stopped unexpectedly. Items moved to the Recycle Bin: {done}. |
 | Toast button | Undo |
-| Sheet title, run stopped | Clean stopped |
-| Sheet body, run stopped | Conqueror stopped the clean because a check after a move failed. {done} items are in the Recycle Bin. |
+| Sheet title, run stopped | Cleanup stopped |
+| Sheet body, run stopped | The cleanup stopped because a check after a move failed. {done} items are in the Recycle Bin. |
 | Sheet body, detail | "{name}": {text} |
 | Sheet buttons, run stopped | Open Recycle Bin, Close |
-| After Undo, unpack failed | "{name}" is back, but some long paths are still packed in its ".ravager-long" folder. |
+| After Undo, unpack failed | "{name}" is back, but some files with very long paths are still packed inside it. |
 
 ## Kept items
 
 | Where | Text |
 | --- | --- |
 | Sheet title | Kept items |
-| Sheet help | Conqueror never offers these items or anything in them. |
-| Empty | No item is on the list. |
+| Sheet help | Clean never offers these items or anything in them. |
+| Empty | The list is empty. |
 | Row button | Remove |
 | Removed, toast | Removed "{name}" from the list. Scan again to see it. |
 | Buttons | Close |
@@ -289,31 +291,31 @@ These are the category codes of the rule pack `2026.12.6` (`ravager rules --json
 
 | Where | Text |
 | --- | --- |
-| Program not found | The cleaner program (ravager.exe) is not next to Conqueror. |
-| Different version | This cleaner program is a different version. Update Conqueror. |
-| Program failed | The cleaner program stopped: {text} |
-| Other work in progress | Wait until the current scan or clean is complete. |
+| Program not found | Clean isn't installed. Install Conqueror again. |
+| Different version | Clean doesn't match this version of Conqueror. Update Conqueror. |
+| Program failed | Clean couldn't finish. {text} |
+| Other work in progress | Wait until the current scan or cleanup finishes. |
 
 ## Why an item stays
 
 Ravager gives a code. Show the text of its row. Put the detail of Ravager (`error`) after the text when there is
-one. For a code that is not in the table, show: It could not be cleaned ({code}).
+one. For a code that is not in the table, show: It couldn't be cleaned ({code}).
 
 | Code | Text |
 | --- | --- |
-| `missing` | It is not there now. |
-| `blocked` | {app} uses it now. Close {app}, then scan again. |
-| `in_use` | A program uses a file in it. |
-| `cancelled` | You stopped the clean. |
+| `missing` | It's gone. |
+| `blocked` | {app} is using it. Close {app}, then scan again. |
+| `in_use` | An app is using a file in it. |
+| `cancelled` | You stopped the cleanup. |
 | `inside_other` | It is in another item of this list. |
 | `id_mismatch`, `not_candidate`, `rule_changed`, `group_changed`, `kind_changed`, `review_needs_flag`, `no_rule`, `empty`, `too_small`, `no_proof`, `rule_inside`, `no_evidence`, `system_folder` | It changed after the scan. Scan again. |
-| `too_new` | It was used a short time ago. |
-| `app_installed` | Its app is installed now. |
-| `online_only` | It has files that are only in the cloud. |
+| `too_new` | It was used recently. |
+| `app_installed` | Its app is installed. |
+| `online_only` | It has online-only files. |
 | `reparse` | It is a link, or a folder above it is a link. |
 | `mount` | A drive is mounted in it. |
 | `excluded` | It is on your Always keep list. |
-| `contains_excluded` | It holds an item of your Always keep list. |
+| `contains_excluded` | It holds an item on your Always keep list. |
 | `user_work`, `contains_protected` | It holds your files. |
 | `secret`, `contains_secret` | It holds keys or passwords. |
 | `git` | It holds tracked files of a Git repository. |
@@ -321,15 +323,15 @@ one. For a code that is not in the table, show: It could not be cleaned ({code})
 | `vm_disk` | It holds a virtual machine disk. |
 | `ai_config` | It holds settings of an AI tool. |
 | `root`, `system`, `own_data` | It is a system folder. |
-| `not_fixed_drive` | It is not on a fixed drive of this PC. |
+| `not_fixed_drive` | It isn't on a fixed drive of this PC. |
 | `no_recycle_bin` | The Recycle Bin is off for this drive. |
 | `too_large_for_bin` | It is larger than the Recycle Bin of this drive. |
 | `bin_full` | The Recycle Bin of this drive has no room for it. Empty the Recycle Bin, then clean again. |
-| `bin_unknown` | Conqueror could not read the size of the Recycle Bin of this drive. |
-| `permanent_delete`, `unexpected_item` | Windows did not let it go to the Recycle Bin. |
+| `bin_unknown` | Couldn't read the size of the Recycle Bin on this drive. |
+| `permanent_delete`, `unexpected_item` | Windows didn't let it go to the Recycle Bin. |
 | `path_too_long` | Its path is too long for the Recycle Bin. |
-| `no_hold_link` | This drive cannot protect the file during the move. |
-| `move_failed` | Windows could not move it. |
+| `no_hold_link` | This drive can't protect the file during the move. |
+| `move_failed` | Windows couldn't move it. |
 | `after_check`, `partial_move` | A check after the move failed. |
 
 ## Administrator rights and the Tree map (2026-12-22)

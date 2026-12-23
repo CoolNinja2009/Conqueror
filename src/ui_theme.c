@@ -105,7 +105,7 @@ static void check_contrast(const Theme *t, ThemeIssues *is) {
             bool body = !strcmp(pair[i].text, "text");
             char where[64];
             snprintf(where, sizeof where, "%s on %s", pair[i].text, pair[i].on);
-            if (body && c < 2.5) theme_issue(is, true, where, "Nobody can read this text in %s mode. The contrast is %.1f:1.", mode, c);
+            if (body && c < 2.5) theme_issue(is, true, where, "This text is not readable in %s mode. The contrast is %.1f:1.", mode, c);
             else if (c < (body ? 4.5 : 3) && (strcmp(pair[i].text, "accent") || theme_colour(t, TC_ACCENT, app.dark)))   /* the accent of Windows is not the work of the author */ theme_issue(is, false, where, "The contrast in %s mode is %.1f:1. Use %s or more.", mode, c, body ? "4.5:1" : "3:1");
         }
     }
@@ -118,7 +118,7 @@ static bool load_file(const wchar_t *path, Theme *t, ThemeIssues *is) {
     char *text = read_file(path, &len);
     if (!text) {
         memset(is, 0, sizeof *is);
-        theme_issue(is, true, "file", "Conqueror can't read this file, or it is larger than 128 KB.");
+        theme_issue(is, true, "file", "Couldn't read this file, or it is larger than 128 KB.");
         return false;
     }
     bool ok = theme_parse(text, len, t, is);
@@ -241,10 +241,10 @@ bool ui_theme_use(const char *name) {
     read_list();
     for (int i = 0; i < users && !t; i++) {
         if (_stricmp(user[i]->t.id, name) && _stricmp(user[i]->t.name, name)) continue;
-        if (!user[i]->ok) { tell("Conqueror can't use this theme.", &user[i]->issues); return false; }
+        if (!user[i]->ok) { tell("Couldn't use this theme.", &user[i]->issues); return false; }
         t = &user[i]->t;
     }
-    if (!t) { app_toast("There is no theme with the name %s. Settings > Appearance shows them all.", name); return false; }
+    if (!t) { app_toast("There is no theme with the name \"%s\". Settings > Appearance shows them all.", name); return false; }
     remember();
     trying.path[0] = 0;
     apply(t);
@@ -274,9 +274,9 @@ bool ui_theme_import(const wchar_t *path) {
     }
     static Theme t;
     ThemeIssues is;
-    if (!load_file(path, &t, &is)) { tell("Conqueror did not import the theme.", &is); return false; }
+    if (!load_file(path, &t, &is)) { tell("Couldn't import the theme.", &is); return false; }
     free_id(&t);
-    if (!store(&t)) { app_toast("Conqueror can't write to its themes folder."); return false; }
+    if (!store(&t)) { app_toast("Couldn't write to the themes folder."); return false; }
     remember();
     trying.path[0] = 0;
     apply(&t);
@@ -297,12 +297,12 @@ bool ui_theme_save(const char *name) {
     while (*name == ' ') name++;
     Theme t = current();
     snprintf(t.name, sizeof t.name, "%s", name);
-    if (!t.name[0]) { app_toast("Type a name for the theme."); return false; }
+    if (!t.name[0]) { app_toast("Enter a name for the theme."); return false; }
     theme_id_from_name(t.name, t.id, sizeof t.id);
     free_id(&t);
     t.author[0] = t.description[0] = 0;
     snprintf(t.version, sizeof t.version, "1.0");
-    if (!store(&t)) { app_toast("Conqueror can't write to its themes folder."); return false; }
+    if (!store(&t)) { app_toast("Couldn't write to the themes folder."); return false; }
     trying.path[0] = 0;
     apply(&t);
     save_name[0] = 0;
@@ -326,7 +326,7 @@ bool ui_theme_export(void) {
     char leaf[128];
     u8_from_w(leaf, sizeof leaf, path_leaf(path), -1);
     if (ok) app_toast("Saved %s in Downloads.", leaf);
-    else app_toast("Conqueror can't write the theme to Downloads.");
+    else app_toast("Couldn't write the theme to Downloads.");
     free(text);
     free(dir);
     return ok;
@@ -346,7 +346,7 @@ void ui_theme_load(void) {
     int tries = (int)db_get_int("theme.starts", 0);
     if (!picker_active()) {
         if (tries >= 2) {
-            snprintf(notice, sizeof notice, "Conqueror stopped two times with the theme %s, so it uses the built-in appearance.", id);
+            snprintf(notice, sizeof notice, "Conqueror stopped twice with the theme \"%s\", so the built-in appearance is in use.", id);
             db_unset("theme.text");
             db_unset("theme.id");
             db_unset("theme.starts");
@@ -360,7 +360,7 @@ void ui_theme_load(void) {
     if (theme_id_ok(id)) {
         path_of(id, path);
         if (plat_attrs(path) != PLAT_ATTR_INVALID && !(ok = load_file(path, &t, &is)))
-            snprintf(notice, sizeof notice, "The theme file %s has an error, so Conqueror uses the last one that worked.", id);
+            snprintf(notice, sizeof notice, "The theme file \"%s\" has an error, so the last one that worked is in use.", id);
     }
     /* A built-in theme is always the one of this version. The saved text can be from an older version. (A changed
      * theme has an ID of its own, so nothing that the user set is lost.) */
@@ -554,8 +554,8 @@ static void change(void) {
     Theme t = current();
     bool did = false;
     const ThemeColour *now = theme_colour(&t, TC_ACCENT, L.dark);
-    bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER, .a11y = { .role = BARE_ROLE_GROUP, .label = "Accent colour" }) {
-        label("Accent colour");
+    bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER, .a11y = { .role = BARE_ROLE_GROUP, .label = "Accent color" }) {
+        label("Accent color");
         for (int i = 0; i < countof(accents); i++) {
             BareColor c = i ? BARE_RGB(accents[i].r, accents[i].g, accents[i].b) : shell_accent();
             bool on = i ? now && now->r == accents[i].r && now->g == accents[i].g && now->b == accents[i].b : !now && app.appear != APPEAR_NEXUS;
@@ -581,7 +581,7 @@ static void change(void) {
     static const char *const corners[] = { "Square", "Small", "Round" }, *const rows[] = { "Low", "Normal", "High" },
                       *const texts[] = { "Small", "Normal", "Large" }, *const sides[] = { "Left", "Right" },
                       *const tiles[] = { "Icons", "Cards" }, *const paths[] = { "Title and path", "Path only" },
-                      *const backs[] = { "Desktop", "Gradient", "Plain colour" };
+                      *const backs[] = { "Desktop", "Gradient", "Plain color" };
     int v = pick("theme_corner", "Corners", corners, 3, L.r_card < 3 ? 0 : L.r_card < 10 ? 1 : 2);
     if (v >= 0) {
         static const float panel[] = { 2, 10, 20 }, small[] = { 1, 6, 14 }, ctl[] = { 1, 5, 10 }, chip[] = { 1, 3, 6 };
@@ -602,7 +602,7 @@ static void change(void) {
         if (v == 2 && L.row_h < 34) number(&t, TN_ROW, 34);
         did = true;
     }
-    if ((v = pick("theme_side", "Navigation pane", sides, 2, L.part[TP_SIDEBAR])) >= 0) { t.part[TP_SIDEBAR] = v; did = true; }
+    if ((v = pick("theme_side", "Sidebar", sides, 2, L.part[TP_SIDEBAR])) >= 0) { t.part[TP_SIDEBAR] = v; did = true; }
     if ((v = pick("theme_tiles", "Large icons", tiles, 2, L.part[TP_TILES])) >= 0) { t.part[TP_TILES] = v; did = true; }
     if (app.appear != APPEAR_NORMAL) {
         if ((v = pick("theme_path", "Header", paths, 2, L.part[TP_HEADER])) >= 0) { t.part[TP_HEADER] = v; did = true; }
@@ -672,12 +672,12 @@ void ui_theme_page(void) {
     if (now) {
         char use[200];
         bool kept = ui_theme_builtin(now->id) || id_saved(now->id);
-        snprintf(use, sizeof use, trying.path[0] ? "In use: %s, a file that you try." : kept ? "In use: %s." : "In use: %s. Give it a name below to keep it in the list.", now->name);
+        snprintf(use, sizeof use, trying.path[0] ? "In use: %s, a file that you're trying." : kept ? "In use: %s." : "In use: %s. Give it a name below to keep it in the list.", now->name);
         bare_text(use, .font = app.font, .size = 12.5f, .color = L.muted);
     }
     if (trying.path[0] && trying.issues.count) {
         bare_column(.width = BARE_GROW, .padding = 12, .gap = 4, .radius = L.r_card, .color = L.card, .border = 1, .border_color = L.warn) {
-            bare_text(trying.ok ? "Warnings in the theme that you try" : "The theme that you try has an error. The last correct one stays.",
+            bare_text(trying.ok ? "Warnings in the theme that you're trying" : "The theme that you're trying has an error. The last correct one stays.",
                       .font = app.font, .size = 13, .weight = BARE_SEMIBOLD, .color = L.text);
             for (int i = 0; i < trying.issues.count; i++) {
                 char row[260];
@@ -687,7 +687,7 @@ void ui_theme_page(void) {
         }
     }
     if (app.high_contrast) {
-        bare_text("High contrast is on in " W_OS ", so Conqueror uses its colours.", .font = app.font, .size = 12.5f, .color = L.muted);
+        bare_text("High contrast is on in " W_OS ", so its colors are in use.", .font = app.font, .size = 12.5f, .color = L.muted);
         return;
     }
     bare_column(.width = BARE_GROW, .padding = 14, .gap = 10, .radius = L.liquid ? 14.0f : 6.0f, .color = L.card, .border = 1, .border_color = L.card_border) {

@@ -156,7 +156,7 @@ bool ui_hex_draw(UiHex *h) {
                     h->note[0] = 0;
                     go_to(h, at);
                 } else {
-                    snprintf(h->note, sizeof h->note, "Type the offset as a hexadecimal number, for example 1f400.");
+                    snprintf(h->note, sizeof h->note, "Enter the offset as a hexadecimal number, for example 1f400.");
                 }
             }
         }
@@ -191,7 +191,7 @@ bool ui_hex_draw(UiHex *h) {
             bare_visible(i, rows, HEX_ROW_H) {
                 char line[ED_HEX_ROW_TEXT];
                 if (edhex_row(h->r, h->base + (uint64_t)i * ED_HEX_ROW, line, sizeof line) < 0)
-                    snprintf(line, sizeof line, "The bytes here could not be read.");
+                    snprintf(line, sizeof line, "Couldn't read these bytes.");
                 bool mark = i == h->mark;
                 bare_row(.id = BARE_IDI("hex_row", (uint32_t)i), .width = BARE_GROW, .height = HEX_ROW_H,
                          .pad = { 0, 8, 0, 8 }, .align = BARE_CENTER, .color = mark ? L.accent_soft : BARE_CLEAR,

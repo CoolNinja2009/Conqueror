@@ -135,7 +135,7 @@ bool ui_workspace_save(const char *raw) {
     bool replaced = ws_exists(name);
     bool ok = ws_save(name, &l);
     ws_layout_free(&l);
-    if (!ok) { app_toast("Conqueror couldn't save the workspace."); return false; }
+    if (!ok) { app_toast("Couldn't save the workspace."); return false; }
     char saved[WS_NAME_MAX];
     WsLayout tmp;
     if (ws_load(name, &tmp, saved)) ws_layout_free(&tmp);
@@ -167,7 +167,7 @@ bool ui_workspace_open(const char *raw) {
     bare_wake();
     set_current(saved);
     W.dirty = true;
-    app_toast("Opened the workspace \"%s\". Ctrl+Shift+T opens the tabs of before.", saved);
+    app_toast("Opened the workspace \"%s\". Ctrl+Shift+T reopens your earlier tabs.", saved);
     return true;
 }
 
@@ -178,7 +178,7 @@ bool ui_workspace_delete(const char *raw) {
     if (!ws_delete(name)) { app_toast("There is no workspace \"%s\".", name); return false; }
     if (!_stricmp(ui_workspace_current(), name)) set_current("");
     W.dirty = true;
-    app_toast("Deleted the workspace \"%s\". Its folders did not change.", name);
+    app_toast("Deleted the workspace \"%s\". Its folders didn't change.", name);
     return true;
 }
 
@@ -227,7 +227,7 @@ static void close_sheet(void) { W.open = false; }
 
 static void when_text(long long ms, char *out, int cap) {
     long long ago = (db_now() - ms) / 1000;
-    if (ago < 60) snprintf(out, (size_t)cap, "Saved now");
+    if (ago < 60) snprintf(out, (size_t)cap, "Saved just now");
     else if (ago < 3600) snprintf(out, (size_t)cap, "Saved %lld min ago", ago / 60);
     else if (ago < 86400) snprintf(out, (size_t)cap, "Saved %lld h ago", ago / 3600);
     else snprintf(out, (size_t)cap, "Saved %lld days ago", ago / 86400);
@@ -295,7 +295,7 @@ void ui_workspace_sheet(void) {
             bare_column(.id = BARE_ID("ws_list"), .width = BARE_GROW, .height = BARE_FIT, .max_height = 320,
                         .scroll = BARE_SCROLL_Y, .gap = 2, .a11y = { .role = BARE_ROLE_LIST, .label = "Workspaces" }) {
                 if (!W.n)
-                    bare_text("You have no workspaces. Type a name and choose Save.", .font = app.font, .size = 13,
+                    bare_text("You have no workspaces. Enter a name and choose Save.", .font = app.font, .size = 13,
                               .color = L.faint);
                 for (int i = 0; i < W.n; i++) row(i);
             }

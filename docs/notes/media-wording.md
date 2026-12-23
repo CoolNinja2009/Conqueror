@@ -3,6 +3,8 @@
 Wording is sentence case, no exclamation marks, and matches the strings in the app (`src/ui_*.c`, `src/watch.c`,
 `src/player.c`, `src/ui_getplayer.c`). Both appearances (Liquid and Normal) show the same wording.
 
+The rules for all areas are in `docs/notes/product-voice.md`.
+
 ## Wording
 
 ### Playing a video
@@ -27,13 +29,13 @@ Wording is sentence case, no exclamation marks, and matches the strings in the a
 | Context menu, songs, at least one has a chosen cover | Change cover art… / Remove cover art | |
 | Picture dialog | Choose the cover art | |
 | After Add | | Added the cover art / Added the cover art to 3 songs |
-| Add, the picture cannot be read | | Conqueror cannot read this picture |
-| Add, some songs failed | | Conqueror could not add the cover art to some songs |
-| Add, all songs failed | | Conqueror could not use this picture |
+| Add, the picture cannot be read | | Can't read this picture |
+| Add, some songs failed | | Couldn't add the cover art to some songs |
+| Add, all songs failed | | Couldn't use this picture |
 | After Remove | | Removed the cover art / Removed the cover art of 3 songs |
 | Remove, no chosen cover | | The song has no cover art that you added |
 | Command with no song | | Select a song first |
-| Settings, Playback card | Find cover art online | For a song with no cover, the player sends its artist and title to iTunes, Deezer and MusicBrainz. Your music files do not change. |
+| Settings, Playback card | Find cover art online | For a song with no cover, the player sends its artist and title to iTunes, Deezer and MusicBrainz. |
 | Player, no source had the song | | No cover art found for this song online. |
 
 ### Progress labels
@@ -97,39 +99,39 @@ The thin bar under a video tile fills to `position / duration`; a completed vide
 
 | Situation | Text |
 | --- | --- |
-| Play finds neither tracked player and the get-a-player sheet is off | No app here plays this video (when Windows also couldn't open it) |
+| Play finds neither tracked player and the get-a-player sheet is off | No app on this PC can play this video. (when Windows also couldn't open it) |
 | Play asks for a specific missing player | mpv isn't installed / VLC isn't installed |
-| Player could not be started | The player couldn't start |
+| Player could not be started | The player couldn't start. |
 | Get-a-player sheet heading | Play videos with Conqueror |
-| Get-a-player sheet body | This video opened in Windows' default player. With mpv or VLC, Conqueror remembers where you stopped, marks what you've watched and resumes with one click. Install one and Conqueror connects to it by itself. |
+| Get-a-player sheet body | This video opened in the Windows default player. With mpv or VLC, Conqueror remembers where you stopped and marks what you've watched. Install one, and Conqueror uses it automatically. |
 | Get-a-player sheet checkbox | Don't show this again |
 | Get-a-player sheet buttons | Not now / Install VLC / Install mpv |
 | Installing heading | `Installing %s` (mpv or VLC) |
-| Installing body | winget is installing %s in its own window. Answer it there if it asks anything; Conqueror picks %s up when it's done. |
+| Installing body | winget is installing %s in its own window. Answer any questions there. Conqueror starts to use %s when it's done. |
 | Installing buttons | Hide (while installing), OK (when done/failed) |
 | Done heading | `%s is ready` |
-| Done body | Play now opens videos in %s, and Conqueror keeps track of what you watch. |
+| Done body | Videos now open in %s, and Conqueror keeps track of what you watch. |
 | Failed heading | `%s didn't install` |
-| Failed body | winget stopped before %s was installed (code %lu). Its window said why. |
+| Failed body | winget stopped before it installed %s (code %lu). |
 
 When a tracked player crashes or is killed, Conqueror shows no dialog: the next time the video is opened, Resume
 uses the latest saved checkpoint (at most one 5-second checkpoint old). If the player can't be launched, the toast is
-"The player couldn't start".
+"The player couldn't start.".
 
 ### Clear playback history and thumbnails
 
 | Where it appears | Text |
 | --- | --- |
 | Clear history sheet list title | Clear playback history |
-| List help text | Remove saved video positions and watched status. Keep thumbnails, pins, saved views, and files. |
+| List help text | Removes video positions and watched status but keeps video files. |
 | Count | Nothing kept / 1 video / `%d videos` |
 | Confirm title | Clear playback history? |
-| Confirm body | Saved positions and watched status will be removed. Video files and thumbnails will stay. |
+| Confirm body | Removes saved positions and watched status. Video files and thumbnails stay. |
 | Confirm buttons | Cancel / Clear |
 | Toast after clearing | Playback history cleared. |
 | Clear history sheet list title (lengths/posters) | Clear thumbnails |
-| Clear thumbnails help text | Remove the video lengths Conqueror saved for thumbnails. Keep playback history, pins, saved views, and files. |
-| Clear thumbnails confirm body | Remove saved video lengths and Conqueror's fallback posters. They will be read again when shown. |
+| Clear thumbnails help text | Removes saved video lengths and posters but keeps playback history. |
+| Clear thumbnails confirm body | Removes saved video lengths and posters. They're read again when shown. |
 
 ## Manual test: media recovery, rename and restart
 

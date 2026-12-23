@@ -353,7 +353,7 @@ async fn guest_answer(sh: &Shared, link: &mut Link<TcpStream>, key: &[u8; 32], h
 
 /// A Noise session to a computer for a purpose. check: the key must be the paired key or a guest host's key.
 pub async fn connect(sh: &Shared, device: &[u8; 16], purpose: u8, check: bool) -> Res<Shook<TcpStream>> {
-    let (addr, name) = sh.address_of(device).ok_or_else(|| RError::new(proto::E_OFFLINE, "The other computer is not on the network now."))?;
+    let (addr, name) = sh.address_of(device).ok_or_else(|| RError::new(proto::E_OFFLINE, "The other computer isn't on the network."))?;
     let stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr))
         .await
         .map_err(|_| RError::new(proto::E_OFFLINE, "Couldn't connect to the other computer."))?

@@ -7,6 +7,8 @@ marks. Say what to do next when something is refused or fails. Conflict question
 transfer panel and Undo reuse the rows in `docs/notes/file-ops-wording.md`; the strings below cover the surfaces
 those rows do not.
 
+The rules for all areas are in `docs/notes/product-voice.md`.
+
 ## Drag and drop
 
 Dragging files from Explorer, the desktop or another app into Conqueror shows Windows's drag image with one of
@@ -47,9 +49,9 @@ only allows one effect, show the label for the allowed effect, or no label when 
 | The destination already has one of the names | The collision sheet and scope question from `docs/notes/file-ops-wording.md` (`Name already in use`; Replace, Skip, Keep both, Cancel) | Choose an option. Cancel leaves everything as it was. Keep both gives the new item a free name; nothing is replaced unless Replace is chosen. |
 | Some items fail during the drop (open in another app, no permission, missing item, read-only or offline drive, path too long, full disk, or a folder into itself) | The transfer panel and failure wording from `docs/notes/file-ops-wording.md`; a folder into itself is listed as `{name}: a folder can't go inside itself` | Completed items stay. Follow the panel's next step for the failed item, or skip it. |
 | Dragging out cannot start | Toast `Couldn't start dragging these items.` | Try again, or use Copy and Paste instead. |
-| Dropping on a program cannot prepare the file list | Toast `Couldn't prepare the files for this program.` | Try again, or open the program first and open the files from it. |
-| Too many files for one program launch | Toast `Too many paths for one program launch.` | Select fewer items and drop them again. |
-| The program didn't start | Toast `Couldn't open these files with the program (Windows error {code}).` | Check that the program is still installed, then try again. |
+| Dropping on a program cannot prepare the file list | Toast `Couldn't prepare the files for this app.` | Try again, or open the program first and open the files from it. |
+| Too many files for one program launch | Toast `Too many files to open at once. Select fewer, then try again.` | Select fewer items and drop them again. |
+| The program didn't start | Toast `Couldn't open these files with the app (error {code}).` | Check that the program is still installed, then try again. |
 | Esc is pressed during a drag | No message; the pointer label and highlight disappear | The drag is canceled. Nothing changes. |
 
 ## Bulk rename
@@ -62,19 +64,19 @@ Rename. Esc or Cancel closes the sheet without changing anything.
 
 | Where it appears | Title | Body | Buttons |
 | --- | --- | --- | --- |
-| Bulk rename sheet | `Rename {count} items` | `Review the old and new names before saving.` | Rename, Cancel |
+| Bulk rename sheet | `Rename {count} items` | `Check the old and new names before you rename.` | Rename, Cancel |
 
 Rename stays disabled until at least one item will be renamed. The summary line under the preview shows the
 result:
 
 | State | Summary line |
 | --- | --- |
-| No rule typed yet | `Type a new name, or find and replace, to see the new names.` |
-| Nothing can be renamed | `Nothing can be renamed as it is. See the names marked below.` |
+| No rule typed yet | `Enter a new name, or text to find and replace, to preview.` |
+| Nothing can be renamed | `Nothing can be renamed. Check the names marked below.` |
 | All will be renamed | `All {count} will be renamed.` |
 | Some will be renamed, some stay the same | `{ok} will be renamed. Some stay the same.` |
-| Some will be renamed, some can't be | `{ok} will be renamed. Some can't be, as marked.` |
-| All three states present | `{ok} will be renamed. Some stay the same. Some can't be, as marked.` |
+| Some will be renamed, some can't be | `{ok} will be renamed. The marked ones can't be.` |
+| All three states present | `{ok} will be renamed. Some stay the same. The marked ones can't be.` |
 
 | Control | Label | Placeholder or choices | Rule |
 | --- | --- | --- | --- |
@@ -101,7 +103,7 @@ The preview is a table with these columns:
 | The item will be renamed | blank | Nothing to fix. |
 | The new name is the same as the current name | `Stays the same` | The item is left alone. It is not an error. |
 | Another item in the batch would get the same name in the same folder | `Another item would get this name` | Change the rule, or rename one of the items separately. Neither item is renamed. |
-| Something outside the batch already has that name | `Something there has this name` | Choose another name or replacement. The existing item is never replaced. |
+| Something outside the batch already has that name | `An item there already has this name` | Choose another name or replacement. The existing item is never replaced. |
 | Windows refuses the new name | `Windows doesn't allow this name` | Names can't contain \ / : * ? " < > &#124;, end with a space or period, or use a reserved name such as CON, NUL, COM1 or LPT1. Change the rule. |
 
 Names that other items in the batch have now still work (a swap or a chain), through a temporary name. A taken
@@ -113,11 +115,11 @@ name is never replaced. Items marked with a problem are left as they are when th
 | --- | --- | --- |
 | All requested items renamed, one item | `Renamed 1 item.` | Undo, Dismiss |
 | All requested items renamed, several | `Renamed {count} items.` | Undo, Dismiss |
-| Some renamed, one failed | `Renamed {done} of {asked}. "{name}" wasn't: {reason}.` | Undo, Dismiss |
+| Some renamed, one failed | `Renamed {done} of {asked}. "{name}" wasn't renamed because {reason}.` | Undo, Dismiss |
 | Rename couldn't start | `Couldn't start. Nothing was renamed.` | Dismiss |
 | Undo of a bulk rename completed | `Restored {count} items.` | Dismiss |
 
-`{reason}` is one of: `it's open in another app`, `you don't have permission`, `the name is taken now`,
+`{reason}` is one of: `it's open in another app`, `you don't have permission`, `the name is already taken`,
 `it was moved or deleted`, `the drive is read-only`, or `Windows refused`. When a reason is given, say what to do
 next: close the file in the other app or choose another name, then try again.
 
@@ -153,7 +155,7 @@ the focused pane into it.
 | --- | --- | --- | --- |
 | Move or copy one item to the other pane | `Move "{name}" to the other pane` or `Copy "{name}" to the other pane` | `It goes into {destination}.` | Move or Copy, Cancel |
 | Move or copy several items to the other pane | `Move {count} items to the other pane` or `Copy {count} items to the other pane` | `They go into {destination}.` | Move or Copy, Cancel |
-| The destination folder is gone when confirmed | (toast) | `That folder isn't there anymore. Nothing was changed.` | Dismiss |
+| The destination folder is gone when confirmed | (toast) | `That folder is gone. Nothing was changed.` | Dismiss |
 
 `{destination}` is the other pane's folder name, or its drive path for a drive root. Nothing changes until Move
 or Copy is chosen. Esc or Cancel closes the question without changing anything. After confirmation the transfer

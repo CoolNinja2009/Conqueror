@@ -88,7 +88,7 @@ int main(int argc, char **argv) {
         vis_feed_wait(feed, t, 5000);
         int real = vis_feed_window(feed, t, samples, VIS_FFT_N);
         vis_analyse(&an, real > 0 ? samples : NULL, VIS_RATE, vis_draw_bands(&opt, size), dt, &opt, !idle, &audio);
-        bare_stack(.width = BARE_GROW, .height = BARE_GROW, .a11y = { .role = BARE_ROLE_IMAGE, .label = "Visualiser" }) {
+        bare_stack(.width = BARE_GROW, .height = BARE_GROW, .a11y = { .role = BARE_ROLE_IMAGE, .label = "Visualizer" }) {
             VisFrame f = { .audio = &audio, .opt = &opt, .size = size, .scale = bare_pixel_scale(), .time = t, .dt = dt,
                            .idle = idle, .cover = &cover, .cover_image = cover_image, .animations = true };
             if (opt.style == VIS_STYLE_PARTICLES) vis_particles_draw(&f);

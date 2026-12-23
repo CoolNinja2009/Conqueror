@@ -166,7 +166,7 @@ static void tracks_menu(const char *type, const char *prop) {
     if (!n && strcmp(type, "sub")) menu_row(BARE_ID("none"), "None", "", false);
     if (!strcmp(type, "sub")) {
         separator();
-        if (menu_row(BARE_ID("load"), "Load subtitles...", "", false)) {
+        if (menu_row(BARE_ID("load"), "Load subtitles\xE2\x80\xA6", "", false)) {
             bare_file_dialog(BARE_ID("subfile"), BARE_FILE_OPEN, "Subtitles:srt;ass;ssa;vtt;sub;sup|Any file:*", NULL);
             U.menu = MENU_NONE;
         }
@@ -201,7 +201,7 @@ static void playlist_menu(void) {
 
 static void context_menu(void) {
     if (menu_row(BARE_ID("cx_pause"), P.pause ? "Play" : "Pause", "Space", false)) { mpv_cmd("cycle", "pause", NULL); U.menu = MENU_NONE; }
-    if (menu_row(BARE_ID("cx_full"), "Fullscreen", "F", P.fullscreen)) { mpv_cmd("cycle", "fullscreen", NULL); U.menu = MENU_NONE; }
+    if (menu_row(BARE_ID("cx_full"), "Full screen", "F", P.fullscreen)) { mpv_cmd("cycle", "fullscreen", NULL); U.menu = MENU_NONE; }
     if (menu_row(BARE_ID("cx_pip"), "Picture in picture", "Alt+P", P.pip)) { win_pip(!P.pip); U.menu = MENU_NONE; }
     separator();
     if (menu_row(BARE_ID("cx_audio"), "Audio", ">", false)) U.menu = MENU_AUDIO;
@@ -229,7 +229,7 @@ static void context_menu(void) {
         if (plat_utf8_to_utf16(P.path, -1, w, 2048)) plat_playwin_show_in_folder(w);
         U.menu = MENU_NONE;
     }
-    if (menu_row(BARE_ID("cx_open"), "Open a file...", "", false)) {
+    if (menu_row(BARE_ID("cx_open"), "Open a file\xE2\x80\xA6", "", false)) {
         bare_file_dialog(BARE_ID("openfile"), BARE_FILE_OPEN, NULL, NULL);
         U.menu = MENU_NONE;
     }

@@ -135,9 +135,9 @@ static void read_colours(const JsonNode *root, const char *group, ThemeColours *
         where_is(where, sizeof where, group, m->key);
         int id = 0;
         while (id < TC_COUNT && strcmp(m->key, colour_names[id])) id++;
-        if (id == TC_COUNT) { theme_issue(is, false, where, "There is no colour with this name. Conqueror ignores it."); continue; }
+        if (id == TC_COUNT) { theme_issue(is, false, where, "There is no color with this name, so it has no effect."); continue; }
         ThemeColour c;
-        if (!read_colour(json_str(m), &c)) { theme_issue(is, true, where, "Write a colour as #RRGGBB or #RRGGBBAA."); continue; }
+        if (!read_colour(json_str(m), &c)) { theme_issue(is, true, where, "Write a color as #RRGGBB or #RRGGBBAA."); continue; }
         out->has[id] = true;
         out->c[id] = c;
     }
@@ -200,7 +200,7 @@ bool theme_parse(const char *text, size_t len, Theme *t, ThemeIssues *is) {
     if (is->errors) { json_free(root); return false; }
 
     for (const JsonNode *m = root->child; m; m = m->next)
-        if (!known(m->key)) theme_issue(is, false, m->key, "There is no part with this name. Conqueror ignores it.");
+        if (!known(m->key)) theme_issue(is, false, m->key, "There is no part with this name, so it has no effect.");
     read_text(root, "name", t->name, sizeof t->name, true, is);
     read_text(root, "id", t->id, sizeof t->id, false, is);
     read_text(root, "author", t->author, sizeof t->author, false, is);
@@ -220,7 +220,7 @@ bool theme_parse(const char *text, size_t len, Theme *t, ThemeIssues *is) {
         where_is(where, sizeof where, "sizes", m->key);
         int id = 0;
         while (id < TN_COUNT && strcmp(m->key, numbers[id].name)) id++;
-        if (id == TN_COUNT) { theme_issue(is, false, where, "There is no size with this name. Conqueror ignores it."); continue; }
+        if (id == TN_COUNT) { theme_issue(is, false, where, "There is no size with this name, so it has no effect."); continue; }
         if (m->type != JSON_NUMBER || !(m->number >= numbers[id].lo && m->number <= numbers[id].hi)) {
             theme_issue(is, true, where, "Use a number from %g to %g.", numbers[id].lo, numbers[id].hi);
             continue;
@@ -234,7 +234,7 @@ bool theme_parse(const char *text, size_t len, Theme *t, ThemeIssues *is) {
         where_is(where, sizeof where, "parts", m->key);
         int id = 0;
         while (id < TP_COUNT && strcmp(m->key, parts[id].name)) id++;
-        if (id == TP_COUNT) { theme_issue(is, false, where, "There is no part with this name. Conqueror ignores it."); continue; }
+        if (id == TP_COUNT) { theme_issue(is, false, where, "There is no part with this name, so it has no effect."); continue; }
         const char *s = json_str(m);
         int n = theme_part_choice((ThemePartId)id, 0, word, sizeof word), used = 0;
         list[0] = 0;
@@ -250,11 +250,11 @@ bool theme_parse(const char *text, size_t len, Theme *t, ThemeIssues *is) {
         bool ok = g->type == JSON_ARRAY && g->count == 4;
         for (int i = 0; ok && i < 4; i++) ok = read_colour(json_str(json_at(g, i)), &t->gradient[i]);
         for (int i = 0; i < 4; i++) t->gradient[i].a = 255;   /* nothing is behind it */
-        if (!ok) theme_issue(is, true, "gradient", "Write four colours: top left, top right, bottom left, bottom right.");
+        if (!ok) theme_issue(is, true, "gradient", "Write four colors: top left, top right, bottom left, bottom right.");
         t->has_gradient = ok;
     }
     if (t->part[TP_BACKDROP] == 1 && !g && t->base != THEME_NEXUS)
-        theme_issue(is, true, "parts.backdrop", "The backdrop is a gradient, so the file needs \"gradient\" with four colours.");
+        theme_issue(is, true, "parts.backdrop", "The backdrop is a gradient, so the file needs \"gradient\" with four colors.");
     if (t->base == THEME_NORMAL)
         for (int i = 0; i < TP_COUNT; i++) {
             char where[64];
@@ -276,7 +276,7 @@ bool theme_parse(const char *text, size_t len, Theme *t, ThemeIssues *is) {
         const char *s = json_str(m);
         bool ok = s && strlen(s) == 4;
         for (int i = 0; ok && i < 4; i++) { int h = hex(s[i]); ok = h >= 0; to = to * 16 + (uint32_t)(h & 15); }
-        if (!from) { theme_issue(is, false, where, "There is no icon with this name. Conqueror ignores it."); continue; }
+        if (!from) { theme_issue(is, false, where, "There is no icon with this name, so it has no effect."); continue; }
         if (!ok || to < 0xE000 || to > 0xF8FF) { theme_issue(is, true, where, "Write the code of an icon in Segoe Fluent Icons, for example E8B7."); continue; }
         if (t->icons < THEME_ICONS_MAX) { t->icon[t->icons].from = from; t->icon[t->icons++].to = to; }
     }

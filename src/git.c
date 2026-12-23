@@ -297,7 +297,7 @@ static bool run_capture(const wchar_t *exe, wchar_t *cl, const wchar_t *cwd, con
         bool create_failed = false;
         proc = plat_launch_helper(&spec, &create_failed);
         ok = proc != NULL;
-        if (!ok && err) snprintf(err, (size_t)cap, "git did not start (error %lu)", (unsigned long)plat_last_error());
+        if (!ok && err) snprintf(err, (size_t)cap, "git didn't start (error %lu)", (unsigned long)plat_last_error());
     } else if (err) {
         snprintf(err, (size_t)cap, "no pipe for git (error %lu)", (unsigned long)plat_last_error());
     }
@@ -400,7 +400,7 @@ bool git_exec_input(const char *input, const wchar_t *root, const wchar_t *const
     if (err && cap) err[0] = 0;
     memset(out, 0, sizeof *out);
     out->code = 1;
-    if (!exe_path[0]) { if (err) snprintf(err, (size_t)cap, "git is not installed"); return false; }
+    if (!exe_path[0]) { if (err) snprintf(err, (size_t)cap, "git isn't installed"); return false; }
     if (!root || !root[0]) { if (err) snprintf(err, (size_t)cap, "no repository"); return false; }
     /* These options come before the arguments. A hostile repository config can not start a program through
      * fsmonitor, or change the output with colours, signatures or another encoding. */

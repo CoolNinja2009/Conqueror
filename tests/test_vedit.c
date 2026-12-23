@@ -1282,7 +1282,7 @@ TEST(t_replace_check) {
     VeditSource m = mk_source(L"C:\\vid\\clip.mkv", 0, 8000000, 320, 240, true);
     vedit_add_source(l, &m);
     CHECK(vedit_replace_check(l, false) == VEDIT_REPLACE_OK && vedit_replace_check(l, true) == VEDIT_REPLACE_FORMAT);
-    CHECK(strstr(vedit_replace_check_text(VEDIT_REPLACE_FORMAT), "not MP4") != NULL);
+    CHECK(strstr(vedit_replace_check_text(VEDIT_REPLACE_FORMAT), "isn't MP4") != NULL);
     vedit_list_free(l);
     l = vedit_list_new();
     VeditSource u = mk_source(L"C:\\vid\\CLIP.MP4", 0, 8000000, 320, 240, true);

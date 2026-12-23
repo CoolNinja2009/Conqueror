@@ -13,3 +13,5 @@ captures/
 
 agent_tasks
 remote/target/
+tools/persona/data/
+__pycache__/

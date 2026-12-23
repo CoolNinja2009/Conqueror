@@ -16,6 +16,8 @@ bool plat_item_type(const PlatChar *path, char *mime, int mime_cap, char *text, 
  * the type. Free the list with free(). It reads files, so call it on a worker or when the user asks for the list. */
 int  plat_apps_for(const char *mime, bool all, PlatApp **out, int *main_count);
 bool plat_app_open(const char *id, const PlatChar *const *paths, int count);
+/* The names of all applications of the menu. It reads files, so call it on a worker. */
+void plat_apps_names(void (*each)(void *user, const char *name), void *user);
 /* Makes the application the default for the type, for this user only. */
 bool plat_app_set_default(const char *mime, const char *id);
 

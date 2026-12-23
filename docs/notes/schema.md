@@ -248,7 +248,7 @@ CREATE INDEX IF NOT EXISTS idx_transfer_items_job ON transfer_items(job_id);
 ```
 
 Notes:
-- For `group_folder` ("Add to New Folder…") across search results from multiple parents, each `transfer_items` row retains its original `src_path` parent plus `dst_volume_id`/`dst_file_id` so Undo can move each item back to its original parent and remove `created_folder_path` only if it is still the same folder and empty.
+- For `group_folder` ("Add to new folder…") across search results from multiple parents, each `transfer_items` row retains its original `src_path` parent plus `dst_volume_id`/`dst_file_id` so Undo can move each item back to its original parent and remove `created_folder_path` only if it is still the same folder and empty.
 - Before executing Undo, recheck `dst_volume_id`/`dst_file_id` (or path + size/mtime when IDs are unavailable) and mark `transfer_jobs.undone_at` on success.
 
 ---

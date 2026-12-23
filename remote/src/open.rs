@@ -43,7 +43,7 @@ impl OpenErr {
     pub fn into_error(self) -> RError {
         match self {
             OpenErr::Auth { .. } => RError::new(proto::E_AUTH, "The server refused the user name or the password."),
-            OpenErr::HostKey { .. } => RError::new(proto::E_HOST_KEY, "The server's key is not the trusted key."),
+            OpenErr::HostKey { .. } => RError::new(proto::E_HOST_KEY, "The server's key isn't the trusted key."),
             OpenErr::Fail(e) => e,
         }
     }

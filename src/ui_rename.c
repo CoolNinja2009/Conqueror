@@ -89,7 +89,7 @@ static const char *issue_text(RenameIssue k) {
     case RENAME_SAME: return "Stays the same";
     case RENAME_INVALID: return W_OS " doesn't allow this name";
     case RENAME_DUPLICATE: return "Another item would get this name";
-    case RENAME_TAKEN: return "Something there has this name";
+    case RENAME_TAKEN: return "An item there already has this name";
     default: return "";
     }
 }
@@ -100,7 +100,7 @@ static const char *error_text(uint32_t e) {
     case PLAT_ERR_LOCK_VIOLATION: return "it's open in another app";
     case PLAT_ERR_ACCESS_DENIED: return "you don't have permission";
     case PLAT_ERR_ALREADY_EXISTS:
-    case PLAT_ERR_FILE_EXISTS: return "the name is taken now";
+    case PLAT_ERR_FILE_EXISTS: return "the name is already taken";
     case PLAT_ERR_FILE_NOT_FOUND:
     case PLAT_ERR_PATH_NOT_FOUND: return "it was moved or deleted";
     case PLAT_ERR_WRITE_PROTECT: return "the drive is read-only";
@@ -136,7 +136,7 @@ static void apply(void) {
     else if (first_err >= 0) {
         char name[NAME_MAX_U8];
         u8_from_w(name, sizeof name, path_leaf(R.paths[first_err]), -1);
-        app_toast("Renamed %d of %d. \"%s\" wasn't: %s.", done, asked, name, error_text(errs[first_err]));
+        app_toast("Renamed %d of %d. \"%s\" wasn't renamed because %s.", done, asked, name, error_text(errs[first_err]));
     }
     if (k) {
         app.toast_undo = true;
@@ -225,11 +225,11 @@ void ui_rename_sheet(void) {
     replan();
     char title[64], summary[160];
     snprintf(title, sizeof title, "Rename %d items", R.n);
-    if (!R.ok) snprintf(summary, sizeof summary, R.bad ? "Nothing can be renamed as it is. See the names marked below."
-                                                       : "Type a new name, or find and replace, to see the new names.");
+    if (!R.ok) snprintf(summary, sizeof summary, R.bad ? "Nothing can be renamed. Check the names marked below."
+                                                       : "Enter a new name, or text to find and replace, to preview.");
     else if (!R.same && !R.bad) snprintf(summary, sizeof summary, "All %d will be renamed.", R.ok);
     else snprintf(summary, sizeof summary, "%d will be renamed.%s%s", R.ok, R.same ? " Some stay the same." : "",
-                  R.bad ? " Some can't be, as marked." : "");
+                  R.bad ? " The marked ones can't be." : "");
 
     bare_stack(.id = BARE_ID("ren_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
                .a11y = { .role = BARE_ROLE_DIALOG, .label = "Rename items" },
@@ -242,7 +242,7 @@ void ui_rename_sheet(void) {
                 bare_text(title, .font = app.font, .size = 17, .weight = BARE_SEMIBOLD, .color = L.text,
                           .shadow = L.text_shadow);
             }
-            bare_text("Review the old and new names before saving.", .font = app.font, .size = L.font, .color = L.muted,
+            bare_text("Check the old and new names before you rename.", .font = app.font, .size = L.font, .color = L.muted,
                       .shadow = L.text_shadow);
             bool enter = false;
             bare_row(.width = BARE_GROW, .gap = 10) {

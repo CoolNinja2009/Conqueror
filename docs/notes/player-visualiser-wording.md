@@ -4,19 +4,21 @@ Wording is sentence case, no exclamation marks, and matches the strings in the a
 `src/play/vis.c`). The plan is `docs/plans/m4-audio-visualiser.md` (section 2.7). The design note is
 `docs/notes/player-visualiser.md`.
 
+The rules for all areas are in `docs/notes/product-voice.md`.
+
 ## Wording
 
-### The tab "Visualiser" of the options panel
+### The tab "Visualizer" of the options panel
 
 | Where it appears | Text |
 | --- | --- |
-| Tab button in the options panel (Ctrl+,) | Visualiser |
-| Heading of the tab | Visualiser |
+| Tab button in the options panel (Ctrl+,) | Visualizer |
+| Heading of the tab | Visualizer |
 | Help line under the heading | Shows for files with no video. |
 | Button at the end of the tab | Reset to defaults |
 | Line under the row Mirror, when the layout is Ring (the chips are disabled) | Not available with the layout Ring. |
-| Accessible name of the scroll area of the tab | Visualiser |
-| Accessible name of the picture of the visualiser (role image) | Visualiser |
+| Accessible name of the scroll area of the tab | Visualizer |
+| Accessible name of the picture of the visualiser (role image) | Visualizer |
 
 The tab shows the row Style, then only the rows of the chosen style, then "Reset to defaults". The style Off shows
 only the row Style. Each row is a label above a group of chips. The chips have the role radio. Tab and Shift+Tab
@@ -28,9 +30,9 @@ A status line shows under the help line only when it applies.
 
 | State | Text |
 | --- | --- |
-| No ffmpeg was found (`vis_find_ffmpeg`) | ffmpeg was not found. The visualiser cannot follow the sound. |
-| The source is not a local file (a network stream, an archive, an EDL), or ffmpeg cannot read it | The visualiser cannot follow this source. |
-| The device cannot make the canvases or the shaders of the style Particles (the picture uses the ASCII style with no glow) | Particles is not available on this device. |
+| No ffmpeg was found (`vis_find_ffmpeg`) | ffmpeg wasn't found. The visualizer can't follow the sound. |
+| The source is not a local file (a network stream, an archive, an EDL), or ffmpeg cannot read it | The visualizer can't follow this source. |
+| The device cannot make the canvases or the shaders of the style Particles (the picture uses the ASCII style with no glow) | Particles isn't available on this PC. |
 
 ### The options
 

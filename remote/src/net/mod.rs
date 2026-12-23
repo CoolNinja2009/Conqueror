@@ -68,7 +68,7 @@ fn id_err(e: IdError) -> Reply {
 
 fn hello_err(e: hello::HelloError) -> Reply {
     match e {
-        hello::HelloError::Cancelled => err(proto::E_CANCELLED, format!("{} was cancelled.", hello::NAME)),
+        hello::HelloError::Cancelled => err(proto::E_CANCELLED, format!("{} was canceled.", hello::NAME)),
         hello::HelloError::NotAvailable => err(proto::E_UNSUPPORTED, format!("{} is not available. Use the password.", hello::NAME)),
         hello::HelloError::Failed(m) => err(proto::E_INTERNAL, format!("{} failed: {m}", hello::NAME)),
     }
@@ -246,7 +246,7 @@ impl Net {
             Err(r) => return r,
         };
         if !root.is_empty() && !root.contains("://") && !std::path::Path::new(&root).is_dir() {
-            return err(proto::E_NOT_FOUND, "The folder does not exist.");
+            return err(proto::E_NOT_FOUND, "That folder doesn't exist.");
         }
         if let Err(m) = sh.shares.lock().unwrap().set(&name, &root) {
             return err(proto::E_INVALID, m);
@@ -541,7 +541,7 @@ impl Net {
             return Err(err(proto::E_LOCKED, "Unlock the Conqueror network first."));
         };
         if !st.confirmed.is_some_and(|t| t.elapsed() < CONFIRM_FOR) {
-            return Err(err(proto::E_NEEDS_PASSWORD, "Type your password again to make this change."));
+            return Err(err(proto::E_NEEDS_PASSWORD, "Enter your password again to make this change."));
         }
         Ok((id.clone(), key.clone()))
     }

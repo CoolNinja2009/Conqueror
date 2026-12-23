@@ -830,21 +830,31 @@ material. This milestone changes text and package contents only. Part B needs Pa
 
 - [x] `[claude]` **Part A: voice note and string list.** `docs/notes/product-voice.md` (the rules of section 4 and
   the term list) and `tools/list_text.ps1`. (2026-12-22: done.)
-- [ ] `[claude]` **Part B: the text of the app.** The eight areas of section 5, one commit for each area, with the
-  wording note of the area in the same commit. Text only: no command word, argument name or format specifier
-  changes. Mark each area here when it is done:
-  commands, archives, file operations, Settings and Home, Clean and Git, media, network and downloads, editors and rules.
-- [ ] `[claude]` **Part C: installer and program properties.** `src/app.rc`, a version resource for each helper
-  program, `cmake/NSIS.template.in`. The owner gives the name for the copyright line.
-- [ ] `[claude]` **Part D: contents of the production build.** The `CONQUEROR_DEV_TOOLS` option
-  (`ConquerorContext.exe`, the sample data of `src/ui_net.c`), `export-ignore` lines in `.gitattributes`, the search
-  of the staged install folder, and the commit trailer rule in AGENTS.md.
-- [ ] `[claude]` **Part E: README.md.** Write it for a user: no milestone numbers, 250 lines or fewer. Move the
-  design detail to `docs/notes/` and keep each fact.
-- [ ] `[deepseek]` **Part F, step 1: the text check.** `tools/check_text.cmake` and the `check_text` test, on the
-  pattern of `tools/check_plat.cmake`. The list of forbidden text is in section 5 of the design.
-- [ ] `[claude]` **Part F, steps 2 and 3: captures and clean machine.** Captures of each main screen in the three
-  appearances, and the install of the production build on a clean machine.
+- [x] `[claude]` **Part B: the text of the app.** (2026-12-22: done in one commit, because a second session
+  changed the same files at that time. About 950 literals changed in `src/`, with the tests and the wording notes.
+  `ConquerorRemote.exe` messages changed where the C text changed. An Opus review found 16 items, all fixed.)
+- [x] `[claude]` **Part C: installer and program properties.** (2026-12-22: done for the C programs:
+  `src/version.rc.in` and `conqueror_version_info`. The copyright line is "Copyright (C) 2026 CoolN", from the Git
+  user name; change `CONQUEROR_COPYRIGHT` in `CMakeLists.txt` for a different name.)
+- [ ] `[claude]` **Part C, rest: version data for `ConquerorRemote.exe` and `ravager.exe`.** The Rust program needs a
+  `build.rs` with a resource crate, and `remote/Cargo.toml` says 0.1.0 and MIT (decide the values first). The Go
+  program needs a `.syso` resource in `..\Ravager`.
+- [x] `[claude]` **Part D: contents of the production build.** (2026-12-22: done. `CONQUEROR_DEV_TOOLS`, the
+  `export-ignore` lines and the commit rule in AGENTS.md.)
+- [ ] `[claude]` **Part D, rest.** `CONQUEROR_TEST_SNAPSHOTS` in `src/recover.c` can show false versions in a
+  production build. Put it behind `CONQUEROR_DEV_TOOLS` (the definition must reach `splorer_core` and its tests).
+  Search the staged install folder with a strings tool (Part D, step 4 of the design).
+- [x] `[claude]` **Part E: README.md.** (2026-12-22: done. 191 lines. The detail is in `docs/notes/features.md`,
+  `build.md` and `testing.md`.)
+- [x] `[deepseek]` (claude) **Part F, step 1: the text check.** (2026-12-22: done. `tools/check_text.cmake`, nine
+  rules, target and test `check_text`.)
+- [~] `[claude]` **Part F, steps 2 and 3: captures and clean machine.** (2026-12-22: Home in Liquid and Normal and
+  Settings in both were captured and are correct. Not done: Nexus, the other screens, and the install on a clean
+  machine, which needs a machine without Conqueror.)
+- [ ] `[claude]` **Count lines with no singular form.** The text pass found lines that can show "1 items" or
+  "1 files" (for example in `ui_arc.c`, `ui_clean.c`, `ui_quick.c`, `ui_progline.c`, `ui_panels.c`). Each needs a
+  singular line and a small code change.
+- [ ] `[claude]` **macOS text.** `src/plat/mac/*.m` has user text that the pass did not read. Do it on a Mac.
 
 Exit when the criteria of section 7 of the design pass.
 

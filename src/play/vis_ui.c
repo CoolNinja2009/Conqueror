@@ -29,14 +29,14 @@ static const Row ROWS[] = {
     { "idle", "Idle animation on pause", ALL, { { "On", "yes" }, { "Off", "no" } } },
     { "ascii-layout", "Layout", ASCII_ONLY, { { "Symmetric", "symmetric" }, { "Left to right", "linear" }, { "Ring", "ring" } } },
     { "ascii-chars", "Characters", ASCII_ONLY, { { "Dense", "dense" }, { "Blocks", "blocks" }, { "Dots", "dots" }, { "Simple", "simple" } } },
-    { "ascii-colour", "Colour", ASCII_ONLY, { { "Spectrum", "spectrum" }, { "White", "white" }, { "Green", "green" }, { "Amber", "amber" },
+    { "ascii-colour", "Color", ASCII_ONLY, { { "Spectrum", "spectrum" }, { "White", "white" }, { "Green", "green" }, { "Amber", "amber" },
                                              { "Aurora", "aurora" }, { "Cover art", "cover" } } },
     { "ascii-mirror", "Mirror", ASCII_ONLY, { { "On", "yes" }, { "Off", "no" } } },
     { "ascii-density", "Density", ASCII_ONLY, { { "Fine", "fine" }, { "Normal", "normal" }, { "Large", "large" } } },
     { "ascii-fall", "Fall speed", ASCII_ONLY, { { "Fast", "fast" }, { "Normal", "normal" }, { "Slow", "slow" } } },
     { "ascii-peaks", "Peak hold", ASCII_ONLY, { { "On", "yes" }, { "Off", "no" } } },
     { "ascii-glow", "Glow", ASCII_ONLY, { { "On", "yes" }, { "Off", "no" } } },
-    { "particles-colour", "Colour", PARTICLES_ONLY, { { "Cover art", "cover" }, { "Blue", "blue" }, { "Violet", "violet" }, { "Pink", "pink" },
+    { "particles-colour", "Color", PARTICLES_ONLY, { { "Cover art", "cover" }, { "Blue", "blue" }, { "Violet", "violet" }, { "Pink", "pink" },
                                                      { "Amber", "amber" }, { "Green", "green" }, { "White", "white" } } },
     { "particles-count", "Particles", PARTICLES_ONLY, { { "Few", "few" }, { "Normal", "normal" }, { "Many", "many" } } },
     { "particles-ring", "Ring", PARTICLES_ONLY, { { "Bars", "bars" }, { "Line", "line" }, { "Dots", "dots" } } },
@@ -81,13 +81,13 @@ static void row(int index, const Row *r) {
 void vis_options_tab(void) {
     const VisOpts *o = vis_options();
     bare_column(.id = BARE_ID("vis_tab"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .gap = 8,
-                .a11y = { .role = BARE_ROLE_GROUP, .label = "Visualiser" }) {
-        bare_text("Visualiser", .size = 14, .weight = BARE_SEMIBOLD, .color = BARE_WHITE);
+                .a11y = { .role = BARE_ROLE_GROUP, .label = "Visualizer" }) {
+        bare_text("Visualizer", .size = 14, .weight = BARE_SEMIBOLD, .color = BARE_WHITE);
         bare_text("Shows for files with no video.", .size = 12, .color = DIM);
         const char *status = vis_feed_state_text();
         if (status) bare_text(status, .size = 12, .color = BARE_RGBA(255, 196, 60, 255));
         if (!vis_particles_available())
-            bare_text("Particles is not available on this device.", .size = 12, .color = BARE_RGBA(255, 196, 60, 255));
+            bare_text("Particles isn't available on this PC.", .size = 12, .color = BARE_RGBA(255, 196, 60, 255));
         row(0, &STYLE);
         if (o->style != VIS_STYLE_OFF) {
             for (int i = 0; i < (int)(sizeof ROWS / sizeof ROWS[0]); i++) {

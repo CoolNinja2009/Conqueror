@@ -773,7 +773,7 @@ static void snapshot_files(void) {
             BareTextStyle style = { .font = app.font, .size = 13, .color = L.text };
             BareState field = bare_input(S.query, sizeof S.query, .id = BARE_ID("gs_query"), .width = BARE_GROW,
                                          .style = &box, .text_style = &style, .caret = L.text,
-                                         .placeholder = "File path, then Enter", .label = "Find historical files");
+                                         .placeholder = "File path", .label = "Find historical files");
             if (field.submitted) {
                 S.follow[0] = 0;
                 snprintf(S.needle, sizeof S.needle, "%s", S.query);
@@ -813,7 +813,7 @@ const char *ui_gitdiff_files(void) {
         if (e && e->oid[0]) {
             char label[64];
             if (e->base[0]) snprintf(label, sizeof label, "Compare %.8s to %.8s", e->base, e->oid);
-            else snprintf(label, sizeof label, "Shift + arrows to compare");
+            else snprintf(label, sizeof label, "Shift+arrows to compare");
             bare_row(.height = 34, .width = BARE_GROW, .pad = { 2, 8, 0, 8 }, .align = BARE_CENTER) {
                 if (ui_icon_button(BARE_ID("gs_open"), IC_FOLDER, true, "Browse snapshot (Ctrl+B)").clicked)
                     ui_cmd(UC_GIT_SNAPSHOT, active_tab());
@@ -825,7 +825,7 @@ const char *ui_gitdiff_files(void) {
             if (!e || (!e->have_ch && !e->fail_ch)) {
                 bare_text("Files", .font = app.font_semibold, .size = 13, .color = L.text, .nowrap = true);
             } else if (e->fail_ch) {
-                bare_text("Git could not read the files.", .font = app.font, .size = 12, .color = L.muted,
+                bare_text("Git couldn't read the files.", .font = app.font, .size = 12, .color = L.muted,
                           .nowrap = true);
             } else {
                 char head[48], ins[16], del[16];
@@ -880,7 +880,7 @@ const char *ui_gitdiff_files(void) {
             }
             if (e && e->have_ch && !e->ch.n)
                 bare_row(.pad = { 6, 8, 0, 8 }) {
-                    bare_text(e->base[0] ? "The two snapshots match." : e->oid[0] ? "This commit changes no files." : "No changes that are not committed.",
+                    bare_text(e->base[0] ? "The two snapshots match." : e->oid[0] ? "This commit changes no files." : "No uncommitted changes.",
                               .font = app.font, .size = 12, .color = L.muted);
                 }
         }
@@ -986,7 +986,7 @@ static void snapshot_pane(void) {
     snapshot_media_frame();
     GlTreeEntry *e = current_entry();
     char title[256];
-    snprintf(title, sizeof title, "Read-only  %.8s  %s", D.cur->oid, e ? e->name : "");
+    snprintf(title, sizeof title, "Read-only  \xC2\xB7  %.8s  \xC2\xB7  %s", D.cur->oid, e ? e->name : "");
     bare_column(.width = BARE_GROW, .height = BARE_GROW) {
         bare_row(.height = 40, .width = BARE_GROW, .align = BARE_CENTER, .pad = { 0, 10, 0, 10 }) {
             bare_row(.width = BARE_GROW, .clip = true) {
@@ -1005,12 +1005,12 @@ static void snapshot_pane(void) {
                 snapshot_compare();
         }
         bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
-        if (S.failed) pane_note("Git could not read this tree. Check the local objects.");
-        else if (S.tree_job || S.blob_job) pane_note("Loading snapshot...");
-        else if (S.filtering) pane_note("Searching paths...");
-        else if (S.missing) pane_note("This path is absent at this commit.");
+        if (S.failed) pane_note("Git couldn't read this tree. Check the local objects.");
+        else if (S.tree_job || S.blob_job) pane_note("Loading snapshot\xE2\x80\xA6");
+        else if (S.filtering) pane_note("Searching paths\xE2\x80\xA6");
+        else if (S.missing) pane_note("This path doesn't exist in this commit.");
         else if (!e) pane_note(S.needle[0] ? "No matching paths." : "This folder is empty.");
-        else if (e->folder) pane_note("Press Enter to open this folder.");
+        else if (e->folder) pane_note("Folder");
         else if (e->submodule) pane_note(e->oid);
         else if (S.blob_failed) pane_note("Preview needs a local file of 8 MiB or less.");
         else if (!S.bytes) pane_note(S.compare ? "No difference from HEAD." : "This file is empty.");
@@ -1087,7 +1087,7 @@ static void split_cell(int line, bool right) {
 }
 
 static void split_view(void) {
-    if (!split_build()) { pane_note("Use Unified for this large patch."); return; }
+    if (!split_build()) { pane_note("This patch is too large for Split. Use Unified."); return; }
     bare_column(.id = BARE_ID("gd_split_rows"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y) {
         bare_visible(i, D.pair_n, 21) {
             bare_row(.width = BARE_GROW, .height = 21) {
@@ -1102,7 +1102,7 @@ static void split_view(void) {
 bool ui_gitdiff_command(int id) {
     if (id == UC_GIT_MEDIA) {
         if (S.open && snapshot_media_play()) return true;
-        app_toast("Could not play this historical file.");
+        app_toast("Couldn't play this historical file.");
         return false;
     }
     if (!D.open || S.open || !D.cur || !D.cur->have_ch || !D.cur->ch.n) return false;
@@ -1182,9 +1182,9 @@ void ui_gitdiff_pane(void) {
         bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
         if (f) diff_controls();
         if (!e || (!e->have_ch && !e->fail_ch)) pane_note("");
-        else if (e->fail_ch) pane_note("Git could not read the files.");
+        else if (e->fail_ch) pane_note("Git couldn't read the files.");
         else if (!f) pane_note(e->ch.n ? "" : "No changes.");
-        else if (D.diff_failed) pane_note("Git could not read this diff.");
+        else if (D.diff_failed) pane_note("Git couldn't read this diff.");
         else if (!D.diff_have) pane_note("");
         else if (D.diff_binary) pane_note("Binary file. No text diff.");
         else if (D.ignore_space && !diff_keep_len) pane_note("Only whitespace differs.");

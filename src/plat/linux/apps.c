@@ -71,6 +71,12 @@ bool plat_app_open(const char *id, const PlatChar *const *paths, int count) {
     return ok;
 }
 
+void plat_apps_names(void (*each)(void *user, const char *name), void *user) {
+    LxApp *a;
+    int n = lx_apps_menu(&a);
+    for (int i = 0; i < n; i++) each(user, a[i].name);
+    free(a);
+}
 bool plat_app_set_default(const char *mime, const char *id) { return lx_app_set_default(mime, id); }
 
 bool plat_perms_get(const PlatChar *path, PlatPerms *out) {

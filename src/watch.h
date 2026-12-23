@@ -64,6 +64,8 @@ void watch_mark(const WatchKey *k);     /* Mark watched */
 void watch_clear(const WatchKey *k);    /* Clear progress */
 void watch_clear_all(void);             /* Clear playback history */
 int  watch_count(void);                 /* videos with progress or watched */
+/* The videos with progress or watched, and how many of them were played to the end. Either can be NULL. */
+void watch_stats(int *videos, int *completed);
 
 void watch_set_private(bool on);
 bool watch_private(void);

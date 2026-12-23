@@ -283,7 +283,7 @@ static void system_cmd(wchar_t *out, int cap) {
  * and stop (exit outside a batch file closes this cmd, so nothing else runs). */
 static int unc_prefix(wchar_t *out, int cap, const wchar_t *unc) {
     int n = _snwprintf(out, (size_t)cap,
-                       L"pushd \"%ls\" || (echo. & echo Conqueror could not map \"%ls\" for Command Prompt. & pause & exit)",
+                       L"pushd \"%ls\" || (echo. & echo Couldn't map \"%ls\" for Command Prompt. & pause & exit)",
                        unc, unc);
     return n < 0 ? 0 : n;
 }
@@ -418,7 +418,7 @@ bool addr_run(const AddrResult *r, const wchar_t *cwd, wchar_t *err, int err_cap
     if (!addr_build(r, cwd, &l)) {
         if (err) {
             _snwprintf(err, (size_t)err_cap, L"%ls",
-                       r->needs_folder ? L"Open a folder first: this location has no working folder"
+                       r->needs_folder ? L"This location has no working folder. Open a folder first."
                                        : L"Nothing to run");
             err[err_cap - 1] = 0;
         }
