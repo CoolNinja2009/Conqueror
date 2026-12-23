@@ -9,12 +9,21 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Launch video: a slower and plainer version
+- Changed: the owner said that the 92 s video was too fast to read and looked like the work of a large team. The video is now 134 s with 26 shots.
+  It has one background colour, the app in one place, one line of text below it, hard cuts and a red pen. The transitions, the letters that
+  move, the camera movement and the change of colours are gone. Photos, games, code, the terminal and the palette are not in it now.
+- Changed: `scenes.js` is a list of shots (`SHOTS`). `check.mjs` checks that each line of text stays long enough. `music.py` is a slow piano loop
+  and reads its times from `cues.json`. `engine.js` has no transitions now.
+- Changed: the disk manager is in `master`, so its text is now "it can move space between drives" and "it's still experimental, so back up first".
+- Checked: 8,035 frames at 2560 x 1440 without a decode error, -14.1 LUFS, contact sheets of the full video, and `node check.mjs` (0 lines too short).
+- Open: no person listened to the soundtrack yet. The recordings are the same as in the 92 s version.
+
 ## 2026-12-23, claude, Milestone 23: the merge of the disk manager into `master`
 - Changed: the branch `disk-manager` is in `master`. The owner approved the merge. It is not pushed. The entries below this one tell the work.
 - Checked: Windows, after the merge of the newest `master`: 91 of 91 tests passed. The Linux result is in the next line.
 - Checked: Linux VM: the build is correct and 83 of 85 tests passed. `edfixture` has no fixture there, and `clean_run` does not run there (as before).
 - Open: a real hard disk, a clone from a USB stick, a pulled cable and a power loss have no test. The label "Experimental" stays. See TASKS.md.
-- Open: "coming later" in scene 9 of `promo/launch/scenes.js` can go. The video needs a new render after that.
 - Next: Milestone 24, `docs/plans/m24-disk-suite.md`.
 
 ## 2026-12-23, claude, Milestone 23: the Windows disk manager, its reviews and the first test with rights (branch `disk-manager`)
