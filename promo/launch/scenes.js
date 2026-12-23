@@ -388,7 +388,7 @@ export function buildScenes(world, { icon }) {
       pop(h, t, 56.05); h.position.set(0, 408, 0);
       const put = (q, lx, ly) => q.position.set(sx + (lx - fx) * s, sy - (ly - fy) * s, 0);
       put(o, 640, 324); o.draw(inv(56.4, 56.72, t), t);
-      ok.position.set(664, -300, 0); ok.rotation.z = .07; ok.write(t, 56.72, 24); ok.visible = t > 56.72;
+      ok.position.set(612, -300, 0); ok.rotation.z = .07; ok.write(t, 56.72, 24); ok.visible = t > 56.72;
     };
   }));
   wipe(66, C.cobalt, { from: [0, 0], seed: 51, n: 30, d: .42 });
