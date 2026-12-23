@@ -74,15 +74,18 @@ target_include_directories(disks_stub PRIVATE tests tests/posix)
 target_link_libraries(disks_stub PRIVATE conqueror_plat)
 add_dependencies(test_disks_job disks_stub)
 set_tests_properties(disks_job PROPERTIES SKIP_RETURN_CODE 77)      # without CONQUEROR_DEV_TOOLS
+target_compile_options(test_disks PRIVATE -Wno-unused-function)     # it needs no fixture folder
 conqueror_disks_fake(test_disks_job ${CMAKE_CURRENT_SOURCE_DIR}/tests/disks_fake.c)
 conqueror_test_convert(test_covers test_vis test_vis_ffmpeg test_vedit test_vedit_cut test_vedit_export vedit_fake_ffmpeg)
 target_link_libraries(vedit_fake_ffmpeg PRIVATE conqueror_plat)
-foreach(name linux fileops)
+foreach(name linux fileops linux_disks)
     add_executable(test_${name} tests/posix/test_${name}.c)
     target_include_directories(test_${name} PRIVATE tests tests/posix src/plat/posix src/plat/linux)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS} -Wno-format)
     target_link_libraries(test_${name} PRIVATE splorer_core)
     add_test(NAME ${name} COMMAND test_${name})
 endforeach()
+# test_linux_disks: UDisks2 is a small copy in the test, on a bus of its own. 77: no dbus-daemon. tools/linux/test_disks.sh uses the real UDisks2.
+set_tests_properties(linux_disks PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 
 include(cmake/instant.cmake)      # ConquerorInstant and its tests

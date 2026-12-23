@@ -4,12 +4,15 @@
  * that one operation with the same engine as Conqueror, and exits. The words are in elevate.h. The exit code is 0, or the
  * first error of an item. An exit code of Linux has 8 bits, so a larger error becomes PLAT_ERR_GEN_FAILURE.
  *
+ * "ConquerorAdmin disks <socket>" is another job: the copy of partitions for the Disks view (disks_admin.c).
+ *
  * It refuses the Trash, restore and clean jobs: as root they would use the Trash of root and not that of the user.
  * The helper also runs without root. The test starts it as a normal process on a disposable folder. */
 #include "../../plat.h"
 #include "../../plat_fileop.h"
 #include "elevate.h"
 #include "util.h"
+#include "../disks_lx.h"
 
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -71,11 +74,12 @@ int main(int argc, char **argv) {
     wchar_t **w = calloc((size_t)argc + 1, sizeof *w);
     for (int i = 1; w && i < argc; i++) if (!(w[i] = w_dup_u8(argv[i]))) return PLAT_ERR_NOT_ENOUGH_MEMORY;
     ElevJob j;
-    if (w && argc > 1 && elev_parse(argc - 1, (const wchar_t *const *)w + 1, &j)) {
+    if (argc == 3 && !strcmp(argv[1], "disks")) e = (uint32_t)lx_disks_admin(argv[2]);
+    else if (w && argc > 1 && elev_parse(argc - 1, (const wchar_t *const *)w + 1, &j)) {
         e = run(&j);
         elev_free(&j);
     }
     for (int i = 1; w && i < argc; i++) free(w[i]);
     free(w);
-    return e > 125 && e != PLAT_ERR_ALREADY_EXISTS ? PLAT_ERR_GEN_FAILURE : (int)e;    /* 126 and 127 are answers of pkexec */
+    return e > 125 && e != PLAT_ERR_ALREADY_EXISTS ? (int)PLAT_ERR_GEN_FAILURE : (int)e;    /* 126 and 127 are answers of pkexec */
 }

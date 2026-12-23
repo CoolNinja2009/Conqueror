@@ -172,6 +172,8 @@ Some features use a program or a library of the system. Without it, only that fe
 | Git | `git` |
 | Downloads | `aria2c`, `yt-dlp` |
 | Change files as administrator | `pkexec` (not in the AppImage) |
+| Disk manager: format, label, mount, create, delete, resize | `udisks2`, and the tools of each file system: `e2fsprogs`, `dosfstools`, `exfatprogs`, `btrfs-progs`, `xfsprogs`, `ntfs-3g` |
+| Disk manager: clone, backup and restore | `partclone`, `sfdisk` (in `util-linux` or `fdisk`) and `pkexec` |
 | Use a large copy right away | `fuse3` (`fusermount3`) and `/dev/fuse`. Without them, the copy is an ordinary copy |
 | Saved passwords | a Secret Service, for example GNOME Keyring (tested) or KDE Wallet (not tested) |
 
@@ -183,6 +185,8 @@ Differences from Windows:
 - Windows shares (`smb://`) and phones through MTP: mount them with the system. Then they are in the sidebar. SFTP, FTP, WebDAV, S3 and
   ADB are the same as on Windows.
 - A hidden item has a dot before its name. A delete goes to the trash of the desktop.
+- The disk manager does not move partitions. RAID, LVM, a btrfs with more than one disk and a locked LUKS are only for reading.
+  Linux possibly cannot mount an NTFS partition after a new size, until Windows examined it at its next start.
 - Orca and other screen readers read the window through AT-SPI.
 
 The settings are in `~/.local/state/conqueror`, and `CONQUEROR_STATE_DIR` changes the folder. The full list of decisions, tests and gaps

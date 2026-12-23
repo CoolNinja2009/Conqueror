@@ -3,8 +3,8 @@
 <policyconfig>
   <vendor>Conqueror</vendor>
   <action id="conqueror.admin">
-    <description>Copy, move, delete or rename as administrator</description>
-    <message>Conqueror needs your permission to change these files</message>
+    <description>Change files or copy partitions as administrator</description>
+    <message>Conqueror needs your permission to change these files or disks</message>
     <icon_name>conqueror</icon_name>
     <defaults>
       <allow_any>auth_admin</allow_any>
