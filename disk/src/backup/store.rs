@@ -651,7 +651,7 @@ impl Reader {
         let id = index.packs[e.pack as usize].id;
         let p = self.pack(&id)?;
         let stored = read_at(&p.0, u64::from(e.at), e.len as usize).map_err(|e| if e.kind() == io::ErrorKind::UnexpectedEof { damaged("a pack is too short") } else { fail_of(&e, "read") })?;
-        format::decode(&p.1, &self.store.keys, e, stored).map_err(|e| damaged(e))
+        format::decode(&p.1, &self.store.keys, e, stored).map_err(damaged)
     }
 
     pub fn get(&self, id: &Id) -> Result<Arc<Vec<u8>>, Fail> {

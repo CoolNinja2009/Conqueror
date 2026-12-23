@@ -256,7 +256,7 @@ pub fn open_whole(bytes: &[u8], magic: [u8; 8], own: &Head, keys: &Keys) -> Resu
         return Err(damaged("a file is not complete or has wrong bytes"));
     }
     let open = || unzstd(&keys.unseal(&h.id, b"all\0", 0, &h.store, body.to_vec())?, MOST_BODY);
-    let plain = open().map_err(|e| damaged(e))?;
+    let plain = open().map_err(damaged)?;
     Ok((h, plain))
 }
 

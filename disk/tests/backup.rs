@@ -155,7 +155,7 @@ fn shake(root: &Path, dice: &mut Dice, round: u64) {
                 let mut b = fs::read(&p).unwrap();
                 let i = dice.next(b.len() as u64 + 1) as usize;
                 // the same size now and then: only the time tells
-                if !b.is_empty() && n % 2 == 0 { { let n = b.len().min(9999); b[i % n] ^= 1 } } else { b.splice(i..i, *b"more") ; }
+                if !b.is_empty() && n % 2 == 0 { let n = b.len().min(9999); b[i % n] ^= 1 } else { b.splice(i..i, *b"more"); }
                 fs::write(&p, b).unwrap();
             }
         }
@@ -534,7 +534,7 @@ fn one_change_at_a_time() {
     let (job, sink) = b.env.job(b.args(json!({"sources": [b.env.text("s")], "limit": 2_000_000})));
     std::thread::scope(|s| {
         let run = s.spawn(|| b.env.run_job("backup_run", &job, &sink));
-        while !sink.events().iter().any(|e| e["phase"] == "read") {
+        while !run.is_finished() && !sink.events().iter().any(|e| e["phase"] == "read") {
             std::thread::sleep(Duration::from_millis(5));
         }
         let args = json!({"store": b.env.text("store"), "sources": [b.env.text("s")]});
@@ -745,11 +745,16 @@ fn a_pause() {
     job.control.paused.store(true, Ordering::Relaxed);
     std::thread::scope(|s| {
         let run = s.spawn(|| b.env.run_job("backup_run", &job, &sink));
-        std::thread::sleep(Duration::from_millis(600));
-        assert!(!run.is_finished());
-        assert_eq!(sink.events().last().unwrap()["phase"], "paused");
+        // no check before the end of the pause: a failure would leave the run in its pause
+        let until = std::time::Instant::now() + Duration::from_secs(60);
+        while !sink.events().iter().any(|e| e["phase"] == "paused") && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let (early, last) = (run.is_finished(), sink.events().last().unwrap()["phase"].clone());
         job.control.paused.store(false, Ordering::Relaxed);
         assert_eq!(run.join().unwrap().done["files"], 50);
+        assert_eq!((early, last), (false, json!("paused")));
     });
 }
 
