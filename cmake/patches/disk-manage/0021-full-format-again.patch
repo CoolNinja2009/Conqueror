@@ -1,0 +1,162 @@
+Run a full format again when it did not start to write, and tell the steps of a failed format.
+
+A full format can take hours, so it does not run again after its first progress.
+
+diff --git a/src/fake.rs b/src/fake.rs
+index 2ebbdc1..928e6ba 100644
+--- a/src/fake.rs
++++ b/src/fake.rs
+@@ -84,6 +84,8 @@ struct World {
+     swap: Option<(u64, u32, Change)>,
+     /// this many formats fail as they do while another program looks at the volume
+     bad_formats: u32,
++    /// and they fail after they wrote something
++    late: bool,
+ }
+ 
+ thread_local! {
+@@ -103,6 +105,18 @@ pub fn fail_formats(n: u32) {
+     WORLD.with(|w| w.borrow_mut().bad_formats = n);
+ }
+ 
++pub fn fail_formats_late(n: u32) {
++    WORLD.with(|w| {
++        let mut w = w.borrow_mut();
++        w.bad_formats = n;
++        w.late = true;
++    });
++}
++
++pub fn format_writes() -> bool {
++    WORLD.with(|w| w.borrow().late)
++}
++
+ pub fn swap_after(identities: u64, disk: u32, change: Change) {
+     WORLD.with(|w| w.borrow_mut().swap = Some((identities, disk, change)));
+ }
+diff --git a/src/fmt.rs b/src/fmt.rs
+index 90157b5..ab5279b 100644
+--- a/src/fmt.rs
++++ b/src/fmt.rs
+@@ -9,7 +9,7 @@
+ //! FormatEx locks and dismounts the volume itself and reports only through the callback;
+ //! the function returns VOID, so success is the boolean the DONE callback carries.
+ 
+-use std::cell::RefCell;
++use std::cell::{Cell, RefCell};
+ use std::ffi::c_void;
+ use std::ptr::null;
+ 
+@@ -47,6 +47,10 @@ thread_local! {
+     static ON_PROGRESS: RefCell<Box<dyn FnMut(u32)>> = RefCell::new(Box::new(|_| {}));
+     static LINES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+     static REASON: RefCell<Option<String>> = const { RefCell::new(None) };
++    // the commands of the callback in their order, without the many PROGRESS ones
++    static SEEN: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
++    // the last format told a percentage above 0, so it wrote to the volume
++    static WROTE: Cell<bool> = const { Cell::new(false) };
+ }
+ 
+ fn reason(msg: &str) {
+@@ -59,6 +63,9 @@ fn reason(msg: &str) {
+ }
+ 
+ extern "system" fn on_cmd(cmd: u32, _sub: u32, info: *mut c_void) -> u8 {
++    if cmd != PROGRESS {
++        SEEN.with(|v| v.borrow_mut().push(cmd));
++    }
+     match cmd {
+         PROGRESS => {
+             let pct = if info.is_null() {
+@@ -66,6 +73,9 @@ extern "system" fn on_cmd(cmd: u32, _sub: u32, info: *mut c_void) -> u8 {
+             } else {
+                 unsafe { *(info as *const u32) }
+             };
++            if pct > 0 {
++                WROTE.set(true);
++            }
+             ON_PROGRESS.with(|f| (f.borrow_mut())(pct.min(100)));
+         }
+         DONE => {
+@@ -102,7 +112,8 @@ fn wide(s: &str) -> Vec<u16> {
+ 
+ /// A quick format fails for a moment while another program looks at the volume, most of all right
+ /// after Windows found a new one. Try it again some times. `proven` runs before each try: the disk
+-/// and the volume must still be the ones of the plan. A full format runs one time only.
++/// and the volume must still be the ones of the plan. A full format can take hours, so it runs again
++/// only when it did not start to write.
+ pub fn with_tries(
+     quick: bool,
+     mut proven: impl FnMut() -> Result<(), String>,
+@@ -112,7 +123,7 @@ pub fn with_tries(
+     loop {
+         proven()?;
+         match once() {
+-            Err(e) if quick && tries < 5 && (e.starts_with(DRIVER_FAILED) || e.starts_with(IN_USE)) => {
++            Err(e) if (quick || !WROTE.get()) && tries < 5 && (e.starts_with(DRIVER_FAILED) || e.starts_with(IN_USE)) => {
+                 tries += 1;
+                 std::thread::sleep(std::time::Duration::from_millis(if cfg!(test) { 1 } else { 1000 }));
+             }
+@@ -159,6 +170,7 @@ pub fn format(
+     };
+     #[cfg(test)]
+     if crate::win::fake::on() {
++        WROTE.set(crate::win::fake::format_writes());
+         return crate::win::fake::format(root);
+     }
+     let root = wide(&format_root(root));
+@@ -166,6 +178,9 @@ pub fn format(
+     let lab = label.map(wide);
+     LINES.with(|v| v.borrow_mut().clear());
+     REASON.with(|r| *r.borrow_mut() = None);
++    SEEN.with(|v| v.borrow_mut().clear());
++    WROTE.set(false);
++    let t0 = std::time::Instant::now();
+     ON_PROGRESS.with(|f| *f.borrow_mut() = Box::new(progress));
+     unsafe {
+         FormatEx(
+@@ -187,7 +202,7 @@ pub fn format(
+         None => Ok(()),
+         Some(e) => Err(match LINES.with(|v| v.borrow().last().cloned()) {
+             Some(d) => format!("{e}: {d}"),
+-            None => e,
++            None => format!("{e} (steps {:?}, {} ms)", SEEN.with(|v| v.borrow().clone()), t0.elapsed().as_millis()),
+         }),
+     }
+ }
+diff --git a/src/identity_tests.rs b/src/identity_tests.rs
+index 2c1dc41..5025301 100644
+--- a/src/identity_tests.rs
++++ b/src/identity_tests.rs
+@@ -615,15 +615,15 @@ fn a_restore_writes_the_first_sector_last() {
+     assert!(late > 0);
+ }
+ 
+-/// A quick format that fails while another program looks at the volume runs again. A full one does not.
++/// A format that fails while another program looks at the volume runs again. A full one does not when it wrote something.
+ #[test]
+-fn a_quick_format_runs_again() {
++fn a_format_runs_again() {
+     let _g = lock();
+     let formats = || fake::writes().iter().filter(|w| w.contains("format ")).count();
+     let create: (Cmd, &[&str]) = (crate::cmd_create, &["7", "--size", "8M", "--fs", "exfat", "--no-letter"]);
+     let quick: (Cmd, &[&str]) = (crate::cmd_format, &["7", "2", "--fs", "ntfs"]);
+     let full: (Cmd, &[&str]) = (crate::cmd_format, &["7", "2", "--fs", "ntfs", "--full"]);
+-    for ((cmd, args), bad, ok, runs) in [(create, 2, true, 3), (quick, 2, true, 3), (create, 99, false, 6), (quick, 99, false, 6), (full, 2, false, 1)] {
++    for ((cmd, args), bad, ok, runs) in [(create, 2, true, 3), (quick, 2, true, 3), (create, 99, false, 6), (quick, 99, false, 6), (full, 2, true, 3), (full, 99, false, 6)] {
+         fake::reset(world());
+         let expect = fake::expectation(DISK);
+         fake::reset(world());
+@@ -632,4 +632,12 @@ fn a_quick_format_runs_again() {
+         assert_eq!(r.is_ok(), ok, "{args:?} with {bad}: {r:?}");
+         assert_eq!(formats(), runs, "{args:?} with {bad}: {:?}", fake::writes());
+     }
++    for ((cmd, args), ok, runs) in [(quick, true, 3), (full, false, 1)] {
++        fake::reset(world());
++        let expect = fake::expectation(DISK);
++        fake::reset(world());
++        fake::fail_formats_late(2);
++        let r = run(cmd, args, Some(&expect));
++        assert_eq!((r.is_ok(), formats()), (ok, runs), "{args:?}, late: {r:?}");
++    }
+ }

@@ -11,7 +11,7 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ## 2026-12-23, claude, Milestone 23: the Windows disk manager, its reviews and the first test with rights (branch `disk-manager`)
 - Changed: the Disks view (`src/ui_disks.c`), the session with `ConquerorAdmin.exe` (`src/plat/win/disks*.c`), the engines `partmove.exe` and
-  `ssdclone.exe` with 20 patches (`cmake/patches/disk-manage/`), and `tools/test_disks.ps1`. Two safety reviews gave corrections and tests.
+  `ssdclone.exe` with 21 patches (`cmake/patches/disk-manage/`), and `tools/test_disks.ps1`. Two safety reviews gave corrections and tests.
 - After the merge of master, Disks is a tool of one tab. Captures show it in its tab, not in a new tab, and again after Ctrl+Tab and Ctrl+W.
 - The first run of `tools/test_disks.ps1` as an administrator used only virtual disks: 62 checks, 16 failed. All 16 have one cause. For a
   blank disk, `IOCTL_DISK_GET_DRIVE_LAYOUT_EX` says MBR with no partition and no signature, and the helper then refused each operation as
@@ -49,7 +49,10 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Checked for patch 0020: 88 of 89 tests. `instant` failed one time in the parallel run ("scan refused: 50" in
   `the_helper_ends_while_programs_read`) and passed 4 of 4 times alone. Error 50 is the refusal that makes the app copy in the usual way.
   Its cause under load is not known, and this branch does not change `src/instant.c`.
-- Open: a short run of the case `gpt` with rights, for patch 0020. After it: a USB stick, then a real hard disk. Do not merge this branch before a run passes.
+- The sixth run (only `gpt`, 37 checks, 2 failed) proved patch 0020. It came to a full format for the first time. That failed after about a second,
+  before it wrote. The probable cause is a program that looks at the volume, as for a quick format, but this is not proved. A full format now
+  also runs again when it did not start to write, and the error has the steps of `FormatEx` and the time (patch 0021).
+- Open: a short run of the case `gpt` with rights, for patch 0021. After it: a USB stick, then a real hard disk. Do not merge this branch before a run passes.
 - Open: `ConquerorAdmin.exe` can be replaced in a per-user installation (plan, section 11).
 
 ## 2026-12-23, claude, Crash on Home after a folder with groups (branch `disk-manager`)
