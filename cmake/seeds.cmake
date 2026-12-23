@@ -1,4 +1,4 @@
-# ConquerorSeeds: the program that gives the bytes of the seeds (src/seed_helper.c). The design is docs/plans/m26-seeds.md. Windows
+# ConquerorSeeds: the program that gives the bytes of the seeds (src/seed_helper.c). The design is docs/plans/m27-seeds.md. Windows
 # includes this file from CMakeLists.txt, and Linux from cmake/linux.cmake, after the tests.
 add_executable(ConquerorSeeds WIN32 src/seed_helper.c)
 target_compile_options(ConquerorSeeds PRIVATE ${SPLORER_WARNINGS})

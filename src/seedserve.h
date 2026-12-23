@@ -1,4 +1,4 @@
-/* seedserve.h: the work of the helper ConquerorSeeds (docs/plans/m26-seeds.md). It gives the bytes of a seed to the program that opens
+/* seedserve.h: the work of the helper ConquerorSeeds (docs/plans/m27-seeds.md). It gives the bytes of a seed to the program that opens
  * it, does the jobs of the catalogue (seeds.h) and looks after the sources. One helper works on a state folder. */
 #ifndef CONQUEROR_SEEDSERVE_H
 #define CONQUEROR_SEEDSERVE_H

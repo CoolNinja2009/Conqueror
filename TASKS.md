@@ -926,7 +926,7 @@ Owner request, 2026-12-22: a copy whose files are ready to use at once, on Windo
 - [ ] `[claude]` **Copy from a folder with a large video.** `CopyFile` fails with error 379 until the files are complete
   (item 16 of `docs/notes/instant-files.md`).
 - [ ] `[claude]` **Extract at once.** The files of a ZIP are in the folder before they are extracted (same engine, new `read`).
-- [x] `[claude]` **Seeds.** Files that Conqueror makes again from their source when a program opens them: see milestone 26.
+- [x] `[claude]` **Seeds.** Files that Conqueror makes again from their source when a program opens them: see milestone 27.
 
 ### Milestone 23: Home for each profile
 
@@ -982,9 +982,9 @@ Owner request, 2026-12-23. The plan is `docs/plans/m25-storage-graph.md`.
 - [ ] `[claude]` **Checks on Linux.** Build `master` in the Arch VM, run the tests and look at captures.
 - [ ] `[claude]` **Checks with a real record.** Look at the solid line, "Removed" and the daily record after some days of use.
 
-### Milestone 26: Seeds
+### Milestone 27: Seeds
 
-Owner request, 2026-12-23. The plan is `docs/plans/m26-seeds.md`, and the facts for users and developers are in `docs/notes/seeds.md`. The branch
+Owner request, 2026-12-23. The plan is `docs/plans/m27-seeds.md`, and the facts for users and developers are in `docs/notes/seeds.md`. The branch
 is `seeds`.
 
 - [x] `[claude]` **Seeds.** The helper, Windows (Cloud Files API), Linux (FUSE), sources in copies, archives and links, the sheet, the view, packets,

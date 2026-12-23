@@ -435,7 +435,7 @@ The key is `vol:<volume>`, `dir:<volume>:<file id>` or `pc`. The times are Unix 
 ## Seeds (`seeds/seeds.db`)
 
 Seeds have their own database in the state folder, because the helper `ConquerorSeeds` writes to it when Conqueror is closed.
-`src/seeds.c` owns it. The plan is `docs/plans/m26-seeds.md`. `seeds-copy.db` is the last good backup. Never delete these files while seeds
+`src/seeds.c` owns it. The plan is `docs/plans/m27-seeds.md`. `seeds-copy.db` is the last good backup. Never delete these files while seeds
 exist: they hold the sources and the checksums.
 
 - **seeds**: one row for each seed, with its state, path, size, date, SHA-256, the SHA-256 of each 4 MB block and the file ID.

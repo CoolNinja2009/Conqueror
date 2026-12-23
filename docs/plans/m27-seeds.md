@@ -1,4 +1,4 @@
-# Milestone 26: Seeds
+# Milestone 27: Seeds
 
 Owner request, 2026-12-23: Seeds with all features, on a branch of its own (`seeds`), for each system. The idea comes
 from `docs/notes/instant-files.md`.

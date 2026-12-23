@@ -1,4 +1,4 @@
-/* ui_seeds.h: seeds in the window: the view `:seeds`, the sheets, the marks and the guards for sources (docs/plans/m26-seeds.md,
+/* ui_seeds.h: seeds in the window: the view `:seeds`, the sheets, the marks and the guards for sources (docs/plans/m27-seeds.md,
  * docs/notes/seeds-wording.md). seedview.h has the state and the jobs, and ConquerorSeeds does the work. */
 #ifndef CONQUEROR_UI_SEEDS_H
 #define CONQUEROR_UI_SEEDS_H

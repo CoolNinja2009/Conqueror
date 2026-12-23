@@ -1,4 +1,4 @@
-/* ui_seeds.c: seeds in the window (docs/plans/m26-seeds.md; words: docs/notes/seeds-wording.md). This file has the state for all parts, the
+/* ui_seeds.c: seeds in the window (docs/plans/m27-seeds.md; words: docs/notes/seeds-wording.md). This file has the state for all parts, the
  * jobs that this window follows, the marks and guards, and the view `:seeds`. ui_seeds_sheet.c has the sheets.
  *
  * The view shows in place of the folder of one tab, as the Games view does (ui_tools.c calls it). */
