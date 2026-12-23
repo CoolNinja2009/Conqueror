@@ -225,11 +225,16 @@ TEST(on_the_same_drive) {
     CHECK(disk_same_drive(mount, p));
     fx_path(p, L"out");
     CHECK(disk_same_drive(mount, p));                      /* the paths have nothing in common, and it is the same drive */
+#ifdef _WIN32
     CHECK(p[1] == L':');
     snprintf(root, sizeof root, "%c:", (char)p[0]);
     wcscat(full, p);
     CHECK(disk_same_drive(root, p) && disk_same_drive(root, full));
     CHECK(disk_same_drive("Q:\\nowhere", L"q:\\nowhere\\a") && disk_same_drive("Q:", L"q:\\a") && !disk_same_drive("Q:\\nowhere", p) && !disk_same_drive("Q:\\no", L"Q:\\nowhere"));      /* a drive that doesn't answer: only the paths */
+#else
+    (void)root, (void)full;
+    CHECK(disk_same_drive("/nowhere", L"/nowhere/a") && !disk_same_drive("/no", L"/nowhere"));
+#endif
     CHECK(!disk_same_drive("", p) && !disk_same_drive(NULL, p));
     free(mount);
 #ifdef _WIN32
