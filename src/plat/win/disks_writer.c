@@ -30,6 +30,7 @@ typedef struct Plan {
     bool can_apply;
     bool image, one_part;         /* the source is a file (an image or a saved table); the rest of the target stays */
     bool change;                  /* it has no source at all */
+    bool start_files;             /* `win_start`: it writes only files, so the target can be the disk of Windows */
     bool volume;                  /* a change of the file system in a partition, not only of the table */
     struct { uint32_t number; uint64_t start; } places[PLACES]; int n_places;      /* the partitions that a change is for */
     bool compare;                 /* it writes nothing, so the target needs no lock */
@@ -240,10 +241,10 @@ static bool examine(Plan *p, WdErr *e) {
     if (ok && !p->image && d->style == DISK_OTHER) ok = wd_fail(e, "unsupported", "Conqueror can't read the layout of this kind of disk.");
     for (int i = 0; ok && i < p->n; i++) {
         if (!wd_same_disk(l, &p->target_ref[i], &d, &p->target[i].id, e)) { ok = false; break; }
-        if (d->system && !p->compare) ok = wd_fail(e, "check", "The target has the running Windows.");
+        if (d->system && !p->compare && !p->start_files) ok = wd_fail(e, "check", "The target has the running Windows.");
         else if (!p->target[i].id.serial[0] && !p->target[i].id.guid[0]) ok = wd_fail(e, "identity", "The target has no serial number and no GUID, so another disk can look the same.");
         else if (!p->image && p->target_ref[i].number == p->source_ref.number) ok = wd_fail(e, "check", "The target is the source.");
-        else ok = (p->compare || wd_can(disk_can(d, NULL, DISK_OP_SETUP), e)) && wd_no_twin(l, d, e) && wd_no_journal(&p->target[i].id, e);
+        else ok = (p->compare || p->start_files || wd_can(disk_can(d, NULL, DISK_OP_SETUP), e)) && wd_no_twin(l, d, e) && wd_no_journal(&p->target[i].id, e);
         for (int k = 0; ok && k < p->n_places; k++) {          /* what the user saw is what Windows has now */
             bool same = false;
             for (int j = 0; j < p->target[i].id.n; j++) same = same || (p->target[i].id.e[j].number == p->places[k].number && p->target[i].id.e[j].start == p->places[k].start);
@@ -391,6 +392,71 @@ static int parse_change(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
     return 1;
 }
 
+/* A number of a start entry. */
+static bool entry_number(const JsonNode *x) { return x && x->type == JSON_NUMBER && x->number >= 0 && x->number <= 0xFFFF && x->number == (double)(uint32_t)x->number; }
+static bool short_text(const JsonNode *x) { const char *t = x ? json_str(x) : NULL; return t && *t && strlen(t) < 1024; }
+
+/* The one member of `change`, with the values that the writer knows (disk/src/write/start_entries.rs). */
+static bool entry_change(const JsonNode *c) {
+    static const char *const add[] = { "name", "partition", "file" };
+    const JsonNode *x = c && c->type == JSON_OBJECT && c->count == 1 ? c->child : NULL;
+    if (!x || !x->key) return false;
+    if (!strcmp(x->key, "order")) {
+        if (x->type != JSON_ARRAY || x->count > 256) return false;
+        for (const JsonNode *n = x->child; n; n = n->next) if (!entry_number(n)) return false;
+        return true;
+    }
+    if (!strcmp(x->key, "next")) return x->type == JSON_NULL || entry_number(x);
+    if (!strcmp(x->key, "remove")) return entry_number(x);
+    if (!strcmp(x->key, "active") || !strcmp(x->key, "rename")) {
+        const JsonNode *n = x->type == JSON_ARRAY && x->count == 2 ? x->child : NULL, *v = n ? n->next : NULL;
+        if (!entry_number(n)) return false;
+        return x->key[0] == 'a' ? v->type == JSON_TRUE || v->type == JSON_FALSE : short_text(v);
+    }
+    WdErr why = { 0 };
+    if (strcmp(x->key, "add") || !only(x, add, 3, &why)) return false;
+    for (int i = 0; i < 3; i++) if (!short_text(json_get(x, add[i]))) return false;
+    return true;
+}
+
+/* `start_entries` and `win_start` (disk/src/write/pc_start.rs): no partition changes, so there is no source. 0: another operation. -1: *e. */
+static int parse_start(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
+    static const char *const entries[] = { "op", "change", "restore", "undo" }, *const files[] = { "op", "targets", "number", "start", "windows", "firmware", "undo" };
+    const char *op = json_get_str(a, "op"), *undo = json_get_str(a, "undo");
+    bool win = op && !strcmp(op, "win_start");
+    if (!op || (!win && strcmp(op, "start_entries"))) return 0;
+    p->image = p->change = true;
+    if (!only(a, win ? files : entries, win ? 7 : 4, e)) return -1;
+    if (json_get(a, "undo") && !full_path(undo)) { wd_fail(e, "protocol", "The file for the old values needs a full path."); return -1; }
+    if (win) {
+        const JsonNode *t = json_get(a, "targets");
+        const char *folder = json_get_str(a, "windows"), *firmware = json_get_str(a, "firmware");
+        p->start_files = p->one_part = true;
+        if (!t || t->type != JSON_ARRAY || t->count != 1) { wd_fail(e, "protocol", "The request has no targets, or too many."); return -1; }
+        if (!ref_ok(t->child, &p->target_ref[p->n++], e) || !place(a, p, e)) return -1;
+        if (!undo) { wd_fail(e, "protocol", "The request has no folder for the old files."); return -1; }
+        if (!folder || !folder[0] || folder[1] != ':' || folder[2] != '\\' || !folder[3] || strlen(folder) >= 1024) { wd_fail(e, "protocol", "The Windows folder needs a full path."); return -1; }
+        if (!firmware || (strcmp(firmware, "UEFI") && strcmp(firmware, "BIOS") && strcmp(firmware, "ALL"))) { wd_fail(e, "protocol", "The firmware of the request isn't valid."); return -1; }
+        wd_put(rest, ",\"number\":%u,\"start\":%llu,\"windows\":", p->places[0].number, (unsigned long long)p->places[0].start);
+        wd_str(rest, folder, 1024);
+        wd_put(rest, ",\"firmware\":\"%s\",\"undo\":", firmware);
+        wd_str(rest, undo, 32768);
+        return 1;
+    }
+    const JsonNode *c = json_get(a, "change");
+    const char *restore = json_get_str(a, "restore");
+    if ((c != NULL) == (json_get(a, "restore") != NULL) || (c && (!undo || !entry_change(c))) || (!c && !full_path(restore))) { wd_fail(e, "protocol", "The change of the start entries isn't valid."); return -1; }
+    if (c) {
+        wd_put(rest, ",\"change\":");
+        if (!copy_json(rest, c, 0)) { wd_fail(e, "protocol", "The request isn't valid."); return -1; }
+    } else {
+        wd_put(rest, ",\"restore\":");
+        wd_str(rest, restore, 32768);
+    }
+    if (undo) { wd_put(rest, ",\"undo\":"); wd_str(rest, undo, 32768); }
+    return 1;
+}
+
 static bool parse(const JsonNode *a, Plan *p, WdBuf *image, WdBuf *volumes, WdBuf *rest, WdErr *e) {
     static const char *const top[] = { "op", "source", "volumes", "targets", "parts", "grow", "options" };
     static const char *const flags[] = { "new_ids", "check", "delta", "skip_bad", "clean" };
@@ -398,7 +464,8 @@ static bool parse(const JsonNode *a, Plan *p, WdBuf *image, WdBuf *volumes, WdBu
     static const char *const src[] = { "disk", "image", "table" }, *const img[] = { "path", "format", "password" }, *const part[] = { "from", "start", "length" }, *const vol[] = { "number", "path" };
     const char *op = json_get_str(a, "op");
     const JsonNode *s = json_get(a, "source"), *t = json_get(a, "targets"), *v = json_get(a, "volumes"), *q = json_get(a, "parts"), *o = json_get(a, "options"), *i = json_get(s, "image"), *table = json_get(s, "table");
-    int k = parse_change(a, p, rest, e);
+    int k = parse_start(a, p, rest, e);
+    if (!k) k = parse_change(a, p, rest, e);
     if (k) return k > 0;
     uint64_t n = 0, m = 0, len = 0;
     if (!only(a, top, 7, e) || !only(s, src, 3, e)) return false;
@@ -476,9 +543,12 @@ static bool make_plan(const Job *j, WdBuf *out, WdErr *e) {
         else if (p->image) wd_put(&body, "%s", image.s);
         else { expect(&body, &p->source); numbers(&body, &p->source.id); }
         if (volumes.n) wd_put(&body, ",\"volumes\":[%s]", volumes.s);
-        wd_put(&body, p->change ? ",\"targets\":[" : "},\"targets\":[");
-        for (int i = 0; i < p->n; i++) { wd_put(&body, "%s{", i ? "," : ""); expect(&body, &p->target[i]); wd_put(&body, "}"); }
-        wd_put(&body, "]%s", rest.s);
+        if (p->n) {                                             /* `start_entries` has no disk */
+            wd_put(&body, p->change ? ",\"targets\":[" : "},\"targets\":[");
+            for (int i = 0; i < p->n; i++) { wd_put(&body, "%s{", i ? "," : ""); expect(&body, &p->target[i]); wd_put(&body, "}"); }
+            wd_put(&body, "]");
+        }
+        wd_put(&body, "%s", rest.s ? rest.s : "");
         wd_put(&line, "{\"v\":1,\"do\":\"plan\",%s}\n", body.s ? body.s : "");
         if (image.bad || volumes.bad || rest.bad || body.bad || line.bad) ok = wd_fail(e, "engine", "Not enough memory.");
     }

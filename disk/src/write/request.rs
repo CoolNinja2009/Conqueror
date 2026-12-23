@@ -19,6 +19,9 @@ pub enum Op {
     Change,
     /// Start media: `Source::Media` tells which one.
     Media,
+    /// How the PC starts: `Source::PcStart` has the request (pc_start.rs).
+    StartEntries,
+    WinStart,
 }
 impl Op {
     pub fn name(self) -> &'static str {
@@ -32,6 +35,8 @@ impl Op {
             Op::Identify => "identify",
             Op::Change => "change",
             Op::Media => "media",
+            Op::StartEntries => "start_entries",
+            Op::WinStart => "win_start",
         }
     }
     /// The job puts one partition somewhere and keeps the rest of the target.
@@ -68,6 +73,7 @@ pub enum Source {
     Image(Value),
     Table(Value),
     Media(std::sync::Arc<super::media::Wanted>),
+    PcStart(std::sync::Arc<super::pc_start::Wanted>),
 }
 
 /// A partition of `parts`: from which partition of the source, and its place on the target.
@@ -192,6 +198,9 @@ pub fn parse(line: &str) -> Result<Request, Fail> {
         return Ok(r);
     }
     if let Some(r) = super::media::parse(&v)? {
+        return Ok(r);
+    }
+    if let Some(r) = super::pc_start::parse(&v)? {
         return Ok(r);
     }
     let o = object(&v, "the request", &["v", "do", "op", "source", "targets", "parts", "grow", "options", "plan"])?;

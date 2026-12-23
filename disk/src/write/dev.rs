@@ -83,6 +83,11 @@ pub trait Sys: Sync {
     fn free_target(&self, path: &str, mount: &Mount) -> Result<String, Fail> {
         self.lock_source(path, mount).map(|_| format!("Conqueror locks {} during the change. Programs can't use it then.", mount.name))
     }
+    /// What the operations that change how the PC starts need (pc_start.rs). None: a system without them, and each test system
+    /// that does not ask for them.
+    fn pc_start(&self) -> Option<&dyn super::pc_start::Host> {
+        None
+    }
     /// Fills `buf` with random bytes.
     fn random(&self, buf: &mut [u8]) -> Result<(), Fail>;
 }

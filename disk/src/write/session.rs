@@ -17,7 +17,7 @@ use zeroize::Zeroize;
 
 use super::dev::Sys;
 use super::care::{self, Care};
-use super::{change, event, media, plan, request, run, Control};
+use super::{change, event, media, pc_start, plan, request, run, Control};
 use crate::job::{Fail, Out};
 use crate::table;
 
@@ -439,9 +439,28 @@ fn finish_plan(host: &dyn Host, saved: &mut Saved, plan: &mut Value) -> Result<(
     Ok(())
 }
 
+/// `start_entries` has no disk. `win_start` is only on Windows, where ConquerorAdmin has the session.
+fn plan_entries(host: &dyn Host, a: &Value) -> Result<(Saved, Value), Fail> {
+    let a = object(Some(a), "args", &["op", "change", "restore", "undo"])?;
+    let mut body = a.clone();
+    body.insert("v".into(), json!(1));
+    let mut saved = Saved { number: 0, can_apply: false, writes: true, area: Area::Disk, sector: 512, source: None, targets: Vec::new(), body, hash: String::new() };
+    let request = asked(&saved, false)?;
+    let request::Source::PcStart(w) = &request.source else { return Err(Fail::protocol("The operation isn't known.")) };
+    let mut plan = pc_start::plan_json(&*host.sys(512), &request, w)?;
+    finish_plan(host, &mut saved, &mut plan)?;
+    Ok((saved, plan))
+}
+
 /// The request for the engine, with its checks. The `plan` event of the engine is in the answer.
 fn make_plan(host: &dyn Host, args: Option<&Value>, control: &Control, out: &Out) -> Result<(Saved, Value), Fail> {
     if let Some((a, op)) = args.and_then(|a| Some((a, a.get("op")?.as_str()?))) {
+        if op == "start_entries" {
+            return plan_entries(host, a);
+        }
+        if op == "win_start" {
+            return Err(Fail::unsupported("Only Windows makes the start files of Windows."));
+        }
         if let Some((scope, known)) = change_of(a, op) {
             return plan_change(host, a, op, scope, known, control, out);
         }
@@ -589,6 +608,7 @@ fn run_apply(host: &dyn Host, s: &Saved, id: i64, control: &Control, out: &Out) 
     let mut result = match (&request.change, &request.source) {
         (Some(c), _) => change::apply(&*sys, &request, c, control, &relay)?,
         (None, request::Source::Media(w)) => media::apply(&*sys, &request, w, control, &relay)?,
+        (None, request::Source::PcStart(w)) => pc_start::apply(&*sys, &request, w, control)?,
         _ => run::job(&*sys, &request, control, &relay)?,
     };
     if s.writes && !made && request.change.is_none() {

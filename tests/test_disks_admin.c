@@ -1424,6 +1424,52 @@ TEST(session_writer_change) {
 }
 
 /* After a clone, an NTFS that is smaller than its new partition grows. Other file systems, full partitions and a failed target stay as they are. */
+TEST(session_writer_start) {
+    if (!begin()) return;
+    writer_files();
+#define START(id, args) "{\"v\":1,\"id\":" id ",\"req\":\"read\",\"op\":\"write_plan\",\"args\":{" args "}}"
+#define ENTRIES(change) START("1", "\"op\":\"start_entries\",\"change\":" change ",\"undo\":\"C:\\\\u.json\"")
+    /* no disk: no identify, and no `targets` */
+    CHECK(has(ask(ENTRIES("{\"order\":[1,0]}"), 1), "\"can_apply\":true"));
+    CHECK(has(text_file(L"writer.log"), "{\"v\":1,\"do\":\"plan\",\"op\":\"start_entries\",\"change\":{\"order\":[1,0]},\"undo\":\"C:\\\\u.json\"}\n"));
+    CHECK(!strstr(text_file(L"writer.log"), "identify"));
+    CHECK(has(ask(W_APPLY("2", "1"), 2), "{\"id\":2,\"event\":\"progress\""));
+    CHECK(has(text_file(L"writer.log"), "{\"v\":1,\"do\":\"apply\",\"plan\":\"" W_HASH "\",\"op\":\"start_entries\""));
+    next(2);
+    next(2);
+    static const char *const good[] = {
+        ENTRIES("{\"next\":null}"), ENTRIES("{\"next\":65535}"), ENTRIES("{\"active\":[1,false]}"), ENTRIES("{\"rename\":[1,\"a b\"]}"), ENTRIES("{\"remove\":1}"),
+        ENTRIES("{\"add\":{\"name\":\"n\",\"partition\":\"g\",\"file\":\"\\\\EFI\\\\a.efi\"}}"),
+        START("1", "\"op\":\"start_entries\",\"restore\":\"C:\\\\u.json\""),
+    };
+    for (int i = 0; i < (int)(sizeof good / sizeof *good); i++) CHECK(has(ask(good[i], 1), "\"can_apply\":true"));
+    remove_file(L"writer.log");
+    static const char *const bad[] = {
+        ENTRIES("{}"), ENTRIES("{\"next\":65536}"), ENTRIES("{\"next\":1,\"remove\":1}"), ENTRIES("{\"order\":[1,-1]}"), ENTRIES("{\"active\":[1,1]}"),
+        ENTRIES("{\"rename\":[1,\"\"]}"), ENTRIES("{\"add\":{\"name\":\"n\",\"partition\":\"g\"}}"), ENTRIES("{\"delete\":1}"),
+        START("1", "\"op\":\"start_entries\",\"change\":{\"next\":1}"),
+        START("1", "\"op\":\"start_entries\",\"change\":{\"next\":1},\"undo\":\"u.json\""),
+        START("1", "\"op\":\"start_entries\",\"restore\":\"\\\\\\\\.\\\\PhysicalDrive0\""),
+        START("1", "\"op\":\"start_entries\",\"change\":{\"next\":1},\"undo\":\"C:\\\\u\",\"targets\":[]"),
+    };
+    for (int i = 0; i < (int)(sizeof bad / sizeof *bad); i++) CHECK(has(ask(bad[i], 1), "\"code\":\"protocol\""));
+    CHECK(!text_file(L"writer.log")[0]);
+
+    /* the start files of Windows: one disk, its identity, and the partition by its place */
+#define WIN(folder, firmware, more) START("1", "\"op\":\"win_start\",\"targets\":[" W_REF "],\"number\":1,\"start\":1048576,\"windows\":\"" folder "\",\"firmware\":\"" firmware "\"" more)
+#define COPY ",\"undo\":\"C:\\\\copy\""
+    CHECK(has(ask(WIN("D:\\\\Windows", "UEFI", COPY), 1), "\"can_apply\":true"));
+    const char *log = text_file(L"writer.log");
+    CHECK(has(log, "\"do\":\"identify\",\"path\":\"\\\\\\\\.\\\\PhysicalDrive907\""));
+    CHECK(has(log, "\"op\":\"win_start\",\"targets\":[{\"path\":") && has(log, "}],\"number\":1,\"start\":1048576,\"windows\":\"D:\\\\Windows\",\"firmware\":\"UEFI\",\"undo\":\"C:\\\\copy\"}"));
+    remove_file(L"writer.log");
+    CHECK(has(ask(WIN("D:\\\\Windows", "uefi", COPY), 1), "\"code\":\"protocol\""));
+    CHECK(has(ask(WIN("Windows", "UEFI", COPY), 1), "\"code\":\"protocol\""));
+    CHECK(has(ask(WIN("D:\\\\Windows", "UEFI", ""), 1), "\"code\":\"protocol\""));
+    CHECK(has(ask(WIN("D:\\\\Windows", "UEFI", COPY ",\"force\":true"), 1), "\"code\":\"protocol\""));
+    CHECK(!text_file(L"writer.log")[0]);
+    end();
+}
 TEST(session_writer_grow) {
     if (!begin()) return;
     writer_files();
@@ -2399,6 +2445,7 @@ int wmain(int argc, wchar_t **argv) {
         RUN(session_writer);
         RUN(session_writer_change);
         RUN(session_writer_grow);
+        RUN(session_writer_start);
         RUN(session_writer_work);
         RUN(session_writer_rules);
         RUN(session_native);

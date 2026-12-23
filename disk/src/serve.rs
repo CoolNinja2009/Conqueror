@@ -53,6 +53,7 @@ fn operation(name: &str) -> Option<Run> {
         "rescue_report" => crate::rescue::saved::report,
         "media_info" => crate::media::run_info,
         "media_check" => crate::media::run_check,
+        "start_entries" => crate::uefi_sys::run,
         _ => crate::recover::operation(name)?,
     };
     Some(Box::new(run))
