@@ -10,6 +10,7 @@
 #include "disks_doc.h"
 #include "query.h"
 #include "util.h"
+#include "plat/plat_fsinfo.h"
 #include "plat/plat_text.h"
 
 void found_free(Found *f) {
@@ -317,18 +318,51 @@ const char *recover_fail_text(const char *code, const char *message) {
     return message && message[0] ? message : "Something went wrong. Nothing on the disk changed.";
 }
 
+/* The path is this folder, or it is below it. */
+static bool below(const char *folder, const char *path) {
+    size_t n = strlen(folder), k = 0;
+    for (; k < n && path[k]; k++) {
+        char a = folder[k], b = path[k];
+        if (a >= 'A' && a <= 'Z') a += 32;
+        if (b >= 'A' && b <= 'Z') b += 32;
+        if (a != b && !((a == '/' || a == 0x5C) && (b == '/' || b == 0x5C))) return false;
+    }
+    return n && k == n && (path[k] == 0 || path[k] == '/' || path[k] == 0x5C || folder[n - 1] == '/' || folder[n - 1] == 0x5C);
+}
+
+static bool volume_of(const wchar_t *folder, uint32_t *serial) {
+    wchar_t *p = malloc(sizeof(wchar_t) * 4096);
+    PlatFileIndex i = { 0 };
+    PlatFile *f = NULL;
+    if (p) {
+        path_for_api(p, 4096, folder);
+        size_t n = wcslen(p);
+        if (n && n < 4090 && p[n - 1] == L':') { p[n] = 0x5C; p[n + 1] = 0; }      /* "D:" alone is the current folder of the drive */
+        f = plat_file_open(p, PLAT_OPEN_ATTRS | PLAT_SHARE_ALL | PLAT_OPEN_DIR);
+    }
+    bool ok = f && plat_file_index(f, &i) && i.volume;
+    if (f) plat_file_close(f);
+    free(p);
+    *serial = i.volume;
+    return ok;
+}
+
+bool disk_same_drive(const char *mount, const wchar_t *folder) {
+    if (!mount || !mount[0] || !folder) return false;
+    char *path = u8_dup_w(folder);
+    wchar_t *m = w_dup_u8(mount);
+    uint32_t a = 0, b = 0;
+    /* the serials decide, because another drive can be open in a folder of this one. Without them, the paths */
+    bool same = !path || !m || (volume_of(m, &a) && volume_of(folder, &b) ? a == b : below(mount, path));
+    free(path);
+    free(m);
+    return same;
+}
+
 bool disk_holds(const DiskInfo *d, const char *path) {
     for (int i = 0; d && i < d->n_parts; i++) {
         const char *m = d->parts[i].mount;
-        size_t n = strlen(m), k = 0;
-        if (n < 2) continue;                  /* "/" holds the other disks too: the engine decides */
-        for (; k < n && path[k]; k++) {
-            char a = m[k], b = path[k];
-            if (a >= 'A' && a <= 'Z') a += 32;
-            if (b >= 'A' && b <= 'Z') b += 32;
-            if (a != b && !((a == '/' || a == 0x5C) && (b == '/' || b == 0x5C))) break;
-        }
-        if (k == n && (path[k] == 0 || path[k] == '/' || path[k] == 0x5C || m[n - 1] == '/' || m[n - 1] == 0x5C)) return true;
+        if (strlen(m) >= 2 && below(m, path)) return true;      /* "/" holds the other disks too: the engine decides */
     }
     return false;
 }

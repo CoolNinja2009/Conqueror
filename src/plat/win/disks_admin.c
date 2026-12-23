@@ -1234,11 +1234,14 @@ uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes, const uint8_t r
             *end = 0;
             if (end > from && end[-1] == '\r') end[-1] = 0;
             if (!skip && *from) go = strlen(from) + 2 >= (size_t)(end - from) && on_request(from);
+            SecureZeroMemory(from, (size_t)(end - from));         /* a request can have a password */
             skip = false;
             from = end + 1;
         }
+        size_t was = n;
         n -= (size_t)(from - b);
         memmove(b, from, n);
+        SecureZeroMemory(b + n, was - n);
         if (n >= WD_LINE_CAP - 1) {
             WdErr e = { "protocol", "The request is too long." };
             if (!skip) emit_error(0, &e);
@@ -1257,6 +1260,7 @@ uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes, const uint8_t r
     plat_unlock(&S.lock);
     plat_thread_join(t, PLAT_FOREVER);
     plat_thread_free(t);
+    SecureZeroMemory(b, WD_LINE_CAP);
     free(b);
     plat_file_close(S.in);
     plat_file_close(S.out);

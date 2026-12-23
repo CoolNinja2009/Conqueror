@@ -574,6 +574,7 @@ bool wd_care_start(int id, const JsonNode *o, WdErr *e) {
     if (C.thread) return true;
     InterlockedExchange(&C.id, 0);
     InterlockedExchange(&C.writes, 0);
+    SecureZeroMemory(j, sizeof *j);
     free(j);
     return wd_fail(e, "engine", "Not enough memory.");
 }

@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "db.h"
+#include "disk_found.h"
 #include "ui_commands.h"
 #include "ui_disks_sample.h"
 #include "ui_storage_draw.h"
@@ -296,11 +297,11 @@ static void doc_make(void) {   /* the summary first */
 
 static void now_text(char *out, int cap) { fmt_time(out, cap, ((uint64_t)db_now() + 11644473600000ull) * 10000ull); }
 
-static bool save_text(const char *data, const char *name, const char *ext, char not_on) {
+static bool save_text(const char *data, const char *name, const char *ext, const char *not_on) {
     static wchar_t dir[ADDR_MAX], file[ADDR_MAX];
     char clean[200], leaf[260];
     if (!shell_pick_folder(NULL, dir, ADDR_MAX)) return false;
-    if (not_on && dir[1] == L':' && (dir[0] | 32) == (wchar_t)(not_on | 32)) { app_toast("Choose a folder on another drive."); return false; }
+    if (not_on && disk_same_drive(not_on, dir)) { app_toast("Choose a folder on another drive."); return false; }
     snprintf(clean, sizeof clean, "%.150s", name);
     size_t cut = strlen(clean);
     while (cut && ((uint8_t)clean[cut - 1] & 0xC0) == 0x80) cut--;      /* no half of a character at the end */
@@ -320,13 +321,14 @@ static bool save_text(const char *data, const char *name, const char *ext, char 
     return ok;
 }
 
-bool dk_save_doc(const DiskDoc *d, const char *title, DocFormat f) { return dk_save_doc_away(d, title, f, 0); }
-bool dk_save_doc_away(const DiskDoc *d, const char *title, DocFormat f, char letter) {
+bool dk_save_doc(const DiskDoc *d, const char *title, DocFormat f) { return dk_save_doc_away(d, title, f, NULL); }
+bool dk_save_doc_away(const DiskDoc *d, const char *title, DocFormat f, const char *not_on) {
     char when[96];
     now_text(when, sizeof when);
     char *t = doc_export(d, title, when, f);
-    bool ok = t && save_text(t, title, f == DOC_HTML ? ".html" : f == DOC_JSON ? ".json" : ".txt", letter);
+    bool ok = t && save_text(t, title, f == DOC_HTML ? ".html" : f == DOC_JSON ? ".json" : ".txt", not_on);
     if (!t) app_toast("Couldn't make the report. Close some apps, then try again.");
+    if (t) plat_secure_zero(t, strlen(t));                   /* a recovery key */
     free(t);
     return ok;
 }
@@ -1381,7 +1383,7 @@ void dk_tool_sheet(bool esc) {
                         char *j = disk_layout_json(T.disk), n[300], d[200];
                         disk_title(T.disk, d, sizeof d);
                         snprintf(n, sizeof n, "Layout of %s", d);
-                        if (j) save_text(j, n, ".json", 0);
+                        if (j) save_text(j, n, ".json", NULL);
                         free(j);
                     }
                 } else {
@@ -1401,7 +1403,7 @@ void dk_tool_sheet(bool esc) {
                 char n[300], d[200];
                 disk_title(T.disk, d, sizeof d);
                 snprintf(n, sizeof n, "Partition table of %s", d);
-                save_text(T.saved, n, ".json", 0);
+                save_text(T.saved, n, ".json", NULL);
             }
             if (t->cmd == UC_DISKS_TABLE && T.ended && ui_button(BARE_ID("dt_back"), IC_HISTORY, "Restore" ELL, true, false).clicked) {
                 wchar_t **v = NULL;

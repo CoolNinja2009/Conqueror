@@ -88,8 +88,13 @@ static Text *pop(Texts *t) {
     t->n--;
     return x;
 }
+/* A line can have a password or a recovery key, so it doesn't stay in the free memory. */
+static void text_free(Text *x) {
+    plat_secure_zero(x->s, strlen(x->s));
+    free(x);
+}
 static void drop_texts(Texts *t) {
-    for (Text *x; (x = pop(t)) != NULL;) free(x);
+    for (Text *x; (x = pop(t)) != NULL;) text_free(x);
 }
 
 /* ---- one read ---------------------------------------------------------------------------------------------------- */
@@ -294,7 +299,7 @@ static unsigned hub_worker(void *arg) {
             for (DiskRead *r = h->reads; r; r = r->next) if (t->id && r->id == t->id && r->i.state == DISK_READ_ASKING) r->i.state = DISK_READ_RUNNING;
             plat_unlock(&h->lock);
             bool ok = disk_sess_send(s, t->s);
-            free(t);
+            text_free(t);
             plat_lock(&h->lock);
             if (!ok) h->drop = true;
             continue;
@@ -304,7 +309,10 @@ static unsigned hub_worker(void *arg) {
             int got = disk_sess_receive(s, line, ms);
             uint32_t code = got == RECV_END ? disk_sess_exit(s) : 0;
             plat_lock(&h->lock);
-            if (got == RECV_LINE || got == RECV_BROKEN) hub_line(h, got == RECV_LINE ? line : "broken");
+            if (got == RECV_LINE || got == RECV_BROKEN) {
+                hub_line(h, got == RECV_LINE ? line : "broken");
+                plat_secure_zero(line, got == RECV_LINE ? strlen(line) : DISK_LINE_CAP);
+            }
             else if (got == RECV_END) {
                 /* pkexec: 126 the user said no, 127 no agent asked or the password was not correct */
                 if (h->admin && code == 126) hub_lost(h, "cancelled", "");
@@ -440,6 +448,7 @@ static DiskRead *start(Hub *h, const char *op, const DiskInfo *d, const DiskPart
     r->next = h->reads;
     h->reads = r;
     plat_unlock(&h->lock);
+    if (line) plat_secure_zero(line, strlen(line));
     free(line);
     return r;
 }
@@ -531,7 +540,7 @@ void disk_read_stop(DiskRead *r) {
         Texts left = { 0 };
         for (Text *t; (t = pop(&h->out)) != NULL;) {
             if (t->id == r->id) waits = true; else push(&left, t->s, t->id);
-            free(t);
+            text_free(t);
         }
         h->out = left;
         if (waits) r->i.state = DISK_READ_STOPPED;
