@@ -9,7 +9,8 @@ typedef enum LibPage { LIB_PAGE_LAST = -1, LIB_PAGE_FILMS, LIB_PAGE_SERIES, LIB_
 
 bool ui_library_open(Tab *t, LibPage page);   /* LIB_PAGE_LAST: the page of the last time */
 void ui_library_open_folders(Tab *t);         /* the view with its folder sheet */
-void ui_library_close(void);
+bool ui_library_on(const Tab *t);             /* the tab t has the view */
+void ui_library_close(const Tab *t);          /* hides the view when the tab t has it */
 bool ui_library_shown(void);                  /* the active tab shows it */
 void ui_library_frame(void);                  /* each frame: the tab check, the drives */
 void ui_library_quit(void);

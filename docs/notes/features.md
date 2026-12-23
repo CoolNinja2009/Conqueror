@@ -115,6 +115,12 @@ folders with the emblem pressed into the front, at every size.
 
 ### Tabs and history
 
+- A tool (Library, Games, Clean, the Recycle Bin, Duplicate files) shows in the place of the folder of one tab. The tab has
+  the name and the icon of the tool. Different tools can be open in different tabs. One tool can be in one tab only.
+- Ctrl+click on Home, Library, This PC or the Recycle Bin in the sidebar opens it in a new tab. A middle click opens it
+  behind the current tab, and so does "Open in new tab" in the right-click menu. The icon rail of Nexus does the same.
+- In the command palette, Ctrl+Enter or Ctrl+click opens a place or a tool in a new tab.
+- Downloads always has a tab of its own.
 - Ctrl+T opens a tab, Ctrl+W closes it, and Ctrl+Shift+T opens a closed tab again.
 - Ctrl+Tab and Ctrl+1 to Ctrl+9 change the tab.
 - **Move tab to a new window** in Ctrl+K moves the history, layout and view of the tab to a second window. You can
