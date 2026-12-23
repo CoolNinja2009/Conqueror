@@ -3,6 +3,7 @@
 //!
 //! A run without a user calls these. So a prune keeps the last good version of each name in all cases, and it removes nothing when it
 //! can't read what a version needs.
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::sync_channel;
@@ -33,8 +34,9 @@ pub fn join_index(store: &Store) -> Result<(), Fail> {
 }
 fn write_all(store: &Store, ix: &Index) -> Result<(), Fail> {
     let bad: HashSet<Uid> = ix.notes.iter().map(|n| n.0).collect();
-    let lists = ix.by_pack();
-    let packs = ix.packs.iter().zip(&lists).filter(|(p, _)| !bad.contains(&p.id)).map(|(p, l)| (p, l.as_slice()));
+    let order = pack_order(ix);
+    let list = |n: usize| Cow::Owned(in_pack(ix, &order, n as u32).map(|i| ix.entries[i as usize]).collect());
+    let packs = ix.packs.iter().enumerate().filter(|(_, p)| !bad.contains(&p.id)).map(|(n, p)| (p, list(n)));
     let new: HashSet<String> = store.write_index(packs)?.into_iter().collect();
     for (name, _) in ix.files.iter().filter(|f| !new.contains(&f.0)) {
         remove(&store.index_path(name)).map_err(|e| fail_of(&e, "write"))?;
@@ -236,7 +238,7 @@ fn wait<'a>(copier: &'a Copier, place: &Place, job: &Job, meter: &mut Meter) -> 
 // ---- check
 
 pub fn check(copier: &Copier, job: &Job) -> Result<Value, Fail> {
-    job.only(&["store", "password", "read", "limit"])?;
+    job.only(&["store", "store_id", "password", "read", "limit"])?;
     let started = Instant::now();
     let percent = match job.args.get("read") {
         None | Some(Value::Null) => 0,
@@ -545,7 +547,7 @@ fn remove_packs(store: &Store, packs: impl Iterator<Item = PackInfo>) -> Result<
 }
 
 pub fn prune(copier: &Copier, job: &Job) -> Result<Value, Fail> {
-    job.only(&["store", "password", "keep", "versions", "name", "dry", "limit"])?;
+    job.only(&["store", "store_id", "password", "keep", "versions", "name", "dry", "limit"])?;
     let started = Instant::now();
     let keep = job.args.get("keep").filter(|v| !v.is_null()).map(Keep::parse).transpose()?;
     let named: Option<Vec<&str>> = match job.args.get("versions") {
@@ -715,7 +717,7 @@ pub fn prune(copier: &Copier, job: &Job) -> Result<Value, Fail> {
 // ---- repair
 
 pub fn repair(copier: &Copier, job: &Job) -> Result<Value, Fail> {
-    job.only(&["store", "password"])?;
+    job.only(&["store", "store_id", "password"])?;
     let started = Instant::now();
     let place = Place::of(job)?;
     let mut meter = Meter::new(job, 0);

@@ -344,14 +344,16 @@ fn flipped_bits() {
             assert_ne!(c.done["result"], "ok", "round {round} {at} {p:?}");
             assert_eq!(c.done["marked"], true);
             // a file is complete or it is not there
-            let r = b.good("backup_restore", json!({"version": v, "to": b.env.text(&format!("o{round}"))}));
+            let r = b.call("backup_restore", json!({"version": v, "to": b.env.text(&format!("o{round}"))}));
+            // without the list of the sources there is nothing to start with
+            assert!(r.error.is_none() || r.error.as_deref() == Some("damaged"));
             let out = b.env.path(&format!("o{round}/s"));
             let got = if out.exists() { scan(&out) } else { Tree::new() };
             for (path, x) in got.iter().filter(|x| x.1.0 == 'f') {
                 assert_eq!(x, &tree[path], "{path}");
             }
             let lost = tree.values().filter(|x| x.0 == 'f').count() - got.values().filter(|x| x.0 == 'f').count();
-            assert!(lost == 0 || r.done["failed"].as_u64().unwrap() > 0);
+            assert!(lost == 0 || r.error.is_some() || r.done["failed"].as_u64().unwrap() > 0);
             // the store heals itself: the block comes back with the next run, and a repair puts the lists in order
             b.run();
             b.good("backup_repair", json!({}));
@@ -681,6 +683,74 @@ fn conflicts_of_a_restore() {
         assert_eq!((b.env.read("o/s/a.txt"), b.env.read("o/s/a (2).txt"), b.env.read("o/s/kind (2)")), (b"mine".to_vec(), b"backup".to_vec(), b"file".to_vec()));
         assert!(!b.env.exists("o/s/a (3).txt"));
     }
+}
+
+/// Each source has its name in the version, also a file. The bytes can come from a shadow copy.
+#[test]
+fn a_file_as_a_source_and_a_shadow_copy() {
+    let b = Backup::new("single", small());
+    b.env.write("live/docs/a.txt", b"now");
+    b.env.write("live/one.txt", b"one now");
+    b.env.write("shadow/docs/a.txt", b"a moment ago");
+    b.env.write("shadow/one.txt", b"one ago");
+    let sources = json!([b.env.text("live/docs"), b.env.text("live/one.txt")]);
+    let shadow = json!([{"volume": b.env.text("live"), "path": b.env.text("shadow")}]);
+    let v = b.good("backup_run", json!({"sources": sources, "shadow": shadow})).done;
+    assert_eq!((&v["files"], &v["complete"]), (&json!(2), &json!(true)));
+    let top = b.good("backup_browse", json!({"version": v["version"]}));
+    let paths: Vec<&str> = top.rows().iter().map(|r| r["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, [b.env.text("live/docs"), b.env.text("live/one.txt")]);
+    b.good("backup_restore", json!({"version": v["version"], "to": b.env.text("o")}));
+    assert_eq!((b.env.read("o/docs/a.txt"), b.env.read("o/one.txt")), (b"a moment ago".to_vec(), b"one ago".to_vec()));
+    // to the old place: the source that is a file, and the source that is away
+    fs::remove_dir_all(b.env.path("live")).unwrap();
+    let r = b.good("backup_restore", json!({"version": v["version"]}));
+    assert_eq!((&r.done["files"], &r.done["failed"]), (&json!(2), &json!(0)), "{:?}", r.rows());
+    assert_eq!((b.env.read("live/docs/a.txt"), b.env.read("live/one.txt")), (b"a moment ago".to_vec(), b"one ago".to_vec()));
+    // a filter works for the name of a source that is a file
+    let f = b.good("backup_run", json!({"sources": [b.env.text("live/one.txt")], "filters": {"include": ["*.jpg"]}})).done;
+    assert_eq!(f["files"], 0);
+}
+
+/// Another drive can have the letter of the drive with the backup.
+#[test]
+fn the_store_of_another_drive() {
+    let b = Backup::new("id", small());
+    b.env.write("s/a", b"x");
+    let id = b.good("backup_run", json!({"sources": [b.env.text("s")]})).done["store_id"].clone();
+    assert_eq!(b.good("backup_list", json!({"store_id": id})).done["store_id"], id);
+    assert_eq!(b.good("backup_browse", json!({"store_id": id, "version": b.run()})).rows().len(), 1);
+    fs::rename(b.env.path("store"), b.env.path("away")).unwrap_or_else(|_| {
+        b.env.call("backup_close", json!({}));
+        fs::rename(b.env.path("store"), b.env.path("away")).unwrap();
+    });
+    let args = json!({"sources": [b.env.text("s")], "store_id": id});
+    assert_eq!(b.call("backup_run", args.clone()).error.unwrap(), "gone");
+    fs::create_dir(b.env.path("store")).unwrap();
+    assert_eq!(b.call("backup_run", args.clone()).error.unwrap(), "not_store");
+    assert_eq!(fs::read_dir(b.env.path("store")).unwrap().count(), 0);
+    b.run();
+    for (op, more) in [("backup_run", args), ("backup_prune", json!({"store_id": id, "keep": {"last": 1}})), ("backup_list", json!({"store_id": id})), ("backup_versions", json!({"store_id": id, "path": b.env.text("s/a")}))] {
+        assert_eq!(b.call(op, more).error.unwrap(), "other_store", "{op}");
+    }
+}
+
+#[test]
+fn a_pause() {
+    let b = Backup::new("pause", small());
+    for i in 0..50 {
+        b.env.write(&format!("s/{i}"), &data(i, 50_000));
+    }
+    let (job, sink) = b.env.job(b.args(json!({"sources": [b.env.text("s")]})));
+    job.control.paused.store(true, Ordering::Relaxed);
+    std::thread::scope(|s| {
+        let run = s.spawn(|| b.env.run_job("backup_run", &job, &sink));
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(!run.is_finished());
+        assert_eq!(sink.events().last().unwrap()["phase"], "paused");
+        job.control.paused.store(false, Ordering::Relaxed);
+        assert_eq!(run.join().unwrap().done["files"], 50);
+    });
 }
 
 /// The new name of one file is the name of another file of the version.
@@ -1016,6 +1086,48 @@ mod windows {
         assert_eq!((&a.done["in_use"], &a.done["files"], &a.done["complete"]), (&json!(1), &json!(1), &json!(false)));
         drop(held);
         b.run();
+    }
+}
+
+#[cfg(unix)]
+mod linux {
+    use super::*;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+
+    #[test]
+    fn names_modes_links_and_pipes() {
+        let b = Backup::new("linux", small());
+        let root = b.env.path("s");
+        fs::create_dir_all(root.join("d")).unwrap();
+        for n in [&b"a\xff\xfe"[..], b"a", b"A", b"a\nb", b"back\\slash", b"c:x", b" "] {
+            fs::write(root.join(OsStr::from_bytes(n)), n).unwrap();
+        }
+        fs::set_permissions(root.join("a"), fs::Permissions::from_mode(0o4751)).unwrap();
+        fs::set_permissions(root.join("d"), fs::Permissions::from_mode(0o2750)).unwrap();
+        symlink("no/such/place", root.join("way")).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(root.join("pipe")).status().unwrap().success());
+        // the file system of the test folder can have no attributes
+        let extra = std::process::Command::new("setfattr").args(["-n", "user.note", "-v", "hello"]).arg(root.join("A")).status().is_ok_and(|s| s.success());
+        let a = b.good("backup_run", json!({"sources": [b.env.text("s")]}));
+        assert_eq!((a.rows().len(), &a.done["files"], &a.done["links"]), (1, &json!(7), &json!(1)), "{:?}", a.rows());
+        assert_eq!((a.codes(), &a.done["complete"]), (vec!["special".to_string()], &json!(true)));
+        let v = a.done["version"].clone();
+        let r = b.good("backup_restore", json!({"version": v, "to": b.env.text("o")}));
+        assert_eq!(r.done["failed"], 0, "{:?}", r.rows());
+        fs::remove_file(root.join("pipe")).unwrap();
+        let want = scan(&root);
+        assert_eq!(scan(&b.env.path("o/s")).into_iter().map(|x| (x.0, x.1.2)).collect::<Vec<_>>(), want.into_iter().map(|x| (x.0, x.1.2)).collect::<Vec<_>>());
+        let mode = |p: &str| fs::metadata(b.env.path(p)).unwrap().mode() & 0o7777;
+        // a restore gives no program the rights of another user
+        println!("modes {:o} {:o}", mode("o/s/a"), mode("o/s/d"));
+        assert_eq!((mode("o/s/a") & 0o777, mode("o/s/d") & 0o777), (0o751, 0o750));
+        if extra {
+            let o = std::process::Command::new("getfattr").args(["--only-values", "-n", "user.note"]).arg(b.env.path("o/s/A")).output().unwrap();
+            assert_eq!(o.stdout, b"hello");
+        }
+        println!("extended attributes: {extra}");
     }
 }
 

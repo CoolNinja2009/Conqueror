@@ -216,7 +216,13 @@ pub fn open_uncached(p: &Path) -> io::Result<(File, bool)> {
 
 /// Renames a file or a link. Without `replace` a file with the new name makes it fail.
 pub fn rename(from: &Path, to: &Path, replace: bool) -> io::Result<()> {
-    let flags = if replace { MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH } else { MOVEFILE_WRITE_THROUGH };
+    rename_with(from, to, if replace { MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH } else { MOVEFILE_WRITE_THROUGH })
+}
+/// The same without a wait for the drive. The caller flushes the drive after a group of files.
+pub fn rename_soon(from: &Path, to: &Path, replace: bool) -> io::Result<()> {
+    rename_with(from, to, if replace { MOVEFILE_REPLACE_EXISTING } else { 0 })
+}
+fn rename_with(from: &Path, to: &Path, flags: u32) -> io::Result<()> {
     let (f, t) = (wide(from.as_os_str()), wide(to.as_os_str()));
     // SAFETY: both texts end with 0.
     check(unsafe { MoveFileExW(f.as_ptr(), t.as_ptr(), flags) })

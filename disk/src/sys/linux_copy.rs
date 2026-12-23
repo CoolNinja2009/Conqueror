@@ -117,6 +117,10 @@ pub fn rename(from: &Path, to: &Path, replace: bool) -> io::Result<()> {
         },
     }
 }
+/// Windows waits for the drive at each rename, and Linux does not.
+pub fn rename_soon(from: &Path, to: &Path, replace: bool) -> io::Result<()> {
+    rename(from, to, replace)
+}
 
 /// The mode. Without `all` the bits for another user or group go away.
 pub fn set_mode(p: &Path, mode: u32, all: bool) -> io::Result<()> {

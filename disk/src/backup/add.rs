@@ -150,7 +150,7 @@ impl Adder {
     pub fn writer(&self, packs: Receiver<Pack>, alive: &dyn Fn() -> Result<(), Fail>) -> Vec<String> {
         let mut ready: Ready = Vec::new();
         let mut files = Vec::new();
-        let index = |ready: &mut Ready, files: &mut Vec<String>| match self.store.write_index(ready.iter().map(|(p, e)| (p, e.as_slice()))) {
+        let index = |ready: &mut Ready, files: &mut Vec<String>| match self.store.write_index(ready.iter().map(|(p, e)| (p, e.into()))) {
             Ok(names) => {
                 files.extend(names);
                 ready.clear();

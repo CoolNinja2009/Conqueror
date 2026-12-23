@@ -17,7 +17,9 @@ use super::add::hold;
 use super::browse::reader;
 use super::format::{damaged, name_bytes, name_of, shown};
 use super::store::{Reader, Version};
-use super::tree::{at_path, path_of, path_text, put_path, unhex, Extra, Item, Listing, What};
+use super::tree::{at_path, path_of, path_text, put_path, unhex, Item, Listing, What};
+#[cfg(windows)]
+use super::tree::Extra;
 use super::Pace;
 use crate::copy::meter::Meter;
 use crate::copy::plan::{chain, id_of};
@@ -350,7 +352,7 @@ impl Restore<'_> {
                     Err(e) => return Err(fail_of(&e, "write")),
                 }
             }
-            let mut renamed = sys::rename(&part, &to, old.is_some());
+            let mut renamed = sys::rename_soon(&part, &to, old.is_some());
             // another item of this restore, or another program, took the name
             for _ in 0..100 {
                 if old.is_some() || self.conflict != Conflict::KeepBoth || !renamed.as_ref().is_err_and(|_| sys::stat(&to).is_ok()) {
@@ -363,7 +365,7 @@ impl Restore<'_> {
                         return Ok(false);
                     }
                 }
-                renamed = sys::rename(&part, &to, false);
+                renamed = sys::rename_soon(&part, &to, false);
             }
             #[cfg(windows)]
             if let (Err(_), Some(a)) = (&renamed, attrs) {
@@ -470,10 +472,9 @@ impl Restore<'_> {
             results.iter().for_each(|r| if let Ok(Done::Ready(r)) = r { drop_part(&r.part) });
             return Err(f);
         }
-        let synced = match results.iter().position(ready).filter(|_| cfg!(windows)) {
-            Some(k) => self.sync_drive(&batch[k].folder).map_err(|e| fail_of(&e, "write")),
-            None => Ok(()),
-        };
+        let folder = results.iter().position(ready).filter(|_| cfg!(windows)).map(|k| batch[k].folder.clone());
+        let sync = || folder.as_ref().map_or(Ok(()), |f| self.sync_drive(f)).map_err(|e| fail_of(&e, "write"));
+        let synced = sync();
         for (w, r) in batch.iter().zip(results) {
             let done = match (r, &synced) {
                 (Ok(Done::Ready(r)), Ok(())) => self.end(w, r),
@@ -516,6 +517,10 @@ impl Restore<'_> {
             }
         }
         batch.clear();
+        // now the names are safe on the drive too
+        if synced.is_ok() {
+            sync()?;
+        }
         // all files of these folders are there now, so the times of the folders can come
         for (path, item, from) in ends.drain(..) {
             match self.dress(&item, &path) {
@@ -599,7 +604,7 @@ fn old_place(v: &Version, path: &[Vec<u8>]) -> Result<(PathBuf, Option<Vec<u8>>)
 }
 
 pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
-    job.only(&["store", "password", "version", "paths", "to", "conflict", "limit"])?;
+    job.only(&["store", "store_id", "password", "version", "paths", "to", "conflict", "limit"])?;
     let started = Instant::now();
     let conflict = match job.args.get("conflict").filter(|v| !v.is_null()).map_or(Ok("keep_both"), |_| job.text("conflict"))? {
         "skip" => Conflict::Skip,
