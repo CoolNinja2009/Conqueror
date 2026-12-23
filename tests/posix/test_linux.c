@@ -32,6 +32,7 @@ TEST(quiet_watch) {
     fx_dir(L"w/a/b");
     wchar_t p[MAX_PATH * 2];
     fx_path(p, L"w");
+    plat_sleep(12);       /* a change in the same tick of the clock as the start counts as a change */
     PlatWatch *w = plat_watch_start(p, true, PLAT_WATCH_FILE_NAME | PLAT_WATCH_DIR_NAME | PLAT_WATCH_SECURITY);
     CHECK(w != NULL);
     void *o[1] = { w };
@@ -91,6 +92,38 @@ TEST(rename_pairs) {
     plat_watch_close(w);
 }
 
+/* A tree gets its watches one after another. A change in a folder that has none yet must come too. */
+TEST(change_at_the_start) {
+    enum { FOLDERS = 60, TIMES = 40 };
+    wchar_t p[MAX_PATH * 2], rel[64];
+    fx_dir(L"early");
+    for (int i = 0; i < FOLDERS; i++) { swprintf(rel, 64, L"early/d%02d", i); fx_dir(rel); wcscat(rel, L"/deep"); fx_dir(rel); }
+    fx_path(p, L"early");
+    int lost = 0;
+    for (int k = 0; k < TIMES; k++) {
+        plat_sleep(12);                                 /* the changes before the start are older than one tick of the clock */
+        PlatWatch *w = plat_watch_items_start(p, true, PLAT_WATCH_FILE_NAME | PLAT_WATCH_DIR_NAME | PLAT_WATCH_SIZE, 1 << 20);
+        CHECK(w != NULL);
+        swprintf(rel, 64, L"early/d%02d/deep/new%d.txt", (k * 7) % FOLDERS, k);
+        fx_file(rel, "x");
+        void *o[1] = { w };
+        bool seen = false;
+        uint64_t end = plat_ticks_ms() + 5000;      /* the thread has a low priority */
+        while (!seen && plat_ticks_ms() < end) {
+            if (plat_wait_any(o, 1, 300) != 0) continue;
+            size_t pos = 0;
+            const PlatChar *name;
+            int len;
+            if (plat_watch_result(w) != PLAT_WATCH_ITEMS) break;
+            while (plat_watch_item(w, &pos, &name, &len)) seen |= wcsstr(name, L"/deep/new") != NULL;
+            if (!plat_watch_next(w)) break;
+        }
+        if (!seen) lost++;
+        plat_watch_close(w);
+    }
+    if (lost) printf("  %d of %d changes did not come\n", lost, TIMES);
+    CHECK(lost == 0);
+}
 TEST(names_for_the_view) {
     char b[64];
     const char *good = "\xD0\x9A\xE6\x97\xA5\xF0\x9F\x98\x80.txt";
@@ -289,6 +322,7 @@ int main(int argc, char **argv) {
     RUN(recent_files);
     RUN(quiet_watch);
     RUN(rename_pairs);
+    RUN(change_at_the_start);
     RUN(names_for_the_view);
     RUN(permissions);
     RUN(applications);

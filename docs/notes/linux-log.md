@@ -427,6 +427,9 @@ The branch took the commits of `ui-redesign-liquid` (also in Bare) and of `insta
   read 209,673 files and found a title. The first try found no files, because it did not know the home folder. The terminal had the same
   fault when it started from Home. Both are corrected.
 - Corrected, also for Windows: the history of the cleans read a wrong value for a clean with one item, which can end the program.
+- `treecache` crashed once in a test run. The cause was a real fault of the watcher on Linux: a change in a subfolder was lost when it
+  came after the start and before that folder had its watch. The Tree view then stayed wrong. A new test lost 40 of 40 such changes
+  before the correction and none in 72 runs after it.
 - `persona` and `check_text` now run on Linux too: 70 of 70 tests, and 68 of 68 with ASan and UBSan. Windows: 69 of 69.
 
 ### The clock of the VM
