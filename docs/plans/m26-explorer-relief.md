@@ -272,3 +272,19 @@ Each stage ends with its tests and a commit, and is useful without the next one.
 A full Windows shell needs its own plan. First test a bare shell in a separate Windows account. Continue only when it saves 120 MB of RAM
 or more, and when Settings, Store apps and notifications work or have a good substitute. On 2026-12-23, Explorer, Start, the search window
 and the flyouts used 203 MB of RAM together, so this is the most that a new shell can save. Stages 1 to 3 do not remove the taskbar and the desktop from Explorer.
+
+**Result of the first test on 2026-12-23** (Explorer closed for 2 minutes in the account of the owner, no new account):
+
+| | With Explorer | Without Explorer |
+|---|---|---|
+| RAM of Explorer, Start, search, flyouts and text input | 334 MB | 3 MB |
+| Committed memory of the PC | 40,214 MB | 38,680 MB (other programs also changed) |
+| Windows Settings | opens | error 0x80040900 after 45 s |
+| Calculator (a Store app) | opens in 0.5 s | no window in 12 s |
+| Notification | on the screen | accepted, but not on the screen |
+
+- The memory part passes: more than 120 MB. The part about the features fails. A full shell needs a solution for Store apps first, and we do
+  not know one. A sign-in without Explorer is not tested. Do not start the full shell with these facts.
+- For game mode (5.5), close Explorer with the message 0x5B4 to `Shell_TrayWnd` ("Exit Explorer"). The taskbar closed in 0.5 s and Windows
+  did not start Explorer again. The process can stay for more than 15 s. In one run, a new Explorer that started next to the old process had a
+  taskbar that did not answer, until the old process ended. Thus wait for the end of the old process, or end it, before a new start.
