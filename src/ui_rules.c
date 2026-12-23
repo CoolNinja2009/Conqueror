@@ -51,7 +51,7 @@
 #define RETRY_MAX 5             /* ... this many times in a row at most */
 #define STEP_SCRIPT (-1)        /* Step.id of a script step */
 #define MADE_MAX 16             /* the dry run: folders with a "Make the folder" line */
-#define STALE_TEXT "Conqueror can't read this file now. It uses the last version that it read."
+#define STALE_TEXT "Can't read this file. The last version still applies."
 
 typedef enum Role { ROLE_TEXT, ROLE_DEST, ROLE_ITEM } Role;
 
@@ -756,7 +756,7 @@ static Script *script_begin(const Step *s, bool dry, char *why, int cap) {
         text = rules_script_read(s->script, &len);
     }
     if (!text) {
-        snprintf(why, (size_t)cap, "Conqueror can't read the script %s now, or it changed after the review.", s->script);
+        snprintf(why, (size_t)cap, "Can't read the script %s, or it changed after the review.", s->script);
         return NULL;
     }
     ScriptStart ss;
@@ -811,7 +811,7 @@ static bool step_run(const Step *s) {
     if (s->fail[0]) { refuse(s->fail); step_all(s, RULE_ITEM_FAILED, 0); return false; }
     if (s->make && plat_attrs(s->make) == PLAT_ATTR_INVALID) {
         PlatErr e = plat_make_dirs(s->make);
-        if (e) { refuse("Couldn't make the destination folder."); step_all(s, RULE_ITEM_FAILED, e); return false; }
+        if (e) { refuse("Couldn't create the destination folder."); step_all(s, RULE_ITEM_FAILED, e); return false; }
         char made[ADDR_MAX * 3];
         u8_from_w(made, sizeof made, s->make, -1);
         rules_loop_guard_add(made);   /* a new folder in a watched folder is not an event for a rule */
@@ -831,10 +831,10 @@ static bool step_run(const Step *s) {
     UiNote note = ui_cmd_unattended_last(why, sizeof why);
     if (changes(s->id)) {
         bool skipped = ok && note == UI_NOTE_NOTHING_TO_DO;
-        if (!skipped) refuse(why[0] ? why : "The command did not run.");
+        if (!skipped) refuse(why[0] ? why : "The command didn't run.");
         step_all(s, skipped ? RULE_ITEM_SKIPPED : RULE_ITEM_FAILED, 0);
     } else {
-        if (!ok) refuse(why[0] ? why : "The command did not run.");
+        if (!ok) refuse(why[0] ? why : "The command didn't run.");
         log_item_w(s->verb, s->n ? s->paths[0] : NULL, NULL, ok ? RULE_ITEM_DONE : RULE_ITEM_FAILED, 0);
         count(s->id, ok ? RULE_ITEM_DONE : RULE_ITEM_FAILED);
     }
@@ -903,7 +903,7 @@ static bool script_tick(void) {
         if (st == SCRIPT_RUNNING) {
             if (script_overdue(R.script)) {   /* the watchdog: the script is in a long C call */
                 char why[300];
-                snprintf(why, sizeof why, "The script %s did not stop in time.", name);
+                snprintf(why, sizeof why, "The script %s didn't stop in time.", name);
                 script_log_items();
                 script_free(R.script);   /* abandons the thread: it frees the run when the C call ends */
                 R.script = NULL;
@@ -957,7 +957,7 @@ static void dry_failed(const char *name, const char *why) {
     rules_run_done(&R.run, RULE_OUT_FAILED, 0, 1, msg, &li, 1);
     log_gen++;
     R.have = false;
-    app_toast("%s \"%s\" did not run. %s", what(), R.name, msg);
+    app_toast("%s \"%s\" didn't run. %s", what(), R.name, msg);
     run_reset();
 }
 
@@ -982,7 +982,7 @@ static void dry_tick(void) {
         if (st == SCRIPT_RUNNING) {
             if (script_overdue(R.script)) {
                 char why[300];
-                snprintf(why, sizeof why, "The script %s did not stop in time.", name);
+                snprintf(why, sizeof why, "The script %s didn't stop in time.", name);
                 script_free(R.script);
                 R.script = NULL;
                 dry_failed(name, why);
@@ -1019,7 +1019,7 @@ static void dry_tick(void) {
         }
         script_free(R.script);   /* SCRIPT_DONE */
         R.script = NULL;
-        if (!R.call_done) dry_line("The script did not run a command in the check.");
+        if (!R.call_done) dry_line("The script didn't run a command in the check.");
         R.cur++;
     }
     R.cur = 0;
@@ -1055,7 +1055,7 @@ static void take_plugin_run(void) {
     R.run.rule = &R.prule;
     R.have = true;
     if (!still_allowed()) {
-        app_toast("Plugin command \"%s\" can't run: the plugin changed or is not trusted.", R.name);
+        app_toast("Plugin command \"%s\" can't run: the plugin changed or isn't trusted.", R.name);
         drop_run();
         return;
     }
@@ -1078,7 +1078,7 @@ static void take_plugin_run(void) {
 bool ui_rules_run_plugin(const UiPluginRun *r) {
     if (!r || !r->plugin || !r->word || !r->script || !r->digest) return false;
     if (!ensure_started()) { app_toast("Automation can't start, so plugin commands can't run."); return false; }
-    if (PQ.have || R.stage != ST_IDLE) { app_toast("Wait until the run that goes on now ends."); return false; }
+    if (PQ.have || R.stage != ST_IDLE) { app_toast("A run is in progress. Wait until it finishes."); return false; }
     memset(&PQ, 0, sizeof PQ);
     snprintf(PQ.id, sizeof PQ.id, "%s", r->plugin);
     snprintf(PQ.word, sizeof PQ.word, "%s", r->word);
@@ -1207,7 +1207,7 @@ void ui_rules_update(void) {
             rules_run_done(&R.run, RULE_OUT_DECLINED, 0, 0, "Not run: you chose Don't run", NULL, 0);
             log_gen++;
             R.have = false;
-            app_toast("Plugin command \"%s\" did not run. Nothing was changed.", R.name);
+            app_toast("Plugin command \"%s\" didn't run. Nothing was changed.", R.name);
             run_reset();
         } else if (R.answer == 2) {
             rules_pause(R.file, R.name, true);
@@ -1330,15 +1330,15 @@ int ui_rules_names(const char *prefix, UiRuleName *out, int cap) {
 }
 
 bool ui_rules_run_now(const char *name, Tab *t) {
-    if (!name || !name[0]) { app_toast("Type the name of a rule."); return false; }
-    if (!ensure_started()) { app_toast("Rules can't run now."); return false; }
+    if (!name || !name[0]) { app_toast("Enter the name of a rule."); return false; }
+    if (!ensure_started()) { app_toast("Rules aren't available."); return false; }
     const RuleSet *set = rules_acquire();
     int found = -1;
     for (int i = 0; set && i < set->count && found < 0; i++)
         if (!_stricmp(set->rules[i].name, name)) found = i;
     if (found < 0) {
         if (set) rules_release(set);
-        app_toast("There is no rule \"%s\". Type :rules show to see the rules.", name);
+        app_toast("There is no rule \"%s\". Enter :rules show to see them.", name);
         return false;
     }
     const Rule *r = &set->rules[found];
@@ -1359,31 +1359,33 @@ bool ui_rules_run_now(const char *name, Tab *t) {
     int n = listed ? 0 : selection_u8(t, &sel);   /* else the selection of the tab */
     bool ok = rules_fire(file, rname, RULE_RUN_MANUAL, (const char *const *)sel, n);
     selection_free(sel, n);
-    if (!ok) app_toast(n ? "The selected items don't match the rule." : "Rule \"%s\" can't run now.", rname);
+    if (!ok) app_toast(n ? "The selected items don't match the rule." : "Couldn't run rule \"%s\".", rname);
     return ok;
 }
 
 void ui_rules_pause_all(bool paused) {
-    if (!ensure_started()) { app_toast("Rules can't run now."); return; }
+    if (!ensure_started()) { app_toast("Rules aren't available."); return; }
     rules_pause_all(paused);
     H.dirty = true;
     app_toast(paused ? "All rules are paused." : "All rules can run again.");
 }
 
 bool ui_rules_reload_now(void) {
-    if (!ensure_started()) { app_toast("Rules can't run now."); return false; }
+    if (!ensure_started()) { app_toast("Rules aren't available."); return false; }
     int got = reload(), n = got;
     const RuleSet *set = rules_acquire();
     int errors = set ? rules_error_count(set) : 0;
     if (set) rules_release(set);
-    if (got < 0) app_toast("Conqueror can't read all rules files now. It uses the last version that it read, and tries again.");
-    else if (errors) app_toast("Read %d %s. %d %s: type :rules show.", n, n == 1 ? "rule" : "rules", errors, errors == 1 ? "error" : "errors");
+    if (got < 0) app_toast("Couldn't read all rules files. The last version still applies, "
+                            "and Conqueror tries again.");
+    else if (errors) app_toast("Read %d %s with %d %s. Enter :rules show.", n,
+                              n == 1 ? "rule" : "rules", errors, errors == 1 ? "error" : "errors");
     else app_toast("Read %d %s.", n, n == 1 ? "rule" : "rules");
     return true;
 }
 
 bool ui_rules_open_folder(void) {
-    if (!ensure_started() || !rules_folder()) { app_toast("Rules can't run now."); return false; }
+    if (!ensure_started() || !rules_folder()) { app_toast("Rules aren't available."); return false; }
     app_new_tab(LOC_DIR, rules_folder(), true);
     return true;
 }
@@ -1398,7 +1400,7 @@ static const wchar_t new_rule_text[] =
     L"  - \":notify Hello from a rule\"\r\n";
 
 bool ui_rules_new(void) {
-    if (!ensure_started() || !rules_folder()) { app_toast("Rules can't run now."); return false; }
+    if (!ensure_started() || !rules_folder()) { app_toast("Rules aren't available."); return false; }
     const wchar_t *dir = rules_folder();
     wchar_t name[64], full[ADDR_MAX];
     bool free_name = false;
@@ -1410,7 +1412,7 @@ bool ui_rules_new(void) {
     }
     if (!free_name) { app_toast("Couldn't find a free name in the rules folder."); return false; }
     uint32_t e = ops_new_text(dir, name, new_rule_text);
-    if (e) { app_toast("Couldn't make the rules file (" W_ERROR " 0x%08X).", e); return false; }
+    if (e) { app_toast("Couldn't create the rules file (" W_ERROR " 0x%08X).", e); return false; }
     char u8[64];
     u8_from_w(u8, sizeof u8, name, -1);
     rules_mark_created(u8);
@@ -1418,13 +1420,13 @@ bool ui_rules_new(void) {
     app_new_tab(LOC_DIR, dir, true);
     Tab *t = active_tab();
     if (t) tab_select_soon(t, u8);
-    app_toast("Made %s. Change it in a text editor, then save it.", u8);
+    app_toast("Created %s. Edit it in a text editor, then save it.", u8);
     return true;
 }
 
 bool ui_rules_new_clean(const wchar_t *folder, const char *level) {
     if (!level || !*level) return false;
-    if (!ensure_started() || !rules_folder()) { app_toast("Rules can't run now."); return false; }
+    if (!ensure_started() || !rules_folder()) { app_toast("Rules aren't available."); return false; }
     const wchar_t *dir = rules_folder();
     wchar_t name[64], full[ADDR_MAX];
     bool free_name = false;
@@ -1466,12 +1468,12 @@ bool ui_rules_new_clean(const wchar_t *folder, const char *level) {
     if (!wt) return false;
     uint32_t e = ops_new_text(dir, name, wt);
     free(wt);
-    if (e) { app_toast("Couldn't make the rules file (" W_ERROR " 0x%08X).", e); return false; }
+    if (e) { app_toast("Couldn't create the rules file (" W_ERROR " 0x%08X).", e); return false; }
     char u8[64];
     u8_from_w(u8, sizeof u8, name, -1);
     rules_mark_created(u8);
     reload();
-    app_toast("Made the rule %s. It cleans each Sunday at 10:00. Type :rules show to change it.", u8);
+    app_toast("Created the rule %s, which cleans every Sunday at 10:00. Enter :rules show to change it.", u8);
     return true;
 }
 
@@ -1534,7 +1536,7 @@ static void hk_remove_all(void) {
 }
 
 static const char *hk_error_text(PlatErr e) {
-    if (e == PLAT_ERR_HOTKEY_ALREADY_REGISTERED) return "Another program uses this hotkey.";
+    if (e == PLAT_ERR_HOTKEY_ALREADY_REGISTERED) return "Another app uses this hotkey.";
     if (e == PLAT_ERR_INVALID_PARAMETER) return W_OS " can't use this hotkey.";
     return W_OS " can't set this hotkey.";
 }
@@ -1567,9 +1569,9 @@ static void hk_sync(void) {
             const char *why = NULL;
             if (!H.h) H.h = plat_hotkeys_start(hk_fired, NULL);
             if (!H.h) {
-                why = W_OS " can't set hotkeys now.";
+                why = W_OS " can't set hotkeys.";
             } else if (H.n >= HK_MAX) {
-                why = "Conqueror can set 64 hotkeys at most.";
+                why = "You can set up to 64 hotkeys.";
             } else {
                 int id = H.next_id;
                 H.next_id = id >= 0xBFFF ? 1 : id + 1;
@@ -1668,7 +1670,7 @@ const char *ui_rules_context_label(int i) { return i >= 0 && i < X.n ? X.rule[i]
 bool ui_rules_context_run(int i) {
     if (i < 0 || i >= X.n) return false;
     bool ok = rules_fire(X.rule[i].file, X.rule[i].name, RULE_TRIG_CONTEXT, (const char *const *)X.paths, X.npaths);
-    if (!ok) app_toast("Rule \"%s\" can't run now.", X.rule[i].name);
+    if (!ok) app_toast("Couldn't run rule \"%s\".", X.rule[i].name);
     return ok;
 }
 
@@ -1701,7 +1703,8 @@ static const char *status_text(RuleStatus s, const Rule *r) {
     case RULE_STATUS_OFF: return "Off";
     case RULE_STATUS_NEEDS_REVIEW: return "Needs review";
     case RULE_STATUS_WAITS:
-        return r && r->ntrig && r->trig[0].kind == RULE_TRIG_DOWNLOAD ? "Waits for downloads" : "Waits for the network";
+        return r && r->ntrig && r->trig[0].kind == RULE_TRIG_DOWNLOAD ? "Waiting for downloads"
+                                                                      : "Waiting for the network";
     }
     return "";
 }
@@ -1791,7 +1794,7 @@ static bool review_open(const char *file) {
         Rv.text = review_visible(Rv.text, got > RULES_MAX_FILE_BYTES ? RULES_MAX_FILE_BYTES : got);
         plat_file_close(f);
     } else {
-        snprintf(Rv.text, 200, "Conqueror can't read this file.");
+        snprintf(Rv.text, 200, "Couldn't read this file.");
     }
     snprintf(Rv.file, sizeof Rv.file, "%s", file);
     Rv.source = fi.source;
@@ -1802,7 +1805,7 @@ static bool review_open(const char *file) {
 }
 
 void ui_rules_show(bool log) {
-    if (!ensure_started()) { app_toast("Rules can't run now."); return; }
+    if (!ensure_started()) { app_toast("Rules aren't available."); return; }
     V.open = true;
     V.tab = log ? TAB_LOG : TAB_RULES;
     V.shown_run = 0;
@@ -1934,7 +1937,7 @@ static void issue_cards(const RuleSet *set) {
 
 /* A script (.lua file) in the Scripts group: its state, the rules that use it, and Review when it needs review. */
 static void script_card(const RuleSet *set, const RuleFileInfo *fi, int f) {
-    const char *state = fi->needs_review ? "Needs review" : fi->stale ? "Can't read it now" : "On";
+    const char *state = fi->needs_review ? "Needs review" : fi->stale ? "Can't read it" : "On";
     BareColor c = fi->needs_review ? L.warn : fi->stale ? L.danger : L.good;
     char used[400] = "", label[600], b[400];
     int n = 0, users = 0;
@@ -2004,7 +2007,7 @@ static void rules_tab(void) {
             }
         }
         if ((!set || !set->count) && !(set && set->issue_count) && nf == 0)
-            body("There are no rules. Type :rules new to make one.", L.muted);
+            body("There are no rules. Enter :rules new to create one.", L.muted);
     }
     if (set) rules_release(set);
 }
@@ -2020,7 +2023,7 @@ static void log_tab(void) {
     if (V.log_gen != log_gen) log_read();
     bare_column(.id = BARE_ID("rules_log"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .gap = 4,
                 .a11y = { .role = BARE_ROLE_LIST, .label = "Run log" }) {
-        if (!V.nrows) body("The rules did not run yet.", L.muted);
+        if (!V.nrows) body("No rules have run yet.", L.muted);
         for (int i = 0; i < V.nrows; i++) {
             const RuleLogRow *row = &V.rows[i];
             char when[32], label[700];
@@ -2179,8 +2182,8 @@ static void review_sheet(void) {
                         }
                     }
                 }
-                if (!shown && sc) body("No rule uses this script now.", L.muted);
-                else if (!shown) body("No rule of this file loaded. Look at the errors in the Rules sheet.", L.muted);
+                if (!shown && sc) body("No rule uses this script.", L.muted);
+                else if (!shown) body("No rules loaded from this file. Check the errors in the Rules sheet.", L.muted);
             }
             if (sc) body(Rv.text_cut ? "The text of the script (the first 256 KB):" : "The text of the script:", L.muted);
             else body(Rv.text_cut ? "The text of the file (the first 256 KB):" : "The text of the file:", L.muted);
@@ -2200,8 +2203,8 @@ static void review_sheet(void) {
                     Rv.answer = 1;
             }
             if (sc) body("A script is a program. Turn it on only when you know what it does. If you choose Keep off, the rules "
-                         "that use this script do not run.", L.muted);
-            else body("If you choose Keep off, the rules of this file do not run.", L.muted);
+                         "that use this script don't run.", L.muted);
+            else body("If you choose Keep off, the rules of this file don't run.", L.muted);
         }
     }
     if (set) rules_release(set);

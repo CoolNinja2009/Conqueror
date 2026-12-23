@@ -506,7 +506,7 @@ int main(int argc, char **argv) {
     P.chapter = -1;
     if (!mpvlib_load(NULL)) {
 #ifdef _WIN32
-        plat_playwin_warn(L"libmpv-2.dll is missing next to ConquerorPlayer.exe. Reinstall Conqueror with its player.");
+        plat_playwin_warn(L"A part of the player is missing. Install Conqueror again with its player.");
 #else
         plat_playwin_warn(L"The library of mpv (libmpv.so.2) is missing. Install mpv with the packages of your system.");
 #endif

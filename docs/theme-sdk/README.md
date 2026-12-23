@@ -151,7 +151,7 @@ font is not there, Conqueror uses Inter.
 | `:appearance import <file>` | Check, copy and use |
 | `:appearance export` | Write the theme in use to Downloads |
 | `:appearance save <name>` | Save the appearance with your changes |
-| `:appearance back` | Go back to the appearance before |
+| `:appearance back` | Go back to the last appearance |
 | `:appearance folder` | Open the themes folder |
 
 ## What Conqueror does for every theme

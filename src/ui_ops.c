@@ -331,15 +331,15 @@ void ui_ops_group(Tab *t, const wchar_t *const *paths, int n) {
             if (!(S.paths[i] = w_dup(paths[i]))) break;
             S.count++;
         }
-        if (S.count != n) { close_sheet(); app_toast("Couldn't gather the selection."); return; }
+        if (S.count != n) { close_sheet(); app_toast("Couldn't read the selection. Try again."); return; }
     } else S.count = ui_xfer_selection(t, &S.paths);
     if (!S.count) { close_sheet(); app_toast("Select files or folders to group first."); return; }
     S.ids = calloc((size_t)S.count, sizeof *S.ids);
-    if (!S.ids) { close_sheet(); app_toast("Couldn't gather the selection."); return; }
+    if (!S.ids) { close_sheet(); app_toast("Couldn't read the selection. Try again."); return; }
     for (int i = 0; i < S.count; i++) {
         wchar_t parent[ADDR_MAX];
         if (!ops_identity(S.paths[i], &S.ids[i]) || !path_parent(S.paths[i], parent, ADDR_MAX)) {
-            app_toast("A selected item is unavailable. Refresh the view and try again.");
+            app_toast("Couldn't read a selected item. Refresh, then try again.");
             close_sheet();
             return;
         }
@@ -357,7 +357,7 @@ void ui_ops_group(Tab *t, const wchar_t *const *paths, int n) {
 void ui_ops_rename_path(Tab *t, const wchar_t *path) {
     if (!t || !path || busy() || wcslen(path) >= ADDR_MAX) return;
     uint32_t attrs = plat_attrs(path);
-    if (attrs == PLAT_ATTR_INVALID) { app_toast("Item unavailable. Refresh Tree and try again."); return; }
+    if (attrs == PLAT_ATTR_INVALID) { app_toast("That item is gone. Refresh Tree, then try again."); return; }
     close_sheet();
     S.kind = SHEET_RENAME;
     S.tab = t->uid;
@@ -391,7 +391,7 @@ void ui_ops_search_cloud(Tab *t) {
         app_toast("Search inside files in a folder first.");
         return;
     }
-    if (!t->progress.cloud) { app_toast("This search left out no online-only files."); return; }
+    if (!t->progress.cloud) { app_toast("This search didn't skip any online-only files."); return; }
     close_sheet();
     S.kind = SHEET_CLOUD;
     S.cloud = t->progress.cloud;
@@ -444,7 +444,7 @@ static void delete_paths(const wchar_t *const *paths, int n, bool permanent, boo
     if (n <= 0 || !paths) return;
     if (busy()) {
         app_toast("Wait for the current operation to finish, then delete.");
-        ui_cmd_unattended_note(UI_NOTE_REFUSED, "Another operation runs.");
+        ui_cmd_unattended_note(UI_NOTE_REFUSED, "Another operation is running.");
         return;
     }
     Tab *t = active_tab();
@@ -504,7 +504,7 @@ static void win_error(uint32_t e, const char *name) {
         snprintf(S.error, sizeof S.error, "You don't have permission to change this folder. Ask its owner, or choose another location.");
         break;
     case PLAT_ERR_WRITE_PROTECT:
-        snprintf(S.error, sizeof S.error, "This drive is read-only. Choose a writable location.");
+        snprintf(S.error, sizeof S.error, "This drive is read-only. Choose another location.");
         break;
     case PLAT_ERR_FILE_NOT_FOUND:
     case PLAT_ERR_PATH_NOT_FOUND:
@@ -520,7 +520,7 @@ static void win_error(uint32_t e, const char *name) {
         snprintf(S.error, sizeof S.error, "Choose a parent folder outside the selected items.");
         break;
     default:
-        snprintf(S.error, sizeof S.error, W_ERR_TEXT ".", W_ERR_ARG(e));
+        snprintf(S.error, sizeof S.error, W_OS " couldn't make the change (" W_ERR_TEXT ").", W_ERR_ARG(e));
         break;
     }
 }
@@ -748,7 +748,8 @@ void ui_ops_update(void) {
                                : "None of the items could be deleted. They may be open in another app, or you may not have permission.",
                   J.first);
     else
-        app_toast("%d of %d items were deleted. %d couldn't be: they may be open in another app.", r.done, r.count, r.failed);
+        app_toast("Deleted %d of %d items. %d couldn't be deleted and may be open "
+                  "in another app.", r.done, r.count, r.failed);
     if (can_undo && r.done > 0 && r.failed == 0) {   /* docs/notes/file-ops-wording.md: Undo on the Recycle Bin toast */
         app.toast_undo = true;
         bare_wake_in(6.2f);
@@ -774,8 +775,9 @@ static void name_sheet(void) {
     char line[ADDR_MAX * 3 + 80], where[ADDR_MAX * 3];
     bool group = S.kind == SHEET_GROUP;
     if (group) {
-        sheet_title(IC_FOLDER, "Add to New Folder", L.accent);
-        if (S.choose_parent) snprintf(line, sizeof line, "Move %d items. Enter the destination parent folder.", S.count);
+        sheet_title(IC_FOLDER, "Add to new folder", L.accent);
+        if (S.choose_parent) snprintf(line, sizeof line, "Move %d items into a new folder. Enter the parent folder.",
+                                            S.count);
         else {
             u8_from_w(where, sizeof where, S.dir, -1);
             if (S.count == 1) snprintf(line, sizeof line, "Move 1 item into a new folder in %s.", where);
@@ -809,9 +811,9 @@ static void name_sheet(void) {
     }
     bool parent_enter = false;
     if (group && S.choose_parent) {
-        body("Destination parent", L.muted);
+        body("Parent folder", L.muted);
         BareState parent = bare_input(S.parent, sizeof S.parent, .id = BARE_ID("group_parent"), .style = &box,
-                                      .width = BARE_GROW, .caret = L.accent, .label = "Destination parent");
+                                      .width = BARE_GROW, .caret = L.accent, .label = "Parent folder");
         parent_enter = parent.submitted;
         body("New folder name", L.muted);
     }
@@ -886,12 +888,14 @@ static void cloud_sheet(void) {
     char line[300];
     sheet_title(IC_SEARCH, "Search online-only files too?", L.accent);
     snprintf(line, sizeof line, S.cloud == 1
-             ? "1 file in this folder is only online. Searching inside it downloads it from your cloud service first."
-             : "%d files in this folder are only online. Searching inside them downloads them from your cloud service "
+             ? "1 file in this folder is online-only. Searching inside it downloads it from your cloud service first."
+             : "%d files in this folder are online-only. Searching inside them downloads them from your cloud service "
                "first, which can take a while and use disk space.", S.cloud);
     body(line, L.muted);
-    body(S.cloud == 1 ? "It stays downloaded afterwards. Choose Free up space in Explorer to make it online-only again."
-                      : "They stay downloaded afterwards. Choose Free up space in Explorer to make them online-only again.",
+    body(S.cloud == 1 ? "It stays downloaded afterward. Choose Free up space in File Explorer to make it "
+                        "online-only again."
+                      : "They stay downloaded afterward. Choose Free up space in File Explorer to make them "
+                        "online-only again.",
          L.muted);
     bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
         bool cancel = ui_button(BARE_ID("sheet_cancel"), 0, "Cancel", true, false).clicked;

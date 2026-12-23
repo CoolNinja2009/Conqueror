@@ -93,7 +93,7 @@ static int run_core(const wchar_t *exe, const wchar_t *const *argv, int argc, co
         bool create_failed = false;
         proc = plat_launch_helper(&spec, &create_failed);
         ok = proc != NULL;
-        if (!ok) { const char *m = "The program did not start."; tail_add(err_tail, err_cap, &tail_len, m, (int)strlen(m)); }
+        if (!ok) { const char *m = "The program didn't start."; tail_add(err_tail, err_cap, &tail_len, m, (int)strlen(m)); }
     }
     /* Only the child keeps the write ends now: the pipes break when it ends. */
     if (out_w) plat_file_close(out_w);

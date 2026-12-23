@@ -106,7 +106,7 @@ impl Backend for Local {
     async fn rename(&self, from: &str, to: &str) -> Res<()> {
         let to = self.real(to);
         if tokio::fs::symlink_metadata(&to).await.is_ok() {
-            return Err(super::RError::new(proto::E_EXISTS, "An item with this name exists."));
+            return Err(super::RError::new(proto::E_EXISTS, "An item with this name already exists."));
         }
         Ok(tokio::fs::rename(self.real(from), to).await?)
     }

@@ -1497,7 +1497,7 @@ TEST(engine_scripts) {
     CHECK(review_on("miss.yaml"));
     char msg[200] = "";
     CHECK(status_msg("miss.yaml", "miss", msg, sizeof msg) == RULE_STATUS_OFF);
-    CHECK(!strcmp(msg, "The script gone.lua is not in the rules folder."));
+    CHECK(!strcmp(msg, "The script gone.lua isn't in the rules folder."));
     CHECK(!rules_fire("miss.yaml", "miss", RULE_RUN_MANUAL, NULL, 0));
     /* When the script comes (and is reviewed), the rule runs. */
     rules_write("gone.lua", "return 3\n");

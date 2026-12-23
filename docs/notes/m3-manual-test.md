@@ -200,9 +200,9 @@ the system drive: mark steps 7, 8 and 10 as not tested and record that no dispos
     **Expected after typing `Trip ###`:** the Old name column shows `bulk photo 01.txt` through
     `bulk photo 20.txt`; the New name column shows `Trip 001.txt` through `Trip 020.txt` with `.txt` kept as the
     extension; 19 rows have no status and will be renamed; the row whose New name is `Trip 007.txt` (with Name
-    sort, old name `bulk photo 07.txt`) shows status `Something there has this name` because `Trip 007.txt`
+    sort, old name `bulk photo 07.txt`) shows status `An item there already has this name` because `Trip 007.txt`
     already exists outside the selection; the summary reads
-    `19 will be renamed. Some can't be, as marked.`; Rename is enabled. Nothing on disk has changed yet.
+    `19 will be renamed. The marked ones can't be.`; Rename is enabled. Nothing on disk has changed yet.
 
 17. **Rename and verify the result.** Click **Rename**.
 

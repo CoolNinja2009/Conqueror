@@ -473,12 +473,12 @@ void ui_progline_popup(Tab *t) {
         if (subs && h->count - subs)
             snprintf(note, sizeof note, "%s: %d options, %d commands", h->name, h->count - subs, subs);
         else if (subs) snprintf(note, sizeof note, "%s: %d commands", h->name, subs);
-        else snprintf(note, sizeof note, P.word.word[0] == '-' ? "%s: %d options" : "%s: %d options. Type - to see them.",
+        else snprintf(note, sizeof note, P.word.word[0] == '-' ? "%s: %d options" : "%s: %d options. Add - to see them.",
                       h->name, h->count);
     } else if (h && state == HELP_DONE && !h->skipped && P.word.word[0] == '-')
-        snprintf(note, sizeof note, "The help of %s lists no options", h->name);
+        snprintf(note, sizeof note, "%s's help lists no options", h->name);
     char line[400];
-    snprintf(line, sizeof line, "%s%s%s", P.count ? "Tab completes  \xC2\xB7  \xE2\x86\x91\xE2\x86\x93 choose" : "",
+    snprintf(line, sizeof line, "%s%s%s", P.count ? "Tab completes" : "",
              P.count && note[0] ? "  \xC2\xB7  " : "", note);
     if (line[0])
         bare_row(.width = BARE_GROW, .pad = { 2, 12, 2, 12 }, .passthrough = true)

@@ -262,7 +262,7 @@ static Info *info(int i) {
         char a[32] = "", b[32] = "";
         if (lo) node_text(lo, a, sizeof a);
         if (hi) node_text(hi, b, sizeof b);
-        snprintf(in->range, sizeof in->range, "%s to %s", a[0] ? a : "...", b[0] ? b : "...");
+        snprintf(in->range, sizeof in->range, "%s to %s", a[0] ? a : "\xE2\x80\xA6", b[0] ? b : "\xE2\x80\xA6");
     }
     M.mpv_free_node_contents(&n);
     return in;
@@ -428,7 +428,7 @@ static void options_tab(void) {
 static void commands_tab(void) {
     bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
         BareState s = bare_input(O.command, sizeof O.command, .id = BARE_ID("cmd_input"), .width = BARE_GROW, .size = 13, .font = BARE_MONO,
-                                 .placeholder = "Any mpv command, e.g. cycle-values video-rotate 90 180 270 0");
+                                 .placeholder = "Any mpv command, for example cycle-values video-rotate 90 180 270 0");
         if (s.focused) O.typing = true;
         bool run = s.submitted;
         if (chip(BARE_ID("cmd_run"), "Run", true)) run = true;
@@ -499,7 +499,7 @@ void opts_panel(BareVec2 size) {
             tab_button(TAB_OPTIONS, "Options");
             tab_button(TAB_COMMANDS, "Commands");
             tab_button(TAB_KEYS, "Keys");
-            tab_button(TAB_VISUALISER, "Visualiser");
+            tab_button(TAB_VISUALISER, "Visualizer");
             bare_box(.width = BARE_GROW);
             if (chip(BARE_ID("opt_close"), "Close", false)) opts_toggle();
         }

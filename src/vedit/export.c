@@ -21,6 +21,7 @@
 #include "vedit.h"
 #include "ops.h"
 #include "util.h"
+#include "../words.h"
 #include "plat_base.h"
 #include "plat_file.h"
 #include "plat_fileop.h"
@@ -39,20 +40,20 @@ enum { CLEAN_MS = 10000, DELETE_WAIT_MS = 50, WAKE_MS = 250, WINDOW_MS = 5000, L
 
 static const char *const T_FAILED   = "The export failed. No file was made.";
 static const char *const T_STOPPED  = "The export stopped. No file was made.";
-static const char *const T_NO_SPACE = "The export failed. The disk does not have enough free space. No file was made.";
-static const char *const T_FOLDER   = "The export failed. Conqueror can not write to this folder. No file was made.";
-static const char *const T_CHECK    = "The export failed. The new video did not pass the check. No file was made.";
+static const char *const T_NO_SPACE = "The export failed. The disk doesn't have enough free space. No file was made.";
+static const char *const T_FOLDER   = "The export failed. Couldn't write to this folder. No file was made.";
+static const char *const T_CHECK    = "The export failed. The new video didn't pass the check. No file was made.";
 static const char *const T_KILLED   = "The export failed. ffmpeg stopped. No file was made.";
 static const char *const T_KEPT     = "The export stopped. Conqueror removes a temporary file at the next start.";
 static const char *const T_KEPT_ADD = " Conqueror removes a temporary file at the next start.";
 static const char *const T_CHANGED  = "The video changed on disk. Open it again with :edit.";
-static const char *const T_JOURNAL  = "The export failed. Conqueror could not write its recovery file. No file was made.";
+static const char *const T_JOURNAL  = "The export failed. Couldn't write the recovery file. No file was made.";
 static const char *const T_NO_OUT   = "The export failed. No file was made. ffmpeg made no output.";
-static const char *const T_NO_START = "The export failed. No file was made. ffmpeg did not start.";
-static const char *const T_MOVE     = "The export failed. Conqueror could not move the new video to its folder.";
+static const char *const T_NO_START = "The export failed. No file was made. ffmpeg didn't start.";
+static const char *const T_MOVE     = "The export failed. Couldn't move the new video to its folder.";
 static const char *const T_NO_NAME  = "The export failed. No free name was found.";
-static const char *const T_FELL     = "Conqueror could not put the original in the Recycle Bin. The new video is saved as %s.";
-static const char *const T_FELL_PUT = "Conqueror could not put the new video at the path of the original. The new video is saved as %s.";
+static const char *const T_FELL     = "Couldn't move the original to the " W_BIN ". The new video is saved as %s.";
+static const char *const T_FELL_PUT = "Couldn't move the new video to the path of the original. The new video is saved as %s.";
 static const char *const T_BACK     = " The original is back at its path.";
 static const char *const T_LEFT_BIN = " The original is in the Recycle Bin. The new video stays in the hidden folder %s. Conqueror moves it to its folder at the next start.";
 static const char *const T_LEFT_DEL = " The original was too large for the Recycle Bin, and it was deleted. The new video stays in the hidden folder %s. Conqueror moves it to its folder at the next start.";
@@ -449,7 +450,7 @@ static VeditExportState export_core(const VeditPlan *p, const VeditExportOptions
         PlatErr e = plat_last_error();
         if (e == PLAT_ERR_ACCESS_DENIED || e == PLAT_ERR_WRITE_PROTECT) set_err(r, T_FOLDER);
         else if (e == PLAT_ERR_DISK_FULL || e == PLAT_ERR_HANDLE_DISK_FULL) set_err(r, T_NO_SPACE);
-        else set_err(r, "The export failed. Conqueror could not make a temporary folder next to the new video.");
+        else set_err(r, "The export failed. Couldn't create a temporary folder next to the new video.");
         goto fail;
     }
     plat_set_attrs(dir_api, PLAT_ATTR_HIDDEN);
@@ -465,7 +466,7 @@ static VeditExportState export_core(const VeditPlan *p, const VeditExportOptions
         if (!ok) {
             if (e == PLAT_ERR_DISK_FULL || e == PLAT_ERR_HANDLE_DISK_FULL) set_err(r, T_NO_SPACE);
             else if (e == PLAT_ERR_ACCESS_DENIED) set_err(r, T_FOLDER);
-            else set_err(r, "The export failed. Conqueror could not write the list of parts.");
+            else set_err(r, "The export failed. Couldn't write the list of parts.");
             goto fail;
         }
     }

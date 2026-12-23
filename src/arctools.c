@@ -819,7 +819,7 @@ bool arc_vault_get(int index, wchar_t *buf, int cap) {
 bool arc_vault_label(int index, char *out, int cap) {
     if (index < 0 || index >= g_vault_n || !out || cap <= 0) return false;
     size_t len = wcslen(g_vault[index]);
-    snprintf(out, (size_t)cap, "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2 (%u chars)",
+    snprintf(out, (size_t)cap, "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2 (%u characters)",
              (unsigned)len);
     return true;
 }

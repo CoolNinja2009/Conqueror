@@ -7,6 +7,8 @@ or folder and the plural form for more than one. Sentence case, plain words, no 
 next when something fails. Conflict sheets, transfer-panel failure rows and Undo reuse
 `docs/notes/file-ops-wording.md`; drag/drop, rename and split-view strings reuse `docs/notes/m3-wording.md`.
 
+The rules for all areas are in `docs/notes/product-voice.md`.
+
 ## Archive manager
 
 ### Commands and quick actions
@@ -106,7 +108,7 @@ Sheet validation and failure messages:
 | Password and Confirm password differ | `Passwords don't match` | `Enter the same password in both fields.` | Keep editing |
 | An option is not supported by the format | `Option not available` | `{option} isn't available for {format}. Choose another value or format.` | Keep editing |
 | Output name is already taken | `Archive already exists` | `{destination} already has {output}. Choose another name, or replace it. The new archive is checked before the old one is replaced.` | Replace, Cancel |
-| Destination is missing or can't be written | `Choose another destination` | `{destination} isn't available or you can't write there. Pick another folder, then try again.` | Change folder, Cancel |
+| Destination is missing or can't be written | `Choose another destination` | `{destination} isn't available or you can't write there. Choose another folder, then try again.` | Change folder, Cancel |
 | Not enough free space | `Not enough space` | `There isn't enough free space in {destination} for {output}. Free some space or choose another folder, then try again.` | Retry, Cancel |
 | A selected item moved or changed before compression started | `Some items changed` | `{name} moved or changed before compression started. Refresh the folder and select the items again.` | Refresh, Cancel |
 
@@ -136,7 +138,7 @@ are blank each time a preset is loaded.
 | Extract all… | `Extract all` | `Extract all {count} entries from {archive}.` | `Destination` (the archive's folder plus its name without the extension); Change folder…, Extract, Cancel |
 | Extract selected… | `Extract selected` | `Extract {count} selected items from {archive}.` (`Extract 1 selected item from {archive}.`) | The same |
 | Help under the field | | `Entries are extracted into this folder. It is made if it doesn't exist. You choose what happens to names that are already there.` | |
-| The destination can't be used | | `{destination} isn't available or you can't write there. Pick another folder, then try again.` | |
+| The destination can't be used | | `{destination} isn't available or you can't write there. Choose another folder, then try again.` | |
 
 Extract selected writes the selected items without the folders above them in the archive. Selecting `docs` in
 `sample.zip\src` makes `{destination}\docs`, not `{destination}\src\docs`.
@@ -157,7 +159,7 @@ for the files, then gives it those files. The drag always copies.
 
 | When | Title | Body | Buttons |
 | --- | --- | --- | --- |
-| ConquerorArc.exe or 7z.dll is missing | `Archive engine missing` | `The 7-Zip engine isn't installed with this copy of Conqueror. Install Conqueror again, then try again.` | Retry, Close |
+| ConquerorArc.exe or 7z.dll is missing | `Archive engine missing` | `7-Zip is missing from this copy of Conqueror. Install Conqueror again.` | Retry, Close |
 | The worker stopped while it listed the archive | `Can't open this archive` | `7-Zip stopped while reading {archive}. Try again.` | Retry, Close |
 | The address goes to a folder that the archive doesn't have | `This folder isn't in the archive` | `It may have been renamed or deleted in {archive}.` | Go up, Close |
 | A disk-only command from the palette in an archive tab | (toast) | `This action isn't available in archives. Extract the files first.` | |
@@ -203,7 +205,7 @@ continue to extract. The summary follows the extraction:
 | When | Title | Body | Buttons |
 | --- | --- | --- | --- |
 | One entry was refused | `One entry was skipped` | `One entry in {archive} could write outside {destination} or uses a name Windows doesn't allow. It was skipped. Review the transfer panel.` | View details, Dismiss |
-| Several entries were refused | `Some entries were skipped` | `{count} entries in {archive} could write outside {destination} or use names Windows doesn't allow. They were skipped. Other entries were extracted. Review the transfer panel.` | View details, Dismiss |
+| Several entries were refused | `Some entries were skipped` | `{count} entries in {archive} could write outside {destination} or use names Windows doesn't allow. They were skipped and the others were extracted. Review the transfer panel.` | View details, Dismiss |
 | A link entry is refused | `Link skipped` | `{entry}: skipped because {reason}. Other entries were extracted.` | View details, Dismiss |
 
 Per-entry lines in the transfer panel:
@@ -234,7 +236,7 @@ could write outside {destination} or uses a name Windows doesn't allow.` and but
 | Extraction complete, one entry | `Extraction complete` (toast) | `Extracted {name} to {destination}.` | Open destination, Dismiss |
 | Extraction complete, many entries | `Extraction complete` (toast) | `Extracted {count} entries to {destination}.` | Open destination, Dismiss |
 | Extraction canceled before any entry | `Extraction canceled` (toast) | `No entries were extracted.` | Dismiss |
-| Extraction canceled after some entries | `Extraction canceled` (toast) | `{done} entries were extracted before cancellation. Review the transfer panel.` | View details, Dismiss |
+| Extraction canceled after some entries | `Extraction canceled` (toast) | `{done} entries were extracted before you canceled. Review the transfer panel.` | View details, Dismiss |
 | Extraction failed for some entries | `Extraction finished with problems` (toast) | `{done} entries extracted, {failed} failed and {skipped} skipped. Review the transfer panel before using the extracted files.` | View details, Dismiss |
 
 Explain the conflict choices in the sheet, next to the buttons:
@@ -260,17 +262,17 @@ next to the old one, tests it with the same password, and then replaces the old 
 | The new name is taken | | `An item named "{name}" is already here. Choose another name.` | Under the field |
 | Delete one entry (Del) | `Delete "{entry}"?` | `This removes "{entry}" from "{archive}".` (a folder: `This removes the folder "{entry}" and everything in it from "{archive}".`) | Delete, Cancel |
 | Delete several entries | `Delete {count} entries?` | `This removes {count} entries from "{archive}". A folder is removed with everything in it.` | Delete, Cancel |
-| Under each Delete question | | `Entries deleted from an archive don't go to the Recycle Bin. You can't undo this.` | |
+| Under each Delete question | | `Entries deleted from an archive don't go to the Recycle Bin. You cannot undo this.` | |
 | Added items have names that are taken | `Name already in use` | `"{archive}" already has "{name}" in this folder.` (several: `"{archive}" already has {count} of these names in this folder.`) | Replace, Skip, Cancel |
-| Notes under that question | | `Replace puts the new item in place of the entry. A folder is merged: entries that aren't in the new folder stay.` and, when some names are free, `Skip adds only the items whose names are free.` | |
+| Notes under that question | | `Replace puts the new item in place of the entry. A folder is merged, so entries that aren't in the new folder stay.` and, when some names are free, `Skip adds only the items whose names are free.` | |
 
 Toasts and transfer panel outcomes:
 
 | When | Title | Text |
 | --- | --- | --- |
-| The change is done (toast) | | `Archive updated. Updated "{archive}" in {folder}.` |
+| The change is done (toast) | | `Updated "{archive}" in {folder}.` |
 | The change is canceled | `Update canceled` | `The original archive was not changed.` |
-| The archive changed on disk after Conqueror read it | `The archive changed` | `"{archive}" changed after Conqueror read it, so nothing was changed. Conqueror read it again. Try again.` |
+| The archive changed on disk after Conqueror read it | `The archive changed` | `"{archive}" changed after it was opened, so nothing was updated. Try again.` |
 | The archive has errors | `Can't change this archive` | `"{archive}" has errors, so it can't be changed safely. Extract the files, then compress them into a new archive.` |
 | A new name isn't allowed in the archive | `Name not allowed` | `A name isn't allowed in an archive. The archive was not changed. Choose another name.` |
 | A rename goes onto a name that is taken | `Name already in use` | `"{archive}" already has an item with that name in this folder. The archive was not changed. Choose another name.` |
@@ -312,9 +314,9 @@ strings, choosing the row that matches the format and action:
 | Format and action | Explanation |
 | --- | --- |
 | RAR: create or compress | `Can't create a RAR archive. Conqueror can open and extract RAR files. Choose ZIP or 7z instead.` |
-| RAR: add, rename or delete entries | `Can't change a RAR archive. RAR archives are read-only here. Extract the files, then compress them into a new 7z or ZIP archive.` |
+| RAR: add, rename or delete entries | `RAR archives are read-only. Extract the files, then compress them into a new 7z or ZIP archive.` |
 | RAR: encryption or file-name encryption | `Can't encrypt a RAR archive here. RAR archives are read-only. Extract the files and make a new 7z or ZIP archive if you need encryption.` |
-| tar.gz: add, rename or delete entries | `tar.gz archives are created and extracted, not edited in place. Extract the files, change them, then compress them again.` |
+| tar.gz: add, rename or delete entries | `tar.gz archives can't be edited. Extract the files, change them, then compress them again.` |
 | tar.gz: encryption | `tar.gz doesn't support encryption. Choose 7z or ZIP to add a password.` |
 | tar.gz: hide file names | `tar.gz can't hide file names. Choose 7z to encrypt file names.` |
 | tar.gz: solid mode | `Solid mode isn't available for tar.gz. Choose 7z to compress files together.` |
@@ -357,7 +359,7 @@ Stage names in the job panel use the progressive forms above. When the job finis
 | Verification failed | `Couldn't verify the archive` | `The new archive didn't pass verification, so the original was kept. Try again, and check that the drive isn't full or failing.` | Retry, Dismiss |
 | 7-Zip worker stopped unexpectedly | `Compression stopped unexpectedly` | `7-Zip stopped while {verb} {archive}. The original archive was kept and incomplete files were removed. Try again.` | Retry, Dismiss |
 | Password wrong during extraction | `Wrong password` | The same prompt as "Wrong password during extraction or testing" above. | Try again, Cancel |
-| Extraction canceled with partial results | `Extraction canceled` | `{done} entries were extracted before cancellation. Review the transfer panel.` | View details, Dismiss |
+| Extraction canceled with partial results | `Extraction canceled` | `{done} entries were extracted before you canceled. Review the transfer panel.` | View details, Dismiss |
 
 If the user cancels during verification or saving, preserve the original archive and say `The original archive was
 not changed.` If publication is interrupted, keep the sibling temporary file long enough to offer `Try again` or
@@ -370,7 +372,7 @@ Settings > Appearance:
 | Control | Choices | Help text |
 | --- | --- | --- |
 | `Motion` | `Follow Windows`, `Full`, `Reduced` | Follow Windows: `Follow Windows uses Animation effects in Windows Settings > Accessibility > Visual effects.` Full: `Full: panels, menus and indicators move, whatever Windows' setting is.` Reduced: `Reduced: panels, menus and indicators change at once, without movement.` |
-| `Glass` (Liquid glass group) | `Frosted`, `Clear`, `Opaque` | Opaque: `Opaque: solid surfaces. The desktop doesn't show through, and Conqueror doesn't read it.` In Normal: `Only used by the Liquid style.` |
+| `Glass` (Liquid glass group) | `Frosted`, `Clear`, `Opaque` | Opaque: `Opaque: solid surfaces, so the desktop doesn't show through and Conqueror doesn't read it.` In Normal: `Only used by the Liquid style.` |
 
 The saved values are `motion` = `system`, `full` or `reduced`, and `glass` = `frosted`, `clear` or `opaque`.
 
@@ -425,7 +427,7 @@ Exact size: {bytes} bytes
 {files} files, {folders} folders
 Calculation time: {duration}
 Calculated just now.
-Counts every listed file inside; a file with several hard links counts once for each name. Junction and symlink folders aren't followed or counted.
+Counts every listed file inside. A file with several hard links counts once for each name. Junction and symlink folders aren't followed or counted.
 ```
 
 Complete folder (cached result):
@@ -437,7 +439,7 @@ Exact size: {bytes} bytes
 {files} files, {folders} folders
 Calculation time: {duration}
 Cached result. Choose Recalculate to update it.
-Counts every listed file inside; a file with several hard links counts once for each name. Junction and symlink folders aren't followed or counted.
+Counts every listed file inside. A file with several hard links counts once for each name. Junction and symlink folders aren't followed or counted.
 ```
 
 While recalculating a cached result, replace the state line with `Recalculating…` and keep the previous exact
@@ -472,11 +474,11 @@ The first three reasons below are "not calculated"; the rest are "unavailable".
 | Cause | `{reason}` |
 | --- | --- |
 | Automatic calculation is off and there is no cached total | `Automatic size calculation is off. Choose Calculate now to measure this folder.` |
-| Network, removable drive or cloud location that hasn't been calculated | `This location is calculated only when you ask. Choose Calculate now to measure this folder.` |
+| Network, removable drive or cloud location that hasn't been calculated | `Sizes here are calculated only when you ask. Choose Calculate now to measure this folder.` |
 | The folder changed since it was cached and automatic calculation is off | `This folder changed since its size was calculated. Choose Calculate now or Recalculate.` |
 | Access denied | `You don't have permission to read this folder. Ask for access, then choose Calculate now.` |
 | Offline or disconnected location | `This location is offline or disconnected. Reconnect it, then choose Calculate now.` |
-| Folder no longer exists | `This folder is no longer available. Refresh the folder to see what is there now.` |
+| Folder no longer exists | `This folder is no longer available. Refresh to see what's there.` |
 
 For an empty complete folder, the tooltip uses the complete template with `0 KB`, `Exact size: 0 bytes` and
 `0 files, 0 folders`. Use `1 file` and `1 folder` for singular counts. `{duration}` is the measured calculation
@@ -500,7 +502,7 @@ anchored and the keyboard focus where it was.
 
 | Where it appears | Label | Help text | Choices |
 | --- | --- | --- | --- |
-| More menu, Settings, command palette | `Calculate folder sizes automatically` | `Measure folders in the background while you browse so their sizes appear in the Size column and on tiles. Turn this off to calculate only when you choose Calculate now. Network, removable and cloud folders are never scanned automatically.` | On, Off (default On) |
+| More menu, Settings, command palette | `Calculate folder sizes automatically` | `Measures folders as you browse, but never scans network, removable or cloud folders automatically.` | On, Off (default On) |
 
 When this setting is Off:
 

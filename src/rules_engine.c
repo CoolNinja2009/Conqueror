@@ -876,7 +876,7 @@ static void pending_clear(Thread *t) {
 
 static void watch_failed(Thread *t, int k) {
     for (int i = 0; i < t->nft; i++)
-        if (t->ft[i].watch == k) set_rule_msg(t->set, t->ft[i].rule, "Conqueror can't watch this folder now.");
+        if (t->ft[i].watch == k) set_rule_msg(t->set, t->ft[i].rule, "Couldn't watch this folder.");
 }
 
 static void rebuild(Thread *t, EngSet *es, uint64_t version) {
@@ -1993,10 +1993,10 @@ RuleStatus rules_status(const RuleSet *set, int i, char *msg, int cap) {
     else if (!r->enabled) s = RULE_STATUS_OFF;
     else if (ss == SCRIPTS_MISSING) {
         s = RULE_STATUS_OFF;
-        snprintf(smsg, sizeof smsg, "The script %s is not in the rules folder.", script);
+        snprintf(smsg, sizeof smsg, "The script %s isn't in the rules folder.", script);
     } else if (ss == SCRIPTS_UNREAD) {
         s = RULE_STATUS_OFF;
-        snprintf(smsg, sizeof smsg, "Conqueror can't read the script %s now.", script);
+        snprintf(smsg, sizeof smsg, "Couldn't read the script %s.", script);
     } else if (ss == SCRIPTS_REVIEW) s = RULE_STATUS_NEEDS_REVIEW;
     else if ((st && st->paused) || all_paused()) s = RULE_STATUS_PAUSED;
     else {

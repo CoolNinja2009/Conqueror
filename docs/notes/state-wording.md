@@ -2,6 +2,8 @@
 
 Use these strings in Liquid and Normal. Replace `{path}` with the displayed path. Clear actions affect Conqueror's per-user state only. Do not describe a cache clear as clearing pins, saved views, or watch history.
 
+The rules for all areas are in `docs/notes/product-voice.md`.
+
 ## Exact wording
 
 | Where | Title or label | Body or help text | Buttons |
@@ -17,8 +19,8 @@ Use these strings in Liquid and Normal. Replace `{path}` with the displayed path
 | Pinned folder context menu | Replace… | Put a different folder in the place of this shortcut. The folders stay where they are. | Replace… |
 | Pin replace success toast | Folder replaced | Replaced `{old}` with `{new}` in the sidebar. | Dismiss |
 | Pin success toast | Folder pinned | Added `{path}` to the sidebar. | Dismiss |
-| Unpin success toast | Folder unpinned | Removed `{path}` from the sidebar. The folder was not changed. | Dismiss |
-| Damaged settings notice, shown once | Settings were reset | Conqueror could not read its saved settings and started a fresh settings file. Your files were not changed. Review your preferences, pins, and tabs. | Open settings, Dismiss |
+| Unpin success toast | Folder unpinned | Removed `{path}` from the sidebar. The folder wasn't changed. | Dismiss |
+| Damaged settings notice, shown once | Settings were reset | Couldn't read your saved settings, so Conqueror started new ones. Your files weren't changed, and the old settings file is kept as {file}. | Open settings, Dismiss |
 | Restored tab with a missing folder | Folder not found | This tab's folder, `{path}`, is no longer available. Check the path or choose another folder. Your other tabs remain open. | Retry, Choose folder, Close tab |
 
 ### Clear controls
@@ -27,12 +29,12 @@ Each Clear button opens the confirmation shown below. After completion, show the
 
 | Control | Help text, including what is kept | Confirmation title and body | Buttons | Success text |
 | --- | --- | --- | --- | --- |
-| Clear recent locations | Remove Conqueror's recent locations. Keep pinned folders, saved views, open tabs, and playback history. | **Clear recent locations?** Conqueror's recent locations will be removed. Pinned folders and open tabs will stay. | Clear, Cancel | Recent locations cleared. |
-| Clear searches | Remove recent search queries. Keep pinned searches, pinned folders, saved views, and playback history. | **Clear searches?** Recent search queries will be removed. Pinned searches will stay. | Clear, Cancel | Searches cleared. |
-| Clear closed tabs | Remove the list used by Ctrl+Shift+T. Keep open tabs, the previous-session preference, pins, and saved views. | **Clear closed tabs?** You will not be able to reopen tabs from the closed-tab list. Open tabs will stay. | Clear, Cancel | Closed tabs cleared. |
-| Clear command history | Remove previously entered commands. Keep folders, tabs, searches, and saved views. | **Clear command history?** Previously entered commands will be removed. Your folders and tabs will stay. | Clear, Cancel | Command history cleared. |
-| Clear playback history | Remove saved video positions and watched status. Keep thumbnails, pins, saved views, and files. | **Clear playback history?** Saved positions and watched status will be removed. Video files and thumbnails will stay. | Clear, Cancel | Playback history cleared. |
-| Clear thumbnails | Remove cached poster and image thumbnails. Keep playback history, pins, saved views, and files. | **Clear thumbnails?** Cached thumbnails will be removed and created again as needed. Playback history and files will stay. | Clear, Cancel | Thumbnails cleared. |
+| Clear recent locations | Removes recent locations but keeps pinned folders. | **Clear recent locations?** Removes all recent locations. Pinned folders and open tabs stay. | Clear, Cancel | Recent locations cleared. |
+| Clear searches | Removes recent searches but keeps pinned searches. | **Clear searches?** Removes all recent searches. Pinned searches stay. | Clear, Cancel | Searches cleared. |
+| Clear closed tabs | Removes the Ctrl+Shift+T list but keeps open tabs. | **Clear closed tabs?** Removes the closed-tab list, so you can't reopen those tabs. Open tabs stay. | Clear, Cancel | Closed tabs cleared. |
+| Clear command history | Removes all entered commands. Your folders and tabs stay. | **Clear command history?** Removes all entered commands. Your folders and tabs stay. | Clear, Cancel | Command history cleared. |
+| Clear playback history | Removes video positions and watched status but keeps video files. | **Clear playback history?** Removes saved positions and watched status. Video files and thumbnails stay. | Clear, Cancel | Playback history cleared. |
+| Clear thumbnails | Removes saved video lengths and posters but keeps playback history. | **Clear thumbnails?** Removes saved video lengths and posters. They're read again when shown. | Clear, Cancel | Thumbnails cleared. |
 
 ## Manual test for S2 to S4
 

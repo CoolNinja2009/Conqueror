@@ -210,7 +210,7 @@ TEST(sandbox) {
     expect_fail("error('stop here')", NULL, "test.lua:1: stop here", true);
     /* An error that is not text: its __tostring does not run outside protected mode. */
     expect_fail("error(setmetatable({}, { __tostring = function() while true do end end }))", NULL,
-                "The script stopped with an error that is not text.", true);
+                "The script stopped with an error that isn't text.", true);
 
     size_t big = SCRIPT_FILE_MAX + 100;
     char *text = malloc(big + 1);
@@ -410,7 +410,7 @@ TEST(calls) {
     expect_fail("conqueror.move({ {} }, 'C:\\\\x')", NULL, "must be a path", false);
     expect_fail("conqueror.run('move', 5)", NULL, "The items must be", false);
     expect_fail("conqueror.run('move', nil, {})", NULL, "Word 1 of the command must be text", false);
-    expect_fail("conqueror.run('')", NULL, "The command name is not valid.", false);
+    expect_fail("conqueror.run('')", NULL, "The command name isn't valid.", false);
     fx_end();
 }
 

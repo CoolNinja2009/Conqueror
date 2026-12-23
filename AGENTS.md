@@ -15,3 +15,5 @@ Build the Conqueror target after changes. For visual changes, inspect a Bare cap
 ## Working with other assistants
 
 Several assistants share this repository. Take tasks only from TASKS.md, stay inside the files your task names, and log what you did in HANDOFF.md. UI work and complex Windows or file-handling work belong to claude; deepseek takes tests, core code and tools that a task names. Each assistant's full instructions are in `docs/agents/` (`deepseek.md`, `gemini.md`, `freebuff.md`, `chatgpt.md`).
+
+Do not name an assistant in a commit message. Do not add a trailer or a line that names one, such as a "Co-Authored-By" line of an assistant or a "Generated with" line.

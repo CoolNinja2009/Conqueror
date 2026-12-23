@@ -53,7 +53,7 @@ impl Server {
             .unwrap()
             .get(&id)
             .cloned()
-            .ok_or_else(|| RError::new(proto::E_NO_LOCATION, "The location is not open."))
+            .ok_or_else(|| RError::new(proto::E_NO_LOCATION, "The location isn't open."))
     }
 
     async fn open(&self, url: &str) -> Reply {
@@ -379,7 +379,7 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Send + 'static>(stream: S, test_r
             Request::Cancel { target } => {
                 if let Some(h) = srv.running.lock().unwrap().remove(&target) {
                     h.abort();
-                    send(&out, target, error(RError::new(proto::E_CANCELLED, "Cancelled."))).await;
+                    send(&out, target, error(RError::new(proto::E_CANCELLED, "Canceled."))).await;
                 }
                 send(&out, id, Reply::Ok).await;
             }

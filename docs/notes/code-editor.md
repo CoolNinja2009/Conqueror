@@ -55,7 +55,7 @@ A NUL character after the decode gives the hex view. The editor has no UTF-32.
 
 The editor makes a document editable only when the decode is lossless. The loader decodes the bytes, encodes
 the text again with the same code that the save uses, and compares the bytes. If they differ, the document is
-read-only with "the editor cannot keep the bytes of this file unchanged". Thus a load and a save with no change
+read-only with "the editor can't keep the bytes of this file unchanged". Thus a load and a save with no change
 give the same bytes. A lone surrogate in UTF-16 and an odd byte count give this result too.
 
 The ANSI code page is the code page of the computer (`GetACP`). The same file can be ANSI on one computer and
@@ -329,23 +329,23 @@ These strings follow the rules of `docs/notes/m10-wording.md`.
 | Panel, one skipped file | `1 file was skipped (binary, large, not UTF-8 or online-only).` |
 | Panel, slow lines | `The pattern was too slow in {count} lines. These lines have no results.` |
 | Panel, stopped | `The search stopped.` |
-| Panel, folder not found | `"{folder}" is not a folder.` |
-| Panel, no folder | `Type the folder to search.` |
+| Panel, folder not found | `"{folder}" isn't a folder.` |
+| Panel, no folder | `Enter the folder to search.` |
 | `:coder folder` with a word that is not a folder | `Name a folder to search.` |
 | Review sheet | `Find: {query}`, `Replace with: {text}`, the list `Files`, the rows `Before` and `After` |
 | Result sheet, while it runs | `Replacing in {files} files`, `{done} of {files} files are done.`, `Stop` |
 | Result sheet, at the end | `Replaced {matches} matches in {files} files.`, `{count} files were skipped.`, `{count} files failed.`, `The replace stopped before the end.`, `Close` |
-| Result rows (more) | `Waiting`, `Not changed: the replace stopped`, `Failed: there is not enough memory` |
-| Replace did not start (toast) | `The replace did not start: {reason}.` |
-| Picker field | `Type a part of the name` |
+| Result rows (more) | `Waiting`, `Not changed: the replace stopped`, `Failed: there isn't enough memory` |
+| Replace did not start (toast) | `The replace didn't start: {reason}.` |
+| Picker field | `Enter part of the name` |
 | Picker, nothing found | `Nothing matches` |
 | Picker, names for screen readers | `Go to symbol`, `Symbols of "{name}"`, `Symbols` |
 | Hex view buttons | `Previous`, `Next`, `Go` |
 | Hex view field | `Offset (hexadecimal)` |
 | Hex view range | `Bytes {from} to {to} of {size}` (hexadecimal offsets) |
 | Hex view, empty file | `The file is empty.` |
-| Hex view, bad offset | `Type the offset as a hexadecimal number, for example 1f400.` |
-| Hex view, read error in a row | `The bytes here could not be read.` |
+| Hex view, bad offset | `Enter the offset as a hexadecimal number, for example 1f400.` |
+| Hex view, read error in a row | `Couldn't read these bytes.` |
 | Status line, hex view | `Hex view`, `{size}`, `Read-only` |
 
 ## Not in this task

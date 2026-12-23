@@ -151,7 +151,7 @@ that has many cases. A script changes files only through commands. It has no oth
 - A script file needs review in the same cases as a rules file: it is new and Conqueror did not make it, it has
   a Zone.Identifier stream with `ZoneId` 3 or more, it was imported, or an extraction replaced it.
 - A rule whose script needs review has the state Needs review and does not run. A rule whose script is not in the
-  folder is Off with "The script sort.lua is not in the rules folder."
+  folder is Off with "The script sort.lua isn't in the rules folder."
 - The review sheet shows the text of the script and the rules that use it. It warns that a script is a program.
   Turn on approves only the text that the sheet shows. If the file changes, the script stays off.
 - A script runs from the bytes that the review checked, not from the file at the time of the run.
@@ -215,13 +215,13 @@ the run log has a `failed` row and no sheet opens.
 ### New texts in the run log
 
 - "The script sort.lua stopped: <reason>", for an error or a limit.
-- "The script sort.lua did not stop in time."
+- "The script sort.lua didn't stop in time."
 - "The script sort.lua can't start."
-- "The script did not run a command in the check." (a line of the dry run)
+- "The script didn't run a command in the check." (a line of the dry run)
 - "N of M failed: <reason>" for a run with failed steps. A move into the same folder is skipped. A folder moved
   into itself fails with "A folder can't go inside itself."
 - The log lines of a script are items with the result `done`. A failed script has one item "script sort.lua".
-- "Conqueror can't read this file now. It uses the last version that it read." for a rules file or script that
+- "Can't read this file. The last version still applies." for a rules file or script that
   is locked. The rules stay on.
 
 ## The Rules sheet
@@ -229,13 +229,13 @@ the run log has a `failed` row and no sheet opens.
 `:rules show` opens the Rules sheet. It has two tabs.
 
 - **Rules.** Each rule has a name, its file, its trigger in words and a state: On, Paused, Off, Needs review,
-  Has errors, Waits for downloads or Waits for the network. The buttons of a row are Pause or Resume, Review and
+  Has errors, Waiting for downloads or Waiting for the network. The buttons of a row are Pause or Resume, Review and
   Run now. The buttons of the sheet are Pause all (or Resume all), Open folder and Reload. The errors of a rule
   show under it.
 - **Run log.** Each row has the time, the rule, the trigger and the result ("Moved 3 items", "2 of 5 failed",
   "Not run: you chose Don't run"). A row opens its items.
 
-A hotkey that another program uses gives the message "Another program uses this hotkey." in a toast and in the
+A hotkey that another program uses gives the message "Another app uses this hotkey." in a toast and in the
 row of the rule. Pause, Pause all and Reload remove the hotkeys, and Resume sets them again.
 
 ## Commands

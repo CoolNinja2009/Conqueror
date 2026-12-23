@@ -286,7 +286,7 @@ static void answered(Tab *t, int64_t id, int r) {
             bare_window_close();
         } else {
             p->replace[0] = 0;
-            if (r == 2) p->error = "Another program uses this file. Close it there, or choose a different name.";
+            if (r == 2) p->error = "Another app is using this file. Close it there, or choose a different name.";
         }
     } else if (r == 1) picker_replace(t);
     else if (r == 2) p->replace[0] = 0;

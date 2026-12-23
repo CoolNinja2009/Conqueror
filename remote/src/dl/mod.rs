@@ -434,7 +434,7 @@ impl Dl {
         }
         let dir = Path::new(&folder);
         if !dir.is_absolute() || !dir.is_dir() {
-            return err(proto::E_INVALID, "The download folder does not exist.");
+            return err(proto::E_INVALID, "The download folder doesn't exist.");
         }
         if !local_torrent(&url) {
             match url::Url::parse(url.strip_prefix("ytdlp:").unwrap_or(&url)) {

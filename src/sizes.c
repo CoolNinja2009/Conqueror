@@ -975,12 +975,12 @@ static const char *reason_of(SizeWhy why) {
     switch (why) {
     case SIZE_WHY_AUTO_OFF: return "Automatic size calculation is off. Choose Calculate now to measure this folder.";
     case SIZE_WHY_ON_DEMAND:
-        return "This location is calculated only when you ask. Choose Calculate now to measure this folder.";
+        return "Sizes here are calculated only when you ask. Choose Calculate now to measure this folder.";
     case SIZE_WHY_CHANGED:
         return "This folder changed since its size was calculated. Choose Calculate now or Recalculate.";
     case SIZE_WHY_DENIED: return "You don't have permission to read this folder. Ask for access, then choose Calculate now.";
     case SIZE_WHY_OFFLINE: return "This location is offline or disconnected. Reconnect it, then choose Calculate now.";
-    case SIZE_WHY_GONE: return "This folder is no longer available. Refresh the folder to see what is there now.";
+    case SIZE_WHY_GONE: return "This folder is no longer available. Refresh to see what's there.";
     default: return "";
     }
 }
@@ -1013,7 +1013,7 @@ void sizes_tooltip_text(const char *folder, const SizeInfo *s, char *out, int ca
     else
         snprintf(out, (size_t)cap,
                  "%s\n%s\nExact size: %s bytes\n%s %s, %s %s\nCalculation time: %s\n%s%s\nCounts every listed file "
-                 "inside; a file with several hard links counts once for each name. " W_LINK_FOLDERS " "
+                 "inside. A file with several hard links counts once for each name. " W_LINK_FOLDERS " "
                  "aren't followed or counted.",
                  folder, size, bytes, files, s->files == 1 ? "file" : "files", folders,
                  s->folders == 1 ? "folder" : "folders", took, state, off);

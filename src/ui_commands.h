@@ -72,6 +72,8 @@ typedef enum UiCmd {
     UC_QUICK, UC_META, UC_IMAGE_CONVERT, UC_IMAGE_RESIZE,
     /* the terminal pane and file hashes (ui_term.c, ui_hashes.c) */
     UC_TERM_PANE, UC_HASH,
+    /* the "What you are" item of the status line (ui_persona.c) */
+    UC_WHOAMI,
     /* safety and recovery (ui_safety.c) */
     UC_IN_USE, UC_VERSIONS, UC_RECYCLE, UC_RECYCLE_RESTORE, UC_RECYCLE_PURGE, UC_RECYCLE_EMPTY, UC_KEEP, UC_FREE,
     /* workspaces, plugins and portable mode (ui_workspace.c, ui_plugins.c; docs/plans/m14-workspaces.md) */

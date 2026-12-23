@@ -155,7 +155,7 @@ static void choose(Tab *t, wchar_t *path) {
                 p->error = "Check the folder path and permissions."; return;
             }
         } else if ((attrs & PLAT_ATTR_DIRECTORY) || ((attrs & PLAT_ATTR_READONLY) && (p->options & PO_NO_READONLY))) {
-            p->error = "Choose a different name. This item cannot be replaced."; return;
+            p->error = "Choose a different name. This item can't be replaced."; return;
         } else if ((p->options & PO_OVERWRITE) && wcscmp(p->replace, path)) {
             if (p->pipe) { picker_pipe_overwrite(t, path); return; }
             wcscpy(p->replace, path);
@@ -210,7 +210,7 @@ void picker_accept(Tab *t) {
             const FsEntry *e = tab_at(t, i);
             if (!tab_selected(t, e->id)) continue;
             tab_entry_path(t, e, path, ADDR_MAX);
-            if (!path[0]) { p->error = "Cannot resolve this item."; break; }
+            if (!path[0]) { p->error = "Couldn't find this item on the disk."; break; }
             if (t->sel.count == 1) { free(all); choose(t, path); return; }
             uint32_t a = plat_attrs(path);
             if (a == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY) != (p->mode != PICK_FOLDER)) {

@@ -87,7 +87,7 @@ static void apply_spec(const char *spec) {
     int done = 0;
     for (int i = 0; i < S.n; i++)
         if (icons_set(S.paths[i], spec)) done++;
-    if (done < S.n) app_toast(done ? "Conqueror could not give some folders this icon" : "Conqueror could not use this picture");
+    if (done < S.n) app_toast(done ? "Some folders couldn't get this icon" : "Couldn't use this picture");
     else if (!spec) app_toast(S.n == 1 ? "The folder has the standard icon again" : "The folders have the standard icon again");
     app_wake();
 }
@@ -134,7 +134,7 @@ static bool matches(const IconEmblem *e) {
 
 static void swatches(void) {
     bare_row(.width = BARE_GROW, .gap = 6, .align = BARE_CENTER,
-             .a11y = { .role = BARE_ROLE_LIST, .label = "Folder colour" }) {
+             .a11y = { .role = BARE_ROLE_LIST, .label = "Folder color" }) {
         for (int i = 0; i < icons_colour_count(); i++) {
             const IconColour *c = icons_colour(i);
             bool on = i == S.colour;

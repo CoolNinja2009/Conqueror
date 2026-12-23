@@ -823,7 +823,7 @@ TEST(case_read_only) {
             if (blocked) {
                 Ctx x;
                 CHECK(run_case(c, p, ACT_NONE, false, &x, &g_res) == VEDIT_EXPORT_FAILED);
-                CHECK(strstr(g_res.err, "can not write to this folder") != NULL);
+                CHECK(strstr(g_res.err, "Couldn't write to this folder") != NULL);
             }
             deny_remove(c->dir, &d);   /* also when a check failed */
             free_plan(p);
@@ -923,7 +923,7 @@ TEST(case_truncated) {
             CHECK(insert_before_output(&p->steps[0], L"-fs", L"20000"));
             Ctx x;
             CHECK(run_case(c, p, ACT_NONE, false, &x, &g_res) == VEDIT_EXPORT_FAILED);
-            CHECK(strstr(g_res.err, "did not pass the check") != NULL);
+            CHECK(strstr(g_res.err, "didn't pass the check") != NULL);
             free_plan(p);
         }
     }
@@ -1167,7 +1167,7 @@ TEST(case_replace_out_locked) {
             CHECK(run_case(c, p, ACT_LOCK_OUT, true, &x, &g_res) == VEDIT_EXPORT_FAILED);
             CHECK(x.acted && x.act_ok);
             if (x.lock && x.lock != INVALID_HANDLE_VALUE) CloseHandle(x.lock);
-            CHECK(strstr(g_res.err, "could not move the new video") != NULL);
+            CHECK(strstr(g_res.err, "Couldn't move the new video") != NULL);
             CHECK(strstr(g_res.err, "The original is back at its path.") != NULL);
             CHECK(g_res.recycled[0] == 0 && !g_res.original_deleted && !g_res.replace_fell_back);
             CHECK(item_same(c, item_named(c, L"source.mp4")));   /* the original is back, with its bytes */
@@ -1210,7 +1210,7 @@ TEST(case_replace_folder_denied) {
             if (blocked) {
                 /* the state before the remove of the deny entry */
                 CHECK(st == VEDIT_EXPORT_FAILED);
-                CHECK(strstr(g_res.err, "could not move the new video") != NULL);
+                CHECK(strstr(g_res.err, "Couldn't move the new video") != NULL);
 #ifdef _WIN32
                 CHECK(strstr(g_res.err, "The original is in the Recycle Bin.") != NULL);
                 CHECK(strstr(g_res.err, "hidden folder .conqueror-edit-") != NULL);

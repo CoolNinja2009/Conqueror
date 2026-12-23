@@ -104,7 +104,7 @@ static void name_rows(const char *word) {
         char title[96];
         bool subs = cmd_has_subs(defs[i]->name);
         snprintf(title, sizeof title, ":%s%s", defs[i]->name, subs ? " \xE2\x80\xA6" : "");
-        add_row(ROW_NAME, defs[i]->icon ? defs[i]->icon : IC_CMD, title, subs ? "Has more words. Press Tab." : defs[i]->help,
+        add_row(ROW_NAME, defs[i]->icon ? defs[i]->icon : IC_CMD, title, subs ? "Press Tab to see its subcommands." : defs[i]->help,
                 defs[i]->name, false);   /* a space after the name: the subcommands show next */
     }
 }
@@ -141,7 +141,7 @@ static void run_rows(void) {
     int n = ui_rules_names(q, names, MAX_ROWS);
     for (int i = 0; i < n; i++) {
         char detail[320];
-        snprintf(detail, sizeof detail, "%s - %s", names[i].file, names[i].state);
+        snprintf(detail, sizeof detail, "%s  \xC2\xB7  %s", names[i].file, names[i].state);
         add_row(ROW_CHOICE, IC_PLAY, names[i].name, detail, names[i].name, false);
     }
 }
@@ -188,7 +188,7 @@ static void update(Tab *t) {
     if (M.hist) {
         const char *q = skip_spaces(app.addr);
         history_rows(q[0] ? q : NULL, false);
-        if (!M.count) add_row(ROW_NOTE, IC_HISTORY, q[0] ? "No command run before has this text" : "No commands run before", NULL, NULL, false);
+        if (!M.count) add_row(ROW_NOTE, IC_HISTORY, q[0] ? "No past command has this text" : "No past commands", NULL, NULL, false);
         return;
     }
     CmdContext ctx;
@@ -206,7 +206,7 @@ static void update(Tab *t) {
     /* :help and :help <command> */
     if (M.parse.def && M.parse.def->id == UC_HELP) {
         if (!cmd_help(M.parse.argc ? M.parse.argv[0] : NULL, M.help, sizeof M.help))
-            snprintf(M.help, sizeof M.help, "There is no command :%s. Type :help for the list.", M.parse.argv[0]);
+            snprintf(M.help, sizeof M.help, "There's no command :%s. Enter :help for the list.", M.parse.argv[0]);
     }
 
     switch (M.cur.part) {
@@ -235,7 +235,7 @@ static void update(Tab *t) {
             break;
         }
         case CMD_ARG_PEER:
-            add_row(ROW_NOTE, IC_INFO, "No computers are paired yet", "Paired computers come with Conqueror network", NULL, false);
+            add_row(ROW_NOTE, IC_INFO, "No computers are paired yet", "Pair a computer in Conqueror network first", NULL, false);
             break;
         default:
             break;
@@ -368,13 +368,13 @@ static bool row_ui(BareId id, uint32_t glyph, const char *title, const char *det
 static void status_row(void) {
     char title[400], detail[400];
     if (M.hist) {
-        row_ui(BARE_ID("cl_status"), IC_HISTORY, "Search commands run before",
-               "Type to filter. Tab or Enter puts one in the field. Ctrl+R or Esc stops.", false, L.text);
+        row_ui(BARE_ID("cl_status"), IC_HISTORY, "Search past commands",
+               "Enter text to filter the list.", false, L.text);
         return;
     }
     if (M.help[0]) return;
     if (M.parse.status == CMD_EMPTY) {
-        row_ui(BARE_ID("cl_status"), IC_CMD, "Type a command", "Type :help for the list of commands.", false, L.text);
+        row_ui(BARE_ID("cl_status"), IC_CMD, "Enter a command", "Enter :help for a list of commands.", false, L.text);
         return;
     }
     /* a text still being typed, with candidates to choose from: a hint, not an error */
@@ -419,7 +419,7 @@ void ui_cmdline_popup(Tab *t) {
     if (M.has_placeholders && M.expanded[0] && !M.hist) {
         char detail[CMD_LINE_MAX + 16];
         snprintf(detail, sizeof detail, "%s", M.expanded);
-        row_ui(BARE_ID("cl_expanded"), IC_INFO, "With the placeholders put in", detail, false, L.text);
+        row_ui(BARE_ID("cl_expanded"), IC_INFO, "With placeholders filled in", detail, false, L.text);
     }
     if (M.help[0]) {
         /* at most about half the window high; the rest scrolls */
@@ -451,6 +451,6 @@ void ui_cmdline_popup(Tab *t) {
     }
     if (M.count && !M.hist)
         bare_row(.width = BARE_GROW, .pad = { 2, 12, 2, 12 }, .passthrough = true)
-        bare_text("Tab completes  \xC2\xB7  \xE2\x86\x91\xE2\x86\x93 choose  \xC2\xB7  Ctrl+R commands run before", .font = app.font,
+        bare_text("Tab completes  \xC2\xB7  Ctrl+R past commands", .font = app.font,
                   .size = 11, .color = L.faint, .nowrap = true, .shadow = L.text_shadow);
 }

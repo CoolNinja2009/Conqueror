@@ -1,6 +1,6 @@
 /* ui_settings.c: the Settings panel (More > Settings..., Ctrl+comma, the sidebar's gear, or Ctrl+K). Every saved
  * preference is here, in sections down the left: Appearance, Layout, Files, Search, Playback, Privacy and
- * Start-up. Each change takes effect at once and is saved by its own owner (settings_save in main.c for the App
+ * Startup. Each change takes effect at once and is saved by its own owner (settings_save in main.c for the App
  * fields, history.c, watch.c, tabs.c, player.c, search_roots.c and db for the rest), so there is no Apply. The
  * View menu keeps its quick toggles for panes and hidden items; both change the same setting. */
 #include <stdio.h>
@@ -16,6 +16,7 @@
 #include "ui_commands.h"
 #include "ui_tags.h"
 #include "ui_timeline.h"
+#include "ui_persona.h"
 #include "ui_fm.h"
 #include "portable.h"
 #include "ui_theme.h"
@@ -24,7 +25,7 @@ typedef enum Section { S_APPEARANCE, S_LAYOUT, S_FILES, S_SEARCH, S_PLAYBACK, S_
 
 static const struct { const char *name; uint32_t icon; } sections[S_COUNT] = {
     { "Appearance", IC_COLOR }, { "Layout", IC_SIDEBAR }, { "Files", IC_FOLDER }, { "Search", IC_SEARCH },
-    { "Playback", IC_PLAY }, { "Privacy", IC_LOCK }, { "Start-up", IC_REFRESH }, { "Clean", 0xEA99 /* Broom */ },
+    { "Playback", IC_PLAY }, { "Privacy", IC_LOCK }, { "Startup", IC_REFRESH }, { "Clean", 0xEA99 /* Broom */ },
 };
 
 static bool open_;
@@ -158,15 +159,15 @@ static void appearance(void) {
         divider();
         static const char *const icons[] = { "Graphite", "Amber", "Teal" };
         int ic = choice("set_app_icon", "App icon",
-                        "Shows in the taskbar, in Alt+Tab and in the sidebar. Shortcuts to Conqueror keep the graphite icon.",
+                        "Shows in the taskbar, Alt+Tab and the sidebar, but shortcuts keep the graphite icon.",
                         icons, APP_ICON_COUNT, app.app_icon);
         if (ic >= 0) ui_cmd(UC_ICON_GRAPHITE + ic, active_tab());
         divider();
-        static const char *const folder_styles[] = { "Colourful", "Classic" };
+        static const char *const folder_styles[] = { "Colorful", "Classic" };
         int fs = choice("set_folder_icons", "Folder icons",
                         icons_style() == ICON_STYLE_CLASSIC
                             ? "Classic: blue folders, with the emblem pressed into the front."
-                            : "Colourful: each known folder has its own colour. Small icons are tiles with a large emblem.",
+                            : "Colorful: each known folder has its own color, and small icons are tiles with a large emblem.",
                         folder_styles, 2, icons_style());
         if (fs >= 0) icons_set_style(fs);
     }
@@ -176,8 +177,8 @@ static void appearance(void) {
         static const char *const glass[] = { "Frosted", "Clear", "Opaque" };
         int g = choice("set_glass", "Glass",
                        !liquid ? "Only used by the Liquid style."
-                       : app.opaque_glass ? "Opaque: solid surfaces. The desktop doesn't show through, and Conqueror "
-                                            "doesn't read it."
+                       : app.opaque_glass ? "Opaque: solid surfaces, so the desktop doesn't show through and "
+                                            "Conqueror doesn't read it."
                                           : NULL,
                        glass, 3, app.opaque_glass ? 2 : app.clear_glass);
         if (g >= 0) { app.clear_glass = g == 1; app.opaque_glass = g == 2; look_update(); }
@@ -199,10 +200,10 @@ static void appearance(void) {
 static void layout(void) {
     heading("Layout");
     CARD() {
-        if (toggle(BARE_ID("set_side"), "Navigation pane", "Pinned folders, places and drives on the left.", app.sidebar, true))
+        if (toggle(BARE_ID("set_side"), "Sidebar", "Pinned folders, places and drives on the left.", app.sidebar, true))
             app.sidebar = !app.sidebar;
         divider();
-        if (toggle(BARE_ID("set_prev"), "Preview pane", "A preview of the selected file on the right. Alt+P.", app.preview, true))
+        if (toggle(BARE_ID("set_prev"), "Preview pane", "A preview of the selected file on the right (Alt+P).", app.preview, true))
             { app.preview = !app.preview; if (app.preview) app.details = false; }
         divider();
         if (toggle(BARE_ID("set_length"), "Video Length column", "How long each video is, in Details.", app.show_length, true))
@@ -213,11 +214,20 @@ static void layout(void) {
             ui_tags_set_column(!ui_tags_column_on());
         divider();
         if (toggle(BARE_ID("set_timeline"), "Show the Git timeline in repositories",
-                   "A strip of the commits above the file list. Ctrl+Shift+G.", ui_timeline_on(), true))
+                   "A strip of the commits above the file list (Ctrl+Shift+G).", ui_timeline_on(), true))
             ui_timeline_set_on(!ui_timeline_on());
         divider();
+        if (toggle(BARE_ID("set_persona"), "Show what you are in the status line",
+                   "A title such as Programmer or Binge watcher, from the names of your files. Nothing leaves this computer.",
+                   ui_persona_on(), true))
+            ui_persona_set_on(!ui_persona_on());
+        divider();
+        if (toggle(BARE_ID("set_persona_rude"), "Allow rude titles",
+                   "Titles such as Gooner, Pirate and Script kiddie can be the result.", ui_persona_rude(), ui_persona_on()))
+            ui_persona_set_rude(!ui_persona_rude());
+        divider();
         if (toggle(BARE_ID("set_type_filter"), "Typing filters the folder",
-                   "A letter typed in the list filters the folder. Off: it selects the first item with that name.",
+                   "A letter typed in the list filters the folder instead of selecting the first item with that name.",
                    ui_tags_typing_filters(), true))
             ui_tags_set_typing_filters(!ui_tags_typing_filters());
     }
@@ -238,9 +248,7 @@ static void files(void) {
         }
         divider();
         if (toggle(BARE_ID("set_sizes"), "Calculate folder sizes automatically",
-                   "Measure folders in the background while you browse so their sizes appear in the Size column and on "
-                   "tiles. Turn this off to calculate only when you choose Calculate now. Network, removable and cloud "
-                   "folders are never scanned automatically.", sizes_auto(), true))
+                   "Measures folders as you browse, but never scans network, removable or cloud folders automatically.", sizes_auto(), true))
             sizes_set_auto(!sizes_auto());
         divider();
         bool instant = ui_instant_enabled();
@@ -248,8 +256,8 @@ static void files(void) {
                    "Shows every file at once and copies the rest in the background, even after you close Conqueror.", instant, true))
             ui_instant_set_enabled(!instant);
         divider();
-        static const char *const units[] = { "1 KB = 1,000 bytes", "1 KB = 1,024 bytes" };
-        int u = choice("set_units", "Sizes", "Decimal reads 2 TB for a 2 TB drive. " W_COUNTS,
+        static const char *const units[] = { "1 KB = 1,000 bytes", "1 KB = 1,024 bytes" W_AS_EXPLORER };
+        int u = choice("set_units", "Sizes", "Decimal reads 2 TB for a 2 TB drive" W_COUNTS,
                        units, 2, app.size_binary);
         if (u >= 0) app_size_units(u == 1);
     }
@@ -265,7 +273,7 @@ static void search(void) {
         divider();
         bool paused = search_index_paused();
         if (toggle(BARE_ID("set_index"), "Keep the local search index up to date",
-                   "Conqueror indexes the folders you search everywhere. Turn off to pause it.", !paused, true))
+                   "Indexes the folders in your global search, and pauses when this is off.", !paused, true))
             search_index_pause(!paused);
     }
 }
@@ -274,7 +282,7 @@ static void playback(void) {
     heading("Playback");
     CARD() {
         static const char *const players[] = { "mpv", "VLC" };
-        int p = !player_has_vlc() ? -1 : choice("set_player", "Play videos and music in", "The other player is used when this one is missing.",
+        int p = !player_has_vlc() ? -1 : choice("set_player", "Play videos and music in", "Uses the other player when this one is missing.",
                        players, 2, player_preferred() == PLAYER_VLC);
         if (p >= 0) player_set_preferred(p ? PLAYER_VLC : PLAYER_MPV);
         if (player_has_vlc()) divider();
@@ -285,8 +293,7 @@ static void playback(void) {
         divider();
         bool covers = covers_enabled();
         if (toggle(BARE_ID("set_covers"), "Find cover art online",
-                   "For a song with no cover, the player sends its artist and title to iTunes, Deezer and MusicBrainz. "
-                   "Your music files do not change.", covers, true))
+                   "For a song with no cover, the player sends its artist and title to iTunes, Deezer and MusicBrainz.", covers, true))
             covers_set_enabled(!covers);
     }
 }
@@ -300,7 +307,7 @@ static void clean_page(void) {
         int cur = (int)db_get_int("clean.level", 4);
         if (cur < 0 || cur > 4) cur = 4;
         int pick = choice("set_clean_level", "Level",
-                          "What the Clean screen shows. Surface: caches. Deep: also build output. Extreme: also virtual environments.",
+                          "Surface shows caches, Deep adds build output, and Extreme adds virtual environments.",
                           levels, 5, cur);
         if (pick >= 0) ui_clean_level(pick);
         divider();
@@ -318,14 +325,14 @@ static void clean_page(void) {
         int64_t tb = db_get_int("clean.total_bytes", 0), tc = db_get_int("clean.total_cleans", 0);
         char help[200], sz[32];
         fmt_size(sz, sizeof sz, (uint64_t)(tb > 0 ? tb : 0));
-        if (tc > 0) snprintf(help, sizeof help, "%lld %s, %s moved to the " W_BIN ".", (long long)tc, tc == 1 ? "clean" : "cleans", sz);
-        else snprintf(help, sizeof help, "No clean yet.");
-        if (action(BARE_ID("set_clean_hist"), "History of the cleans", help, "Clear") ) {
+        if (tc > 0) snprintf(help, sizeof help, "%lld %s, %s moved to the " W_BIN ".", (long long)tc, tc == 1 ? "cleanup" : "cleanups", sz);
+        else snprintf(help, sizeof help, "No cleanups yet.");
+        if (action(BARE_ID("set_clean_hist"), "Cleanup history", help, "Clear") ) {
             db_unset("clean.history");
             db_unset("clean.total_bytes");
             db_unset("clean.total_items");
             db_unset("clean.total_cleans");
-            app_toast("The history of the cleans is clear.");
+            app_toast("Cleanup history cleared.");
         }
     }
 }
@@ -351,7 +358,7 @@ static void privacy(void) {
 }
 
 static void startup(void) {
-    heading("Start-up");
+    heading("Startup");
     CARD() {
         if (toggle(BARE_ID("set_restore"), "Restore previous session",
                    "Reopen last time's tabs when Conqueror starts.", app.restore_session, true))
@@ -363,14 +370,14 @@ static void startup(void) {
         char help[700], data[ADDR_MAX * 3];
         u8_from_w(data, sizeof data, portable_data_dir(), -1);
         if (now != next)
-            snprintf(help, sizeof help, "%s", next ? "Portable mode starts at the next start of Conqueror."
-                                                   : "Portable mode stops at the next start of Conqueror.");
+            snprintf(help, sizeof help, "%s", next ? "Portable mode starts the next time you open Conqueror."
+                                                   : "Portable mode stops the next time you open Conqueror.");
         else if (now)
-            snprintf(help, sizeof help, "The state is in %s. Conqueror writes %s.", data, W_NOTHING);
+            snprintf(help, sizeof help, "Your data is in %s, and Conqueror writes %s.", data, W_NOTHING);
         else
-            snprintf(help, sizeof help, "Keeps the state in the folder of the program, for a USB drive. Conqueror then "
-                                        "writes %s.", W_NOTHING);
-        if (toggle(BARE_ID("set_portable"), "Keep the state next to the program", help, next, true)) {
+            snprintf(help, sizeof help, "Keeps your data next to the app, for a USB drive, and writes "
+                                        "%s.", W_NOTHING);
+        if (toggle(BARE_ID("set_portable"), "Keep your data next to the app", help, next, true)) {
             const char *arg[1] = { next ? "off" : "on" };
             ui_cmd_run(UC_PORTABLE, active_tab(), arg, 1, NULL, 0);
         }
@@ -396,8 +403,8 @@ static void startup(void) {
         bool can = ui_dialogs_possible() || ds != UI_FM_OFF;
         if (toggle(BARE_ID("set_dialogs"), "Use Conqueror to open and save files in other apps",
                    !can ? (portable_env() ? "Not available in portable mode, because it writes nothing to the registry."
-                                          : "ConquerorDialog.dll isn't next to Conqueror.")
-                   : ds == UI_FM_RESET ? "Another program changed this setting. Turn it on again."
+                                          : "A part of Conqueror is missing. Install Conqueror again.")
+                   : ds == UI_FM_RESET ? "Another app changed this setting. Turn it on again."
                                        : "Start an open app again to see the change. Apps that run as administrator keep the " W_OS " dialogs.",
                    ds == UI_FM_ON, can))
             ui_dialogs_set(ds != UI_FM_ON);
@@ -417,10 +424,10 @@ static void startup(void) {
             }
             if (drop >= 0) ui_dialogs_exclude(exe[drop], false);
             divider();
-            if (action(BARE_ID("set_dlg_add"), "Keep the " W_OS " dialogs in an app", "Choose the program of the app.", "Choose")) {
+            if (action(BARE_ID("set_dlg_add"), "Keep the " W_OS " dialogs in an app", "The app uses the " W_OS " dialogs from its next start.", "Choose")) {
                 static const PlatFileType types[] = { { L"Programs", L"*.exe" } };
                 wchar_t path[ADDR_MAX];
-                if (picker_one(NULL, false, L"Choose the program", types, 1, path, ADDR_MAX)) ui_dialogs_exclude(path, true);
+                if (picker_one(NULL, false, L"Choose the app", types, 1, path, ADDR_MAX)) ui_dialogs_exclude(path, true);
             }
         }
 #endif
@@ -437,7 +444,7 @@ static void startup(void) {
         }
         UiFmState st = ui_fm_state(false);
         if (toggle(BARE_ID("set_fm"), "Open folders in Conqueror",
-                   st == UI_FM_RESET ? W_OS " reset this setting, so folders open in " W_FM ". Turn it on again."
+                   st == UI_FM_RESET ? W_OS " reset this setting, so turn it on again to open folders here, not in " W_FM "."
                                      : W_FM_HELP,
                    st == UI_FM_ON, fm_ok))
             ui_cmd(st == UI_FM_ON ? UC_FM_OFF : UC_FM_ON, active_tab());
@@ -445,18 +452,18 @@ static void startup(void) {
         divider();
         UiFmState all = ui_fm_state(true);
         if (toggle(BARE_ID("set_fm_all"), "For every user of this PC",
-                   "The same for all accounts. " W_OS " asks for an administrator.", all == UI_FM_ON, fm_ok)) {
+                   "The same for all accounts, and " W_OS " asks for an administrator.", all == UI_FM_ON, fm_ok)) {
             const char *arg[1] = { "all" };
             ui_cmd_run(all == UI_FM_ON ? UC_FM_OFF : UC_FM_ON, active_tab(), arg, 1, NULL, 0);
         }
         divider();
         if (toggle(BARE_ID("set_fm_watch"), "Catch File Explorer windows",
-                   "Win+E and other File Explorer windows of a folder close and open here. Needed on Windows builds that ignore the Win+E setting.",
+                   "Moves Win+E and File Explorer folder windows here, for Windows builds that ignore the Win+E setting.",
                    ui_fm_option(0), fm_ok))
             ui_fm_set_option(0, !ui_fm_option(0));
         divider();
         if (toggle(BARE_ID("set_fm_tray"), "Show in the notification area",
-                   "An icon that opens a new window. It stays when all windows are closed.", ui_fm_option(1), fm_ok))
+                   "An icon that opens a new window, and stays when all windows are closed.", ui_fm_option(1), fm_ok))
             ui_fm_set_option(1, !ui_fm_option(1));
         divider();
         if (toggle(BARE_ID("set_fm_jump"), "Folder jump in Open and Save dialogs",

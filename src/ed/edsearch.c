@@ -504,7 +504,7 @@ EdFind *edfind_start(const EdFindSpec *spec, void (*wake)(void *user), void *use
         edregex_free(re);
         free(f->root);
         free(f);
-        if (err) snprintf(err, (size_t)cap, "the search could not start");
+        if (err) snprintf(err, (size_t)cap, "the search couldn't start");
         return NULL;
     }
     return f;
@@ -826,7 +826,7 @@ EdReplace *edreplace_start(const EdReplaceSpec *spec, void (*wake)(void *user), 
     }
     if (ok) r->thread = plat_thread_start(replace_main, r);
     if (!ok || !r->thread) {
-        if (err) snprintf(err, (size_t)cap, "the replace could not start");
+        if (err) snprintf(err, (size_t)cap, "the replace couldn't start");
         replace_release(r);
         return NULL;
     }

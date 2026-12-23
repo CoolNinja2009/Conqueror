@@ -165,4 +165,4 @@ those files. Do not commit.
   with the same list, and the same checks run again before each move. The Undo of these items also needs administrator rights.
 - The Tree map has the switch "Space to clean". It starts a scan that only reads. `cleanmap.c` adds the sizes below each tile.
   A tile shows "Safe to clean" or "Review first". "Open Clean here" opens the Clean screen for that folder.
-- This work needs Ravager from the branch `conqueror-integration` (84ca62a or later).
+- This work needs Ravager 84ca62a or later. It is on `main` of Ravager since 2026-12-22.

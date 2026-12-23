@@ -34,10 +34,10 @@ impl RError {
         RError { code, message: message.into() }
     }
     pub fn not_found() -> Self {
-        Self::new(proto::E_NOT_FOUND, "The item does not exist.")
+        Self::new(proto::E_NOT_FOUND, "The item doesn't exist.")
     }
     pub fn unsupported() -> Self {
-        Self::new(proto::E_UNSUPPORTED, "This location does not support this operation.")
+        Self::new(proto::E_UNSUPPORTED, "This location doesn't support this operation.")
     }
     pub fn offline(e: impl std::fmt::Display) -> Self {
         Self::new(proto::E_OFFLINE, format!("The connection failed: {e}"))

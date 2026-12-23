@@ -398,7 +398,7 @@ static bool add_term(Query *q, wchar_t *tok, int n, bool neg, bool quoted, int q
             return true;
         }
         if (is_key(tok, kl, L"tag") || is_key(tok, kl, L"tags")) {   /* tag:NAME, or tag: for any tag */
-            if (vn > 0 && wcspbrk(v, L";,")) { snprintf(err, (size_t)cap, "tag: takes one tag. Write tag:a tag:b for two"); return false; }
+            if (vn > 0 && wcspbrk(v, L";,")) { snprintf(err, (size_t)cap, "tag: takes one tag. Enter tag:a tag:b for two"); return false; }
             t->kind = T_TAG;
             t->text = wdup_n(v, vn);
             if (!t->text) return false;
@@ -432,7 +432,7 @@ static bool add_term(Query *q, wchar_t *tok, int n, bool neg, bool quoted, int q
         }
         if ((folder || file) && neg && vn > 0) {
             /* one negation cannot cover the kind and the text; the name test alone is clear */
-            snprintf(err, (size_t)cap, "Use -folder: or -file: with no name. Write -name to leave out a name");
+            snprintf(err, (size_t)cap, "Use -folder: or -file: with no name. Enter -name to leave out a name");
             return false;
         }
         if (folder || file) {

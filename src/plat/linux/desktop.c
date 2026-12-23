@@ -332,7 +332,7 @@ int lx_apps_for(const char *mime, LxApp **out) {
     *out = a;
     return n;
 }
-typedef struct All { LxApp *a; int n, cap; } All;
+typedef struct All { LxApp *a; int n, cap; bool any; } All;
 static bool dir_all(const char *dir, void *user) {
     All *l = user;
     char p[PATH_MAX];
@@ -350,20 +350,22 @@ static bool dir_all(const char *dir, void *user) {
             l->cap = l->cap ? l->cap * 2 : 64;
         }
         LxApp *a = &l->a[l->n];
-        if (lx_app_read(e->d_name, a) && !a->hidden && strpbrk(a->exec, "%") &&
-            (strstr(a->exec, "%f") || strstr(a->exec, "%F") || strstr(a->exec, "%u") || strstr(a->exec, "%U"))) l->n++;
+        if (lx_app_read(e->d_name, a) && !a->hidden &&
+            (l->any || strstr(a->exec, "%f") || strstr(a->exec, "%F") || strstr(a->exec, "%u") || strstr(a->exec, "%U"))) l->n++;
     }
     if (d) closedir(d);
     return false;
 }
 static int by_name(const void *a, const void *b) { return strcasecmp(((const LxApp *)a)->name, ((const LxApp *)b)->name); }
-int lx_apps_all(LxApp **out) {
-    All l = { 0 };
+static int apps_list(LxApp **out, bool any) {
+    All l = { .any = any };
     each_data_dir(dir_all, &l);
     if (l.n) qsort(l.a, (size_t)l.n, sizeof *l.a, by_name);
     *out = l.a;
     return l.n;
 }
+int lx_apps_all(LxApp **out) { return apps_list(out, false); }
+int lx_apps_menu(LxApp **out) { return apps_list(out, true); }
 bool lx_app_default(const char *mime, LxApp *out) {
     LxApp *a;
     int n = lx_apps_for(mime, &a);
