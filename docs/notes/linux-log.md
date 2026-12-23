@@ -440,7 +440,7 @@ The branch took the commits of `ui-redesign-liquid` (also in Bare) and of `insta
 - `test_linux_disks` uses a small UDisks2 of its own on a private bus. It needs `dbus-daemon`, and it touches no disk.
 - `tools/linux/test_disks.sh` uses the real UDisks2 on loop devices that it makes. It must be root.
   `tools/linux/disks_guest.sh <build folder>` runs it without root on the PC: a qemu guest in a rootless podman container.
-  The first run downloads about 2 GB of Arch Linux packages, and a full run is about 25 minutes.
+  The first run downloads about 2 GB of Arch Linux packages, and a full run took 31 minutes in the Arch VM.
 
 The real programs showed these points, which the small UDisks2 did not:
 
@@ -454,6 +454,19 @@ The real programs showed these points, which the small UDisks2 did not:
 
 Decisions: a btrfs is not cloned, because Linux cannot keep two copies with the same ID apart. A disk that the running system uses is
 only for reading. Moves of partitions (`allocate`) are not there.
+
+The trial of the move engine: `src/engine.rs` of disk-manage 0.6.6 compiles for Linux without a change (with `clone`, `guid`, `ntfs`,
+`bitlocker`, `gpt` and `lang`). A `Dev` for Linux with a simulated write cache lost power at random points: a random part of the sectors
+without a flush was lost, and the journal continued the move. The results:
+
+- On disk files: 502 stops with ext4, 503 with NTFS and 250 with xfs. All bytes that the engine copies, the table and the other partition
+  were equal after each move. For NTFS, the engine leaves out free clusters.
+- A control run without the flush failed in 6 of 6 runs, as it must.
+- On loop devices in the qemu guest: 95 stops with ext4 and 80 with NTFS. After that the kernel mounted each volume, and its 81 files were
+  equal. The run with xfs on a loop device was stopped before its end, because it was too slow.
+
+Conqueror does not use the engine. Before that it needs: the new place of the partition in the kernel (BLKPG), a journal folder that is not on
+the moved disk, the `inner` moves of `allocate`, a test with a real power loss, and a rule against a mount by udev during a move.
 
 ### The clock of the VM
 
