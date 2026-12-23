@@ -8,7 +8,43 @@ use crate::fs::Kind;
 use crate::table::{guid_text, Style, Table};
 
 pub const BASIC: [u8; 16] = [0xA2, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44, 0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7];
+pub const EFI: [u8; 16] = [0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8, 0xD2, 0x11, 0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xC9, 0x3B];
 const LINUX: [u8; 16] = [0xAF, 0x3D, 0xC6, 0x0F, 0x83, 0x84, 0x72, 0x47, 0x8E, 0x79, 0x3D, 0x69, 0xD8, 0x47, 0x7D, 0xE4];
+
+/// The type and the attributes in a GPT for a type of an MBR. None: this program does not know its GUID.
+pub fn to_gpt(mbr: u8) -> Option<([u8; 16], u64)> {
+    // no letter, and hidden
+    const HIDDEN: u64 = 3 << 62;
+    let guid = |text: &str| super::change::guid_of(text).unwrap_or_default();
+    Some(match mbr {
+        0x01 | 0x04 | 0x06 | 0x07 | 0x0B | 0x0C | 0x0E => (BASIC, 0),
+        0x11 | 0x14 | 0x16 | 0x17 | 0x1B | 0x1C | 0x1E => (BASIC, HIDDEN),
+        0x27 => (guid("de94bba4-06d1-4d40-a16a-bfd50179d6ac"), 1 << 63 | 1),
+        0x82 => (guid("0657fd6d-a4ab-43c4-84e5-0933c84b4f4f"), 0),
+        0x83 => (LINUX, 0),
+        0x8E => (guid("e6d6d379-f507-44c2-a23c-238f2a3df928"), 0),
+        0xEF => (EFI, 0),
+        0xFD => (guid("a19d880f-05fc-4d3b-a006-743f0f84911e"), 0),
+        _ => return None,
+    })
+}
+
+/// Gives the entry of an MBR the type of a GPT for its content. False: the program does not know the type.
+pub fn change_style(e: &mut Entry, kind: Option<Kind>) -> bool {
+    let Some((guid, attributes)) = to_gpt(e.mbr_type) else { return false };
+    (e.type_guid, e.attributes, e.mbr_type, e.boot) = (guid, attributes, 0, 0);
+    settle(Style::Gpt, e, None, kind);
+    true
+}
+
+/// The type of an MBR for a FAT partition that became FAT32.
+pub fn fat32(mbr: u8) -> u8 {
+    match mbr {
+        0x01 | 0x04 | 0x06 | 0x0E => 0x0C,
+        0x11 | 0x14 | 0x16 | 0x1E => 0x1C,
+        t => t,
+    }
+}
 
 /// What a type is for: 'w' Windows files, 'f' FAT, 'e' EFI, 'r' recovery, 'n' no file system, 'l' Linux or not known.
 fn use_of(style: Style, e: &Entry) -> char {

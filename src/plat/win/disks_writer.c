@@ -461,7 +461,7 @@ static int parse_start(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
 static bool parse(const JsonNode *a, Plan *p, WdBuf *image, WdBuf *volumes, WdBuf *rest, WdErr *e) {
     static const char *const top[] = { "op", "source", "volumes", "targets", "parts", "grow", "options" };
     static const char *const flags[] = { "new_ids", "check", "delta", "skip_bad", "clean" };
-    static const char *const opt[] = { "mode", "new_ids", "check", "delta", "skip_bad", "clean" };
+    static const char *const opt[] = { "mode", "new_ids", "check", "delta", "skip_bad", "clean", "style", "efi" };
     static const char *const src[] = { "disk", "image", "table" }, *const img[] = { "path", "format", "password" }, *const part[] = { "from", "start", "length" }, *const vol[] = { "number", "path" };
     const char *op = json_get_str(a, "op");
     const JsonNode *s = json_get(a, "source"), *t = json_get(a, "targets"), *v = json_get(a, "volumes"), *q = json_get(a, "parts"), *o = json_get(a, "options"), *i = json_get(s, "image"), *table = json_get(s, "table");
@@ -507,7 +507,7 @@ static bool parse(const JsonNode *a, Plan *p, WdBuf *image, WdBuf *volumes, WdBu
         wd_put(rest, "]");
     }
     if (json_get(a, "grow")) { if (!whole(a, "grow", &n)) return wd_fail(e, "protocol", "The partition that grows isn't valid."); wd_put(rest, ",\"grow\":%llu", (unsigned long long)n); }
-    if (!only(o, opt, 6, e)) return false;
+    if (!only(o, opt, 8, e)) return false;
     const char *mode = json_get_str(o, "mode");
     if (!mode || (strcmp(mode, "used") && strcmp(mode, "all"))) return wd_fail(e, "protocol", "The mode of the request isn't valid.");
     wd_put(rest, ",\"options\":{\"mode\":\"%s\"", mode);
@@ -516,6 +516,11 @@ static bool parse(const JsonNode *a, Plan *p, WdBuf *image, WdBuf *volumes, WdBu
         if (x && x->type != JSON_TRUE && x->type != JSON_FALSE) return wd_fail(e, "protocol", "An option of the request isn't valid.");
         if (x) wd_put(rest, ",\"%s\":%s", flags[c], x->type == JSON_TRUE ? "true" : "false");
     }
+    const JsonNode *style = json_get(o, "style"), *efi = json_get(o, "efi");           /* an MBR disk becomes a GPT disk */
+    if (style && (!json_str(style) || strcmp(json_str(style), "gpt"))) return wd_fail(e, "protocol", "The kind of the new table isn't valid.");
+    if (efi && (!style || !whole(o, "efi", &n))) return wd_fail(e, "protocol", "The size of the EFI partition isn't valid.");
+    if (style) wd_put(rest, ",\"style\":\"gpt\"");
+    if (efi) wd_put(rest, ",\"efi\":%llu", (unsigned long long)n);
     wd_put(rest, "}");
     return true;
 }

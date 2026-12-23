@@ -472,6 +472,41 @@ fn a_logical_partition() {
     assert_eq!(code(&c.ask("write_plan", ask(2, start, "logical"))), "check");
 }
 
+/// The options `style` and `efi` go to the plan and to the apply. A disk with other sectors has its own size in `expect`.
+#[test]
+fn a_gpt_copy_of_an_mbr_disk() {
+    let pc = pc();
+    let ext = common::ext::build().data;
+    let mut d = vec![0u8; 12 * MIB as usize];
+    common::p32(&mut d, 440, 0x1A2B_3C4D);
+    common::parts::mbr_entry(&mut d, 446, 0, 0x83, 2048, 20480);
+    common::p16(&mut d, 510, 0xAA55);
+    d[MIB as usize..MIB as usize + ext.len()].copy_from_slice(&ext);
+    pc.fake.add("source", d.clone(), 512);
+    pc.fake.add("target", dirt(64 * MIB), 512);
+    pc.fake.add("large", dirt(64 * MIB), 4096);
+    let mut c = Client::new(&pc);
+    let ask = |target: &str, options: Value| {
+        let mut a = clone_args(&pc);
+        a["targets"] = json!([shown(&pc, target)]);
+        options.as_object().unwrap().iter().for_each(|(k, v)| a["options"][k] = v.clone());
+        a
+    };
+    for bad in [json!({"style": "mbr"}), json!({"efi": 34 * MIB}), json!({"style": "gpt", "efi": "34"})] {
+        assert_eq!(code(&c.ask("write_plan", ask("target", bad.clone()))), "protocol", "{bad}");
+    }
+    // ext with blocks of 1024 bytes does not work on the disk with large sectors
+    let p = c.ask("write_plan", ask("large", json!({})));
+    assert!(p["can_apply"] == false && p["plan"]["checks"][0]["id"] == "sector", "{p}");
+    let p = c.ask("write_plan", ask("target", json!({"style": "gpt", "efi": 34 * MIB})));
+    assert!(p["can_apply"] == true && p["plan"]["parts"].as_array().unwrap().len() == 2, "{p}");
+    let done = c.ask("write_apply", json!({"write": p["write"]}));
+    assert!(done["event"] == "done" && done["result"]["targets"][0]["checked"] == true, "{done}");
+    let after = pc.fake.data("target");
+    assert_eq!(partitions(&after, 512), [(MIB, 10 * MIB), (29 * MIB, 34 * MIB)]);
+    assert!(files(&after, MIB, 10 * MIB) == files(&d, MIB, 10 * MIB) && pc.fake.data("source") == d);
+}
+
 /// `clear` and `layout` take up to 16 disks, and never the one of the running system.
 #[test]
 fn changes_of_full_disks() {

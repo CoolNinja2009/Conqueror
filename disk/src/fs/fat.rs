@@ -156,6 +156,35 @@ impl Fat {
         list
     }
 
+    /// The name of the volume: its entry in the root folder, or the one of the boot sector.
+    pub fn volume_label(&self) -> Option<[u8; 11]> {
+        let root = match self.kind {
+            Kind::Fat32 => self.chain(self.root_cluster, &mut Bits::new(self.layout.clusters + 2)),
+            _ => vec![Extent { file_offset: 0, offset: Some(self.root_at), length: self.root_bytes, unwritten: false }],
+        };
+        'root: for x in &root {
+            let Ok(data) = read_bytes(&*self.dev, x.offset?, x.length as usize) else { break };
+            for e in data.as_chunks::<32>().0 {
+                if e[0] == 0 {
+                    break 'root;
+                }
+                if e[0] != 0xE5 && e[11] & 0x3F != 0x0F && e[11] & 0x08 != 0 {
+                    return e[..11].try_into().ok();
+                }
+            }
+        }
+        let b = read_bytes(&*self.dev, 0, 512).ok()?;
+        let at = if self.kind == Kind::Fat32 { 71 } else { 43 };
+        b.get(at..at + 11)?.try_into().ok().filter(|l: &[u8; 11]| l != b"NO NAME    " && b[at - 5] == 0x29 && l.iter().all(|c| *c >= b' '))
+    }
+
+    /// False: the name of this entry has only the short form, with characters that depend on the language of the system that made it.
+    pub fn sure_name(&self, e: &Entry) -> bool {
+        let Ok(b) = read_bytes(&*self.dev, e.mark, 32) else { return false };
+        let plain = b[..11].iter().all(|c| *c < 0x80 && *c != 0x05);
+        plain || e.path.rsplit('/').next() != Some(&short_name(&b))
+    }
+
     /// The clusters of a deleted file: the FAT does not have its chain, so this takes them in one piece.
     fn guess(&self, c: u64, size: u64) -> Vec<Extent> {
         if !self.valid(c) || size == 0 {

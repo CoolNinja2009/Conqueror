@@ -12,6 +12,7 @@ use crate::job::{Fail, Out};
 pub mod care;
 mod change;
 mod content;
+mod convert;
 pub mod dev;
 mod edit;
 pub mod erase;

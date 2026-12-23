@@ -38,14 +38,18 @@ list is empty.
 
 | `op` | Work | `options` |
 |---|---|---|
-| `clone` | The disk or the chosen partitions to one or more targets | `mode` ("used", "all"), `new_ids`, `check`, `delta`, `skip_bad` |
-| `clone_part` | One partition into a partition or into free space of the target. The rest of the target stays as it is | the same |
-| `restore` | An image of a disk to a disk | the same |
-| `restore_part` | One partition of an image into a partition or into free space | the same |
+| `clone` | The disk or the chosen partitions to one or more targets | `mode` ("used", "all"), `clean`, `new_ids`, `check`, `delta`, `skip_bad`, `style`, `efi` |
+| `clone_part` | One partition into a partition or into free space of the target. The rest of the target stays as it is | the same, without `style` and `efi` |
+| `restore` | An image of a disk to a disk | the same as `clone` |
+| `restore_part` | One partition of an image into a partition or into free space | the same as `clone_part` |
 | `table_write` | A saved table to a disk: `source` is {`table`} (below) | `check` |
 | `compare` | Reads the source and the target, writes nothing | `mode` |
 
 `check` is true when the request does not say otherwise. `mode` is "used" when the request does not say it. `clean` belongs to `mode` "used".
+
+`style` is "gpt": an MBR disk becomes a GPT disk on the target. `efi` is the length of a new and empty EFI partition in bytes, in whole MiB, and needs `style`. Without it or
+with 0, there is no new partition. 260 MiB is a good value: the smallest one is about 33 MiB with sectors of 512 bytes, and about 260 MiB with sectors of 4096 bytes. The answers
+have the new partition in `parts` with `from` 0.
 
 A saved table: {`v`: 1, `sector`, `size` (of the disk that it came from), `areas`: [{`offset`, `data` (hex)}]}. The areas are those of `layout`
 (`write::tables::save` makes it). On a disk of another size, the GPT gets its backup at the new end.
@@ -331,7 +335,16 @@ On Linux the answer is `unsupported`.
   block of the source), `verify` (the target gives other data than the source).
 
 The IDs of the checks: `same_disk`, `image_here` (the image is on the target), `system_disk`, `twice`, `unique`, `read_only`, `sector`, `table`, `volume`, `mounted`, `size`, `fs_size`, `fit`,
-`alignment`, `overlap`, `logical` (all can fail), and `same_ids`, `boot` (warnings).
+`alignment`, `overlap`, `logical` (all can fail), and `same_ids`, `boot`, `new_fs` (warnings). These IDs of a clone and a restore are about another sector size or another style:
+
+| ID | Meaning |
+|---|---|
+| `sector` | Fail: a partition has a content that does not work with the sector size of the target (one check for each partition; the user can leave it out with `parts`). Or the targets have different sector sizes, or `compare` and `table_write` got another sector size |
+| `new_fs` | Warning: the target gets a new FAT32 with the files of this FAT volume |
+| `logical` | Fail: a disk with logical partitions and a target with another sector size. `style` "gpt" makes the copy possible |
+| `style` | Fail: the source has no table or is a GPT disk already, or a partition has an MBR type without a known GUID |
+| `efi` | Fail: the EFI partition is too small, has no space, or the source has one |
+| `boot` | Warning: a GPT copy starts only with UEFI, and Windows needs new start files (`start_files` in "How the PC starts"). An MBR copy with other sectors has no start code |
 
 The operations without a source also use these IDs. All can fail, and `table`, `volume` and `mounted` can also be warnings:
 
@@ -390,7 +403,7 @@ The kinds of `steps` of the repairs: "table", "gpt_from_main", "gpt_from_backup"
 2. `clone_part` and `restore_part` write only inside the range of the target partition, and one table entry when the partition is new. The writer has
    a fence: a list of the ranges that the plan permits. A write outside of it is a fault of the program: it does not go to the disk, and the job ends with `engine`.
 3. The program refuses: a target that is the source, the disk of the running system or a disk with its page file; two targets with the same path; a target with an
-   identity that is not unique; a disk with a table that it does not understand as the source of `used`; a target sector size that is not the one of the source.
+   identity that is not unique; a disk with a table that it does not understand as the source of `used`; a target sector size that is not the one of the source, except for a clone and a restore (rules 35 to 37).
 4. A source is open for reading only. A source partition with a mounted file system needs `volumes` or a lock. Without both, the plan has a check with `fail`.
    The writer takes the lock itself, with a handle without write access (the plan too, and it ends it at once). Linux has no such lock.
 5. `used` copies the blocks that the file system uses, and all blocks of a partition with an unknown file system. The other blocks of the target stay as they are, or
@@ -462,6 +475,21 @@ Rules of the repairs:
     writes. A descriptor from a copy loses the marks "not in use yet", because the program cannot know them.
 33. `boot_repair` from "values" gives a new serial number and no start code. It finds the MFT only at the places that the format of Windows uses.
 34. All repairs refuse the disk of the running system, and lock the volume (`gpt_repair` and `undo` of a table: all volumes of the disk).
+
+Rules of a copy to another sector size or another style (`disk/src/write/convert.rs`):
+
+35. A target with another sector size gets the table with new LBA values. Each partition starts at a multiple of 1 MiB. The content decides for each partition:
+    - ext2, ext3 and ext4 with blocks of at least one sector of the target, swap, the reserved partition of Microsoft and the BIOS start partition go over byte for byte.
+    - FAT12, FAT16 and FAT32 become a new FAT32 with the same files, folders, long names, attributes, times of change, label and serial number. The start code, the short names and the
+      times of creation and of access do not come to the copy. A volume with a damaged file or with a short name in an old character set is refused.
+    - NTFS and exFAT are refused, except when the volume was made for the sector size of the target. A 4Kn disk needs an NTFS with file records of 4096 bytes, so a change is a new
+      MFT, and no test here can prove one.
+    - BitLocker, LUKS and unknown contents are refused.
+36. The start code of an MBR and the space behind it do not go to a disk with another sector size.
+37. With `style`, each type becomes a GUID, and a hidden type also gets the marks "hidden" and "no drive letter". When the type and the file system do not agree, the file system decides.
+    The partitions keep their numbers, so a logical one has 5 or more. The disk and each partition get new GUIDs. The MBR has no start code. The new EFI partition is at the end of the
+    disk, or with `parts` in the first space that is large enough. It gets the first free number.
+    The program does not change start files that name the MBR signature (`PARTUUID=<signature>-<number>` in `fstab`, the BCD store): the user makes new start files.
 
 ## The session
 

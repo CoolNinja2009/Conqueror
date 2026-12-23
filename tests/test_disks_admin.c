@@ -1359,6 +1359,19 @@ TEST(session_writer) {
     end();
 }
 
+/* The copy of an MBR disk becomes a GPT disk: `style` and `efi` go to the program, and other values of them do not. */
+TEST(session_writer_style) {
+    if (!begin()) return;
+    writer_files();
+#define W_STYLE(id, options) W_PLAN_IN(id, "clone", "{\"disk\":" W_REF "}", T_USED, ",\"options\":{\"mode\":\"used\"" options "}")
+    static const char *const bad[] = { W_STYLE("1", ",\"style\":\"mbr\""), W_STYLE("1", ",\"style\":true"), W_STYLE("1", ",\"efi\":1048576"), W_STYLE("1", ",\"style\":\"gpt\",\"efi\":-1"), W_STYLE("1", ",\"style\":\"gpt\",\"efi\":\"1\"") };
+    for (int i = 0; i < 5; i++) CHECK(has(ask(bad[i], 1), "\"code\":\"protocol\""));
+    CHECK(!text_file(L"writer.log")[0]);
+    CHECK(has(ask(W_STYLE("2", ",\"style\":\"gpt\",\"efi\":272629760"), 2), "\"can_apply\":true"));
+    CHECK(has(text_file(L"writer.log"), ",\"options\":{\"mode\":\"used\",\"style\":\"gpt\",\"efi\":272629760}}"));
+    end();
+}
+
 /* The changes without a source: their members go to the program, and nothing else. The disk of Windows, a second disk and a wrong member stop them. */
 TEST(session_writer_change) {
     if (!begin()) return;
@@ -2451,6 +2464,7 @@ int wmain(int argc, wchar_t **argv) {
         RUN(session_care_tools);
         RUN(session_vdisk);
         RUN(session_writer);
+        RUN(session_writer_style);
         RUN(session_writer_change);
         RUN(session_writer_grow);
         RUN(session_writer_start);

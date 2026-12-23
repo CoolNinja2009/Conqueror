@@ -99,6 +99,10 @@ pub struct Request {
     pub check: bool,
     pub delta: bool,
     pub skip_bad: bool,
+    /// `style` "gpt": the copy of an MBR disk gets a GPT.
+    pub gpt: bool,
+    /// The length of a new EFI partition. 0: none.
+    pub efi: u64,
     pub plan: String,
     pub change: Option<super::change::Change>,
 }
@@ -190,6 +194,8 @@ pub fn parse(line: &str) -> Result<Request, Fail> {
             check: false,
             delta: false,
             skip_bad: false,
+            gpt: false,
+            efi: 0,
             plan: String::new(),
             change: None,
         });
@@ -244,13 +250,22 @@ pub fn parse(line: &str) -> Result<Request, Fail> {
     let none = Map::new();
     let options = match o.get("options") {
         None | Some(Value::Null) => &none,
-        Some(x) => object(x, "options", &["mode", "clean", "new_ids", "check", "delta", "skip_bad"])?,
+        Some(x) => object(x, "options", &["mode", "clean", "new_ids", "check", "delta", "skip_bad", "style", "efi"])?,
     };
     let used = match options.get("mode").map(|m| m.as_str()) {
         None | Some(Some("used")) => true,
         Some(Some("all")) => false,
         _ => return Err(Fail::protocol("`mode` is not used or all.")),
     };
+    let gpt = match options.get("style").map(|s| s.as_str()) {
+        None => false,
+        Some(Some("gpt")) if matches!(op, Op::Clone | Op::Restore) => true,
+        _ => return Err(Fail::protocol("`style` is not gpt, or it doesn't go with this operation.")),
+    };
+    let efi = options.get("efi").map_or(Ok(0), |n| number(n, "efi"))?;
+    if efi % (1 << 20) != 0 || efi != 0 && !gpt {
+        return Err(Fail::protocol("`efi` needs a `style`, and it is a number of whole MiB."));
+    }
     let request = Request {
         apply,
         op,
@@ -264,6 +279,8 @@ pub fn parse(line: &str) -> Result<Request, Fail> {
         check: flag(options, "check", true)?,
         delta: flag(options, "delta", false)?,
         skip_bad: flag(options, "skip_bad", false)?,
+        gpt,
+        efi,
         plan: o.get("plan").map_or(Ok(String::new()), |p| text(p, "plan"))?,
         change: None,
     };

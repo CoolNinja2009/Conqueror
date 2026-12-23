@@ -333,6 +333,8 @@ pub fn parse(v: &Value) -> Result<Option<Request>, Fail> {
         check: true,
         delta: false,
         skip_bad: false,
+        gpt: false,
+        efi: 0,
         plan: o.get("plan").map_or(Ok(String::new()), |p| text(p, "plan"))?,
         change: Some(Change { name, work, args: Value::Object(args) }),
     }))

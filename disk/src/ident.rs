@@ -27,6 +27,11 @@ fn has(b: &[u8], at: usize, what: &[u8]) -> bool {
     b.get(at..at + what.len()) == Some(what)
 }
 
+/// True when a volume that looks like FAT is a drive of BitLocker To Go.
+pub fn bitlocker_go(head: &[u8]) -> bool {
+    has(head, 3, b"MSWIN4.1") && [160, 424].iter().any(|at| has(head, *at, &BITLOCKER_GO))
+}
+
 /// The signature at the start of the device.
 fn at_start(head: &[u8]) -> Option<Found> {
     if has(head, 0, b"LUKS\xba\xbe") {
@@ -36,7 +41,7 @@ fn at_start(head: &[u8]) -> Option<Found> {
     if has(head, 3, b"-FVE-FS-") {
         return Some(found("bitlocker", "BitLocker encryption"));
     }
-    if has(head, 3, b"MSWIN4.1") && [160, 424].iter().any(|at| has(head, *at, &BITLOCKER_GO)) {
+    if bitlocker_go(head) {
         return Some(found("bitlocker", "BitLocker To Go encryption"));
     }
     if (0..4).any(|s| has(head, s * 512, b"LABELONE") && has(head, s * 512 + 24, b"LVM2 001")) {
