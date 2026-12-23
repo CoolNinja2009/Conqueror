@@ -17,6 +17,9 @@ add_test(NAME check_text COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_D
 
 add_executable(Conqueror ${conqueror_ui_sources})
 target_compile_definitions(Conqueror PRIVATE "CONQUEROR_VERSION=\"${PROJECT_VERSION}\"")
+if(CONQUEROR_DEV_TOOLS)
+    target_compile_definitions(Conqueror PRIVATE CONQUEROR_DEV_TOOLS=1)   # CONQUEROR_GAMES_ROOT and the sample data
+endif()
 target_compile_options(Conqueror PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(Conqueror PRIVATE splorer_core conqueror_sdl bare conq_editor)
 bare_add_shaders(Conqueror OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/src/generated/timeline_shaders.h SOURCES

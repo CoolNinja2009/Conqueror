@@ -504,6 +504,21 @@ bool libname_video(const char *rel, LibVideoName *out) {
     return !path.skip && !sample_name(path.stem);
 }
 
+void libname_label(const char *path, char *out, int cap) {
+    LibVideoName v;
+    bool ok = libname_video(path, &v);
+    if (ok && v.kind == LIB_FILM && v.year) snprintf(out, (size_t)cap, "%s (%d)", v.title, v.year);
+    else if (ok && v.kind == LIB_FILM) snprintf(out, (size_t)cap, "%s", v.title);
+    else if (ok && v.kind == LIB_EPISODE && v.episode_to > v.episode)
+        snprintf(out, (size_t)cap, "%s S%02dE%02d-E%02d", v.title, v.season, v.episode, v.episode_to);
+    else if (ok && v.kind == LIB_EPISODE) snprintf(out, (size_t)cap, "%s S%02dE%02d", v.title, v.season, v.episode);
+    else {
+        Path p;
+        split_path(path, &p);
+        u8_copy(out, cap, p.stem.p, p.stem.n);
+    }
+}
+
 /* ---- Songs ---- */
 
 static int disc_folder(const Name *x) {

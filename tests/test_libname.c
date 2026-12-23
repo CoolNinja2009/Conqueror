@@ -220,6 +220,30 @@ static void hostile_one(const char *rel) {
     if (test_failures != before) printf("  in \"%.80s\"\n", rel);
 }
 
+TEST(labels) {
+    static const struct { const char *path, *want; } t[] = {
+        { "D:\\Media\\The Glass Harbor (2019)\\The.Glass.Harbor.2019.1080p.BluRay.x264-NONE.mkv", "The Glass Harbor (2019)" },
+        { "D:/Media/Paper Moons (2021).mp4", "Paper Moons (2021)" },
+        { "/m/North.of.Winter.2160p.WEB-DL.mkv", "North of Winter" },
+        { "C:\\S\\Tidewater\\Season 1\\Tidewater.S01E02.The.Buoy.720p.mkv", "Tidewater S01E02" },
+        { "C:\\S\\Night Desk\\Night Desk - 1x03 - Dead Air.mp4", "Night Desk S01E03" },
+        { "C:\\S\\Tidewater S01E03-E04.mkv", "Tidewater S01E03-E04" },
+        { "C:\\Clips\\cat on the shelf.mp4", "cat on the shelf" },
+        { "C:\\Clips\\VID_20240611_181500.mp4", "VID_20240611_181500" },
+        { "C:\\Clips\\my.clip.v2.mp4", "my.clip.v2" },
+        { "trailer.mkv", "trailer" }, { "", "" }, { ".mkv", ".mkv" },
+    };
+    for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
+        char out[256];
+        libname_label(t[i].path, out, sizeof out);
+        CHECK(!strcmp(out, t[i].want));
+        if (strcmp(out, t[i].want)) printf("  \"%s\" gives \"%s\"\n", t[i].path, out);
+        char tiny[6];
+        libname_label(t[i].path, tiny, sizeof tiny);
+        CHECK(strlen(tiny) < sizeof tiny);
+    }
+}
+
 TEST(hostile) {
     static const char *const fixed[] = {
         "", "/", "\\\\", "///a///", ".", "..", ".mkv", "a.", " ", "   .mkv", "._-._-.mkv", "- - -", "()", "((((", "]]]]",
@@ -265,6 +289,7 @@ int main(void) {
     RUN(song_names);
     RUN(keys);
     RUN(numbers);
+    RUN(labels);
     RUN(hostile);
     return TEST_EXIT();
 }

@@ -240,6 +240,31 @@ TEST(scan_and_updates) {
     stop();
 }
 
+/* A scan does not go into a hidden folder, so a change below one must not add a file either. */
+TEST(change_in_hidden_folder) {
+    wchar_t films[MAX_PATH * 2], p[MAX_PATH * 2];
+    fx_dir(L"films");
+    fx_dir(L"films" FX_SEP L".Trash");
+    fx_dir(L"films" FX_SEP L".Trash" FX_SEP L"Deep");
+    fx_file(L"films" FX_SEP L"Plain (2001).mp4", "1");
+    fx_path(films, L"films"), fx_path(p, L"films" FX_SEP L".Trash");
+    SetFileAttributesW(p, FILE_ATTRIBUTE_HIDDEN);         /* Linux: the dot hides it */
+    start();
+    library_add_folder(films);                            /* the tests before left 3 files */
+    lib_snap_drop(wait_count(3 + 1));
+    fx_file(L"films" FX_SEP L".Trash" FX_SEP L"Deep" FX_SEP L"Gone (2002).mp4", "2");
+    fx_dir(L"films" FX_SEP L".Trash" FX_SEP L"More");
+    fx_file(L"films" FX_SEP L".Trash" FX_SEP L"More" FX_SEP L"Also Gone (2003).mp4", "3");
+    Sleep(400);                                           /* the first change is read now */
+    fx_file(L"films" FX_SEP L"Seen (2004).mp4", "4");
+    LibSnap *s = wait_count(3 + 2);
+    CHECK(has(s, L"Seen (2004).mp4") && !has(s, L"Gone (2002).mp4") && !has(s, L"Also Gone (2003).mp4"));
+    lib_snap_drop(s);
+    library_remove_folder(library_folders() - 1);
+    lib_snap_drop(wait_count(3));
+    stop();
+}
+
 TEST(cache_and_damage) {
     wchar_t cache[MAX_PATH * 2], added[MAX_PATH * 2];
     fx_path(cache, L"state" FX_SEP L"library.cache");
@@ -300,6 +325,7 @@ int main(void) {
     fixture();
     RUN(folders_of_the_library);
     RUN(scan_and_updates);
+    RUN(change_in_hidden_folder);
     RUN(cache_and_damage);
     RUN(folder_goes_away);
     fx_end();
