@@ -21,7 +21,7 @@ Do not count a feature that has only a command.
 
 ## 2. The features
 
-W: Windows. L: Linux. The stage is in section 3. "M23" means that the feature is in Milestone 23.
+W: Windows. L: Linux. (L): only when the trial of step 8 in Milestone 23 passes. The stage is in section 3. "M23" means that the feature is in Milestone 23.
 
 ### A. Map and facts (reads only)
 
@@ -38,7 +38,7 @@ W: Windows. L: Linux. The stage is in section 3. "M23" means that the feature is
 | 9 | Comparison of the main GPT with its copy | W L | 1 |
 | 10 | Cluster map: used, free, system and fragmented | W L | 1 |
 | 11 | The file that uses a sector, and the sectors of a file | W L | 1 |
-| 12 | Real capacity against the capacity on the label | W L | 1 |
+| 12 | Capacity that the disk reports, against the capacity on its label. Only 41 and 42 can prove the real capacity | W L | 1 |
 | 13 | Report of all disks as text, HTML or JSON | W L | 1 |
 | 14 | Export of the partition layout to a file | W L | 1 |
 | 15 | History of the layout: what changed, and when | W L | 1 |
@@ -131,7 +131,7 @@ W: Windows. L: Linux. The stage is in section 3. "M23" means that the feature is
 | 87 | Clone of a disk with bad sectors, with a list of the losses | W L | 6 |
 | 88 | Clone of an MBR disk to a GPT disk | W L | 8 |
 | 89 | Guide "Move Windows to a new SSD" | W | 3 |
-| 90 | Trial start of the clone in a virtual machine | W L | 3 |
+| 90 | Trial start of the clone in a virtual machine, with a temporary layer that takes all writes. Needs Hyper-V or VirtualBox | W L | 3 |
 | 91 | Power off or eject at the end | W L | 3 |
 
 ### E. Images and backup
@@ -178,9 +178,9 @@ W: Windows. L: Linux. The stage is in section 3. "M23" means that the feature is
 | 124 | Shrink and extend | W L | M23 |
 | 125 | More space from another partition, with moves | W | M23 |
 | 126 | Set up of a blank disk | W L | M23 |
-| 127 | Cut one partition into two, and choose the files for the new one | W L | 4 |
+| 127 | Cut one partition into two, and choose the files for the new one | W (L) | 4 |
 | 128 | Merge of two partitions, with all files | W L | 8 |
-| 129 | Move of a partition to the left or to the right | W L | 4 |
+| 129 | Move of a partition to the left or to the right | W (L) | 4 |
 | 130 | Move of the recovery partition out of the way | W | 4 |
 | 131 | List of planned changes: collect, change the order, and run together | W L | 4 |
 | 132 | Preview of the disk after each planned change | W L | 4 |
@@ -189,13 +189,13 @@ W: Windows. L: Linux. The stage is in section 3. "M23" means that the feature is
 | 135 | Active flag on MBR disks | W L | 4 |
 | 136 | Type, name and GUID of a partition | W L | 4 |
 | 137 | Correction of the alignment | W L | 4 |
-| 138 | Other cluster size without a format | W | 8 |
+| 138 | Other cluster size without a format. No documented method exists, so this needs a decision first | W | 8 |
 | 139 | Primary and logical partitions: conversion | W L | 8 |
-| 140 | MBR to GPT without data loss | W L | 8 |
+| 140 | MBR to GPT with all files: `mbr2gpt` for the Windows disk, our own converter for other disks | W L | 8 |
 | 141 | GPT to MBR, when the layout permits it | W L | 8 |
 | 142 | FAT32 to NTFS | W | 8 |
 | 143 | NTFS to FAT32 or exFAT, through a copy | W L | 8 |
-| 144 | FAT32 format for more than 32 GB | W L | 4 |
+| 144 | FAT32 format for more than 32 GB, also on versions of Windows that refuse it | W L | 4 |
 | 145 | Format with a chosen cluster size | W L | 4 |
 | 146 | Format as ext4, btrfs, XFS or F2FS | L | 4 |
 | 147 | Dev Drive (ReFS) | W | 4 |
@@ -220,19 +220,19 @@ All features of this group read the damaged disk and write to a different disk. 
 | 159 | Rescue of only the used blocks or of chosen folders first | W L | 6 |
 | 160 | Search for lost partitions | W L | 6 |
 | 161 | List of the files in a lost partition before a change | W L | 6 |
-| 162 | Recovery of deleted files on NTFS, FAT32, exFAT and ext4 | W L | 6 |
+| 162 | Recovery of deleted files on NTFS, FAT32, exFAT and ext4. On an SSD with TRIM, the data is usually gone, and the text says so | W L | 6 |
 | 163 | Recovery by file type when the file system is gone | W L | 6 |
 | 164 | Write of a lost partition into the partition table | W L | 6 |
 | 165 | Repair of the main GPT from its copy | W L | 6 |
 | 166 | Repair of a boot sector from its copy (NTFS, FAT32, exFAT) | W L | 6 |
 | 167 | Restore of a saved partition table | W L | 6 |
 | 168 | Repair of the start files of Windows | W | 6 |
-| 169 | Chance of recovery for each file, with a preview | W L | 6 |
+| 169 | State of each file (complete, partly overwritten, gone), with a preview | W L | 6 |
 | 170 | Filter by type, size, date and name | W L | 6 |
 | 171 | Report of all files that a bad sector damaged | W L | 6 |
 | 172 | Recovery from an image, so the damaged disk can rest | W L | 6 |
 | 173 | Warning before a recovery to the same disk. Conqueror refuses it | W L | 6 |
-| 174 | Read-only mode for a damaged disk, so no program writes to it | W L | 6 |
+| 174 | Read-only state for a damaged disk. The text says that it is not a write blocker | W L | 6 |
 
 ### H. Erase
 
@@ -242,12 +242,12 @@ All features of this group read the damaged disk and write to a different disk. 
 | 176 | Erase of one partition | W L | 5 |
 | 177 | Erase of only the free space | W L | 5 |
 | 178 | Erase of files and folders, with a clear text about SSD limits | W L | 5 |
-| 179 | NVMe Format and Sanitize | W L | 5 |
-| 180 | ATA Secure Erase | W L | 5 |
+| 179 | NVMe Format and Sanitize. On Windows, from the rescue stick | W L | 5 |
+| 180 | ATA Secure Erase. On Windows, from the rescue stick | W L | 5 |
 | 181 | Removal of the encryption key as a fast erase | W L | 5 |
-| 182 | Profiles of known standards (NIST 800-88 Clear and Purge) | W L | 5 |
+| 182 | Profiles of known standards (NIST 800-88). The name "Purge" shows only when the disk completed a purge command | W L | 5 |
 | 183 | Check of the erase by samples or by a full read | W L | 5 |
-| 184 | Certificate of the erase (PDF or HTML) | W L | 5 |
+| 184 | Certificate of the erase (PDF or HTML), with the method that ran | W L | 5 |
 | 185 | TRIM of all free space | W L | 4 |
 | 186 | Erase of several disks at the same time, each with its own confirmation | W L | 5 |
 | 187 | Clean of a stick: remove all partitions and start again | W L | 4 |
@@ -264,7 +264,7 @@ All features of this group read the damaged disk and write to a different disk. 
 | 193 | Check of the hash or the signature of an ISO before the write | W L | 5 |
 | 194 | Several sticks at the same time | W L | 5 |
 | 195 | Copy of a stick to an image, without its empty end | W L | 3 |
-| 196 | Conqueror rescue stick with clone, restore and recovery | W L | 9 |
+| 196 | Conqueror rescue stick with clone, restore and erase. Recovery comes with stage 6 | W L | 3 |
 | 197 | List of the start entries (UEFI), their order and a new entry | W L | 6 |
 | 198 | Check that a stick can start on UEFI and on BIOS | W L | 5 |
 
@@ -311,9 +311,60 @@ All features of this group read the damaged disk and write to a different disk. 
 | 225 | Message at the end of a job, also on a paired device | W L | 7 |
 | 226 | Command line for clones, images and checks | W L | 7 |
 | 227 | Guides: new SSD, failing disk, full C:, sale of a PC | W L | 3 |
-| 228 | Practice mode: all features on a virtual disk that Conqueror makes | W L | 4 |
+| 228 | Practice mode on a virtual disk that Conqueror makes. It cannot show health, bad areas or erase commands of a disk | W L | 4 |
 | 229 | Copy of the partition table before each change | W L | 4 |
 | 230 | Estimate of the time, with the speed of the slowest disk | W L | 2 |
+
+### M. Added after the comparison with other products
+
+The comparison is from 2026-12-23. The numbers continue, so a number never changes its meaning.
+
+| No. | Feature | On | Stage |
+|---|---|---|---|
+| 231 | Drivers for disks and networks on the rescue stick | W | 3 |
+| 232 | Entry for the rescue system in the start menu of the PC, without a stick | W | 3 |
+| 233 | Network folders in the rescue system | W L | 3 |
+| 234 | Restore of Windows to a PC with different hardware | W | 7 |
+| 235 | Backup of files and folders, with versions | W L | 7 |
+| 236 | Restore of one file or one version from a backup | W L | 7 |
+| 237 | Restore of only the changed blocks | W L | 7 |
+| 238 | Filters for copies and backups: name, size, date | W L | 2 |
+| 239 | New attempt for only the failed files | W L | 2 |
+| 240 | Preview of the full list before a copy | W L | 2 |
+| 241 | Rules for conflicts before the start | W L | 2 |
+| 242 | Program or power action after each job. The user confirms the program one time | W L | 7 |
+| 243 | Message by e-mail or webhook | W L | 7 |
+| 244 | Export and import of saved jobs | W L | 7 |
+| 245 | Start of a job at sign-out, at shutdown or before an update | W L | 7 |
+| 246 | Read of Clonezilla images, VDI and E01 | W L | 7 |
+| 247 | Start of a system image in a virtual machine | W L | 7 |
+| 248 | New start code for an MBR disk | W L | 6 |
+| 249 | Repair of the NTFS file table from its mirror | W L | 6 |
+| 250 | Repair of the FAT tables from their copy | W L | 6 |
+| 251 | Repair of ext4 from a copy of its superblock | W L | 6 |
+| 252 | New boot sector without a copy, from the values of the file system | W L | 6 |
+| 253 | Import and export of a ddrescue map | W L | 6 |
+| 254 | Marker in the areas that a rescue could not read | W L | 6 |
+| 255 | Limits for the speed and the errors of a rescue | W L | 6 |
+| 256 | Quick set up: some partitions of equal or chosen size in one step | W L | 4 |
+| 257 | Delete of all partitions of a disk | W L | 4 |
+| 258 | Change of the serial number or the UUID of a file system | W L | 4 |
+| 259 | Flags of a GPT partition | W L | 4 |
+| 260 | New size for an unlocked BitLocker partition | W | 9 |
+| 261 | Noise and power level of a hard disk (AAM, APM) | W L | 4 |
+| 262 | Stop of the motor and park of the heads | W L | 4 |
+| 263 | Hidden areas of a disk (HPA, DCO), for reading only | W L | 1 |
+| 264 | Health of SAS disks and of disks behind a RAID controller | W L | 1 |
+| 265 | Scan with the verify command of the disk, without a transfer of data | W L | 1 |
+| 266 | Butterfly scan for the mechanics of a hard disk | W L | 1 |
+| 267 | Scan with write, read and check (erases the disk) | W L | 5 |
+| 268 | Persistent data for Linux systems on a stick with several ISO files | W L | 9 |
+| 269 | Windows installation with saved answers | W L | 9 |
+| 270 | Secure Boot for the stick with several ISO files | W L | 9 |
+| 271 | Windows that starts from a USB disk | W | 9 |
+| 272 | Start over the network, and one image to many PCs | W L | 9 |
+
+Not in the plan: a "repair" that remaps bad sectors, because it destroys data and hides a failing disk, and a reset of Windows passwords.
 
 ## 3. Stages
 
@@ -324,13 +375,16 @@ review of its safety rules by a person or an agent that did not write it.
 |---|---|---|
 | 1 | Facts, health, scans, speed, reports | Only temporary files |
 | 2 | Safe transfers | Files, through the system |
-| 3 | Clone, image, virtual disks | A target disk that the user confirms |
+| 3 | Clone, image, virtual disks, the first rescue stick | A target disk that the user confirms |
 | 4 | Partition work, the list of planned changes, care | Changes in place |
 | 5 | Erase, start media, tests that erase | Erases a disk that the user confirms |
 | 6 | Rescue and recovery | The damaged disk stays read-only, except for 164 to 168 |
 | 7 | Incremental images, schedules, profiles | As stage 3, without a user at the PC |
 | 8 | Conversions and merge | Changes in place, the highest risk |
-| 9 | Encryption, pools, other file systems, rescue stick | Different for each feature |
+| 9 | Encryption, pools, other file systems, sticks with several systems, network start | Different for each feature |
+
+Windows cannot replace the disk that it runs from. Thus a restore of the Windows disk (93, 100, 101) needs the rescue stick (196) in the same
+stage. Stage 5 needs it for 179 and 180.
 
 Stages 1 and 2 do not depend on disk-manage. They can go out while the write functions of Milestone 23 are still "Experimental".
 
@@ -355,10 +409,37 @@ These rules continue the list of Milestone 23.
 - The spare disk of the owner (Milestone 23) is for stages 3 to 6, after the tests on virtual disks pass. Its bad areas, if it has them, are
   a real test for 32, 87 and 155.
 
-## 6. Not verified yet
+## 6. Libraries
 
-- The list comes from general knowledge of these products. A comparison with their current feature lists is the first task.
-- The effort for our own readers of ext4, APFS and btrfs. A crate with a suitable license can replace them.
-- 179 to 181 through a USB bridge, and from a running Windows. Some disks and systems refuse them.
+The licenses and the dates come from crates.io (2026-12-23). The quality is not examined. Compare each reader with the system on test images first.
+
+| Need | First choice | License |
+|---|---|---|
+| NTFS, read | `ntfs` 0.4.0 (last release 2023-06) | MIT or Apache-2.0 |
+| ext4, read | `ext4-view` 1.0.0 | MIT or Apache-2.0 |
+| exFAT, FAT32 | `exfat-fs`, `fatfs` | MIT |
+| btrfs, XFS, APFS, read | `btrfs-disk`, `xfs-core`, `apfs`. All are young | MIT or Apache-2.0 |
+| GPT, MBR | `gptman`, `mbrman` | MIT or Apache-2.0 |
+| VHDX, VMDK, QCOW2 | `vhdx-rs`, `vmdk-core`, `imago` | MIT, Apache-2.0 |
+| ISO, UDF | `hadris-iso`, `hadris-udf` (release candidates) | MIT |
+
+The libyal libraries (LGPL-3.0) and lwext4 (GPL-2.0) are not in the plan.
+
+## 7. Facts from the documents of Microsoft
+
+- [ATA Secure Erase](https://learn.microsoft.com/en-us/windows-hardware/drivers/storage/security-group-commands) and
+  [NVMe Format](https://learn.microsoft.com/en-us/windows-hardware/drivers/storage/stornvme-command-set-support) work only in Windows PE. The
+  sources do not agree on NVMe Sanitize.
+- [`mbr2gpt`](https://learn.microsoft.com/en-us/windows/deployment/mbr-to-gpt) converts only the Windows disk, with three primary partitions at
+  most and no logical ones. The user must then set the PC to UEFI.
+- `format` makes FAT32 up to 2 TB since [KB5083631](https://support.microsoft.com/en-us/help/5083631). Older versions stop at 32 GB.
+- `convert.exe` goes from FAT32 to NTFS only. There is no way back.
+
+## 8. Not verified yet
+
+- The comparison did not get the pages of Macrium, and little from GNOME Disks and Rufus. Read their manuals before stages 3 and 5.
+- NVMe Sanitize from a running Windows 11. Test it on a spare NVMe disk.
+- Which USB bridges give SMART values on Windows (23).
+- The license terms for a rescue stick with Windows PE. A Linux system on the stick is the other choice.
 - 71, 82 and 168 on PCs with Secure Boot and BitLocker.
 - 226 needs a decision about administrator rights for schedules without a question.
