@@ -175,17 +175,22 @@ static void command(Tab *t, int a) {
     ui_cmd(a, t);
 }
 
-static void run(const Cand *c) {
+/* new_tab: Ctrl+Enter or Ctrl+click. A place, or the view of a command, opens in a new tab. */
+static void run(const Cand *c, bool new_tab) {
     Tab *t = active_tab();
     char text[256];
     snprintf(text, sizeof text, "%s", P.text);
     P.open = false;
     if (!t) return;
+    if (new_tab && c->group == G_GO) { app_new_tab(LOC_DIR, P.go, true); return; }
+    if (new_tab && c->group == G_PLACE) { app_new_tab(LOC_DIR, app.places[c->action].path, true); return; }
+    if (new_tab && c->group == G_DRIVE) { app_new_tab(LOC_DIR, P.drives[c->action].root, true); return; }
+    if (new_tab && c->group == G_CMD && ui_cmd_has_view(c->action)) { ui_cmd_new_tab(c->action, true); return; }
     switch (c->group) {
     case G_GO: tab_go(t, LOC_DIR, P.go, NULL); break;
     case G_PLACE: tab_go(t, LOC_DIR, app.places[c->action].path, NULL); break;
     case G_DRIVE: tab_go(t, LOC_DIR, P.drives[c->action].root, NULL); break;
-    case G_TAB: if (c->action < app.tab_count) { app.active = c->action; app.pane = 0; } break;
+    case G_TAB: if (c->action < app.tab_count) { app.active = c->action; app.pane = 0; app_show_files(); } break;
     case G_CMD: command(t, c->action); break;
     case G_SEARCH: {
         const char *words[1] = { text };
@@ -237,7 +242,9 @@ void ui_palette(void) {
                                              .text_style = &ts, .width = BARE_GROW, .caret = L.accent,
                                              .placeholder = "Search commands, places, drives or paths",
                                              .label = "Command or place");
-                    if (f.submitted && P.count) chosen = &P.cands[P.hot < P.count ? P.hot : 0];
+                    /* the field does not submit when Ctrl is down */
+                    bool ctrl_enter = bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_ENTER);
+                    if ((f.submitted || ctrl_enter) && P.count) chosen = &P.cands[P.hot < P.count ? P.hot : 0];
                     bare_stack(.height = 22, .pad = { 0, 7, 0, 7 }, .radius = L.r_chip, .align = BARE_CENTER,
                                .border = 1, .border_color = L.hairline) {
                         bare_text("Esc", .font = app.display, .size = 11, .color = L.faint, .nowrap = true);
@@ -284,6 +291,6 @@ void ui_palette(void) {
     }
     if (chosen) {
         Cand c = *chosen;
-        run(&c);
+        run(&c, bare_key_down(BARE_KEY_CTRL));
     }
 }

@@ -130,6 +130,13 @@ static inline bool ui_cmd_on(int id, Tab *t, const wchar_t *const *paths, int n)
     return ui_cmd_run(id, t, NULL, 0, paths, n);
 }
 
+/* The commands that open a view in place of the folder of a tab (Home, Library, Clean), and Downloads, which has a tab of
+ * its own. ui_cmd_new_tab opens the view in a new tab. front false: the tab opens behind the current one. A tool can be in
+ * one tab only: when a tab has it already, that tab comes to the front. */
+bool ui_cmd_has_view(int id);
+bool ui_cmd_new_tab(int id, bool front);
+bool ui_cmd_click(int id, Tab *t);   /* after a click or Enter on a row or a button: a new tab when Ctrl is down */
+
 /* The context for cmd_parse and cmd_expand from a tab (its folder, its selection and the clipboard text). The
  * strings stay until the next call. */
 void ui_cmd_context(Tab *t, CmdContext *ctx);

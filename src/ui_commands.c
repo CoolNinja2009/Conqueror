@@ -1903,6 +1903,64 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     return ok;
 }
 
+/* ---- a view in a new tab ---------------------------------------------------------------------------------------- */
+
+bool ui_cmd_has_view(int id) {
+    switch (id) {
+    case UC_GO_HOME: case UC_GO_PC: case UC_DOWNLOAD_UI: case UC_LIBRARY: case UC_RECYCLE: case UC_GAMES: case UC_CLEAN:
+    case UC_CLEAN_SURFACE: case UC_CLEAN_MID: case UC_CLEAN_DEEP: case UC_CLEAN_EXTREME: case UC_CLEAN_ALL:
+    case UC_DUPLICATES: case UC_DISKMAP:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* The tab t has the tool of the command. */
+static bool has_tool(int id, const Tab *t) {
+    switch (id) {
+    case UC_LIBRARY: return ui_library_on(t);
+    case UC_RECYCLE: return ui_safety_bin_on(t);
+    case UC_GAMES: return ui_games_on(t);
+    case UC_CLEAN: return ui_clean_on(t);
+    default: return false;
+    }
+}
+
+bool ui_cmd_new_tab(int id, bool front) {
+    Tab *cur = active_tab();
+    if (!cur || !ui_cmd_has_view(id)) return false;
+    if (id == UC_DOWNLOAD_UI) {
+        if (front) { ui_download_show(true); return true; }
+        ui_download_tab_add();
+        app_toast("Opened in a new tab");
+        return true;
+    }
+    for (int i = 0; i < app.tab_count; i++) {
+        if (!has_tool(id, app.tabs[i])) continue;
+        app_end_edit();
+        app.active = i;
+        app.pane = 0;
+        app_show_files();
+        app_toast("%s is already open in this tab", cmd_by_id(id)->label);
+        return true;
+    }
+    if (app.tab_count >= MAX_TABS) { app_new_tab(LOC_HOME, NULL, front); return false; }   /* it tells why */
+    /* Duplicate files and the disk map read the folder of the tab. The others need no folder. */
+    bool folder = id == UC_DUPLICATES || id == UC_DISKMAP;
+    if (folder && cur->kind != LOC_DIR) return ui_cmd(id, cur);   /* it tells why it can't start */
+    int count = app.tab_count, at = app.active + 1;
+    app_new_tab(folder ? cur->kind : id == UC_GO_PC ? LOC_THISPC : LOC_HOME, folder ? cur->path : NULL, front);
+    if (app.tab_count == count) return false;
+    bool ok = id == UC_GO_HOME || id == UC_GO_PC || ui_cmd(id, app.tabs[at]);
+    if (ok && !front) app_toast("Opened in a new tab");
+    return ok;
+}
+
+bool ui_cmd_click(int id, Tab *t) {
+    return bare_key_down(BARE_KEY_CTRL) && ui_cmd_has_view(id) ? ui_cmd_new_tab(id, true) : ui_cmd(id, t);
+}
+
 /* ---- the ":" line ---------------------------------------------------------------------------------------------- */
 
 void ui_cmd_context(Tab *t, CmdContext *ctx) {
