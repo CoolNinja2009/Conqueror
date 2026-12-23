@@ -34,7 +34,7 @@ work on files. For a disk as the source it needs the rights of a read.
 | `vhdx` | yes | yes | fixed and dynamic, 512 and 4096 bytes. A log that is not empty is replayed in memory. Differencing files: `unsupported` |
 | `vmdk` | yes | no | monolithic sparse, flat with a descriptor, stream-optimized |
 | `qcow2` | yes | no | versions 2 and 3, zlib and zstd clusters. A backing file, encryption or an external data file: `unsupported` |
-| `iso` | yes | `iso_make` | ISO 9660 with Joliet or Rock Ridge, UDF read when it is easy to add |
+| `iso` | yes | `iso_make` | ISO 9660 with Joliet or Rock Ridge, and UDF 1.02 to 2.60 (`disk/src/image/udf.rs`). When a disc has both, UDF is read. UDF with a virtual or a sparable partition (CD-RW, packet writes): `unsupported` |
 
 The program finds the format from the content and not from the name. A raw file is a raw image only when `format` says so or its name has a known ending.
 

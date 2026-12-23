@@ -36,6 +36,9 @@ blake3 = "1"
 aes-gcm = { version = "0.11", features = ["zeroize"] }
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 miniz_oxide = "0.8"
+# streams of images for start media: .xz and .gz (zstd is above)
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "xz"] }
+flate2 = "1"
 zeroize = "1"
 getrandom = "0.4"
 # the random data of an erase
@@ -48,7 +51,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globali
 libc = "0.2"
 
 [dev-dependencies]
-flate2 = "1"
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "xz", "encoder"] }
 
 [profile.release]
 lto = "thin"

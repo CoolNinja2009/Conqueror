@@ -11,6 +11,7 @@ pub mod image;
 pub mod job;
 pub mod map;
 pub mod rescue;
+pub mod media;
 pub mod scan;
 pub mod sectors;
 pub mod serve;

@@ -378,6 +378,8 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
         line(&l, "{\"event\":\"row\",\"text\":\"The type of the file system is NTFS.\"}");
         line(&l, "{\"event\":\"row\",\"text\":\"Windows has scanned the file system and found no problems.\"}");
         line(&l, "{\"event\":\"done\",\"result\":\"ok\",\"exit_code\":0}");
+    } else if (!strcmp(op, "media_check")) {
+        line(&l, "{\"event\":\"done\",\"uefi\":true,\"bios\":false,\"secure\":true,\"reasons\":[\"The start file is EFI/BOOT/BOOTX64.EFI.\",\"The disk has a GPT, so old PCs don't start from it.\"]}");
     } else if (!strcmp(op, "speed_file")) {
         ms = 300;
         line(&l, "{\"event\":\"row\",\"kind\":\"write\",\"rate\":2910000000,\"iops\":2775,\"us_avg\":360.2}");

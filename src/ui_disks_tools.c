@@ -66,6 +66,7 @@ static const Tool tools[] = {
     { UC_DISKS_SELFTEST, "selftest", G_TEST, 0xE9D9, "Self-test", "The disk tests itself", NEED_DISK, RIGHTS_TRY, true },
     { UC_DISKS_VALUES, "smart", G_TEST, 0xEB51, "All health values", "Each value with its limit", NEED_DISK, RIGHTS_TRY, true },
     { UC_DISKS_CHECK, "check", G_TEST, IC_CHECK, "Check the file system", "Looks for errors, changes nothing", NEED_PART, RIGHTS_YES, false },
+    { UC_DISKS_STARTS, "media_check", G_TEST, IC_PLAY, "Start check", "Can a PC start from this disk?", NEED_DISK, RIGHTS_YES, true },
     { UC_DISKS_EVENTS, "events", G_TEST, IC_HISTORY, "System events", "What the system log says", NEED_DISK, RIGHTS_NO, true },
     { UC_DISKS_REPORT, NULL, G_REPORT, 0xE8A5, "Report", "All disks as text, HTML or JSON", NEED_NONE, RIGHTS_NO, true },
     { UC_DISKS_HISTORY, NULL, G_REPORT, IC_HISTORY, "Changes of the partitions", "What changed, and when", NEED_DISK, RIGHTS_NO, true },
@@ -358,7 +359,7 @@ static void begin(const char *op, const char *args, bool admin) {
     T.admin = admin;
     T.began = bare_time();
     memset(&T.info, 0, sizeof T.info);
-    T.read = dk_read(op, T.disk, strcmp(op, "facts") && strcmp(op, "smart") && strcmp(op, "selftest") && strcmp(op, "table") && strcmp(op, "identify") && strcmp(op, "sectors")
+    T.read = dk_read(op, T.disk, strcmp(op, "facts") && strcmp(op, "smart") && strcmp(op, "selftest") && strcmp(op, "table") && strcmp(op, "identify") && strcmp(op, "sectors") && strcmp(op, "media_check")
                      && strcmp(op, "speed_file") && strcmp(op, "file") && !(!strcmp(op, "scan") && T.where != 1) && !(!strcmp(op, "speed") && T.where != 1) ? part_now() : NULL, args, admin);
     if (!T.read) { T.ended = true; snprintf(T.error, sizeof T.error, "%s", "There isn't enough memory. Close some apps, then try again."); }
 }

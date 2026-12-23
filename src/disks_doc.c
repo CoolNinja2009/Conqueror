@@ -777,6 +777,14 @@ void doc_answer_end(DiskDoc *d, const char *op, const DiskInfo *disk, const Json
         if (!strcmp(r, "ok")) doc_fact(d, DOC_GOOD, "Result", "No errors");
         else if (!strcmp(r, "errors")) doc_fact(d, DOC_BAD, "Result", "The file system has errors");
         else doc_fact(d, DOC_WATCH, "Result", "The check didn't give a clear answer");
+    } else if (!strcmp(op, "media_check")) {
+        const JsonNode *u = json_get(o, "uefi"), *old = json_get(o, "bios"), *s = json_get(o, "secure"), *why = json_get(o, "reasons");
+        bool uefi = u && u->type == JSON_TRUE, bios = old && old->type == JSON_TRUE, secure = s && s->type == JSON_TRUE;
+        doc_fact(d, uefi ? DOC_GOOD : DOC_WATCH, "New PCs (UEFI)", uefi ? "Has the start files" : "No start files");
+        if (uefi) doc_fact(d, secure ? DOC_GOOD : DOC_WATCH, "Secure Boot", secure ? "Has a signature of Microsoft" : "Turn off Secure Boot to start it");
+        doc_fact(d, bios ? DOC_GOOD : DOC_WATCH, "Old PCs (BIOS)", bios ? "Has the start code" : "No start code");
+        for (why = why && why->type == JSON_ARRAY ? why->child : NULL; why; why = why->next) if (json_str(why)) doc_note(d, DOC_FAINT, "%s", json_str(why));
+        doc_note(d, DOC_FAINT, "Conqueror looks at the files. Only a start of a PC proves that it works.");
     } else if (!strcmp(op, "speed")) {
         if (has(o, "rate")) { disk_size_text(u64_of(o, "rate"), a, sizeof a); doc_fact(d, DOC_PLAIN, "Speed", "%s/s", a); }
         if (has(o, "iops")) { disk_number_text(a, sizeof a, u64_of(o, "iops")); doc_fact(d, DOC_PLAIN, "Reads each second", "%s", a); }

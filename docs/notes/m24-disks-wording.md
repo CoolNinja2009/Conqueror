@@ -291,3 +291,17 @@ The group "Recover" on the page Tools has two tiles. Both only read the disk.
 - The limits, always on the sheet: "On an SSD or a memory card, old copies of the data can stay in areas that no app can reach. Only an erase of the full disk covers more."
 - A file that is only deleted does not count as erased, so the end has no tick: "{n} files are only deleted."
 - **Erase free space** (`:disks erasefree`). "Conqueror fills the free space with files of its own, then removes them." No word is necessary, because no file of the user goes away.
+
+## Repair damage
+
+Tile in the group "Recover": `Repair damage` with `Table, boot sector, file table`. The user selects one repair. Each line tells what the user sees when this part is damaged, then which copy Conqueror uses.
+
+- The repairs: `Partition table` · `Boot sector` · `New boot sector` · `Start of the NTFS file table` · `FAT table` · `Superblock of ext4` · `Start code of an MBR disk` · `Take back a repair`.
+- A repair that isn't for the file system of the partition doesn't show. The others show why they can't work: `Only for MBR disks`, `Select a partition first`.
+- Below: `Conqueror saves the old sectors in a file on another disk first, so you can take the repair back.` The button: `Repair`. The job: `Repairing`.
+- A lost partition in Recover files has the button `Put it back…`. The text says to copy the files first.
+- The ends: `Both partition tables are good again.` · `The drive has its boot sector back.` · `The old sectors are back.`
+
+## Start check
+
+Tile in "Test": `Start check`, `Can a PC start from this disk?` The rows: `New PCs (UEFI)`, `Secure Boot`, `Old PCs (BIOS)`. The last line: `Conqueror looks at the files. Only a start of a PC proves that it works.`

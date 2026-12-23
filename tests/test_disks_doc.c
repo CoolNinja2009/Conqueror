@@ -109,7 +109,7 @@ TEST(health_and_scan) {
 }
 
 TEST(answers_without_members_are_safe) {   /* an answer of a newer or a damaged reader */
-    static const char *const ops[] = { "facts", "identify", "table", "boot", "map", "who", "file", "scan", "speed", "smart", "selftest", "check", "events", "users", "new" };
+    static const char *const ops[] = { "facts", "identify", "table", "boot", "map", "who", "file", "scan", "speed", "smart", "selftest", "check", "events", "users", "media_check", "new" };
     static const char *const row[] = { "{}", "{}" };
     for (int i = 0; i < (int)(sizeof ops / sizeof *ops); i++) {
         DiskDoc d = { 0 };

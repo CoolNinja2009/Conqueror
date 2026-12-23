@@ -528,7 +528,7 @@ fn chunks(stage: &Stage) -> impl Iterator<Item = (u64, Option<&[u8]>, usize)> {
 }
 
 /// The writes of one stage, their save and the read of them. `before`: the bytes of the stages before it. The result: the number of bytes.
-fn write_stage(fence: &Fence, stage: &Stage, control: &Control, copy: &mut Progress, check: &mut Progress, before: u64) -> Result<u64, Fail> {
+pub(super) fn write_stage(fence: &Fence, stage: &Stage, control: &Control, copy: &mut Progress, check: &mut Progress, before: u64) -> Result<u64, Fail> {
     let zero = Aligned::new(CHUNK as usize);
     let go = || if stage.stop { control.go() } else { Ok(()) };
     let mut done = 0;

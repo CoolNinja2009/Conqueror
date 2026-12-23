@@ -51,6 +51,8 @@ fn operation(name: &str) -> Option<Run> {
         "rescue_info" => crate::rescue::saved::info,
         "rescue_mark" => crate::rescue::saved::mark,
         "rescue_report" => crate::rescue::saved::report,
+        "media_info" => crate::media::run_info,
+        "media_check" => crate::media::run_check,
         _ => return None,
     };
     Some(Box::new(run))

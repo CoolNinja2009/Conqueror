@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 
 use super::make::{self, Source, Target};
 use super::source::{self, Overlay};
-use super::{browse, cqimg, iso, vdisk, verify, Shared, Spec};
+use super::{browse, cqimg, iso, udf, vdisk, verify, Shared, Spec};
 use crate::job::{DiskRef, Fail, Job};
 use crate::sys;
 
@@ -199,7 +199,7 @@ fn info(job: &Job) -> Result<Value, Fail> {
     let info = image.info();
     let dev = Source::image(image.clone()).dev_of();
     let style = if info.format == "iso" {
-        let label = iso::read(&*dev, &mut || job.alive()).map(|d| d.label).unwrap_or_default();
+        let label = udf::read_any(&*dev, &mut || job.alive()).map(|d| d.0.label).unwrap_or_default();
         job.row(json!({"number": 0, "start": 0, "length": dev.size(), "fs": "iso9660", "label": label, "used": dev.size(), "type": ""}));
         "none"
     } else {

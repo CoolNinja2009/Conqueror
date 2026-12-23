@@ -15,6 +15,7 @@ mod content;
 pub mod dev;
 mod edit;
 pub mod erase;
+mod fatfill;
 #[cfg(any(feature = "devtools", test))]
 pub mod files;
 mod ids;
@@ -25,8 +26,11 @@ mod layout;
 pub mod linux;
 #[cfg(target_os = "linux")]
 pub mod linux_host;
+pub mod media;
+mod mkext4;
 mod mkfat;
 pub mod ntfs_fit;
+mod pi;
 mod plan;
 pub mod purge;
 mod request;
@@ -98,6 +102,9 @@ fn plan_event(sys: &dyn dev::Sys, request: &Request) -> Result<Value, Fail> {
 fn answer(sys: &dyn dev::Sys, request: &Request, control: &Control, out: &Out) -> Result<(), Fail> {
     if let Some(c) = &request.change {
         let (name, body) = if request.apply { ("done", change::apply(sys, request, c, control, out)?) } else { ("plan", change::plan_json(sys, request, c)?.0) };
+        event(out, name, body);
+    } else if let request::Source::Media(w) = &request.source {
+        let (name, body) = if request.apply { ("done", media::apply(sys, request, w, control, out)?) } else { ("plan", media::plan_json(sys, request, w, control, out)?) };
         event(out, name, body);
     } else if request.op == request::Op::Identify {
         event(out, "done", plan::identify(sys, &request.targets[0].path)?);

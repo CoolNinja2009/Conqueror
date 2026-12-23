@@ -310,6 +310,7 @@ impl Origin {
                 plan.source = v.clone();
                 (dev, None)
             }
+            Source::Media(_) => return Err(Fail::protocol("Start media have their own plan.")),
         };
         read_bytes(&*dev, 0, dev.sector() as usize)?;
         let table = table::read(&*dev);
@@ -928,7 +929,7 @@ pub fn make(sys: &dyn Sys, req: &Request) -> Result<Plan, Fail> {
         Op::ClonePart | Op::RestorePart => one_part(sys, req, &from, &targets[0].2, &mut plan)?,
         Op::Compare => compare(sys, req, &from, &targets[0].2, &mut plan)?,
         Op::TableWrite => saved_table(&from, &mut plan)?,
-        Op::Identify | Op::Change => return Err(Fail::protocol("This operation has no plan here.")),
+        Op::Identify | Op::Change | Op::Media => return Err(Fail::protocol("This operation has no plan here.")),
     }
     // the answers have the numbers of the caller
     if let Source::Disk(DiskReq { numbers, .. }) = &req.source {

@@ -17,7 +17,7 @@ use zeroize::Zeroize;
 
 use super::dev::Sys;
 use super::care::{self, Care};
-use super::{change, event, plan, request, run, Control};
+use super::{change, event, media, plan, request, run, Control};
 use crate::job::{Fail, Out};
 use crate::table;
 
@@ -366,7 +366,7 @@ fn no_system(host: &dyn Host, k: &Known, sector: u32) -> Result<(), Fail> {
 }
 
 /// The targets and the body of an operation without a source: the rules of `parse_change` in src/plat/win/disks_writer.c.
-fn plan_change(host: &dyn Host, a: &Value, op: &str, scope: Scope, known: &[&str]) -> Result<(Saved, Value), Fail> {
+fn plan_change(host: &dyn Host, a: &Value, op: &str, scope: Scope, known: &[&str], control: &Control, out: &Out) -> Result<(Saved, Value), Fail> {
     let a = object(Some(a), "args", &[&["op", "targets"], known].concat())?;
     let part = scope == Scope::Parts;
     let most = if scope == Scope::Disks { MOST_CHANGED } else { 1 };
@@ -396,8 +396,12 @@ fn plan_change(host: &dyn Host, a: &Value, op: &str, scope: Scope, known: &[&str
     body.insert("targets".into(), targets.iter().map(|k| json!({"path": k.path, "expect": k.expect})).collect());
     let mut saved = Saved { number: 0, can_apply: false, writes: true, area: Area::Disk, sector, source: None, targets, body, hash: String::new() };
     let request = asked(&saved, false)?;
-    let change = request.change.as_ref().ok_or_else(|| Fail::protocol("The operation isn't known."))?;
-    let (mut plan, locks) = change::plan_json(&*host.sys(sector), &request, change)?;
+    let sys = host.sys(sector);
+    let (mut plan, locks) = match (&request.change, &request.source) {
+        (Some(c), _) => change::plan_json(&*sys, &request, c)?,
+        (None, request::Source::Media(w)) => (media::plan_json(&*sys, &request, w, control, out)?, Vec::new()),
+        _ => return Err(Fail::protocol("The operation isn't known.")),
+    };
     plan["event"] = json!("plan");
     if scope != Scope::Disks {
         saved.area = Area::Shared(locks);
@@ -424,10 +428,10 @@ fn finish_plan(host: &dyn Host, saved: &mut Saved, plan: &mut Value) -> Result<(
 }
 
 /// The request for the engine, with its checks. The `plan` event of the engine is in the answer.
-fn make_plan(host: &dyn Host, args: Option<&Value>) -> Result<(Saved, Value), Fail> {
+fn make_plan(host: &dyn Host, args: Option<&Value>, control: &Control, out: &Out) -> Result<(Saved, Value), Fail> {
     if let Some((a, op)) = args.and_then(|a| Some((a, a.get("op")?.as_str()?))) {
         if let Some((scope, known)) = change_of(a, op) {
-            return plan_change(host, a, op, scope, known);
+            return plan_change(host, a, op, scope, known, control, out);
         }
     }
     let a = object(args, "args", &["op", "source", "targets", "parts", "grow", "options"])?;
@@ -530,6 +534,10 @@ fn tell(out: &Out, id: i64, mut v: Value) {
     event(out, &name, v);
 }
 
+fn relay(out: &Out, id: i64) -> Out {
+    Arc::new(Mutex::new(Box::new(Relay { to: out.clone(), id, line: Vec::new() })))
+}
+
 fn run_apply(host: &dyn Host, s: &Saved, id: i64, control: &Control, out: &Out) -> Result<Value, Fail> {
     if !s.can_apply {
         return Err(Fail::new("check", "The plan has a failed check."));
@@ -553,7 +561,8 @@ fn run_apply(host: &dyn Host, s: &Saved, id: i64, control: &Control, out: &Out) 
         }
     }
     let request = asked(s, true)?;
-    for t in targets.iter().filter(|_| request.change.is_some()) {
+    let made = matches!(request.source, request::Source::Media(_));
+    for t in targets.iter().filter(|_| made || request.change.is_some()) {
         no_system(host, t, s.sector)?;
     }
     control.go()?;
@@ -563,13 +572,14 @@ fn run_apply(host: &dyn Host, s: &Saved, id: i64, control: &Control, out: &Out) 
         }
     }
     let start = Instant::now();
-    let relay: Out = Arc::new(Mutex::new(Box::new(Relay { to: out.clone(), id, line: Vec::new() })));
+    let relay = relay(out, id);
     let sys = host.sys(s.sector);
-    let mut result = match &request.change {
-        Some(c) => change::apply(&*sys, &request, c, control, &relay)?,
-        None => run::job(&*sys, &request, control, &relay)?,
+    let mut result = match (&request.change, &request.source) {
+        (Some(c), _) => change::apply(&*sys, &request, c, control, &relay)?,
+        (None, request::Source::Media(w)) => media::apply(&*sys, &request, w, control, &relay)?,
+        _ => run::job(&*sys, &request, control, &relay)?,
     };
-    if s.writes && request.change.is_none() {
+    if s.writes && !made && request.change.is_none() {
         grow_all(host, &result, id, out);
     }
     result["event"] = json!("done");
@@ -668,7 +678,7 @@ impl Session {
         let host = &*self.host;
         let result = catch_unwind(AssertUnwindSafe(|| match &task {
             Task::Apply(s) => run_apply(host, s, id, control, &self.out).map(|v| (None, v)),
-            Task::Plan(args) => make_plan(host, args.as_ref()).map(|(s, plan)| (Some(s), plan)),
+            Task::Plan(args) => make_plan(host, args.as_ref(), control, &relay(&self.out, id)).map(|(s, plan)| (Some(s), plan)),
             Task::Care(o) => run_care(host, o, control).map(|v| (None, v)),
         }));
         let result = result.unwrap_or_else(|_| Err(Fail::new("engine", "The writer had a fault and stopped. The target may be incomplete.")));

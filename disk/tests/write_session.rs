@@ -531,6 +531,42 @@ fn erases() {
     assert_eq!(code(&c.ask("write_plan", one(places.len() as u32, last.0))), "check");
 }
 
+/// A raw image goes to a stick. The file must be a usual one, and the disk of the system stays.
+#[test]
+fn start_media() {
+    let pc = pc();
+    let mut c = Client::new(&pc);
+    let folder = std::env::temp_dir().join(format!("cq-session-media-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("stick.img");
+    let image = pc.fake.data("source");
+    std::fs::write(&file, &image).unwrap();
+    pc.fake.add("stick", dirt(image.len() as u64 + 8 * MIB), 512);
+    let ask = |name: &str, file: &str, more: Value| {
+        let mut a = json!({"op": "media_raw", "targets": [shown(&pc, name)], "file": file});
+        a.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        a
+    };
+    let path = file.to_str().unwrap();
+    assert_eq!(code(&c.ask("write_plan", ask("stick", "stick.img", json!({})))), "protocol");
+    assert_eq!(code(&c.ask("write_plan", ask("stick", "/dev/sda", json!({})))), "protocol");
+    assert_eq!(code(&c.ask("write_plan", ask("stick", path, json!({"persist": 0})))), "protocol");
+    let p = c.ask("write_plan", ask("stick", path, json!({})));
+    assert!(p["event"] == "done" && p["can_apply"] == true && p["plan"]["loses_data"] == true, "{p}");
+    let done = c.ask("write_apply", json!({"write": p["write"]}));
+    assert!(done["event"] == "done" && done["result"]["checked"] == true, "{done}");
+    assert_eq!(partitions(&pc.fake.data("stick"), 512), partitions(&image, 512));
+    assert_eq!(*pc.released.lock().unwrap(), [("stick".to_string(), Area::Disk)]);
+    // a wrong hash changes nothing
+    let before = pc.fake.data("stick");
+    let p = c.ask("write_plan", ask("stick", path, json!({"sha256": "0".repeat(64)})));
+    assert_eq!(c.ask("write_apply", json!({"write": p["write"]}))["event"], "error");
+    assert!(before == pc.fake.data("stick"));
+    pc.fake.disk("stick").lock().unwrap().facts.system = true;
+    assert_eq!(code(&c.ask("write_plan", ask("stick", path, json!({})))), "check");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
 /// TRIM, the state, the motor and the levels: the identity, the disk of the system and a stop.
 #[test]
 fn care() {

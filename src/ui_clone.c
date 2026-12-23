@@ -68,6 +68,8 @@ static void roots_free(void) {
     S.root = NULL;
     S.n_root = S.seeds = 0;
 }
+/* The writer tells in words for the user which setting of a first start can't work. */
+static const char *fail_text(void) { return write_fail_text(S.a.op == WRITE_MEDIA && !strcmp(S.i.code, "protocol") ? "check" : S.i.code, S.i.message); }
 static void reads_free(void) {
     disk_read_free(S.read);
     disk_read_free(S.shadow);
@@ -395,7 +397,7 @@ static void plan_done(void) {
     const JsonNode *o = disk_read_result(S.read);
     if (S.i.state != DISK_READ_DONE || !write_plan_read(&S.p, &S.a, o)) {
         snprintf(S.message, sizeof S.message, "%s", S.i.message);
-        end_with(false, S.i.state == DISK_READ_FAILED ? write_fail_text(S.i.code, S.i.message) : "Couldn't check the disks. Nothing changed.");
+        end_with(false, S.i.state == DISK_READ_FAILED ? fail_text() : "Couldn't check the disks. Nothing changed.");
         return;
     }
     disk_read_free(S.read);
@@ -428,7 +430,7 @@ static void run_done(void) {
         bool stopped = S.i.state == DISK_READ_STOPPED;
         S.again = S.a.op != WRITE_COMPARE && !edits() && !one_part() && (stopped || (strcmp(S.i.code, "identity") && strcmp(S.i.code, "changed") && strcmp(S.i.code, "cancelled")));
         if (stopped) snprintf(t, sizeof t, S.a.op == WRITE_COMPARE ? "Stopped." : erases() ? "Stopped. Only a part is erased. Start again to erase all of it." : edits() ? "Stopped. Look at the disk, then start again." : "Stopped. The target isn't complete.");
-        else snprintf(t, sizeof t, "%s", write_fail_text(S.i.code, S.i.message));
+        else snprintf(t, sizeof t, "%s", fail_text());
     }
     if (!dk_sample() && S.n_root) ui_seeds_changed((const wchar_t *const *)S.root, S.n_root, true);
     bool hidden = S.hidden;

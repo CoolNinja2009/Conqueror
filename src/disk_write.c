@@ -749,7 +749,7 @@ bool write_plan_read(WritePlan *p, WriteAsk *a, const JsonNode *done) {
         const char *id = json_get_str(x, "id"), *s = json_get_str(x, "status"), *t = json_get_str(x, "detail"), *f = json_get_str(x, "fix");
         if (!s || p->n_checks == (int)(sizeof p->check / sizeof *p->check)) continue;
         WriteCheck *c = &p->check[p->n_checks++];
-        snprintf(c->id, sizeof c->id, "%s", id ? id : "");
+        snprintf(c->id, sizeof c->id, "%s%s", a->op == WRITE_MEDIA ? "media_" : "", id ? id : "");      /* the texts for a clone don't fit a stick */
         c->status = !strcmp(s, "ok") ? DISK_CHECK_OK : !strcmp(s, "warn") ? DISK_CHECK_WARN : DISK_CHECK_FAIL;
         snprintf(c->text, sizeof c->text, "%s", t ? t : "");
         snprintf(c->fix, sizeof c->fix, "%s", f ? f : "");

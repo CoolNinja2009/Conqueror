@@ -1,0 +1,8 @@
+[
+    ("x", "saltsalt", "$6$saltsalt$8RWsOfwR6M6PpnoeQiEiWzNTPo1f0HjVYjDnLZhGx16aBFRkeqiHAzfXP/LgrOWMBMXqiU2pLrXsSOHNUyUm91"),
+    ("raspberry", "abcdefghijklmnop", "$6$abcdefghijklmnop$iEB04FODGFKdo7FR4pczbg5v.pVp451flzeUUa.zpnMBSSaQmO.kyd7bB3pjfUMoDI6ExkqsXdxBq945IIKIc."),
+    ("Kennwort mit Umlaut äöü und 32 Bytes und mehr als 64 Bytes, damit alle Zweige laufen", "./AZaz09./AZaz09", "$6$./AZaz09./AZaz09$Gtur.zMhK7PTOUyH5NsVmAPlWAlD4VDS0IYwijYvUMRCX4i8ixZ5KG9rk//qyfSbc8Cv2lD/edh11h159/5Ws1"),
+    ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "0123456789abcdef", "$6$0123456789abcdef$ipFGTT/73.BzXmo/SjfZu/hf2Tof5c.WyJX64QD1bg3N/ZixJRkkPm3OILYn2zHr72.okDV8nsvtmRxuAfyTA/"),
+    ("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "q", "$6$q$WfCWDcqEvaovY8bbp/rJi8FWNjpKQHO5D5F8OiOqpI/zkdJFLUxE0cFr2AE6KcHbPT7xKPXTIrPI1vkcI4w4g."),
+    ("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "zz", "$6$zz$hTAMbvrBn5t/FCWSRz5fGXss..oD.DfUHjLAiEd6UJH2WOYs.2gqk7QXFeIppPdhGcdfMaZU/mVlu/jQ7dcZj."),
+]
