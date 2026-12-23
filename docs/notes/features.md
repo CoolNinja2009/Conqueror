@@ -259,6 +259,13 @@ folder of the file system is open.
   regular expression in the syntax of ripgrep. The search starts after a pause of 300 ms.
 - **Results.** Each file has one row, with the first line that matches below its name. The row marks the match and
   shows the line number and the number of other lines that match (up to 100). Long lines are cut around the match.
+- **Documents.** The search also finds text in PDF, Word, Excel, PowerPoint and OpenDocument (odt, ods, odp) files. The
+  row shows the page, the slide or the sheet of the first match. A Word or odt file has no page in the file, so its row shows
+  the text only. The status line tells how many documents could not be read completely: damaged files, files with a
+  password and very large files. A scan without text gives no result. Settings > Search turns this off.
+- **Kept text.** The text of documents stays in `doctext.db` in the state folder (256 MB at most), so the next search is
+  fast. It is not encrypted. Conqueror does not keep the text of files on removable drives or of files that Windows encrypts.
+  Settings > Search turns this off and deletes the text. *Clear document text* in Clear history deletes it one time.
 - **Skipped items.** Files that are only online (OneDrive and other cloud placeholders), so nothing downloads. The
   status line shows their count. Also junctions, links, binary files, and hidden items unless *Hidden items* is
   on. Search does not apply `.gitignore` files.
@@ -272,7 +279,8 @@ folder of the file system is open.
 - **Cancel.** rg runs in a job object, so a new search, a closed tab or a quit stops it immediately. The list of
   files to skip is a temporary file that Windows deletes when it closes.
 
-[ripgrep.md](ripgrep.md) has the technical detail.
+[ripgrep.md](ripgrep.md) has the technical detail, and [m23-document-search.md](../plans/m23-document-search.md) has the
+design for documents.
 
 ### Global search, the index and goz
 
@@ -851,3 +859,4 @@ never changes your choices.
 - **Clear playback history** removes saved video positions and watched status.
 - **Clear thumbnails** removes the saved video lengths and the posters that Conqueror made. The posters in the
   thumbnail cache of Windows, which File Explorer also uses, stay.
+- **Clear document text** removes the text that searches inside documents keep. The documents stay.

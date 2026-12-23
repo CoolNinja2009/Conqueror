@@ -9,6 +9,22 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Milestone 23: content search in documents (branch `claude/profile-student-office-2f476c`)
+- Changed: the content search also finds text in PDF, Office (docx, xlsx, pptx) and OpenDocument files (odt, ods, odp), with the
+  page, slide or sheet. New files: `src/docsearch.c`, `src/doccache.c`, `src/doc_text.c`, `src/rgline.c` (moved out of `src/fs.c`),
+  `cmake/docsearch.cmake`, `tests/test_docsearch.c` and `tools/make_documents_fixture.py`. `ConquerorDoc.exe` has a text mode with
+  limits. The text cache is `doctext.db`. Settings > Search has two switches, and Clear history has a new row.
+  The design, the limits, the decisions and the measured times are in `docs/plans/m23-document-search.md`.
+- Corrected: `db_cache_dir` in `src/db.c` ignored `CONQUEROR_STATE_DIR` when the path had more than 7 characters. The caches of a
+  test then went into the real state folder of the user. This was also true for the posters and the Tree cache.
+- Checked: a full Release build without warnings, and captures of the app (Liquid and Normal: results, no matches, a damaged file,
+  the Settings switches, the clear row). `test_docsearch` passes, also with six copies at once.
+- ctest: 66 of 70 passed while four other sessions also ran tests. `vis`, `edsearch`, `docsearch` and `vedit_export` failed in that
+  run. All four passed alone after that. `docsearch` had a time limit that was too short for a busy PC, and the limit is longer now.
+- Open: the Linux code is written (`plat_worker_limit`, `cmake/linux_tools.cmake`), but it was not built or run. It uses
+  the same PDFium code. Not tested: files from real Office or LibreOffice, real online-only files, encrypted (EFS) files, removable
+  drives and the installer. See "Milestone 23" in TASKS.md.
+
 ## 2026-12-23, claude, Milestone 22: instant files (branch `instant-files`)
 - Changed: a large copy shows all its files at once, and any program can open them before their bytes are there. New files:
   `src/instant.c`, `src/instant_helper.c`, `src/ui_instant.c`, `src/plat/plat_instant.h`, `src/plat/win/instant.c`,

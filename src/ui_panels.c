@@ -163,6 +163,11 @@ void ui_summary(Tab *t, char *out, int cap) {
             k += snprintf(out + k, (size_t)(cap - k), t->progress.cloud == 1 ? "  \xC2\xB7  1 online-only file not searched"
                                                                             : "  \xC2\xB7  %d online-only files not searched",
                           t->progress.cloud);
+        if (searching && t->progress.documents_unread && k < cap)
+            k += snprintf(out + k, (size_t)(cap - k),
+                          t->progress.documents_unread == 1 ? "  \xC2\xB7  1 document not fully read"
+                                                            : "  \xC2\xB7  %d documents not fully read",
+                          t->progress.documents_unread);
         if (searching && t->progress.truncated && k < cap)
             k += snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  first %d shown", FS_SEARCH_MAX);
         if (searching && t->progress.indexed && k < cap)
@@ -176,7 +181,11 @@ void ui_summary(Tab *t, char *out, int cap) {
             snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  searching\xE2\x80\xA6");
         } else {
             bool loading = t->snap.status == FS_LOADING || (t->snap.status == FS_READY && !t->snap.sorted);
-            if (loading && k < cap) snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  loading\xE2\x80\xA6");
+            bool reading = searching && t->snap.status == FS_LOADING && t->progress.documents_read < t->progress.documents;
+            if (reading && k < cap)
+                snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  %d of %d documents read\xE2\x80\xA6", t->progress.documents_read,
+                         t->progress.documents);
+            else if (loading && k < cap) snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  loading\xE2\x80\xA6");
         }
     } else {
         Drive d[DRIVES_MAX];

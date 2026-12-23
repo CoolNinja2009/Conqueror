@@ -907,3 +907,14 @@ Owner request, 2026-12-22: a copy whose files are ready to use at once, on Windo
   target drive on Windows, Windows Search and a backup program during a copy.
 - [ ] `[claude]` **Extract at once.** The files of a ZIP are in the folder before they are extracted (same engine, new `read`).
 - [ ] `[claude]` **Seeds.** Files that Conqueror makes again from their source when a program opens them (same system interface).
+
+### Milestone 23: Text search in documents
+
+Owner request, 2026-12-23: the profile "Student or office" needs a content search that finds text in documents. The plan is
+`docs/plans/m23-document-search.md`.
+
+- [x] `[claude]` **Text in PDF, Office and OpenDocument files.** The text mode of `ConquerorDoc`, the search of documents, the
+  text cache, the switches in Settings > Search, the clear row, the tests and the measurement.
+- [ ] `[claude]` **Linux.** The code is shared, but no Linux build ran with it. Build it, run `test_docsearch`, and check that
+  PDFium works with the memory limit (`RLIMIT_DATA`).
+- [ ] `[claude]` **Dates in sheets.** A date is a number in the file, so a search for the date on the screen finds nothing.

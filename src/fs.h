@@ -34,7 +34,8 @@ typedef struct FsEntry {
     const char *dir;        /* searches: the parent folder below the search root ("" for the root
                              * itself, "src\ui"); NULL in a folder listing */
     const char *snippet;    /* content searches: the first matching line, trimmed (UTF-8); NULL otherwise */
-    uint32_t line;          /* its line number */
+    uint32_t line;          /* its line number, 0 for a document */
+    const char *place;      /* documents: "Page 3", "Slide 2", a sheet; "" when the format has none. NULL for a text file */
     uint16_t hit, hit_len;  /* the match within snippet, in bytes */
     uint16_t hits;          /* matching lines in the file, at most FS_CONTENT_HITS */
 } FsEntry;
@@ -58,6 +59,8 @@ typedef struct FsOptions {
     bool desc;
     bool local_index;       /* for configured global roots, try the per-user index */
     bool include_cloud;     /* content searches: read online-only files too, which downloads them */
+    bool documents;         /* content searches: find the text of PDF, Office and OpenDocument files (docsearch.h) */
+    bool document_cache;    /* ... and keep that text for the next search (doccache.h) */
     void (*wake)(void);     /* called (on the worker) when there's something new to show */
 } FsOptions;
 
@@ -132,7 +135,8 @@ void fs_walk_skipped(FsListing *l);   /* a folder below root that could not be r
  * when regex), found by ripgrep (rg, at the path given). A metadata-only walk first lists what rg must
  * leave alone: online-only cloud files (reading them would download them), reparse points and, unless
  * options->hidden, hidden items. Results carry the first matching line. A pattern rg rejects ends the
- * search with no results and the reason in FsSearchProgress.error. */
+ * search with no results and the reason in FsSearchProgress.error. With options->documents, the walk also gives the
+ * documents to docsearch.h, which works at the same time as rg. */
 FsListing *fs_content_search(const wchar_t *root, const char *pattern, bool regex, const wchar_t *rg,
                              const FsOptions *options);
 #define FS_CONTENT_HITS 100   /* matching lines counted per file */
@@ -147,6 +151,10 @@ typedef struct FsSearchProgress {
     int folders;            /* folders read so far */
     int skipped;            /* folders that couldn't be read (denied, gone, not ready) */
     int cloud;              /* content searches: online-only files left out */
+    int documents;          /* content searches: documents found by the walk, */
+    int documents_read;     /* ... done so far, */
+    int documents_unread;   /* ... and not read, or read in part (damaged, protected or too large) */
+    int documents_cached;   /* ... and taken from the cache */
     bool truncated;         /* stopped at FS_SEARCH_MAX results */
     bool indexed;           /* answered by goz's index rather than a walk */
     bool index_incomplete;  /* ... while goz was still indexing a volume, so some matches may be missing */

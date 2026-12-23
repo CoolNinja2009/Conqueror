@@ -317,6 +317,11 @@ static bool folder_state(Tab *t) {
             snprintf(detail + k, sizeof detail - (size_t)k,
                      t->progress.cloud == 1 ? " 1 online-only file wasn't searched."
                                             : " %d online-only files weren't searched.", t->progress.cloud);
+        k = (int)strlen(detail);
+        if (tab_content_shown(t) && t->progress.documents_unread && k < (int)sizeof detail)
+            snprintf(detail + k, sizeof detail - (size_t)k,
+                     t->progress.documents_unread == 1 ? " 1 document couldn't be fully read."
+                                                       : " %d documents couldn't be fully read.", t->progress.documents_unread);
         bool cloud = tab_content_shown(t) && t->progress.cloud;
         state_card(IC_SEARCH, "No matches", detail, &action, "Clear search", cloud ? "Search online-only files" : NULL);
         if (action == 1) t->filter[0] = 0;
@@ -668,14 +673,18 @@ static void snippet_piece(char *out, int cap, const char *s, int n) {
 }
 
 static void snippet_line(const FsEntry *e) {
-    char ln[24], pre[512], hit[512], post[1024], more[40] = "";
+    char ln[300], pre[512], hit[512], post[1024], more[40] = "";
     const char *s = e->snippet;
     int n = (int)strlen(s), a = e->hit < n ? e->hit : n, b = a + e->hit_len < n ? a + e->hit_len : n;
-    snprintf(ln, sizeof ln, "%u", e->line);
+    if (e->place) snprintf(ln, sizeof ln, "%s", e->place);   /* a document: "Page 3" */
+    else snprintf(ln, sizeof ln, "%u", e->line);
     snippet_piece(pre, sizeof pre, s, a);
     snippet_piece(hit, sizeof hit, s + a, b - a);
     snippet_piece(post, sizeof post, s + b, n - b);
-    if (e->hits > 1)
+    if (e->hits > 1 && e->place)
+        snprintf(more, sizeof more, e->hits >= FS_CONTENT_HITS ? "+%d or more matches" : e->hits == 2 ? "+1 more match"
+                                                                                            : "+%d more matches", e->hits - 1);
+    else if (e->hits > 1)
         snprintf(more, sizeof more, e->hits >= FS_CONTENT_HITS ? "+%d or more lines" : e->hits == 2 ? "+1 more line"
                                                                                          : "+%d more lines",
                  e->hits - 1);
@@ -683,8 +692,10 @@ static void snippet_line(const FsEntry *e) {
     bare_row(.width = BARE_GROW, .height = SNIPPET_H, .pad = { 0, 18, 4, indent }, .align = BARE_CENTER, .clip = true) {
         BareTextStyle st = { .font = app.font, .size = L.font - 1.5f, .color = L.muted, .nowrap = true,
                              .shadow = L.text_shadow };
-        bare_text(ln, .style = &st, .color = L.faint);
-        bare_box(.width = 10);
+        if (ln[0]) {
+            bare_text(ln, .style = &st, .color = L.faint);
+            bare_box(.width = 10);
+        }
         if (pre[0]) bare_text(pre, .style = &st);
         if (hit[0]) bare_text(hit, .style = &st, .color = L.text, .weight = BARE_SEMIBOLD, .background = L.sel);
         if (post[0]) bare_text(post, .style = &st, .ellipsis = true);

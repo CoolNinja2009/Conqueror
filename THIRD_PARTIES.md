@@ -10,8 +10,8 @@ The Mac player helper loads the user's libVLC 3 at run time. The bundle does not
 
 | Component | What for | Licence | Where |
 |---|---|---|---|
-| [PDFium](https://pdfium.googlesource.com/pdfium/) Chromium 8206 | First PDF page in ConquerorDoc.exe | BSD 3-clause and bundled licences | [Windows x64 build](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium/8206) without V8 or XFA, MIT packaging, pdfium.dll and licenses/pdfium/ |
-| [miniz](https://github.com/richgel999/miniz/tree/3.1.0) 3.1.0 | Read compressed XML for document excerpts | MIT | CMake fetches the source by SHA-256, builds the reader into ConquerorDoc.exe and copies licenses/miniz.txt |
+| [PDFium](https://pdfium.googlesource.com/pdfium/) Chromium 8206 | First PDF page and PDF text in ConquerorDoc.exe | BSD 3-clause and bundled licences | [Windows x64 build](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium/8206) without V8 or XFA, MIT packaging, pdfium.dll and licenses/pdfium/ |
+| [miniz](https://github.com/richgel999/miniz/tree/3.1.0) 3.1.0 | Read compressed XML for document excerpts and document text | MIT | CMake fetches the source by SHA-256, builds the reader into ConquerorDoc.exe and copies licenses/miniz.txt |
 | [Bare](../Bare) | The UI framework: layout, text, glass, animation, input | MIT | `../Bare` (`BARE_DIR`) |
 | [SDL 3](https://libsdl.org/) | Window, input, GPU (through Bare) | zlib | fetched by Bare's build |
 | [stb](https://github.com/nothings/stb) (stb_image, stb_truetype, ...) | Image decoding, font rasterising and presentation thumbnails | MIT or public domain | Bare and ConquerorDoc.exe use the same source |
@@ -40,7 +40,7 @@ The Mac player helper loads the user's libVLC 3 at run time. The bundle does not
 |---|---|---|---|
 | [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons) | The icons of the window, in place of the icon font of Windows | MIT | `res/icons-linux.ttf`, a part of the font that `tools/linux/make_icon_font.py` makes |
 | [mbedTLS](https://github.com/Mbed-TLS/mbedtls) | Signatures and hashes, in place of BCrypt | Apache-2.0 or GPL-2.0-or-later | fetched by CMake, static |
-| [PDFium](https://pdfium.googlesource.com/pdfium/) Chromium 8206 | First PDF page in ConquerorDoc | BSD 3-clause and bundled licences | the Linux build of the project in the table above, `libpdfium.so` |
+| [PDFium](https://pdfium.googlesource.com/pdfium/) Chromium 8206 | First PDF page and PDF text in ConquerorDoc | BSD 3-clause and bundled licences | the Linux build of the project in the table above, `libpdfium.so` |
 | [7-Zip](https://www.7-zip.org/) 26.06 | `7z.so`, loaded only by ConquerorArc | as in the table above | built from the same source with its `makefile.gcc` files |
 | [ripgrep](https://github.com/BurntSushi/ripgrep) 16.0.0 | `rg`, the static Linux build of its project | MIT or Unlicense | `packaging/linux/helpers.sh` |
 | Rust crates only in the Linux `ConquerorRemote`: [secret-service](https://github.com/open-source-cooperative/secret-service-rs), [zbus](https://github.com/dbus2/zbus), [mdns-sd](https://github.com/keepsimple1/mdns-sd), [arboard](https://github.com/1Password/arboard), [rustix](https://github.com/bytecodealliance/rustix), [xattr](https://github.com/Stebalien/xattr) and their dependencies | The keyring, the search for other computers, the clipboard, attributes of files | MIT, Apache-2.0 or both | `remote/Cargo.lock`; the licenses are in `licenses/Rust crates (ConquerorRemote).txt` |
