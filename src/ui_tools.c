@@ -293,6 +293,12 @@ const char *ui_tools_tab_title(const Tab *t, uint32_t *glyph) {
     return NULL;   /* the Tree keeps the header of its folder, and the name of the folder in the tab */
 }
 
+bool ui_tools_dupes_shown(void) {
+    if (ui_safety_shown() || ui_clean_shown() || ui_library_shown() || ui_games_shown() || ui_seeds_shown()) return false;
+    Tab *t = active_tab();
+    return T.tool == TOOL_DUPES && t && t->uid == T.tab && t->nav == T.nav;
+}
+
 bool ui_tools_map_shown(void) {
     if (ui_safety_shown() || ui_clean_shown() || ui_library_shown() || ui_games_shown() || ui_seeds_shown()) return false;
     Tab *t = active_tab();

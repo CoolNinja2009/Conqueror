@@ -19,6 +19,7 @@
 #include "ui_hashes.h"
 #include "ui_persona.h"
 #include "ui_storage.h"
+#include "ui_side.h"
 #include "ui_timeline.h"
 #include "ui_gitdiff.h"
 #include "ui_repos.h"
@@ -63,6 +64,10 @@ static const char *const fm_scopes[] = { "all", NULL };
 static const char *const term_choices[] = { "open", "close", NULL };
 static const char *const library_choices[] = { "films", "series", "music", NULL };
 static const char *const whoami_choices[] = { "scan", NULL };
+/* the keys of sidebar.c, and the widths of SideSize */
+static const char *const side_choices[] = { "recent", "pinned", "smart", "devices", "tools", "network", "bin", "clean", "downloads", "games", "library",
+                                            "coder", "vedit", "terminal", "storage", "diskmap", "duplicates", "rules", "seeds", NULL };
+static const char *const side_sizes[] = { "medium", "narrow", "wide", "extra-wide", NULL };
 static const char *const timeline_choices[] = { "open", "show", "hide", NULL };
 static const char *const portable_choices[] = { "on", "off", NULL };
 
@@ -350,6 +355,9 @@ static const CmdDef table[] = {
       IC_SEARCH, 0, { FOLDER_OPT("folder") }, 1 },
     { UC_CODER_WRAP, "coder", "wrap", "Word wrap", "Turns word wrap on or off.", "Alt+Z", IC_DOC, 0, { { 0 } }, 0 },
     { UC_CODER_MINIMAP, "coder", "minimap", "Minimap", "Shows or hides the minimap.", "", IC_VIEW, 0, { { 0 } }, 0 },
+    { UC_CODER_CHANGES, "coder", "changes", "Changed lines", "Shows or hides the marks on added and changed lines.", "", IC_VIEW, 0, { { 0 } }, 0 },
+    { UC_CODER_CHANGE, "coder", "next-change", "Next change", "Goes to the next added or changed line.", "Alt+F5", IC_LIST, 0, { { 0 } }, 0 },
+    { UC_CODER_CHANGE_BACK, "coder", "previous-change", "Previous change", "Goes to the added or changed line before this one.", "Alt+Shift+F5", IC_LIST, 0, { { 0 } }, 0 },
     { UC_CODER_HEX, "coder", "hex", "Hex view", "Shows the bytes of the file.", "", IC_DOC, 0, { { 0 } }, 0 },
     { UC_CODER_ENCODING, "coder", "encoding", "Save with encoding", "Sets the encoding that the next save uses.", "", IC_DOC, 0,
       { { "encoding", CMD_ARG_CHOICE, true, false, encoding_choices } }, 1 },
@@ -683,6 +691,17 @@ static const CmdDef table[] = {
     { UC_REPOS_REMOVE, "repos", "remove", "Remove from the list of repositories",
       "Removes the repository of this folder, or of the folder you name, from Home. Its files stay.", "", IC_CLOSE, 0,
       { FOLDER_OPT("folder") }, 1 },
+    /* the groups and tools of the sidebar (ui_side.c) */
+    { UC_SIDEBAR, "sidebar", NULL, "Sidebar settings", "Chooses the groups, the tools and the width of the sidebar.", "", IC_SIDEBAR, 0, { { 0 } }, 0 },
+    { UC_SIDEBAR_SHOW, "sidebar", "show", "Show in sidebar", "Brings back a group or a tool, for example :sidebar show games.", "", IC_ADD, 0,
+      { { "part", CMD_ARG_CHOICE, false, false, side_choices } }, 1 },
+    { UC_SIDEBAR_HIDE, "sidebar", "hide", "Hide from sidebar", "Hides a group or a tool. The feature stays.", "", IC_CLOSE, 0,
+      { { "part", CMD_ARG_CHOICE, false, false, side_choices } }, 1 },
+    { UC_SIDEBAR_SIZE, "sidebar", "size", "Sidebar width", "Sets the width: narrow, medium, wide or extra-wide.", "", IC_SIDEBAR, 0,
+      { { "width", CMD_ARG_CHOICE, false, false, side_sizes } }, 1 },
+    { UC_SIDEBAR_COLLAPSE, "sidebar", "collapse", "Collapse all sidebar groups", "Shows only the headers of the groups.", "", IC_CHEVRON_R, 0, { { 0 } }, 0 },
+    { UC_SIDEBAR_EXPAND, "sidebar", "expand", "Expand all sidebar groups", "Shows the rows of all groups.", "", IC_CHEVRON_D, 0, { { 0 } }, 0 },
+    { UC_SIDEBAR_RESET, "sidebar", "reset", "Show all of the sidebar", "Brings back every hidden group and tool.", "", IC_REFRESH, 0, { { 0 } }, 0 },
     /* the profiles (ui_profiles.c) */
     { UC_PROFILE, "profile", NULL, "Profiles", "Shows what Conqueror is set up for, in Settings.", "", IC_PERSON, 0, { { 0 } }, 0 },
     { UC_PROFILE_USE, "profile", "use", "Use profiles",
@@ -1317,6 +1336,26 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         ok = ui_repos_show(t, name);
         break;
     }
+    case UC_SIDEBAR: ui_settings_open_sidebar(); break;
+    case UC_SIDEBAR_COLLAPSE: case UC_SIDEBAR_EXPAND: ui_side_open_all(id == UC_SIDEBAR_EXPAND); break;
+    case UC_SIDEBAR_RESET: side_show_all(); app_toast("The sidebar shows all groups and tools."); break;
+    case UC_SIDEBAR_SHOW: case UC_SIDEBAR_HIDE:
+        ok = false;
+        for (int p = 0; argc && p < SIDE_PARTS; p++) {
+            if (_stricmp(argv[0], side_part((SidePart)p)->key)) continue;
+            ok = true;
+            if (id == UC_SIDEBAR_HIDE) { ui_side_hide((SidePart)p, NULL); break; }
+            side_set((SidePart)p, true);
+            if (p >= SIDE_TOOL_FIRST) side_set(SIDE_TOOLS, true);
+            app_toast("\"%s\" is in the sidebar.", side_part((SidePart)p)->name);
+        }
+        if (!ok) ui_settings_open_sidebar();
+        break;
+    case UC_SIDEBAR_SIZE:
+        ok = false;
+        for (int s = 0; argc && s < SIDE_SIZES; s++) if (!_stricmp(argv[0], side_sizes[s])) { ui_side_size_set(s); ok = true; }
+        if (!ok) ui_settings_open_sidebar();
+        break;
     case UC_PROFILE: ui_settings_open_profiles(); break;
     case UC_PROFILE_USE: case UC_PROFILE_ADD: case UC_PROFILE_REMOVE: case UC_PROFILE_NONE: case UC_PROFILE_SETUP:
         ok = ui_profiles_run(id, argv, argc);
@@ -1920,6 +1959,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         break;
     case UC_CODER_SAVE: case UC_CODER_CLOSE: case UC_CODER_NEXT: case UC_CODER_PREVIOUS: case UC_CODER_FIND:
     case UC_CODER_REPLACE: case UC_CODER_GOTO: case UC_CODER_SYMBOL: case UC_CODER_WRAP:
+    case UC_CODER_CHANGES: case UC_CODER_CHANGE: case UC_CODER_CHANGE_BACK:
     case UC_CODER_MINIMAP: case UC_CODER_HEX: case UC_CODER_ENCODING: case UC_CODER_REOPEN: case UC_CODER_EOL:
     case UC_CODER_RELOAD: case UC_CODER_COMPARE:
         ok = ui_coder_run(id, argv, argc);

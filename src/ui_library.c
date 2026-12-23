@@ -63,8 +63,6 @@ static struct {
 
 /* ---- the state -------------------------------------------------------------------------------------------------- */
 
-bool ui_library_side_on(void) { return db_get_bool("side.library", true) && !picker_active(); }
-void ui_library_side_set(bool on) { db_set_bool("side.library", on); }
 
 static void set_page(LibPage p) {
     if (U.page != p || U.in) U.want_scroll = 0;

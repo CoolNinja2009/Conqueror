@@ -29,7 +29,11 @@
  * Large files (section 2.7): a file that is larger than 16 MB or that has a line longer than 32 KB opens in the
  * large-file view (ui_bigtext.c), never in a BareDoc. The preview pane shows the lines of the view, without its
  * tools. "Open in editor" moves the document with the same view into the workspace. A change on disk shows the
- * change bar with Reload only; Reload reads the file again with a new index. */
+ * change bar with Reload only; Reload reads the file again with a new index.
+ *
+ * Changed lines (docs/plans/m28-ui-upgrade.md): each document has an EdMarks (ed/edmarks.h). Its base is the file in
+ * the last commit, which marks_frame reads with git, or else the text at the open. Bare draws the marks at the line
+ * numbers, in the minimap and in the overview strip, in the workspace and in the preview pane. */
 #include "app.h"
 #include "ui_commands.h"
 #include "db.h"
@@ -37,8 +41,11 @@
 #include "ed/eddiff.h"
 #include "ed/edwatch.h"
 #include "ed/edfile.h"
+#include "ed/edmarks.h"
 #include "ed/edsearch.h"
 #include "ed/edsyntax.h"
+#include "git.h"
+#include "ui_git.h"
 #include "plat/plat_ui.h"
 
 #include <stdio.h>
@@ -101,6 +108,9 @@ typedef struct EdDoc {
     double recheck_at;
     int check_tries;                /* automatic check loads that failed after the last new state from the watch */
     bool close_req;                 /* the Close button of a bar: ui_coder_frame closes the document (not the bar) */
+    EdMarks *marks;                 /* the changed lines (NULL: a comparison, or no memory) */
+    char commit[65];                /* the commit that marks_frame asked for ("" none) */
+    uint64_t commit_ticket;         /* the git query in work (0: none) */
 } EdDoc;
 
 /* What a check load is for, and the bars above the editor. */
@@ -123,7 +133,7 @@ static struct {
     bool shown;
     bool focus_next;                /* give the focus to the editor when it is drawn */
     bool had_focus;                 /* the workspace editor had the focus in the last frame */
-    bool wrap, minimap;             /* coder.wrap, coder.minimap */
+    bool wrap, minimap, changes;    /* coder.wrap, coder.minimap, coder.changes */
     uint32_t next_uid;
     bool arrows;                    /* Up and Down are bound for the editor now */
 } W;
@@ -287,8 +297,18 @@ static void check_stop(EdDoc *d) {
     d->bar = BAR_NONE;
 }
 
+/* Frees the changed lines. The next text of the document starts new ones. */
+static void marks_stop(EdDoc *d) {
+    if (d->commit_ticket) git_query_forget(d->commit_ticket);
+    d->commit_ticket = 0;
+    d->commit[0] = 0;
+    edmarks_free(d->marks);
+    d->marks = NULL;
+}
+
 static void doc_free(EdDoc *d) {
     if (!d) return;
+    marks_stop(d);
     if (d->ticket && W.loader) edload_cancel(W.loader, d->ticket);
     if (d->watched) edwatch_set(W.watch, d->uid, NULL);
     check_stop(d);
@@ -306,6 +326,7 @@ static void doc_free(EdDoc *d) {
 
 /* Frees the text of the document and its data from the disk: a new load result follows. */
 static void drop_text(EdDoc *d) {
+    marks_stop(d);
     if (d->doc) {
         bare_doc_watch(d->doc, NULL, NULL);
         bare_doc_free(d->doc);
@@ -338,9 +359,11 @@ static void reload(EdDoc *d) {
     request(d);
 }
 
-/* Bare tells each change of the text: the parse follows it. */
+/* Bare tells each change of the text: the parse and the changed lines follow it. */
 static void on_change(void *user, const BareDocChange *c) {
     EdDoc *d = user;
+    if (c->reset) edmarks_reset(d->marks, &d->text);
+    else edmarks_edit(d->marks, &d->text, c->start.line, c->old_end.line, c->new_end.line);
     if (!d->syn) return;
     if (c->reset) edsyntax_reset(d->syn);
     else edsyntax_edit(d->syn, &d->text, c->start.line, c->start.col, c->old_end.line, c->old_end.col,
@@ -373,6 +396,7 @@ static void adopt(EdDoc *d, EdLoad *r) {
     const char *c = edlang_comment(d->lang);
     if (c) snprintf(d->comment, sizeof d->comment, "%s ", c);
     bare_doc_watch(d->doc, on_change, d);
+    d->marks = edmarks_new(&d->text);
     d->indent = ed_detect_indent(&d->text);
     if (d->indent.width < 1) d->indent.width = 4;
 }
@@ -1287,6 +1311,7 @@ static void bar_view(EdDoc *d, bool compact) {
 
 /* ---- opening ----------------------------------------------------------------------------------------------------- */
 
+bool ui_coder_text_focused(void) { return W.arrows; }
 bool ui_coder_shown(void) { return W.shown; }
 bool ui_coder_tab_wanted(void) { return W.shown || W.count > 0; }
 
@@ -1372,6 +1397,7 @@ void ui_coder_init(void) {
     W.watch = edwatch_start(wake, NULL);
     W.wrap = db_get_bool("coder.wrap", false);
     W.minimap = db_get_bool("coder.minimap", true);
+    W.changes = db_get_bool("coder.changes", true);
 }
 
 void ui_coder_quit(void) {
@@ -1447,6 +1473,51 @@ static void watch_frame(void) {
     W.was_active = active;
 }
 
+/* The changed lines of the document on the screen: asks git for the file in the last commit, again after each new
+ * commit, and runs the comparison. A file without a commit keeps the text at the open as its base. */
+static void marks_frame(EdDoc *d) {
+    if (!d || !d->marks || !W.changes) return;
+    ui_git_tick();                  /* the editor hides the file list, which does this for a folder */
+    if (d->commit_ticket) {
+        GitOutput out = { 0 };
+        bool failed = false;
+        if (git_query_take(d->commit_ticket, &out, &failed)) {
+            d->commit_ticket = 0;
+            bool ok = !failed && !out.code && out.data;
+            edmarks_commit(d->marks, ok ? out.data : NULL, ok ? out.len : 0, plat_ansi_code_page());
+            if (!ok) git_output_free(&out);
+        }
+    } else if (d->path && !(d->load_flags & ED_LOAD_COPY) && git_available()) {
+        wchar_t folder[ADDR_MAX], root[ADDR_MAX];
+        char rel[ADDR_MAX];
+        const wchar_t *leaf = path_leaf(d->path);
+        if (path_parent(d->path, folder, ADDR_MAX)) {
+            const GitStatus *s = git_folder(folder, rel, sizeof rel);
+            if (s && s->oid[0] && strcmp(s->oid, d->commit) != 0 && git_root_of(folder, root, ADDR_MAX)) {
+                char leaf8[NAME_MAX_U8], spec[ADDR_MAX];
+                u8_from_w(leaf8, sizeof leaf8, leaf, -1);
+                snprintf(d->commit, sizeof d->commit, "%s", s->oid);
+                int k = snprintf(spec, sizeof spec, "%s:%s%s%s", s->oid, rel, rel[0] ? "/" : "", leaf8);
+                wchar_t wspec[ADDR_MAX];
+                w_from_u8(wspec, ADDR_MAX, spec, -1);
+                const wchar_t *args[] = { L"cat-file", L"blob", wspec };
+                if (k > 0 && k < (int)sizeof spec) d->commit_ticket = git_query(root, args, 3, ED_TEXT_MAX);
+                if (!d->commit_ticket) edmarks_commit(d->marks, NULL, 0, 0);
+            }
+        }
+    }
+    int wait = -1;
+    if (edmarks_tick(d->marks, plat_ticks_ms(), &wait)) bare_wake();
+    if (wait >= 0) bare_wake_in((float)wait / 1000.0f + 0.001f);
+}
+
+/* The changed lines that the editor shows now: 0 when the switch is off. */
+static int marks_count(const EdDoc *d) {
+    int n = 0;
+    if (d && W.changes) edmarks_get(d->marks, &n);
+    return n;
+}
+
 void ui_coder_frame(void) {
     bool down = bare_key_down(BARE_KEY_ESCAPE);
     esc_now = down && !esc_prev;
@@ -1479,6 +1550,7 @@ void ui_coder_frame(void) {
         }
     }
     EdDoc *v = visible();
+    marks_frame(v);
     bool picker_reads = v && Y.open && Y.reading && Y.doc == v->uid;   /* the picker parses with its own budget */
     if (v && v->syn && v->doc && !picker_reads && edsyntax_work(v->syn, &v->text, 4.0)) bare_wake();
     /* Up and Down: main.c unbinds them for the single-line fields; the editor needs them */
@@ -1536,6 +1608,7 @@ bool ui_coder_keys(void) {
     else if (c && !s && bare_key_pressed(BARE_KEY_G)) id = UC_CODER_GOTO;
     else if (c && s && bare_key_pressed(BARE_KEY_O)) id = UC_CODER_SYMBOL;
     else if (a && !c && bare_key_pressed(BARE_KEY_Z)) id = UC_CODER_WRAP;
+    else if (a && !c && bare_key_pressed(BARE_KEY_F5)) id = s ? UC_CODER_CHANGE_BACK : UC_CODER_CHANGE;
     if (id == UC_NONE) return false;
     ui_cmd(id, t);
     return true;
@@ -1996,6 +2069,36 @@ bool ui_coder_run(int id, const char *const *argv, int argc) {
         W.minimap = !W.minimap;
         db_set_bool("coder.minimap", W.minimap);
         return true;
+    case UC_CODER_CHANGES:
+        W.changes = !W.changes;
+        db_set_bool("coder.changes", W.changes);
+        return true;
+    case UC_CODER_CHANGE: case UC_CODER_CHANGE_BACK: {
+        if (!(d = need_text())) return false;
+        if (!W.changes) {
+            W.changes = true;
+            db_set_bool("coder.changes", true);
+        }
+        int n = 0;
+        const EdMark *m = edmarks_get(d->marks, &n);
+        int k = edmarks_next(m, n, bare_doc_caret(d->doc).line, id == UC_CODER_CHANGE ? 1 : -1);
+        if (k < 0) {
+            app_toast(edmarks_from_commit(d->marks) ? "\"%s\" has no changes since the last commit."
+                                                    : "\"%s\" has no changes since you opened it.", d->name);
+            return false;
+        }
+        bring(d);
+        int lines = bare_doc_lines(d->doc);
+        BareTextPos p = { m[k].line < lines ? m[k].line : lines - 1, 0 };
+        bare_doc_select(d->doc, p, p);
+        bare_editor_open(d->doc, BARE_EDITOR_BAR_NONE);
+        bare_focus(editor_id(d));
+        static const char *const what[] = { "Added", "Changed", "Deleted" };
+        char said[96];
+        snprintf(said, sizeof said, "%s, line %d. Change %d of %d.", what[m[k].kind], p.line + 1, k + 1, n);
+        bare_announce(said, false);
+        return true;
+    }
     case UC_CODER_SYMBOL:
         if (!(d = need_text())) return false;
         return picker_open(d);
@@ -2069,7 +2172,39 @@ bool ui_coder_run(int id, const char *const *argv, int argc) {
 
 /* ---- drawing ----------------------------------------------------------------------------------------------------- */
 
+/* The colours of the changed lines: green for added, blue for changed, red for deleted. High contrast has two system
+ * colours, and the shape of a deleted line is different. */
+static BareColor mark_color(EdMarkKind k) {
+    if (app.high_contrast) return k == ED_MARK_CHANGED ? L.accent : L.text;
+    if (k == ED_MARK_ADDED) return L.dark ? BARE_RGB(63, 185, 80) : BARE_RGB(36, 145, 60);
+    if (k == ED_MARK_CHANGED) return L.dark ? BARE_RGB(56, 150, 240) : BARE_RGB(0, 105, 200);
+    return L.dark ? BARE_RGB(248, 81, 73) : BARE_RGB(205, 45, 45);
+}
+
+/* The marks in the form of Bare. The array is valid until the next call. */
+static const BareLineMark *line_marks(const EdDoc *d, int *n) {
+    static BareLineMark *out;
+    static int cap;
+    const EdMark *m = edmarks_get(d->marks, n);
+    if (!W.changes) *n = 0;
+    if (*n > cap) {
+        BareLineMark *p = realloc(out, sizeof *p * (size_t)*n * 2);
+        if (!p) *n = cap;
+        else { out = p; cap = *n * 2; }
+    }
+    for (int i = 0; i < *n; i++) out[i] = (BareLineMark){ m[i].line, m[i].count, mark_color(m[i].kind) };
+    return out;
+}
+
+/* The minimap of the preview pane is a small part of the pane. */
+static float preview_map(void) {
+    float w = PREVIEW_W * 0.16f;
+    return w < 40 ? 40 : w > 80 ? 80 : w;
+}
+
 static void draw_editor(EdDoc *d, bool preview) {
+    int nmarks = 0;
+    const BareLineMark *marks = line_marks(d, &nmarks);
     BareTheme saved = *bare_theme(), th = saved;   /* the editor reads the theme for its gutter and its marks */
     BareColor back = surface();
     th.text = L.text;
@@ -2090,7 +2225,9 @@ static void draw_editor(EdDoc *d, bool preview) {
                 .wrap = preview || W.wrap, .highlight_line = !preview, .read_only = d->info.read_only != 0,
                 .comment = d->comment[0] ? d->comment : NULL, .auto_close = edlang_pairs(d->lang),
                 .spans = d->syn || d->compare ? line_spans : NULL, .spans_user = d, .spans_version = ver * 4 + look_key(),
-                .finder = &finder, .minimap = !preview && W.minimap, .label = d->label, .caret = L.accent,
+                .finder = &finder, .minimap = W.minimap, .minimap_width = preview ? preview_map() : 0,
+                .marks = marks, .mark_count = nmarks, .mark_lane = !d->compare, .overview = true,
+                .label = d->label, .caret = L.accent,
                 .selection = alpha_of(L.accent, L.dark ? 110 : 80));
     bare_set_theme(&saved);
 }
@@ -2538,10 +2675,12 @@ void ui_coder_preview_draw(void) {
             if (ui_icon_button(BARE_ID("cpv_save"), IC_SAVE, can_save, "Save (Ctrl+S)").clicked) ui_cmd(UC_CODER_SAVE, active_tab());
             if (ui_button(BARE_ID("cpv_open"), 0, "Open in editor", true, false).clicked) open_preview_in_editor();
         }
-        char size[32], when[64], line[128];
+        char size[32], when[64], line[160];
         size_text(size, sizeof size, P.size);
         fmt_time(when, sizeof when, P.mtime);
-        snprintf(line, sizeof line, "%s  \xC2\xB7  %s", size, when);
+        int k = snprintf(line, sizeof line, "%s  \xC2\xB7  %s", size, when), changes = marks_count(d);
+        if (changes && k > 0 && k < (int)sizeof line)
+            snprintf(line + k, sizeof line - (size_t)k, changes == 1 ? "  \xC2\xB7  1 change" : "  \xC2\xB7  %d changes", changes);
         bare_text(line, .font = app.font, .size = 11.5f, .color = L.muted, .nowrap = true, .ellipsis = true,
                   .shadow = L.text_shadow);
         const char *ro = d && d->loaded ? read_only_reason(d->info.read_only) : NULL;
@@ -2616,6 +2755,8 @@ static void tools(EdDoc *d) {
         if (ui_button(BARE_ID("ct_wrap"), W.wrap ? IC_CHECK : 0, "Word wrap", true, false).clicked) ui_cmd(UC_CODER_WRAP, t);
         if (ui_button(BARE_ID("ct_minimap"), W.minimap ? IC_CHECK : 0, "Minimap", true, false).clicked)
             ui_cmd(UC_CODER_MINIMAP, t);
+        if (ui_button(BARE_ID("ct_changes"), W.changes ? IC_CHECK : 0, "Changed lines", true, false).clicked)
+            ui_cmd(UC_CODER_CHANGES, t);
         if (ui_button(BARE_ID("ct_hex"), d && d->hex_on ? IC_CHECK : IC_DOC, "Hex view",
                       d != NULL && !d->compare && d->info.kind != ED_KIND_ONLINE_ONLY, false).clicked)
             ui_cmd(UC_CODER_HEX, t);
@@ -2702,7 +2843,8 @@ static void status(EdDoc *d) {
         const char *ro = read_only_reason(d->info.read_only);
         if (ro && k > 0 && k < (int)sizeof after) snprintf(after + k, sizeof after - (size_t)k, "  \xC2\xB7  %s", ro);
     }
-    bool enc_click = false, eol_click = false;
+    bool enc_click = false, eol_click = false, next_click = false;
+    int changes = buttons ? marks_count(d) : 0;
     bare_row(.id = BARE_ID("coder_status"), .width = BARE_GROW, .height = 28, .pad = { 0, 14, 0, 14 }, .gap = 4,
              .align = BARE_CENTER, .a11y = { .role = BARE_ROLE_STATUS_BAR, .label = "Editor status" }) {
         bare_text(text, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .ellipsis = !buttons,
@@ -2713,6 +2855,13 @@ static void status(EdDoc *d) {
             M.enc_at = status_button(BARE_ID("coder_enc"), enc, label, M.kind == MENU_C_ENCODING, &enc_click);
             snprintf(label, sizeof label, "Line endings: %s", eol);
             M.eol_at = status_button(BARE_ID("coder_eol"), eol, label, M.kind == MENU_C_EOL, &eol_click);
+            if (changes) {   /* a click goes to the next one */
+                char said[64];
+                snprintf(said, sizeof said, "%d %s %s", changes, changes == 1 ? "change" : "changes",
+                         edmarks_from_commit(d->marks) ? "since the last commit" : "since you opened it");
+                snprintf(label, sizeof label, "Next change: %s", said);
+                status_button(BARE_ID("coder_changes"), said, label, false, &next_click);
+            }
             bare_row(.width = BARE_GROW, .clip = true, .pad = { 0, 0, 0, 6 }) {
                 bare_text(after, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .ellipsis = true,
                           .shadow = L.text_shadow);
@@ -2721,6 +2870,7 @@ static void status(EdDoc *d) {
     }
     if (enc_click) ui_cmd(UC_CODER_ENCODING, active_tab());
     if (eol_click) ui_cmd(UC_CODER_EOL, active_tab());
+    if (next_click) ui_cmd(UC_CODER_CHANGE, active_tab());
 }
 
 static void empty_workspace(void) {

@@ -636,7 +636,7 @@ static void fields_focus(void) {
         app.addr_focus_pending = false;
     }
     /* The address and search boxes show focus with their accent border: no second ring inside them. */
-    look_focus_ring(bare_focused() == BARE_ID("address") || bare_focused() == BARE_ID("search"));
+    look_focus_ring(bare_focused() == BARE_ID("address") || bare_focused() == BARE_ID("search") || ui_coder_text_focused());
     /* Leaving the field (Escape, a click elsewhere) restores the breadcrumbs, unless the click was in its popup. */
     if (app.editing && bare_focused() != BARE_ID("address") && !app.suggest_hovered && !app.review_open)
         app_end_edit();
