@@ -157,7 +157,7 @@ static void undo(void *ctx) {
 }
 
 /* "Programmer, Gamer and Power user" */
-static void names(ProfileSet set, char *out, size_t cap) {
+void ui_profile_names(ProfileSet set, char *out, size_t cap) {
     int n = 0, k = 0;
     size_t len = 0;
     out[0] = 0;
@@ -182,7 +182,7 @@ void ui_profiles_apply(ProfileSet set, bool force) {
     save();
     if (b) ui_undo_custom("the change of your profiles", undo, free, b);
     char who[200];
-    names(P.chosen, who, sizeof who);
+    ui_profile_names(P.chosen, who, sizeof who);
     if (!P.chosen) app_toast("No profile is on. The settings from before are back.");
     else if (plan.kept) app_toast("Conqueror is set up for %s. What you set yourself stays.", who);
     else app_toast("Conqueror is set up for %s.", who);
@@ -219,6 +219,30 @@ bool ui_profiles_run(int id, const char *const *argv, int argc) {
     return true;
 }
 
+/* ---- a new version of the table ---------------------------------------------------------------------- */
+
+/* The profiles of an older version get the new values of the rows that changed, one time. What the user set stays. */
+#define TABLE_VERSION 2                 /* 2: the storage graph, and which strip a repository shows first */
+
+static void table_update(void) {
+    static const ProfileSetting changed[] = { PS_TIMELINE, PS_STORAGE, PS_GITFIRST };
+    if (db_get_int("profiles.table", 1) >= TABLE_VERSION) return;
+    db_set_int("profiles.table", TABLE_VERSION);
+    if (!P.chosen) return;
+    int now[PS_COUNT];
+    bool ask[PS_COUNT] = { false };
+    ProfilePlan plan;
+    for (int i = 0; i < countof(changed); i++) ask[changed[i]] = true;
+    for (int s = 0; s < PS_COUNT; s++) now[s] = ask[s] ? value((ProfileSetting)s) : P.marks[s].has ? P.marks[s].set : 0;
+    profile_plan(P.chosen, now, P.marks, false, &plan);
+    for (int s = 0; s < PS_COUNT; s++) {
+        if (!ask[s]) plan.step[s] = PSTEP_SAME;
+        else if (plan.step[s] == PSTEP_CHANGE) set_value((ProfileSetting)s, plan.to[s]);
+    }
+    profile_marks_after(P.chosen, &plan, P.marks);
+    save();
+}
+
 /* ---- the first start ------------------------------------------------------------------------------- */
 
 static bool env(const char *name) { const char *v = getenv(name); return v && v[0]; }
@@ -228,6 +252,7 @@ void ui_profiles_init(void) {
     if (db_get_text("profiles.chosen", ids, sizeof ids)) P.chosen = profile_set_read(ids);
     profile_marks_read(db_get_text("profiles.applied", text, sizeof text) ? text : "", P.marks);
     if (db_is_new() && !P.chosen) db_set_text("profiles.setup", "ask");
+    table_update();
     /* CONQUEROR_PROFILE_PANEL=none: never. =show: at each start. A capture, a recording and a script of events do not show the
      * panel by themselves (docs/notes/testing.md). */
     const char *panel = getenv("CONQUEROR_PROFILE_PANEL");

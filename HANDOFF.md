@@ -9,6 +9,14 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Milestone 25: Power user starts with the storage graph, and the order of the profiles
+- Changed: `src/profiles.c` has two rules. Settings that fit together give each profile its part, as before. A setting with room for one goes to the
+  first profile in `profile_order`: Programmer, Media fan, Gamer, Student or office, Creator, Power user, Everyday. The user's own choice always wins.
+- Power user has the storage graph first and the Git timeline in the drop-down. With Programmer, Git is first in a repository. The panel and
+  Settings > Profiles name the winner. `table_update` gives the new values one time to profiles that are already in use.
+- Checked: all 82 tests pass on Windows. Captures of both cases, of the panel, and of an older Power user state after the update.
+- Open: the same as the entry below.
+
 ## 2026-12-23, claude, Milestone 25: the storage graph (branch `storage-graph`)
 - Changed: the model is `src/storehist.c`, the workers and the saved state are `src/storescan.c` (migration 18). `src/ui_storage.c` draws the
   strip and has the commands, `src/ui_storage_big.c` is the large view, and `src/ui_storage_draw.c` draws the shapes. Two new values in the profiles.

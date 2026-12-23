@@ -500,7 +500,7 @@ Limits:
 - The dashed part is an estimate from the dates of the files that are there now. The solid part is recorded by Conqueror.
 - Conqueror calculates only the folder that is open. A network or cloud folder waits for Calculate.
 - In a repository, the drop-down at the start of the row changes between the Git timeline and the storage graph. The choice stays for
-  that repository. The Programmer profile starts with Git.
+  that repository. The Programmer profile starts with Git and the Power user profile with the storage graph. With both, Git is first.
 - The large view has five forms (keys 1 to 5): Total, Folders (Drives in This PC), Types, Changes and Calendar.
 - Drag over the graph to select a period. The figures and the lists then show only that period. The numbers mark the largest steps.
 - The log has a row for each hour, day, week or month. A row opens to its folders and files. Ctrl+F finds a name.

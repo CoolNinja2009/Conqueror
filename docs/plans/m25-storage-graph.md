@@ -20,7 +20,7 @@ gets this graph, in the row where the Git timeline is. A click opens a large vie
 | What about files that the user deleted? | The estimate cannot show them, so "Removed" counts only the recorded part of a period. |
 | Which folders are calculated? | Only the folder that the tab shows ("source folder"). The scan stops when the tab goes to another folder. A drive is scanned one time for its past, in the background. |
 | Network, cloud and removable places | No automatic scan of a folder there. The strip has the button Calculate. |
-| Which strip is first in a repository? | The choice in the drop-down for this repository. Without one: Git for the Programmer profile and for a PC without a profile, else the storage graph (`strip.git_first`). |
+| Which strip is first in a repository? | The choice in the drop-down for this repository. Without one: Git for the Programmer profile and for a PC without a profile, else the storage graph (`strip.git_first`). Power user starts with the storage graph. With both profiles, Git is first (section 2.1 of `m24-profiles.md`). |
 | Drive totals | The system gives them without a scan, at each visit and each 5 minutes while Conqueror runs. |
 | Used space and the sum of the files are not the same | The past of a drive is anchored to the first recorded value. The part that no file explains counts as "there from the start". |
 | Free space of This PC | The local disks that are connected now. A disk without a value for a date gives its first known value, so a new disk makes no step. |

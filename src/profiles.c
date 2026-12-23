@@ -9,37 +9,39 @@
 #define __ (-1)
 /* Order of the wishes: Everyday, Programmer, Media fan, Creator, Student or office, Gamer, Power user. */
 static const ProfileRow rows[PS_COUNT] = {
-    /*                                       app base    Ev  Pr  Me  Cr  Of  Ga  Po */
-    [PS_CONTINUE]    = { "home.continue",      1, 0,  { __, __,  1, __, __, __, __ } },
-    [PS_REPOS]       = { "home.repos",         1, 0,  { __,  1, __, __, __, __, __ } },
-    [PS_GAMES]       = { "home.games",         1, 0,  { __, __, __, __, __,  1, __ } },
-    [PS_TOOLS]       = { "home.tools",         0, 0,  { __,  1,  1,  1,  1,  1,  1 } },
-    [PS_RECENT]      = { "home.recent",        RECENT_BY_LOOK, RECENT_BY_LOOK,
+    /*                                           rule      app base Ev  Pr  Me  Cr  Of  Ga  Po */
+    [PS_CONTINUE]    = { "home.continue",      PR_SHARE, 1, 0,  { __, __,  1, __, __, __, __ } },
+    [PS_REPOS]       = { "home.repos",         PR_SHARE, 1, 0,  { __,  1, __, __, __, __, __ } },
+    [PS_GAMES]       = { "home.games",         PR_SHARE, 1, 0,  { __, __, __, __, __,  1, __ } },
+    [PS_TOOLS]       = { "home.tools",         PR_SHARE, 0, 0,  { __,  1,  1,  1,  1,  1,  1 } },
+    [PS_RECENT]      = { "home.recent",        PR_SHARE, RECENT_BY_LOOK, RECENT_BY_LOOK,
                                                       { RECENT_ON, __, __, __, RECENT_ON, __, __ } },
-    [PS_LIBRARY]     = { "side.library",       1, 0,  { __, __,  1, __, __, __, __ } },
-    [PS_TIMELINE]    = { "timeline.show",      1, 0,  { __,  1, __, __, __, __, __ } },
-    [PS_GITFIRST]    = { "strip.git_first",    1, 0,  { __,  1, __, __, __, __, __ } },   /* before the storage graph */
-    [PS_PANE]        = { "pane",               PANE_NONE, PANE_NONE,
+    [PS_LIBRARY]     = { "side.library",       PR_SHARE, 1, 0,  { __, __,  1, __, __, __, __ } },
+    [PS_TIMELINE]    = { "timeline.show",      PR_SHARE, 1, 0,  { __,  1, __, __, __, __,  1 } },
+    [PS_PANE]        = { "pane",               PR_ONE,   PANE_NONE, PANE_NONE,
                                                       { __, __, __, PANE_PREVIEW, PANE_PREVIEW, __, __ } },
-    [PS_SPLIT]       = { "startup.split",      0, 0,  { __, __, __, __, __, __,  1 } },
-    [PS_TERM_FOLLOW] = { "terminal.follow",    0, 0,  { __,  1, __, __, __, __, __ } },
-    [PS_CONTENT]     = { "views.content",      0, 0,  {  1, __,  1,  1, __, __, __ } },
-    [PS_ICONS]       = { "icon_size",          1, 1,  { __, __, __,  2, __, __, __ } },   /* ICONS_LARGE, ICONS_EXTRA_LARGE */
-    [PS_LENGTH]      = { "columns.length",     0, 0,  { __, __,  1, __, __, __, __ } },
-    [PS_RATING]      = { "columns.rating",     0, 0,  { __, __, __,  1, __, __, __ } },
-    [PS_DIMS]        = { "columns.dimensions", 0, 0,  { __, __, __,  1, __, __, __ } },
-    [PS_TAKEN]       = { "columns.taken",      0, 0,  { __, __, __,  1, __, __, __ } },
-    [PS_HIDDEN]      = { "hidden_items",       0, 0,  { __, __, __, __, __, __,  1 } },
-    [PS_EXT]         = { "file_extensions",    1, 1,  { __,  1, __, __, __, __,  1 } },
-    [PS_SIZES]       = { "sizes.auto",         1, 1,  { __, __, __, __, __,  1,  1 } },
-    [PS_DOCS]        = { "search.documents",   1, 1,  { __, __, __, __,  1, __, __ } },
-    [PS_TAGS]        = { "tags.column",        1, 1,  { __, __, __, __,  1, __, __ } },
-    [PS_INSTANT]     = { "instant.enabled",    1, 1,  { __, __, __, __, __,  1, __ } },
-    [PS_STORAGE]     = { "storage.show",       1, 1,  { __, __, __, __, __,  1, __ } },
+    [PS_SPLIT]       = { "startup.split",      PR_SHARE, 0, 0,  { __, __, __, __, __, __,  1 } },
+    [PS_TERM_FOLLOW] = { "terminal.follow",    PR_SHARE, 0, 0,  { __,  1, __, __, __, __, __ } },
+    [PS_CONTENT]     = { "views.content",      PR_SHARE, 0, 0,  {  1, __,  1,  1, __, __, __ } },
+    [PS_ICONS]       = { "icon_size",          PR_ONE,   1, 1,  { __, __, __,  2, __, __, __ } },   /* ICONS_LARGE, ICONS_EXTRA_LARGE */
+    [PS_LENGTH]      = { "columns.length",     PR_SHARE, 0, 0,  { __, __,  1, __, __, __, __ } },
+    [PS_RATING]      = { "columns.rating",     PR_SHARE, 0, 0,  { __, __, __,  1, __, __, __ } },
+    [PS_DIMS]        = { "columns.dimensions", PR_SHARE, 0, 0,  { __, __, __,  1, __, __, __ } },
+    [PS_TAKEN]       = { "columns.taken",      PR_SHARE, 0, 0,  { __, __, __,  1, __, __, __ } },
+    [PS_HIDDEN]      = { "hidden_items",       PR_SHARE, 0, 0,  { __, __, __, __, __, __,  1 } },
+    [PS_EXT]         = { "file_extensions",    PR_SHARE, 1, 1,  { __,  1, __, __, __, __,  1 } },
+    [PS_SIZES]       = { "sizes.auto",         PR_SHARE, 1, 1,  { __, __, __, __, __,  1,  1 } },
+    [PS_DOCS]        = { "search.documents",   PR_SHARE, 1, 1,  { __, __, __, __,  1, __, __ } },
+    [PS_TAGS]        = { "tags.column",        PR_SHARE, 1, 1,  { __, __, __, __,  1, __, __ } },
+    [PS_INSTANT]     = { "instant.enabled",    PR_SHARE, 1, 1,  { __, __, __, __, __,  1, __ } },
+    [PS_STORAGE]     = { "storage.show",       PR_SHARE, 1, 1,  { __, __, __, __, __,  1,  1 } },
+    [PS_GITFIRST]    = { "strip.git_first",    PR_ONE,   1, 0,  { __,  1, __, __, __, __,  0 } },
 };
 #undef __
 
 static const char *const ids[PF_COUNT] = { "everyday", "programmer", "media-fan", "creator", "office", "gamer", "power-user" };
+
+const ProfileId profile_order[PF_COUNT] = { PF_PROGRAMMER, PF_MEDIA, PF_GAMER, PF_OFFICE, PF_CREATOR, PF_POWER, PF_EVERYDAY };
 
 const ProfileRow *profile_row(ProfileSetting s) { return &rows[s]; }
 const char *profile_id(ProfileId p) { return ids[p]; }
@@ -48,8 +50,12 @@ int profile_value(ProfileSet set, ProfileSetting s) {
     const ProfileRow *r = &rows[s];
     if (!(set & PF_ALL)) return r->app;
     int best = -1;
-    for (int p = 0; p < PF_COUNT; p++)
-        if ((set & PF_BIT(p)) && r->wish[p] > best) best = r->wish[p];
+    for (int i = 0; i < PF_COUNT; i++) {
+        ProfileId p = profile_order[i];
+        if (!(set & PF_BIT(p)) || r->wish[p] < 0) continue;
+        if (r->rule == PR_ONE) return r->wish[p];
+        if (r->wish[p] > best) best = r->wish[p];
+    }
     return best >= 0 ? best : r->base;
 }
 
@@ -59,6 +65,19 @@ ProfileSet profile_from(ProfileSet set, ProfileSetting s) {
     for (int p = 0; p < PF_COUNT; p++)
         if ((set & PF_BIT(p)) && rows[s].wish[p] == v) from |= PF_BIT(p);
     return from;
+}
+
+ProfileSet profile_over(ProfileSet set, ProfileSetting s) {
+    int v = profile_value(set, s);
+    ProfileSet over = 0;
+    for (int p = 0; p < PF_COUNT; p++)
+        if ((set & PF_BIT(p)) && rows[s].rule == PR_ONE && rows[s].wish[p] >= 0 && rows[s].wish[p] != v) over |= PF_BIT(p);
+    return over;
+}
+
+ProfileId profile_first(ProfileSet set) {
+    for (int i = 0; i < PF_COUNT; i++) if (set & PF_BIT(profile_order[i])) return profile_order[i];
+    return PF_COUNT;
 }
 
 /* ---- the apply ---------------------------------------------------------------------------------- */
