@@ -18,6 +18,7 @@ static const ProfileRow rows[PS_COUNT] = {
                                                       { RECENT_ON, __, __, __, RECENT_ON, __, __ } },
     [PS_LIBRARY]     = { "side.library",       1, 0,  { __, __,  1, __, __, __, __ } },
     [PS_TIMELINE]    = { "timeline.show",      1, 0,  { __,  1, __, __, __, __, __ } },
+    [PS_GITFIRST]    = { "strip.git_first",    1, 0,  { __,  1, __, __, __, __, __ } },   /* before the storage graph */
     [PS_PANE]        = { "pane",               PANE_NONE, PANE_NONE,
                                                       { __, __, __, PANE_PREVIEW, PANE_PREVIEW, __, __ } },
     [PS_SPLIT]       = { "startup.split",      0, 0,  { __, __, __, __, __, __,  1 } },
@@ -34,6 +35,7 @@ static const ProfileRow rows[PS_COUNT] = {
     [PS_DOCS]        = { "search.documents",   1, 1,  { __, __, __, __,  1, __, __ } },
     [PS_TAGS]        = { "tags.column",        1, 1,  { __, __, __, __,  1, __, __ } },
     [PS_INSTANT]     = { "instant.enabled",    1, 1,  { __, __, __, __, __,  1, __ } },
+    [PS_STORAGE]     = { "storage.show",       1, 1,  { __, __, __, __, __,  1, __ } },
 };
 #undef __
 

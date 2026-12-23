@@ -18,6 +18,7 @@
 #include "ui_term.h"
 #include "ui_hashes.h"
 #include "ui_persona.h"
+#include "ui_storage.h"
 #include "ui_timeline.h"
 #include "ui_gitdiff.h"
 #include "ui_repos.h"
@@ -640,6 +641,22 @@ static const CmdDef table[] = {
     { UC_TIMELINE, "timeline", NULL, "Git timeline",
       "Shows or hides the timeline of the commits above the file list. :timeline open opens the large view.",
       "Ctrl+Shift+G", IC_HISTORY, 0, { { "action", CMD_ARG_CHOICE, true, false, timeline_choices } }, 1 },
+    /* the storage graph (ui_storage.c) */
+    { UC_STORAGE, "storage", NULL, "Storage graph",
+      "Shows or hides the graph of the used space above the file list. :storage open opens the large view.",
+      "Ctrl+Shift+U", IC_DRIVE, 0, { { "action", CMD_ARG_CHOICE, true, false, timeline_choices } }, 1 },
+    { UC_STORAGE_OF, "storage", "of", "Storage graph of a folder",
+      "Opens the storage graph of a folder or a drive in the large view. Without a folder, uses the folder of the tab.", "", IC_DRIVE, 0,
+      { FOLDER_OPT("folder") }, 1 },
+    { UC_STORAGE_CALC, "storage", "calculate", "Calculate the storage graph again",
+      "Reads the dates of the files again and makes a new estimate of the past.", "", IC_REFRESH, 0, { { 0 } }, 0 },
+    { UC_STORAGE_TRACK, "storage", "track", "Daily record of this folder",
+      "Turns a daily record of the size of this folder on or off, also when you don't open the folder.", "", IC_HISTORY, 0, { { 0 } }, 0 },
+    { UC_STORAGE_LIMIT, "storage", "limit", "Storage limit",
+      "Tells you when this folder or drive passes a size, for example 500GB. 0 removes the limit.", "", IC_WARN, 0,
+      { { "size", CMD_ARG_TEXT, false, true, NULL } }, 1 },
+    { UC_STORAGE_CLEAR, "storage", "clear", "Clear the storage history",
+      "Removes the recorded sizes of all folders and drives. Your limits and notes stay.", "", IC_DELETE, 0, { { 0 } }, 0 },
     /* the repositories of Home (ui_repos.c) */
     { UC_REPOS, "repos", NULL, "Repositories", "Shows your Git repositories on Home, or opens the one you name.", "", IC_FOLDER, 0,
       { { "name", CMD_ARG_TEXT, true, true, NULL } }, 1 },
@@ -1247,6 +1264,16 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_COMMIT_COPY:
     case UC_BACK_LATEST:
     case UC_TIMELINE: ok = ui_timeline_run(id, t, argv, argc); break;
+    case UC_STORAGE: case UC_STORAGE_CALC: case UC_STORAGE_TRACK: case UC_STORAGE_LIMIT: case UC_STORAGE_CLEAR:
+        ok = ui_storage_run(id, t, argv, argc, NULL);
+        break;
+    case UC_STORAGE_OF: {
+        wchar_t place[ADDR_MAX];
+        if (n > 0 && paths && paths[0]) ok = ui_storage_run(id, t, NULL, 0, paths[0]);
+        else if (argc >= 1) ok = full_path(t, argv[0], place, ADDR_MAX) && ui_storage_run(id, t, NULL, 0, place);
+        else ok = ui_storage_run(id, t, NULL, 0, NULL);
+        break;
+    }
     case UC_REPOS: {
         char name[512];
         join_words(argv, argc, name, (int)sizeof name);

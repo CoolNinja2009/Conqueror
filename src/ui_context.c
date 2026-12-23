@@ -844,6 +844,11 @@ static void items_menu(Tab *t) {
         ui_cmd_on(UC_CLEAN, t, (const wchar_t *const *)paths, 1);
         return;
     }
+    if (one_dir && n == 1 && (C.kind == CTX_PATH || !t || (!t->arc && !t->remote)) && !rpath_is_remote(paths[0]) && row("cx_storage", IC_DRIVE, "Storage graph", "", true)) {
+        close_menu();
+        ui_cmd_on(UC_STORAGE_OF, t, (const wchar_t *const *)paths, 1);
+        return;
+    }
     const char *size_action = C.kind == CTX_ITEMS ? ui_sizes_action(t) : NULL;   /* folder sizes */
     if (size_action && row("cx_size", IC_REFRESH, size_action, "", true)) { close_menu(); ui_cmd(UC_SIZE_CALC, t); return; }
     if (row("cx_prop", IC_INFO, "Properties", C.kind == CTX_ITEMS ? "Alt+Enter" : "", n > 0)) {
@@ -945,6 +950,12 @@ static void space_menu(Tab *t) {
         const wchar_t *one[] = { t->path };   /* the Clean screen for this folder (ui_clean.c) */
         close_menu();
         ui_cmd_on(UC_CLEAN, t, one, 1);
+        return;
+    }
+    if (!t->remote && row("cx_storage_here", IC_DRIVE, "Storage graph", "", t->path != NULL)) {
+        const wchar_t *one[] = { t->path };
+        close_menu();
+        ui_cmd_on(UC_STORAGE_OF, t, one, 1);
         return;
     }
     if (row("cx_code_here", IC_OPEN, "Open with Code", "", t->path != NULL)) {

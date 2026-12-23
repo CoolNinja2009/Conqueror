@@ -27,12 +27,14 @@ static const struct { const char *name, *line; uint32_t icon; uint8_t rgb[3]; } 
 static const char *const parts[PS_COUNT] = {
     [PS_CONTINUE] = "Continue watching on Home", [PS_REPOS] = "Repositories on Home", [PS_GAMES] = "Games on Home",
     [PS_TOOLS] = "Tools on Home", [PS_RECENT] = "Recent files on Home", [PS_LIBRARY] = "Library in the sidebar",
-    [PS_TIMELINE] = "Git timeline", [PS_PANE] = "Preview pane", [PS_SPLIT] = "Two panes at the start",
+    [PS_TIMELINE] = "Git timeline", [PS_GITFIRST] = "Git before the storage graph",
+    [PS_PANE] = "Preview pane", [PS_SPLIT] = "Two panes at the start",
     [PS_TERM_FOLLOW] = "Terminal that follows the folder", [PS_CONTENT] = "Views that match the content",
     [PS_ICONS] = "Extra large thumbnails", [PS_LENGTH] = "Length column", [PS_RATING] = "Rating column",
     [PS_DIMS] = "Dimensions column", [PS_TAKEN] = "Date taken column", [PS_HIDDEN] = "Hidden items",
     [PS_EXT] = "File name extensions", [PS_SIZES] = "Folder sizes", [PS_DOCS] = "Text search in documents",
     [PS_TAGS] = "Tags column", [PS_INSTANT] = "Large copies ready right away",
+    [PS_STORAGE] = "Storage graph",
 };
 #define OPTIONAL_PARTS PS_EXT       /* the parts from here on are on for everyone */
 

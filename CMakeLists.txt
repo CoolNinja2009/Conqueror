@@ -298,6 +298,9 @@ set(conqueror_ui_sources
     src/ui_profiles.c
     src/ui_setup.c
     src/ui_timeline.c
+    src/ui_storage.c
+    src/ui_storage_big.c
+    src/ui_storage_draw.c
     src/ui_gitdiff.c
     src/ui_term.c
     src/ui_hashes.c
@@ -369,6 +372,7 @@ endif()
 bare_add_shaders(Conqueror OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/src/generated/timeline_shaders.h SOURCES
     src/shaders/timeline.glsl
     src/shaders/timeline_resolve.glsl
+    src/shaders/storage.glsl
 )
 if(MSVC)
     target_link_options(Conqueror PRIVATE /ENTRY:mainCRTStartup /MANIFEST:NO)   # app.rc carries ours
