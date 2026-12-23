@@ -111,7 +111,7 @@ int main(void) {
                 plan(id, op, OK_CHECKS, "true");
                 if (is("error_after_plan")) event("error", id, "\"code\":\"busy\",\"message\":\"in use\"");
                 if (is("two_plans")) plan(id, op, OK_CHECKS, "true");
-                if (is("error_later")) { Sleep(300); event("error", id, "\"code\":\"identity\",\"message\":\"gone\""); }
+                if (is("error_later")) { Sleep(300); event("error", id, "\"code\":\"identity\",\"message\":\"gone\""); note("error sent"); }
                 if (is("end_after_plan")) return 0;
             }
         } else if (strstr(line, "\"req\":\"apply\"") || strstr(line, "\"req\":\"resume\"")) {

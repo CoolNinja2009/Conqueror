@@ -215,7 +215,7 @@ TEST(plan_taken_back) {
     /* apply while the error is on its way: it must not go out, or the job must still not be done */
     DisksJob *j = start("error_later");
     CHECK(wait_state(j, DISK_JOB_PLANNED));
-    plat_sleep(600);
+    CHECK(wait_log("error sent"));
     disks_job_apply(j);
     CHECK(wait_state(j, DISK_JOB_FAILED));
     CHECK(count(read_log(), "\"req\":\"apply\"") == 0);
