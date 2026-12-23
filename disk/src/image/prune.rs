@@ -27,6 +27,11 @@ pub struct Keep {
     pub offset: i64,
     /// False: an image that a kept one needs stays, and no join comes.
     pub joins: bool,
+    /// The time now (Unix ms). 0: not known.
+    pub now: i64,
+    /// The rules are for one job. Another PC can save to the same folder: with more than one source, a source without a good image is not
+    /// the one of the job, and all of its images stay.
+    pub own: bool,
 }
 
 /// One image as the decision sees it.
@@ -42,6 +47,10 @@ pub struct Item {
     pub verified: bool,
     /// A file that nobody can read completely names this image as its parent.
     pub pinned: bool,
+    /// The last image that a check found good. Its time can be wrong.
+    pub latest: bool,
+    /// The user protects it.
+    pub protected: bool,
 }
 impl Item {
     /// True when an image that names `id` can use this one.
@@ -52,7 +61,7 @@ impl Item {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
-    /// It stays, and the word tells why: a rule, "newest", "good" or "needed".
+    /// It stays, and the word tells why: a rule, "newest", "good", "protected", "future", "other" or "needed".
     Keep(&'static str),
     /// It stays as its own point in time, but in a new file that also has the blocks of the images before it.
     Join,
@@ -99,27 +108,56 @@ impl Graph<'_> {
                 stands.entry(*s).or_default().push(i);
             }
         }
-        let replaced: Vec<bool> = items.iter().map(|x| stands.contains_key(&x.id)).collect();
-        // the joined image comes first, so the old one can go
-        let find = |id: &Id| -> Option<usize> {
-            let list = stands.get(id).map(Vec::as_slice).unwrap_or_default();
-            list.iter().copied().find(|i| !replaced[*i]).or_else(|| exact.get(id).copied()).or_else(|| list.first().copied())
-        };
-        let up: Vec<Option<usize>> = items.iter().map(|x| x.parent.as_ref().and_then(find)).collect();
-        let broken = (0..items.len())
-            .map(|i| {
-                let mut at = i;
-                for _ in 0..MOST_CHAIN {
-                    match (up[at], &items[at].parent) {
-                        (Some(p), _) => at = p,
-                        (None, Some(_)) => return true,
-                        (None, None) => return false,
+        let lines = |replaced: &[bool]| -> (Vec<Option<usize>>, Vec<bool>) {
+            // the joined image comes first, so the old one can go
+            let find = |id: &Id| -> Option<usize> {
+                let list = stands.get(id).map(Vec::as_slice).unwrap_or_default();
+                list.iter().copied().find(|i| !replaced[*i]).or_else(|| exact.get(id).copied()).or_else(|| list.first().copied())
+            };
+            let up: Vec<Option<usize>> = items.iter().map(|x| x.parent.as_ref().and_then(find)).collect();
+            let broken = (0..items.len())
+                .map(|i| {
+                    let mut at = i;
+                    for _ in 0..MOST_CHAIN {
+                        match (up[at], &items[at].parent) {
+                            (Some(p), _) => at = p,
+                            (None, Some(_)) => return true,
+                            (None, None) => return false,
+                        }
                     }
-                }
-                true
-            })
-            .collect();
+                    true
+                })
+                .collect();
+            (up, broken)
+        };
+        let named: Vec<bool> = items.iter().map(|x| stands.contains_key(&x.id)).collect();
+        let (_, broken) = lines(&named);
+        // only an image that is complete, and that no other one stands for, can take the place of an old one. A protected image needs a
+        // protected one.
+        let good = |old: usize, new: usize| !broken[new] && !named[new] && (items[new].protected || !items[old].protected);
+        let replaced: Vec<bool> = (0..items.len()).map(|i| stands.get(&items[i].id).is_some_and(|l| l.iter().any(|n| good(i, *n)))).collect();
+        let (up, broken) = lines(&replaced);
         Graph { items, up, broken, replaced }
+    }
+
+    /// The time of each image for the order. An image is never older than the one before it, also when the clock of the PC was wrong.
+    fn times(&self) -> Vec<(i64, usize)> {
+        let mut list: Vec<Option<(i64, usize)>> = vec![None; self.items.len()];
+        for i in 0..list.len() {
+            let (mut line, mut at) = (Vec::new(), Some(i));
+            while let Some(a) = at.filter(|a| list[*a].is_none() && line.len() < MOST_CHAIN) {
+                line.push(a);
+                at = self.up[a];
+            }
+            let mut before = at.and_then(|a| list[a]);
+            for a in line.into_iter().rev() {
+                let own = self.items[a].time;
+                let t = before.map_or((own, 0), |b| if own > b.0 { (own, 0) } else { (b.0, b.1 + 1) });
+                list[a] = Some(t);
+                before = Some(t);
+            }
+        }
+        list.into_iter().zip(self.items).map(|(t, x)| t.unwrap_or((x.time, 0))).collect()
     }
 
     /// The images that stay (true) and the joins for a set of kept images.
@@ -199,8 +237,21 @@ pub fn decide(items: &[Item], keep: &Keep) -> Decision {
             at = p;
         }
     }
+    let times = g.times();
+    // a time that is not here yet is a fault of a clock: such an image stays, and it is not the newest one
+    let future = |i: usize| keep.now > 0 && items[i].time > keep.now.saturating_add(86_400_000);
     let mut order: Vec<usize> = (0..n).filter(|i| !g.broken[*i] && !g.replaced[*i]).collect();
-    order.sort_by_key(|i| std::cmp::Reverse((items[*i].time, items[*i].id)));
+    for i in &order {
+        if items[*i].protected {
+            why[*i] = Some("protected");
+        } else if items[*i].latest {
+            why[*i] = Some("good");
+        } else if future(*i) {
+            why[*i] = Some("future");
+        }
+    }
+    order.retain(|i| !future(*i));
+    order.sort_by_key(|i| std::cmp::Reverse((times[*i], items[*i].id)));
     let mut groups: Vec<Uuid> = Vec::new();
     for i in &order {
         if !groups.contains(&items[*i].group) {
@@ -208,14 +259,18 @@ pub fn decide(items: &[Item], keep: &Keep) -> Decision {
         }
     }
     let rules = keep.last > 0 || keep.days > 0 || keep.weeks > 0 || keep.months > 0;
+    let many = groups.len() > 1;
     for group in groups {
         let list: Vec<usize> = order.iter().copied().filter(|i| items[*i].group == group).collect();
         // rule 14: the newest image, and the newest one that a check found good
         if let Some(i) = list.iter().find(|i| items[**i].verified) {
-            why[*i] = Some("good");
+            why[*i].get_or_insert("good");
         }
-        why[list[0]] = Some("newest");
+        why[list[0]] = why[list[0]].filter(|w| *w == "protected").or(Some("newest"));
         let mut mark = |i: usize, word: &'static str| _ = why[i].get_or_insert(word);
+        if keep.own && many && !list.iter().any(|i| items[*i].verified) {
+            list.iter().for_each(|i| mark(*i, "other"));
+        }
         if !rules {
             list.iter().for_each(|i| mark(*i, "no_rule"));
         }
@@ -246,7 +301,7 @@ pub fn decide(items: &[Item], keep: &Keep) -> Decision {
         // the oldest one goes first. The last good image and the newest one never go.
         let mut fewer = why.clone();
         fits = false;
-        for i in order.iter().rev().filter(|i| why[**i].is_some_and(|w| w != "good" && w != "newest")) {
+        for i in order.iter().rev().filter(|i| why[**i].is_some_and(|w| !["good", "newest", "protected"].contains(&w))) {
             fewer[*i] = None;
             let r = result(&fewer);
             if r.2 <= keep.max_bytes {
@@ -276,6 +331,7 @@ pub fn decide(items: &[Item], keep: &Keep) -> Decision {
 /// An image file of the folder with what the plan knows about it.
 struct Found {
     path: PathBuf,
+    protected: bool,
     head: Head,
     /// (length, time of the last change) of each file.
     files: Vec<(u64, Option<std::time::SystemTime>)>,
@@ -305,7 +361,7 @@ impl Folder {
             match (chain::head(&path), state(&path)) {
                 (Ok(head), Ok(files)) => {
                     if seen.insert((head.uuid, head.digest)) {
-                        f.images.push(Found { path, head, files });
+                        f.images.push(Found { protected: protect::is_on(&path), path, head, files });
                     } else {
                         f.other.push((path, "This is a copy of another image in the folder.".into(), None));
                     }
@@ -317,19 +373,31 @@ impl Folder {
                 (_, Err(e)) => f.other.push((path, e.to_string(), None)),
             }
         }
+        // an image that a job makes now needs the image that it names. A file that a crash left counts for two days.
+        for e in std::fs::read_dir(folder)? {
+            let path = e?.path();
+            let is_part = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("part")) && chain::is_image(&path.with_extension(""));
+            let new = |p: &Path| p.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d.as_secs() < 2 * 86_400) || t.elapsed().is_err());
+            if is_part && new(&path) {
+                let parent = chain::start(&path).and_then(|s| s.parent);
+                f.other.push((path, "This image is not complete. A job can be writing it now.".into(), parent));
+            }
+        }
         Ok(f)
     }
 
-    fn items(&self, verified: &HashSet<String>, one_source: bool) -> Vec<Item> {
+    fn items(&self, r: &Request) -> Vec<Item> {
+        let (verified, one_source) = (&r.verified, r.one_source);
         let parents: Vec<&Parent> = self.other.iter().filter_map(|o| o.2.as_ref()).collect();
         let good = |h: &Head| verified.contains(&hex(&h.uuid)) || h.stands.iter().any(|s| verified.contains(&hex(&s.0)));
+        let latest = |h: &Head| r.latest.as_ref().is_some_and(|l| *l == hex(&h.uuid) || h.stands.iter().any(|s| *l == hex(&s.0)));
         self.images
             .iter()
             .map(|f| {
                 let h = &f.head;
                 let group = match (one_source, h.source) {
-                    (true, _) => [0; 16],
                     (_, s) if s != [0; 16] => s,
+                    (true, _) => [0; 16],
                     // the disk has no serial number: only one chain is sure to be from one disk
                     _ => h.chain,
                 };
@@ -342,6 +410,8 @@ impl Folder {
                     size: h.file_size,
                     verified: good(h),
                     pinned: parents.iter().any(|p| h.is(p)),
+                    latest: latest(h),
+                    protected: f.protected,
                 }
             })
             .collect()
@@ -362,6 +432,8 @@ pub struct Request<'a> {
     pub keep: Keep,
     /// The UUIDs of the images that a check found good.
     pub verified: HashSet<String>,
+    /// The one that a check found good last.
+    pub latest: Option<String>,
     pub one_source: bool,
 }
 
@@ -374,7 +446,7 @@ struct Plan {
 
 fn make(job: &Job, r: &Request) -> Result<Plan, Fail> {
     let folder = Folder::read(job, r.folder)?;
-    let items = folder.items(&r.verified, r.one_source);
+    let items = folder.items(r);
     let decision = decide(&items, &r.keep);
     let files: Vec<Value> = folder
         .images
@@ -383,11 +455,11 @@ fn make(job: &Job, r: &Request) -> Result<Plan, Fail> {
         .zip(&decision.actions)
         .map(|((f, i), a)| {
             let changed: Vec<Value> = f.files.iter().map(|(n, t)| json!([n, t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos().to_string())])).collect();
-            json!([name_of(&f.path), hex(&i.id.0), hex(&i.id.1), changed, format!("{a:?}")])
+            json!([name_of(&f.path), hex(&i.id.0), hex(&i.id.1), changed, format!("{a:?}"), f.protected])
         })
         .collect();
     let joins: Vec<Value> = decision.joins.iter().map(|j| json!([j.last, j.with, j.parent])).collect();
-    let all = json!(["cqimg prune v1", r.folder.to_string_lossy(), format!("{:?}", r.keep), files, joins]);
+    let all = json!(["cqimg prune v1", r.folder.to_string_lossy(), format!("{:?}", Keep { now: 0, ..r.keep.clone() }), files, joins]);
     let digest = blake3::hash(all.to_string().as_bytes()).to_hex().to_string();
     Ok(Plan { folder, items, decision, digest })
 }
@@ -446,11 +518,20 @@ fn remove(f: &Found) -> Result<(), Fail> {
     if (again.uuid, again.digest) != (f.head.uuid, f.head.digest) || state(&f.path)? != f.files {
         return Err(changed());
     }
-    if protect::is_on(&f.path) {
+    let on = protect::is_on(&f.path);
+    if on != f.protected {
+        return Err(changed());
+    }
+    if on {
         protect::set(&f.path, false)?;
     }
     for p in cqimg::files(&f.path).iter().rev() {
-        std::fs::remove_file(p)?;
+        if let Err(e) = std::fs::remove_file(p) {
+            if on {
+                let _ = protect::set(&f.path, true);
+            }
+            return Err(e.into());
+        }
     }
     Ok(())
 }

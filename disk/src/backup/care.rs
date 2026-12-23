@@ -271,6 +271,17 @@ pub fn check(copier: &Copier, job: &Job) -> Result<Value, Fail> {
         rows.say("version", b"", &v.id, "The file of this version is damaged. \"Repair\" can make it again.");
     }
 
+    // the packs also have the record of each version. A record that is newer than all versions tells that the file of its version is lost
+    let newest = versions.last().map_or(0, |v| v.n);
+    let mut lost = 0u64;
+    for e in ix.entries.iter().filter(|e| e.kind == kind::RECORD) {
+        alive()?;
+        if let Some(v) = r.read(&ix, e).ok().and_then(|b| Version::of(&b)).filter(|v| v.n > newest) {
+            lost += 1;
+            rows.say("version", b"", &v.id, "The file of this version is missing. \"Repair\" can make it again.");
+        }
+    }
+
     // the bytes of the packs
     let order = pack_order(&ix);
     let mut packs: Vec<u32> = (0..ix.packs.len() as u32).collect();
@@ -398,7 +409,7 @@ pub fn check(copier: &Copier, job: &Job) -> Result<Value, Fail> {
     let result = match good == versions.len() as u64 {
         false => "damaged",
         // all files are good, but a repair has work
-        true if damaged > 0 || !ix.notes.is_empty() || !lists.is_empty() => "repair",
+        true if lost > 0 || damaged > 0 || !ix.notes.is_empty() || !lists.is_empty() => "repair",
         true => "ok",
     };
     Ok(json!({"result": result, "versions": versions.len(), "versions_good": good, "packs": ix.packs.len(), "packs_read": packs.len(), "blocks": ix.entries.len(),
@@ -578,18 +589,20 @@ pub fn prune(copier: &Copier, job: &Job) -> Result<Value, Fail> {
 
     // which versions stay, and why
     let mut why: Vec<Vec<&'static str>> = vec![Vec::new(); versions.len()];
-    let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
+    // two PCs can save to one store with jobs of the same name. Each one has its own versions, and a rule is only for this PC
+    let mut groups: HashMap<(&str, &str), Vec<usize>> = HashMap::new();
     for (i, v) in versions.iter().enumerate() {
         if v.bad {
             // nobody knows what it needs. Only the user can remove it
             why[i].push("damaged");
         } else {
-            groups.entry(v.name()).or_default().push(i);
+            groups.entry((v.name(), v.machine())).or_default().push(i);
         }
     }
-    for (name, list) in &groups {
+    let here = sys::machine();
+    for ((name, machine), list) in &groups {
         let old: Vec<Old> = list.iter().map(|i| Old { date: sys::local_date(versions[*i].made().div_euclid(1000)).unwrap_or((1970, 1, 1)), complete: versions[*i].complete() }).collect();
-        match keep.filter(|_| only.is_none_or(|n| n == *name)) {
+        match keep.filter(|_| only.is_none_or(|n| n == *name) && (machine.is_empty() || *machine == here)) {
             Some(k) => choose(&old, k).into_iter().zip(list).for_each(|(w, i)| why[*i] = w),
             None => list.iter().for_each(|i| why[*i].push("other")),
         }

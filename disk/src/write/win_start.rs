@@ -227,6 +227,8 @@ fn keep_old(win: &dyn WinHost, w: &Wanted, root: &Path) -> Result<(), Fail> {
     let mut all: Vec<&[&str]> = Vec::new();
     if w.firmware.uefi() {
         all.push(&["EFI", "Microsoft", "Boot"]);
+        // bcdboot also writes EFI\Boot\bootx64.efi, and that can be the start file of another system
+        all.push(&["EFI", "Boot"]);
     }
     if w.firmware.bios() {
         all.push(&["Boot"]);

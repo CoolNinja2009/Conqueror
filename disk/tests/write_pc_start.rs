@@ -556,6 +556,17 @@ mod windows {
         (f, pc, r)
     }
 
+    /// bcdboot also writes the file that a PC starts without an entry. It can be the start file of another system.
+    #[test]
+    fn the_copy_has_the_start_file_without_an_entry() {
+        let (f, pc, r) = setup("fallback");
+        fs::create_dir_all(f.0.join("esp\\EFI\\Boot")).unwrap();
+        fs::write(f.0.join("esp\\EFI\\Boot\\bootx64.efi"), "shim of Linux").unwrap();
+        let done = pc.apply(r);
+        assert_eq!(done["event"], "done", "{done}");
+        assert_eq!(fs::read(f.0.join("copy\\EFI\\Boot\\bootx64.efi")).unwrap(), b"shim of Linux");
+    }
+
     fn said(f: &Folder) -> String {
         fs::read_to_string(f.0.join("tools\\log.txt")).unwrap_or_default()
     }
@@ -668,4 +679,46 @@ mod windows {
         assert!(!f.0.join("copy\\EFI").exists());
         assert!(said(&f).contains("/f BIOS"));
     }
+}
+
+/// A new order without one active entry leaves the PC without a start.
+#[test]
+fn an_order_has_an_active_entry() {
+    let folder = Folder::new("order");
+    let u = folder.file("u");
+    // the PC started from a stick, or its firmware doesn't tell
+    for current in [Some(order(&[9])), None] {
+        let pc = pc();
+        match current {
+            Some(c) => pc.vars.put("BootCurrent", c),
+            None => _ = pc.vars.0.lock().unwrap().vars.remove("BootCurrent"),
+        }
+        for list in [json!([]), json!([2])] {
+            let plan = pc.plan(change(json!({"order": list}), &u));
+            assert_eq!(check_ids(&plan), ["active"], "{plan}");
+        }
+        assert_eq!(pc.plan(change(json!({"order": [1, 2]}), &u))["can_apply"], true);
+    }
+}
+
+/// A saved file is older than a new installation, or it is from another PC. The entry that started the PC stays in the order, and active.
+#[test]
+fn a_restore_never_locks_the_running_system_out() {
+    let folder = Folder::new("old-file");
+    let u = folder.file("u");
+    assert_eq!(pc().apply(change(json!({"next": 1}), &u))["event"], "done");
+    let back = json!({"op": "start_entries", "restore": u});
+    // Windows made a new entry for itself after the file
+    let new = pc();
+    new.vars.put("Boot0005", entry("Windows", true));
+    new.vars.put("BootOrder", order(&[5, 1]));
+    new.vars.put("BootCurrent", order(&[5]));
+    let plan = new.plan(back.clone());
+    assert_eq!(check_ids(&plan), ["current"], "{plan}");
+    // the file has the entry of the running system as not active
+    let off = pc();
+    off.vars.put("Boot0002", entry("Old", true));
+    off.vars.put("BootCurrent", order(&[2]));
+    let plan = off.plan(back);
+    assert_eq!(check_ids(&plan), ["current"], "{plan}");
 }

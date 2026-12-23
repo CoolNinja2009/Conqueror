@@ -40,6 +40,18 @@ fn get(part: &Part, at: u64, len: u64) -> Vec<u8> {
     read_bytes(&**part, at, len as usize).unwrap_or_default()
 }
 
+/// The bytes at `at`. A sector that the disk can't read is zeros, and the sectors around it keep their bytes.
+fn pieces(part: &Part, at: u64, len: u64) -> Vec<u8> {
+    let whole = get(part, at, len);
+    if !whole.is_empty() {
+        return whole;
+    }
+    let sector = u64::from(part.sector());
+    let (from, end) = (at / sector * sector, (at + len).next_multiple_of(sector));
+    let all: Vec<u8> = (from..end).step_by(sector as usize).flat_map(|at| Some(get(part, at, sector)).filter(|b| !b.is_empty()).unwrap_or_else(|| vec![0; sector as usize])).collect();
+    all[(at - from) as usize..(at - from + len) as usize].to_vec()
+}
+
 /// The sector at `at` with `head` as its first bytes. The rest stays.
 fn over(part: &Part, at: u64, head: &[u8]) -> Vec<u8> {
     let sector = u64::from(part.sector());
@@ -72,6 +84,43 @@ fn fat32(b: &[u8]) -> bool {
     fs::fat::looks_like(b) && u16le(b, 510) == 0xAA55 && u16le(b, 22) == 0
 }
 
+/// A file system of another kind that starts here. An old copy at the end, or an old MFT, stays after a format with another file system.
+fn other(part: &Part, kind: &str) -> Option<String> {
+    let head = pieces(part, 0, 2048);
+    if head.get(3..11) == Some(b"-FVE-FS-") {
+        return Some("BitLocker".into());
+    }
+    if (0..4).any(|n| get(part, n * 512, 512).starts_with(b"LABELONE")) {
+        return Some("LVM".into());
+    }
+    let ext = head.get(1024..).is_some_and(|s| ext_place(s).is_some_and(|p| p.0 == 1024) && ext_sum(s) && ext_length(s).is_some_and(|n| n <= part.size()));
+    let found = crate::recover::parts::at(part, 0).map(|f| f.fs).or(ext.then_some("ext4"));
+    found.filter(|f| !f.starts_with(kind)).map(str::to_string)
+}
+/// Stops a repair when more than one kind of file system could be the right one.
+fn only(part: &Part, kind: &str) -> Result<(), Stop> {
+    match other(part, kind) {
+        None => Ok(()),
+        Some(o) => no("other_fs", format!("This partition also has the start of another file system ({o}). A repair could damage it, so Conqueror changes nothing."), RECOVER),
+    }
+}
+
+/// The boot region of exFAT at `at`, when its checksum is right and the FAT is at its place.
+fn exfat_at(part: &Part, bps: u64, at: u64) -> Option<Vec<u8>> {
+    let r = get(part, at, 12 * bps);
+    let sum = r.len() as u64 == 12 * bps && r.get(3..11) == Some(b"EXFAT   ") && u16le(&r, 510) == 0xAA55 && 1u64 << u8at(&r, 108).min(20) == bps && crate::boot::exfat_checksum(&r[..11 * bps as usize]) == u32le(&r, 11 * bps as usize);
+    let fat = (u64::from(u32le(&r, 80))).saturating_mul(bps);
+    (sum && get(part, fat, 8).starts_with(&[0xF8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF])).then_some(r)
+}
+/// The boot sector is good.
+fn boot_ok(part: &Part, head: &[u8]) -> bool {
+    ntfs_proof(part, head).is_some() || fat32(head) && fat_proof(&**part, head) || exfat_sizes(part).any(|b| exfat_at(part, b, 0).is_some())
+}
+fn exfat_sizes(part: &Part) -> impl Iterator<Item = u64> {
+    let sector = u64::from(part.sector());
+    [512u64, 1024, 2048, 4096].into_iter().filter(move |b| b % sector == 0)
+}
+
 fn boot_from_copy(part: &Part) -> Result<Fix, Stop> {
     let sector = u64::from(part.sector());
     let head = get(part, 0, 512);
@@ -82,14 +131,7 @@ fn boot_from_copy(part: &Part) -> Result<Fix, Stop> {
         Ok(Fix { step: "boot", fs, stages, notes: Vec::new() })
     };
     // a good boot sector stays, also when its copy is different
-    let is_exfat = |bps: u64, at: u64| {
-        let r = get(part, at, 12 * bps);
-        let sum = r.len() as u64 == 12 * bps && r.get(3..11) == Some(b"EXFAT   ") && u16le(&r, 510) == 0xAA55 && 1u64 << u8at(&r, 108).min(20) == bps && crate::boot::exfat_checksum(&r[..11 * bps as usize]) == u32le(&r, 11 * bps as usize);
-        let fat = (u64::from(u32le(&r, 80))).saturating_mul(bps);
-        (sum && get(part, fat, 8).starts_with(&[0xF8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF])).then_some(r)
-    };
-    let sizes = || [512u64, 1024, 2048, 4096].into_iter().filter(|b| b % sector == 0);
-    if ntfs_proof(part, &head).is_some() || fat32(&head) && fat_proof(&**part, &head) || sizes().any(|b| is_exfat(b, 0).is_some()) {
+    if boot_ok(part, &head) {
         return no("good", GOOD, "");
     }
     if fs::fat::looks_like(&head) && u16le(&head, 510) == 0xAA55 && u16le(&head, 22) != 0 {
@@ -98,16 +140,19 @@ fn boot_from_copy(part: &Part) -> Result<Fix, Stop> {
     let end = (part.size() / sector - 1) * sector;
     let last = get(part, end, sector);
     if ntfs_proof(part, &last).is_some() {
+        only(part, "ntfs")?;
         return make("ntfs", vec![(0, last)]);
     }
-    for bps in sizes() {
-        if let Some(r) = is_exfat(bps, 12 * bps) {
+    for bps in exfat_sizes(part) {
+        if let Some(r) = exfat_at(part, bps, 12 * bps) {
+            only(part, "exfat")?;
             return make("exfat", vec![(0, r)]);
         }
     }
     for bps in [512, sector] {
         let copy = get(part, 6 * bps, 512);
         if fat32(&copy) && u64::from(u16le(&copy, 11)) == bps && fat_proof(&**part, &copy) {
+            only(part, "fat32")?;
             let mut stages = vec![(0, over(part, 0, &copy))];
             // the second sector tells the free space, and the third one has more start code
             let info = |b: &[u8]| u32le(b, 0) == 0x4161_5252 && u32le(b, 484) == 0x6141_7272 && u16le(b, 510) == 0xAA55;
@@ -129,17 +174,18 @@ fn put(b: &mut [u8], at: usize, v: &[u8]) {
 const NO_START: [u8; 5] = [0xCD, 0x18, 0xF4, 0xEB, 0xFD];
 
 fn boot_from_values(part: &Part, hidden: u64, random: &mut Random) -> Result<Fix, Stop> {
-    let head = get(part, 0, 512);
-    if ntfs_proof(part, &head).is_some() || fat32(&head) && fat_proof(&**part, &head) {
+    if boot_ok(part, &get(part, 0, 512)) {
         return no("good", GOOD, "");
     }
-    let (fs, stages) = match ntfs_values(part, hidden, random)? {
-        Some(s) => ("ntfs", s),
-        None => match fat_values(part, hidden, random)? {
+    let (fs, stages) = match (ntfs_values(part, hidden, random)?, fat_values(part, hidden, random)?) {
+        (Some(_), Some(_)) => return no("other_fs", "This partition has the structures of NTFS and of FAT32. Conqueror can't know which one is old.", RECOVER),
+        (Some(s), None) => ("ntfs", s),
+        (None, s) => match s {
             Some(s) => ("fat32", s),
             None => return no("values", "Conqueror doesn't find the MFT of NTFS or the FATs and folders of FAT32 at a usual place.", RECOVER),
         },
     };
+    only(part, fs)?;
     if !proved(part, &stages) {
         return no("proof", "The new boot sector doesn't lead to a file system that Conqueror can read.", RECOVER);
     }
@@ -336,8 +382,8 @@ fn mirror(part: &Part) -> Result<Fix, Stop> {
     };
     let (main_at, copy_at) = (s.mft * s.cluster, s.mirror * s.cluster);
     let read = |at: u64, n: usize| get(part, at + n as u64 * s.record, s.record);
-    let mut new = get(part, main_at, 4 * s.record);
-    new.resize(4 * s.record as usize, 0);
+    // a good record keeps its bytes, also when the disk can't read the one next to it
+    let mut new = pieces(part, main_at, 4 * s.record);
     let mut bad = Vec::new();
     for (n, name) in FIRST.iter().enumerate() {
         if good(&read(main_at, n), n) {
@@ -578,6 +624,10 @@ fn ext(part: &Part) -> Result<Fix, Stop> {
         return no("size", "This file system is too large for this repair.", "Repair the file system.");
     }
     if !main_ok {
+        only(part, "ext")?;
+        if copies.iter().any(|c| c.2[104..120] != sb[104..120]) {
+            return no("other_fs", "The copies of the superblock are from different file systems. Conqueror can't know which one is old.", RECOVER);
+        }
         // group 0, and "has errors": the system must check it before it writes
         put(&mut sb, 90, &[0, 0]);
         let state = u16le(&sb, 58) & !1 | 2;
@@ -587,8 +637,7 @@ fn ext(part: &Part) -> Result<Fix, Stop> {
             put(&mut sb, 1020, &sum.to_le_bytes());
         }
     }
-    let mut list = get(part, g.at(0), g.bytes());
-    list.resize(g.bytes() as usize, 0);
+    let mut list = pieces(part, g.at(0), g.bytes());
     let second = copy.map(|c| get(part, g.at(c.0), g.bytes())).filter(|l| !l.is_empty());
     let mut from_copy = 0u64;
     for n in 0..g.count {
@@ -621,10 +670,7 @@ fn ext(part: &Part) -> Result<Fix, Stop> {
     let sector = u64::from(part.sector());
     let from = 1024 / sector * sector;
     let end = (g.at(0) + g.bytes()).next_multiple_of(sector);
-    let mut new = get(part, from, end - from);
-    if new.is_empty() {
-        new = (from..end).step_by(sector as usize).flat_map(|at| Some(get(part, at, sector)).filter(|b| !b.is_empty()).unwrap_or_else(|| vec![0; sector as usize])).collect();
-    }
+    let mut new = pieces(part, from, end - from);
     put(&mut new, (1024 - from) as usize, &sb);
     put(&mut new, (g.at(0) - from) as usize, &list);
     let stages = vec![(from, new)];
