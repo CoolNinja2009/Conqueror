@@ -199,16 +199,12 @@ static void close_view(void) {
     S.tab = 0;
 }
 
-void ui_safety_close(void) {
-    if (S.view != V_NONE) close_view();
-}
+bool ui_safety_on(const Tab *t) { return S.view != V_NONE && t && t->uid == S.tab; }
+void ui_safety_close(const Tab *t) { if (ui_safety_on(t)) close_view(); }
+bool ui_safety_shown(void) { return ui_safety_on(active_tab()); }
 
-bool ui_safety_shown(void) {
-    Tab *t = active_tab();
-    return S.view != V_NONE && t && t->uid == S.tab;
-}
-
-bool ui_safety_recycle_shown(void) { return ui_safety_shown() && S.view == V_BIN; }
+bool ui_safety_bin_on(const Tab *t) { return ui_safety_on(t) && S.view == V_BIN; }
+bool ui_safety_recycle_shown(void) { return ui_safety_bin_on(active_tab()); }
 
 static void load(void) {
     if (S.load) return;
@@ -221,7 +217,7 @@ static void load(void) {
 
 static void open_view(Tab *t, View v, const wchar_t *path) {
     close_view();
-    app_show_files();   /* the Editor, the Video editor or Downloads would hide the view */
+    if (t == active_tab()) app_show_files();   /* the Editor, the Video editor or Downloads would hide the view */
     S.view = v;
     S.tab = t->uid;
     S.nav = t->nav;

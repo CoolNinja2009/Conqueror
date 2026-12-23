@@ -36,7 +36,12 @@ void ui_rail(void) {
             for (int i = 0; i < countof(b); i++) {
                 if (b[i].cmd == UC_TIMELINE && !repo) continue;   /* only a repository has a timeline */
                 bare_stack(.width = 36, .height = 36, .align = BARE_CENTER, .radius = L.r_control, .color = b[i].on ? L.accent_soft : BARE_CLEAR) {
-                    if (ui_icon_button(BARE_IDI("rail_b", (uint32_t)i), b[i].icon, true, b[i].name).clicked) ui_cmd(b[i].cmd, t);
+                    BareState s = ui_icon_button(BARE_IDI("rail_b", (uint32_t)i), b[i].icon, true, b[i].name);
+                    if (s.clicked) ui_cmd_click(b[i].cmd, t);
+                    if (ui_cmd_has_view(b[i].cmd)) {
+                        if (s.middle_clicked) ui_cmd_new_tab(b[i].cmd, false);
+                        if (s.right_clicked) ui_ctx_view(b[i].cmd);
+                    }
                     if (b[i].on) bare_box(.position = BARE_ABSOLUTE, .x = -4, .y = 9, .width = 3, .height = 18, .radius = 1.5f, .color = L.rail, .passthrough = true);
                 }
             }

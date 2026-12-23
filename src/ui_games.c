@@ -235,10 +235,10 @@ bool ui_games_open(Tab *t) {
         int64_t s = db_get_int("games.sort", GAME_SORT_SIZE);
         U.sort = s >= 0 && s < GAME_SORTS ? (GameSort)s : GAME_SORT_SIZE;
     }
-    app_show_files();    /* each other full view would hide this one */
-    ui_safety_close();
-    ui_clean_close();
-    ui_library_close();
+    if (t == active_tab()) app_show_files();   /* each other full view would hide this one */
+    ui_safety_close(t);
+    ui_clean_close(t);
+    ui_library_close(t);
     U.open = true;
     U.tab = t->uid;
     U.nav = t->nav;
@@ -251,12 +251,11 @@ bool ui_games_open(Tab *t) {
     return true;
 }
 
-void ui_games_close(void) { U.open = U.menu = false; }
+static void close_view(void) { U.open = U.menu = false; }
 
-bool ui_games_shown(void) {
-    Tab *t = active_tab();
-    return U.open && t && t->uid == U.tab && t->nav == U.nav;
-}
+bool ui_games_on(const Tab *t) { return U.open && t && t->uid == U.tab && t->nav == U.nav; }
+void ui_games_close(const Tab *t) { if (ui_games_on(t)) close_view(); }
+bool ui_games_shown(void) { return ui_games_on(active_tab()); }
 
 bool ui_games_sheet_open(void) { return U.menu || E.open; }
 
@@ -265,7 +264,7 @@ void ui_games_frame(void) {
     count_play();
     if (!U.open) return;
     Tab *t = app_tab_by_uid(U.tab);
-    if (!t || t->nav != U.nav) { ui_games_close(); E.open = false; }   /* the tab went, or it opened another folder */
+    if (!t || t->nav != U.nav) { close_view(); E.open = false; }   /* the tab went, or it opened another folder */
 }
 
 void ui_games_quit(void) {
@@ -782,7 +781,7 @@ static void title_bar(void) {
         if (U.list && U.list->n && ui_button_named(BARE_ID("gm_add"), IC_ADD, "Add game", "Add a game that is not in the list", true, false).clicked)
             edit_open(NULL);
         if (ui_icon_button(BARE_ID("gm_scan"), IC_REFRESH, !games_running(), "Look for games again (F5)").clicked) scan();
-        if (ui_icon_button(BARE_ID("gm_close"), IC_CLOSE, true, "Close (Esc)").clicked) ui_games_close();
+        if (ui_icon_button(BARE_ID("gm_close"), IC_CLOSE, true, "Close (Esc)").clicked) close_view();
     }
 }
 
@@ -883,7 +882,7 @@ bool ui_games_keys(void) {
     if (bare_key_pressed(BARE_KEY_ESCAPE)) {
         if (U.filter[0]) { U.filter[0] = 0; U.stale = true; }
         else if (typing) bare_focus(0);
-        else ui_games_close();
+        else close_view();
         return true;
     }
     if (bare_key_pressed(BARE_KEY_F5)) { scan(); return true; }
@@ -1093,7 +1092,7 @@ void ui_games_home(Tab *t, float w) {
     bare_column(.width = BARE_GROW, .gap = 12, .a11y = { .role = BARE_ROLE_LIST, .label = "Games" }) {
         bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) {
             bare_column(.width = BARE_GROW) { ui_section(NULL, "Games"); }
-            if (ui_button_named(BARE_IDI("gm_home_all", ui_pane), 0, "Show all", "Show all games", true, false).clicked) ui_cmd(UC_GAMES, t);
+            if (ui_button_named(BARE_IDI("gm_home_all", ui_pane), 0, "Show all", "Show all games", true, false).clicked) ui_cmd_click(UC_GAMES, t);
         }
         for (int r = 0; r * cols < n; r++)
             bare_row(.width = BARE_GROW, .gap = gap) {

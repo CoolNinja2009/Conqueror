@@ -26,7 +26,7 @@
 #include <stdio.h>
 #include <string.h>
 
-typedef enum Kind { CTX_NONE = 0, CTX_ITEMS, CTX_PATH, CTX_SPACE, CTX_COLUMN, CTX_SMART, CTX_COLUMNS } Kind;
+typedef enum Kind { CTX_NONE = 0, CTX_ITEMS, CTX_PATH, CTX_SPACE, CTX_COLUMN, CTX_SMART, CTX_COLUMNS, CTX_VIEW } Kind;
 
 static struct {
     Kind kind;
@@ -46,6 +46,7 @@ static struct {
     double closed_at;
     int column;                     /* CTX_COLUMN: the column of the quick filters */
     char smart[TAG_NAME];           /* CTX_SMART: the name of the smart folder */
+    int view;                       /* CTX_VIEW: the command that opens the view */
 } C;
 
 static int row_indent;               /* extra left space of a row in the Rules list */
@@ -122,6 +123,11 @@ void ui_ctx_column(int col) {
 }
 
 void ui_ctx_columns(void) { open_at(CTX_COLUMNS); }
+
+void ui_ctx_view(int cmd) {
+    C.view = cmd;
+    open_at(CTX_VIEW);
+}
 
 void ui_ctx_smart(const char *name) {
     snprintf(C.smart, sizeof C.smart, "%s", name ? name : "");
@@ -487,6 +493,13 @@ static void columns_menu(Tab *t) {
         }
     }
     if (row("cx_col_len", app.show_length ? IC_CHECK : 0, "Length", "", true)) { close_menu(); ui_cmd(UC_SHOW_LENGTH, t); return; }
+}
+
+/* A view in the sidebar or the icon rail (Home, Library, Downloads). */
+static void view_menu(Tab *t) {
+    int cmd = C.view;
+    if (row("cx_view_open", IC_OPEN, "Open", "", true)) { close_menu(); ui_cmd(cmd, t); return; }
+    if (row("cx_view_tab", IC_ADD, "Open in new tab", "", true)) { close_menu(); ui_cmd_new_tab(cmd, false); return; }
 }
 
 /* A smart folder in the sidebar: open it, or remove it. */
@@ -1032,6 +1045,7 @@ void ui_ctx_overlay(void) {
         else if (C.kind == CTX_COLUMN) column_menu(t);
         else if (C.kind == CTX_COLUMNS) columns_menu(t);
         else if (C.kind == CTX_SMART) smart_menu(t);
+        else if (C.kind == CTX_VIEW) view_menu(t);
         else items_menu(t);
     }
     C.rows = row_index;
