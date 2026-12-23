@@ -113,6 +113,9 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
 - **Games (`:games`).** The installed games of Steam, Epic Games, GOG and Xbox, and games without a launcher (usual game folders, added folders,
   and programs that the user adds by hand). Size, drive totals, cover, last play and play time, with Play, mods, saved games, Show in Tree and Uninstall.
   Covers and details come from the Steam store (switch in Settings > Playback). Home shows the games played last (`home.games`).
+- **Disks (`:disks [drive]`).** One bar for each disk with its partitions, free space, health and temperature. Sheets to format, rename, resize, delete and make
+  partitions, set up or clone a disk, give a drive more space, and save or restore an image. Each shows a plan first, and a loss of data needs a word from the user.
+  Rules, scripts and plugins cannot use these commands. "Manage disk" is in the right-click menu of a drive.
 - **Folder icons.** Folder colours, emblems or your own picture, from the Change icon sheet.
 - **What you are (`:whoami`).** The status line shows a title for the user, for example "Vibecoder 71%", from 80 titles.
   A local neural network gives it from file names, programs and commit subjects. The sheet shows the reasons and all titles.
@@ -288,6 +291,10 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 |---|---|
 | `disks.c`, `disks.h` | The model of the Disks view: the bar, what a user can do (`disk_can`), the layout after a change, the request JSON (`tests/test_disks.c`) |
 | `disks_job.c` | One disk job on a worker (plan, apply, stop, health), and the journal of an interrupted job (`docs/notes/disks-protocol.md`, `tests/test_disks_job.c` with the fake engine `tests/disks_stub.c`) |
+| `ui_disks.c` | The Disks view (through `ui_tools_*`), the menu, the sheets of each change (Choose, Plan, Confirm, Run), the health sheet, the banner of an interrupted job. The words are in `docs/notes/m23-disks-wording.md` |
+| `ui_disks_sample.c`, `ui_disks_sample.h` | Made-up disks and a made-up job for captures (`CONQUEROR_DISKS_SAMPLE=normal`, only with `CONQUEROR_DEV_TOOLS`) |
+| `ui_disks_fake.c` | Temporary: the functions of `plat_disks.h` that `src/plat/` does not have yet. The merge of the sessions removes it |
+| `plat/win/disks.c` | The read of the disks, partitions and health on Windows without administrator rights (`tests/test_plat_disks.c`) |
 | `plat/plat_disks.h` | The reads of the disks and the sessions with the engine |
 
 ### Archives and sizes

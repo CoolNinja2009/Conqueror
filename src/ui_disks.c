@@ -538,7 +538,7 @@ static BareState segment(const DiskInfo *d, const DiskSeg *g, float in, BareId i
     BareColor edge = sel ? L.accent : tone == TONE_ERASE ? L.danger : tone == TONE_NEW ? L.accent : !p || glass ? BARE_CLEAR : L.card_border;
     BareState st = { 0 };
     bare_stack(.id = id, .position = BARE_ABSOLUTE, .x = g->x + in, .y = in, .width = g->w, .height = h, .radius = r, .clip = true,
-               .glass = glass ? tank_glass(tank_key(d, g->start, salt), used, c, push, tone == TONE_QUIET) : (BareGlass){ 0 }, .color = back,
+               .glass = glass ? tank_glass(tank_key(d, g->start, salt), used, c, push, tone == TONE_QUIET || (tone == TONE_PLAIN && p->kind != DISK_PART_DATA)) : (BareGlass){ 0 }, .color = back,
                .border = sel || tone == TONE_ERASE || tone == TONE_NEW ? 2.0f : 1.0f, .border_color = edge,
                .hover = { .color = id ? (p ? L.card_hover : L.hover) : back }, .passthrough = !id, .animate = L.fast,
                .a11y = { .role = id ? BARE_ROLE_LIST_ITEM : BARE_ROLE_NONE, .label = label, .selected = sel, .focused = sel, .index = index, .count = count }) {
