@@ -15,6 +15,7 @@
 #define KEEP_LAYOUTS 500
 #define KEEP_HEALTH 2000
 #define KEEP_SPEED 500
+#define KEEP_JOBS 500
 
 static size_t length_of(const char *s, size_t cap) {
     const char *end = memchr(s, 0, cap);
@@ -454,6 +455,59 @@ void disks_hist_speed(const DiskInfo *d, const DiskSpeedPoint *p) {
     db_post(speed_job, s, free);
 }
 
+/* ---- the log of the jobs ---- */
+
+typedef struct SaveJob { int64_t at; bool end; char *text[3]; } SaveJob;
+
+static void job_drop(void *ctx) {
+    SaveJob *s = ctx;
+    for (int i = 0; i < 3; i++) free(s->text[i]);
+    free(s);
+}
+static bool job_job(sqlite3 *db, void *ctx) {
+    SaveJob *s = ctx;
+    sqlite3_stmt *st;
+    if (s->end) {
+        if (!(st = prepare(db, "UPDATE disk_jobs SET ended = ?1, result = ?2, detail = ?3 WHERE at = ?4 AND ended = 0", NULL))) return false;
+        sqlite3_bind_int64(st, 1, db_now());
+        sqlite3_bind_int64(st, 4, s->at);
+        for (int i = 0; i < 2; i++) sqlite3_bind_text(st, 2 + i, s->text[i], -1, SQLITE_STATIC);
+        return finish(st);
+    }
+    if (!(st = prepare(db, "INSERT INTO disk_jobs (at, disk, title, steps) VALUES (?1, ?2, ?3, ?4)", NULL))) return false;
+    sqlite3_bind_int64(st, 1, s->at);
+    for (int i = 0; i < 3; i++) sqlite3_bind_text(st, 2 + i, s->text[i], -1, SQLITE_STATIC);
+    if (!finish(st)) return false;
+    if (!(st = prepare(db, "DELETE FROM disk_jobs WHERE id NOT IN (SELECT id FROM disk_jobs ORDER BY id DESC LIMIT ?1)", NULL))) return false;
+    sqlite3_bind_int(st, 1, KEEP_JOBS);
+    return finish(st);
+}
+static char *copy_text(const char *s) {
+    size_t n = s ? strlen(s) : 0;
+    char *c = malloc(n + 1);
+    if (c) { memcpy(c, s ? s : "", n); c[n] = 0; }
+    return c;
+}
+static void job_post(int64_t at, bool end, const char *a, const char *b, const char *c) {
+    SaveJob *s = calloc(1, sizeof *s);
+    if (!s) return;
+    s->at = at;
+    s->end = end;
+    s->text[0] = copy_text(a);
+    s->text[1] = copy_text(b);
+    s->text[2] = copy_text(c);
+    if (s->text[0] && s->text[1] && s->text[2]) db_post(job_job, s, job_drop); else job_drop(s);
+}
+int64_t disks_hist_job_begin(const char *disk, const char *title, const char *steps) {
+    static int64_t last;                           /* the time is the name of the row: two jobs never have the same one */
+    int64_t at = db_now();
+    if (at <= last) at = last + 1;
+    last = at;
+    job_post(at, false, disk, title, steps);
+    return at;
+}
+void disks_hist_job_end(int64_t at, const char *result, const char *detail) { if (at) job_post(at, true, result, detail, NULL); }
+
 /* ---- read ---- */
 
 struct DiskHist {
@@ -469,6 +523,11 @@ static void hist_unref(DiskHist *h) {
     free(h->data.layouts);
     free(h->data.health);
     free(h->data.speed);
+    for (int i = 0; i < h->data.n_jobs; i++) {
+        DiskHistJob *j = &h->data.jobs[i];
+        free(j->disk); free(j->title); free(j->steps); free(j->result); free(j->detail);
+    }
+    free(h->data.jobs);
     free(h);
 }
 
@@ -514,6 +573,15 @@ static bool hist_job(sqlite3 *db, void *ctx) {
                                .us_99 = (uint32_t)sqlite3_column_int64(st, 7) };
         snprintf(p->kind, sizeof p->kind, "%s", kind ? kind : "");
         snprintf(p->model, sizeof p->model, "%s", model ? model : "");
+    }
+    sqlite3_finalize(st);
+    if (!(st = prepare(db, "SELECT at, ended, disk, title, steps, result, detail FROM disk_jobs ORDER BY id DESC", NULL))) return false;
+    while (sqlite3_step(st) == SQLITE_ROW && grow((void **)&d->jobs, d->n_jobs, sizeof *d->jobs)) {
+        DiskHistJob j = { .at = sqlite3_column_int64(st, 0), .ended = sqlite3_column_int64(st, 1) };
+        char **v[] = { &j.disk, &j.title, &j.steps, &j.result, &j.detail };
+        for (int i = 0; i < 5; i++) *v[i] = copy_text((const char *)sqlite3_column_text(st, 2 + i));
+        d->jobs[d->n_jobs++] = j;
+        if (!j.disk || !j.title || !j.steps || !j.result || !j.detail) { sqlite3_finalize(st); d->n_jobs--; for (int i = 0; i < 5; i++) free(*v[i]); return false; }
     }
     sqlite3_finalize(st);
     return true;

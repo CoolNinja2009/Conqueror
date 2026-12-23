@@ -217,12 +217,19 @@ wchar_t *wd_engine_env(void);                 /* the environment of a program of
 /* ---- reads (disks_reader.c) ------------------------------------------------------------------------------------------ */
 
 extern const uint8_t wd_reader_hash[32];      /* the SHA-256 of ConquerorDisk.exe, from cmake/disk_reader.cmake. All 0: this build has none */
-void wd_reader_init(const uint8_t hash[32], void (*emit)(WdBuf *));
+void wd_reader_init(const uint8_t hash[32], const wchar_t *dir, void (*emit)(WdBuf *));
 /* A request `read` or `read_stop`. line: the text that o comes from. busy_disk: a job works on this disk, -1: none, -2: on an unknown one.
  * The answers go to emit. */
 void wd_reader_request(const JsonNode *o, const char *line, int busy_disk);
 bool wd_reader_uses(int disk);                /* a read of this disk is in work */
 void wd_reader_end(void);                     /* the end of the session: all reads stop */
+/* ---- shadow copies (disks_shadow.c) ---- */
+void wd_shadow_init(const wchar_t *dir, void (*emit)(WdBuf *), bool (*forget)(int));
+bool wd_shadow_start(int id, const JsonNode *args, WdErr *e);
+bool wd_shadow_stop(int id);                  /* false: this read makes no shadow copy */
+void wd_shadow_end(void);                     /* waits until all are gone */
+bool wd_shadow_id(const wchar_t *s);
+int wd_shadow_letters(const JsonNode *volumes, char out[26]);
 
 /* The session of ConquerorAdmin.exe: pipe is the name without "-in" and "-out". The exit code. */
 uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes, const uint8_t reader[32]);

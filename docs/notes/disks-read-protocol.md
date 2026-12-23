@@ -60,6 +60,7 @@ is `null`, and it is never 0 in its place.
 | `check` | yes | (needs `part`) | `text` | `result` ("ok", "errors", "unknown"), `exit_code` |
 | `events` | no | `days` | `time` (Unix seconds), `level` ("error", "warning", "info"), `source`, `code`, `text` | `count` |
 | `users` | yes | | `name`, `files`, `watchers`, `mount` | `count`. On Windows, `ConquerorAdmin` answers this one itself |
+| `shadow` | no | `volumes`: drive letters, for example `["C:"]` | `volume`, `path` (the device of the shadow copy) | None. The read stays in work until `read_stop`, then `ConquerorAdmin` removes its shadow copies and answers `stopped`. Windows only, and `ConquerorAdmin` answers it itself |
 
 - `smart` and `selftest`: an NVMe disk on Windows answers also without rights. The other disks give `denied`, and then the client asks for
   rights.

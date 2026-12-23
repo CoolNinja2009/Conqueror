@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "db.h"
 #include "disks_sess.h"
 #include "plat/plat_file.h"
 #include "plat/plat_paths.h"
@@ -15,14 +16,14 @@
 #include "plat/plat_time.h"
 #include "util.h"
 
-enum { READY_WAIT_MS = 60000, CHANNEL_IDS = 100000, FIRST_READ = 1000000000, ROWS_MOST = 20000 };
+enum { READY_WAIT_MS = 60000, CHANNEL_IDS = 100000, FIRST_READ = 1000000000, ROWS_MOST = 20000, COPY_LINE = 4 << 20 };
 
 typedef struct Text { struct Text *next; int id; char s[1]; } Text;
 typedef struct Texts { Text *first, *last; int n; } Texts;
 typedef struct Row { struct Row *next; JsonNode *json; } Row;
 
 typedef struct Hub {
-    const bool admin;
+    const bool admin, copy;
     PlatLock lock;
     PlatCond cond;
     PlatThread *thread;
@@ -60,7 +61,8 @@ struct DiskRead {
     uint64_t from;
 };
 
-static Hub hubs[2] = { { .admin = false }, { .admin = true } };
+static char *request(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, int id, size_t most);
+static Hub hubs[3] = { { .admin = false }, { .admin = true }, { .copy = true } };
 static PlatAtomic keep, seq, read_ids;
 
 /* ---- texts ------------------------------------------------------------------------------------------------------- */
@@ -121,6 +123,10 @@ static void read_event(DiskRead *r, JsonNode *o) {
         r->i.done = whole(o, "done");
         r->i.total = whole(o, "total");
         r->i.rate = whole(o, "rate");
+        r->i.left_ms = whole(o, "left_ms");
+        r->i.files = whole(o, "files");
+        p = json_get_str(o, "file");
+        if (p) snprintf(r->i.file, sizeof r->i.file, "%s", p);
     } else if (!strcmp(e, "done")) {
         r->i.state = DISK_READ_DONE;
         r->result = o;
@@ -160,6 +166,12 @@ static DiskSess *hub_open(Hub *h, void *owner, uint32_t *err) {
     (void)owner;
     wchar_t exe[1024];
     if (!program(exe, countof(exe))) { *err = PLAT_ERR_FILE_NOT_FOUND; return NULL; }
+    if (h->copy) {
+        wchar_t dir[1024], args[1100];
+        db_state_dir(dir, countof(dir));
+        swprintf(args, countof(args), L"copy --jobs \"%ls%lccopies\"", dir, (wint_t)PLAT_SEP);
+        return disk_sess_program(exe, args, err);
+    }
 #ifndef _WIN32
     if (h->admin && !plat_is_elevated()) {   /* pkexec asks, and the program then has our pipes */
         wchar_t tool[1024], args[1200];
@@ -387,13 +399,13 @@ void disk_channel_close(DiskChannel *c) {
 
 /* ---- reads: the UI thread ------------------------------------------------------------------------------------------- */
 
-DiskRead *disk_read_start(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, bool admin, void *owner, void (*wake)(void)) {
+static DiskRead *start(Hub *h, const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, void *owner, void (*wake)(void)) {
     DiskRead *r = calloc(1, sizeof *r);
     if (!r) return NULL;
-    Hub *h = r->h = &hubs[admin];
+    r->h = h;
     r->wake = wake;
     r->id = FIRST_READ + (int)(plat_atomic_inc(&read_ids) % 1000000000u);
-    char *line = disk_read_json(op, d, p, args, r->id);
+    char *line = request(op, d, p, args, r->id, h->copy ? COPY_LINE : DISK_LINE_CAP);
     plat_lock(&h->lock);
     r->i.state = h->open && h->ready ? DISK_READ_RUNNING : DISK_READ_ASKING;
     while (h->open && h->drop) plat_cond_wait(&h->cond, &h->lock, 50);
@@ -404,6 +416,20 @@ DiskRead *disk_read_start(const char *op, const DiskInfo *d, const DiskPartInfo 
     plat_unlock(&h->lock);
     free(line);
     return r;
+}
+DiskRead *disk_read_start(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, bool admin, void *owner, void (*wake)(void)) {
+    return start(&hubs[admin], op, d, p, args, owner, wake);
+}
+DiskRead *disk_copy_start(const char *op, const char *args, void (*wake)(void)) { return start(&hubs[2], op, NULL, NULL, args, NULL, wake); }
+
+void disk_read_say(DiskRead *r, const char *word, uint64_t value) {
+    if (!r || !r->h) return;
+    char line[160];
+    snprintf(line, sizeof line, "{\"v\":1,\"id\":%d,\"req\":\"read_say\",\"word\":\"%.20s\",\"value\":%llu}", r->id, word, (unsigned long long)value);
+    plat_lock(&r->h->lock);
+    if (r->i.state <= DISK_READ_RUNNING) push(&r->h->out, line, 0);
+    plat_cond_wake_all(&r->h->cond);
+    plat_unlock(&r->h->lock);
 }
 
 DiskRead *disk_read_canned(const char *const *lines, int n, uint32_t ms, void (*wake)(void)) {
@@ -531,7 +557,7 @@ bool disks_have_rights(void) {
 void disks_session_keep(bool on) {
     if ((plat_atomic_get(&keep) != 0) == on) return;
     plat_atomic_set(&keep, on);
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < countof(hubs); i++) {
         plat_lock(&hubs[i].lock);
         plat_cond_wake_all(&hubs[i].cond);
         plat_unlock(&hubs[i].lock);
@@ -539,7 +565,7 @@ void disks_session_keep(bool on) {
 }
 
 void disks_session_end(uint32_t wait_ms) {
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < countof(hubs); i++) {
         Hub *h = &hubs[i];
         plat_lock(&h->lock);
         PlatThread *t = h->thread;
@@ -553,7 +579,7 @@ void disks_session_end(uint32_t wait_ms) {
     }
 }
 
-char *disk_read_json(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, int id) {
+static char *request(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, int id, size_t most) {
     if (!op || id <= 0) return NULL;
     char *disk = d ? disk_ref_json(d) : NULL;
     size_t cap = strlen(op) + (disk ? strlen(disk) : 0) + (args ? strlen(args) : 0) + 300;
@@ -564,8 +590,9 @@ char *disk_read_json(const char *op, const DiskInfo *d, const DiskPartInfo *p, c
         if (p) n += snprintf(s + n, cap - (size_t)n, ",\"part\":{\"number\":%d,\"start\":%llu,\"length\":%llu}", p->number, (unsigned long long)p->start, (unsigned long long)p->length);
         if (args) n += snprintf(s + n, cap - (size_t)n, ",\"args\":%s", args);
         snprintf(s + n, cap - (size_t)n, "}");
-        if (strlen(s) >= DISK_LINE_CAP - 2) { free(s); s = NULL; }
+        if (strlen(s) >= most - 2) { free(s); s = NULL; }
     }
     free(disk);
     return s;
 }
+char *disk_read_json(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, int id) { return request(op, d, p, args, id, DISK_LINE_CAP); }

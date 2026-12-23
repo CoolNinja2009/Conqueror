@@ -336,6 +336,29 @@ TEST(saved_rows) {
     disks_hist_free(NULL);
 }
 
+TEST(job_log) {
+    CHECK(db_open() == DB_OK);
+    int64_t a = disks_hist_job_begin("Test Disk", "Format Data (E:)", "Format Data (E:) as NTFS"), b = disks_hist_job_begin("Test Disk", "Clone Test Disk", "One\nTwo");
+    CHECK(a && b > a);
+    disks_hist_job_end(a, "done", "Finished.");
+    disks_hist_job_end(a, "failed", "A second end changes nothing.");
+    disks_hist_job_end(0, "failed", "");
+    DiskHist *h = disks_hist_ask(NULL, NULL);
+    const DiskHistData *r = read_all(h);
+    CHECK(r && r->n_jobs == 2);
+    if (r && r->n_jobs == 2) {
+        CHECK(r->jobs[0].at == b && !r->jobs[0].ended && !r->jobs[0].result[0] && !strcmp(r->jobs[0].steps, "One\nTwo"));
+        CHECK(r->jobs[1].at == a && r->jobs[1].ended && !strcmp(r->jobs[1].result, "done") && !strcmp(r->jobs[1].detail, "Finished."));
+    }
+    disks_hist_free(h);
+    for (int i = 0; i < 505; i++) disks_hist_job_begin("d", "t", "");
+    h = disks_hist_ask(NULL, NULL);
+    r = read_all(h);
+    CHECK(r && r->n_jobs == 500);
+    disks_hist_free(h);
+    db_close();
+}
+
 int main(void) {
     fx_begin(L"disks-hist");
     RUN(key);
@@ -345,6 +368,7 @@ int main(void) {
     RUN(life);
     RUN(changes);
     RUN(saved_rows);
+    RUN(job_log);
     fx_end();
     return TEST_EXIT();
 }

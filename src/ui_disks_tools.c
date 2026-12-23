@@ -69,6 +69,7 @@ static const Tool tools[] = {
     { UC_DISKS_EVENTS, "events", G_TEST, IC_HISTORY, "System events", "What the system log says", NEED_DISK, RIGHTS_NO, true },
     { UC_DISKS_REPORT, NULL, G_REPORT, 0xE8A5, "Report", "All disks as text, HTML or JSON", NEED_NONE, RIGHTS_NO, true },
     { UC_DISKS_HISTORY, NULL, G_REPORT, IC_HISTORY, "Changes of the partitions", "What changed, and when", NEED_DISK, RIGHTS_NO, true },
+    { UC_DISKS_LOG, NULL, G_REPORT, IC_HISTORY, "Disk jobs", "What Conqueror changed, step by step", NEED_NONE, RIGHTS_NO, true },
 };
 
 /* ---- a map of cells --------------------------------------------------------------------------------------------------- */
@@ -622,6 +623,38 @@ static void history_take(void) {
     T.hist = NULL;
 }
 
+/* The log of the disk jobs */
+static void log_rows(const DiskHistJob *v, int n) {
+    if (!n) doc_note(&T.rows, DOC_FAINT, "No disk jobs yet. Each format, resize, clone or other change of a disk gets a row here.");
+    for (int i = 0; i < n; i++) {
+        const DiskHistJob *j = &v[i];
+        char when[96];
+        fmt_time(when, sizeof when, ((uint64_t)j->at + 11644473600000ull) * 10000ull);
+        bool done = !strcmp(j->result, "done"), bad = !strcmp(j->result, "failed");
+        doc_head(&T.rows, "%s", j->title);
+        doc_fact(&T.rows, DOC_PLAIN, "Disk", "%s", j->disk);
+        doc_fact(&T.rows, DOC_PLAIN, "Started", "%s", when);
+        char *s = j->steps;
+        for (int k = 1; s && *s; k++) {
+            char *e = strchr(s, '\n'), name[24];
+            snprintf(name, sizeof name, "Step %d", k);
+            doc_fact(&T.rows, DOC_PLAIN, name, "%.*s", e ? (int)(e - s) : (int)strlen(s), s);
+            s = e ? e + 1 : NULL;
+        }
+        doc_fact(&T.rows, done ? DOC_PLAIN : bad ? DOC_BAD : DOC_WATCH, "Result", "%s", j->ended ? j->detail[0] ? j->detail : done ? "Finished" : bad ? "Failed" : "Stopped" : "Not finished, or Conqueror closed during it");
+        if (j->ended > j->at) { int sec = (int)((j->ended - j->at) / 1000); if (sec < 60) doc_fact(&T.rows, DOC_PLAIN, "Time", "%d s", sec); else doc_fact(&T.rows, DOC_PLAIN, "Time", "%d min %d s", sec / 60, sec % 60); }
+    }
+    doc_make();
+    T.ended = true;
+}
+static void log_take(void) {
+    const DiskHistData *h = T.hist ? disks_hist_take(T.hist) : NULL;
+    if (!h) return;
+    log_rows(h->jobs, h->n_jobs);
+    disks_hist_free(T.hist);
+    T.hist = NULL;
+}
+
 /* ---- rows and ends ------------------------------------------------------------------------------------------------------------------- */
 
 static void bad_add(uint64_t offset, uint64_t length) {
@@ -780,7 +813,7 @@ static void tool_start(void);
 
 void dk_tool_frame(void) {
     if (!T.open) return;
-    if (T.hist) { if (T.tool->cmd == UC_DISKS_HISTORY) history_take(); else if (T.ended || !T.started) earlier_results(); }
+    if (T.hist) { if (T.tool->cmd == UC_DISKS_HISTORY) history_take(); else if (T.tool->cmd == UC_DISKS_LOG) log_take(); else if (T.ended || !T.started) earlier_results(); }
     if (T.testing && !T.read && bare_time() > T.next) begin("selftest", "{\"action\":\"status\"}", T.admin);
     else if (T.testing) bare_wake_in(1.0f);
     if (!T.read) return;
@@ -879,6 +912,16 @@ static void tool_start(void) {
         } else T.hist = disks_hist_ask(key, app_wake);
         break;
     }
+    case UC_DISKS_LOG:
+        T.started = true;
+        if (dk_sample()) {
+            int64_t now = db_now();
+            DiskHistJob j[2] = {
+                { now - 7200000, now - 7188000, "Samsung SSD 990 PRO 2TB", "Resize Data (D:)", "Make Data (D:) smaller, to 1.1 TB", "done", "Data (D:) is 1.1 TB now." },
+                { now - 90000000, now - 89000000, "SanDisk Ultra", "Format Stick (F:)", "Format Stick (F:) as exFAT", "failed", "The disk was removed during the job." } };
+            log_rows(j, 2);
+        } else T.hist = disks_hist_ask(NULL, app_wake);
+        break;
     default: begin(T.tool->op, NULL, admin); break;
     }
 }
@@ -1284,7 +1327,7 @@ void dk_tool_sheet(bool esc) {
     float most = app.win.y - 300;
     if (most < 160) most = 160;
     if (most > 560) most = 560;
-    bool wide = t->cmd == UC_DISKS_SECTORS || t->cmd == UC_DISKS_SCAN || t->cmd == UC_DISKS_MAP || t->cmd == UC_DISKS_TABLE || t->cmd == UC_DISKS_EVENTS || t->cmd == UC_DISKS_REPORT || t->cmd == UC_DISKS_SPEED || t->cmd == UC_DISKS_HISTORY || t->cmd == UC_DISKS_SELFTEST || t->cmd == UC_DISKS_VALUES;
+    bool wide = t->cmd == UC_DISKS_SECTORS || t->cmd == UC_DISKS_SCAN || t->cmd == UC_DISKS_MAP || t->cmd == UC_DISKS_TABLE || t->cmd == UC_DISKS_EVENTS || t->cmd == UC_DISKS_REPORT || t->cmd == UC_DISKS_SPEED || t->cmd == UC_DISKS_HISTORY || t->cmd == UC_DISKS_LOG || t->cmd == UC_DISKS_SELFTEST || t->cmd == UC_DISKS_VALUES;
     SHEET("dt_sheet", title, wide ? 860.0f : 640.0f) {
         bare_row(.width = BARE_GROW, .gap = 11, .align = BARE_CENTER) {
             ui_icon(t->glyph, 18, L.accent);

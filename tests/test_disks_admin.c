@@ -825,6 +825,29 @@ TEST(session_swapped) {
     end();
 }
 
+/* Shadow copies: only what needs no rights. Real ones need an administrator. */
+TEST(shadow_requests) {
+    CHECK(wd_shadow_id(L"{0A1B2C3D-0000-4000-8000-0123456789ab}"));
+    CHECK(!wd_shadow_id(L"") && !wd_shadow_id(L"{0A1B2C3D-0000-4000-8000-0123456789ab") && !wd_shadow_id(L"{0A1B2C3D-0000-4000-8000-0123456789\"b}"));
+    static const struct { const char *json; int n; } t[] = {
+        { "[\"C:\"]", 1 }, { "[\"c:\",\"C:\",\"D:\"]", 2 }, { "[]", 0 }, { "[\"C\"]", 0 }, { "[\"C:\\\\\"]", 0 }, { "[\"1:\"]", 0 }, { "[7]", 0 }, { "\"C:\"", 0 }, { "[\"C:\",\"\\\\\\\\x\"]", 0 } };
+    for (int i = 0; i < 9; i++) {
+        char l[26];
+        JsonNode *o = json_parse(t[i].json, strlen(t[i].json));
+        CHECK(wd_shadow_letters(o, l) == t[i].n);
+        json_free(o);
+    }
+    CHECK(!wd_shadow_letters(NULL, (char[26]){ 0 }));
+}
+
+TEST(session_shadow) {
+    if (plat_is_elevated() || !begin()) return;       /* with rights it would make real ones */
+    CHECK(has(ask("{\"v\":1,\"id\":1,\"req\":\"read\",\"op\":\"shadow\",\"args\":{\"volumes\":[\"C:\"]}}", 1), "\"event\":\"error\",\"id\":1,\"code\":\"denied\""));
+    CHECK(has(ask("{\"v\":1,\"id\":2,\"req\":\"read\",\"op\":\"shadow\",\"args\":{\"volumes\":[\"x\"]}}", 2), "\"code\":\"protocol\""));
+    CHECK(has(ask("{\"v\":1,\"id\":3,\"req\":\"status\"}", 3), "\"event\":\"status\""));       /* the refused reads left nothing in work */
+    end();
+}
+
 TEST(session_rules) {
     if (!begin()) return;
     put(L"disks.json", "{\"disks\":[" F_GPT("SN1", "true") "," F_USED "]}");
@@ -1431,6 +1454,7 @@ TEST(real_engine_arguments) {
 int wmain(int argc, wchar_t **argv) {
     if (argc > 1 && !wcscmp(argv[1], L"--hold")) return hold(argc, argv);
     fx_begin(L"disks-admin");
+    RUN(shadow_requests);
     RUN(requests_ok);
     RUN(requests_refused);
     RUN(identity);
@@ -1452,6 +1476,7 @@ int wmain(int argc, wchar_t **argv) {
         RUN(session_format);
         RUN(session_swapped);
         RUN(session_rules);
+        RUN(session_shadow);
         RUN(session_native);
         RUN(session_clone);
         RUN(session_resume);

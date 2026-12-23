@@ -45,6 +45,7 @@ if(CONQUEROR_DISK_EXE OR CARGO)
     add_custom_target(ConquerorDisk ALL DEPENDS ${disk_exe})
     add_dependencies(Conqueror ConquerorDisk)
     add_dependencies(test_disks_read ConquerorDisk)
+    add_dependencies(test_copy_jobs ConquerorDisk)
 endif()
 foreach(name remote net)     # the C client against the real process, in a fixture folder
     conqueror_test_source(test_${name} source)

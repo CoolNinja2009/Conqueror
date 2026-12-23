@@ -345,6 +345,18 @@ static const Migration migrations[] = {
       "  us_avg INTEGER NOT NULL,"
       "  us_99  INTEGER NOT NULL"
       ");" },
+    { 20, "disk_jobs",
+      /* The log of the disk jobs (disks_hist.c). ended 0 and result '': the job has no end yet, or Conqueror closed during it. */
+      "CREATE TABLE disk_jobs ("
+      "  id     INTEGER PRIMARY KEY,"
+      "  at     INTEGER NOT NULL,"
+      "  ended  INTEGER NOT NULL DEFAULT 0,"
+      "  disk   TEXT    NOT NULL,"
+      "  title  TEXT    NOT NULL,"
+      "  steps  TEXT    NOT NULL,"
+      "  result TEXT    NOT NULL DEFAULT '',"
+      "  detail TEXT    NOT NULL DEFAULT ''"
+      ");" },
 };
 
 

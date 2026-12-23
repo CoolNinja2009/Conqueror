@@ -18,12 +18,18 @@ typedef struct DiskReadInfo {
     DiskReadState state;
     char phase[24];
     uint64_t done, total, rate;
+    uint64_t left_ms;          /* a copy: the time that is left, 0: not known, */
+    uint64_t files;            /* the files that are complete, */
+    char file[600];            /* and the file in work */
     char code[24];             /* FAILED: the code of the protocol, or "cancelled" */
     char message[300];         /* English, for "More details" */
 } DiskReadInfo;
 
 /* args: a JSON object, or NULL. admin: the operation needs rights. NULL: not enough memory. A session that does not start gives FAILED. */
 DiskRead *disk_read_start(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, bool admin, void *owner, void (*wake)(void));
+/* The safe copy (docs/notes/disks-copy-protocol.md): its own program without more rights. It goes on when the Disks view closes. */
+DiskRead *disk_copy_start(const char *op, const char *args, void (*wake)(void));
+void disk_read_say(DiskRead *r, const char *word, uint64_t value);     /* to a running copy: "pause", "resume", "first", "limit" */
 /* Samples and tests: the lines of an answer in the place of a session. One line each `ms`, as if it came from the disk. */
 DiskRead *disk_read_canned(const char *const *lines, int n, uint32_t ms, void (*wake)(void));
 JsonNode *disk_read_row(DiskRead *r);                /* the next row, or NULL. The caller frees it */

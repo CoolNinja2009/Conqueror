@@ -3,7 +3,7 @@
  * It starts ConquerorDisk.exe one time, after a comparison of its SHA-256, and moves the lines between Conqueror and that program.
  * ConquerorDisk examines each request itself: it knows only operations that read. This file knows which reads are in work, so that a
  * change of a disk does not start during a read of it, and a read does not start during a change.
- * One operation, `users`, works here, because it needs the code of disks_users.c. */
+ * Two operations work here: `users` needs the code of disks_users.c, and `shadow` the one of disks_shadow.c. */
 #include "win.h"
 
 #include <stdio.h>
@@ -32,12 +32,16 @@ static struct {
     int n;
 } R;
 
-void wd_reader_init(const uint8_t hash[32], void (*emit)(WdBuf *)) {
+static bool forget(int id);
+
+/* dir: the folder of the helper, "" when it has none. */
+void wd_reader_init(const uint8_t hash[32], const wchar_t *dir, void (*emit)(WdBuf *)) {
     memset(&R, 0, sizeof R);
     plat_lock_init(&R.lock);
     plat_lock_init(&R.in_lock);
     memcpy(R.hash, hash, sizeof R.hash);
     R.emit = emit;
+    wd_shadow_init(dir, emit, forget);
 }
 
 static void answer(int id, const WdErr *e) {
@@ -250,12 +254,12 @@ void wd_reader_request(const JsonNode *o, const char *line, int busy_disk) {
         bool known = false;
         for (int i = 0; i < R.n; i++) known = known || R.read[i].id == id;
         plat_unlock(&R.lock);
-        if (known && R.in) send(line);
+        if (known && !wd_shadow_stop(id) && R.in) send(line);
         return;
     }
     double dn = json_get_num(disk, "number", -1);
     int on = dn >= 0 && dn <= 1000 ? (int)dn : -1;
-    bool users = op && !strcmp(op, "users");
+    bool users = op && !strcmp(op, "users"), shadow = op && !strcmp(op, "shadow");
     if (busy_disk == -2 || (busy_disk >= 0 && busy_disk == on)) wd_fail(&e, "busy", "A disk job is in work.");
     else {
         plat_lock(&R.lock);
@@ -263,12 +267,13 @@ void wd_reader_request(const JsonNode *o, const char *line, int busy_disk) {
         if (!e.code && R.n == MOST) wd_fail(&e, "busy", "Too many reads are in work.");
         if (!e.code) {
             R.read[R.n].id = id;
-            R.read[R.n++].disk = users ? -1 - on : on < 0 ? 1000000 : on;       /* `users` opens no disk, and it isn't in the program */
+            R.read[R.n++].disk = shadow ? -2000 : users ? -1 - on : on < 0 ? 1000000 : on;       /* `users` opens no disk, and it isn't in the program */
         }
         plat_unlock(&R.lock);
     }
     if (e.code) { answer(id, &e); return; }
-    if (users) {
+    if (shadow) wd_shadow_start(id, json_get(o, "args"), &e);
+    else if (users) {
         Users *u = calloc(1, sizeof *u);
         const char *serial = json_get_str(disk, "serial"), *model = json_get_str(disk, "model");
         if (u && on >= 0) {
@@ -286,4 +291,7 @@ void wd_reader_request(const JsonNode *o, const char *line, int busy_disk) {
     if (e.code && forget(id)) answer(id, &e);
 }
 
-void wd_reader_end(void) { drop(); }
+void wd_reader_end(void) {
+    wd_shadow_end();
+    drop();
+}

@@ -1116,6 +1116,16 @@ bool ui_disks_busy(void);                       /* a change of a disk is in work
 void ui_disks_window_close(void);               /* asks "Stop and continue later" or "Keep working" */
 void ui_disks_quit(void);
 
+/* ui_copies.c: copies with a check of each file, and hash files (the page Copy of the Disks view) */
+void ui_copy_new(int cmd, const wchar_t *const *paths, int n);     /* the sheet of a new copy: UC_DISKS_COPY, UC_DISKS_CARD or UC_DISKS_MIRROR */
+bool ui_copy_hashes(bool make, const wchar_t *path);               /* path: a folder to make a hash file for, or a hash file. NULL: the user chooses */
+const char *ui_copies_use_drive(const wchar_t *drive);             /* the copy that runs and needs this drive, or NULL */
+bool ui_copies_busy(void);
+void ui_copies_frame(void);
+void ui_copies_quit(void);
+bool ui_copies_panel_wanted(void);
+void ui_copies_panel(void);                                        /* in the transfer panel */
+
 /* The hex view of a document (ui_hex.c): a window of 4 MB of the file, read-only. */
 typedef struct UiHex UiHex;
 UiHex   *ui_hex_open(const wchar_t *path, uint32_t uid);   /* NULL and the last error when the file cannot be read */

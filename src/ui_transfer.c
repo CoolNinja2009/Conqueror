@@ -1478,8 +1478,8 @@ static void transfer_panel(void) {
     bool running = X.job && (bare_time() - X.started > 0.4 || X.cancelling);
     bool archives = ui_arc_panel_wanted();
     bool videos = ui_vedit_panel_wanted();   /* the exports of the video editor */
-    bool instant = ui_instant_panel_wanted(), seeds = ui_seeds_panel_wanted();
-    if (!running && !R.open && !archives && !videos && !instant && !seeds) {
+    bool instant = ui_instant_panel_wanted(), seeds = ui_seeds_panel_wanted(), copies = ui_copies_panel_wanted();
+    if (!running && !R.open && !archives && !videos && !instant && !seeds && !copies) {
         ui_arc_panel();   /* draws nothing yet; keeps the wake for a job that shows soon */
         return;
     }
@@ -1502,6 +1502,7 @@ static void transfer_panel(void) {
         ui_arc_panel();   /* archive jobs share the panel, above a file transfer */
         ui_vedit_panel();   /* the video exports too (ui_vedit_export.c) */
         ui_seeds_panel();     /* the work for the seeds (ui_seeds.c) */
+        ui_copies_panel();    /* the copies with a check (ui_copies.c) */
         ui_instant_panel();   /* and the copies whose files are ready before their bytes (ui_instant.c) */
         if (running || R.open)
         bare_column(.id = BARE_ID("xfer_panel"), .width = 380, .padding = 16, .gap = 9, .radius = L.liquid ? 20.0f : 8.0f,

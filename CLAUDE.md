@@ -131,7 +131,9 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   Rules, scripts and plugins cannot use these commands. "Manage disk" is in the right-click menu of a drive.
   The page Health has the values, graphs over time and the life of an SSD. The page Tools only reads: facts, partition table, boot sector, sectors,
   a map of files, the file in a sector, a surface scan, a speed test, self-tests, a check of the file system, system events and reports (text, HTML, JSON).
-  Conqueror tells about a new disk, a full drive and worse health (Settings > Files, "Messages about disks").
+  The page Copy (`:disks copies`) copies, moves or mirrors files with a check of each file by its hash, to one or more targets, with pause and a continue
+  after a restart. It also copies camera cards into a folder for each date, and makes and checks hash files. "Copy with a check" is in the right-click menu.
+  Tools > Disk jobs (`:disks log`) is the log of each change, step by step. Conqueror tells about a new disk, a full drive and worse health (Settings > Files, "Messages about disks").
 - **Folder icons.** Folder colours, emblems or your own picture, from the Change icon sheet.
 - **What you are (`:whoami`).** The status line shows a title for the user, for example "Vibecoder 71%", from 80 titles.
   A local neural network gives it from file names, programs and commit subjects. The sheet shows the reasons and all titles.
@@ -156,7 +158,7 @@ The full requirements are in PRODUCT_SPEC.md. The milestone order is in its "Del
 | `ConquerorOpen.exe` | `src/plat/win/apps/fm_helper.c`, Linux: `src/plat/linux/apps/open_helper.c` | The default file manager launcher, with the shell window for "Show in folder" |
 | `ConquerorAdmin.exe` | `src/plat/win/apps/admin_helper.c` | The elevated helper for one copy, move, delete or rename, and the session of the disk manager |
 | `partmove.exe`, `ssdclone.exe` | disk-manage 0.6.6 (Rust) with our patches, through `cmake/disks.cmake` | The disk engines. Only `ConquerorAdmin.exe` starts them |
-| `ConquerorDisk.exe` | `disk/src/` (Rust), through `cmake/disk_reader.cmake` | The disk reader: facts, health, scans, speed, tables and file systems. It never writes to a disk |
+| `ConquerorDisk.exe` | `disk/src/` (Rust), through `cmake/disk_reader.cmake` | The disk reader: facts, health, scans, speed, tables and file systems. It never writes to a disk. With `copy` it is the engine of the copies with a check |
 | `ConquerorRemote.exe` | `remote/src/` (Rust) | Remote locations, the network and downloads. The only process with sockets |
 | `ConquerorContext.exe` | `context/src/` (Rust), through `cmake/context.cmake` (only with `CONQUEROR_DEV_TOOLS=ON`) | The context engine: `profile` reads AI agent session traces and reports tokens, cost and their causes. No network code |
 | `ravager.exe` | `..\Ravager` (Go), through `cmake/ravager.cmake` | The cleaner tool behind the Clean screen: scan, clean to the Recycle Bin, feedback |
@@ -329,10 +331,13 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_disks_health.c` | The page Health: values, graphs over time, the life of an SSD |
 | `ui_disks_watch.c` | The disks in the background: the history, and the messages about a new disk, a full drive and worse health |
 | `disks_sess.c`, `disks_sess.h` | One session with a disk program over pipes: lines, end, exit code |
-| `disks_read.c`, `disks_read.h` | Reads of disks (`disk_read_start`): one session with rights and one without, shared by all reads and changes (`docs/notes/disks-read-protocol.md`, `tests/test_disks_read.c`) |
+| `disks_read.c`, `disks_read.h` | Reads of disks (`disk_read_start`): one session with rights, one without, and one for the copies, shared by all reads and changes (`docs/notes/disks-read-protocol.md`, `tests/test_disks_read.c`) |
+| `copy_jobs.c`, `copy_jobs.h` | The model of a copy with a check: the request, the jobs, the plan, the end, the texts (`docs/notes/disks-copy-protocol.md`, `tests/test_copy_jobs.c`) |
+| `ui_copies.c` | The page Copy: the sheets, the copies in work (also in the transfer panel), the removes of a mirror, hash files |
+| `plat/win/disks_shadow.c` | In `ConquerorAdmin.exe`: shadow copies, so a copy can read files that programs have open |
 | `disks_doc.c`, `disks_doc.h` | `DiskDoc`: facts and tables from the answers, and their text, HTML and JSON (`tests/test_disks_doc.c`) |
 | `disks_hist.c`, `disks_hist.h` | The history of the disks in SQLite, what changed, what became worse, the life of an SSD (`tests/test_disks_hist.c`) |
-| `disk/src/` | `ConquerorDisk` (Rust): `serve.rs` and `job.rs` (the protocol), `dev.rs`, `ident.rs` and `sys/` (disks and images), `fs/`, `map.rs` and `boot.rs` (file systems), `table.rs`, `smart/`, `scan.rs`, `speed.rs`, `facts.rs`, `check.rs`, `events.rs`. Tests: `disk/tests/` |
+| `disk/src/` | `ConquerorDisk` (Rust): `serve.rs` and `job.rs` (the protocol), `dev.rs`, `ident.rs` and `sys/` (disks and images), `fs/`, `map.rs` and `boot.rs` (file systems), `table.rs`, `smart/`, `scan.rs`, `speed.rs`, `facts.rs`, `check.rs`, `events.rs`. `copy/` is the copy engine (`ConquerorDisk copy`), which works only through the file system. Tests: `disk/tests/` |
 | `plat/win/disks_reader.c`, `cmake/disk_reader.cmake`, `cmake/disk_reader_hash.cmake` | In `ConquerorAdmin.exe`: the start of `ConquerorDisk.exe` with rights after a check of its SHA-256. The build of the reader |
 | `tools/linux/make_disk_images.sh` | Makes disk images with real file systems for `disk/tests/fs_real.rs` (`CONQUEROR_DISK_IMAGES`) |
 | `ui_disks_sample.c`, `ui_disks_sample.h` | Made-up disks, reads and a made-up job for captures (`CONQUEROR_DISKS_SAMPLE=normal`, only with `CONQUEROR_DEV_TOOLS`) |

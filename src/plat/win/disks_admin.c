@@ -1093,7 +1093,7 @@ uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes, const uint8_t r
     wd_fixture_init();
     if (!find_engines(hashes)) return ERROR_PATH_NOT_FOUND;
     store_open();
-    wd_reader_init(reader, emit);
+    wd_reader_init(reader, S.dir, emit);
     PlatThread *t = plat_thread_start(worker, NULL);
     char *b = malloc(WD_LINE_CAP);
     if (!t || !b) return ERROR_NOT_ENOUGH_MEMORY;

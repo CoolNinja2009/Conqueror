@@ -89,3 +89,38 @@ The names of file systems, tables and connections stay as they are (NTFS, GPT, N
 `{disk} connected, {size}.` · `{disk} is gone.` · `{drive} is almost full: {size} free.` · `{disk} has new bad sectors. Copy the files that you want to keep.` ·
 `{disk} has new read or write errors. …` · `{disk} has new errors on its cable. Try a different cable or port.` · `{disk} used {n}% of its planned life.` ·
 `{disk} is hot: {n} °C.` · `{disk} is failing. Copy the files that you want to keep.` The button is `Show`. The switch is `Messages about disks` in Settings > Files.
+
+## The page Copy
+
+| Where | Text |
+| --- | --- |
+| Buttons above the list | `New copy` · `Camera card` · `Check with a hash file` · `Make a hash file` |
+| No copies | `No copies yet.` · `Conqueror can check each file after it copies it, and continue after a restart.` |
+| A copy, not finished | `Not finished: {n} of {n} files.` · button `Continue` |
+| A copy, finished | `{n} of {n} files finished.` · with failures `{n} failed.` · buttons `Try failed files`, `Files in use`, `Copy again…`, `Files` |
+| A copy in work | `Pause` · `Continue` · `Start next` · `Stop` |
+| `Files in use`, tip | `Copies files that programs use, from a snapshot of the drive. Windows asks for administrator rights.` |
+| No snapshot | `Windows couldn't make a snapshot of the drive. Close the programs that use the files, then try again.` |
+
+A **snapshot** is a shadow copy (Volume Shadow Copy Service). Do not write "shadow copy" or "VSS" in the app.
+
+## The sheet of a copy
+
+| Where | Text |
+| --- | --- |
+| Kinds | `Copy`: `Copies everything. The originals stay.` · `Move` · `Only changes` · `Mirror` · `Camera card` |
+| Mirror | `Makes the target the same as the source. Files that aren't in the source any more go to the Recycle Bin, after you see their list.` |
+| Check | `Read the copy again`: `Reads each copy from the disk and compares it with the original. This takes about twice as long.` · `During the copy` · `No check` |
+| Files with the same name | `Skip` · `Keep the newer one` · `Replace if different` · `Replace` · `Keep both` |
+| More options | `Save a file with all hashes next to the copy` · `Keep damaged files, with zeros in the parts that can't be read` · `Copy the owner and the permissions too` · `Eject the target drive when the copy finishes` |
+| Plan | title `Before the copy starts` · `{n} files to copy ({size}). {n} files are already there. {n} files have the same name as other files there.` |
+| Plan, filters | `All files` · `Failed` · `Same name` · `Already there` · `To remove` |
+| Plan, buttons | `Back` · `Start copy` · `Start move` · `Start mirror` |
+| Right-click menu | `Copy with a check…` · `Check the files` (a hash file) · `Copy camera card…` (a removable drive) |
+
+Write "hash", not "checksum" or "digest", for the value of a file. The partition table keeps "checksum", because that is its name there.
+
+## The log of disk jobs
+
+Tile `Disk jobs`: `What Conqueror changed, step by step`. Rows: `Disk` · `Started` · `Step {n}` · `Result` · `Time`. A job without an end: `Not finished, or
+Conqueror closed during it`. No jobs: `No disk jobs yet. Each format, resize, clone or other change of a disk gets a row here.`

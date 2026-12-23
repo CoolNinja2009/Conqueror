@@ -30,6 +30,7 @@
 #include "ui_plugins.h"
 #include "portable.h"
 #include "quick.h"
+#include "rpath.h"
 #include "icons.h"
 #include "covers.h"
 #include "db.h"
@@ -615,6 +616,22 @@ static const CmdDef table[] = {
       "Makes a report of your disks as text, HTML or JSON.", "", 0xE8A5 /* Document */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_HISTORY, "disks", "history", "Changes of the partitions",
       "Shows when the partitions of a disk changed, and saves the layout.", "", IC_HISTORY, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_LOG, "disks", "log", "Log of disk jobs",
+      "Shows each change that Conqueror made to a disk, with its steps and its end.", "", IC_HISTORY, 0, { { 0 } }, 0 },
+
+    /* copies with a check of each file (ui_copies.c) */
+    { UC_DISKS_COPIES, "disks", "copies", "Copies with a check",
+      "Shows the copies that run, that wait and that are finished.", "", IC_COPY, 0, { { 0 } }, 0 },
+    { UC_DISKS_COPY, "disks", "copy", "Copy with a check\xE2\x80\xA6",
+      "Copies files and folders, then reads each copy again and compares it with the original.", "", IC_COPY, 0, { { "items", CMD_ARG_PATH, true, true, NULL } }, 1 },
+    { UC_DISKS_CARD, "disks", "card", "Copy a camera card\xE2\x80\xA6",
+      "Copies photos and videos into a folder for each date, with a check of each file.", "", 0xE722 /* Camera */, 0, { FOLDER_OPT("folder") }, 1 },
+    { UC_DISKS_MIRROR, "disks", "mirror", "Mirror a folder\xE2\x80\xA6",
+      "Makes a folder on another drive the same as this one. You see each file that goes first.", "", IC_REFRESH, 0, { FOLDER_OPT("folder") }, 1 },
+    { UC_DISKS_VERIFY, "disks", "verify", "Check with a hash file\xE2\x80\xA6",
+      "Compares files with the hashes that were saved for them.", "", IC_CHECK, 0, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_DISKS_HASHES, "disks", "hashes", "Make a hash file\xE2\x80\xA6",
+      "Saves the hash of each file in a folder, so you can check the files later.", "", 0xE8A5, 0, { FOLDER_OPT("folder") }, 1 },
 
     /* tags, labels, the folder filter and smart folders (ui_tags.c) */
     { UC_TAG, "tag", NULL, "Add tags",
@@ -1180,6 +1197,8 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         else snprintf(tag, sizeof tag, "%lc:", folder[0]);
         const char *copy = ui_instant_uses_drive(folder);
         if (copy) { app_toast("%s is still needed to copy %s. Wait until the copy finishes.", tag, copy); ok = false; break; }
+        copy = ui_copies_use_drive(folder);
+        if (copy) { app_toast("The copy of %s still uses %s. Wait until it finishes, or stop it.", copy, tag); ok = false; break; }
         if (ui_disks_busy()) { app_toast("A disk job is running. Wait until it finishes."); ok = false; break; }
         ui_seeds_let_go(one, 1);   /* the helper of the seeds can hold their sources open */
         if (plat_shell_menu_verb("eject", NULL, one, 1)) app_toast("Ejected %s. It's safe to remove.", tag);
@@ -1281,11 +1300,31 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_DISKS_SETUP: case UC_DISKS_SPACE: case UC_DISKS_CLONE: case UC_DISKS_IMAGE: case UC_DISKS_RESTORE: case UC_DISKS_HEALTH:
     case UC_DISKS_CONTINUE: case UC_DISKS_TOOLS: case UC_DISKS_FACTS: case UC_DISKS_TABLE: case UC_DISKS_BOOT: case UC_DISKS_SECTORS: case UC_DISKS_MAP:
     case UC_DISKS_SECTOR: case UC_DISKS_POOLS: case UC_DISKS_PROGRAMS: case UC_DISKS_LARGEST: case UC_DISKS_CLEAN: case UC_DISKS_SCAN: case UC_DISKS_SPEED:
-    case UC_DISKS_VALUES: case UC_DISKS_SELFTEST: case UC_DISKS_CHECK: case UC_DISKS_EVENTS: case UC_DISKS_REPORT: case UC_DISKS_HISTORY: {
+    case UC_DISKS_VALUES: case UC_DISKS_SELFTEST: case UC_DISKS_CHECK: case UC_DISKS_EVENTS: case UC_DISKS_REPORT: case UC_DISKS_HISTORY: case UC_DISKS_LOG: case UC_DISKS_COPIES: {
         char drive[ADDR_MAX * 3] = "";
         if (paths && n == 1) u8_from_w(drive, sizeof drive, paths[0], -1);
         else if (argc > 0) snprintf(drive, sizeof drive, "%s", argv[0]);
         ok = ui_disks_run((int)id, t, drive[0] ? drive : NULL);
+        break;
+    }
+    case UC_DISKS_COPY: case UC_DISKS_CARD: case UC_DISKS_MIRROR: {
+        const wchar_t *one[1] = { folder };
+        bool view = ui_disks_shown() && !(paths && n) && !argc;      /* a button of the view: the files behind it do not count */
+        memset(&it, 0, sizeof it);
+        if (view) { }
+        else if (id == UC_DISKS_COPY) items_get(&it, t, paths, n, argv, argc, 0);
+        else if ((id == UC_DISKS_MIRROR || (paths && n) || argc) && one_folder(t, paths, n, argv, argc, folder)) { it.list = one; it.n = 1; }
+        if (it.n && rpath_is_remote(it.list[0])) { app_toast("Copy these files to this PC first."); ok = false; }
+        else ui_copy_new((int)id, it.list, it.n);
+        if (it.list != one) items_free(&it);
+        break;
+    }
+    case UC_DISKS_VERIFY: case UC_DISKS_HASHES: {
+        wchar_t wf[ADDR_MAX];
+        bool some = (paths && n) || argc > 0 || (id == UC_DISKS_HASHES && !ui_disks_shown());
+        if (some && !one_folder(t, paths, n, argv, argc, wf)) some = false;
+        if (some && rpath_is_remote(wf)) { app_toast("Copy these files to this PC first."); ok = false; break; }
+        ok = ui_copy_hashes(id == UC_DISKS_HASHES, some ? wf : NULL);
         break;
     }
     case UC_DISKS_WHERE: {

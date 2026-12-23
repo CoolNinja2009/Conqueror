@@ -1,7 +1,7 @@
 # Protocol of the safe copy, version 1
 
 `ConquerorDisk copy --jobs <folder>` copies files with a check of each file (docs/plans/m24-disk-suite.md, group C). It works only through the
-file system, and it never opens a disk. It refuses to start with administrator rights (exit code 2). The line format, `ready`, `read`,
+file system, and it never opens a disk. It has the rights of Conqueror, and `ConquerorAdmin.exe` never starts it. The line format, `ready`, `read`,
 `read_stop`, the events and the error codes are those of `disks-read-protocol.md`. `--jobs` is the folder that keeps the jobs
 (`<state folder>/copies`). One process at a time uses it: a lock file `lock` in the folder is open without sharing. A second process answers
 each request with `busy`.

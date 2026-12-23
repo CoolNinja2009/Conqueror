@@ -10,6 +10,7 @@
 #include "app.h"
 #include "db.h"
 #include "disks.h"
+#include "disks_hist.h"
 #include "picker.h"
 #include "ui_commands.h"
 #include "ui_disks_int.h"
@@ -119,6 +120,7 @@ static struct {
     int from;                  /* index in disk->parts: the partition that gives the space */
     DisksJob *job;
     DiskJobView v;
+    int64_t log;                   /* the row of this job in the log */
     uint32_t rev;
     bool details, checks, up, focus;   /* up: the keys that opened this step are up */
     double at;                 /* the start of the step */
@@ -827,6 +829,8 @@ static void request(DiskRequest *r) {
 }
 
 static void end_with(bool good, const char *line) {
+    disks_hist_job_end(S.log, good ? "done" : S.v.state == DISK_JOB_STOPPED ? "stopped" : "failed", line);
+    S.log = 0;
     S.good = good;
     snprintf(S.end, sizeof S.end, "%s", line);
     set_step(STEP_END);
@@ -883,6 +887,31 @@ static void roots_done(bool changed) {
         ui_seeds_moved(was, now);
 }
 
+static void step_text(const DiskStep *s, char *out, size_t cap);
+static void plain_step(char *out, size_t cap);
+static const char *op_glyph_title(char *out, size_t cap, uint32_t *glyph);
+
+/* The row of the log before the first change, with the steps of the plan. */
+static void log_begin(void) {
+    char title[600], disk[400], line[700];
+    uint32_t glyph;
+    S.log = 0;
+    if (sample()) return;
+    op_glyph_title(title, sizeof title, &glyph);
+    disk_name(S.disk, disk, sizeof disk);
+    if (S.target) { size_t n = strlen(disk); snprintf(disk + n, sizeof disk - n, " to "); n += 4; if (n < sizeof disk) disk_name(S.target, disk + n, sizeof disk - n); }
+    size_t cap = (size_t)(S.v.n_steps + 1) * sizeof line, n = 0;
+    char *all = malloc(cap);
+    if (!all) return;
+    all[0] = 0;
+    for (int i = 0; i < (S.v.n_steps ? S.v.n_steps : 1); i++) {
+        if (S.v.n_steps) step_text(&S.v.steps[i], line, sizeof line); else plain_step(line, sizeof line);
+        n += (size_t)snprintf(all + n, cap - n, "%s%s", i ? "\n" : "", line);
+    }
+    S.log = disks_hist_job_begin(disk, title, all);
+    free(all);
+}
+
 static void apply(void) {
     char why[260];
     if (S.step != STEP_CONFIRM || !S.v.can_apply || !S.up || (S.v.loses_data && !disk_confirm_ok(loss_disk(), S.word))) return;
@@ -893,6 +922,7 @@ static void apply(void) {
         return;
     }
     set_step(STEP_RUN);
+    log_begin();
     if (!sample() && S.op != DISK_OP_LABEL) ui_seeds_let_go((const wchar_t *const *)S.root, S.n_root);
     if (!j_apply()) { read_start(); end_with(false, "The disk job didn't start. Nothing changed."); }
 }
@@ -1022,7 +1052,7 @@ bool dk_chip(BareId id, const char *s, const char *name, bool on, bool enabled, 
     return enabled && (st.clicked || (st.focused && (bare_key_pressed(BARE_KEY_ENTER) || bare_key_pressed(BARE_KEY_SPACE))));
 }
 
-static void check_row(BareId id, const char *s, bool *on) {
+void dk_check(BareId id, const char *s, bool *on) {
     bare_row(.id = id, .width = BARE_GROW, .pad = { 5, 6, 5, 4 }, .gap = 10, .align = BARE_CENTER, .radius = L.liquid ? 9.0f : 4.0f, .hover = { .color = L.hover },
              .focus = { .border_color = L.accent }, .border = 1, .border_color = BARE_CLEAR, .focusable = true,
              .a11y = { .role = BARE_ROLE_CHECKBOX, .label = s, .checked = *on }) {
@@ -1217,7 +1247,7 @@ static void letter_grid(bool automatic) {
     if (!strcmp(S.letter, "none")) label("Without a letter, the drive doesn't show in " W_PC ".");
 #else
     (void)automatic; (void)letters_used;
-    check_row(BARE_ID("dk_mount"), "Mount it, so it shows in the sidebar", &S.mount);
+    dk_check(BARE_ID("dk_mount"), "Mount it, so it shows in the sidebar", &S.mount);
 #endif
 }
 
@@ -1231,7 +1261,7 @@ static bool choose_body(void) {   /* true: Enter in a field, as Continue */
     case DISK_OP_FORMAT:
         fs_chips(p ? p->length : 0);
         enter = name_field();
-        check_row(BARE_ID("dk_full"), "Check the whole disk for bad sectors (slower)", &S.full);
+        dk_check(BARE_ID("dk_full"), "Check the whole disk for bad sectors (slower)", &S.full);
         break;
     case DISK_OP_LABEL: enter = name_field(); break;
     case DISK_OP_LETTER:
@@ -1307,7 +1337,7 @@ static bool choose_body(void) {   /* true: Enter in a field, as Continue */
             }
         }
         if (!others) para("Connect a second disk to clone to.", L.text);
-        check_row(BARE_ID("dk_grow"), "Use all the space of the new disk", &S.grow);
+        dk_check(BARE_ID("dk_grow"), "Use all the space of the new disk", &S.grow);
         break;
     }
     case DISK_OP_BACKUP: {
@@ -1946,9 +1976,10 @@ void ui_disks_sheet(void) {
     if (S.open && S.ask) { if (esc) S.ask = false; else ask_sheet(); return; }
     if (S.open && !S.hidden) { op_sheet(esc); return; }
     if (dk_tool_open()) { dk_tool_sheet(esc); return; }
+    if (dk_copy_open()) { dk_copy_sheet(esc); return; }
     if (U.menu) { if (ui_disks_shown()) menu_sheet(esc); else U.menu = false; }
 }
-bool ui_disks_sheet_open(void) { return U.menu || dk_tool_open() || (S.open && (!S.hidden || S.ask)); }
+bool ui_disks_sheet_open(void) { return U.menu || dk_tool_open() || dk_copy_open() || (S.open && (!S.hidden || S.ask)); }
 
 /* ---- the view ------------------------------------------------------------------------------------------------------------ */
 
@@ -1962,6 +1993,8 @@ void dk_page(DkPage page) {
     U.menu = false;
 }
 
+DkPage dk_page_now(void) { return U.page; }
+
 static void title_bar(void) {
     char sum[64] = "";
     int n = U.list ? U.list->count : 0;
@@ -1971,7 +2004,7 @@ static void title_bar(void) {
         text("Disks", 16, L.text, true);
         if (app.win.x > 900) text(sum, 12.5f, L.muted, false);
         bare_row(.gap = 4, .pad = { 0, 0, 0, 8 }, .a11y = { .role = BARE_ROLE_TAB_LIST, .label = "Pages" }) {
-            static const char *const pages[DK_PAGES] = { "Disks", "Health", "Tools" };
+            static const char *const pages[DK_PAGES] = { "Disks", "Copy", "Health", "Tools" };
             for (int i = 0; i < DK_PAGES; i++) if (chip(BARE_IDI("dk_page", (uint32_t)i), pages[i], pages[i], (int)U.page == i, true, 0)) dk_page((DkPage)i);
         }
         bare_box(.width = BARE_GROW);
@@ -2156,6 +2189,7 @@ static void body(void) {
             notice(BARE_ID("dk_left"), IC_WARN, L.warn, s, "Continue", UC_DISKS_CONTINUE);
         }
     }
+    if (U.page == DK_COPY) { dk_copy_page(w); return; }      /* it needs no list of disks */
     if (U.page != DK_DISKS && U.read && U.list && U.list->count) {
         if (U.page == DK_HEALTH) dk_health_page(w); else dk_tools_page(w);
         return;
@@ -2226,7 +2260,7 @@ bool ui_disks_keys(void) {
     if (!ui_disks_shown() || ui_disks_sheet_open()) return false;
     if (bare_key_pressed(BARE_KEY_ESCAPE)) { close_view(); return true; }
     if (bare_key_pressed(BARE_KEY_F5)) { read_start(); return true; }
-    if (!U.row) return false;
+    if (!U.row || U.page == DK_COPY) return false;
     if (U.page != DK_DISKS) {   /* the disk of the page */
         if (bare_focused()) return false;
         if (bare_key_pressed(BARE_KEY_LEFT)) { go(U.d - 1, 0); return true; }
@@ -2266,6 +2300,7 @@ static bool cmd_run(int cmd) {
     if (cmd == UC_DISKS) return true;
     if (cmd == UC_DISKS_HEALTH) { dk_page(DK_HEALTH); return true; }
     if (cmd == UC_DISKS_TOOLS) { dk_page(DK_TOOLS); return true; }
+    if (cmd == UC_DISKS_COPIES) { dk_page(DK_COPY); return true; }
     if (dk_is_tool(cmd)) return dk_tool_cmd(cmd, U.want_file[0] ? U.want_file : NULL);
     if (cmd == UC_DISKS_CONTINUE) return sheet_open(DISK_OP_RESUME);
     for (int i = 0; i < countof(acts); i++) if (acts[i].cmd == cmd) return sheet_open((DiskOp)acts[i].op);
@@ -2289,7 +2324,7 @@ static void want_apply(void) {
 /* Each command of the group `disks`. It opens the view or a sheet, and it never starts a change. drive: "D:", or NULL for the selection. */
 bool ui_disks_run(int cmd, Tab *t, const char *drive) {
     if (!t) return false;
-    if (S.open && S.hidden && cmd != UC_DISKS && cmd != UC_DISKS_HEALTH && cmd != UC_DISKS_TOOLS && !dk_is_tool(cmd)) { S.hidden = false; return true; }
+    if (S.open && S.hidden && cmd != UC_DISKS && cmd != UC_DISKS_HEALTH && cmd != UC_DISKS_TOOLS && cmd != UC_DISKS_COPIES && !dk_is_tool(cmd)) { S.hidden = false; return true; }
     snprintf(U.want, sizeof U.want, "%s", drive ? drive : "");
     U.want_cmd = cmd == UC_DISKS ? 0 : cmd;
     if (!ui_disks_on(t)) {
@@ -2330,6 +2365,7 @@ void ui_disks_window_close(void) { S.ask = true; }
 
 void ui_disks_frame(void) {
     static bool started;
+    ui_copies_frame();
     U.frame++;
     read_take();
     job_frame();
@@ -2355,6 +2391,7 @@ void ui_disks_frame(void) {
 }
 
 void ui_disks_quit(void) {
+    ui_copies_quit();
     if (S.job) disks_job_free(S.job, 30000);   /* a job in work stops at a safe place first */
     S.job = NULL;
     sheet_close();

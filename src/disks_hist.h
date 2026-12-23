@@ -65,11 +65,19 @@ typedef struct DiskSpeedPoint {
 
 void disks_hist_speed(const DiskInfo *d, const DiskSpeedPoint *p);
 
+/* ---- the log of the disk jobs (feature 222) ---- */
+
+/* A row before the first change, and its end. at: the time that disks_hist_job_begin gave. steps: one step in each line. */
+int64_t disks_hist_job_begin(const char *disk, const char *title, const char *steps);
+void disks_hist_job_end(int64_t at, const char *result, const char *detail);      /* result: "done", "stopped", "failed" */
+typedef struct DiskHistJob { int64_t at, ended; char *disk, *title, *steps, *result, *detail; } DiskHistJob;
+
 typedef struct DiskHistLayout { int64_t time; char *json; } DiskHistLayout;
 typedef struct DiskHistData {
     DiskHistLayout *layouts; int n_layouts;    /* newest first */
     DiskHealthPoint *health; int n_health;     /* oldest first */
     DiskSpeedPoint *speed; int n_speed;        /* all disks, newest first, at most 500 */
+    DiskHistJob *jobs; int n_jobs;             /* all disks, newest first, at most 500 */
 } DiskHistData;
 
 typedef struct DiskHist DiskHist;

@@ -135,10 +135,51 @@ static void sample_scan(Lines *l, const DiskInfo *d, const char *args) {
     line(l, "{\"event\":\"done\",\"read\":%llu,\"seconds\":10980,\"counts\":[1890300,16200,820,96,30,8],\"bad\":3,\"bad_bytes\":28672}", (unsigned long long)length);
 }
 
+/* The copies (docs/notes/disks-copy-protocol.md) */
+static uint32_t sample_copy(Lines *l, const char *op, const char *args) {
+    static const char *const file[] = { "DCIM\\\\100CANON\\\\IMG_0412.CR3", "2026\\\\Lisbon\\\\IMG_2207.jpg", "2026\\\\Lisbon\\\\clip 04.mp4", "Letters\\\\Rent.docx", "2025\\\\Harbor.jpg", "Music\\\\Side B.flac" };
+    if (!strcmp(op, "copy_jobs")) {
+        const char *f = "\"check\":\"read_back\",\"eject\":false,\"hash_file\":false,\"made\":1798000000000";
+        line(l, "{\"event\":\"row\",\"job\":\"00000000000000a1\",\"title\":\"Photos\",\"mode\":\"copy\",\"state\":\"interrupted\",\"sources\":[\"D:\\\\Photos\"],\"targets\":[\"E:\\\\Backup\",\"F:\\\\Backup\"],\"files\":12480,\"bytes\":184000000000,\"done_files\":5120,\"done_bytes\":70000000000,\"failed\":0,\"deletes\":0,\"ended\":0,%s}", f);
+        line(l, "{\"event\":\"row\",\"job\":\"00000000000000a2\",\"title\":\"Documents and 2 more\",\"mode\":\"changes\",\"state\":\"done\",\"sources\":[\"C:\\\\Users\\\\Alex\\\\Documents\",\"b\",\"c\"],\"targets\":[\"E:\\\\Backup\"],\"files\":862,\"bytes\":2100000000,\"done_files\":859,\"done_bytes\":2090000000,\"failed\":3,\"in_use\":2,\"deletes\":0,\"ended\":1797990000000,%s}", f);
+        line(l, "{\"event\":\"row\",\"job\":\"00000000000000a3\",\"title\":\"EOS_DIGITAL\",\"mode\":\"card\",\"state\":\"done\",\"sources\":[\"G:\\\\\"],\"targets\":[\"D:\\\\Photos\"],\"files\":412,\"bytes\":14800000000,\"done_files\":412,\"done_bytes\":14800000000,\"failed\":0,\"deletes\":0,\"ended\":1797900000000,%s}", f);
+        line(l, "{\"event\":\"done\",\"count\":3}");
+    } else if (!strcmp(op, "copy_plan")) {
+        for (int i = 1; i < 9; i++) line(l, "{\"event\":\"progress\",\"phase\":\"look\",\"done\":0,\"total\":0,\"rate\":0,\"files\":%d}", i * 1560);
+        line(l, "{\"event\":\"row\",\"problem\":\"too_large\",\"level\":\"error\",\"path\":\"2026\\\\Lisbon\\\\Full day.mov\",\"text\":\"This file is larger than 4 GB, and FAT32 can't hold it. The other files can go.\"}");
+        line(l, "{\"event\":\"done\",\"job\":\"00000000000000b1\",\"files\":12480,\"folders\":214,\"bytes\":184000000000,\"same\":310,\"conflicts\":6,\"deletes\":%d,\"delete_bytes\":81000000,\"errors\":1,"
+                "\"targets\":[{\"path\":\"E:\\\\Backup\",\"free\":611000000000,\"needs\":184000000000,\"fs\":\"NTFS\",\"disk\":\"2\",\"removable\":true}]}", args && strstr(args, "mirror") ? 6 : 0);
+        return 60;
+    } else if (!strcmp(op, "copy_items")) {
+        bool failed = args && strstr(args, "\"failed\""), del = args && strstr(args, "\"delete\""), clash = args && strstr(args, "\"conflict\"");
+        int n = failed ? 3 : del || clash ? 6 : 500;
+        static const char *const code[] = { "in_use", "damaged", "denied" };
+        for (int i = 0; i < n; i++)
+            line(l, "{\"event\":\"row\",\"n\":%d,\"kind\":\"%s\",\"path\":\"%s\",\"to\":\"\",\"size\":%d,\"time\":0,\"action\":\"%s\",\"state\":\"%s\",\"code\":\"%s\",\"hash\":\"\"}", i, del ? "delete" : "file", file[i % 6],
+                 (int)(rnd() % 90000000) + 1000, del ? "delete" : clash ? i & 1 ? "replace" : "skip" : "copy", failed ? "failed" : "", failed ? code[i] : "");
+        line(l, "{\"event\":\"done\",\"total\":%d}", n == 500 ? 12480 : n);
+    } else if (!strcmp(op, "copy_run")) {
+        for (int i = 0; i < 400; i++)
+            line(l, "{\"event\":\"progress\",\"phase\":\"%s\",\"done\":%llu,\"total\":368000000000,\"rate\":%u,\"files\":%d,\"file\":\"%s\",\"left_ms\":%d}", i % 9 > 6 ? "check" : "copy", 140000000000ull + (unsigned long long)i * 90000000, 402000000 + rnd() % 9000000, 5120 + i, file[i / 5 % 6], 560000 - i * 200);
+        line(l, "{\"event\":\"done\",\"copied\":12479,\"checked\":12479,\"bytes\":184000000000,\"skipped\":310,\"failed\":1,\"in_use\":1,\"deletes\":0,\"seconds\":920}");
+        return 200;
+    } else if (!strcmp(op, "hash_check")) {
+        for (int i = 1; i < 20; i++) line(l, "{\"event\":\"progress\",\"phase\":\"check\",\"done\":%d00000000,\"total\":2000000000,\"rate\":500000000,\"files\":%d,\"file\":\"%s\"}", i, i * 10, file[i % 6]);
+        line(l, "{\"event\":\"row\",\"path\":\"%s\",\"state\":\"different\",\"text\":\"\"}", file[1]);
+        line(l, "{\"event\":\"row\",\"path\":\"%s\",\"state\":\"missing\",\"text\":\"\"}", file[3]);
+        line(l, "{\"event\":\"row\",\"path\":\"%s\",\"state\":\"new\",\"text\":\"\"}", file[5]);
+        line(l, "{\"event\":\"done\",\"same\":1202,\"different\":1,\"missing\":1,\"failed\":0,\"new\":1,\"bytes\":2000000000}");
+        return 40;
+    } else if (!strcmp(op, "hash_make")) line(l, "{\"event\":\"done\",\"files\":1204,\"bytes\":2000000000,\"failed\":0}");
+    else line(l, "{\"event\":\"done\",\"count\":0,\"parts\":0}");
+    return 1;
+}
+
 DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, void (*wake)(void)) {
     Lines l = { 0 };
     uint32_t ms = 1;
-    if (!strcmp(op, "facts")) {
+    if (!strncmp(op, "copy_", 5) || !strncmp(op, "hash_", 5)) ms = sample_copy(&l, op, args);
+    else if (!strcmp(op, "facts")) {
         line(&l, d->bus == DISK_BUS_USB
              ? "{\"event\":\"done\",\"firmware\":\"1.00\",\"rpm\":null,\"link\":{\"now\":\"USB 480 Mb/s\",\"max\":\"USB 5 Gb/s\",\"slow\":\"This disk can do USB 5 Gb/s. Use a faster port or cable.\"},\"trim\":false,\"native_size\":null,\"dco_size\":null,\"hpa\":null,\"bridge\":\"SAT\"}"
              : "{\"event\":\"done\",\"firmware\":\"4B2QJXD7\",\"rpm\":0,\"link\":{\"now\":\"PCIe 4.0 x4\",\"max\":\"PCIe 4.0 x4\",\"slow\":null},\"trim\":true,\"native_size\":null,\"dco_size\":null,\"hpa\":null,\"bridge\":null}");
