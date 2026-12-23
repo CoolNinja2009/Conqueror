@@ -8,7 +8,8 @@
 
 /* ui_main(), before the folder: the strip, when the tab shows a folder in a repository. */
 void ui_timeline_strip(Tab *t);
-/* The first call of ui_overlays(): the canvas of the marks, the peek card and the menu of the strip. */
+/* The first call of ui_overlays(): the canvas of the marks, the peek card and the menu of the strip.
+ * It draws nothing in a frame without a call of ui_timeline_strip (Clean, Compare, the Editor and other full views). */
 void ui_timeline_overlay(void);
 /* main.c shortcuts(): true when the axis has the keyboard focus and took the key. */
 bool ui_timeline_keys(void);
