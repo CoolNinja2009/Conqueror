@@ -134,7 +134,8 @@ The full requirements are in PRODUCT_SPEC.md. The milestone order is in its "Del
 | `ConquerorVLC.exe` | `src/plat/win/apps/vlc_helper.c` | The VLC playback helper (LibVLC 3.0) |
 | `ConquerorDialog.dll` | `src/plat/win/apps/dialog_shim.c` | The Open and Save dialogs of other apps (64-bit and 32-bit) |
 | `ConquerorOpen.exe` | `src/plat/win/apps/fm_helper.c`, Linux: `src/plat/linux/apps/open_helper.c` | The default file manager launcher, with the shell window for "Show in folder" |
-| `ConquerorAdmin.exe` | `src/plat/win/apps/admin_helper.c` | The elevated helper for one copy, move, delete or rename |
+| `ConquerorAdmin.exe` | `src/plat/win/apps/admin_helper.c` | The elevated helper for one copy, move, delete or rename, and the session of the disk manager |
+| `partmove.exe`, `ssdclone.exe` | disk-manage 0.6.6 (Rust) with our patches, through `cmake/disks.cmake` | The disk engines. Only `ConquerorAdmin.exe` starts them |
 | `ConquerorRemote.exe` | `remote/src/` (Rust) | Remote locations, the network and downloads. The only process with sockets |
 | `ConquerorContext.exe` | `context/src/` (Rust), through `cmake/context.cmake` (only with `CONQUEROR_DEV_TOOLS=ON`) | The context engine: `profile` reads AI agent session traces and reports tokens, cost and their causes. No network code |
 | `ravager.exe` | `..\Ravager` (Go), through `cmake/ravager.cmake` | The cleaner tool behind the Clean screen: scan, clean to the Recycle Bin, feedback |
@@ -289,6 +290,14 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `disks.c`, `disks.h` | The model of the Disks view: the bar, what a user can do (`disk_can`), the layout after a change, the request JSON (`tests/test_disks.c`) |
 | `disks_job.c` | One disk job on a worker (plan, apply, stop, health), and the journal of an interrupted job (`docs/notes/disks-protocol.md`, `tests/test_disks_job.c` with the fake engine `tests/disks_stub.c`) |
 | `plat/plat_disks.h` | The reads of the disks and the sessions with the engine |
+| `plat/win/disks.c` | The reads of the disks on Windows, without rights (`tests/test_plat_disks.c`) |
+| `plat/win/disks_session.c` | Conqueror's end of a session: starts `ConquerorAdmin.exe disks <pipe>` and moves the lines |
+| `plat/win/disks_admin.c`, `disks_engine.h` | In `ConquerorAdmin.exe`: the session, the plans, the one apply, the lock, the journal folder, the engine processes (`tests/test_disks_admin.c` with `tests/disks_engine_stub.c`) |
+| `plat/win/disks_proto.c` | Pure: requests, the identity of a disk, the command lines and events of the engine, the journal, MBR tables |
+| `plat/win/disks_native.c` | The writes without the engine: MBR and blank disks, erase, names, letters. Also the disks from a file for the tests |
+| `plat/win/disks_smart.c` | SMART of SATA and USB disks |
+| `cmake/disks.cmake`, `cmake/patches/disk-manage/` | The build of the disk engines, and our patches (`--expect-device`, `--stdin-stop`, `--plan-used-target`) |
+| `tools/test_disks.ps1` | Real writes on virtual disks, or on one named USB disk (`-RealDisk` erases it). It needs an administrator |
 
 ### Archives and sizes
 
