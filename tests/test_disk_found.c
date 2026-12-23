@@ -162,7 +162,9 @@ TEST(rescue_folders) {
     static RescueAsk a;
     static char big[1100];
     CHECK(rescue_first(&a, "") && a.n_first == 0);
+    /* test-text: off */
     CHECK(rescue_first(&a, " \"D:\\Photos\\2026\\\" ; Users/Ann;;/ ; /x y/") && a.n_first == 3);
+    /* test-text: on */
     CHECK_STR(a.first[0], "/Photos/2026");
     CHECK_STR(a.first[1], "/Users/Ann");
     CHECK_STR(a.first[2], "/x y");
@@ -204,7 +206,9 @@ TEST(rescue) {
 TEST(where_a_file_is) {
     DiskPartInfo p[3] = { { .mount = "E:\\" }, { .mount = "" }, { .mount = "C:\\Data\\Disk" } };
     DiskInfo d = { .parts = p, .n_parts = 3 };
+#ifdef _WIN32
     CHECK(disk_holds(&d, "e:\\x\\y.img") && disk_holds(&d, "E:/x") && !disk_holds(&d, "F:\\x") && disk_holds(&d, "C:\\data\\disk\\a") && !disk_holds(&d, "C:\\Data\\Diskette\\a") && !disk_holds(&d, "C:\\a"));
+#endif
     snprintf(p[0].mount, sizeof p[0].mount, "/");
     CHECK(!disk_holds(&d, "/media/usb/a"));               /* another disk can be below the root. The engine decides */
     snprintf(p[0].mount, sizeof p[0].mount, "/mnt/x");

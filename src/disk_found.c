@@ -139,8 +139,8 @@ void found_view(Found *f, uint64_t now) {
             int nw = w_from_u8(w, countof(w), name, -1), nr = path[0] ? w_from_u8(r, 1100, path, -1) : 0;
             if (nw < 0) continue;
             if (nr < 0) nr = 0;
-            for (int c = 0; c < nr; c++) if (r[c] == '/') r[c] = 0x5C;      /* a query has paths as Windows writes them */
-            if (nr) r[nr++] = 0x5C;
+            for (int c = 0; c < nr; c++) if (r[c] == '/') r[c] = PLAT_SEP;      /* a query has the separators of the system */
+            if (nr) r[nr++] = PLAT_SEP;
             memcpy(r + nr, w, ((size_t)nw + 1) * sizeof *w);
             QueryItem it = { .name = w, .name_len = nw, .rel = r, .rel_len = nr + nw, .size = y->size, .stars = QUERY_STARS_UNKNOWN };
             if (y->modified > -11644473600000ll) it.mtime = (uint64_t)(y->modified + 11644473600000ll) * 10000u;
