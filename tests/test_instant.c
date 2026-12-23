@@ -466,16 +466,17 @@ TEST(a_player_does_not_wait_for_the_copy) {
     uint64_t id = videos(&s, 8000);                          /* 10 seconds for each file */
     CHECK(other_steps(L"out\\card\\c.mp4", 23, 0, 256 * KB, 32 * KB));
     plat_sleep(500);
-    uint64_t t = plat_ticks_ms();
-    for (uint32_t i = 5; i > 2; i--) {
-        uint32_t at = i * 13 * KB * KB + 777;
-        CHECK(other_steps(L"out\\card\\c.mp4", 23, at, at + 200 * KB, 32 * KB));
+    uint64_t most = 0;
+    for (uint32_t i = 5; i > 1; i--) {
+        const uint32_t at = i > 2 ? i * 13 * KB * KB + 777 : 70 * KB * KB + 1;
+        const uint64_t t = plat_ticks_ms();
+        CHECK(i > 2 ? other_steps(L"out\\card\\c.mp4", 23, at, at + 200 * KB, 32 * KB)
+                    : other_steps(L"out\\card\\a.mp4", 21, at, at + 200 * KB, 32 * KB));                 /* the copy is at this file */
+        if (plat_ticks_ms() - t > most) most = plat_ticks_ms() - t;
     }
-    CHECK(other_steps(L"out\\card\\a.mp4", 21, 70 * KB * KB + 1, 70 * KB * KB + 200 * KB, 32 * KB));   /* the copy is at this file */
-    t = plat_ticks_ms() - t;
     CHECK(waits(L"out\\card\\a.mp4") && waits(L"out\\card\\c.mp4"));
-    printf("  4 opens and seeks: %llu ms\n", (unsigned long long)t);
-    CHECK(t <= 5000);
+    printf("  4 opens and seeks: %llu ms\n", (unsigned long long)most);
+    CHECK(most <= 4000);                                      /* a read that Windows forgot waited 20 to 35 seconds */
     videos_end(&s, id);
 }
 
