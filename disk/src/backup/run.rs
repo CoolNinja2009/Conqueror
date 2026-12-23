@@ -308,7 +308,7 @@ fn examine(sh: &Shared, pool: &SyncSender<Piece>, t: &Task, buf: &mut Vec<u8>) -
             {
                 i.extras = read_extras(sh, pool, &t.at.path, buf)?;
             }
-            sh.tick(info.size)?;
+            sh.pace.pass(info.size);
             return Ok(Got::Item(Box::new(i), false));
         }
         if sys::away(&info) {

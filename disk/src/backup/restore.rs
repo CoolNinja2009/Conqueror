@@ -31,6 +31,10 @@ use crate::sys::copy::{self as sys, Info, Kind, Volume};
 const ROWS: u64 = 1000;
 const BATCH: usize = 256;
 const THREADS: usize = 4;
+/// The same for a batch of small files: most of the time they wait for the drive.
+const MANY: usize = 8;
+/// Files below this size share one flush of the drive (`Restore::flush`).
+const SMALL: u64 = 1 << 20;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Conflict {
@@ -51,7 +55,17 @@ struct Work {
     n: u64,
 }
 
+/// A part file that is complete and checked.
+struct Ready {
+    part: PathBuf,
+    to: PathBuf,
+    /// The size and the time of the file that it replaces.
+    old: Option<(u64, i64)>,
+    lost: Vec<&'static str>,
+}
+
 enum Done {
+    Ready(Ready),
     /// The file is in its place. The name, when it is not the one of the version.
     Made(Option<PathBuf>, Vec<&'static str>),
     Same,
@@ -82,6 +96,11 @@ struct Counts {
     renamed: u64,
     failed: u64,
     rows: u64,
+}
+
+fn drop_part(p: &Path) {
+    sys::writable(p);
+    let _ = sys::remove_link(p);
 }
 
 fn info_of(i: &Item) -> Info {
@@ -148,12 +167,20 @@ impl Restore<'_> {
                 return Err(damaged("the bytes of this file are not those of the version"));
             }
             file.set_len(at).map_err(write)?;
-            file.sync_all().map_err(write)?;
+            // the read past the cache brings the bytes to the drive, and one flush for all small files of the batch comes before the renames
+            let later = cfg!(windows) && w.item.size < SMALL && self.uncached.load(Ordering::Relaxed);
+            if !later {
+                file.sync_all().map_err(write)?;
+            }
             drop(file);
             if let Some(h) = &hooks.written {
                 h(part);
             }
-            if self.on_disk(part)? == w.item.hash {
+            let hash = self.on_disk(part)?;
+            if later && !self.uncached.load(Ordering::Relaxed) {
+                File::options().write(true).open(part).and_then(|f| f.sync_all()).map_err(write)?;
+            }
+            if hash == w.item.hash {
                 return Ok(());
             }
             if last {
@@ -260,6 +287,7 @@ impl Restore<'_> {
         Err(fail("taken"))
     }
 
+    /// Finds the place of the item and writes its part file.
     fn put(&self, w: &Work) -> Result<Done, Fail> {
         let i = &w.item;
         let mut to = w.folder.join(&w.name);
@@ -299,13 +327,20 @@ impl Restore<'_> {
             return Err(fail("too_large"));
         }
         let part = self.part(w);
-        let go = || -> Result<Vec<&'static str>, Fail> {
-            if i.what == What::Link {
-                self.link(i, &part)?;
-            } else {
-                self.write(w, &part)?;
+        let made = if i.what == What::Link { self.link(i, &part) } else { self.write(w, &part) };
+        match made.and_then(|()| self.dress(i, &part)) {
+            Ok(lost) => Ok(Done::Ready(Ready { part, to, old, lost })),
+            Err(f) => {
+                drop_part(&part);
+                Err(f)
             }
-            let lost = self.dress(i, &part)?;
+        }
+    }
+
+    /// Gives the part file its name.
+    fn end(&self, w: &Work, r: Ready) -> Result<Done, Fail> {
+        let Ready { part, mut to, old, lost } = r;
+        let mut go = || -> Result<bool, Fail> {
             let mut attrs = None;
             if let Some(old) = old {
                 match sys::stat(&to) {
@@ -315,23 +350,48 @@ impl Restore<'_> {
                     Err(e) => return Err(fail_of(&e, "write")),
                 }
             }
-            let renamed = sys::rename(&part, &to, old.is_some());
+            let mut renamed = sys::rename(&part, &to, old.is_some());
+            // another item of this restore, or another program, took the name
+            for _ in 0..100 {
+                if old.is_some() || self.conflict != Conflict::KeepBoth || !renamed.as_ref().is_err_and(|_| sys::stat(&to).is_ok()) {
+                    break;
+                }
+                match self.free_name(w)? {
+                    Some(p) => to = p,
+                    None => {
+                        drop_part(&part);
+                        return Ok(false);
+                    }
+                }
+                renamed = sys::rename(&part, &to, false);
+            }
             #[cfg(windows)]
             if let (Err(_), Some(a)) = (&renamed, attrs) {
                 let _ = sys::set_attrs(&to, a);
             }
             let _ = attrs;
             renamed.map_err(|e| fail_of(&e, "write"))?;
-            Ok(lost)
+            Ok(true)
         };
         match go() {
-            Ok(lost) => Ok(Done::Made(Some(to).filter(|t| t.file_name() != Some(&w.name)), lost)),
+            Ok(false) => Ok(Done::Same),
+            Ok(true) => Ok(Done::Made(Some(to).filter(|t| t.file_name() != Some(&w.name)), lost)),
             Err(f) => {
-                sys::writable(&part);
-                let _ = sys::remove_link(&part);
+                drop_part(&part);
                 Err(f)
             }
         }
+    }
+
+    /// The drive writes all that it has in its own memory. NTFS and the drive do this for the whole volume, so one file is enough.
+    fn sync_drive(&self, folder: &Path) -> io::Result<()> {
+        let p = folder.join(format!(".cq-r{}-sync.part", self.id));
+        let r = File::create(&p).and_then(|mut f| {
+            f.write_all(b"1")?;
+            f.sync_all()
+        });
+        let _ = fs::remove_file(&p);
+        r
     }
 
     fn link(&self, i: &Item, part: &Path) -> Result<(), Fail> {
@@ -387,8 +447,9 @@ impl Restore<'_> {
     fn flush(&self, batch: &mut Vec<Work>, ends: &mut Vec<(PathBuf, Item, Vec<u8>)>, c: &mut Counts) -> Result<(), Fail> {
         let next = AtomicUsize::new(0);
         let results: Vec<Mutex<Option<Result<Done, Fail>>>> = batch.iter().map(|_| Mutex::new(None)).collect();
+        let small = batch.iter().map(|w| w.item.size).sum::<u64>() < (BATCH as u64) << 20;
         std::thread::scope(|s| {
-            for _ in 0..THREADS.min(batch.len()) {
+            for _ in 0..if small { MANY } else { THREADS }.min(batch.len()) {
                 s.spawn(|| {
                     loop {
                         let k = next.fetch_add(1, Ordering::Relaxed);
@@ -403,13 +464,36 @@ impl Restore<'_> {
                 });
             }
         });
-        self.job.alive()?;
+        let results: Vec<_> = results.into_iter().map(|r| r.into_inner().unwrap_or_else(|e| e.into_inner()).unwrap_or_else(|| Err(fail("io")))).collect();
+        let ready = |r: &Result<Done, Fail>| matches!(r, Ok(Done::Ready(_)));
+        if let Err(f) = self.job.alive() {
+            results.iter().for_each(|r| if let Ok(Done::Ready(r)) = r { drop_part(&r.part) });
+            return Err(f);
+        }
+        let synced = match results.iter().position(ready).filter(|_| cfg!(windows)) {
+            Some(k) => self.sync_drive(&batch[k].folder).map_err(|e| fail_of(&e, "write")),
+            None => Ok(()),
+        };
         for (w, r) in batch.iter().zip(results) {
-            let done = r.into_inner().unwrap_or_else(|e| e.into_inner()).unwrap_or_else(|| Err(fail("io")));
+            let done = match (r, &synced) {
+                (Ok(Done::Ready(r)), Ok(())) => self.end(w, r),
+                (Ok(Done::Ready(r)), Err(f)) => {
+                    drop_part(&r.part);
+                    Err(f.clone())
+                }
+                (r, _) => r,
+            };
             hold(&self.pace.meter).files += 1;
             match done {
-                Ok(Done::Same) => c.same += 1,
-                Ok(Done::Skipped) => c.skipped += 1,
+                Ok(Done::Same) => {
+                    self.pace.pass(w.item.size);
+                    c.same += 1;
+                }
+                Ok(Done::Skipped) => {
+                    self.pace.pass(w.item.size);
+                    c.skipped += 1;
+                }
+                Ok(Done::Ready(_)) => {}
                 Ok(Done::Made(to, lost)) => {
                     if w.item.what == What::Link {
                         c.links += 1;
@@ -425,7 +509,6 @@ impl Restore<'_> {
                         self.report(c, "warning", &w.from, to.as_deref(), "extra", text);
                     }
                 }
-                Err(f) if f.code == "stopped" => return Err(f),
                 Err(f) => {
                     c.failed += 1;
                     self.report(c, "error", &w.from, None, f.code, &f.text);

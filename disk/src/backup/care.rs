@@ -680,7 +680,7 @@ pub fn prune(copier: &Copier, job: &Job) -> Result<Value, Fail> {
     }
     let deleted = versions.len() - kept.len();
     if dry {
-        return Ok(json!({"dry": true, "kept": kept.len(), "deleted": deleted, "freed": estimate, "stored": before.saturating_sub(estimate), "packs_removed": empty.len() + again.len(), "packs_written": 0, "seconds": started.elapsed().as_secs_f64()}));
+        return Ok(json!({"dry": true, "kept": kept.len(), "deleted": deleted, "freed": estimate, "stored": before.saturating_sub(estimate), "packs_removed": empty.len() + again.len(), "written": again.iter().map(|p| need[*p as usize]).sum::<u64>(), "seconds": started.elapsed().as_secs_f64()}));
     }
 
     // from here on something goes. The files of the versions first: after a crash the store has blocks that nothing needs, and no version
@@ -709,7 +709,7 @@ pub fn prune(copier: &Copier, job: &Job) -> Result<Value, Fail> {
     }
     let after: u64 = store.packs(false)?.values().sum();
     let written = after.saturating_sub(before - freed);
-    Ok(json!({"dry": false, "kept": kept.len(), "deleted": deleted, "freed": before.saturating_sub(after), "stored": after, "packs_removed": removed, "packs_written": written, "seconds": started.elapsed().as_secs_f64()}))
+    Ok(json!({"dry": false, "kept": kept.len(), "deleted": deleted, "freed": before.saturating_sub(after), "stored": after, "packs_removed": removed, "written": written, "seconds": started.elapsed().as_secs_f64()}))
 }
 
 // ---- repair

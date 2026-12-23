@@ -683,6 +683,22 @@ fn conflicts_of_a_restore() {
     }
 }
 
+/// The new name of one file is the name of another file of the version.
+#[test]
+fn new_names_that_meet() {
+    let b = Backup::new("meet", small());
+    b.env.write("s/a.txt", b"first");
+    b.env.write("s/a (2).txt", b"the second");
+    b.env.write("s/a (3).txt", b"the third one");
+    let v = b.run();
+    b.env.write("o/s/a.txt", b"mine");
+    let r = b.good("backup_restore", json!({"version": v, "to": b.env.text("o")}));
+    assert_eq!((&r.done["files"], &r.done["failed"]), (&json!(3), &json!(0)), "{:?}", r.rows());
+    let mut all: Vec<Vec<u8>> = scan(&b.env.path("o/s")).into_values().map(|x| x.2).collect();
+    all.sort();
+    assert_eq!(all, [b"first".to_vec(), b"mine".to_vec(), b"the second".to_vec(), b"the third one".to_vec()]);
+}
+
 /// The places that a run and a restore must not touch.
 #[test]
 fn stores_and_sources_in_each_other() {
@@ -1003,6 +1019,18 @@ mod windows {
     }
 }
 
+/// The most memory that this process had, in MiB.
+fn peak() -> u64 {
+    #[cfg(windows)]
+    let text = {
+        let script = format!("(Get-Process -Id {}).PeakWorkingSet64 / 1KB", std::process::id());
+        String::from_utf8(std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).output().unwrap().stdout).unwrap()
+    };
+    #[cfg(unix)]
+    let text = fs::read_to_string("/proc/self/status").unwrap().lines().find_map(|l| l.strip_prefix("VmHWM:")).unwrap().replace("kB", "");
+    text.trim().parse::<f64>().unwrap() as u64 / 1024
+}
+
 /// `cargo test --release --test backup -- --ignored --nocapture`: 100,000 small files, with the times.
 #[test]
 #[ignore]
@@ -1019,17 +1047,18 @@ fn a_hundred_thousand_files() {
         ("backup_run", json!({"sources": [b.env.text("s")]})),
         ("backup_run", json!({"sources": [b.env.text("s")]})),
         ("backup_run", json!({"sources": [b.env.text("s")], "full_read": true})),
+        ("backup_repair", json!({})),
         ("backup_list", json!({})),
         ("backup_check", json!({"read": "index"})),
         ("backup_check", json!({"read": "all"})),
     ] {
         let t = std::time::Instant::now();
         let a = b.good(op, args);
-        println!("{op}: {:.1} s {}", t.elapsed().as_secs_f64(), a.done);
+        println!("{op}: {:.1} s, peak {} MiB {}", t.elapsed().as_secs_f64(), peak(), a.done);
     }
     let v = b.good("backup_list", json!({})).rows()[0]["version"].as_str().unwrap().to_string();
     let t = std::time::Instant::now();
     let a = b.good("backup_restore", json!({"version": v, "to": b.env.text("o")}));
-    println!("backup_restore: {:.1} s {}", t.elapsed().as_secs_f64(), a.done);
+    println!("backup_restore: {:.1} s, peak {} MiB {}", t.elapsed().as_secs_f64(), peak(), a.done);
     assert_eq!(a.done["files"], 100_000);
 }

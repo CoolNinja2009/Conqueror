@@ -37,6 +37,10 @@ struct Pace<'a> {
     meter: Mutex<Meter<'a>>,
 }
 impl Pace<'_> {
+    /// Counts bytes that nobody had to read. The limit for the speed is not for them.
+    fn pass(&self, n: u64) {
+        add::hold(&self.meter).add(n);
+    }
     /// Counts `n` bytes, and waits for the limit and while the word `pause` holds. The error is a stop.
     fn tick(&self, n: u64, phase: &'static str) -> Result<(), Fail> {
         loop {
