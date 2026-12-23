@@ -425,3 +425,25 @@ fn an_unknown_number() {
     assert!(!known_id((1, 0)) && !known_id((1, u64::MAX)) && known_id((1, 7)));
     assert!(!same_id((1, u64::MAX), (1, u64::MAX)) && same_id((1, 7), (1, 7)));
 }
+
+#[test]
+fn a_file_that_is_there_is_not_work() {
+    let env = Env::new("not_work");
+    for i in 0..3 {
+        env.write(&format!("s/{i}"), &data(i, 100));
+    }
+    env.copy(&["s"], &["t"], json!({}));
+    env.write("s/new", b"new");
+    for mode in ["copy", "changes", "mirror", "move"] {
+        let plan = env.plan(&["s"], &["t"], json!({"mode": mode}));
+        assert_eq!((plan.done["files"].as_u64(), plan.done["same"].as_u64()), (Some(1), Some(3)), "{mode}: {:?}", plan.events);
+        env.call("copy_forget", json!({"job": job_of(&plan)}));
+    }
+    // a move keeps the source of a file that no check compared
+    let job = env.planned(&["s"], &["t"], json!({"mode": "move"}));
+    env.run(&job);
+    assert!(env.exists("s/0") && !env.exists("s/new"));
+    let jobs = env.call("copy_jobs", json!({}));
+    let row = jobs.rows().into_iter().find(|r| r["job"] == job.as_str()).unwrap().clone();
+    assert_eq!((row["files"].as_u64(), row["done_files"].as_u64()), (Some(1), Some(1)), "{row}");
+}

@@ -51,6 +51,7 @@ States of a job: `planned`, `running`, `paused`, `interrupted` (the process ende
 | `hash_make` | `folder`, `file`, `algorithm` | `path`, `code`, `text` for each failure | `files`, `bytes`, `failed` |
 | `hash_check` | `file`, `folder` (default: the folder of the file) | `path`, `state` ("different", "missing", "failed", "new"), `text` | `same`, `different`, `missing`, `failed`, `new`, `bytes` |
 
+- `files` of a plan and of a job counts only the files that a target gets. A file that each target has already is in `same`.
 - `copy_jobs`: a job that runs in this process has the state "running", "waiting" or "paused".
 - `copy_jobs`: `request` is the request of the plan without `sources` and `targets`. A row stays below 64 KiB: a long list of `sources`,
   `include` or `exclude` has its first part in the row. Each next part is a row with `job`, `list` (the name) and `values`, after the row of the job.

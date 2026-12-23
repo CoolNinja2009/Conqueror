@@ -563,6 +563,13 @@ static void items_step(void) {
     S.items.read = NULL;
 }
 
+/* What is after the last separator. A path that ends with one stays whole. */
+static const char *path_name(const char *path) {
+    const char *name = path;
+    for (const char *s = path; *s; s++) if ((*s == '/' || *s == 0x5C) && s[1]) name = s + 1;
+    return name;
+}
+
 static void items_list(float h) {
     int total = S.items.total;
     if (total < 0) {
@@ -596,7 +603,14 @@ static void items_list(float h) {
                 const char *what = bad ? copy_code_text(x->code) : x->state ? state_text[(int)x->state] : action_text[(int)x->action];
                 if (!x->folder && (x->kind == 0 || x->kind == 3)) fmt_size(z, sizeof z, x->size);
                 ui_icon(bad ? IC_WARN : x->folder || x->kind == 1 ? IC_FOLDER : x->kind == 2 ? IC_LINK : x->kind == 3 ? IC_DELETE : IC_DOC, 12, bad ? L.danger : L.muted);
-                bare_row(.width = BARE_GROW, .clip = true) text(x->path, L.font, L.text, false);
+                /* the name first: the end of a long path is what a person looks for */
+                const char *name = path_name(x->path);
+                char in[600];
+                snprintf(in, sizeof in, "%.*s", (int)(name - x->path), x->path);
+                bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER, .clip = true) {
+                    bare_row(.max_width = w * 0.45f, .clip = true) text(name, L.font, L.text, false);
+                    bare_row(.width = BARE_GROW, .clip = true) text(in, 12, L.muted, false);
+                }
                 if (w > 460) bare_row(.width = 74, .justify = BARE_END) text(z, 12, L.muted, false);
                 bare_row(.width = bad ? w * 0.4f : 130, .clip = true) text(what, 12, bad ? L.danger : x->action == 1 || x->action == 5 ? L.warn : L.muted, false);
             }
@@ -643,13 +657,16 @@ static void form_open(CopyMode m) {
 }
 
 /* The files that the user selected go into a new copy. */
-void ui_copy_new(int cmd, const wchar_t *const *paths, int n) {
+void ui_copy_new(int cmd, const wchar_t *const *paths, int n, const wchar_t *to) {
     form_open(cmd == UC_DISKS_CARD ? COPY_CARD : cmd == UC_DISKS_MIRROR ? COPY_MIRROR : COPY_COPY);
     for (int i = 0; i < n; i++) {
         char *s = u8(paths[i]);
         if (s) copy_ask_source(&S.a, s);
         free(s);
     }
+    char *target = to ? u8(to) : NULL;
+    if (target) copy_ask_target(&S.a, target);
+    free(target);
 #ifdef CONQUEROR_DEV_TOOLS
     if (dk_sample() && !n) { copy_ask_source(&S.a, "D:\\Photos"); copy_ask_source(&S.a, "D:\\Letters"); copy_ask_target(&S.a, "E:\\Backup"); S.more = disks_sample_has("more"); }
 #endif
@@ -788,7 +805,7 @@ static void form(float w, float most) {
         "Copies everything. The originals stay.",
         "Removes each original only after its copy is checked.",
         "Copies only new and changed files.",
-        "Makes the target the same as the source. Files that aren't in the source any more go to the " W_BIN ", after you see their list.",
+        "Keeps the copy the same as the source. Files that aren't in the source any more go to the " W_BIN ", after you see their list.",
         "Copies photos and videos into a folder for each date." };
     static const char *const check_note[COPY_CHECKS] = {
         "Reads each copy from the disk and compares it with the original. This takes about twice as long.",
@@ -824,6 +841,16 @@ static void form(float w, float most) {
                     if (shell_pick_folder(dir[0] ? dir : NULL, got, ADDR_MAX)) { char *s = u8(got); if (s) copy_ask_target(a, s); free(s); }
                 }
                 if (a->n_targets > 1) label("The source is read once for all of them.");
+            }
+            if (a->n_targets == 1 && a->n_sources == 1 && a->mode != COPY_CARD) {      /* the engine keeps the name of the source in the target */
+                const char *name = path_name(a->source[0]), *to = a->target[0];
+                size_t n = strlen(name), m = strlen(to);
+                char line[900];
+                bool sep = m && (to[m - 1] == '/' || to[m - 1] == 0x5C);
+                if (n && name != a->source[0] && name[n - 1] != 0x5C && name[n - 1] != '/') {
+                    snprintf(line, sizeof line, "The copy goes to %s%s%s.", to, sep ? "" : strchr(to, 0x5C) ? "\\" : "/", name);
+                    label(line);
+                }
             }
         }
         if (a->mode == COPY_CARD) small_field("cp_folders", "Folder for each date", a->folders, sizeof a->folders, "{yyyy}-{mm}-{dd}", 0);

@@ -708,6 +708,25 @@ static void set_mbr_type(const wchar_t *name, uint8_t type) {
     CloseHandle(h);
 }
 
+/* After a clone, the partition is larger than its NTFS. The new clusters come only from the empty end of the partition, so no file moves. */
+bool wd_grow_ntfs(int disk, uint64_t start, uint64_t length, uint32_t sector, WdErr *e) {
+    if (wd_fixture()) { fixture_note("grow %d %llu %llu", disk, start, length); return true; }
+    wchar_t name[64], fs[16] = L"";
+    if (!find_volume(disk, start, length, 10000, name, e)) return false;
+    for (int i = 0; i < 40 && _wcsicmp(fs, L"NTFS"); i++) {       /* the file system comes a little later than the volume */
+        if (i) Sleep(250);
+        if (!GetVolumeInformationW(name, NULL, 0, NULL, NULL, NULL, fs, 16)) fs[0] = 0;
+    }
+    if (_wcsicmp(fs, L"NTFS")) return wd_fail(e, "engine", "Windows didn't open the file system of the copy.");
+    HANDLE h = open_volume(name, GENERIC_READ | GENERIC_WRITE);
+    if (h == INVALID_HANDLE_VALUE) return fail_win(e, "The volume of the copy", GetLastError());
+    LONGLONG sectors = (LONGLONG)(length / (sector ? sector : 512));
+    bool ok = ioctl(h, FSCTL_EXTEND_VOLUME, &sectors, sizeof sectors, NULL, 0, NULL);
+    DWORD err = ok ? 0 : GetLastError();
+    CloseHandle(h);
+    return ok || fail_win(e, "The larger file system", err);
+}
+
 #define VOLUME_IS_OFFLINE CTL_CODE(IOCTL_VOLUME_BASE, 4, METHOD_BUFFERED, FILE_ANY_ACCESS)    /* ntddvol.h of the driver kit has it */
 
 /* A volume can be there without a "\\?\Volume{guid}\" name: Windows gives a removable disk without a table one volume for the full disk, and

@@ -9,6 +9,21 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-24, claude, Milestone 24, stage 2: safe transfers with a check of each file (branch `claude/disk-suite-61e1d0`)
+- Changed: `ConquerorDisk copy` (`disk/src/copy/`) copies, moves, mirrors and makes copies of camera cards, to one or more targets with one read
+  of the source. It works only through the file system. The protocol is `docs/notes/disks-copy-protocol.md`.
+- Changed: the page Copy of Disks (`src/ui_copies.c`, model `src/copy_jobs.c`), the commands `:disks copy`, `card`, `mirror`, `verify` and `copies`, and
+  "Copy with a check" in the right-click menu. `:disks mirror` and `:disks card` also take the target as their second word.
+- Changed: a move removes the source only after the check. A mirror puts the files that go into the Recycle Bin, with one Undo.
+- Changed: a safety review by an agent that did not write the code found 12 faults. All have a correction and a test (`disk/tests/copy_review.rs`).
+- Decision: Conqueror keeps each job in a folder, so a copy continues after a stop, a lost disk or a restart.
+- Checked: Windows, 98 of 98 tests. A real mirror in the app on test folders: all files are the same, only the listed files went to the Recycle Bin,
+  and Undo brought the files and the folder back. Captures of the sheets, the page and a hash check.
+- Checked: the copy tests passed on Linux in `/tmp` of the VM. The app was not built there: the root file system of the VM is read-only since a disk error.
+- Limit: on Linux, a drive that gets another device number after it was disconnected makes Continue end with "gone".
+- Open: no test with real FAT32 and exFAT sticks, a network share, ReFS, a disk that is removed or full, or a drive without a Recycle Bin. The copy
+  of files that a program uses (shadow copy) needs administrator rights and has no test.
+
 ## 2026-12-23, claude, Milestone 24, stage 1: facts, health, scans, speed and reports (branch `claude/disk-suite-61e1d0`)
 - Changed: the program `ConquerorDisk` (`disk/`, Rust) reads disks and file systems and writes to no disk. `ConquerorAdmin.exe` starts it with
   rights after a check of its SHA-256. The protocol is `docs/notes/disks-read-protocol.md`.

@@ -911,6 +911,26 @@ TEST(session_writer) {
     end();
 }
 
+/* After a clone, an NTFS that is smaller than its new partition grows. Other file systems, full partitions and a failed target stay as they are. */
+TEST(session_writer_grow) {
+    if (!begin()) return;
+    writer_files();
+    remove_file(L"disks.json.log");
+    put(L"write_apply.txt", "{\"event\":\"done\",\"targets\":[{\"path\":\"x\",\"parts\":["
+        "{\"from\":1,\"number\":1,\"start\":1048576,\"length\":1073741824,\"fs\":\"ntfs\",\"fs_size\":536870912},"
+        "{\"from\":2,\"number\":2,\"start\":1074790400,\"length\":1073741824,\"fs\":\"ntfs\",\"fs_size\":1073741312},"
+        "{\"from\":3,\"number\":3,\"start\":2148532224,\"length\":1073741824,\"fs\":\"fat32\",\"fs_size\":536870912},"
+        "{\"from\":4,\"number\":4,\"start\":3222274048,\"length\":1073741824,\"fs\":null,\"fs_size\":null}]}]}\n");
+    CHECK(has(ask(W_PLAN("1"), 1), "\"write\":1,") && has(ask(W_APPLY("2", "1"), 2), "\"event\":\"done\",\"id\":2,"));
+    CHECK(!strcmp(text_file(L"disks.json.log"), "grow 908 1048576 1073741824\n"));
+    put(L"write_apply.txt", "{\"event\":\"done\",\"targets\":[{\"path\":\"x\",\"failed\":{\"code\":\"io\",\"message\":\"m\"}}]}\n");
+    remove_file(L"disks.json.log");
+    CHECK(has(ask(W_PLAN("3"), 3), "\"write\":2,") && has(ask(W_APPLY("4", "2"), 4), "\"event\":\"done\",\"id\":4,"));
+    const char *log = text_file(L"disks.json.log");
+    CHECK(!log || !strstr(log, "grow"));
+    end();
+}
+
 /* Pause and resume go to the program, a stop closes its input, and nothing else touches a disk while it works. */
 TEST(session_writer_work) {
     if (!begin()) return;
@@ -1644,6 +1664,7 @@ int wmain(int argc, wchar_t **argv) {
         RUN(session_shadow);
         RUN(session_vdisk);
         RUN(session_writer);
+        RUN(session_writer_grow);
         RUN(session_writer_work);
         RUN(session_writer_rules);
         RUN(session_native);

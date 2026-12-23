@@ -120,7 +120,8 @@ A **snapshot** is a shadow copy (Volume Shadow Copy Service). Do not write "shad
 | Where | Text |
 | --- | --- |
 | Kinds | `Copy`: `Copies everything. The originals stay.` · `Move` · `Only changes` · `Mirror` · `Camera card` |
-| Mirror | `Makes the target the same as the source. Files that aren't in the source any more go to the Recycle Bin, after you see their list.` |
+| Mirror | `Keeps the copy the same as the source. Files that aren't in the source any more go to the Recycle Bin, after you see their list.` |
+| To, one source | `The copy goes to {target}\{name}.` |
 | Check | `Read the copy again`: `Reads each copy from the disk and compares it with the original. This takes about twice as long.` · `During the copy` · `No check` |
 | Files with the same name | `Skip` · `Keep the newer one` · `Replace if different` · `Replace` · `Keep both` |
 | More options | `Save a file with all hashes next to the copy` · `Keep damaged files, with zeros in the parts that can't be read` · `Copy the owner and the permissions too` · `Eject the target drive when the copy finishes` |
@@ -148,6 +149,24 @@ Write "hash", not "checksum" or "digest", for the value of a file. The partition
 
 Say "image" for a file with the content of a disk, and "virtual disk" for a VHD or VHDX that Windows or a virtual PC uses. Say "attach" and "detach", not "mount".
 Say "snapshot", not "shadow copy".
+
+## Clone, restore and compare
+
+| Place | Text |
+|---|---|
+| Titles | Clone a disk, Clone a partition, Restore an image, Restore a partition, Compare disks |
+| Groups | From, To, With (a comparison), Partitions, Place (one partition) |
+| A disk that can't be the target | This PC runs from it · Read-only · Too small · Another sector size · It has no serial number · It has no partition table · Couldn't read this disk |
+| Sizes | Drag the edge of a partition to change its size. |
+| Logical partitions | This disk has logical partitions, so all partitions keep their place and size. |
+| Options | Read the target again and check it at the end · New IDs, so both disks can stay connected · Include empty space, for a later recovery of deleted files · Erase the empty space of the target, so no old files stay there · Go on when a part can't be read |
+| Before the start | {n} to write. · {n} checks passed · This can't start. Correct what is below, then check again. |
+| The word | As in M23: the end of the serial number, or the model. One field for each target. |
+| In work | Cloning, Restoring, Comparing, Checking, Paused, Stopping |
+| The end | Cloned and checked. {n} written. · Cloned to {n} disks. · Both are the same. · They're different in {n}. |
+| After a stop | Stopped. The target isn't complete. The button `Continue` writes only what is missing. |
+
+Say "the target", not "the destination disk". Say "New IDs", not "GUIDs" or "signature". A clone shows `Experimental` until it has a test with real disks.
 
 ## The log of disk jobs
 

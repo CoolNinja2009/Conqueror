@@ -199,6 +199,7 @@ bool wd_resize_range(WdDisk *d, const WdId *want, const WdPartRef *p, uint64_t *
 bool wd_resize(WdDisk *d, const WdId *want, const WdPartRef *p, uint64_t size, WdErr *e);
 /* A new empty table in the place of all that the disk has. now: the new identity. */
 bool wd_erase(WdDisk *d, const WdId *want, DiskStyle style, WdId *now, WdErr *e);
+bool wd_grow_ntfs(int disk, uint64_t start, uint64_t length, uint32_t sector, WdErr *e);       /* the NTFS of a new copy gets all of its partition */
 void wd_wake_volumes(int disk);                                       /* volumes of the disk that are offline come online. No write */
 bool wd_setup(WdDisk *d, const WdId *want, DiskStyle style, const char *fs, const char *label, WdProgress fn, void *user, WdErr *e);
 

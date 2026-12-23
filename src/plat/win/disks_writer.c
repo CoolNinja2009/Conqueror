@@ -442,6 +442,31 @@ static void release_one(void *user, const wchar_t *name) {
     if (!locked) { WdErr e = { 0 }; if (!wd_release_volume(wd_volume_number(name), f->disk, &e)) f->e = e; }
 }
 
+/* An NTFS that came to a larger partition gets all of it. The copy is complete without this, so a failure is only a warning. */
+static void grow_all(const Plan *p, const Relay *r) {
+    JsonNode *o = r->last.line ? json_parse(r->last.line, strlen(r->last.line)) : NULL;
+    const JsonNode *t = json_get(o, "targets");
+    int i = 0;
+    for (t = t ? t->child : NULL; t && i < p->n; t = t->next, i++) {
+        const JsonNode *q = json_get(t, "parts");
+        for (q = q ? q->child : NULL; q; q = q->next) {
+            const char *fs = json_get_str(q, "fs");
+            uint64_t start = 0, length = 0, size = 0;
+            WdErr e = { 0 };
+            if (!fs || _stricmp(fs, "ntfs") || !whole(q, "start", &start) || !whole(q, "length", &length) || !whole(q, "fs_size", &size)) continue;
+            if (!start || size + 1048576 > length || wd_grow_ntfs(p->target[i].id.number, start, length, p->target[i].id.sector, &e)) continue;
+            WdBuf b = { 0 };
+            char m[600];
+            snprintf(m, sizeof m, "The copy is complete, but a partition doesn't use all of its space yet. Use Resize to give it the space. %s", e.text);
+            wd_put(&b, "{\"event\":\"row\",\"id\":%d,\"warning\":", r->id);
+            wd_str(&b, m, 600);
+            wd_put(&b, "}");
+            W.emit(&b);
+        }
+    }
+    json_free(o);
+}
+
 static bool run_apply(const Job *j, WdBuf *out, WdErr *e) {
     Plan *p = W.plan;
     if (!p || !p->number || p->number != j->plan) return wd_fail(e, "protocol", "The plan isn't the newest plan, or it was used.");
@@ -486,6 +511,7 @@ static bool run_apply(const Job *j, WdBuf *out, WdErr *e) {
         ok = run(line.s, true, lock, relay, &r, &code, e);
         SetThreadExecutionState(ES_CONTINUOUS);
         for (int i = 0; ok && i < p->n; i++) wd_wake_volumes(p->target[i].id.number);
+        if (ok && r.last.good && !code && !r.last.error.code) grow_all(p, &r);
         if (ok && r.last.error.code) { *e = r.last.error; ok = false; }
         else if (ok && r.stopped) wd_put(out, "{\"id\":%d,\"event\":\"stopped\"}", j->id);
         else if (ok && r.last.good && !code) wd_put(out, "{\"event\":\"done\",\"id\":%d,\"seconds\":%llu,\"result\":%s}", j->id, (unsigned long long)((plat_ticks_ms() - t0) / 1000), r.last.line);

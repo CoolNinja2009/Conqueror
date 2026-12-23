@@ -639,9 +639,9 @@ static const CmdDef table[] = {
     { UC_DISKS_COPY, "disks", "copy", "Copy with a check\xE2\x80\xA6",
       "Copies files and folders, then reads each copy again and compares it with the original.", "", IC_COPY, 0, { { "items", CMD_ARG_PATH, true, true, NULL } }, 1 },
     { UC_DISKS_CARD, "disks", "card", "Copy a camera card\xE2\x80\xA6",
-      "Copies photos and videos into a folder for each date, with a check of each file.", "", 0xE722 /* Camera */, 0, { FOLDER_OPT("folder") }, 1 },
+      "Copies photos and videos into a folder for each date, with a check of each file.", "", 0xE722 /* Camera */, 0, { FOLDER_OPT("folder"), FOLDER_OPT("to") }, 2 },
     { UC_DISKS_MIRROR, "disks", "mirror", "Mirror a folder\xE2\x80\xA6",
-      "Makes a folder on another drive the same as this one. You see each file that goes first.", "", IC_REFRESH, 0, { FOLDER_OPT("folder") }, 1 },
+      "Makes a folder on another drive the same as this one. You see each file that goes first.", "", IC_REFRESH, 0, { FOLDER_OPT("folder"), FOLDER_OPT("to") }, 2 },
     { UC_DISKS_VERIFY, "disks", "verify", "Check with a hash file\xE2\x80\xA6",
       "Compares files with the hashes that were saved for them.", "", IC_CHECK, 0, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
     { UC_DISKS_HASHES, "disks", "hashes", "Make a hash file\xE2\x80\xA6",
@@ -1329,7 +1329,11 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         else if (id == UC_DISKS_COPY) items_get(&it, t, paths, n, argv, argc, 0);
         else if ((id == UC_DISKS_MIRROR || (paths && n) || argc) && one_folder(t, paths, n, argv, argc, folder)) { it.list = one; it.n = 1; }
         if (it.n && rpath_is_remote(it.list[0])) { app_toast("Copy these files to this PC first."); ok = false; }
-        else ui_copy_new((int)id, it.list, it.n);
+        else {
+            static wchar_t to[ADDR_MAX];
+            bool target = id != UC_DISKS_COPY && !(paths && n) && argc > 1 && full_path(t, argv[1], to, ADDR_MAX);
+            ui_copy_new((int)id, it.list, it.n, target ? to : NULL);
+        }
         if (it.list != one) items_free(&it);
         break;
     }

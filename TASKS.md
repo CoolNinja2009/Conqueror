@@ -985,7 +985,7 @@ numbered features in nine stages. The work starts when Milestone 23 is in master
 - [x] Administrator rights for speed (owner request, 2026-12-23): one question for the full session, never when the view opens, and the
   slower way without rights (section 1 of the plan). Stage 1 uses it first.
 - [x] Stage 1: facts, health, scans, speed and reports (reads only). Open: the reads with rights on real disks (HANDOFF.md)
-- [ ] Stage 2: safe transfers with a check of each file
+- [x] Stage 2: safe transfers with a check of each file. Open: real sticks, network drives, a full or lost disk (HANDOFF.md), and Linux after the VM is repaired
 - [ ] Stage 3: clones, images, virtual disks and the first rescue stick
 - [ ] Stage 4: partition work (cut, move, copy), the list of planned changes, care
 - [ ] Stage 5: erase and start media

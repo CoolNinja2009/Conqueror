@@ -630,7 +630,8 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
                 continue;
             }
             What::Folder => folders += 1,
-            _ => files += 1,
+            // a file that nothing writes is not work
+            _ => files += u64::from(i.dest.iter().any(|d| d.action.writes())),
         }
         if i.dest.iter().any(|d| d.action.writes()) {
             bytes += i.size;
