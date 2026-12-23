@@ -623,6 +623,8 @@ static const CmdDef table[] = {
       "Shows when the partitions of a disk changed, and saves the layout.", "", IC_HISTORY, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_LOG, "disks", "log", "Log of disk jobs",
       "Shows each change that Conqueror made to a disk, with its steps and its end.", "", IC_HISTORY, 0, { { 0 } }, 0 },
+    { UC_DISKS_PLANNED, "disks", "planned", "Planned disk changes",
+      "Shows the changes that wait in the list of a disk, with the disk after each of them. It starts none.", "", IC_LIST, 0, { { 0 } }, 0 },
     { UC_DISKS_GUIDE, "disks", "guide", "Guide for a disk",
       "Shows the steps to move to a new SSD, to save a failing disk, to make space or to sell the PC.", "", IC_INFO, 0, { { "guide", CMD_ARG_CHOICE, false, false, guide_choices } }, 1 },
 
@@ -1317,7 +1319,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_DISKS_SETUP: case UC_DISKS_SPACE: case UC_DISKS_CLONE: case UC_DISKS_CLONE_PART: case UC_DISKS_COMPARE: case UC_DISKS_IMAGE: case UC_DISKS_RESTORE: case UC_DISKS_HEALTH:
     case UC_DISKS_CONTINUE: case UC_DISKS_TOOLS: case UC_DISKS_FACTS: case UC_DISKS_TABLE: case UC_DISKS_BOOT: case UC_DISKS_SECTORS: case UC_DISKS_MAP:
     case UC_DISKS_SECTOR: case UC_DISKS_POOLS: case UC_DISKS_PROGRAMS: case UC_DISKS_LARGEST: case UC_DISKS_CLEAN: case UC_DISKS_SCAN: case UC_DISKS_SPEED:
-    case UC_DISKS_VALUES: case UC_DISKS_SELFTEST: case UC_DISKS_CHECK: case UC_DISKS_EVENTS: case UC_DISKS_REPORT: case UC_DISKS_HISTORY: case UC_DISKS_LOG: case UC_DISKS_COPIES: case UC_DISKS_IMAGES: {
+    case UC_DISKS_VALUES: case UC_DISKS_SELFTEST: case UC_DISKS_CHECK: case UC_DISKS_EVENTS: case UC_DISKS_REPORT: case UC_DISKS_HISTORY: case UC_DISKS_LOG: case UC_DISKS_PLANNED: case UC_DISKS_COPIES: case UC_DISKS_IMAGES: {
         char drive[ADDR_MAX * 3] = "";
         if (paths && n == 1) u8_from_w(drive, sizeof drive, paths[0], -1);
         else if (argc > 0) snprintf(drive, sizeof drive, "%s", argv[0]);

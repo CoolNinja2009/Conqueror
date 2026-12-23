@@ -85,7 +85,7 @@ static struct {
     uint32_t tab, nav;         /* the tab of the view; it closes when the tab goes or navigates */
     DiskList *list;            /* the newest list, NULL before the first read ends or after an error */
     Row *row;                  /* one for each disk of the list */
-    uint32_t err, revision;
+    uint32_t err, revision, serial;
     bool read, again;          /* read: a result came. again: read one more time */
     double read_at;
     bool left_on, can;         /* an unfinished job; the engine is there */
@@ -157,6 +157,7 @@ bool dk_sample(void) {
 }
 
 const DiskList *dk_list(void) { return U.list; }
+uint32_t dk_list_serial(void) { return U.serial; }
 static const DiskInfo *disk_now(void) { return U.list && U.d >= 0 && U.d < U.list->count ? &U.list->disks[U.d] : NULL; }
 static const DiskSeg *seg_now(void) {
     if (!disk_now() || !U.row || U.s < 0 || U.s >= U.row[U.d].n) return NULL;
@@ -252,6 +253,41 @@ static void rows_free(void) {
 
 static void want_apply(void);
 
+/* The disk with planned changes shows as it is after the last of them, on the page Disks only. All other pages work with the real disk. */
+static struct { DiskInfo was, *copy; int at; bool on; } O;
+
+static void row_again(int i) {
+    if (!U.row) return;
+    free(U.row[i].seg);
+    U.row[i].w = 0;
+    U.row[i].seg = disk_segments(&U.list->disks[i], 1000, 10, SEG_GAP, &U.row[i].n);
+}
+static void overlay(bool on) {
+    const DiskSeg *g = seg_now();
+    uint64_t start = g ? g->start : 0;
+    int at = O.on ? O.at : -1;
+    if (O.on) {
+        U.list->disks[O.at] = O.was;
+        disk_info_free(O.copy);
+        O.copy = NULL;
+        O.on = false;
+    }
+    for (int i = 0; on && U.list && U.page == DK_DISKS && dk_planned()->n && !dk_planned_runs() && i < U.list->count; i++) {
+        if (!disk_queue_is(dk_planned(), &U.list->disks[i]) || !(O.copy = disk_info_copy(disk_queue_last(dk_planned())))) continue;
+        O.was = U.list->disks[i];
+        O.copy->health = O.was.health;
+        U.list->disks[i] = *O.copy;
+        O.at = at = i;
+        O.on = true;
+        break;
+    }
+    if (at < 0) return;
+    row_again(at);
+    if (at == U.d && U.row) { U.s = 0; for (int k = 0; k < U.row[at].n; k++) if (U.row[at].seg[k].start <= start) U.s = k; }
+}
+void dk_planned_changed(void) { overlay(true); }
+static bool planned(const DiskInfo *d) { return d && disk_queue_is(dk_planned(), d); }
+
 /* Takes the result of the worker. The selection stays on the same partition. */
 static void read_take(void) {
     if (!R.thread) return;
@@ -270,9 +306,11 @@ static void read_take(void) {
     const DiskSeg *g = seg_now();
     uint64_t start = g ? g->start : 0;
     int d = old ? disk_find(R.list, old) : -1;
+    overlay(false);
     rows_free();
     list_free(U.list);
     U.list = R.list;
+    U.serial++;
     R.list = NULL;
     U.err = R.err;
     U.left_on = R.left_on;
@@ -289,6 +327,8 @@ static void read_take(void) {
     else if (U.row) for (int i = 1; i < U.row[0].n; i++) {   /* at the start: the largest part of the first disk */
         if (U.row[0].seg[i].length > U.row[0].seg[U.s].length) U.s = i;
     }
+    dk_planned_check(U.list);
+    overlay(true);
     if (U.menu) U.menu = false;
     want_apply();
 }
@@ -391,7 +431,7 @@ bool dk_can_write(const DiskInfo *d, char *why, size_t cap) {
     why[0] = 0;
     if (left_unknown()) snprintf(why, cap, "A disk job didn't finish, and its disk isn't known. So no disk can change now.");
     else if (is_left(d)) snprintf(why, cap, "A job on this disk didn't finish. Continue it first.");
-    else if (S.open) snprintf(why, cap, "Another disk job is running. Wait until it finishes.");
+    else if (S.open || dk_planned_runs()) snprintf(why, cap, "Another disk job is running. Wait until it finishes.");
     else return !in_use(d, why, cap);
     return false;
 }
@@ -407,7 +447,8 @@ static bool can(const DiskInfo *d, const DiskSeg *g, DiskOp op, char *why, size_
     if (w == DISK_CAN && !U.can) { no_engine_text(why, cap); return false; }
     why_text(w, d, g ? g->part : NULL, op, why, cap);
     if (w != DISK_CAN) return false;
-    if (S.open || dk_clone_runs()) { snprintf(why, cap, "Another disk job is running. Wait until it finishes."); return false; }
+    if (S.open || dk_clone_runs() || dk_planned_runs()) { snprintf(why, cap, "Another disk job is running. Wait until it finishes."); return false; }
+    if (planned(d) && !disk_queue_takes(op)) { snprintf(why, cap, "This disk has planned changes. Run them or clear the list first."); return false; }
     return !in_use(d, why, cap);
 }
 
@@ -457,7 +498,8 @@ static bool act_can(const ActDef *a, const DiskInfo *d, const DiskSeg *g, char *
     if (a->op == OP_OPEN) { if (g && g->part && g->part->locked) snprintf(why, cap, "This drive is locked. Unlock it first."); return !why[0]; }
     if (a->op == OP_HEALTH || a->op == OP_FACTS) return true;
     if (a->op == OP_COMPARE || a->op == OP_CLONE_PART) {
-        if (S.open || dk_clone_runs()) snprintf(why, cap, "Another disk job is running. Wait until it finishes.");
+        if (S.open || dk_clone_runs() || dk_planned_runs()) snprintf(why, cap, "Another disk job is running. Wait until it finishes.");
+        else if (planned(d)) snprintf(why, cap, "This disk has planned changes. Run them or clear the list first.");
         else if (d->error) snprintf(why, cap, "Couldn't read this disk (" W_ERR_TEXT ").", W_ERR_ARG(d->error));
         return !why[0];
     }
@@ -993,7 +1035,7 @@ static void done_text(char *out, size_t cap) {
 
 /* running: the job wrote already, so a text must not promise that nothing changed. The target of a clone is empty from its start on. */
 static const char *known_check(const char *id);
-static const char *code_text(const char *code, const char *check, bool running) {
+const char *dk_code_text(const char *code, const char *check, bool running) {
     if (known_check(check)) {                       /* refused before the first change, also when the job ran already */
         static char out[sizeof S.end];
         snprintf(out, sizeof out, "%s Nothing changed.", known_check(check));
@@ -1044,7 +1086,7 @@ static void job_frame(void) {
         read_start();
         S.quit_after = S.ask = false;
         if (S.step == STEP_RUN) roots_done(false);
-        end_with(false, code_text(S.v.code, S.v.check, S.step == STEP_RUN));
+        end_with(false, dk_code_text(S.v.code, S.v.check, S.step == STEP_RUN));
     } else if (S.step == STEP_PLAN && st == DISK_JOB_PLANNED) {
         if (S.op == DISK_OP_RESIZE && S.v.max) {   /* the engine knows the limits better */
             S.lo = S.v.min;
@@ -1425,7 +1467,7 @@ static bool choose_body(void) {   /* true: Enter in a field, as Continue */
 }
 
 /* Continue of the step Choose. */
-static void choose_next(void) {
+static void choose_next(bool later) {      /* later: into the list of planned changes */
     const char *e = NULL;
     char b[260];
     const DiskPartInfo *p = part_of(S.part);
@@ -1448,6 +1490,14 @@ static void choose_next(void) {
     else if (S.op == DISK_OP_BACKUP && (!S.image[0] || strpbrk(S.image, "\\/:*?\"<>|"))) e = "Enter a name for the image.";
     if (S.op == DISK_OP_RESTORE && !S.file[0]) e = "Choose an image.";
     if (e) { snprintf(S.error, sizeof S.error, "%s", e); return; }
+    if (later) {
+        DiskRequest r;
+        request(&r);
+        if (dk_planned()->n >= DISK_QUEUE_MAX) snprintf(S.error, sizeof S.error, "The list is full. Run it first.");
+        else if (!dk_planned_add(&r)) snprintf(S.error, sizeof S.error, "This change isn't possible here.");
+        else sheet_close();
+        return;
+    }
     plan_start();
 }
 static bool choose_ready(void) {
@@ -1516,7 +1566,7 @@ static const char *known_check(const char *id) {
 }
 
 /* The text of a check. false: an id that the view does not know, so *out has the text of the engine. */
-static bool check_text(const DiskCheck *c, const char **out) {
+bool dk_check_text(const DiskCheck *c, const char **out) {
     *out = known_check(c->id);
     if (*out) return true;
     *out = c->detail && c->detail[0] ? c->detail : c->id;
@@ -1744,7 +1794,7 @@ static void confirm_body(void) {
         const DiskCheck *c = &S.v.checks[i];
         const char *s;
         if (c->status == DISK_CHECK_OK) continue;
-        check_text(c, &s);
+        dk_check_text(c, &s);
         bare_row(.width = BARE_GROW, .gap = 9, .align = BARE_START) {
             bare_row(.pad = { 3, 0, 0, 0 }) ui_icon(IC_WARN, 13, c->status == DISK_CHECK_FAIL ? L.danger : L.warn);
             bare_row(.width = BARE_GROW) para(s, L.text);
@@ -1865,7 +1915,8 @@ static void op_sheet(bool esc) {
         else { sheet_close(); return; }
         return;
     }
-    bool next = false, back = false, cancel = false, start = false, again = false;
+    bool next = false, later = false, back = false, cancel = false, start = false, again = false;
+    bool only = planned(S.disk), list = disk_queue_takes(S.op) && (only || !dk_planned()->n);      /* one list, for one disk */
     SHEET("dk_sheet", title, 600) {
         bare_row(.width = BARE_GROW, .gap = 11, .align = BARE_CENTER) {
             ui_icon(glyph, 18, S.op == DISK_OP_DELETE ? L.danger : L.accent);
@@ -1916,8 +1967,8 @@ static void op_sheet(bool esc) {
             switch (S.step) {
             case STEP_CHOOSE: {
                 if (ui_button(BARE_ID("dk_cancel"), 0, "Cancel", true, false).clicked) cancel = true;
-                BareState n = ui_button(BARE_ID("dk_next"), 0, "Continue", choose_ready(), true);
-                if (n.clicked && armed) next = true;
+                if (list && ui_button(BARE_ID("dk_later"), 0, "Add to list", choose_ready(), only).clicked && armed) next = later = true;
+                if (!only && ui_button(BARE_ID("dk_next"), 0, "Continue", choose_ready(), true).clicked && armed) next = true;
                 break;
             }
             case STEP_PLAN: if (ui_button(BARE_ID("dk_cancel"), 0, "Cancel", true, false).clicked) cancel = true; break;
@@ -1940,7 +1991,7 @@ static void op_sheet(bool esc) {
     else if (back) set_step(STEP_CHOOSE);
     else if (again) plan_start();
     else if (start) apply();
-    else if (next && S.step == STEP_CHOOSE && armed && choose_ready()) choose_next();
+    else if (next && S.step == STEP_CHOOSE && armed && choose_ready()) choose_next(later || only);
 }
 
 /* ---- the menu ---------------------------------------------------------------------------------------------------------- */
@@ -2019,12 +2070,13 @@ void ui_disks_sheet(void) {
     if (S.open && !S.hidden) { op_sheet(esc); return; }
     if (dk_tool_open()) { dk_tool_sheet(esc); return; }
     if (dk_clone_open()) { dk_clone_sheet(esc); return; }
+    if (dk_planned_open()) { dk_planned_sheet(esc); return; }
     if (dk_guide_open()) { dk_guide_sheet(esc); return; }
     if (dk_image_open()) { dk_image_sheet(esc); return; }
     if (dk_copy_open()) { dk_copy_sheet(esc); return; }
     if (U.menu) { if (ui_disks_shown()) menu_sheet(esc); else U.menu = false; }
 }
-bool ui_disks_sheet_open(void) { return U.menu || dk_tool_open() || dk_copy_open() || dk_image_open() || dk_clone_open() || dk_guide_open() || (S.open && (!S.hidden || S.ask)); }
+bool ui_disks_sheet_open(void) { return U.menu || dk_tool_open() || dk_copy_open() || dk_image_open() || dk_clone_open() || dk_guide_open() || dk_planned_open() || (S.open && (!S.hidden || S.ask)); }
 
 /* ---- the view ------------------------------------------------------------------------------------------------------------ */
 
@@ -2036,6 +2088,7 @@ static void close_view(void) {
 void dk_page(DkPage page) {
     U.page = page;
     U.menu = false;
+    overlay(true);
 }
 
 DkPage dk_page_now(void) { return U.page; }
@@ -2066,16 +2119,20 @@ static void empty_text(uint32_t glyph, const char *title, const char *line) {
     }
 }
 
-static void notice(BareId id, uint32_t glyph, BareColor c, const char *s, const char *button, int cmd) {
+bool dk_notice(BareId id, uint32_t glyph, BareColor c, const char *s, const char *button) {
+    bool hit = false;
     bare_row(.pad = { 4, 10, 6, 10 }, .width = BARE_GROW)
         bare_row(.id = id, .width = BARE_GROW, .pad = { 8, 8, 8, 14 }, .gap = 11, .align = BARE_CENTER, .radius = L.liquid ? 14.0f : 4.0f, .color = alpha(c, L.dark ? 36 : 40),
                  .border = app.high_contrast ? 1.0f : 0, .border_color = c, .a11y = { .role = BARE_ROLE_GROUP, .label = s }) {
             ui_icon(glyph, 15, c);
             bare_row(.width = BARE_GROW) para(s, L.text);
-            if (button && ui_button(BARE_ID("dk_notice_go"), 0, button, true, false).clicked) {
-                if (cmd) ui_cmd(cmd, active_tab()); else S.hidden = false;
-            }
+            hit = button && ui_button(bare_id_index("dk_notice_go", (uint32_t)id), 0, button, true, false).clicked;
         }
+    return hit;
+}
+static void notice(BareId id, uint32_t glyph, BareColor c, const char *s, const char *button, int cmd) {
+    if (!dk_notice(id, glyph, c, s, button)) return;
+    if (cmd) ui_cmd(cmd, active_tab()); else S.hidden = false;
 }
 
 static float bar_height(void) { return L.compact ? 56.0f : 78.0f; }
@@ -2235,6 +2292,13 @@ static void body(void) {
             notice(BARE_ID("dk_left"), IC_WARN, L.warn, s, "Continue", UC_DISKS_CONTINUE);
         }
     }
+    if (dk_planned_runs()) dk_planned_card();
+    else if (dk_planned()->n && U.page == DK_DISKS) {
+        char s[300], n[160];
+        disk_name(dk_planned()->v[0].before, n, sizeof n);
+        snprintf(s, sizeof s, dk_planned()->n == 1 ? "%d change is planned for %s. Nothing changed yet." : "%d changes are planned for %s. Nothing changed yet.", dk_planned()->n, n);
+        notice(BARE_ID("dk_planned"), IC_LIST, L.accent, s, "Show the list", UC_DISKS_PLANNED);
+    }
     if (U.page == DK_IMAGES) { dk_images_page(w); return; }
     if (U.page == DK_COPY) { dk_copy_page(w); return; }      /* it needs no list of disks */
     if (U.page != DK_DISKS && U.read && U.list && U.list->count) {
@@ -2350,8 +2414,10 @@ static bool cmd_run(int cmd) {
     if (cmd == UC_DISKS_COPIES) { dk_page(DK_COPY); return true; }
     if (cmd == UC_DISKS_IMAGES) { dk_page(DK_IMAGES); return true; }
     if (cmd == UC_DISKS_IMAGE) { ui_image_cmd(cmd, NULL); return true; }
+    if (planned(disk_now()) && (cmd == UC_DISKS_CLONE_PART || cmd == UC_DISKS_COMPARE || cmd == UC_DISKS_CLONE)) { app_toast("This disk has planned changes. Run them or clear the list first."); return true; }
     if (dk_clone_cmd(cmd)) return true;
     if (dk_is_tool(cmd)) return dk_tool_cmd(cmd, U.want_file[0] ? U.want_file : NULL);
+    if (cmd == UC_DISKS_PLANNED) { dk_page(DK_DISKS); return dk_planned_show(); }
     if (cmd == UC_DISKS_CONTINUE) return sheet_open(DISK_OP_RESUME);
     for (int i = 0; i < countof(acts); i++) if (acts[i].cmd == cmd) return sheet_open((DiskOp)acts[i].op);
     return false;
@@ -2416,8 +2482,8 @@ void ui_disks_close(const Tab *t) { if (ui_disks_on(t)) close_view(); }
 bool ui_disks_shown(void) { return ui_disks_on(active_tab()); }
 
 /* A change is in work: the window must not close, and a drive must not go. */
-bool ui_disks_busy(void) { return job_runs() || dk_clone_runs(); }
-void ui_disks_window_close(void) { if (dk_clone_runs()) dk_clone_ask(); else S.ask = true; }
+bool ui_disks_busy(void) { return job_runs() || dk_clone_runs() || dk_planned_runs(); }
+void ui_disks_window_close(void) { if (dk_clone_runs()) dk_clone_ask(); else if (dk_planned_runs()) dk_planned_ask(); else S.ask = true; }
 
 void ui_disks_frame(void) {
     static bool started;
@@ -2426,6 +2492,7 @@ void ui_disks_frame(void) {
     dk_clone_frame();
     U.frame++;
     read_take();
+    dk_planned_frame();
     job_frame();
     dk_tool_frame();
     dk_health_frame(ui_disks_shown() && U.page == DK_HEALTH);
@@ -2440,7 +2507,7 @@ void ui_disks_frame(void) {
 #endif
         if (on) { app_toast("A disk job didn't finish."); app.toast_cmd = UC_DISKS; app.toast_cmd_label = "Show"; }
     }
-    if (U.again && !R.thread && !ui_disks_busy()) read_start();
+    if (U.again && !R.thread && !job_runs() && !dk_clone_runs() && !dk_planned_writes()) read_start();
     if (!U.open) return;
     Tab *t = app_tab_by_uid(U.tab);
     if (!t || t->nav != U.nav) { close_view(); if (S.open && S.step != STEP_RUN) sheet_close(); dk_tool_free(); return; }   /* the tab went, or it opened another folder */
@@ -2450,6 +2517,7 @@ void ui_disks_frame(void) {
 
 void ui_disks_quit(void) {
     ui_copies_quit();
+    dk_planned_quit();
     dk_clone_quit();                           /* before the snapshots of the images: it stops a clone at a safe place */
     ui_images_quit();
     if (S.job) disks_job_free(S.job, 30000);   /* a job in work stops at a safe place first */
@@ -2467,6 +2535,7 @@ void ui_disks_quit(void) {
         list_free(R.list);
         R.list = NULL;
     }
+    overlay(false);
     rows_free();
     list_free(U.list);
     memset(&U, 0, sizeof U);

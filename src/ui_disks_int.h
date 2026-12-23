@@ -7,6 +7,7 @@
 #include "disks.h"
 #include "disks_doc.h"
 #include "disks_hist.h"
+#include "disks_queue.h"
 #include "disks_read.h"
 #include "disk_images.h"
 
@@ -63,6 +64,11 @@ BareState dk_word_field(BareId id, const DiskInfo *d, char *typed, size_t cap);
 bool dk_start_button(BareId id, const char *s, bool danger, bool enabled);
 bool dk_root_of(const char *mount, wchar_t *out);                         /* "D:\\" of a mount. out: 300 */
 bool dk_can_write(const DiskInfo *d, char *why, size_t cap);           /* no other work of Conqueror needs this disk */
+uint32_t dk_list_serial(void);                                         /* goes up with each read of the disks that ended */
+const char *dk_code_text(const char *code, const char *check, bool running);   /* the text of an error of a disk job */
+bool dk_check_text(const DiskCheck *c, const char **out);
+bool dk_notice(BareId id, uint32_t glyph, BareColor c, const char *s, const char *button);     /* a strip above the list. True: a click on its button */
+void dk_planned_changed(void);                                         /* the list of planned changes is another one: the view shows it */
 void dk_tank(float f, const char *title, const char *line, const char *left);
 
 /* ---- ui_clone.c ---- */
@@ -77,6 +83,21 @@ void dk_clone_ask(void);                           /* the window closes during a
 void dk_clone_card(void);                          /* the job in work, above each page */
 void dk_clone_frame(void);
 void dk_clone_quit(void);
+
+/* ---- ui_disks_list.c: the planned changes ---- */
+
+const DiskQueue *dk_planned(void);
+bool dk_planned_add(const DiskRequest *r);
+bool dk_planned_show(void);                        /* opens the sheet. False: the list is empty */
+void dk_planned_check(const DiskList *l);          /* the real disks: a list that does not fit any more goes away */
+void dk_planned_sheet(bool esc);
+bool dk_planned_open(void);
+bool dk_planned_runs(void);
+bool dk_planned_writes(void);                      /* a change is in work, not only a read between two of them */
+void dk_planned_card(void);
+void dk_planned_ask(void);                         /* the window closes during the run */
+void dk_planned_frame(void);
+void dk_planned_quit(void);
 
 /* ---- ui_disks_guide.c ---- */
 
