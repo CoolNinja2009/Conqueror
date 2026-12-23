@@ -57,6 +57,9 @@ build of BtbN FFmpeg-Builds at a fixed release and checks its SHA-256 (see `cmak
 The build copies `libmpv-2.dll` from `SPLORER_LIBMPV_DIR` (default `../libmpv`, the build of shinchiro). Without
 the file, the player is not installed.
 
+In a Git worktree, the folders next to the checkout are not there. Give their paths, or the setup program has no player and no cleaner,
+and no error tells you: `-DBARE_DIR=<path> -DSPLORER_LIBMPV_DIR=<path> -DSPLORER_RAVAGER_DIR=<path>`. The build folder keeps them.
+
 ## VLC
 
 To ship LibVLC with the app, configure with `-DSPLORER_VLC_RUNTIME=<the folder from vlc-3.0.x-win64.zip>`. Its
