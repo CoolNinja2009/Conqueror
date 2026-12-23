@@ -17,7 +17,7 @@
 static struct {
     struct { uint32_t uid, nav; } seen[2];   /* the page of each pane in the last frame: a new one is an open of Home */
     uint32_t all_uid, all_nav;  /* this page shows all rows, also when the setting is off */
-    int focus;                  /* 1: the keys go to the first row when it is there; 2: it was drawn */
+    int focus;                  /* more than 0: :repos waits for the first row to be drawn, then gives it the keys */
     double asked_at;            /* :repos asked for the list and no row came yet */
 } H;
 
@@ -133,8 +133,9 @@ void ui_repos_home(Tab *t, float w) {
         }
     }
     if (H.focus) {
-        if (H.focus == 2) ui_nav_enter(NAV_PAGE + (int)ui_pane, BARE_IDI("repo", 100u * ui_pane));
-        H.focus = H.focus == 1 ? 2 : 0;
+        /* A new row has no size in its first frame, and the keys know it one frame after it has one. */
+        if (H.focus == 3) ui_nav_enter(NAV_PAGE + (int)ui_pane, BARE_IDI("repo", 100u * ui_pane));
+        H.focus = H.focus < 3 ? H.focus + 1 : 0;
         bare_wake();
     }
 }

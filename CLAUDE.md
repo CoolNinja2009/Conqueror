@@ -500,6 +500,7 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 - `docs/notes/product-voice.md`: the voice rules and the term list for all text that a user reads.
 - `docs/notes/features.md`, `build.md`, `testing.md`: the feature detail, the build options and the test procedures that README.md refers to.
 - `docs/notes/*-wording.md`: the UI words of each area.
+- `docs/notes/m23-test-report.md`: the test matrix of Repositories, the Library, the photo columns, document search and Games, with the open points.
 - `docs/notes/`: technical notes (for example `schema.md`, `commands.md`, `transfer-engine.md`, `rules.md`).
 - `docs/agents/`: the instructions for each assistant. `docs/agents/claude-models.md` tells how Claude divides
   work between Opus and Sonnet (and Fable, for difficult design).

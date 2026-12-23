@@ -26,6 +26,10 @@ typedef struct LibVideoName {
 /* Reads a video name. False when the file is not for the library: a sample, a trailer or an extra. */
 bool libname_video(const char *rel, LibVideoName *out);
 
+/* One line for a card: "Paper Moons (2021)" or "Tidewater S01E02". A clip or an extra gives the name of its file without the
+ * extension. path can be a full path. */
+void libname_label(const char *path, char *out, int cap);
+
 typedef struct LibSongName {
     char title[LIBNAME_MAX];     /* never empty */
     char artist[LIBNAME_MAX];    /* empty: not known */
