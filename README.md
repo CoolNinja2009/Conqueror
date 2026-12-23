@@ -10,7 +10,7 @@ Conqueror also runs on [Linux](#linux). [PRODUCT_SPEC.md](PRODUCT_SPEC.md) gives
 
 You switch the appearance in the More menu of the dock, or with `:appearance`.
 
-- **Liquid** (the default) has glass on the parts that float or navigate. Home is a dashboard.
+- **Liquid** (the default) has glass on the parts that float, and liquid in the glass shows how full the drive is. Home is a dashboard.
 - **Normal** uses the layout of Windows 11 File Explorer.
 - **Nexus** has a dark workspace, a storage gauge, folder tiles, file cards and an Inspect pane.
 
