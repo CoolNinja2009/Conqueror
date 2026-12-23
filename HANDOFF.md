@@ -9,6 +9,25 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-23, claude, Milestone 23: the Windows disk manager, its reviews and the first test with rights (branch `disk-manager`)
+- Changed: the Disks view (`src/ui_disks.c`), the session with `ConquerorAdmin.exe` (`src/plat/win/disks*.c`), the engines `partmove.exe` and
+  `ssdclone.exe` with 17 patches (`cmake/patches/disk-manage/`), and `tools/test_disks.ps1`. Two safety reviews gave corrections and tests.
+- After the merge of master, Disks is a tool of one tab. Captures show it in its tab, not in a new tab, and again after Ctrl+Tab and Ctrl+W.
+- The first run of `tools/test_disks.ps1` as an administrator used only virtual disks: 62 checks, 16 failed. All 16 have one cause. For a
+  blank disk, `IOCTL_DISK_GET_DRIVE_LAYOUT_EX` says MBR with no partition and no signature, and the helper then refused each operation as
+  "another disk". Nothing was written. The disk is now `DISK_BLANK`, with tests that use the exact answer of Windows.
+- The 12 checks for the disk of the running Windows passed: the helper refused each request.
+- `diskpart` took about 37 seconds to detach one disk. The script now uses `virtdisk.dll`, and `diskpart` only when that fails.
+- `arctools` failed two times in parallel runs. The cause of these two is not proved: the error code was not in the output. A file that
+  another program holds gives the same failure, so `arc_zip_set_comment` now waits up to 2 seconds. A new test holds the file for 400 ms.
+- `storescan` failed on Linux: no program can set the date on which a file came to a Linux disk. The test now knows this.
+- Checked: Windows, 89 of 89 tests. Linux VM: `edfixture` has no fixture there and `clean_run` is skipped, as before. `edsyntax` failed one
+  time in the parallel run and passed 3 of 3 times after it. `linux_disks` failed one time because of a mount of another test. Its test is
+  corrected and passes next to `instant`.
+- Open: the second run with rights. Until it passes, format, setup, create, delete, resize, move, clone, backup and restore have no test
+  on a disk of Windows. After it: a USB stick, then a real hard disk. Do not merge this branch before the second run passes.
+- Open: `ConquerorAdmin.exe` can be replaced in a per-user installation (plan, section 11).
+
 ## 2026-12-23, claude, Crash on Home after a folder with groups (branch `disk-manager`)
 - Cause: `close_listing` (`src/tabs.c`) removed the list of a tab but not its view (groups, filter, order). Home makes no new view,
   so `tab_count` gave the old count and `tab_at` gave NULL. `ui_cmd_context` and the right-click menu then read address 0x20.
