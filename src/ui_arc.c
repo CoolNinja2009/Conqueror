@@ -2533,6 +2533,9 @@ static void tip_overlay(void) {
     float w = 320, x = TIP.r.x, y = TIP.r.y + TIP.r.h + 6;
     if (x + w > app.win.x - 8) x = app.win.x - 8 - w;
     if (x < 8) x = 8;
+    int lines = 1 + (int)(bare_text_width(TIP.text, &(BareTextStyle){ .font = app.font, .size = 12.5f }) / (w - 40));
+    float h = 22 + 17.0f * (float)lines;
+    if (y + h > app.win.y - 6 && TIP.r.y - 6 - h > 6) y = TIP.r.y - 6 - h;   /* no room below: above the control */
     bare_column(.id = BARE_ID("arc_tip"), .position = BARE_ABSOLUTE, .x = x, .y = y, .width = w, .padding = 10,
                 .radius = L.liquid ? 10.0f : 4.0f, .color = L.liquid ? (L.dark ? BARE_RGBA(30, 32, 44, 240)
                                                                                 : BARE_RGBA(255, 255, 255, 245)) : L.bar,
