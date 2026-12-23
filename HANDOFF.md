@@ -9,6 +9,18 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-24, claude, Milestone 24, stage 9 in part: BitLocker, files of other systems (branch `claude/disk-suite-61e1d0`)
+
+- **BitLocker** (`:disks bitlocker`, 199 and 200): unlock, lock, turn on and off, pause, and the recovery key. The work is in `ConquerorAdmin.exe` with WMI (`src/plat/win/disks_bitlocker.c`).
+  Conqueror makes the recovery key first, and encrypts only after the user saved it. A lock never closes the files of an app.
+- **Files of a partition** (`:disks files`, 202 and 203): ext4, XFS, Btrfs, HFS+ and APFS, only to read. `fs_list` and `fs_extract` of `ConquerorDisk`.
+- **Answers for Windows Setup** on a start stick (269): a local account, privacy settings off, no check of the TPM. It never chooses a disk and accepts no terms.
+- **Checked:** `test_disks_admin` with a false volume, 13 tests with images that the test code makes, captures. LZO has blocks from the real `liblzo2`.
+- **Open, not checked:** each step of BitLocker with the real Windows, also the restart test of the TPM and 260 (a new size for an unlocked partition). No volume of a real `mkfs.xfs`, `mkfs.btrfs` or of a Mac was read,
+  because these tools were not on the PC and a download needs the owner. Read one of each before a release.
+- **Open, not made, because no safe place to test them was there:** 204 (Storage Spaces), 209 (dynamic disks) and 210 (iSCSI) need an administrator and spare disks. 205 to 208 (RAID, LVM, Btrfs, ZFS) need a repaired Linux VM and
+  packages. 192, 268 and 270 (a stick with several ISO files) need a start program of another project with a signature, so they need a decision about its license. 271 and 272 need real PCs.
+
 ## 2026-12-24, claude, Milestone 24, stage 8: conversions (branch `claude/disk-suite-61e1d0`)
 - Changed: `ConquerorDiskWrite` clones and restores to a disk with another sector size (feature 80, `disk/src/write/convert.rs`), makes a GPT copy of an MBR disk with an
   optional EFI partition (88, options `style` and `efi`), and changes a primary partition to a logical one and back (139, op `logical`, `disk/src/write/logical.rs`).
@@ -17,6 +29,30 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Checked: `disk/tests/write_convert.rs`, `write_logical.rs` and `write_session.rs`, and `tests/test_disks_admin.c`. `sfdisk`, `e2fsck` and `blkid` accepted results on Linux.
 - The UI: `:disks logical` (group Change on Tools), and "Partition table of the copy" in More options of a clone and a restore. The model refuses NTFS and exFAT for other sectors before the plan.
 - Open: a safety review of this part. No test on a real 4Kn disk, no mount by Windows, and no start of a PC from a GPT copy.
+
+## 2026-12-24, claude, Milestone 24, stage 7: increments, backups, schedules (branch `claude/disk-suite-61e1d0`)
+
+- **Backup** (`:disks backups`): jobs that save files with versions, or a disk as an image, each day, week or month, or when a drive connects. Rules for old backups, a password, a check, and a restore of one file or of all.
+- **Images:** incremental and differential images, chains with up to 200 images, joins, "What changed", "Keep this image", and VDI, E01 and Clonezilla to read.
+- **Clone and restore:** "Write only what changed" (85 and 237).
+- Decision: jobs run only while Conqueror is open. A missed job starts at the next start. A job never asks for rights or a password by itself. The password is never saved. No e-mail (243): a result can go to an HTTPS address.
+- **Safety review** by an agent that did not write the code: 8 faults of the rules for old images and backups are corrected (`disk/tests/review_stage6.rs`). The worst: the rule of one PC removed the backups of another PC in the same
+  folder, and an image with a date in the future made each new one go.
+- **Open, not checked:** backups on real USB sticks, network drives and ReFS, a lost or full drive, a loss of power, and one real file each of VirtualBox, FTK or EnCase, and Clonezilla.
+- **Open, not made:** 109 for remote locations of Conqueror (a network folder works), 225 on a paired device, 234 (drivers for other hardware), 245 (Windows stops a job that starts at shutdown, so it is not a safe backup), 247.
+  A backup does not copy a file that an app holds open, and does not save its owner and permissions.
+- A PC that gets a new name keeps its old backups: no rule removes them, and the user must do it by hand.
+
+## 2026-12-24, claude, Milestone 24, stage 6: rescue and recovery (branch `claude/disk-suite-61e1d0`)
+
+- **Rescue** (`:disks rescue`): an image of a damaged disk as GNU ddrescue makes it, with its map format. Good parts first, folders that come first, rests for a hot disk, a continue at each time, and the list of the damaged files.
+- **Recover files** (`:disks recover`): deleted files, files by type, and lost partitions, also from an image. The state of each file and a preview come before the copy. The source disk is refused as the target.
+- **Repair damage** (`:disks fix`): GPT, boot sector, NTFS file table, FAT, ext4 superblock and the start code of an MBR, each from the copy on the same disk. The old sectors go to a file first, and "Take back a repair" writes them again.
+- **How this PC starts** (`:disks pcstart`): see stage 5.
+- **Safety review** by an agent that did not write the code: 9 faults of the repairs and the start entries are corrected, each with a test. The worst: a repair of an old copy could write over a newer file system, and a new table could go over
+  the keys of a LUKS disk.
+- **Open, not checked:** a really damaged disk, an SSD with TRIM, camera cards, `chkdsk` after a repair, the start of a PC with the new start code, the firmware calls of UEFI and the real `bcdboot.exe`.
+- **Small, not corrected:** `docs/notes/disks-recover-protocol.md` has the limits of the search. On Linux, the folder of the undo file gets no `fsync`.
 
 ## 2026-12-24, claude, Milestone 24, stage 5: erase and start sticks, and how a PC starts (branch `claude/disk-suite-61e1d0`)
 

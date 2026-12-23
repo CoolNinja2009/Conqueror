@@ -989,10 +989,10 @@ numbered features in nine stages. The work starts when Milestone 23 is in master
 - [x] Stage 3: clones, images, virtual disks and the first rescue stick. Open: real disks (HANDOFF.md), and 90, 231 to 233
 - [x] Stage 4: partition work (cut, move, copy), the list of planned changes, care. Open: real disks (HANDOFF.md), 130, and 149 on Linux
 - [x] Stage 5: erase and start media. Open: real disks, sticks and PCs (HANDOFF.md), and 179 and 180 on Windows (the commands of the disk work only in the rescue system)
-- [ ] Stage 6: rescue and recovery
-- [ ] Stage 7: incremental images, schedules and profiles
-- [ ] Stage 8: conversions and merge
-- [ ] Stage 9: encryption, pools, other file systems and sticks with several systems
+- [x] Stage 6: rescue and recovery. Open: really damaged disks, and the firmware and `bcdboot` of real PCs (HANDOFF.md)
+- [x] Stage 7: incremental images, backups with versions, schedules and profiles. Open: real drives (HANDOFF.md), 109 for remote locations, 225 on a paired device, 234, 245 and 247
+- [x] Stage 8: conversions and merge. Open: real disks (HANDOFF.md), and NTFS and exFAT to a disk with another sector size (80)
+- [ ] Stage 9: encryption, pools, other file systems and sticks with several systems. Done: 199, 200, 202, 203, 260 and 269. Open: 192, 201, 204 to 210, 268, 270 to 272 (the reasons are in HANDOFF.md)
 
 ### Milestone 25: Storage graph
 
