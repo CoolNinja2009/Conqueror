@@ -1,6 +1,6 @@
 # Protocol of the disk writer, version 1
 
-`ConquerorDiskWrite` is a second program of the crate `disk/`. It clones disks, restores images and writes partition tables (docs/plans/m24-disk-suite.md,
+`ConquerorDiskWrite` is a second program of the crate `disk/`. It clones disks, restores images, writes partition tables and changes partitions (docs/plans/m24-disk-suite.md,
 groups D and E). It is the only program of the crate with code that writes to a disk. Only `ConquerorAdmin` starts it: on Windows after a
 comparison of its SHA-256, as for `partmove.exe`. The rules of `disks-protocol.md` and the safety rules of Milestones 23 and 24 apply.
 
@@ -46,6 +46,42 @@ list is empty.
 A saved table: {`v`: 1, `sector`, `size` (of the disk that it came from), `areas`: [{`offset`, `data` (hex)}]}. The areas are those of `layout`
 (`write::tables::save` makes it). On a disk of another size, the GPT gets its backup at the new end.
 
+## Operations without a source
+
+These operations change a disk without a copy. The code is in `change.rs` (the common order), `edit.rs`, `layout.rs` and `mkfat.rs`. The request has no `source`, no
+`parts` of a clone and no `options`. An unknown member is an error. `edit`, `serial` and `format_fat32` take one target. `clear` and `layout` take 1 to 16 targets.
+
+| `op` | Work | Members | `loses_data` |
+|---|---|---|---|
+| `edit` | Changes values of partitions in the table | `edits` | false |
+| `serial` | Gives a volume a new serial number or UUID | `number`, `serial` | false |
+| `clear` | Removes all partitions | `style`: "none", "gpt" or "mbr" | true |
+| `layout` | Writes a new table, with FAT32 volumes when the request asks for them | `style`, and `parts` or `from_table` | true |
+| `format_fat32` | Makes an empty FAT32 volume in a partition | `number`, `label`, `cluster`, `full` | true |
+
+```
+{"v":1,"do":"plan","op":"edit","targets":[{...}],"edits":[{"number":1,"name":"Data","guid":"new","hidden":true}]}
+{"v":1,"do":"plan","op":"serial","targets":[{...}],"number":1,"serial":"1A2B-3C4D"}
+{"v":1,"do":"plan","op":"clear","targets":[{...},{...}],"style":"gpt"}
+{"v":1,"do":"plan","op":"layout","targets":[{...}],"style":"gpt","parts":[{"size":314572800,"type":"efi","fs":"fat32","label":"EFI"},{"share":50},{}]}
+{"v":1,"do":"plan","op":"format_fat32","targets":[{...}],"number":1,"label":"USB","cluster":0,"full":false}
+```
+
+- `edits`: a list of {`number`, and one or more of the members below}. A partition is in the list one time.
+  - `type`: a GUID for GPT, or two hex digits for MBR ("0x07"). It does not go with `hidden` on an MBR partition.
+  - `name` (GPT): at most 36 units of UTF-16. `guid` (GPT): "new" or a GUID.
+  - `attributes` (GPT): {`set`: [...], `clear`: [...]} with `required`, `no_block_io`, `legacy_boot`, `read_only`, `hidden`, `no_letter` and `shadow`.
+  - `active` (primary partition of an MBR): true removes the flag from the other partitions.
+  - `hidden`: on GPT the attributes `hidden` and `no_letter`. On MBR the types 0x01, 0x04, 0x06, 0x07, 0x0B, 0x0C and 0x0E and their forms with 0x10.
+- `serial`: "new", or the hex digits as the user reads them. Dashes are permitted. NTFS has 16 digits, FAT and exFAT have 8, and ext2, ext3 and ext4 have 32.
+  `number` 0 is the volume of a disk without a table.
+- `parts` of a `layout`: a list of {`size` in bytes, or `share` in percent, or neither; `type`, `name`, `fs`, `label`, `cluster`}. The fixed sizes go first. A share is a part of
+  the space that they leave. The parts without a size divide the rest. `type` is "data", "efi", "msr", "recovery", "linux", "swap" or a GUID. `fs` is "fat32" or null: the
+  system makes the other file systems later. Each part starts at a multiple of 1 MiB, with sectors of 512 and of 4096 bytes.
+- `from_table`: a saved table (above). The new table has the same number of partitions, the same types, names and attributes, and new GUIDs. The sizes stay when they fit.
+  If they do not fit, the EFI, MSR, recovery and BIOS boot partitions keep their sizes and the others become smaller in proportion. If that is not possible, all become smaller.
+- `cluster`: 0 lets the program choose. Other values are powers of two from 512 to 65536. `full` writes zeros over all of the partition and reads them.
+
 ## Events
 
 - `plan`: `op`, `plan`, `can_apply`, `loses_data`, `steps` (`n`, `kind`: "wipe", "copy", "check", "table" or "compare", `partition`, `to`,
@@ -54,6 +90,10 @@ A saved table: {`v`: 1, `sector`, `size` (of the disk that it came from), `areas
 - `done` of an apply: `seconds`, `written` (bytes), `checked`, `bad` ([{`partition`, `offset`, `length`}], offsets on the source disk), `targets`:
   [{`path`, `written`, `checked`, `parts`}]. `parts`: `from`, `number`, `start`, `length`, `fs` (or null) and `fs_size`: the size that the file
   system has now. The caller lets it grow to `length`. A target that failed has no `parts`; it has `failed`: {`code`, `message`}.
+- The operations without a source use the same event `plan`. The kinds of `steps` are "wipe", "format", "serial", "table" and "check". The steps are those of the first target. Each member of
+  `parts` has `target` (the index), and `from` is 0. `min` is the smallest size of the disk (`layout`) or of the partition (`format_fat32`).
+- The event `done` of these operations has the same form as that of a clone. Each target also has `reread`. It is false when the system did not read the table again because
+  another volume of the disk is in use. The new values are on the disk, and a `warning` tells it.
 - `done` of a `compare`: `same`, `different` (bytes), `ranges` ([{`offset`, `length`}] on the target, at most 1000).
 - `progress`: `phase` ("copy", "check"), `done`, `total`, `rate`, and `target` (the index) in a check.
 - `error`: `code`, `message`, and `check` when a check refused. Codes of this program also: `changed` (the plan is not the same), `read` (a bad
@@ -61,6 +101,22 @@ A saved table: {`v`: 1, `sector`, `size` (of the disk that it came from), `areas
 
 The IDs of the checks: `same_disk`, `image_here` (the image is on the target), `system_disk`, `twice`, `unique`, `read_only`, `sector`, `table`, `mounted`, `size`, `fs_size`, `fit`,
 `alignment`, `overlap`, `logical` (all can fail), and `same_ids`, `boot` (warnings).
+
+The operations without a source also use these IDs. All can fail, and `table`, `volume` and `mounted` can also be warnings:
+
+| ID | Meaning |
+|---|---|
+| `number` | The disk has no partition with this number, or it is the extended partition |
+| `style` | The value is not possible with this style of table (for example a name on MBR) |
+| `type` | The program does not give a partition this type, or the type has no hidden form |
+| `guid_used` | The disk or another partition has this GUID |
+| `active` | A logical partition cannot be active |
+| `serial_form` | The number of digits is not the one of this file system |
+| `uuid_sums` | The checksums or the encryption of this ext file system use its UUID. `tune2fs -U` can change it |
+| `volume` | Fail: the file system is damaged, or its journal has open changes. Warning: a copy of the boot sector is missing |
+| `fs` | The partition has no serial number that this program can change |
+| `cluster` | This cluster size gives no valid FAT32 in this partition |
+| `count` | Too many partitions: more than 4 on MBR, 128 on GPT, or 1024 on all targets together |
 
 ## Rules
 
@@ -98,10 +154,27 @@ The IDs of the checks: `same_disk`, `image_here` (the image is on the target), `
 10. More than one target: one read of the source, one writer for each target. A target that fails leaves the others in work.
 11. The result says "written" and "checked" as two things.
 
+Rules of the operations without a source:
+
+12. Each target has its own run. It is a list of stages: the writes, a flush, and a read of the same ranges past the cache. The next stage starts only when the read is correct.
+    The ranges of all stages are in the plan and in the fence. A target that fails leaves the others in work. When all fail, the job ends with the error of the first.
+13. `edit` writes the copy of the GPT first and then the main table. After a power loss, one of the two is complete, with the old or the new values. The next run of the same
+    `edit` accepts two copies that differ only in the values of this `edit`, and completes them. All other damage refuses the run (check `table`). Fields and entries that the program does not know stay.
+    On an MBR it writes the sectors of the logical partitions first and sector 0 last. Only single bytes change.
+14. `serial` writes the copies first and the main boot sector or superblock last. It changes all copies of the superblock. It refuses an ext file system
+    with `metadata_csum` and without `metadata_csum_seed`, with `uninit_bg`, or with `stable_inodes` (check `uuid_sums`).
+15. `clear` and `layout` write zeros over the first and the last MiB of the disk, all areas of the old table, the first MiB of each old and new partition, and the second boot sector of an NTFS volume.
+    Then they write the FAT32 volumes, and the table last. Other bytes of old files stay on the disk: this is not a safe erase.
+16. `format_fat32` makes the old volume invalid first and writes the boot sector last. It corrects the type of the partition: a GPT partition gets the type "basic data" when its type is not
+    valid for FAT32, and an MBR partition gets 0x0C. The largest volume is 2 TiB with sectors of 512 bytes.
+17. `edit`, `serial` and `format_fat32` lock only the volumes that they change. The other volumes of the disk stay in use.
+18. The disk of the running system refuses all these operations. The exception is an `edit` of a partition that the system does not use (`Facts::system_parts`).
+    It refuses the EFI partition and a change of the active flag, and all of them when the facts do not tell what the system uses.
+
 ## The session
 
 Conqueror does not start the writer. `ConquerorAdmin.exe` does, in the session of `disks-read-protocol.md` (`src/plat/win/disks_writer.c`). Two operations of the session go to it.
-Both need administrator rights.
+Both need administrator rights. The session does not have the operations without a source yet.
 
 | `op` | `args` | `done` |
 |---|---|---|
