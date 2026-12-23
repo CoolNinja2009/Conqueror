@@ -1,0 +1,692 @@
+Stop a long job at a safe place when standard input ends (--stdin-stop).
+
+A copy stops after the current block and an allocate also between two steps; the last event is "stopped". An image
+that is not complete is removed also after an error.
+
+diff --git a/docs/json-protocol.md b/docs/json-protocol.md
+index 0d0a13d..d2a48fd 100644
+--- a/docs/json-protocol.md
++++ b/docs/json-protocol.md
+@@ -42,6 +42,14 @@ The machine interface of `partmove` and `ssdclone`, for the GUI (`GUI-SPEC.md`,
+   handle, and again right before the first write; on a difference it writes nothing. `resume` may
+   omit it: its journal names the disk GUID and the partition GUID. `ssdclone clone` also takes
+   `--expect-source`, in the same form.
++- `--stdin-stop` is a global flag: the end of standard input (a pipe that the caller closes) asks
++  the run to stop. A copy stops after the current block, an `allocate` also between two steps, and
++  the last line is `{"event":"stopped","resumable":true|false}` with exit code 98. `true`: the
++  journal has the exact position and `resume` continues. `false`: the target is unfinished (a
++  `restore --new` or `copy` made no partition, a `backup` left no file, a `clone` target has no
++  valid partition table). A command with one single write (`create`, `delete`, `format`, `resize`,
++  `letter`, `label`, `set-type`, `set-attr`, `convert`) ignores it, and so do `split`, `merge`,
++  `fsconvert`, `recluster` and `ntfs-shrink`.
+ - `progress` events are throttled to at most ~4 per second, plus always one at 100 %.
+ 
+ ## `partmove disks --json`
+diff --git a/src/alloc.rs b/src/alloc.rs
+index d33375d..58580c4 100644
+--- a/src/alloc.rs
++++ b/src/alloc.rs
+@@ -712,6 +712,9 @@ pub fn run<D: Dev, S: AllocStore, O: Ops>(
+         j.inner = None;
+         store.save(&j)?;
+         on_step(i as u32 + 1, &step, true);
++        if j.done < j.steps.len() {
++            crate::stop::check(true)?;
++        }
+     }
+     store.remove()
+ }
+diff --git a/src/bin/ssdclone.rs b/src/bin/ssdclone.rs
+index bb45122..ea55f9f 100644
+--- a/src/bin/ssdclone.rs
++++ b/src/bin/ssdclone.rs
+@@ -40,6 +40,9 @@ fn main() {
+         eprintln!("error: {e}");
+         exit(2)
+     });
++    if confirm::stdin_stop() {
++        win::watch_stdin();
++    }
+     let flag = |f: &str| args.iter().any(|a| a == f);
+     let expected_device = parse_expected_device(&args, "--expect-device");
+     let expected_source = parse_expected_device(&args, "--expect-source");
+@@ -86,6 +89,13 @@ fn main() {
+     };
+     runlog::finish(&r);
+     if let Err(e) = r {
++        if let Some(resumable) = partmove::stop::outcome() {
++            if json::enabled() {
++                json::emit(&json::stopped_event(resumable));
++            }
++            eprintln!("{e}");
++            exit(partmove::stop::EXIT);
++        }
+         if json::enabled() {
+             json::emit(&json::error_event(&e));
+         }
+diff --git a/src/clone.rs b/src/clone.rs
+index 08f17c4..80282ba 100644
+--- a/src/clone.rs
++++ b/src/clone.rs
+@@ -126,6 +126,7 @@ pub fn copy_extents(
+ ) -> Result<u64, String> {
+     let mut total = 0;
+     for e in extents {
++        crate::stop::check(false)?;
+         let b = &mut buf[..e.len as usize];
+         src.read_at(e.src, b)?;
+         dst.write_at(e.dst, b)?;
+@@ -134,6 +135,7 @@ pub fn copy_extents(
+     }
+     if verify {
+         for e in extents {
++            crate::stop::check(false)?;
+             let (a, b) = (&mut buf[..e.len as usize], &mut vbuf[..e.len as usize]);
+             src.read_at(e.src, a)?;
+             dst.read_at(e.dst, b)?;
+diff --git a/src/confirm.rs b/src/confirm.rs
+index f183105..c29130b 100644
+--- a/src/confirm.rs
++++ b/src/confirm.rs
+@@ -16,6 +16,8 @@ pub struct ApplyArgs {
+     pub log: Option<PathBuf>,
+     /// machine output (docs/json-protocol.md); every subcommand takes it
+     pub json: bool,
++    /// the end of standard input stops a long run at a safe point (stop.rs)
++    pub stdin_stop: bool,
+ }
+ 
+ impl ApplyArgs {
+@@ -29,6 +31,7 @@ impl ApplyArgs {
+             match s.as_str() {
+                 "--yes" => a.yes = true,
+                 "--json" => a.json = true,
++                "--stdin-stop" => a.stdin_stop = true,
+                 "--log" => match it.next() {
+                     // `--log --apply` must not silently eat the --apply
+                     Some(v) if !v.is_empty() && !v.starts_with("--") => a.log = Some(PathBuf::from(v)),
+@@ -51,6 +54,11 @@ pub fn init(args: Vec<String>) -> Result<Vec<String>, String> {
+     Ok(rest)
+ }
+ 
++/// Whether `--stdin-stop` was given on the command line.
++pub fn stdin_stop() -> bool {
++    ARGS.get().is_some_and(|a| a.stdin_stop)
++}
++
+ /// Whether `--yes` was given on the command line.
+ pub fn yes() -> bool {
+     ARGS.get().map(|a| a.yes).unwrap_or(false)
+diff --git a/src/engine.rs b/src/engine.rs
+index a903671..3b16dae 100644
+--- a/src/engine.rs
++++ b/src/engine.rs
+@@ -509,6 +509,11 @@ fn copy<D: Dev, S: JournalStore>(
+         if crash_after == Some(chunks) {
+             return Err(SIMULATED_CRASH.into());
+         }
++        // the piece is on the media and the journal has its end; after the last piece the
++        // short rest of the move runs through
++        if j.done < total {
++            crate::stop::check(true)?;
++        }
+     }
+     Ok(())
+ }
+diff --git a/src/fake.rs b/src/fake.rs
+index 1742e1f..43bf9b6 100644
+--- a/src/fake.rs
++++ b/src/fake.rs
+@@ -101,6 +101,15 @@ pub fn change(disk: u32, f: impl FnOnce(&mut FakeDisk)) {
+     WORLD.with(|w| f(w.borrow_mut().disks.get_mut(&disk).unwrap()));
+ }
+ 
++/// The bytes and the table of a disk.
++pub fn snapshot(disk: u32) -> (Vec<u8>, Vec<(u64, u64, Guid)>) {
++    WORLD.with(|w| {
++        let w = w.borrow();
++        let d = &w.disks[&disk];
++        (d.bytes.clone(), d.parts.iter().map(|p| (p.start, p.length, p.ptype)).collect())
++    })
++}
++
+ pub fn writes() -> Vec<String> {
+     WORLD.with(|w| w.borrow().writes.clone())
+ }
+diff --git a/src/identity_tests.rs b/src/identity_tests.rs
+index 7b1b397..da7e4fc 100644
+--- a/src/identity_tests.rs
++++ b/src/identity_tests.rs
+@@ -220,6 +220,14 @@ fn copy() {
+     case("copy", crate::cmd_copy, &["8", "1", "7", "--no-vss"], world);
+ }
+ 
++fn ntfs_boot(boot: &mut [u8]) {
++    boot[3..11].copy_from_slice(b"NTFS    ");
++    boot[11..13].copy_from_slice(&512u16.to_le_bytes());
++    boot[13] = 8;
++    boot[40..48].copy_from_slice(&(16 * MIB / 512 - 1).to_le_bytes());
++    boot[510..512].copy_from_slice(&[0x55, 0xAA]);
++}
++
+ #[test]
+ fn backup_proves_its_source() {
+     let _g = lock();
+@@ -227,12 +235,7 @@ fn backup_proves_its_source() {
+     // an NTFS boot sector: the checks of the plan must pass, or the run ends before the gate
+     let world = || {
+         let mut w = world();
+-        let boot = &mut w[0].1.bytes[MIB as usize..][..512];
+-        boot[3..11].copy_from_slice(b"NTFS    ");
+-        boot[11..13].copy_from_slice(&512u16.to_le_bytes());
+-        boot[13] = 8;
+-        boot[40..48].copy_from_slice(&(16 * MIB / 512 - 1).to_le_bytes());
+-        boot[510..512].copy_from_slice(&[0x55, 0xAA]);
++        ntfs_boot(&mut w[0].1.bytes[MIB as usize..]);
+         w
+     };
+     fake::reset(world());
+@@ -303,6 +306,91 @@ fn resume_is_bound_to_its_journal() {
+     }
+ }
+ 
++/// `--stdin-stop` through whole commands: what a stop leaves, and that a resume finishes it.
++#[test]
++fn stops_leave_a_resumable_or_clean_disk() {
++    use partmove::stop;
++    let file = image(); // takes no lock
++    let _g = lock();
++    let j = journal();
++    let raw = |n: u32| fake::snapshot(n);
++    let starts: &[(Cmd, &[&str])] = &[
++        (crate::cmd_move, &["7", "2", "--to", "21M", "--journal", &j]),
++        (crate::cmd_allocate, &["7", "--from", "2", "--to", "1", "--size", "4M", "--journal", &j]),
++    ];
++    for (cmd, args) in starts {
++        fake::reset(world());
++        let expect = fake::expectation(DISK);
++        run(*cmd, args, Some(&expect)).unwrap();
++        let clean = raw(DISK);
++        fake::reset(world());
++        stop::after(Some(0));
++        let mut r = run(*cmd, args, Some(&expect));
++        let mut stops = 0;
++        while let Err(e) = r {
++            assert_eq!(e, stop::RESUMABLE);
++            stops += 1;
++            stop::after(Some(0));
++            r = crate::cmd_resume(&["--journal".into(), j.clone(), "--apply".into()]);
++        }
++        stop::after(None);
++        assert!(stops >= 2, "{stops} stops");
++        assert!(raw(DISK) == clean, "stopped runs and one run differ");
++        assert!(!std::path::Path::new(&j).exists());
++    }
++
++    // a stopped restore to free space makes no partition; checks 0.. are the hash pass
++    fake::reset(world());
++    let expect = fake::expectation(DISK);
++    let mut stopped = 0;
++    for n in 0.. {
++        fake::reset(world());
++        stop::after(Some(n));
++        let r = run(crate::cmd_restore, &[&file, "7", "--new"], Some(&expect));
++        stop::after(None);
++        if r.is_ok() {
++            break;
++        }
++        assert!(r.unwrap_err().ends_with(stop::ENDED));
++        assert!(fake::writes().iter().all(|w| !w.starts_with("table")), "{:?}", fake::writes());
++        stopped += 1;
++    }
++    assert!(stopped > 0);
++
++    // one single write: a stop request changes nothing
++    for (cmd, args) in [
++        (crate::cmd_delete as Cmd, vec!["7", "2"]),
++        (crate::cmd_create, vec!["7", "--size", "8M"]),
++        (crate::cmd_resize, vec!["7", "2", "--size", "24M", "--journal", &j]),
++        (crate::cmd_label, vec!["7", "1", "NEW", "--journal", &j]),
++    ] {
++        fake::reset(world());
++        stop::after(Some(0));
++        run(cmd, &args, Some(&expect)).unwrap();
++        stop::after(None);
++    }
++}
++
++#[test]
++fn a_stopped_backup_leaves_no_file() {
++    use partmove::stop;
++    let _g = lock();
++    let file = scratch().join("stopped.pmimg");
++    let world = || {
++        let mut w = world();
++        w[0].1.parts[0].ptype = guid::BASIC_DATA;
++        ntfs_boot(&mut w[0].1.bytes[MIB as usize..]);
++        w
++    };
++    fake::reset(world());
++    let expect = fake::expectation(DISK);
++    stop::after(Some(0));
++    let r = run(crate::cmd_backup, &["7", "1", "--to", &file.display().to_string()], Some(&expect));
++    stop::after(None);
++    assert!(r.is_err());
++    assert!(!file.exists() && !file.with_extension("pmimg.tmp").exists());
++}
++
+ #[test]
+ fn a_dry_run_needs_no_expectation_and_writes_nothing() {
+     let _g = lock();
+diff --git a/src/json.rs b/src/json.rs
+index 94af3f7..6be0706 100644
+--- a/src/json.rs
++++ b/src/json.rs
+@@ -212,6 +212,13 @@ pub fn error_event(msg: &str) -> Obj {
+     o
+ }
+ 
++/// `{"event":"stopped","resumable":…}` — the last line of a run that `--stdin-stop` ended.
++pub fn stopped_event(resumable: bool) -> Obj {
++    let mut o = event("stopped");
++    o.bool("resumable", resumable);
++    o
++}
++
+ fn warning_event(msg: &str) -> Obj {
+     let mut o = event("warning");
+     o.str("message", msg);
+diff --git a/src/lib.rs b/src/lib.rs
+index b04feb1..4ab2309 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -77,6 +77,8 @@ pub mod blockers;
+ /// destination identity + typed confirmation before `--apply` writes, and the run log
+ pub mod confirm;
+ pub mod runlog;
++/// `--stdin-stop`: a stop between two blocks when the caller closes standard input
++pub mod stop;
+ /// cross-volume file moves (copy, verify, publish, delete) for split/merge (#17)
+ pub mod fmove;
+ pub mod stage;
+diff --git a/src/main.rs b/src/main.rs
+index cc0e3e4..5f4df0e 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -114,6 +114,9 @@ fn main() {
+         eprintln!("error: {e}");
+         exit(2)
+     });
++    if confirm::stdin_stop() {
++        win::watch_stdin();
++    }
+     let doc = matches!(
+         args.first().map(String::as_str),
+         Some("disks" | "list" | "journal" | "pagefile" | "align-check" | "hibernate" | "shadows" | "preos")
+@@ -306,6 +309,13 @@ fn main() {
+             eprintln!("\n{e}");
+             exit(99);
+         }
++        Err(e) if let Some(resumable) = partmove::stop::outcome() => {
++            if json::enabled() {
++                json::emit(&json::stopped_event(resumable));
++            }
++            eprintln!("{e}");
++            exit(partmove::stop::EXIT);
++        }
+         Err(e) => {
+             if json::enabled() {
+                 // listing commands fail with an error document, run commands with an
+@@ -5624,6 +5634,7 @@ fn backup_extents(
+ /// Streamed `image::verify_file` over an open image file.
+ fn img_read(f: &mut std::fs::File) -> impl FnMut(u64, &mut [u8]) -> Result<(), String> + '_ {
+     move |off: u64, buf: &mut [u8]| -> Result<(), String> {
++        partmove::stop::check(false)?; // hashing a large image takes minutes
+         f.seek(SeekFrom::Start(off))
+             .and_then(|_| f.read_exact(buf))
+             .map_err(|e| format!("image read: {e}"))
+@@ -5758,6 +5769,18 @@ fn new_image_temp(path: &Path) -> Result<std::fs::File, String> {
+         .map_err(|e| format!("{}: {e}", path.display()))
+ }
+ 
++/// The `.tmp` of an image that is being written: a stop, a full disk or any other failure
++/// removes it, so that nothing unusable stays and the next backup can start.
++struct Unfinished(Option<PathBuf>);
++
++impl Drop for Unfinished {
++    fn drop(&mut self) {
++        if let Some(p) = &self.0 {
++            let _ = std::fs::remove_file(p);
++        }
++    }
++}
++
+ /// `partmove backup`: the checks/plan, then a VSS (or raw-bitmap) read of the
+ /// used clusters into the image file. The source is opened read-only and is
+ /// never written.
+@@ -6025,6 +6048,7 @@ fn backup_apply(
+     // block maps and the SHA-256 trailer
+     let table_off = image::HEAD as u64 + image::preamble_len(&h2);
+     let tmppath = PathBuf::from(format!("{file}.tmp"));
++    let mut unfinished = Unfinished(None); // before `f`: it drops after the file is closed
+     let mut f = if protect {
+         // a scheduled image can hold admin-only content (C:'s SAM): the file
+         // must be ours from birth — never a pre-existing file's DACL, and the
+@@ -6047,6 +6071,7 @@ fn backup_apply(
+         let _ = std::fs::remove_file(&tmppath);
+         return Err(e);
+     }
++    unfinished.0 = Some(tmppath.clone());
+     f.write_all(&image::head_bytes(&head, n)).map_err(|e| format!("image write: {e}"))?;
+     f.write_all(&image::head2_bytes(&h2)).map_err(|e| format!("image write: {e}"))?;
+     f.write_all(&h2.name).map_err(|e| format!("image write: {e}"))?;
+@@ -6062,6 +6087,7 @@ fn backup_apply(
+     // step: pieces and stored blocks are both ascending
+     let mut pi = 0usize;
+     for e in &mut wexts {
++        partmove::stop::check(false)?;
+         let stored = if incr {
+             // a whole map block: read it, then keep only the real pieces —
+             // every uncovered range is zeros, the exact domain bytes the map
+@@ -6137,6 +6163,7 @@ fn backup_apply(
+         let rd = f.read(&mut hb).map_err(|e| format!("image write: {e}"))?;
+         if rd == 0 { break; }
+         hash.update(&hb[..rd]);
++        partmove::stop::check(false)?;
+     }
+     let digest = hash.finish();
+     f.seek(SeekFrom::End(0)).map_err(|e| format!("image write: {e}"))?;
+@@ -6154,6 +6181,7 @@ fn backup_apply(
+     let flen = match vres {
+         Ok(flen) => {
+             win::rename_durable(&tmppath, &fpath)?;
++            unfinished.0 = None;
+             drop(base_guards);
+             flen
+         }
+@@ -6384,6 +6412,7 @@ fn cmd_restore(args: &[String]) -> Result<(), String> {
+         None => exts.iter().enumerate().map(|(i, e)| (chain.len() - 1, i, 0, e.off, e.len)).collect(),
+     };
+     for (img_i, ext_i, slice, woff, wlen) in pieces {
++        partmove::stop::check(false)?;
+         let img = &vchain[img_i];
+         let e = &img.exts[ext_i];
+         let pos = img.extent_pos(ext_i);
+diff --git a/src/stop.rs b/src/stop.rs
+new file mode 100644
+index 0000000..28a544b
+--- /dev/null
++++ b/src/stop.rs
+@@ -0,0 +1,60 @@
++//! `--stdin-stop`: the end of standard input asks a long run to stop at a safe point.
++//!
++//! The caller that started the tool keeps the write end of a pipe open. When it closes the end
++//! (or dies), win.rs calls `request`, and the loops ask `check` between two blocks: a move and an
++//! allocate stop with a journal that `resume` continues, the others stop with their target
++//! unfinished. A command with one single write never asks and simply finishes.
++
++use std::cell::Cell;
++use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
++
++/// A stop that `resume` continues: the journal has the exact position.
++pub const RESUMABLE: &str = "stopped on request; resume continues it";
++/// A stop that leaves an unfinished target, with nothing to continue.
++pub const ENDED: &str = "stopped on request before the end; it cannot continue";
++/// The exit code of a stopped run.
++pub const EXIT: i32 = 98;
++
++static REQUESTED: AtomicBool = AtomicBool::new(false);
++/// 0: this run did not stop, 1: `ENDED`, 2: `RESUMABLE`
++static STOPPED: AtomicU8 = AtomicU8::new(0);
++
++thread_local! {
++    static AFTER: Cell<Option<u64>> = const { Cell::new(None) };
++}
++
++/// Stop at the next safe point.
++pub fn request() {
++    REQUESTED.store(true, Ordering::Release);
++}
++
++/// Tests: let `n` checks of this thread pass and stop at the next one (None: never).
++#[doc(hidden)]
++pub fn after(n: Option<u64>) {
++    AFTER.set(n);
++}
++
++/// Called between two blocks or steps, while everything written so far is consistent.
++pub fn check(resumable: bool) -> Result<(), String> {
++    let due = match AFTER.get() {
++        Some(0) => true,
++        Some(n) => {
++            AFTER.set(Some(n - 1));
++            false
++        }
++        None => REQUESTED.load(Ordering::Acquire),
++    };
++    if !due {
++        return Ok(());
++    }
++    STOPPED.store(1 + resumable as u8, Ordering::Release);
++    Err(if resumable { RESUMABLE } else { ENDED }.into())
++}
++
++/// How the failed run ended: `Some(resumable)` when a stop is the reason.
++pub fn outcome() -> Option<bool> {
++    match STOPPED.load(Ordering::Acquire) {
++        0 => None,
++        n => Some(n == 2),
++    }
++}
+diff --git a/src/win.rs b/src/win.rs
+index 5d7e54e..a85252e 100644
+--- a/src/win.rs
++++ b/src/win.rs
+@@ -220,6 +220,34 @@ pub struct Disk {
+     proven: Cell<bool>,
+ }
+ 
++/// `--stdin-stop`: watch standard input and ask for a stop at its end. The thread only peeks: a
++/// blocked read on this synchronous handle would hold up every other call on it (`is_terminal`
++/// in the gate). Standard input that is not a pipe has no writer to wait for and stops at once.
++pub fn watch_stdin() {
++    #[link(name = "kernel32")]
++    unsafe extern "system" {
++        fn GetStdHandle(which: u32) -> HANDLE;
++        fn PeekNamedPipe(h: HANDLE, buf: *mut u8, len: u32, read: *mut u32, avail: *mut u32, left: *mut u32) -> i32;
++    }
++    std::thread::spawn(|| {
++        let h = unsafe { GetStdHandle(-10i32 as u32) };
++        loop {
++            let mut avail = 0u32;
++            if unsafe { PeekNamedPipe(h, std::ptr::null_mut(), 0, std::ptr::null_mut(), &mut avail, std::ptr::null_mut()) } == 0 {
++                return partmove::stop::request();
++            }
++            if avail > 0 {
++                // unread bytes would hide the end of the pipe
++                let mut b = [0u8; 256];
++                let mut n = 0u32;
++                unsafe { ReadFile(h, b.as_mut_ptr(), avail.min(256), &mut n, std::ptr::null_mut()) };
++                continue;
++            }
++            std::thread::sleep(std::time::Duration::from_millis(100));
++        }
++    });
++}
++
+ /// Is disk `n` still the disk the user confirmed? For the changes that need no disk handle of
+ /// ours (format, letters, labels, Resize-Partition): call it right before each of them.
+ pub fn prove_disk(n: u32) -> Result<(), String> {
+diff --git a/src/wipe.rs b/src/wipe.rs
+index e39ce83..2856ed6 100644
+--- a/src/wipe.rs
++++ b/src/wipe.rs
+@@ -39,6 +39,9 @@ pub fn run<D: WriteAt>(
+         if crash_after == Some(chunks) {
+             return Err(engine::SIMULATED_CRASH.into());
+         }
++        if done < len {
++            crate::stop::check(false)?;
++        }
+     }
+     Ok(())
+ }
+@@ -63,6 +66,9 @@ pub fn verify<D: ReadAt>(d: &D, start: u64, len: u64, buf: &mut [u8], progress:
+         }
+         done += n as u64;
+         progress(done, len);
++        if done < len {
++            crate::stop::check(false)?;
++        }
+     }
+     Ok(())
+ }
+diff --git a/tests/alloc_pbt.rs b/tests/alloc_pbt.rs
+index 3838880..0f19df2 100644
+--- a/tests/alloc_pbt.rs
++++ b/tests/alloc_pbt.rs
+@@ -21,6 +21,7 @@
+ //! The bogus-resume transition crafts a wrong journal in memory (the real file
+ //! is restored after): it must be refused without touching the disk.
+ 
++use partmove::stop;
+ use partmove::alloc::{self, AllocJournal, AllocStore, Ops, Step};
+ use partmove::clone::NtfsGeom;
+ use partmove::engine::{self, Dev, Layout, Part, Phase};
+@@ -876,6 +877,35 @@ impl StateMachineTest for World {
+     }
+ }
+ 
++proptest! {
++    #![proptest_config(ProptestConfig { cases: 400, failure_persistence: None, ..ProptestConfig::default() })]
++
++    /// Stop between blocks and between steps, resume each time: the end is the same.
++    #[test]
++    fn stops_and_resumes_give_the_same_disk(s in Model::init_state(), stops in proptest::collection::vec(0u64..8, 1..10)) {
++        let (w, clean) = (World::new(&s.geo), World::new(&s.geo));
++        clean.attempt(None, None).unwrap();
++        for n in stops {
++            stop::after(Some(n));
++            let r = w.attempt(None, None);
++            stop::after(None);
++            w.check();
++            match r {
++                Ok(()) => prop_assert!(w.done()),
++                Err(e) => {
++                    prop_assert_eq!(e, stop::RESUMABLE);
++                    let j = AllocJournal::from_text(w.journal.borrow().as_ref().unwrap()).unwrap();
++                    prop_assert!(j.done < j.steps.len());
++                }
++            }
++        }
++        w.attempt(None, None).unwrap();
++        prop_assert!(w.done());
++        w.check();
++        prop_assert!(w.snapshot() == clean.snapshot(), "the stopped runs ended with another disk");
++    }
++}
++
+ prop_state_machine! {
+     #![proptest_config(ProptestConfig { cases: 400, failure_persistence: None, ..ProptestConfig::default() })]
+     #[test]
+diff --git a/tests/confirm.rs b/tests/confirm.rs
+index f8291b2..e150ed3 100644
+--- a/tests/confirm.rs
++++ b/tests/confirm.rs
+@@ -139,12 +139,12 @@ fn a_setting_change_needs_yes_or_typed_yes() {
+ fn split_takes_out_yes_and_log() {
+     let args = strings(&["move", "2", "3", "--yes", "--by", "600M", "--log", r"X:\t\pm.log", "--apply"]);
+     let (a, rest) = ApplyArgs::split(args).unwrap();
+-    assert_eq!(a, ApplyArgs { yes: true, log: Some(PathBuf::from(r"X:\t\pm.log")), json: false });
++    assert_eq!(a, ApplyArgs { yes: true, log: Some(PathBuf::from(r"X:\t\pm.log")), json: false, stdin_stop: false });
+     assert_eq!(rest, strings(&["move", "2", "3", "--by", "600M", "--apply"]));
+ 
+     // --json is taken out the same way
+     let (a, rest) = ApplyArgs::split(strings(&["disks", "--json", "--yes"])).unwrap();
+-    assert_eq!(a, ApplyArgs { yes: true, log: None, json: true });
++    assert_eq!(a, ApplyArgs { yes: true, log: None, json: true, stdin_stop: false });
+     assert_eq!(rest, strings(&["disks"]));
+ 
+     let (a, rest) = ApplyArgs::split(strings(&["clone", "0", "1", "--apply"])).unwrap();
+diff --git a/tests/pbt.rs b/tests/pbt.rs
+index 38c5c3d..01ec7f6 100644
+--- a/tests/pbt.rs
++++ b/tests/pbt.rs
+@@ -6,6 +6,7 @@
+ //! re-plan are checked against the same invariants as spec/PartMove.tla after every step, and
+ //! every sequence must still finish correctly when finally run without crashing.
+ 
++use partmove::stop;
+ use partmove::bitlocker;
+ use partmove::clone::NtfsGeom;
+ use partmove::engine::{self, Dev, Journal, JournalStore, Layout, Part, Phase};
+@@ -711,6 +712,43 @@ prop_state_machine! {
+     fn crash_resume_state_machine(sequential 1..25 => World);
+ }
+ 
++// ---- `--stdin-stop` ----
++
++proptest! {
++    #![proptest_config(ProptestConfig { cases: 1500, failure_persistence: None, ..ProptestConfig::default() })]
++
++    /// Stop at random points, resume each time: every stop leaves a sound journal whose `done`
++    /// is what reached the disk, and the last run gives the bytes of a run without a stop.
++    #[test]
++    fn stops_and_resumes_give_the_same_bytes(g in Model::init_state(), stops in proptest::collection::vec(0u64..6, 1..8)) {
++        let w = World::new(&g.geo);
++        for n in stops {
++            let (before, written) = (saved_done(&w), w.dev.written.get());
++            stop::after(Some(n));
++            let r = w.attempt(None);
++            stop::after(None);
++            w.check();
++            match r {
++                Ok(()) => prop_assert!(w.done()),
++                Err(e) => {
++                    prop_assert_eq!(e, stop::RESUMABLE);
++                    let now = saved_done(&w).expect("a stop keeps the journal");
++                    prop_assert!(now > before.unwrap_or(0), "a stopped run still moves on");
++                    prop_assert!(w.dev.written.get() - written >= now - before.unwrap_or(0));
++                    prop_assert!(now < Journal::from_text(w.journal.borrow().as_ref().unwrap()).unwrap().copy_total());
++                }
++            }
++        }
++        w.attempt(None).unwrap();
++        prop_assert!(w.done());
++        w.check();
++    }
++}
++
++fn saved_done(w: &World) -> Option<u64> {
++    w.journal.borrow().as_ref().map(|t| Journal::from_text(t).unwrap().done)
++}
++
+ // ---- focused properties / examples (also give cargo-mutants something precise to kill) ----
+ 
+ proptest! {
+diff --git a/tests/wipe_pbt.rs b/tests/wipe_pbt.rs
+index c9be7b7..3901e54 100644
+--- a/tests/wipe_pbt.rs
++++ b/tests/wipe_pbt.rs
+@@ -110,6 +110,21 @@ proptest! {
+         prop_assert!(disk[start as usize..start as usize + done_bytes as usize].iter().all(|b| *b == 0));
+     }
+ 
++    #[test]
++    fn a_stop_ends_between_two_blocks((data, start, len, chunk) in wipe_case(), k in 0u64..64) {
++        let d = Track { mem: Mem(RefCell::new(data)), writes: RefCell::new(Vec::new()) };
++        partmove::stop::after(Some(k));
++        let r = wipe::run(&d, start, len, &vec![0u8; chunk], None, &mut |_, _| {});
++        partmove::stop::after(None);
++        let blocks = len.div_ceil(chunk as u64);
++        if k + 1 < blocks {
++            prop_assert_eq!(r.unwrap_err(), partmove::stop::ENDED);
++            prop_assert_eq!(d.writes.borrow().len() as u64, k + 1);
++        } else {
++            prop_assert!(r.is_ok(), "a finished wipe is not a stopped one");
++        }
++    }
++
+     #[test]
+     fn verify_accepts_zero_and_rejects_any_nonzero((data, start, len, chunk) in wipe_case(), bad in any::<prop::sample::Index>()) {
+         let d = Mem(RefCell::new(data));
