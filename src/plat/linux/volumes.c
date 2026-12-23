@@ -17,9 +17,10 @@ static void unescape(char *s) {
     *o = 0;
 }
 
-int lx_mounts(LxMount **out) {
+int lx_mounts(LxMount **out) { return lx_mounts_of("/proc/self/mountinfo", out); }
+int lx_mounts_of(const char *file, LxMount **out) {
     *out = NULL;
-    FILE *f = fopen("/proc/self/mountinfo", "re");
+    FILE *f = fopen(file, "re");
     if (!f) return 0;
     LxMount *m = NULL;
     int n = 0, cap = 0;
