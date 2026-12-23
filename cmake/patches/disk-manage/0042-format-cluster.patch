@@ -1,0 +1,79 @@
+Format with a cluster size.
+
+format --cluster <n> takes a power of two from 512 to 65536. Without it Windows selects the size.
+
+diff --git a/docs/json-protocol.md b/docs/json-protocol.md
+index 9bd756d..fca7eef 100644
+--- a/docs/json-protocol.md
++++ b/docs/json-protocol.md
+@@ -752,7 +752,7 @@ Removes the GPT entry (a mounted volume is locked + dismounted first). JSON Line
+ 
+ ## `partmove format <disk#> <part#> --json`
+ 
+-`partmove format <disk#> <part#> --fs ntfs|fat32|exfat [--label <l>] [--full]
++`partmove format <disk#> <part#> --fs ntfs|fat32|exfat [--label <l>] [--full] [--cluster <n>]
+ [--force-system]`: rewrites the filesystem on the partition's volume with FMIFS
+ `FormatEx` (quick unless `--full`). The partition itself (offset, length, GUIDs) is
+ untouched. Same protection checks as `delete` plus `volume` — `fail` when the partition
+diff --git a/src/json.rs b/src/json.rs
+index 29b2e08..ee40660 100644
+--- a/src/json.rs
++++ b/src/json.rs
+@@ -1318,6 +1318,7 @@ pub fn format_plan(
+     fs: &str,
+     label: Option<&str>,
+     quick: bool,
++    cluster: u32,
+     checks: &[alloc::Check],
+     apply: bool,
+     target: &DiskIdentity,
+@@ -1333,6 +1334,7 @@ pub fn format_plan(
+         .str("fs", fs)
+         .opt_str("label", label)
+         .bool("quick", quick)
++        .num("cluster", cluster as u64)
+         .arr("checks", checks.iter().map(check_json).collect())
+         .bool("apply", apply)
+         .set("target", identity(target));
+diff --git a/src/main.rs b/src/main.rs
+index b733610..611b459 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -263,7 +263,7 @@ fn main() {
+                  [--apply] [--allow-system-disk] [--json] [--yes] [--log <file>]\n  \
+                  partmove delete <disk#> <part#> [--force-system] \
+                  [--apply] [--allow-system-disk] [--json] [--yes] [--log <file>]\n  \
+-                 partmove format <disk#> <part#> --fs ntfs|fat32|exfat [--label <l>] [--full] \
++                 partmove format <disk#> <part#> --fs ntfs|fat32|exfat [--label <l>] [--full] [--cluster <n>] \
+                  [--force-system] [--apply] [--allow-system-disk] [--json] [--yes] [--log <file>]\n  \
+                  partmove wipe <disk#> [<part#>] [--trim] [--verify] \
+                  [--force-system] [--apply] [--allow-system-disk] [--json] [--yes] [--log <file>]\n  \
+@@ -5008,6 +5008,11 @@ fn cmd_format(args: &[String]) -> Result<(), String> {
+         (true, true) => return Err("give only one of --quick / --full".into()),
+         (_, full) => !full,
+     };
++    // 0: FormatEx takes the size that Windows uses for this volume
++    let cluster = match get("--cluster") {
++        None => 0,
++        Some(v) => v.parse::<u32>().ok().filter(|c| c.is_power_of_two() && (512..=65536).contains(c)).ok_or("bad --cluster (want a power of two from 512 to 65536)")?,
++    };
+     if json::enabled() && o.apply && !confirm::yes() {
+         return Err("--json with --apply requires --yes (the GUI does the confirmation); nothing was written".into());
+     }
+@@ -5044,6 +5049,7 @@ fn cmd_format(args: &[String]) -> Result<(), String> {
+             fs.name(),
+             label.as_deref(),
+             quick,
++            cluster,
+             &checks,
+             o.apply,
+             &id,
+@@ -5084,7 +5090,7 @@ fn cmd_format(args: &[String]) -> Result<(), String> {
+                 label.as_deref(),
+                 quick,
+                 id.removable,
+-                0,
++                cluster,
+                 fmt_progress(),
+             )
+         },

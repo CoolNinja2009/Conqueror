@@ -17,9 +17,10 @@
 
 typedef enum DiskOp {
     DISK_OP_FORMAT = 0, DISK_OP_LABEL, DISK_OP_LETTER, DISK_OP_CREATE, DISK_OP_DELETE, DISK_OP_RESIZE, DISK_OP_SETUP,
-    DISK_OP_ALLOCATE, DISK_OP_CLONE, DISK_OP_BACKUP, DISK_OP_RESTORE, DISK_OP_RESUME
+    DISK_OP_ALLOCATE, DISK_OP_CLONE, DISK_OP_BACKUP, DISK_OP_RESTORE, DISK_OP_RESUME,
+    DISK_OP_MOVE, DISK_OP_SPLIT, DISK_OP_MERGE, DISK_OP_CLUSTER, DISK_OP_CONVERT, DISK_OP_CONVERT_FS, DISK_OP_REPAIR
 } DiskOp;
-#define DISK_OPS 12
+#define DISK_OPS 19
 const char *disk_op_word(DiskOp op);           /* the word of the protocol */
 int disk_op_of(const char *word);              /* -1: unknown */
 
@@ -34,9 +35,11 @@ DiskSeg *disk_segments(const DiskInfo *d, float width, float min_w, float gap, i
 typedef enum DiskWhyNot {
     DISK_CAN = 0, DISK_NOT_SYSTEM, DISK_NOT_BOOT, DISK_NOT_LOCKED, DISK_NOT_STYLE, DISK_NOT_FS, DISK_NOT_KIND, DISK_NOT_ROOM,
     DISK_NOT_READONLY, DISK_NOT_IDENTITY, DISK_NOT_MOVING, DISK_NOT_ENGINE, DISK_NOT_HERE,
-    DISK_NOT_HEALTH            /* a failing disk: each write can be its last work */
+    DISK_NOT_HEALTH,           /* a failing disk: each write can be its last work */
+    DISK_NOT_ENCRYPTED         /* BitLocker encrypts it, also when it is open now */
 } DiskWhyNot;
-/* seg NULL: the full disk. The rules of docs/notes/disks-protocol.md; the engine examines all of them again. */
+/* seg NULL: the full disk. The rules of docs/notes/disks-protocol.md; the engine examines all of them again. DISK_OP_MERGE: the
+ * partition gets the files and the place of the one after it. DISK_OP_CONVERT: the disk gets the other partition style. */
 DiskWhyNot disk_can(const DiskInfo *d, const DiskSeg *seg, DiskOp op);
 
 /* The same disk in a newer list (serial number, size, GUID; without them the path, model and size), or -1. */
@@ -46,6 +49,7 @@ bool disk_same(const DiskInfo *a, const DiskInfo *b);          /* also the same 
 void disk_confirm_word(const DiskInfo *d, char *out, int cap);
 bool disk_confirm_ok(const DiskInfo *d, const char *typed);    /* no case, no spaces at the ends */
 
+#define DISK_FOLDERS 16                        /* the most folders of a split */
 typedef struct DiskRequest {
     DiskOp op;
     const DiskInfo *disk;
@@ -53,13 +57,20 @@ typedef struct DiskRequest {
     const DiskInfo *target;    /* clone */
     char fs[24], label[128];
     char letter[8];            /* "E", "auto", "none", "" (no value) */
-    char style[8];             /* setup: "gpt", "mbr" */
+    char style[8];             /* setup, convert: "gpt", "mbr" */
     char file[1024];           /* backup, restore */
-    uint64_t offset, size;     /* size 0 for a resize: only the range */
-    int from;                  /* allocate: the partition that gives the space */
+    uint64_t offset, size;     /* size 0 for a resize: only the range. split: the bytes in the folders, only for the picture; 0: not known */
+    int from;                  /* allocate: the partition that gives the space. merge: the one whose files go into `part` */
+    uint32_t cluster;          /* format: 0 Windows selects it. cluster: the new size */
+    char stage[1024];          /* cluster, convert_fs to FAT32: an empty folder on another volume. The job removes it at its end */
+    char folders[DISK_FOLDERS][256];   /* split: names in the root of the volume */
+    int n_folders;
     bool full, grow, mount;
+    bool accept_loss;          /* convert_fs to FAT32: things that FAT32 can't hold go away */
 } DiskRequest;
-/* A copy of the disk as it is after the request, for the bar "after". NULL when the request changes no layout or is not valid. */
+/* A copy of the disk as it is after the request, for the bar "after". It can be the disk of the next request, so a list of changes that
+ * did not start yet has a picture too. NULL when the request is not valid, or has no picture (backup, resume, only the range of a resize).
+ * What nobody knows before the job is empty: a new GUID, a letter "auto", the space of a new file system. */
 DiskInfo *disk_after(const DiskRequest *r);
 void disk_info_free(DiskInfo *d);
 DiskInfo *disk_info_copy(const DiskInfo *d);
@@ -71,6 +82,8 @@ char *disk_ref_json(const DiskInfo *d);                       /* the `disk` obje
 
 bool disk_label_ok(const char *fs, const char *label);         /* the length and the characters that this file system permits */
 bool disk_fs_fits(const char *fs, uint64_t size);              /* for example FAT32: 32 MB to 2 TB */
+bool disk_cluster_ok(const char *fs, uint64_t size, uint32_t sector, uint32_t cluster);   /* cluster 0: always */
+bool disk_folder_ok(const char *name);                         /* a folder that a split can move: a name in the root, not one of Windows */
 int disk_filesystems(const char **out, int max);               /* that this system can make; the usual one first */
 void disk_size_text(uint64_t bytes, char *out, int cap);       /* "1.8 TB", as in the file list */
 void disk_title(const DiskInfo *d, char *out, size_t cap);              /* the model, or "Disk 2" */

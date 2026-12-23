@@ -790,7 +790,7 @@ static void plan_clone(Plan *p, const DiskInfo *d, const LxDisk *x, const DiskIn
 /* ---- the request of a plan ---- */
 
 /* The members that args can have for each op. */
-static const char *const arg_names[] = { "fs label full", "label", "letter mount", "offset size fs label letter", "", "size", "style fs label", "target grow", "file", "file offset" };
+static const char *const arg_names[] = { "fs label full cluster", "label", "letter mount", "offset size fs label letter", "", "size", "style fs label", "target grow", "file", "file offset" };
 static bool args_known(Op op, const JsonNode *a, char *why, size_t cap) {
     for (const JsonNode *n = a ? a->child : NULL; n; n = n->next) {
         const char *k = n->key ? n->key : "", *at = strstr(arg_names[op], k);
@@ -853,8 +853,10 @@ static void do_plan(S *s, const JsonNode *j) {
     plan_clear(p);
     while (op < OP_NONE && strcmp(op_words[op], name ? name : "")) op++;
     if (op == OP_NONE) {
-        bool known = name && (!strcmp(name, "allocate") || !strcmp(name, "resume"));
-        fail(s, known ? "unsupported" : "protocol", known ? "Conqueror does not move partitions on Linux." : "The operation is not known.");
+        static const char *const not_here[] = { "allocate", "resume", "move", "split", "merge", "cluster", "convert", "convert_fs", "repair" };
+        bool known = false;
+        for (size_t i = 0; i < sizeof not_here / sizeof *not_here; i++) known = known || (name && !strcmp(name, not_here[i]));
+        fail(s, known ? "unsupported" : "protocol", known ? "Conqueror does not have this operation on Linux." : "The operation is not known.");
         return;
     }
     if (a && a->type != JSON_OBJECT && a->type != JSON_NULL) { fail(s, "protocol", "args is not an object."); return; }
@@ -868,6 +870,9 @@ static void do_plan(S *s, const JsonNode *j) {
     int has_offset = a_size(a, "offset", &p->offset), has_mount = a_bool(a, "mount", &p->mount);
     if (has_fs < 0 || has_label < 0 || has_letter < 0 || has_style < 0 || has_file < 0 || has_size < 0 || has_offset < 0 || has_mount < 0 || a_bool(a, "full", &p->full) < 0
         || a_bool(a, "grow", &p->grow) < 0) { fail(s, "protocol", "A value of args has the wrong type."); return; }
+    uint64_t cluster = 0;
+    if (a_size(a, "cluster", &cluster) < 0) { fail(s, "protocol", "A value of args has the wrong type."); return; }
+    if (cluster) { fail(s, "unsupported", "Conqueror does not set the cluster size on Linux."); return; }
     const char *id = has_fs > 0 ? fs_id(fs) : "";
     const char *bad = NULL;
     bool needs_part = op == OP_FORMAT || op == OP_LABEL || op == OP_LETTER || op == OP_DELETE || op == OP_RESIZE || op == OP_BACKUP;
