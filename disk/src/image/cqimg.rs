@@ -603,10 +603,18 @@ fn unzstd(data: &[u8], most: u64) -> io::Result<Vec<u8>> {
 impl CqImage {
     /// Opens an image, and its parents in the same folder.
     pub fn open(path: &Path, password: Option<&str>, direct: bool) -> Result<CqImage, Fail> {
+        CqImage::open_chain(path, password, direct, false).or_else(|e| match e.code {
+            // an old parent can be there without its own parents: a joined image can stand for it
+            "parent_gone" | "parent_changed" => CqImage::open_chain(path, password, direct, true).map_err(|_| e),
+            _ => Err(e),
+        })
+    }
+
+    fn open_chain(path: &Path, password: Option<&str>, direct: bool, joined: bool) -> Result<CqImage, Fail> {
         // the parents of a link are in the folder of its target
         let real = if path.is_symlink() { std::fs::canonicalize(path)? } else { path.to_path_buf() };
         let folder = real.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        let mut find = super::chain::Finder::new(folder);
+        let mut find = super::chain::Finder::new(folder, joined);
         let mut first = Layer::open(&files(&real), direct)?;
         first.unlock(password)?;
         let of_parent = |l: &Path, e: Fail| Fail::new(e.code, format!("The earlier image \"{}\": {}", l.file_name().unwrap_or_default().to_string_lossy(), e.text));

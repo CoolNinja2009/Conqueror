@@ -18,7 +18,7 @@ use crate::table::{self, Style};
 /// The most images of one chain.
 pub const MOST_CHAIN: usize = 200;
 /// The most images that one folder can have for a search.
-const MOST_FILES: usize = 20_000;
+const MOST_FILES: usize = 5_000;
 
 fn missing(name: &str) -> Fail {
     Fail::new("parent_gone", format!("The earlier image \"{name}\" is missing. Put it back into the folder of this image."))
@@ -56,12 +56,14 @@ pub fn images(folder: &Path) -> Result<Vec<PathBuf>, Fail> {
 /// Finds parents in one folder. It reads the folder only when a file does not have its old name.
 pub struct Finder {
     folder: PathBuf,
+    /// A joined image comes before the one that it replaced.
+    joined: bool,
     list: Option<Vec<(PathBuf, Head)>>,
 }
 
 impl Finder {
-    pub fn new(folder: &Path) -> Finder {
-        Finder { folder: folder.to_path_buf(), list: None }
+    pub fn new(folder: &Path, joined: bool) -> Finder {
+        Finder { folder: folder.to_path_buf(), joined, list: None }
     }
 
     pub fn parent(&mut self, parent: &Parent) -> Result<PathBuf, Fail> {
@@ -71,7 +73,7 @@ impl Finder {
         let mut fault = None;
         if let Some(path) = &named {
             match head(path) {
-                Ok(h) if h.is(parent) => return Ok(path.clone()),
+                Ok(h) if h.is(parent) && !self.joined => return Ok(path.clone()),
                 Ok(_) => {}
                 Err(e) => fault = Some(Fail::new(e.code, format!("The earlier image \"{}\": {}", parent.name, e.text))),
             }
@@ -82,7 +84,11 @@ impl Finder {
         }
         let list = self.list.as_deref().unwrap_or_default();
         let exact = list.iter().find(|(_, h)| (h.uuid, h.digest) == (parent.uuid, parent.digest));
-        if let Some((path, _)) = exact.or_else(|| list.iter().find(|(_, h)| h.is(parent))) {
+        let mut joined = list.iter().filter(|(_, h)| h.stands_for(parent));
+        // the newest join: no other image replaced it
+        let newest = joined.clone().find(|(_, h)| !list.iter().any(|(_, o)| o.stands.contains(&(h.uuid, h.digest)))).or_else(|| joined.next());
+        let found = if self.joined { newest.or(exact) } else { exact.or(newest) };
+        if let Some((path, _)) = found {
             return Ok(path.clone());
         }
         // the same image with other content
@@ -215,7 +221,7 @@ impl Base {
         let folder = self.path.parent().unwrap_or(Path::new("."));
         for (path, h) in self.image.chain() {
             let name = file_name(path)?;
-            if !Finder::new(folder).parent(&Parent { uuid: h.uuid, digest: h.digest, name: name.clone() }).is_ok_and(|p| p.is_file()) {
+            if !Finder::new(folder, false).parent(&Parent { uuid: h.uuid, digest: h.digest, name: name.clone() }).is_ok_and(|p| p.is_file()) {
                 return Err(missing(&name));
             }
         }

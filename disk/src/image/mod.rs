@@ -21,6 +21,8 @@ pub mod iso;
 pub mod make;
 pub mod ops;
 pub mod out;
+pub mod protect;
+pub mod prune;
 pub mod qcow2;
 pub mod raw;
 pub mod source;
@@ -268,6 +270,8 @@ fn open_read(path: &Path, direct: bool) -> io::Result<File> {
 
 /// Writes all of `data` at `offset`.
 pub(crate) fn write_at(f: &File, mut offset: u64, mut data: &[u8]) -> io::Result<()> {
+    #[cfg(feature = "devtools")]
+    fault::take(data.len() as u64)?;
     while !data.is_empty() {
         #[cfg(windows)]
         let n = std::os::windows::fs::FileExt::seek_write(f, data, offset)?;
@@ -280,6 +284,17 @@ pub(crate) fn write_at(f: &File, mut offset: u64, mut data: &[u8]) -> io::Result
         offset += n as u64;
     }
     Ok(())
+}
+
+/// A full disk for tests: the writes of images fail after this number of bytes.
+#[cfg(feature = "devtools")]
+pub mod fault {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    pub static ROOM: AtomicU64 = AtomicU64::new(u64::MAX);
+    pub(super) fn take(n: u64) -> std::io::Result<()> {
+        let left = ROOM.try_update(Ordering::Relaxed, Ordering::Relaxed, |r| if r == u64::MAX { Some(r) } else { r.checked_sub(n) });
+        left.map(drop).map_err(|_| std::io::ErrorKind::StorageFull.into())
+    }
 }
 
 /// The format of a file, from its content. A raw image has no sign of its own: it needs `format` or a known ending.

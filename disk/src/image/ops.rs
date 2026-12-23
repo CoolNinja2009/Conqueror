@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 
 use super::make::{self, Source, Target};
 use super::source::{self, Overlay};
-use super::{browse, chain, cqimg, hex, iso, vdisk, verify, Shared, Spec};
+use super::{browse, chain, cqimg, hex, iso, protect, prune, vdisk, verify, Shared, Spec};
 use crate::job::{DiskRef, Fail, Job};
 use crate::sys;
 
@@ -26,6 +26,9 @@ pub fn operation(name: &str, serve: bool) -> Option<Run> {
         (_, true) => return None,
         ("image_verify", _) => run_verify,
         ("image_join", _) => join,
+        ("image_prune_plan", _) => |j| prune_images(j, false),
+        ("image_prune", _) => |j| prune_images(j, true),
+        ("image_protect", _) => run_protect,
         ("image_list", _) => list,
         ("image_extract", _) => extract,
         ("vdisk_new", _) => vdisk_new,
@@ -196,7 +199,7 @@ fn facts(job: &Job, o: &Opened) -> Result<Value, Fail> {
 
 fn info(job: &Job) -> Result<Value, Fail> {
     job.only(&["image"])?;
-    let (_, image) = image(job)?;
+    let (spec, image) = image(job)?;
     let info = image.info();
     let dev = Source::image(image.clone()).dev_of();
     let style = if info.format == "iso" {
@@ -214,6 +217,7 @@ fn info(job: &Job) -> Result<Value, Fail> {
     Ok(json!({
         "format": info.format, "kind": info.kind, "size": image.size(), "file_size": info.file_size, "parts": info.parts, "block": info.block,
         "sector": image.sector(), "encrypted": info.encrypted, "time": info.time, "meta": meta, "uuid": info.uuid, "parent": info.parent, "style": style, "chain": chain,
+        "protected": protect::is_on(&spec.path), "source": image.chained().map(|c| hex(&c.head().source)).filter(|s| s.contains(|c| c != '0')),
     }))
 }
 
@@ -264,6 +268,10 @@ fn make_image(job: &Job, serve: bool) -> Result<Value, Fail> {
         return Err(Fail::protocol("Only a Conqueror image can be incremental."));
     }
     let secret = password.as_ref().map(|p| p.as_str());
+    // a prune looks only at files with this ending, and it must see each image that needs another one
+    if base.is_some() && path.extension().is_none_or(|e| !e.eq_ignore_ascii_case("cqimg")) {
+        return Err(Fail::protocol("The name of an incremental image must end with .cqimg."));
+    }
     let base = base.map(|b| chain::base(job, &b, full, &path, secret)).transpose()?;
     let check = flag(&job.args, "check", true)?;
     let skip_bad = flag(&job.args, "skip_bad", false)?;
@@ -297,6 +305,54 @@ fn join(job: &Job) -> Result<Value, Fail> {
     }
     let target = absolute(text(t, "path")?)?;
     chain::join(job, &s.path, from.as_deref(), &target, s.password.as_ref().map(|p| p.as_str()), part_size, &|| job.control.paused.load(Ordering::Relaxed))
+}
+
+/// The rules, and the plan of them or its run.
+fn prune_images(job: &Job, run: bool) -> Result<Value, Fail> {
+    let known: &[&str] = &["folder", "keep", "verified", "one_source", "joins", "utc_offset", "plan", "password"];
+    job.only(if run { known } else { &known[..6] })?;
+    let folder = absolute(text(&job.args, "folder")?)?;
+    let none = Map::new();
+    let k = match job.args.get("keep") {
+        None | Some(Value::Null) => &none,
+        v => object(v, "keep", &["last", "days", "weeks", "months", "max_bytes"])?,
+    };
+    let offset = match job.args.get("utc_offset") {
+        None | Some(Value::Null) => 0,
+        Some(v) => v.as_i64().filter(|n| n.abs() <= 1440).ok_or_else(|| Fail::protocol("utc_offset is not a number of minutes."))?,
+    };
+    let keep = prune::Keep {
+        last: number(k, "last", 0)?,
+        days: number(k, "days", 0)?,
+        weeks: number(k, "weeks", 0)?,
+        months: number(k, "months", 0)?,
+        max_bytes: number(k, "max_bytes", 0)?,
+        offset,
+        joins: flag(&job.args, "joins", true)?,
+    };
+    let verified = match job.args.get("verified") {
+        None | Some(Value::Null) => Default::default(),
+        Some(v) => v.as_array().and_then(|a| a.iter().map(|v| v.as_str().map(str::to_ascii_lowercase)).collect()).ok_or_else(|| Fail::protocol("verified is not a list of UUIDs."))?,
+    };
+    let r = prune::Request { folder: &folder, keep, verified, one_source: flag(&job.args, "one_source", false)? };
+    if !run {
+        return prune::plan(job, &r);
+    }
+    let secret = password(&job.args)?;
+    prune::run(job, &r, job.text("plan")?, secret.as_ref().map(|p| p.as_str()), &|| job.control.paused.load(Ordering::Relaxed))
+}
+
+fn run_protect(job: &Job) -> Result<Value, Fail> {
+    job.only(&["path", "on"])?;
+    let path = absolute(text(&job.args, "path")?)?;
+    if !path.is_file() {
+        return Err(Fail::new("gone", "This image isn't there."));
+    }
+    let files = match job.args.get("on") {
+        None | Some(Value::Null) => 0,
+        Some(v) => protect::set(&path, v.as_bool().ok_or_else(|| Fail::protocol("on is not true or false."))?)?,
+    };
+    Ok(json!({"protected": protect::is_on(&path), "files": files}))
 }
 
 fn compare(job: &Job, serve: bool) -> Result<Value, Fail> {
