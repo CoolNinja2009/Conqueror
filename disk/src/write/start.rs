@@ -86,8 +86,10 @@ impl Swaps {
             What::Text => {
                 for (old, new) in &self.texts {
                     for at in matches(data, old, true) {
-                        let word = |i: Option<usize>| i.and_then(|i| data.get(i)).is_some_and(|c| c.is_ascii_alphanumeric());
-                        if !word(at.checked_sub(1)) && (old.ends_with(b"-") || !word(Some(at + old.len()))) {
+                        // a GUID, a serial number or "signature-NN" that is not a part of a longer ID
+                        let word = |i: Option<usize>| i.and_then(|i| data.get(i)).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'-');
+                        let end = at + old.len() + if old.ends_with(b"-") { 2 } else { 0 };
+                        if !word(at.checked_sub(1)) && !word(Some(end)) {
                             let small = data[at..at + old.len()].iter().any(u8::is_ascii_lowercase) || !data[at..at + old.len()].iter().any(u8::is_ascii_uppercase) && old.iter().any(u8::is_ascii_lowercase);
                             out.push((at, if small { new.to_ascii_lowercase() } else { new.to_ascii_uppercase() }));
                         }

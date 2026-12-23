@@ -177,6 +177,88 @@ static void real_disk(void) {
     CHECK(disk_queue_add(&q, &r) && disk_queue_done(&q, 1, &d) && !q.n);
 }
 
+/* The BIOS partition of a Linux disk has 1 MiB. The next partition starts 1 MiB after it, so a place "within 2 MiB" is both of them. */
+static void small_neighbours(void) {
+    for (int style = 0; style < 2; style++) {
+        DiskInfo d = disk();
+        DiskQueue q = { 0 };
+        DiskRequest b;
+        d.parts[0] = part_at(1, MB, MB, "Small", "");
+        d.parts[1] = part_at(2, 2 * MB, 100 * GB, "Files", "F:");
+        d.parts[0].has_space = false;
+        if (style) { d.style = DISK_MBR; d.guid[0] = d.parts[0].guid[0] = d.parts[1].guid[0] = 0; }
+        DiskRequest r = ask(DISK_OP_LABEL, &d, 1);
+        strcpy(r.label, "A");
+        CHECK(disk_queue_add(&q, &r) && q.v[0].r.part == &q.v[0].before->parts[1] && !strcmp(q.v[0].after->parts[1].label, "A") && !strcmp(q.v[0].after->parts[0].label, "Small"));
+        r = ask(DISK_OP_DELETE, disk_queue_last(&q), 1);
+        CHECK(disk_queue_add(&q, &r) && q.v[1].after->n_parts == 1 && q.v[1].after->parts[0].start == MB);
+        CHECK(!disk_queue_erases(&q, &d.parts[0]) && disk_queue_erases(&q, &d.parts[1]));
+        CHECK(disk_queue_bind(&q, 0, &d, &b) && b.part == &d.parts[1]);
+        CHECK(disk_queue_done(&q, 1, &d) && q.n == 1 && disk_queue_bind(&q, 0, &d, &b) && b.op == DISK_OP_DELETE && b.part == &d.parts[1]);
+        /* the same for a partition that the list makes in this place */
+        r = ask(DISK_OP_CREATE, disk_queue_last(&q), -1);
+        r.offset = 2 * MB;
+        r.size = 50 * GB;
+        CHECK(disk_queue_add(&q, &r));
+        r = ask(DISK_OP_FORMAT, disk_queue_last(&q), 1);
+        CHECK(disk_queue_add(&q, &r) && q.v[2].r.part == &q.v[2].before->parts[1] && !disk_queue_erases(&q, &d.parts[0]));
+        disk_queue_clear(&q);
+    }
+}
+
+/* A change of a partition that the list makes must not go to the old partition in this place when its order changes. */
+static void new_and_old_place(void) {
+    DiskInfo d = disk();
+    DiskQueue q = { 0 };
+    int bad = -1;
+    DiskRequest r = ask(DISK_OP_DELETE, &d, 0);
+    CHECK(disk_queue_add(&q, &r));
+    r = ask(DISK_OP_CREATE, disk_queue_last(&q), -1);
+    r.offset = MB;
+    r.size = 50 * GB;
+    CHECK(disk_queue_add(&q, &r));
+    r = ask(DISK_OP_LABEL, disk_queue_last(&q), 0);
+    strcpy(r.label, "New");
+    CHECK(disk_queue_add(&q, &r));
+    CHECK(!disk_queue_move(&q, 2, 0, &bad) && bad == 2 && q.n == 3);
+    /* a sheet that still has the real disk: its partition 0 is not the one of the list */
+    r = ask(DISK_OP_FORMAT, &d, 0);
+    CHECK(!disk_queue_add(&q, &r) && q.n == 3);
+    disk_queue_clear(&q);
+}
+
+/* Set up asks for the word also when Windows sees no partition: the disk can have files that Windows does not know. */
+static void set_up_of_an_empty_table(void) {
+    DiskInfo d = disk();
+    DiskQueue q = { 0 };
+    d.n_parts = 0;
+    d.guid[0] = 0;
+    d.style = DISK_BLANK;
+    DiskRequest r = ask(DISK_OP_SETUP, &d, -1);
+    CHECK(disk_queue_add(&q, &r) && disk_queue_loses(&q));
+    disk_queue_clear(&q);
+}
+
+/* Two sticks of one model, without serial numbers, at the same port: size and partitions are the same, the files are not. */
+static void another_stick(void) {
+    DiskInfo d = disk();
+    DiskQueue q = { 0 };
+    DiskRequest b;
+    d.style = DISK_MBR;
+    d.serial[0] = d.guid[0] = d.parts[0].guid[0] = 0;
+    d.n_parts = 1;
+    DiskRequest r = ask(DISK_OP_SETUP, &d, -1);
+    CHECK(disk_queue_add(&q, &r) && disk_queue_bind(&q, 0, &d, &b));
+    strcpy(d.parts[0].label, "Photos");
+    CHECK(!disk_queue_fits(&q, 0, &d) && !disk_queue_bind(&q, 0, &d, &b));
+    strcpy(d.parts[0].label, "Games");
+    d.parts[0].used += GB;                                 /* a new file is no other disk */
+    CHECK(disk_queue_fits(&q, 0, &d));
+    strcpy(d.parts[0].fs, "exFAT");
+    CHECK(!disk_queue_fits(&q, 0, &d));
+    disk_queue_clear(&q);
+}
+
 static void many(void) {
     DiskInfo d = disk();
     DiskQueue q = { 0 };
@@ -195,6 +277,10 @@ int main(void) {
     RUN(states);
     RUN(losses);
     RUN(real_disk);
+    RUN(small_neighbours);
+    RUN(new_and_old_place);
+    RUN(set_up_of_an_empty_table);
+    RUN(another_stick);
     RUN(many);
     return TEST_EXIT();
 }

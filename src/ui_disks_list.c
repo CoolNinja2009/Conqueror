@@ -165,7 +165,7 @@ static void roots_find(void) {
 }
 
 static void read_again(void) {
-    P.serial = dk_list_serial() + 1;
+    P.serial = dk_list_serial() + (dk_reading() ? 2 : 1);      /* a read that is in work can have the disk as it was before the change */
     P.run = RUN_READ;
     dk_refresh();
 }
@@ -364,6 +364,7 @@ static void loss_lines(char *line, size_t cap) {
     }
     size_t k = strlen(names);
     if (all) snprintf(names + k, sizeof names - k, " and %d more", all);
+    if (!n) snprintf(names, sizeof names, "this disk");      /* Set up of a disk on which the system sees no partition */
     disk_size_text(files, used, sizeof used);
     snprintf(line, cap, "Everything on %s will be erased%s%s%s. There is no undo.", names, files ? ", with " : "", files ? used : "", files ? " of files" : "");
 }

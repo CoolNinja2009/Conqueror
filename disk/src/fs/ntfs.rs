@@ -510,6 +510,25 @@ pub fn decompress(mut src: &[u8], out: &mut [u8]) {
 }
 
 impl Ntfs {
+    /// The newer one of the two restart pages of $LogFile says that the log was closed, or the log was never in use.
+    fn log_closed(&self) -> Result<bool, Fail> {
+        let r = self.record_at(2)?;
+        let mut node = Node::default();
+        take(&mut node, &r, self.layout.clusters);
+        let log = self.stream(&mut node.parts, 0x80, "").filter(|s| !s.resident && s.size >= 8192).ok_or_else(|| damaged("the log is wrong"))?;
+        let pages = read_stream(&*self.dev, &log.extents, 0, 8192)?;
+        let mut newest: Option<(u64, bool)> = None;
+        for page in pages.chunks(4096).filter(|p| p.starts_with(b"RSTR")) {
+            let Some(area) = page.get(usize::from(u16le(page, 0x18))..).filter(|a| a.len() >= 16) else { return Ok(false) };
+            // no client uses the log, or the flag "volume is clean"
+            let closed = u16le(area, 12) == 0xFFFF || u16le(area, 14) & 2 != 0;
+            if newest.is_none_or(|n| u64le(area, 0) > n.0) {
+                newest = Some((u64le(area, 0), closed));
+            }
+        }
+        Ok(newest.map_or_else(|| pages.iter().all(|b| *b == 0xFF), |n| n.1))
+    }
+
     /// The value of a resident attribute of the record `n`.
     fn value_of(&self, n: u64, kind: u32) -> Option<Vec<u8>> {
         let r = self.record_at(n).ok()?;
@@ -616,6 +635,9 @@ impl FileSystem for Ntfs {
     fn clean(&self) -> bool {
         // bit 0 of the flags of $VOLUME_INFORMATION: the volume is dirty
         self.value_of(3, 0x70).is_some_and(|v| u16le(&v, 10) & 1 == 0)
+    }
+    fn log_open(&self) -> bool {
+        !self.log_closed().unwrap_or(false)
     }
 
     fn used(&self, f: &mut dyn FnMut(u64, u64) -> Result<(), Fail>) -> Result<(), Fail> {

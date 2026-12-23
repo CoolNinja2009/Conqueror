@@ -69,6 +69,9 @@ A `source` that is a disk has two more members, for `image_make` and `image_comp
 - `volumes`: a list of {`number`, `path`}. The content of partition `number` comes from `path`, opened for reading only, and not from the disk. On
   Windows the path is a shadow copy (`\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy7`), on Linux a device (`/dev/...`). A test with a file as
   the disk can name a file. The volume can be a little shorter than the partition: the rest comes from the disk.
+- `numbers`: a list of {`number`, `start`} with the partition numbers of the caller. Then `parts`, `volumes` and `live` use these numbers. Windows
+  counts the partitions of an MBR without the empty entries and the extended partition. A number of `parts` or `volumes` without a partition at its
+  start gives `identity`, and nothing starts. Without `numbers`, all numbers are those of the table.
 - `lock` (default true): each other partition of the source with a mounted file system gets a lock for the time of the read: `FSCTL_LOCK_VOLUME`
   on Windows (never a dismount), an open with `O_EXCL` on Linux (which fails for each mounted one). If a lock fails, the error is `locked` with the
   drive in the text, and nothing starts. The volume of the target can't get a lock. With false, the job goes on, and `done` has `live`: the
@@ -92,7 +95,8 @@ A `source` that is a disk has two more members, for `image_make` and `image_comp
   can be read, zeros for the others, and the rows are those sectors. `iso_read` always goes on after a bad place.
 - The check of the free space needs the used bytes; a compressed `cqimg` image needs a third of them at the start. A full disk later gives `no_space`.
 - The size of a `vhd` or `vhdx` target is rounded up to whole sectors.
-- A file system that was not closed correctly (NTFS dirty bit, exFAT dirty bit, ext with a journal to replay) counts as fully used with `mode` "used".
+- A file system that was not closed correctly (NTFS dirty bit, exFAT dirty bit, ext with a journal to replay) counts as fully used with `mode` "used". An NTFS volume with
+  changes in its log counts so too, when it has no snapshot and no lock.
 - A disc, and a disk without a partition table, has one partition with the number 0.
 - `iso_read`: `drive` is "E:" or "/dev/sr0". A process without rights also takes a file (for tests).
 - `vdisk_resize` is the one operation that writes to an existing file. It locks the file against other programs, and writes nothing before all checks pass.

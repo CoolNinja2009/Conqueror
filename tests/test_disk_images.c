@@ -34,6 +34,27 @@ static DiskInfo disk_of(void) {
 }
 static JsonNode *read(const char *s) { return json_parse(s, strlen(s)); }
 
+/* A partition that the model has no place for must not become an image of the full disk. */
+TEST(partition_behind_the_last_place) {
+    static DiskPartInfo many[IMAGE_ASK_PARTS + 1];
+    DiskInfo d = disk_of();
+    ImageAsk a;
+    char t[600];
+    for (int i = 0; i <= IMAGE_ASK_PARTS; i++) { many[i].number = i + 1; many[i].start = 1048576 + (uint64_t)i * 1048576; many[i].length = 1048576; }
+    d.parts = many;
+    d.n_parts = IMAGE_ASK_PARTS + 1;
+    for (int i = IMAGE_ASK_PARTS - 1; i <= IMAGE_ASK_PARTS; i++) {
+        image_ask_init(&a);
+        image_ask_disk(&a, &d, &many[i]);
+        strcpy(a.folder, DIR);
+        CHECK(image_ask_wrong(&a, t, sizeof t) == (i == IMAGE_ASK_PARTS));
+        char *j = image_ask_json(&a);
+        CHECK((j != NULL) == (i < IMAGE_ASK_PARTS));
+        free(j);
+        image_ask_free(&a);
+    }
+}
+
 TEST(request) {
     DiskInfo d = disk_of();
     ImageAsk a;
@@ -55,6 +76,9 @@ TEST(request) {
     const JsonNode *src = json_get(o, "source"), *to = json_get(o, "target");
     CHECK_STR(json_get_str(json_get(src, "disk"), "serial"), "SN1");
     CHECK(!json_get(src, "parts") && !json_get(src, "lock"));
+    /* where each number is: the engine counts in another way */
+    const JsonNode *at = json_get(src, "numbers");
+    CHECK(at && at->count == 3 && json_get_num(json_at(at, 1), "number", 0) == 2 && json_get_num(json_at(at, 1), "start", 0) == 1001048576.0);
     CHECK_STR(json_get_str(to, "format"), "cqimg");
     CHECK(json_get_num(to, "level", -1) == 3 && !json_get(to, "password") && !json_get(to, "part_size") && !json_get(to, "kind"));
     CHECK(j && strstr(j, J_FILE "Test Disk.cqimg\""));
@@ -318,6 +342,7 @@ TEST(real_engine) {
 int main(void) {
     fx_begin(L"disk-images");
     RUN(request);
+    RUN(partition_behind_the_last_place);
     RUN(refused);
     RUN(files);
     RUN(answers);

@@ -189,6 +189,25 @@ TEST(targets) {
     write_ask_free(&a);
 }
 
+/* More partitions than the model has places for: a clone without the last ones would be wrong in silence. */
+TEST(too_many_partitions) {
+    static DiskPartInfo many[WRITE_PARTS + 1];
+    WriteAsk a;
+    char why[300];
+    DiskInfo s = disk(1, 200 * GIB), t = disk(3, 500 * GIB);
+    for (int i = 0; i <= WRITE_PARTS; i++) many[i] = part(i + 1, MIB + (uint64_t)i * GIB, GIB, "NTFS", MIB);
+    s.parts = many;
+    for (int n = WRITE_PARTS; n <= WRITE_PARTS + 1; n++) {
+        s.n_parts = n;
+        write_ask_init(&a, WRITE_CLONE);
+        write_ask_disk(&a, &s, 0);
+        write_target(&a, &t, true);
+        CHECK(write_ask_wrong(&a, why, sizeof why) == (n > WRITE_PARTS));
+        CHECK(n <= WRITE_PARTS || strstr(why, "more than 128 partitions"));
+        write_ask_free(&a);
+    }
+}
+
 TEST(images) {
     ImageInfo i = { 0 };
     WriteAsk a;
@@ -273,6 +292,7 @@ int main(void) {
     RUN(one_partition);
     RUN(saved_table);
     RUN(targets);
+    RUN(too_many_partitions);
     RUN(images);
     RUN(plan_and_end);
     return TEST_EXIT();
