@@ -245,6 +245,16 @@ if(SPLORER_SIGN_SHA1)
     message(STATUS "The installer and Conqueror's programs are signed with certificate ${SPLORER_SIGN_SHA1}")
 endif()
 
+# All programs that the installer ships. The Conqueror target does not build ConquerorRemote.exe (cargo) and
+# ravager.exe (go), so tools/make_installer.ps1 builds this target: else a new build folder has no ravager.exe, and
+# the installer can get an old ConquerorRemote.exe from remote/target.
+add_custom_target(installer_files)
+foreach(program Conqueror ConquerorRemote Ravager)
+    if(TARGET ${program})
+        add_dependencies(installer_files ${program})
+    endif()
+endforeach()
+
 set(CPACK_GENERATOR NSIS)
 set(CPACK_PACKAGE_NAME Conqueror)
 set(CPACK_PACKAGE_VENDOR Conqueror)

@@ -92,8 +92,7 @@ add_custom_command(
     COMMENT "Collecting the license notices of the Rust crates"
     VERBATIM)
 add_custom_target(remote_notices ALL DEPENDS "${remote_notices}")
-# tools/make_installer.ps1 builds only the Conqueror target: without this, CPack can't find the notices in a new
-# build folder.
+# CPack needs the notices, also after a build of only the Conqueror target in a new build folder.
 add_dependencies(Conqueror remote_notices)
 install(FILES "${remote_notices}" DESTINATION licenses RENAME "Rust crates (ConquerorRemote).txt" COMPONENT app)
 set(conqueror_nsis_remote "!define CONQUEROR_REMOTE

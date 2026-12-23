@@ -30,7 +30,8 @@ if ((Test-Path (Join-Path $Build '_deps\sdl3-src')) -and ($Rg -or (Test-Path (Jo
 }
 & cmake @configure
 if ($LASTEXITCODE) { throw 'cmake configure failed' }
-& cmake --build $Build --config Release --target Conqueror
+# installer_files (cmake/packaging.cmake): Conqueror and the programs that its own target does not build
+& cmake --build $Build --config Release --target installer_files
 if ($LASTEXITCODE) { throw 'build failed' }
 Push-Location $Build
 try {
