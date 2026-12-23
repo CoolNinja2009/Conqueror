@@ -1200,16 +1200,19 @@ static void dialog(SgView *v, BareRect panel) {
 
 /* ---- export and summary ------------------------------------------------------------------------------------- */
 
-bool sg_export(SgView *v) {
+bool sg_export(SgView *v, const wchar_t *to) {
     static wchar_t dir[ADDR_MAX], file[ADDR_MAX];
     const StoreData *d = v->in.data;
     if (!d || !d->n) return false;
     StoreData *hold = v->in.data;       /* a reference: the picker can let frames run */
     plat_atomic_inc(&hold->refs);
-    double p0 = fmax(G.p0, v->first), p1 = G.p1;
+    TlView a = tl_axis_target(&v->ax);
+    bool sel = v == &sg_big && sg_b.sel;
+    double p0 = fmax(sel ? sg_b.t0 : a.t0, v->first), p1 = sel ? sg_b.t1 : fmin(a.t1, v->now + 1);
     char name[300], date[24], leaf[380];
     sg_name(v->kind, v->path, name, sizeof name);
-    bool ok = shell_pick_folder(v->kind == STORE_FOLDER ? v->path : NULL, dir, ADDR_MAX);
+    bool ok = to ? wcslen(to) < ADDR_MAX : shell_pick_folder(v->kind == STORE_FOLDER ? v->path : NULL, dir, ADDR_MAX);
+    if (ok && to) wcscpy(dir, to);
     if (ok) {
         for (char *c = name; *c; c++) if (strchr("\\/:*?\"<>|", *c)) *c = '_';
         st_date(date, sizeof date, (int64_t)v->now, false, sg_utc_off());

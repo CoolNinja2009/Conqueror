@@ -45,6 +45,7 @@ static struct {
     wchar_t *mpath;
     int64_t mat;
     wchar_t mroot[1024];
+    wchar_t *export_to;                 /* an export that waits for the files. Empty: ask for the folder */
 } S;
 
 /* ---- small helpers ------------------------------------------------------------------------------------------ */
@@ -58,12 +59,9 @@ int sg_utc_off(void) {
     if (now - at < 60) return off;
     at = now;
     time_t t = time(NULL);
-    struct tm g;
-#ifdef _MSC_VER
-    if (gmtime_s(&g, &t)) return off;
-#else
-    if (!gmtime_r(&t, &g)) return off;
-#endif
+    struct tm *u = gmtime(&t), g;       /* the UI thread is the only caller */
+    if (!u) return off;
+    g = *u;
     g.tm_isdst = -1;
     time_t back = mktime(&g);
     if (back != (time_t)-1) off = (int)(t - back);
@@ -839,7 +837,7 @@ static void menu_do(int pick) {
     case MP_FUTURE: sg_b.future = !sg_b.future; sg_big_keep(); if (v) { sg_pull(v); if (!v->custom) v->set = false; } break;
     case MP_FIT: sg_b.fit = !sg_b.fit; sg_big_keep(); break;
     case MP_COPY: if (v) sg_copy(v); break;
-    case MP_EXPORT: if (v) sg_export(v); break;
+    case MP_EXPORT: free(S.export_to); S.export_to = w_dup(L""); break;
     case MP_CLEAN: if (one[0]) { wchar_t *p = w_dup(one[0]); const wchar_t *q[1] = { p }; sg_big_close(true); if (p && p[0]) ui_cmd_on(UC_CLEAN, t, q, 1); else ui_cmd(UC_CLEAN, t); free(p); } break;
     case MP_TREE: if (one[0]) { wchar_t *p = w_dup(one[0]); const wchar_t *q[1] = { p }; sg_big_close(true); if (p) ui_cmd_on(UC_DISKMAP, t, q, 1); free(p); } break;
     case MP_FILE_OPEN: if (path) ui_cmd_on(UC_OPEN, t, one, 1); break;
@@ -918,6 +916,13 @@ void ui_storage_overlay(void) {
         if (S.card) sg_card(v, v->rect.y + v->rect.h + (L.liquid ? 10.0f : 6.0f));
     }
     menu();
+    if (S.export_to && !sg_b.on) { free(S.export_to); S.export_to = NULL; }
+    if (S.export_to && sg_big.in.data && (sg_big.in.data->scan || sg_big.in.failed)) {
+        wchar_t *to = S.export_to;
+        S.export_to = NULL;
+        sg_export(&sg_big, to[0] ? to : NULL);
+        free(to);
+    }
     S.frame++;
 }
 
@@ -972,7 +977,7 @@ bool ui_storage_run(int id, Tab *t, const char *const *argv, int argc, const wch
     static wchar_t path[ADDR_MAX];
     StoreKind kind = tab_place(t, path, ADDR_MAX);
     const char *w = argc > 0 && argv[0] ? argv[0] : "";
-    if (folder) {
+    if (folder && id != UC_STORAGE_EXPORT) {
         if (!ui_storage_place_of(folder, &kind) || wcslen(folder) >= ADDR_MAX) { app_toast("The storage graph needs a folder on a disk."); return false; }
         wcscpy(path, folder);
     }
@@ -990,6 +995,11 @@ bool ui_storage_run(int id, Tab *t, const char *const *argv, int argc, const wch
     if (kind == STORE_NONE) { app_toast("Open a folder, a drive or " W_PC " first."); return false; }
     switch (id) {
     case UC_STORAGE: case UC_STORAGE_OF: ui_storage_open(kind, path); return true;
+    case UC_STORAGE_EXPORT:             /* the large view reads the files. The table needs their names */
+        if (!sg_b.on) ui_storage_open(kind, path);
+        free(S.export_to);
+        S.export_to = w_dup(folder ? folder : L"");
+        return true;
     case UC_STORAGE_CALC: store_calculate(kind, path); return true;
     case UC_STORAGE_TRACK: {
         if (kind == STORE_PC) { app_toast("Conqueror already keeps a record of each drive."); return false; }
@@ -1020,5 +1030,6 @@ void ui_storage_quit(void) {
     sg_big_quit();
     sg_free_view(&sg_strip);
     free(S.mpath);
-    S.mpath = NULL;
+    free(S.export_to);
+    S.mpath = S.export_to = NULL;
 }

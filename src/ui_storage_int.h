@@ -95,7 +95,7 @@ void sg_big_list(int list, int type, int part);
 void sg_big_keep(void);                 /* saves the forms */
 void sg_note(int64_t at);               /* opens the field */
 void sg_limit(void);
-bool sg_export(SgView *v);
+bool sg_export(SgView *v, const wchar_t *to);    /* to: the folder, or NULL to ask for it */
 void sg_copy(SgView *v);
 void sg_big_quit(void);
 

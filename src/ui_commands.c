@@ -655,6 +655,9 @@ static const CmdDef table[] = {
     { UC_STORAGE_LIMIT, "storage", "limit", "Storage limit",
       "Tells you when this folder or drive passes a size, for example 500GB. 0 removes the limit.", "", IC_WARN, 0,
       { { "size", CMD_ARG_TEXT, false, true, NULL } }, 1 },
+    { UC_STORAGE_EXPORT, "storage", "export", "Export the storage graph",
+      "Saves the period on the screen as a table (CSV) in a folder. Without a folder, asks for it.", "", IC_SHARE, 0,
+      { FOLDER_OPT("folder") }, 1 },
     { UC_STORAGE_CLEAR, "storage", "clear", "Clear the storage history",
       "Removes the recorded sizes of all folders and drives. Your limits and notes stay.", "", IC_DELETE, 0, { { 0 } }, 0 },
     /* the repositories of Home (ui_repos.c) */
@@ -1267,7 +1270,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_STORAGE: case UC_STORAGE_CALC: case UC_STORAGE_TRACK: case UC_STORAGE_LIMIT: case UC_STORAGE_CLEAR:
         ok = ui_storage_run(id, t, argv, argc, NULL);
         break;
-    case UC_STORAGE_OF: {
+    case UC_STORAGE_OF: case UC_STORAGE_EXPORT: {
         wchar_t place[ADDR_MAX];
         if (n > 0 && paths && paths[0]) ok = ui_storage_run(id, t, NULL, 0, paths[0]);
         else if (argc >= 1) ok = full_path(t, argv[0], place, ADDR_MAX) && ui_storage_run(id, t, NULL, 0, place);
