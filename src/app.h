@@ -815,6 +815,7 @@ void ui_ops_rename_path(Tab *t, const wchar_t *path);
 void ui_tree_changed(void);
 void ui_tree_changed_path(const wchar_t *path);
 void ui_ctx_path(const wchar_t *path, bool dir);
+void ui_ctx_repo(const wchar_t *path);  /* a repository of Home: adds Git timeline, Code, Find in folder and Remove */
 void ui_ctx_pin(const wchar_t *path);   /* a pinned folder in the sidebar: adds Move up and Move down */
 void ui_ctx_space(void);
 bool ui_ctx_open(void);

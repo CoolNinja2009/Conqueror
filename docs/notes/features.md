@@ -64,6 +64,18 @@ behind them.
 
 Home and This PC show the known folders and the drives with capacity bars.
 
+**Repositories** on Home shows the Git repositories that you used last, in all appearances. There is no block when there is no
+repository.
+
+- A row shows the name, the branch, the path, the number of local changes, and the time of the last use or commit.
+- A click opens the folder. A middle click opens it in a new tab.
+- The right-click menu also has Git timeline, Open with Code, Find in folder and Remove from this list. Remove does not change
+  the files, and Ctrl+Z brings the row back.
+- Six rows show. *Show all* or `:repos` shows the rest. `:repos <name>` opens a repository.
+- Conqueror finds the repositories from the folders that you open, your pins and the folders next to known repositories.
+- For a repository on a network drive, the block shows the branch but not the number of changes.
+- *Settings > Layout > Home > Repositories* hides the block. *Clear history* also clears the list.
+
 ### App icon
 
 The app has three icons: graphite, amber and teal. Graphite is the icon of the program file. *Settings >

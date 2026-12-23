@@ -11,6 +11,7 @@
 #include "db.h"
 #include "goz.h"
 #include "query.h"
+#include "repos.h"
 #include "sizes.h"
 #include "tags.h"
 
@@ -707,6 +708,7 @@ static void enter(Tab *t) {
         wchar_t archive[PLAT_PATH_MAX * 4], inner[ADDR_MAX];
         t->remote = rpath_is_remote(t->path);
         t->arc = !t->remote && arcview_split(t->path, archive, countof(archive), inner, countof(inner));
+        if (!t->arc && !t->remote) repos_visit(t->path);
         /* A location typed without a folder opens at its home folder (SFTP), unless Up or Back came to its root
            from inside it. */
         const Visit *before = t->pos > 0 ? &t->hist[t->pos - 1] : NULL;

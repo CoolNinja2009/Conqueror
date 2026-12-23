@@ -16,6 +16,7 @@
 #include "ui_rules.h"
 #include "ui_tags.h"
 #include "covers.h"
+#include "git.h"
 #include "player.h"
 #include "db.h"
 #include "rpath.h"
@@ -35,6 +36,7 @@ static struct {
     bool path_dir;
     bool tree;
     bool from_pins;                 /* CTX_PATH opened on a pinned folder in the sidebar: it can be moved */
+    bool from_repos;                /* CTX_PATH opened on a repository of Home (ui_repos.c) */
     uint32_t tab;                   /* the tab it was opened over */
     int hot, rows;                  /* keyboard: the highlighted row, rows this frame */
     bool keyed;                     /* the keyboard moved the highlight */
@@ -92,6 +94,7 @@ void ui_ctx_path(const wchar_t *path, bool dir) {
     C.path_dir = dir;
     C.tree = false;
     C.from_pins = false;
+    C.from_repos = false;
     open_at(CTX_PATH);
 }
 
@@ -103,6 +106,11 @@ void ui_ctx_tree(const wchar_t *path, bool dir) {
 void ui_ctx_pin(const wchar_t *path) {
     ui_ctx_path(path, true);
     C.from_pins = C.kind == CTX_PATH;
+}
+
+void ui_ctx_repo(const wchar_t *path) {
+    ui_ctx_path(path, true);
+    C.from_repos = C.kind == CTX_PATH;
 }
 
 bool ui_ctx_open(void) { return C.kind != CTX_NONE; }
@@ -571,6 +579,18 @@ static void items_menu(Tab *t) {
         if (row("cx_del", IC_DELETE, "Delete", "Del", ui_ops_can_delete(t))) { close_menu(); ui_cmd(UC_DELETE, t); return; }
     }
     sep();
+    if (C.kind == CTX_PATH && C.from_repos) {
+        const wchar_t *const *one = (const wchar_t *const *)paths;
+        if (git_available() && row("cx_repo_tl", IC_HISTORY, "Git timeline", "", true)) {
+            close_menu();
+            const char *open[1] = { "open" };
+            if (ui_cmd_on(UC_OPEN, t, one, 1)) ui_cmd_run(UC_TIMELINE, t, open, 1, NULL, 0);
+            return;
+        }
+        if (row("cx_repo_code", IC_OPEN, "Open with Code", "", true)) { close_menu(); ui_cmd_on(UC_CODE, t, one, 1); return; }
+        if (row("cx_repo_find", IC_SEARCH, "Find in folder", "", true)) { close_menu(); ui_cmd_on(UC_CODER_FOLDER, t, one, 1); return; }
+        if (row("cx_repo_rm", IC_CLOSE, "Remove from this list", "", true)) { close_menu(); ui_cmd_on(UC_REPOS_REMOVE, t, one, 1); return; }
+    }
     if (C.kind == CTX_ITEMS && t && n > 0 && n == t->sel.count) {
         if (row("cx_code", IC_OPEN, "Open with Code", "", true)) {
             close_menu();

@@ -389,6 +389,25 @@ CREATE TABLE smart_folders (
 
 ---
 
+## The repositories of Home (`repositories`)
+
+Migration 16 ("repositories") makes this table. `src/repos.c` reads it one time, at start. Each write goes through `db_post`. The table keeps the newest 100 rows. The plan is `docs/plans/m23-home-repositories.md`.
+
+```sql
+CREATE TABLE repositories (
+  norm       TEXT    PRIMARY KEY,
+  root       TEXT    NOT NULL,
+  used_at    INTEGER NOT NULL DEFAULT 0,
+  removed_at INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+```
+
+- **norm**: the root of the repository in lower case.
+- **used_at**: the last visit of a tab, in ms. It is 0 when the user removed a repository that no tab opened.
+- **removed_at**: the time when the user removed the row. The row shows again after a later visit.
+
+---
+
 ## Scope note: other SQLite tables in `PRODUCT_SPEC.md`
 
 `PRODUCT_SPEC.md` also calls for a per-user fallback filename index (`search_roots` / `fallback_entries`) and cached recursive folder sizes (`folder_sizes`). Keeping those rebuildable tables in a separate `cache.db` (with its own `schema_migrations`) is recommended so users or low-disk cleanup can purge caches independently of `state.db`.
