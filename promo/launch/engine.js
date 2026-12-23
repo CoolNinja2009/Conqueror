@@ -292,65 +292,6 @@ export class Hand extends Text {
   }
 }
 
-// ---- territory: the transition is a tree map that fills the screen --------------------------------------------
-function split(x, y, w, h, n, r, out) {
-  if (n <= 1) { out.push([x, y, w, h]); return; }
-  const k = .32 + r() * .36, a = Math.max(1, Math.round(n * k));
-  if (w > h) { split(x, y, w * k, h, a, r, out); split(x + w * k, y, w * (1 - k), h, n - a, r, out); }
-  else { split(x, y, w, h * k, a, r, out); split(x, y + h * k, w, h * (1 - k), n - a, r, out); }
-}
-export class Territory extends THREE.Group {
-  constructor(color, { n = 26, seed = 3, from = [0, 0], shades = .1 } = {}) {
-    super();
-    const r = rng(seed), list = [];
-    split(-W / 2 - 60, -H / 2 - 60, W + 120, H + 120, n, r, list);
-    const base = new THREE.Color(color);
-    this.base = base;
-    this.tiles = list.map(([x, y, w, h]) => {
-      const m = rect(color, w + 1.5, h + 1.5), tint = (r() - .5) * 2 * shades;
-      const c2 = base.clone().lerp(new THREE.Color(tint > 0 ? '#FFFFFF' : '#000000'), Math.abs(tint) + .02);
-      this.add(m);
-      return { m, x: x + w / 2, y: y + h / 2, w: w + 1.5, h: h + 1.5, c2, dir: Math.floor(r() * 4), d: Math.hypot(x + w / 2 - from[0], y + h / 2 - from[1]) / 1200 + r() * .16 };
-    });
-  }
-  /** u from 0 (nothing) to 1 (the screen is full). */
-  draw(u) {
-    this.visible = u > 0;
-    if (!this.visible) return this;
-    for (const k of this.tiles) {
-      const e = outExpo(clamp((u * 1.9 - k.d * .8) / .62));
-      k.m.visible = e > .002;
-      const vert = k.dir > 1, sg = k.dir % 2 ? 1 : -1;
-      k.m.scale.set(vert ? k.w : k.w * e, vert ? k.h * e : k.h, 1);
-      k.m.position.set(k.x + (vert ? 0 : sg * k.w * (1 - e) / 2), k.y + (vert ? sg * k.h * (1 - e) / 2 : 0), 0);
-      k.m.material.color.copy(k.c2).lerp(this.base, ioSoft(inv(.62, 1, u)));
-    }
-    return this;
-  }
-}
-
-// ---- the swarm of files --------------------------------------------------------------------------------------
-export class Swarm extends THREE.InstancedMesh {
-  constructor(n, seed = 5) {
-    const s = new THREE.Shape(); [[-.36, -.5], [.36, -.5], [.36, .26], [.12, .5], [-.36, .5]].forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y)));
-    super(new THREE.ShapeGeometry(s), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, depthTest: false }), n);
-    this.frustumCulled = false;
-    const r = rng(seed), pal = ['#2A36FF', '#0F1016', '#FF4A2B', '#A8FF2E', '#FFFFFF', '#A9CBFF', '#FFB7DC'], wt = [.24, .2, .14, .14, .14, .08, .06];
-    this.k = [];
-    for (let i = 0; i < n; i++) {
-      let q = r(), c = 0; while (q > wt[c]) { q -= wt[c]; c++; }
-      this.setColorAt(i, new THREE.Color(pal[c]));
-      this.k.push([r(), r(), r(), r(), r(), r()]);
-    }
-    this.o = new THREE.Object3D();
-  }
-  /** fn(i, k, o): put the object o at the place of file i. Return false to hide it. */
-  draw(fn) {
-    for (let i = 0; i < this.count; i++) { const o = this.o; o.scale.setScalar(1); if (fn(i, this.k[i], o) === false) o.scale.setScalar(0); o.updateMatrix(); this.setMatrixAt(i, o.matrix); }
-    this.instanceMatrix.needsUpdate = true;
-    return this;
-  }
-}
 export { THREE };
 
 /** A part of a picture with round corners. box is [left, top, width, height] in parts of the picture. The size is 1. */

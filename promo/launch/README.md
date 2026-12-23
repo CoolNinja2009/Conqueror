@@ -1,7 +1,7 @@
 # Launch video
 
-This folder makes `Conqueror-Launch.mp4` (92 seconds, 60 frames per second, with a soundtrack). The app in the video is real:
-`capture.py` records Conqueror with Bare, and `render.js` puts the recordings into the motion design. The output is not in Git.
+This folder makes `Conqueror-Launch.mp4` (about 134 seconds, 60 frames per second, with a soundtrack). The app in the video is real:
+`capture.py` records Conqueror with Bare, and `render.js` puts the recordings into the video. The video must look like the work of one person with a screen recorder. The output is not in Git.
 
 | File | Job |
 |---|---|
@@ -12,11 +12,12 @@ This folder makes `Conqueror-Launch.mp4` (92 seconds, 60 frames per second, with
 | `capture.py`, `takes.py` | Record the app with a scripted pointer (`takes.py` has the steps of each take) |
 | `frames.py` | Splits the recordings into pictures |
 | `glyphs.py` | Reads the letter outlines of Archivo and Caveat, at different weights and widths |
-| `engine.js` | The parts: text, window, pen, handwriting, file tiles, transitions |
-| `scenes.js` | The script: each scene, its text and its times |
-| `main.js`, `index.html` | The frame loop, with motion blur and paper grain (three.js) |
+| `engine.js` | The parts: text, window, pen, handwriting |
+| `scenes.js` | The script: the list `SHOTS` has each shot, its text and its times |
+| `check.mjs` | Checks that each line of text stays long enough to read |
+| `main.js`, `index.html` | The frame loop, with a little motion blur (three.js) |
 | `render.js` | Renders stills or video in headless Edge |
-| `music.py` | Makes the soundtrack with numpy, at 120 BPM |
+| `music.py` | Makes the soundtrack with numpy: a slow piano loop at 80 BPM |
 | `final.sh` | Renders the full video in parts and adds the soundtrack |
 
 ## Make the video
@@ -46,11 +47,14 @@ Remove `C:\Studio`, `C:\Card` and `G:\Trip` when you have the recordings.
 
 ## Rules for a change
 
-- One beat is 0.5 seconds. Put a cut or a large movement on a beat of `music.py`.
-- Each sound effect plays one time only.
-- The mistakes are deliberate: the typed "flies", "100 MB" with the correction, the crooked headline, the circle that misses and the deleted file.
+- Keep it plain: one background colour, the app in one place, one line of text below it, and hard cuts. Do not add transitions, camera
+  movement, letters that move or a different colour for each scene. The owner asked for a video that one person could make.
+- Keep the text slow. `node check.mjs` must pass: 0.8 seconds for each line and one second for each 13 letters.
+- Write the text in lowercase, as one person speaks. Use the red pen for jokes and corrections only.
+- The typing at the start is the only sound effect. The cuts do not follow the beat.
+- The mistakes are deliberate: the typed "flies", "100 MB" with the correction, the circle that misses and the deleted file.
 - The copy in the take `instant` reads at 90 MB/s (`CONQUEROR_INSTANT_LIMIT`), as from a slow card. Do not cut between the click on
-  Copy and the files, because the text says "in a second".
-- The disk manager is not in `master`. Keep "coming later" in its scene until it is, and keep the sidebar out of the picture there.
+  Copy and the files, because the text says "about a second".
+- The disk manager is experimental. Keep that in its text and in the picture until the label is gone from the app, and keep the sidebar out of the picture there.
 - Do not remove the state folder of a take that has seeds. It has the data that brings the bytes back.
 - Show real app behavior only. Do not draw a screen of the app by hand.

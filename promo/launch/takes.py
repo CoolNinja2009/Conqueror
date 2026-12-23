@@ -91,7 +91,7 @@ def all_takes():
     t = T('games', 7, S, look=DARK, env=dict(CONQUEROR_GAMES_ROOT=os.environ['TEMP'] + r'\conq-launch\games'), settings={'games.online': '0'})
     cmd(t.at(.6), ':games')
 
-    # The disk manager is not in master yet: use a build of its branch. The disks are made up, and no job runs on a disk.
+    # The disk manager. The disks are made up, and no job runs on a disk.
     t = T('disks', 12, S, env=dict(CONQUEROR_DISKS_SAMPLE='normal'))
     cmd(t.at(.6), ':disks')
     t.wait(1.4).click(603, 678, .7).wait(.9).move(816, 370, .6).drag(794, 370, .5).wait(.1).drag(838, 370, .9).wait(.6).click(876, 509, .6).wait(2.5)

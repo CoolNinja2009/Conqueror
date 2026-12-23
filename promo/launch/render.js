@@ -1,6 +1,6 @@
 // Renders the launch video in headless Edge, frame by frame. The clock is the frame number, so nothing drops.
 //   node render.js --work <folder> --times 1,2.5,9            stills in <work>/stills
-//   node render.js --work <folder> --out a.mp4 [--from 0] [--to 92] [--size 1920x1080] [--sub 10]
+//   node render.js --work <folder> --out a.mp4 [--from 0] [--to 20] [--size 1920x1080] [--sub 10]
 // <work> has frames/<take>/00001.jpg, frames.json and glyphs.json (see README.md).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -35,7 +35,7 @@ page.on('console', (m) => { if (m.type() === 'error' || m.text().startsWith('!')
 page.on('pageerror', (e) => { failed = true; console.log('[page error]', e.stack?.slice(0, 800)); });
 await page.goto(`http://127.0.0.1:${server.address().port}/?w=${W}&h=${H}&sub=${A.sub || 10}`);
 await page.waitForFunction(() => window.__ready, null, { timeout: 60000 });
-fs.writeFileSync(path.join(work, 'typing.json'), JSON.stringify(await page.evaluate(() => window.__typing)));
+fs.writeFileSync(path.join(work, 'cues.json'), JSON.stringify(await page.evaluate(() => window.__cues)));
 const dur = await page.evaluate(() => window.__duration);
 
 const times = A.times ? A.times.split(',').map(Number) : null;
