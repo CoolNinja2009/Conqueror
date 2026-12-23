@@ -238,6 +238,8 @@ fn ext(dev: &Arc<dyn Dev>) -> Option<(Box<dyn FileSystem>, &'static str)> {
 /// Opens the file system of a partition, also when its first sectors are damaged. The text tells what came from a copy.
 pub fn open(dev: Arc<dyn Dev>) -> Result<(Box<dyn FileSystem>, Option<&'static str>), Fail> {
     let first = fs::open(dev.clone());
+    // the search for lost files does not know these file systems: it goes on by the types of the files
+    let first = first.and_then(|f| if f.kind().list_only() { Err(Fail::unsupported("Conqueror cannot search this file system for lost files.")) } else { Ok(f) });
     if let Ok(f) = &first {
         let good = match f.kind() {
             fs::Kind::Ext2 | fs::Kind::Ext3 | fs::Kind::Ext4 => fs::ext4::Ext::open(dev.clone()).is_ok_and(|e| e.entry_ok()),

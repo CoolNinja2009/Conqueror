@@ -7,10 +7,18 @@ use std::sync::Arc;
 use crate::dev::{read_bytes, Dev};
 use crate::job::Fail;
 
+mod tree;
+
+pub mod apfs;
+pub mod btrfs;
+mod decmpfs;
 pub mod exfat;
 pub mod ext4;
 pub mod fat;
+pub mod hfsplus;
+pub mod lzo;
 pub mod ntfs;
+pub mod xfs;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -22,6 +30,10 @@ pub enum Kind {
     Ext2,
     Ext3,
     Ext4,
+    Xfs,
+    Btrfs,
+    Hfsplus,
+    Apfs,
 }
 impl Kind {
     pub fn name(self) -> &'static str {
@@ -34,7 +46,17 @@ impl Kind {
             Kind::Ext2 => "ext2",
             Kind::Ext3 => "ext3",
             Kind::Ext4 => "ext4",
+            Kind::Xfs => "xfs",
+            Kind::Btrfs => "btrfs",
+            Kind::Hfsplus => "hfs+",
+            Kind::Apfs => "apfs",
         }
+    }
+
+    /// A reader that only lists and copies files. No volume of a real tool checked its map of used space, so no
+    /// write, clone or search for lost files relies on it.
+    pub fn list_only(self) -> bool {
+        matches!(self, Kind::Xfs | Kind::Btrfs | Kind::Hfsplus | Kind::Apfs)
     }
 }
 
@@ -150,6 +172,10 @@ pub trait FileSystem: Send + Sync {
     fn log_open(&self) -> bool {
         false
     }
+    /// A sentence for the user about what the list can miss. None: nothing to say.
+    fn note(&self) -> Option<&'static str> {
+        None
+    }
     /// The name of the volume. Empty: it has none.
     fn label(&self) -> String {
         String::new()
@@ -182,8 +208,22 @@ pub fn open(dev: Arc<dyn Dev>) -> Result<Box<dyn FileSystem>, Fail> {
     if head.len() >= 2048 && u16le(&head, 1024 + 56) == 0xEF53 {
         return Ok(Box::new(ext4::Ext::open(dev)?));
     }
+    if head.starts_with(b"XFSB") {
+        return Ok(Box::new(xfs::Xfs::open(dev)?));
+    }
+    if head.get(32..36) == Some(b"NXSB") {
+        return Ok(Box::new(apfs::Apfs::open(dev)?));
+    }
+    // the version too: the first number of an ext superblock can look like the signature
+    if matches!(head.get(1024..1028), Some(b"H+\x00\x04" | b"HX\x00\x05")) {
+        return Ok(Box::new(hfsplus::HfsPlus::open(dev)?));
+    }
     if head.len() >= 512 && fat::looks_like(&head) {
         return Ok(Box::new(fat::Fat::open(dev)?));
+    }
+    // last: a new FAT does not remove an old btrfs superblock
+    if btrfs::looks_like(&*dev)? {
+        return Ok(Box::new(btrfs::Btrfs::open(dev)?));
     }
     Err(Fail::unsupported("Conqueror cannot read this file system."))
 }
@@ -204,6 +244,40 @@ pub(crate) fn u32le(b: &[u8], at: usize) -> u32 {
 }
 pub(crate) fn u64le(b: &[u8], at: usize) -> u64 {
     b.get(at..).and_then(|s| s.first_chunk()).map_or(0, |c| u64::from_le_bytes(*c))
+}
+
+// Big-endian numbers (XFS and HFS+), with the same rule.
+pub(crate) fn u16be(b: &[u8], at: usize) -> u16 {
+    b.get(at..).and_then(|s| s.first_chunk()).map_or(0, |c| u16::from_be_bytes(*c))
+}
+pub(crate) fn u32be(b: &[u8], at: usize) -> u32 {
+    b.get(at..).and_then(|s| s.first_chunk()).map_or(0, |c| u32::from_be_bytes(*c))
+}
+pub(crate) fn u64be(b: &[u8], at: usize) -> u64 {
+    b.get(at..).and_then(|s| s.first_chunk()).map_or(0, |c| u64::from_be_bytes(*c))
+}
+
+/// Blocks of metadata that were read, so a search in a tree does not read the same block again. It has a limit.
+pub(crate) struct Cache {
+    map: std::sync::Mutex<std::collections::HashMap<(u64, usize), Arc<Vec<u8>>>>,
+}
+const CACHE: usize = 24 << 20;
+impl Cache {
+    pub fn new() -> Cache {
+        Cache { map: Default::default() }
+    }
+    pub fn get(&self, dev: &dyn Dev, at: u64, len: usize) -> Result<Arc<Vec<u8>>, Fail> {
+        if let Some(b) = self.map.lock().unwrap_or_else(|p| p.into_inner()).get(&(at, len)) {
+            return Ok(b.clone());
+        }
+        let b = Arc::new(read_bytes(dev, at, len)?);
+        let mut map = self.map.lock().unwrap_or_else(|p| p.into_inner());
+        if map.len() >= CACHE / len.max(1) {
+            map.clear();
+        }
+        map.insert((at, len), b.clone());
+        Ok(b)
+    }
 }
 
 /// The most UTF-8 bytes of one path. A longer path is damage.

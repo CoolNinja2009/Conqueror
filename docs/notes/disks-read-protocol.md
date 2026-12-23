@@ -59,6 +59,8 @@ is `null`, and it is never 0 in its place.
 | `selftest` | yes | `action` ("start", "stop", "status"), `kind` ("short", "long") | `kind`, `result`, `ok`, `hours`, `offset` | `running`, `percent_done`, `minutes` |
 | `check` | yes | (needs `part`) | `text` | `result` ("ok", "errors", "unknown"), `exit_code` |
 | `events` | no | `days` | `time` (Unix seconds), `level` ("error", "warning", "info"), `source`, `code`, `text` | `count` |
+| `fs_list` | yes | `folder` ("" is the root), `from`, `count` (at most 1000); needs `part` | `name`, `kind` ("file", "folder", "link", "other"), `size`, `time` (Unix ms), `attributes`, `file` (its number in the file system) | `total`, `fs`, and sometimes `note` |
+| `fs_extract` | yes | `items` (paths in the file system), `folder` (an existing folder on another disk), `conflict` ("skip", "keep_both"); needs `part` | `path`, `code`, `text` for each failure or skip | `files`, `folders`, `bytes`, `failed`, `skipped` |
 | `users` | yes | | `name`, `files`, `watchers`, `mount` | `count`. On Windows, `ConquerorAdmin` answers this one itself |
 | `shadow` | no | `volumes`: drive letters, for example `["C:"]` | `volume`, `path` (the device of the shadow copy) | None. The read stays in work until `read_stop`, then `ConquerorAdmin` removes its shadow copies and answers `stopped`. Windows only, and `ConquerorAdmin` answers it itself |
 | `care` | yes | `do`: "trim", "state" (`offline`, `read_only`), "sleep", "power" (`apm`, `aam`: 0 is off, 1 to 254; without them it only reads), "folder" (`folder`, `on`), "defrag", "cache" (`on`; without it it only reads), "hibernate" (`on`), "keeps", "devdrive" (`label`: 1 to 32 letters, digits, spaces, "-" and "_"). "trim", "folder", "defrag" and "devdrive" need `part` | | `apm`, `aam` after "power" (-1: the disk has no such level), `on` after "cache", `used` and `most` after "keeps" (bytes of the restore points; `most` -1: no limit). "defrag" sends `progress` with `done` of 100. `ConquerorAdmin` does this one itself (`disks_care.c`). While a job of any window works, all but the reads (levels, cache, "keeps") give `busy`, and no job starts while the care works. A dynamic disk or a disk of a pool cannot become offline, read-only or a Dev Drive (`unsupported`). "folder" is only for a partition with files of the user. Only "devdrive" erases: it formats the partition with `format.com /DevDrv`, and the helper refuses the disk of Windows, a failing, read-only, offline or removable disk, a USB disk, a locked partition and less than 50 GB. "defrag" is only for a hard disk: not for a disk without seek time, of an unknown kind, removable or failing. The programs of Windows start with their full path. No stop ends a format. The code `folder`: not an empty folder on a local NTFS drive |
@@ -67,6 +69,15 @@ is `null`, and it is never 0 in its place.
 | `media_check` | yes | | | `uefi`, `bios`, `secure`, `reasons` (a list of texts): if a PC can start from this disk |
 
 - `find_partitions`, `find_files`, `peek` and `recover_files` are in `disks-recover-protocol.md`.
+- `fs_list` and `fs_extract` are `image_list` and `image_extract` of `disks-image-protocol.md` for a partition of a disk. They only read the disk.
+  They read NTFS, FAT, exFAT, ext2, ext3, ext4, XFS, btrfs, HFS+ and APFS. `fs_extract` refuses a target folder on the source disk.
+  Names follow the rules of `image_extract`: a name that Windows does not permit is skipped with a row.
+  `fs_list` reads the file system again for the first page of the root (`from` 0). Other requests use that read. `fs_extract` reads it each time.
+  `note` is a sentence about what the list can miss (a journal with changes, an encrypted volume). `image_list` has it too.
+  `fs` is "xfs", "btrfs", "hfs+" or "apfs" for the readers that only list and copy. No clone, image or search for lost files leaves out data
+  because of them, and `map` gives `unsupported` for XFS, btrfs and APFS. Limits: btrfs on one device (single or DUP) without the log tree; XFS without
+  its log and without realtime files; HFS+ without a journal replay; APFS without encrypted volumes, sealed volumes, snapshots and Fusion. LZVN and
+  LZFSE files give `unsupported`.
 - `start_entries` has no `disk`. It reads the variables of the firmware (Windows: `Boot0000` to `Boot00FF` and each number that `BootOrder`,
   `BootNext` or `BootCurrent` names; Linux: `efivarfs`). The rows of `BootOrder` come first, in its sequence. An entry with `readable` false is
   damaged: `name`, `partition` and `file` are then not of use. An MBR partition has `partition` null. A change is in `disks-write-protocol.md`.
