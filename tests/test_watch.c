@@ -4,6 +4,7 @@
 #include "test.h"
 #include "db.h"
 #include "watch.h"
+#include "recheck.h"
 
 static void key_of(const wchar_t *rel, WatchKey *k) {
     wchar_t p[MAX_PATH * 2];
@@ -181,6 +182,115 @@ TEST(clear_all_and_private) {
     watch_set_private(false);
 }
 
+static int64_t play_to(const wchar_t *rel, int64_t at_s, int64_t len_s) {
+    WatchKey k;
+    key_of(rel, &k);
+    int64_t s = watch_begin(&k, "mpv");
+    watch_checkpoint(s, &k, at_s * 1000, len_s * 1000, WATCH_PROGRESS);
+    Sleep(3);   /* the next one gets a later time */
+    return s;
+}
+
+TEST(unfinished_for_home) {
+    watch_clear_all();
+    static WatchItem it[8];
+    CHECK(watch_unfinished(it, 8) == 0);
+    fx_file(L"First Film.mkv", "one");
+    fx_file(L"second.mp4", "two");
+    fx_file(L"short look.mp4", "three");
+    fx_file(L"credits.mp4", "four");
+    fx_file(L"clip.mp4", "five");
+    play_to(L"First Film.mkv", 1200, 5400);
+    play_to(L"second.mp4", 600, 5400);
+    play_to(L"short look.mp4", 10, 5400);    /* less than 30 seconds and less than 5% */
+    play_to(L"credits.mp4", 5200, 5400);     /* more than 95% */
+    play_to(L"clip.mp4", 6, 60);             /* 10% of a short clip */
+    int n = watch_unfinished(it, 8);
+    CHECK(n == 3);
+    CHECK(n == 3 && wcsstr(it[0].key.path, L"clip.mp4") && wcsstr(it[1].key.path, L"second.mp4"));
+    CHECK(n == 3 && it[1].info.position_ms == 600000 && it[1].info.duration_ms == 5400000);
+    CHECK(watch_unfinished(it, 2) == 2 && wcsstr(it[0].key.path, L"clip.mp4") && wcsstr(it[1].key.path, L"second.mp4"));
+
+    /* Remove: the position stays, a restart keeps it removed, and a new playback brings it back */
+    WatchKey second;
+    WatchInfo w;
+    key_of(L"second.mp4", &second);
+    watch_hide(it[1].id);
+    CHECK(watch_unfinished(it, 8) == 2);
+    CHECK(watch_find(&second, &w) && w.position_ms == 600000);
+    restart();
+    CHECK(watch_unfinished(it, 8) == 2);
+    int64_t s = play_to(L"second.mp4", 700, 5400);
+    CHECK(watch_unfinished(it, 8) == 3 && wcsstr(it[0].key.path, L"second.mp4"));
+    watch_hide(it[0].id);   /* while it plays: the next checkpoint of the same playback does not bring it back */
+    watch_checkpoint(s, &second, 710000, 5400000, WATCH_PROGRESS);
+    CHECK(watch_unfinished(it, 8) == 2);
+
+    watch_clear_all();
+    CHECK(watch_unfinished(it, 8) == 0);
+    restart();
+    CHECK(watch_unfinished(it, 8) == 0 && !db_has("watch.hidden"));
+}
+
+static void settle(int n) {   /* waits for all the results */
+    static RecheckResult r[RECHECK_MAX];
+    for (int ms = 0; ms < 5000; ms += 10) {
+        int left = 0, got = recheck_results(r, RECHECK_MAX);
+        for (int i = 0; i < got; i++) left += r[i].state == RECHECK_WAITS;
+        if (got == n && !left) return;
+        Sleep(10);
+    }
+}
+
+TEST(recheck_finds_and_misses) {
+    watch_clear_all();
+    fx_dir(L"Season One");
+    fx_file(L"Season One\\My Film.MKV", "abcdef");
+    fx_file(L"gone.mp4", "x");
+    fx_file(L"moves.mp4", "moving");
+    play_to(L"Season One\\My Film.MKV", 100, 1000);
+    play_to(L"gone.mp4", 100, 1000);
+    play_to(L"moves.mp4", 100, 1000);
+    wchar_t a[MAX_PATH * 2], b[MAX_PATH * 2];
+    fx_path(a, L"gone.mp4");
+    CHECK(DeleteFileW(a));
+    fx_path(a, L"moves.mp4");
+    fx_path(b, L"Season One\\Moved.mp4");
+    CHECK(MoveFileW(a, b));
+    static WatchItem it[8];
+    static RecheckResult r[RECHECK_MAX];
+    int n = watch_unfinished(it, 7);
+    CHECK(n == 3);
+    memset(&it[n], 0, sizeof it[n]);     /* a drive that is not there */
+    it[n].id = 999;
+    wcscpy(it[n].key.path, L"q:\\films\\away.mkv");
+    recheck_ask(it, ++n);
+    settle(n);
+    CHECK(recheck_results(r, RECHECK_MAX) == 4);
+    for (int i = 0; i < 4; i++) {
+        const wchar_t *leaf = wcsrchr(it[i].key.path, FX_SEP[0]);
+        CHECK(leaf && r[i].id == it[i].id);
+        if (!leaf) continue;
+        if (!_wcsicmp(leaf + 1, L"my film.mkv")) {
+            CHECK(r[i].state == RECHECK_THERE);
+            CHECK(wcsstr(r[i].key.path, L"Season One") && wcsstr(r[i].key.path, L"My Film.MKV"));   /* as the disk has it */
+            CHECK(watch_find(&r[i].key, NULL));
+        } else if (!_wcsicmp(leaf + 1, L"moves.mp4")) {
+#ifdef _WIN32
+            CHECK(r[i].state == RECHECK_THERE && wcsstr(r[i].key.path, L"Moved.mp4"));
+#endif
+        } else CHECK(r[i].state == RECHECK_GONE);
+    }
+    /* one file before it plays */
+    WatchKey k;
+    bool there = false, done = false;
+    CHECK(recheck_one(&it[n - 1].key));
+    for (int i = 0; i < 500 && !(done = recheck_one_done(&k, &there)); i++) Sleep(10);
+    CHECK(done && !there);
+    CHECK(!recheck_one_done(&k, &there));   /* one time only */
+    recheck_stop();
+}
+
 int main(void) {
     fx_begin(L"watch");
     fx_dir(L"state");
@@ -197,6 +307,8 @@ int main(void) {
     RUN(an_older_session_loses);
     RUN(end_mark_and_clear);
     RUN(clear_all_and_private);
+    RUN(unfinished_for_home);
+    RUN(recheck_finds_and_misses);
     db_close();
     watch_free();
     fx_end();

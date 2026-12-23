@@ -107,6 +107,33 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   the same PDFium code. Not tested: files from real Office or LibreOffice, real online-only files, encrypted (EFS) files, removable
   drives and the installer. See "Milestone 23" in TASKS.md.
 
+## 2026-12-23, claude, Milestone 23, part 2: the media library
+- Changed: the Library view (`:library`, and a row in the sidebar after Home) shows Films, Series and Music from the folders that the user
+  adds. New files: `src/libname.c` (names), `src/libgroup.c` (groups), `src/library.c` (scan worker, cache, watches),
+  `src/ui_library.c` (the view), `tests/test_libname.c` and `tests/test_library.c`. Settings: `library.folders`, `library.page`,
+  `library.sort`, `side.library`. The cache is `library.cache` in the cache folder. Commands: `:library`, `:library folders`, `:library scan`.
+- Changed: `ui_safety_close()` is new, because the Recycle Bin view hid the library.
+- Repaired: `db_cache_dir` in `src/db.c` ignored `CONQUEROR_STATE_DIR`, so the caches of test runs went to the folder of the user.
+- Checked: the Release build without warnings, ctest (71 of 71 pass), and captures in Liquid, Normal and Nexus: no folder, films, series,
+  a series, an artist, search, the folder sheet, keys, the right-click menu, a small window and a folder that is not connected.
+  "Continue" started Conqueror Player (muted) at the saved point. A new episode came into the open view.
+- Speed: 50,000 empty files. The UI pass of a frame had a median of 0.6 ms or less. The longest one was 37 ms, once, at the open of Music. A page
+  that scrolls stayed below 7 ms. The first read of tags and lengths did about 80 files each second, in the background.
+- Open: the Linux build did not run. On Linux the disc number of a song is not read. No test with a real network drive or USB drive.
+- Open: the Clean screen does not close the Recycle Bin view, so `:clean` stays hidden behind it.
+
+## 2026-12-23, claude, Milestone 23, part 1: Continue watching on Home
+- Changed: Home shows the videos that the user did not finish, after Quick access, in all appearances. New files: `src/ui_continue.c`,
+  `src/recheck.c`, `tools/make_media_fixture.py` and the plan `docs/plans/m23-media-library.md`. `src/watch.c` has
+  `watch_unfinished` and `watch_hide` (setting `watch.hidden`, no migration). `ui_ops_play_file` in `src/ui_ops.c` plays one path. The
+  switch is `home.continue` in Settings > Layout, group "Home".
+- Checked: the Release build without warnings, `test_watch` (78 checks), ctest, and captures of Home in Liquid, Normal and Nexus (empty,
+  full, Show all, hover, keys, Remove, Private playback, Settings). A click started Conqueror Player at the saved point. A file on
+  a drive that is away does not show.
+- ctest: 68 of 69 tests pass. `edsearch` fails on a time limit (`tests/test_edsearch.c:339`) while other builds use the processor. This
+  change does not touch that code.
+- Open: the Linux build did not run. The code uses only `plat_*` calls.
+
 ## 2026-12-23, claude, Milestone 22: instant files (branch `instant-files`)
 - Changed: a large copy shows all its files at once, and any program can open them before their bytes are there. New files:
   `src/instant.c`, `src/instant_helper.c`, `src/ui_instant.c`, `src/plat/plat_instant.h`, `src/plat/win/instant.c`,

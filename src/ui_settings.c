@@ -15,6 +15,8 @@
 #include "player.h"
 #include "watch.h"
 #include "ui_commands.h"
+#include "ui_continue.h"
+#include "ui_library.h"
 #include "ui_tags.h"
 #include "ui_timeline.h"
 #include "ui_persona.h"
@@ -205,6 +207,10 @@ static void layout(void) {
         if (toggle(BARE_ID("set_side"), "Sidebar", "Pinned folders, places and drives on the left.", app.sidebar, true))
             app.sidebar = !app.sidebar;
         divider();
+        if (toggle(BARE_ID("set_side_library"), "Library in the sidebar", "The films, series and music in the folders you choose.",
+                   ui_library_side_on(), true))
+            ui_library_side_set(!ui_library_side_on());
+        divider();
         if (toggle(BARE_ID("set_prev"), "Preview pane", "A preview of the selected file on the right (Alt+P).", app.preview, true))
             { app.preview = !app.preview; if (app.preview) app.details = false; }
         divider();
@@ -234,7 +240,11 @@ static void layout(void) {
             ui_tags_set_typing_filters(!ui_tags_typing_filters());
     }
     group_label("Home");
-    CARD() {
+    CARD() {   /* the blocks of Home */
+        if (toggle(BARE_ID("set_home_continue"), "Continue watching", "The videos you didn't finish. Private playback hides them.",
+                   ui_continue_on(), true))
+            ui_continue_set_on(!ui_continue_on());
+        divider();
         if (toggle(BARE_ID("set_home_repos"), "Repositories", "The Git repositories that you used last.", ui_repos_on(), true))
             ui_repos_set_on(!ui_repos_on());
     }

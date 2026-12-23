@@ -19,11 +19,11 @@
 #include "ed/edfile.h"
 #include "icons.h"
 #include "arcview.h"
-#include "posters.h"
 #include "play/mpvlib.h"
 #include "play/thumbs.h"
 #include "ui_commands.h"
 #include "ui_tags.h"
+#include "ui_continue.h"
 #include "ui_git.h"
 #include "ui_repos.h"
 #include "ui_plugins.h"
@@ -1546,25 +1546,20 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
         int play = 0;   /* 1 Play or Resume, 2 Start over: a button on the picture took the click */
         BareImage img = 0;
         bool video = is_video(e), photo = video || (!fs_is_dir(e) && is_picture_ext(e->name + e->ext));
-        if (photo) {
+        if (video) {   /* the thumbnail of the system, else a poster (ui_continue.c) */
+            wchar_t source[ADDR_MAX];
+            tab_entry_path(t, e, source, countof(source));
+            float k = bare_pixel_scale();
+            img = ui_video_picture(source, e->size, e->mtime, e->attrs, (int)(PIC_W * k), (int)(PIC_H * k));
+        } else if (photo) {
             char p[ADDR_MAX * 3];
             entry_u8_path(t, e, p, sizeof p);
             float k = bare_pixel_scale();
-            /* a video's poster is the system's thumbnail (decoded only when it has none); an online-only file is
-             * never read, which would download it: only a thumbnail the system already keeps */
+            /* an online-only file is never read, which would download it: only a thumbnail the system already keeps */
             bool cloud = (e->attrs & (FS_ATTR_OFFLINE | FS_ATTR_RECALL | PLAT_ATTR_RECALL_ON_OPEN)) != 0;
             BarePictureOptions options = { .width = (int)(PIC_W * k), .height = (int)(PIC_H * k), .still = true,
-                                           .poster = video, .cached_only = cloud };
+                                           .cached_only = cloud };
             img = bare_picture_(p, options);
-            if (!img && video && !cloud && bare_picture_failed(p, options)) {
-                wchar_t source[ADDR_MAX], poster[2048];
-                tab_entry_path(t, e, source, countof(source));
-                if (posters_request(source, e->size, e->mtime, e->attrs, poster, countof(poster))) {
-                    char decoded[3 * countof(poster)];
-                    u8_from_w(decoded, sizeof decoded, poster, -1);
-                    img = bare_picture(decoded, .width = options.width, .height = options.height, .still = true);
-                }
-            }
         } else if (!fs_is_dir(e) && is_audio_ext(e->name + e->ext)) {
             /* a song: the cover art that the user chose; else the cover in the file (the picture Explorer shows);
              * else a picture next to the song, or the cover that the player found online (covers.h) */
@@ -1911,6 +1906,7 @@ void ui_places(Tab *t) {
                     }
                 }
             }
+            if (!do_drives && t->kind == LOC_HOME) ui_continue_home(t, w);   /* ui_continue.c */
             if (do_drives && dn == 0) bare_text("Reading drives", .font = app.font, .size = L.font, .color = L.faint);
             bare_box(.height = 6);
             if (!do_drives) ui_repos_home(t, w);

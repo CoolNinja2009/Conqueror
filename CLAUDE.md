@@ -60,9 +60,11 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
 - **Archives.** Archives open as folders. Extract, test, add, Quick ZIP and Quick 7z run through 7-Zip in a
   separate process (`ConquerorArc.exe`) with a recovery journal.
 - **Folder sizes.** Folder sizes in the list and Tree (View > Tree, `:view tree`, `:diskmap`), a saved per-folder nested disk map with smart caching and live watch updates, file open (double-click/Enter), Quick look (Space), Preview/Details/Inspect pane, zoom, type filters, files by size, right-click actions and drag and drop.
-- **Media.** Video posters and lengths, watch history with Continue watching, and mpv, VLC or Conqueror
+- **Media.** Video posters and lengths, watch history with Continue watching (also a block on Home), and mpv, VLC or Conqueror
   Player (`ConquerorPlayer.exe`, libmpv with an audio visualiser). Cover art for songs: from the file, a picture
   next to it, the internet, or "Add cover art" in the right-click menu.
+- **Library (`:library`).** Films, series by season and music by artist and album, from the folders that the user chooses. It is a row in the
+  sidebar (switch `side.library`). It reads names and tags on a worker, updates while it is open and never changes a file.
 - **Document previews (Alt+P, Windows x64).** Page one of a PDF, a presentation cover or an Office or OpenDocument excerpt.
   Enter and double-click use the default app.
 - **Quick look (Space).** Images, PDF and Office through preview handlers, fonts, audio, archives and text.
@@ -192,6 +194,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_home.c` | The Home dashboard (Liquid), with "Find space" on a full drive |
 | `repos.c`, `repos.h` | The repositories of Home: saved visits, the scan next to them, HEAD, `git status`, on two workers (`tests/test_repos.c`, `docs/plans/m23-home-repositories.md`) |
 | `ui_repos.c` | The block "Repositories" of Home (all looks), and `:repos` |
+| `ui_continue.c`, `ui_continue.h` | Continue watching on Home (switch `home.continue`), a check of the file before play (`ui_play_checked`), the picture of a video |
+| `ui_library.c`, `ui_library.h` | The Library view (`:library`, the row in the sidebar): Films, Series, Music, the pages of a series and an artist, the folder sheet |
 | `ui_files.c` | The file list: details, list, content, thumbnails, group headings, check boxes, folder states, This PC, Nexus folder tiles and file previews |
 | `cols.c`, `cols.h` | The columns of Details (`COL_*`) and the saved forms of their order, widths and visibility (`tests/test_cols.c`) |
 | `ui_nav.c` | Keyboard movement in the sidebar, Home, This PC and the menus |
@@ -228,7 +232,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `shell_recent.c` | Recent files from the Windows Recent folder or the desktop list of Linux, for Home |
 | `shell_menu.c` | The Windows shell context menu ("Show more options") and its verbs |
 | `icons.c`, `icons_table.h`, `ui_icons.c` | Conqueror's folder icons (`res/icons.pack`) and the Change icon sheet |
-| `watch.c` | Watch history of videos (by volume and file ID) |
+| `watch.c` | Watch history of videos (by volume and file ID), and the videos that Home shows (`watch_unfinished`) |
+| `recheck.c`, `recheck.h` | A worker that finds the files of saved videos again, so a drive that is away never blocks a frame (`tests/test_watch.c`) |
 | `workspace.c`, `ui_workspace.c` | Workspaces: saved sets of tabs, the split view and the panes, and the Workspaces sheet |
 | `portable.c` | Portable mode: the marker file, the data folder and the environment for the helpers |
 
@@ -297,6 +302,9 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | File | Job |
 |---|---|
 | `media.c` | Video lengths, with a cache |
+| `library.c`, `library.h` | The media library: its folders, the scan worker, the cache `library.cache` and the watches (`tests/test_library.c`) |
+| `libgroup.c`, `libgroup.h` | The items of the library and their groups: films, series with seasons, artists with albums |
+| `libname.c`, `libname.h` | The parser of film, episode and song names, and the key that decides if two names are the same (`tests/test_libname.c`) |
 | `doc_preview.c`, `doc_preview.h` | Preview process, pipe replies and the selected page or excerpt (preview pane, and Quick look without a preview handler) |
 | `doc_worker.c` | Reads the selected document, extracts Office and OpenDocument text and requests PDF page one |
 | `photo.c`, `photo.h` | Rating, dimensions and date taken of photos, videos and songs: worker threads, the cache `photo_cache` (`tests/test_photo.c`) |
@@ -355,6 +363,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `script.c` | The Lua runtime for rules |
 | `ui_rules.c` | Rule runs, the dry run sheet and the Rules sheet (also the runs of plugin commands), and the weekly clean rule file (`ui_rules_new_clean`) |
 | `plugins.c`, `ui_plugins.c` | Plugins: manifest, digest, signature and trust; their commands, columns, previews, sidebar and review sheet |
+| `tools/make_media_fixture.py` | Makes a disposable folder of films, series and music, and a watch history for captures (`--history <state folder>`) |
 | `tools/test_picker.ps1` | Exercises file picker modes, prompts and return values in a disposable directory |
 | `tools/sign_plugin.ps1` | Makes a signing key and signs a plugin (`plugin.sig`) |
 

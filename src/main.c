@@ -9,9 +9,12 @@
 #include "plat/plat_window.h"
 #include "ui_commands.h"
 #include "ui_rules.h"
+#include "ui_continue.h"
+#include "ui_library.h"
 #include "arcview.h"
 #include "sizes.h"
 #include "treecache.h"
+#include "library.h"
 #include "catalog.h"
 #include "clip.h"
 #include "db.h"
@@ -885,6 +888,8 @@ static void frame(void) {
     ui_vedit_frame();               /* the video editor's probes, export and play, before the keys */
     ui_download_frame();            /* the download events and request results, before the keys */
     ui_tools_frame();               /* the results of the tools and the steps of a sync, before the keys */
+    ui_continue_frame();            /* a video of Continue watching or of the library plays after its check (ui_continue.c) */
+    ui_library_frame();             /* a new result of the media library, before the keys (ui_library.c) */
     ui_clean_frame();               /* the end of a run of ravager.exe (the Undo record of a clean), the feedback jobs */
     static bool fm_started;         /* the default file manager helper (ui_fm.c), once */
     if (!fm_started) { fm_started = true; ui_fm_start(); }
@@ -1019,6 +1024,7 @@ int main(void) {
     tags_load();
     sizes_load(app_wake);
     treecache_load(app_wake);
+    library_load(app_wake);         /* the media library: its folders only. The worker starts when the view opens */
     cardfacts_set_wake(app_wake);
     mark("loads");
     ui_commands_init();
@@ -1155,10 +1161,13 @@ int main(void) {
     ui_download_stop();             /* the download threads take no more work; they end after ui_remote_quit */
     ui_tools_quit();                /* the tool worker stops (a sync that runs is cancelled) */
     cardfacts_stop();
+    ui_library_quit();
+    library_free();
     treecache_free();               /* before db_close */
     ui_clean_quit();                /* a clean gets its pipe closed; at most 5 s of wait; ravager.exe is never killed then */
     ui_remote_quit();               /* stops the remote jobs and ConquerorRemote.exe */
     ui_download_quit();             /* after ui_remote_quit: the calls that wait end at once, so the join is short */
+    ui_continue_quit();
     player_quit();                  /* each player saves where it was; mpv keeps playing */
     ui_rules_shutdown();            /* the rules thread and the queue, before db_close */
     ui_plugins_quit();              /* the plugin runs stop, and the plugins are freed */

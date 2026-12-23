@@ -76,6 +76,7 @@ silent use and signatures.
 ### Media and documents
 
 - Video posters, watch history and Continue watching.
+- A library (`:library`) of the films, series and music in the folders that you choose.
 - Play in mpv, VLC or Conqueror Player, which has an audio visualiser. Conqueror Player needs `libmpv-2.dll`. The
   others need an installed player.
 - Cover art for songs.

@@ -699,6 +699,7 @@ void ui_ops_clear_progress(Tab *t);
 const FsEntry *ui_ops_play_target(const Tab *t);
 bool ui_ops_can_resume(const Tab *t, const FsEntry *e);   /* some progress, not watched to the end */
 void ui_ops_play(Tab *t, const FsEntry *e, bool resume, PlayerKind kind);
+void ui_ops_play_file(const WatchKey *k, bool resume, PlayerKind kind);   /* the same for a video that is not in a list */
 PlayerKind ui_ops_other_player(void);       /* the player that isn't the chosen one, if installed; else PLAYER_PREFERRED */
 bool ui_ops_can_delete(const Tab *t);
 void ui_ops_new_folder(Tab *t);

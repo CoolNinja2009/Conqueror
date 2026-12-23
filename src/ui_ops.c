@@ -216,14 +216,18 @@ bool ui_ops_can_resume(const Tab *t, const FsEntry *e) {
 void ui_ops_play(Tab *t, const FsEntry *e, bool resume, PlayerKind kind) {
     static WatchKey k;
     if (!e || !tab_watch_key(t, e, &k)) { app_toast("Select a video first"); return; }
-    if (ui_net_play_peer(k.path, kind)) return;   /* a video of a peer's share: a local stream */
-    ui_net_progress_play(&k);                     /* newer progress from a peer comes first (ui_net.c) */
+    ui_ops_play_file(&k, resume, kind);
+}
+
+void ui_ops_play_file(const WatchKey *k, bool resume, PlayerKind kind) {
+    if (ui_net_play_peer(k->path, kind)) return;  /* a video of a peer's share: a local stream */
+    ui_net_progress_play(k);                      /* newer progress from a peer comes first (ui_net.c) */
     WatchInfo w;
-    int64_t start = resume && watch_find(&k, &w) ? watch_resume_ms(&w) : 0;
-    switch (player_play(k.path, start, kind)) {
+    int64_t start = resume && watch_find(k, &w) ? watch_resume_ms(&w) : 0;
+    switch (player_play(k->path, start, kind)) {
     case PLAYER_STARTED: break;
     case PLAYER_MISSING:
-        if (kind == PLAYER_PREFERRED) ui_getplayer_offer(k.path);   /* neither: the default app, and an offer */
+        if (kind == PLAYER_PREFERRED) ui_getplayer_offer(k->path);   /* neither: the default app, and an offer */
         else app_toast(kind == PLAYER_VLC ? "VLC isn't installed" : "mpv isn't installed");
         break;
     default: app_toast("The player couldn't start"); break;

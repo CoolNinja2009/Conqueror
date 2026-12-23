@@ -498,6 +498,18 @@ Limits:
 - Video rows show a short bar after the name. Thumbnails show a bar along the bottom of the picture, and a
   *Watched* mark after you play the video to the end. When the length is not known, "12 minutes in" shows.
 - **Continue watching** in View or Ctrl+K shows videos that you did not finish.
+- Home has the block **Continue watching**: poster, name, progress and time left. A click continues at the saved point in your player.
+  The X on a card, or Delete, removes the video from Home and keeps the video and its position. It comes back after you play it again.
+  Home does not show the block while **Private playback** is on. A video on a drive that is away does not show until the drive is back.
+  Settings > Layout > Home has the switch.
+- **Library** (the row in the sidebar, or `:library`) shows the films, series and music of the folders that you choose.
+  It offers your Videos and Music folders first. `:library films`, `series` or `music` opens a page. `:library folders` adds or
+  removes folders, and `:library scan` or F5 reads them again.
+  Series are grouped by season from the file names (`S01E02`, `1x02`, a "Season 1" folder). **Continue** plays the next episode.
+  Songs are grouped by artist and album from their tags, or from the names of their folders when a file has no tags.
+  Short videos without a year are in "Other videos". Ctrl+F searches, the sort is by name or newest first, and Esc goes back.
+  Conqueror only reads the files. It uses no online film database. New and changed files appear while the view is open.
+  Settings > Layout has the switch for the row.
 - **Last watched** in Sort orders videos by recent playback.
 - **Private playback** in Ctrl+K turns the history off for new playback sessions.
 - **Mark watched** and *Clear progress* are in the context menu of selected videos and in the palette.
