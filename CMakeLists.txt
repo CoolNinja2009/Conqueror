@@ -31,6 +31,7 @@ set(BARE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Bare" CACHE PATH "Path to the Bare 
 if(NOT WIN32)
     include(cmake/linux_flags.cmake)      # before Bare: the flags are for all code
 endif()
+include(cmake/source_paths.cmake)         # before Bare too: no program holds a folder of this computer
 add_subdirectory(${BARE_DIR} bare)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
@@ -770,3 +771,13 @@ include(cmake/vedit.cmake)
 
 # The setup wizard (cpack -C Release, or tools/make_installer.ps1).
 include(cmake/packaging.cmake)
+
+# No program that ships holds a folder of this computer. It reads the programs, so it comes after all of them.
+set(path_checked ${remote_exe} ${disks_built} ${ravager_built})
+if(TARGET ConquerorDialog32)
+    list(APPEND path_checked "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/ConquerorDialog32-${PROJECT_VERSION}.dll")
+endif()
+conqueror_source_paths_test(
+    TARGETS Conqueror ConquerorPlayer ConquerorDoc ConquerorArc ConquerorInstant ConquerorSeeds ConquerorVLC ConquerorOpen
+            ConquerorAdmin ConquerorDialog
+    FILES ${path_checked})

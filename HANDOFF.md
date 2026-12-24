@@ -9,6 +9,26 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-24, claude, Build paths in the programs
+- Changed: `cmake/source_paths.cmake` (new) removes the folders of the build computer from the programs. MSVC gets
+  `/d1trimfile`, GCC gets `-ffile-prefix-map`, and cargo gets `--remap-path-prefix` from a configuration file.
+  `tests/test_source_paths.c` (new, test `source_paths`, Release only) reads each program that ships.
+  `packaging/linux/build.sh` does the same for the musl build. CLAUDE.md and `docs/notes/build.md` tell about it.
+- Cause: `__FILE__` in the `bare_*` macros (Bare and `src/app.h`) and in `SDL_assert`. `ConquerorRemote.exe`,
+  `partmove.exe` and `ssdclone.exe` also held paths (of `.cargo` and `.rustup`). The earlier search did not count them.
+- Caution: MSVC uses the first `/d1trimfile` that matches a path. GCC and rustc use the last prefix that matches.
+  A check of the full paths only does not find a prefix that is too general, so the test also looks for the
+  folders without the user folder.
+- Checked: a production build (`CONQUEROR_DEV_TOOLS=OFF`), staged with the `app` component. A search of all staged
+  files for the user folder and the checkout (ASCII and UTF-16) finds no path. The test fails on the earlier build.
+  On Linux (the Arch VM) the test passes, and a `strings` search finds no folder. An earlier Linux build there holds
+  full paths. ctest of the Windows production build: 92 of 92 tests pass (`disks_job` is skipped without the
+  developer tools).
+- Open: tick "Build paths in the programs" in `TASKS.md` when `claude/loving-wescoff-aa1030` is merged: this branch
+  does not have the item. The macOS build does not have the flags. The programs of a production build have one warning:
+  `src/ui_net.c:798` (C4189, `sheet` has no use without the developer tools). The Linux packages and the musl build
+  were not made. The next build in an existing build folder compiles all code again.
+
 ## 2026-12-23, claude, Launch video: the flashy version is back, as a second file
 - Changed: the owner wants to show two versions to friends. `promo/launch/flashy/` has the scenes and the music of the 92 s video, now 128 s.
   All of it is 1.1 times slower, and `HOLDS` adds slow motion at the places where the text was too fast. The music has the same holds.
