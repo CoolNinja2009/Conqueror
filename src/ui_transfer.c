@@ -927,26 +927,54 @@ static const char *why(uint32_t e) {
     }
 }
 
-static void report_failures(const char *title) {
+static void report_line(const char *name, const char *w, uint32_t e) {
+    if (R.lines == LISTED) { R.more++; return; }
+    if (w) snprintf(R.line[R.lines++], sizeof R.line[0], "%s: %s", name, w);
+#ifdef _WIN32
+    else snprintf(R.line[R.lines++], sizeof R.line[0], "%s: Windows refused (error 0x%08X)", name, e);
+#else
+    else snprintf(R.line[R.lines++], sizeof R.line[0], "%s: " W_OS " refused (" W_ERR_TEXT ")", name, W_ERR_ARG(plat_fileop_err_of((PlatResult)e)));
+#endif
+}
+
+/* failed: also the items that failed as a whole. The items inside copied folders that stayed behind are always in it. */
+static void report(const char *title, bool failed) {
     memset(&R, 0, sizeof R);
     R.open = true;
     snprintf(R.title, sizeof R.title, "%s", title);
     for (int i = 0; i < X.count; i++) {
         uint32_t e = 0;
-        OpsItemState s = ops_item(X.job, i, NULL, &e, NULL);
-        if (s != OPS_ITEM_FAILED && s != OPS_ITEM_INTO_ITSELF) continue;
-        if (R.lines == LISTED) { R.more++; continue; }
         char name[NAME_MAX_U8];
-        snprintf(name, sizeof name, "%s", i < LISTED ? X.names[i] : "");
-        if (!name[0] && X.from_name && X.from_name[i]) u8_from_w(name, sizeof name, X.from_name[i], -1);
-        const char *w = s == OPS_ITEM_INTO_ITSELF ? "a folder can't go inside itself" : why(e);
-        if (w) snprintf(R.line[R.lines++], sizeof R.line[0], "%s: %s", name, w);
-#ifdef _WIN32
-        else snprintf(R.line[R.lines++], sizeof R.line[0], "%s: Windows refused (error 0x%08X)", name, e);
-#else
-        else snprintf(R.line[R.lines++], sizeof R.line[0], "%s: " W_OS " refused (" W_ERR_TEXT ")", name, W_ERR_ARG(plat_fileop_err_of((PlatResult)e)));
-#endif
+        OpsItemState s = ops_item(X.job, i, NULL, &e, NULL);
+        if (failed && (s == OPS_ITEM_FAILED || s == OPS_ITEM_INTO_ITSELF)) {
+            snprintf(name, sizeof name, "%s", i < LISTED ? X.names[i] : "");
+            if (!name[0] && X.from_name && X.from_name[i]) u8_from_w(name, sizeof name, X.from_name[i], -1);
+            report_line(name, s == OPS_ITEM_INTO_ITSELF ? "a folder can't go inside itself" : why(e), e);
+        }
+        const wchar_t *path = NULL;
+        int n = s == OPS_ITEM_DONE ? ops_missing(X.job, i, &path, &e) : 0;
+        if (!n) continue;
+        size_t skip = X.from_dir && X.from_dir[i] ? wcslen(X.from_dir[i]) : 0;       /* "Trip\\day 2\\a.jpg" */
+        if (path && skip < wcslen(path)) path += skip;
+        while (path && plat_is_sep(*path)) path++;
+        u8_from_w(name, sizeof name, path ? path : L"", -1);
+        report_line(name, why(e), e);
+        R.more += n - 1;                                                              /* a job keeps the first one of each folder */
     }
+}
+
+static void report_failures(const char *title) { report(title, true); }
+
+/* Folders that are there without some of their items. */
+static void report_missing(const OpsResult *r, bool copy) {
+    char title[NAME_MAX_U8 + 96];
+    const char *verb = copy ? "Copied" : "Moved";
+    if (r->done == 1 && r->count == 1)
+        snprintf(title, sizeof title, r->missing == 1 ? "%s \"%s\", but %d item inside it wasn't:" : "%s \"%s\", but %d items inside it weren't:",
+                 verb, X.first, r->missing);
+    else snprintf(title, sizeof title, r->missing == 1 ? "%s %d items, but %d item inside them wasn't:" : "%s %d items, but %d items inside them weren't:",
+                  verb, r->done, r->missing);
+    report(title, false);
 }
 
 /* Items that a program uses or that need an administrator: the sheet of ui_safety.c (Retry, Skip, the programs,
@@ -1164,7 +1192,13 @@ void ui_xfer_update(void) {
                              r.done == 1 ? "was" : "were", verb);
         else snprintf(title, sizeof title, r.count == 1 ? "It couldn't be %s:" : "None of the items could be %s:", verb);
         if (!safety_sheet()) report_failures(title);
+        else if (r.missing) report_missing(&r, copy);
         if (r.done) { app_toast("%d of %d items %s %s", r.done, r.count, r.done == 1 ? "was" : "were", verb); toast_undo(); }
+    } else if (r.missing) {
+        report_missing(&r, copy);
+        if (r.count == 1) app_toast(copy ? "Copied \"%s\", but not all of it" : "Moved \"%s\", but not all of it", X.first);
+        else app_toast(copy ? "Copied %d items, but not all of them completely" : "Moved %d items, but not all of them completely", r.done);
+        toast_undo();
     } else if (r.done == 0) {
         if (r.skipped == 1) app_toast("Skipped. Nothing was %s.", verb);
         else app_toast("All %d were skipped. Nothing was %s.", r.skipped, verb);

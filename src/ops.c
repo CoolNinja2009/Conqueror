@@ -230,6 +230,9 @@ typedef struct JobItem {
     uint32_t error;
     OpsId id, expected;
     bool queued, reported;        /* handed to the shell; the shell said how it went */
+    int missing;                  /* items inside this folder that failed */
+    wchar_t *miss_path;           /* the first one, and its error */
+    uint32_t miss_error;
     uint32_t src_loc, dst_loc;    /* remote jobs: the location ids of the source and the destination (0: local) */
 } JobItem;
 
@@ -252,7 +255,7 @@ struct OpsJob {
 static unsigned remote_worker(void *arg);
 
 /* The progress sink: which top-level item is being worked on, how each one ended, and a way to stop. The shell
- * also reports the items inside a folder it copies; those aren't ours and are passed over. */
+ * also reports the items inside a folder it copies; of those, only the failures count (miss). */
 static int item_of(OpsJob *j, const wchar_t *p) {
     int found = -1;
     if (p)
@@ -273,6 +276,19 @@ static bool item_matches(const JobItem *it, OpsId destination) {
            (ops_identity(it->dir, &id) && ops_same(id, destination));
 }
 
+/* An item inside a folder failed. The shell continues with the others and gives the folder as made, so the job keeps it. */
+static void miss(OpsJob *j, const wchar_t *path, uint32_t error) {
+    for (int i = 0; path && i < j->count; i++) {
+        JobItem *it = &j->items[i];
+        if (!ops_inside(path, it->path)) continue;
+        if (!it->missing++) {
+            it->miss_path = w_dup(path);
+            it->miss_error = error;
+        }
+        return;
+    }
+}
+
 static PlatResult before(void *user, const PlatChar *path) {
     OpsJob *j = user;
     int i = item_of(j, path);
@@ -287,7 +303,10 @@ static PlatResult before(void *user, const PlatChar *path) {
 static PlatResult after(void *user, const PlatChar *path, PlatResult hr, PlatFileOpMade *made) {
     OpsJob *j = user;
     int i = item_of(j, path);
-    if (i < 0) return keep_going(j);
+    if (i < 0) {
+        if (j->kind != JOB_DELETE && PLAT_FAILED(hr) && plat_fileop_err_of(hr) != PLAT_ERR_CANCELLED) miss(j, path, plat_fileop_err_of(hr));
+        return keep_going(j);
+    }
     JobItem *it = &j->items[i];
     it->reported = true;
     plat_atomic_inc(&j->items_done);
@@ -357,8 +376,9 @@ static void precheck(OpsJob *j, JobItem *it) {
 
 static void tally(OpsJob *j) {
     OpsResult *r = &j->result;
-    r->done = r->failed = r->skipped = 0;
+    r->done = r->failed = r->skipped = r->missing = 0;
     for (int i = 0; i < j->count; i++) {
+        r->missing += j->items[i].missing;
         switch (j->items[i].state) {
         case OPS_ITEM_DONE: r->done++; break;
         case OPS_ITEM_FAILED: r->failed++; break;
@@ -382,6 +402,10 @@ static unsigned job_worker(void *arg) {
     PlatResult hr = plat_fileop_run((PlatFileOpKind)j->kind, j->recycle, j->how == OPS_KEEP_BOTH, j->owner, j->ops,
                                     j->count, &sink, &r->aborted);
     if (init) plat_thread_os_end();
+    /* The shell also says "aborted" when an item failed. That is not a stop: the window must name the item. */
+    if (j->kind != JOB_DELETE && r->aborted && !plat_atomic_get(&j->cancel))
+        for (int i = 0; i < j->count; i++)
+            if (j->items[i].state == OPS_ITEM_FAILED || j->items[i].missing) r->aborted = false;
 
     /* what's on disk is what counts, whatever the shell reported */
     for (int i = 0; i < j->count; i++) {
@@ -421,6 +445,7 @@ static void job_free(OpsJob *j) {
         free(it->dir);
         free(it->name);
         free(it->now);
+        free(it->miss_path);
     }
     free(j->items);
     free(j->ops);
@@ -523,6 +548,13 @@ OpsItemState ops_item(OpsJob *j, int i, const wchar_t **now, uint32_t *error, Op
     if (error) *error = it->error;
     if (id) *id = it->id;
     return it->state;
+}
+
+int ops_missing(OpsJob *j, int i, const wchar_t **path, uint32_t *error) {
+    bool ok = j && i >= 0 && i < j->count && plat_atomic_get(&j->finished);
+    if (path) *path = ok ? j->items[i].miss_path : NULL;
+    if (error) *error = ok ? j->items[i].miss_error : 0;
+    return ok ? j->items[i].missing : 0;
 }
 
 bool ops_finished(OpsJob *j, OpsResult *r) {
