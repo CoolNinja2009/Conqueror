@@ -1124,6 +1124,8 @@ void ui_disks_quit(void);
 /* ui_disks_tasks.c: backup jobs */
 void ui_backup_let_go(const wchar_t *drive);                       /* before an eject: closes the backup of this drive that the user looks at */
 bool ui_backup_run(const char *name);                              /* starts the job now. A job erases nothing, so a rule can do it */
+bool ui_disks_remote(Tab *t, const char *what);                     /* images on a remote location: what NULL, a file of an image, or "get" */
+bool ui_backup_shutdown(const char *word);                          /* "Back up, then turn off": word off (also NULL), restart or signout (ui_disks_off.c) */
 
 /* ui_images.c: images, virtual disks and ISO files (the page Images of the Disks view) */
 void ui_image_cmd(int cmd, const wchar_t *path);                   /* UC_DISKS_IMAGE, UC_DISKS_IMAGE_OPEN, UC_DISKS_VDISK or UC_DISKS_ISO */

@@ -173,7 +173,7 @@ static bool local_of(int64_t ms, PlatDate *d) { return plat_time_to_local((uint6
 int64_t task_next(const DiskTask *t) {
     int64_t from = t->last > t->made ? t->last : t->made;
     PlatDate d;
-    if (t->when == TASK_BY_HAND) return 0;
+    if (t->when == TASK_BY_HAND || t->when == TASK_SHUTDOWN) return 0;
     /* each day at noon has its own date, also when the clock changes */
     if (!local_of(from, &d)) return 0;
     int64_t noon = from + ((12 - d.hour) * 60 - d.minute) * 60000ll;
@@ -193,6 +193,10 @@ bool task_due(const DiskTask *t, int64_t now) {
     if (t->last > now + DAY_MS) return false;          /* the clock of the PC is wrong */
     int64_t n = task_next(t);
     return n && n <= now;
+}
+bool task_due_off(const DiskTask *t, int64_t now) {
+    if (t->when != TASK_SHUTDOWN) return false;
+    return t->result != TASK_GOOD || now - t->last >= 3600000 || t->last > now + DAY_MS;
 }
 bool task_due_connect(const DiskTask *t, int64_t now) {
     PlatDate a, b;
@@ -307,7 +311,7 @@ void task_failed(DiskTask *t, const char *why, int64_t now) {
 /* ---- the list ------------------------------------------------------------------------------------------------------------------- */
 
 static const char *const kind_word[TASK_KINDS] = { "files", "image" };
-static const char *const when_word[TASK_WHENS] = { "hand", "daily", "weekly", "monthly" };
+static const char *const when_word[TASK_WHENS] = { "hand", "daily", "weekly", "monthly", "shutdown" };
 
 char *tasks_write(const DiskTasks *l, bool share) {
     Buf b = { 0 };
@@ -498,6 +502,7 @@ void task_when_text(const DiskTask *t, char *out, size_t cap) {
         for (int k = 1; k <= 7; k++) if (t->days >> (k % 7) & 1) { more(out, cap, "%s%s", !n ? "Every " : n == all - 1 ? " and " : ", ", day[k % 7]); n++; }
         more(out, cap, " at %s", at);
     } else if (t->when == TASK_MONTHLY) snprintf(out, cap, "Day %d of each month at %s", t->day, at);
+    else if (t->when == TASK_SHUTDOWN) snprintf(out, cap, "Before you turn off the PC");
     if (t->connect) more(out, cap, out[0] ? ", and when its drive connects" : "When its drive connects");
     if (!out[0]) snprintf(out, cap, "Only when you start it");
 }

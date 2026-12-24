@@ -734,6 +734,15 @@ static const CmdDef table[] = {
     { UC_DISKS_RUN, "disks", "run", "Start a backup job",
       "Starts a backup job by its name, for example from a rule.", "", 0xE768, CMD_IN_RULES | CMD_NO_PALETTE, { { "name", CMD_ARG_TEXT, true, false, NULL } }, 1 },
 
+    { UC_DISKS_SHUTDOWN, "disks", "shutdown", "Back up, then turn off",
+      "Runs the backups that are due before the PC turns off, then turns it off after a countdown. Or restart, or signout.", "", 0xE7E8, 0, { { "how", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+
+    { UC_DISKS_TRIAL, "disks", "trial", "Start a copy in a virtual PC\xE2\x80\xA6",
+      "Tries if a copied disk starts, in a virtual PC of VirtualBox. It only reads the disk.", "", 0xE7F4, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+
+    { UC_DISKS_REMOTE_IMAGE, "disks", "remoteimage", "Images on a remote location\xE2\x80\xA6",
+      "Copies an image to a server or another remote location, or gets one from there. Enter get to get one.", "", 0xE753, 0, { { "what", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+
     /* copies with a check of each file (ui_copies.c) */
     { UC_DISKS_COPIES, "disks", "copies", "Copies with a check",
       "Shows the copies that run, that wait and that are finished.", "", IC_COPY, 0, { { 0 } }, 0 },
@@ -1430,7 +1439,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_DISKS_SECTOR: case UC_DISKS_STARTS: case UC_DISKS_PCSTART: case UC_DISKS_NETBOOT: case UC_DISKS_POOLS: case UC_DISKS_PROGRAMS: case UC_DISKS_LARGEST: case UC_DISKS_CLEAN: case UC_DISKS_SCAN: case UC_DISKS_SPEED:
     case UC_DISKS_VALUES: case UC_DISKS_SELFTEST: case UC_DISKS_CHECK: case UC_DISKS_EVENTS: case UC_DISKS_REPORT: case UC_DISKS_HISTORY: case UC_DISKS_LOG: case UC_DISKS_PLANNED:
     case UC_DISKS_TRIM: case UC_DISKS_STATE: case UC_DISKS_FOLDER: case UC_DISKS_LEVELS: case UC_DISKS_PARK: case UC_DISKS_DEFRAG: case UC_DISKS_CACHE: case UC_DISKS_COMPRESS: case UC_DISKS_KEEPS: case UC_DISKS_DEVDRIVE: case UC_DISKS_BITLOCKER: case UC_DISKS_FILES: case UC_DISKS_VALUES_EDIT: case UC_DISKS_SERIAL: case UC_DISKS_LOGICAL: case UC_DISKS_FAT32:
-    case UC_DISKS_WIPE_SPACE: case UC_DISKS_RECOVER: case UC_DISKS_RESCUE: case UC_DISKS_FIX: case UC_DISKS_ERASE: case UC_DISKS_CLEAR: case UC_DISKS_LAYOUT: case UC_DISKS_MOVE: case UC_DISKS_SPLIT: case UC_DISKS_MERGE: case UC_DISKS_REPAIR: case UC_DISKS_CLUSTER: case UC_DISKS_CONVERT_FS: case UC_DISKS_CONVERT: case UC_DISKS_COPIES: case UC_DISKS_IMAGES: case UC_DISKS_BACKUPS: {
+    case UC_DISKS_WIPE_SPACE: case UC_DISKS_RECOVER: case UC_DISKS_RESCUE: case UC_DISKS_FIX: case UC_DISKS_ERASE: case UC_DISKS_CLEAR: case UC_DISKS_LAYOUT: case UC_DISKS_MOVE: case UC_DISKS_SPLIT: case UC_DISKS_MERGE: case UC_DISKS_REPAIR: case UC_DISKS_CLUSTER: case UC_DISKS_CONVERT_FS: case UC_DISKS_CONVERT: case UC_DISKS_COPIES: case UC_DISKS_IMAGES: case UC_DISKS_BACKUPS: case UC_DISKS_TRIAL: {
         char drive[ADDR_MAX * 3] = "";
         if (paths && n == 1) u8_from_w(drive, sizeof drive, paths[0], -1);
         else if (argc > 0) snprintf(drive, sizeof drive, "%s", argv[0]);
@@ -1438,6 +1447,8 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         break;
     }
     case UC_DISKS_RUN: ok = argc > 0 && ui_backup_run(argv[0]); break;
+    case UC_DISKS_REMOTE_IMAGE: ok = ui_disks_remote(t, argc > 0 ? argv[0] : NULL); break;
+    case UC_DISKS_SHUTDOWN: ok = ui_backup_shutdown(argc > 0 ? argv[0] : NULL); break;
     case UC_DISKS_GUIDE: ok = argc > 0 && ui_disks_guide(t, argv[0]); break;
     case UC_DISKS_COPY: case UC_DISKS_CARD: case UC_DISKS_MIRROR: {
         const wchar_t *one[1] = { folder };

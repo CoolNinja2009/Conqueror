@@ -1547,6 +1547,7 @@ void dk_tools_page(float w) {
         bare_row(.pad = { 10, 0, 0, 2 }) text("Network", L.font + 0.5f, L.text, true);
         dk_netboot_tiles(tw, cols);
 #endif
+        dk_trial_tiles(tw);
         bare_row(.pad = { 10, 0, 0, 2 }) text("Care", L.font + 0.5f, L.text, true);
         dk_care_tiles(tw, cols);
         bare_row(.pad = { 10, 0, 0, 2 }) text("Guides", L.font + 0.5f, L.text, true);

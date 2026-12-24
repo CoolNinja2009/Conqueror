@@ -6,12 +6,13 @@
 
 #include "disk_images.h"
 
-typedef struct TrialAsk {
+typedef struct TrialAsk TrialAsk;
+struct TrialAsk {
     char image[2300];
     bool gpt, windows;             /* UEFI or BIOS; the type of the virtual PC */
     bool network, nvme;            /* off at first: a copy of a PC must not act as that PC in the network */
     int memory_mb;
-} TrialAsk;
+};
 
 /* One call of VBoxManage. *out: a malloc string with its text and its errors, or NULL. The exit code, or -1 when it did not start. */
 typedef int (*TrialRun)(void *ctx, const char *const *arg, int n, char **out);

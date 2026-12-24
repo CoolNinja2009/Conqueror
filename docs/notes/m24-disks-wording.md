@@ -404,3 +404,30 @@ computers must turn it on.
 | Erase | `The erase is done` · `The erase isn't complete` · `The erase didn't finish` |
 
 A message has the name of a backup job and no other detail of the job: no path, serial number or error.
+
+## Back up, then turn off
+
+Command `:disks shutdown [off|restart|signout]`. Button on the page Backup: `Back up, then turn off`. The schedule of a job: `Before turn-off`, in words `Before you turn off the PC`.
+
+- Title: `Back up, then turn off` · `Back up, then restart` · `Back up, then sign out`.
+- Run: `Backing up {name} ({n} of {m})…` · button `Don't turn off` (`Don't restart`, `Don't sign out`).
+- Countdown: `This PC turns off in {n} seconds.` · `This PC restarts in {n} seconds.` · `Conqueror signs you out in {n} seconds.`
+- A job that isn't good: `The PC stays on.` and `{name}: {reason}`.
+- After a try to turn off: `You started to turn off this PC. A backup needs to run first.` Buttons: `Not now` · `Back up, then turn off`.
+- On the screen of the system: `A backup runs before this PC turns off. Select Cancel. Then select Back up, then turn off in Conqueror.`
+
+## Images on a remote location
+
+Command `:disks remoteimage`. Button on the page Images: `Remote location`. In the sheet of a new image: `Then copy it to a remote location`.
+
+- Titles: `Copy an image to a remote location` · `Get an image from a remote location`.
+- Fields: `Image` · `Remote folder` · `Save to`. Check box: `Remove the image from this PC after the copy is checked`. Buttons: `Copy` · `Show images` · `Stop` · `Hide`.
+- End: `The image is at the location, and all parts are right.` · `The image is on this PC: {path}` · `Stopped. Copy it again to go on where it was.`
+- `Open this location in a tab first and sign in. Then try again.` · `Another image with this name is at the location. Choose another folder.`
+
+## Start the copy in a virtual PC
+
+Command `:disks trial`. Tile on the page Tools: `Try a copy`, `Does a copied disk start?`. After a clone: `Try it in a virtual PC…`.
+
+- Title: `Start the copy in a virtual PC`. Fields: `Disk with the copy` · `Folder for the temporary file`. Buttons: `Make the file and start` · `Stop` · `Hide`.
+- `It needs up to {size}. The folder has {size} free.` · `The folder is on the disk with the copy. Choose a folder on another disk.` · `This PC runs from this disk. Choose the disk with the copy.` · `This needs VirtualBox, and it isn't on this PC.`

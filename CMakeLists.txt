@@ -275,6 +275,9 @@ add_library(splorer_core STATIC
     src/netboot_view.c
     src/wipe.c
     src/disk_tasks.c
+    src/shutjobs.c
+    src/image_remote.c
+    src/clone_trial.c
     src/disks_doc.c
     src/disks_read.c
     src/disks_hist.c
@@ -354,6 +357,9 @@ set(conqueror_ui_sources
     src/ui_disks_start.c
     src/ui_disks_netboot.c
     src/ui_disks_tasks.c
+    src/ui_disks_off.c
+    src/ui_disks_clonetrial.c
+    src/ui_images_remote.c
     src/ui_disks_saved.c
     src/ui_disks_edit.c
     src/ui_disks_watch.c
@@ -668,7 +674,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles sidebar viewrule disks disks_job disks_queue disks_doc disks_read disks_hist copy_jobs disk_images disk_write disk_found pc_start compress wipe disk_tasks disk_trial netboot)
+foreach(name instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles sidebar viewrule disks disks_job disks_queue disks_doc disks_read disks_hist copy_jobs disk_images disk_write disk_found pc_start compress wipe disk_tasks disk_trial netboot shutjobs image_remote clone_trial)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)
@@ -681,6 +687,14 @@ if(WIN32)
     target_include_directories(test_plat_disks PRIVATE src/plat)
     target_link_libraries(test_plat_disks PRIVATE cfgmgr32 wbemuuid ole32 oleaut32 uuid propsys shell32 advapi32)
     add_test(NAME plat_disks COMMAND test_plat_disks)
+endif()
+# The hold on the end of a session. The test includes src/plat/win/session_end.c and replaces the call that ends a session.
+if(WIN32)
+    add_executable(test_session_end tests/test_session_end.c)
+    target_compile_options(test_session_end PRIVATE ${SPLORER_WARNINGS})
+    target_include_directories(test_session_end PRIVATE src/plat)
+    target_link_libraries(test_session_end PRIVATE comctl32 user32 advapi32)
+    add_test(NAME session_end COMMAND test_session_end)
 endif()
 # The elevated side of the disk manager. tests/disks_engine_stub.c is a program in the place of partmove.exe and ssdclone.exe.
 if(WIN32)
