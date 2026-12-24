@@ -9,6 +9,19 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-24, claude, A new setup program from `master`
+- Owner: build the setup program, so that the installed Conqueror gets the tab drag correction.
+- Made: `build-tabdrag/Conqueror-0.2.0-setup.exe` (134.6 MB) with `tools/make_installer.ps1 -Build build-tabdrag`, from `master` at `3ca80d1` and
+  `main` of Bare at `4e3702a`. SHA-256: `7966612f2f604a3cbfb3137565d77290132888d8be858151515b7f8f27d04234`.
+  It is a production build (`CONQUEROR_DEV_TOOLS=OFF`), and it has the player, ffmpeg, `rg`, the cleaner, the disk engines and goz.
+- Checked: the setup program was unpacked with `ConquerorArc.exe` and not installed. All 188 files came out without an error, and
+  21 of its 23 programs and libraries are identical to the build folder. The other two (`gozd.exe`, `vcruntime140.dll`) come from other folders.
+  It has all files of the installed version, and also `partmove.exe` and `ssdclone.exe` with their licenses.
+- Checked, production programs: `source_paths`, `remote_version`, `disk_hashes`, `disks_no_test_variables`, `check_plat` and `check_text` passed.
+  `tools/test_tab_drag.py` passed 6 of 6, and a real Windows drag that left the window and came back opened the tab.
+- Open: nobody ran this setup program yet. `tools/test_installer.ps1` refuses to run on this PC, because a real Conqueror is installed. The owner
+  installs it. The setup program is not signed. The Linux packages are older than this commit.
+
 ## 2026-12-24, claude, A file drag opens the tab that it rests on
 - Owner: files that the user drags to a tab do not open the tab, as they do in File Explorer and Brave.
 - Causes: (1) only the tab of a folder had a drop zone and the 0.6 s timer, so Home and This PC never opened. (2) A drag that crosses the window
