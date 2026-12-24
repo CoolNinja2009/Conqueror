@@ -9,6 +9,7 @@
 #include "plat/plat_ui.h"
 #include "addr.h"
 #include "clip.h"
+#include "ui_xfer_detail.h"
 #include "clipboard_files.h"
 #include "ops.h"
 #include "rename.h"
@@ -309,6 +310,7 @@ static bool job_start_checked(JobWhat what, wchar_t **paths, const wchar_t *cons
     X.tab = tab;
     X.count = n;
     X.started = bare_time();
+    ui_xfer_detail_begin(n);
     X.from_dir = calloc((size_t)n, sizeof *X.from_dir);
     X.from_name = calloc((size_t)n, sizeof *X.from_name);
     X.pre = calloc((size_t)n, sizeof *X.pre);
@@ -906,6 +908,26 @@ static void question_answer(OpsConflict how) {
     question_close();
 }
 
+/* The app closes. A copy that runs stops, and no partial file stays behind: the fast engine stops inside a file and removes it.
+ * The shell engine completes its file first, so there is a limit for a very large one. */
+void ui_xfer_quit(void) {
+    if (!X.job) return;
+    OpsResult r;
+    ops_cancel(X.job);
+    for (int i = 0; i < 1500 && !ops_finished(X.job, &r); i++) plat_sleep(10);
+    if (!ops_finished(X.job, &r)) return;
+    ops_free(X.job);
+    job_clear();
+}
+
+/* The command and the click on the panel. false: nothing runs. */
+bool ui_xfer_details(void) {
+    if (!X.job && !ui_xfer_detail_result()) return false;
+    if (X.job) ui_xfer_detail_toggle();
+    else ui_xfer_detail_close();
+    return true;
+}
+
 /* ---- finishing -------------------------------------------------------------------------------------------- */
 
 static const char *why(uint32_t e) {
@@ -1148,7 +1170,9 @@ void ui_xfer_update(void) {
     ui_instant_update();
     if (!X.job) return;
     OpsResult r;
+    ui_xfer_detail_feed(X.job);
     if (!ops_finished(X.job, &r)) { bare_wake_in(0.1f); return; }
+    ui_xfer_detail_feed(X.job);                                               /* the last figures */
     ui_sizes_after_ops();
     bool copy = X.what == DO_COPY, move = X.what == DO_MOVE;
     for (int i = 0; (move || X.what == DO_UNDO_MOVE) && i < X.count; i++) {   /* seeds and their sources have new places */
@@ -1220,6 +1244,7 @@ void ui_xfer_update(void) {
         if (t && tab_searching(t)) tab_reload(t, true);
     }
     keep_outcome(&r);
+    ui_xfer_detail_end(app.toast);
     ops_free(X.job);
     job_clear();
     if (V.job && !V.preparing) stage_release();
@@ -1335,6 +1360,7 @@ void ui_undo(void) {
                 X.tab = tab;
                 X.count = k;
                 X.started = bare_time();
+                ui_xfer_detail_begin(k);
                 snprintf(X.first, sizeof X.first, "%s", u->what);
                 started = true;
             }
@@ -1518,7 +1544,8 @@ static void transfer_panel(void) {
     bool archives = ui_arc_panel_wanted();
     bool videos = ui_vedit_panel_wanted();   /* the exports of the video editor */
     bool instant = ui_instant_panel_wanted(), seeds = ui_seeds_panel_wanted();
-    if (!running && !R.open && !archives && !videos && !instant && !seeds) {
+    const char *result = X.job || R.open ? NULL : ui_xfer_detail_result();   /* the detailed view stays open after the end */
+    if (!running && !R.open && !result && !archives && !videos && !instant && !seeds) {
         ui_arc_panel();   /* draws nothing yet; keeps the wake for a job that shows soon */
         return;
     }
@@ -1542,29 +1569,57 @@ static void transfer_panel(void) {
         ui_vedit_panel();   /* the video exports too (ui_vedit_export.c) */
         ui_seeds_panel();     /* the work for the seeds (ui_seeds.c) */
         ui_instant_panel();   /* and the copies whose files are ready before their bytes (ui_instant.c) */
-        if (running || R.open)
-        bare_column(.id = BARE_ID("xfer_panel"), .width = 380, .padding = 16, .gap = 9, .radius = L.liquid ? 20.0f : 8.0f,
-                    .a11y = { .role = BARE_ROLE_GROUP, .label = running ? title : R.title },
+        bool open = ui_xfer_detail_open() && !R.open;
+        float width = open ? ui_xfer_detail_width() : 380, inner = width - 32;
+        if (running || R.open || result)
+        bare_column(.id = BARE_ID("xfer_panel"), .width = width, .padding = 16, .gap = open ? 13.0f : 9.0f, .radius = L.liquid ? 20.0f : 8.0f,
+                    .a11y = { .role = BARE_ROLE_GROUP, .label = running ? title : result ? result : R.title },
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
                     .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             if (running) {
-                bare_text(title, .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.text,
-                          .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
-                bare_text(sub, .font = app.font, .size = 12.5f, .color = L.muted, .nowrap = true, .ellipsis = true,
-                          .shadow = L.text_shadow);
-                char pct[16];
+                char pct[16], left[64], line[96];
+                float thick = open ? 8.0f : 4.0f;
                 snprintf(pct, sizeof pct, "%d%%", (int)(p.fraction * 100 + 0.5));
-                bare_row(.width = BARE_GROW, .height = 4, .radius = 2, .color = L.hairline,
-                         .a11y = { .role = BARE_ROLE_PROGRESS, .label = title, .value = pct,
-                                   .now = (float)(p.fraction * 100), .max = 100 }) {
-                    bare_box(.width = 348.0f * (float)p.fraction, .height = 4, .radius = 2, .color = L.accent,
-                             .animate = L.fast);
+                /* a click anywhere on the title or the bar opens the detailed view, and closes it again */
+                bare_column(.id = BARE_ID("xfer_head"), .width = BARE_GROW, .gap = 9, .focusable = true, .cursor = BARE_CURSOR_HAND, .radius = 4,
+                            .a11y = { .role = BARE_ROLE_BUTTON, .label = open ? "Hide the details" : "Show the details" },
+                            .focus = { .border_color = L.accent }, .border = 1, .border_color = BARE_CLEAR) {
+                    BareState head = bare_this();
+                    if (head.clicked) bare_focus(0);                        /* the frame is only for the keyboard */
+                    if (head.clicked || (head.focused && bare_key_pressed(BARE_KEY_ENTER))) ui_xfer_detail_toggle();
+                    bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
+                        bare_row(.width = BARE_GROW, .clip = true)
+                            bare_text(title, .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.text,
+                                      .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
+                        ui_icon(open ? IC_CHEVRON_D : IC_CHEVRON_U, 10, head.hovered ? L.text : L.muted);
+                    }
+                    bare_text(sub, .font = app.font, .size = 12.5f, .color = L.muted, .nowrap = true, .ellipsis = true,
+                              .shadow = L.text_shadow);
+                    bare_row(.width = BARE_GROW, .height = thick, .radius = thick / 2, .color = L.hairline,
+                             .a11y = { .role = BARE_ROLE_PROGRESS, .label = title, .value = pct,
+                                       .now = (float)(p.fraction * 100), .max = 100 }) {
+                        bare_box(.width = inner * (float)p.fraction, .height = thick, .radius = thick / 2, .color = L.accent,
+                                 .animate = L.fast);
+                    }
                 }
-                bare_row(.width = BARE_GROW, .justify = BARE_END) {
+                if (open) ui_xfer_detail_body(inner, X.cancelling);
+                bare_row(.width = BARE_GROW, .align = BARE_CENTER, .justify = open ? BARE_END : BARE_SPACE_BETWEEN) {
+                    if (!open) {
+                        ui_xfer_detail_left(left, sizeof left);
+                        snprintf(line, sizeof line, left[0] ? "%s \xC2\xB7 %s" : "%s", pct, left);
+                        bare_text(line, .font = app.font, .size = 12.5f, .color = L.muted, .nowrap = true, .shadow = L.text_shadow);
+                    }
                     if (ui_button(BARE_ID("xfer_stop"), 0, X.cancelling ? "Stopping" : "Stop", !X.cancelling, false).clicked) {
                         X.cancelling = true;
                         ops_cancel(X.job);
                     }
+                }
+            } else if (result) {
+                bare_text(result, .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.text, .nowrap = true, .ellipsis = true,
+                          .shadow = L.text_shadow);
+                ui_xfer_detail_body(inner, false);
+                bare_row(.width = BARE_GROW, .justify = BARE_END) {
+                    if (ui_button(BARE_ID("xfer_done"), 0, "Close", true, true).clicked) ui_xfer_detail_close();
                 }
             } else {
                 bare_row(.gap = 8, .align = BARE_CENTER) {

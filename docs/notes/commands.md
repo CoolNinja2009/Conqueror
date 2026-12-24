@@ -57,6 +57,7 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:tab window` | Moves the active tab into a new window. |  |  |
 | `:tab reopen` | Opens the tab that you closed last. | Ctrl+Shift+T |  |
 | `:go home` | Shows Home. |  |  |
+| `:transfer details` | Shows or hides the speed, the time left and the files of the copy or the move that is running. |  |  |
 | `:storage [open / show / hide]` | Shows or hides the graph of the used space above the file list. `:storage open` opens the large view. | Ctrl+Shift+U |  |
 | `:storage of [folder]` | Opens the storage graph of a folder or a drive in the large view. |  |  |
 | `:storage calculate` | Reads the dates of the files again and makes a new estimate of the past. |  |  |

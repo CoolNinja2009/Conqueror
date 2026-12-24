@@ -235,17 +235,19 @@ Owner request, 2026-12-24: a click on the transfer progress at the bottom right 
 
 | Part | Content |
 |---|---|
-| Opening | A click on the transfer panel or on the progress in the dock or the status line, and `:transfer details`. Escape or a click outside closes the view. The copy continues |
+| Opening | A click on the title or the bar of the transfer panel, Enter on it, and `:transfer details`. The panel grows in place, so the user can work during the copy. A second click closes it |
 | Top | "Copying 3 items", from, to, a large bar with the percent, and "About 4 min left" |
 | Speed | A graph of the speed since the start, with the speed now, the average and the highest |
 | Figures | Bytes done and total, files done and total, the elapsed time, the time of the end |
 | Files now | The files that the engine copies at this moment, each with its own bar |
 | Problems | The number of files that failed, with the name of the first one |
-| Buttons | Stop, Close |
+| Buttons | Stop. At the end the view stays with the result, and Close removes it |
 
 - The shell engine gives only a fraction. The view then shows the percent, the times and the items, and hides bytes, files and speed.
 - The estimate uses the average speed of the last 10 seconds, starts after 2 seconds, and changes at most one time each second.
 - The model is `src/xferstat.c` (no UI, `tests/test_xferstat.c`), and the drawing is `src/ui_xfer_detail.c`.
+
+- [x] The close of the app during a copy left up to 4 partial files (1 with the shell engine). `ui_xfer_quit` now stops the job first.
 
 ### Task 6: measure, check and document
 
