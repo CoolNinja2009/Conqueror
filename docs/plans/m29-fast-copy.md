@@ -29,8 +29,21 @@ The source files were not in the Windows cache. "SSD" is a Kingston NVMe drive, 
 - A large file has almost no gain, because the disk is at its limit. A copy without the Windows cache was not reliable (one of
   three runs was 4 times slower), so this plan does not use it.
 - The HDD values are averages of two runs. They need a longer test (task 6).
-- Linux and macOS are not measured. The "Ordinary copy" column in `m22-instant-files.md` is `shutil.copytree` of Python, not the engine
+- macOS is not measured. Linux is in the table below. The "Ordinary copy" column in `m22-instant-files.md` is `shutil.copytree` of Python, not the engine
   of Conqueror, so do not compare it with this table.
+
+### Linux
+
+The engine of Conqueror (`plat_fileop_run`), 2026-12-24. An Arch VM on the same PC, ext4 on a virtual disk, in quiet minutes. Two runs each,
+with the write to the disk. A virtual disk gives rough values.
+
+| Copy | 1 thread (now) | 4 threads | 8 threads |
+|---|---|---|---|
+| 4,000 files of 24 KB | 1.1 and 1.3 s | 0.5 and 0.8 s | 0.3 and 0.3 s |
+| 80 files of 4 MB | 0.9 and 1.2 s | 1.8 and 2.2 s | 1.1 and 2.4 s |
+
+- Linux copies small files much faster than Windows, also with one thread. Its engine has no shell in between.
+- More threads help small files, but not files of 4 MB. So a change needs a rule for the size, and a measurement on a real disk.
 
 ### Facts from a probe
 
@@ -279,7 +292,7 @@ Owner request, 2026-12-24: a click on the transfer progress at the bottom right 
 - A move to another drive with the fast engine: copy, compare, then delete the source.
 - Copies with Replace and with merged folders.
 - Network drives, where more threads can help. This needs its own measurements.
-- Linux: measure `plat_fileop_run` with 1 and 4 threads for small files, on ext4 and btrfs. Use a real disk, because a virtual disk gives
-  other values.
+- Linux: 4 or 8 threads for files below about 1 MB, and one for larger files. Section 1 has the values of a virtual disk. Measure on a real
+  disk first, on ext4 and btrfs.
 - macOS: the paste runs on the main thread, without progress and Cancel. A copy to another drive can hold the window until it ends.
 - 8 threads for medium files on an SSD. They were about 11% faster than 4 for files of 4 MB.
