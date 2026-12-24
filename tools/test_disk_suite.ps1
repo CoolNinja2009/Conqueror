@@ -42,7 +42,7 @@ $script:id = 0
 # have the same size, because a virtual disk has no serial number. The order is the value of the case: with too little time, the last ones do not run.
 $plan = [ordered]@{
     system = @('d400'); read = @('d700'); layout = @('d3000'); erase = @('f260'); image = @('d2600', 'd3000'); clone = @('d1300', 'd1500', 'd1700', 'd900')
-    mbrgpt = @('d1200', 'd1300', 'd1400'); repair = @('f300'); engine = @('d3000', 'd2300'); mbr = @('f400'); recover = @('f500'); care = @('d700'); sector = @('d700', 'k900')
+    mbrgpt = @('d1200', 'd1300', 'd1400'); repair = @('f300'); engine = @('d5000', 'd2300'); mbr = @('f400'); recover = @('f500'); care = @('d700'); sector = @('d700', 'k900')
     wipe = @('f320'); fat32big = @('d204800'); bitlocker = @('d800'); dynamic = @('d600'); pool = @('d3100', 'd3200', 'd3300')
 }
 $limit = 6                                                       # minutes for one case
@@ -761,10 +761,10 @@ function Test-Sectors($t) {
     if ($q.Count -eq 1) { $files = New-Files (Get-Root $y $q[0]) 10; Test-Files 'it takes files' (Get-Root $y $q[0]) $files; Test-Volumes 'the FAT32 of 4096 bytes' $y }
 }
 
-# The operations of partmove. The layout: A, a gap of 200 MB, B.
+# The operations of partmove. The layout: A, a gap of 200 MB, B. A split gives the new partition 1 GB or more.
 function Test-Engine($t) {
     $x, $y = $t
-    New-Disk $x @(@{ at = 1; mb = 1000; fs = 'NTFS'; label = 'A'; letter = 'auto' }, @{ at = 1201; mb = 700; fs = 'NTFS'; label = 'B'; letter = 'auto' })
+    New-Disk $x @(@{ at = 1; mb = 2600; fs = 'NTFS'; label = 'A'; letter = 'auto' }, @{ at = 2801; mb = 700; fs = 'NTFS'; label = 'B'; letter = 'auto' })
     New-Disk $y @(, @{ at = 1; mb = 2000; fs = 'NTFS'; label = 'Stage'; letter = 'auto' })
     $p = @(Get-Data $x)
     $a = $p[0].Offset
@@ -773,8 +773,8 @@ function Test-Engine($t) {
     $b = New-Files (Get-Root $x $p[1]) 40
     $stage = "$(Get-Letter $y @(Get-Data $y)[0]):\Stage"
     [void][IO.Directory]::CreateDirectory("$(Get-Root $y @(Get-Data $y)[0])Stage")
-    if (Test-Op 'move a partition to the left' $x 'move' $p[1] @{ offset = 1001 * $MiB }) {
-        $q = Get-At $x (1001 * $MiB)
+    if (Test-Op 'move a partition to the left' $x 'move' $p[1] @{ offset = 2601 * $MiB }) {
+        $q = Get-At $x (2601 * $MiB)
         Test-That 'the partition is at its new place' ($null -ne $q)
         if ($q) { Test-Files 'the moved partition has its files' (Get-Root $x $q) $b }
     }
