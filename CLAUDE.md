@@ -459,6 +459,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `remote/src/net/` | The network: identity, peers, shares, sync, wire format |
 | `remote/src/dl/` | aria2 and yt-dlp downloads |
 | `remote/src/proto.rs`, `server.rs`, `win.rs` | The pipe protocol, the server loop and the only `unsafe` Windows code |
+| `remote/build.rs` | The version data of `ConquerorRemote.exe`, from `src/version.rc.in` (ctest `remote_version`, `tests/test_remote_version.ps1`) |
 | `remote/src/unix.rs` | `win.rs` for Linux: the socket, the keyring (Secret Service), the clipboard, mDNS, folders and processes |
 
 ### Context engine (`context/`, Rust)

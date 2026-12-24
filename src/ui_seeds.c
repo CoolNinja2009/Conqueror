@@ -221,7 +221,8 @@ static void over(const Follow *f, const SeedGroup *g) {
     case JOB_SHRINK: case JOB_AGAIN: {
         fmt_size(size, sizeof size, g->gained);
         if (!ok) app_toast(g->jobs == 1 ? "\"%s\" stays as it is. %s" : "No file became a seed. The first one: %s%s", g->jobs == 1 ? f->title : "", why);
-        else if (g->failed) app_toast("Freed %s. %d of %d files stay as they are. The first one: %s", size, g->failed, g->jobs, why);
+        else if (g->failed) app_toast(g->failed == 1 ? "Freed %s. %d of %d files stays as it is. The reason: %s"
+                                                     : "Freed %s. %d of %d files stay as they are. The first one: %s", size, g->failed, g->jobs, why);
         else if (ok == 1) app_toast("Freed %s. \"%s\" is a seed.", size, f->title);
         else app_toast("Freed %s. %d files are seeds.", size, ok);
         Ids *l = ok && f->keep_ids ? calloc(1, sizeof *l + (size_t)ok * sizeof l->id[0]) : NULL;
@@ -502,7 +503,7 @@ bool ui_seeds_back(const wchar_t *const *paths, int n) {
     char title[NAME_MAX_U8] = "";
     const Seed *s = seed_by_id(l->id[0]);
     if (l->n == 1 && s) leaf_text(title, sizeof title, s->path);
-    else snprintf(title, sizeof title, "%d files", l->n);
+    else snprintf(title, sizeof title, l->n == 1 ? "%d file" : "%d files", l->n);
     jobs_for(l, JOB_BACK, title);
     free(l);
     return true;
@@ -582,7 +583,8 @@ static void card(const SeedGroup *g, int64_t group, int k) {
     fmt_size(done, sizeof done, g->done);
     fmt_size(total, sizeof total, g->total);
     if (!g->works) snprintf(sub, sizeof sub, "Waiting");
-    else if (g->kind == JOB_PLANT) snprintf(sub, sizeof sub, "%llu of %llu files", (unsigned long long)g->done, (unsigned long long)g->total);
+    else if (g->kind == JOB_PLANT) snprintf(sub, sizeof sub, g->total == 1 ? "%llu of %llu file" : "%llu of %llu files", (unsigned long long)g->done,
+                                               (unsigned long long)g->total);
     else if (g->jobs > 1) snprintf(sub, sizeof sub, "%d of %d files" DOT "%s read", g->ended, g->jobs, done);
     else if (g->total) snprintf(sub, sizeof sub, "%s of %s", done, total);
     else snprintf(sub, sizeof sub, "Starting");

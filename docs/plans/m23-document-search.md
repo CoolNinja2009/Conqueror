@@ -90,7 +90,9 @@ large documents, and documents that stopped a helper. A PDF without text (a scan
 3. `rg` searches the text, and not PCRE2 in the process. One set of rules for all files is more important than one
    process less.
 4. A DOCX or ODT result shows no page, because the format does not store pages. A program must calculate the layout to know them.
-5. A cell gives its stored value. A date in a sheet is a number in the file, so a search for "12 May" does not find it.
+5. A cell gives its stored value, with one exception. A date is a number in the file, and the number format of the cell
+   style says that it is a date. The text then has the date as the sheet shows it. The names of months and days are
+   English, and the built-in format 14 is the short date of the user. An ODS file already stores the text of each date.
 6. Old formats (doc, xls, ppt) and RTF are not part of this change.
 7. When `ConquerorDoc.exe` is missing (Windows on ARM), `rg` searches the documents as before, and the switch in
    Settings has no function and tells this.

@@ -2038,7 +2038,8 @@ static void commit_column(GitLog *log) {
             char s[96];
             const GitStatus *status = git_folder(TL.root, NULL, 0);
             if (status)
-                snprintf(s, sizeof s, "%d staged, %d unstaged, %d untracked, %d conflicts",
+                snprintf(s, sizeof s, status->conflicts == 1 ? "%d staged, %d unstaged, %d untracked, %d conflict"
+                                                             : "%d staged, %d unstaged, %d untracked, %d conflicts",
                          status->staged, status->unstaged, status->untracked, status->conflicts);
             else snprintf(s, sizeof s, "Git status isn't available.");
             bare_row(.gap = 10, .align = BARE_CENTER) {
@@ -2210,8 +2211,10 @@ static void scope_switch(void) {
     if (TL.history_from[0]) {
         char label[256];
         if (TL.t_scope) snprintf(label, sizeof label, "Loading history\xE2\x80\xA6");
-        else if (TL.history_path[0]) snprintf(label, sizeof label, "%d matches for %.28s", TL.history_count, gl_path_name(TL.history_path));
-        else snprintf(label, sizeof label, "%d commits from %.8s", TL.history_count, TL.history_from);
+        else if (TL.history_path[0]) snprintf(label, sizeof label, TL.history_count == 1 ? "%d match for %.28s" : "%d matches for %.28s",
+                                              TL.history_count, gl_path_name(TL.history_path));
+        else snprintf(label, sizeof label, TL.history_count == 1 ? "%d commit from %.8s" : "%d commits from %.8s",
+                      TL.history_count, TL.history_from);
         bare_text(label, .font = app.font_semibold, .size = 12, .color = L.text, .nowrap = true);
         if (ui_icon_button(BARE_ID("tl_scope_clear"), IC_CLOSE, true, "Show the full repository").clicked) set_scope(false);
         return;

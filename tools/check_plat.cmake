@@ -51,6 +51,7 @@ set(slashes
     arc/engine.c=1
     arc/journal.c=1
     dirsize.c=3
+    doc_text.c=1
     ed/edsearch.c=1
     elevate.c=3
     fs.c=1
