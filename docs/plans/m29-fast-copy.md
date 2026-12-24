@@ -28,7 +28,7 @@ The source files were not in the Windows cache. "SSD" is a Kingston NVMe drive, 
 - With 8 or 16 threads, small files on the SSD were slower than with 4.
 - A large file has almost no gain, because the disk is at its limit. A copy without the Windows cache was not reliable (one of
   three runs was 4 times slower), so this plan does not use it.
-- The HDD values are averages of two runs. They need a longer test (task 5).
+- The HDD values are averages of two runs. They need a longer test (task 6).
 - Linux and macOS are not measured. The "Ordinary copy" column in `m22-instant-files.md` is `shutil.copytree` of Python, not the engine
   of Conqueror, so do not compare it with this table.
 
@@ -60,6 +60,7 @@ The locked file shows a defect that Conqueror has now. `after` in `src/ops.c` ig
 | The first write of an item fails | The item goes to the shell. So "Try as administrator" and the other sheets work as now |
 | A file inside a folder fails | The other files continue. The folder is done, so Undo removes it, and the report names the missing files |
 | Cancel | It stops in the middle of a file, and `CopyFile2` removes that partial file. Complete files stay, as now |
+| Which language? | C, by the decision of the owner. Rust was examined: the speed is the same |
 | Is there a setting? | No. `CONQUEROR_COPY_ENGINE=shell` selects the old engine, for support and comparisons |
 | Instant files | No change. `ui_instant.c` looks at the copy first. The fast engine gets what it leaves |
 | Linux | No change. The POSIX engine already copies directly, with one thread. More threads need a measurement first (section 6) |
@@ -83,7 +84,7 @@ These conditions can hurt a user, and the design does not show them at first vie
 1. **A name appears during the copy.** Expected: the file of the other program keeps its bytes. (Task 3)
 2. **A file is locked or not readable.** Expected: the user sees its name, and the other files are there. (Tasks 1 and 3)
 3. **The source has files without their bytes** (OneDrive, seeds, instant files). Expected: the shell does this item. (Task 3)
-4. **The target becomes full or goes away.** Expected: no partial file has the name of a complete file. (Tasks 2 and 5)
+4. **The target becomes full or goes away.** Expected: no partial file has the name of a complete file. (Tasks 2 and 6)
 5. **A cancel of a very large copy.** Expected: the job stops in one second, also during the scan. (Task 3)
 
 ## 5. Tasks
@@ -228,7 +229,25 @@ void fastcopy_run(FastItem *items, int n, const FastHost *host);   /* on the cal
 - [ ] Run the tests and the app. Copy a folder, copy it again (Keep both), undo it, cancel a large copy, and copy to a folder that needs
   an administrator. Commit: "Copy: use the fast engine for copies of new items".
 
-### Task 5: measure, check and document
+### Task 5: the detailed transfer view
+
+Owner request, 2026-12-24: a click on the transfer progress at the bottom right opens a highly detailed view, with the time that is left.
+
+| Part | Content |
+|---|---|
+| Opening | A click on the transfer panel or on the progress in the dock or the status line, and `:transfer details`. Escape or a click outside closes the view. The copy continues |
+| Top | "Copying 3 items", from, to, a large bar with the percent, and "About 4 min left" |
+| Speed | A graph of the speed since the start, with the speed now, the average and the highest |
+| Figures | Bytes done and total, files done and total, the elapsed time, the time of the end |
+| Files now | The files that the engine copies at this moment, each with its own bar |
+| Problems | The number of files that failed, with the name of the first one |
+| Buttons | Stop, Close |
+
+- The shell engine gives only a fraction. The view then shows the percent, the times and the items, and hides bytes, files and speed.
+- The estimate uses the average speed of the last 10 seconds, starts after 2 seconds, and changes at most one time each second.
+- The model is `src/xferstat.c` (no UI, `tests/test_xferstat.c`), and the drawing is `src/ui_xfer_detail.c`.
+
+### Task 6: measure, check and document
 
 - [ ] Write `tests/bench_copy.c` (not a ctest): `bench_copy <source folder> <target folder>`. It makes three data sets (small, medium, one
   large file), and it copies each three times with each engine, in a mixed order. It removes only what it made.
