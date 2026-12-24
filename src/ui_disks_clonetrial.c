@@ -20,7 +20,7 @@
 #define HOLD L"clone-trial.lock"
 
 static struct {
-    bool open, making;
+    bool open, making, given;  /* given: the virtual PC has the file, but its note is not there yet */
     int disk;                  /* in dk_list(), -1: none */
     DiskInfo *source;          /* the disk of the image in work */
     char folder[2048], file[2400], error[300];
@@ -56,7 +56,7 @@ static bool note_write(const char *file) {
 static void clean(void) {
     static wchar_t path[ADDR_MAX];
     char file[2400] = "";
-    if (C.making || !state_file(NOTE, path, ADDR_MAX)) return;
+    if (C.making || C.given || !state_file(NOTE, path, ADDR_MAX)) return;
     PlatFile *f = plat_file_open(path, PLAT_OPEN_READ | PLAT_SHARE_ALL);
     if (!f) return;
     uint32_t got = 0;
@@ -118,7 +118,7 @@ static void made(void *ctx, bool good, const char *code, const char *say, const 
     C.making = false;
     disk_info_free(C.source);
     C.source = NULL;
-    unlock();                  /* the trial has its own note now */
+    C.given = true;            /* the lock stays until the trial has its own note: dk_trial_frame */
     close_sheet();
     ui_cmd(UC_DISKS_IMAGES, active_tab());
 }
@@ -128,7 +128,7 @@ static void go(void) {
     if (clone_trial_wrong(d, C.folder, free_in(C.folder), C.error, sizeof C.error)) return;
     if (!trial_there()) { snprintf(C.error, sizeof C.error, "This needs VirtualBox, and it isn't on this PC."); return; }
     clean();
-    if (trial_left()) { snprintf(C.error, sizeof C.error, "A virtual PC of an earlier trial is still there. Turn it off first."); return; }
+    if (C.given || trial_left()) { snprintf(C.error, sizeof C.error, "A virtual PC of an earlier trial is still there. Turn it off first."); return; }
     if (!lock()) { snprintf(C.error, sizeof C.error, "Another Conqueror window makes a trial."); return; }
     ImageAsk *a = calloc(1, sizeof *a);
     if (!a) { unlock(); return; }
@@ -155,6 +155,10 @@ static void go(void) {
 void dk_trial_frame(void) {
     if (dk_sample() || bare_time() - C.cleaned < 3) return;
     C.cleaned = bare_time();
+    if (C.given) {
+        if (clone_trial_waits(&C.given, trial_left(), dk_image_trial_runs())) return;
+        unlock();
+    }
     if (!C.making) clean();
 }
 

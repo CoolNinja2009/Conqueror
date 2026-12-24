@@ -62,6 +62,10 @@ bool clone_trial_file(const char *path) {
     size_t n = strlen(leaf);
     return leaf > path && n > sizeof PREFIX + 4 && !strncmp(leaf, PREFIX, sizeof PREFIX - 1) && !strcmp(leaf + n - 4, ".vhd");
 }
+bool clone_trial_waits(bool *given, bool noted, bool runs) {
+    if (noted || !runs) *given = false;
+    return *given;
+}
 bool clone_trial_ask(const DiskInfo *d, const char *path, TrialAsk *out) {
     memset(out, 0, sizeof *out);
     if (!clone_trial_file(path) || strlen(path) >= sizeof out->image) return false;

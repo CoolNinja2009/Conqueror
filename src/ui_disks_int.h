@@ -273,6 +273,7 @@ bool dk_backup_off_runs(void);                     /* a job of the kind "Before 
 /* ---- ui_disks_off.c: "Back up, then turn off" ---- */
 
 bool dk_off_active(void);
+const char *dk_off_blocked(void);                  /* the reason why the PC must stay on now: a change of a disk or a copy. NULL: none */
 bool dk_off_open(void);
 void dk_off_sheet(bool esc);
 void dk_off_frame(void);
@@ -299,6 +300,7 @@ void dk_image_show(const char *path);              /* ui_images.c: opens this im
 /* ui_images.c: the virtual PC with this image. False: why tells the reason */
 struct TrialAsk;
 bool dk_image_trial(const struct TrialAsk *a, char *why, size_t cap);
+bool dk_image_trial_runs(void);                    /* its thread works: a start, or the wait for the end */
 
 /* ---- ui_disks_tools.c ---- */
 
