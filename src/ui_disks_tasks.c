@@ -1346,7 +1346,12 @@ void dk_backup_frame(void) {
     }
     if (T.off_at > 0) {
         if (bare_time() < T.off_at) bare_wake_in(0.5f);
-        else { T.off_at = 0; if (!dk_sample() && !plat_session_end(PLAT_END_OFF)) app_toast("Couldn't turn off this PC."); }
+        else {
+            const char *why = dk_off_blocked();
+            T.off_at = 0;
+            if (why) app_toast("%s", why);
+            else if (!dk_sample() && !plat_session_end(PLAT_END_OFF)) app_toast("Couldn't turn off this PC.");
+        }
     }
     if (R.phase || B.read || T.close) bare_wake_in(0.25f);
 }

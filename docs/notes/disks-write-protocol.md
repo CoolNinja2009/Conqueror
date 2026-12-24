@@ -634,7 +634,8 @@ Request: `{"v":1,"do":"plan"|"apply","op":"rescue_menu","action":"add"|"remove",
   It reads each copy back. Then it adds a start entry at the end of the order, and with `once` sets `BootNext`.
 - A failed step removes the new files. The start order does not change before all files are there.
 - `remove` works only on a partition that has the sign file, so it never deletes from a rescue stick. It takes the entry out of the
-  order, removes the entry, then removes only the files that Conqueror made, and the sign file last.
+  order, removes the entry, then removes only the files that Conqueror made, and the sign file last. With two such partitions
+  (a clone of the disk is connected) the check `twin` fails and nothing changes.
 - Failed checks: `arch`, `present`, `partition`, `twin`, `source`, `space`, `current`, `damaged`, `copy`. Warnings: `letter`,
   `secureboot`. Errors: `unsupported` (BIOS mode, not Windows), `changed`.
 - The done event has `added`, `number`, `once`, `warning`, `undo`, or `removed`, `stayed`, `left`.

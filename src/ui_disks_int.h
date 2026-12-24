@@ -252,7 +252,7 @@ bool dk_care_cmd(int cmd);                         /* opens the sheet. False: it
 void dk_care_sheet(bool esc);
 bool dk_care_open(void);
 void dk_care_tiles(float w, int cols);
-bool dk_tile(BareId id, uint32_t glyph, const char *name, const char *line, const char *why, bool shield, float w);
+bool dk_tile(BareId id, uint32_t glyph, const char *name, const char *line, const char *why, bool shield, float w);               /* why: the reason why it is off, "" or NULL: it is on */
 void dk_care_free(void);                           /* the sheet closes, unless a format is in work */
 bool dk_care_writes(void);                         /* a format of a Dev Drive is in work */
 void dk_care_quit(void);
@@ -302,6 +302,7 @@ bool dk_backup_off_runs(void);                     /* a job of the kind "Before 
 /* ---- ui_disks_off.c: "Back up, then turn off" ---- */
 
 bool dk_off_active(void);
+const char *dk_off_blocked(void);                  /* the reason why the PC must stay on now: a change of a disk or a copy. NULL: none */
 bool dk_off_open(void);
 void dk_off_sheet(bool esc);
 void dk_off_frame(void);
@@ -328,6 +329,7 @@ void dk_image_show(const char *path);              /* ui_images.c: opens this im
 /* ui_images.c: the virtual PC with this image. False: why tells the reason */
 struct TrialAsk;
 bool dk_image_trial(const struct TrialAsk *a, char *why, size_t cap);
+bool dk_image_trial_runs(void);                    /* its thread works: a start, or the wait for the end */
 
 /* ---- ui_disks_tools.c ---- */
 

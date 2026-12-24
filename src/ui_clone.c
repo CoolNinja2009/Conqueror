@@ -516,7 +516,9 @@ static void power_step(void) {
     if (S.off_at <= 0) return;
     if (bare_time() < S.off_at) { bare_wake_in(0.5f); return; }
     S.off_at = 0;
-    if (!dk_sample() && !plat_power_off()) app_toast("Couldn't turn off this PC.");
+    const char *why = dk_off_blocked();
+    if (why) app_toast("%s", why);
+    else if (!dk_sample() && !plat_power_off()) app_toast("Couldn't turn off this PC.");
 }
 
 void dk_clone_frame(void) {

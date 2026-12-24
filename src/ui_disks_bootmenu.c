@@ -97,8 +97,9 @@ static bool plan_read(const JsonNode *done) {
 static void run_done(const JsonNode *done) {
     const JsonNode *r = json_get(done, "result"), *x = r ? r : done;
     const char *warning = json_get_str(x, "warning");
-    const JsonNode *once = json_get(x, "once"), *left = json_get(x, "left");
-    if (!M.add) snprintf(M.end, sizeof M.end, "The rescue system is gone from the start menu.%s", left && left->type == JSON_TRUE ? " The partition still has files that Conqueror didn't make." : "");
+    const JsonNode *once = json_get(x, "once"), *left = json_get(x, "left"), *stayed = json_get(x, "stayed");
+    if (!M.add && stayed && stayed->type == JSON_ARRAY && stayed->count) snprintf(M.end, sizeof M.end, "The rescue system is gone from the start menu, but some of its files are still on the partition CQRESCUE. Close the programs that use it, then remove it again.");
+    else if (!M.add) snprintf(M.end, sizeof M.end, "The rescue system is gone from the start menu.%s", left && left->type == JSON_TRUE ? " The partition still has files that Conqueror didn't make." : "");
     else if (once && once->type == JSON_TRUE) snprintf(M.end, sizeof M.end, "The rescue system is in the start menu. The PC starts it one time at the next restart. After that it starts Windows as before.");
     else snprintf(M.end, sizeof M.end, "The rescue system is in the start menu as \"Conqueror rescue\". The PC starts Windows as before. %s",
                   warning && warning[0] ? warning : "To start it, use How this PC starts, then Start once.");

@@ -138,7 +138,8 @@ fn partitions(sys: &dyn Sys, win: &dyn WinHost, rescue: &dyn RescueHost) -> Resu
 /// Only what Windows itself puts on a new partition.
 fn empty(root: &Path) -> bool {
     let Ok(list) = fs::read_dir(root) else { return false };
-    list.flatten().all(|e| ["System Volume Information", "$RECYCLE.BIN"].iter().any(|n| e.file_name().eq_ignore_ascii_case(n)))
+    // an entry that Windows can't read counts as a file
+    list.into_iter().all(|e| e.is_ok_and(|e| ["System Volume Information", "$RECYCLE.BIN"].iter().any(|n| e.file_name().eq_ignore_ascii_case(n))))
 }
 
 /// The numbers of our entries for a partition.
@@ -219,6 +220,10 @@ fn prepare(sys: &dyn Sys, host: &dyn Host, w: &Wanted) -> Result<Ready, Fail> {
         let target = installed.first().copied();
         match target {
             None => checks.fail("present", "The rescue system is not on this PC.", ""),
+            // a clone of the disk has the same files and the same partition GUID: the start entry can mean each of them
+            Some(_) if installed.len() > 1 => {
+                checks.fail("twin", "Two partitions of this PC have the rescue system. One of them can be on a copy of the disk.", "Disconnect the disk with the copy, then try again.");
+            }
             Some(t) => {
                 let numbers = ours(&now, &t.guid);
                 let order = now.order();

@@ -20,6 +20,9 @@ bool clone_trial_wrong(const DiskInfo *d, const char *folder, uint64_t avail, ch
 void clone_trial_name(const DiskInfo *d, const char *stamp, char *out, size_t cap);
 /* The path is a file that clone_trial_name made. Only such a file can be removed or go to the virtual PC. */
 bool clone_trial_file(const char *path);
+/* The virtual PC got the file (*given), but it writes its note only after some seconds. True: the file must stay, also for other windows.
+ * noted: the trial has its note. runs: its thread works. */
+bool clone_trial_waits(bool *given, bool noted, bool runs);
 /* The image and the virtual PC for this disk. path: the VHD. False: the path is not one of ours. */
 bool clone_trial_ask(const DiskInfo *d, const char *path, TrialAsk *out);
 

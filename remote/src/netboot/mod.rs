@@ -12,7 +12,9 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use tokio::net::{TcpListener, UdpSocket};
@@ -129,7 +131,8 @@ impl Shared {
             }
         };
         let p = &mut pcs[at];
-        if ip.is_some() {
+        // Only a PC that asked for no disk image gets a new address here: a packet with its MAC proves nothing.
+        if ip.is_some() && matches!(p.state, State::Start | State::NotUefi | State::Load) {
             p.ip = ip;
         }
         Some(f(p))
@@ -168,6 +171,8 @@ impl Shared {
         while self.pcs.lock().unwrap().iter().any(|p| p.code == code) {
             code = random_code()?;
         }
+        // The PC can be in the list a second time, by its MAC: each old approval of this address ends.
+        self.pcs.lock().unwrap().retain(|p| p.ip != Some(peer) || p.token.is_empty());
         self.with_pc(Some(peer), "", |p| {
             p.state = State::Ask;
             p.sent = 0;
@@ -310,6 +315,8 @@ pub struct Netboot {
     tasks: Vec<JoinHandle<()>>,
     /// The ports in use: proxy DHCP, port 4011, TFTP, HTTP.
     pub ports: [u16; 4],
+    /// The network is not private any more, so the server stopped.
+    left: Arc<AtomicBool>,
 }
 
 impl Drop for Netboot {
@@ -355,7 +362,30 @@ impl Netboot {
             tokio::spawn(tftp_loop(tftp, shared.clone())),
             tokio::spawn(http_loop(http, shared.clone())),
         ];
-        Ok(Netboot { shared, tasks, ports })
+        Ok(Netboot { shared, tasks, ports, left: Arc::default() })
+    }
+
+    /// Stops the server when `still` says two times in a row that its network is not a private one of this PC. The same address can
+    /// come back in a different network: a notebook moves, or the user changes the kind of the network in Windows.
+    pub fn watch(&mut self, every: Duration, still: impl Fn() -> bool + Send + Sync + 'static) {
+        let servers: Vec<_> = self.tasks.iter().map(JoinHandle::abort_handle).collect();
+        let (left, still) = (self.left.clone(), Arc::new(still));
+        self.tasks.push(tokio::spawn(async move {
+            let mut bad = 0;
+            while bad < 2 {
+                tokio::time::sleep(every).await;
+                let ask = still.clone();
+                bad = if tokio::task::spawn_blocking(move || ask()).await.unwrap_or(false) { 0 } else { bad + 1 };
+            }
+            left.store(true, Ordering::Relaxed);
+            for s in servers {
+                s.abort();
+            }
+        }));
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.left.load(Ordering::Relaxed)
     }
 }
 
@@ -364,7 +394,7 @@ async fn dhcp_loop(sock: UdpSocket, second: bool, http: u16, shared: Arc<Shared>
     let mut buf = [0u8; 1500];
     loop {
         let Ok((n, from)) = sock.recv_from(&mut buf).await else {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
             continue;
         };
         let SocketAddr::V4(from) = from else { continue };
@@ -404,7 +434,7 @@ async fn tftp_loop(sock: UdpSocket, shared: Arc<Shared>) {
     loop {
         let Ok((n, from)) = sock.recv_from(&mut buf).await else {
             // Windows reports an ICMP "port unreachable" here.
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
             continue;
         };
         while transfers.try_join_next().is_some() {}
@@ -446,7 +476,7 @@ async fn http_loop(listener: TcpListener, shared: Arc<Shared>) {
     let mut transfers = JoinSet::new();
     loop {
         let Ok((s, from)) = listener.accept().await else {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
             continue;
         };
         while transfers.try_join_next().is_some() {}
@@ -518,10 +548,15 @@ pub async fn request(slot: &Slot, op: u8, a: &str, b: &str, c: &str) -> Result<S
                 old.stop().await;
             }
             let image = (!c.is_empty()).then(|| PathBuf::from(c));
-            let n = Netboot::start(Config { ip: ad.ip, mask: ad.mask, dhcp_port: 67, pxe_port: 4011, tftp_port: 69, http_port: 0, rescue: b.into(), image }).await?;
+            let mut n = Netboot::start(Config { ip: ad.ip, mask: ad.mask, dhcp_port: 67, pxe_port: 4011, tftp_port: 69, http_port: 0, rescue: b.into(), image }).await?;
+            n.watch(Duration::from_secs(5), move || adapters().iter().any(|x| x.ip == ad.ip && x.mask == ad.mask && usable(x)));
             let text = n.status();
             *slot = Some(n);
             Ok(text)
+        }
+        OP_STATUS | OP_CODE if slot.lock().await.as_ref().is_some_and(Netboot::stopped) => {
+            *slot.lock().await = None;
+            Err("This PC is not on the private network any more, so the server stopped.".into())
         }
         OP_STATUS => Ok(slot.lock().await.as_ref().map(Netboot::status).unwrap_or_else(|| "off\n".into())),
         OP_CODE => match slot.lock().await.as_ref() {

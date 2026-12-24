@@ -1124,6 +1124,7 @@ bool dk_image_trial(const TrialAsk *a, char *why, size_t cap) {
     if (!C.trial) snprintf(why, cap, "Couldn't start the virtual PC.");
     return C.trial != NULL;
 }
+bool dk_image_trial_runs(void) { return C.trial != NULL; }
 static void trial_step(void) {
     if (!C.trial_seen) {             /* a virtual PC that was there when Conqueror closed */
         C.trial_seen = true;

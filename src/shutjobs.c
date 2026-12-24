@@ -35,6 +35,11 @@ void shut_fail(ShutFlow *f, const char *name, const char *why) {
     f->state = SHUT_FAILED;
     snprintf(f->why, sizeof f->why, "%s: %s", name, why);
 }
+void shut_block(ShutFlow *f, const char *why) {
+    if (!why || f->state != SHUT_COUNT) return;
+    f->state = SHUT_FAILED;
+    snprintf(f->why, sizeof f->why, "%s", why);
+}
 int shut_tick(ShutFlow *f, double clock, ShutEnd end) {
     if (f->state != SHUT_COUNT) return 0;
     if (f->deadline == 0) f->deadline = clock + SHUT_COUNT_SECONDS;
