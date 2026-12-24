@@ -76,7 +76,7 @@ is `null`, and it is never 0 in its place.
   They read NTFS, FAT, exFAT, ext2, ext3, ext4, XFS, btrfs, HFS+ and APFS. `fs_extract` refuses a target folder on the source disk.
   Names follow the rules of `image_extract`: a name that Windows does not permit is skipped with a row.
   `fs_list` reads the file system again for the first page of the root (`from` 0). Other requests use that read. `fs_extract` reads it each time.
-  `note` is a sentence about what the list can miss (a journal with changes, an encrypted volume). `image_list` has it too.
+  `note` is a sentence about what the list can miss (a journal with changes, an encrypted volume, damage of XFS, Btrfs, HFS+ or APFS). `image_list` has it too.
   `fs` is "xfs", "btrfs", "hfs+" or "apfs" for the readers that only list and copy. No clone, image or search for lost files leaves out data
   because of them, and `map` gives `unsupported` for XFS, btrfs and APFS. Limits: btrfs on one device (single or DUP) without the log tree; XFS without
   its log and without realtime files; HFS+ without a journal replay; APFS without encrypted volumes, sealed volumes, snapshots and Fusion. LZVN and

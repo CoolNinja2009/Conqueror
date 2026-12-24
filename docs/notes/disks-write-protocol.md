@@ -29,7 +29,7 @@ list is empty.
   as the caller read them. All members must agree with the open handle. `style` is "blank", "mbr" or "gpt". `guid` is the disk ID of a GPT, the
   signature of an MBR (8 hex digits), or null. All members are necessary.
 - `layout` is the SHA-256 of these ranges, sorted by offset and without doubles: sector 0, sector 1, the last sector, sector 0 and each EBR of
-  an MBR, both headers and both lists of entries of a GPT. For each range: the offset and the length (8 bytes each, little-endian), then the bytes.
+  an MBR (each sector of the chain with a signature, also one without a partition), both headers and both lists of entries of a GPT. For each range: the offset and the length (8 bytes each, little-endian), then the bytes.
 - `parts`: a list of {`from` (partition number of the source), `start`, `length`}, in bytes of the target. Without `parts` the layout is the one of the
   source, with an alignment of 1 MiB. `grow`: the number of the partition that gets the rest. `parts` and `grow` do not go together.
 - With more than one target, the smallest target decides the layout, and all targets get the same one. `clone_part`, `restore_part` and `compare`
@@ -451,6 +451,7 @@ Rules of the operations without a source:
     `logical` never writes to a sector of the old chain (EBR). Each sector of the chain that changes gets a new place: a free sector in the same gap before its partition. Then one write of
     sector 0 names the new chain. So the old or the new table is complete at each moment, and the saved table (`table_write`) is the undo. The program reads the new table in memory
     before the first write, and all partitions must be there with their places and types. The check `boot` always warns, because the number of the partition changes.
+    A free sector with zeros comes before one with old data. A chain with a sector that can't be read, an entry without a length and a hidden extended partition (0x15, 0x1F, 0x91, 0x9B) refuse the change.
     An extended partition starts at the first sector of its chain after the change. Free space in it before the first logical partition, or behind the last one that leaves it, can become free space outside of it.
 18. The disk of the running system refuses all these operations. The exception is an `edit` of a partition that the system does not use (`Facts::system_parts`).
     It refuses the EFI partition and a change of the active flag, and all of them when the facts do not tell what the system uses.
@@ -488,10 +489,15 @@ Rules of a copy to another sector size or another style (`disk/src/write/convert
 35. A target with another sector size gets the table with new LBA values. Each partition starts at a multiple of 1 MiB. The content decides for each partition:
     - ext2, ext3 and ext4 with blocks of at least one sector of the target, swap, the reserved partition of Microsoft and the BIOS start partition go over byte for byte.
     - FAT12, FAT16 and FAT32 become a new FAT32 with the same files, folders, long names, attributes, times of change, label and serial number. The start code, the short names and the
-      times of creation and of access do not come to the copy. A volume with a damaged file or with a short name in an old character set is refused.
+      times of creation and of access do not come to the copy. A volume with a damaged file or folder, or with a short name in an old character set, is refused.
+      A FAT volume of a Linux RAID is refused too.
     - NTFS and exFAT are refused, except when the volume was made for the sector size of the target. A 4Kn disk needs an NTFS with file records of 4096 bytes, so a change is a new
       MFT, and no test here can prove one.
     - BitLocker, LUKS and unknown contents are refused.
+    - The start of an old file system can stay in a partition of a Linux RAID (version 1.1 or 1.2), LUKS, LVM or ZFS. Its map does not say which bytes are in use. So such a partition is
+      refused here, and a copy with the same sector size, an image and a rescue take all of its bytes. The BIOS start partition and the reserved partition of Microsoft are always copied completely.
+    A copy with the table of the source has each sector of the chain, also the ones without a partition. When the chain is damaged or an entry of the MBR has no length, partitions can be
+    missing: then a copy to another sector size or style refuses, and a copy with the same table warns (check `table`).
 36. The start code of an MBR and the space behind it do not go to a disk with another sector size.
 37. With `style`, each type becomes a GUID, and a hidden type also gets the marks "hidden" and "no drive letter". When the type and the file system do not agree, the file system decides.
     The partitions keep their numbers, so a logical one has 5 or more. The disk and each partition get new GUIDs. The MBR has no start code. The new EFI partition is at the end of the

@@ -6,6 +6,8 @@ use crate::fs::{u16le, u32le, u64le, utf16};
 use crate::job::{Fail, Job};
 
 const MOST_LOGICAL: usize = 128;
+/// The sectors of a chain, with those that have no partition.
+const MOST_LINKS: usize = 512;
 const MOST_ENTRIES: u32 = 1024;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -28,6 +30,11 @@ impl MbrEntry {
     pub fn extended(&self) -> bool {
         matches!(self.kind, 0x05 | 0x0F | 0x85)
     }
+    /// An entry with a type and a place, but without a length in sectors: an old program wrote only the numbers of cylinders, or the entry
+    /// is damaged. Nobody can tell where this partition is.
+    pub fn odd(&self) -> bool {
+        self.kind != 0 && self.sectors == 0 && (self.first_lba != 0 || self.chs_first != [0; 3] || self.chs_last != [0; 3])
+    }
 }
 
 /// A logical partition of the extended partition.
@@ -45,6 +52,10 @@ pub struct Mbr {
     pub disk_signature: u32,
     pub entries: [MbrEntry; 4],
     pub logical: Vec<Logical>,
+    /// The sectors of the chain with a signature, also those without a partition.
+    pub chain: Vec<u64>,
+    /// The chain ends before its last link, or it has entries that this program does not use: more logical partitions can be there.
+    pub broken: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -221,8 +232,10 @@ fn sector_at(dev: &dyn Dev, lba: u64) -> Option<Vec<u8>> {
 #[derive(Debug, Clone, Default)]
 pub struct Chain {
     pub logical: Vec<Logical>,
-    /// Also the sectors of the chain that have no partition.
+    /// Also the sectors of the chain that have no partition, and a last one that is not good.
     pub sectors: Vec<u64>,
+    /// How many of them have a signature.
+    pub signed: usize,
     /// The chain ends before its last link, or it has entries that this program does not use.
     pub damaged: bool,
 }
@@ -232,19 +245,25 @@ pub fn chain(dev: &dyn Dev, ext: MbrEntry) -> Chain {
     let base = u64::from(ext.first_lba);
     let mut c = Chain::default();
     let mut at = base;
-    while c.logical.len() < MOST_LOGICAL && !c.sectors.contains(&at) {
+    while c.logical.len() < MOST_LOGICAL && c.sectors.len() < MOST_LINKS && !c.sectors.contains(&at) {
         c.sectors.push(at);
-        let Some(b) = sector_at(dev, at).filter(|b| b.len() >= 512 && u16le(b, 510) == 0xAA55) else {
-            // an extended partition without partitions can have no sector of its chain yet
-            c.damaged = at != base;
+        // a sector that nobody can read is not an empty one
+        let Some(b) = sector_at(dev, at).filter(|b| b.len() >= 512) else {
+            c.damaged = true;
             return c;
         };
+        if u16le(&b, 510) != 0xAA55 {
+            // an extended partition without partitions can have no sector of its chain yet
+            c.damaged |= at != base;
+            return c;
+        }
+        c.signed += 1;
         let entry = MbrEntry::read(&b[446..462]);
         if entry.used() && !entry.extended() {
             c.logical.push(Logical { ebr_lba: at, first_lba: at + u64::from(entry.first_lba), entry });
         }
         let link = MbrEntry::read(&b[462..478]);
-        c.damaged |= entry.used() && entry.extended() || link.used() && !link.extended() || b[478..510].iter().any(|x| *x != 0);
+        c.damaged |= entry.used() && entry.extended() || link.used() && !link.extended() || entry.odd() || !link.extended() && link.odd() || b[478..510].iter().any(|x| *x != 0);
         if !link.extended() || link.first_lba == 0 {
             return c;
         }
@@ -322,7 +341,9 @@ pub fn read(dev: &dyn Dev) -> Table {
             && !crate::fs::fat::looks_like(b);
         if plausible && m.entries.iter().any(MbrEntry::used) {
             if let Some(e) = m.entries.iter().find(|e| e.used() && e.extended()) {
-                m.logical = chain(dev, *e).logical;
+                let c = chain(dev, *e);
+                m.chain = c.sectors[..c.signed].to_vec();
+                (m.logical, m.broken) = (c.logical, c.damaged);
             }
             t.style = Style::Mbr;
             t.mbr = Some(m);
@@ -401,8 +422,8 @@ impl Table {
         if self.style != Style::None {
             add(0, 1);
         }
-        for l in self.mbr.iter().flat_map(|m| &m.logical) {
-            add(l.ebr_lba, 1);
+        for at in self.mbr.iter().flat_map(|m| &m.chain) {
+            add(*at, 1);
         }
         for g in [&self.main, &self.copy].into_iter().flatten().filter(|_| self.style == Style::Gpt) {
             let h = &g.header;

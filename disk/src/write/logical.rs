@@ -54,18 +54,28 @@ struct Space<'a> {
     chain: Vec<u64>,
 }
 impl Space<'_> {
-    /// A free sector before the partition that starts at `first`: near the old one of the chain, or directly before the partition.
-    fn free(&self, first: u64, near: Option<u64>) -> Result<Option<u64>, Stop> {
-        let from = self.parts.iter().map(|p| p.1).filter(|e| *e <= first).max().unwrap_or(1);
+    /// The first sector of the space before the partition that starts at `first`.
+    fn gap(&self, first: u64) -> u64 {
+        self.parts.iter().map(|p| p.1).filter(|e| *e <= first).max().unwrap_or(1)
+    }
+    /// A free sector before the partition that starts at `first`: near the old one of the chain, or directly before the partition. An empty
+    /// one is better: the others can have the end of a deleted partition.
+    fn free(&self, first: u64, near: Option<u64>) -> Option<u64> {
+        let from = self.gap(first);
+        let near = near.filter(|n| (from..first).contains(n));
         let up = near.map_or(first..first, |n| n + 1..first);
         let down = (from..near.unwrap_or(first)).rev();
-        for s in up.chain(down).filter(|s| *s >= from && !self.chain.contains(s)).take(LOOK) {
-            // the space behind the MBR can have a boot loader
-            if from > 1 || unused(&read_bytes(self.dev, s * self.sector, self.sector as usize)?) {
-                return Ok(Some(s));
-            }
-        }
-        Ok(None)
+        let list: Vec<u64> = up.chain(down).filter(|s| !self.chain.contains(s)).take(LOOK).collect();
+        let (low, high) = (*list.iter().min()?, *list.iter().max()?);
+        let size = self.sector as usize;
+        // one read, and one for each sector only when it fails: a sector that nobody can read is not empty
+        let all = read_bytes(self.dev, low * self.sector, (high - low + 1) as usize * size).ok();
+        let empty = list.iter().find(|s| match &all {
+            Some(b) => unused(&b[(**s - low) as usize * size..][..size]),
+            None => read_bytes(self.dev, **s * self.sector, size).is_ok_and(|b| unused(&b)),
+        });
+        // the space behind the MBR can have a boot loader
+        empty.or(list.first().filter(|_| from > 1)).copied()
     }
 
     /// The chain with its first sector at `head`, in an extended partition that ends at `limit`. None: a sector has no free place, or `head` is the old one and its bytes change.
@@ -74,7 +84,9 @@ impl Space<'_> {
         // the next sector of the chain, and the end of its partition
         let mut next: Option<(u64, u64)> = None;
         for (i, p) in items.iter().enumerate().rev() {
-            let same = p.old.as_ref().filter(|(at, b)| {
+            // the chain of another program can go back, or have more than one sector in one space
+            let near = self.gap(p.first)..p.first;
+            let same = p.old.as_ref().filter(|(at, _)| near.contains(at)).filter(|(at, b)| {
                 let l = MbrEntry::read(&b[462..478]);
                 let has = Some(head + u64::from(l.first_lba)).filter(|_| l.extended() && l.first_lba != 0);
                 // the link of another program can be longer than the partition behind it, but not than the extended one
@@ -84,7 +96,7 @@ impl Space<'_> {
             let (at, bytes) = match same {
                 Some((at, _)) => (*at, None),
                 None => {
-                    let at = if i == 0 { Some(head) } else { self.free(p.first, p.old.as_ref().map(|o| o.0))? };
+                    let at = if i == 0 { Some(head) } else { self.free(p.first, p.old.as_ref().map(|o| o.0)) };
                     let Some(at) = at.filter(|a| !self.chain.contains(a)) else { return Ok(None) };
                     // the code of an old sector stays
                     let mut b = p.old.as_ref().map_or_else(|| vec![0; self.sector as usize], |o| o.1.clone());
@@ -131,6 +143,9 @@ pub fn make(disk: &Arc<dyn Dev>, number: u32, start: Option<u64>, logical: bool)
     let Some(m) = t.mbr.as_ref().filter(|_| t.style == Style::Mbr) else {
         return no("style", "A GPT disk has no logical partitions.", "");
     };
+    if m.entries.iter().any(MbrEntry::odd) {
+        return no("table", "An entry of the partition table has no length, so nobody can tell where its partition is.", REPAIR);
+    }
     let extended = m.entries.iter().enumerate().find(|(_, e)| e.used() && e.extended()).map(|(i, e)| (i, *e, u64::from(e.first_lba), u64::from(e.first_lba) + u64::from(e.sectors)));
     let chain = extended.map(|x| table::chain(dev, x.1)).unwrap_or_default();
     let on_a_partition = |s: &u64| t.partitions(dev).iter().any(|p| overlap((s * sector, sector), (p.start, p.length)));
@@ -145,6 +160,9 @@ pub fn make(disk: &Arc<dyn Dev>, number: u32, start: Option<u64>, logical: bool)
         return no("number", start.map_or(format!("Partition {number} is not a {what} partition."), |s| format!("No {what} partition starts at {s}.")), "");
     };
     let (n, first, count, kind) = (p.n, p.start / sector, p.length / sector, p.mbr_type.unwrap_or_default());
+    if matches!(kind, 0x15 | 0x1F | 0x91 | 0x9B) {
+        return no("type", "This is a hidden extended partition. It has its own logical partitions.", "");
+    }
     let pick = Item { first, count, kind, old: None };
 
     let mut items = Vec::new();
@@ -207,7 +225,7 @@ pub fn make(disk: &Arc<dyn Dev>, number: u32, start: Option<u64>, logical: bool)
             None => None,
         };
         if found.is_none() {
-            if let Some(at) = space.free(head.first, old)? {
+            if let Some(at) = space.free(head.first, old) {
                 found = space.links(&items, at, end)?;
             }
         }
@@ -215,6 +233,9 @@ pub fn make(disk: &Arc<dyn Dev>, number: u32, start: Option<u64>, logical: bool)
             return no("place", "A logical partition needs a free sector before it, and there is none.", "Move the partition by 1 MiB first.");
         };
         let from = list[0].0;
+        if end - from > u64::from(u32::MAX) {
+            return no("size", "The extended partition would be larger than an MBR disk can have.", "");
+        }
         let (kind, boot) = extended.map_or((0x0F, 0), |x| (x.1.kind, x.1.boot));
         entry(&mut zero, slot, boot, kind, 0, from, end - from);
         links = list;

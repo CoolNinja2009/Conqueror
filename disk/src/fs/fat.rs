@@ -185,6 +185,36 @@ impl Fat {
         plain || e.path.rsplit('/').next() != Some(&short_name(&b))
     }
 
+    /// How many files and folders `walk` must give in this folder. None: a part of the folder can't be read, or its chain of clusters is damaged,
+    /// so it can have more of them.
+    pub fn children(&self, folder: &Entry) -> Option<usize> {
+        let mut n = 0;
+        for x in &folder.extents {
+            let mut at = 0;
+            while at < x.length {
+                let take = (x.length - at).min(64 * 1024);
+                let data = read_bytes(&*self.dev, x.offset? + at, take as usize).ok()?;
+                at += take;
+                for e in data.as_chunks::<32>().0 {
+                    if e[0] == 0 {
+                        return Some(n);
+                    }
+                    n += usize::from(e[0] != 0xE5 && e[0] != b'.' && e[11] & 0x3F != 0x0F && e[11] & 0x08 == 0);
+                }
+            }
+        }
+        // all clusters are full: then the chain must end with its mark. The root folder of FAT12 and FAT16 has no chain.
+        let last = folder.extents.last()?;
+        let end = match self.kind {
+            Kind::Fat12 | Kind::Fat16 if last.offset == Some(self.root_at) => return Some(n),
+            Kind::Fat12 => 0xFF8,
+            Kind::Fat16 => 0xFFF8,
+            _ => 0x0FFF_FFF8,
+        };
+        let cluster = (last.offset? + last.length - self.layout.first) / self.layout.cluster_size + 1;
+        (self.next(cluster) >= end).then_some(n)
+    }
+
     /// The clusters of a deleted file: the FAT does not have its chain, so this takes them in one piece.
     fn guess(&self, c: u64, size: u64) -> Vec<Extent> {
         if !self.valid(c) || size == 0 {

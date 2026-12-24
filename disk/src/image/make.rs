@@ -101,8 +101,10 @@ pub fn unused_ranges(job: &Job, dev: &Arc<dyn Dev>, only: Option<&[u32]>, settle
         if !by_use {
             continue;
         }
-        let Ok(f) = fs::open(Arc::new(Window::new(dev.clone(), start, length))) else { continue };
-        if !f.clean() || f.log_open() && !settled.contains(&n) {
+        let part = Arc::new(Window::new(dev.clone(), start, length));
+        let Ok(f) = fs::open(part.clone()) else { continue };
+        // an old file system below a RAID, a volume group or a pool does not say what is free
+        if crate::ident::over(&*part).is_some() || !f.clean() || f.log_open() && !settled.contains(&n) {
             continue;
         }
         let l = f.layout();

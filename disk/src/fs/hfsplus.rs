@@ -3,6 +3,7 @@
 //!
 //! The reader does not apply the journal. When the journal has changes, `note` says it.
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
 
 use super::decmpfs::{self, Packed};
@@ -64,6 +65,7 @@ pub struct HfsPlus {
     overflow: OnceLock<HashMap<(u32, u8), Vec<(u32, Vec<(u32, u32)>)>>>,
     catalog: OnceLock<Catalog>,
     journal_open: bool,
+    missed: AtomicBool,
 }
 
 fn fork(b: &[u8], at: usize) -> Fork {
@@ -96,6 +98,7 @@ impl HfsPlus {
             overflow: OnceLock::new(),
             catalog: OnceLock::new(),
             journal_open: false,
+            missed: AtomicBool::new(false),
             dev,
         };
         // the bit 13 says that there is a journal, the bit 8 that the volume was closed
@@ -291,6 +294,10 @@ impl HfsPlus {
 }
 
 impl Folders for HfsPlus {
+    fn missed(&self) -> &AtomicBool {
+        &self.missed
+    }
+
     fn children(&self, folder: Id) -> Result<Vec<(String, Id)>, Fail> {
         let c = self.catalog();
         let list = c.children.get(&(folder.1 as u32)).into_iter().flatten();
@@ -408,6 +415,9 @@ impl FileSystem for HfsPlus {
         self.journal_open
     }
     fn note(&self) -> Option<&'static str> {
+        if self.missed.load(Relaxed) {
+            return Some(tree::MISSED);
+        }
         if self.catalog().broken {
             Some("A part of the catalog is damaged. Some files are not in the list.")
         } else if self.journal_open {

@@ -141,10 +141,20 @@ fn split(pieces: Vec<Piece>, held: &[(u64, u64)]) -> (Vec<Piece>, Vec<Piece>) {
 
 impl Content {
     pub fn of(dev: Arc<dyn Dev>, wanted: &Wanted) -> Result<Content, Fail> {
+        // a reader that only lists does not decide what a clone leaves out: its file system is as an unknown one. An old file system below
+        // a RAID, a volume group or a pool does not decide it too.
+        let system = fs::open(dev.clone()).ok().filter(|s| !s.kind().list_only() && crate::ident::over(&*dev).is_none());
+        Content::with(dev, wanted, system)
+    }
+
+    /// All bytes of the partition, also when they look like a file system.
+    pub fn whole(dev: Arc<dyn Dev>, wanted: &Wanted) -> Result<Content, Fail> {
+        Content::with(dev, wanted, None)
+    }
+
+    fn with(dev: Arc<dyn Dev>, wanted: &Wanted, system: Option<Box<dyn fs::FileSystem>>) -> Result<Content, Fail> {
         let source = dev.size();
         let sector = u64::from(dev.sector().max(1));
-        // a reader that only lists does not decide what a clone leaves out: its file system is as an unknown one
-        let system = fs::open(dev.clone()).ok().filter(|s| !s.kind().list_only());
         let kind = system.as_ref().map(|s| s.kind());
         // the volume: the bytes that the file system says it has
         let volume = match kind {

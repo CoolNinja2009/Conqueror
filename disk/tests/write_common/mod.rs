@@ -121,6 +121,14 @@ impl Fake {
         json!({"path": name, "expect": {"serial": name, "model": "fake", "size": d.data.len(), "sector": d.sector, "guid": guid, "style": style,
             "layout": tables::layout_hash(&dev).unwrap()}})
     }
+    /// The disk as a request names it, from the answer of `identify`: with the bad sectors of the disk.
+    pub fn identified(&self, name: &str) -> Value {
+        let i = self.identify(name);
+        if i["event"] == "error" {
+            return self.request_disk(name);
+        }
+        json!({"path": name, "expect": {"serial": name, "model": "fake", "size": i["size"], "sector": i["sector"], "guid": i["guid"], "style": i["style"], "layout": i["layout"]}})
+    }
     /// A new run: the faults and the stop are gone, the disks stay.
     pub fn again(&mut self) {
         self.faults = Default::default();

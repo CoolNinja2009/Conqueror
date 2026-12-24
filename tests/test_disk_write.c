@@ -580,8 +580,34 @@ TEST(copy_as_gpt) {
     CHECK(room - write_room(&a) == 260 * MIB && write_layout(&a) && sound(&a) && json_has(&a, "\"style\":\"gpt\",\"efi\":272629760}"));
     DiskInfo *after = write_after(&a);
     CHECK(after && after->style == DISK_GPT);
+    /* the picture has the new partition too, in the first space that is large enough */
+    const DiskPartInfo *efi = NULL;
+    int on = 0;
+    for (int i = 0; i < a.n; i++) on += a.part[i].on;
+    for (int i = 0; after && i < after->n_parts; i++) if (after->parts[i].kind == DISK_PART_EFI) efi = &after->parts[i];
+    CHECK(after && efi && after->n_parts == on + 1 && efi->length == 260 * MIB && efi->start % MIB == 0 && efi->start + efi->length <= after->size - MIB);
+    for (int i = 0; efi && i < after->n_parts; i++) CHECK(&after->parts[i] == efi || after->parts[i].start + after->parts[i].length <= efi->start || efi->start + efi->length <= after->parts[i].start);
     disk_info_free(after);
     CHECK(!write_ask_wrong(&a, why, sizeof why));
+    /* and the smallest disk has space for it */
+    uint64_t least = write_least(&a);
+    a.efi = false;
+    CHECK(least == write_least(&a) + 260 * MIB);
+    a.efi = true;
+    DiskInfo tight = disk(5, least - 100 * MIB);
+    CHECK(write_target_no(&a, &tight) != NULL);
+
+    /* a source that has one already: the choice for the last source does not stay */
+    parts[0].kind = DISK_PART_EFI;
+    CHECK(write_can_efi(&a));
+    write_ask_disk(&a, &d, 0);
+    CHECK(!a.gpt && !a.efi && write_can_gpt(&a) && !write_can_efi(&a));
+    write_target(&a, &t, true);
+    a.gpt = a.efi = true;
+    CHECK(json_has(&a, "\"style\":\"gpt\"}") && !json_has(&a, "efi"));
+    a.part[0].on = false;                                       /* it does not go over */
+    CHECK(write_can_efi(&a));
+    parts[0].kind = DISK_PART_DATA;
 
     /* a target with sectors of 4096 bytes: not with logical partitions, and not for NTFS and exFAT */
     big.sector = 4096;

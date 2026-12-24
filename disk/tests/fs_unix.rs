@@ -249,7 +249,8 @@ fn server_lists_and_copies() {
         let done = events.last().unwrap();
         assert_eq!(done["event"], "done", "{done}");
         assert_eq!(done["fs"], fs_name);
-        assert_eq!(done.get("note").is_some(), fs_name == "hfs+", "{done}");
+        // the journal of the HFS+ volume is open, and the XFS volume has a name without an inode
+        assert_eq!(done.get("note").is_some(), matches!(fs_name, "hfs+" | "xfs"), "{done}");
         assert!(events.iter().any(|e| e["event"] == "row" && e["name"] == first && e["kind"] == "folder"), "{events:?}");
 
         let target = std::env::temp_dir().join(format!("cq-fs-{}-{name}", std::process::id()));
