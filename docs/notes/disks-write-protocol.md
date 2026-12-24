@@ -572,14 +572,19 @@ Checks that fail: `system`, `twin`, `disk`, `volume`, `windows`, `asleep`, `dirt
 
 For the control sets that `Select` names (Current, Default, LastKnownGood):
 
-1. `stornvme`, `storahci` and `pciide` get `Start` = 0 when their file is in the Windows. The values of their `StartOverride` key go away.
+1. `stornvme`, `storahci` and `pciide` get `Start` = 0 when their file is in the Windows. The values of their `StartOverride` key go away: only the key
+   changes, and the cells of the values stay allocated.
 2. `iaStorVD` and `iaStorAVC` get `Start` = 4 when they have `Start` = 0 and their file is missing.
 
-The program copies the old hive to `undo`, writes `SYSTEM.cqnew` and renames it to `SYSTEM`. Then, with `drivers`, it starts
+The program copies the old hive to `undo`, writes `SYSTEM.cqnew` and renames it to `SYSTEM`. It reads both files back before the rename. Then, with `drivers`, it starts
 `dism.exe /Image:X:\ /Add-Driver /Driver:folder /Recurse` (Windows only). `done` has `changes`, `copy`, `drivers` and `output`.
 
 The program refuses the disk of the running system, a link or junction on the way to a file, a Windows in hibernation, and a hive that
-Windows did not close correctly (it does not read the log files of a hive). On Linux, the partition must be mounted before the plan.
+Windows did not close correctly (it does not read the log files of a hive). A run refuses when its changes are not the changes of its plan. On
+Linux, the partition must be mounted before the plan, and no other file system can be mounted over the same folder.
+
+On Windows, a disk is the disk of the running system when it has the system drive or a page file that is open. The page file of a Windows that
+does not run does not count.
 
 ## exFAT and another sector size
 
