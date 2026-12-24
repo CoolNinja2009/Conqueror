@@ -107,7 +107,7 @@ function Get-DryPlan($o) {
     $d = Get-DryDisk $o.disk
     if ($d.IsSystem) { return New-DryError 'check' }
     if ($o.part -and -not (Get-DryPart $d $o.part)) { return New-DryError 'identity' }
-    if ($o.op -eq 'convert' -and -not $d.Guid) { return New-DryError 'identity' }
+    if ($o.op -ne 'setup' -and -not $d.Guid) { return New-DryError 'identity' }       # a virtual disk has no serial number
     $script:dryPlan = $o
     @{ event = 'plan'; plan = 1; op = $o.op; can_apply = $true; checks = @() }
 }

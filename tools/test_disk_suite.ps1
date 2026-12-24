@@ -895,7 +895,9 @@ function Test-Mbr($t) {
     Test-NoWrite 'the helper refuses an MBR disk without an identity' (New-WritePlan 'clear' $null $x @{ style = 'mbr' }) 'identity'
     if (-not (Test-Direct 'a new MBR layout' $x ([ordered]@{ op = 'layout'; style = 'mbr'; parts = @([ordered]@{ size = 100 * $MiB; type = 'data'; fs = 'fat32'; label = 'ONE' }, [ordered]@{ size = 40 * $MiB; type = 'data'; fs = 'fat32'; label = 'GAP' }, [ordered]@{ size = 100 * $MiB; type = 'data'; fs = 'fat32'; label = 'TWO' }, [ordered]@{ size = 100 * $MiB; type = 'data'; fs = 'fat32'; label = 'THREE' }) }))) { return }
     # a logical partition needs a free sector before it, and a layout has no gaps
-    if (-not (Test-Op 'the partition before the second one goes away' $x 'delete' @(Get-Data $x)[1] $null)) { return }
+    # The helper refuses `delete` here (no identity), so the second entry of the table goes away in the file.
+    Invoke-Detached $x { [CqFile]::Write($x.file, 446 + 16, (New-Object byte[] 16)) }
+    if ($DryRun) { $d = Get-Target $x; Set-DryParts $d @($d.parts | Where-Object { $_.PartitionNumber -ne 2 }) }
     $p = @(Get-Data $x)
     Test-That 'three partitions in an MBR' ((Get-Target $x).PartitionStyle -eq 'MBR' -and $p.Count -eq 3) "$($p.Count)"
     if ($p.Count -ne 3) { return }
