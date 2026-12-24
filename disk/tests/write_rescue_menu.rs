@@ -1,5 +1,5 @@
 //! `rescue_menu` (write/rescue_menu.rs): the disk is in memory, the variables too, and two temporary folders stand in the place of
-//! the EFI system partition and drive C:. A script stands in the place of icacls. No test touches a real partition or variable.
+//! a partition with the name CQRESCUE. No test touches a real partition or variable.
 #![cfg(feature = "devtools")]
 mod common;
 mod write_common;
@@ -19,16 +19,15 @@ use conqueror_disk::write::{self, Control};
 use serde_json::{json, Value};
 use write_common::{gpt_disk, Fake, Sink};
 
-const ID: &str = "0a1b2c3d-1111-2222-3333-444455556666";
 const MIB: u64 = 1 << 20;
 
 struct Pc {
     disks: Fake,
     vars: Vars,
     dir: PathBuf,
-    /// The free space of the two volumes, and the file system of the second.
-    free: (u64, u64),
+    free: u64,
     fs: String,
+    label: String,
 }
 
 impl Sys for Pc {
@@ -75,11 +74,8 @@ impl WinHost for Pc {
         0x8664
     }
     fn volume(&self, _: &str, start: u64) -> Result<Option<Volume>, Fail> {
-        let v = |folder: &str, fs: &str, free, letter: Option<&str>| {
-            let root = format!("{}{}", self.dir.join(folder).display(), std::path::MAIN_SEPARATOR);
-            Some(Volume { root, fs: fs.into(), free, letter: letter.map(String::from) })
-        };
-        Ok(if start == MIB { v("esp", "FAT32", self.free.0, None) } else { v("c", &self.fs, self.free.1, Some("C:")) })
+        let root = format!("{}{}", self.dir.join("part").display(), std::path::MAIN_SEPARATOR);
+        Ok((start == 3 * MIB).then(|| Volume { root, fs: self.fs.clone(), free: self.free, letter: None }))
     }
     fn mount(&self, _: &Volume) -> Result<Box<dyn Mounted>, Fail> {
         panic!("no letter is needed")
@@ -99,11 +95,8 @@ impl RescueHost for Pc {
     fn disks(&self) -> Vec<String> {
         vec!["d0".into()]
     }
-    fn system_drive(&self) -> Result<(String, PathBuf), Fail> {
-        Ok(("C:".into(), self.dir.join("c")))
-    }
-    fn icacls(&self) -> PathBuf {
-        self.dir.join(if cfg!(windows) { "icacls.cmd" } else { "icacls" })
+    fn label(&self, _: &Volume) -> String {
+        self.label.clone()
     }
 }
 
@@ -118,18 +111,6 @@ fn put(path: &Path, data: &[u8]) {
     std::fs::write(path, data).unwrap();
 }
 
-fn tool(dir: &Path, code: i32) {
-    #[cfg(windows)]
-    std::fs::write(dir.join("icacls.cmd"), format!("@echo off\r\necho %1>>\"%~dp0log\"\r\nexit /b {code}\r\n")).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let p = dir.join("icacls");
-        std::fs::write(&p, format!("#!/bin/sh\necho \"$1\">>\"{}/log\"\nexit {code}\n", dir.display())).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-}
-
 fn entry(name: &str, guid: [u8; 16], file: &str) -> Vec<u8> {
     let drive = HardDrive { number: 1, start: 2048, size: 2048, signature: guid, format: 2, signature_type: 2 };
     LoadOption { attributes: 1, description: name.into(), path: uefi::file_path(&drive, file), optional: Vec::new() }.build()
@@ -139,34 +120,27 @@ fn order(list: &[u16]) -> Vec<u8> {
     list.iter().flat_map(|n| n.to_le_bytes()).collect()
 }
 
-fn pc(name: &str, bitlocker: bool) -> Pc {
+fn pc(name: &str) -> Pc {
     let dir = std::env::temp_dir().join(format!("cq-rescue-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("esp").join("EFI").join("Microsoft")).unwrap();
-    std::fs::create_dir_all(dir.join("c")).unwrap();
-    tool(&dir, 0);
+    std::fs::create_dir_all(dir.join("part").join("System Volume Information")).unwrap();
     for f in ["BOOTX64.EFI", "grubx64.efi", "mmx64.efi"] {
         put(&dir.join("stick").join("EFI").join("BOOT").join(f), f.as_bytes());
     }
     for f in ["vmlinuz", "initrd.img", "filesystem.squashfs"] {
         put(&dir.join("stick").join("live").join(f), f.as_bytes());
     }
-    put(&dir.join("stick").join("live").join(format!("conqueror-rescue-{ID}")), b"");
     let disks = Fake::default();
-    let mut windows = vec![0u8; 512];
-    if bitlocker {
-        windows[3..11].copy_from_slice(b"-FVE-FS-");
-    }
-    disks.add("d0", gpt_disk(8, 512, &[(1, 1, b""), (3, 2, &windows)]), 512);
-    let esp_guid = {
+    disks.add("d0", gpt_disk(8, 512, &[(1, 1, b""), (3, 2, b"")]), 512);
+    let guids: Vec<[u8; 16]> = {
         let dev = disks.open("d0", 512).unwrap();
-        table::read(&*dev).gpt().unwrap().entries.iter().find(|e| e.type_guid != [0; 16]).unwrap().guid
+        table::read(&*dev).gpt().unwrap().entries.iter().filter(|e| e.type_guid != [0; 16]).map(|e| e.guid).collect()
     };
     let vars = Vars::default();
-    vars.put("Boot0000", entry("Windows Boot Manager", esp_guid, "\\EFI\\Microsoft\\Boot\\bootmgfw.efi"));
+    vars.put("Boot0000", entry("Windows Boot Manager", guids[0], "\\EFI\\Microsoft\\Boot\\bootmgfw.efi"));
     vars.put("BootOrder", order(&[0]));
     vars.put("BootCurrent", order(&[0]));
-    Pc { disks, vars, dir, free: (64 * MIB, 100_000 * MIB), fs: "NTFS".into() }
+    Pc { disks, vars, dir, free: 2000 * MIB, fs: "FAT32".into(), label: "CQRESCUE".into() }
 }
 
 impl Pc {
@@ -201,8 +175,7 @@ impl Pc {
         path.split('/').fold(self.dir.clone(), |p, part| p.join(part))
     }
     fn untouched(&self) {
-        assert!(!self.at("c/ConquerorRescue").exists(), "the folder of C:");
-        assert!(!self.at("esp/EFI/ConquerorRescue").exists() && !self.at("esp/boot").exists(), "the EFI partition");
+        assert!(!self.at("part/live").exists() && !self.at("part/EFI").exists() && !self.at("part/ConquerorRescue.txt").exists(), "the partition");
         assert_eq!(self.var("BootOrder"), Some(order(&[0])));
         assert!(self.var("Boot0001").is_none() && self.var("BootNext").is_none());
     }
@@ -215,7 +188,7 @@ fn failed(plan: &Value) -> Vec<String> {
 
 #[test]
 fn adds_and_removes_and_windows_stays_first() {
-    let pc = pc("ok", false);
+    let pc = pc("ok");
     let plan = pc.plan(pc.add(true));
     assert_eq!(failed(&plan), Vec::<String>::new(), "{plan}");
     pc.untouched();
@@ -225,37 +198,38 @@ fn adds_and_removes_and_windows_stays_first() {
     assert_eq!(pc.var("BootOrder"), Some(order(&[0, 1])));
     assert_eq!(pc.var("BootNext"), Some(order(&[1])));
     let e = LoadOption::parse(&pc.var("Boot0001").unwrap()).unwrap();
-    assert_eq!(e.file().as_deref(), Some("\\EFI\\ConquerorRescue\\shimx64.efi"));
-    assert_eq!(std::fs::read(pc.at("esp/EFI/ConquerorRescue/shimx64.efi")).unwrap(), b"BOOTX64.EFI");
-    assert_eq!(std::fs::read(pc.at("c/ConquerorRescue/live/initrd.img")).unwrap(), b"initrd.img");
-    let cfg = std::fs::read_to_string(pc.at("esp/boot/grub/grub.cfg")).unwrap();
+    assert_eq!(e.file().as_deref(), Some("\\EFI\\BOOT\\BOOTX64.EFI"));
+    assert_eq!(std::fs::read(pc.at("part/EFI/BOOT/grubx64.efi")).unwrap(), b"grubx64.efi");
+    assert_eq!(std::fs::read(pc.at("part/live/initrd.img")).unwrap(), b"initrd.img");
+    let cfg = std::fs::read_to_string(pc.at("part/boot/grub/grub.cfg")).unwrap();
+    let part = e.partition().unwrap();
+    assert!(cfg.contains(&format!("cqr.part={part}")) && cfg.contains(&format!("conqueror-rescue-{part}")), "{cfg}");
+    assert!(pc.at(&format!("part/live/conqueror-rescue-{part}")).is_file());
     // for packaging/rescue/test-pc.sh: a start of this file in a virtual machine
     if let Ok(out) = std::env::var("CQR_CFG_OUT") {
         std::fs::write(out, &cfg).unwrap();
     }
-    assert!(cfg.contains("cqr.dir=/ConquerorRescue") && cfg.contains(&format!("conqueror-rescue-{ID}")), "{cfg}");
-    assert!(std::fs::read_to_string(pc.at("log")).unwrap().contains("ConquerorRescue"), "icacls got the folder");
     assert!(pc.at("undo.json").is_file());
     // a second add is refused
     assert!(failed(&pc.plan(pc.add(false))).contains(&"present".to_string()));
 
-    // a file of the user in our folder stays, and so does the folder
-    put(&pc.at("c/ConquerorRescue/mine.txt"), b"x");
+    // a file of the user on the partition stays
+    put(&pc.at("part/mine.txt"), b"x");
     let plan = pc.plan(pc.remove());
     assert_eq!(failed(&plan), Vec::<String>::new(), "{plan}");
     let done = pc.apply_of(pc.remove(), &plan);
     assert_eq!(done["event"], "done", "{done}");
     assert_eq!(pc.var("BootOrder"), Some(order(&[0])));
     assert!(pc.var("Boot0001").is_none() && pc.var("BootNext").is_none());
-    assert!(!pc.at("esp/EFI/ConquerorRescue").exists() && !pc.at("esp/boot").exists() && pc.at("esp/EFI/Microsoft").exists());
-    assert!(pc.at("c/ConquerorRescue/mine.txt").exists() && !pc.at("c/ConquerorRescue/live").exists());
+    assert!(!pc.at("part/live").exists() && !pc.at("part/EFI").exists() && !pc.at("part/boot").exists() && !pc.at("part/ConquerorRescue.txt").exists());
+    assert!(pc.at("part/mine.txt").exists());
     assert_eq!(done["left"], true);
 }
 
 #[test]
 fn each_refusal_changes_nothing() {
-    let case = |name: &str, bitlocker: bool, change: &dyn Fn(&mut Pc), want: &str| {
-        let mut p = pc(name, bitlocker);
+    let case = |name: &str, change: &dyn Fn(&mut Pc), want: &str| {
+        let mut p = pc(name);
         change(&mut p);
         let plan = p.plan(p.add(false));
         if plan["event"] == "plan" {
@@ -266,45 +240,39 @@ fn each_refusal_changes_nothing() {
             assert_eq!(plan["event"], "error", "{name}: {plan}");
             assert!(plan.to_string().contains(want), "{name}: {plan}");
         }
-        assert!(!p.at("c/ConquerorRescue/live").exists() && !p.at("esp/EFI/ConquerorRescue/shimx64.efi").exists(), "{name}");
+        assert!(!p.at("part/live/vmlinuz").exists(), "{name}");
         assert!(p.var("Boot0001").is_none(), "{name}");
     };
-    case("bitlocker", true, &|_| {}, "bitlocker");
-    case("space-esp", false, &|p| p.free.0 = MIB, "space");
-    case("space-c", false, &|p| p.free.1 = 100 * MIB, "space");
-    case("ntfs", false, &|p| p.fs = "ReFS".into(), "format");
-    case("config", false, &|p| put(&p.at("esp/boot/grub/grub.cfg"), b"# of Linux"), "config");
-    case("present", false, &|p| put(&p.at("c/ConquerorRescue/other"), b""), "present");
-    case("no-kernel", false, &|p| std::fs::remove_file(p.at("stick/live/vmlinuz")).unwrap(), "source");
-    case("no-id", false, &|p| std::fs::remove_file(p.at(&format!("stick/live/conqueror-rescue-{ID}"))).unwrap(), "source");
-    case("bios", false, &|p| p.vars.0.lock().unwrap().bios = true, "BIOS");
-    case("no-current", false, &|p| drop(p.vars.0.lock().unwrap().vars.remove("BootCurrent")), "EFI system partition");
-    // a config of another system stays byte for byte
-    let p = pc("config-stays", false);
-    put(&p.at("esp/boot/grub/grub.cfg"), b"# of Linux");
-    assert_eq!(p.plan(p.remove())["can_apply"], false);
-    assert_eq!(std::fs::read(p.at("esp/boot/grub/grub.cfg")).unwrap(), b"# of Linux");
+    case("label", &|p| p.label = "DATA".into(), "partition");
+    case("ntfs", &|p| p.fs = "NTFS".into(), "partition");
+    case("not-empty", &|p| put(&p.at("part/photo.jpg"), b"x"), "partition");
+    case("space", &|p| p.free = MIB, "space");
+    case("no-kernel", &|p| std::fs::remove_file(p.at("stick/live/vmlinuz")).unwrap(), "source");
+    case("bios", &|p| p.vars.0.lock().unwrap().bios = true, "BIOS");
+    // a rescue stick has the same name: a removal never deletes from it
+    let p = pc("stick-stays");
+    put(&p.at("part/live/vmlinuz"), b"of a stick");
+    assert!(failed(&p.plan(p.remove())).contains(&"present".to_string()));
+    assert_eq!(std::fs::read(p.at("part/live/vmlinuz")).unwrap(), b"of a stick");
 }
 
 #[test]
 fn each_failed_step_leaves_no_new_file() {
-    // the folder can't be protected
-    let p = pc("icacls", false);
-    tool(&p.dir, 1);
+    // a file of the stick can't be copied: a folder stands in its place
+    let p = pc("copy");
     let plan = p.plan(p.add(false));
+    p.vars.0.lock().unwrap().fail_after = Some(0);
     assert_eq!(p.apply_of(p.add(false), &plan)["event"], "error");
     p.untouched();
-    // the firmware takes no write: the first one, then the second one (the order)
-    for n in 0..2 {
-        let p = pc(&format!("vars{n}"), false);
-        let plan = p.plan(p.add(false));
-        p.vars.0.lock().unwrap().fail_after = Some(n);
-        assert_eq!(p.apply_of(p.add(false), &plan)["event"], "error", "{n}");
-        assert_eq!(p.var("BootOrder"), Some(order(&[0])), "{n}");
-        assert!(!p.at("c/ConquerorRescue").exists() && !p.at("esp/EFI/ConquerorRescue").exists(), "{n}");
-    }
+    // the firmware takes the entry and not the order
+    let p = pc("order");
+    let plan = p.plan(p.add(false));
+    p.vars.0.lock().unwrap().fail_after = Some(1);
+    assert_eq!(p.apply_of(p.add(false), &plan)["event"], "error");
+    assert_eq!(p.var("BootOrder"), Some(order(&[0])));
+    assert!(!p.at("part/live").exists() && !p.at("part/ConquerorRescue.txt").exists());
     // the stick changes after the plan
-    let p = pc("changed", false);
+    let p = pc("changed");
     let plan = p.plan(p.add(false));
     put(&p.at("stick/live/vmlinuz"), b"another kernel");
     let done = p.apply_of(p.add(false), &plan);
@@ -314,7 +282,7 @@ fn each_failed_step_leaves_no_new_file() {
 
 #[test]
 fn the_request_is_strict() {
-    let p = pc("request", false);
+    let p = pc("request");
     for r in [
         json!({"op": "rescue_menu", "action": "add", "undo": p.at("u")}),
         json!({"op": "rescue_menu", "action": "remove", "source": p.at("stick"), "undo": p.at("u")}),

@@ -28,7 +28,7 @@ RUN apt-get install -y --no-install-recommends /tmp/conqueror.deb && rm /tmp/con
 COPY rootfs/ /
 # mdadm, LVM and iSCSI put their own start of arrays and volumes into the initramfs: without their hooks it has none
 RUN rm -f /usr/share/initramfs-tools/hooks/mdadm /usr/share/initramfs-tools/hooks/lvm2 /usr/share/initramfs-tools/hooks/iscsi
-RUN chmod 755 /usr/local/bin/rescue-* /etc/initramfs-tools/scripts/rescue /etc/initramfs-tools/hooks/rescue && \
+RUN chmod 755 /usr/local/bin/rescue-* /etc/initramfs-tools/scripts/rescue && \
     useradd --create-home --uid 1000 --shell /bin/bash --groups video,render,input rescue && passwd --lock root && \
     systemctl enable conqueror-rescue.service conqueror-rescue-report.service NetworkManager.service && \
     systemctl set-default graphical.target && \

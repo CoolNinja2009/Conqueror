@@ -11,6 +11,7 @@
 #include "disk_images.h"
 #include "pc_start.h"
 #include "ui_commands.h"
+#include "ui_disks_sample.h"
 #include "util.h"
 #include "plat/plat_file.h"
 #include "plat/plat_sync.h"
@@ -35,6 +36,9 @@ static void all_free(void) { read_end(); memset(&M, 0, sizeof M); }
 
 static DiskRead *begin(const char *op, const char *args) {
     read_end();
+#ifdef CONQUEROR_DEV_TOOLS
+    if (dk_sample()) return disks_sample_read(op, NULL, NULL, args, app_wake);
+#endif
     return disk_read_start(op, NULL, NULL, args, true, plat_ui_owner(), app_wake);
 }
 
@@ -94,7 +98,7 @@ static void run_done(const JsonNode *done) {
     const JsonNode *r = json_get(done, "result"), *x = r ? r : done;
     const char *warning = json_get_str(x, "warning");
     const JsonNode *once = json_get(x, "once"), *left = json_get(x, "left");
-    if (!M.add) snprintf(M.end, sizeof M.end, "The rescue system is gone from the start menu.%s", left && left->type == JSON_TRUE ? " Its folders still have files that Conqueror didn't make." : "");
+    if (!M.add) snprintf(M.end, sizeof M.end, "The rescue system is gone from the start menu.%s", left && left->type == JSON_TRUE ? " The partition still has files that Conqueror didn't make." : "");
     else if (once && once->type == JSON_TRUE) snprintf(M.end, sizeof M.end, "The rescue system is in the start menu. The PC starts it one time at the next restart. After that it starts Windows as before.");
     else snprintf(M.end, sizeof M.end, "The rescue system is in the start menu as \"Conqueror rescue\". The PC starts Windows as before. %s",
                   warning && warning[0] ? warning : "To start it, use How this PC starts, then Start once.");
@@ -149,15 +153,15 @@ void dk_rmenu_sheet(bool esc) {
             para(T_ASK_RIGHTS, L.muted);
         } else if (now == M_CHECK || now == M_RUN) dk_tank(0, now == M_CHECK ? "Checking" : M.add ? "Copying the rescue system" : "Removing", "", "");
         else if (now == M_FORM) {
-            para("Connect a rescue stick that you made, and select its drive. Conqueror copies the system to this PC and adds \"Conqueror rescue\" to the end of the start menu. It doesn't change a partition.", L.text);
-            para("Use only a stick that you made yourself: this PC runs its programs.", L.muted);
+            para("Connect a rescue stick that you made, and select its drive. Conqueror copies the system to a partition of this PC and adds \"Conqueror rescue\" to the end of the start menu.", L.text);
+            para("First make an empty FAT32 partition with the name CQRESCUE, 1 GB or more. Use only a stick that you made yourself: this PC runs its programs.", L.muted);
             bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) {
                 bare_row(.width = BARE_GROW, .clip = true) text(M.stick[0] ? M.stick : "No drive selected", L.font, M.stick[0] ? L.text : L.muted, false);
                 if (ui_button(BARE_ID("drm_pick"), 0, "Select drive" ELL, true, false).clicked) pick = true;
             }
             dk_check(BARE_ID("drm_once"), "Start it one time at the next restart", &M.once);
         } else if (now == M_SURE) {
-            para(M.add ? "Conqueror copies the rescue system to the Windows drive and the start partition, then adds the start entry. Windows stays first." : "Conqueror removes the start entry and the files of the rescue system.", L.text);
+            para(M.add ? "Conqueror copies the rescue system to the partition CQRESCUE, then adds the start entry. Windows stays first." : "Conqueror removes the start entry and the files of the rescue system.", L.text);
             if (M.note[0]) note_line(IC_WARN, L.warn, M.note);
             para("Conqueror saves the old start values first.", L.muted);
         } else note_line(M.good ? IC_CHECK : IC_WARN, M.good ? L.good : L.warn, M.end);

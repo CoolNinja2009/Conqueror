@@ -114,13 +114,11 @@ impl RescueHost for Windows {
     fn disks(&self) -> Vec<String> {
         (0..MOST_DISKS).map(|n| format!("\\\\.\\PhysicalDrive{n}")).collect()
     }
-    fn system_drive(&self) -> Result<(String, PathBuf), Fail> {
-        // "C:" of "C:\Windows\System32\..."
-        let path = system32("kernel32.dll").to_string_lossy().into_owned();
-        let letter = path.get(..2).filter(|l| l.ends_with(':')).ok_or_else(|| Fail::new("engine", "Windows doesn't tell its drive."))?;
-        Ok((letter.to_string(), PathBuf::from(format!("{letter}\\"))))
-    }
-    fn icacls(&self) -> PathBuf {
-        system32("icacls.exe")
+    fn label(&self, volume: &Volume) -> String {
+        let root = wide(&volume.root);
+        let mut name = [0u16; 64];
+        // SAFETY: the text ends with 0, and the buffer has the length that the call gets. The other values are not asked for.
+        let ok = unsafe { GetVolumeInformationW(root.as_ptr(), name.as_mut_ptr(), name.len() as u32, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), 0) };
+        if ok == 0 { String::new() } else { text(&name) }
     }
 }

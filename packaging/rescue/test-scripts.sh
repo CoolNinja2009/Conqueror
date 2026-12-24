@@ -50,7 +50,7 @@ check "a module that fails is told" 'grep -q "Not all drivers loaded" "$t/out"'
 sh "$bin/rescue-drivers"; sh "$bin/rescue-drivers"
 check "no drivers, no question" '! grep -q foot "$t/log"'
 
-for f in "$bin"/rescue-* "$here"/rootfs/etc/initramfs-tools/scripts/rescue "$here"/rootfs/etc/initramfs-tools/hooks/rescue; do
+for f in "$bin"/rescue-* "$here"/rootfs/etc/initramfs-tools/scripts/rescue; do
     sh -n "$f" || { echo "FAILED: syntax of $f"; bad=1; }
 done
 [ $bad = 0 ] && echo "All tests passed."

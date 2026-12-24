@@ -339,6 +339,10 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
     else if (!strcmp(op, "write_plan")) {
         ms = 60;
         const char *what = args ? args : "";
+        if (strstr(what, "\"rescue_menu\"")) {          /* ui_disks_bootmenu.c */
+            line(&l, "{\"event\":\"done\",\"write\":1,\"can_apply\":true,\"battery\":-1,\"plan\":{\"op\":\"rescue_menu\",\"checks\":["
+                     "{\"id\":\"secureboot\",\"status\":\"warn\",\"detail\":\"Some PCs start only from their EFI system partition, or refuse other start programs. Then Windows starts as before.\"}]}}");
+        } else
         erase_plan = strstr(what, "\"op\":\"erase\"") != NULL;
         bool layout = strstr(what, "\"op\":\"layout\"") != NULL, fix = strstr(what, "\"undo\"") != NULL;
         if (layout || fix || strstr(what, "\"op\":\"edit\"") || strstr(what, "\"op\":\"serial\"") || strstr(what, "\"op\":\"logical\"") || strstr(what, "\"op\":\"clear\"") || strstr(what, "\"op\":\"format_fat32\"") || strstr(what, "\"op\":\"erase\"") || strstr(what, "\"op\":\"media_")) {      /* ui_disks_edit.c */
