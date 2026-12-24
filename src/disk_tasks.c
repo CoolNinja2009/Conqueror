@@ -530,3 +530,30 @@ char *task_web_text(const DiskTask *t, const char *machine) {
     put(&b, "}");
     return end(&b);
 }
+
+/* The bytes of a character that a message can't have: a control character, a line separator or a mark that changes the
+ * direction of text (the same list as good_notice in remote/src/net/wire.rs). 0: the message can have it. */
+static int not_plain(const unsigned char *p) {
+    if (p[0] < 0x20 || p[0] == 0x7F) return 1;
+    if (p[0] == 0xC2 && p[1] >= 0x80 && p[1] <= 0x9F) return 2;
+    if (p[0] == 0xE2 && p[1] == 0x80 && p[2] >= 0xA8 && p[2] <= 0xAE) return 3;
+    if (p[0] == 0xE2 && p[1] == 0x81 && p[2] >= 0xA6 && p[2] <= 0xA9) return 3;
+    return 0;
+}
+bool task_notice_text(TaskNotice kind, const char *name, TaskResult result, char *out, size_t cap) {
+    static const char *const what[NOTICE_KINDS] = { "Backup", "The clone", "The restore", "The erase" };
+    static const char *const how[TASK_RESULTS] = { NULL, "is done", "isn't complete", "didn't finish" };
+    char plain[sizeof ((DiskTask *)0)->name];
+    size_t n = 0;
+    if (cap) out[0] = 0;
+    if ((unsigned)kind >= NOTICE_KINDS || (unsigned)result >= TASK_RESULTS || !how[result]) return false;
+    if (kind != NOTICE_BACKUP) { snprintf(out, cap, "%s %s", what[kind], how[result]); return true; }
+    for (const unsigned char *p = (const unsigned char *)(name ? name : ""); *p && n + 1 < sizeof plain;) {
+        int skip = not_plain(p);
+        if (skip) p += skip; else plain[n++] = (char)*p++;
+    }
+    plain[n] = 0;
+    if (!n) return false;
+    snprintf(out, cap, "%s \"%s\" %s", what[kind], plain, how[result]);
+    return true;
+}

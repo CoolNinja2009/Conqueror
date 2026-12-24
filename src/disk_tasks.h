@@ -88,4 +88,11 @@ void task_when_text(const DiskTask *t, char *out, size_t cap);     /* "Every Mon
 void task_keep_text(const DiskTask *t, char *out, size_t cap);     /* "Keeps the last 5, and one for each of 12 months" */
 char *task_web_text(const DiskTask *t, const char *machine);       /* the JSON that `web` gets. malloc */
 
+/* The message about a finished job for a paired device (docs/notes/network-protocol.md, "Notices"): `Backup "Photos" is done`.
+ * It has no path, serial number or error detail. `name` is the name of a backup job, and NULL for the other kinds. False, with an
+ * empty `out`: there is nothing to tell. */
+enum { TASK_NOTICE_MAX = 500 };
+typedef enum TaskNotice { NOTICE_BACKUP = 0, NOTICE_CLONE, NOTICE_RESTORE, NOTICE_ERASE, NOTICE_KINDS } TaskNotice;
+bool task_notice_text(TaskNotice kind, const char *name, TaskResult result, char *out, size_t cap);
+
 #endif
