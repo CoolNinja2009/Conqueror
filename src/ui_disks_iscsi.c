@@ -106,6 +106,12 @@ void dk_net_frame(void) {
     S.log = 0;
     if (done || S.work != K_CONNECT) wipe(S.pass, sizeof S.pass);
     if (S.work >= K_CONNECT) dk_refresh();
+    if (!done && S.work == K_DISCONNECT && dk_write_rights()) {                       /* a part of the change can be there: the disk doesn't connect at each start any more */
+        char error[sizeof S.error];
+        snprintf(error, sizeof error, "%s", S.error);
+        send(K_LIST);
+        snprintf(S.error, sizeof S.error, "%s", error);
+    }
 }
 
 /* "nas.local", "192.168.1.20:3260", "[fe80::1]:3260" */
