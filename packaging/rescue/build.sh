@@ -18,10 +18,18 @@ image() {
     $PODMAN tag "$(cat "$work/iid")" "$1"
 }
 image conqueror-rescue-tools Containerfile.tools
-image conqueror-rescue-root Containerfile.root
-rm "$work/iid"
 $PODMAN rm -f conqueror-rescue-export > /dev/null 2>&1 || true
-$PODMAN create --name conqueror-rescue-export localhost/conqueror-rescue-root /bin/true > /dev/null
+if [ -z "$CQR_SMALL" ]; then
+    image conqueror-rescue-root Containerfile.root
+    $PODMAN create --name conqueror-rescue-export localhost/conqueror-rescue-root /bin/true > /dev/null
+else
+    # CQR_SMALL: little free space. The steps of Containerfile.root run in one container, with no image and no copy of a layer,
+    # and the downloaded packages stay in RAM. Without --no-hosts and --no-hostname, podman mounts its own files over two of ours.
+    sh "$here/steps.sh" "$work/context/Containerfile.root" > "$work/context/steps.sh"
+    $PODMAN run --name conqueror-rescue-export --no-hosts --no-hostname --tmpfs /var/cache/apt/archives:size=2g \
+        -v "$work/context:/ctx:ro" "${CQR_BASE:-docker.io/library/debian:trixie-slim}" sh -e /ctx/steps.sh
+fi
+rm -f "$work/iid"
 tools() { $PODMAN run --rm -i --network=none -v "$work/out:/out" -v "$here:/rescue:ro" localhost/conqueror-rescue-tools "$@"; }
 echo "== squashfs"
 $PODMAN export conqueror-rescue-export | tools sqfstar -comp zstd -Xcompression-level 19 -b 1M -no-progress /out/filesystem.squashfs
@@ -29,8 +37,6 @@ echo "== kernel and initramfs"
 $PODMAN export conqueror-rescue-export | tools sh -c 'mkdir /tmp/r && cd /tmp/r && tar -x --wildcards "boot/vmlinuz-*" "boot/initrd.img-*" usr/share/conqueror-rescue/packages.tsv &&
     cp boot/vmlinuz-* /out/vmlinuz && cp boot/initrd.img-* /out/initrd.img && cp usr/share/conqueror-rescue/packages.tsv /out/'
 $PODMAN rm conqueror-rescue-export > /dev/null
-# CQR_SMALL: little free space, so the root image goes before the disk image is made
-[ -z "$CQR_SMALL" ] || $PODMAN rmi -f conqueror-rescue-root > /dev/null
 echo "== disk image"
 tools sh /rescue/make-image.sh "$commit"
 mv "$work/out/conqueror-rescue-x86_64.img" "$img"
