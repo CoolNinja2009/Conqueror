@@ -947,13 +947,18 @@ fn a_folder_with_many_files() {
     b.env.write("s/d/file number 02500x", b"new");
     let two = b.good("backup_run", json!({"sources": [b.env.text("s")]})).done;
     assert_eq!(two["read_files"], 1);
-    // not the whole list again
-    assert!(two["new_bytes"].as_u64().unwrap() < 300_000, "{two}");
     let d = b.good("backup_diff", json!({"a": v, "b": two["version"]}));
     assert_eq!(d.rows().len(), 1);
     let last = b.good("backup_browse", json!({"version": v, "path": b.env.text("s/d"), "from": 4999, "count": 1000}));
     assert_eq!(last.rows()[0]["name"], "file number 04999");
     assert_eq!(b.restored(&v, "o").len(), 5001);
+    // not the whole list again. The size of a block is a matter of chance, so one change can need two or three large blocks, but not each change
+    let mut new = vec![two["new_bytes"].as_u64().unwrap()];
+    for at in ["01000", "04000"] {
+        b.env.write(&format!("s/d/file number {at}x"), b"new");
+        new.push(b.good("backup_run", json!({"sources": [b.env.text("s")]})).done["new_bytes"].as_u64().unwrap());
+    }
+    assert!(*new.iter().min().unwrap() < 300_000, "{new:?}");
 }
 
 #[test]
