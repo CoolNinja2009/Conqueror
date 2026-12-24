@@ -697,7 +697,7 @@ static void waiting(SgView *v, const char *what) {
     else if (v->in.scanning && v->in.files) {
         char num[32];
         sg_count(num, sizeof num, v->in.files);
-        snprintf(msg, sizeof msg, "%s %s files, %s", what, num, sz);
+        snprintf(msg, sizeof msg, v->in.files == 1 ? "%s %s file, %s" : "%s %s files, %s", what, num, sz);
     }
     else snprintf(msg, sizeof msg, "%s", what);
     bare_column(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 10) {
@@ -819,7 +819,7 @@ static void range_band(SgView *v) {
         if (v->in.scanning) {
             char num[32], msg[100];
             sg_count(num, sizeof num, v->in.files);
-            snprintf(msg, sizeof msg, "Reading the dates\xE2\x80\xA6 %s files", num);
+            snprintf(msg, sizeof msg, v->in.files == 1 ? "Reading the dates\xE2\x80\xA6 %s file" : "Reading the dates\xE2\x80\xA6 %s files", num);
             t_(msg, 11.5f, L.muted, false);
         } else if (v->in.failed && v->in.data && v->in.data->n) t_("Couldn't read this folder. The graph shows the last values.", 11.5f, L.muted, false);
         else if (sg_b.form == SF_TOTAL && v->in.data && v->in.data->recorded_from) {
@@ -1264,7 +1264,8 @@ void sg_copy(SgView *v) {
     sg_step_text(from, sizeof from, (int64_t)fmax(G.p0, v->first), ST_DAY);
     sg_step_text(to, sizeof to, (int64_t)fmin(G.p1, v->now), ST_DAY);
     int n = snprintf(out, sizeof out, "%s: %s used%s%s\n%s to %s: %s", name, used, d->total ? " of " : "", d->total ? total : "", from, to, delta);
-    if (d->scan) n += snprintf(out + n, sizeof out - (size_t)n, ", %u new files (%s)", G.stats.files, add);
+    if (d->scan) n += snprintf(out + n, sizeof out - (size_t)n, G.stats.files == 1 ? ", %u new file (%s)" : ", %u new files (%s)",
+                               G.stats.files, add);
     if (d->total && G.forecast && G.full_at > v->now) {
         char w[40];
         gl_span_words(w, sizeof w, G.full_at - v->now);

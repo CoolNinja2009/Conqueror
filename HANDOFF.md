@@ -136,6 +136,32 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: not pushed. The branch needs the branch `ui-upgrade` of Bare (`BareEditor.marks`, `overview`), which must go to `master` of Bare first.
   Not checked: high contrast, a screen reader on the new headers, and macOS (it has its own sidebar in `native.m`, without these parts).
 
+## 2026-12-23, claude, five leftover items (branch `claude/loving-wescoff-aa1030`)
+- Changed: `CONQUEROR_TEST_SNAPSHOTS` works only with `CONQUEROR_DEV_TOOLS` (`src/recover.c`). The definition already
+  reached `splorer_core` and its tests.
+- Changed: a count of 1 has the singular word in the UI files, `src/arctools.c` and `src/watch.c`. `ui_progline.c` had
+  no such line. A count that can not be 1 keeps one form.
+- Changed: the content search gives a date in an XLSX cell as text (`src/doc_text.c`). The text cache has version 2, so
+  the first search reads each document again. Decisions: one form only, as the sheet shows it, with English names of
+  months and days. The built-in format 14 is the short date of the user.
+- Changed: four trace cases in `context/tests/profiler.rs`. No case fails.
+- Changed: `remote/build.rs` gives `ConquerorRemote.exe` its version data, with no new crate (ctest `remote_version`).
+- Changed: `tools/check_plat.cmake` allows one fixed backslash in `doc_text.c`. It is the escape of a format code.
+- Strings search, staged folder of a production build (`cmake --install --component app`, 181 files). Causes of the matches:
+  `persona.c` and `persona_table.h` count AI tool names and commit trailers. The search examples have "TODO".
+  `ravager.exe` has cache rules for AI tools. `ffmpeg`, `ffprobe`, `libmpv`, `pdfium` and a license text have words of
+  other projects. "gemini" also matches inside "PageMinimum" and "languageministers". `Conqueror.exe` and
+  `ConquerorPlayer.exe` hold build paths, which have ".claude" in a worktree build (see TASKS.md).
+- Checked: Windows Release with no warnings, ctest 92 of 92 (`gitlog`, `storescan`, `arc` and `clean_run` passed too).
+  `cargo test` in `context/`: 9 and 35 passed. The Rust tests of `remote/` passed (ctest `remote_rust`). A production
+  build: `recover` passed, and no program has the name of the variable.
+- Open: no Linux or macOS build. Only Linux compiles `ui_props.c`, so nothing compiled its change.
+- Open: the sheet dates have made workbooks as tests, not a file from Excel.
+- Open: count lines in the disk, sidebar, `ui_coder.c`, settings, first-start and `seed*` files were not read.
+- Open: at the merge, `CLAUDE.md`, `HANDOFF.md`, `TASKS.md` and a few UI files can need care with the other branches.
+- Open: the production build has warning C4189 (`sheet` in `ui_net.c`). The warning is older than this branch.
+- Owner: `remote/Cargo.toml` says MIT and 0.1.0. The version data says AGPL-3.0-or-later and 0.2.0.
+
 ## 2026-12-23, claude, Milestone 23: the merge of the disk manager into `master`
 - Changed: the branch `disk-manager` is in `master`. The owner approved the merge. It is not pushed. The entries below this one tell the work.
 - Checked: Windows, after the merge of the newest `master`: 91 of 91 tests passed. The Linux result is in the next line.

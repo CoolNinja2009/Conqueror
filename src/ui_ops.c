@@ -799,9 +799,12 @@ void ui_ops_update(void) {
         /* the sheet tells what failed */
     } else if (r.done == 0 && (r.aborted || r.failed == 0)) app_toast("Canceled. No items were changed.");
     else if (not_binned && r.count == 1) app_toast("Deleted \"%s\". Seeds don't go to the " W_BIN ".", J.first);
-    else if (not_binned) app_toast("Deleted %d items. Seeds don't go to the " W_BIN ".", r.done);
+    else if (not_binned) app_toast(r.done == 1 ? "Deleted %d item. Seeds don't go to the " W_BIN "."
+                                               : "Deleted %d items. Seeds don't go to the " W_BIN ".", r.done);
     else if (r.failed == 0 && r.count == 1)
         app_toast(J.permanent ? "Permanently deleted \"%s\"" : "Moved \"%s\" to the " W_BIN, J.first);
+    else if (r.failed == 0 && r.done == 1)
+        app_toast(J.permanent ? "Permanently deleted 1 item" : "Moved 1 item to the " W_BIN);
     else if (r.failed == 0)
         app_toast(J.permanent ? "Permanently deleted %d items" : "Moved %d items to the " W_BIN, r.done);
     else if (r.done == 0)
@@ -837,7 +840,8 @@ static void name_sheet(void) {
     bool group = S.kind == SHEET_GROUP;
     if (group) {
         sheet_title(IC_FOLDER, "Add to new folder", L.accent);
-        if (S.choose_parent) snprintf(line, sizeof line, "Move %d items into a new folder. Enter the parent folder.",
+        if (S.choose_parent) snprintf(line, sizeof line, S.count == 1 ? "Move %d item into a new folder. Enter the parent folder."
+                                                                      : "Move %d items into a new folder. Enter the parent folder.",
                                             S.count);
         else {
             u8_from_w(where, sizeof where, S.dir, -1);

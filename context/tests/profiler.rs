@@ -280,6 +280,112 @@ fn reader_reads_the_cache_write_split() {
     assert_eq!(ds.facts.thinking_tokens, 3);
 }
 
+#[test]
+fn reader_counts_broken_lines_and_reads_the_rest() {
+    let dir = tmp("broken");
+    let mut t = Trace::new("s");
+    t.call("m1", "claude-opus-5-5", 0, u0(), &[]);
+    t.raw("{\"type\":\"assistant\",\"uuid\":\"cut\",\"message\":{\"id\":\"m-cut\",");
+    t.raw("[1,2,3]");
+    t.raw("\"a string\"");
+    t.raw("{\"type\":\"assistant\",\"uuid\":\"a1\"}");
+    t.raw("{\"type\":\"assistant\",\"uuid\":\"a2\",\"message\":{\"role\":\"assistant\"}}");
+    t.raw("   \t  ");
+    t.raw("\u{0}\u{0}\u{0}");
+    // A cut line of a type that the reader does not use is not parsed, so it counts as unused, not as broken.
+    t.raw("{\"type\":\"data-flow-records\",\"data\":\"cut");
+    t.call("m2", "claude-opus-5-5", 1, u0(), &[]);
+    let mut bytes = (t.lines.join("\n") + "\n").into_bytes();
+    // A line that is not UTF-8, then a last line that the app did not finish (no line end).
+    bytes.extend_from_slice(b"{\"type\":\"user\",\"uuid\":\"b\",\"message\":{\"content\":\"\xff\xfe\"}}\n");
+    bytes.extend_from_slice(b"{\"type\":\"user\",\"uuid\":\"c\",\"mess");
+    std::fs::write(dir.join("s.jsonl"), bytes).unwrap();
+    let ds = load(&dir);
+    assert_eq!(ds.facts.bad_lines, 8);
+    assert_eq!(ds.facts.unused["data-flow-records"].0, 1);
+    assert_eq!(ds.facts.calls, 2, "the calls before and after the broken lines");
+    assert_eq!(ds.facts.lines, 4 + 9, "a line of spaces is not a line");
+    assert_eq!(ds.facts.unreadable_files, 0);
+}
+
+#[test]
+fn reader_counts_unknown_record_types() {
+    let dir = tmp("unknown");
+    let mut t = Trace::new("s");
+    t.raw("{\"type\":\"brand-new-record\",\"uuid\":\"n\"}");
+    t.raw("{\"uuid\":\"n\",\"type\":\"brand-new-record\"}");
+    t.raw("{\"uuid\":\"n2\",\"message\":{}}");
+    t.raw("{\"type\":7}");
+    t.raw("{\"type\":\"system\",\"subtype\":\"brand-new\",\"uuid\":\"s1\"}");
+    t.raw("{\"type\":\"system\",\"uuid\":\"s2\"}");
+    // Unknown blocks next to known blocks in a call, a tool result and a user message.
+    t.push(json!({"type": "assistant", "uuid": "a", "message": { "id": "m1", "model": "claude-opus-5-5", "usage": u0().json(),
+        "content": [ {"type": "brand_new_block"}, {"type": "tool_use", "id": "tu1", "name": "Bash", "input": {"command": "ls"}} ] }}));
+    t.push(json!({"type": "user", "uuid": "r", "message": { "content": [ {"type": "tool_result", "tool_use_id": "tu1",
+        "content": [ {"type": "text", "text": "ab"}, {"type": "brand_new_part", "text": "not counted"}, {"type": "image"} ]} ] }}));
+    t.push(json!({"type": "user", "uuid": "u", "message": { "content": [ {"type": "brand_new_block"} ] }}));
+    t.write_main(&dir);
+    let ds = load(&dir);
+    assert_eq!(ds.facts.bad_lines, 0);
+    assert_eq!(ds.facts.unused["brand-new-record"].0, 2, "with the type first and not first");
+    assert_eq!(ds.facts.unused["(no type)"].0, 2);
+    assert_eq!(ds.facts.unused["system/brand-new"].0, 1);
+    assert_eq!(ds.facts.unused["system/"].0, 1);
+    assert_eq!(ds.facts.duplicate_lines, 0, "lines that the reader does not use are not checked for duplicates");
+    assert_eq!(calls_of(&ds)[0].tools.len(), 1);
+    let items = &ds.threads[0].items;
+    let r = items.iter().find_map(|i| if let Item::Result(r) = i { Some(r) } else { None }).unwrap();
+    assert_eq!((r.bytes, r.images), (2, 1));
+    assert_eq!(items.iter().filter(|i| matches!(i, Item::UserText)).count(), 1);
+}
+
+#[test]
+fn a_thread_with_two_compactions() {
+    let dir = tmp("two-compactions");
+    let mut t = read_trace("s", &[("a.c", "same"), ("b.c", "other")]);
+    t.compact();
+    t.step(10, 10, U::new(300, 0, 10), "Read", read_input("a.c"), "same", false); // after the first compaction
+    t.step(11, 11, U::new(350, 0, 10), "Read", read_input("a.c"), "same", false); // again in the same segment
+    t.compact();
+    t.step(12, 12, U::new(100, 2000, 10), "Read", read_input("a.c"), "same", false); // after the second one
+    t.step(13, 13, U::new(2100, 0, 10), "Read", read_input("b.c"), "other", false); // read before the first one
+    t.write_main(&dir);
+    let ds = load(&dir);
+    assert_eq!(ds.facts.compactions, vec![("auto".to_string(), 5000, 500), ("auto".to_string(), 5000, 500)]);
+    assert_eq!(ds.threads[0].items.iter().filter(|i| matches!(i, Item::Compact)).count(), 2);
+    let d = detect_all(&dir);
+    assert_eq!(count(&d, "reread_after_compaction"), 3);
+    assert_eq!(count(&d, "duplicate_read"), 1);
+    assert_eq!(count(&d, "cache_rewrite"), 0, "a low cache read directly after a compaction is not a rewrite");
+    let report = profile(&[dir], &Options { top: 5, redact: false, ..Options::default() }, None).unwrap();
+    assert!(report.json.to_string().contains("\"compactions\""));
+}
+
+#[test]
+fn reader_reads_a_file_with_crlf_line_ends() {
+    let mut t = Trace::new("s");
+    t.raw("{\"type\":\"data-flow-records\",\"data\":\"0123456789\"}");
+    t.raw("");
+    t.step(1, 0, u0(), "Read", read_input("a.c"), "line one\nline two\n", false);
+    t.compact();
+    t.user_text("go on");
+    t.raw("{this is not json");
+    let lf = tmp("crlf-lf");
+    t.write_main(&lf);
+    let crlf = tmp("crlf-crlf");
+    std::fs::write(crlf.join("s.jsonl"), t.lines.join("\r\n") + "\r\n").unwrap();
+    let (a, b) = (load(&lf), load(&crlf));
+    assert_eq!((b.facts.lines, b.facts.bad_lines, b.facts.calls), (a.facts.lines, a.facts.bad_lines, a.facts.calls));
+    assert_eq!((b.facts.tool_results, b.facts.bad_lines, b.facts.compactions.len()), (1, 1, 1));
+    assert_eq!(b.threads[0].items.len(), a.threads[0].items.len());
+    let result = |d: &Dataset| {
+        d.threads[0].items.iter().find_map(|i| if let Item::Result(r) = i { Some((r.bytes, r.hash)) } else { None }).unwrap()
+    };
+    assert_eq!(result(&b), result(&a), "the line end of the file is not part of a result");
+    // The sizes of the lines are the sizes in the file, so each line has one more byte.
+    assert_eq!(b.facts.unused["data-flow-records"].1, a.facts.unused["data-flow-records"].1 + 1);
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // The calibration.
 

@@ -410,7 +410,9 @@ int ver_list(const wchar_t *path, VerList *out) {
     PlatChar **roots = NULL;
     int n = plat_snapshot_roots(path, volume, PLAT_PATH_MAX, &roots);
     if (!volume[0]) { memset(out, 0, sizeof *out); free_strings(roots, n); return 0; }
-    /* the test snapshots: each subfolder is one more copy of every volume */
+#ifdef CONQUEROR_DEV_TOOLS
+    /* the test snapshots: each subfolder is one more copy of every volume. A production build has no such folder, or
+     * a variable of the user could show false versions of a file. */
     wchar_t test[PLAT_PATH_MAX];
     if (plat_env_get(L"CONQUEROR_TEST_SNAPSHOTS", test, PLAT_PATH_MAX) > 0) {
         PlatDir *d = plat_dir_open(test, 0);
@@ -427,6 +429,7 @@ int ver_list(const wchar_t *path, VerList *out) {
         }
         if (d) plat_dir_close(d);
     }
+#endif
     wchar_t fh[PLAT_PATH_MAX];
     bool have_fh = fh_data_of_user(fh, PLAT_PATH_MAX);
     int r = ver_list_roots(path, volume, (const wchar_t *const *)roots, n, have_fh ? fh : NULL, out);

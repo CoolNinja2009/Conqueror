@@ -5,6 +5,7 @@
 #include "db.h"
 #include "watch.h"
 #include "recheck.h"
+#include "util.h"
 
 static void key_of(const wchar_t *rel, WatchKey *k) {
     wchar_t p[MAX_PATH * 2];
@@ -291,6 +292,20 @@ TEST(recheck_finds_and_misses) {
     recheck_stop();
 }
 
+/* A count of 1 takes the singular word. */
+TEST(labels_of_one) {
+    static const struct { int64_t pos, dur; const char *want; } c[] = {
+        { 0, 1000, "0 of 1 second" }, { 1000, 30000, "1 of 30 seconds" }, { 30000, 90000, "0 of 1 minute" },
+        { 70000, 150000, "1 of 2 minutes" }, { 1000, 0, "1 second in" }, { 61000, 0, "1 minute in" }, { 121000, 0, "2 minutes in" },
+    };
+    for (int i = 0; i < (int)countof(c); i++) {
+        WatchInfo w = { .position_ms = c[i].pos, .duration_ms = c[i].dur };
+        char label[48];
+        watch_label(&w, label, sizeof label);
+        CHECK(!strcmp(label, c[i].want));
+    }
+}
+
 int main(void) {
     fx_begin(L"watch");
     fx_dir(L"state");
@@ -309,6 +324,7 @@ int main(void) {
     RUN(clear_all_and_private);
     RUN(unfinished_for_home);
     RUN(recheck_finds_and_misses);
+    RUN(labels_of_one);
     db_close();
     watch_free();
     fx_end();

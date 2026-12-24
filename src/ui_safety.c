@@ -461,6 +461,7 @@ static void restore_admin_end(Work *w) {
     if (w->error == PLAT_ERR_CANCELLED) app_toast("The administrator step was canceled. The items stay in the " W_BIN ".");
     else if (w->error) app_toast("Couldn't start the administrator step (" W_ERR_TEXT ").", W_ERR_ARG(w->error));
     else if (n == w->n) app_toast(n == 1 ? "Restored 1 item as an administrator." : "Restored %d items as an administrator.", n);
+    else if (w->n == 1) app_toast("The item wasn't restored. It stays in the " W_BIN ".");
     else app_toast("Restored %d of %d items as an administrator. The others stay in the " W_BIN ".", n, w->n);
     if (n && w->after) w->after(w->ctx, back, n);
     free(back);
@@ -723,7 +724,8 @@ static void step(void) {
         S.job = NULL;
         S.phase = PH_IDLE;
         if (r.done == r.count) app_toast(r.done == 1 ? "Moved 1 item back to the " W_BIN : "Moved %d items back to the " W_BIN, r.done);
-        else app_toast("Moved %d of %d items back to the " W_BIN, r.done, r.count);
+        else app_toast(r.count == 1 ? "Moved %d of %d item back to the " W_BIN : "Moved %d of %d items back to the " W_BIN,
+                       r.done, r.count);
         bin_undo_free(S.bu);
         S.bu = NULL;
         if (S.view == V_BIN) load();
@@ -741,6 +743,7 @@ static void take_act(void) {
     switch (w->kind) {
     case W_PURGE:
         if (!w->failed) app_toast(w->n == 1 ? "Deleted 1 item permanently" : "Deleted %d items permanently", w->n);
+        else if (w->n == 1) app_toast("Couldn't delete the item permanently (" W_ERR_TEXT ").", W_ERR_ARG(w->error));
         else app_toast("Deleted %d of %d items permanently. The rest couldn't be deleted (" W_ERR_TEXT ").",
                        w->n - w->failed, w->n, W_ERR_ARG(w->error));
         if (S.view == V_BIN) load();
@@ -1444,6 +1447,7 @@ static void pin(const wchar_t *const *items, int n, bool keep) {
     const char *what = keep ? "Always keep on this device" : "Free up space";
     if (!failed) app_toast(done == 1 ? "%s: 1 item" : "%s: %d items", what, done);
     else if (first == 376) app_toast("%s works only for files in a cloud folder, such as OneDrive.", what);
+    else if (n == 1) app_toast("%s: the item failed (" W_ERR_TEXT ").", what, W_ERR_ARG(first));
     else app_toast("%s: %d of %d items. The rest failed (" W_ERR_TEXT ").", what, done, n, W_ERR_ARG(first));
     Tab *t = active_tab();
     if (t && done) tab_reload(t, true);
