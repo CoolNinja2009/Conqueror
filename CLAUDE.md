@@ -117,7 +117,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   Edit message, Edit author (with an optional UTC date) and Squash preserve the work tree. Ctrl+Z undoes and Ctrl+Y redoes a local edit.
 - **Safety and recovery.** The names of processes that lock a file, an elevated helper for one operation,
   the Recycle Bin, previous versions and the cloud file state.
-- **Open and Save dialogs of other apps.** An opt-in setting (Settings, "File dialogs") shows the Conqueror picker in place of the Windows dialog.
+- **Open and Save dialogs of other apps.** An opt-in setting (Settings > Startup, or in setup) shows the Conqueror picker in place of the Windows dialog.
   Without an answer from the picker, the app gets the Windows dialog. See `docs/notes/file-dialogs.md`.
 - **File picker.** Optional file and folder selection inside Conqueror. Explicit callers use `--picker open|multi|folder|save`.
 - **Default file manager.** An opt-in setting that opens folders in Conqueror in place of Explorer
@@ -233,7 +233,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `pickmsg.c`, `pickpipe.c`, `docs/notes/dialog-protocol.md` | The messages and the pipe between the dialog DLL and `Conqueror.exe --picker --pipe` (`tests/test_pickmsg.c`) |
 | `plat/win/dialogs.c` | The per-user registration of the dialog DLL, and its state for Settings |
 | `plat/win/apps/dialog_shim.c`, `cmake/dialogs.cmake`, `cmake/dialog32/` | `ConquerorDialog.dll` (64-bit and 32-bit): the proxy around the Windows dialog, with its fallback |
-| `tests/test_dialogs.c`, `tests/dialog_host.c`, `tools/test_dialogs.ps1` | The DLL without a registration, a native test app, and tests with WinForms and WPF |
+| `tests/test_dialogs.c`, `tests/dialog_host.c`, `tools/test_dialogs.ps1`, `tools/test_dialogs_browser.py` | The DLL without a registration, a native test app, tests with WinForms and WPF, and a test with Brave, Chrome or Edge |
 | `picker.c`, `picker.h`, `ui_picker.c` | Picker arguments, filters, results, subprocess client and the Bare file dialog |
 | `ui_settings.c` | The Settings panel (Ctrl+comma) |
 | `profiles.c`, `profiles.h` | The profiles: the table of settings, the rules for more than one profile (share, or the first in `profile_order`), own values, go back, the order of Home (`tests/test_profiles.c`, `docs/plans/m24-profiles.md`) |

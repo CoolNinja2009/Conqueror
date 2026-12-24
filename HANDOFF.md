@@ -9,6 +9,24 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-24, claude, The setup option for Open and Save dialogs did not change other apps
+- Owner: the Open and Save dialogs with Conqueror were on, but Brave still showed the Windows dialog.
+- Cause: the setting for other apps was never on. `HKCU\Software\Conqueror\Dialogs` was not there in the registry of the owner. The owner had chosen
+  the setup option "Conqueror file and folder picker". It wrote only `picker.enabled`, which is for the requests of Conqueror itself. The two
+  switches in Settings also had almost the same name. The DLL has no fault: Brave gets the picker when the setting is on.
+- Changed, setup (`cmake/NSIS.template.in`): the option is now "Conqueror for Open and Save dialogs" and turns on both. It is off on a new install.
+  `PreselectDialogs` keeps it chosen in an update, also a silent one, while the setting is on. If the user clears it, the setting goes off.
+- Changed, Settings > Startup (`src/ui_settings.c`): the switch for other apps is first. The other one is "Use the Conqueror picker inside Conqueror".
+- New: `tools/test_dialogs_browser.py` (Brave, Chrome or Edge on hidden desktops, with an empty profile).
+- Checked: that test passes with Brave and Edge, with the installed 0.2.0 programs: the upload of a page and Save. With the setting off, both show the
+  Windows dialog. For Edge, Save is checked up to the answer of the DLL, because Edge writes no file below `%LOCALAPPDATA%` for a page.
+- Checked: the changed parts of the setup script ran alone in 5 cases (not chosen, chosen, silent update, cleared, silent update after that), and the
+  full script compiles with dummy files.
+- Changed: the texts said "Settings > File dialogs", but there is no such page. The switches are on the page Startup, and the texts now say so.
+- Checked: a new Release build without a warning. `dialogs`, `check_plat` and `check_text` passed. The other tests did not run. Captures in Normal and
+  Liquid show the page, and a click on the switch registered the DLL.
+- Open: the installed setup program is older than this change. No new setup program was made, and the full setup did not run.
+
 ## 2026-12-24, claude, A new setup program from `master`
 - Owner: build the setup program, so that the installed Conqueror gets the tab drag correction.
 - Made: `build-tabdrag/Conqueror-0.2.0-setup.exe` (134.6 MB) with `tools/make_installer.ps1 -Build build-tabdrag`, from `master` at `3ca80d1` and
