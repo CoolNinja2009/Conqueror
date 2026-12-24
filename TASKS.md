@@ -1023,3 +1023,13 @@ is `seeds`. It is in `master` since 2026-12-23.
   a backup program, OneDrive next to a folder with seeds.
 - [ ] `[claude]` **A real setup.** An update and an uninstall with seeds, with the complete setup program and with the Linux packages.
 - [ ] `[claude]` **Later.** Recipes (a build output or a converted video), a git remote as a source, `:shrink` in rules.
+
+### Milestone 29: Fast copy engine
+
+Owner request, 2026-12-24. The plan is `docs/plans/m29-fast-copy.md`, with the measurements and the steps of each task.
+
+- [ ] `[claude]` **Missing files.** Name the files inside a folder that a copy could not read. Now the user sees only "Stopped".
+- [ ] `[claude]` **The Windows calls.** `plat_copy.h`, with tests against the result of the shell.
+- [ ] `[claude]` **The engine.** `fastcopy.c`: the scan, the choice of items and the threads.
+- [ ] `[claude]` **The engine in the jobs.** `ops.c` uses it for new items on local drives. The shell does all other items.
+- [ ] `[claude]` **Measurements and documents.** The limits are in the plan.
