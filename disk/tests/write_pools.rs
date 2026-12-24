@@ -382,6 +382,12 @@ fn a_new_raid() {
     assert_eq!(c.ask("pool_apply", json!({"pool": 1, "more": 1}))["code"], "protocol");
     assert_eq!(pc.linux.did(), Vec::<String>::new());
     each_fails(&|| Arc::new(self::pc()), &|p| mirror(p));
+    // "first" tells that nothing changed. A program that writes in more than one place can't tell it
+    for (step, check) in [("release /dev/sdb", "first"), ("wipefs --all /dev/sdb1", "later"), ("release /dev/sdc", "later")] {
+        let pc = Arc::new(self::pc());
+        *pc.linux.fails.lock().unwrap() = step.into();
+        assert_eq!(run(&pc, mirror(&pc)).1["check"], check, "{step}");
+    }
 }
 
 #[test]
@@ -760,7 +766,7 @@ fn the_state() {
     assert!(lv.len() == 2 && lv[0]["fs"] == "ext4" && lv[0]["snapshots"] == 1 && lv[1]["snapshot"] == true && lv[1]["used"] == 12.5 && lv[1]["origin"] == DATA, "{lv:?}");
     assert!(of("btrfs")[0]["label"] == "Photos" && of("btrfs")[0]["points"] == json!(["/mnt/photos", "/mnt/old"]));
     let sub = of("sub");
-    assert!(sub.len() == 3 && sub[1]["snapshot"] == true && sub[1]["points"] == json!(["/mnt/old"]) && sub[0]["path"] == "docs", "{sub:?}");
+    assert!(sub.len() == 3 && sub[1]["sub"] == 260 && sub[1]["parent"] == 5 && sub[1]["snapshot"] == true && sub[1]["points"] == json!(["/mnt/old"]) && sub[0]["path"] == "docs", "{sub:?}");
     assert_eq!(of("zpool")[0]["health"], "DEGRADED");
     assert!(end["tools"]["mdadm"] == true && end["problems"] == json!([]), "{end}");
     assert_eq!(pc.linux.did(), Vec::<String>::new());

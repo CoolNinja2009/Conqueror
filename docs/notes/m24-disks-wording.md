@@ -404,3 +404,19 @@ computers must turn it on.
 | Erase | `The erase is done` · `The erase isn't complete` · `The erase didn't finish` |
 
 A message has the name of a backup job and no other detail of the job: no path, serial number or error.
+
+## RAID and volumes (Linux)
+
+Tile in "Erase and start": `RAID and volumes`, `RAID, LVM, Btrfs, ZFS, folders`. Command: `:disks volumes`. The sheet is `src/ui_disks_pools.c`, and most texts are in `src/disk_pools.c`.
+The words: a "RAID" (not "array"), a "volume group" or "group", a "volume", a "snapshot", a "subvolume". A disk in a RAID "fails", and the RAID "copies data" to a new disk. A scrub is "Check all data".
+
+- First: `Here you see the RAIDs, volume groups, Btrfs drives and ZFS pools of this PC, and you can make and change them.`
+- Empty: `This PC has no RAID and no volume group. A RAID keeps your files on more than one disk, so one failed disk destroys nothing. A volume group makes one large space of more than one disk.`
+- Headings: `RAID` · `Volume groups (LVM)` · `Btrfs drives` · `ZFS pools` · `Drives in a folder`
+- Buttons below the list: `New RAID…` · `New volume group…` · `Open a drive in a folder…`
+- Actions: `Add a disk…` · `Mark as failed` · `Remove disk` · `New volume…` · `Make larger…` · `Make smaller…` · `New snapshot…` · `Go back to it` · `New subvolume…` · `Check all data` · `Stop the check` · `Balance…` · `Open in a folder…` · `Remove from the folder`
+- The reason why an action isn't possible is one line below the buttons, for example `The RAID needs this disk.` · `Wait until the copy is complete.` · `Only ext4 can get smaller.` · `Remove its snapshots first.`
+- The kinds of a RAID: `Each disk has all files. One good disk is enough.` · `One disk can fail. It needs three disks or more, and the space of one disk is for safety.` · `Fast, with the space of all disks, but one failed disk destroys all files.`
+- Loss of files: `All files on these disks go away:` with the list of the disks. The user enters the end of the serial number of each disk, or the name of the volume (`Enter {name} to confirm.`).
+- Go back to a snapshot: `The volume goes back to the state of this snapshot. All that changed after it goes away, and the snapshot too.`
+- After an error: `{reason} Nothing changed.` or `{reason} A part of the work is done. Look at the list to see the state now.`

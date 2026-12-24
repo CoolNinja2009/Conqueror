@@ -157,7 +157,7 @@ pub(super) fn state(sys: &dyn System, row: &dyn Fn(Value)) -> Result<(), Fail> {
         row(o);
         for s in list.iter().take(MOST) {
             let at: Vec<&String> = f.mounts.iter().filter(|m| m.1 == s.id).map(|m| &m.0).collect();
-            row(json!({"event": "row", "kind": "sub", "fs": f.uuid, "id": s.id, "parent": s.parent, "uuid": s.uuid, "path": s.path, "snapshot": s.snapshot, "read_only": fixed.iter().any(|x| x.id == s.id),
+            row(json!({"event": "row", "kind": "sub", "fs": f.uuid, "sub": s.id, "parent": s.parent, "uuid": s.uuid, "path": s.path, "snapshot": s.snapshot, "read_only": fixed.iter().any(|x| x.id == s.id),
                 "default": s.id == start, "points": at}));
         }
     }
