@@ -1,6 +1,6 @@
 /* A native app for tools/test_dialogs.ps1: it shows one Open or Save dialog of Windows in the usual way (CoCreateInstance
  * or GetOpenFileName) and prints the result.
- *   dialog_host folder|controls|legacy|legacy-save|flags <folder>  */
+ *   dialog_host folder|controls|legacy|legacy-save|flags|foreign <folder>  */
 #define COBJMACROS
 #include <windows.h>
 #include <commdlg.h>
@@ -72,6 +72,12 @@ int wmain(int argc, wchar_t **argv) {
         IFileDialogCustomize_AddPushButton(c, 6, L"Page set&up...");
     } else if (!wcscmp(mode, L"flags")) {   /* a file that does not exist is good here */
         IFileDialog_SetOptions(d, o & ~(FILEOPENDIALOGOPTIONS)FOS_FILEMUSTEXIST);
+    } else if (!wcscmp(mode, L"foreign")) {   /* the dialog DLL cannot follow this call */
+        IFileDialog2 *d2 = NULL;
+        if (SUCCEEDED(IFileDialog_QueryInterface(d, &IID_IFileDialog2, (void **)&d2))) {
+            IFileDialog2_SetNavigationRoot(d2, folder);
+            IFileDialog2_Release(d2);
+        }
     }
     hr = IFileDialog_Show(d, NULL);
     wprintf(L"%ls", hr == S_OK ? L"OK" : hr == HRESULT_FROM_WIN32(ERROR_CANCELLED) ? L"Cancel" : L"error");

@@ -322,6 +322,7 @@ void picker_pipe_frame(Tab *t) {
         m = next;
     }
     if (P.broken || P.write_broken) {   /* the app ended, or it uses the Windows dialog now */
+        plat_window_give_back(picker.req.hidden);   /* the helper can have ended before it did this */
         P.accepted = picker.done = true;
         bare_window_close();
         return;

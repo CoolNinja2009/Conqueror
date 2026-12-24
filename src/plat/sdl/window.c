@@ -63,6 +63,10 @@ bool plat_window_fullscreen(void) {
     bool on = !(SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN);
     return SDL_SetWindowFullscreen(w, on) ? on : !on;
 }
+bool plat_window_hide_other(int64_t window) { (void)window; return false; }
+int  plat_window_hidden(int64_t window) { (void)window; return 0; }
+void plat_window_give_back(int64_t window) { (void)window; }
+
 void plat_window_own(int64_t owner) {
     SDL_Window *w = sd_window();
     (void)owner;

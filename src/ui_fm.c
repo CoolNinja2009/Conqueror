@@ -20,7 +20,8 @@ static const wchar_t *launcher_path(void) {
 }
 
 static bool any_option(void) {
-    return plat_fm_option(PLAT_FM_OPT_WATCH) || plat_fm_option(PLAT_FM_OPT_TRAY) || plat_fm_option(PLAT_FM_OPT_JUMP);
+    return plat_fm_option(PLAT_FM_OPT_WATCH) || plat_fm_option(PLAT_FM_OPT_TRAY) || plat_fm_option(PLAT_FM_OPT_JUMP) ||
+           plat_dialogs_state() != PLAT_DIALOGS_OFF;
 }
 
 /* The helper reads the options again (it starts when it does not run, and stops when no option is on). The Run
@@ -150,8 +151,9 @@ void ui_dialogs_set(bool on) {
     if (!ui_dialogs_possible() && on) return;
     PlatErr e = on ? plat_dialogs_set() : plat_dialogs_undo();
     dlg_state = -1;
+    helper_refresh();   /* it catches the dialogs that the DLL does not get */
     if (e != PLAT_ERR_SUCCESS) app_toast("Couldn't change the file dialogs of other apps (error %u).", (unsigned)e);
-    else app_toast(on ? "Other apps now use Conqueror to open and save files. Start an open app again to see it."
+    else app_toast(on ? "Other apps now use Conqueror to open and save files."
                       : "Other apps use the " W_OS " dialogs again.");
 }
 

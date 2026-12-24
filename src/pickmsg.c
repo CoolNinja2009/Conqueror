@@ -135,6 +135,7 @@ PickMsg pickmsg_read(const char *text, size_t len, PickRequest *r, int64_t *id, 
             const char *mode = json_get_str(m, "mode");
             r->save = mode && !strcmp(mode, "save");
             r->owner = (int64_t)json_get_num(m, "owner", 0);
+            r->hidden = (int64_t)json_get_num(m, "hidden", 0);
             r->forget = json_get_num(m, "forget", 0) != 0;
             take(&r->default_folder, m, "default_folder");
             take(&r->app, m, "app");

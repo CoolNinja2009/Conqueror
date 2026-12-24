@@ -17,7 +17,7 @@ Each side ignores the fields and the message types that it does not know.
 
 | Type | Content |
 |---|---|
-| `open` | `v` (1), `mode` (`open` or `save`), all the fields of `state`, `default_folder`, `owner` (the window), `app` (the full path), `client` (the GUID of the app, or empty), `forget` (the app cleared its memory), `places` (paths) |
+| `open` | `v` (1), `mode` (`open` or `save`), all the fields of `state`, `default_folder`, `owner` (the window), `hidden` (the Windows dialog that the helper made transparent, or missing: when the pipe breaks, the picker shows it again), `app` (the full path), `client` (the GUID of the app, or empty), `forget` (the app cleared its memory), `places` (paths) |
 | `state` | `options` (the `FOS_` value), `title`, `ok`, `cancel`, `label`, `name`, `ext`, `index` (from 1), `types` (pairs of name and pattern), `folder`, `controls`. `name_rev`, `type_rev` and `folder_rev` grow when the app sets the value. The picker takes a value only when its number changed, so it does not lose what the user typed |
 | `answer` | `id` (of the event) and `r` |
 | `close` | The app called `Close` |

@@ -820,7 +820,7 @@ current folder in File Explorer.
 Both settings are in *Settings > Startup*, below *File dialogs*.
 
 - **Use Conqueror to open and save files in other apps** replaces the Open and Save dialogs of other apps. Setup turns
-  it on, if you do not clear the option. Apps that use the old Windows functions, and apps that run as administrator, keep the Windows dialog. See
+  it on, if you do not clear the option. Apps that run as administrator keep the Windows dialog. See
   [the list](file-dialogs.md).
 - **Use the Conqueror picker inside Conqueror** is for the requests of Conqueror itself: a folder, files for an archive,
   cover art, folder pictures and the place of a program. A saved setting has priority over the choice in setup. If the picker

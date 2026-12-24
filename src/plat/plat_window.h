@@ -26,6 +26,14 @@ bool plat_window_fullscreen(void);
  * window goes to the middle of the monitor of the pointer. The window can still be hidden. */
 void plat_window_own(int64_t owner);
 
+/* A window of another program that shows again later: the hidden Windows dialog behind the picker (win/apps/dialog_catch.c).
+ * plat_window_hide_other makes it transparent and marks it. False when Windows refuses, for example for a program that runs as
+ * administrator. plat_window_hidden: 0 no mark, 1 hidden, 2 given back. plat_window_give_back shows and enables a hidden one
+ * again, and does nothing for each other window. The window is an HWND. Linux and macOS: nothing. */
+bool plat_window_hide_other(int64_t window);
+int  plat_window_hidden(int64_t window);
+void plat_window_give_back(int64_t window);
+
 /* Hides all visible windows of this thread at once (the main window and the windows that it owns). Call it when
  * the frame loop ends: the window leaves the screen while the quit steps still run. */
 void plat_window_hide(void);

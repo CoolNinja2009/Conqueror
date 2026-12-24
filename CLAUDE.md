@@ -118,7 +118,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
 - **Safety and recovery.** The names of processes that lock a file, an elevated helper for one operation,
   the Recycle Bin, previous versions and the cloud file state.
 - **Open and Save dialogs of other apps.** A setting (Settings > Startup; setup turns it on) shows the Conqueror picker in place of the Windows dialog.
-  Without an answer from the picker, the app gets the Windows dialog. See `docs/notes/file-dialogs.md`.
+  A DLL does it in the app. The background helper catches the Windows dialogs that still open. Without an answer from the picker, the app gets the Windows dialog. See `docs/notes/file-dialogs.md`.
 - **File picker.** Optional file and folder selection inside Conqueror. Explicit callers use `--picker open|multi|folder|save`.
 - **Default file manager.** An opt-in setting that opens folders in Conqueror in place of Explorer
   (`ConquerorOpen.exe`). It is off in the app until the user sets it, the installer offers it, and one click turns it off. "Show in folder" of other apps
@@ -155,7 +155,7 @@ The full requirements are in PRODUCT_SPEC.md. The milestone order is in its "Del
 | `ConquerorPlayer.exe` | `src/play/` | Conqueror's own video player (libmpv) and the visualiser |
 | `ConquerorVLC.exe` | `src/plat/win/apps/vlc_helper.c` | The VLC playback helper (LibVLC 3.0) |
 | `ConquerorDialog.dll` | `src/plat/win/apps/dialog_shim.c` | The Open and Save dialogs of other apps (64-bit and 32-bit) |
-| `ConquerorOpen.exe` | `src/plat/win/apps/fm_helper.c`, Linux: `src/plat/linux/apps/open_helper.c` | The default file manager launcher, with the shell window for "Show in folder" |
+| `ConquerorOpen.exe` | `src/plat/win/apps/fm_helper.c`, `dialog_catch.c`, Linux: `src/plat/linux/apps/open_helper.c` | The default file manager launcher, with the shell window for "Show in folder" |
 | `ConquerorAdmin.exe` | `src/plat/win/apps/admin_helper.c` | The elevated helper for one copy, move, delete or rename, and the session of the disk manager |
 | `partmove.exe`, `ssdclone.exe` | disk-manage 0.6.6 (Rust) with our patches, through `cmake/disks.cmake` | The disk engines. Only `ConquerorAdmin.exe` starts them |
 | `ConquerorRemote.exe` | `remote/src/` (Rust) | Remote locations, the network and downloads. The only process with sockets |
@@ -233,6 +233,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `pickmsg.c`, `pickpipe.c`, `docs/notes/dialog-protocol.md` | The messages and the pipe between the dialog DLL and `Conqueror.exe --picker --pipe` (`tests/test_pickmsg.c`) |
 | `plat/win/dialogs.c` | The per-user registration of the dialog DLL, and its state for Settings |
 | `plat/win/apps/dialog_shim.c`, `cmake/dialogs.cmake`, `cmake/dialog32/` | `ConquerorDialog.dll` (64-bit and 32-bit): the proxy around the Windows dialog, with its fallback |
+| `plat/win/apps/dialog_catch.c`, `dialog_catch.h`, `dialog_wire.h` | In `ConquerorOpen.exe`: hides each Windows dialog that the DLL does not get, shows the picker and gives the answer to the dialog. `dialog_wire.h` is the pipe code of the DLL and the helper (`tools/test_dialog_catch.py`) |
 | `tests/test_dialogs.c`, `tests/dialog_host.c`, `tools/test_dialogs.ps1`, `tools/test_dialogs_browser.py`, `tools/test_setup_dialogs.py` | The DLL without a registration, a native test app, tests with WinForms and WPF, a test with Brave, Chrome or Edge, and the option of setup |
 | `picker.c`, `picker.h`, `ui_picker.c` | Picker arguments, filters, results, subprocess client and the Bare file dialog |
 | `ui_settings.c` | The Settings panel (Ctrl+comma) |
