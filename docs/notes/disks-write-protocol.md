@@ -470,7 +470,7 @@ The kinds of `steps` of the repairs: "table", "gpt_from_main", "gpt_from_backup"
    is the limit. For NTFS, the writer moves the clusters behind the new end during the copy, only in the target (`ntfs_fit.rs`). For FAT, the last used
    cluster and the smallest number of clusters of its type are the limit: the writer changes the number of sectors. exFAT, ext2, ext3 and ext4 and
    other file systems cannot become smaller than the file system is. A caller that wants a smaller ext file system uses `resize2fs` before the clone.
-8. `new_ids`: a new disk GUID (or MBR signature), new partition GUIDs, and new serial numbers of NTFS, FAT and exFAT volumes. A copy of
+8. `new_ids`: a new disk GUID (or MBR signature), new partition GUIDs, and new serial numbers of NTFS, FAT and exFAT volumes. Each target gets its own. A copy of
    a full disk gets the new values in its start files too: the BCD store, the drive letters in the hive `SYSTEM`, `fstab`, `crypttab` and the files of GRUB, systemd-boot and
    rEFInd (`disk/src/write/start.rs`). Each new value has the length of the old one. `done` gives `start_files` for each target: `changed` (a number of files) and `left` (the files
    that need new values and did not get them). Without `new_ids`, the check `same_ids` warns that both disks cannot be connected at the

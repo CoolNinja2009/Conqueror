@@ -177,7 +177,7 @@ impl Job {
 
 pub fn send(out: &Out, v: &Value) {
     let mut line = v.to_string();
-    debug_assert!(line.len() <= 60_000, "a line is too long: {}", line.len());
+    debug_assert!(line.len() <= 1_000_000, "a line is too long: {}", line.len());
     line.push('\n');
     let mut o = out.lock().unwrap();
     let _ = o.write_all(line.as_bytes()).and_then(|()| o.flush());

@@ -208,8 +208,9 @@ fn each(targets: &[Target], out: &Out, f: impl Fn(&Target) -> Result<(), Fail> +
     }
 }
 
-/// New IDs for this run. All targets get the same ones.
+/// The new IDs of one target, and its table with them. Each target has its own: Windows takes a disk offline when another one has its ID.
 struct Ids {
+    table: NewTable,
     disk: Option<[u8; 16]>,
     signature: Option<u32>,
     /// One for each job.
@@ -235,10 +236,10 @@ fn as_guid(mut g: [u8; 16]) -> [u8; 16] {
     g
 }
 
-/// Gives the new table its IDs.
-fn new_ids(sys: &dyn Sys, req: &Request, plan: &mut Plan) -> Result<Ids, Fail> {
+/// The table of one target with its IDs.
+fn new_ids(sys: &dyn Sys, req: &Request, plan: &Plan) -> Result<Ids, Fail> {
     let fresh = req.new_ids && req.op != Op::TableWrite;
-    let mut out = Ids { disk: None, signature: None, serials: vec![None; plan.jobs.len()], swaps: Swaps::default() };
+    let mut out = Ids { table: plan.table.clone(), disk: None, signature: None, serials: vec![None; plan.jobs.len()], swaps: Swaps::default() };
     if fresh {
         for (i, job) in plan.jobs.iter().enumerate() {
             if job.partition {
@@ -246,7 +247,7 @@ fn new_ids(sys: &dyn Sys, req: &Request, plan: &mut Plan) -> Result<Ids, Fail> {
             }
         }
     }
-    match &mut plan.table {
+    match &mut out.table {
         NewTable::Gpt { entries, disk_guid, change, .. } => {
             let added = if change.is_some() { entries.len().saturating_sub(1) } else { 0 };
             // an MBR disk has no GUID that the GPT of its copy can keep
@@ -284,10 +285,10 @@ fn new_ids(sys: &dyn Sys, req: &Request, plan: &mut Plan) -> Result<Ids, Fail> {
 
 /// The writes of the table of one target.
 /// `old_gpt`: the sectors of the target with a header of a GPT.
-fn stages(plan: &Plan, req: &Request, size: u64, old_gpt: &[u64]) -> Stages {
+fn stages(plan: &Plan, table: &NewTable, req: &Request, size: u64, old_gpt: &[u64]) -> Stages {
     let sector = u64::from(plan.sector);
     let size = size / sector * sector;
-    match &plan.table {
+    match table {
         NewTable::None | NewTable::Keep => Vec::new(),
         NewTable::Gpt { count, size: entry, disk_guid, entries, boot_code, change } => {
             let list = tables::Gpt::list_sectors(*count, *entry, sector);
@@ -371,12 +372,11 @@ fn copy(plan: &Plan, req: &Request, targets: &[Target], control: &Control, out: 
     Ok(hashes)
 }
 
-fn run_targets(sys: &dyn Sys, req: &Request, plan: &mut Plan, targets: &[Target], control: &Control, out: &Out) -> Result<Value, Fail> {
+fn run_targets(sys: &dyn Sys, req: &Request, plan: &Plan, targets: &[Target], control: &Control, out: &Out) -> Result<Value, Fail> {
     let start = Instant::now();
     let sector = u64::from(plan.sector);
     let whole = !req.op.one_part() && req.op != Op::TableWrite;
-    let ids = new_ids(sys, req, plan)?;
-    let plan = &*plan;
+    let ids: Vec<Ids> = targets.iter().map(|_| new_ids(sys, req, plan)).collect::<Result<_, _>>()?;
     control.go()?;
     each(targets, out, |t| {
         if req.op.one_part() {
@@ -442,6 +442,7 @@ fn run_targets(sys: &dyn Sys, req: &Request, plan: &mut Plan, targets: &[Target]
     // from here the job does not stop: the heads and the table take a moment
     let start_files: Mutex<Vec<Option<start::Done>>> = Mutex::new(targets.iter().map(|_| None).collect());
     each(targets, out, |t| {
+        let ids = &ids[t.index];
         let mut swaps = ids.swaps.clone();
         for ((job, parts), serial) in plan.jobs.iter().zip(&held).zip(&ids.serials) {
             let mut parts = parts.clone();
@@ -478,7 +479,7 @@ fn run_targets(sys: &dyn Sys, req: &Request, plan: &mut Plan, targets: &[Target]
             t.fence.flush()?;
             start_files.lock().unwrap()[t.index] = Some(done);
         }
-        let stages = stages(plan, req, t.size, &t.old_gpt);
+        let stages = stages(plan, &ids.table, req, t.size, &t.old_gpt);
         for stage in &stages {
             for (at, data) in stage {
                 t.fence.write(*at, &aligned(data))?;
@@ -542,14 +543,14 @@ fn open_targets(sys: &dyn Sys, req: &Request, plan: &Plan) -> Result<Vec<Target>
             let n = WIPE.min(size);
             permits.extend([(0, n), (size - n, n)]);
         }
-        permits.extend(stages(plan, req, t.size, &old_gpt).iter().flatten().map(|(at, data)| (*at, data.len() as u64)));
+        permits.extend(stages(plan, &plan.table, req, t.size, &old_gpt).iter().flatten().map(|(at, data)| (*at, data.len() as u64)));
         permits.retain(|p| p.0.checked_add(p.1).is_some_and(|e| e <= size));
         list.push(Target { path: t.path.clone(), index, size: t.size, old_gpt, fence: Fence::new(dev, permits), failed: Mutex::new(None) });
     }
     Ok(list)
 }
 
-pub fn apply(sys: &dyn Sys, req: &Request, mut plan: Plan, control: &Control, out: &Out) -> Result<Value, Fail> {
+pub fn apply(sys: &dyn Sys, req: &Request, plan: Plan, control: &Control, out: &Out) -> Result<Value, Fail> {
     if plan.hash(req) != req.plan {
         return Err(Fail::new("changed", "The disks or the choices changed since the plan. Make a new plan."));
     }
@@ -558,7 +559,7 @@ pub fn apply(sys: &dyn Sys, req: &Request, mut plan: Plan, control: &Control, ou
     }
     control.go()?;
     let targets = open_targets(sys, req, &plan)?;
-    run_targets(sys, req, &mut plan, &targets, control, out)
+    run_targets(sys, req, &plan, &targets, control, out)
 }
 
 /// Reads the source and the target and tells where they differ. It writes nothing.

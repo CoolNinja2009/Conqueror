@@ -417,7 +417,7 @@ function Test-Contents([string]$what, [string]$root, $list, [string[]]$folders =
 function Get-Folders([string]$root) { @([IO.Directory]::GetDirectories($root) | ForEach-Object { [IO.Path]::GetFileName($_) } | Where-Object { $_ -notin 'System Volume Information', '$RECYCLE.BIN' }) }
 # A check of the file system that changes nothing.
 function Test-Volumes([string]$when, $t) {
-    foreach ($p in @(Get-Data $t)) {
+    foreach ($p in @(Get-Data $t | Where-Object { $_.Type -ne 'Unknown' })) {      # Windows has no volume for a partition of Linux
         $v = Get-Vol $p
         if ("$($v.FileSystem)" -in '', 'RAW') { continue }
         try { Write-VolumeCache -Path $v.Path -ErrorAction Stop } catch { }
@@ -497,6 +497,7 @@ function Test-Reads($t) {
     [void](Test-Read 'the boot sector of NTFS is good, and its copy is the same' 'boot' $x $p[0] $null { param($r) $r.main -eq 'ok' -and $r.copy -eq 'same' })
     [void](Test-Read 'the boot sector of exFAT is good' 'boot' $x $p[1] $null { param($r) $r.main -eq 'ok' })
     [void](Test-Read 'sector 1 has the mark of a GPT' 'sectors' $x $null ([ordered]@{ offset = 512; length = 512 }) { param($r) $r.hex -like '4546492050415254*' })
+    try { Write-VolumeCache -Path (Get-Vol $p[0]).Path -ErrorAction Stop } catch { }      # the map reads the disk, not the memory of Windows
     [void](Test-Read 'the map of NTFS shows files' 'map' $x $p[0] @{ cells = 256 } { param($r) $r.used -gt 0 -and $r.files -gt 0 })
     [void](Test-Read 'the map of exFAT shows files' 'map' $x $p[1] @{ cells = 256 } { param($r) $r.used -gt 0 })
     [void](Test-Read 'who names the owner of two sectors' 'who' $x $null @{ ranges = @([ordered]@{ offset = 0; length = 512 }, [ordered]@{ offset = $p[0].Offset; length = 512 }) } { param($r) $r.count -ge 2 })
@@ -804,6 +805,7 @@ function Test-Engine($t) {
         Test-Volumes 'after the cluster change' $x
     }
     $last = @(Get-Data $x | Sort-Object Offset)[-1]
+    [void][IO.Directory]::CreateDirectory("$(Get-Root $y @(Get-Data $y)[0])Stage")      # the job before removed it
     if (Test-Op 'NTFS to FAT32' $x 'convert_fs' $last ([ordered]@{ fs = 'fat32'; stage = $stage; accept_loss = $true })) {
         $q = Get-At $x $last.Offset
         Test-That 'the partition has FAT32' ((Get-Vol $q).FileSystem -eq 'FAT32')

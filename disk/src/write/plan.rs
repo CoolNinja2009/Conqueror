@@ -49,6 +49,7 @@ impl Job {
     }
 }
 
+#[derive(Clone)]
 pub enum NewTable {
     /// No table: the source has none.
     None,

@@ -157,6 +157,31 @@ fn bad_blocks_of_the_source() {
     assert!(t[at as usize..at as usize + 1024].iter().all(|b| *b == 0));
 }
 
+/// Two disks with one ID can't be connected at the same time.
+#[test]
+fn each_target_has_its_own_ids() {
+    let f = fake(32);
+    f.add("second", dirt(48 * MIB), 512);
+    let ids = |name: &str| {
+        let d = f.data(name);
+        let entries = 2 * 512;
+        let mut out: Vec<Vec<u8>> = vec![d[512 + 56..512 + 72].to_vec()];
+        out.extend((0..3).map(|i| d[entries + i * 128 + 16..entries + i * 128 + 32].to_vec()));
+        // the serial number of the FAT16
+        let fat = partitions(&d, 512)[0].0 as usize;
+        out.push(d[fat + 39..fat + 43].to_vec());
+        out
+    };
+    let done = f.apply(clone_request(&f, &["target", "second"], json!({"new_ids": true})));
+    assert_eq!(done["event"], "done", "{done}");
+    let all = [ids("source"), ids("target"), ids("second")];
+    for i in 0..all[0].len() {
+        assert!(all[0][i] != all[1][i] && all[1][i] != all[2][i] && all[0][i] != all[2][i], "ID {i}: {all:?}");
+    }
+    same_files(&f, "source", "target");
+    same_files(&f, "source", "second");
+}
+
 #[test]
 fn two_targets_and_one_fails() {
     let f = fake(32);
