@@ -94,3 +94,15 @@ set_tests_properties(linux_disks PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 
 include(cmake/instant.cmake)      # ConquerorInstant and its tests
 include(cmake/seeds.cmake)        # ConquerorSeeds and its tests
+
+# No program that ships holds a folder of this computer. It reads the programs, so it comes after all of them.
+set(path_checked)
+if(TARGET ConquerorRemote)
+    list(APPEND path_checked ${remote_exe})
+endif()
+if(TARGET Ravager)
+    list(APPEND path_checked ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/ravager)
+endif()
+conqueror_source_paths_test(
+    TARGETS Conqueror ConquerorPlayer ConquerorDoc ConquerorArc ConquerorInstant ConquerorSeeds ConquerorOpen ConquerorAdmin
+    FILES ${path_checked})
