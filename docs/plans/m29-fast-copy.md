@@ -265,6 +265,9 @@ Owner request, 2026-12-24: a click on the transfer progress at the bottom right 
 - [ ] If a limit is not met, find the cause first. Do not change the limit without a note in this file.
 - [ ] Fill a USB stick with NTFS during a copy, and remove it during a second copy. The report must name the error, and no partial file can stay
   with a full name on a stick that is full. Look at the contents of the stick first, and use only a stick that the owner released for tests.
+  - Done, 2026-12-24: a different program took the space of the stick during the copy. 6 of 24 files were complete, no partial file was there,
+    and the report said "Photos\IMG_0006.jpg: there isn't enough space, and 17 more".
+  - Open: the removal of a stick during a copy. It needs a person at the PC.
 - [ ] Put the results in section 1. Update the code map in CLAUDE.md, `docs/notes/features.md`, `docs/notes/testing.md`, TASKS.md and HANDOFF.md.
 - [ ] Commit: "Copy: measurements and documents of the fast engine".
 
