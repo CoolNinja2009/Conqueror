@@ -1220,14 +1220,14 @@ uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes, const uint8_t r
     store_open();
     wd_reader_init(reader, writer_hash(disk_writer), S.dir, emit);
     PlatThread *t = plat_thread_start(worker, NULL);
-    char *b = malloc(WD_LINE_CAP);
+    char *b = malloc(WD_ASK_CAP);
     if (!t || !b) return ERROR_NOT_ENOUGH_MEMORY;
     send_ready();
     size_t n = 0;
     bool go = true, skip = false;
     while (go) {
         uint32_t got = 0;
-        if (!plat_file_read(S.in, b + n, (uint32_t)(WD_LINE_CAP - 1 - n), &got) || !got) break;
+        if (!plat_file_read(S.in, b + n, (uint32_t)(WD_ASK_CAP - 1 - n), &got) || !got) break;
         n += got;
         char *from = b, *end;
         while (go && (end = memchr(from, '\n', n - (size_t)(from - b))) != NULL) {
@@ -1242,7 +1242,7 @@ uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes, const uint8_t r
         n -= (size_t)(from - b);
         memmove(b, from, n);
         SecureZeroMemory(b + n, was - n);
-        if (n >= WD_LINE_CAP - 1) {
+        if (n >= WD_ASK_CAP - 1) {
             WdErr e = { "protocol", "The request is too long." };
             if (!skip) emit_error(0, &e);
             n = 0;
@@ -1260,7 +1260,7 @@ uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes, const uint8_t r
     plat_unlock(&S.lock);
     plat_thread_join(t, PLAT_FOREVER);
     plat_thread_free(t);
-    SecureZeroMemory(b, WD_LINE_CAP);
+    SecureZeroMemory(b, WD_ASK_CAP);
     free(b);
     plat_file_close(S.in);
     plat_file_close(S.out);

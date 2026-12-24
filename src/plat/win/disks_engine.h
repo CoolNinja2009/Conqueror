@@ -19,7 +19,8 @@
 #include "../../disks.h"        /* the words and the rules that both sides share (no system calls) */
 #include "../../json.h"
 
-#define WD_LINE_CAP 65536       /* one line of the protocol, with its end */
+#define WD_LINE_CAP (1 << 20)   /* one answer of the protocol, with its end: DISK_LINE_CAP of disks_sess.h */
+#define WD_ASK_CAP 65536        /* one request */
 #define WD_ENTRIES 256          /* the most table entries of a disk that this code changes */
 
 /* An error of the protocol: its code, and one English sentence. code NULL: no error. */

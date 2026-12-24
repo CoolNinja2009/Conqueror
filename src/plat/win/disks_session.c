@@ -19,7 +19,7 @@
 #include "../plat_sync.h"
 #include "../plat_time.h"
 
-enum { LINE_CAP = 65536 };
+enum { LINE_CAP = 1 << 20, ASK_CAP = 65536 };       /* DISK_LINE_CAP and DISK_ASK_CAP of disks_sess.h */
 
 struct PlatDiskSession {
     PlatProc *proc;
@@ -103,7 +103,7 @@ PlatDiskSession *plat_disks_session(void *owner, uint32_t *err) {
 
 bool plat_disks_send(PlatDiskSession *s, const char *line) {
     size_t n = line ? strlen(line) : 0;
-    if (!s || !n || n >= LINE_CAP - 1 || strpbrk(line, "\r\n")) return false;
+    if (!s || !n || n >= ASK_CAP - 1 || strpbrk(line, "\r\n")) return false;
     char *b = malloc(n + 1);
     if (!b) return false;
     memcpy(b, line, n);

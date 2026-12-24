@@ -19,7 +19,7 @@
 #include "../plat_vdisk.h"
 #include "disks_engine.h"
 
-enum { MOST = 16, OUT_CAP = 1 << 17 };
+enum { MOST = 16, OUT_CAP = WD_LINE_CAP + 1 };
 
 static struct {
     PlatLock lock;
@@ -88,6 +88,12 @@ static void on_line(char *line, size_t n) {
     if (!known) return;
     WdBuf b = { 0 };
     wd_put(&b, "%s", line);
+    if (last && !wd_buf_ok(&b)) {                     /* without an answer, the read would never end */
+        WdErr long_line = { "engine", "The answer is too long." };
+        answer(id, &long_line);
+        wd_buf_free(&b);
+        return;
+    }
     R.emit(&b);
 }
 
