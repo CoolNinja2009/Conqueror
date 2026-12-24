@@ -210,7 +210,7 @@ static const struct { int cmd, op; uint32_t glyph; const char *name, *line; } cm
     { UC_DISKS_PCSTART, -1, IC_PLAY, "How this PC starts", "Start order, entries, start files" },
 #ifndef _WIN32
     { UC_DISKS_VOLUMES, -1, IC_TILES, "RAID and volumes", "RAID, LVM, Btrfs, ZFS, folders" },
-#ifdef _WIN32
+#else
     { UC_DISKS_RESCUEMENU, -1, IC_DRIVE, "Rescue on this PC", "In the start menu, without a stick" },
 #endif
 };
