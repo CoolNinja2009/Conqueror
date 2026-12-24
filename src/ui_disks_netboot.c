@@ -239,7 +239,7 @@ bool dk_netboot_cmd(int cmd) {
 void dk_netboot_tiles(float w, int cols) {
     (void)cols;
     bare_row(.width = BARE_GROW, .gap = 8)
-        if (dk_tile(BARE_ID("dn_tile"), IC_PLAY, "Start PCs over the network", "The rescue system without a stick", NULL, false, w)) ui_cmd(UC_DISKS_NETBOOT, active_tab());
+        if (dk_tile(BARE_ID("dn_tile"), IC_PLAY, "Start PCs over the network", "The rescue system without a stick", "", false, w)) ui_cmd(UC_DISKS_NETBOOT, active_tab());
 }
 #else
 bool dk_netboot_open(void) { return false; }

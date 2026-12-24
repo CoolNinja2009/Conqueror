@@ -223,7 +223,7 @@ bool dk_care_cmd(int cmd);                         /* opens the sheet. False: it
 void dk_care_sheet(bool esc);
 bool dk_care_open(void);
 void dk_care_tiles(float w, int cols);
-bool dk_tile(BareId id, uint32_t glyph, const char *name, const char *line, const char *why, bool shield, float w);
+bool dk_tile(BareId id, uint32_t glyph, const char *name, const char *line, const char *why, bool shield, float w);               /* why: the reason why it is off, "" or NULL: it is on */
 void dk_care_free(void);                           /* the sheet closes, unless a format is in work */
 bool dk_care_writes(void);                         /* a format of a Dev Drive is in work */
 void dk_care_quit(void);
