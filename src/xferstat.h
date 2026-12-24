@@ -18,14 +18,18 @@ typedef struct XferStat {
     struct { double t, fraction; uint64_t bytes; } mark[48];     /* the last 12 seconds */
     int marks, at;                /* at: the place of the next one */
     double peak, left, left_at;
+    double bytes_end;             /* the time of xferstat_bytes_end, or 0 */
 } XferStat;
 
 void xferstat_begin(XferStat *s, double t);
 /* fraction: the part of the work that is done. bytes: all bytes until now, 0 when they are not known. */
 void xferstat_feed(XferStat *s, double t, double fraction, uint64_t bytes);
 
+/* All known bytes are done, but the job goes on (the shell engine does the rest). The first call counts. */
+void xferstat_bytes_end(XferStat *s);
+
 double xferstat_speed(const XferStat *s);      /* bytes in a second, in the last 2 seconds. 0 in the first half second */
-double xferstat_average(const XferStat *s);    /* since the start */
+double xferstat_average(const XferStat *s);    /* since the start, until xferstat_bytes_end */
 double xferstat_peak(const XferStat *s);       /* the highest point that the graph had until now */
 /* Seconds, or -1 when nobody can know it: in the first 2 seconds, and when nothing moves. It uses the last 10 seconds and
  * changes at most one time each second. */

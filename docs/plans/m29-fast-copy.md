@@ -60,6 +60,9 @@ The locked file shows a defect that Conqueror has now. `after` in `src/ops.c` ig
 | The first write of an item fails | The item goes to the shell. So "Try as administrator" and the other sheets work as now |
 | A file inside a folder fails | The other files continue. The folder is done, so Undo removes it, and the report names the missing files |
 | Cancel | It stops in the middle of a file, and `CopyFile2` removes that partial file. Complete files stay, as now |
+| Stop inside a folder | The folder counts as copied "only in part", so Undo removes it. The window names the files that failed before the stop |
+| Two items with one name, from two folders | The engine takes the first one, and the shell engine does the others. So the order stays certain |
+| "Skip", and the name is taken during the job | The name is examined again directly before the shell engine starts the item, and the item is skipped. Before, both engines replaced the file |
 | Which language? | C, by the decision of the owner. Rust was examined: the speed is the same |
 | Is there a setting? | No. `CONQUEROR_COPY_ENGINE=shell` selects the old engine, for support and comparisons |
 | Instant files | No change. `ui_instant.c` looks at the copy first. The fast engine gets what it leaves |

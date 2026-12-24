@@ -74,7 +74,11 @@ double xferstat_speed(const XferStat *s) {
     return time < 0.5 || s->bytes <= s->mark[k].bytes ? 0 : (double)(s->bytes - s->mark[k].bytes) / time;
 }
 
-double xferstat_average(const XferStat *s) { return s->last - s->begun < 0.05 ? 0 : (double)s->bytes / (s->last - s->begun); }
+void xferstat_bytes_end(XferStat *s) { if (!s->bytes_end) s->bytes_end = s->last; }
+double xferstat_average(const XferStat *s) {
+    double time = (s->bytes_end ? s->bytes_end : s->last) - s->begun;
+    return time < 0.05 ? 0 : (double)s->bytes / time;
+}
 double xferstat_peak(const XferStat *s) { return s->peak; }
 double xferstat_left(const XferStat *s) { return s->left; }
 

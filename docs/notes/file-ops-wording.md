@@ -80,6 +80,9 @@ The rules for all areas are in `docs/notes/product-voice.md`.
 | The shell engine does the rest | `Windows copies the other items, so their speed isn't known.` |
 | A file failed | `Couldn't copy {name}` · `Couldn't copy {name} and {n} more` |
 | Report, files inside a folder | `Copied "{name}", but {n} items inside it weren't:` |
+| After the end, the shell engine did the rest | `Windows copied the other items, so their speed isn't known.` |
+| Stop inside a folder | `Stopped. Only a part of "{name}" was copied.` · `Stopped. {n} of {n} items were copied, {n} of them only in part.` |
+| Stop after a failure, report | `{n} items couldn't be copied before you stopped:` |
 | Command, nothing runs | `Nothing is being copied or moved.` |
 
 For one selected item, show its name rather than a count in the destination review. A toast with **Undo** is shown only after the operation and its inverse have been verified; otherwise omit **Undo** and keep **Dismiss**. For permanent deletion, show the affected item names in the confirmation list, including for a folder and a multiple-item selection. Choosing **Delete permanently** after the Recycle Bin size warning opens the matching permanent delete confirmation.

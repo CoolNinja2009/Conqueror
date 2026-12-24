@@ -214,6 +214,7 @@ typedef struct Host {
     bool stop_at_first;             /* cancel at the first progress */
     int most_large;                 /* large files at the same time */
     int refuse;                     /* start gives false for this item */
+    bool first_waits;               /* start of item 0 takes some time, so the other threads go past it */
     const wchar_t *appears;         /* start makes a file with this path */
     FastStats stats;
 } Host;
@@ -221,6 +222,7 @@ typedef struct Host {
 static bool host_start(void *u, int i) {
     Host *h = u;
     plat_atomic_inc(&h->starts);
+    if (h->first_waits && !i) Sleep(80);
     if (h->appears) {
         HANDLE f = CreateFileW(h->appears, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
         DWORD n;
@@ -367,6 +369,23 @@ TEST(a_name_that_appears) {
     CHECK(f[0].end == FAST_LEFT && has(fx(L"p\\out\\folder"), "other") && h.finishes == 0);
 }
 
+/* Two items with one name, from two folders. The first one gets the name, and the second one is for the shell. */
+TEST(two_items_with_one_name) {
+    fx_dir(L"tw");
+    fx_dir(L"tw\\a");
+    fx_dir(L"tw\\b");
+    fx_dir(L"tw\\out");
+    fx_file(L"tw\\a\\x.txt", "first");
+    fx_file(L"tw\\b\\X.txt", "second");
+    fx_file(L"tw\\b\\y.txt", "y");
+    const wchar_t *what[] = { L"tw\\a\\x.txt", L"tw\\b\\X.txt", L"tw\\b\\y.txt" };
+    FastItem f[3];
+    Host h = { NO_REFUSE, .first_waits = true };
+    go(&h, f, what, 3, L"tw\\out");
+    CHECK(f[0].end == FAST_DONE && f[1].end == FAST_LEFT && f[2].end == FAST_DONE);
+    CHECK(has(fx(L"tw\\out\\x.txt"), "first") && has(fx(L"tw\\out\\y.txt"), "y"));
+}
+
 TEST(a_locked_file_inside) {
     fx_dir(L"h");
     fx_dir(L"h\\out");
@@ -428,6 +447,7 @@ int main(void) {
     RUN(copies_a_tree);
     RUN(leaves_what_it_cannot_do);
     RUN(a_name_that_appears);
+    RUN(two_items_with_one_name);
     RUN(a_locked_file_inside);
     RUN(a_quick_stop);
     CoUninitialize();

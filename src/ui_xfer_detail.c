@@ -43,6 +43,7 @@ void ui_xfer_detail_feed(OpsJob *job) {
     D.known = ops_figures(job, &D.f);
     double now = bare_time();
     xferstat_feed(&D.stat, now, D.p.fraction, D.known ? D.f.bytes : 0);
+    if (D.known && D.f.items < D.count && D.f.files == D.f.files_total) xferstat_bytes_end(&D.stat);   /* the shell has the rest */
     int busy = 0;
     bool next = now - D.shown_at >= 0.25;
     for (int i = 0; i < FASTCOPY_LANES; i++) {
@@ -262,6 +263,7 @@ void ui_xfer_detail_body(float width, bool cancelling) {
 
     if (!speed && !D.ended && all > 1) small(W_OS " does this, so the speed isn't known.", L.muted);
     if (rest) small(W_OS " copies the other items, so their speed isn't known.", L.muted);
+    if (D.ended && speed && D.p.items_done > D.f.items) small(W_OS " copied the other items, so their speed isn't known.", L.muted);
     if (D.f.failed) {
         char name[400], view[420];
         u8_from_w(name, sizeof name, D.f.failed_name, -1);

@@ -83,6 +83,18 @@ TEST(the_highest_speed_is_in_the_graph) {
     CHECK(close_to(xferstat_peak(&s), most, 0.001));
 }
 
+TEST(the_average_without_the_shell) {
+    XferStat s;
+    double bytes = 0;
+    xferstat_begin(&s, 0);
+    run(&s, 0, 4, 100 * MB, 1e12, &bytes);
+    CHECK(close_to(xferstat_average(&s), 100 * MB, 0.02));
+    xferstat_bytes_end(&s);                                        /* the shell engine has the rest, and it gives no bytes */
+    run(&s, 4, 12, 0, 1e12, &bytes);
+    xferstat_bytes_end(&s);
+    CHECK(close_to(xferstat_average(&s), 100 * MB, 0.02));
+}
+
 TEST(strange_values) {
     static float v[XFER_POINTS];
     XferStat s;
@@ -118,6 +130,7 @@ int main(void) {
     RUN(the_time_left_is_calm);
     RUN(the_graph_has_all_of_the_time);
     RUN(the_highest_speed_is_in_the_graph);
+    RUN(the_average_without_the_shell);
     RUN(strange_values);
     RUN(words);
     return TEST_EXIT();

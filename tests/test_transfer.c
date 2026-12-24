@@ -308,6 +308,69 @@ TEST(two_engines_in_one_job) {
 }
 #endif
 
+/* A name that is free at the start of the job, and taken when its item comes: Skip must not replace. */
+TEST(skip_a_name_from_the_same_job) {
+    fx_dir(L"sk");
+    fx_dir(L"sk\\a");
+    fx_dir(L"sk\\b");
+    fx_dir(L"sk\\to");
+    fx_file(L"sk\\a\\x.txt", "first");
+    fx_file(L"sk\\b\\x.txt", "second");
+    fx_file(L"sk\\b\\y.txt", "other");
+    OpsJob *j = run((const wchar_t *[]){ L"sk\\a\\x.txt", L"sk\\b\\x.txt", L"sk\\b\\y.txt" }, 3, L"sk\\to", false, OPS_SKIP);
+    OpsResult r = wait(j);
+    CHECK(r.done == 2 && r.skipped == 1 && !r.failed && !r.aborted);
+    CHECK(ops_item(j, 0, NULL, NULL, NULL) == OPS_ITEM_DONE && ops_item(j, 1, NULL, NULL, NULL) == OPS_ITEM_SKIPPED);
+    CHECK(has(L"sk\\to\\x.txt", "first") && has(L"sk\\to\\y.txt", "other"));
+    ops_free(j);
+}
+
+#ifdef _WIN32
+/* The user stops in the middle of a folder. The part that is there must be an item that Undo can remove. */
+TEST(stopping_inside_a_folder) {
+    wchar_t rel[64], first[MAX_PATH * 2], from[MAX_PATH * 2], to[MAX_PATH * 2];
+    fx_dir(L"st");
+    fx_dir(L"st\\big");
+    fx_dir(L"st\\to");
+    for (int i = 0; i < 1500; i++) { _snwprintf(rel, 64, L"st\\big\\file %04d.txt", i); fx_file(rel, "x"); }
+    fx_path(first, L"st\\to\\big\\file 0000.txt");
+    fx_path(from, L"st\\big");
+    fx_path(to, L"st\\to");
+    OpsJob *j = ops_transfer((const wchar_t *[]){ from }, (const wchar_t *[]){ to }, NULL, 1, false, OPS_KEEP_BOTH, NULL, NULL);
+    OpsResult r = { 0 };
+    while (!ops_finished(j, &r) && GetFileAttributesW(first) == INVALID_FILE_ATTRIBUTES) Sleep(0);
+    ops_cancel(j);
+    r = wait(j);
+    const wchar_t *now = NULL;
+    OpsId id = { 0 }, real;
+    CHECK(there(L"st\\to\\big") && !there(L"st\\to\\big\\file 1499.txt"));
+    CHECK(r.aborted && r.done == 1 && r.partial == 1 && !r.failed && !r.missing);
+    CHECK(ops_item(j, 0, &now, NULL, &id) == OPS_ITEM_DONE && now && ops_identity(now, &real) && ops_same(id, real));
+    ops_free(j);
+}
+
+/* A folder that only the shell engine can copy, and a file inside it as an item of its own (from search results). */
+TEST(an_item_inside_an_item) {
+    wchar_t p[MAX_PATH * 2], q[MAX_PATH * 2], cmd[MAX_PATH * 5];
+    fx_dir(L"in");
+    fx_dir(L"in\\to");
+    fx_dir(L"in\\real");
+    fx_dir(L"in\\f");
+    fx_file(L"in\\f\\x.txt", "x");
+    fx_path(p, L"in\\f\\junction");
+    fx_path(q, L"in\\real");
+    _snwprintf(cmd, countof(cmd), L"cmd /c mklink /J \"%ls\" \"%ls\" >nul", p, q);
+    CHECK(_wsystem(cmd) == 0);
+    OpsJob *j = run((const wchar_t *[]){ L"in\\f\\x.txt", L"in\\f" }, 2, L"in\\to", false, OPS_KEEP_BOTH);
+    OpsResult r = wait(j);
+    const wchar_t *now = NULL;
+    CHECK(r.done == 2 && !r.failed);
+    fx_path(p, L"in\\to\\x.txt");
+    if (fast_engine) CHECK(ops_item(j, 0, &now, NULL, NULL) == OPS_ITEM_DONE && now && !_wcsicmp(now, p));
+    ops_free(j);
+}
+#endif
+
 TEST(cancelling) {
     /* many items, cancelled at once: whatever is reported done is really there, and every original stays */
     static wchar_t names[16][64];
@@ -647,7 +710,10 @@ static void all(bool fast) {
 #ifdef _WIN32
     RUN(names_a_file_that_stays_behind);
     RUN(two_engines_in_one_job);
+    RUN(stopping_inside_a_folder);
+    RUN(an_item_inside_an_item);
 #endif
+    RUN(skip_a_name_from_the_same_job);
     RUN(cancelling);
     RUN(undo_new_folder);
     RUN(checked_move_leaves_a_replacement_in_place);
