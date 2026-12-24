@@ -50,6 +50,26 @@ TEST(the_time_left_is_calm) {
     CHECK(changes >= 5 && changes <= 10);
 }
 
+/* Windows takes the first part into memory, and then the disk gives the speed. */
+TEST(a_burst_at_the_start) {
+    XferStat s;
+    double bytes = 0;
+    xferstat_begin(&s, 0);
+    run(&s, 0, 1.5, 400 * MB, 2000 * MB, &bytes);
+    run(&s, 1.5, 5, 40 * MB, 2000 * MB, &bytes);
+    CHECK(close_to(xferstat_left(&s), (2000 * MB - bytes) / (40 * MB), 0.15));
+}
+
+/* A copy that began before this window: its first bytes are no speed. */
+TEST(a_copy_that_already_runs) {
+    XferStat s;
+    double bytes = 5000 * MB;
+    xferstat_begin_at(&s, 100, 0.5, (uint64_t)bytes);
+    run(&s, 100, 110, 100 * MB, 10000 * MB, &bytes);
+    CHECK(close_to(xferstat_average(&s), 100 * MB, 0.02) && close_to(xferstat_peak(&s), 100 * MB, 0.03) && close_to(xferstat_speed(&s), 100 * MB, 0.02));
+    CHECK(close_to(xferstat_left(&s), 40, 0.05));
+}
+
 TEST(the_graph_has_all_of_the_time) {
     static float v[XFER_POINTS];
     XferStat s;
@@ -81,6 +101,19 @@ TEST(the_highest_speed_is_in_the_graph) {
     CHECK(most > 500 * MB && close_to(xferstat_peak(&s), most, 0.001));
     run(&s, 12, 400, 50 * MB, 1e12, &bytes);                       /* the points of the graph are longer now */
     CHECK(close_to(xferstat_peak(&s), most, 0.001));
+}
+
+/* A slow source gives its bytes in large parts. No part of the graph shows more than the speed over some time. */
+TEST(bytes_in_lumps) {
+    static float v[XFER_POINTS];
+    XferStat s;
+    float most = 0;
+    xferstat_begin(&s, 0);
+    for (int i = 1; i <= 300; i++) {                               /* 4 MB each 0.8 seconds: 5 MB in a second */
+        xferstat_feed(&s, i * 0.1, i / 1000.0, (uint64_t)(i / 8) * 4000000);
+        for (int k = 0, n = xferstat_graph(&s, v); k < n; k++) if (v[k] > most) most = v[k];
+    }
+    CHECK(most < 12 * MB && xferstat_peak(&s) > 4 * MB && xferstat_peak(&s) < 12 * MB);
 }
 
 TEST(the_average_without_the_shell) {
@@ -128,8 +161,11 @@ int main(void) {
     RUN(a_steady_copy);
     RUN(it_follows_a_change);
     RUN(the_time_left_is_calm);
+    RUN(a_burst_at_the_start);
+    RUN(a_copy_that_already_runs);
     RUN(the_graph_has_all_of_the_time);
     RUN(the_highest_speed_is_in_the_graph);
+    RUN(bytes_in_lumps);
     RUN(the_average_without_the_shell);
     RUN(strange_values);
     RUN(words);

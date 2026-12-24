@@ -74,7 +74,7 @@ The rules for all areas are in `docs/notes/product-voice.md`.
 | Time left, not known | `Working out the time left` (at the start) · `The time left isn't known yet` · `Stopping` |
 | End | `Done at about {time}` (from 1 minute) |
 | Graph | `Speed` · `Average {speed}` · under the mouse: `{speed} at {time}` |
-| Figures | `Speed now` · `Highest speed` · `Copied` · `Files` · `Selected items` · `Time so far`. After the end: `Average speed` and `Time taken` |
+| Figures | `Speed now` · `Highest speed` · `Copied` · `Files` · `Selected items` · `Time so far`. After the end: `Average speed` and `Time taken`. `Selected items` is `{n} of {n}`, and only `{n}` for a copy that is ready at once |
 | Files | `Copying now` |
 | The shell engine does all of it | `Windows does this, so the speed isn't known.` |
 | The shell engine does the rest | `Windows copies the other items, so their speed isn't known.` |

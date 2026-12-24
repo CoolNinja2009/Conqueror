@@ -218,6 +218,17 @@ TEST(folder_is_ready_at_once) {
     InstantStatus st = until(id, INSTANT_COPYING, 10000);
     CHECK(st.state == INSTANT_COPYING);
     CHECK(there(L"out\\trip\\none") && there(L"out\\trip\\empty.txt"));
+    /* the files that the helper copies now, for the window */
+    FastFile now[FASTCOPY_LANES];
+    int busy = 0;
+    for (uint64_t end = plat_ticks_ms() + 3000; !busy && plat_ticks_ms() < end; plat_sleep(10))
+        if (instant_now(state, id, now))
+            for (int i = 0; i < FASTCOPY_LANES; i++)
+                if (now[i].busy) { busy++; CHECK(now[i].name[0] && !wcschr(now[i].name, PLAT_SEP) && now[i].size && now[i].done <= now[i].size); }
+    CHECK(busy > 0);
+    InstantItems items;
+    CHECK(instant_items(state, id, &items) && plat_time_now() - items.begun < 60ull * PLAT_FILETIME_PER_SECOND);
+    instant_items_free(&items);
     CHECK(waits(L"out\\trip\\day 1\\raw\\last.bin"));
     PlatStat ps;
     fx_path(p, L"out\\trip\\day 1\\clip.mp4");
@@ -230,6 +241,10 @@ TEST(folder_is_ready_at_once) {
     CHECK(instant_status(state, id, &st) && !instant_ended(st.state));
     CHECK(ended_as(id, INSTANT_DONE));
     serve_end(&s, false);
+    busy = 0;
+    CHECK(instant_now(state, id, now));
+    for (int i = 0; i < FASTCOPY_LANES; i++) busy += now[i].busy;
+    CHECK(!busy);
     CHECK(made(L"out\\trip\\a.jpg", 1, 300 * KB + 17));
     CHECK(made(L"out\\trip\\b.txt", 2, 5));
     CHECK(made(L"out\\trip\\empty.txt", 0, 0));

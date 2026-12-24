@@ -8,7 +8,9 @@
  * A job goes on when Conqueror closes. The next Conqueror shows it again. */
 #include "app.h"
 #include "ui_seeds.h"
+#include "ui_xfer_detail.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,6 +42,8 @@ typedef struct Job {
     bool ready, stopping, undo;
     uint32_t tab, undo_mark;
     double started, asked, over;        /* over: when another window's job ended */
+    bool told;                          /* a toast told the end */
+    XferView view;                      /* the details */
 } Job;
 
 static struct {
@@ -158,6 +162,7 @@ static Job *job_add(uint64_t id) {
 
 static void job_remove(Job *j) {
     instant_items_free(&j->items);
+    sg_free(&j->view.cv);
     int k = (int)(j - I.job);
     memmove(j, j + 1, sizeof *j * (size_t)(I.n - k - 1));
     I.n--;
@@ -179,6 +184,7 @@ int ui_instant_answer(void) {
             j->ours = true;
             j->tab = S.tab;
             j->undo_mark = ui_undo_mark();
+            ui_xfer_detail_follow(j->id);
             launch(j);
         } else instant_launch(I.exe, I.state);
         I.next = 0;
@@ -229,6 +235,7 @@ static bool job_ended(Job *j) {
         else app_toast(st.files_total == 1 ? "Stopped. %u of %u file was copied." : "Stopped. %u of %u files were copied.",
                        st.files, st.files_total);
         if (undo && !j->undo) ui_undo_toast();
+        j->told = !j->undo;
         return true;
     }
     if (!undo) return true;                                          /* the user deleted the result in the meantime */
@@ -238,8 +245,40 @@ static bool job_ended(Job *j) {
     else if (st.failed) app_toast("Copied %s to %s, but couldn't read %u files, such as \"%s\".", j->title, j->dest, st.failed, failed);
     else if (j->slow) app_toast("Copied %s to %s. You can remove %s.", j->title, j->dest, j->place);
     else app_toast("Copied %s to %s", j->title, j->dest);
+    j->told = true;
     ui_undo_toast();
     return true;
+}
+
+static double part_of(const InstantStatus *s) {
+    if (s->total) return (double)s->bytes / (double)s->total;
+    return s->files_total ? (double)s->files / s->files_total : 0;
+}
+
+static double seconds_since(uint64_t when) {
+    uint64_t now = plat_time_now();
+    return now > when ? (double)(now - when) / PLAT_FILETIME_PER_SECOND : 0;
+}
+
+static void view_feed(Job *j) {
+    const InstantStatus *s = &j->st;
+    XferView *v = &j->view;
+    double age = fmin(seconds_since(s->when), 2);
+    if (!v->known) {                                                 /* the first figures */
+        if (j->ours) ui_xfer_view_begin(v, bare_time() - j->started, 0, 0);
+        else {
+            ui_xfer_view_begin(v, age, part_of(s), s->bytes);
+            v->before = seconds_since(j->items.begun) - age;
+        }
+        v->known = v->at_once = true;
+        v->count = j->items.n;
+    }
+    v->f = (FastFigures){ .counted = true, .items = v->count, .bytes = s->bytes, .bytes_total = s->total, .files = s->files,
+                          .files_total = s->files_total, .failed = s->failed };
+    wcsncpy(v->f.failed_name, s->failed_name, countof(v->f.failed_name) - 1);
+    instant_now(I.state, j->id, v->f.now);
+    v->p.items_done = v->count;
+    ui_xfer_view_feed(v, part_of(s), age);
 }
 
 void ui_instant_update(void) {
@@ -258,13 +297,13 @@ void ui_instant_update(void) {
         Job *j = &I.job[i];
         InstantStatus st;
         bool have = instant_status(I.state, j->id, &st);
-        if (have) j->st = st;
+        if (have) { j->st = st; view_feed(j); }
         double wait = bare_time() - (j->asked ? j->asked : j->started);
         /* The helper writes its state all the time. When it is silent, start it again: a second one ends at once. */
         bool silent = have ? plat_time_now() > j->st.when + 5 * PLAT_FILETIME_PER_SECOND : bare_time() - j->started > 1.5;
         if (!(have && instant_ended(j->st.state)) && silent && (!j->asked || wait > 5.0)) {
             uint64_t one;
-            if (!have && !instant_jobs(I.state, &one, 1)) { job_remove(j); i--; continue; }
+            if (!have && !instant_jobs(I.state, &one, 1)) { ui_xfer_detail_gone(j->id, &j->view, NULL); job_remove(j); i--; continue; }
             launch(j);
         }
         if (!have) continue;
@@ -272,7 +311,11 @@ void ui_instant_update(void) {
             j->ready = true;
             if (j->ours) select_first(j);
         }
-        if (instant_ended(j->st.state) && job_ended(j)) { job_remove(j); i--; }
+        if (instant_ended(j->st.state) && job_ended(j)) {
+            ui_xfer_detail_gone(j->id, &j->view, j->told ? app.toast : NULL);
+            job_remove(j);
+            i--;
+        }
     }
 }
 
@@ -343,16 +386,28 @@ bool ui_instant_covers(const wchar_t *dir) {
 
 /* ---- the panel ----------------------------------------------------------------------------------------------------------------- */
 
-bool ui_instant_panel_wanted(void) {
-    for (int i = 0; i < I.n; i++)
-        if (!instant_ended(I.job[i].st.state) && (I.job[i].ready || bare_time() - I.job[i].started > 0.6)) return true;
-    return false;
+static bool has_card(const Job *j) { return !instant_ended(j->st.state) && (j->ready || bare_time() - j->started > 0.6); }
+
+int ui_instant_panel_cards(void) {
+    int n = 0;
+    for (int i = 0; i < I.n; i++) n += has_card(&I.job[i]);
+    return n < SHOWN ? n : SHOWN;
+}
+bool ui_instant_panel_wanted(void) { return ui_instant_panel_cards() > 0; }
+
+bool ui_instant_details(void) {
+    int shown = 0, last = -1;
+    for (int i = 0; i < I.n && shown < SHOWN; i++) if (has_card(&I.job[i])) { shown++; last = i; }
+    if (last >= 0) ui_xfer_detail_toggle(I.job[last].id);
+    return last >= 0;
 }
 
-static void card(Job *j, int k) {
-    char title[NAME_MAX_U8 + 64], sub[NAME_MAX_U8 + 160], done[32], total[32], pct[16];
+static void card(Job *j, int k, float room) {
+    char title[NAME_MAX_U8 + 64], sub[NAME_MAX_U8 + 160], done[32], total[32];
     const InstantStatus *s = &j->st;
-    float part = s->total ? (float)((double)s->bytes / (double)s->total) : 0;
+    double part = part_of(s);
+    bool open = ui_xfer_detail_open(j->id);
+    float width = open ? ui_xfer_detail_width(true) : 380, inner = width - 32;
     fmt_size(done, sizeof done, s->bytes);
     fmt_size(total, sizeof total, s->total);
     const char *place = j->place[0] ? j->place : "the drive";
@@ -366,19 +421,14 @@ static void card(Job *j, int k) {
     else if (!j->ready) snprintf(sub, sizeof sub, "To %s", j->dest);
     else if (j->slow) snprintf(sub, sizeof sub, "%s of %s copied. Keep %s connected.", done, total, place);
     else snprintf(sub, sizeof sub, "%s of %s copied. Keep the originals.", done, total);
-    bare_column(.id = BARE_IDI("instant_card", k), .width = 380, .padding = 16, .gap = 9, .radius = L.liquid ? 20.0f : 8.0f,
+    bare_column(.id = BARE_IDI("instant_card", k), .width = width, .padding = 16, .gap = open ? 13.0f : 9.0f, .radius = L.liquid ? 20.0f : 8.0f,
                 .a11y = { .role = BARE_ROLE_GROUP, .label = title },
                 .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
                 .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
-        bare_text(title, .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.text, .nowrap = true, .ellipsis = true,
-                  .shadow = L.text_shadow);
-        bare_text(sub, .font = app.font, .size = 12.5f, .color = warn ? L.danger : L.muted, .shadow = L.text_shadow);
-        snprintf(pct, sizeof pct, "%d%%", (int)(part * 100));
-        bare_row(.width = BARE_GROW, .height = 4, .radius = 2, .color = L.hairline,
-                 .a11y = { .role = BARE_ROLE_PROGRESS, .label = title, .value = pct, .now = part * 100, .max = 100 }) {
-            bare_box(.width = 348.0f * part, .height = 4, .radius = 2, .color = L.accent, .animate = L.fast);
-        }
-        bare_row(.width = BARE_GROW, .justify = BARE_END) {
+        ui_xfer_detail_head(j->id, title, sub, warn, part, inner);
+        if (open) ui_xfer_detail_body(&j->view, inner, room, j->stopping);
+        bare_row(.width = BARE_GROW, .align = BARE_CENTER, .justify = open ? BARE_END : BARE_SPACE_BETWEEN) {
+            if (!open) ui_xfer_detail_line(&j->view, part);
             if (ui_button(BARE_IDI("instant_stop", k), 0, j->stopping ? "Stopping" : "Stop", !j->stopping, false).clicked) {
                 j->stopping = true;
                 instant_stop(I.state, j->id);
@@ -387,11 +437,8 @@ static void card(Job *j, int k) {
     }
 }
 
-void ui_instant_panel(void) {
-    int shown = 0;
-    for (int i = 0; i < I.n && shown < SHOWN; i++) {
-        Job *j = &I.job[i];
-        if (instant_ended(j->st.state) || (!j->ready && bare_time() - j->started <= 0.6)) continue;
-        card(j, shown++);
-    }
+void ui_instant_panel(float room, float small_card) {
+    int shown = 0, cards = ui_instant_panel_cards();
+    for (int i = 0; i < I.n && shown < SHOWN; i++)
+        if (has_card(&I.job[i])) card(&I.job[i], shown++, room - small_card * (float)(cards - 1));
 }

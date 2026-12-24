@@ -11,7 +11,7 @@
 typedef struct XferStat {
     double begun, last;           /* seconds */
     double fraction;              /* 0 to 1 */
-    uint64_t bytes;
+    uint64_t bytes, bytes_begun;
     double step;                  /* the seconds of one point. It doubles when the points are full, so all of the time fits */
     double sum[XFER_POINTS];      /* the bytes of each point */
     int points;
@@ -22,6 +22,8 @@ typedef struct XferStat {
 } XferStat;
 
 void xferstat_begin(XferStat *s, double t);
+/* A job that already has a part of its work and its bytes. They are not a part of the speed. */
+void xferstat_begin_at(XferStat *s, double t, double fraction, uint64_t bytes);
 /* fraction: the part of the work that is done. bytes: all bytes until now, 0 when they are not known. */
 void xferstat_feed(XferStat *s, double t, double fraction, uint64_t bytes);
 

@@ -51,6 +51,20 @@ int fastcopy_lanes(int from_seeks, int to_seeks) {
     return from_seeks == 0 && to_seeks >= 0 ? FASTCOPY_LANES : 1;
 }
 
+void fastcopy_rows(FastFile rows[FASTCOPY_LANES], const FastFile now[FASTCOPY_LANES]) {
+    FastFile next[FASTCOPY_LANES] = { 0 };
+    bool has_row[FASTCOPY_LANES] = { 0 };
+    for (int r = 0; r < FASTCOPY_LANES; r++)
+        for (int i = 0; rows[r].busy && !next[r].busy && i < FASTCOPY_LANES; i++)
+            if (now[i].busy && !has_row[i] && now[i].size == rows[r].size && !wcscmp(now[i].name, rows[r].name)) { next[r] = now[i]; has_row[i] = true; }
+    for (int i = 0, r = 0; i < FASTCOPY_LANES; i++) {
+        if (!now[i].busy || has_row[i]) continue;
+        while (next[r].busy) r++;
+        next[r] = now[i];
+    }
+    memcpy(rows, next, sizeof next);
+}
+
 void fastcopy_stats(FastStats *s, FastFigures *out) {
     plat_lock(&s->lock);
     *out = s->f;

@@ -45,6 +45,8 @@ typedef struct FastFigures {
 } FastFigures;
 typedef struct FastStats { PlatLock lock; FastFigures f; } FastStats;   /* zeroed: ready */
 void fastcopy_stats(FastStats *s, FastFigures *out);
+/* The rows of a window. A file keeps its row, and a new one takes the first free row. */
+void fastcopy_rows(FastFile rows[FASTCOPY_LANES], const FastFile now[FASTCOPY_LANES]);
 
 /* The callbacks come from the threads of the engine. start and finish can come at the same time for different items. */
 typedef struct FastHost {
