@@ -32,6 +32,7 @@ pub mod media;
 mod mkext4;
 mod mkfat;
 pub mod pc_start;
+pub mod rescue_menu;
 mod start_entries;
 mod win_start;
 pub mod ntfs_fit;

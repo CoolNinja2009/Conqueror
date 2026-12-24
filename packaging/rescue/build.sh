@@ -14,14 +14,22 @@ cp -r "$here/Containerfile.root" "$here/Containerfile.tools" "$here/rootfs" "$wo
 cp "$deb" "$work/context/conqueror.deb"
 # Builds without -t and tags after: "build -t" of an image that is in the cache copies it through /var/tmp.
 image() {
-    $PODMAN build --iidfile "$work/iid" -f "$work/context/$2" "$work/context"
+    $PODMAN build ${CQR_BASE:+--build-arg BASE="$CQR_BASE"} --iidfile "$work/iid" -f "$work/context/$2" "$work/context"
     $PODMAN tag "$(cat "$work/iid")" "$1"
 }
 image conqueror-rescue-tools Containerfile.tools
-image conqueror-rescue-root Containerfile.root
-rm "$work/iid"
 $PODMAN rm -f conqueror-rescue-export > /dev/null 2>&1 || true
-$PODMAN create --name conqueror-rescue-export localhost/conqueror-rescue-root /bin/true > /dev/null
+if [ -z "$CQR_SMALL" ]; then
+    image conqueror-rescue-root Containerfile.root
+    $PODMAN create --name conqueror-rescue-export localhost/conqueror-rescue-root /bin/true > /dev/null
+else
+    # CQR_SMALL: little free space. The steps of Containerfile.root run in one container, with no image and no copy of a layer,
+    # and the downloaded packages stay in RAM. Without --no-hosts and --no-hostname, podman mounts its own files over two of ours.
+    sh "$here/steps.sh" "$work/context/Containerfile.root" > "$work/context/steps.sh"
+    $PODMAN run --name conqueror-rescue-export --no-hosts --no-hostname --tmpfs /var/cache/apt/archives:size=2g \
+        -v "$work/context:/ctx:ro" "${CQR_BASE:-docker.io/library/debian:trixie-slim}" sh -e /ctx/steps.sh
+fi
+rm -f "$work/iid"
 tools() { $PODMAN run --rm -i --network=none -v "$work/out:/out" -v "$here:/rescue:ro" localhost/conqueror-rescue-tools "$@"; }
 echo "== squashfs"
 $PODMAN export conqueror-rescue-export | tools sqfstar -comp zstd -Xcompression-level 19 -b 1M -no-progress /out/filesystem.squashfs

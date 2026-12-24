@@ -149,6 +149,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   Tools also changes the type, name, marks and serial number of a partition (`:disks part`, `:disks serial`), changes a primary partition of an MBR disk to a logical one and back (`:disks logical`), formats large drives with FAT32 (`:disks fat32`), gives one or more disks a new
   layout (`:disks layout`) or removes all partitions (`:disks clear`). Its group Care has TRIM, offline and read-only, a drive in a folder, noise and power, and the stop of the motor.
   Repair damage (`:disks fix`) repairs a partition table, a boot sector or a file table from the copy on the same disk, and takes a repair back. Start check (`:disks starts`) tells if a PC can start from a disk.
+  Rescue system on this PC (`:disks rescuemenu`, Windows) puts the system of a rescue stick on a partition and into the start menu. The rescue system connects network folders and loads drivers from the stick.
   How this PC starts (`:disks pcstart`) changes the start entries of UEFI and makes new start files for Windows.
   Start PCs over the network (`:disks netboot`, Windows): PCs start the rescue system from this PC without a stick, and get one disk image after the user enters their code.
   `:disks move|split|merge|cluster|convertfs|convert` change partitions and keep their files, and `:disks repair` corrects a file system.
@@ -365,6 +366,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_disks_media.c` | The group "Erase and start" on the page Tools: an erase with its certificate, and a stick that starts a PC. It draws what the user chooses; the sheet and its steps are in `ui_clone.c` |
 | `disk_found.c`, `disk_found.h` | The model of the recovery: the list of found files (filter, order, marks), lost partitions, the request and the end of a rescue (`tests/test_disk_found.c`) |
 | `pc_start.c`, `pc_start.h`, `ui_disks_start.c` | "How this PC starts": the start entries of UEFI (order, start once, on and off, name, add, remove, restore) and new start files for a Windows (`tests/test_pc_start.c`), and its sheet |
+| `ui_disks_bootmenu.c`, `disk/src/write/rescue_menu.rs` | "Rescue system on this PC" (`:disks rescuemenu`): the system of a rescue stick on the partition CQRESCUE, its start entry and the removal (`disk/tests/write_rescue_menu.rs`) |
 | `wipe.c`, `wipe.h`, `ui_disks_wipe.c` | The erase of files and of free space (`ConquerorDisk copy`): the request, the plan, the end (`tests/test_wipe.c`), and its sheet |
 | `ui_disks_recover.c` | The group "Recover" on the page Tools: the rescue of a damaged disk with its map and card, and the search for lost partitions and files with a preview |
 | `disks_queue.c`, `disks_queue.h`, `ui_disks_list.c` | The list of planned changes of a disk: the states, the order, the check of the real disk before each change; its sheet and its run (`tests/test_disks_queue.c`) |
@@ -632,7 +634,7 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 | `plat/linux/apps/admin_helper.c` | `ConquerorAdmin` for Linux, which `pkexec` starts |
 | `tests/posix/`, `tools/linux/test_source.py` | The Win32 calls of the test fixtures, `test_linux.c`, `test_fileops.c` (killed copies, full disk), and the path separators in tests |
 | `packaging/linux/` | The Linux packages: `all.sh` (all of them), the containers (`Containerfile*`: old glibc, arm64, Alpine), `rust.sh`, `build.sh`, `helpers.sh` (programs of other projects), `package.sh`, `PKGBUILD`, the desktop files |
-| `packaging/rescue/` | The rescue stick (feature 196): `build.sh` makes a raw image from the `.deb`, `rootfs/` is the system, `test.sh` starts it in qemu. See its README.md |
+| `packaging/rescue/` | The rescue stick (feature 196): `build.sh` makes a raw image from the `.deb`, `rootfs/` is the system (also `rescue-share`, `rescue-drivers`, `rescue-net`), `make-base.sh` the base, `test.sh` and `test-pc.sh` start it in qemu, `test-scripts.sh` tests the scripts. See its README.md |
 | `tools/linux/test_a11y.sh` | A test that reads and uses the window as a screen reader (AT-SPI). The bridge is `src/backend/atspi_linux.c` in Bare |
 | `tests/test_names.c` | Unusual file names through each part, on both systems |
 | `tools/linux/test_distros.sh` | Installs the packages in a container of each system, makes a capture and removes them |

@@ -446,3 +446,21 @@ The words: a "RAID" (not "array"), a "volume group" or "group", a "volume", a "s
 - Loss of files: `All files on these disks go away: {disk}, {disk}.` The user enters the end of the serial number of each disk, or the name of the volume (`Enter {name} to confirm.`).
 - Go back to a snapshot: `The volume goes back to the state of this snapshot. All that changed after it goes away, and the snapshot too.`
 - After an error: `{reason} Nothing changed.` or `{reason} A part of the work is done. Look at the list to see the state now.`
+## Rescue system on this PC
+
+The code is `src/ui_disks_bootmenu.c`. The texts of the checks come from `disk/src/write/rescue_menu.rs`.
+
+| Use | Not | Meaning |
+| --- | --- | --- |
+| rescue system | live system, recovery environment | The small system of the rescue stick |
+| rescue stick | recovery drive, boot stick | A USB stick with the rescue system |
+| start menu (of the PC) | boot menu | The list of systems that the PC can start |
+| partition CQRESCUE | rescue partition | The FAT32 partition of the PC that gets the system |
+
+| Where | Text |
+| --- | --- |
+| Command and title | `Rescue system on this PC` · tile: `Rescue on this PC`, `In the start menu, without a stick` |
+| Buttons | `Select drive…` · `Continue` · `Add` · `Remove` · `Remove from this PC` · `Done` |
+| Check box | `Start it one time at the next restart` |
+| BitLocker, in the first step | `Does drive C: have BitLocker? Keep its recovery key at hand. The rescue system needs it to open C:, and Windows can ask for it after a change of the start menu.` |
+| Name of the start entry | `Conqueror rescue` |

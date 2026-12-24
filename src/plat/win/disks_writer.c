@@ -420,11 +420,32 @@ static bool entry_change(const JsonNode *c) {
     return true;
 }
 
+/* `rescue_menu` (disk/src/write/rescue_menu.rs): the rescue system on this PC. No target disk: the writer finds the partitions. */
+static int parse_rescue(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
+    static const char *const known[] = { "op", "action", "source", "once", "undo" };
+    const char *action = json_get_str(a, "action"), *source = json_get_str(a, "source"), *undo = json_get_str(a, "undo");
+    const JsonNode *once = json_get(a, "once");
+    bool add = action && !strcmp(action, "add");
+    p->image = p->change = true;
+    if (!only(a, known, 5, e)) return -1;
+    if (!add && (!action || strcmp(action, "remove") || json_get(a, "source") || once)) { wd_fail(e, "protocol", "The request for the rescue system isn't valid."); return -1; }
+    if (!undo || !full_path(undo) || (add && (!source || !full_path(source))) || (once && once->type != JSON_TRUE && once->type != JSON_FALSE)) { wd_fail(e, "protocol", "The request for the rescue system isn't valid."); return -1; }
+    wd_put(rest, ",\"action\":\"%s\",\"undo\":", add ? "add" : "remove");
+    wd_str(rest, undo, 32768);
+    if (add) {
+        wd_put(rest, ",\"source\":");
+        wd_str(rest, source, 32768);
+        wd_put(rest, ",\"once\":%s", once && once->type == JSON_TRUE ? "true" : "false");
+    }
+    return 1;
+}
+
 /* `start_entries` and `win_start` (disk/src/write/pc_start.rs): no partition changes, so there is no source. 0: another operation. -1: *e. */
 static int parse_start(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
     static const char *const entries[] = { "op", "change", "restore", "undo" }, *const files[] = { "op", "targets", "number", "start", "windows", "firmware", "undo" };
     const char *op = json_get_str(a, "op"), *undo = json_get_str(a, "undo");
     bool win = op && !strcmp(op, "win_start");
+    if (op && !strcmp(op, "rescue_menu")) return parse_rescue(a, p, rest, e);
     if (!op || (!win && strcmp(op, "start_entries"))) return 0;
     p->image = p->change = true;
     if (!only(a, win ? files : entries, win ? 7 : 4, e)) return -1;

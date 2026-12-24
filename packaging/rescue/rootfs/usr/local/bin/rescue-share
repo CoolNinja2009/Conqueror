@@ -1,0 +1,71 @@
+#!/bin/sh
+# Network folders of the rescue system: Windows shares (SMB), NFS and SSH, below /media. This script never reads a password:
+# mount.cifs and ssh ask for it themselves, so it is in no file and in no list of processes.
+# RESCUE_AS names the program that gives root rights, and RESCUE_MEDIA the folder for the mounts (the test sets both).
+as=${RESCUE_AS-pkexec}
+media=${RESCUE_MEDIA:-/media}
+
+say() { printf '%s\n' "$*"; }
+# ask <question>: the answer in $a
+ask() { printf '%s ' "$1"; read -r a || exit 0; }
+# Only these characters: no option (a first "-"), no comma (mount options), no space, no quote.
+host_ok() { case $1 in ''|-*|*[!A-Za-z0-9._-]*) return 1 ;; esac; }
+name_ok() { case $1 in ''|-*|.*|*[!A-Za-z0-9._\$-]*) return 1 ;; esac; }
+user_ok() { case $1 in -*|*[!A-Za-z0-9._@\\-]*) return 1 ;; esac; }
+path_ok() { case $1 in *[!A-Za-z0-9._/\ -]*) return 1 ;; esac; }
+
+# folder <name>: a new empty folder below $media, in $dir
+folder() {
+    dir=$media/$1 n=2
+    while [ -e "$dir" ]; do dir=$media/$1-$n; n=$((n + 1)); done
+    $as mkdir -p "$dir"
+}
+done_or_remove() {
+    if [ "$1" = 0 ]; then say "" "The folder is in $dir. Open it in Conqueror."
+    else $as rmdir "$dir" 2> /dev/null; say "" "The folder could not be connected. Is the network on? (Network in the menu)"; fi
+}
+
+smb() {
+    ask "Name or address of the PC:"; host=$a; host_ok "$host" || { say "That name is not valid."; return; }
+    ask "Name of the shared folder:"; share=$a; name_ok "$share" || { say "That name is not valid."; return; }
+    ask "User name (empty: guest):"; user=$a; user_ok "$user" || { say "That user name is not valid."; return; }
+    options=uid=1000,gid=1000,nosuid,nodev
+    if [ -n "$user" ]; then options=$options,username=$user; else options=$options,guest; fi
+    folder "$share"
+    $as mount -t cifs "//$host/$share" "$dir" -o "$options"
+    done_or_remove $?
+}
+nfs() {
+    ask "Name or address of the server:"; host=$a; host_ok "$host" || { say "That name is not valid."; return; }
+    ask "Exported folder, for example /srv/data:"; path=$a
+    case $path in /*) path_ok "$path" || path= ;; *) path= ;; esac
+    [ -n "$path" ] || { say "That folder is not valid."; return; }
+    base=${path%/}; base=${base##*/}; name_ok "$base" || base=$host
+    folder "$base"
+    $as mount -t nfs -o nosuid,nodev "$host:$path" "$dir"
+    done_or_remove $?
+}
+ssh_folder() {
+    ask "Name or address of the server:"; host=$a; host_ok "$host" || { say "That name is not valid."; return; }
+    ask "User name:"; user=$a; { [ -n "$user" ] && user_ok "$user"; } || { say "That user name is not valid."; return; }
+    ask "Folder on the server (empty: home):"; path=$a; path_ok "$path" || { say "That folder is not valid."; return; }
+    folder "$host"
+    $as sshfs "$user@$host:$path" "$dir" -o allow_other,default_permissions,uid=1000,gid=1000,nosuid,nodev
+    done_or_remove $?
+}
+disconnect() {
+    ask "Name of the folder below $media:"; name=$a; name_ok "$name" || { say "That name is not valid."; return; }
+    if $as umount "$media/$name"; then $as rmdir "$media/$name"; say "Disconnected."; else say "The folder is in use, or it is not connected."; fi
+}
+
+while :; do
+    printf '\nNetwork folder\n\n  1  Windows share (SMB)\n  2  NFS\n  3  SSH\n  4  Disconnect a folder\n  5  Close\n\n'
+    ask "Type a number and press Enter:"
+    case $a in
+    1) smb ;;
+    2) nfs ;;
+    3) ssh_folder ;;
+    4) disconnect ;;
+    5) exit 0 ;;
+    esac
+done

@@ -146,6 +146,14 @@ bool dk_pools_runs(void);
 void dk_pools_sheet(bool esc);
 void dk_pools_frame(void);
 void dk_pools_quit(void);
+/* ---- ui_disks_bootmenu.c: the rescue system in the start menu of this PC (Windows) ---- */
+
+bool dk_rmenu_cmd(int cmd);                        /* false: another command */
+bool dk_rmenu_open(void);
+bool dk_rmenu_runs(void);
+void dk_rmenu_sheet(bool esc);
+void dk_rmenu_frame(void);
+void dk_rmenu_quit(void);
 
 /* ---- ui_disks_wipe.c ---- */
 

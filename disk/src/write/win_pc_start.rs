@@ -10,6 +10,7 @@ use crate::job::Fail;
 use crate::sys::wide;
 use crate::uefi::Vars;
 use crate::write::pc_start::{self, Host, Mounted, Place, Volume, WinHost};
+use crate::write::rescue_menu::RescueHost;
 
 impl Host for Windows {
     fn vars(&self) -> Result<Box<dyn Vars>, Fail> {
@@ -103,5 +104,21 @@ impl WinHost for Windows {
     }
     fn bcdedit(&self) -> PathBuf {
         system32("bcdedit.exe")
+    }
+    fn rescue(&self) -> Option<&dyn RescueHost> {
+        Some(self)
+    }
+}
+
+impl RescueHost for Windows {
+    fn disks(&self) -> Vec<String> {
+        (0..MOST_DISKS).map(|n| format!("\\\\.\\PhysicalDrive{n}")).collect()
+    }
+    fn label(&self, volume: &Volume) -> String {
+        let root = wide(&volume.root);
+        let mut name = [0u16; 64];
+        // SAFETY: the text ends with 0, and the buffer has the length that the call gets. The other values are not asked for.
+        let ok = unsafe { GetVolumeInformationW(root.as_ptr(), name.as_mut_ptr(), name.len() as u32, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), 0) };
+        if ok == 0 { String::new() } else { text(&name) }
     }
 }

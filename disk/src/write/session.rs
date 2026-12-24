@@ -469,7 +469,7 @@ fn make_plan(host: &dyn Host, args: Option<&Value>, control: &Control, out: &Out
         if op == "start_entries" {
             return plan_entries(host, a);
         }
-        if op == "win_start" {
+        if op == "win_start" || op == "rescue_menu" {
             return Err(Fail::unsupported("Only Windows makes the start files of Windows."));
         }
         if let Some((scope, known)) = change_of(a, op) {

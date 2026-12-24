@@ -561,3 +561,21 @@ There are no snapshots on Linux. A mounted partition of the source fails the che
 A build with the cargo feature `devtools` (CMake: only with `CONQUEROR_DEV_TOOLS`) accepts a path to a usual file as a disk, with `sector` from
 the request, only when the program has no administrator rights. The model of such a disk is "file" and its serial number is the file name. The
 tests of the engine use disks in memory that fail, lie or lose writes (`disk/tests/write_common/`).
+
+## `rescue_menu`: the rescue system in the start menu of the PC (Windows, feature 232)
+
+No `source` disk and no `targets`: the writer finds the partitions itself. The code is `disk/src/write/rescue_menu.rs`.
+
+Request: `{"v":1,"do":"plan"|"apply","op":"rescue_menu","action":"add"|"remove","source":"<root of a rescue stick>","once":true|false,
+"undo":"<file for the old start values>","plan":"<hash>"}`. `source` and `once` belong only to `add`.
+
+- The system goes to an empty FAT32 partition with the name `CQRESCUE` on a GPT disk, which the user makes. The signed GRUB reads no
+  NTFS with Secure Boot, so the files can't be on the drive of Windows. The EFI system partition and Windows do not change.
+- `add` writes the sign file `ConquerorRescue.txt`, then copies `EFI\BOOT`, `live\` and `LICENSES.txt`, then writes `boot\grub\grub.cfg`.
+  It reads each copy back. Then it adds a start entry at the end of the order, and with `once` sets `BootNext`.
+- A failed step removes the new files. The start order does not change before all files are there.
+- `remove` works only on a partition that has the sign file, so it never deletes from a rescue stick. It takes the entry out of the
+  order, removes the entry, then removes only the files that Conqueror made, and the sign file last.
+- Failed checks: `arch`, `present`, `partition`, `twin`, `source`, `space`, `current`, `damaged`, `copy`. Warnings: `letter`,
+  `secureboot`. Errors: `unsupported` (BIOS mode, not Windows), `changed`.
+- The done event has `added`, `number`, `once`, `warning`, `undo`, or `removed`, `stayed`, `left`.

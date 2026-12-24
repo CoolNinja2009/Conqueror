@@ -109,18 +109,18 @@ pub(super) fn parse(o: &Map<String, Value>) -> Result<Wanted, Fail> {
 }
 
 /// One write of a variable. None removes it.
-type Write1 = (String, Option<Var>);
+pub(super) type Write1 = (String, Option<Var>);
 
-struct Made {
-    writes: Vec<Write1>,
-    checks: Checks,
+pub(super) struct Made {
+    pub(super) writes: Vec<Write1>,
+    pub(super) checks: Checks,
 }
 
 /// A variable with new data. It keeps the attributes that it has.
 fn with(s: &Snapshot, name: &str, data: Vec<u8>) -> Var {
     Var { attributes: s.vars.get(name).map_or(ATTRIBUTES, |v| v.attributes), data }
 }
-fn order_write(s: &Snapshot, order: &[u16]) -> Write1 {
+pub(super) fn order_write(s: &Snapshot, order: &[u16]) -> Write1 {
     let data: Vec<u8> = order.iter().flat_map(|n| n.to_le_bytes()).collect();
     // a variable without data is no variable
     ("BootOrder".into(), (!data.is_empty()).then(|| with(s, "BootOrder", data)))
@@ -131,7 +131,7 @@ fn is_active(s: &Snapshot, n: u16) -> bool {
 }
 
 /// What the change writes, in its sequence.
-fn make(host: &dyn Host, s: &Snapshot, change: &Change, made: &mut Made) -> Result<(), Fail> {
+pub(super) fn make(host: &dyn Host, s: &Snapshot, change: &Change, made: &mut Made) -> Result<(), Fail> {
     let order = s.order();
     let checks = &mut made.checks;
     if order.is_none() && !matches!(change, Change::Next(_) | Change::Rename(..)) {
@@ -263,7 +263,7 @@ fn can_save(name: &str) -> bool {
 }
 
 /// The text of the file for the way back: all start variables, and the ones that the change makes.
-fn saved(s: &Snapshot, writes: &[Write1]) -> Vec<u8> {
+pub(super) fn saved(s: &Snapshot, writes: &[Write1]) -> Vec<u8> {
     let variables: Vec<Value> = s.vars.iter().filter(|(n, _)| can_save(n)).map(|(n, v)| json!({"name": n, "attributes": v.attributes, "data": hex(&v.data)})).collect();
     let made: Vec<Value> = writes
         .iter()
@@ -410,7 +410,7 @@ pub(super) fn plan_json(host: &dyn Host, w: &Wanted) -> Result<Value, Fail> {
 }
 
 /// The file with the old values. It never takes the place of a file that is there.
-fn save(path: &str, data: &[u8]) -> Result<(), Fail> {
+pub(super) fn save(path: &str, data: &[u8]) -> Result<(), Fail> {
     let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| Fail::new("io", format!("The file for the old values can't be made. Nothing changed: {e}")))?;
     f.write_all(data).and_then(|()| f.sync_all()).map_err(|e| Fail::new("io", format!("The file for the old values can't be written. Nothing changed: {e}")))
 }
