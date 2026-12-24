@@ -229,6 +229,10 @@ fn adds_and_removes_and_windows_stays_first() {
     assert_eq!(std::fs::read(pc.at("esp/EFI/ConquerorRescue/shimx64.efi")).unwrap(), b"BOOTX64.EFI");
     assert_eq!(std::fs::read(pc.at("c/ConquerorRescue/live/initrd.img")).unwrap(), b"initrd.img");
     let cfg = std::fs::read_to_string(pc.at("esp/boot/grub/grub.cfg")).unwrap();
+    // for packaging/rescue/test-pc.sh: a start of this file in a virtual machine
+    if let Ok(out) = std::env::var("CQR_CFG_OUT") {
+        std::fs::write(out, &cfg).unwrap();
+    }
     assert!(cfg.contains("cqr.dir=/ConquerorRescue") && cfg.contains(&format!("conqueror-rescue-{ID}")), "{cfg}");
     assert!(std::fs::read_to_string(pc.at("log")).unwrap().contains("ConquerorRescue"), "icacls got the folder");
     assert!(pc.at("undo.json").is_file());

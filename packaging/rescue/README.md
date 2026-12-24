@@ -80,6 +80,9 @@ A disk changes only when the user tells Conqueror to change it.
 
 ## Test
 
+`sh packaging/rescue/test-pc.sh <image> <grub.cfg> <output folder>` tests the start from `C:\ConquerorRescue` in qemu: see the first lines
+of the script.
+
 `sh packaging/rescue/test-scripts.sh` tests the scripts for network folders and drivers without a container.
 
 `sh packaging/rescue/test.sh <image> <output folder> [secureboot] [uefi] [bios]` starts a copy of the image in qemu in a container. It
