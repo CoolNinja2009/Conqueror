@@ -37,6 +37,7 @@ Set-DryParts $windows @($c, $m)
 
 # ---- Windows ----
 function Get-Disk { param($Number, $ErrorAction) $script:dryDisks | Where-Object { $_.there -and ($null -eq $Number -or $_.Number -eq $Number) } }
+function Set-Disk { param($Path, $IsOffline, $ErrorAction) foreach ($d in $script:dryDisks) { if ($d.Path -eq $Path) { $d.IsOffline = $IsOffline } } }
 function Update-Disk { param($Number, $Path, $ErrorAction) }
 function Get-Partition {
     [CmdletBinding()] param($DiskNumber, $DriveLetter)
@@ -93,7 +94,7 @@ function Test-DryRef($ref) {
     $d = Get-DryDisk $ref
     if (-not $d) { return $false }
     $r = Get-DiskRef $d
-    $r.size -eq $ref.size -and $r.serial -eq $ref.serial -and $r.model -eq $ref.model -and $r.style -eq $ref.style -and "$($r.guid)" -eq "$($ref.guid)"
+    $r.size -eq $ref.size -and $r.serial -eq $ref.serial -and $r.model -eq $ref.model -and $ref.style -in $r.style, 'other' -and "$($r.guid)" -eq "$($ref.guid)"
 }
 function Get-DryAnswers($o) {
     $e = if ($o.req -eq 'read') { Get-DryRead $o } elseif ($o.req -eq 'read_stop') { @{ event = 'stopped' } } elseif ($o.req -eq 'plan') { Get-DryPlan $o } elseif ($o.req -eq 'apply') { Invoke-DryPlan $o } else { New-DryError 'protocol' }

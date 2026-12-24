@@ -248,7 +248,9 @@ function New-WritePlan([string]$op, $source, $targets, $values, $sourceRef, $tar
     if ($sourceRef) { $a.source = [ordered]@{ disk = $sourceRef } }
     elseif ($source -and $source.image) { $a.source = $source }
     elseif ($source) { $a.source = [ordered]@{ disk = (Get-DiskRef (Get-Target $source)) } }
-    $a.targets = if ($targetRefs) { @($targetRefs) } else { @(foreach ($t in @($targets)) { Get-DiskRef (Get-Target $t) }) }
+    # a list with one member stays a list only with a direct assignment
+    $refs = @(if ($targetRefs) { $targetRefs } else { foreach ($t in @($targets)) { Get-DiskRef (Get-Target $t) } })
+    $a.targets = $refs
     if ($values) { foreach ($k in $values.Keys) { $a[$k] = $values[$k] } }
     Invoke-Read 'write_plan' $null $null $a 300
 }
@@ -1112,8 +1114,23 @@ function Test-Dynamic($t) {
     try { if ($DryRun) { Set-DryAttached $x $true } else { Invoke-Diskpart @("select vdisk file=`"$($x.file)`"", 'attach vdisk', 'convert dynamic') } } catch { Add-Note 'a dynamic disk' "Windows did not make one: $_"; if (-not @(Get-Disk | Where-Object { $_.Location -eq $x.file }).Count) { Set-Attached $x $true }; return }
     if (-not $DryRun) { Start-Sleep 3 }
     [void](Test-Read 'the table shows a dynamic disk' 'table' $x $null $null { param($r) $DryRun -or @($r.rows | Where-Object { "$($_.type_name)" -like '*dynamic*' }).Count -ge 1 })
-    if (Test-Write 'the dynamic disk becomes a basic one' 'to_basic' $null $x ([ordered]@{ style = 'gpt'; undo = "$Run\dynamic2.undo" })) {
+    # the writer wants the disk offline, as in Disk Management
+    Set-Disk -Path (Get-Target $x).Path -IsOffline $true -ErrorAction Stop
+    $v = [ordered]@{ style = 'gpt'; undo = "$Run\dynamic2.undo" }
+    foreach ($style in 'other', 'gpt') {                         # the helper calls the table of a dynamic disk "other"
+        $ref = Get-DiskRef (Get-Target $x)
+        $ref.style = $style
+        $w = New-WritePlan 'to_basic' $null $null $v $null $ref
+        if ($w.event -eq 'done') { break }
+    }
+    Test-That 'the plan for the dynamic disk' ($w.event -eq 'done' -and $w.can_apply) (Get-Text $w)
+    if ($w.event -ne 'done' -or -not $w.can_apply) { return }
+    [void](Get-Target $x)
+    $e = Invoke-Read 'write_apply' $null $null ([ordered]@{ write = [int]$w.write }) 300
+    Test-That 'the dynamic disk becomes a basic one' ($e.event -eq 'done') (Get-Text $e)
+    if ($e.event -eq 'done') {
         Set-Attached $x $false; Set-Attached $x $true            # the driver of dynamic disks forgets the disk
+        if ((Get-Target $x).IsOffline) { Set-Disk -Path (Get-Target $x).Path -IsOffline $false -ErrorAction Stop }
         $q = @(Get-Data $x)
         Test-That 'one basic partition is there' ($q.Count -eq 1 -and $q[0].Type -eq 'Basic') "$($q.Count) $($q.Type)"
         if ($q.Count -eq 1) { Test-Files 'the files are correct on the basic disk' (Get-Root $x $q[0]) $files; Test-Volumes 'the basic disk' $x }
