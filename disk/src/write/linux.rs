@@ -414,7 +414,9 @@ impl super::pc_start::Host for Linux {
         let Some((part, ..)) = partitions(disk).into_iter().find(|p| p.1 == start) else { return Ok(None) };
         let dev = fs::read_to_string(format!("/sys/class/block/{part}/dev"))?;
         let info = fs::read_to_string("/proc/self/mountinfo")?;
-        Ok(mount_of(&info, dev.trim(), &part))
+        // another file system can be mounted over the same folder, and the path leads to that one
+        let seen = |point: &str| fs::metadata(point).ok().map(|m| std::os::unix::fs::MetadataExt::dev(&m)).map(|d| format!("{}:{}", (d >> 8 & 0xFFF) | (d >> 32 & !0xFFF), (d & 0xFF) | (d >> 12 & !0xFF)));
+        Ok(mount_of(&info, dev.trim(), &part, &seen))
     }
     fn vars(&self) -> Result<Box<dyn crate::uefi::Vars>, Fail> {
         crate::uefi_sys::system()
@@ -432,8 +434,9 @@ impl super::pc_start::Host for Linux {
     }
 }
 
-/// The mount point of a whole file system (not of a folder in it) of the device `major:minor` or `/dev/<part>`.
-fn mount_of(info: &str, dev: &str, part: &str) -> Option<String> {
+/// The mount point of a whole file system (not of a folder in it) of the device `major:minor` or `/dev/<part>`. `seen`: the device number that
+/// the path of a mount point has now.
+fn mount_of(info: &str, dev: &str, part: &str, seen: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let plain = |s: &str| s.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\");
     let source = format!("/dev/{part}");
     info.lines().find_map(|l| {
@@ -444,7 +447,7 @@ fn mount_of(info: &str, dev: &str, part: &str) -> Option<String> {
         let point = h.next()?;
         // ntfs-3g shows another device number: its source is the partition
         let mine = number == dev || tail.split(' ').nth(1) == Some(source.as_str());
-        (mine && root == "/").then(|| plain(point))
+        (mine && root == "/").then(|| plain(point)).filter(|p| seen(p).as_deref() == Some(number))
     })
 }
 
@@ -453,9 +456,13 @@ mod tests {
     #[test]
     fn the_mount_point_of_a_partition() {
         let info = "36 25 8:3 / /mnt/My\\040Disk rw - ntfs3 /dev/sda3 rw\n37 25 8:3 /sub /mnt/part rw - ntfs3 /dev/sda3 rw\n38 25 0:44 / /mnt/b rw - fuseblk /dev/sdb1 rw\n";
-        assert_eq!(super::mount_of(info, "8:3", "sda3").as_deref(), Some("/mnt/My Disk"));
-        assert_eq!(super::mount_of(info, "8:17", "sdb1").as_deref(), Some("/mnt/b"));
-        assert_eq!(super::mount_of(info, "8:4", "sda4"), None);
+        let seen = |p: &str| Some(if p == "/mnt/b" { "0:44" } else { "8:3" }.to_string());
+        assert_eq!(super::mount_of(info, "8:3", "sda3", &seen).as_deref(), Some("/mnt/My Disk"));
+        assert_eq!(super::mount_of(info, "8:17", "sdb1", &seen).as_deref(), Some("/mnt/b"));
+        assert_eq!(super::mount_of(info, "8:4", "sda4", &seen), None);
+        // another disk is mounted over the folder: a write there goes to the wrong Windows
+        let other = |_: &str| Some("8:33".to_string());
+        assert_eq!(super::mount_of(info, "8:3", "sda3", &other), None);
     }
     use super::*;
 

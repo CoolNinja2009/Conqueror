@@ -128,7 +128,7 @@ pub fn parse(v: &Value) -> Result<Option<Request>, Fail> {
         Some("start_entries") => (Op::StartEntries, &["change", "restore", "undo"]),
         Some("win_start") => (Op::WinStart, &["windows", "firmware", "targets", "number", "start", "undo"]),
         Some("rescue_menu") => (Op::RescueMenu, &["action", "source", "once", "undo"]),
-        Some("newpc") => (Op::NewPc, &["targets", "number", "start", "drivers", "undo"]),
+        Some("newpc") => (Op::NewPc, &["targets", "number", "start", "drivers", "undo", "restore", "work"]),
         Some("win_usb") => (Op::WinUsb, &["targets", "file", "index"]),
         _ => return Ok(None),
     };

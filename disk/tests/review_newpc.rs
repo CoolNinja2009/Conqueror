@@ -12,7 +12,7 @@ use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex};
 
 use conqueror_disk::dev::Dev;
-use conqueror_disk::hive::{self, Hive};
+use conqueror_disk::hive::Hive;
 use conqueror_disk::job::{Fail, Out};
 use conqueror_disk::uefi;
 use conqueror_disk::write::dev::{Facts, Mount, Sys, WriteDev};
@@ -250,9 +250,9 @@ fn refused(p: &Value) -> Vec<&str> {
     list.iter().filter(|c| c["status"] == "fail").map(|c| c["id"].as_str().unwrap()).collect()
 }
 
-/// The place of the `vk` cell of the first value with this name.
-fn value_cell(d: &[u8], name: &str) -> usize {
-    let at = d.windows(name.len()).position(|w| w == name.as_bytes()).unwrap() - 20;
+/// The place of the `vk` cell of a value with this name: `skip` values with the name are before it.
+fn value_cell(d: &[u8], name: &str, skip: usize) -> usize {
+    let at = d.windows(name.len()).enumerate().filter(|(_, w)| *w == name.as_bytes()).nth(skip).unwrap().0 - 20;
     assert_eq!(&d[at..at + 2], b"vk");
     at
 }
@@ -318,14 +318,16 @@ fn a_value_that_points_to_a_key_does_not_harm_the_key() {
             assert_eq!(r.get("ControlSet001\\Services\\other0001", "Start"), Some(3), "{name}");
         }
     };
-    // a value that goes away has its data in the cell of the root key
+    // a value that goes away has its data in the cell of the root key. It is the last one that the program removes, in
+    // ControlSet002\Services\storahci\StartOverride: the program does not read the root key after it.
     let mut d = good.clone();
-    let v = value_cell(&d, "a long name of a value");
+    let v = value_cell(&d, "a long name of a value", 3);
     d[v + 8..v + 12].copy_from_slice(top);
     intact(d, "gone");
-    // a DWORD with its data in the cell of the root key. Windows keeps four bytes in the value itself.
+    // the Start of ControlSet002\Services\stornvme (706 values are before it) has its data in the cell of the root key. Windows keeps four
+    // bytes in the value itself.
     let mut d = good.clone();
-    let v = value_cell(&d, "Start\0\0\0");
+    let v = value_cell(&d, "Start\0\0\0", 706);
     d[v + 4..v + 8].copy_from_slice(&4u32.to_le_bytes());
     d[v + 8..v + 12].copy_from_slice(top);
     intact(d, "number");

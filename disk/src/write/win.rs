@@ -117,18 +117,19 @@ fn volume_of_file(file: &str) -> Option<String> {
     ok.then(|| text(&name).trim_end_matches('\\').to_string())
 }
 
-/// A page file that Windows uses gives ERROR_SHARING_VIOLATION (32) here.
-fn exists(path: &str) -> bool {
+/// The running system has this file open. Its page file gives ERROR_SHARING_VIOLATION (32) here. The page file of a Windows that doesn't run
+/// opens as each other file: a restored Windows has one too, and its disk is not the disk of the running system.
+fn in_use(path: &str) -> bool {
     let w = wide(path);
     // SAFETY: `w` ends with 0.
     let found = unsafe { GetFileAttributesW(w.as_ptr()) } != INVALID_FILE_ATTRIBUTES;
-    found || io::Error::last_os_error().raw_os_error() == Some(32)
+    if found { std::fs::File::open(path).is_err() } else { io::Error::last_os_error().raw_os_error() == Some(32) }
 }
 
 /// Windows, its page file or its hibernation file is on this volume.
 fn of_the_system(v: &Volume, drive: &str) -> bool {
     v.mounts.iter().any(|m| {
-        m.trim_end_matches('\\').eq_ignore_ascii_case(drive) || ["pagefile.sys", "swapfile.sys", "hiberfil.sys"].iter().any(|f| exists(&format!("{m}{f}")))
+        m.trim_end_matches('\\').eq_ignore_ascii_case(drive) || ["pagefile.sys", "swapfile.sys", "hiberfil.sys"].iter().any(|f| in_use(&format!("{m}{f}")))
     })
 }
 
@@ -367,6 +368,27 @@ mod tests {
         for bad in ["\\\\.\\PhysicalDrive", "\\\\.\\PhysicalDrive-1", "\\\\.\\C:", "C:\\a.img", "\\\\.\\PhysicalDrive1\\x", "\\\\.\\PhysicalDrive99999"] {
             assert!(disk_number(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_page_file_of_a_windows_that_does_not_run_is_not_the_running_system() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("cq-review-page-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let v = Volume { path: String::new(), name: String::new(), mounts: vec![format!("{}\\", dir.display())], extents: Vec::new() };
+        let of = |v: &Volume| of_the_system(v, "C:");
+        assert!(!of(&v));
+        for f in ["pagefile.sys", "swapfile.sys", "hiberfil.sys"] {
+            let file = dir.join(f);
+            std::fs::write(&file, "old").unwrap();
+            assert!(!of(&v), "{f}");
+            // the kernel gives nobody else a page file that it uses
+            let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+            assert!(of(&v), "{f}");
+            drop(held);
+            std::fs::remove_file(&file).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
