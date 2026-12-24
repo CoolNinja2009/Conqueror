@@ -17,6 +17,8 @@ typedef struct NewPcAsk {
     char undo[2300];             /* the new file for the copy of the old registry */
 } NewPcAsk;
 
+/* This partition of this disk is the one that the user chose. Two disks can have the same partitions, for example a clone and its source. */
+bool newpc_chosen(const NewPcAsk *a, const DiskInfo *d, const DiskPartInfo *p);
 bool newpc_wrong(const NewPcAsk *a, char *why, size_t cap);
 char *newpc_json(const NewPcAsk *a);                                                   /* malloc */
 /* false: it can't run, and out tells why. true: out has what changes, one on each line */

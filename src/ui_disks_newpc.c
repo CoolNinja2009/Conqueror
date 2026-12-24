@@ -129,7 +129,7 @@ static void form_step(void) {
             char t[200], name[200];
             disk_part_title(p, name, sizeof name);
             disk_title(d, t, sizeof t);
-            if (dk_choice(BARE_IDI("np_win", (uint32_t)i), IC_DRIVE, name, t, S.a.disk && S.a.part == p->number && S.a.start == p->start, true)) {
+            if (dk_choice(BARE_IDI("np_win", (uint32_t)i), IC_DRIVE, name, t, newpc_chosen(&S.a, d, p), true)) {
                 DiskInfo *copy = disk_info_copy(d);
                 if (copy) { disk_info_free(S.a.disk); S.a.disk = copy; S.a.part = p->number; S.a.start = p->start; S.error[0] = 0; }
             }
@@ -178,6 +178,11 @@ static void sheet(bool esc) {
         } else if (now == N_CHECK || now == N_RUN) dk_tank(0, now == N_CHECK ? "Checking" : "Preparing Windows", "", "");
         else if (now == N_FORM) form_step();
         else if (now == N_SURE) {
+            char disk[200] = "", part[200] = "", which[440];
+            if (S.a.disk) disk_title(S.a.disk, disk, sizeof disk);
+            for (int i = 0; S.a.disk && i < S.a.disk->n_parts; i++) if (S.a.disk->parts[i].number == S.a.part) disk_part_title(&S.a.disk->parts[i], part, sizeof part);
+            snprintf(which, sizeof which, "%s, %s", part, disk);
+            para(which, L.text);
             para("These changes go into the Windows drive. Your files and apps stay as they are.", L.text);
             if (S.note[0]) lines(S.note, L.text);
             if (S.a.drivers[0]) para("Then Windows adds the drivers from the folder.", L.text);
