@@ -411,9 +411,10 @@ static void task_end_say(Job *j, bool good, const char *code, const char *say, c
     done(ctx, good, c, t, o);
     disk_read_free(r);                 /* o is a part of it */
 }
+static Job *task_job(void);
 bool dk_image_task(const ImageAsk *a, DkImageDone done, void *ctx) {
     char file[2300], title[260], args[400];
-    if (!image_ask_target(a, file, sizeof file)) return false;
+    if (task_job() || !image_ask_target(a, file, sizeof file)) return false;     /* one at a time: its progress and its stop */
     snprintf(title, sizeof title, "%.200s%s", a->name, image_format_end[a->format]);
     Job *j = job_new(W_MAKE, title, file);
     if (!j) return false;

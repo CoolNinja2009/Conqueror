@@ -427,7 +427,7 @@ Command `:disks remoteimage`. Button on the page Images: `Remote location`. In t
 
 ## Start the copy in a virtual PC
 
-Command `:disks trial`. After a clone: `Try it in a virtual PC…`.
+Command `:disks trial`. Tile on the page Tools: `Try a copy`, `Does a copied disk start?`. After a clone: `Try it in a virtual PC…`.
 
 - Title: `Start the copy in a virtual PC`. Fields: `Disk with the copy` · `Folder for the temporary file`. Buttons: `Make the file and start` · `Stop` · `Hide`.
 - `It needs up to {size}. The folder has {size} free.` · `The folder is on the disk with the copy. Choose a folder on another disk.` · `This PC runs from this disk. Choose the disk with the copy.` · `This needs VirtualBox, and it isn't on this PC.`

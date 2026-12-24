@@ -43,12 +43,23 @@ static bool sha_of(const void *data, size_t n, char out[65]) {
     return out[0] != 0;
 }
 
+/* "NUL", "com1.img": Windows opens a device in place of a file with such a name. */
+static bool device(const char *s) {
+    char w[5] = "";
+    size_t n = strcspn(s, ".");
+    while (n && s[n - 1] == ' ') n--;
+    if (n < 3 || n > 4) return false;
+    for (size_t i = 0; i < n; i++) w[i] = (char)(s[i] >= 'a' && s[i] <= 'z' ? s[i] - 32 : s[i]);
+    if (n == 3) return !strcmp(w, "CON") || !strcmp(w, "PRN") || !strcmp(w, "AUX") || !strcmp(w, "NUL");
+    return (!strncmp(w, "COM", 3) || !strncmp(w, "LPT", 3)) && w[3] >= '0' && w[3] <= '9';
+}
 /* A name from another computer must stay in the folder that the user chose. */
 static bool name_ok(const char *s) {
     size_t n = strlen(s);
     if (!n || n > 240 || s[n - 1] == '.' || s[n - 1] == ' ' || !strcmp(s, INDEX)) return false;
-    for (; *s; s++) if ((unsigned char)*s < 32 || strchr("\\/:*?\"<>|", *s)) return false;
-    return true;
+    for (const char *c = s; *c; c++) if ((unsigned char)*c < 32 || strchr("\\/:*?\"<>|", *c)) return false;
+    if (n > 7 && !strcmp(s + n - 7, ".cqpart")) return false;          /* a file of a download in work */
+    return !device(s);
 }
 static const char *leaf(const char *path) {
     const char *s = path + strlen(path);

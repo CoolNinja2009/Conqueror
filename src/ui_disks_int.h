@@ -261,6 +261,7 @@ bool dk_trial_open(void);
 void dk_trial_sheet(bool esc);
 void dk_trial_frame(void);
 void dk_trial_quit(void);
+void dk_trial_tiles(float w);                      /* the tile on the page Tools */
 
 /* ---- ui_images_remote.c: an image to and from a remote location ---- */
 

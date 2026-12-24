@@ -3,6 +3,8 @@
 #include "desktop.h"
 #include "dbus.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 #include "../plat_session.h"

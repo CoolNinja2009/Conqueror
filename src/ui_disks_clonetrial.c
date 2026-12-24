@@ -210,6 +210,10 @@ void dk_trial_sheet(bool esc) {
     if (start) go();
     if (close) close_sheet();
 }
+void dk_trial_tiles(float w) {
+    bare_row(.width = BARE_GROW, .gap = 8)
+        if (dk_tile(BARE_ID("ct_tile"), 0xE7F4, "Try a copy", "Does a copied disk start?", "", false, w)) ui_cmd(UC_DISKS_TRIAL, active_tab());
+}
 void dk_trial_quit(void) {
     disk_info_free(C.source);
     C.source = NULL;

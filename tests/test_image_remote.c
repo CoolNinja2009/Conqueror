@@ -1,5 +1,6 @@
 /* test_image_remote.c: an image to a remote location and back (src/image_remote.c). The location is a false one in memory, the image is a
- * file in a disposable folder. */
+ * file in a disposable folder. With the path of ConquerorRemote.exe as an argument, the same goes through the real program to a
+ * test:// location in that folder. */
 #include "test.h"
 
 #include <stdlib.h>
@@ -171,6 +172,8 @@ TEST(bad_index) {
         "{\"conqueror_remote_image\":1,\"part\":24,\"files\":[{\"name\":\"a\",\"size\":\"99\",\"parts\":[]}]}",
         "{\"conqueror_remote_image\":1,\"part\":1,\"files\":[{\"name\":\"a\",\"size\":\"0\",\"parts\":[]}]}",
         "{\"conqueror_remote_image\":1,\"part\":24,\"files\":[{\"name\":\"a\",\"size\":\"999999999999999999\",\"parts\":[]}]}",
+        "{\"conqueror_remote_image\":1,\"part\":24,\"files\":[{\"name\":\"nul.cqimg\",\"size\":\"0\",\"parts\":[]}]}",
+        "{\"conqueror_remote_image\":1,\"part\":24,\"files\":[{\"name\":\"COM1\",\"size\":\"0\",\"parts\":[]}]}",
         "not json",
     };
     char *to = u8_of(L"");
@@ -189,8 +192,51 @@ TEST(bad_index) {
     free(to);
 }
 
-int main(void) {
+static void real(const char *arg) {
+    wchar_t exe[MAX_PATH], p[MAX_PATH * 2];
+    MultiByteToWideChar(CP_UTF8, 0, arg, -1, exe, MAX_PATH);
+    fx_dir(L"far");
+    fx_dir(L"got");
+    fx_path(p, L"far");
+    remote_configure(exe, p);
+    RemoteOpened o;
+    RemoteError e = { 0 };
+    CHECK(remote_open("test://", &o, &e) == REMOTE_OK);
+    RiFar far = ri_far(&o.loc);
+    /* 2.5 MB in parts of 1.25 MB: more than one chunk for each part */
+    wchar_t src[MAX_PATH * 2];
+    fx_path(src, L"big.cqimg");
+    static uint8_t data[2621440], back[2621440];
+    for (size_t i = 0; i < sizeof data; i++) data[i] = (uint8_t)(i * 31 + (i >> 11));
+    HANDLE h = CreateFileW(src, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    DWORD n = 0;
+    WriteFile(h, data, sizeof data, &n, NULL);
+    CloseHandle(h);
+    char *a = u8_of(L"big.cqimg"), *to = u8_of(L"got");
+    const char *files[1] = { a };
+    RiJob j = { 0 };
+    j.part = 1310720;
+    j.remove_local = true;
+    bool ok = ri_up(&far, files, 1, "/", &j);
+    if (!ok) printf("  error: %s\n", j.error);
+    CHECK(ok && j.removed && !there(L"big.cqimg") && there(L"far\\big.cqimg.cqremote\\index.json") && there(L"far\\big.cqimg.cqremote\\f00-p000001"));
+    j.remove_local = false;
+    ok = ri_down(&far, "/big.cqimg.cqremote", to, &j);
+    if (!ok) printf("  error: %s\n", j.error);
+    fx_path(src, L"got\\big.cqimg");
+    h = CreateFileW(src, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    ReadFile(h, back, sizeof back, &n, NULL);
+    CloseHandle(h);
+    CHECK(ok && n == sizeof data && !memcmp(data, back, sizeof data));
+    remote_close(o.loc);
+    remote_quit();
+    free(a);
+    free(to);
+}
+
+int main(int argc, char **argv) {
     fx_begin(L"image-remote");
+    if (argc > 1) real(argv[1]);
     RUN(up_and_down);
     RUN(stop_and_go_on);
     RUN(errors_keep_the_file);
