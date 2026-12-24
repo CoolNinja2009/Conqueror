@@ -88,6 +88,7 @@ static struct {
     bool active;          /* it moved far enough: the band shows and selects */
     const Tab *tab;       /* the list it belongs to (compared, never read) */
     uint32_t pane;
+    double seen;          /* the time of the last frame that drew that list */
     BareVec2 from;        /* content coordinates */
     bool ctrl, shift;
     uint64_t *base;       /* what was selected when it began (Ctrl/Shift) */
@@ -1116,11 +1117,15 @@ static void band_hits(Tab *t, BareRect r, int n, int cols, int *first, int *last
  * width, and the edge scrolling stops at the end. */
 static void band_update(Tab *t, BareState s, int n, int cols, float content_h) {
     BareVec2 m = bare_mouse();
+    if (band_mine(t)) band.seen = bare_time();
     if (!s.pressed) {
         if (band_mine(t) && band.down) band.down = band.armed = band.active = false;
         return;
     }
-    if (band.down && !band_mine(t)) return;   /* the other pane's press */
+    if (band.down && !band_mine(t)) {
+        if (band.seen + bare_dt() + 0.001 >= bare_time()) return;   /* the other pane's press */
+        band.down = false;   /* its list went away with the button down: a file drag opened a different tab */
+    }
     float right = s.scroll.x + s.rect.w - 1, bottom_c = content_h > s.rect.h ? content_h : s.rect.h;
     BareVec2 at = { m.x - s.rect.x + s.scroll.x, m.y - s.rect.y + s.scroll.y };
     at.x = at.x < 0 ? 0 : at.x > right ? right : at.x;
@@ -1129,6 +1134,7 @@ static void band_update(Tab *t, BareState s, int n, int cols, float content_h) {
         band.down = true;
         band.tab = t;
         band.pane = ui_pane;
+        band.seen = bare_time();
         bool inside = m.x >= s.rect.x && m.y >= s.rect.y && m.x < s.rect.x + s.rect.w - 14 &&
                       m.y < s.rect.y + s.rect.h - (t->mode == VIEW_DETAILS ? 14.0f : 0.0f);   /* not on a scroll bar */
         band.armed = inside && !ui_dnd_active() && (!band_under || (t->mode == VIEW_DETAILS && !band_under_name));

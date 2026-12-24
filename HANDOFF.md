@@ -9,6 +9,59 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-24, claude, A new setup program from `master`
+- Owner: build the setup program, so that the installed Conqueror gets the tab drag correction.
+- Made: `build-tabdrag/Conqueror-0.2.0-setup.exe` (134.6 MB) with `tools/make_installer.ps1 -Build build-tabdrag`, from `master` at `3ca80d1` and
+  `main` of Bare at `4e3702a`. SHA-256: `7966612f2f604a3cbfb3137565d77290132888d8be858151515b7f8f27d04234`.
+  It is a production build (`CONQUEROR_DEV_TOOLS=OFF`), and it has the player, ffmpeg, `rg`, the cleaner, the disk engines and goz.
+- Checked: the setup program was unpacked with `ConquerorArc.exe` and not installed. All 188 files came out without an error, and
+  21 of its 23 programs and libraries are identical to the build folder. The other two (`gozd.exe`, `vcruntime140.dll`) come from other folders.
+  It has all files of the installed version, and also `partmove.exe` and `ssdclone.exe` with their licenses.
+- Checked, production programs: `source_paths`, `remote_version`, `disk_hashes`, `disks_no_test_variables`, `check_plat` and `check_text` passed.
+  `tools/test_tab_drag.py` passed 6 of 6, and a real Windows drag that left the window and came back opened the tab.
+- The owner installed it over the older version on 2026-12-24, and the tab drag works there.
+- Open: `tools/test_installer.ps1` did not run, because it refuses to run on a PC with a real Conqueror. So the uninstall is not tested. The setup
+  program is not signed. The Linux packages are older than this commit.
+
+## 2026-12-24, claude, A file drag opens the tab that it rests on
+- Owner: files that the user drags to a tab do not open the tab, as they do in File Explorer and Brave.
+- Causes: (1) only the tab of a folder had a drop zone and the 0.6 s timer, so Home and This PC never opened. (2) A drag that crosses the window
+  edge goes into the drag loop of Windows, which keeps the thread. The window drew no frames in that loop, so after the drag came back, no tab
+  or folder opened and nothing lit up. The tab bar is at the top edge, so a quick drag often crosses it.
+- Changed: `drag_rests` (`src/ui_chrome.c`) is for all tabs, also the Editor, the Video editor and Downloads. `ui_dnd_rest_zone` is a zone that takes
+  no files. `loop_frame` (`src/ui_dnd.c`) draws frames while our own drag is over the window in the loop of Windows, with `app_frame_inside`
+  (`src/main.c`) and the new `bare_frame_inside` of Bare. After such a drag, the rubber band did not work in the opened tab: `band_update`
+  (`src/ui_files.c`) now frees a press when its list is not on the screen.
+- `BARE_EVENTS` now gives file drags their pointer and button. Before, a script could not test them. New: `tools/test_tab_drag.py`.
+- Checked: a Release build without a warning. `tools/test_tab_drag.py` passed 6 of 6. Real Windows drags with a scripted mouse on hidden desktops:
+  before the change, a drag that left the window and came back, and a drag to Home, opened nothing. Now both open the tab, also with a still
+  mouse, and a drop in the opened tab moves the file. A drag inside the window and a drag from a different program still work. Captures show that
+  the rubber band works after a drag with a drop and after one with Esc, and in both panes of a split view. The Editor and Video editor tabs were not tested.
+- Checked: `ctest` passed 94 of 95 tests, with other builds on the PC at 100% load (`gitedit` alone, in 241 s). `edsearch` fails at
+  `tests/test_edsearch.c:336`: the first file of slow lines took more than the 20 s of the test. An earlier build of `master` without this change
+  fails at the same line under that load. All 24 tests of Bare passed. Bare has the commit 4e3702a, and Conqueror does not build without it.
+- Not pushed. The installed program needs a new setup program to get this change.
+- Open: on Linux a drag that left the window reports only the drop, so tabs do not open there after the drag comes back. The label that Windows shows
+  at the pointer ("Move to ...") is set only when the drag enters the window (`describe` in `dt_enter`), so it can name the wrong folder.
+
+## 2026-12-24, claude, `master` on Linux after the merge of the three branches
+- Changed: `tests/test_docsearch.c`. On Linux, `tools/linux/test_source.py` changed the backslashes of the date formats in the test to slashes, so the new
+  case `a_date_in_a_cell_is_text` failed each time. The marks "test-text: off" and "on" keep them now. The app had no fault.
+- Checked, Linux VM: `master` at `54bee3a` with `main` of Bare at `d7ec806`. The build is correct, also `src/ui_props.c`. 86 of 88 tests passed in the full run.
+  `docsearch` failed 3 of 3 times alone and passes 3 of 3 times after the correction. `edsyntax` missed a time limit (one call took 10.9 ms) and
+  passed 10 of 11 times alone. The merge did not change its code. The full run was not repeated after the correction of the test.
+- Checked, Windows: `docsearch` passes.
+
+## 2026-12-24, claude, The three open branches are in `master`
+- Changed: `master` has `claude/nostalgic-fermat-812b94` (Milestone 28, the seeds fixes, the orientation notes), `claude/festive-bun-f09918` (no
+  build folders in the programs) and `claude/loving-wescoff-aa1030` (the five leftover items). `main` of Bare has `integrate-m28`. The conflicts
+  were in `TASKS.md`, `HANDOFF.md` and `cmake/remote.cmake`: the text and the dependencies of both sides stay.
+- Checked: a new Release build on Windows without a warning, and `ctest` with 95 of 95 tests. `gitlog`, `storescan`, `arc`, `clean_run`,
+  `vedit_cut`, `plat`, `disks_job` and `seeds` ran alone, one after the other. No shipped program contains the user folder of the build PC.
+  Captures of Liquid and Normal are correct.
+- Open: not pushed. The three branches together were not built on Linux: `src/ui_props.c` compiles only there. The setup program and the Linux
+  packages are older than this merge, so a release needs new ones. In Liquid, the first row lies over the header in frame 2 after the start.
+
 ## 2026-12-24, claude, Milestone 29: the plan of the fast copy engine
 - Changed: `docs/plans/m29-fast-copy.md` is new, and TASKS.md has its tasks. No code changed.
 - Checked: the shell engine against `CopyFile2` on an NVMe SSD and on a SATA hard disk, and a probe of what each engine keeps. The numbers
@@ -74,11 +127,15 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Checked, Linux VM: the build is correct and 86 of 87 tests passed. The one was `seeds`, with the first fault above. After the fix, a full `seeds` run failed only
   with the race in the test, and that case passed 60 of 60 times after its change. `tools/test_seeds.py` with 8 rounds: 0 faults. Captures of the
   sidebar, high contrast, the storage graph (strip and large view), the profile panel and Settings > Profiles are correct.
-- **Stopped, Linux:** at 23:15 the disk of the VM became read-only: one write to `J:` took 32 seconds, and the kernel of the VM waits 30. Windows
-  reports no fault of the drive. The VM needs a restart with `fsck`. Two sessions had heavy work in the VM then: use fewer jobs.
-- Open, Linux: the full test run with the last changes, the packages (`packaging/linux/all.sh`), `tools/linux/test_distros.sh`, and captures of the changed lines.
-  The packages in `Conqueror-linux/dist-linux` are still the old ones. Make the VM folder `~/integrate-m28` again from Git before that.
-- The setup program is `build-int/Conqueror-0.2.0-setup.exe` in this worktree (134.6 MB). Nobody ran it: a real install and uninstall are open.
+- Fault of the VM: at 23:15 its disk became read-only, because one write to `J:` took 32 seconds. The PC had faults of its USB drivers and a bugcheck
+  (0x9F) in the same night. A link is probable, but not proved. After a restart on 2026-12-24 and small corrections by `fsck`, the disk is correct.
+- Checked again, Linux VM, 2026-12-24, from a new folder with the last changes: 87 of 87 tests passed in one run. Captures of the changed lines in the
+  editor (also in high contrast) and of `:profile use gamer` are correct.
+- Checked, Linux packages: `packaging/linux/all.sh` made 11 packages for x86_64, arm64 and musl. `tools/linux/test_distros.sh`: 15 of 15 systems passed
+  (install, start, removal), with 14 correct captures. Gentoo and arm64 had only a start with `--version`. No test on a real computer.
+- The setup program is `build-int/Conqueror-0.2.0-setup.exe` in this worktree (134.6 MB), and the packages are in `dist-linux`. Nobody ran the setup
+  program: a real install and uninstall are open.
+- **These packages and this setup program are only for tests.** They do not have the fix for the build paths (`4d1da13`). A release needs new ones.
 - To bring the repositories to this state: first `git merge --ff-only integrate-m28` in Bare, then
   `git merge --ff-only claude/nostalgic-fermat-812b94` in Conqueror. `master` at `5bdece3` (launch video) is in the branch.
 - Next: `:disks` has no row in the group Tools. The merge of `claude/disk-suite-61e1d0` will have conflicts in `cmake/linux.cmake` and this file.

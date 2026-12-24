@@ -98,6 +98,24 @@ static void tab_glyph(const Tab *t, float size, BareColor c) {
     else ui_icon(IC_FOLDER, size - 2, c);
 }
 
+/* A drag that rests 0.6 s on a tab opens it, as in a browser. This is for all tabs: from Home or This PC, for example,
+ * the drag goes on to a folder or a drive. on: the tab is open now. */
+static bool drag_rests(BareId id, bool on) {
+    static BareId rest_id;
+    static double rest_t0;
+    const double least = 0.6;
+    if (on || !ui_dnd_over(id)) {
+        if (rest_id == id) rest_id = 0;
+        return false;
+    }
+    double now = bare_time();
+    if (rest_id != id) { rest_id = id; rest_t0 = now; }
+    if (now - rest_t0 < least) { bare_wake_in((float)(least - (now - rest_t0)) + 0.02f); return false; }
+    rest_id = 0;
+    ui_dnd_log("a rest opens the tab %08x", (unsigned)id);
+    return true;
+}
+
 void ui_titlebar(void) {
     int close_i = -1, activate = -1;
     bool coder_tab = ui_coder_tab_wanted(), coder_on = ui_coder_shown(), coder_click = false;
@@ -153,20 +171,9 @@ void ui_titlebar(void) {
                     if (i < MAX_TABS) tab_rects[i] = s.rect;
                     if (s.clicked) activate = i;
                     if (s.middle_clicked) close_i = i;   /* middle-click closes the tab, as in a browser */
-                    if (t->kind == LOC_DIR && t->path) {
-                        ui_dnd_zone(tab_id, s.rect, t->path);   /* files dropped on the tab go into its folder */
-                        /* A drag that stays 0.6 s over another tab makes that tab active. */
-                        static BareId dwell_id;
-                        static double dwell_t0;
-                        if (ui_dnd_over(tab_id) && !on) {
-                            double now = bare_time();
-                            if (dwell_id != tab_id) { dwell_id = tab_id; dwell_t0 = now; }
-                            if (now - dwell_t0 >= 0.6) { activate = i; dwell_id = 0; }
-                            else bare_wake_in((float)(0.6 - (now - dwell_t0)) + 0.02f);
-                        } else if (dwell_id == tab_id) {
-                            dwell_id = 0;
-                        }
-                    }
+                    if (t->kind == LOC_DIR && t->path) ui_dnd_zone(tab_id, s.rect, t->path);   /* files dropped on the tab go into its folder */
+                    else ui_dnd_rest_zone(tab_id, s.rect);
+                    if (drag_rests(tab_id, on)) activate = i;
                     ui_tabdock_tab(i, s);   /* drag: a new place, a new window, or another window */
                     if (tool) ui_icon(tool_glyph, L.compact ? 12.0f : 14.0f, on ? L.text : L.muted);
                     else tab_glyph(t, L.compact ? 14.0f : 16.0f, on ? L.text : L.muted);
@@ -193,7 +200,8 @@ void ui_titlebar(void) {
                          .hover = { .color = coder_on ? BARE_CLEAR : L.hover }, .animate = L.fast, .animate_layout = L.ui) {
                     BareState s = bare_this();
                     coder_rect = s.rect;
-                    if (s.clicked) coder_click = true;
+                    ui_dnd_rest_zone(BARE_ID("tab_coder"), s.rect);
+                    if (s.clicked || drag_rests(BARE_ID("tab_coder"), coder_on)) coder_click = true;
                     ui_icon(IC_DOC, 14, coder_on ? L.text : L.muted);
                     bare_text("Editor", .font = app.font, .size = L.font, .color = coder_on ? L.text : L.muted,
                               .weight = coder_on && L.liquid ? BARE_SEMIBOLD : BARE_REGULAR, .nowrap = true,
@@ -211,7 +219,8 @@ void ui_titlebar(void) {
                          .hover = { .color = vedit_on ? BARE_CLEAR : L.hover }, .animate = L.fast, .animate_layout = L.ui) {
                     BareState s = bare_this();
                     vedit_rect = s.rect;
-                    if (s.clicked) vedit_click = true;
+                    ui_dnd_rest_zone(BARE_ID("tab_vedit"), s.rect);
+                    if (s.clicked || drag_rests(BARE_ID("tab_vedit"), vedit_on)) vedit_click = true;
                     ui_icon(IC_VIDEO, 14, vedit_on ? L.text : L.muted);
                     bare_text("Video editor", .font = app.font, .size = L.font, .color = vedit_on ? L.text : L.muted,
                               .weight = vedit_on && L.liquid ? BARE_SEMIBOLD : BARE_REGULAR, .nowrap = true,
@@ -228,7 +237,8 @@ void ui_titlebar(void) {
                          .hover = { .color = dl_on ? BARE_CLEAR : L.hover }, .animate = L.fast, .animate_layout = L.ui) {
                     BareState s = bare_this();
                     dl_rect = s.rect;
-                    if (s.clicked) dl_click = true;
+                    ui_dnd_rest_zone(BARE_ID("tab_download"), s.rect);
+                    if (s.clicked || drag_rests(BARE_ID("tab_download"), dl_on)) dl_click = true;
                     ui_icon(IC_DOWNLOAD, 14, dl_on ? L.text : L.muted);
                     bare_text("Downloads", .font = app.font, .size = L.font, .color = dl_on ? L.text : L.muted,
                               .weight = dl_on && L.liquid ? BARE_SEMIBOLD : BARE_REGULAR, .nowrap = true,

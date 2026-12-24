@@ -611,6 +611,7 @@ void app_reopen_tab(void);
 void app_begin_edit(void);           /* the address bar becomes editable with everything selected */
 void app_end_edit(void);
 void app_wake(void);                 /* thread-safe */
+void app_frame_inside(void);         /* draws a frame while a loop of the system keeps the thread (a drag out of the window) */
 
 /* ---- UI pieces ---------------------------------------------------------------------- */
 
@@ -632,6 +633,7 @@ void ui_dnd_exec_zone(BareId id, BareRect r, const wchar_t *path); /* a program 
 void ui_dnd_peer_zone(BareId id, BareRect r, const char *device);  /* a paired computer: a drop sends (ui_net.c) */
 void ui_dnd_clip(BareRect r);               /* zones after this are cut to r (a scrolled list) ... */
 void ui_dnd_unclip(void);                   /* ... until this */
+void ui_dnd_rest_zone(BareId id, BareRect r);   /* takes no files, but ui_dnd_over tells that a drag is on it (a Home tab) */
 bool ui_dnd_hot(BareId id);                 /* a drag is over this zone and would drop there */
 bool ui_dnd_over(BareId id);                /* a drag is over this zone, also when it would not drop there */
 bool ui_dnd_pointer(BareVec2 *at);          /* files are dragged over the window: where the pointer is (logical pixels) */
