@@ -14,11 +14,13 @@ set(remote_exe ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/ConquerorRemote)
 if(SPLORER_REMOTE_EXE)
     add_custom_command(OUTPUT ${remote_exe} COMMAND ${CMAKE_COMMAND} -E copy ${SPLORER_REMOTE_EXE} ${remote_exe} DEPENDS ${SPLORER_REMOTE_EXE} VERBATIM)
 elseif(CARGO)
+    conqueror_cargo_paths(remote_cargo remote)      # cargo, without the folders of this computer (source_paths.cmake)
     file(GLOB_RECURSE remote_sources CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/remote/src/*.rs")
     add_custom_command(OUTPUT ${remote_exe}
-        COMMAND ${CARGO} build --release --locked --quiet --manifest-path ${CMAKE_SOURCE_DIR}/remote/Cargo.toml --target-dir ${CONQUEROR_CARGO_DIR} ${cargo_target}
+        COMMAND ${remote_cargo} build --release --locked --quiet --manifest-path ${CMAKE_SOURCE_DIR}/remote/Cargo.toml --target-dir ${CONQUEROR_CARGO_DIR} ${cargo_target}
         COMMAND ${CMAKE_COMMAND} -E copy ${cargo_out}/ConquerorRemote ${remote_exe}
         DEPENDS ${remote_sources} ${CMAKE_SOURCE_DIR}/remote/Cargo.toml ${CMAKE_SOURCE_DIR}/remote/Cargo.lock
+                ${CMAKE_BINARY_DIR}/cargo-remote.toml
         COMMENT "Building ConquerorRemote (cargo)" USES_TERMINAL VERBATIM)
 else()
     message(WARNING "cargo was not found: ConquerorRemote is not built, so there are no remote locations and downloads")
