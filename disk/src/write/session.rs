@@ -17,7 +17,7 @@ use zeroize::Zeroize;
 
 use super::dev::Sys;
 use super::care::{self, Care};
-use super::{change, event, media, pc_start, plan, request, run, Control};
+use super::{change, event, media, multi, pc_start, plan, request, run, Control};
 use crate::job::{Fail, Out};
 use crate::table;
 
@@ -332,6 +332,7 @@ fn change_of(a: &Value, op: &str) -> Option<(Scope, &'static [&'static str])> {
         "media_windows" => (Scope::Disks, &["file", "sha256", "label", "scheme", "unattend"]),
         "media_linux" => (Scope::Disks, &["file", "sha256", "persist", "kind"]),
         "media_pi" => (Scope::Disks, &["file", "sha256", "host", "user", "password", "ssid", "psk", "country", "ssh"]),
+        "media_multi" => (Scope::Disks, &["items"]),
         "table_add" => (Scope::One, &["start", "length", "type", "undo"]),
         "gpt_repair" => (Scope::One, &["keep", "undo"]),
         "mbr_code" => (Scope::One, &["undo"]),
@@ -349,6 +350,17 @@ fn real_file(path: &str) -> Result<String, Fail> {
     let path = if cfg!(windows) { path } else { real.to_str().ok_or_else(|| Fail::protocol("The path of the file is not UTF-8."))? };
     usual_file(full_path(path)?)?;
     Ok(path.to_string())
+}
+
+/// The ISO files of a stick with several systems, each with its real path.
+fn real_items(v: &Value) -> Result<Value, Fail> {
+    let list = v.as_array().filter(|l| (1..=multi::MOST).contains(&l.len())).ok_or_else(|| Fail::protocol("The request has no ISO files, or too many."))?;
+    let one = |v: &Value| {
+        let mut o = object(Some(v), "item", &["file", "sha256", "persist"])?.clone();
+        o.insert("file".into(), json!(real_file(&text(&o, "file")?)?));
+        Ok(Value::Object(o))
+    };
+    list.iter().map(one).collect::<Result<Vec<_>, Fail>>().map(Value::Array)
 }
 
 /// The number and the start of a partition in a request. The start is necessary: a number alone can be another partition by now.
@@ -395,6 +407,7 @@ fn plan_change(host: &dyn Host, a: &Value, op: &str, scope: Scope, known: &[&str
         let v = match (*key, a[*key].as_str().unwrap_or_default()) {
             ("from_table", path) => saved_table(path)?,
             ("file", path) => json!(real_file(path)?),
+            ("items", _) => real_items(&a[*key])?,
             _ => a[*key].clone(),
         };
         body.insert(key.to_string(), v);
@@ -461,6 +474,9 @@ fn make_plan(host: &dyn Host, args: Option<&Value>, control: &Control, out: &Out
         }
         if op == "win_start" {
             return Err(Fail::unsupported("Only Windows makes the start files of Windows."));
+        }
+        if op == "win_usb" {
+            return Err(Fail::unsupported("Only Windows puts Windows on a disk."));
         }
         if let Some((scope, known)) = change_of(a, op) {
             return plan_change(host, a, op, scope, known, control, out);
@@ -609,7 +625,7 @@ fn run_apply(host: &dyn Host, s: &Saved, id: i64, control: &Control, out: &Out) 
     let mut result = match (&request.change, &request.source) {
         (Some(c), _) => change::apply(&*sys, &request, c, control, &relay)?,
         (None, request::Source::Media(w)) => media::apply(&*sys, &request, w, control, &relay)?,
-        (None, request::Source::PcStart(w)) => pc_start::apply(&*sys, &request, w, control)?,
+        (None, request::Source::PcStart(w)) => pc_start::apply(&*sys, &request, w, control, &relay)?,
         _ => run::job(&*sys, &request, control, &relay)?,
     };
     if s.writes && !made && request.change.is_none() {

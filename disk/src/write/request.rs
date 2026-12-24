@@ -22,6 +22,8 @@ pub enum Op {
     /// How the PC starts: `Source::PcStart` has the request (pc_start.rs).
     StartEntries,
     WinStart,
+    /// Windows on a USB disk (win_usb.rs).
+    WinUsb,
 }
 impl Op {
     pub fn name(self) -> &'static str {
@@ -37,6 +39,7 @@ impl Op {
             Op::Media => "media",
             Op::StartEntries => "start_entries",
             Op::WinStart => "win_start",
+            Op::WinUsb => "win_usb",
         }
     }
     /// The job puts one partition somewhere and keeps the rest of the target.

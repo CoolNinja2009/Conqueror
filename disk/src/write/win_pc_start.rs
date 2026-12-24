@@ -25,7 +25,7 @@ impl Host for Windows {
 }
 
 /// A program of System32 by its full path.
-fn system32(name: &str) -> PathBuf {
+pub(super) fn system32(name: &str) -> PathBuf {
     let mut b = [0u16; 260];
     // SAFETY: the buffer has the length that the call gets.
     let n = unsafe { GetSystemDirectoryW(b.as_mut_ptr(), b.len() as u32) };
@@ -103,5 +103,8 @@ impl WinHost for Windows {
     }
     fn bcdedit(&self) -> PathBuf {
         system32("bcdedit.exe")
+    }
+    fn installer(&self) -> Option<&dyn crate::write::win_usb::Installer> {
+        Some(self)
     }
 }
