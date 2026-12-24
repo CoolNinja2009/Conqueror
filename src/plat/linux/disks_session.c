@@ -44,6 +44,7 @@ typedef struct Plan {
     int part;                  /* the index in disk.d.parts, -1: the full disk or free space */
     LxPart px;                 /* that partition */
     char fs[16], label[256], style[8], file[1024];            /* fs: the word of UDisks2 ("vfat"), "" for no file system */
+    char password[256];        /* format: not "": the partition gets LUKS2 with it. plan_clear wipes it */
     bool full, mount, grow, was_mounted, take_off, put_on;     /* take_off: unmount for the work. put_on: mount for the work */
     uint64_t offset, size, min, max;
     LxImage image;
@@ -80,6 +81,24 @@ struct PlatDiskSession {
 typedef PlatDiskSession S;
 
 typedef enum End { DONE, STOPPED, FAILED } End;                /* the end of a step or a job. FAILED: the error is already sent */
+
+#define CRYPT_HEAD (16ull * MIB)                       /* the space that the head of LUKS2 takes */
+
+/* A request line or a plan can have the password of a new encryption. */
+static void wipe(void *p, size_t n) { volatile char *v = p; while (n--) *v++ = 0; }
+static void drop_line(Line *l) {
+    wipe(l->text, strlen(l->text));
+    free(l);
+}
+/* 8 characters or more, and no control character. disk_password_ok of disks.c, which this library does not have. */
+static bool password_ok(const char *s) {
+    int n = 0;
+    for (; *s; s++) {
+        if ((unsigned char)*s < 0x20 || *s == 0x7f) return false;
+        n += ((unsigned char)*s & 0xc0) != 0x80;
+    }
+    return n >= 8;
+}
 
 /* ---- lines ---- */
 
@@ -158,7 +177,7 @@ static void hear(S *s) {
             s->stop = true;
         } else error_for(s, id, "busy", "A job is in work.");
         json_free(j);
-        free(l);
+        drop_line(l);
     }
 }
 
@@ -173,6 +192,7 @@ static const char *code_of(const char *name) {
 }
 static End fail_call(S *s, const char *what) {
     char b[900];
+    if (s->plan.password[0] && strstr(s->text, s->plan.password)) s->text[0] = 0;
     snprintf(b, sizeof b, "%s: %.600s", what, s->text[0] ? s->text : s->name);
     return fail(s, code_of(s->name), b);
 }
@@ -579,7 +599,8 @@ static void check_copy_tools(Plan *p, const char *program) {
 }
 
 static void plan_format(S *s, Plan *p, const DiskPartInfo *q) {
-    check_format(s, p, q->length);
+    check_format(s, p, p->password[0] && q->length > CRYPT_HEAD ? q->length - CRYPT_HEAD : q->length);
+    if (p->password[0]) check(p, "encrypt", ST_WARN, "The drive gets encryption. A lost password cannot be replaced, so nobody can open the drive again.", NULL);
     p->loses_data = true;
     if (p->was_mounted) step(p, "unmount", q->number, 0, 0, 0);
     step(p, "format", q->number, 0, 0, q->length);
@@ -811,7 +832,7 @@ static void plan_clone(Plan *p, const DiskInfo *d, const LxDisk *x, const DiskIn
 /* ---- the request of a plan ---- */
 
 /* The members that args can have for each op. */
-static const char *const arg_names[] = { "fs label full cluster", "label", "letter mount", "offset size fs label letter", "", "size", "style fs label", "target grow", "file", "file offset", "" };
+static const char *const arg_names[] = { "fs label full cluster password", "label", "letter mount", "offset size fs label letter", "", "size", "style fs label", "target grow", "file", "file offset", "" };
 static bool args_known(Op op, const JsonNode *a, char *why, size_t cap) {
     for (const JsonNode *n = a ? a->child : NULL; n; n = n->next) {
         const char *k = n->key ? n->key : "", *at = strstr(arg_names[op], k);
@@ -894,12 +915,17 @@ static void do_plan(S *s, const JsonNode *j) {
     uint64_t cluster = 0;
     if (a_size(a, "cluster", &cluster) < 0) { fail(s, "protocol", "A value of args has the wrong type."); return; }
     if (cluster) { fail(s, "unsupported", "Conqueror does not set the cluster size on Linux."); return; }
+    int has_password = a_text(a, "password", p->password, sizeof p->password);
+    const JsonNode *secret = json_get(a, "password");      /* the copy of the parser is not needed now */
+    if (secret && secret->type == JSON_STRING) wipe(secret->string, secret->length);
+    if (has_password < 0) { fail(s, "protocol", "A value of args has the wrong type."); return; }
     const char *id = has_fs > 0 ? fs_id(fs) : "";
     const char *bad = NULL;
     bool needs_part = op == OP_FORMAT || op == OP_LABEL || op == OP_LETTER || op == OP_DELETE || op == OP_RESIZE || op == OP_BACKUP || op == OP_REPAIR;
     if (needs_part && !pj) bad = "The request does not name the partition.";
     else if (!needs_part && op != OP_RESTORE && pj) bad = "This operation has no partition.";
     else if (op == OP_FORMAT && (!has_fs || !id || !id[0])) bad = "The file system is not known.";
+    else if (has_password > 0 && (!password_ok(p->password) || !strcmp(id, "swap"))) bad = "A drive with encryption needs a password of 8 characters or more, and a file system.";
     else if ((op == OP_CREATE || op == OP_SETUP) && has_fs && !id) bad = "The file system is not known.";
     else if (op == OP_SETUP && !strcmp(id, "swap")) bad = "A disk that Conqueror sets up gets a file system.";
     else if (op == OP_LABEL && !has_label) bad = "The label is missing.";
@@ -1066,6 +1092,10 @@ static void format_opts(Msg *q, const Plan *p, uint64_t size, bool new_part) {
     if (linux_fs(p->fs)) opt_bool(q, "take-ownership", true);
     if (!new_part) { opt_bool(q, "tear-down", true); opt_bool(q, "update-partition-type", true); }
     if (p->full) opt_text(q, "erase", "zero");
+    if (p->password[0]) {                              /* UDisks2 makes LUKS2, opens it and puts the file system in it */
+        opt_text(q, "encrypt.passphrase", p->password);
+        opt_text(q, "encrypt.type", "luks2");
+    }
     if (!strcmp(p->fs, "vfat") && size >= 33ull * MIB && size < 1024ull * MIB && q->m) {      /* mkfs.fat makes FAT16 on a small partition */
         LxIter e, v, list;
         const char *key = "mkfs-args", *w[] = { "-F", "32" };
@@ -1080,7 +1110,8 @@ static void format_opts(Msg *q, const Plan *p, uint64_t size, bool new_part) {
     }
 }
 static bool seen_format(const DiskInfo *d, const LxDisk *x, int part, const Plan *p) {
-    return part >= 0 && !strcmp(x->parts[part].id, p->fs) && strcmp(x->parts[part].uuid, p->px.uuid) && (!x->parts[part].fs_dev || x->parts[part].has_fs || !strcmp(p->fs, "swap")) && !d->parts[part].encrypted;
+    return part >= 0 && !strcmp(x->parts[part].id, p->fs) && strcmp(x->parts[part].uuid, p->px.uuid) && (!x->parts[part].fs_dev || x->parts[part].has_fs || !strcmp(p->fs, "swap"))
+        && d->parts[part].encrypted == (p->password[0] != 0) && !d->parts[part].locked;
 }
 
 static End run_format(S *s) {
@@ -1776,7 +1807,7 @@ static void release(S *s) {
     bool last = --s->refs == 0;
     pthread_mutex_unlock(&s->lock);
     if (!last) return;
-    for (Line *l; (l = pop(&s->in)) != NULL; ) free(l);
+    for (Line *l; (l = pop(&s->in)) != NULL; ) drop_line(l);
     for (Line *l; (l = pop(&s->out)) != NULL; ) free(l);
     pthread_mutex_destroy(&s->lock);
     pthread_cond_destroy(&s->in_cond);
@@ -1812,7 +1843,7 @@ static void *run(void *arg) {
         Line *l = end ? NULL : pop(&s->in);
         pthread_mutex_unlock(&s->lock);
         if (end) break;
-        if (l) { handle(s, l->text); free(l); continue; }
+        if (l) { handle(s, l->text); drop_line(l); continue; }
         /* old signals would fill the memory */
         if (!lx_dbus.connection_read_write(s->bus, 0)) { error_for(s, 0, "io", "The connection to UDisks2 ended."); break; }
         for (LxMsg *m; (m = lx_dbus.connection_pop_message(s->bus)) != NULL; ) lx_dbus.message_unref(m);

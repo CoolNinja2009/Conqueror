@@ -149,6 +149,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   A list of planned changes runs more than one change of a disk after one confirmation.
   Erase (`:disks erase`) writes over a disk, a partition or free space, checks it and saves a certificate. `:disks erasefiles` and `:disks erasefree` overwrite files and the free space of a drive. Start stick (`:disks stick`) makes a stick for Windows, Linux or a Raspberry Pi from an ISO file or an image.
   Rescue (`:disks rescue`) copies all that a damaged disk can still read into an image. Recover files (`:disks recover`) finds deleted and lost files and lost partitions, and copies the files to another disk.
+  On Linux, Encryption (`:disks encrypt`) unlocks and locks LUKS and BitLocker drives and changes a LUKS password, and Format can encrypt a drive with a password (LUKS2).
   Before each change, Conqueror saves the partition table. Tools > Partition table > Restore puts it back.
   Tools > Disk jobs (`:disks log`) is the log of each change, step by step. Conqueror tells about a new disk, a full drive and worse health (Settings > Files, "Messages about disks").
 - **Folder icons.** Folder colours, emblems or your own picture, from the Change icon sheet.
@@ -349,6 +350,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_disks_edit.c` | The group Change on the page Tools: partition values, serial number, FAT32, a new layout, no partitions. It draws what the user chooses; the sheet and its steps are in `ui_clone.c` |
 | `ui_disks_care.c`, `plat/win/disks_care.c` | The group Care on the page Tools: TRIM, offline and read-only, a drive in a folder, noise and power, the motor, defragmentation, the write cache, the space that Windows keeps, compression of a folder, Dev Drive. The second file does the work with rights in `ConquerorAdmin.exe` (request `care`) On Linux, `disk/src/write/care.rs` does it |
 | `ui_disks_bitlocker.c`, `plat/win/disks_bitlocker.c` | The sheet BitLocker (unlock, lock, on, off, pause, recovery key), and its work with WMI in `ConquerorAdmin.exe` (request `care`, `do` "bitlocker") |
+| `ui_disks_luks.c`, `plat/plat_crypt.h`, `plat/linux/disks_crypt.c` | Linux: the sheet Encryption (unlock and lock of LUKS and BitLocker, new LUKS password) and its work through UDisks2 as the user. LUKS2 is made by the format of `disks_session.c` |
 | `ui_disks_fix.c` | "Repair damage" on the page Tools: what the user repairs from the copies on the same disk, a lost partition back into the table, and "Take back a repair". The sheet and its steps are in `ui_clone.c` |
 | `ui_disks_media.c` | The group "Erase and start" on the page Tools: an erase with its certificate, and a stick that starts a PC. It draws what the user chooses; the sheet and its steps are in `ui_clone.c` |
 | `disk_found.c`, `disk_found.h` | The model of the recovery: the list of found files (filter, order, marks), lost partitions, the request and the end of a rescue (`tests/test_disk_found.c`) |

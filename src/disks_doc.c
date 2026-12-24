@@ -370,7 +370,7 @@ const char *disk_pool_name(const DiskPartInfo *p) {
 #ifdef _WIN32
     return "BitLocker";
 #else
-    return !strcmp(p->fs, "BitLocker") ? "BitLocker" : "LUKS";
+    return !strcmp(p->crypt, "BitLocker") || !strcmp(p->fs, "BitLocker") ? "BitLocker" : "LUKS";
 #endif
 }
 

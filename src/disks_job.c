@@ -119,13 +119,19 @@ static bool job_in_flight(const DisksJob *j) {
     return j->job_sent && (j->state == DISK_JOB_RUNNING || j->state == DISK_JOB_STOPPING);
 }
 
+/* A plan line can have the password of a new encryption, so its memory is wiped. */
+static void drop_line(char *line) {
+    for (volatile char *v = line; v && *v; v++) *v = 0;
+    free(line);
+}
+
 /* The end of a plan or of a run that did not work. After it, nothing can be applied. */
 static void fail(DisksJob *j, const char *code, const char *message) {
     j->state = DISK_JOB_FAILED;
     j->can_apply = false;
     j->plan = j->plan_id = j->job_id = 0;
     j->plan_sent = j->job_sent = j->want_apply = j->want_stop = false;
-    free(j->want_plan);
+    drop_line(j->want_plan);
     j->want_plan = NULL;
     snprintf(j->code, sizeof j->code, "%s", code && *code ? code : "engine");
     j->check[0] = 0;
@@ -497,7 +503,7 @@ static void open_session(DisksJob *j) {
         if (err != PLAT_ERR_CANCELLED) plat_error_text(err, why, (int)sizeof why);
         if (plan_alive(j)) fail(j, code, why);
         if (j->want_health) health_done(j, NULL, why);
-        free(j->want_plan);
+        drop_line(j->want_plan);
         j->want_plan = NULL;
         return;
     }
@@ -537,7 +543,7 @@ static void work(DisksJob *j, char *line) {
             touch(j);
             send_line(j, text);
         }
-        free(text);
+        drop_line(text);
         return;
     }
     if (j->want_health) {
@@ -584,7 +590,7 @@ static void work(DisksJob *j, char *line) {
 }
 
 static void destroy(DisksJob *j) {
-    free(j->want_plan);
+    drop_line(j->want_plan);
     free(j->want_health);
     free_checks(j->checks, j->n_checks);
     free(j->steps);
@@ -662,12 +668,12 @@ bool disks_job_plan(DisksJob *j, const DiskRequest *r, void *owner) {
         j->range_only = r->op == DISK_OP_RESIZE && !r->size;
         j->loses_data = r->op == DISK_OP_RESTORE && r->part;
         j->owner = owner;
-        free(j->want_plan);
+        drop_line(j->want_plan);
         j->want_plan = line;
         j->state = j->has_session ? DISK_JOB_PLANNING : DISK_JOB_STARTING;
         plat_atomic_inc(&j->rev);
     } else {
-        free(line);
+        drop_line(line);
     }
     plat_unlock(&j->lock);
     return ok;
@@ -698,7 +704,7 @@ bool disks_job_stop(DisksJob *j) {
     bool ok = !j->quit;
     if (ok && (j->state == DISK_JOB_STARTING || j->state == DISK_JOB_PLANNING)) {
         /* nothing writes yet: forget the plan */
-        free(j->want_plan);
+        drop_line(j->want_plan);
         j->want_plan = NULL;
         if (j->plan_sent) j->drop = true;
         j->plan_sent = false;

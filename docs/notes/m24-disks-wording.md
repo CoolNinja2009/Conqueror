@@ -366,6 +366,19 @@ Tile in "Care": `BitLocker`, `Encrypt, lock or unlock a drive`. A locked drive h
 - The drive of Windows: `Restart this PC. Windows first tests that the TPM can open the drive. Then it encrypts, and you can use the PC meanwhile.` `Don't encrypt`.
 - In work: `Encrypting: {n}%`. `You can close this and use the drive. Windows goes on, also after a restart.`
 
+## Encryption on Linux
+
+Tile in "Care": `Encryption`, `Encrypt, lock or unlock a drive`. A locked drive has the button `Unlock…`. The command is `:disks encrypt`. The sheet has the title `Encryption`.
+
+- Locked: `This drive is locked. Enter its password.` BitLocker: `BitLocker locked this drive. Enter its password, or its recovery key of 48 digits.`
+- The errors: `That isn't the password of this drive.` · `That isn't the password or the recovery key of this drive.` · `An app uses a file on this drive. Close it, then try again.` · `This drive changed since the list. Close this and select it again.`
+- Unlocked: `This drive is unlocked` with `Lock it, and nobody can read its files without the password.` Buttons: `Change password…` (LUKS only), `Lock`.
+- The drive of the running system: `The running system uses this drive, so it stays unlocked.`
+- New password: `Old password`, `New password`, `Again`, `Change`. The errors: `The passwords are different.` · `Use at least 8 characters.`
+- Not encrypted: `This drive isn't encrypted. A drive gets encryption when you format it, which erases its files.` `Format…`
+- The Format sheet: the check box `Encrypt with a password`, the fields `Password` and `Again`, and the warning `A lost password can't be replaced, so nobody can open the drive again.`
+- The messages: `{drive} is unlocked.` · `{drive} is unlocked, but it couldn't be mounted.` · `{drive} is locked.` · `The password of {drive} is changed.`
+
 ## Files of a partition
 
 Tile in "Look": `Files`, `Also from Linux and Mac drives`. A partition without a letter has the button `Files` in place of `Open`. The line below the title: `{file system} · {size}, only to read`. The buttons: `Copy…` · `Close`.

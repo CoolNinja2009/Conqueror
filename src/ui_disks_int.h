@@ -185,12 +185,13 @@ void dk_guide_tiles(float w, int cols);
 /* ---- ui_disks_care.c: TRIM, the state, a folder, noise and power, the motor, defragmentation, the cache, compression, the Dev Drive ---- */
 
 bool dk_part_files(const DiskInfo *d, const DiskPartInfo *p);      /* ui_images.c: the files of a partition, read without the system */
-/* ui_disks_bitlocker.c */
+/* ui_disks_bitlocker.c (Windows), ui_disks_luks.c (Linux: the sheet Encryption) */
 bool dk_bl_cmd(void);                              /* opens the sheet BitLocker of the selected drive. False: it can't open */
 bool dk_bl_open(void);
 void dk_bl_free(void);
 void dk_bl_sheet(bool esc);
 const char *dk_bl_why(const DiskInfo *d, const DiskPartInfo *p);      /* why the sheet can't open, or NULL */
+void dk_format_encrypted(void);                    /* ui_disks.c, Linux: the sheet Format of the selected partition, with encryption on */
 
 bool dk_is_care(int cmd);
 bool dk_care_cmd(int cmd);                         /* opens the sheet. False: it can't open */

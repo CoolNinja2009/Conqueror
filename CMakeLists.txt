@@ -342,6 +342,7 @@ set(conqueror_ui_sources
     src/ui_disks_list.c
     src/ui_disks_care.c
     src/ui_disks_bitlocker.c
+    src/ui_disks_luks.c
     src/ui_disks_media.c
     src/ui_disks_fix.c
     src/ui_disks_recover.c

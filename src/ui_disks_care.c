@@ -58,7 +58,11 @@ static const Care cares[] = {
     { UC_DISKS_DEVDRIVE, "devdrive", 0xE943, "Dev Drive", "A faster drive for code",
       "A drive with ReFS for code and builds. Windows checks its files for threats later, so builds can run faster.",
       "It needs a current Windows 11 and a partition of 50 GB or more. It formats the partition.", "Format as Dev Drive", "The Dev Drive is ready.", true, false, true },
+#ifdef _WIN32
     { UC_DISKS_BITLOCKER, "bitlocker", IC_LOCK, "BitLocker", "Encrypt, lock or unlock a drive", "", "", "", "", true, true, true },      /* its sheet is in ui_disks_bitlocker.c */
+#else
+    { UC_DISKS_BITLOCKER, "encrypt", IC_LOCK, "Encryption", "Encrypt, lock or unlock a drive", "", "", "", "", true, true, false },      /* its sheet is in ui_disks_luks.c */
+#endif
 };
 
 static struct {

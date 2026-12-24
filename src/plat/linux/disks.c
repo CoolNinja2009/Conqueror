@@ -517,7 +517,7 @@ static bool has_conf(const LxVal *block) {
 }
 static const char *leaf(const char *path) { const char *s = strrchr(path, '/'); return s ? s + 1 : path; }
 
-/* The object with the open text of a LUKS partition. */
+/* The object with the open text of a LUKS or BitLocker partition. NULL: it is locked. */
 static const LxVal *opened(const LxVal *all, const char *obj) {
     for (const LxVal *o = all->child; o; o = o->next) if (!strcmp(lx_text(face(o, "Block"), "CryptoBackingDevice"), obj)) return o;
     return NULL;
@@ -533,7 +533,9 @@ static void volume_of(const LxVal *all, const LxVal *o, DiskPartInfo *p, LxPart 
         COPY(p->fs, fs_name(lx_text(b, "IdType"), ""));
         COPY(x->id, lx_text(b, "IdType"));
         COPY(x->uuid, lx_text(b, "IdUUID"));
-        v = opened(all, o->key);
+        COPY(p->crypt, !strcmp(x->id, "crypto_LUKS") ? "LUKS" : !strcmp(x->id, "BitLocker") ? "BitLocker" : "");
+        const char *clear = lx_text(face(o, "Encrypted"), "CleartextDevice");       /* "/": locked */
+        v = clear[0] ? clear[1] ? lx_get(all, clear) : NULL : opened(all, o->key);  /* "": an older UDisks2 */
         if (!v) { p->locked = true; return; }
         b = face(v, "Block");
         x->fstab = x->fstab || has_conf(b);

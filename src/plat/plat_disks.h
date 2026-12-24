@@ -25,6 +25,7 @@ typedef struct DiskPartInfo {
     char mount[260];           /* Windows: "C:"; Linux: the first mount point; "" when none */
     uint64_t used, free;       /* both 0 when has_space is false */
     bool has_space, encrypted, locked;   /* locked: encrypted and not open */
+    char crypt[12];            /* Linux, when encrypted: "LUKS" or "BitLocker" */
     bool system;               /* the running system starts from it or runs on it */
     bool logical;              /* MBR: in the extended partition */
 } DiskPartInfo;
