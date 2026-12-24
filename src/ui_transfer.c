@@ -925,9 +925,9 @@ void ui_xfer_quit(void) {
 
 /* The command and the click on the panel. false: nothing runs. */
 bool ui_xfer_details(void) {
-    if (!X.job && !ui_xfer_detail_result()) return false;
-    if (X.job) ui_xfer_detail_toggle();
-    else ui_xfer_detail_close();
+    if (X.job) ui_xfer_detail_toggle(0);
+    else if (ui_xfer_detail_result()) ui_xfer_detail_close();
+    else return ui_instant_details();
     return true;
 }
 
@@ -1585,47 +1585,23 @@ static void transfer_panel(void) {
         ui_arc_panel();   /* archive jobs share the panel, above a file transfer */
         ui_vedit_panel();   /* the video exports too (ui_vedit_export.c) */
         ui_seeds_panel();     /* the work for the seeds (ui_seeds.c) */
-        ui_instant_panel();   /* and the copies whose files are ready before their bytes (ui_instant.c) */
-        bool open = ui_xfer_detail_open() && !R.open;
-        float width = open ? ui_xfer_detail_width() : 380, inner = width - 32;
+        /* and the copies whose files are ready before their bytes (ui_instant.c). A card without details has about this height */
+        const float small_card = 118;
+        float room = bare_window_size().y;
+        ui_instant_panel(running || R.open || result ? room - small_card : room, small_card);
+        room -= small_card * (float)ui_instant_panel_cards();
+        bool open = ui_xfer_detail_open(0) && !R.open;
+        float width = open ? ui_xfer_detail_width(true) : 380, inner = width - 32;
         if (running || R.open || result)
         bare_column(.id = BARE_ID("xfer_panel"), .width = width, .padding = 16, .gap = open ? 13.0f : 9.0f, .radius = L.liquid ? 20.0f : 8.0f,
                     .a11y = { .role = BARE_ROLE_GROUP, .label = running ? title : result ? result : R.title },
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
                     .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             if (running) {
-                char pct[16], left[64], line[96];
-                float thick = open ? 8.0f : 4.0f;
-                snprintf(pct, sizeof pct, "%d%%", (int)(p.fraction * 100 + 0.5));
-                /* a click anywhere on the title or the bar opens the detailed view, and closes it again */
-                bare_column(.id = BARE_ID("xfer_head"), .width = BARE_GROW, .gap = 9, .focusable = true, .cursor = BARE_CURSOR_HAND, .radius = 4,
-                            .a11y = { .role = BARE_ROLE_BUTTON, .label = open ? "Hide the details" : "Show the details" },
-                            .focus = { .border_color = L.accent }, .border = 1, .border_color = BARE_CLEAR) {
-                    BareState head = bare_this();
-                    if (head.clicked) bare_focus(0);                        /* the frame is only for the keyboard */
-                    if (head.clicked || (head.focused && bare_key_pressed(BARE_KEY_ENTER))) ui_xfer_detail_toggle();
-                    bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
-                        bare_row(.width = BARE_GROW, .clip = true)
-                            bare_text(title, .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.text,
-                                      .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
-                        ui_icon(open ? IC_CHEVRON_D : IC_CHEVRON_U, 10, head.hovered ? L.text : L.muted);
-                    }
-                    bare_text(sub, .font = app.font, .size = 12.5f, .color = L.muted, .nowrap = true, .ellipsis = true,
-                              .shadow = L.text_shadow);
-                    bare_row(.width = BARE_GROW, .height = thick, .radius = thick / 2, .color = L.hairline,
-                             .a11y = { .role = BARE_ROLE_PROGRESS, .label = title, .value = pct,
-                                       .now = (float)(p.fraction * 100), .max = 100 }) {
-                        bare_box(.width = inner * (float)p.fraction, .height = thick, .radius = thick / 2, .color = L.accent,
-                                 .animate = L.fast);
-                    }
-                }
-                if (open) ui_xfer_detail_body(inner, X.cancelling);
+                ui_xfer_detail_head(0, title, sub, false, p.fraction, inner);
+                if (open) ui_xfer_detail_body(ui_xfer_detail_view(), inner, room, X.cancelling);
                 bare_row(.width = BARE_GROW, .align = BARE_CENTER, .justify = open ? BARE_END : BARE_SPACE_BETWEEN) {
-                    if (!open) {
-                        ui_xfer_detail_left(left, sizeof left);
-                        snprintf(line, sizeof line, left[0] ? "%s \xC2\xB7 %s" : "%s", pct, left);
-                        bare_text(line, .font = app.font, .size = 12.5f, .color = L.muted, .nowrap = true, .shadow = L.text_shadow);
-                    }
+                    if (!open) ui_xfer_detail_line(ui_xfer_detail_view(), p.fraction);
                     if (ui_button(BARE_ID("xfer_stop"), 0, X.cancelling ? "Stopping" : "Stop", !X.cancelling, false).clicked) {
                         X.cancelling = true;
                         ops_cancel(X.job);
@@ -1634,7 +1610,7 @@ static void transfer_panel(void) {
             } else if (result) {
                 bare_text(result, .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.text, .nowrap = true, .ellipsis = true,
                           .shadow = L.text_shadow);
-                ui_xfer_detail_body(inner, false);
+                ui_xfer_detail_body(ui_xfer_detail_view(), inner, room, false);
                 bare_row(.width = BARE_GROW, .justify = BARE_END) {
                     if (ui_button(BARE_ID("xfer_done"), 0, "Close", true, true).clicked) ui_xfer_detail_close();
                 }

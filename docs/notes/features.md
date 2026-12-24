@@ -375,8 +375,9 @@ The words of these messages are in [file-ops-wording.md](file-ops-wording.md).
   taken, links, encrypted files, files that are only in a cloud, saved web pages, network drives, and all moves.
   `CONQUEROR_COPY_ENGINE=shell` turns the fast copies off. See [m29-fast-copy.md](../plans/m29-fast-copy.md).
 - **Transfer details.** A click on the transfer panel at the bottom right (or `:transfer details`) makes it larger. It shows the
-  time left, the time of the end, a graph of the speed, the bytes, the files and the files that go now. For the parts that
-  the shell of Windows does, the speed isn't known. The result stays until you close it.
+  time left, the time of the end, a graph of the speed, the bytes, the files and the files that go now. This also works for a
+  large copy that is ready at once, and after a restart of Conqueror. For the parts that the shell of Windows does, the speed
+  isn't known. The result stays until you close it.
 - A file inside a folder that can't be copied doesn't stop the others. The report names it.
 - **A large copy is ready to use at once.** All its files are in the folder after a moment, with their names, sizes and
   dates, and any program can open them. A program waits only for the parts that it reads. The other bytes follow, also

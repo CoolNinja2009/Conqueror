@@ -13,6 +13,7 @@
 
 #define JOB_MAGIC 0x314A4943u          /* "CIJ1" */
 #define STATUS_MAGIC 0x31534943u
+#define NOW_MAGIC 0x314E4943u
 #define PATH_CAP 32768
 #define MAX_ITEMS 1000000u
 #define MAX_POOL (512u << 20)
@@ -369,14 +370,21 @@ static InstantPlan *job_load(const wchar_t *state_dir, uint64_t id) {
     return p;
 }
 
-static uint32_t status_sum(const InstantStatus *s) {
-    const uint8_t *b = (const uint8_t *)s;
+static uint32_t sum_of(const void *data, size_t n) {
+    const uint8_t *b = data;
     uint32_t h = 2166136261u;
-    for (size_t i = 0; i < offsetof(InstantStatus, sum); i++) h = (h ^ b[i]) * 16777619u;
+    for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 16777619u;
     return h;
 }
+static uint32_t status_sum(const InstantStatus *s) { return sum_of(s, offsetof(InstantStatus, sum)); }
 
-bool instant_status(const wchar_t *state_dir, uint64_t id, InstantStatus *out) {
+/* The file "status" has two records. The second one came later, so a program that knows only the first one can read it. */
+typedef struct NowRecord { FastFile file[FASTCOPY_LANES]; uint32_t magic, sum; } NowRecord;
+typedef struct StatusFile { InstantStatus status; NowRecord now; } StatusFile;
+static bool status_ok(const void *r) { const InstantStatus *s = r; return s->magic == STATUS_MAGIC && s->sum == status_sum(s); }
+static bool now_ok(const void *r) { const NowRecord *n = r; return n->magic == NOW_MAGIC && n->sum == sum_of(n, offsetof(NowRecord, sum)); }
+
+static bool record_read(const wchar_t *state_dir, uint64_t id, uint64_t at, void *out, uint32_t size, bool (*good)(const void *)) {
     wchar_t *path = job_path_new(state_dir, id, L"status");
     PlatFile *f = path ? plat_file_open(path, PLAT_OPEN_READ | PLAT_SHARE_ALL) : NULL;
     free(path);
@@ -385,12 +393,24 @@ bool instant_status(const wchar_t *state_dir, uint64_t id, InstantStatus *out) {
     /* the helper writes the record in place, so a read can get two halves: the sum tells it */
     for (int i = 0; i < 5 && !ok; i++) {
         uint32_t got = 0;
-        ok = plat_file_read_at(f, 0, out, sizeof *out, &got) && got == sizeof *out && out->magic == STATUS_MAGIC && out->sum == status_sum(out);
-        if (!ok && got == sizeof *out) plat_sleep(1);
+        ok = plat_file_read_at(f, at, out, size, &got) && got == size && good(out);
+        if (!ok && got == size) plat_sleep(1);
         else if (!ok) break;
     }
     plat_file_close(f);
     return ok;
+}
+
+bool instant_status(const wchar_t *state_dir, uint64_t id, InstantStatus *out) {
+    return record_read(state_dir, id, 0, out, sizeof *out, status_ok);
+}
+
+bool instant_now(const wchar_t *state_dir, uint64_t id, FastFile now[FASTCOPY_LANES]) {
+    NowRecord r;
+    memset(now, 0, FASTCOPY_LANES * sizeof *now);
+    if (!record_read(state_dir, id, offsetof(StatusFile, now), &r, sizeof r, now_ok)) return false;
+    memcpy(now, r.file, sizeof r.file);
+    return true;
 }
 
 bool instant_stop(const wchar_t *state_dir, uint64_t id) {
@@ -444,6 +464,10 @@ bool instant_items(const wchar_t *state_dir, uint64_t id, InstantItems *out) {
     out->from = calloc(p->h.tops + 1u, sizeof *out->from);
     out->to = calloc(p->h.tops + 1u, sizeof *out->to);
     bool ok = out->dest && out->from && out->to;
+    wchar_t *job = job_path_new(state_dir, id, L"job");
+    PlatStat st;
+    if (job && plat_stat(job, &st)) out->begun = st.written;
+    free(job);
     for (uint32_t i = 0; ok && i < p->h.tops; i++) {
         const wchar_t *f = p->pool + p->tops[i].from;
         wchar_t *plain = NULL;                      /* without the long form of Windows */
@@ -521,6 +545,7 @@ struct Job {
     int wanted_n;
     int urgent, no_source, full;
     bool large_busy;
+    uint32_t busy[WORKERS];            /* what each worker copies now: the item + 1, or 0 */
     Source src[SOURCES];
     uint64_t src_used, limit_next;
     InstantStatus st;
@@ -893,9 +918,13 @@ static unsigned work(void *arg) {
         bool large = j->plan->items[g].size >= 8 * MB;   /* one large file at a time: two are slower on most drives */
         while (large && j->large_busy && !halted(j)) plat_cond_wait(&j->change, &j->lock, 200);
         if (large) j->large_busy = true;
+        int slot = 0;
+        while (slot < WORKERS - 1 && j->busy[slot]) slot++;
+        j->busy[slot] = g + 1;
         plat_unlock(&j->lock);
         fill_item(j, g);
         plat_lock(&j->lock);
+        j->busy[slot] = 0;
         if (j->state[g] == IT_BUSY) j->state[g] = IT_WAIT;
         if (large) { j->large_busy = false; plat_cond_wake_all(&j->change); }
         plat_unlock(&j->lock);
@@ -914,7 +943,25 @@ static void run_queue(Job *j) {
 
 /* ---- the state of the job */
 
+static void now_fill(const Job *j, NowRecord *r) {
+    int n = 0;
+    for (int i = 0; i < WORKERS && n < FASTCOPY_LANES; i++) {
+        if (!j->busy[i]) continue;
+        uint32_t g = j->busy[i] - 1;
+        const JobItem *it = &j->plan->items[g];
+        FastFile *f = &r->file[n++];
+        f->busy = true;
+        f->size = it->size;
+        f->done = j->got[g] < it->size ? j->got[g] : it->size;
+        wcsncpy(f->name, path_leaf(txt(j, it->rel)), countof(f->name) - 1);
+    }
+    r->magic = NOW_MAGIC;
+    r->sum = sum_of(r, offsetof(NowRecord, sum));
+}
+
 static void status_write(Job *j) {
+    StatusFile both;
+    memset(&both, 0, sizeof both);
     plat_lock(&j->lock);
     InstantStatus s = j->st;
     if (s.state == INSTANT_COPYING) {
@@ -927,8 +974,10 @@ static void status_write(Job *j) {
     s.pid = plat_process_id();
     s.magic = STATUS_MAGIC;
     s.sum = status_sum(&s);
+    both.status = s;
+    now_fill(j, &both.now);
     if (j->status_file && plat_file_seek(j->status_file, 0, PLAT_SEEK_SET, NULL)) {
-        plat_file_write(j->status_file, &s, sizeof s, NULL);
+        plat_file_write(j->status_file, &both, sizeof both, NULL);
         if (instant_ended(s.state)) plat_file_flush(j->status_file);
     }
     plat_unlock(&j->lock);

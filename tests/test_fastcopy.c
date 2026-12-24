@@ -386,6 +386,27 @@ TEST(two_items_with_one_name) {
     CHECK(has(fx(L"tw\\out\\x.txt"), "first") && has(fx(L"tw\\out\\y.txt"), "y"));
 }
 
+static FastFile named(const wchar_t *name) {
+    FastFile f = { .busy = name != NULL, .size = 9 };
+    if (name) wcscpy(f.name, name);
+    return f;
+}
+
+/* The rows of the window: a file keeps its row, and a new one takes the first free row. */
+TEST(rows_of_the_files) {
+    FastFile rows[FASTCOPY_LANES] = { 0 };
+    FastFile a[] = { named(L"1"), named(L"2"), named(L"3"), named(L"4") };
+    fastcopy_rows(rows, a);
+    CHECK(!wcscmp(rows[0].name, L"1") && !wcscmp(rows[3].name, L"4"));
+    FastFile b[] = { named(NULL), named(L"5"), named(L"3"), named(L"4") };
+    b[2].done = 7;
+    fastcopy_rows(rows, b);
+    CHECK(!wcscmp(rows[0].name, L"5") && !rows[1].busy && !wcscmp(rows[2].name, L"3") && rows[2].done == 7 && !wcscmp(rows[3].name, L"4"));
+    FastFile c[] = { named(NULL), named(NULL), named(NULL), named(L"large") };
+    fastcopy_rows(rows, c);
+    CHECK(rows[0].busy && !wcscmp(rows[0].name, L"large") && !rows[1].busy && !rows[2].busy && !rows[3].busy);
+}
+
 TEST(a_locked_file_inside) {
     fx_dir(L"h");
     fx_dir(L"h\\out");
@@ -448,6 +469,7 @@ int main(void) {
     RUN(leaves_what_it_cannot_do);
     RUN(a_name_that_appears);
     RUN(two_items_with_one_name);
+    RUN(rows_of_the_files);
     RUN(a_locked_file_inside);
     RUN(a_quick_stop);
     CoUninitialize();
