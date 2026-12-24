@@ -37,8 +37,14 @@ TEST(refusals) {
     CHECK(!clone_trial_wrong(&d, "C:\\Temp", 500 * GB, why, sizeof why) && !why[0]);
     CHECK(clone_trial_wrong(NULL, "C:\\Temp", 500 * GB, why, sizeof why));
     CHECK(clone_trial_wrong(&d, "", 500 * GB, why, sizeof why));
+    /* test-text: off */
     CHECK(clone_trial_wrong(&d, "e:\\Temp", 500 * GB, why, sizeof why));          /* on the copy itself */
     CHECK(clone_trial_wrong(&d, "\\\\.\\PhysicalDrive1", 500 * GB, why, sizeof why));
+    /* test-text: on */
+    CHECK(clone_trial_wrong(&d, "/dev/sdb", 500 * GB, why, sizeof why));
+    snprintf(p[1].mount, sizeof p[1].mount, "/mnt/copy");
+    CHECK(clone_trial_wrong(&d, "/mnt/copy/tmp", 500 * GB, why, sizeof why));
+    CHECK(!clone_trial_wrong(&d, "/mnt/copy2", 500 * GB, why, sizeof why));
     CHECK(clone_trial_wrong(&d, "C:\\Temp", 50 * GB, why, sizeof why));
     d.system = true;
     CHECK(clone_trial_wrong(&d, "C:\\Temp", 500 * GB, why, sizeof why));
