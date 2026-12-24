@@ -198,6 +198,7 @@ add_library(splorer_core STATIC
     src/cliargs.c
     src/catalog.c
     src/ops.c
+    src/fastcopy.c
     src/rename.c
     src/arcpath.c
     src/arctools.c
@@ -639,6 +640,13 @@ foreach(name instant seed_sys addr cliargs fs names search roots ops transfer re
     target_link_libraries(test_${name} PRIVATE splorer_core)
     add_test(NAME ${name} COMMAND test_${name})
 endforeach()
+# The fast copy engine, which only Windows has. The test compares it with the engine of the shell.
+if(WIN32)
+    add_executable(test_fastcopy tests/test_fastcopy.c)
+    target_compile_options(test_fastcopy PRIVATE ${SPLORER_WARNINGS})
+    target_link_libraries(test_fastcopy PRIVATE splorer_core)
+    add_test(NAME fastcopy COMMAND test_fastcopy)
+endif()
 # The reads of the disk manager. The test includes src/plat/win/disks.c, so it needs no other code of Conqueror.
 if(WIN32)
     add_executable(test_plat_disks tests/test_plat_disks.c)
