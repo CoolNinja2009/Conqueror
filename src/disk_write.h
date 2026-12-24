@@ -109,6 +109,7 @@ void write_ask_edit(WriteAsk *a, WriteOp op, const DiskInfo *d, int part);
 void write_ask_fix(WriteAsk *a, WriteFix what, const DiskInfo *d, int part);
 void write_ask_lost(WriteAsk *a, const DiskInfo *d, uint64_t start, uint64_t length, const char *fs, const char *label);      /* a lost partition goes back into the table */
 bool write_can_gpt(const WriteAsk *a);                                 /* the source is an MBR disk, so its copy can be a GPT disk */
+bool write_can_efi(const WriteAsk *a);                                 /* and no partition that goes over is one for the start files */
 bool write_fixed(const WriteAsk *a);                                   /* logical partitions keep their places. Not in a GPT copy: it has none */
 bool write_other_sector(const WriteAsk *a);                            /* the target has another sector size than the source */
 bool write_fix_part(WriteFix what);                                    /* it repairs one partition */

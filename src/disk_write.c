@@ -77,7 +77,7 @@ void write_ask_disk(WriteAsk *a, const DiskInfo *d, int part) {
     disk_info_free(a->disk);
     a->disk = copy;
     a->n = a->grow = 0;
-    a->fixed = a->more = false;
+    a->fixed = a->more = a->gpt = a->efi = false;
     a->file[0] = 0;
     targets_free(a);
     if (!copy) return;
@@ -112,7 +112,7 @@ bool write_ask_image(WriteAsk *a, const ImageInfo *i, const char *password, int 
     a->size = i->size;
     a->sector = i->sector > 0 ? (uint32_t)i->sector : 512;
     a->style = !strcmp(i->style, "gpt") ? DISK_GPT : !strcmp(i->style, "mbr") ? DISK_MBR : DISK_BLANK;
-    a->fixed = a->more = false;
+    a->fixed = a->more = a->gpt = a->efi = false;
     for (int k = 0; k < i->n_parts && a->style != DISK_BLANK; k++) {
         const ImagePart *p = &i->part[k];
         char name[200];
@@ -381,6 +381,14 @@ const char *write_target_no(const WriteAsk *a, const DiskInfo *d) {
     return NULL;
 }
 bool write_can_gpt(const WriteAsk *a) { return has_layout(a) && a->style == DISK_MBR && a->n > 0; }
+bool write_can_efi(const WriteAsk *a) {
+    if (!write_can_gpt(a)) return false;
+    for (int i = 0; i < a->n; i++) for (int k = 0; a->disk && a->part[i].on && k < a->disk->n_parts; k++)
+        if (a->disk->parts[k].number == a->part[i].number && a->disk->parts[k].kind == DISK_PART_EFI) return false;
+    return true;
+}
+/* The copy gets a new partition for the start files. */
+static bool adds_efi(const WriteAsk *a) { return a->gpt && a->efi && write_can_efi(a); }
 /* A disk with sectors of 4096 bytes needs another NTFS and exFAT than one with 512, and Conqueror has no safe way to make it. */
 static bool sector_bound(const char *fs) { return is_fs(fs, "NTFS") || is_fs(fs, "exFAT") || is_fs(fs, "ReFS"); }
 bool write_other_sector(const WriteAsk *a) { return has_layout(a) && a->n_targets && a->sector && a->target[0]->sector != a->sector; }
@@ -417,7 +425,7 @@ void write_place(WriteAsk *a, uint64_t start, uint64_t length, int into) {
 uint64_t write_room(const WriteAsk *a) {
     uint64_t size = 0;
     for (int i = 0; i < a->n_targets; i++) if (!i || a->target[i]->size < size) size = a->target[i]->size;
-    if (a->gpt && a->efi && write_can_gpt(a)) size = size > EFI ? size - EFI : 0;      /* the new partition is behind the others */
+    if (adds_efi(a)) size = size > EFI ? size - EFI : 0;      /* the new partition is behind the others */
     return size > 2 * MIB ? down(size - MIB) : 0;                 /* the last MiB has the second GPT */
 }
 uint64_t write_least(const WriteAsk *a) {
@@ -428,7 +436,7 @@ uint64_t write_least(const WriteAsk *a) {
         return end + MIB;
     }
     for (int i = 0; i < a->n; i++) if (a->part[i].on) end = up(end) + a->part[i].min;
-    return up(end) + MIB;
+    return up(end) + (adds_efi(a) ? EFI : 0) + MIB;
 }
 bool write_can_resize(const WriteAsk *a, int i) {
     if (i < 0 || i >= a->n || write_fixed(a) || !has_layout(a) || !a->part[i].on) return false;
@@ -763,7 +771,7 @@ char *write_ask_json(const WriteAsk *a) {
     if (a->new_ids) add(&b, ",\"new_ids\":true");
     if (a->delta) add(&b, ",\"delta\":true");
     if (a->skip_bad) add(&b, ",\"skip_bad\":true");
-    if (a->gpt && write_can_gpt(a)) add(&b, a->efi ? ",\"style\":\"gpt\",\"efi\":%llu" : ",\"style\":\"gpt\"", (unsigned long long)EFI);
+    if (a->gpt && write_can_gpt(a)) add(&b, adds_efi(a) ? ",\"style\":\"gpt\",\"efi\":%llu" : ",\"style\":\"gpt\"", (unsigned long long)EFI);
     add(&b, "}}");
     if (b.bad) { if (b.s) memset(b.s, 0, b.n); free(b.s); return NULL; }
     return b.s;
@@ -776,7 +784,7 @@ DiskInfo *write_after(const WriteAsk *a) {
     for (int i = 1; i < a->n_targets; i++) if (a->target[i]->size < a->target[small]->size) small = i;
     DiskInfo *d = disk_info_copy(a->target[small]);
     if (!d) return NULL;
-    DiskPartInfo *old = d->parts, *now = calloc((size_t)(a->n + d->n_parts + 1), sizeof *now);
+    DiskPartInfo *old = d->parts, *now = calloc((size_t)(a->n + d->n_parts + 2), sizeof *now);
     if (!now) { disk_info_free(d); return NULL; }
     int n = 0;
     if (one_part(a)) for (int i = 0; i < d->n_parts; i++) if (!a->into || old[i].number != a->into) now[n++] = old[i];
@@ -796,6 +804,20 @@ DiskInfo *write_after(const WriteAsk *a) {
         if (!a->disk) { q.kind = DISK_PART_DATA; snprintf(q.fs, sizeof q.fs, "%s", p->fs); snprintf(q.label, sizeof q.label, "%s", p->label); }
         int at = n++;
         while (at > 0 && now[at - 1].start > q.start) { now[at] = now[at - 1]; at--; }
+        now[at] = q;
+    }
+    if (adds_efi(a)) {                                            /* as the writer does it: in the first space that is large enough */
+        DiskPartInfo q = { .kind = DISK_PART_EFI, .start = MIB, .length = EFI };
+        int at = 0;
+        while (at < n && now[at].start < q.start + EFI) { q.start = up(now[at].start + now[at].length); at++; }
+        snprintf(q.fs, sizeof q.fs, "FAT32");
+        bool taken = true;
+        while (taken) {                                           /* the first free number */
+            q.number++;
+            taken = false;
+            for (int i = 0; i < n; i++) taken = taken || now[i].number == q.number;
+        }
+        memmove(now + at + 1, now + at, (size_t)(n++ - at) * sizeof *now);
         now[at] = q;
     }
     free(old);

@@ -663,8 +663,7 @@ static void parts_body(void) {
 /* The kind of the table on the target. Only an MBR disk has a choice: Conqueror has no safe way for a GPT disk to an MBR copy. */
 static void style_body(void) {
     if (!write_can_gpt(&S.a)) return;
-    bool was = S.a.gpt, efi = S.a.efi, has = false;
-    for (int i = 0; S.a.disk && i < S.a.disk->n_parts; i++) has = has || S.a.disk->parts[i].kind == DISK_PART_EFI;
+    bool was = S.a.gpt, efi = S.a.efi;
     bare_column(.width = BARE_GROW, .gap = 7) {
         head_of("Partition table of the copy");
         bare_row(.width = BARE_GROW, .gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "Partition table of the copy" }) {
@@ -672,7 +671,7 @@ static void style_body(void) {
             if (dk_chip(BARE_ID("cl_gpt"), "GPT", "GPT", S.a.gpt, true, 0)) S.a.gpt = true;
         }
         if (S.a.gpt) note("For disks above 2 TB and new PCs. A PC starts from the copy only with UEFI, and Windows or Linux on it can need new start files.");
-        if (S.a.gpt && !has) dk_check(BARE_ID("cl_efi"), "Add an empty partition for start files (260 MB)", &S.a.efi);
+        if (S.a.gpt && write_can_efi(&S.a)) dk_check(BARE_ID("cl_efi"), "Add an empty partition for start files (260 MB)", &S.a.efi);
     }
     if (was == S.a.gpt && efi == S.a.efi) return;
     S.error[0] = 0;
