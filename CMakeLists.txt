@@ -648,6 +648,10 @@ if(WIN32)
     target_compile_options(test_fastcopy PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_fastcopy PRIVATE splorer_core)
     add_test(NAME fastcopy COMMAND test_fastcopy)
+    # Measures the two copy engines against each other: bench_copy <source folder> <target folder>. Not a test.
+    add_executable(bench_copy tests/bench_copy.c)
+    target_compile_options(bench_copy PRIVATE ${SPLORER_WARNINGS})
+    target_link_libraries(bench_copy PRIVATE splorer_core)
 endif()
 # The reads of the disk manager. The test includes src/plat/win/disks.c, so it needs no other code of Conqueror.
 if(WIN32)

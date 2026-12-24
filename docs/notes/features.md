@@ -368,6 +368,14 @@ The words of these messages are in [file-ops-wording.md](file-ops-wording.md).
 
 - Copy and cut use the Windows Shell OLE data object, with Unicode paths and Shell identities where available.
   Conqueror flushes its clipboard data when it closes, so you can still paste copied files.
+- **Fast copies (Windows).** Conqueror copies new files between local drives itself, with up to four threads. Many small files
+  are ready about 2 to 5 times sooner than with the shell of Windows. The shell still does the items that need it: a name that is
+  taken, links, encrypted files, files that are only in a cloud, saved web pages, network drives, and all moves.
+  `CONQUEROR_COPY_ENGINE=shell` turns the fast copies off. See [m29-fast-copy.md](../plans/m29-fast-copy.md).
+- **Transfer details.** A click on the transfer panel at the bottom right (or `:transfer details`) makes it larger. It shows the
+  time left, the time of the end, a graph of the speed, the bytes, the files and the files that go now. For the parts that
+  the shell of Windows does, the speed isn't known. The result stays until you close it.
+- A file inside a folder that can't be copied doesn't stop the others. The report names it.
 - **A large copy is ready to use at once.** All its files are in the folder after a moment, with their names, sizes and
   dates, and any program can open them. A program waits only for the parts that it reads. The other bytes follow, also
   after you close Conqueror or restart the PC. The panel shows the progress and Stop. At the end only ordinary files are
