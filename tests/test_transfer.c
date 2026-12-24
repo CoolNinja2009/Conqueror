@@ -326,7 +326,7 @@ TEST(figures_of_a_copy) {
 #endif
     OpsJob *j = run((const wchar_t *[]){ L"fig\\in", L"fig\\d.txt" }, 2, L"fig\\to", false, OPS_KEEP_BOTH);
     OpsResult r = wait(j);
-    FastFigures f;
+    FastFigures f = { 0 };
     CHECK(r.done == 2 && ops_figures(j, &f) == gives);
     if (gives) CHECK(f.items == 2 && f.files == 4 && f.files_total == 4 && f.bytes == 15 && f.bytes_total == 15 && !f.failed && !f.now[0].busy);
     ops_free(j);
