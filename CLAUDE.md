@@ -373,7 +373,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `disk_multi.c`, `disk_multi.h`, `ui_disks_multi.c` | A stick with several systems (`:disks multistick`) and Windows on a USB disk (`:disks winusb`): the model (`tests/test_disk_write.c`) and what the user chooses. The sheet and its steps are in `ui_clone.c` |
 | `disk/src/write/multi.rs`, `win_usb.rs`, `win_usb_sys.rs`, `disk/src/media/grub.rs` | The writes for both (`disk/tests/write_multi.rs`, `write_win_usb.rs`), and the reader of a signed GRUB and shim |
 | `disk_newpc.c`, `disk_newpc.h`, `ui_disks_newpc.c` | "Windows for a new PC" (`:disks newpc`): the standard disk drivers of a restored Windows start on other hardware (`tests/test_disk_newpc.c`), and its sheet |
-| `disk/src/hive.rs`, `disk/src/write/newpc.rs` | A strict reader and editor of a registry hive, and the change of the Windows for other hardware (`disk/tests/newpc.rs`) |
+| `disk/src/hive.rs`, `disk/src/write/newpc.rs`, `newpc_logs.rs` | A strict reader and editor of a registry hive, the change of the Windows for other hardware, and the replay of the logs of the hive (`disk/tests/newpc.rs`, `review_newpc.rs`) |
 | `wipe.c`, `wipe.h`, `ui_disks_wipe.c` | The erase of files and of free space (`ConquerorDisk copy`): the request, the plan, the end (`tests/test_wipe.c`), and its sheet |
 | `ui_disks_recover.c` | The group "Recover" on the page Tools: the rescue of a damaged disk with its map and card, and the search for lost partitions and files with a preview |
 | `disks_queue.c`, `disks_queue.h`, `ui_disks_list.c` | The list of planned changes of a disk: the states, the order, the check of the real disk before each change; its sheet and its run (`tests/test_disks_queue.c`) |
