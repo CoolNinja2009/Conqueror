@@ -258,6 +258,39 @@ TEST(versions_from_roots) {
     CHECK_WSTR(out, fh);
     CHECK(!ver_fh_data("<x>nothing</x>", NULL, NULL, out, MAX_PATH * 2));
 }
+
+/* CONQUEROR_TEST_SNAPSHOTS adds copies of the volume in a developer build only. */
+TEST(test_snapshots_only_with_dev_tools) {
+    fx_dir(L"snap");
+    fx_dir(L"snaps");
+    fx_dir(L"snaps\\one");
+    fx_file(L"snap\\kept.txt", "now!");
+    wchar_t p[MAX_PATH * 2], snaps[MAX_PATH * 2], copy[MAX_PATH * 2], vol[MAX_PATH];
+    fx_path(p, L"snap\\kept.txt");
+    set_written(p, filetime_of(2026, 12, 18, 9, 0, 0));
+    fx_path(snaps, L"snaps");
+    CHECK(GetVolumePathNameW(p, vol, MAX_PATH));
+    /* the same path below the volume, in the copy "one" */
+    _snwprintf(copy, MAX_PATH * 2, L"%ls\\one\\%ls", snaps, p + wcslen(vol));
+    for (wchar_t *c = copy + wcslen(snaps) + 5; *c; c++) {
+        if (*c != L'\\') continue;
+        *c = 0;
+        CreateDirectoryW(copy, NULL);
+        *c = L'\\';
+    }
+    write_bytes(copy, "old", 3);
+    set_written(copy, filetime_of(2026, 12, 1, 9, 0, 0));
+    SetEnvironmentVariableW(L"CONQUEROR_TEST_SNAPSHOTS", snaps);
+    VerList l;
+    int n = ver_list(p, &l);
+    SetEnvironmentVariableW(L"CONQUEROR_TEST_SNAPSHOTS", NULL);
+#ifdef CONQUEROR_DEV_TOOLS
+    CHECK(n == 1 && l.count == 1 && l.items[0].size == 3);
+#else
+    CHECK(n == 0 && l.count == 0);
+#endif
+    ver_free(&l);
+}
 #endif
 
 /* ---- cloud files --------------------------------------------------------------------------------------------- */
@@ -478,6 +511,7 @@ int main(void) {
     RUN(file_history_names);
 #ifdef _WIN32
     RUN(versions_from_roots);
+    RUN(test_snapshots_only_with_dev_tools);
 #endif
     RUN(cloud_states);
     RUN(helper_words);

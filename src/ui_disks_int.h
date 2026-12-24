@@ -10,6 +10,7 @@
 #include "disks_queue.h"
 #include "disks_read.h"
 #include "disk_images.h"
+#include "disk_tasks.h"
 
 #define ELL "\xE2\x80\xA6"
 #define DOT "  \xC2\xB7  "
@@ -140,6 +141,21 @@ void dk_rmenu_sheet(bool esc);
 void dk_rmenu_frame(void);
 void dk_rmenu_quit(void);
 
+/* ---- ui_disks_netboot.c: start PCs over the network (Windows). The server runs while its sheet is open ---- */
+
+bool dk_netboot_cmd(int cmd);                      /* false: another command */
+bool dk_netboot_open(void);
+void dk_netboot_sheet(bool esc);
+void dk_netboot_tiles(float w, int cols);
+/* ---- ui_disks_pools.c (Linux): RAID, volume groups, Btrfs, ZFS and drives in a folder ---- */
+
+bool dk_pools_cmd(int cmd);                        /* false: another command */
+bool dk_pools_open(void);
+bool dk_pools_runs(void);
+void dk_pools_sheet(bool esc);
+void dk_pools_frame(void);
+void dk_pools_quit(void);
+
 /* ---- ui_disks_wipe.c ---- */
 
 bool dk_wipe_cmd(int cmd);                         /* the free space of the selected drive. False: another command */
@@ -246,6 +262,43 @@ void dk_backup_free(void);
 bool dk_backup_runs(void);
 void dk_backup_frame(void);
 void dk_backup_quit(void);
+/* for ui_disks_off.c. start: 1 the job runs, 0 later, -1 it can't. state: 0 it runs, 1 good, -1 not good. why: a text for the user */
+const DiskTasks *dk_backup_jobs(void);
+int dk_backup_off_start(const char *id, char *why, size_t cap);
+int dk_backup_off_state(char *why, size_t cap);
+void dk_backup_off_progress(char *out, size_t cap);
+void dk_backup_off_forget(void);                   /* no countdown of one job next to the one of the flow */
+bool dk_backup_off_runs(void);                     /* a job of the kind "Before I turn off the PC" runs */
+
+/* ---- ui_disks_off.c: "Back up, then turn off" ---- */
+
+bool dk_off_active(void);
+bool dk_off_open(void);
+void dk_off_sheet(bool esc);
+void dk_off_frame(void);
+void dk_off_quit(void);
+
+/* ---- ui_disks_clonetrial.c: a copy of a disk starts in a virtual PC ---- */
+
+bool dk_trial_show(const DiskInfo *d);             /* opens the sheet. d: the disk with the copy, or NULL */
+bool dk_trial_open(void);
+void dk_trial_sheet(bool esc);
+void dk_trial_frame(void);
+void dk_trial_quit(void);
+void dk_trial_tiles(float w);                      /* the tile on the page Tools */
+
+/* ---- ui_images_remote.c: an image to and from a remote location ---- */
+
+bool dk_remote_show(const char *what);             /* opens the sheet. what: NULL, a file of an image to copy, or "get" */
+bool dk_remote_open(void);
+bool dk_remote_runs(void);
+void dk_remote_sheet(bool esc);
+void dk_remote_frame(void);
+void dk_remote_quit(void);
+void dk_image_show(const char *path);              /* ui_images.c: opens this image on the page Images */
+/* ui_images.c: the virtual PC with this image. False: why tells the reason */
+struct TrialAsk;
+bool dk_image_trial(const struct TrialAsk *a, char *why, size_t cap);
 
 /* ---- ui_disks_tools.c ---- */
 

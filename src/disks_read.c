@@ -144,8 +144,9 @@ static void read_event(DiskRead *r, JsonNode *o) {
         return;
     } else if (!strcmp(e, "stopped")) r->i.state = DISK_READ_STOPPED;
     else if (!strcmp(e, "error")) {
-        const char *c = json_get_str(o, "code"), *m = json_get_str(o, "message");
+        const char *c = json_get_str(o, "code"), *m = json_get_str(o, "message"), *k = json_get_str(o, "check");
         read_fail(r, c && *c ? c : "engine", m);
+        snprintf(r->i.check, sizeof r->i.check, "%s", k ? k : "");
     }
     json_free(o);
 }
@@ -454,7 +455,7 @@ static DiskRead *start(Hub *h, const char *op, const DiskInfo *d, const DiskPart
 }
 DiskRead *disk_read_start(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, bool admin, void *owner, void (*wake)(void)) {
 #ifndef _WIN32
-    if (admin && op && (!strcmp(op, "write_plan") || !strcmp(op, "write_apply") || !strcmp(op, "care"))) return start(&hubs[4], op, d, p, args, owner, wake);
+    if (admin && op && (!strncmp(op, "pool_", 5) || !strcmp(op, "write_plan") || !strcmp(op, "write_apply") || !strcmp(op, "care"))) return start(&hubs[4], op, d, p, args, owner, wake);
 #endif
     return start(&hubs[admin], op, d, p, args, owner, wake);
 }

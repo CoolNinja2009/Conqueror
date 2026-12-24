@@ -197,7 +197,8 @@ void ui_summary(Tab *t, char *out, int cap) {
             bool loading = t->snap.status == FS_LOADING || (t->snap.status == FS_READY && !t->snap.sorted);
             bool reading = searching && t->snap.status == FS_LOADING && t->progress.documents_read < t->progress.documents;
             if (reading && k < cap)
-                snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  %d of %d documents read\xE2\x80\xA6", t->progress.documents_read,
+                snprintf(out + k, (size_t)(cap - k), t->progress.documents == 1 ? "  \xC2\xB7  %d of %d document read\xE2\x80\xA6"
+                                                  : "  \xC2\xB7  %d of %d documents read\xE2\x80\xA6", t->progress.documents_read,
                          t->progress.documents);
             else if (loading && k < cap) snprintf(out + k, (size_t)(cap - k), "  \xC2\xB7  loading\xE2\x80\xA6");
         }
@@ -209,8 +210,8 @@ void ui_summary(Tab *t, char *out, int cap) {
             plat_date_now(&st);
             char d8[128] = "";
             plat_format_date(d8, sizeof d8, &st, PLAT_DATE_LONG);
-            snprintf(out, (size_t)cap, "%s%s%d places  \xC2\xB7  %d drive%s", d8, d8[0] ? "  \xC2\xB7  " : "",
-                     app.place_count, dn, dn == 1 ? "" : "s");
+            snprintf(out, (size_t)cap, "%s%s%d place%s  \xC2\xB7  %d drive%s", d8, d8[0] ? "  \xC2\xB7  " : "",
+                     app.place_count, app.place_count == 1 ? "" : "s", dn, dn == 1 ? "" : "s");
         } else {
             snprintf(out, (size_t)cap, dn == 1 ? "1 drive" : "%d drives", dn);
         }

@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define VERSION 1                          /* change it when the text of doc_text.c changes */
+#define VERSION 2                          /* change it when the text of doc_text.c changes */
 #define KEEP_DAYS 90                       /* text without use */
 #define BATCH_ROWS 64                      /* writes in one transaction */
 #define BATCH_MS 500

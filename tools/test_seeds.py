@@ -274,6 +274,13 @@ def crash(b, args):
     if seeds < len(names):
         b.fail(f"{len(names) - seeds} files did not become seeds: {b.list()[1][-4:]}")
     b.bring_back_all()
+    # the shrinks wait or work now: the end of "bring back all" is also their end
+    b.add(b.jobs.values())
+    b.bring_back_all()
+    b.idle()
+    late = b.look("after bring back all")
+    if late:
+        b.fail(f"{late} files became seeds after bring back all")
 
 
 def full(b, args):

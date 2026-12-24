@@ -16,11 +16,13 @@ set(remote_exe ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/ConquerorRemote)
 if(SPLORER_REMOTE_EXE)
     add_custom_command(OUTPUT ${remote_exe} COMMAND ${CMAKE_COMMAND} -E copy ${SPLORER_REMOTE_EXE} ${remote_exe} DEPENDS ${SPLORER_REMOTE_EXE} VERBATIM)
 elseif(CARGO)
+    conqueror_cargo_paths(remote_cargo remote)      # cargo, without the folders of this computer (source_paths.cmake)
     file(GLOB_RECURSE remote_sources CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/remote/src/*.rs")
     add_custom_command(OUTPUT ${remote_exe}
-        COMMAND ${CARGO} build --release --locked --quiet --manifest-path ${CMAKE_SOURCE_DIR}/remote/Cargo.toml --target-dir ${CONQUEROR_CARGO_DIR} ${cargo_target}
+        COMMAND ${remote_cargo} build --release --locked --quiet --manifest-path ${CMAKE_SOURCE_DIR}/remote/Cargo.toml --target-dir ${CONQUEROR_CARGO_DIR} ${cargo_target}
         COMMAND ${CMAKE_COMMAND} -E copy ${cargo_out}/ConquerorRemote ${remote_exe}
         DEPENDS ${remote_sources} ${CMAKE_SOURCE_DIR}/remote/Cargo.toml ${CMAKE_SOURCE_DIR}/remote/Cargo.lock
+                ${CMAKE_BINARY_DIR}/cargo-remote.toml
         COMMENT "Building ConquerorRemote (cargo)" USES_TERMINAL VERBATIM)
 else()
     message(WARNING "cargo was not found: ConquerorRemote is not built, so there are no remote locations and downloads")
@@ -29,6 +31,9 @@ endif()
 add_custom_target(ConquerorRemote ALL DEPENDS ${remote_exe})
 
 # ConquerorDisk (disk/): the disk reader of the Disks view. It only reads (docs/notes/disks-read-protocol.md).
+if(CARGO)
+    conqueror_cargo_paths(disk_cargo disk)
+endif()
 set(CONQUEROR_DISK_EXE "" CACHE FILEPATH "A ConquerorDisk that is already built (then cargo is not necessary)")
 set(disk_exe ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/ConquerorDisk)
 if(CONQUEROR_DISK_EXE)
@@ -36,7 +41,7 @@ if(CONQUEROR_DISK_EXE)
 elseif(CARGO)
     file(GLOB_RECURSE disk_sources CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/disk/src/*.rs")
     add_custom_command(OUTPUT ${disk_exe}
-        COMMAND ${CARGO} build --release --locked --quiet --bin ConquerorDisk --manifest-path ${CMAKE_SOURCE_DIR}/disk/Cargo.toml --target-dir ${CONQUEROR_CARGO_DIR}/disk ${cargo_target}
+        COMMAND ${disk_cargo} build --release --locked --quiet --bin ConquerorDisk --manifest-path ${CMAKE_SOURCE_DIR}/disk/Cargo.toml --target-dir ${CONQUEROR_CARGO_DIR}/disk ${cargo_target}
         COMMAND ${CMAKE_COMMAND} -E copy ${cargo_disk_out}/ConquerorDisk ${disk_exe}
         DEPENDS ${disk_sources} ${CMAKE_SOURCE_DIR}/disk/Cargo.toml ${CMAKE_SOURCE_DIR}/disk/Cargo.lock
         COMMENT "Building ConquerorDisk (cargo)" VERBATIM)
@@ -58,7 +63,7 @@ elseif(CARGO)
         set(disk_write_features devtools)      # without root, files can be the disks (tests/test_disks_read.c)
     endif()
     add_custom_command(OUTPUT ${disk_write_exe}
-        COMMAND ${CARGO} build --release --locked --quiet --bin ConquerorDiskWrite --features ${disk_write_features} --manifest-path ${CMAKE_SOURCE_DIR}/disk/Cargo.toml
+        COMMAND ${disk_cargo} build --release --locked --quiet --bin ConquerorDiskWrite --features ${disk_write_features} --manifest-path ${CMAKE_SOURCE_DIR}/disk/Cargo.toml
                 --target-dir ${CONQUEROR_CARGO_DIR}/disk ${cargo_target}
         COMMAND ${CMAKE_COMMAND} -E copy ${cargo_disk_out}/ConquerorDiskWrite ${disk_write_exe}
         DEPENDS ${disk_sources} ${disk_exe} ${CMAKE_SOURCE_DIR}/disk/Cargo.toml ${CMAKE_SOURCE_DIR}/disk/Cargo.lock     # after the reader: both use one folder

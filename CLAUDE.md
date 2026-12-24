@@ -32,8 +32,11 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   Settings > Appearance shows the themes (also Compact, Ember, Paper) and changes the accent, corners, row height and more. A theme is one
   `.cqtheme` file without code: `:appearance use|try|import|export|save|back|folder`, `Conqueror.exe --check-theme <file>`. The SDK is `docs/theme-sdk/`.
 - **Profiles.** At the first start a panel asks what the PC is for: Everyday, Programmer, Media fan, Creator, Student or office, Gamer, Power user,
-  one or more. A profile sets start values, columns, panes and the order of Home, and removes no feature. Settings > Profiles shows what
+  one or more. A profile sets start values, columns, panes, the tools and width of the sidebar and the order of Home, and removes no feature. Settings > Profiles shows what
   changes, keeps what the user set, and goes back. `:profile [use|add|remove|none|setup]`. Home has a block Tools for the profiles.
+- **Sidebar.** Groups that collapse, move and hide (right-click, or the X of a header): Recent, Pinned, Smart folders, Devices, Tools,
+  Network, Recycle Bin and plugin sections. Tools has a row for each tool (Clean, Downloads, Games, Library, editors, Terminal and more).
+  Settings > Sidebar brings them back and sets one of four widths. `:sidebar [show|hide|size|collapse|expand|reset]`.
 - **Navigation.** Tabs (drag between windows), split panes, Back, Forward, Up (also the mouse side buttons), a
   breadcrumb address bar, pinned folders (drag a folder to the Pinned section to pin it), a folder tree under
   drives and pins (chevrons), a Recent section of the folders opened last, This PC, saved folder views (a layout
@@ -84,6 +87,8 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   It also has a metadata editor (EXIF, IPTC, ID3) and a batch image convert and resize.
 - **Code editor (`:coder`).** Tree-sitter syntax colours, find and replace in folders (PCRE2), a diff, a hex
   view, a large-file view and a safe save that keeps the encoding, the BOM and the line endings.
+  Lines that are different from the last commit have marks at the line numbers, in the minimap and in an overview strip, also in the
+  preview pane. Alt+F5 and Alt+Shift+F5 go through them. `:coder changes|next-change|previous-change`.
 - **Automation.** YAML rules with triggers, Lua scripts, a dry run, a run log and undo.
 - **Remote locations.** SFTP, FTP, WebDAV, S3 and phones (ADB, MTP) as folders in tabs, through
   `ConquerorRemote.exe` (Rust).
@@ -134,9 +139,9 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   The page Copy (`:disks copies`) copies, moves or mirrors files with a check of each file by its hash, to one or more targets, with pause and a continue
   after a restart. It also copies camera cards into a folder for each date, and makes and checks hash files. "Copy with a check" is in the right-click menu.
   The page Backup (`:disks backups`) has jobs that save files or a disk each day, week or month, or when a drive connects, with rules for old backups, a password and a check.
-  It shows each backup as folders, what changed, and all versions of a file, and gives files back. `:disks run <name>` and `Conqueror.exe --job <name>` start a job.
+  It shows each backup as folders, what changed, and all versions of a file, and gives files back. `:disks run <name>` and `Conqueror.exe --job <name>` start a job. A backup can run before the PC turns off (`:disks shutdown`).
   The page Images (`:disks images`) saves a disk or a partition as one file (Conqueror image, VHDX, VHD or raw), also while Windows runs, shows its files and what changed, reads VDI, E01 and Clonezilla, copies
-  single files from it, checks and converts it. `:disks files` shows and copies the files of a partition that the system can't open (ext4, XFS, Btrfs, HFS+, APFS), and never writes to it. It makes virtual disks and ISO files, and starts an image in a virtual PC (VirtualBox) without a change to it. "Open image" is in the right-click menu of an image file.
+  single files from it, checks and converts it. `:disks files` shows and copies the files of a partition that the system can't open (ext4, XFS, Btrfs, HFS+, APFS), and never writes to it. It makes virtual disks and ISO files, and starts an image in a virtual PC (VirtualBox) without a change to it. An image goes to a remote location and comes back (`:disks remoteimage`), and a copied disk can start in a virtual PC as a test (`:disks trial`). "Open image" is in the right-click menu of an image file.
   Clone (`:disks clone`, `:disks clonepart`) copies a disk or a partition to one or more disks, with new sizes and a check. An MBR disk can become a GPT disk on the copy. An image goes back to a disk with Restore. `:disks compare` compares two disks.
   The group Care in Tools has TRIM (with the weekly optimization of Windows), defragmentation of a hard disk, the write cache, the compression of a folder,
   the space that Windows keeps (with hibernation), Dev Drive and BitLocker (`:disks defrag|cache|compress|keeps|devdrive|bitlocker`, Windows).
@@ -145,11 +150,13 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   layout (`:disks layout`) or removes all partitions (`:disks clear`). Its group Care has TRIM, offline and read-only, a drive in a folder, noise and power, and the stop of the motor.
   Repair damage (`:disks fix`) repairs a partition table, a boot sector or a file table from the copy on the same disk, and takes a repair back. Start check (`:disks starts`) tells if a PC can start from a disk.
   How this PC starts (`:disks pcstart`) changes the start entries of UEFI and makes new start files for Windows.
+  Start PCs over the network (`:disks netboot`, Windows): PCs start the rescue system from this PC without a stick, and get one disk image after the user enters their code.
   `:disks move|split|merge|cluster|convertfs|convert` change partitions and keep their files, and `:disks repair` corrects a file system.
   A list of planned changes runs more than one change of a disk after one confirmation.
   Erase (`:disks erase`) writes over a disk, a partition or free space, checks it and saves a certificate. `:disks erasefiles` and `:disks erasefree` overwrite files and the free space of a drive. Start stick (`:disks stick`) makes a stick for Windows, Linux or a Raspberry Pi from an ISO file or an image.
   Rescue (`:disks rescue`) copies all that a damaged disk can still read into an image. Recover files (`:disks recover`) finds deleted and lost files and lost partitions, and copies the files to another disk.
   On Linux, Encryption (`:disks encrypt`) unlocks and locks LUKS and BitLocker drives and changes a LUKS password, and Format can encrypt a drive with a password (LUKS2).
+  RAID and volumes (`:disks volumes`, Linux) shows and changes RAIDs, LVM groups with snapshots and Btrfs subvolumes, checks Btrfs and ZFS, and opens a drive in a folder at each start.
   Before each change, Conqueror saves the partition table. Tools > Partition table > Restore puts it back.
   Tools > Disk jobs (`:disks log`) is the log of each change, step by step. Conqueror tells about a new disk, a full drive and worse health (Settings > Files, "Messages about disks").
 - **Folder icons.** Folder colours, emblems or your own picture, from the Change icon sheet.
@@ -200,6 +207,7 @@ ctest --test-dir build-msvc -C Release
 - `tests/test.h` has the test macros. The `tools/make_*_fixture.ps1` scripts make disposable fixture folders.
 - The `check_plat` target fails the build when code outside `src/plat/` includes a Windows header.
 - The `check_text` target and test fail when app text breaks a rule of `docs/notes/product-voice.md`.
+- The `source_paths` test fails when a Release program holds a folder of this computer. Add each new program to it.
 - `-DCONQUEROR_DEV_TOOLS=OFF` makes a production build: no `ConquerorContext.exe` and no sample data for captures.
   `tools/make_installer.ps1` sets it.
 - `-DSPLORER_ARCHIVES=OFF` builds without 7-Zip. `-DSPLORER_SHIP_FFMPEG=OFF` downloads no ffmpeg.
@@ -235,7 +243,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `look.c` | Liquid, Normal and Nexus: style changes between frames, colours, glass (`liquid_glass`), the liquid (`ui_vessel`), motion and shared widgets |
 | `ui_chrome.c` | The tab strip, the window buttons, the tool bar and the address field |
 | `ui_panels.c` | The main panel, dock, command bar, status line, menus and preview pane (Inspect in Nexus) |
-| `ui_side.c` | The navigation pane: Home, Recent, pins, This PC, drives, Network, the folder tree, Nexus storage rings and tag filters |
+| `ui_side.c`, `ui_side.h` | The navigation pane: the groups and their headers, the rows of the tools, the folder tree, Nexus storage rings and tag filters |
+| `sidebar.c`, `sidebar.h` | The model of the sidebar: which groups and tools are on, collapsed groups, their order, the width (`tests/test_sidebar.c`, `docs/plans/m28-ui-upgrade.md`) |
 | `side_tree.c` | The model of the sidebar folder tree: open nodes, subfolders read on a worker, natural sort |
 | `ui_home.c` | The Home dashboard (Liquid), with "Find space" on a full drive |
 | `repos.c`, `repos.h` | The repositories of Home: saved visits, the scan next to them, HEAD, `git status`, on two workers (`tests/test_repos.c`, `docs/plans/m23-home-repositories.md`) |
@@ -245,7 +254,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_files.c` | The file list: details, list, content, thumbnails, group headings, check boxes, folder states, This PC, Nexus folder tiles and file previews |
 | `cols.c`, `cols.h` | The columns of Details (`COL_*`) and the saved forms of their order, widths and visibility (`tests/test_cols.c`) |
 | `ui_nav.c` | Keyboard movement in the sidebar, Home, This PC and the menus |
-| `ui_edges.c` | Panel edges that the user drags |
+| `ui_edges.c` | Panel edges that the user drags, and the width of the sidebar |
 | `ui_tabdock.c` | Tabs that the user drags in the tab bar and between windows |
 | `ui_context.c` | The right-click menus |
 | `pickmsg.c`, `pickpipe.c`, `docs/notes/dialog-protocol.md` | The messages and the pipe between the dialog DLL and `Conqueror.exe --picker --pipe` (`tests/test_pickmsg.c`) |
@@ -263,6 +272,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `json.c` | A small JSON reader |
 | `tools/list_text.ps1` | Lists the text that a user reads (string literals of the UI files and the installer), for `docs/notes/product-voice.md` |
 | `tools/check_text.cmake` | The `check_text` build check: forbidden words and forms in string literals and in the installer text |
+| `cmake/source_paths.cmake`, `tests/test_source_paths.c` | No program holds a folder of the computer that built it: the compiler and cargo flags, and the test that reads the programs |
 | `tools/make_icon.py`, `res/brand*.png` | Makes the app icons, and the picture of the app name in the sidebar (in Git, so each checkout has it) |
 | `app.rc`, `version.rc.in` | The manifest, icons and images of the app, and the version data template for each C program (`conqueror_version_info` in `CMakeLists.txt`) |
 
@@ -370,6 +380,10 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_disks_tasks.c` | The page Backup: the jobs, their sheet, the runs by schedule, the list of backups with their files, versions and changes, and the restore |
 | `disk_images.c`, `disk_images.h` | The model of images and virtual disks: the request, the formats, the facts, the recent images (`docs/notes/disks-image-protocol.md`, `tests/test_disk_images.c`) |
 | `disk_trial.c`, `disk_trial.h` | "Start in a virtual PC" for an image: the calls of VirtualBox, the layer for all writes, the end and the clean-up (`tests/test_disk_trial.c`, a real run with `CONQUEROR_TRIAL_REAL`) |
+| `image_remote.c`, `image_remote.h`, `ui_images_remote.c` | An image to and from a remote location in checked parts (`:disks remoteimage`, `tests/test_image_remote.c`) |
+| `clone_trial.c`, `clone_trial.h`, `ui_disks_clonetrial.c` | A copied disk starts in a virtual PC from a temporary VHD (`:disks trial`, `tests/test_clone_trial.c`) |
+| `shutjobs.c`, `shutjobs.h`, `ui_disks_off.c` | "Back up, then turn off" (`:disks shutdown`): the jobs, the countdown, the hold on the session (`tests/test_shutjobs.c`) |
+| `plat/plat_session.h`, `plat/win/session_end.c`, `plat/linux/session_end.c` | The end of the session (off, restart, sign-out) and the hold on it (`tests/test_session_end.c`) |
 | `ui_images.c` | The page Images, and the files of a partition (`dk_part_files`): a new image, the partitions and files of an image, check, convert, virtual disks and ISO files |
 | `disk_write.c`, `disk_write.h` | The model of a clone, a restore and a comparison: targets, the layout with new sizes, the request, the plan, the end (`tests/test_disk_write.c`) |
 | `ui_clone.c` | The sheet of a clone (disk or partition), a restore and a comparison: Choose, Snapshot, Plan, Confirm, Run, End, and its card. The clone of the running Windows disk is in `ui_disks.c` |
@@ -403,6 +417,11 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `plat/win/disks_smart.c` | SMART of SATA and USB disks |
 | `cmake/disks.cmake`, `cmake/patches/disk-manage/` | The build of the disk engines, and our patches (the first line of each patch tells its subject). `cmake/disks_hashes.cmake` puts the SHA-256 of the engines into `ConquerorAdmin.exe` |
 | `tools/check_disks_variables.cmake` | The ctest of a build without developer tools: no variable for a test engine is in the programs |
+| `disk_pools.c`, `disk_pools.h`, `ui_disks_pools.c` | Linux: RAID, volume groups, Btrfs, ZFS and drives in a folder (`:disks volumes`): the model (`tests/test_disk_pools.c`) and the sheet, with its own sample data |
+| `disk/src/write/pools/` | Linux: `mod.rs` (plan, apply, members), `md.rs`, `lvm.rs`, `btrfs.rs`, `zfs.rs`, `folder.rs` (fstab), `linux.rs` (programs, mounts, files). `docs/notes/disks-pools-protocol.md`, tests `disk/tests/write_pools.rs` |
+| `tools/linux/pools_guest.sh`, `tools/linux/test_pools.py` | The real mdadm, LVM and Btrfs in a qemu guest in a rootless container |
+| `tools/test_disk_suite.ps1` | The disk suite with the real programs on virtual disks that it makes: 18 cases, one process each. It needs an administrator; `-DryRun` needs none. It takes its rules from `tools/test_disks.ps1` |
+| `tests/test_disk_suite_script.ps1`, `tests/disk_suite_false.ps1` | The ctest `disk_suite_script`: the safety net, a dry run with a false Windows, and each request through the real parsers |
 | `tools/test_disks.ps1` | Real writes on virtual disks, or on one named USB disk (`-RealDisk` reads all of it, then erases it). It needs an administrator. `tests/test_disks_script.ps1` tests its safety rules with a false Windows |
 | `plat/linux/disks.c`, `disks_lx.h` | Linux: the list from one UDisks2 call or from `/sys/block`, the devices of the running system, health, and the watch for changes |
 | `plat/linux/disks_session.c` | Linux: the engine: plans with checks, the identity check before each write, the UDisks2 calls, and the start of `ConquerorAdmin disks` |
@@ -470,6 +489,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_timeline.c`, `shaders/timeline*.glsl` | Git strip, lens, peek card, graph, menu, `:timeline`, search, file history, Git tools, local drafts, edit review, temporary tabs and Back to latest |
 | `ui_gitdiff.c` | Commit comparisons, visible file rows, unified, split and word diffs, read-only snapshots, path search, image previews and media playback via `git_query` |
 | `gitedit.c` | Commit previews, history replay, line staging, merge results, repository management, hosting, Undo and Redo, recovery refs and historical copies (`tests/test_gitedit.c`) |
+| `tools/make_orientation_fixture.py` | Makes JPEG photos with each EXIF orientation. `bare_picture` in Bare turns them (`src/orient.h`, `src/picture.c`) |
 | `tools/make_git_fixture.ps1` | Makes a disposable Git repository under %TEMP% (authors, merge, tags, upstream, uncommitted changes; `-Commits`) |
 | `term.c`, `ui_term.c` | The terminal model and the terminal pane (ConPTY) |
 | `hashes.c`, `ui_hashes.c` | File hashes on a worker, and the Hashes sheet |
@@ -489,6 +509,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ed/edsyntax.c`, `ed/queries/` | Tree-sitter languages, parse, colour spans and symbols |
 | `ed/edsearch.c`, `ui_coder_find.c` | PCRE2 search and replace in folders, and its panel |
 | `ed/eddiff.c` | The line diff |
+| `ed/edmarks.c` | The changed lines of a document against its last commit (`tests/test_edmarks.c`). `BareEditor.marks` in Bare draws them |
 | `ed/edhex.c`, `ui_hex.c` | The hex view |
 | `ed/edbig.c`, `ui_bigtext.c` | The large-file view (files over 16 MB) |
 | `ed/edwatch.c` | Watches the open files for changes on disk |
@@ -520,7 +541,9 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `remote/src/backend/` | SFTP, FTP, WebDAV, S3, ADB, MTP and local backends |
 | `remote/src/net/` | The network: identity, peers, shares, sync, wire format |
 | `remote/src/dl/` | aria2 and yt-dlp downloads |
-| `remote/src/proto.rs`, `server.rs`, `win.rs` | The pipe protocol, the server loop and the only `unsafe` Windows code |
+| `remote/src/proto.rs`, `server.rs`, `win.rs` | The pipe protocol, the server loop and the `unsafe` Windows code (`win_net.rs`: the network adapters) |
+| `remote/src/netboot/`, `netboot_view.c`, `netboot_view.h`, `ui_disks_netboot.c` | Start over the network (`:disks netboot`): `mod.rs` (servers, PC list, code), `dhcp.rs`, `tftp.rs`, `http.rs`, `fat.rs` (reads the rescue image); the model and the sheet (`docs/notes/netboot-protocol.md`, `tests/test_netboot.c`). The rescue side is in `packaging/rescue/rootfs` (`rescue-net`, `rescue-netimage`) |
+| `remote/build.rs` | The version data of `ConquerorRemote.exe`, from `src/version.rc.in` (ctest `remote_version`, `tests/test_remote_version.ps1`) |
 | `remote/src/unix.rs` | `win.rs` for Linux: the socket, the keyring (Secret Service), the clipboard, mDNS, folders and processes |
 
 ### Context engine (`context/`, Rust)
@@ -631,7 +654,7 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 
 ## Where the documents are
 
-- `promo/launch/`: the source of the launch video (app recordings, three.js motion design, numpy soundtrack). Read its `README.md`.
+- `promo/launch/`: the source of the launch video in two versions, plain and flashy (app recordings, three.js, numpy soundtrack). Read its `README.md`.
 - `docs/plans/m<N>-<topic>.md`: the design of each milestone feature. Read the plan before you change a feature.
 - `docs/plans/m21-linux-port.md`: the plan of the Linux version. `tools/linux/prepare.ps1` and `tools/linux/vm_setup.sh` prepare the Arch VM for it.
 - `docs/notes/product-voice.md`: the voice rules and the term list for all text that a user reads.

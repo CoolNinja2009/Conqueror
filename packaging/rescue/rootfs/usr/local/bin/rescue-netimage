@@ -1,0 +1,30 @@
+#!/bin/sh
+# Gets the disk image from the PC that started this one (docs/notes/netboot-protocol.md). It shows a code of 6 digits, waits until the
+# user enters it on that PC, and then shows the image as a file. It writes to no disk: the user restores it with the usual sheet.
+url=
+for o in $(cat /proc/cmdline); do case $o in cqr.fetch=http://*) url=${o#cqr.fetch=} ;; esac; done
+end() { printf '\n%s\nPress Enter to close. ' "$1"; read -r a; exit "${2:-1}"; }
+[ -n "$url" ] || end "This PC did not start over the network."
+get() { busybox wget -q -T 10 -O - "$url$1"; }
+asked=$(get /ask) || end "The other PC gives no disk image, or it can't be reached."
+{ read -r token; read -r code; read -r name; read -r size; } <<END
+$asked
+END
+case $token in *[!0-9a-f]*|'') end "The other PC gave a wrong answer." ;; esac
+case $code in *[!0-9]*|'') end "The other PC gave a wrong answer." ;; esac
+case $name in *[!A-Za-z0-9._-]*|'') end "The other PC gave a wrong answer." ;; esac
+printf '\nDisk image: %s\n\nTo get it, enter this code on the other PC:\n\n        %s\n\nWaiting...\n' "$name" "$code"
+while :; do
+    case $(get "/state/$token") in
+    yes) break ;;
+    wait) sleep 2 ;;
+    *) end "The other PC ended the request. Open this window again for a new code." ;;
+    esac
+done
+dir=/tmp/netimage
+fusermount3 -u -q "$dir" 2> /dev/null
+mkdir -p "$dir"
+# allow_root: the disk writer of Conqueror runs as root and reads the image.
+httpdirfs -o ro,allow_root "$url/t/$token/" "$dir" || end "The image can't be opened."
+end "The image is here: $dir/$name
+In Conqueror, choose Disks, Images, Open image, and then Restore." 0

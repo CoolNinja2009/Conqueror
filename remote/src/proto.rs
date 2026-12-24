@@ -71,6 +71,9 @@ pub const DL_CHOOSE: u16 = 75;
 /// The most links in one DL_CHOOSE.
 pub const DL_MAX_CHOOSE: usize = 1000;
 
+/// Start over the network (docs/notes/netboot-protocol.md): u8 op and three strings. The reply is NET_TEXT.
+pub const NETBOOT: u16 = 80;
+
 // Replies (process -> app).
 pub const HELLO_OK: u16 = 101;
 pub const OK: u16 = 102;
@@ -193,6 +196,7 @@ pub enum Request {
     ForgetCredential { url: String },
     TrustHostKey { url: String, fingerprint: String },
     Devices,
+    Netboot { op: u8, a: String, b: String, c: String },
     NetStatus,
     NetSetup { user: String, password: String, visibility: u8, private_only: bool, hello: bool },
     /// An empty password: unlock with Windows Hello.
@@ -495,6 +499,7 @@ pub fn parse_request(body: &[u8]) -> Result<(u32, Request), BadMessage> {
         FORGET_CREDENTIAL => Request::ForgetCredential { url: r.str()? },
         TRUST_HOST_KEY => Request::TrustHostKey { url: r.str()?, fingerprint: r.str()? },
         DEVICES => Request::Devices,
+        NETBOOT => Request::Netboot { op: r.u8()?, a: r.str()?, b: r.str()?, c: r.str()? },
         NET_STATUS => Request::NetStatus,
         NET_SETUP => Request::NetSetup { user: r.str()?, password: r.str()?, visibility: r.u8()?, private_only: r.bool()?, hello: r.bool()? },
         NET_UNLOCK => Request::NetUnlock { password: r.str()? },
@@ -585,6 +590,7 @@ pub fn write_request(id: u32, req: &Request) -> Vec<u8> {
         Request::ForgetCredential { .. } => FORGET_CREDENTIAL,
         Request::TrustHostKey { .. } => TRUST_HOST_KEY,
         Request::Devices => DEVICES,
+        Request::Netboot { .. } => NETBOOT,
         Request::NetStatus => NET_STATUS,
         Request::NetSetup { .. } => NET_SETUP,
         Request::NetUnlock { .. } => NET_UNLOCK,
@@ -658,6 +664,9 @@ pub fn write_request(id: u32, req: &Request) -> Vec<u8> {
         }
         Request::TrustHostKey { url, fingerprint } => {
             w.str(url).str(fingerprint);
+        }
+        Request::Netboot { op, a, b, c } => {
+            w.u8(*op).str(a).str(b).str(c);
         }
         Request::NetStatus | Request::NetLock | Request::NetReset | Request::NetWatch | Request::Devices => {}
         Request::NetPair { device } | Request::NetForget { device } => {
@@ -968,6 +977,7 @@ mod tests {
             Request::Rename { loc: 3, from: "/a".into(), to: "/b".into() },
             Request::SetCredential { url: "ftp://h".into(), user: "u".into(), secret: "p".into(), save: false },
             Request::NetStatus,
+            Request::Netboot { op: 1, a: "10.0.0.2".into(), b: "r.img".into(), c: String::new() },
             Request::Devices,
             Request::NetSetup { user: "Ana".into(), password: "correct horse".into(), visibility: 1, private_only: true, hello: false },
             Request::NetUnlock { password: String::new() },

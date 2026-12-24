@@ -136,7 +136,8 @@ The backend speaks the FUSE protocol of the kernel (version 7.31, with fixed rec
 ### Results, 2026-12-23
 
 One PC with an SSD and Windows 11. The Linux numbers are from an Arch virtual machine on the same PC. The source was a
-fast drive, so an ordinary copy is faster to its end. The gain is the time until the first use.
+fast drive, so an ordinary copy is faster to its end. The gain is the time until the first use. "Ordinary copy" is
+`shutil.copytree` of Python. The shell engine of Conqueror on Windows is slower for small files (`m29-fast-copy.md`, section 1).
 
 | Copy | Names are there | Last bytes of the last file, when asked | End | Ordinary copy |
 |---|---|---|---|---|

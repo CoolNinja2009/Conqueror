@@ -578,6 +578,20 @@ ONE(seedsdb_job_set, (SeedsDb *d, const SeedJob *j),
         (int64_t)j->total, (int64_t)j->gained, j->seed, j->state >= JOB_DONE ? (int64_t)plat_time_now() : (int64_t)0, j->id) &&
     (j->state < JOB_DONE || run(d, "DELETE FROM sources WHERE job=?", "i", j->id)))
 ONE(seedsdb_job_cancel, (SeedsDb *d, int64_t group), run(d, "UPDATE jobs SET stop=1 WHERE state IN (0,1) AND (?=0 OR grp=?)", "ii", group, group))
+bool seedsdb_jobs_stop(SeedsDb *d, const int64_t *id, int n) {
+    plat_lock(&d->lock);
+    bool ok = begin(d);
+    if (ok) {
+        /* a helper that took the job a moment ago writes its state again, but it looks at stop before it starts the work */
+        for (int i = 0; ok && i < n; i++)
+            ok = run(d, "DELETE FROM sources WHERE job IN (SELECT id FROM jobs WHERE id=? AND state=0)", "i", id[i]) &&
+                 run(d, "UPDATE jobs SET stop=1, ended=CASE state WHEN 0 THEN ? ELSE ended END, state=CASE state WHEN 0 THEN 4 ELSE state END WHERE id=? AND state IN (0,1)", "ii",
+                     (int64_t)plat_time_now(), id[i]);
+        ok = end(d, ok);
+    }
+    plat_unlock(&d->lock);
+    return ok;
+}
 bool seedsdb_job_cancelled(SeedsDb *d, int64_t id) {
     plat_lock(&d->lock);
     sqlite3_stmt *s = ask(d, "SELECT stop FROM jobs WHERE id=?", "i", id);

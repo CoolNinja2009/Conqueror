@@ -423,3 +423,45 @@ The code is `src/ui_disks_bootmenu.c`. The texts of the checks come from `disk/s
 | Check box | `Start it one time at the next restart` |
 | BitLocker, in the first step | `Does drive C: have BitLocker? Keep its recovery key at hand. The rescue system needs it to open C:, and Windows can ask for it after a change of the start menu.` |
 | Name of the start entry | `Conqueror rescue` |
+
+## Back up, then turn off
+
+Command `:disks shutdown [off|restart|signout]`. Button on the page Backup: `Back up, then turn off`. The schedule of a job: `Before turn-off`, in words `Before you turn off the PC`.
+
+- Title: `Back up, then turn off` · `Back up, then restart` · `Back up, then sign out`.
+- Run: `Backing up {name} ({n} of {m})…` · button `Don't turn off` (`Don't restart`, `Don't sign out`).
+- Countdown: `This PC turns off in {n} seconds.` · `This PC restarts in {n} seconds.` · `Conqueror signs you out in {n} seconds.`
+- A job that isn't good: `The PC stays on.` and `{name}: {reason}`.
+- After a try to turn off: `You started to turn off this PC. A backup needs to run first.` Buttons: `Not now` · `Back up, then turn off`.
+- On the screen of the system: `A backup runs before this PC turns off. Select Cancel. Then select Back up, then turn off in Conqueror.`
+
+## Images on a remote location
+
+Command `:disks remoteimage`. Button on the page Images: `Remote location`. In the sheet of a new image: `Then copy it to a remote location`.
+
+- Titles: `Copy an image to a remote location` · `Get an image from a remote location`.
+- Fields: `Image` · `Remote folder` · `Save to`. Check box: `Remove the image from this PC after the copy is checked`. Buttons: `Copy` · `Show images` · `Stop` · `Hide`.
+- End: `The image is at the location, and all parts are right.` · `The image is on this PC: {path}` · `Stopped. Copy it again to go on where it was.`
+- `Open this location in a tab first and sign in. Then try again.` · `Another image with this name is at the location. Choose another folder.`
+
+## Start the copy in a virtual PC
+
+Command `:disks trial`. Tile on the page Tools: `Try a copy`, `Does a copied disk start?`. After a clone: `Try it in a virtual PC…`.
+
+- Title: `Start the copy in a virtual PC`. Fields: `Disk with the copy` · `Folder for the temporary file`. Buttons: `Make the file and start` · `Stop` · `Hide`.
+- `It needs up to {size}. The folder has {size} free.` · `The folder is on the disk with the copy. Choose a folder on another disk.` · `This PC runs from this disk. Choose the disk with the copy.` · `This needs VirtualBox, and it isn't on this PC.`
+## RAID and volumes (Linux)
+
+Tile in "Erase and start": `RAID and volumes`, `RAID, LVM, Btrfs, ZFS, folders`. Command: `:disks volumes`. The sheet is `src/ui_disks_pools.c`, and most texts are in `src/disk_pools.c`.
+The words: a "RAID" (not "array"), a "volume group" or "group", a "volume", a "snapshot", a "subvolume". A disk in a RAID "fails", and the RAID "copies data" to a new disk. A scrub is "Check all data".
+
+- First: `Here you see the RAIDs, volume groups, Btrfs drives and ZFS pools of this PC, and you can make and change them.`
+- Empty: `This PC has no RAID and no volume group. A RAID keeps your files on more than one disk, so one failed disk destroys nothing. A volume group makes one large space of more than one disk.`
+- Headings: `RAID` · `Volume groups (LVM)` · `Btrfs drives` · `ZFS pools` · `Drives in a folder`
+- Buttons below the list: `New RAID…` · `New volume group…` · `Open a drive in a folder…`
+- Actions: `Add a disk…` · `Mark as failed` · `Remove disk` · `New volume…` · `Make larger…` · `Make smaller…` · `New snapshot…` · `Go back to it` · `New subvolume…` · `Check all data` · `Stop the check` · `Balance…` · `Open in a folder…` · `Remove from the folder`
+- The reason why an action isn't possible is one line below the buttons, for example `The RAID needs this disk.` · `Wait until the copy is complete.` · `Only ext4 can get smaller.` · `Remove its snapshots first.`
+- The kinds of a RAID: `Each disk has all files. One good disk is enough.` · `One disk can fail. It needs three disks or more, and the space of one disk is for safety.` · `Fast, with the space of all disks, but one failed disk destroys all files.`
+- Loss of files: `All files on these disks go away: {disk}, {disk}.` The user enters the end of the serial number of each disk, or the name of the volume (`Enter {name} to confirm.`).
+- Go back to a snapshot: `The volume goes back to the state of this snapshot. All that changed after it goes away, and the snapshot too.`
+- After an error: `{reason} Nothing changed.` or `{reason} A part of the work is done. Look at the list to see the state now.`

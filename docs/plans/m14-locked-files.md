@@ -68,7 +68,7 @@ recovery".
 4. Open opens the version (a read-only copy). Copy to asks for a folder and copies the version there through the
    transfer engine. Restore moves the current item to the Recycle Bin, then copies the version into its place
    through the transfer engine. Ctrl+Z undoes it (`ui_undo_replace`, as for the Replace of the video editor).
-5. For tests and recordings, `CONQUEROR_TEST_SNAPSHOTS=<folder>` adds each subfolder of that folder as one more
+5. For tests and recordings, `CONQUEROR_TEST_SNAPSHOTS=<folder>` (only in a build with `CONQUEROR_DEV_TOOLS`) adds each subfolder of that folder as one more
    snapshot of every volume. This computer has no shadow copies and no File History.
 
 ## 5. Per-operation elevation

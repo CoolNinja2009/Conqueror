@@ -63,7 +63,7 @@ bool ver_fh_name(const wchar_t *name, wchar_t *item, int cap, uint64_t *when);
 int  ver_list_roots(const wchar_t *path, const wchar_t *volume, const wchar_t *const *roots, int nroots,
                     const wchar_t *fh_data, VerList *out);
 /* The same with the snapshots of the system (plat_snapshot_roots), the File History of this user, and each
- * subfolder of the folder in CONQUEROR_TEST_SNAPSHOTS (for tests and recordings). */
+ * subfolder of the folder in CONQUEROR_TEST_SNAPSHOTS (for tests and recordings, only with CONQUEROR_DEV_TOOLS). */
 int  ver_list(const wchar_t *path, VerList *out);
 void ver_free(VerList *l);
 

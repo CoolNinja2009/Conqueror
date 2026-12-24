@@ -250,6 +250,10 @@ int remote_net_stream(const char *device, const char *path, char *url, int cap, 
 int remote_net_add_address(const char *address, char *name, int cap, RemoteError *err);
 int remote_net_localsend(bool on, RemoteError *err);
 
+/* Start over the network (docs/notes/netboot-protocol.md). op: 0 adapters, 1 start (a address, b rescue image, c disk image
+ * or ""), 2 status, 3 code (a), 4 stop. out gets the text of the answer. */
+int remote_netboot(int op, const char *a, const char *b, const char *c, char *out, int cap, RemoteError *err);
+
 /* ---- downloads (docs/plans/m12-downloads.md) ----------------------------------------------------------------------
  * The process runs aria2 and yt-dlp, checks each link, scans pages for links and writes Mark-of-the-Web. */
 enum {

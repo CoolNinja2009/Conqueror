@@ -17,7 +17,7 @@ use zeroize::Zeroize;
 
 use super::dev::Sys;
 use super::care::{self, Care};
-use super::{change, event, media, pc_start, plan, request, run, Control};
+use super::{change, event, media, pc_start, plan, pools, request, run, Control};
 use crate::job::{Fail, Out};
 use crate::table;
 
@@ -74,6 +74,10 @@ pub trait Host: Send + Sync {
     }
     /// The ext file system in this partition gets all of its space.
     fn grow(&self, path: &str, start: u64, length: u64) -> Result<(), Fail>;
+    /// RAID, LVM, Btrfs, ZFS and folders (pools/mod.rs). None: this system has none of them.
+    fn pools(&self) -> Option<Arc<dyn pools::System>> {
+        None
+    }
     /// The care of a disk (care.rs). `go` tells about a stop. The result has the members of the answer.
     fn care(&self, _path: &str, _care: &Care, _go: &dyn Fn() -> Result<(), Fail>) -> Result<Value, Fail> {
         Err(Fail::unsupported("This system has no care of disks."))
@@ -82,7 +86,7 @@ pub trait Host: Send + Sync {
 
 /// The identity of a disk in a request.
 #[derive(Debug, Clone, Default)]
-struct Want {
+pub(super) struct Want {
     image: Option<(String, u32)>,
     path: String,
     serial: String,
@@ -93,10 +97,10 @@ struct Want {
 
 /// A disk that the session found.
 #[derive(Clone)]
-struct Known {
+pub(super) struct Known {
     want: Want,
-    path: String,
-    stamp: String,
+    pub(super) path: String,
+    pub(super) stamp: String,
     expect: Value,
 }
 
@@ -139,14 +143,15 @@ struct Session {
     host: Arc<dyn Host>,
     out: Out,
     state: Mutex<State>,
+    pools: pools::Kept,
 }
 
 // ---- small helpers -----------------------------------------------------------------------------------------------------------------
 
-fn text(o: &Map<String, Value>, key: &str) -> Result<String, Fail> {
+pub(super) fn text(o: &Map<String, Value>, key: &str) -> Result<String, Fail> {
     o.get(key).and_then(Value::as_str).filter(|s| !s.contains('\0')).map(str::to_string).ok_or_else(|| Fail::protocol(format!("{key} is not a text.")))
 }
-fn object<'a>(v: Option<&'a Value>, what: &str, known: &[&str]) -> Result<&'a Map<String, Value>, Fail> {
+pub(super) fn object<'a>(v: Option<&'a Value>, what: &str, known: &[&str]) -> Result<&'a Map<String, Value>, Fail> {
     let o = v.and_then(Value::as_object).ok_or_else(|| Fail::protocol(format!("{what} is not an object.")))?;
     match o.keys().find(|k| !known.contains(&k.as_str())) {
         Some(k) => Err(Fail::protocol(format!("Unknown member of {what}: {k}."))),
@@ -191,7 +196,7 @@ fn image_of(v: &Value) -> Result<Value, Fail> {
     Ok(Value::Object(out))
 }
 
-fn want_of(v: Option<&Value>, images: bool) -> Result<Want, Fail> {
+pub(super) fn want_of(v: Option<&Value>, images: bool) -> Result<Want, Fail> {
     let o = object(v, "disk", &["path", "number", "serial", "model", "size", "guid", "style", "image", "sector"])?;
     if o.contains_key("image") {
         let sector = o.get("sector").map_or(Some(512), Value::as_u64).filter(|s| [512, 4096].contains(s));
@@ -244,8 +249,13 @@ fn known(host: &dyn Host, want: Want, path: String, sector: u32) -> Result<Known
     Ok(Known { stamp: host.stamp(&path), want, path, expect })
 }
 
+/// What the disk is, as a text for the comparison of two plans.
+pub(super) fn known_json(k: &Known) -> String {
+    format!("{} {}", k.path, k.expect)
+}
+
 /// Finds the disk of a request. The path of the request never opens a disk. It is only compared, for a disk without any identity.
-fn locate(host: &dyn Host, want: &Want, target: bool) -> Result<Known, Fail> {
+pub(super) fn locate(host: &dyn Host, want: &Want, target: bool) -> Result<Known, Fail> {
     if let Some((path, sector)) = &want.image {
         return known(host, want.clone(), path.clone(), *sector);
     }
@@ -370,7 +380,7 @@ fn same_places(host: &dyn Host, k: &Known, sector: u32, places: &[(u64, u64)]) -
 }
 
 /// The disk of the running system is never a target of a change, also when the engine permits a small one.
-fn no_system(host: &dyn Host, k: &Known, sector: u32) -> Result<(), Fail> {
+pub(super) fn no_system(host: &dyn Host, k: &Known, sector: u32) -> Result<(), Fail> {
     if host.sys(sector).facts(&k.path)?.system { Err(Fail::new("check", "The running system uses this disk.")) } else { Ok(()) }
 }
 
@@ -560,7 +570,7 @@ impl Write for Relay {
 }
 
 /// One event with the number of its request.
-fn tell(out: &Out, id: i64, mut v: Value) {
+pub(super) fn tell(out: &Out, id: i64, mut v: Value) {
     v["id"] = json!(id);
     let name = v["event"].as_str().unwrap_or_default().to_string();
     event(out, &name, v);
@@ -699,6 +709,7 @@ enum Task {
     Plan(Option<Value>),
     Apply(Saved),
     Care(Map<String, Value>),
+    Pools(String, Option<Value>),
 }
 
 impl Session {
@@ -713,6 +724,7 @@ impl Session {
             Task::Apply(s) => run_apply(host, s, id, control, &self.out).map(|v| (None, v)),
             Task::Plan(args) => make_plan(host, args.as_ref(), control, &relay(&self.out, id)).map(|(s, plan)| (Some(s), plan)),
             Task::Care(o) => run_care(host, o, control).map(|v| (None, v)),
+            Task::Pools(op, args) => pools::work(host, &self.pools, op, args.as_ref(), id, control, &self.out).map(|v| (None, v)),
         }));
         let result = result.unwrap_or_else(|_| Err(Fail::new("engine", "The writer had a fault and stopped. The target may be incomplete.")));
         let mut state = self.state();
@@ -796,6 +808,7 @@ impl Session {
         let args = if op == "care" { None } else { o.remove("args") };
         let task = match op.as_str() {
             "care" => Task::Care(std::mem::take(o)),
+            "pool_state" | "pool_plan" | "pool_apply" => Task::Pools(op, args),
             "write_plan" => {
                 state.plan = None;      // also when this plan fails, the one before is not the newest
                 Task::Plan(args)
@@ -821,7 +834,7 @@ impl Session {
 /// Reads requests until `close` or the end of the input. A job in work stops at a safe place before it returns.
 pub fn serve(input: impl Read, out: Out, host: Arc<dyn Host>) {
     event(&out, "ready", json!({"v": 1, "engine": concat!("ConquerorDiskWrite ", env!("CARGO_PKG_VERSION"))}));
-    let session = Arc::new(Session { host, out: out.clone(), state: Mutex::default() });
+    let session = Arc::new(Session { host, out: out.clone(), state: Mutex::default(), pools: Default::default() });
     let mut last = None;
     let mut input = BufReader::new(input);
     let mut line = Vec::new();

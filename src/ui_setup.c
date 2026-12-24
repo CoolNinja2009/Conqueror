@@ -8,6 +8,7 @@
 
 #include "persona.h"
 #include "ui_persona.h"
+#include "ui_side.h"
 #include "util.h"
 
 #include <stdio.h>
@@ -35,7 +36,9 @@ static const char *const parts[PS_COUNT] = {
     [PS_EXT] = "File name extensions", [PS_SIZES] = "Folder sizes", [PS_DOCS] = "Text search in documents",
     [PS_TAGS] = "Tags column", [PS_INSTANT] = "Large copies ready right away",
     [PS_STORAGE] = "Storage graph",
+    [PS_SIDE_SIZE] = "Width of the sidebar",
 };
+static const char *const sizes[SIDE_SIZES + 1] = { "medium", "narrow", "wide", "extra wide", "your own" };
 #define OPTIONAL_PARTS PS_EXT       /* the parts from here on are on for everyone */
 
 static struct {
@@ -87,7 +90,7 @@ static void toggle_profile(ProfileId p) {
     int n = 0;
     for (int s = 0; s < PS_COUNT; s++) {
         const ProfileRow *r = profile_row((ProfileSetting)s);
-        n += r->wish[p] > r->base;
+        n += r->wish[p] > r->base && s != PS_SIDE_SIZE;
     }
     char say[96];
     snprintf(say, sizeof say, S.draft & PF_BIT(p) ? "%s on. It adds %d parts." : "%s off", profiles[p].name, n);
@@ -157,17 +160,26 @@ static void word(const char *text, float x, float y, float w, float size, BareCo
 /* A window of the model with its sidebar. Gives the place that is left. */
 static BareColor paper(void) { return L.dark ? BARE_RGBA(16, 18, 26, app.high_contrast ? 255 : 170) : BARE_RGBA(255, 255, 255, 190); }
 
+/* The sidebar with its width: Home, Recent, pins, drives, the tools and Network. A bar with a colour comes from a profile. */
 static float model_side(Model *m, float w, float h) {
-    float sw = w * 0.25f < 34 ? 34 : w * 0.25f;
-    bool lib = shows(PS_LIBRARY, m->v[PS_LIBRARY]);
-    int row = 0;
-    for (int i = 0; i < 5; i++) {
-        float y = 12 + (float)row++ * 11;
-        if (y > h - 10) break;
-        bar(BARE_IDI(m->key, 900u + (uint32_t)i), 7, y, i == 0 ? sw * 0.5f : sw * (0.62f - 0.07f * (float)(i % 3)), 4, 2, fade(L.muted, i == 0 ? 150 : 70));
-        if (i == 0 && lib) bar(BARE_IDI(m->key, 910), 7, 12 + (float)row++ * 11 - 1, sw * 0.7f, 6, 3, part_hue(m->set, PS_LIBRARY));
+    static const float share[SIDE_SIZES + 1] = { 0.25f, 0.205f, 0.29f, 0.33f, 0.25f };
+    static const int order[] = { -1, PS_SIDE_RECENT, -1, -1, -1, -1, PS_SIDE_CLEAN, PS_SIDE_DOWNLOADS, PS_SIDE_GAMES, PS_LIBRARY, PS_SIDE_CODER,
+                                 PS_SIDE_VEDIT, PS_SIDE_TERM, PS_SIDE_STORAGE, PS_SIDE_DISKMAP, PS_SIDE_DUPES, PS_SIDE_RULES, PS_SIDE_SEEDS,
+                                 PS_SIDE_NETWORK };      /* -1: a row that is always there */
+    int size = m->v[PS_SIDE_SIZE], rows = 0, row = 0;
+    float sw = w * share[size >= 0 && size <= SIDE_SIZES ? size : 0];
+    if (sw < 30) sw = 30;
+    for (int i = 0; i < countof(order); i++) rows += order[i] < 0 || shows((ProfileSetting)order[i], m->v[order[i]]);
+    float step = (h - 20) / (float)rows;
+    if (step > 11) step = 11;
+    for (int i = 0; i < countof(order); i++) {
+        ProfileSetting s = (ProfileSetting)(order[i] < 0 ? 0 : order[i]);
+        if (order[i] >= 0 && !shows(s, m->v[s])) continue;
+        bool own = order[i] >= 0 && profile_from(m->set, s) != 0;
+        bar(BARE_IDI(m->key, 900u + (uint32_t)i), 7, 11 + (float)row++ * step, (sw - 9) * (i == 0 ? 0.6f : 0.92f - 0.12f * (float)(i % 3)), step < 8 ? 3.5f : 4.5f, 2,
+            own ? fade(part_hue(m->set, s), 210) : fade(L.muted, i == 0 ? 150 : 70));
     }
-    bar(BARE_IDI(m->key, 911), sw + 2, 0, 1, h, 0, L.hairline);
+    bar(BARE_IDI(m->key, 990), sw + 2, 0, 1, h, 0, L.hairline);
     return sw + 3;
 }
 
@@ -330,13 +342,28 @@ static void add_word(char *out, size_t cap, const char *w) {
     else snprintf(out, cap, "%s", w);
 }
 
+/* The sidebar of one profile: "The sidebar is wide and has recent, network, clean." */
+static void side_words(ProfileId p, char *out, size_t cap) {
+    char list[300] = "";
+    int size = profile_row(PS_SIDE_SIZE)->wish[p];
+    for (int s = 0; s < PS_COUNT; s++) {
+        int part = ui_profile_side((ProfileSetting)s);
+        if (part >= 0 && profile_row((ProfileSetting)s)->wish[p] > 0) add_word(list, sizeof list, side_part((SidePart)part)->name);
+    }
+    if (list[0]) list[0] |= 0x20;
+    if (size > SIDE_MEDIUM) snprintf(out, cap, "The sidebar is %s and has %s.", sizes[size], list);
+    else snprintf(out, cap, "The sidebar has %s.", list);
+}
+
 /* What one profile brings: "Repositories on Home, tools on Home, Git timeline". */
 static void brings(ProfileId p, char *out, size_t cap) {
     int git = profile_row(PS_GITFIRST)->wish[p];     /* 0: the storage graph is first, and the last words name it */
     out[0] = 0;
     for (int s = 0; s < PS_COUNT; s++)
-        if (s != PS_GITFIRST && !(s == PS_STORAGE && git == 0) && profile_row((ProfileSetting)s)->wish[p] > 0) add_word(out, cap, parts[s]);
+        if (s != PS_GITFIRST && s != PS_SIDE_SIZE && ui_profile_side((ProfileSetting)s) < 0 && !(s == PS_STORAGE && git == 0) && profile_row((ProfileSetting)s)->wish[p] > 0) add_word(out, cap, parts[s]);
     if (git >= 0) add_word(out, cap, git ? "Git first in a repository" : "Storage graph first in a repository");
+    size_t n = strlen(out);
+    if (n + 4 < cap) { snprintf(out + n, cap - n, n ? ". " : ""); n = strlen(out); side_words(p, out + n, cap - n); }
 }
 
 static void line(BareColor c, const char *title, const char *text) {
@@ -366,7 +393,7 @@ static void first_strip(ProfileSet set, const ProfilePlan *plan) {
 }
 
 static void words(ProfileSet set) {
-    char text[700];
+    char text[1100];
     if (!set) {
         brings(PF_EVERYDAY, text, sizeof text);
         line(hue(PF_EVERYDAY), "Without a choice you get Everyday", text);
@@ -439,9 +466,24 @@ void ui_setup_sheet(void) {
 void ui_profiles_page_reset(void) { S.draft = ui_profiles_chosen(); S.force = false; }
 
 static void changes(ProfileSet set, const ProfilePlan *plan) {
-    char on[900] = "", off[900] = "", kept[900] = "";
+    char on[900] = "", off[900] = "", kept[900] = "", in[400] = "", out[400] = "", width[80];
     for (int s = 0; s < PS_COUNT; s++) {
         if (s == PS_GITFIRST) continue;         /* first_strip */
+        int part = ui_profile_side((ProfileSetting)s);
+        if (part >= 0 && plan->step[s] == PSTEP_CHANGE) {
+            add_word(plan->to[s] ? in : out, plan->to[s] ? sizeof in : sizeof out, side_part((SidePart)part)->name);
+            continue;
+        }
+        if (part >= 0) {
+            char name[80];
+            snprintf(name, sizeof name, "%s in the sidebar", side_part((SidePart)part)->name);
+            if (plan->step[s] == PSTEP_KEPT) add_word(kept, sizeof kept, name);
+            continue;
+        }
+        if (s == PS_SIDE_SIZE) {
+            if (plan->step[s] == PSTEP_KEPT) add_word(kept, sizeof kept, parts[s]);
+            continue;
+        }
         bool to = shows((ProfileSetting)s, plan->to[s]), from = shows((ProfileSetting)s, plan->from[s]);
         const char *name = s == PS_PANE && (plan->from[s] == PANE_DETAILS || plan->to[s] == PANE_DETAILS) ? "Details pane" : parts[s];
         if (plan->step[s] == PSTEP_KEPT) add_word(kept, sizeof kept, name);
@@ -449,9 +491,15 @@ static void changes(ProfileSet set, const ProfilePlan *plan) {
     }
     if (on[0]) line(L.good, "Turns on", on);
     if (off[0]) line(L.faint, "Turns off", off);
+    if (in[0]) line(L.good, "Shows in the sidebar", in);
+    if (out[0]) line(L.faint, "Hides from the sidebar", out);
+    bool wide = plan->step[PS_SIDE_SIZE] == PSTEP_CHANGE;
+    snprintf(width, sizeof width, "The sidebar gets %s.", sizes[plan->to[PS_SIDE_SIZE] < SIDE_SIZES ? plan->to[PS_SIDE_SIZE] : SIDE_SIZES]);
+    if (wide && plan->to[PS_SIDE_SIZE] >= SIDE_SIZES) snprintf(width, sizeof width, "The width you dragged comes back.");
+    if (wide) line(part_hue(set, PS_SIDE_SIZE), "Sidebar width", width);
     if (kept[0]) line(L.warn, "Stays as you set it", kept);
     first_strip(set, plan);
-    if (!on[0] && !off[0] && !kept[0] && plan->step[PS_GITFIRST] == PSTEP_SAME) line(L.faint, "No setting changes", "Only the order of Home can change.");
+    if (!on[0] && !off[0] && !in[0] && !out[0] && !wide && !kept[0] && plan->step[PS_GITFIRST] == PSTEP_SAME) line(L.faint, "No setting changes", "Only the order of Home can change.");
 }
 
 void ui_profiles_page(void) {

@@ -12,6 +12,7 @@
 #include "db.h"
 #include "util.h"
 #include "plat/plat.h"
+#include "plat/plat_time.h"
 #include "plat/plat_worker.h"
 #include "encrypted_pdf.h"
 #include "miniz.h"
@@ -326,6 +327,67 @@ TEST(a_bomb_ends_at_the_limit) {
     wcscpy(fixture_root, keep);
 }
 
+/* ---- dates in a workbook ---- */
+
+/* One row of a sheet: a word, then a number with a cell style. */
+#define ROW(word, style, value) "<row><c t='inlineStr'><is><t>" word "</t></is></c><c" style "><v>" value "</v></c></row>"
+
+/* A date is a number in the file. The text has the date as the sheet shows it. */
+TEST(a_date_in_a_cell_is_text) {
+    fx_dir(L"dates");
+    Part x[] = {
+        { "xl/workbook.xml", "<workbook xmlns:r='r'><sheets><sheet name='Dates' sheetId='1' r:id='rA'/></sheets></workbook>" },
+        { "xl/_rels/workbook.xml.rels", RELS REL("rA", "worksheet", "worksheets/sheet1.xml") REL("rB", "styles", "styles.xml") "</Relationships>" },
+        { "xl/styles.xml", "<styleSheet><numFmts count='4'><numFmt numFmtId='164' formatCode='yyyy\\-mm\\-dd'/>"
+          "<numFmt numFmtId='165' formatCode='d\\ mmmm\\ yyyy'/><numFmt numFmtId='166' formatCode='#,##0\\ &quot;days&quot;'/>"
+          "<numFmt numFmtId='167' formatCode='[$-409]mmm\\ d\\,\\ yyyy\\ h:mm\\ AM/PM;@'/></numFmts>"
+          "<cellStyleXfs><xf numFmtId='14'/></cellStyleXfs><cellXfs><xf numFmtId='0'/><xf numFmtId='164'/><xf numFmtId='165'/>"
+          "<xf numFmtId='14'/><xf numFmtId='166'/><xf numFmtId='167'/><xf numFmtId='46'/></cellXfs>"
+          "<dxfs><dxf><numFmt numFmtId='164' formatCode='hh'/></dxf></dxfs></styleSheet>" },
+        { "xl/worksheets/sheet1.xml", "<worksheet>"
+          ROW("isoline", " s='1'", "46379") ROW("longline", " s='2'", "46379") ROW("shortline", " s='3'", "46379")
+          ROW("countline", " s='4'", "46379") ROW("timeline", " s='5'", "46379.5625") ROW("elapsedline", " s='6'", "1.5")
+          ROW("plainline", "", "46379") ROW("textline", " s='1' t='str'", "46379") ROW("febline", " s='1'", "59")
+          ROW("leapline", " s='1'", "60") ROW("marchline", " s='1'", "61") ROW("badline", " s='1'", "-3")
+          "</worksheet>" },
+    };
+    package(L"dates\\dates.xlsx", x, 4, 0);
+    Part y[] = {
+        { "xl/workbook.xml", "<workbook xmlns:r='r'><workbookPr date1904='1'/><sheets><sheet name='Old' sheetId='1' r:id='rA'/></sheets></workbook>" },
+        { "xl/_rels/workbook.xml.rels", RELS REL("rA", "worksheet", "worksheets/sheet1.xml") REL("rB", "styles", "styles.xml") "</Relationships>" },
+        { "xl/styles.xml", "<styleSheet><cellXfs><xf numFmtId='15'/></cellXfs></styleSheet>" },
+        { "xl/worksheets/sheet1.xml", "<worksheet>" ROW("macline", "", "44917") "</worksheet>" },
+    };
+    package(L"dates\\mac.xlsx", y, 4, 0);
+
+    wchar_t keep[MAX_PATH], p[MAX_PATH * 2];
+    wcscpy(keep, fixture_root);
+    fx_path(p, L"dates");
+    wcscpy(fixture_root, p);
+    static const struct { const char *find, *line; } c[] = {
+        { "isoline", "isoline 2026-12-23" },
+        { "23 December 2026", "longline 23 December 2026" },
+        { "countline", "countline 46379" },                    /* a number format with a word, not a date */
+        { "timeline", "timeline Dec 23, 2026 1:30 PM" },
+        { "36:00:00", "elapsedline 36:00:00" },
+        { "plainline", "plainline 46379" },
+        { "textline", "textline 46379" },
+        { "febline", "febline 1900-02-28" },
+        { "leapline", "leapline 1900-02-29" },                 /* Excel has this day */
+        { "marchline", "marchline 1900-03-01" },
+        { "badline", "badline -3" },
+    };
+    for (int i = 0; i < (int)countof(c); i++) one(c[i].find, "dates.xlsx", "Sheet \"Dates\"", c[i].line);
+    one("macline", "mac.xlsx", "Sheet \"Old\"", "macline 23-Dec-26");
+    /* The built-in format 14 is the short date of the user. */
+    PlatDate d = { .year = 2026, .month = 12, .day = 23, .weekday = 3 };
+    char date[64], line[96];
+    CHECK(plat_format_date(date, sizeof date, &d, PLAT_DATE_SHORT) > 0);
+    snprintf(line, sizeof line, "shortline %s", date);
+    one("shortline", "dates.xlsx", "Sheet \"Dates\"", line);
+    wcscpy(fixture_root, keep);
+}
+
 /* ---- the helper fails ---- */
 
 typedef struct Hits { int n; char kind, place[32], text[64]; } Hits;
@@ -528,6 +590,7 @@ int main(void) {
         RUN(changed_and_removed_documents);
         RUN(clear_off_and_the_size_limit);
         RUN(a_bomb_ends_at_the_limit);
+        RUN(a_date_in_a_cell_is_text);
         fx_end();
         code = TEST_EXIT();
     }

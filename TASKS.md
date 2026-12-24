@@ -817,10 +817,11 @@ reduction. A run that costs API money needs the approval of the owner first.
 - [ ] `[claude]` **Fix the profiler price model.** Add the higher price for long prompts, and a token estimate for image parts.
 - [ ] `[claude]` **Profiler in Conqueror (optional).** A `:context` command that runs `ConquerorContext profile` on a
   folder and shows the cost by source. Do this only on an owner request.
-- [ ] `[deepseek]` **Profiler tests.** More trace cases for `context/`: broken lines, unknown record types, a
-  thread with two compactions, a file with CRLF lines. Leave failing cases in with `// FAILS:`.
+- [x] `[deepseek]` (claude) **Profiler tests.** More trace cases for `context/`: broken lines, unknown record types, a
+  thread with two compactions, a file with CRLF lines. Leave failing cases in with `// FAILS:`. (2026-12-23: done. 4
+  cases in `context/tests/profiler.rs`, no case fails.)
 
-The milestone is closed with the decision of section 7.4, except the two open items above.
+The milestone is closed with the decision of section 7.4, except the open items above.
 
 ### Milestone 20: Production text
 
@@ -836,14 +837,20 @@ material. This milestone changes text and package contents only. Part B needs Pa
 - [x] `[claude]` **Part C: installer and program properties.** (2026-12-22: done for the C programs:
   `src/version.rc.in` and `conqueror_version_info`. The copyright line is "Copyright (C) 2026 CoolN", from the Git
   user name; change `CONQUEROR_COPYRIGHT` in `CMakeLists.txt` for a different name.)
-- [ ] `[claude]` **Part C, rest: version data for `ConquerorRemote.exe` and `ravager.exe`.** The Rust program needs a
-  `build.rs` with a resource crate, and `remote/Cargo.toml` says 0.1.0 and MIT (decide the values first). The Go
-  program needs a `.syso` resource in `..\Ravager`.
+- [x] `[claude]` **Part C, rest: version data for `ConquerorRemote.exe`.** (2026-12-23: done. `remote/build.rs` writes
+  the resource from `src/version.rc.in`, with no new crate. The values are those of the C programs.)
+- [ ] `[claude]` **Part C, rest: version data for `ravager.exe`.** The Go program needs a `.syso` resource in
+  `..\Ravager`.
+- [ ] `[owner]` **License of `ConquerorRemote`.** `remote/Cargo.toml` says MIT and 0.1.0. The version data says
+  AGPL-3.0-or-later and 0.2.0, as for the other programs. Decide the value of the `license` field.
 - [x] `[claude]` **Part D: contents of the production build.** (2026-12-22: done. `CONQUEROR_DEV_TOOLS`, the
   `export-ignore` lines and the commit rule in AGENTS.md.)
-- [ ] `[claude]` **Part D, rest.** `CONQUEROR_TEST_SNAPSHOTS` in `src/recover.c` can show false versions in a
+- [x] `[claude]` **Part D, rest.** `CONQUEROR_TEST_SNAPSHOTS` in `src/recover.c` can show false versions in a
   production build. Put it behind `CONQUEROR_DEV_TOOLS` (the definition must reach `splorer_core` and its tests).
   Search the staged install folder with a strings tool (Part D, step 4 of the design).
+  (2026-12-23: done. The matches and their causes are in the HANDOFF.md entry of this date.)
+- [x] `[claude]` **Build paths in the programs.** (2026-12-24: done.) `Conqueror.exe` (71 places) and `ConquerorPlayer.exe` (14 places) hold the
+  full path of source files. The path gives the user name of the person who built the program.
 - [x] `[claude]` **Part E: README.md.** (2026-12-22: done. 191 lines. The detail is in `docs/notes/features.md`,
   `build.md` and `testing.md`.)
 - [x] `[deepseek]` (claude) **Part F, step 1: the text check.** (2026-12-22: done. `tools/check_text.cmake`, nine
@@ -851,9 +858,11 @@ material. This milestone changes text and package contents only. Part B needs Pa
 - [~] `[claude]` **Part F, steps 2 and 3: captures and clean machine.** (2026-12-22: Home in Liquid and Normal and
   Settings in both were captured and are correct. Not done: Nexus, the other screens, and the install on a clean
   machine, which needs a machine without Conqueror.)
-- [ ] `[claude]` **Count lines with no singular form.** The text pass found lines that can show "1 items" or
+- [x] `[claude]` **Count lines with no singular form.** The text pass found lines that can show "1 items" or
   "1 files" (for example in `ui_arc.c`, `ui_clean.c`, `ui_quick.c`, `ui_progline.c`, `ui_panels.c`). Each needs a
   singular line and a small code change.
+  (2026-12-23: done in the Windows and Linux code. `ui_progline.c` had no such line. A count that can not be 1 keeps one
+  form. The disk, sidebar, settings and first-start files were not read, because other branches change them.)
 - [ ] `[claude]` **macOS text.** `src/plat/mac/*.m` has user text that the pass did not read. Do it on a Mac.
 
 Exit when the criteria of section 7 of the design pass.
@@ -901,7 +910,8 @@ Owner request, 2026-12-23. The plan is `docs/plans/m24-profiles.md`.
 
 - [x] `[claude]` **Profiles.** The panel of the first start, the table and the rule for more than one profile, Settings > Profiles, `:profile`,
   the order of Home with the blocks Tools and Recent, and views that match the content.
-- [ ] `[claude]` **Checks.** The panel with a screen reader and with reduced motion on, and the build and a run on Linux.
+- [x] `[claude]` **Linux.** The build, `test_profiles`, and captures of the panel and of Settings > Profiles in the Arch VM.
+- [ ] `[claude]` **Checks.** The panel with a screen reader and with reduced motion on.
 
 ### Milestone 23: Photo and media columns
 
@@ -943,7 +953,9 @@ Owner request, 2026-12-23: the profile "Student or office" needs a content searc
 - [x] `[claude]` **Text in PDF, Office and OpenDocument files.** The text mode of `ConquerorDoc`, the search of documents, the
   text cache, the switches in Settings > Search, the clear row, the tests and the measurement.
 - [x] `[claude]` **Linux.** The build and `test_docsearch` pass in the Arch VM, with the memory limit (`RLIMIT_DATA`).
-- [ ] `[claude]` **Dates in sheets.** A date is a number in the file, so a search for the date on the screen finds nothing.
+- [x] `[claude]` **Dates in sheets.** A date is a number in the file, so a search for the date on the screen finds nothing.
+  (2026-12-23: done for XLSX. The names of months and days are English, so a sheet that shows them in another language
+  still needs the English name. Tested with made workbooks, not with a file of Excel.)
 
 ### Milestone 23: Home blocks and the media library
 
@@ -999,7 +1011,7 @@ numbered features in nine stages. The work starts when Milestone 23 is in master
 Owner request, 2026-12-23. The plan is `docs/plans/m25-storage-graph.md`.
 
 - [x] `[claude]` **Storage graph.** The strip, the drop-down with the Git timeline, the large view, the record, the commands and the settings.
-- [ ] `[claude]` **Checks on Linux.** Build `master` in the Arch VM, run the tests and look at captures.
+- [x] `[claude]` **Checks on Linux.** The build, `test_storehist`, `test_storescan`, and captures of the strip and the large view in the Arch VM.
 - [ ] `[claude]` **Checks with a real record.** Look at the solid line, "Removed" and the daily record after some days of use.
 
 ### Milestone 26: Less work for File Explorer
@@ -1023,3 +1035,25 @@ is `seeds`. It is in `master` since 2026-12-23.
   a backup program, OneDrive next to a folder with seeds.
 - [ ] `[claude]` **A real setup.** An update and an uninstall with seeds, with the complete setup program and with the Linux packages.
 - [ ] `[claude]` **Later.** Recipes (a build output or a converted video), a git remote as a source, `:shrink` in rules.
+
+### Milestone 28: Sidebar groups and changed lines
+
+Owner request, 2026-12-23. The plan is `docs/plans/m28-ui-upgrade.md`. It needs the branch `ui-upgrade` of Bare (`BareEditor.marks`, `overview`).
+
+- [x] `[claude]` **Sidebar groups.** Groups that collapse, move and hide, the group Tools, Settings > Sidebar, tools and width for each profile.
+- [x] `[claude]` **Changed lines.** Marks in the code editor and the preview against the last commit.
+- [x] `[claude]` **High contrast.** The headers have the text colour. Before, they had the colour of disabled text.
+- [ ] `[claude]` **Disks in the group Tools.** The disk manager came into `master` after this branch started, so Tools has no row for `:disks`.
+- [x] `[claude]` **Linux packages.** 87 of 87 tests on Linux, 11 packages, and 15 of 15 systems in `tools/linux/test_distros.sh`.
+- [ ] `[claude]` **Packages for a release.** The packages and the setup program of 2026-12-24 are for tests. Make them again with the fix for the build paths (`4d1da13`).
+- [ ] `[claude]` **Checks.** The new headers with a screen reader.
+
+### Milestone 29: Fast copy engine
+
+Owner request, 2026-12-24. The plan is `docs/plans/m29-fast-copy.md`, with the measurements and the steps of each task.
+
+- [ ] `[claude]` **Missing files.** Name the files inside a folder that a copy could not read. Now the user sees only "Stopped".
+- [ ] `[claude]` **The Windows calls.** `plat_copy.h`, with tests against the result of the shell.
+- [ ] `[claude]` **The engine.** `fastcopy.c`: the scan, the choice of items and the threads.
+- [ ] `[claude]` **The engine in the jobs.** `ops.c` uses it for new items on local drives. The shell does all other items.
+- [ ] `[claude]` **Measurements and documents.** The limits are in the plan.

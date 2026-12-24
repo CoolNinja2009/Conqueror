@@ -100,6 +100,9 @@ Save failed reasons (the `{reason}` of "Save failed"):
 | `:coder folder [folder]` | `Find in folder` | `Searches the text of the files in a folder.` |
 | `:coder wrap` | `Word wrap` | `Turns word wrap on or off.` |
 | `:coder minimap` | `Minimap` | `Shows or hides the minimap.` |
+| `:coder changes` | `Changed lines` | `Shows or hides the marks on added and changed lines.` |
+| `:coder next-change` | `Next change` | `Goes to the next added or changed line.` |
+| `:coder previous-change` | `Previous change` | `Goes to the added or changed line before this one.` |
 | `:coder hex` | `Hex view` | `Shows the bytes of the file.` |
 | `:coder encoding [encoding]` | `Save with encoding` | `Sets the encoding that the next save uses.` |
 | `:coder reopen [encoding]` | `Reopen with encoding` | `Reads the file again with the encoding that you name.` |

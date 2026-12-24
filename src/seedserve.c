@@ -481,6 +481,39 @@ static unsigned report_thread(void *arg) {
 
 /* ---- jobs -------------------------------------------------------------------------------------------------------------------------------------- */
 
+/* Stops the jobs that make seeds at path and below it (NULL: all), only the ones before the job before (0: all). Gives the number of them
+ * that were open, -1 when the catalogue cannot be read or written. After a 0, none of them can make a seed any more. So call it until it
+ * gives 0, and then read the seeds. */
+#define STOP_TRIES 50                      /* failures in a row, with 100 ms between them */
+static int stop_makers(SeedsDb *d, const wchar_t *path, int64_t before) {
+    SeedJob *jobs;
+    int n, open = 0, nstop = 0;
+    if (!seedsdb_jobs(d, &jobs, &n)) { seedjobs_free(jobs, n); return -1; }
+    int64_t *stop = malloc((size_t)(n + 1) * sizeof *stop);
+    for (int i = 0; stop && i < n; i++) {
+        const SeedJob *j = &jobs[i];
+        if (j->state >= JOB_DONE || (before && j->id >= before)) continue;
+        if (j->kind != JOB_SHRINK && j->kind != JOB_AGAIN && j->kind != JOB_MAKE && j->kind != JOB_PLANT) continue;
+        bool ends = true;
+        if (path) {
+            const wchar_t *to = j->kind == JOB_PLANT ? j->to : j->path;
+            Seed *r = !to && j->seed ? seedsdb_get(d, j->seed) : NULL;
+            if (r) to = r->path;
+            ends = to && seeds_below(to, path);
+            /* a packet for a folder above also has files for other folders: it continues to its end */
+            const bool above = !ends && j->kind == JOB_PLANT && to && seeds_below(path, to);
+            seeds_free(r, r ? 1 : 0);
+            if (!ends && !above) continue;
+        }
+        open++;
+        if (ends) stop[nstop++] = j->id;
+    }
+    if (!stop || (nstop && !seedsdb_jobs_stop(d, stop, nstop))) open = -1;
+    free(stop);
+    seedjobs_free(jobs, n);
+    return open;
+}
+
 typedef struct Watch { Serve *s; SeedJob *j; uint64_t saved; PlatAtomic stop; bool asked; } Watch;
 
 /* Saves the progress a few times in a second, and looks whether the user stopped the job. */
@@ -946,16 +979,23 @@ static void work_on(Serve *s, SeedJob *j) {
         Seed *all = NULL;
         int n = 0;
         uint64_t before = 0;
+        int i = 0, bad = 0;
+        /* the user wants no seeds now, so a shrink from before must not make one after this look at the list */
+        for (int open; j->kind == JOB_BACK_ALL && (open = stop_makers(s->db, NULL, j->id)) != 0 && go_on(&w, 0); plat_sleep(100)) {
+            bad = open < 0 ? bad + 1 : 0;
+            if (bad == STOP_TRIES) break;
+        }
         if (j->kind == JOB_BACK) { all = seedsdb_get(s->db, j->seed); n = all ? 1 : 0; }
         else seedsdb_all(s->db, &all, &n);
         j->total = 0;
-        for (int i = 0; i < n; i++) if (all[i].state == SEED_ON || all[i].state == SEED_SHRINKING) j->total += all[i].id.size;
-        ok = j->kind == JOB_BACK_ALL || n || fail(j, FAULT_MISSING, 0);
-        for (int i = 0; i < n && !plat_atomic_get(&w.stop); i++) {
+        for (int k = 0; k < n; k++) if (all[k].state == SEED_ON || all[k].state == SEED_SHRINKING) j->total += all[k].id.size;
+        ok = j->kind == JOB_BACK_ALL ? bad < STOP_TRIES || fail(j, FAULT_SYSTEM, PLAT_ERR_WRITE_FAULT) : n || fail(j, FAULT_MISSING, 0);
+        for (; i < n && !plat_atomic_get(&w.stop); i++) {
             if (all[i].state != SEED_ON && all[i].state != SEED_SHRINKING) continue;
             if (!bring_back(s, j, &w, &all[i], before)) ok = false;       /* the others can still come */
             before += all[i].id.size;
         }
+        if (i < n) ok = false;                            /* it stopped before the last one */
         seeds_free(all, n);
         break;
     }
@@ -1242,41 +1282,79 @@ bool seeds_end_helper(const wchar_t *state_dir, uint32_t wait_ms) {
 typedef struct Alone { const wchar_t *state_dir; SeedServeOptions o; PlatAtomic quit; } Alone;
 static unsigned alone_thread(void *arg) { Alone *a = arg; while (!plat_atomic_get(&a->quit)) { seeds_serve(a->state_dir, &a->o); plat_sleep(100); } return 0; }
 
+/* The seeds at path and below it. all, n: also gives the list. -1: the catalogue cannot be read. */
+static int seeds_at(SeedsDb *d, const wchar_t *path, Seed **all, int *n) {
+    int k = 0;
+    if (!seedsdb_all(d, all, n)) return -1;
+    for (int i = 0; i < *n; i++) {
+        Seed *r = &(*all)[i];
+        if ((r->state != SEED_ON && r->state != SEED_SHRINKING) || (path && !seeds_below(r->path, path))) continue;
+        const Seed t = (*all)[k];
+        (*all)[k++] = *r;
+        *r = t;
+    }
+    return k;                                             /* they are the first ones of the list */
+}
+
+static bool group_open(SeedsDb *d, int64_t group) {
+    SeedJob *jobs;
+    int n;
+    bool open = !seedsdb_jobs(d, &jobs, &n);
+    for (int i = 0; i < n; i++) open |= jobs[i].group == group && jobs[i].state < JOB_DONE;
+    seedjobs_free(jobs, n);
+    return open;
+}
+
 int seeds_bring_back(const wchar_t *state_dir, const wchar_t *path, const SeedServeOptions *o) {
     if (!seedsdb_exists(state_dir)) return 0;
     SeedsDb *d = seedsdb_open(state_dir, false, NULL);
     if (!d) return -1;
-    Seed *all;
-    int n, left = 0, want = 0;
-    const int64_t group = seedsdb_group(d);
-    if (!seedsdb_all(d, &all, &n)) { seedsdb_close(d); return -1; }
-    for (int i = 0; i < n; i++) {
-        if ((all[i].state != SEED_ON && all[i].state != SEED_SHRINKING) || (path && !seeds_below(all[i].path, path))) continue;
-        SeedJob j = { .kind = JOB_BACK, .seed = (int64_t)all[i].id.seed, .path = all[i].path, .total = all[i].id.size, .group = group };
-        if (seedsdb_job_add(d, &j)) want++; else left++;
-    }
-    seeds_free(all, n);
-    if (want) {
-        Alone a = { .state_dir = state_dir };
-        if (o) a.o = *o;
-        a.o.quit = &a.quit;
-        PlatThread *t = plat_thread_start(alone_thread, &a);      /* it does nothing while the helper works */
-        seeds_wake(state_dir);
-        for (int open = 1; open && t;) {
-            SeedJob *jobs;
-            int nj;
+    Alone a = { .state_dir = state_dir };
+    if (o) a.o = *o;
+    a.o.quit = &a.quit;
+    PlatThread *t = NULL;
+    int64_t *tried = NULL;                                /* each seed gets one job. A seed that comes later is a new one */
+    int ntried = 0, left = -1;
+    bool quit = false;
+    for (bool more = true; more;) {
+        int64_t group = 0;
+        Seed *all = NULL;
+        int n = 0, bad = 0;
+        more = false;
+        /* first no job can make a seed, then the list has all seeds */
+        for (int open; !quit && (open = stop_makers(d, path, 0)) != 0;) {
+            bad = open < 0 ? bad + 1 : 0;
+            if (!t) t = plat_thread_start(alone_thread, &a);      /* it does nothing while the helper works */
+            quit = !t || bad == STOP_TRIES || (o && o->quit && plat_atomic_get(o->quit));
+            seeds_wake(state_dir);
             plat_sleep(100);
-            open = 0;
-            left = 0;
-            if (!seedsdb_jobs(d, &jobs, &nj)) { open = 1; continue; }
-            for (int i = 0; i < nj; i++) if (jobs[i].group == group) { open |= jobs[i].state < JOB_DONE; left += jobs[i].state != JOB_DONE; }
-            seedjobs_free(jobs, nj);
-            if (o && o->quit && plat_atomic_get(o->quit)) break;
         }
+        left = seeds_at(d, path, &all, &n);
+        int64_t *g = left > 0 && !quit ? realloc(tried, (size_t)(ntried + left) * sizeof *g) : NULL;
+        if (g) tried = g;
+        for (int i = 0, had = ntried; g && i < left; i++) {
+            bool was = false;
+            for (int k = 0; k < had && !was; k++) was = tried[k] == (int64_t)all[i].id.seed;
+            if (was) continue;
+            if (!group) group = seedsdb_group(d);
+            SeedJob j = { .kind = JOB_BACK, .seed = (int64_t)all[i].id.seed, .path = all[i].path, .total = all[i].id.size, .group = group };
+            tried[ntried++] = j.seed;
+            more |= seedsdb_job_add(d, &j);
+        }
+        seeds_free(all, n);
+        if (!more) break;
+        if (!t && !(t = plat_thread_start(alone_thread, &a))) break;
+        seeds_wake(state_dir);
+        do plat_sleep(100); while (group_open(d, group) && !(quit = o && o->quit && plat_atomic_get(o->quit)));
+        more = !quit;
+    }
+    if (t) {
         plat_atomic_set(&a.quit, 1);
         seeds_wake(state_dir);
-        if (t) { plat_thread_join(t, 120000); plat_thread_free(t); }
+        plat_thread_join(t, 120000);
+        plat_thread_free(t);
     }
+    free(tried);
     seedsdb_close(d);
-    return left;
+    return quit && !left ? 1 : left;                      /* it did not wait for the jobs, so one can still make a seed */
 }
