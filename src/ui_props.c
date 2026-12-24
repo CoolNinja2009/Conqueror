@@ -429,7 +429,8 @@ static void props_view(void) {
     } else {
         fmt_size(z, sizeof z, o->bytes);
         fmt_size(d, sizeof d, o->disk);
-        snprintf(v, sizeof v, "%s (%llu bytes), %s on the disk", z, (unsigned long long)o->bytes, d);
+        snprintf(v, sizeof v, o->bytes == 1 ? "%s (%llu byte), %s on the disk" : "%s (%llu bytes), %s on the disk", z,
+                     (unsigned long long)o->bytes, d);
         row("Size", v);
     }
     if (S.n == 1) {

@@ -356,6 +356,13 @@ static bool is_donor(const DiskPartInfo *q, const DiskPartInfo *target) {
     return q->number != target->number && q->kind == DISK_PART_DATA && !q->locked && is_fs(q->fs, "ntfs");
 }
 
+bool disk_is_dynamic(const DiskInfo *d) {
+    static const char *const types[] = { "0x42", "5808c8aa-7e8f-42e0-85d2-e1e90434cfb3", "af9b60a0-1431-4f62-bc68-3311714a69ad" };
+    for (int i = 0; d && d->style == DISK_OTHER && i < d->n_parts; i++)
+        for (int k = 0; k < 3; k++) if (!strcmp(d->parts[i].type, types[k])) return true;
+    return false;
+}
+
 DiskWhyNot disk_can(const DiskInfo *d, const DiskSeg *seg, DiskOp op) {
     if (!d || (unsigned)op >= DISK_OPS) return DISK_NOT_HERE;
     if (d->error || !d->size) return DISK_NOT_ENGINE;

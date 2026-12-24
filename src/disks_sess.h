@@ -8,7 +8,8 @@
 #include <stdint.h>
 #include <wchar.h>
 
-enum { DISK_LINE_CAP = 65536 };               /* one line of the protocol, with its end */
+/* One answer and one request, with their ends. A saved partition table is one answer: 70 KB for a usual GPT, 512 KB at most. */
+enum { DISK_LINE_CAP = 1 << 20, DISK_ASK_CAP = 65536 };
 enum { RECV_LINE = 1, RECV_NONE = 0, RECV_END = -1, RECV_BROKEN = -2 };
 
 typedef struct DiskSess DiskSess;

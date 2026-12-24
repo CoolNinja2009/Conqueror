@@ -24,6 +24,8 @@ mkdir -p "$work"
 [ -f "$top/tools/ConquerorDiskWrite-$arch$LIBC" ] && [ -z "$ONLY" ] && opts="$opts -DCONQUEROR_DISK_WRITE_EXE=$top/tools/ConquerorDiskWrite-$arch$LIBC"
 if [ "$ONLY" = remote ]; then        # musl: the target has its own C library and start files, so the compiler of the container only makes objects
     export CC_x86_64_unknown_linux_musl=gcc CFLAGS_x86_64_unknown_linux_musl="-U_FORTIFY_SOURCE -fno-stack-protector" CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=gcc
+    # no program holds a folder of this computer (as cmake/source_paths.cmake does for the other builds)
+    export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo --remap-path-prefix=$(rustc --print sysroot)=rust --remap-path-prefix=$src=conqueror"
     for p in remote/ConquerorRemote disk/ConquerorDisk disk/ConquerorDiskWrite; do
         crate=${p%/*}; exe=${p#*/}
         [ "$exe" = ConquerorDiskWrite ] && features="--features write" || features=""

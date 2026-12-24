@@ -5,10 +5,11 @@
 #define CONQUEROR_DISK_WRITE_H
 
 #include "disk_images.h"
+#include "disk_multi.h"
 
 enum { WRITE_PARTS = 128, WRITE_TARGETS = 8 };
 typedef enum WriteOp { WRITE_CLONE = 0, WRITE_CLONE_PART, WRITE_RESTORE, WRITE_RESTORE_PART, WRITE_COMPARE, WRITE_TABLE,
-    WRITE_EDIT, WRITE_SERIAL, WRITE_CLEAR, WRITE_LAYOUT, WRITE_FAT32, WRITE_ERASE, WRITE_MEDIA, WRITE_FIX, WRITE_LOGICAL, WRITE_OPS } WriteOp;
+    WRITE_EDIT, WRITE_SERIAL, WRITE_CLEAR, WRITE_LAYOUT, WRITE_FAT32, WRITE_ERASE, WRITE_MEDIA, WRITE_FIX, WRITE_LOGICAL, WRITE_STICKS, WRITE_USB_WINDOWS, WRITE_OPS } WriteOp;
 extern const char *const write_op_word[WRITE_OPS];
 
 typedef struct WritePart {
@@ -65,11 +66,12 @@ typedef struct WriteMedia {
 char *write_answer_file(const WriteMedia *m);          /* `autounattend.xml` for these choices, malloc. NULL: no choice. It never chooses a disk or accepts terms */
 
 /* A repair of the first sectors of a disk or of a partition, from a copy that is on the same disk. The writer saves the old sectors in `undo` first,
- * and FIX_BACK puts them back. */
-typedef enum WriteFix { FIX_TABLE_ADD = 0, FIX_GPT, FIX_MBR_CODE, FIX_BOOT, FIX_BOOT_NEW, FIX_MFT, FIX_FAT, FIX_EXT4, FIX_BACK, FIXES } WriteFix;
+ * and FIX_BACK puts them back. FIX_BASIC: a dynamic disk becomes a basic one, and only its table changes. */
+typedef enum WriteFix { FIX_TABLE_ADD = 0, FIX_GPT, FIX_MBR_CODE, FIX_BOOT, FIX_BOOT_NEW, FIX_MFT, FIX_FAT, FIX_EXT4, FIX_BACK, FIX_BASIC, FIXES } WriteFix;
 typedef struct WriteRepair {
     WriteFix what;
     int keep;                          /* FIX_GPT with two different good tables: 0 not chosen, 1 the main one, 2 its copy */
+    bool gpt;                          /* FIX_BASIC: the disk gets a GPT in the place of its MBR */
     char fs[24], label[128];           /* FIX_TABLE_ADD: of the lost partition */
     char undo[2300];                   /* the file for the old sectors, on another disk. FIX_BACK: `file` of the ask */
 } WriteRepair;
@@ -97,6 +99,8 @@ typedef struct WriteAsk {
     WriteErase erase;
     WriteMedia media;
     WriteRepair fix;
+    WriteMulti multi;              /* WRITE_STICKS */
+    WriteUsbWin usb;               /* WRITE_USB_WINDOWS, with `file` */
 } WriteAsk;
 
 void write_ask_init(WriteAsk *a, WriteOp op);
@@ -145,7 +149,7 @@ typedef struct WritePlan {
     int number;                    /* for write_apply */
     bool can_apply, loses_data;
     uint64_t least, bytes;
-    WriteCheck check[24]; int n_checks;
+    WriteCheck check[64]; int n_checks;
 } WritePlan;
 bool write_plan_read(WritePlan *p, WriteAsk *a, const JsonNode *done); /* it also puts the places and the limits of the plan into a */
 void write_check_text(const WriteCheck *c, char *out, size_t cap);     /* one sentence for the user */

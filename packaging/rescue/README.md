@@ -18,6 +18,10 @@ The image and its SHA-256 are in the work folder, with `conqueror-rescue-x86_64.
 puts in the parent folder: `deps`, `downloads`, `tools` (Rust and ravager), `cargo-home` and `Ravager`. Set `CQR_DEB_MOUNTS` to add `-v`
 options of podman when a folder is in a different place. The package needs the glibc of Debian 13, so it is only for the stick.
 
+`CQR_BASE` names another base image of Debian 13, for example the one of `make-base.sh`, which takes all files from the Arch and
+Debian servers. `CQR_SMALL=1` is for a small disk:
+the system is made in one container and not as an image (`steps.sh`).
+
 `PODMAN` can name a command with options, for example other storage folders.
 
 ## Write the stick
@@ -40,6 +44,7 @@ Write the image to the full stick, not to a partition. **The write erases the st
 - **Disk programs.** udisks2, partclone, ntfs-3g, exfatprogs, dosfstools, e2fsprogs, btrfs-progs, xfsprogs, smartmontools, nvme-cli,
   cryptsetup, fdisk, gdisk.
 - **Network.** NetworkManager, with firmware of non-free-firmware. There is no SSH server and no telemetry.
+- **RAID, LVM, iSCSI and network folders.** mdadm, lvm2, thin-provisioning-tools, open-iscsi, cifs-utils, nfs-common, sshfs.
 
 ## Use
 
@@ -47,7 +52,18 @@ Write the image to the full stick, not to a partition. **The write erases the st
   restart and power off.
 - Press **F12** or **Ctrl+Alt+Delete** for the menu of the session: network (Wi-Fi), terminal, restart and power off.
 - The power button also powers the PC off. When you close Conqueror, a menu shows.
+- **Network folder** in the session menu connects a Windows share (SMB), an NFS folder or an SSH folder below `/media`. The mount
+  programs ask for the password themselves, so it is in no file and in no list of processes.
+- **Drivers.** Make a folder `drivers` on the stick and put Debian packages (`.deb`) or kernel modules (`.ko`) into it. At the start
+  the system shows the files and asks. Only `y` loads them. With Secure Boot the kernel refuses a module without a signature.
 - For a different keyboard layout, press `e` in the start menu and add `cqr.keymap=de` (or a different code) to the `linux` line.
+
+## Without a stick: the start menu of the PC
+
+On Windows, `:disks rescuemenu` puts the system of a stick on a partition of the PC (UEFI only). The user first makes an empty FAT32
+partition with the name `CQRESCUE`, 1 GB or more. The partition gets the same files as a stick, so the system starts from it as from
+a stick. The new start entry goes to the end of the order, so the PC starts Windows as before. The signed GRUB reads no NTFS with
+Secure Boot, so the files can't be on the drive of Windows. The same sheet removes all of it.
 
 ## Safety of the internal disks
 
@@ -55,12 +71,17 @@ The system does not change a disk at start. It uses these means:
 
 - The initramfs opens only the partition of the stick, by its partition ID, and read-only (`rootfs/etc/initramfs-tools/scripts/rescue`).
 - No swap and no resume: `noresume`, `systemd.swap=0`, `systemd.gpt_auto=0`, and the GPT generator of systemd is masked.
-- No automatic mount and no automatic start of RAID or LVM. The timers for trim and ext4 checks are masked.
+- No automatic mount and no automatic start of RAID or LVM. The initramfs has no RAID, LVM or iSCSI programs. The timers for trim and ext4 checks are masked.
 - No suspend and no hibernate. The image has no `fallback.efi`, so shim writes no start entry into the PC.
 
 A disk changes only when the user tells Conqueror to change it.
 
 ## Test
+
+`sh packaging/rescue/test-pc.sh <image> <grub.cfg> <output folder>` tests the start from a partition `CQRESCUE` in qemu with Secure
+Boot: see the first lines of the script.
+
+`sh packaging/rescue/test-scripts.sh` tests the scripts for network folders and drivers without a container.
 
 `sh packaging/rescue/test.sh <image> <output folder> [secureboot] [uefi] [bios]` starts a copy of the image in qemu in a container. It
 needs no qemu on the PC. It makes a GPT disk (with NTFS, ext4 and a swap partition) and an MBR disk with NTFS. It then checks:
@@ -75,7 +96,8 @@ window is there. Without `/dev/kvm` one start takes about 10 minutes. `test.py` 
 
 ## Limits
 
-- Only x86_64. There is no entry for the start menu of the PC (feature 232) and no network folder view of Windows shares (233).
+- Only x86_64.
+- Not tested yet: a start on a real PC (from a stick or from a partition `CQRESCUE`), a real driver and a real network share.
 
 ## Licenses and sources
 

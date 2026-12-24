@@ -103,6 +103,28 @@ fn mounts_of(devices: &BTreeSet<String>) -> io::Result<Vec<Mounted>> {
     }))
 }
 
+/// The mount points of all that is on a device, the last mount first, and "swap" when the system swaps there.
+pub(super) fn points_of(name: &str) -> io::Result<Vec<String>> {
+    let me = BTreeSet::from([name.to_string()]);
+    let mut list = users_of(&me)?;
+    let swaps = fs::read_to_string("/proc/swaps").unwrap_or_default();
+    for what in swaps.lines().skip(1).filter_map(|l| l.split_whitespace().next()) {
+        let what = what.replace("\\040", " ");
+        // a swap file: the device of its file system
+        let class = class_name(&what).or_else(|| {
+            let m = fs::metadata(&what).ok()?;
+            let real = fs::canonicalize(format!("/sys/dev/block/{}:{}", libc::major(m.dev()), libc::minor(m.dev()))).ok()?;
+            Some(real.file_name()?.to_string_lossy().into_owned())
+        });
+        let mut all = BTreeSet::new();
+        class.iter().for_each(|c| under(c, &mut all));
+        if all.contains(name) {
+            list.push("swap".into());
+        }
+    }
+    Ok(list)
+}
+
 fn holders(name: &str) -> bool {
     fs::read_dir(format!("/sys/class/block/{name}/holders")).is_ok_and(|mut h| h.next().is_some())
 }
@@ -199,6 +221,10 @@ fn read_only(name: &str, on: bool) -> Result<(), Fail> {
 }
 
 impl Host for LinuxHost {
+    fn pools(&self) -> Option<Arc<dyn super::pools::System>> {
+        Some(Arc::new(super::pools::linux::Real::default()))
+    }
+
     fn sys(&self, _: u32) -> Arc<dyn Sys + Send + Sync> {
         Arc::new(Linux)
     }
@@ -304,6 +330,10 @@ impl Host for LinuxHost {
             0 => Ok(()),
             code => Err(Fail::new("engine", format!("resize2fs ended with the code {code}."))),
         }
+    }
+
+    fn iscsi(&self, ask: &super::iscsi::Ask) -> Result<Value, Fail> {
+        super::iscsi::work(&super::linux_net::LinuxNet, ask)
     }
 
     fn care(&self, path: &str, care: &Care, go: &dyn Fn() -> Result<(), Fail>) -> Result<Value, Fail> {

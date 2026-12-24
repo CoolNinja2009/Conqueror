@@ -948,6 +948,7 @@ void ui_coder_init(void);                       /* at start: the loader thread a
 void ui_coder_quit(void);                       /* at the end: frees the documents and stops the loader */
 void ui_coder_frame(void);                      /* each frame, before the keys: finished loads and the parse */
 bool ui_coder_shown(void);                      /* the workspace is shown */
+bool ui_coder_text_focused(void);                /* the caret is in the text of the editor or the preview: it needs no focus ring */
 void ui_coder_show(bool on);
 bool ui_coder_tab_wanted(void);                 /* the tab strip shows the Editor tab */
 bool ui_coder_open(const wchar_t *path);        /* opens a file in the workspace and shows it */
@@ -1037,6 +1038,7 @@ void ui_tools_frame(void);                      /* each frame, before the keys: 
 void ui_tools_quit(void);
 bool ui_tools_shown(void);                      /* the active tab shows a tool */
 bool ui_tools_map_shown(void);                  /* the active tab shows Tree view (disk map) */
+bool ui_tools_dupes_shown(void);                /* the active tab shows Duplicate files */
 const char *ui_tools_tab_title(const Tab *t, uint32_t *glyph);   /* the tool in place of the folder of t, for the tab bar (NULL: none) */
 /* Selected item in Tree view for Preview/Details/Inspect. Returns false if nothing is selected (or not in Tree). */
 bool ui_tools_map_preview(wchar_t *path, int cap, FsEntry *entry_out, bool *is_combined, double *pct_out);
@@ -1106,7 +1108,7 @@ void ui_disks_set_messages(bool on);
 bool ui_disks_guide(Tab *t, const char *word);         /* a guide on the page Tools: "ssd", "failing", "full" or "sale" */
 bool ui_disks_where(Tab *t, const wchar_t *file);     /* the sheet that shows the sectors of a file. NULL: the user chooses it */
 bool ui_disks_recover_file(Tab *t, const wchar_t *file);               /* lost files in this image */
-bool ui_disks_stick(Tab *t, const wchar_t *file);                      /* a stick that starts a PC, from this file */
+bool ui_disks_stick(int cmd, Tab *t, const wchar_t *file);                      /* a stick that starts a PC, from this file */
 bool ui_disks_on(const Tab *t);                  /* the tab t has the view */
 void ui_disks_close(const Tab *t);              /* hides the view when the tab t has it */
 bool ui_disks_shown(void);                      /* the active tab shows the view */
@@ -1122,6 +1124,8 @@ void ui_disks_quit(void);
 /* ui_disks_tasks.c: backup jobs */
 void ui_backup_let_go(const wchar_t *drive);                       /* before an eject: closes the backup of this drive that the user looks at */
 bool ui_backup_run(const char *name);                              /* starts the job now. A job erases nothing, so a rule can do it */
+bool ui_disks_remote(Tab *t, const char *what);                     /* images on a remote location: what NULL, a file of an image, or "get" */
+bool ui_backup_shutdown(const char *word);                          /* "Back up, then turn off": word off (also NULL), restart or signout (ui_disks_off.c) */
 
 /* ui_images.c: images, virtual disks and ISO files (the page Images of the Disks view) */
 void ui_image_cmd(int cmd, const wchar_t *path);                   /* UC_DISKS_IMAGE, UC_DISKS_IMAGE_OPEN, UC_DISKS_VDISK or UC_DISKS_ISO */

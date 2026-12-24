@@ -93,6 +93,55 @@ is `null`, and it is never 0 in its place.
 - `who`: `part` is optional. It stops at 20,000 rows. A partition with a file system that the program cannot read gives "system".
 - `scan` with `mode` "verify": SATA, SCSI and most USB disks. An NVMe disk gives `unsupported`.
 
+## Storage pools (`pool`, Windows only)
+
+`ConquerorAdmin` does this with the WMI classes `MSFT_StoragePool`, `MSFT_PhysicalDisk` and `MSFT_VirtualDisk` of `ROOT\Microsoft\Windows\Storage` (`src/plat/win/disks_spaces.c`, the COM layer
+is `disks_wmi.c`, tests `tests/test_disks_wmi.c` with a made-up Windows). It needs rights, and the request has no `disk`. `args` has `do`:
+
+| `do` | Members | Work |
+|---|---|---|
+| `list` | | `pools` (`id`, `name`, `size`, `used`, `health`, `read_only`, `disks`, `spaces`), `free` (the disks that can go into a pool) and `work` (percent of a repair, -1: none) |
+| `new_pool` | `name`, `disks` | A pool from free disks. Their contents go away |
+| `new_space` | `pool`, `name`, `layout` ("simple", "mirror", "parity"), `size` (0: all) | A space with a fixed size |
+| `add_disk` | `pool`, `disks` (one) | A free disk goes into the pool. Its contents go away |
+| `retire` | `pool`, `disks` (one), `on` | Windows writes nothing new to the disk, or uses a retired disk again |
+| `remove_disk` | `pool`, `disks` (one) | Only a retired disk without data of a space |
+| `repair` | `pool`, `space` | Windows writes the missing copies. The answer does not wait for the end |
+| `delete_space` | `pool`, `space` | The files of the space go away |
+| `delete_pool` | `pool` | Only a pool without spaces |
+
+- A disk has `id`, `name`, `serial`, `number`, `size`, `used`, `usage` (1: automatic, 4: retired), `health` (0: good, 1: warning, 2: bad), `lost` and `media`. A space has `id`, `name`, `layout`, `size`, `used`,
+  `health`, `detached`, `number` and `system`.
+- Each change has two requests: `"step":"plan"` answers `plan` (16 hex digits), `loses`, `warn` ("", "no_copy", "room") and `most` (bytes). `"step":"apply"` with this `plan` does the change. The number comes from
+  all that the plan read. When one value is different at the apply, the answer is `changed` and nothing happens.
+- The error `check` has `check`: `cluster`, `read_only`, `unknown`, `system`, `partitions`, `health`, `can_pool`, `name`, `count`, `room`, `size`, `retire`, `job`, `repair`, `data`, `spaces`.
+  A disk with partitions is refused, so the user removes them first with the usual confirmation. The disk of the running Windows is refused, and so is each change of a pool
+  that has a space of the running Windows. `data` also stops `delete_pool` when a disk still has data of a space: the list of the spaces can be late.
+- A value that Windows does not give counts as the bad one: without `IsBoot`, a disk is a disk of Windows. The pool of a disk comes from `MSFT_StoragePoolToPhysicalDisk` and from
+  `StoragePoolUniqueId` of the disk.
+- A change takes the lock of the disk jobs. While one works, the others give `busy`.
+
+## Network disks (`iscsi`)
+
+On Windows, `ConquerorAdmin` does this with the `MSFT_iSCSI...` classes of the same namespace (`src/plat/win/disks_iscsi.c`). On Linux, `ConquerorDiskWrite session` does it with `iscsiadm` of open-iscsi
+(`disk/src/write/iscsi.rs`, `linux_net.rs`). It needs rights, and the request has no `disk`.
+
+| `do` | Members | Work |
+|---|---|---|
+| `list` | | |
+| `find` | `address`, `port` | Asks the server for its targets, and keeps the server in the list. On Linux, a new target gets `node.startup` manual, also when `iscsid.conf` says automatic |
+| `forget` | `address`, `port` | Removes the server from the list. Not while one of its disks is connected (Linux) |
+| `connect` | `address`, `port`, `target`, `user` and `secret` (optional, CHAP), `start` | `start`: also at each start of the PC |
+| `disconnect` | `target` | Also ends the connection at each start |
+
+- Each one answers the list: `service` (false: the service of Windows does not run, and there is nothing in the list), `portals` (`address`, `port`) and `targets` (`name`, `address`, `port`, `connected`, `start`, `system`,
+  `disks` with `size` and `number` or `path`). `list` does not start the service of Windows. The other requests start it.
+- The codes: `password`, `weak` (12 to 16 characters), `network`, `changed`, `in_use`, `system`, `service`, `denied`, `unsupported`, `engine`.
+- A password is never in a command line, a log, the text of an error or the state of Conqueror. On Windows it goes to WMI. On Linux it goes into the record of the target, which only root can read (mode 0600),
+  and leaves it after the connection, except with `start`. When the change for `start` fails, it leaves too.
+- `disconnect` refuses a disk of the running system. It unmounts the file systems first, and stops when a program uses one.
+  When the system does not tell which disks the connection has, the answer is `engine` and the disk stays connected.
+
 ## Start media
 
 The code is in `disk/src/media/`. Nothing here writes. The writes are in `disks-write-protocol.md`, section "Start media".
@@ -113,6 +162,8 @@ The code is in `disk/src/media/`. Nothing here writes. The writes are in `disks-
 | `sum`, `sum_file` | The SHA-256 from a list next to the file (`SHA256SUMS`, `<file>.sha256` and forms like them), and the name of the list. Both can be null. The program does not compare: give `sum` as `sha256` to the writer |
 | `reasons` | Texts for `uefi`, `bios` and `secure` |
 | `by_files` | {`uefi`, `bios`, `secure`, `reasons`} of a stick that `media_files` or `media_windows` makes. null: this is not a disc image, or it is packed |
+
+`editions` is [{`index`, `name`, `size`}] for a Windows image: its editions, with the bytes of their files. It is empty for all others. `win_usb` takes the `index`.
 
 The operation to offer: "windows" is `media_windows`. "pi" is `media_pi`. A `hybrid` file is `media_raw`, and with `persist` also `media_linux`. A Linux disc that
 is not `hybrid` is `media_files` when `by_files.uefi` is true. The program can read the files of a disc only when the file is not packed.

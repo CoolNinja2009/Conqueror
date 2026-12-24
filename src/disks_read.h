@@ -24,6 +24,7 @@ typedef struct DiskReadInfo {
     uint64_t rescued, bad, failed, untried, errors;      /* a rescue (docs/notes/disks-rescue-protocol.md) */
     char code[24];             /* FAILED: the code of the protocol, or "cancelled" */
     char message[300];         /* English, for "More details" */
+    char check[16];            /* a pool (docs/notes/disks-pools-protocol.md): "first" or "later", else "" */
 } DiskReadInfo;
 
 /* args: a JSON object, or NULL. admin: the operation needs rights. NULL: not enough memory. A session that does not start gives FAILED. */

@@ -934,12 +934,12 @@ static void job_ended(AJob *j) {
         }
     }
     if (j->kind == J_SPLIT && ok) {
-        app_toast("Split \"%s\" into %u parts.", j->name, j->res.done);
+        app_toast("Split \"%s\" into %u %s.", j->name, j->res.done, plural((int)j->res.done, "part", "parts"));
         job_drop(j);
         return;
     }
     if (j->kind == J_COMBINE && ok) {
-        app_toast("Combined %u parts into \"%s\".", j->res.done, j->dest_u8);
+        app_toast("Combined %u %s into \"%s\".", j->res.done, plural((int)j->res.done, "part", "parts"), j->dest_u8);
         job_drop(j);
         return;
     }
@@ -1353,7 +1353,7 @@ static void start_create(bool replace) {
         int started = 0;
         for (int i = 0; i < K.count; i++) {
             if (free_slot() < 0) {
-                app_toast("Started %d archives. The queue is full, so the rest didn't start.", started);
+                app_toast("Started %d %s. The queue is full, so the rest didn't start.", started, plural(started, "archive", "archives"));
                 break;
             }
             wchar_t stem[NAME_MAX_U8], out[NAME_MAX_U8], full[ADDR_MAX];
@@ -2623,8 +2623,8 @@ static void outcome(const AJob *j, const char **title, char *text, int cap, bool
         *problem = false;
         if (j->kind == J_CONVERT) { *title = "Archive converted"; snprintf(text, (size_t)cap, "Saved the converted archive to %s.", j->dest_u8); }
         else if (j->kind == J_REPAIR) { *title = "Archive repaired"; snprintf(text, (size_t)cap, "Recovered %u %s into %s.", r->done, plural((int)r->done, "entry", "entries"), j->dest_u8); }
-        else if (j->kind == J_SPLIT) { *title = "File split"; snprintf(text, (size_t)cap, "Split \"%s\" into %u parts.", j->name, r->done); }
-        else if (j->kind == J_COMBINE) { *title = "Files combined"; snprintf(text, (size_t)cap, "Combined %u parts into %s.", r->done, j->dest_u8); }
+        else if (j->kind == J_SPLIT) { *title = "File split"; snprintf(text, (size_t)cap, "Split \"%s\" into %u %s.", j->name, r->done, plural((int)r->done, "part", "parts")); }
+        else if (j->kind == J_COMBINE) { *title = "Files combined"; snprintf(text, (size_t)cap, "Combined %u %s into %s.", r->done, plural((int)r->done, "part", "parts"), j->dest_u8); }
         else if (create) { *title = "Archive created"; snprintf(text, (size_t)cap, "Created \"%s\" in %s.", j->name, j->dest_u8); }
         else if (j->kind == J_TEST) { *title = "Archive is intact"; snprintf(text, (size_t)cap, "No errors found."); }
         else {
@@ -2659,8 +2659,9 @@ static void outcome(const AJob *j, const char **title, char *text, int cap, bool
                                             "panel.", r->refused, j->name, j->dest_u8);
         } else {
             *title = "Extraction finished with problems";
-            snprintf(text, (size_t)cap, "%u entries extracted, %u failed and %u skipped. Review the transfer panel "
-                                        "before using the extracted files.", r->done, r->failed, r->refused + r->skipped);
+            snprintf(text, (size_t)cap, "%u %s extracted, %u failed and %u skipped. Review the transfer panel "
+                                        "before using the extracted files.", r->done, plural((int)r->done, "entry", "entries"),
+                     r->failed, r->refused + r->skipped);
         }
         return;
     case ARC_CANCELLED: case ARC_NO_PASSWORD:
@@ -3105,7 +3106,8 @@ static void info_sheet(void) {
                 fmt_size(hsz, sizeof hsz, v->has_info ? v->info.headers_size : 0);
                 double pct = st.total_size ? 100.0 * (double)(st.pack_size ? st.pack_size : v->size) / (double)st.total_size : 0.0;
                 snprintf(ratio, sizeof ratio, "%.1f%%", pct);
-                snprintf(counts, sizeof counts, "%d files, %d folders (%d encrypted)", st.files, st.dirs, st.encrypted);
+                snprintf(counts, sizeof counts, "%d %s, %d %s (%d encrypted)", st.files, plural(st.files, "file", "files"), st.dirs,
+                         plural(st.dirs, "folder", "folders"), st.encrypted);
                 info_row("Format", fmt_b);
                 info_row("File size", fsz);
                 info_row("Unpacked size", usz);

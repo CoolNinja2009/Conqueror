@@ -53,6 +53,9 @@ impl Source {
 
     /// The part of the request: `args.part` with `start` and `length`. Missing: all of the source.
     pub fn part(&self, job: &Job) -> Result<(Arc<dyn Dev>, u64, u64), Fail> {
+        if job.part.is_some() {
+            return Err(Fail::protocol("The part of this request goes into args."));
+        }
         let size = self.dev.size();
         let (start, length) = match job.args.get("part") {
             None | Some(Value::Null) => (0, size),

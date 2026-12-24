@@ -1,6 +1,7 @@
 # The root file system of the rescue stick: Debian trixie with the signed Debian kernel, and Conqueror from its .deb.
 # build.sh makes this image and then exports it into a squashfs. It does not run as a container.
-FROM docker.io/library/debian:trixie-slim
+ARG BASE=docker.io/library/debian:trixie-slim
+FROM ${BASE}
 ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
 RUN sed -i 's/^Components: main.*/Components: main non-free-firmware/' /etc/apt/sources.list.d/debian.sources
 # initramfs-tools makes the initramfs one time, at the end
@@ -12,23 +13,31 @@ RUN apt-get install -y --no-install-recommends linux-image-amd64 systemd systemd
     polkitd pkexec udisks2 partclone ntfs-3g exfatprogs dosfstools e2fsprogs btrfs-progs xfsprogs smartmontools nvme-cli \
     cryptsetup-bin fdisk gdisk util-linux kmod iproute2 procps ca-certificates \
     network-manager wpasupplicant wireless-regdb
+# RAID, LVM, iSCSI and network folders
+RUN apt-get install -y --no-install-recommends mdadm lvm2 thin-provisioning-tools open-iscsi cifs-utils nfs-common sshfs
 # firmware for disk, network and graphics controllers
 RUN apt-get install -y --no-install-recommends firmware-linux-free firmware-misc-nonfree firmware-iwlwifi firmware-realtek \
     firmware-atheros firmware-brcm80211 firmware-mediatek firmware-amd-graphics firmware-intel-graphics firmware-nvidia-graphics \
+    firmware-bnx2 firmware-bnx2x firmware-netxen firmware-qlogic \
     intel-microcode amd64-microcode
 # the session
 RUN apt-get install -y --no-install-recommends labwc wlrctl foot fonts-dejavu-core adwaita-icon-theme xkb-data \
     libvulkan1 mesa-vulkan-drivers libwayland-client0 libwayland-cursor0 libwayland-egl1 libxkbcommon0 libfontconfig1 libcurl4t64 libdbus-1-3 shared-mime-info
+# the disk image of a start over the network, as a file (rootfs/usr/local/bin/rescue-netimage)
+RUN apt-get install -y --no-install-recommends fuse3 httpdirfs && echo user_allow_other >> /etc/fuse.conf
 COPY conqueror.deb /tmp/conqueror.deb
 RUN apt-get install -y --no-install-recommends /tmp/conqueror.deb && rm /tmp/conqueror.deb
 COPY rootfs/ /
-RUN chmod 755 /usr/local/bin/rescue-* /etc/initramfs-tools/scripts/rescue && \
+# mdadm, LVM and iSCSI put their own start of arrays and volumes into the initramfs: without their hooks it has none
+RUN rm -f /usr/share/initramfs-tools/hooks/mdadm /usr/share/initramfs-tools/hooks/lvm2 /usr/share/initramfs-tools/hooks/iscsi
+RUN chmod 755 /usr/local/bin/rescue-* /etc/initramfs-tools/scripts/rescue /etc/initramfs-tools/hooks/rescue-net && \
     useradd --create-home --uid 1000 --shell /bin/bash --groups video,render,input rescue && passwd --lock root && \
     systemctl enable conqueror-rescue.service conqueror-rescue-report.service NetworkManager.service && \
     systemctl set-default graphical.target && \
     for u in getty@tty1.service systemd-gpt-auto-generator swap.target sleep.target suspend.target hibernate.target hybrid-sleep.target \
              suspend-then-hibernate.target systemd-hibernate-resume.service fstrim.timer fstrim.service e2scrub_all.timer e2scrub_reap.service \
-             smartmontools.service apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer lvm2-monitor.service; do \
+             smartmontools.service apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer lvm2-monitor.service \
+             mdadm.service mdmonitor.service open-iscsi.service rpcbind.service rpcbind.socket nfs-client.target; do \
         systemctl mask "$u" 2>/dev/null || ln -sf /dev/null "/etc/systemd/system/$u"; done && \
     mkdir -p /etc/systemd/system-generators && ln -sf /dev/null /etc/systemd/system-generators/systemd-gpt-auto-generator && \
     for r in 63-md-raid-arrays 64-md-raid-assembly 69-lvm; do ln -sf /dev/null /etc/udev/rules.d/$r.rules; done && \

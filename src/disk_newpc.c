@@ -26,8 +26,8 @@ char *newpc_json(const NewPcAsk *a) {
     if (d && undo && (drivers || !a->drivers[0])) {
         size_t cap = strlen(d) + strlen(undo) + (drivers ? strlen(drivers) : 0) + 160;
         s = malloc(cap);
-        if (s) snprintf(s, cap, "{\"op\":\"newpc\",\"targets\":[%s],\"number\":%d,\"start\":%llu,\"undo\":%s%s%s}", d, a->part, (unsigned long long)a->start, undo,
-                        drivers ? ",\"drivers\":" : "", drivers ? drivers : "");
+        if (s) snprintf(s, cap, "{\"op\":\"newpc\",\"targets\":[%s],\"number\":%d,\"start\":%llu,\"undo\":%s%s%s%s}", d, a->part, (unsigned long long)a->start, undo,
+                        drivers ? ",\"drivers\":" : "", drivers ? drivers : "", a->restore ? ",\"restore\":true" : "");
     }
     free(d);
     free(undo);

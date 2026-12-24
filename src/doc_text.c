@@ -3,9 +3,11 @@
  * external files and no links, so a hostile file can not make it load or expand anything. */
 #include "doc_text.h"
 #include "plat/plat.h"
+#include "plat/plat_time.h"
 #include "plat/plat_worker.h"
 #include "plat/plat_doc_pdf.h"
 #include "miniz.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +19,7 @@ enum {
     ITEMS_MAX = 65535,                     /* items in one package */
     LIST_MAX = 16384,                      /* sheets, slides and links of one part */
     STRINGS_MAX = 64 << 20,                /* the shared strings of a workbook */
+    STYLES_MAX = 65536,                    /* the cell styles of a workbook (Excel allows 64,000) */
 };
 
 /* ---- the text ---- */
@@ -96,6 +99,8 @@ typedef struct Links { Link *v; int n, cap; } Links;
 typedef struct Ref { char name[128], id[64]; } Ref;                        /* a sheet or a slide, in its order */
 typedef struct Refs { Ref *v; int n, cap; } Refs;
 
+typedef struct Format { int id; char code[128]; } Format;                   /* a number format of a workbook */
+
 typedef struct Doc {
     DocText *t;
     mz_zip_archive zip;
@@ -104,6 +109,11 @@ typedef struct Doc {
     size_t pool_n, pool_cap;
     uint32_t *at;                          /* the start of each one, and one more for the end */
     int strings, strings_cap;
+    Format *formats;                       /* the number formats that the workbook defines */
+    int nformats, formats_cap;
+    int *styles;                           /* the number format of each cell style */
+    int nstyles, styles_cap;
+    bool d1904;                            /* the workbook counts days from 1904 */
 } Doc;
 
 static bool grow(void **v, int n, int *cap, size_t size, int max) {
@@ -139,7 +149,8 @@ struct Xml {
     int cell;
     char kind;                             /* ODF: 't' text, 's' sheet, 'p' presentation */
     char type[16];                         /* the type of a cell */
-    char value[24];
+    const char *date;                      /* the date format of a cell, or NULL */
+    char value[32];
     int vn;
     unsigned count;
     Links *links;
@@ -357,6 +368,8 @@ static const Link *link_id(const Links *l, const char *id) {
 
 static void ref_open(Xml *x, const char *name) {
     Refs *r = x->refs;
+    char v[8];
+    if (!strcmp(name, "workbookPr") && xml_attr(x, "date1904", v, sizeof v)) x->d->d1904 = !strcmp(v, "1") || !strcmp(v, "true");
     if (strcmp(name, x->want) || !grow((void **)&r->v, r->n, &r->cap, sizeof *r->v, LIST_MAX)) return;
     Ref *f = &r->v[r->n];
     xml_attr(x, "name", f->name, sizeof f->name);
@@ -480,8 +493,221 @@ static void string_text(Xml *x, const char *s, size_t n) {
     d->at[d->strings] = (uint32_t)d->pool_n;
 }
 
+/* ---- Excel: a date is a number in the file, and the number format of its cell says that it is a date ---- */
+
+/* In the styles part: the formats that the workbook defines (numFmts), and the format of each cell style (cellXfs).
+ * show: in numFmts. cell: in cellXfs. The other lists with the same element names are left out. */
+static void style_open(Xml *x, const char *name) {
+    Doc *d = x->d;
+    char v[16];
+    if (!strcmp(name, "numFmts")) x->show = 1;
+    else if (!strcmp(name, "cellXfs")) x->cell = 1;
+    else if (!strcmp(name, "numFmt") && x->show &&
+             grow((void **)&d->formats, d->nformats, &d->formats_cap, sizeof *d->formats, LIST_MAX)) {
+        Format *f = &d->formats[d->nformats];
+        if (xml_attr(x, "numFmtId", v, sizeof v) && xml_attr(x, "formatCode", f->code, sizeof f->code)) {
+            f->id = atoi(v);
+            d->nformats++;
+        }
+    } else if (!strcmp(name, "xf") && x->cell &&
+               grow((void **)&d->styles, d->nstyles, &d->styles_cap, sizeof *d->styles, STYLES_MAX)) {
+        d->styles[d->nstyles++] = xml_attr(x, "numFmtId", v, sizeof v) ? atoi(v) : 0;
+    }
+}
+
+static void style_close(Xml *x, const char *name) {
+    if (!strcmp(name, "numFmts")) x->show = 0;
+    else if (!strcmp(name, "cellXfs")) x->cell = 0;
+}
+
+/* The format of a cell style when it can be a date: the code of the workbook, or the code of a built-in format.
+ * \1 is the short date of the user, as Excel shows the built-in format 14. */
+static const char *style_format(const Doc *d, unsigned long style) {
+    if (style >= (unsigned long)d->nstyles) return NULL;
+    int id = d->styles[style];
+    for (int i = 0; i < d->nformats; i++) if (d->formats[i].id == id) return d->formats[i].code;
+    switch (id) {
+    case 14: case 27: case 28: case 29: case 30: case 31: case 36: case 50: case 51: case 52: case 53: case 54:
+    case 57: case 58: return "\1";
+    case 15: return "d-mmm-yy";
+    case 16: return "d-mmm";
+    case 17: return "mmm-yy";
+    case 18: return "h:mm AM/PM";
+    case 19: return "h:mm:ss AM/PM";
+    case 20: case 32: case 33: case 34: case 35: case 55: case 56: return "h:mm";
+    case 21: return "h:mm:ss";
+    case 22: return "\1 h:mm";
+    case 45: return "mm:ss";
+    case 46: return "[h]:mm:ss";
+    case 47: return "mmss.0";
+    default: return NULL;
+    }
+}
+
+/* One part of a format code. kind: 'y' 'm' 'd' 'h' 's', 'n' minutes, 'H' 'M' 'S' elapsed time, 'f' the fraction of a
+ * second, 'a' AM or PM, 'D' the short date, 0 text as it is. */
+typedef struct Piece { char kind; uint8_t n; const char *text; } Piece;
+
+static int utf8_length(const char *p) {
+    int n = 1;
+    while ((p[n] & 0xC0) == 0x80) n++;
+    return n;
+}
+
+static char lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
+
+static bool starts(const char *p, const char *word) {
+    for (; *word; p++, word++) if (lower(*p) != *word) return false;
+    return true;
+}
+
+/* Splits the first section of a format code. Returns the number of parts, 0 when the format is not a date. */
+static int date_pieces(const char *p, Piece *v, int max) {
+    int n = 0;
+    bool date = false, seconds = false;
+    while (*p && *p != ';' && n < max) {
+        char c = lower(*p);
+        Piece q = { 0, 1, p };
+        if (c == '"') {
+            const char *end = strchr(p + 1, '"');
+            if (!end) break;
+            q.text = p + 1;
+            q.n = (uint8_t)(end - p - 1);
+            p = end + 1;
+        } else if (c == '\\' || c == '!') {
+            if (!p[1]) break;
+            q.text = p + 1;
+            q.n = (uint8_t)utf8_length(p + 1);
+            p += 1 + q.n;
+        } else if (c == '_' || c == '*') {             /* a space as wide as the next character, or a fill */
+            if (!p[1]) break;
+            p += 1 + utf8_length(p + 1);
+            if (c == '*') continue;
+            q.text = " ";
+        } else if (c == '[') {                         /* a colour or a locale, or elapsed hours, minutes, seconds */
+            const char *end = strchr(p, ']');
+            if (!end) break;
+            char k = lower(p[1]);
+            const char *a = p + 1;
+            while (a < end && lower(*a) == k) a++;
+            p = end + 1;
+            if (a != end || (k != 'h' && k != 'm' && k != 's')) continue;
+            q.kind = (char)(k - 32);
+            date = true;
+        } else if (c == '\1') {
+            q.kind = 'D';
+            date = true;
+            p++;
+        } else if (starts(p, "am/pm")) { q.kind = 'a'; q.n = 2; p += 5; }
+        else if (starts(p, "a/p")) { q.kind = 'a'; p += 3; }
+        else if (c == 'y' || c == 'm' || c == 'd' || c == 'h' || c == 's') {
+            q.kind = c;
+            for (q.n = 0; lower(*p) == c && q.n < 8; p++) q.n++;
+            date = true;
+            if (c == 's') seconds = true;
+        } else if (c == '.' && p[1] == '0' && seconds) {
+            q.kind = 'f';
+            for (p++, q.n = 0; *p == '0' && q.n < 3; p++) q.n++;
+        } else if (c == '#' || c == '?' || c == '@' || c == '0') return 0;     /* a number or a text format */
+        else { q.n = (uint8_t)utf8_length(p); p += q.n; }
+        v[n++] = q;
+    }
+    if (!date) return 0;
+    /* "m" is minutes after hours or before seconds, else the month. */
+    for (int i = 0; i < n; i++) {
+        if (v[i].kind != 'm' || v[i].n > 2) continue;
+        int a = i - 1, b = i + 1;
+        while (a >= 0 && (!v[a].kind || v[a].kind == 'a')) a--;
+        while (b < n && (!v[b].kind || v[b].kind == 'a')) b++;
+        if ((a >= 0 && (v[a].kind == 'h' || v[a].kind == 'H')) || (b < n && (v[b].kind == 's' || v[b].kind == 'S')))
+            v[i].kind = 'n';
+    }
+    return n;
+}
+
+/* The date of a day number. Excel counts 1900-02-29, a day that was not there. */
+static PlatDate serial_date(int64_t days, bool d1904) {
+    PlatDate d = { 0 };
+    if (!d1904 && (days == 0 || days == 60)) {
+        d.year = 1900;
+        d.month = days ? 2 : 1;
+        d.day = days ? 29 : 0;
+        d.weekday = days ? 3 : 6;
+        return d;
+    }
+    int64_t unix_day = days - (d1904 ? 24107 : days < 60 ? 25568 : 25569);
+    int64_t z = unix_day + 719468, era = z / 146097;
+    unsigned doe = (unsigned)(z - era * 146097);
+    unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
+    d.day = (int)(doy - (153 * mp + 2) / 5 + 1);
+    d.month = (int)(mp < 10 ? mp + 3 : mp - 9);
+    d.year = (int)(yoe + era * 400) + (d.month <= 2);
+    d.weekday = (int)((unix_day % 7 + 11) % 7);
+    return d;
+}
+
+/* The number as the format shows it, with English names of months and days. False: not a date. */
+static bool format_date(const char *code, double serial, bool d1904, char *out, size_t cap) {
+    static const char *const months[] = { "January", "February", "March", "April", "May", "June", "July",
+                                          "August", "September", "October", "November", "December" };
+    static const char *const days[] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+    Piece v[48];
+    int n = date_pieces(code, v, 48);
+    if (!n || !(serial >= 0) || serial >= 2958466) return false;    /* after 9999-12-31 */
+    bool fraction = false, half = false;
+    for (int i = 0; i < n; i++) { fraction |= v[i].kind == 'f'; half |= v[i].kind == 'a'; }
+    int64_t ms = fraction ? llround(serial * 86400000.0) : llround(serial * 86400.0) * 1000;
+    int64_t tod = ms % 86400000;
+    PlatDate d = serial_date(ms / 86400000, d1904);
+    d.hour = (int)(tod / 3600000);
+    d.minute = (int)(tod / 60000 % 60);
+    d.second = (int)(tod / 1000 % 60);
+    size_t k = 0;
+    out[0] = 0;
+    for (int i = 0; i < n && k + 1 < cap; i++) {
+        const Piece *q = &v[i];
+        char s[140];
+        int width = q->n > 1 ? 2 : 1;
+        s[0] = 0;
+        switch (q->kind) {
+        case 'y': snprintf(s, sizeof s, "%0*d", q->n <= 2 ? 2 : 4, q->n <= 2 ? d.year % 100 : d.year); break;
+        case 'm':
+            if (q->n <= 2) snprintf(s, sizeof s, "%0*d", width, d.month);
+            else snprintf(s, sizeof s, q->n == 3 ? "%.3s" : q->n == 5 ? "%.1s" : "%s", months[d.month - 1]);
+            break;
+        case 'd':
+            if (q->n <= 2) snprintf(s, sizeof s, "%0*d", width, d.day);
+            else snprintf(s, sizeof s, q->n == 3 ? "%.3s" : "%s", days[d.weekday]);
+            break;
+        case 'h': snprintf(s, sizeof s, "%0*d", width, !half ? d.hour : d.hour % 12 ? d.hour % 12 : 12); break;
+        case 'n': snprintf(s, sizeof s, "%0*d", width, d.minute); break;
+        case 's': snprintf(s, sizeof s, "%0*d", width, d.second); break;
+        case 'H': snprintf(s, sizeof s, "%lld", (long long)(ms / 3600000)); break;
+        case 'M': snprintf(s, sizeof s, "%lld", (long long)(ms / 60000)); break;
+        case 'S': snprintf(s, sizeof s, "%lld", (long long)(ms / 1000)); break;
+        case 'f': snprintf(s, sizeof s, ".%03d", (int)(tod % 1000)); s[1 + q->n] = 0; break;
+        case 'a': snprintf(s, sizeof s, "%.*s", q->n, d.hour < 12 ? "AM" : "PM"); break;
+        case 'D':
+            if (!plat_format_date(s, sizeof s, &d, PLAT_DATE_SHORT))
+                snprintf(s, sizeof s, "%04d-%02d-%02d", d.year, d.month, d.day);
+            break;
+        default: snprintf(s, sizeof s, "%.*s", q->n, q->text); break;
+        }
+        int w = snprintf(out + k, cap - k, "%s", s);
+        k += w < 0 ? 0 : (size_t)w < cap - k ? (size_t)w : cap - k - 1;
+    }
+    return true;
+}
+
 static void sheet_open(Xml *x, const char *name) {
-    if (!strcmp(name, "c")) xml_attr(x, "t", x->type, sizeof x->type);
+    if (!strcmp(name, "c")) {
+        char style[16];
+        xml_attr(x, "t", x->type, sizeof x->type);
+        x->date = NULL;
+        if (!x->type[0] || !strcmp(x->type, "n"))
+            x->date = style_format(x->d, xml_attr(x, "s", style, sizeof style) ? strtoul(style, NULL, 10) : 0);
+    }
     else if (!strcmp(name, "v")) { x->show = 1; x->vn = 0; }
     else if (!strcmp(name, "t")) x->show = 1;
     else if (!strcmp(name, "rPh")) x->skip++;
@@ -495,17 +721,22 @@ static void sheet_close(Xml *x, const char *name) {
         if (!strcmp(x->type, "s") && x->vn) {
             unsigned long i = strtoul(x->value, NULL, 10);
             if (i < (unsigned long)d->strings) put_text(x->t, d->pool + d->at[i], d->at[i + 1] - d->at[i]);
+        } else if (x->date && x->vn) {
+            char date[256], *end;
+            double serial = strtod(x->value, &end);
+            if (!*end && format_date(x->date, serial, d->d1904, date, sizeof date)) put_text(x->t, date, strlen(date));
+            else put_text(x->t, x->value, (size_t)x->vn);
         }
         x->vn = 0;
     } else if (!strcmp(name, "t")) x->show = 0;
     else if (!strcmp(name, "rPh")) { if (x->skip) x->skip--; }
-    else if (!strcmp(name, "c")) { if (x->t->n > x->t->line) doc_text_rune(x->t, ' '); }
+    else if (!strcmp(name, "c")) { x->date = NULL; if (x->t->n > x->t->line) doc_text_rune(x->t, ' '); }
     else if (!strcmp(name, "row")) doc_text_break(x->t);
 }
 
 static void sheet_text(Xml *x, const char *s, size_t n) {
     if (!x->show || x->skip) return;
-    if (strcmp(x->type, "s")) { put_text(x->t, s, n); return; }
+    if (strcmp(x->type, "s") && !x->date) { put_text(x->t, s, n); return; }
     for (size_t i = 0; i < n && x->vn < (int)sizeof x->value - 1; i++) x->value[x->vn++] = s[i];
 }
 
@@ -524,6 +755,16 @@ static void sheets(Doc *d, const char *main_part) {
         break;
     }
     free(x);
+    for (int i = 0; i < l.n && doc_text_more(d->t); i++) {
+        char name[512];
+        if (strcmp(l.v[i].type, "styles") || !(x = reader(d))) continue;
+        x->open = style_open;
+        x->close = style_close;
+        resolve(main_part, l.v[i].target, name, sizeof name);
+        part(x, name);
+        free(x);
+        break;
+    }
     for (int i = 0; i < r.n && doc_text_more(d->t); i++) {
         const Link *k = link_id(&l, r.v[i].id);
         char name[512];
@@ -628,6 +869,8 @@ static void package(PlatFile *file, uint64_t size, const wchar_t *ext, DocText *
     mz_zip_reader_end(&d->zip);
     free(d->pool);
     free(d->at);
+    free(d->formats);
+    free(d->styles);
     free(d);
 }
 

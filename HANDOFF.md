@@ -152,12 +152,178 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   images that the test makes. RAID controllers, Prolific USB adapters and the verify command of NVMe disks are not done.
 - Note for the owner: the system log has warnings (`disk`, event 153, "was retried") for the SanDisk Portable SSD.
 
+## 2026-12-24, claude, The three open branches are in `master`
+- Changed: `master` has `claude/nostalgic-fermat-812b94` (Milestone 28, the seeds fixes, the orientation notes), `claude/festive-bun-f09918` (no
+  build folders in the programs) and `claude/loving-wescoff-aa1030` (the five leftover items). `main` of Bare has `integrate-m28`. The conflicts
+  were in `TASKS.md`, `HANDOFF.md` and `cmake/remote.cmake`: the text and the dependencies of both sides stay.
+- Checked: a new Release build on Windows without a warning, and `ctest` with 95 of 95 tests. `gitlog`, `storescan`, `arc`, `clean_run`,
+  `vedit_cut`, `plat`, `disks_job` and `seeds` ran alone, one after the other. No shipped program contains the user folder of the build PC.
+  Captures of Liquid and Normal are correct.
+- Open: not pushed. The three branches together were not built on Linux: `src/ui_props.c` compiles only there. The setup program and the Linux
+  packages are older than this merge, so a release needs new ones. In Liquid, the first row lies over the header in frame 2 after the start.
+
+## 2026-12-24, claude, Milestone 29: the plan of the fast copy engine
+- Changed: `docs/plans/m29-fast-copy.md` is new, and TASKS.md has its tasks. No code changed.
+- Checked: the shell engine against `CopyFile2` on an NVMe SSD and on a SATA hard disk, and a probe of what each engine keeps. The numbers
+  are in section 1 of the plan. Small files are about 2 to 5 times faster, and a large file has almost no gain.
+- Open: a defect that exists now. When a file inside a folder is locked, the copy says "Stopped. 1 of 1 items were copied." and does not
+  name the file. Task 1 of the plan corrects it.
+
+## 2026-12-24, claude, Build paths in the programs
+- Changed: `cmake/source_paths.cmake` (new) removes the folders of the build computer from the programs. MSVC gets
+  `/d1trimfile`, GCC gets `-ffile-prefix-map`, and cargo gets `--remap-path-prefix` from a configuration file.
+  `tests/test_source_paths.c` (new, test `source_paths`, Release only) reads each program that ships.
+  `packaging/linux/build.sh` does the same for the musl build. CLAUDE.md and `docs/notes/build.md` tell about it.
+- Cause: `__FILE__` in the `bare_*` macros (Bare and `src/app.h`) and in `SDL_assert`. `ConquerorRemote.exe`,
+  `partmove.exe` and `ssdclone.exe` also held paths (of `.cargo` and `.rustup`). The earlier search did not count them.
+- Caution: MSVC uses the first `/d1trimfile` that matches a path. GCC and rustc use the last prefix that matches.
+  A check of the full paths only does not find a prefix that is too general, so the test also looks for the
+  folders without the user folder.
+- Checked: a production build (`CONQUEROR_DEV_TOOLS=OFF`), staged with the `app` component. A search of all staged
+  files for the user folder and the checkout (ASCII and UTF-16) finds no path. The test fails on the earlier build.
+  On Linux (the Arch VM) the test passes, and a `strings` search finds no folder. An earlier Linux build there holds
+  full paths. ctest of the Windows production build: 92 of 92 tests pass (`disks_job` is skipped without the
+  developer tools).
+- Open: tick "Build paths in the programs" in `TASKS.md` when `claude/loving-wescoff-aa1030` is merged: this branch
+  does not have the item. The macOS build does not have the flags. The programs of a production build have one warning:
+  `src/ui_net.c:798` (C4189, `sheet` has no use without the developer tools). The Linux packages and the musl build
+  were not made. The next build in an existing build folder compiles all code again.
+
+## 2026-12-23, claude, Launch video: the flashy version is back, as a second file
+- Changed: the owner wants to show two versions to friends. `promo/launch/flashy/` has the scenes and the music of the 92 s video, now 128 s.
+  All of it is 1.1 times slower, and `HOLDS` adds slow motion at the places where the text was too fast. The music has the same holds.
+- Changed: the label of the disk manager is now "back up first". It was "coming later".
+- Changed: `render.js --cut flashy`, `final.sh <work> <output> flashy` and `check.mjs flashy` select the flashy version.
+- Checked: 7,656 frames at 2560 x 1440 without a decode error, -14.0 LUFS (plain: -14.1), the cuts on the beat, contact sheets of the full video, and `check.mjs` for the two versions (0 texts too short).
+- Open: no person listened to the two soundtracks yet. The owner selects one version after the friends see them.
+
+## 2026-12-23, claude, Launch video: a slower and plainer version
+- Changed: the owner said that the 92 s video was too fast to read and looked like the work of a large team. The video is now 134 s with 26 shots.
+  It has one background colour, the app in one place, one line of text below it, hard cuts and a red pen. The transitions, the letters that
+  move, the camera movement and the change of colours are gone. Photos, games, code, the terminal and the palette are not in it now.
+- Changed: `scenes.js` is a list of shots (`SHOTS`). `check.mjs` checks that each line of text stays long enough. `music.py` is a slow piano loop
+  and reads its times from `cues.json`. `engine.js` has no transitions now.
+- Changed: the disk manager is in `master`, so its text is now "it can move space between drives" and "it's still experimental, so back up first".
+- Checked: 8,035 frames at 2560 x 1440 without a decode error, -14.1 LUFS, contact sheets of the full video, and `node check.mjs` (0 lines too short).
+- Open: no person listened to the soundtrack yet. The recordings are the same as in the 92 s version.
+
+## 2026-12-23, claude, The open branches together: Milestone 28, the seeds fix and the orientation notes
+- Changed: `ui-upgrade`, `claude/seeds-back-all-6fe6d3` and `claude/nervous-dewdney-4ebfb0` are merged into the branch `claude/nostalgic-fermat-812b94`,
+  from `master` at `da7ba17`. Bare has the branch `integrate-m28` in the worktree `..\Bare-integrate`: `main` and its `ui-upgrade`.
+- Conflicts: only the test lists in `CMakeLists.txt` and `cmake/linux.cmake`, and this file. All log entries are kept.
+- Fault, Linux, also in `master`: "Bring back" could tell of an error (1168) for a seed whose file was back. A program that reads the last byte
+  and the job can finish the same seed. `finish` and `plat_seeds_fill` in `src/plat/linux/seed.c` looked at the link before they had the lock. No
+  file was wrong. The case `small_files_come_back` failed in 7 of 8 runs of `master` and in 5 of 9 of this branch. With the fix, 16 of 16 passed.
+- Fault, in a test: `a_file_becomes_a_seed_and_comes_back` read the event a moment before it was there (9 of 60 runs with 12 copies, `master` too).
+  The test waits for it now: 60 of 60.
+- Fault: in high contrast the new sidebar headers had the colour of disabled text (3.0:1 on a hovered header in Aquatic). They have the text
+  colour now (7.4:1). Checked with captures of Aquatic, Desert and Night sky.
+- Changed: `docs/notes/build.md` tells the three paths that a build in a worktree needs. Without `SPLORER_LIBMPV_DIR` the setup program had no
+  player, and only a status line told it. The first setup program of this night had this fault, and it is replaced.
+- Checked, Windows, developer build: 92 of 93 tests passed. `vedit_cut` failed in the parallel run (a stop took 5.1 s, the limit is 3 s) and passed 3 of 3 times
+  alone. After the last changes, production build: 91 of 93 passed. `disks_job` is skipped there on purpose. `plat` failed in the parallel run
+  (error 1175 of `ReplaceFile`: another program held the file) and passed 3 of 3 times alone. Bare: 24 of 24.
+- Checked, Windows: captures of the sidebar in Liquid, Normal and Nexus, open and collapsed, Settings > Sidebar, the marks in the editor, the storage graph.
+- Checked, Linux VM: the build is correct and 86 of 87 tests passed. The one was `seeds`, with the first fault above. After the fix, a full `seeds` run failed only
+  with the race in the test, and that case passed 60 of 60 times after its change. `tools/test_seeds.py` with 8 rounds: 0 faults. Captures of the
+  sidebar, high contrast, the storage graph (strip and large view), the profile panel and Settings > Profiles are correct.
+- Fault of the VM: at 23:15 its disk became read-only, because one write to `J:` took 32 seconds. The PC had faults of its USB drivers and a bugcheck
+  (0x9F) in the same night. A link is probable, but not proved. After a restart on 2026-12-24 and small corrections by `fsck`, the disk is correct.
+- Checked again, Linux VM, 2026-12-24, from a new folder with the last changes: 87 of 87 tests passed in one run. Captures of the changed lines in the
+  editor (also in high contrast) and of `:profile use gamer` are correct.
+- Checked, Linux packages: `packaging/linux/all.sh` made 11 packages for x86_64, arm64 and musl. `tools/linux/test_distros.sh`: 15 of 15 systems passed
+  (install, start, removal), with 14 correct captures. Gentoo and arm64 had only a start with `--version`. No test on a real computer.
+- The setup program is `build-int/Conqueror-0.2.0-setup.exe` in this worktree (134.6 MB), and the packages are in `dist-linux`. Nobody ran the setup
+  program: a real install and uninstall are open.
+- **These packages and this setup program are only for tests.** They do not have the fix for the build paths (`4d1da13`). A release needs new ones.
+- To bring the repositories to this state: first `git merge --ff-only integrate-m28` in Bare, then
+  `git merge --ff-only claude/nostalgic-fermat-812b94` in Conqueror. `master` at `5bdece3` (launch video) is in the branch.
+- Next: `:disks` has no row in the group Tools. The merge of `claude/disk-suite-61e1d0` will have conflicts in `cmake/linux.cmake` and this file.
+
+## 2026-12-23, claude, Photos upright in the snapshots of the Git timeline
+- Cause: a snapshot gets its picture from `bare_image_from_memory` in Bare, which did not read the EXIF orientation.
+- Changed in Bare (commit `5b49313` on `main`, not pushed): `bare_image_from_memory` (`src/core/image.c`) turns the photo, with a
+  test in `tests/test_gpu.c`. `bare_image_decode` stays as it is: it gives the pixels as stored, for textures and icons.
+- Checked: the Release build without compiler warnings, all 69 tests, and all 24 tests of Bare. Captures of snapshots with all eight
+  orientations in Normal, one each in Liquid and Nexus. The captures before the change show the fault.
+- Open: a snapshot decodes its picture on the UI thread, as before. The turn adds about 11 ms for a photo of 12 megapixels.
+  Not tested on Linux.
+
+## 2026-12-23, claude, Photos upright by their EXIF orientation
+- Cause: `bare_picture` (`src/picture.c` in Bare) gives the pixels of a JPEG as the camera stored them. stb_image and WIC do not
+  turn them. All thumbnails, the file cards, the preview pane, the Details pane and Quick look use this function.
+- Changed in Bare (commit `d414f48` on `main`, not pushed): the new file `src/orient.h` reads the orientation and turns the pixels,
+  and `src/picture.c` uses it on the decode threads, after it makes the picture small. The new test is `tests/test_orient.c`.
+- Changed here: `tools/make_orientation_fixture.py`, `docs/notes/testing.md`, `docs/notes/features.md` and the map. No code of
+  Conqueror changed.
+- Checked with that commit of Bare: the Release build without compiler warnings, all 69 tests, and all 24 tests of Bare. Captures before and after: Thumbnails in Liquid, Normal and Nexus, and the preview pane and Quick look with all eight
+  orientations in Normal, one each in Liquid and Nexus. Photos with bad EXIF data show as they are stored.
+- Scroll in 10,000 photos (four runs each, hidden window, 700 frames): the UI pass was 0.38 ms before and 0.37 ms after. The time
+  between frames was 10.5 ms before and 9.8 ms after. The difference is noise. A turn takes less than 0.05 ms on a decode thread.
+- Open: the snapshots of the Git timeline (see the entry above). HEIC and WebP files with an orientation were not tested. No test on Linux and no recording.
+
+## 2026-12-23, claude, Seeds: "bring back all" stops the shrinks first
+- Fault: `ConquerorSeeds --bring-back-all` gave 0, and the shrinks that still waited then made new seeds. It read the seeds one time and waited
+  only for its own jobs. With no seed yet, it gave 0 at once, also when shrinks waited. An uninstall could leave seeds without a helper.
+- Changed: `seeds_bring_back` in `src/seedserve.c` first stops the jobs that make seeds (shrink, shrink again, make again, plant), waits for the
+  one that works, and then brings the seeds back. It looks again until no new seed is there. The result is the real number of seeds that are left.
+  New function `seedsdb_jobs_stop` in `src/seeds.c`: a job that waits ends at once, also without a helper.
+- Changed: with a path, only the jobs at the path and below it stop. A packet for a folder above continues, and the command waits for it.
+- Changed: "Bring back all seeds" in the window (`JOB_BACK_ALL`) stops the jobs that came before it. When the helper ends before the last
+  seed is back, this job now waits for the next helper. Before, it could be "done" too early.
+- Changed: the uninstall (`cmake/NSIS.template.in`) calls `--bring-back-all` also when `--count` gives 0, because a shrink can work at that time.
+- Checked: two new tests in `tests/test_seeds.c` failed before the change (5 and 15 checks) and pass after it, also five times each with a
+  full build as load. `tools/test_seeds.py` now shrinks and brings all back at the same time with the real program: 0 faults in two runs. The
+  Release build has no compiler warning. `ctest`: 82 of 84 pass, `clean_run` did not run (no Ravager next to this worktree), and `arc` failed one time in the parallel run.
+  Alone, `arc` passes each time. The changed uninstall macro compiles with NSIS.
+- Open: not tested on Linux (the same code, no Linux on this PC now), and no real uninstall during a shrink. `arc` (`tests/test_arc.c:353`, the
+  replace of an archive) can fail when the computer has much work.
+
+## 2026-12-23, claude, Milestone 28: sidebar groups and changed lines (branch `ui-upgrade`)
+- Changed: each group of the sidebar collapses, moves and hides. A new group Tools has 12 tools. Settings > Sidebar brings the parts back and
+  sets the width. Each profile has its own tools and width. New files: `src/sidebar.c`, `src/ui_side.h`. Commands: `:sidebar`.
+- Changed: the code editor and the preview mark the lines that are different from the last commit, at the line numbers, in the minimap and in
+  an overview strip. New file: `src/ed/edmarks.c`. Commands: `:coder changes|next-change|previous-change`. The design is in
+  `docs/plans/m28-ui-upgrade.md`.
+- Changed: the rows of Recent on Home had the same ids in two panes. Now each pane has its own.
+- Checked: `ctest` 86 of 86 on Windows (`gitlog` alone, because it failed one time under a full load). On Linux (Arch VM) 82 of 84 in the full run.
+  `edfixture` needs `CONQUEROR_TEXT_FIXTURE`, and `clean_run` needs `ravager`. Both passed after that. `clean_run` fails sometimes in the VM
+  without `awake.sh`, also in a build without this change. Captures of Liquid, Normal, Nexus and Compact on Windows, and of Liquid and Normal
+  on Linux, are correct. A recording shows the motion of the groups.
+- Open: not pushed. The branch needs the branch `ui-upgrade` of Bare (`BareEditor.marks`, `overview`), which must go to `master` of Bare first.
+  Not checked: high contrast, a screen reader on the new headers, and macOS (it has its own sidebar in `native.m`, without these parts).
+
+## 2026-12-23, claude, five leftover items (branch `claude/loving-wescoff-aa1030`)
+- Changed: `CONQUEROR_TEST_SNAPSHOTS` works only with `CONQUEROR_DEV_TOOLS` (`src/recover.c`). The definition already
+  reached `splorer_core` and its tests.
+- Changed: a count of 1 has the singular word in the UI files, `src/arctools.c` and `src/watch.c`. `ui_progline.c` had
+  no such line. A count that can not be 1 keeps one form.
+- Changed: the content search gives a date in an XLSX cell as text (`src/doc_text.c`). The text cache has version 2, so
+  the first search reads each document again. Decisions: one form only, as the sheet shows it, with English names of
+  months and days. The built-in format 14 is the short date of the user.
+- Changed: four trace cases in `context/tests/profiler.rs`. No case fails.
+- Changed: `remote/build.rs` gives `ConquerorRemote.exe` its version data, with no new crate (ctest `remote_version`).
+- Changed: `tools/check_plat.cmake` allows one fixed backslash in `doc_text.c`. It is the escape of a format code.
+- Strings search, staged folder of a production build (`cmake --install --component app`, 181 files). Causes of the matches:
+  `persona.c` and `persona_table.h` count AI tool names and commit trailers. The search examples have "TODO".
+  `ravager.exe` has cache rules for AI tools. `ffmpeg`, `ffprobe`, `libmpv`, `pdfium` and a license text have words of
+  other projects. "gemini" also matches inside "PageMinimum" and "languageministers". `Conqueror.exe` and
+  `ConquerorPlayer.exe` hold build paths, which have ".claude" in a worktree build (see TASKS.md).
+- Checked: Windows Release with no warnings, ctest 92 of 92 (`gitlog`, `storescan`, `arc` and `clean_run` passed too).
+  `cargo test` in `context/`: 9 and 35 passed. The Rust tests of `remote/` passed (ctest `remote_rust`). A production
+  build: `recover` passed, and no program has the name of the variable.
+- Open: no Linux or macOS build. Only Linux compiles `ui_props.c`, so nothing compiled its change.
+- Open: the sheet dates have made workbooks as tests, not a file from Excel.
+- Open: count lines in the disk, sidebar, `ui_coder.c`, settings, first-start and `seed*` files were not read.
+- Open: at the merge, `CLAUDE.md`, `HANDOFF.md`, `TASKS.md` and a few UI files can need care with the other branches.
+- Open: the production build has warning C4189 (`sheet` in `ui_net.c`). The warning is older than this branch.
+- Owner: `remote/Cargo.toml` says MIT and 0.1.0. The version data says AGPL-3.0-or-later and 0.2.0.
+
 ## 2026-12-23, claude, Milestone 23: the merge of the disk manager into `master`
 - Changed: the branch `disk-manager` is in `master`. The owner approved the merge. It is not pushed. The entries below this one tell the work.
 - Checked: Windows, after the merge of the newest `master`: 91 of 91 tests passed. The Linux result is in the next line.
 - Checked: Linux VM: the build is correct and 83 of 85 tests passed. `edfixture` has no fixture there, and `clean_run` does not run there (as before).
 - Open: a real hard disk, a clone from a USB stick, a pulled cable and a power loss have no test. The label "Experimental" stays. See TASKS.md.
-- Open: "coming later" in scene 9 of `promo/launch/scenes.js` can go. The video needs a new render after that.
 - Next: Milestone 24, `docs/plans/m24-disk-suite.md`.
 
 ## 2026-12-23, claude, Milestone 23: the Windows disk manager, its reviews and the first test with rights (branch `disk-manager`)

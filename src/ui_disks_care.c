@@ -622,7 +622,7 @@ void dk_care_sheet(bool esc) {
 bool dk_tile(BareId id, uint32_t glyph, const char *name, const char *line, const char *why, bool shield, float w) {
     BareState s = { 0 };
     char all[500];
-    bool ok = !why[0];
+    bool ok = !why || !why[0];
     snprintf(all, sizeof all, "%s. %s", name, ok ? line : why);
     bare_row(.id = id, .width = w, .height = 58, .pad = { 0, 12, 0, 14 }, .gap = 13, .align = BARE_CENTER, .radius = L.liquid ? 14.0f : 5.0f, .color = L.field, .border = 1,
              .border_color = app.high_contrast ? L.edge : BARE_CLEAR, .hover = { .color = ok ? L.hover : L.field }, .focus = { .border_color = L.accent }, .focusable = ok,

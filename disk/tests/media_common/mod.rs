@@ -244,3 +244,84 @@ pub fn torito(d: &mut Vec<u8>) {
     c[96] = 0x88;
     d.extend(c);
 }
+
+/// A PE file for x64 with these sections and a signature.
+fn pe(sections: &[(&[u8], Vec<u8>)], signer: &str) -> Vec<u8> {
+    let mut b = vec![0u8; 1024];
+    put(&mut b, 0, b"MZ");
+    p32(&mut b, 60, 128);
+    put(&mut b, 128, b"PE\0\0");
+    p16(&mut b, 128 + 4, 0x8664);
+    p16(&mut b, 128 + 6, sections.len() as u16);
+    p16(&mut b, 128 + 20, 240);
+    p16(&mut b, 128 + 24, 0x20B);
+    for (i, (name, data)) in sections.iter().enumerate() {
+        let h = 128 + 24 + 240 + i * 40;
+        put(&mut b, h, name);
+        p32(&mut b, h + 8, data.len() as u32);
+        let raw = data.len().next_multiple_of(512);
+        p32(&mut b, h + 16, raw as u32);
+        let at = b.len();
+        p32(&mut b, h + 20, at as u32);
+        b.extend(data);
+        b.resize(at + raw, 0);
+    }
+    let at = b.len();
+    let mut c = vec![0u8; 600];
+    put(&mut c, 100, signer.as_bytes());
+    p32(&mut b, 128 + 24 + 112 + 32, at as u32);
+    p32(&mut b, 128 + 24 + 112 + 36, 600);
+    b.extend(c);
+    b
+}
+
+/// A small module of GRUB: an ELF file with its name in `.modname`.
+fn module(name: &str) -> Vec<u8> {
+    let mut b = vec![0u8; 64 + 3 * 64];
+    put(&mut b, 0, b"\x7FELF\x02\x01\x01");
+    p64(&mut b, 40, 64);
+    p16(&mut b, 58, 64);
+    p16(&mut b, 60, 3);
+    p16(&mut b, 62, 2);
+    let strings = b"\0.modname\0.shstrtab\0";
+    for (i, name_at, data) in [(1usize, 1u32, [name.as_bytes(), b"\0"].concat()), (2, 10, strings.to_vec())] {
+        let h = 64 + i * 64;
+        p32(&mut b, h, name_at);
+        let at = b.len() as u64;
+        p64(&mut b, h + 24, at);
+        p64(&mut b, h + 32, data.len() as u64);
+        b.extend(data);
+    }
+    b.resize(b.len().next_multiple_of(8), 0);
+    b
+}
+
+/// A signed GRUB with its prefix, its first configuration and its modules.
+pub fn grub(prefix: &str, config: &str, modules: &[&str], generation: u32) -> Vec<u8> {
+    let mut list = Vec::new();
+    let mut add = |kind: u32, data: Vec<u8>| {
+        let mut data = data;
+        data.resize(data.len().next_multiple_of(8), 0);
+        list.extend(kind.to_le_bytes());
+        list.extend((data.len() as u32 + 8).to_le_bytes());
+        list.extend(data);
+    };
+    modules.iter().for_each(|m| add(0, module(m)));
+    if !config.is_empty() {
+        add(2, [config.as_bytes(), b"\0"].concat());
+    }
+    add(3, [prefix.as_bytes(), b"\0"].concat());
+    let mut m = vec![0u8; 24];
+    put(&mut m, 0, b"mimg");
+    p64(&mut m, 8, 24);
+    p64(&mut m, 16, 24 + list.len() as u64);
+    m.extend(list);
+    pe(&[(b"mods", m), (b".sbat", format!("sbat,1,x\ngrub,{generation},Free Software Foundation,grub,2.12,x\n").into_bytes())], "A distribution")
+}
+pub const MODULES: [&str; 9] = ["normal", "part_gpt", "fat", "search", "search_fs_uuid", "chain", "echo", "sleep", "test"];
+
+/// A shim that Microsoft signed.
+pub fn shim(generation: u32, signer: &str) -> Vec<u8> {
+    let name: Vec<u8> = "\\grubx64.efi".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    pe(&[(b".data", name), (b".sbat", format!("sbat,1,x\nshim,{generation},UEFI shim,shim,1,x\n").into_bytes())], signer)
+}

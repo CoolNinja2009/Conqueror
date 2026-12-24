@@ -15,6 +15,7 @@ typedef struct NewPcAsk {
     int part; uint64_t start;    /* its partition */
     char drivers[1024];          /* a folder with drivers, "": none */
     char undo[2300];             /* the new file for the copy of the old registry */
+    bool restore;                /* take back: the files of `undo` go back */
 } NewPcAsk;
 
 /* This partition of this disk is the one that the user chose. Two disks can have the same partitions, for example a clone and its source. */

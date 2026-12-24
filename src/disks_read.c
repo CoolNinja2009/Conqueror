@@ -144,8 +144,9 @@ static void read_event(DiskRead *r, JsonNode *o) {
         return;
     } else if (!strcmp(e, "stopped")) r->i.state = DISK_READ_STOPPED;
     else if (!strcmp(e, "error")) {
-        const char *c = json_get_str(o, "code"), *m = json_get_str(o, "message");
+        const char *c = json_get_str(o, "code"), *m = json_get_str(o, "message"), *k = json_get_str(o, "check");
         read_fail(r, c && *c ? c : "engine", m);
+        snprintf(r->i.check, sizeof r->i.check, "%s", k ? k : "");
     }
     json_free(o);
 }
@@ -439,7 +440,7 @@ static DiskRead *start(Hub *h, const char *op, const DiskInfo *d, const DiskPart
     r->h = h;
     r->wake = wake;
     r->id = FIRST_READ + (int)(plat_atomic_inc(&read_ids) % 1000000000u);
-    char *line = request(op, d, p, args, r->id, h->copy || h->image ? COPY_LINE : DISK_LINE_CAP);
+    char *line = request(op, d, p, args, r->id, h->copy || h->image ? COPY_LINE : DISK_ASK_CAP);
     plat_lock(&h->lock);
     r->i.state = h->open && h->ready ? DISK_READ_RUNNING : DISK_READ_ASKING;
     while (h->open && h->drop) plat_cond_wait(&h->cond, &h->lock, 50);
@@ -454,7 +455,7 @@ static DiskRead *start(Hub *h, const char *op, const DiskInfo *d, const DiskPart
 }
 DiskRead *disk_read_start(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, bool admin, void *owner, void (*wake)(void)) {
 #ifndef _WIN32
-    if (admin && op && (!strcmp(op, "write_plan") || !strcmp(op, "write_apply") || !strcmp(op, "care"))) return start(&hubs[4], op, d, p, args, owner, wake);
+    if (admin && op && (!strncmp(op, "pool_", 5) || !strcmp(op, "iscsi") || !strcmp(op, "write_plan") || !strcmp(op, "write_apply") || !strcmp(op, "care"))) return start(&hubs[4], op, d, p, args, owner, wake);
 #endif
     return start(&hubs[admin], op, d, p, args, owner, wake);
 }
@@ -641,4 +642,4 @@ static char *request(const char *op, const DiskInfo *d, const DiskPartInfo *p, c
     free(disk);
     return s;
 }
-char *disk_read_json(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, int id) { return request(op, d, p, args, id, DISK_LINE_CAP); }
+char *disk_read_json(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, int id) { return request(op, d, p, args, id, DISK_ASK_CAP); }

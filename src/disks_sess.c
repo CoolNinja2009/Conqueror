@@ -41,7 +41,7 @@ DiskSess *disk_sess_program(const wchar_t *exe, const wchar_t *args, uint32_t *e
     if (ok) {
         cl[0] = 0;
         ok = win_arg_append(cl, 4096, &n, exe) && (!args || (n + wcslen(args) + 2 < 4096 && (wcscat(wcscat(cl, PL(" ")), args), true))) &&
-             plat_pipe(&in_r, &s->in, DISK_LINE_CAP, true, false) && plat_pipe(&s->out, &out_w, DISK_LINE_CAP, false, true);
+             plat_pipe(&in_r, &s->in, DISK_ASK_CAP, true, false) && plat_pipe(&s->out, &out_w, DISK_ASK_CAP, false, true);
     }
     if (ok) {
         nul = plat_file_open(PL("NUL"), PLAT_OPEN_WRITE | PLAT_SHARE_READ | PLAT_SHARE_WRITE | PLAT_OPEN_INHERIT);

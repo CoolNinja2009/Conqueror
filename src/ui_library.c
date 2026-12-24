@@ -63,8 +63,6 @@ static struct {
 
 /* ---- the state -------------------------------------------------------------------------------------------------- */
 
-bool ui_library_side_on(void) { return db_get_bool("side.library", true) && !picker_active(); }
-void ui_library_side_set(bool on) { db_set_bool("side.library", on); }
 
 static void set_page(LibPage p) {
     if (U.page != p || U.in) U.want_scroll = 0;
@@ -658,7 +656,8 @@ static void status(void) {
         bool a = false;
         if (library_folder(i, p, &a) && a) away++;
     }
-    if (st.reading && st.total) snprintf(line, sizeof line, "Reading tags and lengths: %d of %d files" ELL, st.done, st.total);
+    if (st.reading && st.total) snprintf(line, sizeof line, st.total == 1 ? "Reading tags and lengths: %d of %d file" ELL
+                                                                        : "Reading tags and lengths: %d of %d files" ELL, st.done, st.total);
     else if (st.reading && !st.loading) snprintf(line, sizeof line, "Looking for new files" ELL);
     else if (away) snprintf(line, sizeof line, away == 1 ? "%d folder isn't connected. Its files come back with it." :
                                                           "%d folders aren't connected. Their files come back with them.", away);

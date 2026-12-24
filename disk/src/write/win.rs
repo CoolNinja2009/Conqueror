@@ -27,6 +27,8 @@ pub struct Windows;
 
 #[path = "win_pc_start.rs"]
 mod win_pc_start;
+#[path = "win_usb_sys.rs"]
+mod win_usb_sys;
 
 /// The number in "\\.\PhysicalDriveN". No other path is a disk.
 fn disk_number(path: &str) -> Result<u32, Fail> {

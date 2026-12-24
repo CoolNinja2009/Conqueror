@@ -13,7 +13,7 @@
 #define EFI (260 * MIB)            /* enough for FAT32 on a disk with sectors of 4096 bytes */
 #define DOT "  \xC2\xB7  "
 
-const char *const write_op_word[WRITE_OPS] = { "clone", "clone_part", "restore", "restore_part", "compare", "table_write", "edit", "serial", "clear", "layout", "format_fat32", "erase", "media_raw", "gpt_repair", "logical" };
+const char *const write_op_word[WRITE_OPS] = { "clone", "clone_part", "restore", "restore_part", "compare", "table_write", "edit", "serial", "clear", "layout", "format_fat32", "erase", "media_raw", "gpt_repair", "logical", "media_multi", "win_usb" };
 
 static uint64_t up(uint64_t v) { return (v + MIB - 1) / MIB * MIB; }
 static uint64_t down(uint64_t v) { return v / MIB * MIB; }
@@ -23,7 +23,7 @@ static bool one_part(const WriteAsk *a) {
 }
 bool write_one_part(const WriteAsk *a) { return one_part(a); }
 static bool many(const WriteAsk *a) {                                          /* more than one target at the same time */
-    return a->op == WRITE_CLONE || a->op == WRITE_RESTORE || a->op == WRITE_CLEAR || a->op == WRITE_LAYOUT || a->op == WRITE_MEDIA || (a->op == WRITE_ERASE && a->erase.what == ERASE_DISK);
+    return a->op == WRITE_CLONE || a->op == WRITE_RESTORE || a->op == WRITE_CLEAR || a->op == WRITE_LAYOUT || a->op == WRITE_MEDIA || a->op == WRITE_STICKS || (a->op == WRITE_ERASE && a->erase.what == ERASE_DISK);
 }
 /* Linux shows a file system without a partition table as one partition from the start of the disk. */
 static bool no_table(const DiskInfo *d) { return d->style == DISK_BLANK || (d->n_parts == 1 && !d->parts[0].start); }
@@ -143,6 +143,9 @@ const char *write_fix_no(WriteFix what, const DiskInfo *d, const DiskPartInfo *p
     const char *fs = p ? p->fs : "";
     bool raw = !fs[0] || is_fs(fs, "RAW");               /* the damage can be the reason why nobody knows the file system */
     if (what == FIX_BACK) return NULL;
+    if (what == FIX_BASIC) return !disk_is_dynamic(d) ? "Only for dynamic disks" : !d->offline ? "Take the disk offline first, in Windows Disk Management" : NULL;
+    if (d->offline) return "The disk is offline";
+    if (disk_is_dynamic(d)) return "Not for dynamic disks";
     if (what == FIX_GPT) return d->style == DISK_MBR ? "This disk has an MBR table" : NULL;
     if (what == FIX_MBR_CODE) return d->style != DISK_MBR ? "Only for MBR disks" : NULL;
     if (what == FIX_TABLE_ADD) return NULL;
@@ -156,7 +159,13 @@ const char *write_fix_no(WriteFix what, const DiskInfo *d, const DiskPartInfo *p
 void write_ask_fix(WriteAsk *a, WriteFix what, const DiskInfo *d, int part) {
     write_ask_edit(a, WRITE_FIX, d, write_fix_part(what) ? part : 0);
     a->fix.what = what;
-    if (!a->n_targets) write_target(a, d, true);        /* a disk whose table is gone can be a target only for some repairs */
+    const uint64_t place = a->place, room = a->room;
+    const int into = a->into;
+    targets_free(a);                                    /* the rules for a target are different for each repair */
+    write_target(a, d, true);                           /* a disk whose table is gone can be a target only for some repairs */
+    a->place = place;
+    a->room = room;
+    a->into = into;
 }
 void write_ask_lost(WriteAsk *a, const DiskInfo *d, uint64_t start, uint64_t length, const char *fs, const char *label) {
     write_ask_fix(a, FIX_TABLE_ADD, d, 0);
@@ -336,6 +345,7 @@ static bool edit_wrong(const WriteAsk *a, char *why, size_t cap) {
     const WriteEdit *e = &a->edit;
     why[0] = 0;
     if (a->op == WRITE_MEDIA) return media_wrong(a, why, cap);
+    if (a->op >= WRITE_STICKS) return multi_wrong(a, why, cap);
     if (!a->n_targets) snprintf(why, cap, "Select a disk first.");
     else if (a->op == WRITE_ERASE && a->erase.what == ERASE_PART && !a->into) snprintf(why, cap, "Choose a partition.");
     else if (a->op == WRITE_FIX) {
@@ -367,10 +377,15 @@ const char *write_target_no(const WriteAsk *a, const DiskInfo *d) {
     if (same_disk(a->disk, d) && !one_part(a)) return "This is the source";
     if (a->op == WRITE_COMPARE) return NULL;
     if (d->system) return "This PC runs from it";
-    if (d->read_only || d->offline) return "Read-only";
+    const bool rest = a->op == WRITE_FIX && (a->fix.what == FIX_BASIC || a->fix.what == FIX_BACK);      /* no volume of the disk is in use when it is offline */
+    if (d->read_only || (d->offline && !rest)) return "Read-only";
     if (d->health.level == DISK_HEALTH_FAILING) return "It's failing";
     if (!d->serial[0] && !d->guid[0]) return "It has no serial number";
-    if (disk_can(d, NULL, DISK_OP_SETUP) != DISK_CAN) return "Conqueror can't write to it";
+    DiskInfo now = *d;                                       /* the rules for all other values of the disk stay */
+    if (rest) now.offline = false;
+    if (rest && disk_is_dynamic(d)) now.style = DISK_MBR;      /* "Take back" too: a change that stopped can leave a dynamic disk */
+    else if (rest && a->fix.what == FIX_BASIC) return "It isn't a dynamic disk";
+    if (disk_can(&now, NULL, DISK_OP_SETUP) != DISK_CAN) return "Conqueror can't write to it";
     if (a->sector && d->sector != a->sector) {                    /* the writer makes a new table for the other sectors, but not one with logical partitions */
         bool can = has_layout(a) && a->n && a->style != DISK_BLANK && !write_fixed(a) && (d->sector == 512 || d->sector == 4096) && (a->sector == 512 || a->sector == 4096);
         if (!can) return "Another sector size";
@@ -672,7 +687,7 @@ static void add_media(Buf *b, const WriteAsk *a) {
 static const char *op_word(const WriteAsk *a) {
     const WriteMedia *m = &a->media;
     if (a->op == WRITE_ERASE && a->erase.how >= ERASE_OWN) return "purge";
-    static const char *const fix[FIXES] = { "table_add", "gpt_repair", "mbr_code", "boot_repair", "boot_repair", "mft_mirror", "fat_repair", "ext4_super", "undo" };
+    static const char *const fix[FIXES] = { "table_add", "gpt_repair", "mbr_code", "boot_repair", "boot_repair", "mft_mirror", "fat_repair", "ext4_super", "undo", "to_basic" };
     if (a->op == WRITE_FIX) return fix[a->fix.what];
     if (a->op != WRITE_MEDIA) return write_op_word[a->op];
     return m->info.kind == MEDIA_WINDOWS ? "media_windows" : m->info.kind == MEDIA_PI ? "media_pi" : m->files ? "media_files" : m->info.kind == MEDIA_LINUX && m->keep_gb ? "media_linux" : "media_raw";
@@ -680,11 +695,13 @@ static const char *op_word(const WriteAsk *a) {
 static void add_edit(Buf *b, const WriteAsk *a) {
     if (a->op == WRITE_ERASE) { add_erase(b, a); return; }
     if (a->op == WRITE_MEDIA) { add_media(b, a); return; }
+    if (a->op >= WRITE_STICKS) { char *more = multi_ask_json(a); if (more) add(b, "%s", more); else b->bad = true; free(more); return; }
     if (a->op == WRITE_FIX) {
         if (a->fix.what == FIX_BACK) { add_text(b, "file", a->file); return; }
         if (a->fix.what == FIX_TABLE_ADD) add(b, ",\"start\":%llu,\"length\":%llu", (unsigned long long)a->place, (unsigned long long)a->room);
         else if (write_fix_part(a->fix.what)) add(b, ",\"number\":%d,\"start\":%llu", a->into, (unsigned long long)a->place);
         if (a->fix.what == FIX_BOOT || a->fix.what == FIX_BOOT_NEW) add(b, ",\"from\":\"%s\"", a->fix.what == FIX_BOOT ? "backup" : "values");
+        if (a->fix.what == FIX_BASIC && a->fix.gpt) add(b, ",\"style\":\"gpt\"");
         if (a->fix.what == FIX_GPT && a->fix.keep) add(b, ",\"keep\":\"%s\"", a->fix.keep == 1 ? "main" : "backup");
         add_text(b, "undo", a->fix.undo);
         return;
@@ -852,7 +869,7 @@ bool write_plan_read(WritePlan *p, WriteAsk *a, const JsonNode *done) {
         const char *id = json_get_str(x, "id"), *s = json_get_str(x, "status"), *t = json_get_str(x, "detail"), *f = json_get_str(x, "fix");
         if (!s || p->n_checks == (int)(sizeof p->check / sizeof *p->check)) continue;
         WriteCheck *c = &p->check[p->n_checks++];
-        snprintf(c->id, sizeof c->id, "%s%s", a->op == WRITE_MEDIA ? "media_" : "", id ? id : "");      /* the texts for a clone don't fit a stick */
+        snprintf(c->id, sizeof c->id, "%s%s", a->op == WRITE_MEDIA || a->op >= WRITE_STICKS ? "media_" : "", id ? id : "");      /* the texts for a clone don't fit a stick */
         c->status = !strcmp(s, "ok") ? DISK_CHECK_OK : !strcmp(s, "warn") ? DISK_CHECK_WARN : DISK_CHECK_FAIL;
         snprintf(c->text, sizeof c->text, "%s", t ? t : "");
         snprintf(c->fix, sizeof c->fix, "%s", f ? f : "");
@@ -975,9 +992,15 @@ void write_end_text(const WriteEnd *e, const WriteAsk *a, char *out, size_t cap)
     }
     if (a->op == WRITE_TABLE) { snprintf(out, cap, "The partition table is back."); return; }
     if (write_is_edit(a->op)) {
-        static const char *const t[] = { "The partition has its new values.", "The drive has its new serial number.", "The disk has no partitions.", "The partitions are ready.", "The drive is ready.", "", "", "", "" };
+        static const char *const t[] = { "The partition has its new values.", "The drive has its new serial number.", "The disk has no partitions.", "The partitions are ready.", "The drive is ready.", "", "", "", "", "", "" };
         if (a->op == WRITE_LOGICAL && e->good) { snprintf(out, cap, a->edit.to_logical ? "The partition is a logical one, with all its files." : "The partition is a primary one, with all its files."); return; }
         if (a->op == WRITE_ERASE) { erase_end(e, a, out, cap); return; }
+        if (a->op >= WRITE_STICKS && e->good) {
+            multi_end_text(a, e->good, out, cap);
+            size_t n = strlen(out);
+            if (e->failed && n < cap) snprintf(out + n, cap - n, " %s", e->why);
+            return;
+        }
         if (a->op == WRITE_MEDIA && e->good) {
             bool pi = a->media.info.kind == MEDIA_PI;
             if (e->good > 1) snprintf(out, cap, "%d %s are ready and checked.", e->good, pi ? "cards" : "sticks");
@@ -988,7 +1011,8 @@ void write_end_text(const WriteEnd *e, const WriteAsk *a, char *out, size_t cap)
             return;
         }
         static const char *const fixed[FIXES] = { "The partition is back in the table.", "Both partition tables are good again.", "The disk has new start code.", "The drive has its boot sector back.",
-            "The drive has a new boot sector.", "The start of the file table is repaired.", "The file table is repaired.", "The drive has its superblock back.", "The old sectors are back." };
+            "The drive has a new boot sector.", "The start of the file table is repaired.", "The file table is repaired.", "The drive has its superblock back.", "The old sectors are back.",
+            "The disk is a basic disk now. Take it online in Windows Disk Management." };
         if (a->op == WRITE_FIX && e->good) { snprintf(out, cap, "%s", fixed[a->fix.what]); return; }
         if (e->failed && !e->good) snprintf(out, cap, "%s", e->why);
         else if (e->good > 1) snprintf(out, cap, "%d disks are ready.%s%s", e->good, e->failed ? " " : "", e->failed ? e->why : "");

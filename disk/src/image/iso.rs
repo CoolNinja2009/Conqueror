@@ -121,6 +121,13 @@ fn ucs2(b: &[u8]) -> String {
     char::decode_utf16(b.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c))).map(|c| c.unwrap_or('\u{fffd}')).collect()
 }
 
+/// A Joliet name has at most 16 characters. The other name of the disc has the rest of it, and Linux uses both (blkid).
+fn full_label(joliet: &str, primary: &str) -> String {
+    let (short, long) = (joliet.trim_end_matches([' ', '\0']), primary.trim_end_matches([' ', '\0']));
+    let same = |(a, b): (char, char)| a.eq_ignore_ascii_case(&b) || b == '_';
+    if short.chars().count() == 16 && long.is_ascii() && long.len() > 16 && short.chars().zip(long.chars()).all(same) { format!("{short}{}", &long[16..]) } else { joliet.to_string() }
+}
+
 /// All files and folders of the disc, with their places.
 pub fn read(dev: &dyn Dev, tick: &mut dyn FnMut() -> Result<(), Fail>) -> Result<Disc, Fail> {
     let mut primary = None;
@@ -150,7 +157,7 @@ pub fn read(dev: &dyn Dev, tick: &mut dyn FnMut() -> Result<(), Fail>) -> Result
         Some(j) => (Names::Joliet, j),
         None => (Names::Plain, &primary),
     };
-    let label = if names == Names::Joliet { ucs2(&volume[40..72]) } else { String::from_utf8_lossy(&volume[40..72]).into_owned() };
+    let label = if names == Names::Joliet { full_label(&ucs2(&volume[40..72]), &String::from_utf8_lossy(&primary[40..72])) } else { String::from_utf8_lossy(&volume[40..72]).into_owned() };
     let root = record(&volume[156..190]).ok_or_else(|| damaged("the root folder is wrong"))?;
 
     let mut entries = vec![Entry { path: "/".into(), folder: true, ..Default::default() }];

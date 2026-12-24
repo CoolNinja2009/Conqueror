@@ -102,7 +102,8 @@ set(disks_built "${disks_own}/partmove.exe" "${disks_own}/ssdclone.exe")
 # The C runtime is in the programs, because vcruntime140.dll is in the folder of Conqueror, where a normal user can often
 # write. The programs then need only DLLs of Windows, and DEPENDENTLOADFLAG (LOAD_LIBRARY_SEARCH_SYSTEM32) lets Windows
 # look for those only in System32.
-set(disks_cargo "${CMAKE_COMMAND}" -E env "RUSTFLAGS=-Ctarget-feature=+crt-static -Clink-arg=/DEPENDENTLOADFLAG:0x800" "${CARGO}")
+conqueror_cargo_paths(disks_cargo disks FLAGS "-Ctarget-feature=+crt-static" "-Clink-arg=/DEPENDENTLOADFLAG:0x800"
+                      DIRS "${SPLORER_DEPS_CACHE}")
 file(GLOB_RECURSE disks_sources "${disks_src}/src/*.rs")
 add_custom_command(
     OUTPUT ${disks_built} "${disks_own}/disks_hashes.c"
@@ -110,6 +111,7 @@ add_custom_command(
             --manifest-path "${disks_src}/Cargo.toml" --target-dir "${disks_target}"
     COMMAND "${CMAKE_COMMAND}" "-DFROM=${disks_target}/release" "-DTO=${disks_own}" -P "${CMAKE_CURRENT_LIST_DIR}/disks_hashes.cmake"
     DEPENDS ${disks_sources} "${disks_src}/Cargo.toml" "${disks_src}/Cargo.lock" "${disks_dir}/ready" "${CMAKE_CURRENT_LIST_DIR}/disks_hashes.cmake"
+            "${CMAKE_BINARY_DIR}/cargo-disks.toml"
     COMMENT "Building partmove.exe and ssdclone.exe (cargo)"
     USES_TERMINAL VERBATIM)
 add_custom_command(

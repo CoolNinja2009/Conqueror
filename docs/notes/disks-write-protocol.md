@@ -109,6 +109,7 @@ the full path of a new file on a local disk that is not the target. The program 
 | `mft_mirror` | The damaged ones of the first four records of the MFT from `$MFTMirr` | `number`, `start`, `undo` |
 | `fat_repair` | One FAT from the other one, when exactly one is right | `number`, `start`, `undo` |
 | `ext4_super` | The superblock and the group descriptors of ext2, ext3 or ext4 from a copy | `number`, `start`, `undo` |
+| `to_basic` | A dynamic disk of Windows becomes a basic one (`dynamic.rs`). Only the table changes | `style`: null (the kind of table that the disk has) or "gpt"; `undo` |
 | `undo` | The old bytes of one of these repairs | `file`: the file that `undo` named |
 
 ```
@@ -272,6 +273,47 @@ of `media_check` for the finished stick. A target that failed has `failed`: {`co
 | `first_start` | Warning: a setting that this image cannot use |
 | `sector` | Fail: a raw image on a disk with sectors of 4096 bytes |
 | `size`, `twice`, `unique`, `read_only`, `system_disk`, `mounted`, `image_here` | As for the other operations |
+
+### `media_multi`: a stick with several systems
+
+`{"v":1,"do":"plan","op":"media_multi","items":[{"file":"<full path>","sha256":null,"persist":0}],"targets":[...]}`. `items` has 1 to 8 ISO files, and `targets` 1 to 8 disks.
+There is no `label` and no `scheme`. The code is in `multi.rs`, and `media/grub.rs` reads the start programs. The events and the other checks are those of `media_windows`.
+
+- The stick has a GPT table. Each ISO file gets its own FAT32 partition with its files. A system with `persist` (bytes, at least 64 MiB) also gets an ext4 partition. The boot sectors of the volumes and the
+  table go last, so a stick that is not complete starts nothing.
+- **The menu.** Conqueror has no start program of its own. It takes the signed shim (`EFI/BOOT/BOOTX64.EFI`) and the signed GRUB (`grubx64.efi`) of one of the ISO files, with their bytes unchanged, for each
+  processor. The pair with the highest generation in `.sbat` wins, because a PC can refuse an old one. The two files and `grub.cfg` go to a first small partition "START MENU".
+- The program reads the prefix, the internal configuration and the modules from the section `mods` of GRUB. It uses only a GRUB with the modules that the menu needs, and with a prefix that is a plain path.
+  `grub.cfg` is in the folder of the prefix, in `/boot/grub` and in `/EFI/BOOT`.
+- Each entry of the menu finds its partition by the serial number of the FAT32 volume, and starts the usual start file there with `chainloader`. The serial numbers come from the request, so the plan and the
+  apply have the same bytes.
+- Without such a pair, or when it does not fit the processor of one of the systems, the stick has no menu (check `menu`, a warning). The start menu of the PC then shows the partitions.
+- **Names.** A partition keeps the name of the disc when FAT32 can have it and no other partition has it. Else the program replaces the name with the serial number, only in the forms that dracut, anaconda
+  and GRUB know with both (`root=live:CDLABEL=`, `root=live:LABEL=`, `inst.stage2=hd:LABEL=`, `inst.ks=hd:LABEL=`, `search --label`). When the name is also in another form, the plan is refused (check `label`).
+- **Changes.** `persist` works for systems with casper (the word `persistent`, the names `writable` or `casper-rw`) and live-boot (`persistence`, with `persistence.conf`). The word goes behind the path of the
+  kernel in each start entry of the live system, and the lists of hashes on the disc get the new values. casper knows only one name, so only one system of the Ubuntu family can have it (check
+  `persist_twice`). A second system with live-boot gets its own name with `persistence-label=`. Fedora, Arch and all others are refused (check `persist`).
+- Two live systems of the same family: each one gets `live-media=/dev/disk/by-uuid/<serial>`, so it takes the files of its own partition. When this is not possible, the plan is refused (check `same_kind`).
+- More checks, all fail: `two_windows` (the setup of one Windows can take the files of the other), `not_disc`, `packed`, `no_uefi`.
+
+### `win_usb` (Windows only)
+
+`{"v":1,"do":"plan","op":"win_usb","file":"C:\\i\\win11.iso","index":6,"targets":[disk]}` puts a Windows on one USB disk, so it starts there without a setup. `file` is an ISO file, a `.wim` or an `.esd` file. `index`
+is the edition (`editions` of `media_info`). On Linux the answer is `unsupported`. The code is in `win_usb.rs` and `win_usb_sys.rs`.
+
+1. The ISO file opens as a drive for reading, before the first write.
+2. The operation `layout` makes a GPT table with an EFI partition (100 MiB, or 300 MiB with sectors of 4096 bytes, FAT32) and a data partition.
+3. Windows formats the data partition with NTFS (`FormatEx` of `fmifs.dll`).
+4. `dism.exe /English /Apply-Image /ImageFile: /Index: /ApplyDir: /Verify` writes the files.
+5. `dism.exe /Apply-Unattend:` sets `SanPolicy` 4: this Windows keeps the disks in a PC offline. `Windows\System32\Sysprep\unattend.xml` removes the recovery environment at the first start.
+6. `bcdboot.exe <W>:\Windows /s <S>: /f UEFI /nofirmwaresync` makes the start files. The start entries of this PC stay as they are.
+
+- `dism.exe` and `bcdboot.exe` start from `System32` with a list of arguments, without a shell. Only the path of the file, the number of the edition and the drive letters come into it.
+- After step 2, the program keeps the disk open. Before the format, before `dism` and before `bcdboot` it compares the disk with the request, with the table that it made, and with the ID of this table (`identity`).
+- Checks: `internal` (fail: only a disk on USB, a card or removable media. A disk with another or an unknown connection is refused), `image_here`, `not_windows`, `edition`, `arch` (the processor of this PC), `size`,
+  `small` (a warning below 32 GB), and the checks of `layout`.
+- `progress` has the `phase` "copy" and `total` 1000: `dism` tells only its part. `{"event":"step","kind":"format"|"settings"|"start_files"}` tells the short steps.
+- A failure or a stop after step 2 leaves a disk that does not start. A new run makes it again from the start.
 
 ## How the PC starts
 
@@ -484,6 +526,23 @@ Rules of the repairs:
 33. `boot_repair` from "values" gives a new serial number and no start code. It finds the MFT only at the places that the format of Windows uses.
 34. All repairs refuse the disk of the running system, and lock the volume (`gpt_repair` and `undo` of a table: all volumes of the disk).
 
+Rules of `to_basic` (`disk/src/write/dynamic.rs`, tests `disk/tests/write_dynamic.rs`):
+
+- It reads the records of the Logical Disk Manager: `PRIVHEAD` and its copies, `TOCBLOCK`, `VMDB` and `VBLK`. The copies must agree. A damaged record gives the check `database`,
+  and a change that Windows did not complete gives `unfinished`.
+- Each volume of the disk must be simple and in one piece. A spanned, striped, mirrored or RAID-5 volume, and a simple volume that the user extended to a second place, are refused.
+- The file system at the start of each volume must fit in the volume (`fs_size`). A volume without a known file system gives the note `no_fs`.
+- The disk must be offline, because Windows uses the database while the disk is online. With a mounted volume the plan has the failed check `online`, and the apply looks again.
+  On Windows, `ConquerorAdmin` refuses the disk before that when it is online. Each `undo` that brings a dynamic disk back needs an offline disk too, also the second one after a stop.
+- A volume that changed between the plan and the apply gives `changed`, although the partition table is the same.
+  Windows never has the disk of the running system offline, and the usual check of the system disk applies too.
+- An MBR has room for 4 volumes. With `style` "gpt", the first 34 and the last 33 sectors must be free of volumes, and the note `boot` tells that a PC with BIOS does not start from it.
+- The program reads the new table in memory before the first write. Each volume and each other partition must be at its old place, to the sector.
+- The old records stay on an MBR disk, but nothing names them. `undo` makes the disk dynamic again, while nobody changed the table.
+  A change to a GPT that stopped can leave a dynamic disk. "Take back a repair" works on it, and the other repairs do not.
+- Other disks of the same group show this disk as missing (note `group`).
+- Sectors of 4096 bytes are refused.
+
 Rules of a copy to another sector size or another style (`disk/src/write/convert.rs`):
 
 35. A target with another sector size gets the table with new LBA values. Each partition starts at a multiple of 1 MiB. The content decides for each partition:
@@ -522,8 +581,8 @@ Both need administrator rights.
 
 ### Linux
 
-`ConquerorDiskWrite session` (`disk/src/write/session.rs`) has the same two operations, codes and answers on its standard input and output. It also answers `care`.
-`src/disks_read.c` starts it with `pkexec`, and only for `write_plan`, `write_apply` and `care`. The reads have their own session and their own question.
+`ConquerorDiskWrite session` (`disk/src/write/session.rs`) has the same two operations, codes and answers on its standard input and output. It also answers `care` and `iscsi`.
+`src/disks_read.c` starts it with `pkexec`, and only for `write_plan`, `write_apply`, `care` and `iscsi`. The reads have their own session and their own question.
 The action of polkit is `conqueror.diskwrite` (`packaging/linux/conqueror.policy`). It permits only the argument `session`.
 
 1. The first line is `ready`. A program without root rights answers the error `denied` and ends.
@@ -562,6 +621,24 @@ A build with the cargo feature `devtools` (CMake: only with `CONQUEROR_DEV_TOOLS
 the request, only when the program has no administrator rights. The model of such a disk is "file" and its serial number is the file name. The
 tests of the engine use disks in memory that fail, lie or lose writes (`disk/tests/write_common/`).
 
+## `rescue_menu`: the rescue system in the start menu of the PC (Windows, feature 232)
+
+No `source` disk and no `targets`: the writer finds the partitions itself. The code is `disk/src/write/rescue_menu.rs`.
+
+Request: `{"v":1,"do":"plan"|"apply","op":"rescue_menu","action":"add"|"remove","source":"<root of a rescue stick>","once":true|false,
+"undo":"<file for the old start values>","plan":"<hash>"}`. `source` and `once` belong only to `add`.
+
+- The system goes to an empty FAT32 partition with the name `CQRESCUE` on a GPT disk, which the user makes. The signed GRUB reads no
+  NTFS with Secure Boot, so the files can't be on the drive of Windows. The EFI system partition and Windows do not change.
+- `add` writes the sign file `ConquerorRescue.txt`, then copies `EFI\BOOT`, `live\` and `LICENSES.txt`, then writes `boot\grub\grub.cfg`.
+  It reads each copy back. Then it adds a start entry at the end of the order, and with `once` sets `BootNext`.
+- A failed step removes the new files. The start order does not change before all files are there.
+- `remove` works only on a partition that has the sign file, so it never deletes from a rescue stick. It takes the entry out of the
+  order, removes the entry, then removes only the files that Conqueror made, and the sign file last. With two such partitions
+  (a clone of the disk is connected) the check `twin` fails and nothing changes.
+- Failed checks: `arch`, `present`, `partition`, `twin`, `source`, `space`, `current`, `damaged`, `copy`. Warnings: `letter`,
+  `secureboot`. Errors: `unsupported` (BIOS mode, not Windows), `changed`.
+- The done event has `added`, `number`, `once`, `warning`, `undo`, or `removed`, `stayed`, `left`.
 ## newpc: a restored Windows for other hardware
 
 Request of `write_plan`: `{"op":"newpc","targets":[disk],"number":n,"start":bytes,"undo":file,"drivers":folder}`. `drivers` is not necessary.
@@ -576,12 +653,23 @@ For the control sets that `Select` names (Current, Default, LastKnownGood):
    changes, and the cells of the values stay allocated.
 2. `iaStorVD` and `iaStorAVC` get `Start` = 4 when they have `Start` = 0 and their file is missing.
 
-The program copies the old hive to `undo`, writes `SYSTEM.cqnew` and renames it to `SYSTEM`. It reads both files back before the rename. Then, with `drivers`, it starts
+The program copies the old hive to `undo`, and its logs to `undo.LOG1` and `undo.LOG2`. It writes `SYSTEM.cqnew`, renames it to
+`SYSTEM`, and then empties the logs. It reads each new file back. Then, with `drivers`, it starts
 `dism.exe /Image:X:\ /Add-Driver /Driver:folder /Recurse` (Windows only). `done` has `changes`, `copy`, `drivers` and `output`.
+A run refuses when its changes are not the changes of its plan.
 
-The program refuses the disk of the running system, a link or junction on the way to a file, a Windows in hibernation, and a hive that
-Windows did not close correctly (it does not read the log files of a hive). A run refuses when its changes are not the changes of its plan. On
-Linux, the partition must be mounted before the plan, and no other file system can be mounted over the same folder.
+A dirty hive is refused: a part of its changes is only in its logs. `RegLoadAppKeyW` can replay the logs of a copy without rights on the
+live registry, but it gives error 1009 for each hive whose keys have more than one security descriptor. A real SYSTEM hive has many, so
+this way works only with the hives of a test. The request can have `work` (the job folder of the helper), which nothing uses now.
+
+The new hive has a sequence number above all entries of the old logs. So Windows ignores those logs, also after a stop before they are empty.
+
+With `"restore":true` the program puts `undo`, `undo.LOG1` and `undo.LOG2` back: first the logs, then the hive. Added drivers stay. The
+copy must be a complete and clean hive, and the hash of the plan has its bytes.
+
+The program refuses the disk of the running system, a link or junction on the way to a file, a Windows in hibernation or with a hibernation
+file that can't be read, and a dirty hive. On Linux, the partition must be mounted before the plan, and no other file system can be mounted
+over the same folder.
 
 On Windows, a disk is the disk of the running system when it has the system drive or a page file that is open. The page file of a Windows that
 does not run does not count.

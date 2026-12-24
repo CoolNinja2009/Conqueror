@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use conqueror_disk::job::{Fail, Out};
 use conqueror_disk::write::care::Care;
+use conqueror_disk::write::iscsi::Ask;
 use conqueror_disk::write::dev::Sys;
 use conqueror_disk::write::session::{serve, Area, Found, Host};
 use serde_json::{json, Value};
@@ -72,6 +73,12 @@ impl Host for Pc {
             std::thread::sleep(Duration::from_millis(5));
         }
         Ok(if care.reads() { json!({"apm": 128, "aam": -1}) } else { json!({}) })
+    }
+    fn iscsi(&self, ask: &Ask) -> Result<Value, Fail> {
+        match ask {
+            Ask::Disconnect(_) => Err(Fail::new("in_use", "/dev/sdb is in use.")),
+            _ => Ok(json!({"service": true, "portals": [], "targets": [{"name": if ask.reads() { "read" } else { "write" }}]})),
+        }
     }
 }
 
@@ -640,6 +647,31 @@ fn start_media() {
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
+/// A stick with several systems takes a list of usual files, each with a full path. Windows on a USB disk is not for this system.
+#[test]
+fn several_systems() {
+    let pc = pc();
+    let mut c = Client::new(&pc);
+    let folder = std::env::temp_dir().join(format!("cq-session-multi-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("no.iso");
+    std::fs::write(&file, vec![7u8; 1 << 20]).unwrap();
+    let path = file.to_str().unwrap();
+    pc.fake.add("stick", dirt(64 * MIB), 512);
+    let before = pc.fake.data("stick");
+    let ask = |items: Value| json!({"op": "media_multi", "targets": [shown(&pc, "stick")], "items": items});
+    for wrong in [json!([]), json!("x"), json!([{"file": "no.iso"}]), json!([{"file": path}, {"file": "/dev/sda"}]), json!([{"file": path, "menu": 1}]), json!([{}]), json!(vec![json!({"file": path}); 9])] {
+        assert_eq!(code(&c.ask("write_plan", ask(wrong.clone()))), "protocol", "{wrong}");
+    }
+    let p = c.ask("write_plan", ask(json!([{"file": path}])));
+    assert!(p["event"] == "done" && p["can_apply"] == false && p["plan"]["checks"].as_array().unwrap().iter().any(|c| c["id"] == "not_disc" && c["status"] == "fail"), "{p}");
+    let mut usb = ask(json!([]));
+    usb["op"] = json!("win_usb");
+    assert_eq!(code(&c.ask("write_plan", usb)), "unsupported");
+    assert!(before == pc.fake.data("stick"));
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
 /// A repair of a GPT, and the old sectors back. Both keep the partitions of the disk.
 #[test]
 fn repairs() {
@@ -720,6 +752,28 @@ fn care() {
     // the disks of a plan are only in args
     c.send(&json!({"v": 1, "id": 511, "req": "read", "op": "write_plan", "disk": {}, "args": clone_args(&pc)}).to_string());
     assert_eq!(code(&c.next()), "protocol");
+    c.close();
+}
+
+/// The disks of a server in the network: the request has no disk, and a password does not come back.
+#[test]
+fn iscsi() {
+    let pc = pc();
+    let mut c = Client::new(&pc);
+    let ask = |id: i64, args: Value| json!({"v": 1, "id": id, "req": "read", "op": "iscsi", "args": args}).to_string();
+    let mut run = |line: String, id: i64| {
+        c.send(&line);
+        c.end(id).1
+    };
+    let done = run(ask(600, json!({"do": "list"})), 600);
+    assert!(done["event"] == "done" && done["service"] == true && done["targets"][0]["name"] == "read", "{done}");
+    let connect = |secret: &str| json!({"do": "connect", "address": "10.0.0.2", "target": "iqn.2005-10.org.nas:a", "user": "me", "secret": secret});
+    let done = run(ask(601, connect("s3cret-s3cret")), 601);
+    assert!(done["targets"][0]["name"] == "write" && !done.to_string().contains("s3cret"), "{done}");
+    let bad = run(ask(602, connect("s3cret")), 602);
+    assert!(code(&bad) == "weak" && !bad.to_string().contains("s3cret"), "{bad}");
+    assert_eq!(code(&run(ask(603, json!({"do": "disconnect", "target": "iqn.2005-10.org.nas:a"})), 603)), "in_use");
+    assert_eq!(code(&run(ask(604, json!({"do": "find", "address": "a;b"})), 604)), "protocol");
     c.close();
 }
 

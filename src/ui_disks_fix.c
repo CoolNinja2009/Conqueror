@@ -56,11 +56,18 @@ bool dk_fix_start(WriteAsk *a, const DiskInfo *d, const DiskPartInfo *p) {
     return a->n_targets > 0;
 }
 
+bool dk_fix_basic(WriteAsk *a, const DiskInfo *d) {
+    write_ask_fix(a, FIX_BASIC, d, 0);
+    dk_fix_undo_file(a);
+    return a->n_targets > 0;
+}
+
 void dk_fix_confirm(const WriteAsk *a) {
     char line[1400], where[400] = "";
     const char *name = "Put the lost partition back into the table";
     if (!a->n_targets) return;
     for (int i = 0; i < countof(fixes); i++) if (fixes[i].what == a->fix.what) name = fixes[i].name;
+    if (a->fix.what == FIX_BASIC) name = a->fix.gpt ? "Make it a basic disk with a GPT" : "Make it a basic disk";
     disk_title(a->target[0], where, sizeof where);
     for (int i = 0; i < a->target[0]->n_parts; i++) if (write_fix_part(a->fix.what) && a->target[0]->parts[i].number == a->into) {
         char part[200];
@@ -90,6 +97,21 @@ void dk_fix_body(WriteAsk *a) {
                  a->fix.fs[0] ? ", " : "", a->fix.fs, z);
         para(line, L.text);
         para("Copy the files that you need first, with Recover files. Then this step has less to lose.", L.muted);
+        return;
+    }
+    if (a->fix.what == FIX_BASIC) {
+        bool mbr = !d->guid[0];
+        para("Each volume of the dynamic disk becomes a usual partition at the same place. Conqueror writes only the partition table, so your files stay.", L.text);
+        para("This works only when each volume is in one piece on this disk. Spanned, striped, mirrored and RAID-5 volumes stay as they are.", L.muted);
+        if (mbr) {
+            static const char *const k[] = { "MBR", "GPT" };
+            dk_label("Partition table");
+            bare_row(.gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "Partition table" })
+                for (int i = 0; i < 2; i++) if (dk_chip(BARE_IDI("df_style", (uint32_t)i), k[i], k[i], a->fix.gpt == (i == 1), true, 0)) a->fix.gpt = i == 1;
+            para(a->fix.gpt ? "A GPT has room for 128 partitions. An old PC with BIOS can't start from it." : "An MBR has room for 4 volumes. With more volumes, choose GPT.", L.muted);
+        }
+        if (!d->offline) para("Take the disk offline first: open Windows Disk Management, right-click the disk and choose Offline. Then no program uses its volumes.", L.text);
+        para("Conqueror saves the old table in a file on another disk first. \"Take back a repair\" makes the disk dynamic again.", L.muted);
         return;
     }
     int hit = -1;

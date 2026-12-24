@@ -10,6 +10,7 @@
 #include "disks_queue.h"
 #include "disks_read.h"
 #include "disk_images.h"
+#include "disk_tasks.h"
 
 #define ELL "\xE2\x80\xA6"
 #define DOT "  \xC2\xB7  "
@@ -95,6 +96,21 @@ void dk_clone_quit(void);
 int dk_more_tiles(void);                           /* the changes of ui_disks.c on the page Tools */
 void dk_more_tile_run(int i, float w);
 
+/* ---- ui_disks_spaces.c (storage pools, Windows) and ui_disks_iscsi.c (network disks): a sheet of their own ---- */
+
+bool dk_pool_cmd(int cmd);                         /* false: another command */
+bool dk_pool_open(void);
+bool dk_pool_runs(void);
+void dk_pool_sheet(bool esc);
+void dk_pool_frame(void);
+void dk_pool_quit(void);
+bool dk_net_cmd(int cmd);
+bool dk_net_open(void);
+bool dk_net_runs(void);
+void dk_net_sheet(bool esc);
+void dk_net_frame(void);
+void dk_net_quit(void);
+
 /* ---- ui_disks_edit.c: what the user chooses for a change without a source. The sheet is the one of ui_clone.c ---- */
 
 struct WriteAsk;
@@ -107,6 +123,7 @@ void dk_change_tiles(float w, int cols);
 /* ---- ui_disks_fix.c: repairs from the copies on the same disk. The sheet is the one of ui_clone.c ---- */
 
 bool dk_fix_start(struct WriteAsk *a, const DiskInfo *d, const DiskPartInfo *p);      /* the first choice. False: the disk can't be a target */
+bool dk_fix_basic(struct WriteAsk *a, const DiskInfo *d);      /* a dynamic disk becomes a basic one. False: the disk can't be a target */
 void dk_fix_undo_file(struct WriteAsk *a);         /* sets a new file for the old sectors */
 void dk_fix_body(struct WriteAsk *a);
 void dk_fix_confirm(const struct WriteAsk *a);          /* what the repair does, and where the old sectors go */
@@ -118,6 +135,12 @@ int dk_media_op(int cmd);                          /* the WriteOp of a command, 
 void dk_media_body(struct WriteAsk *a, float w, bool reading, bool *all);
 void dk_media_file(const char *file);              /* the user chose a file: ui_clone.c reads it */
 void dk_media_tiles(float w, int cols);
+/* ui_disks_multi.c: a stick with several systems, and Windows on a USB disk */
+struct JsonNode;
+void dk_multi_body(struct WriteAsk *a, bool reading, bool *all);
+void dk_multi_file(struct WriteAsk *a, const char *file);
+char *dk_multi_args(struct WriteAsk *a);           /* for the read `media_info` of the next file, NULL: none. malloc */
+void dk_multi_info(struct WriteAsk *a, const struct JsonNode *done);
 void dk_disks_choice(struct WriteAsk *a, bool sticks, bool *all);
 
 /* ---- ui_disks_recover.c: the rescue of a damaged disk, and the search for lost files ---- */
@@ -131,6 +154,28 @@ void dk_start_sheet(bool esc);
 void dk_start_frame(void);
 void dk_start_quit(void);
 
+/* ---- ui_disks_netboot.c: start PCs over the network (Windows). The server runs while its sheet is open ---- */
+
+bool dk_netboot_cmd(int cmd);                      /* false: another command */
+bool dk_netboot_open(void);
+void dk_netboot_sheet(bool esc);
+void dk_netboot_tiles(float w, int cols);
+/* ---- ui_disks_pools.c (Linux): RAID, volume groups, Btrfs, ZFS and drives in a folder ---- */
+
+bool dk_pools_cmd(int cmd);                        /* false: another command */
+bool dk_pools_open(void);
+bool dk_pools_runs(void);
+void dk_pools_sheet(bool esc);
+void dk_pools_frame(void);
+void dk_pools_quit(void);
+/* ---- ui_disks_bootmenu.c: the rescue system in the start menu of this PC (Windows) ---- */
+
+bool dk_rmenu_cmd(int cmd);                        /* false: another command */
+bool dk_rmenu_open(void);
+bool dk_rmenu_runs(void);
+void dk_rmenu_sheet(bool esc);
+void dk_rmenu_frame(void);
+void dk_rmenu_quit(void);
 /* ---- ui_disks_newpc.c: a restored Windows for other hardware. ui_disks_start.c passes the calls on ---- */
 
 bool dk_newpc_cmd(int cmd);
@@ -207,7 +252,7 @@ bool dk_care_cmd(int cmd);                         /* opens the sheet. False: it
 void dk_care_sheet(bool esc);
 bool dk_care_open(void);
 void dk_care_tiles(float w, int cols);
-bool dk_tile(BareId id, uint32_t glyph, const char *name, const char *line, const char *why, bool shield, float w);
+bool dk_tile(BareId id, uint32_t glyph, const char *name, const char *line, const char *why, bool shield, float w);               /* why: the reason why it is off, "" or NULL: it is on */
 void dk_care_free(void);                           /* the sheet closes, unless a format is in work */
 bool dk_care_writes(void);                         /* a format of a Dev Drive is in work */
 void dk_care_quit(void);
@@ -246,6 +291,45 @@ void dk_backup_free(void);
 bool dk_backup_runs(void);
 void dk_backup_frame(void);
 void dk_backup_quit(void);
+/* for ui_disks_off.c. start: 1 the job runs, 0 later, -1 it can't. state: 0 it runs, 1 good, -1 not good. why: a text for the user */
+const DiskTasks *dk_backup_jobs(void);
+int dk_backup_off_start(const char *id, char *why, size_t cap);
+int dk_backup_off_state(char *why, size_t cap);
+void dk_backup_off_progress(char *out, size_t cap);
+void dk_backup_off_forget(void);                   /* no countdown of one job next to the one of the flow */
+bool dk_backup_off_runs(void);                     /* a job of the kind "Before I turn off the PC" runs */
+
+/* ---- ui_disks_off.c: "Back up, then turn off" ---- */
+
+bool dk_off_active(void);
+const char *dk_off_blocked(void);                  /* the reason why the PC must stay on now: a change of a disk or a copy. NULL: none */
+bool dk_off_open(void);
+void dk_off_sheet(bool esc);
+void dk_off_frame(void);
+void dk_off_quit(void);
+
+/* ---- ui_disks_clonetrial.c: a copy of a disk starts in a virtual PC ---- */
+
+bool dk_trial_show(const DiskInfo *d);             /* opens the sheet. d: the disk with the copy, or NULL */
+bool dk_trial_open(void);
+void dk_trial_sheet(bool esc);
+void dk_trial_frame(void);
+void dk_trial_quit(void);
+void dk_trial_tiles(float w);                      /* the tile on the page Tools */
+
+/* ---- ui_images_remote.c: an image to and from a remote location ---- */
+
+bool dk_remote_show(const char *what);             /* opens the sheet. what: NULL, a file of an image to copy, or "get" */
+bool dk_remote_open(void);
+bool dk_remote_runs(void);
+void dk_remote_sheet(bool esc);
+void dk_remote_frame(void);
+void dk_remote_quit(void);
+void dk_image_show(const char *path);              /* ui_images.c: opens this image on the page Images */
+/* ui_images.c: the virtual PC with this image. False: why tells the reason */
+struct TrialAsk;
+bool dk_image_trial(const struct TrialAsk *a, char *why, size_t cap);
+bool dk_image_trial_runs(void);                    /* its thread works: a start, or the wait for the end */
 
 /* ---- ui_disks_tools.c ---- */
 

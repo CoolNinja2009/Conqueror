@@ -137,6 +137,39 @@ pub fn open(dev: &dyn Dev) -> Result<Wim, Fail> {
     })
 }
 
+/// One edition in the image.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Edition {
+    pub index: u32,
+    pub name: String,
+    /// The bytes of its files.
+    pub size: u64,
+    /// The machine of a PE file. 0: not known.
+    pub machine: u16,
+}
+
+/// The editions in the text of a WIM or ESD.
+pub fn editions(xml: &str) -> Vec<Edition> {
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(at) = rest.find("<IMAGE ").filter(|_| out.len() < 64) {
+        rest = &rest[at + 7..];
+        let own = &rest[..rest.find("</IMAGE>").unwrap_or(rest.len())];
+        let index = own.split('>').next().and_then(|h| h.split("INDEX=\"").nth(1)).and_then(|h| h.split('"').next()).and_then(|n| n.parse().ok());
+        let name = element(own, "DISPLAYNAME").or_else(|| element(own, "NAME")).unwrap_or("Windows");
+        let machine = match element(own, "ARCH") {
+            Some("9") => 0x8664,
+            Some("12") => 0xAA64,
+            Some("0") => 0x14C,
+            _ => 0,
+        };
+        if let Some(index) = index {
+            out.push(Edition { index, name: name.replace("&amp;", "&").chars().take(80).collect(), size: element(own, "TOTALBYTES").and_then(|n| n.parse().ok()).unwrap_or(0), machine });
+        }
+    }
+    out
+}
+
 /// The text of the first element `name` behind `from`.
 pub fn element<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
     let open = xml.find(&format!("<{name}>"))? + name.len() + 2;
@@ -354,4 +387,16 @@ pub fn check_set(whole: &Wim, parts: &[Wim]) -> Result<(), Fail> {
         return Err(damaged("the split set doesn't have all files"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod edition_tests {
+    use super::*;
+
+    #[test]
+    fn the_editions_of_an_image() {
+        let xml = "<WIM><TOTALBYTES>9</TOTALBYTES><IMAGE INDEX=\"1\"><TOTALBYTES>500</TOTALBYTES><WINDOWS><ARCH>9</ARCH></WINDOWS><NAME>A</NAME><DISPLAYNAME>Home &amp; x</DISPLAYNAME></IMAGE><IMAGE INDEX=\"6\"><WINDOWS><ARCH>12</ARCH></WINDOWS><NAME>Pro</NAME></IMAGE><IMAGE INDEX=\"x\"></IMAGE></WIM>";
+        assert_eq!(editions(xml), [Edition { index: 1, name: "Home & x".into(), size: 500, machine: 0x8664 }, Edition { index: 6, name: "Pro".into(), size: 0, machine: 0xAA64 }]);
+        assert!(editions("").is_empty() && editions("<IMAGE ").is_empty());
+    }
 }

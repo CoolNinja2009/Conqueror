@@ -1628,6 +1628,20 @@ TEST(session_writer_change) {
     CHECK(has(ask(CHANGE("35", "boot_repair", T_USED, ",\"undo\":\"C:\\\\r.json\",\"from\":\"backup\""), 35), "\"code\":\"protocol\""));    /* which partition? */
     CHECK(has(ask(CHANGE("36", "boot_repair", T_USED, ",\"undo\":\"C:\\\\r.json\",\"from\":\"backup\",\"number\":1,\"start\":2097152"), 36), "\"code\":\"identity\""));
     CHECK(has(ask(CHANGE("37", "undo", T_USED, ""), 37), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("43", "to_basic", T_USED, ",\"undo\":\"C:\\\\r.json\""), 43), "\"code\":\"unsupported\""));        /* a basic disk */
+    CHECK(has(ask(CHANGE("44", "to_basic", T_USED, ",\"style\":\"gpt\""), 44), "\"code\":\"protocol\""));
+    /* a dynamic disk that is online: Windows still uses its volumes, also those that it doesn't show */
+#define F_DYN(more) "{\"disks\":[{" more "\"number\":908,\"serial\":\"SN2\",\"model\":\"Test Disk\",\"size\":8589934592,\"sector\":512,\"guid\":\"99999999-2222-3333-4444-555555555555\",\"style\":\"other\",\"bus\":\"usb\"," \
+    "\"parts\":[{\"number\":1,\"start\":32256,\"length\":1073741824,\"type\":\"0x42\"}]}]}"
+#define T_DYN "{\"number\":908,\"serial\":\"SN2\",\"model\":\"Test Disk\",\"size\":8589934592,\"guid\":\"99999999-2222-3333-4444-555555555555\",\"style\":\"other\"}"
+    char *disks = _strdup(text_file(L"disks.json"));
+    put(L"disks.json", F_DYN(""));
+    CHECK(has(ask(CHANGE("45", "to_basic", T_DYN, ",\"undo\":\"C:\\\\r.json\""), 45), "\"code\":\"check\"") && has(got, "offline first"));
+    put(L"disks.json", F_DYN("\"offline\":true,"));      /* these two go on to the program, which sees another table in this test */
+    CHECK(has(ask(CHANGE("46", "to_basic", T_DYN, ",\"undo\":\"C:\\\\r.json\""), 46), "\"code\":\"identity\""));
+    CHECK(has(ask(CHANGE("47", "undo", T_DYN, ",\"file\":\"C:\\\\r.json\""), 47), "\"code\":\"identity\""));
+    put(L"disks.json", disks);
+    free(disks);
     /* a primary partition and a logical one: the start is necessary, and it needs no file for the old sectors */
     CHECK(has(ask(CHANGE("38", "logical", T_USED, ",\"number\":1,\"start\":1048576,\"to\":\"logical\""), 38), "\"can_apply\":true"));
     CHECK(has(text_file(L"writer.log"), "\"op\":\"logical\",\"targets\":[{") && has(text_file(L"writer.log"), "}],\"number\":1,\"start\":1048576,\"to\":\"logical\"}"));
@@ -1641,7 +1655,21 @@ TEST(session_writer_change) {
     CHECK(has(ask(CHANGE("27", "media_raw", T_USED, ",\"file\":\"w.iso\""), 27), "\"code\":\"protocol\""));
     CHECK(has(ask(CHANGE("28", "media_raw", T_USED, ",\"file\":\"\\\\\\\\.\\\\PhysicalDrive0\""), 28), "\"code\":\"protocol\""));
     CHECK(has(ask(CHANGE("29", "media_pi", T_USED, ",\"file\":\"C:\\\\i\\\\p.img\",\"root\":true"), 29), "\"code\":\"protocol\""));
+    /* a stick with several systems, and Windows on a USB disk */
+    CHECK(has(ask(CHANGE("43", "media_multi", T_USED, ",\"items\":[{\"file\":\"C:\\\\i\\\\u.iso\",\"persist\":4294967296},{\"file\":\"C:\\\\i\\\\w.iso\"}]"), 43), "\"can_apply\":true"));
+    CHECK(has(text_file(L"writer.log"), "}],\"items\":[{\"file\":\"C:\\\\i\\\\u.iso\",\"persist\":4294967296},{\"file\":\"C:\\\\i\\\\w.iso\"}]}"));
+    CHECK(has(ask(CHANGE("44", "media_multi", T_USED, ""), 44), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("45", "media_multi", T_USED, ",\"items\":[]"), 45), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("46", "media_multi", T_USED, ",\"items\":[{\"file\":\"u.iso\"}]"), 46), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("47", "media_multi", T_USED, ",\"items\":[{\"file\":\"C:\\\\i\\\\u.iso\"},{\"file\":\"\\\\\\\\.\\\\PhysicalDrive0\"}]"), 47), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("48", "media_multi", T_USED, ",\"items\":[{\"file\":\"C:\\\\i\\\\u.iso\",\"menu\":\"x\"}]"), 48), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("49", "win_usb", T_USED, ",\"file\":\"C:\\\\i\\\\w.iso\",\"index\":6"), 49), "\"can_apply\":true"));
+    CHECK(has(text_file(L"writer.log"), "\"op\":\"win_usb\"") && has(text_file(L"writer.log"), "}],\"file\":\"C:\\\\i\\\\w.iso\",\"index\":6}"));
+    CHECK(has(ask(CHANGE("50", "win_usb", T_USED "," W_REF, ",\"file\":\"C:\\\\i\\\\w.iso\",\"index\":6"), 50), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("51", "win_usb", T_USED, ",\"file\":\"w.iso\",\"index\":6"), 51), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("52", "win_usb", T_USED, ",\"file\":\"C:\\\\i\\\\w.iso\",\"index\":6,\"answers\":\"x\""), 52), "\"code\":\"protocol\""));
     put(L"disks.json", "{\"disks\":[" F_GPT("SN1", "true") "]}");
+    CHECK(has(ask(CHANGE("53", "win_usb", W_REF, ",\"file\":\"C:\\\\i\\\\w.iso\",\"index\":6"), 53), "\"code\":\"check\""));      /* the running Windows */
     CHECK(has(ask(CHANGE("30", "erase", W_REF, ",\"what\":\"disk\",\"method\":\"zeros\",\"passes\":1,\"verify\":\"none\""), 30), "\"code\":\"check\""));      /* the running Windows */
     CHECK(has(ask(CHANGE("10", "edit", W_REF, EDITS), 10), "\"code\":\"check\""));
     CHECK(has(ask(CHANGE("10", "logical", W_REF, ",\"number\":1,\"start\":1048576,\"to\":\"logical\""), 10), "\"code\":\"check\""));

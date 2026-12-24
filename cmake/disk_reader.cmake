@@ -23,7 +23,7 @@ if(reader_multi_config)
     string(APPEND reader_out "/$<CONFIG>")
 endif()
 # The C runtime is in the program, and it loads DLLs only from System32 (as in cmake/disks.cmake).
-set(reader_cargo "${CMAKE_COMMAND}" -E env "RUSTFLAGS=-Ctarget-feature=+crt-static -Clink-arg=/DEPENDENTLOADFLAG:0x800" "${CARGO}")
+conqueror_cargo_paths(reader_cargo disk FLAGS "-Ctarget-feature=+crt-static" "-Clink-arg=/DEPENDENTLOADFLAG:0x800")      # without the folders of this computer
 file(GLOB_RECURSE reader_sources CONFIGURE_DEPENDS "${CONQUEROR_DISK_DIR}/src/*.rs")
 add_custom_command(
     OUTPUT "${reader_own}/ConquerorDisk.exe" "${reader_own}/ConquerorDiskWrite.exe" "${reader_own}/reader_hash.c"

@@ -19,7 +19,8 @@
 #include "../../disks.h"        /* the words and the rules that both sides share (no system calls) */
 #include "../../json.h"
 
-#define WD_LINE_CAP 65536       /* one line of the protocol, with its end */
+#define WD_LINE_CAP (1 << 20)   /* one answer of the protocol, with its end: DISK_LINE_CAP of disks_sess.h */
+#define WD_ASK_CAP 65536        /* one request */
 #define WD_ENTRIES 256          /* the most table entries of a disk that this code changes */
 
 /* An error of the protocol: its code, and one English sentence. code NULL: no error. */
@@ -74,6 +75,7 @@ typedef struct WdId {
     char serial[128], model[128], guid[40];
     char path[400];               /* the device interface: also the place where the disk is connected. "": Windows did not tell it */
     DiskStyle style;              /* DISK_OTHER: this code must not write to it */
+    DiskStyle table;              /* the kind of its partition table, also when `style` is DISK_OTHER */
     uint32_t signature;           /* MBR */
     int n;
     WdEntry e[WD_ENTRIES];
@@ -269,6 +271,7 @@ bool wd_same_disk(const DiskList *l, const WdDiskRef *ref, const DiskInfo **info
 bool wd_can(DiskWhyNot why, WdErr *e);
 bool wd_no_twin(const DiskList *l, const DiskInfo *mine, WdErr *e);
 bool wd_no_journal(const WdId *id, WdErr *e);
+const wchar_t *wd_job_folder(void);           /* the folder of the journal; only administrators write there */
 const WdErr *wd_store_error(void);            /* why the folder of the journal can't be used, or NULL */
 void *wd_job_lock(WdErr *e);                  /* the one job on this PC. INVALID_HANDLE_VALUE: *e says why */
 bool wd_battery_low(int *percent);

@@ -14,12 +14,14 @@ mod change;
 mod content;
 mod convert;
 pub mod dev;
+mod dynamic;
 mod edit;
 pub mod erase;
 mod fatfill;
 #[cfg(any(feature = "devtools", test))]
 pub mod files;
 mod ids;
+pub mod iscsi;
 pub mod keys;
 mod kinds;
 mod layout;
@@ -27,18 +29,25 @@ mod layout;
 pub mod linux;
 #[cfg(target_os = "linux")]
 pub mod linux_host;
+#[cfg(target_os = "linux")]
+mod linux_net;
 mod logical;
 pub mod media;
 mod mkext4;
 mod mkfat;
 mod exfat_sector;
 pub mod newpc;
+mod multi;
+pub mod newpc_logs;
 pub mod pc_start;
+pub mod rescue_menu;
 mod start_entries;
 mod win_start;
+pub mod win_usb;
 pub mod ntfs_fit;
 mod pi;
 mod plan;
+pub mod pools;
 pub mod purge;
 mod repair;
 mod repair_fs;
@@ -58,7 +67,7 @@ const LINE: u64 = 4 << 20;
 
 impl Fail {
     /// A check that refuses the job. The event has its id.
-    fn check(id: &'static str, text: impl Into<String>) -> Fail {
+    fn check(id: &str, text: impl Into<String>) -> Fail {
         Fail::new("check", format!("{}\u{0}{id}", text.into()))
     }
 }

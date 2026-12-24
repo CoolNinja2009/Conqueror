@@ -96,6 +96,31 @@ static void line(Lines *l, const char *fmt, ...) {
 }
 static unsigned rnd(void) { static unsigned s = 77; s = s * 1664525u + 1013904223u; return s >> 8; }
 
+/* Storage pools: two pools, one with a failed disk. */
+static void sample_pool(Lines *l, const char *args) {
+    if (strstr(args, "\"step\":\"plan\"")) {
+        if (disks_sample_has("fail")) line(l, "{\"event\":\"error\",\"code\":\"check\",\"check\":\"count\",\"message\":\"Parity needs three healthy disks in the pool.\"}");
+        else line(l, "{\"event\":\"done\",\"plan\":\"0123456789abcdef\",\"loses\":%s,\"warn\":\"%s\",\"most\":1960000000000}", strstr(args, "new_pool") || strstr(args, "add_disk") || strstr(args, "delete_space") ? "true" : "false",
+                  strstr(args, "\"simple\"") ? "no_copy" : "");
+        return;
+    }
+    if (strstr(args, "\"step\":\"apply\"")) { line(l, "{\"event\":\"done\",\"runs\":false}"); return; }
+#define P_DISK(id, name, serial, number, size, used, usage, health, lost) "{\"id\":\"" id "\",\"name\":\"" name "\",\"serial\":\"" serial "\",\"number\":" number ",\"size\":" size ",\"used\":" used ",\"usage\":" usage ",\"health\":" health ",\"lost\":" lost ",\"media\":3}"
+    const char *free_disks = P_DISK("f1", "WDC WD40EFRX", "WD-WCC4E1AA77", "7", "4000787030016", "0", "1", "0", "false") "," P_DISK("f2", "ST4000VN008", "ZDH4K2QT", "8", "4000787030016", "0", "1", "0", "false");
+    if (disks_sample_has("nopools")) { line(l, "{\"event\":\"done\",\"pools\":[],\"free\":[%s],\"work\":-1}", free_disks); return; }
+    line(l, "{\"event\":\"done\",\"work\":%s,\"free\":[%s],\"pools\":[{\"id\":\"p1\",\"name\":\"Photos and video\",\"size\":7998000000000,\"used\":3100000000000,\"health\":1,\"read_only\":false,\"disks\":[%s,%s,%s],"
+            "\"spaces\":[{\"id\":\"s1\",\"name\":\"Family archive\",\"layout\":\"Mirror\",\"size\":1500000000000,\"used\":3000000000000,\"health\":1,\"detached\":false,\"number\":9,\"system\":false},"
+            "{\"id\":\"s2\",\"name\":\"Scratch\",\"layout\":\"Simple\",\"size\":100000000000,\"used\":100000000000,\"health\":0,\"detached\":false,\"number\":10,\"system\":false}]}]}", disks_sample_has("slow") ? "42" : "-1", free_disks,
+         P_DISK("d1", "WDC WD40EFRX", "WD-WCC4E0BB12", "5", "3999000000000", "1550000000000", "1", "0", "false"), P_DISK("d2", "WDC WD40EFRX", "WD-WCC4E0CC34", "6", "3999000000000", "1550000000000", "1", "0", "false"),
+         P_DISK("d3", "HGST HDN724040", "PK1334PEJ", "-1", "3999000000000", "900000000000", "4", "1", "true"));
+}
+/* Network disks of a NAS. */
+static void sample_net(Lines *l, const char *args) {
+    if (disks_sample_has("ioerror") && !strstr(args, "\"list\"")) { line(l, "{\"event\":\"error\",\"code\":\"%s\",\"message\":\"The connection failed.\"}", strstr(args, "secret") ? "password" : "network"); return; }
+    line(l, "{\"event\":\"done\",\"service\":true,\"portals\":[{\"address\":\"nas.local\",\"port\":3260}],\"targets\":["
+            "{\"name\":\"iqn.2005-10.org.freenas.ctl:photos\",\"address\":\"nas.local\",\"port\":3260,\"connected\":%s,\"disks\":[{\"number\":11,\"size\":2199023255552}],\"start\":true,\"system\":false},"
+            "{\"name\":\"iqn.2005-10.org.freenas.ctl:backup\",\"address\":\"nas.local\",\"port\":3260,\"connected\":%s,\"disks\":[],\"start\":false,\"system\":false}]}", strstr(args, "disconnect") ? "false" : "true", strstr(args, "\"connect\"") ? "true" : "false");
+}
 static void sample_map(Lines *l) {
     for (int at = 0; at < 4096; at += 512) {
         char u[2600] = "", s[2600] = "", b[2600] = "";
@@ -245,9 +270,11 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
         bool win = args && strstr(args, "Win"), pi = args && strstr(args, "rasp");
         ms = 400;
         line(&l, win ? "{\"event\":\"done\",\"kind\":\"windows\",\"name\":\"Windows 11\",\"version\":\"25H2\",\"arch\":\"x64\",\"label\":\"WIN11_25H2\",\"size\":6100000000,\"file_size\":6100000000,\"pack\":\"none\",\"uefi\":false,\"bios\":false,\"secure\":false,\"hybrid\":false,\"needs_split\":true,\"persist\":null,\"sum\":null,\"reasons\":[],"
-               "\"by_files\":{\"uefi\":true,\"bios\":false,\"secure\":true,\"reasons\":[]}}"
+               "\"by_files\":{\"uefi\":true,\"bios\":false,\"secure\":true,\"reasons\":[]},"
+               "\"editions\":[{\"index\":1,\"name\":\"Windows 11 Home\",\"size\":18200000000},{\"index\":6,\"name\":\"Windows 11 Pro\",\"size\":18500000000},{\"index\":4,\"name\":\"Windows 11 Education\",\"size\":18400000000}]}"
              : pi ? "{\"event\":\"done\",\"kind\":\"pi\",\"name\":\"Raspberry Pi OS\",\"version\":\"\",\"arch\":\"arm64\",\"label\":\"bootfs\",\"size\":5800000000,\"uefi\":false,\"bios\":false,\"secure\":false,\"hybrid\":true,\"needs_split\":false,\"persist\":null,\"sum\":null}"
              : "{\"event\":\"done\",\"kind\":\"linux\",\"name\":\"Ubuntu\",\"version\":\"26.04\",\"arch\":\"x64\",\"label\":\"Ubuntu 26.04\",\"size\":6200000000,\"uefi\":true,\"bios\":true,\"secure\":true,\"hybrid\":true,\"needs_split\":false,\"persist\":\"casper\","
+               "\"by_files\":{\"uefi\":true,\"bios\":false,\"secure\":true,\"reasons\":[]},"
                "\"sum\":\"9f2c41d8e07b6a35c1d4f8e2b7a09c6d5e3f1a2b4c6d8e0f1a3b5c7d9e1f2a4b\"}");
     }
     else if (!strcmp(op, "start_entries")) {
@@ -339,12 +366,16 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
     else if (!strcmp(op, "write_plan")) {
         ms = 60;
         const char *what = args ? args : "";
+        if (strstr(what, "\"rescue_menu\"")) {          /* ui_disks_bootmenu.c */
+            line(&l, "{\"event\":\"done\",\"write\":1,\"can_apply\":true,\"battery\":-1,\"plan\":{\"op\":\"rescue_menu\",\"checks\":["
+                     "{\"id\":\"secureboot\",\"status\":\"warn\",\"detail\":\"Some PCs start only from their EFI system partition, or refuse other start programs. Then Windows starts as before.\"}]}}");
+        } else
         erase_plan = strstr(what, "\"op\":\"erase\"") != NULL;
         if (strstr(what, "\"op\":\"newpc\"")) {        /* ui_disks_newpc.c */
             line(&l, "{\"event\":\"done\",\"write\":1,\"can_apply\":true,\"battery\":-1,\"plan\":{\"op\":\"newpc\",\"checks\":[],\"changes\":[\"ControlSet001: stornvme starts with Windows (it was 3).\",\"ControlSet001: storahci loses the value that stops it on other hardware.\"]}}");
         } else {
         bool layout = strstr(what, "\"op\":\"layout\"") != NULL, fix = strstr(what, "\"undo\"") != NULL;
-        if (layout || fix || strstr(what, "\"op\":\"edit\"") || strstr(what, "\"op\":\"serial\"") || strstr(what, "\"op\":\"logical\"") || strstr(what, "\"op\":\"clear\"") || strstr(what, "\"op\":\"format_fat32\"") || strstr(what, "\"op\":\"erase\"") || strstr(what, "\"op\":\"media_")) {      /* ui_disks_edit.c */
+        if (layout || fix || strstr(what, "\"op\":\"edit\"") || strstr(what, "\"op\":\"serial\"") || strstr(what, "\"op\":\"logical\"") || strstr(what, "\"op\":\"clear\"") || strstr(what, "\"op\":\"format_fat32\"") || strstr(what, "\"op\":\"erase\"") || strstr(what, "\"op\":\"media_") || strstr(what, "\"op\":\"win_usb\"")) {      /* ui_disks_edit.c */
             bool keeps = fix || strstr(what, "\"op\":\"logical\"") || strstr(what, "\"op\":\"edit\"") || strstr(what, "\"op\":\"serial\"");
             line(&l, "{\"event\":\"done\",\"write\":1,\"can_apply\":true,\"battery\":-1,\"plan\":{\"loses_data\":%s,\"min\":0,\"steps\":[],\"parts\":[%s],\"checks\":[{\"id\":\"read_only\",\"status\":\"ok\"},{\"id\":\"table\",\"status\":\"ok\"}]}}",
                  keeps ? "false" : "true", layout ? "{\"target\":0,\"from\":0,\"number\":1,\"start\":1048576,\"length\":64019759104,\"min\":0}" : "");
@@ -417,7 +448,9 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
         else line(&l, "{\"event\":\"done\",\"state\":\"%s\",\"percent\":37,\"stands\":false,\"protects\":%s,\"restart\":false,\"drive\":\"%s\",\"tpm\":%s,\"password\":%s,\"keys\":[%s%s%s]}", state, on && !strstr(args, "pause") ? "true" : "false",
                   windows ? "windows" : "fixed", windows ? "true" : "false", on && !windows ? "true" : "false", on || made ? "{\"id\":\"{6B1F0A2C-93D4-4E57-8A10-2F6C5D3B7E91}\"" : "",
                   made ? ",\"key\":\"104281-337546-092873-518639-440220-271964-385077-611292\"" : "", on || made ? "}" : "");
-    } else if (!strcmp(op, "care")) {
+    } else if (!strcmp(op, "pool")) sample_pool(&l, args ? args : "");
+    else if (!strcmp(op, "iscsi")) sample_net(&l, args ? args : "");
+    else if (!strcmp(op, "care")) {
         ms = 40;
         bool defrag = args && strstr(args, "\"do\":\"defrag\""), keeps = args && strstr(args, "\"do\":\"keeps\""), cache = args && strstr(args, "\"do\":\"cache\"");
         for (int i = 0; i < (disks_sample_has("slow") ? 4000 : 10); i++) line(&l, "{\"event\":\"progress\",\"phase\":\"care\",\"done\":%d,\"total\":%d}", defrag ? 42 : 0, defrag ? 100 : 0);
@@ -520,6 +553,14 @@ DiskList *disks_sample_list(uint32_t *err) {
     d = &l->disks[l->count++];
     disk(d, 4, "Seagate Portable", "NAB2Z9K4", 2000398934016ull, DISK_BUS_USB, DISK_BLANK);
 
+    if (disks_sample_has("dynamic")) {      /* a dynamic disk of Windows, offline */
+        d = &l->disks[l->count++];
+        disk(d, l->count - 1, "Seagate Barracuda", "ZA4X91KD", 2000398934016ull, DISK_BUS_SATA, DISK_OTHER);
+        d->offline = true;
+        d->health.level = DISK_HEALTH_GOOD;
+        p = part(d, DISK_PART_OTHER, 1800 * GB, "", "", "", 0);
+        if (p) snprintf(p->type, sizeof p->type, "0x42");
+    }
     if (disks_sample_has("many")) {
         d = &l->disks[l->count++];
         disk(d, 5, "Kingston KC3000", "50026B7685A1", 4096805658624ull, DISK_BUS_NVME, DISK_GPT);

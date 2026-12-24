@@ -359,6 +359,36 @@ TEST(repairs) {
     a.fix.keep = 2;
     CHECK(json_has(&a, ",\"keep\":\"backup\",\"undo\""));
 
+    /* a dynamic disk: only when it is offline, and only its table */
+    write_ask_fix(&a, FIX_BASIC, d, 0);
+    CHECK(!a.n_targets && write_fix_no(FIX_BASIC, d, NULL));
+    DiskInfo dyn = disk3;
+    DiskPartInfo one = part(1, 63 * 512, 90 * GIB, "", 0);
+    snprintf(one.type, sizeof one.type, "0x42");
+    dyn.parts = &one;
+    dyn.style = DISK_OTHER;
+    CHECK(disk_is_dynamic(&dyn) && !disk_is_dynamic(d) && write_fix_no(FIX_BASIC, &dyn, NULL));
+    dyn.offline = true;
+    CHECK(!write_fix_no(FIX_BASIC, &dyn, NULL));
+    write_ask_fix(&a, FIX_GPT, &dyn, 0);
+    CHECK(!a.n_targets);
+    write_ask_fix(&a, FIX_BASIC, &dyn, 0);
+    CHECK(a.n_targets == 1);
+    snprintf(a.fix.undo, sizeof a.fix.undo, "C:\\r.json");
+    CHECK(json_has(&a, "\"op\":\"to_basic\"") && json_has(&a, "],\"undo\":\"C:\\\\r.json\"}"));
+    a.fix.gpt = true;
+    CHECK(json_has(&a, "],\"style\":\"gpt\",\"undo\"") && !write_ask_wrong(&a, why, sizeof why));
+    write_ask_fix(&a, FIX_BACK, &dyn, 0);                                  /* a change to a GPT that stopped leaves a dynamic disk, and its file takes it back */
+    CHECK(a.n_targets == 1);
+    DiskInfo off = *d;                                                     /* the disk after the change: still offline, so the sheet must open on "Take back" */
+    off.offline = true;
+    CHECK(write_fix_no(FIX_GPT, &dyn, NULL) && write_fix_no(FIX_MBR_CODE, &off, NULL) && write_fix_no(FIX_GPT, &off, NULL) && !write_fix_no(FIX_BACK, &off, NULL) && !write_fix_no(FIX_BACK, &dyn, NULL));
+    dyn.read_only = true;
+    write_ask_fix(&a, FIX_BASIC, &dyn, 0);
+    CHECK(!a.n_targets);
+    snprintf(one.type, sizeof one.type, "e75caf8f-f680-4cee-afa3-b001e56efc2d");
+    CHECK(!disk_is_dynamic(&dyn));                                        /* Storage Spaces is another thing */
+
     write_ask_fix(&a, FIX_BOOT, d, 1);
     CHECK(write_one_part(&a) && a.into == 1 && a.place == d->parts[0].start && !a.fix.undo[0] && !a.fix.keep);
     snprintf(a.fix.undo, sizeof a.fix.undo, "C:\\r.json");
@@ -740,8 +770,111 @@ TEST(edits) {
     write_ask_free(&a);
 }
 
+static JsonNode *json(const char *t) { JsonNode *o = json_parse(t, strlen(t)); CHECK(o != NULL); return o; }
+#define ISO(kind, name, files, rest) "{\"kind\":\"" kind "\",\"name\":\"" name "\",\"version\":\"13\",\"size\":3000000000,\"pack\":\"none\",\"by_files\":" files rest "}"
+#define STARTS "{\"uefi\":true,\"bios\":false,\"secure\":true,\"reasons\":[]}"
+
+TEST(several_systems) {
+    static WriteAsk a;
+    char why[300], out[300];
+    DiskInfo d = disk(3, 32 * GIB), e = disk(4, 32 * GIB), small = disk(5, 5 * GIB);
+    write_ask_init(&a, WRITE_STICKS);
+    WriteMulti *m = &a.multi;
+    CHECK(write_ask_wrong(&a, why, sizeof why) && multi_next(m) < 0);
+    CHECK(multi_add(m, "C:\\i\\w.iso") == 1 && multi_add(m, "/i/a \"b\".iso") == 1 && multi_add(m, "C:\\i\\w.iso") == 0 && multi_add(m, "/i/c.iso") == 1);
+    CHECK(multi_next(m) == 0 && multi_next(m) < 0);                             /* one read at a time */
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "reads the files"));
+    JsonNode *o = json(ISO("windows", "Windows 11", STARTS, ",\"persist\":null"));
+    multi_info(m, o);
+    json_free(o);
+    CHECK(m->item[0].windows && !m->item[0].keeps && !multi_item_no(m, 0));
+    CHECK_STR(m->item[0].name, "Windows 11 13");
+    CHECK(multi_next(m) == 1);
+    o = json(ISO("linux", "Debian 13", STARTS, ",\"persist\":\"live\""));
+    multi_remove(m, 1);                                                          /* the answer comes for a file that is gone */
+    multi_info(m, o);
+    CHECK(m->n == 2 && !m->item[1].known && m->at == 0 && !strcmp(m->item[1].file, "/i/c.iso"));
+    CHECK(multi_next(m) == 1);
+    multi_remove(m, 0);                                                          /* the file that is read moves in the list */
+    multi_info(m, o);
+    json_free(o);
+    CHECK(m->n == 1 && m->item[0].known && m->item[0].keeps && multi_next(m) < 0);
+    CHECK_STR(m->item[0].name, "Debian 13");
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "stick"));
+    write_target(&a, &d, true);
+    write_target(&a, &e, true);
+    CHECK(a.n_targets == 2 && !write_ask_wrong(&a, why, sizeof why));
+    m->item[0].keep_gb = 4;
+    CHECK(multi_add(m, "/i/a \"b\".iso") == 1 && multi_next(m) == 1);
+    o = json(ISO("linux", "Tails", STARTS, ""));
+    multi_info(m, o);
+    json_free(o);
+    CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "{\"op\":\"media_multi\",\"targets\":[{"));
+    CHECK(json_has(&a, ",\"items\":[{\"file\":\"/i/c.iso\",\"persist\":4294967296},{\"file\":\"/i/a \\\"b\\\".iso\"}]}"));
+    write_target(&a, &small, true);
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "too small"));
+    write_target(&a, &small, false);
+
+    static const struct { const char *text, *why; } bad[] = {
+        { NULL, "can't read" }, { ISO("linux", "x", "null", ""), "isn't an ISO" }, { "{\"kind\":\"linux\",\"pack\":\"xz\",\"by_files\":" STARTS "}", "isn't an ISO" },
+        { ISO("linux", "x", "{\"uefi\":false,\"reasons\":[]}", ""), "UEFI" }, { "{\"other\":1}", "can't read" },
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        CHECK(multi_add(m, "/i/bad.iso") == 1 && multi_next(m) == 2);
+        o = bad[i].text ? json(bad[i].text) : NULL;
+        multi_info(m, o);
+        json_free(o);
+        CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "bad.iso") && strstr(why, bad[i].why));
+        multi_remove(m, 2);
+    }
+    o = json(ISO("windows", "Windows 11", STARTS, ""));
+    for (int i = 0; i < 2; i++) { CHECK(multi_add(m, i ? "/w2" : "/w1") == 1 && multi_next(m) == 2 + i); multi_info(m, o); }
+    json_free(o);
+    CHECK(!multi_item_no(m, 2) && strstr(multi_item_no(m, 3), "only one Windows") && write_ask_wrong(&a, why, sizeof why));
+    for (int i = m->n; i < MULTI_MOST; i++) { char f[20]; snprintf(f, sizeof f, "/n%d", i); CHECK(multi_add(m, f) == 1); }
+    CHECK(multi_add(m, "/more") == -1);
+
+    WriteEnd end = { .good = 1, .checked = true };
+    write_end_text(&end, &a, out, sizeof out);
+    CHECK(strstr(out, "choose a system"));
+    end = (WriteEnd){ .failed = 1 };
+    snprintf(end.why, sizeof end.why, "No.");
+    write_end_text(&end, &a, out, sizeof out);
+    CHECK_STR(out, "No.");
+    write_ask_free(&a);
+}
+
+TEST(usb_windows) {
+    static WriteAsk a;
+    char why[300], out[300];
+    DiskInfo d = disk(3, 64 * GIB), e = disk(4, 64 * GIB), small = disk(5, 16 * GIB);
+    write_ask_init(&a, WRITE_USB_WINDOWS);
+    CHECK(write_ask_wrong(&a, why, sizeof why));
+    snprintf(a.file, sizeof a.file, "C:\\i\\w.iso");
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "reads the file"));
+    usbwin_info(&a.usb, NULL);
+    CHECK(a.usb.known && write_ask_wrong(&a, why, sizeof why) && strstr(why, "no Windows"));
+    JsonNode *o = json("{\"kind\":\"windows\",\"editions\":[{\"index\":1,\"name\":\"Windows 11 Home\",\"size\":1},{\"index\":0,\"name\":\"No\"},{\"index\":6,\"name\":\"Windows 11 Pro\",\"size\":18000000000},{\"index\":7,\"name\":\"Windows 11 Pro N\"}]}");
+    usbwin_info(&a.usb, o);
+    json_free(o);
+    CHECK(a.usb.n == 3 && a.usb.windows && a.usb.edition[a.usb.on].index == 6);
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "USB disk"));
+    write_target(&a, &small, true);
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "too small"));
+    write_target(&a, &e, true);
+    write_target(&a, &d, true);
+    CHECK(a.n_targets == 1 && a.target[0]->number == 3 && !write_ask_wrong(&a, why, sizeof why));      /* only one disk */
+    CHECK(json_has(&a, "{\"op\":\"win_usb\",\"targets\":[{") && json_has(&a, ",\"file\":\"C:\\\\i\\\\w.iso\",\"index\":6}"));
+    WriteEnd end = { .good = 1 };
+    write_end_text(&end, &a, out, sizeof out);
+    CHECK(strstr(out, "Windows is on the disk"));
+    write_ask_free(&a);
+}
+
 int main(void) {
     RUN(edits);
+    RUN(several_systems);
+    RUN(usb_windows);
     RUN(erases);
     RUN(repairs);
     RUN(media);

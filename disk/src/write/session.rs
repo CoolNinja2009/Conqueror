@@ -17,7 +17,8 @@ use zeroize::Zeroize;
 
 use super::dev::Sys;
 use super::care::{self, Care};
-use super::{change, event, media, pc_start, plan, request, run, Control};
+use super::{change, event, media, multi, pc_start, plan, pools, request, run, Control};
+use super::iscsi::{self, Ask};
 use crate::job::{Fail, Out};
 use crate::table;
 
@@ -74,15 +75,23 @@ pub trait Host: Send + Sync {
     }
     /// The ext file system in this partition gets all of its space.
     fn grow(&self, path: &str, start: u64, length: u64) -> Result<(), Fail>;
+    /// RAID, LVM, Btrfs, ZFS and folders (pools/mod.rs). None: this system has none of them.
+    fn pools(&self) -> Option<Arc<dyn pools::System>> {
+        None
+    }
     /// The care of a disk (care.rs). `go` tells about a stop. The result has the members of the answer.
     fn care(&self, _path: &str, _care: &Care, _go: &dyn Fn() -> Result<(), Fail>) -> Result<Value, Fail> {
         Err(Fail::unsupported("This system has no care of disks."))
+    }
+    /// The disks of a server in the network (iscsi.rs). The result has the members of the answer.
+    fn iscsi(&self, _ask: &Ask) -> Result<Value, Fail> {
+        Err(Fail::unsupported("This system has no network disks."))
     }
 }
 
 /// The identity of a disk in a request.
 #[derive(Debug, Clone, Default)]
-struct Want {
+pub(super) struct Want {
     image: Option<(String, u32)>,
     path: String,
     serial: String,
@@ -93,10 +102,10 @@ struct Want {
 
 /// A disk that the session found.
 #[derive(Clone)]
-struct Known {
+pub(super) struct Known {
     want: Want,
-    path: String,
-    stamp: String,
+    pub(super) path: String,
+    pub(super) stamp: String,
     expect: Value,
 }
 
@@ -139,14 +148,15 @@ struct Session {
     host: Arc<dyn Host>,
     out: Out,
     state: Mutex<State>,
+    pools: pools::Kept,
 }
 
 // ---- small helpers -----------------------------------------------------------------------------------------------------------------
 
-fn text(o: &Map<String, Value>, key: &str) -> Result<String, Fail> {
+pub(super) fn text(o: &Map<String, Value>, key: &str) -> Result<String, Fail> {
     o.get(key).and_then(Value::as_str).filter(|s| !s.contains('\0')).map(str::to_string).ok_or_else(|| Fail::protocol(format!("{key} is not a text.")))
 }
-fn object<'a>(v: Option<&'a Value>, what: &str, known: &[&str]) -> Result<&'a Map<String, Value>, Fail> {
+pub(super) fn object<'a>(v: Option<&'a Value>, what: &str, known: &[&str]) -> Result<&'a Map<String, Value>, Fail> {
     let o = v.and_then(Value::as_object).ok_or_else(|| Fail::protocol(format!("{what} is not an object.")))?;
     match o.keys().find(|k| !known.contains(&k.as_str())) {
         Some(k) => Err(Fail::protocol(format!("Unknown member of {what}: {k}."))),
@@ -191,7 +201,7 @@ fn image_of(v: &Value) -> Result<Value, Fail> {
     Ok(Value::Object(out))
 }
 
-fn want_of(v: Option<&Value>, images: bool) -> Result<Want, Fail> {
+pub(super) fn want_of(v: Option<&Value>, images: bool) -> Result<Want, Fail> {
     let o = object(v, "disk", &["path", "number", "serial", "model", "size", "guid", "style", "image", "sector"])?;
     if o.contains_key("image") {
         let sector = o.get("sector").map_or(Some(512), Value::as_u64).filter(|s| [512, 4096].contains(s));
@@ -244,8 +254,13 @@ fn known(host: &dyn Host, want: Want, path: String, sector: u32) -> Result<Known
     Ok(Known { stamp: host.stamp(&path), want, path, expect })
 }
 
+/// What the disk is, as a text for the comparison of two plans.
+pub(super) fn known_json(k: &Known) -> String {
+    format!("{} {}", k.path, k.expect)
+}
+
 /// Finds the disk of a request. The path of the request never opens a disk. It is only compared, for a disk without any identity.
-fn locate(host: &dyn Host, want: &Want, target: bool) -> Result<Known, Fail> {
+pub(super) fn locate(host: &dyn Host, want: &Want, target: bool) -> Result<Known, Fail> {
     if let Some((path, sector)) = &want.image {
         return known(host, want.clone(), path.clone(), *sector);
     }
@@ -332,11 +347,13 @@ fn change_of(a: &Value, op: &str) -> Option<(Scope, &'static [&'static str])> {
         "media_windows" => (Scope::Disks, &["file", "sha256", "label", "scheme", "unattend"]),
         "media_linux" => (Scope::Disks, &["file", "sha256", "persist", "kind"]),
         "media_pi" => (Scope::Disks, &["file", "sha256", "host", "user", "password", "ssid", "psk", "country", "ssh"]),
+        "media_multi" => (Scope::Disks, &["items"]),
         "table_add" => (Scope::One, &["start", "length", "type", "undo"]),
         "gpt_repair" => (Scope::One, &["keep", "undo"]),
         "mbr_code" => (Scope::One, &["undo"]),
         "boot_repair" => (Scope::Parts, &["number", "start", "from", "undo"]),
         "mft_mirror" | "fat_repair" | "ext4_super" => (Scope::Parts, &["number", "start", "undo"]),
+        "to_basic" => (Scope::One, &["style", "undo"]),
         "undo" => (Scope::One, &["file"]),
         _ => return None,
     })
@@ -349,6 +366,17 @@ fn real_file(path: &str) -> Result<String, Fail> {
     let path = if cfg!(windows) { path } else { real.to_str().ok_or_else(|| Fail::protocol("The path of the file is not UTF-8."))? };
     usual_file(full_path(path)?)?;
     Ok(path.to_string())
+}
+
+/// The ISO files of a stick with several systems, each with its real path.
+fn real_items(v: &Value) -> Result<Value, Fail> {
+    let list = v.as_array().filter(|l| (1..=multi::MOST).contains(&l.len())).ok_or_else(|| Fail::protocol("The request has no ISO files, or too many."))?;
+    let one = |v: &Value| {
+        let mut o = object(Some(v), "item", &["file", "sha256", "persist"])?.clone();
+        o.insert("file".into(), json!(real_file(&text(&o, "file")?)?));
+        Ok(Value::Object(o))
+    };
+    list.iter().map(one).collect::<Result<Vec<_>, Fail>>().map(Value::Array)
 }
 
 /// The number and the start of a partition in a request. The start is necessary: a number alone can be another partition by now.
@@ -370,7 +398,7 @@ fn same_places(host: &dyn Host, k: &Known, sector: u32, places: &[(u64, u64)]) -
 }
 
 /// The disk of the running system is never a target of a change, also when the engine permits a small one.
-fn no_system(host: &dyn Host, k: &Known, sector: u32) -> Result<(), Fail> {
+pub(super) fn no_system(host: &dyn Host, k: &Known, sector: u32) -> Result<(), Fail> {
     if host.sys(sector).facts(&k.path)?.system { Err(Fail::new("check", "The running system uses this disk.")) } else { Ok(()) }
 }
 
@@ -395,6 +423,7 @@ fn plan_change(host: &dyn Host, a: &Value, op: &str, scope: Scope, known: &[&str
         let v = match (*key, a[*key].as_str().unwrap_or_default()) {
             ("from_table", path) => saved_table(path)?,
             ("file", path) => json!(real_file(path)?),
+            ("items", _) => real_items(&a[*key])?,
             _ => a[*key].clone(),
         };
         body.insert(key.to_string(), v);
@@ -483,8 +512,11 @@ fn make_plan(host: &dyn Host, args: Option<&Value>, control: &Control, out: &Out
         if op == "newpc" {
             return plan_newpc(host, a);
         }
-        if op == "win_start" {
+        if op == "win_start" || op == "rescue_menu" {
             return Err(Fail::unsupported("Only Windows makes the start files of Windows."));
+        }
+        if op == "win_usb" {
+            return Err(Fail::unsupported("Only Windows puts Windows on a disk."));
         }
         if let Some((scope, known)) = change_of(a, op) {
             return plan_change(host, a, op, scope, known, control, out);
@@ -584,7 +616,7 @@ impl Write for Relay {
 }
 
 /// One event with the number of its request.
-fn tell(out: &Out, id: i64, mut v: Value) {
+pub(super) fn tell(out: &Out, id: i64, mut v: Value) {
     v["id"] = json!(id);
     let name = v["event"].as_str().unwrap_or_default().to_string();
     event(out, &name, v);
@@ -633,7 +665,7 @@ fn run_apply(host: &dyn Host, s: &Saved, id: i64, control: &Control, out: &Out) 
     let mut result = match (&request.change, &request.source) {
         (Some(c), _) => change::apply(&*sys, &request, c, control, &relay)?,
         (None, request::Source::Media(w)) => media::apply(&*sys, &request, w, control, &relay)?,
-        (None, request::Source::PcStart(w)) => pc_start::apply(&*sys, &request, w, control)?,
+        (None, request::Source::PcStart(w)) => pc_start::apply(&*sys, &request, w, control, &relay)?,
         _ => run::job(&*sys, &request, control, &relay)?,
     };
     if s.writes && !made && request.change.is_none() {
@@ -688,6 +720,12 @@ fn run_care(host: &dyn Host, o: &Map<String, Value>, control: &Control) -> Resul
     host.care(&k.path, &care, &|| control.go())
 }
 
+/// A connect or a disconnect. A usual job of a disk doesn't run next to it.
+fn run_iscsi(host: &dyn Host, ask: &Ask) -> Result<Value, Fail> {
+    let _lock = if ask.reads() { None } else { Some(host.lock()?) };
+    host.iscsi(ask)
+}
+
 // ---- the requests --------------------------------------------------------------------------------------------------------------------
 
 fn fail_line(out: &Out, id: i64, e: &Fail) {
@@ -723,6 +761,8 @@ enum Task {
     Plan(Option<Value>),
     Apply(Saved),
     Care(Map<String, Value>),
+    Pools(String, Option<Value>),
+    Iscsi(Ask),
 }
 
 impl Session {
@@ -737,6 +777,8 @@ impl Session {
             Task::Apply(s) => run_apply(host, s, id, control, &self.out).map(|v| (None, v)),
             Task::Plan(args) => make_plan(host, args.as_ref(), control, &relay(&self.out, id)).map(|(s, plan)| (Some(s), plan)),
             Task::Care(o) => run_care(host, o, control).map(|v| (None, v)),
+            Task::Pools(op, args) => pools::work(host, &self.pools, op, args.as_ref(), id, control, &self.out).map(|v| (None, v)),
+            Task::Iscsi(a) => run_iscsi(host, a).map(|v| (None, v)),
         }));
         let result = result.unwrap_or_else(|_| Err(Fail::new("engine", "The writer had a fault and stopped. The target may be incomplete.")));
         let mut state = self.state();
@@ -820,6 +862,12 @@ impl Session {
         let args = if op == "care" { None } else { o.remove("args") };
         let task = match op.as_str() {
             "care" => Task::Care(std::mem::take(o)),
+            "pool_state" | "pool_plan" | "pool_apply" => Task::Pools(op, args),
+            "iscsi" => {
+                let ask = iscsi::parse(args.as_ref());
+                iscsi::wipe(args);
+                Task::Iscsi(ask?)
+            }
             "write_plan" => {
                 state.plan = None;      // also when this plan fails, the one before is not the newest
                 Task::Plan(args)
@@ -834,7 +882,9 @@ impl Session {
             _ => return Err(Fail::protocol("Unknown operation.")),
         };
         state.turns += 1;
-        let (turn, apply, control) = (state.turns, !matches!(task, Task::Plan(_)), Arc::new(Control::default()));
+        // these change nothing, so a stop has its answer at once
+        let reads = match &task { Task::Plan(_) => true, Task::Pools(op, _) => op != "pool_apply", _ => false };
+        let (turn, apply, control) = (state.turns, !reads, Arc::new(Control::default()));
         state.work = Some(Work { id, turn, apply, control: control.clone() });
         drop(state);
         let me = self.clone();
@@ -845,7 +895,7 @@ impl Session {
 /// Reads requests until `close` or the end of the input. A job in work stops at a safe place before it returns.
 pub fn serve(input: impl Read, out: Out, host: Arc<dyn Host>) {
     event(&out, "ready", json!({"v": 1, "engine": concat!("ConquerorDiskWrite ", env!("CARGO_PKG_VERSION"))}));
-    let session = Arc::new(Session { host, out: out.clone(), state: Mutex::default() });
+    let session = Arc::new(Session { host, out: out.clone(), state: Mutex::default(), pools: Default::default() });
     let mut last = None;
     let mut input = BufReader::new(input);
     let mut line = Vec::new();

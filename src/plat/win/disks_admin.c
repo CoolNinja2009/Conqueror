@@ -26,6 +26,7 @@
 #include <string.h>
 
 #include "disks_engine.h"
+#include "disks_wmi.h"
 #include "../plat_file.h"
 #include "../plat_hash.h"
 #include "../plat_launch.h"
@@ -495,6 +496,7 @@ bool wd_no_journal(const WdId *id, WdErr *e) {
     return !waits || wd_fail(e, "busy", "An interrupted job has to continue first.");
 }
 
+const wchar_t *wd_job_folder(void) { return S.dir; }
 const WdErr *wd_store_error(void) { return S.store.code ? &S.store : NULL; }
 
 /* The engine writes a journal for these. It has one file for it, so a job of another disk that waits stops them too. */
@@ -1105,7 +1107,7 @@ static bool on_request(const char *line) {
     } else {
         bool job = r->kind == WD_APPLY || r->kind == WD_RESUME;
         plat_lock(&S.lock);
-        if (S.job || wd_writer_writes() || wd_care_writes()) wd_fail(&e, "busy", "A disk job is in work.");
+        if (S.job || wd_writer_writes() || wd_care_writes() || wd_wmi_writes()) wd_fail(&e, "busy", "A disk job is in work.");
         else if (S.n_queue == QUEUE) wd_fail(&e, "busy", "Too many requests wait.");
         else {
             if (r->kind == WD_PLAN) {
@@ -1220,14 +1222,14 @@ uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes, const uint8_t r
     store_open();
     wd_reader_init(reader, writer_hash(disk_writer), S.dir, emit);
     PlatThread *t = plat_thread_start(worker, NULL);
-    char *b = malloc(WD_LINE_CAP);
+    char *b = malloc(WD_ASK_CAP);
     if (!t || !b) return ERROR_NOT_ENOUGH_MEMORY;
     send_ready();
     size_t n = 0;
     bool go = true, skip = false;
     while (go) {
         uint32_t got = 0;
-        if (!plat_file_read(S.in, b + n, (uint32_t)(WD_LINE_CAP - 1 - n), &got) || !got) break;
+        if (!plat_file_read(S.in, b + n, (uint32_t)(WD_ASK_CAP - 1 - n), &got) || !got) break;
         n += got;
         char *from = b, *end;
         while (go && (end = memchr(from, '\n', n - (size_t)(from - b))) != NULL) {
@@ -1242,7 +1244,7 @@ uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes, const uint8_t r
         n -= (size_t)(from - b);
         memmove(b, from, n);
         SecureZeroMemory(b + n, was - n);
-        if (n >= WD_LINE_CAP - 1) {
+        if (n >= WD_ASK_CAP - 1) {
             WdErr e = { "protocol", "The request is too long." };
             if (!skip) emit_error(0, &e);
             n = 0;
@@ -1260,7 +1262,7 @@ uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes, const uint8_t r
     plat_unlock(&S.lock);
     plat_thread_join(t, PLAT_FOREVER);
     plat_thread_free(t);
-    SecureZeroMemory(b, WD_LINE_CAP);
+    SecureZeroMemory(b, WD_ASK_CAP);
     free(b);
     plat_file_close(S.in);
     plat_file_close(S.out);

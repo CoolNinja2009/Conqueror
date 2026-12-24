@@ -58,6 +58,47 @@ TEST(reads_and_errors) {
     CHECK(plat_atomic_get(&wakes) > 0);
 }
 
+static uint32_t crc(const uint8_t *b, size_t n) {
+    uint32_t c = ~0u;
+    while (n--) { c ^= *b++; for (int k = 0; k < 8; k++) c = c >> 1 ^ (c & 1 ? 0xEDB88320u : 0); }
+    return ~c;
+}
+static void put32(uint8_t *b, uint32_t v) { for (int i = 0; i < 4; i++) b[i] = (uint8_t)(v >> 8 * i); }
+
+/* A usual GPT with 128 entries, saved, is an answer of 70 KB. It was lost when 64 KB was the limit, and the read had no end. */
+static void saved_table(bool admin) {
+    static uint8_t b[8 << 20];
+    const uint32_t last = sizeof b / 512 - 1;
+    memset(b, 0, sizeof b);
+    b[446 + 4] = 0xEE; put32(b + 446 + 8, 1); put32(b + 446 + 12, last); b[510] = 0x55; b[511] = 0xAA;
+    uint8_t *e = b + 1024;
+    memset(e, 0x11, 32); put32(e + 32, 2048); put32(e + 40, 4095);
+    memcpy(b + (size_t)(last - 32) * 512, e, 128 * 128);
+    for (int k = 0; k < 2; k++) {
+        uint8_t *h = b + (k ? (size_t)last * 512 : 512);
+        memcpy(h, "EFI PART", 8); put32(h + 8, 0x10000); put32(h + 12, 92);
+        put32(h + 24, k ? last : 1); put32(h + 32, k ? 1 : last); put32(h + 40, 34); put32(h + 48, last - 33);
+        memset(h + 56, 0x22, 16); put32(h + 72, k ? last - 32 : 2); put32(h + 80, 128); put32(h + 84, 128); put32(h + 88, crc(e, 128 * 128));
+        put32(h + 16, crc(h, 92));
+    }
+    wchar_t p[MAX_PATH * 2];
+    fx_path(p, L"gpt.img");
+    FILE *f = _wfopen(p, L"wb");
+    if (!f) { CHECK(!"image"); return; }
+    fwrite(b, 1, sizeof b, f);
+    fclose(f);
+    DiskInfo gpt = disk;
+    WideCharToMultiByte(CP_UTF8, 0, p, -1, gpt.model, sizeof gpt.model, NULL, NULL);
+    DiskReadInfo i;
+    DiskRead *r = disk_read_start("table", &gpt, NULL, "{\"save\":true}", admin, NULL, wake);
+    CHECK(wait_end(r, &i) == DISK_READ_DONE);
+    if (i.state != DISK_READ_DONE) printf("  %s: %s\n", i.code, i.message);
+    const char *s = json_get_str(disk_read_result(r), "saved");
+    CHECK(s && strlen(s) > 65536 && strstr(s, "\"areas\""));
+    disk_read_free(r);
+}
+TEST(large_answer) { saved_table(false); }
+
 /* Many reads at the same time: each answer goes to its own read. */
 TEST(many) {
     DiskRead *r[6];
@@ -131,6 +172,7 @@ TEST(shared_session) {
     CHECK(disk_shared());
     disk.number = 77;                  /* no PC has this disk */
     one(true);
+    saved_table(true);
     CHECK(disks_have_rights());
     DisksJob *j = disks_job_new(wake);
     DiskInfo none = { .number = 999, .size = 1000, .model = "None", .serial = "1", .style = DISK_GPT };
@@ -218,6 +260,7 @@ int main(void) {
     fx_begin(L"disks-read");
     image();
     RUN(reads_and_errors);
+    RUN(large_answer);
     RUN(many);
     RUN(rows_and_stop);
     RUN(canned);

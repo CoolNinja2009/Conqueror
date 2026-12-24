@@ -11,6 +11,8 @@ tree=/tmp/esp; mkdir -p "$tree/EFI/BOOT" "$tree/boot/grub/i386-pc" "$tree/live"
 cp /usr/lib/shim/shimx64.efi.signed "$tree/EFI/BOOT/BOOTX64.EFI"
 cp /usr/lib/grub/x86_64-efi-signed/gcdx64.efi.signed "$tree/EFI/BOOT/grubx64.efi"
 cp /usr/lib/shim/mmx64.efi.signed "$tree/EFI/BOOT/mmx64.efi"
+# For the start over the network (Conqueror reads it from the image): the GRUB of Debian that takes its files from the network.
+mkdir -p "$tree/netboot"; cp /usr/lib/grub/x86_64-efi-signed/grubnetx64.efi.signed "$tree/netboot/grubnetx64.efi"
 sed "s/@PART@/$part/g" /rescue/grub.cfg > "$tree/boot/grub/grub.cfg"
 cp /usr/lib/grub/i386-pc/*.mod /usr/lib/grub/i386-pc/*.lst "$tree/boot/grub/i386-pc/"
 : > "$tree/live/conqueror-rescue-$part"

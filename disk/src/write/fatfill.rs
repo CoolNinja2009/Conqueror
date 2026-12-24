@@ -199,6 +199,11 @@ impl Tree {
         Ok(at)
     }
 
+    /// A file that the caller changed has another size.
+    pub fn resize(&mut self, file: usize, size: u64) {
+        self.files[file].size = size;
+    }
+
     /// The attributes and the time of a folder of this tree.
     pub fn folder_facts(&mut self, path: &str, attributes: u8, time: Option<i64>) {
         if let Ok(i) = self.folder(path) {

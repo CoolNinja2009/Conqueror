@@ -16,6 +16,7 @@
 #include "copy_jobs.h"
 #include "db.h"
 #include "disk_tasks.h"
+#include "plat/plat_session.h"
 #include "ui_commands.h"
 #include "ui_disks_sample.h"
 #include "ui_net.h"
@@ -62,7 +63,7 @@ static struct {
     char id[17];
     Phase phase;
     DiskRead *read;
-    bool image, full, paused, by_hand, off;
+    bool image, full, paused, by_hand, off, flow;
     DiskReadInfo i;
     char password[128], bad[300], file[2300];
     JsonNode *done;
@@ -118,6 +119,7 @@ static void sample_fill(void) {
         "{\"id\":\"00000000000000a2\",\"kind\":\"image\",\"name\":\"Windows\",\"disk\":\"Samsung SSD 980 PRO 1TB\",\"serial\":\"S5GXNX0T\",\"size\":\"1000204886016\",\"to\":\"E:\\\\Images\",\"full_every\":8,\"keep\":[3,0,4,3,0],\"when\":\"weekly\",\"days\":1,\"hour\":11,\"connect\":true,\"made\":1797000000000,\"last\":1797600000000,\"result\":2,\"note\":\"Some sectors can't be read.\"},"
         "{\"id\":\"00000000000000a3\",\"kind\":\"files\",\"name\":\"Photos to the NAS\",\"sources\":[\"D:\\\\Photos\"],\"to\":\"N:\\\\Backup\",\"keep\":[0,0,0,0,0],\"when\":\"hand\",\"locked\":true,\"made\":1797000000000}]}";
     if (!disks_sample_has("empty")) tasks_read(&T.l, json);
+    if (disks_sample_has("shutdown") && T.l.n) T.l.v[0].when = TASK_SHUTDOWN;
 }
 #endif
 static void load(void) {
@@ -229,7 +231,8 @@ static void run_over(void) {
             post_start(t);
             notice_send(t);
         }
-        if (!(ui_disks_shown() && dk_page_now() == DK_BACKUP)) { app_toast("%s: %s", t->name, t->note); show_button(); }
+        if (R.flow) off = false;
+        else if (!(ui_disks_shown() && dk_page_now() == DK_BACKUP)) { app_toast("%s: %s", t->name, t->note); show_button(); }
         if (off && good && t->off) { T.off_at = bare_time() + 60; ui_cmd(UC_DISKS_BACKUPS, active_tab()); }
     }
     run_drop();
@@ -496,7 +499,7 @@ static void schedule_step(void) {
         if (T.l.n) bare_wake_in(31);
         return;
     }
-    if (R.phase || S.kind) return;
+    if (R.phase || S.kind || dk_off_active()) return;
     if (!T.lock) {
         static wchar_t path[ADDR_MAX];
         if (state_file(L"backups.lock", path, ADDR_MAX)) T.lock = plat_file_open(path, PLAT_OPEN_READ | PLAT_OPEN_WRITE | PLAT_OPEN_ALWAYS);
@@ -512,6 +515,53 @@ static void schedule_step(void) {
         if (!due && !(arrived && task_due_connect(t, now))) continue;
         auto_start(t);
         if (R.phase) return;           /* one after the other */
+    }
+}
+
+/* ---- "Back up, then turn off" (ui_disks_off.c) ------------------------------------------------------------------------------------------- */
+
+static struct { char id[17]; int64_t last; } Off;
+const DiskTasks *dk_backup_jobs(void) {
+    static double at;
+    if (!T.loaded || bare_time() - at > 2) { at = bare_time(); load(); }
+    return &T.l;
+}
+void dk_backup_off_forget(void) { T.off_at = 0; if (R.phase) R.off = false; }
+bool dk_backup_off_runs(void) {
+    DiskTask *t = R.phase ? task_of(R.id) : NULL;
+    return t && t->when == TASK_SHUTDOWN;
+}
+int dk_backup_off_start(const char *id, char *why, size_t cap) {
+    DiskTask *t = task_fresh(id);
+    if (!t) { snprintf(why, cap, "The job isn't there any more."); return -1; }
+    if (R.phase && (strcmp(R.id, id) || R.phase == R_CHECK)) return 0;      /* another backup runs, or a check: after it */
+    if (!R.phase) {
+        if (t->locked) { snprintf(why, cap, "It needs its password. Start it in Disks first."); return -1; }
+        if (t->kind == TASK_IMAGE && !dk_rights()) { snprintf(why, cap, "It needs administrator rights. Start it in Disks first."); return -1; }
+        if (t->kind == TASK_IMAGE && !dk_list()) return 0;      /* later */
+        Off.last = t->last;
+        if (!run_begin(t, R_MAKE, NULL, false, why, cap)) return -1;
+    } else Off.last = R.phase == R_MAKE ? t->last : -1;      /* -1: its backup is made, only the old ones go */
+    snprintf(Off.id, sizeof Off.id, "%s", id);
+    R.flow = true;
+    R.off = false;
+    return 1;
+}
+int dk_backup_off_state(char *why, size_t cap) {
+    if (R.phase && !strcmp(R.id, Off.id)) return 0;
+    DiskTask *t = task_of(Off.id);
+    if (!t) { snprintf(why, cap, "The job isn't there any more."); return -1; }
+    if (t->last == Off.last) { snprintf(why, cap, "Another Conqueror window does backups. Try again."); return -1; }
+    if (t->result == TASK_GOOD) return 1;
+    snprintf(why, cap, "%s", t->note);
+    return -1;
+}
+void dk_backup_off_progress(char *out, size_t cap) {
+    out[0] = 0;
+    if (R.phase && R.i.files) {
+        char n[40];
+        disk_number_text(n, sizeof n, R.i.files);
+        snprintf(out, cap, "%s files so far.", n);
     }
 }
 
@@ -632,7 +682,7 @@ static bool field(const char *id, const char *name, char *buf, size_t cap, const
     return sent;
 }
 static const char *disk_chip(int i, char *b, size_t cap) { disk_title(&dk_list()->disks[i], b, cap); return b; }
-static const char *when_chip(int i, char *b, size_t cap) { static const char *const s[] = { "By hand", "Each day", "Each week", "Each month" }; (void)b; (void)cap; return s[i]; }
+static const char *when_chip(int i, char *b, size_t cap) { static const char *const s[] = { "By hand", "Each day", "Each week", "Each month", "Before turn-off" }; (void)b; (void)cap; return s[i]; }
 static const char *full_chip(int i, char *b, size_t cap) { static const char *const s[] = { "Each time", "After 4", "After 8", "After 30" }; (void)b; (void)cap; return s[i]; }
 static const char *part_chip(int i, char *b, size_t cap) { if (!i) return "Full disk"; disk_part_title(&dk_list()->disks[S.disk].parts[i - 1], b, cap); return b[0] ? b : "Partition"; }
 static const char *const day_name[] = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
@@ -689,7 +739,7 @@ static void edit_when(float w) {
     if (m >= 0) t->when = (TaskWhen)m;
     if (t->when == TASK_WEEKLY) bare_row(.gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "Days" })
         for (int i = 0; i < 7; i++) if (dk_chip(BARE_IDI("bk_day", (uint32_t)i), day_name[i], day_name[i], t->days >> ((i + 1) % 7) & 1, true, 0)) t->days ^= 1u << ((i + 1) % 7);
-    if (t->when != TASK_BY_HAND) bare_row(.gap = 16, .align = BARE_CENTER) {
+    if (t->when != TASK_BY_HAND && t->when != TASK_SHUTDOWN) bare_row(.gap = 16, .align = BARE_CENTER) {
         if (t->when == TASK_MONTHLY) number("bk_mday", "day", &t->day, 1, 28);
         number("bk_hour", "hour", &t->hour, 0, 23);
         int five = t->minute / 5;
@@ -699,7 +749,8 @@ static void edit_when(float w) {
     dk_check(BARE_ID("bk_connect"), "Also when its drive connects, once a day at most", &t->connect);
     char s[300];
     task_when_text(t, s, sizeof s);
-    if (t->when != TASK_BY_HAND || t->connect) { size_t n = strlen(s); snprintf(s + n, sizeof s - n, ". It runs while Conqueror is open. A backup that was missed starts the next time."); note(s); }
+    if (t->when == TASK_SHUTDOWN) note("It runs when you select Back up, then turn off. While Conqueror is open, the system also asks you before it turns off the PC.");
+    else if (t->when != TASK_BY_HAND || t->connect) { size_t n = strlen(s); snprintf(s + n, sizeof s - n, ". It runs while Conqueror is open. A backup that was missed starts the next time."); note(s); }
 }
 static void edit_body(float w, float most) {
     DiskTask *t = &S.t;
@@ -1245,6 +1296,10 @@ void dk_backup_page(float w) {
             snprintf(s, sizeof s, "This PC turns off in %d seconds.", left > 0 ? left : 0);
             if (dk_notice(BARE_ID("bk_off_n"), IC_WARN, L.warn, s, "Cancel")) T.off_at = 0;
         }
+        for (int i = 0; i < T.l.n; i++) if (T.l.v[i].when == TASK_SHUTDOWN) {
+            if (ui_button(BARE_ID("bk_off_go"), IC_CLOCK, "Back up, then turn off", true, false).clicked) ui_backup_shutdown(NULL);
+            break;
+        }
         if (!T.l.n) bare_column(.width = BARE_GROW, .pad = { 54, 20, 0, 20 }, .gap = 8, .align = BARE_CENTER) {
             ui_icon(IC_CLOCK, 34, L.faint);
             text("No backup jobs yet.", 15, L.text, true);
@@ -1291,7 +1346,12 @@ void dk_backup_frame(void) {
     }
     if (T.off_at > 0) {
         if (bare_time() < T.off_at) bare_wake_in(0.5f);
-        else { T.off_at = 0; if (!dk_sample() && !plat_power_off()) app_toast("Couldn't turn off this PC."); }
+        else {
+            const char *why = dk_off_blocked();
+            T.off_at = 0;
+            if (why) app_toast("%s", why);
+            else if (!dk_sample() && !plat_session_end(PLAT_END_OFF)) app_toast("Couldn't turn off this PC.");
+        }
     }
     if (R.phase || B.read || T.close) bare_wake_in(0.25f);
 }

@@ -19,6 +19,7 @@
 #include "ui_hashes.h"
 #include "ui_persona.h"
 #include "ui_storage.h"
+#include "ui_side.h"
 #include "ui_timeline.h"
 #include "ui_gitdiff.h"
 #include "ui_repos.h"
@@ -65,6 +66,10 @@ static const char *const fm_scopes[] = { "all", NULL };
 static const char *const term_choices[] = { "open", "close", NULL };
 static const char *const library_choices[] = { "films", "series", "music", NULL };
 static const char *const whoami_choices[] = { "scan", NULL };
+/* the keys of sidebar.c, and the widths of SideSize */
+static const char *const side_choices[] = { "recent", "pinned", "smart", "devices", "tools", "network", "bin", "clean", "downloads", "games", "library",
+                                            "coder", "vedit", "terminal", "storage", "diskmap", "duplicates", "rules", "seeds", NULL };
+static const char *const side_sizes[] = { "medium", "narrow", "wide", "extra-wide", NULL };
 static const char *const timeline_choices[] = { "open", "show", "hide", NULL };
 static const char *const portable_choices[] = { "on", "off", NULL };
 
@@ -352,6 +357,9 @@ static const CmdDef table[] = {
       IC_SEARCH, 0, { FOLDER_OPT("folder") }, 1 },
     { UC_CODER_WRAP, "coder", "wrap", "Word wrap", "Turns word wrap on or off.", "Alt+Z", IC_DOC, 0, { { 0 } }, 0 },
     { UC_CODER_MINIMAP, "coder", "minimap", "Minimap", "Shows or hides the minimap.", "", IC_VIEW, 0, { { 0 } }, 0 },
+    { UC_CODER_CHANGES, "coder", "changes", "Changed lines", "Shows or hides the marks on added and changed lines.", "", IC_VIEW, 0, { { 0 } }, 0 },
+    { UC_CODER_CHANGE, "coder", "next-change", "Next change", "Goes to the next added or changed line.", "Alt+F5", IC_LIST, 0, { { 0 } }, 0 },
+    { UC_CODER_CHANGE_BACK, "coder", "previous-change", "Previous change", "Goes to the added or changed line before this one.", "Alt+Shift+F5", IC_LIST, 0, { { 0 } }, 0 },
     { UC_CODER_HEX, "coder", "hex", "Hex view", "Shows the bytes of the file.", "", IC_DOC, 0, { { 0 } }, 0 },
     { UC_CODER_ENCODING, "coder", "encoding", "Save with encoding", "Sets the encoding that the next save uses.", "", IC_DOC, 0,
       { { "encoding", CMD_ARG_CHOICE, true, false, encoding_choices } }, 1 },
@@ -603,6 +611,16 @@ static const CmdDef table[] = {
       "Looks for the start files of new (UEFI) and old (BIOS) PCs on a disk or a stick.", "", IC_PLAY, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_PCSTART, "disks", "pcstart", "How this PC starts",
       "Shows and changes the start entries of the PC (UEFI), and makes new start files for Windows.", "", IC_PLAY, 0, { { 0 } }, 0 },
+    { UC_DISKS_NETBOOT, "disks", "netboot", "Start PCs over the network",
+      "Starts PCs on your network with the rescue system, and gives them a disk image.", "", IC_PLAY, 0, { { 0 } }, 0 },
+#if !defined(_WIN32) || defined(CONQUEROR_DEV_TOOLS)       /* only Linux has it. A build with sample data shows it for captures */
+    { UC_DISKS_VOLUMES, "disks", "volumes", "RAID and volumes",
+      "Shows and changes RAID, volume groups (LVM), Btrfs and ZFS drives, and drives in a folder.", "", IC_TILES, 0, { { 0 } }, 0 },
+#endif
+#ifdef _WIN32
+    { UC_DISKS_RESCUEMENU, "disks", "rescuemenu", "Rescue system on this PC",
+      "Puts the rescue system of a rescue stick into the start menu of this PC, or removes it.", "", IC_PLAY, 0, { { 0 } }, 0 },
+#endif
     { UC_DISKS_NEWPC, "disks", "newpc", "Windows for a new PC",
       "Prepares a restored or cloned Windows for a PC with other hardware: its standard disk drivers start, and drivers from a folder come in.", "", IC_DRIVE, 0, { { 0 } }, 0 },
     { UC_DISKS_PROGRAMS, "disks", "programs", "Programs that use a disk",
@@ -687,12 +705,24 @@ static const CmdDef table[] = {
       "Overwrites the free space of a drive, so that nobody can recover deleted files.", "", IC_DELETE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_STICK, "disks", "stick", "Start stick\xE2\x80\xA6",
       "Makes a stick that starts a PC from an ISO file or an image.", "", IC_DRIVE, 0, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_DISKS_STICKS, "disks", "multistick", "Stick with several systems\xE2\x80\xA6",
+      "Makes a stick that starts more than one system, from ISO files, with a menu.", "", IC_DRIVE, 0, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+#ifdef _WIN32
+    { UC_DISKS_USB_WINDOWS, "disks", "winusb", "Windows on a USB disk\xE2\x80\xA6",
+      "Puts Windows on a USB disk that starts on each PC, from an ISO file.", "", IC_DRIVE, 0, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+#endif
     { UC_DISKS_RECOVER, "disks", "recover", "Recover files\xE2\x80\xA6",
       "Looks for deleted and lost files on a disk and copies them to another one.", "", IC_SEARCH, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_RESCUE, "disks", "rescue", "Rescue a damaged disk\xE2\x80\xA6",
       "Copies all that a damaged disk can still read into an image.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_FIX, "disks", "fix", "Repair damage\xE2\x80\xA6",
       "Repairs a partition table, a boot sector or a file table from the copy on the same disk, and takes a repair back.", "", 0xE90F, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_BASIC, "disks", "basic", "Dynamic disk to basic disk",
+      "Makes a dynamic disk of Windows a basic disk. The files on its volumes stay.", "", IC_REFRESH, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_SPACES, "disks", "spaces", "Storage pools",
+      "Joins disks into a pool of Windows Storage Spaces, and takes care of its disks and spaces.", "", IC_TILES, 0, { { 0 } }, 0 },
+    { UC_DISKS_ISCSI, "disks", "iscsi", "Network disks (iSCSI)",
+      "Connects a disk of a server or a NAS in the network, and disconnects it.", "", IC_LINK, 0, { { 0 } }, 0 },
     { UC_DISKS_MOVE, "disks", "move", "Move a partition",
       "Moves a partition to the free space next to it.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_SPLIT, "disks", "split", "Split a partition",
@@ -725,6 +755,15 @@ static const CmdDef table[] = {
       "Shows the backup jobs of your files and disks, and gives back files from a backup.", "", 0xE823, 0, { { 0 } }, 0 },
     { UC_DISKS_RUN, "disks", "run", "Start a backup job",
       "Starts a backup job by its name, for example from a rule.", "", 0xE768, CMD_IN_RULES | CMD_NO_PALETTE, { { "name", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+
+    { UC_DISKS_SHUTDOWN, "disks", "shutdown", "Back up, then turn off",
+      "Runs the backups that are due before the PC turns off, then turns it off after a countdown. Or restart, or signout.", "", 0xE7E8, 0, { { "how", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+
+    { UC_DISKS_TRIAL, "disks", "trial", "Start a copy in a virtual PC\xE2\x80\xA6",
+      "Tries if a copied disk starts, in a virtual PC of VirtualBox. It only reads the disk.", "", 0xE7F4, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+
+    { UC_DISKS_REMOTE_IMAGE, "disks", "remoteimage", "Images on a remote location\xE2\x80\xA6",
+      "Copies an image to a server or another remote location, or gets one from there. Enter get to get one.", "", 0xE753, 0, { { "what", CMD_ARG_TEXT, true, false, NULL } }, 1 },
 
     /* copies with a check of each file (ui_copies.c) */
     { UC_DISKS_COPIES, "disks", "copies", "Copies with a check",
@@ -879,6 +918,17 @@ static const CmdDef table[] = {
     { UC_REPOS_REMOVE, "repos", "remove", "Remove from the list of repositories",
       "Removes the repository of this folder, or of the folder you name, from Home. Its files stay.", "", IC_CLOSE, 0,
       { FOLDER_OPT("folder") }, 1 },
+    /* the groups and tools of the sidebar (ui_side.c) */
+    { UC_SIDEBAR, "sidebar", NULL, "Sidebar settings", "Chooses the groups, the tools and the width of the sidebar.", "", IC_SIDEBAR, 0, { { 0 } }, 0 },
+    { UC_SIDEBAR_SHOW, "sidebar", "show", "Show in sidebar", "Brings back a group or a tool, for example :sidebar show games.", "", IC_ADD, 0,
+      { { "part", CMD_ARG_CHOICE, false, false, side_choices } }, 1 },
+    { UC_SIDEBAR_HIDE, "sidebar", "hide", "Hide from sidebar", "Hides a group or a tool. The feature stays.", "", IC_CLOSE, 0,
+      { { "part", CMD_ARG_CHOICE, false, false, side_choices } }, 1 },
+    { UC_SIDEBAR_SIZE, "sidebar", "size", "Sidebar width", "Sets the width: narrow, medium, wide or extra-wide.", "", IC_SIDEBAR, 0,
+      { { "width", CMD_ARG_CHOICE, false, false, side_sizes } }, 1 },
+    { UC_SIDEBAR_COLLAPSE, "sidebar", "collapse", "Collapse all sidebar groups", "Shows only the headers of the groups.", "", IC_CHEVRON_R, 0, { { 0 } }, 0 },
+    { UC_SIDEBAR_EXPAND, "sidebar", "expand", "Expand all sidebar groups", "Shows the rows of all groups.", "", IC_CHEVRON_D, 0, { { 0 } }, 0 },
+    { UC_SIDEBAR_RESET, "sidebar", "reset", "Show all of the sidebar", "Brings back every hidden group and tool.", "", IC_REFRESH, 0, { { 0 } }, 0 },
     /* the profiles (ui_profiles.c) */
     { UC_PROFILE, "profile", NULL, "Profiles", "Shows what Conqueror is set up for, in Settings.", "", IC_PERSON, 0, { { 0 } }, 0 },
     { UC_PROFILE_USE, "profile", "use", "Use profiles",
@@ -974,7 +1024,7 @@ bool ui_cmd_here(int id) {
 #else
     return id != UC_MORE && id != UC_PROMPT && id != UC_SHARE && id != UC_VERSIONS && id != UC_KEEP && id != UC_FREE &&
            id != UC_PLAYER_VLC && id != UC_DISKS_MOVE && id != UC_DISKS_SPLIT && id != UC_DISKS_MERGE && id != UC_DISKS_CLUSTER && id != UC_DISKS_CONVERT_FS &&
-           id != UC_DISKS_CONVERT && id != UC_DISKS_FOLDER && id != UC_DISKS_DEFRAG && id != UC_DISKS_CACHE && id != UC_DISKS_COMPRESS && id != UC_DISKS_KEEPS && id != UC_DISKS_DEVDRIVE;
+           id != UC_DISKS_CONVERT && id != UC_DISKS_SPACES && id != UC_DISKS_BASIC && id != UC_DISKS_FOLDER && id != UC_DISKS_DEFRAG && id != UC_DISKS_CACHE && id != UC_DISKS_COMPRESS && id != UC_DISKS_KEEPS && id != UC_DISKS_DEVDRIVE && id != UC_DISKS_NETBOOT;
 #endif
 }
 
@@ -1408,10 +1458,10 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_DISKS: case UC_DISKS_FORMAT: case UC_DISKS_RENAME: case UC_DISKS_LETTER: case UC_DISKS_NEW: case UC_DISKS_DELETE: case UC_DISKS_RESIZE:
     case UC_DISKS_SETUP: case UC_DISKS_SPACE: case UC_DISKS_CLONE: case UC_DISKS_CLONE_PART: case UC_DISKS_COMPARE: case UC_DISKS_IMAGE: case UC_DISKS_RESTORE: case UC_DISKS_HEALTH:
     case UC_DISKS_CONTINUE: case UC_DISKS_TOOLS: case UC_DISKS_FACTS: case UC_DISKS_TABLE: case UC_DISKS_BOOT: case UC_DISKS_SECTORS: case UC_DISKS_MAP:
-    case UC_DISKS_SECTOR: case UC_DISKS_STARTS: case UC_DISKS_PCSTART: case UC_DISKS_NEWPC: case UC_DISKS_POOLS: case UC_DISKS_PROGRAMS: case UC_DISKS_LARGEST: case UC_DISKS_CLEAN: case UC_DISKS_SCAN: case UC_DISKS_SPEED:
+    case UC_DISKS_SECTOR: case UC_DISKS_NEWPC: case UC_DISKS_RESCUEMENU: case UC_DISKS_VOLUMES: case UC_DISKS_STARTS: case UC_DISKS_PCSTART: case UC_DISKS_NETBOOT: case UC_DISKS_POOLS: case UC_DISKS_PROGRAMS: case UC_DISKS_LARGEST: case UC_DISKS_CLEAN: case UC_DISKS_SCAN: case UC_DISKS_SPEED:
     case UC_DISKS_VALUES: case UC_DISKS_SELFTEST: case UC_DISKS_CHECK: case UC_DISKS_EVENTS: case UC_DISKS_REPORT: case UC_DISKS_HISTORY: case UC_DISKS_LOG: case UC_DISKS_PLANNED:
     case UC_DISKS_TRIM: case UC_DISKS_STATE: case UC_DISKS_FOLDER: case UC_DISKS_LEVELS: case UC_DISKS_PARK: case UC_DISKS_DEFRAG: case UC_DISKS_CACHE: case UC_DISKS_COMPRESS: case UC_DISKS_KEEPS: case UC_DISKS_DEVDRIVE: case UC_DISKS_BITLOCKER: case UC_DISKS_FILES: case UC_DISKS_VALUES_EDIT: case UC_DISKS_SERIAL: case UC_DISKS_LOGICAL: case UC_DISKS_FAT32:
-    case UC_DISKS_WIPE_SPACE: case UC_DISKS_RECOVER: case UC_DISKS_RESCUE: case UC_DISKS_FIX: case UC_DISKS_ERASE: case UC_DISKS_CLEAR: case UC_DISKS_LAYOUT: case UC_DISKS_MOVE: case UC_DISKS_SPLIT: case UC_DISKS_MERGE: case UC_DISKS_REPAIR: case UC_DISKS_CLUSTER: case UC_DISKS_CONVERT_FS: case UC_DISKS_CONVERT: case UC_DISKS_COPIES: case UC_DISKS_IMAGES: case UC_DISKS_BACKUPS: {
+    case UC_DISKS_WIPE_SPACE: case UC_DISKS_BASIC: case UC_DISKS_SPACES: case UC_DISKS_ISCSI: case UC_DISKS_RECOVER: case UC_DISKS_RESCUE: case UC_DISKS_FIX: case UC_DISKS_ERASE: case UC_DISKS_CLEAR: case UC_DISKS_LAYOUT: case UC_DISKS_MOVE: case UC_DISKS_SPLIT: case UC_DISKS_MERGE: case UC_DISKS_REPAIR: case UC_DISKS_CLUSTER: case UC_DISKS_CONVERT_FS: case UC_DISKS_CONVERT: case UC_DISKS_COPIES: case UC_DISKS_IMAGES: case UC_DISKS_BACKUPS: case UC_DISKS_TRIAL: {
         char drive[ADDR_MAX * 3] = "";
         if (paths && n == 1) u8_from_w(drive, sizeof drive, paths[0], -1);
         else if (argc > 0) snprintf(drive, sizeof drive, "%s", argv[0]);
@@ -1419,6 +1469,8 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         break;
     }
     case UC_DISKS_RUN: ok = argc > 0 && ui_backup_run(argv[0]); break;
+    case UC_DISKS_REMOTE_IMAGE: ok = ui_disks_remote(t, argc > 0 ? argv[0] : NULL); break;
+    case UC_DISKS_SHUTDOWN: ok = ui_backup_shutdown(argc > 0 ? argv[0] : NULL); break;
     case UC_DISKS_GUIDE: ok = argc > 0 && ui_disks_guide(t, argv[0]); break;
     case UC_DISKS_COPY: case UC_DISKS_CARD: case UC_DISKS_MIRROR: {
         const wchar_t *one[1] = { folder };
@@ -1444,11 +1496,11 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         items_free(&it);
         break;
     case UC_DISKS_VDISK: ui_image_cmd(id, NULL); break;
-    case UC_DISKS_STICK: {
+    case UC_DISKS_STICK: case UC_DISKS_STICKS: case UC_DISKS_USB_WINDOWS: {
         wchar_t wf[ADDR_MAX];
         bool some = ((paths && n) || argc > 0) && one_folder(t, paths, n, argv, argc, wf);
         if (some && rpath_is_remote(wf)) { app_toast("Copy these files to this PC first."); ok = false; break; }
-        ok = ui_disks_stick(t, some ? wf : NULL);
+        ok = ui_disks_stick(id, t, some ? wf : NULL);
         break;
     }
     case UC_DISKS_IMAGE_OPEN: case UC_DISKS_ISO: {
@@ -1585,6 +1637,26 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         ok = ui_repos_show(t, name);
         break;
     }
+    case UC_SIDEBAR: ui_settings_open_sidebar(); break;
+    case UC_SIDEBAR_COLLAPSE: case UC_SIDEBAR_EXPAND: ui_side_open_all(id == UC_SIDEBAR_EXPAND); break;
+    case UC_SIDEBAR_RESET: side_show_all(); app_toast("The sidebar shows all groups and tools."); break;
+    case UC_SIDEBAR_SHOW: case UC_SIDEBAR_HIDE:
+        ok = false;
+        for (int p = 0; argc && p < SIDE_PARTS; p++) {
+            if (_stricmp(argv[0], side_part((SidePart)p)->key)) continue;
+            ok = true;
+            if (id == UC_SIDEBAR_HIDE) { ui_side_hide((SidePart)p, NULL); break; }
+            side_set((SidePart)p, true);
+            if (p >= SIDE_TOOL_FIRST) side_set(SIDE_TOOLS, true);
+            app_toast("\"%s\" is in the sidebar.", side_part((SidePart)p)->name);
+        }
+        if (!ok) ui_settings_open_sidebar();
+        break;
+    case UC_SIDEBAR_SIZE:
+        ok = false;
+        for (int s = 0; argc && s < SIDE_SIZES; s++) if (!_stricmp(argv[0], side_sizes[s])) { ui_side_size_set(s); ok = true; }
+        if (!ok) ui_settings_open_sidebar();
+        break;
     case UC_PROFILE: ui_settings_open_profiles(); break;
     case UC_PROFILE_USE: case UC_PROFILE_ADD: case UC_PROFILE_REMOVE: case UC_PROFILE_NONE: case UC_PROFILE_SETUP:
         ok = ui_profiles_run(id, argv, argc);
@@ -2188,6 +2260,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         break;
     case UC_CODER_SAVE: case UC_CODER_CLOSE: case UC_CODER_NEXT: case UC_CODER_PREVIOUS: case UC_CODER_FIND:
     case UC_CODER_REPLACE: case UC_CODER_GOTO: case UC_CODER_SYMBOL: case UC_CODER_WRAP:
+    case UC_CODER_CHANGES: case UC_CODER_CHANGE: case UC_CODER_CHANGE_BACK:
     case UC_CODER_MINIMAP: case UC_CODER_HEX: case UC_CODER_ENCODING: case UC_CODER_REOPEN: case UC_CODER_EOL:
     case UC_CODER_RELOAD: case UC_CODER_COMPARE:
         ok = ui_coder_run(id, argv, argc);

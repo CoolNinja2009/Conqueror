@@ -1,0 +1,67 @@
+#!/bin/sh
+# Drivers from the folder "drivers" of the rescue stick: Debian packages (.deb) and kernel modules (.ko). Nothing loads without a
+# "y" of the user. "fetch" and "load" need root rights, "ask" is the question. The test sets RESCUE_AS, RESCUE_RUN and RESCUE_CMDLINE.
+as=${RESCUE_AS-pkexec}
+run=${RESCUE_RUN:-/run/conqueror-rescue}
+copy=$run/drivers
+self=$(command -v "$0")
+
+# the files of the copy with names that are safe to show and to use
+files() {
+    for f in "$copy"/*.deb "$copy"/*.ko "$copy"/*.ko.xz "$copy"/*.ko.zst; do
+        [ -f "$f" ] || continue
+        case ${f##*/} in -*|*[!A-Za-z0-9._+~-]*) continue ;; esac
+        printf '%s\n' "$f"
+    done
+}
+
+case $1 in
+fetch)
+    # copies drivers/ of the stick to RAM and lets the stick go
+    part=
+    for o in $(cat "${RESCUE_CMDLINE:-/proc/cmdline}"); do case $o in cqr.part=*) part=${o#cqr.part=} ;; esac; done
+    case $part in ''|*[!A-Fa-f0-9-]*) exit 0 ;; esac
+    stick=${RESCUE_STICK:-/run/live/medium}
+    mounted=
+    if [ ! -d "$stick/live" ]; then
+        stick=$run/stick
+        mkdir -p "$stick"
+        mount -t vfat -o ro,nosuid,nodev "/dev/disk/by-partuuid/$part" "$stick" || exit 0
+        mounted=1
+    fi
+    if [ -d "$stick/drivers" ]; then
+        rm -rf "$copy"; mkdir -p "$copy"
+        cp "$stick"/drivers/* "$copy"/ 2> /dev/null
+    fi
+    [ -z "$mounted" ] || umount "$stick"
+    ;;
+load)
+    bad=0
+    debs=
+    for f in $(files); do case $f in *.deb) debs="$debs $f" ;; esac; done
+    # shellcheck disable=SC2086
+    [ -z "$debs" ] || dpkg -i $debs || bad=1
+    depmod -a 2> /dev/null
+    for f in $(files); do case $f in *.ko|*.ko.*) insmod "$f" || { echo "${f##*/} did not load. Secure Boot refuses a module without a signature."; bad=1; } ;; esac; done
+    udevadm trigger
+    exit $bad
+    ;;
+ask)
+    [ -n "$(files)" ] || exit 0
+    printf '\nThe stick has these drivers:\n\n'
+    files | sed 's|.*/|  |'
+    printf '\nA driver gets full control of the PC. Load only drivers that you trust.\nLoad them? Type y and press Enter (only Enter: no): '
+    read -r a || exit 0
+    [ "$a" = y ] || exit 0
+    if $as "$self" load; then echo "The drivers are loaded."; else echo "Not all drivers loaded."; fi
+    printf 'Press Enter to continue: '
+    read -r a
+    ;;
+*)
+    # once for each start of the system
+    [ -e "$run/drivers-asked" ] && exit 0
+    : > "$run/drivers-asked"
+    $as "$self" fetch
+    [ -z "$(files)" ] || foot --maximized --title="Drivers" "$self" ask
+    ;;
+esac

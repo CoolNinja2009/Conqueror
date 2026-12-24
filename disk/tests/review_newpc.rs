@@ -343,3 +343,27 @@ fn a_hibernation_file_that_can_not_be_read_does_not_count_as_awake() {
     held.unlock().unwrap();
     assert_ne!(plan["can_apply"], true, "{plan}");
 }
+
+#[test]
+fn a_take_back_puts_only_the_proven_copy_back() {
+    let (f, pc, mut r, hive) = setup("back");
+    let old = fs::read(&hive).unwrap();
+    assert_eq!(pc.apply(r.clone())["event"], "done");
+    let new = fs::read(&hive).unwrap();
+    r["restore"] = json!(true);
+    let undo = f.0.join("SYSTEM.saved");
+    // a copy without its end: Windows would not start with it
+    fs::write(&undo, &old[..old.len() / 2]).unwrap();
+    let done = pc.apply(r.clone());
+    assert_eq!(refused(&done), ["copy"], "{done}");
+    // the copy is another one after the plan
+    fs::write(&undo, &old).unwrap();
+    let plan = pc.send(&mut r, "plan");
+    r["plan"] = plan["plan"].clone();
+    fs::write(&undo, &new).unwrap();
+    assert_eq!(pc.send(&mut r, "apply")["code"], "changed");
+    assert!(fs::read(&hive).unwrap() == new);
+    fs::write(&undo, &old).unwrap();
+    assert_eq!(pc.send(&mut r, "apply")["event"], "done");
+    assert!(fs::read(&hive).unwrap() == old);
+}

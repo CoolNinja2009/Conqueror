@@ -188,13 +188,26 @@ void dk_edit_body(WriteAsk *a, float w) {
     }
 }
 
+static const struct { int cmd; uint32_t glyph; const char *name, *line; } own[] = {      /* these have a sheet of their own, and not the one of ui_clone.c, or they are repairs */
+    { UC_DISKS_BASIC, IC_REFRESH, "Dynamic to basic", "The files stay" },
+    { UC_DISKS_SPACES, IC_TILES, "Storage pools", "Some disks as one" },
+    { UC_DISKS_ISCSI, IC_LINK, "Network disks", "iSCSI of a server or a NAS" },
+};
 void dk_change_tiles(float w, int cols) {
     const DiskInfo *d = dk_disk();
-    int more = dk_more_tiles(), all = more + countof(cmds);
+    int mine[countof(own)], n_mine = 0;
+    for (int i = 0; i < countof(own); i++) if (ui_cmd_here(own[i].cmd)) mine[n_mine++] = i;
+    int more = dk_more_tiles(), old = more + countof(cmds), all = old + n_mine;
     for (int i = 0; i < all;) bare_row(.width = BARE_GROW, .gap = 8) for (int k = 0; k < cols && i < all; k++, i++) {
         if (i < more) { dk_more_tile_run(i, w); continue; }
+        char why[300] = "";
+        if (i >= old) {
+            int k2 = mine[i - old];
+            if (own[k2].cmd == UC_DISKS_BASIC && !disk_is_dynamic(d)) snprintf(why, sizeof why, "%s", d ? "This isn't a dynamic disk of Windows." : "Select a disk first.");
+            if (dk_tile(BARE_IDI("de_own", (uint32_t)k2), own[k2].glyph, own[k2].name, own[k2].line, why, !dk_write_rights(), w)) ui_cmd(own[k2].cmd, active_tab());
+            continue;
+        }
         int n = i - more;
-        char why[300];
         dk_edit_can(cmds[n].cmd, d, dk_part(), why, sizeof why);
         if (dk_tile(BARE_IDI("de_tile", (uint32_t)n), cmds[n].glyph, cmds[n].name, cmds[n].line, why, !dk_write_rights(), w)) ui_cmd(cmds[n].cmd, active_tab());
     }

@@ -1,6 +1,7 @@
 # The container that builds the Conqueror .deb for the rescue stick. It uses only the Debian archive. Rust comes from <parent>/tools/rust
 # (packaging/linux/rust.sh makes it, or it is a copy of an earlier one). See make-deb.sh.
-FROM docker.io/library/debian:trixie-slim
+ARG BASE=docker.io/library/debian:trixie-slim
+FROM ${BASE}
 ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates cmake build-essential ninja-build git python3 \
     pkg-config patchelf file zstd xz-utils bzip2 unzip dpkg-dev \

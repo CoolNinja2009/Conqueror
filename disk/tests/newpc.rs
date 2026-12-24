@@ -416,3 +416,121 @@ fn what_is_refused() {
         assert_eq!(pc.send(&mut bad, "plan")["code"], "protocol", "{key}");
     }
 }
+
+// ---- the logs of a hive ----------------------------------------------------------------------------------
+
+/// The hash of the log entries of Windows (Marvin32).
+fn marvin(data: &[u8]) -> u64 {
+    fn mix(l: &mut u32, h: &mut u32) {
+        *h ^= *l;
+        *l = l.rotate_left(20).wrapping_add(*h);
+        *h = h.rotate_left(9) ^ *l;
+        *l = l.rotate_left(27).wrapping_add(*h);
+        *h = h.rotate_left(19);
+    }
+    let seed = 0x82EF_4D88_7A4E_55C5u64;
+    let (mut l, mut h) = (seed as u32, (seed >> 32) as u32);
+    let mut words = data.chunks_exact(4);
+    for w in &mut words {
+        l = l.wrapping_add(u32::from_le_bytes(w.try_into().unwrap()));
+        mix(&mut l, &mut h);
+    }
+    let mut last = 0x80u32;
+    for b in words.remainder().iter().rev() {
+        last = (last << 8) | u32::from(*b);
+    }
+    l = l.wrapping_add(last);
+    mix(&mut l, &mut h);
+    mix(&mut l, &mut h);
+    (u64::from(h) << 32) | u64::from(l)
+}
+
+fn put32(d: &mut [u8], at: usize, v: u32) {
+    d[at..at + 4].copy_from_slice(&v.to_le_bytes());
+}
+
+/// From a clean hive and the same hive with later changes: the dirty primary file, and the log that holds the changes, as Windows 8.1 and
+/// later write them.
+fn dirty(old: &[u8], new: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let seq = u32::from_le_bytes(old[8..12].try_into().unwrap());
+    let bins = u32::from_le_bytes(new[40..44].try_into().unwrap()) as usize;
+    // the log ends on a full sector of 4096 bytes: Windows does not take another length
+    let size = (512 + 48 + bins).div_ceil(4096) * 4096 - 512;
+    let mut entry = vec![0u8; size];
+    entry[..4].copy_from_slice(b"HvLE");
+    put32(&mut entry, 4, size as u32);
+    put32(&mut entry, 12, seq);
+    put32(&mut entry, 16, bins as u32);
+    put32(&mut entry, 20, 1);
+    put32(&mut entry, 40, 0);
+    put32(&mut entry, 44, bins as u32);
+    entry[48..48 + bins].copy_from_slice(&new[4096..4096 + bins]);
+    let one = marvin(&entry[40..]);
+    entry[24..32].copy_from_slice(&one.to_le_bytes());
+    let two = marvin(&entry[..32]);
+    entry[32..40].copy_from_slice(&two.to_le_bytes());
+    let mut log = new[..512].to_vec();
+    put32(&mut log, 4, seq);
+    put32(&mut log, 8, seq);
+    put32(&mut log, 28, 6);
+    let sum = hive::checksum(&log);
+    put32(&mut log, 508, sum);
+    log.extend_from_slice(&entry);
+    let mut primary = old.to_vec();
+    put32(&mut primary, 4, seq.wrapping_add(1));
+    let sum = hive::checksum(&primary);
+    put32(&mut primary, 508, sum);
+    (primary, log)
+}
+
+#[test]
+fn a_dirty_hive_is_refused_and_an_old_log_never_applies_to_the_changed_hive() {
+    let f = Folder::new("dirty");
+    let (f2, pc, mut request, hive_at) = setup("dirtyjob");
+    let clean = fs::read(&hive_at).unwrap();
+    let later = f.0.join("later");
+    fs::write(&later, &clean).unwrap();
+    Reg::load(&later).unwrap().make("ControlSet001\\Services\\other0007").dword("Start", 77);
+    let (primary, log) = dirty(&clean, &fs::read(&later).unwrap());
+    // the hive that Windows makes from a hive with this log next to it
+    let with_log = |hive: &[u8], name: &str| {
+        let dir = f.0.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("SYSTEM"), hive).unwrap();
+        fs::write(dir.join("SYSTEM.LOG1"), &log).unwrap();
+        Reg::load(&dir.join("SYSTEM")).unwrap()
+    };
+    // the log is a real one: Windows takes the change from it, and only for the dirty hive
+    let r = with_log(&primary, "replay");
+    assert_eq!(r.get("ControlSet001\\Services\\other0007", "Start"), Some(77), "Windows didn't replay the log");
+    drop(r);
+    let r = with_log(&clean, "ignored");
+    assert_eq!(r.get("ControlSet001\\Services\\other0007", "Start"), Some(3));
+    drop(r);
+
+    let config = hive_at.parent().unwrap().to_path_buf();
+    fs::write(&hive_at, &primary).unwrap();
+    fs::write(config.join("SYSTEM.LOG1"), &log).unwrap();
+    fs::create_dir_all(f2.0.join("work")).unwrap();
+    request["work"] = json!(f2.file("work"));
+    assert_eq!(refused(&pc.send(&mut request.clone(), "plan")), ["dirty"]);
+    assert!(fs::read(&hive_at).unwrap() == primary && fs::read(config.join("SYSTEM.LOG1")).unwrap() == log);
+
+    // a clean hive with that log
+    fs::write(&hive_at, &clean).unwrap();
+    let undo = f2.file("SYSTEM.saved");
+    let done = pc.apply(request.clone());
+    assert_eq!(done["event"], "done", "{done}");
+    let written = fs::read(&hive_at).unwrap();
+    assert_eq!(fs::read(config.join("SYSTEM.LOG1")).unwrap().len(), 0);
+    // the old log next to the new hive changes nothing: a stop before the log is empty is safe
+    let r = with_log(&written, "stopped");
+    assert_eq!(r.get("ControlSet001\\Services\\stornvme", "Start"), Some(0));
+    assert_eq!(r.get("ControlSet001\\Services\\other0007", "Start"), Some(3));
+    drop(r);
+    assert!(fs::read(&undo).unwrap() == clean && fs::read(format!("{undo}.LOG1")).unwrap() == log);
+    request["restore"] = json!(true);
+    let done = pc.apply(request);
+    assert_eq!(done["event"], "done", "{done}");
+    assert!(fs::read(&hive_at).unwrap() == clean && fs::read(config.join("SYSTEM.LOG1")).unwrap() == log);
+}

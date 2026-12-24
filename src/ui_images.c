@@ -50,6 +50,7 @@ typedef struct Job {
     bool disk;                 /* the files come from a partition, not from an image */
     double started;
     DkImageDone done; void *ctx;       /* a backup job waits for the end */
+    bool far;                          /* then it goes to a remote location */
 } Job;
 
 typedef struct File { char *name; uint64_t size; int64_t time; char kind, change; bool on; } File;      /* change: a place in changes[] */
@@ -77,6 +78,7 @@ static struct {
     ImageFormat format;
     bool fixed, disc;
     TrialAsk trial; int memory;       /* memory: a place in trial_gb[] */
+    bool far;                          /* a new image: then copy it to a remote location */
 } S;
 static struct {
     Job job[JOBS];
@@ -307,6 +309,7 @@ static void read_step(void) {
 
 static void page_show(void) { if (ui_disks_shown()) dk_page(DK_IMAGES); else ui_cmd(UC_DISKS_IMAGES, active_tab()); }
 
+void dk_image_show(const char *path) { image_show(path); page_show(); }
 static Job *job_new(Work w, const char *title, const char *file) {
     if (C.n == JOBS) { app_toast("%d jobs are running. Wait until one finishes.", JOBS); return NULL; }
     Job *j = &C.job[C.n++];
@@ -387,6 +390,7 @@ static void make_start(void) {
     j->ask = malloc(sizeof *j->ask);
     if (!j->ask) { job_free(j); return; }
     *j->ask = S.a;
+    j->far = S.far && (S.a.format != IMAGE_CQ || S.a.parts == IMAGE_ONE);
     memset(&S.a, 0, sizeof S.a);
     if (!dk_sample() && snapshots(j->ask, args, sizeof args, &j->volumes)) j->shadow = disk_read_start("shadow", NULL, NULL, args, true, plat_ui_owner(), app_wake);
     if (!j->shadow && !make_begin(j)) { job_free(j); app_toast("Couldn't start. Try again."); }
@@ -407,9 +411,10 @@ static void task_end_say(Job *j, bool good, const char *code, const char *say, c
     done(ctx, good, c, t, o);
     disk_read_free(r);                 /* o is a part of it */
 }
+static Job *task_job(void);
 bool dk_image_task(const ImageAsk *a, DkImageDone done, void *ctx) {
     char file[2300], title[260], args[400];
-    if (!image_ask_target(a, file, sizeof file)) return false;
+    if (task_job() || !image_ask_target(a, file, sizeof file)) return false;     /* one at a time: its progress and its stop */
     snprintf(title, sizeof title, "%.200s%s", a->name, image_format_end[a->format]);
     Job *j = job_new(W_MAKE, title, file);
     if (!j) return false;
@@ -495,6 +500,7 @@ static void job_end(Job *j) {
         task_end_say(j, good, j->i.state == DISK_READ_FAILED ? j->i.code : j->i.state == DISK_READ_STOPPED ? "stopped" : "", t, j->i.state == DISK_READ_DONE ? o : NULL);
         return;
     }
+    if (j->far && j->i.state == DISK_READ_DONE && good) dk_remote_show(j->file);
     if (S.kind == K_IMAGE && !strcmp(S.path, j->file)) {
         snprintf(S.result, sizeof S.result, "%s", t);
         S.good = good;
@@ -716,6 +722,7 @@ static void make_body(float w, float most) {
                 if (m >= 0) a->parts = (ImageParts)m;
             }
             bare_column(.width = BARE_GROW, .gap = 2) {
+                if (a->format != IMAGE_CQ || a->parts == IMAGE_ONE) dk_check(BARE_ID("im_far"), "Then copy it to a remote location", &S.far);
                 bool check = !a->no_check;
                 dk_check(BARE_ID("im_check"), "Read the image again and check it at the end", &check);
                 a->no_check = !check;
@@ -1111,6 +1118,13 @@ static void trial_go(void) {
     sheet_close();
     page_show();
 }
+bool dk_image_trial(const TrialAsk *a, char *why, size_t cap) {
+    if (C.trial || trial_left()) { snprintf(why, cap, "A virtual PC of an earlier trial is still there. Turn it off first."); return false; }
+    C.trial = trial_start(a, app_wake);
+    if (!C.trial) snprintf(why, cap, "Couldn't start the virtual PC.");
+    return C.trial != NULL;
+}
+bool dk_image_trial_runs(void) { return C.trial != NULL; }
 static void trial_step(void) {
     if (!C.trial_seen) {             /* a virtual PC that was there when Conqueror closed */
         C.trial_seen = true;
@@ -1262,7 +1276,7 @@ void dk_images_page(float w) {
     recent_load();
     bare_column(.id = BARE_ID("im_page"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .pad = { 6, side, 14, side }, .gap = 10) {
         static const struct { uint32_t glyph; const char *name; int cmd; } b[] = {
-            { IC_ARCHIVE, "New image", UC_DISKS_IMAGE }, { IC_OPEN, "Open image", UC_DISKS_IMAGE_OPEN }, { IC_DRIVE, "New virtual disk", UC_DISKS_VDISK }, { IC_FOLDER, "ISO from a folder", UC_DISKS_ISO } };
+            { IC_ARCHIVE, "New image", UC_DISKS_IMAGE }, { IC_OPEN, "Open image", UC_DISKS_IMAGE_OPEN }, { IC_DRIVE, "New virtual disk", UC_DISKS_VDISK }, { IC_FOLDER, "ISO from a folder", UC_DISKS_ISO }, { IC_OPEN, "Remote location", UC_DISKS_REMOTE_IMAGE } };
         for (int i = 0; i < countof(b);) bare_row(.width = BARE_GROW, .gap = 8) for (float x = 0; i < countof(b); i++) {
             float bw = bare_text_width(b[i].name, &(BareTextStyle){ .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD }) + 62;
             if (x > 0 && x + bw > w - 2 * side) break;

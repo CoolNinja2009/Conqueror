@@ -278,6 +278,11 @@ The group "Erase and start" on the page Tools has two tiles. The sheets have the
 - **Answers for Windows Setup** (feature 269): "Answer some questions of Windows Setup", then "Use an account on the PC, not a Microsoft account", "Turn off the optional data for Microsoft" and "Let Windows 11 install on a PC
   without TPM 2.0 or Secure Boot". The file never chooses a disk and never accepts the license terms. It has no password.
 - **Start stick.** Only USB and removable disks show until "Show all disks". The right-click menu of an ISO or IMG file has "Make a start stick…".
+- **Stick with several systems** (`:disks multistick`). "Add the ISO files of Windows and Linux. The stick shows a menu with all of them." Each file has a row with its name, its size, Remove, and for Ubuntu and
+  Debian "Space that keeps your files and settings": None, 4 GB, 8 GB, 16 GB, 32 GB. A file that can't go to the stick shows the reason in its row, for example "A stick can have only one Windows".
+  Without a menu: "Each system starts from the start menu of the PC." The end: "The stick is ready and checked. To start from it, open the boot menu of the PC, then choose a system."
+- **Windows on a USB disk** (`:disks winusb`, only on Windows). File, Edition, USB disk. "This Windows starts from the disk on each PC with UEFI. It doesn't open the disks in the PC, so your files there stay as
+  they are." "Use an SSD in a USB case. Windows is very slow on a usual stick. Windows needs a license on each PC." The run shows a percentage. Don't use the name "Windows To Go".
 
 ## Recover
 
@@ -405,6 +410,92 @@ computers must turn it on.
 
 A message has the name of a backup job and no other detail of the job: no path, serial number or error.
 
+## Back up, then turn off
+
+Command `:disks shutdown [off|restart|signout]`. Button on the page Backup: `Back up, then turn off`. The schedule of a job: `Before turn-off`, in words `Before you turn off the PC`.
+
+- Title: `Back up, then turn off` · `Back up, then restart` · `Back up, then sign out`.
+- Run: `Backing up {name} ({n} of {m})…` · button `Don't turn off` (`Don't restart`, `Don't sign out`).
+- Countdown: `This PC turns off in {n} seconds.` · `This PC restarts in {n} seconds.` · `Conqueror signs you out in {n} seconds.`
+- A job that isn't good: `The PC stays on.` and `{name}: {reason}`.
+- A change of a disk or a copy in work keeps the PC on: `A change of a disk is in work, so the PC stays on.` · `A copy is in work, so the PC stays on.` On the screen of the system: `A change of a disk is in work. Turn off this PC after it ends, or you can lose files. Select Cancel.`
+- After a try to turn off: `You started to turn off this PC. A backup needs to run first.` Buttons: `Not now` · `Back up, then turn off`.
+- On the screen of the system: `A backup runs before this PC turns off. Select Cancel. Then select Back up, then turn off in Conqueror.`
+
+## Images on a remote location
+
+Command `:disks remoteimage`. Button on the page Images: `Remote location`. In the sheet of a new image: `Then copy it to a remote location`.
+
+- Titles: `Copy an image to a remote location` · `Get an image from a remote location`.
+- Fields: `Image` · `Remote folder` · `Save to`. Check box: `Remove the image from this PC after the copy is checked`. Buttons: `Copy` · `Show images` · `Stop` · `Hide`.
+- End: `The image is at the location, and all parts are right.` · `The image is on this PC: {path}` · `Stopped. Copy it again to go on where it was.`
+- `Open this location in a tab first and sign in. Then try again.` · `Another image with this name is at the location. Choose another folder.`
+
+## Start the copy in a virtual PC
+
+Command `:disks trial`. Tile on the page Tools: `Try a copy`, `Does a copied disk start?`. After a clone: `Try it in a virtual PC…`.
+
+- Title: `Start the copy in a virtual PC`. Fields: `Disk with the copy` · `Folder for the temporary file`. Buttons: `Make the file and start` · `Stop` · `Hide`.
+- `It needs up to {size}. The folder has {size} free.` · `The folder is on the disk with the copy. Choose a folder on another disk.` · `This PC runs from this disk. Choose the disk with the copy.` · `This needs VirtualBox, and it isn't on this PC.`
+## RAID and volumes (Linux)
+
+Tile in "Erase and start": `RAID and volumes`, `RAID, LVM, Btrfs, ZFS, folders`. Command: `:disks volumes`. The sheet is `src/ui_disks_pools.c`, and most texts are in `src/disk_pools.c`.
+The words: a "RAID" (not "array"), a "volume group" or "group", a "volume", a "snapshot", a "subvolume". A disk in a RAID "fails", and the RAID "copies data" to a new disk. A scrub is "Check all data".
+
+- First: `Here you see the RAIDs, volume groups, Btrfs drives and ZFS pools of this PC, and you can make and change them.`
+- Empty: `This PC has no RAID and no volume group. A RAID with copies keeps your files when one disk fails. A volume group makes one large space of more than one disk.`
+- Headings: `RAID` · `Volume groups (LVM)` · `Btrfs drives` · `ZFS pools` · `Drives in a folder`
+- Buttons below the list: `New RAID…` · `New volume group…` · `Open a drive in a folder…`
+- Actions: `Add a disk…` · `Mark as failed` · `Remove disk` · `New volume…` · `Make larger…` · `Make smaller…` · `New snapshot…` · `Go back to it` · `New subvolume…` · `Check all data` · `Stop the check` · `Balance…` · `Open in a folder…` · `Remove from the folder`
+- The reason why an action isn't possible is one line below the buttons, for example `The RAID needs this disk.` · `Wait until the copy is complete.` · `Only ext4 can get smaller.` · `Remove its snapshots first.`
+- The kinds of a RAID: `Each disk has all files. One good disk is enough.` · `One disk can fail. It needs three disks or more, and the space of one disk is for safety.` · `Fast, with the space of all disks, but one failed disk destroys all files.`
+- Loss of files: `All files on these disks go away: {disk}, {disk}.` The user enters the end of the serial number of each disk, or the name of the volume (`Enter {name} to confirm.`).
+- Go back to a snapshot: `The volume goes back to the state of this snapshot. All that changed after it goes away, and the snapshot too.`
+- After an error: `{reason} Nothing changed.` or `{reason} A part of the work is done. Look at the list to see the state now.`
+## Rescue system on this PC
+
+The code is `src/ui_disks_bootmenu.c`. The texts of the checks come from `disk/src/write/rescue_menu.rs`.
+
+| Use | Not | Meaning |
+| --- | --- | --- |
+| rescue system | live system, recovery environment | The small system of the rescue stick |
+| rescue stick | recovery drive, boot stick | A USB stick with the rescue system |
+| start menu (of the PC) | boot menu | The list of systems that the PC can start |
+| partition CQRESCUE | rescue partition | The FAT32 partition of the PC that gets the system |
+
+| Where | Text |
+| --- | --- |
+| Command and title | `Rescue system on this PC` · tile: `Rescue on this PC`, `In the start menu, without a stick` |
+| Buttons | `Select drive…` · `Continue` · `Add` · `Remove` · `Remove from this PC` · `Done` |
+| Check box | `Start it one time at the next restart` |
+| BitLocker, in the first step | `Does drive C: have BitLocker? Keep its recovery key at hand. The rescue system needs it to open C:, and Windows can ask for it after a change of the start menu.` |
+| Name of the start entry | `Conqueror rescue` |
+## Dynamic disks
+
+Tile in "Change" (Windows): `Dynamic to basic`, `The files stay`. The command is `:disks basic`. Without a dynamic disk: `This isn't a dynamic disk of Windows.`
+"Basic" and "dynamic" are the words of Windows Disk Management, so the user can compare them.
+
+## Storage pools
+
+Tile in "Change" (Windows): `Storage pools`, `Some disks as one`. The command is `:disks spaces`. Terms: a `pool` has disks, a `space` is in a pool.
+
+- No pool: `This PC has no storage pool. A pool joins two or more disks. A space in it is a disk for your files, and it can keep each file on two disks.`
+- The kinds: `Simple` · `Mirror` · `Parity`. The state: `OK` · `Needs a repair` · `Damaged` · `Not connected` · `Retired`.
+- The buttons: `New pool…` · `New space…` · `Add disk…` · `Retire…` · `Use again…` · `Remove…` · `Repair…` · `Delete…`.
+- A loss: `Windows erases {disk} and {disk}.` with the end of the serial number of the first disk as the word. A list that is too long becomes `Windows erases these {n} disks.`, and the rows below it name each disk. `All files in the space {name} go away.` with the name of the space as the word.
+- Retire: `Windows writes nothing new to {disk}. Repair the spaces after this, and Windows moves the data to the other disks. Keep the disk connected until that ends. Then you can remove it.`
+- A pool with a space of the running Windows has `Windows uses it` in its line, and its buttons are off. The helper says: `Windows uses a space of this pool, so Conqueror doesn't change the pool.`
+- The warnings: `A simple space keeps no second copy. When one disk of the pool fails, all its files are lost.` · `The other disks have too little room for the data of this disk. Add a disk to the pool first.`
+
+## Network disks
+
+Tile in "Change": `Network disks`, `iSCSI of a server or a NAS`. The command is `:disks iscsi`. The sheet has the title `Network disks (iSCSI)`. The word `target` is not in the texts: a user sees a disk of a server.
+
+- The buttons: `Search` · `Connect…` · `Disconnect…` · `Remove from the list`.
+- Connect: `Connect it at each start of the PC` · `The server asks for a password (CHAP)` · `Connect a disk to only one PC at a time. Two PCs that write to one disk damage its files.`
+- With both: `The system keeps this password, so it can connect the disk at each start. Conqueror doesn't save it.`
+- Disconnect: `Close the files on {disk} first. A file that an app writes now can be damaged.` · `The files stay on the server. The disk doesn't connect at the next start.`
+- The errors: `The server didn't answer. Check the address, and that the server is on.` · `The server didn't accept the sign-in. Check the name and the password.` · `The password needs 12 to 16 letters, digits or signs.` · `An app uses a file on this disk. Close it, then try again.` · `Install open-iscsi to use network disks.` (Linux)
 ## Windows for a new PC (`ui_disks_newpc.c`)
 
 | Term | Meaning |
@@ -413,4 +504,4 @@ A message has the name of a backup job and no other detail of the job: no path, 
 | standard disk drivers | The drivers of Windows for NVMe, SATA and IDE disks |
 | old registry | The copy of the SYSTEM registry file from before the change |
 
-Buttons: "Prepare Windows" starts the change. "For a new PC" at the end of a restore opens the tool.
+Buttons: "Prepare Windows" starts the change. "Take back" at the end puts the old registry back. "For a new PC" at the end of a restore opens the tool.

@@ -45,6 +45,7 @@ silent use and signatures.
 
 - Tabs that you drag between windows, split view, Back, Forward, Up, and the session from the last run.
 - Pinned folders, a folder tree, recent folders, This PC and saved folder views.
+- Sidebar: groups that you can collapse, move and hide, with a row for each tool. *Settings > Sidebar* brings them back.
 - Details, List, Content and thumbnail layouts, Group by, a column chooser and a Details pane.
 - A preview pane (Alt+P). Document previews need Windows x64.
 - Quick look (Space) for pictures, PDF and Office files, fonts, audio, archives and text. It includes a metadata
@@ -86,6 +87,7 @@ silent use and signatures.
   a game by hand. Covers come from the Steam store, and a switch in Settings stops that.
 - A video editor (`:edit`) that uses `ffmpeg.exe` and `ffprobe.exe`. The build includes them.
 - A code editor (`:coder`) with syntax colours, find and replace in folders, a diff, a hex view and safe saves.
+- The code editor and the preview have marks on the lines that are different from the last commit, also in the minimap.
 
 ### Storage graph
 
@@ -193,7 +195,7 @@ Differences from Windows:
 - Windows shares (`smb://`) and phones through MTP: mount them with the system. Then they are in the sidebar. SFTP, FTP, WebDAV, S3 and
   ADB are the same as on Windows.
 - A hidden item has a dot before its name. A delete goes to the trash of the desktop.
-- The disk manager does not move partitions. RAID, LVM, a btrfs with more than one disk and a locked LUKS are only for reading.
+- The disk manager does not move partitions. Its bar shows the disks of a RAID, an LVM group and a btrfs with more than one disk only for reading. "RAID and volumes" (`:disks volumes`) changes them, with `mdadm`, `lvm2`, `btrfs-progs` or the ZFS tools.
   Linux possibly cannot mount an NTFS partition after a new size, until Windows examined it at its next start.
 - Orca and other screen readers read the window through AT-SPI.
 

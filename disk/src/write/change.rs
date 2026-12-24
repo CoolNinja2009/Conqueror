@@ -472,6 +472,9 @@ fn make(sys: &dyn Sys, req: &Request, c: &Change) -> Result<Plan, Fail> {
             if let Some(text) = repair::refuse_file(r, sys, &d.path) {
                 plan.check(i, "undo", "fail", text, "Choose another place.");
             }
+            if let Some(text) = repair::refuse_mounted(&made, &f).filter(|_| !refused) {
+                plan.check(i, "online", "fail", text, "Take the disk offline first. In Windows: Disk Management, right-click the disk, Offline.");
+            }
         }
         for (id, text) in &made.notes {
             plan.check(i, id, "warn", text.clone(), "");
@@ -598,6 +601,9 @@ pub fn opened(sys: &dyn Sys, d: &DiskReq, c: &Change, spot: &Spot) -> Result<(Ar
     plan::known(&facts, &d.expect)?;
     if facts.twin || facts.system && !matches!(c.work, Work::Edit(_)) {
         return Err(Fail::new("identity", "The target changed while the job started."));
+    }
+    if let Some(text) = repair::refuse_mounted(&spot.made, &facts).filter(|_| matches!(c.work, Work::Repair(_))) {
+        return Err(Fail::check("online", text));
     }
     let fence = Arc::new(Fence::new(dev, spot.ranges.clone()));
     fence.lock(&if c.whole() { vec![(0, fence.size())] } else { spot.made.locks.clone() })?;
