@@ -380,7 +380,9 @@ These are claude's decisions. The owner can change them.
 
 ## 13. What is different from this design (2026-12-22)
 
-- `GetOpenFileName` and `GetSaveFileName` do not go through the registered classes. Those apps keep the Windows dialog, and Ctrl+G helps there.
+- `GetOpenFileName` and `GetSaveFileName` do not go through the registered classes. Since 2026-12-24, the background helper catches these dialogs,
+  and each other Windows dialog that the DLL does not get (decision of the owner: the setting is for all dialogs). It does not put code into the
+  app, as the non-goals say. See "Two ways, one setting" in `docs/notes/file-dialogs.md`.
 - A cold picker is ready in 0.4 to 1.3 seconds. The 300 ms of section 11 needs a warm picker, which is not made.
 - Office, packaged apps, Chrome, Electron and Qt are not tested. Narrator with the picker is not tested.
 - The macOS panel is not made. It needs a Mac for the tests.

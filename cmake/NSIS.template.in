@@ -520,7 +520,7 @@ Section "-Folders off"
   ${EndIf}
 SectionEnd
 
-; The helper starts when one of its options is on (the Explorer watch, the tray icon or the folder jump), else it
+; The helper starts when one of its options is on (the Explorer watch, the file dialogs, the tray icon or the folder jump), else it
 ; stops at once. Before an update, SecApp stopped it.
 Section "-Start the helper"
   Exec '"$INSTDIR\ConquerorOpen.exe" --background'

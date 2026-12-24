@@ -38,6 +38,7 @@ typedef struct PickRequest {
     bool save, forget;
     uint32_t options;
     int64_t owner;                 /* the window of the app */
+    int64_t hidden;                /* the Windows dialog that the helper hid, or 0 */
     char *title, *ok, *cancel, *label, *name, *ext, *folder, *default_folder, *app, *client;
     int index;                     /* the type, from 1 */
     int name_rev, type_rev, folder_rev;   /* they grow when the app sets the value */

@@ -16,6 +16,7 @@ MAKENSIS = next((p for p in (os.path.expandvars(v + r'\NSIS\makensis.exe') for v
                  if os.path.exists(p)), 'makensis')
 KEY = r'Software\Conqueror\Dialogs'
 SAVE = r'Software\Classes\CLSID\{C0B4E2F3-BA21-4773-8DBA-335EC946EB8B}\InprocServer32'
+RUN = r'Software\Microsoft\Windows\CurrentVersion\Run'   # the option starts the helper at sign-in
 USER = winreg.HKEY_CURRENT_USER
 
 
@@ -32,6 +33,17 @@ def server():
         return winreg.QueryValue(USER, SAVE)
     except OSError:
         return None
+
+
+def sign_in(value=None):
+    """The start of the helper at sign-in: reads it, or puts it back."""
+    with winreg.OpenKey(USER, RUN, 0, winreg.KEY_READ | winreg.KEY_WRITE) as k:
+        try:
+            if value is None:
+                return winreg.QueryValueEx(k, 'ConquerorOpen')[0]
+            winreg.SetValueEx(k, 'ConquerorOpen', 0, winreg.REG_SZ, value) if value else winreg.DeleteValue(k, 'ConquerorOpen')
+        except OSError:
+            return ''
 
 
 def forget():
@@ -96,7 +108,7 @@ def main():
                 sys.exit('This user has a list of apps that keep the Windows dialogs. This test would remove it.')
     except OSError:
         pass
-    had_key = exists(KEY)
+    had_key, had_run = exists(KEY), sign_in()
     root = tempfile.mkdtemp(prefix='cq-setup-')
     app = os.path.join(root, 'app')
     os.mkdir(app)
@@ -137,12 +149,14 @@ def main():
             dll, marker = server(), os.path.exists(os.path.join(app, 'picker.enabled'))
             on = bool(dll) and dll.lower().startswith(app.lower()) and exists(KEY + r'\Saved') and marker
             off = not dll and not exists(KEY + r'\Saved') and not marker
-            ok = code == 0 and (on if want else off)
+            started = app.lower() in sign_in().lower()   # the user has no other option of the helper here, or the value stays
+            ok = code == 0 and (on and started if want else off and (had_run or not started))
             bad += not ok
             print('ok  ' if ok else 'FAIL', title, '' if ok else f': exit {code}, server {dll}, picker.enabled {marker}')
     finally:
         undo()
         forget()
+        sign_in(had_run)
         if had_key:
             winreg.CloseKey(winreg.CreateKey(USER, KEY))
         shutil.rmtree(root, ignore_errors=True)

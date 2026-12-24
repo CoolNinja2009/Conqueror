@@ -576,7 +576,7 @@ add_dependencies(Conqueror ConquerorVLC)
 # ConquerorOpen.exe: the default file manager helper (src/plat/win/apps/fm_helper.c, docs/plans/m14-default-fm.md):
 # the launcher for folder opens, the registry changes and their undo, the Explorer watch, the tray icon and the
 # dialog jump.
-add_executable(ConquerorOpen WIN32 src/plat/win/apps/fm_helper.c)
+add_executable(ConquerorOpen WIN32 src/plat/win/apps/fm_helper.c src/plat/win/apps/dialog_catch.c src/json.c)
 target_compile_options(ConquerorOpen PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(ConquerorOpen PRIVATE conqueror_plat)
 conqueror_version_info(ConquerorOpen "Conqueror folder launcher")

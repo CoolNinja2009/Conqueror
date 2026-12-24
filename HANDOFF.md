@@ -9,6 +9,26 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-24, claude, The background helper catches the Windows dialogs that the DLL does not get
+- Owner: with the setting on, all Open and Save dialogs of Windows must be from Conqueror, without more steps. Dialogs that an app draws itself can stay.
+- New: `src/plat/win/apps/dialog_catch.c` in `ConquerorOpen.exe --background`. It hides the Windows dialog, starts the picker, writes the answer into
+  the hidden dialog and presses OK. No code goes into the app. `docs/notes/file-dialogs.md`, "Two ways, one setting", tells how it works.
+- New: `src/plat/win/apps/dialog_wire.h`, the pipe code that the DLL and the helper share. The request has a new field `hidden`.
+- Changed: the setting now also starts the helper, now and at sign-in. Turn off removes the sign-in entry when no other option needs it.
+- Changed: the DLL gives dialogs that it cannot follow (`SetNavigationRoot` and others) to Windows, and the helper catches them.
+- Changed: a helper on a different desktop has its own mutex. So a test on a hidden desktop does not reach the helper of the user.
+- New test: `tools/test_dialog_catch.py`. The cases `legacy` of `tools/test_dialogs.ps1` are removed, because the new test has them.
+- Fault found and repaired, also in the DLL: when the picker ended, its pipe stayed open for 2 to more than 9 s, because Windows needs this time to
+  remove a process that used the graphics card. The app was blocked for that time. `picker_ended` in `dialog_wire.h` reads the exit code.
+- Checked, with the PC busy from other builds: `tools/test_dialog_catch.py` (26 cases), `tools/test_dialogs.ps1` in 64-bit and 32-bit,
+  `tools/test_dialogs_browser.py` with Brave and `tools/test_setup_dialogs.py` (11 cases). `dialogs`, `pickmsg`, `check_plat` and `check_text`
+  passed. The full setup script compiles with dummy files. The other ctests did not run.
+- Fault found and repaired: the question of Windows to replace a file can come later than 700 ms. The helper now waits up to 10 s for it.
+- Open: apps that run as administrator keep the Windows dialog. This needs a helper with administrator rights, and its programs must be in a folder that
+  only an administrator can change. The present install folder in `%LOCALAPPDATA%` would let any program get administrator rights.
+- Open: not tested with Office, Chrome, Electron, Qt or a packaged app. Notepad was not used, because it opens the unsaved notes of the owner.
+- Open: the folder tree of `SHBrowseForFolder` and dialogs in the style of Windows 3.1 stay as they are.
+
 ## 2026-12-24, claude, The setup option for Open and Save dialogs did not change other apps
 - Owner: the Open and Save dialogs with Conqueror were on, but Brave still showed the Windows dialog.
 - Cause: the setting for other apps was never on. `HKCU\Software\Conqueror\Dialogs` was not there in the registry of the owner. The owner had chosen

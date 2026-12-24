@@ -539,7 +539,7 @@ static void startup(void) {
                    !can ? (portable_env() ? "Not available in portable mode, because it writes nothing to the registry."
                                           : "A part of Conqueror is missing. Install Conqueror again.")
                    : ds == UI_FM_RESET ? "Another app changed this setting. Turn it on again."
-                                       : "Start an open app again to see the change. Apps that run as administrator keep the " W_OS " dialogs.",
+                                       : "Apps that run as administrator keep the " W_OS " dialogs.",
                    ds == UI_FM_ON, can))
             ui_dialogs_set(ds != UI_FM_ON);
         if (ds != UI_FM_OFF) {
@@ -558,7 +558,7 @@ static void startup(void) {
             }
             if (drop >= 0) ui_dialogs_exclude(exe[drop], false);
             divider();
-            if (action(BARE_ID("set_dlg_add"), "Keep the " W_OS " dialogs in an app", "The app uses the " W_OS " dialogs from its next start.", "Choose")) {
+            if (action(BARE_ID("set_dlg_add"), "Keep the " W_OS " dialogs in an app", "The app then uses the " W_OS " dialogs.", "Choose")) {
                 static const PlatFileType types[] = { { L"Programs", L"*.exe" } };
                 wchar_t path[ADDR_MAX];
                 if (picker_one(NULL, false, L"Choose the app", types, 1, path, ADDR_MAX)) ui_dialogs_exclude(path, true);
