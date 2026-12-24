@@ -74,11 +74,15 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Checked, Linux VM: the build is correct and 86 of 87 tests passed. The one was `seeds`, with the first fault above. After the fix, a full `seeds` run failed only
   with the race in the test, and that case passed 60 of 60 times after its change. `tools/test_seeds.py` with 8 rounds: 0 faults. Captures of the
   sidebar, high contrast, the storage graph (strip and large view), the profile panel and Settings > Profiles are correct.
-- **Stopped, Linux:** at 23:15 the disk of the VM became read-only: one write to `J:` took 32 seconds, and the kernel of the VM waits 30. Windows
-  reports no fault of the drive. The VM needs a restart with `fsck`. Two sessions had heavy work in the VM then: use fewer jobs.
-- Open, Linux: the full test run with the last changes, the packages (`packaging/linux/all.sh`), `tools/linux/test_distros.sh`, and captures of the changed lines.
-  The packages in `Conqueror-linux/dist-linux` are still the old ones. Make the VM folder `~/integrate-m28` again from Git before that.
-- The setup program is `build-int/Conqueror-0.2.0-setup.exe` in this worktree (134.6 MB). Nobody ran it: a real install and uninstall are open.
+- Fault of the VM: at 23:15 its disk became read-only, because one write to `J:` took 32 seconds. The PC had faults of its USB drivers and a bugcheck
+  (0x9F) in the same night. A link is probable, but not proved. After a restart on 2026-12-24 and small corrections by `fsck`, the disk is correct.
+- Checked again, Linux VM, 2026-12-24, from a new folder with the last changes: 87 of 87 tests passed in one run. Captures of the changed lines in the
+  editor (also in high contrast) and of `:profile use gamer` are correct.
+- Checked, Linux packages: `packaging/linux/all.sh` made 11 packages for x86_64, arm64 and musl. `tools/linux/test_distros.sh`: 15 of 15 systems passed
+  (install, start, removal), with 14 correct captures. Gentoo and arm64 had only a start with `--version`. No test on a real computer.
+- The setup program is `build-int/Conqueror-0.2.0-setup.exe` in this worktree (134.6 MB), and the packages are in `dist-linux`. Nobody ran the setup
+  program: a real install and uninstall are open.
+- **These packages and this setup program are only for tests.** They do not have the fix for the build paths (`4d1da13`). A release needs new ones.
 - To bring the repositories to this state: first `git merge --ff-only integrate-m28` in Bare, then
   `git merge --ff-only claude/nostalgic-fermat-812b94` in Conqueror. `master` at `5bdece3` (launch video) is in the branch.
 - Next: `:disks` has no row in the group Tools. The merge of `claude/disk-suite-61e1d0` will have conflicts in `cmake/linux.cmake` and this file.
