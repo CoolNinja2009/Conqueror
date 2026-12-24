@@ -156,6 +156,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   Erase (`:disks erase`) writes over a disk, a partition or free space, checks it and saves a certificate. `:disks erasefiles` and `:disks erasefree` overwrite files and the free space of a drive. Start stick (`:disks stick`) makes a stick for Windows, Linux or a Raspberry Pi from an ISO file or an image.
   Rescue (`:disks rescue`) copies all that a damaged disk can still read into an image. Recover files (`:disks recover`) finds deleted and lost files and lost partitions, and copies the files to another disk.
   On Linux, Encryption (`:disks encrypt`) unlocks and locks LUKS and BitLocker drives and changes a LUKS password, and Format can encrypt a drive with a password (LUKS2).
+  RAID and volumes (`:disks volumes`, Linux) shows and changes RAIDs, LVM groups with snapshots and Btrfs subvolumes, checks Btrfs and ZFS, and opens a drive in a folder at each start.
   Before each change, Conqueror saves the partition table. Tools > Partition table > Restore puts it back.
   Tools > Disk jobs (`:disks log`) is the log of each change, step by step. Conqueror tells about a new disk, a full drive and worse health (Settings > Files, "Messages about disks").
 - **Folder icons.** Folder colours, emblems or your own picture, from the Change icon sheet.
@@ -416,6 +417,9 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `plat/win/disks_smart.c` | SMART of SATA and USB disks |
 | `cmake/disks.cmake`, `cmake/patches/disk-manage/` | The build of the disk engines, and our patches (the first line of each patch tells its subject). `cmake/disks_hashes.cmake` puts the SHA-256 of the engines into `ConquerorAdmin.exe` |
 | `tools/check_disks_variables.cmake` | The ctest of a build without developer tools: no variable for a test engine is in the programs |
+| `disk_pools.c`, `disk_pools.h`, `ui_disks_pools.c` | Linux: RAID, volume groups, Btrfs, ZFS and drives in a folder (`:disks volumes`): the model (`tests/test_disk_pools.c`) and the sheet, with its own sample data |
+| `disk/src/write/pools/` | Linux: `mod.rs` (plan, apply, members), `md.rs`, `lvm.rs`, `btrfs.rs`, `zfs.rs`, `folder.rs` (fstab), `linux.rs` (programs, mounts, files). `docs/notes/disks-pools-protocol.md`, tests `disk/tests/write_pools.rs` |
+| `tools/linux/pools_guest.sh`, `tools/linux/test_pools.py` | The real mdadm, LVM and Btrfs in a qemu guest in a rootless container |
 | `tools/test_disk_suite.ps1` | The disk suite with the real programs on virtual disks that it makes: 18 cases, one process each. It needs an administrator; `-DryRun` needs none. It takes its rules from `tools/test_disks.ps1` |
 | `tests/test_disk_suite_script.ps1`, `tests/disk_suite_false.ps1` | The ctest `disk_suite_script`: the safety net, a dry run with a false Windows, and each request through the real parsers |
 | `tools/test_disks.ps1` | Real writes on virtual disks, or on one named USB disk (`-RealDisk` reads all of it, then erases it). It needs an administrator. `tests/test_disks_script.ps1` tests its safety rules with a false Windows |

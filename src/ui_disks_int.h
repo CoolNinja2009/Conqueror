@@ -138,6 +138,14 @@ bool dk_netboot_cmd(int cmd);                      /* false: another command */
 bool dk_netboot_open(void);
 void dk_netboot_sheet(bool esc);
 void dk_netboot_tiles(float w, int cols);
+/* ---- ui_disks_pools.c (Linux): RAID, volume groups, Btrfs, ZFS and drives in a folder ---- */
+
+bool dk_pools_cmd(int cmd);                        /* false: another command */
+bool dk_pools_open(void);
+bool dk_pools_runs(void);
+void dk_pools_sheet(bool esc);
+void dk_pools_frame(void);
+void dk_pools_quit(void);
 
 /* ---- ui_disks_wipe.c ---- */
 
