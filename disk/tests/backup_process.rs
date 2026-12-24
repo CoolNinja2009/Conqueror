@@ -79,7 +79,9 @@ fn kills_lose_no_version() {
                 assert!(rows.iter().any(|r| r["version"] == json!(id) && r["damaged"] == false), "{id} is lost");
             }
             let (rows, end) = p.answer("backup_check", json!({"store": store}));
-            assert_eq!(end["result"], "ok", "{end} {rows:?}");
+            // a kill between the record in the packs and the file of the version: all is good, and a repair can give the version of the killed run
+            let killed = rows.iter().filter(|r| r["event"] == "row").all(|r| r["problem"] == "version" && !known.iter().any(|k| r["version"] == json!(k.0)));
+            assert!(end["result"] == "ok" || end["result"] == "repair" && killed && end["versions_good"] == end["versions"], "{end} {rows:?}");
             n += 1;
             if let Some((id, tree)) = known.last().filter(|_| n % 3 == 0) {
                 let to = env.text(&format!("r{round}-{n}"));
@@ -89,6 +91,9 @@ fn kills_lose_no_version() {
         });
         assert_eq!((&done["complete"], &done["checked"]), (&json!(true), &json!(true)));
         total[0] += kills;
+        // a run that ends leaves nothing to repair
+        let (rows, end) = Program::start(&env).answer("backup_check", json!({"store": store}));
+        assert_eq!(end["result"], "ok", "{end} {rows:?}");
         versions.push((done["version"].as_str().unwrap().into(), tree));
     }
 
