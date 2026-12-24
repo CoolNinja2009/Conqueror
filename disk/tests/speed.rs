@@ -135,15 +135,20 @@ fn a_stop_or_an_error_ends_a_speed_test() {
     let mut dev = Watch::new(4 * MIB);
     dev.0.slow = vec![(0, 4 * MIB, 5)];
     for kind in ["sequential", "curve"] {
-        let (j, _) = job(json!({"kind": kind, "seconds": 60}), None);
+        let (j, _) = job(json!({"kind": kind, "seconds": 60, "depth": 2}), None);
         let stop = j.stop.clone();
-        let after = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
-            stop.store(true, Ordering::Relaxed);
-            Instant::now()
+        let reads = || dev.1.lock().unwrap().len();
+        // each thread can end the read that it has, and starts no other. A time says nothing on a PC with much work
+        let at_stop = std::thread::scope(|scope| {
+            let after = scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(100));
+                stop.store(true, Ordering::Relaxed);
+                reads()
+            });
+            assert_eq!(speed_dev(&j, &dev).unwrap_err(), Fail::stopped(), "{kind}");
+            after.join().unwrap()
         });
-        assert_eq!(speed_dev(&j, &dev).unwrap_err(), Fail::stopped(), "{kind}");
-        assert!(after.join().unwrap().elapsed() < Duration::from_millis(500));
+        assert!(reads() <= at_stop + 2, "{kind}: {} after {at_stop}", reads());
     }
     dev.0.slow.clear();
     dev.0.bad = vec![(0, 4 * MIB)];
