@@ -432,6 +432,7 @@ Command `:disks shutdown [off|restart|signout]`. Button on the page Backup: `Bac
 - Run: `Backing up {name} ({n} of {m})…` · button `Don't turn off` (`Don't restart`, `Don't sign out`).
 - Countdown: `This PC turns off in {n} seconds.` · `This PC restarts in {n} seconds.` · `Conqueror signs you out in {n} seconds.`
 - A job that isn't good: `The PC stays on.` and `{name}: {reason}`.
+- A change of a disk or a copy in work keeps the PC on: `A change of a disk is in work, so the PC stays on.` · `A copy is in work, so the PC stays on.` On the screen of the system: `A change of a disk is in work. Turn off this PC after it ends, or you can lose files. Select Cancel.`
 - After a try to turn off: `You started to turn off this PC. A backup needs to run first.` Buttons: `Not now` · `Back up, then turn off`.
 - On the screen of the system: `A backup runs before this PC turns off. Select Cancel. Then select Back up, then turn off in Conqueror.`
 

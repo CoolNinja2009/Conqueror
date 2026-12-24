@@ -40,6 +40,8 @@ void shut_yes(ShutFlow *f);                               /* SHUT_ASK: go on */
 const char *shut_job(const ShutFlow *f);                  /* SHUT_RUN: the ID of the job that runs now, else NULL */
 void shut_done(ShutFlow *f);                              /* the job of shut_job ended well */
 void shut_fail(ShutFlow *f, const char *name, const char *why);      /* it did not: the PC stays on */
+/* why: a change of a disk or a copy is in work, so the countdown ends and the PC stays on. NULL: nothing is in work. */
+void shut_block(ShutFlow *f, const char *why);
 /* Each frame in SHUT_COUNT. It calls end one time when the countdown is over. A frame that comes much too late (the PC was asleep)
  * keeps the PC on. Returns the seconds that are left. */
 int shut_tick(ShutFlow *f, double clock, ShutEnd end);

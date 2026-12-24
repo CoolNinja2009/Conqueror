@@ -67,6 +67,24 @@ TEST(flow) {
     CHECK_INT(ends, 1);                                 /* one request only */
 }
 
+/* A partition that moves or a clone in work: the end of the session would stop it in the middle. */
+TEST(disk_work_stays_on) {
+    DiskTasks l = jobs();
+    ShutFlow f;
+    ends = 0;
+    shut_begin(&f, &l, PLAT_END_OFF, false, NOW);
+    shut_block(&f, "A disk job is running.");
+    CHECK(f.state == SHUT_RUN);                         /* the backups go on: only the end must wait */
+    for (int i = 0; i < 3; i++) shut_done(&f);
+    CHECK(f.state == SHUT_COUNT);
+    shut_tick(&f, 100, false_end);
+    shut_block(&f, NULL);
+    CHECK(f.state == SHUT_COUNT);
+    shut_block(&f, "A disk job is running.");
+    shut_tick(&f, 170, false_end);
+    CHECK(ends == 0 && f.state == SHUT_FAILED && !strcmp(f.why, "A disk job is running."));
+}
+
 TEST(failed_job_stays_on) {
     DiskTasks l = jobs();
     ShutFlow f;

@@ -30,14 +30,20 @@ static bool end_session(PlatEnd how) {
     return plat_session_end(how);
 }
 
+const char *dk_off_blocked(void) {
+    if (ui_disks_busy()) return "A change of a disk is in work, so the PC stays on.";
+    if (ui_copies_busy() || ui_images_busy() || dk_remote_runs() || dk_backup_runs()) return "A copy is in work, so the PC stays on.";
+    return NULL;
+}
+
 static void hold_step(void) {
     if (dk_sample() || (O.held_at && bare_time() - O.held_at < 2)) return;
     O.held_at = bare_time();
-    bool need = dk_backup_off_runs();
+    bool need = dk_backup_off_runs(), busy = ui_disks_busy();
     const DiskTasks *l = dk_backup_jobs();
     int64_t now = db_now();
     for (int i = 0; !need && i < l->n; i++) need = task_due_off(&l->v[i], now);
-    plat_session_hold(need ? "A backup runs before this PC turns off. Select Cancel. Then select Back up, then turn off in Conqueror." : NULL, app_wake);
+    plat_session_hold(busy ? "A change of a disk is in work. Turn off this PC after it ends, or you can lose files. Select Cancel." : need ? "A backup runs before this PC turns off. Select Cancel. Then select Back up, then turn off in Conqueror." : NULL, app_wake);
 }
 
 static void show(void) {
@@ -86,7 +92,10 @@ static void job_step(void) {
 void dk_off_frame(void) {
     PlatEnd how;
     hold_step();
-    if (!dk_sample() && plat_session_tried(&how) && !shut_active(&O.f)) begin(how, true);
+    if (!dk_sample() && plat_session_tried(&how) && !shut_active(&O.f)) {
+        if (ui_disks_busy()) app_toast("A change of a disk is in work. Turn off this PC after it ends.");
+        else begin(how, true);
+    }
     if (O.f.state == SHUT_RUN) job_step();
     if (O.f.state == SHUT_COUNT) {
         /* a countdown that nobody sees does not end the session */
@@ -94,6 +103,7 @@ void dk_off_frame(void) {
         if (ui_disks_shown()) O.unseen = 0;
         else if (!O.unseen) O.unseen = now;
         else if (now - O.unseen > 2) { cancel(); app_toast("You left Disks, so the PC stays on."); return; }
+        shut_block(&O.f, dk_off_blocked());
         O.left = shut_tick(&O.f, now, end_session);
         bare_wake_in(0.25f);
     }
