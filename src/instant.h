@@ -23,6 +23,7 @@
 #include <stdint.h>
 #include <wchar.h>
 
+#include "fastcopy.h"
 #include "plat/plat_base.h"
 #include "plat/plat_sync.h"
 
@@ -73,11 +74,14 @@ bool instant_launch(const wchar_t *exe, const wchar_t *state_dir);
 /* The jobs on the disk. Returns their number, up to cap. */
 int  instant_jobs(const wchar_t *state_dir, uint64_t *ids, int cap);
 bool instant_status(const wchar_t *state_dir, uint64_t id, InstantStatus *out);
+/* Some of the files that the helper copies at this time. */
+bool instant_now(const wchar_t *state_dir, uint64_t id, FastFile now[FASTCOPY_LANES]);
 bool instant_stop(const wchar_t *state_dir, uint64_t id);
 /* Removes a job that has ended. It does nothing to a job that has not. */
 bool instant_forget(const wchar_t *state_dir, uint64_t id);
-/* The target folder of a job and the paths of its top items (from and to). free() each string and both lists. */
-typedef struct InstantItems { wchar_t *dest, **from, **to; int n; } InstantItems;
+/* The target folder of a job, the paths of its top items (from and to) and the time of its start (file time). free() each
+ * string and both lists. */
+typedef struct InstantItems { wchar_t *dest, **from, **to; int n; uint64_t begun; } InstantItems;
 bool instant_items(const wchar_t *state_dir, uint64_t id, InstantItems *out);
 void instant_items_free(InstantItems *it);
 

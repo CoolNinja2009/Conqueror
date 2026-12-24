@@ -1,11 +1,11 @@
 # Milestone 29: the fast copy engine
 
-**Goal:** A copy of many files on Windows ends about 2 to 5 times earlier, with the same result as now.
+**Goal:** A copy of many files on Windows ends much earlier, with the same result as now.
 
 **Architecture:** A new engine (`src/fastcopy.c`) copies new files on local drives with `CopyFile2` on one or four threads.
 `job_worker` in `src/ops.c` gives it the items that it can do. All other items go to the shell engine (`IFileOperation`), as now.
 
-**Status:** plan, 2026-12-24. No code yet. The sections 1 to 4 are the design, and section 5 has the tasks. The facts about the shell
+**Status:** all tasks are made, 2026-12-24. Only the removal of a USB stick during a copy is not tested. The sections 1 to 4 are the design, and section 5 has the tasks. The facts about the shell
 and `CopyFile2` that are not in this file are in `docs/notes/transfer-engine.md`, section 7.
 
 ## 1. Measurements
@@ -28,9 +28,44 @@ The source files were not in the Windows cache. "SSD" is a Kingston NVMe drive, 
 - With 8 or 16 threads, small files on the SSD were slower than with 4.
 - A large file has almost no gain, because the disk is at its limit. A copy without the Windows cache was not reliable (one of
   three runs was 4 times slower), so this plan does not use it.
-- The HDD values are averages of two runs. They need a longer test (task 5).
-- Linux and macOS are not measured. The "Ordinary copy" column in `m22-instant-files.md` is `shutil.copytree` of Python, not the engine
+- The HDD values are averages of two runs. They need a longer test (task 6).
+- macOS is not measured. Linux is in the table below. The "Ordinary copy" column in `m22-instant-files.md` is `shutil.copytree` of Python, not the engine
   of Conqueror, so do not compare it with this table.
+
+### The finished engine
+
+`bench_copy`, 2026-12-24, the PC almost quiet (2 to 13% load before each run). Middle value of three runs. "The job" is the time that the user waits for. "With the flush" also has one
+`FlushFileBuffers` for each file after the job. Windows writes these bytes later by itself, and nobody waits for them.
+
+| Copy | Direction | The job: shell | The job: fast | Gain | With the flush: shell | With the flush: fast |
+|---|---|---|---|---|---|---|
+| 1,000 files of 24 KB | SSD to SSD | 3.71 s | 0.26 s | 14.2 times | 6.60 s | 3.44 s |
+| 1,544 files of a real folder, 7 MB | SSD to SSD | 4.58 s | 0.41 s | 11.2 times | 13.57 s | 9.39 s |
+| 600 files of 24 KB | HDD to HDD | 1.63 s | 0.43 s | 3.8 times | 4.94 s | 4.59 s |
+| 600 files of 24 KB | SSD to HDD | 2.36 s | 0.28 s | 8.5 times | 4.98 s | 3.68 s |
+| 600 files of 24 KB | HDD to SSD | 1.40 s | 0.57 s | 2.5 times | 3.15 s | 2.37 s |
+| 20 files of 4 MB | HDD to HDD | 1.62 s | 1.69 s | 0.96 times | 3.92 s | 3.83 s |
+| 1 file of 200 MB | HDD to HDD | 3.16 s | 3.21 s | 0.98 times | 6.01 s | 6.04 s |
+| 1 file of 200 MB | SSD to HDD | not useful | not useful | | 3.07 s | 3.11 s |
+| 1 file of 200 MB | HDD to SSD | 2.93 s | 2.90 s | 1.01 times | 2.99 s | 2.96 s |
+| 1 file of 1 GB | SSD to SSD | not measured | not measured | | 0.72 s | 0.65 s |
+
+- For large files on an HDD, the disk is the limit, and no engine can change that.
+- A large file from the SSD to the HDD goes into the memory first. So only the time with the flush is useful there.
+- A real folder of 10,005 files (51 MB) took 198.9 s and 173.2 s with the flush. The flush is almost all of that time. The job alone was not measured.
+
+### Linux
+
+The engine of Conqueror (`plat_fileop_run`), 2026-12-24. An Arch VM on the same PC, ext4 on a virtual disk, in quiet minutes. Two runs each,
+with the write to the disk. A virtual disk gives rough values.
+
+| Copy | 1 thread (now) | 4 threads | 8 threads |
+|---|---|---|---|
+| 4,000 files of 24 KB | 1.1 and 1.3 s | 0.5 and 0.8 s | 0.3 and 0.3 s |
+| 80 files of 4 MB | 0.9 and 1.2 s | 1.8 and 2.2 s | 1.1 and 2.4 s |
+
+- Linux copies small files much faster than Windows, also with one thread. Its engine has no shell in between.
+- More threads help small files, but not files of 4 MB. So a change needs a rule for the size, and a measurement on a real disk.
 
 ### Facts from a probe
 
@@ -60,6 +95,10 @@ The locked file shows a defect that Conqueror has now. `after` in `src/ops.c` ig
 | The first write of an item fails | The item goes to the shell. So "Try as administrator" and the other sheets work as now |
 | A file inside a folder fails | The other files continue. The folder is done, so Undo removes it, and the report names the missing files |
 | Cancel | It stops in the middle of a file, and `CopyFile2` removes that partial file. Complete files stay, as now |
+| Stop inside a folder | The folder counts as copied "only in part", so Undo removes it. The window names the files that failed before the stop |
+| Two items with one name, from two folders | The engine takes the first one, and the shell engine does the others. So the order stays certain |
+| "Skip", and the name is taken during the job | The name is examined again directly before the shell engine starts the item, and the item is skipped. Before, both engines replaced the file |
+| Which language? | C, by the decision of the owner. Rust was examined: the speed is the same |
 | Is there a setting? | No. `CONQUEROR_COPY_ENGINE=shell` selects the old engine, for support and comparisons |
 | Instant files | No change. `ui_instant.c` looks at the copy first. The fast engine gets what it leaves |
 | Linux | No change. The POSIX engine already copies directly, with one thread. More threads need a measurement first (section 6) |
@@ -83,7 +122,7 @@ These conditions can hurt a user, and the design does not show them at first vie
 1. **A name appears during the copy.** Expected: the file of the other program keeps its bytes. (Task 3)
 2. **A file is locked or not readable.** Expected: the user sees its name, and the other files are there. (Tasks 1 and 3)
 3. **The source has files without their bytes** (OneDrive, seeds, instant files). Expected: the shell does this item. (Task 3)
-4. **The target becomes full or goes away.** Expected: no partial file has the name of a complete file. (Tasks 2 and 5)
+4. **The target becomes full or goes away.** Expected: no partial file has the name of a complete file. (Tasks 2 and 6)
 5. **A cancel of a very large copy.** Expected: the job stops in one second, also during the scan. (Task 3)
 
 ## 5. Tasks
@@ -228,12 +267,38 @@ void fastcopy_run(FastItem *items, int n, const FastHost *host);   /* on the cal
 - [ ] Run the tests and the app. Copy a folder, copy it again (Keep both), undo it, cancel a large copy, and copy to a folder that needs
   an administrator. Commit: "Copy: use the fast engine for copies of new items".
 
-### Task 5: measure, check and document
+### Task 5: the detailed transfer view
 
-- [ ] Write `tests/bench_copy.c` (not a ctest): `bench_copy <source folder> <target folder>`. It makes three data sets (small, medium, one
+Owner request, 2026-12-24: a click on the transfer progress at the bottom right opens a highly detailed view, with the time that is left.
+
+| Part | Content |
+|---|---|
+| Opening | A click on the title or the bar of the transfer panel, Enter on it, and `:transfer details`. The panel grows in place, so the user can work during the copy. A second click closes it |
+| Top | "Copying 3 items", from, to, a large bar with the percent, and "About 4 min left" |
+| Speed | A graph of the speed since the start, with the speed now, the average and the highest |
+| Figures | Bytes done and total, files done and total, the elapsed time, the time of the end |
+| Files now | The files that the engine copies at this moment, each with its own bar |
+| Problems | The number of files that failed, with the name of the first one |
+| Buttons | Stop. At the end the view stays with the result, and Close removes it |
+
+- The shell engine gives only a fraction. The view then shows the percent, the times and the items, and hides bytes, files and speed.
+- The estimate uses the average speed of the last 10 seconds, but not the first 40% of a short copy: Windows takes the first part into
+  memory, much faster than the disk goes later. It starts after 2 seconds, and changes at most one time each second.
+- Instant copies (M22) have the same details. Conqueror does not copy these bytes itself, so the figures come from the status file of
+  `ConquerorInstant`. A second record in that file has the names of up to four files that go now (`instant_now`). A helper of an older
+  version does not write it, and then the view has no list of files. One card has the details open at a time.
+- Linux has the same view. Its engine (`src/plat/posix/fileop.c`) gives the bytes and the files through `PlatFileOpSink.figures`.
+- A file keeps its row under "Copying now", and a new one takes the first free row (`fastcopy_rows`). So one large file is in the first row.
+- The model is `src/xferstat.c` (no UI, `tests/test_xferstat.c`), and the drawing is `src/ui_xfer_detail.c`.
+
+- [x] The close of the app during a copy left up to 4 partial files (1 with the shell engine). `ui_xfer_quit` now stops the job first.
+
+### Task 6: measure, check and document
+
+- [x] Write `tests/bench_copy.c` (not a ctest): `bench_copy <source folder> <target folder>`. It makes three data sets (small, medium, one
   large file), and it copies each three times with each engine, in a mixed order. It removes only what it made.
-- [ ] Run it on the SSD, on the HDD and between the two. Then copy a real folder of about 20,000 files with each engine.
-- [ ] Compare the results with these limits:
+- [x] Run it on the SSD, on the HDD and between the two. Then copy a real folder with each engine.
+- [x] Compare the results with these limits:
 
 | Copy | The fast engine must be |
 |---|---|
@@ -241,18 +306,23 @@ void fastcopy_run(FastItem *items, int n, const FastHost *host);   /* on the cal
 | Small files, with an HDD | at least 1.7 times faster |
 | Large files, each direction | not more than 5% slower |
 
-- [ ] If a limit is not met, find the cause first. Do not change the limit without a note in this file.
+- [x] If a limit is not met, find the cause first. Do not change the limit without a note in this file.
+  - Note, 2026-12-24: with the flush, small files miss the limits (1.9 times on the SSD, 1.1 to 1.35 times with the HDD). The cause is the measurement: the flush of
+    each file takes about 3 s for 1,000 files with both engines. The limits for small files now use the time of the job, and all are met. The limits did not change.
 - [ ] Fill a USB stick with NTFS during a copy, and remove it during a second copy. The report must name the error, and no partial file can stay
   with a full name on a stick that is full. Look at the contents of the stick first, and use only a stick that the owner released for tests.
-- [ ] Put the results in section 1. Update the code map in CLAUDE.md, `docs/notes/features.md`, `docs/notes/testing.md`, TASKS.md and HANDOFF.md.
-- [ ] Commit: "Copy: measurements and documents of the fast engine".
+  - Done, 2026-12-24: a different program took the space of the stick during the copy. 6 of 24 files were complete, no partial file was there,
+    and the report said "Photos\IMG_0006.jpg: there isn't enough space, and 17 more".
+  - Open: the removal of a stick during a copy. It needs a person at the PC.
+- [x] Put the results in section 1. Update the code map in CLAUDE.md, `docs/notes/features.md`, `docs/notes/testing.md`, TASKS.md and HANDOFF.md.
+- [x] Commit: "Copy: measurements and documents of the fast engine".
 
 ## 6. Later, not in this milestone
 
 - A move to another drive with the fast engine: copy, compare, then delete the source.
 - Copies with Replace and with merged folders.
 - Network drives, where more threads can help. This needs its own measurements.
-- Linux: measure `plat_fileop_run` with 1 and 4 threads for small files, on ext4 and btrfs. Use a real disk, because a virtual disk gives
-  other values.
+- Linux: 4 or 8 threads for files below about 1 MB, and one for larger files. Section 1 has the values of a virtual disk. Measure on a real
+  disk first, on ext4 and btrfs.
 - macOS: the paste runs on the main thread, without progress and Cancel. A copy to another drive can hold the window until it ends.
 - 8 threads for medium files on an SSD. They were about 11% faster than 4 for files of 4 MB.

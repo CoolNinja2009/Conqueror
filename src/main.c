@@ -1195,6 +1195,7 @@ int main(void) {
 
     picker_pipe_end();              /* the app of the dialog gets its answer first */
     plat_window_hide();             /* the window goes at once: the quit steps below can wait for threads and helpers */
+    ui_xfer_quit();                 /* a copy stops, without a partial file */
     if (!picker_active()) {
         ui_workspace_quit();        /* the open workspace keeps the tabs of now, before they are freed */
         session_save(true);         /* with the latest scroll and focus */

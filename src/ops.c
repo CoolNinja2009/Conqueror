@@ -13,6 +13,7 @@
 #include "plat/plat_link.h"
 #include "plat/plat_seed.h"
 #include "plat/plat_fileop.h"
+#include "plat/plat_copy.h"
 
 /* ---- names ----------------------------------------------------------------------------------------------- */
 
@@ -230,6 +231,11 @@ typedef struct JobItem {
     uint32_t error;
     OpsId id, expected;
     bool queued, reported;        /* handed to the shell; the shell said how it went */
+    bool taken;                   /* OPS_SKIP: the name was taken when its turn came */
+    bool partial;                 /* a folder that the stop of the user left with a part of its files */
+    int missing;                  /* items inside this folder that failed */
+    wchar_t *miss_path;           /* the first one, and its error */
+    uint32_t miss_error;
     uint32_t src_loc, dst_loc;    /* remote jobs: the location ids of the source and the destination (0: local) */
 } JobItem;
 
@@ -245,20 +251,32 @@ struct OpsJob {
     void (*wake)(void);
     PlatThread *thread;
     PlatAtomic finished, cancel, current, items_done, work_total, work_done;
+    long fast_work;               /* the part of the work (of WORK) that the fast engine did */
+    uint64_t woke;                /* when it last woke the window */
+    FastStats stats;
+    FastFigures before_run;       /* the figures at the start of this run of the system's engine */
     OpsResult result;
+    bool refused;                 /* `before` refused an item, and the shell then leaves the items after it */
     bool remote;                  /* a source or the destination is a remote location: remote_worker does it */
 };
 
 static unsigned remote_worker(void *arg);
 
 /* The progress sink: which top-level item is being worked on, how each one ended, and a way to stop. The shell
- * also reports the items inside a folder it copies; those aren't ours and are passed over. */
+ * also reports the items inside a folder it copies; of those, only the failures count (miss). An item that the shell did not
+ * get (skip) is not its item, also when it is inside a folder that the shell copies. */
 static int item_of(OpsJob *j, const wchar_t *p) {
     int found = -1;
     if (p)
         for (int i = 0; i < j->count && found < 0; i++)
-            if (!plat_path_cmp(p, j->items[i].path)) found = i;
+            if (!j->ops[i].skip && !plat_path_cmp(p, j->items[i].path)) found = i;
     return found;
+}
+
+static JobItem *folder_of(OpsJob *j, const wchar_t *path) {   /* the item that has this path inside it */
+    for (int i = 0; path && i < j->count; i++)
+        if (!j->ops[i].skip && ops_inside(path, j->items[i].path)) return &j->items[i];
+    return NULL;
 }
 
 static PlatResult keep_going(OpsJob *j) {
@@ -273,6 +291,30 @@ static bool item_matches(const JobItem *it, OpsId destination) {
            (ops_identity(it->dir, &id) && ops_same(id, destination));
 }
 
+/* An item inside a folder failed. The shell continues with the others and gives the folder as made, so the job keeps it. */
+static void miss(OpsJob *j, const wchar_t *path, uint32_t error) {
+    JobItem *it = folder_of(j, path);
+    if (it && !it->missing++) {
+        it->miss_path = w_dup(path);
+        it->miss_error = error;
+    }
+}
+
+static bool is_folder(const wchar_t *path) {
+    wchar_t api[32768];
+    path_for_api(api, countof(api), path);
+    uint32_t a = plat_attrs(api);
+    return a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY);
+}
+
+/* The name of a copy or a move is taken now. */
+static bool name_taken(const JobItem *it) {
+    wchar_t *target = malloc(32768 * sizeof *target);
+    bool taken = target && path_join(target, 32768, it->dir, it->name ? it->name : path_leaf(it->path)) && exists(target);
+    free(target);
+    return taken;
+}
+
 static PlatResult before(void *user, const PlatChar *path) {
     OpsJob *j = user;
     int i = item_of(j, path);
@@ -280,6 +322,12 @@ static PlatResult before(void *user, const PlatChar *path) {
         plat_atomic_set(&j->current, i);
         JobItem *it = &j->items[i];
         if (!item_matches(it, j->expected_destination)) return PLAT_RESULT_FROM_ERR(PLAT_ERR_FILE_NOT_FOUND);
+        /* precheck looked at the start of the job. The engine would replace what came since, and nothing would bring that back. */
+        if (j->kind != JOB_DELETE && j->how == OPS_SKIP && name_taken(it)) {
+            it->taken = j->refused = true;
+            it->state = OPS_ITEM_SKIPPED;
+            return PLAT_RESULT_FROM_ERR(PLAT_ERR_FILE_EXISTS);
+        }
     }
     return keep_going(j);
 }
@@ -287,11 +335,16 @@ static PlatResult before(void *user, const PlatChar *path) {
 static PlatResult after(void *user, const PlatChar *path, PlatResult hr, PlatFileOpMade *made) {
     OpsJob *j = user;
     int i = item_of(j, path);
-    if (i < 0) return keep_going(j);
+    if (i < 0) {
+        if (j->kind != JOB_DELETE && PLAT_FAILED(hr) && plat_fileop_err_of(hr) != PLAT_ERR_CANCELLED) miss(j, path, plat_fileop_err_of(hr));
+        return keep_going(j);
+    }
     JobItem *it = &j->items[i];
     it->reported = true;
     plat_atomic_inc(&j->items_done);
-    if (hr == PLAT_RESULT_CANCELLED) {
+    if (it->taken) {
+        it->state = OPS_ITEM_SKIPPED;
+    } else if (hr == PLAT_RESULT_CANCELLED) {
         it->state = OPS_ITEM_PENDING;
     } else if (PLAT_FAILED(hr)) {
         it->state = OPS_ITEM_FAILED;
@@ -317,10 +370,35 @@ static PlatResult after(void *user, const PlatChar *path, PlatResult hr, PlatFil
     return keep_going(j);
 }
 
+/* The engine of Linux gives these. A second run counts from the end of the run before it. */
+static void figures(void *user, const PlatFileOpFigures *g) {
+    OpsJob *j = user;
+    const FastFigures *b = &j->before_run;
+    plat_lock(&j->stats.lock);
+    FastFigures *f = &j->stats.f;
+    f->counted = true;
+    f->items = j->count;
+    f->bytes = b->bytes + g->bytes;
+    f->bytes_total = b->bytes + g->bytes_total;
+    f->files = b->files + g->files;
+    f->files_total = b->files + g->files_total;
+    f->failed = b->failed + g->failed;
+    if (!b->failed) wcscpy(f->failed_name, g->failed_name);
+    f->now[0] = (FastFile){ .busy = g->file[0] != 0, .size = g->size, .done = g->done };
+    wcscpy(f->now[0].name, g->file);
+    plat_unlock(&j->stats.lock);
+}
+
+#define WORK 10000                /* the progress of a job that both engines can do */
+
 static void progress(void *user, uint32_t total, uint32_t done) {
     OpsJob *j = user;
-    plat_atomic_set(&j->work_total, (long)total);
-    plat_atomic_set(&j->work_done, (long)done);
+    if (j->fast_work) {           /* the shell has the rest */
+        if (total) plat_atomic_set(&j->work_done, j->fast_work + (long)((uint64_t)(WORK - j->fast_work) * (done < total ? done : total) / total));
+    } else {
+        plat_atomic_set(&j->work_total, (long)total);
+        plat_atomic_set(&j->work_done, (long)done);
+    }
     if (j->wake) j->wake();
 }
 
@@ -355,12 +433,95 @@ static void precheck(OpsJob *j, JobItem *it) {
     if (j->how == OPS_SKIP && exists(target)) { it->state = OPS_ITEM_SKIPPED; return; }
 }
 
+/* ---- the fast engine for new files (fastcopy.c) -------------------------------------------------------------------- */
+
+static PlatAtomic engine;         /* 0: not known yet, 1: both, 2: only the shell */
+void ops_use_shell(bool on) { plat_atomic_set(&engine, on ? 2 : 1); }
+
+static bool only_shell(void) {
+    if (!plat_atomic_get(&engine)) {
+        wchar_t v[16] = L"";
+        ops_use_shell(plat_env_get(L"CONQUEROR_COPY_ENGINE", v, countof(v)) && !_wcsicmp(v, L"shell"));
+    }
+    return plat_atomic_get(&engine) == 2 || !plat_copy_available();
+}
+
+typedef struct Fast { OpsJob *j; FastItem *f; int *item, n; } Fast;
+
+static bool fast_start(void *user, int i) {
+    Fast *x = user;
+    if (!item_matches(&x->j->items[x->item[i]], x->j->expected_destination)) return false;
+    plat_atomic_set(&x->j->current, x->item[i]);
+    return true;
+}
+
+static void fast_finish(void *user, int i) {
+    Fast *x = user;
+    JobItem *it = &x->j->items[x->item[i]];
+    it->now = w_dup(x->f[i].to);
+    it->state = OPS_ITEM_DONE;
+    plat_atomic_inc(&x->j->items_done);
+    wchar_t api[1024];
+    if (wcslen(x->f[i].to) + 8 < countof(api)) {
+        path_for_api(api, countof(api), x->f[i].to);
+        plat_copy_tell(api, x->f[i].folder);
+    }
+}
+
+static void fast_progress(void *user, uint64_t done, uint64_t total) {
+    Fast *x = user;
+    OpsJob *j = x->j;
+    if (!j->fast_work) {          /* the part of an engine is its part of the items */
+        FastFigures s;
+        fastcopy_stats(&j->stats, &s);
+        j->fast_work = (long)((uint64_t)WORK * (uint64_t)s.items / (uint64_t)x->n);
+        if (!j->fast_work) j->fast_work = 1;
+        plat_atomic_set(&j->work_total, WORK);
+    }
+    plat_atomic_set(&j->work_done, (long)((double)j->fast_work * ((double)done / (double)total)));
+    uint64_t now = plat_ticks_ms();
+    if (j->wake && (now - j->woke >= 15 || done == total)) { j->woke = now; j->wake(); }   /* small files come faster than frames */
+}
+
+/* Copies the items that need nothing special. The others stay pending, for the shell. */
+static void fast_copy(OpsJob *j) {
+    Fast x = { .j = j };
+    x.f = calloc((size_t)j->count, sizeof *x.f);
+    x.item = calloc((size_t)j->count, sizeof *x.item);
+    wchar_t *target = malloc(32768 * sizeof *target);
+    for (int i = 0; x.f && x.item && target && i < j->count; i++) {
+        JobItem *it = &j->items[i];
+        if (it->state != OPS_ITEM_PENDING || !path_join(target, 32768, it->dir, it->name ? it->name : path_leaf(it->path))) continue;
+        x.f[x.n].from = it->path;
+        x.f[x.n].to = w_dup(target);
+        if (x.f[x.n].to) x.item[x.n++] = i;
+    }
+    FastHost host = { &x, &j->cancel, fast_start, fast_finish, fast_progress, &j->stats };
+    fastcopy_run(x.f, x.n, &host);
+    for (int i = 0; i < x.n; i++) {
+        JobItem *it = &j->items[x.item[i]];
+        it->missing = x.f[i].missing;
+        it->miss_path = x.f[i].miss_path;
+        it->miss_error = x.f[i].miss_error;
+        if (x.f[i].end == FAST_STOPPED) {                          /* a part of a folder is there, so Undo must know it */
+            it->now = w_dup(x.f[i].to);
+            it->state = OPS_ITEM_DONE;
+            it->partial = true;
+            j->result.aborted = true;
+        }
+        free((void *)x.f[i].to);
+    }
+    free(x.f);
+    free(x.item);
+    free(target);
+}
+
 static void tally(OpsJob *j) {
     OpsResult *r = &j->result;
-    r->done = r->failed = r->skipped = 0;
+    r->done = r->failed = r->skipped = r->missing = r->partial = 0;
     for (int i = 0; i < j->count; i++) {
         switch (j->items[i].state) {
-        case OPS_ITEM_DONE: r->done++; break;
+        case OPS_ITEM_DONE: r->done++; r->missing += j->items[i].missing; r->partial += j->items[i].partial; break;
         case OPS_ITEM_FAILED: r->failed++; break;
         case OPS_ITEM_SKIPPED:
         case OPS_ITEM_INTO_ITSELF: r->skipped++; break;
@@ -372,16 +533,35 @@ static void tally(OpsJob *j) {
 static unsigned job_worker(void *arg) {
     OpsJob *j = arg;
     OpsResult *r = &j->result;
-    bool init = plat_thread_os_begin(PLAT_APARTMENT_UI);
     if (j->kind != JOB_DELETE)
         for (int i = 0; i < j->count; i++) precheck(j, &j->items[i]);
+    if (j->kind == JOB_COPY && !only_shell()) fast_copy(j);
 
-    /* only the items still pending go to the shell */
-    for (int i = 0; i < j->count; i++) j->ops[i].skip = j->items[i].state != OPS_ITEM_PENDING;
-    PlatFileOpSink sink = { j, &j->cancel, queued, before, after, progress };
-    PlatResult hr = plat_fileop_run((PlatFileOpKind)j->kind, j->recycle, j->how == OPS_KEEP_BOTH, j->owner, j->ops,
-                                    j->count, &sink, &r->aborted);
-    if (init) plat_thread_os_end();
+    /* Only the items still pending go to the shell. It ends at an item whose name was taken in the meantime, so the items after
+     * that one get a new run. */
+    PlatResult hr = 0;
+    do {
+        int pending = 0;
+        for (int i = 0; i < j->count; i++) pending += !(j->ops[i].skip = j->items[i].state != OPS_ITEM_PENDING);
+        hr = 0;
+        j->refused = false;
+        if (!pending) break;
+        if (j->kind != JOB_DELETE && plat_atomic_get(&j->cancel)) { r->aborted = true; break; }
+        bool init = plat_thread_os_begin(PLAT_APARTMENT_UI), stop = false;
+        PlatFileOpSink sink = { j, &j->cancel, queued, before, after, progress, figures };
+        fastcopy_stats(&j->stats, &j->before_run);
+        hr = plat_fileop_run((PlatFileOpKind)j->kind, j->recycle, j->how == OPS_KEEP_BOTH, j->owner, j->ops, j->count, &sink, &stop);
+        if (init) plat_thread_os_end();
+        r->aborted = stop && !j->refused;
+        /* The shell gives a folder as made before its files. */
+        int last = (int)plat_atomic_get(&j->current);
+        if (j->kind == JOB_COPY && plat_atomic_get(&j->cancel) && PLAT_FAILED(hr) && last >= 0 && j->items[last].state == OPS_ITEM_DONE &&
+            is_folder(j->items[last].path)) j->items[last].partial = true;
+    } while (j->refused);
+    /* The shell also says "aborted" when an item failed. That is not a stop: the window must name the item. */
+    if (j->kind != JOB_DELETE && r->aborted && !plat_atomic_get(&j->cancel))
+        for (int i = 0; i < j->count; i++)
+            if (j->items[i].state == OPS_ITEM_FAILED || j->items[i].missing) r->aborted = false;
 
     /* what's on disk is what counts, whatever the shell reported */
     for (int i = 0; i < j->count; i++) {
@@ -421,6 +601,7 @@ static void job_free(OpsJob *j) {
         free(it->dir);
         free(it->name);
         free(it->now);
+        free(it->miss_path);
     }
     free(j->items);
     free(j->ops);
@@ -516,6 +697,12 @@ void ops_progress(OpsJob *j, OpsProgress *p) {
     if (p->fraction > 1) p->fraction = 1;
 }
 
+bool ops_figures(OpsJob *j, FastFigures *f) {
+    memset(f, 0, sizeof *f);
+    if (j) fastcopy_stats(&j->stats, f);
+    return f->counted;
+}
+
 OpsItemState ops_item(OpsJob *j, int i, const wchar_t **now, uint32_t *error, OpsId *id) {
     if (!j || i < 0 || i >= j->count || !plat_atomic_get(&j->finished)) return OPS_ITEM_PENDING;
     JobItem *it = &j->items[i];
@@ -523,6 +710,13 @@ OpsItemState ops_item(OpsJob *j, int i, const wchar_t **now, uint32_t *error, Op
     if (error) *error = it->error;
     if (id) *id = it->id;
     return it->state;
+}
+
+int ops_missing(OpsJob *j, int i, const wchar_t **path, uint32_t *error) {
+    bool ok = j && i >= 0 && i < j->count && plat_atomic_get(&j->finished);
+    if (path) *path = ok ? j->items[i].miss_path : NULL;
+    if (error) *error = ok ? j->items[i].miss_error : 0;
+    return ok ? j->items[i].missing : 0;
 }
 
 bool ops_finished(OpsJob *j, OpsResult *r) {

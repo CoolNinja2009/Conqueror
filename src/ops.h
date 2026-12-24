@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <wchar.h>
+#include "fastcopy.h"
 
 typedef enum OpsName {
     OPS_NAME_OK = 0,
@@ -43,7 +44,9 @@ typedef struct OpsResult {
     int done;             /* delete: gone now; copy, move: at the destination */
     int failed;           /* delete: still there; copy, move: failed */
     int skipped;          /* copy, move: left alone (name taken and skipped, already there, or into itself) */
-    bool aborted;         /* cancelled, by ops_cancel or in a shell dialog */
+    int missing;          /* copy, move: files inside the folders above that failed, so they are not at the destination */
+    int partial;          /* copy, move: of done, folders that have only a part of their files, because the user stopped the job */
+    bool aborted;         /* cancelled, by ops_cancel or in a shell dialog. A failure alone does not set it */
     uint32_t error;       /* HRESULT of the operation as a whole, 0 if it succeeded */
 } OpsResult;
 
@@ -68,6 +71,10 @@ typedef struct OpsProgress {
     int items_done;       /* top-level items finished, well or not */
 } OpsProgress;
 void ops_progress(OpsJob *j, OpsProgress *p);
+/* The bytes, the files and the files that go now. false: not known, because the shell engine does all of the job. */
+bool ops_figures(OpsJob *j, FastFigures *f);
+/* Uses only the shell engine, also for new files on local drives. For tests; CONQUEROR_COPY_ENGINE=shell does the same. */
+void ops_use_shell(bool on);
 
 /* An item's identity: the same file or folder, even after a move or rename on its volume. */
 typedef struct OpsId { uint64_t volume, file; } OpsId;
@@ -91,6 +98,11 @@ typedef enum OpsItemState {
  * path (for example when the item was too large and the user let the shell delete it permanently). For a permanent
  * delete, now is NULL. The identity of a deleted item is zero. */
 OpsItemState ops_item(OpsJob *j, int i, const wchar_t **now, uint32_t *error, OpsId *id);
+
+/* After it finished: how many files and folders inside item i failed, while the rest of the folder was copied or moved.
+ * path: the source of the first one (until ops_free), error: its Win32 error. Each may be NULL. 0 when nothing is missing.
+ * On Linux it is always 0, because the engine there gives the folder as failed. */
+int ops_missing(OpsJob *j, int i, const wchar_t **path, uint32_t *error);
 
 /* Whether dir already holds an item called leaf. */
 bool ops_taken(const wchar_t *dir, const wchar_t *leaf);

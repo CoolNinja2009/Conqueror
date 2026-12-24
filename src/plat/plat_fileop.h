@@ -69,6 +69,15 @@ typedef struct PlatFileOpItem {
 /* The item that the engine made, valid only during an "after" call. */
 typedef struct PlatFileOpMade PlatFileOpMade;
 
+/* The figures of a copy or a move. The totals are without the files that failed. */
+typedef struct PlatFileOpFigures {
+    uint64_t bytes, bytes_total;
+    uint32_t files, files_total, failed;
+    PlatChar file[96];                  /* the file that goes now, "": none */
+    uint64_t size, done;                /* of that file */
+    PlatChar failed_name[96];           /* the first file that failed */
+} PlatFileOpFigures;
+
 typedef struct PlatFileOpSink {
     void *user;
     /* Nonzero: the engine stops. The notifications that the sink does not handle return PLAT_RESULT_CANCELLED
@@ -83,6 +92,8 @@ typedef struct PlatFileOpSink {
     PlatResult (*after)(void *user, const PlatChar *path, PlatResult hr, PlatFileOpMade *made);
     /* The engine's own measure of the work. */
     void (*progress)(void *user, uint32_t total, uint32_t done);
+    /* Can be NULL. Directly before progress. The shell of Windows does not give figures, and a job that only renames has none. */
+    void (*figures)(void *user, const PlatFileOpFigures *f);
 } PlatFileOpSink;
 
 /* The path of the item the engine made, from malloc (free with free()), or NULL. */

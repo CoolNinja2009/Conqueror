@@ -747,6 +747,8 @@ void ui_xfer_to_pane(bool move);    /* the focused pane's selection into the oth
 void ui_xfer_to_folder(Tab *t, const wchar_t *const *paths, int n, bool move);
 bool ui_xfer_is_cut(const Tab *t, const FsEntry *e);   /* cut and not pasted yet: shown dimmed */
 bool ui_xfer_busy(void);
+void ui_xfer_quit(void);                      /* stops a job that runs, and waits for its end (at most 15 s) */
+bool ui_xfer_details(void);                   /* shows or hides the detailed view. false: no copy or move runs */
 bool ui_xfer_sheet_open(void);
 void ui_xfer_overlay(void);
 void ui_xfer_update(void);                    /* each frame */
@@ -785,7 +787,9 @@ bool ui_instant_needs(const wchar_t *const *paths, int n);   /* a job uses one o
 const char *ui_instant_uses_drive(const wchar_t *root);      /* the name of the copy, or NULL */
 bool ui_instant_covers(const wchar_t *dir);   /* items of dir can be files that still wait for their bytes */
 bool ui_instant_panel_wanted(void);
-void ui_instant_panel(void);                  /* in the transfer panel */
+int  ui_instant_panel_cards(void);
+void ui_instant_panel(float room, float small_card);   /* in the transfer panel. room: the height for these cards, small_card: of one without details */
+bool ui_instant_details(void);                /* opens or closes the details of the newest one. false: there is none */
 void ui_xfer_plain_copy(const wchar_t *const *paths, int n, const wchar_t *dest, uint32_t tab);   /* never an instant copy */
 
 bool ui_undo_available(void);

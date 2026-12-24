@@ -198,6 +198,8 @@ add_library(splorer_core STATIC
     src/cliargs.c
     src/catalog.c
     src/ops.c
+    src/fastcopy.c
+    src/xferstat.c
     src/rename.c
     src/arcpath.c
     src/arctools.c
@@ -326,6 +328,7 @@ set(conqueror_ui_sources
     src/ui_tags.c
     src/ui_fm.c
     src/ui_instant.c
+    src/ui_xfer_detail.c
     src/ui_quick.c
     src/ui_git.c
     src/ui_repos.c
@@ -633,12 +636,23 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles sidebar viewrule disks disks_job)
+foreach(name instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles sidebar viewrule disks disks_job xferstat)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)
     add_test(NAME ${name} COMMAND test_${name})
 endforeach()
+# The fast copy engine, which only Windows has. The test compares it with the engine of the shell.
+if(WIN32)
+    add_executable(test_fastcopy tests/test_fastcopy.c)
+    target_compile_options(test_fastcopy PRIVATE ${SPLORER_WARNINGS})
+    target_link_libraries(test_fastcopy PRIVATE splorer_core)
+    add_test(NAME fastcopy COMMAND test_fastcopy)
+    # Measures the two copy engines against each other: bench_copy <source folder> <target folder>. Not a test.
+    add_executable(bench_copy tests/bench_copy.c)
+    target_compile_options(bench_copy PRIVATE ${SPLORER_WARNINGS})
+    target_link_libraries(bench_copy PRIVATE splorer_core)
+endif()
 # The reads of the disk manager. The test includes src/plat/win/disks.c, so it needs no other code of Conqueror.
 if(WIN32)
     add_executable(test_plat_disks tests/test_plat_disks.c)
