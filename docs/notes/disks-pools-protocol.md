@@ -69,7 +69,8 @@ A member of a new array or group is {`disk`, `part`}. `disk` is an identity as i
    A disk with larger sectors than the array, or with other sectors than the group, refuses the plan (`sector`).
 6. An array of the running system keeps its good disks: `md_fail` is not possible for them. A failed disk can go, and a new disk can come.
    A group of the running system permits no change. Subvolumes, snapshots, a scrub and a balance are permitted there.
-   `sub_delete` refuses (`system`) a subvolume that the running system sees as a folder, also without its own mount. A subvolume below `.snapshots` can go.
+   `sub_delete` refuses (`system`) a subvolume that is a folder of the system (for example in `/var` or `/usr`), `/home` or the home folder of a user, also without its own mount.
+   A subvolume below `.snapshots` can go.
 7. `md_fail` refuses a disk that the array needs: the check uses the level, the slots and the copy in work.
    It also refuses during a change of the layout (`reshape`), while a copy waits (`resync_start`), for a journal, and when the disks that stay have bad blocks.
 8. The order of `lv_shrink`: unmount, `e2fsck -f -p`, `resize2fs`, read the size of the file system again (`dumpe2fs`), `lvreduce` only when it fits, `e2fsck -f -n`.

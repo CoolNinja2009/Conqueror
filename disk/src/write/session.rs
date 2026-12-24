@@ -823,7 +823,9 @@ impl Session {
             _ => return Err(Fail::protocol("Unknown operation.")),
         };
         state.turns += 1;
-        let (turn, apply, control) = (state.turns, !matches!(task, Task::Plan(_)), Arc::new(Control::default()));
+        // these change nothing, so a stop has its answer at once
+        let reads = match &task { Task::Plan(_) => true, Task::Pools(op, _) => op != "pool_apply", _ => false };
+        let (turn, apply, control) = (state.turns, !reads, Arc::new(Control::default()));
         state.work = Some(Work { id, turn, apply, control: control.clone() });
         drop(state);
         let me = self.clone();

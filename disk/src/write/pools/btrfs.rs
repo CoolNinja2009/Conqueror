@@ -56,20 +56,24 @@ struct Fs {
 fn unescape(s: &str) -> String {
     s.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\")
 }
-/// The running system sees this subvolume as a folder of its own, also without a mount. Snapshots in the folder for them are no files of it.
-fn in_system(list: &[Sub], s: &Sub, mounted: &dyn Fn(u64) -> bool) -> bool {
+/// The running system, or a user of it, needs this subvolume as a folder, also without a mount of its own: "/var/lib/x", "/home", "/home/me".
+/// Snapshots in the folder for them are no files of the system.
+fn in_system(list: &[Sub], s: &Sub, mounts: &[(String, u64)]) -> bool {
+    const FOLDERS: [&str; 14] = ["bin", "boot", "efi", "etc", "gnu", "lib", "lib64", "nix", "opt", "root", "sbin", "srv", "usr", "var"];
     if s.path.split('/').any(|c| c == SNAPSHOTS) {
         return false;
     }
-    let mut at = s.parent;
-    for _ in 0..=list.len() {
-        if mounted(at) {
-            return true;
-        }
-        let Some(up) = list.iter().find(|x| x.id == at) else { return false };
-        at = up.parent;
-    }
-    false
+    mounts.iter().any(|(point, id)| {
+        // the path below the mounted subvolume. 5 is the top, and it is not in the list
+        let below = match list.iter().find(|m| m.id == *id) {
+            Some(m) => s.path.strip_prefix(&m.path).and_then(|r| r.strip_prefix('/')),
+            None => (*id == 5).then_some(s.path.as_str()),
+        };
+        let Some(below) = below else { return false };
+        let full = format!("{point}/{below}");
+        let all: Vec<&str> = full.split('/').filter(|c| !c.is_empty()).collect();
+        all.first().is_some_and(|f| FOLDERS.contains(f) || *f == "home" && all.len() <= 2)
+    })
 }
 
 /// (mount point, device, subvolume) of each btrfs in /proc/self/mountinfo.
@@ -237,7 +241,7 @@ pub(super) fn plan(sys: &dyn System, op: &str, args: &Map<String, Value>, plan: 
                     if sub < 256 || f.mounts.iter().any(|m| m.1 == sub) {
                         plan.fail("in_use", "This subvolume is open as a folder of the system now.");
                     }
-                    if in_system(&list, s, &|id| f.mounts.iter().any(|m| m.1 == id && sys.of_the_system(&m.0))) {
+                    if in_system(&list, s, &f.mounts) {
                         plan.fail("system", "The running system has files in this subvolume.");
                     }
                     if list.iter().any(|c| c.parent == sub) {
@@ -300,6 +304,20 @@ mod tests {
         assert_eq!(l[0], Sub { id: 256, parent: 5, uuid: U1.into(), snapshot: false, path: "@".into() });
         assert!(l[1].snapshot && l[1].parent == 256 && l[1].path == "@/.snapshots/my path x");
         assert_eq!((default_sub("ID 5 (FS_TREE)\n"), default_sub("ID 256 gen 3 top level 5 path @\n"), default_sub("")), (5, 256, 0));
+    }
+
+    #[test]
+    fn subvolumes_of_the_system() {
+        let sub = |id: u64, path: &str| Sub { id, path: path.into(), ..Default::default() };
+        let list = [sub(256, "@"), sub(257, "@home")];
+        let of = |path: &str, mounts: &[(&str, u64)]| in_system(&list, &sub(300, path), &mounts.iter().map(|m| (m.0.to_string(), m.1)).collect::<Vec<_>>());
+        for bad in ["@/var/lib/machines", "@/usr", "@/home", "@/home/me", "@home/me"] {
+            assert!(of(bad, &[("/", 256), ("/home", 257)]), "{bad}");
+        }
+        for good in ["@/films", "@home/me/projects", "@/.snapshots/1/snapshot", "@/home/me/x", "other/var", "@old/var"] {
+            assert!(!of(good, &[("/", 256), ("/home", 257)]), "{good}");
+        }
+        assert!(of("var", &[("/", 5)]) && !of("var", &[("/mnt/disk", 5)]) && !of("var", &[]));
     }
 
     #[test]

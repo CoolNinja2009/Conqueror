@@ -39,6 +39,8 @@ struct Linux {
     did: Mutex<Vec<String>>,
     /// The change that fails: the start of its line.
     fails: Mutex<String>,
+    /// A test that holds it stops each program at its start.
+    wait: Mutex<()>,
 }
 impl Linux {
     fn file(&self, path: &str, text: &str) {
@@ -78,6 +80,7 @@ impl System for Linux {
     }
     fn run(&self, program: &str, args: &[&str]) -> Result<Ran, Fail> {
         let line = format!("{program} {}", args.join(" "));
+        drop(self.wait.lock().unwrap());
         if !only_reads(&line) {
             return Ok(match self.change(line) {
                 Ok(()) => Ran::default(),
@@ -728,6 +731,7 @@ fn subvolumes() {
     pc.linux.fails.lock().unwrap().clear();
     // the running system sees the subvolume as its own folder. A snapshot can go
     pc.linux.file("/proc/self/mountinfo", "22 1 0:44 / / rw - btrfs /dev/sdf1 rw,subvolid=5,subvol=/\n");
+    pc.linux.say("btrfs subvolume list -p -u -q /", &list.replace("path docs", "path var/docs"));
     assert_eq!(refused(&pc, gone(256, SUB)), ["system"]);
     pc.linux.say("btrfs subvolume list -p -u -q /", &list.replace("path docs", "path .snapshots/docs"));
     assert_eq!(run(&pc, gone(256, SUB)).1["event"], "done");
@@ -824,6 +828,25 @@ fn a_drive_in_a_folder() {
     pc.linux.node("/dev/disk/by-uuid/bbbb-2222", "dm-3");
     assert_eq!(run(&pc, json!({"op": "folder_add", "volume": DATA, "folder": "/data"})).1["event"], "done");
     assert_eq!(error(&pc, json!({"op": "folder_add", "folder": "/data2"})), "protocol");
+}
+
+/// The view reads the list again and again while a RAID copies. A click must not wait for the end of such a read.
+#[test]
+fn a_read_that_nobody_wants() {
+    let pc = Arc::new(pc());
+    pc.linux.say("zpool list", "tank\t42\t1000\t10\tONLINE\n");
+    let mut c = Client::new(&pc);
+    let slow = pc.linux.wait.lock().unwrap();
+    let send = |c: &Client, v: Value| c.0.as_ref().unwrap().send(format!("{v}\n")).unwrap();
+    send(&c, json!({"v": 1, "id": 50, "req": "read", "op": "pool_state"}));
+    send(&c, json!({"v": 1, "id": 50, "req": "read_stop"}));
+    send(&c, json!({"v": 1, "id": 51, "req": "read", "op": "pool_plan", "args": {"op": "zfs_scrub", "pool": "42"}}));
+    let first = c.1.recv_timeout(Duration::from_secs(20)).expect("an answer without a wait");
+    assert!(first["event"] == "stopped" && first["id"] == 50, "{first}");
+    drop(slow);
+    let plan = std::iter::from_fn(|| c.1.recv_timeout(Duration::from_secs(20)).ok()).find(|e| e["id"] == 51).unwrap();
+    assert!(plan["event"] == "done" && plan["can_apply"] == true, "{plan}");
+    assert_eq!(c.ask("pool_apply", json!({"pool": plan["pool"]}))["event"], "done");
 }
 
 // ---- state ---------------------------------------------------------------------------------------------------------------------------
