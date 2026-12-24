@@ -9,6 +9,16 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-24, claude, Milestone 24, tests of the full branch (branch `claude/disk-suite-61e1d0`)
+
+- **Windows:** the full ctest at `6d7953a` passed, 105 of 105, with the Rust suite in it. Later commits change only two test files, which passed again, and documents.
+- **Linux:** the app builds. All ctests passed (`clean_run` is skipped). The Rust suite gave 579 passed and 1 failed, a test of the speed measurement.
+- **The VM `conqueror-arch` stands still.** With no test in work, a small watch program saw stops of up to 11 seconds (Windows: 16 ms). So `sequential_reads_in_order` and `response_finds_the_slow_place` in `disk/tests/speed.rs`
+  can fail there. They measure for one second. Their limits stay. Run them again after the repair of the VM.
+- **Corrected on Linux:** the locks of a backup and of the jobs folder stayed for a moment when another program started at the same time. Then the next job got the answer "busy". `unlock` in `disk/src/sys/linux_copy.rs` ends the lock now.
+- **Corrected tests:** `kills_lose_no_version` did not know a correct state after a kill (the version of the killed run waits for a repair). `a_folder_with_many_files` and `a_stop_or_an_error_ends_a_speed_test` depended on chance or on time.
+- **Not done:** nothing in this branch ran on a real disk or with administrator rights.
+
 ## 2026-12-24, claude, Milestone 24, stage 9 in part: BitLocker, LUKS, files of other systems (branch `claude/disk-suite-61e1d0`)
 
 - **BitLocker** (`:disks bitlocker`, 199 and 200): unlock, lock, turn on and off, pause, and the recovery key. The work is in `ConquerorAdmin.exe` with WMI (`src/plat/win/disks_bitlocker.c`).
@@ -30,7 +40,10 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Decision: NTFS and exFAT do not go to a disk with another sector size. The plan refuses these partitions, because no test here can prove the result.
 - Checked: `disk/tests/write_convert.rs`, `write_logical.rs` and `write_session.rs`, and `tests/test_disks_admin.c`. `sfdisk`, `e2fsck` and `blkid` accepted results on Linux.
 - The UI: `:disks logical` (group Change on Tools), and "Partition table of the copy" in More options of a clone and a restore. The model refuses NTFS and exFAT for other sectors before the plan.
-- Open: a safety review of this part. No test on a real 4Kn disk, no mount by Windows, and no start of a PC from a GPT copy.
+- **Safety review** by an agent that did not write the code: 13 faults are corrected, 12 tests are in `disk/tests/review_stage8.rs`. The worst: a clone and a saved table did not copy an EBR without a partition,
+  so all logical partitions after it were lost. Also, a RAID, LVM or ZFS volume on an old FAT or NTFS was copied only in part.
+- Open from the review: the lists of NTFS, FAT, exFAT and ext do not say that a damaged entry is missing. A damaged Btrfs tree can make one search very long. With "Go on when a part can't be read", one bad sector drops 4096 bytes on a 4Kn target.
+- Open: no test on a real 4Kn disk, no mount by Windows, and no start of a PC from a GPT copy.
 
 ## 2026-12-24, claude, Milestone 24, stage 7: increments, backups, schedules (branch `claude/disk-suite-61e1d0`)
 
