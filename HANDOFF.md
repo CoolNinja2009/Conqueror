@@ -9,14 +9,16 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
-## 2026-12-24, claude, Milestone 24, stage 9 in part: BitLocker, files of other systems (branch `claude/disk-suite-61e1d0`)
+## 2026-12-24, claude, Milestone 24, stage 9 in part: BitLocker, LUKS, files of other systems (branch `claude/disk-suite-61e1d0`)
 
 - **BitLocker** (`:disks bitlocker`, 199 and 200): unlock, lock, turn on and off, pause, and the recovery key. The work is in `ConquerorAdmin.exe` with WMI (`src/plat/win/disks_bitlocker.c`).
   Conqueror makes the recovery key first, and encrypts only after the user saved it. A lock never closes the files of an app.
+- **Encryption on Linux** (`:disks encrypt`, 199 and 201): unlock and lock of LUKS and BitLocker, a new password for LUKS, and "Encrypt with a password" in the Format sheet. It works through UDisks2 as the user (`src/plat/linux/disks_crypt.c`).
+- **Safety review** of BitLocker by an agent that did not write the code: 13 faults are corrected. The worst: after an error of Windows, the rollback could delete the password of a drive that was already in encryption.
 - **Files of a partition** (`:disks files`, 202 and 203): ext4, XFS, Btrfs, HFS+ and APFS, only to read. `fs_list` and `fs_extract` of `ConquerorDisk`.
 - **Answers for Windows Setup** on a start stick (269): a local account, privacy settings off, no check of the TPM. It never chooses a disk and accepts no terms.
 - **Checked:** `test_disks_admin` with a false volume, 13 tests with images that the test code makes, captures. LZO has blocks from the real `liblzo2`.
-- **Open, not checked:** each step of BitLocker with the real Windows, also the restart test of the TPM and 260 (a new size for an unlocked partition). No volume of a real `mkfs.xfs`, `mkfs.btrfs` or of a Mac was read,
+- **Open, not checked:** LUKS with the real UDisks2 and a real drive (the tests use a small false UDisks2; the texts for a wrong password are from `libblockdev` 3.6). Each step of BitLocker with the real Windows, also the restart test of the TPM and 260 (a new size for an unlocked partition). No volume of a real `mkfs.xfs`, `mkfs.btrfs` or of a Mac was read,
   because these tools were not on the PC and a download needs the owner. Read one of each before a release.
 - **Open, not made, because no safe place to test them was there:** 204 (Storage Spaces), 209 (dynamic disks) and 210 (iSCSI) need an administrator and spare disks. 205 to 208 (RAID, LVM, Btrfs, ZFS) need a repaired Linux VM and
   packages. 192, 268 and 270 (a stick with several ISO files) need a start program of another project with a signature, so they need a decision about its license. 271 and 272 need real PCs.
@@ -36,10 +38,11 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - **Images:** incremental and differential images, chains with up to 200 images, joins, "What changed", "Keep this image", and VDI, E01 and Clonezilla to read.
 - **Clone and restore:** "Write only what changed" (85 and 237).
 - Decision: jobs run only while Conqueror is open. A missed job starts at the next start. A job never asks for rights or a password by itself. The password is never saved. No e-mail (243): a result can go to an HTTPS address.
+- **Messages on a paired computer** (225): "Messages about finished backups and disk jobs" in the sheet of the computer, off at first, on at both ends. Only the name of the job and its result go out. Not checked with two real computers.
 - **Safety review** by an agent that did not write the code: 8 faults of the rules for old images and backups are corrected (`disk/tests/review_stage6.rs`). The worst: the rule of one PC removed the backups of another PC in the same
   folder, and an image with a date in the future made each new one go.
 - **Open, not checked:** backups on real USB sticks, network drives and ReFS, a lost or full drive, a loss of power, and one real file each of VirtualBox, FTK or EnCase, and Clonezilla.
-- **Open, not made:** 109 for remote locations of Conqueror (a network folder works), 225 on a paired device, 234 (drivers for other hardware), 245 (Windows stops a job that starts at shutdown, so it is not a safe backup), 247.
+- **Open, not made:** 109 for remote locations of Conqueror (a network folder works), 234 (drivers for other hardware), 245 (Windows stops a job that starts at shutdown, so it is not a safe backup), 247.
   A backup does not copy a file that an app holds open, and does not save its owner and permissions.
 - A PC that gets a new name keeps its old backups: no rule removes them, and the user must do it by hand.
 

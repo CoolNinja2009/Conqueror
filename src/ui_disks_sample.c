@@ -491,7 +491,7 @@ DiskList *disks_sample_list(uint32_t *err) {
     if (p) p->system = true;
     part(d, DISK_PART_MSR, 17 * MB, "", "", "", 0);
     p = part(d, DISK_PART_DATA, 780 * GB, "Windows", "NTFS", "C:", 470 * GB);
-    if (p) { p->system = true; p->encrypted = true; }
+    if (p) { p->system = true; p->encrypted = true; snprintf(p->crypt, sizeof p->crypt, PLAT_SEPC == '/' ? "LUKS" : "BitLocker"); }
     part(d, DISK_PART_RECOVERY, 820 * MB, "", "NTFS", "", 0);
     part(d, DISK_PART_DATA, 219 * GB - 300 * MB, "Data", "NTFS", "D:", 122 * GB);
 
@@ -537,7 +537,7 @@ DiskList *disks_sample_list(uint32_t *err) {
         }
     }
     for (int i = 0; disks_sample_has("locked") && i < l->count; i++)
-        for (int k = 0; k < l->disks[i].n_parts; k++) if (!strcmp(l->disks[i].parts[k].mount, "F:")) { DiskPartInfo *q = &l->disks[i].parts[k]; q->locked = q->encrypted = true; q->has_space = false; snprintf(q->fs, sizeof q->fs, "BitLocker"); q->label[0] = 0; }
+        for (int k = 0; k < l->disks[i].n_parts; k++) if (!strcmp(l->disks[i].parts[k].mount, "F:")) { DiskPartInfo *q = &l->disks[i].parts[k]; q->locked = q->encrypted = true; q->has_space = false; snprintf(q->crypt, sizeof q->crypt, PLAT_SEPC == '/' ? "LUKS" : "BitLocker"); snprintf(q->fs, sizeof q->fs, "%s", q->crypt); q->label[0] = 0; }
     return l;
 }
 

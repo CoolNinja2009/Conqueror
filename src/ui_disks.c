@@ -1488,7 +1488,7 @@ static bool encrypt_fields(void) {
     if (S.encrypt) {
         enter |= pass_field("dk_pass", "Password", S.pass, sizeof S.pass);
         enter |= pass_field("dk_again", "Again", S.again, sizeof S.again);
-        para("A lost password can't be replaced, so nobody can open the drive again.", L.warn);
+        para("Windows can't open this drive. A lost password can't be replaced, so nobody can open the drive again.", L.warn);
     }
     return enter;
 }

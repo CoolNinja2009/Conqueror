@@ -376,7 +376,7 @@ Tile in "Care": `Encryption`, `Encrypt, lock or unlock a drive`. A locked drive 
 - The drive of the running system: `The running system uses this drive, so it stays unlocked.`
 - New password: `Old password`, `New password`, `Again`, `Change`. The errors: `The passwords are different.` · `Use at least 8 characters.`
 - Not encrypted: `This drive isn't encrypted. A drive gets encryption when you format it, which erases its files.` `Format…`
-- The Format sheet: the check box `Encrypt with a password`, the fields `Password` and `Again`, and the warning `A lost password can't be replaced, so nobody can open the drive again.`
+- The Format sheet: the check box `Encrypt with a password`, the fields `Password` and `Again`, and the warning `Windows can't open this drive. A lost password can't be replaced, so nobody can open the drive again.`
 - The messages: `{drive} is unlocked.` · `{drive} is unlocked, but it couldn't be mounted.` · `{drive} is locked.` · `The password of {drive} is changed.`
 
 ## Files of a partition
