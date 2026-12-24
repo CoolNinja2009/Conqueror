@@ -158,6 +158,13 @@ impl Drop for Ticket<'_> {
 
 pub(crate) type Op = fn(&Copier, &Job) -> Result<Value, Fail>;
 
+impl Drop for Copier {
+    fn drop(&mut self) {
+        if let Ok(Some(f)) = self.lock.get_mut() {
+            sys::unlock(f);
+        }
+    }
+}
 impl Copier {
     pub fn new(dir: &Path, hooks: Hooks) -> Arc<Copier> {
         Arc::new(Copier { dir: dir.into(), hooks, lock: Mutex::default(), active: Mutex::default(), queue: Mutex::default(), tickets: AtomicU64::new(1), opened: Mutex::default() })

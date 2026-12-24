@@ -503,6 +503,8 @@ pub fn lock(p: &Path) -> io::Result<File> {
 pub fn lock_shown(p: &Path) -> io::Result<File> {
     raw(p, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT)
 }
+/// The end of a lock: here the close of the file is sufficient, because no program gets a copy of it.
+pub fn unlock(_: &File) {}
 /// The name of this PC.
 pub fn machine() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_default()

@@ -374,6 +374,11 @@ pub fn lock_shown(p: &Path) -> io::Result<File> {
     check(unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) })?;
     Ok(f)
 }
+/// The end of a lock. The close of the file is not sufficient: a program that starts now has a copy of the open file for a moment.
+pub fn unlock(f: &File) {
+    // SAFETY: the call only takes numbers.
+    unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_UN) };
+}
 /// The name of this PC.
 pub fn machine() -> String {
     fs::read_to_string("/proc/sys/kernel/hostname").map(|s| s.trim().to_string()).unwrap_or_default()

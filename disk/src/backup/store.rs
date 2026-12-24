@@ -778,6 +778,7 @@ impl Lock {
                 }
                 _ => {
                     let _ = say(&mut f, true);
+                    sys::unlock(&f);
                     return;
                 }
             }
@@ -797,6 +798,28 @@ impl Drop for Lock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A program that starts at the end of a job has a copy of all open files for a moment. The lock must not stay in this copy.
+    #[cfg(unix)]
+    #[test]
+    fn the_lock_ends_with_its_job() {
+        let dir = std::env::temp_dir().join(format!("conqueror-lock-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let take = || Lock::take(&dir, &Hooks::default(), &|| Ok(()));
+        let lock = take().unwrap();
+        assert_eq!(take().err().unwrap().code, "busy");
+        let at = fs::canonicalize(dir.join(LOCK)).unwrap();
+        let fd = fs::read_dir("/proc/self/fd").unwrap().flatten().find(|e| fs::read_link(e.path()).is_ok_and(|l| l == at)).unwrap();
+        // SAFETY: the calls only take numbers.
+        let copy = unsafe { libc::dup(fd.file_name().to_str().unwrap().parse().unwrap()) };
+        assert!(copy >= 0);
+        drop(lock);
+        let again = take();
+        unsafe { libc::close(copy) };
+        assert!(again.is_ok(), "{:?}", again.err().map(|e| e.code));
+        drop(again);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// `cargo test --release --lib three_million -- --ignored --nocapture`: the index of 2 TB or of some million files.
     #[test]
