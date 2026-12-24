@@ -17,6 +17,7 @@
 #include "ui_commands.h"
 #include "ui_disks_sample.h"
 #include "util.h"
+#include "disk_trial.h"
 #include "words.h"
 #include "plat/plat_file.h"
 #include "plat/plat_disks.h"
@@ -32,7 +33,7 @@
 #define ROW_H 28.0f
 #define IC_ARCHIVE 0xE7B8u
 
-typedef enum Kind { K_NONE = 0, K_MAKE, K_IMAGE, K_NEW, K_GROW, K_ISO } Kind;
+typedef enum Kind { K_NONE = 0, K_MAKE, K_IMAGE, K_NEW, K_GROW, K_ISO, K_TRIAL } Kind;
 typedef enum Work { W_MAKE = 0, W_CHECK, W_ISO, W_COMPACT, W_GROW, W_NEW, W_EXTRACT, W_ATTACH, W_DETACH } Work;
 
 typedef struct Local { PlatThread *thread; PlatAtomic done; bool attach; PlatVdiskEnd end; uint32_t err; char mount[600]; wchar_t *path; } Local;   /* an attach without more rights */
@@ -75,12 +76,15 @@ static struct {
     char name[200], dir[2048], size[24], from[2300];
     ImageFormat format;
     bool fixed, disc;
+    TrialAsk trial; int memory;       /* memory: a place in trial_gb[] */
 } S;
 static struct {
     Job job[JOBS];
     int n;
     char *recent;
     bool loaded;
+    DiskTrial *trial;          /* a virtual PC with an image */
+    bool trial_seen;           /* the look for an earlier one was there */
 } C;
 
 /* ---- requests ------------------------------------------------------------------------------------------------------------- */
@@ -647,6 +651,10 @@ static const char *what_chip(int i, char *b, size_t cap) {
 }
 static const char *disk_chip(int i, char *b, size_t cap) { disk_title(&dk_list()->disks[i], b, cap); return b; }
 
+static const int trial_gb[] = { 2, 4, 8, 16 };
+static const char *memory_chip(int i, char *b, size_t cap) { snprintf(b, cap, "%d GB", trial_gb[i]); return b; }
+static const char *bus_chip(int i, char *b, size_t cap) { (void)b; (void)cap; return i ? "NVMe" : "SATA"; }
+
 static void title_of(const char *s) { text(s, L.font, L.text, true); }
 
 static void make_body(float w, float most) {
@@ -874,55 +882,7 @@ static void image_body(float w, float most) {
         if (on != i->is_protected && !S.guard) { i->is_protected = on; protect_ask(on); }
     }
 }
-static void image_buttons(void) {
-    ImageInfo *i = &S.info;
-    bool busy = job_of(S.path) != NULL;
-    if (!S.known) { if (S.wrong && ui_button(BARE_ID("im_ok"), 0, "Open", S.password[0] != 0, true).clicked) info_ask(); return; }
-    if (S.files) {
-        int n = 0;
-        char t[60];
-        if (S.diff) {
-            if (ui_button(BARE_ID("im_back"), IC_BACK, "Image", true, false).clicked) { S.files = S.diff = false; S.error[0] = 0; disk_read_free(S.read); S.read = NULL; files_free(); }
-            return;
-        }
-        for (int k = 0; k < S.n_file; k++) n += S.file[k].on;
-        snprintf(t, sizeof t, n ? S.disk ? "Copy %d" ELL : "Extract %d" ELL : S.disk ? "Copy" ELL : "Extract" ELL, n);
-        if (S.disk) { if (ui_button(BARE_ID("im_extract"), IC_COPY, t, n && !busy, true).clicked) extract(); return; }
-        if (ui_button(BARE_ID("im_back"), IC_BACK, "Image", true, false).clicked) { S.files = false; S.error[0] = 0; }
-        if (ui_button(BARE_ID("im_extract"), IC_OPEN, t, n && !busy, true).clicked) extract();
-        if (i->format < IMAGE_ISO && ui_button(BARE_ID("im_lost"), IC_SEARCH, "Deleted files" ELL, !dk_recover_runs(), false).clicked) {
-            char path[2300], pass[128];
-            snprintf(path, sizeof path, "%s", S.path);
-            snprintf(pass, sizeof pass, "%s", S.password);
-            sheet_close();
-            dk_recover_open(path, pass);
-            memset(pass, 0, sizeof pass);
-        }
-        return;
-    }
-    if (ui_button(BARE_ID("im_browse"), IC_FOLDER, "Files", i->n_parts > 0, false).clicked) { S.files = true; folder_open(""); }
-    if (ui_button(BARE_ID("im_diff"), 0, i->before[0] ? "What changed" : "What changed" ELL, i->n_parts > 0, false).clicked) diff_open();
-    if (ui_button(BARE_ID("im_verify"), IC_CHECK, "Check", !busy, false).clicked) {
-        char *r = image_ref_json(S.path, S.password, NULL), *a = r ? malloc(strlen(r) + 20) : NULL;
-        if (a) sprintf(a, "{\"image\":%s}", r);
-        if (r) memset(r, 0, strlen(r));
-        free(r);
-        S.result[0] = 0;
-        job_run(W_CHECK, "image_verify", a, leaf_of(S.path), S.path);
-    }
-    if (i->format < IMAGE_ISO && ui_button(BARE_ID("im_restore"), 0, "Restore" ELL, !busy && i->size > 0 && !dk_clone_runs(), false).clicked) {
-        ImageInfo *copy = malloc(sizeof *copy);
-        char pass[128];
-        if (!copy) return;
-        *copy = *i;
-        snprintf(copy->path, sizeof copy->path, "%s", S.path);
-        snprintf(pass, sizeof pass, "%s", S.password);
-        sheet_close();
-        dk_clone_image(copy, pass, 0);
-        memset(pass, 0, sizeof pass);
-        free(copy);
-        return;
-    }
+static void image_buttons_more(ImageInfo *i, bool busy) {
     wchar_t *wp = w_dup_u8(S.path);
     bool can = wp && plat_vdisk_can(wp, NULL);
     free(wp);
@@ -930,18 +890,17 @@ static void image_buttons(void) {
         if (ui_button(BARE_ID("im_attach"), IC_DRIVE, "Attach", !busy, false).clicked) attach(true);
         if (ui_button(BARE_ID("im_detach"), 0, "Detach", !busy, false).clicked) attach(false);
     }
-    if (ui_button(BARE_ID("im_convert"), IC_REFRESH, "Convert" ELL, !busy, false).clicked) {
-        char path[2300], pass[128];
-        snprintf(path, sizeof path, "%s", S.path);
-        snprintf(pass, sizeof pass, "%s", S.password);
-        ImageFormat f = i->format == IMAGE_VHDX ? IMAGE_CQ : IMAGE_VHDX;
+    if (!S.password[0] && i->n_parts > 0 && i->format < IMAGE_FOREIGN + 1 && i->format != IMAGE_ISO && ui_button(BARE_ID("im_trial"), 0, "Start in a virtual PC" ELL, !busy && !C.trial, false).clicked) {
+        TrialAsk a = { .gpt = !strcmp(i->style, "gpt"), .memory_mb = 0 };
+        for (int k = 0; k < i->n_parts; k++) a.windows |= !strcmp(i->part[k].fs, "ntfs");
+        snprintf(a.image, sizeof a.image, "%s", S.path);
+        TrialFormat f = trial_format(i);
         sheet_close();
-        S.kind = K_MAKE;
-        image_ask_init(&S.a);
-        image_ask_file(&S.a, path);
-        S.a.format = f;
-        snprintf(S.a.file_password, sizeof S.a.file_password, "%s", pass);
-        memset(pass, 0, sizeof pass);
+        S.kind = K_TRIAL;
+        S.trial = a;
+        S.memory = 1;
+        if (!dk_sample() && !trial_there()) snprintf(S.error, sizeof S.error, "This needs VirtualBox, a free program. Install it, then try again.");
+        S.wrong = f != TRIAL_YES;
         return;
     }
     if (image_can_grow(i->format) && ui_button(BARE_ID("im_grow"), 0, "Larger" ELL, !busy, false).clicked) {
@@ -973,6 +932,73 @@ static void image_buttons(void) {
         job_run(W_COMPACT, "vdisk_compact", a, leaf_of(out), out);
         sheet_close();
         page_show();
+    }
+}
+/* Two rows, because one is wider than the sheet. An image that is not read yet, and the list of files, have only the second row. */
+static bool image_two_rows(void) { return S.known && !S.files; }
+static void image_buttons(bool first) {
+    ImageInfo *i = &S.info;
+    bool busy = job_of(S.path) != NULL;
+    if (!S.known) { if (S.wrong && ui_button(BARE_ID("im_ok"), 0, "Open", S.password[0] != 0, true).clicked) info_ask(); return; }
+    if (S.files) {
+        int n = 0;
+        char t[60];
+        if (S.diff) {
+            if (ui_button(BARE_ID("im_back"), IC_BACK, "Image", true, false).clicked) { S.files = S.diff = false; S.error[0] = 0; disk_read_free(S.read); S.read = NULL; files_free(); }
+            return;
+        }
+        for (int k = 0; k < S.n_file; k++) n += S.file[k].on;
+        snprintf(t, sizeof t, n ? S.disk ? "Copy %d" ELL : "Extract %d" ELL : S.disk ? "Copy" ELL : "Extract" ELL, n);
+        if (S.disk) { if (ui_button(BARE_ID("im_extract"), IC_COPY, t, n && !busy, true).clicked) extract(); return; }
+        if (ui_button(BARE_ID("im_back"), IC_BACK, "Image", true, false).clicked) { S.files = false; S.error[0] = 0; }
+        if (ui_button(BARE_ID("im_extract"), IC_OPEN, t, n && !busy, true).clicked) extract();
+        if (i->format < IMAGE_ISO && ui_button(BARE_ID("im_lost"), IC_SEARCH, "Deleted files" ELL, !dk_recover_runs(), false).clicked) {
+            char path[2300], pass[128];
+            snprintf(path, sizeof path, "%s", S.path);
+            snprintf(pass, sizeof pass, "%s", S.password);
+            sheet_close();
+            dk_recover_open(path, pass);
+            memset(pass, 0, sizeof pass);
+        }
+        return;
+    }
+    if (!first) { image_buttons_more(i, busy); return; }
+    if (ui_button(BARE_ID("im_browse"), IC_FOLDER, "Files", i->n_parts > 0, false).clicked) { S.files = true; folder_open(""); }
+    if (ui_button(BARE_ID("im_diff"), 0, i->before[0] ? "What changed" : "What changed" ELL, i->n_parts > 0, false).clicked) diff_open();
+    if (ui_button(BARE_ID("im_verify"), IC_CHECK, "Check", !busy, false).clicked) {
+        char *r = image_ref_json(S.path, S.password, NULL), *a = r ? malloc(strlen(r) + 20) : NULL;
+        if (a) sprintf(a, "{\"image\":%s}", r);
+        if (r) memset(r, 0, strlen(r));
+        free(r);
+        S.result[0] = 0;
+        job_run(W_CHECK, "image_verify", a, leaf_of(S.path), S.path);
+    }
+    if (i->format < IMAGE_ISO && ui_button(BARE_ID("im_restore"), 0, "Restore" ELL, !busy && i->size > 0 && !dk_clone_runs(), false).clicked) {
+        ImageInfo *copy = malloc(sizeof *copy);
+        char pass[128];
+        if (!copy) return;
+        *copy = *i;
+        snprintf(copy->path, sizeof copy->path, "%s", S.path);
+        snprintf(pass, sizeof pass, "%s", S.password);
+        sheet_close();
+        dk_clone_image(copy, pass, 0);
+        memset(pass, 0, sizeof pass);
+        free(copy);
+        return;
+    }
+    if (ui_button(BARE_ID("im_convert"), IC_REFRESH, "Convert" ELL, !busy, false).clicked) {
+        char path[2300], pass[128];
+        snprintf(path, sizeof path, "%s", S.path);
+        snprintf(pass, sizeof pass, "%s", S.password);
+        ImageFormat f = i->format == IMAGE_VHDX ? IMAGE_CQ : IMAGE_VHDX;
+        sheet_close();
+        S.kind = K_MAKE;
+        image_ask_init(&S.a);
+        image_ask_file(&S.a, path);
+        S.a.format = f;
+        snprintf(S.a.file_password, sizeof S.a.file_password, "%s", pass);
+        memset(pass, 0, sizeof pass);
+        return;
     }
 }
 
@@ -1050,8 +1076,60 @@ static void small_body(float w) {
     }
 }
 
+static void trial_body(float w) {
+    if (S.wrong) { para("VirtualBox can't start this image without a change to it. Convert it to a VHD file first, then start that file.", L.text); return; }
+    para("The image doesn't change. The virtual PC writes to a temporary file, and Conqueror deletes that file when you turn off the virtual PC.", L.text);
+    bare_column(.width = BARE_GROW, .gap = 7) {
+        title_of("Memory");
+        int m = dk_chips("im_memory", "Memory", w, countof(trial_gb), memory_chip, S.memory);
+        if (m >= 0) S.memory = m;
+    }
+    if (S.trial.gpt) bare_column(.width = BARE_GROW, .gap = 7) {
+        title_of("The disk connects with");
+        int m = dk_chips("im_bus", "The disk connects with", w, 2, bus_chip, S.trial.nvme);
+        if (m >= 0) S.trial.nvme = m == 1;
+        note("If Windows shows a blue screen at the start, try the other one.");
+    }
+    dk_check(BARE_ID("im_net"), "Connect it to the network", &S.trial.network);
+    if (S.trial.network) note("The virtual PC can then sign in, sync and send mail as the PC of this image.");
+}
+static void trial_go(void) {
+    if (S.wrong) {
+        char path[2300];
+        snprintf(path, sizeof path, "%s", S.trial.image);
+        sheet_close();
+        S.kind = K_MAKE;
+        image_ask_init(&S.a);
+        image_ask_file(&S.a, path);
+        S.a.format = IMAGE_VHD;
+        return;
+    }
+    if (C.trial || dk_sample()) return;
+    S.trial.memory_mb = trial_gb[S.memory] * 1024;
+    C.trial = trial_start(&S.trial, app_wake);
+    if (!C.trial) { snprintf(S.error, sizeof S.error, "Couldn't start. Try again."); return; }
+    sheet_close();
+    page_show();
+}
+static void trial_step(void) {
+    if (!C.trial_seen) {             /* a virtual PC that was there when Conqueror closed */
+        C.trial_seen = true;
+        if (!dk_sample() && trial_left()) C.trial = trial_start(NULL, app_wake);
+    }
+    if (!C.trial) return;
+    TrialInfo i;
+    trial_info(C.trial, &i);
+    if (!i.ended) return;
+    trial_free(C.trial);
+    C.trial = NULL;
+    char t[500];
+    if (i.failed) snprintf(t, sizeof t, "%s", i.why);
+    else snprintf(t, sizeof t, "The virtual PC is off. \"%.200s\" didn't change.", leaf_of(i.image));
+    app_toast(t);
+}
+
 void dk_image_sheet(bool esc) {
-    static const char *const heads[] = { "", "New image", "", "New virtual disk", "Make the virtual disk larger", "New ISO file" };
+    static const char *const heads[] = { "", "New image", "", "New virtual disk", "Make the virtual disk larger", "New ISO file", "Start in a virtual PC" };
     float room = app.win.y - 60, w = S.kind == K_MAKE || S.kind == K_IMAGE ? 760.0f : 560.0f;
     if (w > app.win.x - 24) w = app.win.x - 24;
     float most = room - 170;
@@ -1063,6 +1141,7 @@ void dk_image_sheet(bool esc) {
         head(S.disk ? IC_DRIVE : IC_ARCHIVE, title);
         if (S.kind == K_MAKE) make_body(w - 60, most);
         else if (S.kind == K_IMAGE) image_body(w - 44, most);
+        else if (S.kind == K_TRIAL) trial_body(w - 60);
         else small_body(w - 60);
         Job *j = S.kind == K_IMAGE ? job_of(S.path) : NULL;
         if (j) {
@@ -1072,13 +1151,15 @@ void dk_image_sheet(bool esc) {
             text(t, 12.5f, L.muted, false);
         } else if (S.result[0]) bare_row(.width = BARE_GROW, .gap = 9, .align = BARE_CENTER) { ui_icon(S.good ? IC_CHECK : IC_WARN, 14, S.good ? L.accent : L.danger); para(S.result, S.good ? L.text : L.danger); }
         if (S.error[0]) para(S.error, L.danger);
-        bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
-            Kind was = S.kind;
-            if (was == K_IMAGE) image_buttons();
+        Kind was = S.kind;
+        if (was == K_IMAGE && image_two_rows()) bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) image_buttons(true);
+        if (S.kind == was) bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
+            if (was == K_IMAGE) image_buttons(false);
             if (S.kind == was) {
                 bare_box(.width = BARE_GROW, .height = 1);
                 if (ui_button(BARE_ID("im_cancel"), 0, was == K_IMAGE ? "Close" : "Cancel", true, was == K_IMAGE && !S.files && !S.wrong).clicked) close = true;
                 if (was == K_MAKE) { if (ui_button(BARE_ID("im_go"), 0, S.a.file ? "Convert" : "Make image", true, true).clicked || go) { make_start(); go = false; } }
+                else if (was == K_TRIAL) { if (ui_button(BARE_ID("im_go"), 0, S.wrong ? "Convert" ELL : "Start", S.wrong || !S.error[0], true).clicked || (go && (S.wrong || !S.error[0]))) trial_go(); }
                 else if (was != K_IMAGE) { if (ui_button(BARE_ID("im_go"), 0, was == K_GROW ? "Make larger" : "Create", true, true).clicked || go) small_go(); }
             }
         }
@@ -1198,7 +1279,18 @@ void dk_images_page(float w) {
                 bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) { bare_row(.width = BARE_GROW, .clip = true) text(t, 12.5f, L.text, false); job_buttons(j, i); }
             }
         }
-        if (!C.n && (!C.recent || !C.recent[0])) bare_column(.width = BARE_GROW, .pad = { 54, 20, 0, 20 }, .gap = 8, .align = BARE_CENTER) {
+        if (C.trial) {
+            TrialInfo t;
+            trial_info(C.trial, &t);
+            CARD(BARE_ID("im_vpc"), "Virtual PC") bare_row(.width = BARE_GROW, .gap = 11, .align = BARE_CENTER) {
+                ui_icon(IC_DRIVE, 15, L.accent);
+                bare_column(.width = BARE_GROW, .gap = 3, .clip = true) {
+                    text(leaf_of(t.image), L.font + 0.5f, L.text, true);
+                    text(t.runs ? "Runs in a virtual PC. Turn it off there when you're done." : "The virtual PC starts or ends" ELL, 12, L.muted, false);
+                }
+            }
+        }
+        if (!C.n && !C.trial && (!C.recent || !C.recent[0])) bare_column(.width = BARE_GROW, .pad = { 54, 20, 0, 20 }, .gap = 8, .align = BARE_CENTER) {
             ui_icon(IC_ARCHIVE, 34, L.faint);
             text("No images yet.", 15, L.text, true);
             text("An image is one file with a full disk. You can restore it, or take single files from it.", L.font, L.muted, false);
@@ -1232,6 +1324,7 @@ void ui_images_frame(void) {
         disk_read_info(j->read, &j->i);
         if (j->i.state >= DISK_READ_DONE) job_end(j);
     }
+    trial_step();
     if (S.guard) guard_step();
     if (S.read) read_step();
     if (C.n) bare_wake_in(0.25f);
@@ -1239,6 +1332,8 @@ void ui_images_frame(void) {
 void ui_images_quit(void) {
     sheet_close();
     while (C.n) job_free(&C.job[0]);
+    trial_free(C.trial);
+    C.trial = NULL;
     free(C.recent);
     C.recent = NULL;
 }

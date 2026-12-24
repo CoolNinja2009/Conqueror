@@ -17,6 +17,10 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   can fail there. They measure for one second. Their limits stay. Run them again after the repair of the VM.
 - **Corrected on Linux:** the locks of a backup and of the jobs folder stayed for a moment when another program started at the same time. Then the next job got the answer "busy". `unlock` in `disk/src/sys/linux_copy.rs` ends the lock now.
 - **Corrected tests:** `kills_lose_no_version` did not know a correct state after a kill (the version of the killed run waits for a repair). `a_folder_with_many_files` and `a_stop_or_an_error_ends_a_speed_test` depended on chance or on time.
+- **New after that:** "Start in a virtual PC" for an image (247), with VirtualBox (`src/disk_trial.c`, a sheet in `src/ui_images.c`). The image is read-only while the virtual PC runs, and all writes go to a layer
+  in the folder `trial` of the state folder. `unregistervm --delete` is never used, because it deletes attached disks. A file that VirtualBox already uses is refused. The network is off at first. When Conqueror closes, the virtual PC goes on, and the next start puts all in order.
+  VirtualBox can't put a layer on VHDX, so other formats go to Convert (VHD). The test `disk_trial` has a false VirtualBox in which each step fails once. With `CONQUEROR_TRIAL_REAL=<image>` it uses the real one: VHD, VMDK and VDI stayed the same to the last byte.
+  Open: no image of a real Windows was started, because this PC had no such image and little free memory.
 - **Not done:** nothing in this branch ran on a real disk or with administrator rights.
 
 ## 2026-12-24, claude, Milestone 24, stage 9 in part: BitLocker, LUKS, files of other systems (branch `claude/disk-suite-61e1d0`)
@@ -55,7 +59,7 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - **Safety review** by an agent that did not write the code: 8 faults of the rules for old images and backups are corrected (`disk/tests/review_stage6.rs`). The worst: the rule of one PC removed the backups of another PC in the same
   folder, and an image with a date in the future made each new one go.
 - **Open, not checked:** backups on real USB sticks, network drives and ReFS, a lost or full drive, a loss of power, and one real file each of VirtualBox, FTK or EnCase, and Clonezilla.
-- **Open, not made:** 109 for remote locations of Conqueror (a network folder works), 234 (drivers for other hardware), 245 (Windows stops a job that starts at shutdown, so it is not a safe backup), 247.
+- **Open, not made:** 109 for remote locations of Conqueror (a network folder works), 234 (drivers for other hardware), 245 (Windows stops a job that starts at shutdown, so it is not a safe backup).
   A backup does not copy a file that an app holds open, and does not save its owner and permissions.
 - A PC that gets a new name keeps its old backups: no rule removes them, and the user must do it by hand.
 

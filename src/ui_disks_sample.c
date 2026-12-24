@@ -209,13 +209,13 @@ static uint32_t sample_backup(Lines *l, const char *op, const char *args) {
     return 1;
 }
 static uint32_t sample_image(Lines *l, const char *op, const char *args) {
-    bool iso = args && strstr(args, ".iso"), vhd = args && strstr(args, ".vhdx");
+    bool iso = args && strstr(args, ".iso"), vhd = args && strstr(args, ".vhd");
     if (!strcmp(op, "image_info")) {
         static const struct { const char *fs, *label; double start, length, used; } p[] = { { "FAT32", "", 1048576, 104857600, 30000000 }, { "NTFS", "Windows", 122683392, 780000000000.0, 470000000000.0 }, { "NTFS", "Data", 780122683392.0, 219000000000.0, 91000000000.0 } };
         if (args && strstr(args, "Windows") && disks_sample_has("password") && !strstr(args, "\"password\"")) { line(l, "{\"event\":\"error\",\"code\":\"password\",\"message\":\"\"}"); return 1; }
         for (int i = iso ? 3 : 0; i < 3; i++) line(l, "{\"event\":\"row\",\"number\":%d,\"start\":%.0f,\"length\":%.0f,\"fs\":\"%s\",\"label\":\"%s\",\"used\":%.0f}", i + 1, p[i].start, p[i].length, p[i].fs, p[i].label, p[i].used);
         if (iso) line(l, "{\"event\":\"row\",\"number\":1,\"start\":0,\"length\":1200000000,\"fs\":\"ISO 9660\",\"label\":\"ARCH_202612\",\"used\":1200000000}");
-        line(l, "{\"event\":\"done\",\"format\":\"%s\",\"kind\":\"%s\",\"size\":%s,\"file_size\":%s,\"parts\":1,\"encrypted\":%s,\"time\":1797700000000,\"parent\":%s,\"meta\":%s}", iso ? "iso" : vhd ? "vhdx" : "cqimg", iso ? "fixed" : "dynamic",
+        line(l, "{\"event\":\"done\",\"style\":\"gpt\",\"format\":\"%s\",\"kind\":\"%s\",\"size\":%s,\"file_size\":%s,\"parts\":1,\"encrypted\":%s,\"time\":1797700000000,\"parent\":%s,\"meta\":%s}", iso ? "iso" : vhd ? strstr(args, ".vhdx") ? "vhdx" : "vhd" : "cqimg", iso ? "fixed" : "dynamic",
              iso ? "1200000000" : "1000204886016", iso ? "1200000000" : vhd ? "64000000000" : "318000000000", iso || vhd ? "false" : "true", iso || vhd ? "null" : "\"Windows 2026-12-01.cqimg\",\"protected\":true,\"chain\":[{\"file\":\"Windows 2026-12.cqimg\"},{\"file\":\"Windows 2026-12-01.cqimg\"},{\"file\":\"Windows.cqimg\"}]", iso || vhd ? "null" : "{\"disk\":{\"model\":\"Samsung SSD 980 PRO\"}}");
     } else if (!strcmp(op, "image_list") || !strcmp(op, "fs_list")) {
         static const char *const n[] = { "$Recycle.Bin", "PerfLogs", "Program Files", "Program Files (x86)", "ProgramData", "Users", "Windows", "bootmgr", "Letter to Sam.docx", "pagefile.sys" };

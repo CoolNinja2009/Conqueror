@@ -143,6 +143,9 @@ Write "hash", not "checksum" or "digest", for the value of a file. The partition
 | Size of each file | One file, 4 GB (FAT32), 4.6 GB (DVD), 24.9 GB (Blu-ray) |
 | Password | Without this password, nobody can open the image. Conqueror can't recover it. |
 | Buttons of an image | Files, Check, Attach, Detach, Convert…, Larger…, Compact, Restore… |
+| Start in a virtual PC | Button `Start in a virtual PC…`. Sheet: The image doesn't change. The virtual PC writes to a temporary file, and Conqueror deletes that file when you turn off the virtual PC. / Memory / The disk connects with: SATA, NVMe / Connect it to the network |
+| No VirtualBox | This needs VirtualBox, a free program. Install it, then try again. |
+| The end of a virtual PC | The virtual PC is off. "PC.vhd" didn't change. |
 | A good check | The image is complete, and all its data is right. |
 | A bad check | This image is damaged: 3 of 900 blocks are wrong. |
 | A stop | Stopped. No file is left. A copy of files: Stopped. The files copied so far stay in the folder. |
