@@ -443,6 +443,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `plugins.c`, `ui_plugins.c` | Plugins: manifest, digest, signature and trust; their commands, columns, previews, sidebar and review sheet |
 | `tools/make_media_fixture.py` | Makes a disposable folder of films, series and music, and a watch history for captures (`--history <state folder>`) |
 | `tools/test_stale_list.py` | Runs the app on a hidden desktop: Home after a folder with groups, and `:tab close` in Liquid. Gives the address of a crash |
+| `tools/test_tab_drag.py` | Drags a file to a tab on a hidden desktop with played input: the tab must open. `BARE_EVENTS` gives file drags their pointer |
 | `tools/test_picker.ps1` | Exercises file picker modes, prompts and return values in a disposable directory |
 | `tools/sign_plugin.ps1` | Makes a signing key and signs a plugin (`plugin.sig`) |
 
