@@ -109,6 +109,7 @@ the full path of a new file on a local disk that is not the target. The program 
 | `mft_mirror` | The damaged ones of the first four records of the MFT from `$MFTMirr` | `number`, `start`, `undo` |
 | `fat_repair` | One FAT from the other one, when exactly one is right | `number`, `start`, `undo` |
 | `ext4_super` | The superblock and the group descriptors of ext2, ext3 or ext4 from a copy | `number`, `start`, `undo` |
+| `to_basic` | A dynamic disk of Windows becomes a basic one (`dynamic.rs`). Only the table changes | `style`: null (the kind of table that the disk has) or "gpt"; `undo` |
 | `undo` | The old bytes of one of these repairs | `file`: the file that `undo` named |
 
 ```
@@ -484,6 +485,20 @@ Rules of the repairs:
 33. `boot_repair` from "values" gives a new serial number and no start code. It finds the MFT only at the places that the format of Windows uses.
 34. All repairs refuse the disk of the running system, and lock the volume (`gpt_repair` and `undo` of a table: all volumes of the disk).
 
+Rules of `to_basic` (`disk/src/write/dynamic.rs`, tests `disk/tests/write_dynamic.rs`):
+
+- It reads the records of the Logical Disk Manager: `PRIVHEAD` and its copies, `TOCBLOCK`, `VMDB` and `VBLK`. The copies must agree. A damaged record gives the check `database`,
+  and a change that Windows did not complete gives `unfinished`.
+- Each volume of the disk must be simple and in one piece. A spanned, striped, mirrored or RAID-5 volume, and a simple volume that the user extended to a second place, are refused.
+- The file system at the start of each volume must fit in the volume (`fs_size`). A volume without a known file system gives the note `no_fs`.
+- The disk must be offline, because Windows uses the database while the disk is online. With a mounted volume the plan has the failed check `online`, and the apply looks again.
+  Windows never has the disk of the running system offline, and the usual check of the system disk applies too.
+- An MBR has room for 4 volumes. With `style` "gpt", the first 34 and the last 33 sectors must be free of volumes, and the note `boot` tells that a PC with BIOS does not start from it.
+- The program reads the new table in memory before the first write. Each volume and each other partition must be at its old place, to the sector.
+- The old records stay on an MBR disk, but nothing names them. `undo` makes the disk dynamic again, while nobody changed the table.
+- Other disks of the same group show this disk as missing (note `group`).
+- Sectors of 4096 bytes are refused.
+
 Rules of a copy to another sector size or another style (`disk/src/write/convert.rs`):
 
 35. A target with another sector size gets the table with new LBA values. Each partition starts at a multiple of 1 MiB. The content decides for each partition:
@@ -522,8 +537,8 @@ Both need administrator rights.
 
 ### Linux
 
-`ConquerorDiskWrite session` (`disk/src/write/session.rs`) has the same two operations, codes and answers on its standard input and output. It also answers `care`.
-`src/disks_read.c` starts it with `pkexec`, and only for `write_plan`, `write_apply` and `care`. The reads have their own session and their own question.
+`ConquerorDiskWrite session` (`disk/src/write/session.rs`) has the same two operations, codes and answers on its standard input and output. It also answers `care` and `iscsi`.
+`src/disks_read.c` starts it with `pkexec`, and only for `write_plan`, `write_apply`, `care` and `iscsi`. The reads have their own session and their own question.
 The action of polkit is `conqueror.diskwrite` (`packaging/linux/conqueror.policy`). It permits only the argument `session`.
 
 1. The first line is `ready`. A program without root rights answers the error `denied` and ends.

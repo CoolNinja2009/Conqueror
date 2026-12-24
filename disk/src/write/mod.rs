@@ -14,6 +14,7 @@ mod change;
 mod content;
 mod convert;
 pub mod dev;
+mod dynamic;
 mod edit;
 pub mod erase;
 mod fatfill;

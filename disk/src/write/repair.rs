@@ -14,7 +14,7 @@ use super::dev::{Fence, Sys};
 use super::edit::{self, Kind};
 use super::request::{number, text};
 use super::tables::{self, Entry};
-use super::repair_fs;
+use super::{dynamic, repair_fs};
 use crate::dev::{read_bytes, Dev};
 use crate::fs::u32le;
 use crate::image::hex;
@@ -36,6 +36,8 @@ pub enum What {
     Mirror,
     Fat,
     Super,
+    /// A dynamic disk becomes a basic one (dynamic.rs). `gpt`: with a GPT in the place of its MBR.
+    Dynamic { gpt: bool },
     Undo,
 }
 
@@ -58,6 +60,7 @@ pub const OPS: &[(&str, &[&str])] = &[
     ("mft_mirror", &["number", "start", "undo"]),
     ("fat_repair", &["number", "start", "undo"]),
     ("ext4_super", &["number", "start", "undo"]),
+    ("to_basic", &["style", "undo"]),
     ("undo", &["file"]),
 ];
 
@@ -90,6 +93,13 @@ pub fn parse(op: &str, o: &Map<String, Value>) -> Result<Repair, Fail> {
         "mft_mirror" => What::Mirror,
         "fat_repair" => What::Fat,
         "ext4_super" => What::Super,
+        "to_basic" => What::Dynamic {
+            gpt: match get("style") {
+                Value::Null => false,
+                s if s == "gpt" => true,
+                _ => return Err(Fail::protocol("`style` is not null or gpt.")),
+            },
+        },
         _ => What::Undo,
     };
     let of_volume = matches!(what, What::Boot { .. } | What::Mirror | What::Fat | What::Super);
@@ -152,7 +162,8 @@ pub fn make(r: &Repair, dev: &Arc<dyn Dev>, random: &mut Random) -> Result<Made,
         What::Add { start, length, kind } => add(dev, *start, *length, *kind, random)?,
         What::Gpt { keep } => gpt(dev, *keep)?,
         What::Code => code(&**dev)?,
-        What::Undo => undo(&**dev, &r.file)?,
+        What::Undo => undo(dev, &r.file)?,
+        What::Dynamic { gpt } => dynamic::make(dev, *gpt, random)?,
         What::Boot { .. } | What::Mirror | What::Fat | What::Super => {
             let (n, start, length) = place(&**dev, r)?;
             let sector = u64::from(dev.sector());
@@ -181,6 +192,12 @@ pub fn make(r: &Repair, dev: &Arc<dyn Dev>, random: &mut Random) -> Result<Made,
     }
     made.steps.push(("check", 0, 0, 0));
     Ok(made)
+}
+
+/// Why this change needs a disk that no volume of the system uses (`offline` in the plan). The driver for dynamic volumes keeps the old volumes until the disk goes
+/// offline. With the new table, the system would open the same file system two times and damage it.
+pub fn refuse_mounted(made: &Made, facts: &super::dev::Facts) -> Option<&'static str> {
+    (made.info["offline"] == true && !facts.mounted.is_empty()).then_some("The system uses the volumes of this disk.")
 }
 
 /// Why the old bytes can't go into this file. None: they can.
@@ -262,7 +279,8 @@ pub fn keep_old(r: &Repair, fence: &Fence, made: &Made) -> Result<(), Fail> {
 }
 
 /// Puts the old bytes of a repair back. Each sector must have the bytes of the repair, or the old ones when the repair or an earlier `undo` stopped.
-fn undo(dev: &dyn Dev, file: &str) -> Result<Made, Stop> {
+fn undo(disk: &Arc<dyn Dev>, file: &str) -> Result<Made, Stop> {
+    let dev = &**disk;
     let damaged = || no("file", "The file with the old bytes is damaged, or it is not from Conqueror.", "");
     let data = match std::fs::metadata(file).ok().filter(|m| m.is_file() && m.len() <= MOST_FILE).and_then(|_| std::fs::read(file).ok()) {
         Some(d) => d,
@@ -306,6 +324,14 @@ fn undo(dev: &dyn Dev, file: &str) -> Result<Made, Stop> {
     made.stages = vec![Stage::of(puts)];
     let t = table::read(dev);
     let areas = t.areas(dev);
+    // the way back to a dynamic disk
+    if made.stages[0].puts.iter().any(|p| p.at == 0 || p.at == sector as u64) {
+        let parts = made.stages[0].puts.iter().filter_map(|p| if let super::change::Data::Bytes(b) = &p.data { Some((p.at, b.clone())) } else { None }).collect();
+        let old = crate::recover::patch::Patch::new(disk.clone(), parts);
+        if dynamic::is(&table::read(&old)) {
+            made.info = json!({"offline": true});
+        }
+    }
     for p in t.partitions(dev) {
         let own = (p.start, p.length);
         // the table tells where all partitions are
@@ -318,7 +344,7 @@ fn undo(dev: &dyn Dev, file: &str) -> Result<Made, Stop> {
 }
 
 /// The type of a partition for a file system: (GPT, MBR).
-fn kind_for(fs: &str) -> ([u8; 16], u8) {
+pub fn kind_for(fs: &str) -> ([u8; 16], u8) {
     let guid = |t: &str| super::change::guid_of(t).unwrap_or(super::kinds::BASIC);
     match fs {
         "fat12" => (super::kinds::BASIC, 0x01),

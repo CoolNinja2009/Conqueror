@@ -337,6 +337,7 @@ fn change_of(a: &Value, op: &str) -> Option<(Scope, &'static [&'static str])> {
         "mbr_code" => (Scope::One, &["undo"]),
         "boot_repair" => (Scope::Parts, &["number", "start", "from", "undo"]),
         "mft_mirror" | "fat_repair" | "ext4_super" => (Scope::Parts, &["number", "start", "undo"]),
+        "to_basic" => (Scope::One, &["style", "undo"]),
         "undo" => (Scope::One, &["file"]),
         _ => return None,
     })
