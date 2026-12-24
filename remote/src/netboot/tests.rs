@@ -383,6 +383,30 @@ async fn many_pcs_at_once_and_stop() {
     UdpSocket::bind((LOCAL, tftp_port)).await.unwrap();
 }
 
+/// The PC goes to a different network, or the user calls the network public: the server stops by itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_server_stops_when_its_network_is_not_private_any_more() {
+    let (_d, mut n) = server(true).await;
+    let port = n.ports[3];
+    let answers = Arc::new(Mutex::new(vec![false, false, true, false, true]));       // from the end: one bad answer is no reason
+    let a = answers.clone();
+    n.watch(Duration::from_millis(30), move || a.lock().unwrap().pop().unwrap_or(false));
+    while answers.lock().unwrap().len() > 2 {
+        assert!(!n.stopped());
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    for _ in 0..200 {
+        if n.stopped() && TcpStream::connect((LOCAL, port)).await.is_err() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(n.stopped() && TcpStream::connect((LOCAL, port)).await.is_err());
+    let slot: Slot = tokio::sync::Mutex::new(Some(n));
+    assert!(request(&slot, OP_STATUS, "", "", "").await.is_err());
+    assert_eq!(request(&slot, OP_STATUS, "", "", "").await.unwrap(), "off\n");
+}
+
 // ---- proxy DHCP ------------------------------------------------------------------------------------------------------------
 
 fn discover(kind: u8, class: &str, arch: u16) -> Vec<u8> {
@@ -451,6 +475,36 @@ async fn proxy_dhcp_answers_only_a_start_over_the_network() {
         bad[i] ^= 0xFF;
         let _ = dhcp::parse(&bad);
     }
+}
+
+/// A DHCP packet has no proof of its sender: it must not move an approval to an other address.
+#[tokio::test]
+async fn a_dhcp_packet_moves_no_approval() {
+    let (_d, n) = server(true).await;
+    let ask = |last: u8| dhcp::Ask { wanted: Some(Ipv4Addr::new(127, 0, 0, last)), ..dhcp::parse(&discover(3, "PXEClient", 7)).unwrap() };
+    n.shared.saw(&ask(5), State::Start);
+    let text = n.shared.ask(Ipv4Addr::new(127, 0, 0, 5)).unwrap();
+    let (token, code) = (text.lines().next().unwrap(), text.lines().nth(1).unwrap());
+    assert!(n.shared.allow(code));
+    n.shared.saw(&ask(6), State::Start);
+    assert!(n.shared.image_for(Ipv4Addr::new(127, 0, 0, 6), token).is_none(), "the approval moved");
+    assert!(n.shared.image_for(Ipv4Addr::new(127, 0, 0, 5), token).is_some(), "the PC lost its approval");
+}
+
+/// The PC is in the list two times: by its address, and by its MAC with the same address after that.
+#[tokio::test]
+async fn a_new_question_ends_each_old_approval() {
+    let (_d, n) = server(true).await;
+    let pc = Ipv4Addr::new(127, 0, 0, 5);
+    let by_mac = dhcp::parse(&discover(1, "PXEClient", 7)).unwrap();
+    n.shared.saw(&by_mac, State::Start);
+    let text = n.shared.ask(pc).unwrap();
+    let (token, code) = (text.lines().next().unwrap(), text.lines().nth(1).unwrap());
+    assert!(n.shared.allow(code));
+    n.shared.saw(&dhcp::Ask { wanted: Some(pc), ..by_mac }, State::Start);
+    n.shared.ask(pc).unwrap();
+    assert!(n.shared.image_for(pc, token).is_none());
+    assert_eq!(n.shared.state_of(pc, token), "no\n");
 }
 
 // ---- the image -----------------------------------------------------------------------------------------------------------------
