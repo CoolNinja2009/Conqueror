@@ -81,6 +81,8 @@ pub trait WinHost {
     }
     /// What `win_usb` needs. None: a test without it.
     fn installer(&self) -> Option<&dyn super::win_usb::Installer> {
+        None
+    }
 }
 
 /// The partitions with a GUID on the disks at these paths. A disk that does not open has none.

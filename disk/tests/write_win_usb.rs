@@ -377,7 +377,7 @@ fn each_step_that_fails() {
     }
     // a program that isn't there
     let w = Win::new(Faults::default());
-    std::fs::remove_file(w.dism()).unwrap();
+    std::fs::remove_file(Installer::dism(&w)).unwrap();
     assert_eq!(run(&w)["code"], "engine");
 }
 
