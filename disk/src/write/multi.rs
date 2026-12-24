@@ -35,6 +35,8 @@ pub const MOST: usize = 8;
 const MOST_START: u64 = 32 * MIB;
 /// Free space on the partition of a system, for a system that writes there.
 const SLACK: u64 = 8 * MIB;
+/// More than each disk has. The sums with a larger number do not fit in 64 bits.
+const MOST_PERSIST: u64 = 1 << 50;
 const EFI: &str = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b";
 const OTHER_FILE: &str = "Remove one of the files.";
 
@@ -76,7 +78,7 @@ pub(super) fn parse(v: &Value) -> Result<Vec<One>, Fail> {
         .map(|i| {
             let o = object(i, "an item", &["file", "sha256", "persist"])?;
             let given = |k: &str| o.get(k).filter(|v| !v.is_null());
-            Ok(One { file: full_file(&i["file"])?, sha256: sum_of(given("sha256"))?, persist: given("persist").map_or(Ok(0), |p| number(p, "persist"))? })
+            Ok(One { file: full_file(&i["file"])?, sha256: sum_of(given("sha256"))?, persist: given("persist").map_or(Ok(0), |p| number(p, "persist"))?.min(MOST_PERSIST) })
         })
         .collect()
 }
@@ -198,23 +200,25 @@ fn read_small(dev: &dyn Dev, e: &crate::fs::Entry, most: u64) -> Option<Vec<u8>>
 }
 
 /// The files of a disc with changes: (path, new bytes). None: the words of the patch are on no line, or the name of the disc stays somewhere.
-fn patched(dev: &dyn Dev, disc: &Disc, p: &Patch) -> Option<Vec<(String, Vec<u8>)>> {
+fn patched(dev: &dyn Dev, disc: &Disc, p: &Patch, control: &Control) -> Result<Option<Vec<(String, Vec<u8>)>>, Fail> {
     // a signature of a start entry: a changed file does not start
     if disc.entries.iter().any(|e| lower(e).ends_with(".cfg.sig")) {
-        return None;
+        return Ok(None);
     }
     let mut lists: Vec<(String, Vec<u8>, bool)> = disc.entries.iter().filter(|e| LISTS.contains(&lower(e).as_str())).filter_map(|e| Some((e.path.clone(), read_small(dev, e, 16 * MIB)?, false))).collect();
     let mut out = Vec::new();
     let mut lines = 0;
     for e in disc.entries.iter().filter(|e| (lower(e).ends_with(".cfg") || lower(e).ends_with(".conf")) && !["/isolinux/", "/syslinux/"].iter().any(|f| lower(e).starts_with(f))) {
+        // a disc can have a million small files, and the user can stop the read of them
+        control.go()?;
         let Some(before) = read_small(dev, e, MIB) else { continue };
         let Ok(text) = std::str::from_utf8(&before) else {
             // the bytes stay, and the name of the disc must not be in them
-            if has_label(&String::from_utf8_lossy(&before), &p.names) { return None } else { continue }
+            if has_label(&String::from_utf8_lossy(&before), &p.names) { return Ok(None) } else { continue }
         };
         let new = p.apply(text);
         if has_label(new.as_ref().map_or(text, |n| &n.0), &p.names) {
-            return None;
+            return Ok(None);
         }
         let Some((new, n)) = new else { continue };
         lines += n;
@@ -224,10 +228,10 @@ fn patched(dev: &dyn Dev, disc: &Disc, p: &Patch) -> Option<Vec<(String, Vec<u8>
         out.push((e.path.clone(), new.into_bytes()));
     }
     if !p.words.is_empty() && lines == 0 {
-        return None;
+        return Ok(None);
     }
     out.extend(lists.into_iter().filter(|l| l.2).map(|l| (l.0, l.1)));
-    Some(out)
+    Ok(Some(out))
 }
 
 /// A shim and a GRUB of one disc.
@@ -390,7 +394,7 @@ pub(super) fn prepare(wanted: &[One], split: (u64, u64), seed: &str, control: &C
         }
         p.words = words.join(" ");
         let changes = if p.names.is_empty() && p.words.is_empty() { Vec::new() } else {
-            match patched(&*dev, &disc, &p) {
+            match patched(&*dev, &disc, &p, control)? {
                 Some(c) => c,
                 None if !p.names.is_empty() => return no("label", format!("The start files of {} look for a disc with the name {own}, and Conqueror can't change this.", r.name), "Make a stick with this file only."),
                 None if !alone => return no("same_kind", format!("{} and another system on the stick look for the same files, and Conqueror can't tell this one where its files are.", r.name), OTHER_FILE),

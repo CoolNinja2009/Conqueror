@@ -9,7 +9,7 @@ use crate::fs::{u16le, u32le, u64le};
 pub const ARCHS: [(u16, &str, &str, &str, &str); 2] = [(0x8664, "bootx64.efi", "grubx64.efi", "mmx64.efi", "x86_64"), (0xAA64, "bootaa64.efi", "grubaa64.efi", "mmaa64.efi", "arm64")];
 
 /// The modules that the menu needs.
-const NEEDS: [&str; 6] = ["normal", "part_gpt", "fat", "search", "search_fs_uuid", "chain"];
+const NEEDS: [&str; 7] = ["normal", "part_gpt", "fat", "search", "search_fs_uuid", "chain", "test"];
 
 const ELF: u32 = 0;
 const CONFIG: u32 = 2;
@@ -48,8 +48,8 @@ fn module(b: &[u8]) -> Option<String> {
     let (each, count, names) = (u16le(b, 58) as usize, u16le(b, 60) as usize, u16le(b, 62) as usize);
     let head = |i: usize| b.get(list.checked_add(i * each)?..)?.get(..64).filter(|_| each >= 64);
     let strings = usize::try_from(u64le(head(names)?, 24)).ok()?;
-    (0..count).find_map(|i| {
-        let h = head(i)?;
+    // a count that the file does not have must not cost time: a file can have many modules
+    (0..count).map_while(head).find_map(|h| {
         let own = b.get(strings.checked_add(u32le(h, 0) as usize)?..)?;
         let (at, size) = (usize::try_from(u64le(h, 24)).ok()?, usize::try_from(u64le(h, 32)).ok()?);
         own.starts_with(b".modname\0").then(|| b.get(at..at.checked_add(size)?)).flatten().map(text)
