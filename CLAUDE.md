@@ -180,6 +180,7 @@ ctest --test-dir build-msvc -C Release
 - `tests/test.h` has the test macros. The `tools/make_*_fixture.ps1` scripts make disposable fixture folders.
 - The `check_plat` target fails the build when code outside `src/plat/` includes a Windows header.
 - The `check_text` target and test fail when app text breaks a rule of `docs/notes/product-voice.md`.
+- The `source_paths` test fails when a Release program holds a folder of this computer. Add each new program to it.
 - `-DCONQUEROR_DEV_TOOLS=OFF` makes a production build: no `ConquerorContext.exe` and no sample data for captures.
   `tools/make_installer.ps1` sets it.
 - `-DSPLORER_ARCHIVES=OFF` builds without 7-Zip. `-DSPLORER_SHIP_FFMPEG=OFF` downloads no ffmpeg.
@@ -244,6 +245,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `json.c` | A small JSON reader |
 | `tools/list_text.ps1` | Lists the text that a user reads (string literals of the UI files and the installer), for `docs/notes/product-voice.md` |
 | `tools/check_text.cmake` | The `check_text` build check: forbidden words and forms in string literals and in the installer text |
+| `cmake/source_paths.cmake`, `tests/test_source_paths.c` | No program holds a folder of the computer that built it: the compiler and cargo flags, and the test that reads the programs |
 | `tools/make_icon.py`, `res/brand*.png` | Makes the app icons, and the picture of the app name in the sidebar (in Git, so each checkout has it) |
 | `app.rc`, `version.rc.in` | The manifest, icons and images of the app, and the version data template for each C program (`conqueror_version_info` in `CMakeLists.txt`) |
 

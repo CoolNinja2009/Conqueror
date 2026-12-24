@@ -26,6 +26,14 @@ that put a test program in the place of the disk engine (`docs/notes/disks-proto
 `tools\make_installer.ps1` sets it to `OFF`. The build folder keeps the value. To develop in the same folder,
 configure it again with `ON`.
 
+## Source paths in the programs
+
+No program holds a folder of the computer that built it, because a full path gives the user name of that person.
+`cmake/source_paths.cmake` removes the folders from `__FILE__` (`/d1trimfile`, `-ffile-prefix-map`) and from the
+Rust programs (`--remap-path-prefix`). The test `source_paths` reads each program of a Release build and fails when a
+folder is in one of them. A new program needs its name in the call of `conqueror_source_paths_test`. A build folder
+from before this change rebuilds all code once.
+
 ## 7-Zip
 
 The MSVC build downloads the source of 7-Zip 26.06 and builds `7z.dll` with the makefiles of 7-Zip. The C++ tools
