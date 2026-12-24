@@ -65,7 +65,8 @@ A member of a new array or group is {`disk`, `part`}. `disk` is an identity as i
 4. A disk of the running system, a disk in use, a line for it in `/etc/fstab`, a member of an array, a group, a pool or a Btrfs over several disks, and content that `blkid` can't tell clearly: each of them
    refuses the plan. The user removes the disk from its old array first. No option forces it.
 5. Two members on one disk give an error, because one failed disk takes both.
-6. An array of the running system permits no change. A group of the running system permits no change either. Subvolumes, snapshots, a scrub and a balance are permitted there.
+6. An array of the running system keeps its good disks: `md_fail` is not possible for them. A failed disk can go, and a new disk can come.
+   A group of the running system permits no change. Subvolumes, snapshots, a scrub and a balance are permitted there.
 7. `md_fail` refuses a disk that the array needs: the check uses the level, the slots and the copy in work.
 8. The order of `lv_shrink`: unmount, `e2fsck -f -p`, `resize2fs`, read the size of the file system again (`dumpe2fs`), `lvreduce` only when it fits, `e2fsck -f -n`.
    A volume with a snapshot, and a volume with other content than ext4, do not get smaller.

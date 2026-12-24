@@ -259,7 +259,9 @@ const char *pool_no(PoolDo what, const PoolList *l, int sel, int member) {
     bool md = i->kind == POOL_MD, lv = i->kind == POOL_LV;
     int up = lv ? pool_find(l, POOL_VG, i->of, 0) : -1;
     const PoolItem *g = up >= 0 ? &l->v[up] : i;
-    if ((lv || i->kind == POOL_VG || md) && g->system) return md ? "This system runs on this RAID" : "This system runs on this group";
+    if ((lv || i->kind == POOL_VG) && g->system) return "This system runs on this group";
+    /* a failed disk of the RAID that the system runs on can go, and a new one can come */
+    if (md && i->system && (what == POOL_IN_FOLDER || (what == POOL_FAIL && member >= 0 && member < i->n_m && strstr(i->m[member].state, "in_sync")))) return "This system runs on this RAID";
     if ((lv || i->kind == POOL_VG) && what != POOL_IN_FOLDER && g->missing) return "A disk of the group is missing";
     switch (what) {
     case POOL_ADD_DISK: return !strcmp(i->level, "raid0") || !strcmp(i->level, "linear") ? "This RAID has no copy of its data" : NULL;

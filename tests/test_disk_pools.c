@@ -113,7 +113,8 @@ TEST(what_the_user_can_do) {
     l.v[vg].system = true;
     CHECK_STR(pool_no(POOL_DROP_VOLUME, &l, v1, -1), "This system runs on this group");
     l.v[md].system = true;
-    CHECK(pool_no(POOL_FAIL, &l, md, 1) && pool_no(POOL_ADD_DISK, &l, md, -1));
+    CHECK_STR(pool_no(POOL_FAIL, &l, md, 0), "This system runs on this RAID");
+    CHECK(pool_no(POOL_ADD_DISK, &l, md, -1) == NULL && pool_no(POOL_TAKE, &l, md, 2) == NULL && pool_no(POOL_IN_FOLDER, &l, md, -1));
     /* Btrfs and ZFS */
     CHECK(!pool_fits(POOL_SCRUB, &l.v[f1]) && pool_fits(POOL_SCRUB_STOP, &l.v[f1]) && pool_fits(POOL_BALANCE, &l.v[f1]) && !pool_fits(POOL_BALANCE_STOP, &l.v[f1]));
     CHECK(!pool_fits(POOL_ZFS_STOP, &l.v[at(&l, POOL_ZFS, "42", 0)]));      /* it repairs a disk */
