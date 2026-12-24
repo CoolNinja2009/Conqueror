@@ -224,6 +224,10 @@ typedef struct Run {
     bool move, keep_both;
     uint64_t total, done, shown;                       /* bytes, and 4 KB for each item */
     uint64_t next_report;
+    uint64_t copied, size_total, size, size_done;      /* without ITEM_COST; the last two: of the file that goes now */
+    uint32_t files, files_total, failed;
+    const char *file;                                  /* its path, or NULL */
+    PlatChar failed_name[96];
     Later *later;
     size_t later_n, later_cap;
 } Run;
@@ -235,22 +239,54 @@ enum { ITEM_COST = 4096, SCALE = 1000000 };
 
 static bool stopped(Run *r) { return r->cb->cancel && plat_atomic_get(r->cb->cancel); }
 
+static void leaf_name(PlatChar out[96], const char *path) {
+    const char *slash = strrchr(path, '/');
+    PlatChar *w = px_wide(slash ? slash + 1 : path);
+    if (w) wcsncpy(out, w, 95);
+    free(w);
+}
+
+static void give_figures(Run *r) {
+    if (!r->cb->figures || (!r->files_total && !r->failed)) return;
+    PlatFileOpFigures f = { .bytes = r->copied < r->size_total ? r->copied : r->size_total, .bytes_total = r->size_total,
+                            .files = r->files < r->files_total ? r->files : r->files_total, .files_total = r->files_total, .failed = r->failed };
+    if (r->file) {
+        leaf_name(f.file, r->file);
+        f.size = r->size;
+        f.done = r->size_done < r->size ? r->size_done : r->size;
+    }
+    wcscpy(f.failed_name, r->failed_name);
+    r->cb->figures(r->cb->user, &f);
+}
+
 static void report(Run *r, bool now) {
     uint64_t t = plat_ticks_ms();
     if (!now && t < r->next_report) return;
     r->next_report = t + 40;
     uint64_t done = r->done < r->total ? r->done : r->total;
+    give_figures(r);
     if (r->cb->progress) r->cb->progress(r->cb->user, SCALE, r->total ? (uint32_t)((double)done / (double)r->total * SCALE) : SCALE);
 }
-static void bytes(void *user, uint64_t n) { Run *r = user; r->done += n; report(r, false); }
+static void bytes(void *user, uint64_t n) { Run *r = user; r->done += n; r->copied += n; r->size_done += n; report(r, false); }
+
+static void file_end(Run *r, int e) {
+    if (!e) r->files++;
+    else if (e != ECANCELED) {
+        if (!r->failed++) leaf_name(r->failed_name, r->file);
+        if (r->files_total) r->files_total--;
+        r->size_total -= r->size < r->size_total ? r->size : r->size_total;
+    }
+    if (e) r->copied -= r->size_done;                  /* a part of a file does not stay */
+    r->file = NULL;
+}
 
 static void measure(Run *r, int at, const char *name, int depth) {
     struct stat st;
     if (stopped(r) || depth > 512 || fstatat(at, name, &st, AT_SYMLINK_NOFOLLOW)) return;
     r->total += ITEM_COST;
-    if (!r->move && is_seed(at, name, &st) && fstatat(at, name, &st, 0)) return;
-    if (S_ISREG(st.st_mode)) r->total += (uint64_t)st.st_size;
-    if (!S_ISDIR(st.st_mode)) return;
+    if (!r->move && is_seed(at, name, &st) && fstatat(at, name, &st, 0)) { r->files_total++; return; }
+    if (S_ISREG(st.st_mode)) { r->total += (uint64_t)st.st_size; r->size_total += (uint64_t)st.st_size; }
+    if (!S_ISDIR(st.st_mode)) { r->files_total++; return; }
     int fd = openat(at, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     DIR *d = fd >= 0 ? fdopendir(fd) : NULL;
     if (!d) { if (fd >= 0) close(fd); return; }
@@ -398,7 +434,11 @@ static int transfer(Run *r, const char *from, const char *to, int depth) {
         if (e == EINVAL && S_ISDIR(s.st_mode)) return e;
     }
     if (!S_ISDIR(s.st_mode)) {
+        r->file = from;
+        r->size = S_ISREG(s.st_mode) ? (uint64_t)s.st_size : 0;
+        r->size_done = 0;
         int e = copy_file(from, to, there, !r->move && is_seed(AT_FDCWD, from, &s), r->cb->cancel, bytes, r);
+        file_end(r, e);
         r->done += ITEM_COST;
         report(r, false);
         if (!e && r->move) e = remove_later(r, from, &s, to);

@@ -308,6 +308,34 @@ TEST(two_engines_in_one_job) {
 }
 #endif
 
+/* What the window shows: all bytes and files. The shell of Windows does not give them. */
+TEST(figures_of_a_copy) {
+    fx_dir(L"fig");
+    fx_dir(L"fig\\in");
+    fx_dir(L"fig\\in\\deep");
+    fx_dir(L"fig\\to");
+    fx_dir(L"fig\\moved");
+    fx_file(L"fig\\in\\a.txt", "12345");
+    fx_file(L"fig\\in\\b.txt", "");
+    fx_file(L"fig\\in\\deep\\c.txt", "1234567");
+    fx_file(L"fig\\d.txt", "123");
+#ifdef _WIN32
+    bool gives = fast_engine;
+#else
+    bool gives = true;
+#endif
+    OpsJob *j = run((const wchar_t *[]){ L"fig\\in", L"fig\\d.txt" }, 2, L"fig\\to", false, OPS_KEEP_BOTH);
+    OpsResult r = wait(j);
+    FastFigures f;
+    CHECK(r.done == 2 && ops_figures(j, &f) == gives);
+    if (gives) CHECK(f.items == 2 && f.files == 4 && f.files_total == 4 && f.bytes == 15 && f.bytes_total == 15 && !f.failed && !f.now[0].busy);
+    ops_free(j);
+    j = run((const wchar_t *[]){ L"fig\\in" }, 1, L"fig\\moved", true, OPS_KEEP_BOTH);   /* only a new name */
+    r = wait(j);
+    CHECK(r.done == 1 && !ops_figures(j, &f));
+    ops_free(j);
+}
+
 /* A name that is free at the start of the job, and taken when its item comes: Skip must not replace. */
 TEST(skip_a_name_from_the_same_job) {
     fx_dir(L"sk");
@@ -713,6 +741,7 @@ static void all(bool fast) {
     RUN(stopping_inside_a_folder);
     RUN(an_item_inside_an_item);
 #endif
+    RUN(figures_of_a_copy);
     RUN(skip_a_name_from_the_same_job);
     RUN(cancelling);
     RUN(undo_new_folder);
