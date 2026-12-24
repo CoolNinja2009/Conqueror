@@ -3,7 +3,7 @@
 //! The order of a cut: first the file system gets smaller, then this code reads its real size again, and only then the volume gets smaller.
 use serde_json::{json, Map, Value};
 
-use super::{at_start, bytes_of, content, file_system, free, gone, holders, id_of, is_system, is_word, members, new_name, step, Plan, Step, System, MIB};
+use super::{at_start, bytes_of, content, other_pool, sector_of, file_system, free, gone, holders, id_of, is_system, is_word, members, new_name, step, Plan, Step, System, MIB};
 use super::super::session::Host;
 use crate::job::Fail;
 
@@ -205,6 +205,11 @@ pub(super) fn plan(host: &dyn Host, sys: &dyn System, op: &str, args: &Map<Strin
         match op {
             "vg_add" => {
                 members(host, sys, args, 1, plan)?;
+                // LVM refuses this too, but only after the disk is empty
+                let there: Vec<u64> = a.disks.iter().filter(|d| d.group == g.id).filter_map(|d| Some(sector_of(sys, &sys.class(&d.path)?))).filter(|n| *n > 0).collect();
+                if plan.members.iter().any(|m| there.iter().any(|n| *n != u64::from(m.sector))) {
+                    plan.fail("sector", "The disk has another sector size than the disks of the group.");
+                }
                 let paths: Vec<String> = plan.members.iter().map(|m| m.path()).collect();
                 let list: Vec<&str> = paths.iter().map(String::as_str).collect();
                 plan.steps.push(step("pvcreate", &list));
@@ -295,8 +300,13 @@ pub(super) fn plan(host: &dyn Host, sys: &dyn System, op: &str, args: &Map<Strin
             if a.snapshots(v) > 0 {
                 plan.fail("snapshots", "This volume has snapshots. Remove them first.");
             }
-            if at_start(sys, &dm, &content(sys, &device)?.uuid) && !v.snapshot() {
-                plan.fail("fstab", "/etc/fstab mounts this volume at each start. Remove this entry first.");
+            let c = content(sys, &device)?;
+            // a snapshot has the ID of its volume, so only a path tells that a line is for the snapshot
+            if at_start(sys, &dm, if v.snapshot() { "" } else { &c.uuid }) {
+                plan.fail("fstab", "/etc/fstab or /etc/crypttab opens this volume at each start. Remove this entry first.");
+            }
+            if let Some(t) = other_pool(sys, &dm, &c)?.filter(|_| !v.snapshot()) {
+                plan.fail("member", t);
             }
             plan.loses = true;
             free(sys, &dm, plan)?;
@@ -383,6 +393,11 @@ fn resize(sys: &dyn System, larger: bool, args: &Map<String, Value>, of: (&All, 
     }
     if !ext || c.unsure {
         plan.fail("content", "Only a volume with an ext4 file system can get smaller.");
+        return Ok(());
+    }
+    // LVM can round the size down to all disks of a striped volume, so it would cut the end of the file system
+    if v.kinds.iter().any(|k| k != "linear") {
+        plan.fail("kind", "Conqueror can't change the size of this kind of volume.");
         return Ok(());
     }
     if g.extent % 1024 != 0 {

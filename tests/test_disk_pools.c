@@ -213,6 +213,14 @@ TEST(requests) {
         pool_loss_text(&a, s, sizeof s);
         CHECK(!pool_loses(t[i].what) || (s[0] && !strchr(s, '\n')));
     }
+    /* only a RAID with copies has a copy in work */
+    pool_ask_start(&a, POOL_NEW_RAID, &l, -1, -1);
+    char raid[1400];
+    pool_ask_text(&a, raid, sizeof raid);
+    CHECK(strstr(raid, "copy in the background"));
+    a.level = 0;
+    pool_ask_text(&a, raid, sizeof raid);
+    CHECK(!strstr(raid, "copy"));
     /* a wrong member gives no request */
     pool_ask_start(&a, POOL_FAIL, &l, 0, 9);
     CHECK(pool_ask_json(&a) == NULL);
@@ -265,6 +273,10 @@ TEST(plans_and_errors) {
     CHECK_STR(t, "lvreduce ended with the code 5. A part of the work is done. Look at the list to see the state now.");
     pool_fail_text("locked", "A program uses files in /mnt/a.", "first", t, sizeof t);
     CHECK_STR(t, "A program uses files in /mnt/a. Nothing changed.");
+    pool_fail_text("unsupported", "The program blkid isn't installed.", "", t, sizeof t);
+    CHECK_STR(t, "The program blkid isn't installed.");
+    pool_fail_text("unsupported", "", "", t, sizeof t);
+    CHECK_STR(t, "This works only on Linux.");
     pool_fail_text("other", NULL, NULL, t, sizeof t);
     CHECK_STR(t, "It didn't work.");
 }

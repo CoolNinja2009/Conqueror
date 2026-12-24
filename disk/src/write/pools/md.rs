@@ -1,7 +1,7 @@
 //! RAID with mdadm. The state comes from /sys, which each kernel has in the same form. mdadm gives the ID and makes the changes.
 use serde_json::{json, Map, Value};
 
-use super::{file_system, gone, id_of, is_system, members, new_name, number, pair, pairs, size_of, step, text, Plan, Step, System};
+use super::{content, file_system, gone, id_of, is_system, members, new_name, number, pair, pairs, sector_of, size_of, step, text, Plan, Step, System};
 use super::super::session::Host;
 use crate::job::Fail;
 
@@ -10,6 +10,8 @@ pub(super) struct Part {
     pub name: String,
     pub slot: String,
     pub state: String,
+    /// It has blocks that nobody can read.
+    pub bad: bool,
 }
 impl Part {
     fn has(&self, word: &str) -> bool {
@@ -29,6 +31,8 @@ pub(super) struct Array {
     degraded: u64,
     state: String,
     action: String,
+    /// The copies are not equal yet, also when no copy runs now (an array that nobody wrote to since the start).
+    pending: bool,
     done: u64,
     total: u64,
     speed: u64,
@@ -43,10 +47,16 @@ impl Array {
     }
     /// Data stays when this member goes away.
     fn can_lose(&self, p: &Part) -> bool {
-        if !p.has("in_sync") {
-            return true;        // it has no data that the others don't have
+        if self.action == "reshape" {
+            return false;       // the data moves, and each disk has a part of it
         }
-        let others = self.parts.iter().filter(|q| *q != p && q.has("in_sync") && !q.has("faulty")).count() as u64;
+        if !p.has("in_sync") {
+            return p.has("spare") || p.has("faulty");       // it has no data that the others don't have. A journal has
+        }
+        if self.pending {
+            return false;
+        }
+        let others = self.parts.iter().filter(|q| *q != p && q.has("in_sync") && !q.has("faulty") && !q.bad).count() as u64;
         match self.level.as_str() {
             _ if self.works() => false,
             "raid1" => others >= 1,
@@ -80,7 +90,7 @@ fn array(sys: &dyn System, name: &str) -> Option<Array> {
         .into_iter()
         .filter_map(|e| {
             let of = |k: &str| sys.read(&format!("{dir}/{e}/{k}")).unwrap_or_default().trim().to_string();
-            Some(Part { name: e.strip_prefix("dev-").filter(|n| is_kernel_name(n))?.to_string(), slot: of("slot"), state: of("state") })
+            Some(Part { name: e.strip_prefix("dev-").filter(|n| is_kernel_name(n))?.to_string(), slot: of("slot"), state: of("state"), bad: !of("bad_blocks").is_empty() })
         })
         .collect();
     parts.sort_by_key(|p| (p.slot.parse::<u64>().unwrap_or(u64::MAX), p.name.clone()));
@@ -92,6 +102,7 @@ fn array(sys: &dyn System, name: &str) -> Option<Array> {
         degraded: number(sys, &format!("{dir}/degraded")),
         state: get("array_state"),
         action: get("sync_action"),
+        pending: !matches!(get("resync_start").as_str(), "" | "none"),
         speed: get("sync_speed").split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0),
         used: number(sys, &format!("{dir}/component_size")).saturating_mul(1024),
         done,
@@ -122,9 +133,10 @@ pub(super) fn find(sys: &dyn System, args: &Map<String, Value>) -> Result<Array,
 pub(super) fn state(sys: &dyn System, row: &dyn Fn(Value)) -> Result<(), Fail> {
     for a in arrays(sys) {
         let points = sys.points(&a.name)?;
+        let fs = content(sys, &format!("/dev/{}", a.name))?.kind;
         let parts: Vec<Value> = a.parts.iter().map(|p| json!({"dev": p.name, "slot": p.slot, "state": p.state, "can_fail": !p.has("faulty") && a.can_lose(p)})).collect();
         row(json!({"event": "row", "kind": "md", "dev": a.name, "name": a.title, "uuid": a.uuid, "level": a.level, "size": size_of(sys, &a.name), "disks": a.disks, "degraded": a.degraded,
-            "state": a.state, "action": a.action, "done": a.done, "total": a.total, "speed": a.speed, "members": parts, "system": is_system(sys, &points), "points": points}));
+            "fs": fs, "state": a.state, "action": a.action, "done": a.done, "total": a.total, "speed": a.speed, "members": parts, "system": is_system(sys, &points), "points": points}));
     }
     Ok(())
 }
@@ -149,6 +161,17 @@ pub(super) fn plan(host: &dyn Host, sys: &dyn System, op: &str, args: &Map<Strin
         members(host, sys, args, 1, plan)?;
         for i in 0..plan.members.len() {
             let (path, size) = (plan.members[i].path(), plan.members[i].size);
+            // a second copy on the same disk goes away with the first one
+            let disk = sys.class(&plan.members[i].known.path).unwrap_or_default();
+            let parts = sys.list(&format!("/sys/block/{disk}"));
+            if a.parts.iter().any(|p| !p.has("faulty") && (p.name == disk || parts.contains(&p.name))) {
+                plan.fail("same", "This disk is in the RAID already, so one failed disk takes both.");
+            }
+            // the sectors of the RAID would get larger, and then its file system can't open any more
+            let sector = sector_of(sys, &a.name);
+            if sector > 0 && u64::from(plan.members[i].sector) > sector {
+                plan.fail("sector", "The disk has larger sectors than the RAID.");
+            }
             // the array keeps 1 MiB or more of each disk for its own data
             if size < a.used.saturating_add(super::MIB) {
                 plan.fail("small", format!("{path} is smaller than the other disks of the RAID."));
@@ -246,7 +269,7 @@ mod tests {
     use super::*;
 
     fn of(level: &str, degraded: u64, action: &str, states: &[&str]) -> Array {
-        let parts = states.iter().enumerate().map(|(i, s)| Part { name: format!("sd{i}"), slot: i.to_string(), state: s.to_string() }).collect();
+        let parts = states.iter().enumerate().map(|(i, s)| Part { name: format!("sd{i}"), slot: i.to_string(), state: s.to_string(), bad: false }).collect();
         Array { level: level.into(), degraded, action: action.into(), disks: states.len() as u64, parts, ..Default::default() }
     }
     #[test]
@@ -265,6 +288,13 @@ mod tests {
         assert!(can(of("raid10", 0, "idle", &["in_sync"; 4])));
         assert!(!can(of("raid10", 1, "idle", &["in_sync", "in_sync", "in_sync", "faulty"])));
         assert!(!can(of("raid0", 0, "", &["in_sync", "in_sync"])));
+        assert!(!can(of("raid5", 0, "idle", &["journal", "in_sync", "in_sync", "in_sync"])), "the last writes can be only there");
+        assert!(!can(of("raid1", 0, "idle", &["", "in_sync"])), "the state can't be read");
+        assert!(!can(of("raid5", 1, "reshape", &["spare", "in_sync", "in_sync", "in_sync"])));
+        assert!(!can(Array { pending: true, ..of("raid5", 0, "idle", &["in_sync"; 3]) }), "the kernel waits with the copy");
+        let mut a = of("raid1", 0, "idle", &["in_sync", "in_sync"]);
+        a.parts[1].bad = true;
+        assert!(!can(a), "the other disk can't read all");
     }
     #[test]
     fn ids() {

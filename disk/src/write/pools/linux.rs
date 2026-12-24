@@ -202,7 +202,14 @@ impl System for Real {
     }
 
     fn unmount_private(&self, folder: &str) -> Result<(), Fail> {
-        self.unmount(folder)?;
+        if self.unmount(folder).is_err() {
+            // only we can see it, so nobody loses a file. Without this, no later change could use the folder
+            let c = c_text(folder)?;
+            // SAFETY: the text lives until the end of the call.
+            if unsafe { libc::umount2(c.as_ptr(), libc::UMOUNT_NOFOLLOW | libc::MNT_DETACH) } != 0 {
+                return Err(io::Error::last_os_error().into());
+            }
+        }
         // remove_dir never removes a folder with files
         fs::remove_dir(folder).map_err(Into::into)
     }
