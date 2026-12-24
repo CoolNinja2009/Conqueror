@@ -24,7 +24,8 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   two large copies and an ordinary copy at the same time, Stop, and a close and a new start of the app during a copy of 5.2 GB. All copied files are equal to the source.
 - Checked: a full USB stick during a copy. The report names the missing files, and no partial file stays.
 - Open: the removal of a USB stick during a copy is not tested. A stopped copy shows "Nothing was copied" and also the bytes that it had copied before the stop.
-The older measurements in the plan had other builds active.
+- Measured on a quiet PC: 1,000 small files on the SSD in 0.26 s (shell: 3.71 s), a real folder of 1,544 files in 0.41 s (4.58 s), small files with an HDD 2.5 to 8.5 times
+  faster, and large files equal. The table is in the plan. `bench_copy` now shows the time of the job and the time with the flush.
 
 ## 2026-12-24, claude, The background helper catches the Windows dialogs that the DLL does not get
 - Owner: with the setting on, all Open and Save dialogs of Windows must be from Conqueror, without more steps. Dialogs that an app draws itself can stay.

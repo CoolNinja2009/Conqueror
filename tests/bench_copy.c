@@ -4,8 +4,9 @@
  *   bench_copy --tree <a real folder> <target folder>        copies that folder. It only reads the source
  *
  * It makes a folder "conqueror-bench-<process>" in the source and in the target, and at the end it removes only these. The engines
- * take turns (shell, fast, fast, shell, shell, fast), so that other work on the PC has the same effect on both. Each time includes
- * the write of all bytes to the disk. The Windows cache has no pages of the source files at the start of a run. */
+ * take turns (shell, fast, fast, shell, shell, fast), so that other work on the PC has the same effect on both. The first line has the
+ * time that a user waits for: from the start to the end of the job. The second line also has the write of all bytes to the disk, with
+ * one flush for each file. That part is the same for both engines, and with small files it can be longer than the copy. The Windows cache has no pages of the source files at the start of a run. */
 #include <windows.h>
 #include <objbase.h>
 #include <stdio.h>
@@ -97,10 +98,23 @@ static void make(const wchar_t *dir, int files, uint64_t size) {
 
 static int by_value(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return (x > y) - (x < y); }
 
+/* Prints the times of the shell [1] and the fast engine [0], and gives how many times faster the fast engine is. */
+static double print_times(const char *what, double t[2][RUNS], Count c) {
+    printf("  %-20s shell", what);
+    for (int i = 0; i < RUNS; i++) printf(" %6.2f", t[1][i]);
+    printf(" s   fast");
+    for (int i = 0; i < RUNS; i++) printf(" %6.2f", t[0][i]);
+    qsort(t[0], RUNS, sizeof(double), by_value);
+    qsort(t[1], RUNS, sizeof(double), by_value);
+    double times = t[1][RUNS / 2] / t[0][RUNS / 2];
+    printf(" s   %.2f times, %.0f and %.0f MB/s\n", times, c.bytes / MB / t[1][RUNS / 2], c.bytes / MB / t[0][RUNS / 2]);
+    return times;
+}
+
 /* Copies a folder with each engine and prints the times. The value is how many times faster the fast engine is. */
 static double compare(const char *name, const wchar_t *from, const wchar_t *to) {
     static const int order[RUNS * 2] = { 1, 0, 0, 1, 1, 0 };
-    double t[2][RUNS];
+    double t[2][RUNS], w[2][RUNS];                                  /* with the flush, and only the job */
     int n[2] = { 0 };
     Count c = { 0 };
     for (int i = 0; i < RUNS * 2; i++) {
@@ -115,6 +129,7 @@ static double compare(const char *name, const wchar_t *from, const wchar_t *to) 
         double a = now();
         OpsJob *j = ops_transfer(paths, dirs, names, 1, false, OPS_KEEP_BOTH, NULL, NULL);
         while (!ops_finished(j, &r)) Sleep(1);
+        w[shell][n[shell]] = now() - a;
         Count k = { 0 };
         walk(made, flush_one, &k);
         t[shell][n[shell]++] = now() - a;
@@ -124,14 +139,9 @@ static double compare(const char *name, const wchar_t *from, const wchar_t *to) 
         c = k;
         wipe(made);
     }
-    printf("%-22s %6d files %8.0f MB   shell", name, c.files, c.bytes / MB);
-    for (int i = 0; i < RUNS; i++) printf(" %6.2f", t[1][i]);
-    printf(" s   fast");
-    for (int i = 0; i < RUNS; i++) printf(" %6.2f", t[0][i]);
-    qsort(t[0], RUNS, sizeof(double), by_value);
-    qsort(t[1], RUNS, sizeof(double), by_value);
-    double times = t[1][RUNS / 2] / t[0][RUNS / 2];
-    printf(" s   %.2f times, %.0f and %.0f MB/s\n", times, c.bytes / MB / t[1][RUNS / 2], c.bytes / MB / t[0][RUNS / 2]);
+    printf("%-22s %6d files %8.0f MB\n", name, c.files, c.bytes / MB);
+    print_times("the job", w, c);
+    double times = print_times("with the flush", t, c);
     fflush(stdout);
     return times;
 }

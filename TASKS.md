@@ -1057,4 +1057,5 @@ Owner request, 2026-12-24. The plan is `docs/plans/m29-fast-copy.md`, with the m
 - [x] `[claude]` **The engine.** `fastcopy.c`: the scan, the choice of items and the threads.
 - [x] `[claude]` **The engine in the jobs.** `ops.c` uses it for new items on local drives. The shell does all other items.
 - [x] `[claude]` **The detailed transfer view.** A click on the transfer panel shows the time left, a graph of the speed, the figures and the files.
-- [ ] `[claude]` **Measurements and documents.** The limits are in the plan.
+- [x] `[claude]` **Measurements and documents.** The limits are in the plan.
+- [ ] `[claude]` Remove a USB stick during a copy, and read the report. It needs a person at the PC.
