@@ -19,7 +19,8 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   It has all files of the installed version, and also `partmove.exe` and `ssdclone.exe` with their licenses.
 - Checked, production programs: `source_paths`, `remote_version`, `disk_hashes`, `disks_no_test_variables`, `check_plat` and `check_text` passed.
   `tools/test_tab_drag.py` passed 6 of 6, and a real Windows drag that left the window and came back opened the tab.
-- The owner installed it over the older version on 2026-12-24, and the tab drag works there.
+- The owner installed it over the older version on 2026-12-24, and the tab drag works there. It is now `dist/Conqueror-0.2.0-setup.exe`, and
+  `build-tabdrag` is deleted. Git ignores `dist/`.
 - Open: `tools/test_installer.ps1` did not run, because it refuses to run on a PC with a real Conqueror. So the uninstall is not tested. The setup
   program is not signed. The Linux packages are older than this commit.
 
