@@ -125,6 +125,8 @@ folders with the emblem pressed into the front, at every size.
 - Ctrl+Tab and Ctrl+1 to Ctrl+9 change the tab.
 - **Move tab to a new window** in Ctrl+K moves the history, layout and view of the tab to a second window. You can
   also drag tabs between windows.
+- Drag files to a tab and hold them there for 0.6 seconds: the tab opens, and you can drop the files on a folder in it.
+  This also opens Home, This PC, the Editor and Downloads. A drop on the tab of a folder puts the files in that folder.
 - Back, Forward and Up are Alt+Left, Alt+Right, Alt+Up and Backspace. Up selects the folder that you came from.
   Back restores the focus and the scroll position.
 

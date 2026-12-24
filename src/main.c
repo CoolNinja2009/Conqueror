@@ -1003,6 +1003,17 @@ static void frame(void) {
     }
 }
 
+/* The work of one frame, from the main loop or from inside a loop of the system. */
+static void whole_frame(void *user) {
+    (void)user;
+    media_frame();
+    photo_frame();
+    posters_frame();
+    frame();
+}
+
+void app_frame_inside(void) { bare_frame_inside(whole_frame, NULL); }
+
 static double precise_ms(void) {
     return (double)plat_perf_counter() * 1000.0 / (double)plat_perf_frequency();
 }
@@ -1168,10 +1179,7 @@ int main(void) {
             if (now > want_front_until || (front_since && now - front_since > 400)) want_front_until = 0;
             else bare_wake_in(0.05f);
         }
-        media_frame();
-        photo_frame();
-        posters_frame();
-        frame();
+        whole_frame(NULL);
         ui_dnd_after_frame();
         ui_tabdock_after_frame();   /* a tab dragged out of the window: the system's drag loop */
         if (tab_arrival_event) {
