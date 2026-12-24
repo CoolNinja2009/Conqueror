@@ -5,9 +5,9 @@
 #include "sizes.h"
 #include "ui_commands.h"
 #include "ui_continue.h"
-#include "ui_library.h"
 #include "ui_net.h"
 #include "ui_repos.h"
+#include "ui_side.h"
 #include "ui_tags.h"
 #include "ui_term.h"
 #include "ui_storage.h"
@@ -39,14 +39,23 @@ void ui_home_tools_set(bool on) { db_set_bool("home.tools", on); }
 bool ui_start_split(void) { return db_get_bool("startup.split", false); }
 void ui_start_split_set(bool on) { db_set_bool("startup.split", on); }
 
+int ui_profile_side(ProfileSetting s) {
+    static const uint8_t part[] = { SIDE_RECENT, SIDE_NETWORK, SIDE_CLEAN, SIDE_DOWNLOADS, SIDE_GAMES, SIDE_CODER, SIDE_VEDIT, SIDE_TERM,
+                                    SIDE_STORAGE, SIDE_DISKMAP, SIDE_DUPES, SIDE_RULES, SIDE_SEEDS };
+    if (s == PS_LIBRARY) return SIDE_LIBRARY;
+    return s >= PS_SIDE_RECENT && s <= PS_SIDE_SEEDS ? part[s - PS_SIDE_RECENT] : -1;
+}
+
 static int value(ProfileSetting s) {
+    int side = ui_profile_side(s);
+    if (side >= 0) return side_on((SidePart)side);
     switch (s) {
+    case PS_SIDE_SIZE: return ui_side_size();
     case PS_CONTINUE: return ui_continue_on();
     case PS_REPOS: return ui_repos_on();
     case PS_GAMES: return ui_games_home_on();
     case PS_TOOLS: return ui_home_tools_on();
     case PS_RECENT: return !db_has("home.recent") ? RECENT_BY_LOOK : db_get_bool("home.recent", true) ? RECENT_ON : RECENT_OFF;
-    case PS_LIBRARY: return ui_library_side_on();
     case PS_TIMELINE: return ui_timeline_on();
     case PS_GITFIRST: return ui_storage_git_default();
     case PS_STORAGE: return ui_storage_on();
@@ -73,7 +82,10 @@ static int value(ProfileSetting s) {
 
 static void set_value(ProfileSetting s, int v) {
     bool on = v != 0;
+    int side = ui_profile_side(s);
+    if (side >= 0) { side_set((SidePart)side, on); return; }
     switch (s) {
+    case PS_SIDE_SIZE: ui_side_size_set(v); break;
     case PS_CONTINUE: ui_continue_set_on(on); break;
     case PS_REPOS: ui_repos_set_on(on); break;
     case PS_GAMES: ui_games_home_set(on); break;
@@ -82,7 +94,6 @@ static void set_value(ProfileSetting s, int v) {
         if (v == RECENT_BY_LOOK) db_unset("home.recent");
         else ui_home_recent_set(v == RECENT_ON);
         break;
-    case PS_LIBRARY: ui_library_side_set(on); break;
     case PS_TIMELINE: ui_timeline_set_on(on); break;
     case PS_GITFIRST: ui_storage_git_default_set(on); break;
     case PS_STORAGE: ui_storage_set_on(on); break;
@@ -128,8 +139,10 @@ static void values(int now[PS_COUNT]) {
 
 /* ---- the apply ------------------------------------------------------------------------------------- */
 
+#define MARKS_MAX 4096                  /* the text of all marks */
+
 static void save(void) {
-    char ids[160], text[1024];
+    char ids[160], text[MARKS_MAX];
     profile_set_write(P.chosen, ids, sizeof ids);
     profile_marks_write(P.marks, text, sizeof text);
     if (P.chosen) { db_set_text("profiles.chosen", ids); db_set_text("profiles.applied", text); }
@@ -222,17 +235,21 @@ bool ui_profiles_run(int id, const char *const *argv, int argc) {
 /* ---- a new version of the table ---------------------------------------------------------------------- */
 
 /* The profiles of an older version get the new values of the rows that changed, one time. What the user set stays. */
-#define TABLE_VERSION 2                 /* 2: the storage graph, and which strip a repository shows first */
+#define TABLE_VERSION 3                 /* 2: the storage graph, and which strip a repository shows first. 3: the sidebar */
 
 static void table_update(void) {
-    static const ProfileSetting changed[] = { PS_TIMELINE, PS_STORAGE, PS_GITFIRST };
-    if (db_get_int("profiles.table", 1) >= TABLE_VERSION) return;
+    static const struct { ProfileSetting s; int version; } changed[] = {
+        { PS_TIMELINE, 2 }, { PS_STORAGE, 2 }, { PS_GITFIRST, 2 }, { PS_SIDE_RECENT, 3 }, { PS_SIDE_NETWORK, 3 }, { PS_SIDE_CLEAN, 3 },
+        { PS_SIDE_DOWNLOADS, 3 }, { PS_SIDE_GAMES, 3 }, { PS_SIDE_CODER, 3 }, { PS_SIDE_VEDIT, 3 }, { PS_SIDE_TERM, 3 },
+        { PS_SIDE_STORAGE, 3 }, { PS_SIDE_DISKMAP, 3 }, { PS_SIDE_DUPES, 3 }, { PS_SIDE_RULES, 3 }, { PS_SIDE_SEEDS, 3 }, { PS_SIDE_SIZE, 3 } };
+    int64_t had = db_get_int("profiles.table", 1);
+    if (had >= TABLE_VERSION) return;
     db_set_int("profiles.table", TABLE_VERSION);
     if (!P.chosen) return;
     int now[PS_COUNT];
     bool ask[PS_COUNT] = { false };
     ProfilePlan plan;
-    for (int i = 0; i < countof(changed); i++) ask[changed[i]] = true;
+    for (int i = 0; i < countof(changed); i++) ask[changed[i].s] |= changed[i].version > had;
     for (int s = 0; s < PS_COUNT; s++) now[s] = ask[s] ? value((ProfileSetting)s) : P.marks[s].has ? P.marks[s].set : 0;
     profile_plan(P.chosen, now, P.marks, false, &plan);
     for (int s = 0; s < PS_COUNT; s++) {
@@ -248,7 +265,7 @@ static void table_update(void) {
 static bool env(const char *name) { const char *v = getenv(name); return v && v[0]; }
 
 void ui_profiles_init(void) {
-    char ids[160], text[1024];
+    char ids[160], text[MARKS_MAX];
     if (db_get_text("profiles.chosen", ids, sizeof ids)) P.chosen = profile_set_read(ids);
     profile_marks_read(db_get_text("profiles.applied", text, sizeof text) ? text : "", P.marks);
     if (db_is_new() && !P.chosen) db_set_text("profiles.setup", "ask");

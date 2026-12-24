@@ -70,6 +70,9 @@ on Windows.
 - `tools\make_media_fixture.ps1 -Path <folder> [-Ffmpeg <ffmpeg.exe>]` makes the video fixture for the media
   tests. It has clips of 5 s, 61 s and 5 min 30 s in mp4, mkv and webm, non-Latin names, broken files, a clip
   nested 10 levels deep, and `expected.json`.
+- `tools\make_orientation_fixture.py <folder> [--many <number>]` makes JPEG photos with each of the eight EXIF
+  orientations, smaller and larger than 1 MB, and three with bad EXIF data. A photo is correct when its arrow points
+  up and its number reads normally. `--many 10000` adds a folder for a measurement of the scroll speed.
 
 ## Measure
 

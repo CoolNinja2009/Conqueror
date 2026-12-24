@@ -19,7 +19,4 @@ bool ui_library_keys(void);                   /* true when a key was used */
 bool ui_library_sheet_open(void);
 void ui_library_sheet(void);
 
-bool ui_library_side_on(void);                /* the row in the sidebar (Settings > Layout, side.library) */
-void ui_library_side_set(bool on);
-
 #endif

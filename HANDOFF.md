@@ -34,6 +34,88 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Checked: 8,035 frames at 2560 x 1440 without a decode error, -14.1 LUFS, contact sheets of the full video, and `node check.mjs` (0 lines too short).
 - Open: no person listened to the soundtrack yet. The recordings are the same as in the 92 s version.
 
+## 2026-12-23, claude, The open branches together: Milestone 28, the seeds fix and the orientation notes
+- Changed: `ui-upgrade`, `claude/seeds-back-all-6fe6d3` and `claude/nervous-dewdney-4ebfb0` are merged into the branch `claude/nostalgic-fermat-812b94`,
+  from `master` at `da7ba17`. Bare has the branch `integrate-m28` in the worktree `..\Bare-integrate`: `main` and its `ui-upgrade`.
+- Conflicts: only the test lists in `CMakeLists.txt` and `cmake/linux.cmake`, and this file. All log entries are kept.
+- Fault, Linux, also in `master`: "Bring back" could tell of an error (1168) for a seed whose file was back. A program that reads the last byte
+  and the job can finish the same seed. `finish` and `plat_seeds_fill` in `src/plat/linux/seed.c` looked at the link before they had the lock. No
+  file was wrong. The case `small_files_come_back` failed in 7 of 8 runs of `master` and in 5 of 9 of this branch. With the fix, 16 of 16 passed.
+- Fault, in a test: `a_file_becomes_a_seed_and_comes_back` read the event a moment before it was there (9 of 60 runs with 12 copies, `master` too).
+  The test waits for it now: 60 of 60.
+- Fault: in high contrast the new sidebar headers had the colour of disabled text (3.0:1 on a hovered header in Aquatic). They have the text
+  colour now (7.4:1). Checked with captures of Aquatic, Desert and Night sky.
+- Changed: `docs/notes/build.md` tells the three paths that a build in a worktree needs. Without `SPLORER_LIBMPV_DIR` the setup program had no
+  player, and only a status line told it. The first setup program of this night had this fault, and it is replaced.
+- Checked, Windows, developer build: 92 of 93 tests passed. `vedit_cut` failed in the parallel run (a stop took 5.1 s, the limit is 3 s) and passed 3 of 3 times
+  alone. After the last changes, production build: 91 of 93 passed. `disks_job` is skipped there on purpose. `plat` failed in the parallel run
+  (error 1175 of `ReplaceFile`: another program held the file) and passed 3 of 3 times alone. Bare: 24 of 24.
+- Checked, Windows: captures of the sidebar in Liquid, Normal and Nexus, open and collapsed, Settings > Sidebar, the marks in the editor, the storage graph.
+- Checked, Linux VM: the build is correct and 86 of 87 tests passed. The one was `seeds`, with the first fault above. After the fix, a full `seeds` run failed only
+  with the race in the test, and that case passed 60 of 60 times after its change. `tools/test_seeds.py` with 8 rounds: 0 faults. Captures of the
+  sidebar, high contrast, the storage graph (strip and large view), the profile panel and Settings > Profiles are correct.
+- **Stopped, Linux:** at 23:15 the disk of the VM became read-only: one write to `J:` took 32 seconds, and the kernel of the VM waits 30. Windows
+  reports no fault of the drive. The VM needs a restart with `fsck`. Two sessions had heavy work in the VM then: use fewer jobs.
+- Open, Linux: the full test run with the last changes, the packages (`packaging/linux/all.sh`), `tools/linux/test_distros.sh`, and captures of the changed lines.
+  The packages in `Conqueror-linux/dist-linux` are still the old ones. Make the VM folder `~/integrate-m28` again from Git before that.
+- The setup program is `build-int/Conqueror-0.2.0-setup.exe` in this worktree (134.6 MB). Nobody ran it: a real install and uninstall are open.
+- To bring the repositories to this state: first `git merge --ff-only integrate-m28` in Bare, then
+  `git merge --ff-only claude/nostalgic-fermat-812b94` in Conqueror. `master` at `5bdece3` (launch video) is in the branch.
+- Next: `:disks` has no row in the group Tools. The merge of `claude/disk-suite-61e1d0` will have conflicts in `cmake/linux.cmake` and this file.
+
+## 2026-12-23, claude, Photos upright in the snapshots of the Git timeline
+- Cause: a snapshot gets its picture from `bare_image_from_memory` in Bare, which did not read the EXIF orientation.
+- Changed in Bare (commit `5b49313` on `main`, not pushed): `bare_image_from_memory` (`src/core/image.c`) turns the photo, with a
+  test in `tests/test_gpu.c`. `bare_image_decode` stays as it is: it gives the pixels as stored, for textures and icons.
+- Checked: the Release build without compiler warnings, all 69 tests, and all 24 tests of Bare. Captures of snapshots with all eight
+  orientations in Normal, one each in Liquid and Nexus. The captures before the change show the fault.
+- Open: a snapshot decodes its picture on the UI thread, as before. The turn adds about 11 ms for a photo of 12 megapixels.
+  Not tested on Linux.
+
+## 2026-12-23, claude, Photos upright by their EXIF orientation
+- Cause: `bare_picture` (`src/picture.c` in Bare) gives the pixels of a JPEG as the camera stored them. stb_image and WIC do not
+  turn them. All thumbnails, the file cards, the preview pane, the Details pane and Quick look use this function.
+- Changed in Bare (commit `d414f48` on `main`, not pushed): the new file `src/orient.h` reads the orientation and turns the pixels,
+  and `src/picture.c` uses it on the decode threads, after it makes the picture small. The new test is `tests/test_orient.c`.
+- Changed here: `tools/make_orientation_fixture.py`, `docs/notes/testing.md`, `docs/notes/features.md` and the map. No code of
+  Conqueror changed.
+- Checked with that commit of Bare: the Release build without compiler warnings, all 69 tests, and all 24 tests of Bare. Captures before and after: Thumbnails in Liquid, Normal and Nexus, and the preview pane and Quick look with all eight
+  orientations in Normal, one each in Liquid and Nexus. Photos with bad EXIF data show as they are stored.
+- Scroll in 10,000 photos (four runs each, hidden window, 700 frames): the UI pass was 0.38 ms before and 0.37 ms after. The time
+  between frames was 10.5 ms before and 9.8 ms after. The difference is noise. A turn takes less than 0.05 ms on a decode thread.
+- Open: the snapshots of the Git timeline (see the entry above). HEIC and WebP files with an orientation were not tested. No test on Linux and no recording.
+
+## 2026-12-23, claude, Seeds: "bring back all" stops the shrinks first
+- Fault: `ConquerorSeeds --bring-back-all` gave 0, and the shrinks that still waited then made new seeds. It read the seeds one time and waited
+  only for its own jobs. With no seed yet, it gave 0 at once, also when shrinks waited. An uninstall could leave seeds without a helper.
+- Changed: `seeds_bring_back` in `src/seedserve.c` first stops the jobs that make seeds (shrink, shrink again, make again, plant), waits for the
+  one that works, and then brings the seeds back. It looks again until no new seed is there. The result is the real number of seeds that are left.
+  New function `seedsdb_jobs_stop` in `src/seeds.c`: a job that waits ends at once, also without a helper.
+- Changed: with a path, only the jobs at the path and below it stop. A packet for a folder above continues, and the command waits for it.
+- Changed: "Bring back all seeds" in the window (`JOB_BACK_ALL`) stops the jobs that came before it. When the helper ends before the last
+  seed is back, this job now waits for the next helper. Before, it could be "done" too early.
+- Changed: the uninstall (`cmake/NSIS.template.in`) calls `--bring-back-all` also when `--count` gives 0, because a shrink can work at that time.
+- Checked: two new tests in `tests/test_seeds.c` failed before the change (5 and 15 checks) and pass after it, also five times each with a
+  full build as load. `tools/test_seeds.py` now shrinks and brings all back at the same time with the real program: 0 faults in two runs. The
+  Release build has no compiler warning. `ctest`: 82 of 84 pass, `clean_run` did not run (no Ravager next to this worktree), and `arc` failed one time in the parallel run.
+  Alone, `arc` passes each time. The changed uninstall macro compiles with NSIS.
+- Open: not tested on Linux (the same code, no Linux on this PC now), and no real uninstall during a shrink. `arc` (`tests/test_arc.c:353`, the
+  replace of an archive) can fail when the computer has much work.
+
+## 2026-12-23, claude, Milestone 28: sidebar groups and changed lines (branch `ui-upgrade`)
+- Changed: each group of the sidebar collapses, moves and hides. A new group Tools has 12 tools. Settings > Sidebar brings the parts back and
+  sets the width. Each profile has its own tools and width. New files: `src/sidebar.c`, `src/ui_side.h`. Commands: `:sidebar`.
+- Changed: the code editor and the preview mark the lines that are different from the last commit, at the line numbers, in the minimap and in
+  an overview strip. New file: `src/ed/edmarks.c`. Commands: `:coder changes|next-change|previous-change`. The design is in
+  `docs/plans/m28-ui-upgrade.md`.
+- Changed: the rows of Recent on Home had the same ids in two panes. Now each pane has its own.
+- Checked: `ctest` 86 of 86 on Windows (`gitlog` alone, because it failed one time under a full load). On Linux (Arch VM) 82 of 84 in the full run.
+  `edfixture` needs `CONQUEROR_TEXT_FIXTURE`, and `clean_run` needs `ravager`. Both passed after that. `clean_run` fails sometimes in the VM
+  without `awake.sh`, also in a build without this change. Captures of Liquid, Normal, Nexus and Compact on Windows, and of Liquid and Normal
+  on Linux, are correct. A recording shows the motion of the groups.
+- Open: not pushed. The branch needs the branch `ui-upgrade` of Bare (`BareEditor.marks`, `overview`), which must go to `master` of Bare first.
+  Not checked: high contrast, a screen reader on the new headers, and macOS (it has its own sidebar in `native.m`, without these parts).
+
 ## 2026-12-23, claude, Milestone 23: the merge of the disk manager into `master`
 - Changed: the branch `disk-manager` is in `master`. The owner approved the merge. It is not pushed. The entries below this one tell the work.
 - Checked: Windows, after the merge of the newest `master`: 91 of 91 tests passed. The Linux result is in the next line.

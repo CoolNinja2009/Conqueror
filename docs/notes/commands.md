@@ -145,6 +145,13 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:sort descending` | Keeps the sort column and sorts from high to low. |  |  |
 | `:show preview` | Shows or hides the preview pane. | Alt+P |  |
 | `:show sidebar` | Shows or hides the sidebar. |  |  |
+| `:sidebar` | Chooses the groups, the tools and the width of the sidebar (Settings > Sidebar). |  |  |
+| `:sidebar show <part>` | Brings back a group or a tool, for example `:sidebar show games`. |  |  |
+| `:sidebar hide <part>` | Hides a group or a tool. The feature stays. |  |  |
+| `:sidebar size <width>` | Sets the width: narrow, medium, wide or extra-wide. |  |  |
+| `:sidebar collapse` | Shows only the headers of the groups. |  |  |
+| `:sidebar expand` | Shows the rows of all groups. |  |  |
+| `:sidebar reset` | Brings back every hidden group and tool. |  |  |
 | `:show hidden` | Shows or hides hidden items. |  |  |
 | `:show length` | Shows or hides the video Length column. |  |  |
 | `:show unfinished` | Shows only the videos you didn't finish, or all items. |  |  |
@@ -202,6 +209,9 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:coder folder [folder]` | Searches the text of the files in a folder (the panel). Its Replace all goes through a review sheet. | Ctrl+Shift+F | editor keys |
 | `:coder wrap` | Turns word wrap on or off. | Alt+Z | editor keys |
 | `:coder minimap` | Shows or hides the minimap. |  |  |
+| `:coder changes` | Shows or hides the marks on added and changed lines. |  |  |
+| `:coder next-change` | Goes to the next added or changed line. | Alt+F5 | editor keys |
+| `:coder previous-change` | Goes to the added or changed line before this one. | Alt+Shift+F5 | editor keys |
 | `:coder hex` | Shows the bytes of the file. |  |  |
 | `:coder encoding [encoding]` | Sets the encoding that the next save uses: utf-8, utf-8-bom, utf-16le, utf-16be or ansi. Without a word, it opens the menu. The text does not change until you save. |  |  |
 | `:coder reopen [encoding]` | Reads the file again with the encoding that you name. It works only when the document has no changes. Without a word, it opens the menu. |  |  |

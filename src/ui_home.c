@@ -282,7 +282,7 @@ static void drive_meter(Tab *t, const Drive *d, int i) {
 /* ---- recent files ------------------------------------------------------------------------------------------ */
 
 static void recent_row(const Recent *r, int i) {
-    BareId id = BARE_IDI("recent", (uint32_t)i);
+    BareId id = BARE_IDI("recent", (uint32_t)i + 100u * ui_pane);
     bool ring = ui_nav_page_ring(id);
     bare_row(.id = id, .width = BARE_GROW, .height = 50, .pad = { 0, 12, 0, 10 }, .gap = 12,
              .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = r->name, .value = r->folder, .focused = ring },

@@ -482,13 +482,18 @@ static void side_done(SideRun *s) {
     bare_wake();
 }
 
-void ui_plugins_side(void (*section)(const char *label)) {
+const char *ui_plugins_side_label(int i) {
+    for (int si = 0; si < P.nside; si++) if (P.side[si].n && i-- == 0) return P.side[si].label;
+    return NULL;
+}
+
+void ui_plugins_side(bool (*section)(const char *label)) {
     Tab *t = active_tab();
     int go_s = -1, go_i = -1;
     for (int si = 0; si < P.nside; si++) {
         SideRun *s = &P.side[si];
         if (!s->n) continue;
-        section(s->label);
+        if (!section(s->label)) continue;
         for (int i = 0; i < s->n; i++) {
             char help[ADDR_MAX * 3 + 64];
             snprintf(help, sizeof help, "%s (from a plugin)", s->paths[i]);
