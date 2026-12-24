@@ -39,7 +39,7 @@ typedef struct Run {
     PlatLock lock;
     uint32_t at, later, later_end;
     bool large;                  /* a large file is on its way */
-    uint64_t work, work_total;
+    uint64_t work, work_total, item_work;
     PlatAtomic lane;
 } Run;
 
@@ -246,7 +246,7 @@ static uint32_t take(Run *r) {
             error = plat_copy_folder(r->api, e->attrs);
         }
         bool complete = ended(r, k, error, r->path);
-        worked(r, FASTCOPY_ITEM_WORK + e->size);
+        worked(r, r->item_work + e->size);
         if (complete && r->host->finish) r->host->finish(r->host->user, e->item);
     }
     return NONE;
@@ -313,7 +313,7 @@ static unsigned lane_run(void *arg) {
         moved(&l, error ? -(int64_t)l.done : (int64_t)(e->size - l.done));
         lane_stats(&l, e, false);
         bool complete = ended(r, l.e, error, l.raw);
-        worked(r, FASTCOPY_ITEM_WORK + e->size - l.done);
+        worked(r, r->item_work + e->size - l.done);
         if (e->size >= FASTCOPY_LARGE) r->large = false;
         plat_unlock(&r->lock);
         if (complete && r->host->finish) r->host->finish(r->host->user, e->item);
@@ -327,7 +327,7 @@ static unsigned lane_run(void *arg) {
 void fastcopy_run(FastItem *items, int n, const FastHost *host) {
     for (int i = 0; i < n; i++) { items[i].end = FAST_LEFT; items[i].missing = 0; items[i].miss_path = NULL; items[i].miss_error = 0; }
     if (n <= 0 || !plat_copy_available()) return;
-    Run r = { .items = items, .host = host, .later = NONE, .lock = PLAT_LOCK_INIT };
+    Run r = { .items = items, .host = host, .later = NONE, .lock = PLAT_LOCK_INIT, .item_work = FASTCOPY_ITEM_WORK_SSD };
     r.it = calloc((size_t)n, sizeof *r.it);
     r.path = malloc(2 * PATH_CAP * sizeof *r.path);
     r.api = r.path ? r.path + PATH_CAP : NULL;
@@ -338,6 +338,7 @@ void fastcopy_run(FastItem *items, int n, const FastHost *host) {
         if (!a->local || !b->local || !b->target || !scan_item(&r, i)) continue;
         int k = fastcopy_lanes(a->seeks, b->seeks);
         if (k < lanes) lanes = k;
+        if (a->seeks || b->seeks) r.item_work = FASTCOPY_ITEM_WORK;
         taken++;
     }
     free(from.dir);
@@ -346,7 +347,7 @@ void fastcopy_run(FastItem *items, int n, const FastHost *host) {
     uint32_t files = 0;
     for (uint32_t k = 0; k < r.count; k++)
         if (!(r.e[k].attrs & PLAT_ATTR_DIRECTORY)) { files++; bytes += r.e[k].size; }
-    r.work_total = bytes + (uint64_t)r.count * FASTCOPY_ITEM_WORK;
+    r.work_total = bytes + r.count * r.item_work;
     /* Without the space for all of it, the shell engine does the job: it tells this before it fills the disk. */
     uint64_t avail = 0;
     if (r.count) {

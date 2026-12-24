@@ -13,7 +13,10 @@
 
 #define FASTCOPY_LARGE (64ull << 20)       /* files of this size or more go one at a time */
 #define FASTCOPY_LANES 4                   /* the most files at the same time */
-#define FASTCOPY_ITEM_WORK (64u << 10)     /* the work of a file or a folder in the progress, on top of its bytes */
+/* The work of a file or a folder in the progress, on top of its bytes, so that the bar moves with the time. A small file takes as
+ * long as 1 MB of a large file between two SSDs, and as long as 128 KB when a disk is slow (section 1 of the plan). */
+#define FASTCOPY_ITEM_WORK_SSD (1u << 20)
+#define FASTCOPY_ITEM_WORK (128u << 10)
 
 typedef enum FastEnd { FAST_LEFT = 0,      /* nothing was made: the shell engine must do it */
                        FAST_DONE,          /* it is there. Files inside a folder can be missing */
@@ -49,7 +52,7 @@ typedef struct FastHost {
     PlatAtomic *cancel;
     bool (*start)(void *user, int i);                              /* directly before the first write of item i. false: leave it */
     void (*finish)(void *user, int i);                             /* item i is complete. Not for an item that is left or stopped */
-    void (*progress)(void *user, uint64_t done, uint64_t total);   /* one call at a time, and done never goes back */
+    void (*progress)(void *user, uint64_t done, uint64_t total);   /* the work: bytes, and more for each item. One call at a time, and done never goes back */
     FastStats *stats;                                              /* may be NULL */
 } FastHost;
 

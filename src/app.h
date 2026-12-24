@@ -745,6 +745,8 @@ void ui_xfer_to_pane(bool move);    /* the focused pane's selection into the oth
 void ui_xfer_to_folder(Tab *t, const wchar_t *const *paths, int n, bool move);
 bool ui_xfer_is_cut(const Tab *t, const FsEntry *e);   /* cut and not pasted yet: shown dimmed */
 bool ui_xfer_busy(void);
+void ui_xfer_quit(void);                      /* stops a job that runs, and waits for its end (at most 15 s) */
+bool ui_xfer_details(void);                   /* shows or hides the detailed view. false: no copy or move runs */
 bool ui_xfer_sheet_open(void);
 void ui_xfer_overlay(void);
 void ui_xfer_update(void);                    /* each frame */

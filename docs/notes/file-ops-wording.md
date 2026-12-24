@@ -65,4 +65,21 @@ The rules for all areas are in `docs/notes/product-voice.md`.
 | Undo of a delete, names taken | Nothing restored | Nothing was restored because the original names are taken. | Dismiss |
 | Undo of a delete, not in the bin | Nothing restored | Nothing was restored. The items are no longer in the Recycle Bin. | Dismiss |
 
+### The detailed transfer view
+
+| Place | Text |
+|---|---|
+| Panel, line | `{percent}% · About {n} min left` |
+| Time left | `A few seconds left` · `About {n} seconds left` (5 to 55, in steps of 5) · `About {n} min left` · `About {n} h {n} min left` · `More than a day left` |
+| Time left, not known | `Working out the time left` (at the start) · `The time left isn't known yet` · `Stopping` |
+| End | `Done at about {time}` (from 1 minute) |
+| Graph | `Speed` · `Average {speed}` · under the mouse: `{speed} at {time}` |
+| Figures | `Speed now` · `Highest speed` · `Copied` · `Files` · `Selected items` · `Time so far`. After the end: `Average speed` and `Time taken` |
+| Files | `Copying now` |
+| The shell engine does all of it | `Windows does this, so the speed isn't known.` |
+| The shell engine does the rest | `Windows copies the other items, so their speed isn't known.` |
+| A file failed | `Couldn't copy {name}` · `Couldn't copy {name} and {n} more` |
+| Report, files inside a folder | `Copied "{name}", but {n} items inside it weren't:` |
+| Command, nothing runs | `Nothing is being copied or moved.` |
+
 For one selected item, show its name rather than a count in the destination review. A toast with **Undo** is shown only after the operation and its inverse have been verified; otherwise omit **Undo** and keep **Dismiss**. For permanent deletion, show the affected item names in the confirmation list, including for a folder and a multiple-item selection. Choosing **Delete permanently** after the Recycle Bin size warning opens the matching permanent delete confirmation.

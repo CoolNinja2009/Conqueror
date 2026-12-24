@@ -63,7 +63,8 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   cache that the user can clear or turn off.
 - **File operations.** New folder, New text document, Rename, Delete, Cut, Copy, Paste with Explorer and other
   apps, drag and drop (with the right-button menu), shortcuts (Create shortcut, Paste shortcut, Alt-drag), conflict
-  sheets, a transfer panel, bulk rename and Undo (Ctrl+Z).
+  sheets, a transfer panel, bulk rename and Undo (Ctrl+Z). A click on the panel shows the details: the time left, a graph of the
+  speed, the files that go now (`:transfer details`). Copies of new files on local drives use a fast engine with several threads (Windows).
 - **Instant files.** A large copy shows all its files at once and any program can open them. The bytes follow, also after
   Conqueror closes (Settings > Files, "Use large copies right away"). Windows (NTFS) and Linux.
 - **Seeds (`:shrink`, `:seeds`).** A file with another copy (a file, an item of an archive, a download link) gives its space back and keeps its
@@ -303,6 +304,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ops.c`, `ui_ops.c` | Name checks, New folder, Rename, Delete (IFileOperation), with sheets and toasts |
 | `ui_transfer.c` | Cut, Copy, Paste, the conflict sheet and the transfer panel |
 | `fastcopy.c`, `fastcopy.h` | The fast copy engine: new files on local drives, with several threads. The shell engine does all other items (`tests/test_fastcopy.c`, `docs/plans/m29-fast-copy.md`) |
+| `xferstat.c`, `xferstat.h` | The model of the detailed transfer view: speed, average, time left, the points of the graph (`tests/test_xferstat.c`) |
+| `ui_xfer_detail.c`, `ui_xfer_detail.h` | The detailed transfer view, in the panel of `ui_transfer.c`: graph, figures, the files that go now |
 | `instant.c`, `instant.h` | The engine of instant files: scan, job files, order of the work, resume and stop (`tests/test_instant.c`, `docs/plans/m22-instant-files.md`) |
 | `ui_instant.c` | Instant files in the app: the start from a paste, the panel rows, the end of a job, the guards for delete and eject |
 | `seeds.c`, `seeds.h` | Seeds (files without their bytes): the catalogue `seeds.db` with sources, jobs, log and settings (`tests/test_seeds.c`, `docs/plans/m27-seeds.md`) |
