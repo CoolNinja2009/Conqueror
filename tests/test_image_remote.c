@@ -174,6 +174,8 @@ TEST(bad_index) {
         "{\"conqueror_remote_image\":1,\"part\":24,\"files\":[{\"name\":\"a\",\"size\":\"999999999999999999\",\"parts\":[]}]}",
         "{\"conqueror_remote_image\":1,\"part\":24,\"files\":[{\"name\":\"nul.cqimg\",\"size\":\"0\",\"parts\":[]}]}",
         "{\"conqueror_remote_image\":1,\"part\":24,\"files\":[{\"name\":\"COM1\",\"size\":\"0\",\"parts\":[]}]}",
+        /* Windows has one file for both names: the second one would count as here, without a check */
+        "{\"conqueror_remote_image\":1,\"part\":24,\"files\":[{\"name\":\"a.img\",\"size\":\"0\",\"parts\":[]},{\"name\":\"A.IMG\",\"size\":\"0\",\"parts\":[]}]}",
         "not json",
     };
     char *to = u8_of(L"");

@@ -103,6 +103,7 @@ static void start(int kind, const char *more) {          /* more: a folder below
     snprintf(w->folder, sizeof w->folder, "%s", F.folder);
     w->job.remove_local = kind == 0 && F.remove;
     if (kind == 0) for (int i = 0; i < F.n; i++) if ((w->file[w->n] = copy(F.file[i])) != NULL) w->n++;
+    if (kind == 0 && w->n != F.n) { work_free(w); snprintf(F.result, sizeof F.result, "Couldn't start. Try again."); return; }      /* never a part of an image */
     w->thread = plat_thread_start(run, w);
     if (!w->thread) { work_free(w); snprintf(F.result, sizeof F.result, "Couldn't start. Try again."); return; }
     F.w = w;
@@ -121,6 +122,7 @@ static void show(bool down) {
 bool dk_remote_show(const char *what) {
     if (!F.w && what && what[0] && strcmp(what, "get")) {
         files_free();
+        F.remove = false;                      /* the choice belongs to one image */
         if ((F.file[0] = copy(what)) != NULL) F.n = 1;
     }
     show(what && !strcmp(what, "get"));
@@ -211,7 +213,7 @@ void dk_remote_sheet(bool esc) {
         } else {
             wchar_t **v = NULL;
             int n = shell_pick_files(NULL, L"Choose the files of the image", &v);
-            if (n > 0) files_free();
+            if (n > 0) { files_free(); F.remove = false; }
             for (int i = 0; i < n; i++) { if (F.n < RI_FILES && (F.file[F.n] = u8_dup_w(v[i])) != NULL) F.n++; free(v[i]); }
             free(v);
         }

@@ -61,6 +61,11 @@ static bool name_ok(const char *s) {
     if (n > 7 && !strcmp(s + n - 7, ".cqpart")) return false;          /* a file of a download in work */
     return !device(s);
 }
+/* One file for Windows. The other system can have both, but then not both can go to this PC. */
+static bool same_name(const char *a, const char *b) {
+    wchar_t x[256], y[256];
+    return !strcmp(a, b) || (w_from_u8(x, 256, a, -1) > 0 && w_from_u8(y, 256, b, -1) > 0 && !_wcsicmp(x, y));
+}
 static const char *leaf(const char *path) {
     const char *s = path + strlen(path);
     while (s > path && s[-1] != '/' && s[-1] != 0x5C) s--;
@@ -158,7 +163,7 @@ static Index *index_read(const char *text, size_t len) {
         snprintf(f->name, sizeof f->name, "%s", name);
         for (const char *c = size; *c; c++) f->size = f->size * 10 + (uint64_t)(*c - '0');
         ok = f->size / x->part < RI_PARTS && p->count == parts_of(f->size, x->part);
-        for (int i = 0; ok && i < x->n; i++) ok = strcmp(x->f[i].name, f->name) != 0;
+        for (int i = 0; ok && i < x->n; i++) ok = !same_name(x->f[i].name, f->name);
         f->parts = ok ? p->count : 0;
         f->sha = ok ? calloc((size_t)f->parts + 1, sizeof *f->sha) : NULL;
         x->n++;
@@ -246,7 +251,7 @@ bool ri_up(const RiFar *far, const char *const *files, int n, const char *dir, R
         File *f = &x->f[x->n];
         const char *name = leaf(files[i]);
         if (!name_ok(name)) { ok = fail(j, "This name can't go to a remote location."); break; }
-        for (int k = 0; k < i; k++) if (!strcmp(x->f[k].name, name)) ok = fail(j, "Two files have the same name.");
+        for (int k = 0; k < i; k++) if (same_name(x->f[k].name, name)) ok = fail(j, "Two files have the same name.");
         if (ok && !file_facts(files[i], &f->size, &f->written)) ok = fail(j, "A file of the image isn't there.");
         if (!ok) break;
         snprintf(f->name, sizeof f->name, "%s", name);
