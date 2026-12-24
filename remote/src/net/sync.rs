@@ -1,26 +1,41 @@
-//! Sync between paired computers: the clipboard text, watch progress and commands (one message for each session,
-//! purpose P_SYNC), and the local stream server that gives a video player a peer's file over HTTP.
+//! Sync between paired computers: the clipboard text, watch progress, commands and notices about finished jobs (one
+//! message for each session, purpose P_SYNC), and the local stream server that gives a video player a peer's file over HTTP.
 //!
 //! Each kind is off until the user turns it on for a peer (OPT_* in the peers book). A message from a peer that
 //! is not paired, or from a peer for which the kind is off on this computer, is refused: both sides must turn it on.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use super::files;
-use super::peers::{good_command, OPT_CLIP, OPT_PROGRESS};
+use super::peers::{good_command, OPT_CLIP, OPT_NOTICES, OPT_PROGRESS};
 use super::runtime::{bad_message, dev_hex, link_err, Shared};
 use super::wire::{self, Msg, Shook};
 use crate::proto::{self, NetEvent};
 
 /// The most watch-progress records that this computer keeps from peers.
 const MAX_PROGRESS: usize = 2000;
+/// The notices that one computer can show here in NOTICE_WINDOW. The others are dropped.
+pub const NOTICE_MOST: usize = 10;
+const NOTICE_WINDOW: Duration = Duration::from_secs(60);
+
+/// Counts a notice at `now` when the limit permits it. `times` has the times of the notices that were taken.
+fn notice_allowed(times: &mut VecDeque<Instant>, now: Instant) -> bool {
+    while times.front().is_some_and(|t| now.duration_since(*t) >= NOTICE_WINDOW) {
+        times.pop_front();
+    }
+    if times.len() >= NOTICE_MOST {
+        return false;
+    }
+    times.push_back(now);
+    true
+}
 
 #[derive(Default)]
 pub struct SyncState {
@@ -32,6 +47,8 @@ pub struct SyncState {
     /// The streams that the local server gives: token -> (device, path).
     pub streams: HashMap<String, ([u8; 16], String)>,
     pub stream_port: u16,
+    /// The times of the last notices that each paired computer showed here.
+    pub notices: HashMap<[u8; 16], VecDeque<Instant>>,
 }
 
 fn progress_path(sh: &Shared) -> std::path::PathBuf {
@@ -160,6 +177,17 @@ async fn take(sh: &Arc<Shared>, m: Msg, device: &[u8; 16], name: &str, opts: u32
             sh.emit(NetEvent { kind: proto::EV_COMMAND, device: dev_hex(device), name: name.into(), text: line, ..Default::default() });
             Ok(())
         }
+        Msg::Notice { text } => {
+            if opts & OPT_NOTICES == 0 {
+                return Err(off("messages about finished jobs"));
+            }
+            let allowed = notice_allowed(sh.sync.lock().unwrap().notices.entry(*device).or_default(), Instant::now());
+            if !allowed {
+                return Err(format!("{} got too many messages from {name}.", sh.me.user));
+            }
+            sh.emit(NetEvent { kind: proto::EV_NOTICE, device: dev_hex(device), name: name.into(), text, ..Default::default() });
+            Ok(())
+        }
         _ => Err(bad_message()),
     }
 }
@@ -190,6 +218,17 @@ pub fn progress_put(sh: &Arc<Shared>, key: String, pos: u64, dur: u64, at: u64) 
         let (sh, key) = (sh.clone(), key.clone());
         tokio::spawn(async move {
             let _ = send_one(&sh, &d, Msg::Progress { key, pos, dur, at }).await;
+        });
+    }
+}
+
+/// Sends a notice to each online peer with notices on. An error is not told: the job that the notice is about is
+/// finished, and an older version of Conqueror closes the connection for this message.
+pub fn notice_send(sh: &Arc<Shared>, text: String) {
+    for d in online_with(sh, OPT_NOTICES) {
+        let (sh, text) = (sh.clone(), text.clone());
+        tokio::spawn(async move {
+            let _ = send_one(&sh, &d, Msg::Notice { text }).await;
         });
     }
 }
@@ -358,5 +397,24 @@ mod tests {
         assert_eq!(parse_range(Some("bytes=10-"), 10), None);
         assert_eq!(parse_range(Some("items=1-2"), 10), None);
         assert_eq!(parse_range(Some("bytes=5-2"), 10), None);
+    }
+
+    #[test]
+    fn notice_limit() {
+        let mut q = VecDeque::new();
+        let t = Instant::now();
+        for i in 0..NOTICE_MOST {
+            assert!(notice_allowed(&mut q, t + Duration::from_secs(i as u64)));
+        }
+        // A dropped notice does not count.
+        for _ in 0..100 {
+            assert!(!notice_allowed(&mut q, t + Duration::from_secs(59)));
+        }
+        assert_eq!(q.len(), NOTICE_MOST);
+        // One minute after the first one, one more is permitted.
+        assert!(notice_allowed(&mut q, t + Duration::from_secs(60)));
+        assert!(!notice_allowed(&mut q, t + Duration::from_secs(60)));
+        assert!(notice_allowed(&mut q, t + Duration::from_secs(600)));
+        assert_eq!(q.len(), 1);
     }
 }

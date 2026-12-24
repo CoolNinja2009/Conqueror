@@ -87,7 +87,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
 - **Automation.** YAML rules with triggers, Lua scripts, a dry run, a run log and undo.
 - **Remote locations.** SFTP, FTP, WebDAV, S3 and phones (ADB, MTP) as folders in tabs, through
   `ConquerorRemote.exe` (Rust).
-- **Conqueror network.** Paired devices, encrypted transfers, shared folders and sync.
+- **Conqueror network.** Paired devices, encrypted transfers, shared folders and sync. A paired device can get a message when a backup, clone, restore or erase ends.
 - **Download manager (`:download`).** aria2 for files, torrents and magnet links, and yt-dlp for video pages.
 - **Video editor (`:edit`).** Trim, split, join, filters and compression through ffmpeg, with hardware
   encoders and an export queue.

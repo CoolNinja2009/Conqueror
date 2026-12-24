@@ -169,6 +169,10 @@ TEST(shares) {
     char name[160];
     CHECK(remote_net_add_address("127.0.0.1:1", name, sizeof name, &e) == REMOTE_E_OFFLINE);
     CHECK(remote_net_command("0123456789abcdef0123456789abcdef", ":play", &e) != REMOTE_OK);
+    /* A notice with no paired computer goes nowhere. A text with a line break is refused. */
+    CHECK(remote_net_notice("The clone is done", &e) == REMOTE_OK);
+    CHECK(remote_net_notice("two\nlines", &e) == REMOTE_E_INVALID);
+    CHECK(remote_net_notice("", &e) == REMOTE_E_INVALID);
     CHECK(remote_net_localsend(false, &e) == REMOTE_OK);
     /* The shares are in the file: a new process reads them. */
     remote_quit();

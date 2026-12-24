@@ -348,6 +348,35 @@ TEST(real_engine) {
     disks_session_end(5000);
 }
 
+/* The message that a paired device gets at the end of a job: the name of the job and its result, and nothing else. */
+TEST(notice) {
+    char s[TASK_NOTICE_MAX + 1];
+    CHECK(task_notice_text(NOTICE_BACKUP, "Photos", TASK_GOOD, s, sizeof s));
+    CHECK_STR(s, "Backup \"Photos\" is done");
+    CHECK(task_notice_text(NOTICE_BACKUP, "Photos", TASK_PART, s, sizeof s));
+    CHECK_STR(s, "Backup \"Photos\" isn't complete");
+    CHECK(task_notice_text(NOTICE_BACKUP, "Photos", TASK_FAILED, s, sizeof s));
+    CHECK_STR(s, "Backup \"Photos\" didn't finish");
+    CHECK(task_notice_text(NOTICE_CLONE, NULL, TASK_GOOD, s, sizeof s));
+    CHECK_STR(s, "The clone is done");
+    CHECK(task_notice_text(NOTICE_RESTORE, NULL, TASK_PART, s, sizeof s));
+    CHECK_STR(s, "The restore isn't complete");
+    CHECK(task_notice_text(NOTICE_ERASE, NULL, TASK_FAILED, s, sizeof s));
+    CHECK_STR(s, "The erase didn't finish");
+    /* no result, no name */
+    CHECK(!task_notice_text(NOTICE_BACKUP, "Photos", TASK_NEVER, s, sizeof s) && !s[0]);
+    CHECK(!task_notice_text(NOTICE_BACKUP, "", TASK_GOOD, s, sizeof s) && !s[0]);
+    /* The other side takes only one line without control characters. */
+    CHECK(task_notice_text(NOTICE_BACKUP, "a\nb\tc\x7f" "d\xC2\x85" "e\xE2\x80\xAE" "f\xC3\xA4", TASK_GOOD, s, sizeof s));
+    CHECK_STR(s, "Backup \"abcdef\xC3\xA4\" is done");
+    /* the longest name of a job fits */
+    DiskTask t = files("x");
+    char name[sizeof t.name];
+    memset(name, 'n', sizeof name - 1); name[sizeof name - 1] = 0;
+    CHECK(task_notice_text(NOTICE_BACKUP, name, TASK_PART, s, sizeof s) && strlen(s) < TASK_NOTICE_MAX && strstr(s, name));
+    task_free(&t);
+}
+
 int main(void) {
     fx_begin(L"disk-tasks");
     RUN(checks);
@@ -358,6 +387,7 @@ int main(void) {
     RUN(disks);
     RUN(texts);
     RUN(real_engine);
+    RUN(notice);
     fx_end();
     return TEST_EXIT();
 }

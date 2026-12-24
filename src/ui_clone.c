@@ -12,9 +12,11 @@
 #include <string.h>
 
 #include "copy_jobs.h"
+#include "disk_tasks.h"
 #include "disk_write.h"
 #include "ui_commands.h"
 #include "ui_disks_sample.h"
+#include "ui_net.h"
 #include "ui_seeds.h"
 #include "util.h"
 #include "plat/plat_launch.h"
@@ -413,9 +415,17 @@ static void plan_done(void) {
     bare_announce(S.p.can_apply ? "Check the plan, then confirm." : "This can't start.", false);
 }
 
+/* The end of a real run of a clone, a restore or an erase, for the paired computers. */
+static void notice_send(TaskResult result) {
+    char text[TASK_NOTICE_MAX + 1];
+    TaskNotice kind = erases() ? NOTICE_ERASE : restores() ? NOTICE_RESTORE : S.a.op == WRITE_CLONE || S.a.op == WRITE_CLONE_PART ? NOTICE_CLONE : NOTICE_KINDS;
+    if (!dk_sample() && task_notice_text(kind, NULL, result, text, sizeof text)) ui_net_notice(text);
+}
+
 static void run_done(void) {
     char t[900];
     bool quit = S.quit_after, good = false;
+    TaskResult result = TASK_FAILED;
     snprintf(S.message, sizeof S.message, "%s", S.i.message);
     if (S.i.state == DISK_READ_DONE) {
         WriteEnd e;
@@ -425,6 +435,7 @@ static void run_done(void) {
         if (!e.failed && S.warning[0]) { size_t n = strlen(t); snprintf(t + n, sizeof t - n, " %s", S.warning); }
 #endif
         good = S.a.op == WRITE_COMPARE ? e.same : !e.failed && !e.bad;
+        result = good ? TASK_GOOD : TASK_PART;
         S.again = e.failed > 0 && !edits();
         if (erases()) { doc_clear(&S.cert); doc_erase(&S.cert, json_get(disk_read_result(S.read), "result")); }
     } else {
@@ -438,6 +449,7 @@ static void run_done(void) {
     bool off = S.off && good && !quit;
     S.ask = S.quit_after = S.hidden = S.off = false;
     end_with(good, t);
+    notice_send(result);
     if (off) { S.off_at = bare_time() + 60; hidden = false; bare_announce("This PC turns off in 60 seconds.", false); }
     dk_refresh();
     shell_refresh_drives();

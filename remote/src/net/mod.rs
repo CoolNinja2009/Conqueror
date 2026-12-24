@@ -308,7 +308,7 @@ impl Net {
             Ok(sh) => sh,
             Err(r) => return r,
         };
-        let opts = opts & (peers::OPT_CLIP | peers::OPT_PROGRESS | peers::OPT_COMMANDS);
+        let opts = opts & (peers::OPT_CLIP | peers::OPT_PROGRESS | peers::OPT_COMMANDS | peers::OPT_NOTICES);
         let allow = peers::clean_allow(&allow);
         let more = {
             let book = sh.book.lock().unwrap();
@@ -340,6 +340,20 @@ impl Net {
         match self.shared() {
             Ok(sh) => {
                 sync::progress_put(&sh, key, pos, dur, at);
+                Reply::Ok
+            }
+            Err(r) => r,
+        }
+    }
+
+    /// A notice about a finished job, to each paired computer that is online and has notices on.
+    pub async fn notice(&self, text: String) -> Reply {
+        if !wire::good_notice(&text) {
+            return err(proto::E_INVALID, "The message is not valid.");
+        }
+        match self.shared() {
+            Ok(sh) => {
+                sync::notice_send(&sh, text);
                 Reply::Ok
             }
             Err(r) => r,

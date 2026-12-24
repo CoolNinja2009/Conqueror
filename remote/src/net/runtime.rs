@@ -1635,6 +1635,31 @@ mod tests {
         assert_eq!(next(&mut xb, proto::EV_COMMAND).await.text, ":play over");
         assert!(sync::send_one(&ra.shared, &b_dev, Msg::Command { line: "delete".into() }).await.unwrap_err().contains("delete"));
 
+        // Notices: nothing goes out until Ana turns them on for Bo, and Bo takes none until Bo turns them on for Ana.
+        let done = "Backup \"Photos\" is done";
+        let e = sync::send_one(&ra.shared, &b_dev, Msg::Notice { text: done.into() }).await.unwrap_err();
+        assert!(e.contains("finished jobs"), "{e}");
+        ra.shared.book.lock().unwrap().peers[0].opts |= super::super::peers::OPT_NOTICES;
+        rb.shared.book.lock().unwrap().peers[0].opts |= super::super::peers::OPT_NOTICES;
+        sync::notice_send(&ra.shared, done.into());
+        let e = next(&mut xb, proto::EV_NOTICE).await;
+        assert_eq!((e.text.as_str(), e.name.as_str(), e.device.clone()), (done, "Ana", dev_hex(&a_dev)));
+        // At most 10 in one minute from one computer: the next one gets an answer and no event.
+        for i in 1..sync::NOTICE_MOST {
+            sync::send_one(&ra.shared, &b_dev, Msg::Notice { text: format!("number {i}") }).await.unwrap();
+            assert_eq!(next(&mut xb, proto::EV_NOTICE).await.text, format!("number {i}"));
+        }
+        let e = sync::send_one(&ra.shared, &b_dev, Msg::Notice { text: "one more".into() }).await.unwrap_err();
+        assert!(e.contains("too many"), "{e}");
+        sync::send_one(&ra.shared, &b_dev, Msg::Command { line: ":play after".into() }).await.unwrap();
+        loop {
+            let e = xb.recv().await.unwrap();
+            if e.kind == proto::EV_COMMAND {
+                break;
+            }
+            assert_ne!(e.kind, proto::EV_NOTICE, "a dropped notice has no event");
+        }
+
         // Cy is not paired: Cy adds Ana by address, then joins "Pub" with a guest code.
         let name = probe(&rc.shared, &format!("127.0.0.1:{pa}")).await.unwrap();
         assert_eq!(name, "Ana");
@@ -1654,6 +1679,7 @@ mod tests {
         assert!(Book::load(&base.join("c").join("hosts.txt")).by_device(&a_dev).is_some());
         // Sync from a guest host is refused: it is not paired.
         assert!(sync::send_one(&rc.shared, &a_dev, Msg::Clip { text: "x".into() }).await.is_err());
+        assert!(sync::send_one(&rc.shared, &a_dev, Msg::Notice { text: "x".into() }).await.is_err());
 
         if made {
             let _ = std::fs::remove_dir(&j);
