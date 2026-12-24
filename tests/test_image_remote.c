@@ -202,7 +202,7 @@ static void real(const char *arg) {
     RemoteOpened o;
     RemoteError e = { 0 };
     CHECK(remote_open("test://", &o, &e) == REMOTE_OK);
-    RiFar far = ri_far(&o.loc);
+    RiFar server = ri_far(&o.loc);
     /* 2.5 MB in parts of 1.25 MB: more than one chunk for each part */
     wchar_t src[MAX_PATH * 2];
     fx_path(src, L"big.cqimg");
@@ -217,11 +217,11 @@ static void real(const char *arg) {
     RiJob j = { 0 };
     j.part = 1310720;
     j.remove_local = true;
-    bool ok = ri_up(&far, files, 1, "/", &j);
+    bool ok = ri_up(&server, files, 1, "/", &j);
     if (!ok) printf("  error: %s\n", j.error);
     CHECK(ok && j.removed && !there(L"big.cqimg") && there(L"far\\big.cqimg.cqremote\\index.json") && there(L"far\\big.cqimg.cqremote\\f00-p000001"));
     j.remove_local = false;
-    ok = ri_down(&far, "/big.cqimg.cqremote", to, &j);
+    ok = ri_down(&server, "/big.cqimg.cqremote", to, &j);
     if (!ok) printf("  error: %s\n", j.error);
     fx_path(src, L"got\\big.cqimg");
     h = CreateFileW(src, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
