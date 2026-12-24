@@ -65,7 +65,6 @@ fn a_space_for_changes_that_no_disk_has() {
 #[cfg(windows)]
 mod windows_on_a_usb_disk {
     use std::any::Any;
-    use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
