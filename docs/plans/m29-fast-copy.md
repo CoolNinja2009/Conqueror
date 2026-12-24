@@ -5,7 +5,7 @@
 **Architecture:** A new engine (`src/fastcopy.c`) copies new files on local drives with `CopyFile2` on one or four threads.
 `job_worker` in `src/ops.c` gives it the items that it can do. All other items go to the shell engine (`IFileOperation`), as now.
 
-**Status:** plan, 2026-12-24. No code yet. The sections 1 to 4 are the design, and section 5 has the tasks. The facts about the shell
+**Status:** tasks 1 to 5 are made on the branch `fast-copy`, 2026-12-24. The sections 1 to 4 are the design, and section 5 has the tasks. The facts about the shell
 and `CopyFile2` that are not in this file are in `docs/notes/transfer-engine.md`, section 7.
 
 ## 1. Measurements
@@ -251,7 +251,7 @@ Owner request, 2026-12-24: a click on the transfer progress at the bottom right 
 
 ### Task 6: measure, check and document
 
-- [ ] Write `tests/bench_copy.c` (not a ctest): `bench_copy <source folder> <target folder>`. It makes three data sets (small, medium, one
+- [x] Write `tests/bench_copy.c` (not a ctest): `bench_copy <source folder> <target folder>`. It makes three data sets (small, medium, one
   large file), and it copies each three times with each engine, in a mixed order. It removes only what it made.
 - [ ] Run it on the SSD, on the HDD and between the two. Then copy a real folder of about 20,000 files with each engine.
 - [ ] Compare the results with these limits:
