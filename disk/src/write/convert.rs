@@ -7,7 +7,8 @@
 //! - FAT: the boot sector, the FATs and the clusters count in sectors. The program makes a new FAT32 with the same files.
 //! - NTFS: a disk with 4096-byte sectors has file records of 4096 bytes, and all other disks have records of 1024 bytes. A change is a new
 //!   MFT and new indexes. No test here can prove such a volume, so the program refuses it.
-//! - exFAT, encrypted and unknown contents: refused.
+//! - exFAT: only the boot regions count in sectors. They are made again when all areas are on whole new sectors (exfat_sector.rs).
+//! - encrypted and unknown contents: refused.
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
@@ -164,7 +165,12 @@ pub fn content(dev: Arc<dyn Dev>, wanted: &Wanted, to: u32, hidden: u64, plain: 
         }
         Kind::Ntfs if u32::from(u16le(&head, 11)) == to => same(dev),
         Kind::Exfat if head.get(108).is_some_and(|s| 1u32.checked_shl(u32::from(*s)) == Some(to)) => same(dev),
-        k => no(if k == Kind::Ntfs { "NTFS" } else { "exFAT" }),
+        // only the boot regions of exFAT count in sectors
+        Kind::Exfat => match super::exfat_sector::convert(Arc::new(Resized { dev, sector: to }), to, hidden)? {
+            Some(converted) => Content::of(converted, wanted).map(Answer::Content),
+            None => no("exFAT"),
+        },
+        k => no(if k == Kind::Ntfs { "NTFS" } else { "a file system" }),
     }
 }
 

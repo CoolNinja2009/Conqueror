@@ -718,3 +718,101 @@ fn damaged_fat_volumes() {
     }
     assert!(done > 40 && no > 10, "{done} {no}");
 }
+
+/// The sample exFAT volume, with areas that are on whole sectors of 4096 bytes: clusters of 4096 bytes, the FAT at 128 KiB.
+fn exfat_4k() -> Vec<u8> {
+    const CS: usize = 4096;
+    let (fat_at, heap, clusters) = (256usize, 512usize, 64usize);
+    let mut d = vec![0u8; heap * 512 + clusters * CS];
+    let b = &mut d[..512];
+    b[..3].copy_from_slice(&[0xEB, 0x76, 0x90]);
+    b[3..11].copy_from_slice(b"EXFAT   ");
+    common::p64(b, 72, ((heap * 512 + clusters * CS) / 512) as u64);
+    p32(b, 80, fat_at as u32);
+    p32(b, 84, 8);
+    p32(b, 88, heap as u32);
+    p32(b, 92, clusters as u32);
+    p32(b, 96, 4);
+    p32(b, 100, 0xCAFE_F00D);
+    p16(b, 104, 0x100);
+    (b[108], b[109], b[110]) = (9, 3, 1);
+    p16(b, 510, 0xAA55);
+    let sum = d[..11 * 512].iter().enumerate().filter(|(i, _)| !matches!(i, 106 | 107 | 112)).fold(0u32, |s, (_, c)| s.rotate_right(1).wrapping_add(u32::from(*c)));
+    for i in 0..128 {
+        p32(&mut d, 11 * 512 + i * 4, sum);
+    }
+    let region = d[..12 * 512].to_vec();
+    d[12 * 512..24 * 512].copy_from_slice(&region);
+    let fat = fat_at * 512;
+    // cluster 2: bitmap, 3: up-case table, 4: root, 5 and 6: a file
+    for (c, next) in [(0, 0xFFFF_FFF8u32), (1, !0), (2, !0), (3, !0), (4, !0), (5, 6), (6, !0)] {
+        p32(&mut d, fat + c * 4, next);
+    }
+    let at = |c: usize| heap * 512 + (c - 2) * CS;
+    d[at(2)] = 0x1F;
+    let file = common::content(80, 6000);
+    d[at(5)..at(5) + file.len()].copy_from_slice(&file);
+    let root = at(4);
+    d[root] = 0x81;
+    p32(&mut d, root + 20, 2);
+    common::p64(&mut d, root + 24, 8);
+    d[root + 32] = 0x82;
+    p32(&mut d, root + 52, 3);
+    common::p64(&mut d, root + 56, 128);
+    let mut set = [0u8; 96];
+    (set[0], set[1], set[32], set[33], set[35], set[64]) = (0x85, 2, 0xC0, 1, 5, 0xC1);
+    common::p64(&mut set, 40, 6000);
+    p32(&mut set, 52, 5);
+    common::p64(&mut set, 56, 6000);
+    for (i, c) in "a.bin".encode_utf16().enumerate() {
+        set[66 + i * 2..68 + i * 2].copy_from_slice(&c.to_le_bytes());
+    }
+    let check = set.iter().enumerate().filter(|(i, _)| *i != 2 && *i != 3).fold(0u16, |s, (_, c)| s.rotate_right(1).wrapping_add(u16::from(*c)));
+    p16(&mut set, 2, check);
+    d[root + 64..root + 160].copy_from_slice(&set);
+    d
+}
+
+/// Both boot regions of an exFAT volume have the sector size, a good checksum and the same bytes.
+fn exfat_boot(d: &[u8], sector: usize) {
+    assert_eq!((&d[3..11], 1usize << d[108]), (&b"EXFAT   "[..], sector));
+    assert_eq!(1usize << (d[108] + d[109]), 4096, "the size of a cluster stays");
+    let sum = d[..11 * sector].iter().enumerate().filter(|(i, _)| !matches!(i, 106 | 107 | 112)).fold(0u32, |s, (_, c)| s.rotate_right(1).wrapping_add(u32::from(*c))).to_le_bytes();
+    assert!(d[11 * sector..12 * sector].chunks(4).all(|c| c == sum), "the checksum");
+    assert!(d[..12 * sector] == d[12 * sector..24 * sector], "the copy of the boot region");
+}
+
+fn exfat_files(d: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let v = fs::open(common::Patched::new(d.to_vec())).unwrap();
+    assert_eq!(v.kind(), Kind::Exfat);
+    common::walk(&*v, fs::Walk::default()).into_iter().filter(|e| !e.folder).map(|e| (e.path.clone(), common::read_all(&*v, &e))).collect()
+}
+
+#[test]
+fn exfat_goes_to_sectors_of_4096_bytes_and_back() {
+    let volume = exfat_4k();
+    let want = exfat_files(&volume);
+    assert_eq!((want.len(), want[0].1.len()), (1, 6000));
+    let d = gpt_disk(mibs(&volume) + 2, 512, &[(1, mibs(&volume), &volume)]);
+    let f = system(d, 512, dirt(64 * MIB), 4096);
+    let done = f.apply(clone_request(&f, &["target"], json!({"new_ids": true})));
+    assert_eq!((done["event"].as_str(), done["checked"].as_bool()), (Some("done"), Some(true)), "{done}");
+    let t = f.data("target");
+    let now = partitions(&t, 4096)[0];
+    exfat_boot(slice(&t, now), 4096);
+    assert_eq!(exfat_files(slice(&t, now)), want);
+
+    let back = system(t.clone(), 4096, dirt(64 * MIB), 512);
+    let done = back.apply(clone_request(&back, &["target"], json!({})));
+    assert_eq!(done["event"], "done", "{done}");
+    let b = back.data("target");
+    let again = partitions(&b, 512)[0];
+    exfat_boot(slice(&b, again), 512);
+    assert_eq!(exfat_files(slice(&b, again)), want);
+
+    // a boot region with a wrong checksum is not made good
+    let mut wrong = volume.clone();
+    wrong[200] ^= 1;
+    let f = system(gpt_disk(mibs(&wrong) + 2, 512, &[(1, mibs(&wrong), &wrong)]), 512, dirt(64 * MIB), 4096);
+    assert_eq!(refused(&f.plan(clone_request(&f, &["target"], json!({})))), ["sector"]);
+}

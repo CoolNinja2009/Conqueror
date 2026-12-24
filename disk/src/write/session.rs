@@ -469,11 +469,35 @@ fn plan_entries(host: &dyn Host, a: &Value) -> Result<(Saved, Value), Fail> {
     Ok((saved, plan))
 }
 
+/// `newpc` changes files of one partition that stays mounted, so no disk is released and no sector is written.
+fn plan_newpc(host: &dyn Host, a: &Value) -> Result<(Saved, Value), Fail> {
+    let a = object(Some(a), "args", &["op", "targets", "number", "start", "drivers", "undo"])?;
+    let wanted = a.get("targets").and_then(Value::as_array).filter(|t| t.len() == 1).ok_or_else(|| Fail::protocol("The request has no targets, or too many."))?;
+    let targets = wanted.iter().map(|t| want_of(Some(t), host.images())).collect::<Result<Vec<_>, _>>()?;
+    let spot = place(&Value::Object(a.clone()))?;
+    let (_, targets) = examine(host, None, &targets)?;
+    let sector = targets[0].expect["sector"].as_u64().unwrap_or(512) as u32;
+    no_system(host, &targets[0], sector)?;
+    same_places(host, &targets[0], sector, &[spot])?;
+    let mut body = a.clone();
+    body.insert("v".into(), json!(1));
+    body.insert("targets".into(), targets.iter().map(|k| json!({"path": k.path, "expect": k.expect})).collect());
+    let mut saved = Saved { number: 0, can_apply: false, writes: false, area: Area::Disk, sector, source: None, targets, body, hash: String::new() };
+    let request = asked(&saved, false)?;
+    let request::Source::PcStart(w) = &request.source else { return Err(Fail::protocol("The operation isn't known.")) };
+    let mut plan = pc_start::plan_json(&*host.sys(sector), &request, w)?;
+    finish_plan(host, &mut saved, &mut plan)?;
+    Ok((saved, plan))
+}
+
 /// The request for the engine, with its checks. The `plan` event of the engine is in the answer.
 fn make_plan(host: &dyn Host, args: Option<&Value>, control: &Control, out: &Out) -> Result<(Saved, Value), Fail> {
     if let Some((a, op)) = args.and_then(|a| Some((a, a.get("op")?.as_str()?))) {
         if op == "start_entries" {
             return plan_entries(host, a);
+        }
+        if op == "newpc" {
+            return plan_newpc(host, a);
         }
         if op == "win_start" || op == "rescue_menu" {
             return Err(Fail::unsupported("Only Windows makes the start files of Windows."));

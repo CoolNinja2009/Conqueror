@@ -489,3 +489,12 @@ Tile in "Change": `Network disks`, `iSCSI of a server or a NAS`. The command is 
 - With both: `The system keeps this password, so it can connect the disk at each start. Conqueror doesn't save it.`
 - Disconnect: `Close the files on {disk} first. A file that an app writes now can be damaged.` · `The files stay on the server. The disk doesn't connect at the next start.`
 - The errors: `The server didn't answer. Check the address, and that the server is on.` · `The server didn't accept the sign-in. Check the name and the password.` · `The password needs 12 to 16 letters, digits or signs.` · `An app uses a file on this disk. Close it, then try again.` · `Install open-iscsi to use network disks.` (Linux)
+## Windows for a new PC (`ui_disks_newpc.c`)
+
+| Term | Meaning |
+|---|---|
+| Windows for a new PC | The tool that prepares a restored or cloned Windows for other hardware |
+| standard disk drivers | The drivers of Windows for NVMe, SATA and IDE disks |
+| old registry | The copy of the SYSTEM registry file from before the change |
+
+Buttons: "Prepare Windows" starts the change. "For a new PC" at the end of a restore opens the tool.

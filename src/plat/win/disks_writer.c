@@ -30,7 +30,7 @@ typedef struct Plan {
     bool can_apply;
     bool image, one_part;         /* the source is a file (an image or a saved table); the rest of the target stays */
     bool change;                  /* it has no source at all */
-    bool start_files;             /* `win_start`: it writes only files, so the target can be the disk of Windows */
+    bool start_files;             /* `win_start`, `newpc`: it writes only files, so the target can be the disk of Windows */
     bool rest, dynamic;           /* the disk can be offline: `undo` and `to_basic`. dynamic: only a dynamic disk */
     bool volume;                  /* a change of the file system in a partition, not only of the table */
     struct { uint32_t number; uint64_t start; } places[PLACES]; int n_places;      /* the partitions that a change is for */
@@ -456,12 +456,30 @@ static int parse_rescue(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
     return 1;
 }
 
+/* `newpc` (disk/src/write/newpc.rs): files of the Windows on one partition change, and no sector is written. The program refuses the disk of
+ * the running system too. 1: good. -1: *e. */
+static int parse_newpc(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
+    static const char *const names[] = { "op", "targets", "number", "start", "drivers", "undo" };
+    const char *undo = json_get_str(a, "undo"), *drivers = json_get_str(a, "drivers");
+    const JsonNode *t = json_get(a, "targets");
+    p->image = p->change = p->one_part = p->start_files = true;      /* files only: no volume is released */
+    if (!only(a, names, 6, e)) return -1;
+    if (!t || t->type != JSON_ARRAY || t->count != 1) { wd_fail(e, "protocol", "The request has no targets, or too many."); return -1; }
+    if (!ref_ok(t->child, &p->target_ref[p->n++], e) || !place(a, p, e)) return -1;
+    if (!full_path(undo)) { wd_fail(e, "protocol", "The file for the old values needs a full path."); return -1; }
+    if (json_get(a, "drivers") && (!drivers || drivers[0] == 0x5C || !full_path(drivers) || strchr(drivers, '"') || strlen(drivers) >= 1024)) { wd_fail(e, "protocol", "The folder with drivers needs a full path."); return -1; }
+    wd_put(rest, ",\"number\":%u,\"start\":%llu,\"undo\":", p->places[0].number, (unsigned long long)p->places[0].start);
+    if (drivers) { wd_put(rest, ",\"drivers\":"); wd_str(rest, drivers, 4096); }
+    return 1;
+}
+
 /* `start_entries` and `win_start` (disk/src/write/pc_start.rs): no partition changes, so there is no source. 0: another operation. -1: *e. */
 static int parse_start(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
     static const char *const entries[] = { "op", "change", "restore", "undo" }, *const files[] = { "op", "targets", "number", "start", "windows", "firmware", "undo" };
     const char *op = json_get_str(a, "op"), *undo = json_get_str(a, "undo");
     bool win = op && !strcmp(op, "win_start");
     if (op && !strcmp(op, "rescue_menu")) return parse_rescue(a, p, rest, e);
+    if (op && !strcmp(op, "newpc")) return parse_newpc(a, p, rest, e);
     if (!op || (!win && strcmp(op, "start_entries"))) return 0;
     p->image = p->change = true;
     if (!only(a, win ? files : entries, win ? 7 : 4, e)) return -1;

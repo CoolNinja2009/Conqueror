@@ -170,6 +170,14 @@ bool dk_rmenu_runs(void);
 void dk_rmenu_sheet(bool esc);
 void dk_rmenu_frame(void);
 void dk_rmenu_quit(void);
+/* ---- ui_disks_newpc.c: a restored Windows for other hardware. ui_disks_start.c passes the calls on ---- */
+
+bool dk_newpc_cmd(int cmd);
+bool dk_newpc_open(void);
+bool dk_newpc_runs(void);
+void dk_newpc_sheet(bool esc);
+void dk_newpc_frame(void);
+void dk_newpc_quit(void);
 
 /* ---- ui_disks_wipe.c ---- */
 

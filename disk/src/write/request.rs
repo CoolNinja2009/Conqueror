@@ -23,6 +23,7 @@ pub enum Op {
     StartEntries,
     WinStart,
     RescueMenu,
+    NewPc,
 }
 impl Op {
     pub fn name(self) -> &'static str {
@@ -39,6 +40,7 @@ impl Op {
             Op::StartEntries => "start_entries",
             Op::WinStart => "win_start",
             Op::RescueMenu => "rescue_menu",
+            Op::NewPc => "newpc",
         }
     }
     /// The job puts one partition somewhere and keeps the rest of the target.
