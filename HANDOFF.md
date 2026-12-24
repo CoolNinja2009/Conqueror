@@ -9,6 +9,16 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-24, claude, The three open branches are in `master`
+- Changed: `master` has `claude/nostalgic-fermat-812b94` (Milestone 28, the seeds fixes, the orientation notes), `claude/festive-bun-f09918` (no
+  build folders in the programs) and `claude/loving-wescoff-aa1030` (the five leftover items). `main` of Bare has `integrate-m28`. The conflicts
+  were in `TASKS.md`, `HANDOFF.md` and `cmake/remote.cmake`: the text and the dependencies of both sides stay.
+- Checked: a new Release build on Windows without a warning, and `ctest` with 95 of 95 tests. `gitlog`, `storescan`, `arc`, `clean_run`,
+  `vedit_cut`, `plat`, `disks_job` and `seeds` ran alone, one after the other. No shipped program contains the user folder of the build PC.
+  Captures of Liquid and Normal are correct.
+- Open: not pushed. The three branches together were not built on Linux: `src/ui_props.c` compiles only there. The setup program and the Linux
+  packages are older than this merge, so a release needs new ones. In Liquid, the first row lies over the header in frame 2 after the start.
+
 ## 2026-12-24, claude, Milestone 29: the plan of the fast copy engine
 - Changed: `docs/plans/m29-fast-copy.md` is new, and TASKS.md has its tasks. No code changed.
 - Checked: the shell engine against `CopyFile2` on an NVMe SSD and on a SATA hard disk, and a probe of what each engine keeps. The numbers
