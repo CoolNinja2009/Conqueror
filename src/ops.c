@@ -13,6 +13,7 @@
 #include "plat/plat_link.h"
 #include "plat/plat_seed.h"
 #include "plat/plat_fileop.h"
+#include "plat/plat_copy.h"
 
 /* ---- names ----------------------------------------------------------------------------------------------- */
 
@@ -248,6 +249,9 @@ struct OpsJob {
     void (*wake)(void);
     PlatThread *thread;
     PlatAtomic finished, cancel, current, items_done, work_total, work_done;
+    long fast_work;               /* the part of the work (of WORK) that the fast engine did */
+    uint64_t woke;                /* when it last woke the window */
+    FastStats stats;
     OpsResult result;
     bool remote;                  /* a source or the destination is a remote location: remote_worker does it */
 };
@@ -336,10 +340,16 @@ static PlatResult after(void *user, const PlatChar *path, PlatResult hr, PlatFil
     return keep_going(j);
 }
 
+#define WORK 10000                /* the progress of a job that both engines can do */
+
 static void progress(void *user, uint32_t total, uint32_t done) {
     OpsJob *j = user;
-    plat_atomic_set(&j->work_total, (long)total);
-    plat_atomic_set(&j->work_done, (long)done);
+    if (j->fast_work) {           /* the shell has the rest */
+        if (total) plat_atomic_set(&j->work_done, j->fast_work + (long)((uint64_t)(WORK - j->fast_work) * (done < total ? done : total) / total));
+    } else {
+        plat_atomic_set(&j->work_total, (long)total);
+        plat_atomic_set(&j->work_done, (long)done);
+    }
     if (j->wake) j->wake();
 }
 
@@ -374,6 +384,83 @@ static void precheck(OpsJob *j, JobItem *it) {
     if (j->how == OPS_SKIP && exists(target)) { it->state = OPS_ITEM_SKIPPED; return; }
 }
 
+/* ---- the fast engine for new files (fastcopy.c) -------------------------------------------------------------------- */
+
+static PlatAtomic engine;         /* 0: not known yet, 1: both, 2: only the shell */
+void ops_use_shell(bool on) { plat_atomic_set(&engine, on ? 2 : 1); }
+
+static bool only_shell(void) {
+    if (!plat_atomic_get(&engine)) {
+        wchar_t v[16] = L"";
+        ops_use_shell(plat_env_get(L"CONQUEROR_COPY_ENGINE", v, countof(v)) && !_wcsicmp(v, L"shell"));
+    }
+    return plat_atomic_get(&engine) == 2 || !plat_copy_available();
+}
+
+typedef struct Fast { OpsJob *j; FastItem *f; int *item, n; } Fast;
+
+static bool fast_start(void *user, int i) {
+    Fast *x = user;
+    if (!item_matches(&x->j->items[x->item[i]], x->j->expected_destination)) return false;
+    plat_atomic_set(&x->j->current, x->item[i]);
+    return true;
+}
+
+static void fast_finish(void *user, int i) {
+    Fast *x = user;
+    JobItem *it = &x->j->items[x->item[i]];
+    it->now = w_dup(x->f[i].to);
+    it->state = OPS_ITEM_DONE;
+    plat_atomic_inc(&x->j->items_done);
+    wchar_t api[1024];
+    if (wcslen(x->f[i].to) + 8 < countof(api)) {
+        path_for_api(api, countof(api), x->f[i].to);
+        plat_copy_tell(api, x->f[i].folder);
+    }
+}
+
+static void fast_progress(void *user, uint64_t done, uint64_t total) {
+    Fast *x = user;
+    OpsJob *j = x->j;
+    if (!j->fast_work) {          /* the part of an engine is its part of the items */
+        FastFigures s;
+        fastcopy_stats(&j->stats, &s);
+        j->fast_work = (long)((uint64_t)WORK * (uint64_t)s.items / (uint64_t)x->n);
+        if (!j->fast_work) j->fast_work = 1;
+        plat_atomic_set(&j->work_total, WORK);
+    }
+    plat_atomic_set(&j->work_done, (long)((double)j->fast_work * ((double)done / (double)total)));
+    uint64_t now = plat_ticks_ms();
+    if (j->wake && (now - j->woke >= 15 || done == total)) { j->woke = now; j->wake(); }   /* small files come faster than frames */
+}
+
+/* Copies the items that need nothing special. The others stay pending, for the shell. */
+static void fast_copy(OpsJob *j) {
+    Fast x = { .j = j };
+    x.f = calloc((size_t)j->count, sizeof *x.f);
+    x.item = calloc((size_t)j->count, sizeof *x.item);
+    wchar_t *target = malloc(32768 * sizeof *target);
+    for (int i = 0; x.f && x.item && target && i < j->count; i++) {
+        JobItem *it = &j->items[i];
+        if (it->state != OPS_ITEM_PENDING || !path_join(target, 32768, it->dir, it->name ? it->name : path_leaf(it->path))) continue;
+        x.f[x.n].from = it->path;
+        x.f[x.n].to = w_dup(target);
+        if (x.f[x.n].to) x.item[x.n++] = i;
+    }
+    FastHost host = { &x, &j->cancel, fast_start, fast_finish, fast_progress, &j->stats };
+    fastcopy_run(x.f, x.n, &host);
+    for (int i = 0; i < x.n; i++) {
+        JobItem *it = &j->items[x.item[i]];
+        it->missing = x.f[i].missing;
+        it->miss_path = x.f[i].miss_path;
+        it->miss_error = x.f[i].miss_error;
+        free((void *)x.f[i].to);
+    }
+    free(x.f);
+    free(x.item);
+    free(target);
+}
+
 static void tally(OpsJob *j) {
     OpsResult *r = &j->result;
     r->done = r->failed = r->skipped = r->missing = 0;
@@ -392,16 +479,21 @@ static void tally(OpsJob *j) {
 static unsigned job_worker(void *arg) {
     OpsJob *j = arg;
     OpsResult *r = &j->result;
-    bool init = plat_thread_os_begin(PLAT_APARTMENT_UI);
     if (j->kind != JOB_DELETE)
         for (int i = 0; i < j->count; i++) precheck(j, &j->items[i]);
+    if (j->kind == JOB_COPY && !only_shell()) fast_copy(j);
 
     /* only the items still pending go to the shell */
-    for (int i = 0; i < j->count; i++) j->ops[i].skip = j->items[i].state != OPS_ITEM_PENDING;
-    PlatFileOpSink sink = { j, &j->cancel, queued, before, after, progress };
-    PlatResult hr = plat_fileop_run((PlatFileOpKind)j->kind, j->recycle, j->how == OPS_KEEP_BOTH, j->owner, j->ops,
-                                    j->count, &sink, &r->aborted);
-    if (init) plat_thread_os_end();
+    int pending = 0;
+    for (int i = 0; i < j->count; i++) pending += !(j->ops[i].skip = j->items[i].state != OPS_ITEM_PENDING);
+    PlatResult hr = 0;
+    if (pending && j->kind != JOB_DELETE && plat_atomic_get(&j->cancel)) r->aborted = true;
+    else if (pending) {
+        bool init = plat_thread_os_begin(PLAT_APARTMENT_UI);
+        PlatFileOpSink sink = { j, &j->cancel, queued, before, after, progress };
+        hr = plat_fileop_run((PlatFileOpKind)j->kind, j->recycle, j->how == OPS_KEEP_BOTH, j->owner, j->ops, j->count, &sink, &r->aborted);
+        if (init) plat_thread_os_end();
+    }
     /* The shell also says "aborted" when an item failed. That is not a stop: the window must name the item. */
     if (j->kind != JOB_DELETE && r->aborted && !plat_atomic_get(&j->cancel))
         for (int i = 0; i < j->count; i++)
@@ -539,6 +631,12 @@ void ops_progress(OpsJob *j, OpsProgress *p) {
     if (total > 0) p->fraction = (double)done / (double)total;
     else p->fraction = j->count ? (double)p->items_done / (double)j->count : 0;
     if (p->fraction > 1) p->fraction = 1;
+}
+
+bool ops_figures(OpsJob *j, FastFigures *f) {
+    memset(f, 0, sizeof *f);
+    if (j) fastcopy_stats(&j->stats, f);
+    return f->counted;
 }
 
 OpsItemState ops_item(OpsJob *j, int i, const wchar_t **now, uint32_t *error, OpsId *id) {

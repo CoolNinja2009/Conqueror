@@ -10,6 +10,8 @@
 #include "util.h"
 #include "clip.h"
 
+static bool fast_engine;   /* the tests run one time with each engine */
+
 static bool there(const wchar_t *rel) {
     wchar_t p[MAX_PATH * 2];
     fx_path(p, rel);
@@ -251,6 +253,58 @@ TEST(names_a_file_that_stays_behind) {
     CHECK(ops_missing(j, 1, &path, &error) == 1 && error == ERROR_SHARING_VIOLATION && path && !_wcsicmp(path, held));
     CHECK(there(L"m\\out\\lock\\1.txt") && !there(L"m\\out\\lock\\deep\\2.txt") && there(L"m\\out\\lock\\3.txt"));
     ops_free(j);
+}
+#endif
+
+#ifdef _WIN32
+/* One job for both engines: a new file goes fast, and the shell does the taken name and the folder with a junction. */
+TEST(two_engines_in_one_job) {
+    static char block[1 << 20];
+    wchar_t p[MAX_PATH * 2], q[MAX_PATH * 2], cmd[MAX_PATH * 5];
+    fx_dir(L"e");
+    fx_dir(L"e\\to");
+    fx_dir(L"e\\real");
+    fx_dir(L"e\\links");
+    fx_file(L"e\\links\\a.txt", "a");
+    fx_path(p, L"e\\links\\junction");
+    fx_path(q, L"e\\real");
+    _snwprintf(cmd, countof(cmd), L"cmd /c mklink /J \"%ls\" \"%ls\" >nul", p, q);
+    CHECK(_wsystem(cmd) == 0);
+    fx_file(L"e\\taken.txt", "new");
+    fx_file(L"e\\to\\taken.txt", "old");
+    fx_path(q, L"e\\new.bin");
+    HANDLE h = CreateFileW(q, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    for (DWORD i = 0, n; i < 40; i++) { memset(block, (int)i, sizeof block); CHECK(WriteFile(h, block, sizeof block, &n, NULL)); }
+    CloseHandle(h);
+
+    const wchar_t *rel[] = { L"e\\new.bin", L"e\\taken.txt", L"e\\links" }, *from[3], *dir[3];
+    static wchar_t full[3][MAX_PATH * 2], into[MAX_PATH * 2];
+    fx_path(into, L"e\\to");
+    for (int i = 0; i < 3; i++) { fx_path(full[i], rel[i]); from[i] = full[i]; dir[i] = into; }
+    OpsJob *j = ops_transfer(from, dir, NULL, 3, false, OPS_KEEP_BOTH, NULL, NULL);
+    OpsResult r = { 0 };
+    double last = 0;
+    bool back = false, between = false;
+    while (!ops_finished(j, &r)) {
+        OpsProgress now;
+        ops_progress(j, &now);
+        if (now.fraction < last) back = true;
+        if (now.fraction > 0 && now.fraction < 1) between = true;
+        last = now.fraction;
+        Sleep(1);
+    }
+    CHECK(r.done == 3 && !r.failed && !r.missing && !r.aborted && !back && between);
+    FastFigures s;
+    CHECK(ops_figures(j, &s) == fast_engine && (!fast_engine || (s.files == 1 && s.bytes == 40u << 20)));
+    const wchar_t *now = NULL;
+    OpsId id, real;
+    CHECK(ops_item(j, 0, &now, NULL, &id) == OPS_ITEM_DONE && ops_identity(now, &real) && ops_same(id, real) && !wcscmp(path_leaf(now), L"new.bin"));
+    CHECK(ops_item(j, 1, &now, NULL, NULL) == OPS_ITEM_DONE && has_abs(now, "new") && has(L"e\\to\\taken.txt", "old"));
+    CHECK(has(L"e\\to\\links\\a.txt", "a"));
+    ops_free(j);
+    RemoveDirectoryW(p);
+    fx_path(p, L"e\\to\\links\\junction");
+    RemoveDirectoryW(p);
 }
 #endif
 
@@ -582,13 +636,17 @@ TEST(non_latin_move_and_back) {
     ops_free(j);
 }
 
-int main(void) {
+static void all(bool fast) {
+    printf("---- %s\n", fast ? "the fast engine" : "the shell engine");
+    fast_engine = fast;
+    ops_use_shell(!fast);
     fx_begin(L"transfer");
     RUN(copies);
     RUN(moves);
     RUN(refusals_and_failures);
 #ifdef _WIN32
     RUN(names_a_file_that_stays_behind);
+    RUN(two_engines_in_one_job);
 #endif
     RUN(cancelling);
     RUN(undo_new_folder);
@@ -607,5 +665,12 @@ int main(void) {
     RUN(multi_folder_move);
     RUN(non_latin_move_and_back);
     fx_end();
+}
+
+int main(void) {
+    all(false);
+#ifdef _WIN32
+    all(true);
+#endif
     return TEST_EXIT();
 }

@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <wchar.h>
+#include "fastcopy.h"
 
 typedef enum OpsName {
     OPS_NAME_OK = 0,
@@ -69,6 +70,10 @@ typedef struct OpsProgress {
     int items_done;       /* top-level items finished, well or not */
 } OpsProgress;
 void ops_progress(OpsJob *j, OpsProgress *p);
+/* The bytes, the files and the files that go now. false: not known, because the shell engine does all of the job. */
+bool ops_figures(OpsJob *j, FastFigures *f);
+/* Uses only the shell engine, also for new files on local drives. For tests; CONQUEROR_COPY_ENGINE=shell does the same. */
+void ops_use_shell(bool on);
 
 /* An item's identity: the same file or folder, even after a move or rename on its volume. */
 typedef struct OpsId { uint64_t volume, file; } OpsId;
