@@ -57,3 +57,7 @@ lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "x
 lto = "thin"
 codegen-units = 4
 strip = "symbols"
+
+# the tests of the registry hive make their own hives in a temporary folder (RegLoadAppKeyW needs no rights)
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Registry"] }

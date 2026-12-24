@@ -408,6 +408,14 @@ impl Sys for Linux {
 }
 
 impl super::pc_start::Host for Linux {
+    /// The mount point of the partition. The program mounts nothing: the user (or the rescue system) did that.
+    fn root(&self, disk: &str, start: u64) -> Result<Option<String>, Fail> {
+        let Some(disk) = disk.strip_prefix("/dev/") else { return Ok(None) };
+        let Some((part, ..)) = partitions(disk).into_iter().find(|p| p.1 == start) else { return Ok(None) };
+        let dev = fs::read_to_string(format!("/sys/class/block/{part}/dev"))?;
+        let info = fs::read_to_string("/proc/self/mountinfo")?;
+        Ok(mount_of(&info, dev.trim(), &part))
+    }
     fn vars(&self) -> Result<Box<dyn crate::uefi::Vars>, Fail> {
         crate::uefi_sys::system()
     }
@@ -448,4 +456,20 @@ mod tests {
         assert!(of_the_system("/") && of_the_system("swap") && of_the_system("/home") && !of_the_system("/mnt/a b"));
         assert!(user_place("/mnt/a b") && user_place("/run/media/me/USB") && !user_place("/data") && !user_place("/mnt2"));
     }
+}
+
+/// The mount point of a whole file system (not of a folder in it) of the device `major:minor` or `/dev/<part>`.
+fn mount_of(info: &str, dev: &str, part: &str) -> Option<String> {
+    let plain = |s: &str| s.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\");
+    let source = format!("/dev/{part}");
+    info.lines().find_map(|l| {
+        let (head, tail) = l.split_once(" - ")?;
+        let mut h = head.split(' ');
+        let number = h.nth(2)?;
+        let root = h.next()?;
+        let point = h.next()?;
+        // ntfs-3g shows another device number: its source is the partition
+        let mine = number == dev || tail.split(' ').nth(1) == Some(source.as_str());
+        (mine && root == "/").then(|| plain(point))
+    })
 }
