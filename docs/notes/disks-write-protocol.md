@@ -569,11 +569,13 @@ No `source` disk and no `targets`: the writer finds the partitions itself. The c
 Request: `{"v":1,"do":"plan"|"apply","op":"rescue_menu","action":"add"|"remove","source":"<root of a rescue stick>","once":true|false,
 "undo":"<file for the old start values>","plan":"<hash>"}`. `source` and `once` belong only to `add`.
 
-- `add` copies `live\` to `C:\ConquerorRescue` (icacls first: only administrators can change it), then `shimx64.efi`, `grubx64.efi` and
-  `mmx64.efi` to `EFI\ConquerorRescue` on the EFI system partition that started the PC, then `boot\grub\grub.cfg`. It reads each copy
-  back. Then it adds a start entry at the end of the order, and with `once` sets `BootNext`.
+- The system goes to an empty FAT32 partition with the name `CQRESCUE` on a GPT disk, which the user makes. The signed GRUB reads no
+  NTFS with Secure Boot, so the files can't be on the drive of Windows. The EFI system partition and Windows do not change.
+- `add` writes the sign file `ConquerorRescue.txt`, then copies `EFI\BOOT`, `live\` and `LICENSES.txt`, then writes `boot\grub\grub.cfg`.
+  It reads each copy back. Then it adds a start entry at the end of the order, and with `once` sets `BootNext`.
 - A failed step removes the new files. The start order does not change before all files are there.
-- `remove` takes the entry out of the order, removes the entry, then removes only the files that Conqueror made.
-- Failed checks: `arch`, `bitlocker`, `format`, `present`, `config` (a `boot\grub\grub.cfg` of another system), `source`, `space`,
-  `current`, `damaged`, `copy`. Errors: `unsupported` (BIOS mode, not Windows), `esp`, `windows`.
+- `remove` works only on a partition that has the sign file, so it never deletes from a rescue stick. It takes the entry out of the
+  order, removes the entry, then removes only the files that Conqueror made, and the sign file last.
+- Failed checks: `arch`, `present`, `partition`, `twin`, `source`, `space`, `current`, `damaged`, `copy`. Warnings: `letter`,
+  `secureboot`. Errors: `unsupported` (BIOS mode, not Windows), `changed`.
 - The done event has `added`, `number`, `once`, `warning`, `undo`, or `removed`, `stayed`, `left`.

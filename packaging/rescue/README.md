@@ -60,10 +60,10 @@ Write the image to the full stick, not to a partition. **The write erases the st
 
 ## Without a stick: the start menu of the PC
 
-On Windows, **Disks > Tools > Rescue on this PC** (`:disks rescuemenu`) takes the files of a rescue stick. It copies the kernel and the
-system to `C:\ConquerorRescue`, which only administrators can change, and the start programs to the EFI system partition. The new start
-entry goes to the end of the start order, so the PC starts Windows as before. It refuses a drive with BitLocker and a PC in BIOS mode.
-The same sheet removes all of it.
+On Windows, `:disks rescuemenu` puts the system of a stick on a partition of the PC (UEFI only). The user first makes an empty FAT32
+partition with the name `CQRESCUE`, 1 GB or more. The partition gets the same files as a stick, so the system starts from it as from
+a stick. The new start entry goes to the end of the order, so the PC starts Windows as before. The signed GRUB reads no NTFS with
+Secure Boot, so the files can't be on the drive of Windows. The same sheet removes all of it.
 
 ## Safety of the internal disks
 
@@ -71,8 +71,6 @@ The system does not change a disk at start. It uses these means:
 
 - The initramfs opens only the partition of the stick, by its partition ID, and read-only (`rootfs/etc/initramfs-tools/scripts/rescue`).
 - No swap and no resume: `noresume`, `systemd.swap=0`, `systemd.gpt_auto=0`, and the GPT generator of systemd is masked.
-- A system on the disk of the PC opens only the Windows partition. It makes the device read-only, then mounts it, and lets it go
-  after the copy to RAM. With too little memory the partition stays mounted, and Conqueror then writes nothing to that disk.
 - No automatic mount and no automatic start of RAID or LVM. The initramfs has no RAID, LVM or iSCSI programs. The timers for trim and ext4 checks are masked.
 - No suspend and no hibernate. The image has no `fallback.efi`, so shim writes no start entry into the PC.
 
@@ -80,8 +78,8 @@ A disk changes only when the user tells Conqueror to change it.
 
 ## Test
 
-`sh packaging/rescue/test-pc.sh <image> <grub.cfg> <output folder>` tests the start from `C:\ConquerorRescue` in qemu: see the first lines
-of the script.
+`sh packaging/rescue/test-pc.sh <image> <grub.cfg> <output folder>` tests the start from a partition `CQRESCUE` in qemu with Secure
+Boot: see the first lines of the script.
 
 `sh packaging/rescue/test-scripts.sh` tests the scripts for network folders and drivers without a container.
 
@@ -99,7 +97,7 @@ window is there. Without `/dev/kvm` one start takes about 10 minutes. `test.py` 
 ## Limits
 
 - Only x86_64.
-- Not tested yet: an image with these packages, a start from `C:\ConquerorRescue`, and a real driver.
+- Not tested yet: a start on a real PC (from a stick or from a partition `CQRESCUE`), a real driver and a real network share.
 
 ## Licenses and sources
 

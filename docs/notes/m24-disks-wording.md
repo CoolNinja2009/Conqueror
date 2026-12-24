@@ -414,6 +414,7 @@ The code is `src/ui_disks_bootmenu.c`. The texts of the checks come from `disk/s
 | rescue system | live system, recovery environment | The small system of the rescue stick |
 | rescue stick | recovery drive, boot stick | A USB stick with the rescue system |
 | start menu (of the PC) | boot menu | The list of systems that the PC can start |
+| partition CQRESCUE | rescue partition | The FAT32 partition of the PC that gets the system |
 
 | Where | Text |
 | --- | --- |
