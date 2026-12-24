@@ -404,3 +404,20 @@ computers must turn it on.
 | Erase | `The erase is done` · `The erase isn't complete` · `The erase didn't finish` |
 
 A message has the name of a backup job and no other detail of the job: no path, serial number or error.
+
+## Rescue system on this PC
+
+The code is `src/ui_disks_bootmenu.c`. The texts of the checks come from `disk/src/write/rescue_menu.rs`.
+
+| Use | Not | Meaning |
+| --- | --- | --- |
+| rescue system | live system, recovery environment | The small system of the rescue stick |
+| rescue stick | recovery drive, boot stick | A USB stick with the rescue system |
+| start menu (of the PC) | boot menu | The list of systems that the PC can start |
+
+| Where | Text |
+| --- | --- |
+| Command and title | `Rescue system on this PC` · tile: `Rescue on this PC`, `In the start menu, without a stick` |
+| Buttons | `Select drive…` · `Continue` · `Add` · `Remove` · `Remove from this PC` · `Done` |
+| Check box | `Start it one time at the next restart` |
+| Name of the start entry | `Conqueror rescue` |

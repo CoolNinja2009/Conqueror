@@ -2336,6 +2336,7 @@ void ui_disks_sheet(void) {
     if (dk_clone_open()) { dk_clone_sheet(esc); return; }
     if (dk_planned_open()) { dk_planned_sheet(esc); return; }
     if (dk_start_open()) { dk_start_sheet(esc); return; }
+    if (dk_rmenu_open()) { dk_rmenu_sheet(esc); return; }
     if (dk_wipe_open()) { dk_wipe_sheet(esc); return; }
     if (dk_recover_asks()) { dk_recover_ask_sheet(esc); return; }
     if (dk_rescue_open()) { dk_rescue_sheet(esc); return; }
@@ -2348,7 +2349,7 @@ void ui_disks_sheet(void) {
     if (dk_backup_open()) { dk_backup_sheet(esc); return; }
     if (U.menu) { if (ui_disks_shown()) menu_sheet(esc); else U.menu = false; }
 }
-bool ui_disks_sheet_open(void) { return U.menu || dk_tool_open() || dk_start_open() || dk_wipe_open() || dk_recover_asks() || dk_rescue_open() || dk_recover_shown() || dk_care_open() || dk_bl_open() || dk_copy_open() || dk_backup_open() || dk_image_open() || dk_clone_open() || dk_guide_open() || dk_planned_open() || (S.open && (!S.hidden || S.ask)); }
+bool ui_disks_sheet_open(void) { return U.menu || dk_tool_open() || dk_start_open() || dk_rmenu_open() || dk_wipe_open() || dk_recover_asks() || dk_rescue_open() || dk_recover_shown() || dk_care_open() || dk_bl_open() || dk_copy_open() || dk_backup_open() || dk_image_open() || dk_clone_open() || dk_guide_open() || dk_planned_open() || (S.open && (!S.hidden || S.ask)); }
 
 /* ---- the view ------------------------------------------------------------------------------------------------------------ */
 
@@ -2690,7 +2691,7 @@ static bool cmd_run(int cmd) {
     if (cmd == UC_DISKS_IMAGES) { dk_page(DK_IMAGES); return true; }
     if (cmd == UC_DISKS_BACKUPS) { dk_page(DK_BACKUP); return true; }
     if (cmd == UC_DISKS_IMAGE) { ui_image_cmd(cmd, NULL); return true; }
-    if (dk_wipe_cmd(cmd) || dk_start_cmd(cmd)) return true;
+    if (dk_wipe_cmd(cmd) || dk_start_cmd(cmd) || dk_rmenu_cmd(cmd)) return true;
     if (dk_recover_cmd(cmd, U.want_file[0] ? U.want_file : NULL)) return true;
     if (planned(disk_now()) && (cmd == UC_DISKS_CLONE_PART || cmd == UC_DISKS_COMPARE || cmd == UC_DISKS_CLONE || dk_edit_op(cmd) >= 0 || cmd == UC_DISKS_ERASE)) { app_toast("This disk has planned changes. Run them or clear the list first."); return true; }
     if (dk_clone_cmd(cmd, U.want_file[0] ? U.want_file : NULL)) return true;
@@ -2766,9 +2767,10 @@ void ui_disks_close(const Tab *t) { if (ui_disks_on(t)) close_view(); }
 bool ui_disks_shown(void) { return ui_disks_on(active_tab()); }
 
 /* A change is in work: the window must not close, and a drive must not go. */
-bool ui_disks_busy(void) { return job_runs() || dk_rescue_runs() || dk_recover_runs() || dk_wipe_runs() || dk_clone_runs() || dk_planned_runs() || dk_care_writes() || dk_start_runs(); }
+bool ui_disks_busy(void) { return job_runs() || dk_rescue_runs() || dk_recover_runs() || dk_wipe_runs() || dk_clone_runs() || dk_planned_runs() || dk_care_writes() || dk_start_runs() || dk_rmenu_runs(); }
 void ui_disks_window_close(void) {
     if (dk_start_runs()) app_toast("Conqueror saves the start entries. Close it after that ends.");
+    if (dk_rmenu_runs()) app_toast("Conqueror copies the rescue system. Close it after that ends.");
     else if (dk_care_writes()) app_toast("A format is in work. Close Conqueror after it ends.");
     else if (dk_clone_runs()) dk_clone_ask();
     else if (dk_planned_runs()) dk_planned_ask();
@@ -2786,6 +2788,7 @@ void ui_disks_frame(void) {
     dk_recover_frame();
     dk_wipe_frame();
     dk_start_frame();
+    dk_rmenu_frame();
     U.frame++;
     read_take();
     dk_planned_frame();
@@ -2817,6 +2820,7 @@ void ui_disks_quit(void) {
     dk_planned_quit();
     dk_wipe_quit();
     dk_start_quit();
+    dk_rmenu_quit();
     dk_recover_quit();                         /* it saves the map of a rescue */
     dk_clone_quit();                           /* before the snapshots of the images: it stops a clone at a safe place */
     dk_backup_quit();

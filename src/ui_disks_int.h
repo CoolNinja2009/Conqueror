@@ -131,6 +131,15 @@ void dk_start_sheet(bool esc);
 void dk_start_frame(void);
 void dk_start_quit(void);
 
+/* ---- ui_disks_bootmenu.c: the rescue system in the start menu of this PC (Windows) ---- */
+
+bool dk_rmenu_cmd(int cmd);                        /* false: another command */
+bool dk_rmenu_open(void);
+bool dk_rmenu_runs(void);
+void dk_rmenu_sheet(bool esc);
+void dk_rmenu_frame(void);
+void dk_rmenu_quit(void);
+
 /* ---- ui_disks_wipe.c ---- */
 
 bool dk_wipe_cmd(int cmd);                         /* the free space of the selected drive. False: another command */

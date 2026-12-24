@@ -561,3 +561,19 @@ There are no snapshots on Linux. A mounted partition of the source fails the che
 A build with the cargo feature `devtools` (CMake: only with `CONQUEROR_DEV_TOOLS`) accepts a path to a usual file as a disk, with `sector` from
 the request, only when the program has no administrator rights. The model of such a disk is "file" and its serial number is the file name. The
 tests of the engine use disks in memory that fail, lie or lose writes (`disk/tests/write_common/`).
+
+## `rescue_menu`: the rescue system in the start menu of the PC (Windows, feature 232)
+
+No `source` disk and no `targets`: the writer finds the partitions itself. The code is `disk/src/write/rescue_menu.rs`.
+
+Request: `{"v":1,"do":"plan"|"apply","op":"rescue_menu","action":"add"|"remove","source":"<root of a rescue stick>","once":true|false,
+"undo":"<file for the old start values>","plan":"<hash>"}`. `source` and `once` belong only to `add`.
+
+- `add` copies `live\` to `C:\ConquerorRescue` (icacls first: only administrators can change it), then `shimx64.efi`, `grubx64.efi` and
+  `mmx64.efi` to `EFI\ConquerorRescue` on the EFI system partition that started the PC, then `boot\grub\grub.cfg`. It reads each copy
+  back. Then it adds a start entry at the end of the order, and with `once` sets `BootNext`.
+- A failed step removes the new files. The start order does not change before all files are there.
+- `remove` takes the entry out of the order, removes the entry, then removes only the files that Conqueror made.
+- Failed checks: `arch`, `bitlocker`, `format`, `present`, `config` (a `boot\grub\grub.cfg` of another system), `source`, `space`,
+  `current`, `damaged`, `copy`. Errors: `unsupported` (BIOS mode, not Windows), `esp`, `windows`.
+- The done event has `added`, `number`, `once`, `warning`, `undo`, or `removed`, `stayed`, `left`.

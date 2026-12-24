@@ -349,6 +349,7 @@ set(conqueror_ui_sources
     src/ui_disks_recover.c
     src/ui_disks_wipe.c
     src/ui_disks_start.c
+    src/ui_disks_bootmenu.c
     src/ui_disks_tasks.c
     src/ui_disks_saved.c
     src/ui_disks_edit.c
