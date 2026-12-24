@@ -893,7 +893,9 @@ function Test-Mbr($t) {
     $x = $t[0]
     if (-not (Test-Op 'prepare: an MBR disk' $x 'setup' $null ([ordered]@{ style = 'mbr'; fs = 'exFAT'; label = 'Mbr' }))) { return }
     Test-NoWrite 'the helper refuses an MBR disk without an identity' (New-WritePlan 'clear' $null $x @{ style = 'mbr' }) 'identity'
-    if (-not (Test-Direct 'a new MBR layout' $x ([ordered]@{ op = 'layout'; style = 'mbr'; parts = @([ordered]@{ size = 100 * $MiB; type = 'data'; fs = 'fat32'; label = 'ONE' }, [ordered]@{ size = 100 * $MiB; type = 'data'; fs = 'fat32'; label = 'TWO' }, [ordered]@{ size = 100 * $MiB; type = 'data'; fs = 'fat32'; label = 'THREE' }) }))) { return }
+    if (-not (Test-Direct 'a new MBR layout' $x ([ordered]@{ op = 'layout'; style = 'mbr'; parts = @([ordered]@{ size = 100 * $MiB; type = 'data'; fs = 'fat32'; label = 'ONE' }, [ordered]@{ size = 40 * $MiB; type = 'data'; fs = 'fat32'; label = 'GAP' }, [ordered]@{ size = 100 * $MiB; type = 'data'; fs = 'fat32'; label = 'TWO' }, [ordered]@{ size = 100 * $MiB; type = 'data'; fs = 'fat32'; label = 'THREE' }) }))) { return }
+    # a logical partition needs a free sector before it, and a layout has no gaps
+    if (-not (Test-Op 'the partition before the second one goes away' $x 'delete' @(Get-Data $x)[1] $null)) { return }
     $p = @(Get-Data $x)
     Test-That 'three partitions in an MBR' ((Get-Target $x).PartitionStyle -eq 'MBR' -and $p.Count -eq 3) "$($p.Count)"
     if ($p.Count -ne 3) { return }
