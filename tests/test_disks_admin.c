@@ -1630,6 +1630,18 @@ TEST(session_writer_change) {
     CHECK(has(ask(CHANGE("37", "undo", T_USED, ""), 37), "\"code\":\"protocol\""));
     CHECK(has(ask(CHANGE("43", "to_basic", T_USED, ",\"undo\":\"C:\\\\r.json\""), 43), "\"code\":\"unsupported\""));        /* a basic disk */
     CHECK(has(ask(CHANGE("44", "to_basic", T_USED, ",\"style\":\"gpt\""), 44), "\"code\":\"protocol\""));
+    /* a dynamic disk that is online: Windows still uses its volumes, also those that it doesn't show */
+#define F_DYN(more) "{\"disks\":[{" more "\"number\":908,\"serial\":\"SN2\",\"model\":\"Test Disk\",\"size\":8589934592,\"sector\":512,\"guid\":\"99999999-2222-3333-4444-555555555555\",\"style\":\"other\",\"bus\":\"usb\"," \
+    "\"parts\":[{\"number\":1,\"start\":32256,\"length\":1073741824,\"type\":\"0x42\"}]}]}"
+#define T_DYN "{\"number\":908,\"serial\":\"SN2\",\"model\":\"Test Disk\",\"size\":8589934592,\"guid\":\"99999999-2222-3333-4444-555555555555\",\"style\":\"other\"}"
+    char *disks = _strdup(text_file(L"disks.json"));
+    put(L"disks.json", F_DYN(""));
+    CHECK(has(ask(CHANGE("45", "to_basic", T_DYN, ",\"undo\":\"C:\\\\r.json\""), 45), "\"code\":\"check\"") && has(got, "offline first"));
+    put(L"disks.json", F_DYN("\"offline\":true,"));      /* these two go on to the program, which sees another table in this test */
+    CHECK(has(ask(CHANGE("46", "to_basic", T_DYN, ",\"undo\":\"C:\\\\r.json\""), 46), "\"code\":\"identity\""));
+    CHECK(has(ask(CHANGE("47", "undo", T_DYN, ",\"file\":\"C:\\\\r.json\""), 47), "\"code\":\"identity\""));
+    put(L"disks.json", disks);
+    free(disks);
     /* a primary partition and a logical one: the start is necessary, and it needs no file for the old sectors */
     CHECK(has(ask(CHANGE("38", "logical", T_USED, ",\"number\":1,\"start\":1048576,\"to\":\"logical\""), 38), "\"can_apply\":true"));
     CHECK(has(text_file(L"writer.log"), "\"op\":\"logical\",\"targets\":[{") && has(text_file(L"writer.log"), "}],\"number\":1,\"start\":1048576,\"to\":\"logical\"}"));

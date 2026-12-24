@@ -378,6 +378,11 @@ TEST(repairs) {
     CHECK(json_has(&a, "\"op\":\"to_basic\"") && json_has(&a, "],\"undo\":\"C:\\\\r.json\"}"));
     a.fix.gpt = true;
     CHECK(json_has(&a, "],\"style\":\"gpt\",\"undo\"") && !write_ask_wrong(&a, why, sizeof why));
+    write_ask_fix(&a, FIX_BACK, &dyn, 0);                                  /* a change to a GPT that stopped leaves a dynamic disk, and its file takes it back */
+    CHECK(a.n_targets == 1);
+    DiskInfo off = *d;                                                     /* the disk after the change: still offline, so the sheet must open on "Take back" */
+    off.offline = true;
+    CHECK(write_fix_no(FIX_GPT, &dyn, NULL) && write_fix_no(FIX_MBR_CODE, &off, NULL) && write_fix_no(FIX_GPT, &off, NULL) && !write_fix_no(FIX_BACK, &off, NULL) && !write_fix_no(FIX_BACK, &dyn, NULL));
     dyn.read_only = true;
     write_ask_fix(&a, FIX_BASIC, &dyn, 0);
     CHECK(!a.n_targets);
