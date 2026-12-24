@@ -338,12 +338,14 @@ TEST(a_date_in_a_cell_is_text) {
     Part x[] = {
         { "xl/workbook.xml", "<workbook xmlns:r='r'><sheets><sheet name='Dates' sheetId='1' r:id='rA'/></sheets></workbook>" },
         { "xl/_rels/workbook.xml.rels", RELS REL("rA", "worksheet", "worksheets/sheet1.xml") REL("rB", "styles", "styles.xml") "</Relationships>" },
+        /* test-text: off (the backslashes of a date format are not paths, see tools/linux/test_source.py) */
         { "xl/styles.xml", "<styleSheet><numFmts count='4'><numFmt numFmtId='164' formatCode='yyyy\\-mm\\-dd'/>"
           "<numFmt numFmtId='165' formatCode='d\\ mmmm\\ yyyy'/><numFmt numFmtId='166' formatCode='#,##0\\ &quot;days&quot;'/>"
           "<numFmt numFmtId='167' formatCode='[$-409]mmm\\ d\\,\\ yyyy\\ h:mm\\ AM/PM;@'/></numFmts>"
           "<cellStyleXfs><xf numFmtId='14'/></cellStyleXfs><cellXfs><xf numFmtId='0'/><xf numFmtId='164'/><xf numFmtId='165'/>"
           "<xf numFmtId='14'/><xf numFmtId='166'/><xf numFmtId='167'/><xf numFmtId='46'/></cellXfs>"
           "<dxfs><dxf><numFmt numFmtId='164' formatCode='hh'/></dxf></dxfs></styleSheet>" },
+        /* test-text: on */
         { "xl/worksheets/sheet1.xml", "<worksheet>"
           ROW("isoline", " s='1'", "46379") ROW("longline", " s='2'", "46379") ROW("shortline", " s='3'", "46379")
           ROW("countline", " s='4'", "46379") ROW("timeline", " s='5'", "46379.5625") ROW("elapsedline", " s='6'", "1.5")

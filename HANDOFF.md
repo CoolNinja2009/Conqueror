@@ -9,6 +9,14 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-24, claude, `master` on Linux after the merge of the three branches
+- Changed: `tests/test_docsearch.c`. On Linux, `tools/linux/test_source.py` changed the backslashes of the date formats in the test to slashes, so the new
+  case `a_date_in_a_cell_is_text` failed each time. The marks "test-text: off" and "on" keep them now. The app had no fault.
+- Checked, Linux VM: `master` at `54bee3a` with `main` of Bare at `d7ec806`. The build is correct, also `src/ui_props.c`. 86 of 88 tests passed in the full run.
+  `docsearch` failed 3 of 3 times alone and passes 3 of 3 times after the correction. `edsyntax` missed a time limit (one call took 10.9 ms) and
+  passed 10 of 11 times alone. The merge did not change its code. The full run was not repeated after the correction of the test.
+- Checked, Windows: `docsearch` passes.
+
 ## 2026-12-24, claude, The three open branches are in `master`
 - Changed: `master` has `claude/nostalgic-fermat-812b94` (Milestone 28, the seeds fixes, the orientation notes), `claude/festive-bun-f09918` (no
   build folders in the programs) and `claude/loving-wescoff-aa1030` (the five leftover items). `main` of Bare has `integrate-m28`. The conflicts
