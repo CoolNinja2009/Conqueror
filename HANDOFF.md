@@ -9,6 +9,27 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-24, claude, A file drag opens the tab that it rests on
+- Owner: files that the user drags to a tab do not open the tab, as they do in File Explorer and Brave.
+- Causes: (1) only the tab of a folder had a drop zone and the 0.6 s timer, so Home and This PC never opened. (2) A drag that crosses the window
+  edge goes into the drag loop of Windows, which keeps the thread. The window drew no frames in that loop, so after the drag came back, no tab
+  or folder opened and nothing lit up. The tab bar is at the top edge, so a quick drag often crosses it.
+- Changed: `drag_rests` (`src/ui_chrome.c`) is for all tabs, also the Editor, the Video editor and Downloads. `ui_dnd_rest_zone` is a zone that takes
+  no files. `loop_frame` (`src/ui_dnd.c`) draws frames while our own drag is over the window in the loop of Windows, with `app_frame_inside`
+  (`src/main.c`) and the new `bare_frame_inside` of Bare. After such a drag, the rubber band did not work in the opened tab: `band_update`
+  (`src/ui_files.c`) now frees a press when its list is not on the screen.
+- `BARE_EVENTS` now gives file drags their pointer and button. Before, a script could not test them. New: `tools/test_tab_drag.py`.
+- Checked: a Release build without a warning. `tools/test_tab_drag.py` passed 6 of 6. Real Windows drags with a scripted mouse on hidden desktops:
+  before the change, a drag that left the window and came back, and a drag to Home, opened nothing. Now both open the tab, also with a still
+  mouse, and a drop in the opened tab moves the file. A drag inside the window and a drag from a different program still work. Captures show that
+  the rubber band works after a drag with a drop and after one with Esc, and in both panes of a split view. The Editor and Video editor tabs were not tested.
+- Checked: `ctest` passed 94 of 95 tests, with other builds on the PC at 100% load (`gitedit` alone, in 241 s). `edsearch` fails at
+  `tests/test_edsearch.c:336`: the first file of slow lines took more than the 20 s of the test. An earlier build of `master` without this change
+  fails at the same line under that load. All 24 tests of Bare passed. Bare has the commit 4e3702a, and Conqueror does not build without it.
+- Not pushed. The installed program needs a new setup program to get this change.
+- Open: on Linux a drag that left the window reports only the drop, so tabs do not open there after the drag comes back. The label that Windows shows
+  at the pointer ("Move to ...") is set only when the drag enters the window (`describe` in `dt_enter`), so it can name the wrong folder.
+
 ## 2026-12-24, claude, `master` on Linux after the merge of the three branches
 - Changed: `tests/test_docsearch.c`. On Linux, `tools/linux/test_source.py` changed the backslashes of the date formats in the test to slashes, so the new
   case `a_date_in_a_cell_is_text` failed each time. The marks "test-text: off" and "on" keep them now. The app had no fault.

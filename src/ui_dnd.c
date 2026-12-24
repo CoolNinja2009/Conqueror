@@ -59,6 +59,7 @@ typedef struct Zone {
     bool peer;                    /* a computer of the Conqueror network: dir is its device ID, a drop sends */
     int pin;                      /* the Pinned section: a drop pins the folders before pin - 1 (0: not this kind) */
     bool bin;                     /* the Recycle Bin: a drop deletes (after the usual question) */
+    bool rest;                    /* takes nothing: a tab with no folder, which opens when a drag rests on it */
 } Zone;
 
 static Zone *zones[2];
@@ -119,6 +120,11 @@ void ui_dnd_bin_zone(BareId id, BareRect r) {
     int before = zw_dirty ? zone_n[zw] : 0;
     add_zone(id, r, L"", false);
     if (zw_dirty && zone_n[zw] > before) zones[zw][zone_n[zw] - 1].bin = true;
+}
+void ui_dnd_rest_zone(BareId id, BareRect r) {
+    int before = zw_dirty ? zone_n[zw] : 0;
+    add_zone(id, r, L"", false);
+    if (zw_dirty && zone_n[zw] > before) zones[zw][zone_n[zw] - 1].rest = true;
 }
 void ui_dnd_peer_zone(BareId id, BareRect r, const char *device) {
     wchar_t d[64];
@@ -433,7 +439,8 @@ static void retarget(BareVec2 at, bool ctrl, bool shift, bool alt) {
         D.hot_pin = z->pin;
         D.hot_bin = z->bin;
         D.refusal = REFUSE_NONE;
-        D.effect = z->pin ? pin_effect()
+        D.effect = z->rest ? PLAT_DROP_NONE
+                 : z->pin ? pin_effect()
                  : z->bin ? (D.from_arc ? PLAT_DROP_NONE : D.allowed & PLAT_DROP_MOVE)
                  : z->peer ? (!D.from_arc && (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY : PLAT_DROP_NONE)
                  : z->execute && D.from_arc ? PLAT_DROP_NONE
@@ -495,6 +502,22 @@ static void keys_of(uint32_t ks, bool *ctrl, bool *shift, bool *alt) {
     *alt = (ks & PLAT_DRAG_ALT) != 0;
 }
 
+/* Our own drag that left the window is in the system's loop, which keeps the thread. When that drag comes back over the
+ * window, the frames come from here: else no folder lights up, and no tab or folder opens when the drag rests on it.
+ * Windows calls dt_over again and again, also while the pointer is still. (Linux reports only the drop.) */
+static void loop_frame(bool now) {
+#ifdef _WIN32
+    static uint64_t last;
+    if (!D.ours) return;
+    uint64_t t = plat_perf_counter();
+    if (!now && t - last < (uint64_t)plat_perf_frequency() / 60) return;
+    last = t;
+    app_frame_inside();
+#else
+    (void)now;
+#endif
+}
+
 /* A tab from a Conqueror window (ui_tabdock.c): it goes to the tab bar, not to a folder. */
 static struct { bool on; char token[40]; PlatDragData *data; uint32_t effect; BareVec2 at; } TabDrag;
 
@@ -531,6 +554,7 @@ static uint32_t dt_enter(PlatDragData *data, uint32_t ks, int x, int y, uint32_t
     if (D.active) retarget(pointer_at(x, y), c, s, a);
     uint32_t effect = D.active ? D.effect : PLAT_DROP_NONE;
     if (D.active) describe(data);
+    loop_frame(true);
     return effect;
 }
 
@@ -541,6 +565,7 @@ static uint32_t dt_over(uint32_t ks, int x, int y, uint32_t allowed) {
     bool c, s, a;
     keys_of(ks, &c, &s, &a);
     retarget(pointer_at(x, y), c, s, a);
+    loop_frame(false);
     return D.effect;
 }
 
@@ -555,6 +580,7 @@ static void dt_leave(void) {
         D.active = true;
         D.hot = 0;
         D.effect = PLAT_DROP_NONE;
+        loop_frame(true);       /* nothing stays lit */
     } else {
         drag_clear();
     }
@@ -748,7 +774,22 @@ void ui_dnd_start_path(const wchar_t *path, bool right) {
     if (D.internal) D.right = right;
 }
 
-static bool button_down(void) { return D.right ? plat_dnd_right_down() : plat_dnd_button_down(); }
+/* Played input (BARE_EVENTS): a test or a recording drags with the pointer and the button of its script. The real
+ * mouse, which the user can move at the same time, has no effect on it. */
+static bool played(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("BARE_EVENTS");
+        on = e && e[0];
+    }
+    return on > 0;
+}
+static bool played_button;      /* the button of the script, from the last frame (ui_dnd_overlay) */
+
+static bool button_down(void) {
+    if (played()) return played_button;
+    return D.right ? plat_dnd_right_down() : plat_dnd_button_down();
+}
 
 void ui_dnd_frame(void) {
     zones_publish();
@@ -777,7 +818,7 @@ void ui_dnd_frame(void) {
     if (!D.internal) return;
     int sx, sy;
     plat_dnd_cursor(&sx, &sy);
-    BareVec2 at = pointer_at(sx, sy);
+    BareVec2 at = played() ? bare_mouse() : pointer_at(sx, sy);
     bool ctrl = bare_key_down(BARE_KEY_CTRL), shift = bare_key_down(BARE_KEY_SHIFT), alt = bare_key_down(BARE_KEY_ALT);
     if (bare_key_pressed(BARE_KEY_ESCAPE)) { ui_dnd_log("escape"); drag_clear(); swallow = 2; return; }
     if (!button_down()) {
@@ -834,6 +875,10 @@ void ui_dnd_after_frame(void) {
 /* ---- what's being dragged, at the pointer ------------------------------------------------------------------------ */
 
 void ui_dnd_overlay(void) {
+    if (played()) {
+        BareState root = bare_this();   /* the whole window: a press on any part of it */
+        played_button = root.pressed || root.right_pressed;
+    }
     if (!D.internal || D.to_ole) return;
     char what[NAME_MAX_U8 + 40], where[NAME_MAX_U8], label[NAME_MAX_U8 * 2 + 40];
     if (D.count == 1) {
