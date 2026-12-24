@@ -647,6 +647,31 @@ fn start_media() {
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
+/// A stick with several systems takes a list of usual files, each with a full path. Windows on a USB disk is not for this system.
+#[test]
+fn several_systems() {
+    let pc = pc();
+    let mut c = Client::new(&pc);
+    let folder = std::env::temp_dir().join(format!("cq-session-multi-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("no.iso");
+    std::fs::write(&file, vec![7u8; 1 << 20]).unwrap();
+    let path = file.to_str().unwrap();
+    pc.fake.add("stick", dirt(64 * MIB), 512);
+    let before = pc.fake.data("stick");
+    let ask = |items: Value| json!({"op": "media_multi", "targets": [shown(&pc, "stick")], "items": items});
+    for wrong in [json!([]), json!("x"), json!([{"file": "no.iso"}]), json!([{"file": path}, {"file": "/dev/sda"}]), json!([{"file": path, "menu": 1}]), json!([{}]), json!(vec![json!({"file": path}); 9])] {
+        assert_eq!(code(&c.ask("write_plan", ask(wrong.clone()))), "protocol", "{wrong}");
+    }
+    let p = c.ask("write_plan", ask(json!([{"file": path}])));
+    assert!(p["event"] == "done" && p["can_apply"] == false && p["plan"]["checks"].as_array().unwrap().iter().any(|c| c["id"] == "not_disc" && c["status"] == "fail"), "{p}");
+    let mut usb = ask(json!([]));
+    usb["op"] = json!("win_usb");
+    assert_eq!(code(&c.ask("write_plan", usb)), "unsupported");
+    assert!(before == pc.fake.data("stick"));
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
 /// A repair of a GPT, and the old sectors back. Both keep the partitions of the disk.
 #[test]
 fn repairs() {

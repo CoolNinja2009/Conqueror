@@ -705,6 +705,12 @@ static const CmdDef table[] = {
       "Overwrites the free space of a drive, so that nobody can recover deleted files.", "", IC_DELETE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_STICK, "disks", "stick", "Start stick\xE2\x80\xA6",
       "Makes a stick that starts a PC from an ISO file or an image.", "", IC_DRIVE, 0, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_DISKS_STICKS, "disks", "multistick", "Stick with several systems\xE2\x80\xA6",
+      "Makes a stick that starts more than one system, from ISO files, with a menu.", "", IC_DRIVE, 0, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+#ifdef _WIN32
+    { UC_DISKS_USB_WINDOWS, "disks", "winusb", "Windows on a USB disk\xE2\x80\xA6",
+      "Puts Windows on a USB disk that starts on each PC, from an ISO file.", "", IC_DRIVE, 0, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+#endif
     { UC_DISKS_RECOVER, "disks", "recover", "Recover files\xE2\x80\xA6",
       "Looks for deleted and lost files on a disk and copies them to another one.", "", IC_SEARCH, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_RESCUE, "disks", "rescue", "Rescue a damaged disk\xE2\x80\xA6",
@@ -1490,11 +1496,11 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         items_free(&it);
         break;
     case UC_DISKS_VDISK: ui_image_cmd(id, NULL); break;
-    case UC_DISKS_STICK: {
+    case UC_DISKS_STICK: case UC_DISKS_STICKS: case UC_DISKS_USB_WINDOWS: {
         wchar_t wf[ADDR_MAX];
         bool some = ((paths && n) || argc > 0) && one_folder(t, paths, n, argv, argc, wf);
         if (some && rpath_is_remote(wf)) { app_toast("Copy these files to this PC first."); ok = false; break; }
-        ok = ui_disks_stick(t, some ? wf : NULL);
+        ok = ui_disks_stick(id, t, some ? wf : NULL);
         break;
     }
     case UC_DISKS_IMAGE_OPEN: case UC_DISKS_ISO: {

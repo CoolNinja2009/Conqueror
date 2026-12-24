@@ -13,6 +13,7 @@ use crate::job::{Fail, Job};
 use crate::table::{self, Style};
 
 pub mod fat;
+pub mod grub;
 pub mod stream;
 pub mod unpack;
 pub mod wim;
@@ -43,7 +44,7 @@ impl Boot {
 const SIGNERS: [&[u8]; 4] = [b"Microsoft Corporation UEFI CA 2011", b"Microsoft UEFI CA 2023", b"Microsoft Windows Production PCA 2011", b"Windows UEFI CA 2023"];
 
 /// True when the EFI program has a signature with a certificate of Microsoft. `read`: (offset, length).
-fn signed(size: u64, read: &dyn Fn(u64, u64) -> Option<Vec<u8>>) -> bool {
+pub(crate) fn signed(size: u64, read: &dyn Fn(u64, u64) -> Option<Vec<u8>>) -> bool {
     let find = || {
         let head = read(0, size.min(4096)).filter(|h| h.starts_with(b"MZ"))?;
         let pe = u32le(&head, 60) as usize;
@@ -58,7 +59,7 @@ fn signed(size: u64, read: &dyn Fn(u64, u64) -> Option<Vec<u8>>) -> bool {
 }
 
 /// The system of an EFI start file. None: the name is another one.
-fn efi_arch(name: &str) -> Option<&'static str> {
+pub(crate) fn efi_arch(name: &str) -> Option<&'static str> {
     [("bootx64.efi", "x64"), ("bootaa64.efi", "arm64"), ("bootia32.efi", "x86"), ("bootarm.efi", "arm"), ("bootriscv64.efi", "riscv64")].into_iter().find(|n| name.eq_ignore_ascii_case(n.0)).map(|n| n.1)
 }
 
@@ -171,6 +172,8 @@ pub struct Info {
     pub hybrid: bool,
     pub needs_split: bool,
     pub persist: Option<Persist>,
+    /// The editions of a Windows image.
+    pub editions: Vec<wim::Edition>,
     /// The files of a disc image that is not packed.
     pub disc: Option<Arc<Disc>>,
     /// Why the files of a disc image can't be read. Some systems put a file system of their own into a disc image.
@@ -200,7 +203,7 @@ fn torito(dev: &dyn Dev) -> (bool, bool) {
     found
 }
 
-fn find<'a>(disc: &'a Disc, path: &str) -> Option<&'a Entry> {
+pub(crate) fn find<'a>(disc: &'a Disc, path: &str) -> Option<&'a Entry> {
     disc.entries.iter().find(|e| e.path.eq_ignore_ascii_case(path))
 }
 fn has(disc: &Disc, path: &str) -> bool {
@@ -276,6 +279,7 @@ fn disc_info(dev: &Arc<dyn Dev>, disc: &Arc<Disc>, info: &mut Info) {
         let view = wim::View { dev: dev.clone(), file: image.clone() };
         if let Ok(w) = wim::open(&view) {
             (info.name, info.version, info.arch) = windows_facts(&w.xml);
+            info.editions = wim::editions(&w.xml);
         }
     } else {
         let line = [".disk/info", ".disk/mini-info"].iter().find_map(|p| disc_text(&**dev, disc, &format!("/{p}")));
@@ -434,6 +438,7 @@ pub fn run_info(job: &Job) -> Result<Value, Fail> {
         "sum": sum.as_ref().map(|s| &s.0),
         "sum_file": sum.as_ref().map(|s| &s.1),
         "reasons": i.boot.reasons,
+        "editions": i.editions.iter().map(|e| json!({"index": e.index, "name": e.name, "size": e.size})).collect::<Vec<_>>(),
         "by_files": i.by_files.as_ref().map(Boot::json),
     }))
 }

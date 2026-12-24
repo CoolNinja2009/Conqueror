@@ -1,4 +1,5 @@
-//! Start media: `media_raw`, `media_windows`, `media_files`, `media_linux` and `media_pi`. One file goes to 1 to 8 disks at the same time.
+//! Start media: `media_raw`, `media_windows`, `media_files`, `media_linux`, `media_pi` and `media_multi`. One file goes to 1 to 8 disks at the same
+//! time. `media_multi` puts the files of several discs on each disk (multi.rs).
 //!
 //! The order on each disk is the one of a clone: checks, locks, zeros over both ends, content, save, check, and the start of the disk
 //! last. A stop or a failure before the last part leaves a disk without a table. One reader gives the content to a writer for each disk.
@@ -20,7 +21,7 @@ use super::plan::{self, Check};
 use super::request::{self, list, number, object, text, DiskReq, Op, Request, Source, MOST_TARGETS};
 use super::run::{Control, Progress, CHUNK};
 use super::tables::{self, Entry, Gpt};
-use super::{event, mkext4, mkfat, pi};
+use super::{event, mkext4, mkfat, multi, pi};
 use crate::dev::{Aligned, Dev};
 use crate::fs::{fat::Fat, read_extents, u32le, FileSystem, Walk};
 use crate::job::{Fail, Out};
@@ -32,8 +33,8 @@ use crate::table::{self, Style};
 /// The size of a part of a split Windows image. Windows itself uses numbers near this one.
 const PART: u64 = 4000 * MIB;
 const SECTOR: u64 = 512;
-const DATA: &str = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7";
-const LINUX: &str = "0fc63daf-8483-4772-8e79-3d69d8477de4";
+pub(super) const DATA: &str = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7";
+pub(super) const LINUX: &str = "0fc63daf-8483-4772-8e79-3d69d8477de4";
 /// The most parts of a stick in the queue of one writer.
 const QUEUE: usize = 4;
 
@@ -43,6 +44,7 @@ enum What {
     Files { label: [u8; 11], gpt: bool },
     Linux { persist: u64, kind: Persist, label: Option<String> },
     Pi(pi::Settings),
+    Multi(Vec<multi::One>),
 }
 
 pub struct Wanted {
@@ -56,12 +58,33 @@ pub struct Wanted {
 }
 impl Wanted {
     fn files(&self) -> bool {
-        matches!(self.what, What::Windows { .. } | What::Files { .. })
+        matches!(self.what, What::Windows { .. } | What::Files { .. } | What::Multi(_))
+    }
+    /// All files that the operation reads.
+    fn sources(&self) -> Vec<&PathBuf> {
+        match &self.what {
+            What::Multi(list) => list.iter().map(|o| &o.file).collect(),
+            _ => vec![&self.file],
+        }
     }
 }
 impl fmt::Debug for Wanted {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Wanted({} {})", self.name, self.args)
+    }
+}
+
+/// The full path of a file in a request.
+pub(super) fn full_file(v: &Value) -> Result<PathBuf, Fail> {
+    let file = PathBuf::from(text(v, "file")?);
+    if file.is_absolute() { Ok(file) } else { Err(Fail::protocol("`file` is not a full path.")) }
+}
+/// A SHA-256 of a request.
+pub(super) fn sum_of(v: Option<&Value>) -> Result<Option<String>, Fail> {
+    match v.map(|s| text(s, "sha256")).transpose()? {
+        Some(s) if s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()) => Ok(Some(s.to_ascii_lowercase())),
+        None => Ok(None),
+        Some(_) => Err(Fail::protocol("`sha256` is not 64 hex digits.")),
     }
 }
 
@@ -72,10 +95,13 @@ pub fn parse(v: &Value) -> Result<Option<Request>, Fail> {
         Some("media_windows") => ("media_windows", &["label", "scheme", "unattend", "split"]),
         Some("media_files") => ("media_files", &["label", "scheme"]),
         Some("media_linux") => ("media_linux", &["persist", "kind", "label"]),
+        Some("media_multi") => ("media_multi", &["items", "split"]),
         Some("media_pi") => ("media_pi", &["host", "user", "password", "ssid", "psk", "country", "ssh"]),
         _ => return Ok(None),
     };
-    let all = [&["v", "do", "op", "targets", "plan", "file", "sha256"], known].concat();
+    let many = name == "media_multi";
+    let one: &[&str] = if many { &[] } else { &["file", "sha256"] };
+    let all = [&["v", "do", "op", "targets", "plan"], one, known].concat();
     let o = object(v, "the request", &all)?;
     if v["v"] != 1 {
         return Err(Fail::protocol("The version of the request is not 1."));
@@ -90,14 +116,10 @@ pub fn parse(v: &Value) -> Result<Option<Request>, Fail> {
         return Err(Fail::protocol("The request has no target."));
     }
     let given = |key: &str| o.get(key).filter(|v| !v.is_null());
-    let file = PathBuf::from(text(&v["file"], "file")?);
-    if !file.is_absolute() {
-        return Err(Fail::protocol("`file` is not a full path."));
-    }
-    let sha256 = match given("sha256").map(|s| text(s, "sha256")).transpose()? {
-        Some(s) if s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()) => Some(s.to_ascii_lowercase()),
-        None => None,
-        Some(_) => return Err(Fail::protocol("`sha256` is not 64 hex digits.")),
+    let items = if many { multi::parse(&v["items"])? } else { Vec::new() };
+    let (file, sha256) = match items.first() {
+        Some(i) => (i.file.clone(), None),
+        None => (full_file(&v["file"])?, sum_of(given("sha256"))?),
     };
     let label = |default: &str| {
         let t = given("label").map_or(Ok(String::new()), |l| text(l, "label"))?;
@@ -133,6 +155,7 @@ pub fn parse(v: &Value) -> Result<Option<Request>, Fail> {
                 _ => return Err(Fail::protocol("`label` is not casper-rw, writable or persistence.")),
             },
         },
+        "media_multi" => What::Multi(items),
         _ => What::Pi(pi::Settings::parse(o)?),
     };
     // the tests split small files
@@ -169,50 +192,59 @@ pub fn parse(v: &Value) -> Result<Option<Request>, Fail> {
 }
 
 /// Where the bytes of an item come from.
-enum Body {
+pub(super) enum Body {
     /// The image as it is, from its start.
     Stream,
-    /// A file of the disc.
-    Disc(crate::fs::Entry),
+    /// A file of a disc.
+    Disc(Arc<dyn Dev>, crate::fs::Entry),
     Bytes(Arc<Vec<u8>>),
     /// A part of the split Windows image.
     Set(Vec<Seg>),
 }
 
 /// One file, or the whole image. Its bytes are in one piece on each disk.
-struct Item {
-    path: String,
-    size: u64,
-    body: Body,
+pub(super) struct Item {
+    pub path: String,
+    pub size: u64,
+    pub body: Body,
 }
 
 /// The files of the split Windows image, and the image itself.
-struct Set {
+pub(super) struct Set {
     whole: Wim,
     view: View,
     /// The numbers of its items.
-    items: std::ops::Range<usize>,
+    pub items: std::ops::Range<usize>,
 }
 
 /// The source, as the plan and the run see it.
-struct From {
-    stream: Stream,
-    info: Info,
+pub(super) struct From {
+    pub stream: Stream,
+    pub info: Info,
     /// The bytes of the image.
-    size: u64,
-    items: Vec<Item>,
-    tree: Option<Tree>,
-    set: Option<Set>,
+    pub size: u64,
+    pub items: Vec<Item>,
+    pub tree: Option<Tree>,
+    /// The volumes of `media_multi`, and its other files with the hashes that they must have.
+    pub vols: Vec<multi::Vol>,
+    pub more: Vec<(Stream, Option<String>)>,
+    pub set: Option<Set>,
     /// The first bytes of a raw image, with the changes of `edits`. They go to the disk last.
     head: Vec<u8>,
     /// Bytes that are different on the stick.
     edits: Vec<(u64, Vec<u8>)>,
-    dev: Option<Arc<dyn Dev>>,
+    pub dev: Option<Arc<dyn Dev>>,
     persist: Option<Persistent>,
     /// The first byte of the start partition of a Raspberry Pi image, and the way of its first start.
     pi: Option<(u64, pi::Way)>,
     /// (check, status, text, fix)
-    notes: Vec<(&'static str, &'static str, String, &'static str)>,
+    pub notes: Vec<(&'static str, &'static str, String, &'static str)>,
+}
+impl From {
+    pub fn new(stream: Stream, info: Info, size: u64) -> From {
+        let dev = stream.dev();
+        From { stream, info, size, items: Vec::new(), tree: None, vols: Vec::new(), more: Vec::new(), set: None, head: Vec::new(), edits: Vec::new(), dev, persist: None, pi: None, notes: Vec::new() }
+    }
 }
 
 struct Persistent {
@@ -222,24 +254,32 @@ struct Persistent {
     patched: bool,
 }
 
+/// A new FAT32 volume on a disk.
+pub(super) struct NewFat {
+    pub start: u64,
+    pub length: u64,
+    pub boot: Vec<u8>,
+    pub items: std::ops::Range<usize>,
+}
+
 /// All writes for one disk.
 #[derive(Default)]
-struct Spot {
-    wipe: Stage,
+pub(super) struct Spot {
+    pub wipe: Stage,
     /// The place of each item.
-    at: Vec<u64>,
+    pub at: Vec<u64>,
     /// The bytes on the disk behind an item that become zeros, up to the end of its cluster or sector.
-    pads: Vec<u64>,
+    pub pads: Vec<u64>,
     /// The stages after the content.
-    after: Vec<Stage>,
+    pub after: Vec<Stage>,
     /// The start of the disk.
-    last: Vec<Stage>,
-    parts: Vec<Out1>,
+    pub last: Vec<Stage>,
+    pub parts: Vec<Out1>,
     /// (kind, partition, start, length)
-    steps: Vec<(&'static str, u32, u64, u64)>,
-    min: u64,
-    /// The boot sector of the new FAT32 volume, which is not on the disk during the check.
-    fat: Option<(u64, u64, Vec<u8>)>,
+    pub steps: Vec<(&'static str, u32, u64, u64)>,
+    pub min: u64,
+    /// The new FAT32 volumes. Their boot sectors are not on the disk during the check.
+    pub fats: Vec<NewFat>,
 }
 impl Spot {
     fn ranges(&self, from: &From) -> Vec<(u64, u64)> {
@@ -262,7 +302,10 @@ impl Plan {
     }
     fn hash(&self, req: &Request, w: &Wanted) -> String {
         let targets: Vec<Value> = req.targets.iter().map(plan::identity).collect();
-        let source = self.from.as_ref().map(|f| json!([f.stream.file_size, f.stream.changed, f.size]));
+        let source = self.from.as_ref().map(|f| {
+            let more: Vec<Value> = f.more.iter().map(|m| json!([m.0.file_size, m.0.changed])).collect();
+            json!([f.stream.file_size, f.stream.changed, f.size, more])
+        });
         let spots: Vec<Value> = self.from.iter().flat_map(|f| self.spots.iter().map(|s| json!([s.ranges(f), s.parts.iter().map(|p| json!([p.number, p.start, p.length, p.fs])).collect::<Vec<_>>()]))).collect();
         tables::hex(&Sha256::digest(json!({"op": w.name, "args": w.args, "targets": targets, "source": source, "spots": spots}).to_string().as_bytes()))
     }
@@ -301,6 +344,27 @@ fn overlay(edits: &[(u64, Vec<u8>)], at: u64, buf: &mut [u8]) {
     }
 }
 
+/// The names of the lists of hashes on a disc.
+pub(super) const LISTS: [&str; 3] = ["/md5sum.txt", "/sha256sum.txt", "/sha256sums.txt"];
+
+/// Puts the hash of the changed file into a list of hashes. True: the list had it.
+pub(super) fn rehash(text: &mut [u8], path: &str, before: &[u8], after: &[u8]) -> bool {
+    use md5::Digest as _;
+    let mut changed = false;
+    for (a, b) in [(tables::hex(&md5::Md5::digest(before)), tables::hex(&md5::Md5::digest(after))), (tables::hex(&Sha256::digest(before)), tables::hex(&Sha256::digest(after)))] {
+        let mut from = 0;
+        while let Some(n) = text[from..].windows(a.len()).position(|w| w == a.as_bytes()).map(|n| n + from) {
+            let line = text[n..].split(|c| *c == b'\n').next().unwrap_or_default().trim_ascii_end();
+            if line.ends_with(path.as_bytes()) {
+                text[n..n + b.len()].copy_from_slice(b.as_bytes());
+                changed = true;
+            }
+            from = n + a.len();
+        }
+    }
+    changed
+}
+
 /// The start entries get the word for the space for changes. The word takes the place of "quiet splash", so no file changes its length. The
 /// lists of hashes on the disc change too, because Ubuntu compares them at each start.
 fn patch_entries(dev: &dyn Dev, disc: &crate::image::iso::Disc, word: &str) -> Vec<(u64, Vec<u8>)> {
@@ -318,7 +382,7 @@ fn patch_entries(dev: &dyn Dev, disc: &crate::image::iso::Disc, word: &str) -> V
         return Vec::new();
     }
     let mut lists: Vec<(u64, Vec<u8>, bool)> = Vec::new();
-    for e in disc.entries.iter().filter(small).filter(|e| matches!(lower(e).as_str(), "/md5sum.txt" | "/sha256sum.txt" | "/sha256sums.txt")) {
+    for e in disc.entries.iter().filter(small).filter(|e| LISTS.contains(&lower(e).as_str())) {
         if let (Some(b), Some(at)) = (read(e), e.extents[0].offset) {
             lists.push((at, b, false));
         }
@@ -347,19 +411,7 @@ fn patch_entries(dev: &dyn Dev, disc: &crate::image::iso::Disc, word: &str) -> V
             continue;
         }
         for (_, text, changed) in &mut lists {
-            use md5::Digest as _;
-            for (a, b) in [(tables::hex(&md5::Md5::digest(&before)), tables::hex(&md5::Md5::digest(&after))), (tables::hex(&Sha256::digest(&before)), tables::hex(&Sha256::digest(&after)))] {
-                let name = e.path.as_bytes();
-                let mut from = 0;
-                while let Some(n) = text[from..].windows(a.len()).position(|w| w == a.as_bytes()).map(|n| n + from) {
-                    let line = text[n..].split(|c| *c == b'\n').next().unwrap_or_default().trim_ascii_end();
-                    if line.ends_with(name) {
-                        text[n..n + b.len()].copy_from_slice(b.as_bytes());
-                        *changed = true;
-                    }
-                    from = n + a.len();
-                }
-            }
+            *changed |= rehash(text, &e.path, &before, &after);
         }
         edits.push((at, after));
     }
@@ -370,7 +422,7 @@ fn patch_entries(dev: &dyn Dev, disc: &crate::image::iso::Disc, word: &str) -> V
 }
 
 /// The name of the space for changes: Ubuntu 19.10 and Mint 20 changed it.
-fn casper_label(info: &Info) -> &'static str {
+pub(super) fn casper_label(info: &Info) -> &'static str {
     let mut n = info.version.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
     let (major, minor) = (n.next().unwrap_or(0), n.next().unwrap_or(0));
     let old = match () {
@@ -383,7 +435,11 @@ fn casper_label(info: &Info) -> &'static str {
 }
 
 /// Opens the file and finds out what goes to the sticks.
-fn prepare(w: &Wanted, control: &Control, out: &Out) -> Result<From, Stop> {
+fn prepare(w: &Wanted, req: &Request, control: &Control, out: &Out) -> Result<From, Stop> {
+    if let What::Multi(list) = &w.what {
+        let seed = json!([w.args, req.targets.first().map(plan::identity)]).to_string();
+        return multi::prepare(list, w.split, &seed, control);
+    }
     let mut stream = Stream::open(&w.file)?;
     let info = media::info(&stream, &mut || control.go())?;
     let by_files = w.files() || matches!(w.what, What::Linux { .. });
@@ -408,9 +464,19 @@ fn prepare(w: &Wanted, control: &Control, out: &Out) -> Result<From, Stop> {
     if size > i64::MAX as u64 {
         return Err(Fail::new("damaged", "The image is damaged: its size is wrong.").into());
     }
-    let dev = stream.dev();
-    let mut f = From { stream, info, size, items: Vec::new(), tree: None, set: None, head: Vec::new(), edits: Vec::new(), dev, persist: None, pi: None, notes: Vec::new() };
-    if w.files() { files_of(w, &mut f, control)? } else { raw_of(w, &mut f)? }
+    let mut f = From::new(stream, info, size);
+    if !w.files() {
+        raw_of(w, &mut f)?;
+        return Ok(f);
+    }
+    let answer = match &w.what {
+        What::Windows { unattend: Some(u), .. } => Some(u.as_str()),
+        _ => None,
+    };
+    files_of(matches!(w.what, What::Windows { .. }), answer, w.split, &mut f, control)?;
+    if let (What::Files { label, .. }, Some(dev), Some(disc)) = (&w.what, &f.dev, &f.info.disc) {
+        label_of_start(&**dev, disc, label)?;
+    }
     Ok(f)
 }
 
@@ -475,9 +541,9 @@ fn pi_volume(f: &From) -> Result<Option<media::fat::Volume>, Fail> {
     Ok(None)
 }
 
-fn files_of(w: &Wanted, f: &mut From, control: &Control) -> Result<(), Stop> {
+/// The files of a disc for a FAT32 volume. `split`: the largest file, and the size of the parts of a Windows image above it.
+pub(super) fn files_of(windows: bool, answer: Option<&str>, split: (u64, u64), f: &mut From, control: &Control) -> Result<(), Stop> {
     let (Some(dev), Some(disc)) = (f.dev.clone(), f.info.disc.clone()) else { return no("not_disc", "This file isn't a disc image.", "Write the image as it is.") };
-    let windows = matches!(w.what, What::Windows { .. });
     if windows && f.info.kind != "windows" {
         return no("not_windows", "This disc doesn't have the setup of Windows.", "Choose another file.");
     }
@@ -486,10 +552,6 @@ fn files_of(w: &Wanted, f: &mut From, control: &Control) -> Result<(), Stop> {
         let fix = if windows { "Use a disc image of a newer Windows." } else { "Write the image as it is, if it permits that." };
         return no("no_uefi", "The disc has no start file for UEFI, so a stick with its files doesn't start.", fix);
     }
-    let answer = match &w.what {
-        What::Windows { unattend: Some(u), .. } => Some(u),
-        _ => None,
-    };
     let mut links = 0;
     let mut list: Vec<&crate::fs::Entry> = Vec::new();
     for e in disc.entries.iter().filter(|e| !e.folder) {
@@ -501,7 +563,7 @@ fn files_of(w: &Wanted, f: &mut From, control: &Control) -> Result<(), Stop> {
     }
     // the order of the disc, so the read is fast
     list.sort_by_key(|e| e.extents.first().and_then(|x| x.offset));
-    let image = if windows { media::windows_image(&disc).filter(|i| i.size > w.split.0) } else { None };
+    let image = if windows { media::windows_image(&disc).filter(|i| i.size > split.0) } else { None };
     for e in list {
         control.go()?;
         if image.is_some_and(|i| i.path == e.path) {
@@ -515,7 +577,7 @@ fn files_of(w: &Wanted, f: &mut From, control: &Control) -> Result<(), Stop> {
             }
             let first = f.items.len();
             let folder = e.path.rsplit_once('/').map_or("", |p| p.0);
-            for (n, segs) in whole.split(e.size, w.split.1)?.into_iter().enumerate() {
+            for (n, segs) in whole.split(e.size, split.1)?.into_iter().enumerate() {
                 let path = if n == 0 { format!("{folder}/install.swm") } else { format!("{folder}/install{}.swm", n + 1) };
                 f.items.push(Item { path, size: segs.iter().map(Seg::len).sum(), body: Body::Set(segs) });
             }
@@ -523,7 +585,7 @@ fn files_of(w: &Wanted, f: &mut From, control: &Control) -> Result<(), Stop> {
             f.set = Some(Set { whole, view, items: first..f.items.len() });
             continue;
         }
-        f.items.push(Item { path: e.path.clone(), size: e.size, body: Body::Disc(e.clone()) });
+        f.items.push(Item { path: e.path.clone(), size: e.size, body: Body::Disc(dev.clone(), e.clone()) });
     }
     if let Some(u) = answer {
         f.items.push(Item { path: "/autounattend.xml".into(), size: u.len() as u64, body: Body::Bytes(Arc::new(u.as_bytes().to_vec())) });
@@ -537,9 +599,6 @@ fn files_of(w: &Wanted, f: &mut From, control: &Control) -> Result<(), Stop> {
     if links > 0 {
         f.notes.push(("links", "warn", format!("FAT32 has no links, so {links} links of the disc don't go to the stick. Most systems start without them."), ""));
     }
-    if let What::Files { label, .. } = &w.what {
-        label_of_start(&*dev, &disc, label)?;
-    }
     if windows {
         f.notes.push(("bios", "warn", "The stick starts PCs with UEFI. It doesn't start old PCs that have only BIOS.".into(), ""));
     }
@@ -549,19 +608,7 @@ fn files_of(w: &Wanted, f: &mut From, control: &Control) -> Result<(), Stop> {
 /// Some systems look for the name of the disc at the start. A stick with another name does not start then.
 fn label_of_start(dev: &dyn Dev, disc: &crate::image::iso::Disc, label: &[u8; 11]) -> Result<(), Stop> {
     let own = disc.label.trim();
-    if own.is_empty() {
-        return Ok(());
-    }
-    // a space is \x20 in the start entries
-    let names = [own.to_string(), own.replace(' ', "\\x20"), own.replace(' ', "_")];
-    let used = disc.entries.iter().filter(|e| !e.folder && !e.link && e.size <= MIB && [".cfg", ".conf"].iter().any(|x| e.path.to_ascii_lowercase().ends_with(x))).any(|e| {
-        let mut b = vec![0; e.size as usize];
-        read_extents(dev, e, 0, &mut b).is_ok() && {
-            let t = String::from_utf8_lossy(&b).into_owned();
-            names.iter().any(|n| ["LABEL=", "label=", "--label ", "-l ", "--label '", "-l '"].iter().any(|k| t.contains(&format!("{k}{n}"))))
-        }
-    });
-    if !used || String::from_utf8_lossy(label).trim_end() == own {
+    if !needs_label(dev, disc) || String::from_utf8_lossy(label).trim_end() == own {
         return Ok(());
     }
     match mkfat::label(own).is_some_and(|l| String::from_utf8_lossy(&l).trim_end() == own) {
@@ -570,7 +617,29 @@ fn label_of_start(dev: &dyn Dev, disc: &crate::image::iso::Disc, label: &[u8; 11
     }
 }
 
-fn wipe(size: u64, more: Vec<(u64, u64)>) -> Stage {
+/// The name of a disc, as its start entries can have it. A space is \x20 there.
+pub(super) fn disc_names(own: &str) -> [String; 3] {
+    [own.to_string(), own.replace(' ', "\\x20"), own.replace(' ', "_")]
+}
+/// True when this text has the name of the disc behind a word for a name.
+pub(super) fn has_label(t: &str, names: &[String]) -> bool {
+    names.iter().any(|n| ["LABEL=", "label=", "--label ", "-l ", "--label '", "-l '", "--label \"", "-l \""].iter().any(|k| t.contains(&format!("{k}{n}"))))
+}
+
+/// The start files look for a disc by its name.
+pub(super) fn needs_label(dev: &dyn Dev, disc: &crate::image::iso::Disc) -> bool {
+    let own = disc.label.trim();
+    if own.is_empty() {
+        return false;
+    }
+    let names = disc_names(own);
+    disc.entries.iter().filter(|e| !e.folder && !e.link && e.size <= MIB && [".cfg", ".conf"].iter().any(|x| e.path.to_ascii_lowercase().ends_with(x))).any(|e| {
+        let mut b = vec![0; e.size as usize];
+        read_extents(dev, e, 0, &mut b).is_ok() && has_label(&String::from_utf8_lossy(&b), &names)
+    })
+}
+
+pub(super) fn wipe(size: u64, more: Vec<(u64, u64)>) -> Stage {
     let list = merge([vec![(0, MIB), (size - MIB, MIB)], more].concat());
     Stage { puts: list.into_iter().map(Put::zeros).collect(), stop: true, forget: true }
 }
@@ -583,6 +652,7 @@ fn place(w: &Wanted, f: &From, size: u64, sector: u64, random: &mut Random) -> R
     }
     match &w.what {
         What::Windows { label, gpt, .. } | What::Files { label, gpt } => place_files(f, size, sector, *label, *gpt, random),
+        What::Multi(_) => multi::place(f, size, sector, random),
         _ => place_raw(w, f, size, sector, random),
     }
 }
@@ -618,7 +688,7 @@ fn place_files(f: &From, size: u64, sector: u64, label: [u8; 11], gpt: bool, ran
         parts: vec![Out1 { number: 1, start: MIB, length, min: v.used, fs: Some("fat32"), fs_size: shape.volume() }],
         steps: vec![("wipe", 0, 0, size), ("partition", 1, MIB, length), ("files", 1, MIB, total), ("check", 1, MIB, total), ("table", 0, 0, MIB)],
         min: (MIB + v.used + 2 * MIB).max(mkfat::smallest(sector, 0) + 2 * MIB),
-        fat: Some((MIB, length, v.boot)),
+        fats: vec![NewFat { start: MIB, length, boot: v.boot, items: 0..f.items.len() }],
     })
 }
 
@@ -767,7 +837,7 @@ fn make(sys: &dyn Sys, req: &Request, w: &Wanted, control: &Control, out: &Out) 
     let mut plan = Plan { checks: Vec::new(), from: None, spots: Vec::new() };
     // the identities first: the read of the file can be long
     let mut disks: Vec<(&DiskReq, Facts)> = Vec::new();
-    let path = w.file.to_string_lossy();
+    let paths: Vec<_> = w.sources().into_iter().map(|p| p.to_string_lossy()).collect();
     for (i, d) in req.targets.iter().enumerate() {
         let (f, _) = plan::prove(sys, d)?;
         let same = |o: &DiskReq, of: &Facts| sys.same(&o.path, &d.path) || f.serials.iter().any(|s| !s.is_empty() && of.serials.contains(s)) && of.model == f.model && of.size == f.size;
@@ -783,7 +853,7 @@ fn make(sys: &dyn Sys, req: &Request, w: &Wanted, control: &Control, out: &Out) 
         if f.system {
             plan.check(i, "system_disk", "fail", "This is the disk of the running system, or it has its page file.", "Choose another disk.");
         }
-        if sys.same(&path, &d.path) || !sys.holds(&path, &d.path).is_empty() {
+        if paths.iter().any(|path| sys.same(path, &d.path) || !sys.holds(path, &d.path).is_empty()) {
             plan.check(i, "image_here", "fail", "The image is on the target.", "Copy the image to another disk first.");
         }
         for m in f.mounted.iter().filter(|m| !f.system && overlap((0, f.size), (m.start, m.length))) {
@@ -794,7 +864,7 @@ fn make(sys: &dyn Sys, req: &Request, w: &Wanted, control: &Control, out: &Out) 
         }
         disks.push((d, f));
     }
-    let from = match prepare(w, control, out) {
+    let from = match prepare(w, req, control, out) {
         Ok(f) => f,
         Err(Stop::No { id, detail, fix }) => {
             plan.check(0, id, "fail", detail, &fix);
@@ -815,7 +885,8 @@ fn make(sys: &dyn Sys, req: &Request, w: &Wanted, control: &Control, out: &Out) 
         false => "Conqueror found nothing in this image that starts a PC.".into(),
     };
     plan.check(0, "start", if fine { "ok" } else { "warn" }, detail, "");
-    if b.uefi && !b.secure {
+    // `media_multi` tells which of its systems have none
+    if b.uefi && !b.secure && from.vols.is_empty() {
         plan.check(0, "secure", "warn", "The start file has no signature of Microsoft.", "Turn off Secure Boot to start from the stick.");
     }
     for (id, status, detail, fix) in &from.notes {
@@ -899,8 +970,7 @@ fn read_all(f: &From, control: &Control, mut to: Vec<Option<SyncSender<Msg>>>, h
                         return Err(Fail::new("changed", "The file changed since the plan. Make a new plan."));
                     }
                 }
-                (Body::Disc(e), _) => {
-                    let dev = f.dev.as_ref().ok_or_else(|| Fail::new("engine", "The plan has no disc."))?;
+                (Body::Disc(dev, e), _) => {
                     read_extents(&**dev, e, at, &mut b).map_err(|e| Fail::new("read", format!("The file can't be read: {}", e.text)))?;
                 }
                 (Body::Bytes(d), _) => b = d[at as usize..at as usize + b.len()].to_vec(),
@@ -1140,10 +1210,10 @@ fn deep<'a>(s: &Shared, set: &Set, own: &dyn Fn(usize) -> Placed<'a>, told: &mut
 }
 
 /// Reads the new file system and compares its files with the plan: names, sizes and places.
-fn check_files(f: &From, fence: &Arc<Fence>, spot: &Spot, (start, length, boot): &(u64, u64, Vec<u8>)) -> Result<(), Fail> {
+fn check_files(f: &From, fence: &Arc<Fence>, spot: &Spot, NewFat { start, length, boot, items }: &NewFat) -> Result<(), Fail> {
     let wrong = |what: &str| Fail::new("verify", format!("The check failed: the new file system has a wrong entry: {what}."));
     let v = Fat::open(Arc::new(Held { fence: fence.clone(), start: *start, length: *length, boot: boot.clone() }))?;
-    let mut want: std::collections::HashMap<&str, usize> = f.items.iter().enumerate().map(|(n, i)| (i.path.as_str(), n)).collect();
+    let mut want: std::collections::HashMap<&str, usize> = f.items.iter().enumerate().filter(|(n, _)| items.contains(n)).map(|(n, i)| (i.path.as_str(), n)).collect();
     v.walk(Walk::default(), &mut |_, _| Ok(()), &mut |e| {
         if e.folder {
             return Ok(());
@@ -1210,7 +1280,7 @@ fn one_target(s: &Shared, d: &DiskReq, planned: &Spot, index: usize, rx: Receive
     for stage in &spot.after {
         done += write_stage(&fence, stage, control, &mut copy, &mut check, done)?;
     }
-    if let Some(fat) = &spot.fat {
+    for fat in &spot.fats {
         check_files(f, &fence, &spot, fat)?;
     }
     if let (Some((at, _)), What::Pi(settings)) = (f.pi, &s.w.what) {
@@ -1259,10 +1329,10 @@ fn first_start(s: &Shared, fence: &Arc<Fence>, at: u64, settings: &pi::Settings,
 }
 
 /// Compares the file with the hash of its maker.
-fn compare_sum(f: &From, want: &str, control: &Control, out: &Out) -> Result<(), Fail> {
-    let mut progress = Progress::new(out, "hash", f.stream.file_size, None);
+fn compare_sum(stream: &Stream, want: &str, control: &Control, out: &Out) -> Result<(), Fail> {
+    let mut progress = Progress::new(out, "hash", stream.file_size, None);
     let mut h = Sha256::new();
-    let mut from = f.stream.file_bytes();
+    let mut from = stream.file_bytes();
     let mut b = vec![0; CHUNK as usize];
     let mut done = 0;
     loop {
@@ -1293,7 +1363,12 @@ pub fn apply(sys: &dyn Sys, req: &Request, w: &Wanted, control: &Control, out: &
     }
     let from = plan.from.as_ref().ok_or_else(|| Fail::new("engine", "The plan has no source."))?;
     if let Some(want) = &w.sha256 {
-        compare_sum(from, want, control, out)?;
+        compare_sum(&from.stream, want, control, out)?;
+    }
+    for (stream, want) in &from.more {
+        if let Some(want) = want {
+            compare_sum(stream, want, control, out)?;
+        }
     }
     control.go()?;
     let shared = Shared { sys, w, from, control, out, hashes: OnceLock::new(), deep: Mutex::new(false) };

@@ -24,6 +24,8 @@ pub enum Op {
     WinStart,
     RescueMenu,
     NewPc,
+    /// Windows on a USB disk (win_usb.rs).
+    WinUsb,
 }
 impl Op {
     pub fn name(self) -> &'static str {
@@ -41,6 +43,7 @@ impl Op {
             Op::WinStart => "win_start",
             Op::RescueMenu => "rescue_menu",
             Op::NewPc => "newpc",
+            Op::WinUsb => "win_usb",
         }
     }
     /// The job puts one partition somewhere and keeps the rest of the target.

@@ -11,7 +11,7 @@ use super::dev::Sys;
 use super::plan::Check;
 use super::request::{self, object, text, Op, Request, Source};
 use super::run::Control;
-use super::{event, newpc, rescue_menu, start_entries, win_start};
+use super::{event, newpc, rescue_menu, start_entries, win_start, win_usb};
 use crate::job::{Fail, Out};
 use crate::table::{self, Style};
 use crate::uefi::Vars;
@@ -79,6 +79,8 @@ pub trait WinHost {
         let boot = self.bcdboot();
         boot.with_file_name("dism").with_extension(boot.extension().unwrap_or_default())
     }
+    /// What `win_usb` needs. None: a test without it.
+    fn installer(&self) -> Option<&dyn super::win_usb::Installer> {
 }
 
 /// The partitions with a GUID on the disks at these paths. A disk that does not open has none.
@@ -105,6 +107,7 @@ pub enum Wanted {
     Windows(win_start::Wanted),
     Rescue(rescue_menu::Wanted),
     NewPc(newpc::Wanted),
+    Usb(win_usb::Wanted),
 }
 
 /// The full path of a file or folder, and never of a device.
@@ -124,6 +127,7 @@ pub fn parse(v: &Value) -> Result<Option<Request>, Fail> {
         Some("win_start") => (Op::WinStart, &["windows", "firmware", "targets", "number", "start", "undo"]),
         Some("rescue_menu") => (Op::RescueMenu, &["action", "source", "once", "undo"]),
         Some("newpc") => (Op::NewPc, &["targets", "number", "start", "drivers", "undo"]),
+        Some("win_usb") => (Op::WinUsb, &["targets", "file", "index"]),
         _ => return Ok(None),
     };
     let all = [&["v", "do", "op", "plan"], known].concat();
@@ -144,7 +148,11 @@ pub fn parse(v: &Value) -> Result<Option<Request>, Fail> {
             if targets.is_empty() {
                 return Err(Fail::protocol("The request has no target."));
             }
-            let wanted = if op == Op::NewPc { Wanted::NewPc(newpc::parse(o)?) } else { Wanted::Windows(win_start::parse(o)?) };
+            let wanted = match op {
+                Op::NewPc => Wanted::NewPc(newpc::parse(o)?),
+                Op::WinUsb => Wanted::Usb(win_usb::parse(v)?),
+                _ => Wanted::Windows(win_start::parse(o)?),
+            };
             (wanted, targets)
         }
     };
@@ -226,21 +234,23 @@ pub(super) fn plan_json(sys: &dyn Sys, request: &Request, wanted: &Wanted) -> Re
         Wanted::Windows(w) => win_start::plan_json(sys, host(sys)?, request, w),
         Wanted::Rescue(w) => rescue_menu::plan_json(sys, host(sys)?, w),
         Wanted::NewPc(w) => newpc::plan_json(sys, host(sys)?, request, w),
+        Wanted::Usb(w) => win_usb::plan_json(sys, host(sys)?, w),
     }
 }
 
 /// The members of the event `done`.
-pub(super) fn apply(sys: &dyn Sys, request: &Request, wanted: &Wanted, control: &Control) -> Result<Value, Fail> {
+pub(super) fn apply(sys: &dyn Sys, request: &Request, wanted: &Wanted, control: &Control, out: &Out) -> Result<Value, Fail> {
     match wanted {
         Wanted::Entries(w) => start_entries::apply(host(sys)?, w, &request.plan, control),
         Wanted::Windows(w) => win_start::apply(sys, host(sys)?, request, w, control),
         Wanted::Rescue(w) => rescue_menu::apply(sys, host(sys)?, w, &request.plan, control),
         Wanted::NewPc(w) => newpc::apply(sys, host(sys)?, request, w, control),
+        Wanted::Usb(w) => win_usb::apply(sys, host(sys)?, request, w, control, out),
     }
 }
 
 pub(super) fn answer(sys: &dyn Sys, request: &Request, wanted: &Wanted, control: &Control, out: &Out) -> Result<(), Fail> {
-    let (name, body) = if request.apply { ("done", apply(sys, request, wanted, control)?) } else { ("plan", plan_json(sys, request, wanted)?) };
+    let (name, body) = if request.apply { ("done", apply(sys, request, wanted, control, out)?) } else { ("plan", plan_json(sys, request, wanted)?) };
     event(out, name, body);
     Ok(())
 }

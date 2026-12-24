@@ -37,10 +37,12 @@ mod mkext4;
 mod mkfat;
 mod exfat_sector;
 pub mod newpc;
+mod multi;
 pub mod pc_start;
 pub mod rescue_menu;
 mod start_entries;
 mod win_start;
+pub mod win_usb;
 pub mod ntfs_fit;
 mod pi;
 mod plan;
@@ -64,7 +66,7 @@ const LINE: u64 = 4 << 20;
 
 impl Fail {
     /// A check that refuses the job. The event has its id.
-    fn check(id: &'static str, text: impl Into<String>) -> Fail {
+    fn check(id: &str, text: impl Into<String>) -> Fail {
         Fail::new("check", format!("{}\u{0}{id}", text.into()))
     }
 }

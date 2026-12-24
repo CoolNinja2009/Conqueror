@@ -135,6 +135,12 @@ int dk_media_op(int cmd);                          /* the WriteOp of a command, 
 void dk_media_body(struct WriteAsk *a, float w, bool reading, bool *all);
 void dk_media_file(const char *file);              /* the user chose a file: ui_clone.c reads it */
 void dk_media_tiles(float w, int cols);
+/* ui_disks_multi.c: a stick with several systems, and Windows on a USB disk */
+struct JsonNode;
+void dk_multi_body(struct WriteAsk *a, bool reading, bool *all);
+void dk_multi_file(struct WriteAsk *a, const char *file);
+char *dk_multi_args(struct WriteAsk *a);           /* for the read `media_info` of the next file, NULL: none. malloc */
+void dk_multi_info(struct WriteAsk *a, const struct JsonNode *done);
 void dk_disks_choice(struct WriteAsk *a, bool sticks, bool *all);
 
 /* ---- ui_disks_recover.c: the rescue of a damaged disk, and the search for lost files ---- */

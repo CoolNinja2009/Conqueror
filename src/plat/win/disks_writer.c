@@ -20,7 +20,7 @@
 #include "../plat_time.h"
 #include "disks_engine.h"
 
-enum { TARGETS = 8, LINE = 1 << 20, PARTS = 128, PLACES = 128 };
+enum { TARGETS = 8, LINE = 1 << 20, PARTS = 128, PLACES = 128, ITEMS = 8 };
 
 /* The members of an `expect`, from the program, after a comparison with the identity that this process read. */
 typedef struct Seen { WdId id; char serial[128], layout[80]; } Seen;
@@ -356,6 +356,28 @@ static bool place(const JsonNode *o, Plan *p, WdErr *e) {
     return true;
 }
 
+/* The ISO files of a stick with several systems. Each path is full, and no path is cut. */
+static bool items_json(const JsonNode *l, WdBuf *b, WdErr *e) {
+    static const char *const known[] = { "file", "sha256", "persist" };
+    if (!l || l->type != JSON_ARRAY || l->count < 1 || l->count > ITEMS) return wd_fail(e, "protocol", "The request has no ISO files, or too many.");
+    wd_put(b, "[");
+    for (const JsonNode *x = l->child; x; x = x->next) {
+        if (x->type != JSON_OBJECT || !only(x, known, 3, e)) return wd_fail(e, "protocol", "The request isn't valid.");
+        if (!full_path(json_get_str(x, "file"))) return wd_fail(e, "protocol", "The file needs a full path.");
+        wd_put(b, x == l->child ? "{\"file\":" : ",{\"file\":");
+        wd_str(b, json_get_str(x, "file"), 32768);
+        for (int i = 1; i < 3; i++) {
+            const JsonNode *v = json_get(x, known[i]);
+            if (!v) continue;
+            wd_put(b, ",\"%s\":", known[i]);
+            if ((i == 1 ? v->type != JSON_STRING && v->type != JSON_NULL : v->type != JSON_NUMBER) || !copy_json(b, v, 0)) return wd_fail(e, "protocol", "The request isn't valid.");
+        }
+        wd_put(b, "}");
+    }
+    wd_put(b, "]");
+    return true;
+}
+
 /* A change without a source: `edit`, `serial`, `logical`, `clear`, `layout`, `format_fat32`, the erases, the start media and the repairs. 0: another operation. -1: *e. */
 static int parse_change(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
     static const struct { const char *op; bool part; const char *known[12]; int n; } all[] = {
@@ -370,10 +392,11 @@ static int parse_change(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
         { "fat_repair", true, { "op", "targets", "number", "start", "undo" }, 5 }, { "ext4_super", true, { "op", "targets", "number", "start", "undo" }, 5 },
         { "undo", false, { "op", "targets", "file" }, 3 }, { "logical", true, { "op", "targets", "number", "start", "to" }, 5 },
         { "to_basic", false, { "op", "targets", "style", "undo" }, 4 },
+        { "media_multi", false, { "op", "targets", "items" }, 3 }, { "win_usb", false, { "op", "targets", "file", "index" }, 4 },
     };
     const char *op = json_get_str(a, "op");
     const JsonNode *t = json_get(a, "targets");
-    const int count = (int)(sizeof all / sizeof *all), fixes = 12, back = 19, basic = 21;      /* from `fixes` to `back`: repairs of a disk */
+    const int count = (int)(sizeof all / sizeof *all), fixes = 12, back = 19, basic = 21, multi = 22, usb = 23;      /* from `fixes` to `back`: repairs of a disk */
     int k = 0;
     while (k < count && (!op || strcmp(op, all[k].op))) k++;
     if (k == count) return 0;
@@ -384,13 +407,14 @@ static int parse_change(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
     p->rest = k == back || k == basic;
     p->dynamic = k == basic;
     bool part = all[k].part || key || (erase && what && !strcmp(what, "partition"));
-    if (!t || t->type != JSON_ARRAY || t->count < 1 || t->count > (part || k >= fixes || (erase && what && strcmp(what, "disk")) ? 1 : TARGETS)) { wd_fail(e, "protocol", "The request has no targets, or too many."); return -1; }
+    if (!t || t->type != JSON_ARRAY || t->count < 1 || t->count > (part || (k >= fixes && k != multi) || (erase && what && strcmp(what, "disk")) ? 1 : TARGETS)) { wd_fail(e, "protocol", "The request has no targets, or too many."); return -1; }
     for (const JsonNode *x = t->child; x; x = x->next) if (!ref_ok(x, &p->target_ref[p->n++], e)) return -1;
     p->image = p->change = true;
     p->one_part = part || (erase && what && !strcmp(what, "gaps")) || fix;      /* the disk keeps its other partitions */
     if (erase && !part && (json_get(a, "number") || json_get(a, "start"))) { wd_fail(e, "protocol", "Only the erase of a partition has a number."); return -1; }
     if (fix && !full_path(json_get_str(a, "undo"))) { wd_fail(e, "protocol", "The file for the old sectors needs a full path."); return -1; }
-    if (((k > 6 && k < fixes) || k == back) && !full_path(json_get_str(a, "file"))) { wd_fail(e, "protocol", "The file needs a full path."); return -1; }
+    if (((k > 6 && k < fixes) || k == back || k == usb) && !full_path(json_get_str(a, "file"))) { wd_fail(e, "protocol", "The file needs a full path."); return -1; }
+    if (k == multi && !json_get(a, "items")) { wd_fail(e, "protocol", "The request has no ISO files, or too many."); return -1; }
     p->volume = part && k != 0 && !erase && k < fixes;            /* an erase removes the data of any partition, but not on the disk of Windows */
     if (k == 0) {
         const JsonNode *l = json_get(a, "edits");
@@ -402,6 +426,7 @@ static int parse_change(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
         if (!x) continue;
         wd_put(rest, ",\"%s\":", all[k].known[i]);
         if (!strcmp(all[k].known[i], "from_table")) { if (!table_text(json_str(x), rest, e)) return -1; }
+        else if (k == multi) { if (!items_json(x, rest, e)) return -1; }
         else if (!strcmp(all[k].known[i], "file") || !strcmp(all[k].known[i], "undo")) wd_str(rest, json_str(x), 32768);
         else if (!strcmp(all[k].known[i], "unattend") && json_str(x)) wd_str(rest, json_str(x), 49152);
         else if (!copy_json(rest, x, 0)) { wd_fail(e, "protocol", "The request isn't valid."); return -1; }

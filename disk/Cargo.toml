@@ -21,7 +21,7 @@ required-features = ["write"]
 
 [features]
 # All code that writes to a disk. ConquerorDisk is built without it.
-write = ["windows-sys/Win32_Security_Cryptography", "dep:chacha20"]
+write = ["windows-sys/Win32_Security_Cryptography", "windows-sys/Win32_System_LibraryLoader", "dep:chacha20"]
 # A build for tests: a usual file can stand for a disk, without administrator rights only.
 devtools = ["write"]
 

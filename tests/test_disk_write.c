@@ -765,8 +765,111 @@ TEST(edits) {
     write_ask_free(&a);
 }
 
+static JsonNode *json(const char *t) { JsonNode *o = json_parse(t, strlen(t)); CHECK(o != NULL); return o; }
+#define ISO(kind, name, files, rest) "{\"kind\":\"" kind "\",\"name\":\"" name "\",\"version\":\"13\",\"size\":3000000000,\"pack\":\"none\",\"by_files\":" files rest "}"
+#define STARTS "{\"uefi\":true,\"bios\":false,\"secure\":true,\"reasons\":[]}"
+
+TEST(several_systems) {
+    static WriteAsk a;
+    char why[300], out[300];
+    DiskInfo d = disk(3, 32 * GIB), e = disk(4, 32 * GIB), small = disk(5, 5 * GIB);
+    write_ask_init(&a, WRITE_STICKS);
+    WriteMulti *m = &a.multi;
+    CHECK(write_ask_wrong(&a, why, sizeof why) && multi_next(m) < 0);
+    CHECK(multi_add(m, "C:\\i\\w.iso") == 1 && multi_add(m, "/i/a \"b\".iso") == 1 && multi_add(m, "C:\\i\\w.iso") == 0 && multi_add(m, "/i/c.iso") == 1);
+    CHECK(multi_next(m) == 0 && multi_next(m) < 0);                             /* one read at a time */
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "reads the files"));
+    JsonNode *o = json(ISO("windows", "Windows 11", STARTS, ",\"persist\":null"));
+    multi_info(m, o);
+    json_free(o);
+    CHECK(m->item[0].windows && !m->item[0].keeps && !multi_item_no(m, 0));
+    CHECK_STR(m->item[0].name, "Windows 11 13");
+    CHECK(multi_next(m) == 1);
+    o = json(ISO("linux", "Debian 13", STARTS, ",\"persist\":\"live\""));
+    multi_remove(m, 1);                                                          /* the answer comes for a file that is gone */
+    multi_info(m, o);
+    CHECK(m->n == 2 && !m->item[1].known && m->at == 0 && !strcmp(m->item[1].file, "/i/c.iso"));
+    CHECK(multi_next(m) == 1);
+    multi_remove(m, 0);                                                          /* the file that is read moves in the list */
+    multi_info(m, o);
+    json_free(o);
+    CHECK(m->n == 1 && m->item[0].known && m->item[0].keeps && multi_next(m) < 0);
+    CHECK_STR(m->item[0].name, "Debian 13");
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "stick"));
+    write_target(&a, &d, true);
+    write_target(&a, &e, true);
+    CHECK(a.n_targets == 2 && !write_ask_wrong(&a, why, sizeof why));
+    m->item[0].keep_gb = 4;
+    CHECK(multi_add(m, "/i/a \"b\".iso") == 1 && multi_next(m) == 1);
+    o = json(ISO("linux", "Tails", STARTS, ""));
+    multi_info(m, o);
+    json_free(o);
+    CHECK(!write_ask_wrong(&a, why, sizeof why) && json_has(&a, "{\"op\":\"media_multi\",\"targets\":[{"));
+    CHECK(json_has(&a, ",\"items\":[{\"file\":\"/i/c.iso\",\"persist\":4294967296},{\"file\":\"/i/a \\\"b\\\".iso\"}]}"));
+    write_target(&a, &small, true);
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "too small"));
+    write_target(&a, &small, false);
+
+    static const struct { const char *text, *why; } bad[] = {
+        { NULL, "can't read" }, { ISO("linux", "x", "null", ""), "isn't an ISO" }, { "{\"kind\":\"linux\",\"pack\":\"xz\",\"by_files\":" STARTS "}", "isn't an ISO" },
+        { ISO("linux", "x", "{\"uefi\":false,\"reasons\":[]}", ""), "UEFI" }, { "{\"other\":1}", "can't read" },
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        CHECK(multi_add(m, "/i/bad.iso") == 1 && multi_next(m) == 2);
+        o = bad[i].text ? json(bad[i].text) : NULL;
+        multi_info(m, o);
+        json_free(o);
+        CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "bad.iso") && strstr(why, bad[i].why));
+        multi_remove(m, 2);
+    }
+    o = json(ISO("windows", "Windows 11", STARTS, ""));
+    for (int i = 0; i < 2; i++) { CHECK(multi_add(m, i ? "/w2" : "/w1") == 1 && multi_next(m) == 2 + i); multi_info(m, o); }
+    json_free(o);
+    CHECK(!multi_item_no(m, 2) && strstr(multi_item_no(m, 3), "only one Windows") && write_ask_wrong(&a, why, sizeof why));
+    for (int i = m->n; i < MULTI_MOST; i++) { char f[20]; snprintf(f, sizeof f, "/n%d", i); CHECK(multi_add(m, f) == 1); }
+    CHECK(multi_add(m, "/more") == -1);
+
+    WriteEnd end = { .good = 1, .checked = true };
+    write_end_text(&end, &a, out, sizeof out);
+    CHECK(strstr(out, "choose a system"));
+    end = (WriteEnd){ .failed = 1 };
+    snprintf(end.why, sizeof end.why, "No.");
+    write_end_text(&end, &a, out, sizeof out);
+    CHECK_STR(out, "No.");
+    write_ask_free(&a);
+}
+
+TEST(usb_windows) {
+    static WriteAsk a;
+    char why[300], out[300];
+    DiskInfo d = disk(3, 64 * GIB), e = disk(4, 64 * GIB), small = disk(5, 16 * GIB);
+    write_ask_init(&a, WRITE_USB_WINDOWS);
+    CHECK(write_ask_wrong(&a, why, sizeof why));
+    snprintf(a.file, sizeof a.file, "C:\\i\\w.iso");
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "reads the file"));
+    usbwin_info(&a.usb, NULL);
+    CHECK(a.usb.known && write_ask_wrong(&a, why, sizeof why) && strstr(why, "no Windows"));
+    JsonNode *o = json("{\"kind\":\"windows\",\"editions\":[{\"index\":1,\"name\":\"Windows 11 Home\",\"size\":1},{\"index\":0,\"name\":\"No\"},{\"index\":6,\"name\":\"Windows 11 Pro\",\"size\":18000000000},{\"index\":7,\"name\":\"Windows 11 Pro N\"}]}");
+    usbwin_info(&a.usb, o);
+    json_free(o);
+    CHECK(a.usb.n == 3 && a.usb.windows && a.usb.edition[a.usb.on].index == 6);
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "USB disk"));
+    write_target(&a, &small, true);
+    CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "too small"));
+    write_target(&a, &e, true);
+    write_target(&a, &d, true);
+    CHECK(a.n_targets == 1 && a.target[0]->number == 3 && !write_ask_wrong(&a, why, sizeof why));      /* only one disk */
+    CHECK(json_has(&a, "{\"op\":\"win_usb\",\"targets\":[{") && json_has(&a, ",\"file\":\"C:\\\\i\\\\w.iso\",\"index\":6}"));
+    WriteEnd end = { .good = 1 };
+    write_end_text(&end, &a, out, sizeof out);
+    CHECK(strstr(out, "Windows is on the disk"));
+    write_ask_free(&a);
+}
+
 int main(void) {
     RUN(edits);
+    RUN(several_systems);
+    RUN(usb_windows);
     RUN(erases);
     RUN(repairs);
     RUN(media);

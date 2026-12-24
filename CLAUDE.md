@@ -156,6 +156,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   `:disks move|split|merge|cluster|convertfs|convert` change partitions and keep their files, and `:disks repair` corrects a file system.
   A list of planned changes runs more than one change of a disk after one confirmation.
   Erase (`:disks erase`) writes over a disk, a partition or free space, checks it and saves a certificate. `:disks erasefiles` and `:disks erasefree` overwrite files and the free space of a drive. Start stick (`:disks stick`) makes a stick for Windows, Linux or a Raspberry Pi from an ISO file or an image.
+  One stick can start several systems from ISO files and keep the changes of Ubuntu and Debian (`:disks multistick`), and Windows can go on a USB disk (`:disks winusb`, Windows).
   Rescue (`:disks rescue`) copies all that a damaged disk can still read into an image. Recover files (`:disks recover`) finds deleted and lost files and lost partitions, and copies the files to another disk.
   On Linux, Encryption (`:disks encrypt`) unlocks and locks LUKS and BitLocker drives and changes a LUKS password, and Format can encrypt a drive with a password (LUKS2).
   Storage pools (`:disks spaces`, Windows) shows and changes the pools of Storage Spaces, Network disks (`:disks iscsi`) connects a disk of a server or a NAS, and `:disks basic` (Windows) changes a dynamic disk to a basic one with its files.
@@ -369,6 +370,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `disk_found.c`, `disk_found.h` | The model of the recovery: the list of found files (filter, order, marks), lost partitions, the request and the end of a rescue (`tests/test_disk_found.c`) |
 | `pc_start.c`, `pc_start.h`, `ui_disks_start.c` | "How this PC starts": the start entries of UEFI (order, start once, on and off, name, add, remove, restore) and new start files for a Windows (`tests/test_pc_start.c`), and its sheet |
 | `ui_disks_bootmenu.c`, `disk/src/write/rescue_menu.rs` | "Rescue system on this PC" (`:disks rescuemenu`): the system of a rescue stick on the partition CQRESCUE, its start entry and the removal (`disk/tests/write_rescue_menu.rs`) |
+| `disk_multi.c`, `disk_multi.h`, `ui_disks_multi.c` | A stick with several systems (`:disks multistick`) and Windows on a USB disk (`:disks winusb`): the model (`tests/test_disk_write.c`) and what the user chooses. The sheet and its steps are in `ui_clone.c` |
+| `disk/src/write/multi.rs`, `win_usb.rs`, `win_usb_sys.rs`, `disk/src/media/grub.rs` | The writes for both (`disk/tests/write_multi.rs`, `write_win_usb.rs`), and the reader of a signed GRUB and shim |
 | `disk_newpc.c`, `disk_newpc.h`, `ui_disks_newpc.c` | "Windows for a new PC" (`:disks newpc`): the standard disk drivers of a restored Windows start on other hardware (`tests/test_disk_newpc.c`), and its sheet |
 | `disk/src/hive.rs`, `disk/src/write/newpc.rs` | A strict reader and editor of a registry hive, and the change of the Windows for other hardware (`disk/tests/newpc.rs`) |
 | `wipe.c`, `wipe.h`, `ui_disks_wipe.c` | The erase of files and of free space (`ConquerorDisk copy`): the request, the plan, the end (`tests/test_wipe.c`), and its sheet |
