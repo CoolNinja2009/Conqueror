@@ -1,0 +1,57 @@
+Wait for the lock, and try again, before a format in the middle of a file job.
+
+diff --git a/src/main.rs b/src/main.rs
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -122,6 +122,19 @@
+         return Err("the volume of the partition changed since the plan; nothing was written".into());
+     }
+     Ok(())
++}
++
++/// The format in the middle of a file job. FormatEx tries its own lock one time only, and a program that
++/// looks at the volume at that moment would stop the job half way: wait until the volume is free, and try again.
++#[allow(clippy::too_many_arguments)]
++fn format_in_job(disk: u32, start: u64, length: u64, root: &str, fs: &str, label: &str, removable: bool, cluster: u32) -> Result<(), String> {
++    prove_volume(disk, start, root)?;
++    Disk::open(disk, true)?.try_lock(start, length)?;
++    fmt::with_tries(
++        true,
++        || prove_volume(disk, start, root),
++        || fmt::format(&fmt_root(root), fs, (!label.is_empty()).then_some(label), true, removable, cluster, fmt_progress()),
++    )
+ }
+ 
+ struct FileJournal<'a>(&'a Path);
+@@ -2437,8 +2450,7 @@
+         // a crash between the entry and the format leaves a RAW volume: format it now.
+         // Nothing has moved yet at this point (moves start only after this step is done).
+         if win::volume_info(&dev).map(|(_, fs)| fs) != Some("NTFS".to_string()) {
+-            prove_volume(self.disk, start, &dev)?;
+-            fmt::format(&fmt_root(&dev), "NTFS", (!label.is_empty()).then_some(label), true, false, 0, fmt_progress())?;
++            format_in_job(self.disk, start, len, &dev, "NTFS", label, false, 0)?;
+             if !json::enabled() {
+                 eprintln!();
+             }
+@@ -3005,8 +3017,8 @@
+     }
+     fn format(&mut self, part: &guid::Guid, cluster: u64, label: &str) -> Result<(), String> {
+         let root = self.root(part)?;
+-        prove_volume(self.disk, self.layout()?.find_id(part).ok_or("partition gone")?.start, &root)?;
+-        fmt::format(&fmt_root(&root), "NTFS", (!label.is_empty()).then_some(label), true, self.removable, cluster as u32, fmt_progress())?;
++        let (start, length) = self.layout()?.find_id(part).map(|p| (p.start, p.length)).ok_or("partition gone")?;
++        format_in_job(self.disk, start, length, &root, "NTFS", label, self.removable, cluster as u32)?;
+         if !json::enabled() {
+             eprintln!();
+         }
+@@ -9810,8 +9822,8 @@
+     }
+     fn format(&mut self, part: &guid::Guid, label: &str) -> Result<(), String> {
+         let root = self.root(part)?;
+-        prove_volume(self.disk, self.layout()?.find_id(part).ok_or("partition gone")?.start, &root)?;
+-        fmt::format(&fmt_root(&root), "FAT32", (!label.is_empty()).then_some(label), true, self.removable, 0, fmt_progress())?;
++        let (start, length) = self.layout()?.find_id(part).map(|p| (p.start, p.length)).ok_or("partition gone")?;
++        format_in_job(self.disk, start, length, &root, "FAT32", label, self.removable, 0)?;
+         if !json::enabled() {
+             eprintln!();
+         }

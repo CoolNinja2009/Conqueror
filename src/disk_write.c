@@ -143,6 +143,7 @@ const char *write_fix_no(WriteFix what, const DiskInfo *d, const DiskPartInfo *p
     const char *fs = p ? p->fs : "";
     bool raw = !fs[0] || is_fs(fs, "RAW");               /* the damage can be the reason why nobody knows the file system */
     if (what == FIX_BACK) return NULL;
+    if (what == FIX_BASIC) return !disk_is_dynamic(d) ? "Only for dynamic disks" : !d->offline ? "Take the disk offline first, in Windows Disk Management" : NULL;
     if (what == FIX_GPT) return d->style == DISK_MBR ? "This disk has an MBR table" : NULL;
     if (what == FIX_MBR_CODE) return d->style != DISK_MBR ? "Only for MBR disks" : NULL;
     if (what == FIX_TABLE_ADD) return NULL;
@@ -156,7 +157,13 @@ const char *write_fix_no(WriteFix what, const DiskInfo *d, const DiskPartInfo *p
 void write_ask_fix(WriteAsk *a, WriteFix what, const DiskInfo *d, int part) {
     write_ask_edit(a, WRITE_FIX, d, write_fix_part(what) ? part : 0);
     a->fix.what = what;
-    if (!a->n_targets) write_target(a, d, true);        /* a disk whose table is gone can be a target only for some repairs */
+    const uint64_t place = a->place, room = a->room;
+    const int into = a->into;
+    targets_free(a);                                    /* the rules for a target are different for each repair */
+    write_target(a, d, true);                           /* a disk whose table is gone can be a target only for some repairs */
+    a->place = place;
+    a->room = room;
+    a->into = into;
 }
 void write_ask_lost(WriteAsk *a, const DiskInfo *d, uint64_t start, uint64_t length, const char *fs, const char *label) {
     write_ask_fix(a, FIX_TABLE_ADD, d, 0);
@@ -367,10 +374,14 @@ const char *write_target_no(const WriteAsk *a, const DiskInfo *d) {
     if (same_disk(a->disk, d) && !one_part(a)) return "This is the source";
     if (a->op == WRITE_COMPARE) return NULL;
     if (d->system) return "This PC runs from it";
-    if (d->read_only || d->offline) return "Read-only";
+    const bool rest = a->op == WRITE_FIX && (a->fix.what == FIX_BASIC || a->fix.what == FIX_BACK);      /* no volume of the disk is in use when it is offline */
+    if (d->read_only || (d->offline && !rest)) return "Read-only";
     if (d->health.level == DISK_HEALTH_FAILING) return "It's failing";
     if (!d->serial[0] && !d->guid[0]) return "It has no serial number";
-    if (disk_can(d, NULL, DISK_OP_SETUP) != DISK_CAN) return "Conqueror can't write to it";
+    DiskInfo now = *d;                                       /* the rules for all other values of the disk stay */
+    if (rest) now.offline = false;
+    if (rest && a->fix.what == FIX_BASIC) { if (!disk_is_dynamic(d)) return "It isn't a dynamic disk"; now.style = DISK_MBR; }
+    if (disk_can(&now, NULL, DISK_OP_SETUP) != DISK_CAN) return "Conqueror can't write to it";
     if (a->sector && d->sector != a->sector) {                    /* the writer makes a new table for the other sectors, but not one with logical partitions */
         bool can = has_layout(a) && a->n && a->style != DISK_BLANK && !write_fixed(a) && (d->sector == 512 || d->sector == 4096) && (a->sector == 512 || a->sector == 4096);
         if (!can) return "Another sector size";
@@ -672,7 +683,7 @@ static void add_media(Buf *b, const WriteAsk *a) {
 static const char *op_word(const WriteAsk *a) {
     const WriteMedia *m = &a->media;
     if (a->op == WRITE_ERASE && a->erase.how >= ERASE_OWN) return "purge";
-    static const char *const fix[FIXES] = { "table_add", "gpt_repair", "mbr_code", "boot_repair", "boot_repair", "mft_mirror", "fat_repair", "ext4_super", "undo" };
+    static const char *const fix[FIXES] = { "table_add", "gpt_repair", "mbr_code", "boot_repair", "boot_repair", "mft_mirror", "fat_repair", "ext4_super", "undo", "to_basic" };
     if (a->op == WRITE_FIX) return fix[a->fix.what];
     if (a->op != WRITE_MEDIA) return write_op_word[a->op];
     return m->info.kind == MEDIA_WINDOWS ? "media_windows" : m->info.kind == MEDIA_PI ? "media_pi" : m->files ? "media_files" : m->info.kind == MEDIA_LINUX && m->keep_gb ? "media_linux" : "media_raw";
@@ -685,6 +696,7 @@ static void add_edit(Buf *b, const WriteAsk *a) {
         if (a->fix.what == FIX_TABLE_ADD) add(b, ",\"start\":%llu,\"length\":%llu", (unsigned long long)a->place, (unsigned long long)a->room);
         else if (write_fix_part(a->fix.what)) add(b, ",\"number\":%d,\"start\":%llu", a->into, (unsigned long long)a->place);
         if (a->fix.what == FIX_BOOT || a->fix.what == FIX_BOOT_NEW) add(b, ",\"from\":\"%s\"", a->fix.what == FIX_BOOT ? "backup" : "values");
+        if (a->fix.what == FIX_BASIC && a->fix.gpt) add(b, ",\"style\":\"gpt\"");
         if (a->fix.what == FIX_GPT && a->fix.keep) add(b, ",\"keep\":\"%s\"", a->fix.keep == 1 ? "main" : "backup");
         add_text(b, "undo", a->fix.undo);
         return;
@@ -988,7 +1000,8 @@ void write_end_text(const WriteEnd *e, const WriteAsk *a, char *out, size_t cap)
             return;
         }
         static const char *const fixed[FIXES] = { "The partition is back in the table.", "Both partition tables are good again.", "The disk has new start code.", "The drive has its boot sector back.",
-            "The drive has a new boot sector.", "The start of the file table is repaired.", "The file table is repaired.", "The drive has its superblock back.", "The old sectors are back." };
+            "The drive has a new boot sector.", "The start of the file table is repaired.", "The file table is repaired.", "The drive has its superblock back.", "The old sectors are back.",
+            "The disk is a basic disk now. Take it online in Windows Disk Management." };
         if (a->op == WRITE_FIX && e->good) { snprintf(out, cap, "%s", fixed[a->fix.what]); return; }
         if (e->failed && !e->good) snprintf(out, cap, "%s", e->why);
         else if (e->good > 1) snprintf(out, cap, "%d disks are ready.%s%s", e->good, e->failed ? " " : "", e->failed ? e->why : "");

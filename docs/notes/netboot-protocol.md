@@ -21,6 +21,7 @@ States of a PC: `start`, `notuefi`, `load`, `ask`, `ok`, `image`.
 
 - The server is off until the user starts it. It stops with "Stop the server", with Close, and when Conqueror ends.
 - An address is usable when Windows calls its network private or domain, and the address is private or link-local.
+- The server looks at its network each 5 seconds. When the network is not private any more, or the address is gone, it stops.
 - Each socket is bound to that address. A sender must be in its subnet (a PC without an address sends from 0.0.0.0).
 - Proxy DHCP gives no address, mask, router or name server. It answers only option 60 `PXEClient` (UEFI x64, types 7 and 9) and
   `HTTPClient` (type 16). It does not answer a relayed request.
@@ -52,7 +53,8 @@ The hash finds a damaged transfer. It does not protect against a person who can 
 4. `GET /t/<token>/` lists the image, and `GET /t/<token>/<name>` gives it, with ranges. Only the address that asked gets it.
 5. `rescue-netimage` mounts it with `httpdirfs`. The user restores it with the usual restore sheet. Nothing writes to a disk by itself.
 
-A new question of the same PC ends its old approval.
+A new question of the same PC ends its old approval. A DHCP packet changes the address of a PC in the list only before the PC asks for
+the image: such a packet has no proof of its sender.
 
 ## Words of the UI
 

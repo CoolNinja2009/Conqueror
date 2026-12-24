@@ -42,7 +42,7 @@ $script:id = 0
 # have the same size, because a virtual disk has no serial number. The order is the value of the case: with too little time, the last ones do not run.
 $plan = [ordered]@{
     system = @('d400'); read = @('d700'); layout = @('d3000'); erase = @('f260'); image = @('d2600', 'd3000'); clone = @('d1300', 'd1500', 'd1700', 'd900')
-    mbrgpt = @('d1200', 'd1300', 'd1400'); repair = @('f300'); engine = @('d3000', 'd2300'); mbr = @('f400'); recover = @('f500'); care = @('d700'); sector = @('d700', 'k900')
+    mbrgpt = @('d1200', 'd1300', 'd1400'); repair = @('f300'); engine = @('d5000', 'd2300'); mbr = @('f400'); recover = @('f500'); care = @('d700'); sector = @('d700', 'k900')
     wipe = @('f320'); fat32big = @('d204800'); bitlocker = @('d800'); dynamic = @('d600'); pool = @('d3100', 'd3200', 'd3300')
 }
 $limit = 6                                                       # minutes for one case
@@ -334,8 +334,12 @@ function Test-Repair([string]$what, $t, $values) {
     foreach ($k in $values.Keys) { if ($k -ne 'op') { $v[$k] = $values[$k] } }
     $e = Invoke-Write $op $null $t $v
     if (Test-Code $e 'identity') { Add-Note $what 'The disk has no identity with this damage, so the helper refused it. The writer works alone here.'; return Test-Direct $what $t $values }
-    Test-That $what ($e.event -eq 'done') $(if ($e.event -eq 'done') { "$($e.seconds) s" } else { Get-Text $e })
-    $e.event -eq 'done'
+    # Windows can repair a damage itself when it mounts the disk: then there is nothing to repair, and the caller tests the bytes
+    $good = $e.event -eq 'done' -and $e.can_apply -eq $false -and @($e.plan.checks | Where-Object { $_.id -eq 'good' }).Count
+    if ($good) { Add-Note $what 'Windows repaired this before Conqueror could.'; return $true }
+    $ok = $e.event -eq 'done' -and [bool]$e.result
+    Test-That $what $ok $(if ($ok) { "$($e.seconds) s" } else { Get-Text $e })
+    $ok
 }
 
 # ---- disks and files -----------------------------------------------------------------------------------------------------------------
@@ -757,10 +761,10 @@ function Test-Sectors($t) {
     if ($q.Count -eq 1) { $files = New-Files (Get-Root $y $q[0]) 10; Test-Files 'it takes files' (Get-Root $y $q[0]) $files; Test-Volumes 'the FAT32 of 4096 bytes' $y }
 }
 
-# The operations of partmove. The layout: A, a gap of 200 MB, B.
+# The operations of partmove. The layout: A, a gap of 200 MB, B. A split gives the new partition 1 GB or more.
 function Test-Engine($t) {
     $x, $y = $t
-    New-Disk $x @(@{ at = 1; mb = 1000; fs = 'NTFS'; label = 'A'; letter = 'auto' }, @{ at = 1201; mb = 700; fs = 'NTFS'; label = 'B'; letter = 'auto' })
+    New-Disk $x @(@{ at = 1; mb = 2600; fs = 'NTFS'; label = 'A'; letter = 'auto' }, @{ at = 2801; mb = 700; fs = 'NTFS'; label = 'B'; letter = 'auto' })
     New-Disk $y @(, @{ at = 1; mb = 2000; fs = 'NTFS'; label = 'Stage'; letter = 'auto' })
     $p = @(Get-Data $x)
     $a = $p[0].Offset
@@ -769,8 +773,8 @@ function Test-Engine($t) {
     $b = New-Files (Get-Root $x $p[1]) 40
     $stage = "$(Get-Letter $y @(Get-Data $y)[0]):\Stage"
     [void][IO.Directory]::CreateDirectory("$(Get-Root $y @(Get-Data $y)[0])Stage")
-    if (Test-Op 'move a partition to the left' $x 'move' $p[1] @{ offset = 1001 * $MiB }) {
-        $q = Get-At $x (1001 * $MiB)
+    if (Test-Op 'move a partition to the left' $x 'move' $p[1] @{ offset = 2601 * $MiB }) {
+        $q = Get-At $x (2601 * $MiB)
         Test-That 'the partition is at its new place' ($null -ne $q)
         if ($q) { Test-Files 'the moved partition has its files' (Get-Root $x $q) $b }
     }
@@ -842,7 +846,8 @@ function Test-Repairs($t) {
         Test-Files 'the files are correct after the repair of the table' (Get-Root $x $p[0]) $files
         if (Test-Repair 'the undo of the repair' $x ([ordered]@{ op = 'undo'; file = "$Run\gpt.undo" })) {
             Invoke-Detached $x { $script:now = [CqFile]::Read($x.file, 512, 512) }
-            Test-That 'the damaged header is back' (& $same $script:now $zero)
+            # Windows repairs the header itself when the disk comes back
+            Test-That 'the damaged header is back, or Windows repaired it' ((& $same $script:now $zero) -or (& $same $script:now $script:old))
             [void](Test-Repair 'the repair again' $x ([ordered]@{ op = 'gpt_repair'; keep = 'backup'; undo = "$Run\gpt2.undo" }))
         }
         Invoke-Detached $x { $script:now = [CqFile]::Read($x.file, 512, 512) }
@@ -855,21 +860,23 @@ function Test-Repairs($t) {
     Test-That 'the boot sector has its old bytes' ($DryRun -or (& $same $script:now $script:old))
     Test-Files 'the files are correct after the repair of the boot sector' (Get-Root $x $p[0]) $files
 
-    $script:mirror = 0
+    # the first record of the MFT. The mirror is the source of the repair.
+    $script:mft = 0
     Invoke-Detached $x {
         $b = [CqFile]::Read($x.file, $n, 512)
-        $script:mirror = $n + [BitConverter]::ToInt64($b, 0x38) * $b[13] * [BitConverter]::ToUInt16($b, 11)
-        if (-not $DryRun) { [CqFile]::Write($x.file, $script:mirror, $zero) }
+        $script:mft = $n + [BitConverter]::ToInt64($b, 0x30) * $b[13] * [BitConverter]::ToUInt16($b, 11)
+        if (-not $DryRun) { [CqFile]::Write($x.file, $script:mft, $zero) }
     }
-    [void](Test-Repair 'the repair of the MFT mirror' $x ([ordered]@{ op = 'mft_mirror'; number = [int]$p[0].PartitionNumber; start = [uint64]$n; undo = "$Run\mft.undo" }))
-    Invoke-Detached $x { $script:now = [CqFile]::Read($x.file, $script:mirror, 4) }
-    Test-That 'the mirror has a record again' ($DryRun -or [Text.Encoding]::ASCII.GetString($script:now) -eq 'FILE')
-    Test-Files 'the files are correct after the repair of the mirror' (Get-Root $x $p[0]) $files
+    [void](Test-Repair 'the repair of the MFT from its mirror' $x ([ordered]@{ op = 'mft_mirror'; number = [int]$p[0].PartitionNumber; start = [uint64]$n; undo = "$Run\mft.undo" }))
+    Invoke-Detached $x { $script:now = [CqFile]::Read($x.file, $script:mft, 512) }
+    Test-That 'the MFT has its first record again' ($DryRun -or [Text.Encoding]::ASCII.GetString($script:now, 0, 4) -eq 'FILE')
+    Test-Files 'the files are correct after the repair of the MFT' (Get-Root $x $p[0]) $files
 
     $script:at = 0
     Invoke-Detached $x {
         $b = [CqFile]::Read($x.file, $f, 512)
-        $script:at = $f + [BitConverter]::ToUInt16($b, 14) * [BitConverter]::ToUInt16($b, 11)      # the first FAT, after the reserved sectors
+        # The second sector of the first FAT, after the reserved sectors. A mount of Windows writes the first sector of the first FAT to both FATs.
+        $script:at = $f + (1 + [BitConverter]::ToUInt16($b, 14)) * [BitConverter]::ToUInt16($b, 11)
         $script:old = [CqFile]::Read($x.file, $script:at, 512)
         if (-not $DryRun) { [CqFile]::Write($x.file, $script:at, $zero) }
     }
@@ -922,6 +929,7 @@ function Test-Mbr($t) {
     [void](Test-Direct 'clear: no table' $x ([ordered]@{ op = 'clear'; style = 'none' }))
 }
 
+# The requests of the recovery have the partition in args.
 function Test-Recovery($t) {
     $x = $t[0]
     New-Disk $x @(@{ at = 1; mb = 200; fs = 'NTFS'; label = 'Ntfs' }, @{ at = 201; mb = 200; fs = 'exFAT'; label = 'Exfat' })
@@ -941,19 +949,19 @@ function Test-Recovery($t) {
         $k++
         $list = $gone["$($q.Offset)"]
         $fs = (Get-Vol $q).FileSystem
-        $r = Test-Read "${fs}: the search finds deleted files" 'find_files' $x $q @{ how = 'deleted' } { param($r) $r.count -ge $list.Count }
+        $r = Test-Read "${fs}: the search finds deleted files" 'find_files' $x $null ([ordered]@{ part = (Get-ReadPart $q); how = 'deleted' }) { param($r) $r.count -ge $list.Count }
         if ($r.trim) { Add-Note "$fs recovery" 'Windows cleared the space of the deleted files (TRIM).' }
         $all = @($r.rows | ForEach-Object { $_.files })
         $mine = @(foreach ($name in $list.Keys) { $leaf = [IO.Path]::GetFileName($name); @($all | Where-Object { $_.name -eq $leaf -and $_.size -gt 0 })[0] }) | Where-Object { $_ }
         Test-That "${fs}: the deleted files have their names" (@($mine).Count -eq $list.Count) "$(@($all | ForEach-Object { "$($_.path)/$($_.name) $($_.state)" }) -join ', ')"
         if (-not @($mine).Count) { continue }
         [void][IO.Directory]::CreateDirectory("$Run\found$k")
-        [void](Test-Read "${fs}: the copies of the deleted files" 'recover_files' $x $q ([ordered]@{ items = @($mine | ForEach-Object { [string]$_.id }); to = "$Run\found$k"; keep_folders = $true; hashes = $false }) { param($r) $r.files -ge 1 -and $r.bad -eq 0 })
+        [void](Test-Read "${fs}: the copies of the deleted files" 'recover_files' $x $null ([ordered]@{ part = (Get-ReadPart $q); items = @($mine | ForEach-Object { [string]$_.id }); to = "$Run\found$k"; keep_folders = $true; hashes = $false }) { param($r) $r.files -ge 1 -and $r.bad -eq 0 })
         $have = @{}
         foreach ($f in [IO.Directory]::GetFiles("$Run\found$k", '*', 'AllDirectories')) { $have[[CqFile]::Hash($f)] = 1 }
         $bad = @($list.Keys | Where-Object { -not $have[$list[$_]] })
         Test-That "${fs}: the copies have the old bytes" ($bad.Count -eq 0) $(if ($bad.Count) { "different: $($bad -join ', ')" } else { "$($list.Count) files" })
-        $r = Invoke-Read 'recover_files' (Get-DiskRef (Get-Target $x)) (Get-ReadPart $q) ([ordered]@{ items = @([string]@($mine)[0].id); to = (Get-Root $x $q); keep_folders = $false; hashes = $false })
+        $r = Invoke-Read 'recover_files' (Get-DiskRef (Get-Target $x)) $null ([ordered]@{ part = (Get-ReadPart $q); items = @([string]@($mine)[0].id); to = (Get-Root $x $q); keep_folders = $false; hashes = $false })
         Test-That "${fs}: a copy to the same disk is refused" ($r.event -eq 'error') $r.code
     }
 }
@@ -1067,7 +1075,7 @@ function Test-BigFat($t) {
     Set-Attached $x $false; Set-Attached $x $true
     Test-Files 'the files are correct after a new attach' (Get-Root $x $p) $files
     [void](Test-Write 'a format of the same partition' 'format_fat32' $null $x ([ordered]@{ number = [int]$p.PartitionNumber; start = [uint64]$p.Offset; label = 'SECOND'; full = $false }))
-    Test-That 'the volume has its new name' ((Get-Vol $p).FileSystemLabel -eq 'SECOND')
+    Test-That 'the volume has its new name' ((Get-Vol (Get-At $x ([uint64]$p.Offset))).FileSystemLabel -eq 'SECOND')   # $p is from before the new attach
     Test-Volumes 'the large FAT32' $x
     Write-Line "the VHDX has $((Get-Item -LiteralPath $x.file).Length) bytes"
 }

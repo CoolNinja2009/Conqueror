@@ -359,6 +359,31 @@ TEST(repairs) {
     a.fix.keep = 2;
     CHECK(json_has(&a, ",\"keep\":\"backup\",\"undo\""));
 
+    /* a dynamic disk: only when it is offline, and only its table */
+    write_ask_fix(&a, FIX_BASIC, d, 0);
+    CHECK(!a.n_targets && write_fix_no(FIX_BASIC, d, NULL));
+    DiskInfo dyn = disk3;
+    DiskPartInfo one = part(1, 63 * 512, 90 * GIB, "", 0);
+    snprintf(one.type, sizeof one.type, "0x42");
+    dyn.parts = &one;
+    dyn.style = DISK_OTHER;
+    CHECK(disk_is_dynamic(&dyn) && !disk_is_dynamic(d) && write_fix_no(FIX_BASIC, &dyn, NULL));
+    dyn.offline = true;
+    CHECK(!write_fix_no(FIX_BASIC, &dyn, NULL));
+    write_ask_fix(&a, FIX_GPT, &dyn, 0);
+    CHECK(!a.n_targets);
+    write_ask_fix(&a, FIX_BASIC, &dyn, 0);
+    CHECK(a.n_targets == 1);
+    snprintf(a.fix.undo, sizeof a.fix.undo, "C:\\r.json");
+    CHECK(json_has(&a, "\"op\":\"to_basic\"") && json_has(&a, "],\"undo\":\"C:\\\\r.json\"}"));
+    a.fix.gpt = true;
+    CHECK(json_has(&a, "],\"style\":\"gpt\",\"undo\"") && !write_ask_wrong(&a, why, sizeof why));
+    dyn.read_only = true;
+    write_ask_fix(&a, FIX_BASIC, &dyn, 0);
+    CHECK(!a.n_targets);
+    snprintf(one.type, sizeof one.type, "e75caf8f-f680-4cee-afa3-b001e56efc2d");
+    CHECK(!disk_is_dynamic(&dyn));                                        /* Storage Spaces is another thing */
+
     write_ask_fix(&a, FIX_BOOT, d, 1);
     CHECK(write_one_part(&a) && a.into == 1 && a.place == d->parts[0].start && !a.fix.undo[0] && !a.fix.keep);
     snprintf(a.fix.undo, sizeof a.fix.undo, "C:\\r.json");

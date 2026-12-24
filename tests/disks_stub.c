@@ -89,7 +89,7 @@ int main(void) {
             else if (is("no_id")) out("{\"event\":\"warning\",\"message\":\"x\"}");
             else if (is("done_in_plan")) event("done", id, "\"seconds\":1");
             else if (is("long_line")) {
-                for (int i = 0; i < 70000; i++) putchar('x');
+                for (int i = 0; i < (1 << 20) + 5000; i++) putchar('x');
                 out("");
                 plan(id, op, OK_CHECKS, "true");
             } else if (is("plan_without_checks"))

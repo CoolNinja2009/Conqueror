@@ -31,9 +31,11 @@ typedef struct Plan {
     bool image, one_part;         /* the source is a file (an image or a saved table); the rest of the target stays */
     bool change;                  /* it has no source at all */
     bool start_files;             /* `win_start`: it writes only files, so the target can be the disk of Windows */
+    bool rest, dynamic;           /* the disk can be offline: `undo` and `to_basic`. dynamic: only a dynamic disk */
     bool volume;                  /* a change of the file system in a partition, not only of the table */
     struct { uint32_t number; uint64_t start; } places[PLACES]; int n_places;      /* the partitions that a change is for */
     bool compare;                 /* it writes nothing, so the target needs no lock */
+    bool snapshots, source_system;
     Seen source, target[TARGETS];
     WdDiskRef source_ref, target_ref[TARGETS];
     int n;
@@ -182,14 +184,14 @@ static bool identify(Seen *s, WdErr *e) {
         const JsonNode *all = json_get(o, "serials");
         char sign[16];
         snprintf(sign, sizeof sign, "%08x", s->id.signature);
-        const char *mine = s->id.style == DISK_GPT ? s->id.guid : s->id.style == DISK_MBR ? sign : "";
+        const char *mine = s->id.table == DISK_GPT ? s->id.guid : s->id.table == DISK_MBR ? sign : "";
         bool serial = !s->id.serial[0] && (!all || !all->count);
         for (const JsonNode *x = all ? all->child : NULL; x; x = x->next) if (json_str(x) && !strcmp(json_str(x), s->id.serial)) serial = true;
         if (!serial) why = "serial number";
         else if ((uint64_t)json_get_num(o, "size", 0) != s->id.size) why = "size";
         else if ((uint32_t)json_get_num(o, "sector", 0) != s->id.sector) why = "sector size";
         else if (!model || (s->id.model[0] && strcmp(model, s->id.model))) why = "model";
-        else if (!style || strcmp(style, style_word(s->id.style))) why = "partition style";
+        else if (!style || strcmp(style, style_word(s->id.table))) why = "partition style";
         else if (_stricmp(guid ? guid : "", mine)) why = "disk GUID";
         else if (!layout || strlen(layout) != 64) why = "layout";
         if (why) ok = wd_fail(e, "identity", "The disk writer sees another disk: the %s is different.", why);
@@ -208,10 +210,10 @@ static void expect(WdBuf *b, const Seen *s) {
     wd_put(b, ",\"model\":");
     wd_str(b, s->id.model, sizeof s->id.model);
     wd_put(b, ",\"size\":%llu,\"sector\":%u,\"guid\":", (unsigned long long)s->id.size, s->id.sector);
-    if (s->id.style == DISK_GPT) wd_str(b, s->id.guid, sizeof s->id.guid);
-    else if (s->id.style == DISK_MBR) wd_put(b, "\"%08x\"", s->id.signature);
+    if (s->id.table == DISK_GPT) wd_str(b, s->id.guid, sizeof s->id.guid);
+    else if (s->id.table == DISK_MBR) wd_put(b, "\"%08x\"", s->id.signature);
     else wd_put(b, "null");
-    wd_put(b, ",\"style\":\"%s\",\"layout\":\"%s\"}", style_word(s->id.style), s->layout);
+    wd_put(b, ",\"style\":\"%s\",\"layout\":\"%s\"}", style_word(s->id.table), s->layout);
 }
 
 /* Where Windows has each partition. It counts them without the empty entries of the table, so the program can have another number. */
@@ -229,6 +231,14 @@ static bool ref_ok(const JsonNode *o, WdDiskRef *r, WdErr *e) {
     return wd_fail(e, "protocol", "%s", why.code ? why.text : "A disk of the request isn't valid.");
 }
 
+/* The rules for a disk that gets a new table. For `undo` and `to_basic`, it can be offline: then no program uses its volumes. */
+static bool can_write(const DiskInfo *d, const Plan *p, WdErr *e) {
+    DiskInfo now = *d;
+    if (p->rest) now.offline = false;
+    if (p->dynamic) now.style = DISK_MBR;                      /* examine() saw that it is a dynamic disk */
+    return wd_can(disk_can(&now, NULL, DISK_OP_SETUP), e);
+}
+
 /* The rules for all disks of a plan, on what Windows says now. A plan and its apply both start with it. */
 static bool examine(Plan *p, WdErr *e) {
     uint32_t err = 0;
@@ -238,13 +248,16 @@ static bool examine(Plan *p, WdErr *e) {
     if (!l) return wd_fail(e, "engine", "The disks can't be read (Win32 error %u).", err);
     const DiskInfo *d = NULL;
     bool ok = p->image || wd_same_disk(l, &p->source_ref, &d, &p->source.id, e);
+    if (ok && !p->image) p->source_system = d->system;
     if (ok && !p->image && d->style == DISK_OTHER) ok = wd_fail(e, "unsupported", "Conqueror can't read the layout of this kind of disk.");
     for (int i = 0; ok && i < p->n; i++) {
         if (!wd_same_disk(l, &p->target_ref[i], &d, &p->target[i].id, e)) { ok = false; break; }
         if (d->system && !p->compare && !p->start_files) ok = wd_fail(e, "check", "The target has the running Windows.");
         else if (!p->target[i].id.serial[0] && !p->target[i].id.guid[0]) ok = wd_fail(e, "identity", "The target has no serial number and no GUID, so another disk can look the same.");
         else if (!p->image && p->target_ref[i].number == p->source_ref.number) ok = wd_fail(e, "check", "The target is the source.");
-        else ok = (p->compare || p->start_files || wd_can(disk_can(d, NULL, DISK_OP_SETUP), e)) && wd_no_twin(l, d, e) && wd_no_journal(&p->target[i].id, e);
+        else if (d->style == DISK_OTHER && (p->compare || p->start_files)) ok = wd_fail(e, "unsupported", "Conqueror can't read the layout of this kind of disk.");
+        else if (p->dynamic && !disk_is_dynamic(d)) ok = wd_fail(e, "unsupported", "This isn't a dynamic disk.");
+        else ok = (p->compare || p->start_files || can_write(d, p, e)) && wd_no_twin(l, d, e) && wd_no_journal(&p->target[i].id, e);
         for (int k = 0; ok && k < p->n_places; k++) {          /* what the user saw is what Windows has now */
             bool same = false;
             for (int j = 0; j < p->target[i].id.n; j++) same = same || (p->target[i].id.e[j].number == p->places[k].number && p->target[i].id.e[j].start == p->places[k].start);
@@ -356,17 +369,20 @@ static int parse_change(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
         { "boot_repair", true, { "op", "targets", "number", "start", "from", "undo" }, 6 }, { "mft_mirror", true, { "op", "targets", "number", "start", "undo" }, 5 },
         { "fat_repair", true, { "op", "targets", "number", "start", "undo" }, 5 }, { "ext4_super", true, { "op", "targets", "number", "start", "undo" }, 5 },
         { "undo", false, { "op", "targets", "file" }, 3 }, { "logical", true, { "op", "targets", "number", "start", "to" }, 5 },
+        { "to_basic", false, { "op", "targets", "style", "undo" }, 4 },
     };
     const char *op = json_get_str(a, "op");
     const JsonNode *t = json_get(a, "targets");
-    const int count = (int)(sizeof all / sizeof *all), fixes = 12, back = 19;      /* from `fixes` to `back`: repairs of a disk */
+    const int count = (int)(sizeof all / sizeof *all), fixes = 12, back = 19, basic = 21;      /* from `fixes` to `back`: repairs of a disk */
     int k = 0;
     while (k < count && (!op || strcmp(op, all[k].op))) k++;
     if (k == count) return 0;
     if (!only(a, all[k].known, all[k].n, e)) return -1;
     const char *what = json_get_str(a, "what"), *method = json_get_str(a, "method");
     bool erase = k == 5 || k == 6, key = k == 6 && method && (!strcmp(method, "bitlocker_key") || !strcmp(method, "luks_key"));
-    const bool fix = k >= fixes && k < back;
+    const bool fix = (k >= fixes && k < back) || k == basic;
+    p->rest = k == back || k == basic;
+    p->dynamic = k == basic;
     bool part = all[k].part || key || (erase && what && !strcmp(what, "partition"));
     if (!t || t->type != JSON_ARRAY || t->count < 1 || t->count > (part || k >= fixes || (erase && what && strcmp(what, "disk")) ? 1 : TARGETS)) { wd_fail(e, "protocol", "The request has no targets, or too many."); return -1; }
     for (const JsonNode *x = t->child; x; x = x->next) if (!ref_ok(x, &p->target_ref[p->n++], e)) return -1;
@@ -552,6 +568,38 @@ static void plan_free(Plan *p) {
     free(p);
 }
 
+/* A program that only watches a volume (a search program) loses it. A program with open files stops the job before the first write. */
+typedef struct Free { int disk; bool snapshots; WdErr e; } Free;
+static void release_one(void *user, const wchar_t *name) {
+    Free *f = user;
+    if (f->e.code) return;
+    wchar_t fs[32] = L"";
+    if (f->snapshots && (!GetVolumeInformationW(name, NULL, 0, NULL, NULL, NULL, fs, 32) || !wcscmp(fs, L"NTFS") || !wcscmp(fs, L"ReFS"))) return;      /* its snapshot must stay */
+    wchar_t v[80];
+    wcsncpy(v, name, 79);
+    v[79] = 0;
+    size_t n = wcslen(v);
+    if (n && v[n - 1] == L'\\') v[n - 1] = 0;
+    HANDLE h = CreateFileW(v, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD got = 0;
+    bool locked = h != INVALID_HANDLE_VALUE && DeviceIoControl(h, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, &got, NULL);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);          /* the program takes the lock again */
+    if (!locked) { WdErr e = { 0 }; if (!wd_release_volume(wd_volume_number(name), f->disk, &e)) f->e = e; }
+}
+
+static void release_source_one(void *user, const wchar_t *name) {
+    release_one(user, name);
+    ((Free *)user)->e = (WdErr) { 0 };                       /* the other volumes can still be free */
+}
+/* The source of a copy is locked too. The writer tells about a volume that stays in use, and a snapshot needs no lock. */
+static void release_source(const Plan *p) {
+    if (wd_fixture() || p->image || p->change || p->source_system) return;
+    const WdId *d = &p->source.id;
+    if (wd_reader_uses(d->number)) return;
+    Free f = { d->number, p->snapshots, { 0 } };
+    wd_each_volume(f.disk, release_source_one, &f);
+}
+
 /* ---- plan --------------------------------------------------------------------------------------------------------------------- */
 
 static bool make_plan(const Job *j, WdBuf *out, WdErr *e) {
@@ -579,7 +627,11 @@ static bool make_plan(const Job *j, WdBuf *out, WdErr *e) {
         wd_put(&line, "{\"v\":1,\"do\":\"plan\",%s}\n", body.s ? body.s : "");
         if (image.bad || volumes.bad || rest.bad || body.bad || line.bad) ok = wd_fail(e, "engine", "Not enough memory.");
     }
-    if (ok) ok = run_last(line.s, &l, e);
+    if (ok) {
+        p->snapshots = volumes.n != 0;
+        release_source(p);
+        ok = run_last(line.s, &l, e);
+    }
     if (ok) {
         o = json_parse(l.line, strlen(l.line));
         const char *h = json_get_str(o, "plan");
@@ -625,23 +677,6 @@ static bool relay(void *user, char *line, const JsonNode *o) {
     } else return keep_last(&r->last, line, o);
     if (b.s) W.emit(&b);
     return true;
-}
-
-/* A program that only watches a volume (a search program) loses it. A program with open files stops the job before the first write. */
-typedef struct Free { int disk; WdErr e; } Free;
-static void release_one(void *user, const wchar_t *name) {
-    Free *f = user;
-    if (f->e.code) return;
-    wchar_t v[80];
-    wcsncpy(v, name, 79);
-    v[79] = 0;
-    size_t n = wcslen(v);
-    if (n && v[n - 1] == L'\\') v[n - 1] = 0;
-    HANDLE h = CreateFileW(v, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-    DWORD got = 0;
-    bool locked = h != INVALID_HANDLE_VALUE && DeviceIoControl(h, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, &got, NULL);
-    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);          /* the program takes the lock again */
-    if (!locked) { WdErr e = { 0 }; if (!wd_release_volume(wd_volume_number(name), f->disk, &e)) f->e = e; }
 }
 
 /* An NTFS that came to a larger partition gets all of it. The copy is complete without this, so a failure is only a warning. */
@@ -695,11 +730,12 @@ static bool run_apply(const Job *j, WdBuf *out, WdErr *e) {
         if (wd_reader_uses(p->target[i].id.number)) ok = wd_fail(e, "busy", "A read of this disk is in work.");
         else if (!wd_fixture() && !p->one_part && !p->compare) {
             wd_wake_volumes(p->target[i].id.number);         /* a disk without a table can have an offline volume that stops each write */
-            Free f = { p->target[i].id.number, { 0 } };
+            Free f = { p->target[i].id.number, false, { 0 } };
             wd_each_volume(f.disk, release_one, &f);
             if (f.e.code) { *e = f.e; ok = false; }
         }
     }
+    if (ok) release_source(now);
     /* open until the end of the program: the number of each disk stays with it */
     for (int i = 0; ok && i < p->n; i++) { held[i] = wd_open(p->target[i].id.number, false, e); ok = held[i] != NULL; }
     if (ok && !p->image) { held[TARGETS] = wd_open(p->source.id.number, false, e); ok = held[TARGETS] != NULL; }

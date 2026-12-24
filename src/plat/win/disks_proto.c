@@ -347,6 +347,7 @@ bool wd_id_from(int number, uint64_t size, uint32_t sector, const uint8_t *desc,
     const size_t head = offsetof(DRIVE_LAYOUT_INFORMATION_EX, PartitionEntry);
     DRIVE_LAYOUT_INFORMATION_EX h;
     memcpy(&h, layout, head);                              /* win_disks_parse_layout examined the length */
+    out->table = d.style != DISK_OTHER ? d.style : h.PartitionStyle == PARTITION_STYLE_GPT ? DISK_GPT : h.PartitionStyle == PARTITION_STYLE_MBR ? DISK_MBR : DISK_OTHER;
     if (h.PartitionStyle == PARTITION_STYLE_MBR) out->signature = h.Mbr.Signature;
     if (h.PartitionStyle == PARTITION_STYLE_RAW) return true;
     for (DWORD i = 0; i < h.PartitionCount; i++) {

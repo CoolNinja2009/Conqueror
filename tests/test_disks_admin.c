@@ -1628,6 +1628,8 @@ TEST(session_writer_change) {
     CHECK(has(ask(CHANGE("35", "boot_repair", T_USED, ",\"undo\":\"C:\\\\r.json\",\"from\":\"backup\""), 35), "\"code\":\"protocol\""));    /* which partition? */
     CHECK(has(ask(CHANGE("36", "boot_repair", T_USED, ",\"undo\":\"C:\\\\r.json\",\"from\":\"backup\",\"number\":1,\"start\":2097152"), 36), "\"code\":\"identity\""));
     CHECK(has(ask(CHANGE("37", "undo", T_USED, ""), 37), "\"code\":\"protocol\""));
+    CHECK(has(ask(CHANGE("43", "to_basic", T_USED, ",\"undo\":\"C:\\\\r.json\""), 43), "\"code\":\"unsupported\""));        /* a basic disk */
+    CHECK(has(ask(CHANGE("44", "to_basic", T_USED, ",\"style\":\"gpt\""), 44), "\"code\":\"protocol\""));
     /* a primary partition and a logical one: the start is necessary, and it needs no file for the old sectors */
     CHECK(has(ask(CHANGE("38", "logical", T_USED, ",\"number\":1,\"start\":1048576,\"to\":\"logical\""), 38), "\"can_apply\":true"));
     CHECK(has(text_file(L"writer.log"), "\"op\":\"logical\",\"targets\":[{") && has(text_file(L"writer.log"), "}],\"number\":1,\"start\":1048576,\"to\":\"logical\"}"));

@@ -1,7 +1,7 @@
 # Protocol of the disk engines, version 1
 
 The Disks view (docs/plans/m23-disk-manager.md) starts one session for each sheet that changes a disk. The two sides send JSON lines (UTF-8,
-one object in each line, 64 KiB or less). The view does not know which engine works. All sizes and offsets are bytes.
+one object in each line: a request has 64 KiB or less, an answer 1 MiB or less). The view does not know which engine works. All sizes and offsets are bytes.
 
 | System | The other side |
 |---|---|

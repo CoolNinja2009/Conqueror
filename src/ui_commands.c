@@ -611,15 +611,15 @@ static const CmdDef table[] = {
       "Looks for the start files of new (UEFI) and old (BIOS) PCs on a disk or a stick.", "", IC_PLAY, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_PCSTART, "disks", "pcstart", "How this PC starts",
       "Shows and changes the start entries of the PC (UEFI), and makes new start files for Windows.", "", IC_PLAY, 0, { { 0 } }, 0 },
-#ifdef _WIN32
-    { UC_DISKS_RESCUEMENU, "disks", "rescuemenu", "Rescue system on this PC",
-      "Puts the rescue system of a rescue stick into the start menu of this PC, or removes it.", "", IC_PLAY, 0, { { 0 } }, 0 },
-#endif
     { UC_DISKS_NETBOOT, "disks", "netboot", "Start PCs over the network",
       "Starts PCs on your network with the rescue system, and gives them a disk image.", "", IC_PLAY, 0, { { 0 } }, 0 },
 #if !defined(_WIN32) || defined(CONQUEROR_DEV_TOOLS)       /* only Linux has it. A build with sample data shows it for captures */
     { UC_DISKS_VOLUMES, "disks", "volumes", "RAID and volumes",
       "Shows and changes RAID, volume groups (LVM), Btrfs and ZFS drives, and drives in a folder.", "", IC_TILES, 0, { { 0 } }, 0 },
+#endif
+#ifdef _WIN32
+    { UC_DISKS_RESCUEMENU, "disks", "rescuemenu", "Rescue system on this PC",
+      "Puts the rescue system of a rescue stick into the start menu of this PC, or removes it.", "", IC_PLAY, 0, { { 0 } }, 0 },
 #endif
     { UC_DISKS_PROGRAMS, "disks", "programs", "Programs that use a disk",
       "Lists the programs with open files on a disk.", "", 0xE71D /* AllApps */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
@@ -709,6 +709,12 @@ static const CmdDef table[] = {
       "Copies all that a damaged disk can still read into an image.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_FIX, "disks", "fix", "Repair damage\xE2\x80\xA6",
       "Repairs a partition table, a boot sector or a file table from the copy on the same disk, and takes a repair back.", "", 0xE90F, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_BASIC, "disks", "basic", "Dynamic disk to basic disk",
+      "Makes a dynamic disk of Windows a basic disk. The files on its volumes stay.", "", IC_REFRESH, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_SPACES, "disks", "spaces", "Storage pools",
+      "Joins disks into a pool of Windows Storage Spaces, and takes care of its disks and spaces.", "", IC_TILES, 0, { { 0 } }, 0 },
+    { UC_DISKS_ISCSI, "disks", "iscsi", "Network disks (iSCSI)",
+      "Connects a disk of a server or a NAS in the network, and disconnects it.", "", IC_LINK, 0, { { 0 } }, 0 },
     { UC_DISKS_MOVE, "disks", "move", "Move a partition",
       "Moves a partition to the free space next to it.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_SPLIT, "disks", "split", "Split a partition",
@@ -1010,7 +1016,7 @@ bool ui_cmd_here(int id) {
 #else
     return id != UC_MORE && id != UC_PROMPT && id != UC_SHARE && id != UC_VERSIONS && id != UC_KEEP && id != UC_FREE &&
            id != UC_PLAYER_VLC && id != UC_DISKS_MOVE && id != UC_DISKS_SPLIT && id != UC_DISKS_MERGE && id != UC_DISKS_CLUSTER && id != UC_DISKS_CONVERT_FS &&
-           id != UC_DISKS_CONVERT && id != UC_DISKS_FOLDER && id != UC_DISKS_DEFRAG && id != UC_DISKS_CACHE && id != UC_DISKS_COMPRESS && id != UC_DISKS_KEEPS && id != UC_DISKS_DEVDRIVE && id != UC_DISKS_NETBOOT;
+           id != UC_DISKS_CONVERT && id != UC_DISKS_SPACES && id != UC_DISKS_BASIC && id != UC_DISKS_FOLDER && id != UC_DISKS_DEFRAG && id != UC_DISKS_CACHE && id != UC_DISKS_COMPRESS && id != UC_DISKS_KEEPS && id != UC_DISKS_DEVDRIVE && id != UC_DISKS_NETBOOT;
 #endif
 }
 
@@ -1444,10 +1450,10 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_DISKS: case UC_DISKS_FORMAT: case UC_DISKS_RENAME: case UC_DISKS_LETTER: case UC_DISKS_NEW: case UC_DISKS_DELETE: case UC_DISKS_RESIZE:
     case UC_DISKS_SETUP: case UC_DISKS_SPACE: case UC_DISKS_CLONE: case UC_DISKS_CLONE_PART: case UC_DISKS_COMPARE: case UC_DISKS_IMAGE: case UC_DISKS_RESTORE: case UC_DISKS_HEALTH:
     case UC_DISKS_CONTINUE: case UC_DISKS_TOOLS: case UC_DISKS_FACTS: case UC_DISKS_TABLE: case UC_DISKS_BOOT: case UC_DISKS_SECTORS: case UC_DISKS_MAP:
-    case UC_DISKS_SECTOR: case UC_DISKS_VOLUMES: case UC_DISKS_STARTS: case UC_DISKS_PCSTART: case UC_DISKS_RESCUEMENU: case UC_DISKS_NETBOOT: case UC_DISKS_POOLS: case UC_DISKS_PROGRAMS: case UC_DISKS_LARGEST: case UC_DISKS_CLEAN: case UC_DISKS_SCAN: case UC_DISKS_SPEED:
+    case UC_DISKS_SECTOR: case UC_DISKS_RESCUEMENU: case UC_DISKS_VOLUMES: case UC_DISKS_STARTS: case UC_DISKS_PCSTART: case UC_DISKS_NETBOOT: case UC_DISKS_POOLS: case UC_DISKS_PROGRAMS: case UC_DISKS_LARGEST: case UC_DISKS_CLEAN: case UC_DISKS_SCAN: case UC_DISKS_SPEED:
     case UC_DISKS_VALUES: case UC_DISKS_SELFTEST: case UC_DISKS_CHECK: case UC_DISKS_EVENTS: case UC_DISKS_REPORT: case UC_DISKS_HISTORY: case UC_DISKS_LOG: case UC_DISKS_PLANNED:
     case UC_DISKS_TRIM: case UC_DISKS_STATE: case UC_DISKS_FOLDER: case UC_DISKS_LEVELS: case UC_DISKS_PARK: case UC_DISKS_DEFRAG: case UC_DISKS_CACHE: case UC_DISKS_COMPRESS: case UC_DISKS_KEEPS: case UC_DISKS_DEVDRIVE: case UC_DISKS_BITLOCKER: case UC_DISKS_FILES: case UC_DISKS_VALUES_EDIT: case UC_DISKS_SERIAL: case UC_DISKS_LOGICAL: case UC_DISKS_FAT32:
-    case UC_DISKS_WIPE_SPACE: case UC_DISKS_RECOVER: case UC_DISKS_RESCUE: case UC_DISKS_FIX: case UC_DISKS_ERASE: case UC_DISKS_CLEAR: case UC_DISKS_LAYOUT: case UC_DISKS_MOVE: case UC_DISKS_SPLIT: case UC_DISKS_MERGE: case UC_DISKS_REPAIR: case UC_DISKS_CLUSTER: case UC_DISKS_CONVERT_FS: case UC_DISKS_CONVERT: case UC_DISKS_COPIES: case UC_DISKS_IMAGES: case UC_DISKS_BACKUPS: case UC_DISKS_TRIAL: {
+    case UC_DISKS_WIPE_SPACE: case UC_DISKS_BASIC: case UC_DISKS_SPACES: case UC_DISKS_ISCSI: case UC_DISKS_RECOVER: case UC_DISKS_RESCUE: case UC_DISKS_FIX: case UC_DISKS_ERASE: case UC_DISKS_CLEAR: case UC_DISKS_LAYOUT: case UC_DISKS_MOVE: case UC_DISKS_SPLIT: case UC_DISKS_MERGE: case UC_DISKS_REPAIR: case UC_DISKS_CLUSTER: case UC_DISKS_CONVERT_FS: case UC_DISKS_CONVERT: case UC_DISKS_COPIES: case UC_DISKS_IMAGES: case UC_DISKS_BACKUPS: case UC_DISKS_TRIAL: {
         char drive[ADDR_MAX * 3] = "";
         if (paths && n == 1) u8_from_w(drive, sizeof drive, paths[0], -1);
         else if (argc > 0) snprintf(drive, sizeof drive, "%s", argv[0]);

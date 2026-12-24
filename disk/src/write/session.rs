@@ -18,6 +18,7 @@ use zeroize::Zeroize;
 use super::dev::Sys;
 use super::care::{self, Care};
 use super::{change, event, media, pc_start, plan, pools, request, run, Control};
+use super::iscsi::{self, Ask};
 use crate::job::{Fail, Out};
 use crate::table;
 
@@ -81,6 +82,10 @@ pub trait Host: Send + Sync {
     /// The care of a disk (care.rs). `go` tells about a stop. The result has the members of the answer.
     fn care(&self, _path: &str, _care: &Care, _go: &dyn Fn() -> Result<(), Fail>) -> Result<Value, Fail> {
         Err(Fail::unsupported("This system has no care of disks."))
+    }
+    /// The disks of a server in the network (iscsi.rs). The result has the members of the answer.
+    fn iscsi(&self, _ask: &Ask) -> Result<Value, Fail> {
+        Err(Fail::unsupported("This system has no network disks."))
     }
 }
 
@@ -347,6 +352,7 @@ fn change_of(a: &Value, op: &str) -> Option<(Scope, &'static [&'static str])> {
         "mbr_code" => (Scope::One, &["undo"]),
         "boot_repair" => (Scope::Parts, &["number", "start", "from", "undo"]),
         "mft_mirror" | "fat_repair" | "ext4_super" => (Scope::Parts, &["number", "start", "undo"]),
+        "to_basic" => (Scope::One, &["style", "undo"]),
         "undo" => (Scope::One, &["file"]),
         _ => return None,
     })
@@ -674,6 +680,12 @@ fn run_care(host: &dyn Host, o: &Map<String, Value>, control: &Control) -> Resul
     host.care(&k.path, &care, &|| control.go())
 }
 
+/// A connect or a disconnect. A usual job of a disk doesn't run next to it.
+fn run_iscsi(host: &dyn Host, ask: &Ask) -> Result<Value, Fail> {
+    let _lock = if ask.reads() { None } else { Some(host.lock()?) };
+    host.iscsi(ask)
+}
+
 // ---- the requests --------------------------------------------------------------------------------------------------------------------
 
 fn fail_line(out: &Out, id: i64, e: &Fail) {
@@ -710,6 +722,7 @@ enum Task {
     Apply(Saved),
     Care(Map<String, Value>),
     Pools(String, Option<Value>),
+    Iscsi(Ask),
 }
 
 impl Session {
@@ -725,6 +738,7 @@ impl Session {
             Task::Plan(args) => make_plan(host, args.as_ref(), control, &relay(&self.out, id)).map(|(s, plan)| (Some(s), plan)),
             Task::Care(o) => run_care(host, o, control).map(|v| (None, v)),
             Task::Pools(op, args) => pools::work(host, &self.pools, op, args.as_ref(), id, control, &self.out).map(|v| (None, v)),
+            Task::Iscsi(a) => run_iscsi(host, a).map(|v| (None, v)),
         }));
         let result = result.unwrap_or_else(|_| Err(Fail::new("engine", "The writer had a fault and stopped. The target may be incomplete.")));
         let mut state = self.state();
@@ -809,6 +823,11 @@ impl Session {
         let task = match op.as_str() {
             "care" => Task::Care(std::mem::take(o)),
             "pool_state" | "pool_plan" | "pool_apply" => Task::Pools(op, args),
+            "iscsi" => {
+                let ask = iscsi::parse(args.as_ref());
+                iscsi::wipe(args);
+                Task::Iscsi(ask?)
+            }
             "write_plan" => {
                 state.plan = None;      // also when this plan fails, the one before is not the newest
                 Task::Plan(args)
