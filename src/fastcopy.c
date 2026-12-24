@@ -24,7 +24,7 @@ typedef struct Entry {
     bool lost;                   /* a folder that is not there, so its contents cannot go */
 } Entry;
 
-typedef struct Item { uint32_t open; bool made, left; } Item;   /* open: entries without a result */
+typedef struct Item { uint32_t open; bool made, left, second; } Item;   /* open: entries without a result. second: see same_names */
 
 typedef struct Run {
     FastItem *items;
@@ -150,6 +150,24 @@ static bool scan_item(Run *r, int i) {
     if (!ok) { r->count = first; r->used = used; return false; }
     r->it[i].open = r->count - first;
     r->items[i].folder = (st.attrs & PLAT_ATTR_DIRECTORY) != 0;
+    return true;
+}
+
+static int by_target(const void *a, const void *b) {
+    const FastItem *x = *(const FastItem *const *)a, *y = *(const FastItem *const *)b;
+    int c = plat_path_cmp(x->to, y->to);
+    return c ? c : (x > y) - (x < y);
+}
+
+/* Two items can have one target name (search results). The first one must get it, and threads have no order, so the others are
+ * for the shell engine. false: no memory. */
+static bool same_names(Run *r, int n) {
+    const FastItem **s = malloc((size_t)n * sizeof *s);
+    if (!s) return false;
+    for (int i = 0; i < n; i++) s[i] = &r->items[i];
+    qsort(s, (size_t)n, sizeof *s, by_target);
+    for (int i = 1; i < n; i++) if (!plat_path_cmp(s[i]->to, s[i - 1]->to)) r->it[s[i] - r->items].second = true;
+    free(s);
     return true;
 }
 
@@ -333,7 +351,9 @@ void fastcopy_run(FastItem *items, int n, const FastHost *host) {
     r.api = r.path ? r.path + PATH_CAP : NULL;
     int lanes = FASTCOPY_LANES, taken = 0;
     Disk from = { 0 }, to = { 0 };
-    for (int i = 0; r.it && r.path && i < n && !stopped(&r); i++) {
+    bool ready = r.it && r.path && same_names(&r, n);
+    for (int i = 0; ready && i < n && !stopped(&r); i++) {
+        if (r.it[i].second) continue;
         const Disk *a = disk_of(&from, items[i].from), *b = disk_of(&to, items[i].to);
         if (!a->local || !b->local || !b->target || !scan_item(&r, i)) continue;
         int k = fastcopy_lanes(a->seeks, b->seeks);
@@ -361,11 +381,13 @@ void fastcopy_run(FastItem *items, int n, const FastHost *host) {
             host->stats->f = (FastFigures){ .counted = true, .items = taken, .bytes_total = bytes, .files_total = files };
             plat_unlock(&host->stats->lock);
         }
+        uint32_t quiet = plat_quiet_errors_begin();                /* a card that goes away: an error, not a message of the system */
         PlatThread *t[FASTCOPY_LANES - 1] = { 0 };
         for (int i = 0; i < lanes - 1 && files > 1; i++) t[i] = plat_thread_start(lane_run, &r);
         lane_run(&r);
         for (int i = 0; i < FASTCOPY_LANES - 1; i++)
             if (t[i]) { plat_thread_join(t[i], PLAT_FOREVER); plat_thread_free(t[i]); }
+        plat_quiet_errors_end(quiet);
     }
     for (int i = 0; r.it && i < n; i++)
         items[i].end = !r.it[i].made ? FAST_LEFT : r.it[i].open ? FAST_STOPPED : FAST_DONE;

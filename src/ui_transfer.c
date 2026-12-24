@@ -296,10 +296,18 @@ static void job_clear(void) {
 static bool job_start_checked(JobWhat what, wchar_t **paths, const wchar_t *const *dirs, const wchar_t *const *names,
                               int n, OpsConflict how, uint32_t tab, const OpsId *expected, OpsId destination) {
     bool move = what == DO_MOVE || what == DO_UNDO_MOVE;
+    /* Replace merges into a folder that is there. Undo must not send the old contents to the Recycle Bin. Look before the job
+     * starts, because it makes the first items at once. */
+    bool *pre = calloc((size_t)n, sizeof *pre);
+    for (int i = 0; pre && what == DO_COPY && how == OPS_REPLACE && i < n; i++) {
+        wchar_t target[ADDR_MAX];
+        pre[i] = path_join(target, ADDR_MAX, dirs[i], path_leaf(paths[i])) && plat_attrs(target) != PLAT_ATTR_INVALID;
+    }
     if (move) ui_seeds_let_go((const wchar_t *const *)paths, n);
     OpsJob *j = ops_transfer_checked((const wchar_t *const *)paths, dirs, names, n, move, how, owner(), app_wake,
                                      expected, destination);
     if (!j) {
+        free(pre);
         app_toast("Couldn't start. Nothing was changed.");
         ui_cmd_unattended_note(UI_NOTE_REFUSED, "Couldn't start. Nothing was changed.");
         return false;
@@ -313,13 +321,8 @@ static bool job_start_checked(JobWhat what, wchar_t **paths, const wchar_t *cons
     ui_xfer_detail_begin(n);
     X.from_dir = calloc((size_t)n, sizeof *X.from_dir);
     X.from_name = calloc((size_t)n, sizeof *X.from_name);
-    X.pre = calloc((size_t)n, sizeof *X.pre);
+    X.pre = pre;
     for (int i = 0; i < n; i++) {
-        /* Replace merges into a folder that is there. Undo must not send the old contents to the Recycle Bin. */
-        wchar_t target[ADDR_MAX];
-        if (X.pre && what == DO_COPY && how == OPS_REPLACE && path_join(target, ADDR_MAX, dirs[i], path_leaf(paths[i])) &&
-            plat_attrs(target) != PLAT_ATTR_INVALID)
-            X.pre[i] = true;
         wchar_t parent[ADDR_MAX];
         if (X.from_dir && path_parent(paths[i], parent, ADDR_MAX)) X.from_dir[i] = w_dup(parent);
         if (X.from_name) X.from_name[i] = w_dup(path_leaf(paths[i]));
@@ -999,6 +1002,15 @@ static void report_missing(const OpsResult *r, bool copy) {
     report(title, false);
 }
 
+/* The user stopped the job, and before that some items could not be copied. A stop must not hide them. */
+static void stopped_report(const OpsResult *r) {
+    char title[96];
+    int n = r->failed + r->missing;
+    snprintf(title, sizeof title, n == 1 ? "%d item couldn't be %s before you stopped:" : "%d items couldn't be %s before you stopped:",
+             n, X.what == DO_MOVE ? "moved" : "copied");
+    report(title, true);
+}
+
 /* Items that a program uses or that need an administrator: the sheet of ui_safety.c (Retry, Skip, the programs,
  * "Try as administrator") in place of the report. */
 static bool safety_sheet(void) {
@@ -1208,9 +1220,14 @@ void ui_xfer_update(void) {
         app_toast("%s", title);
     } else if (r.aborted && r.done == 0) {
         app_toast("Stopped. Nothing was %s.", verb);
+        if (r.failed) stopped_report(&r);
     } else if (r.aborted) {
-        app_toast("Stopped. %d of %d %s %s %s.", r.done, r.count, r.count == 1 ? "item" : "items", r.done == 1 || r.count == 1 ? "was" : "were", verb);
+        const char *was = r.done == 1 || r.count == 1 ? "was" : "were";
+        if (r.partial && r.count == 1) app_toast("Stopped. Only a part of \"%s\" was %s.", X.first, verb);
+        else if (r.partial) app_toast("Stopped. %d of %d items %s %s, %d of them only in part.", r.done, r.count, was, verb, r.partial);
+        else app_toast("Stopped. %d of %d %s %s %s.", r.done, r.count, r.count == 1 ? "item" : "items", was, verb);
         toast_undo();
+        if (r.failed + r.missing) stopped_report(&r);
     } else if (r.failed) {
         if (r.done) snprintf(title, sizeof title, "%d of %d items %s %s. These weren't:", r.done, r.count,
                              r.done == 1 ? "was" : "were", verb);

@@ -45,6 +45,7 @@ typedef struct OpsResult {
     int failed;           /* delete: still there; copy, move: failed */
     int skipped;          /* copy, move: left alone (name taken and skipped, already there, or into itself) */
     int missing;          /* copy, move: files inside the folders above that failed, so they are not at the destination */
+    int partial;          /* copy, move: of done, folders that have only a part of their files, because the user stopped the job */
     bool aborted;         /* cancelled, by ops_cancel or in a shell dialog. A failure alone does not set it */
     uint32_t error;       /* HRESULT of the operation as a whole, 0 if it succeeded */
 } OpsResult;
