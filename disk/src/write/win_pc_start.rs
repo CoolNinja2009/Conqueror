@@ -10,6 +10,7 @@ use crate::job::Fail;
 use crate::sys::wide;
 use crate::uefi::Vars;
 use crate::write::pc_start::{self, Host, Mounted, Place, Volume, WinHost};
+use crate::write::rescue_menu::RescueHost;
 
 impl Host for Windows {
     fn vars(&self) -> Result<Box<dyn Vars>, Fail> {
@@ -103,5 +104,23 @@ impl WinHost for Windows {
     }
     fn bcdedit(&self) -> PathBuf {
         system32("bcdedit.exe")
+    }
+    fn rescue(&self) -> Option<&dyn RescueHost> {
+        Some(self)
+    }
+}
+
+impl RescueHost for Windows {
+    fn disks(&self) -> Vec<String> {
+        (0..MOST_DISKS).map(|n| format!("\\\\.\\PhysicalDrive{n}")).collect()
+    }
+    fn system_drive(&self) -> Result<(String, PathBuf), Fail> {
+        // "C:" of "C:\Windows\System32\..."
+        let path = system32("kernel32.dll").to_string_lossy().into_owned();
+        let letter = path.get(..2).filter(|l| l.ends_with(':')).ok_or_else(|| Fail::new("engine", "Windows doesn't tell its drive."))?;
+        Ok((letter.to_string(), PathBuf::from(format!("{letter}\\"))))
+    }
+    fn icacls(&self) -> PathBuf {
+        system32("icacls.exe")
     }
 }

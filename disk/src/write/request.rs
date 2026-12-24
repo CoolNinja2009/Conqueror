@@ -22,6 +22,7 @@ pub enum Op {
     /// How the PC starts: `Source::PcStart` has the request (pc_start.rs).
     StartEntries,
     WinStart,
+    RescueMenu,
 }
 impl Op {
     pub fn name(self) -> &'static str {
@@ -37,6 +38,7 @@ impl Op {
             Op::Media => "media",
             Op::StartEntries => "start_entries",
             Op::WinStart => "win_start",
+            Op::RescueMenu => "rescue_menu",
         }
     }
     /// The job puts one partition somewhere and keeps the rest of the target.

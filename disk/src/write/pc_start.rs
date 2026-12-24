@@ -11,7 +11,7 @@ use super::dev::Sys;
 use super::plan::Check;
 use super::request::{self, object, text, Op, Request, Source};
 use super::run::Control;
-use super::{event, start_entries, win_start};
+use super::{event, rescue_menu, start_entries, win_start};
 use crate::job::{Fail, Out};
 use crate::table::{self, Style};
 use crate::uefi::Vars;
@@ -65,6 +65,10 @@ pub trait WinHost {
     fn bcdboot(&self) -> PathBuf;
     /// The full path of bcdedit.exe.
     fn bcdedit(&self) -> PathBuf;
+    /// For `rescue_menu`. None: this system can't do it.
+    fn rescue(&self) -> Option<&dyn rescue_menu::RescueHost> {
+        None
+    }
 }
 
 /// The partitions with a GUID on the disks at these paths. A disk that does not open has none.
@@ -89,6 +93,7 @@ pub fn places(sys: &dyn Sys, disks: &[String], guid: &[u8; 16]) -> Vec<Place> {
 pub enum Wanted {
     Entries(start_entries::Wanted),
     Windows(win_start::Wanted),
+    Rescue(rescue_menu::Wanted),
 }
 
 /// The full path of a file or folder, and never of a device.
@@ -106,6 +111,7 @@ pub fn parse(v: &Value) -> Result<Option<Request>, Fail> {
     let (op, known): (Op, &[&str]) = match v["op"].as_str() {
         Some("start_entries") => (Op::StartEntries, &["change", "restore", "undo"]),
         Some("win_start") => (Op::WinStart, &["windows", "firmware", "targets", "number", "start", "undo"]),
+        Some("rescue_menu") => (Op::RescueMenu, &["action", "source", "once", "undo"]),
         _ => return Ok(None),
     };
     let all = [&["v", "do", "op", "plan"], known].concat();
@@ -120,6 +126,7 @@ pub fn parse(v: &Value) -> Result<Option<Request>, Fail> {
     };
     let (wanted, targets) = match op {
         Op::StartEntries => (Wanted::Entries(start_entries::parse(o)?), Vec::new()),
+        Op::RescueMenu => (Wanted::Rescue(rescue_menu::parse(o)?), Vec::new()),
         _ => {
             let targets = request::list(&v["targets"], "targets", 1)?.iter().map(|t| request::disk(t, false)).collect::<Result<Vec<_>, _>>()?;
             if targets.is_empty() {
@@ -204,6 +211,7 @@ pub(super) fn plan_json(sys: &dyn Sys, request: &Request, wanted: &Wanted) -> Re
     match wanted {
         Wanted::Entries(w) => start_entries::plan_json(host(sys)?, w),
         Wanted::Windows(w) => win_start::plan_json(sys, host(sys)?, request, w),
+        Wanted::Rescue(w) => rescue_menu::plan_json(sys, host(sys)?, w),
     }
 }
 
@@ -212,6 +220,7 @@ pub(super) fn apply(sys: &dyn Sys, request: &Request, wanted: &Wanted, control: 
     match wanted {
         Wanted::Entries(w) => start_entries::apply(host(sys)?, w, &request.plan, control),
         Wanted::Windows(w) => win_start::apply(sys, host(sys)?, request, w, control),
+        Wanted::Rescue(w) => rescue_menu::apply(sys, host(sys)?, w, &request.plan, control),
     }
 }
 
