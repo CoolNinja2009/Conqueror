@@ -9,6 +9,13 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-24, claude, Milestone 29: the plan of the fast copy engine
+- Changed: `docs/plans/m29-fast-copy.md` is new, and TASKS.md has its tasks. No code changed.
+- Checked: the shell engine against `CopyFile2` on an NVMe SSD and on a SATA hard disk, and a probe of what each engine keeps. The numbers
+  are in section 1 of the plan. Small files are about 2 to 5 times faster, and a large file has almost no gain.
+- Open: a defect that exists now. When a file inside a folder is locked, the copy says "Stopped. 1 of 1 items were copied." and does not
+  name the file. Task 1 of the plan corrects it.
+
 ## 2026-12-23, claude, Launch video: the flashy version is back, as a second file
 - Changed: the owner wants to show two versions to friends. `promo/launch/flashy/` has the scenes and the music of the 92 s video, now 128 s.
   All of it is 1.1 times slower, and `HOLDS` adds slow motion at the places where the text was too fast. The music has the same holds.

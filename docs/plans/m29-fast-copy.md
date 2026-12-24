@@ -1,0 +1,252 @@
+# Milestone 29: the fast copy engine
+
+**Goal:** A copy of many files on Windows ends about 2 to 5 times earlier, with the same result as now.
+
+**Architecture:** A new engine (`src/fastcopy.c`) copies new files on local drives with `CopyFile2` on one or four threads.
+`job_worker` in `src/ops.c` gives it the items that it can do. All other items go to the shell engine (`IFileOperation`), as now.
+
+**Status:** plan, 2026-12-24. No code yet. The sections 1 to 4 are the design, and section 5 has the tasks. The facts about the shell
+and `CopyFile2` that are not in this file are in `docs/notes/transfer-engine.md`, section 7.
+
+## 1. Measurements
+
+One PC, Windows 11 (build 26300), Defender on, other builds active. Each time includes the write of all bytes to the disk.
+The source files were not in the Windows cache. "SSD" is a Kingston NVMe drive, "HDD" is a Seagate disk of 500 GB (SATA).
+
+| Copy | Direction | Shell engine | Direct, 1 thread | Direct, 4 threads |
+|---|---|---|---|---|
+| 4,000 files of 24 KB | SSD to SSD | 22.3 to 29.0 s | 6.0 to 7.1 s | 4.6 to 5.6 s |
+| 600 files of 24 KB | HDD to HDD | 2.8 s | 1.4 s | 1.5 s |
+| 600 files of 24 KB | SSD to HDD | 4.6 s | 1.2 s | 1.0 s |
+| 600 files of 24 KB | HDD to SSD | 2.8 s | 0.9 s | 1.2 s |
+| 200 files of 4 MB | SSD to SSD | 440 MB/s | 860 MB/s | 1,340 MB/s |
+| 20 files of 4 MB | HDD to HDD | 2.9 s | 2.8 s | 3.0 s |
+| 1 file of 2 GB | SSD to SSD | 1,390 to 1,680 MB/s | 1,690 to 1,810 MB/s | not applicable |
+| 1 file of 200 MB | HDD, each direction | 3.2 to 6.5 s | 3.0 to 6.7 s | not applicable |
+
+- Most of the gain comes from the direct call. Threads add a smaller part.
+- With 8 or 16 threads, small files on the SSD were slower than with 4.
+- A large file has almost no gain, because the disk is at its limit. A copy without the Windows cache was not reliable (one of
+  three runs was 4 times slower), so this plan does not use it.
+- The HDD values are averages of two runs. They need a longer test (task 5).
+
+### Facts from a probe
+
+| Question | Result |
+|---|---|
+| Does the disk type need an administrator? | No. A handle to `\\.\C:` without access rights answers `StorageDeviceSeekPenaltyProperty`. It was correct for six volumes. A USB stick gives no answer |
+| What does a file keep? | Shell and `CopyFile2` are the same: the attributes, the modified date and the streams stay. The created date is new. The access rights come from the new folder |
+| What does a folder keep? | Shell: only its attributes. Its dates are new, and its streams are gone. `CreateDirectoryExW` keeps the streams, so do not use it |
+| A name that is taken | `COPY_FILE_FAIL_IF_EXISTS` gives error 80 (`ERROR_FILE_EXISTS`) |
+| One locked file in a folder | The shell copies the other files. It reports the folder as made (`S_OK`) and the job as aborted |
+| `page.htm` with a folder `page_files` | The shell also copies the folder, although the user selected only the page |
+
+The locked file shows a defect that Conqueror has now. `after` in `src/ops.c` ignores an item inside a folder, so the user sees
+"Stopped. 1 of 1 items were copied." The name of the missing file is not shown. Task 1 corrects this for both engines.
+
+## 2. Decisions
+
+| Question | Decision |
+|---|---|
+| Which jobs? | Copy only. A move, a delete and a remote job do not change. A move to another drive deletes its source, so it can come later, with its own plan |
+| Which items? | A top-level item whose name is free in the target. All other items go to the shell. The choice is per item, not per job |
+| What goes to the shell? | An item that has a link, an encrypted file or a file that is only in a cloud, at any depth. Also an item in a folder that instant files or seeds still fill, and a page (`.htm`, `.html`, `.mht`, `.mhtml`) at the top level |
+| Which drives? | Source: fixed or removable. Target: fixed or removable with NTFS or ReFS. Network drives stay with the shell |
+| How many threads? | Four when the source has no seek penalty and the type of the target is known. One in all other cases |
+| Large files? | Files of 64 MB or more go one at a time. The other threads continue with the small files |
+| A name that another program takes during the copy | Nothing is replaced. A top-level item goes to the shell, which applies "Keep both". A file inside a new folder counts as missing |
+| The first write of an item fails | The item goes to the shell. So "Try as administrator" and the other sheets work as now |
+| A file inside a folder fails | The other files continue. The folder is done, so Undo removes it, and the report names the missing files |
+| Cancel | It stops in the middle of a file, and `CopyFile2` removes that partial file. Complete files stay, as now |
+| Is there a setting? | No. `CONQUEROR_COPY_ENGINE=shell` selects the old engine, for support and comparisons |
+| Instant files | No change. `ui_instant.c` looks at the copy first. The fast engine gets what it leaves |
+| Linux and macOS | No change. The POSIX engine already copies directly |
+| Safe copies of M24 | No conflict. That branch has its own engine for copies with a check, and it does not change `ops.c` |
+
+## 3. Constraints
+
+- All Windows calls are in `src/plat/win/`. The `check_plat` target must pass.
+- The engine never replaces, changes or deletes an item that it did not make in the same job.
+- Give each path through `path_for_api`, so that a path of 260 characters or more works.
+- The identity checks of `ops_transfer_checked` (`item_matches`) stay: they run directly before the first write of an item.
+- Text for the user follows `docs/notes/product-voice.md`. The `check_text` target must pass.
+- Tests use disposable folders under `%TEMP%`. A test on a real drive uses one new folder and removes it.
+- A commit message does not name an assistant.
+
+## 4. Review focus
+
+These conditions can hurt a user, and the design does not show them at first view. Each has a test in section 5.
+
+1. **A name appears during the copy.** Expected: the file of the other program keeps its bytes. (Task 3)
+2. **A file is locked or not readable.** Expected: the user sees its name, and the other files are there. (Tasks 1 and 3)
+3. **The source has files without their bytes** (OneDrive, seeds, instant files). Expected: the shell does this item. (Task 3)
+4. **The target becomes full or goes away.** Expected: no partial file has the name of a complete file. (Tasks 2 and 5)
+5. **A cancel of a very large copy.** Expected: the job stops in one second, also during the scan. (Task 3)
+
+## 5. Tasks
+
+| File | Job |
+|---|---|
+| `src/plat/plat_copy.h`, `src/plat/win/copy.c` | New. One file, one folder, the disk type, the file system of the target, the message to Explorer |
+| `src/plat/posix/copy.c` | New. `plat_copy_available` gives false |
+| `src/fastcopy.c`, `src/fastcopy.h` | New. The scan, the choice of items, the threads and the results. No Win32 |
+| `src/ops.c`, `src/ops.h` | The call of the engine, the missing files, the progress of two engines in one job |
+| `src/ui_transfer.c`, `src/ui_tools.c`, `src/ui_rules.c` | The report of the missing files |
+| `tests/test_fastcopy.c`, `tests/test_transfer.c`, `tests/bench_copy.c` | The tests and the measurement |
+
+Build and test for each task:
+
+```powershell
+cmake -S . -B build-m29 -G "Visual Studio 17 2022" -A x64
+cmake --build build-m29 --config Release --target Conqueror test_transfer test_fastcopy
+ctest --test-dir build-m29 -C Release -R "^(ops|transfer|fastcopy|instant|check_plat|check_text)$" --output-on-failure
+```
+
+### Task 1: report the missing files (both engines)
+
+This task is complete without the fast engine.
+
+**Produces** (in `src/ops.h`):
+
+```c
+/* OpsResult gets: int missing;   files inside copied or moved folders that are not at the destination */
+/* The files inside item i that failed: their number, and the path (of the source) and error of the first one. */
+int ops_missing(OpsJob *j, int i, const wchar_t **path, uint32_t *error);
+```
+
+- [ ] Write the test `names_a_file_that_stays_behind` in `tests/test_transfer.c` (Windows only). Make `lock\1.txt`, `2.txt` and
+  `3.txt`, and open `2.txt` with share mode 0. Copy `lock` to `out`, then check:
+
+```c
+CHECK(ops_finished(j, &r) && r.done == 1 && r.failed == 0 && r.missing == 1 && !r.aborted);
+CHECK(ops_missing(j, 0, &path, &error) == 1 && error == ERROR_SHARING_VIOLATION && !wcscmp(path_leaf(path), L"2.txt"));
+CHECK(there(L"out\\lock\\1.txt") && !there(L"out\\lock\\2.txt") && there(L"out\\lock\\3.txt"));
+```
+
+- [ ] Run the test. It must fail, because `ops_missing` does not exist.
+- [ ] In `after`, an item that is not top level and has an error (not "cancelled") belongs to the item for which `ops_inside` is true.
+  Count it there, and keep the first path and error.
+- [ ] In `job_worker`, set `aborted` to false for a copy or a move when the cancel flag is not set and at least one file is missing.
+- [ ] In `ui_transfer.c`, show the report sheet when `missing` is more than 0. Title: `Copied "lock", but 1 file is missing:` or
+  `Copied 3 items, but 4 files are missing:` (a move: "Moved"). Each line has the file name and the text of `why(error)`. Undo stays.
+- [ ] Count `missing` as failures in the sync of folders (`ui_tools.c`, the phase `PH_COPY`) and in the result of a rule (`ui_rules.c`, near
+  line 603).
+- [ ] Run the tests, look at a capture of the sheet, and commit: "Copy: name the files inside a folder that could not be copied".
+
+### Task 2: the Windows calls
+
+**Produces** (in `src/plat/plat_copy.h`):
+
+```c
+bool plat_copy_available(void);                    /* false: this system has no fast copy */
+int  plat_copy_seeks(const PlatChar *root);        /* 1: a hard disk, 0: an SSD, -1: the disk does not tell */
+bool plat_copy_target_ok(const PlatChar *root);    /* the volume is NTFS or ReFS */
+/* Called during a file, with the bytes since the last call. false stops the copy. */
+typedef bool (*PlatCopyStep)(void *user, uint64_t bytes);
+/* Copies one file and never replaces one. 0 or an error: PLAT_ERR_FILE_EXISTS, PLAT_ERR_CANCELLED or that of the system.
+ * After an error, there is no partial file. */
+uint32_t plat_copy_file(const PlatChar *from, const PlatChar *to, PlatCopyStep step, void *user);
+uint32_t plat_copy_folder(const PlatChar *to, uint32_t attrs);   /* makes one new folder with the hidden, system and read-only marks */
+void plat_copy_tell(const PlatChar *made, bool folder);          /* Explorer shows the new item */
+```
+
+- [ ] Write `tests/test_fastcopy.c` with these tests, and add `fastcopy` to the list in `CMakeLists.txt`:
+  - `keeps_what_the_shell_keeps`: copy a hidden, read-only file from 2020 with a stream and its own access rule. Copy it with
+    `plat_copy_file` and with `plat_fileop_run`. The attributes, the modified date, the stream and the number of own access rules are equal.
+    Do the same for a hidden folder with a stream.
+  - `never_replaces`: the target has the text "old". The result is `PLAT_ERR_FILE_EXISTS`, and the text is still "old".
+  - `a_stop_leaves_no_file`: a file of 64 MB, and `step` gives false at its second call. The result is `PLAT_ERR_CANCELLED`, and
+    the target does not exist.
+  - `long_paths`: a target path of 400 characters works.
+- [ ] Run the tests. They must fail, because the functions do not exist.
+- [ ] Write `src/plat/win/copy.c`. `plat_copy_file` uses `CopyFile2` with `COPY_FILE_FAIL_IF_EXISTS` and a progress routine. Change
+  `ERROR_REQUEST_ABORTED` to `PLAT_ERR_CANCELLED`. `plat_copy_folder` uses `CreateDirectoryW` and `SetFileAttributesW`.
+- [ ] Write `src/plat/posix/copy.c`, where each function gives false, -1 or `PLAT_ERR_NOT_SUPPORTED`.
+- [ ] Run the tests, and commit: "Copy: the Windows calls of the fast engine".
+
+### Task 3: the engine
+
+**Consumes:** the functions of task 2, `plat_dir_open`, `plat_drive_type`, `plat_volume_root`, `plat_instant_covers`.
+
+**Produces** (in `src/fastcopy.h`):
+
+```c
+#define FASTCOPY_LARGE (64ull << 20)
+typedef enum FastEnd { FAST_LEFT = 0, FAST_DONE, FAST_STOPPED } FastEnd;   /* FAST_LEFT: nothing was made, the shell must do it */
+typedef struct FastItem {
+    const wchar_t *from, *to;     /* full paths. The parent of `to` exists */
+    FastEnd end;                  /* out */
+    int missing;                  /* out: the files inside it that failed */
+    wchar_t *miss_path;           /* out: the first one. free() */
+    uint32_t miss_error;
+} FastItem;
+typedef struct FastHost {
+    void *user;
+    PlatAtomic *cancel;
+    bool (*start)(void *user, int i);                              /* directly before the first write of item i. false: leave it */
+    void (*progress)(void *user, uint64_t done, uint64_t total);   /* bytes, with 64 KB more for each file */
+} FastHost;
+int  fastcopy_lanes(int from_seeks, int to_seeks);
+void fastcopy_run(FastItem *items, int n, const FastHost *host);   /* on the calling thread, with its own threads. Returns at the end */
+```
+
+- [ ] Add these tests to `tests/test_fastcopy.c`:
+  - `lanes`: `(0,0)` and `(0,1)` give 4. `(1,0)`, `(1,1)`, `(-1,0)` and `(0,-1)` give 1.
+  - `copies_a_tree`: 300 files in 20 folders, with an empty folder, an empty file and names in Japanese and with an emoji. Each file has
+    the same bytes, and `end` is `FAST_DONE`.
+  - `leaves_what_it_cannot_do`: a folder with a junction inside, a page `page.htm`, a file with `FILE_ATTRIBUTE_OFFLINE`, and a taken name.
+    `end` is `FAST_LEFT`, and the target has no new item.
+  - `a_name_that_appears`: `start` makes a file with the text "other" at the target. The text stays, and `end` is `FAST_LEFT`.
+  - `a_locked_file_inside`: `missing` is 1, `miss_error` is `ERROR_SHARING_VIOLATION`, and the other files are there.
+  - `a_quick_stop`: 5,000 files, and the cancel flag is set after the first progress. The run returns in one second. Each file that is
+    there has all its bytes.
+- [ ] Run the tests. They must fail, because the engine does not exist.
+- [ ] Write the scan. It reads each item completely before the first write of that item, and it looks at the cancel flag for each entry.
+  An item with something from the "goes to the shell" row of section 2 gets `FAST_LEFT`.
+- [ ] Write the threads. One list has the files of all items in the order of the folders. The calling thread makes the folders first.
+  A lock permits only one file of `FASTCOPY_LARGE` or more at a time.
+- [ ] Run the tests, and commit: "Copy: the fast engine for new files on local drives".
+
+### Task 4: the engine in the jobs
+
+**Consumes:** `fastcopy_run`, `ops_missing`. **Produces:** `void ops_use_shell(bool on);` in `src/ops.h`, for tests.
+
+- [ ] In `tests/test_transfer.c`, run all tests two times: with `ops_use_shell(true)` and with `ops_use_shell(false)`. Add the test
+  `two_engines_in_one_job`: copy a new file, a file with a taken name (Keep both) and a folder with a junction. The three items are
+  done, and the progress never goes back.
+- [ ] Run the tests. The new test must fail to compile.
+- [ ] In `job_worker`, after `precheck`, give the pending items of a copy to `fastcopy_run`. `start` calls `item_matches` and sets `current`.
+  `FAST_DONE` sets the state, `now` and `items_done`. `FAST_LEFT` stays pending, so the shell gets it.
+- [ ] Give each engine its part of the progress: the fast part is its number of items divided by all pending items. Use a total of 10,000,
+  because `PlatAtomic` has only 32 bits.
+- [ ] Do not start the shell engine when no item is pending. Set `aborted` when the cancel flag is set.
+- [ ] Call `plat_copy_tell` for each complete top-level item.
+- [ ] Read `CONQUEROR_COPY_ENGINE` one time, at the first job.
+- [ ] Run the tests and the app. Copy a folder, copy it again (Keep both), undo it, cancel a large copy, and copy to a folder that needs
+  an administrator. Commit: "Copy: use the fast engine for copies of new items".
+
+### Task 5: measure, check and document
+
+- [ ] Write `tests/bench_copy.c` (not a ctest): `bench_copy <source folder> <target folder>`. It makes three data sets (small, medium, one
+  large file), and it copies each three times with each engine, in a mixed order. It removes only what it made.
+- [ ] Run it on the SSD, on the HDD and between the two. Then copy a real folder of about 20,000 files with each engine.
+- [ ] Compare the results with these limits:
+
+| Copy | The fast engine must be |
+|---|---|
+| Small files, SSD to SSD | at least 3 times faster |
+| Small files, with an HDD | at least 1.7 times faster |
+| Large files, each direction | not more than 5% slower |
+
+- [ ] If a limit is not met, find the cause first. Do not change the limit without a note in this file.
+- [ ] Fill a USB stick with NTFS during a copy, and remove it during a second copy. The report must name the error, and no partial file can stay
+  with a full name on a stick that is full. Look at the contents of the stick first, and use only a stick that the owner released for tests.
+- [ ] Put the results in section 1. Update the code map in CLAUDE.md, `docs/notes/features.md`, `docs/notes/testing.md`, TASKS.md and HANDOFF.md.
+- [ ] Commit: "Copy: measurements and documents of the fast engine".
+
+## 6. Later, not in this milestone
+
+- A move to another drive with the fast engine: copy, compare, then delete the source.
+- Copies with Replace and with merged folders.
+- Network drives, where more threads can help. This needs its own measurements.
+- 8 threads for medium files on an SSD. They were about 11% faster than 4 for files of 4 MB.
