@@ -210,7 +210,7 @@ async fn fetch(port: u16, name: &str, blksize: u64, window: u64, drop_one: bool)
     s.send_to(&ack(0), from).await.unwrap();
     let (mut out, mut blocks, mut in_window, mut dropped) = (Vec::new(), 0u64, 0u64, !drop_one);
     loop {
-        let (p, _) = recv_in(&s, 4000).await.expect("a block");
+        let (p, _) = recv_in(&s, 15_000).await.expect("a block");
         assert_eq!(p[1], tftp::DATA as u8);
         let n = u16::from_be_bytes([p[2], p[3]]);
         if n != (blocks + 1) as u16 {

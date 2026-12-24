@@ -10,7 +10,6 @@
 
 #include "netboot_view.h"
 #include "remote.h"
-#include "shell.h"
 #include "ui_commands.h"
 #include "util.h"
 #include "plat/plat_sync.h"
