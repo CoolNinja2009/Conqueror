@@ -818,7 +818,11 @@ TEST(usb_windows) {
     static WriteAsk a;
     char why[300], out[300];
     DiskInfo d = disk(3, 64 * GIB), e = disk(4, 64 * GIB), small = disk(5, 16 * GIB);
+    write_ask_init(&a, WRITE_STICKS);
+    CHECK(write_can_pause(&a));
+    write_ask_free(&a);
     write_ask_init(&a, WRITE_USB_WINDOWS);
+    CHECK(!write_can_pause(&a));                       /* dism goes on during a pause */
     CHECK(write_ask_wrong(&a, why, sizeof why));
     snprintf(a.file, sizeof a.file, "C:\\i\\w.iso");
     CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "reads the file"));

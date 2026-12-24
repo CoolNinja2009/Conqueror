@@ -22,6 +22,7 @@ static bool one_part(const WriteAsk *a) {
            (a->op == WRITE_ERASE && a->erase.what == ERASE_PART) || (a->op == WRITE_FIX && write_fix_part(a->fix.what));
 }
 bool write_one_part(const WriteAsk *a) { return one_part(a); }
+bool write_can_pause(const WriteAsk *a) { return a->op != WRITE_USB_WINDOWS; }
 static bool many(const WriteAsk *a) {                                          /* more than one target at the same time */
     return a->op == WRITE_CLONE || a->op == WRITE_RESTORE || a->op == WRITE_CLEAR || a->op == WRITE_LAYOUT || a->op == WRITE_MEDIA || a->op == WRITE_STICKS || (a->op == WRITE_ERASE && a->erase.what == ERASE_DISK);
 }

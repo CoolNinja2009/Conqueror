@@ -120,6 +120,7 @@ bool write_fix_part(WriteFix what);                                    /* it rep
 const char *write_fix_no(WriteFix what, const DiskInfo *d, const DiskPartInfo *p);
 void write_ask_media(WriteAsk *a, const char *file);
 bool write_media_info(WriteMedia *m, const JsonNode *done);              /* the end of the read `media_info` */
+bool write_can_pause(const WriteAsk *a);                               /* false: the programs of Windows do the work, and they go on during a pause */
 bool write_one_part(const WriteAsk *a);                                /* the job is about one partition of its target */
 void write_values_row(WriteAsk *a, const JsonNode *row);               /* a row of the read `table` (docs/notes/disks-read-protocol.md) */
 const char *write_type_name(const char *type);                         /* NULL: a type that the user does not see often */

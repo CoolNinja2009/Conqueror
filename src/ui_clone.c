@@ -834,7 +834,8 @@ static void run_text(char *out, size_t cap) {
     if (more[0]) dk_join(out, cap, more);
 }
 static void run_buttons(uint32_t key) {
-    if (ui_button(BARE_IDI("cl_pause", key), S.paused ? IC_PLAY : IC_PAUSE, S.paused ? "Continue" : "Pause", !S.stopping, false).clicked) {
+    /* "Paused" while dism writes: the user can take the disk out then */
+    if (write_can_pause(&S.a) && ui_button(BARE_IDI("cl_pause", key), S.paused ? IC_PLAY : IC_PAUSE, S.paused ? "Continue" : "Pause", !S.stopping, false).clicked) {
         S.paused = !S.paused;
         disk_read_say(S.read, S.paused ? "pause" : "resume", 0);
     }
