@@ -591,7 +591,7 @@ static NetPeer *peer_of(const char *device) {
 }
 
 static void size_text(uint64_t n, char *out, int cap) {
-    if (n < 1024) snprintf(out, (size_t)cap, "%llu bytes", (unsigned long long)n);
+    if (n < 1024) snprintf(out, (size_t)cap, n == 1 ? "%llu byte" : "%llu bytes", (unsigned long long)n);
     else if (n < (1u << 20)) snprintf(out, (size_t)cap, "%.1f KB", n / 1024.0);
     else if (n < (1ull << 30)) snprintf(out, (size_t)cap, "%.1f MB", n / 1048576.0);
     else snprintf(out, (size_t)cap, "%.2f GB", n / 1073741824.0);
@@ -1644,8 +1644,10 @@ static void offer_sheet(void) {
     if (!more && folder) snprintf(line, sizeof line, "The folder \"%s\": %llu %s (%s)", o->text, files, noun, size);
     else if (!more) snprintf(line, sizeof line, "\"%s\" (%s)", o->text, size);
     else if (!folder && files == more + 1)
-        snprintf(line, sizeof line, "\"%s\" and %llu more files (%s in all)", o->text, more, size);
-    else snprintf(line, sizeof line, "\"%s\" and %llu more items: %llu %s (%s in all)", o->text, more, files, noun, size);
+        snprintf(line, sizeof line, more == 1 ? "\"%s\" and %llu more file (%s in all)" : "\"%s\" and %llu more files (%s in all)",
+                 o->text, more, size);
+    else snprintf(line, sizeof line, more == 1 ? "\"%s\" and %llu more item: %llu %s (%s in all)"
+                                               : "\"%s\" and %llu more items: %llu %s (%s in all)", o->text, more, files, noun, size);
     SHEET("net_offer_in", title, 480) {
         title_row(IC_DOWNLOAD, title, L.accent);
         body(line, L.text);

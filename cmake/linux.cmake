@@ -48,7 +48,7 @@ target_compile_options(ConquerorOpen PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(ConquerorOpen PRIVATE conqueror_plat)
 add_dependencies(Conqueror ConquerorOpen)
 
-foreach(name addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edfixture edwatch edbig compare tags quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg persona repos libname library games games_online disks disks_job disks_queue disks_hist disks_doc disks_read copy_jobs disk_images disk_write disk_found pc_start wipe disk_tasks disk_trial profiles viewrule storehist storescan)
+foreach(name addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edfixture edwatch edbig compare tags quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg persona repos libname library games games_online disks disks_job disks_queue disks_hist disks_doc disks_read copy_jobs disk_images disk_write disk_found pc_start wipe disk_tasks disk_trial profiles sidebar viewrule storehist storescan)
     conqueror_test_source(test_${name} source)
     add_executable(test_${name} ${source})
     target_include_directories(test_${name} PRIVATE tests tests/posix)
@@ -94,3 +94,21 @@ set_tests_properties(linux_disks PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 
 include(cmake/instant.cmake)      # ConquerorInstant and its tests
 include(cmake/seeds.cmake)        # ConquerorSeeds and its tests
+
+# No program that ships holds a folder of this computer. It reads the programs, so it comes after all of them.
+set(path_checked)
+if(TARGET ConquerorRemote)
+    list(APPEND path_checked ${remote_exe})
+endif()
+if(TARGET ConquerorDisk)
+    list(APPEND path_checked ${disk_exe})
+endif()
+if(TARGET ConquerorDiskWrite)
+    list(APPEND path_checked ${disk_write_exe})
+endif()
+if(TARGET Ravager)
+    list(APPEND path_checked ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/ravager)
+endif()
+conqueror_source_paths_test(
+    TARGETS Conqueror ConquerorPlayer ConquerorDoc ConquerorArc ConquerorInstant ConquerorSeeds ConquerorOpen ConquerorAdmin
+    FILES ${path_checked})

@@ -482,13 +482,18 @@ static void side_done(SideRun *s) {
     bare_wake();
 }
 
-void ui_plugins_side(void (*section)(const char *label)) {
+const char *ui_plugins_side_label(int i) {
+    for (int si = 0; si < P.nside; si++) if (P.side[si].n && i-- == 0) return P.side[si].label;
+    return NULL;
+}
+
+void ui_plugins_side(bool (*section)(const char *label)) {
     Tab *t = active_tab();
     int go_s = -1, go_i = -1;
     for (int si = 0; si < P.nside; si++) {
         SideRun *s = &P.side[si];
         if (!s->n) continue;
-        section(s->label);
+        if (!section(s->label)) continue;
         for (int i = 0; i < s->n; i++) {
             char help[ADDR_MAX * 3 + 64];
             snprintf(help, sizeof help, "%s (from a plugin)", s->paths[i]);
@@ -723,7 +728,7 @@ static void review_text(const Plugin *p) {
     for (int i = 0; i < p->nfiles; i++) {
         const PluginFile *f = &p->files[i];
         size_t len = f->len < REVIEW_SHOW ? f->len : REVIEW_SHOW;
-        k += (size_t)snprintf(joined + k, all + 1 - k, "\x01%s (%zu bytes)\n", f->name, f->len);
+        k += (size_t)snprintf(joined + k, all + 1 - k, f->len == 1 ? "\x01%s (%zu byte)\n" : "\x01%s (%zu bytes)\n", f->name, f->len);
         memcpy(joined + k, f->text, len);
         k += len;
         if (len < f->len) k += (size_t)snprintf(joined + k, all + 1 - k, "\n\x02The first 64 KB show here. Open the folder to read all of the file.");

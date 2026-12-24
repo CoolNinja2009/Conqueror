@@ -589,7 +589,9 @@ static void progress_text(const SgView *v, char *out, int cap) {
     char sz[32], num[32];
     sg_count(num, sizeof num, v->in.files);
     fmt_size(sz, sizeof sz, v->in.bytes);
-    if (v->in.scanning && v->in.files) snprintf(out, (size_t)cap, "Calculating\xE2\x80\xA6 %s files, %s", num, sz);
+    if (v->in.scanning && v->in.files)
+        snprintf(out, (size_t)cap, v->in.files == 1 ? "Calculating\xE2\x80\xA6 %s file, %s" : "Calculating\xE2\x80\xA6 %s files, %s",
+                 num, sz);
     else snprintf(out, (size_t)cap, "Calculating\xE2\x80\xA6");
 }
 

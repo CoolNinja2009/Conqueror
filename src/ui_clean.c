@@ -329,6 +329,8 @@ static void clean_ended(CleanRunResult result) {
         }
     } else if (result == CLEAN_RES_FAILED) {   /* the program ended with no `done` line: the counts are not sure */
         app_toast("Clean stopped unexpectedly. Items moved to the " W_BIN ": %d.", n_cl);
+    } else if (n_undo < n_cl && n_cl == 1) {
+        app_toast("Moved \"%s\" (%s) to the " W_BIN ". Undo can't restore it.", first, size);
     } else if (n_undo < n_cl) {               /* Undo cannot restore all the moved items */
         app_toast("Moved %d items (%s) to the " W_BIN ". Undo can restore %d of them.", n_cl, size, n_undo);
     } else if (n_kept == 0 && n_cl == 1) {
@@ -1494,7 +1496,8 @@ static void status_line(const Snap *sn) {
     BareColor c = L.text;
     if (run_scan) {
         fmt_size(sz, sizeof sz, sn->bytes_seen);
-        snprintf(line, sizeof line, "Scanning" ELL " %llu folders, %s", (unsigned long long)sn->dirs, sz);
+        snprintf(line, sizeof line, sn->dirs == 1 ? "Scanning" ELL " %llu folder, %s" : "Scanning" ELL " %llu folders, %s",
+                 (unsigned long long)sn->dirs, sz);
         c = L.muted;
     } else if (run_clean) {
         if (U.P.stopping) snprintf(line, sizeof line, "Stopping after this item" ELL);
@@ -2452,7 +2455,7 @@ static void reason_text(const char *r, char *out, size_t cap) {
     else if (!strcmp(key, "regenerable")) snprintf(out, cap, "An app can rebuild it.");
     else if (!strcmp(key, "project")) snprintf(out, cap, "It is in a %s project.", v);
     else if (!strcmp(key, "marker")) snprintf(out, cap, "The project has %s.", v);
-    else if (!strcmp(key, "age_days")) snprintf(out, cap, "Not changed for %s days.", v);
+    else if (!strcmp(key, "age_days")) snprintf(out, cap, !strcmp(v, "1") ? "Not changed for %s day." : "Not changed for %s days.", v);
     else if (!strcmp(key, "bulk_access")) snprintf(out, cap, "A tool, not a person, read its files all at once.");
     else if (!strcmp(key, "rule")) snprintf(out, cap, "The rule \"%s\" found it.", v);
     else if (!strcmp(key, "app")) snprintf(out, cap, "It belongs to %s.", v);

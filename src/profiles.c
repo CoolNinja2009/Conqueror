@@ -1,6 +1,8 @@
 /* profiles.c: the table of the profiles, the rule for more than one profile and the plan of an apply. */
 #include "profiles.h"
 
+#include "sidebar.h"
+
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +31,19 @@ static const ProfileRow rows[PS_COUNT] = {
     [PS_DIMS]        = { "columns.dimensions", PR_SHARE, 0, 0,  { __, __, __,  1, __, __, __ } },
     [PS_TAKEN]       = { "columns.taken",      PR_SHARE, 0, 0,  { __, __, __,  1, __, __, __ } },
     [PS_HIDDEN]      = { "hidden_items",       PR_SHARE, 0, 0,  { __, __, __, __, __, __,  1 } },
+    [PS_SIDE_RECENT]    = { "side.recent",     PR_SHARE, 1, 0,  {  1,  1, __,  1,  1, __,  1 } },
+    [PS_SIDE_NETWORK]   = { "side.network",    PR_SHARE, 1, 0,  {  1,  1,  1, __,  1, __,  1 } },
+    [PS_SIDE_CLEAN]     = { "side.clean",      PR_SHARE, 1, 0,  {  1,  1, __, __,  1,  1,  1 } },
+    [PS_SIDE_DOWNLOADS] = { "side.downloads",  PR_SHARE, 1, 0,  {  1, __,  1, __,  1,  1,  1 } },
+    [PS_SIDE_GAMES]     = { "side.games",      PR_SHARE, 1, 0,  { __, __, __, __, __,  1, __ } },
+    [PS_SIDE_CODER]     = { "side.coder",      PR_SHARE, 1, 0,  { __,  1, __, __, __, __,  1 } },
+    [PS_SIDE_VEDIT]     = { "side.vedit",      PR_SHARE, 1, 0,  { __, __, __,  1, __, __, __ } },
+    [PS_SIDE_TERM]      = { "side.terminal",   PR_SHARE, 1, 0,  { __,  1, __, __, __, __,  1 } },
+    [PS_SIDE_STORAGE]   = { "side.storage",    PR_SHARE, 1, 0,  { __, __, __,  1, __,  1,  1 } },
+    [PS_SIDE_DISKMAP]   = { "side.diskmap",    PR_SHARE, 1, 0,  { __, __, __, __, __, __,  1 } },
+    [PS_SIDE_DUPES]     = { "side.duplicates", PR_SHARE, 1, 0,  { __, __, __,  1,  1, __,  1 } },
+    [PS_SIDE_RULES]     = { "side.rules",      PR_SHARE, 1, 0,  { __, __, __, __, __, __,  1 } },
+    [PS_SIDE_SEEDS]     = { "side.seeds",      PR_SHARE, 1, 0,  { __, __, __, __, __,  1,  1 } },
     [PS_EXT]         = { "file_extensions",    PR_SHARE, 1, 1,  { __,  1, __, __, __, __,  1 } },
     [PS_SIZES]       = { "sizes.auto",         PR_SHARE, 1, 1,  { __, __, __, __, __,  1,  1 } },
     [PS_DOCS]        = { "search.documents",   PR_SHARE, 1, 1,  { __, __, __, __,  1, __, __ } },
@@ -36,6 +51,8 @@ static const ProfileRow rows[PS_COUNT] = {
     [PS_INSTANT]     = { "instant.enabled",    PR_SHARE, 1, 1,  { __, __, __, __, __,  1, __ } },
     [PS_STORAGE]     = { "storage.show",       PR_SHARE, 1, 1,  { __, __, __, __, __,  1,  1 } },
     [PS_GITFIRST]    = { "strip.git_first",    PR_ONE,   1, 0,  { __,  1, __, __, __, __,  0 } },
+    [PS_SIDE_SIZE]   = { "side.size",          PR_ONE,   SIDE_MEDIUM, SIDE_MEDIUM,
+                                                      { SIDE_MEDIUM, SIDE_WIDE, SIDE_MEDIUM, SIDE_NARROW, SIDE_WIDE, SIDE_NARROW, SIDE_EXTRA_WIDE } },
 };
 #undef __
 

@@ -226,7 +226,8 @@ static bool job_ended(Job *j) {
         if (j->undo && undo) ui_undo();
         else if (j->undo) app_toast("Undid the copy.");
         else if (!undo) app_toast("Stopped. Nothing was copied.");
-        else app_toast("Stopped. %u of %u files were copied.", st.files, st.files_total);
+        else app_toast(st.files_total == 1 ? "Stopped. %u of %u file was copied." : "Stopped. %u of %u files were copied.",
+                       st.files, st.files_total);
         if (undo && !j->undo) ui_undo_toast();
         return true;
     }

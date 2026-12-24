@@ -8,7 +8,7 @@
  *
  * The menu is ours, drawn in the app's glass; the shell's opens after ours has closed, from the next frame,
  * so the two never show at once. Keys: Up/Down, Enter, Esc. Shift+F10 opens the item menu. */
-#include "app.h"
+#include "ui_side.h"
 #include "arctools.h"
 #include "plat/plat_ui.h"
 #include "ui_commands.h"
@@ -16,6 +16,7 @@
 #include "ui_seeds.h"
 #include "copy_jobs.h"
 #include "ui_rules.h"
+#include "ui_plugins.h"
 #include "ui_tags.h"
 #include "covers.h"
 #include "git.h"
@@ -28,7 +29,7 @@
 #include <stdio.h>
 #include <string.h>
 
-typedef enum Kind { CTX_NONE = 0, CTX_ITEMS, CTX_PATH, CTX_SPACE, CTX_COLUMN, CTX_SMART, CTX_COLUMNS, CTX_VIEW } Kind;
+typedef enum Kind { CTX_NONE = 0, CTX_ITEMS, CTX_PATH, CTX_SPACE, CTX_COLUMN, CTX_SMART, CTX_COLUMNS, CTX_VIEW, CTX_SIDE, CTX_SIDE_ROW } Kind;
 
 static struct {
     Kind kind;
@@ -48,7 +49,9 @@ static struct {
     double closed_at;
     int column;                     /* CTX_COLUMN: the column of the quick filters */
     char smart[TAG_NAME];           /* CTX_SMART: the name of the smart folder */
-    int view;                       /* CTX_VIEW: the command that opens the view */
+    int view;                       /* CTX_VIEW, CTX_SIDE_ROW: the command that opens the view (0: none) */
+    SidePart part;                  /* CTX_SIDE, CTX_SIDE_ROW: the group or the row of the sidebar */
+    char label[96];                 /* CTX_SIDE: a group of a plugin, "": the part */
 } C;
 
 static int row_indent;               /* extra left space of a row in the Rules list */
@@ -129,6 +132,19 @@ void ui_ctx_columns(void) { open_at(CTX_COLUMNS); }
 void ui_ctx_view(int cmd) {
     C.view = cmd;
     open_at(CTX_VIEW);
+}
+
+void ui_ctx_side(SidePart p, const char *label) {
+    C.part = p;
+    snprintf(C.label, sizeof C.label, "%s", label ? label : "");
+    open_at(CTX_SIDE);
+}
+
+void ui_ctx_side_row(SidePart p, int cmd) {
+    C.part = p;
+    C.view = cmd;
+    C.label[0] = 0;
+    open_at(CTX_SIDE_ROW);
 }
 
 void ui_ctx_smart(const char *name) {
@@ -485,6 +501,58 @@ static void column_menu(Tab *t) {
 }
 
 /* The column header: a tick for each column that shows. Name always shows. */
+static void view_menu(Tab *t);
+
+/* The last rows of both menus of the sidebar. */
+static void side_foot(void) {
+    if (row("cx_side_hide", IC_CLOSE, "Hide from sidebar", "", true)) {
+        close_menu();
+        ui_side_hide(C.part, C.label[0] ? C.label : NULL);
+        return;
+    }
+    if (row("cx_side_set", IC_SETTINGS, "Sidebar settings\xE2\x80\xA6", "", true)) { close_menu(); ui_settings_open_sidebar(); }
+}
+
+/* A group of the sidebar. Tools also has the list of its rows, so a hidden tool comes back here. */
+static void side_menu(void) {
+    const char *name = C.label[0] ? C.label : side_part(C.part)->key;
+    bool open = side_open(name), any = false;
+    for (int g = 0; g < SIDE_GROUPS; g++) any |= side_on((SidePart)g) && side_open(side_part((SidePart)g)->key);
+    for (int i = 0; ui_plugins_side_label(i); i++) any |= side_label_on(ui_plugins_side_label(i)) && side_open(ui_plugins_side_label(i));
+    if (row("cx_side_open", 0, open ? "Collapse" : "Expand", "", true)) {
+        close_menu();
+        side_open_set(name, !open);
+        return;
+    }
+    if (row("cx_side_all", 0, any ? "Collapse all" : "Expand all", "", true)) { close_menu(); ui_side_open_all(!any); return; }
+    if (!C.label[0]) {
+        if (row("cx_side_up", IC_CHEVRON_U, "Move up", "", side_move(C.part, -1, true))) { close_menu(); side_move(C.part, -1, false); return; }
+        if (row("cx_side_down", IC_CHEVRON_D, "Move down", "", side_move(C.part, 1, true))) { close_menu(); side_move(C.part, 1, false); return; }
+    }
+    sep();
+    if (!C.label[0] && C.part == SIDE_TOOLS) {
+        for (int p = SIDE_TOOL_FIRST; p < SIDE_PARTS; p++) {
+            char id[24];
+            bool on = side_on((SidePart)p);
+            if (!ui_side_can((SidePart)p)) continue;
+            snprintf(id, sizeof id, "cx_tool_%d", p);
+            if (row(id, on ? IC_CHECK : 0, side_part((SidePart)p)->name, "", true)) { close_menu(); side_set((SidePart)p, !on); return; }
+        }
+        sep();
+    }
+    side_foot();
+}
+
+static void side_row_menu(Tab *t) {
+    if (C.view) {
+        uint32_t seq = C.seq;
+        view_menu(t);
+        if (C.kind == CTX_NONE || C.seq != seq) return;
+        sep();
+    }
+    side_foot();
+}
+
 static void columns_menu(Tab *t) {
     static const int cols[] = { COL_MODIFIED, COL_TYPE, COL_SIZE, COL_RATING, COL_DIMS, COL_TAKEN };
     static const char *names[] = { "Date modified", "Type", "Size", "Rating", "Dimensions", "Date taken" };
@@ -1063,7 +1131,7 @@ void ui_ctx_overlay(void) {
         if (catcher.clicked || catcher.right_clicked) { close_menu(); return; }
     }
 
-    float min_w = C.kind == CTX_SPACE ? 354.0f : C.kind == CTX_COLUMN || C.kind == CTX_SMART || C.kind == CTX_COLUMNS ? 230.0f : 272.0f, w = min_w;
+    float min_w = C.kind == CTX_SPACE ? 354.0f : C.kind == CTX_COLUMN || C.kind == CTX_SMART || C.kind == CTX_COLUMNS || C.kind == CTX_SIDE || C.kind == CTX_SIDE_ROW ? 230.0f : 272.0f, w = min_w;
     if (C.box.w > w && C.frame != C.opened_frame) w = C.box.w;   /* wider when a label needs it (see ui_panels.c) */
     float x = C.at.x + 2, y = C.at.y + 2;
     if (C.box.h > 0 && y + C.box.h > app.win.y - 8) y = C.at.y - C.box.h - 2;
@@ -1088,6 +1156,8 @@ void ui_ctx_overlay(void) {
         else if (C.kind == CTX_COLUMNS) columns_menu(t);
         else if (C.kind == CTX_SMART) smart_menu(t);
         else if (C.kind == CTX_VIEW) view_menu(t);
+        else if (C.kind == CTX_SIDE) side_menu();
+        else if (C.kind == CTX_SIDE_ROW) side_row_menu(t);
         else items_menu(t);
     }
     C.rows = row_index;

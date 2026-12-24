@@ -144,7 +144,7 @@ void ui_undo_renames(const wchar_t *const *now, const wchar_t *const *old_names,
         u->count++;
     }
     if (!u->count) { undo_free(u); undo_count--; return; }
-    snprintf(u->what, sizeof u->what, "%d items", u->count);
+    snprintf(u->what, sizeof u->what, u->count == 1 ? "%d item" : "%d items", u->count);
 }
 
 void ui_undo_rename(const wchar_t *now, const wchar_t *old_name) {
@@ -1157,20 +1157,25 @@ void ui_xfer_update(void) {
     } else if (r.aborted && r.done == 0) {
         app_toast("Stopped. Nothing was %s.", verb);
     } else if (r.aborted) {
-        app_toast("Stopped. %d of %d items were %s.", r.done, r.count, verb);
+        app_toast("Stopped. %d of %d %s %s %s.", r.done, r.count, r.count == 1 ? "item" : "items", r.done == 1 || r.count == 1 ? "was" : "were", verb);
         toast_undo();
     } else if (r.failed) {
-        if (r.done) snprintf(title, sizeof title, "%d of %d items were %s. These weren't:", r.done, r.count, verb);
+        if (r.done) snprintf(title, sizeof title, "%d of %d items %s %s. These weren't:", r.done, r.count,
+                             r.done == 1 ? "was" : "were", verb);
         else snprintf(title, sizeof title, r.count == 1 ? "It couldn't be %s:" : "None of the items could be %s:", verb);
         if (!safety_sheet()) report_failures(title);
-        if (r.done) { app_toast("%d of %d items were %s", r.done, r.count, verb); toast_undo(); }
+        if (r.done) { app_toast("%d of %d items %s %s", r.done, r.count, r.done == 1 ? "was" : "were", verb); toast_undo(); }
     } else if (r.done == 0) {
         if (r.skipped == 1) app_toast("Skipped. Nothing was %s.", verb);
         else app_toast("All %d were skipped. Nothing was %s.", r.skipped, verb);
     } else {
         if (r.count == 1) app_toast(copy ? "Copied \"%s\" to %s" : "Moved \"%s\" to %s", X.first, X.dest_u8);
-        else if (r.skipped) app_toast(copy ? "Copied %d items to %s. %d were skipped." : "Moved %d items to %s. %d were skipped.",
-                                      r.done, X.dest_u8, r.skipped);
+        else if (r.skipped) {
+            char what[24];
+            snprintf(what, sizeof what, r.done == 1 ? "%d item" : "%d items", r.done);
+            app_toast(copy ? "Copied %s to %s. %d %s skipped." : "Moved %s to %s. %d %s skipped.", what, X.dest_u8, r.skipped,
+                      r.skipped == 1 ? "was" : "were");
+        }
         else app_toast(copy ? "Copied %d items to %s" : "Moved %d items to %s", r.done, X.dest_u8);
         toast_undo();
     }

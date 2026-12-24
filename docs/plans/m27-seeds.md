@@ -111,6 +111,7 @@ macOS: `plat_seed_can` says "not supported". The menu does not show Seeds there.
 7. **Who opened it**: the log shows which program brought a file back.
 8. **Space guard**: a file does not come back when less than 1 GB (2% on a drive below 50 GB) would stay free.
 9. **Without Conqueror**: `ConquerorSeeds --bring-back <file or folder>` and `--bring-back-all`. The setup program asks before an uninstall.
+   Both commands first stop the shrinks that wait or work there.
 
 Not in this milestone: recipes (a converted video or a build output) because their bytes are seldom the same, and a git remote.
 

@@ -32,8 +32,11 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   Settings > Appearance shows the themes (also Compact, Ember, Paper) and changes the accent, corners, row height and more. A theme is one
   `.cqtheme` file without code: `:appearance use|try|import|export|save|back|folder`, `Conqueror.exe --check-theme <file>`. The SDK is `docs/theme-sdk/`.
 - **Profiles.** At the first start a panel asks what the PC is for: Everyday, Programmer, Media fan, Creator, Student or office, Gamer, Power user,
-  one or more. A profile sets start values, columns, panes and the order of Home, and removes no feature. Settings > Profiles shows what
+  one or more. A profile sets start values, columns, panes, the tools and width of the sidebar and the order of Home, and removes no feature. Settings > Profiles shows what
   changes, keeps what the user set, and goes back. `:profile [use|add|remove|none|setup]`. Home has a block Tools for the profiles.
+- **Sidebar.** Groups that collapse, move and hide (right-click, or the X of a header): Recent, Pinned, Smart folders, Devices, Tools,
+  Network, Recycle Bin and plugin sections. Tools has a row for each tool (Clean, Downloads, Games, Library, editors, Terminal and more).
+  Settings > Sidebar brings them back and sets one of four widths. `:sidebar [show|hide|size|collapse|expand|reset]`.
 - **Navigation.** Tabs (drag between windows), split panes, Back, Forward, Up (also the mouse side buttons), a
   breadcrumb address bar, pinned folders (drag a folder to the Pinned section to pin it), a folder tree under
   drives and pins (chevrons), a Recent section of the folders opened last, This PC, saved folder views (a layout
@@ -84,6 +87,8 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   It also has a metadata editor (EXIF, IPTC, ID3) and a batch image convert and resize.
 - **Code editor (`:coder`).** Tree-sitter syntax colours, find and replace in folders (PCRE2), a diff, a hex
   view, a large-file view and a safe save that keeps the encoding, the BOM and the line endings.
+  Lines that are different from the last commit have marks at the line numbers, in the minimap and in an overview strip, also in the
+  preview pane. Alt+F5 and Alt+Shift+F5 go through them. `:coder changes|next-change|previous-change`.
 - **Automation.** YAML rules with triggers, Lua scripts, a dry run, a run log and undo.
 - **Remote locations.** SFTP, FTP, WebDAV, S3 and phones (ADB, MTP) as folders in tabs, through
   `ConquerorRemote.exe` (Rust).
@@ -200,6 +205,7 @@ ctest --test-dir build-msvc -C Release
 - `tests/test.h` has the test macros. The `tools/make_*_fixture.ps1` scripts make disposable fixture folders.
 - The `check_plat` target fails the build when code outside `src/plat/` includes a Windows header.
 - The `check_text` target and test fail when app text breaks a rule of `docs/notes/product-voice.md`.
+- The `source_paths` test fails when a Release program holds a folder of this computer. Add each new program to it.
 - `-DCONQUEROR_DEV_TOOLS=OFF` makes a production build: no `ConquerorContext.exe` and no sample data for captures.
   `tools/make_installer.ps1` sets it.
 - `-DSPLORER_ARCHIVES=OFF` builds without 7-Zip. `-DSPLORER_SHIP_FFMPEG=OFF` downloads no ffmpeg.
@@ -235,7 +241,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `look.c` | Liquid, Normal and Nexus: style changes between frames, colours, glass (`liquid_glass`), the liquid (`ui_vessel`), motion and shared widgets |
 | `ui_chrome.c` | The tab strip, the window buttons, the tool bar and the address field |
 | `ui_panels.c` | The main panel, dock, command bar, status line, menus and preview pane (Inspect in Nexus) |
-| `ui_side.c` | The navigation pane: Home, Recent, pins, This PC, drives, Network, the folder tree, Nexus storage rings and tag filters |
+| `ui_side.c`, `ui_side.h` | The navigation pane: the groups and their headers, the rows of the tools, the folder tree, Nexus storage rings and tag filters |
+| `sidebar.c`, `sidebar.h` | The model of the sidebar: which groups and tools are on, collapsed groups, their order, the width (`tests/test_sidebar.c`, `docs/plans/m28-ui-upgrade.md`) |
 | `side_tree.c` | The model of the sidebar folder tree: open nodes, subfolders read on a worker, natural sort |
 | `ui_home.c` | The Home dashboard (Liquid), with "Find space" on a full drive |
 | `repos.c`, `repos.h` | The repositories of Home: saved visits, the scan next to them, HEAD, `git status`, on two workers (`tests/test_repos.c`, `docs/plans/m23-home-repositories.md`) |
@@ -245,7 +252,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_files.c` | The file list: details, list, content, thumbnails, group headings, check boxes, folder states, This PC, Nexus folder tiles and file previews |
 | `cols.c`, `cols.h` | The columns of Details (`COL_*`) and the saved forms of their order, widths and visibility (`tests/test_cols.c`) |
 | `ui_nav.c` | Keyboard movement in the sidebar, Home, This PC and the menus |
-| `ui_edges.c` | Panel edges that the user drags |
+| `ui_edges.c` | Panel edges that the user drags, and the width of the sidebar |
 | `ui_tabdock.c` | Tabs that the user drags in the tab bar and between windows |
 | `ui_context.c` | The right-click menus |
 | `pickmsg.c`, `pickpipe.c`, `docs/notes/dialog-protocol.md` | The messages and the pipe between the dialog DLL and `Conqueror.exe --picker --pipe` (`tests/test_pickmsg.c`) |
@@ -263,6 +270,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `json.c` | A small JSON reader |
 | `tools/list_text.ps1` | Lists the text that a user reads (string literals of the UI files and the installer), for `docs/notes/product-voice.md` |
 | `tools/check_text.cmake` | The `check_text` build check: forbidden words and forms in string literals and in the installer text |
+| `cmake/source_paths.cmake`, `tests/test_source_paths.c` | No program holds a folder of the computer that built it: the compiler and cargo flags, and the test that reads the programs |
 | `tools/make_icon.py`, `res/brand*.png` | Makes the app icons, and the picture of the app name in the sidebar (in Git, so each checkout has it) |
 | `app.rc`, `version.rc.in` | The manifest, icons and images of the app, and the version data template for each C program (`conqueror_version_info` in `CMakeLists.txt`) |
 
@@ -470,6 +478,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_timeline.c`, `shaders/timeline*.glsl` | Git strip, lens, peek card, graph, menu, `:timeline`, search, file history, Git tools, local drafts, edit review, temporary tabs and Back to latest |
 | `ui_gitdiff.c` | Commit comparisons, visible file rows, unified, split and word diffs, read-only snapshots, path search, image previews and media playback via `git_query` |
 | `gitedit.c` | Commit previews, history replay, line staging, merge results, repository management, hosting, Undo and Redo, recovery refs and historical copies (`tests/test_gitedit.c`) |
+| `tools/make_orientation_fixture.py` | Makes JPEG photos with each EXIF orientation. `bare_picture` in Bare turns them (`src/orient.h`, `src/picture.c`) |
 | `tools/make_git_fixture.ps1` | Makes a disposable Git repository under %TEMP% (authors, merge, tags, upstream, uncommitted changes; `-Commits`) |
 | `term.c`, `ui_term.c` | The terminal model and the terminal pane (ConPTY) |
 | `hashes.c`, `ui_hashes.c` | File hashes on a worker, and the Hashes sheet |
@@ -489,6 +498,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ed/edsyntax.c`, `ed/queries/` | Tree-sitter languages, parse, colour spans and symbols |
 | `ed/edsearch.c`, `ui_coder_find.c` | PCRE2 search and replace in folders, and its panel |
 | `ed/eddiff.c` | The line diff |
+| `ed/edmarks.c` | The changed lines of a document against its last commit (`tests/test_edmarks.c`). `BareEditor.marks` in Bare draws them |
 | `ed/edhex.c`, `ui_hex.c` | The hex view |
 | `ed/edbig.c`, `ui_bigtext.c` | The large-file view (files over 16 MB) |
 | `ed/edwatch.c` | Watches the open files for changes on disk |
@@ -521,6 +531,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `remote/src/net/` | The network: identity, peers, shares, sync, wire format |
 | `remote/src/dl/` | aria2 and yt-dlp downloads |
 | `remote/src/proto.rs`, `server.rs`, `win.rs` | The pipe protocol, the server loop and the only `unsafe` Windows code |
+| `remote/build.rs` | The version data of `ConquerorRemote.exe`, from `src/version.rc.in` (ctest `remote_version`, `tests/test_remote_version.ps1`) |
 | `remote/src/unix.rs` | `win.rs` for Linux: the socket, the keyring (Secret Service), the clipboard, mDNS, folders and processes |
 
 ### Context engine (`context/`, Rust)
@@ -631,7 +642,7 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 
 ## Where the documents are
 
-- `promo/launch/`: the source of the launch video (app recordings, three.js motion design, numpy soundtrack). Read its `README.md`.
+- `promo/launch/`: the source of the launch video in two versions, plain and flashy (app recordings, three.js, numpy soundtrack). Read its `README.md`.
 - `docs/plans/m<N>-<topic>.md`: the design of each milestone feature. Read the plan before you change a feature.
 - `docs/plans/m21-linux-port.md`: the plan of the Linux version. `tools/linux/prepare.ps1` and `tools/linux/vm_setup.sh` prepare the Arch VM for it.
 - `docs/notes/product-voice.md`: the voice rules and the term list for all text that a user reads.

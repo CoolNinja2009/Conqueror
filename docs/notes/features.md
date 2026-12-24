@@ -675,6 +675,8 @@ Play uses it. Without winget, the button opens the download page of the player.
 
 ### Posters and lengths
 
+- A JPEG photo shows upright in Thumbnails, the file cards, the preview pane, Quick look and the snapshots of the Git
+  timeline, for all eight EXIF orientations. Bare turns the pixels (`src/orient.h` in Bare).
 - A video tile shows the picture that the thumbnail providers of Windows make (as File Explorer does, from the
   thumbnail cache of Windows). Bare decodes a frame only when there is none.
 - Bare loads the newest pictures first on its workers. It does not read a picture that leaves the view before its
@@ -714,6 +716,11 @@ expressions.
   indentation, brackets, undo) and a status line (line and column, language, encoding, line endings, indentation,
   the read-only reason). Ctrl+S saves. Ctrl+W closes a document and asks first if it has changes. When you close
   the window, the editor asks about all documents with changes.
+- **Changed lines.** A bar at the line numbers shows what is different from the last commit: green for added lines, blue
+  for changed lines and a red mark where lines were removed. The minimap has the same colours, and a strip at its right side
+  shows all the changes of the file. The preview pane shows them too. A file outside a repository compares with the text
+  from when you opened it. Alt+F5 and Alt+Shift+F5 go to the next and the previous change. `:coder changes` turns the
+  marks off.
 - **Syntax colours** come from tree-sitter for C, C++, JSON, Markdown, Python, JavaScript, Rust, Bash, YAML and
   Lua, in a document of 2 MB or less.
 - **Find and replace** (Ctrl+F, Ctrl+H) take plain text or a regular expression (PCRE2), with match case and whole
@@ -872,6 +879,19 @@ Saved settings include the appearance, the theme (Windows, dark or light), the m
 the glass (frosted, clear or opaque), hidden items, the preview pane, the sidebar and the widths of the details
 columns. High contrast follows Windows. A run with `CONQUEROR_APPEARANCE` set saves none of them, so a capture
 never changes your choices.
+
+### Sidebar
+
+- The sidebar has groups: Recent, Pinned, Smart folders, Devices, Tools, Network, Recycle Bin and the sections of plugins.
+  Click the header of a group to collapse it or to expand it.
+- **Tools** has a row for each tool: Clean, Downloads, Games, Library, Code editor, Video editor, Terminal, Storage graph,
+  Disk map, Duplicate files, Rules and Seeds.
+- Point at a header and click the X to hide the group. The message has Undo. Right-click a group or a tool for *Hide from
+  sidebar*, *Move up*, *Move down* and *Collapse all*. A hidden tool still operates from the menus and the palette.
+- *Settings > Sidebar* brings each group and tool back, and sets the width: Narrow, Medium, Wide or Extra wide. You can also
+  drag the edge of the sidebar.
+- Each profile has its own tools and its own width. What you set stays.
+- `:sidebar`, `:sidebar show|hide <part>`, `:sidebar size <width>`, `:sidebar collapse|expand|reset` do the same.
 
 ### Pinned folders
 

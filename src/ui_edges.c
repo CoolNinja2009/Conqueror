@@ -4,8 +4,9 @@
  * invisible grip of 8 pixels on each edge, above the panels, so the grip also takes the pixels at the side of the
  * edge. The pointer over a grip shows the resize cursor, and after a short time an accent line shows the edge.
  * A drag changes the width between a minimum and a maximum. A double-click puts back the default width. When a
- * drag stops, the width goes to the settings (0: the default, which can change with the look). */
-#include "app.h"
+ * drag stops, the width goes to the settings (0: the default, which can change with the look). The default width of the
+ * sidebar is one of four sizes, which the user or a profile chooses (side.size). */
+#include "ui_side.h"
 #include "db.h"
 
 typedef struct EdgeDef {
@@ -36,7 +37,10 @@ static struct {
 } E = { .drag = -1 };
 
 static float default_w(UiEdge e) {
-    if (e == UI_EDGE_SIDEBAR) return L.liquid ? 236.0f : 224.0f;   /* as ui_side.c had it */
+    if (e == UI_EDGE_SIDEBAR) {
+        int64_t size = db_get_int("side.size", SIDE_MEDIUM);
+        return side_width(size > 0 && size < SIDE_SIZES ? (SideSize)size : SIDE_MEDIUM, L.liquid ? 236.0f : 224.0f);
+    }
     return defs[e].def;
 }
 
@@ -69,8 +73,30 @@ static void save(UiEdge e);
 void ui_edge_set(UiEdge e, float w) {
     load();
     if (e < 0 || e >= UI_EDGE_COUNT || !(w > 0) || E.drag == (int)e) return;
-    E.now[e] = clamp_w(e, w);
+    float def = default_w(e);
+    bool same = e == UI_EDGE_SIDEBAR && w > def - 0.5f && w < def + 0.5f;     /* the size stays, and no width of the user comes */
+    E.now[e] = same ? 0 : clamp_w(e, w);
     save(e);
+}
+
+int ui_side_size(void) {
+    load();
+    if (E.now[UI_EDGE_SIDEBAR] > 0) return SIDE_SIZES;
+    int64_t size = db_get_int("side.size", SIDE_MEDIUM);
+    return size > 0 && size < SIDE_SIZES ? (int)size : SIDE_MEDIUM;
+}
+
+/* A size replaces the width that the user dragged. That width is kept, so SIDE_SIZES brings it back (Undo of a profile). */
+void ui_side_size_set(int size) {
+    load();
+    float *now = &E.now[UI_EDGE_SIDEBAR];
+    if (size >= SIDE_SIZES) *now = (float)db_get_float("side.dragged", 0);
+    else {
+        if (*now > 0) db_set_float("side.dragged", *now);
+        *now = 0;
+        db_set_int("side.size", size > 0 ? size : SIDE_MEDIUM);
+    }
+    save(UI_EDGE_SIDEBAR);
 }
 
 BareAnim ui_edge_anim(UiEdge e, BareAnim normal) { return E.drag == (int)e ? BARE_INSTANT : normal; }

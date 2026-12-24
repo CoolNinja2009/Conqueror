@@ -154,6 +154,8 @@ SeedJob *seedsdb_job_next(SeedsDb *d, bool large);
 bool     seedsdb_jobs_restart(SeedsDb *d);                                /* the jobs of a helper that did not end well wait again */
 bool     seedsdb_job_set(SeedsDb *d, const SeedJob *j);                   /* state, fault, error, done, total, gained, seed */
 bool     seedsdb_job_cancel(SeedsDb *d, int64_t group);                   /* 0: all */
+/* Stops these jobs. One that waits ends now, also without a helper. One that works ends when the helper sees it. */
+bool     seedsdb_jobs_stop(SeedsDb *d, const int64_t *id, int n);
 bool     seedsdb_job_cancelled(SeedsDb *d, int64_t id);
 bool     seedsdb_jobs(SeedsDb *d, SeedJob **out, int *n);                 /* without the sources */
 void     seedsdb_jobs_clear(SeedsDb *d);                                  /* removes the ones that ended more than a day ago */

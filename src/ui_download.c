@@ -291,7 +291,7 @@ static void fmt_eta(const RemoteDlEvent *e, char *out, int cap) {
     if (s < 60) snprintf(out, (size_t)cap, "%llu s", (unsigned long long)s);
     else if (s < 3600) snprintf(out, (size_t)cap, "%llu min", (unsigned long long)(s / 60));
     else if (s < 86400) snprintf(out, (size_t)cap, "%llu h %llu min", (unsigned long long)(s / 3600), (unsigned long long)(s / 60 % 60));
-    else snprintf(out, (size_t)cap, "%llu days", (unsigned long long)(s / 86400));
+    else snprintf(out, (size_t)cap, s / 86400 == 1 ? "%llu day" : "%llu days", (unsigned long long)(s / 86400));
 }
 
 static void fmt_clock(uint64_t unix_ms, char *out, int cap) {

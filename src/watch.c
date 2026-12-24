@@ -332,8 +332,9 @@ void watch_label(const WatchInfo *w, char *out, int cap) {
         return;
     }
     int64_t ps = w->position_ms / 1000, ds = w->duration_ms / 1000;
-    if (ds < 60) snprintf(out, (size_t)cap, "%lld of %lld seconds", (long long)ps, (long long)ds);
-    else snprintf(out, (size_t)cap, "%lld of %lld minutes", (long long)(ps / 60), (long long)(ds / 60));
+    if (ds < 60) snprintf(out, (size_t)cap, ds == 1 ? "%lld of %lld second" : "%lld of %lld seconds", (long long)ps, (long long)ds);
+    else snprintf(out, (size_t)cap, ds / 60 == 1 ? "%lld of %lld minute" : "%lld of %lld minutes", (long long)(ps / 60),
+                  (long long)(ds / 60));
 }
 
 /* ---- sessions and changes ---- */
