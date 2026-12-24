@@ -34,6 +34,7 @@ typedef struct Plan {
     bool volume;                  /* a change of the file system in a partition, not only of the table */
     struct { uint32_t number; uint64_t start; } places[PLACES]; int n_places;      /* the partitions that a change is for */
     bool compare;                 /* it writes nothing, so the target needs no lock */
+    bool snapshots, source_system;
     Seen source, target[TARGETS];
     WdDiskRef source_ref, target_ref[TARGETS];
     int n;
@@ -238,6 +239,7 @@ static bool examine(Plan *p, WdErr *e) {
     if (!l) return wd_fail(e, "engine", "The disks can't be read (Win32 error %u).", err);
     const DiskInfo *d = NULL;
     bool ok = p->image || wd_same_disk(l, &p->source_ref, &d, &p->source.id, e);
+    if (ok && !p->image) p->source_system = d->system;
     if (ok && !p->image && d->style == DISK_OTHER) ok = wd_fail(e, "unsupported", "Conqueror can't read the layout of this kind of disk.");
     for (int i = 0; ok && i < p->n; i++) {
         if (!wd_same_disk(l, &p->target_ref[i], &d, &p->target[i].id, e)) { ok = false; break; }
@@ -552,6 +554,38 @@ static void plan_free(Plan *p) {
     free(p);
 }
 
+/* A program that only watches a volume (a search program) loses it. A program with open files stops the job before the first write. */
+typedef struct Free { int disk; bool snapshots; WdErr e; } Free;
+static void release_one(void *user, const wchar_t *name) {
+    Free *f = user;
+    if (f->e.code) return;
+    wchar_t fs[32] = L"";
+    if (f->snapshots && (!GetVolumeInformationW(name, NULL, 0, NULL, NULL, NULL, fs, 32) || !wcscmp(fs, L"NTFS") || !wcscmp(fs, L"ReFS"))) return;      /* its snapshot must stay */
+    wchar_t v[80];
+    wcsncpy(v, name, 79);
+    v[79] = 0;
+    size_t n = wcslen(v);
+    if (n && v[n - 1] == L'\\') v[n - 1] = 0;
+    HANDLE h = CreateFileW(v, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD got = 0;
+    bool locked = h != INVALID_HANDLE_VALUE && DeviceIoControl(h, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, &got, NULL);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);          /* the program takes the lock again */
+    if (!locked) { WdErr e = { 0 }; if (!wd_release_volume(wd_volume_number(name), f->disk, &e)) f->e = e; }
+}
+
+static void release_source_one(void *user, const wchar_t *name) {
+    release_one(user, name);
+    ((Free *)user)->e = (WdErr) { 0 };                       /* the other volumes can still be free */
+}
+/* The source of a copy is locked too. The writer tells about a volume that stays in use, and a snapshot needs no lock. */
+static void release_source(const Plan *p) {
+    if (wd_fixture() || p->image || p->change || p->source_system) return;
+    const WdId *d = &p->source.id;
+    if (wd_reader_uses(d->number)) return;
+    Free f = { d->number, p->snapshots, { 0 } };
+    wd_each_volume(f.disk, release_source_one, &f);
+}
+
 /* ---- plan --------------------------------------------------------------------------------------------------------------------- */
 
 static bool make_plan(const Job *j, WdBuf *out, WdErr *e) {
@@ -579,7 +613,11 @@ static bool make_plan(const Job *j, WdBuf *out, WdErr *e) {
         wd_put(&line, "{\"v\":1,\"do\":\"plan\",%s}\n", body.s ? body.s : "");
         if (image.bad || volumes.bad || rest.bad || body.bad || line.bad) ok = wd_fail(e, "engine", "Not enough memory.");
     }
-    if (ok) ok = run_last(line.s, &l, e);
+    if (ok) {
+        p->snapshots = volumes.n != 0;
+        release_source(p);
+        ok = run_last(line.s, &l, e);
+    }
     if (ok) {
         o = json_parse(l.line, strlen(l.line));
         const char *h = json_get_str(o, "plan");
@@ -625,23 +663,6 @@ static bool relay(void *user, char *line, const JsonNode *o) {
     } else return keep_last(&r->last, line, o);
     if (b.s) W.emit(&b);
     return true;
-}
-
-/* A program that only watches a volume (a search program) loses it. A program with open files stops the job before the first write. */
-typedef struct Free { int disk; WdErr e; } Free;
-static void release_one(void *user, const wchar_t *name) {
-    Free *f = user;
-    if (f->e.code) return;
-    wchar_t v[80];
-    wcsncpy(v, name, 79);
-    v[79] = 0;
-    size_t n = wcslen(v);
-    if (n && v[n - 1] == L'\\') v[n - 1] = 0;
-    HANDLE h = CreateFileW(v, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-    DWORD got = 0;
-    bool locked = h != INVALID_HANDLE_VALUE && DeviceIoControl(h, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, &got, NULL);
-    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);          /* the program takes the lock again */
-    if (!locked) { WdErr e = { 0 }; if (!wd_release_volume(wd_volume_number(name), f->disk, &e)) f->e = e; }
 }
 
 /* An NTFS that came to a larger partition gets all of it. The copy is complete without this, so a failure is only a warning. */
@@ -695,11 +716,12 @@ static bool run_apply(const Job *j, WdBuf *out, WdErr *e) {
         if (wd_reader_uses(p->target[i].id.number)) ok = wd_fail(e, "busy", "A read of this disk is in work.");
         else if (!wd_fixture() && !p->one_part && !p->compare) {
             wd_wake_volumes(p->target[i].id.number);         /* a disk without a table can have an offline volume that stops each write */
-            Free f = { p->target[i].id.number, { 0 } };
+            Free f = { p->target[i].id.number, false, { 0 } };
             wd_each_volume(f.disk, release_one, &f);
             if (f.e.code) { *e = f.e; ok = false; }
         }
     }
+    if (ok) release_source(now);
     /* open until the end of the program: the number of each disk stays with it */
     for (int i = 0; ok && i < p->n; i++) { held[i] = wd_open(p->target[i].id.number, false, e); ok = held[i] != NULL; }
     if (ok && !p->image) { held[TARGETS] = wd_open(p->source.id.number, false, e); ok = held[TARGETS] != NULL; }
