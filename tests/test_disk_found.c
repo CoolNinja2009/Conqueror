@@ -251,11 +251,11 @@ TEST(on_the_same_drive) {
 
 /* The real ConquerorDisk finds a document in an image, and saves it. */
 static DiskReadInfo info;
-static DiskRead *go(const char *op, char *args, Found *f) {
+static DiskRead *go(const char *op, char *args, Found *into) {
     DiskRead *r = args ? disk_read_start(op, NULL, NULL, args, false, NULL, NULL) : NULL;
     free(args);
     for (int i = 0; r && i < 6000; i++) {
-        for (JsonNode *o; (o = disk_read_row(r)) != NULL; json_free(o)) if (f) found_row(f, o);
+        for (JsonNode *o; (o = disk_read_row(r)) != NULL; json_free(o)) if (into) found_row(into, o);
         disk_read_info(r, &info);
         if (info.state >= DISK_READ_DONE) break;
         plat_sleep(10);
@@ -284,21 +284,21 @@ TEST(real_engine) {
     free(path);
     path = u8_dup_w(p);
     to = image_quote(path);
-    Found f = { 0 };
+    Found got = { 0 };
     char types[500];
     CHECK(!found_types(0, types, sizeof types) && found_types(31, types, sizeof types) && found_types(1u << FOUND_DOCUMENTS, types, sizeof types));
     snprintf(a, 3000, "{\"image\":%s,\"part\":{\"start\":0,\"length\":4194304},\"how\":\"types\",%s}", ref, types);
-    disk_read_free(go("find_files", a, &f));
-    found_view(&f, 0);
-    CHECK(f.n == 1 && f.n_view == 1 && f.file[0].kind == FOUND_DOCUMENTS);
-    found_mark_view(&f, true);
+    disk_read_free(go("find_files", a, &got));
+    found_view(&got, 0);
+    CHECK(got.n == 1 && got.n_view == 1 && got.file[0].kind == FOUND_DOCUMENTS);
+    found_mark_view(&got, true);
     snprintf(head, sizeof head, "\"image\":%s,\"part\":{\"start\":0,\"length\":4194304},\"to\":%s,\"keep_folders\":true", ref, to);
     int next = 0;
-    DiskRead *r = go("recover_files", found_ask(&f, &next, 100, head), NULL);
+    DiskRead *r = go("recover_files", found_ask(&got, &next, 100, head), NULL);
     CHECK(r && json_get_num(disk_read_result(r), "files", 0) == 1);
     disk_read_free(r);
     disk_read_free(go("find_partitions", (a = malloc(3000)) ? (snprintf(a, 3000, "{\"image\":%s,\"deep\":true}", ref), a) : NULL, NULL));
-    found_free(&f);
+    found_free(&got);
     free(path); free(ref); free(to);
     disks_session_end(5000);
 }
