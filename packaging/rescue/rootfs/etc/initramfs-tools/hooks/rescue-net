@@ -1,0 +1,7 @@
+#!/bin/sh
+# The drivers of the wired network cards, for the start over the network (scripts/rescue-net).
+[ "$1" = prereqs ] && exit 0
+. /usr/share/initramfs-tools/hook-functions
+copy_modules_dir kernel/drivers/net/ethernet
+copy_modules_dir kernel/drivers/net/phy
+copy_modules_dir kernel/drivers/net/usb

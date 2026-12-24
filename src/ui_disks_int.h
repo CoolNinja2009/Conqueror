@@ -131,6 +131,13 @@ void dk_start_sheet(bool esc);
 void dk_start_frame(void);
 void dk_start_quit(void);
 
+/* ---- ui_disks_netboot.c: start PCs over the network (Windows). The server runs while its sheet is open ---- */
+
+bool dk_netboot_cmd(int cmd);                      /* false: another command */
+bool dk_netboot_open(void);
+void dk_netboot_sheet(bool esc);
+void dk_netboot_tiles(float w, int cols);
+
 /* ---- ui_disks_wipe.c ---- */
 
 bool dk_wipe_cmd(int cmd);                         /* the free space of the selected drive. False: another command */

@@ -5,6 +5,7 @@
 
 pub mod backend;
 pub mod dl;
+pub mod netboot;
 pub mod net;
 pub mod open;
 pub mod proto;
@@ -12,3 +13,6 @@ pub mod server;
 #[allow(unsafe_code)]
 #[cfg_attr(unix, path = "unix.rs")]
 pub mod win;
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod win_net;
