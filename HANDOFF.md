@@ -24,7 +24,48 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   two large copies and an ordinary copy at the same time, Stop, and a close and a new start of the app during a copy of 5.2 GB. All copied files are equal to the source.
 - Checked: a full USB stick during a copy. The report names the missing files, and no partial file stays.
 - Open: the removal of a USB stick during a copy is not tested. A stopped copy shows "Nothing was copied" and also the bytes that it had copied before the stop.
-  The branch is not merged, and `master` has three newer commits for the dialogs. The older measurements in the plan had other builds active.
+The older measurements in the plan had other builds active.
+
+## 2026-12-24, claude, The background helper catches the Windows dialogs that the DLL does not get
+- Owner: with the setting on, all Open and Save dialogs of Windows must be from Conqueror, without more steps. Dialogs that an app draws itself can stay.
+- New: `src/plat/win/apps/dialog_catch.c` in `ConquerorOpen.exe --background`. It hides the Windows dialog, starts the picker, writes the answer into
+  the hidden dialog and presses OK. No code goes into the app. `docs/notes/file-dialogs.md`, "Two ways, one setting", tells how it works.
+- New: `src/plat/win/apps/dialog_wire.h`, the pipe code that the DLL and the helper share. The request has a new field `hidden`.
+- Changed: the setting now also starts the helper, now and at sign-in. Turn off removes the sign-in entry when no other option needs it.
+- Changed: the DLL gives dialogs that it cannot follow (`SetNavigationRoot` and others) to Windows, and the helper catches them.
+- Changed: a helper on a different desktop has its own mutex. So a test on a hidden desktop does not reach the helper of the user.
+- New test: `tools/test_dialog_catch.py`. The cases `legacy` of `tools/test_dialogs.ps1` are removed, because the new test has them.
+- Fault found and repaired, also in the DLL: when the picker ended, its pipe stayed open for 2 to more than 9 s, because Windows needs this time to
+  remove a process that used the graphics card. The app was blocked for that time. `picker_ended` in `dialog_wire.h` reads the exit code.
+- Checked, with the PC busy from other builds: `tools/test_dialog_catch.py` (26 cases), `tools/test_dialogs.ps1` in 64-bit and 32-bit,
+  `tools/test_dialogs_browser.py` with Brave and `tools/test_setup_dialogs.py` (11 cases). `dialogs`, `pickmsg`, `check_plat` and `check_text`
+  passed. The full setup script compiles with dummy files. The other ctests did not run.
+- Fault found and repaired: the question of Windows to replace a file can come later than 700 ms. The helper now waits up to 10 s for it.
+- Open: apps that run as administrator keep the Windows dialog. This needs a helper with administrator rights, and its programs must be in a folder that
+  only an administrator can change. The present install folder in `%LOCALAPPDATA%` would let any program get administrator rights.
+- Open: not tested with Office, Chrome, Electron, Qt or a packaged app. Notepad was not used, because it opens the unsaved notes of the owner.
+- Open: the folder tree of `SHBrowseForFolder` and dialogs in the style of Windows 3.1 stay as they are.
+
+## 2026-12-24, claude, The setup option for Open and Save dialogs did not change other apps
+- Owner: the Open and Save dialogs with Conqueror were on, but Brave still showed the Windows dialog.
+- Cause: the setting for other apps was never on. `HKCU\Software\Conqueror\Dialogs` was not there in the registry of the owner. The owner had chosen
+  the setup option "Conqueror file and folder picker". It wrote only `picker.enabled`, which is for the requests of Conqueror itself. The two
+  switches in Settings also had almost the same name. The DLL has no fault: Brave gets the picker when the setting is on.
+- Changed, setup (`cmake/NSIS.template.in`): the option is now "Conqueror for Open and Save dialogs" and turns on both.
+  `PreselectDialogs` keeps it chosen in an update, also a silent one, while the setting is on. If the user clears it, the setting goes off.
+- Changed later on the same day (owner: "make the installer do this"): the option is chosen by default. When the user turned the setting off, in Settings
+  or in setup, it stays off: the key `HKCU\Software\Conqueror\Dialogs` without `Saved` tells this. A silent setup never turns it on by itself.
+  New test: `tools/test_setup_dialogs.py` (11 cases). It takes its parts from the setup script and runs also on a PC with a real Conqueror.
+- Changed, Settings > Startup (`src/ui_settings.c`): the switch for other apps is first. The other one is "Use the Conqueror picker inside Conqueror".
+- New: `tools/test_dialogs_browser.py` (Brave, Chrome or Edge on hidden desktops, with an empty profile).
+- Checked: that test passes with Brave and Edge, with the installed 0.2.0 programs: the upload of a page and Save. With the setting off, both show the
+  Windows dialog. For Edge, Save is checked up to the answer of the DLL, because Edge writes no file below `%LOCALAPPDATA%` for a page.
+- Checked: the changed parts of the setup script ran alone in 5 cases (not chosen, chosen, silent update, cleared, silent update after that), and the
+  full script compiles with dummy files.
+- Changed: the texts said "Settings > File dialogs", but there is no such page. The switches are on the page Startup, and the texts now say so.
+- Checked: a new Release build without a warning. `dialogs`, `check_plat` and `check_text` passed. The other tests did not run. Captures in Normal and
+  Liquid show the page, and a click on the switch registered the DLL.
+- Open: the installed setup program is older than this change. No new setup program was made, and the full setup did not run.
 
 ## 2026-12-24, claude, A new setup program from `master`
 - Owner: build the setup program, so that the installed Conqueror gets the tab drag correction.

@@ -266,8 +266,8 @@ window that do not conflict with these work also.
 
 ### 8.1 The setting
 
-- Settings, the "Default file manager" group: "Use Conqueror for Open and Save dialogs in other apps". It is off
-  by default, also when the default file manager is on. It is not offered in portable mode, because the
+- Settings, the "Default file manager" group: "Use Conqueror for Open and Save dialogs in other apps". Setup turns it
+  on by default (decision of the owner, 2026-12-24). It is not offered in portable mode, because the
   registration must not point to a removable drive.
 - The setting writes `HKCU\Software\Classes\CLSID\{FileOpenDialog}` and `{FileSaveDialog}` with `InprocServer32`
   = the full path of the DLL and the `ThreadingModel` of the real class. It writes the same keys in the 32-bit
@@ -380,7 +380,9 @@ These are claude's decisions. The owner can change them.
 
 ## 13. What is different from this design (2026-12-22)
 
-- `GetOpenFileName` and `GetSaveFileName` do not go through the registered classes. Those apps keep the Windows dialog, and Ctrl+G helps there.
+- `GetOpenFileName` and `GetSaveFileName` do not go through the registered classes. Since 2026-12-24, the background helper catches these dialogs,
+  and each other Windows dialog that the DLL does not get (decision of the owner: the setting is for all dialogs). It does not put code into the
+  app, as the non-goals say. See "Two ways, one setting" in `docs/notes/file-dialogs.md`.
 - A cold picker is ready in 0.4 to 1.3 seconds. The 300 ms of section 11 needs a warm picker, which is not made.
 - Office, packaged apps, Chrome, Electron and Qt are not tested. Narrator with the picker is not tested.
 - The macOS panel is not made. It needs a Mac for the tests.

@@ -532,19 +532,14 @@ static void startup(void) {
     }
     heading("File dialogs");
     CARD() {
-        bool own_picker = picker_enabled();
-        if (toggle(BARE_ID("set_picker"), "Use Conqueror to choose files and folders",
-                   "For the file and folder requests of Conqueror itself.", own_picker, !picker_active()))
-            db_set_bool("dialogs.conqueror", !own_picker);
 #ifdef _WIN32      /* the dialogs of other apps: docs/notes/file-dialogs.md */
-        divider();
         UiFmState ds = ui_dialogs_state();
         bool can = ui_dialogs_possible() || ds != UI_FM_OFF;
         if (toggle(BARE_ID("set_dialogs"), "Use Conqueror to open and save files in other apps",
                    !can ? (portable_env() ? "Not available in portable mode, because it writes nothing to the registry."
                                           : "A part of Conqueror is missing. Install Conqueror again.")
                    : ds == UI_FM_RESET ? "Another app changed this setting. Turn it on again."
-                                       : "Start an open app again to see the change. Apps that run as administrator keep the " W_OS " dialogs.",
+                                       : "Apps that run as administrator keep the " W_OS " dialogs.",
                    ds == UI_FM_ON, can))
             ui_dialogs_set(ds != UI_FM_ON);
         if (ds != UI_FM_OFF) {
@@ -563,13 +558,18 @@ static void startup(void) {
             }
             if (drop >= 0) ui_dialogs_exclude(exe[drop], false);
             divider();
-            if (action(BARE_ID("set_dlg_add"), "Keep the " W_OS " dialogs in an app", "The app uses the " W_OS " dialogs from its next start.", "Choose")) {
+            if (action(BARE_ID("set_dlg_add"), "Keep the " W_OS " dialogs in an app", "The app then uses the " W_OS " dialogs.", "Choose")) {
                 static const PlatFileType types[] = { { L"Programs", L"*.exe" } };
                 wchar_t path[ADDR_MAX];
                 if (picker_one(NULL, false, L"Choose the app", types, 1, path, ADDR_MAX)) ui_dialogs_exclude(path, true);
             }
         }
+        divider();
 #endif
+        bool own_picker = picker_enabled();
+        if (toggle(BARE_ID("set_picker"), "Use the Conqueror picker inside Conqueror",
+                   "Only for what Conqueror itself asks for, such as cover art or a folder to pin.", own_picker, !picker_active()))
+            db_set_bool("dialogs.conqueror", !own_picker);
     }
     heading("Default file manager");
     CARD() {   /* ui_fm.c, docs/plans/m14-default-fm.md */
