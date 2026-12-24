@@ -718,6 +718,10 @@ if(WIN32)
     add_test(NAME disks_script COMMAND powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_disks_script.ps1
              -Script ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_disks.ps1)
     set_tests_properties(disks_script PROPERTIES TIMEOUT 120)
+    # The script for the disk suite: a dry run, and each of its requests through the real parsers (without administrator rights)
+    add_test(NAME disk_suite_script COMMAND powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_disk_suite_script.ps1
+             -Script ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_disk_suite.ps1 -Bin $<TARGET_FILE_DIR:ConquerorAdmin>)
+    set_tests_properties(disk_suite_script PROPERTIES TIMEOUT 600)
     if(NOT CONQUEROR_DEV_TOOLS)
         add_test(NAME disks_no_test_variables COMMAND ${CMAKE_COMMAND} "-DFILES=$<TARGET_FILE:Conqueror>;$<TARGET_FILE:ConquerorAdmin>"
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_disks_variables.cmake)

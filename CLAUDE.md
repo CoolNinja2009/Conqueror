@@ -416,6 +416,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `plat/win/disks_smart.c` | SMART of SATA and USB disks |
 | `cmake/disks.cmake`, `cmake/patches/disk-manage/` | The build of the disk engines, and our patches (the first line of each patch tells its subject). `cmake/disks_hashes.cmake` puts the SHA-256 of the engines into `ConquerorAdmin.exe` |
 | `tools/check_disks_variables.cmake` | The ctest of a build without developer tools: no variable for a test engine is in the programs |
+| `tools/test_disk_suite.ps1` | The disk suite with the real programs on virtual disks that it makes: 18 cases, one process each. It needs an administrator; `-DryRun` needs none. It takes its rules from `tools/test_disks.ps1` |
+| `tests/test_disk_suite_script.ps1`, `tests/disk_suite_false.ps1` | The ctest `disk_suite_script`: the safety net, a dry run with a false Windows, and each request through the real parsers |
 | `tools/test_disks.ps1` | Real writes on virtual disks, or on one named USB disk (`-RealDisk` reads all of it, then erases it). It needs an administrator. `tests/test_disks_script.ps1` tests its safety rules with a false Windows |
 | `plat/linux/disks.c`, `disks_lx.h` | Linux: the list from one UDisks2 call or from `/sys/block`, the devices of the running system, health, and the watch for changes |
 | `plat/linux/disks_session.c` | Linux: the engine: plans with checks, the identity check before each write, the UDisks2 calls, and the start of `ConquerorAdmin disks` |
