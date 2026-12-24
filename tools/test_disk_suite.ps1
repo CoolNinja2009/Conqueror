@@ -292,7 +292,7 @@ function Start-Tool([string]$exe, [string]$arguments, [string]$in, [int]$seconds
     # the end of the input stops a job of the writer, so it stays open until the program ends
     $ended = $p.WaitForExit($seconds * 1000)
     if (-not $ended) { $p.StandardInput.Close(); if (-not $p.WaitForExit(30000)) { $p.Kill() } }
-    [pscustomobject]@{ code = $(if ($ended) { $p.ExitCode } else { -1 }); text = $text.Result + $err.Result }
+    [pscustomobject]@{ code = $(if ($ended) { $p.ExitCode } else { -1 }); text = "$(if ($text.Wait(10000)) { $text.Result })$(if ($err.Wait(10000)) { $err.Result })" }
 }
 function Invoke-Program([string]$line) {
     Write-Line "writer> $line"
@@ -362,6 +362,11 @@ function Set-Attached($t, [bool]$on) {
         Start-Sleep -Milliseconds 250
     }
     throw "Windows didn't $word the disk."
+}
+# Is this file a disk now? Get-Disk does not show a disk that is in a storage pool, so the question goes to the file.
+function Test-Attached([string]$file) {
+    if ($DryRun) { return @(Get-Disk | Where-Object { $_.Location -eq $file }).Count -gt 0 }
+    (Test-Path -LiteralPath $file) -and [bool](Get-DiskImage -ImagePath $file -ErrorAction Stop).Attached
 }
 # The disk with the bytes of its file: Windows writes all that it has, and reads all again.
 function Invoke-Detached($t, [scriptblock]$code) {
@@ -520,14 +525,16 @@ function Test-Reads($t) {
 
 function Test-Layouts($t) {
     $x = $t[0]
-    New-Disk $x @(@{ at = 1; mb = 500; fs = 'NTFS'; label = 'Before' }, @{ at = 501; mb = 300; fs = 'exFAT'; label = 'Next' })
+    New-Disk $x @(, @{ at = 1; mb = 60; fs = 'exFAT'; label = 'Old' })
+    # partitions of Linux: a data partition without a file system gets a letter, and then Explorer asks to format it
+    [void](Test-Write 'a layout of two empty partitions' 'layout' $null $x ([ordered]@{ style = 'gpt'; parts = @([ordered]@{ size = 500 * $MiB; type = 'linux'; name = 'One' }, [ordered]@{ size = 300 * $MiB; type = 'linux'; name = 'Two' }) }))
     $before = @(Get-Data $x | ForEach-Object { "$($_.Offset) $($_.Size) $($_.Guid)" })
     $saved = "$Run\table.json"
     $r = Test-Read 'the table as a text' 'table' $x $null @{ save = $true } { param($r) $r.saved }
     [IO.File]::WriteAllText($saved, "$($r.saved)", $utf8)
 
     [void](Test-Write 'a new layout' 'layout' $null $x ([ordered]@{ style = 'gpt'; parts = @([ordered]@{ size = 200 * $MiB; type = 'efi'; name = 'EFI'; fs = 'fat32'; label = 'EFI' }, [ordered]@{ size = 16 * $MiB; type = 'msr' },
-                                                                                                     [ordered]@{ share = 50; type = 'data'; name = 'Data one'; fs = 'fat32'; label = 'ONE' }, [ordered]@{ type = 'data'; name = 'Rest' }) }))
+                                                                                                     [ordered]@{ share = 50; type = 'data'; name = 'Data one'; fs = 'fat32'; label = 'ONE' }, [ordered]@{ type = 'linux'; name = 'Rest' }) }))
     $p = @(Get-Parts $x)
     Test-That 'the layout has four partitions with their types' ($p.Count -eq 4 -and $p[0].Type -eq 'System' -and $p[1].Type -eq 'Reserved' -and $p[0].Size -eq 200 * $MiB) "$($p.Count): $($p.Type -join ' ')"
     if ($p.Count -ne 4) { return }
@@ -1158,8 +1165,8 @@ function Test-Pool($t) {
         $ids += [string]$d[0].id
     }
     $own = { $l = Invoke-Pool @{ do = 'list' }; $q = @($l.pools | Where-Object { $_.name -eq $name }); if ($q.Count -ne 1 -or @($q[0].disks | Where-Object { $ids -notcontains $_.id }).Count) { throw 'The pool of this run is not there exactly one time.' }; $q[0] }
+    [IO.File]::WriteAllText("$Run\pool.name", $name)            # before the change, for the clean-up
     if (-not (Invoke-PoolStep 'a new pool of three disks' ([ordered]@{ do = 'new_pool'; name = $name; disks = $ids }))) { return }
-    [IO.File]::WriteAllText("$Run\pool.name", $name)
     $q = & $own
     Test-That 'the pool has our three disks' (@($q.disks).Count -eq 3)
     if (Invoke-PoolStep 'a space with a mirror' ([ordered]@{ do = 'new_space'; pool = $q.id; name = 'Mirror'; layout = 'mirror'; size = 1024 * $MiB })) {
@@ -1180,7 +1187,9 @@ function Remove-Pool {
     if ($DryRun -or -not (Test-Path -LiteralPath "$Run\pool.name")) { return }
     $name = [IO.File]::ReadAllText("$Run\pool.name")
     $pool = @(Get-StoragePool -FriendlyName $name -ErrorAction SilentlyContinue)
-    if ($pool.Count -ne 1 -or $name -notlike 'ConquerorTest*') { return }
+    if (-not $pool.Count) { Remove-Item -LiteralPath "$Run\pool.name"; return }
+    $disks = @(Get-PhysicalDisk -StoragePool $pool[0] -ErrorAction Stop)
+    if ($pool.Count -ne 1 -or $name -notlike 'ConquerorTest*' -or $pool[0].IsPrimordial -or $disks.Count -ne 3 -or @($disks | Where-Object { $_.BusType -ne 'File Backed Virtual' }).Count) { throw "The pool $name isn't only of virtual disks." }
     Get-VirtualDisk -StoragePool $pool[0] -ErrorAction SilentlyContinue | Remove-VirtualDisk -Confirm:$false -ErrorAction SilentlyContinue
     Remove-StoragePool -InputObject $pool[0] -Confirm:$false -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath "$Run\pool.name"
@@ -1210,7 +1219,7 @@ if ($Worker) {
         try { Save-Results "$Run\$Worker.json" } catch { }       # what is there, before a step that can take long
         try { Close-Session } catch { Test-That 'the session closes' $false "$_" }
         try { Remove-Pool } catch { Test-That 'the pool goes away' $false "$_" }
-        foreach ($x in $t) { try { if (@(Get-Disk | Where-Object { $_.Location -eq $x.file }).Count) { Set-Attached $x $false } } catch { Test-That "detach $($x.file)" $false "$_" } }
+        foreach ($x in $t) { try { if (Test-Attached $x.file) { Set-Attached $x $false } } catch { Test-That "detach $($x.file)" $false "$_" } }
         Save-Results "$Run\$Worker.json"
     }
     exit 0
@@ -1232,7 +1241,10 @@ function Wait-Helper([string]$case) {
     if ($p -and $p.Name -eq 'ConquerorAdmin' -and -not $p.WaitForExit(60000)) { Test-That 'the helper ends after a stop' $false; $p.Kill() }
     foreach ($i in 1..30) { if (-not @(Get-Process ConquerorDisk, ConquerorDiskWrite, partmove, ssdclone -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Bin, [StringComparison]::OrdinalIgnoreCase) }).Count) { break }; Start-Sleep 1 }
 }
-function Get-OwnDisks { @(Get-Disk | Where-Object { ([string]$_.Location).StartsWith("$Run\", [StringComparison]::OrdinalIgnoreCase) }) }
+# The files of the plan that are a disk now
+function Get-OwnDisks {
+    foreach ($c in $plan.Keys) { for ($i = 0; $i -lt @($plan[$c]).Count; $i++) { $x = New-SuiteDisk $c $i; if ((Test-Path -LiteralPath $x.file) -and (Test-Attached $x.file)) { $x } } }
+}
 
 foreach ($f in $Out, $Log) { [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($f)) }
 [IO.File]::WriteAllText($Log, '', $utf8)
@@ -1266,7 +1278,7 @@ try {
             $ended = $p.WaitForExit([int]$left)
             if (-not $ended) { $p.Kill(); $p.WaitForExit() }     # only our own PowerShell
             if (Test-Path -LiteralPath "$Run\$c.json") { foreach ($r in @(Get-Content -LiteralPath "$Run\$c.json" -Raw -Encoding UTF8 | ConvertFrom-Json)) { foreach ($x in @($r)) { [void]$script:results.Add($x) } } }
-            elseif ($ended) { Test-That 'the case gives a result' $false "$($err.Result) $($text.Result)" }
+            elseif ($ended) { Test-That 'the case gives a result' $false "$(if ($err.Wait(5000)) { $err.Result }) $(if ($text.Wait(5000)) { $text.Result })" }
             if (-not $ended) {
                 Test-That 'the case ends in time' $false "$([int]$clock.Elapsed.TotalSeconds) s"
                 if (-not (Test-Path -LiteralPath "$Run\$c.json") -and (Test-Path -LiteralPath "$Run\$c.log")) {      # the checks before the stop are in the log
@@ -1276,7 +1288,7 @@ try {
             Wait-Helper $c
         } catch { Test-That 'the run of the case' $false "$_ $($_.ScriptStackTrace)" }
         try { Remove-Pool } catch { Test-That 'the pool goes away' $false "$_" }
-        foreach ($d in @(Get-OwnDisks)) { try { Set-Attached @{ file = $d.Location } $false } catch { Test-That "detach $($d.Location)" $false "$_" } }
+        foreach ($d in @(Get-OwnDisks)) { try { Set-Attached $d $false } catch { Test-That "detach $($d.file)" $false "$_" } }
         try { if (-not $DryRun) { Clear-Journal } } catch { Test-That 'the journal of this run is gone' $false "$_" }
         if (Test-Path -LiteralPath "$Run\$c.log") { [IO.File]::AppendAllText($Log, [IO.File]::ReadAllText("$Run\$c.log"), $utf8); Remove-Item -LiteralPath "$Run\$c.log" -Force }
         if ($DryRun -and (Test-Path -LiteralPath "$Run\requests")) { [IO.File]::AppendAllText("$Out.requests", [IO.File]::ReadAllText("$Run\requests"), $utf8); Remove-Item -LiteralPath "$Run\requests" }
@@ -1290,7 +1302,7 @@ finally {
     $script:caseName = 'main'
     if ($p -and -not $p.HasExited) { $p.Kill() }
     try { Remove-Pool } catch { }
-    foreach ($d in @(Get-OwnDisks)) { try { Set-Attached @{ file = $d.Location } $false } catch { Test-That "detach $($d.Location)" $false "$_" } }
+    foreach ($d in @(Get-OwnDisks)) { try { Set-Attached $d $false } catch { Test-That "detach $($d.file)" $false "$_" } }
     foreach ($f in Get-ChildItem -LiteralPath $Run -Filter *.log) { [IO.File]::AppendAllText($Log, [IO.File]::ReadAllText($f.FullName), $utf8) }
     if (-not @(Get-OwnDisks).Count) { foreach ($i in 1..10) { try { Remove-Item -LiteralPath $Run -Recurse -Force; break } catch { Start-Sleep 1 } } }
     Test-That 'the virtual disks and the folder are gone' (-not (Test-Path -LiteralPath $Run) -and -not @(Get-OwnDisks).Count) $Run
