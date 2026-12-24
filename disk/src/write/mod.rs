@@ -37,6 +37,7 @@ mod win_start;
 pub mod ntfs_fit;
 mod pi;
 mod plan;
+pub mod pools;
 pub mod purge;
 mod repair;
 mod repair_fs;
