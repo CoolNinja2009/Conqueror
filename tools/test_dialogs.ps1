@@ -1,5 +1,6 @@
 # Tests the Open and Save dialogs of other apps with a real app (Windows Forms in PowerShell), the registration, the dialog
-# DLL and the real picker. docs/notes/file-dialogs.md has the results.
+# DLL and the real picker. docs/notes/file-dialogs.md has the results. tools/test_dialog_catch.py tests the dialogs that the DLL
+# does not get.
 #   tools\test_dialogs.ps1 -Bin build\bin\Release [-X86] [-Capture folder -Frames 40]
 # It registers the DLL for this user for the time of the test and undoes it at the end. The files are in a new folder under
 # %TEMP%, and Conqueror uses a state folder there. BARE_EVENTS gives the picker its keys.
@@ -57,8 +58,6 @@ if (-not $X86) {
     Test-Dialog 'folder-typed' '40:key:alt+n; 44:text:sub; 50:key:enter' 'host folder' "OK $dir\sub"
     Test-Dialog 'controls' '50:key:enter' 'host controls' "OK $dir\report.html 11 22 1 me"
     Test-Dialog 'flags' '40:key:alt+n; 44:text:later.txt; 50:key:enter' 'host flags' "OK $dir\later.txt"
-    Test-Dialog 'legacy' '40:key:alt+n; 44:text:two.txt; 50:key:enter' 'host legacy' "OK $dir\two.txt"
-    Test-Dialog 'legacy-save' '40:text:old; 50:key:enter' 'host legacy-save' "OK $dir\old.txt"
 }
 $p = Start-Process "$Bin\ConquerorOpen.exe" '--set-dialogs' -Wait -PassThru
 if ($p.ExitCode) { throw "The registration failed ($($p.ExitCode))" }

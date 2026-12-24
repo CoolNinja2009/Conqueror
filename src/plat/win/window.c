@@ -130,3 +130,31 @@ static BOOL CALLBACK hide_one(HWND w, LPARAM unused) {
 }
 
 void plat_window_hide(void) { EnumThreadWindows(GetCurrentThreadId(), hide_one, 0); }
+
+/* ---- a window of another program ---- */
+
+#define MARK L"ConquerorDialog"
+
+bool plat_window_hide_other(int64_t window) {
+    HWND w = (HWND)(intptr_t)window;
+    LONG_PTR ex = GetWindowLongPtrW(w, GWL_EXSTYLE);
+    if (ex & WS_EX_LAYERED) return false;   /* the program uses the transparency itself */
+    SetLastError(0);
+    if (!SetWindowLongPtrW(w, GWL_EXSTYLE, ex | WS_EX_LAYERED) && GetLastError()) return false;
+    if (SetPropW(w, MARK, (HANDLE)(intptr_t)1) && SetLayeredWindowAttributes(w, 0, 0, LWA_ALPHA)) return true;
+    RemovePropW(w, MARK);
+    SetWindowLongPtrW(w, GWL_EXSTYLE, ex);
+    return false;
+}
+
+int plat_window_hidden(int64_t window) { return (int)(intptr_t)GetPropW((HWND)(intptr_t)window, MARK); }
+
+void plat_window_give_back(int64_t window) {
+    HWND w = (HWND)(intptr_t)window;
+    if (!IsWindow(w) || plat_window_hidden(window) != 1) return;
+    EnableWindow(w, TRUE);
+    SetLayeredWindowAttributes(w, 0, 255, LWA_ALPHA);
+    SetWindowLongPtrW(w, GWL_EXSTYLE, GetWindowLongPtrW(w, GWL_EXSTYLE) & ~(LONG_PTR)WS_EX_LAYERED);
+    SetPropW(w, MARK, (HANDLE)(intptr_t)2);   /* the last step: the helper and the picker can both be here, and one can end */
+    RedrawWindow(w, NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+}

@@ -22,6 +22,7 @@
 #include <wchar.h>
 
 #include "../../../json.h"
+#include "dialog_wire.h"
 
 #ifndef __ImageBase
 EXTERN_C IMAGE_DOS_HEADER __ImageBase;
@@ -56,28 +57,12 @@ static void trace(const char *fmt, ...) {
 
 /* ---- small helpers --------------------------------------------------------------------------------------------- */
 
-static wchar_t *dup_w(const wchar_t *s) {
-    if (!s) return NULL;
-    size_t n = wcslen(s) + 1;
-    wchar_t *d = malloc(n * sizeof *d);
-    if (d) memcpy(d, s, n * sizeof *d);
-    return d;
-}
-
 static bool set_w(wchar_t **dst, const wchar_t *s) {
     wchar_t *d = dup_w(s ? s : L"");
     if (!d) return false;
     free(*dst);
     *dst = d;
     return true;
-}
-
-static wchar_t *from_u8(const char *s) {
-    if (!s) return NULL;
-    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
-    wchar_t *w = n > 0 ? malloc((size_t)n * sizeof *w) : NULL;
-    if (w) MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n);
-    return w;
 }
 
 static HRESULT co_str(const wchar_t *s, LPWSTR *out) {
@@ -127,51 +112,6 @@ static wchar_t *link_target(const wchar_t *path) {
     }
     IShellLinkW_Release(sl);
     return to[0] && GetFileAttributesW(to) != INVALID_FILE_ATTRIBUTES ? dup_w(to) : NULL;
-}
-
-/* A text that grows, for the JSON messages. */
-typedef struct Buf { char *p; size_t n, cap; bool bad; } Buf;
-
-static void put(Buf *b, const char *s, size_t n) {
-    if (b->bad) return;
-    if (b->n + n + 1 > b->cap) {
-        size_t cap = (b->cap ? b->cap * 2 : 1024) + n;
-        char *p = realloc(b->p, cap);
-        if (!p) { b->bad = true; return; }
-        b->p = p;
-        b->cap = cap;
-    }
-    memcpy(b->p + b->n, s, n);
-    b->n += n;
-    b->p[b->n] = 0;
-}
-static void puts_(Buf *b, const char *s) { put(b, s, strlen(s)); }
-static void put_num(Buf *b, const char *key, long long v) {
-    char t[96];
-    put(b, t, (size_t)snprintf(t, sizeof t, ",\"%s\":%lld", key, v));
-}
-static void put_text(Buf *b, const wchar_t *w) {
-    puts_(b, "\"");
-    int n = w ? WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL) : 0;
-    char *u = n > 0 ? malloc((size_t)n) : NULL;
-    if (u) {
-        WideCharToMultiByte(CP_UTF8, 0, w, -1, u, n, NULL, NULL);
-        for (const char *s = u; *s; s++) {
-            char t[8];
-            if (*s == '"' || *s == '\\') { t[0] = '\\'; t[1] = *s; put(b, t, 2); }
-            else if ((unsigned char)*s < 32) put(b, t, (size_t)snprintf(t, sizeof t, "\\u%04x", (unsigned)(unsigned char)*s));
-            else put(b, s, 1);
-        }
-        free(u);
-    } else if (n > 0) b->bad = true;
-    puts_(b, "\"");
-}
-static void put_str(Buf *b, const char *key, const wchar_t *w) {
-    if (!w) return;
-    puts_(b, ",\"");
-    puts_(b, key);
-    puts_(b, "\":");
-    put_text(b, w);
 }
 
 /* ---- the object ------------------------------------------------------------------------------------------------ */
@@ -329,32 +269,6 @@ static HRESULT STDMETHODCALLTYPE sh_qi(void *p, REFIID iid, void **out) {
         IFileDialogEvents_Release(ev);                                                                               \
     }
 
-/* ---- the registry: apps that failed or that the user excluded ---------------------------------------------------- */
-
-#define APPS_KEY L"Software\\Conqueror\\Dialogs\\Apps"
-#define APP_EXCLUDED 0x80000000u   /* the user put it on the list */
-#define APP_FAILURES 2
-
-static DWORD app_value(void) {
-    wchar_t exe[MAX_PATH * 2];
-    DWORD v = 0, n = sizeof v;
-    if (!GetModuleFileNameW(NULL, exe, MAX_PATH * 2)) return 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, APPS_KEY, exe, RRF_RT_REG_DWORD, NULL, &v, &n) != ERROR_SUCCESS) return 0;
-    return v;
-}
-
-static void app_result(bool failed) {
-    wchar_t exe[MAX_PATH * 2];
-    DWORD v = app_value();
-    if ((!failed && !v) || (v & APP_EXCLUDED) || !GetModuleFileNameW(NULL, exe, MAX_PATH * 2)) return;
-    HKEY h;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, APPS_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &h, NULL) != ERROR_SUCCESS) return;
-    v++;
-    if (failed) RegSetValueExW(h, exe, 0, REG_DWORD, (const BYTE *)&v, sizeof v);
-    else RegDeleteValueW(h, exe);
-    RegCloseKey(h);
-}
-
 /* ---- the messages ------------------------------------------------------------------------------------------------ */
 
 static void put_state(Shim *s, Buf *b) {
@@ -403,31 +317,6 @@ static void put_state(Shim *s, Buf *b) {
         puts_(b, "]}");
     }
     puts_(b, "]");
-}
-
-/* Writes one message: the length (4 bytes) and the text. */
-static bool send_buf(HANDLE pipe, Buf *b) {
-    bool ok = !b->bad && b->n;
-    if (ok) {
-        uint32_t len = (uint32_t)b->n;
-        char *all = malloc(b->n + 4);
-        ok = all != NULL;
-        if (ok) {
-            memcpy(all, &len, 4);
-            memcpy(all + 4, b->p, b->n);
-            OVERLAPPED ov = { 0 };
-            ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
-            DWORD done = 0;
-            ok = ov.hEvent && (WriteFile(pipe, all, len + 4, NULL, &ov) || GetLastError() == ERROR_IO_PENDING);
-            if (ok && WaitForSingleObject(ov.hEvent, 5000) != WAIT_OBJECT_0) CancelIoEx(pipe, &ov);
-            if (ok) ok = GetOverlappedResult(pipe, &ov, &done, TRUE) && done == len + 4;
-            if (ov.hEvent) CloseHandle(ov.hEvent);
-            free(all);
-        }
-    }
-    free(b->p);
-    memset(b, 0, sizeof *b);
-    return ok;
 }
 
 static bool send_state(Shim *s) {
@@ -662,57 +551,38 @@ static bool picker_exe(wchar_t *out, DWORD cap) {
     return GetFileAttributesW(out) != INVALID_FILE_ATTRIBUTES;
 }
 
-/* Starts the picker and opens its pipe. NULL when it does not answer in time. */
-static HANDLE start_picker(PROCESS_INFORMATION *pi) {
-    wchar_t exe[MAX_PATH * 2], cmd[MAX_PATH * 2 + 160], name[120];
-    DWORD session = 0;
-    GUID g;
-    if (!picker_exe(exe, MAX_PATH * 2) || FAILED(CoCreateGuid(&g))) return NULL;
-    ProcessIdToSessionId(GetCurrentProcessId(), &session);
-    swprintf(name, 120, L"\\\\.\\pipe\\ConquerorDialog-%lu-%08lx%04x%04x%02x%02x%02x%02x", session, g.Data1, g.Data2, g.Data3,
-             g.Data4[4], g.Data4[5], g.Data4[6], g.Data4[7]);
-    swprintf(cmd, MAX_PATH * 2 + 160, L"\"%ls\" --picker --pipe %ls", exe, name);
-    STARTUPINFOW si = { sizeof si };
-    wchar_t dir[MAX_PATH];
-    if (!GetSystemDirectoryW(dir, MAX_PATH)) return NULL;   /* the picker must not hold the folder of the app */
-    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, dir, &si, pi)) return NULL;
-    AllowSetForegroundWindow(pi->dwProcessId);
-    ULONGLONG until = GetTickCount64() + 6000;
-    for (;;) {
-        HANDLE h = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
-                               FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
-        if (h != INVALID_HANDLE_VALUE) {
-            ULONG server = 0;
-            if (GetNamedPipeServerProcessId(h, &server) && server == pi->dwProcessId) return h;
-            CloseHandle(h);   /* another process has the name */
-            return NULL;
-        }
-        if (GetTickCount64() > until || WaitForSingleObject(pi->hProcess, 8) != WAIT_TIMEOUT) return NULL;
-    }
+/* Shows the Windows dialog on purpose: the helper of Conqueror must not catch it (dialog_catch.c). */
+static HRESULT show_windows(Shim *s, HWND hwnd) {
+    wchar_t name[80];
+    leave_name(name, 80, GetCurrentThreadId());
+    HANDLE ev = CreateEventW(NULL, TRUE, FALSE, name);
+    HRESULT hr = IFileDialog_Show(s->real, hwnd);
+    if (ev) CloseHandle(ev);
+    return hr;
 }
 
 static bool usable(Shim *s) {
     wchar_t v[8], exe[MAX_PATH * 2];
     if (GetEnvironmentVariableW(L"CONQUEROR_NO_DIALOG", v, 8) && v[0] == L'1') { trace("windows: switched off"); return false; }
-    if (s->foreign) { trace("windows: foreign"); return false; }
     if (s->options & FOS_ALLNONSTORAGEITEMS) { trace("windows: items that are not files"); return false; }
-    DWORD a = app_value();
-    if ((a & APP_EXCLUDED) || a >= APP_FAILURES) { trace("windows: excluded app"); return false; }
+    if (GetModuleFileNameW(NULL, exe, MAX_PATH * 2) && app_keeps(exe)) { trace("windows: excluded app"); return false; }
     if (!picker_exe(exe, MAX_PATH * 2)) { trace("windows: no picker"); return false; }
     return true;
 }
 
 static End run_picker(Shim *s, HWND off, int *quit) {
-    PROCESS_INFORMATION pi = { 0 };
+    PickerProc pp = { 0 };
+    wchar_t exe[MAX_PATH * 2];
     ULONGLONG t0 = GetTickCount64();
     End end = END_BROKEN;
-    s->pipe = start_picker(&pi);
+    s->pipe = picker_exe(exe, MAX_PATH * 2) && picker_spawn(exe, &pp) ? picker_connect(&pp) : NULL;
     trace("picker pipe %s after %llu ms", s->pipe ? "open" : "missing", GetTickCount64() - t0);
     char *in = NULL;
     size_t have = 0, cap = 0;
     OVERLAPPED ov = { 0 };
     ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     bool ready = false, pending = false;
+    ULONGLONG ended = 0;
     if (s->pipe && ov.hEvent && send_open(s)) {
         end = END_NONE;
         while (end == END_NONE) {
@@ -727,7 +597,7 @@ static End run_picker(Shim *s, HWND off, int *quit) {
                 if (!ReadFile(s->pipe, in + have, 65536, NULL, &ov) && GetLastError() != ERROR_IO_PENDING) { end = END_BROKEN; break; }
                 pending = true;
             }
-            DWORD wait = ready ? INFINITE : 500;
+            DWORD wait = 250;   /* the end of the picker has no event, see picker_ended */
             DWORD w = MsgWaitForMultipleObjectsEx(1, &ov.hEvent, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             if (!ready && GetTickCount64() - t0 > 12000) { trace("picker not ready"); end = END_BROKEN; break; }
             if (w == WAIT_OBJECT_0) {
@@ -753,6 +623,7 @@ static End run_picker(Shim *s, HWND off, int *quit) {
                 else if (s->closing) end = END_CLOSE;
                 else if (s->dirty) send_state(s);   /* the app changed something in a timer of its own */
             } else if (w == WAIT_FAILED) end = END_BROKEN;
+            if (end == END_NONE && w != WAIT_OBJECT_0 && picker_ended(&pp, &ended)) { trace("picker ended"); end = END_BROKEN; }
         }
     }
     if (pending) {
@@ -764,10 +635,10 @@ static End run_picker(Shim *s, HWND off, int *quit) {
     free(in);
     if (s->pipe) CloseHandle(s->pipe);   /* the picker ends when its pipe breaks */
     s->pipe = NULL;
-    if (pi.hProcess) {
-        if (end == END_BROKEN && !ready) TerminateProcess(pi.hProcess, 3);   /* it did not show: do not let it show later */
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
+    if (pp.pi.hProcess) {
+        if (end == END_BROKEN && !ready) TerminateProcess(pp.pi.hProcess, 3);   /* it did not show: do not let it show later */
+        CloseHandle(pp.pi.hThread);
+        CloseHandle(pp.pi.hProcess);
     }
     return end;
 }
@@ -787,7 +658,8 @@ static HRESULT STDMETHODCALLTYPE sh_show(void *p, HWND hwnd) {
         s->options_known = true;
     }
     s->have_result = false;
-    if (!usable(s)) return IFileDialog_Show(s->real, hwnd);
+    if (!usable(s)) return show_windows(s, hwnd);
+    if (s->foreign) { trace("windows: foreign"); return IFileDialog_Show(s->real, hwnd); }   /* the helper catches this one */
     InterlockedIncrement(&s->refs);   /* the app can release us in an event */
     HWND top = hwnd ? hwnd : GetActiveWindow();
     if (top) top = GetAncestor(top, GA_ROOT);
@@ -815,11 +687,12 @@ static HRESULT STDMETHODCALLTYPE sh_show(void *p, HWND hwnd) {
     if (hr != S_OK) { drop_picked(s); s->have_result = false; }
     trace("end %d hr 0x%08lx", (int)end, (unsigned long)hr);
     if (quit != -1) PostQuitMessage(quit);
-    app_result(end == END_BROKEN);
+    wchar_t exe[MAX_PATH * 2];
+    if (GetModuleFileNameW(NULL, exe, MAX_PATH * 2)) app_result(exe, end == END_BROKEN);
     if (end == END_BROKEN) {
         /* the app and the user must still get a dialog. The real one has all the settings of the app. */
         if (s->name) IFileDialog_SetFileName(s->real, s->name);
-        hr = IFileDialog_Show(s->real, hwnd);
+        hr = show_windows(s, hwnd);
     } else if (hr == S_OK && s->picked && !(s->options & FOS_DONTADDTORECENT)) {
         for (int i = 0; i < s->n_picked && i < 10; i++) {
             PIDLIST_ABSOLUTE id = NULL;

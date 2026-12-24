@@ -5,7 +5,8 @@
  *                                         user it also turns on the Explorer watch and the start at sign-in, as
  *                                         Settings does (setup runs this; ui_fm.c set_user does the same).
  *     ConquerorOpen.exe --undo user|all   puts the earlier values back (user: also turns off the watch)
- *     ConquerorOpen.exe --background      the background helper: the Explorer watch, the tray icon, the dialog jump
+ *     ConquerorOpen.exe --background      the background helper: the Explorer watch, the tray icon, the dialog jump, and the
+ *                                         Windows dialogs of other apps (dialog_catch.c)
  *     ConquerorOpen.exe --quit            stops the background helper
  *     ConquerorOpen.exe --set-dialogs     Conqueror for the Open and Save dialogs of other apps (plat_dialogs.h)
  *     ConquerorOpen.exe --undo-dialogs    gives these dialogs back to Windows
@@ -37,23 +38,33 @@
 
 #include "../../plat_fm.h"
 #include "../../plat_dialogs.h"
+#include "dialog_catch.h"
 
 /* ---- the log ---------------------------------------------------------------------------------------------- */
 
 static ULONGLONG t0;
 
-static void logf_(const char *fmt, ...) {
+static void vlogf(const char *fmt, va_list ap) {
     wchar_t path[MAX_PATH];
     if (!GetEnvironmentVariableW(L"CONQUEROR_FM_LOG", path, MAX_PATH)) return;
     FILE *f = _wfopen(path, L"a");
     if (!f) return;
     fprintf(f, "%llu ", (unsigned long long)(GetTickCount64() - t0));
-    va_list ap;
-    va_start(ap, fmt);
     vfprintf(f, fmt, ap);
-    va_end(ap);
     fputc('\n', f);
     fclose(f);
+}
+static void logf_(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vlogf(fmt, ap);
+    va_end(ap);
+}
+void helper_log(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vlogf(fmt, ap);
+    va_end(ap);
 }
 
 static void u8(char *out, int cap, const wchar_t *w) {
@@ -186,6 +197,8 @@ static void force_front(HWND h) {
     SetForegroundWindow(h);
     SendInput(1, &alt[1], sizeof alt[1]);
 }
+
+void helper_front(HWND h) { force_front(h); }
 
 /* The launcher for a path that only Explorer shows: when explorer.exe started us and one of its windows shows the
  * Control Panel or a parent of the path (a click inside that window), navigate that window. Else a new window. */
@@ -658,7 +671,7 @@ static int launcher(const wchar_t *path) {
 
 static HWND bg_wnd;
 static UINT taskbar_created;
-static bool opt_watch, opt_tray, opt_jump, tray_shown;
+static bool opt_watch, opt_tray, opt_jump, opt_dialogs, tray_shown;
 static HHOOK jump_hook;
 static IShellWindows *shell_windows;
 static IConnectionPoint *cp;
@@ -1033,8 +1046,11 @@ static bool refresh(void) {
         UnhookWindowsHookEx(jump_hook);
         jump_hook = NULL;
     }
-    logf_("options: watch %d, tray %d, jump %d", opt_watch, opt_tray, opt_jump);
-    return opt_watch || opt_tray || opt_jump;
+    opt_dialogs = plat_dialogs_state() != PLAT_DIALOGS_OFF;
+    if (opt_dialogs) catch_start(self_dir);
+    else catch_stop();
+    logf_("options: watch %d, tray %d, jump %d, dialogs %d", opt_watch, opt_tray, opt_jump, opt_dialogs);
+    return opt_watch || opt_tray || opt_jump || opt_dialogs;
 }
 
 static LRESULT CALLBACK bg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
@@ -1068,6 +1084,7 @@ static LRESULT CALLBACK bg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DESTROY:
         shell_unfollow();
         watch_stop();
+        catch_stop();
         tray(false);
         if (jump_hook) { UnhookWindowsHookEx(jump_hook); jump_hook = NULL; }
         PostQuitMessage(0);
@@ -1077,7 +1094,11 @@ static LRESULT CALLBACK bg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 static int background(bool quit) {
-    HANDLE mx = CreateMutexW(NULL, TRUE, L"Local\\ConquerorOpenBackground");
+    /* one helper for each desktop: a test on a hidden desktop has its own, and does not find the one of the user */
+    wchar_t desk[100] = L"", name[160];
+    GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME, desk, sizeof desk - sizeof *desk, NULL);
+    swprintf(name, 160, L"Local\\ConquerorOpenBackground%ls%ls", _wcsicmp(desk, L"Default") ? L"-" : L"", _wcsicmp(desk, L"Default") ? desk : L"");
+    HANDLE mx = CreateMutexW(NULL, TRUE, name);
     bool other = GetLastError() == ERROR_ALREADY_EXISTS;
     if (other || quit) {   /* tell the helper that runs to read its options again, or to stop */
         HWND w = FindWindowW(BG_CLASS, NULL);
@@ -1114,7 +1135,7 @@ static int background(bool quit) {
 static void user_options(bool on) {
     plat_fm_set_option(PLAT_FM_OPT_WATCH, on);
     plat_fm_set_autostart(plat_fm_option(PLAT_FM_OPT_WATCH) || plat_fm_option(PLAT_FM_OPT_TRAY) ||
-                          plat_fm_option(PLAT_FM_OPT_JUMP));
+                          plat_fm_option(PLAT_FM_OPT_JUMP) || plat_dialogs_state() != PLAT_DIALOGS_OFF);
 }
 
 static PlatFmScope scope_arg(int argc, wchar_t **argv) {
@@ -1146,10 +1167,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR line, int show) {
         logf_("undo %ls: %d", argc > 2 ? argv[2] : L"user", rc);
     } else if (argc > 1 && _wcsicmp(argv[1], L"--set-dialogs") == 0) {
         rc = (int)plat_dialogs_set();
+        if (rc == 0) plat_fm_set_autostart(true);   /* the helper catches the dialogs that the DLL does not get */
         logf_("set dialogs: %d", rc);
     } else if (argc > 1 && _wcsicmp(argv[1], L"--undo-dialogs") == 0) {
         rc = (int)plat_dialogs_undo();
+        if (!plat_fm_option(PLAT_FM_OPT_WATCH) && !plat_fm_option(PLAT_FM_OPT_TRAY) && !plat_fm_option(PLAT_FM_OPT_JUMP))
+            plat_fm_set_autostart(false);
         logf_("undo dialogs: %d", rc);
+    } else if (argc > 1 && _wcsicmp(argv[1], L"--catch-dialogs") == 0) {   /* for the tests: this part only, on this desktop */
+        MSG m;
+        catch_start(self_dir);
+        while (GetMessageW(&m, NULL, 0, 0) > 0) DispatchMessageW(&m);
+        catch_stop();
     } else if (argc > 1 && (_wcsicmp(argv[1], L"--background") == 0 || _wcsicmp(argv[1], L"--quit") == 0)) {
         rc = background(_wcsicmp(argv[1], L"--quit") == 0);
     } else {
