@@ -28,6 +28,8 @@ struct Pc {
     free: u64,
     fs: String,
     label: String,
+    /// A second disk with the same partition table: a clone. Its partition is the folder "twin".
+    twin: bool,
 }
 
 impl Sys for Pc {
@@ -73,8 +75,8 @@ impl WinHost for Pc {
     fn machine(&self) -> u16 {
         0x8664
     }
-    fn volume(&self, _: &str, start: u64) -> Result<Option<Volume>, Fail> {
-        let root = format!("{}{}", self.dir.join("part").display(), std::path::MAIN_SEPARATOR);
+    fn volume(&self, disk: &str, start: u64) -> Result<Option<Volume>, Fail> {
+        let root = format!("{}{}", self.dir.join(if disk == "d0" { "part" } else { "twin" }).display(), std::path::MAIN_SEPARATOR);
         Ok((start == 3 * MIB).then(|| Volume { root, fs: self.fs.clone(), free: self.free, letter: None }))
     }
     fn mount(&self, _: &Volume) -> Result<Box<dyn Mounted>, Fail> {
@@ -93,7 +95,7 @@ impl WinHost for Pc {
 
 impl RescueHost for Pc {
     fn disks(&self) -> Vec<String> {
-        vec!["d0".into()]
+        if self.twin { vec!["d1".into(), "d0".into()] } else { vec!["d0".into()] }
     }
     fn label(&self, _: &Volume) -> String {
         self.label.clone()
@@ -131,7 +133,9 @@ fn pc(name: &str) -> Pc {
         put(&dir.join("stick").join("live").join(f), f.as_bytes());
     }
     let disks = Fake::default();
-    disks.add("d0", gpt_disk(8, 512, &[(1, 1, b""), (3, 2, b"")]), 512);
+    for d in ["d0", "d1"] {
+        disks.add(d, gpt_disk(8, 512, &[(1, 1, b""), (3, 2, b"")]), 512);
+    }
     let guids: Vec<[u8; 16]> = {
         let dev = disks.open("d0", 512).unwrap();
         table::read(&*dev).gpt().unwrap().entries.iter().filter(|e| e.type_guid != [0; 16]).map(|e| e.guid).collect()
@@ -140,7 +144,7 @@ fn pc(name: &str) -> Pc {
     vars.put("Boot0000", entry("Windows Boot Manager", guids[0], "\\EFI\\Microsoft\\Boot\\bootmgfw.efi"));
     vars.put("BootOrder", order(&[0]));
     vars.put("BootCurrent", order(&[0]));
-    Pc { disks, vars, dir, free: 2000 * MIB, fs: "FAT32".into(), label: "CQRESCUE".into() }
+    Pc { disks, vars, dir, free: 2000 * MIB, fs: "FAT32".into(), label: "CQRESCUE".into(), twin: false }
 }
 
 impl Pc {
@@ -292,4 +296,21 @@ fn the_request_is_strict() {
     ] {
         assert_eq!(p.plan(r.clone())["event"], "error", "{r}");
     }
+}
+
+/// A clone of the disk has the same files and the same partition GUID. Conqueror can't know which one the start entry means.
+#[test]
+fn a_removal_never_takes_the_files_of_a_clone() {
+    let mut pc = pc("clone");
+    let plan = pc.plan(pc.add(false));
+    assert_eq!(pc.apply_of(pc.add(false), &plan)["event"], "done");
+    for f in ["ConquerorRescue.txt", "live/vmlinuz", "EFI/BOOT/BOOTX64.EFI"] {
+        put(&pc.at(&format!("twin/{f}")), b"of the clone");
+    }
+    pc.twin = true;
+    let plan = pc.plan(pc.remove());
+    assert_eq!(failed(&plan), ["twin"], "{plan}");
+    assert_eq!(pc.apply_of(pc.remove(), &plan)["event"], "error");
+    assert!(pc.at("twin/live/vmlinuz").is_file() && pc.at("part/live/vmlinuz").is_file());
+    assert_eq!(pc.var("BootOrder"), Some(order(&[0, 1])));
 }
