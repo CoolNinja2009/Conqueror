@@ -211,7 +211,7 @@ TEST(requests) {
         pool_end_text(&a, NULL, e, sizeof e);
         CHECK(s[0] && e[0] && pool_verb(t[i].what)[0]);
         pool_loss_text(&a, s, sizeof s);
-        CHECK(!pool_loses(t[i].what) || s[0]);
+        CHECK(!pool_loses(t[i].what) || (s[0] && !strchr(s, '\n')));
     }
     /* a wrong member gives no request */
     pool_ask_start(&a, POOL_FAIL, &l, 0, 9);

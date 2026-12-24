@@ -484,8 +484,9 @@ void pool_loss_text(const PoolAsk *a, char *out, size_t cap) {
         for (int k = 0; k < a->n && n < cap; k++) {
             char t[400];
             disk_name(&a->d[k], t, sizeof t);
-            n += (size_t)snprintf(out + n, cap - n, "\n%s", t);
+            n += (size_t)snprintf(out + n, cap - n, "%s %s", k ? "," : "", t);
         }
+        if (n < cap) snprintf(out + n, cap - n, ".");
     }
 }
 void pool_ask_text(const PoolAsk *a, char *out, size_t cap) {

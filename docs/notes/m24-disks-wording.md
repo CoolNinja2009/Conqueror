@@ -417,6 +417,6 @@ The words: a "RAID" (not "array"), a "volume group" or "group", a "volume", a "s
 - Actions: `Add a disk…` · `Mark as failed` · `Remove disk` · `New volume…` · `Make larger…` · `Make smaller…` · `New snapshot…` · `Go back to it` · `New subvolume…` · `Check all data` · `Stop the check` · `Balance…` · `Open in a folder…` · `Remove from the folder`
 - The reason why an action isn't possible is one line below the buttons, for example `The RAID needs this disk.` · `Wait until the copy is complete.` · `Only ext4 can get smaller.` · `Remove its snapshots first.`
 - The kinds of a RAID: `Each disk has all files. One good disk is enough.` · `One disk can fail. It needs three disks or more, and the space of one disk is for safety.` · `Fast, with the space of all disks, but one failed disk destroys all files.`
-- Loss of files: `All files on these disks go away:` with the list of the disks. The user enters the end of the serial number of each disk, or the name of the volume (`Enter {name} to confirm.`).
+- Loss of files: `All files on these disks go away: {disk}, {disk}.` The user enters the end of the serial number of each disk, or the name of the volume (`Enter {name} to confirm.`).
 - Go back to a snapshot: `The volume goes back to the state of this snapshot. All that changed after it goes away, and the snapshot too.`
 - After an error: `{reason} Nothing changed.` or `{reason} A part of the work is done. Look at the list to see the state now.`
