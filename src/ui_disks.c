@@ -1755,7 +1755,10 @@ static const struct { const char *id, *text; } check_texts[] = {
     { "fit", "There isn't enough space for this." }, { "room", "There isn't enough space for this." }, { "position", "There isn't enough space for this." },
     { "slot", "The disk has no place for one more partition." },
     { "part", "This partition can't change in this way." }, { "parts", "This partition can't change in this way." }, { "type", "This partition can't change in this way." },
-    { "fs", "This works only with NTFS." }, { "donor_fs", "This works only with NTFS." }, { "target_fs", "This works only with NTFS." },
+#ifdef _WIN32
+    { "fs", "This works only with NTFS." },
+#endif
+    { "donor_fs", "This works only with NTFS." }, { "target_fs", "This works only with NTFS." },
     { "label", "The name isn't possible." }, { "letter", "Another drive uses this letter." },
 #ifdef _WIN32
     { "bitlocker", "BitLocker protects this drive. Unlock it or turn BitLocker off first." },

@@ -597,7 +597,7 @@ static void answer(LxMsg *m) {
     else if (!strcmp(method, "Unlock")) {
         if (strcmp(lx_at(a, 0)->s, p->pass)) {
             error = UD_NAME ".Error.Failed";
-            error_text = "Error unlocking: Failed to activate device: Operation not permitted";
+            error_text = "Error unlocking: Failed to activate device: Incorrect passphrase.";
         } else {
             char full[120];
             const char *q = full;
@@ -610,7 +610,7 @@ static void answer(LxMsg *m) {
     } else if (!strcmp(method, "ChangePassphrase")) {
         if (strcmp(lx_at(a, 0)->s, p->pass)) {
             error = UD_NAME ".Error.Failed";
-            error_text = "Error changing passphrase: No key available with this passphrase.";
+            error_text = "Error changing passphrase: Failed to change the passphrase: No keyslot with given passphrase found.";
         } else snprintf(p->pass, sizeof p->pass, "%s", lx_at(a, 1)->s);
     } else if (!strcmp(method, "Mount")) {
         char *mt = p ? p->mount : d->mount;

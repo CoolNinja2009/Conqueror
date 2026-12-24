@@ -49,7 +49,7 @@ static void failed(PlatCrypt *c, const char *name, const char *text) {
     const char *code = strstr(name, "NotAuthorizedDismissed") ? "cancelled"
         : strstr(name, "NotAuthorized") || strstr(name, "AccessDenied") || strstr(name, "AuthFailed") ? "denied"
         : strstr(name, "DeviceBusy") || strstr(name, "TargetBusy") || strcasestr(text, "busy") || strcasestr(text, "still in use") ? "in_use"
-        : c->step != PLAT_CRYPT_LOCK && (strcasestr(text, "Operation not permitted") || strcasestr(text, "No key available") || strcasestr(text, "Incorrect passphrase")) ? "password"
+        : c->step != PLAT_CRYPT_LOCK && (strcasestr(text, "Operation not permitted") || strcasestr(text, "No key available") || strcasestr(text, "Incorrect passphrase") || strcasestr(text, "No keyslot with given passphrase")) ? "password"
         : strstr(name, "NotSupported") || strstr(name, "UnknownMethod") ? "unsupported" : "engine";
     result(c, code, text);
 }
