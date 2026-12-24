@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "disks_hist.h"
 #include "ui_commands.h"
 #include "util.h"
 
@@ -26,6 +27,7 @@ static struct {
     DiskReadInfo i;
     char server[280], address[256], target[228], user[224], pass[64], error[400];
     int port;
+    int64_t log;
     bool start, chap, focus;
 } S;
 
@@ -54,6 +56,7 @@ static void send(Work k) {
     free(t);
     for (int i = 0; i < 4; i++) { if (q[i]) wipe(q[i], strlen(q[i])); free(q[i]); }
     S.work = k;
+    if (S.read && k >= K_CONNECT) S.log = disks_hist_job_begin(S.target, k == K_CONNECT ? "Connect a network disk" : "Disconnect a network disk", S.address);      /* no name and no password */
     if (S.read) S.step = I_WORK;
     else snprintf(S.error, sizeof S.error, "Couldn't start. Nothing changed.");
 }
@@ -99,6 +102,8 @@ void dk_net_frame(void) {
         if (S.work == K_CONNECT) { S.step = I_CONNECT; S.focus = true; }
         read_end();
     }
+    if (S.log) disks_hist_job_end(S.log, done ? "done" : "failed", S.error);
+    S.log = 0;
     if (done || S.work != K_CONNECT) wipe(S.pass, sizeof S.pass);
     if (S.work >= K_CONNECT) dk_refresh();
 }

@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "disks_hist.h"
 #include "ui_commands.h"
 #include "util.h"
 
@@ -22,6 +23,7 @@ typedef enum Do { NEW_POOL = 0, NEW_SPACE, ADD_DISK, RETIRE, USE_AGAIN, REMOVE_D
 static const char *const words[] = { "new_pool", "new_space", "add_disk", "retire", "retire", "remove_disk", "repair", "delete_space", "delete_pool" };
 static const char *const titles[] = { "New pool", "New space", "Add a disk", "Retire a disk", "Use a disk again", "Remove a disk", "Repair a space", "Delete a space", "Delete a pool" };
 static const char *const goes[] = { "Erase and make pool", "Make space", "Erase and add", "Retire", "Use again", "Remove", "Repair", "Delete space", "Delete pool" };
+static const char *const layouts[] = { "Simple", "Mirror", "Parity" };
 enum { MOST = 32 };
 
 static struct {
@@ -34,6 +36,7 @@ static struct {
     char name[101], size[24], plan[20], word[160], want[160], loss[900], error[500], warn[24];
     int layout;                                            /* 0 simple, 1 mirror, 2 parity */
     uint64_t most;
+    int64_t log;
     bool loses, focus;
 } S;
 
@@ -146,6 +149,11 @@ static void send(bool apply) {
     S.error[0] = 0;
     bool ok = t && begin(t);
     free(t);
+    if (ok && apply) {
+        char line[1200];
+        snprintf(line, sizeof line, "%s%s%s%s%s", S.what == NEW_POOL || S.what == NEW_SPACE ? S.name : S.space_name[0] ? S.space_name : S.disk_name, S.loses ? "\n" : "", S.loses ? S.loss : "", S.what == NEW_SPACE ? "\n" : "", S.what == NEW_SPACE ? layouts[S.layout] : "");
+        S.log = disks_hist_job_begin(S.what == NEW_POOL ? S.name : S.pool_name, titles[S.what], line);
+    }
     if (ok) S.step = apply ? N_RUN : N_CHECK;
     else if (!S.error[0]) snprintf(S.error, sizeof S.error, "Couldn't start. Nothing changed.");
 }
@@ -198,6 +206,8 @@ void dk_pool_frame(void) {
         char error[sizeof S.error] = "";
         if (done) app_toast(S.what == REPAIR ? "Windows repairs %s." : S.what == NEW_SPACE ? "%s is ready. Set it up in Disks to use it." : "The storage pool changed.", S.what == NEW_SPACE ? S.name : S.space_name);
         else snprintf(error, sizeof error, "%s", fail_text(S.i.code, S.i.message, true));
+        disks_hist_job_end(S.log, done ? "done" : "failed", error);
+        S.log = 0;
         read_end();
         dk_refresh();
         list_go();                                         /* also after an error: a part of the change can be there */
@@ -305,12 +315,11 @@ static bool form_ok(void) {
 static void form_step(void) {
     if (S.what != ADD_DISK) field("np_name", "Name", S.name, sizeof S.name, "", BARE_GROW);
     if (S.what == NEW_SPACE) {
-        static const char *const k[] = { "Simple", "Mirror", "Parity" };
         static const char *const about[] = { "Each file is on one disk. When a disk of the pool fails, all files in the space are lost.", "Each file is on two disks, so one disk can fail. It needs two disks and twice the room.",
                                              "One disk can fail, and it needs less room than a mirror. It writes more slowly, and it needs three disks." };
         dk_label("Kind");
         bare_row(.gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "Kind" })
-            for (int i = 0; i < 3; i++) if (dk_chip(BARE_IDI("np_kind", (uint32_t)i), k[i], k[i], S.layout == i, true, 0)) { S.layout = i; S.error[0] = 0; }
+            for (int i = 0; i < 3; i++) if (dk_chip(BARE_IDI("np_kind", (uint32_t)i), layouts[i], layouts[i], S.layout == i, true, 0)) { S.layout = i; S.error[0] = 0; }
         para(about[S.layout], L.muted);
         field("np_size", "Size in GB", S.size, sizeof S.size, "All that fits", 200);
         return;
