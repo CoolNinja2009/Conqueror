@@ -155,6 +155,7 @@ void dk_rmenu_sheet(bool esc) {
         else if (now == M_FORM) {
             para("Connect a rescue stick that you made, and select its drive. Conqueror copies the system to a partition of this PC and adds \"Conqueror rescue\" to the end of the start menu.", L.text);
             para("First make an empty FAT32 partition with the name CQRESCUE, 1 GB or more. Use only a stick that you made yourself: this PC runs its programs.", L.muted);
+            para("Does drive C: have BitLocker? Keep its recovery key at hand. The rescue system needs it to open C:, and Windows can ask for it after a change of the start menu.", L.muted);
             bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) {
                 bare_row(.width = BARE_GROW, .clip = true) text(M.stick[0] ? M.stick : "No drive selected", L.font, M.stick[0] ? L.text : L.muted, false);
                 if (ui_button(BARE_ID("drm_pick"), 0, "Select drive" ELL, true, false).clicked) pick = true;

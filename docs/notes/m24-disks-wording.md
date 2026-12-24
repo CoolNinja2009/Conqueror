@@ -421,4 +421,5 @@ The code is `src/ui_disks_bootmenu.c`. The texts of the checks come from `disk/s
 | Command and title | `Rescue system on this PC` · tile: `Rescue on this PC`, `In the start menu, without a stick` |
 | Buttons | `Select drive…` · `Continue` · `Add` · `Remove` · `Remove from this PC` · `Done` |
 | Check box | `Start it one time at the next restart` |
+| BitLocker, in the first step | `Does drive C: have BitLocker? Keep its recovery key at hand. The rescue system needs it to open C:, and Windows can ask for it after a change of the start menu.` |
 | Name of the start entry | `Conqueror rescue` |
