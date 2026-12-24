@@ -127,10 +127,12 @@ if ($ready) {
     $id = 0
     $count = 0
     $good = 0
+    $plans = 0
     foreach ($x in $all | Where-Object { $_.to -eq 'helper' }) {
         $o = $x.o
         $care = $o.op -eq 'care'
-        if (-not ($o.req -eq 'plan' -or $o.op -eq 'write_plan' -or $care)) { continue }
+        $pool = $o.op -eq 'pool' -and $o.args.step -ne 'apply'  # the list and the plans only read, and the names of the disks are false
+        if (-not ($o.req -eq 'plan' -or $o.op -eq 'write_plan' -or $care -or $pool)) { continue }
         # a care of the real helper would work on a drive letter of this PC, so it gets an empty list: the parser comes first, then "not there"
         $fixture = if ($care) { '{"disks":[]}' } else { ConvertTo-Json $x.fixture -Compress -Depth 10 }
         [IO.File]::WriteAllText("$box\disks.json", $fixture, $utf8)
@@ -146,16 +148,18 @@ if ($ready) {
         $s.Send((ConvertTo-Json $o -Compress -Depth 12))
         do { $line = $s.Receive(60000); $e = if ($line) { ConvertFrom-Json $line } else { [pscustomobject]@{ event = 'none'; id = $id; code = 'protocol' } } } while ($e.id -ne $id -or $e.event -in 'progress', 'row')
         $count++
-        if ($e.event -in 'plan', 'done') { $good++ }
-        $name = "$($o.args.op)"
-        if ($e.code -eq 'protocol' -and $name -eq 'to_basic') { $new[$name] = 1; continue }
+        if ($o.op -eq 'write_plan') { $plans++; if ($e.event -eq 'done') { $good++ } }
+        $name = "$($o.args.op)$($o.args.do)"
+        if (($e.code -eq 'protocol' -and $name -eq 'to_basic') -or ($pool -and $e.message -like 'Unknown operation*')) { $new[$(if ($pool) { 'pool' } else { $name })] = 1; continue }
+        if ($pool) { "  pool $name gives $($e.event) $($e.code) $($e.message)" }
         Assert "the helper knows the request $($o.op) $name" ($e.code -ne 'protocol') "$($e.message) $(ConvertTo-Json $o -Compress -Depth 10)"
         # a request that the script wants to apply must pass the rules of the helper, and not only its parser
         if ($o.op -eq 'write_plan' -and $x.case -notin 'system', 'dynamic' -and $e.event -ne 'done') { "  $($x.case) $name gives $($e.code): $($e.message)" }
     }
     [void]$s.Close(20000)
-    "the real ConquerorAdmin.exe read $count requests, $good with a plan"
-    Assert 'most plans of the helper are good' ($good -gt $count / 3)
+    "the real ConquerorAdmin.exe read $count requests. $good of $plans plans of the writer are good"
+    # the case "system" has about 20 plans that must be refused
+    if ($Only -eq '.') { Assert 'most plans of the writer are good' ($good -gt $plans / 2) "$good of $plans" }
 
     # the lines of the helper to the writer, and the lines of the script to the writer
     # The numbers from 900 are of no disk on a PC, and only identify and plan go out. So each line ends after the parser, at the open of the disk.
