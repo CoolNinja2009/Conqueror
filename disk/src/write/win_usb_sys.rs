@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use windows_sys::core::GUID;
-use windows_sys::Win32::Foundation::{FreeLibrary, HANDLE, HMODULE};
-use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;
+use windows_sys::Win32::Foundation::{FreeLibrary, GENERIC_READ, GENERIC_WRITE, HANDLE, HMODULE};
+use windows_sys::Win32::Storage::FileSystem::{FlushFileBuffers, GetLogicalDrives, GetVolumeNameForVolumeMountPointW};
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 
 use super::win_pc_start::system32;
@@ -15,6 +15,7 @@ use super::{disk_number, identity, ioctl, open, text, volumes, Windows};
 use crate::fs::u32le;
 use crate::job::Fail;
 use crate::sys::{descriptor, wide, Handle};
+use crate::write::pc_start::Volume;
 use crate::write::win_usb::{Attached, Installer};
 
 const IOCTL_STORAGE_GET_DEVICE_NUMBER: u32 = 0x002D_1080;
@@ -170,6 +171,21 @@ impl Installer for Windows {
         }
         Err(Fail::new("io", "Windows gave the ISO file no drive letter."))
     }
+
+    fn root_of(&self, letter: &str) -> Option<String> {
+        let path = wide(&format!("{letter}\\"));
+        let mut name = [0u16; 64];
+        // SAFETY: `path` ends with 0, and the buffer has the length that the call gets.
+        let ok = unsafe { GetVolumeNameForVolumeMountPointW(path.as_ptr(), name.as_mut_ptr(), name.len() as u32) };
+        (ok != 0).then(|| text(&name))
+    }
+
+    fn flush(&self, volume: &Volume) -> Result<(), Fail> {
+        let fail = |e: std::io::Error| Fail::new("io", format!("Windows can't write the last files to the disk: {e}"));
+        let h = open(volume.root.trim_end_matches('\\'), GENERIC_READ | GENERIC_WRITE, 0).map_err(fail)?;
+        // SAFETY: the handle is open.
+        if unsafe { FlushFileBuffers(h.0) } == 0 { Err(fail(std::io::Error::last_os_error())) } else { Ok(()) }
+    }
 }
 
 #[cfg(test)]
@@ -185,6 +201,15 @@ mod tests {
             assert_eq!(external(&d), Some(want), "{bus} {removable}");
         }
         assert_eq!(external(&d[..20]), None);
+    }
+
+    #[test]
+    fn the_volume_of_a_letter() {
+        let drive = std::env::var("SystemDrive").unwrap();
+        let root = Windows.root_of(&drive).unwrap();
+        // the form of `Volume::root`
+        assert!(volumes().unwrap().iter().any(|v| format!("{}\\", v.path).eq_ignore_ascii_case(&root)), "{root}");
+        assert_eq!(Windows.root_of("1:"), None);
     }
 
     #[test]

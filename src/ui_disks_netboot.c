@@ -69,7 +69,6 @@ static unsigned worker(void *arg) {
         snprintf(W.error, sizeof W.error, "%s", rc == REMOTE_OK ? "" : err.message);
         app_wake();
     }
-    return 0;
 }
 
 static bool ask(int op, const char *a, const char *b, const char *c) {

@@ -31,6 +31,8 @@ use crate::table;
 const MIB: u64 = 1 << 20;
 /// Microsoft asks for 32 GB.
 const GOOD_SIZE: u64 = 30_000_000_000;
+/// The most time that a program with a short work gets after a stop.
+const LAST_WORK: Duration = Duration::from_secs(300);
 
 /// A disc image as a drive for as long as the value lives.
 pub trait Attached {
@@ -48,6 +50,10 @@ pub trait Installer {
     fn format(&self, disk: &str, start: u64, label: &str) -> Result<(), Fail>;
     /// Opens an ISO file as a drive, for reading only.
     fn attach(&self, iso: &Path) -> Result<Box<dyn Attached>, Fail>;
+    /// The root of the volume that has this drive letter now. None: no volume has it.
+    fn root_of(&self, letter: &str) -> Option<String>;
+    /// Puts all that Windows still keeps in memory for this volume on the disk.
+    fn flush(&self, volume: &Volume) -> Result<(), Fail>;
     /// The most time that Windows gets to show a new partition.
     fn patience(&self) -> Duration {
         Duration::from_secs(30)
@@ -126,8 +132,11 @@ fn prepare<'a>(sys: &dyn Sys, host: &'a dyn Host, w: &Wanted) -> Result<Ready<'a
             if e.machine != win.machine() {
                 say("arch", "fail", "This Windows is for another kind of processor than this PC.".into(), "Make the disk on a PC with that processor.");
             }
-            let need = e.size + e.size / 10 + layout["parts"][0]["length"].as_u64().unwrap_or(0) + 16 * MIB;
-            if disk.expect.size < need {
+            // the size is a text in the file, so it can be any number
+            let need = e.size.saturating_add(e.size / 10).saturating_add(layout["parts"][0]["length"].as_u64().unwrap_or(0) + 16 * MIB);
+            if e.size == 0 {
+                say("edition", "fail", "The file doesn't tell how much space this edition needs.".into(), "Choose the ISO file of Windows from Microsoft.");
+            } else if disk.expect.size < need {
                 say("size", "fail", format!("The disk is too small. {} needs {} GB.", e.name, need.div_ceil(1 << 30)), "Choose a larger disk.");
             } else if disk.expect.size < GOOD_SIZE {
                 say("small", "warn", "Windows needs a disk of 32 GB or more for its updates.".into(), "");
@@ -166,8 +175,17 @@ fn percent(text: &str) -> Option<f64> {
     text[start..end].parse().ok().filter(|p| (0.0..=100.0).contains(p))
 }
 
-/// Runs a program of Windows with a list of arguments. `tick` gets the percent of the program in tenths. A stop ends the program.
-fn run_tool(program: &Path, args: &[String], control: &Control, tick: &mut dyn FnMut(u32)) -> Result<(), Fail> {
+/// How a program ends when the user stops the job.
+#[derive(Clone, Copy, PartialEq)]
+enum Halt {
+    Now,
+    /// The program works for a short time with parts of the registry that this Windows has open for it. A killed program leaves them open, so
+    /// it ends its work first.
+    AfterWork,
+}
+
+/// Runs a program of Windows with a list of arguments. `tick` gets the percent of the program in tenths.
+fn run_tool(program: &Path, args: &[String], halt: Halt, control: &Control, tick: &mut dyn FnMut(u32)) -> Result<(), Fail> {
     let name = program.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let mut c = Command::new(program);
     c.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
@@ -194,11 +212,19 @@ fn run_tool(program: &Path, args: &[String], control: &Control, tick: &mut dyn F
         }
         last
     });
+    let mut asked: Option<Instant> = None;
     let status = loop {
         if let Some(s) = child.try_wait()? {
             break s;
         }
-        if let Err(e) = control.go() {
+        let go = match halt {
+            Halt::Now => control.go(),
+            // no wait for the end of a pause: the program works on
+            Halt::AfterWork if !control.stop.load(Ordering::Relaxed) => Ok(()),
+            Halt::AfterWork if asked.get_or_insert_with(Instant::now).elapsed() < LAST_WORK => Ok(()),
+            Halt::AfterWork => Err(Fail::stopped()),
+        };
+        if let Err(e) = go {
             let _ = child.kill();
             let _ = child.wait();
             // the thread ends with the pipe, which a program that this one started can hold for some time
@@ -259,6 +285,13 @@ fn drive(win: &dyn WinHost, v: &Volume) -> Result<Drive, Fail> {
     }
     Ok(Drive { letter, _mounted: mounted })
 }
+/// The letter comes from an earlier read, and the user can give it to another volume at any time.
+fn still(tools: &dyn Installer, d: &Drive, v: &Volume) -> Result<(), Fail> {
+    match tools.root_of(&d.letter) {
+        Some(r) if r.eq_ignore_ascii_case(&v.root) => Ok(()),
+        _ => Err(Fail::new("identity", format!("Another drive has the letter {} now. Conqueror stopped.", d.letter))),
+    }
+}
 
 pub(super) fn apply(sys: &dyn Sys, host: &dyn Host, request: &Request, w: &Wanted, control: &Control, out: &Out) -> Result<Value, Fail> {
     let started = Instant::now();
@@ -306,7 +339,8 @@ pub(super) fn apply(sys: &dyn Sys, host: &dyn Host, request: &Request, w: &Wante
     event(out, "step", json!({"kind": "format", "target": 0}));
     r.tools.format(&disk.path, start, "Windows")?;
     let main = wait_for(r.win, r.tools, &disk.path, start, control, &|v| v.fs.eq_ignore_ascii_case("NTFS"))?;
-    let system = wait_for(r.win, r.tools, &disk.path, efi, control, &|v| v.fs.eq_ignore_ascii_case("FAT32"))?;
+    let find_system = || wait_for(r.win, r.tools, &disk.path, efi, control, &|v| v.fs.eq_ignore_ascii_case("FAT32"));
+    find_system()?;
     if main.free < edition.size {
         return Err(Fail::new("size", "The new partition doesn't have enough space for this Windows."));
     }
@@ -324,7 +358,8 @@ pub(super) fn apply(sys: &dyn Sys, host: &dyn Host, request: &Request, w: &Wante
         format!("/ApplyDir:{root}"),
         "/Verify".into(),
     ];
-    run_tool(&r.tools.dism(), &args, control, &mut |p| files.at(u64::from(p.min(999)))).map_err(not_ready)?;
+    still(r.tools, &target, &main)?;
+    run_tool(&r.tools.dism(), &args, Halt::Now, control, &mut |p| files.at(u64::from(p.min(999)))).map_err(not_ready)?;
     files.at(1000);
     drop(attached);
     let folder = Path::new(&main.root).join("Windows");
@@ -335,23 +370,35 @@ pub(super) fn apply(sys: &dyn Sys, host: &dyn Host, request: &Request, w: &Wante
     event(out, "step", json!({"kind": "settings", "target": 0}));
     let arch = if edition.machine == 0xAA64 { "arm64" } else { "amd64" };
     let policy = Path::new(&main.root).join("san_policy.xml");
-    std::fs::write(&policy, san_policy(arch))?;
+    let written = |r: std::io::Result<()>| r.map_err(|e| not_ready(e.into()));
+    written(std::fs::write(&policy, san_policy(arch)))?;
     let args = ["/English".to_string(), format!("/Image:{root}"), format!("/Apply-Unattend:{root}san_policy.xml")];
-    run_tool(&r.tools.dism(), &args, control, &mut |_| {}).map_err(not_ready)?;
+    // the work of the last step was long
+    own(sys)?;
+    still(r.tools, &target, &main)?;
+    run_tool(&r.tools.dism(), &args, Halt::AfterWork, control, &mut |_| {}).map_err(not_ready)?;
     let _ = std::fs::remove_file(&policy);
     let answers = folder.join("System32").join("Sysprep");
-    std::fs::create_dir_all(&answers)?;
-    std::fs::write(answers.join("unattend.xml"), no_recovery(arch))?;
+    written(std::fs::create_dir_all(&answers))?;
+    written(std::fs::write(answers.join("unattend.xml"), no_recovery(arch)))?;
+    control.go()?;
 
     event(out, "step", json!({"kind": "start_files", "target": 0}));
     own(sys)?;
+    let system = find_system()?;
     let boot = drive(r.win, &system)?;
+    still(r.tools, &boot, &system)?;
+    still(r.tools, &target, &main)?;
     // the start entries of this PC stay as they are
     let args = [format!("{root}Windows"), "/s".to_string(), boot.letter.clone(), "/f".into(), "UEFI".into(), "/nofirmwaresync".into()];
-    run_tool(&r.win.bcdboot(), &args, control, &mut |_| {}).map_err(not_ready)?;
+    run_tool(&r.win.bcdboot(), &args, Halt::AfterWork, control, &mut |_| {}).map_err(not_ready)?;
     let first = if edition.machine == 0xAA64 { "bootaa64.efi" } else { "bootx64.efi" };
     if !Path::new(&system.root).join("EFI").join("Boot").join(first).is_file() {
         return Err(not_ready(Fail::new("engine", "bcdboot made no start file.")));
+    }
+    // the user can take the disk out when the job is done
+    for v in [&system, &main] {
+        r.tools.flush(v).map_err(not_ready)?;
     }
     Ok(json!({"seconds": started.elapsed().as_secs(), "written": edition.size, "checked": true, "bad": [], "edition": edition.name, "targets": made["targets"]}))
 }

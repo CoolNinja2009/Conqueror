@@ -310,7 +310,11 @@ is the edition (`editions` of `media_info`). On Linux the answer is `unsupported
 
 - `dism.exe` and `bcdboot.exe` start from `System32` with a list of arguments, without a shell. Only the path of the file, the number of the edition and the drive letters come into it.
 - After step 2, the program keeps the disk open. Before the format, before `dism` and before `bcdboot` it compares the disk with the request, with the table that it made, and with the ID of this table (`identity`).
-- Checks: `internal` (fail: only a disk on USB, a card or removable media. A disk with another or an unknown connection is refused), `image_here`, `not_windows`, `edition`, `arch` (the processor of this PC), `size`,
+- `dism` works for many minutes, and a drive letter can go to another drive in that time. Before each program, the job compares the volume of each letter with the volume of the partition (`identity`).
+- A stop ends `dism` at the files. At the settings and at the start files, the job waits for the end of the program (at most 5 minutes), because the program has the registry of the new Windows or its start
+  entries open in this Windows. `dism` goes on during a `pause`, so the program shows no Pause button.
+- Before `done`, the job puts the last files of both volumes on the disk (`FlushFileBuffers`).
+- Checks: `internal` (fail: only a disk on USB, a card or removable media. A disk with another or an unknown connection is refused), `image_here`, `not_windows`, `edition` (also when the file does not tell the size of the edition), `arch` (the processor of this PC), `size`,
   `small` (a warning below 32 GB), and the checks of `layout`.
 - `progress` has the `phase` "copy" and `total` 1000: `dism` tells only its part. `{"event":"step","kind":"format"|"settings"|"start_files"}` tells the short steps.
 - A failure or a stop after step 2 leaves a disk that does not start. A new run makes it again from the start.

@@ -128,10 +128,12 @@ pub fn packed(chunks: &[(Vec<u8>, Vec<u8>)]) -> Res {
     Res { stored: [vec![list], chunks.iter().map(|c| c.0.clone()).collect()].concat().concat(), plain: chunks.iter().map(|c| c.1.clone()).collect::<Vec<_>>().concat(), flags: 4 }
 }
 
+/// The size of each edition, with zeros so a test can put another number there.
+pub const EDITION_SIZE: &str = "00000000000001000000";
 pub fn xml(images: &[&str]) -> Vec<u8> {
     let mut t = String::from("\u{feff}<WIM><TOTALBYTES>1</TOTALBYTES>");
     for (i, n) in images.iter().enumerate() {
-        t += &format!("<IMAGE INDEX=\"{}\"><WINDOWS><ARCH>9</ARCH><VERSION><MAJOR>10</MAJOR><MINOR>0</MINOR><BUILD>26100</BUILD></VERSION></WINDOWS><NAME>{n}</NAME></IMAGE>", i + 1);
+        t += &format!("<IMAGE INDEX=\"{}\"><TOTALBYTES>{EDITION_SIZE}</TOTALBYTES><WINDOWS><ARCH>9</ARCH><VERSION><MAJOR>10</MAJOR><MINOR>0</MINOR><BUILD>26100</BUILD></VERSION></WINDOWS><NAME>{n}</NAME></IMAGE>", i + 1);
     }
     t += "</WIM>";
     t.encode_utf16().flat_map(u16::to_le_bytes).collect()
@@ -246,7 +248,7 @@ pub fn torito(d: &mut Vec<u8>) {
 }
 
 /// A PE file for x64 with these sections and a signature.
-fn pe(sections: &[(&[u8], Vec<u8>)], signer: &str) -> Vec<u8> {
+pub fn pe(sections: &[(&[u8], Vec<u8>)], signer: &str) -> Vec<u8> {
     let mut b = vec![0u8; 1024];
     put(&mut b, 0, b"MZ");
     p32(&mut b, 60, 128);

@@ -148,13 +148,15 @@ pub struct Edition {
     pub machine: u16,
 }
 
+/// The text of each image in the description, at most 64. Each search ends at the next image, so a wrong text does not cost time.
+pub fn images(xml: &str) -> impl Iterator<Item = &str> {
+    xml.split("<IMAGE ").skip(1).take(64).map(|i| i.split("</IMAGE>").next().unwrap_or(i))
+}
+
 /// The editions in the text of a WIM or ESD.
 pub fn editions(xml: &str) -> Vec<Edition> {
     let mut out = Vec::new();
-    let mut rest = xml;
-    while let Some(at) = rest.find("<IMAGE ").filter(|_| out.len() < 64) {
-        rest = &rest[at + 7..];
-        let own = &rest[..rest.find("</IMAGE>").unwrap_or(rest.len())];
+    for own in images(xml) {
         let index = own.split('>').next().and_then(|h| h.split("INDEX=\"").nth(1)).and_then(|h| h.split('"').next()).and_then(|n| n.parse().ok());
         let name = element(own, "DISPLAYNAME").or_else(|| element(own, "NAME")).unwrap_or("Windows");
         let machine = match element(own, "ARCH") {

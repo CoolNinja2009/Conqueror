@@ -141,6 +141,12 @@ impl Installer for Win {
         self.t.write("iso/sources/install.wim", &if self.fault.other_image { vec![1] } else { image() });
         Ok(Box::new(Iso(root, self.log.clone())))
     }
+    fn root_of(&self, letter: &str) -> Option<String> {
+        Some(self.folder(if letter == "Q:" { "main" } else { "efi" }).to_string_lossy().into_owned())
+    }
+    fn flush(&self, _: &Volume) -> Result<(), Fail> {
+        Ok(())
+    }
     fn patience(&self) -> Duration {
         Duration::from_millis(300)
     }
