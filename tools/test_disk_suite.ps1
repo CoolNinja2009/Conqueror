@@ -334,8 +334,12 @@ function Test-Repair([string]$what, $t, $values) {
     foreach ($k in $values.Keys) { if ($k -ne 'op') { $v[$k] = $values[$k] } }
     $e = Invoke-Write $op $null $t $v
     if (Test-Code $e 'identity') { Add-Note $what 'The disk has no identity with this damage, so the helper refused it. The writer works alone here.'; return Test-Direct $what $t $values }
-    Test-That $what ($e.event -eq 'done') $(if ($e.event -eq 'done') { "$($e.seconds) s" } else { Get-Text $e })
-    $e.event -eq 'done'
+    # Windows can repair a damage itself when it mounts the disk: then there is nothing to repair, and the caller tests the bytes
+    $good = $e.event -eq 'done' -and $e.can_apply -eq $false -and @($e.plan.checks | Where-Object { $_.id -eq 'good' }).Count
+    if ($good) { Add-Note $what 'Windows repaired this before Conqueror could.'; return $true }
+    $ok = $e.event -eq 'done' -and [bool]$e.result
+    Test-That $what $ok $(if ($ok) { "$($e.seconds) s" } else { Get-Text $e })
+    $ok
 }
 
 # ---- disks and files -----------------------------------------------------------------------------------------------------------------
@@ -842,7 +846,8 @@ function Test-Repairs($t) {
         Test-Files 'the files are correct after the repair of the table' (Get-Root $x $p[0]) $files
         if (Test-Repair 'the undo of the repair' $x ([ordered]@{ op = 'undo'; file = "$Run\gpt.undo" })) {
             Invoke-Detached $x { $script:now = [CqFile]::Read($x.file, 512, 512) }
-            Test-That 'the damaged header is back' (& $same $script:now $zero)
+            # Windows repairs the header itself when the disk comes back
+            Test-That 'the damaged header is back, or Windows repaired it' ((& $same $script:now $zero) -or (& $same $script:now $script:old))
             [void](Test-Repair 'the repair again' $x ([ordered]@{ op = 'gpt_repair'; keep = 'backup'; undo = "$Run\gpt2.undo" }))
         }
         Invoke-Detached $x { $script:now = [CqFile]::Read($x.file, 512, 512) }
@@ -855,21 +860,23 @@ function Test-Repairs($t) {
     Test-That 'the boot sector has its old bytes' ($DryRun -or (& $same $script:now $script:old))
     Test-Files 'the files are correct after the repair of the boot sector' (Get-Root $x $p[0]) $files
 
-    $script:mirror = 0
+    # the first record of the MFT. The mirror is the source of the repair.
+    $script:mft = 0
     Invoke-Detached $x {
         $b = [CqFile]::Read($x.file, $n, 512)
-        $script:mirror = $n + [BitConverter]::ToInt64($b, 0x38) * $b[13] * [BitConverter]::ToUInt16($b, 11)
-        if (-not $DryRun) { [CqFile]::Write($x.file, $script:mirror, $zero) }
+        $script:mft = $n + [BitConverter]::ToInt64($b, 0x30) * $b[13] * [BitConverter]::ToUInt16($b, 11)
+        if (-not $DryRun) { [CqFile]::Write($x.file, $script:mft, $zero) }
     }
-    [void](Test-Repair 'the repair of the MFT mirror' $x ([ordered]@{ op = 'mft_mirror'; number = [int]$p[0].PartitionNumber; start = [uint64]$n; undo = "$Run\mft.undo" }))
-    Invoke-Detached $x { $script:now = [CqFile]::Read($x.file, $script:mirror, 4) }
-    Test-That 'the mirror has a record again' ($DryRun -or [Text.Encoding]::ASCII.GetString($script:now) -eq 'FILE')
-    Test-Files 'the files are correct after the repair of the mirror' (Get-Root $x $p[0]) $files
+    [void](Test-Repair 'the repair of the MFT from its mirror' $x ([ordered]@{ op = 'mft_mirror'; number = [int]$p[0].PartitionNumber; start = [uint64]$n; undo = "$Run\mft.undo" }))
+    Invoke-Detached $x { $script:now = [CqFile]::Read($x.file, $script:mft, 512) }
+    Test-That 'the MFT has its first record again' ($DryRun -or [Text.Encoding]::ASCII.GetString($script:now, 0, 4) -eq 'FILE')
+    Test-Files 'the files are correct after the repair of the MFT' (Get-Root $x $p[0]) $files
 
     $script:at = 0
     Invoke-Detached $x {
         $b = [CqFile]::Read($x.file, $f, 512)
-        $script:at = $f + [BitConverter]::ToUInt16($b, 14) * [BitConverter]::ToUInt16($b, 11)      # the first FAT, after the reserved sectors
+        # The second sector of the first FAT, after the reserved sectors. A mount of Windows writes the first sector of the first FAT to both FATs.
+        $script:at = $f + (1 + [BitConverter]::ToUInt16($b, 14)) * [BitConverter]::ToUInt16($b, 11)
         $script:old = [CqFile]::Read($x.file, $script:at, 512)
         if (-not $DryRun) { [CqFile]::Write($x.file, $script:at, $zero) }
     }
