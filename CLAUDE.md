@@ -150,6 +150,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   layout (`:disks layout`) or removes all partitions (`:disks clear`). Its group Care has TRIM, offline and read-only, a drive in a folder, noise and power, and the stop of the motor.
   Repair damage (`:disks fix`) repairs a partition table, a boot sector or a file table from the copy on the same disk, and takes a repair back. Start check (`:disks starts`) tells if a PC can start from a disk.
   How this PC starts (`:disks pcstart`) changes the start entries of UEFI and makes new start files for Windows.
+  Start PCs over the network (`:disks netboot`, Windows): PCs start the rescue system from this PC without a stick, and get one disk image after the user enters their code.
   `:disks move|split|merge|cluster|convertfs|convert` change partitions and keep their files, and `:disks repair` corrects a file system.
   A list of planned changes runs more than one change of a disk after one confirmation.
   Erase (`:disks erase`) writes over a disk, a partition or free space, checks it and saves a certificate. `:disks erasefiles` and `:disks erasefree` overwrite files and the free space of a drive. Start stick (`:disks stick`) makes a stick for Windows, Linux or a Raspberry Pi from an ISO file or an image.
@@ -530,7 +531,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `remote/src/backend/` | SFTP, FTP, WebDAV, S3, ADB, MTP and local backends |
 | `remote/src/net/` | The network: identity, peers, shares, sync, wire format |
 | `remote/src/dl/` | aria2 and yt-dlp downloads |
-| `remote/src/proto.rs`, `server.rs`, `win.rs` | The pipe protocol, the server loop and the only `unsafe` Windows code |
+| `remote/src/proto.rs`, `server.rs`, `win.rs` | The pipe protocol, the server loop and the `unsafe` Windows code (`win_net.rs`: the network adapters) |
+| `remote/src/netboot/`, `netboot_view.c`, `netboot_view.h`, `ui_disks_netboot.c` | Start over the network (`:disks netboot`): `mod.rs` (servers, PC list, code), `dhcp.rs`, `tftp.rs`, `http.rs`, `fat.rs` (reads the rescue image); the model and the sheet (`docs/notes/netboot-protocol.md`, `tests/test_netboot.c`). The rescue side is in `packaging/rescue/rootfs` (`rescue-net`, `rescue-netimage`) |
 | `remote/build.rs` | The version data of `ConquerorRemote.exe`, from `src/version.rc.in` (ctest `remote_version`, `tests/test_remote_version.ps1`) |
 | `remote/src/unix.rs` | `win.rs` for Linux: the socket, the keyring (Secret Service), the clipboard, mDNS, folders and processes |
 

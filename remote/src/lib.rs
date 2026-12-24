@@ -1,6 +1,6 @@
 //! ConquerorRemote: remote locations for Conqueror, in a process of their own (PRODUCT_SPEC.md, "Implementation
 //! and dependencies"). This process alone opens sockets, parses data from other machines and holds credentials.
-//! `unsafe` is denied everywhere except the system module `win` (win.rs on Windows, unix.rs on Linux).
+//! `unsafe` is denied everywhere except the system modules `win` (win.rs on Windows, unix.rs on Linux) and `win_net`.
 #![deny(unsafe_code)]
 
 pub mod backend;
