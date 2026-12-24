@@ -213,6 +213,7 @@ static const struct { int cmd, op; uint32_t glyph; const char *name, *line; } cm
 #else
     { UC_DISKS_RESCUEMENU, -1, IC_DRIVE, "Rescue on this PC", "In the start menu, without a stick" },
 #endif
+    { UC_DISKS_NEWPC, -1, IC_DRIVE, "Windows for a new PC", "Disk drivers after a restore" },
 };
 int dk_media_op(int cmd) { for (int i = 0; i < countof(cmds); i++) if (cmds[i].cmd == cmd) return cmds[i].op; return -1; }
 void dk_media_tiles(float w, int cols) {

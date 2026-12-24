@@ -35,6 +35,8 @@ mod logical;
 pub mod media;
 mod mkext4;
 mod mkfat;
+mod exfat_sector;
+pub mod newpc;
 pub mod pc_start;
 pub mod rescue_menu;
 mod start_entries;

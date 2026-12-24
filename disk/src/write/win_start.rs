@@ -208,7 +208,7 @@ impl Copier {
     }
 }
 
-fn run_tool(program: &Path, args: &[&str]) -> Result<(Option<i32>, String), Fail> {
+pub(super) fn run_tool(program: &Path, args: &[&str]) -> Result<(Option<i32>, String), Fail> {
     let mut c = Command::new(program);
     c.args(args).stdin(std::process::Stdio::null());
     #[cfg(windows)]

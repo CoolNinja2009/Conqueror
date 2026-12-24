@@ -2783,9 +2783,10 @@ bool ui_disks_shown(void) { return ui_disks_on(active_tab()); }
 /* A change is in work: the window must not close, and a drive must not go. */
 bool ui_disks_busy(void) { return job_runs() || dk_rescue_runs() || dk_pool_runs() || dk_net_runs() || dk_recover_runs() || dk_wipe_runs() || dk_clone_runs() || dk_planned_runs() || dk_care_writes() || dk_start_runs() || dk_pools_runs() || dk_rmenu_runs(); }
 void ui_disks_window_close(void) {
-    if (dk_start_runs()) app_toast("Conqueror saves the start entries. Close it after that ends.");
-    else if (dk_rmenu_runs()) app_toast("Conqueror copies the rescue system. Close it after that ends.");
+    if (dk_newpc_runs()) app_toast("Conqueror prepares Windows. Close it after that ends.");
+    else if (dk_start_runs()) app_toast("Conqueror saves the start entries. Close it after that ends.");
     else if (dk_pools_runs()) app_toast("A change of a volume is in work. Close Conqueror after it ends.");
+    else if (dk_rmenu_runs()) app_toast("Conqueror copies the rescue system. Close it after that ends.");
     else if (dk_pool_runs() || dk_net_runs()) app_toast("A change of a disk is in work. Close Conqueror after it ends.");
     else if (dk_care_writes()) app_toast("A format is in work. Close Conqueror after it ends.");
     else if (dk_clone_runs()) dk_clone_ask();

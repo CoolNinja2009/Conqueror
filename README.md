@@ -195,7 +195,7 @@ Differences from Windows:
 - Windows shares (`smb://`) and phones through MTP: mount them with the system. Then they are in the sidebar. SFTP, FTP, WebDAV, S3 and
   ADB are the same as on Windows.
 - A hidden item has a dot before its name. A delete goes to the trash of the desktop.
-- The disk manager does not move partitions. RAID, LVM, a btrfs with more than one disk and a locked LUKS are only for reading.
+- The disk manager does not move partitions. Its bar shows the disks of a RAID, an LVM group and a btrfs with more than one disk only for reading. "RAID and volumes" (`:disks volumes`) changes them, with `mdadm`, `lvm2`, `btrfs-progs` or the ZFS tools.
   Linux possibly cannot mount an NTFS partition after a new size, until Windows examined it at its next start.
 - Orca and other screen readers read the window through AT-SPI.
 

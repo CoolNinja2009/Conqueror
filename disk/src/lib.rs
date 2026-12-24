@@ -7,6 +7,7 @@ pub mod dev;
 pub mod events;
 pub mod facts;
 pub mod fs;
+pub mod hive;
 pub mod ident;
 pub mod image;
 pub mod job;

@@ -369,6 +369,9 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
                      "{\"id\":\"secureboot\",\"status\":\"warn\",\"detail\":\"Some PCs start only from their EFI system partition, or refuse other start programs. Then Windows starts as before.\"}]}}");
         } else
         erase_plan = strstr(what, "\"op\":\"erase\"") != NULL;
+        if (strstr(what, "\"op\":\"newpc\"")) {        /* ui_disks_newpc.c */
+            line(&l, "{\"event\":\"done\",\"write\":1,\"can_apply\":true,\"battery\":-1,\"plan\":{\"op\":\"newpc\",\"checks\":[],\"changes\":[\"ControlSet001: stornvme starts with Windows (it was 3).\",\"ControlSet001: storahci loses the value that stops it on other hardware.\"]}}");
+        } else {
         bool layout = strstr(what, "\"op\":\"layout\"") != NULL, fix = strstr(what, "\"undo\"") != NULL;
         if (layout || fix || strstr(what, "\"op\":\"edit\"") || strstr(what, "\"op\":\"serial\"") || strstr(what, "\"op\":\"logical\"") || strstr(what, "\"op\":\"clear\"") || strstr(what, "\"op\":\"format_fat32\"") || strstr(what, "\"op\":\"erase\"") || strstr(what, "\"op\":\"media_")) {      /* ui_disks_edit.c */
             bool keeps = fix || strstr(what, "\"op\":\"logical\"") || strstr(what, "\"op\":\"edit\"") || strstr(what, "\"op\":\"serial\"");
@@ -378,6 +381,7 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
         line(&l, "{\"event\":\"done\",\"write\":1,\"can_apply\":%s,\"battery\":-1,\"plan\":{\"loses_data\":%s,\"min\":0,\"steps\":[{\"kind\":\"copy\",\"length\":561000000000}],\"parts\":[],\"checks\":[{\"id\":\"same_disk\",\"status\":\"ok\"},{\"id\":\"unique\",\"status\":\"%s\"},"
              "{\"id\":\"read_only\",\"status\":\"ok\"},{\"id\":\"sector\",\"status\":\"ok\"},{\"id\":\"fit\",\"status\":\"ok\"}%s]}}", disks_sample_has("fail") ? "false" : "true", args && strstr(args, "\"compare\"") ? "false" : "true",
              disks_sample_has("fail") ? "fail" : "ok", args && !strstr(args, "new_ids") && strstr(args, "\"clone\"") ? ",{\"id\":\"same_ids\",\"status\":\"warn\"}" : "");
+        }
     } else if (!strcmp(op, "write_apply")) {
         for (int i = 0; i < (disks_sample_has("slow") ? 4000 : 120); i++)
             line(&l, "{\"event\":\"progress\",\"phase\":\"%s\",\"done\":%llu,\"total\":561000000000,\"rate\":%u,\"left_ms\":%d}", i > 90 && !disks_sample_has("slow") ? "check" : "copy",

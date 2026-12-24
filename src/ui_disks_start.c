@@ -107,6 +107,7 @@ static void run(void) {
 }
 
 void dk_start_frame(void) {
+    dk_newpc_frame();
     if (!S.read) return;
     for (JsonNode *o; (o = disk_read_row(S.read)) != NULL; json_free(o)) if (S.step == P_READ) start_row(&S.l, o);
     disk_read_info(S.read, &S.i);
@@ -296,6 +297,7 @@ static void sure_step(void) {
 }
 
 void dk_start_sheet(bool esc) {
+    if (dk_newpc_open()) { dk_newpc_sheet(esc); return; }
     static const char *const forms[] = { "Rename", "", "New entry", "", "New start files for Windows" };
     const char *title = (S.step == P_FORM || S.step == P_CHECK || S.step == P_SURE) && S.a.what >= START_RENAME ? forms[S.a.what - START_RENAME] : "";
     bool close = false;
@@ -347,9 +349,10 @@ void dk_start_sheet(bool esc) {
 
 /* ---- for the view and the commands ---- */
 
-bool dk_start_open(void) { return S.step != P_NONE; }
-bool dk_start_runs(void) { return S.step == P_RUN; }
+bool dk_start_open(void) { return S.step != P_NONE || dk_newpc_open(); }
+bool dk_start_runs(void) { return S.step == P_RUN || dk_newpc_runs(); }
 bool dk_start_cmd(int cmd) {
+    if (dk_newpc_cmd(cmd)) return true;
     if (cmd != UC_DISKS_PCSTART) return false;
     if (S.step == P_RUN) return true;
     if (dk_change_open()) { app_toast("Another disk job is running. Wait until it finishes."); return true; }
@@ -359,6 +362,7 @@ bool dk_start_cmd(int cmd) {
     return true;
 }
 void dk_start_quit(void) {
+    dk_newpc_quit();
     for (int k = 0; S.step == P_RUN && S.read && k < 500; k++) { DiskReadInfo i; disk_read_info(S.read, &i); if (i.state >= DISK_READ_DONE) break; plat_sleep(20); }      /* a few values: it ends soon */
     all_free();
 }

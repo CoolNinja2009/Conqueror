@@ -11,7 +11,7 @@ use super::dev::Sys;
 use super::plan::Check;
 use super::request::{self, object, text, Op, Request, Source};
 use super::run::Control;
-use super::{event, rescue_menu, start_entries, win_start};
+use super::{event, newpc, rescue_menu, start_entries, win_start};
 use crate::job::{Fail, Out};
 use crate::table::{self, Style};
 use crate::uefi::Vars;
@@ -35,6 +35,11 @@ pub trait Host {
     /// The parts of Windows. None on other systems.
     fn windows(&self) -> Option<&dyn WinHost> {
         None
+    }
+    /// A path to the root folder of the file system of the partition at `start`. None: the system can't open its files.
+    fn root(&self, disk: &str, start: u64) -> Result<Option<String>, Fail> {
+        let Some(win) = self.windows() else { return Ok(None) };
+        Ok(win.volume(disk, start)?.map(|v| v.root).filter(|r| !r.is_empty()))
     }
 }
 
@@ -69,6 +74,11 @@ pub trait WinHost {
     fn rescue(&self) -> Option<&dyn rescue_menu::RescueHost> {
         None
     }
+    /// The full path of DISM: next to bcdboot.
+    fn dism(&self) -> PathBuf {
+        let boot = self.bcdboot();
+        boot.with_file_name("dism").with_extension(boot.extension().unwrap_or_default())
+    }
 }
 
 /// The partitions with a GUID on the disks at these paths. A disk that does not open has none.
@@ -94,6 +104,7 @@ pub enum Wanted {
     Entries(start_entries::Wanted),
     Windows(win_start::Wanted),
     Rescue(rescue_menu::Wanted),
+    NewPc(newpc::Wanted),
 }
 
 /// The full path of a file or folder, and never of a device.
@@ -112,6 +123,7 @@ pub fn parse(v: &Value) -> Result<Option<Request>, Fail> {
         Some("start_entries") => (Op::StartEntries, &["change", "restore", "undo"]),
         Some("win_start") => (Op::WinStart, &["windows", "firmware", "targets", "number", "start", "undo"]),
         Some("rescue_menu") => (Op::RescueMenu, &["action", "source", "once", "undo"]),
+        Some("newpc") => (Op::NewPc, &["targets", "number", "start", "drivers", "undo"]),
         _ => return Ok(None),
     };
     let all = [&["v", "do", "op", "plan"], known].concat();
@@ -132,7 +144,8 @@ pub fn parse(v: &Value) -> Result<Option<Request>, Fail> {
             if targets.is_empty() {
                 return Err(Fail::protocol("The request has no target."));
             }
-            (Wanted::Windows(win_start::parse(o)?), targets)
+            let wanted = if op == Op::NewPc { Wanted::NewPc(newpc::parse(o)?) } else { Wanted::Windows(win_start::parse(o)?) };
+            (wanted, targets)
         }
     };
     Ok(Some(Request {
@@ -212,6 +225,7 @@ pub(super) fn plan_json(sys: &dyn Sys, request: &Request, wanted: &Wanted) -> Re
         Wanted::Entries(w) => start_entries::plan_json(host(sys)?, w),
         Wanted::Windows(w) => win_start::plan_json(sys, host(sys)?, request, w),
         Wanted::Rescue(w) => rescue_menu::plan_json(sys, host(sys)?, w),
+        Wanted::NewPc(w) => newpc::plan_json(sys, host(sys)?, request, w),
     }
 }
 
@@ -221,6 +235,7 @@ pub(super) fn apply(sys: &dyn Sys, request: &Request, wanted: &Wanted, control: 
         Wanted::Entries(w) => start_entries::apply(host(sys)?, w, &request.plan, control),
         Wanted::Windows(w) => win_start::apply(sys, host(sys)?, request, w, control),
         Wanted::Rescue(w) => rescue_menu::apply(sys, host(sys)?, w, &request.plan, control),
+        Wanted::NewPc(w) => newpc::apply(sys, host(sys)?, request, w, control),
     }
 }
 
