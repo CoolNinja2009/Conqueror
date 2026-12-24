@@ -174,7 +174,6 @@ fn drivers_of(folder: &Path) -> Result<Vec<(String, u64)>, Fail> {
 
 struct Ready {
     checks: Checks,
-    root: PathBuf,
     /// The hive file, its old bytes and its new bytes.
     file: PathBuf,
     old: Vec<u8>,
@@ -200,7 +199,7 @@ fn prepare(sys: &dyn Sys, host: &dyn Host, request: &Request, w: &Wanted) -> Res
     if !crate::table::read(&*dev).partitions(&*dev).iter().any(|p| p.start == w.start) {
         return Err(Fail::new("identity", "The partition isn't at its place anymore."));
     }
-    let mut ready = Ready { checks, root: PathBuf::new(), file: PathBuf::new(), old: Vec::new(), new: Vec::new(), changes: Vec::new(), hash: String::new() };
+    let mut ready = Ready { checks, file: PathBuf::new(), old: Vec::new(), new: Vec::new(), changes: Vec::new(), hash: String::new() };
     // no file of the running system is read or changed
     if !facts.system {
         examine(host, &disk.path, w, &mut ready)?;
@@ -236,15 +235,15 @@ fn examine(host: &dyn Host, disk: &str, w: &Wanted, r: &mut Ready) -> Result<(),
         r.checks.fail("volume", "The system can't open the files of this partition.", "Unlock it, or mount it first.");
         return Ok(());
     };
-    r.root = PathBuf::from(root);
-    let windows = find(&r.root, &["Windows"])?;
-    let file = find(&r.root, &["Windows", "System32", "config", "SYSTEM"])?;
+    let root = PathBuf::from(root);
+    let windows = find(&root, &["Windows"])?;
+    let file = find(&root, &["Windows", "System32", "config", "SYSTEM"])?;
     let (Some(windows), Some(file)) = (windows, file) else {
         r.checks.fail("windows", "This partition has no Windows.", "Select the partition of an installed Windows.");
         return Ok(());
     };
     // a Windows that sleeps has its registry in memory, and it writes that back
-    if let Some(h) = find(&r.root, &["hiberfil.sys"])? {
+    if let Some(h) = find(&root, &["hiberfil.sys"])? {
         let mut mark = [0u8; 4];
         if fs::File::open(h)?.read_exact(&mut mark).is_ok() && mark.eq_ignore_ascii_case(b"hibr") {
             r.checks.fail("asleep", "This Windows is in hibernation.", "Start it once and shut it down fully.");
@@ -311,7 +310,7 @@ pub(super) fn apply(sys: &dyn Sys, host: &dyn Host, request: &Request, w: &Wante
     }
     let mut said = String::new();
     if let Some(folder) = &w.drivers {
-        let done = add_drivers(host, request, w, folder, &r);
+        let done = add_drivers(host, request, w, folder);
         said = done.map_err(|e| {
             let kept = if r.changes.is_empty() { "" } else { " The standard disk drivers are ready." };
             Fail::new("engine", format!("The drivers from the folder weren't added.{kept} {} The old registry is in {}.", e.text, w.undo))
@@ -321,7 +320,7 @@ pub(super) fn apply(sys: &dyn Sys, host: &dyn Host, request: &Request, w: &Wante
 }
 
 /// `dism /Add-Driver` for the Windows of the partition. DISM needs a drive letter.
-fn add_drivers(host: &dyn Host, request: &Request, w: &Wanted, folder: &str, r: &Ready) -> Result<String, Fail> {
+fn add_drivers(host: &dyn Host, request: &Request, w: &Wanted, folder: &str) -> Result<String, Fail> {
     let win = host.windows().ok_or_else(|| Fail::unsupported("Only Windows can add drivers from a folder."))?;
     let disk = request.targets.first().ok_or_else(|| Fail::protocol("The request has no target."))?;
     let volume = win.volume(&disk.path, w.start)?.ok_or_else(|| Fail::new("identity", "The partition isn't at its place anymore."))?;
@@ -330,8 +329,6 @@ fn add_drivers(host: &dyn Host, request: &Request, w: &Wanted, folder: &str, r: 
         None => Some(win.mount(&volume)?),
     };
     let letter = mounted.as_ref().map(|m| m.letter().to_string()).or_else(|| volume.letter.clone()).unwrap_or_default();
-    // the Windows folder was found under the root: it is the one that DISM changes
-    debug_assert!(r.root.as_os_str().len() > 1);
     let image = format!("/Image:{letter}\\");
     let driver = format!("/Driver:{}", folder.trim_end_matches(['\\', '/']));
     // "D:" alone is the current folder of the drive

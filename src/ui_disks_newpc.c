@@ -148,6 +148,18 @@ static void form_step(void) {
 #endif
 }
 
+/* dk_para shows one line: each line of the text gets its own. */
+static void lines(const char *s, BareColor c) {
+    bare_column(.width = BARE_GROW, .gap = 4)
+        while (*s) {
+            char one[400];
+            size_t n = strcspn(s, "\n");
+            snprintf(one, sizeof one, "%.*s", (int)n, s);
+            para(one, c);
+            s += n + (s[n] != 0);
+        }
+}
+
 static void sheet(bool esc) {
     const char *title = "Windows for a new PC";
     bool close = false;
@@ -167,11 +179,11 @@ static void sheet(bool esc) {
         else if (now == N_FORM) form_step();
         else if (now == N_SURE) {
             para("These changes go into the Windows drive. Your files and apps stay as they are.", L.text);
-            if (S.note[0]) para(S.note, L.text);
+            if (S.note[0]) lines(S.note, L.text);
             if (S.a.drivers[0]) para("Then Windows adds the drivers from the folder.", L.text);
             para("Conqueror saves the old registry first.", L.muted);
         } else bare_row(.width = BARE_GROW, .gap = 10) { ui_icon(S.good ? IC_CHECK : IC_WARN, 16, S.good ? L.good : L.warn); bare_row(.width = BARE_GROW) para(S.end, L.text); }
-        if (S.error[0] && now == N_FORM) bare_row(.width = BARE_GROW, .gap = 9) { ui_icon(IC_WARN, 14, L.danger); bare_row(.width = BARE_GROW) para(S.error, L.danger); }
+        if (S.error[0] && now == N_FORM) bare_row(.width = BARE_GROW, .gap = 9) { ui_icon(IC_WARN, 14, L.danger); bare_row(.width = BARE_GROW) lines(S.error, L.danger); }
         bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
             bare_box(.width = BARE_GROW, .height = 1);
             if (now == N_RIGHTS) {
