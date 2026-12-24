@@ -604,7 +604,7 @@ static void take_outcome(const Step *s, const UiJobOutcome *o) {
     int left = r->count - r->done - r->failed - r->skipped;   /* not reached: the job was stopped */
     if (left < 0) left = 0;
     R.done += r->done;
-    R.failed += r->failed + left;
+    R.failed += r->failed + left + r->missing;                /* missing: items inside a copied folder */
     R.skipped += r->skipped;
     if (s->id == UC_MOVE_TO) R.moved += r->done;
     else if (s->id == UC_COPY_TO) R.copied += r->done;

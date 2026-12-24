@@ -195,6 +195,7 @@ TEST(refusals_and_failures) {
     CloseHandle(h);
     uint32_t err = 0;
     CHECK(ops_finished(j, &r) && r.done == 1 && r.failed == 1);
+    CHECK(!r.aborted);                /* a failure is not a stop: the window shows the item, and not "Stopped" */
     CHECK(ops_item(j, 0, NULL, &err, NULL) == OPS_ITEM_FAILED && err != 0);
     CHECK(ops_item(j, 1, NULL, NULL, NULL) == OPS_ITEM_DONE);
     CHECK(has(L"r\\held.txt", "held") && !there(L"r\\to\\held.txt") && has(L"r\\to\\free.txt", "free"));
@@ -223,6 +224,35 @@ TEST(refusals_and_failures) {
     CHECK(ops_transfer(none, none, NULL, 1, false, OPS_KEEP_BOTH, NULL, NULL) == NULL);
     CHECK(ops_transfer(none, none, NULL, 0, false, OPS_KEEP_BOTH, NULL, NULL) == NULL);
 }
+
+#ifdef _WIN32
+/* A file inside a folder that another program holds: the other files go, and the job names the one that stays behind. */
+TEST(names_a_file_that_stays_behind) {
+    wchar_t held[MAX_PATH * 2];
+    fx_dir(L"m");
+    fx_dir(L"m\\lock");
+    fx_dir(L"m\\lock\\deep");
+    fx_dir(L"m\\out");
+    fx_file(L"m\\lock\\1.txt", "1");
+    fx_file(L"m\\lock\\deep\\2.txt", "2");
+    fx_file(L"m\\lock\\3.txt", "3");
+    fx_file(L"m\\plain.txt", "plain");
+    fx_path(held, L"m\\lock\\deep\\2.txt");
+    HANDLE h = CreateFileW(held, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    const wchar_t *items[] = { L"m\\plain.txt", L"m\\lock" };
+    OpsJob *j = run(items, 2, L"m\\out", false, OPS_KEEP_BOTH);
+    CloseHandle(h);
+    OpsResult r = { 0 };
+    const wchar_t *path = NULL;
+    uint32_t error = 0;
+    CHECK(ops_finished(j, &r) && r.done == 2 && r.failed == 0 && r.missing == 1 && !r.aborted);
+    CHECK(ops_missing(j, 0, &path, &error) == 0 && !path && !error);
+    CHECK(ops_missing(j, 1, &path, &error) == 1 && error == ERROR_SHARING_VIOLATION && path && !_wcsicmp(path, held));
+    CHECK(there(L"m\\out\\lock\\1.txt") && !there(L"m\\out\\lock\\deep\\2.txt") && there(L"m\\out\\lock\\3.txt"));
+    ops_free(j);
+}
+#endif
 
 TEST(cancelling) {
     /* many items, cancelled at once: whatever is reported done is really there, and every original stays */
@@ -557,6 +587,9 @@ int main(void) {
     RUN(copies);
     RUN(moves);
     RUN(refusals_and_failures);
+#ifdef _WIN32
+    RUN(names_a_file_that_stays_behind);
+#endif
     RUN(cancelling);
     RUN(undo_new_folder);
     RUN(checked_move_leaves_a_replacement_in_place);
