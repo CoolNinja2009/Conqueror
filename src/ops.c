@@ -254,6 +254,7 @@ struct OpsJob {
     long fast_work;               /* the part of the work (of WORK) that the fast engine did */
     uint64_t woke;                /* when it last woke the window */
     FastStats stats;
+    FastFigures before_run;       /* the figures at the start of this run of the system's engine */
     OpsResult result;
     bool refused;                 /* `before` refused an item, and the shell then leaves the items after it */
     bool remote;                  /* a source or the destination is a remote location: remote_worker does it */
@@ -367,6 +368,25 @@ static PlatResult after(void *user, const PlatChar *path, PlatResult hr, PlatFil
         it->state = OPS_ITEM_SKIPPED;   /* a success that made nothing: the shell passed over it */
     }
     return keep_going(j);
+}
+
+/* The engine of Linux gives these. A second run counts from the end of the run before it. */
+static void figures(void *user, const PlatFileOpFigures *g) {
+    OpsJob *j = user;
+    const FastFigures *b = &j->before_run;
+    plat_lock(&j->stats.lock);
+    FastFigures *f = &j->stats.f;
+    f->counted = true;
+    f->items = j->count;
+    f->bytes = b->bytes + g->bytes;
+    f->bytes_total = b->bytes + g->bytes_total;
+    f->files = b->files + g->files;
+    f->files_total = b->files + g->files_total;
+    f->failed = b->failed + g->failed;
+    if (!b->failed) wcscpy(f->failed_name, g->failed_name);
+    f->now[0] = (FastFile){ .busy = g->file[0] != 0, .size = g->size, .done = g->done };
+    wcscpy(f->now[0].name, g->file);
+    plat_unlock(&j->stats.lock);
 }
 
 #define WORK 10000                /* the progress of a job that both engines can do */
@@ -528,7 +548,8 @@ static unsigned job_worker(void *arg) {
         if (!pending) break;
         if (j->kind != JOB_DELETE && plat_atomic_get(&j->cancel)) { r->aborted = true; break; }
         bool init = plat_thread_os_begin(PLAT_APARTMENT_UI), stop = false;
-        PlatFileOpSink sink = { j, &j->cancel, queued, before, after, progress };
+        PlatFileOpSink sink = { j, &j->cancel, queued, before, after, progress, figures };
+        fastcopy_stats(&j->stats, &j->before_run);
         hr = plat_fileop_run((PlatFileOpKind)j->kind, j->recycle, j->how == OPS_KEEP_BOTH, j->owner, j->ops, j->count, &sink, &stop);
         if (init) plat_thread_os_end();
         r->aborted = stop && !j->refused;

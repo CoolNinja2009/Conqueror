@@ -265,6 +265,7 @@ Owner request, 2026-12-24: a click on the transfer progress at the bottom right 
 - Instant copies (M22) have the same details. Conqueror does not copy these bytes itself, so the figures come from the status file of
   `ConquerorInstant`. A second record in that file has the names of up to four files that go now (`instant_now`). A helper of an older
   version does not write it, and then the view has no list of files. One card has the details open at a time.
+- Linux has the same view. Its engine (`src/plat/posix/fileop.c`) gives the bytes and the files through `PlatFileOpSink.figures`.
 - A file keeps its row under "Copying now", and a new one takes the first free row (`fastcopy_rows`). So one large file is in the first row.
 - The model is `src/xferstat.c` (no UI, `tests/test_xferstat.c`), and the drawing is `src/ui_xfer_detail.c`.
 
