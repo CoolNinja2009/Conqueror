@@ -78,7 +78,7 @@ static Fake start(TrialAsk *a) {
     snprintf(folder, sizeof folder, "%s%ctrial", dir, PLAT_SEPC);
     snprintf(image, sizeof image, "%s%cB\xC3\xBCro.vhd", dir, PLAT_SEPC);
     w = w_dup_u8(dir);
-    plat_delete_tree_quiet(w);
+    if (exists(dir)) plat_delete_tree_quiet(w);
     plat_make_dirs(w);
     free(w);
     put(image);
@@ -86,7 +86,7 @@ static Fake start(TrialAsk *a) {
     snprintf(a->image, sizeof a->image, "%s", image);
     return (Fake){ .image = image, .n_disk = 1, .disk = { "D:/Virtual PCs/Mine/Mine.vdi" } };
 }
-static void end(void) { wchar_t *w = w_dup_u8(dir); plat_delete_tree_quiet(w); free(w); CHECK(!exists(dir)); }
+static void end(void) { wchar_t *w = w_dup_u8(dir); w_delete(image, true); if (!plat_remove_dir(w)) plat_delete_tree_quiet(w); free(w); CHECK(!exists(dir)); }
 static void nothing_left(const Fake *f) {
     CHECK(!f->deleted_user);
     CHECK(exists(image) && !locked(image));

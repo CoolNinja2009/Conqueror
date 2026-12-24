@@ -210,9 +210,15 @@ TrialState trial_look(const char *folder, TrialRun run, void *ctx) {
 /* The image gets its old state, and the folder of the trial goes. */
 static bool put_back(const char *folder, const Note *n) {
     if (!n->was_read_only && attrs_of(n->image) != PLAT_ATTR_INVALID && !read_only(n->image, false)) return false;
-    wchar_t *w = w_dup_u8(folder);
-    if (w) plat_delete_tree_quiet(w);
+    char note[2600];
+    join(note, sizeof note, folder, NOTE);
+    wchar_t *w = w_dup_u8(folder), *f = w_dup_u8(note);
+    if (w && f) {
+        plat_delete_file(f);
+        if (!plat_remove_dir(w)) plat_delete_tree_quiet(w);      /* logs and settings of the virtual PC. The Shell needs almost a second */
+    }
     free(w);
+    free(f);
     return true;
 }
 /* `unregistervm --delete` is not used: it deletes each disk that is attached, and the image is a parent of one. Each file that goes is
