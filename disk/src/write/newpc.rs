@@ -40,8 +40,6 @@ pub struct Wanted {
     undo: String,
     /// True: the files of `undo` go back to the Windows.
     restore: bool,
-    /// The job folder of the helper, for the replay of the logs.
-    work: Option<String>,
 }
 
 pub(super) fn parse(o: &Map<String, Value>) -> Result<Wanted, Fail> {
@@ -59,9 +57,10 @@ pub(super) fn parse(o: &Map<String, Value>) -> Result<Wanted, Fail> {
             Some(text(v, "drivers")?)
         }
     };
-    let work = o.get("work").map(|v| pc_start::full_path(v, "work")).transpose()?;
+    // the job folder of the helper: nothing uses it now
+    o.get("work").map(|v| pc_start::full_path(v, "work")).transpose()?;
     let restore = o.get("restore").is_some_and(|v| v.as_bool() == Some(true));
-    Ok(Wanted { start: number("start")?, drivers, undo: pc_start::full_path(want("undo")?, "undo")?, restore, work })
+    Ok(Wanted { start: number("start")?, drivers, undo: pc_start::full_path(want("undo")?, "undo")?, restore })
 }
 
 /// A file or folder below `root`, with no difference for the case of letters. None: it is not there. A link is refused.
@@ -234,6 +233,8 @@ fn prepare(sys: &dyn Sys, host: &dyn Host, request: &Request, w: &Wanted) -> Res
     if ready.checks.can_apply() && ready.changes.is_empty() && inf.is_empty() && !w.restore {
         ready.checks.fail("nothing", "This Windows already starts its standard disk drivers. Nothing to change.", "Select a folder to add more drivers.");
     }
+    // a take back is for the files that the plan read
+    let copy = if w.restore { copies(&w.undo).iter().map(|p| fs::read(p).ok().map(|b| Sha256::digest(b).iter().map(|b| format!("{b:02x}")).collect::<String>())).collect::<Vec<_>>() } else { Vec::new() };
     let mut all = Sha256::new();
     all.update(&ready.old);
     for log in &ready.old_logs {
@@ -241,7 +242,7 @@ fn prepare(sys: &dyn Sys, host: &dyn Host, request: &Request, w: &Wanted) -> Res
         all.update(log.as_deref().unwrap_or_default());
     }
     let sum = all.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
-    ready.hash = pc_start::hash(&json!(["newpc", plan::identity(disk), w.start, w.drivers, w.undo, w.restore, sum, inf]));
+    ready.hash = pc_start::hash(&json!(["newpc", plan::identity(disk), w.start, w.drivers, w.undo, w.restore, sum, copy, ready.changes, inf]));
     Ok(ready)
 }
 
@@ -261,8 +262,11 @@ fn examine(host: &dyn Host, disk: &str, w: &Wanted, r: &mut Ready) -> Result<(),
     // a Windows that sleeps has its registry in memory, and it writes that back
     if let Some(h) = find(&root, &["hiberfil.sys"])? {
         let mut mark = [0u8; 4];
-        if fs::File::open(h)?.read_exact(&mut mark).is_ok() && mark.eq_ignore_ascii_case(b"hibr") {
-            r.checks.fail("asleep", "This Windows is in hibernation.", "Start it once and shut it down fully.");
+        match fs::File::open(h)?.read_exact(&mut mark) {
+            Ok(()) if mark.eq_ignore_ascii_case(b"hibr") => r.checks.fail("asleep", "This Windows is in hibernation.", "Start it once and shut it down fully."),
+            // an empty file has no Windows that sleeps, but a file that can't be read can have one
+            Err(e) if e.kind() != std::io::ErrorKind::UnexpectedEof => return Err(e.into()),
+            _ => {}
         }
     }
     let old = read(&file)?;
@@ -274,21 +278,14 @@ fn examine(host: &dyn Host, disk: &str, w: &Wanted, r: &mut Ready) -> Result<(),
     if w.restore {
         if !Path::new(&w.undo).is_file() {
             r.checks.fail("copy", "The copy of the old registry isn't there.", "");
+        } else if saved(w).is_err() {
+            r.checks.fail("copy", "The copy of the old registry is damaged.", "");
         } else {
             r.changes = vec!["The registry files from before go back.".to_string()];
         }
         return Ok(());
     }
-    let replay = match newpc_logs::replayed(&r.old, &r.old_logs, w.work.as_deref()) {
-        Ok(b) => b,
-        Err(e) if e.code == "dirty" => {
-            let how = if cfg!(windows) { "Start this Windows once and shut it down fully." } else { "Do this in Windows, or start this Windows once and shut it down fully." };
-            r.checks.fail("dirty", e.text, how);
-            return Ok(());
-        }
-        Err(e) => return Err(e),
-    };
-    match Hive::open(replay.unwrap_or_else(|| r.old.clone())) {
+    match Hive::open(r.old.clone()) {
         Ok(mut h) => {
             r.changes = change(&mut h, &windows)?;
             r.new = h.finish();
@@ -316,11 +313,17 @@ pub(super) fn plan_json(sys: &dyn Sys, host: &dyn Host, request: &Request, w: &W
     Ok(pc_start::plan_value("newpc", r.hash, &r.checks, steps, json!({"changes": r.changes})))
 }
 
-/// Writes a file that is not there, to the end.
+/// Writes a file that is not there, to the end, and reads it back.
 fn new_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut f = fs::OpenOptions::new().write(true).create_new(true).open(path)?;
     f.write_all(bytes)?;
-    f.sync_all()
+    f.sync_all()?;
+    drop(f);
+    proved(path, bytes)
+}
+
+fn proved(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if fs::read(path)? == bytes { Ok(()) } else { Err(std::io::Error::other("the file has other bytes than the program wrote")) }
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, Fail> {
@@ -337,13 +340,21 @@ fn copies(undo: &str) -> [String; 3] {
     [undo.to_string(), format!("{undo}.LOG1"), format!("{undo}.LOG2")]
 }
 
+fn next_of(file: &Path) -> PathBuf {
+    file.with_file_name("SYSTEM.cqnew")
+}
+
+/// Removes the rest of an earlier run.
+fn clear_next(file: &Path) -> std::io::Result<()> {
+    match fs::remove_file(next_of(file)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 /// The new file is complete before it takes the place of the old one.
 fn replace(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let next = file.with_file_name("SYSTEM.cqnew");
-    match fs::remove_file(&next) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
-        _ => {}
-    }
+    let next = next_of(file);
     let put = new_file(&next, bytes).and_then(|()| fs::rename(&next, file));
     if put.is_err() {
         let _ = fs::remove_file(&next);
@@ -356,16 +367,23 @@ fn rewrite(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut f = fs::OpenOptions::new().write(true).create(true).truncate(false).open(file)?;
     f.set_len(0)?;
     f.write_all(bytes)?;
-    f.sync_all()
+    f.sync_all()?;
+    drop(f);
+    proved(file, bytes)
+}
+
+/// The saved hive. The program saved a clean one, so each other content is damage.
+fn saved(w: &Wanted) -> Result<Vec<u8>, Fail> {
+    let old = read(Path::new(&w.undo))?;
+    Hive::open(old.clone()).map_err(damaged)?;
+    Ok(old)
 }
 
 /// Puts the saved files back. The logs go first: the changed hive ignores them, and the old hive needs them.
 fn take_back(r: &Ready, w: &Wanted) -> Result<(), Fail> {
-    let [hive, one, two] = copies(&w.undo);
-    let old = read(Path::new(&hive))?;
-    if !old.starts_with(b"regf") {
-        return Err(Fail::new("format", "The copy of the old registry is damaged. Nothing changed."));
-    }
+    let [_, one, two] = copies(&w.undo);
+    let old = saved(w)?;
+    clear_next(&r.file)?;
     for (i, copy) in [one, two].iter().enumerate() {
         let bytes = if Path::new(copy).is_file() { read(Path::new(copy))? } else { Vec::new() };
         let to = r.logs[i].clone().unwrap_or_else(|| r.file.with_file_name(LOGS[i]));
@@ -388,6 +406,8 @@ pub(super) fn apply(sys: &dyn Sys, host: &dyn Host, request: &Request, w: &Wante
         return Ok(json!({"changes": r.changes, "copy": w.undo, "drivers": false, "output": ""}));
     }
     let [hive, one, two] = copies(&w.undo);
+    // before the copy is there: `undo` can have the name of this file, and the copy must stay
+    clear_next(&r.file)?;
     for (path, bytes) in [(hive, Some(&r.old)), (one, r.old_logs[0].as_ref()), (two, r.old_logs[1].as_ref())] {
         if let Some(bytes) = bytes {
             new_file(Path::new(&path), bytes).map_err(|e| Fail::new("io", format!("The copy of the old registry can't be saved. Nothing changed: {e}")))?;

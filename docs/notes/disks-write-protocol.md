@@ -653,24 +653,30 @@ Checks that fail: `system`, `twin`, `disk`, `volume`, `windows`, `asleep`, `dirt
 
 For the control sets that `Select` names (Current, Default, LastKnownGood):
 
-1. `stornvme`, `storahci` and `pciide` get `Start` = 0 when their file is in the Windows. The values of their `StartOverride` key go away.
+1. `stornvme`, `storahci` and `pciide` get `Start` = 0 when their file is in the Windows. The values of their `StartOverride` key go away: only the key
+   changes, and the cells of the values stay allocated.
 2. `iaStorVD` and `iaStorAVC` get `Start` = 4 when they have `Start` = 0 and their file is missing.
 
 The program copies the old hive to `undo`, and its logs to `undo.LOG1` and `undo.LOG2`. It writes `SYSTEM.cqnew`, renames it to
-`SYSTEM`, and then empties the logs. Then, with `drivers`, it starts
+`SYSTEM`, and then empties the logs. It reads each new file back. Then, with `drivers`, it starts
 `dism.exe /Image:X:\ /Add-Driver /Driver:folder /Recurse` (Windows only). `done` has `changes`, `copy`, `drivers` and `output`.
+A run refuses when its changes are not the changes of its plan.
 
-The hive of a copy of a Windows that ran is usually dirty. On Windows, the program then copies `SYSTEM` and its logs into a new folder in
-the job folder of the helper (`work`, which only `ConquerorAdmin` gives). Only SYSTEM and the administrators can open that folder.
-`RegLoadAppKeyW` loads the copy, which replays the logs, and the program unloads it. The result must be clean, must pass `hive.rs` and must
-have the same `Select\Current`. The volume is not loaded and does not change in the plan.
+A dirty hive is refused: a part of its changes is only in its logs. `RegLoadAppKeyW` can replay the logs of a copy without rights on the
+live registry, but it gives error 1009 for each hive whose keys have more than one security descriptor. A real SYSTEM hive has many, so
+this way works only with the hives of a test. The request can have `work` (the job folder of the helper), which nothing uses now.
 
 The new hive has a sequence number above all entries of the old logs. So Windows ignores those logs, also after a stop before they are empty.
 
-With `"restore":true` the program puts `undo`, `undo.LOG1` and `undo.LOG2` back: first the logs, then the hive. Added drivers stay.
+With `"restore":true` the program puts `undo`, `undo.LOG1` and `undo.LOG2` back: first the logs, then the hive. Added drivers stay. The
+copy must be a complete and clean hive, and the hash of the plan has its bytes.
 
-The program refuses the disk of the running system, a link or junction on the way to a file, and a Windows in hibernation. It refuses a
-dirty hive whose logs can't repair it. Linux refuses each dirty hive. On Linux, the partition must be mounted before the plan.
+The program refuses the disk of the running system, a link or junction on the way to a file, a Windows in hibernation or with a hibernation
+file that can't be read, and a dirty hive. On Linux, the partition must be mounted before the plan, and no other file system can be mounted
+over the same folder.
+
+On Windows, a disk is the disk of the running system when it has the system drive or a page file that is open. The page file of a Windows that
+does not run does not count.
 
 ## exFAT and another sector size
 

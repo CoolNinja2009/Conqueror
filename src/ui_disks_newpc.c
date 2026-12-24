@@ -29,7 +29,7 @@ static struct {
     DiskRead *read;
     DiskReadInfo i;
     char error[1800], note[1800], end[2700];
-    bool good;
+    bool good, back;                          /* back: the copy of the old registry is there, so a take back can run */
     int64_t log;
 } S;
 
@@ -89,6 +89,9 @@ static void frame(void) {
         if (!can) snprintf(S.error, sizeof S.error, "%s", done ? S.note : why);
     } else {
         S.good = done;
+        wchar_t copy[ADDR_MAX];
+        /* also after a failure: the drivers of the folder can fail after the registry changed, and a take back can stop */
+        S.back = !(done && S.a.restore) && S.a.undo[0] && w_from_u8(copy, ADDR_MAX, S.a.undo, -1) > 0 && plat_attrs(copy) != PLAT_ATTR_INVALID;
         if (done && S.a.restore) snprintf(S.end, sizeof S.end, "The registry files from before are back.");
         else if (done) snprintf(S.end, sizeof S.end, "This Windows is ready for the other PC. The old registry is in %s.", S.a.undo);
         else snprintf(S.end, sizeof S.end, "%s", why);
@@ -202,7 +205,7 @@ static void sheet(bool esc) {
                 if (ui_button(BARE_ID("np_back"), 0, "Cancel", true, false).clicked) S.step = N_FORM;
                 if (dk_start_button(BARE_ID("np_run"), S.a.restore ? "Take back" : "Prepare Windows", false, true)) run();
             } else if (now == N_END) {
-                if (S.good && !S.a.restore && ui_button(BARE_ID("np_undo"), 0, "Take back", true, false).clicked) { S.a.restore = true; S.a.drivers[0] = 0; check_go(); }
+                if (S.back && ui_button(BARE_ID("np_undo"), 0, "Take back", true, false).clicked) { S.a.restore = true; S.a.drivers[0] = 0; check_go(); }
                 if (ui_button(BARE_ID("np_done"), 0, "Done", true, true).clicked) close = true;
             } else if (now == N_CHECK && ui_button(BARE_ID("np_stop"), 0, "Cancel", true, false).clicked) close = true;
         }

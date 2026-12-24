@@ -2,7 +2,7 @@
 //!
 //! It changes no size and allocates nothing. It can do two things: give an existing DWORD a new value, and remove all values of a key.
 //! It refuses a hive that Windows did not close correctly (the two sequence numbers differ): the changes of such a hive are partly in its
-//! log files, and this reader does not read them (write/newpc_logs.rs lets Windows replay them on a copy). All offsets are checked, so a damaged hive gives an error and never a panic.
+//! log files, and this program does not read them. All offsets are checked, so a damaged hive gives an error and never a panic.
 
 /// The header. The hive bins start behind it, and all cell offsets count from there.
 const BASE: usize = 4096;
@@ -246,26 +246,27 @@ impl Hive {
         Ok(Some((at, n)))
     }
 
-    /// The place of the four bytes of a DWORD value. None: the key has no such value, or it has another type.
+    /// The place of the four bytes of a DWORD value. None: the key has no such value, it has another type, or its data is not in the value
+    /// itself. Windows never makes the last form, and a write there could hit any cell.
     fn dword_place(&self, k: Key, name: &str) -> Result<Option<usize>> {
         let Some(v) = self.value(k, name)? else { return Ok(None) };
         if u32at(&self.data, v.at + 12)? != REG_DWORD {
             return Ok(None);
         }
-        Ok(self.data_of(v)?.filter(|d| d.1 == 4).map(|d| d.0))
+        Ok(self.data_of(v)?.filter(|d| *d == (v.at + 8, 4)).map(|d| d.0))
     }
 
     pub fn dword(&self, k: Key, name: &str) -> Result<Option<u32>> {
         self.dword_place(k, name)?.map(|at| u32at(&self.data, at)).transpose()
     }
 
-    /// A text value (REG_SZ or REG_EXPAND_SZ).
+    /// A text value (REG_SZ or REG_EXPAND_SZ). It ends at its first zero, as Windows reads it.
     pub fn text(&self, k: Key, name: &str) -> Result<Option<String>> {
         let Some(v) = self.value(k, name)? else { return Ok(None) };
         if ![REG_SZ, REG_EXPAND_SZ].contains(&u32at(&self.data, v.at + 12)?) {
             return Ok(None);
         }
-        Ok(self.data_of(v)?.map(|(at, n)| name_of(&self.data[at..at + n], false).trim_end_matches('\0').to_string()))
+        Ok(self.data_of(v)?.map(|(at, n)| name_of(&self.data[at..at + n], false).split('\0').next().unwrap_or_default().to_string()))
     }
 
     /// The count of values of a key.
@@ -281,33 +282,10 @@ impl Hive {
         Ok(true)
     }
 
-    /// Marks an allocated cell as free.
-    fn free(&mut self, content: usize, length: usize) {
-        self.data[content - 4..content].copy_from_slice(&((length + 4) as u32).to_le_bytes());
-    }
-
-    /// Removes all values of a key. All cells are checked before the first change.
+    /// Removes all values of a key: only the key itself changes. Their cells stay allocated. That is a small lost space and no damage. A free
+    /// of the cells could take a cell that something else in the hive uses, and Windows doesn't start with such a hive.
     pub fn delete_values(&mut self, k: Key) -> Result<usize> {
-        let Some((list, count)) = self.value_list(k)? else { return Ok(0) };
-        let mut cells = vec![self.cell(u32at(&self.data, k.0 + 40)?)?];
-        for i in 0..count {
-            let offset = u32at(&self.data, list + i * 4)?;
-            let v = self.value_at(offset)?;
-            cells.push(self.cell(offset)?);
-            let size = u32at(&self.data, v.at + 4)?;
-            // data in more than one cell stays: it is lost space and no damage
-            if size & 0x8000_0000 == 0 && size > 0 && size <= 16344 {
-                cells.push(self.cell(u32at(&self.data, v.at + 8)?)?);
-            }
-        }
-        cells.sort_unstable();
-        // one cell in two roles is damage, and a free of it can harm the other role
-        if cells.windows(2).any(|w| w[0].0 + w[0].1 > w[1].0) {
-            return Err(bad("cells overlap"));
-        }
-        for (at, len) in cells {
-            self.free(at, len);
-        }
+        let Some((_, count)) = self.value_list(k)? else { return Ok(0) };
         self.data[k.0 + 36..k.0 + 40].copy_from_slice(&0u32.to_le_bytes());
         self.data[k.0 + 40..k.0 + 44].copy_from_slice(&NONE.to_le_bytes());
         self.changed = true;

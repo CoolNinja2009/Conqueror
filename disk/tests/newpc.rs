@@ -17,7 +17,7 @@ use conqueror_disk::hive::{self, Hive};
 use conqueror_disk::job::{Fail, Out};
 use conqueror_disk::uefi;
 use conqueror_disk::write::dev::{Facts, Mount, Sys, WriteDev};
-use conqueror_disk::write::{newpc, newpc_logs};
+use conqueror_disk::write::newpc;
 use conqueror_disk::write::pc_start::{Host, Mounted, Place, Volume, WinHost};
 use conqueror_disk::write::{self, Control};
 use serde_json::{json, Value};
@@ -417,7 +417,7 @@ fn what_is_refused() {
     }
 }
 
-// ---- a dirty hive: the last change is only in its log ----------------------------------------------------------------------------------
+// ---- the logs of a hive ----------------------------------------------------------------------------------
 
 /// The hash of the log entries of Windows (Marvin32).
 fn marvin(data: &[u8]) -> u64 {
@@ -484,60 +484,53 @@ fn dirty(old: &[u8], new: &[u8]) -> (Vec<u8>, Vec<u8>) {
 }
 
 #[test]
-fn a_change_that_is_only_in_the_log_is_there_after_the_replay() {
+fn a_dirty_hive_is_refused_and_an_old_log_never_applies_to_the_changed_hive() {
     let f = Folder::new("dirty");
-    let root = windows(&f);
-    let config = root.join("Windows\\System32\\config");
-    let clean = fs::read(config.join("SYSTEM")).unwrap();
+    let (f2, pc, mut request, hive_at) = setup("dirtyjob");
+    let clean = fs::read(&hive_at).unwrap();
     let later = f.0.join("later");
     fs::write(&later, &clean).unwrap();
-    {
-        let r = Reg::load(&later).unwrap();
-        r.make("ControlSet001\\Services\\other0007").dword("Start", 77);
-    }
-    let later = fs::read(&later).unwrap();
-    let (primary, log) = dirty(&clean, &later);
-    assert!(matches!(Hive::open(primary.clone()), Err(hive::Error::Dirty)));
-    let work = f.0.join("work");
-    fs::create_dir_all(&work).unwrap();
-    let logs = [Some(log.clone()), None];
-    let out = newpc_logs::replayed(&primary, &logs, Some(&f.file("work"))).unwrap().expect("a replay");
-    assert!(Hive::open(out.clone()).is_ok());
-    let r = read_back(&f, &out, "replayed");
+    Reg::load(&later).unwrap().make("ControlSet001\\Services\\other0007").dword("Start", 77);
+    let (primary, log) = dirty(&clean, &fs::read(&later).unwrap());
+    // the hive that Windows makes from a hive with this log next to it
+    let with_log = |hive: &[u8], name: &str| {
+        let dir = f.0.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("SYSTEM"), hive).unwrap();
+        fs::write(dir.join("SYSTEM.LOG1"), &log).unwrap();
+        Reg::load(&dir.join("SYSTEM")).unwrap()
+    };
+    // the log is a real one: Windows takes the change from it, and only for the dirty hive
+    let r = with_log(&primary, "replay");
     assert_eq!(r.get("ControlSet001\\Services\\other0007", "Start"), Some(77), "Windows didn't replay the log");
     drop(r);
-    // the private folder is gone, and without a job folder or a log it is refused
-    assert_eq!(fs::read_dir(&work).unwrap().count(), 0);
-    assert_eq!(newpc_logs::replayed(&primary, &logs, None).unwrap_err().code, "dirty");
-    assert_eq!(newpc_logs::replayed(&primary, &[None, None], Some(&f.file("work"))).unwrap_err().code, "dirty");
+    let r = with_log(&clean, "ignored");
+    assert_eq!(r.get("ControlSet001\\Services\\other0007", "Start"), Some(3));
+    drop(r);
 
-    // the whole job: the plan, the apply, and the take back
-    let (f2, pc, mut request, hive_at) = setup("dirtyjob");
     let config = hive_at.parent().unwrap().to_path_buf();
     fs::write(&hive_at, &primary).unwrap();
     fs::write(config.join("SYSTEM.LOG1"), &log).unwrap();
     fs::create_dir_all(f2.0.join("work")).unwrap();
     request["work"] = json!(f2.file("work"));
+    assert_eq!(refused(&pc.send(&mut request.clone(), "plan")), ["dirty"]);
+    assert!(fs::read(&hive_at).unwrap() == primary && fs::read(config.join("SYSTEM.LOG1")).unwrap() == log);
+
+    // a clean hive with that log
+    fs::write(&hive_at, &clean).unwrap();
     let undo = f2.file("SYSTEM.saved");
     let done = pc.apply(request.clone());
     assert_eq!(done["event"], "done", "{done}");
-    let written = fs::read(config.join("SYSTEM")).unwrap();
+    let written = fs::read(&hive_at).unwrap();
     assert_eq!(fs::read(config.join("SYSTEM.LOG1")).unwrap().len(), 0);
-    let r = read_back(&f, &written, "written");
-    assert_eq!(r.get("ControlSet001\\Services\\other0007", "Start"), Some(77));
+    // the old log next to the new hive changes nothing: a stop before the log is empty is safe
+    let r = with_log(&written, "stopped");
     assert_eq!(r.get("ControlSet001\\Services\\stornvme", "Start"), Some(0));
+    assert_eq!(r.get("ControlSet001\\Services\\other0007", "Start"), Some(3));
     drop(r);
-    // the old log next to the new hive changes nothing: a stop before the log is emptied is safe
-    let stopped = f.0.join("stopped");
-    fs::create_dir_all(&stopped).unwrap();
-    fs::write(stopped.join("SYSTEM"), &written).unwrap();
-    fs::write(stopped.join("SYSTEM.LOG1"), &log).unwrap();
-    let r = Reg::load(&stopped.join("SYSTEM")).unwrap();
-    assert_eq!(r.get("ControlSet001\\Services\\stornvme", "Start"), Some(0));
-    drop(r);
-    assert_eq!((fs::read(&undo).unwrap(), fs::read(format!("{undo}.LOG1")).unwrap()), (primary.clone(), log.clone()));
+    assert!(fs::read(&undo).unwrap() == clean && fs::read(format!("{undo}.LOG1")).unwrap() == log);
     request["restore"] = json!(true);
     let done = pc.apply(request);
     assert_eq!(done["event"], "done", "{done}");
-    assert!(fs::read(config.join("SYSTEM")).unwrap() == primary && fs::read(config.join("SYSTEM.LOG1")).unwrap() == log);
+    assert!(fs::read(&hive_at).unwrap() == clean && fs::read(config.join("SYSTEM.LOG1")).unwrap() == log);
 }
