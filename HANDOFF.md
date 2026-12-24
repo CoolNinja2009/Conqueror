@@ -22,7 +22,8 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   The window has the same layout as on Windows. The accent colour, the icons, some words and the date format are different by design.
 - Installed: `build-m29/Conqueror-0.2.0-setup.exe` from `1f6390a`, SHA-256 `5aaf203a74777e85ee62efac7b83d8b99aeb39dec9d168173928722827477b6f`. In the installed window:
   two large copies and an ordinary copy at the same time, Stop, and a close and a new start of the app during a copy of 5.2 GB. All copied files are equal to the source.
-- Open: the removal of a USB stick and a full stick during a copy are not tested. A stopped copy shows "Nothing was copied" and also the bytes that it had copied before the stop.
+- Checked: a full USB stick during a copy. The report names the missing files, and no partial file stays.
+- Open: the removal of a USB stick during a copy is not tested. A stopped copy shows "Nothing was copied" and also the bytes that it had copied before the stop.
   The branch is not merged, and `master` has three newer commits for the dialogs. The older measurements in the plan had other builds active.
 
 ## 2026-12-24, claude, A new setup program from `master`
