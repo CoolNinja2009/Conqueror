@@ -217,6 +217,11 @@ function Get-DryRead($o) {
     if ($o.disk -and -not (Test-DryRef $o.disk)) { return New-DryError 'identity' }
     $d = if ($o.disk) { Get-DryDisk $o.disk }
     $p = if ($o.part) { $q = Get-DryPart $d $o.part; if (-not $q) { return New-DryError 'identity' }; $q }
+    if ($o.op -in 'find_files', 'recover_files') {                # these have the partition in args, as in the protocol
+        if ($o.part -or -not $a.part) { return New-DryError 'protocol' }
+        $p = Get-DryPart $d $a.part
+        if (-not $p) { return New-DryError 'identity' }
+    }
     switch ($o.op) {
         'identify' { if ($script:dryBit -eq 'locked') { & $row @{ kind = 'bitlocker' } }; & $done @{ count = 2 } }
         'table' { $script:dryLost = @($d.parts)[-1]; $text = ConvertTo-Json @{ v = 1; parts = @($d.parts | ForEach-Object { @{ o = $_.Offset; s = $_.Size } }) } -Compress; & $done @{ style = $d.PartitionStyle.ToLowerInvariant(); main = 'ok'; copy = 'ok'; saved = $text } }

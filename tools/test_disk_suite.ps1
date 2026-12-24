@@ -929,6 +929,7 @@ function Test-Mbr($t) {
     [void](Test-Direct 'clear: no table' $x ([ordered]@{ op = 'clear'; style = 'none' }))
 }
 
+# The requests of the recovery have the partition in args.
 function Test-Recovery($t) {
     $x = $t[0]
     New-Disk $x @(@{ at = 1; mb = 200; fs = 'NTFS'; label = 'Ntfs' }, @{ at = 201; mb = 200; fs = 'exFAT'; label = 'Exfat' })
@@ -948,19 +949,19 @@ function Test-Recovery($t) {
         $k++
         $list = $gone["$($q.Offset)"]
         $fs = (Get-Vol $q).FileSystem
-        $r = Test-Read "${fs}: the search finds deleted files" 'find_files' $x $q @{ how = 'deleted' } { param($r) $r.count -ge $list.Count }
+        $r = Test-Read "${fs}: the search finds deleted files" 'find_files' $x $null ([ordered]@{ part = (Get-ReadPart $q); how = 'deleted' }) { param($r) $r.count -ge $list.Count }
         if ($r.trim) { Add-Note "$fs recovery" 'Windows cleared the space of the deleted files (TRIM).' }
         $all = @($r.rows | ForEach-Object { $_.files })
         $mine = @(foreach ($name in $list.Keys) { $leaf = [IO.Path]::GetFileName($name); @($all | Where-Object { $_.name -eq $leaf -and $_.size -gt 0 })[0] }) | Where-Object { $_ }
         Test-That "${fs}: the deleted files have their names" (@($mine).Count -eq $list.Count) "$(@($all | ForEach-Object { "$($_.path)/$($_.name) $($_.state)" }) -join ', ')"
         if (-not @($mine).Count) { continue }
         [void][IO.Directory]::CreateDirectory("$Run\found$k")
-        [void](Test-Read "${fs}: the copies of the deleted files" 'recover_files' $x $q ([ordered]@{ items = @($mine | ForEach-Object { [string]$_.id }); to = "$Run\found$k"; keep_folders = $true; hashes = $false }) { param($r) $r.files -ge 1 -and $r.bad -eq 0 })
+        [void](Test-Read "${fs}: the copies of the deleted files" 'recover_files' $x $null ([ordered]@{ part = (Get-ReadPart $q); items = @($mine | ForEach-Object { [string]$_.id }); to = "$Run\found$k"; keep_folders = $true; hashes = $false }) { param($r) $r.files -ge 1 -and $r.bad -eq 0 })
         $have = @{}
         foreach ($f in [IO.Directory]::GetFiles("$Run\found$k", '*', 'AllDirectories')) { $have[[CqFile]::Hash($f)] = 1 }
         $bad = @($list.Keys | Where-Object { -not $have[$list[$_]] })
         Test-That "${fs}: the copies have the old bytes" ($bad.Count -eq 0) $(if ($bad.Count) { "different: $($bad -join ', ')" } else { "$($list.Count) files" })
-        $r = Invoke-Read 'recover_files' (Get-DiskRef (Get-Target $x)) (Get-ReadPart $q) ([ordered]@{ items = @([string]@($mine)[0].id); to = (Get-Root $x $q); keep_folders = $false; hashes = $false })
+        $r = Invoke-Read 'recover_files' (Get-DiskRef (Get-Target $x)) $null ([ordered]@{ part = (Get-ReadPart $q); items = @([string]@($mine)[0].id); to = (Get-Root $x $q); keep_folders = $false; hashes = $false })
         Test-That "${fs}: a copy to the same disk is refused" ($r.event -eq 'error') $r.code
     }
 }
@@ -1074,7 +1075,7 @@ function Test-BigFat($t) {
     Set-Attached $x $false; Set-Attached $x $true
     Test-Files 'the files are correct after a new attach' (Get-Root $x $p) $files
     [void](Test-Write 'a format of the same partition' 'format_fat32' $null $x ([ordered]@{ number = [int]$p.PartitionNumber; start = [uint64]$p.Offset; label = 'SECOND'; full = $false }))
-    Test-That 'the volume has its new name' ((Get-Vol $p).FileSystemLabel -eq 'SECOND')
+    Test-That 'the volume has its new name' ((Get-Vol (Get-At $x ([uint64]$p.Offset))).FileSystemLabel -eq 'SECOND')   # $p is from before the new attach
     Test-Volumes 'the large FAT32' $x
     Write-Line "the VHDX has $((Get-Item -LiteralPath $x.file).Length) bytes"
 }
