@@ -153,6 +153,8 @@ bool trial_open(const TrialAsk *a, const char *folder, TrialRun run, void *ctx, 
     snprintf(why, cap, "Couldn't start. Try again.");
     if (note_read(folder, &n)) { snprintf(why, cap, "A virtual PC with an image runs already. Turn it off first."); return false; }
     if (at == PLAT_ATTR_INVALID || strpbrk(a->image, "\r\n")) { snprintf(why, cap, "Couldn't find the image."); return false; }
+    /* the end of a trial deletes this folder with all that is in it */
+    if (below(a->image, strlen(a->image), folder)) { snprintf(why, cap, "Move the image to a different folder first. Conqueror deletes this folder after the start."); return false; }
     /* a disk of the user's own virtual PC: a layer on it can damage that PC */
     if (RUN(&out, "list", "hdds")) { say(why, cap, out); free(out); return false; }
     bool known = trial_disk_known(out, a->image);

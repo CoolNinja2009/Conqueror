@@ -160,6 +160,15 @@ TEST(files_that_a_trial_refuses) {
     snprintf(a.image, sizeof a.image, "%s%cnone.vhd", dir, PLAT_SEPC);
     CHECK(!trial_open(&a, folder, fake, &f, why, sizeof why) && strstr(why, "find the image"));
     end();
+    /* the end of a trial deletes the folder, so no image can be in it */
+    f = start(&a);
+    wchar_t *home = w_dup_u8(folder);
+    plat_make_dirs(home);
+    free(home);
+    snprintf(a.image, sizeof a.image, "%s%cmine.vhd", folder, PLAT_SEPC);
+    put(a.image);
+    CHECK(!trial_open(&a, folder, fake, &f, why, sizeof why) && strstr(why, "different folder") && exists(a.image) && !locked(a.image));
+    end();
     /* an image that was read-only before stays read-only */
     f = start(&a);
     wchar_t *w = w_dup_u8(image);

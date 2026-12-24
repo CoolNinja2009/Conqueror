@@ -19,7 +19,7 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - **Corrected tests:** `kills_lose_no_version` did not know a correct state after a kill (the version of the killed run waits for a repair). `a_folder_with_many_files` and `a_stop_or_an_error_ends_a_speed_test` depended on chance or on time.
 - **New after that:** "Start in a virtual PC" for an image (247), with VirtualBox (`src/disk_trial.c`, a sheet in `src/ui_images.c`). The image is read-only while the virtual PC runs, and all writes go to a layer
   in the folder `trial` of the state folder. `unregistervm --delete` is never used, because it deletes attached disks. A file that VirtualBox already uses is refused. The network is off at first. When Conqueror closes, the virtual PC goes on, and the next start puts all in order.
-  VirtualBox can't put a layer on VHDX, so other formats go to Convert (VHD). The test `disk_trial` has a false VirtualBox in which each step fails once. With `CONQUEROR_TRIAL_REAL=<image>` it uses the real one: VHD, VMDK and VDI stayed the same to the last byte.
+  VirtualBox can't put a layer on VHDX, so other formats go to Convert (VHD). The test `disk_trial` has a false VirtualBox in which each step fails once. With `CONQUEROR_TRIAL_REAL=<image>` it uses the real one, and a VHD stayed the same to the last byte. The same steps by hand gave this result for VMDK and VDI too.
   Open: no image of a real Windows was started, because this PC had no such image and little free memory.
 - **Not done:** nothing in this branch ran on a real disk or with administrator rights.
 
