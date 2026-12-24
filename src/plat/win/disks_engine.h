@@ -74,6 +74,7 @@ typedef struct WdId {
     char serial[128], model[128], guid[40];
     char path[400];               /* the device interface: also the place where the disk is connected. "": Windows did not tell it */
     DiskStyle style;              /* DISK_OTHER: this code must not write to it */
+    DiskStyle table;              /* the kind of its partition table, also when `style` is DISK_OTHER */
     uint32_t signature;           /* MBR */
     int n;
     WdEntry e[WD_ENTRIES];

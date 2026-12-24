@@ -93,6 +93,51 @@ is `null`, and it is never 0 in its place.
 - `who`: `part` is optional. It stops at 20,000 rows. A partition with a file system that the program cannot read gives "system".
 - `scan` with `mode` "verify": SATA, SCSI and most USB disks. An NVMe disk gives `unsupported`.
 
+## Storage pools (`pool`, Windows only)
+
+`ConquerorAdmin` does this with the WMI classes `MSFT_StoragePool`, `MSFT_PhysicalDisk` and `MSFT_VirtualDisk` of `ROOT\Microsoft\Windows\Storage` (`src/plat/win/disks_spaces.c`, the COM layer
+is `disks_wmi.c`, tests `tests/test_disks_wmi.c` with a made-up Windows). It needs rights, and the request has no `disk`. `args` has `do`:
+
+| `do` | Members | Work |
+|---|---|---|
+| `list` | | `pools` (`id`, `name`, `size`, `used`, `health`, `read_only`, `disks`, `spaces`), `free` (the disks that can go into a pool) and `work` (percent of a repair, -1: none) |
+| `new_pool` | `name`, `disks` | A pool from free disks. Their contents go away |
+| `new_space` | `pool`, `name`, `layout` ("simple", "mirror", "parity"), `size` (0: all) | A space with a fixed size |
+| `add_disk` | `pool`, `disks` (one) | A free disk goes into the pool. Its contents go away |
+| `retire` | `pool`, `disks` (one), `on` | Windows writes nothing new to the disk, or uses it again |
+| `remove_disk` | `pool`, `disks` (one) | Only a retired disk without data of a space |
+| `repair` | `pool`, `space` | Windows writes the missing copies. The answer does not wait for the end |
+| `delete_space` | `pool`, `space` | The files of the space go away |
+| `delete_pool` | `pool` | Only a pool without spaces |
+
+- A disk has `id`, `name`, `serial`, `number`, `size`, `used`, `usage` (1: automatic, 4: retired), `health` (0: good, 1: warning, 2: bad), `lost` and `media`. A space has `id`, `name`, `layout`, `size`, `used`,
+  `health`, `detached`, `number` and `system`.
+- Each change has two requests: `"step":"plan"` answers `plan` (16 hex digits), `loses`, `warn` ("", "no_copy", "room") and `most` (bytes). `"step":"apply"` with this `plan` does the change. The number comes from
+  all that the plan read. When one value is different at the apply, the answer is `changed` and nothing happens.
+- The error `check` has `check`: `cluster`, `read_only`, `unknown`, `system`, `partitions`, `health`, `can_pool`, `name`, `count`, `room`, `size`, `retire`, `job`, `repair`, `data`, `spaces`.
+  A disk with partitions is refused, so the user removes them first with the usual confirmation. The disk and the space of the running Windows are refused.
+- A change takes the lock of the disk jobs. While one works, the others give `busy`.
+
+## Network disks (`iscsi`)
+
+On Windows, `ConquerorAdmin` does this with the `MSFT_iSCSI...` classes of the same namespace (`src/plat/win/disks_iscsi.c`). On Linux, `ConquerorDiskWrite session` does it with `iscsiadm` of open-iscsi
+(`disk/src/write/iscsi.rs`, `linux_net.rs`). It needs rights, and the request has no `disk`.
+
+| `do` | Members | Work |
+|---|---|---|
+| `list` | | |
+| `find` | `address`, `port` | Asks the server for its targets, and keeps the server in the list |
+| `forget` | `address`, `port` | Removes the server from the list. Not while one of its disks is connected (Linux) |
+| `connect` | `address`, `port`, `target`, `user` and `secret` (optional, CHAP), `start` | `start`: also at each start of the PC |
+| `disconnect` | `target` | Also ends the connection at each start |
+
+- Each one answers the list: `service` (false: the service of Windows does not run, and there is nothing in the list), `portals` (`address`, `port`) and `targets` (`name`, `address`, `port`, `connected`, `start`, `system`,
+  `disks` with `size` and `number` or `path`). `list` does not start the service of Windows. The other requests start it.
+- The codes: `password`, `weak` (12 to 16 characters), `network`, `changed`, `in_use`, `system`, `service`, `denied`, `unsupported`, `engine`.
+- A password is never in a command line, a log, the text of an error or the state of Conqueror. On Windows it goes to WMI. On Linux it goes into the record of the target, which only root can read (mode 0600),
+  and leaves it after the connection, except with `start`.
+- `disconnect` refuses a disk of the running system. It unmounts the file systems first, and stops when a program uses one.
+
 ## Start media
 
 The code is in `disk/src/media/`. Nothing here writes. The writes are in `disks-write-protocol.md`, section "Start media".

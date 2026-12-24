@@ -404,3 +404,29 @@ computers must turn it on.
 | Erase | `The erase is done` · `The erase isn't complete` · `The erase didn't finish` |
 
 A message has the name of a backup job and no other detail of the job: no path, serial number or error.
+
+## Dynamic disks
+
+Tile in "Change" (Windows): `Dynamic to basic`, `The files stay`. The command is `:disks basic`. Without a dynamic disk: `This isn't a dynamic disk of Windows.`
+"Basic" and "dynamic" are the words of Windows Disk Management, so the user can compare them.
+
+## Storage pools
+
+Tile in "Change" (Windows): `Storage pools`, `Some disks as one`. The command is `:disks spaces`. Terms: a `pool` has disks, a `space` is in a pool.
+
+- No pool: `This PC has no storage pool. A pool joins two or more disks. A space in it is a disk for your files, and it can keep each file on two disks.`
+- The kinds: `Simple` · `Mirror` · `Parity`. The state: `OK` · `Needs a repair` · `Damaged` · `Not connected` · `Retired`.
+- The buttons: `New pool…` · `New space…` · `Add disk…` · `Retire…` · `Use again…` · `Remove…` · `Repair…` · `Delete…`.
+- A loss: `Windows erases {disk} and {disk}.` with the end of the serial number of the first disk as the word. `All files in the space {name} go away.` with the name of the space as the word.
+- Retire: `Windows writes nothing new to {disk}. Repair the spaces after this, and Windows moves the data to the other disks. Keep the disk connected until that ends. Then you can remove it.`
+- The warnings: `A simple space keeps no second copy. When one disk of the pool fails, all its files are lost.` · `The other disks have too little room for the data of this disk. Add a disk to the pool first.`
+
+## Network disks
+
+Tile in "Change": `Network disks`, `iSCSI of a server or a NAS`. The command is `:disks iscsi`. The sheet has the title `Network disks (iSCSI)`. The word `target` is not in the texts: a user sees a disk of a server.
+
+- The buttons: `Search` · `Connect…` · `Disconnect…` · `Remove from the list`.
+- Connect: `Connect it at each start of the PC` · `The server asks for a password (CHAP)` · `Connect a disk to only one PC at a time. Two PCs that write to one disk damage its files.`
+- With both: `The system keeps this password, so it can connect the disk at each start. Conqueror doesn't save it.`
+- Disconnect: `Close the files on {disk} first. A file that an app writes now can be damaged.` · `The files stay on the server. The disk doesn't connect at the next start.`
+- The errors: `The server didn't answer. Check the address, and that the server is on.` · `The server didn't accept the sign-in. Check the name and the password.` · `The password needs 12 to 16 letters, digits or signs.` · `An app uses a file on this disk. Close it, then try again.` · `Install open-iscsi to use network disks.` (Linux)

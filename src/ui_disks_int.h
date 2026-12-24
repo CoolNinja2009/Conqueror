@@ -95,6 +95,21 @@ void dk_clone_quit(void);
 int dk_more_tiles(void);                           /* the changes of ui_disks.c on the page Tools */
 void dk_more_tile_run(int i, float w);
 
+/* ---- ui_disks_spaces.c (storage pools, Windows) and ui_disks_iscsi.c (network disks): a sheet of their own ---- */
+
+bool dk_pool_cmd(int cmd);                         /* false: another command */
+bool dk_pool_open(void);
+bool dk_pool_runs(void);
+void dk_pool_sheet(bool esc);
+void dk_pool_frame(void);
+void dk_pool_quit(void);
+bool dk_net_cmd(int cmd);
+bool dk_net_open(void);
+bool dk_net_runs(void);
+void dk_net_sheet(bool esc);
+void dk_net_frame(void);
+void dk_net_quit(void);
+
 /* ---- ui_disks_edit.c: what the user chooses for a change without a source. The sheet is the one of ui_clone.c ---- */
 
 struct WriteAsk;
@@ -107,6 +122,7 @@ void dk_change_tiles(float w, int cols);
 /* ---- ui_disks_fix.c: repairs from the copies on the same disk. The sheet is the one of ui_clone.c ---- */
 
 bool dk_fix_start(struct WriteAsk *a, const DiskInfo *d, const DiskPartInfo *p);      /* the first choice. False: the disk can't be a target */
+bool dk_fix_basic(struct WriteAsk *a, const DiskInfo *d);      /* a dynamic disk becomes a basic one. False: the disk can't be a target */
 void dk_fix_undo_file(struct WriteAsk *a);         /* sets a new file for the old sectors */
 void dk_fix_body(struct WriteAsk *a);
 void dk_fix_confirm(const struct WriteAsk *a);          /* what the repair does, and where the old sectors go */

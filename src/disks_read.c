@@ -454,7 +454,7 @@ static DiskRead *start(Hub *h, const char *op, const DiskInfo *d, const DiskPart
 }
 DiskRead *disk_read_start(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, bool admin, void *owner, void (*wake)(void)) {
 #ifndef _WIN32
-    if (admin && op && (!strcmp(op, "write_plan") || !strcmp(op, "write_apply") || !strcmp(op, "care"))) return start(&hubs[4], op, d, p, args, owner, wake);
+    if (admin && op && (!strcmp(op, "write_plan") || !strcmp(op, "write_apply") || !strcmp(op, "care") || !strcmp(op, "iscsi"))) return start(&hubs[4], op, d, p, args, owner, wake);
 #endif
     return start(&hubs[admin], op, d, p, args, owner, wake);
 }

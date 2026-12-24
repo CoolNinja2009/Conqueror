@@ -65,11 +65,12 @@ typedef struct WriteMedia {
 char *write_answer_file(const WriteMedia *m);          /* `autounattend.xml` for these choices, malloc. NULL: no choice. It never chooses a disk or accepts terms */
 
 /* A repair of the first sectors of a disk or of a partition, from a copy that is on the same disk. The writer saves the old sectors in `undo` first,
- * and FIX_BACK puts them back. */
-typedef enum WriteFix { FIX_TABLE_ADD = 0, FIX_GPT, FIX_MBR_CODE, FIX_BOOT, FIX_BOOT_NEW, FIX_MFT, FIX_FAT, FIX_EXT4, FIX_BACK, FIXES } WriteFix;
+ * and FIX_BACK puts them back. FIX_BASIC: a dynamic disk becomes a basic one, and only its table changes. */
+typedef enum WriteFix { FIX_TABLE_ADD = 0, FIX_GPT, FIX_MBR_CODE, FIX_BOOT, FIX_BOOT_NEW, FIX_MFT, FIX_FAT, FIX_EXT4, FIX_BACK, FIX_BASIC, FIXES } WriteFix;
 typedef struct WriteRepair {
     WriteFix what;
     int keep;                          /* FIX_GPT with two different good tables: 0 not chosen, 1 the main one, 2 its copy */
+    bool gpt;                          /* FIX_BASIC: the disk gets a GPT in the place of its MBR */
     char fs[24], label[128];           /* FIX_TABLE_ADD: of the lost partition */
     char undo[2300];                   /* the file for the old sectors, on another disk. FIX_BACK: `file` of the ask */
 } WriteRepair;
