@@ -837,6 +837,7 @@ static void ask_sheet(void) {
 }
 
 void dk_clone_sheet(bool esc) {
+    const DiskInfo *trial = NULL;
     if (S.ask) { if (esc) S.ask = false; else ask_sheet(); return; }
     const char *title = titles[S.a.op];
     if (!bare_key_down(BARE_KEY_ENTER) && !bare_key_down(BARE_KEY_SPACE)) S.up = true;      /* the key of the last step is no answer for this one */
@@ -928,13 +929,15 @@ void dk_clone_sheet(bool esc) {
             case C_END:
                 if (S.again && ui_button(BARE_ID("cl_go_on"), 0, "Continue", true, false).clicked && armed) { S.a.delta = true; check = true; }
                 if (S.good && S.a.op != WRITE_COMPARE && drive_to_eject() && ui_button(BARE_ID("cl_eject"), IC_DRIVE, "Eject", true, false).clicked) eject_go(drive_to_eject());
+                if (S.good && S.a.op == WRITE_CLONE && S.a.n_targets && ui_button(BARE_ID("cl_trial"), 0, "Try it in a virtual PC" ELL, true, false).clicked && armed) trial = S.a.target[0];
                 if (ui_button(BARE_ID("cl_done"), 0, "Done", true, true).clicked || go) close = true;
                 break;
             default: break;
             }
         }
     }
-    if (close) close_all();
+    if (trial) { DiskInfo *d = disk_info_copy(trial); close_all(); if (d) dk_trial_show(d); disk_info_free(d); }
+    else if (close) close_all();
     else if (back) { reads_free(); step_set(C_CHOOSE); }
     else if (check) check_go();
     else if (start && S.p.can_apply && words_ok()) apply_go();

@@ -13,7 +13,7 @@
 
 enum { TASK_MOST = 50, TASK_SOURCES = 200, TASK_PARTS = 32, TASK_CHECKED = 100 };
 typedef enum TaskKind { TASK_FILES = 0, TASK_IMAGE, TASK_KINDS } TaskKind;
-typedef enum TaskWhen { TASK_BY_HAND = 0, TASK_DAILY, TASK_WEEKLY, TASK_MONTHLY, TASK_WHENS } TaskWhen;
+typedef enum TaskWhen { TASK_BY_HAND = 0, TASK_DAILY, TASK_WEEKLY, TASK_MONTHLY, TASK_SHUTDOWN, TASK_WHENS } TaskWhen;
 typedef enum TaskResult { TASK_NEVER = 0, TASK_GOOD, TASK_PART, TASK_FAILED, TASK_RESULTS } TaskResult;    /* PART: some files are missing in it */
 
 typedef struct TaskKeep { int last, days, weeks, months, years; } TaskKeep;      /* all 0: each backup stays */
@@ -64,6 +64,8 @@ bool task_folder(const DiskTask *t, char *out, size_t cap);    /* <to>/<name> */
 int64_t task_next(const DiskTask *t);
 bool task_due(const DiskTask *t, int64_t now);
 bool task_due_connect(const DiskTask *t, int64_t now);         /* its drive connected now */
+/* TASK_SHUTDOWN: it runs before the PC turns off, unless a good run ended less than one hour ago. */
+bool task_due_off(const DiskTask *t, int64_t now);
 
 /* The args of backup_run, malloc. planned: with the ID of the store, so it makes no new store. A run by hand can start one on an empty drive. */
 char *task_args(const DiskTask *t, const char *password, bool planned);
