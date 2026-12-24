@@ -23,6 +23,7 @@ typedef enum FastEnd { FAST_LEFT = 0,      /* nothing was made: the shell engine
 typedef struct FastItem {
     const wchar_t *from, *to;              /* full paths. The parent of `to` exists */
     FastEnd end;                           /* out */
+    bool folder;                           /* out, known at finish */
     int missing;                           /* out: the files and folders inside it that failed */
     wchar_t *miss_path;                    /* out: the source of the first one. free() */
     uint32_t miss_error;
@@ -32,6 +33,7 @@ typedef struct FastItem {
 typedef struct FastFile { bool busy; wchar_t name[96]; uint64_t size, done; } FastFile;
 typedef struct FastFigures {
     bool counted;                          /* the totals are known */
+    int items;                             /* the items that the engine takes */
     uint64_t bytes, bytes_total;
     uint32_t files, files_total;           /* without the files that failed */
     uint32_t failed;

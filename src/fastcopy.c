@@ -149,6 +149,7 @@ static bool scan_item(Run *r, int i) {
         if (r->e[k].attrs & PLAT_ATTR_DIRECTORY) ok = scan_folder(r, k);
     if (!ok) { r->count = first; r->used = used; return false; }
     r->it[i].open = r->count - first;
+    r->items[i].folder = (st.attrs & PLAT_ATTR_DIRECTORY) != 0;
     return true;
 }
 
@@ -330,13 +331,14 @@ void fastcopy_run(FastItem *items, int n, const FastHost *host) {
     r.it = calloc((size_t)n, sizeof *r.it);
     r.path = malloc(2 * PATH_CAP * sizeof *r.path);
     r.api = r.path ? r.path + PATH_CAP : NULL;
-    int lanes = FASTCOPY_LANES;
+    int lanes = FASTCOPY_LANES, taken = 0;
     Disk from = { 0 }, to = { 0 };
     for (int i = 0; r.it && r.path && i < n && !stopped(&r); i++) {
         const Disk *a = disk_of(&from, items[i].from), *b = disk_of(&to, items[i].to);
         if (!a->local || !b->local || !b->target || !scan_item(&r, i)) continue;
         int k = fastcopy_lanes(a->seeks, b->seeks);
         if (k < lanes) lanes = k;
+        taken++;
     }
     free(from.dir);
     free(to.dir);
@@ -345,11 +347,6 @@ void fastcopy_run(FastItem *items, int n, const FastHost *host) {
     for (uint32_t k = 0; k < r.count; k++)
         if (!(r.e[k].attrs & PLAT_ATTR_DIRECTORY)) { files++; bytes += r.e[k].size; }
     r.work_total = bytes + (uint64_t)r.count * FASTCOPY_ITEM_WORK;
-    if (host->stats) {
-        plat_lock(&host->stats->lock);
-        host->stats->f = (FastFigures){ .counted = true, .bytes_total = bytes, .files_total = files };
-        plat_unlock(&host->stats->lock);
-    }
     /* Without the space for all of it, the shell engine does the job: it tells this before it fills the disk. */
     uint64_t avail = 0;
     if (r.count) {
@@ -358,6 +355,11 @@ void fastcopy_run(FastItem *items, int n, const FastHost *host) {
     }
     bool space = r.count && (!plat_disk_space(r.api, &avail, NULL, NULL) || avail > bytes);
     if (space && !stopped(&r)) {
+        if (host->stats) {
+            plat_lock(&host->stats->lock);
+            host->stats->f = (FastFigures){ .counted = true, .items = taken, .bytes_total = bytes, .files_total = files };
+            plat_unlock(&host->stats->lock);
+        }
         PlatThread *t[FASTCOPY_LANES - 1] = { 0 };
         for (int i = 0; i < lanes - 1 && files > 1; i++) t[i] = plat_thread_start(lane_run, &r);
         lane_run(&r);
