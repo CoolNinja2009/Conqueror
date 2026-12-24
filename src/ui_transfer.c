@@ -9,6 +9,7 @@
 #include "plat/plat_ui.h"
 #include "addr.h"
 #include "clip.h"
+#include "ui_xfer_detail.h"
 #include "clipboard_files.h"
 #include "ops.h"
 #include "rename.h"
@@ -295,10 +296,18 @@ static void job_clear(void) {
 static bool job_start_checked(JobWhat what, wchar_t **paths, const wchar_t *const *dirs, const wchar_t *const *names,
                               int n, OpsConflict how, uint32_t tab, const OpsId *expected, OpsId destination) {
     bool move = what == DO_MOVE || what == DO_UNDO_MOVE;
+    /* Replace merges into a folder that is there. Undo must not send the old contents to the Recycle Bin. Look before the job
+     * starts, because it makes the first items at once. */
+    bool *pre = calloc((size_t)n, sizeof *pre);
+    for (int i = 0; pre && what == DO_COPY && how == OPS_REPLACE && i < n; i++) {
+        wchar_t target[ADDR_MAX];
+        pre[i] = path_join(target, ADDR_MAX, dirs[i], path_leaf(paths[i])) && plat_attrs(target) != PLAT_ATTR_INVALID;
+    }
     if (move) ui_seeds_let_go((const wchar_t *const *)paths, n);
     OpsJob *j = ops_transfer_checked((const wchar_t *const *)paths, dirs, names, n, move, how, owner(), app_wake,
                                      expected, destination);
     if (!j) {
+        free(pre);
         app_toast("Couldn't start. Nothing was changed.");
         ui_cmd_unattended_note(UI_NOTE_REFUSED, "Couldn't start. Nothing was changed.");
         return false;
@@ -309,15 +318,11 @@ static bool job_start_checked(JobWhat what, wchar_t **paths, const wchar_t *cons
     X.tab = tab;
     X.count = n;
     X.started = bare_time();
+    ui_xfer_detail_begin(n);
     X.from_dir = calloc((size_t)n, sizeof *X.from_dir);
     X.from_name = calloc((size_t)n, sizeof *X.from_name);
-    X.pre = calloc((size_t)n, sizeof *X.pre);
+    X.pre = pre;
     for (int i = 0; i < n; i++) {
-        /* Replace merges into a folder that is there. Undo must not send the old contents to the Recycle Bin. */
-        wchar_t target[ADDR_MAX];
-        if (X.pre && what == DO_COPY && how == OPS_REPLACE && path_join(target, ADDR_MAX, dirs[i], path_leaf(paths[i])) &&
-            plat_attrs(target) != PLAT_ATTR_INVALID)
-            X.pre[i] = true;
         wchar_t parent[ADDR_MAX];
         if (X.from_dir && path_parent(paths[i], parent, ADDR_MAX)) X.from_dir[i] = w_dup(parent);
         if (X.from_name) X.from_name[i] = w_dup(path_leaf(paths[i]));
@@ -906,6 +911,26 @@ static void question_answer(OpsConflict how) {
     question_close();
 }
 
+/* The app closes. A copy that runs stops, and no partial file stays behind: the fast engine stops inside a file and removes it.
+ * The shell engine completes its file first, so there is a limit for a very large one. */
+void ui_xfer_quit(void) {
+    if (!X.job) return;
+    OpsResult r;
+    ops_cancel(X.job);
+    for (int i = 0; i < 1500 && !ops_finished(X.job, &r); i++) plat_sleep(10);
+    if (!ops_finished(X.job, &r)) return;
+    ops_free(X.job);
+    job_clear();
+}
+
+/* The command and the click on the panel. false: nothing runs. */
+bool ui_xfer_details(void) {
+    if (X.job) ui_xfer_detail_toggle(0);
+    else if (ui_xfer_detail_result()) ui_xfer_detail_close();
+    else return ui_instant_details();
+    return true;
+}
+
 /* ---- finishing -------------------------------------------------------------------------------------------- */
 
 static const char *why(uint32_t e) {
@@ -927,26 +952,63 @@ static const char *why(uint32_t e) {
     }
 }
 
-static void report_failures(const char *title) {
+static void report_line(const char *name, const char *w, uint32_t e) {
+    if (R.lines == LISTED) { R.more++; return; }
+    if (w) snprintf(R.line[R.lines++], sizeof R.line[0], "%s: %s", name, w);
+#ifdef _WIN32
+    else snprintf(R.line[R.lines++], sizeof R.line[0], "%s: Windows refused (error 0x%08X)", name, e);
+#else
+    else snprintf(R.line[R.lines++], sizeof R.line[0], "%s: " W_OS " refused (" W_ERR_TEXT ")", name, W_ERR_ARG(plat_fileop_err_of((PlatResult)e)));
+#endif
+}
+
+/* failed: also the items that failed as a whole. The items inside copied folders that stayed behind are always in it. */
+static void report(const char *title, bool failed) {
     memset(&R, 0, sizeof R);
     R.open = true;
     snprintf(R.title, sizeof R.title, "%s", title);
     for (int i = 0; i < X.count; i++) {
         uint32_t e = 0;
-        OpsItemState s = ops_item(X.job, i, NULL, &e, NULL);
-        if (s != OPS_ITEM_FAILED && s != OPS_ITEM_INTO_ITSELF) continue;
-        if (R.lines == LISTED) { R.more++; continue; }
         char name[NAME_MAX_U8];
-        snprintf(name, sizeof name, "%s", i < LISTED ? X.names[i] : "");
-        if (!name[0] && X.from_name && X.from_name[i]) u8_from_w(name, sizeof name, X.from_name[i], -1);
-        const char *w = s == OPS_ITEM_INTO_ITSELF ? "a folder can't go inside itself" : why(e);
-        if (w) snprintf(R.line[R.lines++], sizeof R.line[0], "%s: %s", name, w);
-#ifdef _WIN32
-        else snprintf(R.line[R.lines++], sizeof R.line[0], "%s: Windows refused (error 0x%08X)", name, e);
-#else
-        else snprintf(R.line[R.lines++], sizeof R.line[0], "%s: " W_OS " refused (" W_ERR_TEXT ")", name, W_ERR_ARG(plat_fileop_err_of((PlatResult)e)));
-#endif
+        OpsItemState s = ops_item(X.job, i, NULL, &e, NULL);
+        if (failed && (s == OPS_ITEM_FAILED || s == OPS_ITEM_INTO_ITSELF)) {
+            snprintf(name, sizeof name, "%s", i < LISTED ? X.names[i] : "");
+            if (!name[0] && X.from_name && X.from_name[i]) u8_from_w(name, sizeof name, X.from_name[i], -1);
+            report_line(name, s == OPS_ITEM_INTO_ITSELF ? "a folder can't go inside itself" : why(e), e);
+        }
+        const wchar_t *path = NULL;
+        int n = s == OPS_ITEM_DONE ? ops_missing(X.job, i, &path, &e) : 0;
+        if (!n) continue;
+        size_t skip = X.from_dir && X.from_dir[i] ? wcslen(X.from_dir[i]) : 0;       /* "Trip\\day 2\\a.jpg" */
+        if (path && skip < wcslen(path)) path += skip;
+        while (path && plat_is_sep(*path)) path++;
+        u8_from_w(name, sizeof name, path ? path : L"", -1);
+        report_line(name, why(e), e);
+        R.more += n - 1;                                                              /* a job keeps the first one of each folder */
     }
+}
+
+static void report_failures(const char *title) { report(title, true); }
+
+/* Folders that are there without some of their items. */
+static void report_missing(const OpsResult *r, bool copy) {
+    char title[NAME_MAX_U8 + 96];
+    const char *verb = copy ? "Copied" : "Moved";
+    if (r->done == 1 && r->count == 1)
+        snprintf(title, sizeof title, r->missing == 1 ? "%s \"%s\", but %d item inside it wasn't:" : "%s \"%s\", but %d items inside it weren't:",
+                 verb, X.first, r->missing);
+    else snprintf(title, sizeof title, r->missing == 1 ? "%s %d items, but %d item inside them wasn't:" : "%s %d items, but %d items inside them weren't:",
+                  verb, r->done, r->missing);
+    report(title, false);
+}
+
+/* The user stopped the job, and before that some items could not be copied. A stop must not hide them. */
+static void stopped_report(const OpsResult *r) {
+    char title[96];
+    int n = r->failed + r->missing;
+    snprintf(title, sizeof title, n == 1 ? "%d item couldn't be %s before you stopped:" : "%d items couldn't be %s before you stopped:",
+             n, X.what == DO_MOVE ? "moved" : "copied");
+    report(title, true);
 }
 
 /* Items that a program uses or that need an administrator: the sheet of ui_safety.c (Retry, Skip, the programs,
@@ -1120,7 +1182,9 @@ void ui_xfer_update(void) {
     ui_instant_update();
     if (!X.job) return;
     OpsResult r;
+    ui_xfer_detail_feed(X.job);
     if (!ops_finished(X.job, &r)) { bare_wake_in(0.1f); return; }
+    ui_xfer_detail_feed(X.job);                                               /* the last figures */
     ui_sizes_after_ops();
     bool copy = X.what == DO_COPY, move = X.what == DO_MOVE;
     for (int i = 0; (move || X.what == DO_UNDO_MOVE) && i < X.count; i++) {   /* seeds and their sources have new places */
@@ -1156,15 +1220,26 @@ void ui_xfer_update(void) {
         app_toast("%s", title);
     } else if (r.aborted && r.done == 0) {
         app_toast("Stopped. Nothing was %s.", verb);
+        if (r.failed) stopped_report(&r);
     } else if (r.aborted) {
-        app_toast("Stopped. %d of %d %s %s %s.", r.done, r.count, r.count == 1 ? "item" : "items", r.done == 1 || r.count == 1 ? "was" : "were", verb);
+        const char *was = r.done == 1 || r.count == 1 ? "was" : "were";
+        if (r.partial && r.count == 1) app_toast("Stopped. Only a part of \"%s\" was %s.", X.first, verb);
+        else if (r.partial) app_toast("Stopped. %d of %d items %s %s, %d of them only in part.", r.done, r.count, was, verb, r.partial);
+        else app_toast("Stopped. %d of %d %s %s %s.", r.done, r.count, r.count == 1 ? "item" : "items", was, verb);
         toast_undo();
+        if (r.failed + r.missing) stopped_report(&r);
     } else if (r.failed) {
         if (r.done) snprintf(title, sizeof title, "%d of %d items %s %s. These weren't:", r.done, r.count,
                              r.done == 1 ? "was" : "were", verb);
         else snprintf(title, sizeof title, r.count == 1 ? "It couldn't be %s:" : "None of the items could be %s:", verb);
         if (!safety_sheet()) report_failures(title);
+        else if (r.missing) report_missing(&r, copy);
         if (r.done) { app_toast("%d of %d items %s %s", r.done, r.count, r.done == 1 ? "was" : "were", verb); toast_undo(); }
+    } else if (r.missing) {
+        report_missing(&r, copy);
+        if (r.count == 1) app_toast(copy ? "Copied \"%s\", but not all of it" : "Moved \"%s\", but not all of it", X.first);
+        else app_toast(copy ? "Copied %d items, but not all of them completely" : "Moved %d items, but not all of them completely", r.done);
+        toast_undo();
     } else if (r.done == 0) {
         if (r.skipped == 1) app_toast("Skipped. Nothing was %s.", verb);
         else app_toast("All %d were skipped. Nothing was %s.", r.skipped, verb);
@@ -1186,6 +1261,7 @@ void ui_xfer_update(void) {
         if (t && tab_searching(t)) tab_reload(t, true);
     }
     keep_outcome(&r);
+    ui_xfer_detail_end(app.toast);
     ops_free(X.job);
     job_clear();
     if (V.job && !V.preparing) stage_release();
@@ -1301,6 +1377,7 @@ void ui_undo(void) {
                 X.tab = tab;
                 X.count = k;
                 X.started = bare_time();
+                ui_xfer_detail_begin(k);
                 snprintf(X.first, sizeof X.first, "%s", u->what);
                 started = true;
             }
@@ -1484,7 +1561,8 @@ static void transfer_panel(void) {
     bool archives = ui_arc_panel_wanted();
     bool videos = ui_vedit_panel_wanted();   /* the exports of the video editor */
     bool instant = ui_instant_panel_wanted(), seeds = ui_seeds_panel_wanted();
-    if (!running && !R.open && !archives && !videos && !instant && !seeds) {
+    const char *result = X.job || R.open ? NULL : ui_xfer_detail_result();   /* the detailed view stays open after the end */
+    if (!running && !R.open && !result && !archives && !videos && !instant && !seeds) {
         ui_arc_panel();   /* draws nothing yet; keeps the wake for a job that shows soon */
         return;
     }
@@ -1507,30 +1585,34 @@ static void transfer_panel(void) {
         ui_arc_panel();   /* archive jobs share the panel, above a file transfer */
         ui_vedit_panel();   /* the video exports too (ui_vedit_export.c) */
         ui_seeds_panel();     /* the work for the seeds (ui_seeds.c) */
-        ui_instant_panel();   /* and the copies whose files are ready before their bytes (ui_instant.c) */
-        if (running || R.open)
-        bare_column(.id = BARE_ID("xfer_panel"), .width = 380, .padding = 16, .gap = 9, .radius = L.liquid ? 20.0f : 8.0f,
-                    .a11y = { .role = BARE_ROLE_GROUP, .label = running ? title : R.title },
+        /* and the copies whose files are ready before their bytes (ui_instant.c). A card without details has about this height */
+        const float small_card = 118;
+        float room = bare_window_size().y;
+        ui_instant_panel(running || R.open || result ? room - small_card : room, small_card);
+        room -= small_card * (float)ui_instant_panel_cards();
+        bool open = ui_xfer_detail_open(0) && !R.open;
+        float width = open ? ui_xfer_detail_width(true) : 380, inner = width - 32;
+        if (running || R.open || result)
+        bare_column(.id = BARE_ID("xfer_panel"), .width = width, .padding = 16, .gap = open ? 13.0f : 9.0f, .radius = L.liquid ? 20.0f : 8.0f,
+                    .a11y = { .role = BARE_ROLE_GROUP, .label = running ? title : result ? result : R.title },
                     .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
                     .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .animate = L.ui) {
             if (running) {
-                bare_text(title, .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.text,
-                          .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
-                bare_text(sub, .font = app.font, .size = 12.5f, .color = L.muted, .nowrap = true, .ellipsis = true,
-                          .shadow = L.text_shadow);
-                char pct[16];
-                snprintf(pct, sizeof pct, "%d%%", (int)(p.fraction * 100 + 0.5));
-                bare_row(.width = BARE_GROW, .height = 4, .radius = 2, .color = L.hairline,
-                         .a11y = { .role = BARE_ROLE_PROGRESS, .label = title, .value = pct,
-                                   .now = (float)(p.fraction * 100), .max = 100 }) {
-                    bare_box(.width = 348.0f * (float)p.fraction, .height = 4, .radius = 2, .color = L.accent,
-                             .animate = L.fast);
-                }
-                bare_row(.width = BARE_GROW, .justify = BARE_END) {
+                ui_xfer_detail_head(0, title, sub, false, p.fraction, inner);
+                if (open) ui_xfer_detail_body(ui_xfer_detail_view(), inner, room, X.cancelling);
+                bare_row(.width = BARE_GROW, .align = BARE_CENTER, .justify = open ? BARE_END : BARE_SPACE_BETWEEN) {
+                    if (!open) ui_xfer_detail_line(ui_xfer_detail_view(), p.fraction);
                     if (ui_button(BARE_ID("xfer_stop"), 0, X.cancelling ? "Stopping" : "Stop", !X.cancelling, false).clicked) {
                         X.cancelling = true;
                         ops_cancel(X.job);
                     }
+                }
+            } else if (result) {
+                bare_text(result, .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.text, .nowrap = true, .ellipsis = true,
+                          .shadow = L.text_shadow);
+                ui_xfer_detail_body(ui_xfer_detail_view(), inner, room, false);
+                bare_row(.width = BARE_GROW, .justify = BARE_END) {
+                    if (ui_button(BARE_ID("xfer_done"), 0, "Close", true, true).clicked) ui_xfer_detail_close();
                 }
             } else {
                 bare_row(.gap = 8, .align = BARE_CENTER) {

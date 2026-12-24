@@ -696,6 +696,8 @@ static const CmdDef table[] = {
     { UC_TIMELINE, "timeline", NULL, "Git timeline",
       "Shows or hides the timeline of the commits above the file list. :timeline open opens the large view.",
       "Ctrl+Shift+G", IC_HISTORY, 0, { { "action", CMD_ARG_CHOICE, true, false, timeline_choices } }, 1 },
+    { UC_XFER_DETAILS, "transfer", "details", "Transfer details",
+      "Shows or hides the speed, the time left and the files of the copy or the move that is running.", "", IC_COPY, 0, { { 0 } }, 0 },
     /* the storage graph (ui_storage.c) */
     { UC_STORAGE, "storage", NULL, "Storage graph",
       "Shows or hides the graph of the used space above the file list. :storage open opens the large view.",
@@ -1360,6 +1362,10 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_COMMIT_COPY:
     case UC_BACK_LATEST:
     case UC_TIMELINE: ok = ui_timeline_run(id, t, argv, argc); break;
+    case UC_XFER_DETAILS:
+        ok = ui_xfer_details();
+        if (!ok) app_toast("Nothing is being copied or moved.");
+        break;
     case UC_STORAGE: case UC_STORAGE_CALC: case UC_STORAGE_TRACK: case UC_STORAGE_LIMIT: case UC_STORAGE_CLEAR:
         ok = ui_storage_run(id, t, argv, argc, NULL);
         break;

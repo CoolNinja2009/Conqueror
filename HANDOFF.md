@@ -9,6 +9,24 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-24, claude, Milestone 29: the fast copy engine and the transfer details (branch `fast-copy`)
+- Owner: make copies to hard disks and SSDs faster, in C, and show all details of a copy after a click on its progress bar. Then install it and test it in the window and in the VM.
+- Changed: `src/fastcopy.c` copies new files on local drives with `CopyFile2` on up to 4 threads, and `ops.c` gives all other items to the shell.
+  A copy names each file inside a folder that it could not read. `src/xferstat.c` and `src/ui_xfer_detail.c` show the time left, the speed graph, the figures
+  and the files, for ordinary copies and for copies that are ready at once (`ui_instant.c`). The engine of Linux gives the same figures.
+  `CONQUEROR_COPY_ENGINE=shell` turns the fast engine off.
+- Checked, Windows: the full test set at full load had 5 failures (`edsearch`, `gitedit`, `disks_admin`, `seeds`, `vedit_export`). Each one passes alone. `disks_job` was skipped
+  (production build). `check_plat`, `check_text` and `source_paths` pass.
+- Checked, Linux VM: 87 of 89 tests pass. `theme` failed because my copy of the repository had no `docs/theme-sdk/`, and passes with a complete copy.
+  `edfixture` needs `CONQUEROR_TEXT_FIXTURE`, and did not run.
+  The window has the same layout as on Windows. The accent colour, the icons, some words and the date format are different by design.
+- Installed: `build-m29/Conqueror-0.2.0-setup.exe` from `1f6390a`, SHA-256 `5aaf203a74777e85ee62efac7b83d8b99aeb39dec9d168173928722827477b6f`. In the installed window:
+  two large copies and an ordinary copy at the same time, Stop, and a close and a new start of the app during a copy of 5.2 GB. All copied files are equal to the source.
+- Checked: a full USB stick during a copy. The report names the missing files, and no partial file stays.
+- Open: the removal of a USB stick during a copy is not tested. A stopped copy shows "Nothing was copied" and also the bytes that it had copied before the stop.
+- Measured on a quiet PC: 1,000 small files on the SSD in 0.26 s (shell: 3.71 s), a real folder of 1,544 files in 0.41 s (4.58 s), small files with an HDD 2.5 to 8.5 times
+  faster, and large files equal. The table is in the plan. `bench_copy` now shows the time of the job and the time with the flush.
+
 ## 2026-12-24, claude, The background helper catches the Windows dialogs that the DLL does not get
 - Owner: with the setting on, all Open and Save dialogs of Windows must be from Conqueror, without more steps. Dialogs that an app draws itself can stay.
 - New: `src/plat/win/apps/dialog_catch.c` in `ConquerorOpen.exe --background`. It hides the Windows dialog, starts the picker, writes the answer into

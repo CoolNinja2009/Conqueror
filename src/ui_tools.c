@@ -569,7 +569,7 @@ static void after_sync(void) {
     if (T.tool == TOOL_COMPARE) run_compare();
 }
 
-static void sync_finish(void) {
+static void sync_finish(int missing) {   /* missing: items inside copied folders that failed */
     SyncUndo *u = T.su;
     T.su = NULL;
     int copied = u ? u->ncopies : 0, recycled = u ? u->nrec : 0, wanted = T.plan.n_copy;
@@ -577,7 +577,10 @@ static void sync_finish(void) {
     T.phase = PH_IDLE;
     if (u && (u->ncopies || u->nrec)) ui_undo_custom("the sync", su_run, su_drop, u);
     else su_free(u);
-    if (copied < wanted)
+    if (missing)
+        app_toast(missing == 1 ? "The sync couldn't copy %d item inside a folder. Compare the folders again to see it. Ctrl+Z undoes the sync."
+                               : "The sync couldn't copy %d items inside folders. Compare the folders again to see them. Ctrl+Z undoes the sync.", missing);
+    else if (copied < wanted)
         app_toast(wanted == 1 ? "Sync copied %d of %d item and moved %d to the " W_BIN ". Items in the way stayed. Ctrl+Z undoes the sync."
                               : "Sync copied %d of %d items and moved %d to the " W_BIN ". Items in the way stayed. Ctrl+Z undoes the sync.",
                   copied, wanted, recycled);
@@ -587,11 +590,11 @@ static void sync_finish(void) {
 }
 
 static void sync_copy(void) {
-    if (!T.plan.n_copy) { sync_finish(); return; }
+    if (!T.plan.n_copy) { sync_finish(0); return; }
     for (int i = 0; i < T.plan.n_copy; i++) plat_make_dirs(T.plan.dst_dir[i]);   /* a folder of the other side */
     T.job = ops_transfer((const wchar_t *const *)T.plan.src, (const wchar_t *const *)T.plan.dst_dir,
                          (const wchar_t *const *)T.plan.dst_name, T.plan.n_copy, false, OPS_SKIP, plat_ui_owner(), wake_ui);
-    if (!T.job) { app_toast("Couldn't start the copy. Try again."); sync_finish(); return; }
+    if (!T.job) { app_toast("Couldn't start the copy. Try again."); sync_finish(0); return; }
     T.phase = PH_COPY;
 }
 
@@ -696,7 +699,7 @@ static void step_sync(void) {
         ui_seeds_changed((const wchar_t *const *)T.plan.recycle, T.plan.n_recycle, false);
         ops_free(T.job);
         T.job = NULL;
-        if (aborted) { sync_finish(); return; }
+        if (aborted) { sync_finish(0); return; }
         sync_copy();
     } else if (T.phase == PH_COPY) {
         SyncUndo *u = T.su;
@@ -713,7 +716,7 @@ static void step_sync(void) {
         }
         ops_free(T.job);
         T.job = NULL;
-        sync_finish();
+        sync_finish(r.missing);
     }
 }
 

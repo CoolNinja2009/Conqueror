@@ -77,12 +77,20 @@ static void progress(void *u, uint32_t total, uint32_t done) {
         s->grow = NULL;
     }
 }
+static PlatFileOpFigures last_figures;
+static int named, wrong;
+static void figures(void *u, const PlatFileOpFigures *f) {
+    (void)u;
+    named += f->file[0] != 0;
+    wrong += f->bytes > f->bytes_total || f->files > f->files_total || f->done > f->size || wcschr(f->file, L'/') != NULL;
+    last_figures = *f;
+}
 static uint32_t run(PlatFileOpKind kind, bool keep_both, const char *from, const char *dir, Seen *seen) {
     Seen none = { 0 };
     if (!seen) seen = &none;
     wchar_t *f = px_wide(from), *d = px_wide(dir);
     PlatFileOpItem it = { .path = f, .dir = d };
-    PlatFileOpSink cb = { .user = seen, .cancel = &seen->cancel, .after = after, .progress = progress };
+    PlatFileOpSink cb = { .user = seen, .cancel = &seen->cancel, .after = after, .progress = progress, .figures = figures };
     bool aborted = false;
     PlatResult r = plat_fileop_run(kind, false, keep_both, NULL, &it, 1, &cb, &aborted);
     free(f);
@@ -210,6 +218,8 @@ TEST(no_permission) {
     CHECK(chmod(in(src, "secret"), 0) == 0);
     CHECK(run(PLAT_FILEOP_COPY, false, src, dst, NULL) == PLAT_ERR_ACCESS_DENIED);
     CHECK(equal(in(dst, "np/a"), 1, 100) && equal(in(dst, "np/z"), 3, 100) && !there(in(dst, "np/secret")));
+    const PlatFileOpFigures *f = &last_figures;            /* the totals are without the file that failed */
+    CHECK(f->files == 2 && f->files_total == 2 && f->bytes == 200 && f->bytes_total == 200 && f->failed == 1 && !wcscmp(f->failed_name, L"secret") && !f->file[0]);
     if (two_systems) {                                 /* a move takes the others and leaves this one */
         remove_tree(in(dst, "np"));
         CHECK(run(PLAT_FILEOP_MOVE, false, src, dst, NULL) == PLAT_ERR_ACCESS_DENIED);
@@ -339,6 +349,7 @@ int main(void) {
     RUN(no_permission);
     RUN(names_that_are_taken);
     RUN(disk_full);
+    CHECK(named > 0 && wrong == 0);
     remove_tree(other);
     fx_end();
     return TEST_EXIT();

@@ -10,6 +10,8 @@
 #include "util.h"
 #include "clip.h"
 
+static bool fast_engine;   /* the tests run one time with each engine */
+
 static bool there(const wchar_t *rel) {
     wchar_t p[MAX_PATH * 2];
     fx_path(p, rel);
@@ -195,6 +197,7 @@ TEST(refusals_and_failures) {
     CloseHandle(h);
     uint32_t err = 0;
     CHECK(ops_finished(j, &r) && r.done == 1 && r.failed == 1);
+    CHECK(!r.aborted);                /* a failure is not a stop: the window shows the item, and not "Stopped" */
     CHECK(ops_item(j, 0, NULL, &err, NULL) == OPS_ITEM_FAILED && err != 0);
     CHECK(ops_item(j, 1, NULL, NULL, NULL) == OPS_ITEM_DONE);
     CHECK(has(L"r\\held.txt", "held") && !there(L"r\\to\\held.txt") && has(L"r\\to\\free.txt", "free"));
@@ -223,6 +226,178 @@ TEST(refusals_and_failures) {
     CHECK(ops_transfer(none, none, NULL, 1, false, OPS_KEEP_BOTH, NULL, NULL) == NULL);
     CHECK(ops_transfer(none, none, NULL, 0, false, OPS_KEEP_BOTH, NULL, NULL) == NULL);
 }
+
+#ifdef _WIN32
+/* A file inside a folder that another program holds: the other files go, and the job names the one that stays behind. */
+TEST(names_a_file_that_stays_behind) {
+    wchar_t held[MAX_PATH * 2];
+    fx_dir(L"m");
+    fx_dir(L"m\\lock");
+    fx_dir(L"m\\lock\\deep");
+    fx_dir(L"m\\out");
+    fx_file(L"m\\lock\\1.txt", "1");
+    fx_file(L"m\\lock\\deep\\2.txt", "2");
+    fx_file(L"m\\lock\\3.txt", "3");
+    fx_file(L"m\\plain.txt", "plain");
+    fx_path(held, L"m\\lock\\deep\\2.txt");
+    HANDLE h = CreateFileW(held, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    const wchar_t *items[] = { L"m\\plain.txt", L"m\\lock" };
+    OpsJob *j = run(items, 2, L"m\\out", false, OPS_KEEP_BOTH);
+    CloseHandle(h);
+    OpsResult r = { 0 };
+    const wchar_t *path = NULL;
+    uint32_t error = 0;
+    CHECK(ops_finished(j, &r) && r.done == 2 && r.failed == 0 && r.missing == 1 && !r.aborted);
+    CHECK(ops_missing(j, 0, &path, &error) == 0 && !path && !error);
+    CHECK(ops_missing(j, 1, &path, &error) == 1 && error == ERROR_SHARING_VIOLATION && path && !_wcsicmp(path, held));
+    CHECK(there(L"m\\out\\lock\\1.txt") && !there(L"m\\out\\lock\\deep\\2.txt") && there(L"m\\out\\lock\\3.txt"));
+    ops_free(j);
+}
+#endif
+
+#ifdef _WIN32
+/* One job for both engines: a new file goes fast, and the shell does the taken name and the folder with a junction. */
+TEST(two_engines_in_one_job) {
+    static char block[1 << 20];
+    wchar_t p[MAX_PATH * 2], q[MAX_PATH * 2], cmd[MAX_PATH * 5];
+    fx_dir(L"e");
+    fx_dir(L"e\\to");
+    fx_dir(L"e\\real");
+    fx_dir(L"e\\links");
+    fx_file(L"e\\links\\a.txt", "a");
+    fx_path(p, L"e\\links\\junction");
+    fx_path(q, L"e\\real");
+    _snwprintf(cmd, countof(cmd), L"cmd /c mklink /J \"%ls\" \"%ls\" >nul", p, q);
+    CHECK(_wsystem(cmd) == 0);
+    fx_file(L"e\\taken.txt", "new");
+    fx_file(L"e\\to\\taken.txt", "old");
+    fx_path(q, L"e\\new.bin");
+    HANDLE h = CreateFileW(q, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    for (DWORD i = 0, n; i < 40; i++) { memset(block, (int)i, sizeof block); CHECK(WriteFile(h, block, sizeof block, &n, NULL)); }
+    CloseHandle(h);
+
+    const wchar_t *rel[] = { L"e\\new.bin", L"e\\taken.txt", L"e\\links" }, *from[3], *dir[3];
+    static wchar_t full[3][MAX_PATH * 2], into[MAX_PATH * 2];
+    fx_path(into, L"e\\to");
+    for (int i = 0; i < 3; i++) { fx_path(full[i], rel[i]); from[i] = full[i]; dir[i] = into; }
+    OpsJob *j = ops_transfer(from, dir, NULL, 3, false, OPS_KEEP_BOTH, NULL, NULL);
+    OpsResult r = { 0 };
+    double last = 0;
+    bool back = false, between = false;
+    while (!ops_finished(j, &r)) {
+        OpsProgress now;
+        ops_progress(j, &now);
+        if (now.fraction < last) back = true;
+        if (now.fraction > 0 && now.fraction < 1) between = true;
+        last = now.fraction;
+        Sleep(1);
+    }
+    CHECK(r.done == 3 && !r.failed && !r.missing && !r.aborted && !back && between);
+    FastFigures s;
+    CHECK(ops_figures(j, &s) == fast_engine && (!fast_engine || (s.files == 1 && s.bytes == 40u << 20)));
+    const wchar_t *now = NULL;
+    OpsId id, real;
+    CHECK(ops_item(j, 0, &now, NULL, &id) == OPS_ITEM_DONE && ops_identity(now, &real) && ops_same(id, real) && !wcscmp(path_leaf(now), L"new.bin"));
+    CHECK(ops_item(j, 1, &now, NULL, NULL) == OPS_ITEM_DONE && has_abs(now, "new") && has(L"e\\to\\taken.txt", "old"));
+    CHECK(has(L"e\\to\\links\\a.txt", "a"));
+    ops_free(j);
+    RemoveDirectoryW(p);
+    fx_path(p, L"e\\to\\links\\junction");
+    RemoveDirectoryW(p);
+}
+#endif
+
+/* What the window shows: all bytes and files. The shell of Windows does not give them. */
+TEST(figures_of_a_copy) {
+    fx_dir(L"fig");
+    fx_dir(L"fig\\in");
+    fx_dir(L"fig\\in\\deep");
+    fx_dir(L"fig\\to");
+    fx_dir(L"fig\\moved");
+    fx_file(L"fig\\in\\a.txt", "12345");
+    fx_file(L"fig\\in\\b.txt", "");
+    fx_file(L"fig\\in\\deep\\c.txt", "1234567");
+    fx_file(L"fig\\d.txt", "123");
+#ifdef _WIN32
+    bool gives = fast_engine;
+#else
+    bool gives = true;
+#endif
+    OpsJob *j = run((const wchar_t *[]){ L"fig\\in", L"fig\\d.txt" }, 2, L"fig\\to", false, OPS_KEEP_BOTH);
+    OpsResult r = wait(j);
+    FastFigures f = { 0 };
+    CHECK(r.done == 2 && ops_figures(j, &f) == gives);
+    if (gives) CHECK(f.items == 2 && f.files == 4 && f.files_total == 4 && f.bytes == 15 && f.bytes_total == 15 && !f.failed && !f.now[0].busy);
+    ops_free(j);
+    j = run((const wchar_t *[]){ L"fig\\in" }, 1, L"fig\\moved", true, OPS_KEEP_BOTH);   /* only a new name */
+    r = wait(j);
+    CHECK(r.done == 1 && !ops_figures(j, &f));
+    ops_free(j);
+}
+
+/* A name that is free at the start of the job, and taken when its item comes: Skip must not replace. */
+TEST(skip_a_name_from_the_same_job) {
+    fx_dir(L"sk");
+    fx_dir(L"sk\\a");
+    fx_dir(L"sk\\b");
+    fx_dir(L"sk\\to");
+    fx_file(L"sk\\a\\x.txt", "first");
+    fx_file(L"sk\\b\\x.txt", "second");
+    fx_file(L"sk\\b\\y.txt", "other");
+    OpsJob *j = run((const wchar_t *[]){ L"sk\\a\\x.txt", L"sk\\b\\x.txt", L"sk\\b\\y.txt" }, 3, L"sk\\to", false, OPS_SKIP);
+    OpsResult r = wait(j);
+    CHECK(r.done == 2 && r.skipped == 1 && !r.failed && !r.aborted);
+    CHECK(ops_item(j, 0, NULL, NULL, NULL) == OPS_ITEM_DONE && ops_item(j, 1, NULL, NULL, NULL) == OPS_ITEM_SKIPPED);
+    CHECK(has(L"sk\\to\\x.txt", "first") && has(L"sk\\to\\y.txt", "other"));
+    ops_free(j);
+}
+
+#ifdef _WIN32
+/* The user stops in the middle of a folder. The part that is there must be an item that Undo can remove. */
+TEST(stopping_inside_a_folder) {
+    wchar_t rel[64], first[MAX_PATH * 2], from[MAX_PATH * 2], to[MAX_PATH * 2];
+    fx_dir(L"st");
+    fx_dir(L"st\\big");
+    fx_dir(L"st\\to");
+    for (int i = 0; i < 1500; i++) { _snwprintf(rel, 64, L"st\\big\\file %04d.txt", i); fx_file(rel, "x"); }
+    fx_path(first, L"st\\to\\big\\file 0000.txt");
+    fx_path(from, L"st\\big");
+    fx_path(to, L"st\\to");
+    OpsJob *j = ops_transfer((const wchar_t *[]){ from }, (const wchar_t *[]){ to }, NULL, 1, false, OPS_KEEP_BOTH, NULL, NULL);
+    OpsResult r = { 0 };
+    while (!ops_finished(j, &r) && GetFileAttributesW(first) == INVALID_FILE_ATTRIBUTES) Sleep(0);
+    ops_cancel(j);
+    r = wait(j);
+    const wchar_t *now = NULL;
+    OpsId id = { 0 }, real;
+    CHECK(there(L"st\\to\\big") && !there(L"st\\to\\big\\file 1499.txt"));
+    CHECK(r.aborted && r.done == 1 && r.partial == 1 && !r.failed && !r.missing);
+    CHECK(ops_item(j, 0, &now, NULL, &id) == OPS_ITEM_DONE && now && ops_identity(now, &real) && ops_same(id, real));
+    ops_free(j);
+}
+
+/* A folder that only the shell engine can copy, and a file inside it as an item of its own (from search results). */
+TEST(an_item_inside_an_item) {
+    wchar_t p[MAX_PATH * 2], q[MAX_PATH * 2], cmd[MAX_PATH * 5];
+    fx_dir(L"in");
+    fx_dir(L"in\\to");
+    fx_dir(L"in\\real");
+    fx_dir(L"in\\f");
+    fx_file(L"in\\f\\x.txt", "x");
+    fx_path(p, L"in\\f\\junction");
+    fx_path(q, L"in\\real");
+    _snwprintf(cmd, countof(cmd), L"cmd /c mklink /J \"%ls\" \"%ls\" >nul", p, q);
+    CHECK(_wsystem(cmd) == 0);
+    OpsJob *j = run((const wchar_t *[]){ L"in\\f\\x.txt", L"in\\f" }, 2, L"in\\to", false, OPS_KEEP_BOTH);
+    OpsResult r = wait(j);
+    const wchar_t *now = NULL;
+    CHECK(r.done == 2 && !r.failed);
+    fx_path(p, L"in\\to\\x.txt");
+    if (fast_engine) CHECK(ops_item(j, 0, &now, NULL, NULL) == OPS_ITEM_DONE && now && !_wcsicmp(now, p));
+    ops_free(j);
+}
+#endif
 
 TEST(cancelling) {
     /* many items, cancelled at once: whatever is reported done is really there, and every original stays */
@@ -552,11 +727,22 @@ TEST(non_latin_move_and_back) {
     ops_free(j);
 }
 
-int main(void) {
+static void all(bool fast) {
+    printf("---- %s\n", fast ? "the fast engine" : "the shell engine");
+    fast_engine = fast;
+    ops_use_shell(!fast);
     fx_begin(L"transfer");
     RUN(copies);
     RUN(moves);
     RUN(refusals_and_failures);
+#ifdef _WIN32
+    RUN(names_a_file_that_stays_behind);
+    RUN(two_engines_in_one_job);
+    RUN(stopping_inside_a_folder);
+    RUN(an_item_inside_an_item);
+#endif
+    RUN(figures_of_a_copy);
+    RUN(skip_a_name_from_the_same_job);
     RUN(cancelling);
     RUN(undo_new_folder);
     RUN(checked_move_leaves_a_replacement_in_place);
@@ -574,5 +760,12 @@ int main(void) {
     RUN(multi_folder_move);
     RUN(non_latin_move_and_back);
     fx_end();
+}
+
+int main(void) {
+    all(false);
+#ifdef _WIN32
+    all(true);
+#endif
     return TEST_EXIT();
 }

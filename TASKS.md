@@ -1052,8 +1052,10 @@ Owner request, 2026-12-23. The plan is `docs/plans/m28-ui-upgrade.md`. It needs 
 
 Owner request, 2026-12-24. The plan is `docs/plans/m29-fast-copy.md`, with the measurements and the steps of each task.
 
-- [ ] `[claude]` **Missing files.** Name the files inside a folder that a copy could not read. Now the user sees only "Stopped".
-- [ ] `[claude]` **The Windows calls.** `plat_copy.h`, with tests against the result of the shell.
-- [ ] `[claude]` **The engine.** `fastcopy.c`: the scan, the choice of items and the threads.
-- [ ] `[claude]` **The engine in the jobs.** `ops.c` uses it for new items on local drives. The shell does all other items.
-- [ ] `[claude]` **Measurements and documents.** The limits are in the plan.
+- [x] `[claude]` **Missing files.** Name the files inside a folder that a copy could not read. Before, the user saw only "Stopped".
+- [x] `[claude]` **The Windows calls.** `plat_copy.h`, with tests against the result of the shell.
+- [x] `[claude]` **The engine.** `fastcopy.c`: the scan, the choice of items and the threads.
+- [x] `[claude]` **The engine in the jobs.** `ops.c` uses it for new items on local drives. The shell does all other items.
+- [x] `[claude]` **The detailed transfer view.** A click on the transfer panel shows the time left, a graph of the speed, the figures and the files.
+- [x] `[claude]` **Measurements and documents.** The limits are in the plan.
+- [ ] `[claude]` Remove a USB stick during a copy, and read the report. It needs a person at the PC.
