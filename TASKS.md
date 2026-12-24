@@ -1033,5 +1033,6 @@ Owner request, 2026-12-23. The plan is `docs/plans/m28-ui-upgrade.md`. It needs 
 - [x] `[claude]` **Changed lines.** Marks in the code editor and the preview against the last commit.
 - [x] `[claude]` **High contrast.** The headers have the text colour. Before, they had the colour of disabled text.
 - [ ] `[claude]` **Disks in the group Tools.** The disk manager came into `master` after this branch started, so Tools has no row for `:disks`.
-- [ ] `[claude]` **Linux packages.** Make them with `packaging/linux/all.sh`, test them with `tools/linux/test_distros.sh`, and run all tests again.
+- [x] `[claude]` **Linux packages.** 87 of 87 tests on Linux, 11 packages, and 15 of 15 systems in `tools/linux/test_distros.sh`.
+- [ ] `[claude]` **Packages for a release.** The packages and the setup program of 2026-12-24 are for tests. Make them again with the fix for the build paths (`4d1da13`).
 - [ ] `[claude]` **Checks.** The new headers with a screen reader.
