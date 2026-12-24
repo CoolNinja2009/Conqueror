@@ -73,6 +73,7 @@ bool wd_net_read(const JsonNode *a, WdNet *n, WdErr *e) {
 #define EACH(x, list) for (const JsonNode *x = (list) ? (list)->child : NULL; x; x = x->next)
 static const char *str(const JsonNode *o, const char *key) { const char *s = json_get_str(o, key); return s ? s : ""; }
 static bool yes(const JsonNode *o, const char *key) { const JsonNode *n = json_get(o, key); return n && n->type == JSON_TRUE; }
+static bool not_no(const JsonNode *o, const char *key) { const JsonNode *n = json_get(o, key); return !n || n->type != JSON_FALSE; }      /* also when Windows doesn't tell it */
 static int num(const JsonNode *o, const char *key) { return (int)json_get_num(o, key, -1); }
 
 typedef struct Now { JsonNode *portals, *targets, *sessions, *used, *win, *via; } Now;
@@ -98,7 +99,7 @@ static bool look(WdWmi *w, Now *n, WdErr *e) {
         { &n->targets, "MSFT_iSCSITarget", "NodeAddress,IsConnected" },
         { &n->sessions, "MSFT_iSCSISession", "SessionIdentifier,TargetNodeAddress,IsConnected,IsPersistent" },
         { &n->used, "MSFT_iSCSISessionToDisk", "iSCSISession,Disk" },
-        { &n->win, "MSFT_Disk", "Number,Size,IsBoot,IsSystem" },
+        { &n->win, "MSFT_Disk", "Number,Size,IsBoot,IsSystem,BusType" },
         { &n->via, "MSFT_iSCSITargetToiSCSITargetPortal", "iSCSITarget,iSCSITargetPortal" },
     };
     memset(n, 0, sizeof *n);
@@ -154,7 +155,7 @@ static void put_list(WdBuf *b, const Now *n, const DiskList *l) {
             for (const JsonNode *d = disk_of(n, s, NULL); d; d = disk_of(n, s, d)) {
                 wd_put(b, "%s{\"number\":%d,\"size\":%.0f}", one ? "" : ",", num(d, "Number"), json_get_num(d, "Size", 0));
                 one = false;
-                system = system || yes(d, "IsBoot") || yes(d, "IsSystem");
+                system = system || not_no(d, "IsBoot") || not_no(d, "IsSystem");
                 for (int i = 0; l && i < l->count; i++) system = system || (l->disks[i].number == num(d, "Number") && l->disks[i].system);
             }
         }
@@ -220,8 +221,14 @@ static bool disconnect(WdWmi *w, const DiskList *l, const WdNet *k, WdErr *e) {
     const JsonNode *t = target_of(&n, k->target);
     bool ok = t && yes(t, "IsConnected") ? true : wd_fail(e, "changed", "The disk isn't connected anymore."), was = false;
     if (ok && (!wd_wmi_linked(n.used, "iSCSISession", n.sessions) || !wd_wmi_linked(n.used, "Disk", n.win))) ok = wd_fail(e, "engine", "The lists of Windows don't agree. Nothing changed.");
+    /* a session without a disk, and a disk of a server without a session: the list of links is late, so nobody knows which disk goes away */
+    EACH(s, n.sessions) if (ok && of_target(s, k->target) && !disk_of(&n, s, NULL)) EACH(d, n.win) {
+        bool linked = num(d, "BusType") != 9;
+        EACH(u, n.used) linked = linked || wd_wmi_same(str(u, "Disk"), str(d, "path"));
+        if (ok && !linked) ok = wd_fail(e, "engine", "The lists of Windows don't agree. Nothing changed.");
+    }
     EACH(s, n.sessions) if (ok && of_target(s, k->target)) for (const JsonNode *d = disk_of(&n, s, NULL); ok && d; d = disk_of(&n, s, d)) {
-        bool here = false, system = yes(d, "IsBoot") || yes(d, "IsSystem");
+        bool here = false, system = not_no(d, "IsBoot") || not_no(d, "IsSystem");
         for (int i = 0; l && i < l->count; i++) if (l->disks[i].number == num(d, "Number")) { here = true; system = system || l->disks[i].system; }
         if (system) ok = wd_fail(e, "system", "The running Windows uses this disk.");
         else if (!here) ok = wd_fail(e, "changed", "Two lists of Windows show different disks. Try again.");

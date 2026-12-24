@@ -18,12 +18,15 @@ static struct {
     struct { const char *pool; int usage, health, parts; bool can, windows, twin; double foot; bool gone, on_space; } disk[DISKS];
     struct { bool there, windows, no_disk; int health, status; const char *pool; } space[SPACES];
     bool pool, read_only, clustered, primordial;
+    bool no_flags;                 /* Windows doesn't tell if a disk or a pool is one of the running system */
+    bool no_links;                 /* the list of the spaces of a pool is empty */
+    bool old_disks;                /* a disk doesn't name its pool, only the list of links does */
     int job;                       /* the state of a storage job, 0: none */
     const char *no_rows;           /* this class can't be read */
     uint32_t fail, size_fail;
     double most;
     /* iSCSI */
-    bool portal, target, connected, persistent, stray;
+    bool portal, target, connected, persistent, stray, no_used;
     int runs, service_fail;        /* the service */
     const char *fail_at;           /* the method that fails with `fail` */
     char log[3000];
@@ -65,25 +68,26 @@ static JsonNode *fake_rows(WdWmi *w, const char *cls, const char *props, uint32_
     if (!strcmp(cls, "MSFT_StorageSubSystem")) ADD("{\"path\":\"SYS\",\"Model\":\"Windows Storage\",\"SupportsStoragePoolCreation\":true}");
     if (!strcmp(cls, "MSFT_StoragePool")) {
         ADD("{\"path\":\"PRIM\",\"UniqueId\":\"{PRIM}\",\"FriendlyName\":\"Primordial\",\"IsPrimordial\":true,\"IsReadOnly\":false,\"IsClustered\":false}");
-        if (F.pool) ADD(",{\"path\":\"P1\",\"UniqueId\":\"{P1}\",\"FriendlyName\":\"Photos \\\"1\\\"\",\"Size\":300000,\"AllocatedSize\":10,\"HealthStatus\":0,\"IsPrimordial\":%s,\"IsReadOnly\":%s,\"IsClustered\":%s}", B(F.primordial), B(F.read_only), B(F.clustered));
+        if (F.pool) ADD(",{\"path\":\"P1\",\"UniqueId\":\"{P1}\",\"FriendlyName\":\"Photos \\\"1\\\"\",\"Size\":300000,\"AllocatedSize\":10,\"HealthStatus\":0,\"IsPrimordial\":%s,\"IsReadOnly\":%s,\"IsClustered\":%s}", B(F.primordial), F.no_flags ? "null" : B(F.read_only), F.no_flags ? "null" : B(F.clustered));
     }
     if (!strcmp(cls, "MSFT_PhysicalDisk")) for (int i = 0; i < DISKS; i++) if (!F.disk[i].gone)
         ADD("%s{\"path\":\"D%d\",\"UniqueId\":\"disk%d\",\"FriendlyName\":\"Disk\",\"SerialNumber\":\"S%d\",\"Size\":%llu,\"AllocatedSize\":%.0f,\"VirtualDiskFootprint\":%.0f,\"DeviceId\":\"%d\",\"CanPool\":%s,\"Usage\":%d,\"HealthStatus\":%d,\"OperationalStatus\":[2],\"MediaType\":3,\"StoragePoolUniqueId\":\"%s\"}",
-            n > 1 ? "," : "", i, F.disk[i].twin ? 0 : i, i, (unsigned long long)(100 * GIB), F.disk[i].foot, F.disk[i].foot, i, B(F.disk[i].can), F.disk[i].usage, F.disk[i].health, F.disk[i].pool);
+            n > 1 ? "," : "", i, F.disk[i].twin ? 0 : i, i, (unsigned long long)(100 * GIB), F.disk[i].foot, F.disk[i].foot, i, B(F.disk[i].can), F.disk[i].usage, F.disk[i].health, F.old_disks ? "" : F.disk[i].pool);
     if (!strcmp(cls, "MSFT_VirtualDisk")) for (int i = 0; i < SPACES; i++) if (F.space[i].there)
         ADD("%s{\"path\":\"V%d\",\"UniqueId\":\"space%d\",\"FriendlyName\":\"Space %d\",\"ResiliencySettingName\":\"Mirror\",\"Size\":%llu,\"FootprintOnPool\":5,\"HealthStatus\":%d,\"OperationalStatus\":[%d]}", n > 1 ? "," : "", i, i, i, (unsigned long long)(50 * GIB), F.space[i].health, F.space[i].status);
     if (!strcmp(cls, "MSFT_Disk")) {
-        for (int i = 0; i < DISKS; i++) ADD("%s{\"path\":\"W%d\",\"UniqueId\":\"disk%d\",\"Number\":%d,\"Size\":%llu,\"IsBoot\":%s,\"IsSystem\":false,\"NumberOfPartitions\":%d}", n > 1 ? "," : "", i, i, i, (unsigned long long)(100 * GIB), B(F.disk[i].windows), F.disk[i].parts);
+        for (int i = 0; i < DISKS; i++) ADD("%s{\"path\":\"W%d\",\"UniqueId\":\"disk%d\",\"Number\":%d,\"Size\":%llu,\"IsBoot\":%s,\"IsSystem\":false,\"BusType\":%d,\"NumberOfPartitions\":%d}", n > 1 ? "," : "", i, i, i, (unsigned long long)(100 * GIB), F.no_flags ? "null" : B(F.disk[i].windows), i == 5 && F.connected ? 9 : 11, F.disk[i].parts);
         for (int i = 0; i < SPACES; i++) if (F.space[i].there && !F.space[i].no_disk) ADD(",{\"path\":\"WV%d\",\"UniqueId\":\"space%d\",\"Number\":%d,\"IsBoot\":false,\"IsSystem\":%s,\"NumberOfPartitions\":1}", i, i, 10 + i, B(F.space[i].windows));
     }
-    if (!strcmp(cls, "MSFT_StoragePoolToVirtualDisk")) for (int i = 0; i < SPACES; i++) if (F.space[i].there) ADD("%s{\"path\":\"\",\"StoragePool\":\"%s\",\"VirtualDisk\":\"v%d\"}", n > 1 ? "," : "", F.space[i].pool, i);
+    if (!strcmp(cls, "MSFT_StoragePoolToVirtualDisk")) for (int i = 0; i < SPACES; i++) if (F.space[i].there && !F.no_links) ADD("%s{\"path\":\"\",\"StoragePool\":\"%s\",\"VirtualDisk\":\"v%d\"}", n > 1 ? "," : "", F.space[i].pool, i);
     if (!strcmp(cls, "MSFT_VirtualDiskToPhysicalDisk")) for (int i = 0; i < DISKS; i++) if (F.disk[i].on_space && (F.space[0].there || F.space[1].there)) ADD("%s{\"path\":\"\",\"VirtualDisk\":\"v0\",\"PhysicalDisk\":\"d%d\"}", n > 1 ? "," : "", i);
+    if (!strcmp(cls, "MSFT_StoragePoolToPhysicalDisk")) for (int i = 0; i < DISKS; i++) if (!F.disk[i].gone) ADD("%s{\"path\":\"\",\"StoragePool\":\"%s\",\"PhysicalDisk\":\"d%d\"}", n > 1 ? "," : "", F.pool && !strcmp(F.disk[i].pool, "{P1}") ? "p1" : "prim", i);
     if (!strcmp(cls, "MSFT_StorageJob") && F.job) ADD("{\"path\":\"J\",\"Name\":\"Repair\",\"JobState\":%d,\"PercentComplete\":40}", F.job);
     if (!strcmp(cls, "MSFT_iSCSITargetPortal") && F.portal) ADD("{\"path\":\"PO\",\"TargetPortalAddress\":\"nas.local\",\"TargetPortalPortNumber\":3260}");
     if (!strcmp(cls, "MSFT_iSCSITarget") && F.target) ADD("{\"path\":\"T\",\"NodeAddress\":\"iqn.2024-01.local.nas:data\",\"IsConnected\":%s}", B(F.connected));
     if (!strcmp(cls, "MSFT_iSCSISession") && F.connected) ADD("{\"path\":\"SE\",\"SessionIdentifier\":\"s-1\",\"TargetNodeAddress\":\"iqn.2024-01.local.nas:data\",\"IsConnected\":true,\"IsPersistent\":%s}", B(F.persistent));
     /* a reference has another case than the path of its object, as the real Windows has it */
-    if (!strcmp(cls, "MSFT_iSCSISessionToDisk") && F.connected) ADD("{\"path\":\"\",\"iSCSISession\":\"se\",\"Disk\":\"%s\"}", F.stray ? "W99" : "w5");
+    if (!strcmp(cls, "MSFT_iSCSISessionToDisk") && F.connected && !F.no_used) ADD("{\"path\":\"\",\"iSCSISession\":\"se\",\"Disk\":\"%s\"}", F.stray ? "W99" : "w5");
     if (!strcmp(cls, "MSFT_iSCSITargetToiSCSITargetPortal") && F.target) ADD("{\"path\":\"\",\"iSCSITarget\":\"t\",\"iSCSITargetPortal\":\"PO\"}");
     ADD("]");
     JsonNode *o = json_parse(t, strlen(t));
@@ -210,6 +214,10 @@ TEST(a_new_pool) {
     CHECK(!strcmp(plan_and_apply(NEW, NULL), "health"));
     world(); info[4].size = 99 * GIB;
     CHECK(!strcmp(plan_and_apply(NEW, NULL), "unknown"));
+    world(); info[4].error = 5;                          /* its table can't be read, so it only looks empty */
+    CHECK(!strcmp(plan_and_apply(NEW, NULL), "unknown"));
+    world(); F.no_flags = true;                          /* nobody knows if Windows uses it */
+    CHECK(!strcmp(plan_and_apply(NEW, NULL), "system"));
     world(); F.disk[4].can = false;
     CHECK(!strcmp(plan_and_apply(NEW, NULL), "can_pool"));
     world(); F.disk[3].twin = true;                      /* two disks with one ID */
@@ -268,6 +276,12 @@ TEST(the_disks_of_a_pool) {
     F.disk[1].foot = 0;
     CHECK(!*plan_and_apply(ON_DISK("remove_disk", "disk1"), NULL) && LOG("P1.RemovePhysicalDisk{\"PhysicalDisks\":[\"D1\"],\"RunAsJob\":false};"));
     CHECK(!strcmp(plan_and_apply(ON_DISK("remove_disk", "disk4"), NULL), "identity"));      /* a disk outside the pool */
+    /* a disk for a journal isn't a retired one */
+    world(); F.disk[1].usage = 5;
+    CHECK(!strcmp(plan_and_apply(ON_DISK("retire", "disk1") ",\"on\":false", NULL), "changed") && !F.calls);
+    /* an older Windows names the pool of a disk only in the list of links */
+    world(); F.old_disks = true;
+    CHECK(!*plan_and_apply(ON_DISK("retire", "disk1") ",\"on\":true", NULL) && LOG("D1.SetUsage{\"Usage\":4};"));
     /* the other disks have no room for its data */
     world();
     F.disk[0].foot = F.disk[2].foot = 100.0 * GIB;
@@ -294,7 +308,15 @@ TEST(spaces_and_pools_go) {
     F.space[0].pool = "P9";                                /* a link to a pool that isn't in the list: nobody knows what is in P1 */
     CHECK(!strcmp(plan_and_apply(DROP, NULL), "engine") && !F.calls);
     CHECK(!strcmp(plan_and_apply(DROP_POOL, NULL), "engine") && !F.calls);
+    world(); info[DISKS].number = 77;                      /* the disk manager doesn't know the disk of the space: nobody knows if Windows uses it */
+    CHECK(!strcmp(plan_and_apply(DROP, NULL), "unknown") && !F.calls);
+    /* the lists of the spaces are late or empty, and the disks tell that they have data of a space */
     world(); F.space[0].there = false;
+    CHECK(!strcmp(plan_and_apply(DROP_POOL, NULL), "data") && !F.calls);
+    for (int i = 0; i < 3; i++) F.disk[i].foot = 0;
+    for (int i = 0; i < 3; i++) F.disk[i].gone = true;     /* a pool without disks: nobody knows what is on them */
+    CHECK(!strcmp(plan_and_apply(DROP_POOL, NULL), "unknown") && !F.calls);
+    for (int i = 0; i < 3; i++) F.disk[i].gone = false;
     CHECK(!*plan_and_apply(DROP_POOL, NULL) && LOG("P1.DeleteObject{\"RunAsJob\":false};"));
     /* a plan is only for its own request */
     world();
@@ -304,6 +326,20 @@ TEST(spaces_and_pools_go) {
     F.space[1].there = true;
     snprintf(t, sizeof t, "{\"do\":\"delete_space\",\"pool\":\"{P1}\",\"space\":\"space1\",\"step\":\"apply\",\"plan\":\"%s\"}", hash);
     CHECK(!strcmp(pool_do(t), "changed") && !F.calls);
+}
+
+/* Windows runs from a space of the pool: Conqueror changes nothing in this pool. */
+TEST(the_pool_of_windows) {
+    static const char *const all[] = { SPACE("mirror", "0"), ON_DISK("add_disk", "disk5"), ON_DISK("retire", "disk1") ",\"on\":true", ON_DISK("remove_disk", "disk1"),
+                                        "\"do\":\"repair\",\"pool\":\"{P1}\",\"space\":\"space0\"", "\"do\":\"delete_space\",\"pool\":\"{P1}\",\"space\":\"space1\"" };
+    for (int k = 0; k < 2; k++) for (int i = 0; i < 6; i++) {
+        world();
+        F.space[1].there = true;
+        if (k) info[DISKS].system = true; else F.space[0].windows = true;
+        const char *r = plan_and_apply(all[i], NULL);
+        if (strcmp(r, "system")) printf("  %s -> %s\n", all[i], r);
+        CHECK(!strcmp(r, "system") && !F.calls);
+    }
 }
 
 /* ---- network disks ------------------------------------------------------------------------------------------------------- */
@@ -390,6 +426,13 @@ TEST(net_disconnect) {
     F.stray = true;                                        /* a session has a disk that isn't in the list */
     CHECK(!strcmp(net_do(OFF), "engine") && !F.calls);
     F.stray = false;
+    F.no_used = true;                                      /* the list is empty, and Windows has a disk of a server: it can be this one */
+    CHECK(!strcmp(net_do(OFF), "engine") && !F.calls);
+    F.no_used = false;
+    F.disk[5].windows = false;
+    F.no_flags = true;
+    CHECK(!strcmp(net_do(OFF), "system") && !F.calls);
+    F.no_flags = false;
     F.no_rows = "MSFT_iSCSISessionToDisk";
     CHECK(!strcmp(net_do(OFF), "engine") && !F.calls);
 }
@@ -479,6 +522,7 @@ int main(void) {
     RUN(a_new_space);
     RUN(the_disks_of_a_pool);
     RUN(spaces_and_pools_go);
+    RUN(the_pool_of_windows);
     RUN(net_requests);
     RUN(net_find_and_connect);
     RUN(net_disconnect);
