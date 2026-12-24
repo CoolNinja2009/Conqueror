@@ -31,6 +31,33 @@ TEST(request) {
     CHECK(newpc_wrong(&a, why, sizeof why) && !newpc_json(&a));
 }
 
+/* A clone and its source have the same partitions: only one of them is the chosen one. */
+TEST(two_disks_with_the_same_partitions) {
+    static DiskInfo d, other;
+    static DiskPartInfo p[3];
+    p[0].number = 3;
+    p[0].start = 1048576;
+    p[1] = p[2] = p[0];
+    d.size = other.size = 1000;
+    d.style = other.style = DISK_GPT;
+    d.parts = &p[0];
+    other.parts = &p[1];
+    d.n_parts = other.n_parts = 1;
+    snprintf(d.serial, sizeof d.serial, "AAA");
+    snprintf(other.serial, sizeof other.serial, "BBB");
+    snprintf(d.path, sizeof d.path, "one");
+    snprintf(other.path, sizeof other.path, "two");
+    NewPcAsk a = { &d, 3, 1048576, "", "C:\\s" };
+    CHECK(newpc_chosen(&a, &d, &p[0]) && !newpc_chosen(&a, &other, &p[1]));
+    p[2].start = 2097152;
+    CHECK(!newpc_chosen(&a, &d, &p[2]));
+    /* rule 17 of docs/plans/m24-disk-suite.md: no change of a disk that fails */
+    char why[200];
+    CHECK(!newpc_wrong(&a, why, sizeof why));
+    d.health.level = DISK_HEALTH_FAILING;
+    CHECK(newpc_wrong(&a, why, sizeof why) && strstr(why, "failing"));
+}
+
 TEST(plan) {
     char t[2000];
     int write = 0;
@@ -48,6 +75,7 @@ TEST(plan) {
 
 int main(void) {
     RUN(request);
+    RUN(two_disks_with_the_same_partitions);
     RUN(plan);
     return TEST_EXIT();
 }

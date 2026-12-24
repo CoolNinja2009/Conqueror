@@ -7,9 +7,14 @@
 
 #include "disk_images.h"
 
+bool newpc_chosen(const NewPcAsk *a, const DiskInfo *d, const DiskPartInfo *p) {
+    return a->disk && d && p && disk_same(a->disk, d) && !strcmp(a->disk->path, d->path) && a->part == p->number && a->start == p->start;
+}
+
 bool newpc_wrong(const NewPcAsk *a, char *why, size_t cap) {
     const char *t = NULL;
     if (!a->disk || !a->part) t = "Choose the Windows drive first.";
+    else if (a->disk->health.level == DISK_HEALTH_FAILING) t = "This disk is failing, and each change can be its last work. Copy your files, or save an image.";
     else if (!a->undo[0]) t = "Conqueror can't save the old registry. Check the free space of the Windows drive.";
     else if (a->drivers[0] && (strchr(a->drivers, '"') || (a->drivers[0] == 0x5C && a->drivers[1] == 0x5C))) t = "Choose a folder on a drive of this PC.";
     snprintf(why, cap, "%s", t ? t : "");
