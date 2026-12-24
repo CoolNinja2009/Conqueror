@@ -11,10 +11,10 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 
 ## 2026-12-24, claude, Milestone 24, tests of the full branch (branch `claude/disk-suite-61e1d0`)
 
-- **Windows:** the full ctest at `6d7953a` passed, 105 of 105, with the Rust suite in it. Later commits change only two test files, which passed again, and documents.
-- **Linux:** the app builds. All ctests passed (`clean_run` is skipped). The Rust suite gave 579 passed and 1 failed, a test of the speed measurement.
-- **The VM `conqueror-arch` stands still.** With no test in work, a small watch program saw stops of up to 11 seconds (Windows: 16 ms). So `sequential_reads_in_order` and `response_finds_the_slow_place` in `disk/tests/speed.rs`
-  can fail there. They measure for one second. Their limits stay. Run them again after the repair of the VM.
+- **Windows:** the full ctest at `f97c762` passed, 106 of 106, with the Rust suite in it. Later commits change only `disk_trial.c` and its test, which passed again, and documents.
+- **Linux:** the app builds. All ctests passed (`clean_run` is skipped). The Rust suite passed, 580 of 580 (2 are ignored), also with images of the real `mkfs` programs (`CONQUEROR_DISK_IMAGES`).
+- **The stops of the VM `conqueror-arch` are over.** Before the restart of the PC it stood still for up to 11 seconds, because the USB drivers of the PC had crashed. After the restart, the file system check was good, and the tests
+  `sequential_reads_in_order` and `response_finds_the_slow_place` in `disk/tests/speed.rs` pass there, also with other builds next to them.
 - **Corrected on Linux:** the locks of a backup and of the jobs folder stayed for a moment when another program started at the same time. Then the next job got the answer "busy". `unlock` in `disk/src/sys/linux_copy.rs` ends the lock now.
 - **Corrected tests:** `kills_lose_no_version` did not know a correct state after a kill (the version of the killed run waits for a repair). `a_folder_with_many_files` and `a_stop_or_an_error_ends_a_speed_test` depended on chance or on time.
 - **New after that:** "Start in a virtual PC" for an image (247), with VirtualBox (`src/disk_trial.c`, a sheet in `src/ui_images.c`). The image is read-only while the virtual PC runs, and all writes go to a layer
