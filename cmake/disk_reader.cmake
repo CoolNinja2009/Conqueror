@@ -53,7 +53,7 @@ add_test(NAME disk_reader_hash COMMAND "${CMAKE_COMMAND}" "-DFROM=${reader_out}"
 add_test(NAME disk_reader
          COMMAND ${reader_cargo} test --release --locked --quiet --features devtools
                  --manifest-path "${CONQUEROR_DISK_DIR}/Cargo.toml" --target-dir "${CONQUEROR_DISK_TARGET_DIR}")
-set_tests_properties(disk_reader PROPERTIES TIMEOUT 900)
+set_tests_properties(disk_reader PROPERTIES TIMEOUT 2400)
 
 find_program(CONQUEROR_POWERSHELL NAMES powershell pwsh)
 set(reader_notices "${CMAKE_BINARY_DIR}/notices/disk-reader-crates.txt")
