@@ -721,7 +721,7 @@ static void shortcuts(void) {
     }
     if (alt() && shift() && bare_key_pressed(BARE_KEY_P)) { app.details = !app.details; if (app.details) app.preview = false; return; }
     if (alt() && bare_key_pressed(BARE_KEY_P)) { app.preview = !app.preview; if (app.preview) app.details = false; return; }
-    if (bare_key_pressed(BARE_KEY_F5) || (ctrl() && bare_key_pressed(BARE_KEY_R))) {
+    if ((bare_key_pressed(BARE_KEY_F5) && !alt()) || (ctrl() && bare_key_pressed(BARE_KEY_R))) {
         if (in_tree) ui_cmd(UC_MAP_SCAN, t);
         else tab_reload(t, true);
         return;

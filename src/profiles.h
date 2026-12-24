@@ -28,10 +28,15 @@ typedef enum ProfileSetting {
     PS_LIBRARY, PS_TIMELINE, PS_PANE, PS_SPLIT, PS_TERM_FOLLOW,
     /* folders */
     PS_CONTENT, PS_ICONS, PS_LENGTH, PS_RATING, PS_DIMS, PS_TAKEN, PS_HIDDEN,
+    /* the sidebar: two groups and the rows of Tools (sidebar.h) */
+    PS_SIDE_RECENT, PS_SIDE_NETWORK, PS_SIDE_CLEAN, PS_SIDE_DOWNLOADS, PS_SIDE_GAMES, PS_SIDE_CODER, PS_SIDE_VEDIT, PS_SIDE_TERM,
+    PS_SIDE_STORAGE, PS_SIDE_DISKMAP, PS_SIDE_DUPES, PS_SIDE_RULES, PS_SIDE_SEEDS,
     /* on for all from the start: a profile only turns them on again when the user asks for that */
     PS_EXT, PS_SIZES, PS_DOCS, PS_TAGS, PS_INSTANT, PS_STORAGE,
     /* an order and not a part: the strip that a repository shows first. 1: Git, 0: the storage graph */
     PS_GITFIRST,
+    /* a size and not a part: the width of the sidebar (SideSize, or SIDE_SIZES for a width of the user) */
+    PS_SIDE_SIZE,
     PS_COUNT
 } ProfileSetting;
 

@@ -70,3 +70,7 @@ same files as seeds. Only files with a link are in a packet. A packet has no pat
   `.cached_only` or skip files with `PLAT_ATTR_RECALL_ON_DATA_ACCESS`.
 - The helper ends when no seed and no job is left. `--count`, `--quit`, `--bring-back <path>` and `--bring-back-all` are for the
   setup program and for repairs.
+- `--bring-back-all` first stops the jobs that make seeds: shrink, shrink again, make again and plant. A job that waits ends at once. A job that
+  works ends safely, and its file stays complete or comes back. Only then does it read the list of seeds. So after exit code 0, no job from
+  before makes a seed. `--bring-back <path>` does the same for the jobs at the path and below it, and the other jobs continue. "Bring back
+  all seeds" in the window stops the jobs that came before it.

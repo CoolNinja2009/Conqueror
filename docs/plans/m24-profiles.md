@@ -79,6 +79,8 @@ in `src/ui_profiles.c` and increase `TABLE_VERSION`. The new value then comes on
 | Tools on Home (`home.tools`) | off | off | all but Everyday |
 | Recent files on Home (`home.recent`) | by look | by look | Everyday, Student or office |
 | Library in the sidebar (`side.library`) | on | off | Media fan |
+| Tools, Recent and Network in the sidebar (`side.*`) | on | off | See the table in `m28-ui-upgrade.md` |
+| Width of the sidebar (`side.size`, room for one) | medium | medium | Programmer, Student or office: wide. Creator, Gamer: narrow. Power user: extra wide |
 | Git timeline strip (`timeline.show`) | on | off | Programmer, Power user |
 | Git timeline first in a repository (`strip.git_first`, room for one) | on | off | Programmer: on. Power user: off |
 | Storage graph strip (`storage.show`) | on | on | Gamer, Power user |

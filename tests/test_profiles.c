@@ -1,6 +1,7 @@
 /* The profiles: the table, the rule for more than one profile, own values of the user, and the saved forms. */
 #include "test.h"
 #include "profiles.h"
+#include "sidebar.h"
 
 static void app_values(int now[PS_COUNT]) {
     for (int s = 0; s < PS_COUNT; s++) now[s] = profile_row((ProfileSetting)s)->app;
@@ -109,6 +110,32 @@ TEST(who_goes_first) {
             profile_home_order(PF_BIT(profile_order[i]) | PF_BIT(profile_order[k]), both);
             CHECK(a[0] == both[0] || a[0] == HB_QUICK);
         }
+}
+
+/* The sidebar: each profile has its own rows and its width, and a width that the user dragged stays. */
+TEST(sidebar) {
+    uint32_t seen[PF_COUNT];
+    for (int p = 0; p < PF_COUNT; p++) {
+        seen[p] = (uint32_t)profile_value(PF_BIT(p), PS_LIBRARY) << 31;
+        for (int s = PS_SIDE_RECENT; s <= PS_SIDE_SEEDS; s++) seen[p] |= (uint32_t)profile_value(PF_BIT(p), (ProfileSetting)s) << (s - PS_SIDE_RECENT);
+        CHECK(seen[p] != 0);
+        for (int o = 0; o < p; o++) CHECK(seen[o] != seen[p]);
+    }
+    for (int s = PS_SIDE_RECENT; s <= PS_SIDE_SEEDS; s++) CHECK(profile_value(0, (ProfileSetting)s) == 1);     /* no profile: all rows */
+    CHECK(profile_value(PF_BIT(PF_GAMER), PS_SIDE_GAMES) == 1 && profile_value(PF_BIT(PF_OFFICE), PS_SIDE_GAMES) == 0);
+    CHECK(profile_value(PF_BIT(PF_GAMER), PS_SIDE_SIZE) == SIDE_NARROW && profile_value(PF_BIT(PF_POWER), PS_SIDE_SIZE) == SIDE_EXTRA_WIDE);
+    CHECK(profile_value(PF_BIT(PF_GAMER) | PF_BIT(PF_PROGRAMMER), PS_SIDE_SIZE) == SIDE_WIDE);
+
+    int now[PS_COUNT];
+    ProfileMark marks[PS_COUNT] = { 0 };
+    app_values(now);
+    now[PS_SIDE_SIZE] = SIDE_SIZES;
+    ProfilePlan kept = apply(PF_BIT(PF_POWER), now, marks, false);
+    CHECK(kept.step[PS_SIDE_SIZE] == PSTEP_KEPT && now[PS_SIDE_SIZE] == SIDE_SIZES);
+    apply(PF_BIT(PF_POWER), now, marks, true);
+    CHECK(now[PS_SIDE_SIZE] == SIDE_EXTRA_WIDE);
+    apply(0, now, marks, false);
+    CHECK(now[PS_SIDE_SIZE] == SIDE_SIZES);                 /* without a profile, the dragged width is back */
 }
 
 /* The clicks in each order, with an apply after each click, end in the same settings. */
@@ -238,7 +265,7 @@ TEST(names) {
 
 TEST(marks) {
     ProfileMark m[PS_COUNT] = { 0 }, r[PS_COUNT];
-    char text[1024];
+    char text[4096];
     m[PS_CONTINUE] = (ProfileMark){ true, 1, 0 };
     m[PS_ICONS] = (ProfileMark){ true, 0, 2 };
     profile_marks_write(m, text, sizeof text);
@@ -249,7 +276,7 @@ TEST(marks) {
     profile_marks_read("x=1>0 home.repos home.games=1 home.tools=>1 side.library=1>0x icon_size=1>2", r);
     for (int s = 0; s < PS_COUNT; s++) CHECK(r[s].has == (s == PS_ICONS));
     for (int s = 0; s < PS_COUNT; s++) m[s] = (ProfileMark){ true, 10, 10 };
-    profile_marks_write(m, text, sizeof text);              /* the full record has space in 1,024 bytes */
+    profile_marks_write(m, text, sizeof text);              /* the full record has space in 4,096 bytes */
     profile_marks_read(text, r);
     for (int s = 0; s < PS_COUNT; s++) CHECK(r[s].has);
 }
@@ -273,6 +300,7 @@ int main(void) {
     RUN(each_profile);
     RUN(each_set);
     RUN(who_goes_first);
+    RUN(sidebar);
     RUN(order_of_clicks);
     RUN(own_values_stay);
     RUN(go_back);
