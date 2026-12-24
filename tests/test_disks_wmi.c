@@ -400,6 +400,7 @@ TEST(the_real_windows) {
     WdWmi w;
     WdErr e = { 0 };
     uint32_t code = 0;
+    char one_path[4000] = "";
     HRESULT com = CoInitializeEx(NULL, COINIT_MULTITHREADED);
     if (!wd_wmi_open(&w, &e)) printf("  no storage classes: %s\n", e.text);
     else {
@@ -408,6 +409,7 @@ TEST(the_real_windows) {
         printf("  %d disks, %d pools\n", d ? d->count : -1, p ? p->count : -1);
         if (d && d->count) {
             const JsonNode *one = d->child;
+            snprintf(one_path, sizeof one_path, "%s", json_get_str(one, "path") ? json_get_str(one, "path") : "");
             CHECK(json_get_str(one, "path") && json_get_num(one, "Size", 0) > 0 && json_get(one, "CanPool")->type != JSON_NULL && json_get(one, "OperationalStatus")->type == JSON_ARRAY);
         }
         bool same = !in || !in->count || !p || !p->count;      /* a reference and a path are equal texts */
@@ -418,6 +420,41 @@ TEST(the_real_windows) {
         JsonNode *none = w.rows(&w, "MSFT_NoSuchClass", "A", &code);
         CHECK(!none && code);
         json_free(none);
+        /* each method of the two files has these names and types in the real Windows. Nothing is called */
+        static const struct { const char *cls, *method, *args; } fits[] = {
+            { "MSFT_StoragePool", "GetSupportedSize", "{\"ResiliencySettingName\":\"Mirror\"}" },
+            { "MSFT_StoragePool", "CreateVirtualDisk", "{\"FriendlyName\":\"A\",\"ResiliencySettingName\":\"Mirror\",\"ProvisioningType\":2,\"Size\":107374182400,\"RunAsJob\":false}" },
+            { "MSFT_StoragePool", "CreateVirtualDisk", "{\"FriendlyName\":\"A\",\"ResiliencySettingName\":\"Mirror\",\"ProvisioningType\":2,\"UseMaximumSize\":true,\"RunAsJob\":false}" },
+            { "MSFT_StoragePool", "DeleteObject", "{\"RunAsJob\":false}" },
+            { "MSFT_VirtualDisk", "DeleteObject", "{\"RunAsJob\":false}" },
+            { "MSFT_VirtualDisk", "Repair", "{\"RunAsJob\":true}" },
+            { "MSFT_PhysicalDisk", "SetUsage", "{\"Usage\":4}" },
+            { "MSFT_iSCSITargetPortal", "New", "{\"TargetPortalAddress\":\"nas.local\",\"TargetPortalPortNumber\":3260}" },
+            { "MSFT_iSCSITargetPortal", "Update", "{\"TargetPortalAddress\":\"nas.local\",\"TargetPortalPortNumber\":3260}" },
+            { "MSFT_iSCSITargetPortal", "Remove", "{\"TargetPortalAddress\":\"nas.local\",\"TargetPortalPortNumber\":3260}" },
+            { "MSFT_iSCSITarget", "Connect", "{\"NodeAddress\":\"iqn.a\",\"TargetPortalAddress\":\"nas.local\",\"TargetPortalPortNumber\":3260,\"IsPersistent\":true,\"AuthenticationType\":\"ONEWAYCHAP\",\"ChapUsername\":\"u\",\"ChapSecret\":\"123456789012\"}" },
+            { "MSFT_iSCSITarget", "Disconnect", "{}" },
+            { "MSFT_iSCSISession", "Unregister", "{}" },
+        };
+        for (size_t i = 0; i < sizeof fits / sizeof *fits; i++) {
+            uint32_t r = wd_wmi_fits(&w, fits[i].cls, fits[i].method, fits[i].args);
+            if (r) printf("  %s.%s: 0x%08x\n", fits[i].cls, fits[i].method, r);
+            CHECK(!r);
+        }
+        CHECK(wd_wmi_fits(&w, "MSFT_PhysicalDisk", "SetUsage", "{\"Usage\":\"4\"}") && wd_wmi_fits(&w, "MSFT_PhysicalDisk", "SetUsage", "{\"Other\":4}"));
+        if (one_path[0]) {                                    /* a list of disks goes as objects */
+            char t[9000];
+            WdBuf q = { 0 };
+            wd_str(&q, one_path, 4000);
+            static const char *const with[][2] = { { "MSFT_StorageSubSystem", "CreateStoragePool" }, { "MSFT_StoragePool", "AddPhysicalDisk" }, { "MSFT_StoragePool", "RemovePhysicalDisk" } };
+            for (int i = 0; i < 3; i++) {
+                snprintf(t, sizeof t, "{%s\"PhysicalDisks\":[%s]%s,\"RunAsJob\":false}", i ? "" : "\"FriendlyName\":\"A\",", q.s, i == 1 ? ",\"Usage\":1" : "");
+                uint32_t r = wd_wmi_fits(&w, with[i][0], with[i][1], t);
+                if (r) printf("  %s: 0x%08x\n", with[i][1], r);
+                CHECK(!r);
+            }
+            wd_buf_free(&q);
+        }
         WdPool pl = { .what = WD_POOL_LIST };                 /* all properties of the list are in the real classes */
         WdNet nl = { .what = WD_NET_LIST };
         WdBuf b = { 0 }, c = { 0 };

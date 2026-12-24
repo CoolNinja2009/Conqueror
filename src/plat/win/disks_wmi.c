@@ -171,15 +171,14 @@ static HRESULT value_of(Wmi *w, const JsonNode *v, CIMTYPE type, VARIANT *x) {
     return WBEM_E_TYPE_MISMATCH;
 }
 
-static uint32_t wmi_call(WdWmi *self, const char *path, const char *method, const char *args, JsonNode **out) {
-    Wmi *w = self->self;
-    IWbemClassObject *cls = NULL, *shape = NULL, *in = NULL, *back = NULL;
+/* The values of a method as Windows wants them. It calls nothing. The caller releases *out. */
+static HRESULT fill(Wmi *w, const char *path, const char *method, const char *args, IWbemClassObject **out) {
+    IWbemClassObject *cls = NULL, *shape = NULL, *in = NULL;
     char name[64];
     snprintf(name, sizeof name, "%.*s", (int)strcspn(path, ".="), path);
-    BSTR kind = bstr_of(name), place = bstr_of(path), m = bstr_of(method);
+    BSTR kind = bstr_of(name), m = bstr_of(method);
     JsonNode *a = json_parse(args, strlen(args));
-    if (out) *out = NULL;
-    HRESULT r = kind && place && m && a ? IWbemServices_GetObject(w->s, kind, 0, NULL, &cls, NULL) : E_OUTOFMEMORY;
+    HRESULT r = kind && m && a ? IWbemServices_GetObject(w->s, kind, 0, NULL, &cls, NULL) : E_OUTOFMEMORY;
     if (SUCCEEDED(r)) r = IWbemClassObject_GetMethod(cls, m, 0, &shape, NULL);
     if (SUCCEEDED(r) && shape) r = IWbemClassObject_SpawnInstance(shape, 0, &in);
     for (const JsonNode *v = a ? a->child : NULL; SUCCEEDED(r) && v; v = v->next) {
@@ -193,7 +192,29 @@ static uint32_t wmi_call(WdWmi *self, const char *path, const char *method, cons
         if (x.vt == VT_BSTR) { bstr_wipe(x.bstrVal); x.vt = VT_EMPTY; }
         VariantClear(&x);
         SysFreeString(key);
+        if (v->type == JSON_STRING && v->string) SecureZeroMemory((void *)v->string, strlen(v->string));      /* it can be a password */
     }
+    json_free(a);
+    if (shape) IWbemClassObject_Release(shape);
+    if (cls) IWbemClassObject_Release(cls);
+    SysFreeString(kind);
+    SysFreeString(m);
+    *out = in;
+    return r;
+}
+uint32_t wd_wmi_fits(WdWmi *self, const char *path, const char *method, const char *args) {
+    IWbemClassObject *in = NULL;
+    HRESULT r = fill(self->self, path, method, args, &in);
+    if (in) IWbemClassObject_Release(in);
+    return FAILED(r) ? (uint32_t)r : 0;
+}
+
+static uint32_t wmi_call(WdWmi *self, const char *path, const char *method, const char *args, JsonNode **out) {
+    Wmi *w = self->self;
+    IWbemClassObject *in = NULL, *back = NULL;
+    BSTR place = bstr_of(path), m = bstr_of(method);
+    if (out) *out = NULL;
+    HRESULT r = place && m ? fill(w, path, method, args, &in) : E_OUTOFMEMORY;
     if (SUCCEEDED(r)) r = IWbemServices_ExecMethod(w->s, place, m, 0, NULL, in, &back, NULL);
     uint32_t result = (uint32_t)r;
     if (SUCCEEDED(r)) {
@@ -214,12 +235,8 @@ static uint32_t wmi_call(WdWmi *self, const char *path, const char *method, cons
         wd_put(&b, "}");
         *out = tree_of(&b);
     }
-    json_free(a);
     if (back) IWbemClassObject_Release(back);
     if (in) IWbemClassObject_Release(in);
-    if (shape) IWbemClassObject_Release(shape);
-    if (cls) IWbemClassObject_Release(cls);
-    SysFreeString(kind);
     SysFreeString(place);
     SysFreeString(m);
     return result;

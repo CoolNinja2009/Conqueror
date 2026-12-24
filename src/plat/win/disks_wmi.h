@@ -20,6 +20,7 @@ struct WdWmi {
     uint32_t (*service)(WdWmi *w, int want);
 };
 bool wd_wmi_open(WdWmi *w, WdErr *e);
+uint32_t wd_wmi_fits(WdWmi *w, const char *path, const char *method, const char *args);      /* 0: Windows has this method and these values. It calls nothing */
 bool wd_wmi_same(const char *a, const char *b);            /* two paths name one object */
 bool wd_wmi_linked(const JsonNode *links, const char *key, const JsonNode *objects);      /* each link has its object, so no link is lost in silence */
 void wd_wmi_close(WdWmi *w);
