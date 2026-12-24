@@ -179,7 +179,7 @@ purpose) in message 3. After the handshake, each message is one Noise transport 
 | 2 | A quick send |
 | 3 | File requests on the shares of the responder |
 | 4 | A guest code (SPAKE2), then file requests |
-| 5 | One `Clip`, `Progress` or `Command` message, and its answer (`Done` or `Error`) |
+| 5 | One `Clip`, `Progress`, `Command` or `Notice` message, and its answer (`Done` or `Error`) |
 | 6 | Only the handshake: a computer added by address |
 
 Session messages use the encoding of the pipe protocol (little-endian, strings with a `u32` length):
@@ -206,6 +206,7 @@ Session messages use the encoding of the pipe protocol (little-endian, strings w
 | 18 | `Clip` | text string (at most 60,000 bytes) |
 | 19 | `Progress` | key string, position `u64`, duration `u64`, time `u64` |
 | 20 | `Command` | command line string |
+| 21 | `Notice` | text string (at most 500 bytes, see "Notices") |
 
 ### Pairing
 

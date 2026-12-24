@@ -372,3 +372,19 @@ Tile in "Look": `Files`, `Also from Linux and Mac drives`. A partition without a
 
 - `Conqueror can't read this file system. It reads NTFS, FAT, exFAT, ext4, XFS, Btrfs, HFS+ and APFS, but not encrypted drives and not drives over several disks.`
 - `Choose a folder on another disk.`
+
+## Messages on a paired device
+
+The switch is in the sheet of a paired computer (`src/ui_net.c`). It is off until the user turns it on, and both
+computers must turn it on.
+
+| Where | Text |
+| --- | --- |
+| Switch | `Messages about finished backups and disk jobs` |
+| Message on the other computer | `{computer}: {message}` |
+| Backup | `Backup "{name}" is done` · `Backup "{name}" isn't complete` · `Backup "{name}" didn't finish` |
+| Clone | `The clone is done` · `The clone isn't complete` · `The clone didn't finish` |
+| Restore | `The restore is done` · `The restore isn't complete` · `The restore didn't finish` |
+| Erase | `The erase is done` · `The erase isn't complete` · `The erase didn't finish` |
+
+A message has the name of a backup job and no other detail of the job: no path, serial number or error.
