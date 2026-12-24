@@ -9,6 +9,11 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-24, claude, Work without the PC
+- Changed: `tools/cloud/`, `.github/workflows/build.yml`, `docs/notes/cloud.md` and the map in `CLAUDE.md`. The branch `cloud-deps` has the 20 pinned archives of the Linux build.
+- Checked: `deps.py` downloaded each archive and compared its hash. A Windows configure took all its shared archives from the folder through `deps.cmake`.
+- Open: the first run of the workflow, and the first cloud session.
+
 ## 2026-12-24, claude, Milestone 29: the fast copy engine and the transfer details (branch `fast-copy`)
 - Owner: make copies to hard disks and SSDs faster, in C, and show all details of a copy after a click on its progress bar. Then install it and test it in the window and in the VM.
 - Changed: `src/fastcopy.c` copies new files on local drives with `CopyFile2` on up to 4 threads, and `ops.c` gives all other items to the shell.

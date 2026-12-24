@@ -1,0 +1,62 @@
+# Builds and tests Conqueror for Windows and Linux without the computer of the owner. The guide is docs/notes/cloud.md.
+# It runs for a pull request that changes code, and by hand (Actions > Build > Run workflow). It does not run for each push:
+# the repository is private, and one minute on Windows counts as two minutes of the monthly quota.
+name: Build
+on:
+  workflow_dispatch:
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**', 'promo/**']
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-2022        # Visual Studio 2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: Conqueror
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: Conqueror }
+      - uses: actions/checkout@v4
+        with: { repository: CoolNinja2009/Bare, path: Bare }
+      - uses: actions/checkout@v4
+        with: { repository: CoolNinja2009/ravager, path: Ravager }
+      - name: Rust
+        run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
+      - uses: actions/setup-go@v5
+        with: { go-version-file: Ravager/go.mod, cache-dependency-path: Ravager/go.sum }
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCONQUEROR_REMOTE_AUDIT=OFF
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+      - name: Upload the programs
+        uses: actions/upload-artifact@v4
+        with: { name: Conqueror-windows, path: Conqueror/build/bin/Release, retention-days: 7 }
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure --timeout 300 -j 2
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: Conqueror
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: Conqueror }
+      - name: Prepare (the same script as in a cloud session)
+        run: bash tools/cloud/setup.sh
+      - name: Build
+        run: ninja -C build-cloud
+      - name: Picture of the window
+        run: bash tools/cloud/capture.sh "$RUNNER_TEMP/window.png"
+      - name: Upload the picture
+        uses: actions/upload-artifact@v4
+        with: { name: window-linux, path: '${{ runner.temp }}/window.png', retention-days: 7 }
+      - name: Test
+        if: ${{ !cancelled() }}
+        run: ctest --test-dir build-cloud --output-on-failure --timeout 300 -j 4

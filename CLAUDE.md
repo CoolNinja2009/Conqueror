@@ -175,6 +175,8 @@ ctest --test-dir build-msvc -C Release
 - On Linux: `cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release`, `ninja -C build-linux`, `ctest --test-dir build-linux`. Packages:
   `packaging/linux/all.sh`. See the Linux section of README.md.
 - On macOS, see README.md for the universal build, the tests and the `mac_dmg` target.
+- In a cloud session (`CLAUDE_CODE_REMOTE=true`): run `bash tools/cloud/setup.sh` first, then `ninja -C build-cloud` in the background. Only the
+  workflow `Build` compiles the Windows code, so open a pull request for it. See `docs/notes/cloud.md`.
 - Use a separate build folder for each task (for example `build-m14-git`). Many build folders already exist.
 - The headless tests are `tests/test_<name>.c`. To add a test, add `<name>` to the `foreach` list near
   line 491 of `CMakeLists.txt`. The remote, video editor, visualiser and cover tests are in `cmake/*.cmake`.
@@ -573,6 +575,14 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 | `tests/test_mac_files.c`, `tests/apfs.sh` | POSIX fixtures and two temporary APFS images |
 | `tests/test_mac_browser.m`, `tests/mac_helpers.sh` | Navigation, commands, search, change events, copies, mpv test server and archive checks |
 | `tools/mac_helpers.sh`, `tools/mac_package.sh` | Universal helpers, licenses, code signatures, optional notarization and DMG checks |
+
+### Work without the PC
+
+| File | Job |
+|---|---|
+| `tools/cloud/setup.sh`, `tools/cloud/capture.sh` | Prepares a cloud session (packages, Bare, Ravager, archives, `build-cloud`), and a picture of the window without a screen |
+| `tools/cloud/deps.cmake`, `tools/cloud/deps.py` | Gives CMake the pinned archives of the branch `cloud-deps`, by their hash, and downloads them for that branch |
+| `.github/workflows/build.yml` | Builds and tests Windows and Linux for a pull request or by hand, with the Windows programs as a download |
 
 ## Where the documents are
 
