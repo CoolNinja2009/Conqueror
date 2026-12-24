@@ -1,6 +1,7 @@
 # The root file system of the rescue stick: Debian trixie with the signed Debian kernel, and Conqueror from its .deb.
 # build.sh makes this image and then exports it into a squashfs. It does not run as a container.
-FROM docker.io/library/debian:trixie-slim
+ARG BASE=docker.io/library/debian:trixie-slim
+FROM ${BASE}
 ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
 RUN sed -i 's/^Components: main.*/Components: main non-free-firmware/' /etc/apt/sources.list.d/debian.sources
 # initramfs-tools makes the initramfs one time, at the end

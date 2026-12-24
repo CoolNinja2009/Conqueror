@@ -18,6 +18,9 @@ The image and its SHA-256 are in the work folder, with `conqueror-rescue-x86_64.
 puts in the parent folder: `deps`, `downloads`, `tools` (Rust and ravager), `cargo-home` and `Ravager`. Set `CQR_DEB_MOUNTS` to add `-v`
 options of podman when a folder is in a different place. The package needs the glibc of Debian 13, so it is only for the stick.
 
+`CQR_BASE` names another base image of Debian 13, for example the one of `make-base.sh`, which takes all files from the Arch and
+Debian servers. `CQR_SMALL=1` removes the root image early when the free space is small.
+
 `PODMAN` can name a command with options, for example other storage folders.
 
 ## Write the stick

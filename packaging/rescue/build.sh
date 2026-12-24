@@ -14,7 +14,7 @@ cp -r "$here/Containerfile.root" "$here/Containerfile.tools" "$here/rootfs" "$wo
 cp "$deb" "$work/context/conqueror.deb"
 # Builds without -t and tags after: "build -t" of an image that is in the cache copies it through /var/tmp.
 image() {
-    $PODMAN build --iidfile "$work/iid" -f "$work/context/$2" "$work/context"
+    $PODMAN build ${CQR_BASE:+--build-arg BASE="$CQR_BASE"} --iidfile "$work/iid" -f "$work/context/$2" "$work/context"
     $PODMAN tag "$(cat "$work/iid")" "$1"
 }
 image conqueror-rescue-tools Containerfile.tools
@@ -29,6 +29,8 @@ echo "== kernel and initramfs"
 $PODMAN export conqueror-rescue-export | tools sh -c 'mkdir /tmp/r && cd /tmp/r && tar -x --wildcards "boot/vmlinuz-*" "boot/initrd.img-*" usr/share/conqueror-rescue/packages.tsv &&
     cp boot/vmlinuz-* /out/vmlinuz && cp boot/initrd.img-* /out/initrd.img && cp usr/share/conqueror-rescue/packages.tsv /out/'
 $PODMAN rm conqueror-rescue-export > /dev/null
+# CQR_SMALL: little free space, so the root image goes before the disk image is made
+[ -z "$CQR_SMALL" ] || $PODMAN rmi -f conqueror-rescue-root > /dev/null
 echo "== disk image"
 tools sh /rescue/make-image.sh "$commit"
 mv "$work/out/conqueror-rescue-x86_64.img" "$img"
