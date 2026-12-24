@@ -33,6 +33,7 @@ mod mkext4;
 mod mkfat;
 mod exfat_sector;
 pub mod newpc;
+pub mod newpc_logs;
 pub mod pc_start;
 mod start_entries;
 mod win_start;

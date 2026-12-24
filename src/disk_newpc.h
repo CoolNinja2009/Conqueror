@@ -15,6 +15,7 @@ typedef struct NewPcAsk {
     int part; uint64_t start;    /* its partition */
     char drivers[1024];          /* a folder with drivers, "": none */
     char undo[2300];             /* the new file for the copy of the old registry */
+    bool restore;                /* take back: the files of `undo` go back */
 } NewPcAsk;
 
 bool newpc_wrong(const NewPcAsk *a, char *why, size_t cap);

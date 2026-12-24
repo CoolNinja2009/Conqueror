@@ -269,6 +269,7 @@ bool wd_same_disk(const DiskList *l, const WdDiskRef *ref, const DiskInfo **info
 bool wd_can(DiskWhyNot why, WdErr *e);
 bool wd_no_twin(const DiskList *l, const DiskInfo *mine, WdErr *e);
 bool wd_no_journal(const WdId *id, WdErr *e);
+const wchar_t *wd_job_folder(void);           /* the folder of the journal; only administrators write there */
 const WdErr *wd_store_error(void);            /* why the folder of the journal can't be used, or NULL */
 void *wd_job_lock(WdErr *e);                  /* the one job on this PC. INVALID_HANDLE_VALUE: *e says why */
 bool wd_battery_low(int *percent);

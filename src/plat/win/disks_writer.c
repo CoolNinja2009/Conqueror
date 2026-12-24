@@ -17,6 +17,7 @@
 #include "../plat_proc.h"
 #include "../plat_safety.h"
 #include "../plat_sync.h"
+#include "../plat_text.h"
 #include "../plat_time.h"
 #include "disks_engine.h"
 
@@ -423,11 +424,11 @@ static bool entry_change(const JsonNode *c) {
 /* `newpc` (disk/src/write/newpc.rs): files of the Windows on one partition change, and no sector is written. The program refuses the disk of
  * the running system too. 1: good. -1: *e. */
 static int parse_newpc(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
-    static const char *const names[] = { "op", "targets", "number", "start", "drivers", "undo" };
+    static const char *const names[] = { "op", "targets", "number", "start", "drivers", "undo", "restore" };
     const char *undo = json_get_str(a, "undo"), *drivers = json_get_str(a, "drivers");
     const JsonNode *t = json_get(a, "targets");
     p->image = p->change = p->one_part = p->start_files = true;      /* files only: no volume is released */
-    if (!only(a, names, 6, e)) return -1;
+    if (!only(a, names, 7, e)) return -1;
     if (!t || t->type != JSON_ARRAY || t->count != 1) { wd_fail(e, "protocol", "The request has no targets, or too many."); return -1; }
     if (!ref_ok(t->child, &p->target_ref[p->n++], e) || !place(a, p, e)) return -1;
     if (!full_path(undo)) { wd_fail(e, "protocol", "The file for the old values needs a full path."); return -1; }
@@ -435,6 +436,12 @@ static int parse_newpc(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
     wd_put(rest, ",\"number\":%u,\"start\":%llu,\"undo\":", p->places[0].number, (unsigned long long)p->places[0].start);
     wd_str(rest, undo, 32768);
     if (drivers) { wd_put(rest, ",\"drivers\":"); wd_str(rest, drivers, 4096); }
+    const JsonNode *restore = json_get(a, "restore");
+    if (restore && restore->type == JSON_TRUE) wd_put(rest, ",\"restore\":true");
+    /* the program replays the logs of a registry on a copy in the job folder, where only administrators write */
+    char work[4096];
+    int len = plat_utf16_to_utf8(wd_job_folder(), -1, work, sizeof work - 1);
+    if (len > 0) { work[len] = 0; wd_put(rest, ",\"work\":"); wd_str(rest, work, 4096); }
     return 1;
 }
 
