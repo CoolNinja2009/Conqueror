@@ -11,6 +11,7 @@ wait_window() {
 }
 delay=3
 systemd-detect-virt -q && delay=30      # a virtual machine without hardware graphics draws slowly
+rescue-drivers
 while :; do
     wait_window &
     /usr/lib/conqueror/Conqueror --disks > /tmp/conqueror.log 2>&1

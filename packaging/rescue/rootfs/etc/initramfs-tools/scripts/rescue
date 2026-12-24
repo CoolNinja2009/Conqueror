@@ -1,10 +1,18 @@
 # The root file system of the rescue stick (boot=rescue). It opens only the partition that cqr.part names, and it opens it read-only.
 # It does not look at other disks: a mount of an internal disk can write to it, even a read-only mount of ext4.
+# The system on the disk of the PC (disk/src/write/rescue_menu.rs): cqr.host names the NTFS partition of Windows and cqr.dir the folder
+# on it. The script makes the block device read-only before the mount, so no driver can write to it.
 mountroot() {
-    part= toram=auto
+    part= host= dir= toram=auto
     for o in $(cat /proc/cmdline); do
-        case $o in cqr.part=*) part=${o#cqr.part=} ;; cqr.toram=*) toram=${o#cqr.toram=} ;; esac
+        case $o in cqr.part=*) part=${o#cqr.part=} ;; cqr.host=*) host=${o#cqr.host=} ;; cqr.dir=*) dir=${o#cqr.dir=} ;; cqr.toram=*) toram=${o#cqr.toram=} ;; esac
     done
+    if [ -n "$host" ]; then
+        part=$host
+        case $dir in /*) ;; *) panic "cqr.dir is missing on the kernel command line." ;; esac
+    else
+        dir=
+    fi
     [ -n "$part" ] || panic "cqr.part is missing on the kernel command line."
     for m in loop squashfs overlay vfat nls_cp437 nls_ascii; do modprobe -q "$m"; done
     dev=/dev/disk/by-partuuid/$part
@@ -12,8 +20,16 @@ mountroot() {
     while [ ! -b "$dev" ] && [ $n -lt 60 ]; do udevadm settle; sleep 1; n=$((n + 1)); done
     [ -b "$dev" ] || panic "The rescue stick did not appear: partition $part."
     mkdir -p /run/live/medium /run/live/rootfs /run/live/rw
-    mount -t vfat -o ro "$dev" /run/live/medium || panic "Cannot read the rescue stick."
-    sq=/run/live/medium/live/filesystem.squashfs
+    if [ -n "$host" ]; then
+        blockdev --setro "$dev" || panic "Cannot protect the Windows drive."
+        # ntfs3 of the kernel, or ntfs-3g. Neither one replays the journal of a read-only mount.
+        modprobe -q ntfs3
+        mount -t ntfs3 -o ro "$dev" /run/live/medium 2> /dev/null || ntfs-3g -o ro "$dev" /run/live/medium || panic "Cannot read the Windows drive. Is BitLocker on?"
+    else
+        mount -t vfat -o ro "$dev" /run/live/medium || panic "Cannot read the rescue stick."
+    fi
+    sq=/run/live/medium$dir/live/filesystem.squashfs
+    [ -f "$sq" ] || panic "The rescue system is not there: $dir/live/filesystem.squashfs"
     size=$(($(stat -c %s "$sq") / 1024))     # stat and "mount -o loop" are from busybox
     mem=0
     while read -r key value unit; do [ "$key" = MemTotal: ] && mem=$value; done < /proc/meminfo
@@ -31,7 +47,11 @@ mountroot() {
         fi
     fi
     mount -t squashfs -o loop,ro "$sq" /run/live/rootfs || panic "Cannot mount the system image."
-    case $sq in /run/live/ram/*) umount /run/live/medium ;; esac
+    case $sq in
+        /run/live/ram/*)
+            # the Windows drive is free again, so the user can restore it
+            if umount /run/live/medium && [ -n "$host" ]; then blockdev --setrw "$dev"; fi ;;
+    esac
     mount -t tmpfs -o size=75%,mode=755 tmpfs /run/live/rw
     mkdir -p /run/live/rw/upper /run/live/rw/work
     mount -t overlay -o lowerdir=/run/live/rootfs,upperdir=/run/live/rw/upper,workdir=/run/live/rw/work overlay "${rootmnt}" || panic "Cannot make the root file system."

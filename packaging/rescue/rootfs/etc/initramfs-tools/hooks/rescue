@@ -1,0 +1,8 @@
+#!/bin/sh
+# The programs that scripts/rescue needs to read the rescue system from an NTFS partition.
+[ "$1" = prereqs ] && exit 0
+. /usr/share/initramfs-tools/hook-functions
+copy_exec /usr/sbin/blockdev /sbin
+[ -x /usr/bin/ntfs-3g ] && copy_exec /usr/bin/ntfs-3g /sbin
+[ -x /bin/ntfs-3g ] && [ ! -x /usr/bin/ntfs-3g ] && copy_exec /bin/ntfs-3g /sbin
+manual_add_modules ntfs3 fuse
