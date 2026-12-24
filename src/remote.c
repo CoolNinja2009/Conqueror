@@ -28,7 +28,7 @@ enum {
     K_NET_RECOVERY = 46, K_NET_RESTORE = 47, K_NET_RESET = 48, K_NET_WATCH = 50, K_NET_PAIR = 51,
     K_NET_PAIR_ANSWER = 52, K_NET_SEND = 53, K_NET_OFFER_ANSWER = 54, K_NET_FORGET = 55, K_NET_TRANSFER_CANCEL = 56,
     K_NET_SHARES = 57, K_NET_SHARE_SET = 58, K_NET_SHARE_ALLOW = 59, K_NET_GUEST_CODE = 60, K_NET_GUEST_JOIN = 61,
-    K_NET_SYNC_SET = 62, K_NET_PROGRESS_PUT = 63, K_NET_COMMAND = 64, K_NET_STREAM = 65, K_NET_ADD_ADDRESS = 66,
+    K_NET_SYNC_SET = 62, K_NET_PROGRESS_PUT = 63, K_NET_COMMAND = 64, K_NET_NOTICE = 68, K_NET_STREAM = 65, K_NET_ADD_ADDRESS = 66,
     K_NET_LOCALSEND = 67,
     K_DL_ADD = 70, K_DL_WATCH = 71, K_DL_CTRL = 72, K_DL_DETAIL = 73, K_DL_SET = 74, K_DL_CHOOSE = 75,
     R_HELLO_OK = 101, R_OK = 102, R_ERROR = 103, R_OPENED = 104, R_ENTRIES = 105, R_DATA = 106, R_STAT_OK = 107,
@@ -1149,6 +1149,13 @@ int remote_net_command(const char *device, const char *line, RemoteError *err) {
     begin(&b, K_NET_COMMAND, 0);
     put_str(&b, device);
     put_str(&b, line);
+    return net_call(&b, NULL, NULL, 0, err);
+}
+
+int remote_net_notice(const char *text, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_NET_NOTICE, 0);
+    put_str(&b, text);
     return net_call(&b, NULL, NULL, 0, err);
 }
 

@@ -32,6 +32,9 @@ bool ui_net_join(const char *peer, const char *code);
 bool ui_net_add_address(const char *address);
 /* :on NAME COMMAND, or "COMMAND @NAME": sends a command line to a paired computer. */
 bool ui_net_command(const char *peer, const char *line);
+/* A backup or disk job ended: the message goes to each paired computer with the switch of messages on. It does nothing
+ * when the network is locked or no computer has the switch on. It does not block. */
+void ui_net_notice(const char *text);
 /* Playback of a video starts (ui_ops.c): watch progress from a peer that is newer than the progress here is taken
  * first, and the progress of this video goes to the peers with progress sync on. */
 struct WatchKey;

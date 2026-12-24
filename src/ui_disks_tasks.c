@@ -18,6 +18,7 @@
 #include "disk_tasks.h"
 #include "ui_commands.h"
 #include "ui_disks_sample.h"
+#include "ui_net.h"
 #include "util.h"
 #include "words.h"
 #include "plat/plat_file.h"
@@ -179,6 +180,11 @@ static void post_start(const DiskTask *t) {
     if (!p->thread) { free(p->json); free(p); return; }
     T.post = p;
 }
+/* The same end, for the paired computers: only the name of the job and its result. */
+static void notice_send(const DiskTask *t) {
+    char text[TASK_NOTICE_MAX + 1];
+    if (!dk_sample() && task_notice_text(NOTICE_BACKUP, t->name, t->result, text, sizeof text)) ui_net_notice(text);
+}
 /* What the user confirmed: the size and the time of the program. Another program at the same path does not start. */
 static bool program_mark(const char *path, char *out, size_t cap) {
     wchar_t *w = w_dup_u8(path);
@@ -221,6 +227,7 @@ static void run_over(void) {
         if (R.phase != R_CHECK) {
             if (good) program_start(t);
             post_start(t);
+            notice_send(t);
         }
         if (!(ui_disks_shown() && dk_page_now() == DK_BACKUP)) { app_toast("%s: %s", t->name, t->note); show_button(); }
         if (off && good && t->off) { T.off_at = bare_time() + 60; ui_cmd(UC_DISKS_BACKUPS, active_tab()); }
