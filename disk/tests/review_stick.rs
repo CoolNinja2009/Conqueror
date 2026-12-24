@@ -42,6 +42,15 @@ fn a_grub_that_costs_time() {
     assert!(from.elapsed() < Duration::from_secs(2), "{:?}", from.elapsed());
 }
 
+/// A description with many images that have no end: each one was searched up to the end of the text.
+#[test]
+fn a_description_that_costs_time() {
+    let text = "<IMAGE ".repeat(100_000);
+    let from = Instant::now();
+    assert!(conqueror_disk::media::wim::editions(&text).is_empty());
+    assert!(from.elapsed() < Duration::from_secs(2), "{:?}", from.elapsed());
+}
+
 /// The sum of the place and this number has more than 64 bits, and it looked small.
 #[test]
 fn a_space_for_changes_that_no_disk_has() {

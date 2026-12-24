@@ -234,10 +234,7 @@ fn arch_of(text: &str) -> &'static str {
 /// What the description in a WIM file says: (name, version, system).
 fn windows_facts(xml: &str) -> (String, String, String) {
     let mut names = Vec::new();
-    let mut rest = xml;
-    while let Some(at) = rest.find("<IMAGE ").filter(|_| names.len() < 64) {
-        rest = &rest[at + 7..];
-        let own = &rest[..rest.find("</IMAGE>").unwrap_or(rest.len())];
+    for own in wim::images(xml) {
         if let Some(n) = wim::element(own, "DISPLAYNAME").or_else(|| wim::element(own, "NAME")) {
             names.push(n.split_whitespace().collect::<Vec<_>>());
         }
