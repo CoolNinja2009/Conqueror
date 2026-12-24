@@ -490,3 +490,24 @@ async fn a_bad_image_is_refused() {
         }
     }
 }
+
+// ---- the requests of the app ---------------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn the_app_can_start_only_on_a_private_network_of_this_pc() {
+    let ad = |ip: [u8; 4], bits: u32, private| Adapter { ip: ip.into(), mask: (u32::MAX << (32 - bits)).into(), name: "n".into(), private };
+    assert!(usable(&ad([192, 168, 1, 5], 24, true)) && usable(&ad([10, 0, 0, 2], 8, true)) && usable(&ad([169, 254, 3, 3], 16, true)));
+    assert!(!usable(&ad([192, 168, 1, 5], 24, false)), "a public network");
+    assert!(!usable(&ad([8, 8, 8, 8], 24, true)), "an address of the Internet");
+    assert!(!usable(&ad([10, 0, 0, 2], 4, true)), "a subnet that is too large");
+    let slot = Slot::default();
+    // The list reads the adapters of this PC and sends nothing.
+    assert!(request(&slot, OP_ADAPTERS, "", "", "").await.is_ok());
+    for ip in ["127.0.0.1", "8.8.8.8", "0.0.0.0", "203.0.113.9", "x"] {
+        assert_eq!(request(&slot, OP_START, ip, "a.img", "").await.unwrap_err(), "Choose a private network of this PC.", "{ip}");
+    }
+    assert_eq!(request(&slot, OP_STATUS, "", "", "").await.unwrap(), "off\n");
+    assert_eq!(request(&slot, OP_CODE, "123456", "", "").await.unwrap_err(), "The server is off.");
+    assert_eq!(request(&slot, OP_STOP, "", "", "").await.unwrap(), "off\n");
+    assert!(request(&slot, 99, "", "", "").await.is_err());
+}
