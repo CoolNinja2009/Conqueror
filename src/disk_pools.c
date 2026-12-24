@@ -497,7 +497,7 @@ void pool_ask_text(const PoolAsk *a, char *out, size_t cap) {
     if (i->size) disk_size_text(i->size, old, sizeof old);
     out[0] = 0;
     switch (a->what) {
-    case POOL_NEW_RAID: snprintf(out, cap, "%s becomes a RAID %d of %d disks%s%s. You can use it at once, while the disks copy in the background.", a->name, a->level, a->n, a->fs[0] ? " with " : "", a->fs); break;
+    case POOL_NEW_RAID: snprintf(out, cap, "%s becomes a RAID %d of %d disks%s%s.%s", a->name, a->level, a->n, a->fs[0] ? " with " : "", a->fs, a->level ? " You can use it at once, while the disks copy in the background." : ""); break;
     case POOL_ADD_DISK: snprintf(out, cap, i->degraded ? "%s gets a new disk, and the RAID copies its data to it." : "%s gets one more disk. It waits until another disk fails.", t); break;
     case POOL_FAIL: snprintf(out, cap, "%s stops the use of /dev/%s. Then the RAID has one copy less until you add a disk.", t, i->m[a->member].dev); break;
     case POOL_TAKE: snprintf(out, cap, "/dev/%s goes out of %s. Then you can disconnect it.", i->m[a->member].dev, t); break;
@@ -543,7 +543,7 @@ void pool_end_text(const PoolAsk *a, const JsonNode *done, char *out, size_t cap
     const PoolItem *i = &a->item;
     const char *saved = json_get_str(done, "saved");
     switch (a->what) {
-    case POOL_NEW_RAID: snprintf(out, cap, "The RAID %s is ready. You find it as a disk in the list.", a->name); break;
+    case POOL_NEW_RAID: snprintf(out, cap, a->fs[0] ? "The RAID %s is ready. Select it in the list to open it in a folder." : "The RAID %s is ready. It has no file system yet.", a->name); break;
     case POOL_ADD_DISK: snprintf(out, cap, "The disk is in the RAID."); break;
     case POOL_FAIL: snprintf(out, cap, "The RAID doesn't use this disk anymore. Remove it next."); break;
     case POOL_TAKE: snprintf(out, cap, "The disk is out of the RAID."); break;
@@ -578,6 +578,7 @@ void pool_fail_text(const char *code, const char *message, const char *check, ch
     const char *s = NULL;
     bool said = message && *message && check && *check;      /* a step of the run: its program told why */
     for (int k = 0; k < (int)(sizeof t / sizeof *t); k++) if (code && !strcmp(code, t[k].code)) s = t[k].text;
+    if (code && !strcmp(code, "unsupported") && message && *message) s = NULL;      /* for example a program that isn't installed */
     if (!s || said) s = message && *message ? message : "It didn't work.";
     snprintf(out, cap, "%s%s", s, check && !strcmp(check, "later") ? " A part of the work is done. Look at the list to see the state now." : check && !strcmp(check, "first") ? " Nothing changed." : "");
 }

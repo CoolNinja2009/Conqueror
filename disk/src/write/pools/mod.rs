@@ -229,6 +229,11 @@ fn number(sys: &dyn System, path: &str) -> u64 {
 fn size_of(sys: &dyn System, name: &str) -> u64 {
     number(sys, &format!("/sys/class/block/{name}/size")).saturating_mul(512)
 }
+/// The size of a sector as programs see it. A partition has the one of its disk. 0: not known.
+fn sector_of(sys: &dyn System, name: &str) -> u64 {
+    let at = |dir: &str| number(sys, &format!("/sys/class/block/{name}/{dir}queue/logical_block_size"));
+    match at("") { 0 => at("../"), n => n }
+}
 fn holders(sys: &dyn System, name: &str) -> Vec<String> {
     sys.list(&format!("/sys/class/block/{name}/holders"))
 }
@@ -236,12 +241,32 @@ fn is_system(sys: &dyn System, points: &[String]) -> bool {
     points.iter().any(|p| sys.of_the_system(p))
 }
 
-/// /etc/fstab mounts this device at each start. Then a change of the device can stop the start of the PC.
+/// Another pool needs what is on this device: the text for the user. Each program tells its own member with another name.
+fn other_pool(sys: &dyn System, name: &str, c: &Content) -> Result<Option<String>, Fail> {
+    if c.kind.ends_with("_member") || ["bcache", "bcachefs", "drbd", "ceph_bluestore"].contains(&c.kind.as_str()) {
+        return Ok(Some(format!("/dev/{name} is a part of a RAID, a volume group or a pool. Take it out there, or erase it first.")));
+    }
+    if c.kind != "btrfs" {
+        return Ok(None);
+    }
+    if !sys.have("btrfs") {
+        return Ok(Some(format!("/dev/{name} has Btrfs, and other disks can be a part of it. Install the package btrfs-progs first.")));
+    }
+    let show = sys.run("btrfs", &["filesystem", "show", &format!("/dev/{name}")])?;
+    let more = show.out.split("Total devices").nth(1).and_then(|t| t.split_whitespace().next()?.parse::<u32>().ok());
+    Ok((more != Some(1)).then(|| format!("/dev/{name} is a part of a Btrfs file system on more than one disk.")))
+}
+
+/// /etc/fstab mounts this device at each start, or /etc/crypttab opens it. Then a change of the device can stop the start of the PC.
+/// Without an ID, only the lines with a path count.
 fn at_start(sys: &dyn System, name: &str, uuid: &str) -> bool {
-    let table = sys.read("/etc/fstab").unwrap_or_default();
+    // the second word of crypttab is the device
+    let locks = sys.read("/etc/crypttab").unwrap_or_default();
+    let locks = locks.lines().map(str::trim).filter(|l| !l.starts_with('#')).filter_map(|l| l.split_ascii_whitespace().nth(1)).collect::<Vec<_>>().join("\n");
+    let table = sys.read("/etc/fstab").unwrap_or_default() + "\n" + &locks;
     let by_uuid = |s: &str| !uuid.is_empty() && s.trim_matches('"').eq_ignore_ascii_case(uuid);
     let hit = table.lines().map(str::trim).filter(|l| !l.starts_with('#')).any(|l| {
-        let what = l.split_whitespace().next().unwrap_or_default();
+        let what = l.split_ascii_whitespace().next().unwrap_or_default();
         match what.split_once('=') {
             Some(("UUID", id)) => by_uuid(id),
             Some((key @ ("LABEL" | "PARTUUID" | "PARTLABEL"), id)) => sys.class(&format!("/dev/disk/by-{}/{}", key.to_ascii_lowercase(), id.trim_matches('"'))).as_deref() == Some(name),
@@ -304,23 +329,24 @@ fn member(host: &dyn Host, sys: &dyn System, v: &Value, plan: &mut Plan) -> Resu
     if let Some(d) = host.stuck(&m.known.path, &m.area)?.first() {
         plan.fail("in_use", format!("{d} is in use by a RAID, a volume group or an encrypted drive."));
     }
+    // the old mirror of a full disk also shows the partitions in it
+    if m.name != disk {
+        let c = content(sys, &format!("/dev/{disk}"))?;
+        if c.kind.ends_with("_member") {
+            plan.fail("member", format!("/dev/{disk} is a part of a RAID, a volume group or a pool. Take it out there, or erase it first."));
+        }
+    }
     // the data of a full disk is in its partitions too
     let all: Vec<&str> = std::iter::once(m.name.as_str()).chain(parts.iter().filter(|_| m.name == disk).map(|p| p.0.as_str())).collect();
     for n in all {
         let c = content(sys, &format!("/dev/{n}"))?;
         if c.unsure {
             plan.fail("unsure", format!("Linux can't tell what is on /dev/{n}. Erase it first."));
-        } else if c.kind.ends_with("_member") {
-            plan.fail("member", format!("/dev/{n} is a part of a RAID, a volume group or a pool. Take it out there, or erase it first."));
-        } else if c.kind == "btrfs" && sys.have("btrfs") {
-            let show = sys.run("btrfs", &["filesystem", "show", &format!("/dev/{n}")])?;
-            let more = show.out.split("Total devices").nth(1).and_then(|t| t.split_whitespace().next()?.parse::<u32>().ok());
-            if more != Some(1) {
-                plan.fail("member", format!("/dev/{n} is a part of a Btrfs file system on more than one disk."));
-            }
+        } else if let Some(t) = other_pool(sys, n, &c)? {
+            plan.fail("member", t);
         }
         if at_start(sys, n, &c.uuid) {
-            plan.fail("fstab", format!("/etc/fstab mounts /dev/{n} at each start. Remove this entry first."));
+            plan.fail("fstab", format!("/etc/fstab or /etc/crypttab opens /dev/{n} at each start. Remove this entry first."));
         }
     }
     Ok(m)
@@ -343,9 +369,10 @@ fn members(host: &dyn Host, sys: &dyn System, o: &Map<String, Value>, least: usi
         plan.fail("few", format!("This needs {least} disks or more."));
     }
     plan.loses = true;
+    // all of them are free before the first one loses its data: a program can hold the last one
+    plan.steps.extend((0..plan.members.len()).map(Step::Release));
     for i in 0..plan.members.len() {
         let path = plan.members[i].path();
-        plan.steps.push(Step::Release(i));
         plan.steps.push(step("wipefs", &["--all", &path]));
     }
     plan.steps.push(Step::Settle);
@@ -409,6 +436,20 @@ fn make(host: &dyn Host, sys: &dyn System, args: &Map<String, Value>) -> Result<
             folder::plan(host, sys, &op, args, &mut plan)?;
         }
         _ => return Err(Fail::unsupported("The operation isn't known.")),
+    }
+    // a program that isn't there must not stop the work in its middle
+    if !plan.checks.iter().any(|c| c.0 == "missing") {
+        let mut names: Vec<&str> = plan.steps.iter().filter_map(|s| match s {
+            Step::Run { program, .. } => Some(*program),
+            Step::Fits(..) => Some("dumpe2fs"),
+            Step::FolderAdd { .. } => Some("mount"),
+            _ => None,
+        }).filter(|p| !sys.have(p)).collect();
+        names.sort_unstable();
+        names.dedup();
+        for n in names {
+            plan.fail("missing", format!("The program {n} isn't installed."));
+        }
     }
     // a refused plan has no steps, so nobody can see one as possible
     if plan.checks.iter().any(|c| c.1 == "fail") {
@@ -490,7 +531,8 @@ fn apply(host: &dyn Host, sys: &dyn System, args: &Map<String, Value>, hash: &st
             let part = matches!(s, Step::Run { program, args, .. } if ["wipefs", "pvcreate", "e2fsck", "resize2fs"].contains(program) || program.starts_with("mkfs.") || args.iter().any(|a| a == "--create"));
             return Err(Fail::new(e.code, format!("{}\u{0}{}", e.text.replace('\0', " "), if wrote || part || e.code == "table" { "later" } else { "first" })));
         }
-        wrote |= !matches!(s, Step::Settle | Step::Unmount(_) | Step::Release(_) | Step::Fits(..));
+        // a closed drive is a change that the user sees
+        wrote |= !matches!(s, Step::Settle | Step::Release(_) | Step::Fits(..));
     }
     done.insert("seconds".into(), json!(start.elapsed().as_secs()));
     Ok(Value::Object(done))

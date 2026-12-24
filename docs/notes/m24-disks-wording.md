@@ -411,7 +411,7 @@ Tile in "Erase and start": `RAID and volumes`, `RAID, LVM, Btrfs, ZFS, folders`.
 The words: a "RAID" (not "array"), a "volume group" or "group", a "volume", a "snapshot", a "subvolume". A disk in a RAID "fails", and the RAID "copies data" to a new disk. A scrub is "Check all data".
 
 - First: `Here you see the RAIDs, volume groups, Btrfs drives and ZFS pools of this PC, and you can make and change them.`
-- Empty: `This PC has no RAID and no volume group. A RAID keeps your files on more than one disk, so one failed disk destroys nothing. A volume group makes one large space of more than one disk.`
+- Empty: `This PC has no RAID and no volume group. A RAID with copies keeps your files when one disk fails. A volume group makes one large space of more than one disk.`
 - Headings: `RAID` · `Volume groups (LVM)` · `Btrfs drives` · `ZFS pools` · `Drives in a folder`
 - Buttons below the list: `New RAID…` · `New volume group…` · `Open a drive in a folder…`
 - Actions: `Add a disk…` · `Mark as failed` · `Remove disk` · `New volume…` · `Make larger…` · `Make smaller…` · `New snapshot…` · `Go back to it` · `New subvolume…` · `Check all data` · `Stop the check` · `Balance…` · `Open in a folder…` · `Remove from the folder`

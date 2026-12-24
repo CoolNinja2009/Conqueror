@@ -264,7 +264,7 @@ static void members_row(const PoolItem *p) {
 static void list_step(int *go) {
     const PoolItem *p = S.sel >= 0 && S.sel < S.l.n ? &S.l.v[S.sel] : NULL;
     if (S.none[0]) { bare_row(.width = BARE_GROW, .gap = 9) { ui_icon(IC_INFO, 14, L.muted); bare_row(.width = BARE_GROW) para(S.none, L.text); } return; }
-    if (!S.l.n) para("This PC has no RAID and no volume group. A RAID keeps your files on more than one disk, so one failed disk destroys nothing. A volume group makes one large space of more than one disk.", L.text);
+    if (!S.l.n) para("This PC has no RAID and no volume group. A RAID with copies keeps your files when one disk fails. A volume group makes one large space of more than one disk.", L.text);
     if (S.l.problems[0]) bare_row(.width = BARE_GROW, .gap = 9) { ui_icon(IC_WARN, 14, L.warn); bare_row(.width = BARE_GROW) para(S.l.problems, L.muted); }
     float most = app.win.y - 470;
     if (S.l.n) bare_column(.id = BARE_ID("dv_list"), .width = BARE_GROW, .gap = 3, .max_height = most < 160 ? 160 : most, .scroll = BARE_SCROLL_Y, .a11y = { .role = BARE_ROLE_LIST, .label = "RAID and volumes" })

@@ -372,8 +372,8 @@ fn a_new_raid() {
     assert_eq!(end["event"], "done", "{end}");
     let want = [
         "release /dev/sdb part",
-        "wipefs --all /dev/sdb1",
         "release /dev/sdc part",
+        "wipefs --all /dev/sdb1",
         "wipefs --all /dev/sdc1",
         "mdadm --create /dev/md/films --run --level=raid1 --raid-devices=2 --metadata=1.2 --name=films --bitmap=internal /dev/sdb1 /dev/sdc1",
         "wipefs --all /dev/md/films",
@@ -386,7 +386,7 @@ fn a_new_raid() {
     assert_eq!(pc.linux.did(), Vec::<String>::new());
     each_fails(&|| Arc::new(self::pc()), &|p| mirror(p));
     // "first" tells that nothing changed. A program that writes in more than one place can't tell it
-    for (step, check) in [("release /dev/sdb", "first"), ("wipefs --all /dev/sdb1", "later"), ("release /dev/sdc", "later")] {
+    for (step, check) in [("release /dev/sdb", "first"), ("wipefs --all /dev/sdb1", "later"), ("release /dev/sdc", "first")] {
         let pc = Arc::new(self::pc());
         *pc.linux.fails.lock().unwrap() = step.into();
         assert_eq!(run(&pc, mirror(&pc)).1["check"], check, "{step}");
@@ -454,6 +454,19 @@ fn a_disk_that_must_stay() {
         pc.linux.end("blkid --probe --output export /dev/sdc1", code, text);
         assert_eq!(refused(&pc, mirror(&pc)), [want], "{text}");
     }
+    // without its program, nobody can tell if other disks need this one
+    pc.linux.missing.lock().unwrap().insert("btrfs".into());
+    pc.linux.say("btrfs filesystem show /dev/sdc1", "");
+    assert_eq!(refused(&pc, mirror(&pc)), ["member"]);
+    pc.linux.missing.lock().unwrap().clear();
+    pc.linux.say("blkid --probe --output export /dev/sdc1", "TYPE=bcachefs\n");
+    assert_eq!(refused(&pc, mirror(&pc)), ["member"]);
+    // an old mirror of the full disk shows its partitions too
+    pc.linux.say("blkid --probe --output export /dev/sdc", "TYPE=linux_raid_member\n");
+    pc.linux.say("blkid --probe --output export /dev/sdc1", "TYPE=ext4\n");
+    assert_eq!(refused(&pc, mirror(&pc)), ["member"]);
+    pc.linux.say("blkid --probe --output export /dev/sdc", "PTTYPE=gpt\n");
+    pc.linux.say("blkid --probe --output export /dev/sdc1", "TYPE=btrfs\n");
     pc.linux.say("btrfs filesystem show /dev/sdc1", "Label: none\n\tTotal devices 1 FS bytes used 1\n");
     assert_eq!(run(&pc, mirror(&pc)).1["event"], "done");
     // the start of the PC needs it
@@ -463,10 +476,16 @@ fn a_disk_that_must_stay() {
         assert_eq!(refused(&pc, mirror(&pc)), ["fstab"], "{line}");
     }
     pc.linux.file("/etc/fstab", "# UUID=cccc-3333 /data ext4 rw 0 2\n");
+    pc.linux.file("/etc/crypttab", "# comment\nsafe UUID=cccc-3333 none luks\n");
+    assert_eq!(refused(&pc, mirror(&pc)), ["fstab"]);
+    pc.linux.file("/etc/crypttab", "");
     *pc.stuck.lock().unwrap() = vec!["/dev/sdc1".into()];
     assert!(refused(&pc, mirror(&pc)).contains(&"in_use".to_string()));
     pc.stuck.lock().unwrap().clear();
     pc.linux.missing.lock().unwrap().insert("mdadm".into());
+    assert_eq!(refused(&pc, mirror(&pc)), ["missing"]);
+    // a program for a later step
+    *pc.linux.missing.lock().unwrap() = BTreeSet::from(["wipefs".to_string()]);
     assert_eq!(refused(&pc, mirror(&pc)), ["missing"]);
 }
 
@@ -518,6 +537,19 @@ fn a_disk_of_a_raid() {
     // a new disk
     let add = |p: &Pc| json!({"op": "md_add", "array": ARRAY, "members": [part(p, "/dev/sdb")]});
     assert_eq!(run(&pc, add(&pc)).0, ["release /dev/sdb part", "wipefs --all /dev/sdb1", "mdadm --manage /dev/md127 --add /dev/sdb1"]);
+    // a disk with sectors of 4096 bytes
+    pc.fake.disk("/dev/sdb").lock().unwrap().facts.sector = 4096;
+    pc.linux.file("/sys/class/block/md127/queue/logical_block_size", "512");
+    assert_eq!(refused(&pc, add(&pc)), ["sector"]);
+    pc.linux.file("/sys/class/block/md127/queue/logical_block_size", "4096");
+    assert_eq!(run(&pc, add(&pc)).1["event"], "done");
+    pc.fake.disk("/dev/sdb").lock().unwrap().facts.sector = 512;
+    // a second partition of a disk that is in the RAID
+    for (at, v) in [("partition", "2"), ("start", "9"), ("size", "9")] {
+        pc.linux.file(&format!("/sys/block/sdb/sdx1/{at}"), v);
+    }
+    assert_eq!(refused(&pc, add(&pc)), ["same"]);
+    pc.linux.files.lock().unwrap().retain(|k, _| !k.starts_with("/sys/block/sdb/sdx1/"));
     pc.linux.file("/sys/block/md127/md/component_size", &(GIB / 1024).to_string());
     assert_eq!(refused(&pc, add(&pc)), ["small"]);
     pc.linux.file("/sys/block/md127/md/level", "raid0");
@@ -546,6 +578,8 @@ fn groups_and_volumes() {
     assert_eq!(refused(&pc, same), ["name"]);
     let did = run(&pc, json!({"op": "vg_add", "group": GROUP, "members": [part(&pc, "/dev/sdb")]})).0;
     assert_eq!(did[2..], ["pvcreate /dev/sdb1", "vgextend vg /dev/sdb1"]);
+    pc.linux.file("/sys/class/block/sdz1/../queue/logical_block_size", "4096");
+    assert_eq!(refused(&pc, json!({"op": "vg_add", "group": GROUP, "members": [part(&pc, "/dev/sdb")]})), ["sector"]);
     let new = |name: &str, size: u64| json!({"op": "lv_create", "group": GROUP, "name": name, "size": size, "fs": "xfs"});
     assert_eq!(run(&pc, new("films", 10 * GIB + 1)).0, ["lvcreate --yes --wipesignatures y --extents 2561 --name films vg", "wipefs --all /dev/vg/films", "mkfs.xfs -q -L films /dev/vg/films"]);
     assert_eq!(run(&pc, new("films", 0)).0[0], "lvcreate --yes --wipesignatures y --extents 10240 --name films vg");
@@ -598,6 +632,10 @@ fn a_smaller_volume() {
     pc.linux.end("dumpe2fs -h /dev/vg/data", 1, "");
     assert_eq!(refused(&pc, cut.clone()), ["least"]);
     with_group(&pc.linux, false);
+    // the volume is closed now, so the answer doesn't say that nothing changed
+    *pc.linux.fails.lock().unwrap() = "lvremove".into();
+    assert_eq!(run(&pc, json!({"op": "lv_remove", "volume": DATA})).1["check"], "later");
+    pc.linux.fails.lock().unwrap().clear();
     assert_eq!(refused(&pc, json!({"op": "lv_shrink", "volume": DATA, "size": 10 * GIB})), ["full"]);
     assert_eq!(refused(&pc, json!({"op": "lv_shrink", "volume": DATA, "size": 50 * GIB})), ["size"]);
     for fs in ["TYPE=xfs\n", "TYPE=btrfs\n", "TYPE=crypto_LUKS\n", ""] {
@@ -605,6 +643,14 @@ fn a_smaller_volume() {
         assert_eq!(refused(&pc, cut.clone()), ["content"], "{fs}");
     }
     with_group(&pc.linux, false);
+    // LVM can cut a striped volume more than the request
+    let list = pc.linux.answers.lock().unwrap().iter().find(|x| x.0 == "lvs ").unwrap().1.out.clone();
+    pc.linux.say("lvs ", &list.replace("\"linear\"", "\"striped\""));
+    assert_eq!(refused(&pc, cut.clone()), ["kind"]);
+    with_group(&pc.linux, false);
+    pc.linux.missing.lock().unwrap().insert("lvreduce".into());
+    assert_eq!(refused(&pc, cut.clone()), ["missing"]);
+    pc.linux.missing.lock().unwrap().clear();
     pc.linux.file("/sys/class/block/dm-3/holders/dm-9", "");
     assert_eq!(refused(&pc, cut), ["in_use"]);
 }
@@ -626,8 +672,17 @@ fn snapshots_of_a_volume() {
     assert_eq!(refused(&pc, json!({"op": "lv_merge", "volume": DATA})), ["kind"]);
     assert_eq!(run(&pc, json!({"op": "lv_remove", "volume": SNAP})).0, ["lvremove --yes vg/before"]);
     assert_eq!(run(&pc, json!({"op": "lv_grow", "volume": SNAP, "size": 12 * GIB})).0, ["lvextend --extents 3072 /dev/vg/before"]);
+    // a line of fstab for the ID is for the volume, and a line with the path of the snapshot is for the snapshot
+    pc.linux.say("blkid --probe --output export /dev/vg/before", "TYPE=ext4\nUUID=bbbb-2222\n");
+    pc.linux.file("/etc/fstab", "UUID=bbbb-2222 /data ext4 rw 0 2\n");
+    assert_eq!(run(&pc, json!({"op": "lv_remove", "volume": SNAP})).0, ["lvremove --yes vg/before"]);
+    pc.linux.file("/etc/fstab", "/dev/mapper/vg-before /old ext4 ro 0 2\n");
+    assert_eq!(refused(&pc, json!({"op": "lv_remove", "volume": SNAP})), ["fstab"]);
     let pc = lvm(false);
     let gone = json!({"op": "lv_remove", "volume": DATA});
+    pc.linux.say("blkid --probe --output export /dev/vg/data", "TYPE=linux_raid_member\n");
+    assert_eq!(refused(&pc, gone.clone()), ["member"]);
+    with_group(&pc.linux, false);
     assert_eq!(run(&pc, gone.clone()).0, ["lvremove --yes vg/data"]);
     pc.linux.file("/etc/fstab", "/dev/mapper/vg-data /data ext4 rw 0 2\n");
     assert_eq!(refused(&pc, gone), ["fstab"]);
@@ -660,6 +715,22 @@ fn subvolumes() {
     pc.linux.say("btrfs subvolume get-default", "ID 256 gen 1 top level 5 path docs\n");
     pc.linux.file("/etc/fstab", "UUID=x /docs btrfs rw,subvol=/docs 0 0\n");
     assert_eq!(refused(&pc, gone(256, SUB)), ["default", "fstab"]);
+    // a name with a space
+    pc.linux.say("btrfs subvolume get-default", "ID 5 (FS_TREE)\n");
+    let list = pc.linux.answers.lock().unwrap().iter().find(|x| x.0.starts_with("btrfs subvolume list")).unwrap().1.out.clone();
+    pc.linux.say("btrfs subvolume list -p -u -q /", &list.replace("path docs", "path my docs"));
+    pc.linux.file("/etc/fstab", "UUID=x /docs btrfs rw,subvol=/my\\040docs 0 0\n");
+    assert_eq!(refused(&pc, gone(256, SUB)), ["fstab"]);
+    pc.linux.file("/etc/fstab", "");
+    // the change is there, only the private mount stays: this is not an error
+    *pc.linux.fails.lock().unwrap() = "private end".into();
+    assert_eq!(run(&pc, new.clone()).1["event"], "done");
+    pc.linux.fails.lock().unwrap().clear();
+    // the running system sees the subvolume as its own folder. A snapshot can go
+    pc.linux.file("/proc/self/mountinfo", "22 1 0:44 / / rw - btrfs /dev/sdf1 rw,subvolid=5,subvol=/\n");
+    assert_eq!(refused(&pc, gone(256, SUB)), ["system"]);
+    pc.linux.say("btrfs subvolume list -p -u -q /", &list.replace("path docs", "path .snapshots/docs"));
+    assert_eq!(run(&pc, gone(256, SUB)).1["event"], "done");
     pc.linux.file("/proc/self/mountinfo", "");
     assert_eq!(refused(&pc, new), ["closed"]);
 }
@@ -761,6 +832,7 @@ fn a_drive_in_a_folder() {
 fn the_state() {
     let pc = pc();
     with_array(&pc.linux, ["in_sync", "spare"], 1, "recover");
+    pc.linux.say("blkid --probe --output export /dev/md127", "TYPE=ext4\nUUID=dddd-4444\n");
     with_group(&pc.linux, true);
     with_btrfs(&pc.linux);
     pc.linux.say("zpool list", "tank\t42\t1000\t10\tDEGRADED\n");
@@ -768,7 +840,7 @@ fn the_state() {
     let (rows, end) = Client::new(&pc).all("pool_state", Value::Null);
     let of = |kind: &str| rows.iter().filter(|r| r["kind"] == kind).collect::<Vec<_>>();
     let md = of("md")[0];
-    assert!(md["name"] == "films" && md["uuid"] == ARRAY && md["action"] == "recover" && md["done"] == 50 && md["total"] == 200 && md["degraded"] == 1 && md["speed"] == 1000, "{md}");
+    assert!(md["name"] == "films" && md["fs"] == "ext4" && md["uuid"] == ARRAY && md["action"] == "recover" && md["done"] == 50 && md["total"] == 200 && md["degraded"] == 1 && md["speed"] == 1000, "{md}");
     assert!(md["members"][0]["can_fail"] == false && md["members"][1]["can_fail"] == true && md["members"][1]["dev"] == "sdy1", "{md}");
     assert!(of("vg")[0]["free"] == 40 * GIB && of("vg")[0]["disks"][0]["dev"] == "/dev/sdz1");
     let lv = of("lv");

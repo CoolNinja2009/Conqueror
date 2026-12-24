@@ -24,7 +24,7 @@ fn is_fs_id(s: &str) -> bool {
 /// A line of the table: (device, folder, type, options).
 fn fields(line: &str) -> Option<(String, String, String, String)> {
     let l = line.trim();
-    let mut w = l.split_whitespace();
+    let mut w = l.split_ascii_whitespace();        // another space, for example U+00A0, is a part of a name
     if l.starts_with('#') {
         return None;
     }
@@ -216,6 +216,8 @@ mod tests {
         assert_eq!(left, table.replace(ours, ""));
         assert!(without(&left, "1234-ABCD", "/mnt/my disk").is_none(), "a line without the mark stays");
         assert!(without(&table, "1234-ABCE", "/mnt/my disk").is_none());
+        let odd = "UUID=1234-ABCD /mnt/a\u{a0}b vfat defaults,x-conqueror.folder 0 0\n";
+        assert_eq!(without(odd, "1234-ABCD", "/mnt/a\u{a0}b").as_deref(), Some(""));
         assert_eq!(plain(&escape("/mnt/a b\\040c")), "/mnt/a b\\040c");
     }
 }

@@ -52,15 +52,34 @@ struct Fs {
     mounts: Vec<(String, u64)>,
 }
 
+/// A word of /proc/self/mountinfo and of fstab.
+fn unescape(s: &str) -> String {
+    s.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\")
+}
+/// The running system sees this subvolume as a folder of its own, also without a mount. Snapshots in the folder for them are no files of it.
+fn in_system(list: &[Sub], s: &Sub, mounted: &dyn Fn(u64) -> bool) -> bool {
+    if s.path.split('/').any(|c| c == SNAPSHOTS) {
+        return false;
+    }
+    let mut at = s.parent;
+    for _ in 0..=list.len() {
+        if mounted(at) {
+            return true;
+        }
+        let Some(up) = list.iter().find(|x| x.id == at) else { return false };
+        at = up.parent;
+    }
+    false
+}
+
 /// (mount point, device, subvolume) of each btrfs in /proc/self/mountinfo.
 fn mounts(text: &str) -> Vec<(String, String, u64)> {
-    let plain = |s: &str| s.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\");
     text.lines()
         .filter_map(|l| {
             let (head, tail) = l.split_once(" - ")?;
-            let point = plain(head.split(' ').nth(4)?);
+            let point = unescape(head.split(' ').nth(4)?);
             let mut t = tail.split(' ');
-            let (kind, source, options) = (t.next()?, plain(t.next()?), t.next()?);
+            let (kind, source, options) = (t.next()?, unescape(t.next()?), t.next()?);
             let id = options.split(',').find_map(|o| o.strip_prefix("subvolid="))?.parse().ok()?;
             (kind == "btrfs").then_some((point, source, id))
         })
@@ -218,6 +237,9 @@ pub(super) fn plan(sys: &dyn System, op: &str, args: &Map<String, Value>, plan: 
                     if sub < 256 || f.mounts.iter().any(|m| m.1 == sub) {
                         plan.fail("in_use", "This subvolume is open as a folder of the system now.");
                     }
+                    if in_system(&list, s, &|id| f.mounts.iter().any(|m| m.1 == id && sys.of_the_system(&m.0))) {
+                        plan.fail("system", "The running system has files in this subvolume.");
+                    }
                     if list.iter().any(|c| c.parent == sub) {
                         plan.fail("children", "Other subvolumes are in this one. Delete them first.");
                     }
@@ -226,7 +248,7 @@ pub(super) fn plan(sys: &dyn System, op: &str, args: &Map<String, Value>, plan: 
                     }
                     // the start of the system can mount it by its name
                     let table = sys.read("/etc/fstab").unwrap_or_default();
-                    let named = |o: &str| o.strip_prefix("subvol=").map(|p| p.trim_start_matches('/')) == Some(s.path.as_str()) || o == format!("subvolid={sub}");
+                    let named = |o: &str| o.strip_prefix("subvol=").map(|p| unescape(p).trim_matches('/') == s.path) == Some(true) || o == format!("subvolid={sub}");
                     if table.lines().filter(|l| !l.trim_start().starts_with('#')).filter_map(|l| l.split_whitespace().nth(3)).any(|o| o.split(',').any(named)) {
                         plan.fail("fstab", "/etc/fstab mounts this subvolume at each start. Remove this entry first.");
                     }
@@ -258,9 +280,9 @@ pub(super) fn inside(sys: &dyn System, b: &Inside) -> Result<(), Fail> {
         What::Delete(id) => call(sys, "btrfs", &["subvolume", "delete", "--subvolid", &id.to_string(), &folder], &[0]),
     };
     let result = work();
-    let end = sys.unmount_private(&folder);
-    result?;
-    end
+    // the change is there or not, also when the private mount stays
+    let _ = sys.unmount_private(&folder);
+    result.map(|_| ())
 }
 
 #[cfg(test)]

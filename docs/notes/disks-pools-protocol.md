@@ -18,7 +18,7 @@ An error of a step has the member `check`: "first" when nothing changed, "later"
 
 | `kind` | Members |
 |---|---|
-| `md` | `dev` ("md127"), `name`, `uuid`, `level` ("raid1"), `size`, `disks`, `degraded`, `state`, `action` ("idle", "recover", "resync", "check"), `done` and `total` (sectors), `speed` (KiB in a second), `members` ({`dev`, `slot`, `state`, `can_fail`}), `system`, `points` |
+| `md` | `dev` ("md127"), `name`, `uuid`, `fs`, `level` ("raid1"), `size`, `disks`, `degraded`, `state`, `action` ("idle", "recover", "resync", "check"), `done` and `total` (sectors), `speed` (KiB in a second), `members` ({`dev`, `slot`, `state`, `can_fail`}), `system`, `points` |
 | `vg` | `uuid`, `name`, `size`, `free`, `extent`, `missing`, `disks`, `system` |
 | `lv` | `uuid`, `group` (the ID of the group), `name`, `path`, `size`, `fs`, `origin`, `snapshot`, `plain`, `broken`, `merging`, `used` (percent of a snapshot, or null), `snapshots`, `points` |
 | `btrfs` | `uuid`, `label`, `size`, `devices`, `points`, `system`, `scrub` and `balance` ({`state`, `percent`}; `scrub` also has `errors`) |
@@ -62,20 +62,26 @@ A member of a new array or group is {`disk`, `part`}. `disk` is an identity as i
 2. Each member disk stays open from the check to the end, and `diskseq` tells about another disk in its place.
 3. The session starts a program only by its full path in `/usr/sbin`, `/usr/bin`, `/sbin` or `/bin`, with a list of arguments, without a shell and with an empty environment.
    A name has 1 to 30 letters (A to Z), digits, "-" or "_", and starts with a letter or a digit. An ID must have the form of its program.
-4. A disk of the running system, a disk in use, a line for it in `/etc/fstab`, a member of an array, a group, a pool or a Btrfs over several disks, and content that `blkid` can't tell clearly: each of them
-   refuses the plan. The user removes the disk from its old array first. No option forces it.
-5. Two members on one disk give an error, because one failed disk takes both.
+4. A disk of the running system, a disk in use, a line for it in `/etc/fstab` or `/etc/crypttab`, a member of an array, a group, a pool or a Btrfs over several disks, and content that `blkid` can't tell clearly: each of them
+   refuses the plan. The user removes the disk from its old array first. No option forces it. Without `btrfs-progs`, a disk with Btrfs refuses too, because nobody can tell
+   if it has more disks. `lv_remove` has the same refusals. All members are unmounted before the first one is erased.
+5. Two members on one disk give an error, because one failed disk takes both. `md_add` refuses (`same`) a disk that has a working member of the array.
+   A disk with larger sectors than the array, or with other sectors than the group, refuses the plan (`sector`).
 6. An array of the running system keeps its good disks: `md_fail` is not possible for them. A failed disk can go, and a new disk can come.
    A group of the running system permits no change. Subvolumes, snapshots, a scrub and a balance are permitted there.
+   `sub_delete` refuses (`system`) a subvolume that the running system sees as a folder, also without its own mount. A subvolume below `.snapshots` can go.
 7. `md_fail` refuses a disk that the array needs: the check uses the level, the slots and the copy in work.
+   It also refuses during a change of the layout (`reshape`), while a copy waits (`resync_start`), for a journal, and when the disks that stay have bad blocks.
 8. The order of `lv_shrink`: unmount, `e2fsck -f -p`, `resize2fs`, read the size of the file system again (`dumpe2fs`), `lvreduce` only when it fits, `e2fsck -f -n`.
-   A volume with a snapshot, and a volume with other content than ext4, do not get smaller.
+   A volume with a snapshot, a striped volume, and a volume with other content than ext4 do not get smaller.
+   LVM can round the size of a striped volume down, and this would cut the file system.
 9. An unmount has no force. A file system in use gives `locked`.
-10. For a subvolume, the session mounts the file system in a private folder `/run/conqueror-btrfs-<pid>` and unmounts it at the end, also after an error.
+10. For a subvolume, the session mounts the file system in a private folder `/run/conqueror-btrfs-<pid>` and unmounts it at the end, also after an error. An unmount that fails there does not make the change an error.
 11. `folder_add` writes one line at the end of `/etc/fstab`: the UUID, `nofail`, a time limit of 10 seconds, and the mark `x-conqueror.folder`. The old file stays as
     `/etc/fstab.conqueror-<n>`. The new file has the same owner and mode, and takes the place of the old one in one step. When the mount fails, the old table comes back.
     `folder_remove` removes only a line with this mark. All other bytes stay.
 12. Data that goes away and `lv_shrink` need the power supply or a battery above the limit of `write_apply`.
+13. A program that a later step needs, and that is not there, refuses the plan (check `missing`).
 
 ## Tests
 
