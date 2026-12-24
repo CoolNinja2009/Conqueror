@@ -29,6 +29,8 @@ The source files were not in the Windows cache. "SSD" is a Kingston NVMe drive, 
 - A large file has almost no gain, because the disk is at its limit. A copy without the Windows cache was not reliable (one of
   three runs was 4 times slower), so this plan does not use it.
 - The HDD values are averages of two runs. They need a longer test (task 5).
+- Linux and macOS are not measured. The "Ordinary copy" column in `m22-instant-files.md` is `shutil.copytree` of Python, not the engine
+  of Conqueror, so do not compare it with this table.
 
 ### Facts from a probe
 
@@ -60,7 +62,8 @@ The locked file shows a defect that Conqueror has now. `after` in `src/ops.c` ig
 | Cancel | It stops in the middle of a file, and `CopyFile2` removes that partial file. Complete files stay, as now |
 | Is there a setting? | No. `CONQUEROR_COPY_ENGINE=shell` selects the old engine, for support and comparisons |
 | Instant files | No change. `ui_instant.c` looks at the copy first. The fast engine gets what it leaves |
-| Linux and macOS | No change. The POSIX engine already copies directly |
+| Linux | No change. The POSIX engine already copies directly, with one thread. More threads need a measurement first (section 6) |
+| macOS | No change. The preview has its own copy in `src/plat/mac/browser.m` (`copyfile` and `NSFileManager`), not `ops.c` |
 | Safe copies of M24 | No conflict. That branch has its own engine for copies with a check, and it does not change `ops.c` |
 
 ## 3. Constraints
@@ -249,4 +252,7 @@ void fastcopy_run(FastItem *items, int n, const FastHost *host);   /* on the cal
 - A move to another drive with the fast engine: copy, compare, then delete the source.
 - Copies with Replace and with merged folders.
 - Network drives, where more threads can help. This needs its own measurements.
+- Linux: measure `plat_fileop_run` with 1 and 4 threads for small files, on ext4 and btrfs. Use a real disk, because a virtual disk gives
+  other values.
+- macOS: the paste runs on the main thread, without progress and Cancel. A copy to another drive can hold the window until it ends.
 - 8 threads for medium files on an SSD. They were about 11% faster than 4 for files of 4 MB.
