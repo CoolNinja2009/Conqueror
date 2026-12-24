@@ -17,6 +17,7 @@ use zeroize::Zeroize;
 
 use super::dev::Sys;
 use super::care::{self, Care};
+use super::iscsi::{self, Ask};
 use super::{change, event, media, pc_start, plan, request, run, Control};
 use crate::job::{Fail, Out};
 use crate::table;
@@ -77,6 +78,10 @@ pub trait Host: Send + Sync {
     /// The care of a disk (care.rs). `go` tells about a stop. The result has the members of the answer.
     fn care(&self, _path: &str, _care: &Care, _go: &dyn Fn() -> Result<(), Fail>) -> Result<Value, Fail> {
         Err(Fail::unsupported("This system has no care of disks."))
+    }
+    /// The disks of a server in the network (iscsi.rs). The result has the members of the answer.
+    fn iscsi(&self, _ask: &Ask) -> Result<Value, Fail> {
+        Err(Fail::unsupported("This system has no network disks."))
     }
 }
 
@@ -665,6 +670,12 @@ fn run_care(host: &dyn Host, o: &Map<String, Value>, control: &Control) -> Resul
     host.care(&k.path, &care, &|| control.go())
 }
 
+/// A connect or a disconnect. A usual job of a disk doesn't run next to it.
+fn run_iscsi(host: &dyn Host, ask: &Ask) -> Result<Value, Fail> {
+    let _lock = if ask.reads() { None } else { Some(host.lock()?) };
+    host.iscsi(ask)
+}
+
 // ---- the requests --------------------------------------------------------------------------------------------------------------------
 
 fn fail_line(out: &Out, id: i64, e: &Fail) {
@@ -700,6 +711,7 @@ enum Task {
     Plan(Option<Value>),
     Apply(Saved),
     Care(Map<String, Value>),
+    Iscsi(Ask),
 }
 
 impl Session {
@@ -714,6 +726,7 @@ impl Session {
             Task::Apply(s) => run_apply(host, s, id, control, &self.out).map(|v| (None, v)),
             Task::Plan(args) => make_plan(host, args.as_ref(), control, &relay(&self.out, id)).map(|(s, plan)| (Some(s), plan)),
             Task::Care(o) => run_care(host, o, control).map(|v| (None, v)),
+            Task::Iscsi(a) => run_iscsi(host, a).map(|v| (None, v)),
         }));
         let result = result.unwrap_or_else(|_| Err(Fail::new("engine", "The writer had a fault and stopped. The target may be incomplete.")));
         let mut state = self.state();
@@ -797,6 +810,11 @@ impl Session {
         let args = if op == "care" { None } else { o.remove("args") };
         let task = match op.as_str() {
             "care" => Task::Care(std::mem::take(o)),
+            "iscsi" => {
+                let ask = iscsi::parse(args.as_ref());
+                iscsi::wipe(args);
+                Task::Iscsi(ask?)
+            }
             "write_plan" => {
                 state.plan = None;      // also when this plan fails, the one before is not the newest
                 Task::Plan(args)
