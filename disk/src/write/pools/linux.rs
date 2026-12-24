@@ -177,7 +177,8 @@ impl System for Real {
             let _ = fs::remove_file(&saved);
             return Err(e.into());
         }
-        fs::File::open(&self.etc)?.sync_all()?;
+        // the new table is in its place now, so an error here must not look as if nothing changed
+        let _ = fs::File::open(&self.etc).and_then(|d| d.sync_all());
         Ok(saved.to_string_lossy().into_owned())
     }
 

@@ -488,7 +488,7 @@ fn apply(host: &dyn Host, sys: &dyn System, args: &Map<String, Value>, hash: &st
         if let Err(e) = do_step(host, sys, &plan, s, &mut done) {
             // the view tells the user if the disks are as before. These programs can write a part of their work before an error
             let part = matches!(s, Step::Run { program, args, .. } if ["wipefs", "pvcreate", "e2fsck", "resize2fs"].contains(program) || program.starts_with("mkfs.") || args.iter().any(|a| a == "--create"));
-            return Err(Fail::new(e.code, format!("{}\u{0}{}", e.text.replace('\0', " "), if wrote || part { "later" } else { "first" })));
+            return Err(Fail::new(e.code, format!("{}\u{0}{}", e.text.replace('\0', " "), if wrote || part || e.code == "table" { "later" } else { "first" })));
         }
         wrote |= !matches!(s, Step::Settle | Step::Unmount(_) | Step::Release(_) | Step::Fits(..));
     }

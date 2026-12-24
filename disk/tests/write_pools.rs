@@ -114,6 +114,9 @@ impl System for Linux {
     }
     fn replace_fstab(&self, old: &str, new: &str) -> Result<String, Fail> {
         assert_eq!(self.read("/etc/fstab").as_deref(), Some(old));
+        if new.len() < old.len() && self.read("/stuck").is_some() {
+            return Err(Fail::new("io", "The disk is full."));
+        }
         self.change("fstab".into())?;
         self.file("/etc/fstab", new);
         Ok("/etc/fstab.conqueror-1".into())
@@ -724,6 +727,12 @@ fn a_drive_in_a_folder() {
     let (_, end) = run(&pc, add(&pc, "/mnt/x"));
     assert!(end["code"] == "mount" && end["check"] == "first", "{end}");
     assert_eq!(pc.linux.read("/etc/fstab").unwrap(), before);
+    // the old table can't come back: the answer tells about the new line, and not that nothing changed
+    let pc = make();
+    *pc.linux.fails.lock().unwrap() = "mount ".into();
+    pc.linux.file("/stuck", "");
+    let (_, end) = run(&pc, add(&pc, "/mnt/x"));
+    assert!(end["code"] == "table" && end["check"] == "later" && end["message"].as_str().unwrap().contains("still in /etc/fstab"), "{end}");
     // refusals
     let pc = make();
     assert_eq!(refused(&pc, add(&pc, "/etc/x")), ["place"]);
