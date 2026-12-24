@@ -169,7 +169,7 @@ static void dialogs_start(void) {
         if (db_get_bool(key, false)) continue;
         db_set_bool(key, true);
         char *name = u8_dup_w(path_leaf(exe[i]));
-        app_toast("The Conqueror dialog failed in %s, so that app uses the " W_OS " dialog. Settings > File dialogs changes it.",
+        app_toast("The Conqueror dialog failed in %s, so that app uses the " W_OS " dialog. Settings > Startup changes it.",
                   name ? name : "an app");
         free(name);
         return;

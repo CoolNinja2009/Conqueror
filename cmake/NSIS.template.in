@@ -147,6 +147,7 @@ Function .onInit
   ${EndIf}
   ${EnableX64FSRedirection}
   Call PreselectFolders
+  Call PreselectDialogs
 !ifdef SPLORER_GOZ
   Call PreselectGoz
 !endif
@@ -387,7 +388,19 @@ FunctionEnd
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'   ; SHCNE_ASSOCCHANGED
 !macroend
 
-Var DialogsOn
+; $R0 is 1 when other apps get their Open and Save dialogs from Conqueror (docs/plans/m18-file-dialogs.md). The key "Saved" is
+; there only while the setting is on, and "Apps" can come before it.
+Function DialogsAreOn
+  StrCpy $R0 0
+  EnumRegKey $0 HKCU "Software\Conqueror\Dialogs" 0
+  EnumRegKey $1 HKCU "Software\Conqueror\Dialogs" 1
+  ${If} $0 == "Saved"
+  ${OrIf} $1 == "Saved"
+    StrCpy $R0 1
+  ${EndIf}
+  ClearErrors
+FunctionEnd
+
 Section "${APP}" SecApp
   SectionIn RO
   Call WaitForClose
@@ -396,18 +409,11 @@ Section "${APP}" SecApp
   ${EndIf}
 
   ; The file dialogs of other apps (docs/plans/m18-file-dialogs.md): Windows gets them back before the old DLL goes, so no
-  ; app is without a dialog. The new version takes them again below.
-  StrCpy $DialogsOn 0
-  ClearErrors
-  EnumRegKey $0 HKCU "Software\Conqueror\Dialogs" 0
-  ${If} $0 == "Saved"
-  ${OrIf} $0 == "Apps"
-    ReadRegStr $1 HKCU "Software\Classes\CLSID\{DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7}\InprocServer32" ""
-    ${If} $1 != ""
-    ${AndIf} ${FileExists} "$INSTDIR\ConquerorOpen.exe"
-      StrCpy $DialogsOn 1
-      ExecWait '"$INSTDIR\ConquerorOpen.exe" --undo-dialogs'
-    ${EndIf}
+  ; app is without a dialog. The option SecPicker below takes them again (PreselectDialogs keeps it chosen).
+  Call DialogsAreOn
+  ${If} $R0 == 1
+  ${AndIf} ${FileExists} "$INSTDIR\ConquerorOpen.exe"
+    ExecWait '"$INSTDIR\ConquerorOpen.exe" --undo-dialogs'
   ${EndIf}
   ClearErrors
 
@@ -457,16 +463,28 @@ Section "${APP}" SecApp
   WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" "$0"
 SectionEnd
 
+; The Open and Save dialogs of other apps, and the picker for the requests of Conqueror itself. Both are one option here,
+; because a user who chooses Conqueror for files expects it in each app. Settings > Startup has a switch for each.
+Section /o "Conqueror for Open and Save dialogs" SecPicker
+  FileOpen $0 "$INSTDIR\picker.enabled" w
+  FileClose $0
+  ExecWait '"$INSTDIR\ConquerorOpen.exe" --set-dialogs' $0
+  ${If} $0 != 0
+    DetailPrint "Other apps keep the Windows dialogs. To change this, use Settings > Startup in ${APP} (error $0)."
+  ${EndIf}
+SectionEnd
+
+Function PreselectDialogs   ; an update keeps the setting, also a silent one
+  Call DialogsAreOn
+  ${If} $R0 == 1
+    !insertmacro SelectSection ${SecPicker}
+  ${EndIf}
+FunctionEnd
+
 ; The default file manager (docs/plans/m14-default-fm.md): folders from the desktop and from other apps open in
 ; Conqueror through ConquerorOpen.exe. It is chosen on a new install. After that, the option follows the choice of
 ; the user: PreselectFolders unchecks it when the user turned the setting off ("Decided").
 Var FmWasOn
-Section "-File dialogs"
-  ${If} $DialogsOn == 1
-    ExecWait '"$INSTDIR\ConquerorOpen.exe" --set-dialogs'
-  ${EndIf}
-SectionEnd
-
 Section "Open folders in ${APP}" SecFolders
   ExecWait '"$INSTDIR\ConquerorOpen.exe" --set user' $0
   ${If} $0 == 0
@@ -629,11 +647,6 @@ Function PreselectFirewall
 FunctionEnd
 !endif
 
-Section /o "Conqueror file and folder picker" SecPicker
-  FileOpen $0 "$INSTDIR\picker.enabled" w
-  FileClose $0
-SectionEnd
-
 Section /o "Open archives with Conqueror" SecArchives
   WriteRegStr HKCU "${CLASSES}\${ARC_PROGID}" "" "Archive"
   WriteRegStr HKCU "${CLASSES}\${ARC_PROGID}" "FriendlyTypeName" "Archive"
@@ -667,7 +680,7 @@ SectionEnd
 !ifdef CONQUEROR_REMOTE
   !insertmacro MUI_DESCRIPTION_TEXT ${SecFirewall} "Let other computers on your private networks find this PC and send files to it with Conqueror network. Windows asks for an administrator. Without it, Windows asks the first time you use Conqueror network."
 !endif
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecPicker} "Use Conqueror for its own file and folder requests. You can change this later in Settings."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecPicker} "Open, save and choose files with ${APP}, also in your browser and other apps. Apps that run as administrator keep the Windows dialogs. To turn it off, use Settings > Startup in ${APP}."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecArchives} "Add ${APP} to Open with for ZIP, 7z, RAR, tar and other archives. Your default apps don't change."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecStartMenu} "Find ${APP} in the Start menu and its search."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "An icon on your desktop."

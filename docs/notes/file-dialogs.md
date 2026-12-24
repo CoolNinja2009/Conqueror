@@ -1,7 +1,8 @@
 # The Open and Save dialogs of other apps on Windows: what works
 
 Design: `docs/plans/m18-file-dialogs.md`. Protocol: `docs/notes/dialog-protocol.md`. Test: `tools/test_dialogs.ps1`
-(real apps, the real registration, the real picker) and `tests/test_dialogs.c` (the DLL with a test picker).
+(real apps, the real registration, the real picker), `tools/test_dialogs_browser.py` (the same with a browser) and
+`tests/test_dialogs.c` (the DLL with a test picker).
 
 ## Which apps get the picker
 
@@ -12,9 +13,16 @@ Design: `docs/plans/m18-file-dialogs.md`. Protocol: `docs/notes/dialog-protocol.
 | Native C with `CoCreateInstance` | Picker | The same, `tests/dialog_host.c` |
 | `GetOpenFileName`, `GetSaveFileName` | Windows dialog | The same, the cases `legacy` (they fail on purpose, use `-Only legacy`) |
 | Apps that run as administrator | Windows dialog | Not tested. Windows documents that COM does not read `HKCU` classes there |
+| Brave, Edge (Chromium) | Picker, for the upload of a page and for Save | `tools/test_dialogs_browser.py`, 2026-12-24 |
 | Packaged apps, Office, Chrome, Electron, Qt | Not tested here | Another project reports that Chrome works and that the packaged Notepad does not |
 
 Ctrl+G (the folder jump of milestone 14) stays for the apps that keep the Windows dialog.
+
+## When each app gets the Windows dialog
+
+The setting for other apps is off. Look for the key `HKCU\Software\Conqueror\Dialogs\Saved`, which is there only while the
+setting is on. The switch "Use the Conqueror picker inside Conqueror" and the file `picker.enabled` of setup do not change
+other apps.
 
 ## When a caught app still gets the Windows dialog
 
