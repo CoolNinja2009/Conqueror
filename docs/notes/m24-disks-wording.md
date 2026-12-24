@@ -404,3 +404,13 @@ computers must turn it on.
 | Erase | `The erase is done` · `The erase isn't complete` · `The erase didn't finish` |
 
 A message has the name of a backup job and no other detail of the job: no path, serial number or error.
+
+## Windows for a new PC (`ui_disks_newpc.c`)
+
+| Term | Meaning |
+|---|---|
+| Windows for a new PC | The tool that prepares a restored or cloned Windows for other hardware |
+| standard disk drivers | The drivers of Windows for NVMe, SATA and IDE disks |
+| old registry | The copy of the SYSTEM registry file from before the change |
+
+Buttons: "Prepare Windows" starts the change. "For a new PC" at the end of a restore opens the tool.

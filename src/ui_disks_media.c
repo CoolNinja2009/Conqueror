@@ -208,6 +208,7 @@ static const struct { int cmd, op; uint32_t glyph; const char *name, *line; } cm
     { UC_DISKS_ERASE, WRITE_ERASE, IC_DELETE, "Erase", "A disk, a partition or free space" },
     { UC_DISKS_STICK, WRITE_MEDIA, IC_DRIVE, "Start stick", "Windows, Linux or Raspberry Pi" },
     { UC_DISKS_PCSTART, -1, IC_PLAY, "How this PC starts", "Start order, entries, start files" },
+    { UC_DISKS_NEWPC, -1, IC_DRIVE, "Windows for a new PC", "Disk drivers after a restore" },
 };
 int dk_media_op(int cmd) { for (int i = 0; i < countof(cmds); i++) if (cmds[i].cmd == cmd) return cmds[i].op; return -1; }
 void dk_media_tiles(float w, int cols) {

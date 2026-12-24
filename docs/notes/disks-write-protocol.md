@@ -561,3 +561,28 @@ There are no snapshots on Linux. A mounted partition of the source fails the che
 A build with the cargo feature `devtools` (CMake: only with `CONQUEROR_DEV_TOOLS`) accepts a path to a usual file as a disk, with `sector` from
 the request, only when the program has no administrator rights. The model of such a disk is "file" and its serial number is the file name. The
 tests of the engine use disks in memory that fail, lie or lose writes (`disk/tests/write_common/`).
+
+## newpc: a restored Windows for other hardware
+
+Request of `write_plan`: `{"op":"newpc","targets":[disk],"number":n,"start":bytes,"undo":file,"drivers":folder}`. `drivers` is not necessary.
+The partition has the Windows in its folder `Windows`: the request has no path to it. `undo` is a new file for the old SYSTEM hive.
+
+The plan has the steps `copy_old`, `start_drivers` and `add_drivers`, and `changes`: one line of text for each change of the registry.
+Checks that fail: `system`, `twin`, `disk`, `volume`, `windows`, `asleep`, `dirty`, `hive`, `drivers`, `copy`, `nothing`.
+
+For the control sets that `Select` names (Current, Default, LastKnownGood):
+
+1. `stornvme`, `storahci` and `pciide` get `Start` = 0 when their file is in the Windows. The values of their `StartOverride` key go away.
+2. `iaStorVD` and `iaStorAVC` get `Start` = 4 when they have `Start` = 0 and their file is missing.
+
+The program copies the old hive to `undo`, writes `SYSTEM.cqnew` and renames it to `SYSTEM`. Then, with `drivers`, it starts
+`dism.exe /Image:X:\ /Add-Driver /Driver:folder /Recurse` (Windows only). `done` has `changes`, `copy`, `drivers` and `output`.
+
+The program refuses the disk of the running system, a link or junction on the way to a file, a Windows in hibernation, and a hive that
+Windows did not close correctly (it does not read the log files of a hive). On Linux, the partition must be mounted before the plan.
+
+## exFAT and another sector size
+
+`clone` and `restore` make the two boot regions of an exFAT volume again for the sector size of the target (`exfat_sector.rs`). All other
+bytes stay. The volume needs clusters of 4096 bytes or more, one FAT, the FAT and the cluster heap at multiples of 4096 bytes, and the
+FAT at 96 KiB or later. A volume without this is refused, and NTFS with another sector size is refused as before.

@@ -131,6 +131,15 @@ void dk_start_sheet(bool esc);
 void dk_start_frame(void);
 void dk_start_quit(void);
 
+/* ---- ui_disks_newpc.c: a restored Windows for other hardware. ui_disks_start.c passes the calls on ---- */
+
+bool dk_newpc_cmd(int cmd);
+bool dk_newpc_open(void);
+bool dk_newpc_runs(void);
+void dk_newpc_sheet(bool esc);
+void dk_newpc_frame(void);
+void dk_newpc_quit(void);
+
 /* ---- ui_disks_wipe.c ---- */
 
 bool dk_wipe_cmd(int cmd);                         /* the free space of the selected drive. False: another command */

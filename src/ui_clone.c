@@ -840,7 +840,7 @@ void dk_clone_sheet(bool esc) {
     if (S.ask) { if (esc) S.ask = false; else ask_sheet(); return; }
     const char *title = titles[S.a.op];
     if (!bare_key_down(BARE_KEY_ENTER) && !bare_key_down(BARE_KEY_SPACE)) S.up = true;      /* the key of the last step is no answer for this one */
-    bool armed = S.up && bare_time() - S.at > 0.45, close = false, back = false, check = false, start = false;
+    bool armed = S.up && bare_time() - S.at > 0.45, close = false, back = false, check = false, start = false, newpc = false;
     bool go = armed && !bare_focused() && bare_key_pressed(BARE_KEY_ENTER);
     if (!armed) bare_wake_in(0.1f);
     if (esc) { if (S.step == C_RUN) S.hidden = true; else close_all(); return; }
@@ -928,13 +928,14 @@ void dk_clone_sheet(bool esc) {
             case C_END:
                 if (S.again && ui_button(BARE_ID("cl_go_on"), 0, "Continue", true, false).clicked && armed) { S.a.delta = true; check = true; }
                 if (S.good && S.a.op != WRITE_COMPARE && drive_to_eject() && ui_button(BARE_ID("cl_eject"), IC_DRIVE, "Eject", true, false).clicked) eject_go(drive_to_eject());
+                if (S.good && restores() && ui_button(BARE_ID("cl_newpc"), 0, "For a new PC" ELL, true, false).clicked) close = newpc = true;
                 if (ui_button(BARE_ID("cl_done"), 0, "Done", true, true).clicked || go) close = true;
                 break;
             default: break;
             }
         }
     }
-    if (close) close_all();
+    if (close) { close_all(); if (newpc) ui_cmd(UC_DISKS_NEWPC, active_tab()); }
     else if (back) { reads_free(); step_set(C_CHOOSE); }
     else if (check) check_go();
     else if (start && S.p.can_apply && words_ok()) apply_go();

@@ -432,8 +432,31 @@ impl super::pc_start::Host for Linux {
     }
 }
 
+/// The mount point of a whole file system (not of a folder in it) of the device `major:minor` or `/dev/<part>`.
+fn mount_of(info: &str, dev: &str, part: &str) -> Option<String> {
+    let plain = |s: &str| s.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\");
+    let source = format!("/dev/{part}");
+    info.lines().find_map(|l| {
+        let (head, tail) = l.split_once(" - ")?;
+        let mut h = head.split(' ');
+        let number = h.nth(2)?;
+        let root = h.next()?;
+        let point = h.next()?;
+        // ntfs-3g shows another device number: its source is the partition
+        let mine = number == dev || tail.split(' ').nth(1) == Some(source.as_str());
+        (mine && root == "/").then(|| plain(point))
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_mount_point_of_a_partition() {
+        let info = "36 25 8:3 / /mnt/My\\040Disk rw - ntfs3 /dev/sda3 rw\n37 25 8:3 /sub /mnt/part rw - ntfs3 /dev/sda3 rw\n38 25 0:44 / /mnt/b rw - fuseblk /dev/sdb1 rw\n";
+        assert_eq!(super::mount_of(info, "8:3", "sda3").as_deref(), Some("/mnt/My Disk"));
+        assert_eq!(super::mount_of(info, "8:17", "sdb1").as_deref(), Some("/mnt/b"));
+        assert_eq!(super::mount_of(info, "8:4", "sda4"), None);
+    }
     use super::*;
 
     #[test]
@@ -456,20 +479,4 @@ mod tests {
         assert!(of_the_system("/") && of_the_system("swap") && of_the_system("/home") && !of_the_system("/mnt/a b"));
         assert!(user_place("/mnt/a b") && user_place("/run/media/me/USB") && !user_place("/data") && !user_place("/mnt2"));
     }
-}
-
-/// The mount point of a whole file system (not of a folder in it) of the device `major:minor` or `/dev/<part>`.
-fn mount_of(info: &str, dev: &str, part: &str) -> Option<String> {
-    let plain = |s: &str| s.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\");
-    let source = format!("/dev/{part}");
-    info.lines().find_map(|l| {
-        let (head, tail) = l.split_once(" - ")?;
-        let mut h = head.split(' ');
-        let number = h.nth(2)?;
-        let root = h.next()?;
-        let point = h.next()?;
-        // ntfs-3g shows another device number: its source is the partition
-        let mine = number == dev || tail.split(' ').nth(1) == Some(source.as_str());
-        (mine && root == "/").then(|| plain(point))
-    })
 }
