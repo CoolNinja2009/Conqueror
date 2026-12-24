@@ -332,6 +332,10 @@ impl Host for LinuxHost {
         }
     }
 
+    fn iscsi(&self, ask: &super::iscsi::Ask) -> Result<Value, Fail> {
+        super::iscsi::work(&super::linux_net::LinuxNet, ask)
+    }
+
     fn care(&self, path: &str, care: &Care, go: &dyn Fn() -> Result<(), Fail>) -> Result<Value, Fail> {
         let name = disk_name(path)?;
         match care {

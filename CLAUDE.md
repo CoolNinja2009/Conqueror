@@ -157,6 +157,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   Erase (`:disks erase`) writes over a disk, a partition or free space, checks it and saves a certificate. `:disks erasefiles` and `:disks erasefree` overwrite files and the free space of a drive. Start stick (`:disks stick`) makes a stick for Windows, Linux or a Raspberry Pi from an ISO file or an image.
   Rescue (`:disks rescue`) copies all that a damaged disk can still read into an image. Recover files (`:disks recover`) finds deleted and lost files and lost partitions, and copies the files to another disk.
   On Linux, Encryption (`:disks encrypt`) unlocks and locks LUKS and BitLocker drives and changes a LUKS password, and Format can encrypt a drive with a password (LUKS2).
+  Storage pools (`:disks spaces`, Windows) shows and changes the pools of Storage Spaces, Network disks (`:disks iscsi`) connects a disk of a server or a NAS, and `:disks basic` (Windows) changes a dynamic disk to a basic one with its files.
   RAID and volumes (`:disks volumes`, Linux) shows and changes RAIDs, LVM groups with snapshots and Btrfs subvolumes, checks Btrfs and ZFS, and opens a drive in a folder at each start.
   Before each change, Conqueror saves the partition table. Tools > Partition table > Restore puts it back.
   Tools > Disk jobs (`:disks log`) is the log of each change, step by step. Conqueror tells about a new disk, a full drive and worse health (Settings > Files, "Messages about disks").
@@ -419,6 +420,10 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `plat/win/disks_smart.c` | SMART of SATA and USB disks |
 | `cmake/disks.cmake`, `cmake/patches/disk-manage/` | The build of the disk engines, and our patches (the first line of each patch tells its subject). `cmake/disks_hashes.cmake` puts the SHA-256 of the engines into `ConquerorAdmin.exe` |
 | `tools/check_disks_variables.cmake` | The ctest of a build without developer tools: no variable for a test engine is in the programs |
+| `ui_disks_spaces.c`, `plat/win/disks_spaces.c` | Windows: the sheet "Storage pools" (`:disks spaces`), and its work in `ConquerorAdmin.exe` (request `pool`) |
+| `ui_disks_iscsi.c`, `plat/win/disks_iscsi.c` | The sheet "Network disks" (`:disks iscsi`), and its Windows work (request `iscsi`). Linux: `disk/src/write/iscsi.rs`, `linux_net.rs` |
+| `plat/win/disks_wmi.c`, `disks_wmi.h` | The storage classes of WMI for both, with their thread (`tests/test_disks_wmi.c`, a made-up Windows) |
+| `disk/src/write/dynamic.rs` | A dynamic disk becomes a basic one and keeps its files (`:disks basic`, `disk/tests/write_dynamic.rs`) |
 | `disk_pools.c`, `disk_pools.h`, `ui_disks_pools.c` | Linux: RAID, volume groups, Btrfs, ZFS and drives in a folder (`:disks volumes`): the model (`tests/test_disk_pools.c`) and the sheet, with its own sample data |
 | `disk/src/write/pools/` | Linux: `mod.rs` (plan, apply, members), `md.rs`, `lvm.rs`, `btrfs.rs`, `zfs.rs`, `folder.rs` (fstab), `linux.rs` (programs, mounts, files). `docs/notes/disks-pools-protocol.md`, tests `disk/tests/write_pools.rs` |
 | `tools/linux/pools_guest.sh`, `tools/linux/test_pools.py` | The real mdadm, LVM and Btrfs in a qemu guest in a rootless container |

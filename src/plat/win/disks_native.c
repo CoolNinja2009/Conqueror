@@ -159,7 +159,7 @@ static bool fixture_id(int number, WdId *out) {
         out->number = number;
         out->size = d->size;
         out->sector = d->sector;
-        out->style = d->style;
+        out->style = out->table = d->style;
         memcpy(out->serial, d->serial, sizeof out->serial);
         memcpy(out->model, d->model, sizeof out->model);
         memcpy(out->guid, d->guid, sizeof out->guid);

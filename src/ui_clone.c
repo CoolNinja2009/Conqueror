@@ -54,6 +54,7 @@ static struct {
 static const char *const titles[] = { "Clone a disk", "Clone a partition", "Restore an image", "Restore a partition", "Compare disks", "Restore the partition table",
     "Partition values", "Serial number", "Remove all partitions", "New layout", "Format with FAT32", "Erase", "Start stick", "Repair damage", "Primary or logical" };
 _Static_assert(countof(titles) == WRITE_OPS, "each operation has a title");
+static const char *title_of(const WriteAsk *a) { return a->op == WRITE_FIX && a->fix.what == FIX_BASIC ? "Dynamic to basic" : titles[a->op]; }
 
 static void check_go(void);
 static void note(const char *s) { bare_text(s, .font = app.font, .size = 12, .color = L.muted); }
@@ -152,11 +153,11 @@ static void edit_open(int op, const DiskInfo *d, const DiskPartInfo *p) {
     if (op == WRITE_EDIT && dk_rights()) values_go();
 }
 
-static void fix_open(const DiskInfo *d, const DiskPartInfo *p) {
+static void fix_open(const DiskInfo *d, const DiskPartInfo *p, bool basic) {
     char why[300];
     if (!dk_can_write(d, why, sizeof why)) { app_toast("%s", why); return; }
     open_for(WRITE_FIX);
-    if (dk_fix_start(&S.a, d, p)) return;
+    if (basic ? dk_fix_basic(&S.a, d) : dk_fix_start(&S.a, d, p)) return;
     const char *no = write_target_no(&S.a, d);
     snprintf(why, sizeof why, "Conqueror can't write to this disk. %s.", no ? no : "Try again");
     close_all();
@@ -164,7 +165,7 @@ static void fix_open(const DiskInfo *d, const DiskPartInfo *p) {
 }
 void dk_clone_lost(const DiskInfo *d, uint64_t start, uint64_t length, const char *fs, const char *label) {
     if (S.step == C_RUN || dk_change_open()) { app_toast("Another disk job is running. Wait until it finishes."); return; }
-    fix_open(d, NULL);
+    fix_open(d, NULL, false);
     if (S.step == C_NONE) return;
     write_ask_lost(&S.a, d, start, length, fs, label);
     dk_fix_undo_file(&S.a);
@@ -192,7 +193,7 @@ bool dk_clone_cmd(int cmd, const char *arg) {
     const DiskInfo *d = dk_disk();
     int op = dk_edit_op(cmd);
     if (op < 0) op = dk_media_op(cmd);
-    if (cmd == UC_DISKS_FIX) op = WRITE_FIX;
+    if (cmd == UC_DISKS_FIX || cmd == UC_DISKS_BASIC) op = WRITE_FIX;
     if (op < 0 && cmd != UC_DISKS_CLONE && cmd != UC_DISKS_CLONE_PART && cmd != UC_DISKS_COMPARE) return false;
     if (!d) { app_toast("Disks isn't ready yet. Try again."); return true; }
     if (cmd == UC_DISKS_CLONE && d->system) return false;
@@ -204,7 +205,7 @@ bool dk_clone_cmd(int cmd, const char *arg) {
         if (arg && arg[0]) dk_media_file(arg);
         return true;
     }
-    if (op == WRITE_FIX) { fix_open(d, p); return true; }
+    if (op == WRITE_FIX) { fix_open(d, p, cmd == UC_DISKS_BASIC); return true; }
     if (op >= 0) { edit_open(op, d, p); return true; }
     if (cmd == UC_DISKS_CLONE_PART && !p) { app_toast("Select a partition first."); return true; }
     open_for(cmd == UC_DISKS_COMPARE ? WRITE_COMPARE : cmd == UC_DISKS_CLONE_PART ? WRITE_CLONE_PART : WRITE_CLONE);
@@ -352,9 +353,9 @@ static void log_begin(void) {
         disk_title(S.a.target[i], t, sizeof t);
         snprintf(disks + n, sizeof disks - n, "%s%s", !n ? "" : i ? ", " : " to ", t);
     }
-    int n = snprintf(line, sizeof line, "%s", titles[S.a.op]);
+    int n = snprintf(line, sizeof line, "%s", title_of(&S.a));
     if (n > 0) dk_table_write(line + n, sizeof line - (size_t)n);
-    S.log = disks_hist_job_begin(disks, titles[S.a.op], line);
+    S.log = disks_hist_job_begin(disks, title_of(&S.a), line);
 }
 
 static void apply_go(void) {
@@ -774,6 +775,7 @@ static void words_body(void) {
 
 static const char *start_word(void) {
     static const char *const t[] = { "Change", "Change", "Remove all", "Make partitions", "Format", "Erase", "Write", "Repair", "Change" };
+    if (S.a.op == WRITE_FIX && S.a.fix.what == FIX_BASIC) return "Convert";
     return edits() ? t[S.a.op - WRITE_EDIT] : restores() || S.a.op == WRITE_TABLE ? "Restore" : "Clone";
 }
 static const char *phase_word(void) {
@@ -782,7 +784,7 @@ static const char *phase_word(void) {
     if (S.a.op == WRITE_COMPARE) return "Comparing";
     if (!strcmp(S.i.phase, "check") || !strcmp(S.i.phase, "test_read") || !strcmp(S.i.phase, "before")) return "Checking";
     if (erases()) return "Erasing";
-    if (S.a.op == WRITE_FIX) return "Repairing";
+    if (S.a.op == WRITE_FIX) return S.a.fix.what == FIX_BASIC ? "Writing" : "Repairing";
     if (edits()) return "Writing";
     return S.i.total ? restores() || S.a.op == WRITE_TABLE ? "Restoring" : "Cloning" : "Starting";
 }
@@ -839,7 +841,7 @@ static void ask_sheet(void) {
 void dk_clone_sheet(bool esc) {
     const DiskInfo *trial = NULL;
     if (S.ask) { if (esc) S.ask = false; else ask_sheet(); return; }
-    const char *title = titles[S.a.op];
+    const char *title = title_of(&S.a);
     if (!bare_key_down(BARE_KEY_ENTER) && !bare_key_down(BARE_KEY_SPACE)) S.up = true;      /* the key of the last step is no answer for this one */
     bool armed = S.up && bare_time() - S.at > 0.45, close = false, back = false, check = false, start = false;
     bool go = armed && !bare_focused() && bare_key_pressed(BARE_KEY_ENTER);

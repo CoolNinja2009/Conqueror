@@ -41,6 +41,7 @@ typedef enum DiskWhyNot {
 /* seg NULL: the full disk. The rules of docs/notes/disks-protocol.md; the engine examines all of them again. DISK_OP_MERGE: the
  * partition gets the files and the place of the one after it. DISK_OP_CONVERT: the disk gets the other partition style. */
 DiskWhyNot disk_can(const DiskInfo *d, const DiskSeg *seg, DiskOp op);
+bool disk_is_dynamic(const DiskInfo *d);                                /* a dynamic disk of Windows (its `style` is DISK_OTHER) */
 
 /* The same disk in a newer list (serial number, size, GUID; without them the path, model and size), or -1. */
 int disk_find(const DiskList *list, const DiskInfo *like);

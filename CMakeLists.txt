@@ -350,6 +350,8 @@ set(conqueror_ui_sources
     src/ui_disks_list.c
     src/ui_disks_care.c
     src/ui_disks_bitlocker.c
+    src/ui_disks_spaces.c
+    src/ui_disks_iscsi.c
     src/ui_disks_luks.c
     src/ui_disks_media.c
     src/ui_disks_fix.c
@@ -708,6 +710,11 @@ if(WIN32)
     target_link_libraries(test_disks_admin PRIVATE splorer_core)
     add_dependencies(test_disks_admin disks_engine_stub ConquerorAdmin)
     add_test(NAME disks_admin COMMAND test_disks_admin)
+    # Storage pools and iSCSI with a made-up Windows
+    add_executable(test_disks_wmi tests/test_disks_wmi.c)
+    target_compile_options(test_disks_wmi PRIVATE ${SPLORER_WARNINGS})
+    target_link_libraries(test_disks_wmi PRIVATE splorer_core)
+    add_test(NAME disks_wmi COMMAND test_disks_wmi)
     if(TARGET DiskReader)
         add_dependencies(test_disks_read ConquerorAdmin DiskReader)
         add_dependencies(test_copy_jobs DiskReader)

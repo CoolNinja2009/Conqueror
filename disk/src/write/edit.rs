@@ -266,6 +266,16 @@ pub fn gpt_add(dev: &dyn Dev, t: &Table, fill: impl Fn(&mut [u8])) -> Result<(Ve
     Ok((stages(pair, &list, used), i as u32 + 1))
 }
 
+/// The two stages of a change of the list of a GPT. `change` gets the list of both copies, and the size of an entry.
+pub fn gpt_list(dev: &dyn Dev, t: &Table, change: impl FnOnce(&mut [u8], usize)) -> Result<Vec<Stage>, Stop> {
+    let (pair, mut list, _) = copies(dev, t, &[])?;
+    let header = t.main.as_ref().map(|g| g.header.clone()).unwrap_or_default();
+    let size = header.entry_size as usize;
+    let used = header.entry_count as usize * size;
+    change(&mut list[..used], size);
+    Ok(stages(pair, &list, used))
+}
+
 /// The change of an MBR: the sectors of the logical partitions, then sector 0. Each sector is good by itself.
 pub fn mbr(dev: &dyn Dev, t: &Table, edits: &[Edit]) -> Result<Vec<Stage>, Stop> {
     let sector = u64::from(dev.sector());
