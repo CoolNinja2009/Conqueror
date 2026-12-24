@@ -533,10 +533,13 @@ Rules of `to_basic` (`disk/src/write/dynamic.rs`, tests `disk/tests/write_dynami
 - Each volume of the disk must be simple and in one piece. A spanned, striped, mirrored or RAID-5 volume, and a simple volume that the user extended to a second place, are refused.
 - The file system at the start of each volume must fit in the volume (`fs_size`). A volume without a known file system gives the note `no_fs`.
 - The disk must be offline, because Windows uses the database while the disk is online. With a mounted volume the plan has the failed check `online`, and the apply looks again.
+  On Windows, `ConquerorAdmin` refuses the disk before that when it is online. Each `undo` that brings a dynamic disk back needs an offline disk too, also the second one after a stop.
+- A volume that changed between the plan and the apply gives `changed`, although the partition table is the same.
   Windows never has the disk of the running system offline, and the usual check of the system disk applies too.
 - An MBR has room for 4 volumes. With `style` "gpt", the first 34 and the last 33 sectors must be free of volumes, and the note `boot` tells that a PC with BIOS does not start from it.
 - The program reads the new table in memory before the first write. Each volume and each other partition must be at its old place, to the sector.
 - The old records stay on an MBR disk, but nothing names them. `undo` makes the disk dynamic again, while nobody changed the table.
+  A change to a GPT that stopped can leave a dynamic disk. "Take back a repair" works on it, and the other repairs do not.
 - Other disks of the same group show this disk as missing (note `group`).
 - Sectors of 4096 bytes are refused.
 

@@ -33,7 +33,7 @@ static struct {
     Do what;
     char pool[300], pool_name[130], space[300], space_name[130], disk[300], disk_name[200];
     bool pick[MOST];                                       /* of the free disks */
-    char name[101], size[24], plan[20], word[160], want[160], loss[900], error[500], warn[24];
+    char name[101], size[24], plan[20], word[160], want[160], loss[1000], error[500], warn[24];
     int layout;                                            /* 0 simple, 1 mirror, 2 parity */
     uint64_t most;
     int64_t log;
@@ -60,7 +60,8 @@ static void list_go(void) { S.step = begin("{\"do\":\"list\"}") ? N_READ : N_LIS
 static const char *fail_text(const char *code, const char *message, bool ran) {
     static const struct { const char *check, *text; } all[] = {
         { "The running Windows uses this disk.", "Windows runs from this disk, so it can't go into a pool." },
-        { "The running Windows uses this space.", "Windows runs from this space, so it stays." },
+        { "The running Windows uses this pool.", "Windows uses a space of this pool, so Conqueror doesn't change the pool." },
+        { "The disks of the pool still have data of a space.", "The disks of this pool still have data of a space. Select Refresh, then look at the list." },
         { "The disk has partitions.", "This disk has partitions. Remove them first with Remove all partitions." },
         { "Another pool has this name.", "Another pool has this name. Enter another one." },
         { "Another space of the pool has this name.", "Another space of this pool has this name. Enter another one." },
@@ -124,7 +125,7 @@ static char *request(bool apply) {
     if (S.what == NEW_POOL || S.what == NEW_SPACE) ADD(",\"name\":%s", q[3]);
     if (S.what == NEW_SPACE) {
         double gb = atof(S.size);
-        ADD(",\"layout\":\"%s\",\"size\":%.0f", S.layout == 1 ? "mirror" : S.layout == 2 ? "parity" : "simple", gb > 0 && gb < 4e6 ? (double)(uint64_t)(gb * 1024) * 1048576.0 : 0);
+        ADD(",\"layout\":\"%s\",\"size\":%.0f", S.layout == 1 ? "mirror" : S.layout == 2 ? "parity" : "simple", gb > 8e6 ? 9007199254740991.0 : gb > 0 ? (double)(uint64_t)(gb * 1024) * 1048576.0 : 0);      /* the check refuses a size that is too large */
     }
     if (S.what == REPAIR || S.what == DELETE_SPACE) ADD(",\"space\":%s", q[1]);
     if (S.what >= RETIRE && S.what <= REMOVE_DISK) ADD(",\"disks\":[%s]", q[2]);
@@ -166,6 +167,7 @@ static void sure_text(void) {
         snprintf(S.loss, sizeof S.loss, "All files in the space %s go away.", S.space_name);
         snprintf(S.want, sizeof S.want, "%s", S.space_name);
     } else {
+        int all = 0;
         n = (size_t)snprintf(S.loss, sizeof S.loss, "Windows erases ");
         EACH(d, list_of("free")) {
             if (i < MOST && S.pick[i]) {
@@ -173,10 +175,12 @@ static void sure_text(void) {
                 disk_text(d, one, sizeof one);
                 if (!S.want[0]) word_of(d); else if (n < sizeof S.loss) n += (size_t)snprintf(S.loss + n, sizeof S.loss - n, " and ");
                 if (n < sizeof S.loss) n += (size_t)snprintf(S.loss + n, sizeof S.loss - n, "%s", one);
+                all++;
             }
             i++;
         }
-        if (n < sizeof S.loss) snprintf(S.loss + n, sizeof S.loss - n, ".");
+        if (n + 1 < sizeof S.loss) snprintf(S.loss + n, sizeof S.loss - n, ".");
+        else snprintf(S.loss, sizeof S.loss, "Windows erases these %d disks.", all);      /* a list without its end would hide a disk. The rows below have all of them */
     }
     S.focus = true;
 }
@@ -262,9 +266,10 @@ static void list_step(void) {
         const JsonNode *disks = json_get(p, "disks"), *spaces = json_get(p, "spaces");
         char size[32], used[32], line[300];
         bool ro = yes(p, "read_only"), can = !ro;
+        EACH(s, spaces) if (yes(s, "system")) can = false;      /* Conqueror doesn't change a pool that Windows uses */
         size_of(json_get_num(p, "size", 0), size, sizeof size);
         size_of(json_get_num(p, "used", 0), used, sizeof used);
-        snprintf(line, sizeof line, "%s of %s in use%s%s", used, size, DOT, ro ? "Read-only, because disks are missing" : health((int)json_get_num(p, "health", 5)));
+        snprintf(line, sizeof line, "%s of %s in use%s%s%s%s", used, size, DOT, ro ? "Read-only, because disks are missing" : health((int)json_get_num(p, "health", 5)), can || ro ? "" : DOT, can || ro ? "" : "Windows uses it");
         bare_column(.width = BARE_GROW, .padding = 12, .gap = 8, .radius = L.liquid ? 14.0f : 4.0f, .color = L.field, .a11y = { .role = BARE_ROLE_GROUP, .label = str(p, "name") }) {
             bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
                 bare_column(.width = BARE_GROW, .gap = 1, .clip = true) { text(str(p, "name"), 14.5f, L.text, true); text(line, 12, L.muted, false); }
@@ -344,6 +349,18 @@ static void sure_step(void) {
     char t[700] = "", size[32];
     if (S.loses) {
         dk_loss_box(S.loss, "Undo can't bring it back.");
+        if (S.what != DELETE_SPACE) bare_column(.id = BARE_ID("np_gone"), .width = BARE_GROW, .max_height = 140, .scroll = BARE_SCROLL_Y, .gap = 4) {
+            int i = 0;
+            EACH(d, list_of("free")) {
+                if (i < MOST && S.pick[i]) {
+                    char one[200], row[400];
+                    disk_text(d, one, sizeof one);
+                    snprintf(row, sizeof row, "Disk %d%s%s%s%s", (int)json_get_num(d, "number", -1), DOT, one, str(d, "serial")[0] ? DOT : "", str(d, "serial"));
+                    text(row, 12, L.muted, false);
+                }
+                i++;
+            }
+        }
         snprintf(t, sizeof t, S.what == DELETE_SPACE ? "Enter %s to confirm. It's the name of the space." : "Enter %s to confirm. It's the end of the serial number of the first disk.", S.want);
         para(t, L.text);
         BareBox b = dk_field_box();

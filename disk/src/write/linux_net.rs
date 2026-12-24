@@ -30,17 +30,23 @@ impl Net for LinuxNet {
     fn records(&self) -> Vec<PathBuf> {
         ["/etc/iscsi/nodes", "/var/lib/iscsi/nodes"].map(PathBuf::from).to_vec()
     }
-    fn disks(&self, session: u32) -> Vec<(String, u64)> {
+    fn disks(&self, session: u32) -> Result<Vec<(String, u64)>, Fail> {
         let mine = format!("/session{session}/");
-        let Ok(all) = fs::read_dir("/sys/block") else { return Vec::new() };
-        let mut list: Vec<_> = all
-            .flatten()
-            .filter_map(|e| Some((e.file_name().into_string().ok()?, fs::canonicalize(e.path()).ok()?)))
-            .filter(|(_, dir)| dir.to_string_lossy().contains(&mine))
-            .map(|(name, dir)| (format!("/dev/{name}"), number(&dir, "size").saturating_mul(512)))
-            .collect();
+        let mut list = Vec::new();
+        for e in fs::read_dir("/sys/block")? {
+            let e = e?;
+            let dir = match fs::canonicalize(e.path()) {
+                Ok(d) => d,
+                // this disk went away now
+                Err(x) if x.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(x) => return Err(x.into()),
+            };
+            if dir.to_string_lossy().contains(&mine) {
+                list.push((format!("/dev/{}", e.file_name().to_string_lossy()), number(&dir, "size").saturating_mul(512)));
+            }
+        }
         list.sort();
-        list
+        Ok(list)
     }
     fn system(&self, disk: &str) -> Result<bool, Fail> {
         Ok(Linux.facts(disk)?.system)

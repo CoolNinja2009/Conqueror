@@ -104,7 +104,7 @@ is `disks_wmi.c`, tests `tests/test_disks_wmi.c` with a made-up Windows). It nee
 | `new_pool` | `name`, `disks` | A pool from free disks. Their contents go away |
 | `new_space` | `pool`, `name`, `layout` ("simple", "mirror", "parity"), `size` (0: all) | A space with a fixed size |
 | `add_disk` | `pool`, `disks` (one) | A free disk goes into the pool. Its contents go away |
-| `retire` | `pool`, `disks` (one), `on` | Windows writes nothing new to the disk, or uses it again |
+| `retire` | `pool`, `disks` (one), `on` | Windows writes nothing new to the disk, or uses a retired disk again |
 | `remove_disk` | `pool`, `disks` (one) | Only a retired disk without data of a space |
 | `repair` | `pool`, `space` | Windows writes the missing copies. The answer does not wait for the end |
 | `delete_space` | `pool`, `space` | The files of the space go away |
@@ -115,7 +115,10 @@ is `disks_wmi.c`, tests `tests/test_disks_wmi.c` with a made-up Windows). It nee
 - Each change has two requests: `"step":"plan"` answers `plan` (16 hex digits), `loses`, `warn` ("", "no_copy", "room") and `most` (bytes). `"step":"apply"` with this `plan` does the change. The number comes from
   all that the plan read. When one value is different at the apply, the answer is `changed` and nothing happens.
 - The error `check` has `check`: `cluster`, `read_only`, `unknown`, `system`, `partitions`, `health`, `can_pool`, `name`, `count`, `room`, `size`, `retire`, `job`, `repair`, `data`, `spaces`.
-  A disk with partitions is refused, so the user removes them first with the usual confirmation. The disk and the space of the running Windows are refused.
+  A disk with partitions is refused, so the user removes them first with the usual confirmation. The disk of the running Windows is refused, and so is each change of a pool
+  that has a space of the running Windows. `data` also stops `delete_pool` when a disk still has data of a space: the list of the spaces can be late.
+- A value that Windows does not give counts as the bad one: without `IsBoot`, a disk is a disk of Windows. The pool of a disk comes from `MSFT_StoragePoolToPhysicalDisk` and from
+  `StoragePoolUniqueId` of the disk.
 - A change takes the lock of the disk jobs. While one works, the others give `busy`.
 
 ## Network disks (`iscsi`)
@@ -126,7 +129,7 @@ On Windows, `ConquerorAdmin` does this with the `MSFT_iSCSI...` classes of the s
 | `do` | Members | Work |
 |---|---|---|
 | `list` | | |
-| `find` | `address`, `port` | Asks the server for its targets, and keeps the server in the list |
+| `find` | `address`, `port` | Asks the server for its targets, and keeps the server in the list. On Linux, a new target gets `node.startup` manual, also when `iscsid.conf` says automatic |
 | `forget` | `address`, `port` | Removes the server from the list. Not while one of its disks is connected (Linux) |
 | `connect` | `address`, `port`, `target`, `user` and `secret` (optional, CHAP), `start` | `start`: also at each start of the PC |
 | `disconnect` | `target` | Also ends the connection at each start |
@@ -135,8 +138,9 @@ On Windows, `ConquerorAdmin` does this with the `MSFT_iSCSI...` classes of the s
   `disks` with `size` and `number` or `path`). `list` does not start the service of Windows. The other requests start it.
 - The codes: `password`, `weak` (12 to 16 characters), `network`, `changed`, `in_use`, `system`, `service`, `denied`, `unsupported`, `engine`.
 - A password is never in a command line, a log, the text of an error or the state of Conqueror. On Windows it goes to WMI. On Linux it goes into the record of the target, which only root can read (mode 0600),
-  and leaves it after the connection, except with `start`.
+  and leaves it after the connection, except with `start`. When the change for `start` fails, it leaves too.
 - `disconnect` refuses a disk of the running system. It unmounts the file systems first, and stops when a program uses one.
+  When the system does not tell which disks the connection has, the answer is `engine` and the disk stays connected.
 
 ## Start media
 

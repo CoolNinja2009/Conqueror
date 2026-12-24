@@ -236,7 +236,7 @@ static bool ref_ok(const JsonNode *o, WdDiskRef *r, WdErr *e) {
 static bool can_write(const DiskInfo *d, const Plan *p, WdErr *e) {
     DiskInfo now = *d;
     if (p->rest) now.offline = false;
-    if (p->dynamic) now.style = DISK_MBR;                      /* examine() saw that it is a dynamic disk */
+    if (p->rest && disk_is_dynamic(d)) now.style = DISK_MBR;      /* `undo` too: a `to_basic` that stopped can leave a dynamic disk */
     return wd_can(disk_can(&now, NULL, DISK_OP_SETUP), e);
 }
 
@@ -258,6 +258,7 @@ static bool examine(Plan *p, WdErr *e) {
         else if (!p->image && p->target_ref[i].number == p->source_ref.number) ok = wd_fail(e, "check", "The target is the source.");
         else if (d->style == DISK_OTHER && (p->compare || p->start_files)) ok = wd_fail(e, "unsupported", "Conqueror can't read the layout of this kind of disk.");
         else if (p->dynamic && !disk_is_dynamic(d)) ok = wd_fail(e, "unsupported", "This isn't a dynamic disk.");
+        else if (p->dynamic && !d->offline) ok = wd_fail(e, "check", "Take the disk offline first. Windows still uses its volumes.");
         else ok = (p->compare || p->start_files || can_write(d, p, e)) && wd_no_twin(l, d, e) && wd_no_journal(&p->target[i].id, e);
         for (int k = 0; ok && k < p->n_places; k++) {          /* what the user saw is what Windows has now */
             bool same = false;

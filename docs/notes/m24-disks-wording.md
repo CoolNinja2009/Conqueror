@@ -481,8 +481,9 @@ Tile in "Change" (Windows): `Storage pools`, `Some disks as one`. The command is
 - No pool: `This PC has no storage pool. A pool joins two or more disks. A space in it is a disk for your files, and it can keep each file on two disks.`
 - The kinds: `Simple` · `Mirror` · `Parity`. The state: `OK` · `Needs a repair` · `Damaged` · `Not connected` · `Retired`.
 - The buttons: `New pool…` · `New space…` · `Add disk…` · `Retire…` · `Use again…` · `Remove…` · `Repair…` · `Delete…`.
-- A loss: `Windows erases {disk} and {disk}.` with the end of the serial number of the first disk as the word. `All files in the space {name} go away.` with the name of the space as the word.
+- A loss: `Windows erases {disk} and {disk}.` with the end of the serial number of the first disk as the word. A list that is too long becomes `Windows erases these {n} disks.`, and the rows below it name each disk. `All files in the space {name} go away.` with the name of the space as the word.
 - Retire: `Windows writes nothing new to {disk}. Repair the spaces after this, and Windows moves the data to the other disks. Keep the disk connected until that ends. Then you can remove it.`
+- A pool with a space of the running Windows has `Windows uses it` in its line, and its buttons are off. The helper says: `Windows uses a space of this pool, so Conqueror doesn't change the pool.`
 - The warnings: `A simple space keeps no second copy. When one disk of the pool fails, all its files are lost.` · `The other disks have too little room for the data of this disk. Add a disk to the pool first.`
 
 ## Network disks

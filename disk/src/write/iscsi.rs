@@ -92,7 +92,7 @@ pub fn parse(args: Option<&Value>) -> Result<Ask, Fail> {
             };
             let chap = if a.contains_key("user") || a.contains_key("secret") {
                 let (user, secret) = text("user").zip(text("secret")).filter(|(u, _)| !u.is_empty() && u.len() < 224).ok_or_else(|| Fail::protocol("The sign-in isn't complete."))?;
-                // a space at an end or a "#" would be another value in the record
+                // a space at an end would go away in the record
                 if user.trim() != user || !user.bytes().all(|c| (0x20..0x7F).contains(&c)) {
                     return Err(Fail::protocol("The name isn't valid."));
                 }
@@ -114,8 +114,8 @@ pub trait Net {
     fn admin(&self, args: &[&str]) -> Result<(i32, String), Fail>;
     /// The folders that can have the records of the targets.
     fn records(&self) -> Vec<PathBuf>;
-    /// The disks of a session: its number, the path of each disk ("/dev/sdb") and its size.
-    fn disks(&self, session: u32) -> Vec<(String, u64)>;
+    /// The disks of a session: its number, the path of each disk ("/dev/sdb") and its size. An error when the system doesn't tell them.
+    fn disks(&self, session: u32) -> Result<Vec<(String, u64)>, Fail>;
     /// The running system uses this disk.
     fn system(&self, disk: &str) -> Result<bool, Fail>;
     /// Unmounts the file systems of the disk, or an error with the code `locked`.
@@ -249,6 +249,14 @@ fn sign_in(path: &Path, chap: Option<&Chap>) -> Result<(), Fail> {
     })
 }
 
+fn disks_of(net: &dyn Net, sessions: &[&Row]) -> Result<Vec<(String, u64)>, Fail> {
+    let mut all = Vec::new();
+    for s in sessions.iter().filter_map(|s| s.session) {
+        all.extend(net.disks(s)?);
+    }
+    Ok(all)
+}
+
 fn list(net: &dyn Net) -> Result<Value, Fail> {
     let nodes = rows(net, "node")?;
     let sessions = rows(net, "session")?;
@@ -264,8 +272,9 @@ fn list(net: &dyn Net) -> Result<Value, Fail> {
             continue;
         }
         let mine: Vec<_> = sessions.iter().filter(|s| s.target == r.target).collect();
-        let disks: Vec<_> = mine.iter().filter_map(|s| s.session).flat_map(|s| net.disks(s)).collect();
-        let system = disks.iter().any(|d| net.system(&d.0).unwrap_or(true));
+        let known = disks_of(net, &mine);
+        let system = known.as_ref().map_or(true, |all| all.iter().any(|d| net.system(&d.0).unwrap_or(true)));
+        let disks = known.unwrap_or_default();
         let start = record(net, r).ok().and_then(|f| fs::read_to_string(f).ok()).is_some_and(|mut t| {
             let on = t.lines().any(|l| l.split_once('=').is_some_and(|(k, v)| k.trim() == "node.startup" && v.trim() == "automatic"));
             t.zeroize();
@@ -300,7 +309,10 @@ fn connect(net: &dyn Net, portal: &Portal, target: &str, start: bool, chap: Opti
         return Err(e);
     }
     if start {
-        begin(true)
+        begin(true).inspect_err(|_| {
+            // it doesn't come at each start, so nothing needs the password
+            let _ = sign_in(&path, None);
+        })
     } else if chap.is_some() {
         // the session has it. Nobody needs it on the disk
         sign_in(&path, None)
@@ -314,7 +326,8 @@ fn disconnect(net: &dyn Net, target: &str) -> Result<(), Fail> {
     if mine.is_empty() {
         return Err(Fail::new("changed", "The disk isn't connected anymore."));
     }
-    let disks: Vec<_> = mine.iter().filter_map(|s| s.session).flat_map(|s| net.disks(s)).collect();
+    // iscsiadm ends a session also when a file system is mounted, so an unknown disk stops the work here
+    let disks = disks_of(net, &mine.iter().collect::<Vec<_>>())?;
     for d in &disks {
         if net.system(&d.0)? {
             return Err(Fail::new("system", "The running system uses this disk."));
@@ -355,11 +368,21 @@ fn forget(net: &dyn Net, portal: &Portal) -> Result<(), Fail> {
     Ok(())
 }
 
+/// Asks a server for its targets. "new" adds what is new, and it doesn't change the records that are there. iscsid.conf can say that each new
+/// record connects at the start of the system: the user didn't ask for that, so it goes off.
+fn find(net: &dyn Net, p: &Portal) -> Result<(), Fail> {
+    let before = rows(net, "node")?;
+    run(net, "The search", &["-m", "discovery", "-t", "sendtargets", "-p", &p.text(), "-o", "new"])?;
+    for r in rows(net, "node")?.iter().filter(|r| !before.contains(r)) {
+        run(net, "The change of the start", &node(&r.target, &r.portal.text(), &["-o", "update", "-n", "node.startup", "-v", "manual"]))?;
+    }
+    Ok(())
+}
+
 pub fn work(net: &dyn Net, ask: &Ask) -> Result<Value, Fail> {
     match ask {
         Ask::List => {}
-        // "new" adds what is new, and it doesn't change the records that are there
-        Ask::Find(p) => run(net, "The search", &["-m", "discovery", "-t", "sendtargets", "-p", &p.text(), "-o", "new"])?,
+        Ask::Find(p) => find(net, p)?,
         Ask::Forget(p) => forget(net, p)?,
         Ask::Connect { portal, target, start, chap } => connect(net, portal, target, *start, chap.as_ref())?,
         Ask::Disconnect(t) => disconnect(net, t)?,
@@ -393,6 +416,8 @@ mod tests {
         fails: RefCell<Option<(&'static str, i32)>>,
         system: bool,
         locked: bool,
+        /// The system doesn't tell which disks a session has.
+        blind: bool,
         /// The record at the time of the login.
         login: RefCell<String>,
     }
@@ -400,7 +425,7 @@ mod tests {
         fn new(name: &str) -> Fake {
             let dir = std::env::temp_dir().join(format!("cq-iscsi-{}-{name}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
-            let f = Fake { dir, log: RefCell::default(), session: false.into(), found: true.into(), fails: None.into(), system: false, locked: false, login: RefCell::default() };
+            let f = Fake { dir, log: RefCell::default(), session: false.into(), found: true.into(), fails: None.into(), system: false, locked: false, blind: false, login: RefCell::default() };
             fs::create_dir_all(f.file().parent().unwrap()).unwrap();
             fs::write(f.file(), "# BEGIN RECORD 2.1.9\nnode.name = iqn\nnode.startup = manual\nnode.session.auth.authmethod = None\n# END RECORD\n").unwrap();
             f
@@ -458,9 +483,9 @@ mod tests {
         fn records(&self) -> Vec<PathBuf> {
             vec![self.dir.join("none"), self.dir.clone()]
         }
-        fn disks(&self, session: u32) -> Vec<(String, u64)> {
+        fn disks(&self, session: u32) -> Result<Vec<(String, u64)>, Fail> {
             assert_eq!(session, 7);
-            vec![("/dev/sdq".into(), 4096)]
+            if self.blind { Err(Fail::new("engine", "no list")) } else { Ok(vec![("/dev/sdq".into(), 4096)]) }
         }
         fn system(&self, _: &str) -> Result<bool, Fail> {
             Ok(self.system)
@@ -549,7 +574,7 @@ mod tests {
 
     #[test]
     fn each_step_can_fail() {
-        for (word, code, want) in [("--login", 24, "password"), ("--login", 8, "network"), ("--login", 99, "engine"), ("-v manual", 6, "engine")] {
+        for (word, code, want) in [("--login", 24, "password"), ("--login", 8, "network"), ("--login", 99, "engine"), ("-v manual", 6, "engine"), ("-v automatic", 6, "engine")] {
             let f = Fake::new("fail");
             f.fails.replace(Some((word, code)));
             assert_eq!(work(&f, &connect_to(json!({"start": true, "user": "me", "secret": SECRET}))).unwrap_err().code, want);
@@ -565,6 +590,13 @@ mod tests {
         f.session.replace(true);
         assert_eq!(work(&f, &Ask::Disconnect(IQN.into())).unwrap_err().code, "in_use");
         assert_eq!(f.took(), ["unmount /dev/sdq"]);
+        // without the list of the disks, nobody knows what is mounted
+        let mut f = Fake::new("blind");
+        f.blind = true;
+        f.session.replace(true);
+        assert_eq!(work(&f, &Ask::Disconnect(IQN.into())).unwrap_err().code, "engine");
+        assert!(f.took().is_empty());
+        assert!(work(&f, &Ask::List).unwrap()["targets"][0]["system"] == true);
     }
 
     #[test]
@@ -575,7 +607,11 @@ mod tests {
         assert_eq!(work(&f, &connect_to(json!({}))).unwrap_err().code, "changed", "the server doesn't show it");
         let v = work(&f, &Ask::Find(p.clone())).unwrap();
         assert!(v["targets"][0]["name"] == IQN && v["portals"][0]["address"] == "10.0.0.2");
-        assert_eq!(f.took(), ["-m discovery -t sendtargets -p 10.0.0.2:3260 -o new"]);
+        // iscsid.conf can say "automatic" for each new record. Only the user connects a disk
+        assert_eq!(f.took(), ["-m discovery -t sendtargets -p 10.0.0.2:3260 -o new".to_string(), format!("-m node -T {IQN} -p 10.0.0.2:3260 -o update -n node.startup -v manual")]);
+        // a record that was there keeps its value
+        work(&f, &Ask::Find(p.clone())).unwrap();
+        assert_eq!(f.took().len(), 1);
         f.session.replace(true);
         assert_eq!(work(&f, &Ask::Forget(p.clone())).unwrap_err().code, "in_use");
         f.session.replace(false);

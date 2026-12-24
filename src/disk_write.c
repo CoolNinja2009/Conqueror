@@ -144,6 +144,8 @@ const char *write_fix_no(WriteFix what, const DiskInfo *d, const DiskPartInfo *p
     bool raw = !fs[0] || is_fs(fs, "RAW");               /* the damage can be the reason why nobody knows the file system */
     if (what == FIX_BACK) return NULL;
     if (what == FIX_BASIC) return !disk_is_dynamic(d) ? "Only for dynamic disks" : !d->offline ? "Take the disk offline first, in Windows Disk Management" : NULL;
+    if (d->offline) return "The disk is offline";
+    if (disk_is_dynamic(d)) return "Not for dynamic disks";
     if (what == FIX_GPT) return d->style == DISK_MBR ? "This disk has an MBR table" : NULL;
     if (what == FIX_MBR_CODE) return d->style != DISK_MBR ? "Only for MBR disks" : NULL;
     if (what == FIX_TABLE_ADD) return NULL;
@@ -381,7 +383,8 @@ const char *write_target_no(const WriteAsk *a, const DiskInfo *d) {
     if (!d->serial[0] && !d->guid[0]) return "It has no serial number";
     DiskInfo now = *d;                                       /* the rules for all other values of the disk stay */
     if (rest) now.offline = false;
-    if (rest && a->fix.what == FIX_BASIC) { if (!disk_is_dynamic(d)) return "It isn't a dynamic disk"; now.style = DISK_MBR; }
+    if (rest && disk_is_dynamic(d)) now.style = DISK_MBR;      /* "Take back" too: a change that stopped can leave a dynamic disk */
+    else if (rest && a->fix.what == FIX_BASIC) return "It isn't a dynamic disk";
     if (disk_can(&now, NULL, DISK_OP_SETUP) != DISK_CAN) return "Conqueror can't write to it";
     if (a->sector && d->sector != a->sector) {                    /* the writer makes a new table for the other sectors, but not one with logical partitions */
         bool can = has_layout(a) && a->n && a->style != DISK_BLANK && !write_fixed(a) && (d->sector == 512 || d->sector == 4096) && (a->sector == 512 || a->sector == 4096);

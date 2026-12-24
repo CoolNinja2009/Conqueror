@@ -324,13 +324,10 @@ fn undo(disk: &Arc<dyn Dev>, file: &str) -> Result<Made, Stop> {
     made.stages = vec![Stage::of(puts)];
     let t = table::read(dev);
     let areas = t.areas(dev);
-    // the way back to a dynamic disk
-    if made.stages[0].puts.iter().any(|p| p.at == 0 || p.at == sector as u64) {
-        let parts = made.stages[0].puts.iter().filter_map(|p| if let super::change::Data::Bytes(b) = &p.data { Some((p.at, b.clone())) } else { None }).collect();
-        let old = crate::recover::patch::Patch::new(disk.clone(), parts);
-        if dynamic::is(&table::read(&old)) {
-            made.info = json!({"offline": true});
-        }
+    // the way back to a dynamic disk. An earlier `undo` that stopped can have a part of the table, so each `undo` looks
+    let parts = made.stages[0].puts.iter().filter_map(|p| if let super::change::Data::Bytes(b) = &p.data { Some((p.at, b.clone())) } else { None }).collect();
+    if dynamic::is(&table::read(&crate::recover::patch::Patch::new(disk.clone(), parts))) {
+        made.info = json!({"offline": true});
     }
     for p in t.partitions(dev) {
         let own = (p.start, p.length);

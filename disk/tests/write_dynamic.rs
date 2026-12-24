@@ -585,6 +585,46 @@ fn a_disk_in_use() {
     assert_eq!(back(&f, &undo)["event"], "done");
 }
 
+/// The volumes change between the plan and the apply. The partition table of a dynamic disk stays the same then.
+#[test]
+fn other_volumes_after_the_plan() {
+    let l = Ldm::mbr(16, &[(1, 6), (7, 3)]);
+    let f = fake(l.build());
+    let undo = Undo::new();
+    let mut r = request(&f, Value::Null, &undo);
+    let plan = f.plan(r.clone());
+    assert_eq!(plan["can_apply"], true, "{plan}");
+    let mut more = l.clone();
+    more.volumes[1].1 += 2048;
+    let new = more.build();
+    f.disk("disk").lock().unwrap().data = new.clone();
+    (r["v"], r["do"], r["plan"]) = (json!(1), json!("apply"), plan["plan"].clone());
+    let end = f.run(&r).pop().unwrap();
+    assert_eq!((&end["event"], &end["code"]), (&json!("error"), &json!("changed")), "{end}");
+    assert!(f.data("disk") == new && !undo.there());
+}
+
+/// An `undo` that stopped after the header of the GPT: the rest of it needs an offline disk too.
+#[test]
+fn a_second_undo_needs_an_offline_disk() {
+    let l = Ldm::gpt(16, &[(2, 6), (8, 3)]);
+    let old = l.build();
+    let f = fake(old.clone());
+    let undo = Undo::new();
+    assert_eq!(run(&f, Value::Null, &undo)["event"], "done");
+    let last = old.len() / S - 1;
+    {
+        let disk = f.disk("disk");
+        let mut d = disk.lock().unwrap();
+        for n in [1, last] {
+            d.data[n * S..(n + 1) * S].copy_from_slice(&old[n * S..(n + 1) * S]);
+        }
+        d.facts.mounted.push(Mount { start: 2 * MIB, length: 6 * MIB, name: "E:\\".into() });
+    }
+    let end = back(&f, &undo);
+    assert_eq!(refused(&end), ["online"], "{end}");
+}
+
 #[test]
 fn wrong_requests_and_other_sectors() {
     let f = fake(Ldm::mbr(16, &[(1, 6)]).build());

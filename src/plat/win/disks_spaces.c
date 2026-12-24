@@ -2,7 +2,10 @@
  *
  * Each change has a plan first. The plan has a hash of all that it depends on: the pool with its disks and spaces, and the disks of the request.
  * The change reads all of it again, and it does nothing when the hash is another one. A disk goes into a pool only when it has no partition, and
- * a disk leaves a pool only when no space has a byte on it. Conqueror never changes a pool that has a part of the running Windows. */
+ * a disk leaves a pool only when no space has a byte on it. Conqueror never changes a pool that has a part of the running Windows.
+ *
+ * A value that Windows does not give is never the good one: a disk without IsBoot counts as a disk of Windows, and a pool without spaces must
+ * also have no disk with data of a space. */
 #include "win.h"
 
 #include <stdio.h>
@@ -83,16 +86,18 @@ bool wd_pool_read(const JsonNode *a, WdPool *p, WdErr *e) {
 
 /* ---- what Windows has ---------------------------------------------------------------------------------------------------------- */
 
-typedef struct Now { JsonNode *sys, *pools, *disks, *spaces, *win, *in, *on, *jobs; } Now;      /* in: pool and space, on: space and disk */
+enum { LISTS = 9 };
+typedef struct Now { JsonNode *sys, *pools, *disks, *spaces, *win, *in, *on, *of, *jobs; } Now;      /* in: pool and space, on: space and disk, of: pool and disk */
 
 static const char *str(const JsonNode *o, const char *key) { const char *s = json_get_str(o, key); return s ? s : ""; }
 static bool yes(const JsonNode *o, const char *key) { const JsonNode *n = json_get(o, key); return n && n->type == JSON_TRUE; }
+static bool not_no(const JsonNode *o, const char *key) { const JsonNode *n = json_get(o, key); return !n || n->type != JSON_FALSE; }      /* also when Windows doesn't tell it */
 static int num(const JsonNode *o, const char *key) { return (int)json_get_num(o, key, -1); }
 static double state_of(const JsonNode *o) { return json_num(json_at(json_get(o, "OperationalStatus"), 0), 0); }
 
 static void drop(Now *n) {
-    JsonNode **all[] = { &n->sys, &n->pools, &n->disks, &n->spaces, &n->win, &n->in, &n->on, &n->jobs };
-    for (int i = 0; i < 8; i++) { json_free(*all[i]); *all[i] = NULL; }
+    JsonNode **all[] = { &n->sys, &n->pools, &n->disks, &n->spaces, &n->win, &n->in, &n->on, &n->of, &n->jobs };
+    for (int i = 0; i < LISTS; i++) { json_free(*all[i]); *all[i] = NULL; }
 }
 static bool look(WdWmi *w, Now *n, WdErr *e) {
     const struct { JsonNode **to; const char *cls, *props; } all[] = {
@@ -103,10 +108,11 @@ static bool look(WdWmi *w, Now *n, WdErr *e) {
         { &n->win, "MSFT_Disk", "UniqueId,Number,IsBoot,IsSystem,NumberOfPartitions" },
         { &n->in, "MSFT_StoragePoolToVirtualDisk", "StoragePool,VirtualDisk" },
         { &n->on, "MSFT_VirtualDiskToPhysicalDisk", "VirtualDisk,PhysicalDisk" },
+        { &n->of, "MSFT_StoragePoolToPhysicalDisk", "StoragePool,PhysicalDisk" },
         { &n->jobs, "MSFT_StorageJob", "Name,JobState,PercentComplete" },
     };
     memset(n, 0, sizeof *n);
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < LISTS; i++) {
         uint32_t err = 0;
         *all[i].to = w->rows(w, all[i].cls, all[i].props, &err);
         if (!*all[i].to) { drop(n); return wd_fail(e, "engine", "Windows doesn't list its %s (0x%08x).", all[i].cls + 5, err); }      /* no decision on a part of the state */
@@ -116,7 +122,8 @@ static bool look(WdWmi *w, Now *n, WdErr *e) {
 #define EACH(x, list) for (const JsonNode *x = (list)->child; x; x = x->next)
 /* A change needs to know which space is in which pool, and which disk has data of a space. */
 static bool whole(const Now *n, WdErr *e) {
-    if (!wd_wmi_linked(n->in, "StoragePool", n->pools) || !wd_wmi_linked(n->in, "VirtualDisk", n->spaces) || !wd_wmi_linked(n->on, "VirtualDisk", n->spaces) || !wd_wmi_linked(n->on, "PhysicalDisk", n->disks))
+    if (!wd_wmi_linked(n->in, "StoragePool", n->pools) || !wd_wmi_linked(n->in, "VirtualDisk", n->spaces) || !wd_wmi_linked(n->on, "VirtualDisk", n->spaces) || !wd_wmi_linked(n->on, "PhysicalDisk", n->disks) ||
+        !wd_wmi_linked(n->of, "StoragePool", n->pools) || !wd_wmi_linked(n->of, "PhysicalDisk", n->disks))
         return wd_fail(e, "engine", "The lists of Windows don't agree. Nothing was written.");
     EACH(s, n->spaces) {
         int pools = 0;
@@ -132,7 +139,12 @@ static const JsonNode *one(const JsonNode *list, const char *id) {
     EACH(x, list) if (!strcmp(str(x, "UniqueId"), id)) { if (found) return NULL; found = x; }
     return found && *str(found, "path") ? found : NULL;
 }
-static bool in_pool(const JsonNode *disk, const JsonNode *pool) { return *str(pool, "UniqueId") && !strcmp(str(disk, "StoragePoolUniqueId"), str(pool, "UniqueId")); }
+/* Not each Windows gives StoragePoolUniqueId, so the list of links counts too. */
+static bool in_pool(const Now *n, const JsonNode *disk, const JsonNode *pool) {
+    if (*str(pool, "UniqueId") && !strcmp(str(disk, "StoragePoolUniqueId"), str(pool, "UniqueId"))) return true;
+    EACH(x, n->of) if (wd_wmi_same(str(x, "StoragePool"), str(pool, "path")) && wd_wmi_same(str(x, "PhysicalDisk"), str(disk, "path"))) return true;
+    return false;
+}
 static bool space_in(const Now *n, const JsonNode *space, const JsonNode *pool) {
     EACH(x, n->in) if (wd_wmi_same(str(x, "StoragePool"), str(pool, "path")) && wd_wmi_same(str(x, "VirtualDisk"), str(space, "path"))) return true;
     return false;
@@ -152,7 +164,7 @@ static const DiskInfo *known(const DiskList *l, int number) {
 }
 static bool is_windows(const DiskList *l, const JsonNode *win) {
     const DiskInfo *d = known(l, num(win, "Number"));
-    return yes(win, "IsBoot") || yes(win, "IsSystem") || (d && d->system);
+    return not_no(win, "IsBoot") || not_no(win, "IsSystem") || (d && d->system);
 }
 
 static bool refuse(WdErr *e, const char *check, const char *text) {
@@ -166,7 +178,7 @@ static bool is_free(const Now *n, const DiskList *l, const JsonNode *disk, WdErr
     int number = number_of(disk);
     const JsonNode *win = number >= 0 ? win_disk(n, number, "") : NULL;
     const DiskInfo *d = known(l, number);
-    if (!win || !d) return refuse(e, "unknown", "Windows doesn't show this disk in its list of disks.");
+    if (!win || !d || d->error) return refuse(e, "unknown", "Windows doesn't show this disk in its list of disks.");
     if (is_windows(l, win)) return refuse(e, "system", "The running Windows uses this disk.");
     if (num(win, "NumberOfPartitions") != 0 || d->n_parts) return refuse(e, "partitions", "The disk has partitions.");
     if (d->read_only || d->health.level == DISK_HEALTH_FAILING || num(disk, "HealthStatus") != 0) return refuse(e, "health", "The disk is read-only, or it isn't healthy.");
@@ -199,7 +211,7 @@ static void hash_of(const WdPool *p, const Now *n, const JsonNode *pool, char ou
     for (int i = 0; i < p->n_disks; i++) { const JsonNode *d = one(n->disks, p->disk[i]); mix(&h, p->disk[i]); if (d) mix_disk(&h, n, d); }
     if (pool) {
         mix_path(&h, str(pool, "path")); mix(&h, str(pool, "FriendlyName")); mix_num(&h, num(pool, "HealthStatus")); mix_num(&h, yes(pool, "IsReadOnly"));
-        EACH(d, n->disks) if (in_pool(d, pool)) { uint64_t k = 14695981039346656037ull; mix_disk(&k, n, d); sum += k; }
+        EACH(d, n->disks) if (in_pool(n, d, pool)) { uint64_t k = 14695981039346656037ull; mix_disk(&k, n, d); sum += k; }
         EACH(s, n->spaces) if (space_in(n, s, pool)) {
             uint64_t k = 14695981039346656037ull;
             mix_path(&k, str(s, "path")); mix(&k, str(s, "FriendlyName")); mix(&k, str(s, "ResiliencySettingName")); mix_num(&k, json_get_num(s, "Size", 0)); mix_num(&k, num(s, "HealthStatus"));
@@ -221,15 +233,20 @@ static const char *setting(const char *layout) { return !strcmp(layout, "mirror"
 
 static bool examine(WdWmi *w, const DiskList *l, const WdPool *p, const Now *n, const JsonNode **out_pool, Step *s, WdErr *e) {
     const JsonNode *pool = NULL, *space = NULL, *disk = NULL;
-    int usable = 0, spaces = 0, sick = 0;
+    int usable = 0, spaces = 0, sick = 0, here = 0;
     WdBuf *b = &s->args;
     if (p->pool[0]) {
         pool = one(n->pools, p->pool);
         if (!pool || yes(pool, "IsPrimordial")) return wd_fail(e, "identity", "The pool isn't there anymore.");
-        if (yes(pool, "IsClustered")) return refuse(e, "cluster", "A cluster of servers uses this pool.");
-        if (yes(pool, "IsReadOnly")) return refuse(e, "read_only", "The pool is read-only. Windows does this when too many of its disks are missing.");
-        EACH(d, n->disks) if (in_pool(d, pool) && num(d, "Usage") == 1 && num(d, "HealthStatus") == 0) usable++;
-        EACH(v, n->spaces) if (space_in(n, v, pool)) { spaces++; sick += num(v, "HealthStatus") != 0; }
+        if (not_no(pool, "IsClustered")) return refuse(e, "cluster", "A cluster of servers uses this pool.");
+        if (not_no(pool, "IsReadOnly")) return refuse(e, "read_only", "The pool is read-only. Windows does this when too many of its disks are missing.");
+        EACH(d, n->disks) if (in_pool(n, d, pool) && num(d, "Usage") == 1 && num(d, "HealthStatus") == 0) usable++;
+        EACH(v, n->spaces) if (space_in(n, v, pool)) {
+            const JsonNode *win = win_disk(n, -1, str(v, "UniqueId"));
+            if (win && is_windows(l, win)) return refuse(e, "system", "The running Windows uses this pool.");
+            spaces++;
+            sick += num(v, "HealthStatus") != 0;
+        }
     }
     if (p->space[0]) {
         space = one(n->spaces, p->space);
@@ -239,7 +256,7 @@ static bool examine(WdWmi *w, const DiskList *l, const WdPool *p, const Now *n, 
         disk = one(n->disks, p->disk[i]);
         if (!disk) return wd_fail(e, "identity", "A disk of the request isn't connected.");
         if (p->what == WD_POOL_NEW || p->what == WD_POOL_ADD) { if (!is_free(n, l, disk, e)) return false; }
-        else if (!in_pool(disk, pool)) return wd_fail(e, "identity", "The disk isn't in this pool anymore.");
+        else if (!in_pool(n, disk, pool)) return wd_fail(e, "identity", "The disk isn't in this pool anymore.");
     }
     *out_pool = pool;
     s->path = pool ? str(pool, "path") : "";
@@ -288,11 +305,11 @@ static bool examine(WdWmi *w, const DiskList *l, const WdPool *p, const Now *n, 
         break;
     }
     case WD_POOL_RETIRE:
-        if (num(disk, "Usage") == (p->on ? 4 : 1)) return wd_fail(e, "changed", "The disk has this state already.");
+        if (p->on == (num(disk, "Usage") == 4)) return wd_fail(e, "changed", "The disk has this state already.");
         if (!p->on && num(disk, "HealthStatus") != 0) return refuse(e, "health", "The disk isn't healthy.");
         if (p->on) {
             double room = 0;
-            EACH(d, n->disks) if (d != disk && in_pool(d, pool) && num(d, "Usage") == 1 && num(d, "HealthStatus") == 0) room += json_get_num(d, "Size", 0) - json_get_num(d, "AllocatedSize", 0);
+            EACH(d, n->disks) if (d != disk && in_pool(n, d, pool) && num(d, "Usage") == 1 && num(d, "HealthStatus") == 0) room += json_get_num(d, "Size", 0) - json_get_num(d, "AllocatedSize", 0);
             if (room < json_get_num(disk, "VirtualDiskFootprint", 0)) snprintf(s->warn, sizeof s->warn, "room");      /* add a disk first, or the repair can't end */
         }
         s->path = str(disk, "path");
@@ -316,8 +333,7 @@ static bool examine(WdWmi *w, const DiskList *l, const WdPool *p, const Now *n, 
         return true;
     case WD_POOL_DROP_SPACE: {
         const JsonNode *win = win_disk(n, -1, str(space, "UniqueId"));
-        if (win && is_windows(l, win)) return refuse(e, "system", "The running Windows uses this space.");
-        if (!win && state_of(space) != 0xD002) return refuse(e, "unknown", "Windows doesn't show the disk of this space.");      /* detached: it has no disk */
+        if (win ? !known(l, num(win, "Number")) : state_of(space) != 0xD002) return refuse(e, "unknown", "Windows doesn't show the disk of this space.");      /* detached: it has no disk */
         s->path = str(space, "path");
         s->method = "DeleteObject";
         s->loses = true;
@@ -325,6 +341,12 @@ static bool examine(WdWmi *w, const DiskList *l, const WdPool *p, const Now *n, 
     }
     case WD_POOL_DROP:
         if (spaces) return refuse(e, "spaces", "The pool has a space. Delete the spaces first.");
+        /* the list of the spaces can be late. The disks know it too */
+        EACH(d, n->disks) if (in_pool(n, d, pool)) {
+            here++;
+            if (json_get_num(d, "VirtualDiskFootprint", 1) != 0) return refuse(e, "data", "The disks of the pool still have data of a space.");
+        }
+        if (!here) return refuse(e, "unknown", "Windows doesn't show the disks of this pool.");
         s->method = "DeleteObject";
         break;
     default: return wd_fail(e, "protocol", "The request isn't known.");
@@ -357,7 +379,7 @@ static void put_list(WdBuf *b, const Now *n, const DiskList *l) {
         wd_str(b, str(p, "FriendlyName"), 120);
         wd_put(b, ",\"size\":%.0f,\"used\":%.0f,\"health\":%d,\"read_only\":%s,\"disks\":[", json_get_num(p, "Size", 0), json_get_num(p, "AllocatedSize", 0), num(p, "HealthStatus"), yes(p, "IsReadOnly") ? "true" : "false");
         bool start = true;
-        EACH(d, n->disks) if (in_pool(d, p)) { put_disk(b, d, start); start = false; }
+        EACH(d, n->disks) if (in_pool(n, d, p)) { put_disk(b, d, start); start = false; }
         wd_put(b, "],\"spaces\":[");
         start = true;
         EACH(s, n->spaces) if (space_in(n, s, p)) {
