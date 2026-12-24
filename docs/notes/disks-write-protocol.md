@@ -648,11 +648,21 @@ For the control sets that `Select` names (Current, Default, LastKnownGood):
 1. `stornvme`, `storahci` and `pciide` get `Start` = 0 when their file is in the Windows. The values of their `StartOverride` key go away.
 2. `iaStorVD` and `iaStorAVC` get `Start` = 4 when they have `Start` = 0 and their file is missing.
 
-The program copies the old hive to `undo`, writes `SYSTEM.cqnew` and renames it to `SYSTEM`. Then, with `drivers`, it starts
+The program copies the old hive to `undo`, and its logs to `undo.LOG1` and `undo.LOG2`. It writes `SYSTEM.cqnew`, renames it to
+`SYSTEM`, and then empties the logs. Then, with `drivers`, it starts
 `dism.exe /Image:X:\ /Add-Driver /Driver:folder /Recurse` (Windows only). `done` has `changes`, `copy`, `drivers` and `output`.
 
-The program refuses the disk of the running system, a link or junction on the way to a file, a Windows in hibernation, and a hive that
-Windows did not close correctly (it does not read the log files of a hive). On Linux, the partition must be mounted before the plan.
+The hive of a copy of a Windows that ran is usually dirty. On Windows, the program then copies `SYSTEM` and its logs into a new folder in
+the job folder of the helper (`work`, which only `ConquerorAdmin` gives). Only SYSTEM and the administrators can open that folder.
+`RegLoadAppKeyW` loads the copy, which replays the logs, and the program unloads it. The result must be clean, must pass `hive.rs` and must
+have the same `Select\Current`. The volume is not loaded and does not change in the plan.
+
+The new hive has a sequence number above all entries of the old logs. So Windows ignores those logs, also after a stop before they are empty.
+
+With `"restore":true` the program puts `undo`, `undo.LOG1` and `undo.LOG2` back: first the logs, then the hive. Added drivers stay.
+
+The program refuses the disk of the running system, a link or junction on the way to a file, and a Windows in hibernation. It refuses a
+dirty hive whose logs can't repair it. Linux refuses each dirty hive. On Linux, the partition must be mounted before the plan.
 
 ## exFAT and another sector size
 

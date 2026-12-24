@@ -17,7 +17,7 @@ use conqueror_disk::hive::{self, Hive};
 use conqueror_disk::job::{Fail, Out};
 use conqueror_disk::uefi;
 use conqueror_disk::write::dev::{Facts, Mount, Sys, WriteDev};
-use conqueror_disk::write::newpc;
+use conqueror_disk::write::{newpc, newpc_logs};
 use conqueror_disk::write::pc_start::{Host, Mounted, Place, Volume, WinHost};
 use conqueror_disk::write::{self, Control};
 use serde_json::{json, Value};
@@ -415,4 +415,129 @@ fn what_is_refused() {
         bad[key] = value;
         assert_eq!(pc.send(&mut bad, "plan")["code"], "protocol", "{key}");
     }
+}
+
+// ---- a dirty hive: the last change is only in its log ----------------------------------------------------------------------------------
+
+/// The hash of the log entries of Windows (Marvin32).
+fn marvin(data: &[u8]) -> u64 {
+    fn mix(l: &mut u32, h: &mut u32) {
+        *h ^= *l;
+        *l = l.rotate_left(20).wrapping_add(*h);
+        *h = h.rotate_left(9) ^ *l;
+        *l = l.rotate_left(27).wrapping_add(*h);
+        *h = h.rotate_left(19);
+    }
+    let seed = 0x82EF_4D88_7A4E_55C5u64;
+    let (mut l, mut h) = (seed as u32, (seed >> 32) as u32);
+    let mut words = data.chunks_exact(4);
+    for w in &mut words {
+        l = l.wrapping_add(u32::from_le_bytes(w.try_into().unwrap()));
+        mix(&mut l, &mut h);
+    }
+    let mut last = 0x80u32;
+    for b in words.remainder().iter().rev() {
+        last = (last << 8) | u32::from(*b);
+    }
+    l = l.wrapping_add(last);
+    mix(&mut l, &mut h);
+    mix(&mut l, &mut h);
+    (u64::from(h) << 32) | u64::from(l)
+}
+
+fn put32(d: &mut [u8], at: usize, v: u32) {
+    d[at..at + 4].copy_from_slice(&v.to_le_bytes());
+}
+
+/// From a clean hive and the same hive with later changes: the dirty primary file, and the log that holds the changes, as Windows 8.1 and
+/// later write them.
+fn dirty(old: &[u8], new: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let seq = u32::from_le_bytes(old[8..12].try_into().unwrap());
+    let bins = u32::from_le_bytes(new[40..44].try_into().unwrap()) as usize;
+    // the log ends on a full sector of 4096 bytes: Windows does not take another length
+    let size = (512 + 48 + bins).div_ceil(4096) * 4096 - 512;
+    let mut entry = vec![0u8; size];
+    entry[..4].copy_from_slice(b"HvLE");
+    put32(&mut entry, 4, size as u32);
+    put32(&mut entry, 12, seq);
+    put32(&mut entry, 16, bins as u32);
+    put32(&mut entry, 20, 1);
+    put32(&mut entry, 40, 0);
+    put32(&mut entry, 44, bins as u32);
+    entry[48..48 + bins].copy_from_slice(&new[4096..4096 + bins]);
+    let one = marvin(&entry[40..]);
+    entry[24..32].copy_from_slice(&one.to_le_bytes());
+    let two = marvin(&entry[..32]);
+    entry[32..40].copy_from_slice(&two.to_le_bytes());
+    let mut log = new[..512].to_vec();
+    put32(&mut log, 4, seq);
+    put32(&mut log, 8, seq);
+    put32(&mut log, 28, 6);
+    let sum = hive::checksum(&log);
+    put32(&mut log, 508, sum);
+    log.extend_from_slice(&entry);
+    let mut primary = old.to_vec();
+    put32(&mut primary, 4, seq.wrapping_add(1));
+    let sum = hive::checksum(&primary);
+    put32(&mut primary, 508, sum);
+    (primary, log)
+}
+
+#[test]
+fn a_change_that_is_only_in_the_log_is_there_after_the_replay() {
+    let f = Folder::new("dirty");
+    let root = windows(&f);
+    let config = root.join("Windows\\System32\\config");
+    let clean = fs::read(config.join("SYSTEM")).unwrap();
+    let later = f.0.join("later");
+    fs::write(&later, &clean).unwrap();
+    {
+        let r = Reg::load(&later).unwrap();
+        r.make("ControlSet001\\Services\\other0007").dword("Start", 77);
+    }
+    let later = fs::read(&later).unwrap();
+    let (primary, log) = dirty(&clean, &later);
+    assert!(matches!(Hive::open(primary.clone()), Err(hive::Error::Dirty)));
+    let work = f.0.join("work");
+    fs::create_dir_all(&work).unwrap();
+    let logs = [Some(log.clone()), None];
+    let out = newpc_logs::replayed(&primary, &logs, Some(&f.file("work"))).unwrap().expect("a replay");
+    assert!(Hive::open(out.clone()).is_ok());
+    let r = read_back(&f, &out, "replayed");
+    assert_eq!(r.get("ControlSet001\\Services\\other0007", "Start"), Some(77), "Windows didn't replay the log");
+    drop(r);
+    // the private folder is gone, and without a job folder or a log it is refused
+    assert_eq!(fs::read_dir(&work).unwrap().count(), 0);
+    assert_eq!(newpc_logs::replayed(&primary, &logs, None).unwrap_err().code, "dirty");
+    assert_eq!(newpc_logs::replayed(&primary, &[None, None], Some(&f.file("work"))).unwrap_err().code, "dirty");
+
+    // the whole job: the plan, the apply, and the take back
+    let (f2, pc, mut request, hive_at) = setup("dirtyjob");
+    let config = hive_at.parent().unwrap().to_path_buf();
+    fs::write(&hive_at, &primary).unwrap();
+    fs::write(config.join("SYSTEM.LOG1"), &log).unwrap();
+    fs::create_dir_all(f2.0.join("work")).unwrap();
+    request["work"] = json!(f2.file("work"));
+    let undo = f2.file("SYSTEM.saved");
+    let done = pc.apply(request.clone());
+    assert_eq!(done["event"], "done", "{done}");
+    let written = fs::read(config.join("SYSTEM")).unwrap();
+    assert_eq!(fs::read(config.join("SYSTEM.LOG1")).unwrap().len(), 0);
+    let r = read_back(&f, &written, "written");
+    assert_eq!(r.get("ControlSet001\\Services\\other0007", "Start"), Some(77));
+    assert_eq!(r.get("ControlSet001\\Services\\stornvme", "Start"), Some(0));
+    drop(r);
+    // the old log next to the new hive changes nothing: a stop before the log is emptied is safe
+    let stopped = f.0.join("stopped");
+    fs::create_dir_all(&stopped).unwrap();
+    fs::write(stopped.join("SYSTEM"), &written).unwrap();
+    fs::write(stopped.join("SYSTEM.LOG1"), &log).unwrap();
+    let r = Reg::load(&stopped.join("SYSTEM")).unwrap();
+    assert_eq!(r.get("ControlSet001\\Services\\stornvme", "Start"), Some(0));
+    drop(r);
+    assert_eq!((fs::read(&undo).unwrap(), fs::read(format!("{undo}.LOG1")).unwrap()), (primary.clone(), log.clone()));
+    request["restore"] = json!(true);
+    let done = pc.apply(request);
+    assert_eq!(done["event"], "done", "{done}");
+    assert!(fs::read(config.join("SYSTEM")).unwrap() == primary && fs::read(config.join("SYSTEM.LOG1")).unwrap() == log);
 }

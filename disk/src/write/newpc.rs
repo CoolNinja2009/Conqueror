@@ -12,6 +12,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use super::dev::Sys;
+use super::newpc_logs::{self, LOGS};
 use super::pc_start::{self, Checks, Host};
 use super::plan;
 use super::request::{text, Request};
@@ -37,6 +38,10 @@ pub struct Wanted {
     drivers: Option<String>,
     /// The new file for the copy of the old hive.
     undo: String,
+    /// True: the files of `undo` go back to the Windows.
+    restore: bool,
+    /// The job folder of the helper, for the replay of the logs.
+    work: Option<String>,
 }
 
 pub(super) fn parse(o: &Map<String, Value>) -> Result<Wanted, Fail> {
@@ -54,7 +59,9 @@ pub(super) fn parse(o: &Map<String, Value>) -> Result<Wanted, Fail> {
             Some(text(v, "drivers")?)
         }
     };
-    Ok(Wanted { start: number("start")?, drivers, undo: pc_start::full_path(want("undo")?, "undo")? })
+    let work = o.get("work").map(|v| pc_start::full_path(v, "work")).transpose()?;
+    let restore = o.get("restore").is_some_and(|v| v.as_bool() == Some(true));
+    Ok(Wanted { start: number("start")?, drivers, undo: pc_start::full_path(want("undo")?, "undo")?, restore, work })
 }
 
 /// A file or folder below `root`, with no difference for the case of letters. None: it is not there. A link is refused.
@@ -178,6 +185,9 @@ struct Ready {
     file: PathBuf,
     old: Vec<u8>,
     new: Vec<u8>,
+    /// SYSTEM.LOG1 and SYSTEM.LOG2: their places and their old bytes.
+    logs: [Option<PathBuf>; 2],
+    old_logs: [Option<Vec<u8>>; 2],
     changes: Vec<String>,
     hash: String,
 }
@@ -199,7 +209,7 @@ fn prepare(sys: &dyn Sys, host: &dyn Host, request: &Request, w: &Wanted) -> Res
     if !crate::table::read(&*dev).partitions(&*dev).iter().any(|p| p.start == w.start) {
         return Err(Fail::new("identity", "The partition isn't at its place anymore."));
     }
-    let mut ready = Ready { checks, file: PathBuf::new(), old: Vec::new(), new: Vec::new(), changes: Vec::new(), hash: String::new() };
+    let mut ready = Ready { checks, file: PathBuf::new(), old: Vec::new(), new: Vec::new(), logs: [None, None], old_logs: [None, None], changes: Vec::new(), hash: String::new() };
     // no file of the running system is read or changed
     if !facts.system {
         examine(host, &disk.path, w, &mut ready)?;
@@ -218,14 +228,20 @@ fn prepare(sys: &dyn Sys, host: &dyn Host, request: &Request, w: &Wanted) -> Res
             inf
         }
     };
-    if Path::new(&w.undo).exists() {
+    if !w.restore && copies(&w.undo).iter().any(|p| Path::new(p).exists()) {
         ready.checks.fail("copy", "The file for the copy of the old registry is there already.", "Give a new name.");
     }
-    if ready.checks.can_apply() && ready.changes.is_empty() && inf.is_empty() {
+    if ready.checks.can_apply() && ready.changes.is_empty() && inf.is_empty() && !w.restore {
         ready.checks.fail("nothing", "This Windows already starts its standard disk drivers. Nothing to change.", "Select a folder to add more drivers.");
     }
-    let sum = Sha256::digest(&ready.old).iter().map(|b| format!("{b:02x}")).collect::<String>();
-    ready.hash = pc_start::hash(&json!(["newpc", plan::identity(disk), w.start, w.drivers, w.undo, sum, inf]));
+    let mut all = Sha256::new();
+    all.update(&ready.old);
+    for log in &ready.old_logs {
+        all.update(log.as_ref().map_or(u64::MAX, |l| l.len() as u64).to_le_bytes());
+        all.update(log.as_deref().unwrap_or_default());
+    }
+    let sum = all.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
+    ready.hash = pc_start::hash(&json!(["newpc", plan::identity(disk), w.start, w.drivers, w.undo, w.restore, sum, inf]));
     Ok(ready)
 }
 
@@ -249,30 +265,51 @@ fn examine(host: &dyn Host, disk: &str, w: &Wanted, r: &mut Ready) -> Result<(),
             r.checks.fail("asleep", "This Windows is in hibernation.", "Start it once and shut it down fully.");
         }
     }
-    let mut old = Vec::new();
-    fs::File::open(&file)?.take(MOST_HIVE + 1).read_to_end(&mut old)?;
-    if old.len() as u64 > MOST_HIVE {
-        return Err(Fail::new("format", "The registry file is too large."));
+    let old = read(&file)?;
+    for (i, name) in LOGS.iter().enumerate() {
+        r.logs[i] = find(&root, &["Windows", "System32", "config", name])?;
+        r.old_logs[i] = r.logs[i].as_deref().map(read).transpose()?;
     }
-    match Hive::open(old.clone()) {
+    (r.file, r.old) = (file, old);
+    if w.restore {
+        if !Path::new(&w.undo).is_file() {
+            r.checks.fail("copy", "The copy of the old registry isn't there.", "");
+        } else {
+            r.changes = vec!["The registry files from before go back.".to_string()];
+        }
+        return Ok(());
+    }
+    let replay = match newpc_logs::replayed(&r.old, &r.old_logs, w.work.as_deref()) {
+        Ok(b) => b,
+        Err(e) if e.code == "dirty" => {
+            let how = if cfg!(windows) { "Start this Windows once and shut it down fully." } else { "Do this in Windows, or start this Windows once and shut it down fully." };
+            r.checks.fail("dirty", e.text, how);
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
+    match Hive::open(replay.unwrap_or_else(|| r.old.clone())) {
         Ok(mut h) => {
             r.changes = change(&mut h, &windows)?;
             r.new = h.finish();
+            if !r.changes.is_empty() {
+                let above = r.old_logs.iter().flatten().filter_map(|l| newpc_logs::last_entry(l)).max().unwrap_or(0);
+                newpc_logs::pass(&mut r.new, above);
+            }
         }
         Err(e @ hive::Error::Dirty) => r.checks.fail("dirty", e.to_string(), "Start this Windows once and shut it down fully."),
         Err(e) => r.checks.fail("hive", e.to_string(), "Restore this Windows again."),
     }
-    (r.file, r.old) = (file, old);
     Ok(())
 }
 
 pub(super) fn plan_json(sys: &dyn Sys, host: &dyn Host, request: &Request, w: &Wanted) -> Result<Value, Fail> {
     let r = prepare(sys, host, request, w)?;
-    let mut kinds = vec!["copy_old"];
+    let mut kinds = if w.restore { Vec::new() } else { vec!["copy_old"] };
     if !r.changes.is_empty() {
         kinds.push("start_drivers");
     }
-    if w.drivers.is_some() {
+    if w.drivers.is_some() && !w.restore {
         kinds.push("add_drivers");
     }
     let steps = kinds.iter().enumerate().map(|(i, kind)| json!({"n": i + 1, "kind": kind, "partition": 0, "to": w.start, "length": 0})).collect();
@@ -286,6 +323,59 @@ fn new_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     f.sync_all()
 }
 
+fn read(path: &Path) -> Result<Vec<u8>, Fail> {
+    let mut all = Vec::new();
+    fs::File::open(path)?.take(MOST_HIVE + 1).read_to_end(&mut all)?;
+    if all.len() as u64 > MOST_HIVE {
+        return Err(Fail::new("format", "A registry file is too large."));
+    }
+    Ok(all)
+}
+
+/// The names of the copy: the hive, and its two logs.
+fn copies(undo: &str) -> [String; 3] {
+    [undo.to_string(), format!("{undo}.LOG1"), format!("{undo}.LOG2")]
+}
+
+/// The new file is complete before it takes the place of the old one.
+fn replace(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let next = file.with_file_name("SYSTEM.cqnew");
+    match fs::remove_file(&next) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let put = new_file(&next, bytes).and_then(|()| fs::rename(&next, file));
+    if put.is_err() {
+        let _ = fs::remove_file(&next);
+    }
+    put
+}
+
+/// Gives a log other bytes. The file stays, so that it keeps its rights. It is hidden, so it can't be made anew.
+fn rewrite(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut f = fs::OpenOptions::new().write(true).create(true).truncate(false).open(file)?;
+    f.set_len(0)?;
+    f.write_all(bytes)?;
+    f.sync_all()
+}
+
+/// Puts the saved files back. The logs go first: the changed hive ignores them, and the old hive needs them.
+fn take_back(r: &Ready, w: &Wanted) -> Result<(), Fail> {
+    let [hive, one, two] = copies(&w.undo);
+    let old = read(Path::new(&hive))?;
+    if !old.starts_with(b"regf") {
+        return Err(Fail::new("format", "The copy of the old registry is damaged. Nothing changed."));
+    }
+    for (i, copy) in [one, two].iter().enumerate() {
+        let bytes = if Path::new(copy).is_file() { read(Path::new(copy))? } else { Vec::new() };
+        let to = r.logs[i].clone().unwrap_or_else(|| r.file.with_file_name(LOGS[i]));
+        if r.logs[i].is_some() || !bytes.is_empty() {
+            rewrite(&to, &bytes).map_err(|e| Fail::new("io", format!("A log of the registry can't be written. Do it again: {e}")))?;
+        }
+    }
+    replace(&r.file, &old).map_err(|e| Fail::new("io", format!("The registry file can't be written. Do it again: {e}")))
+}
+
 pub(super) fn apply(sys: &dyn Sys, host: &dyn Host, request: &Request, w: &Wanted, control: &Control) -> Result<Value, Fail> {
     let r = prepare(sys, host, request, w)?;
     if r.hash != request.plan {
@@ -293,19 +383,22 @@ pub(super) fn apply(sys: &dyn Sys, host: &dyn Host, request: &Request, w: &Wante
     }
     r.checks.refuse()?;
     control.go()?;
-    new_file(Path::new(&w.undo), &r.old).map_err(|e| Fail::new("io", format!("The copy of the old registry can't be saved. Nothing changed: {e}")))?;
+    if w.restore {
+        take_back(&r, w)?;
+        return Ok(json!({"changes": r.changes, "copy": w.undo, "drivers": false, "output": ""}));
+    }
+    let [hive, one, two] = copies(&w.undo);
+    for (path, bytes) in [(hive, Some(&r.old)), (one, r.old_logs[0].as_ref()), (two, r.old_logs[1].as_ref())] {
+        if let Some(bytes) = bytes {
+            new_file(Path::new(&path), bytes).map_err(|e| Fail::new("io", format!("The copy of the old registry can't be saved. Nothing changed: {e}")))?;
+        }
+    }
     control.go()?;
     if !r.changes.is_empty() {
-        // the new file is complete before it takes the place of the old one
-        let next = r.file.with_file_name("SYSTEM.cqnew");
-        match fs::remove_file(&next) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-            _ => {}
-        }
-        let put = new_file(&next, &r.new).and_then(|()| fs::rename(&next, &r.file));
-        if let Err(e) = put {
-            let _ = fs::remove_file(&next);
-            return Err(Fail::new("io", format!("The registry file can't be written. Nothing changed: {e}")));
+        replace(&r.file, &r.new).map_err(|e| Fail::new("io", format!("The registry file can't be written. Nothing changed: {e}")))?;
+        // the old logs: the new hive ignores them already, and they go after it is in its place
+        for log in r.logs.iter().flatten() {
+            rewrite(log, &[]).map_err(|e| Fail::new("io", format!("The registry file changed, and an old log can't be emptied: {e}")))?;
         }
     }
     let mut said = String::new();

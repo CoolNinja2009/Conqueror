@@ -496,6 +496,7 @@ bool wd_no_journal(const WdId *id, WdErr *e) {
     return !waits || wd_fail(e, "busy", "An interrupted job has to continue first.");
 }
 
+const wchar_t *wd_job_folder(void) { return S.dir; }
 const WdErr *wd_store_error(void) { return S.store.code ? &S.store : NULL; }
 
 /* The engine writes a journal for these. It has one file for it, so a job of another disk that waits stops them too. */

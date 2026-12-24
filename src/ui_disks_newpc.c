@@ -60,7 +60,7 @@ static void undo_set(void) {
 }
 static void check_go(void) {
     S.error[0] = 0;
-    undo_set();
+    if (!S.a.restore) undo_set();             /* a take back reads the copy that the last run made */
     if (newpc_wrong(&S.a, S.error, sizeof S.error)) return;
     char *args = newpc_json(&S.a);
     S.read = args ? begin("write_plan", args) : NULL;
@@ -89,7 +89,8 @@ static void frame(void) {
         if (!can) snprintf(S.error, sizeof S.error, "%s", done ? S.note : why);
     } else {
         S.good = done;
-        if (done) snprintf(S.end, sizeof S.end, "This Windows is ready for the other PC. The old registry is in %s.", S.a.undo);
+        if (done && S.a.restore) snprintf(S.end, sizeof S.end, "The registry files from before are back.");
+        else if (done) snprintf(S.end, sizeof S.end, "This Windows is ready for the other PC. The old registry is in %s.", S.a.undo);
         else snprintf(S.end, sizeof S.end, "%s", why);
         disks_hist_job_end(S.log, done ? "done" : "failed", S.end);
         S.log = 0;
@@ -178,10 +179,10 @@ static void sheet(bool esc) {
         } else if (now == N_CHECK || now == N_RUN) dk_tank(0, now == N_CHECK ? "Checking" : "Preparing Windows", "", "");
         else if (now == N_FORM) form_step();
         else if (now == N_SURE) {
-            para("These changes go into the Windows drive. Your files and apps stay as they are.", L.text);
+            para(S.a.restore ? "Conqueror takes back its changes to the registry. Added drivers stay." : "These changes go into the Windows drive. Your files and apps stay as they are.", L.text);
             if (S.note[0]) lines(S.note, L.text);
             if (S.a.drivers[0]) para("Then Windows adds the drivers from the folder.", L.text);
-            para("Conqueror saves the old registry first.", L.muted);
+            if (!S.a.restore) para("Conqueror saves the old registry first.", L.muted);
         } else bare_row(.width = BARE_GROW, .gap = 10) { ui_icon(S.good ? IC_CHECK : IC_WARN, 16, S.good ? L.good : L.warn); bare_row(.width = BARE_GROW) para(S.end, L.text); }
         if (S.error[0] && now == N_FORM) bare_row(.width = BARE_GROW, .gap = 9) { ui_icon(IC_WARN, 14, L.danger); bare_row(.width = BARE_GROW) lines(S.error, L.danger); }
         bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
@@ -191,11 +192,12 @@ static void sheet(bool esc) {
                 if (dk_start_button(BARE_ID("np_go"), "Continue", false, true)) S.step = N_FORM;
             } else if (now == N_FORM) {
                 if (ui_button(BARE_ID("np_close"), 0, "Close", true, false).clicked) close = true;
-                if (ui_button(BARE_ID("np_next"), 0, "Continue", S.a.disk != NULL, true).clicked) check_go();
+                if (ui_button(BARE_ID("np_next"), 0, "Continue", S.a.disk != NULL, true).clicked) { S.a.restore = false; check_go(); }
             } else if (now == N_SURE) {
                 if (ui_button(BARE_ID("np_back"), 0, "Cancel", true, false).clicked) S.step = N_FORM;
-                if (dk_start_button(BARE_ID("np_run"), "Prepare Windows", false, true)) run();
+                if (dk_start_button(BARE_ID("np_run"), S.a.restore ? "Take back" : "Prepare Windows", false, true)) run();
             } else if (now == N_END) {
+                if (S.good && !S.a.restore && ui_button(BARE_ID("np_undo"), 0, "Take back", true, false).clicked) { S.a.restore = true; S.a.drivers[0] = 0; check_go(); }
                 if (ui_button(BARE_ID("np_done"), 0, "Done", true, true).clicked) close = true;
             } else if (now == N_CHECK && ui_button(BARE_ID("np_stop"), 0, "Cancel", true, false).clicked) close = true;
         }

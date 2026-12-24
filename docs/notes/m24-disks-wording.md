@@ -502,4 +502,4 @@ Tile in "Change": `Network disks`, `iSCSI of a server or a NAS`. The command is 
 | standard disk drivers | The drivers of Windows for NVMe, SATA and IDE disks |
 | old registry | The copy of the SYSTEM registry file from before the change |
 
-Buttons: "Prepare Windows" starts the change. "For a new PC" at the end of a restore opens the tool.
+Buttons: "Prepare Windows" starts the change. "Take back" at the end puts the old registry back. "For a new PC" at the end of a restore opens the tool.

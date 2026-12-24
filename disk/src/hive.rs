@@ -2,7 +2,7 @@
 //!
 //! It changes no size and allocates nothing. It can do two things: give an existing DWORD a new value, and remove all values of a key.
 //! It refuses a hive that Windows did not close correctly (the two sequence numbers differ): the changes of such a hive are partly in its
-//! log files, and this program does not read them. All offsets are checked, so a damaged hive gives an error and never a panic.
+//! log files, and this reader does not read them (write/newpc_logs.rs lets Windows replay them on a copy). All offsets are checked, so a damaged hive gives an error and never a panic.
 
 /// The header. The hive bins start behind it, and all cell offsets count from there.
 const BASE: usize = 4096;

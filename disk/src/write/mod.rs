@@ -38,6 +38,7 @@ mod mkfat;
 mod exfat_sector;
 pub mod newpc;
 mod multi;
+pub mod newpc_logs;
 pub mod pc_start;
 pub mod rescue_menu;
 mod start_entries;
