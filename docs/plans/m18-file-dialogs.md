@@ -266,8 +266,8 @@ window that do not conflict with these work also.
 
 ### 8.1 The setting
 
-- Settings, the "Default file manager" group: "Use Conqueror for Open and Save dialogs in other apps". It is off
-  by default, also when the default file manager is on. It is not offered in portable mode, because the
+- Settings, the "Default file manager" group: "Use Conqueror for Open and Save dialogs in other apps". Setup turns it
+  on by default (decision of the owner, 2026-12-24). It is not offered in portable mode, because the
   registration must not point to a removable drive.
 - The setting writes `HKCU\Software\Classes\CLSID\{FileOpenDialog}` and `{FileSaveDialog}` with `InprocServer32`
   = the full path of the DLL and the `ThreadingModel` of the real class. It writes the same keys in the 32-bit

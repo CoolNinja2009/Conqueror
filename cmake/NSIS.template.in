@@ -464,8 +464,9 @@ Section "${APP}" SecApp
 SectionEnd
 
 ; The Open and Save dialogs of other apps, and the picker for the requests of Conqueror itself. Both are one option here,
-; because a user who chooses Conqueror for files expects it in each app. Settings > Startup has a switch for each.
-Section /o "Conqueror for Open and Save dialogs" SecPicker
+; because a user who chooses Conqueror for files expects it in each app. Settings > Startup has a switch for each. The option
+; is chosen on a new install. After that, it follows the choice of the user (PreselectDialogs).
+Section "Conqueror for Open and Save dialogs" SecPicker
   FileOpen $0 "$INSTDIR\picker.enabled" w
   FileClose $0
   ExecWait '"$INSTDIR\ConquerorOpen.exe" --set-dialogs' $0
@@ -474,10 +475,26 @@ Section /o "Conqueror for Open and Save dialogs" SecPicker
   ${EndIf}
 SectionEnd
 
-Function PreselectDialogs   ; an update keeps the setting, also a silent one
+; The option cleared on the page: the key tells the next setup that this was a choice. A silent setup shows no page.
+Section "-Dialogs off"
+  ${IfNot} ${SectionIsSelected} ${SecPicker}
+  ${AndIfNot} ${Silent}
+    WriteRegDWORD HKCU "Software\Conqueror\Dialogs" "Decided" 1
+  ${EndIf}
+SectionEnd
+
+; The setting is off, but its key is there (EnumRegKey gives no error): the user turned it off, in Settings or in setup. A
+; silent setup never turns the setting on, because the user did not see the option. It keeps a setting that is on.
+Function PreselectDialogs
   Call DialogsAreOn
-  ${If} $R0 == 1
-    !insertmacro SelectSection ${SecPicker}
+  ${If} $R0 == 0
+    ClearErrors
+    EnumRegKey $0 HKCU "Software\Conqueror\Dialogs" 0
+    ${IfNot} ${Errors}
+    ${OrIf} ${Silent}
+      !insertmacro UnselectSection ${SecPicker}
+    ${EndIf}
+    ClearErrors
   ${EndIf}
 FunctionEnd
 

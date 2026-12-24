@@ -14,8 +14,11 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Cause: the setting for other apps was never on. `HKCU\Software\Conqueror\Dialogs` was not there in the registry of the owner. The owner had chosen
   the setup option "Conqueror file and folder picker". It wrote only `picker.enabled`, which is for the requests of Conqueror itself. The two
   switches in Settings also had almost the same name. The DLL has no fault: Brave gets the picker when the setting is on.
-- Changed, setup (`cmake/NSIS.template.in`): the option is now "Conqueror for Open and Save dialogs" and turns on both. It is off on a new install.
+- Changed, setup (`cmake/NSIS.template.in`): the option is now "Conqueror for Open and Save dialogs" and turns on both.
   `PreselectDialogs` keeps it chosen in an update, also a silent one, while the setting is on. If the user clears it, the setting goes off.
+- Changed later on the same day (owner: "make the installer do this"): the option is chosen by default. When the user turned the setting off, in Settings
+  or in setup, it stays off: the key `HKCU\Software\Conqueror\Dialogs` without `Saved` tells this. A silent setup never turns it on by itself.
+  New test: `tools/test_setup_dialogs.py` (11 cases). It takes its parts from the setup script and runs also on a PC with a real Conqueror.
 - Changed, Settings > Startup (`src/ui_settings.c`): the switch for other apps is first. The other one is "Use the Conqueror picker inside Conqueror".
 - New: `tools/test_dialogs_browser.py` (Brave, Chrome or Edge on hidden desktops, with an empty profile).
 - Checked: that test passes with Brave and Edge, with the installed 0.2.0 programs: the upload of a page and Save. With the setting off, both show the
