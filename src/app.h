@@ -1106,7 +1106,7 @@ void ui_disks_set_messages(bool on);
 bool ui_disks_guide(Tab *t, const char *word);         /* a guide on the page Tools: "ssd", "failing", "full" or "sale" */
 bool ui_disks_where(Tab *t, const wchar_t *file);     /* the sheet that shows the sectors of a file. NULL: the user chooses it */
 bool ui_disks_recover_file(Tab *t, const wchar_t *file);               /* lost files in this image */
-bool ui_disks_stick(Tab *t, const wchar_t *file);                      /* a stick that starts a PC, from this file */
+bool ui_disks_stick(int cmd, Tab *t, const wchar_t *file);                      /* a stick that starts a PC, from this file */
 bool ui_disks_on(const Tab *t);                  /* the tab t has the view */
 void ui_disks_close(const Tab *t);              /* hides the view when the tab t has it */
 bool ui_disks_shown(void);                      /* the active tab shows the view */

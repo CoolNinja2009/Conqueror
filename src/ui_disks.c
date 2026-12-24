@@ -2758,7 +2758,7 @@ static bool run_file(int cmd, Tab *t, const wchar_t *file) {
     return ui_disks_run(cmd, t, NULL);
 }
 bool ui_disks_where(Tab *t, const wchar_t *file) { return run_file(UC_DISKS_WHERE, t, file); }
-bool ui_disks_stick(Tab *t, const wchar_t *file) { return run_file(UC_DISKS_STICK, t, file); }
+bool ui_disks_stick(int cmd, Tab *t, const wchar_t *file) { return run_file(cmd, t, file); }      /* also a stick with several systems, and Windows on a USB disk */
 bool ui_disks_recover_file(Tab *t, const wchar_t *file) { return run_file(UC_DISKS_RECOVER, t, file); }
 
 bool ui_disks_on(const Tab *t) { return U.open && t && t->uid == U.tab && t->nav == U.nav; }

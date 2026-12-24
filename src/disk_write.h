@@ -5,10 +5,11 @@
 #define CONQUEROR_DISK_WRITE_H
 
 #include "disk_images.h"
+#include "disk_multi.h"
 
 enum { WRITE_PARTS = 128, WRITE_TARGETS = 8 };
 typedef enum WriteOp { WRITE_CLONE = 0, WRITE_CLONE_PART, WRITE_RESTORE, WRITE_RESTORE_PART, WRITE_COMPARE, WRITE_TABLE,
-    WRITE_EDIT, WRITE_SERIAL, WRITE_CLEAR, WRITE_LAYOUT, WRITE_FAT32, WRITE_ERASE, WRITE_MEDIA, WRITE_FIX, WRITE_LOGICAL, WRITE_OPS } WriteOp;
+    WRITE_EDIT, WRITE_SERIAL, WRITE_CLEAR, WRITE_LAYOUT, WRITE_FAT32, WRITE_ERASE, WRITE_MEDIA, WRITE_FIX, WRITE_LOGICAL, WRITE_STICKS, WRITE_USB_WINDOWS, WRITE_OPS } WriteOp;
 extern const char *const write_op_word[WRITE_OPS];
 
 typedef struct WritePart {
@@ -97,6 +98,8 @@ typedef struct WriteAsk {
     WriteErase erase;
     WriteMedia media;
     WriteRepair fix;
+    WriteMulti multi;              /* WRITE_STICKS */
+    WriteUsbWin usb;               /* WRITE_USB_WINDOWS, with `file` */
 } WriteAsk;
 
 void write_ask_init(WriteAsk *a, WriteOp op);
@@ -145,7 +148,7 @@ typedef struct WritePlan {
     int number;                    /* for write_apply */
     bool can_apply, loses_data;
     uint64_t least, bytes;
-    WriteCheck check[24]; int n_checks;
+    WriteCheck check[64]; int n_checks;
 } WritePlan;
 bool write_plan_read(WritePlan *p, WriteAsk *a, const JsonNode *done); /* it also puts the places and the limits of the plan into a */
 void write_check_text(const WriteCheck *c, char *out, size_t cap);     /* one sentence for the user */

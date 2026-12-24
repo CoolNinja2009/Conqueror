@@ -278,6 +278,11 @@ The group "Erase and start" on the page Tools has two tiles. The sheets have the
 - **Answers for Windows Setup** (feature 269): "Answer some questions of Windows Setup", then "Use an account on the PC, not a Microsoft account", "Turn off the optional data for Microsoft" and "Let Windows 11 install on a PC
   without TPM 2.0 or Secure Boot". The file never chooses a disk and never accepts the license terms. It has no password.
 - **Start stick.** Only USB and removable disks show until "Show all disks". The right-click menu of an ISO or IMG file has "Make a start stick…".
+- **Stick with several systems** (`:disks multistick`). "Add the ISO files of Windows and Linux. The stick shows a menu with all of them." Each file has a row with its name, its size, Remove, and for Ubuntu and
+  Debian "Space that keeps your files and settings": None, 4 GB, 8 GB, 16 GB, 32 GB. A file that can't go to the stick shows the reason in its row, for example "A stick can have only one Windows".
+  Without a menu: "Each system starts from the start menu of the PC." The end: "The stick is ready and checked. To start from it, open the boot menu of the PC, then choose a system."
+- **Windows on a USB disk** (`:disks winusb`, only on Windows). File, Edition, USB disk. "This Windows starts from the disk on each PC with UEFI. It doesn't open the disks in the PC, so your files there stay as
+  they are." "Use an SSD in a USB case. Windows is very slow on a usual stick. Windows needs a license on each PC." The run shows a percentage. Don't use the name "Windows To Go".
 
 ## Recover
 

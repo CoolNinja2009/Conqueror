@@ -273,6 +273,47 @@ of `media_check` for the finished stick. A target that failed has `failed`: {`co
 | `sector` | Fail: a raw image on a disk with sectors of 4096 bytes |
 | `size`, `twice`, `unique`, `read_only`, `system_disk`, `mounted`, `image_here` | As for the other operations |
 
+### `media_multi`: a stick with several systems
+
+`{"v":1,"do":"plan","op":"media_multi","items":[{"file":"<full path>","sha256":null,"persist":0}],"targets":[...]}`. `items` has 1 to 8 ISO files, and `targets` 1 to 8 disks.
+There is no `label` and no `scheme`. The code is in `multi.rs`, and `media/grub.rs` reads the start programs. The events and the other checks are those of `media_windows`.
+
+- The stick has a GPT table. Each ISO file gets its own FAT32 partition with its files. A system with `persist` (bytes, at least 64 MiB) also gets an ext4 partition. The boot sectors of the volumes and the
+  table go last, so a stick that is not complete starts nothing.
+- **The menu.** Conqueror has no start program of its own. It takes the signed shim (`EFI/BOOT/BOOTX64.EFI`) and the signed GRUB (`grubx64.efi`) of one of the ISO files, with their bytes unchanged, for each
+  processor. The pair with the highest generation in `.sbat` wins, because a PC can refuse an old one. The two files and `grub.cfg` go to a first small partition "START MENU".
+- The program reads the prefix, the internal configuration and the modules from the section `mods` of GRUB. It uses only a GRUB with the modules that the menu needs, and with a prefix that is a plain path.
+  `grub.cfg` is in the folder of the prefix, in `/boot/grub` and in `/EFI/BOOT`.
+- Each entry of the menu finds its partition by the serial number of the FAT32 volume, and starts the usual start file there with `chainloader`. The serial numbers come from the request, so the plan and the
+  apply have the same bytes.
+- Without such a pair, or when it does not fit the processor of one of the systems, the stick has no menu (check `menu`, a warning). The start menu of the PC then shows the partitions.
+- **Names.** A partition keeps the name of the disc when FAT32 can have it and no other partition has it. Else the program replaces the name with the serial number, only in the forms that dracut, anaconda
+  and GRUB know with both (`root=live:CDLABEL=`, `root=live:LABEL=`, `inst.stage2=hd:LABEL=`, `inst.ks=hd:LABEL=`, `search --label`). When the name is also in another form, the plan is refused (check `label`).
+- **Changes.** `persist` works for systems with casper (the word `persistent`, the names `writable` or `casper-rw`) and live-boot (`persistence`, with `persistence.conf`). The word goes behind the path of the
+  kernel in each start entry of the live system, and the lists of hashes on the disc get the new values. casper knows only one name, so only one system of the Ubuntu family can have it (check
+  `persist_twice`). A second system with live-boot gets its own name with `persistence-label=`. Fedora, Arch and all others are refused (check `persist`).
+- Two live systems of the same family: each one gets `live-media=/dev/disk/by-uuid/<serial>`, so it takes the files of its own partition. When this is not possible, the plan is refused (check `same_kind`).
+- More checks, all fail: `two_windows` (the setup of one Windows can take the files of the other), `not_disc`, `packed`, `no_uefi`.
+
+### `win_usb` (Windows only)
+
+`{"v":1,"do":"plan","op":"win_usb","file":"C:\\i\\win11.iso","index":6,"targets":[disk]}` puts a Windows on one USB disk, so it starts there without a setup. `file` is an ISO file, a `.wim` or an `.esd` file. `index`
+is the edition (`editions` of `media_info`). On Linux the answer is `unsupported`. The code is in `win_usb.rs` and `win_usb_sys.rs`.
+
+1. The ISO file opens as a drive for reading, before the first write.
+2. The operation `layout` makes a GPT table with an EFI partition (100 MiB, or 300 MiB with sectors of 4096 bytes, FAT32) and a data partition.
+3. Windows formats the data partition with NTFS (`FormatEx` of `fmifs.dll`).
+4. `dism.exe /English /Apply-Image /ImageFile: /Index: /ApplyDir: /Verify` writes the files.
+5. `dism.exe /Apply-Unattend:` sets `SanPolicy` 4: this Windows keeps the disks in a PC offline. `Windows\System32\Sysprep\unattend.xml` removes the recovery environment at the first start.
+6. `bcdboot.exe <W>:\Windows /s <S>: /f UEFI /nofirmwaresync` makes the start files. The start entries of this PC stay as they are.
+
+- `dism.exe` and `bcdboot.exe` start from `System32` with a list of arguments, without a shell. Only the path of the file, the number of the edition and the drive letters come into it.
+- After step 2, the program keeps the disk open. Before the format, before `dism` and before `bcdboot` it compares the disk with the request, with the table that it made, and with the ID of this table (`identity`).
+- Checks: `internal` (fail: only a disk on USB, a card or removable media. A disk with another or an unknown connection is refused), `image_here`, `not_windows`, `edition`, `arch` (the processor of this PC), `size`,
+  `small` (a warning below 32 GB), and the checks of `layout`.
+- `progress` has the `phase` "copy" and `total` 1000: `dism` tells only its part. `{"event":"step","kind":"format"|"settings"|"start_files"}` tells the short steps.
+- A failure or a stop after step 2 leaves a disk that does not start. A new run makes it again from the start.
+
 ## How the PC starts
 
 Two operations write no sector. They have no source. The code is in `disk/src/write/pc_start.rs`, `start_entries.rs` and `win_start.rs`.

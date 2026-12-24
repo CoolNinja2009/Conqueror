@@ -114,6 +114,8 @@ The code is in `disk/src/media/`. Nothing here writes. The writes are in `disks-
 | `reasons` | Texts for `uefi`, `bios` and `secure` |
 | `by_files` | {`uefi`, `bios`, `secure`, `reasons`} of a stick that `media_files` or `media_windows` makes. null: this is not a disc image, or it is packed |
 
+`editions` is [{`index`, `name`, `size`}] for a Windows image: its editions, with the bytes of their files. It is empty for all others. `win_usb` takes the `index`.
+
 The operation to offer: "windows" is `media_windows`. "pi" is `media_pi`. A `hybrid` file is `media_raw`, and with `persist` also `media_linux`. A Linux disc that
 is not `hybrid` is `media_files` when `by_files.uefi` is true. The program can read the files of a disc only when the file is not packed.
 Some discs have a file system of their own (TempleOS). `by_files` is then null, `reasons` tells it, and `media_files` ends with the error `damaged`.

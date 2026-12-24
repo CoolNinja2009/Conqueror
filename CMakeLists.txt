@@ -268,6 +268,7 @@ add_library(splorer_core STATIC
     src/disk_images.c
     src/disk_trial.c
     src/disk_write.c
+    src/disk_multi.c
     src/disk_found.c
     src/pc_start.c
     src/wipe.c
@@ -345,6 +346,7 @@ set(conqueror_ui_sources
     src/ui_disks_bitlocker.c
     src/ui_disks_luks.c
     src/ui_disks_media.c
+    src/ui_disks_multi.c
     src/ui_disks_fix.c
     src/ui_disks_recover.c
     src/ui_disks_wipe.c

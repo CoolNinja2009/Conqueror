@@ -13,7 +13,7 @@
 #define EFI (260 * MIB)            /* enough for FAT32 on a disk with sectors of 4096 bytes */
 #define DOT "  \xC2\xB7  "
 
-const char *const write_op_word[WRITE_OPS] = { "clone", "clone_part", "restore", "restore_part", "compare", "table_write", "edit", "serial", "clear", "layout", "format_fat32", "erase", "media_raw", "gpt_repair", "logical" };
+const char *const write_op_word[WRITE_OPS] = { "clone", "clone_part", "restore", "restore_part", "compare", "table_write", "edit", "serial", "clear", "layout", "format_fat32", "erase", "media_raw", "gpt_repair", "logical", "media_multi", "win_usb" };
 
 static uint64_t up(uint64_t v) { return (v + MIB - 1) / MIB * MIB; }
 static uint64_t down(uint64_t v) { return v / MIB * MIB; }
@@ -23,7 +23,7 @@ static bool one_part(const WriteAsk *a) {
 }
 bool write_one_part(const WriteAsk *a) { return one_part(a); }
 static bool many(const WriteAsk *a) {                                          /* more than one target at the same time */
-    return a->op == WRITE_CLONE || a->op == WRITE_RESTORE || a->op == WRITE_CLEAR || a->op == WRITE_LAYOUT || a->op == WRITE_MEDIA || (a->op == WRITE_ERASE && a->erase.what == ERASE_DISK);
+    return a->op == WRITE_CLONE || a->op == WRITE_RESTORE || a->op == WRITE_CLEAR || a->op == WRITE_LAYOUT || a->op == WRITE_MEDIA || a->op == WRITE_STICKS || (a->op == WRITE_ERASE && a->erase.what == ERASE_DISK);
 }
 /* Linux shows a file system without a partition table as one partition from the start of the disk. */
 static bool no_table(const DiskInfo *d) { return d->style == DISK_BLANK || (d->n_parts == 1 && !d->parts[0].start); }
@@ -336,6 +336,7 @@ static bool edit_wrong(const WriteAsk *a, char *why, size_t cap) {
     const WriteEdit *e = &a->edit;
     why[0] = 0;
     if (a->op == WRITE_MEDIA) return media_wrong(a, why, cap);
+    if (a->op >= WRITE_STICKS) return multi_wrong(a, why, cap);
     if (!a->n_targets) snprintf(why, cap, "Select a disk first.");
     else if (a->op == WRITE_ERASE && a->erase.what == ERASE_PART && !a->into) snprintf(why, cap, "Choose a partition.");
     else if (a->op == WRITE_FIX) {
@@ -680,6 +681,7 @@ static const char *op_word(const WriteAsk *a) {
 static void add_edit(Buf *b, const WriteAsk *a) {
     if (a->op == WRITE_ERASE) { add_erase(b, a); return; }
     if (a->op == WRITE_MEDIA) { add_media(b, a); return; }
+    if (a->op >= WRITE_STICKS) { char *more = multi_ask_json(a); if (more) add(b, "%s", more); else b->bad = true; free(more); return; }
     if (a->op == WRITE_FIX) {
         if (a->fix.what == FIX_BACK) { add_text(b, "file", a->file); return; }
         if (a->fix.what == FIX_TABLE_ADD) add(b, ",\"start\":%llu,\"length\":%llu", (unsigned long long)a->place, (unsigned long long)a->room);
@@ -852,7 +854,7 @@ bool write_plan_read(WritePlan *p, WriteAsk *a, const JsonNode *done) {
         const char *id = json_get_str(x, "id"), *s = json_get_str(x, "status"), *t = json_get_str(x, "detail"), *f = json_get_str(x, "fix");
         if (!s || p->n_checks == (int)(sizeof p->check / sizeof *p->check)) continue;
         WriteCheck *c = &p->check[p->n_checks++];
-        snprintf(c->id, sizeof c->id, "%s%s", a->op == WRITE_MEDIA ? "media_" : "", id ? id : "");      /* the texts for a clone don't fit a stick */
+        snprintf(c->id, sizeof c->id, "%s%s", a->op == WRITE_MEDIA || a->op >= WRITE_STICKS ? "media_" : "", id ? id : "");      /* the texts for a clone don't fit a stick */
         c->status = !strcmp(s, "ok") ? DISK_CHECK_OK : !strcmp(s, "warn") ? DISK_CHECK_WARN : DISK_CHECK_FAIL;
         snprintf(c->text, sizeof c->text, "%s", t ? t : "");
         snprintf(c->fix, sizeof c->fix, "%s", f ? f : "");
@@ -975,9 +977,15 @@ void write_end_text(const WriteEnd *e, const WriteAsk *a, char *out, size_t cap)
     }
     if (a->op == WRITE_TABLE) { snprintf(out, cap, "The partition table is back."); return; }
     if (write_is_edit(a->op)) {
-        static const char *const t[] = { "The partition has its new values.", "The drive has its new serial number.", "The disk has no partitions.", "The partitions are ready.", "The drive is ready.", "", "", "", "" };
+        static const char *const t[] = { "The partition has its new values.", "The drive has its new serial number.", "The disk has no partitions.", "The partitions are ready.", "The drive is ready.", "", "", "", "", "", "" };
         if (a->op == WRITE_LOGICAL && e->good) { snprintf(out, cap, a->edit.to_logical ? "The partition is a logical one, with all its files." : "The partition is a primary one, with all its files."); return; }
         if (a->op == WRITE_ERASE) { erase_end(e, a, out, cap); return; }
+        if (a->op >= WRITE_STICKS && e->good) {
+            multi_end_text(a, e->good, out, cap);
+            size_t n = strlen(out);
+            if (e->failed && n < cap) snprintf(out + n, cap - n, " %s", e->why);
+            return;
+        }
         if (a->op == WRITE_MEDIA && e->good) {
             bool pi = a->media.info.kind == MEDIA_PI;
             if (e->good > 1) snprintf(out, cap, "%d %s are ready and checked.", e->good, pi ? "cards" : "sticks");

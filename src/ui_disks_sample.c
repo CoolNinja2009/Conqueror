@@ -245,9 +245,11 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
         bool win = args && strstr(args, "Win"), pi = args && strstr(args, "rasp");
         ms = 400;
         line(&l, win ? "{\"event\":\"done\",\"kind\":\"windows\",\"name\":\"Windows 11\",\"version\":\"25H2\",\"arch\":\"x64\",\"label\":\"WIN11_25H2\",\"size\":6100000000,\"file_size\":6100000000,\"pack\":\"none\",\"uefi\":false,\"bios\":false,\"secure\":false,\"hybrid\":false,\"needs_split\":true,\"persist\":null,\"sum\":null,\"reasons\":[],"
-               "\"by_files\":{\"uefi\":true,\"bios\":false,\"secure\":true,\"reasons\":[]}}"
+               "\"by_files\":{\"uefi\":true,\"bios\":false,\"secure\":true,\"reasons\":[]},"
+               "\"editions\":[{\"index\":1,\"name\":\"Windows 11 Home\",\"size\":18200000000},{\"index\":6,\"name\":\"Windows 11 Pro\",\"size\":18500000000},{\"index\":4,\"name\":\"Windows 11 Education\",\"size\":18400000000}]}"
              : pi ? "{\"event\":\"done\",\"kind\":\"pi\",\"name\":\"Raspberry Pi OS\",\"version\":\"\",\"arch\":\"arm64\",\"label\":\"bootfs\",\"size\":5800000000,\"uefi\":false,\"bios\":false,\"secure\":false,\"hybrid\":true,\"needs_split\":false,\"persist\":null,\"sum\":null}"
              : "{\"event\":\"done\",\"kind\":\"linux\",\"name\":\"Ubuntu\",\"version\":\"26.04\",\"arch\":\"x64\",\"label\":\"Ubuntu 26.04\",\"size\":6200000000,\"uefi\":true,\"bios\":true,\"secure\":true,\"hybrid\":true,\"needs_split\":false,\"persist\":\"casper\","
+               "\"by_files\":{\"uefi\":true,\"bios\":false,\"secure\":true,\"reasons\":[]},"
                "\"sum\":\"9f2c41d8e07b6a35c1d4f8e2b7a09c6d5e3f1a2b4c6d8e0f1a3b5c7d9e1f2a4b\"}");
     }
     else if (!strcmp(op, "start_entries")) {
@@ -341,7 +343,7 @@ DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInf
         const char *what = args ? args : "";
         erase_plan = strstr(what, "\"op\":\"erase\"") != NULL;
         bool layout = strstr(what, "\"op\":\"layout\"") != NULL, fix = strstr(what, "\"undo\"") != NULL;
-        if (layout || fix || strstr(what, "\"op\":\"edit\"") || strstr(what, "\"op\":\"serial\"") || strstr(what, "\"op\":\"logical\"") || strstr(what, "\"op\":\"clear\"") || strstr(what, "\"op\":\"format_fat32\"") || strstr(what, "\"op\":\"erase\"") || strstr(what, "\"op\":\"media_")) {      /* ui_disks_edit.c */
+        if (layout || fix || strstr(what, "\"op\":\"edit\"") || strstr(what, "\"op\":\"serial\"") || strstr(what, "\"op\":\"logical\"") || strstr(what, "\"op\":\"clear\"") || strstr(what, "\"op\":\"format_fat32\"") || strstr(what, "\"op\":\"erase\"") || strstr(what, "\"op\":\"media_") || strstr(what, "\"op\":\"win_usb\"")) {      /* ui_disks_edit.c */
             bool keeps = fix || strstr(what, "\"op\":\"logical\"") || strstr(what, "\"op\":\"edit\"") || strstr(what, "\"op\":\"serial\"");
             line(&l, "{\"event\":\"done\",\"write\":1,\"can_apply\":true,\"battery\":-1,\"plan\":{\"loses_data\":%s,\"min\":0,\"steps\":[],\"parts\":[%s],\"checks\":[{\"id\":\"read_only\",\"status\":\"ok\"},{\"id\":\"table\",\"status\":\"ok\"}]}}",
                  keeps ? "false" : "true", layout ? "{\"target\":0,\"from\":0,\"number\":1,\"start\":1048576,\"length\":64019759104,\"min\":0}" : "");
