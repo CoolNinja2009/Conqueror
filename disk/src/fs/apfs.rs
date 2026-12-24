@@ -4,6 +4,7 @@
 //! The reader takes all records of a volume at one time, so it needs no order of names. Each object that it reads
 //! must have the correct checksum.
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
 
 use super::decmpfs::{self, Packed};
@@ -70,6 +71,7 @@ pub struct Apfs {
     single: bool,
     note: Option<&'static str>,
     cache: Cache,
+    missed: AtomicBool,
 }
 
 /// The checksum of an object: Fletcher 64 over the object without its first 8 bytes.
@@ -96,7 +98,7 @@ impl Apfs {
         if u64le(&first, 64) & FUSION != 0 {
             return Err(Fail::unsupported("This APFS container is on a Fusion Drive. Conqueror cannot read it."));
         }
-        let mut fs = Apfs { layout: Layout { cluster_size: bs, clusters: 0, first: 0 }, bs, volumes: Vec::new(), single: false, note: None, cache: Cache::new(), dev };
+        let mut fs = Apfs { layout: Layout { cluster_size: bs, clusters: 0, first: 0 }, bs, volumes: Vec::new(), single: false, note: None, cache: Cache::new(), missed: AtomicBool::new(false), dev };
         // block 0 can be old: the newest checkpoint has the state of the container
         let area = u32le(&first, 104);
         let base = u64le(&first, 112);
@@ -351,6 +353,10 @@ impl Apfs {
 }
 
 impl Folders for Apfs {
+    fn missed(&self) -> &AtomicBool {
+        &self.missed
+    }
+
     fn children(&self, folder: Id) -> Result<Vec<(String, Id)>, Fail> {
         if folder.0 == VOLUMES {
             return Ok(self.volumes.iter().enumerate().map(|(n, v)| (v.name.clone(), (n as u64, ROOT))).collect());
@@ -458,8 +464,8 @@ impl FileSystem for Apfs {
         false
     }
     fn note(&self) -> Option<&'static str> {
-        if self.volumes.iter().any(|v| v.records.get().is_some_and(|r| r.broken)) {
-            return Some("A part of the file system is damaged. Some files are not in the list.");
+        if self.missed.load(Relaxed) || self.volumes.iter().any(|v| v.records.get().is_some_and(|r| r.broken)) {
+            return Some(tree::MISSED);
         }
         self.note
     }

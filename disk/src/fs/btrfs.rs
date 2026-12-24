@@ -4,6 +4,7 @@
 //! It does not compare checksums.
 use std::collections::BTreeMap;
 use std::io::Read;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 use super::tree::{self, Folders, Id};
@@ -68,6 +69,7 @@ pub struct Btrfs {
     last: Mutex<Option<(Id, Arc<File>)>>,
     /// The content of the compressed extent that was read last.
     unpacked: Mutex<Option<(u64, Arc<Vec<u8>>)>>,
+    missed: AtomicBool,
 }
 
 /// True when the partition has the signature of btrfs.
@@ -122,6 +124,7 @@ impl Btrfs {
             cache: Cache::new(),
             last: Default::default(),
             unpacked: Default::default(),
+            missed: AtomicBool::new(false),
         };
         // the chunks of the system are in the superblock: they are necessary to read the tree of all chunks
         let list = &s[811..811 + array];
@@ -360,10 +363,17 @@ impl Btrfs {
 }
 
 impl Folders for Btrfs {
+    fn missed(&self) -> &AtomicBool {
+        &self.missed
+    }
+
     fn children(&self, folder: Id) -> Result<Vec<(String, Id)>, Fail> {
         let mut found = Vec::new();
-        let Some((root, _)) = self.subvolume(folder.0) else { return Ok(Vec::new()) };
-        self.search(root, (folder.1, DIR_INDEX, 0), &mut |k, v| {
+        let Some((root, _)) = self.subvolume(folder.0) else {
+            self.missed.store(true, Relaxed);
+            return Ok(Vec::new());
+        };
+        let mut broken = self.search(root, (folder.1, DIR_INDEX, 0), &mut |k, v| {
             if k.0 != folder.1 || k.1 != DIR_INDEX || found.len() > 1 << 22 {
                 return false;
             }
@@ -380,16 +390,20 @@ impl Folders for Btrfs {
                 // a subvolume. A snapshot has the entry of a subvolume below it without the subvolume: it has no reference.
                 ROOT_ITEM => {
                     let mut here = false;
-                    self.search(self.root, (folder.0, ROOT_REF, location.0), &mut |k, _| {
+                    broken |= self.search(self.root, (folder.0, ROOT_REF, location.0), &mut |k, _| {
                         here = k == (folder.0, ROOT_REF, location.0);
                         false
                     });
-                    if let Some((_, top)) = self.subvolume(location.0).filter(|_| here) {
-                        out.push((name, (location.0, top)));
+                    match self.subvolume(location.0).filter(|_| here) {
+                        Some((_, top)) => out.push((name, (location.0, top))),
+                        None => broken |= here,
                     }
                 }
                 _ => {}
             }
+        }
+        if broken {
+            self.missed.store(true, Relaxed);
         }
         Ok(out)
     }
@@ -492,6 +506,9 @@ impl FileSystem for Btrfs {
         false
     }
     fn note(&self) -> Option<&'static str> {
+        if self.missed.load(Relaxed) {
+            return Some(tree::MISSED);
+        }
         self.log.then_some("Conqueror does not read the log of btrfs. Files that changed just before a crash can be old.")
     }
     fn label(&self) -> String {

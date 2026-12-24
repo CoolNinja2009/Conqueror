@@ -82,6 +82,8 @@ pub struct Tree {
     entries: Vec<Entry>,
     /// The entries of each folder, sorted: folders first, then by name.
     folders: HashMap<String, Vec<usize>>,
+    /// What the list can miss, also for the next page of it.
+    note: Option<&'static str>,
 }
 
 fn name_of(path: &str) -> &str {
@@ -122,7 +124,7 @@ impl Tree {
                 (!entries[*i].folder, n.to_lowercase(), n.to_string())
             });
         }
-        Tree { entries, folders }
+        Tree { entries, folders, note: None }
     }
 
     fn find(&self, path: &str) -> Option<usize> {
@@ -178,7 +180,12 @@ fn volume(job: &Job, reader: Reader, name: &'static str, key: Key, fresh: bool) 
     let tree = match cached {
         Some(t) => t,
         None => {
-            let t = Arc::new(Tree::new(entries(job, &reader, name)?));
+            let mut t = Tree::new(entries(job, &reader, name)?);
+            t.note = match &reader {
+                Reader::Fs(f) => f.note(),
+                Reader::Disc(_) => None,
+            };
+            let t = Arc::new(t);
             *LAST.lock().unwrap_or_else(|p| p.into_inner()) = Some((key, t.clone()));
             t
         }
@@ -210,15 +217,6 @@ pub fn open(job: &Job, spec: &Spec, image: Shared, part: u64) -> Result<Volume, 
     volume(job, reader, name, (spec.path.clone(), meta.len(), meta.modified().ok(), part), false)
 }
 
-impl Volume {
-    fn note(&self) -> Option<&'static str> {
-        match &self.reader {
-            Reader::Fs(f) => f.note(),
-            Reader::Disc(_) => None,
-        }
-    }
-}
-
 /// A text of a row, short enough for one line of the protocol.
 pub(crate) fn short(s: &str) -> String {
     if s.len() <= 4000 { s.to_string() } else { s.chars().take(1000).collect() }
@@ -234,7 +232,7 @@ pub fn list(job: &Job, v: &Volume, folder: &str, from: u64, count: u64) -> Resul
         job.row(json!({"name": short(name_of(&e.path)), "kind": kind, "size": e.size, "time": e.modified.map(|t| t.saturating_mul(1000)), "attributes": e.attributes, "file": e.id}));
     }
     let mut done = json!({"total": list.len(), "fs": v.fs});
-    if let Some(note) = v.note() {
+    if let Some(note) = v.tree.note {
         done["note"] = json!(note);
     }
     Ok(done)

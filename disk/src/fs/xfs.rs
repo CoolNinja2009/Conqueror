@@ -3,6 +3,7 @@
 //! The reader does not read the log. After a crash, the folders can be older than the last changes.
 //! The content of a realtime file is on another device, so the reader cannot give it.
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 use super::tree::{self, Folders, Id};
@@ -40,6 +41,7 @@ pub struct Xfs {
     cache: Cache,
     /// The blocks of folders that the walk in work read, so a damaged folder cannot make it read one again and again.
     seen: Mutex<HashSet<u64>>,
+    missed: AtomicBool,
 }
 
 struct Inode {
@@ -126,6 +128,7 @@ impl Xfs {
             dev,
             cache: Cache::new(),
             seen: Default::default(),
+            missed: AtomicBool::new(false),
         })
     }
 
@@ -241,8 +244,8 @@ impl Xfs {
         (out, ok)
     }
 
-    /// The names of a small folder, which are inside the inode.
-    fn short_names(&self, i: &Inode, out: &mut Vec<(String, Id)>) {
+    /// The names of a small folder, which are inside the inode. False: a name is wrong, so the names after it are missing.
+    fn short_names(&self, i: &Inode, out: &mut Vec<(String, Id)>) -> bool {
         let f = &i.fork[..i.fork.len().min(i.size.min(1 << 16) as usize)];
         let count = u8at(f, 0);
         let wide = if u8at(f, 1) > 0 { 8 } else { 4 };
@@ -251,15 +254,16 @@ impl Xfs {
             let len = usize::from(u8at(f, at));
             let name_at = at + 3;
             let ino_at = name_at + len + usize::from(self.ftype);
-            let Some(name) = f.get(name_at..name_at + len).filter(|_| len > 0 && ino_at + wide <= f.len()) else { return };
+            let Some(name) = f.get(name_at..name_at + len).filter(|_| len > 0 && ino_at + wide <= f.len()) else { return false };
             let ino = if wide == 8 { u64be(f, ino_at) & (u64::MAX >> 8) } else { u64::from(u32be(f, ino_at)) };
             out.push((String::from_utf8_lossy(name).into_owned(), (0, ino)));
             at = ino_at + wide;
         }
+        true
     }
 
-    /// The names in one block of a folder.
-    fn block_names(&self, b: &[u8], out: &mut Vec<(String, Id)>) {
+    /// The names in one block of a folder. False: a part of the block is wrong.
+    fn block_names(&self, b: &[u8], out: &mut Vec<(String, Id)>) -> bool {
         let (mut at, mut end) = match b.get(..4) {
             Some(b"XD2D") => (16, b.len()),
             Some(b"XDD3") => (64, b.len()),
@@ -268,14 +272,14 @@ impl Xfs {
                 let tail = (u32be(b, b.len() - 8) as usize).saturating_mul(8).saturating_add(8);
                 (if m == b"XD2B" { 16 } else { 64 }, b.len().saturating_sub(tail))
             }
-            _ => return,
+            _ => return false,
         };
         end = end.min(b.len());
         while at + 16 <= end {
             if u16be(b, at) == 0xffff {
                 let len = usize::from(u16be(b, at + 2));
                 if len < 8 || len % 8 != 0 {
-                    return;
+                    return false;
                 }
                 at += len;
                 continue;
@@ -283,27 +287,42 @@ impl Xfs {
             let len = usize::from(u8at(b, at + 8));
             let size = (8 + 1 + len + usize::from(self.ftype) + 2).next_multiple_of(8);
             if len == 0 || at + size > end {
-                return;
+                return false;
             }
             out.push((String::from_utf8_lossy(&b[at + 9..at + 9 + len]).into_owned(), (0, u64be(b, at))));
             at += size;
         }
+        true
     }
 }
 
 impl Folders for Xfs {
+    fn missed(&self) -> &AtomicBool {
+        &self.missed
+    }
+
     fn children(&self, folder: Id) -> Result<Vec<(String, Id)>, Fail> {
         let mut out = Vec::new();
-        let Some(i) = self.inode(folder.1).filter(|i| i.mode & 0xf000 == 0x4000) else { return Ok(out) };
+        let miss = || self.missed.store(true, Relaxed);
+        let Some(i) = self.inode(folder.1).filter(|i| i.mode & 0xf000 == 0x4000) else {
+            miss();
+            return Ok(out);
+        };
         if i.format == FORMAT_LOCAL {
-            self.short_names(&i, &mut out);
+            if !self.short_names(&i, &mut out) {
+                miss();
+            }
             return Ok(out);
         }
         // the blocks of the folder by their place in the file: one block of a folder can be more than one block of the disk
         let mut blocks: HashMap<u64, Vec<(u64, u64)>> = HashMap::new();
         let limit = DIR_LEAF / self.bs;
         let mut budget = 1u64 << 20;
-        for r in self.runs(&i).0.iter().filter(|r| !r.unwritten) {
+        let (runs, whole) = self.runs(&i);
+        if !whole {
+            miss();
+        }
+        for r in runs.iter().filter(|r| !r.unwritten) {
             for n in 0..r.count.min(limit.saturating_sub(r.at)).min(budget) {
                 let in_file = r.at + n;
                 blocks.entry(in_file / self.dir_blocks).or_default().push((in_file % self.dir_blocks, r.block + n));
@@ -315,6 +334,7 @@ impl Folders for Xfs {
         for n in order {
             let parts = &blocks[&n];
             if parts.len() as u64 != self.dir_blocks || !self.seen.lock().unwrap_or_else(|p| p.into_inner()).insert(parts[0].1) {
+                miss();
                 continue;
             }
             let mut data = Vec::with_capacity((self.dir_blocks * self.bs) as usize);
@@ -322,8 +342,8 @@ impl Folders for Xfs {
                 let Ok(b) = self.cache.get(&*self.dev, block * self.bs, self.bs as usize) else { break };
                 data.extend_from_slice(&b);
             }
-            if data.len() as u64 == self.dir_blocks * self.bs {
-                self.block_names(&data, &mut out);
+            if data.len() as u64 != self.dir_blocks * self.bs || !self.block_names(&data, &mut out) {
+                miss();
             }
             if out.len() > 1 << 22 {
                 return Err(Fail::new("too_large", "A folder has too many files to read."));
@@ -393,6 +413,9 @@ impl FileSystem for Xfs {
     }
     fn clean(&self) -> bool {
         false
+    }
+    fn note(&self) -> Option<&'static str> {
+        self.missed.load(Relaxed).then_some(tree::MISSED)
     }
     fn label(&self) -> String {
         self.label.clone()

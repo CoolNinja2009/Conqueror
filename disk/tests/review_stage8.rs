@@ -361,3 +361,70 @@ fn bios_start(d: &mut [u8]) {
         p32(d, header + 16, sum);
     }
 }
+
+/// A device with a block of zeros, or a block that nobody can read.
+struct Hole {
+    data: std::sync::Arc<Vec<u8>>,
+    at: usize,
+    error: bool,
+}
+impl conqueror_disk::dev::Dev for Hole {
+    fn size(&self) -> u64 {
+        self.data.len() as u64
+    }
+    fn sector(&self) -> u32 {
+        512
+    }
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        let from = offset as usize;
+        buf.copy_from_slice(&self.data[from..from + buf.len()]);
+        let (a, b) = (from.max(self.at), (from + buf.len()).min(self.at + 4096));
+        if a < b {
+            if self.error {
+                return Err(std::io::Error::other("a bad block"));
+            }
+            buf[a - from..b - from].fill(0);
+        }
+        Ok(())
+    }
+}
+
+/// The user copies files from a partition that Windows can't open. When the list misses files, it must say so.
+#[test]
+fn a_list_that_misses_files_says_it() {
+    let images = [("xfs 5", common::xfs::build(true)), ("xfs 4", common::xfs::build(false)), ("btrfs", common::btrfs::build()), ("hfs+", common::hfsplus::build(false)), ("apfs", common::apfs::build(common::apfs::ONE))];
+    for (name, mut image) in images {
+        // the XFS image has a name without an inode, and a folder in itself: both get a good inode
+        if name.starts_with("xfs") {
+            let find = |d: &[u8], what: &[u8]| d.windows(what.len()).position(|w| w == what).unwrap();
+            let at = find(&image.data, b"alpha");
+            image.data[at - 9..at - 1].copy_from_slice(&common::xfs::ino(5, 2).to_be_bytes());
+            let at = find(&image.data, b"loop") + if name == "xfs 5" { 5 } else { 4 };
+            image.data[at..at + 4].copy_from_slice(&(common::xfs::ino(5, 2) as u32).to_be_bytes());
+        }
+        let data = std::sync::Arc::new(image.data);
+        // (count, note) of the list, or None when there is no list
+        let list = |at: usize, error: bool| {
+            let f = conqueror_disk::fs::open(std::sync::Arc::new(Hole { data: data.clone(), at, error })).ok()?;
+            let mut n = 0;
+            f.walk_names(&mut |_, _| Ok(()), &mut |_| {
+                n += 1;
+                Ok(())
+            })
+            .ok()?;
+            Some((n, f.note()))
+        };
+        let (all, note) = list(data.len(), false).unwrap();
+        assert_eq!(note, None, "{name}");
+        let mut less = 0;
+        for at in (0..data.len()).step_by(4096) {
+            for error in [false, true] {
+                if let Some((n, note)) = list(at, error).filter(|l| l.0 < all) {
+                    less += 1;
+                    assert!(note.is_some(), "{name}: the block at {at} hides {} of {all} items", all - n);
+                }
+            }
+        }
+        assert!(less > 0 || name == "apfs", "{name}");
+    }
+}
