@@ -9,6 +9,23 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-25, claude, test plan of the release
+- Changed: `docs/notes/release-test-0.2.0.md` (the full test for the main PC, with two gates: 0.2.0 without disk writes, and a later release with them) and
+  `tools/measure_start.ps1` (the start time and its slowest phases). CLAUDE.md has a row for each one.
+- Checked: the commands, paths and switches in the plan are in the repository. The script ran with a small stand-in program, not with Conqueror.
+- Not run: no test of the plan. The commands for `scsi_debug` and for the 2 TB drive in the VM come from their documents only.
+- Open: the owner commits and pushes the open changes, then runs the plan on the main PC.
+
+## 2026-12-25, claude, license of the Rust crates
+- Owner: AGPL-3.0-or-later for all three crates. Ravager stays MIT.
+- Changed: the `license` field in `remote/Cargo.toml`, `disk/Cargo.toml` and `context/Cargo.toml` (it was MIT), TASKS.md and step 6 of
+  `docs/notes/release-0.2.0.md`.
+- Changed: the version data of `ravager.exe` said AGPL. It now says MIT (`cmake/ravager.cmake`). The Windows installer now has the license of
+  Ravager as `licenses/Ravager.txt` (`cmake/packaging.cmake`), and `THIRD_PARTIES.md` names it.
+- Checked: `cargo metadata --locked` shows the new value of the three crates. `ravager.exe` was built alone, and its Properties show MIT.
+- Not run: a full build, the tests and the setup program.
+- Open: look for `licenses/Ravager.txt` in the next setup program.
+
 ## 2026-12-25, claude, first build, tests and setup program of the release (branch `windows-rest`)
 - Changed: `looks()` in `src/ui_commands.c` (the release build crashed at the start), the Windows test step in `build.yml`, `tools/test_installer.ps1` and
   `tools/ci/check_setup.ps1` (they waited for the helper that setup starts, without an end), `tests/test_fm.c` (it left two values in the registry).

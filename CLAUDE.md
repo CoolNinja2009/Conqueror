@@ -290,6 +290,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `.github/workflows/`, `.github/actions/setup/`, `.github/pins.env`, `.github/dependabot.yml` | The GitHub workflows (build, checks, release, version bump), their common setup, and the exact commits of Bare and Ravager (`docs/notes/ci.md`) |
 | `tools/version.py` | The version `<major>.<minor>.<bump>` in `CMakeLists.txt`: show, next, check, set |
 | `tools/ci/run_tests.py`, `tools/ci/tests.json` | Runs `ctest` on a runner, and the one list of the tests that do not run there (all disk tests), with reasons |
+| `tools/measure_start.ps1` | Measures the start of the app some times, and names the slowest phases (`mark` in `main.c`) |
 | `tools/ci/check_setup.ps1`, `release_notes.py`, `test_tools.py` (in `tools/ci/`) | The check of a setup program on a runner, the text of a draft release, and the tests of these tools |
 | `tools/make_icon.py`, `res/brand*.png` | Makes the app icons, and the picture of the app name in the sidebar (in Git, so each checkout has it) |
 | `app.rc`, `version.rc.in` | The manifest, icons and images of the app, and the version data template for each C program (`conqueror_version_info` in `CMakeLists.txt`) |
@@ -690,7 +691,6 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 
 ## Where the documents are
 
-- `promo/launch/`: the source of the launch video in two versions, plain and flashy (app recordings, three.js, numpy soundtrack). Read its `README.md`.
 - `docs/plans/m<N>-<topic>.md`: the design of each milestone feature. Read the plan before you change a feature.
 - `docs/plans/m21-linux-port.md`: the plan of the Linux version. `tools/linux/prepare.ps1` and `tools/linux/vm_setup.sh` prepare the Arch VM for it.
 - `docs/notes/product-voice.md`: the voice rules and the term list for all text that a user reads.
@@ -698,6 +698,7 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 - `docs/notes/ci.md`: the GitHub workflows, the steps of a release, the version rule, the secrets and the tests that do not run there.
 - `docs/notes/*-wording.md`: the UI words of each area.
 - `docs/notes/release-0.2.0.md`: the checklist of the Windows release: what the owner does, and what is checked.
+- `docs/notes/release-test-0.2.0.md`: the full test before the release, for the main PC: start time, workflows, disks and disasters, Linux, the gates.
 - `docs/notes/m23-test-report.md`: the test matrix of Repositories, the Library, the photo columns, document search and Games, with the open points.
 - `docs/notes/`: technical notes (for example `schema.md`, `commands.md`, `transfer-engine.md`, `rules.md`).
 - `docs/agents/`: the instructions for each assistant. `docs/agents/claude-models.md` tells how Claude divides
