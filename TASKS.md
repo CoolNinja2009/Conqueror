@@ -994,17 +994,17 @@ Owner request, 2026-12-23: all features of the large disk managers and cloners. 
 numbered features in nine stages. The work starts when Milestone 23 is in master.
 
 - [x] Compare the feature list with the current products, and correct the plan
-- [ ] Administrator rights for speed (owner request, 2026-12-23): one question for the full session, never when the view opens, and the
+- [x] Administrator rights for speed (owner request, 2026-12-23): one question for the full session, never when the view opens, and the
   slower way without rights (section 1 of the plan). Stage 1 uses it first.
-- [ ] Stage 1: facts, health, scans, speed and reports (reads only)
-- [ ] Stage 2: safe transfers with a check of each file
-- [ ] Stage 3: clones, images, virtual disks and the first rescue stick
-- [ ] Stage 4: partition work (cut, move, copy), the list of planned changes, care
-- [ ] Stage 5: erase and start media
-- [ ] Stage 6: rescue and recovery
-- [ ] Stage 7: incremental images, schedules and profiles
-- [ ] Stage 8: conversions and merge
-- [ ] Stage 9: encryption, pools, other file systems and sticks with several systems
+- [x] Stage 1: facts, health, scans, speed and reports (reads only). Open: the reads with rights on real disks (HANDOFF.md)
+- [x] Stage 2: safe transfers with a check of each file. Open: real sticks, network drives, a full or lost disk (HANDOFF.md), and Linux after the VM is repaired
+- [x] Stage 3: clones, images, virtual disks and the first rescue stick. Open: real disks and PCs (HANDOFF.md)
+- [x] Stage 4: partition work (cut, move, copy), the list of planned changes, care. Open: real disks (HANDOFF.md). 130 is refused, because it has no safe way back
+- [x] Stage 5: erase and start media. Open: real disks, sticks and PCs (HANDOFF.md), and 179 and 180 on Windows (the commands of the disk work only in the rescue system)
+- [x] Stage 6: rescue and recovery. Open: really damaged disks, and the firmware and `bcdboot` of real PCs (HANDOFF.md)
+- [x] Stage 7: incremental images, backups with versions, schedules and profiles. Open: real drives, a real remote server, a restored Windows on other hardware and a real turn-off (HANDOFF.md)
+- [x] Stage 8: conversions and merge. Open: real disks (HANDOFF.md). NTFS to a disk with another sector size is refused
+- [x] Stage 9: encryption, pools, other file systems and sticks with several systems. Open: real pools, dynamic disks, iSCSI servers, ZFS, sticks and PCs (HANDOFF.md)
 
 ### Milestone 25: Storage graph
 

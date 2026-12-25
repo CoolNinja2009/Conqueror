@@ -19,7 +19,7 @@
 #include "../plat_sync.h"
 #include "../plat_time.h"
 
-enum { LINE_CAP = 65536 };
+enum { LINE_CAP = 1 << 20, ASK_CAP = 65536 };       /* DISK_LINE_CAP and DISK_ASK_CAP of disks_sess.h */
 
 struct PlatDiskSession {
     PlatProc *proc;
@@ -103,7 +103,7 @@ PlatDiskSession *plat_disks_session(void *owner, uint32_t *err) {
 
 bool plat_disks_send(PlatDiskSession *s, const char *line) {
     size_t n = line ? strlen(line) : 0;
-    if (!s || !n || n >= LINE_CAP - 1 || strpbrk(line, "\r\n")) return false;
+    if (!s || !n || n >= ASK_CAP - 1 || strpbrk(line, "\r\n")) return false;
     char *b = malloc(n + 1);
     if (!b) return false;
     memcpy(b, line, n);
@@ -114,6 +114,7 @@ bool plat_disks_send(PlatDiskSession *s, const char *line) {
         if (!plat_file_write(s->in, b + at, (uint32_t)(n - at), &done) || !done) break;
         at += done;
     }
+    SecureZeroMemory(b, n);                     /* a request can have a password, and an answer a recovery key */
     free(b);
     return at == n;
 }
@@ -132,6 +133,7 @@ int plat_disks_receive(PlatDiskSession *s, char *buf, int cap, uint32_t ms) {
             size_t used = end ? n + 1 : n;
             s->len -= used;
             memmove(s->buf, s->buf + used, s->len);
+            SecureZeroMemory(s->buf + s->len, used);
             return 1;
         }
         if (s->ended) return -1;
@@ -155,5 +157,6 @@ void plat_disks_close(PlatDiskSession *s) {
     if (s->in) plat_file_close(s->in);          /* its end is the stop of a job. The helper waits for the safe place itself */
     if (s->out) plat_file_close(s->out);
     if (s->proc) plat_proc_free(s->proc);       /* no kill */
+    SecureZeroMemory(s, sizeof *s);
     free(s);
 }

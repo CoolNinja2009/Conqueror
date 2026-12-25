@@ -1,4 +1,4 @@
-/* plat_http.h: a simple HTTPS GET (see plat_base.h). The cover art search of the player uses it (src/covers.c).
+/* plat_http.h: a simple HTTPS GET, and a POST of JSON for backup jobs (see plat_base.h). The cover art search of the player uses it (src/covers.c).
  * Windows: WinHTTP. The call blocks: use it on a worker thread only. */
 #ifndef CONQUEROR_PLAT_HTTP_H
 #define CONQUEROR_PLAT_HTTP_H
@@ -18,6 +18,10 @@ typedef struct PlatHttpResult {
  * Returns true for every answer, also 404: check out->status. */
 bool plat_http_get(const char *url, const char *user_agent, uint32_t timeout_ms, size_t max_bytes,
                    PlatHttpResult *out);
+
+/* Sends a JSON text to an https address and waits for the answer. A redirect gives its status and is not followed, so the text goes only to
+ * the server that the user chose. status: 0 when no server answered. False: it did not arrive (the last error says why). */
+bool plat_http_post_json(const char *url, const char *user_agent, const char *json, uint32_t timeout_ms, int *status);
 
 /* The answer of a server before its first byte. */
 typedef struct PlatHttpHead {

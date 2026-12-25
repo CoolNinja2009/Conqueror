@@ -1,0 +1,25 @@
+# The root file system of the rescue system from the network (boot=rescue-net). Conqueror on an other PC gives the files
+# (docs/notes/netboot-protocol.md). cqr.fetch is its address and cqr.sha256 the hash of the system file. The system goes to RAM.
+# It opens no disk: a mount of an internal disk can write to it.
+mountroot() {
+    url= sum=
+    for o in $(cat /proc/cmdline); do
+        case $o in cqr.fetch=*) url=${o#cqr.fetch=} ;; cqr.sha256=*) sum=${o#cqr.sha256=} ;; esac
+    done
+    case $url in http://*) ;; *) panic "cqr.fetch is missing on the kernel command line." ;; esac
+    [ -n "$sum" ] || panic "cqr.sha256 is missing on the kernel command line."
+    for m in loop squashfs overlay; do modprobe -q "$m"; done
+    configure_networking
+    mkdir -p /run/live/ram /run/live/rootfs /run/live/rw
+    mem=0
+    while read -r key value unit; do [ "$key" = MemTotal: ] && mem=$value; done < /proc/meminfo
+    mount -t tmpfs -o "size=$((mem * 3 / 4))k" tmpfs /run/live/ram
+    sq=/run/live/ram/filesystem.squashfs
+    echo "Loading the system from the network..."
+    wget -q -O "$sq" "$url/live/filesystem.squashfs" || panic "Cannot load the system. Check the network, and if this PC has 4 GB of memory or more."
+    echo "$sum  $sq" | sha256sum -c -s || panic "The system arrived damaged. Start the PC again."
+    mount -t squashfs -o loop,ro "$sq" /run/live/rootfs || panic "Cannot mount the system image."
+    mount -t tmpfs -o size=75%,mode=755 tmpfs /run/live/rw
+    mkdir -p /run/live/rw/upper /run/live/rw/work
+    mount -t overlay -o lowerdir=/run/live/rootfs,upperdir=/run/live/rw/upper,workdir=/run/live/rw/work overlay "${rootmnt}" || panic "Cannot make the root file system."
+}

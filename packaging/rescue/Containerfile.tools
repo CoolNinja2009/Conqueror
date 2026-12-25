@@ -1,0 +1,6 @@
+# The tools that make the disk image, and the signed start programs of Debian.
+ARG BASE=docker.io/library/debian:trixie-slim
+FROM ${BASE}
+ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
+RUN apt-get update && apt-get install -y --no-install-recommends squashfs-tools dosfstools mtools fdisk python3 \
+    grub-common grub-pc-bin grub-efi-amd64-signed shim-signed && rm -rf /var/lib/apt/lists/*

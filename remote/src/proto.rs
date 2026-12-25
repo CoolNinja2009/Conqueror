@@ -60,6 +60,7 @@ pub const NET_COMMAND: u16 = 64;
 pub const NET_STREAM: u16 = 65;
 pub const NET_ADD_ADDRESS: u16 = 66;
 pub const NET_LOCALSEND: u16 = 67;
+pub const NET_NOTICE: u16 = 68;
 // Downloads (docs/plans/m12-downloads.md, section 5).
 pub const DL_ADD: u16 = 70;
 pub const DL_WATCH: u16 = 71;
@@ -69,6 +70,9 @@ pub const DL_SET: u16 = 74;
 pub const DL_CHOOSE: u16 = 75;
 /// The most links in one DL_CHOOSE.
 pub const DL_MAX_CHOOSE: usize = 1000;
+
+/// Start over the network (docs/notes/netboot-protocol.md): u8 op and three strings. The reply is NET_TEXT.
+pub const NETBOOT: u16 = 80;
 
 // Replies (process -> app).
 pub const HELLO_OK: u16 = 101;
@@ -105,6 +109,8 @@ pub const EV_PROGRESS_SYNC: u8 = 9;
 pub const EV_COMMAND: u8 = 10;
 /// A guest joined a share with a guest code: name = the guest, text = the share.
 pub const EV_GUEST: u8 = 11;
+/// A notice about a finished job from a peer: device, name, text (plain text in one line, to show only).
+pub const EV_NOTICE: u8 = 12;
 
 // NET_EVENT flags.
 pub const PF_PAIRED: u32 = 1;
@@ -190,6 +196,7 @@ pub enum Request {
     ForgetCredential { url: String },
     TrustHostKey { url: String, fingerprint: String },
     Devices,
+    Netboot { op: u8, a: String, b: String, c: String },
     NetStatus,
     NetSetup { user: String, password: String, visibility: u8, private_only: bool, hello: bool },
     /// An empty password: unlock with Windows Hello.
@@ -224,6 +231,8 @@ pub enum Request {
     NetProgressPut { key: String, pos: u64, dur: u64, at: u64 },
     /// Runs a command line on a paired computer; OK when it took the command.
     NetCommand { device: String, line: String },
+    /// Sends a notice about a finished job to each online peer with OPT_NOTICES: OK at once.
+    NetNotice { text: String },
     /// A URL on 127.0.0.1 for a file of a peer's share (peer path "/share/a/b"): replies NET_TEXT.
     NetStream { device: String, path: String },
     /// Adds a computer by its address ("100.64.0.2" or "host:port"): replies NET_TEXT with its name.
@@ -490,6 +499,7 @@ pub fn parse_request(body: &[u8]) -> Result<(u32, Request), BadMessage> {
         FORGET_CREDENTIAL => Request::ForgetCredential { url: r.str()? },
         TRUST_HOST_KEY => Request::TrustHostKey { url: r.str()?, fingerprint: r.str()? },
         DEVICES => Request::Devices,
+        NETBOOT => Request::Netboot { op: r.u8()?, a: r.str()?, b: r.str()?, c: r.str()? },
         NET_STATUS => Request::NetStatus,
         NET_SETUP => Request::NetSetup { user: r.str()?, password: r.str()?, visibility: r.u8()?, private_only: r.bool()?, hello: r.bool()? },
         NET_UNLOCK => Request::NetUnlock { password: r.str()? },
@@ -525,6 +535,7 @@ pub fn parse_request(body: &[u8]) -> Result<(u32, Request), BadMessage> {
         NET_SYNC_SET => Request::NetSyncSet { device: r.str()?, opts: r.u32()?, allow: r.str()? },
         NET_PROGRESS_PUT => Request::NetProgressPut { key: r.str()?, pos: r.u64()?, dur: r.u64()?, at: r.u64()? },
         NET_COMMAND => Request::NetCommand { device: r.str()?, line: r.str()? },
+        NET_NOTICE => Request::NetNotice { text: r.str()? },
         NET_STREAM => Request::NetStream { device: r.str()?, path: r.str()? },
         NET_ADD_ADDRESS => Request::NetAddAddress { address: r.str()? },
         NET_LOCALSEND => Request::NetLocalSend { on: r.bool()? },
@@ -579,6 +590,7 @@ pub fn write_request(id: u32, req: &Request) -> Vec<u8> {
         Request::ForgetCredential { .. } => FORGET_CREDENTIAL,
         Request::TrustHostKey { .. } => TRUST_HOST_KEY,
         Request::Devices => DEVICES,
+        Request::Netboot { .. } => NETBOOT,
         Request::NetStatus => NET_STATUS,
         Request::NetSetup { .. } => NET_SETUP,
         Request::NetUnlock { .. } => NET_UNLOCK,
@@ -603,6 +615,7 @@ pub fn write_request(id: u32, req: &Request) -> Vec<u8> {
         Request::NetSyncSet { .. } => NET_SYNC_SET,
         Request::NetProgressPut { .. } => NET_PROGRESS_PUT,
         Request::NetCommand { .. } => NET_COMMAND,
+        Request::NetNotice { .. } => NET_NOTICE,
         Request::NetStream { .. } => NET_STREAM,
         Request::NetAddAddress { .. } => NET_ADD_ADDRESS,
         Request::NetLocalSend { .. } => NET_LOCALSEND,
@@ -651,6 +664,9 @@ pub fn write_request(id: u32, req: &Request) -> Vec<u8> {
         }
         Request::TrustHostKey { url, fingerprint } => {
             w.str(url).str(fingerprint);
+        }
+        Request::Netboot { op, a, b, c } => {
+            w.u8(*op).str(a).str(b).str(c);
         }
         Request::NetStatus | Request::NetLock | Request::NetReset | Request::NetWatch | Request::Devices => {}
         Request::NetPair { device } | Request::NetForget { device } => {
@@ -704,6 +720,9 @@ pub fn write_request(id: u32, req: &Request) -> Vec<u8> {
         }
         Request::NetCommand { device, line } => {
             w.str(device).str(line);
+        }
+        Request::NetNotice { text } => {
+            w.str(text);
         }
         Request::NetStream { device, path } => {
             w.str(device).str(path);
@@ -958,6 +977,7 @@ mod tests {
             Request::Rename { loc: 3, from: "/a".into(), to: "/b".into() },
             Request::SetCredential { url: "ftp://h".into(), user: "u".into(), secret: "p".into(), save: false },
             Request::NetStatus,
+            Request::Netboot { op: 1, a: "10.0.0.2".into(), b: "r.img".into(), c: String::new() },
             Request::Devices,
             Request::NetSetup { user: "Ana".into(), password: "correct horse".into(), visibility: 1, private_only: true, hello: false },
             Request::NetUnlock { password: String::new() },
@@ -981,6 +1001,7 @@ mod tests {
             Request::NetSyncSet { device: "ab".into(), opts: 3, allow: "play".into() },
             Request::NetProgressPut { key: "a.mkv|5".into(), pos: 1, dur: 2, at: 3 },
             Request::NetCommand { device: "ab".into(), line: "play".into() },
+            Request::NetNotice { text: "The clone is done".into() },
             Request::NetStream { device: "ab".into(), path: "/Photos/a.mkv".into() },
             Request::NetAddAddress { address: "100.64.0.2".into() },
             Request::NetLocalSend { on: true },
@@ -1025,6 +1046,7 @@ mod tests {
             Reply::NetState(NetState { setup: true, user: "Ana".into(), color: 0x123456, ..Default::default() }),
             Reply::NetRecoveryCode { code: "AAAAA-BBBBB".into() },
             Reply::NetEvent(NetEvent { kind: EV_OFFER, id: 2, device: "ab".into(), name: "Bo".into(), text: "a.txt".into(), flags: PF_OK, a: 5, b: 1, ..Default::default() }),
+            Reply::NetEvent(NetEvent { kind: EV_NOTICE, device: "ab".into(), name: "Bo".into(), text: "The clone is done".into(), ..Default::default() }),
             Reply::NetStarted { id: 7 },
             Reply::NetText { text: "123 456 789".into() },
             Reply::NetShareList {

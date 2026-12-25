@@ -210,10 +210,26 @@ TEST(what_a_user_can_do) {
     data_parts[1].kind = DISK_PART_MOVING;       /* nothing but Continue */
     for (int op = 0; op < DISK_OP_RESUME; op++) CHECK(disk_can(&g, op == DISK_OP_SETUP || op == DISK_OP_CLONE ? NULL : &a, (DiskOp)op) != DISK_CAN);
     CHECK(disk_can(&g, &a, DISK_OP_DELETE) == DISK_NOT_MOVING);
-#ifdef _WIN32
+#ifndef _WIN32                                       /* Linux has only the repair, and not for NTFS */
+    for (int op = DISK_OP_MOVE; op < DISK_OPS; op++) CHECK(disk_can(&g, op == DISK_OP_CONVERT ? NULL : &b, (DiskOp)op) != DISK_CAN);
+#else
     CHECK(disk_can(&g, NULL, DISK_OP_RESUME) == DISK_CAN);
 #endif
     data_parts[1].kind = DISK_PART_DATA;
+#ifndef _WIN32
+    static const char *const fixes[] = { "ext4", "xfs", "exFAT", "FAT32" }, *const no_fixes[] = { "NTFS", "btrfs", "f2fs", "" };
+    for (int i = 0; i < 4; i++) {
+        strcpy(data_parts[1].fs, fixes[i]);
+        CHECK(disk_can(&g, &b, DISK_OP_REPAIR) == DISK_CAN);
+        for (int op = DISK_OP_MOVE; op < DISK_OP_REPAIR; op++) CHECK(disk_can(&g, op == DISK_OP_CONVERT ? NULL : &b, (DiskOp)op) != DISK_CAN);
+        strcpy(data_parts[1].fs, no_fixes[i]);
+        CHECK(disk_can(&g, &b, DISK_OP_REPAIR) == DISK_NOT_FS);
+    }
+    data_parts[1].kind = DISK_PART_SWAP;            /* a swap partition can become a file system again */
+    CHECK(disk_can(&g, &b, DISK_OP_FORMAT) == DISK_CAN && disk_can(&g, &b, DISK_OP_LABEL) == DISK_NOT_KIND);
+    data_parts[1].kind = DISK_PART_DATA;
+    strcpy(data_parts[1].fs, "NTFS");
+#endif
 
     /* no serial number and no GUID: nothing that loses data, except setup */
     DiskPartInfo stick = part_at(1, MB, 30 * GB, DISK_PART_DATA, "FAT32");
@@ -223,6 +239,10 @@ TEST(what_a_user_can_do) {
     DiskSeg s = seg_of(&stick);
     CHECK(disk_can(&u, &s, DISK_OP_FORMAT) == DISK_NOT_IDENTITY);
     CHECK(disk_can(&u, &s, DISK_OP_DELETE) == DISK_NOT_IDENTITY);
+    DiskInfo bad = g;                                        /* rule 17: a failing disk permits only what reads it */
+    bad.health.level = DISK_HEALTH_FAILING;
+    CHECK(disk_can(&bad, &a, DISK_OP_FORMAT) == DISK_NOT_HEALTH && disk_can(&bad, NULL, DISK_OP_SETUP) == DISK_NOT_HEALTH && disk_can(&bad, &a, DISK_OP_RESIZE) == DISK_NOT_HEALTH);
+    CHECK(disk_can(&bad, &a, DISK_OP_BACKUP) != DISK_NOT_HEALTH && disk_can(&bad, NULL, DISK_OP_CLONE) != DISK_NOT_HEALTH);
     CHECK(disk_can(&u, NULL, DISK_OP_SETUP) == DISK_CAN);
     CHECK(disk_can(&u, &s, DISK_OP_LABEL) == DISK_CAN);
     CHECK(disk_can(&u, &s, DISK_OP_RESIZE) == DISK_NOT_FS);      /* NTFS only on Windows; FAT32 nowhere */
@@ -316,6 +336,8 @@ TEST(labels_file_systems_and_words) {
     CHECK(disk_label_ok("exFAT", "\xc3\xa9t\xc3\xa9 2026") && !disk_label_ok("exFAT", "123456789012") && !disk_label_ok("exFAT", "a*b"));
     CHECK(disk_label_ok("ext4", "1234567890123456") && !disk_label_ok("ext4", "12345678901234567") && !disk_label_ok("ext4", "a/b"));
     CHECK(!disk_label_ok("xfs", "1234567890123") && disk_label_ok("btrfs", "root"));
+    CHECK(disk_label_ok("f2fs", "photos \xc3\xa9") && disk_label_ok("swap", "123456789012345") && !disk_label_ok("swap", "1234567890123456"));
+    CHECK(!disk_fs_fits("f2fs", 99 * MB) && disk_fs_fits("f2fs", GB) && !disk_fs_fits("f2fs", 17 * TB) && disk_fs_fits("swap", MB) && !disk_fs_fits("swap", 0));
     CHECK(!disk_label_ok("", "x") && !disk_label_ok("zfs", "x") && !disk_label_ok(NULL, "x"));
     CHECK(!disk_fs_fits("FAT32", 31 * MB) && disk_fs_fits("FAT32", 32 * MB) && disk_fs_fits("FAT32", 2 * TB));
     CHECK(!disk_fs_fits("FAT32", 2 * TB + MB) && disk_fs_fits("NTFS", 20 * TB) && !disk_fs_fits("zfs", GB));
@@ -324,7 +346,7 @@ TEST(labels_file_systems_and_words) {
 #ifdef _WIN32
     CHECK(n == 3 && !strcmp(fs[0], "NTFS"));
 #else
-    CHECK(n == 6 && !strcmp(fs[0], "ext4"));
+    CHECK(n == 8 && !strcmp(fs[0], "ext4"));
 #endif
     CHECK(disk_filesystems(fs, 1) == 1);
     for (int op = 0; op < DISK_OPS; op++) CHECK(disk_op_of(disk_op_word((DiskOp)op)) == op);
@@ -529,6 +551,28 @@ static JsonNode *parsed(const DiskRequest *r) {
     return n;
 }
 
+TEST(encrypted_format) {
+    CHECK(disk_password_ok("12345678") && disk_password_ok("\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9"));
+    CHECK(!disk_password_ok("1234567") && !disk_password_ok("\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9") && !disk_password_ok("abc\ndefgh") && !disk_password_ok("") && !disk_password_ok(NULL));
+    DiskInfo d = data_disk();
+    DiskRequest r = { .op = DISK_OP_FORMAT, .disk = &d, .part = &data_parts[0], .encrypt = true, .password = "long enough" };
+    strcpy(r.fs, "NTFS");
+    char *line = disk_request_json(&r, 7);
+#ifdef _WIN32
+    CHECK(!line);                                  /* BitLocker has its own way */
+#else
+    CHECK(line && strstr(line, "\"password\":\"long enough\""));
+#endif
+    free(line);
+    r.password = "";                               /* never a format without the encryption that the user chose */
+    CHECK(!disk_request_json(&r, 7));
+    r.encrypt = false;
+    r.password = "long enough";
+    line = disk_request_json(&r, 7);
+    CHECK(line && !strstr(line, "password"));
+    free(line);
+}
+
 TEST(request_json) {
     DiskInfo d = data_disk();
     strcpy(d.serial, "S\"N\\1\t\x01");
@@ -615,6 +659,359 @@ TEST(request_json) {
     free(h);
 }
 
+/* ---- move, split, merge, cluster, convert, convert_fs, repair ---- */
+
+#ifdef _WIN32
+static const char *args_of(const DiskRequest *r) {        /* the args of the request as text; "" when it is refused */
+    static char text[4096];
+    char *line = disk_request_json(r, 7), *a = line ? strstr(line, "\"args\":") : NULL;
+    snprintf(text, sizeof text, "%s", a ? a + 7 : "");
+    if (text[0]) text[strlen(text) - 1] = 0;                 /* the last } is of the request */
+    free(line);
+    return text;
+}
+#define REFUSED(r) CHECK(!args_of(&(r))[0] && !disk_after(&(r)))
+#define ARGS(r, want) do { const char *have = args_of(&(r)); CHECK(!strcmp(have, want)); if (strcmp(have, want)) printf("  %s\n", have); } while (0)
+
+TEST(names_and_sizes_of_the_new_jobs) {
+    CHECK(disk_folder_ok("Photos 2026") && disk_folder_ok("\xc3\x89t\xc3\xa9") && disk_folder_ok("-a") && disk_folder_ok(".git"));
+    static const char *const no[] = { "", ".", "..", "a\\b", "a/b", "D:", "a*", "a?", "a\"b", "a<", "a>", "a|", "a.", "a ", " a", "--apply", "$RECYCLE.BIN", "a\n", "\xff",
+                                      "System Volume Information", "system volume information", "Recovery" };
+    for (int i = 0; i < (int)(sizeof no / sizeof *no); i++) { CHECK(!disk_folder_ok(no[i])); if (disk_folder_ok(no[i])) printf("  %s\n", no[i]); }
+    CHECK(!disk_folder_ok(NULL));
+    CHECK(disk_cluster_ok("NTFS", TB, 512, 0) && disk_cluster_ok("ntfs", TB, 512, 512) && disk_cluster_ok("NTFS", TB, 512, 65536) && disk_cluster_ok("exFAT", TB, 4096, 4096));
+    CHECK(!disk_cluster_ok("NTFS", TB, 4096, 512) && !disk_cluster_ok("NTFS", TB, 512, 3000) && !disk_cluster_ok("NTFS", TB, 512, 131072) && !disk_cluster_ok("NTFS", TB, 512, 256));
+    CHECK(!disk_cluster_ok("NTFS", 20 * TB, 512, 4096) && disk_cluster_ok("NTFS", 20 * TB, 512, 8192));     /* at most 2^32 clusters */
+    CHECK(disk_cluster_ok("FAT32", 32 * GB, 512, 16384) && !disk_cluster_ok("FAT32", GB, 512, 65536) && !disk_cluster_ok("ext4", GB, 512, 4096));
+}
+
+TEST(jobs_that_continue) {
+    static const DiskOp files[] = { DISK_OP_SPLIT, DISK_OP_MERGE, DISK_OP_CLUSTER, DISK_OP_CONVERT_FS, DISK_OP_ALLOCATE };
+    static const DiskOp none[] = { DISK_OP_FORMAT, DISK_OP_DELETE, DISK_OP_CLONE, DISK_OP_BACKUP, DISK_OP_RESTORE, DISK_OP_REPAIR, DISK_OP_CONVERT };
+    for (int i = 0; i < 5; i++) CHECK(disk_op_continues(files[i]) && disk_op_counts_steps(files[i]));
+    for (int i = 0; i < 7; i++) CHECK(!disk_op_continues(none[i]) && !disk_op_counts_steps(none[i]));
+    CHECK(disk_op_continues(DISK_OP_MOVE) && !disk_op_counts_steps(DISK_OP_MOVE) && disk_op_continues(DISK_OP_RESUME) && !disk_op_counts_steps(DISK_OP_RESUME));
+}
+
+TEST(a_folder_of_the_drive) {
+    char n[64];
+    CHECK(disk_root_folder("D:", "D:\\Photos", n, sizeof n) && !strcmp(n, "Photos"));
+    CHECK(disk_root_folder("d:\\", "D:\\My \xc3\xa9", n, sizeof n) && !strcmp(n, "My \xc3\xa9"));
+    CHECK(!disk_root_folder("D:", "E:\\Photos", n, sizeof n) && !disk_root_folder("D:", "D:\\a\\b", n, sizeof n) && !disk_root_folder("D:", "D:\\", n, sizeof n) && !disk_root_folder("D:", "D:Photos", n, sizeof n));
+    CHECK(!disk_root_folder("C:\\Drives\\X", "C:\\Photos", n, sizeof n));      /* the partition is in a folder of C:. A folder of C: is not on it */
+    CHECK(!disk_root_folder("", "C:\\Photos", n, sizeof n) && !disk_root_folder("D:", "D:\\Photos", n, 4) && !disk_root_folder("D:", "", n, sizeof n));
+}
+
+TEST(who_can_use_the_new_jobs) {
+    static const DiskOp on_part[] = { DISK_OP_MOVE, DISK_OP_SPLIT, DISK_OP_MERGE, DISK_OP_CLUSTER, DISK_OP_CONVERT_FS, DISK_OP_REPAIR };
+    DiskInfo w = windows_disk();
+    DiskSeg efi = seg_of(&win_parts[0]), sys = seg_of(&win_parts[2]), rec = seg_of(&win_parts[3]), data = seg_of(&win_parts[4]);
+    for (int i = 0; i < 6; i++) {        /* the running Windows: nothing, also not its recovery partition */
+        CHECK(disk_can(&w, &sys, on_part[i]) == DISK_NOT_BOOT && disk_can(&w, &efi, on_part[i]) == DISK_NOT_BOOT);
+        CHECK(disk_can(&w, &rec, on_part[i]) == DISK_NOT_SYSTEM && disk_can(&w, &data, on_part[i]) == DISK_NOT_SYSTEM);
+    }
+    CHECK(disk_can(&w, NULL, DISK_OP_CONVERT) == DISK_NOT_SYSTEM);
+
+    DiskInfo g = data_disk();
+    DiskSeg a = seg_of(&data_parts[0]), b = seg_of(&data_parts[1]), hole = free_seg(MB + 100 * GB, 10 * GB);
+    for (int i = 0; i < 6; i++) {
+        CHECK(disk_can(&g, &a, on_part[i]) == DISK_CAN);
+        CHECK(disk_can(&g, NULL, on_part[i]) == DISK_NOT_HERE && disk_can(&g, &hole, on_part[i]) == DISK_NOT_HERE);
+    }
+    CHECK(disk_can(&g, NULL, DISK_OP_CONVERT) == DISK_CAN && disk_can(&g, &a, DISK_OP_CONVERT) == DISK_NOT_HERE);
+    CHECK(disk_can(&g, &b, DISK_OP_MERGE) == DISK_NOT_ROOM);                     /* no partition after it */
+    data_parts[1].used = 70 * GB;
+    CHECK(disk_can(&g, &a, DISK_OP_MERGE) == DISK_NOT_ROOM);                     /* its files do not fit */
+    data_parts[1].has_space = false;
+    CHECK(disk_can(&g, &a, DISK_OP_MERGE) == DISK_CAN);                          /* not known: the engine decides */
+    strcpy(data_parts[1].fs, "exFAT");
+    CHECK(disk_can(&g, &a, DISK_OP_MERGE) == DISK_NOT_ROOM);
+    g = data_disk();
+    data_parts[0].free = GB;
+    CHECK(disk_can(&g, &a, DISK_OP_SPLIT) == DISK_NOT_ROOM);
+    g = data_disk();
+    data_parts[0].encrypted = true;
+    CHECK(disk_can(&g, &a, DISK_OP_MOVE) == DISK_NOT_ENCRYPTED && disk_can(&g, &a, DISK_OP_SPLIT) == DISK_NOT_ENCRYPTED);      /* the folders would come to a partition without BitLocker */
+    CHECK(disk_can(&g, &a, DISK_OP_CLUSTER) == DISK_NOT_ENCRYPTED && disk_can(&g, &a, DISK_OP_CONVERT_FS) == DISK_NOT_ENCRYPTED && disk_can(&g, &a, DISK_OP_REPAIR) == DISK_CAN);
+    data_parts[0].encrypted = false;
+    data_parts[1].encrypted = true;
+    CHECK(disk_can(&g, &a, DISK_OP_MERGE) == DISK_NOT_ENCRYPTED);                /* the files of the second one too */
+    data_parts[1].encrypted = false;
+    data_parts[0].encrypted = false;
+    data_parts[0].locked = true;
+    for (int i = 0; i < 6; i++) CHECK(disk_can(&g, &a, on_part[i]) == DISK_NOT_LOCKED);
+    CHECK(disk_can(&g, NULL, DISK_OP_CONVERT) == DISK_NOT_LOCKED);
+    g = data_disk();
+    g.health.level = DISK_HEALTH_FAILING;
+    for (int i = 0; i < 6; i++) CHECK(disk_can(&g, &a, on_part[i]) == DISK_NOT_HEALTH);
+    CHECK(disk_can(&g, NULL, DISK_OP_CONVERT) == DISK_NOT_HEALTH);
+    g = data_disk();
+    g.serial[0] = g.guid[0] = 0;
+    CHECK(disk_can(&g, &a, DISK_OP_MERGE) == DISK_NOT_IDENTITY && disk_can(&g, &a, DISK_OP_CLUSTER) == DISK_NOT_IDENTITY);
+    CHECK(disk_can(&g, &a, DISK_OP_CONVERT_FS) == DISK_NOT_IDENTITY && disk_can(&g, NULL, DISK_OP_CONVERT) == DISK_NOT_IDENTITY);
+    CHECK(disk_can(&g, &a, DISK_OP_REPAIR) == DISK_CAN);
+    g = data_disk();
+    strcpy(data_parts[0].fs, "FAT32");
+    CHECK(disk_can(&g, &a, DISK_OP_MOVE) == DISK_NOT_FS && disk_can(&g, &a, DISK_OP_SPLIT) == DISK_NOT_FS && disk_can(&g, &a, DISK_OP_CLUSTER) == DISK_NOT_FS);
+    CHECK(disk_can(&g, &a, DISK_OP_CONVERT_FS) == DISK_CAN && disk_can(&g, &a, DISK_OP_REPAIR) == DISK_CAN);
+    strcpy(data_parts[0].fs, "exFAT");
+    CHECK(disk_can(&g, &a, DISK_OP_CONVERT_FS) == DISK_NOT_FS && disk_can(&g, &a, DISK_OP_REPAIR) == DISK_CAN);
+    data_parts[0].kind = DISK_PART_RECOVERY;
+    strcpy(data_parts[0].fs, "NTFS");
+    for (int i = 0; i < 6; i++) CHECK(disk_can(&g, &a, on_part[i]) == DISK_NOT_KIND);
+
+    /* no free space next to it */
+    DiskPartInfo three[3] = { part_at(1, MB, 10 * GB, DISK_PART_DATA, "NTFS"), part_at(2, MB + 10 * GB, 10 * GB, DISK_PART_DATA, "NTFS"), part_at(3, MB + 20 * GB, 10 * GB, DISK_PART_DATA, "NTFS") };
+    DiskInfo t = disk_of(DISK_GPT, 100 * GB, three, 3);
+    DiskSeg first = seg_of(&three[0]), middle = seg_of(&three[1]), last = seg_of(&three[2]);
+    CHECK(disk_can(&t, &first, DISK_OP_MOVE) == DISK_NOT_ROOM && disk_can(&t, &middle, DISK_OP_MOVE) == DISK_NOT_ROOM && disk_can(&t, &last, DISK_OP_MOVE) == DISK_CAN);
+
+    /* MBR: only the repair, and the conversion */
+    t.style = DISK_MBR;
+    for (int i = 0; i < 6; i++) CHECK(disk_can(&t, &last, on_part[i]) == (on_part[i] == DISK_OP_REPAIR ? DISK_CAN : DISK_NOT_STYLE));
+    CHECK(disk_can(&t, NULL, DISK_OP_CONVERT) == DISK_CAN);
+    three[0].start = 32256;                                                     /* an old disk: a start at sector 63 leaves room for a GPT */
+    CHECK(disk_can(&t, NULL, DISK_OP_CONVERT) == DISK_CAN);
+    three[0].start = 512;
+    CHECK(disk_can(&t, NULL, DISK_OP_CONVERT) == DISK_NOT_ROOM);
+    three[0].start = MB;
+    three[2].length = 100 * GB - three[2].start;                                 /* up to the last sector */
+    CHECK(disk_can(&t, NULL, DISK_OP_CONVERT) == DISK_NOT_ROOM);
+    three[2].length = 10 * GB;
+    /* the running Windows of an MBR disk: to GPT, and nothing else */
+    t.system = true;
+    three[1].system = true;
+    CHECK(disk_can(&t, NULL, DISK_OP_CONVERT) == DISK_CAN && disk_can(&t, &last, DISK_OP_REPAIR) == DISK_NOT_SYSTEM);
+    three[2].logical = true;
+    CHECK(disk_can(&t, NULL, DISK_OP_CONVERT) == DISK_NOT_ROOM);
+
+    DiskPartInfo five[5];
+    for (int i = 0; i < 5; i++) five[i] = part_at(i + 1, MB + (uint64_t)i * GB, GB, DISK_PART_DATA, "NTFS");
+    DiskInfo f = disk_of(DISK_GPT, 100 * GB, five, 5);
+    CHECK(disk_can(&f, NULL, DISK_OP_CONVERT) == DISK_NOT_ROOM);                 /* MBR has four */
+    five[0].kind = DISK_PART_MSR;
+    CHECK(disk_can(&f, NULL, DISK_OP_CONVERT) == DISK_CAN);                      /* MBR has no reserved partition */
+    DiskPartInfo late = part_at(1, 3 * TB, GB, DISK_PART_DATA, "NTFS");
+    DiskInfo big = disk_of(DISK_GPT, 4 * TB, &late, 1);
+    CHECK(disk_can(&big, NULL, DISK_OP_CONVERT) == DISK_NOT_ROOM);
+    DiskInfo blank = disk_of(DISK_BLANK, TB, NULL, 0);
+    CHECK(disk_can(&blank, NULL, DISK_OP_CONVERT) == DISK_NOT_STYLE);
+}
+
+TEST(the_requests_of_the_new_jobs) {
+    DiskInfo d = data_disk();
+    DiskRequest r = { .op = DISK_OP_FORMAT, .disk = &d, .part = &data_parts[0], .fs = "NTFS", .cluster = 65536 };
+    ARGS(r, "{\"fs\":\"NTFS\",\"label\":\"\",\"full\":false,\"cluster\":65536}");
+    r.cluster = 1000;
+    REFUSED(r);
+
+    r = (DiskRequest) { .op = DISK_OP_MOVE, .disk = &d, .part = &data_parts[0], .offset = 11 * MB };
+    ARGS(r, "{\"offset\":11534336}");
+    static const uint64_t no[] = { 0, MB, 11 * MB + 512, MB + 10 * GB + MB, 400 * GB, UINT64_MAX / MB * MB };   /* the same place, not aligned, into the next partition */
+    for (int i = 0; i < 6; i++) { r.offset = no[i]; REFUSED(r); }
+    r.part = &data_parts[1];
+    r.offset = MB + 100 * GB;                                                   /* to the end of the partition before it */
+    ARGS(r, "{\"offset\":107375230976}");
+    r.offset -= MB;
+    REFUSED(r);
+
+    r = (DiskRequest) { .op = DISK_OP_SPLIT, .disk = &d, .part = &data_parts[0], .folders = { "Photos", "My \xc3\xa9" }, .n_folders = 2, .label = "Photos", .size = 5 * GB };
+    ARGS(r, "{\"folders\":[\"Photos\",\"My \xc3\xa9\"],\"label\":\"Photos\",\"letter\":\"auto\"}");
+    strcpy(r.letter, "k");
+    ARGS(r, "{\"folders\":[\"Photos\",\"My \xc3\xa9\"],\"label\":\"Photos\",\"letter\":\"K\"}");
+    strcpy(r.letter, "KL"); REFUSED(r); r.letter[0] = 0;
+    strcpy(r.folders[1], "PHOTOS"); REFUSED(r);
+    strcpy(r.folders[1], "a\\b"); REFUSED(r);
+    r.n_folders = 0; REFUSED(r);
+    r.n_folders = DISK_FOLDERS + 1; REFUSED(r);
+
+    r = (DiskRequest) { .op = DISK_OP_MERGE, .disk = &d, .part = &data_parts[0], .from = 2 };
+    ARGS(r, "{\"from\":2,\"from_start\":118112649216}");
+    r.from = 1; REFUSED(r);
+    r.from = 3; REFUSED(r);
+
+    r = (DiskRequest) { .op = DISK_OP_CLUSTER, .disk = &d, .part = &data_parts[0], .cluster = 65536, .stage = "E:\\Work\\Stage" };
+    ARGS(r, "{\"size\":65536,\"stage\":\"E:\\\\Work\\\\Stage\"}");
+    r.cluster = 0; REFUSED(r);
+    r.cluster = 65536;
+    static const char *const bad[] = { "", "E:", "E:\\", "Stage", "\\\\server\\x", "\\\\?\\E:\\x", "E:/x", "E:\\a\\..\\b", "E:\\a\\\\b", "E:\\a\\", "E:\\a:b", "E:\\a.", "D:\\Stage", "d:\\Stage", "\xff:\\x" };
+    for (int i = 0; i < (int)(sizeof bad / sizeof *bad); i++) {
+        snprintf(r.stage, sizeof r.stage, "%s", bad[i]);
+        REFUSED(r);
+        if (args_of(&r)[0]) printf("  %s\n", bad[i]);
+    }
+
+    r = (DiskRequest) { .op = DISK_OP_CONVERT, .disk = &d, .style = "mbr" };
+    ARGS(r, "{\"style\":\"mbr\"}");
+    strcpy(r.style, "gpt"); REFUSED(r);
+    strcpy(r.style, "x"); REFUSED(r);
+
+    r = (DiskRequest) { .op = DISK_OP_CONVERT_FS, .disk = &d, .part = &data_parts[0], .fs = "FAT32", .stage = "E:\\Stage" };
+    REFUSED(r);                                                                  /* more than 32 GB */
+    data_parts[0].length = 20 * GB;
+    ARGS(r, "{\"fs\":\"fat32\",\"stage\":\"E:\\\\Stage\",\"accept_loss\":false}");
+    r.accept_loss = true;
+    ARGS(r, "{\"fs\":\"fat32\",\"stage\":\"E:\\\\Stage\",\"accept_loss\":true}");
+    r.stage[0] = 0; REFUSED(r);
+    r = (DiskRequest) { .op = DISK_OP_CONVERT_FS, .disk = &d, .part = &data_parts[0], .fs = "NTFS" };
+    REFUSED(r);                                                                  /* it is NTFS */
+    strcpy(data_parts[0].fs, "FAT32");
+    ARGS(r, "{\"fs\":\"ntfs\"}");
+    r.accept_loss = true; REFUSED(r);
+
+    r = (DiskRequest) { .op = DISK_OP_REPAIR, .disk = &d, .part = &data_parts[0] };
+    ARGS(r, "{}");
+}
+
+static DiskInfo *after(const DiskRequest *r) {
+    DiskInfo *a = disk_after(r);
+    CHECK(a && sound(a));
+    return a;
+}
+
+TEST(the_layout_after_the_new_jobs) {
+    DiskInfo d = data_disk(), *a;
+    DiskRequest r = { .op = DISK_OP_MOVE, .disk = &d, .part = &data_parts[0], .offset = MB + 10 * GB };
+    a = after(&r);
+    CHECK(a && find(a, 1)->start == MB + 10 * GB && find(a, 1)->length == 100 * GB && find(a, 1)->used == 40 * GB && !strcmp(find(a, 1)->mount, "D:"));
+    disk_info_free(a);
+
+    r = (DiskRequest) { .op = DISK_OP_SPLIT, .disk = &d, .part = &data_parts[0], .folders = { "Photos" }, .n_folders = 1, .label = "Pictures", .letter = "k", .size = 20 * GB };
+    a = after(&r);
+    CHECK(a && a->n_parts == 3);
+    if (a) {
+        const DiskPartInfo *p = find(a, 1), *q = find(a, 3);
+        CHECK(p->start == MB && p->start + p->length == q->start && q->start + q->length == MB + 100 * GB && q->length >= 22 * GB && q->length < 23 * GB);
+        CHECK(p->used == 20 * GB && p->used + p->free == p->length && q->used == 20 * GB && q->used + q->free == q->length);
+        CHECK(!strcmp(q->label, "Pictures") && !strcmp(q->mount, "K:") && !strcmp(q->fs, "NTFS"));
+    }
+    disk_info_free(a);
+    r.size = 0;                                                                  /* not known: the smallest new partition, without its space */
+    a = after(&r);
+    CHECK(a && a->n_parts == 3 && !find(a, 3)->has_space && find(a, 3)->length == GB + 64 * MB);
+    disk_info_free(a);
+    r.size = 95 * GB;
+    CHECK(!disk_after(&r));                                                      /* no place for a second copy of the partition's end */
+
+    r = (DiskRequest) { .op = DISK_OP_MERGE, .disk = &d, .part = &data_parts[0], .from = 2 };
+    a = after(&r);
+    CHECK(a && a->n_parts == 1 && find(a, 1)->start == MB && find(a, 1)->length == 310 * GB && find(a, 1)->used == 90 * GB && find(a, 1)->free == 220 * GB);
+    disk_info_free(a);
+
+    r = (DiskRequest) { .op = DISK_OP_REPAIR, .disk = &d, .part = &data_parts[0] };
+    a = after(&r);
+    CHECK(a && a->n_parts == 2 && !memcmp(a->parts, data_parts, sizeof data_parts));
+    disk_info_free(a);
+    r = (DiskRequest) { .op = DISK_OP_CLUSTER, .disk = &d, .part = &data_parts[0], .cluster = 4096, .stage = "E:\\s" };
+    a = after(&r);
+    CHECK(a && !memcmp(a->parts, data_parts, sizeof data_parts));
+    disk_info_free(a);
+    data_parts[0].length = 20 * GB;
+    r = (DiskRequest) { .op = DISK_OP_CONVERT_FS, .disk = &d, .part = &data_parts[0], .fs = "fat32", .stage = "E:\\s" };
+    a = after(&r);
+    CHECK(a && !strcmp(find(a, 1)->fs, "FAT32") && !strcmp(find(a, 1)->mount, "D:"));
+    disk_info_free(a);
+
+    /* GPT to MBR: without the reserved partition, and with new numbers */
+    DiskPartInfo three[3] = { part_at(1, MB, 16 * MB, DISK_PART_MSR, ""), part_at(3, 20 * MB, GB, DISK_PART_DATA, "NTFS"), part_at(2, 2 * GB, GB, DISK_PART_DATA, "FAT32") };
+    DiskInfo g = disk_of(DISK_GPT, 3 * TB, three, 3);
+    r = (DiskRequest) { .op = DISK_OP_CONVERT, .disk = &g, .style = "mbr" };
+    a = after(&r);
+    CHECK(a && a->style == DISK_MBR && a->n_parts == 2 && !a->guid[0] && a->usable_end == 0xFFFFFFFFull * 512);
+    if (a) {
+        CHECK(find(a, 1)->start == 20 * MB && find(a, 1)->length == GB && !find(a, 1)->guid[0] && find(a, 2)->start == 2 * GB);
+        /* and back, on the picture */
+        DiskRequest back = { .op = DISK_OP_CONVERT, .disk = a, .style = "gpt" };
+        DiskInfo *c = after(&back);
+        CHECK(c && c->style == DISK_GPT && c->n_parts == 2 && find(c, 1)->start == 20 * MB && c->usable_end > 2 * TB);
+        disk_info_free(c);
+    }
+    disk_info_free(a);
+
+    /* the running Windows: a new EFI system partition from the end of its partition */
+    DiskPartInfo two[2] = { part_at(1, MB, 500 * MB, DISK_PART_DATA, "NTFS"), part_at(2, 501 * MB, 200 * GB, DISK_PART_DATA, "NTFS") };
+    two[0].system = two[1].system = true;
+    two[1].has_space = true;
+    two[1].used = 50 * GB;
+    two[1].free = 150 * GB;
+    DiskInfo w = disk_of(DISK_MBR, 500 * GB, two, 2);
+    w.system = true;
+    r = (DiskRequest) { .op = DISK_OP_CONVERT, .disk = &w, .style = "gpt" };
+    ARGS(r, "{\"style\":\"gpt\"}");
+    a = after(&r);
+    CHECK(a && a->style == DISK_GPT && a->n_parts == 3 && find(a, 2)->length == 200 * GB - 100 * MB && find(a, 2)->used == 50 * GB);
+    CHECK(a && find(a, 3)->kind == DISK_PART_EFI && find(a, 3)->length == 100 * MB && find(a, 3)->start == 401 * MB + 200 * GB);
+    disk_info_free(a);
+}
+
+/* A list of planned changes: each request has the picture after the one before it. */
+static DiskInfo *next_after(DiskInfo *d, DiskRequest r, int part) {
+    r.disk = d;
+    r.part = part ? find(d, part) : NULL;
+    DiskSeg s = { r.part, r.part ? r.part->start : r.offset, r.part ? r.part->length : r.size, 0, 0 };
+    CHECK(disk_can(d, r.op == DISK_OP_CONVERT ? NULL : &s, r.op) == DISK_CAN);
+    char *line = disk_request_json(&r, 1);
+    CHECK(line != NULL);
+    free(line);
+    DiskInfo *a = after(&r);
+    disk_info_free(d);
+    return a;
+}
+
+static DiskInfo *copy_of(const DiskInfo *d) {              /* a label that stays the same makes a copy */
+    DiskRequest r = { .op = DISK_OP_LABEL, .disk = d, .part = &d->parts[0] };
+    snprintf(r.label, sizeof r.label, "%s", d->parts[0].label);
+    return disk_after(&r);
+}
+
+TEST(chains_of_changes) {
+    DiskInfo d = data_disk(), *c = copy_of(&d);
+    /* shrink D:, make a partition in the free space, move the next one to it, then join the two */
+    c = next_after(c, (DiskRequest) { .op = DISK_OP_RESIZE, .size = 50 * GB }, 1);
+    if (!c) return;
+    CHECK(find(c, 1)->length == 50 * GB && find(c, 1)->free == 10 * GB);
+    c = next_after(c, (DiskRequest) { .op = DISK_OP_CREATE, .offset = MB + 50 * GB, .size = 40 * GB, .fs = "NTFS", .label = "New" }, 0);
+    if (!c) return;
+    CHECK(c->n_parts == 3 && find(c, 3)->start == MB + 50 * GB);
+    c = next_after(c, (DiskRequest) { .op = DISK_OP_MOVE, .offset = MB + 90 * GB }, 2);
+    if (!c) return;
+    CHECK(find(c, 2)->start == MB + 90 * GB && find(c, 2)->length == 200 * GB && find(c, 2)->used == 50 * GB);
+    c = next_after(c, (DiskRequest) { .op = DISK_OP_MERGE, .from = 2 }, 3);
+    if (!c) return;
+    CHECK(c->n_parts == 2 && find(c, 3)->start == MB + 50 * GB && find(c, 3)->length == 240 * GB);
+    /* a split of the result, the move of the new partition, then a delete */
+    c = next_after(c, (DiskRequest) { .op = DISK_OP_SPLIT, .folders = { "A" }, .n_folders = 1, .label = "A", .size = GB }, 3);
+    if (!c) return;
+    CHECK(c->n_parts == 3 && find(c, 2)->start + find(c, 2)->length == MB + 290 * GB);
+    c = next_after(c, (DiskRequest) { .op = DISK_OP_MOVE, .offset = MB + 300 * GB }, 2);
+    if (!c) return;
+    c = next_after(c, (DiskRequest) { .op = DISK_OP_DELETE }, 3);
+    if (!c) return;
+    CHECK(c->n_parts == 2 && find(c, 2)->start == MB + 300 * GB);
+    /* to MBR and back. The numbers follow the places, and the serial number stays, so a delete is still possible */
+    c = next_after(c, (DiskRequest) { .op = DISK_OP_CONVERT, .style = "mbr" }, 0);
+    if (!c) return;
+    c = next_after(c, (DiskRequest) { .op = DISK_OP_DELETE }, 2);
+    if (!c) return;
+    c = next_after(c, (DiskRequest) { .op = DISK_OP_CONVERT, .style = "gpt" }, 0);
+    if (!c) return;
+    CHECK(c->style == DISK_GPT && c->n_parts == 1);
+    c = next_after(c, (DiskRequest) { .op = DISK_OP_MOVE, .offset = 200 * GB }, 1);
+    if (!c) return;
+    CHECK(find(c, 1)->start == 200 * GB);
+    /* a format as FAT32 on a small partition, then NTFS without a format */
+    c = next_after(c, (DiskRequest) { .op = DISK_OP_CREATE, .offset = MB, .size = 20 * GB, .fs = "FAT32", .label = "F" }, 0);
+    if (!c) return;
+    int fat = c->parts[0].number;
+    c = next_after(c, (DiskRequest) { .op = DISK_OP_CONVERT_FS, .fs = "ntfs" }, fat);
+    if (!c) return;
+    c = next_after(c, (DiskRequest) { .op = DISK_OP_CLUSTER, .cluster = 65536, .stage = "E:\\s" }, fat);
+    if (!c) return;
+    CHECK(!strcmp(find(c, fat)->fs, "NTFS") && find(c, fat)->length == 20 * GB && data_parts[0].length == 100 * GB);
+    disk_info_free(c);
+}
+#endif
+
 int main(void) {
     RUN(segments_of_layouts);
     RUN(what_a_user_can_do);
@@ -622,5 +1019,15 @@ int main(void) {
     RUN(labels_file_systems_and_words);
     RUN(the_layout_after);
     RUN(request_json);
+#ifdef _WIN32
+    RUN(names_and_sizes_of_the_new_jobs);
+    RUN(jobs_that_continue);
+    RUN(a_folder_of_the_drive);
+    RUN(who_can_use_the_new_jobs);
+    RUN(the_requests_of_the_new_jobs);
+    RUN(the_layout_after_the_new_jobs);
+    RUN(chains_of_changes);
+    RUN(encrypted_format);
+#endif
     return TEST_EXIT();
 }

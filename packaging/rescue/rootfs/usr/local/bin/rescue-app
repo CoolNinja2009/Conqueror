@@ -1,0 +1,21 @@
+#!/bin/sh
+# Starts Conqueror with its Disks view. When the user closes Conqueror, a menu shows.
+wait_window() {
+    n=0
+    until wlrctl toplevel find app_id:Conqueror > /dev/null 2>&1; do
+        sleep 1; n=$((n + 1))
+        [ $n -lt 300 ] || { echo "no window" > /run/conqueror-rescue/disks; return; }
+    done
+    sleep "$delay"
+    echo shown > /run/conqueror-rescue/disks
+}
+delay=3
+systemd-detect-virt -q && delay=30      # a virtual machine without hardware graphics draws slowly
+rescue-drivers
+while :; do
+    wait_window &
+    /usr/lib/conqueror/Conqueror --disks > /tmp/conqueror.log 2>&1
+    echo $? > /run/conqueror-rescue/exit
+    kill $! 2> /dev/null
+    foot --maximized --title="Conqueror rescue" /usr/local/bin/rescue-menu || sleep 5
+done

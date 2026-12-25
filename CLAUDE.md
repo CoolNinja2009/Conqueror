@@ -93,7 +93,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
 - **Automation.** YAML rules with triggers, Lua scripts, a dry run, a run log and undo.
 - **Remote locations.** SFTP, FTP, WebDAV, S3 and phones (ADB, MTP) as folders in tabs, through
   `ConquerorRemote.exe` (Rust).
-- **Conqueror network.** Paired devices, encrypted transfers, shared folders and sync.
+- **Conqueror network.** Paired devices, encrypted transfers, shared folders and sync. A paired device can get a message when a backup, clone, restore or erase ends.
 - **Download manager (`:download`).** aria2 for files, torrents and magnet links, and yt-dlp for video pages.
 - **Video editor (`:edit`).** Trim, split, join, filters and compression through ffmpeg, with hardware
   encoders and an export queue.
@@ -135,6 +135,35 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
 - **Disks (`:disks [drive]`).** One bar for each disk with its partitions, free space, health and temperature. Sheets to format, rename, resize, delete and make
   partitions, set up or clone a disk, give a drive more space, and save or restore an image. Each shows a plan first, and a loss of data needs a word from the user.
   Rules, scripts and plugins cannot use these commands. "Manage disk" is in the right-click menu of a drive.
+  The page Health has the values, graphs over time and the life of an SSD. The page Tools only reads: facts, partition table, boot sector, sectors,
+  a map of files, the file in a sector, a surface scan, a speed test, self-tests, a check of the file system, system events and reports (text, HTML, JSON).
+  The page Copy (`:disks copies`) copies, moves or mirrors files with a check of each file by its hash, to one or more targets, with pause and a continue
+  after a restart. It also copies camera cards into a folder for each date, and makes and checks hash files. "Copy with a check" is in the right-click menu.
+  The page Backup (`:disks backups`) has jobs that save files or a disk each day, week or month, or when a drive connects, with rules for old backups, a password and a check.
+  It shows each backup as folders, what changed, and all versions of a file, and gives files back. `:disks run <name>` and `Conqueror.exe --job <name>` start a job. A backup can run before the PC turns off (`:disks shutdown`).
+  The page Images (`:disks images`) saves a disk or a partition as one file (Conqueror image, VHDX, VHD or raw), also while Windows runs, shows its files and what changed, reads VDI, E01 and Clonezilla, copies
+  single files from it, checks and converts it. `:disks files` shows and copies the files of a partition that the system can't open (ext4, XFS, Btrfs, HFS+, APFS), and never writes to it. It makes virtual disks and ISO files, and starts an image in a virtual PC (VirtualBox) without a change to it. An image goes to a remote location and comes back (`:disks remoteimage`), and a copied disk can start in a virtual PC as a test (`:disks trial`). "Open image" is in the right-click menu of an image file.
+  Clone (`:disks clone`, `:disks clonepart`) copies a disk or a partition to one or more disks, with new sizes and a check. An MBR disk can become a GPT disk on the copy. An image goes back to a disk with Restore. `:disks compare` compares two disks.
+  The group Care in Tools has TRIM (with the weekly optimization of Windows), defragmentation of a hard disk, the write cache, the compression of a folder,
+  the space that Windows keeps (with hibernation), Dev Drive and BitLocker (`:disks defrag|cache|compress|keeps|devdrive|bitlocker`, Windows).
+  "Partition table" in Tools saves the table as a file and puts it back. Five guides (`:disks guide`) show the steps to a new SSD, for a failing disk, a full C:, practice on a virtual disk and the sale of a PC.
+  Tools also changes the type, name, marks and serial number of a partition (`:disks part`, `:disks serial`), changes a primary partition of an MBR disk to a logical one and back (`:disks logical`), formats large drives with FAT32 (`:disks fat32`), gives one or more disks a new
+  layout (`:disks layout`) or removes all partitions (`:disks clear`). Its group Care has TRIM, offline and read-only, a drive in a folder, noise and power, and the stop of the motor.
+  Repair damage (`:disks fix`) repairs a partition table, a boot sector or a file table from the copy on the same disk, and takes a repair back. Start check (`:disks starts`) tells if a PC can start from a disk.
+  Rescue system on this PC (`:disks rescuemenu`, Windows) puts the system of a rescue stick on a partition and into the start menu. The rescue system connects network folders and loads drivers from the stick.
+  How this PC starts (`:disks pcstart`) changes the start entries of UEFI and makes new start files for Windows.
+  Start PCs over the network (`:disks netboot`, Windows): PCs start the rescue system from this PC without a stick, and get one disk image after the user enters their code.
+  Windows for a new PC (`:disks newpc`) makes the standard disk drivers of a restored Windows start on other hardware, and adds drivers from a folder.
+  `:disks move|split|merge|cluster|convertfs|convert` change partitions and keep their files, and `:disks repair` corrects a file system.
+  A list of planned changes runs more than one change of a disk after one confirmation.
+  Erase (`:disks erase`) writes over a disk, a partition or free space, checks it and saves a certificate. `:disks erasefiles` and `:disks erasefree` overwrite files and the free space of a drive. Start stick (`:disks stick`) makes a stick for Windows, Linux or a Raspberry Pi from an ISO file or an image.
+  One stick can start several systems from ISO files and keep the changes of Ubuntu and Debian (`:disks multistick`), and Windows can go on a USB disk (`:disks winusb`, Windows).
+  Rescue (`:disks rescue`) copies all that a damaged disk can still read into an image. Recover files (`:disks recover`) finds deleted and lost files and lost partitions, and copies the files to another disk.
+  On Linux, Encryption (`:disks encrypt`) unlocks and locks LUKS and BitLocker drives and changes a LUKS password, and Format can encrypt a drive with a password (LUKS2).
+  Storage pools (`:disks spaces`, Windows) shows and changes the pools of Storage Spaces, Network disks (`:disks iscsi`) connects a disk of a server or a NAS, and `:disks basic` (Windows) changes a dynamic disk to a basic one with its files.
+  RAID and volumes (`:disks volumes`, Linux) shows and changes RAIDs, LVM groups with snapshots and Btrfs subvolumes, checks Btrfs and ZFS, and opens a drive in a folder at each start.
+  Before each change, Conqueror saves the partition table. Tools > Partition table > Restore puts it back.
+  Tools > Disk jobs (`:disks log`) is the log of each change, step by step. Conqueror tells about a new disk, a full drive and worse health (Settings > Files, "Messages about disks").
 - **Folder icons.** Folder colours, emblems or your own picture, from the Change icon sheet.
 - **What you are (`:whoami`).** The status line shows a title for the user, for example "Vibecoder 71%", from 80 titles.
   A local neural network gives it from file names, programs and commit subjects. The sheet shows the reasons and all titles.
@@ -159,6 +188,8 @@ The full requirements are in PRODUCT_SPEC.md. The milestone order is in its "Del
 | `ConquerorOpen.exe` | `src/plat/win/apps/fm_helper.c`, `dialog_catch.c`, Linux: `src/plat/linux/apps/open_helper.c` | The default file manager launcher, with the shell window for "Show in folder" |
 | `ConquerorAdmin.exe` | `src/plat/win/apps/admin_helper.c` | The elevated helper for one copy, move, delete or rename, and the session of the disk manager |
 | `partmove.exe`, `ssdclone.exe` | disk-manage 0.6.6 (Rust) with our patches, through `cmake/disks.cmake` | The disk engines. Only `ConquerorAdmin.exe` starts them |
+| `ConquerorDisk.exe` | `disk/src/` (Rust), through `cmake/disk_reader.cmake` | The disk reader: facts, health, scans, speed, tables and file systems. It never writes to a disk. With `copy` it is the engine of the copies with a check |
+| `ConquerorDiskWrite.exe` | `disk/src/write/` (Rust), through `cmake/disk_reader.cmake` | The disk writer: clones, restores, tables, comparisons, changes of partitions, new layouts, FAT32, erases and start media. Only `ConquerorAdmin.exe` starts it, after a check of its SHA-256 (`docs/notes/disks-write-protocol.md`). On Linux, `pkexec` starts it with `session` |
 | `ConquerorRemote.exe` | `remote/src/` (Rust) | Remote locations, the network and downloads. The only process with sockets |
 | `ConquerorContext.exe` | `context/src/` (Rust), through `cmake/context.cmake` (only with `CONQUEROR_DEV_TOOLS=ON`) | The context engine: `profile` reads AI agent session traces and reports tokens, cost and their causes. No network code |
 | `ravager.exe` | `..\Ravager` (Go), through `cmake/ravager.cmake` | The cleaner tool behind the Clean screen: scan, clean to the Recycle Bin, feedback |
@@ -207,7 +238,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 
 | File | Job |
 |---|---|
-| `main.c` | The window, the frame loop, global shortcuts and the command line (`Conqueror [folder]`) |
+| `main.c` | The window, the frame loop, global shortcuts and the command line (`Conqueror [folder]`, `--disks` opens the Disks view, `--job <name>` starts a backup job) |
 | `app.h` | The shared app state (`App`, `Tab`) that all `ui_*.c` files use |
 | `theme.c`, `theme.h` | The theme format: the lists of colours, sizes and parts, parse, write and contrast (`tests/test_theme.c`) |
 | `ui_theme.c`, `themes/`, `cmake/themes.cmake` | Built-in and own themes, the start guard, the `:appearance` commands and the Appearance page of Settings |
@@ -326,14 +357,70 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `recover.c` | The Recycle Bin list, previous versions and the cloud state |
 | `ui_safety.c` | The Recycle Bin view, Previous versions, the "in use" and "Try as administrator" sheet, cloud marks |
 
-### Disks (the plan is `docs/plans/m23-disk-manager.md`)
+### Disks (the plans are `docs/plans/m23-disk-manager.md` and `docs/plans/m24-disk-suite.md`)
 
 | File | Job |
 |---|---|
 | `disks.c`, `disks.h` | The model of the Disks view: the bar, what a user can do (`disk_can`), the layout after a change, the request JSON (`tests/test_disks.c`) |
 | `disks_job.c` | One disk job on a worker (plan, apply, stop, health), and the journal of an interrupted job (`docs/notes/disks-protocol.md`, `tests/test_disks_job.c` with the fake engine `tests/disks_stub.c`) |
 | `ui_disks.c` | The Disks view (through `ui_tools_*`), the menu, the sheets of each change (Choose, Plan, Confirm, Run), the health sheet, the banner of an interrupted job. The words are in `docs/notes/m23-disks-wording.md` |
-| `ui_disks_sample.c`, `ui_disks_sample.h` | Made-up disks and a made-up job for captures (`CONQUEROR_DISKS_SAMPLE=normal`, only with `CONQUEROR_DEV_TOOLS`) |
+| `ui_disks_int.h` | What the files of the Disks view share |
+| `ui_disks_guide.c` | The guides on the page Tools (new SSD, failing disk, full C:, practice on a virtual disk, sale of the PC): `guides[]`, the sheet with its steps, `:disks guide` |
+| `ui_disks_edit.c` | The group Change on the page Tools: partition values, serial number, FAT32, a new layout, no partitions. It draws what the user chooses; the sheet and its steps are in `ui_clone.c` |
+| `ui_disks_care.c`, `plat/win/disks_care.c` | The group Care on the page Tools: TRIM, offline and read-only, a drive in a folder, noise and power, the motor, defragmentation, the write cache, the space that Windows keeps, compression of a folder, Dev Drive. The second file does the work with rights in `ConquerorAdmin.exe` (request `care`) On Linux, `disk/src/write/care.rs` does it |
+| `ui_disks_bitlocker.c`, `plat/win/disks_bitlocker.c` | The sheet BitLocker (unlock, lock, on, off, pause, recovery key), and its work with WMI in `ConquerorAdmin.exe` (request `care`, `do` "bitlocker") |
+| `ui_disks_luks.c`, `plat/plat_crypt.h`, `plat/linux/disks_crypt.c` | Linux: the sheet Encryption (unlock and lock of LUKS and BitLocker, new LUKS password) and its work through UDisks2 as the user. LUKS2 is made by the format of `disks_session.c` |
+| `ui_disks_fix.c` | "Repair damage" on the page Tools: what the user repairs from the copies on the same disk, a lost partition back into the table, and "Take back a repair". The sheet and its steps are in `ui_clone.c` |
+| `ui_disks_media.c` | The group "Erase and start" on the page Tools: an erase with its certificate, and a stick that starts a PC. It draws what the user chooses; the sheet and its steps are in `ui_clone.c` |
+| `disk_found.c`, `disk_found.h` | The model of the recovery: the list of found files (filter, order, marks), lost partitions, the request and the end of a rescue (`tests/test_disk_found.c`) |
+| `pc_start.c`, `pc_start.h`, `ui_disks_start.c` | "How this PC starts": the start entries of UEFI (order, start once, on and off, name, add, remove, restore) and new start files for a Windows (`tests/test_pc_start.c`), and its sheet |
+| `ui_disks_bootmenu.c`, `disk/src/write/rescue_menu.rs` | "Rescue system on this PC" (`:disks rescuemenu`): the system of a rescue stick on the partition CQRESCUE, its start entry and the removal (`disk/tests/write_rescue_menu.rs`) |
+| `disk_multi.c`, `disk_multi.h`, `ui_disks_multi.c` | A stick with several systems (`:disks multistick`) and Windows on a USB disk (`:disks winusb`): the model (`tests/test_disk_write.c`) and what the user chooses. The sheet and its steps are in `ui_clone.c` |
+| `disk/src/write/multi.rs`, `win_usb.rs`, `win_usb_sys.rs`, `disk/src/media/grub.rs` | The writes for both (`disk/tests/write_multi.rs`, `write_win_usb.rs`), and the reader of a signed GRUB and shim |
+| `disk_newpc.c`, `disk_newpc.h`, `ui_disks_newpc.c` | "Windows for a new PC" (`:disks newpc`): the standard disk drivers of a restored Windows start on other hardware (`tests/test_disk_newpc.c`), and its sheet |
+| `disk/src/hive.rs`, `disk/src/write/newpc.rs`, `newpc_logs.rs` | A strict reader and editor of a registry hive, the change of the Windows for other hardware, and the logs of the hive (`disk/tests/newpc.rs`, `review_newpc.rs`) |
+| `wipe.c`, `wipe.h`, `ui_disks_wipe.c` | The erase of files and of free space (`ConquerorDisk copy`): the request, the plan, the end (`tests/test_wipe.c`), and its sheet |
+| `ui_disks_recover.c` | The group "Recover" on the page Tools: the rescue of a damaged disk with its map and card, and the search for lost partitions and files with a preview |
+| `disks_queue.c`, `disks_queue.h`, `ui_disks_list.c` | The list of planned changes of a disk: the states, the order, the check of the real disk before each change; its sheet and its run (`tests/test_disks_queue.c`) |
+| `ui_disks_tools.c` | The page Tools: the table of the tools (`tools[]`), the sheet of a tool, the maps, the hex view, the document in a sheet, save and copy |
+| `ui_disks_health.c` | The page Health: values, graphs over time, the life of an SSD |
+| `ui_disks_saved.c` | A copy of the partition table before each change, in the folder `tables` of the state folder |
+| `ui_disks_watch.c` | The disks in the background: the history, and the messages about a new disk, a full drive and worse health |
+| `disks_sess.c`, `disks_sess.h` | One session with a disk program over pipes: lines, end, exit code |
+| `disks_read.c`, `disks_read.h` | Reads of disks (`disk_read_start`): one session with rights, one without, one for the copies, one for the images and (Linux) one with the disk writer, shared by all reads and changes (`docs/notes/disks-read-protocol.md`, `tests/test_disks_read.c`) |
+| `copy_jobs.c`, `copy_jobs.h` | The model of a copy with a check: the request, the jobs, the plan, the end, the texts (`docs/notes/disks-copy-protocol.md`, `tests/test_copy_jobs.c`) |
+| `ui_copies.c` | The page Copy: the sheets, the copies in work (also in the transfer panel), the removes of a mirror, hash files |
+| `disk_tasks.c`, `disk_tasks.h` | The model of saved backup jobs: the checks, the schedule, the requests, the file `backups.json`, import and export (`tests/test_disk_tasks.c`) |
+| `ui_disks_tasks.c` | The page Backup: the jobs, their sheet, the runs by schedule, the list of backups with their files, versions and changes, and the restore |
+| `disk_images.c`, `disk_images.h` | The model of images and virtual disks: the request, the formats, the facts, the recent images (`docs/notes/disks-image-protocol.md`, `tests/test_disk_images.c`) |
+| `disk_trial.c`, `disk_trial.h` | "Start in a virtual PC" for an image: the calls of VirtualBox, the layer for all writes, the end and the clean-up (`tests/test_disk_trial.c`, a real run with `CONQUEROR_TRIAL_REAL`) |
+| `image_remote.c`, `image_remote.h`, `ui_images_remote.c` | An image to and from a remote location in checked parts (`:disks remoteimage`, `tests/test_image_remote.c`) |
+| `clone_trial.c`, `clone_trial.h`, `ui_disks_clonetrial.c` | A copied disk starts in a virtual PC from a temporary VHD (`:disks trial`, `tests/test_clone_trial.c`) |
+| `shutjobs.c`, `shutjobs.h`, `ui_disks_off.c` | "Back up, then turn off" (`:disks shutdown`): the jobs, the countdown, the hold on the session (`tests/test_shutjobs.c`) |
+| `plat/plat_session.h`, `plat/win/session_end.c`, `plat/linux/session_end.c` | The end of the session (off, restart, sign-out) and the hold on it (`tests/test_session_end.c`) |
+| `ui_images.c` | The page Images, and the files of a partition (`dk_part_files`): a new image, the partitions and files of an image, check, convert, virtual disks and ISO files |
+| `disk_write.c`, `disk_write.h` | The model of a clone, a restore and a comparison: targets, the layout with new sizes, the request, the plan, the end (`tests/test_disk_write.c`) |
+| `ui_clone.c` | The sheet of a clone (disk or partition), a restore and a comparison: Choose, Snapshot, Plan, Confirm, Run, End, and its card. The clone of the running Windows disk is in `ui_disks.c` |
+| `plat/win/disks_shadow.c` | In `ConquerorAdmin.exe`: shadow copies, so a copy can read files that programs have open |
+| `plat/plat_care.h`, `plat/win/care.c`, `plat/win/pack.c`, `plat/linux/care.c` | Care without rights: the kind of a disk, the weekly optimization, the space that Windows keeps, and the compression of a folder with the WOF driver and a check of each file (`tests/test_compress.c`) |
+| `disks_doc.c`, `disks_doc.h` | `DiskDoc`: facts and tables from the answers, and their text, HTML and JSON (`tests/test_disks_doc.c`) |
+| `disks_hist.c`, `disks_hist.h` | The history of the disks in SQLite, what changed, what became worse, the life of an SSD (`tests/test_disks_hist.c`) |
+| `disk/src/` | `ConquerorDisk` (Rust): `serve.rs` and `job.rs` (the protocol), `dev.rs`, `ident.rs` and `sys/` (disks and images), `fs/`, `map.rs` and `boot.rs` (file systems), `table.rs`, `smart/`, `scan.rs`, `speed.rs`, `facts.rs`, `check.rs`, `events.rs`. `copy/` is the copy engine (`ConquerorDisk copy`), which works only through the file system. Its `wipe_files.rs` and `wipe_free.rs` overwrite files and free space (`disk/tests/wipe.rs`). Tests: `disk/tests/` |
+| `disk/src/fs/` | The readers of file systems (`mod.rs` has the interface and the detection): NTFS, FAT, exFAT, ext4, and `xfs.rs`, `btrfs.rs` (with `lzo.rs`), `hfsplus.rs`, `apfs.rs` (with `decmpfs.rs`, the walk in `tree.rs`), which only list and copy (`Kind::list_only`). `fs_list` and `fs_extract` of `serve` copy files of a partition. Tests `disk/tests/fs_read.rs`, `fs_unix.rs` (own images only) |
+| `disk/src/rescue/` | The rescue of a damaged disk as GNU ddrescue does it, into a raw image (`rescue`, `rescue_info`, `rescue_mark`, `rescue_report` of `serve`): `engine.rs` (phases, hang, pauses), `map.rs` (the map format of ddrescue), `target.rs` (never on the source disk), `plan.rs` (used areas and files first), `saved.rs` (marks, report). `docs/notes/disks-rescue-protocol.md`, tests `disk/tests/rescue.rs` |
+| `disk/src/backup/` | File backups with versions (`backup_...` of `ConquerorDisk copy`): `format.rs` (the bytes), `cdc.rs` (the cut into blocks), `store.rs` (files, index, lock), `tree.rs` (folders), `add.rs` and `run.rs` (a new version), `browse.rs`, `restore.rs`, `care.rs` (check, prune, repair). `docs/notes/disks-backup-format.md`, `docs/notes/disks-backup-protocol.md`, tests `disk/tests/backup.rs`, `disk/tests/backup_process.rs` |
+| `disk/src/recover/` | Lost partitions and lost files (`find_partitions`, `find_files`, `peek`, `recover_files` of `serve`): `parts.rs` (marks and their proof), `files.rs` (deleted files, their state), `formats.rs` and `carve.rs` (files by type), `save.rs` (the copies on another disk), `volume.rs` and `patch.rs` (a file system from its copies, in memory). `docs/notes/disks-recover-protocol.md`, tests `disk/tests/recover*.rs`, samples `disk/tests/data/formats/` |
+| `disk/src/fs/ext4/lost.rs` | Deleted files of ext from the journal and the inode tables |
+| `disk/src/image/` | Images and virtual disks (`ConquerorDisk image`, and `image_make` of a disk in `serve`): one file for each format, the pipeline, browse and extract, `source.rs` (shadow copies, locks), `chain.rs` (incremental images, joins), `prune.rs` (which old images go), `diff.rs` (changed files of two images), `protect.rs`. Images of other programs, read only: `vdi.rs`, `ewf.rs` (E01), `clonezilla.rs` with `partclone.rs` and `packed.rs` (gzip, zstd). `docs/notes/disks-image-protocol.md`, tests `disk/tests/image*.rs`, references of `qemu-img` in `disk/tests/data/` |
+| `disk/src/write/`, `disk/src/bin/ConquerorDiskWrite.rs` | `ConquerorDiskWrite` (cargo feature `write`): `plan.rs` (identity, checks, layout), `content.rs`, `convert.rs` (a copy to another sector size and the EFI partition of a GPT copy, tests `disk/tests/write_convert.rs`), `exfat_sector.rs` (the boot regions of exFAT for another sector size), `ntfs_fit.rs` (a smaller NTFS), `kinds.rs` (the type of a partition), `run.rs` (the copy), `start.rs` (the start files after new IDs), `tables.rs`, `win.rs`, `linux.rs`. Without a source: `change.rs` (the stages), `edit.rs` (table values, serial numbers), `logical.rs` (a primary partition becomes a logical one and back, tests `disk/tests/write_logical.rs`), `layout.rs` (clear, new layout, format), `mkfat.rs` (FAT32), tests `disk/tests/write_edit.rs`. `erase.rs` (overwrite, test and check of a disk, a partition or the gaps), `purge.rs` (erase commands of NVMe and ATA), `keys.rs` (the key places of BitLocker and LUKS), tests `disk/tests/write_erase.rs`, `write_purge.rs`. Repairs from a copy with an undo file: `repair.rs` (table, GPT, start code `mbr.asm`, `undo`), `repair_fs.rs` (boot sector, MFT, FAT, superblock), tests `disk/tests/write_repair.rs` Start media: `media.rs`, `fatfill.rs` (FAT32 with files), `mkext4.rs`, `pi.rs` (first start of a Raspberry Pi), tests `disk/tests/write_media.rs`. `session.rs` and `linux_host.rs` are the session of Linux, `care.rs` is the care of disks on Linux (`docs/notes/disks-write-protocol.md`, `disk/tests/write*.rs`, `disk/tests/review_write.rs`, `disk/tests/review_stage5.rs`, `disk/tests/review_stage6.rs`, `disk/tests/review_stage8.rs`, `disk/tests/review_stick.rs`, `tools/linux/test_disk_write.py` with real file systems in a container) |
+| `disk/src/uefi.rs`, `uefi_sys.rs` | The start entries of UEFI: the pure format of the variables (`Vars`, `Snapshot`, a fake), and the firmware calls of Windows and `efivarfs`. The read `start_entries` |
+| `disk/src/write/pc_start.rs`, `start_entries.rs`, `win_start.rs`, `win_pc_start.rs` | How the PC starts: the changes of the start entries with a saved file, and the start files of Windows with bcdboot (`disks-write-protocol.md`, `disk/tests/write_pc_start.rs`) |
+| `disk/src/media/` | The reads for start media (`media_info`, `media_check`): `mod.rs` (what a file is, if a disk starts), `stream.rs` (packed images), `wim.rs` and `unpack.rs` (Windows images and their split), `fat.rs`. The reader of UDF is `disk/src/image/udf.rs`. Tests `disk/tests/media.rs`, fixtures `disk/tests/media_common/` |
+| `plat/win/disks_reader.c`, `cmake/disk_reader.cmake`, `cmake/disk_reader_hash.cmake` | In `ConquerorAdmin.exe`: the start of `ConquerorDisk.exe` with rights after a check of its SHA-256. The build of the reader |
+| `plat/win/disks_writer.c` | In `ConquerorAdmin.exe`: the plans and runs of `ConquerorDiskWrite.exe`: identities, locks, pause, stop, and the growth of NTFS after a clone |
+| `plat/plat_vdisk.h`, `plat/win/vdisk.c`, `plat/linux/vdisk.c` | Open and close a virtual disk or an ISO file as a drive |
+| `tools/linux/make_disk_images.sh` | Makes disk images with real file systems for `disk/tests/fs_real.rs` (`CONQUEROR_DISK_IMAGES`) |
+| `ui_disks_sample.c`, `ui_disks_sample.h` | Made-up disks, reads and a made-up job for captures (`CONQUEROR_DISKS_SAMPLE=normal`, only with `CONQUEROR_DEV_TOOLS`) |
 | `plat/win/disks.c` | The read of the disks, partitions and health on Windows without administrator rights (`tests/test_plat_disks.c`) |
 | `plat/plat_disks.h` | The reads of the disks and the sessions with the engine |
 | `plat/win/disks_session.c` | Conqueror's end of a session: starts `ConquerorAdmin.exe disks <pipe>` and moves the lines |
@@ -344,6 +431,15 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `plat/win/disks_smart.c` | SMART of SATA and USB disks |
 | `cmake/disks.cmake`, `cmake/patches/disk-manage/` | The build of the disk engines, and our patches (the first line of each patch tells its subject). `cmake/disks_hashes.cmake` puts the SHA-256 of the engines into `ConquerorAdmin.exe` |
 | `tools/check_disks_variables.cmake` | The ctest of a build without developer tools: no variable for a test engine is in the programs |
+| `ui_disks_spaces.c`, `plat/win/disks_spaces.c` | Windows: the sheet "Storage pools" (`:disks spaces`), and its work in `ConquerorAdmin.exe` (request `pool`) |
+| `ui_disks_iscsi.c`, `plat/win/disks_iscsi.c` | The sheet "Network disks" (`:disks iscsi`), and its Windows work (request `iscsi`). Linux: `disk/src/write/iscsi.rs`, `linux_net.rs` |
+| `plat/win/disks_wmi.c`, `disks_wmi.h` | The storage classes of WMI for both, with their thread (`tests/test_disks_wmi.c`, a made-up Windows) |
+| `disk/src/write/dynamic.rs` | A dynamic disk becomes a basic one and keeps its files (`:disks basic`, `disk/tests/write_dynamic.rs`) |
+| `disk_pools.c`, `disk_pools.h`, `ui_disks_pools.c` | Linux: RAID, volume groups, Btrfs, ZFS and drives in a folder (`:disks volumes`): the model (`tests/test_disk_pools.c`) and the sheet, with its own sample data |
+| `disk/src/write/pools/` | Linux: `mod.rs` (plan, apply, members), `md.rs`, `lvm.rs`, `btrfs.rs`, `zfs.rs`, `folder.rs` (fstab), `linux.rs` (programs, mounts, files). `docs/notes/disks-pools-protocol.md`, tests `disk/tests/write_pools.rs` |
+| `tools/linux/pools_guest.sh`, `tools/linux/test_pools.py` | The real mdadm, LVM and Btrfs in a qemu guest in a rootless container |
+| `tools/test_disk_suite.ps1` | The disk suite with the real programs on virtual disks that it makes: 18 cases, one process each. It needs an administrator; `-DryRun` needs none. It takes its rules from `tools/test_disks.ps1` |
+| `tests/test_disk_suite_script.ps1`, `tests/disk_suite_false.ps1` | The ctest `disk_suite_script`: the safety net, a dry run with a false Windows, and each request through the real parsers |
 | `tools/test_disks.ps1` | Real writes on virtual disks, or on one named USB disk (`-RealDisk` reads all of it, then erases it). It needs an administrator. `tests/test_disks_script.ps1` tests its safety rules with a false Windows |
 | `plat/linux/disks.c`, `disks_lx.h` | Linux: the list from one UDisks2 call or from `/sys/block`, the devices of the running system, health, and the watch for changes |
 | `plat/linux/disks_session.c` | Linux: the engine: plans with checks, the identity check before each write, the UDisks2 calls, and the start of `ConquerorAdmin disks` |
@@ -464,7 +560,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `remote/src/backend/` | SFTP, FTP, WebDAV, S3, ADB, MTP and local backends |
 | `remote/src/net/` | The network: identity, peers, shares, sync, wire format |
 | `remote/src/dl/` | aria2 and yt-dlp downloads |
-| `remote/src/proto.rs`, `server.rs`, `win.rs` | The pipe protocol, the server loop and the only `unsafe` Windows code |
+| `remote/src/proto.rs`, `server.rs`, `win.rs` | The pipe protocol, the server loop and the `unsafe` Windows code (`win_net.rs`: the network adapters) |
+| `remote/src/netboot/`, `netboot_view.c`, `netboot_view.h`, `ui_disks_netboot.c` | Start over the network (`:disks netboot`): `mod.rs` (servers, PC list, code), `dhcp.rs`, `tftp.rs`, `http.rs`, `fat.rs` (reads the rescue image); the model and the sheet (`docs/notes/netboot-protocol.md`, `tests/test_netboot.c`). The rescue side is in `packaging/rescue/rootfs` (`rescue-net`, `rescue-netimage`) |
 | `remote/build.rs` | The version data of `ConquerorRemote.exe`, from `src/version.rc.in` (ctest `remote_version`, `tests/test_remote_version.ps1`) |
 | `remote/src/unix.rs` | `win.rs` for Linux: the socket, the keyring (Secret Service), the clipboard, mDNS, folders and processes |
 
@@ -531,7 +628,7 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 | `cmake/linux.cmake`, `cmake/linux_plat.cmake`, `cmake/linux_flags.cmake`, `cmake/linux_tests.cmake` | The Linux programs, libraries, flags and tests |
 | `cmake/linux_archives.cmake`, `plat/posix/arc7_posix.h`, `tests/posix/test_arclinks.c` | `7z.so`, `ConquerorArc`, and links and permissions in archives (`arc/engine.c`) |
 | `cmake/linux_tools.cmake` | `ConquerorDoc` with PDFium, and `ravager` |
-| `cmake/linux_rust.cmake`, `tools/linux/rust_notices.py` | `ConquerorRemote` with cargo, its tests and the licenses of its crates |
+| `cmake/linux_rust.cmake`, `tools/linux/rust_notices.py` | `ConquerorRemote` and `ConquerorDisk` with cargo, its tests and the licenses of its crates |
 | `tests/posix/test_servers.c`, `tools/linux/servers/`, `tools/linux/test_desktop.sh` | Remote locations against real servers in containers; the keyring, the clipboard and mDNS (by hand) |
 | `plat/plat_compat.h`, `plat/posix/compat.c` | The Microsoft C functions and the wide printf for Linux |
 | `plat/posix/` | Code for all POSIX systems: files, text, sync, time, processes, PTY, copy and move, pipes, hashes, signatures |
@@ -555,6 +652,7 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 | `plat/linux/apps/admin_helper.c` | `ConquerorAdmin` for Linux, which `pkexec` starts |
 | `tests/posix/`, `tools/linux/test_source.py` | The Win32 calls of the test fixtures, `test_linux.c`, `test_fileops.c` (killed copies, full disk), and the path separators in tests |
 | `packaging/linux/` | The Linux packages: `all.sh` (all of them), the containers (`Containerfile*`: old glibc, arm64, Alpine), `rust.sh`, `build.sh`, `helpers.sh` (programs of other projects), `package.sh`, `PKGBUILD`, the desktop files |
+| `packaging/rescue/` | The rescue stick (feature 196): `build.sh` makes a raw image from the `.deb`, `rootfs/` is the system (also `rescue-share`, `rescue-drivers`, `rescue-net`), `make-base.sh` the base, `test.sh` and `test-pc.sh` start it in qemu, `test-scripts.sh` tests the scripts. See its README.md |
 | `tools/linux/test_a11y.sh` | A test that reads and uses the window as a screen reader (AT-SPI). The bridge is `src/backend/atspi_linux.c` in Bare |
 | `tests/test_names.c` | Unusual file names through each part, on both systems |
 | `tools/linux/test_distros.sh` | Installs the packages in a container of each system, makes a capture and removes them |

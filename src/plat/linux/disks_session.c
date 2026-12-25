@@ -25,8 +25,8 @@
 typedef struct Line { struct Line *next; char text[]; } Line;
 typedef struct Queue { Line *first, **last; } Queue;
 
-typedef enum Op { OP_FORMAT, OP_LABEL, OP_LETTER, OP_CREATE, OP_DELETE, OP_RESIZE, OP_SETUP, OP_CLONE, OP_BACKUP, OP_RESTORE, OP_NONE } Op;
-static const char *const op_words[] = { "format", "label", "letter", "create", "delete", "resize", "setup", "clone", "backup", "restore" };
+typedef enum Op { OP_FORMAT, OP_LABEL, OP_LETTER, OP_CREATE, OP_DELETE, OP_RESIZE, OP_SETUP, OP_CLONE, OP_BACKUP, OP_RESTORE, OP_REPAIR, OP_NONE } Op;
+static const char *const op_words[] = { "format", "label", "letter", "create", "delete", "resize", "setup", "clone", "backup", "restore", "repair" };
 _Static_assert(sizeof op_words / sizeof *op_words == OP_NONE, "one word for each op");
 
 typedef enum Status { ST_OK, ST_WARN, ST_FAIL } Status;
@@ -44,6 +44,7 @@ typedef struct Plan {
     int part;                  /* the index in disk.d.parts, -1: the full disk or free space */
     LxPart px;                 /* that partition */
     char fs[16], label[256], style[8], file[1024];            /* fs: the word of UDisks2 ("vfat"), "" for no file system */
+    char password[256];        /* format: not "": the partition gets LUKS2 with it. plan_clear wipes it */
     bool full, mount, grow, was_mounted, take_off, put_on;     /* take_off: unmount for the work. put_on: mount for the work */
     uint64_t offset, size, min, max;
     LxImage image;
@@ -80,6 +81,24 @@ struct PlatDiskSession {
 typedef PlatDiskSession S;
 
 typedef enum End { DONE, STOPPED, FAILED } End;                /* the end of a step or a job. FAILED: the error is already sent */
+
+#define CRYPT_HEAD (16ull * MIB)                       /* the space that the head of LUKS2 takes */
+
+/* A request line or a plan can have the password of a new encryption. */
+static void wipe(void *p, size_t n) { volatile char *v = p; while (n--) *v++ = 0; }
+static void drop_line(Line *l) {
+    wipe(l->text, strlen(l->text));
+    free(l);
+}
+/* 8 characters or more, and no control character. disk_password_ok of disks.c, which this library does not have. */
+static bool password_ok(const char *s) {
+    int n = 0;
+    for (; *s; s++) {
+        if ((unsigned char)*s < 0x20 || *s == 0x7f) return false;
+        n += ((unsigned char)*s & 0xc0) != 0x80;
+    }
+    return n >= 8;
+}
 
 /* ---- lines ---- */
 
@@ -158,7 +177,7 @@ static void hear(S *s) {
             s->stop = true;
         } else error_for(s, id, "busy", "A job is in work.");
         json_free(j);
-        free(l);
+        drop_line(l);
     }
 }
 
@@ -173,6 +192,7 @@ static const char *code_of(const char *name) {
 }
 static End fail_call(S *s, const char *what) {
     char b[900];
+    if (s->plan.password[0] && strstr(s->text, s->plan.password)) s->text[0] = 0;
     snprintf(b, sizeof b, "%s: %.600s", what, s->text[0] ? s->text : s->name);
     return fail(s, code_of(s->name), b);
 }
@@ -439,7 +459,7 @@ static bool linux_fs(const char *fs) { return !strncmp(fs, "ext", 3) || !strcmp(
 /* The word of a request ("NTFS", "fat32") as UDisks2 names it. NULL: not known. */
 static const char *fs_id(const char *word) {
     static const char *const N[][2] = { { "ntfs", "ntfs" }, { "exfat", "exfat" }, { "fat32", "vfat" }, { "vfat", "vfat" }, { "fat", "vfat" }, { "ext4", "ext4" }, { "btrfs", "btrfs" },
-                                        { "xfs", "xfs" }, { "f2fs", "f2fs" }, { "none", "" } };
+                                        { "xfs", "xfs" }, { "f2fs", "f2fs" }, { "swap", "swap" }, { "none", "" } };
     for (size_t i = 0; i < sizeof N / sizeof *N; i++) if (!strcasecmp(word, N[i][0])) return N[i][1];
     return NULL;
 }
@@ -460,6 +480,7 @@ static void check_label(Plan *p, const char *fs, const char *label) {
     else if (!strcmp(fs, "btrfs")) { most = 255; bad = bad || strchr(label, '/') || strchr(label, '\\'); }
     else if (!strcmp(fs, "xfs")) { most = 12; bad = bad || strchr(label, ' '); }
     else if (!strcmp(fs, "f2fs")) most = 255;
+    else if (!strcmp(fs, "swap")) most = 15;
     else most = 16;                                                             /* ext */
     char b[160];
     snprintf(b, sizeof b, "This file system permits a label of %d characters.", most);
@@ -470,7 +491,7 @@ static void check_label(Plan *p, const char *fs, const char *label) {
 static void check_fits(Plan *p, const char *fs, uint64_t size) {
     static const struct { const char *fs; uint64_t min, max; } R[] = {
         { "vfat", 33ull * MIB, 2048ull * GIB }, { "ntfs", 8ull * MIB, 256ull * 1024 * GIB }, { "exfat", 8ull * MIB, 131072ull * GIB }, { "ext4", 8ull * MIB, 1048576ull * GIB },
-        { "btrfs", 128ull * MIB, 16777216ull * GIB }, { "xfs", 300ull * MIB, 8388608ull * GIB }, { "f2fs", 100ull * MIB, 16384ull * GIB } };
+        { "btrfs", 128ull * MIB, 16777216ull * GIB }, { "xfs", 300ull * MIB, 8388608ull * GIB }, { "f2fs", 100ull * MIB, 16384ull * GIB }, { "swap", MIB, 16384ull * GIB } };
     for (size_t i = 0; i < sizeof R / sizeof *R; i++)
         if (!strcmp(fs, R[i].fs)) {
             if (size < R[i].min) check(p, "size", ST_FAIL, "The partition is too small for this file system.", "Use a larger partition or another file system.");
@@ -578,11 +599,13 @@ static void check_copy_tools(Plan *p, const char *program) {
 }
 
 static void plan_format(S *s, Plan *p, const DiskPartInfo *q) {
-    check_format(s, p, q->length);
+    check_format(s, p, p->password[0] && q->length > CRYPT_HEAD ? q->length - CRYPT_HEAD : q->length);
+    if (p->password[0]) check(p, "encrypt", ST_WARN, "The drive gets encryption. A lost password cannot be replaced, so nobody can open the drive again.", NULL);
     p->loses_data = true;
     if (p->was_mounted) step(p, "unmount", q->number, 0, 0, 0);
     step(p, "format", q->number, 0, 0, q->length);
-    if (p->was_mounted && p->fs[0]) step(p, "mount", q->number, 0, 0, 0);
+    p->put_on = p->was_mounted && p->fs[0] && strcmp(p->fs, "swap");
+    if (p->put_on) step(p, "mount", q->number, 0, 0, 0);
 }
 static void plan_label(Plan *p, const DiskPartInfo *q, const LxPart *x) {
     if (!x->has_fs || !x->id[0]) check(p, "fs", ST_FAIL, "The partition has no file system with a label.", "Format the partition first.");
@@ -651,6 +674,25 @@ static void plan_resize(S *s, Plan *p, const DiskInfo *d, const LxDisk *dx, cons
     if (p->take_off) step(p, "mount", q->number, 0, 0, 0);
 }
 /* All partitions of a disk that goes away as one: setup, and the target of a clone. */
+/* UDisks2 starts e2fsck, fsck.fat, fsck.exfat or xfs_repair. ntfsfix only removes the mark for Windows, and `btrfs check --repair` can make
+ * the damage larger, so these two have no repair here. */
+static bool repairs(const char *fs) { return !strncmp(fs, "ext", 3) || !strcmp(fs, "vfat") || !strcmp(fs, "exfat") || !strcmp(fs, "xfs"); }
+static void plan_repair(S *s, Plan *p, const DiskPartInfo *q, const LxPart *x) {
+    LxVal *v = NULL;
+    char b[200];
+    if (!x->has_fs || !repairs(x->id))
+        check(p, "fs", ST_FAIL, !strcmp(x->id, "ntfs") ? "Only Windows can repair this file system." : "Conqueror cannot repair this file system on Linux.", NULL);
+    else if (!(v = can(s, "CanRepair", x->id))) check(p, "fs", ST_FAIL, "UDisks2 on this PC cannot repair this file system.", NULL);
+    else if (!lx_at(lx_at(v, 0), 0) || !lx_at(lx_at(v, 0), 0)->u) {
+        snprintf(b, sizeof b, "The program %.100s is missing.", lx_at(lx_at(v, 0), 1) ? lx_at(lx_at(v, 0), 1)->s : "for this file system");
+        check(p, "tool", ST_FAIL, b, "Install the package with this program.");
+    } else check(p, "fs", ST_OK, "This PC can repair the file system.", NULL);
+    lx_val_free(v);
+    p->take_off = p->was_mounted;
+    if (p->take_off) step(p, "unmount", q->number, 0, 0, 0);
+    step(p, "repair", q->number, 0, 0, q->length);
+    if (p->take_off) step(p, "mount", q->number, 0, 0, 0);
+}
 static void check_wipe(Plan *p, const DiskInfo *d, const LxDisk *x) {
     if (d->system) check(p, "windows", ST_FAIL, "The running system is on this disk.", NULL);
     for (int i = 0; i < d->n_parts; i++) {
@@ -790,7 +832,7 @@ static void plan_clone(Plan *p, const DiskInfo *d, const LxDisk *x, const DiskIn
 /* ---- the request of a plan ---- */
 
 /* The members that args can have for each op. */
-static const char *const arg_names[] = { "fs label full", "label", "letter mount", "offset size fs label letter", "", "size", "style fs label", "target grow", "file", "file offset" };
+static const char *const arg_names[] = { "fs label full cluster password", "label", "letter mount", "offset size fs label letter", "", "size", "style fs label", "target grow", "file", "file offset", "" };
 static bool args_known(Op op, const JsonNode *a, char *why, size_t cap) {
     for (const JsonNode *n = a ? a->child : NULL; n; n = n->next) {
         const char *k = n->key ? n->key : "", *at = strstr(arg_names[op], k);
@@ -853,8 +895,10 @@ static void do_plan(S *s, const JsonNode *j) {
     plan_clear(p);
     while (op < OP_NONE && strcmp(op_words[op], name ? name : "")) op++;
     if (op == OP_NONE) {
-        bool known = name && (!strcmp(name, "allocate") || !strcmp(name, "resume"));
-        fail(s, known ? "unsupported" : "protocol", known ? "Conqueror does not move partitions on Linux." : "The operation is not known.");
+        static const char *const not_here[] = { "allocate", "resume", "move", "split", "merge", "cluster", "convert", "convert_fs" };
+        bool known = false;
+        for (size_t i = 0; i < sizeof not_here / sizeof *not_here; i++) known = known || (name && !strcmp(name, not_here[i]));
+        fail(s, known ? "unsupported" : "protocol", known ? "Conqueror does not have this operation on Linux." : "The operation is not known.");
         return;
     }
     if (a && a->type != JSON_OBJECT && a->type != JSON_NULL) { fail(s, "protocol", "args is not an object."); return; }
@@ -868,13 +912,22 @@ static void do_plan(S *s, const JsonNode *j) {
     int has_offset = a_size(a, "offset", &p->offset), has_mount = a_bool(a, "mount", &p->mount);
     if (has_fs < 0 || has_label < 0 || has_letter < 0 || has_style < 0 || has_file < 0 || has_size < 0 || has_offset < 0 || has_mount < 0 || a_bool(a, "full", &p->full) < 0
         || a_bool(a, "grow", &p->grow) < 0) { fail(s, "protocol", "A value of args has the wrong type."); return; }
+    uint64_t cluster = 0;
+    if (a_size(a, "cluster", &cluster) < 0) { fail(s, "protocol", "A value of args has the wrong type."); return; }
+    if (cluster) { fail(s, "unsupported", "Conqueror does not set the cluster size on Linux."); return; }
+    int has_password = a_text(a, "password", p->password, sizeof p->password);
+    const JsonNode *secret = json_get(a, "password");      /* the copy of the parser is not needed now */
+    if (secret && secret->type == JSON_STRING) wipe(secret->string, secret->length);
+    if (has_password < 0) { fail(s, "protocol", "A value of args has the wrong type."); return; }
     const char *id = has_fs > 0 ? fs_id(fs) : "";
     const char *bad = NULL;
-    bool needs_part = op == OP_FORMAT || op == OP_LABEL || op == OP_LETTER || op == OP_DELETE || op == OP_RESIZE || op == OP_BACKUP;
+    bool needs_part = op == OP_FORMAT || op == OP_LABEL || op == OP_LETTER || op == OP_DELETE || op == OP_RESIZE || op == OP_BACKUP || op == OP_REPAIR;
     if (needs_part && !pj) bad = "The request does not name the partition.";
     else if (!needs_part && op != OP_RESTORE && pj) bad = "This operation has no partition.";
     else if (op == OP_FORMAT && (!has_fs || !id || !id[0])) bad = "The file system is not known.";
+    else if (has_password > 0 && (!password_ok(p->password) || !strcmp(id, "swap"))) bad = "A drive with encryption needs a password of 8 characters or more, and a file system.";
     else if ((op == OP_CREATE || op == OP_SETUP) && has_fs && !id) bad = "The file system is not known.";
+    else if (op == OP_SETUP && !strcmp(id, "swap")) bad = "A disk that Conqueror sets up gets a file system.";
     else if (op == OP_LABEL && !has_label) bad = "The label is missing.";
     else if (op == OP_LETTER && (!has_mount || has_letter)) bad = "Linux has no drive letters. Use mount.";
     else if (op == OP_CREATE && (!has_offset || !has_size)) bad = "The place or the size is missing.";
@@ -885,7 +938,7 @@ static void do_plan(S *s, const JsonNode *j) {
     if (bad) { fail(s, "protocol", bad); return; }
     snprintf(p->fs, sizeof p->fs, "%s", id);
     snprintf(p->style, sizeof p->style, "%s", style);
-    if (op == OP_CREATE) p->mount = !strcmp(letter, "auto");
+    if (op == OP_CREATE) p->mount = !strcmp(letter, "auto") && strcmp(p->fs, "swap");
     if (op == OP_SETUP) p->mount = p->fs[0] != 0;
 
     if (!refresh(s)) { fail(s, "io", "UDisks2 does not answer."); return; }
@@ -916,7 +969,7 @@ static void do_plan(S *s, const JsonNode *j) {
 
     bool destroys = op == OP_FORMAT || op == OP_DELETE || (op == OP_RESTORE && q), reads = op == OP_BACKUP || op == OP_CLONE;
     check_disk(p, d, x, destroys, op == OP_SETUP, reads);
-    if (op == OP_FORMAT || op == OP_DELETE || op == OP_RESIZE || op == OP_CREATE || op == OP_LETTER || op == OP_RESTORE) check_part(p, d, q, y, destroys);
+    if (op == OP_FORMAT || op == OP_DELETE || op == OP_RESIZE || op == OP_CREATE || op == OP_LETTER || op == OP_RESTORE || op == OP_REPAIR) check_part(p, d, q, y, destroys);
     if (op == OP_LABEL && y->why[0]) check(p, "raid", ST_FAIL, y->why, "Use the program of that storage.");
     if (op == OP_LABEL && q->locked) check(p, "bitlocker", ST_FAIL, "The partition is encrypted and locked.", "Unlock it first.");
     if (op == OP_LABEL && q->kind == DISK_PART_MOVING) check(p, "moving", ST_FAIL, "A move of this partition did not finish.", "Finish the move on Windows first.");
@@ -950,6 +1003,7 @@ static void do_plan(S *s, const JsonNode *j) {
     case OP_CLONE: plan_clone(p, d, x, to, &s->now.x[ti]); break;
     case OP_BACKUP: plan_backup(p, q, y); break;
     case OP_RESTORE: plan_restore(s, p, d, x, q); break;
+    case OP_REPAIR: plan_repair(s, p, q, y); break;
     case OP_NONE: break;
     }
     p->number = ++s->plans;
@@ -1038,6 +1092,10 @@ static void format_opts(Msg *q, const Plan *p, uint64_t size, bool new_part) {
     if (linux_fs(p->fs)) opt_bool(q, "take-ownership", true);
     if (!new_part) { opt_bool(q, "tear-down", true); opt_bool(q, "update-partition-type", true); }
     if (p->full) opt_text(q, "erase", "zero");
+    if (p->password[0]) {                              /* UDisks2 makes LUKS2, opens it and puts the file system in it */
+        opt_text(q, "encrypt.passphrase", p->password);
+        opt_text(q, "encrypt.type", "luks2");
+    }
     if (!strcmp(p->fs, "vfat") && size >= 33ull * MIB && size < 1024ull * MIB && q->m) {      /* mkfs.fat makes FAT16 on a small partition */
         LxIter e, v, list;
         const char *key = "mkfs-args", *w[] = { "-F", "32" };
@@ -1052,7 +1110,8 @@ static void format_opts(Msg *q, const Plan *p, uint64_t size, bool new_part) {
     }
 }
 static bool seen_format(const DiskInfo *d, const LxDisk *x, int part, const Plan *p) {
-    return part >= 0 && !strcmp(x->parts[part].id, p->fs) && strcmp(x->parts[part].uuid, p->px.uuid) && (!x->parts[part].fs_dev || x->parts[part].has_fs) && !d->parts[part].encrypted;
+    return part >= 0 && !strcmp(x->parts[part].id, p->fs) && strcmp(x->parts[part].uuid, p->px.uuid) && (!x->parts[part].fs_dev || x->parts[part].has_fs || !strcmp(p->fs, "swap"))
+        && d->parts[part].encrypted == (p->password[0] != 0) && !d->parts[part].locked;
 }
 
 static End run_format(S *s) {
@@ -1078,7 +1137,7 @@ static End run_format(S *s) {
     lx_val_free(v);
     if ((e = settle(s, &p->disk, start, start + 1, p->disk.x.whole, seen_format, "format")) != DONE) return e;
     end_step(s);
-    if (p->was_mounted) {
+    if (p->put_on) {
         if (begin(s, 0) != DONE) return DONE;          /* the format is complete */
         if ((e = mount_at(s, start, true)) != DONE) return e;
         end_step(s);
@@ -1139,6 +1198,7 @@ static bool seen_create(const DiskInfo *d, const LxDisk *x, int part, const Plan
 static const char *type_for(const Plan *p, DiskStyle style, const char *fs) {
     (void)p;
     bool lin = linux_fs(fs);
+    if (!strcmp(fs, "swap")) return style == DISK_GPT ? "0657fd6d-a4ab-43c4-84e5-0933c84b4f4f" : "0x82";
     if (style == DISK_GPT) return lin ? "0fc63daf-8483-4772-8e79-3d69d8477de4" : "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7";
     return lin ? "0x83" : !strcmp(fs, "vfat") ? "0x0c" : "0x07";
 }
@@ -1229,6 +1289,40 @@ static End check_fs(S *s) {
     bool good = a && a->u;
     lx_val_free(v);
     return good ? DONE : fail(s, "check", !strcmp(p->px.id, "ntfs") ? NTFS_FIRST : "The file system has errors. Repair it first.");
+}
+static bool seen_part(const DiskInfo *d, const LxDisk *x, int part, const Plan *p) { (void)d; (void)x; (void)p; return part >= 0; }
+static End run_repair(S *s) {
+    Plan *p = &s->plan;
+    const uint64_t start = p->disk.d.parts[p->part].start;
+    bool good = false;
+    int k, i;
+    End e;
+    if (p->take_off) {
+        if ((e = begin(s, 0)) != DONE || (e = take_off_part(s, false)) != DONE) return e;
+        end_step(s);
+    }
+    if ((e = begin(s, 0)) == DONE) {
+        if ((i = guard(s, &k)) < 0) e = FAILED;
+        else if (s->now.list->disks[i].parts[k].mount[0]) e = fail(s, "busy", "The partition was mounted again.");
+        else {
+            job_names(s, p->px.fs_obj, p->px.obj, NULL);
+            LxVal *v = plain_call(s, p->px.fs_obj, "Filesystem", "Repair");
+            good = v && lx_at(v, 0) && lx_at(v, 0)->u;
+            if (!v) e = fail_call(s, "Repair");
+            else e = settle(s, &p->disk, start, start + 1, p->disk.x.whole, seen_part, "repair");
+            lx_val_free(v);
+            if (e == DONE && !good) e = fail(s, "engine", "The file system still has errors. Copy your files to another disk.");
+        }
+    }
+    if (e == DONE) end_step(s);
+    /* mount it again also after an error */
+    if (p->take_off) {
+        if (e == DONE) begin(s, 0);
+        s->stop = false;
+        mount_at(s, start, true);
+        if (e == DONE) end_step(s);
+    }
+    return e;
 }
 static End size_fs(S *s, uint64_t to) {
     Plan *p = &s->plan;
@@ -1632,7 +1726,7 @@ static End run_clone(S *s) {
 }
 
 static void do_apply(S *s, const JsonNode *j) {
-    static End (*const RUN[])(S *) = { run_format, run_label, run_letter, run_create, run_delete, run_resize, run_setup, run_clone, run_backup, run_restore };
+    static End (*const RUN[])(S *) = { run_format, run_label, run_letter, run_create, run_delete, run_resize, run_setup, run_clone, run_backup, run_restore, run_repair };
     _Static_assert(sizeof RUN / sizeof *RUN == OP_NONE, "one function for each op");
     uint64_t n = 0;
     Plan *p = &s->plan;
@@ -1713,7 +1807,7 @@ static void release(S *s) {
     bool last = --s->refs == 0;
     pthread_mutex_unlock(&s->lock);
     if (!last) return;
-    for (Line *l; (l = pop(&s->in)) != NULL; ) free(l);
+    for (Line *l; (l = pop(&s->in)) != NULL; ) drop_line(l);
     for (Line *l; (l = pop(&s->out)) != NULL; ) free(l);
     pthread_mutex_destroy(&s->lock);
     pthread_cond_destroy(&s->in_cond);
@@ -1749,7 +1843,7 @@ static void *run(void *arg) {
         Line *l = end ? NULL : pop(&s->in);
         pthread_mutex_unlock(&s->lock);
         if (end) break;
-        if (l) { handle(s, l->text); free(l); continue; }
+        if (l) { handle(s, l->text); drop_line(l); continue; }
         /* old signals would fill the memory */
         if (!lx_dbus.connection_read_write(s->bus, 0)) { error_for(s, 0, "io", "The connection to UDisks2 ended."); break; }
         for (LxMsg *m; (m = lx_dbus.connection_pop_message(s->bus)) != NULL; ) lx_dbus.message_unref(m);

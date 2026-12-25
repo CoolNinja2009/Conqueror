@@ -634,7 +634,8 @@ function Test-OurJournal($w) { (Get-JournalDisk) -eq $w.guid }
 function Start-Allocate($w, [scriptblock]$during) {
     $a = Find-Part $w 0
     $w.size = $a.Size
-    Invoke-Op $w.t 'allocate' $a ([ordered]@{ from = [int](Find-Part $w 2).PartitionNumber; size = 16 * $MiB }) $during
+    $c = Find-Part $w 2
+    Invoke-Op $w.t 'allocate' $a ([ordered]@{ from = [int]$c.PartitionNumber; from_start = [uint64]$c.Offset; size = 16 * $MiB }) $during
 }
 # After an interruption: the status, no other job on this disk, then the rest of the job
 function Resume-Work($w, [string]$what) {

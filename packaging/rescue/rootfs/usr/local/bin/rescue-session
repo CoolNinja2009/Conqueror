@@ -1,0 +1,13 @@
+#!/bin/sh
+# The one session: the compositor labwc, and Conqueror in it (rescue-app).
+for o in $(cat /proc/cmdline); do
+    case $o in
+    cqr.keymap=*) export XKB_DEFAULT_LAYOUT="${o#cqr.keymap=}" ;;
+    nomodeset) export WLR_RENDERER=pixman ;;
+    esac
+done
+export WLR_RENDERER_ALLOW_SOFTWARE=1 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=labwc
+# Without these, SDL uses Xwayland on this compositor, and the typed keys of rescue-app do not arrive.
+export SDL_VIDEO_DRIVER=wayland SDL_APP_ID=Conqueror
+export CONQUEROR_PROFILE_PANEL=none CONQUEROR_NET_SHEET=none
+exec /usr/bin/labwc -C /etc/conqueror-rescue/labwc -S /usr/local/bin/rescue-app

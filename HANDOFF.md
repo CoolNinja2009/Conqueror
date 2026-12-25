@@ -112,6 +112,149 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   passed 10 of 11 times alone. The merge did not change its code. The full run was not repeated after the correction of the test.
 - Checked, Windows: `docsearch` passes.
 
+## 2026-12-24, claude, Milestone 24, tests of the full branch (branch `claude/disk-suite-61e1d0`)
+
+- **Windows:** the full ctest at `f97c762` passed, 106 of 106, with the Rust suite in it. Later commits change only `disk_trial.c` and its test, which passed again, and documents.
+- **Linux:** the app builds. All ctests passed (`clean_run` is skipped). The Rust suite passed, 580 of 580 (2 are ignored), also with images of the real `mkfs` programs (`CONQUEROR_DISK_IMAGES`).
+- **The stops of the VM `conqueror-arch` are over.** Before the restart of the PC it stood still for up to 11 seconds, because the USB drivers of the PC had crashed. After the restart, the file system check was good, and the tests
+  `sequential_reads_in_order` and `response_finds_the_slow_place` in `disk/tests/speed.rs` pass there, also with other builds next to them.
+- **Corrected on Linux:** the locks of a backup and of the jobs folder stayed for a moment when another program started at the same time. Then the next job got the answer "busy". `unlock` in `disk/src/sys/linux_copy.rs` ends the lock now.
+- **Corrected tests:** `kills_lose_no_version` did not know a correct state after a kill (the version of the killed run waits for a repair). `a_folder_with_many_files` and `a_stop_or_an_error_ends_a_speed_test` depended on chance or on time.
+- **New after that:** "Start in a virtual PC" for an image (247), with VirtualBox (`src/disk_trial.c`, a sheet in `src/ui_images.c`). The image is read-only while the virtual PC runs, and all writes go to a layer
+  in the folder `trial` of the state folder. `unregistervm --delete` is never used, because it deletes attached disks. A file that VirtualBox already uses is refused. The network is off at first. When Conqueror closes, the virtual PC goes on, and the next start puts all in order.
+  VirtualBox can't put a layer on VHDX, so other formats go to Convert (VHD). The test `disk_trial` has a false VirtualBox in which each step fails once. With `CONQUEROR_TRIAL_REAL=<image>` it uses the real one, and a VHD stayed the same to the last byte. The same steps by hand gave this result for VMDK and VDI too.
+  Open: no image of a real Windows was started, because this PC had no such image and little free memory.
+- **Not done:** nothing in this branch ran on a real disk or with administrator rights.
+
+## 2026-12-24, claude, Milestone 24, stage 9 in part: BitLocker, LUKS, files of other systems (branch `claude/disk-suite-61e1d0`)
+
+- **BitLocker** (`:disks bitlocker`, 199 and 200): unlock, lock, turn on and off, pause, and the recovery key. The work is in `ConquerorAdmin.exe` with WMI (`src/plat/win/disks_bitlocker.c`).
+  Conqueror makes the recovery key first, and encrypts only after the user saved it. A lock never closes the files of an app.
+- **Encryption on Linux** (`:disks encrypt`, 199 and 201): unlock and lock of LUKS and BitLocker, a new password for LUKS, and "Encrypt with a password" in the Format sheet. It works through UDisks2 as the user (`src/plat/linux/disks_crypt.c`).
+- **Safety review** of BitLocker by an agent that did not write the code: 13 faults are corrected. The worst: after an error of Windows, the rollback could delete the password of a drive that was already in encryption.
+- **Files of a partition** (`:disks files`, 202 and 203): ext4, XFS, Btrfs, HFS+ and APFS, only to read. `fs_list` and `fs_extract` of `ConquerorDisk`.
+- **Answers for Windows Setup** on a start stick (269): a local account, privacy settings off, no check of the TPM. It never chooses a disk and accepts no terms.
+- **Checked:** `test_disks_admin` with a false volume, 13 tests with images that the test code makes, captures. LZO has blocks from the real `liblzo2`.
+- **Open, not checked:** LUKS with the real UDisks2 and a real drive (the tests use a small false UDisks2; the texts for a wrong password are from `libblockdev` 3.6). Each step of BitLocker with the real Windows, also the restart test of the TPM and 260 (a new size for an unlocked partition). No volume of a real `mkfs.xfs`, `mkfs.btrfs` or of a Mac was read,
+  because these tools were not on the PC and a download needs the owner. Read one of each before a release.
+- **Open, not made, because no safe place to test them was there:** 204 (Storage Spaces), 209 (dynamic disks) and 210 (iSCSI) need an administrator and spare disks. 205 to 208 (RAID, LVM, Btrfs, ZFS) need a repaired Linux VM and
+  packages. 192, 268 and 270 (a stick with several ISO files) need a start program of another project with a signature, so they need a decision about its license. 271 and 272 need real PCs.
+
+## 2026-12-24, claude, Milestone 24, stage 8: conversions (branch `claude/disk-suite-61e1d0`)
+- Changed: `ConquerorDiskWrite` clones and restores to a disk with another sector size (feature 80, `disk/src/write/convert.rs`), makes a GPT copy of an MBR disk with an
+  optional EFI partition (88, options `style` and `efi`), and changes a primary partition to a logical one and back (139, op `logical`, `disk/src/write/logical.rs`).
+- Changed: the gates in `src/plat/win/disks_writer.c` and `disk/src/write/session.rs` permit the new members. The protocol is `docs/notes/disks-write-protocol.md`.
+- Decision: NTFS and exFAT do not go to a disk with another sector size. The plan refuses these partitions, because no test here can prove the result.
+- Checked: `disk/tests/write_convert.rs`, `write_logical.rs` and `write_session.rs`, and `tests/test_disks_admin.c`. `sfdisk`, `e2fsck` and `blkid` accepted results on Linux.
+- The UI: `:disks logical` (group Change on Tools), and "Partition table of the copy" in More options of a clone and a restore. The model refuses NTFS and exFAT for other sectors before the plan.
+- **Safety review** by an agent that did not write the code: 13 faults are corrected, 12 tests are in `disk/tests/review_stage8.rs`. The worst: a clone and a saved table did not copy an EBR without a partition,
+  so all logical partitions after it were lost. Also, a RAID, LVM or ZFS volume on an old FAT or NTFS was copied only in part.
+- Open from the review: the lists of NTFS, FAT, exFAT and ext do not say that a damaged entry is missing. A damaged Btrfs tree can make one search very long. With "Go on when a part can't be read", one bad sector drops 4096 bytes on a 4Kn target.
+- Open: no test on a real 4Kn disk, no mount by Windows, and no start of a PC from a GPT copy.
+
+## 2026-12-24, claude, Milestone 24, stage 7: increments, backups, schedules (branch `claude/disk-suite-61e1d0`)
+
+- **Backup** (`:disks backups`): jobs that save files with versions, or a disk as an image, each day, week or month, or when a drive connects. Rules for old backups, a password, a check, and a restore of one file or of all.
+- **Images:** incremental and differential images, chains with up to 200 images, joins, "What changed", "Keep this image", and VDI, E01 and Clonezilla to read.
+- **Clone and restore:** "Write only what changed" (85 and 237).
+- Decision: jobs run only while Conqueror is open. A missed job starts at the next start. A job never asks for rights or a password by itself. The password is never saved. No e-mail (243): a result can go to an HTTPS address.
+- **Messages on a paired computer** (225): "Messages about finished backups and disk jobs" in the sheet of the computer, off at first, on at both ends. Only the name of the job and its result go out. Not checked with two real computers.
+- **Safety review** by an agent that did not write the code: 8 faults of the rules for old images and backups are corrected (`disk/tests/review_stage6.rs`). The worst: the rule of one PC removed the backups of another PC in the same
+  folder, and an image with a date in the future made each new one go.
+- **Open, not checked:** backups on real USB sticks, network drives and ReFS, a lost or full drive, a loss of power, and one real file each of VirtualBox, FTK or EnCase, and Clonezilla.
+- **Open, not made:** 109 for remote locations of Conqueror (a network folder works), 234 (drivers for other hardware), 245 (Windows stops a job that starts at shutdown, so it is not a safe backup).
+  A backup does not copy a file that an app holds open, and does not save its owner and permissions.
+- A PC that gets a new name keeps its old backups: no rule removes them, and the user must do it by hand.
+
+## 2026-12-24, claude, Milestone 24, stage 6: rescue and recovery (branch `claude/disk-suite-61e1d0`)
+
+- **Rescue** (`:disks rescue`): an image of a damaged disk as GNU ddrescue makes it, with its map format. Good parts first, folders that come first, rests for a hot disk, a continue at each time, and the list of the damaged files.
+- **Recover files** (`:disks recover`): deleted files, files by type, and lost partitions, also from an image. The state of each file and a preview come before the copy. The source disk is refused as the target.
+- **Repair damage** (`:disks fix`): GPT, boot sector, NTFS file table, FAT, ext4 superblock and the start code of an MBR, each from the copy on the same disk. The old sectors go to a file first, and "Take back a repair" writes them again.
+- **How this PC starts** (`:disks pcstart`): see stage 5.
+- **Safety review** by an agent that did not write the code: 9 faults of the repairs and the start entries are corrected, each with a test. The worst: a repair of an old copy could write over a newer file system, and a new table could go over
+  the keys of a LUKS disk.
+- **Open, not checked:** a really damaged disk, an SSD with TRIM, camera cards, `chkdsk` after a repair, the start of a PC with the new start code, the firmware calls of UEFI and the real `bcdboot.exe`.
+- **Small, not corrected:** `docs/notes/disks-recover-protocol.md` has the limits of the search. On Linux, the folder of the undo file gets no `fsync`.
+
+## 2026-12-24, claude, Milestone 24, stage 5: erase and start sticks, and how a PC starts (branch `claude/disk-suite-61e1d0`)
+
+- **Erase** (`:disks erase`): a disk, a partition or free space, with a check and a certificate. A test that writes and reads all of the disk. The removal of a BitLocker or LUKS key.
+  The erase commands of NVMe and ATA disks work only on Linux and on the rescue stick, because Windows does not send them.
+- **Erase of files and of free space** (`:disks erasefiles`, `:disks erasefree`), through the file system and without administrator rights.
+- **Start stick** (`:disks stick`): Windows (with a split of a large `install.wim`), Linux (as an image, from the files, or with a partition that keeps files), Raspberry Pi with the values of the first start.
+- **How this PC starts** (`:disks pcstart`, features 197 and 168 of stage 6): the start entries of UEFI, and new start files for a Windows. Conqueror saves the old values first.
+- **Safety review** by an agent that did not write the code: 13 faults corrected, each with a test in `disk/tests/review_stage5.rs`. The worst: a partition that lies on the backup GPT was permitted as a target, an erase
+  of the gaps did not see RAID data at the end of a disk, and a hard link that came after the plan lost its data.
+- Decision: 3 and 7 passes only when the user selects them. A list of sticks shows only USB and removable disks until "Show all disks". A Windows stick starts only with UEFI.
+- **Checked:** 576 Rust tests on Windows, the C models, captures of the sheets. The sample sheets show no real disk.
+- **Open, needs real hardware:** each erase and purge on a real disk, a real Windows or Linux ISO (no such file was on this PC), a start of a PC and of a Raspberry Pi from a stick, Secure Boot, an `install.wim` above 4 GB
+  in the real Windows Setup, the firmware calls of the start entries, and the real `bcdboot.exe`.
+- **Small, not corrected:** the Wi-Fi password and the password of a Raspberry Pi stay in the memory of the writer until it ends. A stop during a plan reads the image to its end first.
+
+## 2026-12-24, claude, Milestone 24, stage 4: partitions, the list of planned changes, care (branch `claude/disk-suite-61e1d0`)
+
+- **Partitions:** move, split, merge, another cluster size, FAT32 to NTFS and back, MBR to GPT and back, repair, type, name, marks, serial number, FAT32 on large
+  drives, a new layout for one or more disks, and the removal of all partitions. The engine of disk-manage has the patches 0040 to 0042 for the moves.
+- **A list of planned changes** runs more than one change of a disk after one confirmation and stops at the first failure.
+- **Care:** TRIM with the weekly optimization, defragmentation, write cache, folder compression, the space that Windows keeps, Dev Drive, offline and read-only,
+  a drive in a folder, noise and power, sleep time, motor stop.
+- Decision: a change of the partition values is refused on the disk of the running Windows. That disk permits only MBR to GPT. BitLocker drives do not permit
+  split, merge, cluster size and file system changes. Feature 130 (a resize of the running Windows with a restart) is refused, because it has no safe way back.
+- **Safety review** by an agent that did not write the code. Its faults have corrections and tests. Not corrected: `ext_serial` on an ext4 volume with one block group and
+  checksums can leave a wrong checksum after a loss of power. The primary copy then needs `:disks fix`.
+- **Tests:** files, disks in memory that lose power, and the fake engine. No real disk was written.
+- **Open, needs a real disk and the administrator prompt:** all of the changes above on a real disk, `mbr2gpt`, a loss of power in a move, TRIM through `Defrag.exe`, the format of a Dev Drive,
+  the write cache and the power values. `tools/test_disks.ps1` got `from_start` and did not run after that.
+- **Not on Linux:** move, split, merge, cluster size, convert, a drive in a folder (149), defragmentation, cache, compression, Dev Drive.
+
+## 2026-12-24, claude, Milestone 24, stage 3: clones, images, virtual disks (branch `claude/disk-suite-61e1d0`)
+
+- **Images** (page Images): one file of a disk or a partition (Conqueror image, VHDX, VHD, raw), also while Windows runs. View, single files, check, convert,
+  virtual disks and ISO files. Engine `disk/src/image/`.
+- **Clone, restore, compare** (`src/ui_clone.c`): a new program `ConquerorDiskWrite` (`disk/src/write/`) does all writes. Only `ConquerorAdmin.exe` starts it.
+  New sizes, a smaller NTFS on the target, up to 16 targets, new IDs (also in the start files), a check, and only the changed blocks at the next clone.
+- **Saved partition table**, four **guides**, a **log** of all disk jobs, `Turn off this PC at the end`, `Eject`.
+- **A failing disk** permits only reads, a copy and an image (rule 17).
+- **Safety review** by an agent that did not write the writer: 12 faults corrected. The worst: the map of used blocks of a volume that was not closed well was
+  trusted, an MBR restore could erase GRUB, and Windows and the table number logical partitions in different ways. Each has a test in `disk/tests/review_write.rs`.
+- **Tests:** files, disks in memory that fail or lose power, and in the Linux VM real file system tools. No real disk was written.
+- **Open, needs a real disk and the administrator prompt:** all device code of the writer (first: a clone to a USB stick with a table and to a blank one), locks,
+  shadow copies as a source, NTFS growth after a clone, a start of a cloned Windows, `chkdsk` of a smaller NTFS, attach of virtual disks, a real CD.
+- **Open, not made:** the clone of the running Windows disk still uses `ssdclone.exe`, a trial start in a virtual machine (90), drivers and network folders in the rescue
+  system (231, 233), and its entry in the start menu (232).
+
+## 2026-12-24, claude, Milestone 24, stage 2: safe transfers with a check of each file (branch `claude/disk-suite-61e1d0`)
+- Changed: `ConquerorDisk copy` (`disk/src/copy/`) copies, moves, mirrors and makes copies of camera cards, to one or more targets with one read
+  of the source. It works only through the file system. The protocol is `docs/notes/disks-copy-protocol.md`.
+- Changed: the page Copy of Disks (`src/ui_copies.c`, model `src/copy_jobs.c`), the commands `:disks copy`, `card`, `mirror`, `verify` and `copies`, and
+  "Copy with a check" in the right-click menu. `:disks mirror` and `:disks card` also take the target as their second word.
+- Changed: a move removes the source only after the check. A mirror puts the files that go into the Recycle Bin, with one Undo.
+- Changed: a safety review by an agent that did not write the code found 12 faults. All have a correction and a test (`disk/tests/copy_review.rs`).
+- Decision: Conqueror keeps each job in a folder, so a copy continues after a stop, a lost disk or a restart.
+- Checked: Windows, 98 of 98 tests. A real mirror in the app on test folders: all files are the same, only the listed files went to the Recycle Bin,
+  and Undo brought the files and the folder back. Captures of the sheets, the page and a hash check.
+- Checked: the copy tests passed on Linux in `/tmp` of the VM. The app was not built there: the root file system of the VM is read-only since a disk error.
+- Limit: on Linux, a drive that gets another device number after it was disconnected makes Continue end with "gone".
+- Open: no test with real FAT32 and exFAT sticks, a network share, ReFS, a disk that is removed or full, or a drive without a Recycle Bin. The copy
+  of files that a program uses (shadow copy) needs administrator rights and has no test.
+
+## 2026-12-23, claude, Milestone 24, stage 1: facts, health, scans, speed and reports (branch `claude/disk-suite-61e1d0`)
+- Changed: the program `ConquerorDisk` (`disk/`, Rust) reads disks and file systems and writes to no disk. `ConquerorAdmin.exe` starts it with
+  rights after a check of its SHA-256. The protocol is `docs/notes/disks-read-protocol.md`.
+- Changed: one session with rights for all reads and changes until Disks closes (`src/disks_read.c`), so Windows asks one time.
+- Changed: the Disks view has the pages Disks, Health and Tools. 19 tools, each with a command (`:disks facts`, `:disks scan` and others), copy and
+  reports as text, HTML and JSON. The history of the disks is in SQLite (migration 19). Messages about disks have a switch in Settings > Files.
+- Decision: the page Health took the place of the health sheet. Copy and Rescue get their pages when they have features.
+- Decision: the list of events shows only warnings and errors at first, because Windows writes "is healthy" for each volume at each start.
+- Fixed: a read from samples kept pointers to lines that the caller had freed. The app stopped with an access violation. The read has a copy now,
+  with a test.
+- Checked on this PC without rights: the facts, events and reports of 5 real disks, and the health of the NVMe disk.
+- Checked in the Linux VM: `disk/tests/fs_real.rs` read 566 files from images that the real tools made (NTFS, ext2, ext3, ext4, FAT12, FAT16, FAT32).
+- Open: no test with administrator rights on real disks (SMART of SATA and USB disks, self-tests, surface scan, raw speed, check). exFAT has only
+  images that the test makes. RAID controllers, Prolific USB adapters and the verify command of NVMe disks are not done.
+- Note for the owner: the system log has warnings (`disk`, event 153, "was retried") for the SanDisk Portable SSD.
+
 ## 2026-12-24, claude, The three open branches are in `master`
 - Changed: `master` has `claude/nostalgic-fermat-812b94` (Milestone 28, the seeds fixes, the orientation notes), `claude/festive-bun-f09918` (no
   build folders in the programs) and `claude/loving-wescoff-aa1030` (the five leftover items). `main` of Bare has `integrate-m28`. The conflicts

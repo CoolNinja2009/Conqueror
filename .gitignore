@@ -8,6 +8,7 @@ captures/
 *.png
 !docs/**/*.png
 !res/brand*.png
+!disk/tests/data/**/*.png
 .vs/
 .vscode/
 .deps/
@@ -16,3 +17,4 @@ agent_tasks
 remote/target/
 tools/persona/data/
 __pycache__/
+disk/target*/

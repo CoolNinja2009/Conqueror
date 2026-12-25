@@ -1560,9 +1560,9 @@ static void transfer_panel(void) {
     bool running = X.job && (bare_time() - X.started > 0.4 || X.cancelling);
     bool archives = ui_arc_panel_wanted();
     bool videos = ui_vedit_panel_wanted();   /* the exports of the video editor */
-    bool instant = ui_instant_panel_wanted(), seeds = ui_seeds_panel_wanted();
+    bool instant = ui_instant_panel_wanted(), seeds = ui_seeds_panel_wanted(), copies = ui_copies_panel_wanted();
     const char *result = X.job || R.open ? NULL : ui_xfer_detail_result();   /* the detailed view stays open after the end */
-    if (!running && !R.open && !result && !archives && !videos && !instant && !seeds) {
+    if (!running && !R.open && !result && !archives && !videos && !instant && !seeds && !copies) {
         ui_arc_panel();   /* draws nothing yet; keeps the wake for a job that shows soon */
         return;
     }
@@ -1585,6 +1585,7 @@ static void transfer_panel(void) {
         ui_arc_panel();   /* archive jobs share the panel, above a file transfer */
         ui_vedit_panel();   /* the video exports too (ui_vedit_export.c) */
         ui_seeds_panel();     /* the work for the seeds (ui_seeds.c) */
+        ui_copies_panel();    /* the copies with a check (ui_copies.c) */
         /* and the copies whose files are ready before their bytes (ui_instant.c). A card without details has about this height */
         const float small_card = 118;
         float room = bare_window_size().y;

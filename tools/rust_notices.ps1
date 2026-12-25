@@ -37,11 +37,12 @@ foreach ($p in ($meta.packages | Sort-Object name, version)) {
     [void]$sb.AppendLine("$($p.name) $($p.version): $($p.license)")
     if ($p.repository) { [void]$sb.AppendLine($p.repository) }
     [void]$sb.AppendLine(('=' * 78))
-    $files = Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Name -match '^(LICEN[CS]E|COPYING|NOTICE|UNLICENSE)' } |
+    $sources = @(Get-ChildItem -LiteralPath $dir -Directory | Get-ChildItem -File)      # a library of another project inside the crate (zstd)
+    $files = @(Get-ChildItem -LiteralPath $dir -File) + $sources | Where-Object { $_.Name -match '^(LICEN[CS]E|COPYING|NOTICE|UNLICENSE)' } |
         Sort-Object Name
     if (-not $files) { [void]$sb.AppendLine("(The crate has no license file. Its license is $($p.license).)") }
     foreach ($f in $files) {
-        [void]$sb.AppendLine("--- $($f.Name)")
+        [void]$sb.AppendLine("--- $($f.FullName.Substring($dir.Length + 1))")
         [void]$sb.AppendLine((Get-Content -LiteralPath $f.FullName -Raw).TrimEnd())
         [void]$sb.AppendLine()
     }

@@ -53,6 +53,9 @@ set(slashes
     dirsize.c=3
     doc_text.c=1
     ed/edsearch.c=1
+    copy_jobs.c=1
+    disks_doc.c=1
+    disks_hist.c=2
     elevate.c=3
     fs.c=1
     games.c=4
@@ -72,6 +75,8 @@ set(slashes
     treecache.c=2
     ui_dnd.c=2
     ui_net.c=1
+    ui_copies.c=1
+    ui_disks_tools.c=1
     ui_rules.c=3
     ui_term.c=1
     util.c=5

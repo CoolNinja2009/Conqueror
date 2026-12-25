@@ -31,6 +31,7 @@
 #include "ui_plugins.h"
 #include "portable.h"
 #include "quick.h"
+#include "rpath.h"
 #include "icons.h"
 #include "covers.h"
 #include "db.h"
@@ -50,6 +51,7 @@
 #include <string.h>
 
 static const char *const order_choices[] = { "ascending", "descending", NULL };
+static const char *const guide_choices[] = { "ssd", "failing", "full", "practice", "sale", NULL };
 static const char *const player_choices[] = { "mpv", "vlc", NULL };
 static const char *const level_choices[] = { "surface", "mid", "deep", "extreme", "all", NULL };
 static const char *const encoding_choices[] = { "utf-8", "utf-8-bom", "utf-16le", "utf-16be", "ansi", NULL };
@@ -573,6 +575,10 @@ static const CmdDef table[] = {
       "Opens the sheet that moves empty space from another partition of the same disk.", "", IC_TILES, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_CLONE, "disks", "clone", "Clone a disk",
       "Opens the sheet that copies a full disk to another disk.", "", IC_COPY, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_CLONE_PART, "disks", "clonepart", "Clone a partition",
+      "Opens the sheet that copies one partition to another place or disk.", "", IC_COPY, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_COMPARE, "disks", "compare", "Compare two disks",
+      "Reads two disks and tells if they're the same. It changes nothing.", "", IC_SEARCH, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_IMAGE, "disks", "image", "Save an image of a drive",
       "Opens the sheet that saves the content of a partition to one file.", "", 0xE74E /* Save */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_RESTORE, "disks", "restore", "Restore an image",
@@ -581,6 +587,197 @@ static const CmdDef table[] = {
       "Shows the temperature, the wear and the errors of a disk.", "", IC_INFO, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
     { UC_DISKS_CONTINUE, "disks", "continue", "Continue a disk job",
       "Opens the sheet that continues a disk job that didn't finish.", "", IC_REFRESH, 0, { { 0 } }, 0 },
+
+    /* the tools (ui_disks_tools.c): they only read */
+    { UC_DISKS_TOOLS, "disks", "tools", "Disk tools",
+      "Shows all tools for your disks.", "", IC_SETTINGS, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_FACTS, "disks", "facts", "Facts of a disk",
+      "Shows the model, the connection, the sectors and the partition of a drive.", "", IC_INFO, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_TABLE, "disks", "table", "Partition table",
+      "Shows the fields of the partition table and compares it with its copy.", "", 0xE8FD /* BulletedList */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_BOOT, "disks", "boot", "Boot sector",
+      "Shows the fields of the boot sector of a drive.", "", 0xE8FD, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_SECTORS, "disks", "sectors", "Sector viewer",
+      "Shows the bytes of a disk. It only reads.", "", 0xE943 /* Code */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_MAP, "disks", "map", "Map of a drive",
+      "Shows where the files are on a drive, and which files are in pieces.", "", 0xE80A /* GridView */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_SECTOR, "disks", "sector", "What is in a sector",
+      "Finds the file that uses a sector.", "", IC_SEARCH, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_WHERE, "disks", "where", "Where is a file",
+      "Shows the sectors of a file.", "", IC_SEARCH, 0, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_DISKS_POOLS, "disks", "pools", "Pools and encryption",
+      "Shows the partitions that belong to a pool, a RAID or a dynamic disk, or that are encrypted.", "", IC_TILES, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_STARTS, "disks", "starts", "Check if a disk starts a PC",
+      "Looks for the start files of new (UEFI) and old (BIOS) PCs on a disk or a stick.", "", IC_PLAY, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_PCSTART, "disks", "pcstart", "How this PC starts",
+      "Shows and changes the start entries of the PC (UEFI), and makes new start files for Windows.", "", IC_PLAY, 0, { { 0 } }, 0 },
+    { UC_DISKS_NETBOOT, "disks", "netboot", "Start PCs over the network",
+      "Starts PCs on your network with the rescue system, and gives them a disk image.", "", IC_PLAY, 0, { { 0 } }, 0 },
+#if !defined(_WIN32) || defined(CONQUEROR_DEV_TOOLS)       /* only Linux has it. A build with sample data shows it for captures */
+    { UC_DISKS_VOLUMES, "disks", "volumes", "RAID and volumes",
+      "Shows and changes RAID, volume groups (LVM), Btrfs and ZFS drives, and drives in a folder.", "", IC_TILES, 0, { { 0 } }, 0 },
+#endif
+#ifdef _WIN32
+    { UC_DISKS_RESCUEMENU, "disks", "rescuemenu", "Rescue system on this PC",
+      "Puts the rescue system of a rescue stick into the start menu of this PC, or removes it.", "", IC_PLAY, 0, { { 0 } }, 0 },
+#endif
+    { UC_DISKS_NEWPC, "disks", "newpc", "Windows for a new PC",
+      "Prepares a restored or cloned Windows for a PC with other hardware: its standard disk drivers start, and drivers from a folder come in.", "", IC_DRIVE, 0, { { 0 } }, 0 },
+    { UC_DISKS_PROGRAMS, "disks", "programs", "Programs that use a disk",
+      "Lists the programs with open files on a disk.", "", 0xE71D /* AllApps */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_LARGEST, "disks", "largest", "Largest files of a drive",
+      "Opens Tree for a drive.", "", IC_TILES, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_CLEAN, "disks", "clean", "Clean a drive",
+      "Looks for files on a drive that you can remove.", "", 0xEA99, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_SCAN, "disks", "scan", "Surface scan",
+      "Reads each block of a disk and shows the slow and bad ones.", "", 0xE9D9 /* Diagnostic */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_SPEED, "disks", "speed", "Speed test",
+      "Measures how fast a disk reads and writes.", "", 0xEC4A /* SpeedHigh */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_VALUES, "disks", "values", "All health values",
+      "Shows each value that the disk counts, with its limit.", "", 0xEB51 /* Heart */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_SELFTEST, "disks", "selftest", "Self-test of a disk",
+      "Lets the disk test itself.", "", 0xE9D9, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_CHECK, "disks", "check", "Check a file system",
+      "Looks for errors in the file system of a drive and changes nothing.", "", IC_CHECK, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_EVENTS, "disks", "events", "System events of a disk",
+      "Shows what the system log says about a disk.", "", IC_HISTORY, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_REPORT, "disks", "report", "Report of all disks",
+      "Makes a report of your disks as text, HTML or JSON.", "", 0xE8A5 /* Document */, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_HISTORY, "disks", "history", "Changes of the partitions",
+      "Shows when the partitions of a disk changed, and saves the layout.", "", IC_HISTORY, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_LOG, "disks", "log", "Log of disk jobs",
+      "Shows each change that Conqueror made to a disk, with its steps and its end.", "", IC_HISTORY, 0, { { 0 } }, 0 },
+    { UC_DISKS_PLANNED, "disks", "planned", "Planned disk changes",
+      "Shows the changes that wait in the list of a disk, with the disk after each of them. It starts none.", "", IC_LIST, 0, { { 0 } }, 0 },
+    { UC_DISKS_TRIM, "disks", "trim", "TRIM for an SSD",
+      "Tells an SSD which space is free, so it stays fast.", "", 0xE945, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_STATE, "disks", "state", "State of a disk",
+      
+#ifdef _WIN32
+      "Takes a disk offline or makes it read-only, and back."
+#else
+      "Makes a disk read-only, and back."
+#endif
+     , "", IC_LOCK, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_FOLDER, "disks", "folder", "Show a drive in a folder",
+      "Shows a drive in an empty folder on another drive.", "", IC_FOLDER, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_LEVELS, "disks", "levels", "Noise and power of a disk",
+      "Changes the levels of noise and power of a hard disk.", "", 0xE767, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_PARK, "disks", "sleep", "Stop the motor of a disk",
+      "Stops the motor of a hard disk until an app needs it.", "", 0xE708, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_DEFRAG, "disks", "defrag", "Defragment a hard disk",
+      "Puts the pieces of each file of a hard disk together.", "", 0xE9F5, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_CACHE, "disks", "cache", "Write cache of a disk",
+      "Turns the write cache of a disk on or off.", "", 0xE8B7, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_COMPRESS, "disks", "compress", "Compress a folder",
+      "Makes the files of an app or a game smaller on the drive.", "", 0xE73F, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_KEEPS, "disks", "keeps", "Space that Windows keeps",
+      "Shows the space of hibernation, the page file and the restore points.", "", 0xEDA2, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_DEVDRIVE, "disks", "devdrive", "Dev Drive",
+      "Formats a partition as a drive for code and builds.", "", 0xE943, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_FILES, "disks", "files", "Files of a partition",
+      "Shows and copies the files of a partition that has no drive letter, also from Linux and Mac.", "", IC_FOLDER, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+#ifdef _WIN32
+    { UC_DISKS_BITLOCKER, "disks", "bitlocker", "BitLocker",
+      "Unlocks or locks a drive, turns BitLocker on or off, and shows the recovery key.",
+#else
+    { UC_DISKS_BITLOCKER, "disks", "encrypt", "Encryption",
+      "Unlocks or locks an encrypted drive, and changes its password.",
+#endif
+      "", IC_LOCK, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_VALUES_EDIT, "disks", "part", "Partition values",
+      "Changes the type, the name and the marks of a partition, or hides it.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_LOGICAL, "disks", "logical", "Primary or logical partition",
+      "Changes a primary partition of an MBR disk to a logical one, or back. The files stay.", "", IC_TILES, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_SERIAL, "disks", "serial", "Serial number of a drive",
+      "Gives a drive a new serial number. Its files don't change.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_FAT32, "disks", "fat32", "Format with FAT32",
+      "Formats a drive with FAT32, also when it is larger than 32 GB.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_CLEAR, "disks", "clear", "Remove all partitions",
+      "Removes all partitions of one or more disks.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_LAYOUT, "disks", "layout", "New layout for disks",
+      "Makes the same new partitions on one or more disks.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_ERASE, "disks", "erase", "Erase a disk\xE2\x80\xA6",
+      "Overwrites a disk, a partition or free space, and checks it.", "", IC_DELETE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_WIPE_FILES, "disks", "erasefiles", "Erase files\xE2\x80\xA6",
+      "Overwrites the data of files and folders and deletes them, so that nobody can recover them.", "", IC_DELETE, 0, { { "items", CMD_ARG_PATH, true, true, NULL } }, 1 },
+    { UC_DISKS_WIPE_SPACE, "disks", "erasefree", "Erase free space\xE2\x80\xA6",
+      "Overwrites the free space of a drive, so that nobody can recover deleted files.", "", IC_DELETE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_STICK, "disks", "stick", "Start stick\xE2\x80\xA6",
+      "Makes a stick that starts a PC from an ISO file or an image.", "", IC_DRIVE, 0, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_DISKS_STICKS, "disks", "multistick", "Stick with several systems\xE2\x80\xA6",
+      "Makes a stick that starts more than one system, from ISO files, with a menu.", "", IC_DRIVE, 0, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+#ifdef _WIN32
+    { UC_DISKS_USB_WINDOWS, "disks", "winusb", "Windows on a USB disk\xE2\x80\xA6",
+      "Puts Windows on a USB disk that starts on each PC, from an ISO file.", "", IC_DRIVE, 0, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+#endif
+    { UC_DISKS_RECOVER, "disks", "recover", "Recover files\xE2\x80\xA6",
+      "Looks for deleted and lost files on a disk and copies them to another one.", "", IC_SEARCH, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_RESCUE, "disks", "rescue", "Rescue a damaged disk\xE2\x80\xA6",
+      "Copies all that a damaged disk can still read into an image.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_FIX, "disks", "fix", "Repair damage\xE2\x80\xA6",
+      "Repairs a partition table, a boot sector or a file table from the copy on the same disk, and takes a repair back.", "", 0xE90F, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_BASIC, "disks", "basic", "Dynamic disk to basic disk",
+      "Makes a dynamic disk of Windows a basic disk. The files on its volumes stay.", "", IC_REFRESH, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_SPACES, "disks", "spaces", "Storage pools",
+      "Joins disks into a pool of Windows Storage Spaces, and takes care of its disks and spaces.", "", IC_TILES, 0, { { 0 } }, 0 },
+    { UC_DISKS_ISCSI, "disks", "iscsi", "Network disks (iSCSI)",
+      "Connects a disk of a server or a NAS in the network, and disconnects it.", "", IC_LINK, 0, { { 0 } }, 0 },
+    { UC_DISKS_MOVE, "disks", "move", "Move a partition",
+      "Moves a partition to the free space next to it.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_SPLIT, "disks", "split", "Split a partition",
+      "Moves folders to a new partition on the same disk.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_MERGE, "disks", "merge", "Merge two partitions",
+      "Joins a partition with the next one and keeps the files.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_REPAIR, "disks", "repair", "Repair a drive",
+      "Corrects errors in the file system of a drive.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_CLUSTER, "disks", "cluster", "Cluster size of a drive",
+      "Changes the cluster size and keeps the files.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_CONVERT_FS, "disks", "convertfs", "Change the file system",
+      "Changes FAT32 to NTFS, or NTFS to FAT32, and keeps the files.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_CONVERT, "disks", "convert", "Change GPT or MBR",
+      "Changes the partition table of a disk and keeps the files.", "", IC_DRIVE, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_DISKS_GUIDE, "disks", "guide", "Guide for a disk",
+      "Shows the steps to move to a new SSD, to save a failing disk, to make space, to practice or to sell the PC.", "", IC_INFO, 0, { { "guide", CMD_ARG_CHOICE, false, false, guide_choices } }, 1 },
+
+    /* images and virtual disks (ui_images.c) */
+    { UC_DISKS_IMAGES, "disks", "images", "Images and virtual disks",
+      "Shows the images of disks, the virtual disks and the ISO files that you used.", "", 0xE7B8, 0, { { 0 } }, 0 },
+    { UC_DISKS_IMAGE_OPEN, "disks", "open", "Open an image\xE2\x80\xA6",
+      "Shows what an image, a virtual disk or an ISO file has, and copies single files from it.", "", IC_OPEN, 0, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_DISKS_VDISK, "disks", "virtual", "New virtual disk\xE2\x80\xA6",
+      "Makes an empty VHDX or VHD file for a virtual PC or for Windows.", "", IC_DRIVE, 0, { { 0 } }, 0 },
+    { UC_DISKS_ISO, "disks", "iso", "New ISO file\xE2\x80\xA6",
+      "Makes an ISO file from a folder, or from a CD or DVD.", "", IC_FOLDER, 0, { { "folder", CMD_ARG_PATH, true, false, NULL } }, 1 },
+
+    /* backup jobs (ui_disks_tasks.c) */
+    { UC_DISKS_BACKUPS, "disks", "backups", "Backups",
+      "Shows the backup jobs of your files and disks, and gives back files from a backup.", "", 0xE823, 0, { { 0 } }, 0 },
+    { UC_DISKS_RUN, "disks", "run", "Start a backup job",
+      "Starts a backup job by its name, for example from a rule.", "", 0xE768, CMD_IN_RULES | CMD_NO_PALETTE, { { "name", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+
+    { UC_DISKS_SHUTDOWN, "disks", "shutdown", "Back up, then turn off",
+      "Runs the backups that are due before the PC turns off, then turns it off after a countdown. Or restart, or signout.", "", 0xE7E8, 0, { { "how", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+
+    { UC_DISKS_TRIAL, "disks", "trial", "Start a copy in a virtual PC\xE2\x80\xA6",
+      "Tries if a copied disk starts, in a virtual PC of VirtualBox. It only reads the disk.", "", 0xE7F4, 0, { { "drive", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+
+    { UC_DISKS_REMOTE_IMAGE, "disks", "remoteimage", "Images on a remote location\xE2\x80\xA6",
+      "Copies an image to a server or another remote location, or gets one from there. Enter get to get one.", "", 0xE753, 0, { { "what", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+
+    /* copies with a check of each file (ui_copies.c) */
+    { UC_DISKS_COPIES, "disks", "copies", "Copies with a check",
+      "Shows the copies that run, that wait and that are finished.", "", IC_COPY, 0, { { 0 } }, 0 },
+    { UC_DISKS_COPY, "disks", "copy", "Copy with a check\xE2\x80\xA6",
+      "Copies files and folders, then reads each copy again and compares it with the original.", "", IC_COPY, 0, { { "items", CMD_ARG_PATH, true, true, NULL } }, 1 },
+    { UC_DISKS_CARD, "disks", "card", "Copy a camera card\xE2\x80\xA6",
+      "Copies photos and videos into a folder for each date, with a check of each file.", "", 0xE722 /* Camera */, 0, { FOLDER_OPT("folder"), FOLDER_OPT("to") }, 2 },
+    { UC_DISKS_MIRROR, "disks", "mirror", "Mirror a folder\xE2\x80\xA6",
+      "Makes a folder on another drive the same as this one. You see each file that goes first.", "", IC_REFRESH, 0, { FOLDER_OPT("folder"), FOLDER_OPT("to") }, 2 },
+    { UC_DISKS_VERIFY, "disks", "verify", "Check with a hash file\xE2\x80\xA6",
+      "Compares files with the hashes that were saved for them.", "", IC_CHECK, 0, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_DISKS_HASHES, "disks", "hashes", "Make a hash file\xE2\x80\xA6",
+      "Saves the hash of each file in a folder, so you can check the files later.", "", 0xE8A5, 0, { FOLDER_OPT("folder") }, 1 },
 
     /* tags, labels, the folder filter and smart folders (ui_tags.c) */
     { UC_TAG, "tag", NULL, "Add tags",
@@ -828,7 +1025,8 @@ bool ui_cmd_here(int id) {
     return true;
 #else
     return id != UC_MORE && id != UC_PROMPT && id != UC_SHARE && id != UC_VERSIONS && id != UC_KEEP && id != UC_FREE &&
-           id != UC_PLAYER_VLC;
+           id != UC_PLAYER_VLC && id != UC_DISKS_MOVE && id != UC_DISKS_SPLIT && id != UC_DISKS_MERGE && id != UC_DISKS_CLUSTER && id != UC_DISKS_CONVERT_FS &&
+           id != UC_DISKS_CONVERT && id != UC_DISKS_SPACES && id != UC_DISKS_BASIC && id != UC_DISKS_FOLDER && id != UC_DISKS_DEFRAG && id != UC_DISKS_CACHE && id != UC_DISKS_COMPRESS && id != UC_DISKS_KEEPS && id != UC_DISKS_DEVDRIVE && id != UC_DISKS_NETBOOT;
 #endif
 }
 
@@ -1159,8 +1357,11 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         else snprintf(tag, sizeof tag, "%lc:", folder[0]);
         const char *copy = ui_instant_uses_drive(folder);
         if (copy) { app_toast("%s is still needed to copy %s. Wait until the copy finishes.", tag, copy); ok = false; break; }
+        copy = ui_copies_use_drive(folder);
+        if (copy) { app_toast("The copy of %s still uses %s. Wait until it finishes, or stop it.", copy, tag); ok = false; break; }
         if (ui_disks_busy()) { app_toast("A disk job is running. Wait until it finishes."); ok = false; break; }
         ui_seeds_let_go(one, 1);   /* the helper of the seeds can hold their sources open */
+        ui_backup_let_go(folder);
         if (plat_shell_menu_verb("eject", NULL, one, 1)) app_toast("Ejected %s. It's safe to remove.", tag);
         else { app_toast("Couldn't eject %s. Close the files that are open on it, then try again.", tag); ok = false; }
         shell_refresh_drives();
@@ -1257,12 +1458,72 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         break;
     }
     case UC_DISKS: case UC_DISKS_FORMAT: case UC_DISKS_RENAME: case UC_DISKS_LETTER: case UC_DISKS_NEW: case UC_DISKS_DELETE: case UC_DISKS_RESIZE:
-    case UC_DISKS_SETUP: case UC_DISKS_SPACE: case UC_DISKS_CLONE: case UC_DISKS_IMAGE: case UC_DISKS_RESTORE: case UC_DISKS_HEALTH:
-    case UC_DISKS_CONTINUE: {
+    case UC_DISKS_SETUP: case UC_DISKS_SPACE: case UC_DISKS_CLONE: case UC_DISKS_CLONE_PART: case UC_DISKS_COMPARE: case UC_DISKS_IMAGE: case UC_DISKS_RESTORE: case UC_DISKS_HEALTH:
+    case UC_DISKS_CONTINUE: case UC_DISKS_TOOLS: case UC_DISKS_FACTS: case UC_DISKS_TABLE: case UC_DISKS_BOOT: case UC_DISKS_SECTORS: case UC_DISKS_MAP:
+    case UC_DISKS_SECTOR: case UC_DISKS_NEWPC: case UC_DISKS_RESCUEMENU: case UC_DISKS_VOLUMES: case UC_DISKS_STARTS: case UC_DISKS_PCSTART: case UC_DISKS_NETBOOT: case UC_DISKS_POOLS: case UC_DISKS_PROGRAMS: case UC_DISKS_LARGEST: case UC_DISKS_CLEAN: case UC_DISKS_SCAN: case UC_DISKS_SPEED:
+    case UC_DISKS_VALUES: case UC_DISKS_SELFTEST: case UC_DISKS_CHECK: case UC_DISKS_EVENTS: case UC_DISKS_REPORT: case UC_DISKS_HISTORY: case UC_DISKS_LOG: case UC_DISKS_PLANNED:
+    case UC_DISKS_TRIM: case UC_DISKS_STATE: case UC_DISKS_FOLDER: case UC_DISKS_LEVELS: case UC_DISKS_PARK: case UC_DISKS_DEFRAG: case UC_DISKS_CACHE: case UC_DISKS_COMPRESS: case UC_DISKS_KEEPS: case UC_DISKS_DEVDRIVE: case UC_DISKS_BITLOCKER: case UC_DISKS_FILES: case UC_DISKS_VALUES_EDIT: case UC_DISKS_SERIAL: case UC_DISKS_LOGICAL: case UC_DISKS_FAT32:
+    case UC_DISKS_WIPE_SPACE: case UC_DISKS_BASIC: case UC_DISKS_SPACES: case UC_DISKS_ISCSI: case UC_DISKS_RECOVER: case UC_DISKS_RESCUE: case UC_DISKS_FIX: case UC_DISKS_ERASE: case UC_DISKS_CLEAR: case UC_DISKS_LAYOUT: case UC_DISKS_MOVE: case UC_DISKS_SPLIT: case UC_DISKS_MERGE: case UC_DISKS_REPAIR: case UC_DISKS_CLUSTER: case UC_DISKS_CONVERT_FS: case UC_DISKS_CONVERT: case UC_DISKS_COPIES: case UC_DISKS_IMAGES: case UC_DISKS_BACKUPS: case UC_DISKS_TRIAL: {
         char drive[ADDR_MAX * 3] = "";
         if (paths && n == 1) u8_from_w(drive, sizeof drive, paths[0], -1);
         else if (argc > 0) snprintf(drive, sizeof drive, "%s", argv[0]);
         ok = ui_disks_run((int)id, t, drive[0] ? drive : NULL);
+        break;
+    }
+    case UC_DISKS_RUN: ok = argc > 0 && ui_backup_run(argv[0]); break;
+    case UC_DISKS_REMOTE_IMAGE: ok = ui_disks_remote(t, argc > 0 ? argv[0] : NULL); break;
+    case UC_DISKS_SHUTDOWN: ok = ui_backup_shutdown(argc > 0 ? argv[0] : NULL); break;
+    case UC_DISKS_GUIDE: ok = argc > 0 && ui_disks_guide(t, argv[0]); break;
+    case UC_DISKS_COPY: case UC_DISKS_CARD: case UC_DISKS_MIRROR: {
+        const wchar_t *one[1] = { folder };
+        bool view = ui_disks_shown() && !(paths && n) && !argc;      /* a button of the view: the files behind it do not count */
+        memset(&it, 0, sizeof it);
+        if (view) { }
+        else if (id == UC_DISKS_COPY) items_get(&it, t, paths, n, argv, argc, 0);
+        else if ((id == UC_DISKS_MIRROR || (paths && n) || argc) && one_folder(t, paths, n, argv, argc, folder)) { it.list = one; it.n = 1; }
+        if (it.n && rpath_is_remote(it.list[0])) { app_toast("Copy these files to this PC first."); ok = false; }
+        else {
+            static wchar_t to[ADDR_MAX];
+            bool target = id != UC_DISKS_COPY && !(paths && n) && argc > 1 && full_path(t, argv[1], to, ADDR_MAX);
+            ui_copy_new((int)id, it.list, it.n, target ? to : NULL);
+        }
+        if (it.list != one) items_free(&it);
+        break;
+    }
+    case UC_DISKS_WIPE_FILES:
+        memset(&it, 0, sizeof it);
+        if (!ui_disks_shown() || (paths && n) || argc) items_get(&it, t, paths, n, argv, argc, 0);      /* the files behind the view do not count */
+        if (it.n && rpath_is_remote(it.list[0])) { app_toast("Conqueror can erase only files on a drive of this PC."); ok = false; }
+        else ok = ui_disks_wipe_files(it.list, it.n);
+        items_free(&it);
+        break;
+    case UC_DISKS_VDISK: ui_image_cmd(id, NULL); break;
+    case UC_DISKS_STICK: case UC_DISKS_STICKS: case UC_DISKS_USB_WINDOWS: {
+        wchar_t wf[ADDR_MAX];
+        bool some = ((paths && n) || argc > 0) && one_folder(t, paths, n, argv, argc, wf);
+        if (some && rpath_is_remote(wf)) { app_toast("Copy these files to this PC first."); ok = false; break; }
+        ok = ui_disks_stick(id, t, some ? wf : NULL);
+        break;
+    }
+    case UC_DISKS_IMAGE_OPEN: case UC_DISKS_ISO: {
+        wchar_t wf[ADDR_MAX];
+        bool some = ((paths && n) || argc > 0) && one_folder(t, paths, n, argv, argc, wf);
+        if (some && rpath_is_remote(wf)) { app_toast("Copy these files to this PC first."); ok = false; break; }
+        ui_image_cmd(id, some ? wf : NULL);
+        break;
+    }
+    case UC_DISKS_VERIFY: case UC_DISKS_HASHES: {
+        wchar_t wf[ADDR_MAX];
+        bool some = (paths && n) || argc > 0 || (id == UC_DISKS_HASHES && !ui_disks_shown());
+        if (some && !one_folder(t, paths, n, argv, argc, wf)) some = false;
+        if (some && rpath_is_remote(wf)) { app_toast("Copy these files to this PC first."); ok = false; break; }
+        ok = ui_copy_hashes(id == UC_DISKS_HASHES, some ? wf : NULL);
+        break;
+    }
+    case UC_DISKS_WHERE: {
+        wchar_t wf[ADDR_MAX];
+        if (argc > 0 && !full_path(t, argv[0], wf, ADDR_MAX)) { app_toast("Enter the full path of a file."); ok = false; break; }
+        ok = ui_disks_where(t, argc > 0 ? wf : paths && n == 1 ? paths[0] : NULL);
         break;
     }
     case UC_CLEAN_SAFE: {   /* `:clean safe [folder]`: a scan, then a clean of the safe items, in the background */

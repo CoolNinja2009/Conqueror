@@ -8,6 +8,8 @@
 #include "disks_lx.h"
 #include "disks.h"
 #include "json.h"
+#include "disks_doc.h"
+#include "plat/plat_crypt.h"
 #include "test.h"
 
 #include <dlfcn.h>
@@ -32,7 +34,8 @@ typedef struct FPart {
     char type[40], uuid[40], name[40], id[24], usage[16], fsid[40], label[64], mount[80];
     uint64_t fs_size;
     bool box, inside, luks, open, conf;        /* box: the extended partition, inside: a logical one; open: LUKS with its text open */
-    char in_id[24], in_usage[16], in_fsid[40]; /* the open text of LUKS */
+    char in_id[24], in_usage[16], in_fsid[40], in_label[64];     /* the open text of LUKS */
+    char pass[64];                             /* of an encrypted partition */
 } FPart;
 typedef struct FDisk {
     char name[16], style[8], guid[40], serial[40], model[40], bus[8], file[80];
@@ -60,6 +63,8 @@ static bool F_fs_lies;                         /* Filesystem.Resize says yes and
 static bool F_slow_erase;                      /* a format with "erase" waits for a Cancel */
 static bool F_repair_says_no;
 static void (*F_after)(const char *method);    /* runs after a call, with the lock */
+static char F_given[64];                       /* the password of the last format with encryption */
+#define RIGHT "open sesame"
 
 static char root[300];                         /* the folder of /sys, /proc, /run */
 
@@ -190,12 +195,18 @@ static FPart *add_part(FDisk *d, int num, uint64_t start, uint64_t len, const ch
     snprintf(p->type, sizeof p->type, "%s", type);
     if (!strcmp(d->style, "gpt")) snprintf(p->uuid, sizeof p->uuid, "bbbbbbbb-0000-0000-%04x-0000%04x%04x", (unsigned)d->major, (unsigned)d->minor, (unsigned)num);
     snprintf(p->id, sizeof p->id, "%s", id);
-    snprintf(p->usage, sizeof p->usage, "%s", !id[0] ? "" : !strcmp(id, "swap") ? "other" : strstr(id, "member") ? "raid" : !strcmp(id, "crypto_LUKS") ? "crypto" : "filesystem");
+    snprintf(p->usage, sizeof p->usage, "%s", !id[0] ? "" : !strcmp(id, "swap") ? "other" : strstr(id, "member") ? "raid" : !strcmp(id, "crypto_LUKS") || !strcmp(id, "BitLocker") ? "crypto" : "filesystem");
     if (id[0]) snprintf(p->fsid, sizeof p->fsid, "fs-%d-%d-%d", d->major, d->minor, num);
     snprintf(p->label, sizeof p->label, "%s", label);
     snprintf(p->mount, sizeof p->mount, "%s", mount);
     p->fs_size = !strncmp(id, "ext", 3) || !strcmp(id, "xfs") ? len : 0;
-    p->luks = !strcmp(id, "crypto_LUKS");
+    p->luks = !strcmp(id, "crypto_LUKS") || !strcmp(id, "BitLocker");
+    if (p->luks) {
+        snprintf(p->pass, sizeof p->pass, "%s", RIGHT);
+        snprintf(p->in_id, sizeof p->in_id, "%s", !strcmp(id, "BitLocker") ? "ntfs" : "ext4");
+        snprintf(p->in_usage, sizeof p->in_usage, "filesystem");
+        snprintf(p->in_fsid, sizeof p->in_fsid, "inner-%d-%d-%d", d->major, d->minor, num);
+    }
     return p;
 }
 #define G (1024ull * MIB)
@@ -207,6 +218,7 @@ static void fresh(void) {
     F_log[0] = F_error[0] = F_error_method[0] = 0;
     F_writes = 0;
     F_fs_lies = F_slow_erase = F_repair_says_no = false;
+    F_given[0] = 0;
     F_after = NULL;
     F_mounts = F_swaps = NULL;
     FDisk *d = add_disk("sda", 8, 0, 100 * G, "gpt", "SYS0001", "ata");
@@ -439,7 +451,14 @@ static void managed(LxMsg *reply) {
             t_b(&p, "IsContainer", q->box);
             t_b(&p, "IsContained", q->inside);
             face_close(&obj, &f, &p);
-            if (q->luks) { face_open(&obj, "Encrypted", &f, &p); t_s(&p, "HintEncryptionType", "luks2"); face_close(&obj, &f, &p); }
+            if (q->luks) {
+                char clear[120] = "/";
+                if (q->open) snprintf(clear, sizeof clear, BD "dm_2d%d", i * 10 + k);
+                face_open(&obj, "Encrypted", &f, &p);
+                t_s(&p, "HintEncryptionType", "luks2");
+                t_o(&p, "CleartextDevice", clear);
+                face_close(&obj, &f, &p);
+            }
             else if (!strcmp(q->usage, "filesystem")) fs_face(&obj, q->mount, q->fs_size);
             obj_close(&all, &e, &obj);
             if (q->open) {
@@ -447,7 +466,7 @@ static void managed(LxMsg *reply) {
                 snprintf(dm, sizeof dm, "dm-%d", i * 10 + k);
                 snprintf(clear, sizeof clear, BD "dm_2d%d", i * 10 + k);
                 obj_open(&all, clear, &e, &obj);
-                block_face(&obj, dm, 253, i * 10 + k, q->len - 16 * MIB, "/", q->in_id, q->in_usage, q->in_fsid, "", path, false, false);
+                block_face(&obj, dm, 253, i * 10 + k, q->len - 16 * MIB, "/", q->in_id, q->in_usage, q->in_fsid, q->in_label, path, false, false);
                 fs_face(&obj, q->mount, 0);
                 obj_close(&all, &e, &obj);
             }
@@ -503,7 +522,7 @@ static void signal_job(const char *path, double progress, bool add) {
 static void set_fs(FDisk *d, FPart *p, const char *fs, const char *label) {
     static int made;
     snprintf(p ? p->id : d->id, 24, "%s", fs);
-    snprintf(p ? p->usage : d->usage, 16, "%s", fs[0] ? "filesystem" : "");
+    snprintf(p ? p->usage : d->usage, 16, "%s", !strcmp(fs, "swap") ? "other" : fs[0] ? "filesystem" : "");
     snprintf(p ? p->fsid : d->fsid, 40, "made-%d", ++made);
     if (!p) return;
     snprintf(p->label, sizeof p->label, "%s", label);
@@ -520,17 +539,17 @@ static void answer(LxMsg *m) {
     const char *path = lx_dbus.message_get_path(m), *method = lx_dbus.message_get_member(m), *iface = lx_dbus.message_get_interface(m);
     LxVal *a = lx_val_read(m);
     LxMsg *r = NULL;
-    const char *error = NULL;
+    const char *error = NULL, *error_text = "The fake says no.";
     LxIter it, st;
     FPart *p;
     if (!iface) iface = UD_NAME ".none";
     pthread_mutex_lock(&F_lock);
     FDisk *d = of_path(path, &p);
-    bool asks = asks_only(method);
+    bool asks = asks_only(method), secret = !strcmp(method, "Unlock") || !strcmp(method, "ChangePassphrase");
     if (!asks) {
         const char *leaf = strrchr(path, '/') + 1;
         F_writes++;
-        snprintf(F_log + strlen(F_log), sizeof F_log - strlen(F_log), "%s.%s %s %s %llu\n", strrchr(iface, '.') + 1, method, leaf, lx_at(a, 0) && lx_at(a, 0)->type == 's' ? lx_at(a, 0)->s : "",
+        snprintf(F_log + strlen(F_log), sizeof F_log - strlen(F_log), "%s.%s %s %s %llu\n", strrchr(iface, '.') + 1, method, leaf, !secret && lx_at(a, 0) && lx_at(a, 0)->type == 's' ? lx_at(a, 0)->s : "",
                  (unsigned long long)(lx_at(a, 0) && lx_at(a, 0)->type == 'n' ? lx_at(a, 0)->u : 0));
     }
     if (F_error[0] && !strcmp(F_error_method, method)) error = F_error;
@@ -575,7 +594,25 @@ static void answer(LxMsg *m) {
     else if (!d) error = "org.freedesktop.DBus.Error.UnknownObject";
     else if (!strcmp(method, "Unmount")) { char *mt = p ? p->mount : d->mount; if (mt[0]) mt[0] = 0; else error = UD_NAME ".Error.NotMounted"; }
     else if (!strcmp(method, "Lock")) p->open = false;
-    else if (!strcmp(method, "Mount")) {
+    else if (!strcmp(method, "Unlock")) {
+        if (strcmp(lx_at(a, 0)->s, p->pass)) {
+            error = UD_NAME ".Error.Failed";
+            error_text = "Error unlocking: Failed to activate device: Incorrect passphrase.";
+        } else {
+            char full[120];
+            const char *q = full;
+            p->open = true;
+            snprintf(full, sizeof full, BD "dm_2d%d", (int)(d - F) * 10 + (int)(p - d->p));
+            r = lx_dbus.message_new_method_return(m);
+            lx_dbus.message_iter_init_append(r, &it);
+            lx_dbus.message_iter_append_basic(&it, 'o', &q);
+        }
+    } else if (!strcmp(method, "ChangePassphrase")) {
+        if (strcmp(lx_at(a, 0)->s, p->pass)) {
+            error = UD_NAME ".Error.Failed";
+            error_text = "Error changing passphrase: Failed to change the passphrase: No keyslot with given passphrase found.";
+        } else snprintf(p->pass, sizeof p->pass, "%s", lx_at(a, 1)->s);
+    } else if (!strcmp(method, "Mount")) {
         char *mt = p ? p->mount : d->mount;
         const char *q = mt;
         snprintf(mt, 80, "/run/media/me/%s", p && p->label[0] ? p->label : "disk");
@@ -603,6 +640,21 @@ static void answer(LxMsg *m) {
             d->n = 0;
             d->id[0] = d->usage[0] = d->fsid[0] = d->guid[0] = 0;
             if (type[0] == 'g') snprintf(d->guid, sizeof d->guid, "cccccccc-0000-0000-0000-%012d", F_writes);
+        } else if (p && lx_get(o, "encrypt.passphrase")) {
+            char label[64];
+            snprintf(label, sizeof label, "%s", lx_text(o, "label"));
+            snprintf(F_given, sizeof F_given, "%s", lx_text(o, "encrypt.passphrase"));
+            if (strcmp(lx_text(o, "encrypt.type"), "luks2")) error = UD_NAME ".Error.Failed";
+            else {
+                set_fs(d, p, "crypto_LUKS", "");
+                snprintf(p->usage, sizeof p->usage, "crypto");
+                p->luks = p->open = true;
+                snprintf(p->pass, sizeof p->pass, "%s", F_given);
+                snprintf(p->in_id, sizeof p->in_id, "%s", type);
+                snprintf(p->in_usage, sizeof p->in_usage, "filesystem");
+                snprintf(p->in_fsid, sizeof p->in_fsid, "new-inner-%d", F_writes);
+                snprintf(p->in_label, sizeof p->in_label, "%s", label);
+            }
         } else set_fs(d, p, type, lx_text(o, "label"));
     } else if (!strncmp(method, "CreatePartition", 15)) {
         uint64_t start = lx_at(a, 0)->u, len = lx_at(a, 1)->u;
@@ -631,7 +683,7 @@ static void answer(LxMsg *m) {
     else if (strcmp(method, "Rescan")) error = "org.freedesktop.DBus.Error.UnknownMethod";
     if (!asks && F_after) F_after(method);
     if (!asks) write_sys();
-    if (error) r = lx_dbus.message_new_error(m, error, "The fake says no.");
+    if (error) r = lx_dbus.message_new_error(m, error, error_text);
     else if (!r) r = lx_dbus.message_new_method_return(m);
     lx_dbus.connection_send(S_bus, r, NULL);
     lx_dbus.message_unref(r);
@@ -663,7 +715,7 @@ static bool talk_open(Talk *t) {
     if (!t->s || plat_disks_receive(t->s, b, sizeof b, 5000) != 1) return false;
     JsonNode *j = json_parse(b, strlen(b));
     const JsonNode *ops = json_get(j, "ops");
-    bool ok = !strcmp(text_of(j, "event"), "ready") && json_get_num(j, "v", 0) == 1 && !json_get(j, "id") && ops && ops->type == JSON_ARRAY && ops->count == 10;
+    bool ok = !strcmp(text_of(j, "event"), "ready") && json_get_num(j, "v", 0) == 1 && !json_get(j, "id") && ops && ops->type == JSON_ARRAY && ops->count == 11;
     json_free(j);
     return ok;
 }
@@ -941,8 +993,11 @@ TEST(protocol_errors) {
         CHECK_STR(code(&t), "protocol");
     }
     CHECK(!plat_disks_send(t.s, "two\nlines"));
-    static const char *const NO[] = { "{\"v\":1,\"id\":90,\"req\":\"plan\",\"op\":\"allocate\"}", "{\"v\":1,\"id\":90,\"req\":\"plan\",\"op\":\"resume\"}", "{\"v\":1,\"id\":90,\"req\":\"resume\",\"plan\":1}" };
-    for (int i = 0; i < 3; i++) {
+    static const char *const NO[] = { "{\"v\":1,\"id\":90,\"req\":\"plan\",\"op\":\"allocate\"}", "{\"v\":1,\"id\":90,\"req\":\"plan\",\"op\":\"resume\"}", "{\"v\":1,\"id\":90,\"req\":\"resume\",\"plan\":1}",
+#define NEW_OP(op) "{\"v\":1,\"id\":90,\"req\":\"plan\",\"op\":\"" op "\"}"
+        NEW_OP("move"), NEW_OP("split"), NEW_OP("merge"), NEW_OP("cluster"), NEW_OP("convert"), NEW_OP("convert_fs"),
+        "{\"v\":1,\"id\":90,\"req\":\"plan\",\"op\":\"format\",\"args\":{\"fs\":\"ext4\",\"label\":\"\",\"full\":false,\"cluster\":4096}}" };
+    for (size_t i = 0; i < sizeof NO / sizeof *NO; i++) {
         plat_disks_send(t.s, NO[i]);
         t.id = 90;
         CHECK_STR(talk_wait(&t, NULL, 10), "error");
@@ -1042,6 +1097,62 @@ TEST(format) {
     CHECK_STR(plan(&t, "/dev/sdb", 2, "format", "{\"fs\":\"f2fs\"}"), "plan");
     CHECK_STR(check_of(&t, "tool"), "fail");
     CHECK(strstr(t.all, "mkfs.f2fs") != NULL);
+    talk_close(&t);
+}
+
+TEST(swap_and_f2fs) {
+    Talk t;
+    fresh();
+    CHECK(talk_open(&t));
+    /* the mounted partition becomes a swap partition: no mount after it */
+    CHECK_STR(plan(&t, "/dev/sdb", 1, "format", "{\"fs\":\"swap\",\"label\":\"s1\"}"), "plan");
+    CHECK(can_apply(&t) && json_get(t.last, "steps")->count == 2);
+    CHECK_STR(apply(&t), "done");
+    CHECK_STR(F_log, "Filesystem.Unmount sdb1  0\nBlock.Format sdb1 swap 0\n");
+    clear_log();
+    CHECK_STR(plan(&t, "/dev/sdb", 1, "format", "{\"fs\":\"ext4\",\"label\":\"\"}"), "plan");      /* and back */
+    CHECK_STR(apply(&t), "done");
+    CHECK_STR(F_log, "Block.Format sdb1 ext4 0\n");
+    CHECK_STR(plan(&t, "/dev/sdb", 1, "format", "{\"fs\":\"swap\",\"label\":\"1234567890123456\"}"), "plan");
+    CHECK_STR(check_of(&t, "label"), "fail");
+    CHECK_STR(plan(&t, "/dev/sdb", 0, "setup", "{\"style\":\"gpt\",\"fs\":\"swap\"}"), "error");
+    CHECK_STR(code(&t), "protocol");
+    talk_close(&t);
+}
+
+TEST(repair) {
+    Talk t;
+    fresh();
+    CHECK(talk_open(&t));
+    CHECK_STR(plan(&t, "/dev/sdb", 1, "repair", "{}"), "plan");
+    CHECK(can_apply(&t) && !yes(&t, "loses_data") && json_get(t.last, "steps")->count == 3 && !F_writes);
+    CHECK_STR(apply(&t), "done");
+    CHECK_STR(F_log, "Filesystem.Unmount sdb1  0\nFilesystem.Repair sdb1  0\nFilesystem.Mount sdb1  0\n");
+    /* errors stay, or the program fails: the partition is mounted again */
+    clear_log();
+    F_repair_says_no = true;
+    CHECK_STR(plan(&t, "/dev/sdb", 1, "repair", "{}"), "plan");
+    CHECK_STR(apply(&t), "error");
+    CHECK_STR(code(&t), "engine");
+    CHECK(logged("Filesystem.Mount sdb1"));
+    F_repair_says_no = false;
+    clear_log();
+    say_no("Repair", UD_NAME ".Error.NotAuthorized");
+    CHECK_STR(plan(&t, "/dev/sdb", 1, "repair", "{}"), "plan");
+    CHECK_STR(apply(&t), "error");
+    CHECK_STR(code(&t), "denied");
+    CHECK(logged("Filesystem.Mount sdb1"));
+    say_no("", "");
+    /* NTFS, the running system, no partition, a new value */
+    clear_log();
+    CHECK_STR(plan(&t, "/dev/sdb", 2, "repair", "{}"), "plan");
+    CHECK_STR(check_of(&t, "fs"), "fail");
+    CHECK_STR(plan(&t, "/dev/sda", 3, "repair", "{}"), "plan");
+    CHECK_STR(check_of(&t, "windows"), "fail");
+    CHECK_STR(apply(&t), "error");
+    CHECK_STR(plan(&t, "/dev/sdb", 0, "repair", "{}"), "error");
+    CHECK_STR(plan(&t, "/dev/sdb", 1, "repair", "{\"full\":true}"), "error");
+    CHECK(!F_writes);
     talk_close(&t);
 }
 
@@ -1626,6 +1737,198 @@ static pid_t start_bus(char *address, size_t cap) {
     return -1;
 }
 
+/* ---- encryption ---- */
+
+/* A BitLocker partition on sdc's free end does not fit an MBR with an extended partition, so it is the third one of a fresh sdg. */
+static void add_bitlocker(void) {
+    pthread_mutex_lock(&F_lock);
+    add_part(fake("sdg"), 4, 14 * G, 4 * G, "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7", "BitLocker", "", "");
+    write_sys();
+    pthread_mutex_unlock(&F_lock);
+}
+static char crypt_message[300];
+/* Runs one job on the partition of the list as it is now. change: what happens between the list and the job. */
+static const char *job(const char *path, int number, PlatCryptStep step, const char *pass, const char *new_pass, void (*change)(void)) {
+    static char code_[24];
+    uint32_t err;
+    DiskList *l = plat_disks_read(&err);
+    const DiskInfo *d = disk_named(l, path);
+    const DiskPartInfo *p = part_no(d, number);
+    if (!p) { plat_disks_free(l); return "no part"; }
+    if (change) { pthread_mutex_lock(&F_lock); change(); pthread_mutex_unlock(&F_lock); }
+    PlatCrypt *c = plat_crypt_start(d, (int)(p - d->parts), step, pass, new_pass, NULL);
+    plat_disks_free(l);
+    if (!c) return "no job";
+    const char *k = "", *m = "";
+    for (int i = 0; i < 2000 && !plat_crypt_done(c, &k, &m); i++) plat_sleep(10);
+    if (!plat_crypt_done(c, &k, &m)) return "no end";
+    snprintf(code_, sizeof code_, "%s", k);
+    snprintf(crypt_message, sizeof crypt_message, "%s", m);
+    plat_crypt_free(c);
+    return code_;
+}
+static void other_serial(void) { snprintf(fake("sdb")->serial, 40, "OTHER001"); write_sys(); }
+static void unlocked_meanwhile(void) { fake_part("sdb", 3)->open = true; }
+
+TEST(encrypted_list) {
+    uint32_t err;
+    fresh();
+    add_bitlocker();
+    DiskList *l = plat_disks_read(&err);
+    const DiskPartInfo *p = part_no(disk_named(l, "/dev/sdb"), 3), *b = part_no(disk_named(l, "/dev/sdg"), 4);
+    CHECK(p && p->encrypted && p->locked && !p->mount[0]);
+    CHECK(b && b->encrypted && b->locked);
+    if (p && b) { CHECK_STR(p->fs, "LUKS"); CHECK_STR(p->crypt, "LUKS"); CHECK_STR(b->fs, "BitLocker"); CHECK_STR(b->crypt, "BitLocker"); }
+    plat_disks_free(l);
+    pthread_mutex_lock(&F_lock);
+    FPart *q = fake_part("sdg", 4);
+    q->open = true;
+    snprintf(q->mount, sizeof q->mount, "/run/media/me/win");
+    snprintf(q->in_label, sizeof q->in_label, "Work");
+    pthread_mutex_unlock(&F_lock);
+    l = plat_disks_read(&err);
+    b = part_no(disk_named(l, "/dev/sdg"), 4);
+    CHECK(b && b->encrypted && !b->locked);
+    if (b) { CHECK_STR(b->fs, "NTFS"); CHECK_STR(b->crypt, "BitLocker"); CHECK_STR(b->label, "Work"); CHECK_STR(b->mount, "/run/media/me/win"); CHECK_STR(disk_pool_name(b), "BitLocker"); }
+    plat_disks_free(l);
+}
+
+TEST(unlock) {
+    fresh();
+    add_bitlocker();
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_UNLOCK, "not this one", NULL, NULL), "password");
+    CHECK(!strstr(crypt_message, "not this one") && !fake_part("sdb", 3)->open);
+    clear_log();
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_UNLOCK, RIGHT, NULL, NULL), "");
+    CHECK(fake_part("sdb", 3)->open && fake_part("sdb", 3)->mount[0]);
+    CHECK(logged("Encrypted.Unlock sdb3") && logged("Filesystem.Mount") && !logged(RIGHT));
+    /* BitLocker, with its recovery key or password */
+    CHECK_STR(job("/dev/sdg", 4, PLAT_CRYPT_UNLOCK, RIGHT, NULL, NULL), "");
+    CHECK(fake_part("sdg", 4)->open && fake_part("sdg", 4)->mount[0]);
+    /* a job that does not fit the state of the drive */
+    clear_log();
+    CHECK_STR(job("/dev/sdb", 1, PLAT_CRYPT_UNLOCK, RIGHT, NULL, NULL), "identity");
+    CHECK(!F_writes);
+}
+
+TEST(unlock_errors) {
+    fresh();
+    say_no("Unlock", UD_NAME ".Error.NotAuthorizedDismissed");
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_UNLOCK, RIGHT, NULL, NULL), "cancelled");
+    say_no("Mount", UD_NAME ".Error.Failed");
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_UNLOCK, RIGHT, NULL, NULL), "mount");
+    CHECK(fake_part("sdb", 3)->open);
+}
+
+TEST(lock) {
+    fresh();
+    pthread_mutex_lock(&F_lock);
+    FPart *p = fake_part("sdb", 3);
+    p->open = true;
+    snprintf(p->mount, sizeof p->mount, "/run/media/me/secret");
+    write_sys();
+    pthread_mutex_unlock(&F_lock);
+    /* a file in use: the unmount fails, and nothing changes */
+    say_no("Unmount", UD_NAME ".Error.DeviceBusy");
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_LOCK, NULL, NULL, NULL), "in_use");
+    CHECK(p->open && p->mount[0] && !logged("Encrypted.Lock"));
+    /* the lock itself fails: the drive is mounted again */
+    say_no("Lock", UD_NAME ".Error.DeviceBusy");
+    clear_log();
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_LOCK, NULL, NULL, NULL), "in_use");
+    CHECK(p->open && p->mount[0]);
+    say_no("", "");
+    clear_log();
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_LOCK, NULL, NULL, NULL), "");
+    CHECK(!p->open && !p->mount[0]);
+    CHECK_STR(F_log, "Filesystem.Unmount dm_2d12  0\nFilesystem.Unmount dm_2d12  0\nEncrypted.Lock sdb3  0\n");   /* until NotMounted */
+    /* the drive of the system stays open */
+    clear_log();
+    CHECK_STR(job("/dev/sda", 2, PLAT_CRYPT_LOCK, NULL, NULL, NULL), "locked");
+    CHECK(!F_writes);
+}
+
+TEST(change_password) {
+    fresh();
+    add_bitlocker();
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_PASSWORD, "wrong password", "another password", NULL), "password");
+    CHECK_STR(fake_part("sdb", 3)->pass, RIGHT);
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_PASSWORD, RIGHT, "short", NULL), "weak");
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_PASSWORD, RIGHT, "another password", NULL), "");
+    CHECK_STR(fake_part("sdb", 3)->pass, "another password");
+    CHECK_STR(job("/dev/sdg", 4, PLAT_CRYPT_PASSWORD, RIGHT, "another password", NULL), "unsupported");
+}
+
+TEST(crypt_identity) {
+    fresh();
+    clear_log();
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_UNLOCK, RIGHT, NULL, other_serial), "identity");
+    CHECK(!F_writes);
+    fresh();
+    CHECK_STR(job("/dev/sdb", 3, PLAT_CRYPT_UNLOCK, RIGHT, NULL, unlocked_meanwhile), "identity");
+    CHECK(!F_writes);
+}
+
+TEST(format_encrypted) {
+    Talk t;
+    fresh();
+    CHECK(talk_open(&t));
+    CHECK_STR(plan(&t, "/dev/sdb", 1, "format", "{\"fs\":\"ext4\",\"label\":\"safe\",\"password\":\"short\"}"), "error");
+    CHECK_STR(code(&t), "protocol");
+    CHECK_STR(plan(&t, "/dev/sdb", 1, "format", "{\"fs\":\"swap\",\"password\":\"long enough\"}"), "error");
+    CHECK_STR(plan(&t, "/dev/sdb", 1, "label", "{\"label\":\"x\",\"password\":\"long enough\"}"), "error");
+    CHECK(!F_writes);
+    CHECK_STR(plan(&t, "/dev/sdb", 1, "format", "{\"fs\":\"ext4\",\"label\":\"safe\",\"password\":\"long enough\"}"), "plan");
+    CHECK(can_apply(&t) && yes(&t, "loses_data") && !strstr(t.all, "long enough"));
+    CHECK_STR(check_of(&t, "encrypt"), "warn");
+    CHECK(!F_writes);
+    CHECK_STR(apply(&t), "done");
+    CHECK_STR(F_given, "long enough");
+    CHECK(!strstr(t.all, "long enough") && !logged("long enough"));
+    CHECK(fake_part("sdb", 1)->luks && fake_part("sdb", 1)->open && fake_part("sdb", 1)->mount[0]);
+    CHECK_STR(fake_part("sdb", 1)->in_label, "safe");
+    /* the disk is another one since the plan: no write */
+    fresh();
+    CHECK_STR(plan(&t, "/dev/sdb", 1, "format", "{\"fs\":\"ext4\",\"label\":\"\",\"password\":\"long enough\"}"), "plan");
+    pthread_mutex_lock(&F_lock);
+    other_serial();
+    pthread_mutex_unlock(&F_lock);
+    clear_log();
+    CHECK_STR(apply(&t), "error");
+    CHECK_STR(code(&t), "identity");
+    CHECK(!F_writes && !F_given[0]);
+    talk_close(&t);
+}
+
+TEST(encrypt_request) {
+    uint32_t err;
+    fresh();
+    DiskList *l = plat_disks_read(&err);
+    const DiskInfo *d = disk_named(l, "/dev/sdb");
+    DiskRequest r = { .op = DISK_OP_FORMAT, .disk = d, .part = part_no(d, 1), .fs = "ext4", .encrypt = true, .password = "long enough" };
+    char *j = disk_request_json(&r, 1);
+    CHECK(j && strstr(j, "\"password\":\"long enough\""));
+    free(j);
+    DiskInfo *after = disk_after(&r);
+    CHECK(after && after->parts[0].encrypted && !after->parts[0].locked);
+    disk_info_free(after);
+    r.password = "1234567";
+    CHECK(!disk_request_json(&r, 1));
+    r.password = "";
+    CHECK(!disk_request_json(&r, 1));              /* never a format without the encryption that the user chose */
+    r.password = NULL;
+    CHECK(!disk_request_json(&r, 1));
+    r.password = "long enough";
+    snprintf(r.fs, sizeof r.fs, "swap");
+    CHECK(!disk_request_json(&r, 1));
+    snprintf(r.fs, sizeof r.fs, "ext4");
+    r.encrypt = false;
+    j = disk_request_json(&r, 1);
+    CHECK(j && !strstr(j, "password"));
+    free(j);
+    plat_disks_free(l);
+}
+
 int main(int argc, char **argv) {
     (void)fx_begin; (void)fx_end; (void)fx_dir; (void)fx_file;
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -1672,6 +1975,8 @@ int main(int argc, char **argv) {
     RUN(identity_in_a_job);
     RUN(no_identity);
     RUN(label_and_mount);
+    RUN(swap_and_f2fs);
+    RUN(repair);
     RUN(create_and_delete);
     RUN(resize);
     RUN(errors_of_udisks);
@@ -1681,6 +1986,14 @@ int main(int argc, char **argv) {
     RUN(admin_job);
     RUN(partclone_text);
     RUN(image_plans);
+    RUN(encrypted_list);
+    RUN(unlock);
+    RUN(unlock_errors);
+    RUN(lock);
+    RUN(change_password);
+    RUN(crypt_identity);
+    RUN(format_encrypted);
+    RUN(encrypt_request);
 
     S_end = true;
     pthread_join(th, NULL);

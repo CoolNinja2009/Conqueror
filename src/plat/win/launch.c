@@ -14,6 +14,16 @@ bool plat_launch_open(const PlatChar *path, const PlatChar *dir) {
     return ShellExecuteExW(&sei) != 0;
 }
 
+bool plat_power_off(void) {
+    HANDLE t;
+    TOKEN_PRIVILEGES p = { .PrivilegeCount = 1 };
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &t)) return false;
+    p.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    if (LookupPrivilegeValueW(NULL, L"SeShutdownPrivilege", &p.Privileges[0].Luid)) AdjustTokenPrivileges(t, FALSE, &p, 0, NULL, NULL);
+    CloseHandle(t);
+    return ExitWindowsEx(EWX_POWEROFF, SHTDN_REASON_MAJOR_APPLICATION | SHTDN_REASON_FLAG_PLANNED) != 0;
+}
+
 bool plat_launch_in_terminal(const PlatChar *program) { (void)program; return false; }
 
 PlatProc *plat_launch_helper(const PlatProcSpec *spec, bool *create_failed) {

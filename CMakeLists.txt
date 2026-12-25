@@ -163,6 +163,7 @@ if(WIN32)
         user32 comctl32 uxtheme dwmapi propsys cldapi)
     target_link_libraries(conqueror_plat PUBLIC cfgmgr32 wbemuuid)   # the reads of the disk manager (win/disks.c)
     target_link_libraries(conqueror_plat PUBLIC virtdisk netapi32)   # who uses a volume (win/disks_users.c)
+    target_link_libraries(conqueror_plat PUBLIC wofutil taskschd)   # the care of disks without rights (win/pack.c, win/care.c)
 else()
     include(cmake/linux_plat.cmake)       # the libraries of the platform layer
 endif()
@@ -265,6 +266,26 @@ add_library(splorer_core STATIC
     src/instant.c
     src/disks.c
     src/disks_job.c
+    src/disks_queue.c
+    src/disks_sess.c
+    src/copy_jobs.c
+    src/disk_images.c
+    src/disk_trial.c
+    src/disk_write.c
+    src/disk_multi.c
+    src/disk_found.c
+    src/pc_start.c
+    src/netboot_view.c
+    src/disk_pools.c
+    src/disk_newpc.c
+    src/wipe.c
+    src/disk_tasks.c
+    src/shutjobs.c
+    src/image_remote.c
+    src/clone_trial.c
+    src/disks_doc.c
+    src/disks_read.c
+    src/disks_hist.c
     src/seeds.c src/seedsrc.c src/seedfind.c src/seedserve.c src/seedpack.c src/seedview.c
 )
 target_include_directories(splorer_core PUBLIC src)
@@ -323,7 +344,36 @@ set(conqueror_ui_sources
     src/ui_clean.c
     src/ui_games.c
     src/ui_disks.c
+    src/ui_disks_health.c
     src/ui_disks_sample.c
+    src/ui_copies.c
+    src/ui_images.c
+    src/ui_clone.c
+    src/ui_disks_tools.c
+    src/ui_disks_guide.c
+    src/ui_disks_list.c
+    src/ui_disks_care.c
+    src/ui_disks_bitlocker.c
+    src/ui_disks_spaces.c
+    src/ui_disks_iscsi.c
+    src/ui_disks_luks.c
+    src/ui_disks_media.c
+    src/ui_disks_multi.c
+    src/ui_disks_fix.c
+    src/ui_disks_recover.c
+    src/ui_disks_wipe.c
+    src/ui_disks_start.c
+    src/ui_disks_netboot.c
+    src/ui_disks_pools.c
+    src/ui_disks_bootmenu.c
+    src/ui_disks_newpc.c
+    src/ui_disks_tasks.c
+    src/ui_disks_off.c
+    src/ui_disks_clonetrial.c
+    src/ui_images_remote.c
+    src/ui_disks_saved.c
+    src/ui_disks_edit.c
+    src/ui_disks_watch.c
     src/ui_seeds.c src/ui_seeds_sheet.c
     src/ui_tags.c
     src/ui_fm.c
@@ -636,7 +686,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles sidebar viewrule disks disks_job xferstat)
+foreach(name instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles sidebar viewrule disks disks_job disks_queue disks_doc disks_read disks_hist copy_jobs disk_images disk_write disk_found pc_start compress wipe disk_tasks disk_trial netboot shutjobs image_remote clone_trial disk_pools disk_newpc xferstat)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)
@@ -661,6 +711,14 @@ if(WIN32)
     target_link_libraries(test_plat_disks PRIVATE cfgmgr32 wbemuuid ole32 oleaut32 uuid propsys shell32 advapi32)
     add_test(NAME plat_disks COMMAND test_plat_disks)
 endif()
+# The hold on the end of a session. The test includes src/plat/win/session_end.c and replaces the call that ends a session.
+if(WIN32)
+    add_executable(test_session_end tests/test_session_end.c)
+    target_compile_options(test_session_end PRIVATE ${SPLORER_WARNINGS})
+    target_include_directories(test_session_end PRIVATE src/plat)
+    target_link_libraries(test_session_end PRIVATE comctl32 user32 advapi32)
+    add_test(NAME session_end COMMAND test_session_end)
+endif()
 # The elevated side of the disk manager. tests/disks_engine_stub.c is a program in the place of partmove.exe and ssdclone.exe.
 if(WIN32)
     add_executable(disks_engine_stub tests/disks_engine_stub.c)
@@ -670,12 +728,28 @@ if(WIN32)
     target_link_libraries(test_disks_admin PRIVATE splorer_core)
     add_dependencies(test_disks_admin disks_engine_stub ConquerorAdmin)
     add_test(NAME disks_admin COMMAND test_disks_admin)
+    # Storage pools and iSCSI with a made-up Windows
+    add_executable(test_disks_wmi tests/test_disks_wmi.c)
+    target_compile_options(test_disks_wmi PRIVATE ${SPLORER_WARNINGS})
+    target_link_libraries(test_disks_wmi PRIVATE splorer_core)
+    add_test(NAME disks_wmi COMMAND test_disks_wmi)
+    if(TARGET DiskReader)
+        add_dependencies(test_disks_read ConquerorAdmin DiskReader)
+        add_dependencies(test_copy_jobs DiskReader)
+        add_dependencies(test_disk_images DiskReader)
+        add_dependencies(test_disk_tasks DiskReader)
+        add_dependencies(test_disk_found DiskReader)
+    endif()
     # The test also gives the arguments of the helper to the real engines (cmake/disks.cmake), for a disk that no PC has.
     set_tests_properties(disks_admin PROPERTIES TIMEOUT 300 ENVIRONMENT "CONQUEROR_TEST_ENGINES=${CMAKE_BINARY_DIR}/disks")
     # The safety rules of tools/test_disks.ps1, with a false Windows: it asks for no disk of this PC
     add_test(NAME disks_script COMMAND powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_disks_script.ps1
              -Script ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_disks.ps1)
     set_tests_properties(disks_script PROPERTIES TIMEOUT 120)
+    # The script for the disk suite: a dry run, and each of its requests through the real parsers (without administrator rights)
+    add_test(NAME disk_suite_script COMMAND powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_disk_suite_script.ps1
+             -Script ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_disk_suite.ps1 -Bin $<TARGET_FILE_DIR:ConquerorAdmin>)
+    set_tests_properties(disk_suite_script PROPERTIES TIMEOUT 600)
     if(NOT CONQUEROR_DEV_TOOLS)
         add_test(NAME disks_no_test_variables COMMAND ${CMAKE_COMMAND} "-DFILES=$<TARGET_FILE:Conqueror>;$<TARGET_FILE:ConquerorAdmin>"
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_disks_variables.cmake)
@@ -717,6 +791,8 @@ endif()
 
 # The disk engines partmove.exe and ssdclone.exe (Rust, disk-manage with our patches) for the disk manager.
 include(cmake/disks.cmake)
+# The disk reader ConquerorDisk (Rust, disk/): facts, health, scans and speed.
+include(cmake/disk_reader.cmake)
 
 # tests/disks_stub.c is a program in the place of the disk engine for test_disks_job: it writes to no disk. While
 # src/plat/ has no plat_disks_session, the test has its own (tests/disks_fake.c).
@@ -725,6 +801,7 @@ target_compile_options(disks_stub PRIVATE ${SPLORER_WARNINGS})
 add_dependencies(test_disks_job disks_stub)
 conqueror_disks_fake(test_disks_job tests/disks_fake.c)
 set_tests_properties(disks_job PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+set_tests_properties(disks_read PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
 
 # The platform rule (AGENTS.md): only src/plat/ may include Windows headers. Every build checks it, and so does ctest.
 # Calls to Windows functions without their headers already fail the build (/we4013).
@@ -789,6 +866,9 @@ include(cmake/packaging.cmake)
 
 # No program that ships holds a folder of this computer. It reads the programs, so it comes after all of them.
 set(path_checked ${remote_exe} ${disks_built} ${ravager_built})
+if(DEFINED reader_own)
+    list(APPEND path_checked "${reader_own}/ConquerorDisk.exe" "${reader_own}/ConquerorDiskWrite.exe")
+endif()
 if(TARGET ConquerorDialog32)
     list(APPEND path_checked "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/ConquerorDialog32-${PROJECT_VERSION}.dll")
 endif()

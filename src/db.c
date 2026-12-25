@@ -307,6 +307,56 @@ static const Migration migrations[] = {
       "  text TEXT    NOT NULL,"
       "  PRIMARY KEY (key, at)"
       ") WITHOUT ROWID;" },
+    { 19, "disk_history",
+      /* The history of the disks (disks_hist.c). disk: the key of disk_key. at: milliseconds. -1: not known. */
+      "CREATE TABLE disk_layouts ("
+      "  disk TEXT    NOT NULL,"
+      "  at   INTEGER NOT NULL,"
+      "  json TEXT    NOT NULL,"
+      "  PRIMARY KEY (disk, at)"
+      ") WITHOUT ROWID;"
+      "CREATE TABLE disk_health ("
+      "  disk              TEXT    NOT NULL,"
+      "  at                INTEGER NOT NULL,"
+      "  level             INTEGER NOT NULL,"
+      "  celsius           INTEGER NOT NULL,"
+      "  wear_percent      INTEGER NOT NULL,"
+      "  life_left_percent INTEGER NOT NULL,"
+      "  hours             INTEGER NOT NULL,"
+      "  starts            INTEGER NOT NULL,"
+      "  bad_sectors       INTEGER NOT NULL,"
+      "  media_errors      INTEGER NOT NULL,"
+      "  cable_errors      INTEGER NOT NULL,"
+      "  unsafe_stops      INTEGER NOT NULL,"
+      "  bytes_written     INTEGER NOT NULL,"
+      "  bytes_read        INTEGER NOT NULL,"
+      "  PRIMARY KEY (disk, at)"
+      ") WITHOUT ROWID;"
+      "CREATE TABLE disk_speed ("
+      "  id     INTEGER PRIMARY KEY,"
+      "  disk   TEXT    NOT NULL,"
+      "  at     INTEGER NOT NULL,"
+      "  model  TEXT    NOT NULL,"
+      "  kind   TEXT    NOT NULL,"
+      "  block  INTEGER NOT NULL,"
+      "  depth  INTEGER NOT NULL,"
+      "  rate   INTEGER NOT NULL,"
+      "  iops   INTEGER NOT NULL,"
+      "  us_avg INTEGER NOT NULL,"
+      "  us_99  INTEGER NOT NULL"
+      ");" },
+    { 20, "disk_jobs",
+      /* The log of the disk jobs (disks_hist.c). ended 0 and result '': the job has no end yet, or Conqueror closed during it. */
+      "CREATE TABLE disk_jobs ("
+      "  id     INTEGER PRIMARY KEY,"
+      "  at     INTEGER NOT NULL,"
+      "  ended  INTEGER NOT NULL DEFAULT 0,"
+      "  disk   TEXT    NOT NULL,"
+      "  title  TEXT    NOT NULL,"
+      "  steps  TEXT    NOT NULL,"
+      "  result TEXT    NOT NULL DEFAULT '',"
+      "  detail TEXT    NOT NULL DEFAULT ''"
+      ");" },
 };
 
 

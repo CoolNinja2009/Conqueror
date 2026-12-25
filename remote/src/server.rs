@@ -34,6 +34,7 @@ pub struct Server {
     test_root: Option<PathBuf>,
     net: Arc<crate::net::Net>,
     dl: Arc<crate::dl::Dl>,
+    netboot: crate::netboot::Slot,
 }
 
 type Out = mpsc::Sender<Vec<u8>>;
@@ -242,6 +243,10 @@ impl Server {
                 Err(e) => error(e),
             },
             Request::Devices => Reply::NetText { text: crate::open::devices().await },
+            Request::Netboot { op, a, b, c } => match crate::netboot::request(&self.netboot, op, &a, &b, &c).await {
+                Ok(text) => Reply::NetText { text },
+                Err(e) => error(RError::new(proto::E_INVALID, e)),
+            },
             Request::NetStatus => self.net.status().await,
             Request::NetSetup { user, password, visibility, private_only, hello } => {
                 self.net.setup(user, password, visibility, private_only, hello).await
@@ -271,6 +276,7 @@ impl Server {
             Request::NetSyncSet { device, opts, allow } => self.net.sync_set(device, opts, allow).await,
             Request::NetProgressPut { key, pos, dur, at } => self.net.progress_put(key, pos, dur, at).await,
             Request::NetCommand { device, line } => self.net.command(device, line).await,
+            Request::NetNotice { text } => self.net.notice(text).await,
             Request::NetStream { device, path } => self.net.stream(device, path).await,
             Request::NetAddAddress { address } => self.net.add_address(address).await,
             Request::NetLocalSend { on } => self.net.localsend(on).await,
@@ -350,6 +356,7 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Send + 'static>(stream: S, test_r
         test_root,
         net: Arc::new(crate::net::Net::new(crate::net::default_dir())),
         dl: crate::dl::Dl::new(crate::dl::default_dir()),
+        netboot: Default::default(),
     });
 
     while let Some(body) = read_frame(&mut rd).await {
@@ -403,6 +410,10 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Send + 'static>(stream: S, test_r
     }
     for (_, up) in srv.uploads.lock().await.drain() {
         let _ = tokio::fs::remove_file(up.file).await;
+    }
+    // The start over the network ends with the app.
+    if let Some(n) = srv.netboot.lock().await.take() {
+        n.stop().await;
     }
     // The downloads stop and their list is saved; they continue at the next start.
     srv.dl.shutdown().await;

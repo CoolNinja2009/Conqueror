@@ -176,7 +176,8 @@ enum {
     REMOTE_EV_PROGRESS_SYNC = 9,  /* device, name, text (key "name|size"), a (position ms), b (duration ms),
                                      extra (when, Unix ms). The first events have no device: kept records. */
     REMOTE_EV_COMMAND = 10,       /* device, name, text (a command line that the allowlist lets the peer run) */
-    REMOTE_EV_GUEST = 11          /* name (the guest), text (the share): a guest joined with a guest code */
+    REMOTE_EV_GUEST = 11,         /* name (the guest), text (the share): a guest joined with a guest code */
+    REMOTE_EV_NOTICE = 12         /* device, name, text (a message about a finished job: plain text, to show only) */
 };
 enum {
     REMOTE_PF_PAIRED = 1, REMOTE_PF_ONLINE = 2, REMOTE_PF_KEY_CHANGED = 4, REMOTE_PF_NAME_CHANGED = 8,
@@ -185,7 +186,7 @@ enum {
     REMOTE_PF_HOST = 64           /* EV_PEER: this computer joined a share of the peer with a guest code */
 };
 /* EV_PEER of a paired peer: b = the sync options, extra = "<old name>\t<allowlist>". */
-enum { REMOTE_OPT_CLIP = 1, REMOTE_OPT_PROGRESS = 2, REMOTE_OPT_COMMANDS = 4 };
+enum { REMOTE_OPT_CLIP = 1, REMOTE_OPT_PROGRESS = 2, REMOTE_OPT_COMMANDS = 4, REMOTE_OPT_NOTICES = 8 };
 enum { REMOTE_PERM_NONE = 0, REMOTE_PERM_READ = 1, REMOTE_PERM_WRITE = 2 };
 /* The device of LocalSend offers ("Phone (LocalSend, not verified)"). */
 #define REMOTE_LOCALSEND_DEVICE "localsend"
@@ -240,11 +241,18 @@ int remote_net_sync_set(const char *device, uint32_t opts, const char *allow, Re
 int remote_net_progress_put(const char *key, uint64_t pos_ms, uint64_t dur_ms, uint64_t at_ms, RemoteError *err);
 /* Runs a command line on a paired computer: OK when its allowlist took it. Blocks until the answer. */
 int remote_net_command(const char *device, const char *line, RemoteError *err);
+/* Sends a message about a finished job (one line, 500 bytes or less) to each online paired computer with REMOTE_OPT_NOTICES.
+ * OK at once: it does not tell if a computer took it. */
+int remote_net_notice(const char *text, RemoteError *err);
 /* url gets an http://127.0.0.1 address of a file of a peer's share (path "/Share/a/b.mkv"), for a player. */
 int remote_net_stream(const char *device, const char *path, char *url, int cap, RemoteError *err);
 /* Adds a computer by its address (Tailscale, ZeroTier); name gets its name. */
 int remote_net_add_address(const char *address, char *name, int cap, RemoteError *err);
 int remote_net_localsend(bool on, RemoteError *err);
+
+/* Start over the network (docs/notes/netboot-protocol.md). op: 0 adapters, 1 start (a address, b rescue image, c disk image
+ * or ""), 2 status, 3 code (a), 4 stop. out gets the text of the answer. */
+int remote_netboot(int op, const char *a, const char *b, const char *c, char *out, int cap, RemoteError *err);
 
 /* ---- downloads (docs/plans/m12-downloads.md) ----------------------------------------------------------------------
  * The process runs aria2 and yt-dlp, checks each link, scans pages for links and writes Mark-of-the-Web. */

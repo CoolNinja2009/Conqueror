@@ -14,6 +14,7 @@
 #include "ui_commands.h"
 #include "ui_safety.h"
 #include "ui_seeds.h"
+#include "copy_jobs.h"
 #include "ui_rules.h"
 #include "ui_plugins.h"
 #include "ui_tags.h"
@@ -906,6 +907,13 @@ static void items_menu(Tab *t) {
         ui_cmd_on(UC_COPY_PATH, t, (const wchar_t *const *)paths, n);
         return;
     }
+    /* copies with a check, and hash files (ui_copies.c) */
+    if (n > 0 && (!t || (!t->arc && !t->remote)) && !rpath_is_remote(paths[0]) && !(n == 1 && shell_is_drive(paths[0]))) {
+        if (C.kind == CTX_ITEMS && row("cx_copy_check", IC_COPY, "Copy with a check\xE2\x80\xA6", "", true)) { close_menu(); ui_cmd_on(UC_DISKS_COPY, t, (const wchar_t *const *)paths, n); return; }
+        if (n == 1 && !one_dir && ui_is_image(paths[0]) && row("cx_image", 0xE7B8u, "Open image", "", true)) { close_menu(); ui_cmd_on(UC_DISKS_IMAGE_OPEN, t, (const wchar_t *const *)paths, 1); return; }
+        if (n == 1 && !one_dir && ui_is_media(paths[0]) && row("cx_stick", 0xE88Eu, "Make a start stick\xE2\x80\xA6", "", true)) { close_menu(); ui_cmd_on(UC_DISKS_STICK, t, (const wchar_t *const *)paths, 1); return; }
+        if (n == 1 && !one_dir && copy_is_hash_file(paths[0]) && row("cx_hash_check", IC_CHECK, "Check the files", "", true)) { close_menu(); ui_cmd_on(UC_DISKS_VERIFY, t, (const wchar_t *const *)paths, 1); return; }
+    }
     if (n > 0 && (!t || (!t->arc && !t->remote)) && !rpath_is_remote(paths[0]) &&
         row("cx_lnk", IC_LINK, n > 1 ? "Create " W_SHORTCUT "s" : "Create " W_SHORTCUT, "", true)) {
         close_menu();
@@ -914,6 +922,7 @@ static void items_menu(Tab *t) {
     }
     if (one_dir && n == 1 && shell_is_drive(paths[0])) {   /* a removable drive or a disc: Eject */
         PlatDriveType dt = plat_drive_type(paths[0]);
+        if (dt == PLAT_DRIVE_REMOVABLE && row("cx_card", 0xE722u, "Copy camera card\xE2\x80\xA6", "", true)) { close_menu(); ui_cmd_on(UC_DISKS_CARD, t, (const wchar_t *const *)paths, 1); return; }
         if ((dt == PLAT_DRIVE_REMOVABLE || dt == PLAT_DRIVE_CDROM) && row("cx_eject", IC_DRIVE, "Eject", "", true)) {
             close_menu();
             ui_cmd_on(UC_DRIVE_EJECT, t, (const wchar_t *const *)paths, 1);

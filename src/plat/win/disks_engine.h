@@ -5,6 +5,8 @@
  *   disks_smart.c   the health of SATA and USB disks (SMART); its interpretation is pure
  *   disks_native.c  the disks themselves: handles, identities, and the writes that the engine cannot do (MBR, blank disks)
  *   disks_users.c   who uses a volume, and the release of a volume that no file needs
+ *   disks_reader.c  the reads: it starts ConquerorDisk.exe and moves the lines (docs/notes/disks-read-protocol.md)
+ *   disks_writer.c  the clones and restores: it makes the requests for ConquerorDiskWrite.exe and starts it
  *   disks_admin.c   the session with Conqueror, the plans, the jobs, the journal folder and the processes of the engine */
 #ifndef CONQUEROR_DISKS_ENGINE_H
 #define CONQUEROR_DISKS_ENGINE_H
@@ -17,7 +19,8 @@
 #include "../../disks.h"        /* the words and the rules that both sides share (no system calls) */
 #include "../../json.h"
 
-#define WD_LINE_CAP 65536       /* one line of the protocol, with its end */
+#define WD_LINE_CAP (1 << 20)   /* one answer of the protocol, with its end: DISK_LINE_CAP of disks_sess.h */
+#define WD_ASK_CAP 65536        /* one request */
 #define WD_ENTRIES 256          /* the most table entries of a disk that this code changes */
 
 /* An error of the protocol: its code, and one English sentence. code NULL: no error. */
@@ -40,11 +43,16 @@ typedef struct WdReq {
     WdPartRef part;
     char fs[8], label[128];
     char letter[8];               /* "E", "auto", "none" */
-    DiskStyle style;              /* setup */
+    DiskStyle style;              /* setup, convert */
     char file[1024];
     uint64_t offset, size;        /* size 0 for a resize: only the range */
-    int from;
-    bool full, grow;
+    int from;                     /* allocate, merge: the second partition. Its number alone is not sure: Windows counts again after a delete */
+    uint64_t from_start;
+    uint32_t cluster;             /* format (0: Windows selects it), cluster */
+    char stage[1024];             /* cluster, convert_fs to FAT32 */
+    char folders[DISK_FOLDERS][256];
+    int n_folders;                /* split */
+    bool full, grow, accept_loss;
 } WdReq;
 
 /* Only the requests and members of the protocol, each one time and with its type. out->id is set when the line has one. */
@@ -67,6 +75,7 @@ typedef struct WdId {
     char serial[128], model[128], guid[40];
     char path[400];               /* the device interface: also the place where the disk is connected. "": Windows did not tell it */
     DiskStyle style;              /* DISK_OTHER: this code must not write to it */
+    DiskStyle table;              /* the kind of its partition table, also when `style` is DISK_OTHER */
     uint32_t signature;           /* MBR */
     int n;
     WdEntry e[WD_ENTRIES];
@@ -94,6 +103,7 @@ typedef struct WdPaths { const wchar_t *exe, *journal, *log; } WdPaths;
  * go to a command line. It never gives --force-system. */
 wchar_t *wd_command(const WdReq *r, const WdPaths *p, bool apply, const WdId *id, const WdId *target, bool system,
                     bool alloc_journal, bool used_target);
+wchar_t *wd_command_check(const WdReq *r, const WdPaths *p, const WdId *id);   /* the check of a file system that only reads */
 
 /* ---- JSON output -------------------------------------------------------------------------------------------------- */
 
@@ -124,8 +134,13 @@ typedef struct WdRun {
     WdBuf steps;
     int n_steps, step, steps_of;
     uint64_t min, max, seconds;
+    uint64_t files, bytes;        /* what a job with files moves, from its plan */
+    int verdict;                  /* a check of the file system, from its last line: WD_NO_VERDICT or a WdVerdict */
+    char summary[400];            /* and what Windows said */
     int busy;                     /* N of \Device\HarddiskVolumeN that the engine cannot lock now. The reader sets it back to 0 */
 } WdRun;
+/* 1 and higher, so that a WdRun of zeros has none. ERRORS: errors stay, or the check did not run to its end. */
+typedef enum WdVerdict { WD_NO_VERDICT = 0, WD_CLEAN, WD_REPAIRED, WD_CLEANUP, WD_ERRORS } WdVerdict;
 /* One line of the engine. True: out has a line for Conqueror (progress, warning). The last events wait for the end of the process. */
 bool wd_run_line(WdRun *r, const char *line, WdBuf *out);
 /* The end of a job after the process ended: done, stopped or error. */
@@ -135,8 +150,9 @@ const char *wd_code_of(const char *message);                          /* the cod
 
 /* ---- the journal ------------------------------------------------------------------------------------------------- */
 
-typedef enum WdJournalKind { WD_JOURNAL_OTHER = 0, WD_JOURNAL_MOVE, WD_JOURNAL_ALLOC } WdJournalKind;
-typedef struct WdJournal { WdJournalKind kind; int disk; char guid[40]; uint64_t done, total; } WdJournal;
+/* FILES: a split or a merge. STAGE: a new cluster size or FAT32. Then the only copy of some files can be in a folder on another disk. */
+typedef enum WdJournalKind { WD_JOURNAL_OTHER = 0, WD_JOURNAL_MOVE, WD_JOURNAL_ALLOC, WD_JOURNAL_FILES, WD_JOURNAL_STAGE } WdJournalKind;
+typedef struct WdJournal { WdJournalKind kind; DiskOp op; int disk; char guid[40]; uint64_t done, total; } WdJournal;   /* op: RESUME for a move */
 bool wd_journal_parse(const char *text, WdJournal *out);
 /* The same journal for another disk number. A malloc string. */
 char *wd_journal_renumber(const char *text, int disk);
@@ -172,6 +188,8 @@ typedef enum WdVolume { WD_VOLUME_PLACED = 0, WD_VOLUME_ELSEWHERE, WD_VOLUME_UNK
 WdVolume wd_volume_where(uint32_t open_err, uint32_t extents_err, uint32_t number_err, uint32_t type, uint32_t number, int disk);
 /* The number of volumes on a disk, or -1 and *e when Windows does not tell the place of each volume. It changes nothing. */
 int wd_volume_count(int disk, WdErr *e);
+/* fn gets the name "\\?\Volume{...}\" of each volume on a disk. */
+void wd_each_volume(int disk, void (*fn)(void *user, const wchar_t *name), void *user);
 bool wd_volume_gone(const wchar_t *name);                             /* the name "\\?\Volume{...}\" leads to a device that does not exist. false: not sure */
 
 /* An open disk. While it is open, Windows gives its number to no other disk. */
@@ -187,7 +205,17 @@ bool wd_label(WdDisk *d, const WdId *want, const WdPartRef *p, const char *label
 bool wd_letter(WdDisk *d, const WdId *want, const WdPartRef *p, const char *letter, WdErr *e);        /* "E", "auto", "none" */
 bool wd_letter_free(char letter);
 bool wd_thin(WdDisk *d);   /* a full NTFS format is not possible on this disk */
-bool wd_format(WdDisk *d, const WdId *want, const WdPartRef *p, const char *fs, const char *label, bool full, WdProgress fn, void *user, WdErr *e);
+bool wd_format(WdDisk *d, const WdId *want, const WdPartRef *p, const char *fs, const char *label, bool full, uint32_t cluster, WdProgress fn,
+               void *user, WdErr *e);
+/* chkdsk of Windows on the volume of a partition of an MBR disk, which the engine does not take. repair false: it only reads. The volume needs a
+ * drive letter. A repair has no stop. lock: chkdsk keeps the lock of the job. cancel: ends only a check that reads, NULL: nothing does. */
+bool wd_chkdsk(WdDisk *d, const WdId *want, const WdPartRef *p, bool repair, void *lock, const volatile bool *cancel, WdVerdict *verdict, WdErr *e);
+/* False: a program has files open on the volume. For the programs of Windows that take a volume away from all others (chkdsk /x, convert /x). */
+bool wd_quiet(WdDisk *d, const WdId *want, const WdPartRef *p, WdErr *e);
+WdVerdict wd_verdict_of(uint32_t chkdsk_exit);
+/* A folder of a request: it is there, it is not a link, and it is on this partition. empty: it must have nothing in it. On an error: the code
+ * "check". path: "E:\\Stage"; or only a name in the root of the volume. */
+bool wd_folder(int disk, const WdPartRef *p, const char *path, bool empty, WdErr *e);
 bool wd_delete(WdDisk *d, const WdId *want, const WdPartRef *p, WdErr *e);
 bool wd_create(WdDisk *d, const WdId *want, uint64_t start, uint64_t length, const char *fs, const char *label, const char *letter,
                WdProgress fn, void *user, WdErr *e);
@@ -195,6 +223,7 @@ bool wd_resize_range(WdDisk *d, const WdId *want, const WdPartRef *p, uint64_t *
 bool wd_resize(WdDisk *d, const WdId *want, const WdPartRef *p, uint64_t size, WdErr *e);
 /* A new empty table in the place of all that the disk has. now: the new identity. */
 bool wd_erase(WdDisk *d, const WdId *want, DiskStyle style, WdId *now, WdErr *e);
+bool wd_grow_ntfs(int disk, uint64_t start, uint64_t length, uint32_t sector, WdErr *e);       /* the NTFS of a new copy gets all of its partition */
 void wd_wake_volumes(int disk);                                       /* volumes of the disk that are offline come online. No write */
 bool wd_setup(WdDisk *d, const WdId *want, DiskStyle style, const char *fs, const char *label, WdProgress fn, void *user, WdErr *e);
 
@@ -209,18 +238,126 @@ extern const WdHashes wd_engine_hashes;
  * handle, without links. NULL (*e says why): do not start it. */
 void *wd_engine_open(const wchar_t *path, const uint8_t want[32], wchar_t *run, int cap, WdErr *e);
 
+wchar_t *wd_engine_env(void);                 /* the environment of a program of this helper. A malloc block */
+
+/* ---- reads (disks_reader.c) ------------------------------------------------------------------------------------------ */
+
+extern const uint8_t wd_reader_hash[32];      /* the SHA-256 of ConquerorDisk.exe, from cmake/disk_reader.cmake. All 0: this build has none */
+void wd_reader_init(const uint8_t hash[32], const uint8_t disk_writer[32], const wchar_t *dir, void (*emit)(WdBuf *));
+/* A request `read`, `read_stop` or `read_say`. line: the text that o comes from. busy_disk: a job works on this disk, -1: none, -2: on an unknown one.
+ * The answers go to emit. */
+void wd_reader_request(const JsonNode *o, const char *line, int busy_disk);
+bool wd_reader_uses(int disk);                /* a read of this disk is in work */
+void wd_reader_end(void);                     /* the end of the session: all reads stop */
+/* ---- shadow copies (disks_shadow.c) ---- */
+void wd_shadow_init(const wchar_t *dir, void (*emit)(WdBuf *), bool (*forget)(int));
+bool wd_shadow_start(int id, const JsonNode *args, WdErr *e);
+bool wd_shadow_stop(int id);                  /* false: this read makes no shadow copy */
+void wd_shadow_end(void);                     /* waits until all are gone */
+bool wd_shadow_id(const wchar_t *s);
+int wd_shadow_letters(const JsonNode *volumes, char out[26]);
+
+/* ---- clones and restores (disks_writer.c) ---- */
+extern const uint8_t wd_writer_hash[32];      /* the SHA-256 of ConquerorDiskWrite.exe, from the same file */
+void wd_writer_init(const uint8_t hash[32], void (*emit)(WdBuf *), bool (*forget)(int));
+bool wd_writer_start(int id, bool apply, const char *line, WdErr *e);   /* `write_plan` and `write_apply`. line: the request */
+bool wd_writer_stop(int id);                  /* false: this read is no clone */
+bool wd_writer_say(int id, const char *word);
+bool wd_writer_writes(void);                  /* a job of the writer is in work: no other job and no read may start */
+void wd_writer_end(void);                     /* stops the job at a safe place, and waits for its end */
+bool wd_shadow_path(const char *s);
+/* The rules that all jobs share (disks_admin.c). */
+bool wd_same_disk(const DiskList *l, const WdDiskRef *ref, const DiskInfo **info, WdId *id, WdErr *e);
+bool wd_can(DiskWhyNot why, WdErr *e);
+bool wd_no_twin(const DiskList *l, const DiskInfo *mine, WdErr *e);
+bool wd_no_journal(const WdId *id, WdErr *e);
+const wchar_t *wd_job_folder(void);           /* the folder of the journal; only administrators write there */
+const WdErr *wd_store_error(void);            /* why the folder of the journal can't be used, or NULL */
+void *wd_job_lock(WdErr *e);                  /* the one job on this PC. INVALID_HANDLE_VALUE: *e says why */
+bool wd_battery_low(int *percent);
+bool wd_ref_read(const JsonNode *o, WdDiskRef *d, WdErr *e);
+
 /* The session of ConquerorAdmin.exe: pipe is the name without "-in" and "-out". The exit code. */
-uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes);
+uint32_t wd_session(const wchar_t *pipe, const WdHashes *hashes, const uint8_t reader[32], const uint8_t disk_writer[32]);
 
 /* ---- who uses a volume (disks_users.c) ----------------------------------------------------------------------------- */
 
 /* files: files, mapped files and handles that can write. watchers: handles that only read the volume or its root folder. */
-typedef struct WdUsers { int files, watchers; char who[128]; } WdUsers;     /* who: the program of the first of the files */
+typedef struct WdProgram { uint32_t pid; int files, watchers; char name[128]; } WdProgram;
+typedef struct WdUsers {
+    int files, watchers;
+    char who[128];                /* the program of the first of the files */
+    WdProgram program[32];        /* the first ones that use the volume */
+    int n;
+} WdUsers;
 /* volume: "\Device\HarddiskVolumeN" (a test: any folder, as Windows names it). False: not known. */
 bool wd_volume_users(const wchar_t *volume, WdUsers *u);
+/* The same with all programs: wd_volume_users ends its search at the first file. */
+bool wd_volume_programs(const wchar_t *volume, WdUsers *u);
 /* Dismounts \Device\HarddiskVolume<number> on this disk, so handles that only watch it become invalid. False with a reason: a
  * file of it is in use. The caller then takes its lock at once, with a new handle. */
 bool wd_release_volume(int number, int disk, WdErr *e);
 int wd_volume_number(const wchar_t *name);                            /* of "\?\Volume{...}\". 0: no such volume */
+
+/* ---- the care of a disk (disks_care.c) ---------------------------------------------------------------------------- */
+
+typedef enum WdCareDo { WD_CARE_TRIM, WD_CARE_STATE, WD_CARE_SLEEP, WD_CARE_POWER, WD_CARE_FOLDER, WD_CARE_DEFRAG, WD_CARE_CACHE, WD_CARE_HIBERNATE, WD_CARE_KEEPS, WD_CARE_DEVDRIVE, WD_CARE_BITLOCKER } WdCareDo;
+
+/* BitLocker of one drive (disks_bitlocker.c) */
+enum { WD_BL_KEYS = 8, WD_BL_ID = 64, WD_BL_SECRET = 260 };
+typedef enum WdBlStep { WD_BL_READ = 0, WD_BL_KEY, WD_BL_UNLOCK, WD_BL_LOCK, WD_BL_PREPARE, WD_BL_CANCEL, WD_BL_ENCRYPT, WD_BL_DECRYPT, WD_BL_PAUSE, WD_BL_RESUME } WdBlStep;
+typedef struct WdBl {
+    WdBlStep step;
+    char secret[WD_BL_SECRET * 3], want[WD_BL_ID];      /* the password or the recovery key; the ID of the key that the user saved */
+    bool full;                                          /* also the free space */
+    /* the answer */
+    int type;                                           /* 0 Windows, 1 fixed, 2 removable */
+    uint32_t conversion, percent;                       /* 0 off, 1 on, 2 encrypting, 3 decrypting, 4 and 5 the same but stopped */
+    bool locked, protects, restart, tpm, password;      /* restart: BitLocker starts after the next start of Windows */
+    int n_keys, n_all;
+    wchar_t id[WD_BL_KEYS][WD_BL_ID], key[WD_BL_KEYS][WD_BL_ID];
+} WdBl;
+typedef enum WdBlKind { WD_BL_NUMBER = 0, WD_BL_TEXT, WD_BL_FLAG, WD_BL_LIST } WdBlKind;
+typedef struct WdBlArg { const wchar_t *name; WdBlKind kind; bool out; uint32_t number; wchar_t *text; int cap; wchar_t (*list)[WD_BL_ID]; } WdBlArg;      /* LIST: number is the count */
+typedef struct WdBlVol WdBlVol;
+struct WdBlVol { void *self; int type; uint32_t (*call)(WdBlVol *, const wchar_t *method, WdBlArg *a, int n); };      /* a method of Win32_EncryptableVolume. 0: good */
+bool wd_bl_read(const JsonNode *args, WdBl *b, WdErr *e);
+bool wd_bl_work(WdBlVol *v, WdBl *b, WdErr *e);
+bool wd_bl_run(const wchar_t *volume, WdBl *b, WdErr *e);      /* on the drive of Windows with this name, "\\\\?\\Volume{...}\\" */
+void wd_bl_answer(WdBuf *out, const WdBl *b);
+int wd_bl_numbers(const char *text, char out[56]);             /* 1: a recovery key, 0: another text, -1: a key with a wrong digit */
+typedef struct WdCare {
+    WdCareDo what;
+    WdDiskRef disk;
+    WdPartRef part;               /* trim, folder, defrag, devdrive */
+    int offline, read_only, on;   /* -1: not in the request */
+    char label[40];               /* devdrive */
+    uint64_t used, most;          /* keeps, the answer: the restore points. most UINT64_MAX: no limit */
+    int apm, aam;                 /* -1: only read. 0: off */
+    char folder[256];
+    WdBl bl;
+} WdCare;
+bool wd_care_read(const JsonNode *request, WdCare *c, WdErr *e);
+void wd_care_levels(const uint8_t identify[512], int *apm, int *aam);      /* -1: the disk has no such level */
+void wd_care_init(void (*emit)(WdBuf *), bool (*forget)(int));
+bool wd_care_start(int id, const JsonNode *request, WdErr *e);
+bool wd_care_stop(int id);                                                 /* false: this request is no care */
+bool wd_care_writes(void);                                                 /* a care that no job may run next to */
+/* Why this care is not for this disk, or NULL. seek: wd_disk_seek. */
+const char *wd_defrag_why(const DiskInfo *d, const DiskPartInfo *p, int seek);
+const char *wd_devdrive_why(const DiskInfo *d, const DiskPartInfo *p);
+bool wd_drive_label_ok(const char *label);                                 /* of a Dev Drive: 1 to 32 letters, digits, spaces, "-" and "_" */
+/* The command line of the program of Windows for this care, with its full path in dir (the system folder). False: none. */
+bool wd_care_command(const WdCare *c, char letter, const wchar_t *dir, wchar_t *exe, wchar_t *cmd, int cap);
+int wd_defrag_percent(const char *text);                                   /* the last progress in this output, -1: none */
+/* Runs a console program without a window. stop: an event that ends it as Ctrl+C does, or NULL: it is never ended. */
+bool wd_tool_run(const wchar_t *exe, const wchar_t *cmd, void *stop, void (*part)(const char *text, void *user), void *user, uint32_t *code, WdErr *e);
+void wd_care_end(void);
+bool wd_volume_at(WdDisk *d, const WdPartRef *p, wchar_t out[64], WdErr *e);
+void wd_fixture_log(const char *text);                                     /* a test: what would have been done */
+int wd_disk_seek(int number);                                              /* 1: a hard disk, 0: no seek time, -1: not known */
+bool wd_cache(WdDisk *d, const WdId *want, int set, int *now, WdErr *e);
+bool wd_format_ready(WdDisk *d, const WdId *want, const WdPartRef *p, char letter, WdErr *e);
+bool wd_state(WdDisk *d, const WdId *want, int offline, int read_only, WdErr *e);
 
 #endif

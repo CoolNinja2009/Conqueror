@@ -1,0 +1,6 @@
+# qemu with the UEFI firmware of Debian (OVMF, also with the Microsoft keys for Secure Boot) and the tools for the test disks.
+ARG BASE=docker.io/library/debian:trixie-slim
+FROM ${BASE}
+ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
+RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-x86 qemu-system-gui seabios ovmf python3 \
+    ntfs-3g e2fsprogs dosfstools fdisk && rm -rf /var/lib/apt/lists/*

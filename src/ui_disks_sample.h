@@ -7,18 +7,25 @@
  *   fail                                  the plan has checks that fail
  *   ioerror, lost                         the job stops with an error, or its session ends without an answer
  *   slow                                  the job stays at 42%
+ *   ask                                   the session has no rights, so the tools ask for them
+ *   dynamic                               one more disk: a dynamic one that is offline
+ *   nopools                               no storage pool
  *   seeds                                 seeds on other drives need files of the drive that is erased */
 #ifndef CONQUEROR_UI_DISKS_SAMPLE_H
 #define CONQUEROR_UI_DISKS_SAMPLE_H
 
 #include "disks.h"
+#include "disks_hist.h"
+#include "disks_read.h"
 
 bool      disks_sample_on(void);
 bool      disks_sample_has(const char *word);
 DiskList *disks_sample_list(uint32_t *err);             /* free with disks_sample_free */
 void      disks_sample_free(DiskList *list);
 bool      disks_sample_left(DiskLeft *out);
-DiskHealth disks_sample_health(void);
+/* A made-up answer for each read of docs/notes/disks-read-protocol.md, and points for the graphs of Health. */
+DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, void (*wake)(void));
+DiskHealthPoint *disks_sample_points(int *n);           /* malloc */
 
 /* The job: the same calls as disks_job_*. There is only one. */
 void     disks_sample_plan(const DiskRequest *r, double now);

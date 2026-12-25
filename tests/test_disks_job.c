@@ -408,6 +408,19 @@ TEST(journals) {
     CHECK(!left.unreadable && left.op == DISK_OP_ALLOCATE && left.disk == 1 && left.done == 2 && left.total == 3);
     CHECK(journal(ALLOC_HEAD "done=1\nsteps=2\ns0=shrink:2:x\ns1=move:3:x\ninner=copy:1048576:512\nend\n"));
     CHECK(!left.unreadable && left.done == 1);
+#define FILES_HEAD(kind) "kind=" kind "\ndisk=1\ndisk_guid=" G1 "\n"
+    static const struct { const char *text; DiskOp op; } files[] = {
+        { FILES_HEAD("split") "done=1\nsteps=2\ns0=resize:x:1\ns1=move:x:y:61:61\nend\n", DISK_OP_SPLIT },
+        { FILES_HEAD("merge") "done=1\nsteps=2\ns0=move:x:y:61:61\ns1=delete:x\nend\n", DISK_OP_MERGE },
+        { FILES_HEAD("recluster") "stage=61\nstage_id=1\nproof=0:x\nmoved=1:2\ndone=1\nsteps=2\ns0=stage:x\ns1=format:x:4096:\nend\n", DISK_OP_CLUSTER },
+        { FILES_HEAD("fsconvert") "stage=61\ndone=1\nsteps=2\ns0=stage:x\ns1=restore:x\ndrops=0\nend\n", DISK_OP_CONVERT_FS },
+    };
+    for (int i = 0; i < 4; i++) {
+        CHECK(journal(files[i].text) && !left.unreadable && left.op == files[i].op && left.disk == 1 && left.done == 1 && left.total == 2);
+        char cut[512];
+        snprintf(cut, sizeof cut, "%.*s", (int)strlen(files[i].text) - 1, files[i].text);
+        CHECK(journal(cut) && left.unreadable && left.op == DISK_OP_RESUME);
+    }
 
     static const char *const bad[] = {
         "", "garbage", "{\"a\":1}\n", MOVE_HEAD "chunk=1048576\nphase=copy\nend\n", MOVE_HEAD "chunk=0\nphase=copy\ndone=0\nend\n",
@@ -419,7 +432,8 @@ TEST(journals) {
         MOVE_HEAD "chunk=1048576\nphase=copy\ndone=0\n", MOVE_HEAD "chunk=1048576\nphase=copy\ndone=0\nen", MOVE_HEAD "chunk=1048576\nphase=copy\ndone=0\nend\nx",
         ALLOC_HEAD "done=2\nsteps=3\ns0=shrink:2:x\ns1=move:3:x\ns2=extend:1:x\n", MOVE_HEAD "chunk=1048576\nphase=copy\ndone=100\nend\n",
         "disk=2\ndisk_guid=" G1 "\npart_id=" G2 "\norig_type=" G2 "\nold_start=1048576\nnew_start=9223372036854774784\nlength=4194304\nchunk=512\nphase=copy\ndone=0\nend\n",
-        "kind=split\ndisk=1\ndisk_guid=" G1 "\ndone=0\nsteps=1\ns0=x\n", "kind=ntfs-shrink\ndisk_guid=" G1 "\n",
+        FILES_HEAD("split") "done=0\nsteps=1\ns0=x:\n", FILES_HEAD("split") "done=2\nsteps=1\ns0=x:\nend\n", FILES_HEAD("merge") "done=0\nsteps=2\ns0=x:\nend\n",
+        FILES_HEAD("fsconvert") "done=0\nsteps=0\nend\n", FILES_HEAD("other") "done=0\nsteps=1\ns0=x:\nend\n", "kind=ntfs-shrink\ndisk_guid=" G1 "\n",
     };
     for (int i = 0; i < (int)(sizeof bad / sizeof bad[0]); i++) {
         bool there = journal(bad[i]);

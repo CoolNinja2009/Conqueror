@@ -10,8 +10,10 @@
 #include "app.h"
 #include "db.h"
 #include "disks.h"
+#include "disks_hist.h"
 #include "picker.h"
 #include "ui_commands.h"
+#include "ui_disks_int.h"
 #include "ui_disks_sample.h"
 #include "ui_library.h"
 #include "ui_safety.h"
@@ -28,10 +30,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define ELL "\xE2\x80\xA6"
-#define DOT "  \xC2\xB7  "
-#define IC_SHIELD 0xEA18u
-#define IC_USB 0xE88Eu
 #define SEG_GAP 4.0f
 #define SMALL_BAR 40.0f
 #define SLIDER_H 62.0f
@@ -41,14 +39,27 @@
 #define T_ONLY_LEVEL "Windows reports only the status of this disk."
 #define T_PLAN_NOTE "Nothing changes yet. Windows can ask for permission."
 #define T_CANCELLED "Windows needs your permission to change a disk. Nothing changed."
-#define IMAGE_EXT ".pmimg"
 #else
 #define T_SYSTEM_DISK "System disk"
 #define T_ONLY_LEVEL "The system reports only the status of this disk."
 #define T_PLAN_NOTE "Nothing changes yet. The system can ask for your password."
 #define T_CANCELLED "The system needs your permission to change a disk. Nothing changed."
-#define IMAGE_EXT ".img"
 #endif
+
+#define disk_name(...) disk_title(__VA_ARGS__)
+#define part_name(...) disk_part_title(__VA_ARGS__)
+#define bus_name(...) disk_bus_name(__VA_ARGS__)
+#define level_name(...) disk_level_name(__VA_ARGS__)
+#define alpha(...) dk_alpha(__VA_ARGS__)
+#define text(...) dk_text(__VA_ARGS__)
+#define para(...) dk_para(__VA_ARGS__)
+#define label(...) dk_label(__VA_ARGS__)
+#define join(...) dk_join(__VA_ARGS__)
+#define level_color(...) dk_level_color(__VA_ARGS__)
+#define chip(...) dk_chip(__VA_ARGS__)
+#define choice(...) dk_choice(__VA_ARGS__)
+#define field_box(...) dk_field_box(__VA_ARGS__)
+#define sample(...) dk_sample(__VA_ARGS__)
 
 typedef enum Step { STEP_CHOOSE, STEP_PLAN, STEP_CONFIRM, STEP_RUN, STEP_END } Step;
 
@@ -68,10 +79,11 @@ typedef struct Row { DiskSeg *seg; int n; float w; } Row;   /* the segments of o
 
 static struct {
     bool open;
+    DkPage page;
     uint32_t tab, nav;         /* the tab of the view; it closes when the tab goes or navigates */
     DiskList *list;            /* the newest list, NULL before the first read ends or after an error */
     Row *row;                  /* one for each disk of the list */
-    uint32_t err, revision;
+    uint32_t err, revision, serial;
     bool read, again;          /* read: a result came. again: read one more time */
     double read_at;
     bool left_on, can;         /* an unfinished job; the engine is there */
@@ -81,6 +93,7 @@ static struct {
     int show;                  /* not 0: scroll to the selected disk */
     float list_h, scroll;
     BareRect sel_rect;
+    char want_file[ADDR_MAX * 3];   /* and the file of `:disks where` */
     char want[260];            /* a drive to select when the list comes: the argument of a command */
     int want_cmd;              /* and the command for it, 0: none */
     bool menu, menu_disk;      /* the menu of a segment, or of the full disk */
@@ -98,13 +111,20 @@ static struct {
     DiskInfo *disk, *target, *after;
     int part;                  /* index in disk->parts, -1 for the full disk or unallocated space */
     uint64_t start, length;    /* the segment */
-    char fs[24], label[128], letter[8], style[8], word[160], size_text[48], image[200], file[1024];
-    wchar_t folder[ADDR_MAX];
+    char fs[24], label[128], letter[8], style[8], word[160], size_text[48], file[1024];
     uint64_t size, lo, hi;
     bool full, grow, mount;
+    bool encrypt;              /* format on Linux: with a password */
+    char pass[256], again[256];
+    uint32_t cluster;          /* bytes, 0: automatic */
+    char stage[1024];          /* the folder that holds the files meanwhile */
+    char folders[DISK_FOLDERS][256]; int n_folders;      /* split */
+    bool accept_loss;
+    uint64_t to;               /* move: the new start */
     int from;                  /* index in disk->parts: the partition that gives the space */
     DisksJob *job;
     DiskJobView v;
+    int64_t log;                   /* the row of this job in the log */
     uint32_t rev;
     bool details, checks, up, focus;   /* up: the keys that opened this step are up */
     double at;                 /* the start of the step */
@@ -115,32 +135,24 @@ static struct {
     int n_root, erased;
 } S;
 
-static struct {
-    bool open, reading, failed, have;
-    DiskInfo *disk;
-    DiskHealth h;
-    DisksJob *job;
-    double at;
-} H;
-
 /* ---- small helpers -------------------------------------------------------------------------------------------- */
 
-static BareColor alpha(BareColor c, int a) { c.a = (uint8_t)a; return c; }
+BareColor dk_alpha(BareColor c, int a) { c.a = (uint8_t)a; return c; }
 
-static void text(const char *s, float size, BareColor c, bool strong) {
+void dk_text(const char *s, float size, BareColor c, bool strong) {
     char b[1024];
     bare_text(name_for_view(s, b, sizeof b), .font = app.font, .size = size, .weight = strong ? BARE_SEMIBOLD : BARE_REGULAR, .color = c,
               .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
 }
 
-static void para(const char *s, BareColor c) {
+void dk_para(const char *s, BareColor c) {
     char b[1024];
     bare_text(name_for_view(s, b, sizeof b), .font = app.font, .size = L.font, .color = c, .shadow = L.text_shadow);
 }
 
 static void size_text(uint64_t bytes, char *out, int cap) { disk_size_text(bytes, out, cap); }
 
-static bool sample(void) {
+bool dk_sample(void) {
 #ifdef CONQUEROR_DEV_TOOLS
     return disks_sample_on();
 #else
@@ -148,55 +160,42 @@ static bool sample(void) {
 #endif
 }
 
+const DiskList *dk_list(void) { return U.list; }
+uint32_t dk_list_serial(void) { return U.serial; }
+bool dk_reading(void) { return R.thread != NULL; }
 static const DiskInfo *disk_now(void) { return U.list && U.d >= 0 && U.d < U.list->count ? &U.list->disks[U.d] : NULL; }
 static const DiskSeg *seg_now(void) {
     if (!disk_now() || !U.row || U.s < 0 || U.s >= U.row[U.d].n) return NULL;
     return &U.row[U.d].seg[U.s];
 }
 
-static void disk_name(const DiskInfo *d, char *out, size_t cap) {
-    if (d->model[0]) snprintf(out, cap, "%s", d->model);
-    else snprintf(out, cap, "Disk %d", d->number);
+const DiskInfo *dk_disk(void) { return disk_now(); }
+const DiskPartInfo *dk_part(void) { return disk_now() && seg_now() ? seg_now()->part : NULL; }
+void dk_pick(int disk, uint64_t start) {
+    if (!U.row || !U.list || disk < 0 || disk >= U.list->count) return;
+    U.d = disk;
+    U.s = 0;
+    for (int k = 0; k < U.row[disk].n; k++) if (U.row[disk].seg[k].start == start) U.s = k;
+    U.show = 1;
+}
+bool dk_change_open(void) { return S.open; }
+bool dk_rights(void) { return sample() ? !disks_sample_has("ask") : disks_have_rights(); }
+bool dk_write_rights(void) { return sample() ? !disks_sample_has("ask") : disks_can_write_now(); }
+DiskRead *dk_read(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, bool admin) {
+#ifdef CONQUEROR_DEV_TOOLS
+    if (sample()) return disks_sample_read(op, d, p, args, app_wake);
+#endif
+    return disk_read_start(op, d, p, args, admin, plat_ui_owner(), app_wake);
 }
 
-/* "Data (D:)", "Recovery", "Unallocated". */
-static void part_name(const DiskPartInfo *p, char *out, size_t cap) {
-    const char *n = p->label[0] ? p->label : NULL;
-    if (!n) switch (p->kind) {
-    case DISK_PART_EFI: n = "EFI system"; break;
-    case DISK_PART_MSR: n = "Microsoft reserved"; break;
-    case DISK_PART_RECOVERY: n = "Recovery"; break;
-    case DISK_PART_SWAP: n = "Swap"; break;
-    case DISK_PART_MOVING: n = "Unfinished move"; break;
-    case DISK_PART_OTHER: n = "Unknown partition"; break;
-    default: n = p->mount[0] ? "" : "No name"; break;
-    }
-    if (!p->mount[0]) snprintf(out, cap, "%s", n);
-    else if (!n[0]) snprintf(out, cap, "%s", p->mount);
-    else snprintf(out, cap, "%s (%s)", n, p->mount);
-}
-
-static const char *bus_name(DiskBus b) {
-    switch (b) {
-    case DISK_BUS_SATA: return "SATA";
-    case DISK_BUS_NVME: return "NVMe";
-    case DISK_BUS_USB: return "USB";
-    case DISK_BUS_SD: return "SD card";
-    case DISK_BUS_VIRTUAL: return "Virtual disk";
-    default: return "";
-    }
-}
-static const char *level_name(DiskLevel l) {
-    return l == DISK_HEALTH_GOOD ? "Healthy" : l == DISK_HEALTH_WATCH ? "Watch this disk" : l == DISK_HEALTH_FAILING ? "Failing" : "No health data";
-}
-static BareColor level_color(DiskLevel l) {
+BareColor dk_level_color(DiskLevel l) {
     return l == DISK_HEALTH_GOOD ? L.good : l == DISK_HEALTH_WATCH ? L.warn : l == DISK_HEALTH_FAILING ? L.danger : L.faint;
 }
 
 static const DiskPartInfo *part_of(int i) { return S.disk && i >= 0 && i < S.disk->n_parts ? &S.disk->parts[i] : NULL; }
 
 /* Joins two values with the middle dot. */
-static void join(char *line, size_t cap, const char *more) {
+void dk_join(char *line, size_t cap, const char *more) {
     size_t n = strlen(line);
     if (more[0] && n < cap) snprintf(line + n, cap - n, "%s%s", n ? DOT : "", more);
 }
@@ -260,6 +259,41 @@ static void rows_free(void) {
 
 static void want_apply(void);
 
+/* The disk with planned changes shows as it is after the last of them, on the page Disks only. All other pages work with the real disk. */
+static struct { DiskInfo was, *copy; int at; bool on; } O;
+
+static void row_again(int i) {
+    if (!U.row) return;
+    free(U.row[i].seg);
+    U.row[i].w = 0;
+    U.row[i].seg = disk_segments(&U.list->disks[i], 1000, 10, SEG_GAP, &U.row[i].n);
+}
+static void overlay(bool on) {
+    const DiskSeg *g = seg_now();
+    uint64_t start = g ? g->start : 0;
+    int at = O.on ? O.at : -1;
+    if (O.on) {
+        U.list->disks[O.at] = O.was;
+        disk_info_free(O.copy);
+        O.copy = NULL;
+        O.on = false;
+    }
+    for (int i = 0; on && U.list && U.page == DK_DISKS && dk_planned()->n && !dk_planned_runs() && i < U.list->count; i++) {
+        if (!disk_queue_is(dk_planned(), &U.list->disks[i]) || !(O.copy = disk_info_copy(disk_queue_last(dk_planned())))) continue;
+        O.was = U.list->disks[i];
+        O.copy->health = O.was.health;
+        U.list->disks[i] = *O.copy;
+        O.at = at = i;
+        O.on = true;
+        break;
+    }
+    if (at < 0) return;
+    row_again(at);
+    if (at == U.d && U.row) { U.s = 0; for (int k = 0; k < U.row[at].n; k++) if (U.row[at].seg[k].start <= start) U.s = k; }
+}
+void dk_planned_changed(void) { overlay(true); }
+static bool planned(const DiskInfo *d) { return d && disk_queue_is(dk_planned(), d); }
+
 /* Takes the result of the worker. The selection stays on the same partition. */
 static void read_take(void) {
     if (!R.thread) return;
@@ -278,9 +312,11 @@ static void read_take(void) {
     const DiskSeg *g = seg_now();
     uint64_t start = g ? g->start : 0;
     int d = old ? disk_find(R.list, old) : -1;
+    overlay(false);
     rows_free();
     list_free(U.list);
     U.list = R.list;
+    U.serial++;
     R.list = NULL;
     U.err = R.err;
     U.left_on = R.left_on;
@@ -288,6 +324,7 @@ static void read_take(void) {
     U.can = R.can;
     snprintf(U.missing, sizeof U.missing, "%s", R.missing);
     U.read = true;
+    if (U.list && !sample()) dk_watch_list(U.list);
     U.row = U.list && U.list->count ? calloc((size_t)U.list->count, sizeof *U.row) : NULL;
     U.d = d >= 0 ? d : 0;
     U.s = 0;
@@ -296,6 +333,8 @@ static void read_take(void) {
     else if (U.row) for (int i = 1; i < U.row[0].n; i++) {   /* at the start: the largest part of the first disk */
         if (U.row[0].seg[i].length > U.row[0].seg[U.s].length) U.s = i;
     }
+    dk_planned_check(U.list);
+    overlay(true);
     if (U.menu) U.menu = false;
     want_apply();
 }
@@ -322,12 +361,12 @@ static const DiskInfo *left_disk(void) {
     for (int i = 0; U.list && i < U.list->count; i++) if (is_left(&U.list->disks[i])) return &U.list->disks[i];
     return NULL;
 }
-/* "3 of 8 steps" or "96 GB of 420 GB": a job of More space counts steps, and a move counts bytes. */
+/* "3 of 8 steps" or "96 GB of 420 GB": a move counts bytes, the other jobs count steps. */
 static void left_amount(char *out, size_t cap) {
     char a[32], b[32];
     out[0] = 0;
     if (U.left.unreadable || !U.left.total) return;
-    if (U.left.op == DISK_OP_ALLOCATE) { snprintf(out, cap, "%d of %d steps", (int)U.left.done, (int)U.left.total); return; }
+    if (disk_op_counts_steps(U.left.op)) { snprintf(out, cap, "%d of %d steps", (int)U.left.done, (int)U.left.total); return; }
     size_text(U.left.done, a, sizeof a);
     size_text(U.left.total, b, sizeof b);
     snprintf(out, cap, "%s of %s", a, b);
@@ -349,6 +388,7 @@ static bool in_use(const DiskInfo *d, char *why, size_t cap) {
     if (ui_ops_busy()) { snprintf(why, cap, "Files are being deleted. Wait until it finishes."); return true; }
     if (ui_arc_busy()) { snprintf(why, cap, "An archive job is running. Wait until it finishes."); return true; }
     if (ui_vedit_exporting()) { snprintf(why, cap, "A video is being exported. Wait until the export finishes."); return true; }
+    if (d && dk_rescue_uses(d)) { snprintf(why, cap, "A rescue uses this disk. Wait until it finishes, or stop it."); return true; }
     for (int i = 0; d && i < d->n_parts; i++) {
         wchar_t root[300];
         if (!root_of(d->parts[i].mount, root)) continue;
@@ -376,9 +416,16 @@ static void why_text(DiskWhyNot w, const DiskInfo *d, const DiskPartInfo *p, Dis
         break;
     case DISK_NOT_KIND: s = "The system needs this partition, so it stays as it is."; break;
     case DISK_NOT_ROOM:
-        s = op == DISK_OP_ALLOCATE ? "No other partition on this disk has space to give." : "There isn't enough space for this.";
+        s = op == DISK_OP_ALLOCATE ? "No other partition on this disk has space to give." :
+            op == DISK_OP_MOVE ? "There's no free space next to this partition." :
+            op == DISK_OP_SPLIT ? "This partition doesn't have enough free space for a second one, or the disk can't have more partitions." :
+            op == DISK_OP_MERGE ? "The next partition must use NTFS, and its files must fit on this one." :
+            op == DISK_OP_CONVERT ? (d->style == DISK_GPT ? "MBR can have only 4 partitions and 2 TB." : "The partitions leave no room for the larger GPT table.") :
+            "There isn't enough space for this.";
         break;
     case DISK_NOT_READONLY: s = d->offline ? "This disk is offline." : "This disk is read-only."; break;
+    case DISK_NOT_ENCRYPTED: s = op == DISK_OP_MERGE && p && !p->encrypted ? "BitLocker encrypts the next drive. Turn off BitLocker first." : "BitLocker encrypts this drive. Turn off BitLocker first."; break;
+    case DISK_NOT_HEALTH: s = "This disk is failing, and each change can be its last work. Copy your files, or save an image."; break;
     case DISK_NOT_IDENTITY: s = "This disk has no serial number, so a mix-up is possible. You can only set it up."; break;
     case DISK_NOT_MOVING: s = "A job on this disk didn't finish. Continue it first."; break;
     case DISK_NOT_ENGINE: if (d->error || !d->size) s = "Conqueror can't read this disk, so it can't change it."; break;
@@ -392,26 +439,39 @@ static void no_engine_text(char *out, size_t cap) {
     else snprintf(out, cap, "A part of Conqueror is missing. Install Conqueror again.");
 }
 
+bool dk_root_of(const char *mount, wchar_t *out) { return root_of(mount, out); }
+bool dk_can_write(const DiskInfo *d, char *why, size_t cap) {
+    why[0] = 0;
+    if (left_unknown()) snprintf(why, cap, "A disk job didn't finish, and its disk isn't known. So no disk can change now.");
+    else if (is_left(d)) snprintf(why, cap, "A job on this disk didn't finish. Continue it first.");
+    else if (S.open || dk_clone_runs() || dk_planned_runs()) snprintf(why, cap, "Another disk job is running. Wait until it finishes.");
+    else return !in_use(d, why, cap);
+    return false;
+}
+
 /* True when the action is possible for this segment (NULL: the full disk) now. */
 static bool can(const DiskInfo *d, const DiskSeg *g, DiskOp op, char *why, size_t cap) {
     why[0] = 0;
     if (!d) { snprintf(why, cap, "Select a disk first."); return false; }
     if (d->error) { snprintf(why, cap, "Couldn't read this disk (" W_ERR_TEXT ").", W_ERR_ARG(d->error)); return false; }
-    DiskWhyNot w = disk_can(d, op == DISK_OP_SETUP || op == DISK_OP_CLONE ? NULL : g, op);
+    DiskWhyNot w = disk_can(d, op == DISK_OP_SETUP || op == DISK_OP_CLONE || op == DISK_OP_CONVERT ? NULL : g, op);
     if (left_unknown()) { snprintf(why, cap, "A disk job didn't finish, and its disk isn't known. So no disk can change now."); return false; }
     if (is_left(d)) w = DISK_NOT_MOVING;
     if (w == DISK_CAN && !U.can) { no_engine_text(why, cap); return false; }
     why_text(w, d, g ? g->part : NULL, op, why, cap);
     if (w != DISK_CAN) return false;
-    if (S.open) { snprintf(why, cap, "Another disk job is running. Wait until it finishes."); return false; }
+    if (S.open || dk_clone_runs() || dk_planned_runs()) { snprintf(why, cap, "Another disk job is running. Wait until it finishes."); return false; }
+    if (planned(d) && !disk_queue_takes(op)) { snprintf(why, cap, "This disk has planned changes. Run them or clear the list first."); return false; }
     return !in_use(d, why, cap);
 }
 
 typedef struct ActDef { int cmd; int op; uint32_t glyph; const char *label, *menu; bool line; } ActDef;
-enum { OP_OPEN = -1, OP_HEALTH = -2 };
+enum { OP_OPEN = -1, OP_HEALTH = -2, OP_FACTS = -3, OP_CLONE_PART = -4, OP_COMPARE = -5, OP_MORE = -6, OP_UNLOCK = -7, OP_FILES = -8 };
 /* In the order of the menu. */
 static const ActDef acts[] = {
     { UC_NONE, OP_OPEN, IC_OPEN, "Open", "Open", false },
+    { UC_DISKS_FILES, OP_FILES, IC_FOLDER, "Files", "Files", false },
+    { UC_DISKS_BITLOCKER, OP_UNLOCK, IC_LOCK, "Unlock", "Unlock" ELL, false },
     { UC_DISKS_NEW, DISK_OP_CREATE, IC_ADD, "New partition", "New partition" ELL, false },
     { UC_DISKS_FORMAT, DISK_OP_FORMAT, 0xEA99 /* Broom */, "Format", "Format" ELL, true },
     { UC_DISKS_RESIZE, DISK_OP_RESIZE, 0xE799 /* AspectRatio */, "Resize", "Resize" ELL, false },
@@ -426,17 +486,49 @@ static const ActDef acts[] = {
     { UC_DISKS_RESTORE, DISK_OP_RESTORE, IC_HISTORY, "Restore image", "Restore image" ELL, false },
     { UC_DISKS_DELETE, DISK_OP_DELETE, IC_DELETE, "Delete", "Delete" ELL, true },
     { UC_DISKS_CLONE, DISK_OP_CLONE, IC_COPY, "Clone disk", "Clone disk" ELL, true },
+    { UC_DISKS_CLONE_PART, OP_CLONE_PART, IC_COPY, "Clone partition", "Clone partition" ELL, false },
+    { UC_DISKS_COMPARE, OP_COMPARE, IC_SEARCH, "Compare", "Compare with another disk" ELL, false },
     { UC_DISKS_SETUP, DISK_OP_SETUP, IC_SETTINGS, "Set up disk", "Set up disk" ELL, false },
-    { UC_DISKS_HEALTH, OP_HEALTH, IC_INFO, "Health", "Health", true },
+    { UC_DISKS_TOOLS, OP_MORE, IC_TILES, "More changes", "More changes" ELL, false },
+    { UC_DISKS_FACTS, OP_FACTS, IC_INFO, "Facts", "Facts" ELL, true },
+    { UC_DISKS_HEALTH, OP_HEALTH, 0xEB51 /* Heart */, "Health", "Health", false },
 };
 
 /* The actions that belong to this segment. An action that belongs here but is not possible now shows disabled. */
+/* The changes on the page Tools. They keep the files, and they do not go into the list. */
+static const struct { int cmd; DiskOp op; uint32_t glyph; const char *name, *line; } more_acts[] = {
+    { UC_DISKS_MOVE, DISK_OP_MOVE, IC_TILES, "Move", "To the free space next to it" },
+    { UC_DISKS_SPLIT, DISK_OP_SPLIT, IC_ADD, "Split", "Folders get their own partition" },
+    { UC_DISKS_MERGE, DISK_OP_MERGE, IC_LINK, "Merge", "With the next partition" },
+    { UC_DISKS_REPAIR, DISK_OP_REPAIR, IC_CHECK, "Repair", "The file system of a drive" },
+    { UC_DISKS_CLUSTER, DISK_OP_CLUSTER, IC_SETTINGS, "Cluster size", "For large or small files" },
+    { UC_DISKS_CONVERT_FS, DISK_OP_CONVERT_FS, IC_REFRESH, "Change the file system", "FAT32 to NTFS, or back" },
+    { UC_DISKS_CONVERT, DISK_OP_CONVERT, IC_REFRESH, "GPT or MBR", "The disk keeps its files" },
+};
+static int more_act(int n) {      /* the row of tile n. Linux has only some of them */
+    int i = 0;
+    while (i < countof(more_acts) && (!ui_cmd_here(more_acts[i].cmd) || n-- > 0)) i++;
+    return i;
+}
+void dk_more_tile_run(int i, float w) {
+    const DiskInfo *d = disk_now();
+    char why[300];
+    i = more_act(i);
+    can(d, seg_now(), more_acts[i].op, why, sizeof why);
+    if (!why[0] && planned(d)) snprintf(why, sizeof why, "This disk has planned changes. Run them or clear the list first.");
+    if (dk_tile(BARE_IDI("dk_mtile", (uint32_t)i), more_acts[i].glyph, more_acts[i].name, more_acts[i].line, why, !dk_write_rights(), w)) ui_cmd(more_acts[i].cmd, active_tab());
+}
+int dk_more_tiles(void) { int n = 0; for (int i = 0; i < countof(more_acts); i++) n += ui_cmd_here(more_acts[i].cmd); return n; }
+
 static bool belongs(const ActDef *a, const DiskInfo *d, const DiskSeg *g, bool whole) {
     const DiskPartInfo *p = g ? g->part : NULL;
-    if (a->op == OP_HEALTH || a->op == DISK_OP_SETUP) return true;
-    if (a->op == DISK_OP_CLONE) return d->style != DISK_BLANK;
+    if (a->op == OP_HEALTH || a->op == OP_FACTS || a->op == OP_MORE || a->op == DISK_OP_SETUP) return true;
+    if (a->op == DISK_OP_CLONE || a->op == OP_COMPARE) return d->style != DISK_BLANK;
+    if (a->op == OP_CLONE_PART) return p && !whole;
     if (whole || !g || d->style == DISK_BLANK) return false;
-    if (a->op == OP_OPEN) return p && p->mount[0];
+    if (a->op == OP_FILES) return p && p->kind == DISK_PART_DATA && !p->mount[0] && !p->locked && !p->encrypted;
+    if (a->op == OP_UNLOCK) return p && p->locked && !dk_bl_why(dk_disk(), p);
+    if (a->op == OP_OPEN) return p && p->mount[0] && !p->locked;
     if (!p) return a->op == DISK_OP_CREATE || a->op == DISK_OP_RESTORE;
     if (a->op == DISK_OP_CREATE) return false;
     if (p->kind != DISK_PART_DATA) return a->op == DISK_OP_FORMAT || a->op == DISK_OP_DELETE;
@@ -445,7 +537,14 @@ static bool belongs(const ActDef *a, const DiskInfo *d, const DiskSeg *g, bool w
 static bool act_can(const ActDef *a, const DiskInfo *d, const DiskSeg *g, char *why, size_t cap) {
     why[0] = 0;
     if (a->op == OP_OPEN) { if (g && g->part && g->part->locked) snprintf(why, cap, "This drive is locked. Unlock it first."); return !why[0]; }
-    if (a->op == OP_HEALTH) return true;
+    if (a->op == OP_HEALTH || a->op == OP_FACTS || a->op == OP_MORE) return true;
+    if (a->op == OP_UNLOCK || a->op == OP_FILES) return true;
+    if (a->op == OP_COMPARE || a->op == OP_CLONE_PART) {
+        if (S.open || dk_clone_runs() || dk_planned_runs()) snprintf(why, cap, "Another disk job is running. Wait until it finishes.");
+        else if (planned(d)) snprintf(why, cap, "This disk has planned changes. Run them or clear the list first.");
+        else if (d->error) snprintf(why, cap, "Couldn't read this disk (" W_ERR_TEXT ").", W_ERR_ARG(d->error));
+        return !why[0];
+    }
     return can(d, g, (DiskOp)a->op, why, cap);
 }
 
@@ -586,6 +685,17 @@ static BareState segment(const DiskInfo *d, const DiskSeg *g, float in, BareId i
 /* One bar with all segments. For a picture (pic) the tone of each segment comes from `pic`. */
 typedef struct Pic { const DiskInfo *d; uint64_t start; Tone tone; bool all; uint32_t salt; } Pic;
 
+BareState dk_segment(const DiskInfo *d, const DiskSeg *g, BareId id, float h, bool sel, int tone, int index, int count, uint32_t salt) {
+    return segment(d, g, 4, id, h, sel, (Tone)tone, index, count, salt);
+}
+BareColor dk_well(void) { return well(); }
+
+static void small_bar(const Pic *p, uint32_t key);
+void dk_bar(const DiskInfo *d, uint64_t start, int tone, bool all, uint32_t key) {
+    Pic p = { d, start, (Tone)tone, all, key + 1 };
+    small_bar(&p, key);
+}
+
 static void small_bar(const Pic *p, uint32_t key) {
     static float seen[2];    /* the width of the last frame */
     float w = seen[key & 1];
@@ -609,6 +719,8 @@ static void small_bar(const Pic *p, uint32_t key) {
     }
     free(v);
 }
+
+void dk_refresh(void) { read_start(); }
 
 /* ---- the sheet of a change: open, plan, start, end ----------------------------------------------------------------- */
 
@@ -659,7 +771,16 @@ static void roots_free(void) {
     S.n_root = S.erased = 0;
 }
 
+static void pass_wipe(void) {
+    for (volatile char *v = S.pass; v < S.pass + sizeof S.pass; v++) *v = 0;
+    for (volatile char *v = S.again; v < S.again + sizeof S.again; v++) *v = 0;
+}
+
+static bool encrypt_next;      /* the sheet Encryption opens Format: the next one starts with encryption on */
+static bool sheet_open(DiskOp op);
+
 static void sheet_close(void) {
+    pass_wipe();
     roots_free();
     if (S.job) disks_job_free(S.job, 0);
 #ifdef CONQUEROR_DEV_TOOLS
@@ -670,6 +791,13 @@ static void sheet_close(void) {
     disk_info_free(S.target);
     disk_info_free(S.after);
     memset(&S, 0, sizeof S);
+}
+
+/* The command `:disks format` with the choice "Encrypt with a password" on. */
+void dk_format_encrypted(void) {
+    encrypt_next = true;
+    sheet_open(DISK_OP_FORMAT);
+    encrypt_next = false;
 }
 
 /* "E" for a mount "E:", else "". */
@@ -740,6 +868,28 @@ static bool gives(const DiskPartInfo *g) {   /* a partition that can give space 
     return g->kind == DISK_PART_DATA && g->has_space && !g->locked && !strcmp(g->fs, "NTFS") && g->free > 2 * GB_;
 }
 
+/* The new start of a move. 0: the start of the free space before it, 1: the end of the free space after it, 2: the next start at a full MiB.
+ * 0: not possible. */
+static uint64_t move_to(int where) {
+    const DiskPartInfo *p = part_of(S.part);
+    if (!p) return 0;
+    uint64_t lo = S.disk->usable_start, hi = S.disk->usable_end, mib = 1048576, at[2] = { 0 };
+    for (int i = 0; i < S.disk->n_parts; i++) {
+        const DiskPartInfo *q = &S.disk->parts[i];
+        if (q->start < p->start && q->start + q->length > lo) lo = q->start + q->length;
+        if (q->start > p->start && q->start < hi) hi = q->start;
+    }
+    if (hi < p->start + p->length) return 0;
+    if (where == 0) at[0] = mib_up(lo);
+    else if (where == 1) at[0] = mib_down(hi - p->length);
+    else if (p->start % mib) { at[0] = mib_down(p->start); at[1] = mib_up(p->start); }
+    for (int i = 0; i < 2; i++) {
+        uint64_t far = at[i] > p->start ? at[i] - p->start : p->start - at[i];
+        if (at[i] >= lo && at[i] + p->length <= hi && far >= (where == 2 ? 16384 : mib) && (where != 0 || at[i] < p->start) && (where != 1 || at[i] > p->start)) return at[i];
+    }
+    return 0;
+}
+
 static bool sheet_open(DiskOp op) {
     char why[260];
     const DiskInfo *d = disk_now();
@@ -766,7 +916,7 @@ static bool sheet_open(DiskOp op) {
     S.open = true;
     S.op = op;
     S.part = S.from = -1;
-    bool whole = op == DISK_OP_SETUP || op == DISK_OP_CLONE || op == DISK_OP_RESUME;
+    bool whole = op == DISK_OP_SETUP || op == DISK_OP_CLONE || op == DISK_OP_RESUME || op == DISK_OP_CONVERT;
     if (g && !whole) {
         S.start = g->start;
         S.length = g->length;
@@ -788,6 +938,7 @@ static bool sheet_open(DiskOp op) {
         S.mount = !p->mount[0];
     }
     S.grow = true;
+    S.encrypt = encrypt_next && op == DISK_OP_FORMAT;
     if (op == DISK_OP_ALLOCATE) {   /* first the partition next to it, then the one with the most space */
         uint64_t most = 0;
         for (int i = 0; i < S.disk->n_parts; i++) {
@@ -795,23 +946,17 @@ static bool sheet_open(DiskOp op) {
             if (i != S.part && gives(o) && o->free > most) { most = o->free; S.from = i; }
         }
     }
-    if (op == DISK_OP_BACKUP && p) {
-        snprintf(S.image, sizeof S.image, "%s" IMAGE_EXT, p->label[0] ? p->label : "Disk image");
-        for (char *c = S.image; *c; c++) if (strchr("\\/:*?\"<>|", *c)) *c = '-';
-    }
+    if (op == DISK_OP_MERGE) for (int i = 0; p && i < S.disk->n_parts; i++)          /* the next one */
+        if (S.disk->parts[i].start > p->start && (S.from < 0 || S.disk->parts[i].start < S.disk->parts[S.from].start)) S.from = i;
+    if (op == DISK_OP_CONVERT) snprintf(S.style, sizeof S.style, S.disk->style == DISK_MBR ? "gpt" : "mbr");
+    if (op == DISK_OP_CONVERT_FS && p) snprintf(S.fs, sizeof S.fs, "%s", strcmp(p->fs, "NTFS") ? "NTFS" : "FAT32");
+    if (op == DISK_OP_CLUSTER) S.cluster = 65536;
+    if (op == DISK_OP_MOVE && p) S.to = move_to(0) ? move_to(0) : move_to(1);
     size_bounds();
     set_step(STEP_CHOOSE);
     U.menu = false;
     app_end_edit();
     return true;
-}
-
-static void image_path(char *out, size_t cap) {
-    char dir[ADDR_MAX * 3], sep[2] = { (char)PLAT_SEPC, 0 };
-    if (!S.folder[0]) { out[0] = 0; return; }
-    u8_from_w(dir, sizeof dir, S.folder, -1);
-    size_t n = strlen(dir), e = strlen(IMAGE_EXT), m = strlen(S.image);
-    snprintf(out, cap, "%s%s%s%s", dir, n && dir[n - 1] == sep[0] ? "" : sep, S.image, m > e && !strcmp(S.image + m - e, IMAGE_EXT) ? "" : IMAGE_EXT);
 }
 
 static void request(DiskRequest *r) {
@@ -824,18 +969,27 @@ static void request(DiskRequest *r) {
     snprintf(r->label, sizeof r->label, "%s", S.label);
     snprintf(r->letter, sizeof r->letter, "%s", S.letter);
     snprintf(r->style, sizeof r->style, "%s", S.style);
-    if (S.op == DISK_OP_BACKUP) image_path(r->file, sizeof r->file);
-    else snprintf(r->file, sizeof r->file, "%s", S.file);
-    r->offset = mib_up(S.start);
+    snprintf(r->file, sizeof r->file, "%s", S.file);
+    r->offset = S.op == DISK_OP_MOVE ? S.to : mib_up(S.start);
+    r->cluster = S.cluster;
+    r->accept_loss = S.accept_loss;
+    snprintf(r->stage, sizeof r->stage, "%s", S.stage);
+    memcpy(r->folders, S.folders, sizeof r->folders);
+    r->n_folders = S.n_folders;
     r->size = S.size;
     r->from = part_of(S.from) ? part_of(S.from)->number : 0;
     r->full = S.full;
+    r->encrypt = S.op == DISK_OP_FORMAT && S.encrypt && strcmp(S.fs, "swap");
+    r->password = r->encrypt ? S.pass : NULL;
     r->grow = S.grow;
     r->mount = S.mount;
 }
 
 static void end_with(bool good, const char *line) {
+    disks_hist_job_end(S.log, good ? "done" : S.v.state == DISK_JOB_STOPPED ? "stopped" : "failed", line);
+    S.log = 0;
     S.good = good;
+    pass_wipe();
     snprintf(S.end, sizeof S.end, "%s", line);
     set_step(STEP_END);
     S.hidden = false;
@@ -891,6 +1045,41 @@ static void roots_done(bool changed) {
         ui_seeds_moved(was, now);
 }
 
+static void step_text(const DiskStep *s, char *out, size_t cap);
+static void plain_step(char *out, size_t cap);
+static void loss_text(char *out, size_t cap) {
+    char name[400] = "";
+    if (S.op != DISK_OP_CONVERT_FS) { dk_loss_text(loss_disk(), S.op == DISK_OP_CLONE || S.op == DISK_OP_SETUP ? NULL : part_of(S.part), out, cap); return; }
+    if (part_of(S.part)) part_name(part_of(S.part), name, sizeof name);
+    snprintf(out, cap, "What FAT32 can't keep on %s will be deleted: links, encrypted files, and files and folders with a name that FAT32 doesn't permit. There is no undo.", name);
+}
+
+static const char *op_glyph_title(char *out, size_t cap, uint32_t *glyph);
+
+/* The row of the log before the first change, with the steps of the plan. */
+static void log_begin(void) {
+    char title[600], disk[400], line[700];
+    uint32_t glyph;
+    S.log = 0;
+    if (sample()) return;
+    op_glyph_title(title, sizeof title, &glyph);
+    disk_name(S.disk, disk, sizeof disk);
+    if (S.target) { size_t n = strlen(disk); snprintf(disk + n, sizeof disk - n, " to "); n += 4; if (n < sizeof disk) disk_name(S.target, disk + n, sizeof disk - n); }
+    char saved[1300];
+    dk_table_write(saved, sizeof saved);
+    size_t cap = (size_t)(S.v.n_steps + 1) * sizeof line + sizeof saved, n = 0;
+    char *all = malloc(cap);
+    if (!all) return;
+    all[0] = 0;
+    for (int i = 0; i < (S.v.n_steps ? S.v.n_steps : 1); i++) {
+        if (S.v.n_steps) step_text(&S.v.steps[i], line, sizeof line); else plain_step(line, sizeof line);
+        n += (size_t)snprintf(all + n, cap - n, "%s%s", i ? "\n" : "", line);
+    }
+    snprintf(all + n, cap - n, "%s", saved);
+    S.log = disks_hist_job_begin(disk, title, all);
+    free(all);
+}
+
 static void apply(void) {
     char why[260];
     if (S.step != STEP_CONFIRM || !S.v.can_apply || !S.up || (S.v.loses_data && !disk_confirm_ok(loss_disk(), S.word))) return;
@@ -901,6 +1090,7 @@ static void apply(void) {
         return;
     }
     set_step(STEP_RUN);
+    log_begin();
     if (!sample() && S.op != DISK_OP_LABEL) ui_seeds_let_go((const wchar_t *const *)S.root, S.n_root);
     if (!j_apply()) { read_start(); end_with(false, "The disk job didn't start. Nothing changed."); }
 }
@@ -927,15 +1117,21 @@ static void done_text(char *out, size_t cap) {
     case DISK_OP_SETUP: snprintf(out, cap, "%s is ready to use.", disk); break;
     case DISK_OP_ALLOCATE: snprintf(out, cap, "%s has more space.", part); break;
     case DISK_OP_CLONE: snprintf(out, cap, "The clone is ready."); break;
-    case DISK_OP_BACKUP: snprintf(out, cap, "The image is saved."); break;
     case DISK_OP_RESTORE: snprintf(out, cap, "The image is restored."); break;
+    case DISK_OP_MOVE: snprintf(out, cap, "%s is at its new place.", part); break;
+    case DISK_OP_SPLIT: snprintf(out, cap, "The folders are on their own partition."); break;
+    case DISK_OP_MERGE: snprintf(out, cap, "%s has the files and the space of both.", part); break;
+    case DISK_OP_CLUSTER: snprintf(out, cap, "%s has its new cluster size.", part); break;
+    case DISK_OP_CONVERT: snprintf(out, cap, "%s uses %s.", disk, !strcmp(S.style, "gpt") ? "GPT" : "MBR"); break;
+    case DISK_OP_CONVERT_FS: snprintf(out, cap, "%s uses %s.", part, S.fs); break;
+    case DISK_OP_REPAIR: snprintf(out, cap, "The file system of %s has no errors.", part); break;
     default: snprintf(out, cap, "The disk job is finished."); break;
     }
 }
 
 /* running: the job wrote already, so a text must not promise that nothing changed. The target of a clone is empty from its start on. */
 static const char *known_check(const char *id);
-static const char *code_text(const char *code, const char *check, bool running) {
+const char *dk_code_text(const char *code, const char *check, bool running) {
     if (known_check(check)) {                       /* refused before the first change, also when the job ran already */
         static char out[sizeof S.end];
         snprintf(out, sizeof out, "%s Nothing changed.", known_check(check));
@@ -986,13 +1182,15 @@ static void job_frame(void) {
         read_start();
         S.quit_after = S.ask = false;
         if (S.step == STEP_RUN) roots_done(false);
-        end_with(false, code_text(S.v.code, S.v.check, S.step == STEP_RUN));
+        end_with(false, dk_code_text(S.v.code, S.v.check, S.step == STEP_RUN));
     } else if (S.step == STEP_PLAN && st == DISK_JOB_PLANNED) {
         if (S.op == DISK_OP_RESIZE && S.v.max) {   /* the engine knows the limits better */
             S.lo = S.v.min;
             S.hi = S.v.max;
         }
         roots_find();
+        dk_table_forget();
+        if (S.op != DISK_OP_LABEL && S.op != DISK_OP_LETTER && S.op != DISK_OP_REPAIR) { dk_table_read(S.disk); dk_table_read(S.target); }
         set_step(STEP_CONFIRM);
         bare_announce(S.v.can_apply ? "Check the plan, then confirm." : "This can't start.", false);
     } else if (S.step == STEP_PLAN && st == DISK_JOB_STOPPED) set_step(STEP_CHOOSE);
@@ -1012,12 +1210,12 @@ static void job_frame(void) {
 
 /* ---- the parts of a sheet ------------------------------------------------------------------------------------------- */
 
-static BareBox field_box(void) {
+BareBox dk_field_box(void) {
     return (BareBox){ .padding = 8, .radius = L.liquid ? 12.0f : 4.0f, .color = L.field, .border = 1, .border_color = L.field_border };
 }
-static void label(const char *s) { text(s, 12, L.muted, false); }
+void dk_label(const char *s) { text(s, 12, L.muted, false); }
 
-static bool chip(BareId id, const char *s, const char *name, bool on, bool enabled, float w) {
+bool dk_chip(BareId id, const char *s, const char *name, bool on, bool enabled, float w) {
     BareState st = { 0 };
     bare_stack(.id = id, .width = w, .height = L.compact ? 26.0f : 30.0f, .pad = { 0, w > 0 ? 0.0f : 14.0f, 0, w > 0 ? 0.0f : 14.0f }, .align = BARE_CENTER, .justify = BARE_CENTER,
                .radius = L.liquid ? 10.0f : 4.0f, .color = on ? L.accent_soft : L.field, .border = 1, .border_color = on ? L.accent : BARE_CLEAR,
@@ -1030,7 +1228,7 @@ static bool chip(BareId id, const char *s, const char *name, bool on, bool enabl
     return enabled && (st.clicked || (st.focused && (bare_key_pressed(BARE_KEY_ENTER) || bare_key_pressed(BARE_KEY_SPACE))));
 }
 
-static void check_row(BareId id, const char *s, bool *on) {
+void dk_check(BareId id, const char *s, bool *on) {
     bare_row(.id = id, .width = BARE_GROW, .pad = { 5, 6, 5, 4 }, .gap = 10, .align = BARE_CENTER, .radius = L.liquid ? 9.0f : 4.0f, .hover = { .color = L.hover },
              .focus = { .border_color = L.accent }, .border = 1, .border_color = BARE_CLEAR, .focusable = true,
              .a11y = { .role = BARE_ROLE_CHECKBOX, .label = s, .checked = *on }) {
@@ -1043,7 +1241,7 @@ static void check_row(BareId id, const char *s, bool *on) {
 }
 
 /* A row of a list with one choice: a disk or a partition. */
-static bool choice(BareId id, uint32_t glyph, const char *name, const char *note, bool on, bool enabled) {
+bool dk_choice(BareId id, uint32_t glyph, const char *name, const char *note, bool on, bool enabled) {
     BareState st = { 0 };
     char all[700];
     snprintf(all, sizeof all, "%s, %s", name, note);
@@ -1060,10 +1258,10 @@ static bool choice(BareId id, uint32_t glyph, const char *name, const char *note
 }
 
 /* The start button: it is red when data goes away, and it never looks like the default button. */
-static bool start_button(const char *s, bool danger, bool enabled) {
+bool dk_start_button(BareId id, const char *s, bool danger, bool enabled) {
     BareColor c = danger ? L.danger : L.accent;
     BareState st = { 0 };
-    bare_row(.id = BARE_ID("dk_start"), .height = L.compact ? 26.0f : L.liquid ? 34.0f : 32.0f, .pad = { 0, 16, 0, 16 }, .align = BARE_CENTER,
+    bare_row(.id = id, .height = L.compact ? 26.0f : L.liquid ? 34.0f : 32.0f, .pad = { 0, 16, 0, 16 }, .align = BARE_CENTER,
              .radius = L.liquid ? 17.0f : 4.0f, .color = enabled ? alpha(c, L.dark ? 48 : 30) : L.field, .border = 1, .border_color = enabled ? c : BARE_CLEAR,
              .hover = { .color = enabled ? alpha(c, L.dark ? 84 : 58) : L.field }, .press = { .scale = enabled && L.liquid ? 0.96f : 0 }, .focusable = enabled,
              .focus = { .border_color = L.text }, .cursor = enabled ? BARE_CURSOR_DEFAULT : BARE_CURSOR_NOT_ALLOWED, .animate = L.fast,
@@ -1172,6 +1370,7 @@ static void fs_chips(uint64_t size) {
     label("File system");
     bare_row(.gap = 8, .a11y = { .role = BARE_ROLE_GROUP, .label = "File system" })
         for (int i = 0; i < n; i++) {
+            if (S.op == DISK_OP_SETUP && !strcmp(fs[i], "swap")) continue;
             bool fits = disk_fs_fits(fs[i], size);
             if (!fits && !strcmp(S.fs, fs[i])) snprintf(S.fs, sizeof S.fs, "%s", fs[0]);
             if (chip(BARE_IDI("dk_fs", (uint32_t)i), fs[i], fs[i], !strcmp(S.fs, fs[i]), fits, 0)) snprintf(S.fs, sizeof S.fs, "%s", fs[i]);
@@ -1179,7 +1378,8 @@ static void fs_chips(uint64_t size) {
     static const struct { const char *fs, *note; } notes[] = {
         { "NTFS", "For disks that stay with Windows." }, { "exFAT", "Works with Windows, macOS, Linux, cameras and TVs." },
         { "FAT32", "For old devices. Files can't be larger than 4 GB." }, { "ext4", "For disks that stay with Linux." },
-        { "btrfs", "For disks that stay with Linux." }, { "XFS", "For disks that stay with Linux." } };
+        { "btrfs", "For disks that stay with Linux." }, { "xfs", "For disks that stay with Linux." },
+        { "f2fs", "For memory cards and SSDs that stay with Linux." }, { "swap", "Linux moves memory there when it is full. It holds no files." } };
     for (int i = 0; i < countof(notes); i++) if (!strcmp(S.fs, notes[i].fs)) label(notes[i].note);
 }
 
@@ -1218,16 +1418,81 @@ static void letter_grid(bool automatic) {
     while (row <= 'Z') bare_row(.gap = 6) {
         for (int k = 0; k < 12 && row <= 'Z'; k++, row++) {
             char s[3] = { row, ':', 0 };
-            bool on = S.letter[0] == row && !S.letter[1], mine = own[0] == row;
+            bool on = S.letter[0] == row && !S.letter[1], mine = own[0] == row && S.op != DISK_OP_SPLIT;
             if (chip(BARE_IDI("dk_letter", (uint32_t)row), s, s, on, mine || !(used & (1u << (row - 'A'))), 38)) { S.letter[0] = row; S.letter[1] = 0; }
         }
     }
     if (!strcmp(S.letter, "none")) label("Without a letter, the drive doesn't show in " W_PC ".");
 #else
     (void)automatic; (void)letters_used;
-    check_row(BARE_ID("dk_mount"), "Mount it, so it shows in the sidebar", &S.mount);
+    dk_check(BARE_ID("dk_mount"), "Mount it, so it shows in the sidebar", &S.mount);
 #endif
 }
+
+/* The cluster sizes for this file system. automatic: with the choice of Windows. */
+static void cluster_chips(const DiskPartInfo *p, bool automatic) {
+    static const uint32_t size[] = { 0, 4096, 8192, 16384, 32768, 65536 };
+    static const char *const names[] = { "Automatic", "4 KB", "8 KB", "16 KB", "32 KB", "64 KB" };
+    const char *fs = automatic ? S.fs : "NTFS";
+    if (automatic && !disk_cluster_ok(fs, p ? p->length : 0, S.disk->sector, S.cluster)) S.cluster = 0;
+    bare_column(.width = BARE_GROW, .gap = 6) {
+        label("Cluster size");
+        bare_row(.gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "Cluster size" })
+            for (int i = automatic ? 0 : 1; i < countof(size); i++)
+                if (chip(BARE_IDI("dk_cl", (uint32_t)i), names[i], names[i], S.cluster == size[i], p && disk_cluster_ok(fs, p->length, S.disk->sector, size[i]), 0)) S.cluster = size[i];
+    }
+}
+/* The empty folder on another drive that holds the files while the partition gets a new file system. */
+static void stage_field(void) {
+    label("Folder for the files meanwhile");
+    bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) {
+        bare_row(.width = BARE_GROW, .clip = true) text(S.stage[0] ? S.stage : "No folder yet", L.font, S.stage[0] ? L.text : L.faint, false);
+        if (ui_button(BARE_ID("dk_stage"), IC_FOLDER, "Choose folder" ELL, true, !S.stage[0]).clicked) {
+            wchar_t w[ADDR_MAX];
+            if (sample()) snprintf(S.stage, sizeof S.stage, "D:%cStage", PLAT_SEPC);
+            else if (shell_pick_folder(NULL, w, ADDR_MAX)) u8_from_w(S.stage, sizeof S.stage, w, -1);
+            S.error[0] = 0;
+        }
+    }
+    para("An empty folder on another drive, with space for all files. Conqueror removes it at the end.", L.muted);
+}
+/* A folder in the root of the drive. */
+static void folder_add(const DiskPartInfo *p) {
+    wchar_t w[ADDR_MAX];
+    char path[1200];
+    if (sample()) snprintf(path, sizeof path, "%c:%c%s", p->mount[0], PLAT_SEPC, S.n_folders ? "Old projects" : "Photos");
+    else if (!shell_pick_folder(NULL, w, ADDR_MAX)) return;
+    else u8_from_w(path, sizeof path, w, -1);
+    char own[sizeof S.folders[0]];
+    S.error[0] = 0;
+    if (!p || !disk_root_folder(p->mount, path, own, sizeof own)) {
+        snprintf(S.error, sizeof S.error, "Choose a folder directly on this drive, not inside another folder.");
+        return;
+    }
+    for (int i = 0; i < S.n_folders; i++) if (!strcmp(S.folders[i], own)) return;
+    snprintf(S.folders[S.n_folders++], sizeof S.folders[0], "%s", own);
+}
+
+#ifndef _WIN32
+static bool pass_field(const char *id, const char *name, char *buf, size_t cap) {
+    BareBox box = field_box();
+    label(name);
+    BareState f = bare_input(buf, cap, .id = bare_id(id), .style = &box, .width = BARE_GROW, .caret = L.accent, .label = name, .password = true);
+    if (f.changed) S.error[0] = 0;
+    return f.submitted;
+}
+/* The choice "Encrypt with a password" of the Format sheet, with its two fields. true: Enter in a field. */
+static bool encrypt_fields(void) {
+    bool enter = false;
+    dk_check(BARE_ID("dk_crypt"), "Encrypt with a password", &S.encrypt);
+    if (S.encrypt) {
+        enter |= pass_field("dk_pass", "Password", S.pass, sizeof S.pass);
+        enter |= pass_field("dk_again", "Again", S.again, sizeof S.again);
+        para("Windows can't open this drive. A lost password can't be replaced, so nobody can open the drive again.", L.warn);
+    }
+    return enter;
+}
+#endif
 
 static bool choose_body(void) {   /* true: Enter in a field, as Continue */
     const DiskPartInfo *p = part_of(S.part);
@@ -1239,7 +1504,13 @@ static bool choose_body(void) {   /* true: Enter in a field, as Continue */
     case DISK_OP_FORMAT:
         fs_chips(p ? p->length : 0);
         enter = name_field();
-        check_row(BARE_ID("dk_full"), "Check the whole disk for bad sectors (slower)", &S.full);
+#ifdef _WIN32
+        cluster_chips(p, true);
+#endif
+        dk_check(BARE_ID("dk_full"), "Check the whole disk for bad sectors (slower)", &S.full);
+#ifndef _WIN32
+        if (strcmp(S.fs, "swap")) enter |= encrypt_fields();
+#endif
         break;
     case DISK_OP_LABEL: enter = name_field(); break;
     case DISK_OP_LETTER:
@@ -1260,6 +1531,12 @@ static bool choose_body(void) {   /* true: Enter in a field, as Continue */
         enter = size_field();
         if (p && S.hi <= p->length) label("It has no space after it to grow into.");
         else label("The rest becomes unallocated space.");
+        if (p && (S.disk->bus == DISK_BUS_NVME || S.disk->health.wear_percent >= 0)) {      /* space that the SSD can use for itself (feature 152) */
+            uint64_t keep = S.disk->size / 10, now = S.hi > S.size ? S.hi - S.size : 0;
+            bool fits = S.hi > keep && S.hi - keep >= S.lo;
+            if (chip(BARE_ID("dk_spare"), "Leave 10% for the SSD", "Leave 10% for the SSD", fits && now >= keep && now < keep + keep / 10, fits, 0)) { size_set(S.hi - keep); size_to_text(); S.error[0] = 0; }
+            label(fits ? "Free space helps an SSD stay fast and last longer when the drive is almost full." : "The drive has too many files to leave 10% free.");
+        }
         break;
     case DISK_OP_SETUP:
         para("Makes one empty partition on the whole disk.", L.text);
@@ -1284,6 +1561,71 @@ static bool choose_body(void) {   /* true: Enter in a field, as Continue */
         }
         if (part_of(S.from)) enter = size_field();
         label("Only empty space moves. Your files stay, but some of them move to a new place on the disk.");
+        break;
+    case DISK_OP_MOVE: {
+        static const struct { const char *name, *line; } t[] = { { "To the front", "The free space goes behind it" }, { "To the end", "The free space goes in front of it" }, { "To a clean start", "Faster on many SSDs" } };
+        label("Move the partition");
+        for (int i = 0; i < countof(t); i++) {
+            uint64_t to = move_to(i);
+            if (i == 2 && !to) continue;
+            if (choice(BARE_IDI("dk_move", (uint32_t)i), IC_DRIVE, t[i].name, to ? t[i].line : "No free space there", to && S.to == to, to != 0)) S.to = to;
+        }
+        para("All its files move with it. For a large partition this takes hours.", L.muted);
+        break;
+    }
+    case DISK_OP_SPLIT:
+        para("The folders that you choose move to a new partition behind this one.", L.text);
+        label("Folders");
+        for (int i = 0; i < S.n_folders; i++) bare_row(.width = BARE_GROW, .gap = 9, .align = BARE_CENTER) {
+            ui_icon(IC_FOLDER, 15, L.accent);
+            bare_row(.width = BARE_GROW, .clip = true) text(S.folders[i], L.font, L.text, false);
+            snprintf(line, sizeof line, "Remove %s", S.folders[i]);
+            if (ui_button(BARE_IDI("dk_unfold", (uint32_t)i), IC_CLOSE, "Remove", true, false).clicked) {
+                memmove(S.folders[i], S.folders[i + 1], sizeof S.folders[0] * (size_t)(S.n_folders - i - 1));
+                S.n_folders--;
+            }
+        }
+        bare_row(.width = BARE_GROW) if (ui_button(BARE_ID("dk_fold"), IC_ADD, "Add folder" ELL, S.n_folders < DISK_FOLDERS, !S.n_folders).clicked) folder_add(p);
+        enter = name_field();
+        letter_grid(true);
+        break;
+    case DISK_OP_MERGE:
+        if (part_of(S.from)) part_name(part_of(S.from), a, sizeof a); else a[0] = 0;
+        snprintf(line, sizeof line, "%s gets the files and the space of %s.", name, a);
+        para(line, L.text);
+        snprintf(line, sizeof line, "The files of %s go into a new folder. Its letter goes away.", a);
+        para(line, L.muted);
+        break;
+    case DISK_OP_CLUSTER:
+        cluster_chips(p, false);
+        para("Large clusters suit large files. Small clusters waste less space with many small files.", L.muted);
+        stage_field();
+        break;
+    case DISK_OP_CONVERT:
+        if (!strcmp(S.style, "gpt")) para(S.disk->system ? "Changes the disk of Windows from MBR to GPT. Then set the firmware of the PC to UEFI, or Windows doesn't start." :
+                                          "Changes the disk from MBR to GPT. All partitions and files stay.", L.text);
+        else para("Changes the disk from GPT to MBR. All partitions and files stay. A PC can't start from it in UEFI mode.", L.text);
+        break;
+    case DISK_OP_CONVERT_FS:
+        snprintf(line, sizeof line, "Changes %s from %s to %s and keeps the files.", name, p ? p->fs : "", S.fs);
+        para(line, L.text);
+        if (!strcmp(S.fs, "FAT32")) {
+            stage_field();
+            dk_check(BARE_ID("dk_lose"), "Leave out what FAT32 can't keep", &S.accept_loss);
+            para("This deletes links, encrypted files, and files and folders with a name that FAT32 doesn't permit. It also removes permissions and hidden streams.", L.muted);
+            para("A file of 4 GB or more stops the change.", L.muted);
+        } else label("Windows does this. It can't go back without another drive.");
+        break;
+    case DISK_OP_REPAIR:
+        snprintf(line, sizeof line, W_OS " looks for errors in the file system of %s and corrects them.", name);
+        para(line, L.text);
+#ifdef _WIN32
+        para("The drive isn't available meanwhile. Damaged files can end up in a folder with the name found.000.", L.muted);
+#else
+        /* the programs for FAT and exFAT have no such folder */
+        para(p && (!strncmp(p->fs, "ext", 3) || !strcmp(p->fs, "xfs")) ? "The drive isn't available meanwhile. Damaged files can end up in a folder with the name lost+found."
+                                                                       : "The drive isn't available meanwhile. Damaged files can get new names.", L.muted);
+#endif
         break;
     case DISK_OP_CLONE: {
         label("Clone to");
@@ -1315,31 +1657,7 @@ static bool choose_body(void) {   /* true: Enter in a field, as Continue */
             }
         }
         if (!others) para("Connect a second disk to clone to.", L.text);
-        check_row(BARE_ID("dk_grow"), "Use all the space of the new disk", &S.grow);
-        break;
-    }
-    case DISK_OP_BACKUP: {
-        char dir[ADDR_MAX * 3];
-        u8_for_view(dir, sizeof dir, S.folder);
-        label("Save to");
-        bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) {
-            bare_row(.width = BARE_GROW, .clip = true) text(S.folder[0] ? dir : "No place yet", L.font, S.folder[0] ? L.text : L.faint, false);
-            if (ui_button(BARE_ID("dk_place"), IC_FOLDER, S.folder[0] ? "Change" : "Choose a place", true, false).clicked && shell_pick_folder(NULL, S.folder, ADDR_MAX)) {
-                char mine[40];
-                S.error[0] = 0;
-                u8_from_w(dir, sizeof dir, S.folder, -1);
-                snprintf(mine, sizeof mine, "%s", p ? p->mount : "");
-                if (mine[0] && mine[1] == ':' && toupper((unsigned char)mine[0]) == toupper((unsigned char)dir[0]) && dir[1] == ':') {
-                    S.folder[0] = 0;
-                    snprintf(S.error, sizeof S.error, "Choose a place outside %s.", name);
-                }
-            }
-        }
-        BareBox box = field_box();
-        label("Name");
-        BareState f = bare_input(S.image, sizeof S.image, .id = BARE_ID("dk_image"), .style = &box, .width = BARE_GROW, .caret = L.accent, .label = "Name of the image");
-        if (f.changed) S.error[0] = 0;
-        enter = f.submitted;
+        dk_check(BARE_ID("dk_grow"), "Use all the space of the new disk", &S.grow);
         break;
     }
     case DISK_OP_RESTORE: {
@@ -1367,7 +1685,7 @@ static bool choose_body(void) {   /* true: Enter in a field, as Continue */
 }
 
 /* Continue of the step Choose. */
-static void choose_next(void) {
+static void choose_next(bool later) {      /* later: into the list of planned changes */
     const char *e = NULL;
     char b[260];
     const DiskPartInfo *p = part_of(S.part);
@@ -1385,20 +1703,43 @@ static void choose_next(void) {
             e = b;
         }
     }
+    if (S.op == DISK_OP_FORMAT && S.encrypt && strcmp(S.fs, "swap")) {
+        if (strcmp(S.pass, S.again)) e = "The passwords are different.";
+        else if (!disk_password_ok(S.pass)) e = "Use a password of at least 8 characters.";
+        else if (later) e = "A format with a password can't wait in the list. Run or clear the list first.";
+    }
     if (S.op == DISK_OP_CLONE && !S.target) e = "Choose the disk to clone to.";
-    if (S.op == DISK_OP_BACKUP && !S.folder[0]) e = "Choose a place for the image.";
-    else if (S.op == DISK_OP_BACKUP && (!S.image[0] || strpbrk(S.image, "\\/:*?\"<>|"))) e = "Enter a name for the image.";
     if (S.op == DISK_OP_RESTORE && !S.file[0]) e = "Choose an image.";
+    if (S.op == DISK_OP_SPLIT && !disk_label_ok("NTFS", S.label)) e = "The name is too long, or it has a character that NTFS doesn't permit.";
+    if (S.stage[0] && p && (S.stage[0] | 32) == (p->mount[0] | 32)) e = "Choose a folder on another drive.";
+    else if (S.stage[0] && strlen(S.stage) < 4) e = "Choose a folder, not a full drive.";
+    if (!e && S.op > DISK_OP_RESUME) {
+        DiskRequest r;
+        request(&r);
+        DiskInfo *after = disk_after(&r);
+        if (!after) e = "This change isn't possible here.";
+        disk_info_free(after);
+    }
     if (e) { snprintf(S.error, sizeof S.error, "%s", e); return; }
+    if (later) {
+        DiskRequest r;
+        request(&r);
+        if (dk_planned()->n >= DISK_QUEUE_MAX) snprintf(S.error, sizeof S.error, "The list is full. Run it first.");
+        else if (!dk_planned_add(&r)) snprintf(S.error, sizeof S.error, "This change isn't possible here.");
+        else sheet_close();
+        return;
+    }
     plan_start();
 }
 static bool choose_ready(void) {
     if (S.error[0]) return false;
     if (S.op == DISK_OP_CLONE) return S.target != NULL;
-    if (S.op == DISK_OP_BACKUP) return S.folder[0] != 0;
     if (S.op == DISK_OP_RESTORE) return S.file[0] != 0;
     if (S.op == DISK_OP_RESIZE) return part_of(S.part) && S.size != part_of(S.part)->length;
     if (S.op == DISK_OP_ALLOCATE) return S.size > 0;
+    if (S.op == DISK_OP_MOVE) return S.to != 0;
+    if (S.op == DISK_OP_SPLIT) return S.n_folders > 0;
+    if (S.op == DISK_OP_CLUSTER || (S.op == DISK_OP_CONVERT_FS && !strcmp(S.fs, "FAT32"))) return S.stage[0] != 0;
     if (S.op == DISK_OP_LETTER) {
         char own[8] = "";
         if (part_of(S.part)) letter_of(part_of(S.part), own, sizeof own);
@@ -1414,9 +1755,14 @@ static const struct { const char *id, *text; } check_texts[] = {
     { "fit", "There isn't enough space for this." }, { "room", "There isn't enough space for this." }, { "position", "There isn't enough space for this." },
     { "slot", "The disk has no place for one more partition." },
     { "part", "This partition can't change in this way." }, { "parts", "This partition can't change in this way." }, { "type", "This partition can't change in this way." },
-    { "fs", "This works only with NTFS." }, { "donor_fs", "This works only with NTFS." }, { "target_fs", "This works only with NTFS." },
+#ifdef _WIN32
+    { "fs", "This works only with NTFS." },
+#endif
+    { "donor_fs", "This works only with NTFS." }, { "target_fs", "This works only with NTFS." },
     { "label", "The name isn't possible." }, { "letter", "Another drive uses this letter." },
+#ifdef _WIN32
     { "bitlocker", "BitLocker protects this drive. Unlock it or turn BitLocker off first." },
+#endif
     { "system", "Windows runs from this partition." }, { "windows", "Windows runs from this partition." },
     { "boot_esp", "This PC starts from this partition." }, { "esp", "This PC starts from this partition." },
     { "msr", "Windows needs this partition." }, { "recovery", "Windows needs this partition." },
@@ -1449,6 +1795,7 @@ static const struct { const char *id, *text; } check_texts[] = {
     { "in_use", "A file is open on a partition that must move. Close the apps that use it." },
     { "move_fs", "A partition between these two can't move, because it doesn't use NTFS." },
     { "length", "A partition has an uneven size. Make it a little smaller or larger first." },
+    { "errors", "The file system has errors. The repair corrects them." }, { "cleanup", "The file system has small leftovers. The repair removes them." },
     { "identity", "The disk doesn't have a clear identity." }, { "serial", "The disk doesn't have a clear identity." },
 };
 
@@ -1458,7 +1805,7 @@ static const char *known_check(const char *id) {
 }
 
 /* The text of a check. false: an id that the view does not know, so *out has the text of the engine. */
-static bool check_text(const DiskCheck *c, const char **out) {
+bool dk_check_text(const DiskCheck *c, const char **out) {
     *out = known_check(c->id);
     if (*out) return true;
     *out = c->detail && c->detail[0] ? c->detail : c->id;
@@ -1486,6 +1833,10 @@ static void step_text(const DiskStep *s, char *out, size_t cap) {
     else if (!strcmp(k, "table")) snprintf(out, cap, "Make a new partition table");
     else if (!strcmp(k, "copy")) { size_text(s->length, a, sizeof a); snprintf(out, cap, s->length ? "Copy %s" : "Copy the files", a); }
     else if (!strcmp(k, "verify")) snprintf(out, cap, "Check the copy");
+    else if (!strcmp(k, "files")) { size_text(s->length, a, sizeof a); snprintf(out, cap, s->length ? "Move %s of files, and check each one" : "Move the files, and check each one", a); }
+    else if (!strcmp(k, "stage")) snprintf(out, cap, "Copy the files to the other drive, and check each one");
+    else if (!strcmp(k, "restore")) snprintf(out, cap, "Copy the files back, and check each one");
+    else if (!strcmp(k, "convert")) snprintf(out, cap, S.op == DISK_OP_CONVERT ? "Change the partition table to %s" : "Change the file system to %s", S.op == DISK_OP_CONVERT ? !strcmp(S.style, "gpt") ? "GPT" : "MBR" : S.fs);
     else if (!strcmp(k, "label")) snprintf(out, cap, "Change the name");
     else if (!strcmp(k, "letter")) snprintf(out, cap, "Change the letter");
     else snprintf(out, cap, "%s", k);
@@ -1497,7 +1848,7 @@ static void plain_step(char *out, size_t cap) {
     if (part_of(S.part)) part_name(part_of(S.part), name, sizeof name);
     size_text(S.size, a, sizeof a);
     switch (S.op) {
-    case DISK_OP_FORMAT: snprintf(out, cap, "Format %s as %s%s", name, S.fs, S.full ? ", and check the whole disk" : ""); break;
+    case DISK_OP_FORMAT: snprintf(out, cap, "Format %s as %s%s%s", name, S.fs, S.encrypt && strcmp(S.fs, "swap") ? " with a password" : "", S.full ? ", and check the whole disk" : ""); break;
     case DISK_OP_LABEL: snprintf(out, cap, S.label[0] ? "Change the name to \"%s\"" : "Remove the name", S.label); break;
     case DISK_OP_LETTER:
 #ifdef _WIN32
@@ -1511,17 +1862,21 @@ static void plain_step(char *out, size_t cap) {
     case DISK_OP_DELETE: snprintf(out, cap, "Delete %s", name); break;
     case DISK_OP_RESIZE: snprintf(out, cap, "Make %s %s, to %s", name, part_of(S.part) && S.size < part_of(S.part)->length ? "smaller" : "larger", a); break;
     case DISK_OP_SETUP: snprintf(out, cap, "Make a new partition table and one partition with %s", S.fs); break;
-    case DISK_OP_BACKUP: snprintf(out, cap, "Copy the content of %s to \"%s\"", name, S.image); break;
     case DISK_OP_RESTORE: snprintf(out, cap, "Copy the content of the image to the partition"); break;
     case DISK_OP_CLONE: snprintf(out, cap, "Copy all partitions to the new disk"); break;
     case DISK_OP_ALLOCATE: snprintf(out, cap, "Move %s of empty space", a); break;
+    case DISK_OP_MOVE: snprintf(out, cap, "Move %s, with its files", name); break;
+    case DISK_OP_SPLIT: snprintf(out, cap, "Make a partition, and move the folders to it"); break;
+    case DISK_OP_MERGE: snprintf(out, cap, "Move the files, then make %s larger", name); break;
+    case DISK_OP_CLUSTER: snprintf(out, cap, "Copy the files away, format %s, and copy them back", name); break;
+    case DISK_OP_CONVERT: snprintf(out, cap, "Change the partition table to %s", !strcmp(S.style, "gpt") ? "GPT" : "MBR"); break;
+    case DISK_OP_CONVERT_FS: snprintf(out, cap, "Change the file system to %s", S.fs); break;
+    case DISK_OP_REPAIR: snprintf(out, cap, "Correct the file system of %s", name); break;
     default: snprintf(out, cap, "Continue the move"); break;
     }
 }
 
-static void loss_text(char *out, size_t cap) {
-    const DiskInfo *d = loss_disk();
-    const DiskPartInfo *p = S.op == DISK_OP_CLONE || S.op == DISK_OP_SETUP ? NULL : part_of(S.part);
+void dk_loss_text(const DiskInfo *d, const DiskPartInfo *p, char *out, size_t cap) {      /* p NULL: the full disk */
     char disk[160], name[400], size[32], used[32], list[400] = "";
     disk_name(d, disk, sizeof disk);
     if (p) {
@@ -1554,6 +1909,7 @@ static const char *op_glyph_title(char *out, size_t cap, uint32_t *glyph) {
     disk_name(S.disk, disk, sizeof disk);
     *glyph = IC_DRIVE;
     for (int i = 0; i < countof(acts); i++) if (acts[i].op == (int)S.op) *glyph = acts[i].glyph;
+    for (int i = 0; i < countof(more_acts); i++) if (more_acts[i].op == S.op) *glyph = more_acts[i].glyph;
     switch (S.op) {
     case DISK_OP_FORMAT: snprintf(out, cap, "Format %s", part); break;
     case DISK_OP_LABEL: snprintf(out, cap, "Rename %s", part); break;
@@ -1568,8 +1924,14 @@ static const char *op_glyph_title(char *out, size_t cap, uint32_t *glyph) {
     case DISK_OP_SETUP: snprintf(out, cap, "Set up %s", disk); break;
     case DISK_OP_ALLOCATE: snprintf(out, cap, "Give %s more space", part); break;
     case DISK_OP_CLONE: snprintf(out, cap, "Clone %s", disk); break;
-    case DISK_OP_BACKUP: snprintf(out, cap, "Save an image of %s", part); break;
     case DISK_OP_RESTORE: snprintf(out, cap, "Restore an image"); break;
+    case DISK_OP_MOVE: snprintf(out, cap, "Move %s", part); break;
+    case DISK_OP_SPLIT: snprintf(out, cap, "Split %s", part); break;
+    case DISK_OP_MERGE: snprintf(out, cap, "Merge %s with the next partition", part); break;
+    case DISK_OP_CLUSTER: snprintf(out, cap, "Cluster size of %s", part); break;
+    case DISK_OP_CONVERT: snprintf(out, cap, "Change %s to %s", disk, !strcmp(S.style, "gpt") ? "GPT" : "MBR"); break;
+    case DISK_OP_CONVERT_FS: snprintf(out, cap, "Change %s to %s", part, S.fs); break;
+    case DISK_OP_REPAIR: snprintf(out, cap, "Repair %s", part); break;
     default: snprintf(out, cap, "Continue the disk job"); *glyph = IC_REFRESH; break;
     }
     return out;
@@ -1590,19 +1952,26 @@ static const char *start_word(void) {
     case DISK_OP_SETUP: return lose ? "Erase and set up" : "Set up";
     case DISK_OP_ALLOCATE: return "Move the space";
     case DISK_OP_CLONE: return "Erase and clone";
-    case DISK_OP_BACKUP: return "Save image";
     case DISK_OP_RESTORE: return lose ? "Erase and restore" : "Restore";
+    case DISK_OP_MOVE: return "Move";
+    case DISK_OP_SPLIT: return "Split";
+    case DISK_OP_MERGE: return "Merge";
+    case DISK_OP_CLUSTER: case DISK_OP_CONVERT: case DISK_OP_CONVERT_FS: return "Change";
+    case DISK_OP_REPAIR: return "Repair";
     default: return "Continue";
     }
 }
 static bool experimental(DiskOp op) {
-    return op == DISK_OP_ALLOCATE || op == DISK_OP_CLONE || op == DISK_OP_BACKUP || op == DISK_OP_RESTORE || op == DISK_OP_RESUME;
+    return op == DISK_OP_ALLOCATE || op == DISK_OP_CLONE || op == DISK_OP_RESTORE || op == DISK_OP_RESUME || (op > DISK_OP_RESUME && op != DISK_OP_REPAIR);
 }
-static bool can_stop(void) { return experimental(S.op); }   /* the other changes are one write */
+static bool by_windows(void) { return S.op == DISK_OP_REPAIR || S.op == DISK_OP_CONVERT || (S.op == DISK_OP_CONVERT_FS && !strcmp(S.fs, "NTFS")); }
+static bool can_stop(void) { return experimental(S.op) && !by_windows(); }   /* the other changes are one write, or a program of Windows does them */
 static const char *stop_text(void) {
-    if (S.op == DISK_OP_ALLOCATE || S.op == DISK_OP_RESUME || S.v.resumable) return "Stop waits for a safe place. You can continue later.";
+    bool stage = S.op == DISK_OP_CLUSTER || S.op == DISK_OP_CONVERT_FS;
+    if (S.v.resumable || (disk_op_continues(S.op) && !stage)) return "Stop waits for a safe place. You can continue later.";
+    if (stage) return can_stop() ? "Keep the folder with the files until the end. You can continue later." : "This can take a while and can't stop halfway.";
+    if (S.op == DISK_OP_REPAIR) return "This can take a while and can't stop halfway.";
     if (S.op == DISK_OP_CLONE) return "If you stop, the new disk isn't complete.";
-    if (S.op == DISK_OP_BACKUP) return "If you stop, there is no image.";
     if (S.op == DISK_OP_RESTORE) return "If you stop, the partition isn't complete.";
     return "This takes a moment and can't stop halfway.";
 }
@@ -1659,8 +2028,9 @@ static void details_text(void) {
 static void confirm_body(void) {
     char line[900];
     const DiskInfo *before = S.op == DISK_OP_CLONE && S.target ? S.target : S.disk;
-    Pic now = { before, S.start, S.v.loses_data ? TONE_ERASE : TONE_PLAIN, S.op == DISK_OP_SETUP || S.op == DISK_OP_CLONE, 1 };
-    Pic then = { S.after, S.op == DISK_OP_CREATE ? mib_up(S.start) : S.start, S.op == DISK_OP_DELETE ? TONE_PLAIN : TONE_NEW, S.op == DISK_OP_SETUP || S.op == DISK_OP_CLONE, 2 };
+    Pic now = { before, S.start, S.v.loses_data ? TONE_ERASE : TONE_PLAIN, S.op == DISK_OP_SETUP || S.op == DISK_OP_CLONE || S.op == DISK_OP_CONVERT, 1 };
+    Pic then = { S.after, S.op == DISK_OP_CREATE ? mib_up(S.start) : S.start, S.op == DISK_OP_DELETE ? TONE_PLAIN : TONE_NEW, S.op == DISK_OP_SETUP || S.op == DISK_OP_CLONE || S.op == DISK_OP_CONVERT, 2 };
+    if (S.op == DISK_OP_MOVE) then.start = S.to;
     if (S.op == DISK_OP_ALLOCATE && S.after) for (int i = 0; i < S.after->n_parts; i++) if (S.after->parts[i].number == part_of(S.part)->number) then.start = S.after->parts[i].start;
     bare_column(.width = BARE_GROW, .gap = 6) {
         bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) { bare_row(.width = 36) label("Now"); small_bar(&now, 0); }
@@ -1688,7 +2058,7 @@ static void confirm_body(void) {
         const DiskCheck *c = &S.v.checks[i];
         const char *s;
         if (c->status == DISK_CHECK_OK) continue;
-        check_text(c, &s);
+        dk_check_text(c, &s);
         bare_row(.width = BARE_GROW, .gap = 9, .align = BARE_START) {
             bare_row(.pad = { 3, 0, 0, 0 }) ui_icon(IC_WARN, 13, c->status == DISK_CHECK_FAIL ? L.danger : L.warn);
             bare_row(.width = BARE_GROW) para(s, L.text);
@@ -1705,8 +2075,13 @@ static void confirm_body(void) {
 
 /* What goes away. This and the word are below the part that scrolls, so they are always in view. */
 static void loss_box(void) {
-    char line[900];
+    char line[900], more[400] = "";
     loss_text(line, sizeof line);
+    if (S.seeds == 1) snprintf(more, sizeof more, "A seed on another drive needs a file here. Its content will be lost too. Bring the seed back first to keep it.");
+    else if (S.seeds) snprintf(more, sizeof more, "%d seeds on other drives need files here. Their content will be lost too. Bring the seeds back first to keep them.", S.seeds);
+    dk_loss_box(line, more);
+}
+void dk_loss_box(const char *line, const char *more) {
     bare_column(.width = BARE_GROW, .padding = 12, .gap = 6, .radius = L.liquid ? 14.0f : 4.0f, .color = alpha(L.danger, L.dark ? 40 : 26), .border = app.high_contrast ? 1.0f : 0,
                 .border_color = L.danger, .a11y = { .role = BARE_ROLE_GROUP, .label = line }) {
         bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_START) {
@@ -1715,43 +2090,47 @@ static void loss_box(void) {
                 char b[1024];
                 bare_text(name_for_view(line, b, sizeof b), .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.text, .shadow = L.text_shadow);
                 para("Copy the files that you want to keep to another disk first.", L.text);
-                if (S.seeds) {
-                    snprintf(line, sizeof line, S.seeds == 1 ? "A seed on another drive needs a file here. Its content will be lost too. Bring the seed back first to keep it."
-                                                             : "%d seeds on other drives need files here. Their content will be lost too. Bring the seeds back first to keep them.", S.seeds);
-                    para(line, L.text);
-                }
+                if (more[0]) para(more, L.text);
             }
         }
     }
 }
 
 /* The word that the user enters before data goes away. */
-static void word_field(void) {
+BareState dk_word_field(BareId id, const DiskInfo *d, char *typed, size_t cap) {
     char word[160], disk[160], line[400];
-    disk_confirm_word(loss_disk(), word, sizeof word);
-    disk_name(loss_disk(), disk, sizeof disk);
-    if (loss_disk()->serial[0]) snprintf(line, sizeof line, "Enter %s to confirm. It's the end of the serial number of %s.", word, disk);
+    disk_confirm_word(d, word, sizeof word);
+    disk_name(d, disk, sizeof disk);
+    if (d->serial[0]) snprintf(line, sizeof line, "Enter %s to confirm. It's the end of the serial number of %s.", word, disk);
     else snprintf(line, sizeof line, "Enter %s to confirm. It's the model of the disk.", word);
     para(line, L.text);
     BareBox box = field_box();
-    bool ok = disk_confirm_ok(loss_disk(), S.word);
-    if (ok) box.border_color = L.good;
+    if (disk_confirm_ok(d, typed)) box.border_color = L.good;
+    return bare_input(typed, cap, .id = id, .style = &box, .width = 220, .caret = L.accent, .label = line);
+}
+static void word_field(void) {
     if (S.focus) { S.focus = false; bare_focus(BARE_ID("dk_word")); }
-    BareState f = bare_input(S.word, sizeof S.word, .id = BARE_ID("dk_word"), .style = &box, .width = 220, .caret = L.accent, .label = line);
+    BareState f = dk_word_field(BARE_ID("dk_word"), loss_disk(), S.word, sizeof S.word);
+    bool ok = disk_confirm_ok(loss_disk(), S.word);
     if (f.changed) S.error[0] = 0;
     if (f.submitted && ok && S.up) { bare_focus(BARE_ID("dk_start")); S.up = false; }   /* Enter goes to the button. It must come up before it can press it */
 }
 
 /* The work of a job as a tank that fills. */
 static void run_tank(void) {
-    static float w = 480;
-    float h = 74, f = progress();
-    char pct[16], line[160], left[96];
-    snprintf(pct, sizeof pct, "%d%%", (int)(f * 100));
+    char line[160], left[96] = "";
     progress_text(line, sizeof line);
-    snprintf(left, sizeof left, "Step %d of %d", S.v.step, S.v.n_steps);
+    if (S.v.n_steps > 1 && S.v.step > 0) snprintf(left, sizeof left, "Step %d of %d", S.v.step, S.v.n_steps);
+    dk_tank(progress(), phase_text(), line, left);
+    if (S.v.rate) bare_wake_in(0.25f);
+}
+void dk_tank(float f, const char *title, const char *line, const char *left) {
+    static float w = 480;
+    float h = 74;
+    char pct[16];
+    snprintf(pct, sizeof pct, "%d%%", (int)(f * 100));
     bare_stack(.id = BARE_ID("dk_run"), .width = BARE_GROW, .height = h + 8, .padding = 4, .radius = L.liquid ? 18.0f : 6.0f, .color = well(),
-               .a11y = { .role = BARE_ROLE_PROGRESS, .label = phase_text(), .now = f, .min = 0, .max = 1, .value = pct }) {
+               .a11y = { .role = BARE_ROLE_PROGRESS, .label = title, .now = f, .min = 0, .max = 1, .value = pct }) {
         float r = bare_this().rect.w;
         if (r > 60 && fabsf(r - 8 - w) > 0.5f) { w = r - 8; bare_wake(); }
         bool glass = L.glassy && !app.high_contrast;
@@ -1761,25 +2140,18 @@ static void run_tank(void) {
             bare_row(.width = w, .height = h, .pad = { 0, 18, 0, 18 }, .gap = 14, .align = BARE_CENTER, .passthrough = true) {
                 text(pct, 26, L.text, true);
                 bare_column(.width = BARE_GROW, .gap = 3, .clip = true) {
-                    text(phase_text(), L.font, L.text, true);
+                    text(title, L.font, L.text, true);
                     if (line[0]) text(line, 12, L.text, false);
                 }
-                if (S.v.n_steps > 1 && S.v.step > 0) text(left, 12, L.muted, false);
+                if (left[0]) text(left, 12, L.muted, false);
             }
         }
     }
-    if (S.v.rate) bare_wake_in(0.25f);
 }
-
-#define SHEET(idv, lbl, w) bare_stack(.id = BARE_ID(idv "_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, \
-    .color = BARE_RGBA(0, 0, 0, L.liquid ? 60 : 110), .a11y = { .role = BARE_ROLE_DIALOG, .label = (lbl) }) \
-    bare_column(.id = BARE_ID(idv), .width = app.win.x < (w) + 24 ? app.win.x - 24 : (w), .padding = 22, .gap = 14, .radius = L.liquid ? 26.0f : 8.0f, \
-                .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_CLEAR : L.bar, .border = 1, .border_color = L.edge, \
-                .shadow = L.float_shadow, .animate = L.ui)
 
 /* The question when the window closes during a job. */
 static void ask_sheet(void) {
-    bool resume = S.v.resumable || S.op == DISK_OP_ALLOCATE || S.op == DISK_OP_RESUME, stop = can_stop();
+    bool stop = can_stop(), resume = S.v.resumable || (stop && disk_op_continues(S.op));
     SHEET("dk_ask", "A disk job is running", 480) {
         text("A disk job is running", 17, L.text, true);
         para(resume ? "Conqueror can stop it at a safe place and continue later." : stop ? stop_text() : "It can't stop halfway. Conqueror closes when it finishes.", L.text);
@@ -1807,7 +2179,8 @@ static void op_sheet(bool esc) {
         else { sheet_close(); return; }
         return;
     }
-    bool next = false, back = false, cancel = false, start = false, again = false;
+    bool next = false, later = false, back = false, cancel = false, start = false, again = false;
+    bool only = planned(S.disk), list = disk_queue_takes(S.op) && !S.encrypt && (only || !dk_planned()->n);      /* one list, for one disk */
     SHEET("dk_sheet", title, 600) {
         bare_row(.width = BARE_GROW, .gap = 11, .align = BARE_CENTER) {
             ui_icon(glyph, 18, S.op == DISK_OP_DELETE ? L.danger : L.accent);
@@ -1858,15 +2231,15 @@ static void op_sheet(bool esc) {
             switch (S.step) {
             case STEP_CHOOSE: {
                 if (ui_button(BARE_ID("dk_cancel"), 0, "Cancel", true, false).clicked) cancel = true;
-                BareState n = ui_button(BARE_ID("dk_next"), 0, "Continue", choose_ready(), true);
-                if (n.clicked && armed) next = true;
+                if (list && ui_button(BARE_ID("dk_later"), 0, "Add to list", choose_ready(), only).clicked && armed) next = later = true;
+                if (!only && ui_button(BARE_ID("dk_next"), 0, "Continue", choose_ready(), true).clicked && armed) next = true;
                 break;
             }
             case STEP_PLAN: if (ui_button(BARE_ID("dk_cancel"), 0, "Cancel", true, false).clicked) cancel = true; break;
             case STEP_CONFIRM:
                 if (ui_button(BARE_ID("dk_cancel"), 0, "Cancel", true, false).clicked) cancel = true;
                 if (!S.v.can_apply) again = ui_button(BARE_ID("dk_again"), IC_REFRESH, "Check again", true, true).clicked && armed;
-                else start = start_button(start_word(), S.v.loses_data, armed && (!S.v.loses_data || disk_confirm_ok(loss_disk(), S.word)));
+                else start = dk_start_button(BARE_ID("dk_start"), start_word(), S.v.loses_data, armed && !dk_table_waits() && (!S.v.loses_data || disk_confirm_ok(loss_disk(), S.word)));
                 break;
             case STEP_RUN:
                 if (can_stop() && ui_button(BARE_ID("dk_stop"), 0, "Stop", S.v.state == DISK_JOB_RUNNING, false).clicked) j_stop();
@@ -1882,119 +2255,7 @@ static void op_sheet(bool esc) {
     else if (back) set_step(STEP_CHOOSE);
     else if (again) plan_start();
     else if (start) apply();
-    else if (next && S.step == STEP_CHOOSE && armed && choose_ready()) choose_next();
-}
-
-/* ---- the health sheet ------------------------------------------------------------------------------------------------- */
-
-static void health_close(void) {
-    if (H.job) disks_job_free(H.job, 0);
-    disk_info_free(H.disk);
-    memset(&H, 0, sizeof H);
-}
-static bool health_open(void) {
-    const DiskInfo *d = disk_now();
-    if (!d) { app_toast("Select a disk first."); return false; }
-    health_close();
-    H.disk = disk_info_copy(d);
-    if (!H.disk) return false;
-    H.h = d->health;
-    H.open = true;
-    U.menu = false;
-    app_end_edit();
-    return true;
-}
-static void health_frame(void) {
-    if (!H.reading) return;
-#ifdef CONQUEROR_DEV_TOOLS
-    if (sample()) {
-        bare_wake_in(0.1f);
-        if (bare_time() - H.at > 0.6) { H.h = disks_sample_health(); H.reading = false; }
-        return;
-    }
-#endif
-    DiskHealth h;
-    if (disks_job_health_result(H.job, &h)) { H.h = h; H.reading = false; H.failed = !h.detailed; return; }
-    DiskJobView v = { 0 };
-    disks_job_view(H.job, &v);
-    if (v.state == DISK_JOB_FAILED) { H.reading = false; H.failed = true; }
-    disk_view_free(&v);
-}
-static void health_read(void) {
-    H.failed = false;
-    H.at = bare_time();
-    H.reading = true;
-    if (sample()) return;
-    if (!H.job) H.job = disks_job_new(app_wake);
-    if (!H.job || !disks_job_health(H.job, H.disk, plat_ui_owner())) { H.reading = false; H.failed = true; }
-}
-
-static void fact(const char *name, const char *value) {
-    bare_row(.width = BARE_GROW, .height = 26, .gap = 10, .align = BARE_CENTER, .a11y = { .role = BARE_ROLE_GROUP, .label = name, .value = value }) {
-        bare_row(.width = 190) text(name, L.font, L.muted, false);
-        bare_row(.width = BARE_GROW, .clip = true) text(value, L.font, L.text, false);
-    }
-}
-static void number(char *out, size_t cap, int64_t v, const char *after) {   /* 2,310 */
-    char raw[32], b[48];
-    if (v < 0) { snprintf(out, cap, "Not known"); return; }
-    int n = snprintf(raw, sizeof raw, "%lld", (long long)v), k = 0;
-    for (int i = 0; i < n && k < 46; i++) { if (i && (n - i) % 3 == 0) b[k++] = ','; b[k++] = raw[i]; }
-    b[k] = 0;
-    snprintf(out, cap, "%s%s", b, after);
-}
-
-static void health_sheet(bool esc) {
-    char disk[160], title[200], v[96];
-    const DiskInfo *d = H.disk;
-    const DiskHealth *h = &H.h;
-    disk_name(d, disk, sizeof disk);
-    snprintf(title, sizeof title, "Health of %s", disk);
-    if (esc) { health_close(); return; }
-    bool close = false;
-    SHEET("dk_health", title, 500) {
-        bare_row(.width = BARE_GROW, .gap = 11, .align = BARE_CENTER) { ui_icon(IC_DRIVE, 18, L.accent); bare_row(.width = BARE_GROW, .clip = true) text(title, 17, L.text, true); }
-        bare_row(.width = BARE_GROW, .pad = { 12, 14, 12, 14 }, .gap = 12, .align = BARE_CENTER, .radius = L.liquid ? 14.0f : 4.0f, .color = alpha(level_color(h->level), L.dark ? 34 : 28),
-                 .border = app.high_contrast ? 1.0f : 0, .border_color = level_color(h->level)) {
-            ui_icon(h->level == DISK_HEALTH_GOOD ? IC_CHECK : h->level == DISK_HEALTH_NONE ? IC_INFO : IC_WARN, 18, level_color(h->level));
-            bare_column(.width = BARE_GROW, .gap = 3) {
-                text(level_name(h->level), 15, L.text, true);
-                if (h->reason[0]) para(h->reason, L.text);
-                if (h->level >= DISK_HEALTH_WATCH) para("Copy the files that you want to keep to another disk.", L.text);
-            }
-        }
-        float most = app.win.y - 270;
-        bare_column(.id = BARE_ID("dk_facts"), .width = BARE_GROW, .max_height = most < 90 ? 90 : most, .scroll = BARE_SCROLL_Y) {
-            if (h->detailed) {
-                if (h->celsius >= 0) snprintf(v, sizeof v, "%d \xC2\xB0" "C", h->celsius); else snprintf(v, sizeof v, "Not known");
-                fact("Temperature", v);
-                number(v, sizeof v, h->wear_percent, "%"); fact("Life used", v);
-                number(v, sizeof v, h->hours, " hours"); fact("Time in use", v);
-                if (h->bytes_written >= 0) size_text((uint64_t)h->bytes_written, v, sizeof v); else snprintf(v, sizeof v, "Not known");
-                fact("Written in total", v);
-                if (h->bad_sectors >= 0) { number(v, sizeof v, h->bad_sectors, ""); fact("Bad sectors", v); }
-                if (h->media_errors >= 0) { number(v, sizeof v, h->media_errors, ""); fact("Read and write errors", v); }
-                if (h->unsafe_stops >= 0) { number(v, sizeof v, h->unsafe_stops, ""); fact("Unsafe shutdowns", v); }
-                bare_row(.width = BARE_GROW, .pad = { 6, 0, 6, 0 }) bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
-            } else {
-                label(T_ONLY_LEVEL);
-                bare_box(.width = 1, .height = 6);
-            }
-            fact("Serial number", d->serial[0] ? d->serial : "Not known");
-            fact("Connection", bus_name(d->bus)[0] ? bus_name(d->bus) : "Not known");
-            size_text(d->size, v, sizeof v);
-            fact("Size", v);
-            fact("Layout", d->style == DISK_GPT ? "GPT" : d->style == DISK_MBR ? "MBR" : d->style == DISK_BLANK ? "Not set up" : "Managed by the system");
-        }
-        if (H.failed) para("This disk doesn't give its health data.", L.danger);
-        bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
-            if (H.reading) label("Reading" ELL);
-            else if (h->needs_admin && !h->detailed && !S.open && ui_button(BARE_ID("dk_read"), IC_SHIELD, "Read details", U.can, false).clicked) health_read();
-            bare_box(.width = BARE_GROW);
-            if (ui_button(BARE_ID("dk_health_ok"), 0, "Close", true, true).clicked) close = true;
-        }
-    }
-    if (close) health_close();
+    else if (next && S.step == STEP_CHOOSE && armed && choose_ready()) choose_next(later || only);
 }
 
 /* ---- the menu ---------------------------------------------------------------------------------------------------------- */
@@ -2071,14 +2332,46 @@ void ui_disks_sheet(void) {
     was_down = down;
     if (S.open && S.ask) { if (esc) S.ask = false; else ask_sheet(); return; }
     if (S.open && !S.hidden) { op_sheet(esc); return; }
-    if (H.open) { health_sheet(esc); return; }
+    if (dk_tool_open()) { dk_tool_sheet(esc); return; }
+    if (dk_off_open()) { dk_off_sheet(esc); return; }
+    if (dk_trial_open()) { dk_trial_sheet(esc); return; }
+    if (dk_remote_open()) { dk_remote_sheet(esc); return; }
+    if (dk_clone_open()) { dk_clone_sheet(esc); return; }
+    if (dk_planned_open()) { dk_planned_sheet(esc); return; }
+    if (dk_start_open()) { dk_start_sheet(esc); return; }
+    if (dk_netboot_open()) { dk_netboot_sheet(esc); return; }
+    if (dk_pools_open()) { dk_pools_sheet(esc); return; }
+    if (dk_rmenu_open()) { dk_rmenu_sheet(esc); return; }
+    if (dk_pool_open()) { dk_pool_sheet(esc); return; }
+    if (dk_net_open()) { dk_net_sheet(esc); return; }
+    if (dk_wipe_open()) { dk_wipe_sheet(esc); return; }
+    if (dk_recover_asks()) { dk_recover_ask_sheet(esc); return; }
+    if (dk_rescue_open()) { dk_rescue_sheet(esc); return; }
+    if (dk_recover_shown()) { dk_recover_sheet(esc); return; }
+    if (dk_care_open()) { dk_care_sheet(esc); return; }
+    if (dk_bl_open()) { dk_bl_sheet(esc); return; }
+    if (dk_guide_open()) { dk_guide_sheet(esc); return; }
+    if (dk_image_open()) { dk_image_sheet(esc); return; }
+    if (dk_copy_open()) { dk_copy_sheet(esc); return; }
+    if (dk_backup_open()) { dk_backup_sheet(esc); return; }
     if (U.menu) { if (ui_disks_shown()) menu_sheet(esc); else U.menu = false; }
 }
-bool ui_disks_sheet_open(void) { return U.menu || H.open || (S.open && (!S.hidden || S.ask)); }
+bool ui_disks_sheet_open(void) { return U.menu || dk_rmenu_open() || dk_pool_open() || dk_net_open() || dk_pools_open() || dk_tool_open() || dk_start_open() || dk_netboot_open() || dk_wipe_open() || dk_recover_asks() || dk_rescue_open() || dk_recover_shown() || dk_care_open() || dk_bl_open() || dk_copy_open() || dk_backup_open() || dk_image_open() || dk_clone_open() || dk_guide_open() || dk_planned_open() || (S.open && (!S.hidden || S.ask)) || dk_off_open() || dk_trial_open() || dk_remote_open(); }
 
 /* ---- the view ------------------------------------------------------------------------------------------------------------ */
 
-static void close_view(void) { U.open = U.menu = false; }
+static void close_view(void) {
+    U.open = U.menu = false;
+    dk_health_free();
+    disks_session_keep(false);
+}
+void dk_page(DkPage page) {
+    U.page = page;
+    U.menu = false;
+    overlay(true);
+}
+
+DkPage dk_page_now(void) { return U.page; }
 
 static void title_bar(void) {
     char sum[64] = "";
@@ -2087,7 +2380,11 @@ static void title_bar(void) {
     bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER, .pad = { 8, 10, 4, 14 }) {
         ui_icon(IC_DRIVE, 18, L.accent);
         text("Disks", 16, L.text, true);
-        text(sum, 12.5f, L.muted, false);
+        if (app.win.x > 900) text(sum, 12.5f, L.muted, false);
+        bare_row(.gap = 4, .pad = { 0, 0, 0, 8 }, .a11y = { .role = BARE_ROLE_TAB_LIST, .label = "Pages" }) {
+            static const char *const pages[DK_PAGES] = { "Disks", "Copy", "Images", "Backup", "Health", "Tools" };
+            for (int i = 0; i < DK_PAGES; i++) if (chip(BARE_IDI("dk_page", (uint32_t)i), pages[i], pages[i], (int)U.page == i, true, 0)) dk_page((DkPage)i);
+        }
         bare_box(.width = BARE_GROW);
         if (ui_icon_button(BARE_ID("dk_refresh"), IC_REFRESH, !R.thread, "Refresh (F5)").clicked) read_start();
         if (ui_icon_button(BARE_ID("dk_close"), IC_CLOSE, true, "Close (Esc)").clicked) close_view();
@@ -2102,16 +2399,20 @@ static void empty_text(uint32_t glyph, const char *title, const char *line) {
     }
 }
 
-static void notice(BareId id, uint32_t glyph, BareColor c, const char *s, const char *button, int cmd) {
+bool dk_notice(BareId id, uint32_t glyph, BareColor c, const char *s, const char *button) {
+    bool hit = false;
     bare_row(.pad = { 4, 10, 6, 10 }, .width = BARE_GROW)
         bare_row(.id = id, .width = BARE_GROW, .pad = { 8, 8, 8, 14 }, .gap = 11, .align = BARE_CENTER, .radius = L.liquid ? 14.0f : 4.0f, .color = alpha(c, L.dark ? 36 : 40),
                  .border = app.high_contrast ? 1.0f : 0, .border_color = c, .a11y = { .role = BARE_ROLE_GROUP, .label = s }) {
             ui_icon(glyph, 15, c);
             bare_row(.width = BARE_GROW) para(s, L.text);
-            if (button && ui_button(BARE_ID("dk_notice_go"), 0, button, true, false).clicked) {
-                if (cmd) ui_cmd(cmd, active_tab()); else S.hidden = false;
-            }
+            hit = button && ui_button(bare_id_index("dk_notice_go", (uint32_t)id), 0, button, true, false).clicked;
         }
+    return hit;
+}
+static void notice(BareId id, uint32_t glyph, BareColor c, const char *s, const char *button, int cmd) {
+    if (!dk_notice(id, glyph, c, s, button)) return;
+    if (cmd) ui_cmd(cmd, active_tab()); else S.hidden = false;
 }
 
 static float bar_height(void) { return L.compact ? 56.0f : 78.0f; }
@@ -2221,7 +2522,7 @@ static void details_bar(float w) {
             BareState m = { 0 };
             for (int i = 0; i < countof(acts); i++) {
                 const ActDef *q = &acts[i];
-                if (q->op == OP_HEALTH || q->op == DISK_OP_CLONE || q->op == DISK_OP_BACKUP) continue;    /* in More */
+                if (q->op == OP_HEALTH || q->op == OP_FACTS || q->op == DISK_OP_CLONE || q->op == DISK_OP_BACKUP) continue;    /* in More */
                 /* also for a disk that has no table and no file system: Set up is all that it permits */
                 if (q->op == DISK_OP_SETUP && d->style != DISK_BLANK && !d->error && !(p && !p->start && !p->fs[0])) continue;
                 if (q->op == DISK_OP_RESTORE && p) continue;
@@ -2233,7 +2534,7 @@ static void details_bar(float w) {
                 BareId id = BARE_IDI("dk_act", (uint32_t)i);
                 BareState s = { 0 };
                 bare_stack(.a11y = { .role = BARE_ROLE_GROUP, .label = why[0] ? why : NULL })
-                    s = ui_button(id, q->glyph, q->label, ok, q->op == OP_OPEN || (q->op == DISK_OP_SETUP && ok) || (q->op == DISK_OP_CREATE && ok));
+                    s = ui_button(id, q->glyph, q->label, ok, q->op == OP_OPEN || q->op == OP_UNLOCK || (q->op == DISK_OP_SETUP && ok) || (q->op == DISK_OP_CREATE && ok));
                 if (!ok) ui_arc_tip(id, s, why);
                 if (s.clicked) run = q;
             }
@@ -2249,6 +2550,9 @@ static void body(void) {
     float w = bare_this().rect.w, side = L.liquid ? 14.0f : 12.0f;
     if (w < 200) w = app.win.x - 300;
     title_bar();
+    if (dk_clone_runs()) bare_row(.width = BARE_GROW, .pad = { 4, side, 8, side }) dk_clone_card();
+    if (dk_wipe_runs()) bare_row(.width = BARE_GROW, .pad = { 4, side, 8, side }) dk_wipe_card();
+    if (dk_rescue_runs()) bare_row(.width = BARE_GROW, .pad = { 4, side, 8, side }) dk_rescue_card();
     if (S.open && S.hidden && S.step == STEP_RUN) {
         char s[300], t[200];
         progress_text(t, sizeof t);
@@ -2269,6 +2573,20 @@ static void body(void) {
             snprintf(s, sizeof s, "A disk job on %s didn't finish%s%s%s. Continue it before you change this disk.", n, t[0] ? " (" : "", t, t[0] ? ")" : "");
             notice(BARE_ID("dk_left"), IC_WARN, L.warn, s, "Continue", UC_DISKS_CONTINUE);
         }
+    }
+    if (dk_planned_runs()) dk_planned_card();
+    else if (dk_planned()->n && U.page == DK_DISKS) {
+        char s[300], n[160];
+        disk_name(dk_planned()->v[0].before, n, sizeof n);
+        snprintf(s, sizeof s, dk_planned()->n == 1 ? "%d change is planned for %s." : "%d changes are planned for %s.", dk_planned()->n, n);
+        notice(BARE_ID("dk_planned"), IC_LIST, L.accent, s, "Show the list", UC_DISKS_PLANNED);
+    }
+    if (U.page == DK_IMAGES) { dk_images_page(w); return; }
+    if (U.page == DK_BACKUP) { dk_backup_page(w); return; }
+    if (U.page == DK_COPY) { dk_copy_page(w); return; }      /* it needs no list of disks */
+    if (U.page != DK_DISKS && U.read && U.list && U.list->count) {
+        if (U.page == DK_HEALTH) dk_health_page(w); else dk_tools_page(w);
+        return;
     }
     bare_column(.id = BARE_ID("dk_list"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .pad = { 2, side, 10, side }) {
         BareState ls = bare_this();
@@ -2336,7 +2654,13 @@ bool ui_disks_keys(void) {
     if (!ui_disks_shown() || ui_disks_sheet_open()) return false;
     if (bare_key_pressed(BARE_KEY_ESCAPE)) { close_view(); return true; }
     if (bare_key_pressed(BARE_KEY_F5)) { read_start(); return true; }
-    if (!U.row) return false;
+    if (!U.row || U.page == DK_COPY || U.page == DK_IMAGES || U.page == DK_BACKUP) return false;
+    if (U.page != DK_DISKS) {   /* the disk of the page */
+        if (bare_focused()) return false;
+        if (bare_key_pressed(BARE_KEY_LEFT)) { go(U.d - 1, 0); return true; }
+        if (bare_key_pressed(BARE_KEY_RIGHT)) { go(U.d + 1, 0); return true; }
+        return false;
+    }
     if (bare_key_pressed(BARE_KEY_LEFT)) { go(U.d, U.s - 1); return true; }
     if (bare_key_pressed(BARE_KEY_RIGHT)) { go(U.d, U.s + 1); return true; }
     if (bare_key_pressed(BARE_KEY_UP)) { if (U.d > 0) go(U.d - 1, 0); return true; }
@@ -2368,9 +2692,26 @@ static bool same_mount(const char *mount, const char *want) {
 
 static bool cmd_run(int cmd) {
     if (cmd == UC_DISKS) return true;
-    if (cmd == UC_DISKS_HEALTH) return health_open();
+    if (cmd == UC_DISKS_HEALTH) { dk_page(DK_HEALTH); return true; }
+    if (cmd == UC_DISKS_TOOLS) { dk_page(DK_TOOLS); return true; }
+    if (cmd == UC_DISKS_COPIES) { dk_page(DK_COPY); return true; }
+    if (cmd == UC_DISKS_IMAGES) { dk_page(DK_IMAGES); return true; }
+    if (cmd == UC_DISKS_BACKUPS) { dk_page(DK_BACKUP); return true; }
+    if (cmd == UC_DISKS_REMOTE_IMAGE) return dk_remote_show(U.want_file[0] ? U.want_file : NULL);
+    if (cmd == UC_DISKS_TRIAL) return dk_trial_show(dk_disk() && !dk_disk()->system ? dk_disk() : NULL);
+    if (cmd == UC_DISKS_IMAGE) { ui_image_cmd(cmd, NULL); return true; }
+    if (dk_rmenu_cmd(cmd) || dk_pools_cmd(cmd) || dk_wipe_cmd(cmd) || dk_start_cmd(cmd) || dk_netboot_cmd(cmd)) return true;
+    if (dk_pool_cmd(cmd) || dk_net_cmd(cmd)) return true;
+    if (dk_recover_cmd(cmd, U.want_file[0] ? U.want_file : NULL)) return true;
+    if (planned(disk_now()) && (cmd == UC_DISKS_CLONE_PART || cmd == UC_DISKS_COMPARE || cmd == UC_DISKS_CLONE || dk_edit_op(cmd) >= 0 || cmd == UC_DISKS_ERASE || cmd == UC_DISKS_BASIC)) { app_toast("This disk has planned changes. Run them or clear the list first."); return true; }
+    if (dk_clone_cmd(cmd, U.want_file[0] ? U.want_file : NULL)) return true;
+    if (cmd == UC_DISKS_FILES) return dk_part_files(dk_disk(), dk_part());
+    if (dk_is_tool(cmd)) return dk_tool_cmd(cmd, U.want_file[0] ? U.want_file : NULL);
+    if (dk_is_care(cmd)) return dk_care_cmd(cmd);
+    if (cmd == UC_DISKS_PLANNED) { dk_page(DK_DISKS); return dk_planned_show(); }
     if (cmd == UC_DISKS_CONTINUE) return sheet_open(DISK_OP_RESUME);
     for (int i = 0; i < countof(acts); i++) if (acts[i].cmd == cmd) return sheet_open((DiskOp)acts[i].op);
+    for (int i = 0; i < countof(more_acts); i++) if (more_acts[i].cmd == cmd) return sheet_open(more_acts[i].op);
     return false;
 }
 
@@ -2391,7 +2732,7 @@ static void want_apply(void) {
 /* Each command of the group `disks`. It opens the view or a sheet, and it never starts a change. drive: "D:", or NULL for the selection. */
 bool ui_disks_run(int cmd, Tab *t, const char *drive) {
     if (!t) return false;
-    if (S.open && S.hidden && cmd != UC_DISKS && cmd != UC_DISKS_HEALTH) { S.hidden = false; return true; }
+    if (S.open && S.hidden && cmd != UC_DISKS && cmd != UC_DISKS_HEALTH && cmd != UC_DISKS_TOOLS && cmd != UC_DISKS_COPIES && cmd != UC_DISKS_IMAGES && cmd != UC_DISKS_BACKUPS && !dk_is_tool(cmd)) { S.hidden = false; return true; }
     snprintf(U.want, sizeof U.want, "%s", drive ? drive : "");
     U.want_cmd = cmd == UC_DISKS ? 0 : cmd;
     if (!ui_disks_on(t)) {
@@ -2401,6 +2742,8 @@ bool ui_disks_run(int cmd, Tab *t, const char *drive) {
         ui_library_close(t);
         ui_games_close(t);
         U.open = true;
+        U.page = DK_DISKS;
+        disks_session_keep(true);
         U.tab = t->uid;
         U.nav = t->nav;
         U.menu = false;
@@ -2414,20 +2757,68 @@ bool ui_disks_run(int cmd, Tab *t, const char *drive) {
     return true;
 }
 
+bool ui_disks_guide(Tab *t, const char *word) {
+    if (!ui_disks_run(UC_DISKS_TOOLS, t, NULL)) return false;
+    dk_guide_show(word);
+    return dk_guide_open();
+}
+
+static bool run_file(int cmd, Tab *t, const wchar_t *file) {
+    U.want_file[0] = 0;
+    if (file) u8_from_w(U.want_file, sizeof U.want_file, file, -1);
+    return ui_disks_run(cmd, t, NULL);
+}
+bool ui_disks_remote(Tab *t, const char *what) {
+    snprintf(U.want_file, sizeof U.want_file, "%s", what ? what : "");
+    return ui_disks_run(UC_DISKS_REMOTE_IMAGE, t, NULL);
+}
+bool ui_disks_where(Tab *t, const wchar_t *file) { return run_file(UC_DISKS_WHERE, t, file); }
+bool ui_disks_stick(int cmd, Tab *t, const wchar_t *file) { return run_file(cmd, t, file); }      /* also a stick with several systems, and Windows on a USB disk */
+bool ui_disks_recover_file(Tab *t, const wchar_t *file) { return run_file(UC_DISKS_RECOVER, t, file); }
+
 bool ui_disks_on(const Tab *t) { return U.open && t && t->uid == U.tab && t->nav == U.nav; }
 void ui_disks_close(const Tab *t) { if (ui_disks_on(t)) close_view(); }
 bool ui_disks_shown(void) { return ui_disks_on(active_tab()); }
 
 /* A change is in work: the window must not close, and a drive must not go. */
-bool ui_disks_busy(void) { return job_runs(); }
-void ui_disks_window_close(void) { S.ask = true; }
+bool ui_disks_busy(void) { return job_runs() || dk_rescue_runs() || dk_pool_runs() || dk_net_runs() || dk_recover_runs() || dk_wipe_runs() || dk_clone_runs() || dk_planned_runs() || dk_care_writes() || dk_start_runs() || dk_pools_runs() || dk_rmenu_runs(); }
+void ui_disks_window_close(void) {
+    if (dk_newpc_runs()) app_toast("Conqueror prepares Windows. Close it after that ends.");
+    else if (dk_start_runs()) app_toast("Conqueror saves the start entries. Close it after that ends.");
+    else if (dk_pools_runs()) app_toast("A change of a volume is in work. Close Conqueror after it ends.");
+    else if (dk_rmenu_runs()) app_toast("Conqueror copies the rescue system. Close it after that ends.");
+    else if (dk_pool_runs() || dk_net_runs()) app_toast("A change of a disk is in work. Close Conqueror after it ends.");
+    else if (dk_care_writes()) app_toast("A format is in work. Close Conqueror after it ends.");
+    else if (dk_clone_runs()) dk_clone_ask();
+    else if (dk_planned_runs()) dk_planned_ask();
+    else if (job_runs()) S.ask = true;
+    else if (dk_wipe_runs()) dk_wipe_ask();
+    else dk_recover_ask();
+}
 
 void ui_disks_frame(void) {
     static bool started;
+    ui_copies_frame();
+    ui_images_frame();
+    dk_backup_frame();
+    dk_off_frame();
+    dk_trial_frame();
+    dk_remote_frame();
+    dk_clone_frame();
+    dk_recover_frame();
+    dk_wipe_frame();
+    dk_start_frame();
+    dk_pools_frame();
+    dk_rmenu_frame();
+    dk_pool_frame();
+    dk_net_frame();
     U.frame++;
     read_take();
+    dk_planned_frame();
     job_frame();
-    health_frame();
+    dk_tool_frame();
+    dk_health_frame(ui_disks_shown() && U.page == DK_HEALTH);
+    dk_watch_frame();
     if (!started) {   /* once: tell about a disk job that did not finish. It reads one small file */
         started = true;
         DiskLeft left;
@@ -2438,19 +2829,38 @@ void ui_disks_frame(void) {
 #endif
         if (on) { app_toast("A disk job didn't finish."); app.toast_cmd = UC_DISKS; app.toast_cmd_label = "Show"; }
     }
-    if (U.again && !R.thread && !job_runs()) read_start();
+    if (U.again && !R.thread && !job_runs() && !dk_clone_runs() && !dk_planned_writes()) read_start();
     if (!U.open) return;
     Tab *t = app_tab_by_uid(U.tab);
-    if (!t || t->nav != U.nav) { close_view(); if (S.open && S.step != STEP_RUN) sheet_close(); health_close(); return; }   /* the tab went, or it opened another folder */
+    if (!t || t->nav != U.nav) { close_view(); if (S.open && S.step != STEP_RUN) sheet_close(); dk_tool_free(); dk_care_free(); dk_bl_free(); return; }   /* the tab went, or it opened another folder */
     if (!ui_disks_shown()) return;
     if (!sample() && plat_disks_revision() != U.revision && bare_time() - U.read_at > 1.0) U.again = true;   /* a disk came, went or changed */
 }
 
 void ui_disks_quit(void) {
+    dk_table_forget();
+    ui_copies_quit();
+    dk_planned_quit();
+    dk_wipe_quit();
+    dk_start_quit();
+    dk_pools_quit();
+    dk_rmenu_quit();
+    dk_pool_quit();
+    dk_net_quit();
+    dk_recover_quit();                         /* it saves the map of a rescue */
+    dk_clone_quit();                           /* before the snapshots of the images: it stops a clone at a safe place */
+    dk_off_quit();
+    dk_trial_quit();
+    dk_remote_quit();
+    dk_backup_quit();
+    ui_images_quit();
     if (S.job) disks_job_free(S.job, 30000);   /* a job in work stops at a safe place first */
     S.job = NULL;
     sheet_close();
-    health_close();
+    dk_tool_free(); dk_care_free(); dk_bl_free(); dk_care_quit();
+    dk_health_free();
+    dk_watch_quit();
+    disks_session_end(5000);
     if (R.thread) {
         bool done = plat_thread_join(R.thread, 2000);   /* a disk that does not answer must not hold the end of the program */
         plat_thread_free(R.thread);
@@ -2459,6 +2869,7 @@ void ui_disks_quit(void) {
         list_free(R.list);
         R.list = NULL;
     }
+    overlay(false);
     rows_free();
     list_free(U.list);
     memset(&U, 0, sizeof U);

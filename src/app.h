@@ -1109,6 +1109,12 @@ void ui_games_quit(void);
 
 /* ---- the Disks view (ui_disks.c): `:disks`, docs/plans/m23-disk-manager.md ---- */
 bool ui_disks_run(int cmd, Tab *t, const char *drive);   /* a UC_DISKS_* command: opens the view or a sheet, and never starts a change */
+bool ui_disks_messages(void);                         /* messages about disks while the user does other work (ui_disks_watch.c) */
+void ui_disks_set_messages(bool on);
+bool ui_disks_guide(Tab *t, const char *word);         /* a guide on the page Tools: "ssd", "failing", "full" or "sale" */
+bool ui_disks_where(Tab *t, const wchar_t *file);     /* the sheet that shows the sectors of a file. NULL: the user chooses it */
+bool ui_disks_recover_file(Tab *t, const wchar_t *file);               /* lost files in this image */
+bool ui_disks_stick(int cmd, Tab *t, const wchar_t *file);                      /* a stick that starts a PC, from this file */
 bool ui_disks_on(const Tab *t);                  /* the tab t has the view */
 void ui_disks_close(const Tab *t);              /* hides the view when the tab t has it */
 bool ui_disks_shown(void);                      /* the active tab shows the view */
@@ -1120,6 +1126,31 @@ void ui_disks_sheet(void);                      /* with the overlays */
 bool ui_disks_busy(void);                       /* a change of a disk is in work: the window must not close */
 void ui_disks_window_close(void);               /* asks "Stop and continue later" or "Keep working" */
 void ui_disks_quit(void);
+
+/* ui_disks_tasks.c: backup jobs */
+void ui_backup_let_go(const wchar_t *drive);                       /* before an eject: closes the backup of this drive that the user looks at */
+bool ui_backup_run(const char *name);                              /* starts the job now. A job erases nothing, so a rule can do it */
+bool ui_disks_remote(Tab *t, const char *what);                     /* images on a remote location: what NULL, a file of an image, or "get" */
+bool ui_backup_shutdown(const char *word);                          /* "Back up, then turn off": word off (also NULL), restart or signout (ui_disks_off.c) */
+
+/* ui_images.c: images, virtual disks and ISO files (the page Images of the Disks view) */
+void ui_image_cmd(int cmd, const wchar_t *path);                   /* UC_DISKS_IMAGE, UC_DISKS_IMAGE_OPEN, UC_DISKS_VDISK or UC_DISKS_ISO */
+bool ui_is_media(const wchar_t *path);                             /* an ISO or a raw image that a start stick can take */
+bool ui_is_image(const wchar_t *path);                             /* a name that can be an image, a virtual disk or an ISO file */
+bool ui_images_busy(void);
+void ui_images_frame(void);
+void ui_images_quit(void);
+
+/* ui_copies.c: copies with a check of each file, and hash files (the page Copy of the Disks view) */
+void ui_copy_new(int cmd, const wchar_t *const *paths, int n, const wchar_t *to);     /* the sheet of a new copy: UC_DISKS_COPY, UC_DISKS_CARD or UC_DISKS_MIRROR. to: the target, or NULL */
+bool ui_disks_wipe_files(const wchar_t *const *paths, int n);     /* the sheet that erases files. n 0: the user adds them there */
+bool ui_copy_hashes(bool make, const wchar_t *path);               /* path: a folder to make a hash file for, or a hash file. NULL: the user chooses */
+const char *ui_copies_use_drive(const wchar_t *drive);             /* the copy that runs and needs this drive, or NULL */
+bool ui_copies_busy(void);
+void ui_copies_frame(void);
+void ui_copies_quit(void);
+bool ui_copies_panel_wanted(void);
+void ui_copies_panel(void);                                        /* in the transfer panel */
 
 /* The hex view of a document (ui_hex.c): a window of 4 MB of the file, read-only. */
 typedef struct UiHex UiHex;

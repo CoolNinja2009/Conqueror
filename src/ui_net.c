@@ -151,7 +151,7 @@ static struct {
     int row_count;
     bool guest_write;
     /* the computer sheet (N.dev) */
-    bool p_clip, p_prog, p_cmd;
+    bool p_clip, p_prog, p_cmd, p_note;
     char p_allow[512];
     char join_dev[40];
     char address[256];
@@ -248,6 +248,38 @@ static bool start(Job kind) {
     N.busy = true;
     N.error[0] = 0;
     return true;
+}
+
+/* The messages about finished jobs have their own thread: a job can end while a call of a sheet runs. */
+#define NOTICES 4
+static struct {
+    PlatThread *thread;
+    PlatAtomic done;
+    char text[NOTICES][501];      /* text[0] is the one that the thread sends */
+    int count;
+} O;
+
+static unsigned notice_main(void *arg) {
+    (void)arg;
+    RemoteError err;
+    remote_net_notice(O.text[0], &err);      /* no message on an error: the job itself already told its result */
+    plat_atomic_set(&O.done, 1);
+    app_wake();
+    return 0;
+}
+static void notice_step(void) {
+    if (O.thread) {
+        if (!plat_atomic_get(&O.done)) return;
+        plat_thread_join(O.thread, PLAT_FOREVER);
+        plat_thread_free(O.thread);
+        O.thread = NULL;
+        memmove(O.text[0], O.text[1], sizeof O.text[0] * (NOTICES - 1));
+        O.count--;
+    }
+    if (O.count <= 0) return;
+    plat_atomic_set(&O.done, 0);
+    O.thread = plat_thread_start(notice_main, NULL);
+    if (!O.thread) O.count = 0;
 }
 
 static void open_share(int i);
@@ -753,6 +785,15 @@ static void on_event_ui(const RemoteNetEvent *e) {
         break;
     case REMOTE_EV_PROGRESS_SYNC: on_progress(e); break;
     case REMOTE_EV_COMMAND: run_peer_command(e); break;
+    case REMOTE_EV_NOTICE: {
+        /* Only text to show: it never runs or opens anything. ConquerorRemote.exe checked the switch and the rate. */
+        if (!p || !(p->flags & REMOTE_PF_PAIRED) || !(p->opts & REMOTE_OPT_NOTICES)) break;
+        /* a toast has a limit: cut between two characters */
+        int room = (int)(sizeof app.toast - 1 - strlen(e->name) - 2), n = (int)strlen(e->text);
+        if (n > room) for (n = room; n > 0 && ((unsigned char)e->text[n] & 0xC0) == 0x80;) n--;
+        app_toast("%s: %.*s", e->name, n, e->text);
+        break;
+    }
     case REMOTE_EV_GUEST:
         app_toast("%s joined your share \"%s\" with a guest code.", e->name, e->text);
         if ((N.sheet == NS_SHARES || N.sheet == NS_SHARE) && !J.thread) start(NJ_SHARES);
@@ -855,7 +896,7 @@ void ui_net_init(void) {
         shares_l.localsend = true;
         if (N.sheet == NS_SHARE) { open_share(0); N.sheet = NS_SHARE; }
         if (N.sheet == NS_PEER) {
-            peers[0].opts = REMOTE_OPT_CLIP | REMOTE_OPT_PROGRESS | REMOTE_OPT_COMMANDS;
+            peers[0].opts = REMOTE_OPT_CLIP | REMOTE_OPT_PROGRESS | REMOTE_OPT_COMMANDS | REMOTE_OPT_NOTICES;
             snprintf(peers[0].allow, sizeof peers[0].allow, "play fetch");
             open_peer_settings(&peers[0]);
         }
@@ -883,6 +924,8 @@ void ui_net_quit(void) {
     plat_unlock(&W.lock);
     if (W.thread) { plat_thread_join(W.thread, PLAT_FOREVER); plat_thread_free(W.thread); W.thread = NULL; }
     if (J.thread) { plat_thread_join(J.thread, PLAT_FOREVER); plat_thread_free(J.thread); J.thread = NULL; }
+    if (O.thread) { plat_thread_join(O.thread, PLAT_FOREVER); plat_thread_free(O.thread); O.thread = NULL; }
+    O.count = 0;
     wipe_secrets();
     plat_secure_zero(N.shown_code, sizeof N.shown_code);
 }
@@ -896,11 +939,18 @@ void ui_net_update(void) {
     last_sheet = N.sheet;
     if (pairing_held && !hold_pairing()) { pairing_held = false; open_sheet(NS_PAIR); }
     if (N.have && N.st.unlocked) progress_out();
+    notice_step();
 }
 
 bool ui_net_sheet_open(void) { return N.sheet != NS_NONE; }
 
 bool ui_net_unlocked(void) { return N.have && N.st.unlocked; }
+
+void ui_net_notice(const char *text) {
+    if (!N.have || !N.st.unlocked || !any_opt(REMOTE_OPT_NOTICES) || O.count >= NOTICES) return;
+    snprintf(O.text[O.count++], sizeof O.text[0], "%s", text);
+    notice_step();
+}
 
 void ui_net_open(const char *sub) {
     if (sub && !strcmp(sub, "lock")) {
@@ -1032,6 +1082,7 @@ static void open_peer_settings(const NetPeer *p) {
     N.p_clip = p->opts & REMOTE_OPT_CLIP;
     N.p_prog = p->opts & REMOTE_OPT_PROGRESS;
     N.p_cmd = p->opts & REMOTE_OPT_COMMANDS;
+    N.p_note = p->opts & REMOTE_OPT_NOTICES;
     snprintf(N.p_allow, sizeof N.p_allow, "%s", p->allow);
     open_sheet(NS_PEER);
 }
@@ -1786,6 +1837,7 @@ static void peer_settings_sheet(void) {
              "computers, encrypted.", L.muted);
         check_row(BARE_ID("net_peer_clip"), t1, &N.p_clip, !N.busy);
         check_row(BARE_ID("net_peer_prog"), t2, &N.p_prog, !N.busy);
+        check_row(BARE_ID("net_peer_note"), "Messages about finished backups and disk jobs", &N.p_note, !N.busy);
         check_row(BARE_ID("net_peer_cmd"), t3, &N.p_cmd, !N.busy);
         if (N.p_cmd) {
             label("Commands it can run, as names separated by spaces");
@@ -1801,7 +1853,8 @@ static void peer_settings_sheet(void) {
             bool save = ui_button(BARE_ID("net_peer_save"), 0, "Save", !N.busy, true).clicked;
             if (cancel) N.sheet = NS_NET;
             else if (save && !J.thread) {
-                J.opts = (N.p_clip ? REMOTE_OPT_CLIP : 0) | (N.p_prog ? REMOTE_OPT_PROGRESS : 0) | (N.p_cmd ? REMOTE_OPT_COMMANDS : 0);
+                J.opts = (N.p_clip ? REMOTE_OPT_CLIP : 0) | (N.p_prog ? REMOTE_OPT_PROGRESS : 0) | (N.p_cmd ? REMOTE_OPT_COMMANDS : 0) |
+                         (N.p_note ? REMOTE_OPT_NOTICES : 0);
                 snprintf(J.allow, sizeof J.allow, "%s", N.p_cmd ? N.p_allow : "");
                 start(NJ_SYNC_SET);
             }

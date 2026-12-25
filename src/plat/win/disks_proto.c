@@ -117,6 +117,8 @@ static bool disk_of(const JsonNode *o, const char *what, WdDiskRef *d, WdErr *e)
     return true;
 }
 
+bool wd_ref_read(const JsonNode *o, WdDiskRef *d, WdErr *e) { return disk_of(o, "The disk", d, e); }
+
 static bool fs_of(const JsonNode *o, WdReq *r, WdErr *e) {
     if (!str_of(o, "fs", r->fs, sizeof r->fs, e)) return false;
     if (strcmp(r->fs, "NTFS") && strcmp(r->fs, "exFAT") && strcmp(r->fs, "FAT32"))
@@ -127,12 +129,44 @@ static bool fs_of(const JsonNode *o, WdReq *r, WdErr *e) {
 static bool letter_ok(const char *s) { return s[0] >= 'A' && s[0] <= 'Z' && !s[1]; }
 
 /* An absolute path on a drive letter, without a stream, a device name in the path stays an error of Windows. */
-static bool file_of(const JsonNode *o, WdReq *r, WdErr *e) {
-    if (!str_of(o, "file", r->file, sizeof r->file, e)) return false;
-    const char *f = r->file;
+static bool path_of(const JsonNode *o, const char *key, char *f, size_t cap, WdErr *e) {
+    if (!str_of(o, key, f, cap, e)) return false;
     bool drive = ((f[0] >= 'A' && f[0] <= 'Z') || (f[0] >= 'a' && f[0] <= 'z')) && f[1] == ':' && f[2] == '\\' && f[3];
     if (!drive || strpbrk(f + 2, ":*?\"<>|/") || strstr(f, "\\..\\") || strstr(f, "\\.\\"))
-        return wd_fail(e, "protocol", "The file isn't a full path on a drive.");
+        return wd_fail(e, "protocol", "The %s isn't a full path on a drive.", key);
+    return true;
+}
+
+/* The name of a folder in the root of the volume, each one time. */
+static bool folders_of(const JsonNode *o, WdReq *r, WdErr *e) {
+    const JsonNode *a = json_get(o, "folders");
+    if (!a || a->type != JSON_ARRAY || a->count < 1 || a->count > DISK_FOLDERS) return wd_fail(e, "protocol", "The value of folders isn't valid.");
+    for (const JsonNode *n = a->child; n; n = n->next) {
+        if (n->type != JSON_STRING || strlen(n->string) != n->length || n->length >= sizeof r->folders[0] || !disk_folder_ok(n->string))
+            return wd_fail(e, "protocol", "A folder isn't the name of a folder in the root of the volume.");
+        memcpy(r->folders[r->n_folders++], n->string, n->length + 1);
+    }
+    return true;
+}
+
+static bool cluster_of(const JsonNode *o, const char *key, bool none, WdReq *r, WdErr *e) {
+    int v = 0;
+    if (!int_of(o, key, 65536, &v, e)) return false;
+    if (!(v == 0 && none) && (v < 512 || (v & (v - 1)))) return wd_fail(e, "protocol", "The cluster size isn't valid.");
+    r->cluster = (uint32_t)v;
+    return true;
+}
+
+static bool new_letter_of(const JsonNode *a, WdReq *r, WdErr *e) {
+    if (!str_of(a, "letter", r->letter, sizeof r->letter, e)) return false;
+    return letter_ok(r->letter) || !strcmp(r->letter, "auto") || !strcmp(r->letter, "none") || wd_fail(e, "protocol", "The drive letter isn't valid.");
+}
+
+static bool style_of(const JsonNode *a, WdReq *r, WdErr *e) {
+    char s[8];
+    if (!str_of(a, "style", s, sizeof s, e)) return false;
+    if (strcmp(s, "gpt") && strcmp(s, "mbr")) return wd_fail(e, "protocol", "The style isn't gpt or mbr.");
+    r->style = s[0] == 'g' ? DISK_GPT : DISK_MBR;
     return true;
 }
 
@@ -147,7 +181,7 @@ static bool args_of(const JsonNode *a, WdReq *r, WdErr *e) {
     const char *names[8];
     int n = 0, need = -1;
     switch (r->op) {
-    case DISK_OP_FORMAT: names[n++] = "fs"; names[n++] = "label"; names[n++] = "full"; break;
+    case DISK_OP_FORMAT: names[n++] = "fs"; names[n++] = "label"; names[n++] = "full"; names[n++] = "cluster"; need = 3; break;
     case DISK_OP_LABEL: names[n++] = "label"; break;
     case DISK_OP_LETTER: names[n++] = "letter"; break;
     case DISK_OP_CREATE:
@@ -155,16 +189,23 @@ static bool args_of(const JsonNode *a, WdReq *r, WdErr *e) {
         break;
     case DISK_OP_RESIZE: names[n++] = "size"; need = 0; break;
     case DISK_OP_SETUP: names[n++] = "style"; names[n++] = "fs"; names[n++] = "label"; break;
-    case DISK_OP_ALLOCATE: names[n++] = "from"; names[n++] = "size"; break;
+    case DISK_OP_ALLOCATE: names[n++] = "from"; names[n++] = "from_start"; names[n++] = "size"; break;
     case DISK_OP_CLONE: names[n++] = "target"; names[n++] = "grow"; break;
     case DISK_OP_BACKUP: names[n++] = "file"; break;
     case DISK_OP_RESTORE: names[n++] = "file"; names[n++] = "offset"; break;
-    default: break;                                /* delete, resume: none */
+    case DISK_OP_MOVE: names[n++] = "offset"; break;
+    case DISK_OP_SPLIT: names[n++] = "folders"; names[n++] = "label"; names[n++] = "letter"; break;
+    case DISK_OP_MERGE: names[n++] = "from"; names[n++] = "from_start"; break;
+    case DISK_OP_CLUSTER: names[n++] = "size"; names[n++] = "stage"; break;
+    case DISK_OP_CONVERT: names[n++] = "style"; break;
+    case DISK_OP_CONVERT_FS: names[n++] = "fs"; names[n++] = "stage"; names[n++] = "accept_loss"; need = 1; break;
+    default: break;                                /* delete, resume, repair: none */
     }
     if (!n && !a) return true;
     if (!members(a, names, n, need < 0 ? n : need, "args", e)) return false;
     switch (r->op) {
-    case DISK_OP_FORMAT: return fs_of(a, r, e) && label_of(a, r, e) && bool_of(a, "full", &r->full, e);
+    case DISK_OP_FORMAT:
+        return fs_of(a, r, e) && label_of(a, r, e) && bool_of(a, "full", &r->full, e) && (!json_get(a, "cluster") || cluster_of(a, "cluster", true, r, e));
     case DISK_OP_LABEL: return label_of(a, r, e);
     case DISK_OP_LETTER: {
         const JsonNode *l = json_get(a, "letter");
@@ -174,26 +215,30 @@ static bool args_of(const JsonNode *a, WdReq *r, WdErr *e) {
     }
     case DISK_OP_CREATE:
         if (!num_of(a, "offset", UINT64_MAX, &r->offset, e) || !num_of(a, "size", UINT64_MAX, &r->size, e) || !fs_of(a, r, e) ||
-            !label_of(a, r, e) || !str_of(a, "letter", r->letter, sizeof r->letter, e))
+            !label_of(a, r, e))
             return false;
-        if (!letter_ok(r->letter) && strcmp(r->letter, "auto") && strcmp(r->letter, "none"))
-            return wd_fail(e, "protocol", "The drive letter isn't valid.");
-        return true;
+        return new_letter_of(a, r, e);
     case DISK_OP_RESIZE:
         if (!json_get(a, "size")) return true;
         if (!num_of(a, "size", UINT64_MAX, &r->size, e)) return false;
         return r->size > 0 || wd_fail(e, "protocol", "The size isn't valid.");
-    case DISK_OP_SETUP: {
-        char s[8];
-        if (!str_of(a, "style", s, sizeof s, e) || !fs_of(a, r, e) || !label_of(a, r, e)) return false;
-        if (strcmp(s, "gpt") && strcmp(s, "mbr")) return wd_fail(e, "protocol", "The style isn't gpt or mbr.");
-        r->style = s[0] == 'g' ? DISK_GPT : DISK_MBR;
-        return true;
-    }
-    case DISK_OP_ALLOCATE: return int_of(a, "from", 1000, &r->from, e) && num_of(a, "size", UINT64_MAX, &r->size, e);
+    case DISK_OP_SETUP: return style_of(a, r, e) && fs_of(a, r, e) && label_of(a, r, e);
+    case DISK_OP_ALLOCATE: return int_of(a, "from", 1000, &r->from, e) && num_of(a, "from_start", UINT64_MAX, &r->from_start, e) && num_of(a, "size", UINT64_MAX, &r->size, e);
     case DISK_OP_CLONE: return disk_of(json_get(a, "target"), "target", &r->target, e) && bool_of(a, "grow", &r->grow, e);
-    case DISK_OP_BACKUP: return file_of(a, r, e);
-    case DISK_OP_RESTORE: return file_of(a, r, e) && num_of(a, "offset", UINT64_MAX, &r->offset, e);
+    case DISK_OP_BACKUP: return path_of(a, "file", r->file, sizeof r->file, e);
+    case DISK_OP_RESTORE: return path_of(a, "file", r->file, sizeof r->file, e) && num_of(a, "offset", UINT64_MAX, &r->offset, e);
+    case DISK_OP_MOVE: return num_of(a, "offset", UINT64_MAX, &r->offset, e);
+    case DISK_OP_SPLIT: return folders_of(a, r, e) && label_of(a, r, e) && new_letter_of(a, r, e);
+    case DISK_OP_MERGE: return int_of(a, "from", 1000, &r->from, e) && num_of(a, "from_start", UINT64_MAX, &r->from_start, e);
+    case DISK_OP_CLUSTER: return cluster_of(a, "size", false, r, e) && path_of(a, "stage", r->stage, sizeof r->stage, e);
+    case DISK_OP_CONVERT: return style_of(a, r, e);
+    case DISK_OP_CONVERT_FS: {
+        if (!str_of(a, "fs", r->fs, sizeof r->fs, e)) return false;
+        bool fat = !strcmp(r->fs, "fat32");
+        if (!fat && strcmp(r->fs, "ntfs")) return wd_fail(e, "protocol", "The file system isn't ntfs or fat32.");
+        if (!fat) return !json_get(a, "stage") && !json_get(a, "accept_loss") ? true : wd_fail(e, "protocol", "Only a change to FAT32 has stage and accept_loss.");
+        return path_of(a, "stage", r->stage, sizeof r->stage, e) && (!json_get(a, "accept_loss") || bool_of(a, "accept_loss", &r->accept_loss, e));
+    }
     default: return true;
     }
 }
@@ -236,7 +281,7 @@ static bool parse(const JsonNode *o, WdReq *r, WdErr *e) {
     r->op = (DiskOp)op;
     if (!disk_of(json_get(o, "disk"), "disk", &r->disk, e)) return false;
     const JsonNode *part = json_get(o, "part");
-    bool full_disk = r->op == DISK_OP_SETUP || r->op == DISK_OP_CLONE || r->op == DISK_OP_RESUME || r->op == DISK_OP_CREATE;
+    bool full_disk = r->op == DISK_OP_SETUP || r->op == DISK_OP_CLONE || r->op == DISK_OP_RESUME || r->op == DISK_OP_CREATE || r->op == DISK_OP_CONVERT;
     if (part && full_disk) return wd_fail(e, "protocol", "This operation has no partition.");
     if (!part && !full_disk && r->op != DISK_OP_RESTORE) return wd_fail(e, "protocol", "The request has no partition.");
     if (part) {
@@ -253,6 +298,7 @@ static bool parse(const JsonNode *o, WdReq *r, WdErr *e) {
         return wd_fail(e, "protocol", "The offset isn't the start of the partition.");
     if (r->op == DISK_OP_ALLOCATE && (!r->size || r->from < 1 || r->from == r->part.number))
         return wd_fail(e, "protocol", "The values of allocate aren't valid.");
+    if (r->op == DISK_OP_MERGE && (r->from < 1 || r->from == r->part.number)) return wd_fail(e, "protocol", "The values of merge aren't valid.");
     if (r->op == DISK_OP_CLONE && r->target.number == r->disk.number)
         return wd_fail(e, "protocol", "The source and the target are the same disk.");
     return true;
@@ -301,6 +347,7 @@ bool wd_id_from(int number, uint64_t size, uint32_t sector, const uint8_t *desc,
     const size_t head = offsetof(DRIVE_LAYOUT_INFORMATION_EX, PartitionEntry);
     DRIVE_LAYOUT_INFORMATION_EX h;
     memcpy(&h, layout, head);                              /* win_disks_parse_layout examined the length */
+    out->table = d.style != DISK_OTHER ? d.style : h.PartitionStyle == PARTITION_STYLE_GPT ? DISK_GPT : h.PartitionStyle == PARTITION_STYLE_MBR ? DISK_MBR : DISK_OTHER;
     if (h.PartitionStyle == PARTITION_STYLE_MBR) out->signature = h.Mbr.Signature;
     if (h.PartitionStyle == PARTITION_STYLE_RAW) return true;
     for (DWORD i = 0; i < h.PartitionCount; i++) {
@@ -491,6 +538,7 @@ wchar_t *wd_command(const WdReq *r, const WdPaths *p, bool apply, const WdId *id
         farg(&c, r->fs);
         if (r->label[0]) { warg(&c, L"--label"); varg(&c, r->label); }
         if (r->full) warg(&c, L"--full");
+        if (r->cluster) { warg(&c, L"--cluster"); narg(&c, r->cluster); }
         break;
     case DISK_OP_CREATE:
         warg(&c, L"create"); narg(&c, disk);
@@ -538,6 +586,45 @@ wchar_t *wd_command(const WdReq *r, const WdPaths *p, bool apply, const WdId *id
         if (r->grow) warg(&c, L"--grow-c");
         if (used_target && !apply) warg(&c, L"--plan-used-target");
         break;
+    case DISK_OP_MOVE:
+        warg(&c, L"move"); narg(&c, disk); narg(&c, part);
+        warg(&c, L"--to"); narg(&c, r->offset);
+        journal = true;
+        break;
+    case DISK_OP_SPLIT:
+        warg(&c, L"split"); narg(&c, disk); narg(&c, part);
+        for (int i = 0; i < r->n_folders; i++) { warg(&c, L"--dir"); varg(&c, r->folders[i]); }
+        warg(&c, L"--label"); varg(&c, r->label);             /* also an empty one: without it the engine uses the name of a folder */
+        if (!strcmp(r->letter, "none")) warg(&c, L"--no-letter");
+        else if (strcmp(r->letter, "auto")) { warg(&c, L"--letter"); varg(&c, r->letter); }
+        journal = true;
+        break;
+    case DISK_OP_MERGE:
+        warg(&c, L"merge"); narg(&c, disk); narg(&c, part); narg(&c, (uint64_t)r->from);
+        journal = true;
+        break;
+    case DISK_OP_CLUSTER:
+        warg(&c, L"recluster"); narg(&c, disk); narg(&c, part);
+        warg(&c, L"--cluster"); narg(&c, r->cluster);
+        warg(&c, L"--stage"); varg(&c, r->stage);
+        journal = true;
+        break;
+    case DISK_OP_CONVERT:
+        warg(&c, L"convert"); narg(&c, disk);
+        warg(&c, L"--to"); warg(&c, r->style == DISK_GPT ? L"gpt" : L"mbr");
+        allow = system && r->style == DISK_GPT;               /* mbr2gpt of Windows makes this change */
+        break;
+    case DISK_OP_CONVERT_FS:
+        warg(&c, L"fsconvert"); narg(&c, disk); narg(&c, part);
+        warg(&c, L"--to"); varg(&c, r->fs);
+        if (strcmp(r->fs, "fat32")) break;                    /* to NTFS: convert.exe of Windows, without a journal */
+        warg(&c, L"--stage"); varg(&c, r->stage);
+        if (r->accept_loss) warg(&c, L"--accept-loss");
+        journal = true;
+        break;
+    case DISK_OP_REPAIR:
+        warg(&c, L"check"); narg(&c, disk); narg(&c, part); warg(&c, L"--repair");
+        break;
     default:                                                  /* label, letter, setup: not with the engine */
         c.bad = true;
         break;
@@ -559,6 +646,16 @@ wchar_t *wd_command(const WdReq *r, const WdPaths *p, bool apply, const WdId *id
     return c.s;
 }
 
+wchar_t *wd_command_check(const WdReq *r, const WdPaths *p, const WdId *id) {
+    Cmd c = { malloc(4000 * sizeof(wchar_t)), 0, 4000, false };
+    if (!c.s) return NULL;
+    c.s[0] = 0;
+    warg(&c, p->exe);
+    warg(&c, L"check"); narg(&c, (uint64_t)id->number); narg(&c, (uint64_t)r->part.number); warg(&c, L"--json");
+    if (c.bad) { free(c.s); return NULL; }
+    return c.s;
+}
+
 /* ---- JSON output -------------------------------------------------------------------------------------------------- */
 
 static bool room(WdBuf *b, size_t more) {
@@ -566,8 +663,9 @@ static bool room(WdBuf *b, size_t more) {
     if (b->n + more + 1 > b->cap) {
         size_t cap = b->cap ? b->cap * 2 : 1024;
         while (cap < b->n + more + 1) cap *= 2;
-        char *s = cap > 16 * MIB ? NULL : realloc(b->s, cap);
+        char *s = cap > 16 * MIB ? NULL : malloc(cap);           /* no realloc: it leaves the old bytes in the free memory */
         if (!s) { b->bad = true; return false; }
+        if (b->s) { memcpy(s, b->s, b->n + 1); SecureZeroMemory(b->s, b->n); free(b->s); }
         b->s = s;
         b->cap = cap;
     }
@@ -607,6 +705,7 @@ void wd_str(WdBuf *b, const char *text, size_t max) {
 }
 
 void wd_buf_free(WdBuf *b) {
+    if (b->s) SecureZeroMemory(b->s, b->n);                 /* an answer can have a recovery key */
     free(b->s);
     memset(b, 0, sizeof *b);
 }
@@ -671,6 +770,7 @@ const char *wd_code_of(const char *m) {
         { "changed since the plan", "identity" }, { "was replaced", "identity" }, { "is not the confirmed disk", "identity" },
         { "is not the partition of the plan", "identity" }, { "cannot prove the target disk identity", "identity" },
         { "exists: an earlier", "busy" }, { "cannot lock", "locked" }, { "is in use (files are open", "locked" }, { "FSCTL_LOCK_VOLUME", "locked" },
+        { "is not a folder", "check" }, { "not a folder on partition", "check" }, { "drive letter", "check" }, { "stage folder", "check" },
         { "pre-check failed", "check" }, { "holds the running Windows", "check" },
         { "(Win32 error 5)", "denied" }, { "insufficient rights", "denied" }, { "(Win32 error 32)", "locked" },
         { "(Win32 error 23)", "io" }, { "(Win32 error 1117)", "io" }, { "(Win32 error 483)", "io" }, { "(Win32 error 21)", "io" },
@@ -686,12 +786,46 @@ static const char *text_of(const JsonNode *o, const char *key) {
     return s ? s : "";
 }
 
+static bool flag_is(const JsonNode *o, const char *key, bool v) {
+    const JsonNode *n = json_get(o, key);
+    return n && n->type == (v ? JSON_TRUE : JSON_FALSE);
+}
+
+/* The word of the engine for an operation. */
+static const char *engine_word(DiskOp op) {
+    return op == DISK_OP_CLUSTER ? "recluster" : op == DISK_OP_CONVERT_FS ? "fsconvert" : op == DISK_OP_REPAIR ? "check" : disk_op_word(op);
+}
+
+/* A split or a merge has its values only in its steps. No step: a check failed before the engine made them. */
+static bool steps_agree(const WdReq *q, const JsonNode *p) {
+    const JsonNode *steps = json_get(p, "steps");
+    if (!steps || steps->type != JSON_ARRAY) return false;
+    int folders = 0;
+    uint64_t own = (uint64_t)q->part.number, from = (uint64_t)q->from;
+    for (const JsonNode *s = steps->child; s; s = s->next) {
+        const char *kind = text_of(s, "kind");
+        bool ok;
+        if (q->op == DISK_OP_SPLIT) {
+            uint64_t start = 0, length = 0;
+            if (!strcmp(kind, "resize")) ok = num_is(s, "partition", own) && !strcmp(text_of(s, "part_id"), q->part.guid);
+            else if (!strcmp(kind, "create")) ok = get_num(s, "start", &start) && get_num(s, "length", &length) && start > q->part.start &&
+                                                   length < q->part.length && start - q->part.start == q->part.length - length;
+            else ok = !strcmp(kind, "move") && num_is(s, "partition", own) && folders < q->n_folders && !strcmp(text_of(s, "src"), q->folders[folders++]);
+        } else if (!strcmp(kind, "move")) ok = num_is(s, "partition", from) && num_is(s, "to_partition", own);
+        else if (!strcmp(kind, "delete")) ok = num_is(s, "partition", from);
+        else ok = !strcmp(kind, "resize") && num_is(s, "partition", own) && !strcmp(text_of(s, "part_id"), q->part.guid);
+        if (!ok) return false;
+    }
+    return !steps->count || q->op != DISK_OP_SPLIT || folders == q->n_folders;
+}
+
 /* The plan of the engine must be the plan of the request, on the disk that this process read. */
 static bool plan_agrees(WdRun *r, const JsonNode *p) {
     const WdReq *q = r->req;
     const char *op = json_get_str(p, "op"), *diff;
-    if (op && r->op != DISK_OP_RESUME && strcmp(op, disk_op_word(r->op)))
-        return wd_fail(&r->error, "engine", "The plan of the engine is for another operation: %.40s", op);
+    bool named = r->op >= DISK_OP_SPLIT;       /* these plans always have their name; a move has none */
+    if (r->op != DISK_OP_RESUME && (op || named) && strcmp(op ? op : "", engine_word(r->op)))
+        return wd_fail(&r->error, "engine", "The plan of the engine is for another operation: %.40s", op ? op : "none");
     if (r->op == DISK_OP_CLONE) {
         diff = wd_id_diff_json(r->disk, json_get(p, "source"));
         if (!diff) diff = wd_id_diff_json(r->target, json_get(p, "target"));
@@ -728,6 +862,24 @@ static bool plan_agrees(WdRun *r, const JsonNode *p) {
     case DISK_OP_ALLOCATE:
         same = num_is(p, "from", (uint64_t)q->from) && num_is(p, "to", (uint64_t)q->part.number) && num_is(p, "size", q->size);
         break;
+    case DISK_OP_MOVE:
+        same = num_is(p, "partition", (uint64_t)q->part.number) && id && !strcmp(id, q->part.guid) && num_is(p, "from", q->part.start) &&
+               num_is(p, "to", q->offset) && num_is(p, "length", q->part.length);
+        break;
+    case DISK_OP_SPLIT: case DISK_OP_MERGE: same = steps_agree(q, p); break;
+    case DISK_OP_CLUSTER:
+        same = num_is(p, "partition", (uint64_t)q->part.number) && num_is(p, "cluster_to", q->cluster) && !strcmp(text_of(p, "stage"), q->stage);
+        break;
+    case DISK_OP_CONVERT: same = !strcmp(text_of(p, "to"), q->style == DISK_GPT ? "gpt" : "mbr"); break;
+    case DISK_OP_CONVERT_FS:
+        same = num_is(p, "partition", (uint64_t)q->part.number) && !strcmp(text_of(p, "to"), q->fs);
+        if (!strcmp(q->fs, "fat32")) same = same && !strcmp(text_of(p, "stage"), q->stage) && flag_is(p, "accept_loss", q->accept_loss);
+        else same = same && num_is(p, "start", q->part.start) && num_is(p, "length", q->part.length) && id && !strcmp(id, q->part.guid);
+        break;
+    case DISK_OP_REPAIR:
+        same = num_is(p, "partition", (uint64_t)q->part.number) && num_is(p, "start", q->part.start) && num_is(p, "length", q->part.length) && id &&
+               !strcmp(id, q->part.guid) && flag_is(p, "surface", false);
+        break;
     default: break;
     }
     return same || wd_fail(&r->error, "engine", "The plan of the engine has other values than the request.");
@@ -736,9 +888,14 @@ static bool plan_agrees(WdRun *r, const JsonNode *p) {
 static void take_steps(WdRun *r, const JsonNode *p) {
     const JsonNode *steps = json_get(p, "steps");
     uint64_t start = 0, length = 0, part = 0;
-    if (steps && steps->type == JSON_ARRAY) {                        /* allocate */
+    get_num(p, "files", &r->files);
+    get_num(p, "bytes", &r->bytes);
+    if (steps && steps->type == JSON_ARRAY) {                        /* allocate, and the jobs with files */
+        bool files = json_get(p, "files") != NULL;
         for (const JsonNode *s = steps->child; s && r->n_steps < 512; s = s->next) {
             uint64_t from = 0, to = 0, len = 0, old = 0, new = 0;
+            const char *kind = text_of(s, "kind");
+            part = 0;                                                /* null: the partition is not there yet */
             get_num(s, "partition", &part);
             get_num(s, "from", &from);
             get_num(s, "to", &to);
@@ -747,8 +904,12 @@ static void take_steps(WdRun *r, const JsonNode *p) {
                 from = old;                                          /* shrink and extend: the sizes */
                 to = new;
                 len = old > new ? old - new : new - old;
-            }
-            wd_step(&r->steps, &r->n_steps, text_of(s, "kind"), (int)part, from, to, len);
+            } else if (files && !strcmp(kind, "resize") && get_num(s, "new_length", &to)) {
+                from = r->req && r->req->has_part ? r->req->part.length : 0;       /* 0: a job that continues does not know the old size */
+                len = !from ? 0 : from > to ? from - to : to - from;
+            } else if (files && !strcmp(kind, "create") && get_num(s, "start", &from)) to = from;
+            else if (files && !strcmp(kind, "move")) kind = "files";   /* files go to another partition; no partition moves */
+            wd_step(&r->steps, &r->n_steps, kind, (int)part, from, to, len);
         }
         return;
     }
@@ -760,7 +921,19 @@ static void take_steps(WdRun *r, const JsonNode *p) {
         if (r->req && r->req->size) wd_step(&r->steps, &r->n_steps, "resize", (int)part, length, r->req->size,
                                             length > r->req->size ? length - r->req->size : r->req->size - length);
         break;
-    case DISK_OP_RESUME: {
+    case DISK_OP_CONVERT: {
+        const JsonNode *gone = json_get(p, "dropped");                /* the reserved partition of Microsoft, which MBR does not have */
+        for (const JsonNode *s = gone && gone->type == JSON_ARRAY ? gone->child : NULL; s && r->n_steps < 512; s = s->next) {
+            part = length = start = 0;
+            get_num(s, "number", &part);
+            get_num(s, "start", &start);
+            get_num(s, "length", &length);
+            wd_step(&r->steps, &r->n_steps, "delete", (int)part, start, start, length);
+        }
+        wd_step(&r->steps, &r->n_steps, "convert", 0, 0, 0, r->disk->size);
+        break;
+    }
+    case DISK_OP_RESUME: case DISK_OP_MOVE: {
         uint64_t from = 0, to = 0;
         get_num(p, "from", &from);
         get_num(p, "to", &to);
@@ -816,7 +989,7 @@ static bool progress(WdRun *r, const JsonNode *p, WdBuf *out) {
     if (get_num(p, "step", &step) || get_num(p, "partition", &step)) r->step = step > 100000 ? 0 : (int)step;
     const char *phase = json_get_str(p, "phase");
     wd_put(out, "{\"event\":\"progress\",\"id\":%d,\"phase\":", r->id);
-    wd_str(out, phase ? phase : "copy", 23);
+    wd_str(out, phase ? phase : json_get(p, "files") ? "files" : "copy", 23);
     wd_put(out, ",\"step\":%d,\"steps\":%d,\"done\":%llu,\"total\":%llu,\"rate\":%llu}", r->step ? r->step : 1,
            r->steps_of ? r->steps_of : 1, (unsigned long long)done, (unsigned long long)total, (unsigned long long)rate);
     return true;
@@ -841,6 +1014,14 @@ bool wd_run_line(WdRun *r, const char *line, WdBuf *out) {
         wd_str(out, text_of(o, "message"), 2000);
         wd_put(out, "}");
         send = true;
+    } else if (!strcmp(name, "check")) {
+        uint64_t code = 0;
+        r->verdict = get_num(o, "code", &code) ? wd_verdict_of(code > 3 ? 3 : (uint32_t)code) : WD_ERRORS;
+        const JsonNode *lines = json_get(o, "summary");
+        size_t n = 0;
+        r->summary[0] = 0;
+        for (const JsonNode *s = lines && lines->type == JSON_ARRAY ? lines->child : NULL; s && n < sizeof r->summary - 1; s = s->next)
+            if (s->type == JSON_STRING) n += (size_t)snprintf(r->summary + n, sizeof r->summary - n, "%s%s", n ? " " : "", s->string);
     } else if (r->dry) {
         if (!strcmp(name, "plan")) take_plan(r, o);
         else if (!strcmp(name, "dry_run")) r->has_dry_run = true;
@@ -865,7 +1046,15 @@ bool wd_run_line(WdRun *r, const char *line, WdBuf *out) {
     return send;
 }
 
+WdVerdict wd_verdict_of(uint32_t code) { return code == 0 ? WD_CLEAN : code == 1 ? WD_REPAIRED : code == 2 ? WD_CLEANUP : WD_ERRORS; }
+
 void wd_run_end(WdRun *r, uint32_t exit_code, WdBuf *out) {
+    if (r->op == DISK_OP_REPAIR && r->has_done && !r->error.code) {
+        /* the engine ends with the code of chkdsk: 1 is a repair that worked */
+        if (r->verdict == WD_NO_VERDICT || r->verdict == WD_ERRORS || exit_code != (uint32_t)r->verdict - 1)
+            wd_fail(&r->error, "engine", "Windows didn't repair the file system. %s", r->summary);
+        else exit_code = 0;
+    }
     if (r->has_stopped && !r->has_done && !r->error.code) {
         wd_put(out, "{\"event\":\"stopped\",\"id\":%d,\"resumable\":%s}", r->id, r->resumable ? "true" : "false");
         return;
@@ -928,12 +1117,19 @@ bool wd_journal_parse(const char *text, WdJournal *out) {
         !number(text, "done", &out->done))
         return false;
     out->disk = (int)disk;
+    out->op = DISK_OP_RESUME;
     if (!value(text, "kind", kind, sizeof kind)) {
         out->kind = WD_JOURNAL_MOVE;
         return whole(text) && number(text, "length", &out->total);
     }
-    if (!strcmp(kind, "alloc")) {
-        out->kind = WD_JOURNAL_ALLOC;
+    static const struct { const char *word; WdJournalKind kind; DiskOp op; } kinds[] = {
+        { "alloc", WD_JOURNAL_ALLOC, DISK_OP_ALLOCATE }, { "split", WD_JOURNAL_FILES, DISK_OP_SPLIT }, { "merge", WD_JOURNAL_FILES, DISK_OP_MERGE },
+        { "recluster", WD_JOURNAL_STAGE, DISK_OP_CLUSTER }, { "fsconvert", WD_JOURNAL_STAGE, DISK_OP_CONVERT_FS },
+    };
+    for (size_t i = 0; i < sizeof kinds / sizeof kinds[0]; i++) {
+        if (strcmp(kind, kinds[i].word)) continue;
+        out->kind = kinds[i].kind;
+        out->op = kinds[i].op;
         return whole(text) && number(text, "steps", &out->total);
     }
     return true;                                   /* an operation that Conqueror does not start */
