@@ -9,6 +9,17 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-25, claude, Milestone 24: the disk suite and `master` together (branch `merge-disk-suite`), disk tests on the main PC only
+- Owner: no tests and no runs of the disks on the second PC. The main PC does them. The steps are in TASKS.md, Milestone 24, "Main PC only".
+- Changed: `merge-disk-suite` merges `claude/disk-suite-61e1d0` into `master`. Conflicts: the test lists in `CMakeLists.txt` and `cmake/linux.cmake` keep the
+  tests of both sides, this file keeps all entries, and the transfer panel (`src/ui_transfer.c`) shows the detailed view and the copies with a check.
+- Checked: `check_plat` and `check_text` pass. When this entry was written, the merge was not compiled and no other test had run.
+- Not run: each disk test, the dry run of `tools/test_disk_suite.ps1`, and all tests on virtual or real disks.
+- Correction: the entry "stage 9 in part" below says that Storage Spaces, dynamic disks, iSCSI, RAID, LVM, Btrfs, ZFS and a stick with several systems are not made.
+  Later commits of the same day added them (`3f64e81`, `33b3215`, `c4e67c7`, `ec17181`, `2909e6a`). They are not tested on real hardware.
+- Open: the room for the cards of instant files in the transfer panel does not count the cards of the copies with a check. Look at a
+  capture with both.
+
 ## 2026-12-24, claude, Milestone 29: the fast copy engine and the transfer details (branch `fast-copy`)
 - Owner: make copies to hard disks and SSDs faster, in C, and show all details of a copy after a click on its progress bar. Then install it and test it in the window and in the VM.
 - Changed: `src/fastcopy.c` copies new files on local drives with `CopyFile2` on up to 4 threads, and `ops.c` gives all other items to the shell.

@@ -1006,6 +1006,23 @@ numbered features in nine stages. The work starts when Milestone 23 is in master
 - [x] Stage 8: conversions and merge. Open: real disks (HANDOFF.md). NTFS to a disk with another sector size is refused
 - [x] Stage 9: encryption, pools, other file systems and sticks with several systems. Open: real pools, dynamic disks, iSCSI servers, ZFS, sticks and PCs (HANDOFF.md)
 
+**Main PC only (owner, 2026-12-25).** Run all tests and programs of the disks on the main PC. Do not run them on the second PC (user folder
+`MKS`, one NVMe disk and one 1 TB hard disk): it has no spare disk. This rule includes `ctest` with a false engine and the dry runs.
+Do these steps in this order:
+
+- [ ] `[claude]` **Disk tests of the merge.** The branch is `merge-disk-suite`, a merge of `master` (`160fdd0`) and
+  `claude/disk-suite-61e1d0` (`379eb6b`). Do a Release build, and run the full `ctest` with all disk tests.
+- [ ] `[claude]` **Dry run.** `tools\test_disk_suite.ps1 -DryRun -Bin <build>\bin\Release -Out <folder>\dry.json`. It needs no rights and no disk.
+- [ ] `[claude]` **Virtual disks.** Read the safety rules at the start of `tools/test_disk_suite.ps1`. Ask the owner before you use administrator
+  rights, and make sure that a backup exists outside the PC. Write down the partitions of all disks. Run one case (`-Only read`) and
+  compare the partitions. Only if they are the same, run the other cases. The script needs 15 GB free on the drive of `%TEMP%`.
+- [ ] `[claude]` **Real disks.** Only with a spare disk that the owner names and permits you to erase. The entries of Milestone 24 in HANDOFF.md
+  have the list of what is open. Never use a partition of a disk that has files of the owner.
+- [ ] `[claude]` **Merge into `master`.** Only after the first two steps pass. The features that write to a disk keep the label "Experimental" until the
+  tests on real disks pass.
+- [ ] `[claude]` **Gaps, after the merge.** Images on a remote location of Conqueror (109) and Windows on a PC with different hardware (234). First compare
+  the code with HANDOFF.md, because its list of missing features is older than some commits.
+
 ### Milestone 25: Storage graph
 
 Owner request, 2026-12-23. The plan is `docs/plans/m25-storage-graph.md`.
