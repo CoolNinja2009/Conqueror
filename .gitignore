@@ -18,3 +18,4 @@ remote/target/
 tools/persona/data/
 __pycache__/
 disk/target*/
+promo/launch/
