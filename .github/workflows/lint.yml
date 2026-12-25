@@ -1,0 +1,50 @@
+# Fast checks that need no build: the workflows, the version, the list of disk tests, the platform rule and the text that users read.
+name: Lint
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Workflows (actionlint)
+        env:
+          VERSION: 1.7.12
+          SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          file="$RUNNER_TEMP/actionlint.tar.gz"
+          curl -fsSL --retry 3 -o "$file" "https://github.com/rhysd/actionlint/releases/download/v$VERSION/actionlint_${VERSION}_linux_amd64.tar.gz"
+          echo "$SHA256  $file" | sha256sum -c --quiet
+          tar -xzf "$file" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+      - name: Each action has a full commit
+        if: ${{ !cancelled() }}
+        run: |
+          if grep -rnE '^\s*(- )?uses:' .github | grep -vE 'uses: (\./|[^@ ]+@[0-9a-f]{40}( |$))'; then
+            echo "::error::Pin each action to the full SHA of a commit."; exit 1
+          fi
+      - name: Tools of the workflows
+        if: ${{ !cancelled() }}
+        run: python3 tools/ci/test_tools.py && python3 tools/ci/run_tests.py --check-list && python3 tools/version.py show
+      - name: Only src/plat/ uses the system (check_plat)
+        if: ${{ !cancelled() }}
+        run: cmake -DSRC=src -P tools/check_plat.cmake
+      - name: Text that users read (check_text)
+        if: ${{ !cancelled() }}
+        run: cmake -DSRC=src -DNSIS=cmake/NSIS.template.in -P tools/check_text.cmake
+      - name: Shell scripts (information)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck -S warning

@@ -30,6 +30,18 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Checked: a syntax check of the changed files with GCC in both modes. `ravager.exe` was built and shows its version data. No other test ran at this time.
 - Open: a capture of the Disks view with OFF, and of the transfer panel with both kinds of cards.
 
+## 2026-12-25, claude, GitHub workflows (branch `claude/github-workflows-72e1f1`)
+- Owner: all workflows for build, tests, release and version bump. The version is `<major>.<minor>.<bump>`, and the first two numbers come from CMake.
+- Changed: nine workflows in `.github/workflows/`, their setup, `.github/pins.env`, Dependabot, `tools/version.py` and `tools/ci/`. The guide is
+  `docs/notes/ci.md`. `macos.yml` can now also make the app and its disk image. No source file of Conqueror changed.
+- Decided: the first release is 0.2.0, because no tag exists. Version bump commits the next number to `master` after the owner publishes a release.
+- Checked: YAML parser, syntax of all PowerShell and bash blocks, 12 unit tests of the tools, and the version, bump and draft steps with a
+  local Git repository and a false `gh`. No disk test, no disk program and no C build ran.
+- Not run: no new workflow ran on GitHub. `actionlint` is not on this PC.
+- Open: `cloud-dev` (pull request 1) has a different `build.yml` with the same name. Keep the file of this branch in the merge.
+- Open: Release needs the `-DiskWrites` switch of the branch `windows-rest`. Merge that branch first. Its test `disks_release` is in `tests.json` already.
+- Open: the tests in `known_failures`, and Linux packages that only look at disks. TASKS.md, "Distribution", has the items.
+
 ## 2026-12-25, claude, Milestone 24: the disk suite and `master` together (branch `merge-disk-suite`), disk tests on the main PC only
 - Owner: no tests and no runs of the disks on the second PC. The main PC does them. The steps are in TASKS.md, Milestone 24, "Main PC only".
 - Changed: `merge-disk-suite` merges `claude/disk-suite-61e1d0` into `master`. Conflicts: the test lists in `CMakeLists.txt` and `cmake/linux.cmake` keep the

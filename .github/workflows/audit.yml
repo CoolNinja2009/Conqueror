@@ -1,0 +1,66 @@
+# Looks for known faults, licences and sources in the dependencies. It runs each week, because new faults appear without a change here.
+name: Dependencies
+on:
+  push:
+    branches: [master]
+    paths: ["*/Cargo.lock", "*/deny.toml", ".github/pins.env", ".github/workflows/audit.yml"]
+  pull_request:
+    paths: ["*/Cargo.lock", "*/deny.toml", ".github/pins.env", ".github/workflows/audit.yml"]
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: audit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rust:
+    name: Rust (${{ matrix.crate }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { crate: remote, checks: "" }
+          - { crate: context, checks: "" }
+          - { crate: disk, checks: advisories }      # it has no deny.toml with its licences
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: ./${{ matrix.crate }}/Cargo.toml
+          command-arguments: ${{ matrix.checks }}
+  go:
+    name: Go (Ravager)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: Conqueror
+          persist-credentials: false
+      - uses: ./Conqueror/.github/actions/setup
+        with:
+          rust: "false"
+          packages: "false"
+          cache-name: audit
+      - name: govulncheck
+        working-directory: Ravager
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          for system in windows linux; do GOOS=$system "$(go env GOPATH)/bin/govulncheck" ./...; done
+  review:
+    name: New dependencies of a pull request
+    # GitHub gives this check only to public repositories, or with GitHub Code Security
+    if: github.event_name == 'pull_request' && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1

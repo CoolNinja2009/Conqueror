@@ -1,0 +1,110 @@
+# Puts Bare, Ravager and libmpv beside Conqueror, and installs Rust, Go and the packages of Linux. The checkout of Conqueror is in
+# the folder `Conqueror` of the workspace, because the build looks for ../Bare, ../Ravager and ../libmpv. .github/pins.env has the
+# versions. A release uses no cache, so that nothing from a different run gets into it.
+name: Set up the build
+description: Bare, Ravager, Rust, Go, libmpv and the caches for a build of Conqueror
+inputs:
+  cache:
+    description: Use the caches of earlier runs
+    default: "true"
+  cache-name:
+    description: The jobs with the same name share their Rust cache
+    default: build
+  libmpv:
+    description: Download libmpv for Conqueror Player (Windows)
+    default: "false"
+  rust:
+    description: Install Rust
+    default: "true"
+  packages:
+    description: Install the packages for a Linux build
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - name: Read the pins
+      id: pins
+      shell: bash
+      run: tr -d '\r' < Conqueror/.github/pins.env | grep -E '^[A-Z0-9_]+=' >> "$GITHUB_OUTPUT"
+    - name: Bare
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: ${{ steps.pins.outputs.BARE_REPO }}
+        ref: ${{ steps.pins.outputs.BARE_REF }}
+        path: Bare
+        persist-credentials: false
+    - name: Ravager
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: ${{ steps.pins.outputs.RAVAGER_REPO }}
+        ref: ${{ steps.pins.outputs.RAVAGER_REF }}
+        path: Ravager
+        persist-credentials: false
+    - name: Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: ${{ steps.pins.outputs.GO_VERSION }}
+        check-latest: true
+        cache: ${{ inputs.cache }}
+        cache-dependency-path: Ravager/go.sum
+    - name: Rust
+      if: inputs.rust == 'true'
+      shell: bash
+      env:
+        RUST: ${{ steps.pins.outputs.RUST_VERSION }}
+      run: |
+        rustup toolchain install "$RUST" --profile minimal --component clippy
+        rustup default "$RUST"
+    - name: Packages of Linux
+      if: runner.os == 'Linux' && inputs.packages == 'true'
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+          build-essential ninja-build pkg-config zip unzip xz-utils bzip2 ripgrep ffmpeg fuse3 dbus fontconfig fonts-dejavu-core \
+          libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev \
+          libwayland-dev wayland-protocols libdecor-0-dev libdrm-dev libgbm-dev libgl1-mesa-dev libegl1-mesa-dev libgles-dev \
+          libdbus-1-dev libudev-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libvulkan1 mesa-vulkan-drivers > /dev/null
+    - name: Cache of Rust
+      if: inputs.cache == 'true' && inputs.rust == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          Conqueror/remote/target
+          Conqueror/disk/target
+          Conqueror/context/target
+          Conqueror/cargo-target
+        key: cargo-${{ inputs.cache-name }}-${{ runner.os }}-${{ steps.pins.outputs.RUST_VERSION }}-${{ hashFiles('Conqueror/*/Cargo.lock') }}
+        restore-keys: cargo-${{ inputs.cache-name }}-${{ runner.os }}-${{ steps.pins.outputs.RUST_VERSION }}-
+    # .deps has 7-Zip, ffmpeg, goz and the disk engines. Each folder in it has its version in its name.
+    - name: Cache of .deps
+      if: inputs.cache == 'true' && runner.os == 'Windows' && inputs.cache-name == 'build'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: Conqueror/.deps
+        key: deps-${{ runner.os }}-${{ hashFiles('Conqueror/cmake/**') }}
+        restore-keys: deps-${{ runner.os }}-
+    # The sources that FetchContent downloads. Only an exact match is good here: they belong to one build folder.
+    - name: Cache of FetchContent
+      if: inputs.cache == 'true' && inputs.cache-name == 'build'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          Conqueror/build/_deps/*-src
+          Conqueror/build/_deps/*-subbuild
+        key: fetch-${{ runner.os }}-${{ hashFiles('Conqueror/CMakeLists.txt', 'Conqueror/cmake/**', 'Conqueror/.github/pins.env') }}
+    - name: libmpv
+      if: inputs.libmpv == 'true' && runner.os == 'Windows'
+      shell: pwsh
+      env:
+        URL: ${{ steps.pins.outputs.LIBMPV_URL }}
+        SHA256: ${{ steps.pins.outputs.LIBMPV_SHA256 }}
+      run: |
+        $file = Join-Path $env:RUNNER_TEMP 'libmpv.7z'
+        Invoke-WebRequest -Uri $env:URL -OutFile $file -MaximumRetryCount 3 -RetryIntervalSec 5
+        $hash = (Get-FileHash $file -Algorithm SHA256).Hash
+        if ($hash -ne $env:SHA256) { throw "libmpv has the wrong SHA-256: $hash" }
+        7z e $file "-o$env:GITHUB_WORKSPACE\libmpv" libmpv-2.dll -r -y | Out-Null
+        if (-not (Test-Path "$env:GITHUB_WORKSPACE\libmpv\libmpv-2.dll")) { throw 'libmpv-2.dll is not in the archive' }

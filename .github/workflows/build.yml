@@ -1,0 +1,97 @@
+# Builds Conqueror for Windows and Linux and runs the tests. No test that can reach a disk runs here: tools/ci/tests.json has the
+# list. The guide is docs/notes/ci.md.
+name: Build
+on:
+  push:
+    branches: [master]
+    paths-ignore: ["**.md", "docs/**", "promo/**", ".github/dependabot.yml"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**", "promo/**", ".github/dependabot.yml"]
+  workflow_dispatch:
+  workflow_call:      # release.yml
+permissions:
+  contents: read
+env:
+  # The tests that are known to fail on a runner need some minutes, so they run only by hand
+  KNOWN: ${{ github.event_name == 'workflow_dispatch' && '--known' || '' }}
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-2022        # Visual Studio 2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: Conqueror
+          persist-credentials: false
+      - uses: ./Conqueror/.github/actions/setup
+      # audit.yml checks the dependencies
+      - name: Configure
+        working-directory: Conqueror
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCONQUEROR_REMOTE_AUDIT=OFF
+      - name: Build
+        working-directory: Conqueror
+        run: cmake --build build --config Release --parallel 4
+      - name: Test
+        working-directory: Conqueror
+        run: python tools/ci/run_tests.py --build build --system windows --jobs 2 $env:KNOWN
+      # Without ffmpeg (large) and without the programs that write to disks. A full storage quota does not stop the job.
+      - name: Upload the programs
+        if: ${{ !cancelled() && github.event_name != 'push' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Conqueror-windows
+          path: |
+            Conqueror/build/bin/Release
+            !Conqueror/build/bin/Release/ff*.exe
+            !Conqueror/build/bin/Release/test_*
+            !Conqueror/build/bin/Release/bench_*
+            !Conqueror/build/bin/Release/ConquerorDiskWrite.exe
+            !Conqueror/build/bin/Release/partmove.exe
+            !Conqueror/build/bin/Release/ssdclone.exe
+          retention-days: 3
+      - name: Upload the test results
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-windows
+          path: Conqueror/build/ci-*.xml
+          retention-days: 7
+          if-no-files-found: ignore
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: Conqueror
+          persist-credentials: false
+      - uses: ./Conqueror/.github/actions/setup
+      - name: Configure
+        working-directory: Conqueror
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCONQUEROR_CARGO_DIR="$PWD/cargo-target"
+      - name: Build
+        working-directory: Conqueror
+        run: ninja -C build
+      - name: Test
+        working-directory: Conqueror
+        env:
+          CONQUEROR_NO_KEYRING: "1"
+        run: |
+          # shellcheck disable=SC2086
+          python3 tools/ci/run_tests.py --build build --system linux --jobs 4 $KNOWN
+      - name: Upload the test results
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-linux
+          path: Conqueror/build/ci-*.xml
+          retention-days: 7
+          if-no-files-found: ignore
