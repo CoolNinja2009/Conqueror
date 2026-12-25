@@ -836,8 +836,8 @@ void ui_net_init(void) {
     /* For captures: CONQUEROR_NET_SHEET=setup|unlock|confirm|net|offer|recovery|restore|reset|pair|incoming opens that
        sheet with sample data (only a build with CONQUEROR_DEV_TOOLS has it). In every build, "none" opens no sheet at
        the start. */
-    const char *sheet = getenv("CONQUEROR_NET_SHEET");
 #ifdef CONQUEROR_DEV_TOOLS
+    const char *sheet = getenv("CONQUEROR_NET_SHEET");
     if (sheet && sheet[0]) {
         static const char *const names[] = { "", "setup", "unlock", "confirm", "net", "offer", "recovery", "restore", "reset",
                                              "pair", "incoming", "shares", "share", "peer", "join", "code", "add" };

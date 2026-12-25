@@ -77,7 +77,7 @@ bool plat_explorer_now(PlatExplorerNow *out) {
     DWORD pid = shell_pid();
     HANDLE p = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : NULL;
     if (!p) return false;
-    IO_COUNTERS a, b;
+    IO_COUNTERS a = { 0 }, b = { 0 };
     bool ok = GetProcessIoCounters(p, &a) != 0;
     if (ok) {
         Sleep(2000);
