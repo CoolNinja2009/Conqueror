@@ -35,7 +35,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   one or more. A profile sets start values, columns, panes, the tools and width of the sidebar and the order of Home, and removes no feature. Settings > Profiles shows what
   changes, keeps what the user set, and goes back. `:profile [use|add|remove|none|setup]`. Home has a block Tools for the profiles.
 - **Sidebar.** Groups that collapse, move and hide (right-click, or the X of a header): Recent, Pinned, Smart folders, Devices, Tools,
-  Network, Recycle Bin and plugin sections. Tools has a row for each tool (Clean, Downloads, Games, Library, editors, Terminal and more).
+  Network, Recycle Bin and plugin sections. Tools has a row for each tool (Clean, Disks, Downloads, Games, Library, editors, Terminal and more).
   Settings > Sidebar brings them back and sets one of four widths. `:sidebar [show|hide|size|collapse|expand|reset]`.
 - **Navigation.** Tabs (drag between windows), split panes, Back, Forward, Up (also the mouse side buttons), a
   breadcrumb address bar, pinned folders (drag a folder to the Pinned section to pin it), a folder tree under
@@ -215,6 +215,8 @@ ctest --test-dir build-msvc -C Release
 - The `source_paths` test fails when a Release program holds a folder of this computer. Add each new program to it.
 - `-DCONQUEROR_DEV_TOOLS=OFF` makes a production build: no `ConquerorContext.exe` and no sample data for captures.
   `tools/make_installer.ps1` sets it.
+- `-DCONQUEROR_DISK_WRITES=OFF` makes a Disks view that only looks at disks (`src/disks_release.h`). `tools/make_installer.ps1` sets it, unless
+  you give `-DiskWrites`.
 - `-DSPLORER_ARCHIVES=OFF` builds without 7-Zip. `-DSPLORER_SHIP_FFMPEG=OFF` downloads no ffmpeg.
 
 ## How to do common changes
@@ -279,6 +281,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `tools/list_text.ps1` | Lists the text that a user reads (string literals of the UI files and the installer), for `docs/notes/product-voice.md` |
 | `tools/check_text.cmake` | The `check_text` build check: forbidden words and forms in string literals and in the installer text |
 | `cmake/source_paths.cmake`, `tests/test_source_paths.c` | No program holds a folder of the computer that built it: the compiler and cargo flags, and the test that reads the programs |
+| `tools/version_syso/`, `cmake/ravager_build.cmake` | The version data of `ravager.exe`, and its build from a copy of the source |
 | `tools/make_icon.py`, `res/brand*.png` | Makes the app icons, and the picture of the app name in the sidebar (in Git, so each checkout has it) |
 | `app.rc`, `version.rc.in` | The manifest, icons and images of the app, and the version data template for each C program (`conqueror_version_info` in `CMakeLists.txt`) |
 
@@ -362,6 +365,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | File | Job |
 |---|---|
 | `disks.c`, `disks.h` | The model of the Disks view: the bar, what a user can do (`disk_can`), the layout after a change, the request JSON (`tests/test_disks.c`) |
+| `disks_release.h` | The list of the disk reads, and the refusal of all changes in a build with `CONQUEROR_DISK_WRITES=OFF` (`tests/test_disks_release.c`) |
 | `disks_job.c` | One disk job on a worker (plan, apply, stop, health), and the journal of an interrupted job (`docs/notes/disks-protocol.md`, `tests/test_disks_job.c` with the fake engine `tests/disks_stub.c`) |
 | `ui_disks.c` | The Disks view (through `ui_tools_*`), the menu, the sheets of each change (Choose, Plan, Confirm, Run), the health sheet, the banner of an interrupted job. The words are in `docs/notes/m23-disks-wording.md` |
 | `ui_disks_int.h` | What the files of the Disks view share |

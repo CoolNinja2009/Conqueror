@@ -117,11 +117,11 @@ TEST(sidebar) {
     uint32_t seen[PF_COUNT];
     for (int p = 0; p < PF_COUNT; p++) {
         seen[p] = (uint32_t)profile_value(PF_BIT(p), PS_LIBRARY) << 31;
-        for (int s = PS_SIDE_RECENT; s <= PS_SIDE_SEEDS; s++) seen[p] |= (uint32_t)profile_value(PF_BIT(p), (ProfileSetting)s) << (s - PS_SIDE_RECENT);
+        for (int s = PS_SIDE_RECENT; s <= PS_SIDE_DISKS; s++) seen[p] |= (uint32_t)profile_value(PF_BIT(p), (ProfileSetting)s) << (s - PS_SIDE_RECENT);
         CHECK(seen[p] != 0);
         for (int o = 0; o < p; o++) CHECK(seen[o] != seen[p]);
     }
-    for (int s = PS_SIDE_RECENT; s <= PS_SIDE_SEEDS; s++) CHECK(profile_value(0, (ProfileSetting)s) == 1);     /* no profile: all rows */
+    for (int s = PS_SIDE_RECENT; s <= PS_SIDE_DISKS; s++) CHECK(profile_value(0, (ProfileSetting)s) == 1);     /* no profile: all rows */
     CHECK(profile_value(PF_BIT(PF_GAMER), PS_SIDE_GAMES) == 1 && profile_value(PF_BIT(PF_OFFICE), PS_SIDE_GAMES) == 0);
     CHECK(profile_value(PF_BIT(PF_GAMER), PS_SIDE_SIZE) == SIDE_NARROW && profile_value(PF_BIT(PF_POWER), PS_SIDE_SIZE) == SIDE_EXTRA_WIDE);
     CHECK(profile_value(PF_BIT(PF_GAMER) | PF_BIT(PF_PROGRAMMER), PS_SIDE_SIZE) == SIDE_WIDE);

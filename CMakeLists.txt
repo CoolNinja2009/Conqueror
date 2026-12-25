@@ -15,6 +15,8 @@ endif()
 # The developer tools: ConquerorContext.exe and the sample data of the network sheets (for captures). The installer
 # build sets this to OFF (tools/make_installer.ps1). The build folder keeps the last value.
 option(CONQUEROR_DEV_TOOLS "Build the developer tools and the sample data for captures (OFF for the installer)" ON)
+# OFF: the Disks view only looks (src/disks_release.h), and the installer has no program that writes to a disk.
+option(CONQUEROR_DISK_WRITES "Conqueror can change disks: partitions, clones, erases and start sticks" ON)
 
 # The version data of a program: its Properties sheet and its row in Task Manager. src/version.rc.in is the template.
 set(CONQUEROR_COPYRIGHT "Copyright (C) 2026 CoolN. Licensed under AGPL-3.0-or-later.")
@@ -154,6 +156,9 @@ target_compile_options(conqueror_plat PRIVATE ${SPLORER_WARNINGS})
 # place of the disk engine.
 if(CONQUEROR_DEV_TOOLS)
     target_compile_definitions(conqueror_plat PUBLIC CONQUEROR_DEV_TOOLS=1)
+endif()
+if(NOT CONQUEROR_DISK_WRITES)
+    target_compile_definitions(conqueror_plat PUBLIC CONQUEROR_DISKS_LOOK_ONLY=1)
 endif()
 if(WIN32)
     set_source_files_properties(src/plat/win/dialogs.c PROPERTIES COMPILE_DEFINITIONS "CONQUEROR_VERSION_W=L\"${PROJECT_VERSION}\"")
@@ -686,7 +691,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles sidebar viewrule disks disks_job disks_queue disks_doc disks_read disks_hist copy_jobs disk_images disk_write disk_found pc_start compress wipe disk_tasks disk_trial netboot shutjobs image_remote clone_trial disk_pools disk_newpc xferstat)
+foreach(name instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles sidebar viewrule disks disks_job disks_queue disks_doc disks_read disks_hist disks_release copy_jobs disk_images disk_write disk_found pc_start compress wipe disk_tasks disk_trial netboot shutjobs image_remote clone_trial disk_pools disk_newpc xferstat)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)

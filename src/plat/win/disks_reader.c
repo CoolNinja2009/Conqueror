@@ -318,7 +318,8 @@ void wd_reader_request(const JsonNode *o, const char *line, int busy_disk) {
     int on = dn >= 0 && dn <= 1000 ? (int)dn : -1;
     bool users = op && !strcmp(op, "users"), shadow = op && !strcmp(op, "shadow"), vdisk = op && !strcmp(op, "vdisk_attach");
     bool plan = op && !strcmp(op, "write_plan"), apply = op && !strcmp(op, "write_apply"), care = op && !strcmp(op, "care"), wmi = wd_wmi_is(op);
-    if (busy_disk == -2 || (busy_disk >= 0 && busy_disk == on)) wd_fail(&e, "busy", "A disk job is in work.");
+    if (disks_look_only() && !disks_look_op(op)) wd_fail(&e, "unsupported", DISKS_LOOK_TEXT);
+    else if (busy_disk == -2 || (busy_disk >= 0 && busy_disk == on)) wd_fail(&e, "busy", "A disk job is in work.");
     else {
         plat_lock(&R.lock);
         for (int i = 0; i < R.n; i++) if (R.read[i].id == id) wd_fail(&e, "protocol", "A read with this number is in work.");

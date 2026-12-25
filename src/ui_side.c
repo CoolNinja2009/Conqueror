@@ -115,6 +115,7 @@ static const struct { SidePart part; int cmd; uint32_t icon; } tools[] = {
     { SIDE_TERM, UC_TERM_PANE, IC_CMD },               { SIDE_STORAGE, UC_STORAGE, IC_DRIVE },
     { SIDE_DISKMAP, UC_DISKMAP, IC_TILES },            { SIDE_DUPES, UC_DUPLICATES, IC_COPY },
     { SIDE_RULES, UC_RULES_SHOW, IC_AUTOMATION },      { SIDE_SEEDS, UC_SEEDS, 0xE8BE /* Leaf */ },
+    { SIDE_DISKS, UC_DISKS, IC_DRIVE },
 };
 
 uint32_t ui_side_icon(SidePart p) {
@@ -563,7 +564,7 @@ void ui_sidebar(void) {
         /* the tool that is in place of the folder has the selection. The disk map is a view of the folder: the folder has it */
         bool on = p == SIDE_CLEAN ? ui_clean_shown() : p == SIDE_DOWNLOADS ? ui_download_shown() : p == SIDE_GAMES ? ui_games_shown()
                 : p == SIDE_LIBRARY ? ui_library_shown() : p == SIDE_CODER ? ui_coder_shown() : p == SIDE_VEDIT ? ui_vedit_shown()
-                : p == SIDE_DUPES ? ui_tools_dupes_shown() : p == SIDE_SEEDS ? ui_seeds_shown() : false;
+                : p == SIDE_DUPES ? ui_tools_dupes_shown() : p == SIDE_SEEDS ? ui_seeds_shown() : p == SIDE_DISKS ? ui_disks_shown() : false;
         if (on) sel = n;
         items[n++] = (Item){ BARE_IDI("side_tool", (uint32_t)p), LOC_HOME, NULL, side_part(p)->name, tools[i].icon, 0, 0, true, -1,
                              .view = ui_cmd_has_view(tools[i].cmd) ? tools[i].cmd : 0, .hide = (int)p + 1,

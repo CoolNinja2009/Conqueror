@@ -41,9 +41,9 @@ void ui_start_split_set(bool on) { db_set_bool("startup.split", on); }
 
 int ui_profile_side(ProfileSetting s) {
     static const uint8_t part[] = { SIDE_RECENT, SIDE_NETWORK, SIDE_CLEAN, SIDE_DOWNLOADS, SIDE_GAMES, SIDE_CODER, SIDE_VEDIT, SIDE_TERM,
-                                    SIDE_STORAGE, SIDE_DISKMAP, SIDE_DUPES, SIDE_RULES, SIDE_SEEDS };
+                                    SIDE_STORAGE, SIDE_DISKMAP, SIDE_DUPES, SIDE_RULES, SIDE_SEEDS, SIDE_DISKS };
     if (s == PS_LIBRARY) return SIDE_LIBRARY;
-    return s >= PS_SIDE_RECENT && s <= PS_SIDE_SEEDS ? part[s - PS_SIDE_RECENT] : -1;
+    return s >= PS_SIDE_RECENT && s <= PS_SIDE_DISKS ? part[s - PS_SIDE_RECENT] : -1;
 }
 
 static int value(ProfileSetting s) {
@@ -235,13 +235,14 @@ bool ui_profiles_run(int id, const char *const *argv, int argc) {
 /* ---- a new version of the table ---------------------------------------------------------------------- */
 
 /* The profiles of an older version get the new values of the rows that changed, one time. What the user set stays. */
-#define TABLE_VERSION 3                 /* 2: the storage graph, and which strip a repository shows first. 3: the sidebar */
+#define TABLE_VERSION 4                 /* 2: the storage graph, and which strip a repository shows first. 3: the sidebar. 4: Disks in it */
 
 static void table_update(void) {
     static const struct { ProfileSetting s; int version; } changed[] = {
         { PS_TIMELINE, 2 }, { PS_STORAGE, 2 }, { PS_GITFIRST, 2 }, { PS_SIDE_RECENT, 3 }, { PS_SIDE_NETWORK, 3 }, { PS_SIDE_CLEAN, 3 },
         { PS_SIDE_DOWNLOADS, 3 }, { PS_SIDE_GAMES, 3 }, { PS_SIDE_CODER, 3 }, { PS_SIDE_VEDIT, 3 }, { PS_SIDE_TERM, 3 },
-        { PS_SIDE_STORAGE, 3 }, { PS_SIDE_DISKMAP, 3 }, { PS_SIDE_DUPES, 3 }, { PS_SIDE_RULES, 3 }, { PS_SIDE_SEEDS, 3 }, { PS_SIDE_SIZE, 3 } };
+        { PS_SIDE_STORAGE, 3 }, { PS_SIDE_DISKMAP, 3 }, { PS_SIDE_DUPES, 3 }, { PS_SIDE_RULES, 3 }, { PS_SIDE_SEEDS, 3 }, { PS_SIDE_SIZE, 3 },
+        { PS_SIDE_DISKS, 4 } };
     int64_t had = db_get_int("profiles.table", 1);
     if (had >= TABLE_VERSION) return;
     db_set_int("profiles.table", TABLE_VERSION);

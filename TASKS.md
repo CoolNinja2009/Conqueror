@@ -839,8 +839,8 @@ material. This milestone changes text and package contents only. Part B needs Pa
   user name; change `CONQUEROR_COPYRIGHT` in `CMakeLists.txt` for a different name.)
 - [x] `[claude]` **Part C, rest: version data for `ConquerorRemote.exe`.** (2026-12-23: done. `remote/build.rs` writes
   the resource from `src/version.rc.in`, with no new crate. The values are those of the C programs.)
-- [ ] `[claude]` **Part C, rest: version data for `ravager.exe`.** The Go program needs a `.syso` resource in
-  `..\Ravager`.
+- [x] `[claude]` **Part C, rest: version data for `ravager.exe`.** (2026-12-25: done. `tools/version_syso` writes the
+  resource from `src/version.rc.in`, and `cmake/ravager_build.cmake` builds a copy of the source. `..\Ravager` does not change.)
 - [ ] `[owner]` **License of `ConquerorRemote`.** `remote/Cargo.toml` says MIT and 0.1.0. The version data says
   AGPL-3.0-or-later and 0.2.0, as for the other programs. Decide the value of the `license` field.
 - [x] `[claude]` **Part D: contents of the production build.** (2026-12-22: done. `CONQUEROR_DEV_TOOLS`, the
@@ -1018,6 +1018,8 @@ Do these steps in this order:
   compare the partitions. Only if they are the same, run the other cases. The script needs 15 GB free on the drive of `%TEMP%`.
 - [ ] `[claude]` **Real disks.** Only with a spare disk that the owner names and permits you to erase. The entries of Milestone 24 in HANDOFF.md
   have the list of what is open. Never use a partition of a disk that has files of the owner.
+- [ ] `[claude]` **Release switch.** `tools\make_installer.ps1` makes a setup program that only looks at disks (`CONQUEROR_DISK_WRITES=OFF`,
+  `src/disks_release.h`). Use `-DiskWrites` only after the steps above pass and the owner agrees.
 - [ ] `[claude]` **Merge into `master`.** Only after the first two steps pass. The features that write to a disk keep the label "Experimental" until the
   tests on real disks pass.
 - [ ] `[claude]` **Gaps, after the merge.** Images on a remote location of Conqueror (109) and Windows on a PC with different hardware (234). First compare

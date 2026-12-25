@@ -37,15 +37,20 @@ elseif(GO_EXECUTABLE AND EXISTS "${SPLORER_RAVAGER_DIR}/go.mod")
     file(GLOB ravager_embeds CONFIGURE_DEPENDS
          "${SPLORER_RAVAGER_DIR}/internal/rules/pack/*.yaml" "${SPLORER_RAVAGER_DIR}/internal/rules/pack/checks.txt"
          "${SPLORER_RAVAGER_DIR}/internal/rank/model/*")
+    set(target ravager)
+    set(description "Conqueror cleaner")
+    configure_file("${CMAKE_SOURCE_DIR}/src/version.rc.in" "${CMAKE_BINARY_DIR}/version/ravager.rc" @ONLY)
     # copy (not copy_if_different) and touch: the output must be newer than its inputs after each run, also when
     # the bytes did not change, or the build runs Go each time.
     add_custom_command(
         OUTPUT "${ravager_exe}"
-        COMMAND "${GO_EXECUTABLE}" build -trimpath -o "${ravager_built}" ./cmd/ravager
+        COMMAND "${CMAKE_COMMAND}" "-DGO=${GO_EXECUTABLE}" "-DSRC=${SPLORER_RAVAGER_DIR}" "-DWORK=${CMAKE_BINARY_DIR}/ravager/src"
+                "-DTOOL=${CMAKE_SOURCE_DIR}/tools/version_syso/main.go" "-DRC=${CMAKE_BINARY_DIR}/version/ravager.rc" "-DOUT=${ravager_built}"
+                -P "${CMAKE_SOURCE_DIR}/cmake/ravager_build.cmake"
         COMMAND "${CMAKE_COMMAND}" -E copy "${ravager_built}" "${ravager_exe}"
         COMMAND "${CMAKE_COMMAND}" -E touch "${ravager_exe}"
         DEPENDS ${ravager_embeds} ${ravager_sources} "${SPLORER_RAVAGER_DIR}/go.mod" "${SPLORER_RAVAGER_DIR}/go.sum"
-        WORKING_DIRECTORY "${SPLORER_RAVAGER_DIR}"
+                "${CMAKE_SOURCE_DIR}/tools/version_syso/main.go" "${CMAKE_SOURCE_DIR}/cmake/ravager_build.cmake" "${CMAKE_BINARY_DIR}/version/ravager.rc"
         COMMENT "Building ravager.exe (go)"
         USES_TERMINAL VERBATIM)
 else()

@@ -10,6 +10,7 @@
 #include "app.h"
 #include "db.h"
 #include "disks.h"
+#include "disks_release.h"
 #include "disks_hist.h"
 #include "picker.h"
 #include "ui_commands.h"
@@ -428,6 +429,7 @@ static void why_text(DiskWhyNot w, const DiskInfo *d, const DiskPartInfo *p, Dis
     case DISK_NOT_HEALTH: s = "This disk is failing, and each change can be its last work. Copy your files, or save an image."; break;
     case DISK_NOT_IDENTITY: s = "This disk has no serial number, so a mix-up is possible. You can only set it up."; break;
     case DISK_NOT_MOVING: s = "A job on this disk didn't finish. Continue it first."; break;
+    case DISK_NOT_RELEASED: s = DISKS_LOOK_TEXT; break;
     case DISK_NOT_ENGINE: if (d->error || !d->size) s = "Conqueror can't read this disk, so it can't change it."; break;
     case DISK_NOT_HERE: s = op == DISK_OP_CREATE ? "Select unallocated space first." : op == DISK_OP_RESTORE ? "Select a partition or unallocated space first." : "Select a partition first."; break;
     default: break;
@@ -2365,7 +2367,10 @@ static void close_view(void) {
     dk_health_free();
     disks_session_keep(false);
 }
+/* A build that only looks at disks has no images and no backups. */
+static bool page_here(DkPage page) { return !disks_look_only() || (page != DK_IMAGES && page != DK_BACKUP); }
 void dk_page(DkPage page) {
+    if (!page_here(page)) page = DK_DISKS;
     U.page = page;
     U.menu = false;
     overlay(true);
@@ -2383,7 +2388,7 @@ static void title_bar(void) {
         if (app.win.x > 900) text(sum, 12.5f, L.muted, false);
         bare_row(.gap = 4, .pad = { 0, 0, 0, 8 }, .a11y = { .role = BARE_ROLE_TAB_LIST, .label = "Pages" }) {
             static const char *const pages[DK_PAGES] = { "Disks", "Copy", "Images", "Backup", "Health", "Tools" };
-            for (int i = 0; i < DK_PAGES; i++) if (chip(BARE_IDI("dk_page", (uint32_t)i), pages[i], pages[i], (int)U.page == i, true, 0)) dk_page((DkPage)i);
+            for (int i = 0; i < DK_PAGES; i++) if (page_here((DkPage)i) && chip(BARE_IDI("dk_page", (uint32_t)i), pages[i], pages[i], (int)U.page == i, true, 0)) dk_page((DkPage)i);
         }
         bare_box(.width = BARE_GROW);
         if (ui_icon_button(BARE_ID("dk_refresh"), IC_REFRESH, !R.thread, "Refresh (F5)").clicked) read_start();

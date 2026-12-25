@@ -16,7 +16,7 @@ typedef enum SidePart {
     SIDE_GAUGE, SIDE_FILTERS,
     /* the rows of Tools, in their order */
     SIDE_CLEAN, SIDE_DOWNLOADS, SIDE_GAMES, SIDE_LIBRARY, SIDE_CODER, SIDE_VEDIT, SIDE_TERM, SIDE_STORAGE, SIDE_DISKMAP,
-    SIDE_DUPES, SIDE_RULES, SIDE_SEEDS,
+    SIDE_DUPES, SIDE_RULES, SIDE_SEEDS, SIDE_DISKS,
     SIDE_PARTS
 } SidePart;
 #define SIDE_GROUPS (SIDE_NETWORK + 1)          /* SIDE_RECENT .. SIDE_NETWORK: groups that open and close */

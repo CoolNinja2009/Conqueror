@@ -2,6 +2,8 @@
  * sends the lines in their order, and gives each answer to its read or channel by the `id`. */
 #include "disks_read.h"
 
+#include "disks_release.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -440,11 +442,13 @@ static DiskRead *start(Hub *h, const char *op, const DiskInfo *d, const DiskPart
     r->h = h;
     r->wake = wake;
     r->id = FIRST_READ + (int)(plat_atomic_inc(&read_ids) % 1000000000u);
-    char *line = request(op, d, p, args, r->id, h->copy || h->image ? COPY_LINE : DISK_ASK_CAP);
+    bool refused = disks_look_only() && !h->copy && !h->image && !disks_look_op(op);
+    char *line = refused ? NULL : request(op, d, p, args, r->id, h->copy || h->image ? COPY_LINE : DISK_ASK_CAP);
     plat_lock(&h->lock);
     r->i.state = h->open && h->ready ? DISK_READ_RUNNING : DISK_READ_ASKING;
     while (h->open && h->drop) plat_cond_wait(&h->cond, &h->lock, 50);
-    if (!line) read_fail(r, "protocol", "The request isn't valid.");
+    if (refused) read_fail(r, "unsupported", DISKS_LOOK_TEXT);
+    else if (!line) read_fail(r, "protocol", "The request isn't valid.");
     else if (!hub_want(h, owner) || !push(&h->out, line, r->id)) read_fail(r, "engine", "The session didn't start.");
     r->next = h->reads;
     h->reads = r;

@@ -1149,6 +1149,7 @@ const char *ui_copies_use_drive(const wchar_t *drive);             /* the copy t
 bool ui_copies_busy(void);
 void ui_copies_frame(void);
 void ui_copies_quit(void);
+int  ui_copies_panel_cards(void);
 bool ui_copies_panel_wanted(void);
 void ui_copies_panel(void);                                        /* in the transfer panel */
 

@@ -36,7 +36,8 @@ typedef enum DiskWhyNot {
     DISK_CAN = 0, DISK_NOT_SYSTEM, DISK_NOT_BOOT, DISK_NOT_LOCKED, DISK_NOT_STYLE, DISK_NOT_FS, DISK_NOT_KIND, DISK_NOT_ROOM,
     DISK_NOT_READONLY, DISK_NOT_IDENTITY, DISK_NOT_MOVING, DISK_NOT_ENGINE, DISK_NOT_HERE,
     DISK_NOT_HEALTH,           /* a failing disk: each write can be its last work */
-    DISK_NOT_ENCRYPTED         /* BitLocker encrypts it, also when it is open now */
+    DISK_NOT_ENCRYPTED,        /* BitLocker encrypts it, also when it is open now */
+    DISK_NOT_RELEASED          /* a build that only looks at disks (disks_release.h) */
 } DiskWhyNot;
 /* seg NULL: the full disk. The rules of docs/notes/disks-protocol.md; the engine examines all of them again. DISK_OP_MERGE: the
  * partition gets the files and the place of the one after it. DISK_OP_CONVERT: the disk gets the other partition style. */

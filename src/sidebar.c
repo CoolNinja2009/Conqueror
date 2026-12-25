@@ -29,6 +29,7 @@ static const SidePartInfo parts[SIDE_PARTS] = {
     [SIDE_DUPES]     = { "duplicates", "Duplicate files", "Finds files with the same content." },
     [SIDE_RULES]     = { "rules",      "Rules",          "Tasks that Conqueror does by itself." },
     [SIDE_SEEDS]     = { "seeds",      "Seeds",          "Files that take no space until you open them." },
+    [SIDE_DISKS]     = { "disks",      "Disks",          "Your disks, their partitions and their health." },
 };
 
 #define LIST_MAX 2048

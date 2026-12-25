@@ -44,6 +44,7 @@ static const ProfileRow rows[PS_COUNT] = {
     [PS_SIDE_DUPES]     = { "side.duplicates", PR_SHARE, 1, 0,  { __, __, __,  1,  1, __,  1 } },
     [PS_SIDE_RULES]     = { "side.rules",      PR_SHARE, 1, 0,  { __, __, __, __, __, __,  1 } },
     [PS_SIDE_SEEDS]     = { "side.seeds",      PR_SHARE, 1, 0,  { __, __, __, __, __,  1,  1 } },
+    [PS_SIDE_DISKS]     = { "side.disks",      PR_SHARE, 1, 0,  { __, __, __, __, __, __,  1 } },
     [PS_EXT]         = { "file_extensions",    PR_SHARE, 1, 1,  { __,  1, __, __, __, __,  1 } },
     [PS_SIZES]       = { "sizes.auto",         PR_SHARE, 1, 1,  { __, __, __, __, __,  1,  1 } },
     [PS_DOCS]        = { "search.documents",   PR_SHARE, 1, 1,  { __, __, __, __,  1, __, __ } },

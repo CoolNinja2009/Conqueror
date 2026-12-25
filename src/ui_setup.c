@@ -164,7 +164,7 @@ static BareColor paper(void) { return L.dark ? BARE_RGBA(16, 18, 26, app.high_co
 static float model_side(Model *m, float w, float h) {
     static const float share[SIDE_SIZES + 1] = { 0.25f, 0.205f, 0.29f, 0.33f, 0.25f };
     static const int order[] = { -1, PS_SIDE_RECENT, -1, -1, -1, -1, PS_SIDE_CLEAN, PS_SIDE_DOWNLOADS, PS_SIDE_GAMES, PS_LIBRARY, PS_SIDE_CODER,
-                                 PS_SIDE_VEDIT, PS_SIDE_TERM, PS_SIDE_STORAGE, PS_SIDE_DISKMAP, PS_SIDE_DUPES, PS_SIDE_RULES, PS_SIDE_SEEDS,
+                                 PS_SIDE_VEDIT, PS_SIDE_TERM, PS_SIDE_STORAGE, PS_SIDE_DISKMAP, PS_SIDE_DUPES, PS_SIDE_RULES, PS_SIDE_SEEDS, PS_SIDE_DISKS,
                                  PS_SIDE_NETWORK };      /* -1: a row that is always there */
     int size = m->v[PS_SIDE_SIZE], rows = 0, row = 0;
     float sw = w * share[size >= 0 && size <= SIDE_SIZES ? size : 0];

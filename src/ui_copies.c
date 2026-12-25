@@ -1263,6 +1263,7 @@ bool ui_copies_panel_wanted(void) {
     for (int i = 0; i < C.n; i++) if (bare_time() - C.run[i].started > 0.5) return true;
     return false;
 }
+int ui_copies_panel_cards(void) { return !ui_copies_panel_wanted() ? 0 : C.n < 3 ? C.n : 3; }
 void ui_copies_panel(void) {
     if (!ui_copies_panel_wanted()) return;
     for (int i = 0; i < C.n && i < 3; i++) {

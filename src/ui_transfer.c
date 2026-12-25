@@ -1588,7 +1588,7 @@ static void transfer_panel(void) {
         ui_copies_panel();    /* the copies with a check (ui_copies.c) */
         /* and the copies whose files are ready before their bytes (ui_instant.c). A card without details has about this height */
         const float small_card = 118;
-        float room = bare_window_size().y;
+        float room = bare_window_size().y - small_card * (float)ui_copies_panel_cards();
         ui_instant_panel(running || R.open || result ? room - small_card : room, small_card);
         room -= small_card * (float)ui_instant_panel_cards();
         bool open = ui_xfer_detail_open(0) && !R.open;

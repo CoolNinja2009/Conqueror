@@ -9,6 +9,14 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-25, claude, small Windows items and the release switch for disks (branch `windows-rest`)
+- Changed: Tools of the sidebar has a row Disks (on for Power user, `side.disks`). The cards of the copies with a check now take room from the
+  transfer details. `ravager.exe` has version data.
+- Changed: `CONQUEROR_DISK_WRITES` (ON for development, OFF in `tools/make_installer.ps1` without `-DiskWrites`). OFF hides the commands that change
+  disks, refuses them in `disk_can`, `disks_read.c` and `ConquerorAdmin.exe`, and leaves the engines and `ConquerorDiskWrite.exe` out of the installer.
+- Checked: a syntax check of the changed files with GCC in both modes. `ravager.exe` was built and shows its version data. No other test ran at this time.
+- Open: a capture of the Disks view with OFF, and of the transfer panel with both kinds of cards.
+
 ## 2026-12-25, claude, Milestone 24: the disk suite and `master` together (branch `merge-disk-suite`), disk tests on the main PC only
 - Owner: no tests and no runs of the disks on the second PC. The main PC does them. The steps are in TASKS.md, Milestone 24, "Main PC only".
 - Changed: `merge-disk-suite` merges `claude/disk-suite-61e1d0` into `master`. Conflicts: the test lists in `CMakeLists.txt` and `cmake/linux.cmake` keep the

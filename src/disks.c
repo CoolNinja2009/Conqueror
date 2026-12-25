@@ -4,6 +4,7 @@
  * disk_can() is the first guard of an operation that can erase a disk. When it is not sure, it refuses. The engine examines all
  * rules again. */
 #include "disks.h"
+#include "disks_release.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -365,6 +366,7 @@ bool disk_is_dynamic(const DiskInfo *d) {
 
 DiskWhyNot disk_can(const DiskInfo *d, const DiskSeg *seg, DiskOp op) {
     if (!d || (unsigned)op >= DISK_OPS) return DISK_NOT_HERE;
+    if (disks_look_only()) return DISK_NOT_RELEASED;
     if (d->error || !d->size) return DISK_NOT_ENGINE;
     if (d->style == DISK_OTHER) return DISK_NOT_STYLE;
 

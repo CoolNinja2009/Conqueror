@@ -19,6 +19,7 @@
 #include "ui_hashes.h"
 #include "ui_persona.h"
 #include "ui_storage.h"
+#include "disks_release.h"
 #include "ui_side.h"
 #include "ui_timeline.h"
 #include "ui_gitdiff.h"
@@ -1019,9 +1020,25 @@ UiCmd ui_command_id(const char *text) {
     return UC_NONE;
 }
 #else
+/* A build that only looks at disks (disks_release.h) has the reads, and the copies of files with a check. */
+static bool looks(int id) {
+    switch (id) {
+    case UC_DISKS: case UC_DISKS_HEALTH: case UC_DISKS_TOOLS: case UC_DISKS_FACTS: case UC_DISKS_TABLE: case UC_DISKS_BOOT: case UC_DISKS_SECTORS:
+    case UC_DISKS_MAP: case UC_DISKS_SECTOR: case UC_DISKS_WHERE: case UC_DISKS_PROGRAMS: case UC_DISKS_LARGEST: case UC_DISKS_CLEAN: case UC_DISKS_SCAN:
+    case UC_DISKS_SPEED: case UC_DISKS_VALUES: case UC_DISKS_SELFTEST: case UC_DISKS_CHECK: case UC_DISKS_EVENTS: case UC_DISKS_REPORT:
+    case UC_DISKS_HISTORY: case UC_DISKS_LOG: case UC_DISKS_FILES: case UC_DISKS_COPIES: case UC_DISKS_COPY: case UC_DISKS_CARD: case UC_DISKS_VERIFY:
+    case UC_DISKS_HASHES:
+        return true;
+    default: {
+        for (size_t i = 0; i < countof(table); i++) if (table[i].id == id) return strcmp(table[i].name, "disks") != 0;
+        return true;
+    }
+    }
+}
+
 bool ui_cmd_here(int id) {
+    if (disks_look_only() && !looks(id)) return false;
 #ifdef _WIN32
-    (void)id;
     return true;
 #else
     return id != UC_MORE && id != UC_PROMPT && id != UC_SHARE && id != UC_VERSIONS && id != UC_KEEP && id != UC_FREE &&
@@ -1032,13 +1049,12 @@ bool ui_cmd_here(int id) {
 
 void ui_commands_init(void) {
 #ifdef _WIN32
-    cmd_register(table, (int)countof(table));
-#else
+    if (!disks_look_only()) { cmd_register(table, (int)countof(table)); return; }
+#endif
     static CmdDef here[countof(table)];
     int n = 0;
     for (size_t i = 0; i < countof(table); i++) if (ui_cmd_here(table[i].id)) here[n++] = table[i];
     cmd_register(here, n);
-#endif
 }
 
 /* ---- items ----------------------------------------------------------------------------------------------------- */
@@ -1275,6 +1291,7 @@ static bool unattended_refuses(int id, const char *const *argv, int argc, const 
 
 bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t *const *paths, int n) {
     if (!t) return false;
+    if (disks_look_only() && !looks(id)) { app_toast(DISKS_LOOK_TEXT); return false; }
     if (U.on && unattended_refuses(id, argv, argc, paths, n)) {
         app_toast("This command can't run in a rule.");
         ui_cmd_unattended_note(UI_NOTE_REFUSED, "This command can't run in a rule.");

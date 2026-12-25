@@ -16,6 +16,7 @@
 #include <stdint.h>
 #include <wchar.h>
 
+#include "../../disks_release.h"
 #include "../../disks.h"        /* the words and the rules that both sides share (no system calls) */
 #include "../../json.h"
 

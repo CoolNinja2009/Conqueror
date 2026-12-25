@@ -14,6 +14,7 @@
 
 #include "db.h"
 #include "disk_found.h"
+#include "disks_release.h"
 #include "ui_commands.h"
 #include "ui_disks_sample.h"
 #include "ui_storage_draw.h"
@@ -1528,7 +1529,7 @@ void dk_tools_page(float w) {
             for (int i = 0; i < countof(tools);) {
                 bool some = false;
                 bare_row(.width = BARE_GROW, .gap = 8) for (int k = 0; k < cols && i < countof(tools); i++) {
-                    if ((int)tools[i].group != g) continue;
+                    if ((int)tools[i].group != g || !ui_cmd_here(tools[i].cmd)) continue;
                     if (tile(&tools[i], i, tw)) run = i;
                     some = true;
                     k++;
@@ -1536,6 +1537,8 @@ void dk_tools_page(float w) {
                 if (!some) break;
             }
         }
+        if (disks_look_only()) dk_label(DISKS_LOOK_TEXT);      /* the tiles below are changes */
+        else {
         bare_row(.pad = { 10, 0, 0, 2 }) text("Recover", L.font + 0.5f, L.text, true);
         dk_recover_tiles(tw, cols);
         bare_row(.pad = { 10, 0, 0, 2 }) text("Change", L.font + 0.5f, L.text, true);
@@ -1552,6 +1555,7 @@ void dk_tools_page(float w) {
         dk_care_tiles(tw, cols);
         bare_row(.pad = { 10, 0, 0, 2 }) text("Guides", L.font + 0.5f, L.text, true);
         dk_guide_tiles(tw, cols);
+        }
     }
     if (run >= 0) ui_cmd(tools[run].cmd, active_tab());
 }
