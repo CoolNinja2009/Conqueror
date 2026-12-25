@@ -1,7 +1,7 @@
 # GitHub workflows
 
-The workflows build Conqueror, test it and make its releases. They are in `.github/workflows/`. No workflow publishes a release: the
-owner does that on GitHub.
+The workflows build Conqueror, test it and make its releases. They are in `.github/workflows/`. Only a person
+can start the workflows that publish a release.
 
 **State on 2026-12-25:** Build and Lint are green on `master` (run 51763396571). The known failures below come from an older run on the branch
 `cloud-dev` (run 51583207314).
@@ -18,7 +18,8 @@ owner does that on GitHub.
 | Sanitizers | `sanitizers.yml` | By hand | The Linux tests with AddressSanitizer and UndefinedBehaviorSanitizer |
 | macOS | `macos.yml` | By hand, Release | The core tests on Apple silicon and Intel. With `app`: the app and its disk image |
 | Release | `release.yml` | By hand | Makes a draft release |
-| Version bump | `version-bump.yml` | After the owner publishes a release, by hand | Writes the next version into `CMakeLists.txt` on `master` |
+| Publish | `publish.yml` | By hand, Release with `publish` | Publishes a draft, after a check of its files and of the tests of its commit |
+| Version bump | `version-bump.yml` | After a release is published, by hand | Writes the next version into `CMakeLists.txt` on `master` |
 
 GitHub shows the button of a workflow only after its file is on the default branch, `master`.
 
@@ -58,13 +59,15 @@ Its other commands are `next`, `check` and `set bump|minor|major`. Do not write 
 |---|---|---|
 | `prerelease` | empty | The label of a test release, for example `beta`. GitHub shows it as a pre-release. It has the setup program for Windows only |
 | `draft` | on | Makes the draft. Without it, the files stay in the run for 5 days, and a different branch than `master` is possible |
+| `publish` | off | Publishes the draft when all jobs pass |
 | `tests` | on | Runs Build too. A failure stops the draft |
 | `disk_writes` | **off** | Conqueror can change disks. Select it only after the disk tests on the main PC pass (TASKS.md, Milestone 24) |
 | `linux` | off | `.deb`, `.rpm`, `.tar.gz` and AppImage for x86_64 and arm64, and a build for musl. It needs `disk_writes`, because these packages always have the program that writes to disks |
 | `macos` | off | The disk image of the macOS preview |
 
 4. Open the draft on the page Releases. Download the setup program and compare it with `SHA256SUMS`. Install it on a PC.
-5. Correct the notes, then select **Publish release**. GitHub makes the tag now.
+5. Correct the notes, then start the workflow **Publish** with the tag of the draft. GitHub makes the tag now. With the option `publish` of
+   Release, steps 4 and 5 are automatic.
 6. Version bump then writes the next version to `master`. Pull `master` before you continue to work.
 
 The workflow stops before the build when the version is already released. Start Version bump by hand in that case. A second run for the same

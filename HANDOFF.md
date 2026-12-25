@@ -15,7 +15,10 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   apps, `--version` and the dialog DLL have the name 1.0.0-beta. `docs/notes/ci.md` tells why the DLL needs it.
 - Changed: `remote/deny.toml` and `context/deny.toml` permit AGPL for our own crate only. The workflow Dependencies failed after the change of the license.
 - Checked on the PC: actionlint, the tests of the tools, `check_plat`, `check_text`, cargo-deny (licenses), and the version step with false tags.
-- Open: the results on GitHub are on the page Actions. The owner publishes the draft. The disk tests on the main PC did not run, so the beta only looks at disks.
+- Done: Build, Helpers, Lint, Dependencies and Release pass on `9d8f7dc`. `v1.0.0-beta` is public since 2026-12-25 (published by hand with `gh`).
+- Added after it, on the wish of the owner: the workflow Publish, and the option `publish` of Release. Its checks ran with a false `gh`. No real draft went
+  through it yet.
+- Open: The disk tests on the main PC did not run, so the beta only looks at disks.
 
 ## 2026-12-25, claude, a copy from a folder that is still on its way (branch `copy-379`)
 - Changed: `plat_instant_finish` (`plat_instant.h`, `src/plat/win/instant.c`), which `job_worker` in `src/ops.c` calls before the shell copies or moves

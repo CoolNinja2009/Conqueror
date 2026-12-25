@@ -1,7 +1,7 @@
-# Makes a DRAFT release: the setup program for Windows and, if you select them, the Linux packages and the Mac disk image. Only the
-# owner publishes the draft, on the page of the release. GitHub makes the tag at that moment. The guide is docs/notes/ci.md.
+# Makes a DRAFT release: the setup program for Windows and, if you select them, the Linux packages and the Mac disk image. With
+# the option `publish`, publish.yml then makes it public. GitHub makes the tag at that moment. The guide is docs/notes/ci.md.
 name: Release
-run-name: Release${{ inputs.prerelease && format(' ({0})', inputs.prerelease) || '' }} from ${{ github.ref_name }}${{ inputs.draft && '' || ' (files only)' }}
+run-name: Release${{ inputs.prerelease && format(' ({0})', inputs.prerelease) || '' }} from ${{ github.ref_name }}${{ !inputs.draft && ' (files only)' || '' }}
 on:
   workflow_dispatch:
     inputs:
@@ -13,6 +13,10 @@ on:
         description: Make a draft release (clear this to get only the files)
         type: boolean
         default: true
+      publish:
+        description: Publish the draft when all jobs pass
+        type: boolean
+        default: false
       tests:
         description: Run the build and the tests of Windows and Linux too
         type: boolean
@@ -51,6 +55,7 @@ jobs:
           DRAFT: ${{ inputs.draft }}
           DISK_WRITES: ${{ inputs.disk_writes }}
           LINUX: ${{ inputs.linux }}
+          PUBLISH: ${{ inputs.publish }}
           MACOS: ${{ inputs.macos }}
           PRERELEASE: ${{ inputs.prerelease }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -59,6 +64,7 @@ jobs:
           if [ "$LINUX" = true ] && [ "$DISK_WRITES" != true ]; then
             fail "The Linux packages have the program that writes to disks. Select 'disk_writes' too, or leave Linux out."
           fi
+          if [ "$PUBLISH" = true ] && [ "$DRAFT" != true ]; then fail "'publish' needs 'draft'."; fi
           if [ -n "$PRERELEASE" ]; then
             [[ "$PRERELEASE" =~ ^(alpha|beta|rc)(\.[1-9][0-9]*)?$ ]] || fail "The label of a test release is alpha, beta or rc, with an optional number: beta.2"
             # Only the Windows build has the label. A package with the plain version would look like the final one.
@@ -259,4 +265,15 @@ jobs:
           else
             gh release create "$tag" dist/* --draft "${kind[@]}" --target "$GITHUB_SHA" --title "Conqueror $RELEASE" --notes-file "$RUNNER_TEMP/notes.md"
           fi
-          echo "The draft of $tag is on the page Releases. Read it, then select Publish release." >> "$GITHUB_STEP_SUMMARY"
+          echo "The draft of $tag is on the page Releases. The workflow Publish makes it public." >> "$GITHUB_STEP_SUMMARY"
+  publish:
+    name: Publish
+    needs: [version, draft]
+    if: ${{ inputs.publish && !failure() && !cancelled() && needs.draft.result == 'success' }}
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/publish.yml
+    with:
+      tag: v${{ needs.version.outputs.release }}
+      tested: ${{ inputs.tests }}

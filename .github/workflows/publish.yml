@@ -1,0 +1,75 @@
+# Publishes a draft that release.yml made: GitHub then makes the tag. By hand for a draft that exists, or by release.yml with the
+# option `publish`. It stops when the tests of that commit are not green or when a file is damaged. The guide is docs/notes/ci.md.
+name: Publish
+run-name: Publish ${{ inputs.tag }}
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag of the draft, for example v1.0.0-beta"
+        type: string
+        required: true
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      tested:
+        description: The same run did the build and the tests already
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  publish:
+    name: Publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write      # the release and its tag
+      actions: read        # the result of Build
+    outputs:
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      TESTED: ${{ inputs.tested }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - name: Check the draft, its files and the tests
+        id: check
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH" ] || fail "Start this workflow from $DEFAULT_BRANCH."
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)(\.[1-9][0-9]*)?)?$ ]] || fail "$TAG is not the tag of a release."
+          gh release view "$TAG" --json isDraft,isPrerelease,targetCommitish > "$RUNNER_TEMP/release.json" || fail "There is no draft $TAG. Start Release first."
+          [ "$(jq -r .isDraft "$RUNNER_TEMP/release.json")" = true ] || fail "$TAG is public already."
+          prerelease=$(jq -r .isPrerelease "$RUNNER_TEMP/release.json")
+          label=false; [[ "$TAG" != *-* ]] || label=true
+          [ "$prerelease" = "$label" ] || fail "The mark 'pre-release' of the draft does not agree with $TAG."
+          commit=$(jq -r .targetCommitish "$RUNNER_TEMP/release.json")
+          if [ "$TESTED" != true ]; then
+            good=$(gh run list --workflow build.yml --commit "$commit" --status success --json databaseId --jq length)
+            [ "$good" -gt 0 ] || fail "Build is not green for $commit. Start Build, or Release with 'tests'."
+          fi
+          mkdir "$RUNNER_TEMP/files" && cd "$RUNNER_TEMP/files"
+          gh release download "$TAG"
+          sha256sum --check --strict SHA256SUMS
+          for f in *; do
+            [ "$f" = SHA256SUMS ] || awk '{print $2}' SHA256SUMS | grep -qxF "$f" || fail "$f is not in SHA256SUMS."
+          done
+          [ -f "Conqueror-${TAG#v}-setup.exe" ] || fail "The setup program is missing."
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+      - name: Publish
+        run: |
+          gh release edit "$TAG" --draft=false
+          echo "$TAG is public: $(gh release view "$TAG" --json url --jq .url)" >> "$GITHUB_STEP_SUMMARY"
+  # A release that a workflow publishes starts no other workflow, so the call is here
+  version:
+    name: Version bump
+    needs: publish
+    if: needs.publish.outputs.prerelease == 'false'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/version-bump.yml
