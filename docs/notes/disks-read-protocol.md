@@ -60,6 +60,7 @@ is `null`, and it is never 0 in its place.
 | `check` | yes | (needs `part`) | `text` | `result` ("ok", "errors", "unknown"), `exit_code` |
 | `events` | no | `days` | `time` (Unix seconds), `level` ("error", "warning", "info"), `source`, `code`, `text` | `count` |
 | `fs_list` | yes | `folder` ("" is the root), `from`, `count` (at most 1000); needs `part` | `name`, `kind` ("file", "folder", "link", "other"), `size`, `time` (Unix ms), `attributes`, `file` (its number in the file system) | `total`, `fs`, and sometimes `note` |
+| `fs_read` | yes | `path` (a file, in the file system), `offset`, `length` (at most 16 MiB, 0: only the facts); needs `part` | `offset`, `data` (base64 of at most 43,008 bytes) | `kind`, `size`, `time`, `attributes` |
 | `fs_extract` | yes | `items` (paths in the file system), `folder` (an existing folder on another disk), `conflict` ("skip", "keep_both"); needs `part` | `path`, `code`, `text` for each failure or skip | `files`, `folders`, `bytes`, `failed`, `skipped` |
 | `users` | yes | | `name`, `files`, `watchers`, `mount` | `count`. On Windows, `ConquerorAdmin` answers this one itself |
 | `shadow` | no | `volumes`: drive letters, for example `["C:"]` | `volume`, `path` (the device of the shadow copy) | None. The read stays in work until `read_stop`, then `ConquerorAdmin` removes its shadow copies and answers `stopped`. Windows only, and `ConquerorAdmin` answers it itself |
@@ -76,6 +77,9 @@ is `null`, and it is never 0 in its place.
   They read the file systems of `file-systems.md`. `fs_extract` refuses a target folder on the source disk.
   Names follow the rules of `image_extract`: a name that Windows does not permit is skipped with a row.
   `fs_list` reads the file system again for the first page of the root (`from` 0). Other requests use that read. `fs_extract` reads it each time.
+  `fs_read` gives a part of one file for the read-only drives (`src/rodrives.c`). It uses the read of `fs_list`, so it reads the file system only when
+  there is no such read. The program keeps the reads of the last 3 partitions. A row after the end of the file does not come. Codes: `gone` (no such file),
+  `unsupported` (a link, a device, a compression that the reader does not know), `damaged`.
   `note` is a sentence about what the list can miss (a journal with changes, an encrypted volume, damage). `image_list` has it too.
   `fs` is the name of `Kind::name` in `disk/src/fs/mod.rs`. All but NTFS, FAT, exFAT and ext only list and copy. No clone, image or search for lost files leaves out data
   because of them, and `map` gives `unsupported` for them, but not for HFS+. The error of `fs_list` is a sentence for the user when no reader can open the drive. Limits: btrfs on one device (single or DUP) without the log tree; XFS without

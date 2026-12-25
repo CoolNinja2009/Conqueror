@@ -291,6 +291,7 @@ add_library(splorer_core STATIC
     src/clone_trial.c
     src/disks_doc.c
     src/disks_read.c
+    src/rodrives.c
     src/disks_hist.c
     src/seeds.c src/seedsrc.c src/seedfind.c src/seedserve.c src/seedpack.c src/seedview.c
 )
@@ -332,6 +333,7 @@ set(conqueror_ui_sources
     src/ui_rename.c
     src/ui_arc.c
     src/ui_remote.c
+    src/ui_rodrives.c
     src/ui_net.c
     src/ui_home.c
     src/ui_continue.c
@@ -692,7 +694,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles sidebar viewrule disks disks_job disks_queue disks_doc disks_read disks_hist disks_release explorerkeep copy_jobs disk_images disk_write disk_found pc_start compress wipe disk_tasks disk_trial netboot shutjobs image_remote clone_trial disk_pools disk_newpc xferstat)
+foreach(name instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles sidebar viewrule disks disks_job disks_queue disks_doc disks_read disks_hist disks_release explorerkeep copy_jobs disk_images disk_write disk_found pc_start compress wipe disk_tasks disk_trial netboot shutjobs image_remote clone_trial disk_pools disk_newpc rodrives xferstat)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)

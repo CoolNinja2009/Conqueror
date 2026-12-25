@@ -1,7 +1,7 @@
 /* ui_disks_watch.c: what Conqueror tells about the disks while the user does other work: a disk came or went, a drive is almost full, or a
  * health value became worse (docs/plans/m24-disk-suite.md, features 15, 16, 28 and 29). It also saves the history.
  *
- * A worker reads the list some time after the start, after each change of the disks and each half hour. It asks for no rights. The switch
+ * A worker reads the list a few seconds after the start (This PC shows drives from it: ui_rodrives.c), after each change of the disks and each half hour. It asks for no rights. The switch
  * is `disks.messages` (Settings). Without it there are no messages, and the history goes on. */
 #include "ui_disks_int.h"
 
@@ -11,11 +11,12 @@
 
 #include "db.h"
 #include "ui_commands.h"
+#include "ui_rodrives.h"
 #include "util.h"
 #include "words.h"
 #include "plat/plat_sync.h"
 
-enum { FIRST_S = 40, EACH_S = 1800, KNOWN = 48 };
+enum { FIRST_S = 3, EACH_S = 1800, KNOWN = 48 };
 
 static struct {
     PlatLock lock;
@@ -144,6 +145,7 @@ void dk_watch_list(const DiskList *l) {
     DiskChange c[16];
     char name[400], size[32], t[600];
     if (!l) return;
+    ui_rodrives_list(l);
     int n = disks_changes(W.last, l, c, countof(c));
     for (int i = n - 1; i >= 0; i--) {   /* one toast shows at a time: the first change is the last one that is set */
         disk_title(c[i].disk, name, sizeof name);

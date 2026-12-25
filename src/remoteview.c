@@ -12,6 +12,7 @@
 #include "plat.h"
 #include "addr.h"
 #include "query.h"
+#include "rodrives.h"
 #include "rpath.h"
 #include "util.h"
 
@@ -70,6 +71,8 @@ static void (*wake_fn)(void);
 static uint64_t gen_counter;
 
 static uint64_t next_gen(void) { return ++gen_counter; }
+/* A drive (rodrives.h) doesn't depend on the process of the remote locations. */
+static uint64_t epoch_of(uint32_t loc) { return loc & RODRIVE_LOC ? 0 : remote_epoch(); }
 
 uint32_t remoteview_error(int code) {
     switch (code) {
@@ -78,6 +81,8 @@ uint32_t remoteview_error(int code) {
     case REMOTE_E_NEEDS_TRUST: return PLAT_ERR_ACCESS_DENIED;
     case REMOTE_E_OFFLINE: case REMOTE_E_GONE: case REMOTE_E_NO_LOCATION: return PLAT_ERR_NETWORK_UNREACHABLE;
     case REMOTE_E_BAD_URL: return PLAT_ERR_BAD_PATHNAME;
+    case REMOTE_E_READ_ONLY: return PLAT_ERR_WRITE_PROTECT;
+    case REMOTE_E_CANCELLED: return PLAT_ERR_OPERATION_ABORTED;
     default: return PLAT_ERR_INVALID_FUNCTION;
     }
 }
@@ -137,7 +142,7 @@ static unsigned job_main(void *arg) {
         break;
     }
     }
-    j->epoch = remote_epoch();
+    j->epoch = epoch_of(j->opened.loc);
     plat_lock(&jobs_lock);
     j->done = true;
     plat_unlock(&jobs_lock);
@@ -363,7 +368,7 @@ bool remoteview_target(const wchar_t *path, uint32_t *loc, uint32_t *caps, char 
     char url[1024];
     if (!rpath_split(path, url, sizeof url, inner, inner_cap)) return false;
     View *v = find_view(url);
-    if (!v || v->pub.state != RV_READY || v->pub.offline || v->pub.epoch != remote_epoch()) return false;
+    if (!v || v->pub.state != RV_READY || v->pub.offline || v->pub.epoch != epoch_of(v->pub.loc)) return false;
     *loc = v->pub.loc;
     *caps = v->pub.caps;
     return true;
@@ -380,6 +385,7 @@ static void opened(View *v, Job *j) {
         p->loc = j->opened.loc;
         p->caps = j->opened.caps;
         p->epoch = j->epoch;
+        memset(&p->err, 0, sizeof p->err);
         p->offline = (j->opened.caps & REMOTE_CAP_OFFLINE) != 0;
         p->cancelled = false;
         snprintf(p->home, sizeof p->home, "%s", j->opened.home);
@@ -402,7 +408,7 @@ static void opened(View *v, Job *j) {
         break;
     default:
         /* A location that was ready keeps its listings, offline, when the process restarted or the network went. */
-        if (p->state == RV_READY && (j->rc == REMOTE_E_GONE || j->rc == REMOTE_E_OFFLINE)) p->offline = true;
+        if (p->state == RV_READY && !rodrive_url(p->url) && (j->rc == REMOTE_E_GONE || j->rc == REMOTE_E_OFFLINE)) p->offline = true;
         else p->state = RV_FAILED;
         p->err = j->err;
         if (!p->err.code) p->err.code = j->rc;
@@ -440,6 +446,7 @@ static void listed(View *v, Job *j) {
         f->count = 0;
         f->state = F_FAILED;
         f->error = remoteview_error(j->rc);
+        if (j->loc & RODRIVE_LOC) v->pub.err = j->err;      /* the card of the folder tells it */
     }
     f->gen = next_gen();
 }
@@ -460,10 +467,9 @@ void remoteview_update(void) {
         free(done);
     }
     /* The process restarted: the location ids are not valid now. Connect again; the listings stay on the screen. */
-    uint64_t epoch = remote_epoch();
     for (int i = 0; i < view_count; i++) {
         View *v = views[i];
-        if (v->pub.state == RV_READY && v->pub.epoch != epoch && !v->busy) {
+        if (v->pub.state == RV_READY && v->pub.epoch != epoch_of(v->pub.loc) && !v->busy) {
             v->pub.offline = true;
             connect(v);
         }
@@ -525,7 +531,7 @@ static uint32_t search_walk(FsListing *l, void *arg) {
     while (head < tail && !fs_walk_stopped(l)) {
         SearchDir d = q[head++];
         RemoteListing rl = { 0 };
-        int rc = d.inner && d.rel && remote_epoch() == c->epoch ? remote_list(c->loc, d.inner, &rl, NULL) : REMOTE_E_GONE;
+        int rc = d.inner && d.rel && epoch_of(c->loc) == c->epoch ? remote_list(c->loc, d.inner, &rl, NULL) : REMOTE_E_GONE;
         if (rc != REMOTE_OK) {
             if (walked == 0) err = remoteview_error(rc);   /* the root itself */
             else fs_walk_skipped(l);
@@ -582,6 +588,6 @@ FsListing *remoteview_search(const wchar_t *path, struct Query *q, const FsOptio
         query_free(q);
         return NULL;
     }
-    c->epoch = remote_epoch();
+    c->epoch = epoch_of(c->loc);
     return fs_search_walk(path, q, o, search_walk, c, free);
 }

@@ -6,6 +6,8 @@
  * fails with REMOTE_E_GONE, remote_epoch changes, and the next call starts the process again. A location id from
  * an earlier epoch is not valid: open the location again.
  *
+ * A URL "drive://..." and its location ids go to rodrives.c, not to the process.
+ *
  * The app never parses remote data itself: it receives only listings, data and short messages from the process,
  * and checks each frame's lengths. Strings are UTF-8, and paths in a location are "/" or "/a/b". */
 #ifndef CONQUEROR_REMOTE_H
@@ -36,7 +38,9 @@ enum {
     REMOTE_E_GONE = 100,       /* the process ended or could not start */
     REMOTE_E_NO_MEMORY = 101,
     REMOTE_E_NEEDS_AUTH = 102, /* remote_open: the location asks for a user name and password */
-    REMOTE_E_NEEDS_TRUST = 103 /* remote_open: the server's key is not known, or changed */
+    REMOTE_E_NEEDS_TRUST = 103, /* remote_open: the server's key is not known, or changed */
+    REMOTE_E_READ_ONLY = 104,  /* a change of a drive that Conqueror only reads (rodrives.h) */
+    REMOTE_E_NEEDS_RIGHTS = 105 /* such a drive: the read needs administrator rights, and no click of the user asked for them */
 };
 
 /* What a location supports (proto.rs CAP_*). */

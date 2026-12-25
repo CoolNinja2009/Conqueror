@@ -391,7 +391,7 @@ Tile in "Care": `Encryption`, `Encrypt, lock or unlock a drive`. A locked drive 
 
 Tile in "Look": `Files`, `Also from Linux and Mac drives`. A partition without a letter has the button `Files` in place of `Open`. The line below the title: `{file system} · {size}, only to read`. The buttons: `Copy…` · `Close`.
 
-- `Conqueror can't read this file system. It reads NTFS, FAT, exFAT, ext4, XFS, Btrfs, HFS+ and APFS, but not encrypted drives and not drives over several disks.`
+- The text of the reader (`docs/notes/file-systems.md`), or without one: `Conqueror can't read this file system.`
 - `Choose a folder on another disk.`
 
 ## Messages on a paired device

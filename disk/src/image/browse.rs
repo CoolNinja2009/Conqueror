@@ -141,8 +141,10 @@ fn absolute(path: &str) -> String {
 }
 
 type Key = (PathBuf, u64, Option<std::time::SystemTime>, u64);
-/// The last tree, so the next page or folder does not read the file system again.
-static LAST: Mutex<Option<(Key, Arc<Tree>)>> = Mutex::new(None);
+/// The last trees, the newest first, so the next page or folder does not read the file system again. More than one, because two tabs can show
+/// two drives.
+static LAST: Mutex<Vec<(Key, Arc<Tree>)>> = Mutex::new(Vec::new());
+const TREES: usize = 3;
 
 /// An open partition of an image with its tree.
 pub struct Volume {
@@ -176,7 +178,14 @@ fn entries(job: &Job, reader: &Reader, name: &str) -> Result<Vec<Entry>, Fail> {
 
 /// The reader and the tree of the last request, or a new read when `fresh` or the key is different.
 fn volume(job: &Job, reader: Reader, name: &'static str, key: Key, fresh: bool) -> Result<Volume, Fail> {
-    let cached = LAST.lock().unwrap_or_else(|p| p.into_inner()).as_ref().filter(|c| !fresh && c.0 == key).map(|c| c.1.clone());
+    let cached = {
+        let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+        let at = last.iter().position(|c| c.0 == key);
+        if let Some(i) = at {
+            last[..=i].rotate_right(1);
+        }
+        at.filter(|_| !fresh).map(|_| last[0].1.clone())
+    };
     let tree = match cached {
         Some(t) => t,
         None => {
@@ -186,7 +195,10 @@ fn volume(job: &Job, reader: Reader, name: &'static str, key: Key, fresh: bool) 
                 Reader::Disc(_) => None,
             };
             let t = Arc::new(t);
-            *LAST.lock().unwrap_or_else(|p| p.into_inner()) = Some((key, t.clone()));
+            let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+            last.retain(|c| c.0 != key);
+            last.insert(0, (key, t.clone()));
+            last.truncate(TREES);
             t
         }
     };
@@ -228,14 +240,57 @@ pub fn list(job: &Job, v: &Volume, folder: &str, from: u64, count: u64) -> Resul
     for &i in list.iter().skip(from.min(list.len() as u64) as usize).take(count.min(1000) as usize) {
         job.alive()?;
         let e = &v.tree.entries[i];
-        let kind = if e.folder { "folder" } else if e.link { "link" } else if e.other { "other" } else { "file" };
-        job.row(json!({"name": short(name_of(&e.path)), "kind": kind, "size": e.size, "time": e.modified.map(|t| t.saturating_mul(1000)), "attributes": e.attributes, "file": e.id}));
+        job.row(json!({"name": short(name_of(&e.path)), "kind": kind_of(e), "size": e.size, "time": e.modified.map(|t| t.saturating_mul(1000)), "attributes": e.attributes, "file": e.id}));
     }
     let mut done = json!({"total": list.len(), "fs": v.fs});
     if let Some(note) = v.tree.note {
         done["note"] = json!(note);
     }
     Ok(done)
+}
+
+/// The bytes of one row of `read`, so its line stays below 60,000 bytes as base64.
+const PIECE: usize = 43_008;
+/// The most bytes of one `read`. The client asks again for the next part.
+const READ_MOST: u64 = 16 << 20;
+
+fn kind_of(e: &Entry) -> &'static str {
+    if e.folder { "folder" } else if e.link { "link" } else if e.other { "other" } else { "file" }
+}
+
+/// The content of a file from `offset`, as rows with base64, and the facts of the entry. `length` 0 gives only the facts, also of a folder.
+pub fn read(job: &Job, v: &Volume, path: &str, offset: u64, length: u64) -> Result<Value, Fail> {
+    if length > READ_MOST {
+        return Err(Fail::protocol("length is too large."));
+    }
+    let path = absolute(path);
+    let gone = || Fail::new("gone", "The drive has no such file.");
+    let root = Entry { path: "/".into(), folder: true, ..Default::default() };
+    let e = match v.tree.find(&path) {
+        Some(i) => &v.tree.entries[i],
+        None if path == "/" => &root,
+        None => return Err(gone()),
+    };
+    if length > 0 && kind_of(e) != "file" {
+        return Err(Fail::unsupported("Only a file has content."));
+    }
+    let end = offset.saturating_add(length).min(e.size);
+    let mut buf = vec![0; PIECE];
+    let mut at = offset;
+    while at < end {
+        job.alive()?;
+        let want = (end - at).min(PIECE as u64) as usize;
+        let mut n = 0;
+        while n < want {
+            match v.reader.read(e, at + n as u64, &mut buf[n..want])? {
+                0 => return Err(Fail::new("damaged", "The file is shorter than its size.")),
+                k => n += k,
+            }
+        }
+        job.row(json!({"offset": at, "data": crate::recover::base64(&buf[..n])}));
+        at += n as u64;
+    }
+    Ok(json!({"kind": kind_of(e), "size": e.size, "time": e.modified.map(|t| t.saturating_mul(1000)), "attributes": e.attributes}))
 }
 
 /// A name that the target folder can take: no `..`, no separator, no drive, no stream and no reserved name.

@@ -35,6 +35,7 @@ fn operation(name: &str) -> Option<Run> {
         "facts" => crate::facts::run,
         "identify" => crate::ident::run,
         "fs_list" => crate::image::ops::fs_list,
+        "fs_read" => crate::image::ops::fs_read,
         "fs_extract" => crate::image::ops::fs_extract,
         "table" => crate::table::run,
         "boot" => crate::boot::run,

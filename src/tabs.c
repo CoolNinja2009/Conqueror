@@ -8,6 +8,7 @@
 #include "ui_seeds.h"
 #include "picker.h"
 #include "arcview.h"
+#include "rodrives.h"
 #include "remoteview.h"
 #include "rpath.h"
 #include "db.h"
@@ -526,6 +527,13 @@ static void set_title(Tab *t) {
     if (t->kind == LOC_THISPC) { strcpy(t->title, W_PC); t->path_u8[0] = 0; return; }
     u8_from_w(t->path_u8, sizeof t->path_u8, t->path, -1);
     if (rpath_is_remote(t->path) && path_is_root(t->path)) {   /* "sftp://me@host/": "me@host" */
+        RoDrive d;
+        char url[sizeof d.url], inner[8];
+        if (rpath_is_drive(t->path)) {                         /* the name of the drive, not its key */
+            bool known = rpath_split(t->path, url, sizeof url, inner, sizeof inner) && rodrives_find(url, &d);
+            snprintf(t->title, sizeof t->title, "%.*s", (int)sizeof t->title - 1, known ? d.name : "Drive");
+            return;
+        }
         const char *s = strstr(t->path_u8, "://");
         snprintf(t->title, sizeof t->title, "%s", s ? s + 3 : t->path_u8);
         size_t n = strlen(t->title);
@@ -1272,6 +1280,7 @@ void tab_update(Tab *t) {
     if (t->remote && t->kind == LOC_DIR) {
         uint64_t gen = remoteview_touch(t->path);
         if (gen != t->remote_gen) {
+            if (rpath_is_drive(t->path)) set_title(t);         /* a tab of the last session came before the list of the drives */
             fs_release(t->next);
             t->next = open_listing(t);
         }

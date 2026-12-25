@@ -27,6 +27,8 @@
 #include "ui_profiles.h"
 #include "ui_git.h"
 #include "ui_repos.h"
+#include "ui_rodrives.h"
+#include "rpath.h"
 #include "ui_plugins.h"
 #include "ui_safety.h"
 #include "db.h"
@@ -277,6 +279,19 @@ static bool archive_state(Tab *t, const FsSnap *s) {
     return true;
 }
 
+/* A drive that Conqueror only reads: why it did not open, or the button that opens it. */
+static bool drive_state(Tab *t) {
+    const char *title;
+    char detail[400];
+    bool ask;
+    int action = 0;
+    if (!ui_rodrive_failed(t->path, &title, detail, sizeof detail, &ask)) return false;
+    state_card(ask ? IC_LOCK : IC_DRIVE, title, detail, &action, ask ? "Open drive" : "Try again", W_PC);
+    if (action == 1) { ui_rodrive_allow(t->path); if (!ask) tab_reload(t, false); }
+    else if (action == 2) tab_go(t, LOC_THISPC, NULL, NULL);
+    return true;
+}
+
 /* True when a state was shown instead of the items. */
 static bool folder_state(Tab *t) {
     FsSnap *s = &t->snap;
@@ -357,6 +372,7 @@ static bool folder_state(Tab *t) {
         return true;
     }
     if (t->arc && s->status != FS_READY && archive_state(t, s)) return true;
+    if (t->remote && s->status != FS_READY && s->status != FS_LOADING && drive_state(t)) return true;
     switch (s->status) {
     case FS_DENIED:
         state_card(IC_LOCK, "You don't have permission to open this folder",
@@ -383,7 +399,7 @@ static bool folder_state(Tab *t) {
             bare_stack(.id = PID("empty_drop"), .width = BARE_GROW, .height = BARE_GROW) {
                 if (t->kind == LOC_DIR && t->path && (!t->arc || ui_arc_can_change(t)) && !tab_searching(t))
                     ui_dnd_zone(tab_list_id(t), bare_this().rect, t->path);
-                state_card(IC_FOLDER, "This folder is empty",
+                state_card(IC_FOLDER, "This folder is empty", rpath_is_drive(t->path) ? "This drive is read-only, so you can't add files here." :
                            "New files and folders appear here as soon as they're created.", &action, NULL, NULL);
             }
             break;
@@ -1797,6 +1813,7 @@ void ui_folder(Tab *t) {
     ui_git_tick();   /* new git results (ui_git.c) */
     columns_over = false;
     if (t->view_w <= 0) t->view_w = bare_this().rect.w;   /* the first frame of a list: the panel has a width, the list not yet */
+    if (ui_list_top <= 0) ui_rodrive_bar(t);
     if (ui_list_top <= 0) ui_tags_filter_bar(t);   /* the folder filter (ui_tags.c) */
     if (folder_state(t)) return;
     if (t->mode == VIEW_TILES) tiles(t);
@@ -1805,6 +1822,7 @@ void ui_folder(Tab *t) {
 }
 
 void ui_folder_bars(Tab *t) {
+    ui_rodrive_bar(t);
     ui_tags_filter_bar(t);
     if (columns_over) header(t);
 }
@@ -1908,12 +1926,14 @@ static void place_grid(Tab *t, const Drive *d, int dn, float w, bool do_drives) 
     int cols = (int)((w + gap) / (280 + gap));
     if (cols < 1) cols = 1;
     float cw = (w - gap * (float)(cols - 1)) / (float)cols;
-    int count = do_drives ? dn : app.place_count;
+    const RoDrive *ro;
+    int count = do_drives ? dn + ui_rodrives(&ro) : app.place_count;     /* after the drives: those that Conqueror only reads */
     for (int r = 0; r * cols < count; r++) {
         bare_row(.id = PIDI(do_drives ? "drow" : "prow", (uint32_t)r), .gap = gap) {
             for (int c = 0; c < cols && r * cols + c < count; c++) {
                 int i = r * cols + c;
-                if (do_drives) drive_card(t, &d[i], i, cw);
+                if (do_drives && i >= dn) ui_rodrive_card(t, i - dn, cw, false);
+                else if (do_drives) drive_card(t, &d[i], i, cw);
                 else place_card(t, &app.places[i], i, cw);
             }
         }

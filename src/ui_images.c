@@ -244,7 +244,7 @@ static void guard_step(void) {
 }
 
 static const char *disk_fail_text(const char *code, const char *message) {
-    if (!strcmp(code, "unsupported")) return "Conqueror can't read this file system. It reads NTFS, FAT, exFAT, ext4, XFS, Btrfs, HFS+ and APFS, but not encrypted drives and not drives over several disks.";
+    if (!strcmp(code, "unsupported")) return message && message[0] ? message : "Conqueror can't read this file system.";
     if (!strcmp(code, "cancelled")) return "Conqueror needs your permission to read a drive that " W_OS " can't open.";
     if (!strcmp(code, "identity")) return "This isn't the disk that was in the list. Refresh the disks.";
     return image_fail_text(code, message);

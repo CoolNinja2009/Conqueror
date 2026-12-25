@@ -705,7 +705,10 @@ static void fill_volumes(DiskInfo *disks, int n, const DiskVolume *v) {
         DiskInfo *d = &disks[i];
         for (int k = 0; k < v->n_ext; k++) {
             if (v->ext[k].disk != d->number) continue;
-            if (d->style == DISK_BLANK) d->style = DISK_OTHER;   /* a volume on a disk "without" partitions */
+            if (d->style == DISK_BLANK) {    /* a volume on a disk "without" partitions */
+                d->style = DISK_OTHER;
+                d->raw_volume = v->n_ext == 1 && !v->ext[k].start && !v->locked && !v->encrypted && (!v->fs[0] || !strcmp(v->fs, "RAW"));
+            }
             if (v->n_ext != 1) continue;                         /* spanned: its numbers are not for one partition */
             for (int j = 0; j < d->n_parts; j++) {
                 DiskPartInfo *p = &d->parts[j];

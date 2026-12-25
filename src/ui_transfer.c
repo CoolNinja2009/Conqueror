@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "app.h"
+#include "ui_rodrives.h"
+#include "rpath.h"
 #include "plat/plat_ui.h"
 #include "addr.h"
 #include "clip.h"
@@ -414,7 +416,7 @@ int ui_xfer_selection(Tab *t, wchar_t ***out) {
 bool ui_xfer_can_copy(const Tab *t) { return t && tab_lists(t) && !t->arc && (t->sel.count > 0 || t->focus); }
 bool ui_xfer_can_paste(const Tab *t) {
     if (t && t->arc) return ui_arc_can_change(t) && clip_has_files();   /* files are added to the archive */
-    return t && t->kind == LOC_DIR && t->path && !ui_xfer_busy() && !ui_ops_busy() &&
+    return t && t->kind == LOC_DIR && t->path && !rpath_is_drive(t->path) && !ui_xfer_busy() && !ui_ops_busy() &&
            (clip_has_files() || clipboard_has_virtual_files() || clip_has_image() || clip_has_text());
 }
 
@@ -435,11 +437,13 @@ void ui_xfer_copy(Tab *t, bool cut) {
 }
 
 static void copy_owned(wchar_t **list, int n, bool cut) {
+    if (cut && ui_rodrive_refuse(list[0])) { free_list(list, n); return; }
     if (!clip_put_files((const wchar_t *const *)list, n, cut, owner())) {
         app_toast("Another app is using the clipboard. Try again.");
         free_list(list, n);
         return;
     }
+    ui_rodrive_copied(list[0]);
     char name[NAME_MAX_U8];
     leaf_u8(name, sizeof name, list[0]);
     cut_clear();   /* copying something new clears the old marks */
@@ -544,6 +548,16 @@ void ui_xfer_plain_copy(const wchar_t *const *paths, int n, const wchar_t *dest,
  * Takes the list over. from_cut: it came off the clipboard as a cut (seq: the clipboard then). */
 static void transfer_into(wchar_t **list, int n, bool move, bool from_cut, uint32_t seq, const wchar_t *dest,
                           uint32_t tab, OpsId *ids, OpsId destination) {
+    bool closed = ui_rodrive_refuse(dest);
+    for (int i = 0; i < n && move && !closed; i++) closed = ui_rodrive_refuse(list[i]);
+    bool refused = closed;
+    closed = closed || ui_rodrive_closed(list[0]);
+    if (closed) {
+        ui_cmd_unattended_note(UI_NOTE_REFUSED, refused ? "The drive is read-only." : "The drive isn't open.");
+        free_list(list, n);
+        free(ids);
+        return;
+    }
     int here = 0, taken = 0;
     for (int i = 0; i < n; i++) {
         uint32_t a = plat_attrs(list[i]);
@@ -624,6 +638,7 @@ static void stage_started(ClipboardFiles *job) {
 }
 
 void ui_xfer_drop_virtual(PlatClipData *data, const wchar_t *dest) {
+    if (ui_rodrive_refuse(dest)) return;
     if (ui_arc_in_archive(dest)) { app_toast("Save the files to a folder first, then add them to the archive."); return; }
     Tab *t = active_tab();
     if (stage_destination(dest, t ? t->uid : 0)) stage_started(clipboard_stage_files(data, app_wake));
@@ -644,6 +659,7 @@ void ui_xfer_paste_into(Tab *t, const wchar_t *dir) {
         free(files);
         return;
     }
+    if (ui_rodrive_refuse(dir ? dir : t->path)) return;
     if (ui_xfer_busy() || ui_ops_busy()) { app_toast("Wait for the current transfer to finish, then paste."); return; }
     if (Q.open) return;
     wchar_t **list;
@@ -743,7 +759,7 @@ static void destination_sheet(Tab *t, const wchar_t *const *paths, int n, bool m
     T.ids = calloc((size_t)T.count, sizeof *T.ids);
     if (!T.ids) { pane_close(); return; }
     for (int i = 0; i < T.count; i++) {
-        if (!ops_identity(T.paths[i], &T.ids[i])) {
+        if (!rpath_is_drive(T.paths[i]) && !ops_identity(T.paths[i], &T.ids[i])) {      /* such a drive doesn't change, so it needs no check */
             pane_close();
             app_toast("Couldn't read a selected item. Refresh, then try again.");
             return;

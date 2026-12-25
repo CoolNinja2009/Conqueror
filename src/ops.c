@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "ops.h"
+#include "rodrives.h"
 #include "remote.h"
 #include "remoteview.h"
 #include "addr.h"
@@ -942,6 +943,12 @@ static uint32_t copy_file(OpsJob *j, const Side *src, const Side *dst, uint64_t 
         }
         uint64_t got = 0;
         plat_file_size(c.local, &got);
+        if (rc == REMOTE_OK && (src->loc & RODRIVE_LOC)) {     /* a copy from a drive keeps its date, as a copy between two folders does */
+            RemoteEntry e;
+            char name[1024];
+            if (remote_stat(src->loc, src->inner, &e, name, sizeof name, NULL) == REMOTE_OK && e.mtime_ms > 0)
+                plat_file_set_times(c.local, 0, 0, (uint64_t)e.mtime_ms * 10000u + 116444736000000000ull);
+        }
         plat_file_close(c.local);
         if (rc == REMOTE_OK && got != size) rc = REMOTE_E_INTERNAL;
         if (rc != REMOTE_OK) {

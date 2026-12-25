@@ -4,6 +4,7 @@
  * Liquid: tabs float on the desktop with a glass knob that slides to the
  * active one; the tool bar is one glass capsule. Normal: Explorer's tabs in
  * the title bar and a flat tool bar. */
+#include "ui_rodrives.h"
 #include "app.h"
 #include "icons.h"
 #include "remoteview.h"
@@ -86,7 +87,7 @@ static void caption_buttons(void) {
 static void tab_glyph(const Tab *t, float size, BareColor c) {
     if (L.part[TP_TAB_ICONS] == 1) {
         uint32_t glyph = t->kind == LOC_HOME ? IC_HOME : t->kind == LOC_THISPC ? IC_PC :
-                         t->remote ? IC_NETWORK : t->arc ? IC_ZIP : tab_searching(t) ? IC_SEARCH : IC_FOLDER;
+                         t->remote ? rpath_is_drive(t->path) ? IC_DRIVE : IC_NETWORK : t->arc ? IC_ZIP : tab_searching(t) ? IC_SEARCH : IC_FOLDER;
         ui_icon(glyph, size - 1, t == active_tab() ? L.accent : c);
         return;
     }
@@ -341,7 +342,8 @@ static void breadcrumbs(Tab *t) {
         if (i == depth - 1 && rpath_is_remote(stack[i])) {
             /* the root of a remote location: the name of the server ("me@host"), as the location gives it */
             RemoteView *v = remoteview_of(stack[i], false);
-            if (v && v->display[0]) snprintf(label[n], NAME_MAX_U8, "%s", v->display);
+            if (ui_rodrive_name(stack[i], label[n], NAME_MAX_U8)) { }
+            else if (v && v->display[0]) snprintf(label[n], NAME_MAX_U8, "%s", v->display);
             else {
                 wchar_t root[ADDR_MAX];
                 int r = rpath_root_len(stack[i]);
@@ -370,7 +372,7 @@ static void breadcrumbs(Tab *t) {
     int show_from = n > limit ? n - limit : 0;
     /* the trail under Liquid's title leaves out the folder itself: the title names it */
     int end = trail ? n - 1 : n;
-    if (show_from == 0 && t->remote) {
+    if (show_from == 0 && t->remote && !rpath_is_drive(t->path)) {
         crumb(BARE_ID("crumb_net"), "Network", false, NULL);   /* remote locations have no page of their own yet */
         if (end > 0) path_node();
     } else if (show_from == 0) {

@@ -4,6 +4,7 @@
  * command gets its items from a menu (the item that was clicked), from the words typed after it (paths, relative
  * to the folder of the tab) or from the selection, in that order. */
 #include "plat/plat_text.h"
+#include "ui_rodrives.h"
 #include "ui_commands.h"
 #ifdef __APPLE__
 #include "command_icons.h"
@@ -1321,7 +1322,10 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_TAB_NEW:
         if ((paths && n) || argc) {
             items_get(&it, t, paths, n, argv, argc, 0);
-            for (int i = 0; i < it.n; i++) app_new_tab(LOC_DIR, it.list[i], false);
+            for (int i = 0; i < it.n; i++) {
+                if (!ui_cmd_unattended(NULL)) ui_rodrive_allow(it.list[i]);
+                app_new_tab(LOC_DIR, it.list[i], false);
+            }
             app_toast(it.n == 1 ? "Opened in a new tab" : "Opened %d new tabs", it.n);
         } else {
             app_new_tab(t->kind, t->path, true);
@@ -1765,7 +1769,9 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
             items_get(&it, t, paths, n, argv, argc, 0);
             bool went = false;
             for (int i = 0; i < it.n; i++) {
-                uint32_t a = plat_attrs(it.list[i]);
+                bool drive = rpath_is_drive(it.list[i]);       /* a read-only drive or a folder in it (rodrives.h) */
+                uint32_t a = drive ? PLAT_ATTR_DIRECTORY : plat_attrs(it.list[i]);
+                if (drive && !ui_cmd_unattended(NULL)) ui_rodrive_allow(it.list[i]);
                 if (a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY)) {
                     if (!went) tab_go(t, LOC_DIR, it.list[i], NULL);
                     else app_new_tab(LOC_DIR, it.list[i], false);

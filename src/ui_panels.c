@@ -4,6 +4,7 @@
  * to nothing and out of the mouse's way, so they can emerge from their button
  * and retarget smoothly when toggled quickly. */
 #include "app.h"
+#include "ui_rodrives.h"
 #include "icons.h"
 #include "ui_commands.h"
 #include "ui_rules.h"
@@ -204,7 +205,8 @@ void ui_summary(Tab *t, char *out, int cap) {
         }
     } else {
         Drive d[DRIVES_MAX];
-        int dn = shell_drives(d, 26);
+        const RoDrive *ro;
+        int dn = shell_drives(d, 26) + ui_rodrives(&ro);     /* also the drives that Conqueror only reads */
         if (t->kind == LOC_HOME) {
             PlatDate st;
             plat_date_now(&st);
