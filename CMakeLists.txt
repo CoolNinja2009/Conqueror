@@ -1,5 +1,16 @@
 cmake_minimum_required(VERSION 3.24)
-project(Conqueror VERSION 0.2.0 LANGUAGES C)
+project(Conqueror VERSION 1.0.0 LANGUAGES C)
+
+# A test release before <version> has a label: "beta", "rc.2". The setup program, `--version` and the dialog DLL then have the name
+# <version>-<label>. The DLL needs it: an app can have the DLL of the beta loaded while the final version installs its own.
+set(CONQUEROR_PRERELEASE "" CACHE STRING "Label of a test release: alpha, beta or rc, with an optional number (beta.2). Empty: none")
+set(CONQUEROR_RELEASE "${PROJECT_VERSION}")
+if(CONQUEROR_PRERELEASE)
+    if(NOT CONQUEROR_PRERELEASE MATCHES "^(alpha|beta|rc)(\\.[1-9][0-9]*)?$")
+        message(FATAL_ERROR "CONQUEROR_PRERELEASE: ${CONQUEROR_PRERELEASE} is not a label such as beta or rc.2")
+    endif()
+    string(APPEND CONQUEROR_RELEASE "-${CONQUEROR_PRERELEASE}")
+endif()
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -161,7 +172,7 @@ if(NOT CONQUEROR_DISK_WRITES)
     target_compile_definitions(conqueror_plat PUBLIC CONQUEROR_DISKS_LOOK_ONLY=1)
 endif()
 if(WIN32)
-    set_source_files_properties(src/plat/win/dialogs.c PROPERTIES COMPILE_DEFINITIONS "CONQUEROR_VERSION_W=L\"${PROJECT_VERSION}\"")
+    set_source_files_properties(src/plat/win/dialogs.c PROPERTIES COMPILE_DEFINITIONS "CONQUEROR_VERSION_W=L\"${CONQUEROR_RELEASE}\"")
 endif()
 if(WIN32)
     target_link_libraries(conqueror_plat PUBLIC shlwapi shell32 ole32 oleaut32 uuid advapi32 bcrypt windowscodecs gdi32
@@ -418,7 +429,7 @@ if(NOT WIN32)
     return()
 endif()
 add_executable(Conqueror WIN32 ${conqueror_ui_sources} src/app.rc)
-target_compile_definitions(Conqueror PRIVATE "CONQUEROR_VERSION=\"${PROJECT_VERSION}\"")
+target_compile_definitions(Conqueror PRIVATE "CONQUEROR_VERSION=\"${CONQUEROR_RELEASE}\"")
 target_compile_options(Conqueror PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(Conqueror PRIVATE splorer_core bare conq_editor)
 conqueror_version_info(Conqueror "Conqueror")
@@ -664,7 +675,7 @@ if(SPLORER_DIALOG32 AND CMAKE_GENERATOR MATCHES "Visual Studio" AND CMAKE_SIZEOF
         BINARY_DIR ${CMAKE_BINARY_DIR}/dialog32
         CMAKE_GENERATOR "${CMAKE_GENERATOR}"
         CMAKE_GENERATOR_PLATFORM Win32
-        CMAKE_ARGS -DDIALOG_VERSION=${PROJECT_VERSION} -DCMAKE_RUNTIME_OUTPUT_DIRECTORY=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
+        CMAKE_ARGS -DDIALOG_VERSION=${PROJECT_VERSION} -DCONQUEROR_RELEASE=${CONQUEROR_RELEASE} -DCMAKE_RUNTIME_OUTPUT_DIRECTORY=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
         BUILD_COMMAND ${CMAKE_COMMAND} --build . --config $<CONFIG>
         BUILD_ALWAYS TRUE
         INSTALL_COMMAND "")
@@ -766,7 +777,7 @@ target_link_libraries(dialog_host PRIVATE ole32 shell32 comdlg32 uuid)
 target_compile_definitions(dialog_host PRIVATE UNICODE _UNICODE)
 target_include_directories(test_theme PRIVATE ${CMAKE_BINARY_DIR}/generated)
 target_compile_definitions(test_theme PRIVATE "THEME_SCHEMA=\"${CMAKE_SOURCE_DIR}/docs/theme-sdk/theme.schema.json\"")
-target_compile_definitions(test_dialogs PRIVATE "DIALOG_VERSION=L\"${PROJECT_VERSION}\"")
+target_compile_definitions(test_dialogs PRIVATE "DIALOG_VERSION=L\"${CONQUEROR_RELEASE}\"")
 add_dependencies(test_dialogs ConquerorDialog)   # the test loads the DLL, and it is also the picker of the DLL
 add_dependencies(test_recover ConquerorAdmin)   # the test runs the elevated helper as a normal process
 
@@ -876,7 +887,7 @@ if(DEFINED reader_own)
     list(APPEND path_checked "${reader_own}/ConquerorDisk.exe" "${reader_own}/ConquerorDiskWrite.exe")
 endif()
 if(TARGET ConquerorDialog32)
-    list(APPEND path_checked "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/ConquerorDialog32-${PROJECT_VERSION}.dll")
+    list(APPEND path_checked "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/ConquerorDialog32-${CONQUEROR_RELEASE}.dll")
 endif()
 conqueror_source_paths_test(
     TARGETS Conqueror ConquerorPlayer ConquerorDoc ConquerorArc ConquerorInstant ConquerorSeeds ConquerorVLC ConquerorOpen

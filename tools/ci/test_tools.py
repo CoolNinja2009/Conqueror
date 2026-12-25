@@ -35,8 +35,12 @@ class Version(unittest.TestCase):
         self.assertEqual(self.call("0.2.0", [], "check"), (0, "0.2.0", "0.2.0"))
         self.assertEqual(self.call("0.2.0", [], "set", "bump"), (0, "0.2.0", "0.2.0"))
 
+    def test_a_beta_does_not_use_the_version(self):
+        self.assertEqual(self.call("1.0.0", ["v1.0.0-beta", "v1.0.0-rc.2"], "check"), (0, "1.0.0", "1.0.0"))
+        self.assertEqual(self.call("1.0.0", ["v1.0.0-beta"], "set", "bump")[2], "1.0.0")
+
     def test_bump_after_a_release(self):
-        tags = ["v0.2.0", "v0.2.9", "v0.2.10", "v0.1.99", "build-15", "v9", "v0.2.11-rc1", "xv3.0.0"]
+        tags = ["v0.2.0", "v0.2.9", "v0.2.10", "v0.1.99", "build-15", "v9", "v0.2.11-rc1", "v0.2.11-beta", "xv3.0.0"]
         self.assertEqual(self.call("0.2.10", tags, "set", "bump"), (0, "0.2.11", "0.2.11"))
         self.assertEqual(self.call("0.2.10", tags, "check")[0], 1)
         self.assertEqual(self.call("0.2.11", tags, "check")[0], 0)
@@ -100,7 +104,14 @@ class Notes(unittest.TestCase):
         self.assertIn("(ARM64)", got)
         self.assertNotIn("| `SHA256SUMS`", got)
         self.assertIn("- and 1 more", got)
+        self.assertNotIn("test release", got)
         self.assertIn("first release", release_notes.notes("0.2.0", names))
+
+    def test_beta(self):
+        got = release_notes.notes("1.0.0-beta", ["Conqueror-1.0.0-beta-setup.exe"])
+        self.assertIn("| `Conqueror-1.0.0-beta-setup.exe` | Windows", got)
+        self.assertIn("This is a test release", got)
+        self.assertIn("programs show 1.0.0.", got)
 
 
 if __name__ == "__main__":

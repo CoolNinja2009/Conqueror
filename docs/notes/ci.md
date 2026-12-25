@@ -3,8 +3,8 @@
 The workflows build Conqueror, test it and make its releases. They are in `.github/workflows/`. No workflow publishes a release: the
 owner does that on GitHub.
 
-**State on 2026-12-25: none of these workflows ran on GitHub.** The checks on a PC are in "What was checked". An older workflow `Build` on
-the branch `cloud-dev` built Windows and Linux on 2026-12-24 (run 51583207314). The times and the known failures below come from that run.
+**State on 2026-12-25:** Build and Lint are green on `master` (run 51763396571). The known failures below come from an older run on the branch
+`cloud-dev` (run 51583207314).
 
 ## The workflows
 
@@ -32,7 +32,13 @@ programs, the name of the setup program and the Linux and Mac packages come from
 - The owner chooses the major and the minor number. Version bump counts the third number.
 - The bump number is 0 when no release has this major and minor number. After that, it is the highest released bump number plus 1.
 - A new minor or major number starts again at bump number 0.
-- There is no release yet, so the first one is **0.2.0**. This is a default that the owner can change.
+- The owner decided on 2026-12-25: the first release is **1.0.0**, with **1.0.0-beta** before it.
+- A test release has the same version and a label: `alpha`, `beta` or `rc`, with an optional number (`beta.2`). Its tag is `v1.0.0-beta`. The label is not
+  in `CMakeLists.txt`: the option `prerelease` of Release gives it to the build (`CONQUEROR_PRERELEASE`). A test release does not use the number,
+  so 1.0.0 comes after it, and Version bump does nothing. The version data of the programs has only `1.0.0`. The name of the setup program,
+  Installed apps, `Conqueror.exe --version` and the dialog DLL have the label.
+- The dialog DLL must have the label. An app can have the DLL of the beta loaded, and setup then removes that file at the next start of Windows. With
+  the same name, the DLL of the final version would go.
 
 `tools/version.py` has the rule:
 
@@ -50,6 +56,7 @@ Its other commands are `next`, `check` and `set bump|minor|major`. Do not write 
 
 | Option | Default | Effect |
 |---|---|---|
+| `prerelease` | empty | The label of a test release, for example `beta`. GitHub shows it as a pre-release. It has the setup program for Windows only |
 | `draft` | on | Makes the draft. Without it, the files stay in the run for 5 days, and a different branch than `master` is possible |
 | `tests` | on | Runs Build too. A failure stops the draft |
 | `disk_writes` | **off** | Conqueror can change disks. Select it only after the disk tests on the main PC pass (TASKS.md, Milestone 24) |

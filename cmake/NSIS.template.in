@@ -16,6 +16,7 @@ SetCompressor @CPACK_NSIS_COMPRESSOR@
 !define APP "Conqueror"
 !define APP_EXE "Conqueror.exe"
 !define VERSION "@CPACK_PACKAGE_VERSION@"
+!define RELEASE "@CPACK_CONQUEROR_RELEASE@"
 !define PUBLISHER "@CPACK_PACKAGE_VENDOR@"
 !define UNINSTALLER "Uninstall Conqueror.exe"
 !define APP_KEY "Software\Conqueror"
@@ -40,7 +41,7 @@ Name "${APP}"
 OutFile "@CPACK_TOPLEVEL_DIRECTORY@/@CPACK_OUTPUT_FILE_NAME@"
 InstallDir "$LOCALAPPDATA\Programs\${APP}"
 InstallDirRegKey HKCU "${APP_KEY}" "InstallLocation"   ; an update goes where the last install went
-BrandingText "${APP} ${VERSION}"
+BrandingText "${APP} ${RELEASE}"
 ShowInstDetails hide
 ShowUninstDetails hide
 
@@ -87,7 +88,7 @@ VIAddVersionKey "OriginalFilename" "@CPACK_OUTPUT_FILE_NAME@"
 ;--------------------------------
 ; Install pages
 
-!define MUI_WELCOMEPAGE_TITLE "Welcome to ${APP} ${VERSION}"
+!define MUI_WELCOMEPAGE_TITLE "Welcome to ${APP} ${RELEASE}"
 !define MUI_WELCOMEPAGE_TEXT "This installs ${APP}, a fast file manager for Windows, for your account.$\r$\n$\r$\nIt doesn't need administrator rights and changes nothing for other people on this PC."
 !insertmacro MUI_PAGE_WELCOME
 
@@ -450,7 +451,7 @@ Section "${APP}" SecApp
   WriteRegStr HKCU "${APP_KEY}" "Version" "${VERSION}"
   ; Settings > Apps > Installed apps
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${APP}"
-  WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${RELEASE}"
   WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "${PUBLISHER}"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\${APP_EXE},0"
   WriteRegStr HKCU "${UNINST_KEY}" "InstallLocation" "$INSTDIR"

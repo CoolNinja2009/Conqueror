@@ -1,16 +1,18 @@
 <#
 check_setup.ps1: installs a setup program into a temporary folder, compares its files and versions, and removes it.
 
-    tools\ci\check_setup.ps1 -Setup <setup.exe> -Version 0.2.1 [-DiskWrites]
+    tools\ci\check_setup.ps1 -Setup <setup.exe> -Version 0.2.1 [-Release 0.2.1-beta] [-DiskWrites]
 
 It is for a runner of GitHub. It stops when the account has Conqueror installed. The build only warns when a part is missing
 (the player, the cleaner), so this script is the place that finds it. Without -DiskWrites, a program that writes to disks is a fault.
+-Release is the name of a test release. The version data of the programs has numbers only, so it stays -Version.
 #>
-param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$Version, [switch]$DiskWrites)
+param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$Version, [string]$Release = '', [switch]$DiskWrites)
 $ErrorActionPreference = 'Stop'
+if (-not $Release) { $Release = $Version }
 $need = 'Conqueror.exe', 'ConquerorAdmin.exe', 'ConquerorArc.exe', 'ConquerorDisk.exe', 'ConquerorDoc.exe', 'ConquerorInstant.exe',
     'ConquerorOpen.exe', 'ConquerorPlayer.exe', 'ConquerorRemote.exe', 'ConquerorSeeds.exe', 'ConquerorVLC.exe',
-    "ConquerorDialog-$Version.dll", "ConquerorDialog32-$Version.dll", '7z.dll', 'ffmpeg.exe', 'ffprobe.exe', 'libmpv-2.dll',
+    "ConquerorDialog-$Release.dll", "ConquerorDialog32-$Release.dll", '7z.dll', 'ffmpeg.exe', 'ffprobe.exe', 'libmpv-2.dll',
     'pdfium.dll', 'ravager.exe', 'rg.exe', 'vcruntime140.dll'
 $never = @('ConquerorContext.exe', 'ffplay.exe')
 $writers = 'ConquerorDiskWrite.exe', 'partmove.exe', 'ssdclone.exe'
@@ -44,7 +46,7 @@ try {
         if ($got -ne $Version) { $faults += "$($file.Name) has the version '$got'" }
     }
     $got = (Get-ItemProperty $key).DisplayVersion
-    if ($got -ne $Version) { $faults += "Installed apps shows the version '$got'" }
+    if ($got -ne $Release) { $faults += "Installed apps shows the version '$got'" }
 } finally {
     # _?= keeps the uninstaller in its folder, so the wait is for the end
     $p = Start-AndWait (Join-Path $app 'Uninstall Conqueror.exe') "/S _?=$app"
@@ -53,4 +55,4 @@ if ($p.ExitCode) { $faults += "The uninstaller ended with $($p.ExitCode)" }
 if (Test-Path $key) { $faults += 'The uninstaller left its registry key' }
 Remove-Item -LiteralPath $app -Recurse -Force -ErrorAction SilentlyContinue
 if ($faults) { $faults | ForEach-Object { "FAIL $_" }; throw "$($faults.Count) faults in the setup program, expected version $Version" }
-"The setup program has the version $Version, the $($need.Count) expected files, and none of: $($never -join ', ')"
+"The setup program has the version $Release, the $($need.Count) expected files, and none of: $($never -join ', ')"

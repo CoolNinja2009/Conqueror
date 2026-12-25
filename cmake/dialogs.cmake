@@ -6,7 +6,7 @@ set(dialog_root ${CMAKE_CURRENT_LIST_DIR}/..)
 add_library(ConquerorDialog MODULE ${dialog_root}/src/plat/win/apps/dialog_shim.c ${dialog_root}/src/plat/win/apps/dialog_shim.def
             ${dialog_root}/src/json.c)
 set_target_properties(ConquerorDialog PROPERTIES
-    OUTPUT_NAME "ConquerorDialog${DIALOG_BITS}-${PROJECT_VERSION}" PREFIX ""
+    OUTPUT_NAME "ConquerorDialog${DIALOG_BITS}-${CONQUEROR_RELEASE}" PREFIX ""
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
     MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 target_compile_definitions(ConquerorDialog PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)

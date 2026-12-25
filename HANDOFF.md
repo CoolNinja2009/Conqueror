@@ -9,6 +9,14 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-25, claude, workflows for 1.0.0-beta
+- Owner: 1.0.0-beta on 2026-12-25, then more tests, then 1.0.0.
+- Changed: the version is 1.0.0. The workflow Release has the option `prerelease` (`beta`), and CMake has `CONQUEROR_PRERELEASE`. The setup program, Installed
+  apps, `--version` and the dialog DLL have the name 1.0.0-beta. `docs/notes/ci.md` tells why the DLL needs it.
+- Changed: `remote/deny.toml` and `context/deny.toml` permit AGPL for our own crate only. The workflow Dependencies failed after the change of the license.
+- Checked on the PC: actionlint, the tests of the tools, `check_plat`, `check_text`, cargo-deny (licenses), and the version step with false tags.
+- Open: the results on GitHub are on the page Actions. The owner publishes the draft. The disk tests on the main PC did not run, so the beta only looks at disks.
+
 ## 2026-12-25, claude, a copy from a folder that is still on its way (branch `copy-379`)
 - Changed: `plat_instant_finish` (`plat_instant.h`, `src/plat/win/instant.c`), which `job_worker` in `src/ops.c` calls before the shell copies or moves
   to a different drive. A new test `conqueror_copies_what_waits` in `tests/test_instant.c`. On `windows-rest`: the link of the Linux build.

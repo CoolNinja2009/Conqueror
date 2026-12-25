@@ -16,7 +16,7 @@ add_test(NAME check_text COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_D
          -DNSIS=${CMAKE_CURRENT_SOURCE_DIR}/cmake/NSIS.template.in -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_text.cmake)
 
 add_executable(Conqueror ${conqueror_ui_sources})
-target_compile_definitions(Conqueror PRIVATE "CONQUEROR_VERSION=\"${PROJECT_VERSION}\"")
+target_compile_definitions(Conqueror PRIVATE "CONQUEROR_VERSION=\"${CONQUEROR_RELEASE}\"")
 if(CONQUEROR_DEV_TOOLS)
     target_compile_definitions(Conqueror PRIVATE CONQUEROR_DEV_TOOLS=1)   # CONQUEROR_GAMES_ROOT and the sample data
 endif()

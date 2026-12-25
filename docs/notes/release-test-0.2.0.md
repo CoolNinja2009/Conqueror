@@ -1,5 +1,7 @@
 # Release test of Conqueror 0.2.0
 
+This version is now **1.0.0** (`docs/notes/release-0.2.0.md`). Read 1.0.0 for each 0.2.0 below.
+
 This is the full test before the first public release. Run it on the **main PC** (the PC with the Linux VM `Arch` and the spare 2 TB drive).
 Do not run it on the second PC (user folder `MKS`): it has no spare disk, and TASKS.md forbids disk tests there.
 

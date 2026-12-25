@@ -98,7 +98,7 @@ install(TARGETS ConquerorVLC RUNTIME DESTINATION . COMPONENT app)
 install(TARGETS ConquerorOpen RUNTIME DESTINATION . COMPONENT app)
 install(TARGETS ConquerorDialog LIBRARY DESTINATION . COMPONENT app)   # the file dialogs of other apps (dialogs.cmake)
 if(TARGET ConquerorDialog32)
-    install(FILES "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<$<BOOL:${CMAKE_CONFIGURATION_TYPES}>:$<CONFIG>/>ConquerorDialog32-${PROJECT_VERSION}.dll"
+    install(FILES "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<$<BOOL:${CMAKE_CONFIGURATION_TYPES}>:$<CONFIG>/>ConquerorDialog32-${CONQUEROR_RELEASE}.dll"
             DESTINATION . COMPONENT app)
 endif()
 install(TARGETS ConquerorAdmin RUNTIME DESTINATION . COMPONENT app)   # the elevated helper (admin_helper.c)
@@ -276,10 +276,11 @@ set(CPACK_GENERATOR NSIS)
 set(CPACK_PACKAGE_NAME Conqueror)
 set(CPACK_PACKAGE_VENDOR Conqueror)
 set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
+set(CPACK_CONQUEROR_RELEASE ${CONQUEROR_RELEASE})   # the version that a person reads, with "-beta" for a test release
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "A fast file manager for Windows")
 set(CPACK_CONQUEROR_COPYRIGHT "${CONQUEROR_COPYRIGHT}")   # for the version data of the setup program
 set(CPACK_PACKAGE_INSTALL_DIRECTORY Conqueror)
-set(CPACK_PACKAGE_FILE_NAME "Conqueror-${PROJECT_VERSION}-setup")
+set(CPACK_PACKAGE_FILE_NAME "Conqueror-${CONQUEROR_RELEASE}-setup")
 set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};Conqueror;app;/")
 set(CPACK_NSIS_COMPRESSOR "/SOLID lzma")
 set(CPACK_NSIS_DEFINES "${splorer_nsis_defines}${splorer_nsis_player}${splorer_nsis_goz}${conqueror_nsis_remote}")

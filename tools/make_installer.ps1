@@ -1,7 +1,7 @@
 <#
 make_installer.ps1: builds Conqueror (MSVC, Release) and its setup wizard.
 
-    tools\make_installer.ps1 [-Rg <path to rg.exe>] [-Build <build folder>] [-DiskWrites]
+    tools\make_installer.ps1 [-Rg <path to rg.exe>] [-Build <build folder>] [-DiskWrites] [-Prerelease beta]
 
 Writes <build folder>\Conqueror-<version>-setup.exe. Needs Visual Studio 2022 and NSIS 3
 (https://nsis.sourceforge.io). The installer ships ripgrep: CMake fetches its pinned release, or -Rg names
@@ -12,8 +12,10 @@ same folder, configure it again with -DCONQUEROR_DEV_TOOLS=ON.
 
 Without -DiskWrites, the Disks view only looks at disks, and the setup program has no program that writes to a disk
 (src/disks_release.h). Use -DiskWrites only after the disk tests of TASKS.md (Milestone 24, "Main PC only") pass.
+
+-Prerelease gives a test release its label: the setup program is then Conqueror-<version>-beta-setup.exe.
 #>
-param([string]$Rg = '', [string]$Build = '', [switch]$DiskWrites)
+param([string]$Rg = '', [string]$Build = '', [switch]$DiskWrites, [string]$Prerelease = '')
 # exit codes are checked below: 'Stop' would make Windows PowerShell treat cmake's warnings on stderr as failures
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $Build) { $Build = Join-Path $root 'build-msvc' }
@@ -26,7 +28,7 @@ if (-not $nsis -and -not (Get-Command makensis -ErrorAction SilentlyContinue)) {
 if ($nsis) { $env:PATH = "$nsis;$env:PATH" }
 
 $configure = @('-S', $root, '-B', $Build, '-G', 'Visual Studio 17 2022', '-A', 'x64', "-DSPLORER_RG_EXE=$Rg",
-    '-DCONQUEROR_DEV_TOOLS=OFF', "-DCONQUEROR_DISK_WRITES=$(if ($DiskWrites) { 'ON' } else { 'OFF' })")
+    '-DCONQUEROR_DEV_TOOLS=OFF', "-DCONQUEROR_DISK_WRITES=$(if ($DiskWrites) { 'ON' } else { 'OFF' })", "-DCONQUEROR_PRERELEASE=$Prerelease")
 # once SDL3 and ripgrep have been fetched, don't go online for them again
 if ((Test-Path (Join-Path $Build '_deps\sdl3-src')) -and ($Rg -or (Test-Path (Join-Path $Build '_deps\ripgrep-src')))) {
     $configure += '-DFETCHCONTENT_FULLY_DISCONNECTED=ON'

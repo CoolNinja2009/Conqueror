@@ -1,5 +1,8 @@
 # Release checklist: Windows 0.2.0
 
+The owner decided on 2026-12-25: this release has the version **1.0.0**, and **1.0.0-beta** comes first, on 2026-12-25. Read 1.0.0 for each 0.2.0 below.
+For the beta, start Release with `prerelease` = `beta`. The tests continue on 2026-12-26, before 1.0.0.
+
 The release day is 2026-12-26. The first list needs the owner. The second list is done.
 
 ## To do

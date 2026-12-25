@@ -1,5 +1,5 @@
 # Writes the next version into CMakeLists.txt on the default branch. It runs by itself after the owner publishes a release, so the
-# next release has a new bump number. By hand it can also start a new minor or major, with the bump number 0.
+# next release has a new bump number. A beta changes nothing: the final version keeps its number. By hand it can also start a new minor or major, with the bump number 0.
 name: Version bump
 on:
   release:
@@ -19,7 +19,7 @@ concurrency:
 jobs:
   bump:
     name: Next version
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'v')
+    if: github.event_name == 'workflow_dispatch' || (startsWith(github.event.release.tag_name, 'v') && !github.event.release.prerelease)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

@@ -10,7 +10,7 @@ ignore = []
 
 [licenses]
 version = 2
-# Permissive licenses only: Conqueror's own license is MIT, and the process ships beside it.
+# Permissive licenses only for the dependencies. The crate itself has the license of Conqueror (the exception below).
 allow = [
     "MIT",
     "Apache-2.0",
@@ -21,6 +21,7 @@ allow = [
     "BSL-1.0",     # clipboard-win and error-code: only Cargo.lock has them, no program does (arboard is for Linux here)
 ]
 confidence-threshold = 0.9
+exceptions = [{ allow = ["AGPL-3.0-or-later"], crate = "conqueror-remote" }]
 
 [bans]
 multiple-versions = "allow"

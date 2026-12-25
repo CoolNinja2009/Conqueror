@@ -11,7 +11,7 @@ ignore = []
 
 [licenses]
 version = 2
-# Permissive licenses only: Conqueror's own license is MIT, and the program ships beside it.
+# Permissive licenses only for the dependencies. The crate itself has the license of Conqueror (the exception below).
 allow = [
     "MIT",
     "Apache-2.0",
@@ -21,6 +21,7 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.9
+exceptions = [{ allow = ["AGPL-3.0-or-later"], crate = "conqueror-context" }]
 
 [bans]
 multiple-versions = "allow"

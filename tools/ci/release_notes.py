@@ -2,6 +2,8 @@
 """release_notes.py: the text of a draft release, in Markdown on stdout. The owner edits it before the release is public.
 
     python tools/ci/release_notes.py --version 0.2.1 --files dist [--previous v0.2.0] [--unsigned] [--disks-look-only]
+
+A version with a label, such as 1.0.0-beta, is a test release.
 """
 import argparse
 import subprocess
@@ -38,6 +40,9 @@ def notes(version, names, changes=None, unsigned=False, look_only=False):
     out = [f"## Conqueror {version}", "", "| File | For |", "|---|---|"]
     out += [f"| `{n}` | {kind(n)} |" for n in sorted(names) if n != "SHA256SUMS"]
     out += ["", "`SHA256SUMS` has the checksum of each file."]
+    if "-" in version:
+        out += ["", "This is a test release. Tests of this version continue, and it can have faults. Keep a backup of important files.",
+                f"The next version replaces it. The Properties of the programs show {version.split('-')[0]}."]
     if unsigned:
         out += ["", "The setup program has no signature, so Windows can show a warning when you start it."]
     if look_only:

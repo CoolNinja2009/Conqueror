@@ -1,10 +1,14 @@
 # Makes a DRAFT release: the setup program for Windows and, if you select them, the Linux packages and the Mac disk image. Only the
 # owner publishes the draft, on the page of the release. GitHub makes the tag at that moment. The guide is docs/notes/ci.md.
 name: Release
-run-name: Release from ${{ github.ref_name }}${{ inputs.draft && '' || ' (files only)' }}
+run-name: Release${{ inputs.prerelease && format(' ({0})', inputs.prerelease) || '' }} from ${{ github.ref_name }}${{ inputs.draft && '' || ' (files only)' }}
 on:
   workflow_dispatch:
     inputs:
+      prerelease:
+        description: "Label of a test release: beta, beta.2, rc.1. Empty: the final version"
+        type: string
+        default: ""
       draft:
         description: Make a draft release (clear this to get only the files)
         type: boolean
@@ -37,6 +41,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
       previous: ${{ steps.version.outputs.previous }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,11 +51,18 @@ jobs:
           DRAFT: ${{ inputs.draft }}
           DISK_WRITES: ${{ inputs.disk_writes }}
           LINUX: ${{ inputs.linux }}
+          MACOS: ${{ inputs.macos }}
+          PRERELEASE: ${{ inputs.prerelease }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           fail() { echo "::error::$1"; exit 1; }
           if [ "$LINUX" = true ] && [ "$DISK_WRITES" != true ]; then
             fail "The Linux packages have the program that writes to disks. Select 'disk_writes' too, or leave Linux out."
+          fi
+          if [ -n "$PRERELEASE" ]; then
+            [[ "$PRERELEASE" =~ ^(alpha|beta|rc)(\.[1-9][0-9]*)?$ ]] || fail "The label of a test release is alpha, beta or rc, with an optional number: beta.2"
+            # Only the Windows build has the label. A package with the plain version would look like the final one.
+            if [ "$LINUX" = true ] || [ "$MACOS" = true ]; then fail "A test release has the setup program for Windows only."; fi
           fi
           git ls-remote --tags origin > "$RUNNER_TEMP/tags"
           if [ "$DRAFT" = true ]; then
@@ -59,8 +71,10 @@ jobs:
           fi
           previous=$(sed -nE 's|.*refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$|\1|p' "$RUNNER_TEMP/tags" | sort -V | tail -1)
           version=$(python3 tools/version.py show)
-          { echo "version=$version"; echo "previous=$previous"; } >> "$GITHUB_OUTPUT"
-          echo "Version $version. The release before it: ${previous:-none}." >> "$GITHUB_STEP_SUMMARY"
+          release="$version${PRERELEASE:+-$PRERELEASE}"
+          if cut -f2 "$RUNNER_TEMP/tags" | grep -qxF "refs/tags/v$release"; then fail "v$release is released already."; fi
+          { echo "version=$version"; echo "release=$release"; echo "previous=$previous"; } >> "$GITHUB_OUTPUT"
+          echo "Version $release. The release before it: ${previous:-none}." >> "$GITHUB_STEP_SUMMARY"
   tests:
     name: Tests
     needs: version
@@ -75,6 +89,8 @@ jobs:
       signed: ${{ steps.sign.outputs.signed }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      RELEASE: ${{ needs.version.outputs.release }}
+      PRERELEASE: ${{ inputs.prerelease }}
       DISK_WRITES: ${{ inputs.disk_writes }}
       CMAKE_BUILD_PARALLEL_LEVEL: "4"
     defaults:
@@ -123,14 +139,14 @@ jobs:
           'signed=true' >> $env:GITHUB_OUTPUT
       - name: Build the setup program
         run: |
-          $options = @{ Build = Join-Path $PWD 'build-release' }
+          $options = @{ Build = Join-Path $PWD 'build-release'; Prerelease = $env:PRERELEASE }
           if ($env:DISK_WRITES -eq 'true') { $options.DiskWrites = $true }
           if (-not (Get-Command ./tools/make_installer.ps1).Parameters.ContainsKey('DiskWrites')) { $options.Remove('DiskWrites') }
           ./tools/make_installer.ps1 @options
       - name: Check the files and the versions in the setup program
-        run: ./tools/ci/check_setup.ps1 -Setup "build-release/Conqueror-$env:VERSION-setup.exe" -Version $env:VERSION -DiskWrites:($env:DISK_WRITES -eq 'true')
+        run: ./tools/ci/check_setup.ps1 -Setup "build-release/Conqueror-$env:RELEASE-setup.exe" -Version $env:VERSION -Release $env:RELEASE -DiskWrites:($env:DISK_WRITES -eq 'true')
       - name: Install, update and uninstall
-        run: ./tools/test_installer.ps1 -Setup "build-release/Conqueror-$env:VERSION-setup.exe"
+        run: ./tools/test_installer.ps1 -Setup "build-release/Conqueror-$env:RELEASE-setup.exe"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-windows
@@ -199,7 +215,8 @@ jobs:
       id-token: write          # the next two: the proof of the origin of the files (public repositories)
       attestations: write
     env:
-      VERSION: ${{ needs.version.outputs.version }}
+      RELEASE: ${{ needs.version.outputs.release }}
+      PRERELEASE: ${{ inputs.prerelease }}
       PREVIOUS: ${{ needs.version.outputs.previous }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -217,7 +234,7 @@ jobs:
           DISK_WRITES: ${{ inputs.disk_writes }}
         run: |
           (cd dist && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" . && cat SHA256SUMS)
-          options=(--version "$VERSION" --files dist --previous "$PREVIOUS")
+          options=(--version "$RELEASE" --files dist --previous "$PREVIOUS")
           [ "$SIGNED" = true ] || options+=(--unsigned)
           [ "$DISK_WRITES" = true ] || options+=(--disks-look-only)
           python3 tools/ci/release_notes.py "${options[@]}" > "$RUNNER_TEMP/notes.md"
@@ -231,14 +248,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          tag="v$VERSION"
+          tag="v$RELEASE"
+          kind=(--prerelease=false); [ -z "$PRERELEASE" ] || kind=(--prerelease)
           if state=$(gh release view "$tag" --json isDraft --jq .isDraft 2> /dev/null); then
             [ "$state" = true ] || { echo "::error::$tag is public already."; exit 1; }
             gh release view "$tag" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/old"
             while read -r name; do gh release delete-asset "$tag" "$name" --yes; done < "$RUNNER_TEMP/old"
-            gh release edit "$tag" --draft --target "$GITHUB_SHA"
+            gh release edit "$tag" --draft "${kind[@]}" --target "$GITHUB_SHA"
             gh release upload "$tag" dist/*
           else
-            gh release create "$tag" dist/* --draft --target "$GITHUB_SHA" --title "Conqueror $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+            gh release create "$tag" dist/* --draft "${kind[@]}" --target "$GITHUB_SHA" --title "Conqueror $RELEASE" --notes-file "$RUNNER_TEMP/notes.md"
           fi
           echo "The draft of $tag is on the page Releases. Read it, then select Publish release." >> "$GITHUB_STEP_SUMMARY"
