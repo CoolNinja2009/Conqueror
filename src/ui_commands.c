@@ -1040,7 +1040,7 @@ static bool looks(int id) {
     case UC_DISKS_HASHES:
         return true;
     default: {
-        for (size_t i = 0; i < countof(table); i++) if (table[i].id == id) return strcmp(table[i].name, "disks") != 0;
+        for (size_t i = 0; i < countof(table); i++) if (table[i].id == id) return !table[i].name || strcmp(table[i].name, "disks") != 0;
         return true;
     }
     }
