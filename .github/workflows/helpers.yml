@@ -1,0 +1,80 @@
+# The tests of the helper programs in Rust and Go. It runs only when one of them changes. The tests of disk/ compile and do not run,
+# because that crate has the code that writes to disks (tools/ci/tests.json).
+name: Helpers
+on:
+  push:
+    branches: [master]
+    paths: ["remote/**", "disk/**", "context/**", ".github/pins.env", ".github/actions/**", ".github/workflows/helpers.yml"]
+  pull_request:
+    paths: ["remote/**", "disk/**", "context/**", ".github/pins.env", ".github/actions/**", ".github/workflows/helpers.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: helpers-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+defaults:
+  run:
+    shell: bash
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+    env:
+      CONQUEROR_NO_KEYRING: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: Conqueror
+          persist-credentials: false
+      - uses: ./Conqueror/.github/actions/setup
+        with:
+          cache-name: helpers
+          packages: "false"
+      - name: Test remote
+        run: cargo test --release --locked --manifest-path Conqueror/remote/Cargo.toml
+      - name: Test context
+        if: ${{ !cancelled() }}
+        run: cargo test --release --locked --manifest-path Conqueror/context/Cargo.toml
+      - name: Compile disk and its tests (nothing runs)
+        if: ${{ !cancelled() }}
+        run: |
+          cargo build --release --locked --manifest-path Conqueror/disk/Cargo.toml --bin ConquerorDisk
+          cargo test --no-run --release --locked --features devtools --manifest-path Conqueror/disk/Cargo.toml
+      # For information: nobody has made the crates free of warnings yet
+      - name: Clippy
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        continue-on-error: true
+        run: |
+          echo "### Clippy (information)" >> "$GITHUB_STEP_SUMMARY"
+          for crate in remote context disk; do
+            features=(); [ "$crate" = disk ] && features=(--features devtools)
+            cargo clippy --release --locked --all-targets "${features[@]}" --message-format short \
+              --manifest-path "Conqueror/$crate/Cargo.toml" 2>&1 | tee "$crate.txt" || true
+            echo "- \`$crate\`: $(grep -cE ': (warning|error)' "$crate.txt" || true) messages" >> "$GITHUB_STEP_SUMMARY"
+          done
+  ravager:
+    name: Ravager (Go)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: Conqueror
+          persist-credentials: false
+      - uses: ./Conqueror/.github/actions/setup
+        with:
+          rust: "false"
+          packages: "false"
+          cache-name: helpers
+      - name: Vet
+        working-directory: Ravager
+        run: go mod verify && go vet ./...
+      - name: Test
+        working-directory: Ravager
+        run: go test ./...

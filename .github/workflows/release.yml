@@ -1,0 +1,244 @@
+# Makes a DRAFT release: the setup program for Windows and, if you select them, the Linux packages and the Mac disk image. Only the
+# owner publishes the draft, on the page of the release. GitHub makes the tag at that moment. The guide is docs/notes/ci.md.
+name: Release
+run-name: Release from ${{ github.ref_name }}${{ inputs.draft && '' || ' (files only)' }}
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: Make a draft release (clear this to get only the files)
+        type: boolean
+        default: true
+      tests:
+        description: Run the build and the tests of Windows and Linux too
+        type: boolean
+        default: true
+      disk_writes:
+        description: Conqueror can change disks. Select this only after the disk tests on the main PC pass
+        type: boolean
+        default: false
+      linux:
+        description: Linux packages. They always have the program that writes to disks, so they also need the option above
+        type: boolean
+        default: false
+      macos:
+        description: Disk image for macOS (preview)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      previous: ${{ steps.version.outputs.previous }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the options and the version
+        id: version
+        env:
+          DRAFT: ${{ inputs.draft }}
+          DISK_WRITES: ${{ inputs.disk_writes }}
+          LINUX: ${{ inputs.linux }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          if [ "$LINUX" = true ] && [ "$DISK_WRITES" != true ]; then
+            fail "The Linux packages have the program that writes to disks. Select 'disk_writes' too, or leave Linux out."
+          fi
+          git ls-remote --tags origin > "$RUNNER_TEMP/tags"
+          if [ "$DRAFT" = true ]; then
+            [ "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH" ] || fail "A release comes from $DEFAULT_BRANCH. Clear 'draft' to build this branch."
+            python3 tools/version.py --tags-file "$RUNNER_TEMP/tags" check || fail "The version in CMakeLists.txt is not the next release."
+          fi
+          previous=$(sed -nE 's|.*refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$|\1|p' "$RUNNER_TEMP/tags" | sort -V | tail -1)
+          version=$(python3 tools/version.py show)
+          { echo "version=$version"; echo "previous=$previous"; } >> "$GITHUB_OUTPUT"
+          echo "Version $version. The release before it: ${previous:-none}." >> "$GITHUB_STEP_SUMMARY"
+  tests:
+    name: Tests
+    needs: version
+    if: inputs.tests
+    uses: ./.github/workflows/build.yml
+  windows:
+    name: Windows setup program
+    needs: version
+    runs-on: windows-2022
+    timeout-minutes: 120
+    outputs:
+      signed: ${{ steps.sign.outputs.signed }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      DISK_WRITES: ${{ inputs.disk_writes }}
+      CMAKE_BUILD_PARALLEL_LEVEL: "4"
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: Conqueror
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: Conqueror
+          persist-credentials: false
+      # An installer script without the switch always packs the programs that write to disks. Stop before the long build.
+      - name: The script can leave out the disk programs
+        run: |
+          if ($env:DISK_WRITES -ne 'true' -and -not (Get-Command ./tools/make_installer.ps1).Parameters.ContainsKey('DiskWrites')) {
+            throw 'tools/make_installer.ps1 has no -DiskWrites switch on this branch. Merge the branch windows-rest first.'
+          }
+      - uses: ./Conqueror/.github/actions/setup
+        with:
+          cache: "false"
+          libmpv: "true"
+      - name: Tools of the setup program
+        run: |
+          python -m pip install --quiet pillow==12.1.1      # the pictures of the wizard
+          if ($LASTEXITCODE) { throw 'pip failed' }
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { throw 'The runner has no NSIS 3' }
+      # The certificate goes into the store of this runner, which GitHub deletes after the job
+      - name: Certificate
+        id: sign
+        env:
+          PFX: ${{ secrets.WINDOWS_CERTIFICATE_PFX }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          if (-not $env:PFX) {
+            'signed=false' >> $env:GITHUB_OUTPUT
+            '::notice::No Windows certificate: the setup program has no signature.'
+            exit 0
+          }
+          $file = Join-Path $env:RUNNER_TEMP 'sign.pfx'
+          [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($env:PFX))
+          $password = if ($env:PFX_PASSWORD) { ConvertTo-SecureString $env:PFX_PASSWORD -AsPlainText -Force } else { [Security.SecureString]::new() }
+          try { $cert = Import-PfxCertificate -FilePath $file -CertStoreLocation Cert:\CurrentUser\My -Password $password } finally { Remove-Item $file }
+          # The build folder keeps the thumbprint, and make_installer.ps1 uses the same folder
+          cmake -S . -B build-release -G 'Visual Studio 17 2022' -A x64 -DCONQUEROR_DEV_TOOLS=OFF "-DSPLORER_SIGN_SHA1=$($cert.Thumbprint)"
+          if ($LASTEXITCODE) { throw 'cmake failed' }
+          'signed=true' >> $env:GITHUB_OUTPUT
+      - name: Build the setup program
+        run: |
+          $options = @{ Build = Join-Path $PWD 'build-release' }
+          if ($env:DISK_WRITES -eq 'true') { $options.DiskWrites = $true }
+          if (-not (Get-Command ./tools/make_installer.ps1).Parameters.ContainsKey('DiskWrites')) { $options.Remove('DiskWrites') }
+          ./tools/make_installer.ps1 @options
+      - name: Check the files and the versions in the setup program
+        run: ./tools/ci/check_setup.ps1 -Setup "build-release/Conqueror-$env:VERSION-setup.exe" -Version $env:VERSION -DiskWrites:($env:DISK_WRITES -eq 'true')
+      - name: Install, update and uninstall
+        run: ./tools/test_installer.ps1 -Setup "build-release/Conqueror-$env:VERSION-setup.exe"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows
+          path: Conqueror/build-release/Conqueror-*-setup.exe
+          if-no-files-found: error
+          retention-days: 5
+  linux:
+    name: Linux packages (${{ matrix.target }})
+    needs: version
+    if: inputs.linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      matrix:
+        target: [x86_64, aarch64, musl]
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: Conqueror
+          persist-credentials: false
+      - uses: ./Conqueror/.github/actions/setup
+        with:
+          cache: "false"
+          rust: "false"          # packaging/linux/rust.sh gets it for the container
+          packages: "false"
+      # The runner has no makepkg, so there is no Arch package
+      - name: Build in containers
+        run: sh Conqueror/packaging/linux/all.sh "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/dist" "$TARGET"
+      - name: Each package has the version in its name
+        run: |
+          rm dist/SHA256SUMS      # the draft gets one list for all files
+          for f in dist/*; do case $f in *"$VERSION"*) ;; *) echo "::error::$f has not the version $VERSION"; exit 1 ;; esac; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 5
+  macos:
+    name: macOS
+    needs: version
+    if: inputs.macos
+    uses: ./.github/workflows/macos.yml
+    with:
+      app: true
+      apfs: false
+    secrets:
+      MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+      NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+      NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+      NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+  draft:
+    name: Draft release
+    needs: [version, tests, windows, linux, macos]
+    # A job that you did not select is skipped, and that is good. A job that failed stops the draft.
+    if: ${{ inputs.draft && !failure() && !cancelled() && needs.windows.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write          # the draft
+      id-token: write          # the next two: the proof of the origin of the files (public repositories)
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      PREVIOUS: ${{ needs.version.outputs.previous }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums and notes
+        env:
+          SIGNED: ${{ needs.windows.outputs.signed }}
+          DISK_WRITES: ${{ inputs.disk_writes }}
+        run: |
+          (cd dist && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" . && cat SHA256SUMS)
+          options=(--version "$VERSION" --files dist --previous "$PREVIOUS")
+          [ "$SIGNED" = true ] || options+=(--unsigned)
+          [ "$DISK_WRITES" = true ] || options+=(--disks-look-only)
+          python3 tools/ci/release_notes.py "${options[@]}" > "$RUNNER_TEMP/notes.md"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: github.event.repository.visibility == 'public'
+        with:
+          subject-path: dist/*
+      # A second run replaces the files of the draft and keeps the notes that the owner wrote
+      - name: Make or renew the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="v$VERSION"
+          if state=$(gh release view "$tag" --json isDraft --jq .isDraft 2> /dev/null); then
+            [ "$state" = true ] || { echo "::error::$tag is public already."; exit 1; }
+            gh release view "$tag" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/old"
+            while read -r name; do gh release delete-asset "$tag" "$name" --yes; done < "$RUNNER_TEMP/old"
+            gh release edit "$tag" --draft --target "$GITHUB_SHA"
+            gh release upload "$tag" dist/*
+          else
+            gh release create "$tag" dist/* --draft --target "$GITHUB_SHA" --title "Conqueror $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+          echo "The draft of $tag is on the page Releases. Read it, then select Publish release." >> "$GITHUB_STEP_SUMMARY"

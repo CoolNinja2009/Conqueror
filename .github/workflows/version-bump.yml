@@ -1,0 +1,47 @@
+# Writes the next version into CMakeLists.txt on the default branch. It runs by itself after the owner publishes a release, so the
+# next release has a new bump number. By hand it can also start a new minor or major, with the bump number 0.
+name: Version bump
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      part:
+        description: "bump: 0.2.1 to 0.2.2. minor: 0.2.1 to 0.3.0. major: 0.2.1 to 1.0.0"
+        type: choice
+        options: [bump, minor, major]
+        default: bump
+permissions:
+  contents: read
+concurrency:
+  group: version-bump
+  cancel-in-progress: false
+jobs:
+  bump:
+    name: Next version
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write      # the commit on the default branch
+    env:
+      PART: ${{ inputs.part || 'bump' }}
+      BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Write and push the version
+        run: |
+          git ls-remote --tags origin > "$RUNNER_TEMP/tags"
+          version=$(python3 tools/version.py --tags-file "$RUNNER_TEMP/tags" set "$PART")
+          if git diff --quiet; then
+            echo "CMakeLists.txt has $version already, and it is not released yet. Nothing to do." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Version $version" CMakeLists.txt
+          git push origin "HEAD:$BRANCH" || {
+            echo "::error::The push failed. Run 'python tools/version.py set $PART' on your computer and push the commit."; exit 1; }
+          echo "The version is now $version." >> "$GITHUB_STEP_SUMMARY"

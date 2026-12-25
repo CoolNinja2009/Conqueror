@@ -1,0 +1,133 @@
+# GitHub workflows
+
+The workflows build Conqueror, test it and make its releases. They are in `.github/workflows/`. No workflow publishes a release: the
+owner does that on GitHub.
+
+**State on 2026-12-25: none of these workflows ran on GitHub.** The checks on a PC are in "What was checked". An older workflow `Build` on
+the branch `cloud-dev` built Windows and Linux on 2026-12-24 (run 51583207314). The times and the known failures below come from that run.
+
+## The workflows
+
+| Workflow | File | Start | Job |
+|---|---|---|---|
+| Build | `build.yml` | Push to `master`, pull request, by hand, Release | Builds Windows (about 30 minutes) and Linux (about 17 minutes) and runs the tests |
+| Helpers | `helpers.yml` | A change of `remote/`, `disk/` or `context/`, by hand | Tests `remote` and `context` (Rust) and Ravager (Go). Compiles `disk` and its tests, and runs none of them. Clippy gives information only |
+| Lint | `lint.yml` | Push to `master`, pull request, by hand | actionlint, full SHA of each action, the tools below, `check_plat`, `check_text`. shellcheck gives information only |
+| Dependencies | `audit.yml` | Each Monday, a change of a `Cargo.lock`, by hand | cargo-deny, govulncheck. In a public repository also the review of new dependencies |
+| CodeQL | `codeql.yml` | Push to `master`, pull request, by hand | Looks for security faults. It skips while the repository is private |
+| Sanitizers | `sanitizers.yml` | By hand | The Linux tests with AddressSanitizer and UndefinedBehaviorSanitizer |
+| macOS | `macos.yml` | By hand, Release | The core tests on Apple silicon and Intel. With `app`: the app and its disk image |
+| Release | `release.yml` | By hand | Makes a draft release |
+| Version bump | `version-bump.yml` | After the owner publishes a release, by hand | Writes the next version into `CMakeLists.txt` on `master` |
+
+GitHub shows the button of a workflow only after its file is on the default branch, `master`.
+
+`source_paths` is a test of `ctest`, so Build runs it. There is no format check, because no crate passes `cargo fmt --check` today.
+
+## The version
+
+The version is `<major>.<minor>.<bump>`. Its only source is `project(Conqueror VERSION ...)` in `CMakeLists.txt`. The version data of the
+programs, the name of the setup program and the Linux and Mac packages come from it. The tag is `v<version>`.
+
+- The owner chooses the major and the minor number. Version bump counts the third number.
+- The bump number is 0 when no release has this major and minor number. After that, it is the highest released bump number plus 1.
+- A new minor or major number starts again at bump number 0.
+- There is no release yet, so the first one is **0.2.0**. This is a default that the owner can change.
+
+`tools/version.py` has the rule:
+
+```powershell
+python tools/version.py show
+```
+
+Its other commands are `next`, `check` and `set bump|minor|major`. Do not write the bump number by hand.
+
+## How to make a release
+
+1. Push the change to `master`, and wait until Build and Lint are green.
+2. Open Actions > Release > Run workflow. Keep the branch `master`.
+3. Select the options, and start the workflow:
+
+| Option | Default | Effect |
+|---|---|---|
+| `draft` | on | Makes the draft. Without it, the files stay in the run for 5 days, and a different branch than `master` is possible |
+| `tests` | on | Runs Build too. A failure stops the draft |
+| `disk_writes` | **off** | Conqueror can change disks. Select it only after the disk tests on the main PC pass (TASKS.md, Milestone 24) |
+| `linux` | off | `.deb`, `.rpm`, `.tar.gz` and AppImage for x86_64 and arm64, and a build for musl. It needs `disk_writes`, because these packages always have the program that writes to disks |
+| `macos` | off | The disk image of the macOS preview |
+
+4. Open the draft on the page Releases. Download the setup program and compare it with `SHA256SUMS`. Install it on a PC.
+5. Correct the notes, then select **Publish release**. GitHub makes the tag now.
+6. Version bump then writes the next version to `master`. Pull `master` before you continue to work.
+
+The workflow stops before the build when the version is already released. Start Version bump by hand in that case. A second run for the same
+version replaces the files of the draft and keeps the notes. It never changes a public release.
+
+The setup program always comes from a build with `CONQUEROR_DEV_TOOLS=OFF`. Without `disk_writes`, `tools/make_installer.ps1` must have its
+switch `-DiskWrites`, which the branch `windows-rest` adds. The workflow stops when the switch is not there. It also installs the setup program
+on the runner, compares the version of each program, looks for the disk writers, and removes it again (`tools/ci/check_setup.ps1`).
+
+## Secrets and settings
+
+No secret is necessary. Without a certificate, the programs have no signature, and Windows and macOS show a warning. Set secrets on GitHub in Settings >
+Secrets and variables > Actions. The two certificates are the base64 text of the file.
+
+| Secret | Use |
+|---|---|
+| `WINDOWS_CERTIFICATE_PFX`, `WINDOWS_CERTIFICATE_PASSWORD` | The signature of the Windows programs |
+| `MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD`, `MACOS_SIGN_IDENTITY` | The signature of the Mac app ("Developer ID Application: ...") |
+| `NOTARY_APPLE_ID`, `NOTARY_TEAM_ID`, `NOTARY_PASSWORD` | The notarization by Apple, with an app password |
+
+The variable `CONQUEROR_CODEQL` with the value `true` starts CodeQL in a private repository that has GitHub Code Security.
+
+Version bump pushes a commit to `master`. A rule that protects `master` must let GitHub Actions do that. If the push fails, the message
+gives the command for a PC. GitHub starts no Build for this commit.
+
+## The neighbour repositories
+
+Bare and Ravager are public, so the runners get them without a token. `.github/pins.env` has their exact commits, and the exact versions
+of Rust, Go and libmpv. When Conqueror needs a newer Bare or Ravager:
+
+1. Push that repository.
+2. Put the full SHA of its commit into `.github/pins.env`, in the same change as the code of Conqueror.
+
+If one of them becomes private, `.github/actions/setup/action.yml` needs a token with read access to it.
+
+## Tests that do not run
+
+`tools/ci/tests.json` is the one list, with a reason for each name. `tools/ci/run_tests.py` reads it.
+
+- `disk`: each test that can reach a disk or start a disk program. These tests run in no automatic job. `tools/test_disks.ps1` and
+  `tools/test_disk_suite.ps1` are in no workflow. The one exception is `apfs`: the Mac workflow runs it when a person starts it
+  with the option `apfs`, on virtual disks of the runner.
+- `no_disk`: tests with a disk name that touch no disk. They run.
+- `known_failures`: tests that fail on a runner of GitHub. Build runs them only by hand and in Release, and their result does not stop it.
+- `other_workflow`: tests that Helpers runs.
+
+A new test with "disk", "wipe" or a similar word in its name must go into `disk` or `no_disk`. Until then, the job stops before it starts a test.
+Lint checks this too:
+
+```powershell
+python tools/ci/run_tests.py --check-list
+```
+
+## Costs
+
+The repository is private, so GitHub counts the minutes: Windows counts twice, and macOS ten times. One run of Build is about 80 counted minutes. A free account
+has 2,000 each month. For that reason a change of documents only starts no Build, a new push to a pull request stops the old run, Mac runs start by hand,
+and Release has options. Uploaded programs stay for 3 days, test reports for 7 and release files for 5.
+
+## Safety
+
+- Each workflow can only read, and only the job that makes the draft or the version commit can write.
+- Each action has the full SHA of a commit. Dependabot proposes newer ones each month (`.github/dependabot.yml`).
+- The programs that Build uploads do not include the disk writers.
+- The release build uses no cache.
+
+## What was checked
+
+On a PC, 2026-12-25: a YAML parser read all files. The PowerShell and bash blocks have no syntax errors. The unit tests of the tools pass.
+The steps of Version bump, the version check and the draft ran with a local Git repository and a false `gh`. `run_tests.py` ran with a small
+false test folder, where no disk test started. cargo-deny passes for the three crates.
+
+Not checked: `actionlint` (it is not on the PC, and Lint runs it), CodeQL, clippy, the sanitizers, a signature, and all builds on GitHub.

@@ -876,6 +876,14 @@ Exit when the criteria of section 7 of the design pass.
   Uninstall key and the Start menu shortcut, then runs the uninstaller with `/S` and checks all of them are
   gone. It must refuse to run if `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Conqueror`
   already exists, so a real install is never touched.
+- [x] `[claude]` **GitHub workflows.** Build and tests, checks, version bump and draft releases (`.github/workflows/`, `tools/version.py`,
+  `tools/ci/`). The guide is `docs/notes/ci.md`.
+- [ ] `[claude]` **First runs on GitHub.** After the merge into `master` and the push: correct what fails in each workflow, then make the
+  first draft with Release.
+- [ ] `[claude]` **Tests that fail on a runner.** The list is `known_failures` in `tools/ci/tests.json`. Start with the crash of `instant_fs` on Linux.
+- [ ] `[claude]` **Linux packages that only look at disks.** `packaging/linux/build.sh` always packs `ConquerorDiskWrite`, so Release makes Linux
+  packages only with `disk_writes`.
+- [ ] `[claude]` **Format and clippy for the Rust crates.** No crate passes `cargo fmt --check`. After a clean pass, make both checks of Helpers strict.
 
 ## Window basics (owner request)
 

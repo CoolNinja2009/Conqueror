@@ -228,6 +228,9 @@ ctest --test-dir build-msvc -C Release
 - **Add UI text.** Take words that are different on each system from `src/words.h`. Follow `docs/notes/product-voice.md` (rules and terms for all areas). Take the words from the
   wording note of the area in `docs/notes/*-wording.md`. `tools/list_text.ps1` lists the text that is in the code.
 - **Add a setting.** Add it to its section in `src/ui_settings.c`.
+- **Add a test with a disk name.** Put its name into `disk` or `no_disk` in `tools/ci/tests.json`, with the reason. Without it, the workflows stop.
+- **Use a newer Bare or Ravager.** Push it, then put its commit into `.github/pins.env` in the same change.
+- **Change the version.** Do not write the bump number by hand: `docs/notes/ci.md` has the steps.
 
 ## Code map
 
@@ -279,6 +282,10 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `tools/list_text.ps1` | Lists the text that a user reads (string literals of the UI files and the installer), for `docs/notes/product-voice.md` |
 | `tools/check_text.cmake` | The `check_text` build check: forbidden words and forms in string literals and in the installer text |
 | `cmake/source_paths.cmake`, `tests/test_source_paths.c` | No program holds a folder of the computer that built it: the compiler and cargo flags, and the test that reads the programs |
+| `.github/workflows/`, `.github/actions/setup/`, `.github/pins.env`, `.github/dependabot.yml` | The GitHub workflows (build, checks, release, version bump), their common setup, and the exact commits of Bare and Ravager (`docs/notes/ci.md`) |
+| `tools/version.py` | The version `<major>.<minor>.<bump>` in `CMakeLists.txt`: show, next, check, set |
+| `tools/ci/run_tests.py`, `tools/ci/tests.json` | Runs `ctest` on a runner, and the one list of the tests that do not run there (all disk tests), with reasons |
+| `tools/ci/check_setup.ps1`, `release_notes.py`, `test_tools.py` (in `tools/ci/`) | The check of a setup program on a runner, the text of a draft release, and the tests of these tools |
 | `tools/make_icon.py`, `res/brand*.png` | Makes the app icons, and the picture of the app name in the sidebar (in Git, so each checkout has it) |
 | `app.rc`, `version.rc.in` | The manifest, icons and images of the app, and the version data template for each C program (`conqueror_version_info` in `CMakeLists.txt`) |
 
@@ -661,7 +668,7 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 
 | File | Job |
 |---|---|
-| `cmake/macos.cmake`, `.github/workflows/macos.yml` | Mac targets, tests, bundle and DMG, and the core tests on Mac runners (by hand) |
+| `cmake/macos.cmake`, `.github/workflows/macos.yml` | Mac targets, tests, bundle and DMG. On Mac runners: the core tests, and the app with its disk image (by hand, or from Release) |
 | `plat/mac/file.c` | UTF-8 paths, errors, file handles, volume space, file identity and bulk reads |
 | `plat/mac/browser.h`, `plat/mac/browser.m` | Tabs, history, file list, FSEvents, clipboard, file actions, updates and Mac `ui_cmd` for the shared registry |
 | `plat/mac/main.m` | Startup, Bare window and input on Metal |
@@ -679,6 +686,7 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 - `docs/plans/m21-linux-port.md`: the plan of the Linux version. `tools/linux/prepare.ps1` and `tools/linux/vm_setup.sh` prepare the Arch VM for it.
 - `docs/notes/product-voice.md`: the voice rules and the term list for all text that a user reads.
 - `docs/notes/features.md`, `build.md`, `testing.md`: the feature detail, the build options and the test procedures that README.md refers to.
+- `docs/notes/ci.md`: the GitHub workflows, the steps of a release, the version rule, the secrets and the tests that do not run there.
 - `docs/notes/*-wording.md`: the UI words of each area.
 - `docs/notes/m23-test-report.md`: the test matrix of Repositories, the Library, the photo columns, document search and Games, with the open points.
 - `docs/notes/`: technical notes (for example `schema.md`, `commands.md`, `transfer-engine.md`, `rules.md`).

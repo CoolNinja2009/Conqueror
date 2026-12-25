@@ -1,0 +1,56 @@
+{
+  "about": "Which tests the workflows run. tools/ci/run_tests.py reads this file, and docs/notes/ci.md explains it. Each name has its reason.",
+  "disk": {
+    "apfs": "makes and mounts two virtual disks (hdiutil)",
+    "compress": "asks the drive of the temporary folder for its kind, and reads the sleep time of the disks",
+    "copy_jobs": "starts ConquerorDisk",
+    "disk_engines": "the tests of partmove and ssdclone, the programs that write to disks",
+    "disk_found": "starts ConquerorDisk to search an image",
+    "disk_images": "starts ConquerorDisk with images and virtual disks",
+    "disk_reader": "the tests of the crate disk/, with the code that writes to disks (Windows)",
+    "disk_rust": "the tests of the crate disk/, with the code that writes to disks (Linux)",
+    "disk_suite_script": "a dry run of tools/test_disk_suite.ps1 with the real disk programs",
+    "disk_tasks": "starts ConquerorDisk for backups",
+    "disk_trial": "the start of a disk image in a virtual PC",
+    "disks_admin": "starts ConquerorAdmin and the disk engines with disk requests",
+    "disks_job": "runs a complete disk job against a false engine",
+    "disks_read": "starts ConquerorDisk, ConquerorDiskWrite and ConquerorAdmin, and reads the disks",
+    "disks_script": "runs tools/test_disks.ps1 with a false Windows",
+    "disks_wmi": "the code that makes storage pools and virtual disks, with a false Windows",
+    "linux_disks": "runs the disk manager of Linux against a false UDisks2",
+    "plat_disks": "reads the disks of the computer"
+  },
+  "no_disk": {
+    "clone_trial": "checks names and texts only",
+    "disk_hashes": "compares the SHA-256 of program files and starts none",
+    "disk_newpc": "the text of a request and a plan",
+    "disk_pools": "a model with data in memory",
+    "disk_reader_hash": "compares the SHA-256 of program files and starts none",
+    "disk_write": "the model of a clone, with data in memory",
+    "disks": "the model of the Disks view, with data in memory",
+    "disks_doc": "texts from data in memory",
+    "disks_hist": "a history in a temporary database",
+    "disks_no_test_variables": "searches two program files for text",
+    "disks_queue": "a list in memory",
+    "disks_release": "compares words with a list in memory (it comes with the branch windows-rest)",
+    "wipe": "the text of a request and a plan"
+  },
+  "other_workflow": {
+    "context_rust": "helpers.yml",
+    "remote_rust": "helpers.yml"
+  },
+  "known_failures": {
+    "windows": {
+      "instant": "one check of the order of the bytes fails on Windows Server 2022 (run 51583207314)",
+      "seed_sys": "Windows Server 2022 of GitHub makes no seeds with the Cloud Files API (run 51583207314)",
+      "seeds": "the same cause as seed_sys, and then a timeout (run 51583207314)"
+    },
+    "linux": {
+      "clean_run": "the scan of an almost empty computer ends before the test can stop it (run 51583207314)",
+      "edfixture": "needs files that tools/make_text_fixture.ps1 makes on Windows (CONQUEROR_TEXT_FIXTURE)",
+      "instant_fs": "a crash (SIGSEGV) on Ubuntu 24.04 of GitHub, cause not known (run 51583207314)",
+      "vedit_cut": "key frame times are different with the ffmpeg of Ubuntu 24.04 (run 51583207314)"
+    },
+    "macos": {}
+  }
+}

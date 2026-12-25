@@ -1,10 +1,45 @@
-# The Mac core tests on Apple silicon and on Intel, without Bare. Started by hand (the Mac runners cost more).
-name: macOS core tests
-on: workflow_dispatch
+# The macOS version: the core tests on Apple silicon and on Intel, without Bare, and the app with its disk image. Started by hand or
+# by release.yml (the Mac runners cost more).
+name: macOS
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: Also build the app and the disk image
+        type: boolean
+        default: false
+      apfs:
+        description: Also run the test that makes two virtual disks on the runner (apfs)
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      app:
+        type: boolean
+        default: true
+      apfs:
+        type: boolean
+        default: false
+    secrets:
+      MACOS_CERTIFICATE_P12:
+        required: false
+      MACOS_CERTIFICATE_PASSWORD:
+        required: false
+      MACOS_SIGN_IDENTITY:
+        required: false
+      NOTARY_APPLE_ID:
+        required: false
+      NOTARY_TEAM_ID:
+        required: false
+      NOTARY_PASSWORD:
+        required: false
 permissions:
   contents: read
+env:
+  ALLOW: ${{ inputs.apfs && '--allow apfs' || '' }}
 jobs:
   test:
+    name: Core tests (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -12,7 +47,74 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: cmake -S . -B build-mac -DCMAKE_BUILD_TYPE=Release -DCONQUEROR_CORE_ONLY=ON
       - run: cmake --build build-mac -j 4
-      - run: ctest --test-dir build-mac --output-on-failure
+      - run: |
+          # shellcheck disable=SC2086
+          python3 tools/ci/run_tests.py --build build-mac --system macos $ALLOW
+  app:
+    name: App and disk image
+    if: inputs.app
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: Conqueror
+          persist-credentials: false
+      - uses: ./Conqueror/.github/actions/setup
+        with:
+          cache: "false"
+          rust: "false"
+      - name: Build
+        working-directory: Conqueror
+        run: |
+          cmake -S . -B build-mac -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" -DCONQUEROR_DEV_TOOLS=OFF
+          cmake --build build-mac -j 4
+      - name: Test
+        working-directory: Conqueror
+        run: python3 tools/ci/run_tests.py --build build-mac --system macos
+      # Without the secrets, the app has an ad hoc signature, and macOS shows a warning
+      - name: Certificate
+        env:
+          P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+          APPLE_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+        run: |
+          if [ -z "$P12" ] || [ -z "$IDENTITY" ]; then echo "::notice::No Mac certificate: the app gets an ad hoc signature."; exit 0; fi
+          keychain="$RUNNER_TEMP/sign.keychain-db"; password=$(uuidgen)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf %s "$P12" | base64 --decode > "$RUNNER_TEMP/sign.p12"
+          security import "$RUNNER_TEMP/sign.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/sign.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          security default-keychain -s "$keychain"
+          echo "DEVELOPER_ID_APPLICATION=$IDENTITY" >> "$GITHUB_ENV"
+          if [ -n "$APPLE_ID" ] && [ -n "$TEAM_ID" ] && [ -n "$APPLE_PASSWORD" ]; then
+            xcrun notarytool store-credentials conqueror --apple-id "$APPLE_ID" --team-id "$TEAM_ID" --password "$APPLE_PASSWORD"
+            echo "NOTARY_PROFILE=conqueror" >> "$GITHUB_ENV"
+          fi
+      - name: Disk image
+        working-directory: Conqueror
+        run: |
+          cmake --build build-mac --target mac_dmg
+          version=$(python3 tools/version.py show)
+          built=$(plutil -extract CFBundleShortVersionString raw build-mac/Conqueror.app/Contents/Info.plist)
+          [ "$built" = "$version" ] || { echo "::error::The app has the version $built, expected $version"; exit 1; }
+          mkdir "$GITHUB_WORKSPACE/dist"
+          mv build-mac/Conqueror.dmg "$GITHUB_WORKSPACE/dist/Conqueror-$version-macos.dmg"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-macos
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 5
