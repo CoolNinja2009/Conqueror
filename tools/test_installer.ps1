@@ -44,6 +44,13 @@ function Check([string]$what, [bool]$ok) {
     $script:checks++
     if ($ok) { "OK   $what" } else { $script:failed++; "FAIL $what" }
 }
+# Setup starts the helper of Conqueror, which goes on. Start-Process -Wait waits for it too, so this waits for the one program only.
+function Start-AndWait([string]$file, [string]$arguments) {
+    $p = Start-Process -FilePath $file -ArgumentList $arguments -PassThru
+    $null = $p.Handle          # without it, Windows PowerShell gives no exit code
+    if (-not $p.WaitForExit(300000)) { throw "$file did not end in 5 minutes" }
+    $p
+}
 function Wait-Gone([string]$uninstallerPath) {
     # NSIS's uninstaller copies itself to %TEMP% and returns, so wait for that copy to finish.
     $until = (Get-Date).AddSeconds(30)
@@ -54,7 +61,7 @@ function Wait-Gone([string]$uninstallerPath) {
 
 "Installing $Setup silently into $app"
 # NSIS wants /D last and unquoted, so the arguments go as one string.
-$p = Start-Process -FilePath $Setup -ArgumentList "/S /D=$app" -PassThru -Wait
+$p = Start-AndWait $Setup "/S /D=$app"
 Check 'setup exits 0' ($p.ExitCode -eq 0)
 Check 'Conqueror.exe is installed' (Test-Path -LiteralPath (Join-Path $app 'Conqueror.exe'))
 Check 'ConquerorVLC.exe is installed' (Test-Path -LiteralPath (Join-Path $app 'ConquerorVLC.exe'))
@@ -107,12 +114,12 @@ if (Test-Path -LiteralPath $uninstaller) {
     [IO.File]::WriteAllText($userFile, $contents)
 
     'Updating the test installation silently'
-    $p = Start-Process -FilePath $Setup -ArgumentList "/S /D=$app" -PassThru -Wait
+    $p = Start-AndWait $Setup "/S /D=$app"
     Check 'update exits 0' ($p.ExitCode -eq 0)
     Check 'update preserves user file' ((Test-Path -LiteralPath $userFile) -and [IO.File]::ReadAllText($userFile) -eq $contents)
 
     "Uninstalling $uninstaller silently"
-    $p = Start-Process -FilePath $uninstaller -ArgumentList '/S' -PassThru -Wait
+    $p = Start-AndWait $uninstaller '/S'
     Check 'uninstaller exits 0' ($p.ExitCode -eq 0)
     Wait-Gone $uninstaller
     Check 'app files are gone' (-not (Test-Path -LiteralPath (Join-Path $app 'Conqueror.exe')))
@@ -146,7 +153,7 @@ if ($Older) {
     $uninstallerOlder = Join-Path $appOlder 'Uninstall Conqueror.exe'
 
     "Installing older setup $Older silently into $appOlder"
-    $p = Start-Process -FilePath $Older -ArgumentList "/S /D=$appOlder" -PassThru -Wait
+    $p = Start-AndWait $Older "/S /D=$appOlder"
     Check 'older setup exits 0' ($p.ExitCode -eq 0)
     $olderInventory = @()
     if (Test-Path -LiteralPath $appOlder) {
@@ -160,7 +167,7 @@ if ($Older) {
     [IO.File]::WriteAllText($userFileOlder, $contentsOlder)
 
     "Updating the older installation with $Setup silently"
-    $p = Start-Process -FilePath $Setup -ArgumentList "/S /D=$appOlder" -PassThru -Wait
+    $p = Start-AndWait $Setup "/S /D=$appOlder"
     Check 'newer setup over the older install exits 0' ($p.ExitCode -eq 0)
     if (Test-Path $uninstKey) {
         $entry = Get-ItemProperty $uninstKey
@@ -183,7 +190,7 @@ if ($Older) {
 
     if (Test-Path -LiteralPath $uninstallerOlder) {
         "Uninstalling the upgraded test installation silently"
-        $p = Start-Process -FilePath $uninstallerOlder -ArgumentList '/S' -PassThru -Wait
+        $p = Start-AndWait $uninstallerOlder '/S'
         Check 'uninstall after the upgrade exits 0' ($p.ExitCode -eq 0)
         Wait-Gone $uninstallerOlder
         Check 'after the upgrade, rg.exe is gone' (-not (Test-Path -LiteralPath (Join-Path $appOlder 'rg.exe')))

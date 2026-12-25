@@ -107,8 +107,12 @@ TEST(shared_memory) {
     CHECK(!plat_fm_explorer_marked(L"C:\\Work\\Now"));
 }
 
-/* The option values keep counts ("Asked") and flags ("Decided"). The test puts the values of this user back. */
+#define OWN_KEY L"Software\\Conqueror\\DefaultFM"
+static bool own_value(const wchar_t *name) { return RegGetValueW(HKEY_CURRENT_USER, OWN_KEY, name, RRF_RT_REG_DWORD, NULL, NULL, NULL) == ERROR_SUCCESS; }
+
+/* The option values keep counts ("Asked") and flags ("Decided"). The test puts the values of this user back, and removes what was not there. */
 TEST(option_values) {
+    bool had_key = key_exists(OWN_KEY), had_parent = key_exists(L"Software\\Conqueror"), had_asked = own_value(L"Asked"), had_decided = own_value(L"Decided");
     uint32_t asked = plat_fm_option_value(PLAT_FM_OPT_ASKED), decided = plat_fm_option_value(PLAT_FM_OPT_DECIDED);
     CHECK(plat_fm_set_option_value(PLAT_FM_OPT_ASKED, 2) == PLAT_ERR_SUCCESS);
     CHECK(plat_fm_option_value(PLAT_FM_OPT_ASKED) == 2);
@@ -119,6 +123,11 @@ TEST(option_values) {
     CHECK(!plat_fm_option(PLAT_FM_OPT_DECIDED));
     plat_fm_set_option_value(PLAT_FM_OPT_ASKED, asked);
     plat_fm_set_option_value(PLAT_FM_OPT_DECIDED, decided);
+    if (!had_asked) RegDeleteKeyValueW(HKEY_CURRENT_USER, OWN_KEY, L"Asked");
+    if (!had_decided) RegDeleteKeyValueW(HKEY_CURRENT_USER, OWN_KEY, L"Decided");
+    if (!had_key) RegDeleteKeyW(HKEY_CURRENT_USER, OWN_KEY);
+    if (!had_parent) RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\Conqueror");
+    CHECK(own_value(L"Asked") == had_asked && own_value(L"Decided") == had_decided && key_exists(OWN_KEY) == had_key);
 }
 
 /* The saved copy is gone but our command is still there (an older uninstaller deleted the copy in an update). A new

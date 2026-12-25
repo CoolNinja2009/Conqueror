@@ -18,6 +18,13 @@ if ($DiskWrites) { $need += $writers } else { $never += $writers }
 # These programs have the version data of src/version.rc.in
 $same = $need | Where-Object { $_ -like 'Conqueror*.exe' -and $_ -notlike 'ConquerorDisk*' }
 
+# Setup starts the helper of Conqueror, which goes on. Start-Process -Wait waits for it too, so this waits for the one program only.
+function Start-AndWait([string]$file, [string]$arguments) {
+    $p = Start-Process -FilePath $file -ArgumentList $arguments -PassThru
+    $null = $p.Handle          # without it, Windows PowerShell gives no exit code
+    if (-not $p.WaitForExit(300000)) { throw "$file did not end in 5 minutes" }
+    $p
+}
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Conqueror'
 if (Test-Path $key) { throw 'Conqueror is installed for this account. Use a different account.' }
 $Setup = (Resolve-Path -LiteralPath $Setup).Path
@@ -26,7 +33,7 @@ $got = "$((Get-Item -LiteralPath $Setup).VersionInfo.ProductVersion)".Trim()
 if ($got -ne $Version) { $faults += "The setup program has the version '$got'" }
 
 $app = Join-Path ([IO.Path]::GetTempPath()) "Conqueror-check-$([guid]::NewGuid())"
-$p = Start-Process -FilePath $Setup -ArgumentList "/S /D=$app" -PassThru -Wait
+$p = Start-AndWait $Setup "/S /D=$app"
 if ($p.ExitCode) { throw "Setup ended with $($p.ExitCode)" }
 try {
     $files = @(Get-ChildItem -LiteralPath $app -Recurse -File -Force)
@@ -39,8 +46,8 @@ try {
     $got = (Get-ItemProperty $key).DisplayVersion
     if ($got -ne $Version) { $faults += "Installed apps shows the version '$got'" }
 } finally {
-    # _?= keeps the uninstaller in its folder, so -Wait waits for the end
-    $p = Start-Process -FilePath (Join-Path $app 'Uninstall Conqueror.exe') -ArgumentList "/S _?=$app" -PassThru -Wait
+    # _?= keeps the uninstaller in its folder, so the wait is for the end
+    $p = Start-AndWait (Join-Path $app 'Uninstall Conqueror.exe') "/S _?=$app"
 }
 if ($p.ExitCode) { $faults += "The uninstaller ended with $($p.ExitCode)" }
 if (Test-Path $key) { $faults += 'The uninstaller left its registry key' }

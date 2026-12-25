@@ -697,6 +697,7 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 - `docs/notes/features.md`, `build.md`, `testing.md`: the feature detail, the build options and the test procedures that README.md refers to.
 - `docs/notes/ci.md`: the GitHub workflows, the steps of a release, the version rule, the secrets and the tests that do not run there.
 - `docs/notes/*-wording.md`: the UI words of each area.
+- `docs/notes/release-0.2.0.md`: the checklist of the Windows release: what the owner does, and what is checked.
 - `docs/notes/m23-test-report.md`: the test matrix of Repositories, the Library, the photo columns, document search and Games, with the open points.
 - `docs/notes/`: technical notes (for example `schema.md`, `commands.md`, `transfer-engine.md`, `rules.md`).
 - `docs/agents/`: the instructions for each assistant. `docs/agents/claude-models.md` tells how Claude divides

@@ -9,6 +9,12 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-25, claude, first build, tests and setup program of the release (branch `windows-rest`)
+- Changed: `looks()` in `src/ui_commands.c` (the release build crashed at the start), the Windows test step in `build.yml`, `tools/test_installer.ps1` and
+  `tools/ci/check_setup.ps1` (they waited for the helper that setup starts, without an end), `tests/test_fm.c` (it left two values in the registry).
+- Checked: 92 tests pass, the setup program installs, updates and uninstalls. No disk test and no disk program ran.
+- Open: the owner steps in `docs/notes/release-0.2.0.md`. In a worktree, set `SPLORER_LIBMPV_DIR`, or the setup program has no player.
+
 ## 2026-12-25, claude, price model of the profiler (branch `windows-rest`)
 - Changed: `context/prices.json` has the current prices and `long_prompt` (Claude Haiku 5.5 costs more for a prompt above 100,000 tokens). `context/src/pictures.rs`
   reads the size of an image in a tool result and counts its tokens.
