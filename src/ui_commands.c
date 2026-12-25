@@ -1624,6 +1624,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_FM_ON: case UC_FM_OFF:
         ok = ui_fm_run(id, argc > 0 && strcmp(argv[0], "all") == 0, NULL);
         break;
+#ifdef _WIN32
     case UC_FM_RESTART:
         ok = ui_fm_explorer_restart();
         break;
@@ -1632,6 +1633,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         if ((ok = mode >= 0)) ui_fm_set_keep(mode);
         break;
     }
+#endif
     case UC_EXPLORER: {
         wchar_t f[ADDR_MAX];
         bool here = t && t->kind == LOC_DIR && t->path && wcslen(t->path) < ADDR_MAX;
