@@ -64,6 +64,9 @@ static const char *const ui_choices[] = { "show", "hide", NULL };
 static const char *const label_choices[] = { "red", "orange", "yellow", "green", "blue", "purple", "gray", "none", NULL };
 static const char *const star_choices[] = { "0", "1", "2", "3", "4", "5", NULL };
 static const char *const fm_scopes[] = { "all", NULL };
+#ifdef _WIN32
+static const char *const fm_memory[] = { "off", "ask", "auto", NULL };
+#endif
 static const char *const term_choices[] = { "open", "close", NULL };
 static const char *const library_choices[] = { "films", "series", "music", NULL };
 static const char *const whoami_choices[] = { "scan", NULL };
@@ -810,6 +813,13 @@ static const CmdDef table[] = {
     { UC_FM_OFF, "fm", "off", "Open folders in " W_FM,
       "Opens folders in " W_FM " again, with the settings from before \":fm on\". Use \"all\" for every user.", "",
       IC_FOLDER, 0, { { "scope", CMD_ARG_CHOICE, true, false, fm_scopes } }, 1 },
+#ifdef _WIN32
+    { UC_FM_RESTART, "fm", "restart", "Restart File Explorer", "Restarts the taskbar and the desktop, which gives memory back. Your programs stay open.", "",
+      IC_REFRESH, 0, { { 0 } }, 0 },
+    { UC_FM_MEMORY, "fm", "memory", "Watch the memory of File Explorer",
+      "Restarts File Explorer when it uses too much memory: \"off\", \"ask\" (asks you first) or \"auto\" (while the PC is locked or the display is off).", "",
+      IC_SETTINGS, 0, { { "mode", CMD_ARG_CHOICE, false, false, fm_memory } }, 1 },
+#endif
     { UC_EXPLORER, "explorer", NULL, "Open in " W_FM, "Opens this folder, or the folder you name, in " W_FM ".",
       "", IC_OPEN, 0, { FOLDER_OPT("folder") }, 1 },
     /* Quick look, metadata and the image convert (ui_quick.c) */
@@ -1614,6 +1624,14 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_FM_ON: case UC_FM_OFF:
         ok = ui_fm_run(id, argc > 0 && strcmp(argv[0], "all") == 0, NULL);
         break;
+    case UC_FM_RESTART:
+        ok = ui_fm_explorer_restart();
+        break;
+    case UC_FM_MEMORY: {
+        int mode = argc < 1 ? -1 : !strcmp(argv[0], "off") ? 0 : !strcmp(argv[0], "ask") ? 1 : !strcmp(argv[0], "auto") ? 2 : -1;
+        if ((ok = mode >= 0)) ui_fm_set_keep(mode);
+        break;
+    }
     case UC_EXPLORER: {
         wchar_t f[ADDR_MAX];
         bool here = t && t->kind == LOC_DIR && t->path && wcslen(t->path) < ADDR_MAX;

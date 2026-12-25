@@ -4,6 +4,7 @@
  * fields, history.c, watch.c, tabs.c, player.c, search_roots.c and db for the rest), so there is no Apply. The
  * View menu keeps its quick toggles for panes and hidden items; both change the same setting. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "app.h"
 #include "picker.h"
@@ -27,6 +28,7 @@
 #include "ui_seeds.h"
 #include "ui_profiles.h"
 #include "ui_fm.h"
+#include "explorerkeep.h"
 #include "portable.h"
 #include "ui_theme.h"
 
@@ -614,6 +616,40 @@ static void startup(void) {
             ui_fm_set_option(2, !ui_fm_option(2));
 #endif
     }
+#ifdef _WIN32
+    if (portable_env()) return;
+    heading("File Explorer");
+    CARD() {   /* docs/plans/m26-explorer-relief.md */
+        static const char *const modes[] = { "Off", "Ask me first", "Automatic" };
+        static const char *const drives[] = { "Let Windows decide", "Show a notification", "Open it in Conqueror" };
+        char uses[200], names[4][16];
+        const char *limits[4];
+        int mb = ui_fm_explorer_mb(), limit = 0;
+        if (mb) snprintf(uses, sizeof uses, "The taskbar and the desktop use %d MB now. Automatic restarts them while the PC is locked or the display is off.", mb);
+        else snprintf(uses, sizeof uses, "Automatic restarts the taskbar and the desktop while the PC is locked or the display is off.");
+        int pick = choice("set_xk", "Restart it when it uses too much memory", uses, modes, 3, ui_fm_keep());
+        if (pick >= 0) ui_fm_set_keep(pick);
+        divider();
+        if (ui_fm_keep()) {
+            for (int i = 0; i < 4; i++) {
+                snprintf(names[i], sizeof names[i], "%d MB", keep_limit(i));
+                limits[i] = names[i];
+                if (keep_limit(i) == ui_fm_keep_limit()) limit = i;
+            }
+            pick = choice("set_xl", "Memory limit", "Conqueror looks each 10 minutes.", limits, 4, limit);
+            if (pick >= 0) ui_fm_set_keep_limit(keep_limit(pick));
+            divider();
+        }
+        bare_row(.width = BARE_GROW, .pad = { 10, 12, 10, 12 }, .gap = 12, .align = BARE_CENTER) {
+            row_text("Restart now", "The taskbar is away for a moment. A few old programs don't show their icon next to the clock again.");
+            if (ui_button(BARE_ID("set_xr"), IC_REFRESH, "Restart", !ui_fm_explorer_restarts(), false).clicked) ui_cmd(UC_FM_RESTART, active_tab());
+        }
+        divider();
+        pick = choice("set_xd", "When you connect a drive",
+                      "The last two turn off AutoPlay of Windows, also for phones, cameras and discs.", drives, 3, ui_fm_drives());
+        if (pick >= 0) ui_fm_set_drives(pick);
+    }
+#endif
 }
 
 /* ---- the panel ---------------------------------------------------------------------------------------------- */

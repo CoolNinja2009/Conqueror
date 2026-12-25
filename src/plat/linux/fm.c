@@ -443,6 +443,7 @@ bool plat_fm_run_helper(const PlatChar *args, bool elevated, uint32_t *exit_code
 /* The options are lines "name=number" in one file. */
 static const char *const opt_name[] = { "watch", "tray", "jump", "decided", "asked" };
 uint32_t plat_fm_option_value(PlatFmOpt o) {
+    if (o > PLAT_FM_OPT_ASKED) return 0;             /* the options of File Explorer */
     char f[PATH_MAX], key[32];
     own_file("default-fm", f, sizeof f);
     char *t = load(f), *s = NULL;
@@ -453,11 +454,13 @@ uint32_t plat_fm_option_value(PlatFmOpt o) {
     return v;
 }
 PlatErr plat_fm_set_option_value(PlatFmOpt o, uint32_t v) {
+    if (o > PLAT_FM_OPT_ASKED) return PLAT_ERR_NOT_SUPPORTED;
     char f[PATH_MAX], t[400] = "# Conqueror, default file manager\n";
     for (int i = 0; i < 5; i++) snprintf(t + strlen(t), sizeof t - strlen(t), "%s=%u\n", opt_name[i], i == (int)o ? v : plat_fm_option_value((PlatFmOpt)i));
     own_file("default-fm", f, sizeof f);
     return store(f, t) ? PLAT_ERR_SUCCESS : plat_last_error();
 }
+bool plat_fm_any_option(void) { return plat_fm_option(PLAT_FM_OPT_WATCH) || plat_fm_option(PLAT_FM_OPT_TRAY) || plat_fm_option(PLAT_FM_OPT_JUMP); }
 bool plat_fm_option(PlatFmOpt o) { return plat_fm_option_value(o) != 0; }
 PlatErr plat_fm_set_option(PlatFmOpt o, bool on) { return plat_fm_set_option_value(o, on); }
 

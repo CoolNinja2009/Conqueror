@@ -5,6 +5,9 @@
 #include "portable.h"
 #include "plat/plat_fm.h"
 #include "plat/plat_dialogs.h"
+#include "plat/plat_explorer.h"
+#include "plat/plat_sync.h"
+#include "explorerkeep.h"
 #include "db.h"
 
 #include <stdint.h>
@@ -20,8 +23,7 @@ static const wchar_t *launcher_path(void) {
 }
 
 static bool any_option(void) {
-    return plat_fm_option(PLAT_FM_OPT_WATCH) || plat_fm_option(PLAT_FM_OPT_TRAY) || plat_fm_option(PLAT_FM_OPT_JUMP) ||
-           plat_dialogs_state() != PLAT_DIALOGS_OFF;
+    return plat_fm_any_option() || plat_dialogs_state() != PLAT_DIALOGS_OFF;
 }
 
 /* The helper reads the options again (it starts when it does not run, and stops when no option is on). The Run
@@ -54,6 +56,77 @@ void ui_fm_set_option(int o, bool on) {
     if (plat_fm_set_option((PlatFmOpt)o, on) != PLAT_ERR_SUCCESS) { app_toast("Couldn't save the setting."); return; }
     helper_refresh();
 }
+
+/* ---- File Explorer: its memory, a restart, new drives --------------------------------------------------------- */
+
+#ifdef _WIN32
+static void set_value(PlatFmOpt o, uint32_t v) {
+    if (portable_refuses()) return;
+    if (plat_fm_set_option_value(o, v) != PLAT_ERR_SUCCESS) { app_toast("Couldn't save the setting."); return; }
+    helper_refresh();
+}
+int  ui_fm_keep(void) { uint32_t v = plat_fm_option_value(PLAT_FM_OPT_KEEP); return v < KEEP_MODES ? (int)v : KEEP_OFF; }
+int  ui_fm_keep_limit(void) { return keep_limit_of(plat_fm_option_value(PLAT_FM_OPT_KEEP_LIMIT)); }
+int  ui_fm_drives(void) { uint32_t v = plat_fm_option_value(PLAT_FM_OPT_DRIVES); return v <= PLAT_FM_DRIVES_OPEN ? (int)v : 0; }
+void ui_fm_set_keep(int mode) { set_value(PLAT_FM_OPT_KEEP, (uint32_t)mode); }
+void ui_fm_set_keep_limit(int mb) { set_value(PLAT_FM_OPT_KEEP_LIMIT, (uint32_t)mb); }
+void ui_fm_set_drives(int what) { set_value(PLAT_FM_OPT_DRIVES, (uint32_t)what); }
+
+int ui_fm_explorer_mb(void) {
+    static uint64_t at;
+    static int mb;
+    if (!at || now_ms() - at > 3000) {
+        PlatExplorer e;
+        mb = plat_explorer_read(&e) ? (int)(e.ram / 1048576) : 0;
+        at = now_ms();
+    }
+    return mb;
+}
+
+/* The worker of a restart. done is the last thing that it writes. */
+static struct { PlatThread *thread; PlatAtomic done; KeepWhy why; PlatErr err; int before, after; } xr;
+
+static int explorer_mb(void) { PlatExplorer e; return plat_explorer_read(&e) ? (int)(e.ram / 1048576) : 0; }
+
+static unsigned restart_work(void *arg) {
+    (void)arg;
+    PlatExplorerNow n;
+    xr.why = KEEP_SAFE;
+    xr.err = PLAT_ERR_SUCCESS;
+    if (plat_explorer_now(&n)) xr.why = keep_safe(&(KeepFacts){ .screen_free = n.screen_free, .folder_window = n.folder_window, .copy_window = n.copy_window, .io = n.io }, true);
+    if (xr.why == KEEP_SAFE) {
+        xr.before = explorer_mb();
+        xr.err = plat_explorer_restart(true);
+        if (xr.err == PLAT_ERR_SUCCESS) plat_sleep(3000);        /* it needs a moment before its memory says something */
+        xr.after = explorer_mb();
+    }
+    plat_atomic_set(&xr.done, 1);
+    bare_wake();
+    return 0;
+}
+
+bool ui_fm_explorer_restarts(void) { return xr.thread != NULL; }
+
+bool ui_fm_explorer_restart(void) {
+    if (xr.thread) return true;
+    xr.done = 0;
+    xr.thread = plat_thread_start(restart_work, NULL);
+    if (!xr.thread) { app_toast("Couldn't restart File Explorer."); return false; }
+    app_toast("Restarting File Explorer\xE2\x80\xA6");
+    return true;
+}
+
+static void restart_look(void) {
+    if (!xr.thread || !plat_atomic_get(&xr.done)) return;
+    plat_thread_free(xr.thread);
+    xr.thread = NULL;
+    if (xr.why != KEEP_SAFE) app_toast("%s", keep_why_text(xr.why));
+    else if (xr.err == PLAT_ERR_ACCESS_DENIED) app_toast("Conqueror runs as an administrator, so it can't restart File Explorer.");
+    else if (xr.err != PLAT_ERR_SUCCESS) app_toast("File Explorer didn't restart (error %u). Press Ctrl+Shift+Esc to run explorer.exe.", (unsigned)xr.err);
+    else if (xr.before > xr.after && xr.after) app_toast("Restarted File Explorer. It uses %d MB less memory now.", xr.before - xr.after);
+    else app_toast("Restarted File Explorer.");
+}
+#endif
 
 /* The undo of :fm on and :fm off (this user): the other one. */
 static void undo_run(void *ctx) { ui_fm_run((int)(intptr_t)ctx, false, NULL); }
@@ -274,6 +347,9 @@ bool ui_fm_tick(void) {
     bool front = take_asked();
 #else
     bool front = take_select();
+#ifdef _WIN32
+    restart_look();
+#endif
 #endif
     Tab *t = active_tab();
     if (!t || t->kind != LOC_DIR || !t->path || !t->path[0]) return front;

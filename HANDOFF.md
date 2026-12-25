@@ -9,6 +9,13 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-25, claude, Milestone 26: the memory keeper of File Explorer and new drives (branch `windows-rest`)
+- Changed: `src/explorerkeep.c` (rules), `src/plat/win/explorer.c` (facts and restart), `fm_helper.c` (timer of 10 minutes, notifications, drives),
+  the block File Explorer in Settings > Startup, `:fm restart` and `:fm memory off|ask|auto`. AutoPlay goes off only while a drive setting is on, with an undo.
+- Checked: `test_explorerkeep` passes (GCC). The read of the real process works on this PC. `check_plat` and `check_text` pass.
+- Not run: a real restart of File Explorer (ask the owner first), a notification, a new drive, the uninstall with the settings on.
+- Open: the change reports, and the desktop folder of section 5.4.
+
 ## 2026-12-25, claude, small Windows items and the release switch for disks (branch `windows-rest`)
 - Changed: Tools of the sidebar has a row Disks (on for Power user, `side.disks`). The cards of the copies with a check now take room from the
   transfer details. `ravager.exe` has version data.

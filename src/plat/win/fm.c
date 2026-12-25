@@ -514,7 +514,7 @@ bool plat_fm_autostart(void) {
 /* ---- the options of the background helper ------------------------------------------------------------------- */
 
 /* The setup program (cmake/NSIS.template.in) reads "Decided" too. */
-static const wchar_t *const opt_names[5] = { L"Watch", L"Tray", L"Jump", L"Decided", L"Asked" };
+static const wchar_t *const opt_names[] = { L"Watch", L"Tray", L"Jump", L"Decided", L"Asked", L"Keep", L"KeepLimit", L"KeepAsked", L"KeepDone", L"Drives" };
 
 uint32_t plat_fm_option_value(PlatFmOpt o) {
     DWORD v = 0, size = sizeof v;
@@ -525,6 +525,11 @@ uint32_t plat_fm_option_value(PlatFmOpt o) {
 }
 
 bool plat_fm_option(PlatFmOpt o) { return plat_fm_option_value(o) != 0; }
+bool plat_fm_any_option(void) {
+    static const PlatFmOpt o[] = { PLAT_FM_OPT_WATCH, PLAT_FM_OPT_TRAY, PLAT_FM_OPT_JUMP, PLAT_FM_OPT_KEEP, PLAT_FM_OPT_DRIVES };
+    for (int i = 0; i < 5; i++) if (plat_fm_option(o[i])) return true;
+    return false;
+}
 
 PlatErr plat_fm_set_option_value(PlatFmOpt o, uint32_t value) {
     HKEY h;
@@ -538,45 +543,48 @@ PlatErr plat_fm_set_option_value(PlatFmOpt o, uint32_t value) {
 
 PlatErr plat_fm_set_option(PlatFmOpt o, bool on) { return plat_fm_set_option_value(o, on); }
 
-/* ---- folder windows in a separate process ------------------------------------------------------------------- */
+/* ---- settings of Windows that the helper changes, and their undo ------------------------------------------------------------------- */
 
-#define SEPARATE_SAVED L"SeparateBefore"   /* the earlier value, or SEPARATE_NONE when there was none */
-#define SEPARATE_NONE  0xFFFFFFFFu
+#define NONE_BEFORE 0xFFFFFFFFu            /* the saved copy when there was no value */
 
-PlatErr plat_fm_set_separate(bool on) {
+/* Sets the value name of ...\Explorer\<sub> to 1 (on), or puts the earlier value back. saved: the name of the saved copy. */
+static PlatErr take_value(const wchar_t *sub, const wchar_t *name, const wchar_t *saved_as, bool on) {
     wchar_t adv[300], own[300];
     if (test_root[0]) {
-        swprintf(adv, 300, L"%ls\\Advanced", test_root);
+        swprintf(adv, 300, L"%ls\\%ls", test_root, sub);
         swprintf(own, 300, L"%ls\\DefaultFM", test_root);
     } else {
-        wcscpy_s(adv, 300, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced");
+        swprintf(adv, 300, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\%ls", sub);
         wcscpy_s(own, 300, L"Software\\Conqueror\\DefaultFM");
     }
     DWORD before = 0, size = sizeof before;
-    LSTATUS st = RegGetValueW(HKEY_CURRENT_USER, own, SEPARATE_SAVED, RRF_RT_REG_DWORD, NULL, &before, &size);
+    LSTATUS st = RegGetValueW(HKEY_CURRENT_USER, own, saved_as, RRF_RT_REG_DWORD, NULL, &before, &size);
     if (st != ERROR_SUCCESS && st != ERROR_FILE_NOT_FOUND) return (PlatErr)st;
     bool saved = st == ERROR_SUCCESS;
     if (saved == on) return PLAT_ERR_SUCCESS;
 
     DWORD now = 0;
     size = sizeof now;
-    st = RegGetValueW(HKEY_CURRENT_USER, adv, L"SeparateProcess", RRF_RT_REG_DWORD, NULL, &now, &size);
+    st = RegGetValueW(HKEY_CURRENT_USER, adv, name, RRF_RT_REG_DWORD, NULL, &now, &size);
     if (st != ERROR_SUCCESS && st != ERROR_FILE_NOT_FOUND) return (PlatErr)st;
     bool there = st == ERROR_SUCCESS;
 
     if (on) {   /* the saved copy first: without it there is no undo */
-        before = there ? now : SEPARATE_NONE;
-        st = RegSetKeyValueW(HKEY_CURRENT_USER, own, SEPARATE_SAVED, REG_DWORD, &before, sizeof before);
+        before = there ? now : NONE_BEFORE;
+        st = RegSetKeyValueW(HKEY_CURRENT_USER, own, saved_as, REG_DWORD, &before, sizeof before);
         if (st != ERROR_SUCCESS) return (PlatErr)st;
         DWORD one = 1;
-        st = RegSetKeyValueW(HKEY_CURRENT_USER, adv, L"SeparateProcess", REG_DWORD, &one, sizeof one);
-        if (st != ERROR_SUCCESS) RegDeleteKeyValueW(HKEY_CURRENT_USER, own, SEPARATE_SAVED);
+        st = RegSetKeyValueW(HKEY_CURRENT_USER, adv, name, REG_DWORD, &one, sizeof one);
+        if (st != ERROR_SUCCESS) RegDeleteKeyValueW(HKEY_CURRENT_USER, own, saved_as);
         return (PlatErr)st;
     }
     if (there && now == 1) {   /* another value is a later choice of the user: it stays */
-        st = before == SEPARATE_NONE ? RegDeleteKeyValueW(HKEY_CURRENT_USER, adv, L"SeparateProcess")
-                                     : RegSetKeyValueW(HKEY_CURRENT_USER, adv, L"SeparateProcess", REG_DWORD, &before, sizeof before);
+        st = before == NONE_BEFORE ? RegDeleteKeyValueW(HKEY_CURRENT_USER, adv, name)
+                                     : RegSetKeyValueW(HKEY_CURRENT_USER, adv, name, REG_DWORD, &before, sizeof before);
         if (st != ERROR_SUCCESS) return (PlatErr)st;   /* keep the saved copy: the undo can run again */
     }
-    return (PlatErr)RegDeleteKeyValueW(HKEY_CURRENT_USER, own, SEPARATE_SAVED);
+    return (PlatErr)RegDeleteKeyValueW(HKEY_CURRENT_USER, own, saved_as);
 }
+
+PlatErr plat_fm_set_separate(bool on) { return take_value(L"Advanced", L"SeparateProcess", L"SeparateBefore", on); }
+PlatErr plat_fm_set_autoplay_off(bool on) { return take_value(L"AutoplayHandlers", L"DisableAutoplay", L"AutoplayBefore", on); }

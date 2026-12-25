@@ -91,8 +91,17 @@ typedef enum PlatFmOpt {
     PLAT_FM_OPT_TRAY,    /* the icon in the notification area */
     PLAT_FM_OPT_JUMP,    /* Ctrl+G in an Open or Save dialog goes to the last folder of Conqueror */
     PLAT_FM_OPT_DECIDED, /* the user chose on or off (Settings, :fm or setup), so Conqueror does not ask again */
-    PLAT_FM_OPT_ASKED    /* how many times Conqueror asked at start (a count, not on or off) */
+    PLAT_FM_OPT_ASKED,   /* how many times Conqueror asked at start (a count, not on or off) */
+    /* Windows only (docs/plans/m26-explorer-relief.md): */
+    PLAT_FM_OPT_KEEP,        /* the memory keeper of File Explorer: KeepMode of explorerkeep.h */
+    PLAT_FM_OPT_KEEP_LIMIT,  /* its limit in MB, 0: the default */
+    PLAT_FM_OPT_KEEP_ASKED,  /* the last question and the last automatic restart, in minutes since 1970 */
+    PLAT_FM_OPT_KEEP_DONE,
+    PLAT_FM_OPT_DRIVES       /* a new drive: PlatFmDrives */
 } PlatFmOpt;
+typedef enum PlatFmDrives { PLAT_FM_DRIVES_WINDOWS, PLAT_FM_DRIVES_TELL, PLAT_FM_DRIVES_OPEN } PlatFmDrives;
+/* True when an option needs the background helper. */
+bool plat_fm_any_option(void);
 bool plat_fm_option(PlatFmOpt o);
 PlatErr plat_fm_set_option(PlatFmOpt o, bool on);
 uint32_t plat_fm_option_value(PlatFmOpt o);
@@ -103,6 +112,9 @@ PlatErr plat_fm_set_option_value(PlatFmOpt o, uint32_t v);
  * on: saves the earlier value and turns the option on, one time only, so a later choice of the user stays. off: puts the earlier
  * value back, but only when the option is still on. The helper calls it with the state of PLAT_FM_OPT_WATCH. */
 PlatErr plat_fm_set_separate(bool on);
+/* The same for AutoPlay of Windows: on turns it off while Conqueror tells about new drives. It then also stops for phones, cameras and
+ * discs. The helper calls it with the state of PLAT_FM_OPT_DRIVES. */
+PlatErr plat_fm_set_autoplay_off(bool on);
 
 /* The value "ConquerorOpen" under the per-user Run key, which starts the helper at sign-in. */
 PlatErr plat_fm_set_autostart(bool on);

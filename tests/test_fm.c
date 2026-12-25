@@ -179,6 +179,19 @@ TEST(separate_process) {
     RegDeleteTreeW(HKEY_CURRENT_USER, ROOT);
 }
 
+/* AutoPlay goes off and comes back, with its own saved copy. */
+TEST(autoplay) {
+    DWORD v = 0, size = sizeof v;
+    RegDeleteTreeW(HKEY_CURRENT_USER, ROOT);
+    CHECK(plat_fm_set_autoplay_off(true) == PLAT_ERR_SUCCESS && plat_fm_set_separate(true) == PLAT_ERR_SUCCESS);
+    CHECK(RegGetValueW(HKEY_CURRENT_USER, ROOT L"\\AutoplayHandlers", L"DisableAutoplay", RRF_RT_REG_DWORD, NULL, &v, &size) == ERROR_SUCCESS && v == 1);
+    CHECK(plat_fm_set_autoplay_off(false) == PLAT_ERR_SUCCESS);
+    size = sizeof v;
+    CHECK(RegGetValueW(HKEY_CURRENT_USER, ROOT L"\\AutoplayHandlers", L"DisableAutoplay", RRF_RT_REG_DWORD, NULL, &v, &size) == ERROR_FILE_NOT_FOUND);
+    CHECK(separate_now() == 1);
+    RegDeleteTreeW(HKEY_CURRENT_USER, ROOT);
+}
+
 int main(void) {
     fx_begin(L"fm");
     fx_dir(L"folder");
@@ -190,6 +203,7 @@ int main(void) {
     RUN(shared_memory);
     RUN(option_values);
     RUN(separate_process);
+    RUN(autoplay);
     RUN(lost_saved_copy);
     plat_fm_test_root(NULL);
     fx_end();

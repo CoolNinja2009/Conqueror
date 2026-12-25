@@ -1,6 +1,7 @@
 # Milestone 26: less work and less memory for File Explorer
 
-Status: the separate folder windows of stage 1 are built. The change reports of stage 1 and stages 2 to 4 are open. Windows only.
+Status (2026-12-25): the separate folder windows, the memory keeper (stage 2) and the drives (stage 3a) are built. No real restart was tested, so the keeper
+is off by default. The change reports of stage 1 and the desktop folder (5.4) are open. Windows only.
 
 The owner prefers a full replacement of the Windows shell (section 8), if a test shows much less memory and CPU time.
 
@@ -161,6 +162,7 @@ which program or window is the reason.
    process, because the user asked for it.
 3. Call `RmRestart`. If there is no shell window after 5 seconds, start `%SystemRoot%\explorer.exe` without rights of an
    administrator.
+   A new Explorer never starts next to the old process. If the taskbar is gone and the old process stays, end that process, also in the Automatic mode.
 4. Wait for the shell window for 15 seconds and try step 3 one more time. Then turn the Automatic mode off.
 5. After 10 minutes, compare the memory. If less than 20% came back, set the mode to Ask and write it in the log.
 

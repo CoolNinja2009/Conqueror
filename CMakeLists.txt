@@ -226,6 +226,7 @@ add_library(splorer_core STATIC
     src/remoteview.c
     src/watch.c
     src/recheck.c
+    src/explorerkeep.c
     src/libname.c
     src/libgroup.c
     src/library.c
@@ -634,9 +635,9 @@ add_dependencies(Conqueror ConquerorVLC)
 # ConquerorOpen.exe: the default file manager helper (src/plat/win/apps/fm_helper.c, docs/plans/m14-default-fm.md):
 # the launcher for folder opens, the registry changes and their undo, the Explorer watch, the tray icon and the
 # dialog jump.
-add_executable(ConquerorOpen WIN32 src/plat/win/apps/fm_helper.c src/plat/win/apps/dialog_catch.c src/json.c)
+add_executable(ConquerorOpen WIN32 src/plat/win/apps/fm_helper.c src/plat/win/apps/dialog_catch.c src/json.c src/explorerkeep.c)
 target_compile_options(ConquerorOpen PRIVATE ${SPLORER_WARNINGS})
-target_link_libraries(ConquerorOpen PRIVATE conqueror_plat)
+target_link_libraries(ConquerorOpen PRIVATE conqueror_plat wtsapi32)
 conqueror_version_info(ConquerorOpen "Conqueror folder launcher")
 if(NOT MSVC)
     target_link_options(ConquerorOpen PRIVATE -municode -mwindows)
@@ -691,7 +692,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles sidebar viewrule disks disks_job disks_queue disks_doc disks_read disks_hist disks_release copy_jobs disk_images disk_write disk_found pc_start compress wipe disk_tasks disk_trial netboot shutjobs image_remote clone_trial disk_pools disk_newpc xferstat)
+foreach(name instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles sidebar viewrule disks disks_job disks_queue disks_doc disks_read disks_hist disks_release explorerkeep copy_jobs disk_images disk_write disk_found pc_start compress wipe disk_tasks disk_trial netboot shutjobs image_remote clone_trial disk_pools disk_newpc xferstat)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)

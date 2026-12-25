@@ -6,7 +6,8 @@
  *                                         Settings does (setup runs this; ui_fm.c set_user does the same).
  *     ConquerorOpen.exe --undo user|all   puts the earlier values back (user: also turns off the watch)
  *     ConquerorOpen.exe --background      the background helper: the Explorer watch, the tray icon, the dialog jump, and the
- *                                         Windows dialogs of other apps (dialog_catch.c)
+ *                                         Windows dialogs of other apps (dialog_catch.c), the memory keeper of File
+ *                                         Explorer (explorerkeep.h) and the messages about new drives
  *     ConquerorOpen.exe --quit            stops the background helper
  *     ConquerorOpen.exe --set-dialogs     Conqueror for the Open and Save dialogs of other apps (plat_dialogs.h)
  *     ConquerorOpen.exe --undo-dialogs    gives these dialogs back to Windows
@@ -28,16 +29,23 @@
 #include <ocidl.h>
 #include <servprov.h>
 #include <tlhelp32.h>
+#include <dbt.h>
+#include <wtsapi32.h>
 
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
 #include "../../plat_fm.h"
 #include "../../plat_dialogs.h"
+#include "../../plat_explorer.h"
+#include "../../plat_paths.h"
+#include "../../plat_proc.h"
+#include "../../../explorerkeep.h"
 #include "dialog_catch.h"
 
 /* ---- the log ---------------------------------------------------------------------------------------------- */
@@ -667,6 +675,10 @@ static int launcher(const wchar_t *path) {
 #define TIMER_CONNECT 2   /* the watch looks for the new Explorer after a restart */
 #define WM_BG_JUMP    (WM_APP + 3)
 #define WM_BG_SHELL   (WM_APP + 4)   /* the Explorer process of the taskbar ended */
+#define TIMER_KEEP    3   /* the memory keeper: one check each 10 minutes */
+#define WM_BG_KEEP    (WM_APP + 5)   /* a check ended: wParam KeepMsg, lParam a text that the window frees */
+#define WM_BG_TOAST   (WM_APP + 6)   /* the user did something with a notification */
+#define WM_BG_DRIVE   (WM_APP + 7)   /* a new drive is ready: wParam its letter, lParam its name (the window frees it) */
 #define MAX_SEEN      256
 
 static HWND bg_wnd;
@@ -1028,6 +1040,231 @@ static void tray_menu(void) {
     else if (cmd == 2) DestroyWindow(bg_wnd);
 }
 
+/* ---- a notification -------------------------------------------------------------------------------------------- */
+
+/* It needs an icon in the notification area. The icon is there only while the notification is. */
+static enum { TOAST_NONE, TOAST_RESTART, TOAST_TELL, TOAST_DRIVE } toast_kind;
+static wchar_t toast_drive;
+
+static void toast_end(void) {
+    if (!toast_kind) return;
+    NOTIFYICONDATAW nid = { .cbSize = sizeof nid, .hWnd = bg_wnd, .uID = 2 };
+    Shell_NotifyIconW(NIM_DELETE, &nid);
+    toast_kind = TOAST_NONE;
+}
+
+static void toast(int kind, const wchar_t *title, const wchar_t *body) {
+    toast_end();
+    wchar_t exe[MAX_PATH * 2];
+    conqueror_exe(exe, MAX_PATH * 2);
+    HICON icon = NULL;
+    ExtractIconExW(exe, 0, NULL, &icon, 1);
+    NOTIFYICONDATAW nid = { .cbSize = sizeof nid, .hWnd = bg_wnd, .uID = 2 };
+    nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_INFO;
+    nid.uCallbackMessage = WM_BG_TOAST;
+    nid.hIcon = icon ? icon : LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+    nid.dwInfoFlags = NIIF_USER | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
+    wcscpy_s(nid.szTip, 128, L"Conqueror");
+    wcsncpy_s(nid.szInfoTitle, 64, title, _TRUNCATE);
+    wcsncpy_s(nid.szInfo, 256, body, _TRUNCATE);
+    if (Shell_NotifyIconW(NIM_ADD, &nid)) toast_kind = kind;
+    if (icon) DestroyIcon(icon);
+    logf_("notification %d: %d", kind, toast_kind);
+}
+
+/* ---- the memory keeper of File Explorer (docs/plans/m26-explorer-relief.md, 5.2) --------------------------------- */
+
+typedef enum KeepMsg { KEEP_MSG_ASK, KEEP_MSG_TELL } KeepMsg;
+typedef enum KeepWork { KEEP_WORK_CHECK, KEEP_WORK_AWAY, KEEP_WORK_CLICK } KeepWork;
+static volatile LONG keep_works;          /* one check at a time */
+static volatile LONG pc_locked, display_off;
+static HPOWERNOTIFY display_note;
+static bool keep_on;
+
+static int64_t unix_now(void) {
+    FILETIME f;
+    GetSystemTimeAsFileTime(&f);
+    return (int64_t)(((uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime) / 10000000) - 11644473600LL;
+}
+
+static void keep_post(KeepMsg what, const char *text) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, text, -1, NULL, 0);
+    wchar_t *w = n > 0 ? malloc((size_t)n * sizeof *w) : NULL;
+    if (!w) return;
+    MultiByteToWideChar(CP_UTF8, 0, text, -1, w, n);
+    if (!PostMessageW(bg_wnd, WM_BG_KEEP, (WPARAM)what, (LPARAM)w)) free(w);
+}
+
+/* explorer.csv in the state folder. */
+static bool keep_file(wchar_t *out, int cap) {
+    if (plat_env_get(L"CONQUEROR_STATE_DIR", out, cap)) return wcscat_s(out, (size_t)cap, L"\\explorer.csv") == 0;
+    wchar_t *base = plat_known_folder(PLAT_FOLDER_LOCAL_APPDATA, 0);
+    if (!base) return false;
+    swprintf(out, cap, L"%ls\\" PLAT_APP_FOLDER L"\\explorer.csv", base);
+    free(base);
+    return true;
+}
+
+static char *keep_read(const wchar_t *file) {
+    HANDLE f = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return NULL;
+    LARGE_INTEGER size;
+    DWORD got = 0;
+    char *t = GetFileSizeEx(f, &size) && size.QuadPart < 4 * 1024 * 1024 ? malloc((size_t)size.QuadPart + 1) : NULL;
+    if (t) t[ReadFile(f, t, (DWORD)size.QuadPart, &got, NULL) ? got : 0] = 0;
+    CloseHandle(f);
+    return t;
+}
+
+/* Adds the line, and gives the memory that File Explorer had after its last restart (0: not known). */
+static uint64_t keep_log(const PlatExplorer *e, bool restart) {
+    wchar_t file[MAX_PATH * 2], temp[MAX_PATH * 2 + 8];
+    if (!keep_file(file, MAX_PATH * 2)) return 0;
+    char *old = keep_read(file);
+    KeepSample s = { unix_now(), e->ram, e->bytes, e->threads, e->handles, e->cpu_ms, restart };
+    char *log = keep_log_add(old, &s);
+    uint64_t settled = keep_settled(log);
+    swprintf(temp, MAX_PATH * 2 + 8, L"%ls.new", file);
+    HANDLE f = log ? CreateFileW(temp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL) : INVALID_HANDLE_VALUE;
+    if (f != INVALID_HANDLE_VALUE) {
+        DWORD put = 0, n = (DWORD)strlen(log);
+        bool ok = WriteFile(f, log, n, &put, NULL) && put == n;
+        CloseHandle(f);
+        if (!ok || !MoveFileExW(temp, file, MOVEFILE_REPLACE_EXISTING)) DeleteFileW(temp);
+    }
+    free(log);
+    free(old);
+    return settled;
+}
+
+static uint64_t judge_before;             /* the memory before the last automatic restart, until the check that compares it */
+static int64_t judge_at;
+
+static DWORD WINAPI keep_work(void *ctx) {
+    KeepWork work = (KeepWork)(intptr_t)ctx;
+    KeepMode mode = (KeepMode)plat_fm_option_value(PLAT_FM_OPT_KEEP);
+    int64_t now = unix_now();
+    PlatExplorer e;
+    if (!plat_explorer_read(&e)) { InterlockedExchange(&keep_works, 0); return 0; }
+    uint64_t settled = work == KEEP_WORK_CHECK ? keep_log(&e, false) : 0;
+    if (work == KEEP_WORK_CHECK && judge_before && now - judge_at >= KEEP_CHECK_S) {
+        if (!keep_worth(judge_before, e.ram) && mode == KEEP_AUTO) {
+            plat_fm_set_option_value(PLAT_FM_OPT_KEEP, mode = KEEP_ASK);
+            logf_("keeper: the restart gave too little memory back, so it asks from now on");
+        }
+        judge_before = 0;
+    }
+    uint64_t limit = (uint64_t)keep_limit_of(plat_fm_option_value(PLAT_FM_OPT_KEEP_LIMIT)) * 1024 * 1024;
+    bool wanted = work == KEEP_WORK_CLICK || (e.ram > limit && (mode == KEEP_AUTO || (mode == KEEP_ASK && work == KEEP_WORK_CHECK &&
+                  keep_may_ask(now, (int64_t)plat_fm_option_value(PLAT_FM_OPT_KEEP_ASKED) * 60))));
+    PlatExplorerNow n;
+    if (wanted && plat_explorer_now(&n)) {
+        uint32_t done = plat_fm_option_value(PLAT_FM_OPT_KEEP_DONE);
+        KeepFacts f = { n.screen_free, n.folder_window, n.copy_window, n.io, pc_locked || display_off, e.age, done ? now - (int64_t)done * 60 : -1 };
+        KeepWhy why = keep_safe(&f, work == KEEP_WORK_CLICK || mode == KEEP_ASK);
+        logf_("keeper: work %d, mode %d, %d MB, reason %d", work, mode, (int)(e.ram / 1048576), why);
+        if (work != KEEP_WORK_CLICK && mode == KEEP_ASK) {
+            if (why == KEEP_SAFE) {
+                char q[200];
+                keep_question(q, sizeof q, e.ram, settled && settled < e.ram ? e.ram - settled : 0);
+                plat_fm_set_option_value(PLAT_FM_OPT_KEEP_ASKED, (uint32_t)(now / 60));
+                keep_post(KEEP_MSG_ASK, q);
+            }
+        } else if (why != KEEP_SAFE) {
+            if (work == KEEP_WORK_CLICK) keep_post(KEEP_MSG_TELL, keep_why_text(why));
+        } else {
+            PlatErr err = plat_explorer_restart(work == KEEP_WORK_CLICK);
+            logf_("keeper: restart, error %u", (unsigned)err);
+            if (work != KEEP_WORK_CLICK) plat_fm_set_option_value(PLAT_FM_OPT_KEEP_DONE, (uint32_t)(now / 60));
+            if (err == PLAT_ERR_SUCCESS) {
+                PlatExplorer after;
+                if (plat_explorer_read(&after)) keep_log(&after, true);
+                if (work != KEEP_WORK_CLICK) { judge_before = e.ram; judge_at = unix_now(); }
+            } else if (err == PLAT_ERR_NOT_READY && mode == KEEP_AUTO) plat_fm_set_option_value(PLAT_FM_OPT_KEEP, KEEP_OFF);
+            if (err != PLAT_ERR_SUCCESS && work == KEEP_WORK_CLICK) keep_post(KEEP_MSG_TELL, "File Explorer didn't restart.");
+        }
+    }
+    InterlockedExchange(&keep_works, 0);
+    return 0;
+}
+
+static void keep_start(KeepWork work) {
+    if (InterlockedCompareExchange(&keep_works, 1, 0)) return;
+    HANDLE t = CreateThread(NULL, 0, keep_work, (void *)(intptr_t)work, 0, NULL);
+    if (t) CloseHandle(t);
+    else InterlockedExchange(&keep_works, 0);
+}
+
+/* The timer, and the messages when the user locks the PC or the display goes off. */
+static void keep_set(bool on) {
+    if (on == keep_on) return;
+    keep_on = on;
+    if (on) {
+        SetCoalescableTimer(bg_wnd, TIMER_KEEP, KEEP_CHECK_S * 1000, NULL, 60000);
+        WTSRegisterSessionNotification(bg_wnd, NOTIFY_FOR_THIS_SESSION);
+        display_note = RegisterPowerSettingNotification(bg_wnd, &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+    } else {
+        KillTimer(bg_wnd, TIMER_KEEP);
+        WTSUnRegisterSessionNotification(bg_wnd);
+        if (display_note) UnregisterPowerSettingNotification(display_note);
+        display_note = NULL;
+        pc_locked = display_off = 0;
+        if (toast_kind == TOAST_RESTART) toast_end();
+    }
+}
+
+static void keep_away(bool away) {
+    if (away && plat_fm_option_value(PLAT_FM_OPT_KEEP) == KEEP_AUTO) keep_start(KEEP_WORK_AWAY);
+}
+
+/* ---- new drives (5.3) ------------------------------------------------------------------------------------------ */
+
+static uint32_t opt_drives;
+
+/* Reads the name of the drive. This can wait for a slow drive, so it is on a thread. */
+static DWORD WINAPI drive_work(void *ctx) {
+    wchar_t letter = (wchar_t)(uintptr_t)ctx, root[] = { letter, L':', L'\\', 0 }, name[MAX_PATH + 1] = L"";
+    UINT kind = GetDriveTypeW(root);
+    if (kind != DRIVE_REMOVABLE && kind != DRIVE_FIXED && kind != DRIVE_CDROM) return 0;
+    SetThreadErrorMode(SEM_FAILCRITICALERRORS, NULL);
+    if (!GetVolumeInformationW(root, name, MAX_PATH + 1, NULL, NULL, NULL, NULL, 0)) {
+        DWORD e = GetLastError();
+        if (e == ERROR_NOT_READY || e == ERROR_NO_MEDIA_IN_DRIVE || e == ERROR_PATH_NOT_FOUND) return 0;     /* an empty card reader */
+    }
+    wchar_t *copy = _wcsdup(name);
+    if (copy && !PostMessageW(bg_wnd, WM_BG_DRIVE, letter, (LPARAM)copy)) free(copy);
+    return 0;
+}
+
+static void drive_arrived(const DEV_BROADCAST_HDR *h) {
+    if (!opt_drives || !h || h->dbch_devicetype != DBT_DEVTYP_VOLUME) return;
+    const DEV_BROADCAST_VOLUME *v = (const DEV_BROADCAST_VOLUME *)h;
+    if (v->dbcv_flags & DBTF_NET) return;
+    for (int i = 0; i < 26; i++) {
+        if (!(v->dbcv_unitmask >> i & 1)) continue;
+        HANDLE t = CreateThread(NULL, 0, drive_work, (void *)(uintptr_t)(L'A' + i), 0, NULL);
+        if (t) CloseHandle(t);
+    }
+}
+
+static void drive_open(wchar_t letter) {
+    wchar_t root[] = { letter, L':', L'\\', 0 };
+    if (GetFileAttributesW(root) != INVALID_FILE_ATTRIBUTES) start_conqueror(PLAT_FM_TO_FOLDER, root, NULL);
+}
+
+static void drive_ready(wchar_t letter, wchar_t *name) {
+    logf_("drive %c: is ready", (char)letter);
+    if (opt_drives == PLAT_FM_DRIVES_OPEN) drive_open(letter);
+    else if (opt_drives == PLAT_FM_DRIVES_TELL) {
+        wchar_t title[64];
+        if (name[0]) swprintf(title, 64, L"%.40ls (%lc:) is ready", name, letter);
+        else swprintf(title, 64, L"Drive %lc: is ready", letter);
+        toast(TOAST_DRIVE, title, L"Click to open it in Conqueror.");
+        toast_drive = letter;
+    }
+    free(name);
+}
+
 /* Reads the options again and starts or stops each part. Returns false when nothing is on (the helper stops). */
 static bool refresh(void) {
     opt_watch = plat_fm_option(PLAT_FM_OPT_WATCH);
@@ -1046,11 +1283,15 @@ static bool refresh(void) {
         UnhookWindowsHookEx(jump_hook);
         jump_hook = NULL;
     }
+    opt_drives = plat_fm_option_value(PLAT_FM_OPT_DRIVES);
+    PlatErr play = plat_fm_set_autoplay_off(opt_drives != PLAT_FM_DRIVES_WINDOWS);
+    if (play != PLAT_ERR_SUCCESS) logf_("AutoPlay: error %u", (unsigned)play);
+    keep_set(plat_fm_option(PLAT_FM_OPT_KEEP));
     opt_dialogs = plat_dialogs_state() != PLAT_DIALOGS_OFF;
     if (opt_dialogs) catch_start(self_dir);
     else catch_stop();
-    logf_("options: watch %d, tray %d, jump %d, dialogs %d", opt_watch, opt_tray, opt_jump, opt_dialogs);
-    return opt_watch || opt_tray || opt_jump || opt_dialogs;
+    logf_("options: watch %d, tray %d, jump %d, dialogs %d, keeper %d, drives %u", opt_watch, opt_tray, opt_jump, opt_dialogs, keep_on, (unsigned)opt_drives);
+    return opt_dialogs || plat_fm_any_option();
 }
 
 static LRESULT CALLBACK bg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
@@ -1067,7 +1308,41 @@ static LRESULT CALLBACK bg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == TIMER_WATCH && !scan_windows(false)) KillTimer(h, TIMER_WATCH);
         else if (wp == TIMER_WATCH) SetTimer(h, TIMER_WATCH, 15, NULL);
         else if (wp == TIMER_CONNECT) shell_again();
+        else if (wp == TIMER_KEEP) keep_start(KEEP_WORK_CHECK);
         return 0;
+    case WM_BG_KEEP:
+        toast(wp == KEEP_MSG_ASK ? TOAST_RESTART : TOAST_TELL, L"File Explorer", (const wchar_t *)lp);
+        free((void *)lp);
+        return 0;
+    case WM_BG_DRIVE:
+        drive_ready((wchar_t)wp, (wchar_t *)lp);
+        return 0;
+    case WM_BG_TOAST:
+        if (LOWORD(lp) == NIN_BALLOONUSERCLICK || LOWORD(lp) == WM_LBUTTONUP) {
+            int kind = toast_kind;
+            toast_end();
+            if (kind == TOAST_RESTART) keep_start(KEEP_WORK_CLICK);
+            else if (kind == TOAST_DRIVE) drive_open(toast_drive);
+        } else if (LOWORD(lp) == NIN_BALLOONTIMEOUT) toast_end();
+        return 0;
+    case WM_DEVICECHANGE:
+        if (wp == DBT_DEVICEARRIVAL) drive_arrived((const DEV_BROADCAST_HDR *)lp);
+        return TRUE;
+    case WM_WTSSESSION_CHANGE:
+        if (wp == WTS_SESSION_LOCK || wp == WTS_SESSION_UNLOCK) {
+            InterlockedExchange(&pc_locked, wp == WTS_SESSION_LOCK);
+            keep_away(wp == WTS_SESSION_LOCK);
+        }
+        return 0;
+    case WM_POWERBROADCAST:
+        if (wp == PBT_POWERSETTINGCHANGE && lp) {
+            const POWERBROADCAST_SETTING *s = (const POWERBROADCAST_SETTING *)lp;
+            if (IsEqualGUID(&s->PowerSetting, &GUID_CONSOLE_DISPLAY_STATE)) {
+                InterlockedExchange(&display_off, s->Data[0] == 0);
+                keep_away(s->Data[0] == 0);
+            }
+        }
+        return TRUE;
     case WM_BG_SHELL:
         logf_("Explorer ended");
         shell_unfollow();
@@ -1085,6 +1360,8 @@ static LRESULT CALLBACK bg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         shell_unfollow();
         watch_stop();
         catch_stop();
+        keep_set(false);
+        toast_end();
         tray(false);
         if (jump_hook) { UnhookWindowsHookEx(jump_hook); jump_hook = NULL; }
         PostQuitMessage(0);
@@ -1134,8 +1411,7 @@ static int background(bool quit) {
  * setting, and the Run value starts the helper at sign-in while an option is on. The caller starts the helper. */
 static void user_options(bool on) {
     plat_fm_set_option(PLAT_FM_OPT_WATCH, on);
-    plat_fm_set_autostart(plat_fm_option(PLAT_FM_OPT_WATCH) || plat_fm_option(PLAT_FM_OPT_TRAY) ||
-                          plat_fm_option(PLAT_FM_OPT_JUMP) || plat_dialogs_state() != PLAT_DIALOGS_OFF);
+    plat_fm_set_autostart(plat_fm_any_option() || plat_dialogs_state() != PLAT_DIALOGS_OFF);
 }
 
 static PlatFmScope scope_arg(int argc, wchar_t **argv) {
@@ -1162,8 +1438,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR line, int show) {
     } else if (argc > 1 && _wcsicmp(argv[1], L"--undo") == 0) {
         PlatFmScope scope = scope_arg(argc, argv);
         rc = (int)plat_fm_undo(scope);
+        if (scope == PLAT_FM_USER) {   /* the uninstaller stops the helper, so do it here */
+            plat_fm_set_option(PLAT_FM_OPT_KEEP, false);
+            plat_fm_set_option(PLAT_FM_OPT_DRIVES, false);
+            plat_fm_set_separate(false);
+            plat_fm_set_autoplay_off(false);
+        }
         if (rc == 0 && scope == PLAT_FM_USER) user_options(false);
-        if (scope == PLAT_FM_USER) plat_fm_set_separate(false);   /* the uninstaller stops the helper, so do it here */
         logf_("undo %ls: %d", argc > 2 ? argv[2] : L"user", rc);
     } else if (argc > 1 && _wcsicmp(argv[1], L"--set-dialogs") == 0) {
         rc = (int)plat_dialogs_set();
@@ -1171,8 +1452,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR line, int show) {
         logf_("set dialogs: %d", rc);
     } else if (argc > 1 && _wcsicmp(argv[1], L"--undo-dialogs") == 0) {
         rc = (int)plat_dialogs_undo();
-        if (!plat_fm_option(PLAT_FM_OPT_WATCH) && !plat_fm_option(PLAT_FM_OPT_TRAY) && !plat_fm_option(PLAT_FM_OPT_JUMP))
-            plat_fm_set_autostart(false);
+        if (!plat_fm_any_option()) plat_fm_set_autostart(false);
         logf_("undo dialogs: %d", rc);
     } else if (argc > 1 && _wcsicmp(argv[1], L"--catch-dialogs") == 0) {   /* for the tests: this part only, on this desktop */
         MSG m;

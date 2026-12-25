@@ -124,6 +124,8 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
 - **Default file manager.** An opt-in setting that opens folders in Conqueror in place of Explorer
   (`ConquerorOpen.exe`). It is off in the app until the user sets it, the installer offers it, and one click turns it off. "Show in folder" of other apps
   selects the file in Conqueror.
+- **File Explorer (Windows, Settings > Startup).** Conqueror can restart the taskbar and the desktop when they use too much memory (Off, Ask, Automatic; a limit;
+  only at a safe time), and tells about a new drive in place of AutoPlay. `:fm restart`, `:fm memory off|ask|auto`.
 - **Clean (`:clean [folder]`).** Ravager finds caches, build output and old files. Five levels (Surface, Mid-level, Deep, Extreme, All; keys 1 to 5; a level marks all that it shows),
   search, sort, Group by (category, app, drive, project, level), right-click menus, "Why is it here?" and keys. A dry run and a
   confirmation sheet come first. Items go to the Recycle Bin, with Undo. Rules: `:clean safe`, `:clean auto <level>`.
@@ -520,7 +522,9 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_persona.c` | The "What you are" item of the status line (Liquid: the header trail), its sheet and settings |
 | `tools/persona/` | `spec.py` (titles, groups, words), `dataset.py` (training profiles), `train.py` (training, C headers) |
 | `ui_details.c` | The Details pane (Alt+Shift+P): properties of the selection, in the place of the preview pane |
-| `ui_fm.c` | The default file manager setting (Conqueror side), and the "Show in folder" item that the launcher posts |
+| `explorerkeep.c`, `explorerkeep.h` | The rules of the memory keeper of File Explorer: safe time, limit, the log `explorer.csv` (`tests/test_explorerkeep.c`, `docs/plans/m26-explorer-relief.md`) |
+| `plat/plat_explorer.h`, `plat/win/explorer.c` | The process of the taskbar: its memory, what it does now, a restart. `fm_helper.c` has the timer and the notifications |
+| `ui_fm.c` | The default file manager setting (Conqueror side), the block File Explorer of Settings, and the "Show in folder" item that the launcher posts |
 | `goz.c` | The goz pipe client (see `docs/notes/goz.md`) |
 
 ### Code editor (`ed/` and `ui_coder*.c`)

@@ -82,7 +82,7 @@ typedef enum UiCmd {
     /* tags, labels, the folder filter and smart folders (ui_tags.c) */
     UC_TAG, UC_UNTAG, UC_LABEL, UC_FILTER, UC_FILTER_CLEAR, UC_SMART_SAVE, UC_SMART_OPEN, UC_SMART_REMOVE,
     /* the default file manager (ui_fm.c) */
-    UC_FM_ON, UC_FM_OFF, UC_EXPLORER,
+    UC_FM_ON, UC_FM_OFF, UC_EXPLORER, UC_FM_RESTART, UC_FM_MEMORY,
     /* Quick look, metadata and the image convert (ui_quick.c) */
     UC_QUICK, UC_META, UC_RATE, UC_IMAGE_CONVERT, UC_IMAGE_RESIZE,
     /* the terminal pane and file hashes (ui_term.c, ui_hashes.c) */

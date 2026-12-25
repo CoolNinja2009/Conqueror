@@ -39,4 +39,16 @@ int ui_dialogs_apps(const wchar_t **exe, bool *failed, int max);
 void ui_dialogs_exclude(const wchar_t *exe, bool on);
 void ui_fm_set_option(int o, bool on);
 
+/* File Explorer (docs/plans/m26-explorer-relief.md, Windows). keep: KeepMode of explorerkeep.h. drives: PlatFmDrives. */
+int  ui_fm_keep(void);
+int  ui_fm_keep_limit(void);                 /* in MB */
+int  ui_fm_drives(void);
+void ui_fm_set_keep(int mode);
+void ui_fm_set_keep_limit(int mb);
+void ui_fm_set_drives(int what);
+int  ui_fm_explorer_mb(void);                /* the memory that it uses now, 0: not known */
+/* Looks if it is a safe time and restarts it, on a worker. A toast tells the end. */
+bool ui_fm_explorer_restart(void);
+bool ui_fm_explorer_restarts(void);
+
 #endif

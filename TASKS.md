@@ -1041,7 +1041,10 @@ Owner request, 2026-12-23. The plan is `docs/plans/m26-explorer-relief.md`.
 - [ ] `[claude]` **CPU time on a quiet PC.** Measure Explorer for 10 minutes when no build or test runs.
 - [x] `[claude]` **Test without Explorer.** It saves about 330 MB of RAM, but Settings, Store apps and notifications do not work. See section 8 of the plan.
 - Game mode: the owner does not want it (2026-12-23). Do not build it.
-- [ ] `[claude]` **Change reports, memory keeper, drives.**
+- [x] `[claude]` **Memory keeper and drives.** (2026-12-25: built. Off by default, because no real restart of File Explorer was tested.)
+- [ ] `[claude]` **Live test of the restart.** Ask the owner first. Do the tests of section 7 of the plan. If they pass, make Ask the default when
+  Conqueror is the default file manager.
+- [ ] `[claude]` **Change reports.** Count the shell notices during a copy, a move, a delete and an instant copy (section 5.1).
 
 ### Milestone 27: Seeds
 
@@ -1062,7 +1065,7 @@ Owner request, 2026-12-23. The plan is `docs/plans/m28-ui-upgrade.md`. It needs 
 - [x] `[claude]` **Sidebar groups.** Groups that collapse, move and hide, the group Tools, Settings > Sidebar, tools and width for each profile.
 - [x] `[claude]` **Changed lines.** Marks in the code editor and the preview against the last commit.
 - [x] `[claude]` **High contrast.** The headers have the text colour. Before, they had the colour of disabled text.
-- [ ] `[claude]` **Disks in the group Tools.** The disk manager came into `master` after this branch started, so Tools has no row for `:disks`.
+- [x] `[claude]` **Disks in the group Tools.** (2026-12-25: done.) The disk manager came into `master` after this branch started, so Tools has no row for `:disks`.
 - [x] `[claude]` **Linux packages.** 87 of 87 tests on Linux, 11 packages, and 15 of 15 systems in `tools/linux/test_distros.sh`.
 - [ ] `[claude]` **Packages for a release.** The packages and the setup program of 2026-12-24 are for tests. Make them again with the fix for the build paths (`4d1da13`).
 - [ ] `[claude]` **Checks.** The new headers with a screen reader.
