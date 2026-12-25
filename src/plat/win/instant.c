@@ -52,6 +52,7 @@
 #define FLYING 32                        /* so many requests of programs at a time can wait for each other */
 #define DUES 64
 #define LATE_MS 60                       /* the validation comes in less than 1 ms */
+#define FINISH_STEP (64u << 10)          /* plat_instant_finish reads as a player does */
 #define KEPT_ATTRS (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE)
 
 /* What each placeholder carries, so that a rename or a move inside the root changes nothing. */
@@ -169,6 +170,56 @@ void plat_instant_watch_end(PlatAtomic *quit) { (void)quit; }      /* a stop at 
 bool plat_instant_waits(const PlatChar *path) {
     DWORD a = GetFileAttributesW(path);
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY) && (a & NO_BYTES_ATTRS);
+}
+
+static bool mine(HANDLE h) {
+    BYTE info[sizeof(CF_PLACEHOLDER_BASIC_INFO) + 64];
+    DWORD got = 0;
+    ItemId id;
+    const CF_PLACEHOLDER_BASIC_INFO *b = (const CF_PLACEHOLDER_BASIC_INFO *)info;
+    if (FAILED(CfGetPlaceholderInfo(h, CF_PLACEHOLDER_INFO_BASIC, info, sizeof info, &got)) || b->FileIdentityLength != sizeof id) return false;
+    memcpy(&id, b->FileIdentity, sizeof id);
+    return id.magic == ID_MAGIC;
+}
+
+static void finish_file(const wchar_t *path, PlatAtomic *cancel, char *buf) {
+    HANDLE h = CreateFileW(path, GENERIC_READ, SHARE_ALL, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    if (h == INVALID_HANDLE_VALUE) return;
+    DWORD got = 0;
+    if (mine(h)) while (!plat_atomic_get(cancel) && ReadFile(h, buf, FINISH_STEP, &got, NULL) && got) {}
+    CloseHandle(h);
+}
+
+static void finish_below(const wchar_t *dir, PlatAtomic *cancel, char *buf) {
+    const size_t n = wcslen(dir);
+    wchar_t *path = malloc((n + MAX_PATH + 3) * sizeof *path);
+    if (!path) return;
+    swprintf(path, n + MAX_PATH + 3, L"%ls\\*", dir);
+    WIN32_FIND_DATAW d;
+    HANDLE f = FindFirstFileExW(path, FindExInfoBasic, &d, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
+    if (f != INVALID_HANDLE_VALUE) {
+        do {
+            if (!wcscmp(d.cFileName, L".") || !wcscmp(d.cFileName, L"..")) continue;
+            swprintf(path, n + MAX_PATH + 3, L"%ls\\%ls", dir, d.cFileName);
+            const bool link = (d.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(d.dwReserved0);
+            if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (!link) finish_below(path, cancel, buf); }
+            else if (d.dwFileAttributes & NO_BYTES_ATTRS) finish_file(path, cancel, buf);
+        } while (!plat_atomic_get(cancel) && FindNextFileW(f, &d));
+        FindClose(f);
+    }
+    free(path);
+}
+
+void plat_instant_finish(const PlatChar *path, PlatAtomic *cancel) {
+    const DWORD a = GetFileAttributesW(path);
+    if (a == INVALID_FILE_ATTRIBUTES) return;
+    const bool folder = (a & FILE_ATTRIBUTE_DIRECTORY) != 0;      /* a root can be below it */
+    if (!folder && !(a & NO_BYTES_ATTRS)) return;
+    wchar_t *full = cloud_long_path(path);
+    char *buf = malloc(FINISH_STEP);
+    if (full && buf) { if (folder) finish_below(full, cancel, buf); else finish_file(full, cancel, buf); }
+    free(buf);
+    free(full);
 }
 
 /* ---- the bytes ----------------------------------------------------------------------------------------------------------- */

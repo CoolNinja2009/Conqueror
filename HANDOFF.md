@@ -9,6 +9,13 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-25, claude, a copy from a folder that is still on its way (branch `copy-379`)
+- Changed: `plat_instant_finish` (`plat_instant.h`, `src/plat/win/instant.c`), which `job_worker` in `src/ops.c` calls before the shell copies or moves
+  to a different drive. A new test `conqueror_copies_what_waits` in `tests/test_instant.c`. On `windows-rest`: the link of the Linux build.
+- Checked: the new test fails without the change and passed 4 times with it. `instant`, `seeds`, `seed_sys`, `ops`, `transfer`, `fastcopy` and 11 more tests pass.
+- Open: Explorer and robocopy still get error 379 (item 17 of `docs/notes/instant-files.md`). While Conqueror waits for the bytes, the transfer panel
+  shows no progress for these files, and a stop acts after the current read. No Linux build ran on this PC.
+
 ## 2026-12-25, claude, test plan of the release
 - Changed: `docs/notes/release-test-0.2.0.md` (the full test for the main PC, with two gates: 0.2.0 without disk writes, and a later release with them) and
   `tools/measure_start.ps1` (the start time and its slowest phases). CLAUDE.md has a row for each one.

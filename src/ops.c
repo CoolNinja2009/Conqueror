@@ -11,6 +11,7 @@
 
 #include "plat/plat.h"
 #include "plat/plat_link.h"
+#include "plat/plat_instant.h"
 #include "plat/plat_seed.h"
 #include "plat/plat_fileop.h"
 #include "plat/plat_copy.h"
@@ -530,12 +531,24 @@ static void tally(OpsJob *j) {
     }
 }
 
+/* A move to a different volume copies the bytes. */
+static bool other_volume(const JobItem *it) {
+    wchar_t from[1024], to[1024];
+    return !plat_volume_root(it->path, from, countof(from)) || !plat_volume_root(it->dir, to, countof(to)) || _wcsicmp(from, to) != 0;
+}
+
 static unsigned job_worker(void *arg) {
     OpsJob *j = arg;
     OpsResult *r = &j->result;
     if (j->kind != JOB_DELETE)
         for (int i = 0; i < j->count; i++) precheck(j, &j->items[i]);
     if (j->kind == JOB_COPY && !only_shell()) fast_copy(j);
+
+    /* The shell cannot copy a file whose bytes are still on their way (instant files). */
+    if (j->kind != JOB_DELETE)
+        for (int i = 0; i < j->count && !plat_atomic_get(&j->cancel); i++)
+            if (j->items[i].state == OPS_ITEM_PENDING && (j->kind == JOB_COPY || other_volume(&j->items[i])))
+                plat_instant_finish(j->items[i].path, &j->cancel);
 
     /* Only the items still pending go to the shell. It ends at an item whose name was taken in the meantime, so the items after
      * that one get a new run. */

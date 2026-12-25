@@ -118,7 +118,17 @@ Windows Search, backup programs or a restart of Windows during a copy.
     error 379 when a file is only partly on the disk, with and without `VALIDATION_REQUIRED`. The policy `FULL` has no such
     error, because each read waits for the complete file. So a copy without a large video or sound file (64 MB) uses `FULL`.
     A copy with one stays `PROGRESSIVE`, so that the video plays at once. In such a folder, a copy by another program can
-    still fail until the files are complete.
+    still fail until the files are complete. The fault is in each file of the folder, also in a small one.
+    A copy by Conqueror does not fail (2026-12-25): `plat_instant_finish` reads each such file to its end first, because an
+    ordinary read waits for its bytes. `ops.c` calls it before the engine of the shell starts.
+17. **Attempts to correct item 16 in the callbacks (2026-12-25, not in the program).** `CopyFile` reads 1 MB and 64 KB at a time and
+    has three reads open. These attempts made the fault rare, but not away:
+    - The first block of the file comes last, in one transfer. The next read then still failed when Windows asked for a
+      validation of each 4 KB of it.
+    - One `ACK_DATA` for all bytes that are on the disk. This made the 4,400 questions of a test 190. But an answer for a range with a hole
+      gives error 380 to the program, and three answers at the same time still gave error 379 sometimes.
+    - No refusal of the request for a complete video. A refusal gives error 389 to each program that reads the file.
+    Each request of a program needs its own answer, also when its bytes are there already. Without one, the program waited 50 seconds.
 
 ## Order of work
 

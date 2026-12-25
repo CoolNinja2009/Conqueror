@@ -95,6 +95,11 @@ void plat_instant_close(PlatInstant *p);
 /* Whether the item at a path still waits for its bytes. It reads no bytes. */
 bool plat_instant_waits(const PlatChar *path);
 
+/* Waits until all files of an item (a file, or a folder with all that is in it) have their bytes, or until *cancel is set. It reads
+ * them to their end, so that they come first. For a copy by the system: CopyFile of Windows can fail with error 379 at a file that
+ * is there in part. Files of other cloud programs stay as they are. An item that cannot be read is no error here: the copy tells. */
+void plat_instant_finish(const PlatChar *path, PlatAtomic *cancel);
+
 /* Whether a folder is in a root that a helper serves now, where the attributes of the items do not tell it (Linux). A helper
  * must not read its sources from there: it could wait for itself. */
 bool plat_instant_covers(const PlatChar *dir);

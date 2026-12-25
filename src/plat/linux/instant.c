@@ -1415,6 +1415,7 @@ static bool answers(const PlatChar *path, const char *name) {
     return yes;
 }
 bool plat_instant_waits(const PlatChar *path) { return answers(path, ATTR_WAITS); }
+void plat_instant_finish(const PlatChar *path, PlatAtomic *cancel) { (void)path; (void)cancel; }   /* each read waits for its bytes */
 bool plat_instant_covers(const PlatChar *dir) { return answers(dir, ATTR_MOUNT); }
 
 bool plat_instant_no_file(const PlatChar *path) {

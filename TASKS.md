@@ -941,8 +941,8 @@ Owner request, 2026-12-22: a copy whose files are ready to use at once, on Windo
 - [x] `[claude]` **Merge with the Linux version.** The branch `linux-port` has the commits.
 - [ ] `[claude]` **Checks with real devices.** A restart of the PC during a copy, a camera card, a phone, a server, a full or lost
   target drive on Windows, Windows Search and a backup program during a copy.
-- [ ] `[claude]` **Copy from a folder with a large video.** `CopyFile` fails with error 379 until the files are complete
-  (item 16 of `docs/notes/instant-files.md`).
+- [x] `[claude]` **Copy from a folder with a large video.** Conqueror reads the files to their end before the copy. Explorer and robocopy can
+  still fail with error 379 until the files are complete (items 16 and 17 of `docs/notes/instant-files.md`).
 - [ ] `[claude]` **Extract at once.** The files of a ZIP are in the folder before they are extracted (same engine, new `read`).
 - [x] `[claude]` **Seeds.** Files that Conqueror makes again from their source when a program opens them: see milestone 27.
 

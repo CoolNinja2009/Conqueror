@@ -1,6 +1,7 @@
 /* Instant files (src/instant.c, plat/plat_instant.h): the jobs run with the real backend of the system in a disposable
  * folder. A second process (this program with --read) reads the files as other programs do. */
 #include "instant.h"
+#include "ops.h"
 #include "plat/plat_file.h"
 #include "plat/plat_instant.h"
 #include "plat/plat_proc.h"
@@ -512,6 +513,59 @@ TEST(two_programs_read_one_video) {
     CHECK(made(L"out\\card\\a.mp4", 21, VIDEO) && made(L"out\\card\\b.mp4", 22, VIDEO) && made(L"out\\card\\c.mp4", 23, VIDEO));
 }
 
+#ifdef _WIN32
+/* Conqueror itself copies files that are still on their way, in its own process (--job) and with its own engine. CopyFile alone
+ * fails with error 379 in a folder with a large video. */
+static bool conqueror_copies(const wchar_t *rel, const wchar_t *to) {
+    wchar_t p[MAX_PATH * 2], q[MAX_PATH * 2], cmd[MAX_PATH * 6];
+    fx_path(p, rel);
+    fx_path(q, to);
+    int n = 0;
+    win_arg_append(cmd, countof(cmd), &n, self);
+    win_arg_append(cmd, countof(cmd), &n, L"--job");
+    win_arg_append(cmd, countof(cmd), &n, p);
+    win_arg_append(cmd, countof(cmd), &n, q);
+    PlatProcSpec s = { .exe = self, .cmdline = cmd, .flags = PLAT_PROC_NO_WINDOW };
+    return ok_at_end(plat_proc_start(&s));
+}
+static int job(const wchar_t *path, const wchar_t *dir) {
+    OpsJob *j = ops_transfer(&path, &dir, NULL, 1, false, OPS_KEEP_BOTH, NULL, NULL);
+    OpsResult r = { 0 };
+    while (j && !ops_finished(j, &r)) plat_sleep(5);
+    if (j) ops_free(j);
+    return j && r.done == 1 && !r.failed && !r.missing && !r.aborted ? 0 : 1;
+}
+
+TEST(conqueror_copies_what_waits) {
+    enum { FILES = 8, SIZE = 4 * 1024 * 1024 + 5 };
+    wchar_t rel[96];
+    Serve s;
+    fx_dir(L"src"); fx_dir(L"src\\card"); fx_dir(L"src\\card\\in"); fx_dir(L"one"); fx_dir(L"more");
+    for (int i = 0; i < FILES; i++) {
+        swprintf(rel, 96, L"src\\card\\in\\n%02d.%ls", i, i % 2 ? L"mkv" : L"bin");
+        make(rel, 41 + i, SIZE);
+    }
+    uint64_t id = videos(&s, 30 * KB);
+    CHECK(waits(L"out\\card\\in\\n07.mkv"));
+    CHECK(conqueror_copies(L"out\\card\\in\\n07.mkv", L"one"));                         /* a small file next to a video */
+    CHECK(made(L"one\\n07.mkv", 48, SIZE));
+    CHECK(waits(L"out\\card\\b.mp4"));
+    CHECK(other_steps(L"out\\card\\b.mp4", 22, 0, 3 * KB * KB + 100, 32 * KB));           /* a program played its start */
+    CHECK(conqueror_copies(L"out\\card\\b.mp4", L"one"));
+    CHECK(made(L"one\\b.mp4", 22, VIDEO));
+    CHECK(waits(L"out\\card\\c.mp4"));
+    CHECK(conqueror_copies(L"out\\card", L"more"));                                       /* the complete folder */
+    CHECK(made(L"more\\card\\a.mp4", 21, VIDEO) && made(L"more\\card\\b.mp4", 22, VIDEO) && made(L"more\\card\\c.mp4", 23, VIDEO));
+    for (int i = 0; i < FILES; i++) {
+        swprintf(rel, 96, L"more\\card\\in\\n%02d.%ls", i, i % 2 ? L"mkv" : L"bin");
+        CHECK(made(rel, 41 + i, SIZE));
+    }
+    CHECK(ended_as(id, INSTANT_DONE));
+    serve_end(&s, false);
+    CHECK(made(L"out\\card\\b.mp4", 22, VIDEO) && made(L"out\\card\\c.mp4", 23, VIDEO));
+}
+#endif
+
 /* The helper ends, continues and stops while programs read the videos. An answer to Windows at the same time as the end of the
  * connection stopped the cloud files of the computer until a restart. */
 TEST(the_helper_ends_while_programs_read) {
@@ -647,6 +701,7 @@ int main(int argc, char **argv) {
         int n;
         wchar_t **a = plat_args(&n);
 #ifdef _WIN32
+        if (!wcscmp(a[1], L"--job")) return job(a[2], a[3]);
         if (!wcscmp(a[1], L"--copy")) {
             const bool done = CopyFileW(a[2], a[3], 0) != 0;
             if (!done) printf("  CopyFileW: error %u\n", plat_last_error());
@@ -690,6 +745,8 @@ int main(int argc, char **argv) {
                                          a_program_copies_a_file_that_waits,
 #ifndef _WIN32
                                          the_linux_cases,
+#else
+                                         conqueror_copies_what_waits,
 #endif
     };
     static const char *const names[] = { "finds_the_items", "folder_is_ready_at_once", "loose_files_leave_the_others_alone",
@@ -697,7 +754,13 @@ int main(int argc, char **argv) {
                                          "changes_of_the_source_and_the_target", "the_source_gets_a_new_name", "a_program_keeps_a_file_open",
                                          "the_setup_can_end_it", "a_player_reads_in_small_steps", "a_player_does_not_wait_for_the_copy",
                                          "two_programs_read_one_video", "the_helper_ends_while_programs_read",
-                                         "a_program_copies_a_file_that_waits", "the_linux_cases" };
+                                         "a_program_copies_a_file_that_waits",
+#ifndef _WIN32
+                                         "the_linux_cases",
+#else
+                                         "conqueror_copies_what_waits",
+#endif
+    };
     for (int i = 0; i < countof(all); i++) {
         if (argc == 2 && strcmp(argv[1], names[i])) continue;
         broken = false;
