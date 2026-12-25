@@ -45,7 +45,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           cargo build --release --locked --manifest-path Conqueror/disk/Cargo.toml --bin ConquerorDisk
-          cargo test --no-run --release --locked --features devtools --manifest-path Conqueror/disk/Cargo.toml
+          # Only a check: to link the 54 test programs with full optimization took more than 35 minutes on Windows
+          cargo check --tests --release --locked --features devtools --manifest-path Conqueror/disk/Cargo.toml
       # For information: nobody has made the crates free of warnings yet
       - name: Clippy
         if: ${{ !cancelled() && runner.os == 'Linux' }}
