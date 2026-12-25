@@ -79,6 +79,8 @@ pub struct ToolRes {
     pub changed: Vec<String>,
     pub bytes: u64,
     pub images: u32,
+    /// Width and height of the images whose data is in the trace.
+    pub image_sizes: Vec<(u32, u32)>,
     pub is_error: bool,
     pub hash: u64,
     /// The estimated tokens (set by the calibration).
@@ -610,6 +612,7 @@ impl Reader {
         let id = b.get("tool_use_id").and_then(Value::as_str).unwrap_or("").to_string();
         let mut bytes = 0u64;
         let mut images = 0u32;
+        let mut image_sizes = Vec::new();
         let mut hash = FNV_SEED;
         match b.get("content") {
             Some(Value::String(s)) => {
@@ -626,7 +629,10 @@ impl Reader {
                                 hash = fnv64(hash, b"\x1f");
                             }
                         }
-                        Some("image") => images += 1,
+                        Some("image") => {
+                            images += 1;
+                            image_sizes.extend(p.pointer("/source/data").and_then(Value::as_str).and_then(crate::pictures::size_of_base64));
+                        }
                         _ => {}
                     }
                 }
@@ -677,6 +683,7 @@ impl Reader {
             changed,
             bytes,
             images,
+            image_sizes,
             is_error,
             hash,
             tokens: 0,

@@ -125,7 +125,7 @@ pub fn analyze(mut ds: Dataset, prices: &PriceTable, opts: &Options) -> Report {
         let mut calls = 0u64;
         for it in &th.items {
             let Item::Call(c) = it else { continue };
-            let cost = prices.cost(&c.model, &c.billed);
+            let cost = prices.cost(&c.model, c.top.context(), &c.billed);
             if cost.is_none() {
                 no_price.insert(c.model.clone());
             }

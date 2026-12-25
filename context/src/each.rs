@@ -36,7 +36,7 @@ pub fn row(name: &str, ds: &Dataset, prices: &PriceTable) -> Row {
             match it {
                 Item::Call(c) => {
                     r.calls += 1;
-                    r.cost += prices.cost(&c.model, &c.billed).map_or(0.0, |x| x.total());
+                    r.cost += prices.cost(&c.model, c.top.context(), &c.billed).map_or(0.0, |x| x.total());
                 }
                 Item::Result(x) => {
                     all_tok += x.tokens;

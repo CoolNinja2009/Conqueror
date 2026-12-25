@@ -591,6 +591,7 @@ The design is `docs/plans/m19-context-engine.md`. The prior art is `docs/notes/c
 | `context/src/carry.rs` | Cost by source: first cost, carry in later calls, check against the measured cache reads |
 | `context/src/detect.rs` | The detectors (duplicate and overlapping reads, cache rewrites, large results and others) |
 | `context/src/prices.rs`, `context/prices.json` | The dated list-price table and the cost of a call |
+| `context/src/pictures.rs` | The size of an image in a tool result, and its tokens |
 | `context/src/util.rs` | Hash, percentiles, time parse, path redaction |
 | `context/tests/profiler.rs` | Tests with traces that the test code makes |
 

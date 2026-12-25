@@ -814,7 +814,7 @@ reduction. A run that costs API money needs the approval of the owner first.
   5.3% of the estimated cost, the batch of read-only calls 0.8% at most. Results in section 7.3 of the design.)
 - [x] `[claude]` **Decision.** (2026-12-21: section 7.4 of the design. The profiler stays. Range retrieval, the
   index, the AI summaries, the context pages and the compaction policy are closed and not built.)
-- [ ] `[claude]` **Fix the profiler price model.** Add the higher price for long prompts, and a token estimate for image parts.
+- [x] `[claude]` **Fix the profiler price model.** (2026-12-25: done. `long_prompt` in `context/prices.json`, and `context/src/pictures.rs` for images.)
 - [ ] `[claude]` **Profiler in Conqueror (optional).** A `:context` command that runs `ConquerorContext profile` on a
   folder and shows the cost by source. Do this only on an owner request.
 - [x] `[deepseek]` (claude) **Profiler tests.** More trace cases for `context/`: broken lines, unknown record types, a

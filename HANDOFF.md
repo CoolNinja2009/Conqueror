@@ -9,6 +9,12 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-25, claude, price model of the profiler (branch `windows-rest`)
+- Changed: `context/prices.json` has the current prices and `long_prompt` (Claude Haiku 5.5 costs more for a prompt above 100,000 tokens). `context/src/pictures.rs`
+  reads the size of an image in a tool result and counts its tokens.
+- Checked: `cargo test` in `context/` passes.
+- Open: a call with more than one API iteration uses the context size of its top level to select the price.
+
 ## 2026-12-25, claude, Milestone 26: the memory keeper of File Explorer and new drives (branch `windows-rest`)
 - Changed: `src/explorerkeep.c` (rules), `src/plat/win/explorer.c` (facts and restart), `fm_helper.c` (timer of 10 minutes, notifications, drives),
   the block File Explorer in Settings > Startup, `:fm restart` and `:fm memory off|ask|auto`. AutoPlay goes off only while a drive setting is on, with an undo.

@@ -1,11 +1,14 @@
 {
-  "as_of": "2026-11-03",
+  "as_of": "2026-12-25",
   "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-  "note": "List prices in US dollars per million tokens. A prompt above 100K tokens has a higher price. This table does not model that price.",
+  "note": "List prices in US dollars per million tokens. long_prompt: the prices of a call whose prompt (with cache reads and writes) has more tokens than above_tokens.",
   "models": {
     "claude-fable-5-2": { "input_per_million": 8.0, "output_per_million": 40.0, "cache_write_5m_multiplier": 1.25, "cache_write_1h_multiplier": 2.0, "cache_read_multiplier": 0.025 },
+    "claude-opus-5-6": { "input_per_million": 4.0, "output_per_million": 20.0, "cache_write_5m_multiplier": 1.25, "cache_write_1h_multiplier": 2.0, "cache_read_multiplier": 0.05 },
     "claude-opus-5-5": { "input_per_million": 4.0, "output_per_million": 20.0, "cache_write_5m_multiplier": 1.25, "cache_write_1h_multiplier": 2.0, "cache_read_multiplier": 0.05 },
+    "claude-sonnet-5-6": { "input_per_million": 2.0, "output_per_million": 10.0, "cache_write_5m_multiplier": 1.25, "cache_write_1h_multiplier": 2.0, "cache_read_multiplier": 0.05 },
     "claude-sonnet-5-5": { "input_per_million": 2.0, "output_per_million": 10.0, "cache_write_5m_multiplier": 1.25, "cache_write_1h_multiplier": 2.0, "cache_read_multiplier": 0.05 },
-    "claude-haiku-5-5": { "input_per_million": 0.10, "output_per_million": 0.50, "cache_write_5m_multiplier": 1.25, "cache_write_1h_multiplier": 2.0, "cache_read_multiplier": 0.1 }
+    "claude-haiku-5-5": { "input_per_million": 0.10, "output_per_million": 0.50, "cache_write_5m_multiplier": 1.25, "cache_write_1h_multiplier": 2.0, "cache_read_multiplier": 0.1,
+      "long_prompt": { "above_tokens": 100000, "input_per_million": 0.50, "output_per_million": 2.50 } }
   }
 }

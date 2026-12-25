@@ -718,7 +718,7 @@ fn report_has_the_schema_and_the_classes() {
     assert_eq!(r.json["carry"]["sources"]["class"], "estimated");
     assert_eq!(r.json["detectors"].as_array().unwrap().len(), 10);
     assert!(r.text.lines().count() <= 80);
-    assert_eq!(r.json["price_table"]["as_of"], "2026-11-03");
+    assert_eq!(r.json["price_table"]["as_of"], "2026-12-25");
 }
 
 #[test]

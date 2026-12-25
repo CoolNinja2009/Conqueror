@@ -103,9 +103,9 @@ pub fn run(ds: &Dataset, prices: &PriceTable) -> Carry {
                     had_call = true;
                     let ctx = call.top.context();
                     measured += call.top.cr;
-                    let rp = prices.read_price(&call.model);
+                    let rp = prices.read_price(&call.model, call.top.context());
                     let (wp, op) = prices.write_out_price(&call.model, &call.top);
-                    let ic = prices.cost(&call.model, &Tok { output: 0, ..call.top }).map_or(0.0, |c| c.total());
+                    let ic = prices.cost(&call.model, call.top.context(), &Tok { output: 0, ..call.top }).map_or(0.0, |c| c.total());
                     if let Some(prev) = seg.calls.last() {
                         let k = seg.calls.len() - 1;
                         seg.intro.push((k, "assistant_output", "assistant_output".to_string(), prev.out));

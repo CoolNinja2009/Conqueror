@@ -7,6 +7,7 @@ pub mod calib;
 pub mod carry;
 pub mod detect;
 pub mod each;
+pub mod pictures;
 pub mod prefix;
 pub mod prices;
 pub mod reader;

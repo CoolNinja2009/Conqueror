@@ -197,7 +197,10 @@ pub fn assign_tokens(ds: &mut Dataset, cal: &Calibration) {
         for it in &mut th.items {
             match it {
                 Item::Call(c) => model = Some(c.model.clone()),
-                Item::Result(r) => r.tokens = cal.tokens(model.as_deref(), r.bytes),
+                Item::Result(r) => {
+                    let pictures: u64 = r.image_sizes.iter().map(|s| crate::pictures::tokens(model.as_deref(), *s)).sum();
+                    r.tokens = cal.tokens(model.as_deref(), r.bytes) + pictures;
+                }
                 _ => {}
             }
         }

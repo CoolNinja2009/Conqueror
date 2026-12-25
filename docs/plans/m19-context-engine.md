@@ -312,7 +312,7 @@ Limits of these results:
 - H7: the estimate of one item can be wrong by more than 100%. Use the token estimates for sums, not for one result.
 - H8: the check is partly circular. The prefix and the output are measured from the same context sizes.
   The check is strong for the total, and weaker for the split between the tool sources.
-- The price table has no higher price for long prompts. The table is from 2026-11-03.
+- When these reports ran, the price table had no higher price for long prompts, and images had no tokens. Both are there since 2026-12-25.
 - Image parts (1,042 in Read results) have no token estimate. They are in "Other input".
 - The error flag was set on 421 results. No input was sent again unchanged after an error (`retry_loop` is 0).
 - 276 large Read results (12% of the reads) hold 57% of the Read tokens.

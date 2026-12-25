@@ -49,7 +49,7 @@ pub fn run(ds: &Dataset, prices: &PriceTable) -> RoundTrip {
         for it in &th.items {
             match it {
                 Item::Call(c) => {
-                    let rp = prices.read_price(&c.model);
+                    let rp = prices.read_price(&c.model, c.top.context());
                     r.calls += 1;
                     r.multi_tool_calls += u64::from(c.tools.len() >= 2);
                     let p = r.patterns.entry(pattern(c)).or_insert((0, 0.0));

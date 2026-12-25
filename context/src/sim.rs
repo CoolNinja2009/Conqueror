@@ -66,8 +66,8 @@ fn calls_of(ds: &Dataset, prices: &PriceTable) -> Vec<Vec<SimCall>> {
                 Item::Compact => after_compact = true,
                 Item::Call(c) => {
                     let (wp, op) = prices.write_out_price(&c.model, &c.top);
-                    let ic = prices.cost(&c.model, &Tok { output: 0, ..c.top }).map_or(0.0, |x| x.total());
-                    v.push(SimCall { ctx: c.top.context(), out: c.top.output, read_price: prices.read_price(&c.model), write_price: wp, out_price: op, segment_start: after_compact, input_cost: ic });
+                    let ic = prices.cost(&c.model, c.top.context(), &Tok { output: 0, ..c.top }).map_or(0.0, |x| x.total());
+                    v.push(SimCall { ctx: c.top.context(), out: c.top.output, read_price: prices.read_price(&c.model, c.top.context()), write_price: wp, out_price: op, segment_start: after_compact, input_cost: ic });
                     after_compact = false;
                 }
                 _ => {}
@@ -161,7 +161,7 @@ pub fn run(ds: &Dataset, prices: &PriceTable) -> Sim {
         .threads
         .iter()
         .flat_map(|t| t.items.iter())
-        .filter_map(|i| if let Item::Call(c) = i { prices.cost(&c.model, &c.billed) } else { None })
+        .filter_map(|i| if let Item::Call(c) = i { prices.cost(&c.model, c.top.context(), &c.billed) } else { None })
         .map(|c| c.total())
         .sum();
     let rows = LIMITS
