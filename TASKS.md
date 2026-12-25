@@ -841,8 +841,8 @@ material. This milestone changes text and package contents only. Part B needs Pa
   the resource from `src/version.rc.in`, with no new crate. The values are those of the C programs.)
 - [x] `[claude]` **Part C, rest: version data for `ravager.exe`.** (2026-12-25: done. `tools/version_syso` writes the
   resource from `src/version.rc.in`, and `cmake/ravager_build.cmake` builds a copy of the source. `..\Ravager` does not change.)
-- [ ] `[owner]` **License of `ConquerorRemote`.** `remote/Cargo.toml` says MIT and 0.1.0. The version data says
-  AGPL-3.0-or-later and 0.2.0, as for the other programs. Decide the value of the `license` field.
+- [x] `[owner]` **License of `ConquerorRemote`.** (2026-12-25: the owner decided AGPL-3.0-or-later. The `license` field of `remote/`, `disk/`
+  and `context/` has this value now. The version field of these crates stays 0.1.0, because they are not published.)
 - [x] `[claude]` **Part D: contents of the production build.** (2026-12-22: done. `CONQUEROR_DEV_TOOLS`, the
   `export-ignore` lines and the commit rule in AGENTS.md.)
 - [x] `[claude]` **Part D, rest.** `CONQUEROR_TEST_SNAPSHOTS` in `src/recover.c` can show false versions in a

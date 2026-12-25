@@ -39,7 +39,11 @@ elseif(GO_EXECUTABLE AND EXISTS "${SPLORER_RAVAGER_DIR}/go.mod")
          "${SPLORER_RAVAGER_DIR}/internal/rank/model/*")
     set(target ravager)
     set(description "Conqueror cleaner")
+    # Ravager is under the MIT license, not the license of Conqueror. The other programs need the old value again.
+    set(conqueror_copyright "${CONQUEROR_COPYRIGHT}")
+    set(CONQUEROR_COPYRIGHT "Copyright (C) 2026 CoolN. Licensed under the MIT license.")
     configure_file("${CMAKE_SOURCE_DIR}/src/version.rc.in" "${CMAKE_BINARY_DIR}/version/ravager.rc" @ONLY)
+    set(CONQUEROR_COPYRIGHT "${conqueror_copyright}")
     # copy (not copy_if_different) and touch: the output must be newer than its inputs after each run, also when
     # the bytes did not change, or the build runs Go each time.
     add_custom_command(
