@@ -200,14 +200,14 @@ struct Found {
     parts: Vec<(u16, u64, u64)>,
 }
 
-fn sequence(dev: &dyn Dev, at: u64, len: u64) -> Option<Found> {
+fn sequence(dev: &dyn Dev, sector: u64, at: u64, len: u64) -> Option<Found> {
     let mut logical: Option<(u32, Vec<u8>)> = None;
     let mut parts: Vec<(u16, u64, u64)> = Vec::new();
-    for i in 0..(len / SECTOR).min(1024) {
-        let b = read_bytes(dev, at.checked_add(i)?.checked_mul(SECTOR)?, SECTOR as usize).ok()?;
+    for i in 0..(len / sector).min(1024) {
+        let b = read_bytes(dev, at.checked_add(i)?.checked_mul(sector)?, sector as usize).ok()?;
         match tag(&b) {
             Some(5) => {
-                let p = (u16le(&b, 22), u64::from(u32le(&b, 188)) * SECTOR, u64::from(u32le(&b, 192)) * SECTOR);
+                let p = (u16le(&b, 22), u64::from(u32le(&b, 188)) * sector, u64::from(u32le(&b, 192)) * sector);
                 parts.retain(|o| o.0 != p.0);
                 parts.push(p);
             }
@@ -220,15 +220,19 @@ fn sequence(dev: &dyn Dev, at: u64, len: u64) -> Option<Found> {
 }
 
 fn volume(dev: &dyn Dev) -> Result<(Volume<'_>, Vec<u8>), Fail> {
-    let last = dev.size() / SECTOR;
+    // a disc has sectors of 2048 bytes. On a stick or a hard disk, UDF uses the sectors of the device
+    let places = [2048, 512, 4096, 1024].into_iter().flat_map(|sector| {
+        let last = dev.size() / sector;
+        [256, last.saturating_sub(1), last.saturating_sub(257)].map(|at| (sector, at))
+    });
     let mut found = None;
-    for at in [256, last.saturating_sub(1), last.saturating_sub(257)] {
-        let Ok(b) = read_bytes(dev, at.saturating_mul(SECTOR), SECTOR as usize) else { continue };
+    for (sector, at) in places {
+        let Ok(b) = read_bytes(dev, at.saturating_mul(sector), sector as usize) else { continue };
         if tag(&b) != Some(2) {
             continue;
         }
         // the main sequence of descriptors, then its copy
-        found = [16, 24].into_iter().find_map(|o| sequence(dev, u64::from(u32le(&b, o + 4)), u64::from(u32le(&b, o))));
+        found = [16, 24].into_iter().find_map(|o| sequence(dev, sector, u64::from(u32le(&b, o + 4)), u64::from(u32le(&b, o))));
         if found.is_some() {
             break;
         }

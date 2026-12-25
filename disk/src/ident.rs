@@ -167,11 +167,14 @@ pub fn identify(dev: &dyn Dev) -> Result<Found, Fail> {
     if let Some(f) = mdraid(dev, &head) {
         return Ok(f);
     }
-    if let Some(f) = at_start(&head) {
+    if let Some(f) = at_start(&head).filter(|f| !f.kind.starts_with("ext") || !crate::fs::nilfs2::looks_like(dev)) {
         return Ok(f);
     }
     if zfs(&head) {
         return Ok(found("zfs", "ZFS pool member"));
+    }
+    if let Some((kind, text)) = crate::fs::recognise(dev) {
+        return Ok(found(kind, text));
     }
     // samples from the start, the middle and near the end
     let third = dev.size() / 2 / 4096 * 4096;

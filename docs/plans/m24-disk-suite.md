@@ -278,6 +278,7 @@ All features of this group read the damaged disk and write to a different disk. 
 | 201 | LUKS: create, unlock, and change of the password | L | 9 |
 | 202 | Read of ext4, btrfs and XFS on Windows | W | 9 |
 | 203 | Read of APFS and HFS+ | W L | 9 |
+| 203a | Read of 19 more file systems (`docs/notes/file-systems.md`) | W L | After 1.0.0 |
 | 204 | Storage Spaces: create, extend, and exchange of a disk | W | 9 |
 | 205 | mdadm RAID: create, state, and exchange of a disk | L | 9 |
 | 206 | LVM: volumes, new sizes and snapshots | L | 9 |

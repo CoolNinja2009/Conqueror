@@ -85,7 +85,11 @@ fn same_range(a: &Side, b: &Side, offset: u64, length: u64) -> Result<bool, Fail
 /// Compares the content of two files with the same size.
 fn same_content(job: &Job, a: &Side, x: &Entry, b: &Side, y: &Entry) -> Result<bool, Fail> {
     let direct = |e: &Entry| !e.resident && !e.compressed && !e.encrypted;
-    if x.extents == y.extents && x.valid == y.valid && (direct(x) && direct(y) || !x.resident && !y.resident && x.unit == y.unit) {
+    // only NTFS has all of a compressed file in its extents. In the other file systems, the form of the pieces is in another place
+    let stored = |e: &Entry| !e.resident && (e.encrypted || e.compressed && a.name == "ntfs" && b.name == "ntfs");
+    // a file without extents can have its content in another place too (a shared block of file ends)
+    let known = !x.extents.is_empty() || x.size == 0;
+    if known && x.extents == y.extents && x.valid == y.valid && (direct(x) && direct(y) || stored(x) && stored(y) && x.unit == y.unit) {
         for e in x.extents.iter().filter(|e| !e.unwritten) {
             job.alive()?;
             if let Some(o) = e.offset {

@@ -1089,3 +1089,12 @@ Owner request, 2026-12-24. The plan is `docs/plans/m29-fast-copy.md`, with the m
 - [x] `[claude]` **The detailed transfer view.** A click on the transfer panel shows the time left, a graph of the speed, the figures and the files.
 - [x] `[claude]` **Measurements and documents.** The limits are in the plan.
 - [ ] `[claude]` Remove a USB stick during a copy, and read the report. It needs a person at the PC.
+
+### More file systems
+
+Owner request, 2026-12-25. After 1.0.0. The table is `docs/notes/file-systems.md`, on the branch `file-system-support`.
+
+- [x] `[claude]` **Readers.** 19 more file systems, read-only, with tests.
+- [ ] `[claude]` **Real volumes.** Make volumes with files with the real programs of each file system, and compare each file.
+- [ ] `[claude]` **Merge.** Not before 2026-12-27. Together with the read-only drives in tabs, then all disk tests on the main PC.
+- [ ] `[claude]` **Inner tables.** The disklabel of BSD and the slices of Solaris in a partition.

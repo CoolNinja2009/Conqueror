@@ -10,15 +10,32 @@ use crate::job::Fail;
 mod tree;
 
 pub mod apfs;
+pub mod bcachefs;
 pub mod btrfs;
 mod decmpfs;
+pub mod disc;
+pub mod erofs;
 pub mod exfat;
 pub mod ext4;
+pub mod f2fs;
 pub mod fat;
+pub mod hfs;
 pub mod hfsplus;
+pub mod hpfs;
+pub mod jffs2;
+pub mod jfs;
 pub mod lzo;
+pub mod minix;
+pub mod nilfs2;
 pub mod ntfs;
+pub mod reiser4;
+pub mod reiserfs;
+pub mod squashfs;
+pub mod ubifs;
+pub mod ufs;
 pub mod xfs;
+pub mod yaffs2;
+pub mod zfs;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -34,6 +51,25 @@ pub enum Kind {
     Btrfs,
     Hfsplus,
     Apfs,
+    Hfs,
+    F2fs,
+    Nilfs2,
+    Erofs,
+    Squashfs,
+    Jfs,
+    Reiserfs,
+    Reiser4,
+    Ufs1,
+    Ufs2,
+    Zfs,
+    Bcachefs,
+    Hpfs,
+    Minix,
+    Iso9660,
+    Udf,
+    Jffs2,
+    Ubifs,
+    Yaffs2,
 }
 impl Kind {
     pub fn name(self) -> &'static str {
@@ -50,13 +86,32 @@ impl Kind {
             Kind::Btrfs => "btrfs",
             Kind::Hfsplus => "hfs+",
             Kind::Apfs => "apfs",
+            Kind::Hfs => "hfs",
+            Kind::F2fs => "f2fs",
+            Kind::Nilfs2 => "nilfs2",
+            Kind::Erofs => "erofs",
+            Kind::Squashfs => "squashfs",
+            Kind::Jfs => "jfs",
+            Kind::Reiserfs => "reiserfs",
+            Kind::Reiser4 => "reiser4",
+            Kind::Ufs1 => "ufs1",
+            Kind::Ufs2 => "ufs2",
+            Kind::Zfs => "zfs",
+            Kind::Bcachefs => "bcachefs",
+            Kind::Hpfs => "hpfs",
+            Kind::Minix => "minix",
+            Kind::Iso9660 => "iso9660",
+            Kind::Udf => "udf",
+            Kind::Jffs2 => "jffs2",
+            Kind::Ubifs => "ubifs",
+            Kind::Yaffs2 => "yaffs2",
         }
     }
 
     /// A reader that only lists and copies files. No volume of a real tool checked its map of used space, so no
     /// write, clone or search for lost files relies on it.
     pub fn list_only(self) -> bool {
-        matches!(self, Kind::Xfs | Kind::Btrfs | Kind::Hfsplus | Kind::Apfs)
+        !matches!(self, Kind::Ntfs | Kind::Fat12 | Kind::Fat16 | Kind::Fat32 | Kind::Exfat | Kind::Ext2 | Kind::Ext3 | Kind::Ext4)
     }
 }
 
@@ -194,6 +249,56 @@ pub trait FileSystem: Send + Sync {
     }
 }
 
+type Opener = fn(Arc<dyn Dev>) -> Result<Box<dyn FileSystem>, Fail>;
+/// A reader that only lists and copies files: its name for the program, its name for the user, its check and its start.
+struct More {
+    kind: &'static str,
+    text: &'static str,
+    looks_like: fn(&dyn Dev) -> bool,
+    open: Opener,
+}
+/// In the order of the checks: the strong signatures come first.
+const MORE: &[More] = &[
+    More { kind: "f2fs", text: "F2FS", looks_like: f2fs::looks_like, open: f2fs::open },
+    More { kind: "nilfs2", text: "NILFS2", looks_like: nilfs2::looks_like, open: nilfs2::open },
+    More { kind: "hfs", text: "HFS", looks_like: hfs::looks_like, open: hfs::open },
+    More { kind: "erofs", text: "EROFS", looks_like: erofs::looks_like, open: erofs::open },
+    More { kind: "jfs", text: "JFS", looks_like: jfs::looks_like, open: jfs::open },
+    More { kind: "reiserfs", text: "ReiserFS", looks_like: reiserfs::looks_like, open: reiserfs::open },
+    More { kind: "reiser4", text: "Reiser4", looks_like: reiser4::looks_like, open: reiser4::open },
+    More { kind: "ufs", text: "UFS", looks_like: ufs::looks_like, open: ufs::open },
+    More { kind: "bcachefs", text: "bcachefs", looks_like: bcachefs::looks_like, open: bcachefs::open },
+    More { kind: "zfs", text: "ZFS", looks_like: zfs::looks_like, open: zfs::open },
+    More { kind: "squashfs", text: "SquashFS", looks_like: squashfs::looks_like, open: squashfs::open },
+    More { kind: "disc", text: "Disc (ISO 9660 or UDF)", looks_like: disc::looks_like, open: disc::open },
+    More { kind: "ubifs", text: "UBIFS", looks_like: ubifs::looks_like, open: ubifs::open },
+    More { kind: "jffs2", text: "JFFS2", looks_like: jffs2::looks_like, open: jffs2::open },
+    More { kind: "yaffs2", text: "YAFFS2", looks_like: yaffs2::looks_like, open: yaffs2::open },
+    More { kind: "minix", text: "Minix", looks_like: minix::looks_like, open: minix::open },
+];
+
+/// The name of a file system that one of the newer readers knows by its signature: (for the program, for the user).
+pub fn recognise(dev: &dyn Dev) -> Option<(&'static str, &'static str)> {
+    if hpfs::looks_like(dev) {
+        return Some(("hpfs", "HPFS"));
+    }
+    MORE.iter().find(|m| (m.looks_like)(dev)).map(|m| (m.kind, m.text))
+}
+
+/// Why no reader can open the device.
+fn unknown(dev: &dyn Dev) -> Fail {
+    let text = match crate::ident::identify(dev).map(|f| f.kind) {
+        Ok("refs") => "Conqueror cannot read ReFS. Windows opens it on the editions that support it.",
+        Ok("luks" | "bitlocker") => "This drive is encrypted. Unlock it first.",
+        Ok("lvm") => "This partition is a part of a volume group (LVM). Conqueror cannot read its volumes here.",
+        Ok("mdraid") => "This partition is a part of a Linux RAID. Conqueror cannot read it here.",
+        Ok("swap") => "This is a swap area. It has no files.",
+        Ok("empty") => "This partition is empty. It has no file system.",
+        _ => "Conqueror cannot read this file system.",
+    };
+    Fail::unsupported(text)
+}
+
 /// Opens the file system of a partition.
 pub fn open(dev: Arc<dyn Dev>) -> Result<Box<dyn FileSystem>, Fail> {
     let head = read_bytes(&*dev, 0, dev.size().min(2048) as usize)?;
@@ -205,7 +310,8 @@ pub fn open(dev: Arc<dyn Dev>) -> Result<Box<dyn FileSystem>, Fail> {
             return Ok(Box::new(exfat::Exfat::open(dev)?));
         }
     }
-    if head.len() >= 2048 && u16le(&head, 1024 + 56) == 0xEF53 {
+    // NILFS2 has a number of its checkpoint in the place of the ext signature, and its superblock has a checksum
+    if head.len() >= 2048 && u16le(&head, 1024 + 56) == 0xEF53 && !nilfs2::looks_like(&*dev) {
         return Ok(Box::new(ext4::Ext::open(dev)?));
     }
     if head.starts_with(b"XFSB") {
@@ -218,14 +324,24 @@ pub fn open(dev: Arc<dyn Dev>) -> Result<Box<dyn FileSystem>, Fail> {
     if matches!(head.get(1024..1028), Some(b"H+\x00\x04" | b"HX\x00\x05")) {
         return Ok(Box::new(hfsplus::HfsPlus::open(dev)?));
     }
-    if head.len() >= 512 && fat::looks_like(&head) {
+    // the start sector of HPFS has the form of FAT, with its own name in it
+    let fat = head.len() >= 512 && fat::looks_like(&head);
+    if (!fat || head.get(54..62) == Some(b"HPFS    ")) && hpfs::looks_like(&*dev) {
+        return hpfs::open(dev);
+    }
+    if fat {
         return Ok(Box::new(fat::Fat::open(dev)?));
     }
     // last: a new FAT does not remove an old btrfs superblock
     if btrfs::looks_like(&*dev)? {
         return Ok(Box::new(btrfs::Btrfs::open(dev)?));
     }
-    Err(Fail::unsupported("Conqueror cannot read this file system."))
+    // an encryption, a volume group or a RAID now has the bytes: the signature behind it is of an old file system
+    let taken = crate::ident::identify(&*dev).is_ok_and(|f| matches!(f.kind, "luks" | "bitlocker" | "lvm" | "mdraid" | "swap"));
+    match MORE.iter().find(|m| !taken && (m.looks_like)(&*dev)) {
+        Some(m) => (m.open)(dev),
+        None => Err(unknown(&*dev)),
+    }
 }
 
 pub(crate) fn damaged(what: &str) -> Fail {

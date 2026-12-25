@@ -9,6 +9,17 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-25, claude, readers for 19 more file systems (branch `file-system-support`)
+- Owner: not in 1.0.0, and no merge before 2026-12-27.
+- Changed: new read-only readers in `disk/src/fs/` for HFS, F2FS, NILFS2, EROFS, SquashFS, JFS, ReiserFS, Reiser4, UFS1, UFS2, ZFS, Bcachefs, HPFS, Minix, ISO 9660, UDF, JFFS2, UBIFS
+  and YAFFS2, with a builder and tests for each one. `fs/mod.rs` finds them (table `MORE`) and gives a reason when no reader fits. `ident.rs` knows their names.
+  `image/diff.rs` now reads the content of compressed files that are not on NTFS. `image/udf.rs` also finds UDF with sectors of 512, 1024 and 4096 bytes.
+  `docs/notes/file-systems.md` has the support table, the limits and the proof for each one.
+- Checked: the reader tests `fs_*` in a Release build (not `fs_real`), and 34 small images of real programs with `fs_tools.rs`. The crate compiles with `write` and `devtools` without warnings.
+- Not run: the other disk tests, the app, and any real disk. The test `media` ran before the last changes, not after them.
+- Open: test files of real volumes. Nearly all real images are empty, so only our own builders prove the content. The read-only tabs are on the branch `readonly-drives` (`c78eae7`, not pushed):
+  merge both, then run all disk tests on the main PC. The inner tables of BSD and Solaris have no reader.
+
 ## 2026-12-25, claude, test plan of the release
 - Changed: `docs/notes/release-test-0.2.0.md` (the full test for the main PC, with two gates: 0.2.0 without disk writes, and a later release with them) and
   `tools/measure_start.ps1` (the start time and its slowest phases). CLAUDE.md has a row for each one.

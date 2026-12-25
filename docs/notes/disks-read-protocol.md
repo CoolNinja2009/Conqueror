@@ -45,7 +45,7 @@ is `null`, and it is never 0 in its place.
 | `op` | Rights | `args` | `row` | `done` |
 |---|---|---|---|---|
 | `facts` | no, more with rights | | | `firmware`, `rpm` (0: no moving parts), `link`: {`now`, `max`, `slow`}, `trim`, `native_size` (with the hidden area), `dco_size`, `hpa`, `bridge` |
-| `identify` | yes | | `part`, `start`, `kind`, `text` (what the first sectors of each partition are: `luks`, `bitlocker`, `lvm`, `mdraid`, `zfs`, `random` ...) | `count` |
+| `identify` | yes | | `part`, `start`, `kind`, `text` (what the first sectors of each partition are: `luks`, `bitlocker`, `lvm`, `mdraid`, `zfs`, `random` ..., and the names of the file systems in `MORE` of `disk/src/fs/mod.rs`) | `count` |
 | `table` | yes | | `area` ("mbr", "gpt", "gpt_copy"), `name`, `value`, `offset`, `length`; or `area` "entry" with `n`, `type`, `type_name`, `guid`, `first`, `last`, `flags`, `name` | `style`, `main` ("ok", "bad", "none"), `copy` (the same), `differences` (a list of texts), and with `args` {`save`: true} `saved`: a text with the saved table of `disks-write-protocol.md` |
 | `boot` | yes | (needs `part`) | `area` ("boot"), `name`, `value`, `offset`, `length` | `fs`, `main`, `copy` ("same", "different", "bad", "none") |
 | `sectors` | yes | `offset`, `length` (whole sectors, at most 16 KiB) | | `offset`, `hex` |
@@ -73,12 +73,12 @@ is `null`, and it is never 0 in its place.
   `drive` ("windows", "fixed", "removable"), `tpm`, `password` and `keys` (`id`, and `key` only after "key" and "prepare"). "prepare" makes a recovery key and encrypts nothing. "encrypt" needs the `id` of
   this key, so no drive is encrypted before the user got the key. It gives `changed` when the drive has another recovery key, a password or a TPM key already. "resume" gives `check` when only a TPM opens the drive. No secret goes into a log or into the text of an error. The codes of its errors: `password`, `weak`, `locked`, `denied`, `in_use`, `check`.
 - `fs_list` and `fs_extract` are `image_list` and `image_extract` of `disks-image-protocol.md` for a partition of a disk. They only read the disk.
-  They read NTFS, FAT, exFAT, ext2, ext3, ext4, XFS, btrfs, HFS+ and APFS. `fs_extract` refuses a target folder on the source disk.
+  They read the file systems of `file-systems.md`. `fs_extract` refuses a target folder on the source disk.
   Names follow the rules of `image_extract`: a name that Windows does not permit is skipped with a row.
   `fs_list` reads the file system again for the first page of the root (`from` 0). Other requests use that read. `fs_extract` reads it each time.
-  `note` is a sentence about what the list can miss (a journal with changes, an encrypted volume, damage of XFS, Btrfs, HFS+ or APFS). `image_list` has it too.
-  `fs` is "xfs", "btrfs", "hfs+" or "apfs" for the readers that only list and copy. No clone, image or search for lost files leaves out data
-  because of them, and `map` gives `unsupported` for XFS, btrfs and APFS. Limits: btrfs on one device (single or DUP) without the log tree; XFS without
+  `note` is a sentence about what the list can miss (a journal with changes, an encrypted volume, damage). `image_list` has it too.
+  `fs` is the name of `Kind::name` in `disk/src/fs/mod.rs`. All but NTFS, FAT, exFAT and ext only list and copy. No clone, image or search for lost files leaves out data
+  because of them, and `map` gives `unsupported` for them, but not for HFS+. The error of `fs_list` is a sentence for the user when no reader can open the drive. Limits: btrfs on one device (single or DUP) without the log tree; XFS without
   its log and without realtime files; HFS+ without a journal replay; APFS without encrypted volumes, sealed volumes, snapshots and Fusion. LZVN and
   LZFSE files give `unsupported`.
 - `start_entries` has no `disk`. It reads the variables of the firmware (Windows: `Boot0000` to `Boot00FF` and each number that `BootOrder`,
