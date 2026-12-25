@@ -366,6 +366,29 @@ static int chips(const char *id, const char *label, const char *const *names, in
     return hit;
 }
 
+/* A read-only drive (rodrives.h), a folder in it, or the items of its list: only what works there. */
+static void drive_menu(Tab *t) {
+    bool items = C.kind == CTX_ITEMS;
+    int n = path_count, cmd = 0;
+    bool dir = n == 1 && (items ? any_dir : C.path_dir);
+    if (row("cx_open", IC_OPEN, n > 1 ? "Open all" : "Open", "Enter", true)) {
+        close_menu();
+        if (items) ui_cmd(UC_OPEN, t);
+        else ui_cmd_on(UC_OPEN, t, (const wchar_t *const *)paths, 1);
+        return;
+    }
+    if (dir && row("cx_tab", IC_ADD, "Open in new tab", "", true)) cmd = UC_TAB_NEW;
+    if (dir && pins_find(paths[0]) < 0 && row("cx_pin", IC_PIN, "Pin to sidebar", "", true)) cmd = UC_PIN_ADD;
+    if (dir && pins_find(paths[0]) >= 0 && row("cx_unpin", IC_UNPIN, "Unpin from sidebar", "", true)) cmd = UC_PIN_REMOVE;
+    if (items) {
+        sep();
+        if (row("cx_copy", IC_COPY, "Copy", "Ctrl+C", ui_xfer_can_copy(t))) { close_menu(); ui_cmd(UC_COPY, t); return; }
+        if (row("cx_copy_to", IC_COPY, "Copy to folder\xE2\x80\xA6", "", true)) cmd = UC_COPY_TO;
+    }
+    if (row("cx_path", IC_LINK, n > 1 ? "Copy as paths" : "Copy as path", items ? "Ctrl+Shift+C" : "", true)) cmd = UC_COPY_PATH;
+    if (cmd) { close_menu(); ui_cmd_on(cmd, t, (const wchar_t *const *)paths, n); }
+}
+
 /* An archive's folder: its entries can be opened and extracted; nothing else is a file on disk. */
 static void archive_menu(Tab *t) {
     bool items = C.kind == CTX_ITEMS;
@@ -624,6 +647,7 @@ static void items_menu(Tab *t) {
         return;
     }
     if (t && t->arc && C.kind == CTX_ITEMS) { archive_menu(t); return; }
+    if (path_count && rpath_is_drive(paths[0])) { drive_menu(t); return; }
     int n = path_count;
     const FsEntry *e = first_selected(t);
     bool dir_view = t && t->kind == LOC_DIR;
@@ -1034,6 +1058,7 @@ static void space_menu(Tab *t) {
     if (row("cx_new", IC_ADD, "New folder", "Ctrl+Shift+N", ui_ops_can_new(t))) { close_menu(); ui_cmd(UC_NEW_FOLDER, t); return; }
     if (row("cx_new_txt", IC_DOC, "New text document", "", ui_ops_can_new(t))) { close_menu(); ui_ops_new_text_file(t); return; }
     if (row("cx_paste", IC_PASTE, "Paste", "Ctrl+V", ui_xfer_can_paste(t))) { close_menu(); ui_cmd(UC_PASTE, t); return; }
+    bool drive = rpath_is_drive(t->path);        /* read-only: no rows for programs that need a path of the system */
     if (!t->remote && clip_has_files() && row("cx_paste_lnk", IC_LINK, "Paste " W_SHORTCUT, "", t->path != NULL)) {
         close_menu();
         ui_cmd(UC_SHORTCUT_PASTE, t);
@@ -1043,7 +1068,7 @@ static void space_menu(Tab *t) {
     if (row("cx_all", IC_CHECK, "Select all", "Ctrl+A", tab_count(t) > 0)) { close_menu(); ui_cmd(UC_SELECT_ALL, t); return; }
     if (row("cx_refresh", IC_REFRESH, "Refresh", "F5", true)) { close_menu(); ui_cmd(UC_REFRESH, t); return; }
     sep();
-    if (row("cx_term", IC_CMD, "Open in Terminal", "", t->path != NULL)) { close_menu(); ui_cmd(UC_TERMINAL, t); return; }
+    if (!drive && row("cx_term", IC_CMD, "Open in Terminal", "", t->path != NULL)) { close_menu(); ui_cmd(UC_TERMINAL, t); return; }
     if (!t->remote && row("cx_clean_here", 0xEA99 /* Broom */, "Find space to clean here", "", t->path != NULL)) {
         const wchar_t *one[] = { t->path };   /* the Clean screen for this folder (ui_clean.c) */
         close_menu();
@@ -1056,7 +1081,7 @@ static void space_menu(Tab *t) {
         ui_cmd_on(UC_STORAGE_OF, t, one, 1);
         return;
     }
-    if (row("cx_code_here", IC_OPEN, "Open with Code", "", t->path != NULL)) {
+    if (!drive && row("cx_code_here", IC_OPEN, "Open with Code", "", t->path != NULL)) {
         const wchar_t *one[] = { t->path };
         close_menu();
         ui_cmd_on(UC_CODE, t, one, 1);
@@ -1069,7 +1094,7 @@ static void space_menu(Tab *t) {
     }
     if (t->path) {
         bool indexed = search_root_contains(t->path);
-        if (row("cx_global", IC_SEARCH, indexed ? "Remove from global search" : "Include in global search", "", true)) {
+        if (!drive && row("cx_global", IC_SEARCH, indexed ? "Remove from global search" : "Include in global search", "", true)) {
             close_menu();
             ui_cmd(indexed ? UC_SEARCH_EXCLUDE : UC_SEARCH_INCLUDE, t);
             return;
@@ -1082,7 +1107,7 @@ static void space_menu(Tab *t) {
             return;
         }
     }
-    if (t->path && row("cx_icon_here", IC_COLOR, "Change icon\xE2\x80\xA6", "", true)) {
+    if (t->path && !drive && row("cx_icon_here", IC_COLOR, "Change icon\xE2\x80\xA6", "", true)) {
         const wchar_t *one[] = { t->path };
         close_menu();
         ui_cmd_on(UC_FOLDER_ICON, t, one, 1);
@@ -1095,8 +1120,8 @@ static void space_menu(Tab *t) {
         return;
     }
     if (row("cx_filter", IC_FILTER, "Filter this folder", "Ctrl+I", tab_lists(t))) { close_menu(); ui_cmd(UC_FILTER, t); return; }
-    if (row("cx_prop", IC_INFO, "Properties", "", t->path != NULL)) { close_menu(); ui_cmd(UC_FOLDER_PROPERTIES, t); return; }
-    if (!ui_cmd_here(UC_MORE)) return;
+    if (!drive && row("cx_prop", IC_INFO, "Properties", "", t->path != NULL)) { close_menu(); ui_cmd(UC_FOLDER_PROPERTIES, t); return; }
+    if (drive || !ui_cmd_here(UC_MORE)) return;
     sep();
     if (row("cx_more", IC_MORE, "Show more options", "", t->path != NULL)) {
         C.native = CTX_SPACE;

@@ -4,7 +4,7 @@
 #include "disks_release.h"
 
 TEST(reads_pass) {
-    static const char *const ok[] = { "facts", "table", "smart", "scan", "users", "fs_list" };
+    static const char *const ok[] = { "facts", "table", "smart", "scan", "users", "fs_list", "fs_read" };
     for (size_t i = 0; i < sizeof ok / sizeof *ok; i++) CHECK(disks_look_op(ok[i]));
 }
 

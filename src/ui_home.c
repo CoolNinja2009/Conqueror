@@ -10,6 +10,7 @@
 #include "icons.h"
 #include "ui_commands.h"
 #include "ui_repos.h"
+#include "ui_rodrives.h"
 #include "ui_profiles.h"
 #include "ui_continue.h"
 #include "plat/plat_ui.h"
@@ -326,6 +327,8 @@ static void drives_block(Tab *t, const Drive *d, int dn, float w, const char *no
                     }
                 drive_meter(t, &d[i], i);
             }
+            const RoDrive *ro;
+            for (int i = 0, n = ui_rodrives(&ro); i < n; i++) ui_rodrive_card(t, i, 0, true);
             if (!dn) bare_text("Reading drives", .font = app.font, .size = 13, .color = L.faint);
         }
     }

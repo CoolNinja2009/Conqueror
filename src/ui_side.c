@@ -18,6 +18,7 @@
 #include "rpath.h"
 #include "side_tree.h"
 #include "ui_library.h"
+#include "ui_rodrives.h"
 #include "ui_seeds.h"
 #include "ui_storage.h"
 #include "ui_term.h"
@@ -46,6 +47,7 @@ typedef struct Item {
     int view;                       /* not a folder: the command that opens its view (Home, Library), 0: none */
     int hide;                       /* a row that can be hidden: its SidePart + 1 (0: not one) */
     bool lit;                       /* a tool that is on together with the folder (the terminal, the disk map): a small dot */
+    bool lock;                      /* a drive that is read-only: a small lock */
     int tree;                       /* a folder of the tree: 1 closed, 2 open, 3 no subfolders (0: not in the tree) */
 } Item;
 
@@ -294,6 +296,7 @@ static bool item(const Item *it, int index, bool selected) {
         clicked = ((s.clicked && !chev_hit) || ns.activate) && it->enabled && !ui_dnd_swallow();
         /* Ctrl+click and the middle button open the folder in a new tab, as in Explorer */
         if (folder && ((s.middle_clicked && !chev_hit) || (clicked && bare_key_down(BARE_KEY_CTRL)))) {
+            ui_rodrive_allow(it->path);
             app_new_tab(LOC_DIR, it->path, !s.middle_clicked);
             clicked = false;
         }
@@ -332,6 +335,7 @@ static bool item(const Item *it, int index, bool selected) {
                 }
             }
         }
+        if (it->lock) ui_icon(IC_LOCK, 10, L.faint);
         if (it->lit) bare_box(.width = 6, .height = 6, .radius = 3, .color = L.accent);
     }
     return clicked;
@@ -479,7 +483,7 @@ static void row(const Item *it, int index, bool selected, Tab *t) {
     if (it->bin) ui_cmd(UC_RECYCLE, t);
     else if (it->hide) {
         for (int i = 0; i < (int)countof(tools); i++) if (tools[i].part == p) tool_run(p, tools[i].cmd, t);
-    } else if (t) { ui_library_close(t); tab_go(t, it->kind, it->path, NULL); }
+    } else if (t) { ui_library_close(t); ui_rodrive_allow(it->path); tab_go(t, it->kind, it->path, NULL); }
 }
 
 bool ui_sidebar_visible(void) {
@@ -554,6 +558,15 @@ void ui_sidebar(void) {
                                  icons_for_drive(drives[i].root, (int)drives[i].type, 18), 0, drives[i].ready || drives[i].type == 4,
                                  drives[i].total ? 1.0f - (float)((double)drives[i].free / (double)drives[i].total) : -1.0f,
                                  .tree = drives[i].ready ? tree_kind(drives[i].root) : 0 };
+        static wchar_t ro_path[RODRIVES_MAX][128];
+        static char ro_help[RODRIVES_MAX][96];
+        const RoDrive *ro;
+        for (int i = 0, k = ui_rodrives(&ro); i < k && n < SIDE_MAX - 1 - (int)countof(tools); i++) {
+            ui_rodrive_path(&ro[i], ro_path[i], countof(ro_path[i]));
+            ui_rodrive_line(&ro[i], ro_help[i], sizeof ro_help[i]);
+            items[n++] = (Item){ BARE_IDI("side_rodrive", (uint32_t)i), LOC_DIR, ro_path[i], ro[i].name, IC_DRIVE, ui_rodrive_icon(&ro[i], 18), 0, true, -1,
+                                 .help = ro_help[i], .lock = true };
+        }
     }
     to[SIDE_DEVICES] = n;
     from[SIDE_TOOLS] = n;

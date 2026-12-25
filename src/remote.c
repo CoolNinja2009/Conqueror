@@ -4,6 +4,7 @@
  * variable for its frames. Writes take the write lock, so the frames of two calls do not mix. A broken pipe ends
  * every waiting call with REMOTE_E_GONE; the next call starts a new process. */
 #include "remote.h"
+#include "rodrives.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -353,6 +354,7 @@ void remote_configure(const wchar_t *exe, const wchar_t *test_root) {
 }
 
 void remote_quit(void) {
+    rodrives_quit();
     plat_lock(&R.lock);
     R.quitting = true;
     while (R.starting) plat_cond_wait(&R.cond, &R.lock, PLAT_FOREVER);
@@ -467,6 +469,7 @@ static int simple(Buf *b, RemoteError *err) {
 }
 
 int remote_open(const char *url, RemoteOpened *out, RemoteError *err) {
+    if (rodrive_url(url)) return rodrive_open(url, out, err);
     memset(out, 0, sizeof *out);
     Buf b = { 0 };
     begin(&b, K_OPEN, 0);
@@ -509,6 +512,7 @@ int remote_open(const char *url, RemoteOpened *out, RemoteError *err) {
 }
 
 int remote_close(uint32_t loc) {
+    if (loc & RODRIVE_LOC) return REMOTE_OK;
     Buf b = { 0 };
     begin(&b, K_CLOSE, 0);
     put_u32(&b, loc);
@@ -550,6 +554,7 @@ static bool get_entry(Rd *r, RemoteEntry *e, char **names, size_t *names_n, size
 }
 
 int remote_list(uint32_t loc, const char *path, RemoteListing *out, RemoteError *err) {
+    if (loc & RODRIVE_LOC) return rodrive_list(loc, path, out, err);
     memset(out, 0, sizeof *out);
     Buf b = { 0 };
     begin(&b, K_LIST, 0);
@@ -605,6 +610,7 @@ int remote_list(uint32_t loc, const char *path, RemoteListing *out, RemoteError 
 }
 
 int remote_stat(uint32_t loc, const char *path, RemoteEntry *out, char *name, int name_cap, RemoteError *err) {
+    if (loc & RODRIVE_LOC) return rodrive_stat(loc, path, out, name, name_cap, err);
     memset(out, 0, sizeof *out);
     Buf b = { 0 };
     begin(&b, K_STAT, 0);
@@ -640,6 +646,7 @@ int remote_stat(uint32_t loc, const char *path, RemoteEntry *out, char *name, in
 
 int remote_read(uint32_t loc, const char *path, uint64_t offset, uint64_t len, RemoteSink sink, void *user,
                 RemoteError *err) {
+    if (loc & RODRIVE_LOC) return rodrive_read(loc, path, offset, len, sink, user, err);
     Buf b = { 0 };
     begin(&b, K_READ, 0);
     put_u32(&b, loc);
@@ -685,6 +692,7 @@ int remote_read(uint32_t loc, const char *path, uint64_t offset, uint64_t len, R
 
 int remote_write(uint32_t loc, const char *path, uint64_t offset, uint8_t flags, const void *data, uint32_t n,
                  uint64_t *size, RemoteError *err) {
+    if (loc & RODRIVE_LOC) return rodrive_refuse(err);
     if (n > REMOTE_CHUNK) { set_err(err, REMOTE_E_PROTOCOL, NULL); return REMOTE_E_PROTOCOL; }
     Buf b = { 0 };
     begin(&b, K_WRITE, 0);
@@ -717,6 +725,7 @@ int remote_write(uint32_t loc, const char *path, uint64_t offset, uint8_t flags,
 }
 
 int remote_mkdir(uint32_t loc, const char *path, RemoteError *err) {
+    if (loc & RODRIVE_LOC) return rodrive_refuse(err);
     Buf b = { 0 };
     begin(&b, K_MKDIR, 0);
     put_u32(&b, loc);
@@ -725,6 +734,7 @@ int remote_mkdir(uint32_t loc, const char *path, RemoteError *err) {
 }
 
 int remote_delete(uint32_t loc, const char *path, bool recursive, RemoteError *err) {
+    if (loc & RODRIVE_LOC) return rodrive_refuse(err);
     Buf b = { 0 };
     begin(&b, K_DELETE, 0);
     put_u32(&b, loc);
@@ -734,6 +744,7 @@ int remote_delete(uint32_t loc, const char *path, bool recursive, RemoteError *e
 }
 
 int remote_rename(uint32_t loc, const char *from, const char *to, RemoteError *err) {
+    if (loc & RODRIVE_LOC) return rodrive_refuse(err);
     Buf b = { 0 };
     begin(&b, K_RENAME, 0);
     put_u32(&b, loc);
@@ -1200,6 +1211,8 @@ const char *remote_error_text(int code) {
     case REMOTE_E_UNSUPPORTED: return "This location doesn't support this operation.";
     case REMOTE_E_EXISTS: return "An item with this name already exists.";
     case REMOTE_E_CANCELLED: return "Canceled.";
+    case REMOTE_E_READ_ONLY: return "This drive is read-only.";
+    case REMOTE_E_NEEDS_RIGHTS: return "Conqueror needs administrator rights to read this drive.";
     case REMOTE_E_BAD_URL: return "The address isn't valid.";
     case REMOTE_E_NO_LOCATION: return "The location isn't open.";
     case REMOTE_E_HOST_KEY: return "The server's key isn't the trusted key.";

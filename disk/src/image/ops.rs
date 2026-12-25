@@ -436,6 +436,13 @@ pub fn fs_list(job: &Job) -> Result<Value, Fail> {
     browse::list(job, &v, folder, from, job.num("count", 1000)?)
 }
 
+/// `fs_read`: the content of one file of a partition, for a drive that is open in a tab. It writes nothing.
+pub fn fs_read(job: &Job) -> Result<Value, Fail> {
+    job.only(&["path", "offset", "length"])?;
+    let path = job.text("path")?;
+    browse::read(job, &disk_volume(job, false)?, path, job.num("offset", 0)?, job.num("length", 0)?)
+}
+
 /// `fs_extract`: copies files of a partition of a disk into a folder of another disk.
 pub fn fs_extract(job: &Job) -> Result<Value, Fail> {
     job.only(&["items", "folder", "conflict"])?;

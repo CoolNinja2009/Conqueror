@@ -9,6 +9,21 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-25, claude, drives of other systems as read-only folders (branch `readonly-drives`)
+- Owner: APFS drives and drives with other file systems open as a normal folder in a tab and in This PC, with a clear "Read-only" mark.
+- Changed: `src/rodrives.c` (locations `drive://<key>/...` behind `remote.c`), `src/ui_rodrives.c` (cards, bar, card for the rights, refusals), and hooks in
+  `remote.c`, `remoteview.c`, `rpath.c`, `tabs.c` and the `ui_*` files. `ConquerorDisk` has the new read `fs_read` (`disk/src/image/browse.rs`).
+  `plat/win/disks.c` marks a disk without a partition table that has an unknown volume (`raw_volume`).
+- Windows asks for administrator rights at the first click. The session then stays open while a tab shows such a drive, and one minute more.
+- A copy from such a drive keeps the date of the file. Names with a backslash are not in the list on Windows.
+- The new readers of file systems are the work of the branch `file-system-support`. The names and the errors come from the reader.
+- Checked (second PC, Windows): a Release build without warnings in the new code. `rodrives` (69 checks: list, rights, read, a copy to a folder with its date, a short
+  file, unplug), `disks_release`, `ops`, `transfer`, `commands`, `addr`, `remote`, `check_text` and `check_plat` pass. Captures and played clicks with made-up disks
+  (`CONQUEROR_DISKS_SAMPLE="normal mac"`) in Liquid and Normal: This PC, a tab, a folder, Up, Delete, the menu and the card for the rights.
+- Not run: no real disk, no question of Windows for rights, no test of the crate `disk/` (compiled only), no Linux build.
+- Open: run `ctest -R "disk_reader|disks_read|disks_admin"` and open a real APFS drive and a real ext4 drive on the main PC.
+  The owner wants no merge of the file system work before 2026-12-27.
+
 ## 2026-12-25, claude, test plan of the release
 - Changed: `docs/notes/release-test-0.2.0.md` (the full test for the main PC, with two gates: 0.2.0 without disk writes, and a later release with them) and
   `tools/measure_start.ps1` (the start time and its slowest phases). CLAUDE.md has a row for each one.

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "app.h"
+#include "ui_rodrives.h"
 #include "icons.h"
 #include "plat/plat_ui.h"
 #include "addr.h"
@@ -122,14 +123,15 @@ static int targets(Tab *t, const FsEntry **out, int cap) {
     return n;
 }
 
-bool ui_ops_can_new(const Tab *t) { return t && t->kind == LOC_DIR && t->path && !t->arc && !busy(); }
+static bool read_only(const Tab *t) { return t && t->kind == LOC_DIR && rpath_is_drive(t->path); }      /* rodrives.h */
+bool ui_ops_can_new(const Tab *t) { return t && t->kind == LOC_DIR && t->path && !rpath_is_drive(t->path) && !t->arc && !busy(); }
 bool ui_ops_can_rename(const Tab *t) {
     if (t && t->arc) return ui_arc_can_rename(t);   /* an entry in an archive: an update of the archive */
-    return t && tab_lists(t) && (t->sel.count >= 1 || t->focus) && !busy();
+    return t && tab_lists(t) && !read_only(t) && (t->sel.count >= 1 || t->focus) && !busy();
 }
 bool ui_ops_can_delete(const Tab *t) {
     if (t && t->arc) return ui_arc_can_delete(t);
-    return t && tab_lists(t) && (t->sel.count > 0 || t->focus) && !busy();
+    return t && tab_lists(t) && !read_only(t) && (t->sel.count > 0 || t->focus) && !busy();
 }
 
 /* Files only: Windows' share sheet doesn't take folders. */
@@ -278,6 +280,7 @@ static void listed_free_name(Tab *t, const wchar_t *base, wchar_t *out, int cap)
 }
 
 void ui_ops_new_folder(Tab *t) {
+    if (read_only(t) && ui_rodrive_refuse(t->path)) return;
     if (!ui_ops_can_new(t)) return;
     close_sheet();
     wchar_t name[300];
@@ -291,6 +294,7 @@ void ui_ops_new_folder(Tab *t) {
 }
 
 static bool paste_name_sheet(Tab *t, SheetKind kind, const char *name) {
+    if (read_only(t) && ui_rodrive_refuse(t->path)) return false;
     if (!ui_ops_can_new(t)) return false;
     close_sheet();
     S.kind = kind;
@@ -308,6 +312,7 @@ void ui_ops_paste_text(Tab *t, wchar_t *text) {
 
 /* New > Text document, as in Explorer: an empty file, named in the sheet. */
 void ui_ops_new_text_file(Tab *t) {
+    if (read_only(t) && ui_rodrive_refuse(t->path)) return;
     if (!ui_ops_can_new(t)) return;
     /* "New Text Document.txt", then "New Text Document (2).txt", as Explorer names them */
     char u8[NAME_MAX_U8];
@@ -381,6 +386,7 @@ void ui_ops_rename_path(Tab *t, const wchar_t *path) {
 
 void ui_ops_rename(Tab *t) {
     if (t && t->arc) { ui_arc_rename(t); return; }
+    if (read_only(t) && ui_rodrive_refuse(t->path)) return;
     if (!ui_ops_can_rename(t)) return;
     if (t->sel.count > 1) { close_sheet(); ui_rename_open(t); return; }   /* several: the bulk rename sheet */
     const FsEntry *e = NULL;
@@ -411,6 +417,7 @@ void ui_ops_search_cloud(Tab *t) {
 
 void ui_ops_delete(Tab *t, bool permanent) {
     if (t && t->arc) { ui_arc_delete(t); return; }   /* always permanent: an archive has no Recycle Bin */
+    if (read_only(t) && ui_rodrive_refuse(t->path)) return;
     if (!ui_ops_can_delete(t)) return;
     int cap = t->sel.count ? t->sel.count : 1;
     const FsEntry **es = malloc(sizeof *es * (size_t)cap);
@@ -479,6 +486,8 @@ static void delete_paths(const wchar_t *const *paths, int n, bool permanent, boo
         return;
     }   /* a second guard */
     if (n <= 0 || !paths) return;
+    for (int i = 0; i < n; i++)
+        if (ui_rodrive_refuse(paths[i])) { ui_cmd_unattended_note(UI_NOTE_REFUSED, "The drive is read-only."); return; }
     if (busy()) {
         app_toast("Wait for the current operation to finish, then delete.");
         ui_cmd_unattended_note(UI_NOTE_REFUSED, "Another operation is running.");

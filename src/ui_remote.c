@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "app.h"
+#include "ui_rodrives.h"
 #include "addr.h"
 #include "db.h"
 #include "ops.h"
@@ -188,6 +189,7 @@ static void finish_opens(void) {
 }
 
 void ui_remote_update(void) {
+    ui_rodrives_frame();            /* before the locations: a drive that went takes its folders with it */
     remoteview_update();
     ui_net_update();
     finish_opens();
@@ -204,7 +206,7 @@ void ui_remote_update(void) {
             continue;
         }
         if (strncmp(url, "adb://", 6) != 0 &&
-            strncmp(url, "mtp://", 6) != 0 && strncmp(url, "peer://", 7) != 0 && (!recent_count || strcmp(recent[0], url) != 0)) {
+            strncmp(url, "mtp://", 6) != 0 && strncmp(url, "peer://", 7) != 0 && !rodrive_url(url) && (!recent_count || strcmp(recent[0], url) != 0)) {
             bool known = false;
             for (int k = 0; k < recent_count && !known; k++) known = strcmp(recent[k], url) == 0;
             if (!known) remember(url);
@@ -288,7 +290,7 @@ void ui_remote_open_entry(Tab *t, const FsEntry *e) {
     opens[slot].job = j;
     path_join(opens[slot].file, ADDR_MAX, dest, leaf);
     snprintf(opens[slot].name, sizeof opens[slot].name, "%s", e->name);
-    if (e->size > (4u << 20)) app_toast("Downloading \"%s\" to open it\xE2\x80\xA6", e->name);
+    if (e->size > (4u << 20)) app_toast(rpath_is_drive(t->path) ? "Copying \"%s\" to open it\xE2\x80\xA6" : "Downloading \"%s\" to open it\xE2\x80\xA6", e->name);
 }
 
 /* ---- sheets ---------------------------------------------------------------------------------------------------- */

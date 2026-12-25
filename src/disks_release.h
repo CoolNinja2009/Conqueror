@@ -20,7 +20,7 @@ static inline bool disks_look_only(void) {
 
 /* The operation reads and changes nothing. */
 static inline bool disks_look_op(const char *op) {
-    static const char *const reads[] = { "facts", "identify", "fs_list", "fs_extract", "table", "boot", "sectors", "map", "who", "file", "scan",
+    static const char *const reads[] = { "facts", "identify", "fs_list", "fs_read", "fs_extract", "table", "boot", "sectors", "map", "who", "file", "scan",
                                          "speed", "speed_file", "smart", "selftest", "check", "events", "start_entries", "users" };
     for (size_t i = 0; op && i < sizeof reads / sizeof *reads; i++) if (!strcmp(op, reads[i])) return true;
     return false;

@@ -1,6 +1,7 @@
 /* ui_disks_sample.c: made-up disks and a made-up job for captures of the Disks view (ui_disks_sample.h). It has no system calls
  * for disks, and a release build compiles it to nothing. */
 #include "ui_disks_sample.h"
+#include "rodrives.h"
 #include "db.h"
 
 #ifdef CONQUEROR_DEV_TOOLS
@@ -95,6 +96,33 @@ static void line(Lines *l, const char *fmt, ...) {
     l->v[l->n++] = dup(b);
 }
 static unsigned rnd(void) { static unsigned s = 77; s = s * 1664525u + 1013904223u; return s >> 8; }
+
+/* The files of a drive that only Conqueror reads (the word "mac", ui_rodrives.c). */
+static void sample_drive(Lines *l, const char *op, const char *args, bool apfs) {
+    static const struct { const char *name; int size; } mac[] = { { "Applications", -1 }, { "Library", -1 }, { "Photos", -1 }, { "Projects", -1 }, { "Goa trip.mov", 912000000 }, { "House plan.pdf", 2410000 }, { "Letter to Sam.txt", 2100 }, { ".DS_Store", 6148 } },
+        lin[] = { { "backup", -1 }, { "etc", -1 }, { "home", -1 }, { "srv", -1 }, { "notes.txt", 2100 } }, in[] = { { "2025", -1 }, { "2026", -1 }, { "IMG_4410.jpg", 5200000 }, { "IMG_4411.jpg", 4900000 }, { "Read me.txt", 2100 } };
+    if (!strcmp(op, "fs_read")) {
+        static const char text[] = "VGhpcyBpcyBhIHNhbXBsZSBmaWxlLiAg";     /* "This is a sample file.  ", 24 bytes */
+        double offset = 0, length = 0;
+        const char *at = args ? strstr(args, "\"offset\":") : NULL;
+        if (at) sscanf(at, "\"offset\":%lf,\"length\":%lf", &offset, &length);
+        char b[2800];
+        size_t n = 0;
+        if (offset == 0 && length > 0) for (int i = 0; i < 80; i++) { memcpy(b + n, text, sizeof text - 1); n += sizeof text - 1; }
+        b[n] = 0;
+        if (n) line(l, "{\"event\":\"row\",\"offset\":0,\"data\":\"%s\"}", b);
+        line(l, "{\"event\":\"done\",\"kind\":\"file\",\"size\":1920,\"time\":1797000000000,\"attributes\":0}");
+        return;
+    }
+    bool top = args && (strstr(args, "\"folder\":\"\"") || strstr(args, "\"folder\":\"/\""));
+    int n = !top ? 5 : apfs ? 8 : 5;
+    for (int i = 0; i < n; i++) {
+        const char *name = !top ? in[i].name : apfs ? mac[i].name : lin[i].name;
+        int size = !top ? in[i].size : apfs ? mac[i].size : lin[i].size;
+        line(l, "{\"event\":\"row\",\"name\":\"%s\",\"kind\":\"%s\",\"size\":%d,\"time\":%lld}", name, size < 0 ? "folder" : "file", size < 0 ? 0 : size, 1797000000000ll - i * 700000000ll);
+    }
+    line(l, "{\"event\":\"done\",\"total\":%d,\"fs\":\"%s\",\"note\":\"\"}", n, apfs ? "apfs" : "ext4");
+}
 
 /* Storage pools: two pools, one with a failed disk. */
 static void sample_pool(Lines *l, const char *args) {
@@ -263,7 +291,8 @@ static uint32_t sample_image(Lines *l, const char *op, const char *args) {
 DiskRead *disks_sample_read(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, void (*wake)(void)) {
     Lines l = { 0 };
     uint32_t ms = 1;
-    if (!strncmp(op, "backup_", 7)) ms = sample_backup(&l, op, args);
+    if (p && !strncmp(op, "fs_", 3) && rodrives_wanted(d, p, NULL)) sample_drive(&l, op, args, !strcmp(p->type, "7c3457ef-0000-11aa-aa11-00306543ecac"));
+    else if (!strncmp(op, "backup_", 7)) ms = sample_backup(&l, op, args);
     else if (!strncmp(op, "copy_", 5) || !strncmp(op, "hash_", 5)) ms = sample_copy(&l, op, args);
     else if (!strncmp(op, "image_", 6) || !strncmp(op, "fs_", 3) || !strncmp(op, "vdisk_", 6) || !strncmp(op, "iso_", 4)) ms = sample_image(&l, op, args);
     else if (!strcmp(op, "media_info")) {
@@ -553,6 +582,17 @@ DiskList *disks_sample_list(uint32_t *err) {
     d = &l->disks[l->count++];
     disk(d, 4, "Seagate Portable", "NAB2Z9K4", 2000398934016ull, DISK_BUS_USB, DISK_BLANK);
 
+    if (disks_sample_has("mac")) {          /* drives that Windows can't open: a disk of a Mac and one of Linux */
+        d = &l->disks[l->count++];
+        disk(d, l->count - 1, "Samsung T7", "S6XANS0T4", 1000204886016ull, DISK_BUS_USB, DISK_GPT);
+        d->removable = true;
+        p = part(d, DISK_PART_DATA, 900 * GB, "Mac backup", "", "", 0);
+        if (p) snprintf(p->type, sizeof p->type, "7c3457ef-0000-11aa-aa11-00306543ecac");
+        d = &l->disks[l->count++];
+        disk(d, l->count - 1, "Crucial MX500", "2147E5EC", 500107862016ull, DISK_BUS_SATA, DISK_GPT);
+        p = part(d, DISK_PART_DATA, 460 * GB, "", "", "", 0);
+        if (p) snprintf(p->type, sizeof p->type, "0fc63daf-8483-4772-8e79-3d69d8477de4");
+    }
     if (disks_sample_has("dynamic")) {      /* a dynamic disk of Windows, offline */
         d = &l->disks[l->count++];
         disk(d, l->count - 1, "Seagate Barracuda", "ZA4X91KD", 2000398934016ull, DISK_BUS_SATA, DISK_OTHER);

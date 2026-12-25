@@ -49,6 +49,7 @@ typedef struct DiskInfo {
     DiskBus bus;
     DiskStyle style;
     bool system, removable, read_only, offline;
+    bool raw_volume;           /* Windows: no partition table, and a volume without a file system that Windows knows */
     uint64_t usable_start, usable_end;   /* where a partition can be */
     DiskHealth health;
     uint32_t error;            /* not 0: the disk is there but it cannot be read; the members after size can be empty */

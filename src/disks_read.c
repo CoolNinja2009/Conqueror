@@ -66,7 +66,7 @@ struct DiskRead {
 static char *request(const char *op, const DiskInfo *d, const DiskPartInfo *p, const char *args, int id, size_t most);
 /* The last one is for Linux: on Windows, the session with rights has the disk writer too (disks_writer.c). */
 static Hub hubs[5] = { { .admin = false }, { .admin = true }, { .copy = true }, { .image = true }, { .admin = true, .write = true } };
-static PlatAtomic keep, seq, read_ids;
+static PlatAtomic keep, hold, seq, read_ids;       /* keep: the Disks view. hold: a drive in a tab */
 
 /* ---- texts ------------------------------------------------------------------------------------------------------- */
 
@@ -289,7 +289,7 @@ static unsigned hub_worker(void *arg) {
                 if (err != PLAT_ERR_CANCELLED) why_text(h, h->err, why, sizeof why);
                 hub_lost(h, err == PLAT_ERR_CANCELLED ? "cancelled" : h->write ? "unsupported" : "engine", why);      /* "unsupported" shows the text */
             }
-        } else if (h->quit || h->drop || (!hub_users(h) && !h->out.first && !plat_atomic_get(&keep))) {
+        } else if (h->quit || h->drop || (!hub_users(h) && !h->out.first && !plat_atomic_get(&keep) && !(h == &hubs[1] && plat_atomic_get(&hold)))) {
             h->open = h->ready = false;
             hub_lost(h, "engine", "The session ended.");
             DiskSess *old = s;
@@ -307,7 +307,7 @@ static unsigned hub_worker(void *arg) {
             if (!ok) h->drop = true;
             continue;
         } else {
-            uint32_t ms = hub_users(h) ? 20 : 100;
+            uint32_t ms = !hub_users(h) ? 100 : plat_atomic_get(&hold) ? 2 : 20;     /* a drive in a tab: a copy of small files has many short reads */
             plat_unlock(&h->lock);
             int got = disk_sess_receive(s, line, ms);
             uint32_t code = got == RECV_END ? disk_sess_exit(s) : 0;
@@ -605,15 +605,18 @@ bool disks_can_write_now(void) {
 #endif
 }
 
-void disks_session_keep(bool on) {
-    if ((plat_atomic_get(&keep) != 0) == on) return;
-    plat_atomic_set(&keep, on);
+static void stay(PlatAtomic *why, bool on) {
+    if ((plat_atomic_get(why) != 0) == on) return;
+    plat_atomic_set(why, on);
     for (int i = 0; i < countof(hubs); i++) {
         plat_lock(&hubs[i].lock);
         plat_cond_wake_all(&hubs[i].cond);
         plat_unlock(&hubs[i].lock);
     }
 }
+
+void disks_session_keep(bool on) { stay(&keep, on); }
+void disks_session_hold(bool on) { stay(&hold, on); }
 
 void disks_session_end(uint32_t wait_ms) {
     for (int i = 0; i < countof(hubs); i++) {

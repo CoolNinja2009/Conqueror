@@ -44,6 +44,8 @@ silent use and signatures.
 ### Navigation and views
 
 - Tabs that you drag between windows, split view, Back, Forward, Up, and the session from the last run.
+- Drives that Windows can't open (for example APFS, HFS+, ext4, XFS and Btrfs) are in This PC and open in a tab, read-only. Windows asks for
+  administrator rights first.
 - Pinned folders, a folder tree, recent folders, This PC and saved folder views.
 - Sidebar: groups that you can collapse, move and hide, with a row for each tool. *Settings > Sidebar* brings them back.
 - Details, List, Content and thumbnail layouts, Group by, a column chooser and a Details pane.

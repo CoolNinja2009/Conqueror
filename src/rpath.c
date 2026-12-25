@@ -7,7 +7,7 @@
 #include "util.h"
 
 static const wchar_t *const schemes[] = { L"sftp", L"ftp", L"ftps", L"dav", L"davs", L"webdav", L"webdavs",
-                                          L"s3", L"s3+http", L"smb", L"peer", L"adb", L"mtp" };
+                                          L"s3", L"s3+http", L"smb", L"peer", L"adb", L"mtp", L"drive" };
 
 static bool allow_test;
 
@@ -33,6 +33,7 @@ static bool has_first(const wchar_t *p, int sn) {
 static bool is_sep(wchar_t c) { return plat_is_sep(c); }
 
 bool rpath_is_remote(const wchar_t *p) { return scheme_len(p) > 0; }
+bool rpath_is_drive(const wchar_t *p) { return p && _wcsnicmp(p, L"drive://", 8) == 0; }
 
 int rpath_root_len(const wchar_t *p) {
     int sn = scheme_len(p);

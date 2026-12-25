@@ -33,6 +33,7 @@
     "disks_no_test_variables": "searches two program files for text",
     "disks_queue": "a list in memory",
     "disks_release": "compares words with a list in memory (it comes with the branch windows-rest)",
+    "rodrives": "disks and answers in memory, without a program",
     "wipe": "the text of a request and a plan"
   },
   "other_workflow": {

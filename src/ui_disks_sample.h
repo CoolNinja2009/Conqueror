@@ -9,6 +9,7 @@
  *   slow                                  the job stays at 42%
  *   ask                                   the session has no rights, so the tools ask for them
  *   dynamic                               one more disk: a dynamic one that is offline
+ *   mac                                   two more disks: APFS and ext4, which Conqueror opens as read-only drives
  *   nopools                               no storage pool
  *   seeds                                 seeds on other drives need files of the drive that is erased */
 #ifndef CONQUEROR_UI_DISKS_SAMPLE_H

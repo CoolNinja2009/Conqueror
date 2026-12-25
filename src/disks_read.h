@@ -46,6 +46,7 @@ bool disks_can_read(bool admin);                     /* the program is here */
 bool disks_have_rights(void);                        /* the session with rights is open, or this system asks for none: no question comes */
 bool disks_can_write_now(void);                      /* the same for write_plan and write_apply. Linux has another session for them */
 void disks_session_keep(bool on);                    /* the Disks view is open. Without it, a session ends when nobody uses it */
+void disks_session_hold(bool on);                    /* the same for a tab that shows a drive (rodrives.h) */
 void disks_session_end(uint32_t wait_ms);            /* the end of the program */
 
 /* The JSON line of a read. A malloc string, NULL when the request is not valid. */

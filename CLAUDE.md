@@ -43,6 +43,9 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   change is kept for its folder, as in Explorer), and the session restored at start. F11 shows the window on the
   whole screen. Removable drives have Eject. Ctrl+click, middle-click and the right-click menu open a folder or a tool
   (Library, Recycle Bin, Downloads) in a new tab, and Ctrl+Enter does it in the palette. Each tab keeps its own tool.
+- **Drives of other systems, read-only.** A drive that the system can't open (APFS, HFS+, ext4, XFS, Btrfs and others) is in This PC, on Home and in the
+  sidebar with a "Read-only" mark, and opens in a tab as a normal folder: open, copy or drag to another folder in Conqueror, search. Windows asks for administrator
+  rights at the first click. Conqueror refuses each change with a message.
 - **Repositories on Home.** The Git repositories used last, with the branch, the number of local changes and the age. A click opens
   the folder. The right-click menu has Git timeline, Open with Code, Find in folder and Remove from this list. `:repos [name]`,
   `:repos remove`, Settings > Layout > Home.
@@ -402,6 +405,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_disks_watch.c` | The disks in the background: the history, and the messages about a new disk, a full drive and worse health |
 | `disks_sess.c`, `disks_sess.h` | One session with a disk program over pipes: lines, end, exit code |
 | `disks_read.c`, `disks_read.h` | Reads of disks (`disk_read_start`): one session with rights, one without, one for the copies, one for the images and (Linux) one with the disk writer, shared by all reads and changes (`docs/notes/disks-read-protocol.md`, `tests/test_disks_read.c`) |
+| `rodrives.c`, `rodrives.h` | Drives that the system can't open, as read-only locations `drive://<key>/a/b` behind `remote.c`: which partitions, open, list, read, a cache of listings (`tests/test_rodrives.c`) |
+| `ui_rodrives.c`, `ui_rodrives.h` | These drives in the app: cards of This PC and Home, the bar "Read-only" above the files, the card that asks for rights, the hold on the session, the refusal of changes |
 | `copy_jobs.c`, `copy_jobs.h` | The model of a copy with a check: the request, the jobs, the plan, the end, the texts (`docs/notes/disks-copy-protocol.md`, `tests/test_copy_jobs.c`) |
 | `ui_copies.c` | The page Copy: the sheets, the copies in work (also in the transfer panel), the removes of a mirror, hash files |
 | `disk_tasks.c`, `disk_tasks.h` | The model of saved backup jobs: the checks, the schedule, the requests, the file `backups.json`, import and export (`tests/test_disk_tasks.c`) |

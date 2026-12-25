@@ -661,7 +661,7 @@ BareImage icons_for_drive(const wchar_t *root, int type, float px) {
 
 BareImage icons_for_location(const wchar_t *path, float px) {
     if (!path) return 0;
-    if (rpath_is_remote(path)) return path_is_root(path) ? icons_object("network", px) : icons_folder("blue", px);
+    if (rpath_is_remote(path)) return path_is_root(path) ? icons_object(rpath_is_drive(path) ? "drive" : "network", px) : icons_folder("blue", px);
     if (!path_is_root(path)) return icons_for_folder(path, px);
     Drive drives[DRIVES_MAX];
     int n = shell_drives(drives, countof(drives));

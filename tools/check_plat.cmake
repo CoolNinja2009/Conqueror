@@ -61,6 +61,7 @@ set(slashes
     games.c=4
     games_scan.c=2
     rgline.c=2
+    rodrives.c=1
     goz.c=2
     json.c=4
     pickmsg.c=1

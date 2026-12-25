@@ -236,6 +236,17 @@ fn hostile_variants_reach_the_new_readers() {
     }
 }
 
+fn unbase64(s: &str) -> Vec<u8> {
+    let value = |c: u8| b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".iter().position(|x| *x == c).unwrap() as u32;
+    let mut out = Vec::new();
+    for c in s.as_bytes().chunks(4) {
+        let text: Vec<u8> = c.iter().copied().filter(|x| *x != b'=').collect();
+        let n = text.iter().fold(0, |n, x| n << 6 | value(*x)) << (6 * (4 - text.len()));
+        out.extend(&n.to_be_bytes()[1..text.len()]);
+    }
+    out
+}
+
 #[test]
 fn server_lists_and_copies() {
     for (name, image, fs_name, first) in [
@@ -252,6 +263,31 @@ fn server_lists_and_copies() {
         // the journal of the HFS+ volume is open, and the XFS volume has a name without an inode
         assert_eq!(done.get("note").is_some(), matches!(fs_name, "hfs+" | "xfs"), "{done}");
         assert!(events.iter().any(|e| e["event"] == "row" && e["name"] == first && e["kind"] == "folder"), "{events:?}");
+
+        // a drive in a tab reads the same files in parts
+        for (path, data) in &image.files {
+            if data.is_empty() {
+                continue;
+            }
+            let mut got = Vec::new();
+            for (offset, length) in [(0, 5), (5, 16 << 20)] {
+                let events = t.request("fs_read", &serde_json::json!({"path": path, "offset": offset, "length": length}).to_string());
+                let done = events.last().unwrap();
+                assert_eq!((&done["event"], &done["kind"]), (&"done".into(), &"file".into()), "{name}: {path}: {done}");
+                assert_eq!(done["size"], data.len());
+                for e in events.iter().filter(|e| e["event"] == "row") {
+                    assert_eq!(e["offset"], got.len());
+                    got.extend(unbase64(e["data"].as_str().unwrap()));
+                }
+            }
+            assert!(got == *data, "{name}: {path}");
+        }
+        let ask = |args: &str| t.request("fs_read", args).pop().unwrap();
+        assert_eq!(ask(r#"{"path":"/"}"#)["kind"], "folder");
+        assert_eq!(ask(r#"{"path":"/Folder"}"#)["kind"], "folder");
+        assert_eq!(ask(r#"{"path":"/Folder","length":10}"#)["code"], "unsupported");
+        assert_eq!(ask(r#"{"path":"/not there","length":10}"#)["code"], "gone");
+        assert_eq!(ask(r#"{"path":"/Folder","length":99999999}"#)["event"], "error");
 
         let target = std::env::temp_dir().join(format!("cq-fs-{}-{name}", std::process::id()));
         std::fs::create_dir(&target).unwrap();

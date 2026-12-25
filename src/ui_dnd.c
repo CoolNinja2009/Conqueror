@@ -176,7 +176,7 @@ static struct {
  * a link from a browser), a web link, or text. */
 enum { OTHER_NONE = 0, OTHER_VIRTUAL, OTHER_URL, OTHER_TEXT };
 
-enum { REFUSE_NONE = 0, REFUSE_ITSELF, REFUSE_HERE, REFUSE_LINK, REFUSE_ARCHIVE, REFUSE_PIN };
+enum { REFUSE_NONE = 0, REFUSE_ITSELF, REFUSE_HERE, REFUSE_LINK, REFUSE_ARCHIVE, REFUSE_PIN, REFUSE_READ_ONLY };
 
 /* A drop that arrived: done next frame through ui_xfer_drop. */
 static struct {
@@ -352,6 +352,7 @@ static bool links_ok(const wchar_t *dir) {
 static uint32_t decide(const wchar_t *dir, bool ctrl, bool shift, bool alt) {
     D.refusal = REFUSE_NONE;
     if (!dir || !D.count) return PLAT_DROP_NONE;
+    if (rpath_is_drive(dir)) { D.refusal = REFUSE_READ_ONLY; return PLAT_DROP_NONE; }
     if (alt || (ctrl && shift)) {
         if (links_ok(dir)) return PLAT_DROP_LINK;
         D.refusal = REFUSE_LINK;
@@ -366,6 +367,7 @@ static uint32_t decide(const wchar_t *dir, bool ctrl, bool shift, bool alt) {
     if (ui_arc_in_archive(dir)) return D.allowed & PLAT_DROP_COPY;   /* adding to an archive copies */
     uint32_t e = ctrl ? PLAT_DROP_COPY : shift ? PLAT_DROP_MOVE
             : same_volume(D.paths[0], dir) ? PLAT_DROP_MOVE : PLAT_DROP_COPY;
+    if (rpath_is_drive(D.paths[0])) e = PLAT_DROP_COPY;          /* nothing can leave a read-only drive */
     if (!(D.allowed & e)) e = (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY
                            : (D.allowed & PLAT_DROP_MOVE) ? PLAT_DROP_MOVE : PLAT_DROP_NONE;
     if (e == PLAT_DROP_MOVE) {
@@ -448,7 +450,7 @@ static void retarget(BareVec2 at, bool ctrl, bool shift, bool alt) {
                                 (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY : PLAT_DROP_NONE)
                               : decide(D.hot_dir, ctrl, shift, alt);
         if (D.other) {   /* no file paths: only a folder takes them, as a copy (a link: as a shortcut) */
-            bool folder = !z->pin && !z->bin && !z->peer && !z->execute && D.hot_dir[0] && !ui_arc_in_archive(D.hot_dir);
+            bool folder = !z->pin && !z->bin && !z->peer && !z->execute && D.hot_dir[0] && !ui_arc_in_archive(D.hot_dir) && !rpath_is_drive(D.hot_dir);
             D.effect = !folder ? PLAT_DROP_NONE
                      : (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY
                      : (D.allowed & PLAT_DROP_LINK) ? PLAT_DROP_LINK : PLAT_DROP_NONE;
@@ -600,7 +602,7 @@ static uint32_t dt_drop_at(uint32_t ks, int x, int y, uint32_t allowed) {
         if ((ks & PLAT_DRAG_RIGHT) && e != PLAT_DROP_NONE && !D.other && !D.hot_pin && !D.hot_bin && !D.hot_peer && !D.hot_execute &&
             !D.from_arc) {
             uint32_t can = D.allowed & (PLAT_DROP_COPY | PLAT_DROP_MOVE);
-            if (ui_arc_in_archive(D.hot_dir)) can &= PLAT_DROP_COPY;
+            if (ui_arc_in_archive(D.hot_dir) || (D.count && rpath_is_drive(D.paths[0]))) can &= PLAT_DROP_COPY;
             if (links_ok(D.hot_dir)) can |= PLAT_DROP_LINK;
             static const wchar_t *const labels[4] = { L"Move here", L"Copy here", L"Create " W_WIDE(W_SHORTCUT) L"s here", L"Cancel" };
             e = plat_dnd_choose(x, y, can, e, labels);
@@ -828,7 +830,7 @@ void ui_dnd_frame(void) {
         if (D.right && e != PLAT_DROP_NONE && !D.hot_pin && !D.hot_bin && !D.hot_peer && !D.hot_execute) {
             /* the right button: Explorer's menu of what to do */
             uint32_t can = D.allowed & (PLAT_DROP_COPY | PLAT_DROP_MOVE);
-            if (D.from_arc || ui_arc_in_archive(D.hot_dir)) can &= PLAT_DROP_COPY;
+            if (D.from_arc || ui_arc_in_archive(D.hot_dir) || (D.count && rpath_is_drive(D.paths[0]))) can &= PLAT_DROP_COPY;
             if (links_ok(D.hot_dir)) can |= PLAT_DROP_LINK;
             static const wchar_t *const labels[4] = { L"Move here", L"Copy here", L"Create " W_WIDE(W_SHORTCUT) L"s here", L"Cancel" };
             e = plat_dnd_choose(sx, sy, can, e, labels);
@@ -921,6 +923,10 @@ void ui_dnd_overlay(void) {
     } else if (D.refusal == REFUSE_PIN) {
         snprintf(label, sizeof label, "Only folders can be pinned");
         glyph = IC_INFO;
+        tint = L.muted;
+    } else if (D.refusal == REFUSE_READ_ONLY) {
+        snprintf(label, sizeof label, "This drive is read-only");
+        glyph = IC_LOCK;
         tint = L.muted;
     } else if (D.refusal == REFUSE_LINK) {
         snprintf(label, sizeof label, W_SHORTCUTS " can't be made here");
