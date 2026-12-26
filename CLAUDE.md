@@ -38,6 +38,9 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   Network, Recycle Bin and plugin sections. Tools has a row for each tool (Clean, Disks, Downloads, Games, Library, editors, Terminal and more).
   Settings > Sidebar brings them back and sets one of four widths. `:sidebar [show|hide|size|collapse|expand|reset]`.
 - **Fast start (Windows).** One hidden process waits for the next start, so a new window opens almost at once (Settings > Startup, on by default).
+- **Updates and About.** Settings > About (`:about`) shows the version, licenses and links. An installed copy checks GitHub once a day, checks the SHA-256 of the setup program and installs it when
+  Conqueror closes. A switch turns this off. `:update` checks now. Other copies and Linux only show a new version.
+- **Window size.** A new window has the size of the window that closed last, also maximized.
 - **Navigation.** Tabs (drag between windows), split panes, Back, Forward, Up (also the mouse side buttons), a
   breadcrumb address bar, pinned folders (drag a folder to the Pinned section to pin it), a folder tree under
   drives and pins (chevrons), a Recent section of the folders opened last, This PC, saved folder views (a layout
@@ -280,6 +283,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `profiles.c`, `profiles.h` | The profiles: the table of settings, the rules for more than one profile (share, or the first in `profile_order`), own values, go back, the order of Home (`tests/test_profiles.c`, `docs/plans/m24-profiles.md`) |
 | `ui_profiles.c`, `ui_profiles.h` | The profiles in the app: read and write of the settings, `:profile`, Undo, the first start, the block Tools of Home |
 | `ui_setup.c` | The panel of the first start and Settings > Profiles, with the model of the window |
+| `ui_settings.h`, `ui_about.c`, `ui_about.h` | The parts that the pages of Settings share, and the page About with the updates in the app: the daily check, the install at quit (`docs/notes/about-wording.md`) |
+| `update.c`, `update.h` | The updates from GitHub: versions, the list of releases, `SHA256SUMS`, one worker for the check and the download (`tests/test_update.c`, `tools/test_update.py` with a local server) |
 | `ui_history.c` | The Clear history sheet |
 | `util.c` | Strings, UTF-16 and UTF-8, paths, sizes and dates |
 | `words.h` | The words of the UI that are different on each system (Recycle Bin or Trash, shortcut or link), examples of paths |
@@ -292,6 +297,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `tools/version.py` | The version `<major>.<minor>.<bump>` in `CMakeLists.txt`: show, next, check, set |
 | `tools/ci/run_tests.py`, `tools/ci/tests.json` | Runs `ctest` on a runner, and the one list of the tests that do not run there (all disk tests), with reasons |
 | `tests/bench_open.c` | Measures starts of Conqueror and other programs until the window is complete, cold or warm (`BENCH_KEEP`), with pictures (`BENCH_TRACE`) |
+| `tests/bench_engine.c` | Measures one copy, delete, extract or name search, for a comparison with another program |
 | `tools/measure_start.ps1` | Measures the start of the app some times, and names the slowest phases (`mark` in `main.c`) |
 | `tools/ci/check_setup.ps1`, `release_notes.py`, `test_tools.py` (in `tools/ci/`) | The check of a setup program on a runner, the text of a draft release, and the tests of these tools |
 | `tools/make_icon.py`, `res/brand*.png` | Makes the app icons, and the picture of the app name in the sidebar (in Git, so each checkout has it) |
