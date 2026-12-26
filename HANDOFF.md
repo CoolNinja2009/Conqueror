@@ -14,8 +14,8 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Changed: the start (`main.c`, `plat_spare.h`, Bare branch `fast-start`), the folder walk of a search (`fs.c`), `fastdelete.c` (new), the order of a
   copy (`fastcopy.c`), a pool for small files in `arc/engine.c`, `update.c` and `ui_about.c` (new), the names in "What you are".
   The plan with all measurements is `docs/plans/m30-fast-start.md`.
-- Checked: all 124 tests of the developer build passed before the work on the engines; two of them only when they ran alone, because of the load. After it,
-  the 21 tests for files, search and archives passed. `tools/test_update.py` passed with a local server.
+- Checked: all 124 tests of the developer build pass, in three parts. `tools/test_update.py` passes with a local server. The setup program compiles
+  without a warning; it did not run. `tools/measure_start.ps1`: 279 ms to the second frame of a cold start.
 - Open: section 6 of the plan. The repository is private, so no copy can find an update. No real update through the setup program ran. No Linux build.
 
 ## 2026-12-25, claude, workflows for 1.0.0-beta

@@ -44,6 +44,20 @@ The copy and the archives are at the limit of NTFS and Defender. More threads di
 - One hidden process waits for the next start (`plat_spare.h`). It has the window size of the last run.
 - A cold start shows the window with the last picture before the setup of the app (`bare_window_early` in Bare).
 - A folder of 100,000 files is read by two threads.
+
+Conqueror / RustyFiles, in ms. Warm is with the waiting process, cold is without it.
+
+| Start | Window | File list complete | All complete | Memory |
+|---|---|---|---|---|
+| Warm, empty folder | 36 / 34 | 42 / 62 | 65 / 62 | 80 / 25 MB |
+| Warm, 100,000 files | 35 / 35 | 173 / 63 | 173 / 81 | 106 / 43 MB |
+| Warm, 2,000 pictures | 35 / 35 | 64 / 65 | 219 / 65 | 81 / 21 MB |
+| Cold, empty folder | 56 / 59 | 248 / 197 | 278 / 197 | 77 / 33 MB |
+| Cold, 100,000 files | 45 / 74 | 367 / 228 | 367 / 228 | 105 / 65 MB |
+| Cold, 2,000 pictures | 52 / 68 | 277 / 237 | 438 / 237 | 79 / 44 MB |
+
+The warm start with 100,000 files changed a lot between runs: 65 to 191 ms here, and a median of 95 ms in the run before.
+
 - A cold start needs about 200 ms for the graphics driver (D3D12, NVIDIA). RustyFiles needs less, because its window uses less of it.
 
 ## 4. Updates
@@ -65,4 +79,5 @@ The copy and the archives are at the limit of NTFS and Defender. More threads di
 - [ ] A real update through the setup program on a PC. It changes the installed copy, so the owner must agree first.
 - [ ] Push the branch `fast-start` of Bare, and put its commit into `.github/pins.env`.
 - [ ] The Linux build of this branch.
+- [ ] A cold start is slower than RustyFiles until the file list is complete.
 - [ ] Memory: 77 MB with an empty folder. RustyFiles has 33 MB.
