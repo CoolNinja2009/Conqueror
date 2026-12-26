@@ -185,6 +185,8 @@ void pins_move(int i, int delta);   /* -1 up, +1 down */
 int  pins_insert(const wchar_t *path, int at);   /* pin (or move a pin) before place at; returns the place after it */
 
 /* The session (session.c): the open and closed tabs, kept as they change and restored at start. */
+bool app_fast_start(void);          /* a process waits for the next start (plat_spare.h). Never in portable mode */
+void app_fast_start_set(bool on);
 int  session_load(void);            /* restores open tabs if app.restore_session, and the closed list; returns tabs opened */
 void session_save(bool now);        /* every frame: writes when tabs changed (at most every 2 s, or now) */
 

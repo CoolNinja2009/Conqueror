@@ -37,6 +37,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
 - **Sidebar.** Groups that collapse, move and hide (right-click, or the X of a header): Recent, Pinned, Smart folders, Devices, Tools,
   Network, Recycle Bin and plugin sections. Tools has a row for each tool (Clean, Disks, Downloads, Games, Library, editors, Terminal and more).
   Settings > Sidebar brings them back and sets one of four widths. `:sidebar [show|hide|size|collapse|expand|reset]`.
+- **Fast start (Windows).** One hidden process waits for the next start, so a new window opens almost at once (Settings > Startup, on by default).
 - **Navigation.** Tabs (drag between windows), split panes, Back, Forward, Up (also the mouse side buttons), a
   breadcrumb address bar, pinned folders (drag a folder to the Pinned section to pin it), a folder tree under
   drives and pins (chevrons), a Recent section of the folders opened last, This PC, saved folder views (a layout
@@ -290,6 +291,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `.github/workflows/`, `.github/actions/setup/`, `.github/pins.env`, `.github/dependabot.yml` | The GitHub workflows (build, checks, release, version bump), their common setup, and the exact commits of Bare and Ravager (`docs/notes/ci.md`) |
 | `tools/version.py` | The version `<major>.<minor>.<bump>` in `CMakeLists.txt`: show, next, check, set |
 | `tools/ci/run_tests.py`, `tools/ci/tests.json` | Runs `ctest` on a runner, and the one list of the tests that do not run there (all disk tests), with reasons |
+| `tests/bench_open.c` | Measures starts of Conqueror and other programs until the window is complete, cold or warm (`BENCH_KEEP`), with pictures (`BENCH_TRACE`) |
 | `tools/measure_start.ps1` | Measures the start of the app some times, and names the slowest phases (`mark` in `main.c`) |
 | `tools/ci/check_setup.ps1`, `release_notes.py`, `test_tools.py` (in `tools/ci/`) | The check of a setup program on a runner, the text of a draft release, and the tests of these tools |
 | `tools/make_icon.py`, `res/brand*.png` | Makes the app icons, and the picture of the app name in the sidebar (in Git, so each checkout has it) |
@@ -633,6 +635,7 @@ All Win32, COM and Shell code. Each `plat/plat_<area>.h` has its Windows code in
 | `pipe_client`, `player_ipc`, `player_window` | Named pipes, the player pipe and the player windows |
 | `plat_doc_pdf.h`, `win/apps/doc_pdf.c` | PDFium in the document helper: the picture of page one, and the text of all pages |
 | `media`, `quick`, `hash`, `http` | Media properties, the values of a photo (`win/photo.c`, `linux/photo.c`), preview handlers and codecs, BCrypt hashes and P-256 signatures, WinHTTP |
+| `spare` | A hidden process that is ready for the next start: `main.c` hands its command line to it (`win/spare.c`, `posix/spare.c` is empty) |
 | `safety`, `fm`, `hotkey` | Restart Manager, Recycle Bin, shadow copies, default file manager, hotkeys |
 | `ui`, `window` | UI requests outside the window, the window place on the screen, the hide of the window at quit |
 

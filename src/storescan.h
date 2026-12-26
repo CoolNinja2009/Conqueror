@@ -32,6 +32,7 @@ typedef struct StoreData {              /* never changes: store_data_free gives 
 typedef struct StoreInfo {
     StoreData *data;                    /* a reference, or NULL */
     bool loading;                       /* the saved state is not read yet */
+    bool slow;                          /* the scan runs for more than a second: worth a word to the user */
     bool scanning, queued;              /* a scan runs, or waits for its turn */
     bool manual;                        /* no automatic scan here (network, removable, cloud): the user can start one */
     bool failed;                        /* the folder can't be read */

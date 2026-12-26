@@ -303,10 +303,12 @@ int plat_cpu_count(void) {
     return si.dwNumberOfProcessors ? (int)si.dwNumberOfProcessors : 1;
 }
 
+static const wchar_t *args_line;    /* plat_args_set */
 PlatChar **plat_args(int *argc) {
     *argc = 0;
-    return CommandLineToArgvW(GetCommandLineW(), argc);
+    return CommandLineToArgvW(args_line ? args_line : GetCommandLineW(), argc);
 }
+void plat_args_set(const PlatChar *line) { args_line = line; }
 void plat_args_free(PlatChar **argv) { if (argv) LocalFree(argv); }
 
 /* ---- the registry -------------------------------------------------------------------------------------------- */

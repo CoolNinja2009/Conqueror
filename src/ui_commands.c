@@ -1057,6 +1057,15 @@ bool ui_cmd_here(int id) {
 #endif
 }
 
+void ui_commands_warm_icons(void) {
+    static const float sizes[] = { 12, 14, 16 };
+    for (size_t i = 0; i < countof(table); i++) {
+        bool again = !table[i].icon;
+        for (size_t k = 0; k < i && !again; k++) again = table[k].icon == table[i].icon;
+        for (size_t s = 0; s < countof(sizes) && !again; s++) ui_icon(table[i].icon, sizes[s], L.window);
+    }
+}
+
 void ui_commands_init(void) {
 #ifdef _WIN32
     if (!disks_look_only()) { cmd_register(table, (int)countof(table)); return; }

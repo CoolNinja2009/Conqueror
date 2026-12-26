@@ -104,6 +104,9 @@ int  plat_cpu_count(void);
 /* The command line as arguments (argv[0] is the program). Free with plat_args_free. */
 PlatChar **plat_args(int *argc);
 void       plat_args_free(PlatChar **argv);
+#ifdef _WIN32
+void       plat_args_set(const PlatChar *line);   /* a different command line for plat_args (win/spare.c); line stays the caller's */
+#endif
 
 /* ---- system settings (the Windows registry) ---------------------------------------------------------------------- */
 

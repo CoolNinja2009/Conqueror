@@ -725,7 +725,7 @@ void ui_sidebar(void) {
         /* Settings, at the foot of the pane: always in reach, never scrolled away. A hairline above it while the
          * list goes on below, so the cut-off row reads as the edge of a scrolled list. */
         bare_row(.width = w, .pad = { 0, 14, 0, 14 }) {
-            bare_box(.width = BARE_GROW, .height = 1, .color = more_below ? L.hairline : BARE_CLEAR, .animate = L.fast);
+            bare_box(.width = BARE_GROW, .height = 1, .color = more_below ? L.hairline : BARE_CLEAR);
         }
         bare_row(.width = w, .pad = { L.compact ? 2.0f : 4.0f, L.compact ? 5.0f : 8.0f, L.compact ? 5.0f : 8.0f, L.compact ? 5.0f : 8.0f }) {
             bare_row(.id = BARE_ID("side_settings"), .width = BARE_GROW, .height = L.side_row_h, .pad = { 0, 10, 0, 10 },

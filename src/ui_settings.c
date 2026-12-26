@@ -505,6 +505,13 @@ static void startup(void) {
         if (toggle(BARE_ID("set_restore"), "Restore previous session",
                    "Reopen last time's tabs when Conqueror starts.", app.restore_session, true))
             app.restore_session = !app.restore_session;
+#ifdef _WIN32
+        divider();
+        if (toggle(BARE_ID("set_fast"), "Keep Conqueror ready in the background",
+                   portable_on() ? "Not available in portable mode." : "New windows open almost at once. Uses about 60 MB of memory.",
+                   app_fast_start(), !portable_on()))
+            app_fast_start_set(!app_fast_start());
+#endif
         divider();
         if (toggle(BARE_ID("set_split"), "Start with two panes", "Shows two folders side by side when Conqueror starts.", ui_start_split(), true))
             ui_start_split_set(!ui_start_split());

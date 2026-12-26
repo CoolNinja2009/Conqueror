@@ -13,5 +13,6 @@
 #include "plat_text.h"
 #include "plat_file.h"
 #include "plat_proc.h"
+#include "plat_spare.h"
 
 #endif

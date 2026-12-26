@@ -336,7 +336,7 @@ StScan *store_scan_merge(StScan *const *in, int n) {
 #define SAMPLE_MS 300000u               /* the drives, always */
 #define LIVE_MS 15000u                  /* a drive that the window shows */
 #define NEW_DRIVE_MS 1000u              /* This PC waits this long for the first answer of a drive */
-#define SETTLE_MS 700u                  /* a folder must stay this long before a scan */
+#define SETTLE_MS 150u                  /* a folder must stay this long before a scan */
 #define PART_MIN 1000000u
 #define MAX_KNOWN 400
 #define COARSE 160                      /* the steps of the saved estimate, and of the one from a scan in memory */
@@ -380,6 +380,7 @@ typedef struct Place {
     uint64_t dirty0, dirty1;            /* the first and the last change since the last scan (ms) */
     uint64_t scan_end;
     uint32_t scan_ms;
+    uint64_t scan_began;
     int64_t scan_at;                    /* the last complete scan, unix */
 } Place;
 
@@ -1507,6 +1508,7 @@ static unsigned scan_main(void *arg) {
         if (p) {
             p->queued = false;
             p->scanning = true;
+            p->scan_began = now_ms();
             S.scanning = p;
             S.prog_files = S.prog_bytes = 0;
             plat_atomic_set(&S.cancel, 0);
@@ -1662,6 +1664,7 @@ bool store_get(StoreKind kind, const wchar_t *path, StoreInfo *out) {
         out->queued = p->queued;
         out->manual = p->manual;
         out->failed = p->failed;
+        out->slow = p->scanning && now_ms() - p->scan_began > 1000;
         if (p->scanning) { out->files = S.prog_files; out->bytes = S.prog_bytes; }
         if (kind == STORE_PC) {
             for (int i = 0; i < S.n; i++) {

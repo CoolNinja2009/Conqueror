@@ -1029,8 +1029,8 @@ static struct { const char *name; double ms; } marks[24];
 static int mark_count;
 
 static double since_created(void) {
-    uint64_t created = 0;
-    plat_process_times(&created, NULL, NULL);
+    uint64_t created = plat_spare_began();   /* a start that this process got as the spare */
+    if (!created) plat_process_times(&created, NULL, NULL);
     return (double)(plat_time_now() - created) / 10000.0;
 }
 
@@ -1038,23 +1038,91 @@ static void mark(const char *name) {
     if (mark_count < (int)countof(marks)) marks[mark_count].name = name, marks[mark_count++].ms = since_created();
 }
 
+bool app_fast_start(void) { return !portable_on() && db_get_bool("fast_start", true); }
+
+void app_fast_start_set(bool on) {
+    db_set_bool("fast_start", on);
+    if (on) plat_spare_start();
+    else plat_spare_quit();
+}
+
+/* The next start is fast when a process waits for it. It starts when this window is at rest: 3 seconds after its first frame. */
+static void next_spare(bool first) {
+    static double at;
+    if (first) at = app_fast_start() && !picker_active() ? precise_ms() + 3000 : 0;
+    if (!at) return;
+    double left = at - precise_ms();
+    if (left > 0) { bare_wake_in((float)(left / 1000.0) + 0.01f); return; }
+    at = 0;
+    plat_spare_start();
+}
+
+/* The window: made early in a spare, else after the saved state is read. */
+static bool open_window(bool spare) {
+    /* For captures: CONQUEROR_ZOOM=1.5 draws as a 150% display would, and CONQUEROR_WINDOW=1200x700 sets the
+     * window's size in logical pixels (1280 x 800 at 200% is taller than many screens). */
+    const char *zoom = getenv("CONQUEROR_ZOOM"), *win = getenv("CONQUEROR_WINDOW");
+    int ww = picker_active() ? 1000 : 1280, wh = picker_active() ? 660 : 800;
+    if (picker.pipe) {              /* the size of the last dialog */
+        char size[32];
+        if (!db_get_text("dialog.size", size, sizeof size) || sscanf(size, "%dx%d", &ww, &wh) != 2) ww = 1000, wh = 660;
+    }
+    if (win && sscanf(win, "%dx%d", &ww, &wh) != 2) ww = 1280, wh = 800;
+    return bare_window_with(.width = ww, .height = wh, .title = picker_active() ? picker_title() : "Conqueror", .frameless = !picker_active(), .min_width = 720,
+                            .min_height = 460, .zoom = zoom ? (float)atof(zoom) : 0, .prepared = spare);
+}
+
+/* Two frames before the window shows: the graphics driver compiles the shaders, and the letters and the icons are drawn once for the
+ * sizes of the UI. The first real frame has all of them then. The window can show the last of these frames for a moment, so all of
+ * it has the colour of the window. */
+static void warm_frames(void) {
+    static const float sizes[] = { 10, 10.5f, 11, 11.5f, 12, 12.5f, 13, 13.5f, 14, 16, 17, 20 };
+    static const char letters[] = "etaoinshrdlucmfwypvbgkjqxz 0123456789 ETAOINSHRDLUCMFWYPVBGKJQXZ .,:-_()/\\%&+\xE2\x80\xA6";
+    app.dark = shell_dark_mode();
+    look_update();
+    for (int k = 0; k < 2 && bare_frame(); k++) {
+        bare_column(.width = BARE_GROW, .height = BARE_GROW, .color = L.window) {
+            for (int i = 0; i < countof(sizes); i++)
+                for (int w = 0; w < 2; w++)
+                    bare_text(letters, .font = app.font, .size = sizes[i], .color = L.window, .weight = w ? BARE_SEMIBOLD : BARE_REGULAR);
+            ui_commands_warm_icons();
+        }
+    }
+}
+
 int main(void) {
+    if (plat_spare_hand()) return 0;   /* a process that is ready takes this start (plat_spare.h) */
     mark("main");
+    bool spare = false;
     {   /* Conqueror --check-theme <file>: the report of a theme author, on standard output */
         int n = 0;
         wchar_t **args = plat_args(&n);
         if (args && n == 3 && !wcscmp(args[1], L"--check-theme")) return ui_theme_check_file(args[2]);
         if (args && n == 2 && !wcscmp(args[1], L"--version")) { puts("Conqueror " CONQUEROR_VERSION); return 0; }
+        if (args && n == 2 && !wcscmp(args[1], L"--spare-quit")) { plat_spare_quit(); return 0; }   /* setup, before it replaces files */
+        spare = args && n == 2 && !wcscmp(args[1], L"--spare");
 #ifdef __linux__
         if (args && n == 2 && !wcscmp(args[1], L"--file-manager-service")) return plat_fm_service();
 #endif
         if (args) plat_args_free(args);
     }
-    if (!picker_parse()) return 2;
+    if (spare && !plat_spare_claim()) return 0;
+    if (!spare && !picker_parse()) return 2;
     if (picker_active()) saving = false;
     portable_apply();               /* portable mode: the state folder next to the program, before Bare and db_open */
     bare_prepare();                 /* the GPU device is made on a thread while the setup below runs */
     plat_ui_thread_begin();
+    if (spare) {                    /* only what does not depend on the saved state */
+        if (!open_window(true)) return 1;
+        load_fonts();
+        shell_init();
+        app.place_count = shell_places(app.places, countof(app.places));   /* their names are slow the first time */
+        warm_frames();
+        if (!plat_spare_wait()) { bare_quit(); return 0; }
+        bare_window_start();
+        mark_count = 0;
+        want_front_until = precise_ms() + 2000;
+    }
     mark("ole");
     db_open();                      /* saved state; problems are told once the window is up */
     mark("db");
@@ -1074,7 +1142,7 @@ int main(void) {
     settings_load();
     mark("settings");
     /* Setup that needs no window, before it: it runs while the GPU device is made. */
-    shell_init();
+    if (!spare) shell_init();
     mark("shell");
     app.place_count = shell_places(app.places, countof(app.places));
     mark("places");
@@ -1127,17 +1195,7 @@ int main(void) {
         if (strstr(appear, "dark")) { app.dark = true; app.follow_system_theme = false; }
     }
 
-    /* For captures: CONQUEROR_ZOOM=1.5 draws as a 150% display would, and CONQUEROR_WINDOW=1200x700 sets the
-     * window's size in logical pixels (1280 x 800 at 200% is taller than many screens). */
-    const char *zoom = getenv("CONQUEROR_ZOOM"), *win = getenv("CONQUEROR_WINDOW");
-    int ww = picker_active() ? 1000 : 1280, wh = picker_active() ? 660 : 800;
-    if (picker.pipe) {              /* the size of the last dialog */
-        char size[32];
-        if (!db_get_text("dialog.size", size, sizeof size) || sscanf(size, "%dx%d", &ww, &wh) != 2) ww = 1000, wh = 660;
-    }
-    if (win && sscanf(win, "%dx%d", &ww, &wh) != 2) ww = 1280, wh = 800;
-    if (!bare_window_with(.width = ww, .height = wh, .title = picker_active() ? picker_title() : "Conqueror", .frameless = !picker_active(), .min_width = 720,
-                     .min_height = 460, .zoom = zoom ? (float)atof(zoom) : 0)) {
+    if (!spare && !open_window(false)) {
 #ifdef __linux__
         plat_window_failed("Conqueror");
 #endif
@@ -1145,7 +1203,7 @@ int main(void) {
     }
     mark("window");
     if (app.app_icon != APP_ICON_GRAPHITE) shell_app_icon_set(app.app_icon);   /* the .exe has graphite */
-    load_fonts();
+    if (!spare) load_fonts();
     mark("fonts");
     /* Up and Down pick address suggestions; single-line fields shouldn't also jump to the ends */
     bare_edit_bind(BARE_KEY_UP, 0, BARE_EDIT_NONE);
@@ -1186,6 +1244,7 @@ int main(void) {
             else bare_wake_in(0.05f);
         }
         whole_frame(NULL);
+        next_spare(frame_no == 1);
         ui_dnd_after_frame();
         ui_tabdock_after_frame();   /* a tab dragged out of the window: the system's drag loop */
         if (tab_arrival_event) {
@@ -1200,7 +1259,9 @@ int main(void) {
     if (ft) fclose(ft);
 
     picker_pipe_end();              /* the app of the dialog gets its answer first */
+    bool ready = !picker_active() && app_fast_start();   /* a process for the next start, also after a very short run */
     plat_window_hide();             /* the window goes at once: the quit steps below can wait for threads and helpers */
+    if (ready) plat_spare_start();
     ui_xfer_quit();                 /* a copy stops, without a partial file */
     if (!picker_active()) {
         ui_workspace_quit();        /* the open workspace keeps the tabs of now, before they are freed */

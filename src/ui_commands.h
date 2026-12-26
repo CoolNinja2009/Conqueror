@@ -135,6 +135,7 @@ const CmdDef *ui_command_def(UiCmd id);
 UiCmd ui_command_id(const char *text);
 #else
 /* Registers the table. Call once at start, before the first frame. */
+void ui_commands_warm_icons(void);   /* draws the icons of the commands once, in a hidden window (main.c, warm_frames) */
 void ui_commands_init(void);
 
 /* Runs a command. argv: the words after the command and its subcommand (from the ":" line), or NULL. paths: the

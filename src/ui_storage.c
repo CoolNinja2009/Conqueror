@@ -364,7 +364,7 @@ void sg_total(SgView *v, float width, bool future) {
             est = e;
             if (last) break;
         }
-        if (a.t1 >= v->now) {           /* now */
+        if ((v->now - a.t1) * v->xw < 3 * (a.t1 - a.t0)) {   /* now. The clock can be some pixels ahead of the view */
             if (!app.high_contrast) sg_dot(&v->cv, px, py, width + 3.5f, c, 0.22f);
             sg_dot(&v->cv, px, py, width + 0.6f, c, 1);
         }
@@ -680,7 +680,8 @@ static void strip_figures(const SgView *v) {
         fmt_size(t, sizeof t, d->total);
         snprintf(a, sizeof a, "%s of %s", used, t);
     } else snprintf(a, sizeof a, "%s", used);
-    if (v->in.scanning) snprintf(b, sizeof b, d->n > 2 ? "Updating\xE2\x80\xA6" : "Reading the dates\xE2\x80\xA6");
+    bool busy = v->in.scanning && (v->in.slow || d->n <= 2);   /* a short scan changes no text: the graph would move twice */
+    if (busy) snprintf(b, sizeof b, d->n > 2 ? "Updating\xE2\x80\xA6" : "Reading the dates\xE2\x80\xA6");
     else {
         TlView w = tl_axis_target(&v->ax);
         double from = fmax(w.t0, v->first);
@@ -692,7 +693,7 @@ static void strip_figures(const SgView *v) {
     }
     bare_column(.pad = { 0, 4, 0, 8 }, .gap = 1, .align = BARE_END, .justify = BARE_CENTER) {
         bare_text(a, .font = app.font_semibold, .size = 12.5f, .color = L.text, .nowrap = true, .shadow = L.text_shadow);
-        if (!L.compact || v->in.scanning) bare_text(b, .font = app.font, .size = 11, .color = L.muted, .nowrap = true, .shadow = L.text_shadow);
+        if (!L.compact || busy) bare_text(b, .font = app.font, .size = 11, .color = L.muted, .nowrap = true, .shadow = L.text_shadow);
     }
 }
 

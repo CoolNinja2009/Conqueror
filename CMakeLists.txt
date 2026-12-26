@@ -477,6 +477,13 @@ bare_add_shaders(Conqueror OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/src/generated/time
 )
 if(MSVC)
     target_link_options(Conqueror PRIVATE /ENTRY:mainCRTStartup /MANIFEST:NO)   # app.rc carries ours
+    # A start that a waiting process takes (src/plat/win/spare.c) needs none of these. They load at their first call.
+    target_link_libraries(Conqueror PRIVATE delayimp)
+    foreach(dll winmm imm32 version setupapi uiautomationcore d3d11 dxgi mfplat mfreadwrite shlwapi oleaut32 ole32 shell32 comctl32 dwmapi propsys
+            cldapi cfgmgr32 virtdisk wofutil winhttp bcrypt gdi32)
+        target_link_options(Conqueror PRIVATE /DELAYLOAD:${dll}.dll)
+    endforeach()
+    target_link_options(Conqueror PRIVATE /IGNORE:4199)   # a name of the list that this build does not use
 else()
     target_link_options(Conqueror PRIVATE -mwindows)
 endif()
@@ -871,6 +878,10 @@ include(cmake/instant.cmake)      # ConquerorInstant: the copies of instant file
 include(cmake/seeds.cmake)        # ConquerorSeeds: the bytes of the seeds
 
 # Large-folder benchmark: bench_fs <folder> (make one with tools/make_fixture.ps1).
+if(WIN32)   # the time of a start until the window is complete, for more than one program
+    add_executable(bench_open tests/bench_open.c)
+    target_link_libraries(bench_open PRIVATE user32 gdi32 psapi)
+endif()
 add_executable(bench_fs tests/bench_fs.c)
 target_compile_options(bench_fs PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(bench_fs PRIVATE splorer_core)

@@ -379,11 +379,15 @@ int shell_places(Place *out, int max) {
             if (def) wcsncpy(p->def, def, countof(p->def) - 1);
             free(def);
             p->key = known[i].key;
-            wchar_t name[PLAT_PATH_MAX];
-            if (plat_shell_item(path, name, countof(name), NULL) && name[0])
-                u8_from_w(p->name, sizeof p->name, name, -1);
-            else
-                u8_from_w(p->name, sizeof p->name, path_leaf(path), -1);
+            /* The name takes 3 ms for each folder. A process that got ready before its start (plat_spare.h) asked for it then. */
+            static struct { wchar_t path[PLAT_PATH_MAX]; char name[128]; } known_name[countof(known)];
+            if (wcscmp(known_name[i].path, path)) {
+                wchar_t name[PLAT_PATH_MAX];
+                bool ok = plat_shell_item(path, name, countof(name), NULL) && name[0];
+                u8_from_w(known_name[i].name, sizeof known_name[i].name, ok ? name : path_leaf(path), -1);
+                wcsncpy(known_name[i].path, path, PLAT_PATH_MAX - 1);
+            }
+            memcpy(p->name, known_name[i].name, sizeof p->name);
             p->glyph = known[i].glyph;
             n++;
         }
