@@ -22,4 +22,17 @@ uint32_t plat_copy_folder(const PlatChar *to, uint32_t attrs);
 /* Tells the other programs (Explorer) that a new item is there. */
 void plat_copy_tell(const PlatChar *made, bool folder);
 
+/* Notes of the files that the engine makes now, for a copy whose process ends in the middle. Windows makes a new file without bytes
+ * before plat_copy_file can mark it, so an empty file, or one with only zeros, can stay with the name of a complete one.
+ * open: one file in dir. NULL is good for the other calls. close: a run came to its end, so the notes go.
+ * plat_copy_note: this lane makes `to` now. to NULL: it is ready.
+ * plat_copy_notes_clean: reads the notes of processes that ended. It removes a target only when that is new, has no byte
+ * except zeros, and is different from its source. So no data can go. Returns how many. */
+#define PLAT_COPY_LANES 16
+typedef struct PlatCopyNotes PlatCopyNotes;
+PlatCopyNotes *plat_copy_notes_open(const PlatChar *dir);
+void plat_copy_note(PlatCopyNotes *n, int lane, const PlatChar *from, const PlatChar *to);
+void plat_copy_notes_close(PlatCopyNotes *n);
+int  plat_copy_notes_clean(const PlatChar *dir);
+
 #endif

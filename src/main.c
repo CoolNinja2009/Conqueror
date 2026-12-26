@@ -20,6 +20,7 @@
 #include "catalog.h"
 #include "clip.h"
 #include "db.h"
+#include "fastcopy.h"
 #include "doccache.h"
 #include "icons.h"
 #include "posters.h"
@@ -1276,6 +1277,9 @@ int main(void) {
     }
     mark("open");
     if (db_problem()[0]) app_toast("%s", db_problem());
+    wchar_t state[1024];
+    db_state_dir(state, 1024);
+    fastcopy_notes_in(state);       /* and the blank files of a copy that did not come to its end go */
 
     /* CONQUEROR_FRAMETIMES=file: one line per frame, "build_ms interval_ms" (the UI pass, and the time
      * since the previous frame began, presentation included), for measuring on the real clock. Its first line,

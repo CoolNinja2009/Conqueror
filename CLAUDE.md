@@ -638,7 +638,7 @@ All Win32, COM and Shell code. Each `plat/plat_<area>.h` has its Windows code in
 | `instant` | Files that a folder shows before their bytes are there: Cloud Files API (`win/instant.c`), FUSE (`linux/instant.c`, `posix/file_at.c`, `tests/posix/test_instant_fs.c`) |
 | `seed` | Seeds: remove the bytes of a file, and give them again when a program opens it (`win/seed.c` Cloud Files, `linux/seed.c` FUSE, `tests/test_seed_sys.c`) |
 | `win/cloud.c`, `win/cloud.h` | The Cloud Files code that instant files and seeds share |
-| `copy` | The calls of the fast copy engine: `CopyFile2`, disk types (`win/copy.c`). `posix/copy.c` is empty |
+| `copy` | The calls of the fast copy engine: `CopyFile2`, disk types, and the notes that remove blank files after a killed copy (`win/copy.c`). `posix/copy.c` is empty |
 | `link` | Shortcut files (.lnk) that Create shortcut, Paste shortcut and an Alt drop make |
 | `pipe_client`, `player_ipc`, `player_window` | Named pipes, the player pipe and the player windows |
 | `plat_doc_pdf.h`, `win/apps/doc_pdf.c` | PDFium in the document helper: the picture of page one, and the text of all pages |

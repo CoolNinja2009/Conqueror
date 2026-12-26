@@ -17,7 +17,9 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Changed in Bare: a key goes to one field only (e1e30c3). Before it, the Enter of `:new folder` also closed the name sheet.
 - Checked: all 124 tests (`disk_reader` ran alone), 27 of Bare, and the scripts for the picker, dialogs, instant files, seeds, keys and workflows. The workflow Build is green for 69d3644.
 - Then the owner agreed to the push: Bare `main` is e1e30c3, and `.github/pins.env` names it.
-- Open: a killed copy leaves up to 10 partial files with their final names. The scroll times and the idle CPU of Liquid need the real screen without a game.
+- Then: a killed copy left up to 10 partial files with their final names. Now Windows removes most of them at the kill, and the next start removes the blank ones
+  (`plat/win/copy.c`, `fastcopy.c`, tests in `test_fastcopy.c` and `copy_killed`).
+- Open: the scroll times and the idle CPU of Liquid need the real screen without a game.
 - Open: the backdrop worker of Bare tries again each 500 ms when Windows refuses the desktop picture (`backdrop_win32.c`). Look at its CPU on the lock screen.
 
 ## 2026-12-26, claude, merge of Bare `main` into `fast-start` (branch `speed-update-about`)

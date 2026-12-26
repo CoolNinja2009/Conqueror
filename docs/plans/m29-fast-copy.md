@@ -292,6 +292,9 @@ Owner request, 2026-12-24: a click on the transfer progress at the bottom right 
 - The model is `src/xferstat.c` (no UI, `tests/test_xferstat.c`), and the drawing is `src/ui_xfer_detail.c`.
 
 - [x] The close of the app during a copy left up to 4 partial files (1 with the shell engine). `ui_xfer_quit` now stops the job first.
+- [x] A killed app left up to 10 partial files, some with the full size. Each new file now has the "delete on close" mark until all its bytes
+  are there (`plat/win/copy.c`). Windows makes the file before it can get the mark, so the engine also keeps notes of its files (`copy-*.notes` in the state folder).
+  The next start removes a noted file only when it is new, has no byte except zeros and is different from its source. A power loss can still leave a part.
 
 ### Task 6: measure, check and document
 

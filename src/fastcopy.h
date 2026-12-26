@@ -63,5 +63,8 @@ typedef struct FastHost {
 int  fastcopy_lanes(int from_seeks, int to_seeks);
 /* Copies the items on the calling thread and on threads of its own. Returns at the end. */
 void fastcopy_run(FastItem *items, int n, const FastHost *host);
+/* At the start of the app: the engine keeps its notes in this folder (plat_copy_notes_open), and a thread removes the blank files
+ * of copies whose process ended. Without this call, the engine keeps no notes. */
+void fastcopy_notes_in(const wchar_t *dir);
 
 #endif

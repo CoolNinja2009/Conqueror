@@ -183,7 +183,10 @@ def copy_killed(b):
         bad = [x for x in there if want.get(x) not in (None, there[x])]
         print(f'       round {i}: {len(there)} files, {len(bad)} partial {bad[:3]}')
         assert hashes(b.path('from')) == want, 'the source is different'
-    b.app([], 500)
+        b.app([], 500)      # the next start removes the blank files
+        there = hashes(b.path(f'to{i}', 'from'))
+        bad = [x for x in there if want.get(x) != there[x]]
+        assert not bad, f'after the next start: {bad}'
 
 
 @case

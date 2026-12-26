@@ -44,6 +44,7 @@ typedef struct Run {
     bool large;                  /* a large file is on its way */
     uint64_t work, work_total, item_work;
     PlatAtomic lane;
+    PlatCopyNotes *notes;
 } Run;
 
 /* row: where the window shows the file, or -1. The last row is for the large file, because there is only one at a time. */
@@ -329,7 +330,10 @@ static uint32_t copy_file(Lane *l) {
     path_for_api(l->from, PATH_CAP, l->raw);
     if (!path_of(r, l->e, true, l->raw)) return PLAT_ERR_FILENAME_EXCED_RANGE;
     path_for_api(l->to, PATH_CAP, l->raw);
-    return plat_copy_file(l->from, l->to, on_step, l);
+    plat_copy_note(r->notes, l->id, l->from, l->to);
+    uint32_t error = plat_copy_file(l->from, l->to, on_step, l);
+    plat_copy_note(r->notes, l->id, NULL, NULL);
+    return error;
 }
 
 static unsigned lane_run(void *arg) {
@@ -391,6 +395,16 @@ static void put_in_order(Run *r) {
     free(order);
 }
 
+static wchar_t notes_dir[1024];     /* set one time, before the first copy */
+
+static unsigned clean_notes(void *arg) { (void)arg; plat_copy_notes_clean(notes_dir); return 0; }
+
+void fastcopy_notes_in(const wchar_t *dir) {
+    if (!dir || !dir[0] || wcslen(dir) >= 1024) return;
+    wcscpy(notes_dir, dir);
+    plat_thread_detach(clean_notes, NULL);
+}
+
 void fastcopy_run(FastItem *items, int n, const FastHost *host) {
     for (int i = 0; i < n; i++) { items[i].end = FAST_LEFT; items[i].missing = 0; items[i].miss_path = NULL; items[i].miss_error = 0; }
     if (n <= 0 || !plat_copy_available()) return;
@@ -430,6 +444,7 @@ void fastcopy_run(FastItem *items, int n, const FastHost *host) {
             host->stats->f = (FastFigures){ .counted = true, .items = taken, .bytes_total = bytes, .files_total = files };
             plat_unlock(&host->stats->lock);
         }
+        r.notes = notes_dir[0] ? plat_copy_notes_open(notes_dir) : NULL;
         uint32_t quiet = plat_quiet_errors_begin();                /* a card that goes away: an error, not a message of the system */
         PlatThread *t[FASTCOPY_THREADS - 1] = { 0 };
         if (lanes > 1) put_in_order(&r);
@@ -438,6 +453,7 @@ void fastcopy_run(FastItem *items, int n, const FastHost *host) {
         for (int i = 0; i < FASTCOPY_THREADS - 1; i++)
             if (t[i]) { plat_thread_join(t[i], PLAT_FOREVER); plat_thread_free(t[i]); }
         plat_quiet_errors_end(quiet);
+        plat_copy_notes_close(r.notes);
     }
     for (int i = 0; r.it && i < n; i++)
         items[i].end = !r.it[i].made ? FAST_LEFT : r.it[i].open ? FAST_STOPPED : FAST_DONE;

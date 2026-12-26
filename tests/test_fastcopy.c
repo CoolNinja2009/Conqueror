@@ -4,6 +4,7 @@
 #include <objbase.h>
 #include <aclapi.h>
 #include <sddl.h>
+#include <shellapi.h>
 #include "fastcopy.h"
 #include "util.h"
 #include "plat/plat.h"
@@ -11,6 +12,7 @@
 #include "plat/plat_fileop.h"
 
 #pragma comment(lib, "advapi32")
+#pragma comment(lib, "shell32")
 
 #define MB (1u << 20)
 
@@ -174,6 +176,103 @@ TEST(a_stop_leaves_no_file) {
     s = (Steps){ 0 };
     CHECK(plat_copy_file(fx(L"s\\big.bin"), fx(L"s\\copy.bin"), step, &s) == 0);
     CHECK(s.bytes == 64ull * MB && s.calls > 4 && same_bytes(fx(L"s\\big.bin"), fx(L"s\\copy.bin")));   /* each byte counts one time */
+}
+
+/* The app ends in the middle of a file, as with Task Manager: "test_fastcopy --killed <from> <to> <bytes>" copies and ends itself. */
+static bool end_here(void *user, uint64_t bytes) {
+    int64_t *left = user;
+    *left -= (int64_t)bytes;
+    if (*left <= 0) TerminateProcess(GetCurrentProcess(), 77);
+    return true;
+}
+
+TEST(a_killed_copy_leaves_no_file) {
+    wchar_t exe[MAX_PATH], line[MAX_PATH * 6];
+    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    fx_dir(L"kill");
+    big_file(fx(L"kill\\a.bin"), 24 * MB, 5);
+    big_file(fx(L"kill\\locked.bin"), 24 * MB, 6);
+    SetFileAttributesW(fx(L"kill\\locked.bin"), FILE_ATTRIBUTE_READONLY);
+    const wchar_t *from[] = { L"kill\\a.bin", L"kill\\locked.bin" };
+    const int at[] = { 1, 9 * MB, 20 * MB };
+    for (int i = 0; i < 6; i++) {
+        const wchar_t *to = fx(L"kill\\copy.bin");
+        swprintf(line, countof(line), L"\"%ls\" --killed \"%ls\" \"%ls\" %d", exe, fx(from[i / 3]), to, at[i % 3]);
+        STARTUPINFOW si = { sizeof si };
+        PROCESS_INFORMATION pi;
+        DWORD code = 0;
+        if (!CreateProcessW(exe, line, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) { CHECK(!"no process"); return; }
+        CHECK(WaitForSingleObject(pi.hProcess, 30000) == WAIT_OBJECT_0);
+        GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        CHECK(code == 77 && !there(to));
+        SetFileAttributesW(to, FILE_ATTRIBUTE_NORMAL);
+        DeleteFileW(to);
+        CHECK(!plat_copy_file(fx(from[i / 3]), to, NULL, NULL) && same_bytes(fx(from[i / 3]), to));      /* and a full copy stays */
+        SetFileAttributesW(to, FILE_ATTRIBUTE_NORMAL);
+        CHECK(DeleteFileW(to));
+    }
+    SetFileAttributesW(fx(L"kill\\locked.bin"), FILE_ATTRIBUTE_NORMAL);
+}
+
+/* "test_fastcopy --notes <folder>": makes the files as Windows has them before the first byte, and ends itself. */
+static void blank(const wchar_t *path, int64_t size) {
+    HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    LARGE_INTEGER at = { .QuadPart = size };
+    SetFilePointerEx(h, at, NULL, FILE_BEGIN);
+    SetEndOfFile(h);
+    CloseHandle(h);
+}
+static const wchar_t *const note_files[] = { L"empty", L"zeros", L"old", L"written", L"same", L"longer" };
+static void notes_child(const wchar_t *dir) {
+    wchar_t from[MAX_PATH], to[MAX_PATH];
+    PlatCopyNotes *n = plat_copy_notes_open(dir);
+    for (int i = 0; n && i < 6; i++) {
+        swprintf(from, MAX_PATH, L"%ls\\%ls.src", dir, note_files[i]);
+        swprintf(to, MAX_PATH, L"%ls\\%ls.dst", dir, note_files[i]);
+        plat_copy_note(n, i, from, to);
+        if (i == 0) blank(to, 0);
+        if (i == 1) blank(to, 100000);
+        if (i == 3) CopyFileW(from, to, FALSE);
+        if (i == 4) blank(to, 100000);
+        if (i == 5) blank(to, 200000);
+    }
+    plat_copy_note(n, 6, from, to);
+    plat_copy_note(n, 6, NULL, NULL);
+    TerminateProcess(GetCurrentProcess(), n ? 77 : 1);
+}
+
+TEST(notes_remove_only_blank_files) {
+    wchar_t exe[MAX_PATH], line[MAX_PATH * 4], rel[MAX_PATH];
+    fx_dir(L"notes");
+    for (int i = 0; i < 6; i++) {
+        swprintf(rel, MAX_PATH, L"notes\\%ls.src", note_files[i]);
+        if (i == 4) blank(fx(rel), 100000); else big_file(fx(rel), 100000, i + 1);
+    }
+    blank(fx(L"notes\\old.dst"), 0);                                /* a file of the user, with a name that a copy wants */
+    Sleep(50);
+    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    swprintf(line, countof(line), L"\"%ls\" --notes \"%ls\"", exe, fx(L"notes"));
+    STARTUPINFOW si = { sizeof si };
+    PROCESS_INFORMATION pi;
+    DWORD code = 0;
+    if (!CreateProcessW(exe, line, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) { CHECK(!"no process"); return; }
+    WaitForSingleObject(pi.hProcess, 30000);
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    CHECK(code == 77);
+    PlatCopyNotes *mine = plat_copy_notes_open(fx(L"notes"));          /* a copy that runs keeps its notes and its files */
+    blank(fx(L"notes\\zeros.live"), 100000);
+    plat_copy_note(mine, 0, fx(L"notes\\zeros.src"), fx(L"notes\\zeros.live"));
+    CHECK(mine && plat_copy_notes_clean(fx(L"notes")) == 2);
+    CHECK(!there(fx(L"notes\\empty.dst")) && !there(fx(L"notes\\zeros.dst")) && there(fx(L"notes\\zeros.live")));
+    CHECK(there(fx(L"notes\\old.dst")) && there(fx(L"notes\\written.dst")) && there(fx(L"notes\\same.dst")) && there(fx(L"notes\\longer.dst")));
+    plat_copy_notes_close(mine);
+    CHECK(plat_copy_notes_clean(fx(L"notes")) == 0);
+    WIN32_FIND_DATAW f;
+    CHECK(FindFirstFileW(fx(L"notes\\*.notes"), &f) == INVALID_HANDLE_VALUE);
 }
 
 TEST(long_paths) {
@@ -457,11 +556,22 @@ TEST(a_quick_stop) {
 }
 
 int main(void) {
+    int argc = 0;
+    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv && argc == 5 && !wcscmp(argv[1], L"--killed")) {
+        int64_t left = _wtoi(argv[4]);
+        plat_copy_file(argv[2], argv[3], end_here, &left);
+        return 1;
+    }
+    if (argv && argc == 3 && !wcscmp(argv[1], L"--notes")) notes_child(argv[2]);
+    LocalFree(argv);
     fx_begin(L"fastcopy");
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     RUN(keeps_what_the_shell_keeps);
     RUN(never_replaces);
     RUN(a_stop_leaves_no_file);
+    RUN(a_killed_copy_leaves_no_file);
+    RUN(notes_remove_only_blank_files);
     RUN(long_paths);
     RUN(knows_the_drives);
     RUN(lanes);

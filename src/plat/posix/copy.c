@@ -13,3 +13,8 @@ uint32_t plat_copy_file(const PlatChar *from, const PlatChar *to, PlatCopyStep s
 
 uint32_t plat_copy_folder(const PlatChar *to, uint32_t attrs) { (void)to; (void)attrs; return PLAT_ERR_NOT_SUPPORTED; }
 void plat_copy_tell(const PlatChar *made, bool folder) { (void)made; (void)folder; }
+
+PlatCopyNotes *plat_copy_notes_open(const PlatChar *dir) { (void)dir; return NULL; }
+void plat_copy_note(PlatCopyNotes *n, int lane, const PlatChar *from, const PlatChar *to) { (void)n; (void)lane; (void)from; (void)to; }
+void plat_copy_notes_close(PlatCopyNotes *n) { (void)n; }
+int  plat_copy_notes_clean(const PlatChar *dir) { (void)dir; return 0; }
