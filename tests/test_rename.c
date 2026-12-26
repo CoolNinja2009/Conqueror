@@ -42,7 +42,7 @@ static bool has_exact_leaf(const wchar_t *dir_rel, const wchar_t *want) {
 static bool any_temp_in(const wchar_t *dir_rel) {
     wchar_t dir[MAX_PATH * 2], pat[MAX_PATH * 2];
     fx_path(dir, dir_rel);
-    _snwprintf(pat, MAX_PATH * 2, L"%ls\\~bsrn-*", dir);
+    _snwprintf(pat, MAX_PATH * 2, L"%ls\\*~renaming-*", dir);
     WIN32_FIND_DATAW fd;
     HANDLE f = FindFirstFileW(pat, &fd);
     if (f == INVALID_HANDLE_VALUE) return false;
@@ -319,6 +319,22 @@ TEST(chain) {
     free_names(now, 3);
 }
 
+TEST(two_circles_and_a_chain) {
+    fx_dir(L"mix");
+    fx_file(L"mix\\a", "a"); fx_file(L"mix\\b", "b"); fx_file(L"mix\\c", "c");      /* a circle of three */
+    fx_file(L"mix\\p", "p"); fx_file(L"mix\\q", "q");                               /* and of two */
+    fx_file(L"mix\\3", "3"); fx_file(L"mix\\1", "1"); fx_file(L"mix\\2", "2");      /* a chain, not in its order */
+    const wchar_t *rel[] = { L"mix\\a", L"mix\\p", L"mix\\3", L"mix\\b", L"mix\\1", L"mix\\q", L"mix\\c", L"mix\\2" };
+    const wchar_t *names[] = { L"b", L"q", L"4", L"c", L"2", L"p", L"a", L"3" };
+    uint32_t errors[8] = { 0 };
+    wchar_t *now[8] = { 0 };
+    CHECK(apply_rel(rel, names, 8, errors, now) == 8);
+    CHECK(has(L"mix\\b", "a") && has(L"mix\\c", "b") && has(L"mix\\a", "c") && has(L"mix\\q", "p") && has(L"mix\\p", "q"));
+    CHECK(has(L"mix\\4", "3") && has(L"mix\\3", "2") && has(L"mix\\2", "1") && !there(L"mix\\1"));
+    CHECK(!any_temp_in(L"mix"));
+    free_names(now, 8);
+}
+
 TEST(case_only_change) {
     fx_dir(L"caseonly");
     fx_file(L"caseonly\\photo.JPG", "pic");
@@ -453,6 +469,7 @@ int main(void) {
     RUN(taken_outside_batch);
     RUN(swap);
     RUN(chain);
+    RUN(two_circles_and_a_chain);
     RUN(case_only_change);
     RUN(invalid_names);
 #ifdef _WIN32

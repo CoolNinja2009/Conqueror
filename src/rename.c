@@ -195,70 +195,91 @@ int rename_plan(const wchar_t *const *paths, int n, const RenameRule *rule, wcha
 
 /* ---- applying ---------------------------------------------------------------------------------------------- */
 
+/* The temporary name of an item in a circle (a to b, b to a). It starts with the old name, so a user can read it when the app ends in
+ * the middle. A file system can have a limit of 255 bytes, so a second try makes it short. */
+static uint32_t rename_aside(const wchar_t *path, const wchar_t *dir, int i, wchar_t *to, int cap) {
+    const wchar_t *leaf = path_leaf(path);
+    uint32_t e = 0;
+    for (int most = 200; most >= 50; most -= 150) {
+        wchar_t tmp[256];
+        int len = (int)wcslen(leaf) < most ? (int)wcslen(leaf) : most;
+        if (len == most && leaf[len - 1] >= 0xD800 && leaf[len - 1] < 0xDC00) len--;      /* not half of a pair */
+        swprintf(tmp, countof(tmp), L"%.*ls ~renaming-%lu-%d", len, leaf, (unsigned long)plat_process_id(), i);
+        if (!path_join(to, cap, dir, tmp)) return PLAT_ERR_FILENAME_EXCED_RANGE;
+        e = ops_rename(path, tmp);
+        if (!e) return 0;
+    }
+    return e;
+}
+
+typedef struct Renames {
+    const wchar_t *const *names;
+    wchar_t **cur, **dirs;          /* where each item is now, and its folder */
+    uint32_t *errors;
+    int done;
+} Renames;
+
+static void rename_one(Renames *r, int i) {
+    wchar_t to[32768];
+    uint32_t e = path_join(to, countof(to), r->dirs[i], r->names[i]) ? ops_rename(r->cur[i], r->names[i]) : PLAT_ERR_FILENAME_EXCED_RANGE;
+    r->errors[i] = e;
+    if (e) return;
+    free(r->cur[i]);
+    r->cur[i] = w_dup(to);
+    r->done++;
+}
+
 int rename_apply(const wchar_t *const *paths, const wchar_t *const *names, int n, uint32_t *errors, wchar_t **now) {
     if (n <= 0) return 0;
-    wchar_t **cur = calloc((size_t)n, sizeof *cur);     /* where each item is right now */
-    wchar_t **dirs = calloc((size_t)n, sizeof *dirs);
-    bool *active = calloc((size_t)n, sizeof *active), *temp = calloc((size_t)n, sizeof *temp);
-    if (!cur || !dirs || !active || !temp) {
-        free(cur); free(dirs); free(active); free(temp);
+    Renames r = { names, calloc((size_t)n, sizeof *r.cur), calloc((size_t)n, sizeof *r.dirs), errors, 0 };
+    int *after = calloc((size_t)n, sizeof *after);      /* the item that gets the name which this one has now, or -1 */
+    bool *active = calloc((size_t)n, sizeof *active), *waits = calloc((size_t)n, sizeof *waits);
+    if (!r.cur || !r.dirs || !after || !active || !waits) {
+        free(r.cur); free(r.dirs); free(after); free(active); free(waits);
         for (int i = 0; i < n; i++) { errors[i] = PLAT_ERR_NOT_ENOUGH_MEMORY; if (now) now[i] = w_dup(paths[i]); }
         return 0;
     }
     for (int i = 0; i < n; i++) {
         errors[i] = 0;
-        cur[i] = w_dup(paths[i]);
+        after[i] = -1;
+        r.cur[i] = w_dup(paths[i]);
         wchar_t parent[32768];
-        if (path_parent(paths[i], parent, countof(parent))) dirs[i] = w_dup(parent);
-        active[i] = names[i] && dirs[i] && cur[i] && wcscmp(names[i], path_leaf(paths[i])) != 0;
+        if (path_parent(paths[i], parent, countof(parent))) r.dirs[i] = w_dup(parent);
+        active[i] = names[i] && r.dirs[i] && r.cur[i] && wcscmp(names[i], path_leaf(paths[i])) != 0;
     }
+    for (int i = 0; i < n; i++)
+        for (int j = 0; active[i] && !waits[i] && j < n; j++)
+            if (j != i && active[j] && same_dir(r.dirs[i], r.dirs[j]) && same_name(names[i], path_leaf(paths[j]))) {
+                after[j] = i;
+                waits[i] = true;
+            }
 
-    /* an item whose new name another item of the batch has now goes through a temporary name first */
-    uint32_t pid = plat_process_id();
+    /* 1 to 2, 2 to 3: the last one goes first, so each file has its old or its new name at all times */
+    for (int i = 0; i < n; i++)
+        if (active[i] && !waits[i])
+            for (int k = i; k >= 0 && active[k]; k = after[k]) { rename_one(&r, k); active[k] = false; }
+
+    /* what is left is a circle: one of its items goes aside, and gets its new name at the end */
     for (int i = 0; i < n; i++) {
         if (!active[i]) continue;
-        bool blocked = false;
-        for (int j = 0; j < n && !blocked; j++)
-            blocked = j != i && active[j] && same_dir(dirs[i], dirs[j]) && same_name(names[i], path_leaf(paths[j]));
-        if (!blocked) continue;
-        wchar_t tmp[64], to[32768];
-        swprintf(tmp, 64, L"~bsrn-%lu-%d.tmp", (unsigned long)pid, i);
-        uint32_t e = ops_rename(cur[i], tmp);
-        if (e) { errors[i] = e; active[i] = false; continue; }
-        if (path_join(to, countof(to), dirs[i], tmp)) { free(cur[i]); cur[i] = w_dup(to); }
-        temp[i] = true;
-    }
-
-    /* the rest straight to their names, then the ones waiting under a temporary name */
-    int done = 0;
-    for (int pass = 0; pass < 2; pass++) {
-        for (int i = 0; i < n; i++) {
-            if (!active[i] || temp[i] != (pass == 1)) continue;
-            wchar_t to[32768];
-            uint32_t e = path_join(to, countof(to), dirs[i], names[i]) ? ops_rename(cur[i], names[i])
-                                                                        : PLAT_ERR_FILENAME_EXCED_RANGE;
-            if (!e) {
-                free(cur[i]);
-                cur[i] = w_dup(to);
-                done++;
-                continue;
-            }
-            errors[i] = e;
-            if (temp[i] && !ops_rename(cur[i], path_leaf(paths[i]))) {   /* back to its old name */
-                free(cur[i]);
-                cur[i] = w_dup(paths[i]);
-            }
+        active[i] = false;
+        wchar_t to[32768];
+        uint32_t e = rename_aside(r.cur[i], r.dirs[i], i, to, countof(to));
+        if (!e) { free(r.cur[i]); r.cur[i] = w_dup(to); }
+        for (int k = after[i]; k >= 0 && active[k]; k = after[k]) { rename_one(&r, k); active[k] = false; }
+        if (e) { errors[i] = e; continue; }
+        rename_one(&r, i);
+        if (errors[i] && !ops_rename(r.cur[i], path_leaf(paths[i]))) {      /* back to its old name */
+            free(r.cur[i]);
+            r.cur[i] = w_dup(paths[i]);
         }
     }
 
     for (int i = 0; i < n; i++) {
-        if (now) now[i] = cur[i];
-        else free(cur[i]);
-        free(dirs[i]);
+        if (now) now[i] = r.cur[i];
+        else free(r.cur[i]);
+        free(r.dirs[i]);
     }
-    free(cur);
-    free(dirs);
-    free(active);
-    free(temp);
-    return done;
+    free(r.cur); free(r.dirs); free(after); free(active); free(waits);
+    return r.done;
 }
