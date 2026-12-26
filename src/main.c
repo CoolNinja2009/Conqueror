@@ -52,9 +52,15 @@
 
 App app;
 
-Tab *active_tab(void) {
+Tab *front_tab(void) {
     if (app.split && app.pane == 1 && app.pane2) return app.pane2;
     return app.tab_count ? app.tabs[app.active] : NULL;
+}
+
+Tab *active_tab(void) {
+    Tab *t = front_tab();
+    if (t && t->asleep) tab_wake(t);
+    return t;
 }
 
 uint32_t ui_pane;
@@ -146,7 +152,7 @@ void app_new_tab(LocKind kind, const wchar_t *path, bool activate) {
     if (app.tab_count >= MAX_TABS) { app_toast("You have %d tabs open. Close one first.", MAX_TABS); return; }
     Tab *t = tab_new(kind, path);
     if (!t) return;
-    Tab *cur = active_tab();
+    Tab *cur = front_tab();         /* it can sleep on: at a start with a folder, that folder opens beside it */
     if (cur && t->view_from == VIEW_FROM_NONE) {   /* nothing saved: the default layout, the order and widths of the tab before */
         memcpy(t->col_w, cur->col_w, sizeof t->col_w);
         if (t->sort != cur->sort || t->desc != cur->desc) tab_set_sort(t, cur->sort, cur->desc);

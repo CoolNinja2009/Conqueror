@@ -308,7 +308,7 @@ int session_load(void) {
             memset(&l->closed[i], 0, sizeof l->closed[i]);
         }
         for (int i = 0; app.restore_session && i < l->open_n && app.tab_count < MAX_TABS; i++) {
-            Tab *t = tab_restore(&l->open[i]);
+            Tab *t = tab_restore_asleep(&l->open[i]);    /* the tab on the screen wakes in active_tab */
             if (!t) continue;
             if (i == l->active) app.active = app.tab_count;
             app.tabs[app.tab_count++] = t;

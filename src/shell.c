@@ -156,6 +156,9 @@ typedef struct TypeSlot {
     int index;
     char name[80];                  /* from the worker */
     unsigned char *px, *big_px;     /* from the worker, made into images by the UI */
+    bool seen;                      /* the worker answered */
+    unsigned char *seen_px;         /* ... with this small icon, which types.cache does not have */
+    const struct TypeKept *kept;    /* what the type looked like in the last run, until the worker answers */
     ShellType type;
 } TypeSlot;
 
@@ -168,6 +171,81 @@ static int type_head, type_tail;
 static PlatEvent *type_event;
 static PlatThread *type_thread;
 static PlatAtomic type_stop;
+
+/* The names and small icons of the last run (types.cache in the cache folder). The shell needs up to 5 ms for each type, so without
+ * them the icons of a full folder come in one after the other. The worker still asks the shell for each type: a change shows then. */
+#define TYPE_PX (48 * 48 * 4)
+#define TYPES_KEPT 256
+typedef struct TypeKept { char ext[32], name[80]; uint32_t icon; unsigned char px[TYPE_PX]; } TypeKept;   /* icon: 0 no picture */
+typedef struct TypeFile { char magic[8]; uint32_t size, count; } TypeFile;
+static const char type_magic[8] = "CQTYPE1";
+static TypeKept *kept;
+static int kept_count;
+static bool kept_changed;
+
+static void kept_path(wchar_t *out, int cap, const wchar_t *leaf) {
+    wchar_t dir[PLAT_PATH_MAX];
+    db_cache_dir(dir, countof(dir));
+    if (!path_join(out, cap, dir, leaf)) out[0] = 0;
+}
+
+static void kept_load(void) {
+    wchar_t path[PLAT_PATH_MAX + 32];
+    kept_path(path, countof(path), L"types.cache");
+    PlatFile *f = path[0] ? plat_file_open(path, PLAT_OPEN_READ | PLAT_SHARE_READ | PLAT_OPEN_SEQUENTIAL) : NULL;
+    if (!f) return;
+    TypeFile h;
+    if (plat_file_read_all(f, &h, sizeof h) && !memcmp(h.magic, type_magic, sizeof h.magic) && h.size == sizeof(TypeKept) && h.count && h.count <= TYPES_KEPT) {
+        TypeKept *k = malloc(sizeof *k * h.count);
+        if (k && plat_file_read_all(f, k, sizeof *k * h.count)) {
+            for (uint32_t i = 0; i < h.count; i++) k[i].ext[sizeof k[i].ext - 1] = 0, k[i].name[sizeof k[i].name - 1] = 0;
+            kept = k;
+            kept_count = (int)h.count;
+        } else free(k);
+    }
+    plat_file_close(f);
+}
+
+static const TypeKept *kept_find(const char *ext) {
+    for (int i = 0; i < kept_count; i++) if (!strcmp(kept[i].ext, ext)) return &kept[i];
+    return NULL;
+}
+
+/* At the end, when a type is new or different: this run first, then what is left of the older runs. */
+static void kept_save(void) {
+    if (!kept_changed) return;
+    wchar_t to[PLAT_PATH_MAX + 32], tmp[PLAT_PATH_MAX + 32];
+    kept_path(to, countof(to), L"types.cache");
+    kept_path(tmp, countof(tmp), L"types.cache.tmp");
+    TypeKept *all = calloc(TYPES_KEPT, sizeof *all);
+    wchar_t dir[PLAT_PATH_MAX];
+    db_cache_dir(dir, countof(dir));
+    plat_make_dirs(dir);
+    PlatFile *f = all && to[0] && tmp[0] ? plat_file_open(tmp, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS) : NULL;
+    if (!f) { free(all); return; }
+    int n = 0;
+    for (int i = 0; i < countof(types) && n < TYPES_KEPT; i++) {
+        const TypeSlot *s = &types[i];
+        if (!s->used || !s->seen) continue;
+        strcpy(all[n].ext, s->ext);
+        memcpy(all[n].name, s->type.name, sizeof all[n].name);
+        const unsigned char *px = s->seen_px ? s->seen_px : s->kept && s->kept->icon ? s->kept->px : NULL;
+        all[n].icon = px != NULL;
+        if (px) memcpy(all[n].px, px, TYPE_PX);
+        n++;
+    }
+    for (int i = 0, own = n; i < kept_count && n < TYPES_KEPT; i++) {
+        bool have = false;
+        for (int k = 0; k < own && !have; k++) have = !strcmp(all[k].ext, kept[i].ext);
+        if (!have) all[n++] = kept[i];
+    }
+    TypeFile h = { .size = sizeof(TypeKept), .count = (uint32_t)n };
+    memcpy(h.magic, type_magic, sizeof h.magic);
+    bool ok = n > 0 && plat_file_write_all(f, &h, sizeof h) && plat_file_write_all(f, all, sizeof *all * (size_t)n);
+    plat_file_close(f);
+    if (!ok || !plat_move(tmp, to, PLAT_MOVE_REPLACE)) plat_delete_file(tmp);
+    free(all);
+}
 
 static void type_enqueue(TypeSlot *s) {
     plat_lock(&type_lock);
@@ -221,7 +299,18 @@ static unsigned type_worker(void *arg) {
 static TypeSlot *settle(TypeSlot *s) {
     if (plat_atomic_get(&s->state) == TYPE_RESOLVED) {
         if (s->name[0]) memcpy(s->type.name, s->name, sizeof s->type.name);
-        s->type.icon = image_from_pixels(s->px, 48);
+        if (s == &folder_slot) s->type.icon = image_from_pixels(s->px, 48);
+        else {
+            bool same = s->kept && (s->px ? s->kept->icon && !memcmp(s->px, s->kept->px, TYPE_PX) : !s->kept->icon);
+            if (!same) {
+                if (s->type.icon) bare_image_free(s->type.icon);
+                s->type.icon = s->px ? bare_image_from_pixels(48, 48, s->px) : 0;
+            }
+            if (!same || strcmp(s->kept->name, s->type.name)) kept_changed = true;
+            s->seen = true;
+            if (same) free(s->px);
+            else s->kept = NULL, s->seen_px = s->px;
+        }
         s->px = NULL;
         plat_atomic_set(&s->state, TYPE_READY);
     }
@@ -232,13 +321,17 @@ static TypeSlot *settle(TypeSlot *s) {
     return s;
 }
 
+/* The one every folder needs: resolved once, in shell_init. */
+static void resolve_folder(void) {
+    if (folder_slot.used) return;
+    folder_slot.used = true;
+    snprintf(folder_slot.type.name, sizeof folder_slot.type.name, "File folder");
+    resolve_type(&folder_slot);
+    plat_atomic_set(&folder_slot.state, TYPE_RESOLVED);
+}
+
 ShellType *shell_folder_type(void) {
-    if (!folder_slot.used) {   /* the one every folder needs: resolved here, once */
-        folder_slot.used = true;
-        snprintf(folder_slot.type.name, sizeof folder_slot.type.name, "File folder");
-        resolve_type(&folder_slot);
-        plat_atomic_set(&folder_slot.state, TYPE_RESOLVED);
-    }
+    resolve_folder();
     return &settle(&folder_slot)->type;
 }
 
@@ -262,6 +355,11 @@ static TypeSlot *slot_of(const char *from, int n) {
             char up[32];
             for (int i = 0; i <= n; i++) up[i] = (ext[i] >= 'a' && ext[i] <= 'z') ? (char)(ext[i] - 32) : ext[i];
             snprintf(s->type.name, sizeof s->type.name, n ? "%s File" : "File", up);
+            s->kept = kept_find(s->ext);
+            if (s->kept) {
+                if (s->kept->name[0]) memcpy(s->type.name, s->kept->name, sizeof s->type.name);
+                if (s->kept->icon) s->type.icon = bare_image_from_pixels(48, 48, s->kept->px);
+            }
             type_enqueue(s);
             return s;
         }
@@ -617,6 +715,8 @@ void shell_init(void) {
     type_thread = plat_thread_start(type_worker, NULL);
     drive_event = plat_event_new(false, false);
     drive_thread = plat_thread_start(drive_worker, NULL);
+    kept_load();
+    resolve_folder();
 }
 
 void shell_quit(void) {
@@ -637,6 +737,7 @@ void shell_quit(void) {
         plat_thread_free(type_thread);
     }
     if (type_event && type_ended) plat_event_free(type_event);
+    kept_save();
 }
 
 /* ---- the app's own icon ---------------------------------------------------------------------------- */

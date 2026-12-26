@@ -291,6 +291,7 @@ typedef struct Tab {
     FsListing *list, *next;         /* next: a refresh loading in the background */
     FsSnap snap;
     FsWatch *watch;
+    bool asleep;                    /* restored and not on the screen since: it did not read its folder (tab_wake) */
     uint64_t changed_at;            /* a change was reported (debounce) */
     uint64_t opened_at;
 
@@ -420,6 +421,8 @@ Tab *session_take_tab(const char *token);
 void session_drop_staged_tab(const char *token);
 void  tab_capture(Tab *t, TabState *out);       /* a copy, with the current scroll and focus */
 Tab  *tab_restore(const TabState *s);           /* NULL if s is empty */
+Tab  *tab_restore_asleep(const TabState *s);    /* the same, but it reads its folder when it comes on the screen */
+void  tab_wake(Tab *t);
 void  tabstate_free(TabState *s);
 
 Tab  *tab_new(LocKind kind, const wchar_t *path);
@@ -575,6 +578,7 @@ Tab *app_other_pane(void);          /* the pane without focus, when split */
 Tab *app_tab_by_uid(uint32_t uid);  /* a tab in the strip or the second pane */
 
 Tab *active_tab(void);
+Tab  *front_tab(void);          /* the same tab, without a wake: only to compare it, or for its sort and widths */
 void app_toast(const char *fmt, ...);
 void app_show_files(void);          /* leave the workspace without closing its tab */
 void app_new_tab(LocKind kind, const wchar_t *path, bool activate);

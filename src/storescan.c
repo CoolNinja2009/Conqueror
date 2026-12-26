@@ -1237,7 +1237,10 @@ static bool order_run(Order *o) {       /* false: the drive did not answer yet, 
     return true;
 }
 
+static bool any_scan;                   /* a scan was asked for since the start */
+
 static void queue(Place *p) {           /* with the lock */
+    any_scan = true;
     p->queued = true;
     plat_event_set(S.scan_ev);
 }
@@ -1260,7 +1263,7 @@ static uint32_t plan(void) {
         if (p->tracked && wall - p->scan_at > 20 * 3600 && !p->manual) { p->forced = true; queue(p); new_scan = true; continue; }
         if (!cur || p->manual) continue;
         bool want = false;
-        uint32_t settle = p->kind == STORE_DRIVE && !detail ? 2500 : SETTLE_MS;
+        uint32_t settle = p->kind == STORE_DRIVE && !detail ? 2500 : any_scan ? SETTLE_MS : 0;      /* the folder of a start is not one on the way to another */
         if (p->kind == STORE_DRIVE) want = !p->scan && !p->tried && (detail || (past && !p->base_n));
         else if (!p->scan) want = detail || !p->rec_n || wall - p->scan_at > 600;
         else {

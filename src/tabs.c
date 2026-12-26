@@ -834,6 +834,7 @@ static FsListing *open_listing(Tab *t) {
 
 /* Shows t->kind / t->path: a fresh listing, nothing selected. */
 static void enter(Tab *t) {
+    t->asleep = false;
     close_listing(t);
     tab_select_none(t);
     t->focus = 0;
@@ -874,7 +875,7 @@ static void enter(Tab *t) {
 }
 
 static void save_visit(Tab *t) {
-    if (t->hist_count == 0) return;
+    if (t->hist_count == 0 || t->asleep) return;     /* a tab that sleeps: its visit has the values of the last run */
     Visit *v = &t->hist[t->pos];
     v->scroll = t->scroll_y;
     v->focus[0] = 0;
@@ -889,9 +890,7 @@ static void save_visit(Tab *t) {
     v->last_watched = t->last_watched;
 }
 
-static void load_visit(Tab *t) {
-    /* A sidebar click or a history visit can navigate the folder underneath a workspace. */
-    if (t == active_tab()) app_show_files();
+static void open_visit(Tab *t) {
     Visit *v = &t->hist[t->pos];
     t->kind = v->kind;
     free(t->path);
@@ -912,6 +911,20 @@ static void load_visit(Tab *t) {
         strcpy(t->typed, t->filter);
         t->typed_at = now_ms() - CONTENT_PAUSE_MS;   /* not typing: search at once */
     }
+}
+
+static void load_visit(Tab *t) {
+    /* A sidebar click or a history visit can navigate the folder underneath a workspace. */
+    if (t == front_tab()) app_show_files();
+    open_visit(t);
+}
+
+void tab_wake(Tab *t) {
+    if (!t || !t->asleep) return;
+    float w[COL_COUNT];
+    memcpy(w, t->col_w, sizeof w);
+    open_visit(t);
+    memcpy(t->col_w, w, sizeof w);      /* the widths of the last run win over those of a saved view, as in tab_restore */
 }
 
 Tab *tab_new(LocKind kind, const wchar_t *path) {
@@ -963,7 +976,7 @@ void tabstate_free(TabState *s) {
 
 /* A tab that picks up where s left off: the same history, and the current visit's focus and scroll. A folder
  * that has gone shows its "not found" state, like any missing folder. */
-Tab *tab_restore(const TabState *s) {
+static Tab *restore(const TabState *s, bool asleep) {
     if (!s || !s->hist || s->count <= 0) return NULL;
     Tab *t = calloc(1, sizeof *t);
     if (!t) return NULL;
@@ -986,11 +999,25 @@ Tab *tab_restore(const TabState *s) {
     t->sort = s->sort;
     t->desc = s->desc;
     t->mode = s->mode;
-    load_visit(t);
+    if (asleep) {                       /* what the tab bar shows */
+        const Visit *v = &t->hist[t->pos];
+        t->asleep = true;
+        t->kind = v->kind;
+        t->path = v->path ? w_dup(v->path) : NULL;
+        if (t->kind == LOC_DIR) {
+            wchar_t archive[PLAT_PATH_MAX * 4], inner[ADDR_MAX];
+            t->remote = rpath_is_remote(t->path);
+            t->arc = !t->remote && arcview_split(t->path, archive, countof(archive), inner, countof(inner));
+        }
+        set_title(t);
+    } else open_visit(t);
     for (int c = 0; c < COL_COUNT; c++)
         if (s->col_w[c] >= 60 && s->col_w[c] <= 1200) t->col_w[c] = s->col_w[c];
     return t;
 }
+
+Tab *tab_restore(const TabState *s) { return restore(s, false); }
+Tab *tab_restore_asleep(const TabState *s) { return restore(s, true); }
 
 void tab_go(Tab *t, LocKind kind, const wchar_t *path, const char *focus) {
 
@@ -1042,6 +1069,7 @@ void tab_up(Tab *t) {
 }
 
 void tab_reload(Tab *t, bool keep_view) {
+    if (t->asleep) return;              /* it reads its folder when it comes on the screen */
     if (t->kind != LOC_DIR && t->search_q[0]) { start_search(t); return; }
     if (t->kind != LOC_DIR) { shell_refresh_drives(); return; }
     if (t->remote) remoteview_refresh(t->path);   /* the location lists the folder again */
@@ -1246,6 +1274,10 @@ static void keep_replaced(Tab *t, const FsSnap *ns) {
 }
 
 void tab_update(Tab *t) {
+    if (t->asleep) {
+        if (t != front_tab() && t != app_other_pane()) return;
+        tab_wake(t);
+    }
     if (t->kind != LOC_DIR && !t->filter[0] && !t->search && !t->search_q[0]) return;   /* the places */
     search_update(t);
     /* a background refresh finished: swap it in, keeping the view */
