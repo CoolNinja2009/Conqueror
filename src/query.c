@@ -634,8 +634,8 @@ static bool match(const Query *qc, const QueryItem *it, int *rank, bool path_onl
         if (t->kind == T_RATING) { rated = true; continue; }
         bool m = false;
         switch (t->kind) {
-        case T_TEXT: m = wcsstr(q->name, t->text) != NULL; break;
-        case T_PATH: m = wcsstr(q->rel, t->text) != NULL; break;
+        case T_TEXT: m = w_find(q->name, nl, t->text, t->len) != NULL; break;
+        case T_PATH: m = w_find(q->rel, rl, t->text, t->len) != NULL; break;
         case T_GLOB: m = t->on_path ? glob(t->text, t->len, q->rel, rl) : glob(t->text, t->len, q->name, nl); break;
         case T_REGEX: m = re_search(t->text, t->len, q->name, nl); break;
         case T_EXT:

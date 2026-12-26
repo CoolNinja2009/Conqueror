@@ -1,5 +1,8 @@
 /* text.c: text conversion, case and sort keys on Windows (plat_text.h). */
 #include "win.h"
+#if defined(_M_X64)
+#include <emmintrin.h>
+#endif
 
 int plat_utf16_to_utf8(const wchar_t *w, int len, char *out, int cap) {
     if (!w || len == 0) return 0;
@@ -65,6 +68,14 @@ void plat_lower(wchar_t *s, int n) {
     if (s && n < 0) n = (int)wcslen(s);
     if (!s || n <= 0) return;
     int i = 0;
+#if defined(_M_X64)
+    for (__m128i high = _mm_set1_epi16(-128), z = _mm_setzero_si128(); i + 8 <= n; i += 8) {
+        __m128i v = _mm_loadu_si128((const __m128i *)(s + i));
+        if (_mm_movemask_epi8(_mm_cmpeq_epi16(_mm_and_si128(v, high), z)) != 0xFFFF) break;     /* not all ASCII */
+        __m128i up = _mm_and_si128(_mm_cmpgt_epi16(v, _mm_set1_epi16('A' - 1)), _mm_cmplt_epi16(v, _mm_set1_epi16('Z' + 1)));
+        _mm_storeu_si128((__m128i *)(s + i), _mm_or_si128(v, _mm_and_si128(up, _mm_set1_epi16(32))));
+    }
+#endif
     for (; i < n && s[i] < 128; i++)        /* plain ASCII needs no call: a search does this for each name */
         if (s[i] >= L'A' && s[i] <= L'Z') s[i] += 32;
     if (i < n) CharLowerBuffW(s + i, (DWORD)(n - i));

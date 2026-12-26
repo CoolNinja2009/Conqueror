@@ -26,7 +26,7 @@ set(allowed
     stdarg.h stdatomic.h stdbool.h stddef.h stdint.h stdio.h stdlib.h stdnoreturn.h string.h tgmath.h threads.h
     time.h uchar.h wchar.h wctype.h
     # C++ standard headers (no extension) are allowed by the rule below
-    intrin.h malloc.h search.h)
+    emmintrin.h intrin.h malloc.h search.h)
 
 # Windows SDK headers that are wrong in quotes too.
 set(windows_headers

@@ -228,30 +228,51 @@ static int cmp(const SortCtx *c, int32_t i, int32_t j) {
     return c->desc ? -r : r;
 }
 
-/* An item to sort. lead has the start of what decides, as a number: most comparisons end there and never touch the entries. */
-typedef struct SortItem { uint64_t lead; int32_t i; } SortItem;
+/* An item to sort. lead and next have the start of what decides, as numbers: most comparisons end there and never touch the entries.
+ * lead is the value of the sort order, next is the start of the name (many files have the same type, size or time). */
+typedef struct SortItem { uint64_t lead, next; int32_t i; } SortItem;
 
-static uint64_t lead_of(const FsEntry *e, FsSort sort, bool desc) {
+/* n bytes of a sort key from byte `from`, as a number. 0 after its end. */
+static uint64_t key_part(const uint8_t *key, int from, int n) {
     uint64_t v = 0;
+    int k = 0;
+    while (k < from && key[k]) k++;
+    for (int i = 0; i < n; i++) v = v << 8 | (key[k] ? key[k++] : 0);
+    return v;
+}
+
+static SortItem item_of(FsListing *l, int32_t i, FsSort sort, bool desc) {
+    const FsEntry *e = entry_at(l, i);
+    const uint64_t low = UINT64_MAX >> 1;       /* the top bit: folders first, whichever way */
+    uint64_t v = 0, next = 0;
     switch (sort) {
-    case FS_SORT_NAME:
-        for (int k = 0, end = 0; k < 8; k++) {
-            uint8_t c = end ? 0 : e->key[k];
-            if (!c) end = 1;
+    case FS_SORT_FOLDER: break;                 /* cmp decides alone */
+    case FS_SORT_DATE: v = e->mtime & low, next = key_part(e->key, 0, 8); break;
+    case FS_SORT_SIZE: v = e->size & low, next = key_part(e->key, 0, 8); break;
+    case FS_SORT_TYPE: {                        /* the extension in lower case, as ext_cmp reads it */
+        bool end = false;
+        for (int k = 0; k < 7; k++) {
+            uint8_t c = end ? 0 : (uint8_t)e->name[e->ext + k];
+            if (!c) end = true;
+            if (c >= 'A' && c <= 'Z') c = (uint8_t)(c + 32);
             v = v << 8 | c;
         }
+        if (end) next = key_part(e->key, 0, 8); /* a longer extension: cmp must see the rest of it first */
         break;
-    case FS_SORT_DATE: v = e->mtime; break;
-    case FS_SORT_SIZE: v = e->size; break;
-    default: return 0;                      /* cmp decides alone */
     }
-    v >>= 1;                                /* the top bit: folders first, whichever way */
-    if (desc) v ^= UINT64_MAX >> 1;
-    return fs_is_dir(e) ? v : v | 1ull << 63;
+    case FS_SORT_RELEVANCE:                     /* the rank goes before "folders first" */
+        v = key_part(e->key, 0, 6), next = key_part(e->key, 6, 8);
+        if (desc) v ^= UINT64_MAX >> 16, next = ~next;
+        return (SortItem){ (uint64_t)(uint8_t)(desc ? 255 - e->rank : e->rank) << 56 | (uint64_t)!fs_is_dir(e) << 55 | v, next, i };
+    default: v = key_part(e->key, 0, 7), next = key_part(e->key, 7, 8); break;      /* by name */
+    }
+    if (desc) v ^= low, next = ~next;
+    return (SortItem){ fs_is_dir(e) ? v : v | 1ull << 63, next, i };
 }
 
 static bool in_order(const SortCtx *c, const SortItem *a, const SortItem *b) {
-    return a->lead != b->lead ? a->lead < b->lead : cmp(c, a->i, b->i) <= 0;
+    if (a->lead != b->lead) return a->lead < b->lead;
+    return a->next != b->next ? a->next < b->next : cmp(c, a->i, b->i) <= 0;
 }
 
 static Order *make_order(FsListing *l, int count, FsSort sort, bool desc) {
@@ -264,7 +285,7 @@ static Order *make_order(FsListing *l, int count, FsSort sort, bool desc) {
     o->count = count;
     o->sort = sort;
     o->desc = desc;
-    for (int i = 0; i < count; i++) items[i] = (SortItem){ lead_of(entry_at(l, i), sort, desc), i };
+    for (int i = 0; i < count; i++) items[i] = item_of(l, i, sort, desc);
     SortCtx c = { l, sort, desc };
     /* bottom-up merge sort that ping-pongs between the two halves of items */
     SortItem *a = items, *b = items + n;

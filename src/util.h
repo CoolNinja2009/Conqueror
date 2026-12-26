@@ -24,6 +24,8 @@ wchar_t *w_dup(const wchar_t *w);
 /* Case-insensitive (Unicode, ordinal) comparisons of UTF-8. */
 bool  u8_starts_with_ci(const char *s, const char *prefix);
 bool  u8_contains_ci(const char *s, int s_len, const char *needle, int needle_len);
+/* wcsstr with lengths: the first place of the needle, or NULL. Both have the same case already. */
+const wchar_t *w_find(const wchar_t *s, int n, const wchar_t *needle, int needle_len);
 
 /* Paths. A "dir path" is absolute, uses backslashes, has no trailing backslash
  * except for roots ("C:\", "\\server\share\"). */

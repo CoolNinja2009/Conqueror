@@ -8,6 +8,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(_M_X64) || defined(__SSE2__)
+#include <emmintrin.h>
+#define SSE 1
+#else
+#define SSE 0
+#endif
+
+#if SSE
+static int low_bit(unsigned v) {        /* the position of the lowest set bit. v is not 0 */
+    int n = 0;
+    while (!(v & 1)) v >>= 1, n++;
+    return n;
+}
+#endif
 
 int u8_from_w(char *out, int cap, const wchar_t *w, int len) {
     if (cap <= 0) return 0;
@@ -86,24 +100,44 @@ bool u8_starts_with_ci(const char *s, const char *prefix) {
     return fold_cmp(ws, pn, wp, pn) == 0;
 }
 
+static bool all_ascii(const char *s, int n) {
+    int i = 0;
+#if SSE
+    for (; i + 16 <= n; i += 16) if (_mm_movemask_epi8(_mm_loadu_si128((const __m128i *)(s + i)))) return false;
+#endif
+    for (; i < n; i++) if ((unsigned char)s[i] >= 128) return false;
+    return true;
+}
+
+static char low(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
+
+static bool same_ci(const char *a, const char *b, int n) {
+    for (int k = 0; k < n; k++) if (low(a[k]) != low(b[k])) return false;
+    return true;
+}
+
+#if SSE
+static __m128i low16(__m128i v) {       /* 16 ASCII bytes in lower case */
+    __m128i up = _mm_and_si128(_mm_cmpgt_epi8(v, _mm_set1_epi8('A' - 1)), _mm_cmplt_epi8(v, _mm_set1_epi8('Z' + 1)));
+    return _mm_or_si128(v, _mm_and_si128(up, _mm_set1_epi8(32)));
+}
+#endif
+
 bool u8_contains_ci(const char *s, int s_len, const char *needle, int needle_len) {
     if (needle_len <= 0) return true;
     /* ASCII fast path: most names and queries are ASCII */
-    bool ascii = true;
-    for (int i = 0; i < needle_len && ascii; i++) ascii = (unsigned char)needle[i] < 128;
-    for (int i = 0; i < s_len && ascii; i++) ascii = (unsigned char)s[i] < 128;
-    if (ascii) {
-        for (int i = 0; i + needle_len <= s_len; i++) {
-            int k = 0;
-            while (k < needle_len) {
-                char a = s[i + k], b = needle[k];
-                if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
-                if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
-                if (a != b) break;
-                k++;
-            }
-            if (k == needle_len) return true;
+    if (all_ascii(needle, needle_len) && all_ascii(s, s_len)) {
+        int i = 0, end = s_len - needle_len;    /* the last place where it fits */
+#if SSE
+        /* 16 places at once: only where the first and the last letter fit is the rest compared */
+        __m128i a = _mm_set1_epi8(low(needle[0])), z = _mm_set1_epi8(low(needle[needle_len - 1]));
+        for (; i + 15 <= end; i += 16) {
+            __m128i p = low16(_mm_loadu_si128((const __m128i *)(s + i))), q = low16(_mm_loadu_si128((const __m128i *)(s + i + needle_len - 1)));
+            for (unsigned m = (unsigned)_mm_movemask_epi8(_mm_and_si128(_mm_cmpeq_epi8(p, a), _mm_cmpeq_epi8(q, z))); m; m &= m - 1)
+                if (same_ci(s + i + low_bit(m), needle, needle_len)) return true;
         }
+#endif
+        for (; i <= end; i++) if (same_ci(s + i, needle, needle_len)) return true;
         return false;
     }
     wchar_t ws[512], wn[256];
@@ -112,6 +146,24 @@ bool u8_contains_ci(const char *s, int s_len, const char *needle, int needle_len
     for (int i = 0; i + nn <= sn; i++)
         if (fold_cmp(ws + i, nn, wn, nn) == 0) return true;
     return false;
+}
+
+const wchar_t *w_find(const wchar_t *s, int n, const wchar_t *needle, int needle_len) {
+    if (needle_len <= 0) return s;
+    int i = 0, end = n - needle_len;
+#if SSE && defined(_WIN32)              /* 16-bit characters: 8 places at once */
+    __m128i a = _mm_set1_epi16((short)needle[0]), z = _mm_set1_epi16((short)needle[needle_len - 1]);
+    for (; i + 7 <= end; i += 8) {
+        __m128i p = _mm_loadu_si128((const __m128i *)(s + i)), q = _mm_loadu_si128((const __m128i *)(s + i + needle_len - 1));
+        unsigned m = (unsigned)_mm_movemask_epi8(_mm_and_si128(_mm_cmpeq_epi16(p, a), _mm_cmpeq_epi16(q, z)));
+        for (; m; m &= m - 1, m &= m - 1) {     /* two bits for each character */
+            const wchar_t *at = s + i + low_bit(m) / 2;
+            if (!wmemcmp(at, needle, (size_t)needle_len)) return at;
+        }
+    }
+#endif
+    for (; i <= end; i++) if (s[i] == needle[0] && !wmemcmp(s + i, needle, (size_t)needle_len)) return s + i;
+    return NULL;
 }
 
 bool path_is_unc(const wchar_t *p) {

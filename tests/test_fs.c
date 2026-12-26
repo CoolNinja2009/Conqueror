@@ -115,6 +115,95 @@ TEST(release_while_loading_is_safe) {
     CHECK(true);
 }
 
+/* The fast loops of util.c against plain ones, with random text of few letters, so that near matches are common. */
+static unsigned seed = 7;
+static int rnd(int n) { seed = seed * 1103515245u + 12345u; return (int)((seed >> 16) % (unsigned)n); }
+
+TEST(fast_text_search_finds_what_a_plain_loop_finds) {
+    static const char letters[] = "aAbB.zZ@[`{";
+    int bad = 0, hits = 0;
+    for (int round = 0; round < 60000; round++) {
+        char a[80], b[80];
+        wchar_t wa[80], wb[80], wl[80], ws[80];
+        int n = rnd(60), m = 1 + rnd(round & 1 ? 3 : 20);
+        for (int i = 0; i < n; i++) wa[i] = a[i] = letters[rnd(11)];
+        for (int i = 0; i < m; i++) wb[i] = b[i] = letters[rnd(round & 2 ? 4 : 11)];
+        if (n > m && rnd(2)) {                  /* a true match, at each place */
+            int at = rnd(n - m + 1);
+            for (int i = 0; i < m; i++) b[i] = a[at + i], wb[i] = wa[at + i];
+        }
+        wa[n] = a[n] = 0, wb[m] = b[m] = 0;
+        bool plain = false;
+        for (int i = 0; i + m <= n && !plain; i++) plain = _strnicmp(a + i, b, (size_t)m) == 0;
+        hits += plain;
+        if (u8_contains_ci(a, n, b, m) != plain) bad++;
+        if (w_find(wa, n, wb, m) != wcsstr(wa, wb)) bad++;
+        for (int i = 0; i < n; i++) ws[i] = wl[i] = rnd(40) ? wa[i] : (wchar_t)(0xC0 + rnd(20));
+        ws[n] = wl[n] = 0;
+        plat_lower(wl, n);
+        for (int i = 0; i < n; i++) if (wl[i] != ((ws[i] >= 'A' && ws[i] <= 'Z') || ws[i] >= 0xC0 ? ws[i] + 32 : ws[i])) bad++;
+    }
+    CHECK(bad == 0);
+    CHECK(hits > 10000);
+}
+
+/* Extensions that differ after 8 letters, or only in their case: the number that the sort compares first is the same for them. */
+TEST(sort_by_type_with_long_extensions) {
+    static const char *const ext[] = { "longextension2", "LONGEXTENSION1", "longextensio", "a", "B", "ab", "", "zz", "longextension1" };
+    fx_dir(L"types");
+    for (int i = 0; i < 90; i++) {
+        wchar_t rel[80];
+        swprintf(rel, 80, ext[i % 9][0] ? L"types\\f%d.%hs" : L"types\\f%d%hs", (i * 37) % 90, ext[i % 9]);
+        fx_file(rel, "x");
+    }
+    fx_dir(L"types\\folder.zz");
+    for (int desc = 0; desc < 2; desc++) {
+        FsListing *l = open_rel(L"types", FS_SORT_TYPE, desc != 0, false);
+        FsSnap s = wait_ready(l);
+        CHECK(s.count == 91);
+        CHECK(fs_is_dir(fs_at(l, &s, 0)));
+        for (int i = 2; i < s.count; i++) {
+            const FsEntry *a = fs_at(l, &s, i - 1), *b = fs_at(l, &s, i);
+            int r = _stricmp(a->name + a->ext, b->name + b->ext);
+            if (!r) r = strcmp((const char *)a->key, (const char *)b->key);
+            CHECK(desc ? r > 0 : r < 0);
+        }
+        fs_release(l);
+    }
+}
+
+/* All orders, both ways: each neighbour pair must be right by the full rule. Many items share their size, type and start of name. */
+TEST(each_sort_order_follows_the_full_rule) {
+    fx_dir(L"orders");
+    for (int i = 0; i < 160; i++) {
+        wchar_t rel[90];
+        swprintf(rel, 90, L"orders\\%lssame start %d%ls", i % 3 ? L"a " : L"", (i * 61) % 160, i % 5 ? L".txt" : L".Jpeg");
+        if (i % 11 == 0) fx_dir(rel);
+        else fx_file(rel, i % 4 ? "12" : "1234567");
+    }
+    static const FsSort orders[] = { FS_SORT_NAME, FS_SORT_DATE, FS_SORT_SIZE, FS_SORT_TYPE, FS_SORT_RELEVANCE, FS_SORT_RATING };
+    for (int k = 0; k < 2 * countof(orders); k++) {
+        FsSort sort = orders[k / 2];
+        bool desc = k & 1;
+        FsListing *l = open_rel(L"orders", sort, desc, false);
+        FsSnap s = wait_ready(l);
+        CHECK(s.count == 160);
+        int bad = 0;
+        for (int i = 1; i < s.count; i++) {
+            const FsEntry *a = fs_at(l, &s, i - 1), *b = fs_at(l, &s, i);
+            if (fs_is_dir(a) != fs_is_dir(b)) { bad += !fs_is_dir(a); continue; }
+            int64_t r = 0;
+            if (sort == FS_SORT_DATE) r = (int64_t)(a->mtime - b->mtime);
+            if (sort == FS_SORT_SIZE) r = (int64_t)(a->size - b->size);
+            if (sort == FS_SORT_TYPE) r = _stricmp(a->name + a->ext, b->name + b->ext);
+            if (!r) r = strcmp((const char *)a->key, (const char *)b->key);
+            bad += desc ? r <= 0 : r >= 0;
+        }
+        CHECK(bad == 0);
+        fs_release(l);
+    }
+}
+
 int main(void) {
     SetConsoleOutputCP(CP_UTF8);
     fx_begin(L"fs");
@@ -133,9 +222,12 @@ int main(void) {
     RUN(empty_folder_is_ready_with_nothing);
     RUN(invalid_paths_fail_distinctly);
     RUN(folders_first_then_natural_order);
+    RUN(fast_text_search_finds_what_a_plain_loop_finds);
     RUN(identity_survives_rename);
     RUN(watch_reports_changes);
     RUN(release_while_loading_is_safe);
+    RUN(sort_by_type_with_long_extensions);
+    RUN(each_sort_order_follows_the_full_rule);
     fx_end();
     return TEST_EXIT();
 }
