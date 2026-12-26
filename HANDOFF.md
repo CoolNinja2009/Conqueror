@@ -9,6 +9,20 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-26, claude, Ink: a minimal theme with little memory (branch `claude/minimal-theme-b2849f`, Bare branch `cpu-window`)
+- Owner: a new theme that is very minimal, uses very little memory and looks unique. No merge and no release.
+- Changed: `themes/ink.cqtheme`. New theme parts `surfaces`, `file_icons`, `size_lines` and `drawing`, and the number `corner_limit` (`theme.c`, `look.c`,
+  `ui_files.c`, `ui_side.c`, `ui_home.c`, `ui_chrome.c`, `icons.c`). *Drawing* is a setting for all looks without glass (`ui_theme.c`).
+- Found: the driver of the graphics card is most of the memory in each look. So the processor draws Ink. Details: `docs/notes/memory.md`.
+- Changed in Bare (ff68319, not pushed): `bare_window_cpu`, `bare_set_corner_limit`, and a child window for pictures after a live change.
+- Checked: Home needs 49 MB, not 175 MB as Normal, and nothing on the card. The other looks need the same as before. Two rounds through all looks give the memory back.
+- Checked: all 125 tests, but `disk_found` failed one time and `disk_tasks` one time under load. Alone they pass, and `disk_found` also fails at times in an older build.
+  All 27 tests of Bare. `test_stale_list.py`, `test_tab_drag.py`, and `test_workflows.py` without `move_killed` (it needs a second drive). `screens` now also uses Ink.
+- To merge: first put Bare `cpu-window` into `main` and push it, then put its commit into `.github/pins.env`. Without it, Conqueror does not build.
+- Open: Windows only. On Linux and macOS, Ink has its look, but the graphics card draws it (not built there).
+- Open: the large Git timeline and the large storage graph use the card while they are open.
+- Open: no person used Ink on the real screen. A look at it with a hand on the mouse is still to do.
+
 ## 2026-12-26, claude, release test, the steps that need no person
 - Owner: correct the Linux job, push it, then run these steps. No release.
 - Changed: the race in `tests/test_edfile.c`. Home reads the recent files on a worker (`shell_recent.c`): a start on Home takes 161 ms, not 369 ms. The cloud check
