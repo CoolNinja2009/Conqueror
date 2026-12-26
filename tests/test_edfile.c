@@ -1508,8 +1508,9 @@ static void first_wake(void *user) {
     for (int k = 0; k < 4; k++) {
         EdLoad *r = edload_take(first.l, first.ticket[k]);
         if (!r) continue;
-        LONG at = InterlockedIncrement(&first.count) - 1;
+        LONG at = first.count;                     /* only this thread counts */
         if (at >= 0 && at < 4) first.order[at] = k;
+        InterlockedIncrement(&first.count);        /* last: the test reads the order when it sees the count */
         edload_free(r);
     }
 }
