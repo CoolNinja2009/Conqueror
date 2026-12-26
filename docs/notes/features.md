@@ -43,9 +43,12 @@ You change the appearance in the More menu of the dock, or with `:appearance`.
 - **Nexus** (`:appearance nexus`) has a dark workspace, a storage gauge, folder tiles, file cards and an Inspect
   pane.
 
-*Settings > Appearance* also has the themes Compact, Ember and Paper. Compact is Liquid at a very small size: rows of
+*Settings > Appearance* also has the themes Compact, Ember, Ink and Paper. Compact is Liquid at a very small size: rows of
 22 pixels, small text and controls, the path in place of the title, and no dock. Its commands are in the menus, the
-shortcuts and the More button next to the search field. You can change the accent colour, the corners and
+shortcuts and the More button next to the search field. Ink is one plain sheet in one colour. The thin line under a
+name shows its size next to the largest item of the folder, and the same line shows how full a drive is. The accent
+colour shows only the selection and the place where you are. The processor draws the window, so Conqueror needs about
+50 MB of memory ([memory.md](memory.md)). *Drawing* in the settings of a theme without glass does the same. You can change the accent colour, the corners and
 the row height, save the result as your own theme, and import or export a theme file. The format is in
 [the Theme SDK](../theme-sdk/README.md).
 

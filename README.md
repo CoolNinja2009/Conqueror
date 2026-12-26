@@ -14,7 +14,7 @@ You switch the appearance in the More menu of the dock, or with `:appearance`.
 - **Normal** uses the layout of Windows 11 File Explorer.
 - **Nexus** has a dark workspace, a storage gauge, folder tiles, file cards and an Inspect pane.
 
-*Settings > Appearance* also has the themes Compact, Ember and Paper, and can save, import and export a theme file. See
+*Settings > Appearance* also has the themes Compact, Ember, Ink (very little memory) and Paper, and can save, import and export a theme file. See
 [the Theme SDK](docs/theme-sdk/README.md).
 
 Liquid and Normal follow the theme and accent colour of Windows. All three respect reduced motion and high

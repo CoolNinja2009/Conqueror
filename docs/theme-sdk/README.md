@@ -6,7 +6,7 @@ so a theme from another person cannot run a program or read your files.
 ## Make a theme
 
 1. Copy a starter theme from `themes/`. `compact` is the smallest one. `paper` uses the layout of Normal, `ember` starts from Nexus,
-   and `nexus` is the full Nexus appearance as a theme.
+   `ink` is one plain sheet that needs very little memory, and `nexus` is the full Nexus appearance as a theme.
 2. Type `:appearance try C:\path\my.cqtheme` in the address bar. Conqueror uses the file where it is.
 3. Change the file and save it. Conqueror reads it again in one second. When the file has an error, the last correct version stays.
 4. Look at the result in Settings > Appearance. The warnings are there.
@@ -112,6 +112,7 @@ A colour is `#RGB`, `#RRGGBB` or `#RRGGBBAA` (AA: 00 is clear, FF is solid). An 
 | `glass_dispersion` | 0 to 1 | Colour at the bent edge |
 | `glass_shine` | 0 to 2 | Light on the edge |
 | `motion_speed` | 0.5 to 2 | 2 is two times as fast. Reduced motion in Windows turns movement off |
+| `corner_limit` | 0 to 28 | No corner is rounder than this. Small circles stay circles. Without it there is no limit |
 
 ### Parts of the window
 
@@ -131,9 +132,14 @@ A colour is `#RGB`, `#RRGGBB` or `#RRGGBBAA` (AA: 00 is clear, FF is solid). An 
 | `backdrop` | `desktop`, `gradient`, `solid` | What is behind the panels |
 | `icon_rail` | `hide`, `show` | A column of icons between the navigation pane and the files |
 | `density` | `normal`, `compact` | The size of the controls: tabs, buttons, fields and spaces |
+| `surfaces` | `panels`, `sheet` | sheet: the window is one plain surface with no panels, shadows or glass. Menus have a thin line around them |
+| `file_icons` | `pictures`, `lines` | Pictures of folders, files and drives, or line icons. Thumbnails and icons that the user chose stay |
+| `size_lines` | `hide`, `show` | A thin line under each name shows its size next to the largest item of the folder. Drives have the same line |
+| `drawing` | `card`, `processor` | What draws the window (Windows). processor: Conqueror needs about 120 MB less memory |
 
-The first choice is the one of Liquid. With the base `normal`, only `sidebar`, `drives`, `tab_icons`, `path_marks`, `tiles` and
-`preview` have an effect. The backdrop `gradient` needs `"gradient": [top left, top right, bottom left, bottom right]`.
+The first choice is the one of Liquid. With the base `normal`, only `sidebar`, `drives`, `tab_icons`, `path_marks`, `tiles`,
+`preview`, `file_icons`, `size_lines` and `drawing` have an effect. `surfaces` and `drawing` have no effect with the backdrop `desktop`,
+because glass needs the graphics card. The size lines are as long as the square root of the size, so a small file next to a film still has one. The backdrop `gradient` needs `"gradient": [top left, top right, bottom left, bottom right]`.
 
 ### Fonts and icons
 
@@ -157,7 +163,7 @@ font is not there, Conqueror uses Inter.
 ## What Conqueror does for every theme
 
 - Keyboard, focus order, names for Narrator, and the questions before a delete are the same in each theme. A theme cannot change them.
-- High contrast in Windows wins: Conqueror then uses the colours of Windows and no theme.
+- High contrast in Windows wins: Conqueror then uses the colours of Windows and no theme. Only `drawing` stays.
 - Reduced motion wins over `motion_speed`.
 - Text with a contrast below 2.5:1 is an error, because the user could not find the way back. Below 4.5:1 is a warning.
 - Tabs, selection, focus and transfers stay as they are when the theme changes.

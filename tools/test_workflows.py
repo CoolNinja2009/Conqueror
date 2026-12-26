@@ -266,7 +266,7 @@ def screens(b):
         c.app(typed(250, ':' + s + (f' "{b.files}"' if s == 'clean' else '')), 900, look)
         return None
     with ThreadPoolExecutor(4) as pool:
-        for job, f in [(j, pool.submit(one, j)) for j in ((l, s) for l in ('normal light', 'liquid dark', 'nexus') for s in SCREENS)]:
+        for job, f in [(j, pool.submit(one, j)) for j in ((l, s) for l in ('normal light', 'liquid dark', 'nexus', 'theme-ink light') for s in SCREENS)]:
             try:
                 f.result()
             except AssertionError as e:

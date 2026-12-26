@@ -114,7 +114,38 @@ TEST(schema) {   /* the schema of the SDK has each name */
 #undef X
 }
 
+TEST(new_parts) {     /* the names that Ink brought, and which of them do nothing with the base normal */
+    CHECK(parse("{\"conqueror_theme\":1,\"name\":\"A\",\"sizes\":{\"corner_limit\":0},\"parts\":{\"surfaces\":\"sheet\",\"file_icons\":\"lines\","
+                "\"size_lines\":\"show\",\"drawing\":\"processor\"}}"));
+    CHECK(is.count == 0);
+    CHECK(t.part[TP_SURFACES] == 1 && t.part[TP_FILE_ICONS] == 1 && t.part[TP_SIZE_LINES] == 1 && t.part[TP_DRAWING] == 1);
+    CHECK(t.has_num[TN_CORNERS] && t.num[TN_CORNERS] == 0);       /* 0 is a limit. Only a missing value is none */
+    CHECK(parse("{\"conqueror_theme\":1,\"name\":\"A\",\"base\":\"normal\",\"parts\":{\"surfaces\":\"sheet\",\"drawing\":\"processor\"}}"));
+    CHECK(is.count == 1 && issue_at("parts.surfaces", false));
+    CHECK(!t.has_num[TN_CORNERS] && t.part[TP_FILE_ICONS] == -1);
+}
+
+TEST(builtin) {       /* each theme in the program is correct */
+    bool ink = false;
+    for (int i = 0; i < (int)(sizeof builtin_themes / sizeof *builtin_themes); i++) {
+        CHECK_MSG(theme_parse(builtin_themes[i].text, builtin_themes[i].len, &t, &is) && !is.count, "%s: %s", builtin_themes[i].id,
+                  is.count ? is.at[0].text : "");
+        CHECK(!strcmp(t.id, builtin_themes[i].id));
+        if (strcmp(t.id, "ink")) { CHECK(t.part[TP_DRAWING] != 1); continue; }
+        ink = true;
+        CHECK(t.mode == THEME_MODE_ANY && t.part[TP_DRAWING] == 1 && t.part[TP_BACKDROP] == 2);
+        CHECK(theme_colour(&t, TC_ACCENT, true) == NULL && theme_colour(&t, TC_ACCENT, false) == NULL);     /* the one of Windows */
+        for (int dark = 0; dark < 2; dark++) {
+            ThemeColour window = *theme_colour(&t, TC_WINDOW, dark);
+            CHECK(theme_contrast(*theme_colour(&t, TC_TEXT, dark), window, window) > 12);
+            CHECK(theme_contrast(*theme_colour(&t, TC_MUTED, dark), window, window) > 5);
+            CHECK(theme_contrast(*theme_colour(&t, TC_FAINT, dark), window, window) > 3);      /* also the size lines */
+        }
+    }
+    CHECK(ink);
+}
+
 int main(void) {
-    RUN(small_theme); RUN(modes); RUN(errors); RUN(warnings); RUN(names); RUN(round_trip); RUN(damage); RUN(contrast); RUN(schema);
+    RUN(small_theme); RUN(modes); RUN(errors); RUN(warnings); RUN(names); RUN(round_trip); RUN(damage); RUN(contrast); RUN(schema); RUN(new_parts); RUN(builtin);
     return TEST_EXIT();
 }

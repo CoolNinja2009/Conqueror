@@ -153,6 +153,12 @@
      "minimum": 0.5,
      "maximum": 2.0,
      "description": "2 is two times as fast. Reduced motion in Windows turns movement off"
+    },
+    "corner_limit": {
+     "type": "number",
+     "minimum": 0.0,
+     "maximum": 28.0,
+     "description": "No corner is rounder than this"
     }
    }
   },
@@ -259,6 +265,34 @@
       "compact"
      ],
      "description": "The size of the controls: tabs, buttons, fields and spaces"
+    },
+    "surfaces": {
+     "enum": [
+      "panels",
+      "sheet"
+     ],
+     "description": "sheet: one plain surface with no panels, shadows or glass"
+    },
+    "file_icons": {
+     "enum": [
+      "pictures",
+      "lines"
+     ],
+     "description": "Pictures of folders, files and drives, or line icons"
+    },
+    "size_lines": {
+     "enum": [
+      "hide",
+      "show"
+     ],
+     "description": "A thin line under each name shows its size next to the largest item"
+    },
+    "drawing": {
+     "enum": [
+      "card",
+      "processor"
+     ],
+     "description": "What draws the window (Windows). processor: much less memory"
     }
    }
   },

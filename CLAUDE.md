@@ -29,8 +29,9 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
 - **Appearances and themes.** Liquid uses glass that holds liquid: its level in the sidebar shows how full the drive is, and the dock fills during a copy. Normal uses the Windows 11 Explorer layout. Both follow the Windows theme and accent colour.
   Nexus (`:appearance nexus`) has a dark workspace, a storage gauge, folder tiles, file cards and an Inspect pane.
   All respect reduced motion and high contrast. Nexus also has an icon rail, a drive graph, sound waves and archive names on cards, and the commits of a file.
-  Settings > Appearance shows the themes (also Compact, Ember, Paper) and changes the accent, corners, row height and more. A theme is one
+  Settings > Appearance shows the themes (also Compact, Ember, Ink, Paper) and changes the accent, corners, row height and more. A theme is one
   `.cqtheme` file without code: `:appearance use|try|import|export|save|back|folder`, `Conqueror.exe --check-theme <file>`. The SDK is `docs/theme-sdk/`.
+  Ink is one plain sheet: the line under a name shows its size next to the largest item, and the processor draws the window, so the app needs about 50 MB (`docs/notes/memory.md`).
 - **Profiles.** At the first start a panel asks what the PC is for: Everyday, Programmer, Media fan, Creator, Student or office, Gamer, Power user,
   one or more. A profile sets start values, columns, panes, the tools and width of the sidebar and the order of Home, and removes no feature. Settings > Profiles shows what
   changes, keeps what the user set, and goes back. `:profile [use|add|remove|none|setup]`. Home has a block Tools for the profiles.
@@ -302,6 +303,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `tools/ci/run_tests.py`, `tools/ci/tests.json` | Runs `ctest` on a runner, and the one list of the tests that do not run there (all disk tests), with reasons |
 | `tests/bench_open.c` | Measures starts of Conqueror and other programs until the window is complete, cold or warm (`BENCH_KEEP`), with pictures (`BENCH_TRACE`). It can't time Liquid, which hides from captures at the start |
 | `tests/bench_engine.c` | Measures one copy, delete, extract or name search, for a comparison with another program |
+| `tools/measure_memory.py` | Measures the memory of the app at rest for each look, also of the graphics card, and what it is (`docs/notes/memory.md`) |
 | `tools/measure_start.ps1` | Measures the start of the app some times, and names the slowest phases (`mark` in `main.c`) |
 | `tools/ci/check_setup.ps1`, `release_notes.py`, `test_tools.py` (in `tools/ci/`) | The check of a setup program on a runner, the text of a draft release, and the tests of these tools |
 | `tools/make_icon.py`, `res/brand*.png` | Makes the app icons, and the picture of the app name in the sidebar (in Git, so each checkout has it) |
@@ -710,6 +712,7 @@ Each area of `plat/` has its Linux code in `plat/posix/`, `plat/linux/` or `plat
 - `docs/plans/m21-linux-port.md`: the plan of the Linux version. `tools/linux/prepare.ps1` and `tools/linux/vm_setup.sh` prepare the Arch VM for it.
 - `docs/notes/product-voice.md`: the voice rules and the term list for all text that a user reads.
 - `docs/notes/features.md`, `build.md`, `testing.md`: the feature detail, the build options and the test procedures that README.md refers to.
+- `docs/notes/memory.md`: what the memory of the app is, in each look, and how the processor draws a window.
 - `docs/notes/ci.md`: the GitHub workflows, the steps of a release, the version rule, the secrets and the tests that do not run there.
 - `docs/notes/*-wording.md`: the UI words of each area.
 - `docs/notes/release-0.2.0.md`: the checklist of the Windows release: what the owner does, and what is checked.

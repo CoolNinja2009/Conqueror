@@ -626,7 +626,7 @@ static void change(void) {
     static const char *const corners[] = { "Square", "Small", "Round" }, *const rows[] = { "Low", "Normal", "High" },
                       *const texts[] = { "Small", "Normal", "Large" }, *const sides[] = { "Left", "Right" },
                       *const tiles[] = { "Icons", "Cards" }, *const paths[] = { "Title and path", "Path only" },
-                      *const backs[] = { "Desktop", "Gradient", "Plain color" }, *const drawing[] = { "Graphics card", "Processor" };
+                      *const backs[] = { "Desktop", "Gradient", "Plain color" }, *const drawing[] = { "Graphics card", "Processor (less memory)" };
     int v = pick("theme_corner", "Corners", corners, 3, L.r_card < 3 ? 0 : L.r_card < 10 ? 1 : 2);
     if (v >= 0) {
         static const float panel[] = { 2, 10, 20 }, small[] = { 1, 6, 14 }, ctl[] = { 1, 5, 10 }, chip[] = { 1, 3, 6 };
@@ -664,7 +664,11 @@ static void change(void) {
             did = true;
         }
     }
+#ifdef _WIN32      /* bare_window_cpu does nothing on the other systems */
     if (!L.glassy && (v = pick("theme_drawing", "Drawing", drawing, 2, look_draws_on_processor())) >= 0) { t.part[TP_DRAWING] = v; did = true; }
+#else
+    (void)drawing;
+#endif
     if (did) edited(&t);
 }
 
