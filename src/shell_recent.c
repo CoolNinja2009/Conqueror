@@ -3,7 +3,8 @@
  *
  * On Linux the list comes from the desktop (plat_shell_recent). On Windows, each entry is a shortcut named after
  * its target. Only the newest few are opened to read their target. Folders (names without an extension) are left
- * out. The list is read again at most every few seconds, so Home can ask every frame. */
+ * out. The read of 40 shortcuts takes 200 ms and more, so a worker does it, at most every few seconds. Home asks every
+ * frame and gets the last list. */
 #include "app.h"
 
 #include "plat/plat.h"
@@ -13,9 +14,15 @@
 #include <stdlib.h>
 #include <string.h>
 
-static Recent cache[12];
+static Recent cache[12];                 /* only the worker uses these two */
 static int cache_count;
-static double cache_at = -100;
+
+static struct {
+    PlatLock lock;
+    Recent list[countof(cache)];         /* the last complete list */
+    int count;
+    bool ready, busy;
+} R = { .lock = PLAT_LOCK_INIT };
 
 #ifdef _WIN32
 typedef struct Lnk { wchar_t name[PLAT_PATH_MAX]; uint64_t mtime; } Lnk;
@@ -90,12 +97,38 @@ static void refresh(void) {
 }
 #endif
 
+static unsigned worker(void *arg) {
+    (void)arg;
+    memset(cache, 0, sizeof cache);      /* the comparison below reads all bytes */
+    bool os = plat_thread_os_begin(PLAT_APARTMENT_SINGLE);
+    refresh();
+    if (os) plat_thread_os_end();
+    plat_lock(&R.lock);
+    bool news = !R.ready || R.count != cache_count || memcmp(R.list, cache, sizeof cache) != 0;
+    memcpy(R.list, cache, sizeof cache);
+    R.count = cache_count;
+    R.ready = true;
+    R.busy = false;
+    plat_unlock(&R.lock);
+    if (news) app_wake();
+    return 0;
+}
+
 int shell_recent(Recent *out, int max) {
-    if (bare_time() - cache_at > 5.0) {
-        cache_at = bare_time();
-        refresh();
+    static double asked = -100;
+    plat_lock(&R.lock);
+    int n = !R.ready ? -1 : R.count < max ? R.count : max;
+    if (n > 0) memcpy(out, R.list, sizeof *out * (size_t)n);
+    bool start = !R.busy && bare_time() - asked > 5.0;
+    if (start) R.busy = true;
+    plat_unlock(&R.lock);
+    if (start) {
+        asked = bare_time();
+        if (!plat_thread_detach(worker, NULL)) {
+            plat_lock(&R.lock);
+            R.busy = false;
+            plat_unlock(&R.lock);
+        }
     }
-    int n = cache_count < max ? cache_count : max;
-    memcpy(out, cache, sizeof *out * (size_t)n);
     return n;
 }

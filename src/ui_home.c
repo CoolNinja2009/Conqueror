@@ -339,6 +339,10 @@ static void recent_block(float w, const char *no) {
         bare_column(.width = BARE_GROW, .padding = 6, .gap = 2, .radius = L.r_card, .color = L.card, .border = 1,
                     .border_color = L.card_border, .a11y = { .role = BARE_ROLE_LIST, .label = "Recent" }) {
             for (int i = 0; i < rn; i++) recent_row(&rec[i], i);
+            if (rn < 0)
+                bare_column(.width = BARE_GROW, .padding = 16) {
+                    bare_text("Reading recent files", .font = app.font, .size = 13, .color = L.faint, .shadow = L.text_shadow);
+                }
             if (!rn)
                 bare_column(.width = BARE_GROW, .padding = 16, .gap = 4) {
                     bare_text("Nothing opened lately", .font = app.font, .size = 13, .weight = BARE_SEMIBOLD,

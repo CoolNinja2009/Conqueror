@@ -221,7 +221,7 @@ typedef struct Recent {
     char folder[PLAT_PATH_MAX * 3];      /* ... and its folder */
     uint64_t mtime;                 /* when it was last opened (FILETIME) */
 } Recent;
-int shell_recent(Recent *out, int max);   /* newest first, files only; cached for a few seconds */
+int shell_recent(Recent *out, int max);   /* newest first, files only; -1: a worker still reads the first list */
 
 /* The app icons. Graphite is the icon of the program file; the App icon setting can put another on the window. */
 enum { APP_ICON_GRAPHITE, APP_ICON_AMBER, APP_ICON_TEAL, APP_ICON_COUNT };
