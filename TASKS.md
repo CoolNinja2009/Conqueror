@@ -1028,6 +1028,7 @@ Do these steps in this order:
   have the list of what is open. Never use a partition of a disk that has files of the owner.
 - [ ] `[claude]` **Release switch.** `tools\make_installer.ps1` makes a setup program that only looks at disks (`CONQUEROR_DISK_WRITES=OFF`,
   `src/disks_release.h`). Use `-DiskWrites` only after the steps above pass and the owner agrees.
+  Owner, 2026-12-26: 1.0.0 only looks at disks. The goal is disk writes in the second or third version, after the tests above pass.
 - [ ] `[claude]` **Merge into `master`.** Only after the first two steps pass. The features that write to a disk keep the label "Experimental" until the
   tests on real disks pass.
 - [ ] `[claude]` **Gaps, after the merge.** Images on a remote location of Conqueror (109) and Windows on a PC with different hardware (234). First compare
