@@ -20,6 +20,16 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   `vedit_cut` ran out of time under that load, and passed alone.
 - Open: no test with a network drive, a disc, a locked drive or a drive without a file system. Not built on Linux and macOS.
 
+## 2026-12-26, claude, Clean: fast, with the time left, a full bin and apps in use
+- The owner: Clean was slow (11 minutes for 847 items), had no time left, and a full Recycle Bin stopped it.
+- Ravager (`9e1fd96` and the commit after it): many items at the same time, one rename into the bin in place of the shell, `--delete-safe` and `--delete-made`.
+  A fixture of 60 projects with 60,000 files: 41.9 s before, 0.7 s to the bin, 2.2 s with a permanent delete. The scan of this PC: about 11 s before, 8 s now.
+- Conqueror: the choice "Delete permanently" (default: safe items), "Empty and clean", "Close the apps", and the time left for the scan, the check and the clean.
+- A rule and the weekly clean always use the Recycle Bin.
+- New cases in `tools/test_workflows.py`: `clean_full_bin` (a folder as a drive with its own bin), `clean_close_apps`, `clean_for_real`. New mode "files" of `clean_stub.c`.
+- Open: two early runs of `clean_full_bin` showed "It returned no results (error 0)" for a scan of the test program. About 200 later runs did not. The cause is not known.
+- Open: `.github/pins.env` needs the new commit of Ravager after its push.
+
 ## 2026-12-26, claude, Ink goes into 1.0.0
 - The owner tried Ink: after Normal, Ink, Liquid the window showed one old picture. Changed in Bare (83a2722): the child window of the processor goes with the first
   frame of the graphics card. `.github/pins.env` names this commit.

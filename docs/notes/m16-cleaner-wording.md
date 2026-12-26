@@ -6,7 +6,8 @@ and `{code}` with the displayed value. Use sentence case. Use each string exactl
 
 The rules for all areas are in `docs/notes/product-voice.md`.
 
-The screen never says "delete". An item is "cleaned" when it is in the Recycle Bin.
+An item is "cleaned" when it is in the Recycle Bin or when it is deleted permanently. The screen says "deleted
+permanently" only for the items of `--delete-safe` and `--delete-made` (2026-12-26).
 
 ## The screen
 
@@ -127,7 +128,7 @@ The search finds a part of the name, the folder, the app, the rule, the reason o
 | Switch | Find space on full drives |
 | Switch, help | Home shows a Find space button on a drive that is 85% full or more. |
 | Row | Clean. Find caches, build output and old files that you can move to the Recycle Bin. Button: Open |
-| Row | Cleanup history. {count} cleanups, {size} moved to the Recycle Bin. Or: No cleanups yet. Button: Clear |
+| Row | Cleanup history. {count} cleanups, {size} cleaned. Or: No cleanups yet. Button: Clear |
 
 ## Clean this every week
 
@@ -251,11 +252,20 @@ These are the category codes of the rule pack `2026.12.6` (`ravager rules --json
 | Where | Text |
 | --- | --- |
 | Dry run in progress | Checking {count} items… |
+| Dry run in progress, second line | {time left}, for example: A few seconds left |
 | Title | Move to Recycle Bin? |
+| Title, some items go permanently or the bin is full | Clean these items? |
 | Title, nothing can move | Nothing can be cleaned |
 | Body | {count} items, {size}, will move to the Recycle Bin. You can undo this. |
-| Body, with items of Review first (warning colour) | {count} items, {size}, are from "Review first". Check them before you move them. One item: {count} item, {size}, is from "Review first". Check it before you move it. |
+| Body, with items of Review first (warning colour) | {count} items, {size}, are from "Review first". Check them before you clean. One item: {count} item, {size}, is from "Review first". Check it before you clean. |
 | Body, with kept items | {count} items, {size}, will move to the Recycle Bin. {count} items will stay. |
+| Body, items that go permanently | {count} items, {size}, will be deleted permanently. Apps make them again when they need them. One item: An app makes it again when it needs it. |
+| Body, the other items | {count} items, {size}, will move to the Recycle Bin. You can undo that part. |
+| Body, items in the bin | The space comes back when you empty the Recycle Bin. |
+| Body, full bin (warning colour) | {count} items, {size}, need space in the Recycle Bin of {drives}, and it is full. "Empty and clean" first deletes all that is in it. You can't undo that. |
+| Choice (Windows; also in Settings > Clean) | Delete permanently: Nothing, Safe items, All that apps make again |
+| Button, full bin | Empty and clean |
+| Sheet, work | Emptying the Recycle Bin… Closing the apps… Button: Cancel |
 | Body, with long paths | {count} folders have very long paths. Conqueror packs them before the move and unpacks them when you undo. |
 | Body, with one long path | 1 folder has a very long path. Conqueror packs it before the move and unpacks it when you undo. |
 | Sheet, while the dry run is stopped | Cancel |
@@ -268,10 +278,11 @@ These are the category codes of the rule pack `2026.12.6` (`ravager rules --json
 
 | Where | Text |
 | --- | --- |
-| Progress | Cleaning… {done} of {count} |
+| Progress | Cleaning… {done} of {count}. {time left} |
 | Progress, button | Stop |
-| After Stop | Stopping after this item… |
+| After Stop | Stopping after the items in work… |
 | Toast, all cleaned | Moved {count} items ({size}) to the Recycle Bin. |
+| Toast, items went permanently | Cleaned {count} items ({size}). Then one of: The list shows the {count} that stayed. {size} stayed, because apps use it now. Undo can restore {count} of them. |
 | Toast, one item | Moved "{name}" ({size}) to the Recycle Bin. |
 | Toast, some kept | Moved {done} of {count} items to the Recycle Bin. The list shows the other {count}. |
 | Toast, none cleaned | Nothing was cleaned. The list shows why. |
@@ -334,13 +345,25 @@ one. For a code that is not in the table, show: It couldn't be cleaned ({code}).
 | `not_fixed_drive` | It isn't on a fixed drive of this PC. |
 | `no_recycle_bin` | The Recycle Bin is off for this drive. |
 | `too_large_for_bin` | It is larger than the Recycle Bin of this drive. |
-| `bin_full` | The Recycle Bin of this drive has no room for it. Empty the Recycle Bin, then clean again. |
+| `bin_full` | The Recycle Bin of this drive is full. |
+| `no_delete` | W_OS " couldn't delete it. |
 | `bin_unknown` | Couldn't read the size of the Recycle Bin on this drive. |
 | `permanent_delete`, `unexpected_item` | Windows didn't let it go to the Recycle Bin. |
 | `path_too_long` | Its path is too long for the Recycle Bin. |
 | `no_hold_link` | This drive can't protect the file during the move. |
 | `move_failed` | Windows couldn't move it. |
 | `after_check`, `partial_move` | A check after the move failed. |
+
+## Close the apps that use items (2026-12-26)
+
+| Where | Text |
+| --- | --- |
+| Status line, button | Close the apps… |
+| Sheet title | Close these apps? |
+| Sheet body | {count} items, {size}, are in use by the apps below. |
+| Sheet warning | Save your work first. An app can ask you to save, and then it stays open until you answer. |
+| Sheet buttons | Close and scan again, Cancel |
+| Toast, some stay | {count} apps are still open, so their items stay. |
 
 ## Administrator rights and the Tree map (2026-12-22)
 

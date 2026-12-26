@@ -8,6 +8,7 @@
 #include <sddl.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <tlhelp32.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -171,6 +172,83 @@ uint32_t plat_locker_close(uint32_t pid, uint64_t started) {
     if (!e) e = Rm.shutdown(session, 0, NULL);
     Rm.end(session);
     return e;
+}
+
+/* The processes of this session with one of the names. */
+static int named_processes(const char *const *names, int n, DWORD *pids, bool *runs, int cap) {
+    int found = 0;
+    memset(runs, 0, (size_t)n * sizeof *runs);
+    DWORD mine = 0, shell = 0;
+    ProcessIdToSessionId(GetCurrentProcessId(), &mine);
+    if (GetShellWindow()) GetWindowThreadProcessId(GetShellWindow(), &shell);   /* never the desktop and the taskbar */
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return 0;
+    PROCESSENTRY32W e = { sizeof e };
+    for (BOOL ok = Process32FirstW(snap, &e); ok; ok = Process32NextW(snap, &e)) {
+        DWORD s = 0;
+        if (e.th32ProcessID == GetCurrentProcessId() || e.th32ProcessID == shell || !ProcessIdToSessionId(e.th32ProcessID, &s) || s != mine) continue;
+        char name[MAX_PATH * 3];
+        if (!WideCharToMultiByte(CP_UTF8, 0, e.szExeFile, -1, name, sizeof name, NULL, NULL)) continue;
+        size_t len = strlen(name), bare = len > 4 && !_stricmp(name + len - 4, ".exe") ? len - 4 : len;
+        for (int i = 0; i < n; i++) {
+            size_t k = strlen(names[i]);
+            if ((k != len && k != bare) || _strnicmp(names[i], name, k)) continue;
+            runs[i] = true;
+            if (found < cap) pids[found++] = e.th32ProcessID;
+            break;
+        }
+    }
+    CloseHandle(snap);
+    return found;
+}
+
+typedef struct CloseWins { const DWORD *pids; int n; } CloseWins;
+static BOOL CALLBACK close_window(HWND w, LPARAM p) {
+    const CloseWins *c = (const CloseWins *)p;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (!IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return TRUE;
+    for (int i = 0; i < c->n; i++)
+        if (c->pids[i] == pid) { PostMessageW(w, WM_CLOSE, 0, 0); break; }
+    return TRUE;
+}
+
+int plat_apps_close(const char *const *names, int n, uint32_t wait_ms, PlatAtomic *stop) {
+    enum { CAP = 512, TRY_MS = 6000 };
+    DWORD *pids = malloc(CAP * sizeof *pids);
+    bool *runs = calloc((size_t)(n > 0 ? n : 1), sizeof *runs);
+    int left = 0;
+    if (pids && runs && n > 0) {
+        CloseWins c = { pids, named_processes(names, n, pids, runs, CAP) };
+        if (c.n) EnumWindows(close_window, (LPARAM)&c);
+        ULONGLONG t0 = GetTickCount64();
+        bool asked = false;
+        while ((c.n = named_processes(names, n, pids, runs, CAP)) > 0 && GetTickCount64() - t0 < wait_ms && !plat_atomic_get(stop)) {
+            if (!asked && GetTickCount64() - t0 > TRY_MS && rm_load()) {   /* an app in the notification area has no window */
+                asked = true;
+                DWORD session;
+                WCHAR key[CCH_RM_SESSION_KEY + 1] = { 0 };
+                if (!Rm.start(&session, 0, key)) {
+                    RM_UNIQUE_PROCESS *p = calloc((size_t)c.n, sizeof *p);
+                    UINT np = 0;
+                    for (int i = 0; p && i < c.n; i++) {
+                        HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pids[i]);
+                        FILETIME a, b2, k, u;
+                        if (h && GetProcessTimes(h, &a, &b2, &k, &u)) { p[np].dwProcessId = pids[i]; p[np++].ProcessStartTime = a; }
+                        if (h) CloseHandle(h);
+                    }
+                    if (np && !Rm.reg(session, 0, NULL, np, p, 0, NULL)) Rm.shutdown(session, 0, NULL);   /* no force */
+                    free(p);
+                    Rm.end(session);
+                }
+            }
+            Sleep(150);
+        }
+        for (int i = 0; i < n; i++) left += runs[i];
+    }
+    free(pids);
+    free(runs);
+    return left;
 }
 
 /* ---- the Recycle Bin folders ------------------------------------------------------------------------------------- */

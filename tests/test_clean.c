@@ -358,8 +358,7 @@ TEST(apply_clean_run) {
     CHECK(c3 >= 0 && m.items[c3]->outcome == CLEAN_KEPT && strcmp(m.items[c3]->why, "bin_full") == 0);
     char buf[256];
     clean_item_why(m.items[c3], buf, sizeof buf);
-    CHECK(strcmp(buf, "The " W_BIN " of this drive has no room for it. Empty the " W_BIN ", then clean again. "
-                      "0x80070070") == 0);
+    CHECK(strcmp(buf, "The " W_BIN " of this drive is full.") == 0);   /* the number of Windows helps nobody here */
     /* a kept item that a program blocks: it gets the name, and it loses its mark */
     int c4 = clean_find_id(&m, "c4");
     CHECK(m.items[c4]->marked);
@@ -913,7 +912,32 @@ TEST(project_marks) {
     clean_free(&m);
 }
 
+static void deleted_and_progress(void) {
+    CleanModel m;
+    clean_init(&m);
+    make_scan(&m);
+    CHECK(clean_progress(&m) == 0);
+    m.work_total = 1000;
+    feed_line(&m, "{\"v\":1,\"type\":\"progress\",\"dirs\":0,\"files\":250,\"bytes\":0,\"path\":\"\"}");
+    CHECK(clean_progress(&m) == 0.25);   /* the files of an item in work count */
+    int c1 = clean_find_id(&m, "c1");
+    CHECK(c1 >= 0);
+    uint64_t files = m.items[c1]->files;
+    feed_line(&m, "{\"v\":1,\"type\":\"clean\",\"id\":\"c1\",\"path\":\"x\",\"kind\":\"dir\",\"size\":7,\"group\":\"safe\","
+                  "\"result\":\"cleaned\",\"deleted\":true,\"left\":3,\"blocked_by\":[]}");
+    CHECK(clean_find_id(&m, "c1") < 0 && m.n_results == 1);
+    CHECK(m.results[0].deleted && m.results[0].left == 3 && !m.results[0].bin_path && m.work_deleted == files);
+    m.work_done = 5000;
+    CHECK(clean_progress(&m) == 1);
+    char names[2][CLEAN_APP_CAP];
+    int items = 0;
+    uint64_t bytes = 0;
+    CHECK(clean_blocking_apps(&m, names, 2, &items, &bytes) >= 1 && items >= 1 && bytes > 0 && names[0][0]);
+    clean_free(&m);
+}
+
 int main(void) {
+    RUN(deleted_and_progress);
     RUN(marks_during_scan);
     RUN(hostile_values);
     RUN(stream_reset);

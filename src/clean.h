@@ -108,6 +108,8 @@ typedef struct CleanResult {
     CleanGroup group;
     uint64_t size;
     int folded;                /* the number of parts that the fold renamed (0 when none) */
+    bool deleted;              /* it went for good (or would go, in a dry run): --delete-safe */
+    uint64_t left;             /* the bytes that stayed, because programs have the files open */
 } CleanResult;
 
 typedef struct CleanExclude { char *path, *time; } CleanExclude;   /* a line `exclude` */
@@ -156,6 +158,8 @@ typedef struct CleanModel {
     /* a clean run (also a dry run) */
     CleanResult *results;
     int n_results, cap_results;
+    /* The work of the run, for the time left. The time of an item depends on its number of files. */
+    uint64_t work_total, work_done, work_deleted;   /* work_deleted: the files of the items that went for good */
     bool clean_done;           /* the `done` line of a clean arrived */
     bool dry_run, stopped;     /* of that done line */
     int done_cleaned, done_would_clean, done_kept;
@@ -385,6 +389,18 @@ void clean_run_set_exe(CleanRun *r, const wchar_t *exe);
 bool clean_run_scan(CleanRun *r, const char *folder);
 bool clean_run_dry(CleanRun *r);
 bool clean_run_clean(CleanRun *r);
+/* True when the detail of Ravager (an HRESULT, for example) helps next to the text of a why code. */
+bool clean_why_detail(const char *code);
+/* For the next dry run and the clean after it: the safe items that apps make again go for good (--delete-safe), so
+ * they need no space in the Recycle Bin. A clean with administrator rights does not use it. Windows only. */
+enum { CLEAN_DELETE_NONE, CLEAN_DELETE_SAFE, CLEAN_DELETE_MADE };   /* MADE: also the items of "Review first" (--delete-made) */
+void clean_run_set_delete(CleanRun *r, int what);
+/* How much of the dry run or the clean is done, 0 to 1. Call it with the lock held. */
+double clean_progress(const CleanModel *m);
+/* The apps that keep items from a clean: the names of blocked_by of the items that the view shows, each one time.
+ * Returns their number (at most cap), with the items and their bytes. Call it with the lock held. */
+#define CLEAN_APP_CAP 80
+int clean_blocking_apps(const CleanModel *m, char (*names)[CLEAN_APP_CAP], int cap, int *items, uint64_t *bytes);
 bool clean_run_queue(CleanRun *r, const CleanJob *jobs, int n);
 /* The clean with administrator rights: ConquerorAdmin.exe (one prompt of Windows) starts ravager.exe. The list has the
  * items of clean_run_clean and the items that the dry run kept with the code `needs_admin`. When the user says no at the

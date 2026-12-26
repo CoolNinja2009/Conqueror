@@ -12,6 +12,8 @@
  *                    appends "eof" to the marker file, prints kept/cancelled for s2 and done with stopped:true; exit 3
  *   "admin" (dry run)  hello, would_clean for s1, kept/needs_admin for s2, done; exit 0
  *   "admin" (clean)    the same as clean, and the marker file gets the number of lines of the --from file first
+ *   "files"          scan, dry run and clean print the files scan, dry1, dry2 (from the second dry run) and clean of the
+ *                    folder CLEAN_STUB_DIR, for tools/test_workflows.py; exit 0
  *   feedback ...     appends "feedback <decision>" to the marker file, prints a feedback line; exit 0. With
  *                    "slowqueue" it waits 400 ms first
  *   feedback list    prints nothing; exit 0 */
@@ -58,6 +60,26 @@ int main(int argc, char **argv) {
     const char *mode = getenv("CLEAN_STUB");
     if (!mode) mode = "";
     if (argc < 2) return 1;
+    if (!strcmp(mode, "files") && (!strcmp(argv[1], "scan") || !strcmp(argv[1], "clean"))) {
+        const char *dir = getenv("CLEAN_STUB_DIR");
+        char l[2048];
+        int dry = has_arg(argc, argv, "--dry-run"), second = 0;
+        snprintf(l, sizeof l, "%s%s%s", argv[1], dry ? " dry" : "", has_arg(argc, argv, "--delete-safe") ? " delete-safe" : has_arg(argc, argv, "--delete-made") ? " delete-made" : "");
+        mark(l);
+        snprintf(l, sizeof l, "%s/dry1.used", dir ? dir : ".");
+        FILE *f = dry ? fopen(l, "rb") : NULL;
+        if (f) { second = 1; fclose(f); }
+        else if (dry && (f = fopen(l, "wb")) != NULL) fclose(f);
+        snprintf(l, sizeof l, "%s/%s", dir ? dir : ".", dry ? second ? "dry2" : "dry1" : argv[1]);
+        if (!(f = fopen(l, "rb"))) return 1;
+        const char *ms = getenv("CLEAN_STUB_LINE_MS");   /* a slow program: a wait after each line */
+        while (fgets(l, sizeof l, f)) {
+            fputs(l, stdout);
+            if (ms) { fflush(stdout); Sleep((DWORD)atoi(ms)); }
+        }
+        fclose(f);
+        return 0;
+    }
     if (!strcmp(argv[1], "scan")) {
         if (!strcmp(mode, "baddata")) {
             out("{\"v\":1,\"type\":\"error\",\"why\":\"bad_data_dir\",\"error\":\"RAVAGER_DATA_DIR is not absolute\"}");

@@ -31,12 +31,16 @@
 #include "app.h"
 #include "ui_seeds.h"
 #include "clean.h"
+#include "fastdelete.h"
+#include "xferstat.h"
 #include "db.h"
 #include "ui_commands.h"
 #include "ui_rules.h"
 #include "ui_safety.h"
 #include "util.h"
 #include "plat/plat_ui.h"
+#include "plat/plat_fileop.h"
+#include "plat/plat_safety.h"
 #include "ui_library.h"
 
 #include <stdio.h>
@@ -262,8 +266,8 @@ static void free_wlist(wchar_t **v, int n) {
 /* A clean ended (complete, stopped, or failed): one Undo record, the toast, the kept marks, the feedback. */
 static void clean_ended(CleanRunResult result) {
     CleanModel *m = clean_run_lock(C.run);
-    int n_cl = 0, n_kept = 0, n_bin = 0;
-    uint64_t bytes = 0;
+    int n_cl = 0, n_kept = 0, n_bin = 0, n_del = 0;
+    uint64_t bytes = 0, left = 0;
     char first[NAME_MAX_U8] = "";
     wchar_t **from = calloc((size_t)(m->n_results ? m->n_results : 1), sizeof *from);
     wchar_t **bins = calloc((size_t)(m->n_results ? m->n_results : 1), sizeof *bins);
@@ -279,6 +283,8 @@ static void clean_ended(CleanRunResult result) {
         if (!n_cl) leaf8(first, sizeof first, r->path);
         n_cl++;
         bytes += r->size;
+        left += r->left;
+        n_del += r->deleted;
         pend_add(CLEAN_RUN_FEEDBACK, "clean", r->path);
         /* only an item with a bin_path can go into the Undo record (ui_undo_recycle checks its identity) */
         if (!r->bin_path || !from || !bins || !u || !u->paths || !u->folded) continue;
@@ -328,7 +334,15 @@ static void clean_ended(CleanRunResult result) {
                            : "Nothing was cleaned. The list shows why.");
         }
     } else if (result == CLEAN_RES_FAILED) {   /* the program ended with no `done` line: the counts are not sure */
-        app_toast("Clean stopped unexpectedly. Items moved to the " W_BIN ": %d.", n_cl);
+        app_toast(n_del ? "Clean stopped unexpectedly. Items cleaned: %d." : "Clean stopped unexpectedly. Items moved to the " W_BIN ": %d.", n_cl);
+    } else if (n_del) {   /* items went for good; the others are in the Recycle Bin, and Undo restores only those */
+        char rest[160] = "", open[32];
+        fmt_size(open, sizeof open, left);
+        if (n_kept) snprintf(rest, sizeof rest, " The list shows the %d that stayed.", n_kept);
+        else if (left) snprintf(rest, sizeof rest, " %s stayed, because apps use it now.", open);
+        else if (n_undo) snprintf(rest, sizeof rest, " Undo can restore %d of them.", n_undo);
+        if (n_cl == 1) app_toast("Cleaned \"%s\" (%s).%s", first, size, rest);
+        else app_toast("Cleaned %d items (%s).%s", n_cl, size, rest);
     } else if (n_undo < n_cl && n_cl == 1) {
         app_toast("Moved \"%s\" (%s) to the " W_BIN ". Undo can't restore it.", first, size);
     } else if (n_undo < n_cl) {               /* Undo cannot restore all the moved items */
@@ -411,7 +425,22 @@ static void seeds_stay(void) {
     free(item);
     if (stay) app_toast(stay == 1 ? "Seeds use 1 of the items, so it stays." : "Seeds use %d of the items, so they stay.", stay);
 }
-static bool start_dry(void) { seeds_stay(); return clean_run_dry(C.run); }
+/* The safe items that apps make again go for good, so they need no space in the Recycle Bin. A rule clean always uses
+ * the Recycle Bin, because nobody looks at it. */
+static int delete_on(void) {
+#ifdef _WIN32
+    int64_t v = db_get_int("clean.delete", CLEAN_DELETE_SAFE);
+    return v < CLEAN_DELETE_NONE || v > CLEAN_DELETE_MADE ? CLEAN_DELETE_SAFE : (int)v;
+#else
+    return CLEAN_DELETE_NONE;
+#endif
+}
+
+static bool start_dry(void) {
+    seeds_stay();
+    clean_run_set_delete(C.run, C.auto_stage == CLEAN_IDLE ? delete_on() : CLEAN_DELETE_NONE);
+    return clean_run_dry(C.run);
+}
 
 static bool start_clean(void) {
     return C.admin ? clean_run_clean_admin(C.run, plat_ui_owner()) : clean_run_clean(C.run);
@@ -690,7 +719,7 @@ void ui_clean_open_list(void) {
 #define APP_W 150                      /* the column of the app name, and of the buttons of a hovered row */
 #define SIZE_W 78
 
-typedef enum UiSheet { SH_NONE = 0, SH_CHECK, SH_CONFIRM, SH_STOPPED, SH_KEPT, SH_WHY, SH_HISTORY } UiSheet;
+typedef enum UiSheet { SH_NONE = 0, SH_CHECK, SH_CONFIRM, SH_STOPPED, SH_KEPT, SH_WHY, SH_HISTORY, SH_APPS, SH_WORK } UiSheet;
 
 /* The right-click menus of the screen. */
 typedef enum UiMenu { CM_NONE = 0, CM_ITEM, CM_HEAD, CM_GROUP, CM_LIST, CM_SORT, CM_BY, CM_MARKS } UiMenu;
@@ -708,6 +737,15 @@ static struct {
     int *mv, *stay;                /* the sheet "Move to Recycle Bin?": indexes in CleanModel.results */
     int n_mv, n_stay, mv_folded, mv_review;
     uint64_t mv_bytes, mv_review_bytes;   /* mv_review: the items of Review first in `mv` */
+    int n_del;                     /* the items of `mv` that go for good */
+    uint64_t del_bytes;
+    int n_full;                    /* the items of `stay` that the full Recycle Bin refused, and the drives (bit 0: A) */
+    uint64_t full_bytes;
+    uint32_t full_drives;
+    bool then_clean;               /* the dry run in work follows an empty of the Recycle Bin: clean at its end */
+    uint64_t run_start;            /* plat_ticks_ms at the start of the run in work, 0: none */
+    CleanRunKind run_kind;
+    double left, left_at;          /* the time left that shows (seconds, -1: not known), and when it was set */
     int n_admin;                   /* the items of `stay` that a clean with administrator rights can move */
     uint64_t admin_bytes;
     int btn_hot, btn_hot_now;      /* the button of a hovered row that has the mouse (1 to 3), of last frame and now */
@@ -733,6 +771,88 @@ static struct {
     int sel_row_want;              /* a key moved the selection: the list scrolls to this row (-1: none) */
 } U;
 
+/* One job next to the runs: it empties the Recycle Bin of some drives, or it closes apps. */
+#define APPS_MAX 24
+static struct {
+    PlatThread *th;
+    PlatAtomic done, stop;
+    bool empty;
+    uint32_t drives;
+    char names[APPS_MAX][CLEAN_APP_CAP];
+    int n, left;                   /* the apps; what stayed (apps, or items of the Recycle Bin) */
+} J;
+
+static void empty_bins(void) {
+    wchar_t **bins = NULL;
+    int nb = plat_recycle_bins(&bins);
+    for (int b = 0; b < nb; b++) {
+        wchar_t c = bins[b][0] | 0x20;
+        if (c >= L'a' && c <= L'z' && (J.drives >> (c - L'a') & 1)) {
+            wchar_t **v = NULL;
+            int n = 0, cap = 0;
+            PlatDirEntry e;
+            PlatDir *d = plat_dir_open(bins[b], 0);
+            while (d && plat_dir_next(d, &e)) {
+                if (wcslen(e.name) < 3 || _wcsnicmp(e.name, L"$R", 2)) continue;
+                if (n == cap) {
+                    wchar_t **g = realloc(v, (size_t)(cap = cap ? cap * 2 : 256) * sizeof *v);
+                    if (!g) break;
+                    v = g;
+                }
+                size_t l = wcslen(bins[b]) + wcslen(e.name) + 2;
+                if (!(v[n] = malloc(l * sizeof **v))) break;
+                swprintf(v[n++], l, L"%ls%lc%ls", bins[b], (wint_t)PLAT_SEP, e.name);
+            }
+            if (d) plat_dir_close(d);
+            if (n) fastdelete_run((const wchar_t *const *)v, n, &(FastDeleteHost){ .cancel = &J.stop });
+            for (int i = 0; i < n; i++) {   /* the record of each item, and what the fast engine left */
+                if (!plat_atomic_get(&J.stop)) {
+                    if (plat_attrs(v[i]) != PLAT_ATTR_INVALID || plat_last_error() != PLAT_ERR_FILE_NOT_FOUND) J.left += plat_recycle_purge(v[i]) != 0;
+                    else {   /* the item is gone: its record $I goes too */
+                        v[i][wcslen(bins[b]) + 2] = L'I';
+                        plat_delete_file(v[i]);
+                    }
+                }
+                free(v[i]);
+            }
+            free(v);
+        }
+        free(bins[b]);
+    }
+    free(bins);
+    plat_recycle_changed();
+}
+
+static unsigned job_main(void *arg) {
+    (void)arg;
+    if (J.empty) empty_bins();
+    else {
+        const char *names[APPS_MAX];
+        for (int i = 0; i < J.n; i++) names[i] = J.names[i];
+        J.left = plat_apps_close(names, J.n, 60000, &J.stop);
+    }
+    plat_atomic_set(&J.done, 1);
+    app_wake();
+    return 0;
+}
+
+static void job_end(void) {
+    if (!J.th) return;
+    plat_thread_join(J.th, PLAT_FOREVER);
+    plat_thread_free(J.th);
+    J.th = NULL;
+}
+
+static bool job_start(bool empty) {
+    if (J.th) return false;
+    J.empty = empty;
+    J.left = 0;
+    plat_atomic_set(&J.done, 0);
+    plat_atomic_set(&J.stop, 0);
+    J.th = plat_thread_start(job_main, NULL);
+    return J.th != NULL;
+}
+
 /* ---- the state ---- */
 
 static void sheet_reset(void) {
@@ -741,13 +861,16 @@ static void sheet_reset(void) {
     U.mv = U.stay = NULL;
     U.n_mv = U.n_stay = U.mv_folded = U.mv_review = 0;
     U.mv_bytes = U.mv_review_bytes = 0;
-    U.n_admin = 0;
-    U.admin_bytes = 0;
+    U.n_admin = U.n_del = U.n_full = 0;
+    U.admin_bytes = U.del_bytes = U.full_bytes = 0;
+    U.full_drives = 0;
     U.sheet = SH_NONE;
 }
 
 static void close_screen(void) {
     if (U.sheet == SH_CHECK) ui_clean_stop();   /* a dry run only reads */
+    if (J.th) plat_atomic_set(&J.stop, 1);
+    U.then_clean = false;
     sheet_reset();
     C.stopped_sheet = false;
     U.open = false;
@@ -782,9 +905,19 @@ static void enter_confirm(void) {
         for (int i = 0; i < n; i++) {
             if (m->results[i].outcome == CLEAN_WOULD_CLEAN) {
                 U.mv[U.n_mv++] = i;
+                if (m->results[i].deleted) { U.n_del++; U.del_bytes += m->results[i].size; }
                 if (m->results[i].group == CLEAN_REVIEW) { U.mv_review++; U.mv_review_bytes += m->results[i].size; }
             }
-            else if (m->results[i].outcome == CLEAN_KEPT) U.stay[U.n_stay++] = i;
+            else if (m->results[i].outcome == CLEAN_KEPT) {
+                const CleanResult *r = &m->results[i];
+                U.stay[U.n_stay++] = i;
+                if (r->why && !strcmp(r->why, "bin_full") && r->path) {
+                    int c = r->path[0] | 0x20;
+                    U.n_full++;
+                    U.full_bytes += r->size;
+                    if (c >= 'a' && c <= 'z') U.full_drives |= 1u << (c - 'a');
+                }
+            }
         }
         sort_results = m->results;
         qsort(U.mv, (size_t)U.n_mv, sizeof *U.mv, by_size_desc);
@@ -797,8 +930,75 @@ static void enter_confirm(void) {
     U.sheet = SH_CONFIRM;
 }
 
+static void confirm_go(bool admin) {
+    CleanModel *m = clean_run_lock(C.run);
+    U.clean_total = clean_confirmed_count(m, NULL) + (admin ? U.n_admin : 0);
+    clean_run_unlock(C.run);
+    sheet_reset();
+    ui_clean_confirm(admin);
+}
+
+static bool scan_now(const wchar_t *folder);
+static void check_now(void);
+
+/* The end of the job: the next step of what the user asked for. */
+static void job_frame(void) {
+    if (!J.th || !plat_atomic_get(&J.done)) return;
+    job_end();
+    if (U.sheet == SH_WORK) U.sheet = SH_NONE;
+    if (!U.open || plat_atomic_get(&J.stop)) return;
+    if (J.empty) {
+        if (J.left) app_toast("Some items of the " W_BIN " are in use, so they stayed.");
+        U.then_clean = true;
+        check_now();
+        if (U.sheet != SH_CHECK) U.then_clean = false;
+    } else {
+        if (J.left == 1) app_toast("1 app is still open, so its items stay.");
+        else if (J.left) app_toast("%d apps are still open, so their items stay.", J.left);
+        scan_now(U.scope);
+    }
+}
+
+/* The time left. A scan compares with the last scan of this PC, a clean with the work that is done. */
+static void time_left(void) {
+    double now = (double)plat_ticks_ms() / 1000;
+    if (U.P.state != U.run_kind) {
+        if (U.run_kind == CLEAN_RUN_SCAN && U.run_start && U.P.last == CLEAN_RUN_SCAN && U.P.result == CLEAN_RES_OK && !U.scope)
+            db_set_int("clean.scan_ms", (int64_t)(plat_ticks_ms() - U.run_start));
+        U.run_kind = U.P.state;
+        U.run_start = U.P.state == CLEAN_IDLE ? 0 : plat_ticks_ms();
+        U.left = -1;
+        U.left_at = now;
+    }
+    if (!U.run_start) return;
+    bare_wake_in(0.5f);
+    if (now - U.left_at < 1) return;
+    double took = now - (double)U.run_start / 1000, left = -1;
+    if (U.P.state == CLEAN_RUN_SCAN) {
+        double last = (double)db_get_int("clean.scan_ms", 0) / 1000;
+        if (!U.scope && last > took) left = last - took;
+    } else if (U.P.state == CLEAN_RUN_CLEAN || U.P.state == CLEAN_RUN_DRY) {
+        CleanModel *m = clean_run_lock(C.run);
+        double f = clean_progress(m);
+        clean_run_unlock(C.run);
+        if (f > 0.01 && f < 1) left = took * (1 - f) / f;
+        if (left >= 0 && U.left >= 0) left = 0.6 * (U.left - (now - U.left_at)) + 0.4 * left;   /* a calm number */
+        if (left < 0 && U.left >= 0) left = 0;
+    }
+    U.left = left;
+    U.left_at = now;
+}
+
+static void left_text(char *out, int cap) {
+    char t[64];
+    xferstat_left_text(t, (int)sizeof t, U.left);
+    snprintf(out, (size_t)cap, "%s%s", t[0] ? ". " : "", t);
+}
+
 static void screen_frame(void) {
+    job_frame();   /* first: it can start a run, and U.P must know that run */
     clean_run_poll(C.run, &U.P);
+    time_left();
     if (U.P.ended != U.seen_ended) {
         U.seen_ended = U.P.ended;
         if (U.P.last == CLEAN_RUN_SCAN) {
@@ -810,13 +1010,19 @@ static void screen_frame(void) {
     Tab *t = app_tab_by_uid(U.tab);
     if (!t || t->nav != U.nav) { close_screen(); return; }   /* the tab went, or it opened another folder */
     if (U.sheet == SH_CHECK && U.P.state != CLEAN_RUN_DRY && C.want != CLEAN_RUN_DRY) {   /* C.want: it waits */
-        if (U.P.last == CLEAN_RUN_DRY && U.P.dry_ready) enter_confirm();
-        else U.sheet = SH_NONE;   /* stopped or failed: the status line shows the text */
+        bool go = U.then_clean;
+        U.then_clean = false;
+        if (U.P.last == CLEAN_RUN_DRY && U.P.dry_ready) {
+            enter_confirm();
+            if (go && U.n_mv) confirm_go(false);   /* the user said yes before the Recycle Bin became empty */
+        } else U.sheet = SH_NONE;   /* stopped or failed: the status line shows the text */
     }
     if (C.stopped_sheet && U.sheet == SH_NONE && ui_clean_shown()) U.sheet = SH_STOPPED;
 }
 
 static void screen_quit(void) {
+    plat_atomic_set(&J.stop, 1);
+    job_end();
     sheet_reset();
     free(U.scope);
     memset(&U, 0, sizeof U);
@@ -1296,6 +1502,7 @@ typedef struct Snap {
     int review_marked, in_use;     /* the marked items of Review first; the items that a program uses (no mark) */
     uint64_t dirs, bytes_seen, marked_size, safe_size, total_size;
     bool scan_done;
+    double progress;
 } Snap;
 
 static void snapshot(Snap *s) {
@@ -1315,6 +1522,7 @@ static void snapshot(Snap *s) {
     s->review_marked = m->groups[CLEAN_REVIEW].n_marked;
     s->in_use = s->n_items - m->groups[CLEAN_SAFE].n_markable - m->groups[CLEAN_REVIEW].n_markable;
     s->scan_done = m->scan_done;
+    s->progress = clean_progress(m);
     clean_run_unlock(C.run);
 }
 
@@ -1496,13 +1704,17 @@ static void status_line(const Snap *sn) {
     BareColor c = L.text;
     if (run_scan) {
         fmt_size(sz, sizeof sz, sn->bytes_seen);
-        snprintf(line, sizeof line, sn->dirs == 1 ? "Scanning" ELL " %llu folder, %s" : "Scanning" ELL " %llu folders, %s",
-                 (unsigned long long)sn->dirs, sz);
+        char lt[80];
+        left_text(lt, (int)sizeof lt);
+        snprintf(line, sizeof line, sn->dirs == 1 ? "Scanning" ELL " %llu folder, %s%s" : "Scanning" ELL " %llu folders, %s%s",
+                 (unsigned long long)sn->dirs, sz, lt);
         c = L.muted;
     } else if (run_clean) {
-        if (U.P.stopping) snprintf(line, sizeof line, "Stopping after this item" ELL);
-        else snprintf(line, sizeof line, "Cleaning" ELL " %d of %d", sn->results, U.clean_total);
-        if (U.clean_total > 0) frac = (float)sn->results / (float)U.clean_total;
+        char lt[80];
+        left_text(lt, (int)sizeof lt);
+        if (U.P.stopping) snprintf(line, sizeof line, "Stopping after the items in work" ELL);
+        else snprintf(line, sizeof line, "Cleaning" ELL " %d of %d%s", sn->results, U.clean_total, lt);
+        frac = (float)sn->progress;
         c = L.muted;
     } else if (ui_clean_problem_text(line, (int)sizeof line)) {
         c = L.danger;
@@ -1535,6 +1747,8 @@ static void status_line(const Snap *sn) {
             if (ui_button(BARE_ID("cl_cancel"), 0, "Cancel", !U.P.stopping, false).clicked) ui_clean_stop();
         } else if (run_clean) {
             if (ui_button(BARE_ID("cl_stop"), 0, "Stop", !U.P.stopping, false).clicked) ui_clean_stop();
+        } else if (U.have && sn->in_use > 0 && U.P.state == CLEAN_IDLE && !J.th) {
+            if (ui_button(BARE_ID("cl_apps"), 0, "Close the apps" ELL, true, false).clicked) U.sheet = SH_APPS;
         }
     }
 }
@@ -1621,7 +1835,8 @@ static void bin_line(void) {
     bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER, .pad = { 0, 14, 6, 14 }) {
         ui_icon(IC_INFO, 13, L.muted);
         bare_row(.width = BARE_GROW, .clip = true) {
-            small("Cleaned items go to the " W_BIN ". Disk space comes back when you empty it.", L.muted);
+            small(delete_on() ? "What apps make again is deleted permanently. Other items go to the " W_BIN "."
+                              : "Cleaned items go to the " W_BIN ". Disk space comes back when you empty it.", L.muted);
         }
         if (ui_button(BARE_ID("cl_bin"), IC_DELETE, "Open " W_BIN, true, false).clicked) ui_cmd(UC_RECYCLE, active_tab());
     }
@@ -1675,15 +1890,22 @@ static void bottom_bar(const Snap *sn, bool busy) {
             l += (size_t)snprintf(drives + l, sizeof drives - l, "%s%s on %s%s", i ? ", " : "Frees ", ds,
                                   net ? "network folders" : d[i], fs);
         }
-        if (l) snprintf(drives + l, sizeof drives - l, " after you empty the " W_BIN ".");
+        if (l) snprintf(drives + l, sizeof drives - l, delete_on() ? "." : " after you empty the " W_BIN ".");
     }
     bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER, .justify = BARE_END, .pad = { 8, 14, 10, 14 }) {
         bare_row(.width = BARE_GROW, .clip = true) { if (drives[0]) small(drives, L.muted); }
-        if (ui_button(BARE_ID("cl_clean"), IC_BROOM, label, can, can).clicked && ui_clean_dry_run()) {
-            U.check_count = sn->n_marked;
-            U.sheet = SH_CHECK;
-        }
+        if (ui_button(BARE_ID("cl_clean"), IC_BROOM, label, can, can).clicked) check_now();
     }
+}
+
+/* The dry run of the marked items, with its sheet. */
+static void check_now(void) {
+    CleanModel *m = clean_run_lock(C.run);
+    int n = m->n_marked;
+    clean_run_unlock(C.run);
+    if (n <= 0 || !ui_clean_dry_run()) return;
+    U.check_count = n;
+    U.sheet = SH_CHECK;
 }
 
 /* The strip under the list: the full path, the full reason and what the model has, for the row under the mouse (else the
@@ -1920,8 +2142,11 @@ static void check_sheet(bool esc) {
     char line[96], cnt[32];
     count_text(cnt, sizeof cnt, U.check_count);
     snprintf(line, sizeof line, "Checking %s" ELL, cnt);
+    char lt[64];
+    xferstat_left_text(lt, (int)sizeof lt, U.left);
     SHEET("cl_check", "Checking", 420) {
         sheet_title(IC_BROOM, line, L.accent);
+        if (lt[0]) para(lt, L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             if (ui_button(BARE_ID("cl_check_cancel"), 0, "Cancel", true, false).clicked || esc) ui_clean_stop();
         }
@@ -1931,27 +2156,40 @@ static void check_sheet(bool esc) {
 /* Move: only a click starts the clean. Enter and Space (on a button that has the focus) do not. */
 static void confirm_sheet(bool esc) {
     bool none = U.n_mv == 0;
-    const char *title = none ? "Nothing can be cleaned" : "Move to " W_BIN "?";
-    bool close = esc, move = false, admin = false;
+    const char *title = none && !U.n_full ? "Nothing can be cleaned" : U.n_del || U.n_full ? "Clean these items?" : "Move to " W_BIN "?";
+    bool close = esc, move = false, admin = false, empty = false;
+    int other = -1;
     SHEET("cl_confirm", title, 620) {
         CleanModel *m = clean_run_lock(C.run);
-        sheet_title(none ? IC_WARN : IC_BROOM, title, none ? L.warn : L.accent);
+        sheet_title(none && !U.n_full ? IC_WARN : IC_BROOM, title, none && !U.n_full ? L.warn : L.accent);
         if (!none) {
             char cnt[32], sz[32], line[300], stay[32];
             count_text(cnt, sizeof cnt, U.n_mv);
             fmt_size(sz, sizeof sz, U.mv_bytes);
-            if (U.n_stay) {
+            if (U.n_del) {
+                char dc[32], ds[32];
+                count_text(dc, sizeof dc, U.n_del);
+                fmt_size(ds, sizeof ds, U.del_bytes);
+                snprintf(line, sizeof line, U.n_del == 1 ? "%s, %s, will be deleted permanently. An app makes it again when it needs it."
+                                                        : "%s, %s, will be deleted permanently. Apps make them again when they need them.", dc, ds);
+                para(line, L.text);
+                count_text(cnt, sizeof cnt, U.n_mv - U.n_del);
+                fmt_size(sz, sizeof sz, U.mv_bytes - U.del_bytes);
+                snprintf(line, sizeof line, "%s, %s, will move to the " W_BIN ". You can undo that part.", cnt, sz);
+                if (U.n_mv == U.n_del) line[0] = 0;
+            } else if (U.n_stay) {
                 count_text(stay, sizeof stay, U.n_stay);
                 snprintf(line, sizeof line, "%s, %s, will move to the " W_BIN ". %s will stay.", cnt, sz, stay);
             } else {
                 snprintf(line, sizeof line, "%s, %s, will move to the " W_BIN ". You can undo this.", cnt, sz);
             }
-            para(line, L.muted);
+            if (line[0]) para(line, L.muted);
+            if (U.n_mv > U.n_del) para("The space comes back when you empty the " W_BIN ".", L.muted);
             if (U.mv_review) {
                 count_text(cnt, sizeof cnt, U.mv_review);
                 fmt_size(sz, sizeof sz, U.mv_review_bytes);
-                snprintf(line, sizeof line, U.mv_review == 1 ? "%s, %s, is from \"Review first\". Check it before you move it."
-                                                             : "%s, %s, are from \"Review first\". Check them before you move them.", cnt, sz);
+                snprintf(line, sizeof line, U.mv_review == 1 ? "%s, %s, is from \"Review first\". Check it before you clean."
+                                                             : "%s, %s, are from \"Review first\". Check them before you clean.", cnt, sz);
                 para(line, L.warn);
             }
             if (U.mv_folded == 1)
@@ -1960,11 +2198,11 @@ static void confirm_sheet(bool esc) {
                 snprintf(line, sizeof line, "%d folders have very long paths. Conqueror packs them before the move and unpacks them when you undo.", U.mv_folded);
                 para(line, L.muted);
             }
-            bare_text("Will move", .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.text, .shadow = L.text_shadow);
+            bare_text(U.n_del ? "Will go" : "Will move", .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.text, .shadow = L.text_shadow);
             int rows = U.n_mv < 6 ? U.n_mv : 6;
             bare_column(.id = BARE_ID("cl_mv_list"), .width = BARE_GROW, .height = (float)(rows * SROW_H), .scroll = BARE_SCROLL_Y,
                         .radius = L.liquid ? 12.0f : 4.0f, .color = L.field, .border = 1, .border_color = L.hairline,
-                        .a11y = { .role = BARE_ROLE_LIST, .label = "Will move" }) {
+                        .a11y = { .role = BARE_ROLE_LIST, .label = U.n_del ? "Will go" : "Will move" }) {
                 bare_visible(k, U.n_mv, SROW_H) {
                     const CleanResult *r = &m->results[U.mv[k]];
                     const char *leaf = leaf_of(r->path);
@@ -1999,7 +2237,7 @@ static void confirm_sheet(bool esc) {
                     const char *leaf = leaf_of(r->path);
                     char why[1200];
                     clean_why_text(r->why ? r->why : "", r->app, why, sizeof why);
-                    if (r->error && r->error[0]) {
+                    if (r->error && r->error[0] && clean_why_detail(r->why)) {
                         size_t l = strlen(why);
                         snprintf(why + l, sizeof why - l, " %s", r->error);
                     }
@@ -2012,7 +2250,29 @@ static void confirm_sheet(bool esc) {
             }
         }
         clean_run_unlock(C.run);
-        if (U.n_admin) {
+#ifdef _WIN32
+        bare_row(.width = BARE_GROW, .gap = 6, .align = BARE_CENTER) {
+            static const char *const what[] = { "Nothing", "Safe items", "All that apps make again" };
+            para("Delete permanently:", L.muted);
+            for (int i = 0; i < 3; i++)
+                if (ui_button(BARE_IDI("cl_confirm_other", (uint32_t)i), 0, what[i], true, i == delete_on()).clicked && i != delete_on()) other = i;
+        }
+#endif
+        if (U.n_full) {
+            char cnt[32], sz[32], line[400], dr[80] = "";
+            count_text(cnt, sizeof cnt, U.n_full);
+            fmt_size(sz, sizeof sz, U.full_bytes);
+            for (int d = 0; d < 26; d++)
+                if (U.full_drives >> d & 1) {
+                    size_t l = strlen(dr);
+                    snprintf(dr + l, sizeof dr - l, "%s%c:", l ? ", " : "", 'A' + d);
+                }
+            snprintf(line, sizeof line, U.n_full == 1 ? "%s, %s, needs space in the " W_BIN " of %s, and it is full. \"Empty and clean\" first deletes all that is in it. You can't undo that."
+                                                         : "%s, %s, need space in the " W_BIN " of %s, and it is full. \"Empty and clean\" first deletes all that is in it. You can't undo that.",
+                     cnt, sz, dr);
+            para(line, L.warn);
+        }
+        if (U.n_admin && !U.n_del) {
             char cnt[32], sz[32], line[300];
             count_text(cnt, sizeof cnt, U.n_admin);
             fmt_size(sz, sizeof sz, U.admin_bytes);
@@ -2020,27 +2280,77 @@ static void confirm_sheet(bool esc) {
             para(line, L.muted);
         }
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
-            if (U.n_admin && W_CLEAN_ADMIN[0]) {
+            if (U.n_full) {
+                BareState b = ui_button(BARE_ID("cl_confirm_empty"), IC_DELETE, "Empty and clean", true, none);
+                if (b.clicked && !bare_key_pressed(BARE_KEY_ENTER) && !bare_key_pressed(BARE_KEY_SPACE)) empty = true;
+            }
+            if (U.n_admin && !U.n_del && W_CLEAN_ADMIN[0]) {
                 BareState b = ui_button(BARE_ID("cl_confirm_admin"), IC_SHIELD, none ? "Move as administrator" : "Move all as administrator", true, false);
                 if (b.clicked && !bare_key_pressed(BARE_KEY_ENTER) && !bare_key_pressed(BARE_KEY_SPACE)) move = admin = true;
             }
             if (none) {
-                if (ui_button(BARE_ID("cl_confirm_close"), 0, "Close", true, true).clicked) close = true;
+                if (ui_button(BARE_ID("cl_confirm_close"), 0, "Close", true, !U.n_full).clicked) close = true;
             } else {
                 if (ui_button(BARE_ID("cl_confirm_no"), 0, "Cancel", true, false).clicked) close = true;
-                BareState b = ui_button(BARE_ID("cl_confirm_yes"), IC_BROOM, "Move", true, true);
+                BareState b = ui_button(BARE_ID("cl_confirm_yes"), IC_BROOM, U.n_del ? "Clean" : "Move", true, true);
                 if (b.clicked && !bare_key_pressed(BARE_KEY_ENTER) && !bare_key_pressed(BARE_KEY_SPACE)) move = true;
             }
         }
     }
     if (move) {
-        CleanModel *m = clean_run_lock(C.run);
-        U.clean_total = clean_confirmed_count(m, NULL) + (admin ? U.n_admin : 0);
-        clean_run_unlock(C.run);
+        confirm_go(admin);
+    } else if (empty) {
+        J.drives = U.full_drives;
         sheet_reset();
-        ui_clean_confirm(admin);
+        if (job_start(true)) U.sheet = SH_WORK;
+    } else if (other >= 0) {   /* the other way for the safe items: check again, because the space counts in another way */
+        db_set_int("clean.delete", other);
+        sheet_reset();
+        check_now();
     } else if (close) {
         sheet_reset();
+    }
+}
+
+/* The apps that keep items from a clean. Only a click closes them. */
+static void apps_sheet(bool esc) {
+    static char names[APPS_MAX][CLEAN_APP_CAP];
+    int items = 0;
+    uint64_t bytes = 0;
+    CleanModel *m = clean_run_lock(C.run);
+    int n = clean_blocking_apps(m, names, APPS_MAX, &items, &bytes);
+    clean_run_unlock(C.run);
+    if (!n) { U.sheet = SH_NONE; return; }
+    bool close = esc, go = false;
+    SHEET("cl_apps_sheet", "Close these apps?", 460) {
+        char cnt[32], sz[32], line[300];
+        sheet_title(IC_BROOM, "Close these apps?", L.accent);
+        count_text(cnt, sizeof cnt, items);
+        fmt_size(sz, sizeof sz, bytes);
+        snprintf(line, sizeof line, items == 1 ? "%s, %s, is in use by the apps below." : "%s, %s, are in use by the apps below.", cnt, sz);
+        para(line, L.muted);
+        for (int i = 0; i < n; i++) para(names[i], L.text);
+        para("Save your work first. An app can ask you to save, and then it stays open until you answer.", L.warn);
+        bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
+            if (ui_button(BARE_ID("cl_apps_no"), 0, "Cancel", true, false).clicked) close = true;
+            BareState b = ui_button(BARE_ID("cl_apps_yes"), 0, "Close and scan again", true, true);
+            if (b.clicked && !bare_key_pressed(BARE_KEY_ENTER) && !bare_key_pressed(BARE_KEY_SPACE)) go = true;
+        }
+    }
+    if (go) {
+        memcpy(J.names, names, sizeof names);
+        J.n = n;
+        U.sheet = job_start(false) ? SH_WORK : SH_NONE;
+    } else if (close) U.sheet = SH_NONE;
+}
+
+static void work_sheet(bool esc) {
+    const char *t = J.empty ? "Emptying the " W_BIN ELL : "Closing the apps" ELL;
+    SHEET("cl_work", t, 420) {
+        sheet_title(IC_BROOM, t, L.accent);
+        bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
+            if (ui_button(BARE_ID("cl_work_stop"), 0, "Cancel", !plat_atomic_get(&J.stop), false).clicked || esc) plat_atomic_set(&J.stop, 1);
+        }
     }
 }
 
@@ -2617,6 +2927,8 @@ void ui_clean_sheet(void) {
     case SH_KEPT: kept_sheet(esc); break;
     case SH_WHY: why_sheet(esc); break;
     case SH_HISTORY: history_sheet(esc); break;
+    case SH_APPS: apps_sheet(esc); break;
+    case SH_WORK: work_sheet(esc); break;
     default: break;
     }
 }

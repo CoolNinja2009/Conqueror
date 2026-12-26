@@ -135,7 +135,8 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   only at a safe time), and tells about a new drive in place of AutoPlay. `:fm restart`, `:fm memory off|ask|auto`.
 - **Clean (`:clean [folder]`).** Ravager finds caches, build output and old files. Five levels (Surface, Mid-level, Deep, Extreme, All; keys 1 to 5; a level marks all that it shows),
   search, sort, Group by (category, app, drive, project, level), right-click menus, "Why is it here?" and keys. A dry run and a
-  confirmation sheet come first. Items go to the Recycle Bin, with Undo. Rules: `:clean safe`, `:clean auto <level>`.
+  confirmation sheet come first. Caches that apps make again are deleted permanently and at once (Windows; the sheet and Settings change this). Other items go to
+  the Recycle Bin, with Undo. The screen shows the time left. It can empty a full Recycle Bin and close the apps that use an item, after a question. Rules: `:clean safe`, `:clean auto <level>`.
   "Find space to clean here" is in the right-click menu of a folder and of a sidebar place. Home shows "Find space" on a full drive.
   A space bar, a history of the cleans, Settings > Clean, and "Clean this every week" (a rule with `:clean auto`, safe items only, with Undo).
 - **Games (`:games`).** The installed games of Steam, Epic Games, GOG and Xbox, and games without a launcher (usual game folders, added folders,
@@ -496,7 +497,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `treecache.c`, `treecache.h` | Smart Tree view cache: immutable ref-counted snapshots, `.ctree` disk cache, live `PlatWatch` incremental subtree updates and offline reconciliation (`tests/test_treecache.c`) |
 | `cleanmap.c`, `cleanmap.h` | The space to clean below each folder, for the marks on the Tree map (`tests/test_cleanmap.c`) |
 | `clean.c`, `clean.h` | The model of the Clean screen (Ravager JSON lines, rows, marks, the levels and the view (`CleanView`: level, filter, sort, headings), the list for `clean --from`, results) and `CleanRun`: the runs of `ravager.exe` on a worker, stop, quit, `RAVAGER_DATA_DIR` (`tests/test_clean.c`, `tests/test_clean_run.c` with the fake program `tests/clean_stub.c`). `cmake/ravager.cmake` builds `ravager.exe` |
-| `ui_clean.c` | The Clean screen: the run object, the Undo record of a clean (`ui_undo_recycle_then`), feedback jobs, the rule clean (`ui_clean_safe` with a level), the history; the screen (`:clean`, through `ui_tools_*`): the level bar, search, sort, Group by, the menus, the Why sheet, the sheets and keys |
+| `ui_clean.c` | The Clean screen: the run object, the Undo record of a clean (`ui_undo_recycle_then`), feedback jobs, the rule clean (`ui_clean_safe` with a level), the history; the screen (`:clean`, through `ui_tools_*`): the level bar, search, sort, Group by, the menus, the Why sheet, the time left, the sheets for a full bin and for apps in use, the sheets and keys |
 | `games.c`, `games.h` | Games: the list, order, totals, the parsers of the launcher files, the choice of a program in a folder, known mods and save folders (`tests/test_games.c`) |
 | `games_scan.c`, `games_scan.h` | The worker that finds games: registry, manifests, the Galaxy database, game folders and what the user added |
 | `games_online.c`, `games_online.h` | Covers and details of games from the Steam store, with a cache (`tests/test_games_online.c`) |
@@ -575,7 +576,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `plugins.c`, `ui_plugins.c` | Plugins: manifest, digest, signature and trust; their commands, columns, previews, sidebar and review sheet |
 | `tools/make_media_fixture.py` | Makes a disposable folder of films, series and music, and a watch history for captures (`--history <state folder>`) |
 | `tools/test_stale_list.py` | Runs the app on a hidden desktop: Home after a folder with groups, and `:tab close` in Liquid. Gives the address of a crash |
-| `tools/test_workflows.py` | Usual tasks and failures in the real app on a hidden desktop: names, rename, delete, copy, killed copies and moves, damaged state, missing helpers, all screens in three looks |
+| `tools/test_workflows.py` | Usual tasks and failures in the real app on a hidden desktop: names, rename, delete, copy, killed copies and moves, damaged state, missing helpers, all screens in three looks, a full bin, apps in use and a real clean |
 | `tools/test_tab_drag.py` | Drags a file to a tab on a hidden desktop with played input: the tab must open. `BARE_EVENTS` gives file drags their pointer |
 | `tools/test_picker.ps1` | Exercises file picker modes, prompts and return values in a disposable directory |
 | `tools/sign_plugin.ps1` | Makes a signing key and signs a plugin (`plugin.sig`) |

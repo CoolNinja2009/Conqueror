@@ -6,7 +6,7 @@ The app runs on its own hidden desktop with played keys, its own state folder an
 test_stale_list.py. The script then compares the files on the disk. It does not use the clipboard, because all desktops share it.
 The case "delete" puts one file of the test into the Recycle Bin and takes it back with Undo.
 """
-import ctypes, hashlib, os, random, shutil, sqlite3, subprocess, sys, tempfile, threading, time, zipfile
+import ctypes, hashlib, json, os, random, shutil, sqlite3, subprocess, sys, tempfile, threading, time, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from ctypes import wintypes as w
 
@@ -501,6 +501,129 @@ def look_switch(b):
         t.join()
         h.u32.CloseDesktop(ctypes.c_void_p(desk))
     assert seen == [False] + [True, False] * 3, f'the picture of the processor: {seen}'
+
+
+def click(frame, x, y):
+    return [f'{frame}:move:{x}:{y}', f'{frame + 10}:down:{x}:{y}', f'{frame + 14}:up:{x}:{y}']
+
+
+class Drive:
+    """A folder of the test as a drive letter, with its own Recycle Bin, and clean_stub.exe in the place of ravager.exe."""
+    def __init__(self, b):
+        sid = subprocess.run(['whoami', '/user', '/fo', 'csv', '/nh'], capture_output=True, text=True).stdout.strip().split('","')[1].strip('"')
+        self.letter = next(c for c in 'QRTUVWXYZ' if not os.path.exists(c + ':\\'))
+        self.disk, self.stub = b.path('disk'), b.path('stub')
+        self.bin = os.path.join(self.disk, '$Recycle.Bin', sid)
+        write(os.path.join(self.bin, 'desktop.ini'))
+        self.env = {'CLEAN_STUB': 'files', 'CLEAN_STUB_DIR': self.stub, 'CLEAN_STUB_MARK': os.path.join(self.stub, 'mark'),
+                    'CONQUEROR_RAVAGER': os.path.join(os.path.dirname(EXE), 'clean_stub.exe')}
+        assert os.path.exists(self.env['CONQUEROR_RAVAGER']), 'clean_stub.exe is away'
+
+    def __enter__(self):
+        subprocess.run(['subst', self.letter + ':', self.disk], check=True)
+        os.environ.update(self.env)
+        return self
+
+    def __exit__(self, *_):
+        for k in self.env:
+            del os.environ[k]
+        subprocess.run(['subst', self.letter + ':', '/d'], check=True)
+
+    def lines(self, name, *items):
+        """items: (name, size, fields)"""
+        out = [{'type': 'hello', 'tool': 'ravager', 'version': '0', 'rules': 'x'}]
+        for n, size, more in items:
+            os.makedirs(os.path.join(self.disk, 'cache', n), exist_ok=True)
+            out.append({'type': 'candidate' if name == 'scan' else 'clean', 'id': n, 'path': f'{self.letter}:\\cache\\{n}', 'kind': 'dir', 'size': size,
+                        'files': 10, 'group': 'safe', 'category': 'build', 'level': 'surface', 'reason': 'x', 'blocked_by': [], **more})
+        out.append({'type': 'done', **({'candidates': len(items), 'skipped': 0} if name == 'scan' else {'dry_run': name[0] == 'd', 'cleaned': 0, 'kept': 0})})
+        write(os.path.join(self.stub, name), ''.join(json.dumps({'v': 1, **o}) + '\n' for o in out).encode())
+
+    def runs(self):
+        with open(self.env['CLEAN_STUB_MARK']) as f:
+            return [x for x in f.read().split('\n') if x and not x.startswith('feedback')]
+
+
+def bin_names():
+    """The items in the real Recycle Bin of the user on C:. No test may change them."""
+    out = set()
+    for d in os.listdir('C:\\$Recycle.Bin'):
+        try:
+            out |= set(os.listdir('C:\\$Recycle.Bin\\' + d))
+        except OSError:
+            pass
+    return out
+
+
+@case
+def clean_full_bin(b):
+    """A full Recycle Bin: "Empty and clean" empties the bin of that drive only, then checks again and cleans."""
+    before = bin_names()
+    with Drive(b) as d:
+        for i in range(40):
+            write(os.path.join(d.bin, f'$R{i:06}', 'sub', 'f.txt')), write(os.path.join(d.bin, f'$I{i:06}'))
+        d.lines('scan', ('big', 9 * 10**9, {}), ('small', 2 * 10**6, {}))
+        d.lines('dry1', ('big', 9 * 10**9, {'result': 'kept', 'why': 'bin_full', 'error': 'x'}), ('small', 2 * 10**6, {'result': 'would_clean', 'deleted': True}))
+        d.lines('dry2', ('big', 9 * 10**9, {'result': 'would_clean'}), ('small', 2 * 10**6, {'result': 'would_clean', 'deleted': True}))
+        d.lines('clean', ('big', 9 * 10**9, {'result': 'cleaned', 'bin_path': d.bin + '\\$Rx'}), ('small', 2 * 10**6, {'result': 'cleaned', 'deleted': True}))
+        b.app(typed(300, f':clean {d.letter}:\\cache') + click(700, 1200, 774) + click(1000, 701, 543), 1700)
+        assert d.runs() == ['scan', 'clean dry delete-safe', 'clean dry delete-safe', 'clean delete-safe'], d.runs()
+        assert os.listdir(d.bin) == ['desktop.ini'], os.listdir(d.bin)[:5]
+    assert before <= bin_names(), 'the bin of C: changed'
+
+
+@case
+def clean_close_apps(b):
+    """An app holds an item: "Close and scan again" closes that app, and no other one."""
+    csc = os.path.join(os.environ['WINDIR'], 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
+    if not os.path.exists(csc):
+        return 'no csc.exe'
+    write(b.path('h.cs'), b'class P{[System.STAThread]static void Main(){System.Windows.Forms.Application.Run(new System.Windows.Forms.Form());}}')
+    apps = []
+    for name in ('cqholder', 'cqother'):
+        exe = b.path(name + '.exe')
+        subprocess.run([csc, '-nologo', '-target:winexe', '-out:' + exe, b.path('h.cs')], check=True, capture_output=True)
+        si, pi = h.STARTUPINFO(cb=ctypes.sizeof(h.STARTUPINFO), desktop=DESK), h.PROCESS_INFORMATION()
+        assert h.k32.CreateProcessW(exe, None, None, None, False, 0, None, None, ctypes.byref(si), ctypes.byref(pi))
+        apps.append(pi)
+    try:
+        time.sleep(2)
+        with Drive(b) as d:
+            d.lines('scan', ('held', 7 * 10**8, {'blocked_by': ['cqholder.exe', ]}), ('desk', 10**6, {'blocked_by': ['explorer.exe']}))
+            b.app(typed(300, f':clean {d.letter}:\\cache') + click(700, 1206, 285) + click(900, 775, 462), 1600)
+            state = [h.k32.WaitForSingleObject(a.process, 0) for a in apps]
+            assert state == [0, 258], f'0 is closed, 258 is open: {state}'
+            assert d.runs() == ['scan', 'scan'], d.runs()
+    finally:
+        for a in apps:
+            h.k32.TerminateProcess(a.process, 1), h.k32.WaitForSingleObject(a.process, 5000)
+
+
+@case
+def clean_for_real(b):
+    """The real ravager.exe deletes the packages of four projects permanently, and nothing else."""
+    root = os.path.join(os.environ['USERPROFILE'], f'cq-clean-{os.getpid()}')   # the temporary folder has its own rules
+    before, old = bin_names(), time.time() - 200 * 86400
+    try:
+        for i in range(4):
+            p = os.path.join(root, f'proj{i}')
+            for f in ['package.json', 'package-lock.json', 'src\\a.js'] + [f'node_modules\\m{m}\\i.js' for m in range(200)]:
+                write(os.path.join(p, f), b'{}' * 3000)
+            for folder, _, files in os.walk(p):
+                for f in files:
+                    os.utime(os.path.join(folder, f), (old, old))
+        os.environ['RAVAGER_DATA_DIR'] = b.path('data')
+        b.app([], 200)
+        db = sqlite3.connect(os.path.join(b.state, 'state.db'))
+        db.execute("insert or replace into settings (key, value, updated_at) values ('clean.delete', '2', 0)")
+        db.commit(), db.close()
+        b.app(typed(300, ':clean ' + root) + click(900, 485, 204) + click(1000, 1200, 774) + click(1300, 889, 541), 1900)
+        for i in range(4):
+            assert sorted(os.listdir(os.path.join(root, f'proj{i}'))) == ['package-lock.json', 'package.json', 'src'], os.listdir(os.path.join(root, f'proj{i}'))
+        assert before <= bin_names(), 'the bin of C: changed'
+    finally:
+        os.environ.pop('RAVAGER_DATA_DIR', None)
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def main():

@@ -144,6 +144,38 @@ uint32_t plat_locker_close(uint32_t pid, uint64_t started) {
     return r;
 }
 
+int plat_apps_close(const char *const *names, int n, uint32_t wait_ms, PlatAtomic *stop) {
+    uint64_t t0 = plat_ticks_ms();
+    for (bool first = true;; first = false) {
+        int left = 0;
+        for (int i = 0; i < n; i++) {
+            bool runs = false;
+            DIR *d = opendir("/proc");
+            struct dirent *e;
+            while (d && (e = readdir(d)) != NULL) {
+                if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+                char f[300], b[64];
+                struct stat st;
+                snprintf(f, sizeof f, "/proc/%s", e->d_name);
+                if (stat(f, &st) || st.st_uid != getuid()) continue;
+                snprintf(f, sizeof f, "/proc/%s/comm", e->d_name);
+                if (read_file(f, b, sizeof b) <= 0) continue;
+                b[strcspn(b, "\n")] = 0;
+                /* the kernel cuts comm after 15 bytes */
+                if (!b[0] || strncasecmp(b, names[i], 15) || (strlen(b) < 15 && strlen(b) != strlen(names[i]))) continue;
+                pid_t pid = (pid_t)strtol(e->d_name, NULL, 10);
+                if (pid <= 1 || pid == getpid()) continue;
+                runs = true;
+                if (first) kill(pid, SIGTERM);
+            }
+            if (d) closedir(d);
+            left += runs;
+        }
+        if (!left || plat_ticks_ms() - t0 >= wait_ms || plat_atomic_get(stop)) return left;
+        plat_sleep(150);
+    }
+}
+
 /* ---- snapshots and the cloud: not here ---- */
 
 int plat_snapshot_roots(const PlatChar *path, PlatChar *volume, int cap, PlatChar ***out) {

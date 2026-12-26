@@ -533,6 +533,14 @@ static void clean_page(void) {
         if (toggle(BARE_ID("set_clean_home"), "Find space on full drives",
                    "Home shows a Find space button on a drive that is 85% full or more.", home, true))
             db_set_bool("clean.home_button", !home);
+#ifdef _WIN32
+        divider();
+        static const char *const what[] = { "Nothing", "Safe items", "All that apps make again" };
+        int del = choice("set_clean_delete", "Delete permanently",
+                         "It gives the space back at once, but you can't undo it. Other items go to the " W_BIN ". The weekly clean always uses the " W_BIN ".",
+                         what, 3, (int)db_get_int("clean.delete", 1));
+        if (del >= 0) db_set_int("clean.delete", del);
+#endif
         divider();
         if (action(BARE_ID("set_clean_open"), "Clean", "Find caches, build output and old files that you can move to the " W_BIN ".",
                    "Open")) {
@@ -543,7 +551,7 @@ static void clean_page(void) {
         int64_t tb = db_get_int("clean.total_bytes", 0), tc = db_get_int("clean.total_cleans", 0);
         char help[200], sz[32];
         fmt_size(sz, sizeof sz, (uint64_t)(tb > 0 ? tb : 0));
-        if (tc > 0) snprintf(help, sizeof help, "%lld %s, %s moved to the " W_BIN ".", (long long)tc, tc == 1 ? "cleanup" : "cleanups", sz);
+        if (tc > 0) snprintf(help, sizeof help, "%lld %s, %s cleaned.", (long long)tc, tc == 1 ? "cleanup" : "cleanups", sz);
         else snprintf(help, sizeof help, "No cleanups yet.");
         if (action(BARE_ID("set_clean_hist"), "Cleanup history", help, "Clear") ) {
             db_unset("clean.history");

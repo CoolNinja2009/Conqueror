@@ -7,6 +7,7 @@
 #include "plat_base.h"
 #include "plat_file.h"
 #include "plat_proc.h"
+#include "plat_sync.h"
 
 /* ---- the programs that use a file ------------------------------------------------------------------------------ */
 
@@ -39,6 +40,11 @@ bool plat_locker_front(uint32_t pid, uint64_t started);
  * refuse. It never ends the process by force. Blocks until the program has closed or refused (up to some 30 s):
  * call it on a worker thread. Returns 0, or a Win32 error (ERROR_FAIL_SHUTDOWN: the program did not close). */
 uint32_t plat_locker_close(uint32_t pid, uint64_t started);
+
+/* Asks all processes with one of these program names ("brave.exe") to close, as the close button of their windows does,
+ * and then as a shutdown of Windows does. Never by force, never this process. Waits until they are gone, at most
+ * wait_ms, or until *stop is not 0: a program can ask the user to save. Returns how many names still run. Blocks. */
+int plat_apps_close(const char *const *names, int n, uint32_t wait_ms, PlatAtomic *stop);
 
 /* ---- the Recycle Bin folders --------------------------------------------------------------------------------- */
 

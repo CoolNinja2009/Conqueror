@@ -513,6 +513,40 @@ TEST(stub_admin_clean) {
 }
 #endif
 
+/* A program that writes all its lines at its end and is gone at once: no line may be lost. */
+static void stub_at_once(void) {
+    wchar_t dir[MAX_PATH * 2], file[MAX_PATH * 2 + 8];
+    _snwprintf(dir, MAX_PATH * 2, L"%ls.d", marker);
+    CreateDirectoryW(dir, NULL);
+    _snwprintf(file, MAX_PATH * 2 + 8, L"%ls\\scan", dir);
+    FILE *f = _wfopen(file, L"wb");
+    CHECK(f != NULL);
+    if (!f) return;
+    fputs("{\"v\":1,\"type\":\"hello\",\"tool\":\"ravager\",\"version\":\"0\",\"rules\":\"x\"}\n"
+          "{\"v\":1,\"type\":\"candidate\",\"id\":\"a\",\"path\":\"C:\\\\stub\\\\a\",\"kind\":\"dir\",\"size\":1,\"group\":\"safe\",\"category\":\"build\",\"blocked_by\":[]}\n"
+          "{\"v\":1,\"type\":\"done\",\"candidates\":1,\"skipped\":0}\n", f);
+    fclose(f);
+    SetEnvironmentVariableW(L"CLEAN_STUB_DIR", dir);
+    stub_mode(L"files");
+    CleanRun *r = stub_run();
+    int bad = 0;
+    for (int i = 0; r && i < 60; i++) {
+        bool ok = clean_run_scan(r, NULL) && wait_idle(r, 20000);
+        clean_run_poll(r, &poll_buf);
+        CleanModel *m = clean_run_lock(r);
+        ok = ok && poll_buf.result == CLEAN_RES_OK && m->n_items == 1;
+        clean_run_unlock(r);
+        if (!ok && !bad++) printf("  run %d: result %d, exit %d, %s\n", i, (int)poll_buf.result, poll_buf.exit_code, poll_buf.error);
+    }
+    CHECK(bad == 0);
+    if (bad) printf("  %d of 60 runs lost their lines\n", bad);
+    clean_run_free(r);
+    stub_mode(NULL);
+    SetEnvironmentVariableW(L"CLEAN_STUB_DIR", NULL);
+    DeleteFileW(file);
+    RemoveDirectoryW(dir);
+}
+
 int main(void) {
     fx_begin(L"clean_run");
     wchar_t state[MAX_PATH * 2];
@@ -529,6 +563,7 @@ int main(void) {
     CHECK(GetFileAttributesW(stub) != INVALID_FILE_ATTRIBUTES);
     RUN(stub_stop_clean);
     RUN(stub_failures);
+    RUN(stub_at_once);
     RUN(stub_queue_stop);
     RUN(stub_quit);
 #ifdef _WIN32

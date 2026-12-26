@@ -1010,7 +1010,53 @@ static void result_add(CleanModel *m, CleanOutcome o, const JsonNode *line, cons
     /* Ravager gives size 0 for an item that it kept before its evaluation: the size of the list is then correct */
     if (r->size == 0 && o == CLEAN_KEPT && it) r->size = it->size;
     r->folded = num_int(line, "folded");
+    r->deleted = get_bool(line, "deleted");
+    r->left = num_u64(line, "left");
     m->n_results++;
+}
+
+/* The work of an item: its files, and a part for the checks that each item needs. */
+static uint64_t item_work(const CleanItem *it) { return it->files + 40; }
+
+double clean_progress(const CleanModel *m) {
+    if (!m->work_total) return 0;
+    /* files_seen: the files that are gone, also of the items in work */
+    double now = (double)m->work_done + (m->files_seen > m->work_deleted ? (double)(m->files_seen - m->work_deleted) : 0);
+    return now >= (double)m->work_total ? 1 : now / (double)m->work_total;
+}
+
+/* Programs that Conqueror never closes: the desktop with its taskbar, the parts of the system, and Conqueror. */
+static bool keep_open(const char *name) {
+    static const char *const keep[] = { "explorer", "conqueror", "dwm", "sihost", "svchost", "csrss", "winlogon", "wininit", "services", "lsass",
+                                        "ctfmon", "taskhostw", "runtimebroker", "shellexperiencehost", "startmenuexperiencehost", "searchhost",
+                                        "textinputhost", "systemd", "gnome-shell", "plasmashell", "kwin_wayland", "kwin_x11", "Xorg", "Xwayland" };
+    for (size_t i = 0; i < sizeof keep / sizeof keep[0]; i++) {
+        size_t k = strlen(keep[i]);
+        if (!_strnicmp(name, keep[i], k) && (!name[k] || !_stricmp(name + k, ".exe") || i == 1)) return true;   /* 1: also ConquerorOpen */
+    }
+    return false;
+}
+
+int clean_blocking_apps(const CleanModel *m, char (*names)[CLEAN_APP_CAP], int cap, int *items, uint64_t *bytes) {
+    int n = 0;
+    *items = 0;
+    *bytes = 0;
+    for (int i = 0; i < m->n_items; i++) {
+        const CleanItem *it = m->items[i];
+        if (it->hidden || it->n_blocked <= 0) continue;
+        bool can = true;   /* an item that also needs a program from the list above stays in use */
+        for (int b = 0; b < it->n_blocked; b++) can &= !keep_open(it->blocked_by[b]);
+        if (!can) continue;
+        (*items)++;
+        *bytes += it->size;
+        for (int b = 0; b < it->n_blocked; b++) {
+            const char *name = it->blocked_by[b];
+            int k = 0;
+            while (k < n && _stricmp(names[k], name)) k++;
+            if (k == n && n < cap && *name && strlen(name) < CLEAN_APP_CAP) snprintf(names[n++], CLEAN_APP_CAP, "%s", name);
+        }
+    }
+    return n;
 }
 
 /* The line `clean`. Returns true when the list changed (an item left). */
@@ -1025,6 +1071,8 @@ static bool apply_clean_line(CleanModel *m, const JsonNode *line, const char *re
     CleanItem *it = idx >= 0 ? m->items[idx] : NULL;
     result_add(m, o, line, it);
     if (!it) return false;
+    m->work_done += item_work(it);
+    if (o == CLEAN_CLEANED && get_bool(line, "deleted")) m->work_deleted += it->files;
     if (o == CLEAN_CLEANED) {
         remove_at(m, idx);
         return true;
@@ -1252,7 +1300,7 @@ const char *clean_category_text(const char *code) {
 static const Text whys[] = {
     {"missing", "It's gone."},
     {"blocked", "{app} is using it. Close {app}, then scan again."},
-    {"in_use", "An app is using a file in it."},
+    {"in_use", "An app is using a file in it."}, {"no_delete", W_OS " couldn't delete it."},
     {"needs_admin", "Only an administrator can move it."},
     {"cancelled", "You stopped the cleanup."},
     {"inside_other", "It is in another item of this list."},
@@ -1277,7 +1325,7 @@ static const Text whys[] = {
     {"not_fixed_drive", "It isn't on a fixed drive of this PC."},
     {"no_recycle_bin", "The " W_BIN " is off for this drive."},
     {"too_large_for_bin", "It is larger than the " W_BIN " of this drive."},
-    {"bin_full", "The " W_BIN " of this drive has no room for it. Empty the " W_BIN ", then clean again."},
+    {"bin_full", "The " W_BIN " of this drive is full."},
     {"bin_unknown", "Couldn't read the size of the " W_BIN " on this drive."},
     {"permanent_delete", NO_BIN}, {"unexpected_item", NO_BIN},
     {"path_too_long", "Its path is too long for the " W_BIN "."},
@@ -1313,12 +1361,19 @@ void clean_why_text(const char *code, const char *blocked_by_first, char *buf, s
     snprintf(buf, cap, "It couldn't be cleaned (%s).", code);
 }
 
+bool clean_why_detail(const char *code) {
+    static const char *const with[] = { "move_failed", "no_delete", "bin_unknown", "after_check", "partial_move", "missing" };
+    for (size_t i = 0; code && i < sizeof with / sizeof with[0]; i++)
+        if (!strcmp(code, with[i])) return true;
+    return false;
+}
+
 void clean_item_why(const CleanItem *it, char *buf, size_t cap) {
     if (!buf || cap == 0) return;
     /* a blocked candidate has no why code yet: it gets the text of `blocked` */
     const char *code = !it->why[0] && it->n_blocked > 0 ? "blocked" : it->why;
     clean_why_text(code, it->n_blocked > 0 ? it->blocked_by[0] : NULL, buf, cap);
-    if (it->why_error && *it->why_error) {
+    if (it->why_error && *it->why_error && clean_why_detail(code)) {
         size_t n = strlen(buf);
         if (n + 2 < cap) snprintf(buf + n, cap - n, " %s", it->why_error);
     }
@@ -1366,6 +1421,7 @@ struct CleanRun {
     wchar_t *folder;               /* a scan of one folder */
     wchar_t *list_file;            /* the file of --from */
     bool review;
+    int del;                       /* clean_run_set_delete */
     bool admin;                    /* a clean through ConquerorAdmin.exe */
     void *owner;                   /* the window of the prompt */
     RunJob *jobs;
@@ -1529,6 +1585,13 @@ static wchar_t *write_list(CleanRun *r, bool confirmed_only, bool admin) {
         ok = plat_file_flush(f) && ok;
         plat_file_close(f);
         if (!ok) { plat_delete_file(path); return NULL; }
+        CleanModel *m = &r->model;
+        m->work_total = m->work_done = m->work_deleted = m->files_seen = 0;
+        for (int i = 0; i < m->n_items; i++) {
+            const CleanItem *it = m->items[i];
+            if (confirmed_only ? confirmed(it) || (admin && needs_admin(it)) : it->marked && !it->hidden && it->n_blocked == 0)
+                m->work_total += item_work(it);
+        }
         return w_dup(path);
     }
     return NULL;
@@ -1821,6 +1884,7 @@ static unsigned worker_main(void *arg) {
                 args[n++] = L"--stdin-cancel";
             }
             if (r->review) args[n++] = L"--review";
+            if (r->del && !(r->kind == CLEAN_RUN_CLEAN && r->admin)) args[n++] = r->del == CLEAN_DELETE_MADE ? L"--delete-made" : L"--delete-safe";
         }
         plat_lock(&r->lock);
         clean_begin_stream(&r->model, false);
@@ -2079,6 +2143,8 @@ static bool start_clean(CleanRun *r, bool admin, void *owner) {
 }
 
 bool clean_run_clean(CleanRun *r) { return start_clean(r, false, NULL); }
+void clean_run_set_delete(CleanRun *r, int what) { if (r) r->del = what; }
+
 bool clean_run_clean_admin(CleanRun *r, void *owner) { return start_clean(r, true, owner); }
 
 void clean_run_set_admin(CleanRun *r, const wchar_t *exe, bool plain) {
