@@ -1872,7 +1872,7 @@ static void drive_card(Tab *t, const Drive *d, int i, float w) {
         NavState ns = ui_nav_page(id, bare_this().rect);
         if (d->ready) ui_dnd_zone(id, bare_this().rect, d->root);
         if (bare_this().middle_clicked && d->ready) app_new_tab(LOC_DIR, d->root, false);
-        if ((bare_this().right_clicked || ns.menu) && d->ready) ui_ctx_path(d->root, true);
+        if ((bare_this().right_clicked || ns.menu) && d->root[0]) ui_ctx_path(d->root, true);
         if (bare_this().double_clicked || (L.liquid && bare_this().clicked) || ns.activate) {
             if (d->ready) tab_go(t, LOC_DIR, d->root, NULL);
             else app_toast("%s isn't ready", d->label);

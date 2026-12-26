@@ -56,6 +56,8 @@ static struct {
 
 static int row_indent;               /* extra left space of a row in the Rules list */
 static bool rules_open;              /* the Rules list of the item menu is open (more than 5 rules) */
+static bool tools_open;              /* "Disk tools" of the menu of a drive is open */
+static bool drive_ready;             /* the drive of the menu can open */
 
 static BareColor alpha(BareColor c, int a) { c.a = (uint8_t)a; return c; }
 
@@ -86,8 +88,14 @@ static void open_at(Kind k) {
     C.hot = place_set ? 0 : -1;   /* opened from the keys: the first item is ready for Enter */
     C.keyed = place_set;
     C.opened_frame = C.frame;
-    rules_open = false;
+    rules_open = tools_open = false;
     if (k == CTX_ITEMS || k == CTX_PATH) gather(t);
+    if (k == CTX_PATH) {
+        Drive ds[32];
+        int nd = shell_drives(ds, 32);
+        drive_ready = true;
+        for (int i = 0; i < nd; i++) if (plat_path_cmp(ds[i].root, C.path) == 0) drive_ready = ds[i].ready;
+    }
     place_set = false;
 }
 
@@ -587,6 +595,114 @@ static void smart_menu(Tab *t) {
     }
 }
 
+/* The end of the item menus: the rules for the items, and "Show more options". */
+static void menu_tail(int n) {
+    int nr = ui_rules_context_count();   /* context rules that match all the items: before "Show more options" */
+    if (nr > 0) {
+        sep();
+        bool group = nr > 5;   /* more than 5 rows go into a "Rules" list */
+        if (group && row("cx_rules", rules_open ? IC_CHEVRON_U : IC_CHEVRON_D, "Rules", "", true)) rules_open = !rules_open;
+        if (!group || rules_open) {
+            row_indent = group ? 18 : 0;
+            for (int i = 0; i < nr; i++) {
+                char id[24];
+                snprintf(id, sizeof id, "cx_rule_%d", i);
+                if (row(id, IC_AUTOMATION, ui_rules_context_label(i), "", true)) {
+                    close_menu();
+                    row_indent = 0;
+                    ui_rules_context_run(i);
+                    return;
+                }
+            }
+            row_indent = 0;
+        }
+    }
+    if (!ui_cmd_here(UC_MORE)) return;
+    sep();
+    if (row("cx_more", IC_MORE, "Show more options", C.kind == CTX_ITEMS ? "Shift+F10" : "", n > 0)) {
+        C.native = C.kind;
+        close_menu();
+    }
+}
+
+/* One action of a menu for the one path. */
+static bool path_row(Tab *t, const char *id, uint32_t icon, const char *label, int cmd, bool enabled) {
+    if (!ui_cmd_here(cmd) || !row(id, icon, label, "", enabled)) return false;
+    close_menu();
+    ui_cmd_on(cmd, t, (const wchar_t *const *)paths, 1);
+    return true;
+}
+
+/* The rows of "Disk tools" for a drive. A build that only looks at disks (disks_release.h) has only some of them. */
+static const struct { int cmd; const char *id; uint32_t icon; const char *label; } drive_tools[] = {
+    { UC_DISKS_CHECK, "cx_dt_check", IC_CHECK, "Check for errors\xE2\x80\xA6" },
+    { UC_DISKS_REPAIR, "cx_dt_repair", IC_CHECK, "Repair\xE2\x80\xA6" },
+    { UC_DRIVE_OPTIMIZE, "cx_dt_opt", 0xE9F5u, "Optimize" },
+#ifdef _WIN32
+    { UC_DISKS_LETTER, "cx_dt_letter", IC_TAG, "Change letter\xE2\x80\xA6" },
+#endif
+    { UC_DISKS_RESIZE, "cx_dt_resize", 0xE799u, "Resize\xE2\x80\xA6" },
+    { UC_DISKS_SPACE, "cx_dt_space", IC_TILES, "More space\xE2\x80\xA6" },
+    { UC_DISKS_CLONE_PART, "cx_dt_clone", IC_COPY, "Clone partition\xE2\x80\xA6" },
+    { UC_DISKS_IMAGE, "cx_dt_image", 0xE74Eu, "Save image\xE2\x80\xA6" },
+    { UC_DISKS_SPEED, "cx_dt_speed", 0xEC4Au, "Speed test\xE2\x80\xA6" },
+    { UC_DISKS_HEALTH, "cx_dt_health", 0xEB51u, "Health" },
+};
+
+/* A drive in the sidebar, on Home or in This PC: what File Explorer offers for it, and the Disks view (ui_disks.c). A drive that is
+ * not ready (locked, without a file system, an empty reader) has the menu too: it needs Unlock and Format most. */
+static void drive_menu(Tab *t) {
+    PlatDriveType dt = plat_drive_type(paths[0]);
+    bool disc = dt == PLAT_DRIVE_CDROM, net = dt == PLAT_DRIVE_REMOTE, disk = !disc && !net, ready = drive_ready;
+    if (path_row(t, "cx_open", IC_OPEN, "Open", UC_OPEN, ready)) return;
+    if (path_row(t, "cx_tab", IC_ADD, "Open in new tab", UC_TAB_NEW, ready)) return;
+    if (path_row(t, "cx_window", IC_OPEN, "Open in new window", UC_WINDOW_NEW, ready)) return;
+    int pin = pins_find(paths[0]);
+    if (pin < 0) { if (path_row(t, "cx_pin", IC_PIN, "Pin to sidebar", UC_PIN_ADD, ready)) return; }
+    else {
+        if (path_row(t, "cx_unpin", IC_UNPIN, "Unpin from sidebar", UC_PIN_REMOVE, true)) return;
+        if (C.from_pins) {
+            if (path_row(t, "cx_pin_replace", IC_REFRESH, "Replace\xE2\x80\xA6", UC_PIN_REPLACE, true)) return;
+            if (path_row(t, "cx_pin_up", IC_CHEVRON_U, "Move up", UC_PIN_UP, pin > 0)) return;
+            if (path_row(t, "cx_pin_dn", IC_CHEVRON_D, "Move down", UC_PIN_DOWN, pin < app.pin_count - 1)) return;
+        }
+    }
+    sep();
+    if (disk) {
+        if (path_row(t, "cx_disks", IC_SETTINGS, "Manage disk", UC_DISKS, true)) return;
+        /* Conqueror's own sheets, or the windows of Windows in a build that only looks at disks */
+        if (path_row(t, "cx_format", 0xEA99u /* Broom */, "Format\xE2\x80\xA6", ui_cmd_here(UC_DISKS_FORMAT) ? UC_DISKS_FORMAT : UC_DRIVE_FORMAT, true)) return;
+        if (path_row(t, "cx_ren", IC_RENAME, "Rename\xE2\x80\xA6", ui_cmd_here(UC_DISKS_RENAME) ? UC_DISKS_RENAME : UC_PROPERTIES, ready)) return;   /* the name is a field of Properties */
+#ifdef _WIN32
+        const char *lock = "BitLocker\xE2\x80\xA6";
+#else
+        const char *lock = "Encryption\xE2\x80\xA6";
+#endif
+        if (path_row(t, "cx_lock", IC_LOCK, lock, ui_cmd_here(UC_DISKS_BITLOCKER) ? UC_DISKS_BITLOCKER : UC_DRIVE_BITLOCKER, true)) return;
+        if (row("cx_dtools", tools_open ? IC_CHEVRON_U : IC_CHEVRON_D, "Disk tools", "", true)) tools_open = !tools_open;
+        for (int i = 0; tools_open && i < (int)countof(drive_tools); i++) {
+            row_indent = 18;
+            bool ran = path_row(t, drive_tools[i].id, drive_tools[i].icon, drive_tools[i].label, drive_tools[i].cmd, true);
+            row_indent = 0;
+            if (ran) return;
+        }
+    }
+    if (dt == PLAT_DRIVE_REMOVABLE && path_row(t, "cx_card", 0xE722u, "Copy camera card\xE2\x80\xA6", UC_DISKS_CARD, ready)) return;
+    if ((dt == PLAT_DRIVE_REMOVABLE || disc) && path_row(t, "cx_eject", IC_DRIVE, "Eject", UC_DRIVE_EJECT, true)) return;
+    if (net && path_row(t, "cx_netoff", IC_CLOSE, "Disconnect", UC_DRIVE_DISCONNECT, true)) return;
+    sep();
+    if (path_row(t, "cx_paste", IC_PASTE, "Paste", UC_PASTE, ready && !disc && clip_has_files())) return;
+    if (path_row(t, "cx_path", IC_LINK, "Copy as path", UC_COPY_PATH, true)) return;
+    if (path_row(t, "cx_lnk", IC_LINK, "Create " W_SHORTCUT, UC_SHORTCUT_CREATE, true)) return;
+    if (path_row(t, "cx_term", IC_CMD, "Open in Terminal", UC_TERMINAL, ready)) return;
+    if (!disc && path_row(t, "cx_clean", 0xEA99u /* Broom */, "Find space to clean here", UC_CLEAN, ready)) return;
+    if (path_row(t, "cx_storage", IC_DRIVE, "Storage graph", UC_STORAGE_OF, ready)) return;
+    if (disk && path_row(t, "cx_versions", IC_HISTORY, "Previous versions", UC_VERSIONS, ready)) return;
+    if (path_row(t, "cx_icon", IC_COLOR, "Change icon\xE2\x80\xA6", UC_FOLDER_ICON, true)) return;
+    if (path_row(t, "cx_prop", IC_INFO, "Properties", UC_PROPERTIES, true)) return;
+    menu_tail(1);
+}
+
 static void items_menu(Tab *t) {
     if (C.kind == CTX_PATH && C.tree) {
         const wchar_t *one[] = { C.path };
@@ -624,6 +740,7 @@ static void items_menu(Tab *t) {
         return;
     }
     if (t && t->arc && C.kind == CTX_ITEMS) { archive_menu(t); return; }
+    if (C.kind == CTX_PATH && C.path_dir && !C.from_repos && path_count == 1 && shell_is_drive(paths[0])) { drive_menu(t); return; }
     int n = path_count;
     const FsEntry *e = first_selected(t);
     bool dir_view = t && t->kind == LOC_DIR;
@@ -892,7 +1009,7 @@ static void items_menu(Tab *t) {
         if (row("cx_tags", IC_TAG, "Tags\xE2\x80\xA6", "", true)) { close_menu(); ui_tags_prompt(":tag "); return; }
     }
     /* seeds (ui_seeds.c) */
-    if (n > 0 && ((C.kind == CTX_ITEMS && ui_seeds_can(t)) || (C.kind == CTX_PATH && one_dir && !shell_is_drive(paths[0]) && !rpath_is_remote(paths[0]) && ui_seeds_available())) &&
+    if (n > 0 && ((C.kind == CTX_ITEMS && ui_seeds_can(t)) || (C.kind == CTX_PATH && one_dir && !rpath_is_remote(paths[0]) && ui_seeds_available())) &&
         row("cx_shrink", IC_SEED, "Shrink to seed\xE2\x80\xA6", "", true)) {
         close_menu();
         ui_cmd_on(UC_SHRINK, t, (const wchar_t *const *)paths, n);
@@ -908,7 +1025,7 @@ static void items_menu(Tab *t) {
         return;
     }
     /* copies with a check, and hash files (ui_copies.c) */
-    if (n > 0 && (!t || (!t->arc && !t->remote)) && !rpath_is_remote(paths[0]) && !(n == 1 && shell_is_drive(paths[0]))) {
+    if (n > 0 && (!t || (!t->arc && !t->remote)) && !rpath_is_remote(paths[0])) {
         if (C.kind == CTX_ITEMS && row("cx_copy_check", IC_COPY, "Copy with a check\xE2\x80\xA6", "", true)) { close_menu(); ui_cmd_on(UC_DISKS_COPY, t, (const wchar_t *const *)paths, n); return; }
         if (n == 1 && !one_dir && ui_is_image(paths[0]) && ui_cmd_here(UC_DISKS_IMAGE_OPEN) && row("cx_image", 0xE7B8u, "Open image", "", true)) { close_menu(); ui_cmd_on(UC_DISKS_IMAGE_OPEN, t, (const wchar_t *const *)paths, 1); return; }
         if (n == 1 && !one_dir && ui_is_media(paths[0]) && ui_cmd_here(UC_DISKS_STICK) && row("cx_stick", 0xE88Eu, "Make a start stick\xE2\x80\xA6", "", true)) { close_menu(); ui_cmd_on(UC_DISKS_STICK, t, (const wchar_t *const *)paths, 1); return; }
@@ -919,20 +1036,6 @@ static void items_menu(Tab *t) {
         close_menu();
         ui_cmd_on(UC_SHORTCUT_CREATE, t, (const wchar_t *const *)paths, n);
         return;
-    }
-    if (one_dir && n == 1 && shell_is_drive(paths[0])) {   /* a removable drive or a disc: Eject */
-        PlatDriveType dt = plat_drive_type(paths[0]);
-        if (dt == PLAT_DRIVE_REMOVABLE && row("cx_card", 0xE722u, "Copy camera card\xE2\x80\xA6", "", true)) { close_menu(); ui_cmd_on(UC_DISKS_CARD, t, (const wchar_t *const *)paths, 1); return; }
-        if ((dt == PLAT_DRIVE_REMOVABLE || dt == PLAT_DRIVE_CDROM) && row("cx_eject", IC_DRIVE, "Eject", "", true)) {
-            close_menu();
-            ui_cmd_on(UC_DRIVE_EJECT, t, (const wchar_t *const *)paths, 1);
-            return;
-        }
-        if (dt != PLAT_DRIVE_CDROM && dt != PLAT_DRIVE_REMOTE && row("cx_disks", IC_SETTINGS, "Manage disk", "", true)) {   /* the Disks view (ui_disks.c) */
-            close_menu();
-            ui_cmd_on(UC_DISKS, t, (const wchar_t *const *)paths, 1);
-            return;
-        }
     }
     if (one_dir && row("cx_term", IC_CMD, "Open in Terminal", "", true)) { close_menu(); ui_cmd_on(UC_TERMINAL, t, (const wchar_t *const *)paths, 1); return; }
     /* the Clean screen for one folder on disk (ui_clean.c) */
@@ -986,32 +1089,7 @@ static void items_menu(Tab *t) {
             }
         }
     }
-    int nr = ui_rules_context_count();   /* context rules that match all the items: before "Show more options" */
-    if (nr > 0) {
-        sep();
-        bool group = nr > 5;   /* more than 5 rows go into a "Rules" list */
-        if (group && row("cx_rules", rules_open ? IC_CHEVRON_U : IC_CHEVRON_D, "Rules", "", true)) rules_open = !rules_open;
-        if (!group || rules_open) {
-            row_indent = group ? 18 : 0;
-            for (int i = 0; i < nr; i++) {
-                char id[24];
-                snprintf(id, sizeof id, "cx_rule_%d", i);
-                if (row(id, IC_AUTOMATION, ui_rules_context_label(i), "", true)) {
-                    close_menu();
-                    row_indent = 0;
-                    ui_rules_context_run(i);
-                    return;
-                }
-            }
-            row_indent = 0;
-        }
-    }
-    if (!ui_cmd_here(UC_MORE)) return;
-    sep();
-    if (row("cx_more", IC_MORE, "Show more options", C.kind == CTX_ITEMS ? "Shift+F10" : "", n > 0)) {
-        C.native = C.kind;
-        close_menu();
-    }
+    menu_tail(n);
 }
 
 static void space_menu(Tab *t) {

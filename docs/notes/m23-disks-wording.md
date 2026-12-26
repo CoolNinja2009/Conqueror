@@ -39,7 +39,8 @@ A line about a loss tells the drive, its size and the disk, and that there is no
 | For a screen reader | `{part}, {fs}, {size}, {size} free` |
 | Actions | `Open` · `Format` · `Resize` · `Change letter` · `Rename` · `Delete` · `New partition` · `Restore image` · `Set up disk` · `More` |
 | Menu | `Open` · `Format…` · `Resize…` · `More space…` · `Change letter…` · `Rename…` · `Save image…` · `Restore image…` · `Delete…` · `New partition…` · `Clone disk…` · `Set up disk…` · `Health` |
-| Menu of a drive | `Manage disk` |
+| Menu of a drive | `Manage disk` · `Format…` · `Rename…` · `BitLocker…` (Linux: `Encryption…`) · `Disk tools` · `Eject` · `Disconnect` |
+| Disk tools in that menu | `Check for errors…` · `Repair…` · `Optimize` · `Change letter…` · `Resize…` · `More space…` · `Clone partition…` · `Save image…` · `Speed test…` · `Health` |
 
 ## Why an action isn't possible
 

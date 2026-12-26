@@ -230,7 +230,7 @@ static void drive_meter(Tab *t, const Drive *d, int i) {
             if (d->ready) go_drive = true;
             else app_toast("%s isn't ready", d->label);
         }
-        if ((s.right_clicked || ns.menu) && d->ready) ui_ctx_path(d->root, true);
+        if ((s.right_clicked || ns.menu) && d->root[0]) ui_ctx_path(d->root, true);
         bare_row(.width = BARE_GROW, .gap = 12, .align = BARE_CENTER) {
             BareImage img = icons_for_drive(d->root, (int)d->type, 34);
             if (img) bare_box(.width = 34, .height = 34, .image = img);

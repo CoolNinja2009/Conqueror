@@ -9,6 +9,17 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-26, claude, the right-click menu of a drive
+- Owner: the menu must have all that File Explorer has, and the disk manager. Cause: "Manage disk" was low in a long menu, and there was no Format.
+- Changed: `drive_menu` in `ui_context.c`: Manage disk, Format, Rename, BitLocker, a list "Disk tools", Eject, Disconnect (network drive), Paste, Previous versions.
+  A drive that is not ready has the menu too (`ui_files.c`, `ui_home.c`, `ui_side.c`).
+- New commands: `:drive format|bitlocker|optimize|disconnect` open the windows of Windows. A build without disk writes uses them for Format and BitLocker,
+  and its Rename opens Properties. The switch for disk writes did not change.
+- Checked without disk writes: captures in Normal and Liquid, the Format window opened for the correct drive (Start was not selected), `test_stale_list.py`, `check_text`.
+- Checked with disk writes: the sheets Format, Rename and BitLocker opened for the correct drive. 122 of 125 tests passed, six at a time. `gitedit`, `seeds` and
+  `vedit_cut` ran out of time under that load, and passed alone.
+- Open: no test with a network drive, a disc, a locked drive or a drive without a file system. Not built on Linux and macOS.
+
 ## 2026-12-26, claude, Ink goes into 1.0.0
 - The owner tried Ink: after Normal, Ink, Liquid the window showed one old picture. Changed in Bare (83a2722): the child window of the processor goes with the first
   frame of the graphics card. `.github/pins.env` names this commit.

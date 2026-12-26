@@ -104,6 +104,14 @@ static const CmdDef table[] = {
       { { 0 } }, 0 },
     { UC_DRIVE_EJECT, "drive", "eject", "Eject", "Ejects a removable drive or disc, so you can remove it safely.", "", IC_DRIVE, 0,
       { FOLDER_OPT("drive") }, 1 },
+#ifdef _WIN32   /* the windows of the system for a drive. They work in a build that only looks at disks too (disks_release.h) */
+    { UC_DRIVE_FORMAT, "drive", "format", "Format with Windows", "Opens the Format window of Windows for a drive. Nothing changes until you select Start there.", "", 0xEA99 /* Broom */, 0,
+      { FOLDER_OPT("drive") }, 1 },
+    { UC_DRIVE_BITLOCKER, "drive", "bitlocker", "BitLocker settings of Windows", "Opens the page of Windows that encrypts and unlocks drives.", "", IC_LOCK, 0, { { 0 } }, 0 },
+    { UC_DRIVE_OPTIMIZE, "drive", "optimize", "Optimize drives", "Opens the window of Windows that runs TRIM on an SSD and defragments a hard disk.", "", 0xE9F5, 0, { { 0 } }, 0 },
+    { UC_DRIVE_DISCONNECT, "drive", "disconnect", "Disconnect a network drive", "Removes the letter of a network drive from this PC. The files on the server stay.", "", IC_CLOSE, 0,
+      { FOLDER_OPT("drive") }, 1 },
+#endif
     { UC_GO_HOME, "go", "home", "Go Home", "Shows Home.", "", IC_HOME, 0, { { 0 } }, 0 },
     { UC_GO_PC, "go", "pc", "Go to " W_PC, "Shows " W_PC ".", "", IC_PC, 0, { { 0 } }, 0 },
     { UC_GO_UP, "go", "up", "Go up", "Opens the folder that contains this folder.", "Alt+Up", IC_UP, 0, { { 0 } }, 0 },
@@ -1058,7 +1066,7 @@ bool ui_cmd_here(int id) {
 #ifdef _WIN32
     return true;
 #else
-    return id != UC_MORE && id != UC_PROMPT && id != UC_SHARE && id != UC_VERSIONS && id != UC_KEEP && id != UC_FREE &&
+    return id != UC_DRIVE_FORMAT && id != UC_DRIVE_BITLOCKER && id != UC_DRIVE_OPTIMIZE && id != UC_DRIVE_DISCONNECT && id != UC_MORE && id != UC_PROMPT && id != UC_SHARE && id != UC_VERSIONS && id != UC_KEEP && id != UC_FREE &&
            id != UC_PLAYER_VLC && id != UC_DISKS_MOVE && id != UC_DISKS_SPLIT && id != UC_DISKS_MERGE && id != UC_DISKS_CLUSTER && id != UC_DISKS_CONVERT_FS &&
            id != UC_DISKS_CONVERT && id != UC_DISKS_SPACES && id != UC_DISKS_BASIC && id != UC_DISKS_FOLDER && id != UC_DISKS_DEFRAG && id != UC_DISKS_CACHE && id != UC_DISKS_COMPRESS && id != UC_DISKS_KEEPS && id != UC_DISKS_DEVDRIVE && id != UC_DISKS_NETBOOT;
 #endif
@@ -1410,6 +1418,27 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         shell_refresh_drives();
         break;
     }
+    case UC_DRIVE_FORMAT: case UC_DRIVE_DISCONNECT: {
+        if (!one_folder(t, paths, n, argv, argc, folder) || !shell_is_drive(folder)) { app_toast("Choose a drive first"); ok = false; break; }
+        const wchar_t *one[] = { folder };
+        const char *copy = ui_instant_uses_drive(folder);
+        if (!copy) copy = ui_copies_use_drive(folder);
+        if (copy) { app_toast("%lc: is still needed to copy %s. Wait until the copy finishes.", folder[0], copy); ok = false; break; }
+        if (ui_disks_busy()) { app_toast("A disk job is running. Wait until it finishes."); ok = false; break; }
+        if (id == UC_DRIVE_DISCONNECT && plat_drive_type(folder) != PLAT_DRIVE_REMOTE) { app_toast("This isn't a network drive."); ok = false; break; }
+        ok = plat_shell_menu_verb(id == UC_DRIVE_FORMAT ? "format" : "disconnect", NULL, one, 1);
+        if (!ok) app_toast(id == UC_DRIVE_FORMAT ? "Couldn't open the Format window of Windows." : "Couldn't disconnect the drive.");
+        shell_refresh_drives();
+        break;
+    }
+    case UC_DRIVE_BITLOCKER:
+        ok = plat_ui_shell_open(NULL, L"control.exe", L"/name Microsoft.BitLockerDriveEncryption", NULL, true);
+        if (!ok) app_toast("Couldn't open the BitLocker settings.");
+        break;
+    case UC_DRIVE_OPTIMIZE:
+        ok = plat_ui_shell_open(NULL, L"dfrgui.exe", NULL, NULL, true);
+        if (!ok) app_toast("Couldn't open Optimize Drives.");
+        break;
     case UC_TAB_REOPEN: app_reopen_tab(); break;
     case UC_GO_HOME: tab_go(t, LOC_HOME, NULL, NULL); break;
     case UC_GO_PC: tab_go(t, LOC_THISPC, NULL, NULL); break;

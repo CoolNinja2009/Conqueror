@@ -143,7 +143,7 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   Covers and details come from the Steam store (switch in Settings > Playback). Home shows the games played last (`home.games`).
 - **Disks (`:disks [drive]`).** One bar for each disk with its partitions, free space, health and temperature. Sheets to format, rename, resize, delete and make
   partitions, set up or clone a disk, give a drive more space, and save or restore an image. Each shows a plan first, and a loss of data needs a word from the user.
-  Rules, scripts and plugins cannot use these commands. "Manage disk" is in the right-click menu of a drive.
+  Rules, scripts and plugins cannot use these commands. The right-click menu of a drive has "Manage disk", Format, Rename, BitLocker and "Disk tools". Without disk writes, Format and BitLocker open the windows of Windows (`:drive format|bitlocker|optimize|disconnect`).
   The page Health has the values, graphs over time and the life of an SSD. The page Tools only reads: facts, partition table, boot sector, sectors,
   a map of files, the file in a sector, a surface scan, a speed test, self-tests, a check of the file system, system events and reports (text, HTML, JSON).
   The page Copy (`:disks copies`) copies, moves or mirrors files with a check of each file by its hash, to one or more targets, with pause and a continue
@@ -276,7 +276,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ui_nav.c` | Keyboard movement in the sidebar, Home, This PC and the menus |
 | `ui_edges.c` | Panel edges that the user drags, and the width of the sidebar |
 | `ui_tabdock.c` | Tabs that the user drags in the tab bar and between windows |
-| `ui_context.c` | The right-click menus |
+| `ui_context.c` | The right-click menus (`items_menu`, and `drive_menu` for a drive) |
 | `pickmsg.c`, `pickpipe.c`, `docs/notes/dialog-protocol.md` | The messages and the pipe between the dialog DLL and `Conqueror.exe --picker --pipe` (`tests/test_pickmsg.c`) |
 | `plat/win/dialogs.c` | The per-user registration of the dialog DLL, and its state for Settings |
 | `plat/win/apps/dialog_shim.c`, `cmake/dialogs.cmake`, `cmake/dialog32/` | `ConquerorDialog.dll` (64-bit and 32-bit): the proxy around the Windows dialog, with its fallback |

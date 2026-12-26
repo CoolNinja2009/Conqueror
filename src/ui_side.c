@@ -303,7 +303,7 @@ static bool item(const Item *it, int index, bool selected) {
         }
         if (it->hide && (s.right_clicked || ns.menu)) ui_ctx_side_row((SidePart)(it->hide - 1), it->view);
         else if (it->view && it->enabled && (s.right_clicked || ns.menu)) ui_ctx_view(it->view);
-        if (((s.right_clicked && !chev_hit) || ns.menu) && it->enabled && it->kind == LOC_DIR && it->path) {
+        if (((s.right_clicked && !chev_hit) || ns.menu) && it->kind == LOC_DIR && it->path && (it->enabled || shell_is_drive(it->path))) {
             if (it->pinned) ui_ctx_pin(it->path);
             else ui_ctx_path(it->path, true);
         }
