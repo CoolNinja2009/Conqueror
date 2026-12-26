@@ -149,6 +149,7 @@ typedef struct ShellType {
 void        shell_init(void);
 void        shell_quit(void);
 /* By folder / extension, cached. Never touches the file. */
+void        shell_types_warm(void);      /* asks for the common file types now, on the worker: for a process that waits (plat_spare.h) */
 ShellType  *shell_type(const FsEntry *e);
 const char *shell_type_name(const FsEntry *e);   /* the text for the Type column */
 ShellType  *shell_folder_type(void);

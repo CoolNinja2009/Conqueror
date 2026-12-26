@@ -1,6 +1,6 @@
 /* fs.c: folder listings on a worker thread (see fs.h).
  *
- * Reading: plat_dir_read_ids (FileIdBothDirectoryInfo on Windows) returns a
+ * Reading: plat_dir_read_ids (FileIdExtdDirectoryInfo on Windows) returns a
  * buffer of entries with their file IDs in one call, much faster than
  * FindNextFile and with identity for free. File systems that don't support it
  * fall back to plat_dir_open (large fetch), with a name hash as identity.
@@ -143,16 +143,30 @@ static bool add_entry(FsListing *l, const wchar_t *name, int len, uint32_t attrs
         if (!l->blocks[b]) return false;
     }
     FsEntry *e = entry_at(l, i);
-    int u8n = plat_utf16_to_utf8(name, len, NULL, 0);
+    /* Into a buffer first: that is one conversion for almost all names, and the arena gets the exact size. */
+    char su[768];
+    int u8n = 0;
+    while (u8n < len && u8n < (int)sizeof su && name[u8n] > 0 && name[u8n] < 128) su[u8n] = (char)name[u8n], u8n++;
+    bool fits = u8n == len;                 /* plain ASCII needs no call */
+    if (!fits) {
+        u8n = plat_utf16_to_utf8(name, len, su, sizeof su);
+        fits = u8n > 0;
+        if (!fits) u8n = plat_utf16_to_utf8(name, len, NULL, 0);
+    }
     if (u8n <= 0 || u8n > 65000) return true;
     char *s = arena(l, (size_t)u8n + 1);
     if (!s) return false;
-    plat_utf16_to_utf8(name, len, s, u8n);
+    if (fits) memcpy(s, su, (size_t)u8n);
+    else plat_utf16_to_utf8(name, len, s, u8n);
     s[u8n] = 0;
-    int kn = plat_sort_key(name, len, NULL, 0);
+    uint8_t ku[1024];
+    int kn = plat_sort_key(name, len, ku, sizeof ku);
+    bool whole = kn > 0;
+    if (!whole) kn = plat_sort_key(name, len, NULL, 0);
     uint8_t *key = arena(l, kn > 0 ? (size_t)kn + 1 : 1);
     if (!key) return false;
-    if (kn > 0) plat_sort_key(name, len, key, kn);
+    if (whole) memcpy(key, ku, (size_t)kn);
+    else if (kn > 0) plat_sort_key(name, len, key, kn);
     key[kn > 0 ? kn : 0] = 0;
     e->name = s;
     e->key = key;
@@ -213,36 +227,63 @@ static int cmp(const SortCtx *c, int32_t i, int32_t j) {
     return c->desc ? -r : r;
 }
 
+/* An item to sort. lead has the start of what decides, as a number: most comparisons end there and never touch the entries. */
+typedef struct SortItem { uint64_t lead; int32_t i; } SortItem;
+
+static uint64_t lead_of(const FsEntry *e, FsSort sort, bool desc) {
+    uint64_t v = 0;
+    switch (sort) {
+    case FS_SORT_NAME:
+        for (int k = 0, end = 0; k < 8; k++) {
+            uint8_t c = end ? 0 : e->key[k];
+            if (!c) end = 1;
+            v = v << 8 | c;
+        }
+        break;
+    case FS_SORT_DATE: v = e->mtime; break;
+    case FS_SORT_SIZE: v = e->size; break;
+    default: return 0;                      /* cmp decides alone */
+    }
+    v >>= 1;                                /* the top bit: folders first, whichever way */
+    if (desc) v ^= UINT64_MAX >> 1;
+    return fs_is_dir(e) ? v : v | 1ull << 63;
+}
+
+static bool in_order(const SortCtx *c, const SortItem *a, const SortItem *b) {
+    return a->lead != b->lead ? a->lead < b->lead : cmp(c, a->i, b->i) <= 0;
+}
+
 static Order *make_order(FsListing *l, int count, FsSort sort, bool desc) {
-    Order *o = malloc(sizeof(Order) + sizeof(int32_t) * (size_t)(count ? count : 1));
-    int32_t *tmp = malloc(sizeof(int32_t) * (size_t)(count ? count : 1));
-    if (!o || !tmp) { free(o); free(tmp); return NULL; }
+    size_t n = (size_t)(count ? count : 1);
+    Order *o = malloc(sizeof(Order) + sizeof(int32_t) * n);
+    SortItem *items = malloc(sizeof(SortItem) * n * 2);
+    if (!o || !items) { free(o); free(items); return NULL; }
     o->retired = NULL;
     o->idx = (int32_t *)(o + 1);
     o->count = count;
     o->sort = sort;
     o->desc = desc;
-    for (int i = 0; i < count; i++) o->idx[i] = i;
+    for (int i = 0; i < count; i++) items[i] = (SortItem){ lead_of(entry_at(l, i), sort, desc), i };
     SortCtx c = { l, sort, desc };
-    /* bottom-up merge sort that ping-pongs between the two arrays */
-    int32_t *a = o->idx, *b = tmp;
+    /* bottom-up merge sort that ping-pongs between the two halves of items */
+    SortItem *a = items, *b = items + n;
     for (int w = 1; w < count; w *= 2) {
         for (int lo = 0; lo < count; lo += 2 * w) {
             int mid = lo + w < count ? lo + w : count, hi = lo + 2 * w < count ? lo + 2 * w : count;
             int i = lo, j = mid, k = lo;
-            if (mid >= hi || cmp(&c, a[mid - 1], a[mid]) <= 0) {
-                memcpy(b + lo, a + lo, (size_t)(hi - lo) * sizeof(int32_t));
+            if (mid >= hi || in_order(&c, &a[mid - 1], &a[mid])) {
+                memcpy(b + lo, a + lo, (size_t)(hi - lo) * sizeof *a);
                 continue;
             }
-            while (i < mid && j < hi) b[k++] = cmp(&c, a[i], a[j]) <= 0 ? a[i++] : a[j++];
+            while (i < mid && j < hi) b[k++] = in_order(&c, &a[i], &a[j]) ? a[i++] : a[j++];
             while (i < mid) b[k++] = a[i++];
             while (j < hi) b[k++] = a[j++];
         }
-        int32_t *t = a; a = b; b = t;
+        SortItem *t = a; a = b; b = t;
         if (l->stop) break;
     }
-    if (a != o->idx) memcpy(o->idx, a, sizeof(int32_t) * (size_t)count);
-    free(tmp);
+    for (int i = 0; i < count; i++) o->idx[i] = a[i].i;
+    free(items);
     return o;
 }
 
@@ -295,34 +336,100 @@ static void maybe_publish(FsListing *l, double *last) {
     publish(l);
 }
 
-static bool read_by_handle(FsListing *l, PlatFile *h, uint32_t *err) {
-    enum { BUF = 256 * 1024 };
-    void *buf = malloc(BUF);
-    if (!buf) { *err = PLAT_ERR_NOT_ENOUGH_MEMORY; return false; }
-    double last = 0;
-    bool restart = true;
-    bool ok = true;
-    while (!l->stop) {
-        if (!plat_dir_read_ids(h, buf, BUF, restart)) {
+/* A large folder is read by two threads: read_ahead asks the system for the next buffer while the worker makes entries of the last
+ * one. Each buffer goes round: the reader fills buffer put % READ_BUFS, the worker empties take % READ_BUFS. */
+enum { READ_BUFS = 6, READ_SIZE = 64 * 1024 + PLAT_DIR_HEAD };   /* NTFS gives at most 64 KB for each call */
+
+typedef struct ReadAhead {
+    FsListing *l;
+    PlatFile *h;
+    char *buf[READ_BUFS];
+    PlatAtomic put, take, end;            /* end: 1 when the reader ended; error is valid then (0: the folder is complete) */
+    PlatEvent *filled, *emptied;
+    uint32_t error;
+} ReadAhead;
+
+static unsigned read_ahead(void *arg) {
+    ReadAhead *r = arg;
+    for (long n = plat_atomic_get(&r->put);; n++) {
+        while (!r->l->stop && !plat_atomic_get(&r->end) && n - plat_atomic_get(&r->take) >= READ_BUFS) plat_wait(r->emptied, 100);
+        if (r->l->stop || plat_atomic_get(&r->end)) break;
+        char *b = r->buf[n % READ_BUFS];
+        memcpy(b, r->buf[(n - 1) % READ_BUFS], PLAT_DIR_HEAD);
+        if (!plat_dir_read_ids(r->h, b, READ_SIZE, false)) {
             uint32_t e = plat_last_error();
-            if (e == PLAT_ERR_NO_MORE_FILES) break;
-            *err = e;
-            ok = false;
+            r->error = e == PLAT_ERR_NO_MORE_FILES ? 0 : e;
             break;
         }
-        restart = false;
-        size_t pos = 0;
-        PlatDirIdEntry d;
-        while (plat_dir_next_id(buf, &pos, &d)) {
-            if (!add(l, d.name, d.name_len, d.attrs, d.size, d.written, d.id)) {
-                *err = PLAT_ERR_NOT_ENOUGH_MEMORY;
-                free(buf);
-                return false;
+        plat_atomic_set(&r->put, n + 1);
+        plat_event_set(r->filled);
+    }
+    plat_atomic_set(&r->end, 1);
+    plat_event_set(r->filled);
+    return 0;
+}
+
+static bool add_buffer(FsListing *l, const void *buf) {
+    size_t pos = 0;
+    PlatDirIdEntry d;
+    while (plat_dir_next_id(buf, &pos, &d))
+        if (!add(l, d.name, d.name_len, d.attrs, d.size, d.written, d.id)) return false;
+    return true;
+}
+
+static bool read_by_handle(FsListing *l, PlatFile *h, uint32_t *err) {
+    char *all = malloc((size_t)READ_SIZE * READ_BUFS);
+    if (!all) { *err = PLAT_ERR_NOT_ENOUGH_MEMORY; return false; }
+    ReadAhead r = { .l = l, .h = h };
+    for (int i = 0; i < READ_BUFS; i++) r.buf[i] = all + (size_t)READ_SIZE * (size_t)i;
+    double last = 0;
+    bool ok = true;
+    PlatThread *thread = NULL;
+    for (long n = 0; ok && !l->stop; n++) {
+        char *b = r.buf[n % READ_BUFS];
+        if (n == 2) {                       /* two buffers are about 1,000 items: from here a second thread is worth its start */
+            r.filled = plat_event_new(false, false);
+            r.emptied = plat_event_new(false, false);
+            plat_atomic_set(&r.put, n);
+            plat_atomic_set(&r.take, n);
+            if (r.filled && r.emptied) thread = plat_thread_start(read_ahead, &r);
+        }
+        if (thread) {
+            /* end first: the reader sets put before it */
+            for (;;) {
+                bool end = plat_atomic_get(&r.end) != 0;
+                if (plat_atomic_get(&r.put) > n) break;
+                if (end) { b = NULL; break; }
+                plat_wait(r.filled, PLAT_FOREVER);
             }
+            if (!b) {
+                if (r.error) *err = r.error, ok = false;
+                break;
+            }
+        } else {
+            if (n) memmove(b, r.buf[(n - 1) % READ_BUFS], PLAT_DIR_HEAD);
+            if (!plat_dir_read_ids(h, b, READ_SIZE, n == 0)) {
+                uint32_t e = plat_last_error();
+                if (e != PLAT_ERR_NO_MORE_FILES) *err = e, ok = false;
+                break;
+            }
+        }
+        if (!add_buffer(l, b)) { *err = PLAT_ERR_NOT_ENOUGH_MEMORY; ok = false; break; }
+        if (thread) {
+            plat_atomic_set(&r.take, n + 1);
+            plat_event_set(r.emptied);
         }
         maybe_publish(l, &last);
     }
-    free(buf);
+    if (thread) {
+        plat_atomic_set(&r.end, 1);
+        plat_event_set(r.emptied);
+        plat_thread_join(thread, PLAT_FOREVER);
+        plat_thread_free(thread);
+    }
+    if (r.filled) plat_event_free(r.filled);
+    if (r.emptied) plat_event_free(r.emptied);
+    free(all);
     return ok;
 }
 

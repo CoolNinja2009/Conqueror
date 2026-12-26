@@ -1117,6 +1117,7 @@ int main(void) {
         load_fonts();
         shell_init();
         app.place_count = shell_places(app.places, countof(app.places));   /* their names are slow the first time */
+        shell_types_warm();
         warm_frames();
         if (!plat_spare_wait()) { bare_quit(); return 0; }
         bare_window_start();

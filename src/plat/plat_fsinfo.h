@@ -40,7 +40,9 @@ typedef struct PlatDirIdEntry {
 /* Reads the next items of folder dir (opened with PLAT_OPEN_LIST and PLAT_OPEN_DIR) into buf. restart: start at
  * the first item. False at the end (last error PLAT_ERR_NO_MORE_FILES) or on an error. A file system that cannot
  * do this read fails with PLAT_ERR_INVALID_PARAMETER, PLAT_ERR_NOT_SUPPORTED, PLAT_ERR_INVALID_FUNCTION or
- * PLAT_ERR_INVALID_LEVEL: use plat_dir_open then. (Windows: FileIdBothDirectoryInfo.) */
+ * PLAT_ERR_INVALID_LEVEL: use plat_dir_open then. buf keeps what the next read of this folder needs in its first bytes, so give a
+ * copy of them (PLAT_DIR_HEAD) to another buffer. (Windows: FileIdExtdDirectoryInfo, or FileIdBothDirectoryInfo.) */
+#define PLAT_DIR_HEAD 16
 bool plat_dir_read_ids(PlatFile *dir, void *buf, uint32_t size, bool restart);
 /* The items in buf after a read, one at a time. Set *pos to 0 after each read. False after the last item. */
 bool plat_dir_next_id(const void *buf, size_t *pos, PlatDirIdEntry *out);

@@ -242,13 +242,11 @@ ShellType *shell_folder_type(void) {
     return &settle(&folder_slot)->type;
 }
 
-static TypeSlot *slot_for(const FsEntry *e) {
-    if (fs_is_dir(e)) { shell_folder_type(); return &folder_slot; }
+static TypeSlot *slot_of(const char *from, int n) {
     char ext[32];
-    int n = e->name_len - e->ext;
     if (n <= 0 || n >= (int)sizeof ext) n = 0;
     for (int i = 0; i < n; i++) {
-        char c = e->name[e->ext + i];
+        char c = from[i];
         ext[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
     }
     ext[n] = 0;
@@ -269,6 +267,19 @@ static TypeSlot *slot_for(const FsEntry *e) {
         }
     }
     return &types[0];
+}
+
+static TypeSlot *slot_for(const FsEntry *e) {
+    if (fs_is_dir(e)) { shell_folder_type(); return &folder_slot; }
+    return slot_of(e->name + e->ext, e->name_len - e->ext);
+}
+
+void shell_types_warm(void) {
+    static const char *const common[] = { "txt", "pdf", "jpg", "png", "zip", "docx", "xlsx", "mp4", "mp3", "exe", "json", "md", "html", "csv", "log", "lnk",
+        "pptx", "jpeg", "gif", "webp", "svg", "heic", "mkv", "mov", "wav", "flac", "7z", "rar", "iso", "msi", "dll", "ini", "xml", "yaml", "yml", "toml",
+        "js", "ts", "css", "py", "c", "h", "cpp", "rs", "go", "java", "cs", "sh", "bat", "ps1", "doc", "xls", "url", "torrent", "psd", "ttf", "bin", "dat", "db", "" };
+    shell_folder_type();
+    for (int i = 0; i < countof(common); i++) slot_of(common[i], (int)strlen(common[i]));
 }
 
 ShellType *shell_type(const FsEntry *e) { return &slot_for(e)->type; }

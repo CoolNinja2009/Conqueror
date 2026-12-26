@@ -46,6 +46,7 @@ int main(void) {
                done, s.status == FS_READY ? "" : " (failed)");
         if (argc > 3) printf(" (%d folders read, %d skipped)", fs_search_progress(l).folders, fs_search_progress(l).skipped);
         printf("\n");
+        fflush(stdout);   /* the workers of the listings still run at the end of main, and then a pipe can lose the text */
         fs_release(l);
     }
     return 0;
