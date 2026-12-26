@@ -296,7 +296,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `.github/workflows/`, `.github/actions/setup/`, `.github/pins.env`, `.github/dependabot.yml` | The GitHub workflows (build, checks, release, version bump), their common setup, and the exact commits of Bare and Ravager (`docs/notes/ci.md`) |
 | `tools/version.py` | The version `<major>.<minor>.<bump>` in `CMakeLists.txt`: show, next, check, set |
 | `tools/ci/run_tests.py`, `tools/ci/tests.json` | Runs `ctest` on a runner, and the one list of the tests that do not run there (all disk tests), with reasons |
-| `tests/bench_open.c` | Measures starts of Conqueror and other programs until the window is complete, cold or warm (`BENCH_KEEP`), with pictures (`BENCH_TRACE`) |
+| `tests/bench_open.c` | Measures starts of Conqueror and other programs until the window is complete, cold or warm (`BENCH_KEEP`), with pictures (`BENCH_TRACE`). It can't time Liquid, which hides from captures at the start |
 | `tests/bench_engine.c` | Measures one copy, delete, extract or name search, for a comparison with another program |
 | `tools/measure_start.ps1` | Measures the start of the app some times, and names the slowest phases (`mark` in `main.c`) |
 | `tools/ci/check_setup.ps1`, `release_notes.py`, `test_tools.py` (in `tools/ci/`) | The check of a setup program on a runner, the text of a draft release, and the tests of these tools |
@@ -308,14 +308,14 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | File | Job |
 |---|---|
 | `fs.c` | Folder listings and searches on worker threads, sort keys, change watches |
-| `tabs.c` | A tab: location, history, listing, filter, search, sort, Group by order and selection (by file ID) |
+| `tabs.c` | A tab: location, history, listing, filter, search, sort, Group by order and selection (by file ID). A restored tab reads its folder when it shows (`tab_wake`) |
 | `session.c` | The open and closed tabs, saved so a restart continues |
 | `views.c` | Saved folder views: sort, layout, Group by, column widths |
 | `viewrule.c`, `viewrule.h` | The view that matches the content of a folder: counts, limits, time (`tests/test_viewrule.c`). `views.c` uses it |
 | `pins.c` | The pinned folders of the sidebar |
 | `history.c` | Recent folders, searches and commands |
 | `db.c` | All saved state in SQLite, and the state folder (`db_state_dir`) |
-| `shell.c` | File and folder picker routing, shell icons and type names, known folders, drives, theme settings |
+| `shell.c` | File and folder picker routing, shell icons and type names (also from the last run: `types.cache`), known folders, drives, theme settings |
 | `shell_recent.c` | Recent files from the Windows Recent folder or the desktop list of Linux, for Home |
 | `shell_menu.c` | The Windows shell context menu ("Show more options") and its verbs |
 | `icons.c`, `icons_table.h`, `ui_icons.c` | Conqueror's folder icons (`res/icons.pack`) and the Change icon sheet |

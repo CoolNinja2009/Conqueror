@@ -1097,8 +1097,9 @@ Owner request, 2026-12-26. The plan is `docs/plans/m30-fast-start.md`, with the 
 - [x] `[claude]` **Start.** The waiting process, the early window and the remembered window size.
 - [x] `[claude]` **Engines.** Search, permanent delete, copy of small files and archives on several threads.
 - [x] `[claude]` **Updates and About.** `update.c`, Settings > About, `:update`, `:about`.
+- [x] `[claude]` **First frames from the CPU**, tabs that sleep until they show, saved icons of file types, faster sorts.
 - [x] `[claude]` **Plain names in "What you are".**
 - [ ] `[owner]` **A public repository for the releases.** Updates do not work before that.
 - [ ] `[claude]` **A real update** with the setup program, after the owner agrees.
-- [ ] `[claude]` **Bare.** Push `fast-start` and change `.github/pins.env`.
+- [ ] `[claude]` **Bare.** Merge `fast-start` with the two newer commits of `main` (conflicts), push it and change `.github/pins.env`.
 - [ ] `[claude]` **Linux.** Build and test this branch.

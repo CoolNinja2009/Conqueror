@@ -39,26 +39,53 @@ run did not count. Each number is a median.
 
 The copy and the archives are at the limit of NTFS and Defender. More threads did not help.
 
+Later on the same day, these loops of our own became faster (100,000 files, `tests/bench_fs.c`):
+
+| List and sort | Before | Now |
+|---|---|---|
+| By type | 58 to 71 ms | 28 to 29 ms |
+| By size | 47 ms | 29 to 30 ms |
+| By date | 36 ms | 30 to 31 ms |
+
+- **Sort** (`item_of` in `src/fs.c`). Each item has two numbers: the value of the order and the start of the name. Most comparisons end there.
+- **Text** (`w_find` and `u8_contains_ci` in `src/util.c`, `plat_lower`). SSE2 compares 8 or 16 places at once. A name search became only 0 to 5%
+  faster, because Windows needs most of the time to read the folders.
+- The return of free heap memory to Windows after the start gave nothing (70 MB before and after), so it is not in the code.
+
 ## 3. The start
 
 - One hidden process waits for the next start (`plat_spare.h`). It has the window size of the last run.
-- A cold start shows the window with the last picture before the setup of the app (`bare_window_early` in Bare).
+- **The CPU draws the first frames** (`soft.c` in Bare). The graphics driver needs about 200 ms, so a thread makes the device in that time. Then the
+  GPU gets all resources and continues. The two pictures differ by 5 of 255 at most, in all looks. `BARE_SOFT=0` turns this off, and
+  `BARE_SOFT=only` never uses the GPU. When no GPU comes, the CPU stays.
+- The shell setup runs on a thread beside the window (`early_shell` in `src/main.c`).
+- A restored tab reads its folder when it comes on the screen (`tab_restore_asleep` in `src/tabs.c`). Before, all tabs read at the start.
+- The names and icons of up to 256 file types stay in `types.cache` (`src/shell.c`). A worker checks them after the start.
+- Small storage graphs come from the CPU (`draw_small` in `src/ui_storage_draw.c`).
 - A folder of 100,000 files is read by two threads.
 
-Conqueror / RustyFiles, in ms. Warm is with the waiting process, cold is without it.
+Conqueror / RustyFiles, in ms, look Normal, medians of 7 starts, 2026-12-26. Warm is with the waiting process, cold is without it. Both programs
+had one earlier run, so their caches were there. "Files" and "all" are the first moment from which the middle of the list and the whole
+window look like the end (no colour is more than 4 of 255 away).
 
-| Start | Window | File list complete | All complete | Memory |
+| Start | Window | Files | All | Memory |
 |---|---|---|---|---|
-| Warm, empty folder | 36 / 34 | 42 / 62 | 65 / 62 | 80 / 25 MB |
-| Warm, 100,000 files | 35 / 35 | 173 / 63 | 173 / 81 | 106 / 43 MB |
-| Warm, 2,000 pictures | 35 / 35 | 64 / 65 | 219 / 65 | 81 / 21 MB |
-| Cold, empty folder | 56 / 59 | 248 / 197 | 278 / 197 | 77 / 33 MB |
-| Cold, 100,000 files | 45 / 74 | 367 / 228 | 367 / 228 | 105 / 65 MB |
-| Cold, 2,000 pictures | 52 / 68 | 277 / 237 | 438 / 237 | 79 / 44 MB |
+| Cold, empty folder | 44 / 59 | 64 / 198 | 118 / 198 | 58 / 33 MB |
+| Cold, 1,000 files | 44 / 75 | 63 / 228 | 118 / 228 | 60 / 43 MB |
+| Cold, 100,000 files | 57 / 73 | 120 / 227 | 120 / 227 | 84 / 65 MB |
+| Cold, 2,000 pictures | 52 / 76 | 86 / 258 | 141 / 258 | 59 / 42 MB |
+| Warm, empty folder | 49 / 39 | 52 / 62 | 54 / 62 | 64 / 26 MB |
+| Warm, 1,000 files | 36 / 34 | 48 / 58 | 63 / 58 | 62 / 21 MB |
+| Warm, 100,000 files | 36 / 34 | 66 / 60 | 66 / 80 | 89 / 54 MB |
+| Warm, 2,000 pictures | 35 / 33 | 48 / 63 | 64 / 63 | 62 / 21 MB |
 
-The warm start with 100,000 files changed a lot between runs: 65 to 191 ms here, and a median of 95 ms in the run before.
-
-- A cold start needs about 200 ms for the graphics driver (D3D12, NVIDIA). RustyFiles needs less, because its window uses less of it.
+- With an exact comparison of the pixels, a cold start of Conqueror ends later (247 to 316 ms against 198 to 258 ms). This is the change from
+  the CPU to the GPU, which nobody can see.
+- The warm starts of the two programs are equal within the spread of the measurement.
+- **Liquid has no such numbers.** It takes its window out of captures while it reads the desktop behind it (about 470 ms), so the tool sees nothing.
+  The log of the app (`CONQUEROR_FRAMETIMES`) shows its first frame after 97 to 99 ms, the same as Normal. It was 136 ms before the threads of
+  the CPU renderer shared the rows.
+- About 37 MB of our memory is the graphics driver: 70 MB of private memory with the GPU, 34 MB without it.
 
 ## 4. Updates
 
@@ -79,5 +106,6 @@ The warm start with 100,000 files changed a lot between runs: 65 to 191 ms here,
 - [ ] A real update through the setup program on a PC. It changes the installed copy, so the owner must agree first.
 - [ ] Push the branch `fast-start` of Bare, and put its commit into `.github/pins.env`.
 - [ ] The Linux build of this branch.
-- [ ] A cold start is slower than RustyFiles until the file list is complete.
-- [ ] Memory: 77 MB with an empty folder. RustyFiles has 33 MB.
+- [ ] Merge the branch `fast-start` with the two newer commits of `main` in Bare. `platform_sdl3.c` and `bare.c` have conflicts.
+- [ ] Memory: 58 MB with an empty folder. RustyFiles has 33 MB. Most of the difference is the graphics driver.
+- [ ] No test makes the graphics device fail. Only `BARE_SOFT=only` shows the path without a GPU.

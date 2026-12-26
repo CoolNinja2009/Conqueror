@@ -77,7 +77,7 @@ on Windows.
 ## Measure
 
 - `bench_fs <folder>` measures the time to load a folder.
-- `bench_fs <folder> <runs> <query>` measures a search of it.
+- `bench_fs <folder> <runs> <query>` measures a search of it. With `sort:type`, `sort:date` or `sort:size` in place of the query, it measures this order.
 - `bench_copy <source folder> <target folder> [small files] [files of 4 MB] [MB of the large file]` compares the fast copy engine
   with the shell engine (Windows). The engines take turns. It shows the time of the job, and the time with the write to the disk. Do it on a quiet PC: on a
   busy one, both engines wait for the processor and the difference is smaller. `bench_copy --tree <folder> <target folder>` copies a

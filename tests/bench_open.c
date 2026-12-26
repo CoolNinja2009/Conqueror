@@ -8,6 +8,8 @@
  * moment from which the middle of the file list, and the whole window, look like the end: no colour is more than 4 of 255 away. An
  * exact comparison ("settled") also sees the change from one renderer to another, which nobody can see.  The first run of each pair only warms the file cache and does not count. All programs get the environment of the
  * caller, so set CONQUEROR_STATE_DIR or RUSTYFILES_CONFIG_DIR first. The memory is the private working set of the window's process.
+ * Liquid takes its window out of screen captures while it reads the desktop behind it. A capture is black then, but the screen is not. The
+ * tool skips these moments, and "hidden" is their total time: a change of the picture in that time gets the time of its end.
  * BENCH_RESET is a command that runs before each start, to put the state folders back: without it, each start adds a tab.
  * A program can stay in the background after the close of its window. The tool ends such a process that it started, so each start is
  * cold. With BENCH_KEEP=1 the process stays, and the next starts are warm (the line says "warm"). End it by hand after that. */
@@ -28,7 +30,7 @@
 #define LIMIT 30000.0
 
 typedef struct Find { const wchar_t *exe; HWND before[512]; int n; HWND found; } Find;
-typedef struct Result { double window, files, ready, settled, mb; bool warm; } Result;
+typedef struct Result { double window, files, ready, settled, mb, hidden; bool warm; } Result;
 
 #define SHOTS 96
 static struct { double t; uint32_t *px; } shots[SHOTS];     /* each changed picture of one start */
@@ -136,7 +138,19 @@ static bool measure(const wchar_t *exe, const wchar_t *folder, Result *out) {
         shot_count = 0;
         for (;;) {
             double t = now() - t0;
-            if (PrintWindow(f.found, dc, 2 /* PW_RENDERFULLCONTENT */)) {
+            DWORD out_of_captures = 0;
+            GetWindowDisplayAffinity(f.found, &out_of_captures);
+            bool taken = !out_of_captures && PrintWindow(f.found, dc, 2 /* PW_RENDERFULLCONTENT */);
+            if (taken) {        /* it can start while the picture is taken */
+                GetWindowDisplayAffinity(f.found, &out_of_captures);
+                taken = !out_of_captures;
+            }
+            if (out_of_captures) {
+                Sleep(4);
+                out->hidden += now() - t0 - t;
+                if (t < LIMIT) continue;
+            }
+            if (taken) {
                 uint64_t x = 0xcbf29ce484222325u;
                 for (int i = 0; i < WIDE * HIGH / 2; i++) x = (x ^ bits[i]) * 0x100000001b3u;
                 if (x != last) {
@@ -181,7 +195,7 @@ int wmain(int argc, wchar_t **argv) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     setvbuf(stdout, NULL, _IONBF, 0);
     int apps = argc - dash - 1;
-    double (*v)[5][100] = calloc((size_t)apps, sizeof *v);
+    double (*v)[6][100] = calloc((size_t)apps, sizeof *v);
     for (int d = 2; d < dash; d++) {
         int *n = calloc((size_t)apps, sizeof *n);
         bool *warm = calloc((size_t)apps, sizeof *warm);
@@ -191,16 +205,16 @@ int wmain(int argc, wchar_t **argv) {
                 Result x = { 0 };
                 if (!measure(argv[dash + 1 + a], argv[d], &x)) { printf("  failed: %ls\n", argv[dash + 1 + a]); continue; }
                 if (!r) continue;
-                v[a][0][n[a]] = x.window; v[a][1][n[a]] = x.settled; v[a][3][n[a]] = x.files; v[a][4][n[a]] = x.ready; v[a][2][n[a]++] = x.mb;
+                v[a][0][n[a]] = x.window; v[a][1][n[a]] = x.settled; v[a][3][n[a]] = x.files; v[a][4][n[a]] = x.ready; v[a][5][n[a]] = x.hidden; v[a][2][n[a]++] = x.mb;
                 warm[a] = x.warm;
             }
         const wchar_t *leaf = wcsrchr(argv[d], L'\\');
         for (int a = 0; a < apps; a++) {
             const wchar_t *name = wcsrchr(argv[dash + 1 + a], L'\\');
             if (!n[a]) continue;
-            for (int i = 0; i < 5; i++) qsort(v[a][i], (size_t)n[a], sizeof(double), up);
-            printf("%-14ls %-16ls %-4s window %5.0f  files %5.0f  ready %5.0f  settled %6.0f (min %.0f, max %.0f) ms  %5.0f MB\n", leaf ? leaf + 1 : argv[d], name ? name + 1 : L"?",
-                   warm[a] ? "warm" : "cold", v[a][0][n[a] / 2], v[a][3][n[a] / 2], v[a][4][n[a] / 2], v[a][1][n[a] / 2], v[a][1][0], v[a][1][n[a] - 1], v[a][2][n[a] / 2]);
+            for (int i = 0; i < 6; i++) qsort(v[a][i], (size_t)n[a], sizeof(double), up);
+            printf("%-14ls %-16ls %-4s window %5.0f  files %5.0f  ready %5.0f  settled %6.0f (min %.0f, max %.0f) ms  %5.0f MB  hidden %.0f\n", leaf ? leaf + 1 : argv[d], name ? name + 1 : L"?",
+                   warm[a] ? "warm" : "cold", v[a][0][n[a] / 2], v[a][3][n[a] / 2], v[a][4][n[a] / 2], v[a][1][n[a] / 2], v[a][1][0], v[a][1][n[a] - 1], v[a][2][n[a] / 2], v[a][5][n[a] / 2]);
         }
         free(n); free(warm);
     }

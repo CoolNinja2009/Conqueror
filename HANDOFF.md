@@ -9,6 +9,14 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-26, claude, more speed (branch `speed-update-about`, Bare branch `fast-start`)
+- Owner: maximum optimizations, any method.
+- Changed: the CPU draws the first frames of a window (Bare `soft.c`), restored tabs sleep (`tabs.c`, `session.c`), `types.cache` (`shell.c`), the shell setup on a
+  thread (`main.c`), small graphs from the CPU (`ui_storage_draw.c`), two sort numbers for each item (`fs.c`), SSE2 text search (`util.c`, `query.c`).
+- Checked: all 124 tests of the developer build pass, and all 25 of Bare. `disk_reader` failed once in a timing test (`response_finds_the_slow_place`) while other tests ran, and passed alone.
+  `test_stale_list.py` and `test_tab_drag.py` pass. The pictures of CPU and GPU differ by 5 of 255 at most, in five looks. Numbers: section 3 of the plan.
+- Open: section 6 of the plan. Nothing is pushed. No Linux build.
+
 ## 2026-12-26, claude, speed, updates and the About page (branch `speed-update-about`)
 - Owner: updates from GitHub (on by default), an About page, no AI wording in the app, and a speed better than RustyFiles.
 - Changed: the start (`main.c`, `plat_spare.h`, Bare branch `fast-start`), the folder walk of a search (`fs.c`), `fastdelete.c` (new), the order of a
