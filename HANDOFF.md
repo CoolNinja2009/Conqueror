@@ -9,6 +9,17 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-26, claude, release test, the steps that need no person
+- Owner: correct the Linux job, push it, then run these steps. No release.
+- Changed: the race in `tests/test_edfile.c`. Home reads the recent files on a worker (`shell_recent.c`): a start on Home takes 161 ms, not 369 ms. The cloud check
+  keeps its answers (`plat/win/safety.c`), because `CfGetSyncRootInfoByPath` of Windows leaves one handle open in each call. Long names stay inside the file sheets
+  (`ui_ops.c`), and the list below the address bar has a minimum width (`ui_chrome.c`). New: `tools/test_workflows.py`.
+- Changed in Bare: a key goes to one field only (e1e30c3, branch `fast-start`, not pushed). Before it, the Enter of `:new folder` also closed the name sheet.
+- Checked: 123 tests, 27 of Bare, and the scripts for the picker, dialogs, instant files, seeds, keys and workflows. The workflow Build is green for 69d3644.
+- Open: push Bare first, then put e1e30c3 into `.github/pins.env` and push Conqueror. `build-rel` is older than these corrections: build it again.
+- Open: a killed copy leaves up to 10 partial files with their final names. The scroll times and the idle CPU of Liquid need the real screen without a game.
+- Open: the backdrop worker of Bare tries again each 500 ms when Windows refuses the desktop picture (`backdrop_win32.c`). Look at its CPU on the lock screen.
+
 ## 2026-12-26, claude, merge of Bare `main` into `fast-start` (branch `speed-update-about`)
 - Owner: merge, test again and push both branches. No release.
 - Changed: Bare `fast-start` holds `main` (several windows, fallback fonts) and is on GitHub as c285411. `.github/pins.env` names it.
