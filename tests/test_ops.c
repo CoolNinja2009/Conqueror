@@ -242,6 +242,55 @@ TEST(delete_permanently) {
     CHECK(ops_delete(paths, 0, false, NULL, NULL) == NULL);
 }
 
+#ifdef _WIN32
+/* The fast engine: a junction goes, and what it shows stays. Read-only and hidden files go. A folder with a file in use stays
+ * with that file, and the job says so. A web page and its folder are for the shell, and they go too. */
+TEST(delete_a_tree_permanently) {
+    wchar_t rel[MAX_PATH], tree[MAX_PATH * 2], p[MAX_PATH * 2], outside[MAX_PATH * 2], cmd[MAX_PATH * 6];
+    fx_dir(L"outside");
+    fx_file(L"outside\\precious.txt", "keep");
+    fx_path(outside, L"outside");
+    for (int busy = 0; busy < 2; busy++) {
+        fx_dir(L"tree");
+        for (int d = 0; d < 12; d++) {
+            swprintf(rel, MAX_PATH, L"tree\\d%d", d);
+            fx_dir(rel);
+            for (int f = 0; f < 40; f++) { swprintf(rel, MAX_PATH, L"tree\\d%d\\f%d.txt", d, f); fx_file(rel, "x"); }
+        }
+        fx_dir(L"tree\\empty");
+        fx_path(p, L"tree\\d3\\f3.txt");
+        CHECK(SetFileAttributesW(p, FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN));
+        fx_path(p, L"tree\\way out");
+        swprintf(cmd, countof(cmd), L"cmd.exe /d /c mklink /J \"%ls\" \"%ls\" >nul 2>nul", p, outside);
+        CHECK(_wsystem(cmd) == 0 && there(L"tree\\way out\\precious.txt"));
+        fx_path(p, L"tree\\d5\\f7.txt");
+        HANDLE h = busy ? CreateFileW(p, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL) : NULL;
+        fx_path(tree, L"tree");
+        const wchar_t *one[] = { tree };
+        OpsResult r = wait_job(ops_delete(one, 1, false, NULL, NULL));
+        if (h) CloseHandle(h);
+        CHECK(there(L"outside\\precious.txt"));
+        CHECK(there(L"tree") == (busy == 1) && r.done == !busy && r.failed + r.skipped == busy);
+        if (busy) CHECK(there(L"tree\\d5\\f7.txt"));
+    }
+    fx_dir(L"page_files");
+    fx_file(L"page_files\\a.css", "x");
+    fx_file(L"page.htm", "x");
+    fx_path(p, L"page.htm");
+    fx_path(tree, L"page_files");
+    const wchar_t *web[] = { p, tree };
+    OpsResult r = wait_job(ops_delete(web, 2, false, NULL, NULL));
+    CHECK(r.done == 2 && !there(L"page.htm") && !there(L"page_files"));
+    /* the junction itself as the item */
+    fx_path(p, L"link");
+    swprintf(cmd, countof(cmd), L"cmd.exe /d /c mklink /J \"%ls\" \"%ls\" >nul 2>nul", p, outside);
+    CHECK(_wsystem(cmd) == 0);
+    const wchar_t *link[] = { p };
+    r = wait_job(ops_delete(link, 1, false, NULL, NULL));
+    CHECK(r.done == 1 && !there(L"link") && there(L"outside\\precious.txt"));
+}
+#endif
+
 static bool exists_w(const wchar_t *p) { return GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES; }
 
 static bool same_bytes(const wchar_t *path, const char *want) {
@@ -548,6 +597,9 @@ int main(void) {
     RUN(new_folder_and_free_names);
     RUN(renames);
     RUN(delete_permanently);
+#ifdef _WIN32
+    RUN(delete_a_tree_permanently);
+#endif
     RUN(long_name_folder);
     RUN(emoji_folder);
     RUN(free_names_after_six);

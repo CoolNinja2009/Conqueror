@@ -357,6 +357,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `ops.c`, `ui_ops.c` | Name checks, New folder, Rename, Delete (IFileOperation), with sheets and toasts |
 | `ui_transfer.c` | Cut, Copy, Paste, the conflict sheet and the transfer panel |
 | `fastcopy.c`, `fastcopy.h` | The fast copy engine: new files on local drives, with several threads. The shell engine does all other items (`tests/test_fastcopy.c`, `tests/bench_copy.c`, `docs/plans/m29-fast-copy.md`) |
+| `fastdelete.c`, `fastdelete.h` | The fast engine of a permanent delete: local items, several threads, never into a link. The shell engine does what it leaves (`tests/test_ops.c`) |
 | `xferstat.c`, `xferstat.h` | The model of the detailed transfer view: speed, average, time left, the points of the graph (`tests/test_xferstat.c`) |
 | `ui_xfer_detail.c`, `ui_xfer_detail.h` | The head and the details of a card in the transfer panel, for `ui_transfer.c` and `ui_instant.c`: bar, graph, figures, the files that go now |
 | `instant.c`, `instant.h` | The engine of instant files: scan, job files, order of the work, resume and stop (`tests/test_instant.c`, `docs/plans/m22-instant-files.md`) |

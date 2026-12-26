@@ -217,6 +217,7 @@ add_library(splorer_core STATIC
     src/catalog.c
     src/ops.c
     src/fastcopy.c
+    src/fastdelete.c
     src/xferstat.c
     src/rename.c
     src/arcpath.c

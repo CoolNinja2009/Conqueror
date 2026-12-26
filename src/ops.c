@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "ops.h"
+#include "fastdelete.h"
 #include "remote.h"
 #include "remoteview.h"
 #include "addr.h"
@@ -517,6 +518,28 @@ static void fast_copy(OpsJob *j) {
     free(target);
 }
 
+static void delete_progress(void *user, uint64_t done, uint64_t total) {
+    OpsJob *j = user;
+    plat_atomic_set(&j->work_total, WORK);
+    plat_atomic_set(&j->work_done, (long)((double)WORK * ((double)done / (double)total)));
+    uint64_t now = plat_ticks_ms();
+    if (j->wake && now - j->woke >= 15) { j->woke = now; j->wake(); }
+}
+
+/* A permanent delete of local items. What is still there afterwards stays pending, for the shell. */
+static void fast_delete(OpsJob *j) {
+    const wchar_t **paths = malloc((size_t)j->count * sizeof *paths);
+    if (!paths) return;
+    for (int i = 0; i < j->count; i++) paths[i] = j->items[i].path;
+    fastdelete_run(paths, j->count, &(FastDeleteHost){ j, &j->cancel, delete_progress });
+    free((void *)paths);
+    for (int i = 0; i < j->count; i++) {
+        if (exists(j->items[i].path)) continue;
+        j->items[i].state = OPS_ITEM_DONE;
+        plat_atomic_inc(&j->items_done);
+    }
+}
+
 static void tally(OpsJob *j) {
     OpsResult *r = &j->result;
     r->done = r->failed = r->skipped = r->missing = r->partial = 0;
@@ -543,6 +566,7 @@ static unsigned job_worker(void *arg) {
     if (j->kind != JOB_DELETE)
         for (int i = 0; i < j->count; i++) precheck(j, &j->items[i]);
     if (j->kind == JOB_COPY && !only_shell()) fast_copy(j);
+    if (j->kind == JOB_DELETE && !j->recycle && !only_shell()) fast_delete(j);
 
     /* The shell cannot copy a file whose bytes are still on their way (instant files). */
     if (j->kind != JOB_DELETE)
@@ -559,7 +583,7 @@ static unsigned job_worker(void *arg) {
         hr = 0;
         j->refused = false;
         if (!pending) break;
-        if (j->kind != JOB_DELETE && plat_atomic_get(&j->cancel)) { r->aborted = true; break; }
+        if ((j->kind != JOB_DELETE || !j->recycle) && plat_atomic_get(&j->cancel)) { r->aborted = true; break; }
         bool init = plat_thread_os_begin(PLAT_APARTMENT_UI), stop = false;
         PlatFileOpSink sink = { j, &j->cancel, queued, before, after, progress, figures };
         fastcopy_stats(&j->stats, &j->before_run);
