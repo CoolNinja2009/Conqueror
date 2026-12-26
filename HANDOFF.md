@@ -14,9 +14,9 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Changed: the race in `tests/test_edfile.c`. Home reads the recent files on a worker (`shell_recent.c`): a start on Home takes 161 ms, not 369 ms. The cloud check
   keeps its answers (`plat/win/safety.c`), because `CfGetSyncRootInfoByPath` of Windows leaves one handle open in each call. Long names stay inside the file sheets
   (`ui_ops.c`), and the list below the address bar has a minimum width (`ui_chrome.c`). New: `tools/test_workflows.py`.
-- Changed in Bare: a key goes to one field only (e1e30c3, branch `fast-start`, not pushed). Before it, the Enter of `:new folder` also closed the name sheet.
-- Checked: 123 tests, 27 of Bare, and the scripts for the picker, dialogs, instant files, seeds, keys and workflows. The workflow Build is green for 69d3644.
-- Open: push Bare first, then put e1e30c3 into `.github/pins.env` and push Conqueror. `build-rel` is older than these corrections: build it again.
+- Changed in Bare: a key goes to one field only (e1e30c3). Before it, the Enter of `:new folder` also closed the name sheet.
+- Checked: all 124 tests (`disk_reader` ran alone), 27 of Bare, and the scripts for the picker, dialogs, instant files, seeds, keys and workflows. The workflow Build is green for 69d3644.
+- Then the owner agreed to the push: Bare `main` is e1e30c3, and `.github/pins.env` names it.
 - Open: a killed copy leaves up to 10 partial files with their final names. The scroll times and the idle CPU of Liquid need the real screen without a game.
 - Open: the backdrop worker of Bare tries again each 500 ms when Windows refuses the desktop picture (`backdrop_win32.c`). Look at its CPU on the lock screen.
 
