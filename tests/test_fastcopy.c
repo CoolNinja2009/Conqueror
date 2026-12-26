@@ -261,7 +261,7 @@ static void go(Host *h, FastItem *f, const wchar_t *const *rel, int n, const wch
 #define NO_REFUSE .refuse = -1
 
 TEST(lanes) {
-    CHECK(fastcopy_lanes(0, 0) == 4 && fastcopy_lanes(0, 1) == 4);
+    CHECK(fastcopy_lanes(0, 0) == FASTCOPY_THREADS && fastcopy_lanes(0, 1) == 4);
     CHECK(fastcopy_lanes(1, 0) == 1 && fastcopy_lanes(1, 1) == 1 && fastcopy_lanes(-1, 0) == 1 && fastcopy_lanes(0, -1) == 1);
 }
 

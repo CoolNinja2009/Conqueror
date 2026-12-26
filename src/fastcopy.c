@@ -2,6 +2,8 @@
  *
  * 1. The scan makes one list of all files and folders. A folder comes before its contents, and the files of one folder come
  *    together. An item that the shell engine must do leaves the list again, before the first write.
+ *    Then the entries of each item get an order: its folders first, and then one file from each folder in turn (put_in_order).
+ *    Threads that make files in the same folder wait for each other, because NTFS locks the folder.
  * 2. Each thread takes the next entry. The thread that finds a folder makes it with the lock held, so a folder is always there
  *    before its files. A large file waits while a different large file is on its way, and the thread takes a small one. */
 #include <stdlib.h>
@@ -37,18 +39,20 @@ typedef struct Run {
     wchar_t *path, *api;         /* for the scan, and for the folders with the lock held */
     /* with the lock held */
     PlatLock lock;
+    uint32_t *order;             /* the entries in the order of the work. NULL: as in the list */
     uint32_t at, later, later_end;
     bool large;                  /* a large file is on its way */
     uint64_t work, work_total, item_work;
     PlatAtomic lane;
 } Run;
 
-typedef struct Lane { Run *r; int id; uint32_t e; uint64_t done; wchar_t *from, *to, *raw; } Lane;
+/* row: where the window shows the file, or -1. The last row is for the large file, because there is only one at a time. */
+typedef struct Lane { int row; Run *r; int id; uint32_t e; uint64_t done; wchar_t *from, *to, *raw; } Lane;
 
 int fastcopy_lanes(int from_seeks, int to_seeks) {
     /* Files that are next to each other on a hard disk must be read in their order. A write to one goes through the cache of
      * Windows, so there more threads help. Section 1 of the plan has the measurements. */
-    return from_seeks == 0 && to_seeks >= 0 ? FASTCOPY_LANES : 1;
+    return from_seeks != 0 || to_seeks < 0 ? 1 : to_seeks ? FASTCOPY_LANES : FASTCOPY_THREADS;
 }
 
 void fastcopy_rows(FastFile rows[FASTCOPY_LANES], const FastFile now[FASTCOPY_LANES]) {
@@ -260,7 +264,7 @@ static uint32_t take(Run *r) {
             return k;
         }
         if (r->at == r->count) return NONE;                        /* the thread with the large file takes the ones that wait */
-        uint32_t k = r->at++;
+        uint32_t k = r->order ? r->order[r->at++] : r->at++;
         Entry *e = &r->e[k];
         bool dir = (e->attrs & PLAT_ATTR_DIRECTORY) != 0;
         uint32_t error = 0;
@@ -286,9 +290,10 @@ static uint32_t take(Run *r) {
 
 static void lane_stats(Lane *l, const Entry *e, bool busy) {       /* the lock is held */
     FastStats *s = l->r->host->stats;
-    if (!s) return;
+    l->row = e->size >= FASTCOPY_LARGE ? FASTCOPY_LANES - 1 : l->id < FASTCOPY_LANES - 1 ? l->id : -1;
+    if (!s || l->row < 0) return;
     plat_lock(&s->lock);
-    FastFile *f = &s->f.now[l->id];
+    FastFile *f = &s->f.now[l->row];
     f->busy = busy;
     if (busy) { stat_name(f->name, name_of(l->r, l->e)); f->size = e->size; f->done = 0; }
     plat_unlock(&s->lock);
@@ -299,7 +304,7 @@ static void moved(Lane *l, int64_t bytes) {                        /* the lock i
     if (!s) return;
     plat_lock(&s->lock);
     s->f.bytes += (uint64_t)bytes;
-    s->f.now[l->id].done += (uint64_t)bytes;
+    if (l->row >= 0) s->f.now[l->row].done += (uint64_t)bytes;
     plat_unlock(&s->lock);
 }
 
@@ -356,6 +361,36 @@ static unsigned lane_run(void *arg) {
     return 0;
 }
 
+typedef struct Place { int item; uint32_t round, k; } Place;
+
+static int by_place(const void *a, const void *b) {
+    const Place *x = a, *y = b;
+    if (x->item != y->item) return x->item < y->item ? -1 : 1;
+    if (x->round != y->round) return x->round < y->round ? -1 : 1;
+    return (x->k > y->k) - (x->k < y->k);
+}
+
+/* The items stay one after the other, so a stop leaves at most a few items that are not complete. Without memory for it, the
+ * list stays as it is. */
+static void put_in_order(Run *r) {
+    Place *p = malloc((size_t)r->count * sizeof *p);
+    uint32_t *order = malloc((size_t)r->count * sizeof *order);
+    if (p && order) {
+        uint32_t round = 0;
+        for (uint32_t k = 0; k < r->count; k++) {
+            const Entry *e = &r->e[k];
+            if (!k || r->e[k - 1].parent != e->parent) round = 0;      /* the entries of one folder come together */
+            p[k] = (Place){ e->item, e->attrs & PLAT_ATTR_DIRECTORY ? 0 : ++round, k };
+        }
+        qsort(p, r->count, sizeof *p, by_place);
+        for (uint32_t k = 0; k < r->count; k++) order[k] = p[k].k;
+        r->order = order;
+        order = NULL;
+    }
+    free(p);
+    free(order);
+}
+
 void fastcopy_run(FastItem *items, int n, const FastHost *host) {
     for (int i = 0; i < n; i++) { items[i].end = FAST_LEFT; items[i].missing = 0; items[i].miss_path = NULL; items[i].miss_error = 0; }
     if (n <= 0 || !plat_copy_available()) return;
@@ -363,7 +398,7 @@ void fastcopy_run(FastItem *items, int n, const FastHost *host) {
     r.it = calloc((size_t)n, sizeof *r.it);
     r.path = malloc(2 * PATH_CAP * sizeof *r.path);
     r.api = r.path ? r.path + PATH_CAP : NULL;
-    int lanes = FASTCOPY_LANES, taken = 0;
+    int lanes = FASTCOPY_THREADS, taken = 0;
     Disk from = { 0 }, to = { 0 };
     bool ready = r.it && r.path && same_names(&r, n);
     for (int i = 0; ready && i < n && !stopped(&r); i++) {
@@ -396,10 +431,11 @@ void fastcopy_run(FastItem *items, int n, const FastHost *host) {
             plat_unlock(&host->stats->lock);
         }
         uint32_t quiet = plat_quiet_errors_begin();                /* a card that goes away: an error, not a message of the system */
-        PlatThread *t[FASTCOPY_LANES - 1] = { 0 };
-        for (int i = 0; i < lanes - 1 && files > 1; i++) t[i] = plat_thread_start(lane_run, &r);
+        PlatThread *t[FASTCOPY_THREADS - 1] = { 0 };
+        if (lanes > 1) put_in_order(&r);
+        for (int i = 0; i < lanes - 1 && (uint32_t)i + 1 < files; i++) t[i] = plat_thread_start(lane_run, &r);
         lane_run(&r);
-        for (int i = 0; i < FASTCOPY_LANES - 1; i++)
+        for (int i = 0; i < FASTCOPY_THREADS - 1; i++)
             if (t[i]) { plat_thread_join(t[i], PLAT_FOREVER); plat_thread_free(t[i]); }
         plat_quiet_errors_end(quiet);
     }
@@ -409,4 +445,5 @@ void fastcopy_run(FastItem *items, int n, const FastHost *host) {
     free(r.path);
     free(r.e);
     free(r.pool);
+    free(r.order);
 }

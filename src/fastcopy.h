@@ -12,7 +12,8 @@
 #include "plat/plat.h"
 
 #define FASTCOPY_LARGE (64ull << 20)       /* files of this size or more go one at a time */
-#define FASTCOPY_LANES 4                   /* the most files at the same time */
+#define FASTCOPY_THREADS 16                /* the most files at the same time, from an SSD to an SSD */
+#define FASTCOPY_LANES 4                   /* ... to a hard disk, and the files that a window shows */
 /* The work of a file or a folder in the progress, on top of its bytes, so that the bar moves with the time. A small file takes as
  * long as 1 MB of a large file between two SSDs, and as long as 128 KB when a disk is slow (section 1 of the plan). */
 #define FASTCOPY_ITEM_WORK_SSD (1u << 20)
