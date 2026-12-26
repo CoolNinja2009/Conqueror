@@ -400,8 +400,8 @@ def rate_killed(b):
         assert hit, 'no rating was written'
         assert pixels() == want, f'round {i}: a picture is different or away'
     b.app([], 500)
-    left = set(os.listdir(b.files)) - set(want)      # Windows writes a photo through a file ~00.tmp: one can stay for each kill
-    assert len(left) <= 3 and all(n.startswith('~') and n.endswith('.tmp') for n in left), left
+    left = set(os.listdir(b.files)) - set(want)      # Windows writes a photo through ~00.tmp or 006.jpg~RF1a2b.TMP: one can stay for each kill
+    assert len(left) <= 3 and all('~' in n and n.lower().endswith('.tmp') for n in left), left
 
 
 def numbered(b, n):
