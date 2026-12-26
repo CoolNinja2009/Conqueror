@@ -154,6 +154,11 @@ bool plat_file_set_times(PlatFile *f, uint64_t created, uint64_t accessed, uint6
 
 void plat_file_cancel_io(PlatFile *f) { if (f) CancelIoEx(f->h, NULL); }
 
+bool plat_file_set_attrs(PlatFile *f, uint32_t attrs) {
+    FILE_BASIC_INFO b = { .FileAttributes = attrs ? attrs : FILE_ATTRIBUTE_NORMAL };   /* a time of 0 does not change */
+    return f && SetFileInformationByHandle(f->h, FileBasicInfo, &b, sizeof b);
+}
+
 bool plat_file_rename(PlatFile *f, const PlatChar *new_path, bool replace) {
     size_t n = wcslen(new_path);
     size_t size = sizeof(FILE_RENAME_INFO) + n * sizeof(wchar_t);
@@ -174,13 +179,16 @@ bool plat_file_delete_on_close(PlatFile *f, bool del) {
     return f && SetFileInformationByHandle(f->h, FileDispositionInfo, &d, sizeof d);
 }
 
-bool plat_file_final_path(PlatFile *f, PlatChar *out, int cap) {
+static bool path_of_file(PlatFile *f, PlatChar *out, int cap, DWORD how) {
     if (cap <= 0) return false;
     out[0] = 0;
-    DWORD n = f ? GetFinalPathNameByHandleW(f->h, out, (DWORD)cap, FILE_NAME_NORMALIZED) : 0;
+    DWORD n = f ? GetFinalPathNameByHandleW(f->h, out, (DWORD)cap, how) : 0;
     if (!n || n >= (DWORD)cap) { out[0] = 0; return false; }
     return true;
 }
+
+bool plat_file_final_path(PlatFile *f, PlatChar *out, int cap) { return path_of_file(f, out, cap, FILE_NAME_NORMALIZED); }
+bool plat_file_opened_path(PlatFile *f, PlatChar *out, int cap) { return path_of_file(f, out, cap, FILE_NAME_OPENED); }
 
 bool plat_file_info(PlatFile *f, PlatFileInfo *out) {
     BY_HANDLE_FILE_INFORMATION bh;
@@ -485,8 +493,10 @@ PlatDir *plat_dir_open(const PlatChar *path, uint32_t flags) {
     wchar_t *pattern = malloc(sizeof(wchar_t) * PLAT_LONG_PATH_MAX);
     if (!d || !pattern) { free(d); free(pattern); SetLastError(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
     if (flags & PLAT_DIR_PATTERN) {
-        wcsncpy(pattern, path, PLAT_LONG_PATH_MAX - 1);
-        pattern[PLAT_LONG_PATH_MAX - 1] = 0;
+        size_t n = wcslen(path);             /* not wcsncpy: it fills the whole buffer */
+        if (n >= PLAT_LONG_PATH_MAX) n = PLAT_LONG_PATH_MAX - 1;
+        wmemcpy(pattern, path, n);
+        pattern[n] = 0;
     } else {
         size_t n = wcslen(path);
         if (n + 3 > PLAT_LONG_PATH_MAX) { free(d); free(pattern); SetLastError(ERROR_FILENAME_EXCED_RANGE); return NULL; }

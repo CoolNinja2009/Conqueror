@@ -103,12 +103,17 @@ bool      plat_file_truncate(PlatFile *f);       /* the end of the file is the c
 bool      plat_file_set_times(PlatFile *f, uint64_t created, uint64_t accessed, uint64_t written);
 /* Ends a read or write that another thread waits on for this file (Windows: CancelIoEx). */
 void      plat_file_cancel_io(PlatFile *f);
+/* The attributes of the open file (opened with PLAT_OPEN_WRITE), as plat_set_attrs sets them. */
+bool      plat_file_set_attrs(PlatFile *f, uint32_t attrs);
 /* Renames the open item (opened with PLAT_OPEN_DELETE). replace: replace an existing item. */
 bool      plat_file_rename(PlatFile *f, const PlatChar *new_path, bool replace);
 /* Marks the open item to go when it closes (opened with PLAT_OPEN_DELETE). */
 bool      plat_file_delete_on_close(PlatFile *f, bool del);
 /* The path of the open item as the disk names it (GetFinalPathNameByHandleW, FILE_NAME_NORMALIZED: "\\?\C:\x"). */
 bool      plat_file_final_path(PlatFile *f, PlatChar *out, int cap);
+/* The same with the names as they were opened (FILE_NAME_OPENED): links are followed, but a short or differently cased name stays.
+ * Much faster, because the system does not look up each folder. Compare it only with another path from this function. */
+bool      plat_file_opened_path(PlatFile *f, PlatChar *out, int cap);
 
 /* The identity of an item: two paths with the same volume and id are the same item (hard links, other spellings). */
 typedef struct PlatFileInfo {

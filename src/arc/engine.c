@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wctype.h>
 
 #include "../arcpath.h"
 #include "../arctools.h"
@@ -860,6 +861,43 @@ static uint32_t unix_mode(const Arc7Item *it) {
     return m & 0777;
 }
 
+/* A small file is unpacked to memory, and a pool of threads makes the files. For an archive of small files almost all of the time
+ * goes to the opening, the closing (the virus scanner reads each file then) and the names, not to the unpacking. Only the thread
+ * of the job reports items, so the host sees one after the other as before. */
+enum { SMALL_MAX = 1 << 20, SMALL_THREADS = 48, SMALL_WAITING = 256, SMALL_BYTES = 64 << 20 };
+
+typedef struct Small {
+    struct Small *next;
+    uint32_t index;
+    wchar_t *path, *trel, *final;   /* as the archive names it; the temporary file below dest; the last name */
+    size_t final_len;
+    uint8_t *data;
+    uint32_t n, cap;
+    uint64_t mtime;                 /* 0: none */
+    uint32_t attrs, mode;
+    bool replace;
+    ArcItemState state;             /* the result */
+    ArcWhy why;
+    uint32_t detail;
+} Small;
+
+typedef struct SmallPool {
+    Job *j;
+    const wchar_t *dest;
+    PlatLock lock;
+    PlatCond work, room;
+    PlatThread *threads[SMALL_THREADS];
+    int thread_count;
+    Small *first, *last;            /* not begun */
+    Small *busy[SMALL_THREADS];
+    Small *finished, *finished_last;
+    int waiting;                    /* first and busy together */
+    uint64_t bytes;
+    bool quit;
+    wchar_t *root;                  /* where dest really is, with a separator at the end; NULL: not known */
+    size_t root_len;
+} SmallPool;
+
 typedef struct Ex {
     Job *j;
     Opened *o;
@@ -883,9 +921,16 @@ typedef struct Ex {
     bool capture;             /* the data of the item is the target of a link */
     char target[LINK_MAX_BYTES + 1];
     uint32_t target_n;
+    SmallPool pool;
+    Small *small;             /* the current item, when it goes to memory first */
+    bool parent_new;          /* ... and this job made it, so only the files in names can be in it */
+    uint64_t *names;          /* a set of hashes of the files that this job gave to the pool */
+    uint32_t name_count, name_cap;
+    wchar_t parent[LONGP];    /* the folder that make_folders checked last; its files need no new check (small_make has one) */
 } Ex;
 
 static bool free_name(const wchar_t *dir, const wchar_t *leaf, wchar_t *out, int cap);
+static void set_mode(const wchar_t *path, uint32_t mode);
 
 static ArcStatus status_of_stop(Job *j) {
     switch (j->stop) {
@@ -898,15 +943,309 @@ static ArcStatus status_of_stop(Job *j) {
     }
 }
 
+/* ---- the pool of small files ---- */
+
+static void small_free(Small *s) {
+    if (!s) return;
+    free(s->path);
+    free(s->trel);
+    free(s->final);
+    free(s->data);
+    free(s);
+}
+
+static void stop_for_error(Job *j, uint32_t e) {
+    job_stop(j, e == PLAT_ERR_DISK_FULL || e == PLAT_ERR_HANDLE_DISK_FULL ? STOP_DISK_FULL : STOP_IO, e);
+}
+
+/* A new file on Windows: it has its last name from the start, but it is marked to go when it closes until its data is complete. No
+ * program can open it before, and when this process ends early, Windows removes it. This needs one open file in place of the four
+ * of a temporary name, and the place of the file comes from its handle. False: nothing was made, and s has the reason. */
+static bool small_make_new(SmallPool *p, Small *s, const wchar_t *lf, wchar_t *real) {
+    PlatFile *h = plat_file_open(lf, PLAT_OPEN_WRITE | PLAT_OPEN_DELETE | PLAT_CREATE_NEW);
+    if (!h) { s->detail = plat_last_error(); return false; }
+    uint32_t w = 0;
+    bool ok = plat_file_delete_on_close(h, true);
+    if (!ok) {
+        s->detail = plat_last_error();
+    } else if (!plat_file_opened_path(h, real, LONGP) || plat_path_ncmp(real, p->root, p->root_len)) {
+        ok = false;                         /* a folder changed after the check */
+        s->state = ARC_ITEM_REFUSED;
+        s->why = ARC_WHY_OUTSIDE;
+        s->detail = 0;
+    } else if (s->n && (!plat_file_write(h, s->data, s->n, &w) || w != s->n)) {
+        ok = false;
+        s->detail = plat_last_error();
+        stop_for_error(p->j, s->detail);
+    } else {
+        if (s->mtime) plat_file_set_times(h, 0, 0, s->mtime);   /* 0 keeps a time */
+        if (s->attrs && s->attrs != PLAT_ATTR_ARCHIVE) plat_file_set_attrs(h, s->attrs);   /* a new file has "archive" */
+        ok = plat_file_delete_on_close(h, false);
+        if (!ok) s->detail = plat_last_error();
+    }
+    plat_file_close(h);
+    if (ok) {
+        s->state = ARC_ITEM_DONE;
+        s->why = ARC_WHY_NONE;
+        s->detail = 0;
+    }
+    return ok;
+}
+
+/* Makes the file under its temporary name, checks that it is inside dest, and gives it its name through the same handle. */
+static void small_make(SmallPool *p, Small *s) {
+    wchar_t *temp = malloc(LONGP * sizeof *temp), *lt = malloc(LONGP * sizeof *lt), *lf = malloc(LONGP * sizeof *lf);
+    s->state = ARC_ITEM_FAILED;
+    s->why = ARC_WHY_WIN32;
+    s->detail = PLAT_ERR_NOT_ENOUGH_MEMORY;
+    if (temp && lt && lf) {
+        join(temp, LONGP, p->dest, s->trel);
+        long_path(lt, LONGP, temp);
+        long_path(lf, LONGP, s->final);
+        if (p->root && !s->replace) {
+            small_make_new(p, s, lf, temp);
+            goto end;
+        }
+        PlatFile *h = plat_file_open(lt, PLAT_OPEN_WRITE | PLAT_OPEN_DELETE | PLAT_CREATE_NEW | PLAT_NEW_HIDDEN);
+        uint32_t w = 0;
+        bool ok = false;
+        if (!h) {
+            s->detail = plat_last_error();
+        } else if (!arc_path_inside(p->dest, s->trel)) {   /* a folder changed after the check */
+            s->state = ARC_ITEM_REFUSED;
+            s->why = ARC_WHY_OUTSIDE;
+            s->detail = 0;
+        } else if (s->n && (!plat_file_write(h, s->data, s->n, &w) || w != s->n)) {
+            s->detail = plat_last_error();
+            stop_for_error(p->j, s->detail);
+        } else {
+            if (s->mtime) plat_file_set_times(h, 0, 0, s->mtime);   /* 0 keeps a time */
+            if (s->replace) plat_set_attrs(lf, PLAT_ATTR_NORMAL);
+            plat_file_set_attrs(h, s->attrs ? s->attrs : PLAT_ATTR_NORMAL);
+            if (s->mode) set_mode(lt, s->mode);
+            ok = plat_file_rename(h, lf, s->replace);
+            if (!ok) s->detail = plat_last_error();
+        }
+        if (h) plat_file_close(h);
+        if (ok) {
+            s->state = ARC_ITEM_DONE;
+            s->why = ARC_WHY_NONE;
+            s->detail = 0;
+        } else if (h) {
+            plat_set_attrs(lt, PLAT_ATTR_NORMAL);
+            plat_delete_file(lt);
+        }
+    }
+end:
+    free(temp);
+    free(lt);
+    free(lf);
+}
+
+typedef struct SmallArg { SmallPool *p; int slot; } SmallArg;
+
+static unsigned small_thread(void *arg) {
+    SmallArg a = *(SmallArg *)arg;
+    free(arg);
+    SmallPool *p = a.p;
+    plat_lock(&p->lock);
+    for (;;) {
+        Small *s = p->first;
+        if (!s) {
+            if (p->quit) break;
+            plat_cond_wait(&p->work, &p->lock, 1000);
+            continue;
+        }
+        p->first = s->next;
+        if (!p->first) p->last = NULL;
+        s->next = NULL;
+        p->busy[a.slot] = s;
+        plat_unlock(&p->lock);
+        bool dropped = p->j->stop != 0;     /* a job that stopped makes no more files, and reports nothing for them */
+        if (!dropped) small_make(p, s);
+        plat_lock(&p->lock);
+        p->busy[a.slot] = NULL;
+        p->waiting--;
+        p->bytes -= s->n;
+        if (dropped) {
+            small_free(s);
+        } else {
+            if (p->finished_last) p->finished_last->next = s;
+            else p->finished = s;
+            p->finished_last = s;
+        }
+        plat_cond_wake_all(&p->room);
+    }
+    plat_unlock(&p->lock);
+    return 0;
+}
+
+/* Reports the files that are ready. wait: first waits until no file is open. */
+static void small_report(Ex *x, bool wait) {
+    SmallPool *p = &x->pool;
+    if (!p->thread_count) return;
+    plat_lock(&p->lock);
+    while (wait && p->waiting) plat_cond_wait(&p->room, &p->lock, 1000);
+    Small *s = p->finished;
+    p->finished = p->finished_last = NULL;
+    plat_unlock(&p->lock);
+    while (s) {
+        Small *next = s->next;
+        report(x->j, s->index, s->path, s->state, s->why, s->detail);
+        if (s->state == ARC_ITEM_DONE && x->j->io->after_item) x->j->io->after_item(x->j->io->user, s->index);
+        small_free(s);
+        s = next;
+    }
+}
+
+/* Waits when a file that is not ready yet has this path, so the next look at the disk is correct. */
+static void small_settle(Ex *x, const wchar_t *path) {
+    SmallPool *p = &x->pool;
+    if (!p->thread_count) return;
+    size_t n = wcslen(path);
+    bool same = false;
+    plat_lock(&p->lock);
+    for (const Small *s = p->first; s && !same; s = s->next) same = s->final_len == n && !plat_path_ncmp(s->final, path, n);
+    for (int i = 0; i < p->thread_count && !same; i++)
+        same = p->busy[i] && p->busy[i]->final_len == n && !plat_path_ncmp(p->busy[i]->final, path, n);
+    plat_unlock(&p->lock);
+    if (same) small_report(x, true);
+}
+
+/* Adds the path to the set. False when it was there, or can have been. */
+static bool new_name(Ex *x, const wchar_t *path) {
+    uint64_t h = 14695981039346656037ull;
+    for (const wchar_t *p = path; *p; p++) h = (h ^ (uint64_t)towlower(*p)) * 1099511628211ull;
+    if (!h) h = 1;
+    if ((x->name_count + 1) * 2 > x->name_cap) {
+        uint32_t cap = x->name_cap ? x->name_cap * 2 : 1024;
+        uint64_t *v = calloc(cap, sizeof *v);
+        if (!v) return false;
+        for (uint32_t i = 0; i < x->name_cap; i++) {
+            if (!x->names[i]) continue;
+            uint32_t k = (uint32_t)(x->names[i] & (cap - 1));
+            while (v[k]) k = (k + 1) & (cap - 1);
+            v[k] = x->names[i];
+        }
+        free(x->names);
+        x->names = v;
+        x->name_cap = cap;
+    }
+    uint32_t k = (uint32_t)(h & (x->name_cap - 1));
+    while (x->names[k] && x->names[k] != h) k = (k + 1) & (x->name_cap - 1);
+    if (x->names[k]) return false;
+    x->names[k] = h;
+    x->name_count++;
+    return true;
+}
+
+static void small_give(Ex *x, Small *s) {
+    SmallPool *p = &x->pool;
+    plat_lock(&p->lock);
+    while (p->waiting >= SMALL_WAITING || (p->waiting && p->bytes + s->n > SMALL_BYTES)) plat_cond_wait(&p->room, &p->lock, 1000);
+    if (p->last) p->last->next = s;
+    else p->first = s;
+    p->last = s;
+    p->waiting++;
+    p->bytes += s->n;
+    int threads = p->thread_count, waiting = p->waiting;
+    plat_unlock(&p->lock);
+    plat_cond_wake(&p->work);
+    if (waiting > threads && threads < SMALL_THREADS) {      /* one more thread each time that all have work */
+        SmallArg *a = malloc(sizeof *a);
+        if (a) {
+            *a = (SmallArg){ p, threads };
+            p->threads[threads] = plat_thread_start(small_thread, a);
+            if (p->threads[threads]) p->thread_count++;
+            else free(a);
+        }
+    }
+    small_report(x, x->j->io->after_item != NULL);
+}
+
+static void small_begin(Ex *x) {
+    SmallPool *p = &x->pool;
+    p->j = x->j;
+    p->dest = x->dest;
+    plat_lock_init(&p->lock);
+    plat_cond_init(&p->work);
+    plat_cond_init(&p->room);
+    if (!links_on) {                        /* other systems don't remove a file of a process that ended */
+        wchar_t *real = malloc((LONGP + 1) * sizeof *real), ld[LONGP];
+        long_path(ld, LONGP, x->dest);
+        PlatFile *d = real ? plat_file_open(ld, PLAT_OPEN_ATTRS | PLAT_SHARE_ALL | PLAT_OPEN_DIR) : NULL;
+        if (d && plat_file_opened_path(d, real, LONGP) && real[0]) {
+            size_t n = wcslen(real);
+            if (real[n - 1] != PLAT_SEP) { real[n++] = PLAT_SEP; real[n] = 0; }
+            p->root = real;
+            p->root_len = n;
+            real = NULL;
+        }
+        if (d) plat_file_close(d);
+        free(real);
+    }
+    SmallArg *a = malloc(sizeof *a);
+    if (!a) return;                         /* without a thread, all files go the way of the large ones */
+    *a = (SmallArg){ p, 0 };
+    p->threads[0] = plat_thread_start(small_thread, a);
+    if (p->threads[0]) p->thread_count = 1;
+    else free(a);
+}
+
+static void small_end(Ex *x) {
+    SmallPool *p = &x->pool;
+    small_report(x, true);
+    plat_lock(&p->lock);
+    p->quit = true;
+    plat_unlock(&p->lock);
+    plat_cond_wake_all(&p->work);
+    for (int i = 0; i < p->thread_count; i++) { plat_thread_join(p->threads[i], PLAT_FOREVER); plat_thread_free(p->threads[i]); }
+    p->thread_count = 0;
+    free(p->root);
+    p->root = NULL;
+    free(x->names);
+    x->names = NULL;
+    small_free(x->small);
+    x->small = NULL;
+}
+
+/* The file is larger than the archive said: from here it goes to the disk as a large one. */
+static bool small_to_disk(Ex *x) {
+    Small *s = x->small;
+    wchar_t lt[LONGP];
+    long_path(lt, LONGP, x->temp);
+    x->small = NULL;
+    x->h = plat_file_open(lt, PLAT_OPEN_WRITE | PLAT_CREATE_NEW | PLAT_NEW_HIDDEN);
+    uint32_t w = 0;
+    bool ok = x->h && arc_path_inside(x->dest, s->trel) && (!s->n || (plat_file_write(x->h, s->data, s->n, &w) && w == s->n));
+    if (!ok) stop_for_error(x->j, plat_last_error());
+    small_free(s);
+    return ok;
+}
+
 static bool ex_write(void *u, const void *data, uint32_t size) {
     Ex *x = u;
     Job *j = x->j;
     if (job_cancelled(j)) return false;
     if (x->limit && x->used + size > x->limit) { job_stop(j, STOP_LIMIT, 0); return false; }
     uint32_t w = 0;
-    if (!plat_file_write(x->h, data, size, &w) || w != size) {
-        uint32_t e = plat_last_error();
-        job_stop(j, e == PLAT_ERR_DISK_FULL || e == PLAT_ERR_HANDLE_DISK_FULL ? STOP_DISK_FULL : STOP_IO, e);
+    Small *s = x->small;
+    if (s && size > SMALL_MAX - s->n) {
+        if (!small_to_disk(x)) return false;
+        s = NULL;
+    }
+    if (s) {
+        if (size > s->cap - s->n) {
+            uint32_t cap = s->n + size > s->cap * 2 ? s->n + size : s->cap * 2;
+            uint8_t *d = realloc(s->data, cap);
+            if (!d) { job_stop(j, STOP_IO, PLAT_ERR_NOT_ENOUGH_MEMORY); return false; }
+            s->data = d;
+            s->cap = cap;
+        }
+        memcpy(s->data + s->n, data, size);
+        s->n += w = size;
+    } else if (!plat_file_write(x->h, data, size, &w) || w != size) {
+        stop_for_error(j, plat_last_error());
         return false;
     }
     x->used += w;
@@ -921,7 +1260,13 @@ static bool ex_write(void *u, const void *data, uint32_t size) {
 /* Makes the folders of rel (all of it when whole) under dest, and checks each one stays inside dest. */
 static bool make_folders(Ex *x, const wchar_t *rel, bool whole, ArcWhy *why, uint32_t *detail) {
     wchar_t part[LONGP];
-    size_t n = wcslen(rel);
+    size_t n = wcslen(rel), above = whole ? n : 0;
+    bool made = false;
+    if (!whole) {
+        const wchar_t *cut = wcsrchr(rel, PLAT_SEP);
+        above = cut ? (size_t)(cut - rel) : 0;
+        if (!above || (wcslen(x->parent) == above && !wcsncmp(x->parent, rel, above))) return true;
+    }
     for (size_t i = 0; i <= n; i++) {
         if (rel[i] != PLAT_SEP && rel[i] != 0) continue;
         if (rel[i] == 0 && !whole) break;
@@ -929,9 +1274,12 @@ static bool make_folders(Ex *x, const wchar_t *rel, bool whole, ArcWhy *why, uin
         wchar_t path[LONGP], lp[LONGP];
         join(path, LONGP, x->dest, part);
         long_path(lp, LONGP, path);
+        small_settle(x, path);
         uint32_t a = plat_attrs(lp);
+        made = false;
         if (a == PLAT_ATTR_INVALID) {
-            if (!plat_make_dir(lp) && plat_last_error() != PLAT_ERR_ALREADY_EXISTS) {
+            made = plat_make_dir(lp);
+            if (!made && plat_last_error() != PLAT_ERR_ALREADY_EXISTS) {
                 *why = ARC_WHY_WIN32;
                 *detail = plat_last_error();
                 return false;
@@ -943,6 +1291,7 @@ static bool make_folders(Ex *x, const wchar_t *rel, bool whole, ArcWhy *why, uin
         }
         if (!arc_path_inside(x->dest, part)) { *why = ARC_WHY_OUTSIDE; *detail = 0; return false; }
     }
+    if (above) { wmemcpy(x->parent, rel, above); x->parent[above] = 0; x->parent_new = made; }
     return true;
 }
 
@@ -1146,10 +1495,15 @@ static bool ex_begin(void *u, uint32_t index, bool test, Arc7Out *out) {
     }
     join(x->final, LONGP, x->dest, x->rel);
     x->replace = x->keep_both = false;
-    PlatStat old;
+    PlatStat old = { 0 };
     wchar_t lf[LONGP];
     long_path(lf, LONGP, x->final);
-    bool exists_now = plat_stat(lf, &old);
+    /* A new file in a folder that this job made: nothing else can have its name, and the pool never replaces a file by accident. */
+    const wchar_t *cut = wcsrchr(x->rel, PLAT_SEP);
+    size_t above = cut ? (size_t)(cut - x->rel) : 0;
+    bool fresh = new_name(x, x->final) && above && x->parent_new && wcslen(x->parent) == above && !wcsncmp(x->parent, x->rel, above);
+    if (!fresh) small_settle(x, x->final);
+    bool exists_now = !fresh && plat_stat(lf, &old);
     if (!exists_now && x->rule == ARC_RULE_FRESHEN) {
         report(j, index, p, ARC_ITEM_SKIPPED, ARC_WHY_NONE, 0);
         arc7_item_free(&it);
@@ -1182,19 +1536,40 @@ static bool ex_begin(void *u, uint32_t index, bool test, Arc7Out *out) {
         }
         x->replace = rule == ARC_RULE_REPLACE;
         x->keep_both = rule == ARC_RULE_KEEP_BOTH;
+        if (x->keep_both) small_report(x, true);   /* the search for a free name must see all files */
     }
     /* the temporary file, in the final folder */
     wchar_t trel[LONGP], lt[LONGP];
     swprintf(trel, LONGP, L"%ls.conq-%08x-%u.part", x->rel, j->tag, index);
     join(x->temp, LONGP, x->dest, trel);
     long_path(lt, LONGP, x->temp);
-    x->h = plat_file_open(lt, PLAT_OPEN_WRITE | PLAT_CREATE_NEW | PLAT_NEW_HIDDEN);
-    if (!x->h) {
+    if (x->pool.thread_count && it.size <= SMALL_MAX && !x->keep_both && !j->r->keep_broken) {
+        Small *s = x->small = calloc(1, sizeof *s);
+        if (s) {
+            s->index = index;
+            s->path = wdup(p);
+            s->trel = wdup(trel);
+            s->final = wdup(x->final);
+            s->final_len = wcslen(x->final);
+            s->cap = it.size ? (uint32_t)it.size : 1;
+            s->data = malloc(s->cap);
+            s->replace = x->replace;
+        }
+        if (!s || !s->path || !s->trel || !s->final || !s->data) {
+            small_free(s);
+            x->small = NULL;
+            job_stop(j, STOP_IO, PLAT_ERR_NOT_ENOUGH_MEMORY);
+            arc7_item_free(&it);
+            return false;
+        }
+    }
+    if (!x->small) x->h = plat_file_open(lt, PLAT_OPEN_WRITE | PLAT_CREATE_NEW | PLAT_NEW_HIDDEN);
+    if (!x->small && !x->h) {
         report(j, index, p, ARC_ITEM_FAILED, ARC_WHY_WIN32, plat_last_error());
         arc7_item_free(&it);
         return false;
     }
-    if (!arc_path_inside(x->dest, trel)) {   /* a folder changed after the check */
+    if (x->h && !arc_path_inside(x->dest, trel)) {   /* a folder changed after the check */
         plat_file_close(x->h);
         x->h = NULL;
         plat_delete_file(lt);
@@ -1237,8 +1612,24 @@ static void ex_end(void *u, uint32_t index, int result) {
         arc7_item_free(&it);
         return;
     }
+    /* the attributes of the archive that a file gets */
+    uint32_t attrs = !x->has_attrib ? 0 : x->attrib &
+        ((links_on && x->mode ? 0 : PLAT_ATTR_READONLY) | PLAT_ATTR_HIDDEN | PLAT_ATTR_SYSTEM | PLAT_ATTR_ARCHIVE);
+    if (x->small && result == ARC7_RES_OK && !j->stop) {
+        Small *s = x->small;
+        x->small = NULL;
+        s->mtime = x->has_mtime ? x->mtime : 0;
+        s->attrs = attrs;
+        s->mode = links_on ? x->mode : 0;
+        arc7_item_free(&it);
+        small_give(x, s);
+        return;
+    }
     wchar_t lt[LONGP], lf[LONGP];
     long_path(lt, LONGP, x->temp);
+    bool on_disk = x->h != NULL;
+    small_free(x->small);
+    x->small = NULL;
     if (x->has_mtime && result == ARC7_RES_OK) plat_file_set_times(x->h, 0, 0, x->mtime);   /* 0 keeps a time */
     plat_file_close(x->h);
     x->h = NULL;
@@ -1249,8 +1640,8 @@ static void ex_end(void *u, uint32_t index, int result) {
             long_path(lf, LONGP, x->final);
             if (x->replace) plat_set_attrs(lf, PLAT_ATTR_NORMAL);
             plat_set_attrs(lt, PLAT_ATTR_NORMAL);
-            plat_move(lt, lf, PLAT_MOVE_WRITE_THROUGH | (x->replace ? PLAT_MOVE_REPLACE : 0));
-        } else {
+            plat_move(lt, lf, x->replace ? PLAT_MOVE_REPLACE : 0);
+        } else if (on_disk) {
             plat_delete_file(lt);
         }
         if (result == ARC7_RES_WRONG_PASSWORD ||
@@ -1269,7 +1660,7 @@ static void ex_end(void *u, uint32_t index, int result) {
     }
     long_path(lf, LONGP, x->final);
     if (x->replace) plat_set_attrs(lf, PLAT_ATTR_NORMAL);
-    uint32_t flags = PLAT_MOVE_WRITE_THROUGH | (x->replace ? PLAT_MOVE_REPLACE : 0);
+    uint32_t flags = x->replace ? PLAT_MOVE_REPLACE : 0;   /* no write-through: the data of the file has none either */
     plat_set_attrs(lt, PLAT_ATTR_NORMAL);
     if (links_on && x->mode) set_mode(lt, x->mode);
     if (!plat_move(lt, lf, flags)) {
@@ -1277,10 +1668,7 @@ static void ex_end(void *u, uint32_t index, int result) {
         plat_delete_file(lt);
         report(j, index, p, ARC_ITEM_FAILED, ARC_WHY_WIN32, e);
     } else {
-        if (x->has_attrib) {
-            uint32_t a = x->attrib & ((links_on && x->mode ? 0 : PLAT_ATTR_READONLY) | PLAT_ATTR_HIDDEN | PLAT_ATTR_SYSTEM | PLAT_ATTR_ARCHIVE);
-            if (a) plat_set_attrs(lf, a);
-        }
+        if (attrs) plat_set_attrs(lf, attrs);
         report(j, index, p, ARC_ITEM_DONE, ARC_WHY_NONE, 0);
         if (j->io->after_item) j->io->after_item(j->io->user, index);
     }
@@ -1346,8 +1734,10 @@ static ArcStatus op_extract(Job *j, Opened *o) {
     cb.begin = ex_begin;
     cb.end = ex_end;
     j->phase = ARC_PHASE_READ;
+    small_begin(x);
     int hr = arc7_extract(o->arc, idx, idx ? r->index_count : 0, false, &cb);
-    if (x->active && !x->capture) {   /* stopped inside an item */
+    small_end(x);
+    if (x->active && !x->capture && x->h) {   /* stopped inside an item */
         plat_file_close(x->h);
         wchar_t lt[LONGP];
         long_path(lt, LONGP, x->temp);

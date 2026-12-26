@@ -304,6 +304,16 @@ static bool still_there(PlatFile *f) {
     return f->path && fstat(f->fd, &a) == 0 && lstat(f->path, &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
 }
 
+bool plat_file_set_attrs(PlatFile *f, uint32_t attrs) {
+    struct stat st;
+    if (!f || fstat(f->fd, &st)) return px_errno(), false;
+    mode_t m = st.st_mode & 07777, now = m;
+    if (attrs & PLAT_ATTR_READONLY) m &= (mode_t)~0222;      /* as plat_set_attrs */
+    else if (!(m & 0222)) m |= 0200;
+    if (m != now && fchmod(f->fd, m)) return px_errno(), false;
+    return true;
+}
+
 bool plat_file_rename(PlatFile *f, const PlatChar *new_path, bool replace) {
     PxPath to;
     if (!f || !still_there(f)) return px_fail(PLAT_ERR_FILE_NOT_FOUND);
@@ -331,6 +341,8 @@ bool plat_file_delete_on_close(PlatFile *f, bool del) {
     f->delete_on_close = del;
     return true;
 }
+
+bool plat_file_opened_path(PlatFile *f, PlatChar *out, int cap) { return plat_file_final_path(f, out, cap); }
 
 bool plat_file_final_path(PlatFile *f, PlatChar *out, int cap) {
     char buf[PATH_MAX];
