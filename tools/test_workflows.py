@@ -1,0 +1,300 @@
+"""Usual tasks from start to end in the real app, and failures in the middle of them (docs/notes/release-test-0.2.0.md, parts 4 and 5).
+
+    python tools/test_workflows.py <Conqueror.exe> [case ...] [--keep] [--other <folder on a different drive>]
+
+The app runs on its own hidden desktop with played keys, its own state folder and files that this script makes, as in
+test_stale_list.py. The script then compares the files on the disk. It does not use the clipboard, because all desktops share it.
+The case "delete" puts one file of the test into the Recycle Bin and takes it back with Undo.
+"""
+import ctypes, hashlib, os, random, shutil, sqlite3, subprocess, sys, tempfile, threading, time
+from concurrent.futures import ThreadPoolExecutor
+
+import test_stale_list as h
+
+EXE = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else ''
+DESK = f'cq-work-{os.getpid()}'
+CASES = {}
+
+
+def case(f):
+    CASES[f.__name__] = f
+    return f
+
+
+def write(path, data=b'x'):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'wb') as f:
+        f.write(data)
+
+
+def hashes(root):
+    out = {}
+    for folder, _, names in os.walk(root):
+        for n in names:
+            p = os.path.join(folder, n)
+            with open(p, 'rb') as f:
+                out[os.path.relpath(p, root)] = hashlib.sha256(f.read()).hexdigest()
+    return out
+
+
+class Box:
+    """One case: a folder "files", a state folder, and runs of the app."""
+    def __init__(self, root, name):
+        self.root = os.path.join(root, name)
+        self.files, self.state = os.path.join(self.root, 'files'), os.path.join(self.root, 'state')
+        os.makedirs(self.files), os.makedirs(self.state)
+        self.runs = 0
+
+    def path(self, *p):
+        return os.path.join(self.files, *p)
+
+    def env(self, events, frames, look):
+        self.runs += 1
+        self.shot = os.path.join(self.root, f'run{self.runs}.bmp')
+        return {'CONQUEROR_STATE_DIR': self.state, 'CONQUEROR_NET_SHEET': 'none', 'CONQUEROR_PROFILE_PANEL': 'none', 'CONQUEROR_NO_SPARE': '1',
+                'CONQUEROR_APPEARANCE': look, '_NO_DEBUG_HEAP': '1', 'BARE_EVENTS': '; '.join(events), 'BARE_CAPTURE': self.shot,
+                'BARE_CAPTURE_FRAMES': str(frames)}
+
+    def app(self, events, frames=1200, look='normal light', folder=None, exe=None):
+        args = [folder or self.files] if folder != '' else []
+        code, crash = h.run(exe or EXE, args, self.env(events, frames, look), DESK, 120)
+        assert code == 0, 'the app did not stop' if code is None else f'exit 0x{code:08X}' + (f' at +0x{crash:X}' if crash else '')
+
+    def killed(self, events, when, look='normal light'):
+        """Starts the app and ends its process when when() is true. False: it was too late."""
+        env = self.env(events, 100000, look)
+        block = ''.join(f'{k}={v}\0' for k, v in sorted({**os.environ, **env}.items())) + '\0'
+        si, pi = h.STARTUPINFO(cb=ctypes.sizeof(h.STARTUPINFO), desktop=DESK), h.PROCESS_INFORMATION()
+        if not h.k32.CreateProcessW(None, ctypes.create_unicode_buffer(f'"{EXE}" "{self.files}"'), None, None, False, 0x400,
+                                    ctypes.create_unicode_buffer(block), None, ctypes.byref(si), ctypes.byref(pi)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        end, hit = time.monotonic() + 60, False
+        while time.monotonic() < end and not hit:
+            hit = when()
+            time.sleep(0.002)
+        h.k32.TerminateProcess(pi.process, 9)
+        h.k32.WaitForSingleObject(pi.process, 5000)
+        h.k32.CloseHandle(pi.thread), h.k32.CloseHandle(pi.process)
+        return hit
+
+
+def typed(frame, text):
+    return h.typed(frame, text.replace(';', '\\;'))
+
+
+@case
+def names(b):
+    """New folder: a good name, then names that Windows does not permit."""
+    for name, made in (('Plans', True), ('Plans é 漢', True), ('CON', False), ('a:b', False), ('ends with a dot.', False), ('..', False), ('q?', False)):
+        before = set(os.listdir(b.files))
+        b.app([*typed(300, ':new folder'), f'460:key:ctrl+a', f'480:text:{name}', '520:key:enter', '640:key:esc', '680:key:esc'], 800)
+        new = set(os.listdir(b.files)) - before
+        assert new == ({name} if made else set()), f'"{name}" made {new}'
+
+
+@case
+def rename_undo(b):
+    write(b.path('one.txt'), b'one')
+    b.app(['300:key:home', '320:key:f2', '380:key:ctrl+a', '400:text:two.txt', '440:key:enter'], 700)
+    assert os.listdir(b.files) == ['two.txt'], os.listdir(b.files)
+    b.app(['300:key:home', '320:key:f2', '380:key:ctrl+a', '400:text:three.txt', '440:key:enter', *typed(620, ':undo')], 1000)
+    assert os.listdir(b.files) == ['two.txt'], os.listdir(b.files)
+
+
+@case
+def no_enter(b):
+    """A command that nobody confirmed does nothing."""
+    write(b.path('stay.txt'))
+    b.app(['300:key:ctrl+l', '320:text::delete permanent stay.txt', '400:key:tab', '430:key:down', '460:key:up', '500:key:esc'], 700)
+    b.app(typed(300, ':delete permanent stay.txt') + ['480:key:esc'], 700)   # the question, then No
+    assert os.listdir(b.files) == ['stay.txt']
+
+
+@case
+def delete(b):
+    write(b.path('back.txt'), b'back')
+    write(b.path('gone.txt'), b'gone')
+    b.app(typed(300, ':delete permanent gone.txt') + ['520:key:enter'], 700)
+    assert len(os.listdir(b.files)) == 2, 'Enter alone deleted a file permanently'
+    x, y = 789, 431   # Delete permanently: only a click does it
+    b.app(typed(300, ':delete permanent gone.txt') + [f'520:move:{x}:{y}', f'530:down:{x}:{y}', f'534:up:{x}:{y}'], 900)
+    assert os.listdir(b.files) == ['back.txt'], f'permanent: {os.listdir(b.files)}'
+    b.app(typed(300, ':delete back.txt') + ['520:key:enter'] + typed(1000, ':undo'), 1700)
+    assert os.listdir(b.files) == ['back.txt'], f'undo: {os.listdir(b.files)}'
+
+
+def tree(root, files, seed, largest=200_000):
+    r = random.Random(seed)
+    for i in range(files):
+        write(os.path.join(root, f'part {i % 23}', f'file {i} é.bin'), r.randbytes(r.choice([0, 7, 4096, r.randrange(largest)])))
+
+
+@case
+def copy(b):
+    tree(b.path('from'), 1500, 1)
+    os.mkdir(b.path('to'))
+    want = hashes(b.path('from'))
+    b.app(typed(300, ':copy to from'), 3000)
+    assert hashes(b.path('to', 'from')) == want, 'the copy is different'
+    assert hashes(b.path('from')) == want, 'the source is different'
+
+
+@case
+def conflict(b):
+    """A copy onto a name that is there: Esc changes nothing."""
+    write(b.path('a.txt'), b'new')
+    write(b.path('to', 'a.txt'), b'old and longer')
+    b.app(typed(300, ':copy to a.txt') + ['700:key:esc'], 1000)
+    assert hashes(b.path('to')) == {'a.txt': hashlib.sha256(b'old and longer').hexdigest()}
+
+
+@case
+def move_killed(b):
+    """The app ends in the middle of a move to a different drive. Each file is complete in one of the two places."""
+    if not OTHER:
+        return 'skipped: no --other'
+    for i in range(6):
+        src, dst = b.path(f'from{i}'), os.path.join(OTHER, f'{DESK}-{i}')
+        tree(src, 1200, i, 400_000)
+        os.makedirs(dst)
+        try:
+            want, n = hashes(src), 5 + i * 150
+            hit = b.killed(typed(300, f':move "{dst}" from{i}'), lambda: sum(len(x[2]) for x in os.walk(dst)) >= n)
+            here, there = hashes(src), hashes(os.path.join(dst, f'from{i}'))
+            for name, digest in want.items():
+                assert here.get(name) == digest or there.get(name) == digest, f'round {i}: {name} is not complete in either place'
+            bad = [x for x in there if there[x] != want.get(x)]
+            print(f'       round {i}: {"ended in the middle" if hit and here else "too late"}, {len(here)} here, {len(there)} there, {len(bad)} partial')
+        finally:
+            shutil.rmtree(dst, ignore_errors=True)
+    b.app([], 500)
+
+
+@case
+def copy_killed(b):
+    """After the app ends in a copy, no file with a final name has wrong bytes."""
+    tree(b.path('from'), 1200, 3, 400_000)
+    want = hashes(b.path('from'))
+    for i in range(5):
+        os.mkdir(b.path(f'to{i}'))
+        n = 3 + i * 200
+        b.killed(typed(300, f':copy to{i} from'), lambda: sum(len(x[2]) for x in os.walk(b.path(f'to{i}'))) >= n)
+        there = hashes(b.path(f'to{i}', 'from'))
+        bad = [x for x in there if want.get(x) not in (None, there[x])]
+        print(f'       round {i}: {len(there)} files, {len(bad)} partial {bad[:3]}')
+        assert hashes(b.path('from')) == want, 'the source is different'
+    b.app([], 500)
+
+
+@case
+def session(b):
+    """Tabs, a layout and the sort come back after a new start."""
+    for n in ('red', 'green', 'blue'):
+        write(b.path(n, n + '.txt'))
+    b.app(typed(300, f':tab new "{b.path("red")}" "{b.path("green")}"') + typed(600, ':view list'), 1000)
+    b.app([], 700, folder='')
+    db = sqlite3.connect(f'file:{b.state}/state.db?mode=ro', uri=True)
+    text = ' '.join(str(r) for (t,) in db.execute("select name from sqlite_master where type='table'").fetchall() for r in db.execute(f'select * from "{t}"'))
+    db.close()
+    assert 'red' in text and 'green' in text, 'a tab is not in the saved state'
+
+
+@case
+def damaged_state(b):
+    """A state file with damage: the app starts, and the old bytes stay somewhere."""
+    write(b.path('a.txt'))
+    b.app([], 500)
+    good = open(os.path.join(b.state, 'state.db'), 'rb').read()
+    kinds = {'half': good[:len(good) // 2], 'empty': b'', 'random': random.Random(1).randbytes(len(good)), 'middle': good[:8192] + bytes(8192) + good[16384:]}
+    for kind, data in kinds.items():
+        shutil.rmtree(b.state)
+        os.mkdir(b.state)
+        write(os.path.join(b.state, 'state.db'), data)
+        b.app([], 500)
+        kept = any(os.path.getsize(p) == len(data) and open(p, 'rb').read() == data
+                   for p in (os.path.join(b.state, n) for n in os.listdir(b.state)) if os.path.isfile(p))
+        print(f'       {kind}: started, files: {sorted(os.listdir(b.state))[:9]}{"" if kept or not data else ", OLD BYTES NOT KEPT"}')
+
+
+@case
+def helpers_away(b):
+    """Without one of its helper programs, the app starts, does other work and stops correctly."""
+    write(b.path('a.txt'))
+    own = os.path.join(b.root, 'program')
+    shutil.copytree(os.path.dirname(EXE), own, ignore=shutil.ignore_patterns('test_*', 'bench_*', '*.pdb', '*.lib', '*.exp', 'picker-test-*'))
+    exe = os.path.join(own, 'Conqueror.exe')
+    gone = [n for n in os.listdir(own) if n.lower().endswith(('.exe', '.dll')) and n != 'Conqueror.exe']
+    for n in gone:
+        os.rename(os.path.join(own, n), os.path.join(own, n + '.away'))
+        try:
+            b.app(typed(250, ':refresh'), 450, exe=exe)
+        except (AssertionError, OSError) as e:
+            raise AssertionError(f'without {n}: {e}')
+        finally:
+            os.rename(os.path.join(own, n + '.away'), os.path.join(own, n))
+    print(f'       {len(gone)} programs, one at a time')
+
+
+@case
+def places(b):
+    """Each kind of address: the app stays, with a folder without files, a missing one and one without permission."""
+    os.mkdir(b.path('empty'))
+    ev = []
+    for i, a in enumerate(('%TEMP%', 'C:/Windows', f'"{b.path("empty")}"', b.path('not there'), r'C:\System Volume Information', ':go back', ':go up', ':go pc', ':go home')):
+        ev += typed(300 + i * 160, a) + ([f'{390 + i * 160}:key:esc'] if i in (3, 4) else [])
+    for look in ('normal light', 'liquid dark', 'nexus'):
+        b.app(ev, 1900, look)
+
+
+SCREENS = ('settings', 'about', 'storage', 'disks', 'games', 'library', 'seeds', 'download', 'rules show', 'plugin show', 'workspace show', 'whoami', 'coder', 'clean',
+           'rules log', 'profile', 'help', 'diskmap', 'duplicates', 'hash "part 0/file 0 é.bin"')
+
+
+@case
+def screens(b):
+    """Each large screen opens and closes in each look. The captures stay with --keep."""
+    tree(b.files, 40, 9)
+    def one(job):
+        look, s = job
+        c = Box(b.root, f'{look.split()[0]}-{s.split(chr(34))[0].strip()}')
+        shutil.rmtree(c.files)
+        c.files = b.files
+        c.app(typed(250, ':' + s + (f' "{b.files}"' if s == 'clean' else '')), 900, look)
+        return None
+    with ThreadPoolExecutor(4) as pool:
+        for job, f in [(j, pool.submit(one, j)) for j in ((l, s) for l in ('normal light', 'liquid dark', 'nexus') for s in SCREENS)]:
+            try:
+                f.result()
+            except AssertionError as e:
+                raise AssertionError(f'{job}: {e}')
+
+
+def main():
+    global OTHER
+    sys.stdout.reconfigure(encoding='utf-8')
+    args = sys.argv[2:]
+    keep = '--keep' in args
+    OTHER = args[args.index('--other') + 1] if '--other' in args else ''
+    chosen = [a for a in args if a in CASES] or list(CASES)
+    root = tempfile.mkdtemp(prefix='cq-work-')
+    if not h.u32.CreateDesktopW(DESK, None, None, 0, 0x10000000, None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    h.k32.SetErrorMode(0x0001 | 0x0002)
+    bad = 0
+    for name in chosen:
+        t = time.monotonic()
+        try:
+            note = CASES[name](Box(root, name))
+            print(f'{"skip" if note else "ok  "} {name} ({time.monotonic() - t:.0f} s){" " + note if note else ""}', flush=True)
+        except (AssertionError, OSError) as e:
+            bad += 1
+            print(f'FAIL {name}: {e}', flush=True)
+    if keep:
+        print('kept:', root)
+    else:
+        shutil.rmtree(root, ignore_errors=True)
+    return 1 if bad else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

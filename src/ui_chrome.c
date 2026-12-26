@@ -756,8 +756,11 @@ void ui_address_popup(void) {
     char where[ADDR_MAX * 3];
     if (address_workdir()) u8_from_w(where, sizeof where, address_workdir(), -1);
     else snprintf(where, sizeof where, "no working folder");
+    /* The address box of Nexus is short: the list gets the width that its text needs, inside the window. */
+    float room = bare_window_size().x - addr_rect.x - 12, wide = addr_rect.w < 460 ? 460 : addr_rect.w;
+    if (wide > room) wide = room > addr_rect.w ? room : addr_rect.w;
     bare_column(.id = BARE_ID("addr_popup"), .position = BARE_ABSOLUTE, .x = addr_rect.x,
-                .y = addr_rect.y + addr_rect.h + 6, .width = addr_rect.w, .padding = 6, .gap = 2,
+                .y = addr_rect.y + addr_rect.h + 6, .width = wide, .padding = 6, .gap = 2,
                 .radius = L.liquid ? 18.0f : 6.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
                 .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,
                 .shadow = L.float_shadow, .animate = L.ui) {

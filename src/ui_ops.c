@@ -831,8 +831,49 @@ static void sheet_title(uint32_t glyph, const char *text, BareColor c) {
     }
 }
 
+/* A line breaks only at a space or a hyphen. A longer word than a line (a file name) keeps its start and its end. */
 static void body(const char *text, BareColor c) {
-    bare_text(text, .font = app.font, .size = L.font, .color = c, .shadow = L.text_shadow);
+    enum { START = 30, END = 14 };   /* characters */
+    char out[ADDR_MAX * 3 + 80];
+    int n = 0;
+    for (const char *p = text; *p && n < (int)sizeof out - 8;) {
+        int bytes = 0, chars = 0, head = 0;
+        for (; p[bytes] && p[bytes] != ' ' && (!bytes || p[bytes - 1] != '-'); bytes++) {
+            if ((p[bytes] & 0xC0) == 0x80) continue;
+            if (chars++ == START) head = bytes;
+        }
+        if (!bytes) { out[n++] = *p++; continue; }
+        int tail = bytes;
+        if (chars > START + END + 1)
+            for (int k = 0; k < END; k++) do tail--; while ((p[tail] & 0xC0) == 0x80);
+        else tail = head = 0;
+        if (n + head + 3 + bytes - tail >= (int)sizeof out) break;
+        memcpy(out + n, p, (size_t)head);
+        n += head;
+        if (tail) { memcpy(out + n, "\xE2\x80\xA6", 3); n += 3; }
+        memcpy(out + n, p + tail, (size_t)(bytes - tail));
+        n += bytes - tail;
+        p += bytes;
+    }
+    out[n] = 0;
+    bare_text(out, .font = app.font, .size = L.font, .color = c, .shadow = L.text_shadow);
+}
+
+/* S.dir for a sentence. A line breaks only at a space or a hyphen, so a long path would leave the sheet: it keeps its
+ * start and its last two folders. */
+static void where_text(char *out, int cap) {
+    enum { FITS = 50 };
+    u8_from_w(out, cap, S.dir, -1);
+    int n = (int)strlen(out), cut = n, parts = 0;
+    if (n <= FITS) return;
+    while (cut > 0 && parts < 2)
+        if (plat_is_sep((unsigned char)out[--cut])) parts++;
+    int head = 0;
+    while (head < cut && !plat_is_sep((unsigned char)out[head])) head++;
+    head++;
+    if (parts < 2 || cut < head + 3) return;
+    memcpy(out + head, "\xE2\x80\xA6", 3);
+    memmove(out + head + 3, out + cut, (size_t)(n - cut) + 1);
 }
 
 static void name_sheet(void) {
@@ -844,19 +885,19 @@ static void name_sheet(void) {
                                                                       : "Move %d items into a new folder. Enter the parent folder.",
                                             S.count);
         else {
-            u8_from_w(where, sizeof where, S.dir, -1);
+            where_text(where, sizeof where);
             if (S.count == 1) snprintf(line, sizeof line, "Move 1 item into a new folder in %s.", where);
             else snprintf(line, sizeof line, "Move %d items into a new folder in %s.", S.count, where);
         }
     } else if (S.kind == SHEET_TEXT || S.kind == SHEET_PNG) {
         sheet_title(IC_DOC, S.blank ? "New text document" : S.kind == SHEET_TEXT ? "Paste as text file" : "Paste screenshot",
                     L.accent);
-        u8_from_w(where, sizeof where, S.dir, -1);
+        where_text(where, sizeof where);
         snprintf(line, sizeof line, S.blank ? "Enter a name. It goes in %s." : S.kind == SHEET_TEXT ? "Save the clipboard text in %s."
                                                                             : "Save the screenshot in %s.", where);
     } else if (S.kind == SHEET_NEW) {
         sheet_title(IC_FOLDER, "New folder", L.accent);
-        u8_from_w(where, sizeof where, S.dir, -1);
+        where_text(where, sizeof where);
         snprintf(line, sizeof line, "Enter a name. It goes in %s.", where);
     } else {
         sheet_title(IC_RENAME, "Rename", L.accent);
