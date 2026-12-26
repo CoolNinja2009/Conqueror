@@ -80,7 +80,7 @@ jobs:
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCONQUEROR_CARGO_DIR="$PWD/cargo-target"
       - name: Build
         working-directory: Conqueror
-        run: ninja -C build
+        run: ninja -k 0 -C build   # all errors in one run
       - name: Test
         working-directory: Conqueror
         env:

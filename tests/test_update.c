@@ -1,23 +1,24 @@
 /* The rules of the updates: versions, the answer of the releases service, the list of checksums, and the check of a file. */
 #include "test.h"
 #include "update.h"
+#include "util.h"
 
 #define ROOT "https://github.com/a/b/"
 #define FILES ROOT "releases/download/"
 
-static int read(const char *json, const char *current, UpdateRelease *r) { return update_read(json, strlen(json), current, ROOT, r); }
+static int release_of(const char *json, const char *current, UpdateRelease *r) { return update_read(json, strlen(json), current, ROOT, r); }
 
 static void versions(void) {
     static const char *const up[] = { "1.0.0-alpha", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.10", "1.0.0-rc", "1.0.0", "1.0.1", "1.0.10", "1.2.0", "2.0.0" };
-    for (int i = 0; i < (int)ARRAYSIZE(up); i++)
-        for (int j = 0; j < (int)ARRAYSIZE(up); j++) {
+    for (int i = 0; i < countof(up); i++)
+        for (int j = 0; j < countof(up); j++) {
             int c = update_version_cmp(up[i], up[j]);
             CHECK((i < j && c < 0) || (i > j && c > 0) || (i == j && c == 0));
         }
     CHECK(update_version_cmp("v1.0.1", "1.0.1") == 0);
     CHECK(update_version_cmp("latest", "0.0.1") < 0);
     static const char *const bad[] = { "", "1", "1.0", "1.0.", "1.0.0.0", "1.0.0-", "1.0.0-gamma", "1.0.0-beta.", "1.0.0-beta.x", "1.0.0 ", "-1.0.0", "9999999999.0.0" };
-    for (int i = 0; i < (int)ARRAYSIZE(bad); i++) CHECK(!update_version_ok(bad[i]));
+    for (int i = 0; i < countof(bad); i++) CHECK(!update_version_ok(bad[i]));
     CHECK(!update_version_ok(NULL));
 }
 
@@ -29,22 +30,22 @@ static void releases(void) {
     UpdateRelease r;
     /* the order of the list does not matter, and a draft does not count */
     const char *list = "[" REL("1.0.1", "false", "false", FILES) "," REL("1.2.0", "false", "false", FILES) "," REL("1.3.0", "false", "true", FILES) "," REL("1.4.0-beta", "true", "false", FILES) "]";
-    CHECK(read(list, "1.0.0", &r) == 1);
+    CHECK(release_of(list, "1.0.0", &r) == 1);
     CHECK(!strcmp(r.version, "1.2.0"));
     CHECK(!strcmp(r.name, "Conqueror-1.2.0-setup.exe"));
     CHECK(!strcmp(r.setup, FILES "v1.2.0/Conqueror-1.2.0-setup.exe"));
     CHECK(!strcmp(r.sums, FILES "v1.2.0/SHA256SUMS"));
     CHECK(!strcmp(r.page, ROOT "releases/tag/v1.2.0"));
-    CHECK(read(list, "1.2.0", &r) == 0 && !r.version[0]);
-    CHECK(read(list, "9.0.0", &r) == 0);
-    CHECK(read(list, "1.0.0-beta", &r) == 1 && !strcmp(r.version, "1.4.0-beta"));      /* a test release gets test releases */
+    CHECK(release_of(list, "1.2.0", &r) == 0 && !r.version[0]);
+    CHECK(release_of(list, "9.0.0", &r) == 0);
+    CHECK(release_of(list, "1.0.0-beta", &r) == 1 && !strcmp(r.version, "1.4.0-beta"));      /* a test release gets test releases */
     const char *odd = "[" REL("1.4.0", "true", "false", FILES) "]";                     /* marked as a test release, without a label */
-    CHECK(read(odd, "1.0.0", &r) == 0);
-    CHECK(read(odd, "1.0.0-rc", &r) == 1);
-    CHECK(read("[]", "1.0.0", &r) == 0);
-    CHECK(read("{\"message\":\"Not Found\"}", "1.0.0", &r) == -1);
-    CHECK(read("[{", "1.0.0", &r) == -1);
-    CHECK(read("[1,null,{\"tag_name\":5},{\"tag_name\":\"v2.0.0\",\"assets\":7}]", "1.0.0", &r) == 1);
+    CHECK(release_of(odd, "1.0.0", &r) == 0);
+    CHECK(release_of(odd, "1.0.0-rc", &r) == 1);
+    CHECK(release_of("[]", "1.0.0", &r) == 0);
+    CHECK(release_of("{\"message\":\"Not Found\"}", "1.0.0", &r) == -1);
+    CHECK(release_of("[{", "1.0.0", &r) == -1);
+    CHECK(release_of("[1,null,{\"tag_name\":5},{\"tag_name\":\"v2.0.0\",\"assets\":7}]", "1.0.0", &r) == 1);
     CHECK(!r.setup[0] && !r.sums[0] && !r.page[0]);
 }
 
@@ -52,11 +53,11 @@ static void releases(void) {
 static void addresses(void) {
     static const char *const base[] = { "http://github.com/a/b/releases/download/", "https://github.com/x/b/releases/download/", "https://github.com.evil.example/a/b/releases/download/",
                                         FILES "../../../../x/y/", "https://evil.example/" FILES };
-    for (int i = 0; i < (int)ARRAYSIZE(base); i++) {
+    for (int i = 0; i < countof(base); i++) {
         char json[1200];
         snprintf(json, sizeof json, "[{\"tag_name\":\"v2.0.0\",\"assets\":[{\"name\":\"Conqueror-2.0.0-setup.exe\",\"browser_download_url\":\"%sv2.0.0/Conqueror-2.0.0-setup.exe\"}]}]", base[i]);
         UpdateRelease r;
-        CHECK(read(json, "1.0.0", &r) == 1);
+        CHECK(release_of(json, "1.0.0", &r) == 1);
         CHECK(!r.setup[0]);
     }
 }
