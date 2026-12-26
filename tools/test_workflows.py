@@ -393,7 +393,12 @@ def rate_killed(b):
         return {n: hashlib.sha256(Image.open(b.path(n)).tobytes()).hexdigest() for n in os.listdir(b.files) if n.endswith('.jpg')}
     want = pixels()
     def stamps():          # not a read: that would lock the files that the app writes
-        return [os.stat(b.path(n)).st_mtime_ns for n in sorted(want) if os.path.exists(b.path(n))]
+        def one(n):
+            try:
+                return os.stat(b.path(n)).st_mtime_ns
+            except FileNotFoundError:       # Windows changes the file at this moment
+                return 0
+        return [one(n) for n in sorted(want)]
     for i in range(3):
         first = stamps()
         hit = b.killed(typed(300, ':select all') + typed(420, f':rate {i + 2}'), lambda: sum(a != c for a, c in zip(stamps(), first)) > 5 + 60 * i)
