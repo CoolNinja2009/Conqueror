@@ -118,6 +118,10 @@ These features need `ConquerorRemote.exe`, which the build makes with Rust (`car
 - Plugins in Lua that add commands, columns, previews and sidebar sections after your review.
 - Workspaces (`:workspace`) and a portable mode (`:portable`).
 
+### Updates
+
+An installed copy gets new versions from GitHub and installs them when you close it. *Settings > About* turns this off.
+
 ### Windows integration and safety
 
 - An optional default file manager setting that opens folders in Conqueror.

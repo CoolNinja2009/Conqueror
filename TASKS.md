@@ -1089,3 +1089,16 @@ Owner request, 2026-12-24. The plan is `docs/plans/m29-fast-copy.md`, with the m
 - [x] `[claude]` **The detailed transfer view.** A click on the transfer panel shows the time left, a graph of the speed, the figures and the files.
 - [x] `[claude]` **Measurements and documents.** The limits are in the plan.
 - [ ] `[claude]` Remove a USB stick during a copy, and read the report. It needs a person at the PC.
+
+### Milestone 30: Speed, updates and the About page
+
+Owner request, 2026-12-26. The plan is `docs/plans/m30-fast-start.md`, with the measurements against RustyFiles.
+
+- [x] `[claude]` **Start.** The waiting process, the early window and the remembered window size.
+- [x] `[claude]` **Engines.** Search, permanent delete, copy of small files and archives on several threads.
+- [x] `[claude]` **Updates and About.** `update.c`, Settings > About, `:update`, `:about`.
+- [x] `[claude]` **Plain names in "What you are".**
+- [ ] `[owner]` **A public repository for the releases.** Updates do not work before that.
+- [ ] `[claude]` **A real update** with the setup program, after the owner agrees.
+- [ ] `[claude]` **Bare.** Push `fast-start` and change `.github/pins.env`.
+- [ ] `[claude]` **Linux.** Build and test this branch.

@@ -798,6 +798,14 @@ These tools show in place of the folder view of a tab.
 - `:duplicates` finds the files with the same bytes.
 - `:diskmap` opens [Tree view](#tree-view).
 
+## Updates and About
+
+*Settings > About* (or `:about`) shows the version, the licenses and the links of the project.
+
+A copy that setup installed checks GitHub once a day. It downloads a new version, checks it, and installs it when you
+close Conqueror. *Restart and update* installs it at once. *Update automatically* turns this off. `:update` checks now.
+A portable copy and the Linux version only show that there is a new version.
+
 ## Default file manager
 
 Setup has the option *Open folders in Conqueror*, selected on a new install. Folders that you open from the

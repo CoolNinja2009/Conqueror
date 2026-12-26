@@ -9,6 +9,15 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-26, claude, speed, updates and the About page (branch `speed-update-about`)
+- Owner: updates from GitHub (on by default), an About page, no AI wording in the app, and a speed better than RustyFiles.
+- Changed: the start (`main.c`, `plat_spare.h`, Bare branch `fast-start`), the folder walk of a search (`fs.c`), `fastdelete.c` (new), the order of a
+  copy (`fastcopy.c`), a pool for small files in `arc/engine.c`, `update.c` and `ui_about.c` (new), the names in "What you are".
+  The plan with all measurements is `docs/plans/m30-fast-start.md`.
+- Checked: all 124 tests of the developer build passed before the work on the engines; two of them only when they ran alone, because of the load. After it,
+  the 21 tests for files, search and archives passed. `tools/test_update.py` passed with a local server.
+- Open: section 6 of the plan. The repository is private, so no copy can find an update. No real update through the setup program ran. No Linux build.
+
 ## 2026-12-25, claude, workflows for 1.0.0-beta
 - Owner: 1.0.0-beta on 2026-12-25, then more tests, then 1.0.0.
 - Changed: the version is 1.0.0. The workflow Release has the option `prerelease` (`beta`), and CMake has `CONQUEROR_PRERELEASE`. The setup program, Installed
