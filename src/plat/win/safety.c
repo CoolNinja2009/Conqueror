@@ -433,8 +433,7 @@ static bool cf_load(void) {
     return Cf.root_info && Cf.set_pin;
 }
 
-bool plat_cloud_root(const PlatChar *path) {
-    if (!path || !path[0] || !cf_load()) return false;
+static bool cloud_root_ask(const wchar_t *path) {
     BYTE info[1024];   /* CF_SYNC_ROOT_BASIC_INFO: an id and a variable-length identity */
     DWORD got = 0;
     HRESULT hr = Cf.root_info(path, CF_SYNC_ROOT_INFO_BASIC_, info, sizeof info, &got);
@@ -442,6 +441,36 @@ bool plat_cloud_root(const PlatChar *path) {
     /* the roots of instant files and of seeds ("Conqueror", "Conqueror Seeds") are no cloud: all is on this PC */
     struct { DWORD status; WCHAR name[256], version[256]; } who = { 0 };         /* CF_SYNC_ROOT_PROVIDER_INFO */
     return FAILED(Cf.root_info(path, 2 /* CF_SYNC_ROOT_INFO_PROVIDER */, &who, sizeof who, &got)) || wcsncmp(who.name, L"Conqueror", 9);
+}
+
+/* CfGetSyncRootInfoByPath of Windows (10.0.26300) opens the own process and does not close that handle, in each call. Thus the
+ * answers for the folders used last stay here for some minutes, and the visits of the same folders do not add handles. */
+bool plat_cloud_root(const PlatChar *path) {
+    enum { KEEP = 64, KEEP_MS = 5 * 60 * 1000 };
+    static struct { wchar_t *path; ULONGLONG at; bool in; } known[KEEP];
+    static int next;
+    static SRWLOCK lock = SRWLOCK_INIT;
+    if (!path || !path[0] || !cf_load()) return false;
+    const ULONGLONG now = GetTickCount64();
+    AcquireSRWLockExclusive(&lock);
+    int i = 0;
+    while (i < KEEP && !(known[i].path && !wcscmp(known[i].path, path))) i++;
+    const bool have = i < KEEP && now - known[i].at < KEEP_MS;
+    bool in = have && known[i].in;
+    ReleaseSRWLockExclusive(&lock);
+    if (have) return in;
+    in = cloud_root_ask(path);           /* without the lock: a network folder can take seconds */
+    wchar_t *copy = _wcsdup(path);
+    if (!copy) return in;
+    AcquireSRWLockExclusive(&lock);
+    for (i = 0; i < KEEP && !(known[i].path && !wcscmp(known[i].path, path)); i++) {}
+    if (i == KEEP) { i = next; next = (next + 1) % KEEP; }
+    free(known[i].path);
+    known[i].path = copy;
+    known[i].at = now;
+    known[i].in = in;
+    ReleaseSRWLockExclusive(&lock);
+    return in;
 }
 
 uint32_t plat_cloud_pin(const PlatChar *path, bool keep) {
