@@ -105,6 +105,7 @@ typedef struct UiVessel { float level, target, slosh, slosh_v, ripple, ripple_v;
  * force: the size of the waves, 1 for a tall panel and less for a thin bar. */
 void ui_vessel(UiVessel *v, BareGlass *g, float level, BareColor colour, float force, bool push);
 bool ui_xfer_fraction(float *done);     /* true while a copy or a move runs; *done: 0 to 1 */
+extern bool  ui_list_jump;         /* that height changed: the rows go to their new places at once, without motion */
 extern float ui_list_top;          /* the height of the header that lies over the rows of the folder (ui_main), or 0 */
 typedef struct Tab Tab;
 void ui_folder_bars(Tab *t); /* the bars of the folder in that header: the filter and the columns (ui_files.c) */

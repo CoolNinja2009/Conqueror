@@ -78,6 +78,7 @@ static float tile_top(int row, int split, int n, int cols) {
 }
 
 float ui_list_top;             /* see app.h */
+bool ui_list_jump;             /* see app.h */
 
 static bool kb_focus;          /* show the focus ring: the keyboard moved it */
 
@@ -868,7 +869,8 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                 .radius = L.liquid ? L.r_control : 4.0f, .color = hot ? L.accent_soft : sel ? L.sel : CARDS && !fs_is_dir(e) ? L.card : BARE_CLEAR, .border = 1,
                 .border_color = hot ? L.accent : sel ? L.sel_border : foc ? L.accent : CARDS && !fs_is_dir(e) ? L.hairline : BARE_CLEAR,
                 .shadow = CARDS && sel ? (BareShadow){0,0,15,0,L.sel_glow} : (BareShadow){0},
-                .hover = { .color = sel ? L.sel_hover : L.hover }, .opacity = ui_xfer_is_cut(t, e) ? 0.45f : hidden ? 0.6f : 1.0f, .animate = L.fast) {
+                .hover = { .color = sel ? L.sel_hover : L.hover }, .opacity = ui_xfer_is_cut(t, e) ? 0.45f : hidden ? 0.6f : 1.0f, .animate = L.fast,
+                .animate_layout = ui_list_jump ? BARE_INSTANT : L.fast) {
         BareState s = bare_this();
         if (e->id == t->focus) focus_rect = s.rect;
         if (size_help[0] && item_has_focus(t, e)) ui_sizes_tip(e->id, s, true, size_help);
@@ -1562,7 +1564,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                 .border_color = hot ? L.accent : sel ? L.sel_border : foc ? L.accent : CARDS && !fs_is_dir(e) ? L.hairline : BARE_CLEAR,
                 .shadow = CARDS && sel ? (BareShadow){0,0,15,0,L.sel_glow} : (BareShadow){0},
                 .hover = { .color = sel ? L.sel_hover : L.hover }, .press = { .scale = L.liquid ? 0.97f : 0 },
-                .opacity = ui_xfer_is_cut(t, e) ? 0.45f : 1.0f, .animate = L.fast) {
+                .opacity = ui_xfer_is_cut(t, e) ? 0.45f : 1.0f, .animate = L.fast, .animate_layout = ui_list_jump ? BARE_INSTANT : L.fast) {
         BareState s = bare_this();
         if (e->id == t->focus) focus_rect = s.rect;
         if (s.hovered) band_under = band_under_name = true;

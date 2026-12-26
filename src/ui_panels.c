@@ -487,7 +487,9 @@ static void folder_panel(Tab *t) {
     bool over = L.glassy && !in_tree && !split && tab_lists(t) && !t->arc;
     static float top_h;
     if (top_h <= 0) top_h = L.compact ? 60.0f : 130.0f;
-    ui_list_top = over ? top_h : 0;
+    float top = over ? top_h : 0;
+    ui_list_jump = top != ui_list_top;
+    ui_list_top = top;
     bare_column(.id = BARE_ID("main"), .width = BARE_GROW, .height = BARE_GROW, .radius = L.radius, .clip = true,
                 .glass = L.glass_panel, .color = L.panel, .border = L.glassy ? 0.0f : 1.0f, .border_color = L.panel_edge,
                 .shadow = L.panel_shadow, .animate = L.panel_anim,
@@ -503,7 +505,7 @@ static void folder_panel(Tab *t) {
         ui_term_pane();   /* the terminal, when it is open (ui_term.c) */
         if (over) {
             bare_column(.id = BARE_ID("header_strip"), .position = BARE_ABSOLUTE, .x = 0, .y = 0, .width = BARE_GROW,
-                        .pad = { 0, 0, L.glass_strip.fade * 0.5f, 0 }, .glass = t->scroll_y > 0.5f ? L.glass_strip : (BareGlass){ 0 }, .animate = L.fast) {
+                        .pad = { 0, 0, L.glass_strip.fade * 0.5f, 0 }, .glass = t->scroll_y > 0.5f ? L.glass_strip : (BareGlass){ 0 }, .animate = L.fast, .animate_layout = BARE_INSTANT) {
                 float h = bare_this().rect.h;
                 if (h > 0 && fabsf(h - top_h) > 0.5f) { top_h = h; bare_wake_in(0); }
                 ui_header();

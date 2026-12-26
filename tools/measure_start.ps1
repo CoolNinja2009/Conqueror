@@ -42,6 +42,7 @@ try {
         $info.UseShellExecute = $false
         $info.EnvironmentVariables['CONQUEROR_FRAMETIMES'] = $log
         $info.EnvironmentVariables['CONQUEROR_STATE_DIR'] = $State
+        $info.EnvironmentVariables['CONQUEROR_NO_SPARE'] = '1'        # each run starts from nothing, and leaves no process that waits
         $info.EnvironmentVariables['CONQUEROR_NET_SHEET'] = 'none'
         $info.EnvironmentVariables['CONQUEROR_PROFILE_PANEL'] = 'none'
         $p = [Diagnostics.Process]::Start($info)
