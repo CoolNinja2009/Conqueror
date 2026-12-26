@@ -8,6 +8,7 @@
 #include "util.h"
 #include "plat/plat.h"
 
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -556,6 +557,12 @@ void query_free(Query *q) {
     if (!q) return;
     for (int i = 0; i < q->count; i++) free(q->t[i].text);
     free(q);
+}
+
+Query *query_share(const Query *q) {
+    Query *c = malloc(sizeof *c);
+    if (c) memcpy(c, q, offsetof(Query, name));
+    return c;
 }
 
 int (*query_stars)(const QueryItem *it);

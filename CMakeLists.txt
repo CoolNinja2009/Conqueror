@@ -884,6 +884,9 @@ include(cmake/seeds.cmake)        # ConquerorSeeds: the bytes of the seeds
 if(WIN32)   # the time of a start until the window is complete, for more than one program
     add_executable(bench_open tests/bench_open.c)
     target_link_libraries(bench_open PRIVATE user32 gdi32 psapi)
+    add_executable(bench_engine tests/bench_engine.c)
+    target_compile_options(bench_engine PRIVATE ${SPLORER_WARNINGS})
+    target_link_libraries(bench_engine PRIVATE splorer_core)
 endif()
 add_executable(bench_fs tests/bench_fs.c)
 target_compile_options(bench_fs PRIVATE ${SPLORER_WARNINGS})

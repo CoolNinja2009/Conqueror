@@ -24,6 +24,7 @@
 #include "rgline.h"
 #include "util.h"
 #include "plat/plat.h"
+#include "plat/plat_copy.h"
 #include "plat/plat_fsinfo.h"
 #include "plat/plat_launch.h"
 #include "plat/plat_watch.h"
@@ -296,12 +297,14 @@ static void publish_order(FsListing *l, Order *o) {
     plat_unlock(&l->lock);
 }
 
-static void publish(FsListing *l) {
-    plat_atomic_set(&l->count, l->total);
+static void publish_to(FsListing *l, int total) {
+    plat_atomic_set(&l->count, total);
     plat_atomic_inc(&l->version);
-    if (l->first_ms < 0 && l->total > 0) l->first_ms = elapsed_ms(l);
+    if (l->first_ms < 0 && total > 0) l->first_ms = elapsed_ms(l);
     if (l->opt.wake) l->opt.wake();
 }
+
+static void publish(FsListing *l) { publish_to(l, l->total); }
 
 /* ---- reading ------------------------------------------------------------------- */
 
@@ -550,18 +553,20 @@ static void finish(FsListing *l) {
 
 /* Publishes the results found so far. While there are few enough, they're sorted first, so the list
  * grows in order instead of reshuffling when the walk ends. */
-static void search_publish(FsListing *l, double *last) {
+static void search_publish_to(FsListing *l, int total, double *last) {
     double t = elapsed_ms(l);
-    bool sorted = l->total <= SORTED_PUBLISH_MAX;
+    bool sorted = total <= SORTED_PUBLISH_MAX;
     if (t < FIRST_PUBLISH_MS || t - *last < (sorted ? SORTED_BATCH_MS : BATCH_MS)) return;
     *last = t;
-    if (l->total == (int)plat_atomic_get(&l->count)) return;   /* nothing new */
+    if (total == (int)plat_atomic_get(&l->count)) return;   /* nothing new */
     if (sorted) {
-        Order *o = make_order(l, l->total, l->opt.sort, l->opt.desc);
-        if (o) { plat_atomic_set(&l->count, l->total); publish_order(l, o); }
+        Order *o = make_order(l, total, l->opt.sort, l->opt.desc);
+        if (o) { plat_atomic_set(&l->count, total); publish_order(l, o); }
     }
-    publish(l);
+    publish_to(l, total);
 }
+
+static void search_publish(FsListing *l, double *last) { search_publish_to(l, l->total, last); }
 
 /* The UTF-8 form of a folder's relative path, stored once and shared by its results. */
 static const char *intern_dir(FsListing *l, const wchar_t *rel, int len) {
@@ -626,116 +631,258 @@ static bool skipped_dir(const FsListing *l, const wchar_t *base, const wchar_t *
     return false;
 }
 
-/* One root's breadth-first walk, resumable: a search of several roots takes turns between them, so a big
- * drive doesn't keep the others waiting and shallow matches on every drive arrive first. */
+/* One root's walk, breadth-first as far as several threads allow. A search of several roots takes turns between them, so a
+ * big drive doesn't keep the others waiting and shallow matches on every drive arrive first. */
 typedef struct Walk {
     const wchar_t *base;
     int base_len;
-    bool absolute;                  /* results carry full folder paths (several roots) */
     DirQueue q;
-    bool root;                      /* the next folder read is the root itself */
+    int active, limit;              /* folders that threads read now, and at most */
     uint32_t err;                   /* the root couldn't be read at all */
 } Walk;
 
-static void walk_begin(Walk *w, const wchar_t *base, bool absolute, WalkBufs *b) {
+/* A search reads several folders at once: on an SSD almost all of the time goes to the opening of folders, which Windows does
+ * for each thread at the same time. lock guards the walks, the listing's entries and arena, and the fields here. */
+enum { WALK_THREADS = 16, WALK_THREADS_SEEK = 2, WALK_TURN = 64, WALK_FLUSH = 256 };
+
+typedef struct WalkPool {
+    FsListing *l;
+    Walk *walks;
+    int count, active;
+    int turn, turn_left;            /* the root whose turn it is, and its folders until the next one */
+    bool absolute;                  /* results carry full folder paths (several roots) */
+    bool full;                      /* the results are full, or memory ran out */
+    int running;                    /* threads that did not end */
+    PlatLock lock;
+    PlatCond more;                  /* new folders, or the end */
+    PlatEvent *done;
+} WalkPool;
+
+typedef struct Hit1 { wchar_t *name; int len; uint32_t attrs; uint64_t size, mtime, id; int rank; } Hit1;
+
+/* What one thread owns. */
+typedef struct WalkThread {
+    WalkPool *p;
+    PlatThread *thread;
+    WalkBufs b;
+    Query *query;                   /* query_match writes into its query, so each thread has a copy */
+    Hit1 hits[WALK_FLUSH];
+    int hit_count;
+    DirQueue dirs;                  /* folders found in the one that it reads */
+    const char *dir_u8;
+} WalkThread;
+
+static void walk_begin(Walk *w, const wchar_t *base) {
     memset(w, 0, sizeof *w);
     w->base = base;
     w->base_len = (int)wcslen(base);
-    w->absolute = absolute;
-    w->root = true;
-    if (!queue_push(&w->q, L"", 0)) { w->err = PLAT_ERR_NOT_ENOUGH_MEMORY; return; }
-    path_for_api(b->api, WALK_CAP, base);
-    uint32_t a = plat_attrs(b->api);
+    wchar_t volume[PLAT_PATH_MAX];
+    bool seeks = plat_volume_root(base, volume, countof(volume)) && plat_copy_seeks(volume) == 1;
+    w->limit = seeks ? WALK_THREADS_SEEK : WALK_THREADS;   /* more only moves the head of a hard disk */
+    wchar_t *api = malloc(sizeof *api * WALK_CAP);
+    if (!api || !queue_push(&w->q, L"", 0)) { free(api); w->err = PLAT_ERR_NOT_ENOUGH_MEMORY; return; }
+    path_for_api(api, WALK_CAP, base);
+    uint32_t a = plat_attrs(api);
     if (a == PLAT_ATTR_INVALID) w->err = plat_last_error();
     else if (!(a & PLAT_ATTR_DIRECTORY)) w->err = PLAT_ERR_DIRECTORY;
+    free(api);
 }
 
-static bool walk_done(const Walk *w) { return w->err || w->q.head >= w->q.count; }
-
-static void walk_end(Walk *w) {
-    for (int i = w->q.head; i < w->q.count; i++) free(w->q.items[i]);
-    free(w->q.items);
-    w->q = (DirQueue){ 0 };
+static void queue_free(DirQueue *q) {
+    for (int i = q->head; i < q->count; i++) free(q->items[i]);
+    free(q->items);
+    *q = (DirQueue){ 0 };
 }
 
-/* Reads up to max_dirs folders of the walk, adding what the query matches. Results keep their folder relative
- * to the root, or (absolute) as a full path. *full_stop is set when the results are full or memory ran out. */
-static void walk_step(FsListing *l, Walk *w, int max_dirs, WalkBufs *b, double *last, bool *full_stop) {
-    const wchar_t *base = w->base;
-    const int base_len = w->base_len;
-    const bool absolute = w->absolute;
-    DirQueue *q = &w->q;
-    int dirs = 0;
-    while (!w->err && !*full_stop && q->head < q->count && !l->stop && dirs++ < max_dirs) {
-        wchar_t *dir_rel = q->items[q->head];
-        q->items[q->head++] = NULL;
-        int drl = (int)wcslen(dir_rel);
-        bool ok = drl ? path_join(b->full, WALK_CAP, base, dir_rel)
-                      : (wcsncpy(b->full, base, WALK_CAP - 1), b->full[WALK_CAP - 1] = 0, true);
-        int full_len = ok ? (int)wcslen(b->full) : 0;   /* the folder: tag: and label: look items up by path */
-        if (ok) {
-            path_for_api(b->api, WALK_CAP, b->full);
-            ok = path_join(b->pattern, WALK_CAP, b->api, L"*");
-        }
-        PlatDir *f = ok ? plat_dir_open(b->pattern, PLAT_DIR_PATTERN | PLAT_DIR_LARGE_FETCH) : NULL;
-        if (!f) {
-            uint32_t e = ok ? plat_last_error() : PLAT_ERR_FILENAME_EXCED_RANGE;
-            if (e != PLAT_ERR_FILE_NOT_FOUND && e != PLAT_ERR_NO_MORE_FILES) {
-                if (w->root) w->err = e;
-                else plat_atomic_inc(&l->skipped);
+/* Moves what the thread found to the listing and to the queue of its root. */
+static void walk_flush(WalkThread *t, Walk *w, const wchar_t *dir_rel, int drl) {
+    WalkPool *p = t->p;
+    FsListing *l = p->l;
+    if (!t->hit_count && t->dirs.head == t->dirs.count) return;
+    plat_lock(&p->lock);
+    for (int i = 0; i < t->hit_count && !p->full; i++) {
+        const Hit1 *h = &t->hits[i];
+        if (l->total >= FS_SEARCH_MAX) { plat_atomic_set(&l->truncated, 1); p->full = true; break; }
+        if (!t->dir_u8)   /* with several roots: the folder's full path */
+            t->dir_u8 = p->absolute ? intern_dir(l, t->b.full, (int)wcslen(t->b.full)) : intern_dir(l, dir_rel, drl);
+        if (!t->dir_u8 || !add_entry(l, h->name, h->len, h->attrs, h->size, h->mtime, h->id, t->dir_u8, h->rank)) p->full = true;
+    }
+    bool any = t->dirs.head < t->dirs.count;
+    while (t->dirs.head < t->dirs.count && !p->full) {
+        wchar_t *d = t->dirs.items[t->dirs.head];
+        if (!queue_push(&w->q, d, (int)wcslen(d))) { p->full = true; break; }
+        free(d);
+        t->dirs.head++;
+    }
+    plat_unlock(&p->lock);
+    if (any) plat_cond_wake_all(&p->more);
+    for (int i = 0; i < t->hit_count; i++) free(t->hits[i].name);
+    t->hit_count = 0;
+    for (; t->dirs.head < t->dirs.count; t->dirs.head++) free(t->dirs.items[t->dirs.head]);
+    t->dirs.head = t->dirs.count = 0;
+}
+
+/* Reads one folder of the walk and keeps what the query matches. Results keep their folder relative to the root, or as a full
+ * path. Without the lock. Returns the error of a root that can't be read. */
+static uint32_t walk_folder(WalkThread *t, Walk *w, const wchar_t *dir_rel) {
+    FsListing *l = t->p->l;
+    WalkBufs *b = &t->b;
+    const bool absolute = t->p->absolute;
+    int drl = (int)wcslen(dir_rel);
+    bool ok = drl ? path_join(b->full, WALK_CAP, w->base, dir_rel)
+                  : (wcsncpy(b->full, w->base, WALK_CAP - 1), b->full[WALK_CAP - 1] = 0, true);
+    int full_len = ok ? (int)wcslen(b->full) : 0;   /* the folder: tag: and label: look items up by path */
+    if (ok) {
+        path_for_api(b->api, WALK_CAP, b->full);
+        ok = path_join(b->pattern, WALK_CAP, b->api, L"*");
+    }
+    PlatDir *f = ok ? plat_dir_open(b->pattern, PLAT_DIR_PATTERN | PLAT_DIR_LARGE_FETCH) : NULL;
+    if (!f) {
+        uint32_t e = ok ? plat_last_error() : PLAT_ERR_FILENAME_EXCED_RANGE;
+        if (e == PLAT_ERR_FILE_NOT_FOUND || e == PLAT_ERR_NO_MORE_FILES) return 0;
+        if (!drl) return e;
+        plat_atomic_inc(&l->skipped);
+        return 0;
+    }
+    t->dir_u8 = NULL;
+    PlatDirEntry fd;
+    for (bool more = plat_dir_next(f, &fd); more; more = !l->stop && !t->p->full && plat_dir_next(f, &fd)) {
+        const wchar_t *name = fd.name;
+        int nl = (int)wcslen(name);
+        if ((nl == 1 && name[0] == L'.') || (nl == 2 && name[0] == L'.' && name[1] == L'.')) continue;
+        uint32_t attrs = fd.attrs;
+        if (!l->opt.hidden && (attrs & PLAT_ATTR_HIDDEN)) continue;
+        int rl = drl + (drl ? 1 : 0) + nl;
+        if (rl >= WALK_CAP) { plat_atomic_inc(&l->skipped); continue; }
+        if (drl) { memcpy(b->rel, dir_rel, sizeof(wchar_t) * (size_t)drl); b->rel[drl] = PLAT_SEP; }
+        memcpy(b->rel + rl - nl, name, sizeof(wchar_t) * (size_t)(nl + 1));
+        bool dir = (attrs & PLAT_ATTR_DIRECTORY) != 0, bad = false;
+        QueryItem it = { name, nl, b->rel, rl, attrs, dir ? 0 : fd.size, fd.written, b->full, full_len };
+        int rank = QUERY_RANK_OTHER;
+        if (query_match(t->query, &it, &rank)) {
+            /* identities hash the path from the root; with several roots, from the root's own path */
+            uint64_t id = hash_name(b->rel, rl);
+            if (absolute) id ^= hash_name(w->base, w->base_len) * 0x9E3779B97F4A7C15ull;
+            wchar_t *copy = malloc(sizeof *copy * (size_t)(nl + 1));
+            if (copy) {
+                memcpy(copy, name, sizeof *copy * (size_t)(nl + 1));
+                t->hits[t->hit_count++] = (Hit1){ copy, nl, attrs, fd.size, fd.written, id, rank };
+            } else {
+                bad = true;
             }
-            free(dir_rel);
-            w->root = false;
+        }
+        if (dir && !(attrs & PLAT_ATTR_REPARSE_POINT) && !(absolute && skipped_dir(l, w->base, b->rel, rl, b->dir_abs)) &&
+            !queue_push(&t->dirs, b->rel, rl)) bad = true;
+        if (bad) {
+            plat_lock(&t->p->lock);
+            t->p->full = true;
+            plat_unlock(&t->p->lock);
+        }
+        if (t->hit_count == WALK_FLUSH) walk_flush(t, w, dir_rel, drl);
+    }
+    plat_dir_close(f);
+    walk_flush(t, w, dir_rel, drl);
+    plat_atomic_inc(&l->folders);
+    return 0;
+}
+
+/* The next root that has a folder to read and room for one more thread, or NULL (lock held). */
+static Walk *walk_next(WalkPool *p) {
+    if (p->turn_left <= 0) { p->turn = (p->turn + 1) % p->count; p->turn_left = WALK_TURN; }
+    for (int k = 0; k < p->count; k++) {
+        Walk *w = &p->walks[p->turn];
+        if (!w->err && w->q.head < w->q.count && w->active < w->limit) { p->turn_left--; return w; }
+        p->turn = (p->turn + 1) % p->count;
+        p->turn_left = WALK_TURN;
+    }
+    return NULL;
+}
+
+static unsigned walk_thread(void *arg) {
+    WalkThread *t = arg;
+    WalkPool *p = t->p;
+    plat_thread_priority(NULL, PLAT_PRIORITY_BELOW_NORMAL);   /* the window stays smooth */
+    plat_lock(&p->lock);
+    while (!p->full && !p->l->stop) {
+        Walk *w = walk_next(p);
+        if (!w) {
+            if (!p->active) break;
+            plat_cond_wait(&p->more, &p->lock, 100);
             continue;
         }
-        const char *dir_u8 = NULL;
-        int n = 0;
-        PlatDirEntry fd;
-        for (bool more = plat_dir_next(f, &fd); more; more = !l->stop && plat_dir_next(f, &fd)) {
-            const wchar_t *name = fd.name;
-            int nl = (int)wcslen(name);
-            if ((nl == 1 && name[0] == L'.') || (nl == 2 && name[0] == L'.' && name[1] == L'.')) continue;
-            uint32_t attrs = fd.attrs;
-            if (!l->opt.hidden && (attrs & PLAT_ATTR_HIDDEN)) continue;
-            int rl = drl + (drl ? 1 : 0) + nl;
-            if (rl >= WALK_CAP) { plat_atomic_inc(&l->skipped); continue; }
-            if (drl) { memcpy(b->rel, dir_rel, sizeof(wchar_t) * (size_t)drl); b->rel[drl] = PLAT_SEP; }
-            memcpy(b->rel + rl - nl, name, sizeof(wchar_t) * (size_t)(nl + 1));
-            uint64_t size = fd.size;
-            uint64_t mt = fd.written;
-            QueryItem it = { name, nl, b->rel, rl, attrs, (attrs & PLAT_ATTR_DIRECTORY) ? 0 : size, mt, b->full, full_len };
-            int rank = QUERY_RANK_OTHER;
-            if (query_match(l->query, &it, &rank)) {
-                if (l->total >= FS_SEARCH_MAX) { plat_atomic_set(&l->truncated, 1); *full_stop = true; break; }
-                if (!dir_u8) {
-                    if (absolute) {   /* the folder's full path: the results come from several roots */
-                        int dl = (int)wcslen(b->full);
-                        dir_u8 = dl < WALK_CAP ? intern_dir(l, b->full, dl) : NULL;
-                    } else {
-                        dir_u8 = intern_dir(l, dir_rel, drl);
-                    }
-                }
-                /* identities hash the path from the root; with several roots, from the root's own path */
-                uint64_t id = hash_name(b->rel, rl);
-                if (absolute) id ^= hash_name(base, base_len) * 0x9E3779B97F4A7C15ull;
-                if (!dir_u8 || !add_entry(l, name, nl, attrs, size, mt, id, dir_u8, rank)) {
-                    *full_stop = true;
-                    break;
-                }
-            }
-            if ((attrs & PLAT_ATTR_DIRECTORY) && !(attrs & PLAT_ATTR_REPARSE_POINT) &&
-                !(absolute && skipped_dir(l, base, b->rel, rl, b->dir_abs)) && !queue_push(q, b->rel, rl)) {
-                *full_stop = true;
-                break;
-            }
-            if ((++n & 1023) == 0) search_publish(l, last);
-        }
-        plat_dir_close(f);
-        free(dir_rel);
-        plat_atomic_inc(&l->folders);
-        w->root = false;
-        search_publish(l, last);
+        wchar_t *dir = w->q.items[w->q.head];
+        w->q.items[w->q.head++] = NULL;
+        w->active++, p->active++;
+        plat_unlock(&p->lock);
+        uint32_t err = walk_folder(t, w, dir);
+        free(dir);
+        plat_lock(&p->lock);
+        if (err) w->err = err;
+        bool waits = w->active-- == w->limit;
+        if (!--p->active || waits) plat_cond_wake_all(&p->more);
     }
+    bool last = --p->running == 0;
+    plat_unlock(&p->lock);
+    plat_cond_wake_all(&p->more);
+    if (last) plat_event_set(p->done);
+    return 0;
+}
+
+static void walk_thread_free(WalkThread *t) {
+    if (t->thread) { plat_thread_join(t->thread, PLAT_FOREVER); plat_thread_free(t->thread); }
+    queue_free(&t->dirs);
+    free(t->b.full);
+    free(t->b.api);
+    free(t->b.pattern);
+    free(t->b.rel);
+    free(t->b.dir_abs);
+    free(t->query);
+    free(t);
+}
+
+static WalkThread *walk_thread_new(WalkPool *p) {
+    WalkThread *t = calloc(1, sizeof *t);
+    if (!t) return NULL;
+    size_t n = sizeof(wchar_t) * WALK_CAP;
+    t->p = p;
+    t->b = (WalkBufs){ malloc(n), malloc(n), malloc(n), malloc(n), malloc(n) };
+    t->query = query_share(p->l->query);
+    if (t->b.full && t->b.api && t->b.pattern && t->b.rel && t->b.dir_abs && t->query) return t;
+    walk_thread_free(t);
+    return NULL;
+}
+
+/* Reads all walks to their end on several threads. This thread publishes what they find. False: no thread could start. */
+static bool walk_run(FsListing *l, Walk *walks, int count, bool absolute) {
+    WalkPool p = { .l = l, .walks = walks, .count = count, .absolute = absolute, .turn_left = WALK_TURN };
+    WalkThread *threads[WALK_THREADS] = { 0 };
+    int want = plat_cpu_count(), n = 0, room = 0;
+    for (int i = 0; i < count; i++) room += walks[i].limit;
+    if (want < 4) want = 4;         /* they mostly wait for the disk and the virus scanner, not for a processor */
+    if (want > WALK_THREADS) want = WALK_THREADS;
+    if (want > room) want = room;
+    plat_lock_init(&p.lock);
+    plat_cond_init(&p.more);
+    p.done = plat_event_new(false, false);
+    plat_lock(&p.lock);             /* no thread begins before running is right */
+    for (int i = 0; p.done && i < want; i++) {
+        WalkThread *t = walk_thread_new(&p);
+        if (t && !(t->thread = plat_thread_start(walk_thread, t))) { walk_thread_free(t); t = NULL; }
+        if (!t) break;
+        threads[n++] = t;
+        p.running++;
+    }
+    plat_unlock(&p.lock);
+    double last = 0;
+    while (n && !plat_wait(p.done, 15)) {
+        plat_lock(&p.lock);
+        int total = l->total;       /* entries before it do not change any more */
+        plat_unlock(&p.lock);
+        if (!l->stop) search_publish_to(l, total, &last);
+    }
+    for (int i = 0; i < n; i++) walk_thread_free(threads[i]);
+    if (p.done) plat_event_free(p.done);
+    return n > 0;
 }
 
 /* ---- searches that the caller walks (remote locations) ---- */
@@ -806,57 +953,29 @@ FsListing *fs_search_walk(const wchar_t *root, Query *q, const FsOptions *option
     return l;
 }
 
-/* Walks one root to the end. Returns the root's own error, if it couldn't be read at all. */
-static uint32_t walk_root(FsListing *l, const wchar_t *base, bool absolute, WalkBufs *b, double *last,
-                          bool *full_stop) {
-    Walk w;
-    walk_begin(&w, base, absolute, b);
-    while (!walk_done(&w) && !*full_stop && !l->stop) walk_step(l, &w, 1 << 30, b, last, full_stop);
-    uint32_t err = w.err;
-    walk_end(&w);
-    return err;
-}
-
 static unsigned search_worker(void *arg) {
     FsListing *l = arg;
-    WalkBufs b = { malloc(sizeof(wchar_t) * WALK_CAP), malloc(sizeof(wchar_t) * WALK_CAP),
-                   malloc(sizeof(wchar_t) * WALK_CAP), malloc(sizeof(wchar_t) * WALK_CAP),
-                   malloc(sizeof(wchar_t) * WALK_CAP) };
+    int count = l->roots ? l->root_count : 1, failed = 0;
     uint32_t err = 0;
-    double last = 0;
-    bool full_stop = false;
-    if (!b.full || !b.api || !b.pattern || !b.rel || !b.dir_abs) {
-        err = PLAT_ERR_NOT_ENOUGH_MEMORY;
-    } else if (!l->roots) {
-        err = walk_root(l, l->dir, false, &b, &last, &full_stop);
-    } else {
-        /* several roots: they take turns, 64 folders each, so every drive's shallow matches come early. One
-         * that's missing or unreadable is skipped, not the whole search. */
-        int failed = 0;
-        Walk *walks = calloc((size_t)l->root_count, sizeof *walks);
-        if (!walks) err = PLAT_ERR_NOT_ENOUGH_MEMORY;
-        for (int i = 0; walks && i < l->root_count; i++)   /* a walk that never began is a done one */
-            if (!l->answered || !l->answered[i]) walk_begin(&walks[i], l->roots[i], true, &b);
-        for (bool more = walks != NULL; more && !full_stop && !l->stop;) {
-            more = false;
-            for (int i = 0; i < l->root_count && !full_stop && !l->stop; i++) {
-                if (walk_done(&walks[i])) continue;
-                walk_step(l, &walks[i], 64, &b, &last, &full_stop);
-                more = true;
-            }
-        }
-        for (int i = 0; walks && i < l->root_count; i++) {
-            if (walks[i].err) { failed++; plat_atomic_inc(&l->skipped); if (!err) err = walks[i].err; }
-            walk_end(&walks[i]);
-        }
-        if (walks && failed < l->root_count) err = 0;
-        free(walks);
+    Walk *walks = calloc((size_t)count, sizeof *walks);
+    if (!walks) err = PLAT_ERR_NOT_ENOUGH_MEMORY;
+    for (int i = 0; walks && i < count; i++)   /* a walk that never began is a done one */
+        if (!l->answered || !l->answered[i]) walk_begin(&walks[i], l->roots ? l->roots[i] : l->dir);
+    if (walks && !walk_run(l, walks, count, l->roots != NULL)) {
+        bool any = false;
+        for (int i = 0; i < count; i++) any |= walks[i].q.count > 0 && !walks[i].err;
+        if (any) err = PLAT_ERR_NOT_ENOUGH_MEMORY;
     }
-    free(b.full);
-    free(b.api);
-    free(b.pattern);
-    free(b.rel);
-    free(b.dir_abs);
+    /* A root that's missing or unreadable is skipped, not the whole search, unless there is no other. */
+    for (int i = 0; walks && i < count; i++) {
+        if (walks[i].err) {
+            failed++;
+            if (l->roots) plat_atomic_inc(&l->skipped);
+            if (failed == count) err = walks[i].err;
+        }
+        queue_free(&walks[i].q);
+    }
+    free(walks);
     if (err && !l->stop) {
         fail(l, err);
         release(l);

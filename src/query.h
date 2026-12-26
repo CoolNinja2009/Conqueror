@@ -53,6 +53,8 @@ Query *query_parse(const char *text, uint64_t now, char *err, int err_cap);
 void   query_free(Query *q);
 bool   query_needs_stars(const Query *q);   /* it has a rating: term */
 bool   query_empty(const Query *q);     /* nothing but spaces: matches everything */
+/* A copy for another thread: query_match writes into its query. It uses the texts of q, so it ends before q, with free(). */
+Query *query_share(const Query *q);
 bool   query_match(const Query *q, const QueryItem *it, int *rank);
 bool   query_path_candidate(const Query *q, const QueryItem *it); /* match terms that need only the name and path */
 /* The query in goz's syntax, finding everything q matches and maybe more (see query.c). False if it doesn't fit. */

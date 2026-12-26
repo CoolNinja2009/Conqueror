@@ -244,8 +244,10 @@ void path_disk_case(wchar_t *p, int cap) {
 void path_for_api(wchar_t *out, int cap, const wchar_t *p) {
     size_t n = wcslen(p);
     if (PLAT_ROOT_LEN == 1 || n < 240 || wcsncmp(p, L"\\\\?\\", 4) == 0) {
-        wcsncpy(out, p, (size_t)cap - 1);
-        out[cap - 1] = 0;
+        if (cap <= 0) return;
+        if (n >= (size_t)cap) n = (size_t)cap - 1;   /* not wcsncpy: it fills all of a 64 KB buffer, for each folder of a search */
+        wmemcpy(out, p, n);
+        out[n] = 0;
         return;
     }
     if (path_is_unc(p)) _snwprintf(out, (size_t)cap, L"\\\\?\\UNC\\%ls", p + 2);

@@ -63,7 +63,11 @@ int plat_cmp_ci(const wchar_t *a, int an, const wchar_t *b, int bn) {
 
 void plat_lower(wchar_t *s, int n) {
     if (s && n < 0) n = (int)wcslen(s);
-    if (s && n > 0) CharLowerBuffW(s, (DWORD)n);
+    if (!s || n <= 0) return;
+    int i = 0;
+    for (; i < n && s[i] < 128; i++)        /* plain ASCII needs no call: a search does this for each name */
+        if (s[i] >= L'A' && s[i] <= L'Z') s[i] += 32;
+    if (i < n) CharLowerBuffW(s + i, (DWORD)(n - i));
 }
 
 void plat_change_case(wchar_t *s, int n, PlatCase how) {
