@@ -89,6 +89,87 @@ static bool ready(SgCanvas *c, int cw, int ch) {
     return true;
 }
 
+/* ---- small graphs, on the CPU ----
+ *
+ * A graph of the size of the strip takes less than 1 ms here, and it needs no device: at a start it shows with the first frames,
+ * before the graphics driver is ready. The formulas are those of shaders/storage.glsl. */
+
+#define SMALL_PIXELS (256 * 1024)
+
+static float cover(float d) { return d >= 0.5f ? 0 : d <= -0.5f ? 1 : 0.5f - d; }
+static float mixf(float a, float b, float t) { return a + (b - a) * t; }
+static float unit(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+
+static float shape_alpha(const SgInst *s, int kind, float x, float y, float plot) {
+    const float *a = s->a, *c = s->c, *d = s->d;
+    if (kind == 0) {
+        float w = fmaxf(a[2] - a[0], 0.0001f), t = unit((x - a[0]) / w), st = (a[3] - a[1]) / w, sl = (d[1] - d[0]) / w;
+        float k = cover((mixf(a[1], a[3], t) - y) / sqrtf(1 + st * st)) * cover((y - mixf(d[0], d[1], t)) / sqrtf(1 + sl * sl));
+        return k * mixf(d[2], d[3], unit(1 - y / fmaxf(plot, 1)));
+    }
+    if (kind == 1) {
+        float ux = a[2] - a[0], uy = a[3] - a[1], len = fmaxf(sqrtf(ux * ux + uy * uy), 0.0001f), px = x - a[0], py = y - a[1];
+        float along = fminf(fmaxf((px * ux + py * uy) / len, 0), len), qx = px - ux / len * along, qy = py - uy / len * along;
+        float k = cover(sqrtf(qx * qx + qy * qy) - c[1] * 0.5f);
+        if (c[3] > 0 && k > 0) {
+            float m = c[2] + along, on = c[3] * 0.58f;
+            m -= c[3] * floorf(m / c[3]);
+            k *= unit(fminf(m, on - m) + 0.5f);
+        }
+        return k;
+    }
+    if (kind == 4) {
+        float r = fminf(c[1], fminf(a[2], a[3]) * 0.5f), qx = fabsf(x - a[0]) - a[2] * 0.5f + r, qy = fabsf(y - a[1]) - a[3] * 0.5f + r;
+        float ox = fmaxf(qx, 0), oy = fmaxf(qy, 0), e = sqrtf(ox * ox + oy * oy) + fminf(fmaxf(qx, qy), 0) - r;
+        return c[2] > 0 ? cover(fabsf(e + c[2] * 0.5f) - c[2] * 0.5f) : cover(e);
+    }
+    float e = sqrtf((x - a[0]) * (x - a[0]) + (y - a[1]) * (y - a[1])) - a[2];
+    return kind == 2 ? cover(e) : cover(fabsf(e) - c[1] * 0.5f);
+}
+
+static bool draw_small(SgCanvas *c, int w, int h, float plot) {
+    size_t n = (size_t)w * (size_t)h;
+    float *f = calloc(n, 4 * sizeof *f);        /* premultiplied */
+    uint8_t *px = malloc(n * 4);
+    bool ok = f && px;
+    for (int i = 0; ok && i < c->n; i++) {
+        const SgInst *s = &c->inst[i];
+        const float *a = s->a;
+        int kind = (int)(s->c[0] + 0.5f);
+        float x0, y0, x1, y1, m = s->c[1] * 0.5f + 1;
+        if (kind == 0) x0 = a[0], x1 = a[2], y0 = fminf(a[1], a[3]) - 1.5f, y1 = fmaxf(s->d[0], s->d[1]) + 1.5f;
+        else if (kind == 1) x0 = fminf(a[0], a[2]) - m, x1 = fmaxf(a[0], a[2]) + m, y0 = fminf(a[1], a[3]) - m, y1 = fmaxf(a[1], a[3]) + m;
+        else if (kind == 4) x0 = a[0] - a[2] * 0.5f - 1, x1 = a[0] + a[2] * 0.5f + 1, y0 = a[1] - a[3] * 0.5f - 1, y1 = a[1] + a[3] * 0.5f + 1;
+        else x0 = a[0] - a[2] - m, x1 = a[0] + a[2] + m, y0 = a[1] - a[2] - m, y1 = a[1] + a[2] + m;
+        /* the pixels with their centre in the shape, as the GPU takes them */
+        int ix0 = (int)ceilf(fmaxf(x0, 0) - 0.5f), ix1 = (int)ceilf(fminf(x1, (float)w) - 0.5f);
+        int iy0 = (int)ceilf(fmaxf(y0, 0) - 0.5f), iy1 = (int)ceilf(fminf(y1, (float)h) - 0.5f);
+        for (int y = iy0; y < iy1; y++)
+            for (int x = ix0; x < ix1; x++) {
+                float k = shape_alpha(s, kind, (float)x + 0.5f, (float)y + 0.5f, plot) * s->b[3];
+                if (k <= 0) continue;
+                float *p = f + ((size_t)y * (size_t)w + (size_t)x) * 4;
+                for (int j = 0; j < 3; j++) p[j] = s->b[j] * k + p[j] * (1 - k);
+                p[3] = k + p[3] * (1 - k);
+            }
+    }
+    for (size_t i = 0; ok && i < n; i++) {
+        float al = f[i * 4 + 3];
+        for (int j = 0; j < 3; j++) px[i * 4 + (size_t)j] = al > 0 ? (uint8_t)(unit(f[i * 4 + (size_t)j] / al) * 255 + 0.5f) : 0;
+        px[i * 4 + 3] = (uint8_t)(unit(al) * 255 + 0.5f);
+    }
+    if (ok && c->small && c->sw == w && c->sh == h) ok = bare_image_update(c->small, px);
+    else if (ok) {
+        if (c->small) bare_image_free(c->small);
+        c->small = bare_image_from_pixels(w, h, px);
+        c->sw = w, c->sh = h;
+        ok = c->small != 0;
+    }
+    free(f);
+    free(px);
+    return ok;
+}
+
 /* The fallback: at most 900 upright boxes. A line is a box for each part, an area a box with its middle height. */
 static void boxes(SgCanvas *c, BareId id, float x, float y, float opacity) {
     float k = bare_pixel_scale();
@@ -124,13 +205,20 @@ void sg_end(SgCanvas *c, BareId id, float x, float y, float opacity) {
     if (c->w < 4 || c->h < 4) return;
     float k = bare_pixel_scale();
     int cw = (int)ceilf(c->w * k), ch = (int)ceilf(c->h * k);
-    if (!ready(c, cw, ch)) { boxes(c, id, x, y, opacity); return; }
+    bool small = cw * ch <= SMALL_PIXELS;
+    if (!small && !ready(c, cw, ch)) { boxes(c, id, x, y, opacity); return; }
     uint64_t h = 1469598103934665603ull ^ ((uint64_t)c->n * 7919);
     const uint32_t *p = (const uint32_t *)c->inst;
     size_t words = sizeof *c->inst / 4 * (size_t)c->n;
     for (size_t i = 0; i < words; i++) h = (h ^ p[i]) * 1099511628211ull;
+    h = (h ^ (uint64_t)cw << 32 ^ (uint64_t)ch << 1 ^ (uint64_t)small) * 1099511628211ull;
     if (!h) h = 1;
-    if (h != c->drawn && c->n) {
+    if (small) {
+        if (h != c->drawn && c->n) {
+            if (!draw_small(c, cw, ch, c->plot * k)) { boxes(c, id, x, y, opacity); return; }
+            c->drawn = h;
+        }
+    } else if (h != c->drawn && c->n) {
         c->drawn = h;
         float res[4] = { (float)cw, (float)ch, c->plot * k, 0 };
         bare_draw(.target = c->ca, .shader = sh, .clear = true, .vertex_count = 6, .instances = c->inst,
@@ -138,13 +226,14 @@ void sg_end(SgCanvas *c, BareId id, float x, float y, float opacity) {
         bare_pass(.target = c->cb, .shader = rs, .inputs = { c->ca });
     }
     if (c->n)
-        bare_box(.id = id, .position = BARE_ABSOLUTE, .x = x, .y = y, .width = c->w, .height = c->h, .image = c->cb,
+        bare_box(.id = id, .position = BARE_ABSOLUTE, .x = x, .y = y, .width = c->w, .height = c->h, .image = small ? c->small : c->cb,
                  .passthrough = true, .opacity = opacity > 0.001f ? opacity : BARE_ZERO);
 }
 
 void sg_free(SgCanvas *c) {
     if (c->ca) bare_image_free(c->ca);
     if (c->cb) bare_image_free(c->cb);
+    if (c->small) bare_image_free(c->small);
     free(c->inst);
     memset(c, 0, sizeof *c);
 }

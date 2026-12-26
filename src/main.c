@@ -1118,6 +1118,16 @@ static void warm_frames(void) {
     }
 }
 
+/* The shell and the places take 30 ms and need no window and no saved state: a thread gets them while the window opens. */
+static unsigned early_shell(void *arg) {
+    (void)arg;
+    bool os = plat_thread_os_begin(PLAT_APARTMENT_SINGLE);
+    shell_init();
+    app.place_count = shell_places(app.places, countof(app.places));
+    if (os) plat_thread_os_end();
+    return 0;
+}
+
 int main(void) {
     if (plat_spare_hand()) return 0;   /* a process that is ready takes this start (plat_spare.h) */
     mark("main");
@@ -1154,6 +1164,7 @@ int main(void) {
         mark_count = 0;
         want_front_until = precise_ms() + 2000;
     }
+    PlatThread *shell_thread = spare ? NULL : plat_thread_start(early_shell, NULL);
     mark("ole");
     db_open();                      /* saved state; problems are told once the window is up */
     mark("db");
@@ -1177,9 +1188,13 @@ int main(void) {
     mark("early window");
     mark("settings");
     /* Setup that needs no window, before it: it runs while the GPU device is made. */
-    if (!spare) shell_init();
-    mark("shell");
-    app.place_count = shell_places(app.places, countof(app.places));
+    if (shell_thread) {
+        plat_thread_join(shell_thread, PLAT_FOREVER);
+        plat_thread_free(shell_thread);
+    } else {
+        if (!spare) shell_init();
+        app.place_count = shell_places(app.places, countof(app.places));
+    }
     mark("places");
     pins_load();
     icons_load();   /* the icons people gave folders; the pins draw Conqueror's own icons, not the shell's */

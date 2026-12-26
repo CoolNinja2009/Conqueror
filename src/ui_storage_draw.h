@@ -1,4 +1,5 @@
-/* ui_storage_draw.h: the shapes of the storage graph on a canvas (GPU), or as Bare boxes when the shaders fail. */
+/* ui_storage_draw.h: the shapes of the storage graph in a picture: a small one from the CPU, a large one on a canvas
+ * (GPU), or as Bare boxes when the shaders fail. */
 #ifndef CONQUEROR_UI_STORAGE_DRAW_H
 #define CONQUEROR_UI_STORAGE_DRAW_H
 
@@ -6,8 +7,9 @@
 
 typedef struct SgInst { float a[4], b[4], c[4], d[4]; } SgInst;    /* one shape: see shaders/storage.glsl */
 typedef struct SgCanvas {
-    BareImage ca, cb;
-    int cw, ch;
+    BareImage ca, cb;                   /* the canvases */
+    BareImage small;                    /* the picture from the CPU */
+    int cw, ch, sw, sh;
     uint64_t drawn;
     SgInst *inst;
     int n, cap;
