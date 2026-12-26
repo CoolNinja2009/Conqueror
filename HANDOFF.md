@@ -23,7 +23,9 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Checked: `test_workflows.py` also has archives, unsafe archives, a killed archive helper, two windows and killed ratings. All pass on the release build.
 - Bulk rename: a kill left up to 19 files with a temporary name. Now a chain needs none, and a circle uses one that starts with the old name (`rename.c`).
 - A killed rating can leave one `~00.tmp`. Windows makes it. All photos stay complete.
-- Open: the scroll times and the idle CPU of Liquid need the real screen without a game.
+- Checked on the real screen (200 Hz): 95% of the scroll intervals are 5.3 ms or less in all looks. Liquid at rest: 2.2% of a core, 266 to 297 MB for 8 minutes, no growth.
+- Checked in the Linux VM: 109 tests, the session scripts, four servers, a full disk. Not checked: the Linux packages and disk writes.
+- Open: the setup program on a PC, a restart, a USB stick that goes away during a copy.
 - Open: the backdrop worker of Bare tries again each 500 ms when Windows refuses the desktop picture (`backdrop_win32.c`). Look at its CPU on the lock screen.
 
 ## 2026-12-26, claude, merge of Bare `main` into `fast-start` (branch `speed-update-about`)
