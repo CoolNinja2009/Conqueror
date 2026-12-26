@@ -28,7 +28,8 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - A rule and the weekly clean always use the Recycle Bin.
 - New cases in `tools/test_workflows.py`: `clean_full_bin` (a folder as a drive with its own bin), `clean_close_apps`, `clean_for_real`. New mode "files" of `clean_stub.c`.
 - Open: two early runs of `clean_full_bin` showed "It returned no results (error 0)" for a scan of the test program. About 200 later runs did not. The cause is not known.
-- Open: `.github/pins.env` needs the new commit of Ravager after its push.
+- `.github/pins.env` names the new commit of Ravager.
+- Open: setup shows "Error opening file for writing" for `ConquerorDialog-1.0.0.dll` when a program has it loaded (qBittorrent, for example). Move the file aside first.
 
 ## 2026-12-26, claude, Ink goes into 1.0.0
 - The owner tried Ink: after Normal, Ink, Liquid the window showed one old picture. Changed in Bare (83a2722): the child window of the processor goes with the first
