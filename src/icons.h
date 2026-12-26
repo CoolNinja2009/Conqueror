@@ -44,6 +44,7 @@ void icons_set_style(int style);
 BareImage icons_folder(const char *spec, float px);
 /* A whole icon: "drive", "drive-system", "drive-network", "drive-usb", "drive-optical", "pc", "network", "home". */
 BareImage icons_object(const char *name, float px);
+BareImage icons_window(const char *name, float px);   /* the same, or 0 when the look has line icons */
 /* What a spec shows, "lib:..." or "file:...". */
 BareImage icons_spec(const char *spec, float px);
 

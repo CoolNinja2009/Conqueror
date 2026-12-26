@@ -1,6 +1,7 @@
 /* ui_sizes.c: folder sizes in the interface (Milestone 5). The engine is sizes.c; this file connects it to the
  * file list, the selection summary, the actions and the setting. Other UI files only call into here.
  * Wording: docs/notes/m5-wording.md, "Folder sizes at a glance". */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,6 +40,42 @@ void ui_sizes_cell(Tab *t, const FsEntry *e, char *out, int cap) {
     SizeInfo s;
     out[0] = 0;
     if (ui_sizes_info(t, e, &s)) sizes_cell_text(&s, out, cap);
+}
+
+/* The largest item of the folder that t shows, from the files and the folder totals that are known. Two folders are kept, for a split view.
+ * New names or totals count again, at most each 500 ms. */
+static uint64_t largest(Tab *t) {
+    static struct { const Tab *tab; const void *list; uint64_t version, sizes, at, bytes; } seen[2];
+    int i = seen[0].tab == t ? 0 : seen[1].tab == t ? 1 : seen[0].at <= seen[1].at ? 0 : 1;
+    uint64_t now = now_ms(), sizes = sizes_revision();
+    bool same = seen[i].tab == t && seen[i].list == t->shown;
+    if (same && seen[i].version == t->snap.version && seen[i].sizes == sizes) return seen[i].bytes;
+    if (same && now - seen[i].at < 500) { bare_wake_in((float)(500 - (now - seen[i].at)) / 1000.0f + 0.01f); return seen[i].bytes; }
+    uint64_t most = 0;
+    uint32_t vol = t->kind == LOC_DIR && t->list && t->shown == t->list && !t->arc ? fs_volume(t->list) : 0;
+    for (int k = 0; k < t->snap.count; k++) {
+        const FsEntry *e = fs_at(t->shown, &t->snap, k);
+        uint64_t v = e->size;
+        if (fs_is_dir(e)) {
+            if (!vol || e->dir) continue;
+            SizeInfo s = sizes_get(vol, e->id);
+            v = s.has_total ? s.bytes : 0;
+        }
+        if (v > most) most = v;
+    }
+    seen[i].tab = t, seen[i].list = t->shown, seen[i].version = t->snap.version, seen[i].sizes = sizes, seen[i].at = now, seen[i].bytes = most;
+    return most;
+}
+
+float ui_sizes_share(Tab *t, const FsEntry *e) {
+    uint64_t v = e->size, most = largest(t);
+    if (fs_is_dir(e)) {
+        SizeInfo s;
+        if (!ui_sizes_info(t, e, &s) || !s.has_total) return -1;
+        v = s.bytes;
+    }
+    if (!most) return -1;
+    return sqrtf((float)((double)(v < most ? v : most) / (double)most));   /* a root, so a small file next to a film still has a length */
 }
 
 /* ", 12.4 GB" (to put after "Folder") for a screen reader; nothing for a file. */

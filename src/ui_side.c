@@ -211,7 +211,7 @@ static bool head(SidePart p, const char *label, bool inside) {
                                 .letter_spacing = 1.6f, .shadow = L.text_shadow);
             else bare_text(text, .font = app.font, .size = L.liquid ? L.caption - 0.5f : 11, .weight = BARE_SEMIBOLD, .color = ink,
                            .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
-            bare_box(.width = BARE_GROW, .height = 1, .color = wide ? L.hairline : BARE_CLEAR);
+            bare_box(.width = BARE_GROW, .height = 1, .color = wide && !L.sheet ? L.hairline : BARE_CLEAR);
             if (s.hovered) bare_stack(.id = bare_id_index("side_head_x", (uint32_t)id), .width = h - 4, .height = h - 4, .radius = L.liquid ? (h - 4) / 2 : 4.0f,
                        .align = BARE_CENTER, .a11y = { .role = BARE_ROLE_BUTTON, .label = "Hide from sidebar" },
                        .hover = { .color = L.hover }, .press = { .scale = 0.85f }, .animate = L.fast) {
@@ -312,7 +312,7 @@ static bool item(const Item *it, int index, bool selected) {
             bare_box(.width = 22, .height = 22, .image = orbit_ring(it->path[0] - L'A' + 1, used));
         } else if (it->image) bare_box(.width = L.compact ? 15.0f : 18.0f, .height = L.compact ? 15.0f : 18.0f, .image = it->image);
         else ui_icon(it->glyph, L.compact ? 12.0f : 15.0f, it->enabled ? (selected && L.liquid ? L.text : L.muted) : L.faint);
-        bare_column(.width = BARE_GROW, .gap = 5) {
+        bare_column(.width = BARE_GROW, .gap = L.size_lines && L.compact ? 1.0f : 5.0f) {
             bare_row(.width = BARE_GROW, .gap = 6, .align = BARE_CENTER) {
                 bare_text(it->label, .font = app.font, .size = L.font, .nowrap = true, .ellipsis = true,
                           .color = it->enabled ? L.text : L.faint,
@@ -325,10 +325,11 @@ static bool item(const Item *it, int index, bool selected) {
                               .color = it->used > 0.85f ? ui_fill_color(it->used) : L.faint, .shadow = L.text_shadow);
                 }
             }
-            if (L.liquid && !L.compact && !(L.part[TP_DRIVES] == 1) && it->used >= 0) {   /* how full the drive is, at a glance: a hairline meter */
+            if (L.liquid && (!L.compact || L.size_lines) && !(L.part[TP_DRIVES] == 1) && it->used >= 0) {   /* how full the drive is, at a glance: a hairline meter */
                 BareColor fill = ui_fill_color(it->used);
-                bare_row(.width = BARE_GROW, .height = 2, .radius = 1, .color = L.track) {
-                    bare_box(.width = BARE_PERCENT(it->used * 100), .height = 2, .radius = 1, .color = fill);
+                float h = L.size_lines ? 1.0f : 2.0f;
+                bare_row(.width = BARE_GROW, .height = h, .radius = 1, .color = L.track) {
+                    bare_box(.width = BARE_PERCENT(it->used * 100), .height = h, .radius = 1, .color = fill);
                 }
             }
         }
@@ -369,7 +370,7 @@ static void tree_rows(const wchar_t *path, int depth, Tab *t, bool can_select) {
         char name[NAME_MAX_U8];
         u8_from_w(name, sizeof name, kids[i].name, -1);
         Item it = { .id = BARE_IDI("side_tree", hash_path(kids[i].path)), .kind = LOC_DIR, .path = kids[i].path,
-                    .label = name, .glyph = IC_FOLDER, .image = icons_folder("blue", 18), .indent = indent,
+                    .label = name, .glyph = IC_FOLDER, .image = L.lines ? 0 : icons_folder("blue", 18), .indent = indent,
                     .enabled = true, .used = -1, .drag = true, .tree = tree_kind(kids[i].path) };
         bool selected = can_select && here(t, &it);
         if (item(&it, SIDE_MAX, selected)) {
@@ -533,7 +534,7 @@ void ui_sidebar(void) {
 
     Item items[SIDE_MAX];   /* Home, 8 recent folders, 32 pins, This PC, 26 drives, 12 tools, Recycle Bin */
     int n = 0, from[SIDE_GROUPS] = { 0 }, to[SIDE_GROUPS] = { 0 };
-    items[n++] = (Item){ BARE_ID("side_home"), LOC_HOME, NULL, "Home", IC_HOME, icons_object("home", 18), 0, true, -1, .view = UC_GO_HOME };
+    items[n++] = (Item){ BARE_ID("side_home"), LOC_HOME, NULL, "Home", IC_HOME, icons_window("home", 18), 0, true, -1, .view = UC_GO_HOME };
     from[SIDE_RECENT] = n;
     for (int i = 0; recent && i < R.n; i++)
         items[n++] = (Item){ BARE_IDI("side_recent_dir", (uint32_t)i), LOC_DIR, R.path[i], R.name[i], IC_FOLDER,
@@ -548,7 +549,7 @@ void ui_sidebar(void) {
     to[SIDE_PINNED] = n;
     from[SIDE_DEVICES] = n;
     if (side_on(SIDE_DEVICES)) {
-        items[n++] = (Item){ BARE_ID("side_pc"), LOC_THISPC, NULL, W_PC, IC_PC, icons_object("pc", 18), 0, true, -1, .view = UC_GO_PC };
+        items[n++] = (Item){ BARE_ID("side_pc"), LOC_THISPC, NULL, W_PC, IC_PC, icons_window("pc", 18), 0, true, -1, .view = UC_GO_PC };
         for (int i = 0; i < dn && n < SIDE_MAX - 1 - (int)countof(tools); i++)
             items[n++] = (Item){ BARE_IDI("side_drive", (uint32_t)i), LOC_DIR, drives[i].root, drives[i].label, IC_DRIVE,
                                  icons_for_drive(drives[i].root, (int)drives[i].type, 18), 0, drives[i].ready || drives[i].type == 4,
@@ -595,7 +596,7 @@ void ui_sidebar(void) {
     bare_column(.id = BARE_ID("sidebar"), .width = show ? w : BARE_ZERO, .height = BARE_GROW, .clip = true,
                 .radius = L.radius, .glass = L.liquid && show ? (L.glassy ? side_glass(t, drives, dn) : L.glass_panel) : (BareGlass){ 0 },
                 .color = L.liquid ? (show ? L.side : BARE_CLEAR) : L.side,
-                .border = L.liquid && show ? 1.0f : 0, .border_color = L.edge,
+                .border = L.liquid && show && !L.sheet ? 1.0f : 0, .border_color = L.edge,
                 .shadow = L.liquid && show ? L.float_shadow : (BareShadow){ 0 },
                 .animate = L.panel_anim, .animate_layout = ui_edge_anim(UI_EDGE_SIDEBAR, L.panel_anim)) {
         if (show) ui_edge_panel(UI_EDGE_SIDEBAR, bare_this().rect, L.liquid ? L.gap : 0);
@@ -661,13 +662,13 @@ void ui_sidebar(void) {
                  * the app (selected rows carry it too). It slides when the location changes. */
                 bare_stack(.id = BARE_ID("side_knob"), .position = BARE_ABSOLUTE, .x = r.x - col.x,
                            .y = r.y - col.y + sc.y, .width = r.w, .height = r.h, .radius = L.liquid ? L.r_control : 4,
-                           .color = L.liquid ? L.accent_soft : L.sel, .border = L.liquid && !L.glassy ? 1.0f : 0,
+                           .color = L.liquid ? L.accent_soft : L.sel, .border = L.liquid && !L.glassy && !L.sheet ? 1.0f : 0,
                            .border_color = with_alpha_c(L.accent, L.dark ? 40 : 60), .passthrough = true,
                            .animate_layout = L.slide, .animate = L.ui) {
                     if (L.liquid && !L.glassy)
-                        bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = r.h / 2 - 8, .width = 3, .height = 16,
+                        bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = r.h / 2 - 8, .width = L.sheet ? 2.0f : 3.0f, .height = 16,
                                  .radius = 1.5f, .color = L.rail, .passthrough = true,
-                                 .shadow = { 0, 0, 8, 0, with_alpha_c(L.rail, 160) });
+                                 .shadow = { 0, 0, 8, 0, with_alpha_c(L.rail, L.sheet ? 0 : 160) });
                 }
             }
             side_current = 0;

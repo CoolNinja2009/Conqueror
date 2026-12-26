@@ -747,11 +747,12 @@ void ui_preview(void) {
 #endif
                 bare_stack(.width = BARE_GROW, .height = ph, .align = BARE_CENTER) {
                     if (img) bare_box(.width = pw, .height = ph, .radius = L.liquid ? 14.0f : 4.0f, .image = img,
-                                      .image_fit = BARE_FIT_COVER, .shadow = { 0, 8, 22, 0, BARE_RGBA(0, 0, 0, 80) });
+                                      .image_fit = BARE_FIT_COVER, .shadow = { 0, 8, 22, 0, BARE_RGBA(0, 0, 0, L.sheet ? 0 : 80) });
                     else {
                         BareImage big = fs_is_dir(e) ? (in_tree ? icons_for_folder(wp, 128) : icons_for_entry(t, e, 128)) : 0;
                         if (!big) big = shell_big_icon(e);
                         if (big) bare_box(.width = 128, .height = 128, .image = big);
+                        else if (L.lines) ui_icon(ui_line_icon(e), 48, L.muted);
                     }
                 }
                 bare_text(e->name, .font = app.font, .size = 16, .weight = BARE_SEMIBOLD, .color = L.text,

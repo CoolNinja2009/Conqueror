@@ -965,7 +965,7 @@ bool ui_timeline_strip(Tab *t) {
         bare_row(.width = BARE_GROW, .pad = { 6, 10, 2, 10 }) {
             bare_row(.id = BARE_ID("tl_strip"), .width = BARE_GROW, .height = STRIP_H, .pad = { 0, 10, 0, 10 },
                      .gap = 2, .align = BARE_CENTER, .radius = STRIP_H * 0.5f, .glass = L.glass_bar,
-                     .color = BARE_CLEAR, .border = 1, .border_color = L.edge) {
+                     .color = BARE_CLEAR, .border = 1, .border_color = L.sheet ? BARE_CLEAR : L.edge) {
                 strip_body(t, log);
             }
         }

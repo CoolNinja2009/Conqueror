@@ -600,6 +600,10 @@ bool icons_dir_special(const wchar_t *dir) {
     return false;
 }
 
+/* The pictures of Conqueror, or 0 when the look has line icons. An icon that the user chose always shows. */
+static BareImage folder_picture(const char *spec, float px) { return L.lines ? 0 : icons_folder(spec, px); }
+BareImage icons_window(const char *name, float px) { return L.lines ? 0 : icons_object(name, px); }
+
 static BareImage own_icon(const wchar_t *n, float px) {
     int i = own_count ? own_find(n) : -1;
     return i >= 0 ? icons_spec(own[i].spec, px) : 0;
@@ -632,7 +636,7 @@ BareImage icons_for_folder(const wchar_t *path, float px) {
     BareImage img = own_icon(n, px);
     if (img) return img;
     char spec[48];
-    return icons_folder(place_spec(n, spec, sizeof spec) ? spec : "blue", px);
+    return folder_picture(place_spec(n, spec, sizeof spec) ? spec : "blue", px);
 }
 
 static wchar_t system_drive = 0;
@@ -656,12 +660,12 @@ BareImage icons_for_drive(const wchar_t *root, int type, float px) {
         if ((wchar_t)towupper(n[0]) == system_drive && (PLAT_ROOT_LEN > 1 || !n[1])) name = "drive-system";
         break;
     }
-    return icons_object(name, px);
+    return icons_window(name, px);
 }
 
 BareImage icons_for_location(const wchar_t *path, float px) {
     if (!path) return 0;
-    if (rpath_is_remote(path)) return path_is_root(path) ? icons_object("network", px) : icons_folder("blue", px);
+    if (rpath_is_remote(path)) return path_is_root(path) ? icons_window("network", px) : folder_picture("blue", px);
     if (!path_is_root(path)) return icons_for_folder(path, px);
     Drive drives[DRIVES_MAX];
     int n = shell_drives(drives, countof(drives));
@@ -677,7 +681,7 @@ BareImage icons_for_pin(const wchar_t *path, const char *like, float px) {
     norm(path, n, countof(n));
     BareImage img = own_icon(n, px);   /* an icon from the Change icon sheet wins */
     char spec[48];
-    if (!img && !place_spec(n, spec, sizeof spec) && emblem_spec(like, spec, sizeof spec)) return icons_folder(spec, px);
+    if (!img && !place_spec(n, spec, sizeof spec) && emblem_spec(like, spec, sizeof spec)) return folder_picture(spec, px);
     return icons_for_folder(path, px);
 }
 
@@ -688,5 +692,5 @@ BareImage icons_for_entry(const Tab *t, const FsEntry *e, float px) {
         tab_entry_path(t, e, p, countof(p));
         return icons_for_folder(p, px);
     }
-    return icons_folder("blue", px);
+    return folder_picture("blue", px);
 }

@@ -42,7 +42,8 @@ typedef enum ThemeColourId {
     X(R_CHIP, "chip_radius", 0, 14) X(ROW, "row_height", 20, 56) X(SIDE_ROW, "sidebar_row_height", 20, 56) \
     X(FONT, "text_size", 10, 18) X(CAPTION, "caption_size", 10, 16) X(TITLE, "title_size", 14, 32) \
     X(SHADOW, "shadow", 0, 2) X(BLUR, "glass_blur", 0, 40) X(REFRACTION, "glass_refraction", 0, 1) \
-    X(DISPERSION, "glass_dispersion", 0, 1) X(SHINE, "glass_shine", 0, 2) X(SPEED, "motion_speed", 0.5, 2)
+    X(DISPERSION, "glass_dispersion", 0, 1) X(SHINE, "glass_shine", 0, 2) X(SPEED, "motion_speed", 0.5, 2) \
+    X(CORNERS, "corner_limit", 0, 28)
 typedef enum ThemeNumberId {
 #define X(id, name, lo, hi) TN_##id,
     THEME_NUMBERS(X)
@@ -57,7 +58,9 @@ typedef enum ThemeNumberId {
     X(HEADER, "header", "title|path") X(CRUMBS, "path_marks", "arrows|nodes") X(TILES, "tiles", "icons|cards") \
     X(DOCK, "dock", "full|short|hide") X(STATUS, "status_line", "hide|show") X(PREVIEW, "preview", "plain|inspect") \
     X(BACKDROP, "backdrop", "desktop|gradient|solid") X(RAIL, "icon_rail", "hide|show") \
-    X(DENSITY, "density", "normal|compact")
+    X(DENSITY, "density", "normal|compact") X(SURFACES, "surfaces", "panels|sheet") \
+    X(FILE_ICONS, "file_icons", "pictures|lines") X(SIZE_LINES, "size_lines", "hide|show") \
+    X(DRAWING, "drawing", "card|processor")
 typedef enum ThemePartId {
 #define X(id, name, choices) TP_##id,
     THEME_PARTS(X)

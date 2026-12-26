@@ -391,6 +391,7 @@ const char *shell_type_name(const FsEntry *e) {
 }
 
 BareImage shell_big_icon(const FsEntry *e) {
+    if (L.lines) return 0;
     TypeSlot *s = slot_for(e);
     if (!s->type.big && plat_atomic_cas(&s->want_big, 1, 0) == 0) {
         if (s == &folder_slot) {   /* resolved on this thread already */
@@ -437,6 +438,7 @@ void shell_path_icon_prefetch(const wchar_t *path) {
 }
 
 BareImage shell_path_icon(const wchar_t *path, bool big) {
+    if (L.lines && !big) return 0;
     PathIcon *p = path_icon_find(path);
     if (!p) {
         if (path_icon_count < countof(path_icons)) {

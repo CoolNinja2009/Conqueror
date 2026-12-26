@@ -95,7 +95,7 @@ static void hero_text(const Drive *d, int dn) {
         snprintf(line, sizeof line, "Reading your drives.");
     }
     bare_column(.width = BARE_GROW, .gap = 6, .pad = { 6, 0, 0, 2 }) {
-        bare_text(date, .font = app.display, .size = 11.5f, .color = L.accent, .nowrap = true,
+        bare_text(date, .font = app.display, .size = 11.5f, .color = L.sheet ? L.faint : L.accent, .nowrap = true,
                   .transform = BARE_UPPERCASE, .letter_spacing = 1.8f, .shadow = L.text_shadow);
         bare_text(weekday, .font = app.display, .size = 46, .color = L.text, .nowrap = true, .letter_spacing = -0.5f,
                   .line_height = 1.05f, .shadow = L.text_shadow);
@@ -150,8 +150,9 @@ static void storage_card(const Drive *d, int dn, float w) {
                 if (sw < 6) sw = 6;
                 float u = used_of(&d[i]);
                 bare_column(.width = sw, .gap = 5) {
-                    bare_stack(.width = sw, .height = 10, .radius = 2.5f, .color = L.track, .clip = true) {
-                        bare_box(.width = sw * u * grow(0.1f + 0.05f * (float)i), .height = 10, .radius = 2.5f,
+                    float h = L.size_lines ? 2.0f : 10.0f;
+                    bare_stack(.width = sw, .height = h, .radius = 2.5f, .color = L.track, .clip = true) {
+                        bare_box(.width = sw * u * grow(0.1f + 0.05f * (float)i), .height = h, .radius = 2.5f,
                                  .color = ui_fill_color(u));
                     }
                     char letter[sizeof d[i].label] = { (char)d[i].root[0], 0 };
@@ -184,10 +185,10 @@ static void quick_tile(Tab *t, const Place *p, int i, float w) {
         if (s.clicked || ns.activate) tab_go(t, LOC_DIR, p->path, NULL);
         if (s.right_clicked || ns.menu) ui_ctx_path(p->path, true);
         /* the folder's own colour: a short bar on the top edge, and the tile takes it on hover */
-        bare_box(.position = BARE_ABSOLUTE, .x = 14, .y = 0, .width = s.hovered ? 40.0f : 22.0f, .height = 3,
+        if (!L.sheet) bare_box(.position = BARE_ABSOLUTE, .x = 14, .y = 0, .width = s.hovered ? 40.0f : 22.0f, .height = 3,
                  .radius = 1.5f, .color = hue, .passthrough = true, .animate_layout = L.ui);
         BareImage img = icons_for_folder(p->path, 32);
-        bare_stack(.width = 40, .height = 40, .radius = 11, .align = BARE_CENTER, .color = alpha(hue, L.dark ? 30 : 40)) {
+        bare_stack(.width = 40, .height = 40, .radius = 11, .align = BARE_CENTER, .color = L.sheet ? BARE_CLEAR : alpha(hue, L.dark ? 30 : 40)) {
             if (img) bare_box(.width = 32, .height = 32, .image = img);
             else ui_icon(p->glyph, 20, hue);
         }
@@ -266,11 +267,12 @@ static void drive_meter(Tab *t, const Drive *d, int i) {
         }
         if (d->ready && d->total) {
             /* the meter, with quarter ticks */
-            bare_stack(.width = BARE_GROW, .height = 4, .radius = 2, .color = L.track) {
+            float h = L.size_lines ? 1.0f : 4.0f;       /* a size line has no ticks */
+            bare_stack(.width = BARE_GROW, .height = h, .radius = 2, .color = L.track) {
                 BareRect r = bare_this().rect;
-                bare_box(.width = r.w > 0 ? r.w * u * grow(0.15f + 0.06f * (float)i) : 0, .height = 4, .radius = 2,
-                         .color = ui_fill_color(u), .shadow = { 0, 0, 8, 0, alpha(ui_fill_color(u), 90) });
-                for (int q = 1; q < 4; q++)
+                bare_box(.width = r.w > 0 ? r.w * u * grow(0.15f + 0.06f * (float)i) : 0, .height = h, .radius = 2,
+                         .color = ui_fill_color(u), .shadow = { 0, 0, 8, 0, alpha(ui_fill_color(u), L.sheet ? 0 : 90) });
+                for (int q = 1; q < 4 && !L.size_lines; q++)
                     bare_box(.position = BARE_ABSOLUTE, .x = r.w * (float)q / 4 - 0.5f, .y = 0, .width = 1, .height = 4,
                              .color = alpha(L.dark ? BARE_BLACK : BARE_WHITE, 90), .passthrough = true);
             }
@@ -322,7 +324,7 @@ static void drives_block(Tab *t, const Drive *d, int dn, float w, const char *no
             for (int i = 0; i < dn; i++) {
                 if (k++)
                     bare_row(.width = BARE_GROW, .pad = { 0, 12, 0, 12 }) {
-                        bare_box(.width = BARE_GROW, .height = 1, .color = L.hairline);
+                        bare_box(.width = BARE_GROW, .height = 1, .color = L.sheet ? BARE_CLEAR : L.hairline);
                     }
                 drive_meter(t, &d[i], i);
             }

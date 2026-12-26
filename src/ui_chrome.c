@@ -30,13 +30,14 @@ static void caption_buttons(void) {
         { IC_MIN, 0 }, { bare_window_maximized() ? IC_RESTORE : IC_MAX, 1 }, { IC_CLOSE, 2 } };
     /* Liquid: one capsule of glass with three quiet marks. The mark under the mouse gets its colour. */
     float ch = L.compact ? 24.0f : 32.0f;
-    bare_row(.height = L.glassy ? ch : L.liquid ? 32.0f : 40.0f, .gap = L.liquid && !L.glassy ? 6.0f : 0.0f, .align = BARE_CENTER,
+    bool quiet = L.glassy || L.sheet;
+    bare_row(.height = quiet ? ch : L.liquid ? 32.0f : 40.0f, .gap = L.liquid && !quiet ? 6.0f : 0.0f, .align = BARE_CENTER,
              .radius = L.glassy ? ch / 2 : 0, .glass = L.glassy ? L.glass_knob : (BareGlass){ 0 },
              .border = L.glassy ? 1.0f : 0, .border_color = L.edge) {
         for (int i = 0; i < 3; i++) {
             bool close = b[i].what == 2;
             BareState s = { 0 };
-            if (L.glassy) {
+            if (quiet) {
                 static const BareColor hue[3] = { { 255, 189, 46, 255 }, { 48, 209, 88, 255 }, { 255, 69, 58, 255 } };
                 BareColor c = hue[b[i].what];
                 bare_stack(.id = BARE_IDI("cap", i), .width = ch + 4, .height = ch - 2, .radius = ch / 2 - 1, .align = BARE_CENTER,
@@ -90,8 +91,8 @@ static void tab_glyph(const Tab *t, float size, BareColor c) {
         ui_icon(glyph, size - 1, t == active_tab() ? L.accent : c);
         return;
     }
-    BareImage img = t->kind == LOC_HOME ? icons_object("home", size)
-                  : t->kind == LOC_THISPC ? icons_object("pc", size) : icons_for_location(t->path, size);
+    BareImage img = t->kind == LOC_HOME ? icons_window("home", size)
+                  : t->kind == LOC_THISPC ? icons_window("pc", size) : icons_for_location(t->path, size);
     if (!img && t->kind == LOC_HOME) { ui_icon(IC_HOME, size - 2, c); return; }
     if (!img && t->kind == LOC_THISPC) { ui_icon(IC_PC, size - 2, c); return; }
     if (img) bare_box(.width = size, .height = size, .image = img);
@@ -139,7 +140,10 @@ void ui_titlebar(void) {
             /* The active tab's surface slides between tabs; declared first so labels sit on it. */
             BareRect r = dl_on ? dl_rect : vedit_on ? vedit_rect : coder_on ? coder_rect : tab_rects[app.active < MAX_TABS ? app.active : 0];
             if (r.w > 0) {
-                if (L.liquid) {
+                if (L.sheet) {      /* a line under the name, as under the names in the list */
+                    bare_box(.id = BARE_ID("tab_knob"), .position = BARE_ABSOLUTE, .x = r.x - strip.x + 12, .y = r.y - strip.y + r.h - 2,
+                             .width = r.w - 24, .height = 1, .color = L.accent, .passthrough = true, .animate_layout = L.slide, .animate = L.ui);
+                } else if (L.liquid) {
                     bare_box(.id = BARE_ID("tab_knob"), .position = BARE_ABSOLUTE, .x = r.x - strip.x, .y = r.y - strip.y,
                              .width = r.w, .height = r.h, .radius = L.part[TP_TABS] == 1 ? L.r_control - 1 : r.h / 2, .glass = L.glass_knob,
                              .color = L.glassy ? BARE_CLEAR : L.dark ? BARE_RGBA(255, 255, 255, 18) : BARE_RGBA(255, 255, 255, 110),
@@ -937,8 +941,8 @@ void ui_search_menu(void) {
 
 static void nav_capsule(Tab *t) {
     bare_row(.id = BARE_ID("nav"), .height = L.ctl, .pad = { 0, 3, 0, 3 }, .gap = 0, .align = BARE_CENTER, .radius = L.ctl / 2,
-             .glass = L.glass_knob, .color = L.glassy ? BARE_CLEAR : L.dark ? BARE_RGBA(255, 255, 255, 10) : BARE_RGBA(255, 255, 255, 120),
-             .border = 1, .border_color = L.edge, .animate = L.ui) {
+             .glass = L.glass_knob, .color = L.glassy || L.sheet ? BARE_CLEAR : L.dark ? BARE_RGBA(255, 255, 255, 10) : BARE_RGBA(255, 255, 255, 120),
+             .border = 1, .border_color = L.sheet ? BARE_CLEAR : L.edge, .animate = L.ui) {
         if (ui_icon_button(BARE_ID("back"), IC_BACK, t->pos > 0, "Back").clicked) { app_end_edit(); tab_back(t); }
         if (ui_icon_button(BARE_ID("fwd"), IC_FORWARD, t->pos + 1 < t->hist_count, "Forward").clicked) {
             app_end_edit();
@@ -1014,7 +1018,7 @@ void ui_header(void) {
                 bare_row(.id = BARE_ID("title"), .height = L.ctl, .width = BARE_GROW, .align = BARE_CENTER, .clip = true) {
                     addr_rect = bare_this().rect;
                     breadcrumbs(t);
-                    if (L.glassy && bare_box(.id = BARE_ID("addr_empty"), .width = BARE_GROW, .height = L.ctl, .cursor = BARE_CURSOR_TEXT).clicked)
+                    if ((L.glassy || L.sheet) && bare_box(.id = BARE_ID("addr_empty"), .width = BARE_GROW, .height = L.ctl, .cursor = BARE_CURSOR_TEXT).clicked)
                         app_begin_edit();   /* the empty end of the path edits it, as in Normal */
                     if (t->kind == LOC_DIR && !(app.preview && app.win.x >= 900)) ui_git_branch(t, true);
                 }
@@ -1054,10 +1058,10 @@ void ui_header(void) {
             }
         }
         search_pill(t, L.compact ? 150.0f : (L.part[TP_HEADER] == 1) && app.win.x < 1200 ? 150.0f : app.win.x > 1100 ? 240.0f : 180.0f);
-        if (L.glassy && L.part[TP_DOCK] == 2) {   /* no dock: its More button is here, with the sort and the view in it */
+        if ((L.glassy || L.sheet) && L.part[TP_DOCK] == 2) {   /* no dock: its More button is here, with the sort and the view in it */
             BareState m = { 0 };
             bare_stack(.width = L.ctl, .height = L.ctl, .radius = L.ctl / 2, .align = BARE_CENTER, .glass = L.glass_knob,
-                       .border = 1, .border_color = L.edge)
+                       .border = 1, .border_color = L.sheet ? BARE_CLEAR : L.edge)
                 m = ui_icon_button(BARE_ID("cmd_more"), IC_MORE, true, "More");
             if (m.clicked) ui_more_menu(m.rect);
         }

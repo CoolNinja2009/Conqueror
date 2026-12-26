@@ -23,6 +23,11 @@ bool ui_theme_save(const char *name);
 bool ui_theme_undo(void);                         /* the appearance before the last change */
 const wchar_t *ui_theme_folder(void);             /* it exists after the call */
 
+/* The start: does the last look draw on the processor (TP_DRAWING)? This is known before the saved state is open, from an empty file next to
+ * it, because the GPU device is made first. ui_theme_note_start keeps the file correct: call it in each frame. */
+bool ui_theme_starts_on_processor(void);
+void ui_theme_note_start(void);
+
 void ui_theme_page(void);                         /* the cards and the settings of the theme, in Settings */
 int  ui_theme_check_file(const wchar_t *path);    /* Conqueror --check-theme <file>: writes the report; the exit code */
 

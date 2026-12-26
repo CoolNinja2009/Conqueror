@@ -1155,6 +1155,7 @@ int main(void) {
     if (!spare && !picker_parse()) return 2;
     if (picker_active()) saving = false;
     portable_apply();               /* portable mode: the state folder next to the program, before Bare and db_open */
+    bare_window_cpu(ui_theme_starts_on_processor());     /* then there is no GPU device to make */
     bare_prepare();                 /* the GPU device is made on a thread while the setup below runs */
     plat_ui_thread_begin();
     if (spare) {                    /* only what does not depend on the saved state */
@@ -1239,12 +1240,14 @@ int main(void) {
     posters_start(bare_wake);
     player_set_wake(bare_wake);
     mark("media");
-    const char *appear = getenv("CONQUEROR_APPEARANCE");   /* for captures: liquid | nexus | normal | normal-light ... */
+    const char *appear = getenv("CONQUEROR_APPEARANCE");   /* for captures: liquid | nexus | normal | normal-light | theme-ink dark ... */
     if (appear && appear[0]) {
         saving = false;             /* a forced look is for this run only, never saved over the user's choice */
         app.appear = strstr(appear, "normal") ? APPEAR_NORMAL : strstr(appear, "nexus") ? APPEAR_NEXUS : APPEAR_LIQUID;
         if (!strncmp(appear, "theme-", 6)) {   /* theme-ember: a theme of themes/ */
-            const Theme *t = ui_theme_builtin(appear + 6);
+            char id[THEME_ID_MAX];
+            sscanf(appear + 6, "%40[^ ]", id);
+            const Theme *t = ui_theme_builtin(id);
             app.appear = APPEAR_LIQUID;
             if (t) { look_set_theme(t); look_apply_pending(); }
         }
@@ -1304,6 +1307,8 @@ int main(void) {
             if (now > want_front_until || (front_since && now - front_since > 400)) want_front_until = 0;
             else bare_wake_in(0.05f);
         }
+        bare_window_cpu(look_draws_on_processor());
+        if (saving) ui_theme_note_start();
         whole_frame(NULL);
         place_frame();
         next_spare(frame_no == 1);

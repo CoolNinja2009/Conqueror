@@ -830,6 +830,36 @@ static void spoken_details(Tab *t, const FsEntry *e, const WatchInfo *w, bool pl
 /* The list's own keyboard focus: the current item, when no field or button has Bare's focus. */
 static bool item_has_focus(const Tab *t, const FsEntry *e) { return t->focus == e->id && !bare_focused(); }
 
+/* The line icon of an item, by its extension. */
+uint32_t ui_line_icon(const FsEntry *e) {
+    static const struct { uint32_t icon; const char *ext; } kinds[] = {      /* pictures, songs and videos have lists of their own */
+        { IC_ZIP, " zip 7z rar tar gz tgz xz zst bz2 cab iso jar " },
+        { 0xE943 /* Code */, " c h cpp hpp cc cs rs go py js ts tsx jsx java kt swift lua rb php html css scss json xml yaml yml toml sql sh bat ps1 cmake " },
+        { 0xE74C /* AllApps */, " exe msi appx msix com " }, { IC_LINK, " lnk url " },
+    };
+    if (fs_is_dir(e)) return IC_FOLDER;
+    const char *ext = e->name + e->ext;
+    if (is_video(e)) return IC_VIDEO;
+    if (is_audio_ext(ext)) return IC_MUSIC;
+    if (is_picture_ext(ext) && _stricmp(ext, "ts")) return IC_PICTURES;
+    char word[16];
+    int n = 0;
+    word[n++] = ' ';
+    for (const char *p = ext; *p && n < 14; p++) word[n++] = *p >= 'A' && *p <= 'Z' ? (char)(*p + 32) : *p;
+    word[n++] = ' ';
+    word[n] = 0;
+    for (int i = 0; n > 2 && i < countof(kinds); i++) if (strstr(kinds[i].ext, word)) return kinds[i].icon;
+    return IC_DOC;
+}
+
+/* The size line: as long as the item is large, next to the largest item of the folder. The Size column has the figures. */
+static void size_line(Tab *t, const FsEntry *e, bool sel, float x, float y, float width) {
+    float share = ui_sizes_share(t, e);
+    if (share <= 0 || width < 8) return;     /* not known, or empty */
+    bare_box(.position = BARE_ABSOLUTE, .x = x, .y = y, .width = fmaxf(1, width * share), .height = 1, .color = sel ? L.accent : L.faint,
+             .passthrough = true);
+}
+
 static void detail_row(Tab *t, int pos, bool *row_clicked) {
     const FsEntry *e = tab_at(t, pos);
     if (!e) return;
@@ -889,6 +919,10 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
         if (sel && L.liquid && !L.glassy)
             bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = rh / 2 - 8, .width = 3, .height = 16, .radius = 1.5f,
                      .color = L.rail, .passthrough = true);
+        if (L.size_lines) {
+            float x = 10 + (content ? 40.0f : L.compact ? 16.0f : L.glassy || !L.liquid ? 20.0f : 24.0f) + 10 + (app.check_boxes ? 26.0f : 0);
+            size_line(t, e, sel, x, (rh > L.row_h && !content ? L.row_h - 6 : rh) - 4, (details ? name_w(t) : s.rect.w) - x - 12);
+        }
         bare_row(.width = BARE_GROW, .height = content ? rh : rh > L.row_h ? L.row_h - 6 : L.row_h, .align = BARE_CENTER) {
             bare_row(.width = details ? name_w(t) : BARE_GROW, .gap = 10,
                      .pad = { 0, 8, 0, 10 }, .align = BARE_CENTER, .a11y = { .role = details ? BARE_ROLE_CELL : 0 }) {
@@ -904,7 +938,9 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                 }
                 if (art) bare_box(.width = is, .height = is, .radius = L.r_chip, .image = art, .image_fit = BARE_FIT_COVER);
                 else if (folder) bare_box(.width = is, .height = is, .image = folder);
-                else if (ty->icon) bare_box(.width = is, .height = is, .image = ty->icon);
+                else if (ty->icon && !L.lines) bare_box(.width = is, .height = is, .image = ty->icon);
+                else if (L.lines) bare_stack(.width = is, .height = is, .align = BARE_CENTER)
+                    ui_icon(ui_line_icon(e), content ? 24.0f : L.compact ? 13.0f : 15.0f, L.muted);
                 else ui_icon(fs_is_dir(e) ? IC_FOLDER : IC_DOC, 16, L.muted);
                 char nbuf[NAME_MAX_U8];
                 if (content)   /* Content: the type under the name */
@@ -1608,7 +1644,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
             if (img) {
                 bare_box(.width = PIC_W, .height = PIC_H, .radius = L.liquid ? 10.0f : 4.0f, .image = img,
                          .image_fit = BARE_FIT_COVER, .border = 1, .border_color = L.hairline,
-                         .shadow = { 0, 4, 12, 0, BARE_RGBA(0, 0, 0, 70) });
+                         .shadow = { 0, 4, 12, 0, BARE_RGBA(0, 0, 0, L.sheet ? 0 : 70) });
                 if (frame) {   /* where in the film: a line across the bottom of the picture */
                     bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = PIC_H - 3, .width = PIC_W, .height = 3, .color = BARE_RGBA(0, 0, 0, 120),
                              .passthrough = true);
@@ -1622,7 +1658,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                 BareImage big = fs_is_dir(e) ? icons_for_entry(t, e, 96) : 0;
                 if (!big) big = shell_big_icon(e);
                 if (big) bare_box(.width = 96 * TK, .height = 96 * TK, .image = big);
-                else ui_icon(fs_is_dir(e) ? IC_FOLDER : IC_DOC, 56 * TK, L.muted);
+                else ui_icon(ui_line_icon(e), (L.lines ? 34 : 56) * TK, L.muted);
             }
             if (len > 0 && !(watched && w.completed) && !frame) {   /* the length, bottom right */
                 char l[24];
@@ -1682,6 +1718,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
         }
         /* under the picture: every video has its bar (the empty track until it's played); other tiles keep the space so
          * names line up */
+        if (L.size_lines) size_line(t, e, sel, (TILE_W - PIC_W) / 2, PIC_H + 13, PIC_W);     /* between the picture and the name */
         if (app.check_boxes) item_box(t, e, sel, sel || s.hovered, TILE_W - 26, 10, true);
         if (video) watch_bar(watched ? &w : NULL, PIC_W, 4);
         else bare_box(.width = PIC_W, .height = 4);
@@ -1828,8 +1865,8 @@ static void drive_card(Tab *t, const Drive *d, int i, float w) {
              .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = d->label, .value = spoken, .focused = ring },
              .align = BARE_CENTER, .radius = L.liquid ? 20.0f : 6.0f,
              .glass = L.liquid && !L.glassy ? L.glass_knob : (BareGlass){ 0 },
-             .color = hot ? L.accent_soft : (L.glassy ? L.card : L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR),
-             .border = ring || hot ? 2.0f : 1.0f, .border_color = ring || hot ? L.accent : L.liquid ? L.hairline : BARE_CLEAR,
+             .color = hot ? L.accent_soft : (L.glassy || L.sheet ? L.card : L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR),
+             .border = ring || hot ? 2.0f : 1.0f, .border_color = ring || hot ? L.accent : L.sheet ? L.card_border : L.liquid ? L.hairline : BARE_CLEAR,
              .hover = { .color = L.hover, .offset = { 0, L.liquid ? -2.0f : 0 } },
              .press = { .scale = L.liquid ? 0.98f : 0 }, .animate = L.ui) {
         NavState ns = ui_nav_page(id, bare_this().rect);
@@ -1849,10 +1886,11 @@ static void drive_card(Tab *t, const Drive *d, int i, float w) {
             if (d->ready && d->total) {
                 float used = 1.0f - (float)((double)d->free / (double)d->total);
                 bool full = used > 0.9f;
-                bare_stack(.width = BARE_GROW, .height = 6, .radius = 3,
-                           .color = L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 30 : 90) : L.field_border) {
-                    bare_box(.id = PIDI("drive_bar", (uint32_t)i), .width = BARE_PERCENT(used * 100), .height = 6,
-                             .radius = 3, .color = full ? L.danger : L.accent, .animate = L.panel_anim);
+                float h = L.size_lines ? 1.0f : 6.0f;
+                bare_stack(.width = BARE_GROW, .height = h, .radius = 3,
+                           .color = L.size_lines ? L.track : L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 30 : 90) : L.field_border) {
+                    bare_box(.id = PIDI("drive_bar", (uint32_t)i), .width = BARE_PERCENT(used * 100), .height = h,
+                             .radius = 3, .color = L.size_lines ? ui_fill_color(used) : full ? L.danger : L.accent, .animate = L.panel_anim);
                 }
                 char a[32], b[32], line[96];
                 fmt_size(a, sizeof a, d->free);
@@ -1876,8 +1914,8 @@ static void place_card(Tab *t, const Place *p, int i, float w) {
              .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = p->name, .value = spoken_path, .focused = ring },
              .align = BARE_CENTER, .radius = L.liquid ? 18.0f : 6.0f,
              .glass = L.liquid && !L.glassy ? L.glass_knob : (BareGlass){ 0 },
-             .color = L.glassy ? L.card : L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR,
-             .border = ring ? 2.0f : 1.0f, .border_color = ring ? L.accent : L.liquid ? L.hairline : BARE_CLEAR,
+             .color = L.glassy || L.sheet ? L.card : L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR,
+             .border = ring ? 2.0f : 1.0f, .border_color = ring ? L.accent : L.sheet ? L.card_border : L.liquid ? L.hairline : BARE_CLEAR,
              .hover = { .color = L.hover, .offset = { 0, L.liquid ? -2.0f : 0 } },
              .press = { .scale = L.liquid ? 0.98f : 0 }, .animate = L.ui) {
         NavState ns = ui_nav_page(id, bare_this().rect);

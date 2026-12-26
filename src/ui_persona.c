@@ -151,7 +151,7 @@ void ui_persona_chip(void) {
     }
     bare_row(.id = BARE_ID("persona_chip"), .height = 20, .pad = { 0, 9, 0, 7 }, .gap = 6, .radius = 10, .align = BARE_CENTER,
              .a11y = { .role = BARE_ROLE_BUTTON, .label = name, .help = "Opens the What you are sheet." },
-             .color = L.accent_soft, .hover = { .color = L.hover }, .press = { .scale = 0.96f }, .animate = L.fast) {
+             .color = L.sheet ? BARE_CLEAR : L.accent_soft, .hover = { .color = L.hover }, .press = { .scale = 0.96f }, .animate = L.fast) {
         if (bare_this().clicked) ui_persona_show(false);
         ui_icon(IC_PERSON, 11, L.accent);
         bare_text(label, .font = app.font, .size = 12, .color = have() ? L.text : L.muted, .nowrap = true);

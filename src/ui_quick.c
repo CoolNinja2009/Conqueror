@@ -475,7 +475,7 @@ static void view_info(Tab *t, const FsEntry *e) {
     if (!big && e) big = shell_big_icon(e);
     bare_column(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 14) {
         if (big) bare_box(.width = 160, .height = 160, .image = big, .radius = 8);
-        else ui_icon(Q.is_dir ? IC_FOLDER : IC_DOC, 64, L.faint);
+        else ui_icon(e && L.lines ? ui_line_icon(e) : Q.is_dir ? IC_FOLDER : IC_DOC, 64, L.faint);
         line(Q.name, 18, L.text, true);
         if (Q.waiting) line("Extracting a copy from the archive\xE2\x80\xA6", L.font, L.muted, false);
         else if (Q.kind == QK_OTHER && !Q.is_dir && !Q.info_only)

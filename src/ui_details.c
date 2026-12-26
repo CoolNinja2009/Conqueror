@@ -193,6 +193,7 @@ void ui_details_draw_path(Tab *t, const FsEntry *e, const wchar_t *explicit_path
                     BareImage big = dir ? (tree_mode ? icons_for_folder(wp, 128) : icons_for_entry(t, e, 128)) : 0;
                     if (!big) big = shell_big_icon(e);
                     if (big) bare_box(.width = 128, .height = 128, .image = big);
+                    else if (L.lines) ui_icon(ui_line_icon(e), 48, L.muted);
                 }
             }
             bare_text(e->name, .font = app.font, .size = 16, .weight = BARE_SEMIBOLD, .color = L.text, .shadow = L.text_shadow);

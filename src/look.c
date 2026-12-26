@@ -146,6 +146,13 @@ static int part_of(Appearance style, const Theme *theme, ThemePartId id) {
     return 0;
 }
 
+/* The processor draws the window (bare_window_cpu). It also does so in high contrast, where a theme has no other effect. Glass needs the
+ * graphics card. */
+bool look_draws_on_processor(void) {
+    const Theme *t = look_theme();
+    return t && t->part[TP_DRAWING] == 1 && !L.glassy;
+}
+
 int look_part(ThemePartId id) { return part_of(app.appear, look_theme(), id); }
 
 void look_choose(Appearance style) {
@@ -221,6 +228,7 @@ static void apply_theme(Look *l, const Theme *t) {
         { TN_TITLE, &l->title },
     };
     for (int i = 0; i < (int)countof(sizes); i++) if (t->has_num[sizes[i].id]) *sizes[i].to = t->num[sizes[i].id];
+    if (t->has_num[TN_CORNERS]) l->corner_limit = t->num[TN_CORNERS];
     if (l->liquid && l->radius < 1 && t->has_num[TN_RADIUS]) l->radius = 1;   /* Bare reads 0 as "not set" */
     if (t->has_num[TN_SHADOW]) l->float_shadow.color.a = (uint8_t)fminf(255, l->float_shadow.color.a * t->num[TN_SHADOW]);
     if (l->glassy) {
@@ -260,6 +268,7 @@ void look_update(void) {
     }
     L = look_build(app.appear, look_theme());
     bare_background(L.window);
+    bare_set_corner_limit(L.corner_limit < 0 ? 0 : L.corner_limit < 0.01f ? 0.01f : L.corner_limit);   /* 0 is "no limit" there */
     {   /* Text fields take the theme's body text: Conqueror's font and size, not Bare's 16 px default, so a field's
          * text matches the labels around it. The selection in a field is the accent. */
         BareTheme th = *bare_theme_dark();
@@ -444,7 +453,11 @@ Look look_build(Appearance style, const Theme *theme) {
         }
     }
     l.compact = l.part[TP_DENSITY] == 1 && !app.high_contrast;
-    l.gap = l.compact ? 5.0f : 10.0f;
+    l.sheet = l.liquid && l.part[TP_SURFACES] == 1 && l.part[TP_BACKDROP] != 0;
+    l.lines = l.part[TP_FILE_ICONS] == 1;
+    l.size_lines = l.part[TP_SIZE_LINES] == 1;
+    l.corner_limit = -1;
+    l.gap = l.sheet ? 4.0f : l.compact ? 5.0f : 10.0f;
     l.ctl = l.compact ? 26.0f : 38.0f;
     l.btn = l.compact ? 22.0f : l.liquid ? 32.0f : 32.0f;
     l.edge = l.panel_edge = l.hairline;
@@ -454,10 +467,22 @@ Look look_build(Appearance style, const Theme *theme) {
         l.float_shadow = l.panel_shadow = (BareShadow){ 0, 7, 24, 0, rgba(0, 0, 0, l.dark ? 88 : 40) };
         l.panel = l.dark ? rgba(20, 23, 32, 240) : rgba(255, 255, 255, 240);
         l.side = l.panel;
+        if (l.sheet) {      /* no glass at all, and nothing has a shadow */
+            l.float_shadow = l.panel_shadow = (BareShadow){ 0 };
+            l.panel = l.side = l.panel_edge = l.card = l.card_border = BARE_CLEAR;
+            l.glass_menu = (BareGlass){ .refraction = BARE_ZERO, .depth = 1, .blur = BARE_ZERO, .dispersion = BARE_ZERO, .shine = BARE_ZERO };
+            l.sel_border = BARE_CLEAR;
+        }
         l.glass_dock = l.glass_menu;
     } else if (l.liquid) liquid_glass(&l);
     if (nexus) apply_theme(&l, nexus);
     if (theme) apply_theme(&l, theme);
+    if (l.sheet) {
+        if (!l.glass_menu.tint.a) l.glass_menu.tint = l.window;
+        l.glass_menu.tint.a = 255;
+        l.glass_dock = l.glass_menu;
+        l.edge = with_alpha(l.text, 130);
+    }
     if (l.glassy) {   /* the surfaces that take the window colour, when a theme changed it */
         l.glass_window.tint = with_alpha(l.window, l.glass_window.tint.a);
         l.glass_strip.tint = with_alpha(l.window, l.glass_strip.tint.a);
@@ -499,7 +524,7 @@ void ui_section(const char *index, const char *label) {
         return;
     }
     bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) {
-        if (index) bare_text(index, .font = app.display, .size = 11, .color = L.accent, .nowrap = true,
+        if (index) bare_text(index, .font = app.display, .size = 11, .color = L.sheet ? L.faint : L.accent, .nowrap = true,
                              .letter_spacing = 0.8f, .shadow = L.text_shadow);
         bare_text(label, .font = app.display, .size = 11, .color = L.muted, .nowrap = true, .transform = BARE_UPPERCASE,
                   .letter_spacing = 1.8f, .shadow = L.text_shadow);
@@ -563,7 +588,7 @@ static int utf8(uint32_t cp, char *s) {
 }
 
 BareColor ui_fill_color(float used) {
-    return used > 0.9f ? L.danger : used > 0.85f ? L.warn : L.accent;
+    return used > 0.9f ? L.danger : used > 0.85f ? L.warn : L.size_lines ? L.text : L.accent;
 }
 
 BareColor ui_place_hue(uint32_t glyph) {

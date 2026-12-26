@@ -11,6 +11,7 @@
 #include "ui_settings.h"
 #include "ui_commands.h"
 #include "db.h"
+#include "plat/plat_spare.h"
 #include "picker.h"
 #include "themes_builtin.h"
 
@@ -93,6 +94,7 @@ static void check_contrast(const Theme *t, ThemeIssues *is) {
         Look l = look_build((Appearance)t->base, t);
         const char *mode = m ? "light" : "dark";
         BareColor panel = l.liquid && l.part[TP_BACKDROP] == 0 ? l.glass_panel.tint : l.panel;
+        if (l.sheet && panel.a < 200) panel = l.window;
         BareColor menu = l.liquid ? l.glass_menu.tint : l.bar;
         struct { const char *text, *on; BareColor t, s, u; } pair[] = {
             { "text", "panel", l.text, panel, l.window }, { "text", "sidebar", l.text, l.liquid && l.part[TP_BACKDROP] == 0 ? panel : l.side, l.window },
@@ -393,6 +395,43 @@ void ui_theme_quit(void) {      /* a normal end is no crash */
     if (starting) { starting = false; db_unset("theme.starts"); }
 }
 
+static void start_note(wchar_t *out) {
+    db_state_dir(out, ADDR_MAX - 16);
+    wcscat(out, PLAT_SEPW L"processor");
+}
+
+bool ui_theme_starts_on_processor(void) {
+    const char *forced = getenv("CONQUEROR_APPEARANCE");
+    if (forced && !strncmp(forced, "theme-", 6)) {
+        char id[THEME_ID_MAX] = "";
+        sscanf(forced + 6, "%40[^ ]", id);
+        const Theme *t = ui_theme_builtin(id);
+        return t && t->part[TP_DRAWING] == 1;
+    }
+    if (forced && forced[0]) return false;
+    wchar_t path[ADDR_MAX];
+    start_note(path);
+    return plat_attrs(path) != PLAT_ATTR_INVALID;
+}
+
+void ui_theme_note_start(void) {
+    static int noted = -1;
+    int now = look_draws_on_processor();
+    if (now == noted || trying.path[0]) return;     /* a restart does not use the tried file */
+    bool change = noted >= 0;
+    if (noted < 0) noted = ui_theme_starts_on_processor();
+    if (now == noted) return;
+    noted = now;
+    wchar_t path[ADDR_MAX];
+    start_note(path);
+    if (now) write_file(path, "");
+    else plat_delete_file(path);
+    if (change && app_fast_start()) {       /* the process that waits for the next start has the memory of the old look */
+        plat_spare_quit();
+        plat_spare_start();
+    }
+}
+
 int ui_theme_check_file(const wchar_t *path) {
     static Theme t;
     ThemeIssues is;
@@ -418,6 +457,7 @@ static void line(float w, BareColor c) { bare_box(.width = w, .height = 4, .radi
 
 /* A small window in the colours and forms of a look. */
 static void picture(const Look *l, float w) {
+    static const float sizes[] = { 78, 30, 58, 12, 44, 20, 8 };      /* the size lines of the rows */
     BareColor win = l->part[TP_BACKDROP] == 1 && l->liquid ? l->gradient[0] : l->window;
     win.a = 255;
     BareColor side = solid(l->glassy ? l->glass_side.tint : l->liquid && l->part[TP_BACKDROP] == 0 ? l->glass_panel.tint : l->side, win);
@@ -444,12 +484,13 @@ static void picture(const Look *l, float w) {
                             bare_box(.width = 25, .height = 19, .radius = 4, .color = solid(l->card, panel), .border = 1,
                                      .border_color = i == 1 ? l->accent : l->hairline);
                     } else {
-                        for (int i = 0; i < (l->compact ? 7 : 4); i++) {
+                        for (int i = 0; i < (l->size_lines ? 6 : l->compact ? 7 : 4); i++) {
                             bare_row(.width = BARE_GROW, .height = l->compact ? 7.0f : 12.0f, .pad = { 0, 4, 0, 4 }, .gap = 5, .align = BARE_CENTER,
                                      .radius = l->r_control / 2, .color = i == 1 ? solid(l->sel, panel) : BARE_CLEAR) {
                                 bare_box(.width = l->compact ? 4.0f : 7.0f, .height = l->compact ? 4.0f : 7.0f, .radius = 2, .color = l->hue[i % 5]);
                                 line(i % 2 ? 40.0f : 54.0f, l->text);
                             }
+                            if (l->size_lines) bare_row(.pad = { 0, 0, 0, 13 }) bare_box(.width = sizes[i], .height = 1, .color = i == 1 ? l->accent : l->faint);
                         }
                     }
                 }
@@ -585,7 +626,7 @@ static void change(void) {
     static const char *const corners[] = { "Square", "Small", "Round" }, *const rows[] = { "Low", "Normal", "High" },
                       *const texts[] = { "Small", "Normal", "Large" }, *const sides[] = { "Left", "Right" },
                       *const tiles[] = { "Icons", "Cards" }, *const paths[] = { "Title and path", "Path only" },
-                      *const backs[] = { "Desktop", "Gradient", "Plain color" };
+                      *const backs[] = { "Desktop", "Gradient", "Plain color" }, *const drawing[] = { "Graphics card", "Processor" };
     int v = pick("theme_corner", "Corners", corners, 3, L.r_card < 3 ? 0 : L.r_card < 10 ? 1 : 2);
     if (v >= 0) {
         static const float panel[] = { 2, 10, 20 }, small[] = { 1, 6, 14 }, ctl[] = { 1, 5, 10 }, chip[] = { 1, 3, 6 };
@@ -623,6 +664,7 @@ static void change(void) {
             did = true;
         }
     }
+    if (!L.glassy && (v = pick("theme_drawing", "Drawing", drawing, 2, look_draws_on_processor())) >= 0) { t.part[TP_DRAWING] = v; did = true; }
     if (did) edited(&t);
 }
 
@@ -638,7 +680,7 @@ void ui_theme_page(void) {
     char remove[THEME_ID_MAX] = "";
     int remove_at = -1;
     bare_column(.width = BARE_GROW, .gap = 10, .a11y = { .role = BARE_ROLE_GROUP, .label = "Themes" }) {
-        ui_settings_note("Themes", "Liquid, Normal, Nexus, Compact, Ember, Paper and your own.");
+        ui_settings_note("Themes", "Liquid, Normal, Nexus, Compact, Ember, Ink, Paper and your own.");
         while (n < total) {
             bare_row(.width = BARE_GROW, .gap = 10) {
                 for (int col = 0; col < 3 && n < total;) {

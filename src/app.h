@@ -77,6 +77,10 @@ typedef struct Look {
     BareGlass glass_strip;          /* the header, over rows that scroll under it: frost that dissolves downward */
     bool glassy;                    /* Liquid itself, not a theme with flat panels (Nexus): content has no frame */
     bool compact;                   /* TP_DENSITY: small controls */
+    bool sheet;                     /* TP_SURFACES: all of the window is one plain sheet, and menus have a line around them */
+    bool lines;                     /* TP_FILE_ICONS: line icons in place of the pictures of folders, files and drives */
+    bool size_lines;                /* TP_SIZE_LINES: a line under each name shows its size next to the largest item */
+    float corner_limit;             /* no corner is rounder than this, or below 0: no limit */
     BareColor edge;                 /* the border of a glass surface. Clear in dark Liquid: the glass draws its own edge */
     BareColor panel_edge;           /* the border of a content panel */
     BareShadow panel_shadow;
@@ -118,6 +122,8 @@ Look look_build(Appearance style, const Theme *theme);
 const Theme *look_theme(void);
 void look_set_theme(const Theme *theme);
 int look_part(ThemePartId id);      /* also before the first look_update */
+bool look_draws_on_processor(void); /* TP_DRAWING */
+uint32_t ui_line_icon(const FsEntry *e);    /* the line icon of an item, by its extension (ui_files.c) */
 void look_apply_pending(void);
 void look_update(void);             /* from app.appear, app.dark, accent, motion and contrast settings */
 void look_focus_ring(bool field);    /* field: the focused text field shows focus itself (no ring) */
@@ -945,6 +951,7 @@ void ui_arc_passwords_open(void);
 /* Folder sizes (ui_sizes.c; the engine is sizes.c). */
 struct SizeInfo;
 bool ui_sizes_info(Tab *t, const FsEntry *e, struct SizeInfo *out);   /* false for a file */
+float ui_sizes_share(Tab *t, const FsEntry *e);   /* the length of a size line, 0 to 1. Below 0: the size is not known */
 void ui_sizes_cell(Tab *t, const FsEntry *e, char *out, int cap);      /* "12.4 GB", "Calculating…", "" */
 void ui_sizes_spoken(Tab *t, const FsEntry *e, char *out, int cap);    /* ", 12.4 GB" after "Folder" */
 void ui_sizes_help(Tab *t, const FsEntry *e, char *out, int cap);      /* the tooltip text */

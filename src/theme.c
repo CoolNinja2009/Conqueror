@@ -258,7 +258,8 @@ bool theme_parse(const char *text, size_t len, Theme *t, ThemeIssues *is) {
     if (t->base == THEME_NORMAL)
         for (int i = 0; i < TP_COUNT; i++) {
             char where[64];
-            bool works = i == TP_SIDEBAR || i == TP_DRIVES || i == TP_TAB_ICONS || i == TP_CRUMBS || i == TP_TILES || i == TP_PREVIEW;
+            bool works = i == TP_SIDEBAR || i == TP_DRIVES || i == TP_TAB_ICONS || i == TP_CRUMBS || i == TP_TILES || i == TP_PREVIEW ||
+                         i == TP_FILE_ICONS || i == TP_SIZE_LINES || i == TP_DRAWING;
             where_is(where, sizeof where, "parts", parts[i].name);
             if (t->part[i] >= 0 && !works) theme_issue(is, false, where, "This has no effect with the base \"normal\".");
         }
