@@ -403,6 +403,7 @@ void ui_history_sheet(void);
 
 /* The Settings panel (ui_settings.c): every saved preference, in sections. */
 void ui_settings_open(void);
+void ui_settings_find(const char *text);   /* opens it with a search */
 void ui_settings_open_profiles(void);   /* at the page Profiles (ui_setup.c) */
 bool ui_settings_open_now(void);
 void ui_settings_sheet(void);

@@ -280,7 +280,8 @@ static const CmdDef table[] = {
 #ifndef __APPLE__
     { UC_UPDATE, "update", NULL, "Check for updates", "Looks for a new version of Conqueror on GitHub.", "", IC_REFRESH, 0, { { 0 } }, 0 },
 #endif
-    { UC_SETTINGS, "settings", NULL, "Settings", "Opens Settings.", "Ctrl+,", IC_SETTINGS, 0, { { 0 } }, 0 },
+    { UC_SETTINGS, "settings", NULL, "Settings", "Opens Settings, or finds a setting by its words.", "Ctrl+,", IC_SETTINGS, 0,
+      { { "text", CMD_ARG_TEXT, true, true, NULL } }, 1 },
     { UC_HISTORY_CLEAR, "history", "clear", "Clear history: recent locations, searches, closed tabs, commands",
       "Lets you clear recent locations, searches, closed tabs and commands.", "", IC_HISTORY, 0, { { 0 } }, 0 },
     { UC_SIZE_CALC, "sizes", "calculate", "Calculate now", "Calculates the sizes of the selected folders.", "", IC_REFRESH, 0, { { 0 } }, 0 },
@@ -2221,7 +2222,14 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         app.restore_session = !app.restore_session;
         app_toast(app.restore_session ? "Your tabs will reopen when Conqueror starts." : "Conqueror will start with a new tab.");
         break;
-    case UC_SETTINGS: ui_settings_open(); break;
+    case UC_SETTINGS:
+        ui_settings_open();
+        if (argc) {
+            char words[96];
+            join_words(argv, argc, words, (int)sizeof words);
+            ui_settings_find(words);
+        }
+        break;
     case UC_ABOUT: ui_settings_open_about(); break;
     case UC_UPDATE: ui_update_check(); break;
     case UC_HISTORY_CLEAR: ui_history_open(); break;

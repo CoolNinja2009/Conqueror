@@ -6,8 +6,9 @@ The app runs on its own hidden desktop with played keys, its own state folder an
 test_stale_list.py. The script then compares the files on the disk. It does not use the clipboard, because all desktops share it.
 The case "delete" puts one file of the test into the Recycle Bin and takes it back with Undo.
 """
-import ctypes, hashlib, os, random, shutil, sqlite3, subprocess, sys, tempfile, threading, time
+import ctypes, hashlib, os, random, shutil, sqlite3, subprocess, sys, tempfile, threading, time, zipfile
 from concurrent.futures import ThreadPoolExecutor
+from ctypes import wintypes as w
 
 import test_stale_list as h
 
@@ -270,6 +271,152 @@ def screens(b):
                 f.result()
             except AssertionError as e:
                 raise AssertionError(f'{job}: {e}')
+
+
+class ProcessEntry(ctypes.Structure):
+    _fields_ = [('size', w.DWORD), ('usage', w.DWORD), ('pid', w.DWORD), ('heap', ctypes.c_void_p), ('module', w.DWORD), ('threads', w.DWORD),
+                ('parent', w.DWORD), ('priority', w.LONG), ('flags', w.DWORD), ('name', w.WCHAR * 260)]
+
+
+def children(pid):
+    """The programs that this process started: (name, id)."""
+    k = h.k32
+    k.CreateToolhelp32Snapshot.restype = w.HANDLE
+    k.Process32FirstW.argtypes = k.Process32NextW.argtypes = [w.HANDLE, ctypes.POINTER(ProcessEntry)]
+    snap, e, out = w.HANDLE(k.CreateToolhelp32Snapshot(2, 0)), ProcessEntry(size=ctypes.sizeof(ProcessEntry)), []
+    more = k.Process32FirstW(snap, ctypes.byref(e))
+    while more:
+        if e.parent == pid:
+            out.append((e.name, e.pid))
+        more = k.Process32NextW(snap, ctypes.byref(e))
+    k.CloseHandle(snap)
+    return out
+
+
+@case
+def archives(b):
+    """Quick ZIP and Quick 7z of a tree, then an extract of each: the same bytes."""
+    tree(b.path('data'), 300, 5)
+    want = hashes(b.path('data'))
+    for kind, ext in (('zip', '.zip'), ('7z', '.7z')):
+        b.app(['300:key:home'] + typed(340, f':archive {kind}') + ['560:key:enter'], 1500)
+        made = [n for n in os.listdir(b.files) if n.endswith(ext)]
+        assert len(made) == 1, f'{kind}: {os.listdir(b.files)}'
+        out = b.path('out ' + kind)
+        os.mkdir(out)
+        os.rename(b.path(made[0]), os.path.join(out, 'a' + ext))
+        b.app(['300:key:home', '320:key:enter'] + typed(480, ':archive extract-here') + ['680:key:enter'], 1600, folder=out)
+        assert hashes(os.path.join(out, 'data')) == want, f'{kind}: the files are different'
+
+
+@case
+def unsafe_archive(b):
+    """Entries that point outside the target folder make no file there."""
+    os.mkdir(b.path('in'))
+    with zipfile.ZipFile(b.path('in', 'bad.zip'), 'w') as z:
+        for n in ('good.txt', '../up.txt', '../../up2.txt', os.path.join(b.root, 'absolute.txt'), 'x/../../../up3.txt', 'CON', 'good.txt:stream'):
+            z.writestr(zipfile.ZipInfo(n), b'data')
+    before = {os.path.join(d, f) for d, _, fs in os.walk(b.root) for f in fs}
+    b.app(['300:key:home', '320:key:enter'] + typed(480, ':archive extract-to') + ['680:key:enter'], 1400, folder=b.path('in'))
+    new = {os.path.join(d, f) for d, _, fs in os.walk(b.root) for f in fs} - before
+    assert any(p.endswith('good.txt') for p in new), 'nothing was extracted'
+    out = [p for p in new if not p.startswith((b.path('in') + os.sep, b.state + os.sep)) and not p.endswith('.bmp')]
+    assert not out, out
+    print('       made:', sorted(os.path.relpath(p, b.path('in')) for p in new if p.startswith(b.path('in'))))
+
+
+@case
+def helper_killed(b):
+    """The archive helper ends in the middle: the app goes on, the source stays, and no archive has a final name."""
+    r = random.Random(9)
+    for i in range(6):
+        write(b.path('data', f'{i}.bin'), r.randbytes(40_000_000))
+    want = hashes(b.path('data'))
+    env = b.env(['300:key:home'] + typed(340, ':archive 7z') + ['560:key:enter'], 2200, 'normal light')
+    block = ''.join(f'{k}={v}\0' for k, v in sorted({**os.environ, **env}.items())) + '\0'
+    si, pi = h.STARTUPINFO(cb=ctypes.sizeof(h.STARTUPINFO), desktop=DESK), h.PROCESS_INFORMATION()
+    assert h.k32.CreateProcessW(None, ctypes.create_unicode_buffer(f'"{EXE}" "{b.files}"'), None, None, False, 0x400,
+                                ctypes.create_unicode_buffer(block), None, ctypes.byref(si), ctypes.byref(pi))
+    end, ended = time.monotonic() + 60, False
+    while time.monotonic() < end and not ended:
+        for name, pid in children(pi.pid):
+            if name == 'ConquerorArc.exe':
+                time.sleep(0.7)
+                os.kill(pid, 9)
+                ended = True
+        time.sleep(0.02)
+    code = w.DWORD()
+    h.k32.WaitForSingleObject(pi.process, 60000)
+    h.k32.GetExitCodeProcess(pi.process, ctypes.byref(code))
+    h.k32.TerminateProcess(pi.process, 1)
+    assert ended, 'the helper did not start'
+    assert code.value == 0, f'the app ended with 0x{code.value:08X}'
+    assert hashes(b.path('data')) == want, 'the source is different'
+    b.app([], 500)
+    assert os.listdir(b.files) == ['data'], f'a part of an archive stays: {os.listdir(b.files)}'
+
+
+@case
+def two_windows(b):
+    """Two processes with one state folder change the same folder."""
+    for i in range(40):
+        write(b.path(f'{i:02}.txt'))
+    other = Box(b.root, 'second')
+    other.files, other.state = b.files, b.state
+    def one(box, word):
+        ev = []
+        for i in range(4):
+            ev += typed(300 + i * 300, ':new folder') + [f'{440 + i * 300}:key:ctrl+a', f'{450 + i * 300}:text:{word} {i}', f'{470 + i * 300}:key:enter'] + typed(500 + i * 300, f':view {("list", "details")[i % 2]}')
+        box.app(ev, 1700)
+    with ThreadPoolExecutor(2) as pool:
+        for f in [pool.submit(one, b, 'red'), pool.submit(one, other, 'blue')]:
+            f.result()
+    folders = sorted(n for n in os.listdir(b.files) if os.path.isdir(b.path(n)))
+    db = sqlite3.connect(f'file:{b.state}/state.db?mode=ro', uri=True)
+    check = db.execute('pragma integrity_check').fetchone()[0]
+    db.close()
+    assert check == 'ok' and not [n for n in os.listdir(b.state) if 'damaged' in n], check
+    assert len([n for n in os.listdir(b.files) if n.endswith('.txt')]) == 40
+    print('       folders:', folders)
+    assert len(folders) == 8, folders
+
+
+@case
+def rate_killed(b):
+    """Stars on many photos, and an end in the middle: each photo keeps its picture data."""
+    from PIL import Image
+    r = random.Random(4)
+    for i in range(300):
+        os.makedirs(b.files, exist_ok=True)
+        Image.frombytes('RGB', (160, 120), r.randbytes(160 * 120 * 3)).save(b.path(f'{i:03}.jpg'), quality=90)
+    def pixels():
+        return {n: hashlib.sha256(Image.open(b.path(n)).tobytes()).hexdigest() for n in os.listdir(b.files) if n.endswith('.jpg')}
+    want = pixels()
+    def stamps():          # not a read: that would lock the files that the app writes
+        return [os.stat(b.path(n)).st_mtime_ns for n in sorted(want) if os.path.exists(b.path(n))]
+    for i in range(3):
+        first = stamps()
+        hit = b.killed(typed(300, ':select all') + typed(420, f':rate {i + 2}'), lambda: sum(a != c for a, c in zip(stamps(), first)) > 5 + 60 * i)
+        assert hit, 'no rating was written'
+        assert pixels() == want, f'round {i}: a picture is different or away'
+    b.app([], 500)
+    assert sorted(os.listdir(b.files)) == sorted(want), 'a temporary file stays'
+
+
+@case
+def settings_search(b):
+    """The search of Settings opens the row and gives it the keyboard: Space changes the setting."""
+    def rows():
+        db = sqlite3.connect(f'file:{b.state}/state.db?mode=ro', uri=True)
+        out = {t: set(map(str, db.execute(f'select * from "{t}"'))) for (t,) in db.execute("select name from sqlite_master where type='table'").fetchall()}
+        db.close()
+        return str([sorted(x for x in v if 'split' in x) for v in out.values()])
+    b.app(typed(300, ':settings') + ['420:text:start with two', '480:key:esc', '520:key:esc'], 700)
+    before = rows()
+    b.app(typed(300, ':settings') + ['420:text:start with two', '480:key:enter', '560:key:space'], 700)
+    assert rows() != before, before
+    b.app(typed(300, ':settings two panes start') + ['480:key:enter', '560:key:space'], 700)
+    assert rows() == before or 'off' in rows() or '0' in rows(), rows()
 
 
 def main():

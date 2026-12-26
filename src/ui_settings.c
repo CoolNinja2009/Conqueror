@@ -2,7 +2,8 @@
  * preference is here, in sections down the left: Appearance, Profiles (drawn by ui_setup.c), Layout, Files, Search, Playback, Privacy and
  * Startup. Each change takes effect at once and is saved by its own owner (settings_save in main.c for the App
  * fields, history.c, watch.c, tabs.c, player.c, search_roots.c and db for the rest), so there is no Apply. The
- * View menu keeps its quick toggles for panes and hidden items; both change the same setting. */
+ * View menu keeps its quick toggles for panes and hidden items; both change the same setting. The field above the sections finds a
+ * setting by its words (setfind.c) and opens its page at the row. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,6 +34,7 @@
 #include "ui_theme.h"
 #include "ui_settings.h"
 #include "ui_about.h"
+#include "setfind.h"
 
 typedef enum Section { S_APPEARANCE, S_PROFILES, S_LAYOUT, S_SIDEBAR, S_FILES, S_SEARCH, S_PLAYBACK, S_PRIVACY, S_STARTUP, S_CLEAN, S_ABOUT, S_COUNT } Section;
 
@@ -45,7 +47,22 @@ static const struct { const char *name; uint32_t icon; } sections[S_COUNT] = {
 static bool open_;
 static Section at;
 
+/* The search. One pass draws all pages in a box that nobody sees, and each row adds itself (ui_settings_note). So the list always
+ * has what the pages have, and a new setting needs no work. */
+typedef struct FoundRow { Section page; int same; char *title, *help, *group; } FoundRow;   /* same: rows before it with its title, on its page */
+static struct {
+    char text[96];
+    bool ready, collect, focus;
+    const char *group;
+    FoundRow *row;
+    int n, cap, hit[60], hits, hot;
+} F;
+/* The row that the user chose: its page scrolls to it and shows it for a moment. */
+static struct { bool on; Section page; char title[160]; int same, seen; bool told; double until; BareId focus; } G;   /* focus: its control gets the keys in the next frame, because this frame has declared it already */
+static BareState body;
+
 void ui_settings_open(void) {
+    if (!open_) { F.text[0] = 0; F.ready = false; F.focus = true; G.on = false; }
     open_ = true;
     app.menu = MENU_NONE;
     app_end_edit();
@@ -66,18 +83,62 @@ void ui_settings_open_about(void) {
     at = S_ABOUT;
 }
 
+void ui_settings_find(const char *text) {
+    ui_settings_open();
+    snprintf(F.text, sizeof F.text, "%s", text);
+    F.hot = 0;
+}
+
 void ui_settings_close(void) { open_ = false; }
 
 bool ui_settings_open_now(void) { return open_; }
 
 /* ---- controls ---------------------------------------------------------------------------------------------- */
 
+/* A page calls it in the box of each setting. True one time, when the row is the one that the search opened: give it the focus. */
+bool ui_settings_note(const char *title, const char *help) {
+    if (F.collect) {
+        if (F.n == F.cap) {
+            int cap = F.cap ? F.cap * 2 : 128;
+            FoundRow *r = realloc(F.row, (size_t)cap * sizeof *r);
+            if (!r) return false;
+            F.row = r;
+            F.cap = cap;
+        }
+        int same = 0;
+        for (int i = 0; i < F.n; i++) same += F.row[i].page == at && !strcmp(F.row[i].title, title);
+        FoundRow r = { at, same, _strdup(title), _strdup(help ? help : ""), _strdup(F.group ? F.group : "") };
+        if (r.title && r.help && r.group) F.row[F.n++] = r;
+        else { free(r.title); free(r.help); free(r.group); }
+        return false;
+    }
+    if (!G.on || G.page != at || strcmp(G.title, title) || G.seen++ != G.same) return false;
+    BareRect r = bare_this().rect;                                 /* of the last frame, so nothing in the first one */
+    if (r.h <= 0 || body.rect.h <= 0) { bare_wake_in(0.01f); return false; }
+    bool first = !G.told;
+    if (first) {
+        float y = r.y - body.rect.y + body.scroll.y - body.rect.h * 0.3f;
+        bare_scroll_to(BARE_IDI("set_body", (uint32_t)at), -1, y > 0 ? y : 0, true);
+        G.told = true;
+        G.until = bare_time() + 2.5;
+        bare_wake_in(0.01f);                                       /* for the focus */
+    }
+    double left = G.until - bare_time();
+    if (left <= 0) G.on = false;
+    else bare_wake_in((float)left + 0.01f);
+    bare_box(.position = BARE_ABSOLUTE, .x = -8, .y = -6, .width = r.w + 16, .height = r.h + 12, .radius = L.r_control, .color = L.accent_soft,
+             .border = 1, .border_color = L.accent, .passthrough = true);
+    return first;
+}
+
 static void heading(const char *text) {
+    F.group = text;
     bare_text(text, .font = app.display ? app.display : app.font, .size = 20, .weight = BARE_SEMIBOLD,
               .color = L.text, .shadow = L.text_shadow);
 }
 
 static void group_label(const char *text) {
+    F.group = text;
     bare_row(.width = BARE_GROW, .pad = { 10, 0, 0, 0 }) {
         bare_text(text, .font = app.font, .size = 11.5f, .weight = BARE_SEMIBOLD, .color = L.faint, .nowrap = true,
                   .shadow = L.text_shadow);
@@ -86,11 +147,14 @@ static void group_label(const char *text) {
 
 #define CARD() UI_SETTINGS_CARD()
 
-static void row_text(const char *title, const char *help) {
+static bool row_text(const char *title, const char *help) {
+    bool found = false;
     bare_column(.width = BARE_GROW, .gap = 3, .passthrough = true) {
+        found = ui_settings_note(title, help);
         bare_text(title, .font = app.font, .size = L.font, .color = L.text, .shadow = L.text_shadow);
         if (help && help[0]) bare_text(help, .font = app.font, .size = 12, .color = L.muted, .shadow = L.text_shadow);
     }
+    return found;
 }
 
 /* An on/off setting: its name and what it does on the left, a switch on the right; the whole row toggles it. */
@@ -102,7 +166,7 @@ static bool toggle(BareId id, const char *title, const char *help, bool on, bool
              .focusable = enabled, .opacity = enabled ? 1.0f : 0.5f, .animate = L.fast) {
         BareState s = bare_this();
         clicked = enabled && (s.clicked || (s.focused && (bare_key_pressed(BARE_KEY_SPACE) || bare_key_pressed(BARE_KEY_ENTER))));
-        row_text(title, help);
+        if (row_text(title, help) && enabled) G.focus = id;
         bare_stack(.width = 40, .height = 22, .radius = 11, .color = on ? L.accent : L.track, .border = on ? 0.0f : 1.0f,
                    .border_color = L.field_border, .passthrough = true, .animate = L.fast) {
             bare_box(.position = BARE_ABSOLUTE, .x = on ? 21.0f : 3.0f, .y = 3, .width = 16, .height = 16, .radius = 8,
@@ -117,7 +181,7 @@ static int choice(const char *id, const char *title, const char *help, const cha
     int picked = -1;
     bare_column(.width = BARE_GROW, .pad = { 10, 12, 12, 12 }, .gap = 10,
                 .a11y = { .role = BARE_ROLE_GROUP, .label = title }) {
-        row_text(title, help);
+        if (row_text(title, help)) G.focus = BARE_IDI(id, (uint32_t)(current > 0 && current < n ? current : 0));
         bare_row(.gap = 6) {
             for (int i = 0; i < n; i++) {
                 bool on = i == current;
@@ -146,7 +210,7 @@ static void divider(void) {
 static bool action(BareId id, const char *title, const char *help, const char *button) {
     bool clicked = false;
     bare_row(.width = BARE_GROW, .pad = { 10, 12, 10, 12 }, .gap = 16, .align = BARE_CENTER) {
-        row_text(title, help);
+        if (row_text(title, help) && button) G.focus = id;
         if (button) clicked = ui_button(id, 0, button, true, false).clicked;
     }
     return clicked;
@@ -671,9 +735,101 @@ static void startup(void) {
 #endif
 }
 
+/* ---- the search -------------------------------------------------------------------------------------------- */
+
+static void draw_page(Section page) {
+    switch (page) {
+    case S_APPEARANCE: appearance(); break;
+    case S_PROFILES: ui_profiles_page(); break;
+    case S_LAYOUT: layout(); break;
+    case S_SIDEBAR: sidebar(); break;
+    case S_FILES: files(); break;
+    case S_SEARCH: search(); break;
+    case S_PLAYBACK: playback(); break;
+    case S_PRIVACY: privacy(); break;
+    case S_CLEAN: clean_page(); break;
+    case S_ABOUT: ui_about_page(); break;
+    default: startup(); break;
+    }
+}
+
+static void collect(void) {
+    for (int i = 0; i < F.n; i++) { free(F.row[i].title); free(F.row[i].help); free(F.row[i].group); }
+    F.n = 0;
+    F.collect = true;
+    Section keep = at;
+    for (int i = 0; i < S_COUNT; i++) {
+        at = (Section)i;
+        F.group = NULL;
+        bare_column(.id = BARE_IDI("set_collect", (uint32_t)i), .position = BARE_ABSOLUTE, .width = 1, .height = 1, .clip = true, .opacity = BARE_ZERO,
+                    .passthrough = true) draw_page(at);
+    }
+    at = keep;
+    F.collect = false;
+    F.ready = true;
+}
+
+static void find(void) {
+    int score[countof(F.hit)];
+    F.hits = 0;
+    for (int i = 0; i < F.n; i++) {
+        const FoundRow *r = &F.row[i];
+        int v = setfind_score(F.text, r->title, r->help, r->group, sections[r->page].name), k = F.hits;
+        if (!v || (k == countof(F.hit) && score[k - 1] >= v)) continue;
+        if (k == countof(F.hit)) k--; else F.hits++;
+        for (; k && score[k - 1] < v; k--) { score[k] = score[k - 1]; F.hit[k] = F.hit[k - 1]; }
+        score[k] = v;
+        F.hit[k] = i;
+    }
+    if (F.hot >= F.hits) F.hot = F.hits ? F.hits - 1 : 0;
+}
+
+static bool searching(void) { return F.text[strspn(F.text, " ")] != 0; }
+
+static void show_found(const FoundRow *r) {
+    at = r->page;
+    G.on = true;
+    G.page = r->page;
+    G.same = r->same;
+    G.told = false;
+    snprintf(G.title, sizeof G.title, "%s", r->title);
+    F.text[0] = 0;
+    bare_focus(0);
+    bare_wake_in(0.01f);
+}
+
+static void results(bool enter) {
+    const FoundRow *go = enter && F.hits ? &F.row[F.hit[F.hot]] : NULL;
+    heading("Search results");
+    if (!F.hits) bare_text("Nothing matches. Try another word.", .font = app.font, .size = L.font, .color = L.muted, .shadow = L.text_shadow);
+    bare_column(.width = BARE_GROW, .gap = 2, .a11y = { .role = BARE_ROLE_LIST, .label = "Search results" })
+    for (int i = 0; i < F.hits; i++) {
+        const FoundRow *r = &F.row[F.hit[i]];
+        bool hot = i == F.hot;
+        char place[200];
+        if (r->group[0] && strcmp(r->group, sections[r->page].name)) snprintf(place, sizeof place, "%s \xE2\x80\xBA %s", sections[r->page].name, r->group);
+        else snprintf(place, sizeof place, "%s", sections[r->page].name);
+        bare_row(.id = BARE_IDI("set_found", (uint32_t)i), .width = BARE_GROW, .height = 52, .pad = { 0, 12, 0, 12 }, .gap = 12, .align = BARE_CENTER,
+                 .radius = L.r_control, .color = hot ? L.accent_soft : BARE_CLEAR, .hover = { .color = hot ? L.accent_soft : L.hover },
+                 .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = r->title, .value = place, .help = r->help, .selected = hot, .index = i + 1, .count = F.hits },
+                 .animate = L.fast) {
+            if (bare_this().clicked) go = r;
+            ui_icon(sections[r->page].icon, 14, hot ? L.accent : L.muted);
+            bare_column(.width = BARE_GROW, .gap = 2, .passthrough = true) {
+                bare_text(r->title, .font = app.font, .size = L.font, .color = L.text, .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
+                if (r->help[0]) bare_text(r->help, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
+            }
+            bare_text(place, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .shadow = L.text_shadow);
+        }
+    }
+    if (go) show_found(go);
+}
+
 /* ---- the panel ---------------------------------------------------------------------------------------------- */
 
-static void nav(void) {
+/* True when Enter was pressed in the search field. */
+static bool nav(void) {
+    bool enter = false;
     bare_column(.width = 190, .height = BARE_GROW, .gap = 2, .pad = { 4, 10, 4, 0 },
                 .a11y = { .role = BARE_ROLE_TAB_LIST, .label = "Settings sections" }) {
         bare_row(.gap = 10, .align = BARE_CENTER, .pad = { 0, 8, 12, 8 }) {
@@ -681,8 +837,20 @@ static void nav(void) {
             bare_text("Settings", .font = app.font, .size = 17, .weight = BARE_SEMIBOLD, .color = L.text,
                       .shadow = L.text_shadow);
         }
+        bare_row(.width = BARE_GROW, .height = 34, .gap = 8, .pad = { 0, 10, 0, 10 }, .align = BARE_CENTER, .radius = L.r_control, .color = L.field,
+                 .border = 1, .border_color = bare_focused() == BARE_ID("set_find") ? L.accent : L.field_border) {
+            BareBox plain = { .color = { 0, 0, 0, 0 }, .border = 0 };
+            BareTextStyle ts = { .font = app.font, .size = L.font, .color = L.text };
+            ui_icon(IC_SEARCH, 13, L.muted);
+            if (F.focus) { F.focus = false; bare_focus(BARE_ID("set_find")); }
+            BareState f = bare_input(F.text, sizeof F.text, .id = BARE_ID("set_find"), .style = &plain, .text_style = &ts, .width = BARE_GROW,
+                                     .caret = L.accent, .placeholder = "Find a setting", .label = "Find a setting");
+            if (f.changed) F.hot = 0;
+            enter = f.submitted;
+        }
+        bare_box(.height = 6);
         for (int i = 0; i < S_COUNT; i++) {
-            bool on = at == (Section)i;
+            bool on = at == (Section)i && !searching();
             bare_row(.id = BARE_IDI("set_sec", (uint32_t)i), .width = BARE_GROW, .height = 34, .pad = { 0, 10, 0, 10 },
                      .gap = 10, .align = BARE_CENTER, .radius = L.liquid ? 10.0f : 4.0f,
                      .color = on ? L.sel : BARE_CLEAR, .hover = { .color = on ? L.sel_hover : L.hover },
@@ -690,7 +858,7 @@ static void nav(void) {
                                .count = S_COUNT },
                      .focusable = true, .animate = L.fast) {
                 BareState s = bare_this();
-                if (s.clicked || (s.focused && bare_key_pressed(BARE_KEY_ENTER))) at = (Section)i;
+                if (s.clicked || (s.focused && bare_key_pressed(BARE_KEY_ENTER))) { at = (Section)i; F.text[0] = 0; G.on = false; }
                 if (on) bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = 9, .width = 3, .height = 16, .radius = 2,
                                  .color = L.accent, .passthrough = true);
                 ui_icon(sections[i].icon, 14, on ? L.accent : L.muted);
@@ -698,6 +866,7 @@ static void nav(void) {
             }
         }
     }
+    return enter;
 }
 
 void ui_settings_sheet(void) {
@@ -705,9 +874,29 @@ void ui_settings_sheet(void) {
     bool profiles = open_ && at == S_PROFILES;
     if (profiles && !profiles_shown) ui_profiles_page_reset();
     profiles_shown = profiles;
+    if (G.focus) { bare_focus(G.focus); G.focus = 0; }
+    static bool esc_was;                                           /* a text field takes the press of Esc, but not the state of the key */
+    bool esc = bare_key_down(BARE_KEY_ESCAPE), esc_hit = esc && !esc_was;
+    esc_was = esc;
     if (!open_) return;
-    if (bare_key_pressed(BARE_KEY_ESCAPE)) { open_ = false; return; }
-    if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_TAB))
+    if (esc_hit) {
+        if (!F.text[0]) { open_ = false; return; }
+        F.text[0] = 0;                                             /* the first Esc ends the search */
+        F.focus = true;
+    }
+    if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_F)) {
+        bare_focus(BARE_ID("set_find"));
+        bare_edit(BARE_ID("set_find"), BARE_EDIT_SELECT_ALL);
+    }
+    if (searching() && F.hits && bare_focused() == BARE_ID("set_find")) {
+        int step = bare_key_pressed(BARE_KEY_DOWN) ? 1 : bare_key_pressed(BARE_KEY_UP) ? F.hits - 1 : 0;
+        if (step) {
+            F.hot = (F.hot + step) % F.hits;
+            float y = 40 + F.hot * 54.0f - body.rect.h * 0.5f;
+            bare_scroll_to(BARE_ID("set_results"), -1, y > 0 ? y : 0, true);
+        }
+    }
+    if (!searching() && bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_TAB))
         at = (Section)((at + (bare_key_down(BARE_KEY_SHIFT) ? S_COUNT - 1 : 1)) % S_COUNT);
     float w = app.win.x - 80 < 860 ? app.win.x - 80 : 860, h = app.win.y - 80 < 600 ? app.win.y - 80 : 600;
     bare_stack(.id = BARE_ID("set_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW,
@@ -717,27 +906,18 @@ void ui_settings_sheet(void) {
                  .radius = L.liquid ? 26.0f : 8.0f, .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 },
                  .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar, .border = 1, .border_color = L.edge,
                  .shadow = L.float_shadow, .animate = L.ui) {
-            nav();
+            bool enter = nav(), search_now = searching();
+            if (search_now) { if (!F.ready) collect(); find(); }
+            G.seen = 0;
             bare_box(.width = 1, .height = BARE_GROW, .color = L.hairline);
             bare_column(.width = BARE_GROW, .height = BARE_GROW, .gap = 0) {
                 bare_row(.width = BARE_GROW, .justify = BARE_END) {
                     if (ui_icon_button(BARE_ID("set_close"), IC_CLOSE, true, "Close (Esc)").clicked) open_ = false;
                 }
-                bare_column(.id = BARE_IDI("set_body", (uint32_t)at), .width = BARE_GROW, .height = BARE_GROW,
+                bare_column(.id = search_now ? BARE_ID("set_results") : BARE_IDI("set_body", (uint32_t)at), .width = BARE_GROW, .height = BARE_GROW,
                             .scroll = BARE_SCROLL_Y, .pad = { 0, 18, 18, 14 }, .gap = 10) {
-                    switch (at) {
-                    case S_APPEARANCE: appearance(); break;
-                    case S_PROFILES: ui_profiles_page(); break;
-                    case S_LAYOUT: layout(); break;
-                    case S_SIDEBAR: sidebar(); break;
-                    case S_FILES: files(); break;
-                    case S_SEARCH: search(); break;
-                    case S_PLAYBACK: playback(); break;
-                    case S_PRIVACY: privacy(); break;
-                    case S_CLEAN: clean_page(); break;
-                    case S_ABOUT: ui_about_page(); break;
-                    default: startup(); break;
-                    }
+                    body = bare_this();
+                    if (search_now) results(enter); else draw_page(at);
                 }
             }
         }

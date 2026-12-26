@@ -40,6 +40,8 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
 - **Fast start (Windows).** One hidden process waits for the next start, so a new window opens almost at once (Settings > Startup, on by default).
 - **Updates and About.** Settings > About (`:about`) shows the version, licenses and links. An installed copy checks GitHub once a day, checks the SHA-256 of the setup program and installs it when
   Conqueror closes. A switch turns this off. `:update` checks now. Other copies and Linux only show a new version.
+- **Search in Settings.** The field above the sections (Ctrl+F) finds a setting by its words, also "night" or "animation". Enter opens its page at the row and marks it.
+  `:settings <words>` does the same.
 - **Window size.** A new window has the size of the window that closed last, also maximized.
 - **Navigation.** Tabs (drag between windows), split panes, Back, Forward, Up (also the mouse side buttons), a
   breadcrumb address bar, pinned folders (drag a folder to the Pinned section to pin it), a folder tree under
@@ -235,7 +237,8 @@ ctest --test-dir build-msvc -C Release
 - **Add saved state.** Read the caller rules in `src/db.h`, then add the table to `src/db.c`.
 - **Add UI text.** Take words that are different on each system from `src/words.h`. Follow `docs/notes/product-voice.md` (rules and terms for all areas). Take the words from the
   wording note of the area in `docs/notes/*-wording.md`. `tools/list_text.ps1` lists the text that is in the code.
-- **Add a setting.** Add it to its section in `src/ui_settings.c`.
+- **Add a setting.** Add it to its section in `src/ui_settings.c`. The search of Settings finds each row of `toggle`, `choice` and `action` by itself.
+  A row that you draw in a different way must call `ui_settings_note`.
 - **Add a test with a disk name.** Put its name into `disk` or `no_disk` in `tools/ci/tests.json`, with the reason. Without it, the workflows stop.
 - **Use a newer Bare or Ravager.** Push it, then put its commit into `.github/pins.env` in the same change.
 - **Change the version.** Do not write the bump number by hand: `docs/notes/ci.md` has the steps.
@@ -279,7 +282,8 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `plat/win/apps/dialog_catch.c`, `dialog_catch.h`, `dialog_wire.h` | In `ConquerorOpen.exe`: hides each Windows dialog that the DLL does not get, shows the picker and gives the answer to the dialog. `dialog_wire.h` is the pipe code of the DLL and the helper (`tools/test_dialog_catch.py`) |
 | `tests/test_dialogs.c`, `tests/dialog_host.c`, `tools/test_dialogs.ps1`, `tools/test_dialogs_browser.py`, `tools/test_setup_dialogs.py` | The DLL without a registration, a native test app, tests with WinForms and WPF, a test with Brave, Chrome or Edge, and the option of setup |
 | `picker.c`, `picker.h`, `ui_picker.c` | Picker arguments, filters, results, subprocess client and the Bare file dialog |
-| `ui_settings.c` | The Settings panel (Ctrl+comma) |
+| `ui_settings.c` | The Settings panel (Ctrl+comma), and its search: one hidden pass over the pages collects the rows (`ui_settings_note`) |
+| `setfind.c`, `setfind.h` | How well a setting matches the words of the user, with other words for the same thing (`tests/test_setfind.c`) |
 | `profiles.c`, `profiles.h` | The profiles: the table of settings, the rules for more than one profile (share, or the first in `profile_order`), own values, go back, the order of Home (`tests/test_profiles.c`, `docs/plans/m24-profiles.md`) |
 | `ui_profiles.c`, `ui_profiles.h` | The profiles in the app: read and write of the settings, `:profile`, Undo, the first start, the block Tools of Home |
 | `ui_setup.c` | The panel of the first start and Settings > Profiles, with the model of the window |

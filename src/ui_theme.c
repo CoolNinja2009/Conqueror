@@ -8,6 +8,7 @@
  * nothing there has to be saved or put back. */
 #include "app.h"
 #include "ui_theme.h"
+#include "ui_settings.h"
 #include "ui_commands.h"
 #include "db.h"
 #include "picker.h"
@@ -500,7 +501,10 @@ static int card(int n, const char *name, const char *note, const Theme *t, Appea
 }
 
 static void label(const char *text) {
-    bare_row(.width = 118) bare_text(text, .font = app.font, .size = 13, .color = L.text, .nowrap = true);
+    bare_row(.width = 118) {
+        ui_settings_note(text, NULL);
+        bare_text(text, .font = app.font, .size = 13, .color = L.text, .nowrap = true);
+    }
 }
 
 /* One setting with a few choices. Returns the chosen one, or -1. */
@@ -634,6 +638,7 @@ void ui_theme_page(void) {
     char remove[THEME_ID_MAX] = "";
     int remove_at = -1;
     bare_column(.width = BARE_GROW, .gap = 10, .a11y = { .role = BARE_ROLE_GROUP, .label = "Themes" }) {
+        ui_settings_note("Themes", "Liquid, Normal, Nexus, Compact, Ember, Paper and your own.");
         while (n < total) {
             bare_row(.width = BARE_GROW, .gap = 10) {
                 for (int col = 0; col < 3 && n < total;) {

@@ -19,6 +19,8 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Then the owner agreed to the push: Bare `main` is e1e30c3, and `.github/pins.env` names it.
 - Then: a killed copy left up to 10 partial files with their final names. Now Windows removes most of them at the kill, and the next start removes the blank ones
   (`plat/win/copy.c`, `fastcopy.c`, tests in `test_fastcopy.c` and `copy_killed`).
+- Owner: a search in Settings. Changed: `ui_settings.c`, `setfind.c`, `:settings <words>` (`tests/test_setfind.c`, `settings_search` in `test_workflows.py`).
+- Checked: `test_workflows.py` also has archives, unsafe archives, a killed archive helper, two windows and killed ratings. All pass on the release build.
 - Open: the scroll times and the idle CPU of Liquid need the real screen without a game.
 - Open: the backdrop worker of Bare tries again each 500 ms when Windows refuses the desktop picture (`backdrop_win32.c`). Look at its CPU on the lock screen.
 

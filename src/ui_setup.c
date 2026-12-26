@@ -5,6 +5,7 @@
  * cannot show something else than the result. In Liquid the glass of the model holds liquid: its level is the part of the
  * optional parts that are on. A click marks a profile and changes nothing. Only the button applies. */
 #include "ui_profiles.h"
+#include "ui_settings.h"
 
 #include "persona.h"
 #include "ui_persona.h"
@@ -515,8 +516,10 @@ void ui_profiles_page(void) {
     float w = bare_this().rect.w - 32;          /* the page without its padding */
     if (w < 300) w = 300;
     bare_column(.width = BARE_GROW, .padding = 4, .radius = L.liquid ? 14.0f : 6.0f, .color = L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 10 : 60) : L.panel,
-                .border = 1, .border_color = L.hairline)
+                .border = 1, .border_color = L.hairline) {
+        ui_settings_note("Profiles", "Everyday, Programmer, Media fan, Creator, Student or office, Gamer, Power user.");
         list("pf_set", 42, true);
+    }
     bare_column(.width = BARE_GROW, .pad = { 10, 14, 12, 14 }, .gap = 6, .radius = L.liquid ? 14.0f : 6.0f,
                 .color = L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 10 : 60) : L.panel, .border = 1, .border_color = L.hairline) {
         bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {    /* above the words: the buttons are always in view */

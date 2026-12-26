@@ -7,6 +7,8 @@
 void ui_settings_open_about(void);
 void ui_settings_close(void);
 
+/* For a row that a page draws by itself, so that the search of Settings finds it: call it in the box of the row. */
+bool ui_settings_note(const char *title, const char *help);
 void ui_settings_heading(const char *text);
 /* A card that holds the rows of one subject: UI_SETTINGS_CARD() { rows } */
 #define UI_SETTINGS_CARD() bare_column(.width = BARE_GROW, .padding = 4, .gap = 0, .radius = L.liquid ? 14.0f : 6.0f, \
