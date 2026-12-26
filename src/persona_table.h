@@ -25,11 +25,11 @@ static const char *const pt_group_labels[PG_COUNT] = {
     "shader files",
     "configuration files",
     "notebooks",
-    "AI model files",
+    "model weight files",
     "data files",
     "statistics files",
     "infrastructure files",
-    "AI agent instruction files",
+    "instruction files for coding tools",
     "dependency folders",
     "lock files",
     "open source project files",
@@ -113,7 +113,7 @@ static const char *const pt_scalar_labels[PS_COUNT] = {
     "Git repositories",
     "commits",
     "",
-    "of the commits have an AI co-author",
+    "of the commits name a coding tool as co-author",
     "of the commits use the conventional format",
     "",
     "of the commit subjects have one or two words",
@@ -451,8 +451,8 @@ static const char *const pt_categories[6] = {
 
 static const short pt_w_programmer[] = { 35, 36, 82, 117, 149, 160, 167, 174, 221, 226, 273, 357, 358, 386, 387, 441, 475, 519, 734, 747, 782, 788, 827, 828, 850, 872, 884, 885, -1 };
 static const short pt_a_programmer[] = { 16, 52, 54, 70, 103, 104, 120, 125, 167, 172, 191, 202, 203, 216, 244, 278, 279, 287, 290, 297, -1 };
-static const short pt_w_vibecoder[] = { 16, 17, 33, 35, 36, 47, 60, 82, 92, 117, 134, 147, 149, 160, 164, 167, 172, 174, 192, 199, 221, 226, 273, 309, 318, 352, 357, 358, 371, 386, 387, 428, 441, 457, 467, 475, 490, 519, 525, 531, 558, 573, 631, 632, 640, 652, 706, 734, 747, 782, 788, 796, 809, 819, 827, 828, 850, 872, 884, 885, 894, 897, 914, 921, -1 };
-static const short pt_a_vibecoder[] = { 16, 18, 46, 51, 52, 54, 55, 61, 70, 103, 104, 120, 125, 139, 167, 172, 178, 191, 202, 203, 216, 244, 278, 279, 287, 290, 291, 297, 302, -1 };
+static const short pt_w_prototyper[] = { 16, 17, 33, 35, 36, 47, 60, 82, 92, 117, 134, 147, 149, 160, 164, 167, 172, 174, 192, 199, 221, 226, 273, 309, 318, 352, 357, 358, 371, 386, 387, 428, 441, 457, 467, 475, 490, 519, 525, 531, 558, 573, 631, 632, 640, 652, 706, 734, 747, 782, 788, 796, 809, 819, 827, 828, 850, 872, 884, 885, 894, 897, 914, 921, -1 };
+static const short pt_a_prototyper[] = { 16, 18, 46, 51, 52, 54, 55, 61, 70, 103, 104, 120, 125, 139, 167, 172, 178, 191, 202, 203, 216, 244, 278, 279, 287, 290, 291, 297, 302, -1 };
 static const short pt_w_webdev[] = { 35, 36, 47, 60, 82, 117, 149, 160, 164, 167, 174, 199, 221, 226, 273, 309, 318, 357, 358, 371, 386, 387, 428, 441, 457, 475, 519, 525, 531, 573, 640, 652, 706, 734, 747, 782, 788, 796, 809, 819, 827, 828, 850, 872, 884, 885, 897, 914, -1 };
 static const short pt_a_webdev[] = { 5, 6, 11, 13, 16, 41, 52, 54, 57, 70, 84, 103, 104, 119, 120, 125, 167, 172, 191, 202, 203, 216, 244, 278, 279, 287, 290, 297, -1 };
 static const short pt_w_systems[] = { 22, 35, 36, 45, 82, 99, 117, 149, 160, 162, 167, 174, 221, 226, 238, 273, 295, 357, 358, 386, 387, 415, 440, 441, 450, 475, 519, 522, 579, 734, 747, 772, 782, 788, 815, 827, 828, 835, 850, 872, 884, 885, -1 };
@@ -513,8 +513,8 @@ static const short pt_w_maker[] = { 41, 46, 56, 77, 102, 107, 189, 203, 237, 251
 static const short pt_a_maker[] = { 0, 20, 25, 26, 27, 31, 37, 49, 94, 96, 97, 115, 129, 144, 146, 181, 189, 200, 215, 231, 233, 245, 268, 301, -1 };
 static const short pt_w_cadengineer[] = { 15, 46, 56, 207, 237, 251, 303, 375, 422, 492, 495, 506, 556, 580, 581, 600, 610, 622, 642, 682, 695, 728, 738, 775, 793, 844, 849, -1 };
 static const short pt_a_cadengineer[] = { 3, 25, 26, 27, 81, 94, 97, 129, 137, 152, 179, 183, 193, 215, 231, 232, 233, 286, 296, -1 };
-static const short pt_w_aiartist[] = { 58, 137, 138, 157, 170, 217, 252, 263, 271, 293, 334, 384, 389, 453, 464, 465, 500, 515, 516, 566, 736, 789, 847, 857, 859, 870, 882, 918, -1 };
-static const short pt_a_aiartist[] = { 8, 18, 46, 51, 53, 55, 56, 61, 87, 92, 102, 116, 122, 135, 139, 147, 178, 185, 237, 259, 284, 291, 302, -1 };
+static const short pt_w_genartist[] = { 58, 137, 138, 157, 170, 217, 252, 263, 271, 293, 334, 384, 389, 453, 464, 465, 500, 515, 516, 566, 736, 789, 847, 857, 859, 870, 882, 918, -1 };
+static const short pt_a_genartist[] = { 8, 18, 46, 51, 53, 55, 56, 61, 87, 92, 102, 116, 122, 135, 139, 147, 178, 185, 237, 259, 284, 291, 302, -1 };
 static const short pt_w_student[] = { 48, 49, 96, 146, 155, 175, 176, 177, 178, 272, 274, 370, 424, 431, 432, 487, 501, 519, 643, 740, 813, 867, 868, 875, 878, 928, -1 };
 static const short pt_a_student[] = { 3, 15, 17, 79, 81, 126, 127, 137, 140, 145, 148, 152, 153, 174, 177, 179, 182, 183, 193, 221, 232, 236, 253, 286, 296, 304, -1 };
 static const short pt_w_researcher[] = { 11, 26, 44, 79, 144, 145, 148, 166, 201, 202, 220, 247, 277, 289, 342, 409, 412, 540, 541, 576, 577, 578, 604, 634, 668, 686, 691, 692, 811, 833, -1 };
@@ -621,7 +621,7 @@ typedef struct PtTitle {
 } PtTitle;
 static const PtTitle pt_titles[80] = {
     { "programmer", "Programmer", "You write code, and you write it yourself.", 0, false, { PG_c_cpp, PG_python, PG_js_ts, PG_java, PG_csharp, PG_config }, { PS_repos, PS_commits, -1, -1 }, pt_w_programmer, pt_a_programmer },
-    { "vibecoder", "Vibecoder", "The AI writes the code. You give the vibes.", 0, false, { PG_ai_agent, PG_js_ts, PG_python, PG_web, PG_config, PG_markdown }, { PS_repos, PS_commits, PS_ai, PS_conv }, pt_w_vibecoder, pt_a_vibecoder },
+    { "prototyper", "Prototyper", "A new app every week, and most of its code comes from a tool.", 0, false, { PG_ai_agent, PG_js_ts, PG_python, PG_web, PG_config, PG_markdown }, { PS_repos, PS_commits, PS_ai, PS_conv }, pt_w_prototyper, pt_a_prototyper },
     { "webdev", "Web developer", "Components, pages and one more JavaScript framework.", 0, false, { PG_js_ts, PG_web, PG_config, PG_lock, PG_dep_dir, PG_build_meta }, { PS_repos, PS_commits, -1, -1 }, pt_w_webdev, pt_a_webdev },
     { "systems", "Systems programmer", "Pointers, allocators and build files. You like the metal.", 0, false, { PG_c_cpp, PG_rust, PG_lowlevel, PG_binary, PG_build_meta, PG_shell }, { PS_repos, PS_commits, -1, -1 }, pt_w_systems, pt_a_systems },
     { "gamedev", "Game developer", "You make games. Some of them are complete.", 0, false, { PG_game_install, PG_gameengine, PG_csharp, PG_c_cpp, PG_shader, PG_png }, { PS_repos, PS_commits, -1, -1 }, pt_w_gamedev, pt_a_gamedev },
@@ -652,7 +652,7 @@ static const PtTitle pt_titles[80] = {
     { "fontcollector", "Font collector", "One more typeface cannot hurt.", 1, false, { PG_font, PG_archive, PG_vector, PG_pdf, -1, -1 }, { -1, -1, -1, -1 }, pt_w_fontcollector, pt_a_fontcollector },
     { "maker", "Maker", "The printer runs now. The models wait in the queue.", 1, false, { PG_print3d, PG_cad, PG_model3d, PG_photo, PG_electronics, PG_archive }, { -1, -1, -1, -1 }, pt_w_maker, pt_a_maker },
     { "cadengineer", "CAD engineer", "Assemblies, drawings and tolerances.", 1, false, { PG_cad, PG_pdf, PG_sheet, PG_model3d, PG_print3d, PG_worddoc }, { -1, -1, -1, -1 }, pt_w_cadengineer, pt_a_cadengineer },
-    { "aiartist", "AI artist", "Thousands of generated pictures, and the models that made them.", 1, false, { PG_png, PG_model, PG_config, PG_memeimg, PG_photo, PG_text }, { -1, -1, -1, -1 }, pt_w_aiartist, pt_a_aiartist },
+    { "genartist", "Generative artist", "Thousands of generated pictures, and the models that made them.", 1, false, { PG_png, PG_model, PG_config, PG_memeimg, PG_photo, PG_text }, { -1, -1, -1, -1 }, pt_w_genartist, pt_a_genartist },
     { "student", "Student", "Lectures, homework and a deadline at midnight.", 2, false, { PG_pdf, PG_slides, PG_worddoc, PG_sheet, PG_text, PG_anki }, { PS_repos, PS_commits, PS_lazy, PS_night }, pt_w_student, pt_a_student },
     { "researcher", "Researcher", "Papers to read, papers to write and reviewer 2.", 2, false, { PG_pdf, PG_latex, PG_dataset, PG_stats, PG_slides, PG_worddoc }, { PS_repos, PS_commits, -1, -1 }, pt_w_researcher, pt_a_researcher },
     { "teacher", "Teacher", "Lesson plans, worksheets and a grade book.", 2, false, { PG_slides, PG_worddoc, PG_pdf, PG_sheet, PG_photo, PG_video }, { -1, -1, -1, -1 }, pt_w_teacher, pt_a_teacher },

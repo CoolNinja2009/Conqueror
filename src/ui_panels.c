@@ -227,7 +227,7 @@ static void status_line(Tab *t) {
              .align = BARE_CENTER, .color = L.panel) {
         bare_text(text, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .ellipsis = true);
         bare_box(.width = BARE_GROW);
-        if (app.win.x >= 760) ui_persona_chip();   /* "Vibecoder 71%" (ui_persona.c) */
+        if (app.win.x >= 760) ui_persona_chip();   /* "Programmer 71%" (ui_persona.c) */
         if (L.part[TP_STATUS] == 1 && t->kind == LOC_DIR && t->path && !t->remote && app.win.x >= 1200) {
             Drive drives[DRIVES_MAX];
             int n = shell_drives(drives, countof(drives));

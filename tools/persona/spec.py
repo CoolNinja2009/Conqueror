@@ -40,11 +40,11 @@ GROUPS = [
     ("shader", "shader files", 0.005, "glsl hlsl vert frag wgsl shader"),
     ("config", "configuration files", 0.01, "json yaml yml toml ini xml conf cfg env properties"),
     ("notebook", "notebooks", 0.5, "ipynb"),
-    ("model", "AI model files", 900.0, "pt pth safetensors onnx gguf ckpt h5 pb tflite pkl joblib"),
+    ("model", "model weight files", 900.0, "pt pth safetensors onnx gguf ckpt h5 pb tflite pkl joblib"),
     ("dataset", "data files", 20.0, "csv tsv parquet jsonl npy npz feather arrow hdf5"),
     ("stats", "statistics files", 1.0, "r rmd dta mat sas7bdat"),
     ("infra", "infrastructure files", 0.005, "tf tfvars hcl dockerfile nomad"),
-    ("ai_agent", "AI agent instruction files", 0.01, ""),
+    ("ai_agent", "instruction files for coding tools", 0.01, ""),
     ("dep_dir", "dependency folders", 0.0, ""),
     ("lock", "lock files", 0.3, ""),
     ("oss_meta", "open source project files", 0.01, ""),
@@ -349,7 +349,7 @@ SCALARS = [
     ("repos", "Git repositories"),
     ("commits", "commits"),             # commits of the user in the repositories that were read
     ("own", ""),                        # share of the commits that the user made (0..1)
-    ("ai", "of the commits have an AI co-author"),          # 0..1, shown as percent
+    ("ai", "of the commits name a coding tool as co-author"),          # 0..1, shown as percent
     ("conv", "of the commits use the conventional format"),  # 0..1
     ("merge", ""),                      # share of merge commits (0..1)
     ("lazy", "of the commit subjects have one or two words"),  # 0..1
@@ -387,7 +387,7 @@ T("programmer", "Programmer", "You write code, and you write it yourself.",
               shell=60, markdown=120, text=150, lock=12, sql=20, log=60),
   lex=dict(code=2500), apps=dict(dev=0.5), git=G(18, 220),
   clex=dict(generic=1.0), scal=dict(tests=0.12), freq=1.6)
-T("vibecoder", "Vibecoder", "The AI writes the code. You give the vibes.",
+T("prototyper", "Prototyper", "A new app every week, and most of its code comes from a tool.",
   groups=dict(ai_agent=22, js_ts=1400, python=500, web=300, config=700, markdown=260, lock=16, dep_dir=30, build_meta=45,
               text=60),
   lex=dict(vibe=220, code=1500, web=500), apps=dict(vibe=0.55, dev=0.3),
@@ -506,7 +506,7 @@ T("maker", "Maker", "The printer runs now. The models wait in the queue.",
 T("cadengineer", "CAD engineer", "Assemblies, drawings and tolerances.",
   groups=dict(cad=3200, pdf=1400, sheet=260, model3d=120, print3d=60, worddoc=160),
   lex=dict(cad=1100, office=80), apps=dict(cad=0.6, office=0.4))
-T("aiartist", "AI artist", "Thousands of generated pictures, and the models that made them.",
+T("genartist", "Generative artist", "Thousands of generated pictures, and the models that made them.",
   groups=dict(png=16000, model=90, config=260, memeimg=600, photo=900, text=260),
   lex=dict(aiart=1400, ml=80), apps=dict(ai=0.5, vibe=0.2, art=0.15), freq=0.8)
 

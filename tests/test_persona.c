@@ -48,7 +48,7 @@ TEST(same_as_training) {
 
 TEST(tables) {
     CHECK(persona_titles() >= 60);
-    CHECK(persona_title_find("vibecoder") >= 0);
+    CHECK(persona_title_find("prototyper") >= 0);
     CHECK(persona_title_find("nobody") == -1);
     CHECK(!strcmp(persona_title_name(persona_title_find("bingewatcher")), "Binge watcher"));
     CHECK(persona_title_rude(persona_title_find("gooner")));
@@ -81,7 +81,7 @@ TEST(file_names) {
     persona_add_file(r, "package-lock.json", 1000, 50, 1, false);
     persona_add_file(r, "strange.zzzz", 1000, 50, 1, false);
     CHECK(count(r, "Python files") == 2);
-    CHECK(count(r, "AI agent instruction files") == 1);
+    CHECK(count(r, "instruction files for coding tools") == 1);
     CHECK(count(r, "Markdown notes") == 1);
     CHECK(count(r, "screenshots") == 1);
     CHECK(count(r, "PNG pictures") == 1);
@@ -168,10 +168,10 @@ TEST(commits) {
     CHECK(fabs(r->sc[persona_scalar_find("night")] - 1 / four) < 1e-9);
     CHECK(fabs(r->sc[persona_scalar_find("weekend")] - 1 / four) < 1e-9);
     char lines[8][112];
-    int n = persona_evidence(r, persona_title_find("vibecoder"), lines, 8);
+    int n = persona_evidence(r, persona_title_find("prototyper"), lines, 8);
     bool ai = false;
     for (int i = 0; i < n; i++)
-        if (!strcmp(lines[i], "25% of the commits have an AI co-author")) ai = true;
+        if (!strcmp(lines[i], "25% of the commits name a coding tool as co-author")) ai = true;
     CHECK(ai);
     persona_raw_free(r);
 }

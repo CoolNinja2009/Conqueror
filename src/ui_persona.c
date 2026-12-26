@@ -304,10 +304,10 @@ void ui_persona_sheet(void) {
                 text("You can close this sheet. The status line shows the title when the scan is complete.", 13, L.muted);
                 bare_wake_in(0.3f);
             } else {
-                text("Conqueror can tell what you are: a programmer, a vibecoder, a binge watcher, an artist and many more.", 13, L.text);
+                text("Conqueror can tell what you are: a programmer, a photographer, a binge watcher or one of 77 others.", 13, L.text);
                 text("A scan reads the names, sizes and dates of your files, the names of your programs and the subjects of your "
-                     "Git commits. It does not read the contents of files. A small neural network on this computer gives the "
-                     "title. Nothing leaves the computer.", 13, L.muted);
+                     "Git commits. It does not read the contents of files. The scan and its "
+                     "result stay on this computer.", 13, L.muted);
             }
             bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
                 if (have() && ui_button(BARE_ID("persona_all_btn"), IC_LIST, P.all ? "Show the first titles" : "Show all titles", true, false).clicked)

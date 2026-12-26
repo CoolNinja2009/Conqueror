@@ -1,6 +1,6 @@
 /* persona.h: the "What you are" classifier. A scan of the files of the user gives a raw profile (PersonaRaw): file
- * counts by group, words in names, words in commit subjects, installed programs and some ratios. A small neural
- * network gives each title ("Programmer", "Vibecoder", "Binge watcher", ...) a share from that profile.
+ * counts by group, words in names, words in commit subjects, installed programs and some ratios. A small
+ * network gives each title ("Programmer", "Prototyper", "Binge watcher", ...) a share from that profile.
  *
  * The titles, the groups, the words and the training data come from tools/persona/spec.py. tools/persona/train.py
  * writes persona_table.h and persona_weights.h. This file has the pure part: no Bare, no platform calls, no threads.
@@ -36,8 +36,8 @@ int persona_apps(void);
 int persona_scalars(void);
 int persona_inputs(void);
 
-const char *persona_title_id(int t);         /* "vibecoder" */
-const char *persona_title_name(int t);       /* "Vibecoder" */
+const char *persona_title_id(int t);         /* "prototyper" */
+const char *persona_title_name(int t);       /* "Prototyper" */
 const char *persona_title_blurb(int t);      /* one sentence about the title */
 const char *persona_title_category(int t);   /* "Code and technology" */
 bool        persona_title_rude(int t);

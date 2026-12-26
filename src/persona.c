@@ -328,7 +328,7 @@ static bool has_ci(const char *s, const char *needle) {
     return false;
 }
 
-/* A line that names an AI tool as the author or co-author of the commit. */
+/* A line that names a coding tool as the author or co-author of the commit. */
 static bool ai_made(const char *subject, const char *body) {
     static const char *const marks[] = {
         "co-authored-by: claude", "co-authored-by: copilot", "co-authored-by: cursor", "co-authored-by: codex",

@@ -85,7 +85,7 @@ def write_vectors(layers, path):
     """Raw profiles in a sparse form, and what the quantized network gives for them."""
     rng = np.random.default_rng(2026)
     rows = []
-    want = ["vibecoder", "beatmaker", "bingewatcher", "minimalist", "photographer", "gooner"]
+    want = ["prototyper", "beatmaker", "bingewatcher", "minimalist", "photographer", "gooner"]
     while want:
         p, y, _ = D.make_profile(rng)
         tid = D.TID[int(np.argmax(y))]

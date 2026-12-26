@@ -1,6 +1,6 @@
 # What you are
 
-The status line shows a title for the user, for example "Vibecoder 71%". A scan of the disk gives a profile, and a
+The status line shows a title for the user, for example "Programmer 71%". A scan of the disk gives a profile, and a
 small neural network gives each title a share from the profile. All work is local. Conqueror has no network code, and
 this feature adds none.
 

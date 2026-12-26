@@ -42,7 +42,7 @@ static const PVPair pv5_sc[] = { { 0, 113516.0 }, { 1, 1834546.9103860646 }, { 2
 
 static const PVCase pv_cases[] = {
     { "beatmaker", 0.99290f, pv0_gc, pv0_gb, pv0_nw, pv0_cw, pv0_ap, pv0_sc },
-    { "vibecoder", 0.99509f, pv1_gc, pv1_gb, pv1_nw, pv1_cw, pv1_ap, pv1_sc },
+    { "prototyper", 0.99509f, pv1_gc, pv1_gb, pv1_nw, pv1_cw, pv1_ap, pv1_sc },
     { "minimalist", 0.99988f, pv2_gc, pv2_gb, pv2_nw, pv2_cw, pv2_ap, pv2_sc },
     { "bingewatcher", 0.99939f, pv3_gc, pv3_gb, pv3_nw, pv3_cw, pv3_ap, pv3_sc },
     { "gooner", 0.90342f, pv4_gc, pv4_gb, pv4_nw, pv4_cw, pv4_ap, pv4_sc },

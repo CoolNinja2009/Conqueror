@@ -1,5 +1,5 @@
 /* ui_persona.h: the "What you are" item of the status line and its sheet. The item shows the title that the
- * classifier gives the user ("Vibecoder 71%"). A click opens the sheet: the first titles with their shares, the
+ * classifier gives the user ("Programmer 71%"). A click opens the sheet: the first titles with their shares, the
  * reasons, the list of all titles and Scan again. The work is in persona.c and persona_scan.c. The command :whoami
  * opens the sheet. */
 #ifndef CONQUEROR_UI_PERSONA_H
