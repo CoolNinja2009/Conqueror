@@ -57,6 +57,11 @@ bool plat_window_front(void) {
     SDL_RaiseWindow(w);
     return (SDL_GetWindowFlags(w) & SDL_WINDOW_INPUT_FOCUS) != 0;
 }
+bool plat_window_fullscreen_on(void) {
+    SDL_Window *w = sd_window();
+    return w && (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN);
+}
+
 bool plat_window_fullscreen(void) {
     SDL_Window *w = sd_window();
     if (!w) return false;

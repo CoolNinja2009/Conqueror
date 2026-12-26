@@ -25,6 +25,7 @@ endif()
 
 # The developer tools: ConquerorContext.exe and the sample data of the network sheets (for captures). The installer
 # build sets this to OFF (tools/make_installer.ps1). The build folder keeps the last value.
+set(CONQUEROR_UPDATE_REPO "CoolNinja2009/Conqueror" CACHE STRING "GitHub repository with the releases for updates (owner/name). It must be public. Empty: no updates")
 option(CONQUEROR_DEV_TOOLS "Build the developer tools and the sample data for captures (OFF for the installer)" ON)
 # OFF: the Disks view only looks (src/disks_release.h), and the installer has no program that writes to a disk.
 option(CONQUEROR_DISK_WRITES "Conqueror can change disks: partitions, clones, erases and start sticks" ON)
@@ -238,6 +239,7 @@ add_library(splorer_core STATIC
     src/watch.c
     src/recheck.c
     src/explorerkeep.c
+    src/update.c
     src/libname.c
     src/libgroup.c
     src/library.c
@@ -401,6 +403,7 @@ set(conqueror_ui_sources
     src/ui_repos.c
     src/ui_profiles.c
     src/ui_setup.c
+    src/ui_about.c
     src/ui_timeline.c
     src/ui_storage.c
     src/ui_storage_big.c
@@ -429,7 +432,7 @@ if(NOT WIN32)
     return()
 endif()
 add_executable(Conqueror WIN32 ${conqueror_ui_sources} src/app.rc)
-target_compile_definitions(Conqueror PRIVATE "CONQUEROR_VERSION=\"${CONQUEROR_RELEASE}\"")
+target_compile_definitions(Conqueror PRIVATE "CONQUEROR_VERSION=\"${CONQUEROR_RELEASE}\"" "CONQUEROR_UPDATE_REPO=\"${CONQUEROR_UPDATE_REPO}\"")
 target_compile_options(Conqueror PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(Conqueror PRIVATE splorer_core bare conq_editor)
 conqueror_version_info(Conqueror "Conqueror")
@@ -710,7 +713,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles sidebar viewrule disks disks_job disks_queue disks_doc disks_read disks_hist disks_release explorerkeep copy_jobs disk_images disk_write disk_found pc_start compress wipe disk_tasks disk_trial netboot shutjobs image_remote clone_trial disk_pools disk_newpc xferstat)
+foreach(name instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles sidebar viewrule disks disks_job disks_queue disks_doc disks_read disks_hist disks_release explorerkeep copy_jobs disk_images disk_write disk_found pc_start compress wipe disk_tasks disk_trial netboot shutjobs image_remote clone_trial disk_pools disk_newpc xferstat update)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)

@@ -31,13 +31,15 @@
 #include "explorerkeep.h"
 #include "portable.h"
 #include "ui_theme.h"
+#include "ui_settings.h"
+#include "ui_about.h"
 
-typedef enum Section { S_APPEARANCE, S_PROFILES, S_LAYOUT, S_SIDEBAR, S_FILES, S_SEARCH, S_PLAYBACK, S_PRIVACY, S_STARTUP, S_CLEAN, S_COUNT } Section;
+typedef enum Section { S_APPEARANCE, S_PROFILES, S_LAYOUT, S_SIDEBAR, S_FILES, S_SEARCH, S_PLAYBACK, S_PRIVACY, S_STARTUP, S_CLEAN, S_ABOUT, S_COUNT } Section;
 
 static const struct { const char *name; uint32_t icon; } sections[S_COUNT] = {
     { "Appearance", IC_COLOR }, { "Profiles", IC_PERSON }, { "Layout", IC_TILES }, { "Sidebar", IC_SIDEBAR },
     { "Files", IC_FOLDER }, { "Search", IC_SEARCH },
-    { "Playback", IC_PLAY }, { "Privacy", IC_LOCK }, { "Startup", IC_REFRESH }, { "Clean", 0xEA99 /* Broom */ },
+    { "Playback", IC_PLAY }, { "Privacy", IC_LOCK }, { "Startup", IC_REFRESH }, { "Clean", 0xEA99 /* Broom */ }, { "About", IC_INFO },
 };
 
 static bool open_;
@@ -59,6 +61,13 @@ void ui_settings_open_sidebar(void) {
     at = S_SIDEBAR;
 }
 
+void ui_settings_open_about(void) {
+    ui_settings_open();
+    at = S_ABOUT;
+}
+
+void ui_settings_close(void) { open_ = false; }
+
 bool ui_settings_open_now(void) { return open_; }
 
 /* ---- controls ---------------------------------------------------------------------------------------------- */
@@ -75,10 +84,7 @@ static void group_label(const char *text) {
     }
 }
 
-/* A card that holds one setting's rows. */
-#define CARD() bare_column(.width = BARE_GROW, .padding = 4, .gap = 0, .radius = L.liquid ? 14.0f : 6.0f, \
-                           .color = L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 10 : 60) : L.panel, .border = 1, \
-                           .border_color = L.hairline)
+#define CARD() UI_SETTINGS_CARD()
 
 static void row_text(const char *title, const char *help) {
     bare_column(.width = BARE_GROW, .gap = 3, .passthrough = true) {
@@ -141,10 +147,16 @@ static bool action(BareId id, const char *title, const char *help, const char *b
     bool clicked = false;
     bare_row(.width = BARE_GROW, .pad = { 10, 12, 10, 12 }, .gap = 16, .align = BARE_CENTER) {
         row_text(title, help);
-        clicked = ui_button(id, 0, button, true, false).clicked;
+        if (button) clicked = ui_button(id, 0, button, true, false).clicked;
     }
     return clicked;
 }
+
+/* The same for the pages with their own file (ui_settings.h). */
+void ui_settings_heading(const char *text) { heading(text); }
+void ui_settings_divider(void) { divider(); }
+bool ui_settings_toggle(BareId id, const char *title, const char *help, bool on, bool enabled) { return toggle(id, title, help, on, enabled); }
+bool ui_settings_action(BareId id, const char *title, const char *help, const char *button) { return action(id, title, help, button); }
 
 static void reload_all(void) {
     for (int i = 0; i < app.tab_count; i++) tab_reload(app.tabs[i], true);
@@ -723,6 +735,7 @@ void ui_settings_sheet(void) {
                     case S_PLAYBACK: playback(); break;
                     case S_PRIVACY: privacy(); break;
                     case S_CLEAN: clean_page(); break;
+                    case S_ABOUT: ui_about_page(); break;
                     default: startup(); break;
                     }
                 }

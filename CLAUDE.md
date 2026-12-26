@@ -168,8 +168,8 @@ describe Windows. The Linux version has nearly all of them. The macOS 14 preview
   Before each change, Conqueror saves the partition table. Tools > Partition table > Restore puts it back.
   Tools > Disk jobs (`:disks log`) is the log of each change, step by step. Conqueror tells about a new disk, a full drive and worse health (Settings > Files, "Messages about disks").
 - **Folder icons.** Folder colours, emblems or your own picture, from the Change icon sheet.
-- **What you are (`:whoami`).** The status line shows a title for the user, for example "Vibecoder 71%", from 80 titles.
-  A local neural network gives it from file names, programs and commit subjects. The sheet shows the reasons and all titles.
+- **What you are (`:whoami`).** The status line shows a title for the user, for example "Programmer 71%", from 80 titles.
+  It comes from file names, programs and commit subjects, and all work is local. The sheet shows the reasons and all titles.
 - **Workspaces, plugins and portable mode.** Named sets of tabs and panes (`:workspace`), Lua plugins that add
   commands, columns, previews and sidebar sections after a review (`:plugin`), and a portable mode that keeps all
   state next to the program (`:portable`).

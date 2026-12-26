@@ -46,6 +46,8 @@ void plat_session_hold(const char *why, void (*wake)(void)) {
 
 bool plat_session_tried(PlatEnd *how) { (void)how; return false; }
 
+bool plat_session_is_ending(void) { return false; }
+
 bool plat_session_end(PlatEnd how) {
     char prog[PATH_MAX], verb[24], id[64] = "";
     char *argv[] = { prog, verb, NULL, NULL };

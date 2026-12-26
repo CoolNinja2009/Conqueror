@@ -9,6 +9,8 @@
 #include "command_icons.h"
 #else
 #include "arcview.h"
+#include "ui_about.h"
+#include "ui_settings.h"
 #include "ui_rules.h"
 #include "ui_net.h"
 #include "ui_props.h"
@@ -274,6 +276,10 @@ static const CmdDef table[] = {
       "", IC_PLAY, 0, { { 0 } }, 0 },
     { UC_RESTORE, "restore", NULL, "Restore previous session at start: on or off", "Sets whether your tabs open again when Conqueror starts.",
       "", IC_REFRESH, 0, { { 0 } }, 0 },
+    { UC_ABOUT, "about", NULL, "About Conqueror", "Shows the version, the licenses and the updates.", "", IC_INFO, 0, { { 0 } }, 0 },
+#ifndef __APPLE__
+    { UC_UPDATE, "update", NULL, "Check for updates", "Looks for a new version of Conqueror on GitHub.", "", IC_REFRESH, 0, { { 0 } }, 0 },
+#endif
     { UC_SETTINGS, "settings", NULL, "Settings", "Opens Settings.", "Ctrl+,", IC_SETTINGS, 0, { { 0 } }, 0 },
     { UC_HISTORY_CLEAR, "history", "clear", "Clear history: recent locations, searches, closed tabs, commands",
       "Lets you clear recent locations, searches, closed tabs and commands.", "", IC_HISTORY, 0, { { 0 } }, 0 },
@@ -2216,6 +2222,8 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         app_toast(app.restore_session ? "Your tabs will reopen when Conqueror starts." : "Conqueror will start with a new tab.");
         break;
     case UC_SETTINGS: ui_settings_open(); break;
+    case UC_ABOUT: ui_settings_open_about(); break;
+    case UC_UPDATE: ui_update_check(); break;
     case UC_HISTORY_CLEAR: ui_history_open(); break;
     case UC_SIZE_CALC: case UC_SIZE_RECALC: ui_sizes_calculate(t); break;
     case UC_SIZE_AUTO: ui_sizes_toggle_auto(); break;

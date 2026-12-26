@@ -75,6 +75,8 @@ bool plat_session_tried(PlatEnd *how) {
     return true;
 }
 
+bool plat_session_is_ending(void) { return GetSystemMetrics(SM_SHUTTINGDOWN) != 0; }
+
 bool plat_session_end(PlatEnd how) {
     HANDLE t;
     TOKEN_PRIVILEGES p = { .PrivilegeCount = 1 };

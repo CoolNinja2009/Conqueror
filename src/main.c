@@ -38,6 +38,7 @@
 #include "ui_workspace.h"
 #include "ui_plugins.h"
 #include "portable.h"
+#include "ui_about.h"
 #include "ui_theme.h"
 #include "ui_nexus.h"
 #include "cardfacts.h"
@@ -1058,18 +1059,42 @@ static void next_spare(bool first) {
 }
 
 /* The window: made early in a spare, else after the saved state is read. */
-static bool open_window(bool spare) {
+/* The size of the window that closed last, in logical pixels ("1280 800 0"; the last number: maximized). */
+static struct { int w, h; bool max; } place = { 1280, 800, false };
+
+static void place_load(void) {
+    char t[48];
+    int w, h, m;
+    if (picker_active() || getenv("CONQUEROR_WINDOW") || !db_get_text("window.size", t, sizeof t) || sscanf(t, "%d %d %d", &w, &h, &m) != 3) return;
+    if (w < 720 || h < 460 || w > 16000 || h > 16000) return;
+    place.w = w, place.h = h, place.max = m != 0;
+}
+
+static void place_frame(void) {
+    place.max = bare_window_maximized();
+    if (!place.max && !plat_window_fullscreen_on()) place.w = (int)app.win.x, place.h = (int)app.win.y;
+}
+
+static void place_save(void) {
+    char t[48];
+    snprintf(t, sizeof t, "%d %d %d", place.w, place.h, place.max);
+    if (saving && !getenv("CONQUEROR_WINDOW")) db_set_text("window.size", t);
+}
+
+/* early: only the window and the picture of the last run, before the setup that needs no window. */
+static bool open_window(bool spare, bool early) {
     /* For captures: CONQUEROR_ZOOM=1.5 draws as a 150% display would, and CONQUEROR_WINDOW=1200x700 sets the
      * window's size in logical pixels (1280 x 800 at 200% is taller than many screens). */
     const char *zoom = getenv("CONQUEROR_ZOOM"), *win = getenv("CONQUEROR_WINDOW");
-    int ww = picker_active() ? 1000 : 1280, wh = picker_active() ? 660 : 800;
+    int ww = picker_active() ? 1000 : place.w, wh = picker_active() ? 660 : place.h;
     if (picker.pipe) {              /* the size of the last dialog */
         char size[32];
         if (!db_get_text("dialog.size", size, sizeof size) || sscanf(size, "%dx%d", &ww, &wh) != 2) ww = 1000, wh = 660;
     }
     if (win && sscanf(win, "%dx%d", &ww, &wh) != 2) ww = 1280, wh = 800;
-    return bare_window_with(.width = ww, .height = wh, .title = picker_active() ? picker_title() : "Conqueror", .frameless = !picker_active(), .min_width = 720,
-                            .min_height = 460, .zoom = zoom ? (float)atof(zoom) : 0, .prepared = spare);
+    BareWindowOptions o = { .width = ww, .height = wh, .title = picker_active() ? picker_title() : "Conqueror", .frameless = !picker_active(), .min_width = 720,
+                            .min_height = 460, .zoom = zoom ? (float)atof(zoom) : 0, .maximized = place.max, .prepared = spare };
+    return early ? bare_window_early_(&o) : bare_window_with_(&o);
 }
 
 /* Two frames before the window shows: the graphics driver compiles the shaders, and the letters and the icons are drawn once for the
@@ -1113,7 +1138,7 @@ int main(void) {
     bare_prepare();                 /* the GPU device is made on a thread while the setup below runs */
     plat_ui_thread_begin();
     if (spare) {                    /* only what does not depend on the saved state */
-        if (!open_window(true)) return 1;
+        if (!open_window(true, false)) return 1;
         load_fonts();
         shell_init();
         app.place_count = shell_places(app.places, countof(app.places));   /* their names are slow the first time */
@@ -1141,6 +1166,10 @@ int main(void) {
     app.col_w[COL_SIZE] = 100; app.col_w[COL_LENGTH] = 90; app.col_w[COL_TAGS] = 160;
     app.col_w[COL_GIT] = 120; app.col_w[COL_RATING] = 110; app.col_w[COL_DIMS] = 120; app.col_w[COL_TAKEN] = 170;
     settings_load();
+    place_load();
+    if (spare) bare_window_resize(place.w, place.h, place.max);
+    else if (!picker_active()) open_window(false, true);
+    mark("early window");
     mark("settings");
     /* Setup that needs no window, before it: it runs while the GPU device is made. */
     if (!spare) shell_init();
@@ -1167,6 +1196,7 @@ int main(void) {
     if (!picker_active()) {
         ui_profiles_init();             /* before the network, which waits for the panel of the first start */
         ui_rules_init();                /* the rules load 1 second after the first frame */
+        ui_update_init();
         ui_plugins_init();              /* the plugin folder, after the commands of Conqueror (plugin ids can't take them) */
         ui_coder_init();                /* picker starts this on demand for the preview */
         ui_vedit_init();                /* the video editor (no thread until an edit opens) */
@@ -1196,7 +1226,7 @@ int main(void) {
         if (strstr(appear, "dark")) { app.dark = true; app.follow_system_theme = false; }
     }
 
-    if (!spare && !open_window(false)) {
+    if (!spare && !open_window(false, false)) {
 #ifdef __linux__
         plat_window_failed("Conqueror");
 #endif
@@ -1245,7 +1275,9 @@ int main(void) {
             else bare_wake_in(0.05f);
         }
         whole_frame(NULL);
+        place_frame();
         next_spare(frame_no == 1);
+        if (!picker_active()) ui_update_frame();
         ui_dnd_after_frame();
         ui_tabdock_after_frame();   /* a tab dragged out of the window: the system's drag loop */
         if (tab_arrival_event) {
@@ -1260,8 +1292,10 @@ int main(void) {
     if (ft) fclose(ft);
 
     picker_pipe_end();              /* the app of the dialog gets its answer first */
+    if (!picker_active()) place_save();
     bool ready = !picker_active() && app_fast_start();   /* a process for the next start, also after a very short run */
     plat_window_hide();             /* the window goes at once: the quit steps below can wait for threads and helpers */
+    if (!picker_active() && ui_update_at_quit()) ready = false;
     if (ready) plat_spare_start();
     ui_xfer_quit();                 /* a copy stops, without a partial file */
     if (!picker_active()) {

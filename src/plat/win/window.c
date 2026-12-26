@@ -99,6 +99,8 @@ void plat_window_own(int64_t owner) {
 /* F11: the window covers its whole monitor with no frame, or goes back to where it was. */
 static struct { bool on; WINDOWPLACEMENT place; LONG_PTR style; } full;
 
+bool plat_window_fullscreen_on(void) { return full.on; }
+
 bool plat_window_fullscreen(void) {
     HWND w = main_window();
     if (!w) return full.on;

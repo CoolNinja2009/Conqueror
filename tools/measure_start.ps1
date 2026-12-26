@@ -69,7 +69,7 @@ try {
         foreach ($line in [IO.File]::ReadAllLines($log)) {
             if ($line -match '^# start ([\d.]+)$') { $start = [double]::Parse($Matches[1], $inv) }
             elseif ($line -match '^# mark (.+) ([\d.]+)$') { $marks[$Matches[1]] = [double]::Parse($Matches[2], $inv) }
-            elseif ($line[0] -ne '#') { break }
+            elseif ($null -ne $start -and $line[0] -ne '#') { break }   # the first frame comes before the start line
         }
         if ($null -eq $start) { Write-Output "run ${i}: the log has no start time."; $failed++; continue }
         $rows += [pscustomobject]@{ run = $i; start = $start; exit = $exitMs; memory = $memory; marks = $marks }

@@ -149,6 +149,7 @@ Function .onInit
   ${EnableX64FSRedirection}
   Call PreselectFolders
   Call PreselectDialogs
+  Call PreselectInstalled
 !ifdef SPLORER_GOZ
   Call PreselectGoz
 !endif
@@ -161,6 +162,27 @@ FunctionEnd
 !macro WAIT_FOR_CLOSE prefix
 Function ${prefix}WaitForClose
   retry:
+  ; The process that waits for the next start (src/plat/win/spare.c) has no window that the user can close. A message ends it, not a
+  ; call of the program: a version before 1.0.0 does not know the option --spare-quit and would open a window.
+  ; An update also starts while the last window of Conqueror still saves its state, so the file gets 10 seconds.
+  StrCpy $1 0
+  ${Do}
+    FindWindow $0 "ConquerorSpare"
+    ${If} $0 <> 0
+      SendMessage $0 ${WM_CLOSE} 0 0 /TIMEOUT=1000
+    ${EndIf}
+    ${IfNot} ${FileExists} "$INSTDIR\${APP_EXE}"
+      ${ExitDo}
+    ${EndIf}
+    ClearErrors
+    FileOpen $0 "$INSTDIR\${APP_EXE}" a
+    ${IfNot} ${Errors}
+      FileClose $0
+      ${ExitDo}
+    ${EndIf}
+    Sleep 200
+    IntOp $1 $1 + 1
+  ${LoopUntil} $1 >= 50
   ${If} ${FileExists} "$INSTDIR\${APP_EXE}"
     ClearErrors
     FileOpen $0 "$INSTDIR\${APP_EXE}" a
@@ -533,6 +555,16 @@ Section "-Start the helper"
   ${EndIf}
 SectionEnd
 
+; "Restart and update" in Settings > About starts this setup with /S /RELAUNCH (src/update.c).
+Function .onInstSuccess
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/RELAUNCH" $1
+  ${IfNot} ${Errors}
+    Exec '"$INSTDIR\${APP_EXE}"'
+  ${EndIf}
+FunctionEnd
+
 Function PreselectFolders
   StrCpy $FmWasOn 0
   ReadRegStr $0 HKCU "Software\Classes\Folder\shell\open\command" ""
@@ -676,6 +708,33 @@ Section /o "Open archives with Conqueror" SecArchives
   !insertmacro ARC_TYPES ARC_ADD
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'   ; SHCNE_ASSOCCHANGED
 SectionEnd
+
+; An update keeps what the last setup made: a shortcut or an option that is not there stays away, and one that is there comes back.
+; This matters for a silent update, which shows no page.
+Function PreselectInstalled
+  ${IfNot} ${FileExists} "$INSTDIR\${UNINSTALLER}"
+    Return
+  ${EndIf}
+  ${IfNot} ${FileExists} "$SMPROGRAMS\${APP}.lnk"
+    !insertmacro UnselectSection ${SecStartMenu}
+  ${EndIf}
+  ${If} ${FileExists} "$DESKTOP\${APP}.lnk"
+    !insertmacro SelectSection ${SecDesktop}
+  ${EndIf}
+  ReadRegStr $0 HKCU "${CLASSES}\${ARC_PROGID}\shell\open\command" ""
+  ${If} $0 != ""
+    !insertmacro SelectSection ${SecArchives}
+  ${EndIf}
+!ifdef SPLORER_PLAYER
+  ${IfNot} ${FileExists} "$INSTDIR\${PLAYER_EXE}"
+    !insertmacro UnselectSection ${SecPlayer}
+  ${EndIf}
+  ReadRegStr $0 HKCU "${CLASSES}\${AUD_PROGID}\shell\open\command" ""
+  ${If} $0 == ""
+    !insertmacro UnselectSection ${SecAudio}
+  ${EndIf}
+!endif
+FunctionEnd
 
 Section "Start menu shortcut" SecStartMenu
   CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0 SW_SHOWNORMAL "" "${APP} file manager"

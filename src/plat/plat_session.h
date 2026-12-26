@@ -23,6 +23,9 @@ void plat_session_hold(const char *why, void (*wake)(void));
  * not tell a restart from a shut down). */
 bool plat_session_tried(PlatEnd *how);
 
+/* True while the system turns off, restarts or signs the user out. */
+bool plat_session_is_ending(void);
+
 /* The flags of WM_QUERYENDSESSION. False for a critical end and for an end by the Restart Manager: these must not wait. */
 static inline bool plat_session_may_hold(uint64_t flags) { return !(flags & (0x40000000ull | 0x00000001ull)); }
 

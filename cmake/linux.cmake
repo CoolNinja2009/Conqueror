@@ -16,7 +16,7 @@ add_test(NAME check_text COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_D
          -DNSIS=${CMAKE_CURRENT_SOURCE_DIR}/cmake/NSIS.template.in -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_text.cmake)
 
 add_executable(Conqueror ${conqueror_ui_sources})
-target_compile_definitions(Conqueror PRIVATE "CONQUEROR_VERSION=\"${CONQUEROR_RELEASE}\"")
+target_compile_definitions(Conqueror PRIVATE "CONQUEROR_VERSION=\"${CONQUEROR_RELEASE}\"" "CONQUEROR_UPDATE_REPO=\"${CONQUEROR_UPDATE_REPO}\"")
 if(CONQUEROR_DEV_TOOLS)
     target_compile_definitions(Conqueror PRIVATE CONQUEROR_DEV_TOOLS=1)   # CONQUEROR_GAMES_ROOT and the sample data
 endif()
@@ -48,7 +48,7 @@ target_compile_options(ConquerorOpen PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(ConquerorOpen PRIVATE conqueror_plat)
 add_dependencies(Conqueror ConquerorOpen)
 
-foreach(name addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edfixture edwatch edbig compare tags quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg persona repos libname library games games_online disks disks_job disks_queue disks_hist disks_doc disks_read copy_jobs disk_images disk_write disk_found pc_start wipe disk_tasks disk_trial profiles sidebar viewrule storehist storescan netboot shutjobs image_remote clone_trial disk_pools disk_newpc xferstat)
+foreach(name addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize sizes treecache db watch media player plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edfixture edwatch edbig compare tags quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run nexus_art cardfacts pickmsg persona repos libname library games games_online disks disks_job disks_queue disks_hist disks_doc disks_read copy_jobs disk_images disk_write disk_found pc_start wipe disk_tasks disk_trial profiles sidebar viewrule storehist storescan netboot shutjobs image_remote clone_trial disk_pools disk_newpc xferstat update)
     conqueror_test_source(test_${name} source)
     add_executable(test_${name} ${source})
     target_include_directories(test_${name} PRIVATE tests tests/posix)
