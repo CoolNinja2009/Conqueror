@@ -1189,7 +1189,7 @@ int main(void) {
     app.col_w[COL_GIT] = 120; app.col_w[COL_RATING] = 110; app.col_w[COL_DIMS] = 120; app.col_w[COL_TAKEN] = 170;
     settings_load();
     place_load(true);
-    if (spare) bare_window_resize(place.w, place.h, place.max);
+    if (spare) bare_window_set_size(place.w, place.h, place.max);
     else if (!picker_active()) open_window(false, true);
     mark("early window");
     mark("settings");

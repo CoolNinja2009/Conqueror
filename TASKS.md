@@ -1101,5 +1101,6 @@ Owner request, 2026-12-26. The plan is `docs/plans/m30-fast-start.md`, with the 
 - [x] `[claude]` **Plain names in "What you are".**
 - [ ] `[owner]` **A public repository for the releases.** Updates do not work before that.
 - [ ] `[claude]` **A real update** with the setup program, after the owner agrees.
-- [ ] `[claude]` **Bare.** Merge `fast-start` with the two newer commits of `main` (conflicts), push it and change `.github/pins.env`.
+- [x] `[claude]` **Bare.** `fast-start` holds `main` and is pushed. `.github/pins.env` names its commit.
+- [ ] `[owner]` **Merge** `fast-start` into `main` of Bare, and `speed-update-about` into `master`.
 - [ ] `[claude]` **Linux.** Build and test this branch.

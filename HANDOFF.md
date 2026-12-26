@@ -9,6 +9,14 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-26, claude, merge of Bare `main` into `fast-start` (branch `speed-update-about`)
+- Owner: merge, test again and push both branches. No release.
+- Changed: Bare `fast-start` holds `main` (several windows, fallback fonts) and is on GitHub as c285411. `.github/pins.env` names it.
+  `bare_window_resize` of the branch is now `bare_window_set_size` (`main.c`), because `main` uses the name for a different function.
+- Checked: all 124 tests here (`disk_reader` ran alone) and all 27 of Bare. `test_stale_list.py` and `test_tab_drag.py` pass. The pictures of CPU and GPU differ by 8
+  of 255 at most, in five looks. `examples/windows.c` opens and closes 25 windows on the CPU and on the GPU. A maximized window comes back, cold and warm.
+- Open: no merge into `main` or `master`, and no release. The workflows did not run, because they start only for `master` and pull requests. No Linux build.
+
 ## 2026-12-26, claude, more speed (branch `speed-update-about`, Bare branch `fast-start`)
 - Owner: maximum optimizations, any method.
 - Changed: the CPU draws the first frames of a window (Bare `soft.c`), restored tabs sleep (`tabs.c`, `session.c`), `types.cache` (`shell.c`), the shell setup on a

@@ -81,6 +81,8 @@ window look like the end (no colour is more than 4 of 255 away).
 
 - With an exact comparison of the pixels, a cold start of Conqueror ends later (247 to 316 ms against 198 to 258 ms). This is the change from
   the CPU to the GPU, which nobody can see.
+- The mouse pointer must not be over the measured window (40, 40, 1200 x 800). The fade of the row below it makes "all" about 60 ms later.
+- After the merge of `main` in Bare: cold 106 and 119 ms (empty, 1,000 files), warm 56 to 65 ms. This is the same as before the merge.
 - The warm starts of the two programs are equal within the spread of the measurement.
 - **Liquid has no such numbers.** It takes its window out of captures while it reads the desktop behind it (about 470 ms), so the tool sees nothing.
   The log of the app (`CONQUEROR_FRAMETIMES`) shows its first frame after 97 to 99 ms, the same as Normal. It was 136 ms before the threads of
@@ -104,8 +106,9 @@ window look like the end (no colour is more than 4 of 255 away).
 ## 6. Open
 
 - [ ] A real update through the setup program on a PC. It changes the installed copy, so the owner must agree first.
-- [ ] Push the branch `fast-start` of Bare, and put its commit into `.github/pins.env`.
+- [x] Push the branch `fast-start` of Bare, and put its commit into `.github/pins.env`.
 - [ ] The Linux build of this branch.
-- [ ] Merge the branch `fast-start` with the two newer commits of `main` in Bare. `platform_sdl3.c` and `bare.c` have conflicts.
+- [x] Merge the two newer commits of `main` in Bare into `fast-start` (several windows, fallback fonts).
+- [ ] Merge `fast-start` into `main` of Bare, and `speed-update-about` into `master`.
 - [ ] Memory: 58 MB with an empty folder. RustyFiles has 33 MB. Most of the difference is the graphics driver.
 - [ ] No test makes the graphics device fail. Only `BARE_SOFT=only` shows the path without a GPU.
