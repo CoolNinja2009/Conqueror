@@ -1151,7 +1151,7 @@ static uint64_t hash_shapes(int cw, int ch) {
     return h ? h : 1;
 }
 
-/* The fallback: the marks as Bare boxes (at most 600, the newest first). */
+/* The fallback: the marks as Bare boxes (at most 900, the newest first). Marks on the same pixel are one box, so all of the time has marks. */
 static void boxes(const GitLog *log) {
     float ly = line_y() + OVER;
     bare_stack(.id = BARE_ID("tl_boxes"), .position = BARE_ABSOLUTE, .x = TL.rect.x, .y = TL.rect.y - OVER,
@@ -1159,11 +1159,15 @@ static void boxes(const GitLog *log) {
         bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = ly - 0.5f, .width = TL.rect.w, .height = 1,
                  .color = with_alpha(L.muted, 0.35f), .passthrough = true);
         int drawn = 0;
-        for (int i = TL.hi - 1; log && i >= TL.lo && drawn < 600; i--) {
+        float at = 1e9f, high = 0;
+        for (int i = TL.hi - 1; log && i >= TL.lo && drawn < 900; i--) {
             float x = TL.x[i];
             if (x < -8 || x > TL.rect.w + 8 || !in_scope(i)) continue;
-            drawn++;
             bool f = i == TL.focus;
+            if (!f && at - x < 1 && TL.h[i] <= high) continue;
+            if (at - x >= 1) at = x, high = 0;
+            high = fmaxf(high, TL.h[i]);
+            drawn++;
             BareColor c = with_alpha(f ? focus_color(log, i) : mark_color(log, i), f ? 1 : 0.8f);
             bare_box(.position = BARE_ABSOLUTE, .x = x - TL.w[i] * 0.5f, .y = ly - TL.h[i] * 0.5f, .width = TL.w[i],
                      .height = TL.h[i], .radius = TL.w[i] * 0.5f, .color = c, .passthrough = true,
@@ -1182,7 +1186,8 @@ static void canvas(const GitLog *log) {
     if (TL.rect.w < 8 || TL.rect.h < 8) return;
     float sc = bare_pixel_scale();
     int cw = (int)ceilf(TL.rect.w * sc), ch = (int)ceilf((TL.rect.h + 2 * OVER) * sc);
-    if (!gpu_ready(cw, ch)) { boxes(log); return; }
+    /* A strip is on the screen all the time: with a look that the processor draws, it must not start the graphics card. */
+    if ((!TL.in_big && look_draws_on_processor()) || !gpu_ready(cw, ch)) { boxes(log); return; }
     build_shapes(log);
     if (TL.inst_n > 0) {
         uint64_t h = hash_shapes(cw, ch);
