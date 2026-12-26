@@ -32,7 +32,7 @@ else
         inp "move 620 $(($1 + 60)); sleep 200; move 620 $1; sleep 300; down 0; sleep 400; move 628 $(($1 + 4)); sleep 300; move 450 $1; sleep 100; move 280 200; sleep 100; move 160 190; sleep 1500; move 170 195; sleep 100; move 160 190; sleep 500; up 0; sleep 1500"
     }
 fi
-drag 197; pic drag1; drag 235; pic drag2
+drag 251; pic drag1; drag 289; pic drag2       # the two rows below the storage graph
 got=$(grep -c "^got file:///tmp/xs-fix/from%20here/\(one%20%C3%A4\|two\)\.txt$" /tmp/xs-target.log)
 [ "$got" = 2 ] || cat /tmp/xs-target.log /tmp/xs-dnd.log
 finish

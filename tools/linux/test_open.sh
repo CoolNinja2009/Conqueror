@@ -5,6 +5,8 @@ export XDG_DATA_HOME=/tmp/cq-open-data
 [ -n "$INSIDE" ] || { rm -rf /tmp/cq-open-data; mkdir -p /tmp/cq-open-data; INSIDE=1 GSETTINGS_BACKEND=memory exec dbus-run-session -- bash "$0" "$@"; }
 . "$(cd "$(dirname "$0")" && pwd)/x11_session.sh"
 unset CONQUEROR_PORTABLE                       # portable mode refuses the setting
+# as a desktop does at sign-in: a program that D-Bus starts needs the display
+dbus-update-activation-environment DISPLAY GDK_BACKEND LIBGL_ALWAYS_SOFTWARE LC_ALL ${!SDL_@} ${!XDG_@} ${!CONQUEROR_@}
 bad=0
 is() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: \"$2\", expected \"$3\""; bad=1; fi; }
 count() { xdotool search --onlyvisible --class conqueror 2>/dev/null | wc -l; }
