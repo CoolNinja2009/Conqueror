@@ -52,6 +52,8 @@ bool    db_get_bool(const char *key, bool def);
 int64_t db_get_int(const char *key, int64_t def);
 double  db_get_float(const char *key, double def);
 bool    db_get_text(const char *key, char *out, size_t cap);
+/* One setting without db_open: it opens the file only to read, and closes it. For a process that waits for its start. */
+bool    db_peek_text(const char *key, char *out, size_t cap);
 bool    db_has(const char *key);
 void    db_set_bool(const char *key, bool v);
 void    db_set_int(const char *key, int64_t v);

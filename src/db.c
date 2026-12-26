@@ -713,6 +713,23 @@ static bool get(const char *key, char *out, size_t cap) {
 
 bool db_has(const char *key) { char v[2]; return get(key, v, sizeof v); }
 
+bool db_peek_text(const char *key, char *out, size_t cap) {
+    wchar_t dir[1024], file[1100];
+    char u8[sizeof file * 3 / sizeof(wchar_t)];
+    db_state_dir(dir, countof(dir));
+    if (!dir[0] || !path_join(file, countof(file), dir, L"state.db")) return false;
+    u8_from_w(u8, sizeof u8, file, -1);
+    sqlite3 *db = NULL;
+    sqlite3_stmt *s = NULL;
+    bool ok = sqlite3_open_v2(u8, &db, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK &&
+              sqlite3_prepare_v2(db, "SELECT value FROM settings WHERE key = ?1", -1, &s, NULL) == SQLITE_OK &&
+              sqlite3_bind_text(s, 1, key, -1, SQLITE_STATIC) == SQLITE_OK && sqlite3_step(s) == SQLITE_ROW && sqlite3_column_text(s, 0);
+    if (ok) snprintf(out, cap, "%s", (const char *)sqlite3_column_text(s, 0));
+    sqlite3_finalize(s);
+    sqlite3_close(db);
+    return ok;
+}
+
 bool db_get_text(const char *key, char *out, size_t cap) {
     if (!out || !cap) return false;
     plat_lock_shared(&D.slock);

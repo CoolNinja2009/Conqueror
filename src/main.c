@@ -1062,10 +1062,13 @@ static void next_spare(bool first) {
 /* The size of the window that closed last, in logical pixels ("1280 800 0"; the last number: maximized). */
 static struct { int w, h; bool max; } place = { 1280, 800, false };
 
-static void place_load(void) {
+/* ready: db_open was called. The process that waits for a start reads the size without it, so its window has the right size from
+ * the start: a new size at that moment costs about 80 ms. */
+static void place_load(bool ready) {
     char t[48];
     int w, h, m;
-    if (picker_active() || getenv("CONQUEROR_WINDOW") || !db_get_text("window.size", t, sizeof t) || sscanf(t, "%d %d %d", &w, &h, &m) != 3) return;
+    if (picker_active() || getenv("CONQUEROR_WINDOW") ||
+        !(ready ? db_get_text : db_peek_text)("window.size", t, sizeof t) || sscanf(t, "%d %d %d", &w, &h, &m) != 3) return;
     if (w < 720 || h < 460 || w > 16000 || h > 16000) return;
     place.w = w, place.h = h, place.max = m != 0;
 }
@@ -1138,6 +1141,8 @@ int main(void) {
     bare_prepare();                 /* the GPU device is made on a thread while the setup below runs */
     plat_ui_thread_begin();
     if (spare) {                    /* only what does not depend on the saved state */
+        place_load(false);
+        place.max = false;          /* only a visible window can be maximized */
         if (!open_window(true, false)) return 1;
         load_fonts();
         shell_init();
@@ -1166,7 +1171,7 @@ int main(void) {
     app.col_w[COL_SIZE] = 100; app.col_w[COL_LENGTH] = 90; app.col_w[COL_TAGS] = 160;
     app.col_w[COL_GIT] = 120; app.col_w[COL_RATING] = 110; app.col_w[COL_DIMS] = 120; app.col_w[COL_TAKEN] = 170;
     settings_load();
-    place_load();
+    place_load(true);
     if (spare) bare_window_resize(place.w, place.h, place.max);
     else if (!picker_active()) open_window(false, true);
     mark("early window");

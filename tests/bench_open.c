@@ -4,7 +4,8 @@
  *
  * The programs take turns, so other work on the PC has the same effect on all. The time starts before CreateProcess and ends at the last
  * change of the window, after 500 ms without a change (RustyFiles has the same rule in its speed test). "window" is the first moment
- * with a visible window. The first run of each pair only warms the file cache and does not count. All programs get the environment of the
+ * with a visible window, and "files" is the last change in the middle of the file list. It does not see the tool bars or the graph
+ * above the list.  The first run of each pair only warms the file cache and does not count. All programs get the environment of the
  * caller, so set CONQUEROR_STATE_DIR or RUSTYFILES_CONFIG_DIR first. The memory is the private working set of the window's process.
  * BENCH_RESET is a command that runs before each start, to put the state folders back: without it, each start adds a tab.
  * A program can stay in the background after the close of its window. The tool ends such a process that it started, so each start is
@@ -26,7 +27,7 @@
 #define LIMIT 30000.0
 
 typedef struct Find { const wchar_t *exe; HWND before[512]; int n; HWND found; } Find;
-typedef struct Result { double window, settled, mb; bool warm; } Result;
+typedef struct Result { double window, files, settled, mb; bool warm; } Result;
 
 static double now(void) {
     static LARGE_INTEGER f;
@@ -110,12 +111,17 @@ static bool measure(const wchar_t *exe, const wchar_t *folder, Result *out) {
         out->window = now() - t0;
         SetWindowPos(f.found, HWND_TOPMOST, 40, 40, WIDE, HIGH, SWP_NOACTIVATE);
         uint64_t last = 0;
-        double change = out->window;
+        double change = out->window, rows = out->window;
+        uint64_t last_rows = 0;
         for (;;) {
             double t = now() - t0;
             if (PrintWindow(f.found, dc, 2 /* PW_RENDERFULLCONTENT */)) {
                 uint64_t x = 0xcbf29ce484222325u;
                 for (int i = 0; i < WIDE * HIGH / 2; i++) x = (x ^ bits[i]) * 0x100000001b3u;
+                uint64_t y = 0xcbf29ce484222325u;
+                for (int r = 260; r < 740; r++)
+                    for (int c = 250; c < 850; c++) y = (y ^ ((const uint32_t *)bits)[r * WIDE + c]) * 0x100000001b3u;
+                if (y != last_rows) last_rows = y, rows = t;
                 if (x != last) {
                     last = x, change = t;
                     if (getenv("BENCH_TRACE")) trace(bits, t);
@@ -125,6 +131,7 @@ static bool measure(const wchar_t *exe, const wchar_t *folder, Result *out) {
             Sleep(4);
         }
         out->settled = change;
+        out->files = rows;
         out->mb = private_mb(pid);
         ok = change < LIMIT;
         PostMessageW(f.found, WM_CLOSE, 0, 0);
@@ -149,7 +156,7 @@ int wmain(int argc, wchar_t **argv) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     setvbuf(stdout, NULL, _IONBF, 0);
     int apps = argc - dash - 1;
-    double (*v)[3][100] = calloc((size_t)apps, sizeof *v);
+    double (*v)[4][100] = calloc((size_t)apps, sizeof *v);
     for (int d = 2; d < dash; d++) {
         int *n = calloc((size_t)apps, sizeof *n);
         bool *warm = calloc((size_t)apps, sizeof *warm);
@@ -159,16 +166,16 @@ int wmain(int argc, wchar_t **argv) {
                 Result x = { 0 };
                 if (!measure(argv[dash + 1 + a], argv[d], &x)) { printf("  failed: %ls\n", argv[dash + 1 + a]); continue; }
                 if (!r) continue;
-                v[a][0][n[a]] = x.window; v[a][1][n[a]] = x.settled; v[a][2][n[a]++] = x.mb;
+                v[a][0][n[a]] = x.window; v[a][1][n[a]] = x.settled; v[a][3][n[a]] = x.files; v[a][2][n[a]++] = x.mb;
                 warm[a] = x.warm;
             }
         const wchar_t *leaf = wcsrchr(argv[d], L'\\');
         for (int a = 0; a < apps; a++) {
             const wchar_t *name = wcsrchr(argv[dash + 1 + a], L'\\');
             if (!n[a]) continue;
-            for (int i = 0; i < 3; i++) qsort(v[a][i], (size_t)n[a], sizeof(double), up);
-            printf("%-14ls %-16ls %-4s window %6.0f  settled %6.0f (min %.0f, max %.0f) ms  %5.0f MB\n", leaf ? leaf + 1 : argv[d], name ? name + 1 : L"?",
-                   warm[a] ? "warm" : "cold", v[a][0][n[a] / 2], v[a][1][n[a] / 2], v[a][1][0], v[a][1][n[a] - 1], v[a][2][n[a] / 2]);
+            for (int i = 0; i < 4; i++) qsort(v[a][i], (size_t)n[a], sizeof(double), up);
+            printf("%-14ls %-16ls %-4s window %5.0f  files %5.0f  settled %6.0f (min %.0f, max %.0f) ms  %5.0f MB\n", leaf ? leaf + 1 : argv[d], name ? name + 1 : L"?",
+                   warm[a] ? "warm" : "cold", v[a][0][n[a] / 2], v[a][3][n[a] / 2], v[a][1][n[a] / 2], v[a][1][0], v[a][1][n[a] - 1], v[a][2][n[a] / 2]);
         }
         free(n); free(warm);
     }
