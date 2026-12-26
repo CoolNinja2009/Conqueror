@@ -461,6 +461,43 @@ def settings_search(b):
     assert rows() == before or 'off' in rows() or '0' in rows(), rows()
 
 
+@case
+def look_switch(b):
+    """Looks that the processor and the graphics card draw, one after the other in one window. The pictures of the processor go to a child
+    window (BarePicture in Bare), which must go when the card draws: it hides all that comes after it, and no capture shows that."""
+    seen, stop = [False], threading.Event()
+    PROC = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+    desk = h.u32.OpenDesktopW(DESK, 0, False, 0x0041)
+    assert desk, 'no desktop'
+
+    def child(w, found):
+        name = ctypes.create_unicode_buffer(40)
+        h.u32.GetClassNameW(ctypes.c_void_p(w), name, 40)
+        if name.value == 'BarePicture':
+            found.append(w)
+        return 1
+
+    def look():
+        while not stop.is_set():
+            found = []
+            inner = PROC(lambda w, _: child(w, found))
+            outer = PROC(lambda w, _: h.u32.EnumChildWindows(ctypes.c_void_p(w), inner, None) or 1)
+            h.u32.EnumDesktopWindows(ctypes.c_void_p(desk), outer, None)
+            if bool(found) != seen[-1]:
+                seen.append(bool(found))
+            time.sleep(0.01)
+    t = threading.Thread(target=look)
+    t.start()
+    try:
+        uses = ['use ink', 'liquid', 'use ink', 'normal', 'use ink', 'nexus']
+        b.app([e for i, u in enumerate(uses) for e in typed(300 + 500 * i, ':appearance ' + u)], 3500)
+    finally:
+        stop.set()
+        t.join()
+        h.u32.CloseDesktop(ctypes.c_void_p(desk))
+    assert seen == [False] + [True, False] * 3, f'the picture of the processor: {seen}'
+
+
 def main():
     global OTHER
     sys.stdout.reconfigure(encoding='utf-8')

@@ -9,6 +9,12 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-26, claude, Ink goes into 1.0.0
+- The owner tried Ink: after Normal, Ink, Liquid the window showed one old picture. Changed in Bare (83a2722): the child window of the processor goes with the first
+  frame of the graphics card. `.github/pins.env` names this commit.
+- New case `look_switch` in `tools/test_workflows.py`. It failed before the correction. A capture comes from inside the app, so it can't show this fault: look at the screen.
+- Checked: photos of the real screen after two changes between Ink and Normal.
+
 ## 2026-12-26, claude, Ink: a minimal theme with little memory (branch `claude/minimal-theme-b2849f`, Bare branch `cpu-window`)
 - Owner: a new theme that is very minimal, uses very little memory and looks unique. No merge and no release.
 - Changed: `themes/ink.cqtheme`. New theme parts `surfaces`, `file_icons`, `size_lines` and `drawing`, and the number `corner_limit` (`theme.c`, `look.c`,
