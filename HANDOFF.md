@@ -15,7 +15,8 @@ Newest entry first. After each task, add an entry so the next agent can carry on
   `bare_window_resize` of the branch is now `bare_window_set_size` (`main.c`), because `main` uses the name for a different function.
 - Checked: all 124 tests here (`disk_reader` ran alone) and all 27 of Bare. `test_stale_list.py` and `test_tab_drag.py` pass. The pictures of CPU and GPU differ by 8
   of 255 at most, in five looks. `examples/windows.c` opens and closes 25 windows on the CPU and on the GPU. A maximized window comes back, cold and warm.
-- Open: no merge into `main` or `master`, and no release. The workflows did not run, because they start only for `master` and pull requests. No Linux build.
+- Then the owner asked for the merge of `fast-start` into `main` of Bare, and of this branch into `master`. Both are fast-forwards.
+- Open: no release. No Linux build on this PC: the workflow Build is the first one.
 
 ## 2026-12-26, claude, more speed (branch `speed-update-about`, Bare branch `fast-start`)
 - Owner: maximum optimizations, any method.

@@ -109,6 +109,6 @@ window look like the end (no colour is more than 4 of 255 away).
 - [x] Push the branch `fast-start` of Bare, and put its commit into `.github/pins.env`.
 - [ ] The Linux build of this branch.
 - [x] Merge the two newer commits of `main` in Bare into `fast-start` (several windows, fallback fonts).
-- [ ] Merge `fast-start` into `main` of Bare, and `speed-update-about` into `master`.
+- [x] Merge `fast-start` into `main` of Bare, and `speed-update-about` into `master`.
 - [ ] Memory: 58 MB with an empty folder. RustyFiles has 33 MB. Most of the difference is the graphics driver.
 - [ ] No test makes the graphics device fail. Only `BARE_SOFT=only` shows the path without a GPU.
