@@ -27,6 +27,7 @@
 <p align="center">
   <a href="#download"><b>Download</b></a> ·
   <a href="#a-look-around">Screenshots</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
   <a href="#all-features">Features</a> ·
   <a href="#build">Build</a> ·
   <a href="docs/theme-sdk/README.md">Make a theme</a>
@@ -95,6 +96,28 @@ The first picture shows **Liquid**, the default, where the liquid in the sidebar
 
 Compact, Ember and Paper are in *Settings > Appearance* too. You can change the colours, or write your own look with the
 [Theme SDK](docs/theme-sdk/README.md). All looks respect reduced motion and high contrast.
+
+## Benchmarks
+
+Conqueror 1.0.0 next to [RustyFiles](https://github.com/gelenmedya/rustyfiles) 1.3.4, another fast file manager for Windows. Lower
+is better, and the better number is bold. Where the two are within 5%, no number is bold.
+
+| Work | Conqueror | RustyFiles |
+|---|---:|---:|
+| Find a name in `C:\Windows` | **1,015 ms** | 1,279 ms |
+| Delete 10,000 small files permanently | **401 ms** | 480 ms |
+| Unpack a ZIP with 10,000 small files | 1,762 ms | 1,826 ms |
+| Copy 10,000 small files | 1,448 ms | 1,466 ms |
+| Copy one file of 1 GB | 469 ms | 457 ms |
+| Cold start until the files show, 1,000 files | **72 ms** | 242 ms |
+| Cold start until the files show, 100,000 files | **153 ms** | 244 ms |
+| Cold start until the whole window is complete, 1,000 files | **169 ms** | 242 ms |
+| Start with a process that waits in the background, 1,000 files | 74 ms | **64 ms** |
+| Memory with 1,000 files open, after a cold start | 60 MB | **43 MB** |
+
+We made Conqueror and ran these tests ourselves, on one PC (Ryzen 7 7700X, NVMe SSD, Windows 11, Defender on). The numbers are medians.
+The start times and the memory are for the look Normal. The default look, Liquid, can't be timed in the same way, and it needs more memory.
+[benchmarks.md](docs/notes/benchmarks.md) has the method, all results and the limits.
 
 ## All features
 
