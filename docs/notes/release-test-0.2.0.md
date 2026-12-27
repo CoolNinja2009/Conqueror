@@ -590,7 +590,7 @@ Edit files only on Windows. In the VM, use `~/build-conqueror`. Do not change `~
 | ID | Who | Test | Pass |
 |---|---|---|---|
 | L1 | A | Put the exact release commits of Conqueror, Bare and Ravager in `~/build-conqueror`, and compare the three commits | The same as in P2 and P3 |
-| L2 | A | Build with Ninja in `build-linux` (README.md, "Linux") | No error |
+| L2 | A | Build with Ninja in `build-linux` (`docs/notes/linux.md`) | No error |
 | L3 | A | `ctest --test-dir build-linux -j 4`, then the failed tests alone | 0 failures. `edfixture` needs its folder |
 | L4 | A | `tools/linux/test_a11y.sh`, `test_look.sh`, `test_open.sh`, `test_drag.sh x11`, `test_drag.sh wayland`. They share `/tmp/xs-*`, so run them **one after the other** | All pass |
 | L5 | A | `tools/linux/servers/run.sh <test_servers> <ConquerorRemote>` | All four servers pass. Use them also for W80 |

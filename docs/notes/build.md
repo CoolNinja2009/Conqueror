@@ -166,7 +166,7 @@ uses the pictures of NSIS.
 
 ## macOS
 
-[README.md](../../README.md#macos-preview) has the commands. The default build downloads the pinned versions of
+[macos.md](macos.md) has the commands. The default build downloads the pinned versions of
 SDL, stb, ripgrep and the source of 7-Zip.
 
 - Use `CONQUEROR_NATIVE=1 build-mac/Conqueror.app/Contents/MacOS/Conqueror "$folder"` to select the native window

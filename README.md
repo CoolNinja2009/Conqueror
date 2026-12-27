@@ -1,47 +1,107 @@
-# Conqueror
+<p align="center">
+  <img src="res/icon/graphite.svg" width="112" alt="Conqueror logo">
+</p>
 
-Conqueror is a file manager for Windows 11, written in C11 on the [Bare](../Bare) UI framework. It has tabs,
-search, archives, a media player, a code editor and Git tools in one window, and there is a
-[macOS preview](#macos-preview).
+<h1 align="center">Conqueror</h1>
 
-Conqueror also runs on [Linux](#linux). [PRODUCT_SPEC.md](PRODUCT_SPEC.md) gives the product requirements. The feature list below describes Windows.
+<p align="center">
+  A file manager for Windows with tabs, search, archives, Git, a media player and a code editor in one window.
+</p>
 
-## Appearances
+<p align="center">
+  <a href="https://github.com/CoolNinja2009/Conqueror/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/CoolNinja2009/Conqueror?label=release&color=7be03a"></a>
+  <a href="https://github.com/CoolNinja2009/Conqueror/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/CoolNinja2009/Conqueror/total?label=downloads&color=7be03a"></a>
+  <a href="https://github.com/CoolNinja2009/Conqueror/actions/workflows/build.yml"><img alt="Build" src="https://github.com/CoolNinja2009/Conqueror/actions/workflows/build.yml/badge.svg?branch=master"></a>
+  <a href="https://github.com/CoolNinja2009/Conqueror/actions/workflows/lint.yml"><img alt="Lint" src="https://github.com/CoolNinja2009/Conqueror/actions/workflows/lint.yml/badge.svg?branch=master"></a>
+  <br>
+  <a href="#download"><img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4"></a>
+  <a href="docs/notes/linux.md"><img alt="Linux: build from source" src="https://img.shields.io/badge/Linux-from%20source-e0a92a"></a>
+  <a href="docs/notes/macos.md"><img alt="macOS preview" src="https://img.shields.io/badge/macOS-preview-8a8f98"></a>
+  <a href="#build"><img alt="C11" src="https://img.shields.io/badge/C-11-5c6bc0"></a>
+  <a href="https://github.com/CoolNinja2009/Bare"><img alt="Built with Bare" src="https://img.shields.io/badge/UI-Bare-5c6bc0"></a>
+  <a href="LICENSE"><img alt="Licence: AGPL-3.0" src="https://img.shields.io/github/license/CoolNinja2009/Conqueror?color=5c6bc0"></a>
+  <a href="https://github.com/CoolNinja2009/Conqueror/commits/master"><img alt="Last commit" src="https://img.shields.io/github/last-commit/CoolNinja2009/Conqueror?color=5c6bc0"></a>
+  <a href="https://github.com/CoolNinja2009/Conqueror/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/CoolNinja2009/Conqueror?style=flat&color=5c6bc0"></a>
+</p>
 
-You switch the appearance in the More menu of the dock, or with `:appearance`.
+<p align="center">
+  <a href="#download"><b>Download</b></a> ·
+  <a href="#a-look-around">Screenshots</a> ·
+  <a href="#all-features">Features</a> ·
+  <a href="#build">Build</a> ·
+  <a href="docs/theme-sdk/README.md">Make a theme</a>
+</p>
 
-- **Liquid** (the default) has glass on the parts that float, and liquid in the glass shows how full the drive is. Home is a dashboard.
-- **Normal** uses the layout of Windows 11 File Explorer.
-- **Nexus** has a dark workspace, a storage gauge, folder tiles, file cards and an Inspect pane.
+![A folder of photos in Conqueror, with large thumbnails and the storage graph above them](docs/images/home-photos.webp)
 
-*Settings > Appearance* also has the themes Compact, Ember, Ink (very little memory) and Paper, and can save, import and export a theme file. See
-[the Theme SDK](docs/theme-sdk/README.md).
+Conqueror is written in C11 on its own UI framework, [Bare](https://github.com/CoolNinja2009/Bare). There is no web view in it.
 
-Liquid and Normal follow the theme and accent colour of Windows. All three respect reduced motion and high
-contrast.
+## Download
 
-## Install
+1. Get `Conqueror-<version>-setup.exe` from the [latest release](https://github.com/CoolNinja2009/Conqueror/releases/latest).
+2. Run it. It needs 64-bit Windows 10 or 11, and it installs for you only, without an administrator.
 
-The repository builds a setup program. You need the [build tools](#build) and [NSIS](https://nsis.sourceforge.io) 3.
+The setup program has no signature, so Windows can show a warning. To check the file, compare its SHA-256 with `SHA256SUMS` on
+the same page:
 
-1. Run this command in the Conqueror folder:
+```powershell
+Get-FileHash .\Conqueror-1.0.0-setup.exe
+```
 
-   ```powershell
-   tools\make_installer.ps1
-   ```
+On a new install, the option *Open folders in Conqueror* is selected. Clear it if you want to keep File Explorer for that.
+An installed copy gets new versions from GitHub and installs them when you close it. *Settings > About* turns this off.
 
-2. Run `build-msvc\Conqueror-<version>-setup.exe`.
+There is no Linux package yet, but you can [build one](docs/notes/linux.md). The [macOS version](docs/notes/macos.md) is an
+early preview with fewer features.
 
-Setup installs for the current user in `%LOCALAPPDATA%\Programs\Conqueror` and needs no administrator. Only the
-optional goz search service and the optional firewall rule ask for one. On a new install, the option *Open
-folders in Conqueror* is selected. See [the installer](docs/notes/build.md#the-installer) for all options,
-silent use and signatures.
+## A look around
 
-## Features
+### Git history above your files
 
-[features.md](docs/notes/features.md) describes each area with its keys and limits.
+Each mark is a commit. Click one to see its author, its files and the diff. **Ctrl+Shift+G**
 
-### Navigation and views
+![The Git timeline with a commit, its changed file and the diff](docs/images/git-timeline.webp)
+
+### Where the space went, and when
+
+The storage graph shows how a folder or a drive grew, what came in each week, and where it goes next. **Ctrl+Shift+U**
+
+![The storage graph of a folder over one year, with a log of each week](docs/images/storage-graph.webp)
+
+The Tree view shows what is large now. Type `:view tree` in the address bar.
+
+![The Tree view: folders and files as rectangles, coloured by type](docs/images/tree.webp)
+
+### A code editor
+
+It has syntax colours, a minimap and find and replace in folders. Lines that are different from the last commit have a mark.
+
+![The code editor with a C file and marks on the changed lines](docs/images/code-editor.webp)
+
+### Each action from the keyboard
+
+**Ctrl+K** finds any command. The address bar also takes programs (`git status`) and commands (`:group type`).
+
+![The command palette with the results for "group"](docs/images/command-palette.webp)
+
+### Pick a look
+
+The first picture shows **Liquid**, the default, where the liquid in the sidebar shows how full the drive is. These are three of the others:
+
+| Normal | Nexus | Ink |
+|---|---|---|
+| ![Normal, a light look with the layout of File Explorer](docs/images/look-normal.webp) | ![Nexus, a dark look with file cards](docs/images/look-nexus.webp) | ![Ink, a plain dark look](docs/images/look-ink.webp) |
+| The layout of File Explorer | File cards, a storage gauge and an Inspect pane | One plain sheet that uses very little memory |
+
+Compact, Ember and Paper are in *Settings > Appearance* too. You can change the colours, or write your own look with the
+[Theme SDK](docs/theme-sdk/README.md). All looks respect reduced motion and high contrast.
+
+## All features
+
+Open a group to see what is in it. [features.md](docs/notes/features.md) has the keys and the limits of each one.
+
+<details>
+<summary><b>Navigation and views</b></summary>
 
 - Tabs that you drag between windows, split view, Back, Forward, Up, and the session from the last run.
 - Pinned folders, a folder tree, recent folders, This PC and saved folder views.
@@ -51,7 +111,10 @@ silent use and signatures.
 - Quick look (Space) for pictures, PDF and Office files, fonts, audio, archives and text. It includes a metadata
   editor and a batch picture converter.
 
-### Commands and search
+</details>
+
+<details>
+<summary><b>Commands and search</b></summary>
 
 - The address bar takes paths, `%VARS%`, programs and `:` commands. Only Enter runs a command.
 - A command palette (Ctrl+K) with all actions and their shortcuts.
@@ -60,7 +123,10 @@ silent use and signatures.
 - Search inside files needs `rg.exe`. The build and the installer include it.
 - The installed goz service can give faster folder searches.
 
-### Files and archives
+</details>
+
+<details>
+<summary><b>Files and archives</b></summary>
 
 - New folder, rename, bulk rename, delete, cut, copy, paste, drag and drop, shortcuts and Undo (Ctrl+Z).
 - A conflict sheet, and a transfer panel with details: the time left, a graph of the speed and the files that go now.
@@ -70,14 +136,22 @@ silent use and signatures.
 - Archives open as folders. Extract, test, create and change them. This needs the 7-Zip engine, which the MSVC
   build includes and the GCC build does not.
 
-### Folder sizes and cleanup
+</details>
+
+<details>
+<summary><b>Folder sizes and cleanup</b></summary>
 
 - Folder sizes in the list, and a Tree view that shows disk space as rectangles.
-- Clean (`:clean`) finds caches, build output and old files, and moves the items that you select to the Recycle
-  Bin. It needs `ravager.exe`, which the build makes from `..\Ravager` with Go.
+- Clean (`:clean`) finds caches, build output and old files, and removes the items that you select. Caches are deleted at once,
+  and other items go to the Recycle Bin. It needs `ravager.exe`, which the build makes from `..\Ravager` with Go.
+- Disks (`:disks`) shows your disks with their partitions, free space, health and temperature. Version 1.0.0 only looks at
+  disks and does not change them.
 - Compare and sync folders, find duplicate files, and add tags, colour labels and smart folders.
 
-### Media and documents
+</details>
+
+<details>
+<summary><b>Media and documents</b></summary>
 
 - Video posters, watch history and Continue watching.
 - A library (`:library`) of the films, series and music in the folders that you choose.
@@ -90,12 +164,18 @@ silent use and signatures.
 - A code editor (`:coder`) with syntax colours, find and replace in folders, a diff, a hex view and safe saves.
 - The code editor and the preview have marks on the lines that are different from the last commit, also in the minimap.
 
-### Storage graph
+</details>
+
+<details>
+<summary><b>Storage graph</b></summary>
 
 - The used space over time for each folder, each drive and This PC, above the file list (Ctrl+Shift+U).
 - A large view with folders, types, changes, a calendar, a log of what came and when, a forecast, limits and a CSV export.
 
-### Git
+</details>
+
+<details>
+<summary><b>Git</b></summary>
 
 These features need Git.
 
@@ -104,7 +184,10 @@ These features need Git.
 - Rebase, cherry-pick, revert, a merge editor, stashes, remotes and worktrees. Reviews come from GitHub, GitLab
   and Forgejo.
 
-### Remote locations and downloads
+</details>
+
+<details>
+<summary><b>Remote locations and downloads</b></summary>
 
 These features need `ConquerorRemote.exe`, which the build makes with Rust (`cargo`).
 
@@ -112,17 +195,19 @@ These features need `ConquerorRemote.exe`, which the build makes with Rust (`car
 - The Conqueror network: paired devices, encrypted transfers, shared folders and sync.
 - A download manager (`:download`). It needs aria2 for files and torrents, and yt-dlp for video pages.
 
-### Automation and extensions
+</details>
+
+<details>
+<summary><b>Automation and extensions</b></summary>
 
 - Rules in YAML with triggers, Lua scripts, a dry run, a run log and Undo.
 - Plugins in Lua that add commands, columns, previews and sidebar sections after your review.
 - Workspaces (`:workspace`) and a portable mode (`:portable`).
 
-### Updates
+</details>
 
-An installed copy gets new versions from GitHub and installs them when you close it. *Settings > About* turns this off.
-
-### Windows integration and safety
+<details>
+<summary><b>Windows integration and safety</b></summary>
 
 - An optional default file manager setting that opens folders in Conqueror.
 - An optional setting that shows Conqueror in place of the Open and Save windows of other apps. Some apps keep the
@@ -134,96 +219,12 @@ An installed copy gets new versions from GitHub and installs them when you close
 
 Conqueror keeps settings, tabs and history in `%LOCALAPPDATA%\Conqueror\state.db`.
 
-## macOS preview
-
-The preview has tabs, folder history, live refresh, search, copy, rename, Trash, Quick Look, media, and ZIP or 7z
-creation and tests. Its limits:
-
-- It has its own tab model. It does not load Windows sessions, settings or saved views.
-- It has no other Windows workspaces, archive browsing, transfer queue or Undo, and most commands are absent.
-- Large folder reads and copies can block the window.
-- Play needs a separate install of mpv or VLC 3. A double-click uses the default app.
-
-Use macOS 14 or later, the Xcode command line tools, CMake 3.24 or later and Bare in `../Bare`. Run these commands
-from the Conqueror folder on a Mac.
-
-```sh
-cmake -S . -B build-mac -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
-cmake --build build-mac -j 4
-ctest --test-dir build-mac --output-on-failure
-cmake --build build-mac --target mac_dmg
-open build-mac/Conqueror.app
-```
-
-The app uses Bare on Metal. A native window works on a virtual machine without Metal. It adds a menu bar, drag and
-drop and Quick Look thumbnails. Command+T opens a tab, Command+L goes to the address and Command+F searches. See
-[the macOS build notes](docs/notes/build.md#macos) for the window choice, options and releases.
-
-## Linux
-
-Conqueror for Linux has the features of the Windows version, with the exceptions in the list below. It runs in X11 and in Wayland.
-It needs a Vulkan driver (Mesa has one for each common card, and `lavapipe` for a computer without one) and glibc 2.34 or later.
-
-| System | Package |
-|---|---|
-| Debian 12 and 13, Ubuntu 22.04 and later, Linux Mint | `conqueror_<version>_amd64.deb` |
-| Fedora, openSUSE, Rocky Linux 9 | `conqueror-<version>-1.x86_64.rpm` |
-| Arch Linux | `conqueror-<version>-1-x86_64.pkg.tar.zst` |
-| Void, Gentoo and other systems with glibc | `conqueror-<version>-linux-x86_64.tar.gz`, or the AppImage |
-| Alpine Linux (musl) | `conqueror-<version>-linux-x86_64-musl.tar.gz` |
-
-The same packages are there for arm64 (`arm64`, `aarch64`), but not for Alpine. For the `.tar.gz`, unpack the file where the program
-stays, and run `install.sh` in the folder. It needs `libvulkan` and, in X11, `libX11`, `libXext`, `libXcursor`, `libXi`, `libXrandr` and
-`libXfixes`. A desktop has them. `install.sh` adds the menu entry and the command `conqueror`. `install.sh remove` removes them.
-The other packages install the command `conqueror [folder or file]`.
-
-Some features use a program or a library of the system. Without it, only that feature is missing, and a message names it.
-
-| Feature | Program or library |
-|---|---|
-| Conqueror Player | `libmpv.so.2` (mpv 0.35 or later). Ubuntu 22.04 and Rocky Linux 9 do not have it. There, Play uses the program `mpv` |
-| Video editor, posters | `ffmpeg` and `ffprobe` |
-| Git | `git` |
-| Downloads | `aria2c`, `yt-dlp` |
-| Change files as administrator | `pkexec` (not in the AppImage) |
-| Disk manager: format, label, mount, create, delete, resize, repair | `udisks2`, and the tools of each file system: `e2fsprogs`, `dosfstools`, `exfatprogs`, `btrfs-progs`, `xfsprogs`, `f2fs-tools`, `ntfs-3g` |
-| Disk manager: clone, restore and compare | `pkexec` (not in the AppImage), and `e2fsprogs` for an ext file system that becomes larger |
-| Disk manager: clone of the system disk, and restore of an old backup | `partclone`, `sfdisk` (in `util-linux` or `fdisk`) and `pkexec` |
-| Use a large copy right away | `fuse3` (`fusermount3`) and `/dev/fuse`. Without them, the copy is an ordinary copy |
-| Saved passwords | a Secret Service, for example GNOME Keyring (tested) or KDE Wallet (not tested) |
-
-Differences from Windows:
-
-- There are no preview handlers of other programs, no shell menu, no previous versions, no cloud marks and no VLC.
-- The Open and Save dialogs of other apps stay as they are.
-- Properties shows the permissions, and "Open with" is a sheet of Conqueror.
-- Windows shares (`smb://`) and phones through MTP: mount them with the system. Then they are in the sidebar. SFTP, FTP, WebDAV, S3 and
-  ADB are the same as on Windows.
-- A hidden item has a dot before its name. A delete goes to the trash of the desktop.
-- The disk manager does not move partitions. Its bar shows the disks of a RAID, an LVM group and a btrfs with more than one disk only for reading. "RAID and volumes" (`:disks volumes`) changes them, with `mdadm`, `lvm2`, `btrfs-progs` or the ZFS tools.
-  Linux possibly cannot mount an NTFS partition after a new size, until Windows examined it at its next start.
-- Orca and other screen readers read the window through AT-SPI.
-
-The settings are in `~/.local/state/conqueror`, and `CONQUEROR_STATE_DIR` changes the folder. The full list of decisions, tests and gaps
-is in [the Linux log](docs/notes/linux-log.md).
-
-To build it, you need GCC or Clang, CMake 3.24 or later, Ninja, Python 3, Cargo, Go and the development files of X11 and Wayland that
-SDL 3 uses. `packaging/linux/Containerfile` has the list for Ubuntu.
-
-```sh
-cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
-ninja -C build-linux
-ctest --test-dir build-linux -j 8 --output-on-failure
-build-linux/bin/Conqueror ~/Documents
-```
-
-`packaging/linux/all.sh <parent folder> <output folder>` makes all packages in containers (podman). `tools/linux/test_distros.sh` installs
-each package on its systems, makes a picture of the window and removes the package.
+</details>
 
 ## Build
 
-You need CMake 3.24 or later, and either Visual Studio 2022 (MSVC) or MinGW-w64 GCC with Ninja. Bare is
-expected next to this folder. If it is not, pass `-DBARE_DIR=<path>`. The build of Bare downloads SDL3.
+You need CMake 3.24 or later, and either Visual Studio 2022 (MSVC) or MinGW-w64 GCC with Ninja. [Bare](https://github.com/CoolNinja2009/Bare) is
+expected next to this folder, and [Ravager](https://github.com/CoolNinja2009/ravager) too for Clean. If Bare is not there, pass `-DBARE_DIR=<path>`. The build of Bare downloads SDL3.
 
 ```powershell
 cmake -S . -B build-msvc -G "Visual Studio 17 2022" -A x64
@@ -248,7 +249,12 @@ The first configure downloads ripgrep, ffmpeg (a 171 MB zip) and goz. The MSVC b
 
 [build.md](docs/notes/build.md) has all other options and the icon steps.
 
-## Tests
+To make a setup program, install [NSIS](https://nsis.sourceforge.io) 3 and run `tools\make_installer.ps1`. See
+[the installer](docs/notes/build.md#the-installer) for its options and silent use.
+
+For other systems, see [Linux](docs/notes/linux.md) and [macOS](docs/notes/macos.md).
+
+### Tests
 
 ```powershell
 ctest --test-dir build-msvc -C Release
@@ -256,7 +262,7 @@ ctest --test-dir build-msvc -C Release
 
 [testing.md](docs/notes/testing.md) describes the tests, the fixtures, the measurements and the visual checks.
 
-## Repository layout
+### Repository layout
 
 | Path | Contents |
 |---|---|
