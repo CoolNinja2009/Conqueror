@@ -4,6 +4,7 @@
 #include <string.h>
 #include "ops.h"
 #include "fastdelete.h"
+#include "fastbin.h"
 #include "remote.h"
 #include "remoteview.h"
 #include "addr.h"
@@ -233,6 +234,7 @@ typedef struct JobItem {
     uint32_t error;
     OpsId id, expected;
     bool queued, reported;        /* handed to the shell; the shell said how it went */
+    bool moved;                   /* one rename did it, and id is known: there is nothing to check afterwards */
     bool taken;                   /* OPS_SKIP: the name was taken when its turn came */
     bool partial;                 /* a folder that the stop of the user left with a part of its files */
     int missing;                  /* items inside this folder that failed */
@@ -257,6 +259,7 @@ struct OpsJob {
     uint64_t woke;                /* when it last woke the window */
     FastStats stats;
     FastFigures before_run;       /* the figures at the start of this run of the system's engine */
+    int near;                     /* the item that item_of found last */
     OpsResult result;
     bool refused;                 /* `before` refused an item, and the shell then leaves the items after it */
     bool remote;                  /* a source or the destination is a remote location: remote_worker does it */
@@ -268,11 +271,14 @@ static unsigned remote_worker(void *arg);
  * also reports the items inside a folder it copies; of those, only the failures count (miss). An item that the shell did not
  * get (skip) is not its item, also when it is inside a folder that the shell copies. */
 static int item_of(OpsJob *j, const wchar_t *p) {
-    int found = -1;
-    if (p)
-        for (int i = 0; i < j->count && found < 0; i++)
-            if (!j->ops[i].skip && !plat_path_cmp(p, j->items[i].path)) found = i;
-    return found;
+    if (!p) return -1;
+    /* The shell goes through the items in their order, so the search starts at the last one. With 20,000 items, a search from the
+     * first one takes longer than the work itself. */
+    for (int k = 0; k < j->count; k++) {
+        int i = (j->near + k) % j->count;
+        if (!j->ops[i].skip && !plat_path_cmp(p, j->items[i].path)) return j->near = i;
+    }
+    return -1;
 }
 
 static JobItem *folder_of(OpsJob *j, const wchar_t *path) {   /* the item that has this path inside it */
@@ -540,6 +546,76 @@ static void fast_delete(OpsJob *j) {
     }
 }
 
+/* An item is ready, in an engine that does one after the other. */
+static void item_ready(OpsJob *j, JobItem *it) {
+    it->state = OPS_ITEM_DONE;
+    j->fast_work = (long)((int64_t)WORK * plat_atomic_inc(&j->items_done) / j->count);   /* the shell counts on from here */
+    if (!j->fast_work) j->fast_work = 1;
+    plat_atomic_set(&j->work_total, WORK);
+    plat_atomic_set(&j->work_done, j->fast_work);
+    uint64_t now = plat_ticks_ms();
+    if (j->wake && now - j->woke >= 15) { j->woke = now; j->wake(); }
+}
+
+static void recycled(void *user, int i, const wchar_t *now) {
+    OpsJob *j = user;
+    j->items[i].now = w_dup(now);
+    item_ready(j, &j->items[i]);
+}
+
+/* A delete to the Recycle Bin with one rename for each item. What is still there afterwards stays pending, for the shell. */
+static void fast_recycle(OpsJob *j) {
+    const wchar_t **paths = malloc((size_t)j->count * sizeof *paths);
+    if (!paths) return;
+    for (int i = 0; i < j->count; i++) paths[i] = j->items[i].path;
+    fastbin_run(paths, j->count, &(FastBinHost){ j, &j->cancel, recycled });
+    free((void *)paths);
+}
+
+/* A move on one volume is one rename. The rename never replaces an item, so a taken name stays for the shell, and also all else that
+ * is not simple: a link, a cloud file, a web page with its folder, a short name, a folder with other permissions. */
+static void fast_move(OpsJob *j) {
+    enum { CAP = 32768, SPECIAL = PLAT_ATTR_REPARSE_POINT | PLAT_ATTR_OFFLINE | PLAT_ATTR_RECALL_ON_OPEN | PLAT_ATTR_RECALL_ON_DATA_ACCESS |
+                                  PLAT_ATTR_PINNED | PLAT_ATTR_UNPINNED | PLAT_ATTR_ENCRYPTED };
+    wchar_t *target = malloc(3 * CAP * sizeof *target), *api = target ? target + CAP : NULL, *from = target ? api + CAP : NULL;
+    const wchar_t *to = NULL;     /* the last pair of folders, and if they give the same permissions */
+    bool same = false;
+    int told = 0;
+    if (from) from[0] = 0;
+    for (int i = 0; target && i < j->count && !plat_atomic_get(&j->cancel); i++) {
+        JobItem *it = &j->items[i];
+        const wchar_t *leaf = path_leaf(it->path);
+        if (it->state != OPS_ITEM_PENDING || wcschr(leaf, L'~') || !path_join(target, CAP, it->dir, it->name ? it->name : leaf) ||
+            !item_matches(it, j->expected_destination)) continue;
+        size_t n = (size_t)(leaf - it->path);
+        if (n >= CAP) continue;
+        if (!to || wcscmp(to, it->dir) || wcslen(from) != n || wmemcmp(from, it->path, n)) {
+            wmemcpy(from, it->path, n);
+            from[n] = 0;
+            to = it->dir;
+            same = plat_move_same_access(from, to);
+        }
+        if (!same) continue;
+        path_for_api(api, CAP, it->path);
+        PlatFile *f = plat_file_open(api, PLAT_OPEN_DELETE | PLAT_OPEN_ATTRS | PLAT_OPEN_SYNC | PLAT_SHARE_ALL | PLAT_OPEN_DIR | PLAT_OPEN_NO_FOLLOW);
+        if (!f) continue;
+        uint32_t attrs;
+        OpsId id;
+        path_for_api(api, CAP, target);
+        plat_atomic_set(&j->current, i);
+        bool ok = plat_fileop_index(f, &id.volume, &id.file, &attrs) && !(attrs & SPECIAL) && !fastdelete_leaves(it->path, attrs) &&
+                  plat_file_rename(f, api, false);
+        plat_file_close(f);
+        if (!ok) continue;
+        it->now = w_dup(target);
+        it->id = id;
+        it->moved = it->now != NULL;
+        item_ready(j, it);
+        if (told++ < 64) plat_move_tell(it->path, target, (attrs & PLAT_ATTR_DIRECTORY) != 0);
+    }
+    free(target);
+}
+
 static void tally(OpsJob *j) {
     OpsResult *r = &j->result;
     r->done = r->failed = r->skipped = r->missing = r->partial = 0;
@@ -566,7 +642,8 @@ static unsigned job_worker(void *arg) {
     if (j->kind != JOB_DELETE)
         for (int i = 0; i < j->count; i++) precheck(j, &j->items[i]);
     if (j->kind == JOB_COPY && !only_shell()) fast_copy(j);
-    if (j->kind == JOB_DELETE && !j->recycle && !only_shell()) fast_delete(j);
+    if (j->kind == JOB_DELETE && !only_shell()) { if (j->recycle) fast_recycle(j); else fast_delete(j); }
+    if (j->kind == JOB_MOVE && !only_shell()) fast_move(j);
 
     /* The shell cannot copy a file whose bytes are still on their way (instant files). */
     if (j->kind != JOB_DELETE)
@@ -603,6 +680,7 @@ static unsigned job_worker(void *arg) {
     /* what's on disk is what counts, whatever the shell reported */
     for (int i = 0; i < j->count; i++) {
         JobItem *it = &j->items[i];
+        if (it->moved) continue;
         if (j->kind == JOB_DELETE) {
             if (!exists(it->path)) it->state = OPS_ITEM_DONE;
             else if (it->state == OPS_ITEM_DONE || (it->state == OPS_ITEM_PENDING && !r->aborted)) {

@@ -55,6 +55,24 @@ uint32_t plat_recycle_restore(const PlatChar *recycled, const PlatChar *to);
  * for a refused path, ERROR_FILE_NOT_FOUND when neither part is there). */
 uint32_t plat_recycle_purge(const PlatChar *recycled);
 
+/* Puts items into the Recycle Bin with one rename each, also a folder with many files (Windows, src/plat/win/bin.c). Only the
+ * drives where that is the same as what the shell engine does. The caller gives all other items to plat_fileop_run.
+ * open: root is "C:\". NULL: the shell engine must do this drive. fits: the bin has space for so many bytes more. leaves: the
+ * items of this folder belong to a cloud program (below: also those of a folder in it). put: path is the plain form ("C:\x"), size is the sum of its files, and now (cap
+ * at least 260) gets its place in the bin. Returns 0 or an error, and then the item did not move. close: tells the other programs. */
+typedef struct PlatBin PlatBin;
+PlatBin *plat_bin_open(const PlatChar *root);
+bool     plat_bin_fits(const PlatBin *b, uint64_t bytes);
+bool     plat_bin_leaves(const PlatChar *dir, bool below);
+uint32_t plat_bin_put(PlatBin *b, const PlatChar *path, uint64_t size, bool folder, PlatChar *now, int cap);
+void     plat_bin_close(PlatBin *b);
+
+/* True when both folders give the same permissions to the items in them. After a rename an item keeps the permissions of its old
+ * folder. The shell engine gives it those of the new one, so only the shell may move between folders that are different. */
+bool plat_move_same_access(const PlatChar *from_dir, const PlatChar *to_dir);
+/* Tells the other programs (Explorer) that an item has a new place. Plain paths. */
+void plat_move_tell(const PlatChar *from, const PlatChar *to, bool folder);
+
 /* ---- the file operation engine ---------------------------------------------------------------------------------- */
 
 typedef enum PlatFileOpKind { PLAT_FILEOP_DELETE, PLAT_FILEOP_COPY, PLAT_FILEOP_MOVE } PlatFileOpKind;

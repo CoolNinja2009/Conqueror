@@ -16,6 +16,10 @@ typedef struct FastDeleteHost {
     void (*progress)(void *user, uint64_t done, uint64_t total);   /* from one of the threads, one call at a time */
 } FastDeleteHost;
 
+/* An item that only the shell engine handles as Windows does: a drive, a web page with its folder, a folder that Windows knows.
+ * attrs: those of the item. */
+bool fastdelete_leaves(const wchar_t *path, uint32_t attrs);
+
 /* Returns at the end. Look at the disk to know which items are gone. */
 void fastdelete_run(const wchar_t *const *paths, int n, const FastDeleteHost *host);
 

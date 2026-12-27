@@ -5,11 +5,16 @@
  * own "$R" and "$I" files). */
 #include "test.h"
 #include "ops.h"
+#include "fastbin.h"
 #include "util.h"
 #include "plat/plat_fileop.h"
 #include "plat/plat_proc.h"
 #include "plat/plat_sync.h"
 #include <tlhelp32.h>
+#ifdef _WIN32
+#include <shellapi.h>
+#include <aclapi.h>
+#endif
 
 /* A full fixture path goes through path_for_api, since a 255-character name makes it too long for a
  * plain Win32 call. */
@@ -591,6 +596,130 @@ TEST(kill_tree) {
     CHECK(!plat_proc_kill_tree_id(0xFFFFFFF0u, 1));
 }
 
+#ifdef _WIN32
+/* The record of a bin item. Returns its length. */
+static int record(const wchar_t *info, unsigned char *b, int cap) {
+    HANDLE h = CreateFileW(info, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD n = 0;
+    CHECK(h != INVALID_HANDLE_VALUE && ReadFile(h, b, (DWORD)cap, &n, NULL));
+    CloseHandle(h);
+    return (int)n;
+}
+
+/* The fast engine writes the same record as Windows, for a file and for a folder. Only the time of the delete is different. */
+TEST(recycle_record_is_that_of_windows) {
+    const wchar_t *item[] = { L"record.test.txt", L"record folder.v2" };
+    for (int i = 0; i < 2; i++) {
+        unsigned char b[2][1024];
+        int n[2];
+        for (int shell = 0; shell < 2; shell++) {
+            wchar_t bin[MAX_PATH], info[MAX_PATH];
+            if (i) { fx_dir(item[i]); fx_dir(L"record folder.v2\\sub"); fx_file(L"record folder.v2\\a.txt", "12345"); fx_file(L"record folder.v2\\sub\\b.txt", "1234567"); }
+            else fx_file(item[i], "hello");
+            ops_use_shell(shell != 0);
+            long count = fastbin_count();
+            recycle(item[i], bin, info);
+            ops_use_shell(false);
+            CHECK(fastbin_count() - count == !shell);
+            n[shell] = record(info, b[shell], 1024);
+            CHECK(!wcscmp(wcsrchr(bin, L'.'), wcsrchr(item[i], L'.')));
+            bin_cleanup(bin, info);
+        }
+        uint64_t t[2];
+        for (int k = 0; k < 2; k++) { memcpy(&t[k], b[k] + 16, 8); memset(b[k] + 16, 0, 8); }
+        CHECK(n[0] == n[1] && !memcmp(b[0], b[1], (size_t)n[0]));
+        CHECK(t[1] >= t[0] && t[1] - t[0] < 600000000ull);      /* less than a minute */
+    }
+}
+
+/* Many items at once, one of them with an open file inside, which no rename can move: Windows counts each item that went. */
+TEST(recycle_many_items) {
+    enum { N = 40 };
+    static wchar_t p[N][MAX_PATH * 2];
+    const wchar_t *paths[N];
+    fx_dir(L"many");
+    for (int i = 0; i < N; i++) {
+        wchar_t rel[64];
+        swprintf(rel, 64, i % 4 ? L"many\\f%d.txt" : L"many\\d%d", i);
+        if (i % 4) fx_file(rel, "x"); else { fx_dir(rel); wcscat(rel, L"\\in.txt"); fx_file(rel, "inside"); }
+        swprintf(rel, 64, i % 4 ? L"many\\f%d.txt" : L"many\\d%d", i);
+        fx_path(p[i], rel);
+        paths[i] = p[i];
+    }
+    wchar_t held[MAX_PATH * 2];
+    fx_path(held, L"many\\d8\\in.txt");
+    HANDLE h = CreateFileW(held, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    SHQUERYRBINFO q0 = { sizeof q0 }, q1 = { sizeof q1 };
+    wchar_t root[4] = { p[0][0], L':', L'\\', 0 };
+    CHECK(SHQueryRecycleBinW(root, &q0) == S_OK);
+    long count = fastbin_count();
+    OpsJob *j = ops_delete(paths, N, true, NULL, NULL);
+    OpsResult r = { 0 };
+    CHECK(job_done(j, &r));
+    CHECK(r.done == N - 1 && r.failed == 1);
+    CHECK(fastbin_count() - count == N - 1);
+    CHECK(SHQueryRecycleBinW(root, &q1) == S_OK);
+    printf("  Windows counts %lld more\n", (long long)(q1.i64NumItems - q0.i64NumItems));
+    CHECK(q1.i64NumItems - q0.i64NumItems == N - 1);
+    CHECK(GetFileAttributesW(held) != INVALID_FILE_ATTRIBUTES);   /* the held folder is as before */
+    CloseHandle(h);
+    for (int i = 0; i < N; i++) {
+        const wchar_t *now = NULL;
+        if (ops_item(j, i, &now, NULL, NULL) != OPS_ITEM_DONE) { CHECK(i == 8); continue; }
+        CHECK(now && exists_w(now) && !exists_w(p[i]));
+        if (!now) continue;
+        if (i < 6) { CHECK(plat_recycle_restore(now, p[i]) == 0); CHECK(exists_w(p[i])); }
+        else CHECK(plat_recycle_purge(now) == 0);
+    }
+    ops_free(j);
+    CHECK(same_bytes(p[1], "x"));
+}
+
+/* The entries for all users in the permissions of an item. */
+static int open_to_all(const wchar_t *path) {
+    BYTE all[SECURITY_MAX_SID_SIZE];
+    DWORD n = sizeof all;
+    PACL acl = NULL;
+    PSECURITY_DESCRIPTOR d = NULL;
+    int found = 0;
+    CHECK(CreateWellKnownSid(WinWorldSid, NULL, all, &n));
+    CHECK(!GetNamedSecurityInfoW((LPWSTR)path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &acl, NULL, &d));
+    for (DWORD i = 0; acl && i < acl->AceCount; i++) {
+        ACCESS_ALLOWED_ACE *a;
+        if (GetAce(acl, i, (void **)&a) && EqualSid(&a->SidStart, all)) found++;
+    }
+    LocalFree(d);
+    return found;
+}
+
+/* A file that leaves a folder for all users must not stay open to all users. */
+TEST(move_takes_the_permissions_of_the_new_folder) {
+    wchar_t open[MAX_PATH * 2], file[MAX_PATH * 2], inner[MAX_PATH * 2], to[MAX_PATH * 2], at[MAX_PATH * 2];
+    fx_dir(L"open"); fx_dir(L"private");
+    fx_path(open, L"open"); fx_path(to, L"private"); fx_path(file, L"open\\f.txt"); fx_path(inner, L"open\\d");
+    BYTE all[SECURITY_MAX_SID_SIZE];
+    DWORD n = sizeof all;
+    PACL old = NULL, acl = NULL;
+    PSECURITY_DESCRIPTOR d = NULL;
+    CHECK(CreateWellKnownSid(WinWorldSid, NULL, all, &n));
+    CHECK(!GetNamedSecurityInfoW(open, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &old, NULL, &d));
+    EXPLICIT_ACCESSW e = { FILE_GENERIC_READ, GRANT_ACCESS, SUB_CONTAINERS_AND_OBJECTS_INHERIT, { NULL, NO_MULTIPLE_TRUSTEE, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, (LPWSTR)all } };
+    CHECK(!SetEntriesInAclW(1, &e, old, &acl) && !SetNamedSecurityInfoW(open, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, acl, NULL));
+    LocalFree(acl);
+    LocalFree(d);
+    fx_file(L"open\\f.txt", "x"); fx_dir(L"open\\d"); fx_file(L"open\\d\\in.txt", "y");
+    CHECK(open_to_all(file) == 1);
+    const wchar_t *paths[] = { file, inner }, *dirs[] = { to, to };
+    OpsJob *j = ops_transfer(paths, dirs, NULL, 2, true, OPS_KEEP_BOTH, NULL, NULL);
+    OpsResult r = { 0 };
+    CHECK(job_done(j, &r) && r.done == 2);
+    ops_free(j);
+    const wchar_t *now[] = { L"private\\f.txt", L"private\\d", L"private\\d\\in.txt" };
+    for (int i = 0; i < 3; i++) { fx_path(at, now[i]); CHECK(open_to_all(at) == 0); }
+}
+#endif
+
 int main(void) {
     fx_begin(L"ops");
     RUN(names);
@@ -606,6 +735,11 @@ int main(void) {
     RUN(recycle_and_restore);
     RUN(recycle_and_restore_folder);
     RUN(recycle_and_restore_long_path);
+#ifdef _WIN32
+    RUN(recycle_record_is_that_of_windows);
+    RUN(recycle_many_items);
+    RUN(move_takes_the_permissions_of_the_new_folder);
+#endif
     RUN(permanent_delete_has_no_path);
     RUN(kill_tree);
     fx_end();

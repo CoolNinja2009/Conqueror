@@ -85,6 +85,11 @@ static bool web_page(const wchar_t *path) {
     return false;
 }
 
+bool fastdelete_leaves(const wchar_t *path, uint32_t a) {
+    return a == PLAT_ATTR_INVALID || (a & PLAT_ATTR_SYSTEM) || ((a & PLAT_ATTR_DIRECTORY) && (a & PLAT_ATTR_READONLY)) ||
+           path_is_root(path) || web_page(path);
+}
+
 static bool scan_folder(Run *r, uint32_t e, wchar_t *raw, wchar_t *api) {
     int item = r->e[e].item;
     if (!path_of(r, e, raw, api) || plat_instant_covers(raw)) return false;
@@ -105,10 +110,9 @@ static bool scan_folder(Run *r, uint32_t e, wchar_t *raw, wchar_t *api) {
 static bool scan_item(Run *r, int i, wchar_t *raw, wchar_t *api) {
     const wchar_t *path = r->paths[i];
     uint32_t first = r->count, used = r->used;
-    if (path_is_root(path) || web_page(path)) return false;
     path_for_api(api, PATH_CAP, path);
     uint32_t a = plat_attrs(api);
-    if (a == PLAT_ATTR_INVALID || (a & PLAT_ATTR_SYSTEM) || ((a & PLAT_ATTR_DIRECTORY) && (a & PLAT_ATTR_READONLY))) return false;   /* a folder that Windows knows */
+    if (fastdelete_leaves(path, a)) return false;
     bool ok = add(r, i, NONE, NULL, a);
     for (uint32_t k = first; ok && k < r->count; k++)              /* the list grows here */
         if (enters(r->e[k].attrs)) ok = scan_folder(r, k, raw, api);

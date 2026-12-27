@@ -1,6 +1,6 @@
 # Benchmarks
 
-Conqueror 1.0.0 and RustyFiles 1.3.4 (the latest version on that day), measured on 2026-12-27.
+Conqueror 1.0.0 and RustyFiles 1.3.4 (the latest version on that day), measured on 2026-12-27. The comparison with Arke is [below](#arke-0151).
 
 ## The PC
 
@@ -71,6 +71,65 @@ programs. Thus we make no claim from that row.
   the tool can't measure it. The log of the app shows its first picture at about the same time as in Normal. Liquid also needs more memory
   (see [memory.md](memory.md)).
 - The tests do not say which program is better. The two have different features.
+
+## Arke 0.15.1
+
+Measured on 2026-12-27 on the same PC, with the same rules. A game and Microsoft Defender used the processor during the tests.
+
+### File work
+
+"Before" is the shell engine of Windows, which did the deletes to the Recycle Bin and the moves until this day. A small Rust program calls the engine
+in the source of Arke. The times are medians in ms.
+
+| Work | Runs | Conqueror | Range | Arke | Range | Before |
+|---|---:|---:|---|---:|---|---:|
+| Folder with 20,000 files to the Recycle Bin | 3 | 508 | 488 to 517 | 534 | 522 to 639 | 6,014 |
+| 300 files to the Recycle Bin | 4 | 272 | 258 to 277 | 302 | 253 to 420 | 3,996 |
+| 3,000 files to the Recycle Bin | 3 | 2,558 | 2,549 to 2,618 | 2,765 | 2,761 to 2,799 | |
+| Move 300 files on one drive | 3 | 175 | 168 to 198 | 185 | 180 to 187 | 5,784 |
+| Move 3,000 files on one drive | 4 | 1,357 | 1,345 to 1,374 | 1,521 | 1,480 to 1,544 | |
+| Copy 20,000 files | 10 | 3,169 | 3,091 to 3,247 | 3,263 | 3,118 to 3,302 | |
+| Delete 20,000 files permanently | 10 | 820 | 707 to 944 | 775 | 634 to 904 | |
+| List 100,000 files, sorted | 18 | 56 | 47 to 79 | 71 | 56 to 103 | |
+| USB stick: copy 300 files to it | 3 | 3,858 | 3,346 to 4,191 | 4,889 | 4,712 to 6,472 | 4,560 |
+| USB stick: move 300 files | 16 | 2,198 | 1,806 to 6,282 | 2,557 | 2,176 to 3,397 | 4,090 |
+| USB stick: delete 300 files | 3 | 984 | 918 to 1,308 | 1,073 | 1,012 to 1,120 | 1,697 |
+| USB stick: copy one file of 150 MB | 2 | 20,592 | 19,282 to 21,902 | 19,922 | 17,524 to 22,320 | 17,661 |
+
+- Only two rows have ranges that do not touch: 3,000 files to the Recycle Bin and the move of 3,000 files. The other rows with Arke are close.
+- The stick is a Generic Flash Disk with 29.5 GB (NTFS). The speed of the stick limits the large file.
+- Do not measure in a folder of a cloud program or of Seeds. The fast engine leaves such a folder to the shell. In the first runs, an old test
+  registration of Seeds on `%TEMP%\claude` made all programs slow.
+
+### Start
+
+The official `arke.exe`, the look Normal, medians of 7 starts in ms.
+
+| Start | Folder | Program | Window | Files | Whole window | Memory |
+|---|---|---|---:|---:|---:|---:|
+| Cold | Empty folder | Conqueror | 62 | 138 | 154 | 60 MB |
+| Cold | Empty folder | Arke | 248 | 417 | 417 | 42 MB |
+| Cold | 3,000 files | Conqueror | 62 | 81 | 81 | 63 MB |
+| Cold | 3,000 files | Arke | 248 | 274 | 373 | 47 MB |
+| Cold | 100,000 files | Conqueror | 62 | 81 | 81 | 63 MB |
+| Cold | 100,000 files | Arke | 278 | 618 | 618 | 62 MB |
+| Warm | Empty folder | Conqueror | 62 | 90 | 90 | 66 MB |
+| Warm | Empty folder | Arke | 31 | 40 | 355 | 33 MB |
+
+### Search
+
+Arke is faster in a search of all drives. It makes an index of the names on all drives (2.2 million items in 59 s, a file of 63 MB) and then
+answers from memory. Conqueror without goz reads the folders for each search: `notepad` on `C:\` took 5.3 s, and 19 s the first time. The time
+of one Arke search was not measured.
+
+### Why a delete and a move are fast now
+
+- The Recycle Bin gets an item with one rename and one small record (`src/fastbin.c`, `src/plat/win/bin.c`). The shell visits each file of a folder.
+- One thread does the renames. In a test with 5,000 renames, one thread needed 2.0 s, two needed 7.2 s and four needed 30 s.
+- The shell still does all that is not usual: links, cloud files, a full bin, a policy, a taken name, a file in use.
+- An item in the bin keeps its permissions. The shell gives it those of the bin. No other user gets more rights.
+- A rename keeps the permissions of the old folder. Thus a move uses it only when both folders give the same permissions to their items. If not, the
+  shell does the move.
 
 ## Run them again
 
