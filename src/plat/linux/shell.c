@@ -76,6 +76,8 @@ bool plat_shell_item(const PlatChar *path, PlatChar *name, int cap, int *icon) {
 }
 
 unsigned char *plat_shell_icon_pixels(int index, bool big) { return lx_type_icon(index, big ? 256 : 48); }
+int plat_shell_library_icons(int lib, int *ids, int cap) { (void)lib; (void)ids; (void)cap; return 0; }
+unsigned char *plat_shell_library_icon(int lib, int id, int px) { (void)lib; (void)id; (void)px; return NULL; }
 
 /* ---- file dialogs ---- */
 

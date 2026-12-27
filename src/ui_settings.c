@@ -261,12 +261,14 @@ static void appearance(void) {
                         icons, APP_ICON_COUNT, app.app_icon);
         if (ic >= 0) ui_cmd(UC_ICON_GRAPHITE + ic, active_tab());
         divider();
-        static const char *const folder_styles[] = { "Colorful", "Classic" };
+        static const char *const folder_styles[] = { "Colorful", "Classic", W_OS };
         int fs = choice("set_folder_icons", "Folder icons",
                         icons_style() == ICON_STYLE_CLASSIC
                             ? "Classic: blue folders, with the emblem pressed into the front."
+                            : icons_style() == ICON_STYLE_WINDOWS
+                            ? W_OS ": folders and drives have the icons that come with " W_OS "."
                             : "Colorful: each known folder has its own color, and small icons are tiles with a large emblem.",
-                        folder_styles, 2, icons_style());
+                        folder_styles, icons_windows_count() > 0 ? 3 : 2, icons_style());
         if (fs >= 0) icons_set_style(fs);
     }
     group_label("Liquid glass");

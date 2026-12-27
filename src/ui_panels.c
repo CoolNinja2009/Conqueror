@@ -1068,7 +1068,7 @@ static void review_sheet(void) {
                 snprintf(where, sizeof where, "It came from the clipboard with more than one line. It runs in %s.",
                          t && t->kind == LOC_DIR ? t->path_u8 : "no folder");
             bare_text(where, .font = app.font, .size = L.font, .color = L.muted, .shadow = L.text_shadow);
-            static const BareBox box = { .padding = 10, .radius = 10, .color = { 0, 0, 0, 70 } };
+            const BareBox box = { .padding = 10, .radius = 10, .color = { 0, 0, 0, 70 }, .border = 1, .border_color = L.field_border };
             bare_input(app.review_text, sizeof app.review_text, .id = BARE_ID("review_text"), .style = &box,
                        .multiline = true, .lines = 6, .read_only = true, .font = BARE_MONO, .size = 12,
                        .width = BARE_GROW);

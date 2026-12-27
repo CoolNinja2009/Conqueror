@@ -185,6 +185,24 @@ TEST(alt_screen_and_modes) {
     term_free(t);
 }
 
+TEST(mouse_and_pushed) {
+    Term *t = term_new(10, 3, 2);
+    CHECK(!term_mouse(t) && !term_mouse_sgr(t) && term_alt_scroll(t));
+    feed(t, "\x1b[?1000h\x1b[?1006h");
+    CHECK(term_mouse(t) && term_mouse_sgr(t));
+    feed(t, "\x1b[?1002;1003h\x1b[?1003l\x1b[?1006l\x1b[?1007l");
+    CHECK(!term_mouse(t) && !term_mouse_sgr(t) && !term_alt_scroll(t));
+    feed(t, "\x1b[?1000h\x1b" "c");      /* a full reset */
+    CHECK(!term_mouse(t) && term_alt_scroll(t));
+    CHECK(term_pushed(t) == 0);
+    feed(t, "1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7");
+    CHECK(term_scrollback(t) == 2);       /* the scrollback is full, and the count goes on */
+    CHECK(term_pushed(t) == 4);
+    feed(t, "\x1b[?1049h\r\n\n\n\n\n");   /* the second screen has no scrollback */
+    CHECK(term_pushed(t) == 4);
+    term_free(t);
+}
+
 TEST(replies) {
     Term *t = term_new(20, 5, 0);
     feed(t, "\x1b[3;7H\x1b[6n\x1b[c");
@@ -320,6 +338,7 @@ int main(void) {
     RUN(colors);
     RUN(scroll_region);
     RUN(alt_screen_and_modes);
+    RUN(mouse_and_pushed);
     RUN(replies);
     RUN(resize_and_text);
     RUN(conpty);

@@ -932,6 +932,7 @@ static void frame(void) {
         tabs_catalog_updated();
     }
     app.win = bare_window_size();
+    look_focus_ring(RING_BOX);      /* the focused element can change it later in the frame */
     ui_nav_frame();
     settings_follow_system();
     if (picker_active()) {

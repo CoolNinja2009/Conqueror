@@ -38,6 +38,8 @@ int   term_cols(const Term *t);
 int   term_rows(const Term *t);
 /* The lines above the screen now (0 on the second screen). */
 int   term_scrollback(const Term *t);
+/* All lines that went to the scrollback until now. The difference between two calls tells how far the text moved up. */
+uint64_t term_pushed(const Term *t);
 /* Line y: 0 .. rows-1 is the screen, -1 .. -scrollback the lines above it (-1 is the nearest). The line has
  * term_cols cells (a scrollback line made at another width is cut or filled with empty cells). NULL when y is
  * out of range. */
@@ -49,6 +51,9 @@ void  term_cursor(const Term *t, int *x, int *y, bool *visible);
 bool  term_app_cursor(const Term *t);        /* DECCKM: the arrows send ESC O A, not ESC [ A */
 bool  term_bracketed_paste(const Term *t);   /* mode 2004 */
 bool  term_alt_screen(const Term *t);        /* mode 1049 (or 47, 1047) */
+bool  term_alt_scroll(const Term *t);        /* mode 1007 (on at the start): the wheel sends arrow keys on the second screen */
+bool  term_mouse(const Term *t);             /* mode 1000, 1002 or 1003: the program wants the mouse */
+bool  term_mouse_sgr(const Term *t);         /* mode 1006: the form of its messages is ESC [ < b ; x ; y M */
 /* The title that the program set (OSC 0 or 2), UTF-8. "" when none. */
 const char *term_title(const Term *t);
 /* Goes up by one each time the content changes. */

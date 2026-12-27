@@ -220,15 +220,14 @@ static int style = ICON_STYLE_COLOURFUL;
 int icons_style(void) { return style; }
 
 void icons_set_style(int s) {
-    if (s == style || (s != ICON_STYLE_COLOURFUL && s != ICON_STYLE_CLASSIC)) return;
+    if (s == style || s < ICON_STYLE_COLOURFUL || s > ICON_STYLE_WINDOWS) return;
+    if (s == ICON_STYLE_WINDOWS && !icons_windows_count()) return;
     style = s;
-    db_set_text("folder_icons.style", s == ICON_STYLE_CLASSIC ? "classic" : "colourful");
+    db_set_text("folder_icons.style", s == ICON_STYLE_CLASSIC ? "classic" : s == ICON_STYLE_WINDOWS ? "windows" : "colourful");
 }
 
-/* A tile in place of a folder: the Colourful style, an emblem, and a small icon. */
-static bool tile_for(const char *spec, float px) {
-    return style == ICON_STYLE_COLOURFUL && strchr(spec, '/') && px <= 32;
-}
+/* A tile can replace the folder: an emblem, and a small icon. */
+static bool tile_for(const char *spec, float px) { return strchr(spec, '/') && px <= 32; }
 
 /* ---- the cache of made pictures --------------------------------------------------------------------------- */
 
@@ -327,10 +326,9 @@ static BareImage make_tile(const char *spec, int level) {
     return image_at(px, level);
 }
 
-BareImage icons_folder(const char *spec, float px) {
+static BareImage library_folder(const char *spec, float px, bool tile) {
     if (!spec || !spec[0]) return 0;
     int level = level_for(px);
-    bool tile = tile_for(spec, px);
     char key[80];
     snprintf(key, sizeof key, "%s%s", tile ? "tile:" : "", spec);
     Made *m = made_find(key, level, false);
@@ -340,6 +338,10 @@ BareImage icons_folder(const char *spec, float px) {
     BareImage img = tile ? make_tile(spec, level) : make_folder(spec, level);
     if (m) m->img = img;   /* the cache is full: made each time (it never is) */
     return img;
+}
+
+BareImage icons_folder(const char *spec, float px) {
+    return library_folder(spec, px, style == ICON_STYLE_COLOURFUL && spec && tile_for(spec, px));
 }
 
 BareImage icons_object(const char *name, float px) {
@@ -355,9 +357,93 @@ BareImage icons_object(const char *name, float px) {
     return img;
 }
 
+/* ---- the icons of Windows --------------------------------------------------------------------------------------- */
+
+static const char *const lib_names[PLAT_ICON_LIBS] = { "imageres", "shell32" };
+
+/* The folders of Windows, which lead the list. */
+static const struct { int id; const char *label; } win_folders[] = {
+    { 3, "Folder" }, { 183, "Desktop" }, { 112, "Documents" }, { 184, "Downloads" }, { 108, "Music" }, { 113, "Pictures" },
+    { 189, "Videos" }, { 198, "3D objects" }, { 1040, "OneDrive" }, { 190, "Teal folder" }, { 10, "Blue-green" },
+    { 9, "Gray folder" }, { 5, "Dark folder" }, { 6, "Open folder" }, { 5325, "File Explorer" }, { 174, "ZIP folder" },
+    { 175, "Compressed" }, { 178, "Shared" }, { 129, "Fonts" }, { 1025, "Search" }, { 166, "Checked" }, { 73, "Web folder" },
+    { 143, "Network" }, { 5353, "History" }, { 5304, "Files" },
+};
+/* Icons of Windows 11 that show nothing, or almost nothing. */
+static const int win_blank[PLAT_ICON_LIBS][13] = { { 14, 17, 1015, 1017, 1018, 119, 121, 1013, 1301, 1302, 1303, 5365, 5369 }, { 50, 51, 52, 53 } };
+
+static WindowsIcon win_icons[1024];
+static int win_count = -1;
+
+static void win_load(void) {
+    win_count = 0;
+    static int ids[PLAT_ICON_LIBS][512];
+    int n[PLAT_ICON_LIBS];
+    for (int l = 0; l < PLAT_ICON_LIBS; l++) n[l] = plat_shell_library_icons(l, ids[l], countof(ids[l]));
+    for (int f = 0; f < countof(win_folders); f++)
+        for (int i = 0; i < n[PLAT_ICONS_IMAGERES]; i++)
+            if (ids[PLAT_ICONS_IMAGERES][i] == win_folders[f].id)
+                win_icons[win_count++] = (WindowsIcon){ PLAT_ICONS_IMAGERES, win_folders[f].id, win_folders[f].label, "Folders" };
+    for (int l = 0; l < PLAT_ICON_LIBS; l++)
+        for (int i = 0; i < n[l] && win_count < countof(win_icons); i++) {
+            bool skip = false;
+            for (int k = 0; k < countof(win_blank[l]); k++) skip |= win_blank[l][k] == ids[l][i];
+            for (int f = 0; f < countof(win_folders) && l == PLAT_ICONS_IMAGERES; f++) skip |= win_folders[f].id == ids[l][i];
+            if (!skip) win_icons[win_count++] = (WindowsIcon){ l, ids[l][i], NULL, l == PLAT_ICONS_IMAGERES ? "System" : "Classic" };
+        }
+}
+
+int icons_windows_count(void) {
+    if (win_count < 0) win_load();
+    return win_count;
+}
+
+const WindowsIcon *icons_windows(int i) { return i >= 0 && i < icons_windows_count() ? &win_icons[i] : NULL; }
+
+void icons_windows_spec(const WindowsIcon *w, char *spec, size_t cap) {
+    snprintf(spec, cap, "win:%s/%d", lib_names[w->lib], w->id);
+}
+
+/* Reads "win:<library>/<number>". */
+static bool win_parse(const char *spec, int *lib, int *id) {
+    if (strncmp(spec, "win:", 4)) return false;
+    for (int l = 0; l < PLAT_ICON_LIBS; l++) {
+        size_t n = strlen(lib_names[l]);
+        if (strncmp(spec + 4, lib_names[l], n) || spec[4 + n] != '/') continue;
+        *lib = l;
+        *id = atoi(spec + 5 + n);
+        return *id > 0;
+    }
+    return false;
+}
+
+const WindowsIcon *icons_windows_find(const char *spec) {
+    int lib, id;
+    if (!win_parse(spec, &lib, &id)) return NULL;
+    for (int i = 0; i < icons_windows_count(); i++)
+        if (win_icons[i].lib == lib && win_icons[i].id == id) return &win_icons[i];
+    return NULL;
+}
+
+static BareImage windows_image(const char *spec, float px) {
+    int lib, id, level = level_for(px);
+    if (!win_parse(spec, &lib, &id)) return 0;
+    Made *m = made_find(spec, level, false);
+    if (m) return m->img;
+    if (!budget_take()) return 0;
+    m = made_find(spec, level, true);
+    unsigned char *rgba = plat_shell_library_icon(lib, id, level);
+    BareImage img = rgba ? bare_image_from_pixels(level, level, rgba) : 0;
+    free(rgba);
+    if (m) m->img = img;
+    return img;
+}
+
 BareImage icons_spec(const char *spec, float px) {
     if (!spec) return 0;
-    if (!strncmp(spec, "lib:", 4)) return icons_folder(spec + 4, px);
+    if (!strncmp(spec, "win:", 4)) return windows_image(spec, px);
+    /* an icon that the user set: it looks the same in each style */
+    if (!strncmp(spec, "lib:", 4)) return library_folder(spec + 4, px, tile_for(spec + 4, px));
     if (!strncmp(spec, "file:", 5)) {
         int level = level_for(px);
         /* the middle square of the picture */
@@ -434,7 +520,10 @@ static bool load_job(sqlite3 *db, void *ctx) {
 
 void icons_load(void) {
     char v[16];
-    if (db_get_text("folder_icons.style", v, sizeof v)) style = !strcmp(v, "classic") ? ICON_STYLE_CLASSIC : ICON_STYLE_COLOURFUL;
+    if (db_get_text("folder_icons.style", v, sizeof v)) {
+        style = !strcmp(v, "classic") ? ICON_STYLE_CLASSIC : ICON_STYLE_COLOURFUL;
+        if (!strcmp(v, "windows") && icons_windows_count()) style = ICON_STYLE_WINDOWS;
+    }
     db_call(load_job, NULL);
 }
 
@@ -601,8 +690,41 @@ bool icons_dir_special(const wchar_t *dir) {
 }
 
 /* The pictures of Conqueror, or 0 when the look has line icons. An icon that the user chose always shows. */
-static BareImage folder_picture(const char *spec, float px) { return L.lines ? 0 : icons_folder(spec, px); }
-BareImage icons_window(const char *name, float px) { return L.lines ? 0 : icons_object(name, px); }
+/* The icon of Windows for a known folder ("music"), a drive or a place. */
+static const struct { const char *name, *spec; } win_places[] = {
+    { "desktop", "win:imageres/183" }, { "documents", "win:imageres/112" }, { "downloads", "win:imageres/184" },
+    { "music", "win:imageres/108" }, { "pictures", "win:imageres/113" }, { "videos", "win:imageres/189" },
+    { "drive", "win:imageres/32" }, { "drive-usb", "win:imageres/32" }, { "drive-system", "win:imageres/36" },
+    { "drive-network", "win:imageres/33" }, { "drive-optical", "win:imageres/30" }, { "pc", "win:imageres/109" },
+    { "network", "win:imageres/25" }, { "home", "win:shell32/51380" },
+};
+
+/* The style Windows: the picture for a name. False when Windows does not have it, so the picture of Conqueror shows. *out can be 0
+ * for a frame, while the picture is made. */
+static bool windows_style(const char *name, float px, BareImage *out) {
+    if (style != ICON_STYLE_WINDOWS) return false;
+    const char *spec = NULL;
+    for (int i = 0; name && i < countof(win_places); i++) if (!strcmp(win_places[i].name, name)) spec = win_places[i].spec;
+    if (!spec) return false;
+    *out = windows_image(spec, px);
+    return *out || !made_find(spec, level_for(px), false);
+}
+
+static BareImage folder_picture(const char *spec, float px) {
+    if (L.lines) return 0;
+    BareImage img;
+    const char *slash = strchr(spec, '/');
+    if (slash && windows_style(slash + 1, px, &img)) return img;
+    if (style == ICON_STYLE_WINDOWS && ((img = windows_image("win:imageres/3", px)) || !made_find("win:imageres/3", level_for(px), false))) return img;
+    return icons_folder(spec, px);
+}
+BareImage icons_plain(float px) { return folder_picture("blue", px); }
+
+BareImage icons_window(const char *name, float px) {
+    BareImage img;
+    if (L.lines) return 0;
+    return windows_style(name, px, &img) ? img : icons_object(name, px);
+}
 
 static BareImage own_icon(const wchar_t *n, float px) {
     int i = own_count ? own_find(n) : -1;

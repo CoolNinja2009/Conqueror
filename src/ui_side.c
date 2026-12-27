@@ -370,7 +370,7 @@ static void tree_rows(const wchar_t *path, int depth, Tab *t, bool can_select) {
         char name[NAME_MAX_U8];
         u8_from_w(name, sizeof name, kids[i].name, -1);
         Item it = { .id = BARE_IDI("side_tree", hash_path(kids[i].path)), .kind = LOC_DIR, .path = kids[i].path,
-                    .label = name, .glyph = IC_FOLDER, .image = L.lines ? 0 : icons_folder("blue", 18), .indent = indent,
+                    .label = name, .glyph = IC_FOLDER, .image = icons_plain(18), .indent = indent,
                     .enabled = true, .used = -1, .drag = true, .tree = tree_kind(kids[i].path) };
         bool selected = can_select && here(t, &it);
         if (item(&it, SIDE_MAX, selected)) {

@@ -28,6 +28,14 @@ bool plat_shell_item(const PlatChar *path, PlatChar *name, int cap, int *icon);
  * the centre of the 256 px tile. NULL when the icon is blank or not available. Free with free(). Any thread. */
 unsigned char *plat_shell_icon_pixels(int index, bool big);
 
+/* The icons that come with Windows, in its two icon libraries. An icon has the number of its resource, which stays the same
+ * when Windows adds icons. Other systems have none. */
+enum { PLAT_ICONS_IMAGERES, PLAT_ICONS_SHELL32, PLAT_ICON_LIBS };
+/* The numbers of the icons of a library, in its order. Returns how many there are (at most cap). Any thread. */
+int plat_shell_library_icons(int lib, int *ids, int cap);
+/* The pixels of one icon, px x px. NULL when it is blank or not there. Free with free(). Any thread. */
+unsigned char *plat_shell_library_icon(int lib, int id, int px);
+
 /* ---- shortcuts --------------------------------------------------------------------------------------------- */
 
 /* The target path of a shortcut file (.lnk), as stored (environment variables not expanded). */

@@ -49,10 +49,12 @@ static struct {
     char typed[512];           /* the hidden field */
     float cell_w, cell_h;
     int want_cols, want_rows;
-    uint64_t seen_version;
+    uint64_t seen_pushed;      /* term_pushed at the last frame */
+    float wheel_rest;          /* the part of a wheel step that did not make a full line or notch */
     bool unbound;              /* the edit keys of the text fields are unbound now */
     bool focus_next;
-    float drag_from, drag_h;   /* the top edge is being dragged */
+    BareId drag_id;            /* the edge or the bar that is being dragged, or 0 */
+    float drag_from, drag_h;
 } T;
 
 #define INPUT_ID BARE_ID("term_input")
@@ -166,7 +168,11 @@ static bool pty_start(void) {
     }
     int cols = T.want_cols > 0 ? T.want_cols : 100, rows = T.want_rows > 0 ? T.want_rows : 20;
     if (!T.term) T.term = term_new(cols, rows, SCROLLBACK);
-    else term_resize(T.term, cols, rows);
+    else {   /* a new shell: the modes of the program that ended do not stay */
+        static const char modes[] = "\x1b[?1049l\x1b[?1000l\x1b[?1006l\x1b[?1007h\x1b[?2004l\x1b[?1l\x1b[?25h\x1b[r\x1b[999B\x1b[0m";
+        if (term_alt_screen(T.term) || term_mouse(T.term)) term_feed(T.term, modes, (int)sizeof modes - 1);
+        term_resize(T.term, cols, rows);
+    }
     if (!T.term) { snprintf(T.err, sizeof T.err, "There isn't enough memory for the terminal."); return false; }
     wchar_t *cmd = malloc(sizeof(wchar_t) * 4096);
     if (!cmd) return false;
@@ -181,6 +187,8 @@ static bool pty_start(void) {
     T.reader = plat_thread_start(reader_main, T.pty);
     if (!T.reader) { plat_pty_close(T.pty); plat_pty_free(T.pty); T.pty = NULL; return false; }
     T.scroll = 0;
+    T.wheel_rest = 0;
+    T.seen_pushed = term_pushed(T.term);
     return true;
 }
 
@@ -308,6 +316,12 @@ static bool ctrl(void) { return bare_key_down(BARE_KEY_CTRL); }
 static bool shift(void) { return bare_key_down(BARE_KEY_SHIFT); }
 static bool alt(void) { return bare_key_down(BARE_KEY_ALT); }
 
+static void clamp_scroll(void) {
+    int most = term_scrollback(T.term);
+    if (T.scroll > most) T.scroll = most;
+    if (T.scroll < 0) T.scroll = 0;
+}
+
 /* A key with modifiers as xterm sends it: ESC [ 1 ; m X, or ESC [ n ; m ~. */
 static void send_key(const char *plain, char final, int tilde) {
     int m = 1 + (shift() ? 1 : 0) + (alt() ? 2 : 0) + (ctrl() ? 4 : 0);
@@ -339,6 +353,7 @@ bool ui_term_keys(void) {
     }
     bool app_keys = term_app_cursor(T.term);
     bool any = true;
+    int view = 0;   /* a key for the program puts the view back at the end */
     if (bare_key_pressed(BARE_KEY_ENTER)) send_str(alt() ? "\x1b\r" : "\r");
     else if (bare_key_pressed(BARE_KEY_BACKSPACE)) send_str(c ? "\x17" : alt() ? "\x1b\x7f" : "\x7f");
     else if (bare_key_pressed(BARE_KEY_TAB)) send_str(s ? "\x1b[Z" : "\t");
@@ -352,10 +367,10 @@ bool ui_term_keys(void) {
     else if (bare_key_pressed(BARE_KEY_INSERT)) send_key("\x1b[2~", 0, 2);
     else if (bare_key_pressed(BARE_KEY_DELETE)) send_key("\x1b[3~", 0, 3);
     else if (bare_key_pressed(BARE_KEY_PAGE_UP)) {
-        if (s) T.scroll += term_rows(T.term) - 1;   /* Shift+Page Up: the scrollback */
+        if (s) view = T.scroll + term_rows(T.term) - 1;   /* Shift+Page Up: the scrollback */
         else send_key("\x1b[5~", 0, 5);
     } else if (bare_key_pressed(BARE_KEY_PAGE_DOWN)) {
-        if (s) T.scroll -= term_rows(T.term) - 1;
+        if (s) view = T.scroll - term_rows(T.term) + 1;
         else send_key("\x1b[6~", 0, 6);
     } else any = false;
     if (!any) {
@@ -382,10 +397,12 @@ bool ui_term_keys(void) {
             if (bare_key_pressed((BareKey)(BARE_KEY_A + k))) {
                 char b[3] = { '\x1b', (char)((s ? 'A' : 'a') + k), 0 };
                 send_str(b);
+                any = true;
                 break;
             }
     }
-    if (T.scroll < 0) T.scroll = 0;
+    if (any) T.scroll = view;
+    clamp_scroll();
     return true;   /* all other keys belong to the terminal too: none goes to the file list */
 }
 
@@ -420,10 +437,6 @@ static void pump(void) {
         while ((r = term_take_reply(T.term, reply, (int)sizeof reply)) > 0) send(reply, r);
     }
     if (more) app_wake();
-    if (term_version(T.term) != T.seen_version) {
-        T.seen_version = term_version(T.term);
-        T.scroll = 0;   /* new output: back to the end */
-    }
     uint32_t code = 0;
     if (T.pty && !T.exited && (ended || plat_pty_exited(T.pty, &code))) {
         T.exited = true;
@@ -433,8 +446,14 @@ static void pump(void) {
                  T.shell_name, (unsigned long)code);
         pty_stop();
         term_feed(T.term, note, (int)strlen(note));
-        T.seen_version = term_version(T.term);
     }
+    /* New lines move the text up. A view that is not at the end stays on its lines, and so does the selection. */
+    int moved = (int)(term_pushed(T.term) - T.seen_pushed);
+    T.seen_pushed += (uint64_t)moved;
+    if (T.scroll > 0) T.scroll += moved;
+    T.sy0 -= moved;
+    T.sy1 -= moved;
+    clamp_scroll();
     if (T.pty && !T.exited) bare_wake_in(0.5f);   /* the end of the shell shows within half a second */
 }
 
@@ -574,6 +593,37 @@ static void cell_at(BareRect body, int *x, int *y) {
     *y = cy - T.scroll;
 }
 
+/* The wheel, as other terminals do it: to a program that wants the mouse, as arrow keys on the second screen, else through the
+ * scrollback. dy: 100 for a notch, + is down. A touchpad sends small steps, so the rest waits for the next one. */
+static void wheel(BareRect body, float dy) {
+    bool mouse = T.pty && term_mouse(T.term);
+    T.wheel_rest += dy / 100.0f * (mouse ? 1.0f : 3.0f);
+    int n = (int)T.wheel_rest;
+    T.wheel_rest -= (float)n;
+    int count = n < 0 ? -n : n;
+    if (mouse) {
+        int x, y;
+        cell_at(body, &x, &y);
+        y += T.scroll;
+        int b = (n < 0 ? 64 : 65) + (shift() ? 4 : 0) + (alt() ? 8 : 0) + (ctrl() ? 16 : 0);
+        char s[32];
+        int k;
+        if (term_mouse_sgr(T.term)) k = snprintf(s, sizeof s, "\x1b[<%d;%d;%dM", b, x + 1, y + 1);
+        else {   /* the old form has one byte for each value */
+            if (x > 94 || y > 94) return;
+            k = snprintf(s, sizeof s, "\x1b[M%c%c%c", b + 32, x + 33, y + 33);
+        }
+        for (int i = 0; i < count; i++) send(s, k);
+    } else if (term_alt_screen(T.term)) {
+        if (!term_alt_scroll(T.term)) return;
+        bool app_keys = term_app_cursor(T.term);
+        for (int i = 0; i < count; i++) send_str(n < 0 ? (app_keys ? "\x1bOA" : "\x1b[A") : (app_keys ? "\x1bOB" : "\x1b[B"));
+    } else {
+        T.scroll -= n;
+        clamp_scroll();
+    }
+}
+
 static void bar_button(BareId id, uint32_t icon, const char *tip, bool enabled, void (*fn)(void)) {
     if (ui_icon_button(id, icon, enabled, tip).clicked && fn) fn();
 }
@@ -595,6 +645,33 @@ static void do_restart(void) {
 }
 static void do_close(void) { ui_cmd_run(UC_TERM_PANE, active_tab(), (const char *const[]){ "close" }, 1, NULL, 0); }
 
+static float max_height(void) {
+    float h = app.win.y > 0 ? app.win.y - 220.0f : 900.0f;
+    return h < MIN_H ? MIN_H : h;
+}
+
+/* A drag of the top edge or the bar changes the height. A double-click makes the pane as high as possible, or gives it the
+ * default height again. */
+static void drag_height(BareState s) {
+    BareId id = s.id;
+    if (s.pressed) {
+        if (T.drag_id != id) { T.drag_id = id; T.drag_from = bare_mouse().y; T.drag_h = T.height; }
+        if (bare_mouse().y != T.drag_from) {
+            float h = T.drag_h + (T.drag_from - bare_mouse().y), most = max_height();
+            T.height = h < MIN_H ? MIN_H : h > most ? most : h;
+        }
+    } else if (T.drag_id == id) {
+        T.drag_id = 0;
+        T.drag_from = 0;
+        if (T.height != T.drag_h) db_set_float("terminal.height", T.height);
+    }
+    if (s.double_clicked) {
+        T.height = T.height < max_height() - 1 ? max_height() : DEFAULT_H;
+        T.drag_h = T.height;
+        db_set_float("terminal.height", T.height);
+    }
+}
+
 void ui_term_pane(void) {
     if (!T.open) { unbind_edit_keys(false); return; }
     measure();
@@ -607,19 +684,15 @@ void ui_term_pane(void) {
     bare_column(.id = BARE_ID("term_pane"), .width = BARE_GROW, .height = h, .clip = true,
                 .pad = L.liquid ? (BareEdges){ 0, 10, 10, 10 } : (BareEdges){ 0 },
                 .a11y = { .role = BARE_ROLE_PANE, .label = "Terminal" }) {
-        /* the top edge: a drag changes the height */
-        BareState g = bare_box(.id = BARE_ID("term_grip"), .width = BARE_GROW, .height = 6, .cursor = BARE_CURSOR_RESIZE_NS,
-                               .hover = { .color = L.hover }, .animate = L.fast);
-        if (g.pressed) {
-            if (T.drag_from <= 0) { T.drag_from = bare_mouse().y; T.drag_h = T.height; }
-            float nh = T.drag_h + (T.drag_from - bare_mouse().y);
-            float maxh = app.win.y > 0 ? app.win.y - 220.0f : 900.0f;
-            T.height = nh < MIN_H ? MIN_H : nh > maxh ? maxh : nh;
-        } else if (T.drag_from > 0) {
-            T.drag_from = 0;
-            db_set_float("terminal.height", T.height);
+        /* the top edge with its handle: a drag changes the height. The empty part of the bar does the same. */
+        bare_stack(.id = BARE_ID("term_grip"), .width = BARE_GROW, .height = 8, .align = BARE_CENTER,
+                   .cursor = BARE_CURSOR_RESIZE_NS, .hover = { .color = L.hover }, .animate = L.fast) {
+            BareState g = bare_this();
+            bool lit = g.hovered || T.drag_from > 0;
+            bare_box(.width = 44, .height = 3, .radius = 1.5f, .color = lit ? L.accent : L.faint, .opacity = lit ? 1.0f : 0.55f,
+                     .passthrough = true, .animate = L.fast);
+            drag_height(g);
         }
-        if (g.double_clicked) { T.height = DEFAULT_H; db_set_float("terminal.height", T.height); }
         /* the bar */
         char title[400];
         const char *tt = T.term ? term_title(T.term) : "";
@@ -627,12 +700,15 @@ void ui_term_pane(void) {
         if (tl > 4 && !_stricmp(tt + tl - 4, ".exe")) tt = "";   /* the console's own title is the path of the shell */
         snprintf(title, sizeof title, "%s%s%s", T.shell_name, tt[0] ? " \xE2\x80\x94 " : "", tt);
         bare_row(.width = BARE_GROW, .height = 30, .pad = { 0, 6, 0, 10 }, .gap = 4, .align = BARE_CENTER) {
-            ui_icon(IC_CMD, 13, focused ? L.accent : L.muted);
-            bare_box(.width = 4);
-            bare_text(title, .font = app.font, .size = L.font - 0.5f, .weight = BARE_SEMIBOLD, .color = L.text,
-                      .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
-            if (T.exited) bare_text("  ended", .font = app.font, .size = 11.5f, .color = L.muted, .nowrap = true);
-            bare_box(.width = BARE_GROW);
+            bare_row(.id = BARE_ID("term_bar"), .width = BARE_GROW, .height = BARE_GROW, .gap = 4, .align = BARE_CENTER,
+                     .cursor = BARE_CURSOR_RESIZE_NS) {
+                drag_height(bare_this());
+                ui_icon(IC_CMD, 13, focused ? L.accent : L.muted);
+                bare_box(.width = 4);
+                bare_text(title, .font = app.font, .size = L.font - 0.5f, .weight = BARE_SEMIBOLD, .color = L.text,
+                          .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
+                if (T.exited) bare_text("  ended", .font = app.font, .size = 11.5f, .color = L.muted, .nowrap = true);
+            }
             /* Follow folder: a toggle */
             bare_row(.id = BARE_ID("term_follow"), .height = 24, .pad = { 0, 9, 0, 9 }, .gap = 6, .align = BARE_CENTER,
                      .radius = 12, .color = T.follow ? L.accent_soft : BARE_CLEAR, .border = 1,
@@ -673,16 +749,7 @@ void ui_term_pane(void) {
                 }
             }
             if (T.term) {
-                /* the wheel moves through the scrollback */
-                if (b.hovered) {
-                    BareVec2 w = bare_wheel();
-                    if (w.y != 0) {
-                        T.scroll -= (int)(w.y / 100.0f * 3.0f);
-                        int most = term_scrollback(T.term);
-                        if (T.scroll > most) T.scroll = most;
-                        if (T.scroll < 0) T.scroll = 0;
-                    }
-                }
+                if (b.hovered && bare_wheel().y != 0) wheel(body, bare_wheel().y);
                 /* a drag selects; a click puts the focus here; a right-click copies or pastes */
                 if (b.pressed) {
                     int x, y;

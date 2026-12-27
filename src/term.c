@@ -27,6 +27,9 @@ struct Term {
     int top, bot;
     Saved saved, saved_alt;
     bool cursor_visible, app_cursor, bracketed, autowrap;
+    int mouse;                       /* 1000, 1002, 1003, or 0: the program does not want the mouse */
+    bool mouse_sgr, alt_scroll;
+    uint64_t pushed;                 /* all lines that went to the scrollback */
     int state;
     int params[MAX_PARAMS], nparams;
     bool have_param;
@@ -54,6 +57,7 @@ static void fill(TermCell *c, int n, TermCell v) { for (int i = 0; i < n; i++) c
 
 static void push_scrollback(Term *t, const TermCell *cells) {
     if (t->sb_cap <= 0) return;
+    t->pushed++;
     Line *l;
     if (t->sb_count < t->sb_cap) {
         l = &t->sb[(t->sb_head + t->sb_count) % t->sb_cap];
@@ -167,8 +171,9 @@ static void full_reset(Term *t) {
     t->top = 0;
     t->bot = t->rows - 1;
     t->cursor_visible = true;
-    t->app_cursor = t->bracketed = false;
-    t->autowrap = true;
+    t->app_cursor = t->bracketed = t->mouse_sgr = false;
+    t->mouse = 0;
+    t->autowrap = t->alt_scroll = true;
     t->saved = (Saved){ 0 };
     t->saved_alt = (Saved){ 0 };
     t->title[0] = 0;
@@ -212,6 +217,9 @@ static void set_mode(Term *t, int mode, bool on) {
     case 1: t->app_cursor = on; break;
     case 7: t->autowrap = on; if (!on) t->wrap_pending = false; break;
     case 25: t->cursor_visible = on; break;
+    case 1000: case 1002: case 1003: t->mouse = on ? mode : 0; break;
+    case 1006: t->mouse_sgr = on; break;
+    case 1007: t->alt_scroll = on; break;
     case 47: case 1047: set_alt(t, on, false); break;
     case 1049: set_alt(t, on, true); break;
     case 2004: t->bracketed = on; break;
@@ -587,6 +595,7 @@ void term_clear(Term *t) {
 
 int term_cols(const Term *t) { return t ? t->cols : 0; }
 int term_rows(const Term *t) { return t ? t->rows : 0; }
+uint64_t term_pushed(const Term *t) { return t ? t->pushed : 0; }
 int term_scrollback(const Term *t) { return t && !t->alt_on ? t->sb_count : 0; }
 
 const TermCell *term_line(const Term *t, int y) {
@@ -612,6 +621,9 @@ void term_cursor(const Term *t, int *x, int *y, bool *visible) {
 bool term_app_cursor(const Term *t) { return t && t->app_cursor; }
 bool term_bracketed_paste(const Term *t) { return t && t->bracketed; }
 bool term_alt_screen(const Term *t) { return t && t->alt_on; }
+bool term_alt_scroll(const Term *t) { return t && t->alt_scroll; }
+bool term_mouse(const Term *t) { return t && t->mouse; }
+bool term_mouse_sgr(const Term *t) { return t && t->mouse_sgr; }
 const char *term_title(const Term *t) { return t ? t->title : ""; }
 uint64_t term_version(const Term *t) { return t ? t->version : 0; }
 

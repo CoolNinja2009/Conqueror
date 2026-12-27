@@ -92,15 +92,17 @@ Conqueror draws its own icons for folders, drives and places (`res/icons.pack`, 
 
 1. Right-click one or more folders, or the empty space of a folder.
 2. Choose *Change icon…*, or type `:icon`.
-3. Choose one of 15 colours and one of more than 100 emblems, or choose your own picture.
+3. Choose one of 15 colours and one of more than 100 emblems, or choose your own picture. On Windows, the page
+   *Windows icons* has about 700 icons that come with Windows. The search finds them by name or number.
 
 A picture can be PNG, ICO, JPEG, BMP, GIF, WebP or TIFF. Conqueror keeps a copy of the picture in its state
 folder. *Use the standard icon* removes the icon of the folder. Only Conqueror shows these icons. The folder
 does not change, so File Explorer shows the standard icon. A folder that you rename in Conqueror keeps its icon.
 
-**Settings > Appearance > Folder icons** has two styles. Colorful (the default) gives each known folder its own
+**Settings > Appearance > Folder icons** has three styles. Colorful (the default) gives each known folder its own
 colour. It shows small icons (32 px or less) as coloured tiles with a large white emblem. Classic shows blue
-folders with the emblem pressed into the front, at every size.
+folders with the emblem pressed into the front, at every size. Windows (only on Windows) gives folders, drives and
+places the icons of Windows. An icon that you set for a folder stays the same in each style.
 
 ## Folders, tabs and selection
 

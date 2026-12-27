@@ -21,10 +21,8 @@ static inline BareState ui_text_(const char *text, BareTextStyle *s, const char 
     s->font = ui_text_font(s->font, text);
     return bare_text_(text, s, file, line);
 }
-static inline BareState ui_input_(char *buf, int cap, BareInput *in, const char *file, int line) {
-    in->font = ui_text_font(in->font, buf);
-    return bare_input_(buf, cap, in, file, line);
-}
+/* A text field shows its focus with its own border, in the accent colour, and has no focus ring (look.c). */
+BareState ui_input_(char *buf, int cap, BareInput *in, const char *file, int line);
 #undef bare_text
 #define bare_text(str, ...) ui_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
 #undef bare_input
@@ -126,7 +124,10 @@ bool look_draws_on_processor(void); /* TP_DRAWING */
 uint32_t ui_line_icon(const FsEntry *e);    /* the line icon of an item, by its extension (ui_files.c) */
 void look_apply_pending(void);
 void look_update(void);             /* from app.appear, app.dark, accent, motion and contrast settings */
-void look_focus_ring(bool field);    /* field: the focused text field shows focus itself (no ring) */
+/* The ring around the focused element. RING_BOX: it covers the border of the element, so only one line shows. RING_FIELD: a text
+ * field, which shows the focus with its own border (ui_input_). RING_FILLED: a button in the accent colour, with a gap. */
+enum { RING_BOX, RING_FIELD, RING_FILLED };
+void look_focus_ring(int kind);
 
 #include "command_icons.h"
 

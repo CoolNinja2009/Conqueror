@@ -5,7 +5,8 @@
  * goes with every emblem, so the picker offers colours x emblems.
  *
  * A folder's own icon is kept in the database (folder_icons), in Conqueror only: the folder itself is not
- * changed, and Explorer does not show it. Its spec is "lib:<colour>/<emblem>", or "file:<path>" for a picture
+ * changed, and Explorer does not show it. Its spec is "lib:<colour>/<emblem>", "win:<library>/<number>" for an icon
+ * that comes with Windows ("win:imageres/108"), or "file:<path>" for a picture
  * of the person's own, which is copied into Conqueror's state folder first, so that it stays when the original
  * moves. */
 #ifndef CONQUEROR_ICONS_H
@@ -32,10 +33,23 @@ const IconColour *icons_colour(int i);
 int               icons_emblem_count(void);
 const IconEmblem *icons_emblem(int i);
 
+/* The icons that come with Windows, from its icon libraries: the folders first, then the others. None on other systems. */
+typedef struct WindowsIcon {
+    int lib, id;                    /* PLAT_ICONS_*, and the number of the icon */
+    const char *label;              /* its name, or NULL: only the number tells it apart */
+    const char *group;
+} WindowsIcon;
+int                icons_windows_count(void);
+const WindowsIcon *icons_windows(int i);
+void               icons_windows_spec(const WindowsIcon *w, char *spec, size_t cap);
+/* The icon of a "win:" spec in the list, or NULL. */
+const WindowsIcon *icons_windows_find(const char *spec);
+
 /* How library icons look. Colourful (the default): each known folder has its own colour, and a small icon (32 px
  * or less) with an emblem is a coloured tile with the emblem on it, large and white. Classic: blue folders with
- * the emblem pressed into the front, at every size. Saved as the setting "folder_icons.style". */
-enum { ICON_STYLE_COLOURFUL, ICON_STYLE_CLASSIC };
+ * the emblem pressed into the front, at every size. Windows: the folders and drives have the icons of Windows (only where
+ * icons_windows_count is not 0). Saved as the setting "folder_icons.style". */
+enum { ICON_STYLE_COLOURFUL, ICON_STYLE_CLASSIC, ICON_STYLE_WINDOWS };
 int  icons_style(void);
 void icons_set_style(int style);
 
@@ -45,7 +59,8 @@ BareImage icons_folder(const char *spec, float px);
 /* A whole icon: "drive", "drive-system", "drive-network", "drive-usb", "drive-optical", "pc", "network", "home". */
 BareImage icons_object(const char *name, float px);
 BareImage icons_window(const char *name, float px);   /* the same, or 0 when the look has line icons */
-/* What a spec shows, "lib:..." or "file:...". */
+BareImage icons_plain(float px);                      /* the plain folder in the style of now, or 0 when the look has line icons */
+/* What a spec shows, "lib:...", "win:..." or "file:...". */
 BareImage icons_spec(const char *spec, float px);
 
 /* The icon a folder shows: its own (icons_set), a known folder's (Desktop, Downloads, ...), or the plain folder. */

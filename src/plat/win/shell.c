@@ -138,6 +138,48 @@ unsigned char *plat_shell_icon_pixels(int index, bool big) {
     return px;
 }
 
+/* ---- the icon libraries of Windows ---------------------------------------------------------------------------- */
+
+static bool library_path(int lib, wchar_t *out, int cap) {
+    static const wchar_t *const names[PLAT_ICON_LIBS] = { L"imageres.dll", L"shell32.dll" };
+    wchar_t dir[MAX_PATH];
+    UINT n = GetSystemDirectoryW(dir, MAX_PATH);
+    if (lib < 0 || lib >= PLAT_ICON_LIBS || !n || n >= MAX_PATH) return false;
+    int k = _snwprintf(out, (size_t)cap, L"%ls\\%ls", dir, names[lib]);
+    return k > 0 && k < cap;
+}
+
+typedef struct IconIds { int *ids, n, cap; } IconIds;
+
+static BOOL CALLBACK icon_id(HMODULE m, LPCWSTR type, LPWSTR name, LONG_PTR ctx) {
+    (void)m;
+    (void)type;
+    IconIds *v = (IconIds *)ctx;
+    if (IS_INTRESOURCE(name) && v->n < v->cap) v->ids[v->n++] = (int)(ULONG_PTR)name;
+    return v->n < v->cap;
+}
+
+int plat_shell_library_icons(int lib, int *ids, int cap) {
+    wchar_t path[MAX_PATH + 16];
+    if (!library_path(lib, path, ARRAYSIZE(path))) return 0;
+    HMODULE m = LoadLibraryExW(path, NULL, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    if (!m) return 0;
+    IconIds v = { ids, 0, cap };
+    EnumResourceNamesW(m, (LPCWSTR)RT_GROUP_ICON, icon_id, (LONG_PTR)&v);
+    FreeLibrary(m);
+    return v.n;
+}
+
+unsigned char *plat_shell_library_icon(int lib, int id, int px) {
+    wchar_t path[MAX_PATH + 16];
+    HICON icon = NULL;
+    if (id <= 0 || px <= 0 || px > 256 || !library_path(lib, path, ARRAYSIZE(path))) return NULL;
+    if (SHDefExtractIconW(path, -id, 0, &icon, NULL, (UINT)px) != S_OK || !icon) return NULL;
+    unsigned char *rgba = icon_pixels(icon, px, 0, px, NULL);
+    DestroyIcon(icon);
+    return rgba;
+}
+
 /* ---- shortcuts --------------------------------------------------------------------------------------------- */
 
 bool plat_shell_link_target(const PlatChar *lnk, PlatChar *out, int cap) {

@@ -353,10 +353,10 @@ CREATE TABLE folder_icons (
 ```
 
 - **path**: the normalised full path of the folder (or drive root).
-- **spec**: `lib:<colour>` or `lib:<colour>/<emblem>` for a library icon (the names are in `src/icons_table.h`), or `file:<path>` for a picture of the user's own. Conqueror copies the picture into `<state folder>\icons\<hash>.<ext>` first, and `path` names the copy. The copy is named by a hash of its bytes, so the same picture is kept one time.
+- **spec**: `lib:<colour>` or `lib:<colour>/<emblem>` for a library icon (the names are in `src/icons_table.h`), `win:<library>/<number>` for an icon of Windows (`win:imageres/108`; the number is its resource in `imageres.dll` or `shell32.dll`), or `file:<path>` for a picture of the user's own. Conqueror copies the picture into `<state folder>\icons\<hash>.<ext>` first, and `path` names the copy. The copy is named by a hash of its bytes, so the same picture is kept one time.
 - **Renames**: a rename in Conqueror moves the row of the folder, and the rows of the folders in it, to the new path. A move or a rename in another program does not.
 - The folder itself does not change, so Explorer and other programs do not show these icons.
-- **Style**: the setting `folder_icons.style` (table `settings`) is `colourful` or `classic`. When the key is not there, the style is `colourful`.
+- **Style**: the setting `folder_icons.style` (table `settings`) is `colourful`, `classic` or `windows`. When the key is not there, the style is `colourful`.
 
 ---
 

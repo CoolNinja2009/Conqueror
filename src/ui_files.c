@@ -1469,7 +1469,7 @@ static void nexus_folder(Tab *t, const FsEntry *e) {
     char spec[ADDR_MAX];
     tab_entry_path(t, e, path, countof(path));
     if (icons_get(path, spec, sizeof spec)) {
-        if (!strncmp(spec, "file:", 5)) {
+        if (!strncmp(spec, "file:", 5) || !strncmp(spec, "win:", 4)) {
             BareImage pic = icons_spec(spec, PIC_H);
             if (pic) { bare_box(.width = PIC_H, .height = PIC_H, .image = pic); return; }
         }

@@ -276,7 +276,7 @@ void look_update(void) {
         th.selection = with_alpha(L.accent, L.dark ? 110 : 80);
         bare_set_theme(&th);
     }
-    look_focus_ring(false);
+    look_focus_ring(RING_BOX);
 }
 
 /* Liquid. The window is one quiet sheet of content: the desktop, soft and far away, or a plain surface with a little of
@@ -498,12 +498,29 @@ Look look_build(Appearance style, const Theme *theme) {
 }
 
 
-/* The focus ring: always in high contrast, else for the keyboard only. field: the focused element is a text field
- * whose box already shows focus with an accent border, so a second ring inside it is left out (not in high
- * contrast). Cheap: the UI calls it each frame. */
-void look_focus_ring(bool field) {
-    if (app.high_contrast) bare_set_focus_ring((BareFocusRing){ L.text, 2, 1, true });
-    else bare_set_focus_ring((BareFocusRing){ L.accent, field ? 0.0f : 2.0f, 1, false });
+/* The focus ring: always in high contrast, else for the keyboard only. Cheap: each frame starts with RING_BOX (main.c), and the
+ * focused element can change it. */
+void look_focus_ring(int kind) {
+    float offset = kind == RING_FILLED ? 1.0f : kind == RING_FIELD ? -2.0f : -1.0f;
+    if (app.high_contrast) bare_set_focus_ring((BareFocusRing){ L.text, 2, offset, true });
+    else bare_set_focus_ring((BareFocusRing){ L.accent, kind == RING_FIELD ? 0.0f : 2.0f, offset, false });
+}
+
+BareState ui_input_(char *buf, int cap, BareInput *in, const char *file, int line) {
+    in->font = ui_text_font(in->font, buf);
+    BareBox box;
+    if (in->style && in->style->border > 0) {
+        box = *in->style;
+        BareColor c = box.border_color, d = L.danger;
+        if (c.r != d.r || c.g != d.g || c.b != d.b) box.focus.border_color = L.accent;   /* the border of an error stays */
+        in->style = &box;
+    }
+    BareState s = bare_input_(buf, cap, in, file, line);
+    if (s.focused) {
+        if (in->style && in->style->opacity > 0 && in->style->opacity < 0.05f) bare_set_focus_ring((BareFocusRing){ 0 });   /* a hidden field */
+        else look_focus_ring(RING_FIELD);
+    }
+    return s;
 }
 
 /* A fraction for .pivot. Bare reads 0 as "the centre", so the left or top edge is BARE_ZERO. */
@@ -654,6 +671,7 @@ BareState ui_button_named(BareId id, uint32_t cp, const char *label, const char 
              .press = { .scale = enabled && L.liquid ? 0.95f : 0, .color = enabled && !primary ? L.press : BARE_CLEAR },
              .focus = { .border_color = L.accent }, .border = 1, .border_color = BARE_CLEAR, .animate = L.fast) {
         st = bare_this();
+        if (st.focused && primary) look_focus_ring(RING_FILLED);
         if (cp) ui_icon(cp, 14, fg);
         bare_text(label, .font = app.font, .size = L.font, .color = fg, .nowrap = true,
                   .shadow = primary ? (BareShadow){ 0 } : L.text_shadow);
