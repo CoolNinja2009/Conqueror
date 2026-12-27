@@ -9,6 +9,12 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-27, claude, setup while a program has the dialog DLL loaded
+- The owner installed 1.0.0 over 1.0.0 and got "Error opening file for writing": qBittorrent had `ConquerorDialog-1.0.0.dll` loaded.
+- Only a second install of the same version had this fault, because a new version has a new file name. A silent setup kept the old file and told nothing.
+- Changed: `FREE_DLL` in `cmake/NSIS.template.in` gives the loaded file a new name. The next start of Conqueror deletes it when no program uses it.
+- Tests: `tools/test_setup_locked.py` (new), and `tools/test_installer.ps1` updates while a program has the DLL loaded. The second one runs only in Release.
+
 ## 2026-12-27, claude, GitHub builds start by hand only
 - Owner: a push must start no build, because the builds are slow. Release publishes by default.
 - Changed: Build, Helpers and CodeQL. Lint and Dependencies stay automatic: they are short and build nothing. Bare and Ravager still build after a push (owner).
@@ -35,7 +41,7 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - New cases in `tools/test_workflows.py`: `clean_full_bin` (a folder as a drive with its own bin), `clean_close_apps`, `clean_for_real`. New mode "files" of `clean_stub.c`.
 - Open: two early runs of `clean_full_bin` showed "It returned no results (error 0)" for a scan of the test program. About 200 later runs did not. The cause is not known.
 - `.github/pins.env` names the new commit of Ravager.
-- Open: setup shows "Error opening file for writing" for `ConquerorDialog-1.0.0.dll` when a program has it loaded (qBittorrent, for example). Move the file aside first.
+- Corrected on 2026-12-27: the error of setup for `ConquerorDialog-1.0.0.dll` when a program has it loaded.
 
 ## 2026-12-26, claude, Ink goes into 1.0.0
 - The owner tried Ink: after Normal, Ink, Liquid the window showed one old picture. Changed in Bare (83a2722): the child window of the processor goes with the first

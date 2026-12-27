@@ -628,7 +628,7 @@ Use a PC or account without Conqueror. `tools\test_installer.ps1` refuses to run
 |---|---|---|---|
 | I1 | A | `tools\ci\check_setup.ps1 -Setup <setup.exe> -Version 0.2.0` | Pass. It also proves that no disk writer is in the package |
 | I2 | A | `tools\test_installer.ps1 -Setup <setup.exe>`, then with `-Older <an older setup>` | Pass |
-| I3 | A | `python tools\test_setup_dialogs.py <folder of ConquerorOpen.exe>` | Pass |
+| I3 | A | `python tools\test_setup_dialogs.py <folder of ConquerorOpen.exe>`, `python tools\test_setup_locked.py` | Pass |
 | I4 | A | The folder `licenses` in the installed app | All are there, also `Ravager.txt` |
 | I5 | A | Look at Disks in the **release** build: each page, each menu, the palette for "disks" | It looks at disks. No command that changes a disk is there or runs |
 | I6 | O | W1 in Windows Sandbox or on a clean PC | Pass. Write what SmartScreen shows |

@@ -282,7 +282,7 @@ The file with the same name and no `ui_` prefix has the model and the workers, w
 | `plat/win/dialogs.c` | The per-user registration of the dialog DLL, and its state for Settings |
 | `plat/win/apps/dialog_shim.c`, `cmake/dialogs.cmake`, `cmake/dialog32/` | `ConquerorDialog.dll` (64-bit and 32-bit): the proxy around the Windows dialog, with its fallback |
 | `plat/win/apps/dialog_catch.c`, `dialog_catch.h`, `dialog_wire.h` | In `ConquerorOpen.exe`: hides each Windows dialog that the DLL does not get, shows the picker and gives the answer to the dialog. `dialog_wire.h` is the pipe code of the DLL and the helper (`tools/test_dialog_catch.py`) |
-| `tests/test_dialogs.c`, `tests/dialog_host.c`, `tools/test_dialogs.ps1`, `tools/test_dialogs_browser.py`, `tools/test_setup_dialogs.py` | The DLL without a registration, a native test app, tests with WinForms and WPF, a test with Brave, Chrome or Edge, and the option of setup |
+| `tests/test_dialogs.c`, `tests/dialog_host.c`, `tools/test_dialogs.ps1`, `tools/test_dialogs_browser.py`, `tools/test_setup_dialogs.py`, `tools/test_setup_locked.py` | The DLL without a registration, a native test app, tests with WinForms and WPF, a test with Brave, Chrome or Edge, the option of setup, and setup while a program has the DLL loaded |
 | `picker.c`, `picker.h`, `ui_picker.c` | Picker arguments, filters, results, subprocess client and the Bare file dialog |
 | `ui_settings.c` | The Settings panel (Ctrl+comma), and its search: one hidden pass over the pages collects the rows (`ui_settings_note`) |
 | `setfind.c`, `setfind.h` | How well a setting matches the words of the user, with other words for the same thing (`tests/test_setfind.c`) |

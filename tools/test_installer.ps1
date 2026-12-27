@@ -113,9 +113,29 @@ if (Test-Path -LiteralPath $uninstaller) {
     [void][IO.Directory]::CreateDirectory($mpvNotices)
     [IO.File]::WriteAllText($userFile, $contents)
 
-    'Updating the test installation silently'
-    $p = Start-AndWait $Setup "/S /D=$app"
-    Check 'update exits 0' ($p.ExitCode -eq 0)
+    # A program has the dialog DLL loaded, as each app that opened a file dialog. Setup must still replace the file.
+    $dll = Get-ChildItem -LiteralPath $app -Filter 'ConquerorDialog-*.dll' | Select-Object -First 1
+    Check 'the dialog DLL is installed' ([bool]$dll)
+    $ready = Join-Path $root 'loaded.txt'
+    $hold = "`$k = Add-Type -PassThru -Name K -MemberDefinition '[DllImport(`"kernel32`", CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibraryExW(string f, IntPtr h, uint flags);'; " +
+        "[IO.File]::WriteAllText('$ready', `$k::LoadLibraryExW('$($dll.FullName)', [IntPtr]::Zero, 1)); Start-Sleep 600"
+    $code = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($hold))
+    $holder = Start-Process powershell -ArgumentList "-NoProfile -EncodedCommand $code" -PassThru -WindowStyle Hidden
+    try {
+        $until = (Get-Date).AddSeconds(60)
+        while (-not ((Test-Path -LiteralPath $ready) -and (Get-Content -LiteralPath $ready)) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 200 }
+        Check 'a program has the dialog DLL loaded' ((Test-Path -LiteralPath $ready) -and (Get-Content -LiteralPath $ready) -ne '0')
+
+        'Updating the test installation silently'
+        $p = Start-AndWait $Setup "/S /D=$app"
+        Check 'update exits 0' ($p.ExitCode -eq 0)
+        Check 'update moves the loaded dialog DLL' (Test-Path -LiteralPath ($dll.FullName -replace '\.dll$', '.old1.dll'))
+        Check 'update writes the dialog DLL again' (Test-Path -LiteralPath $dll.FullName)
+        Check 'update writes the files after it (rg.exe)' (Test-Path -LiteralPath (Join-Path $app 'rg.exe'))
+    } finally {
+        Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue
+        $holder.WaitForExit()
+    }
     Check 'update preserves user file' ((Test-Path -LiteralPath $userFile) -and [IO.File]::ReadAllText($userFile) -eq $contents)
 
     "Uninstalling $uninstaller silently"
@@ -123,6 +143,7 @@ if (Test-Path -LiteralPath $uninstaller) {
     Check 'uninstaller exits 0' ($p.ExitCode -eq 0)
     Wait-Gone $uninstaller
     Check 'app files are gone' (-not (Test-Path -LiteralPath (Join-Path $app 'Conqueror.exe')))
+    Check 'no dialog DLL is left' (-not (Get-ChildItem -LiteralPath $app -Filter 'ConquerorDialog*' -ErrorAction SilentlyContinue))
     Check 'uninstaller is gone' (-not (Test-Path -LiteralPath $uninstaller))
     Check 'VLC helper is gone' (-not (Test-Path -LiteralPath (Join-Path $app 'ConquerorVLC.exe')))
     Check 'mpv license is gone' (-not (Test-Path -LiteralPath (Join-Path $mpvNotices 'LICENSE.GPL')))

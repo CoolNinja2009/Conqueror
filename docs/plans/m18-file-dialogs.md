@@ -279,11 +279,12 @@ window that do not conflict with these work also.
 
 - The DLL files have the version in the name (`ConquerorDialog-<version>.dll`), because a loaded DLL cannot be
   replaced. An update copies the new files, changes the registration, and deletes old files that no process uses.
-  It never deletes the file that the registration names. All registration changes run under one named mutex.
+  It never deletes the file that the registration names. A second install of the same version has the same file name, so setup
+  gives a loaded DLL the name `ConquerorDialog-<version>.old1.dll` first (`FREE_DLL` in `cmake/NSIS.template.in`). All registration changes run under one named mutex.
 - At each start, Conqueror and the helper check the registration. If the DLL is missing, they point it to the DLL
   of this version, or remove the registration when there is none.
 - The uninstaller runs `--undo-dialogs` before it removes files, also when Conqueror is not running. If the DLL
-  files are in use, they are removed at the next restart.
+  files are in use, they get the same new name. An uninstall with administrator rights removes them at the next restart.
 
 ### 8.3 Apps that fail
 

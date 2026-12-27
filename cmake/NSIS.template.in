@@ -231,6 +231,24 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+; An open app can have a dialog DLL loaded. Windows then refuses to replace or delete the file, but it can get a different name. The
+; app keeps the renamed file, and the next start of Conqueror after that deletes it (plat_dialogs_repair). `name` has no ".dll".
+; Without the new name, a delete at the next start of Windows would hit the DLL of the new install.
+!macro FREE_DLL name
+  ${If} ${FileExists} "$INSTDIR\${name}.dll"
+    ClearErrors
+    Delete "$INSTDIR\${name}.dll"
+    ${If} ${Errors}
+      StrCpy $R8 1
+      ${DoWhile} ${FileExists} "$INSTDIR\${name}.old$R8.dll"
+        IntOp $R8 $R8 + 1
+      ${Loop}
+      Rename "$INSTDIR\${name}.dll" "$INSTDIR\${name}.old$R8.dll"
+    ${EndIf}
+    ClearErrors
+  ${EndIf}
+!macroend
+
 ; An uninstall stops the copies. The complete files stay. A file without its bytes would never open again.
 !macro STOP_INSTANT
   ${If} ${FileExists} "$INSTDIR\ConquerorInstant.exe"
@@ -451,6 +469,8 @@ Section "${APP}" SecApp
   ${EndIf}
   !insertmacro END_HELPER ConquerorInstant.exe
   !insertmacro END_HELPER ConquerorSeeds.exe
+  !insertmacro FREE_DLL "ConquerorDialog-${RELEASE}"
+  !insertmacro FREE_DLL "ConquerorDialog32-${RELEASE}"
   ${If} ${FileExists} "$INSTDIR\${UNINSTALLER}"
     ExecWait '"$INSTDIR\${UNINSTALLER}" /S /UPDATE _?=$INSTDIR'
   ${EndIf}
@@ -848,6 +868,8 @@ Section "Uninstall"
   !insertmacro AUD_FORGET
 
   ; an open app can still have a dialog DLL loaded: then the file goes at the next start of Windows
+  !insertmacro FREE_DLL "ConquerorDialog-${RELEASE}"
+  !insertmacro FREE_DLL "ConquerorDialog32-${RELEASE}"
   Delete /REBOOTOK "$INSTDIR\ConquerorDialog*.dll"
   ; only what this installer copied (CPack's list), never the whole folder
   Delete "$INSTDIR\picker.enabled"
