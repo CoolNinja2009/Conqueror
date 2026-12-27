@@ -1,6 +1,6 @@
 # Plan: Milestone 10, safe saving
 
-Task: TASKS.md, Milestone 10, "Safe saving: preserved encoding, BOM and line endings, `ReplaceFileW` atomic save,
+Task: the task list, Milestone 10, "Safe saving: preserved encoding, BOM and line endings, `ReplaceFileW` atomic save,
 external-change detection, large-file mode", and the four leftovers of the editor review (section 2.9).
 Specification: PRODUCT_SPEC.md, "Code editor", third paragraph ("The editor must never damage a file. ..."), and
 milestone 10 of the delivery order ("Exit when encoding, BOM and line endings survive a round trip on a fixture set
@@ -11,7 +11,7 @@ Fixtures: `tools/make_text_fixture.ps1` writes the fixture folder and `expected.
 
 Rules for each step: change only the files that the step names. Make small, exact edits. Read a file again
 immediately before you edit it. Do not commit. Use the build folder `build-m10-editor` only. Another workflow
-(m11-lua-scripts) edits `CMakeLists.txt`, `src/ui_commands.c`, `src/ui_cmdline.c`, `HANDOFF.md` and `TASKS.md`
+(m11-lua-scripts) edits `CMakeLists.txt`, `src/ui_commands.c`, `src/ui_cmdline.c`, the work log and the task list
 at the same time: make the smallest possible edits there. Put new editor sources and tests in
 `cmake/editor.cmake` when possible. Use fixture folders under `%TEMP%` only. Start Conqueror only with
 `CONQUEROR_STATE_DIR` set to a folder under `%TEMP%`, and close it by its process id.
@@ -146,7 +146,7 @@ Algorithm: remove the common prefix and suffix. In the middle, take the lines th
 as anchors and keep the longest increasing chain of them (patience). Between two anchors, run Myers with a limit
 of 1,024 edit steps. Past the limit, pair the lines of that gap by position. The result is always a valid
 cover of both sides. Time on 500,000 lines with 1,000 scattered edits: target below 100 ms (measure it in the
-test and write the number in HANDOFF.md).
+test and write the number in the work log).
 
 ### 2.5 Save (`src/ed/edfile.c`)
 
@@ -252,7 +252,7 @@ The change bar is a row above the editor in the workspace, and a compact row in 
 - The save sheet (`SHEET_CHANGED`) stays as the last guard. It gets a variant for `ED_SAVE_GONE`.
 
 Bare must give a way to know that the window became active again, for `edwatch_check_all`. If Bare has none, use
-a check every 2 seconds while the window shows a document, and write this in HANDOFF.md. Do not change Bare for
+a check every 2 seconds while the window shows a document, and write this in the work log. Do not change Bare for
 this.
 
 ### 2.7 Large-file mode (`src/ed/edbig.c`, `src/ed/edbig.h`, `src/ui_bigtext.c`)
@@ -573,16 +573,16 @@ documents open with changes skips each of them (result rows `Skipped: open with 
 
 ### Step 6 (normal): documents, final pass and hand-off
 
-Files: `docs/notes/code-editor.md`, `README.md` (the editor section and the test list), `HANDOFF.md`,
-`TASKS.md` (only the box of this task).
+Files: `docs/notes/code-editor.md`, `README.md` (the editor section and the test list), the work log,
+the task list (only the box of this task).
 
 1. Update `docs/notes/code-editor.md`: the encodings, the line-ending map, the save rules and failure results,
    the watch, the large-file mode, and the leftovers that this task fixed.
 2. Update the README editor section and its list of tests.
-3. Run the full check list of AGENTS.md for this task: Release build, ctest, captures and a short recording of
+3. Run the full check list of the project rules for this task: Release build, ctest, captures and a short recording of
    the status line menus, the change bar, Compare and the large view, live frame times of the large view.
-4. Write one HANDOFF.md entry (what changed, what was checked, the measured times, what is open). Mark the task
-   `[x]` in TASKS.md only when steps 1 to 5 are done and their checks passed; else leave `[~]` and list the open
+4. Write one work log entry (what changed, what was checked, the measured times, what is open). Mark the task
+   `[x]` in the task list only when steps 1 to 5 are done and their checks passed; else leave `[~]` and list the open
    parts.
 
 Checks: the documents use STE and the wording of section 2.10; build and ctest green one more time.
@@ -611,10 +611,10 @@ Checks: the documents use STE and the wording of section 2.10; build and ctest g
   rule changes the behaviour of Replace all for every Bare app: write it in the Bare header comment.
 - **Large files on slow drives.** The large view reads blocks on its worker only. The save of a 16 MB document
   stays on the UI thread (as now); on a slow network share it can take more than one frame. This task does not
-  move the save to a thread; write it as open in HANDOFF.md if the measured time on a local disk is above 100 ms.
+  move the save to a thread; write it as open in the work log if the measured time on a local disk is above 100 ms.
 - **Security.** File names in bars and sheets are text, not commands. `plat_path_from_id` opens with attribute
   access only. The test that changes an ACL works only on its own `%TEMP%` folder and removes the deny entry.
-- **Parallel work.** m11-lua-scripts edits `CMakeLists.txt`, `src/ui_commands.c`, `HANDOFF.md` and `TASKS.md`.
+- **Parallel work.** m11-lua-scripts edits `CMakeLists.txt`, `src/ui_commands.c`, the work log and the task list.
   Keep editor sources and tests in `cmake/editor.cmake`. Re-read before each edit of a shared file.
 
 ## 5. Not in this task

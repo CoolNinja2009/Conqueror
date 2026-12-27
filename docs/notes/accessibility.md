@@ -5,7 +5,7 @@ Status: parts 1, 2 and 3 are built (Bare `src/core/a11y.c`, `src/backend/uia_win
 high-contrast colours, the focus ring, Tab that stays inside a dialog, and setting a slider's value. The scripted
 keyboard pass is in `docs/notes/m5-a11y-keyboard-pass.md`. The automated FastPass checks pass on every screen (see
 "Checks"). The first Narrator run is done, and its two findings are fixed. A Narrator check of the fixes and a
-real contrast theme are still open (TASKS.md, "Accessibility, part 3").
+real contrast theme are still open (the task list, "Accessibility, part 3").
 
 Rows not declared: a list or table whose items come from `bare_visible` in the box that has the role, with `.index`
 and `.count` on each item, has `virt` set. Its ItemContainer hands out a placeholder for a position not declared

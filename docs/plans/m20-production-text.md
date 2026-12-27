@@ -1,7 +1,7 @@
 # Milestone 20: Production text (design)
 
-Owner request, 2026-12-22. Tasks: TASKS.md, milestone 20. Status: Parts A to E and the text check are done
-(2026-12-22). TASKS.md lists what is open. Section 2 records the state before the work.
+Owner request, 2026-12-22. Tasks: the task list, milestone 20. Status: Parts A to E and the text check are done
+(2026-12-22). The task list has the open items. Section 2 records the state before the work.
 
 ## 1. Intent
 
@@ -20,7 +20,7 @@ This milestone changes text and package contents. It adds no feature and it remo
 
 ### Non-goals
 
-- HANDOFF.md, TASKS.md, `docs/plans/` and `docs/notes/` keep their text. They are work documents. They stay in the
+- The work log, the task list, `docs/plans/` and `docs/notes/` keep their text. They are work documents. They stay in the
   repository and stay out of the production build.
 - The Git history stays as it is. Two old commits have a `Co-Authored-By` line of an assistant. A history edit
   changes each hash, so do it only on an owner request.
@@ -69,9 +69,7 @@ environment variable `CONQUEROR_NET_SHEET` shows it, for captures. A release bui
 - `cmake/packaging.cmake` does not install `ConquerorContext.exe`. The build still copies it next to
   `Conqueror.exe`, so a ZIP of the build folder contains it. It reads the session traces of AI agents. It is a
   developer tool.
-- The repository root has assistant files: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `agent_tasks/`,
-  `docs/agents/`, `docs/superpowers/`, `.claude/workflows/`, HANDOFF.md and TASKS.md. A source archive made with
-  `git archive` contains all of them.
+- The repository has work notes. A source archive made with `git archive` contains all of them.
 
 ### 2.4 The public documents
 
@@ -81,7 +79,7 @@ does. Design detail, test procedures and measurements are in the same file.
 
 ## 3. Decisions
 
-1. **STE stays, and natural English comes first.** The rule of CLAUDE.md stays: the wording notes decide the
+1. **STE stays, and natural English comes first.** The rule stays: the wording notes decide the
    words, and STE decides the sentence structure. A line that follows STE and that no person says is a defect.
 2. **Contractions are correct in app text.** Use "can't", "couldn't", "doesn't" and "isn't", as Windows 11 does and
    as the older wording notes do. Do not use "can not". Documents keep the full forms.
@@ -124,7 +122,7 @@ Examples from the audit:
 
 ## 5. The parts
 
-Each part is one task in TASKS.md. Parts A and D have no dependency. Part B needs Part A. Part F comes last.
+Each part is one task in the task list. Parts A and D have no dependency. Part B needs Part A. Part F comes last.
 
 ### Part A: the voice note and the string list
 
@@ -155,7 +153,7 @@ Rules for the pass:
 - Keep each warning about data loss. A shorter line must not hide that a delete is permanent.
 - After a text change, look at the screen. A longer line can break a layout, and a shorter line can leave a gap.
 - The macOS preview uses the same command table. Build the Mac target after area 1 if a Mac is available. If
-  not, record this in HANDOFF.md.
+  not, record this in the work log.
 
 ### Part C: the installer and the program properties
 
@@ -172,11 +170,10 @@ Rules for the pass:
    `tools/make_installer.ps1` sets it to `OFF`.
 2. Put the sample data of `src/ui_net.c` (`CONQUEROR_NET_SHEET`) behind the same option. Search `src/` for other
    `getenv` calls that exist only for captures or tests, and do the same for each one that shows false data.
-3. Add `export-ignore` lines to `.gitattributes` for `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `agent_tasks/`,
-   `docs/agents/`, `docs/superpowers/`, `.claude/`, HANDOFF.md and TASKS.md.
+3. Add `export-ignore` lines to `.gitattributes` for the work notes.
 4. Search the staged install folder for these words: the assistant names, "milestone", "TODO", "FIXME" and
    "HANDOFF". Search the text files, and search the programs with a strings tool. Record each match and its cause.
-5. Add this rule to AGENTS.md: a commit message has no trailer that names an assistant.
+5. Add this rule for the project: a commit message has no trailer that names an assistant.
 
 ### Part E: README.md
 

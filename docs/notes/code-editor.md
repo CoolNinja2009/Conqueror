@@ -219,7 +219,7 @@ shows the notice `"{name}" is {size}. It opens read-only in the editor.` only wh
 - A change on disk shows the bar `"{name}" changed on disk.` with `Reload`. Reload makes a new index. The
   view has no deleted bar and no moved bar.
 - Close stops the worker and cancels its I/O. It takes less than 1 ms.
-- The measured times are in HANDOFF.md.
+- The measured times are in the work log.
 
 ## Leftovers that this task fixed
 

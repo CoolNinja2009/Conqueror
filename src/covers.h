@@ -1,4 +1,4 @@
-/* covers.h: cover art from the internet for songs that have none (docs/superpowers/specs/2026-12-18-cover-art-design.md).
+/* covers.h: cover art from the internet for songs that have none.
  *
  * The player (src/play/vis.c) starts a search for a song with no cover. A worker thread asks iTunes, Deezer and
  * MusicBrainz with the Cover Art Archive, in this order, and keeps the found picture in the cache folder

@@ -1,6 +1,6 @@
 # Milestone 14: Workspaces, plugins and portable mode
 
-This plan is for the TASKS.md item "Workspaces, the plugin API on the command registry, portable mode." The
+This plan is for the task list item "Workspaces, the plugin API on the command registry, portable mode." The
 requirement is PRODUCT_SPEC.md, "Workspaces, plugins and portable mode".
 
 ## 1. Decisions

@@ -1,6 +1,6 @@
 # Milestone 14: Conqueror as the default file manager (plan)
 
-Task: "Default file manager" in TASKS.md, milestone 14. The research is in `docs/notes/default-fm.md`.
+Task: "Default file manager" in the task list, milestone 14. The research is in `docs/notes/default-fm.md`.
 
 ## 1. Decisions
 

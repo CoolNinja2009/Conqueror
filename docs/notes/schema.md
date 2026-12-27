@@ -2,7 +2,7 @@
 
 Draft relational schema for Conqueror's per-user persistent state, derived from `PRODUCT_SPEC.md` ("Persistent state", "The main window", "Video thumbnails and playback", "File management", "Usability requirements from public reports") and current runtime types in `src/app.h` / `src/fs.h`.
 
-This is a design draft for `claude` to refine when implementing persistence.
+This is a design draft for the work on persistence.
 
 ## Storage conventions and pragmas
 

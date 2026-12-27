@@ -1,4 +1,4 @@
-/* gitedit.h: the commit edits of the Git timeline (docs/superpowers/specs/2026-12-19-git-timeline-design.md,
+/* gitedit.h: the commit edits of the Git timeline (docs/plans/m14-git-timeline-strip.md,
  * section "Commit edits").
  *
  * An edit makes the edited commit again, and then each later commit of the branch, with the same tree. Then it

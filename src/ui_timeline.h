@@ -1,5 +1,5 @@
 /* ui_timeline.h: the Git timeline strip between the command bar and the file list (see
- * docs/superpowers/specs/2026-12-19-git-timeline-design.md and docs/plans/m14-git-timeline-strip.md, section 5).
+ * docs/plans/m14-git-timeline-strip.md, section 5).
  * The log and the model are in git.c and gitlog.c. */
 #ifndef CONQUEROR_UI_TIMELINE_H
 #define CONQUEROR_UI_TIMELINE_H

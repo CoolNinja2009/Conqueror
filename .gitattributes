@@ -5,13 +5,3 @@
 # The patches must match the LF source that they change (cmake/disks.cmake).
 /cmake/patches/**/*.patch -text
 
-# Files for the assistants and the work logs: not in an archive that git archive makes.
-/AGENTS.md export-ignore
-/CLAUDE.md export-ignore
-/GEMINI.md export-ignore
-/HANDOFF.md export-ignore
-/TASKS.md export-ignore
-/.claude export-ignore
-/agent_tasks export-ignore
-/docs/agents export-ignore
-/docs/superpowers export-ignore

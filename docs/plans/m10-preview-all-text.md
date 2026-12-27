@@ -1,6 +1,6 @@
 # Plan: the editor preview for all text files (milestone 10 follow-up)
 
-TASKS.md item: "Editor preview for all text files" (owner request, 2026-12-17). Owner: claude.
+The task list item: "Editor preview for all text files" (owner request, 2026-12-17).
 
 ## 1. The problem
 
@@ -178,14 +178,14 @@ writes nothing when the variable is not set. Document it in README.md next to `C
   worker for each large text file with the focus; `ui_big_free` joins it on the UI thread.
 - **Frame times.** No file read happens on the UI thread after this change (`read_text` goes away). The join of
   the large-file worker is the one blocking call: step 4 measures it on a 40 MB file. If a focus move away from a
-  large file costs more than 8 ms, report it in HANDOFF.md and the task; do not change `edbig.c` threading in this
+  large file costs more than 8 ms, report it in the work log and the task; do not change `edbig.c` threading in this
   task.
 - **Online-only and network files.** The sniff and the prefetch never open an online-only file (the loader checks
   the attributes before the open). The prefetch reads at most 2 x 16 KB more for each focus move. On a slow share
   the 150 ms rule shows the classic preview, so the pane never waits for the disk.
 - **Security.** The sniff reads bytes and classifies them. It runs no code and calls no shell handler. The preview
   log writes only file names to a file that the user names.
-- **Other sessions.** `src/app.h` and `TASKS.md`, `HANDOFF.md` change in other sessions now. Read them again just
+- **Other sessions.** `src/app.h` and the task list, the work log change in other sessions now. Read them again just
   before each edit and make small exact edits.
 
 ## 4. Steps
@@ -261,7 +261,7 @@ preview editor of a small file, move the focus: the toast says that the document
 
 ### Step 4 (normal): the visual checks, the frame times and the documents
 
-Files: `README.md`, `docs/notes/code-editor.md`, `TASKS.md`, `HANDOFF.md`, this plan (section 5).
+Files: `README.md`, `docs/notes/code-editor.md`, the task list, the work log, this plan (section 5).
 
 1. Run the step 1 events script again on the new build, in Liquid and in Normal, dark and light
    (`CONQUEROR_APPEARANCE`). Keep `BARE_CAPTURE` images of `LICENSE`, `.gitignore`, `table.dat`, `big.log`,
@@ -270,15 +270,15 @@ Files: `README.md`, `docs/notes/code-editor.md`, `TASKS.md`, `HANDOFF.md`, this 
 2. Measure with `CONQUEROR_FRAMETIMES` during 200 fast Down presses (40 ms apart) through the fixture and through
    a folder of `tools\make_fixture.ps1 -Count 2000 -Variety`. Report the median and the worst UI pass and interval, and the
    frame when the focus leaves `big.log` (the join of section 2.4). Compare with the numbers in README.md.
-3. Check an empty folder, a nested folder, an invalid path, Back and Up with the preview pane open (AGENTS.md).
+3. Check an empty folder, a nested folder, an invalid path, Back and Up with the preview pane open (the project rules).
 4. README.md: `CONQUEROR_PREVIEW_LOG`, and in the Code editor section: every text file shows the editor in the
    preview pane, the decision by content, large files in the read-only view in the pane, the archive limit of 16 MB.
    `docs/notes/code-editor.md`: the same in its preview part, and remove "large file in the preview pane shows a
    notice" where it says so.
-5. Write section 5 (after the fix). Mark the TASKS.md item `[x]`. Add the HANDOFF.md entry (what changed, the list
+5. Write section 5 (after the fix). Mark the task list item `[x]`. Add the work log entry (what changed, the list
    from step 1, the frame times, the known limits). Do not commit.
 
-Checks: the captures and the recording show the expected states; the frame-time numbers are in HANDOFF.md; close
+Checks: the captures and the recording show the expected states; the frame-time numbers are in the work log; close
 every test Conqueror window by its process id; remove nothing outside `%TEMP%`.
 
 ## 5. Findings

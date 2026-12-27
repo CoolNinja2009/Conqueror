@@ -1,8 +1,8 @@
 # Milestone 14: Git timeline 1, the strip
 
-Date: 2026-12-19. Task: "Git timeline 1: the strip" in TASKS.md (Milestone 14).
-Design (approved, do not change it): `docs/superpowers/specs/2026-12-19-git-timeline-design.md`.
-Behaviour reference: the `Axis` class and the `peek` object in `docs/superpowers/specs/2026-12-19-git-timeline-mockup.html`.
+Date: 2026-12-19. Task: "Git timeline 1: the strip" in the task list (Milestone 14).
+The design was approved before this plan.
+Behaviour reference: the `Axis` class and the `peek` object in the mockup.
 When the mockup and the design do not agree, the design is correct (for example: the lens margin is 12 px, not 14 px,
 and the label gap is 72 px, not 78 px).
 
@@ -25,7 +25,7 @@ function.
 
 ## 2. Decisions
 
-These are the decisions of the planner. The coder does not change them without a reason in the HANDOFF entry.
+These are the decisions of the planner. The coder does not change them without a reason in the work log entry.
 
 1. **Drawing.** One GPU canvas for the axis (design approach 2). Program `src/shaders/timeline.glsl` (a `bare_draw`
    program with a vertex half) draws all marks, lines, rings, diamonds, dots, the glow and the bright line as
@@ -36,7 +36,7 @@ These are the decisions of the planner. The coder does not change them without a
    alpha (`premul(texture(...))` in `..\Bare\shaders\bare.glsl`), and a premultiplied canvas would show dark edges.
 2. **Fallback.** If `bare_shader` or `bare_canvas` fails in the main window, `ui_timeline.c` sets a flag and draws the
    marks in view as Bare boxes (at most 600, the newest first, `.radius` for the capsule, `.shadow` for the glow of the
-   focus mark), as design approach 3. The coder writes in the HANDOFF entry which path ran in the checks.
+   focus mark), as design approach 3. The coder writes in the work log entry which path ran in the checks.
 3. **Where the canvas shows.** The strip lays out the axis box and keeps its rectangle. `ui_timeline_overlay()`, the
    first call in `ui_overlays()`, shows the canvas as an absolute `.passthrough` box at that rectangle, 12 px larger
    above and below. So the lens can draw over the file list and the header (design: 12 px at most), and the address
@@ -438,7 +438,7 @@ Add `gitlog` to the `foreach` list of tests in `CMakeLists.txt` (line 447). Head
 - **Frames.** A mistake in the wake rules makes the app draw all the time. Check with `CONQUEROR_FRAMETIMES` that the
   window draws no frames with the mouse off the strip and nothing animating.
 - **Shared files.** `src/ui_panels.c`, `src/main.c`, `src/ui_commands.c`, `src/ui_commands.h`, `src/ui_settings.c`,
-  `CMakeLists.txt` and `CLAUDE.md` are also changed by other sessions. Use small exact edits. Do not touch
+  `CMakeLists.txt` and the code map are also changed by other sessions. Use small exact edits. Do not touch
   `src/ui_side.c`.
 
 ## 9. Steps
@@ -500,17 +500,17 @@ accessibility value with Bare's capture of the tree if there is one; the Narrato
 
 ### Step 5 (normal): visual check, performance and documents
 
-Files: `docs/notes/git-timeline-wording.md` (fixes only), `CLAUDE.md` (code map rows and "What Conqueror offers"),
-`HANDOFF.md` (one entry), `TASKS.md` (the state of the task line 607), and fixes in the files of steps 3 and 4.
+Files: `docs/notes/git-timeline-wording.md` (fixes only), the code map (its rows and "What Conqueror offers"),
+the work log (one entry), the task list (the state of the task line 607), and fixes in the files of steps 3 and 4.
 
 Do section 10. Fix what is wrong before the review. Then write the documents.
 
-- `CLAUDE.md`: in "Power tools", a new row for `gitlog.c`, `ui_timeline.c` (the log model, the time scale and the lens;
+- The code map: in "Power tools", a new row for `gitlog.c`, `ui_timeline.c` (the log model, the time scale and the lens;
   the strip and the peek card); change the `git.c` row to "Git status and the log of folders on worker threads, and
   the general git run (`git_exec`)". In "What Conqueror offers", in "Power tools": "a Git timeline strip of the commits
   with a lens". In "Build and test", one line: the timeline shaders are in `src/shaders/`, and the header that the
   build makes is `src/generated/timeline_shaders.h` (keep it with the change).
-- `HANDOFF.md`: what changed, which drawing path ran (canvas or fallback), the measurements, the captures folder under
+- The work log: what changed, which drawing path ran (canvas or fallback), the measurements, the captures folder under
   `%TEMP%`, and what is open (the large view, the edits, the Narrator run).
 
 ## 10. Visual check and performance
@@ -537,6 +537,6 @@ Do section 10. Fix what is wrong before the review. Then write the documents.
 ## 11. Done means
 
 - All checks of the steps pass, all of `ctest` passes, and the captures in both appearances look as the mockup.
-- The performance and idle results are in the HANDOFF entry.
-- The code map in `CLAUDE.md` is correct.
+- The performance and idle results are in the work log entry.
+- The code map is correct.
 - Nothing is committed (the orchestrator commits).

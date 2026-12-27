@@ -1,13 +1,13 @@
 # Plan: Milestone 5, archive engine
 
-Task (TASKS.md, milestone 5): pinned 7-Zip source built into `7z.dll` by CMake, a worker process with a small
+Task (the task list, milestone 5): pinned 7-Zip source built into `7z.dll` by CMake, a worker process with a small
 C++ adapter and a narrow C ABI, passwords over the private pipe only; list, test and extract with
 `arc_path_check`/`arc_path_inside` before and during writes and a byte limit; create and update through a sibling
 temporary archive that is verified before it replaces the original; split volumes staged together.
 
 Sources: PRODUCT_SPEC.md "Bundled archive manager" and the "Archives" row of "Implementation and dependencies";
 `docs/notes/7zip.md` (7-Zip 26.06); `src/arcpath.h`; `src/ops.h` (job style); `tools/make_archive_fixture.ps1`;
-HANDOFF.md entries "Archive path safety", "Archive fixture script" and the claude review of M5 work.
+the work log entries "Archive path safety", "Archive fixture script" and the review of M5 work.
 
 The archive UI (tab, sheets, password prompt, transfer panel, associations, capability table) is the next task. This
 task makes the engine and its host API only. No UI file changes.
@@ -206,7 +206,7 @@ Same style as `ops.h` (`owner`, `wake`, polling, any thread for cancel):
 Files: `CMakeLists.txt` (FetchContent, nmake commands, option, `sevenzip_console`), `cmake/packaging.cmake`
 (install rules for `7z.dll` and the licenses only; `ConquerorArc.exe` comes in step 3), `THIRD_PARTIES.md`
 (one row), `README.md` (build note: the Visual Studio C++ tools give `nmake` and `ml64`; the first build of
-`7z.dll` takes some minutes), `TASKS.md` (mark the task started), `HANDOFF.md`.
+`7z.dll` takes some minutes), the task list (mark the task started), the work log.
 
 Shared files: `CMakeLists.txt`, `cmake/packaging.cmake`, `README.md` and `THIRD_PARTIES.md` have other sessions'
 changes. Add new blocks only. Put the 7-Zip block after the ripgrep block. Do not move other text.
@@ -218,7 +218,7 @@ Checks:
   `dumpbin /dependents` shows only system DLLs.
 - `cmake --build build-arc --config Release --target sevenzip_console`; `7z.exe i` lists the formats of the note.
 - `tools/make_archive_fixture.ps1 -Path %TEMP%\conq-arc-fixture -SevenZip build-arc\tools\7z\7z.exe` ends
-  with exit 0 (this also is the open check from HANDOFF: "run the fixture script once with a 7-Zip").
+  with exit 0 (this also is the open check from the work log: "run the fixture script once with a 7-Zip").
 - `cmake --install build-arc --config Release --prefix %TEMP%\conq-arc-install` puts `7z.dll` and
   `licenses\7-zip\*` there. Remove that folder after the check.
 - `ctest --test-dir build-arc -C Release` passes as before.
@@ -228,7 +228,7 @@ Checks:
 
 Files: new `src/arc/arc7.h`, `src/arc/adapter.cpp`, `src/arc/engine.h`, `src/arc/engine.c`,
 `tests/test_arcengine.c`; `CMakeLists.txt` (targets `conq_arcengine` and `test_arcengine`, `SKIP_RETURN_CODE 77`
-for the fixture part if it is a separate test); `HANDOFF.md`.
+for the fixture part if it is a separate test); the work log.
 
 The engine has a C callback struct for questions and progress, so the same engine runs in the test (in process)
 and in the worker (step 3). The test loads `bin/7z.dll`.
@@ -264,9 +264,9 @@ Checks (`tests/test_arcengine.c`, all in `%TEMP%\conq-arcengine-<pid>`, removed 
 
 Files: new `src/arc/proto.h`, `src/arc/worker.c`, `src/arc.h`, `src/arc.c`, `tests/test_arc.c`;
 `CMakeLists.txt` (`ConquerorArc` target, `src/arc.c` in `splorer_core`, `arc` in the test list, dependency
-`Conqueror -> ConquerorArc`); `cmake/packaging.cmake` (install `ConquerorArc.exe`); `TASKS.md` (tick the task);
-`HANDOFF.md`. Do not touch `src/main.c` or any `ui_*.c` file: the call to `arc_recover` at start and all UI
-belong to the archive UI task. Say so in HANDOFF.md.
+`Conqueror -> ConquerorArc`); `cmake/packaging.cmake` (install `ConquerorArc.exe`); the task list (tick the task);
+the work log. Do not touch `src/main.c` or any `ui_*.c` file: the call to `arc_recover` at start and all UI
+belong to the archive UI task. Say so in the work log.
 
 Checks (`tests/test_arc.c`, through `ConquerorArc.exe`, in `%TEMP%\conq-arc-<pid>`):
 - List, test, extract, create and update work through the worker with the same results as step 2 (a short set:
@@ -297,7 +297,7 @@ Checks (`tests/test_arc.c`, through `ConquerorArc.exe`, in `%TEMP%\conq-arc-<pid
 - **Expansion bombs and disk full.** Declared sizes can be false. Mitigation: count real bytes; byte limit; free
   space checks; temporary files deleted on stop.
 - **Passwords.** Only in PASSWORD frames; never in command lines, logs, journal files or presets; buffers cleared.
-  7-Zip frees the `BSTR` it gets; the engine cannot clear that copy (state it in HANDOFF.md).
+  7-Zip frees the `BSTR` it gets; the engine cannot clear that copy (state it in the work log).
 - **Threading.** 7-Zip calls progress from other threads; cancel and counters are atomic. Questions block the
   engine thread on an event that CANCEL and a broken pipe also release. The host reader thread holds the job lock
   only to copy state, never while it calls `wake`.

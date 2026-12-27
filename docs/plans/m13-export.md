@@ -1,12 +1,12 @@
 # Plan: milestone 13, background export of the video editor
 
-Task: TASKS.md, milestone 13, second item ("Background export with progress and cancel, never overwriting the
+Task: the task list, milestone 13, second item ("Background export with progress and cancel, never overwriting the
 original, no partial file on failure; the ffmpeg build's notices"). Spec: PRODUCT_SPEC.md, section "Video editor"
 ("The editor never overwrites the original ... a failed export leaves no partial file"), and exit test 13 ("a
 cancelled export leaves no partial file").
 
 Read first: `docs/plans/m13-video-edit.md` (section 2.7, the plan interface), `docs/notes/video-editor.md` (the
-section "What the export task must do"), `docs/notes/m13-wording.md`, and the two newest HANDOFF.md entries.
+section "What the export task must do"), `docs/notes/m13-wording.md`, and the two newest work log entries.
 
 Build folder: `build-m13-edit`. Fixtures: folders under `%TEMP%` only. State: `CONQUEROR_STATE_DIR` set to a folder
 under `%TEMP%` for each live run. Close each test window by its process id only.
@@ -71,7 +71,7 @@ Files that change: `src/vedit/vedit.h`, `src/vedit/export.c` (new contents), `sr
 `src/plat/win/fileop.c`, `src/ops.c`, `src/ops.h`, `tests/test_ops.c`, `src/ui_vedit.c`, `src/ui_vedit.h`,
 `src/app.h`, `src/main.c`, `src/ui_transfer.c`, `src/ui_commands.c`, `src/ui_commands.h`,
 `docs/notes/commands.md`, `docs/notes/m13-wording.md`, `docs/notes/video-editor.md`, `cmake/packaging.cmake`,
-`third_party/ffmpeg/SOURCE.txt`, `THIRD_PARTIES.md`, `tools/test_installer.ps1`, `HANDOFF.md`.
+`third_party/ffmpeg/SOURCE.txt`, `THIRD_PARTIES.md`, `tools/test_installer.ps1`, the work log.
 
 ### 2.2 Platform additions (`src/plat/`)
 
@@ -361,7 +361,7 @@ openal, opencl, sdl2, vulkan, zlib. The `LICENSE.txt` of the zip has only the LG
 7. `tools/test_installer.ps1`: check `licenses\ffmpeg\NOTICES.md` and one notice file after the install.
 
 If a license file can not be read, write "not confirmed" in `NOTICES.md` for that library and list it in the
-HANDOFF entry. Do not guess a license text.
+the work log entry. Do not guess a license text.
 
 ### 2.10 Wording (`docs/notes/m13-wording.md`, a new section "Export")
 
@@ -542,7 +542,7 @@ Checks:
 
 ### Step 6 (normal): the live checks, the notes and the handoff
 
-Files: `docs/notes/video-editor.md`, `HANDOFF.md`, and small corrections in the files of step 4 when a live check
+Files: `docs/notes/video-editor.md`, the work log, and small corrections in the files of step 4 when a live check
 finds a fault.
 
 Use a fixture video of 60 s under `%TEMP%`, `CONQUEROR_STATE_DIR` under `%TEMP%`, and `CONQUEROR_FRAMETIMES`.
@@ -552,7 +552,7 @@ Close each test window by its process id.
    result is next to the source. The source is not changed.
 2. During that export: scrub, split, undo in the editor, and change folders. Record the frame times: the median,
    the 95th percentile and the worst frame build, and the worst interval. The target is no frame build over
-   16 ms. Write the numbers in the HANDOFF entry.
+   16 ms. Write the numbers in the work log entry.
 3. Two exports in sequence: the second waits, then runs.
 4. Stop in the middle (`:edit stop` and the Stop button): no file and no temporary folder stay.
 5. A failed export: a target folder with a deny entry (as in step 3); and a Copy export with
@@ -564,14 +564,14 @@ Close each test window by its process id.
 7. A crash: start an export, kill the test Conqueror by its process id, start it again: the recovery toast shows,
    and no temporary file stays.
 8. Close the window during an export: the "Stop the export?" sheet shows. "Keep exporting" keeps the window.
-9. Navigation still works (AGENTS.md): an empty folder, a nested folder, an invalid path, Back and Up.
+9. Navigation still works (the project rules): an empty folder, a nested folder, an invalid path, Back and Up.
 10. Take a Bare capture of the panel and the strip (Liquid dark, Normal light) and a short recording with real
     interactions (export, progress, stop). Keep them under `%TEMP%`.
 11. `docs/notes/video-editor.md`: replace "What the export task must do" with a section "The export" (the queue,
     the sequence, the journal and recovery, Replace and Undo, the check, the limits).
-12. Add the HANDOFF entry at the top (Changed, Checked, Open). Correct the text of the `:edit` entry in the new
+12. Add the work log entry at the top (Changed, Checked, Open). Correct the text of the `:edit` entry in the new
     entry: the bundled build has no libx264, and `build_encode` uses `libopenh264`, then `h264_mf`, then `mpeg4`.
-    It never chooses a hardware encoder. Do not set the task to done in TASKS.md.
+    It never chooses a hardware encoder. Do not set the task to done in the task list.
 
 Checks: all prose is in ASD-STE100 Simplified Technical English; `git status` shows changes only in the files of
 this plan.

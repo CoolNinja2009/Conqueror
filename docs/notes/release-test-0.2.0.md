@@ -3,7 +3,7 @@
 This version is now **1.0.0** (`docs/notes/release-0.2.0.md`). Read 1.0.0 for each 0.2.0 below.
 
 This is the full test before the first public release. Run it on the **main PC** (the PC with the Linux VM `Arch` and the spare 2 TB drive).
-Do not run it on the second PC (user folder `MKS`): it has no spare disk, and TASKS.md forbids disk tests there.
+Do not run it on the second PC (user folder `MKS`): it has no spare disk, and the task list forbids disk tests there.
 
 A Claude Code session can run most of this file. Give it this text:
 
@@ -646,7 +646,7 @@ Use a PC or account without Conqueror. `tools\test_installer.ps1` refuses to run
 | S0 | Lost or wrong user data, a write to the wrong disk, a false "complete", a security hole | Stop all tests. No release before it is corrected |
 | S1 | A crash, a hang, no start, or a usual task that is not possible | No release before it is corrected |
 | S2 | A feature fails, and there is another way | Correct it, or hide the feature in 0.2.0, or write it in the release notes |
-| S3 | Looks, words, small delays | Put it in TASKS.md for 0.2.1 |
+| S3 | Looks, words, small delays | Put it in the task list for 0.2.1 |
 
 ### Procedure for each fault
 
@@ -656,7 +656,7 @@ Use a PC or account without Conqueror. `tools\test_installer.ps1` refuses to run
 4. Write a test that fails because of the fault. Then correct the code. Then the test passes.
 5. Run the full `ctest`, the test that failed, and all tests of the same group.
 6. Look for the same mistake in other files.
-7. Make one commit for one fault, and add it to HANDOFF.md.
+7. Make one commit for one fault, and add it to the work log.
 
 Three more rules:
 
@@ -707,4 +707,4 @@ One "no" in G1 stops the release. One "no" in G2 keeps the disk writes off, and 
 2. Restore the snapshot of the VM, or keep it.
 3. Turn on sleep and Windows Update again.
 4. Start the real Conqueror and look at the pins, tabs and settings. If they are not correct, use the copy from 1.2.
-5. Put the results without serial numbers and personal names in HANDOFF.md.
+5. Put the results without serial numbers and personal names in the work log.

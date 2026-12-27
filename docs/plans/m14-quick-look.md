@@ -1,6 +1,6 @@
 # Milestone 14: Quick look, EXIF and ID3 editing, batch image convert
 
-This plan is for the TASKS.md item "Quick look (Space) with preview handlers, images, PDF, fonts, audio and
+This plan is for the task list item "Quick look (Space) with preview handlers, images, PDF, fonts, audio and
 archives; EXIF/ID3 editing; batch image convert and resize."
 
 ## 1. Decisions

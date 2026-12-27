@@ -1,6 +1,6 @@
 # Plan: Milestone 5, folder sizes
 
-Task: TASKS.md, Milestone 5, "Folder sizes". Specification: PRODUCT_SPEC.md, "Folder sizes at a glance".
+Task: the task list, Milestone 5, "Folder sizes". Specification: PRODUCT_SPEC.md, "Folder sizes at a glance".
 Wording: `docs/notes/m5-wording.md`, section "Folder sizes at a glance". Use the strings exactly as written there.
 Manual test: `docs/notes/m5-manual-test.md`, step 10.
 
@@ -289,22 +289,22 @@ Checks:
    selected row stays at the same position on the screen.
 6. Setting Off: a new folder has an empty cell and the correct tooltip; cached totals stay. Setting On again:
    visible folders start.
-7. Navigation checks from AGENTS.md: an empty folder, a nested folder, an invalid path, Back and Up. Start the
+7. Navigation checks from the project rules: an empty folder, a nested folder, an invalid path, Back and Up. Start the
    application again: cached totals show in the first frame of the listing.
 8. Move a folder between two visible folders with Conqueror (cut and paste): the two parents show new totals.
 
 ### Step 3 (normal): measurement, acceptance and records
 
 Files: `README.md` (a short "Folder sizes" part: what is counted, on-demand places, the setting, the limits of
-section 2.8), `HANDOFF.md` (append one entry at the top position that the file uses; do not change other
-entries), `TASKS.md` (mark this one task `[x]`; no other line).
+section 2.8), the work log (append one entry at the top position that the file uses; do not change other
+entries), the task list (mark this one task `[x]`; no other line).
 
 Work and checks:
 
 1. Measure live frame times (not a fixed-clock recording) in a folder with 200 subfolders while totals arrive,
    and with idle totals: no redraw when nothing changes (the queue is empty and no tooltip shows).
 2. Measure the first-row time of a large fixture (`tools/make_fixture.ps1`, `bench_fs` and `fs_timing`) with
-   cold totals, automatic On and Off. The difference must be in the noise; record the numbers in HANDOFF.md.
+   cold totals, automatic On and Off. The difference must be in the noise; record the numbers in the work log.
 3. Do step 10 of `docs/notes/m5-manual-test.md` in the two appearances, without the network and removable part.
 4. Acceptance list of the specification: empty folder, junction cycle, hard links, denied children, a rename
    across parents, a drive removed during calculation (the `subst` test). Record each result.

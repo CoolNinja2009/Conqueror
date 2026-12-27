@@ -50,7 +50,7 @@ The gaps and their reasons are in "Gaps". The points for the owner are in "For t
 ## State
 
 - Last finished step: phase 10. The plan is done. After it, the branch took two other branches (see "After phase 10").
-- Next step: the merge (see TASKS.md, milestone 21), then a test on a real computer.
+- Next step: the merge (see the task list, milestone 21), then a test on a real computer.
 
 ## Work folders
 
@@ -411,7 +411,7 @@ The branch took the commits of `ui-redesign-liquid` (also in Bare) and of `insta
   96 copies pass.
 - Corrected in a Rust test (`pair_and_send`): it looked for a record before the receiver removed it.
 - Linux `ctest`: 68 of 68, and 66 of 66 with ASan and UBSan. Windows: 67 of 67, and the build has no warning.
-- Not taken: the text "What you are" and `docs/notes/features.md` and `testing.md`, which are only in `master`, and the rows for `CLAUDE.md`
+- Not taken: the text "What you are" and `docs/notes/features.md` and `testing.md`, which are only in `master`, and the rows for the code map
   of the two branches.
 - All 11 packages are new, with `ConquerorInstant` and `fuse3` as a recommended package. They passed on the 15 systems (Gentoo and arm64
   only with `--version`). The first build for Alpine failed, because musl has no lock that prefers the writer. The code now asks for it

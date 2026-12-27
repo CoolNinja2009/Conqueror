@@ -1,14 +1,14 @@
 # Plan: milestone 4, the visualiser of Conqueror Player for audio-only files
 
-Task: TASKS.md, milestone 4 (Media), "Conqueror Player: audio-only files show a visualiser, in step with mpv"
-(owner request, 2026-12-17). PRODUCT_SPEC.md has no section for this item. The task text in TASKS.md and the
+Task: the task list, milestone 4 (Media), "Conqueror Player: audio-only files show a visualiser, in step with mpv"
+(owner request, 2026-12-17). PRODUCT_SPEC.md has no section for this item. The task text in the task list and the
 owner decisions of this run are the specification.
 
 Read first: `src/play/play.c` (the three windows, `pump`, `read_clock`), `src/play/ui.c` (`ui_frame`),
 `src/play/opts.c` (the panel and `player.conf`), `src/plat/plat_player_window.h`, `src/plat/plat_proc.h`,
 `..\Bare\examples\ascii.c` (`fft`, `analyse`, `draw_sound`, `row_text`), `..\Bare\include\bare.h` (the sections
 "Canvas", `bare_pass`, `bare_draw`), `..\Bare\cmake\BareShaders.cmake`, `..\Bare\examples\draw` and
-`..\Bare\examples\compute`, and the HANDOFF.md entry "2026-12-08, claude, Conqueror Player: anti-aliased controls
+`..\Bare\examples\compute`, and the work log entry "2026-12-08, Conqueror Player: anti-aliased controls
 over the video".
 
 Build folder: `build-m4-audiovis`. Fixtures: folders under `%TEMP%` only. State: set `CONQUEROR_STATE_DIR` to a
@@ -73,7 +73,7 @@ Do not edit the files of the other workflows: `src/vedit/`, `src/ui_vedit*.c`, `
    ports of MIT projects): the camera is ten lines of our own, and the cover colour is our own histogram. If a
    coder copies or closely ports code after all, section 6 applies.
 10. **No logo, no name.** The UI says "Particles" and "ASCII spectrum". The centre shows the cover art or a plain
-    disc. The letters "NCS" are only in the design note and in TASKS.md.
+    disc. The letters "NCS" are only in the design note and in the task list.
 11. **Safety for eyes.** A beat changes the particle speed, the disc size and the camera position. It does not
     flash the whole picture: the bloom strength changes by 15% at most. When the Windows setting for animations
     is off (`plat_playwin_animations()`), there is no camera shake and no idle animation.
@@ -101,7 +101,7 @@ Do not edit the files of the other workflows: `src/vedit/`, `src/ui_vedit*.c`, `
 
 Small exact edits in files that are there: `src/play/play.c`, `src/play/ui.c`, `src/play/ui.h`,
 `src/play/opts.c`, `src/play/opts.h`, `src/plat/plat_player_window.h`, `src/plat/win/player_window.c`,
-`CMakeLists.txt`, `THIRD_PARTIES.md`, `README.md`, `TASKS.md`, `HANDOFF.md`. The two window functions go in
+`CMakeLists.txt`, `THIRD_PARTIES.md`, `README.md`, the task list, the work log. The two window functions go in
 `player_window.c`, because the three window handles are private there. This file belongs to the player, not to
 another workflow. Read it again just before the edit.
 
@@ -432,7 +432,7 @@ were studied"), `THIRD_PARTIES.md` (only if section 6 applies).
 1. Study three or more open-source projects for the technique. Record them in the design note.
 2. Write the renderer and the shaders (2.6). Tune the constants with `vis_demo` captures.
 3. A Bare change is allowed only if `bare_draw` or `bare_pass` cannot do a part of 2.6. Then make the smallest
-   change in `..\Bare`, do not change its examples, and record it in HANDOFF.md.
+   change in `..\Bare`, do not change its examples, and record it in the work log.
 
 Checks:
 - Build and ctest as in step 1 (the committed `vis_shaders.h` is the one that this build made).
@@ -448,7 +448,7 @@ Checks:
 ### Step 4 (normal): the measurements, the recording, the documents
 
 Files: `docs/notes/player-visualiser.md` (the section "Measurements"), `README.md` (one sentence in the player
-section), `THIRD_PARTIES.md` (one sentence: the player also runs the bundled ffmpeg), `TASKS.md`, `HANDOFF.md`.
+section), `THIRD_PARTIES.md` (one sentence: the player also runs the bundled ffmpeg), the task list, the work log.
 
 1. Record the real player (the screen area of its window, 30 s for each style) during real interactions: play,
    pause, seek, speed, track change, playlist next, a style change in the tab. Look at the recording. Keep the
@@ -461,7 +461,7 @@ section), `THIRD_PARTIES.md` (one sentence: the player also runs the bundled ffm
 3. Play a made-up file of 3 hours (`ffmpeg -f lavfi` sine and noise to Opus or MP3) for 3 minutes with seeks to
    2 h 50 min and back: the working set of the player stays in a band of 10 MB, and each seek gives a full
    window in 0.5 s or less.
-4. Mark the TASKS.md item `[x]` with one line of result. Add the HANDOFF.md entry: changed, checked, open (the
+4. Mark the task list item `[x]` with one line of result. Add the work log entry: changed, checked, open (the
    limits of decision 3 and decision 6, and the owner items below). Read each of the two files again just before
    each small edit.
 
@@ -495,7 +495,7 @@ folders.
 - **Glyphs.** The sets Blocks and Dots need a monospace font with these glyphs (2.5).
 - **Sync.** MP3 files without a seek table and files with wrong time stamps can be more than 50 ms off after a
   seek in ffmpeg and in mpv in different ways. The test uses clean files. The design note records the limit.
-- **Other sessions.** `HANDOFF.md`, `TASKS.md`, `README.md`, `THIRD_PARTIES.md` and `CMakeLists.txt` change
+- **Other sessions.** The work log, the task list, `README.md`, `THIRD_PARTIES.md` and `CMakeLists.txt` change
   under other tasks. Make one small exact edit in each, and read the file again just before the edit. If the
   build fails in a file of another task, wait one minute and build again (5 times at most), then report it.
 
@@ -510,5 +510,5 @@ folders.
 
 Only code under MIT, BSD, zlib, Apache-2.0 or GPL-3.0. Record the URL, the commit and the license at the top of
 the file and in `THIRD_PARTIES.md`, and add the notice to the installer when the license asks for it
-(another task has changes in `cmake/packaging.cmake` in this work tree: record the need in HANDOFF.md and do not
+(another task has changes in `cmake/packaging.cmake` in this work tree: record the need in the work log and do not
 edit that file). The port of `..\Bare\examples\ascii.c` is the owner's own code and needs no record.

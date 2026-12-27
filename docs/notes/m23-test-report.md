@@ -106,7 +106,7 @@ Two checks of `test_games` were not correct for Linux and failed there. They are
 | The saved column state of an older version | Unit test | Pass |
 
 **Orientation.** With the current Bare, thumbnails, the preview pane and Quick look show a photo upright
-(orientation 3, 6 and 8). The open item in `TASKS.md` is closed.
+(orientation 3, 6 and 8). The open item in the task list is closed.
 
 ## 7. Student or office: text search (`m23-document-search.md`)
 

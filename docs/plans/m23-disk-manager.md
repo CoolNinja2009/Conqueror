@@ -218,11 +218,11 @@ Test on disk images only.
 | `tools/test_disks.ps1`, `tools/linux/test_disks.sh` | Real engines on virtual disks: VHDX files, and loop devices in the VM |
 
 Small changes: `ui_commands.h` and `ui_commands.c` (group `disks`), `ui_tools.c` and `main.c` (the hooks, as for `ui_games_*`), `ui_context.c`,
-`elevate.c`, both `admin_helper.c` files, `packaging.cmake`, `THIRD_PARTIES.md` and the code map in `CLAUDE.md`.
+`elevate.c`, both `admin_helper.c` files, `packaging.cmake`, `THIRD_PARTIES.md` and the code map.
 
 ## 9. Steps
 
-Each step ends with a build, its tests, a commit and an entry in HANDOFF.md. Do not start a step before the tests of the step before it pass.
+Each step ends with a build, its tests, a commit and an entry in the work log. Do not start a step before the tests of the step before it pass.
 
 | Step | Work | Complete when |
 |---|---|---|
@@ -277,7 +277,7 @@ Examine these points in the step that needs them.
   the setup, because the helper did not know a blank disk. That is corrected. The third run proved setup, format, names and letters, and
   the exchange of a disk between the plan and the job. The fifth run proved all other operations on virtual disks, with stops, a killed
   engine and a disk that goes away in the middle of a move. Only a format without a drive letter failed (patch 0020, proved by the sixth run). A full NTFS format is not possible on a disk that takes its space when it needs it (a rule of Windows, found by the seventh run). A real disk must give the proof of a full NTFS format. The first run on a real disk (a USB stick) found faults
-  that virtual disks do not show. HANDOFF.md has the list. The fifth run on that stick proved the corrections (119 checks, 0 failed). A real hard
+  that virtual disks do not show. The work log has the list. The fifth run on that stick proved the corrections (119 checks, 0 failed). A real hard
   disk, a clone from a removable disk, a pulled cable and a power loss are not tested.
 - **Programs that watch a volume.** Everything (the search program) keeps a read-only handle to each NTFS volume, for all time. Then
   `FSCTL_LOCK_VOLUME` fails, and with it each job on that volume. `format.com /x` and Disk Management dismount such a volume by force.

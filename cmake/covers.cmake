@@ -1,4 +1,4 @@
-# Cover art from the internet for songs with no cover (src/covers.c, docs/superpowers/specs/2026-12-18-cover-art-design.md),
+# Cover art from the internet for songs with no cover (src/covers.c),
 # included from CMakeLists.txt after cmake/vis.cmake.
 #
 # conq_covers: the JSON reader, the rules, the sources and the cache. No Bare code and no Windows headers; the HTTPS

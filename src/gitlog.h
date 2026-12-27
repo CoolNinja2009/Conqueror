@@ -4,8 +4,7 @@
  * This file is pure: no Bare, no Windows headers. It has the parsers for the output of git, the author colours,
  * the time scale and the date labels, the lens (the Dock effect), the hit test and the motion of the axis.
  * tests/test_gitlog.c checks all of it without a window. The behaviour comes from the Axis class of
- * docs/superpowers/specs/2026-12-19-git-timeline-mockup.html. When the mockup and the design differ, the design
- * is correct. */
+ * the first mockup of the strip. */
 #ifndef CONQUEROR_GITLOG_H
 #define CONQUEROR_GITLOG_H
 
@@ -197,7 +196,7 @@ void tl_axis_drag(TlAxis *a, float dx, float dt_ms, float width);
  * that the caller asks for the next frame. With reduced, k and the view change at once and there is no inertia. */
 bool tl_axis_step(TlAxis *a, double now, float dt, bool reduced, double tmin, double tmax);
 
-/* ---- The large view: one commit (docs/superpowers/specs/2026-12-19-git-timeline-design.md) ---- */
+/* ---- The large view: one commit ---- */
 
 /* The details of one commit, from git show -s --format=%H%x00%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%P%x00%B.
  * The strings point into buf. The message has no line breaks at its end. */

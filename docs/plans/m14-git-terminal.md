@@ -1,6 +1,6 @@
 # Milestone 14: Git status, the terminal pane and file hashes
 
-This plan is for the TASKS.md item "Git status column and branch in the address bar; the ConPTY terminal
+This plan is for the task list item "Git status column and branch in the address bar; the ConPTY terminal
 pane; hashes in Properties."
 
 ## 1. Decisions

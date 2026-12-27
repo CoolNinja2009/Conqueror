@@ -832,7 +832,7 @@ conqueror_disks_fake(test_disks_job tests/disks_fake.c)
 set_tests_properties(disks_job PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
 set_tests_properties(disks_read PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
 
-# The platform rule (AGENTS.md): only src/plat/ may include Windows headers. Every build checks it, and so does ctest.
+# The platform rule (docs/notes/platform-layer.md): only src/plat/ may include Windows headers. Every build checks it, and so does ctest.
 # Calls to Windows functions without their headers already fail the build (/we4013).
 add_custom_target(check_plat ALL
     COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/src -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_plat.cmake

@@ -1,14 +1,14 @@
 # Plan: Milestone 11, rules engine
 
-Task: TASKS.md, Milestone 11, "Rules engine: libyaml rules, triggers (folder, schedule, hotkey, context menu,
+Task: the task list, Milestone 11, "Rules engine: libyaml rules, triggers (folder, schedule, hotkey, context menu,
 download finished, received transfer, peer online), conditions, actions as registry commands, dry run, journal and
 run log, pause." Specification: PRODUCT_SPEC.md, "Automation" and "Bare commands in the address bar".
 Examples: `docs/notes/automation-examples.md` (the main session writes it at the same time; use it for tests when it
 exists, and do not write it). The follow-up task "Lua 5.4 scripts" comes after this task.
 
 Build folder: `build-m11-rules` only. Another workflow (m10-code-editor, `build-m10-editor`) changes
-`CMakeLists.txt`, `THIRD_PARTIES.md`, `cmake/packaging.cmake`, `src/ui_commands.c`, `src/db.c` (maybe), `HANDOFF.md`
-and `TASKS.md` at the same time. In these files, read the file again just before each edit and make small, exact
+`CMakeLists.txt`, `THIRD_PARTIES.md`, `cmake/packaging.cmake`, `src/ui_commands.c`, `src/db.c` (maybe), the work log
+and the task list at the same time. In these files, read the file again just before each edit and make small, exact
 edits. Do not revert or reformat lines that this task did not write.
 
 ## 1. What exists now
@@ -463,7 +463,7 @@ Checks: build; `ctest` all green. In the app, with `CONQUEROR_STATE_DIR` and `CO
 ### Step 5 (normal): the sheets, the item menu, the hotkeys, the documents
 
 Files: `src/ui_rules.c`, `src/ui_context.c`, `src/main.c`, `README.md`, `docs/notes/commands.md`,
-`docs/notes/rules.md` (new: the rule format for users, from 2.4, with the limits), `HANDOFF.md`, `TASKS.md`.
+`docs/notes/rules.md` (new: the rule format for users, from 2.4, with the limits), the work log, the task list.
 
 1. The Rules sheet, the run log, the dry run sheet and the review sheet of 2.12, in Liquid and Normal, dark and
    light, with `.a11y` names.
@@ -471,7 +471,7 @@ Files: `src/ui_rules.c`, `src/ui_context.c`, `src/main.c`, `README.md`, `docs/no
 3. Hotkey rules: register through `plat_hotkey_add` when a rule is on and reviewed; remove them on pause, on
    reload and at shutdown.
 4. Documents: `docs/notes/rules.md`, a short "Automation" section in README.md, `docs/notes/commands.md`.
-   HANDOFF.md entry (STE). TASKS.md: mark the rules engine task `[x]` (read the file again just before the edit).
+   The work log entry (STE). The task list: mark the rules engine task `[x]` (read the file again just before the edit).
 
 Checks: build; `ctest` all green. Bare captures of each sheet in Liquid dark and Normal light, and a short
 recording with real interactions: open `:rules show`, pause and resume a rule, open the run log, review a file

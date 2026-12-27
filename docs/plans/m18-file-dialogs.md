@@ -1,6 +1,6 @@
 # Milestone 18: Conqueror as the Open and Save dialog (design)
 
-Owner request, 2026-12-19. Spec section: "Open and Save dialogs of other apps". Tasks: TASKS.md, milestone 18.
+Owner request, 2026-12-19. Spec section: "Open and Save dialogs of other apps". Tasks: the task list, milestone 18.
 This milestone comes last, after the macOS port (milestone 17), so that one design covers Windows and macOS.
 
 ## 1. Intent
@@ -331,9 +331,9 @@ a separate system process, and the system blocks code in other apps. So the macO
 - Keyboard-only use, Narrator, high contrast and reduced motion work in the picker.
 - On macOS, the panel moves the system panel of a sandboxed app and of an app that is not sandboxed.
 
-## 12. Decisions after the builder check (claude, 2026-12-19)
+## 12. Decisions after the builder check (2026-12-19)
 
-These are claude's decisions. The owner can change them.
+The owner can change these decisions.
 
 1. **Event order.** The spike records the events of the real dialog for each test app (with the trace of the
    pass-through DLL). These traces are the reference. The picker gives the same events in the same order for the

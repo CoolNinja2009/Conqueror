@@ -1,6 +1,6 @@
 # Milestone 14: locked files, Previous Versions, the Recycle Bin view, elevation, cloud states
 
-This plan is for the TASKS.md item "Locked-file processes through the Restart Manager, Previous Versions, the
+This plan is for the task list item "Locked-file processes through the Restart Manager, Previous Versions, the
 Recycle Bin view, per-operation elevation, cloud file states." The product rule is in PRODUCT_SPEC.md, "Safety and
 recovery".
 

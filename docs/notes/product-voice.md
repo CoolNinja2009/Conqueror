@@ -4,7 +4,7 @@ These rules apply to all text that a user reads: the app, the player, the instal
 The wording note of an area (`docs/notes/*-wording.md`) decides the words of that area. This note decides how all
 areas write. When a wording note and this note disagree, this note is correct, and the wording note must change.
 
-This note itself follows the writing rules of CLAUDE.md. The app text follows the rules below. The two sets are
+This note itself follows the rules of Simplified Technical English (ASD-STE100). The app text follows the rules below. The two sets are
 different in three places: app text uses contractions, app text uses American spelling, and a toast can be a
 fragment ("Cleanup history cleared.").
 

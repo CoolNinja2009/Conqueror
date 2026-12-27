@@ -317,7 +317,7 @@ Owner request, 2026-12-24: a click on the transfer progress at the bottom right 
   - Done, 2026-12-24: a different program took the space of the stick during the copy. 6 of 24 files were complete, no partial file was there,
     and the report said "Photos\IMG_0006.jpg: there isn't enough space, and 17 more".
   - Open: the removal of a stick during a copy. It needs a person at the PC.
-- [x] Put the results in section 1. Update the code map in CLAUDE.md, `docs/notes/features.md`, `docs/notes/testing.md`, TASKS.md and HANDOFF.md.
+- [x] Put the results in section 1. Update the code map, `docs/notes/features.md`, `docs/notes/testing.md`, the task list and the work log.
 - [x] Commit: "Copy: measurements and documents of the fast engine".
 
 ## 6. Later, not in this milestone

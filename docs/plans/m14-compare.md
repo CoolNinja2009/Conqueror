@@ -1,6 +1,6 @@
 # Milestone 14: folder compare and sync, duplicates, disk map
 
-This plan is for the TASKS.md item "Folder compare and sync with a preview, through the transfer engine and undo;
+This plan is for the task list item "Folder compare and sync with a preview, through the transfer engine and undo;
 the duplicate finder; the disk space map on the folder-size scanner."
 
 ## 1. Decisions

@@ -1,6 +1,6 @@
 # Plan: milestone 12, the download manager
 
-Tasks: TASKS.md, milestone 12 ("`:download` with aria2 and yt-dlp as child processes, page scanning for other
+Tasks: the task list, milestone 12 ("`:download` with aria2 and yt-dlp as child processes, page scanning for other
 links, Mark-of-the-Web, automation and peer hooks" and "The download window"). Spec: PRODUCT_SPEC.md, section
 "Download manager", and exit test 12 ("HTTP, torrent, magnet and video-site downloads complete, resume after a
 restart and carry Mark-of-the-Web").

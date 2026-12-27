@@ -1,7 +1,7 @@
 # Conqueror as the default file manager: research
 
-Task: milestone 14, "Default file manager research note" (a gemini task; claude wrote it on 2026-12-18 because
-gemini is offline). This note tells which registry keys send folder opens to another app, what must stay with
+Task: milestone 14, "Default file manager research note" (2026-12-18).
+This note tells which registry keys send folder opens to another app, what must stay with
 Explorer, and what other file managers do. "Not confirmed" marks a statement that no source or test confirmed.
 
 ## 1. The shell classes

@@ -355,7 +355,7 @@ owner's primary account must not be used as the second account.
        administrator/UAC prompt; setup completes over the same folder; Settings > Apps > Conqueror shows the
        current setup's version (not 0.2.0); only one Start menu shortcut exists; the user file is still there with
        the same text; old-0.2.0-only files such as `vlc\` are gone (this fails until the installer follow-up in
-       TASKS.md removes dropped files; record it as known); launching the app and opening an archive works.
+       the task list removes dropped files; record it as known); launching the app and opening an archive works.
     4. Uninstall the upgraded Conqueror from Settings > Apps > Installed apps; wait for it to finish.
        **Expected:** `Conqueror.exe`, `ConquerorPlayer.exe`, `rg.exe`, `licenses\ripgrep\`, installed notices and
        the uninstaller are gone; old-0.2.0-only files are gone; the HKCU Uninstall and app keys and Start menu

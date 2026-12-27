@@ -1,5 +1,5 @@
 /* ui_gitdiff.h: the files column and the diff pane of the large view of the Git timeline, and the details of the
- * selected commit (see docs/superpowers/specs/2026-12-19-git-timeline-design.md, "The large view").
+ * selected commit.
  *
  * The data comes from git queries on the log thread (git_query in git.c). The last 32 commits keep their details
  * and their files in a cache, so that Older and Newer are fast. */

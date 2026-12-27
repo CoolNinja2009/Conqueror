@@ -1,6 +1,6 @@
 # Plan: Milestone 10, code editor
 
-Task: TASKS.md, Milestone 10, "Bare text editor in the preview pane and `:coder`".
+Task: the task list, Milestone 10, "Bare text editor in the preview pane and `:coder`".
 Specification: PRODUCT_SPEC.md, "Code editor", and the `:coder [file]` row of "Bare commands in the address bar".
 Follow-up task (not this plan): "Safe saving". Section 2.10 gives the seams that this plan leaves for it.
 Fixtures: `tools/make_text_fixture.ps1` (the main session writes it; do not change it).
@@ -458,7 +458,7 @@ Checks:
   option does not change the text layout width by more than its width; `bare_editor_open` opens each bar.
 - Build Conqueror in `build-m10-editor`. The present Conqueror tests pass.
 - The close guard has no headless test if `bare.c` has no test harness. Then check it in step 4 and say so in
-  HANDOFF.md.
+  the work log.
 
 ### Step 2. Third parties: tree-sitter, grammars, PCRE2, notices (hard: build and installer)
 
@@ -483,7 +483,7 @@ Checks:
 - `cmake --install build-m10-editor --config Release --prefix %TEMP%\conq-m10-install`: the `licenses` folder has
   one file for tree-sitter, one for each grammar and one for PCRE2. No header, library or CMake file of a third
   party is in the tree. Delete the folder afterwards.
-- Record the size of `Conqueror.exe` before and after in HANDOFF.md.
+- Record the size of `Conqueror.exe` before and after in the work log.
 - Other sessions change `CMakeLists.txt`, `THIRD_PARTIES.md` and `cmake/packaging.cmake`. Read each again
   immediately before the edit, and do not move their lines.
 
@@ -562,7 +562,7 @@ Checks:
 - Unsaved changes survive: the focus leaves the preview, a document tab closes with Cancel, the window close
   with Cancel. "Don't save" leaves the file on disk as it was.
 - With the focus in an editor, Delete, F2 and Ctrl+Z do not act on files. Check with a file selected.
-- The folder checks of AGENTS.md still pass with the preview pane open: an empty folder, a nested folder, a path
+- The folder checks of the project rules still pass with the preview pane open: an empty folder, a nested folder, a path
   that is not valid, Back and Up.
 - Write a `CONQUEROR_FRAMETIMES` log while you type in a 2 MB C file and while you scroll it. Report the median
   and the worst frame. Do not claim a target that the log does not show.
@@ -571,15 +571,15 @@ Checks:
 
 Files: `src/ui_coder_find.c`, `src/ui_hex.c` (new), `src/ui_coder.c`, `src/app.h` (declarations only),
 `src/ui_commands.c` (the cases of `UC_CODER_FOLDER`, `UC_CODER_SYMBOL`, `UC_CODER_HEX`), `CMakeLists.txt`
-(sources), `docs/notes/code-editor.md` (new), `docs/notes/commands.md`, `README.md`, `HANDOFF.md`, `TASKS.md`.
+(sources), `docs/notes/code-editor.md` (new), `docs/notes/commands.md`, `README.md`, the work log, the task list.
 
 1. Write the folder search panel, the review sheet and the result sheet (section 2.7, section 2.5).
 2. Write the symbol picker and the hex view.
 3. Write `docs/notes/code-editor.md`: the limits, the read-only rules, the save sequence, the limits of regular
    expressions, and the list of section 5. Add the `coder` commands to `docs/notes/commands.md` if it lists
    commands. Update the milestone text and the dependency text in `README.md`.
-4. Add the HANDOFF.md entry (Changed, Checked, Open) at the top position that the file uses. Set the task to
-   `[x]` in TASKS.md. Read both files again immediately before the edit.
+4. Add the work log entry (Changed, Checked, Open) at the top position that the file uses. Set the task to
+   `[x]` in the task list. Read both files again immediately before the edit.
 
 Checks:
 
@@ -636,7 +636,7 @@ Performance:
 Concurrent sessions:
 
 - `CMakeLists.txt`, `THIRD_PARTIES.md`, `cmake/packaging.cmake`, `src/ui_commands.c`, `src/ui_commands.h`,
-  `src/app.h`, `src/main.c`, `src/plat/plat_file.h`, `src/plat/win/file.c`, `HANDOFF.md` and `TASKS.md` change in
+  `src/app.h`, `src/main.c`, `src/plat/plat_file.h`, `src/plat/win/file.c`, the work log and the task list change in
   other sessions (on 2026-12-17 the work tree had changes in the two `plat` files). Make one small edit at a time.
 - Before you add `plat_replace_file`, search `src/plat/` for a function that already calls `ReplaceFileW`. If
   another session added one, use it and do not add a second one.

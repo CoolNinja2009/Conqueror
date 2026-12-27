@@ -316,7 +316,7 @@ Limits of these results:
 - Image parts (1,042 in Read results) have no token estimate. They are in "Other input".
 - The error flag was set on 421 results. No input was sent again unchanged after an error (`retry_loop` is 0).
 - 276 large Read results (12% of the reads) hold 57% of the Read tokens.
-- This repository has a code map in `CLAUDE.md`, and rtk was active. There is no arm without them.
+- This repository has a code map, and rtk was active. There is no arm without them.
 
 ### 7.2 What the results change
 
@@ -491,7 +491,7 @@ cannot show the loss of quality, and the report says so.
 2. **Eviction saves money.** Each change of the prompt prefix makes a new cache write at 1.25x or 2x. A
    carried token costs 0.025x to 0.1x in each call. Eviction of an item pays only when its remaining
    carry is larger than the write of all content after it. Section 7 measures both sides.
-3. **AI summaries.** This repository has a hand-made summary already (the code map in `CLAUDE.md`).
+3. **AI summaries.** This repository has a hand-made summary already (the code map).
    Detector `cross_session_read` shows whether sessions read the same files again in spite of it.
 4. **A learned controller.** TokenEconomizer covers this area. It comes last, and only if simple rules leave a gap.
 5. **Token count as the target.** The reports give cost classes next to each token count.

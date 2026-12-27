@@ -1,15 +1,15 @@
 # Plan: Milestone 11, Lua scripts and the rules engine leftovers
 
-Task: TASKS.md, Milestone 11, "Lua 5.4 scripts on the registry with a time limit; rules from downloads, archives or
+Task: the task list, Milestone 11, "Lua 5.4 scripts on the registry with a time limit; rules from downloads, archives or
 peers stay disabled until reviewed." Specification: PRODUCT_SPEC.md, "Automation". The rules engine is done
 (`docs/plans/m11-rules-engine.md`, `docs/notes/rules.md`). This task also does five leftovers of the review of the
-rules engine (section 2.9), and the live checks that the review fixes did not get (HANDOFF.md, 2026-12-17, "Rules
+rules engine (section 2.9), and the live checks that the review fixes did not get (the work log, 2026-12-17, "Rules
 engine review fixes").
 
 Build folder: `build-m11-lua` only. Configure it one time with
 `cmake -S . -B build-m11-lua -G "Visual Studio 17 2022" -A x64` when it does not exist. The m10 editor workflow
 (`build-m10-editor`), and after it m10-safe-saving, change `CMakeLists.txt`, `THIRD_PARTIES.md`,
-`cmake/packaging.cmake`, `src/ui_commands.c`, `src/ui_cmdline.c`, `HANDOFF.md` and `TASKS.md` at the same time.
+`cmake/packaging.cmake`, `src/ui_commands.c`, `src/ui_cmdline.c`, the work log and the task list at the same time.
 In these files, read the file again just before each edit, and make small, exact edits. Do not revert or reformat
 lines that this task did not write. Do not commit.
 
@@ -422,7 +422,7 @@ Scripts group, and the review sheet with a `.lua` file, in Liquid dark and Norma
 
 ### Step 6 (normal): documents and live checks
 
-Files: `docs/notes/rules.md`, `README.md` (the Automation section), `HANDOFF.md`, `TASKS.md`.
+Files: `docs/notes/rules.md`, `README.md` (the Automation section), the work log, the task list.
 
 1. `docs/notes/rules.md`: a "Lua scripts" section: where scripts are, the `conqueror` API, the limits, the
    sandbox, review and version, the dry run of a script; the new run log texts; remove "until the Lua task is
@@ -452,7 +452,7 @@ Files: `docs/notes/rules.md`, `README.md` (the Automation section), `HANDOFF.md`
      Mark of the Web needs review.
    - Navigation: an empty folder, a nested folder, an invalid path, Back and Up.
    - A short recording with real interactions of the script review, the dry run and the run log.
-3. HANDOFF.md entry (STE): what changed, what was checked, what is open. TASKS.md: mark the Lua task `[x]`. Read
+3. The work log entry (STE): what changed, what was checked, what is open. The task list: mark the Lua task `[x]`. Read
    both files again just before each edit.
 
 Checks: build; `ctest` all green; the live checks above pass; the recording and the captures are not in the
@@ -496,7 +496,7 @@ repository.
 ### Work with other sessions
 
 - `CMakeLists.txt`, `THIRD_PARTIES.md`, `cmake/packaging.cmake`, `src/ui_commands.c`, `src/ui_cmdline.c`,
-  `HANDOFF.md` and `TASKS.md` change in other sessions too. Read again before each edit. When the build fails in a
+  the work log and the task list change in other sessions too. Read again before each edit. When the build fails in a
   file that this task does not touch, wait one minute and build again, five times at most, and report it.
 
 ## 5. Parts that need the owner at the machine

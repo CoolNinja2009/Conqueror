@@ -14,11 +14,11 @@ One lead session does this plan without the owner. The owner is away: nobody ans
 6. **Windows stays correct.** After each phase that changes shared code, build Windows and run its tests. Repair a new failure before the next phase.
 7. **No password.** Do not type, search or read one. No step needs `sudo` in the VM: the setup of the owner did that part.
 8. Do not push to GitHub or another public place. Do not merge into `master`. The local Git repository in the VM is permitted.
-9. The rules of CLAUDE.md and AGENTS.md apply: the map, STE, plain UI words, no assistant names in commits.
+9. The project rules apply: the map, STE, plain UI words, no assistant names in commits.
 
 ### Agents and sessions
 
-- The lead session does the work itself, one phase after the other. Sonnet is enough for most code. Use a stronger model for phases 1, 3 and 7.
+- The lead session does the work itself, one phase after the other.
 - At most two other sessions work at the same time, and only on files that no other session changes. Two pieces fit:
   **the Rust helper** (`remote/`, phase 6) and **the packages** (`packaging/linux/`, phase 9). Each has its own worktree and branch from `linux-port`.
 - Start one only when the lead has other work that can continue. A short brief is enough: the phase number, this file, and rule 1 to 9.
@@ -131,7 +131,7 @@ No Flatpak: its sandbox stops too much of a file manager.
 
 A container uses the kernel of the VM. So this checks libraries and packages, not real drivers. Write that in the result.
 
-**Phase 10. End.** Full tests on Windows and Linux. Update CLAUDE.md, README.md, TASKS.md, HANDOFF.md and `THIRD_PARTIES.md`. Copy the packages and
+**Phase 10. End.** Full tests on Windows and Linux. Update the code map, README.md, the task list, the work log and `THIRD_PARTIES.md`. Copy the packages and
 `SHA256SUMS` to `dist-linux/` in the Windows worktree (not in a commit). Stop the VM. Then write the report.
 
 ## 5. When time or usage is short

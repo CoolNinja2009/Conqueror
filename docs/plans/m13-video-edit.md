@@ -1,9 +1,9 @@
 # Plan: milestone 13, the video editor (`:edit`)
 
-Task: TASKS.md, milestone 13, first item. Spec: PRODUCT_SPEC.md, section "Video editor", the `:edit <video>` row,
+Task: the task list, milestone 13, first item. Spec: PRODUCT_SPEC.md, section "Video editor", the `:edit <video>` row,
 and exit test 13 ("lossless cuts match their source streams").
 
-This plan does not include the background export. That is the next item in TASKS.md. This task makes the
+This plan does not include the background export. That is the next item in the task list. This task makes the
 interface that the export task uses (section 2.7) and a minimal export for the checks.
 
 Build folder for this task: `build-m13-edit`. Fixtures: folders under `%TEMP%` only.
@@ -12,7 +12,7 @@ Build folder for this task: `build-m13-edit`. Fixtures: folders under `%TEMP%` o
 
 1. **Where the editor is.** The editor is a workspace in the Conqueror window, as the Editor tab of the code editor
    is. A "Video editor" tab shows in the tab strip while an edit is open. Reasons: the actions must be registry
-   commands (AGENTS.md), and the export task needs the file-operation journal. Both are in Conqueror.exe.
+   commands (the project rules), and the export task needs the file-operation journal. Both are in Conqueror.exe.
 2. **What runs ffmpeg.** `ffmpeg.exe` and `ffprobe.exe` run as child processes through `plat_launch_helper`, as
    `rg.exe` does in `src/fs.c` (`content_worker`). No new Windows code is necessary.
 3. **The core is headless.** All logic is in a new library `conq_vedit` (`src/vedit/`). It has no Bare code and no
@@ -61,10 +61,10 @@ New files:
 Files that get small, exact changes: `CMakeLists.txt` (one `include` line), `cmake/packaging.cmake`,
 `THIRD_PARTIES.md`, `tools/test_installer.ps1`, `src/app.h`, `src/main.c`, `src/ui_chrome.c`, `src/ui_panels.c`,
 `src/ui_context.c`, `src/ui_commands.c`, `src/ui_commands.h`, `src/play/mpvlib.c`, `src/play/thumbs.c`,
-`docs/notes/commands.md`, `README.md`, `HANDOFF.md`, `TASKS.md`.
+`docs/notes/commands.md`, `README.md`, the work log, the task list.
 
 The other workflow (m10) changes `CMakeLists.txt`, `src/app.h`, `src/ui_commands.c`, `src/ui_commands.h`,
-`docs/notes/commands.md`, `HANDOFF.md` and `TASKS.md` at the same time. Read each of these files again
+`docs/notes/commands.md`, the work log and the task list at the same time. Read each of these files again
 immediately before each edit. Add new lines only. Do not change or move a line of the other workflow.
 
 ### 2.2 The edit list (`edl.c`)
@@ -725,11 +725,11 @@ Checks. Use a fixture video under `%TEMP%` (make it with the command of step 2, 
   Hover over a video tile in a folder, then go back: the timeline frames come back.
 - Close the window with a changed edit: the "Close the video editor?" sheet shows. "Keep editing" keeps the window.
 - Open and close the editor 10 times: no `ffprobe.exe` process stays, and the app ends in less than 3 seconds.
-- Navigation still works (AGENTS.md): an empty folder, a nested folder, an invalid path, Back and Up.
+- Navigation still works (the project rules): an empty folder, a nested folder, an invalid path, Back and Up.
 
 ### Step 5 (normal): the visual check, the notes and the handoff
 
-Files: `docs/notes/video-editor.md`, `HANDOFF.md`, `TASKS.md`.
+Files: `docs/notes/video-editor.md`, the work log, the task list.
 
 1. Take a Bare capture of the workspace (`BARE_CAPTURE`, see README.md "For checking visuals") in Liquid dark and
    in Normal light, with a fixture video, three clips, one selected, and the filter panel open.
@@ -739,7 +739,7 @@ Files: `docs/notes/video-editor.md`, `HANDOFF.md`, `TASKS.md`.
    indicator in the wrong place). Keep the captures out of the repository.
 4. Write `docs/notes/video-editor.md`: the edit list, the recipe of section 2.4 with the reasons, the plan
    interface, the limits of version one, and what the export task must do.
-5. Add the HANDOFF.md entry at the top (Changed, Checked, Open). Do not change the state of the task in TASKS.md
+5. Add the work log entry at the top (Changed, Checked, Open). Do not change the state of the task in the task list
    to done; the main session does that after the review.
 
 Checks:

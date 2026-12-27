@@ -11,7 +11,7 @@ The build has no developer tools (CONQUEROR_DEV_TOOLS=OFF). The build folder kee
 same folder, configure it again with -DCONQUEROR_DEV_TOOLS=ON.
 
 Without -DiskWrites, the Disks view only looks at disks, and the setup program has no program that writes to a disk
-(src/disks_release.h). Use -DiskWrites only after the disk tests of TASKS.md (Milestone 24, "Main PC only") pass.
+(src/disks_release.h). Use -DiskWrites only after the disk tests of docs/notes/release-test-0.2.0.md pass.
 
 -Prerelease gives a test release its label: the setup program is then Conqueror-<version>-beta-setup.exe.
 #>

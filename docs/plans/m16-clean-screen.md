@@ -87,11 +87,11 @@ Find the program with `fs_find_tool(L"CONQUEROR_RAVAGER", L"ravager.exe", ...)`.
 
 Small changes in other files: `ui_commands.h` and `ui_commands.c` (the command `clean`), `ui_tools.c` and `main.c`
 (the hooks, in the same way as `ui_safety_*`), `ui_transfer.c` and `app.h` (the Undo hook), `CMakeLists.txt`,
-`cmake/packaging.cmake`, `THIRD_PARTIES.md`, `portable.c`, and the code map in `CLAUDE.md`.
+`cmake/packaging.cmake`, `THIRD_PARTIES.md`, `portable.c`, and the code map.
 
 ## 5. Steps
 
-Other sessions change `ui_commands.c`, `CLAUDE.md`, `HANDOFF.md` and `TASKS.md` now. Use small, exact edits in
+Other sessions change `ui_commands.c`, the code map, the work log and the task list now. Use small, exact edits in
 those files. Do not commit.
 
 ### Step 1 (normal): the model and its tests

@@ -151,7 +151,7 @@ From `include/vlc/libvlc_media_player.h` (3.0.24):
   enables `SPLORER_VLC_RUNTIME`, add the license/source notice decision above and test the shipped `vlc/` folder
   on a machine with no installed VLC.
 - `THIRD_PARTIES.md` already lists LibVLC as LGPL-2.1-or-later with plugins mostly LGPL/some GPL, shipped in `vlc/`
-  unchanged with its `COPYING.txt` only when built with `SPLORER_VLC_RUNTIME`. The recommendation for Claude is to
+  unchanged with its `COPYING.txt` only when built with `SPLORER_VLC_RUNTIME`. The recommendation is to
   keep the runtime opt-in until the plugin subset/source-offer decision is made, and record the exact VLC version
   and hashes in the installer manifest.
 

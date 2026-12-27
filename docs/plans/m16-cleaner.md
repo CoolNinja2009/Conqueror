@@ -141,7 +141,7 @@ In the separate project: the scanner, the rule pack, the detectors, the ranker, 
 tools. That project decides its own layout. The list of installed apps is also read there.
 
 In Conqueror: `clean.c` (it starts the program, reads the JSON lines and has the candidate model) and `ui_clean.c`
-(the view). The installer ships the Cleaner program. Add each file to the code map in CLAUDE.md when it is made.
+(the view). The installer ships the Cleaner program. Add each file to the code map when it is made.
 
 ## Exit criteria
 

@@ -8,7 +8,7 @@
  * replace; then the change of case. The extension is kept unless include_ext says the rule reaches it. A folder's
  * whole name is its stem.
  *
- * Cases for tests/test_rename.c (freebuff), each in its own fixture folder:
+ * Cases for tests/test_rename.c, each in its own fixture folder:
  *  - three files, new name "Trip ###", start 1: Trip 001.jpg, Trip 002.jpg, Trip 003.jpg, extensions kept
  *  - new name "Trip" with no #: "Trip (1)", "Trip (2)"; a single item gets "Trip" with no number
  *  - find "IMG_" replace "": prefix removed; match_case off finds "img_" too, on does not

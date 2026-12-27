@@ -1,7 +1,7 @@
 # Git timeline wording
 
 The UI words of the Git timeline (`src/ui_timeline.c`). The design is
-`docs/superpowers/specs/2026-12-19-git-timeline-design.md`. Use these words exactly. Write new words in the same
+`docs/plans/m14-git-timeline-strip.md`. Use these words exactly. Write new words in the same
 style: short, plain, sentence case, no "please".
 
 The rules for all areas are in `docs/notes/product-voice.md`.

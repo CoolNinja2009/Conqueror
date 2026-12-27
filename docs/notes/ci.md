@@ -61,7 +61,7 @@ Its other commands are `next`, `check` and `set bump|minor|major`. Do not write 
 | `draft` | on | Makes the draft. Without it, the files stay in the run for 5 days, and a different branch than `master` is possible |
 | `publish` | **on** | Publishes the draft when all jobs pass. Clear it to look at the draft first |
 | `tests` | on | Runs Build too. A failure stops the draft |
-| `disk_writes` | **off** | Conqueror can change disks. Select it only after the disk tests on the main PC pass (TASKS.md, Milestone 24) |
+| `disk_writes` | **off** | Conqueror can change disks. Select it only after the disk tests on the main PC pass (`docs/notes/release-test-0.2.0.md`) |
 | `linux` | off | `.deb`, `.rpm`, `.tar.gz` and AppImage for x86_64 and arm64, and a build for musl. It needs `disk_writes`, because these packages always have the program that writes to disks |
 | `macos` | off | The disk image of the macOS preview |
 

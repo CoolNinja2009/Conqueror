@@ -93,7 +93,7 @@ Notes:
 These items need a person, other hardware or a change to this computer:
 
 1. Do the clean-computer run in docs/notes/m5-manual-test.md.
-2. Decide what the get-a-player sheet's mpv button installs (TASKS.md), then do a real winget install from it.
+2. Decide what the get-a-player sheet's mpv button installs (the task list), then do a real winget install from it.
    (Done on 2026-12-17: the real-mouse Player checks, the setup with the Player option unticked, and
    `tools/test_installer.ps1`.)
 3. Measure media recovery in both players.

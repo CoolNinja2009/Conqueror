@@ -7,7 +7,7 @@ The release day is 2026-12-26. The first list needs the owner. The second list i
 
 ## To do
 
-1. **Main PC: disk tests.** Do the steps in TASKS.md, Milestone 24, "Main PC only". No test of the disks ran on the second PC.
+1. **Main PC: disk tests.** Do the steps in the task list, Milestone 24, "Main PC only". No test of the disks ran on the second PC.
    - If a test fails or does not run, release without disk writes. This is the default of `tools/make_installer.ps1` and of the workflow Release.
    - If all tests pass, the owner can select `disk_writes` in Release.
 2. **Push.** Merge `windows-rest` into `master` and push it. This starts Build on GitHub. The first Build of `master` compiled all programs, but its Windows
@@ -15,7 +15,7 @@ The release day is 2026-12-26. The first list needs the owner. The second list i
 3. **Clean PC or Windows Sandbox.** Install the setup program, start Conqueror, copy a file, open an archive, play a video and uninstall it.
 4. **File Explorer.** Select Settings > Startup > File Explorer > Restart. The taskbar must come back. No test did a real restart.
    This part is off until the user turns it on.
-5. **Narrator.** Do the check in TASKS.md: a file row, and the volume of the player.
+5. **Narrator.** Do the check in the task list: a file row, and the volume of the player.
 6. **License of `ConquerorRemote`.** Done: the owner decided AGPL-3.0-or-later for all three Rust crates.
 7. **Certificate.** Without a certificate, Windows SmartScreen can show a warning for the setup program. `docs/notes/ci.md` names the secrets.
 8. **Draft.** Start the workflow Release from `master` with its default options. Install the file of the draft one time.

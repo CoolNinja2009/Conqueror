@@ -1,10 +1,10 @@
 # Milestone 14: tags, color labels, smart folders and the folder filter
 
-This plan is for the TASKS.md item "Tags and color labels by file ID, the `tag:` filter, smart folders in the
+This plan is for the task list item "Tags and color labels by file ID, the `tag:` filter, smart folders in the
 sidebar, filter-in-folder and column quick filters."
 
-The default file manager task is before this task in the list. It needs `docs/notes/default-fm.md` from gemini
-first, and that note is not in the repository yet. Thus claude does this task first.
+The default file manager task is before this task in the list. It needs `docs/notes/default-fm.md` 
+first, and that note is not in the repository yet. Thus this task comes first.
 
 ## 1. Decisions
 
