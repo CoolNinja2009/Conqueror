@@ -33,6 +33,7 @@ programs, the name of the setup program and the Linux and Mac packages come from
 - The owner chooses the major and the minor number. Version bump counts the third number.
 - The bump number is 0 when no release has this major and minor number. After that, it is the highest released bump number plus 1.
 - A new minor or major number starts again at bump number 0.
+- `SKIPPED` in `tools/version.py` has numbers that only test builds had. No release gets them, because the updater offers only higher numbers. 1.0.1 is one.
 - The owner decided on 2026-12-25: the first release is **1.0.0**, with **1.0.0-beta** before it.
 - A test release has the same version and a label: `alpha`, `beta` or `rc`, with an optional number (`beta.2`). Its tag is `v1.0.0-beta`. The label is not
   in `CMakeLists.txt`: the option `prerelease` of Release gives it to the build (`CONQUEROR_PRERELEASE`). A test release does not use the number,

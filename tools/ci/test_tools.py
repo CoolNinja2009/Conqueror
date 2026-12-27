@@ -45,6 +45,11 @@ class Version(unittest.TestCase):
         self.assertEqual(self.call("0.2.10", tags, "check")[0], 1)
         self.assertEqual(self.call("0.2.11", tags, "check")[0], 0)
 
+    def test_a_number_of_test_builds_is_not_released(self):
+        self.assertEqual(self.call("1.0.1", ["v1.0.0"], "check")[0], 1)
+        self.assertEqual(self.call("1.0.1", ["v1.0.0"], "set", "bump"), (0, "1.0.2", "1.0.2"))
+        self.assertEqual(self.call("1.0.2", ["v1.0.0", "v1.0.2"], "next")[1], "1.0.3")
+
     def test_new_minor_and_major_start_at_0(self):
         self.assertEqual(self.call("0.3.0", ["v0.2.7"], "check")[0], 0)
         self.assertEqual(self.call("0.3.7", ["v0.2.7"], "check")[0], 1)

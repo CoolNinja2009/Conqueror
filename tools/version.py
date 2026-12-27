@@ -5,7 +5,7 @@ The only source is the line project(Conqueror VERSION a.b.c ...) in CMakeLists.t
 and the packages read it. The tag of a release is v<version>.
 
 The bump number of the next release comes from the tags: the highest bump of the same major.minor plus 1, or 0 when
-major.minor has no release. So a new major or minor starts again at 0.
+major.minor has no release. SKIPPED has the numbers that no release gets. So a new major or minor starts again at 0.
 
     python tools/version.py show                          the version in CMakeLists.txt
     python tools/version.py next                          the version that the next release must have
@@ -23,6 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LINE = re.compile(r"^(project\(Conqueror VERSION )(\d+)\.(\d+)\.(\d+)(?= )", re.M)
 TAG = re.compile(r"(?:^|\s|refs/tags/)v(\d+)\.(\d+)\.(\d+)(?:\^\{\})?$")
+SKIPPED = {(1, 0, 1)}       # numbers that only test builds had: an update must be higher than them
 LIMIT = 65535       # the version data of a Windows program has 16 bits for each number
 
 
@@ -58,6 +59,8 @@ def next_release(line, tags):
     """The next release of the major.minor `line`. A release that is lower than an older one is a fault."""
     same = [t[2] for t in tags if t[:2] == tuple(line)]
     v = (*line, max(same) + 1 if same else 0)
+    while v in SKIPPED:
+        v = (*line, v[2] + 1)
     if tags and max(tags) > v:
         raise Fault(f"{text(v)} is lower than the release {text(max(tags))}. Increase major or minor in CMakeLists.txt.")
     if max(v) > LIMIT:
