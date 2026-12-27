@@ -1,6 +1,7 @@
 #include "app.h"
 #include "catalog.h"
 #include "db.h"
+#include "nameindex.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +21,16 @@ void search_index_pause(bool paused) {
 void search_index_reset(bool remove) {
     search_index_pause(remove);
     catalog_reset(remove);
+    if (remove) search_drives_set(false);
+    else nameindex_rebuild();
+}
+
+/* The names of all drives (nameindex.h). Off until the user turns it on. */
+bool search_drives_on(void) { return nameindex_available() && db_get_bool("search.name_index", false); }
+
+void search_drives_set(bool on) {
+    db_set_bool("search.name_index", on);
+    nameindex_enable(on && nameindex_available());
 }
 
 int search_root_count(void) { return root_count; }
@@ -65,7 +76,13 @@ void search_roots_free(void) {
 void search_roots_load(void) {
     search_roots_free();
     db_call(load_roots, NULL);
-    if (db_status() != DB_NOT_SAVED) catalog_start(db_file(), bare_wake);
+    if (db_status() != DB_NOT_SAVED) {
+        catalog_start(db_file(), bare_wake);
+        wchar_t cache[ADDR_MAX], folder[ADDR_MAX];
+        db_cache_dir(cache, countof(cache));
+        if (path_join(folder, countof(folder), cache, L"names")) nameindex_start(folder, NULL, 0, bare_wake);
+        if (search_drives_on()) nameindex_enable(true);
+    }
     catalog_roots((const wchar_t *const *)roots, root_count, search_index_paused());
 }
 

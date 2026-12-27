@@ -610,7 +610,10 @@ static bool has_tag(const wchar_t *list, const wchar_t *tag, int len) {
     return false;
 }
 
-static bool match(const Query *qc, const QueryItem *it, int *rank, bool path_only) {
+/* Which terms an item is tested with. */
+typedef enum Terms { TERMS_ALL, TERMS_PATH, TERMS_NAME } Terms;
+
+static bool match(const Query *qc, const QueryItem *it, int *rank, Terms terms) {
     Query *q = (Query *)qc;   /* the scratch buffers */
     int nl = it->name_len < NAME_CAP - 1 ? it->name_len : NAME_CAP - 1;
     memcpy(q->name, it->name, sizeof(wchar_t) * (size_t)nl);
@@ -630,7 +633,7 @@ static bool match(const Query *qc, const QueryItem *it, int *rank, bool path_onl
     bool ranked = false, rated = false;
     for (int i = 0; i < q->count; i++) {
         const Term *t = &q->t[i];
-        if (path_only && t->kind >= T_EXT) continue;
+        if (terms != TERMS_ALL && t->kind >= T_EXT && (terms == TERMS_PATH || (t->kind != T_EXT && t->kind != T_KIND))) continue;
         if (t->kind == T_RATING) { rated = true; continue; }
         bool m = false;
         switch (t->kind) {
@@ -676,6 +679,30 @@ static bool match(const Query *qc, const QueryItem *it, int *rank, bool path_onl
     return true;
 }
 
-bool query_match(const Query *q, const QueryItem *it, int *rank) { return match(q, it, rank, false); }
+bool query_match(const Query *q, const QueryItem *it, int *rank) { return match(q, it, rank, TERMS_ALL); }
 
-bool query_path_candidate(const Query *q, const QueryItem *it) { return match(q, it, NULL, true); }
+bool query_path_candidate(const Query *q, const QueryItem *it) { return match(q, it, NULL, TERMS_PATH); }
+
+bool query_name_candidate(const Query *q, const QueryItem *it) { return match(q, it, NULL, TERMS_NAME); }
+bool query_needs_path(const Query *q) { return q->needs_rel; }
+
+bool query_names(const Query *q) {
+    for (int i = 0; q && i < q->count; i++)
+        if (!q->t[i].neg && q->t[i].kind <= T_EXT) return true;
+    return false;
+}
+
+int query_needle(const Query *q, char *out, int cap) {
+    int best = 0;
+    for (int i = 0; i < q->count; i++) {
+        const Term *t = &q->t[i];
+        if (t->neg || t->kind != T_TEXT || t->len <= best || t->len >= cap) continue;
+        int k = 0;
+        while (k < t->len && t->text[k] < 128) k++;
+        if (k < t->len) continue;
+        for (k = 0; k < t->len; k++) out[k] = (char)t->text[k];
+        best = t->len;
+    }
+    out[best] = 0;
+    return best;
+}

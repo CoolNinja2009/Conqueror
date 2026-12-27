@@ -118,9 +118,30 @@ The official `arke.exe`, the look Normal, medians of 7 starts in ms.
 
 ### Search
 
-Arke is faster in a search of all drives. It makes an index of the names on all drives (2.2 million items in 59 s, a file of 63 MB) and then
-answers from memory. Conqueror without goz reads the folders for each search: `notepad` on `C:\` took 5.3 s, and 19 s the first time. The time
-of one Arke search was not measured.
+Conqueror has an index of the names on all NTFS drives since this comparison (`src/nameindex.c`). It is off until the user turns it on.
+The time of one Arke search was not measured, so the second table compares only the index with a read of all folders.
+
+| Work | Conqueror | Arke |
+|---|---:|---:|
+| Make the index of all drives, one of them a slow hard disk | 94 s, 1.95 million names, 59 MB | 59 s, 2.2 million names, 63 MB |
+| Make the index of `C:\` only | 8 to 13 s | |
+| Open the saved index at the next start | 0.13 s | |
+
+| Search of `C:\` (2.4 million names) | Results | With the index | All folders read |
+|---|---:|---:|---:|
+| `notepad` | 83 | 30 ms | 2,919 ms |
+| `report` | 1,296 | 33 ms | 2,663 ms |
+| `*.psd` | 11 | 20 ms | 2,415 ms |
+| `ext:dll d3d` | 352 | 9 ms | 2,486 ms |
+| `regex:^index\d*\.js$` | 1,570 | 27 ms | 2,529 ms |
+
+- The results of both ways were the same, item by item.
+- A search of all drives needs 90 to 115 ms. About 40 ms of it is the read of a FAT32 drive, which has no index.
+- The first search after a pause of 2 minutes loads the index and needs up to 0.25 s. The private memory is then about 110 MB. It is free again after 2 minutes.
+- The index only tells which folders can have a result. Conqueror then reads these folders, so size, date and permissions are never old.
+- Run the comparison outside of the Claude app. That app shows its programs a private copy of `AppData`, and then the two ways do not agree there.
+  The index of all drives in the first table was made in that app, so it has fewer names.
+- `BENCH_WALK=1 bench_engine names <index folder> C:\ notepad` compares the two ways.
 
 ### Why a delete and a move are fast now
 

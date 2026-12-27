@@ -38,6 +38,7 @@
 #include "icons.h"
 #include "covers.h"
 #include "db.h"
+#include "nameindex.h"
 #include "player.h"
 #include "plat/plat_ui.h"
 #include "picker.h"
@@ -218,6 +219,7 @@ static const CmdDef table[] = {
       "", IC_SEARCH, CMD_NO_PALETTE, { FOLDER_OPT("folder") }, 1 },
     { UC_INDEX_PAUSE, "index", "pause", "Pause or resume local indexing", "Pauses or resumes the local search index.", "", IC_SEARCH, 0, { { 0 } }, 0 },
     { UC_INDEX_REBUILD, "index", "rebuild", "Rebuild local search index", "Builds the local search index again.", "", IC_REFRESH, 0, { { 0 } }, 0 },
+    { UC_INDEX_DRIVES, "index", "drives", "Turn the index of all drives on or off", "Keeps the names on all NTFS drives, so that a search needs no walk through the folders.", "", IC_SEARCH, 0, { { 0 } }, 0 },
     { UC_INDEX_REMOVE, "index", "remove", "Remove local search index", "Removes the local search index and pauses indexing.", "", IC_DELETE, 0,
       { { 0 } }, 0 },
 
@@ -2169,6 +2171,13 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         break;
     }
     case UC_INDEX_REBUILD: search_index_reset(false); app_toast("Rebuilding the local search index."); break;
+    case UC_INDEX_DRIVES: {
+        if (!nameindex_available()) { app_toast("The index of all drives works only on Windows."); break; }
+        bool on = !search_drives_on();
+        search_drives_set(on);
+        app_toast(on ? "Reading the names on your drives. Search works as usual until this is done." : "The index of all drives is off and deleted.");
+        break;
+    }
     case UC_INDEX_REMOVE: search_index_reset(true); app_toast("Removing the local index and pausing indexing."); break;
 
     /* ---- view ---- */

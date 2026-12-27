@@ -240,7 +240,7 @@ typed path opens directly. The last row searches every folder and drive for the 
 
 The search box (Ctrl+F) filters the current folder while you type. After a short pause, it searches the folder
 and every folder below it. A search of the open folder reads the folders on a worker thread and uses no index of
-its own.
+its own, unless the index of all drives is on.
 
 - **Results.** Shallow matches arrive first, and the first rows show in approximately 150 ms. Exact names rank
   first, then names that start with the query, then matches at the start of a word, then the rest. Equal ranks
@@ -248,6 +248,12 @@ its own.
   shows where each result is.
 - **Scope and status.** The scope stays visible ("7 results in Documents and its subfolders"). The status also
   shows the folders that Conqueror could not read and skipped.
+- **Index of all drives (Windows).** Settings > Search > *Index the names on all drives*, or `:index drives`. It is off until
+  you turn it on. Conqueror then reads the names on all NTFS drives once. After that, a search by name of a whole drive needs less
+  than 0.1 s. The index costs about 60 MB on the disk for 2 million names, and memory only while you search. Turning it off deletes it.
+  Before each search, Conqueror asks Windows which folders changed, so new files are in the results. The index has only
+  names. Size, date and permissions come from the disk. A query without a name (`size:>1gb`), a FAT32, exFAT or network drive, and
+  most USB sticks still need a read of all folders.
 - **Skipped items.** Search skips junctions and links. It skips hidden items unless *Hidden items* is on.
 - **Keys.** Enter opens the selected result or the first one. Ctrl+Enter opens the folder of the result and
   selects it. Down moves into the results. Esc clears the box.

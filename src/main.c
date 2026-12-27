@@ -18,6 +18,7 @@
 #include "treecache.h"
 #include "library.h"
 #include "catalog.h"
+#include "nameindex.h"
 #include "clip.h"
 #include "db.h"
 #include "fastcopy.h"
@@ -1361,6 +1362,7 @@ int main(void) {
     settings_save();
     pins_free();
     catalog_stop();
+    nameindex_stop();
     search_roots_free();
     views_free();
     history_free();

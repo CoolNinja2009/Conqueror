@@ -463,6 +463,8 @@ void search_root_toggle(const wchar_t *path);
 bool search_index_paused(void);
 void search_index_pause(bool paused);
 void search_index_reset(bool remove);
+bool search_drives_on(void);            /* the name index of all drives (nameindex.h) */
+void search_drives_set(bool on);
 void tab_watch_filter(Tab *t, bool enabled);
 void tab_watch_sort(Tab *t, bool enabled);
 bool  tab_desc(const Tab *t);

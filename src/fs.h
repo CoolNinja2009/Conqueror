@@ -60,6 +60,7 @@ typedef struct FsOptions {
     FsSort sort;
     bool desc;
     bool local_index;       /* for configured global roots, try the per-user index */
+    bool name_index;        /* name searches: read only the folders that the index of the drive gives (nameindex.h) */
     bool goz;               /* several roots: ask goz for each one, and walk only the roots that it can't answer */
     bool include_cloud;     /* content searches: read online-only files too, which downloads them */
     bool documents;         /* content searches: find the text of PDF, Office and OpenDocument files (docsearch.h) */
@@ -159,7 +160,7 @@ typedef struct FsSearchProgress {
     int documents_unread;   /* ... and not read, or read in part (damaged, protected or too large) */
     int documents_cached;   /* ... and taken from the cache */
     bool truncated;         /* stopped at FS_SEARCH_MAX results */
-    bool indexed;           /* answered by goz's index rather than a walk */
+    bool indexed;           /* answered by an index (goz.h, catalog.h, nameindex.h) rather than a walk */
     bool index_incomplete;  /* ... while goz was still indexing a volume, so some matches may be missing */
     char error[200];        /* content searches: why rg refused the pattern */
 } FsSearchProgress;

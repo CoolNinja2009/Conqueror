@@ -57,6 +57,14 @@ bool   query_empty(const Query *q);     /* nothing but spaces: matches everythin
 Query *query_share(const Query *q);
 bool   query_match(const Query *q, const QueryItem *it, int *rank);
 bool   query_path_candidate(const Query *q, const QueryItem *it); /* match terms that need only the name and path */
+/* For an index that has only names (nameindex.h). query_names: a term needs a certain name, so names alone can leave most
+ * folders out. query_name_candidate: match the terms that need only the name, the path and the kind of the item (attrs).
+ * query_needs_path: the terms read QueryItem.rel. query_needle: the longest ASCII text, in lower case, that each result has in
+ * its name, or 0. */
+bool   query_names(const Query *q);
+bool   query_name_candidate(const Query *q, const QueryItem *it);
+bool   query_needs_path(const Query *q);
+int    query_needle(const Query *q, char *out, int cap);
 /* The query in goz's syntax, finding everything q matches and maybe more (see query.c). False if it doesn't fit. */
 bool   query_goz_text(const Query *q, char *out, int cap);
 

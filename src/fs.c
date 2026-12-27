@@ -18,6 +18,7 @@
 #include "fs.h"
 #include "query.h"
 #include "goz.h"
+#include "nameindex.h"
 #include "catalog.h"
 #include "docsearch.h"
 #include "doc_text.h"
@@ -660,6 +661,7 @@ typedef struct Walk {
     DirQueue q;
     int active, limit;              /* folders that threads read now, and at most */
     uint32_t err;                   /* the root couldn't be read at all */
+    bool flat;                      /* q has all folders to read (nameindex.h): nothing below them */
 } Walk;
 
 /* A search reads several folders at once: on an SSD almost all of the time goes to the opening of folders, which Windows does
@@ -762,6 +764,7 @@ static uint32_t walk_folder(WalkThread *t, Walk *w, const wchar_t *dir_rel) {
         uint32_t e = ok ? plat_last_error() : PLAT_ERR_FILENAME_EXCED_RANGE;
         if (e == PLAT_ERR_FILE_NOT_FOUND || e == PLAT_ERR_NO_MORE_FILES) return 0;
         if (!drl) return e;
+        if (w->flat && e == PLAT_ERR_PATH_NOT_FOUND) return 0;   /* it went since the index gave it */
         plat_atomic_inc(&l->skipped);
         return 0;
     }
@@ -792,7 +795,7 @@ static uint32_t walk_folder(WalkThread *t, Walk *w, const wchar_t *dir_rel) {
                 bad = true;
             }
         }
-        if (dir && !(attrs & PLAT_ATTR_REPARSE_POINT) && !(absolute && skipped_dir(l, w->base, b->rel, rl, b->dir_abs)) &&
+        if (dir && !w->flat && !(attrs & PLAT_ATTR_REPARSE_POINT) && !(absolute && skipped_dir(l, w->base, b->rel, rl, b->dir_abs)) &&
             !queue_push(&t->dirs, b->rel, rl)) bad = true;
         if (bad) {
             plat_lock(&t->p->lock);
@@ -974,14 +977,37 @@ FsListing *fs_search_walk(const wchar_t *root, Query *q, const FsOptions *option
     return l;
 }
 
+/* Gives the walk only the folders that can have a result. False: the index has no answer, so it walks all folders. */
+static bool walk_indexed(FsListing *l, Walk *w) {
+    NameIndexFolders f;
+    if (w->err || !nameindex_find(w->base, l->query, l->opt.hidden, l->skip, l->skip_count, &l->stop, &f)) return false;
+    DirQueue q = { 0 };
+    bool ok = true;
+    for (int i = 0; i < f.count && ok; i++) ok = queue_push(&q, f.rel[i], (int)wcslen(f.rel[i]));
+    if (ok) {
+        queue_free(&w->q);
+        w->q = q;
+        w->flat = true;
+        if (f.unread) plat_atomic_add(&l->skipped, f.unread);
+    } else {
+        queue_free(&q);
+    }
+    nameindex_folders_free(&f);
+    return ok;
+}
+
 static unsigned search_worker(void *arg) {
     FsListing *l = arg;
-    int count = l->roots ? l->root_count : 1, failed = 0;
+    int count = l->roots ? l->root_count : 1, failed = 0, walked = 0;
     uint32_t err = 0;
     Walk *walks = calloc((size_t)count, sizeof *walks);
     if (!walks) err = PLAT_ERR_NOT_ENOUGH_MEMORY;
     for (int i = 0; walks && i < count; i++)   /* a walk that never began is a done one */
-        if (!l->answered || !l->answered[i]) walk_begin(&walks[i], l->roots ? l->roots[i] : l->dir);
+        if (!l->answered || !l->answered[i]) {
+            walk_begin(&walks[i], l->roots ? l->roots[i] : l->dir);
+            if (!l->opt.name_index || !walk_indexed(l, &walks[i])) walked++;
+        }
+    if (walks && !walked) plat_atomic_set(&l->indexed, 1);
     if (walks && !walk_run(l, walks, count, l->roots != NULL)) {
         bool any = false;
         for (int i = 0; i < count; i++) any |= walks[i].q.count > 0 && !walks[i].err;

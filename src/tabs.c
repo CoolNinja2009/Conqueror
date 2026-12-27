@@ -664,7 +664,7 @@ static void start_search(Tab *t) {
     t->search_prev = keep;
     FsOptions o = { .hidden = app.show_hidden, .sort = t->search_sort, .desc = t->search_desc, .wake = app_wake,
                     .include_cloud = t->content && t->content_cloud, .documents = t->content && tabs_search_documents(),
-                    .document_cache = tabs_keep_document_text() };
+                    .document_cache = tabs_keep_document_text(), .name_index = !t->content && search_drives_on() };
     if (t->kind == LOC_HOME) t->search = search_everywhere(q, &o);
     else if (t->kind == LOC_THISPC) t->search = search_pc(q, &o);
     else if (t->remote) {

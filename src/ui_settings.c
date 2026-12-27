@@ -12,6 +12,7 @@
 #include "icons.h"
 #include "sizes.h"
 #include "db.h"
+#include "nameindex.h"
 #include "docsearch.h"
 #include "covers.h"
 #include "player.h"
@@ -477,6 +478,20 @@ static void search(void) {
                    "Folder search asks goz when it's installed, instead of walking your folders.", goz, true))
             tabs_set_goz(!goz);
         divider();
+        if (nameindex_available()) {
+            char help[200] = "Finds files on NTFS drives almost at once. Reading all drives takes about a minute, once.";
+            NameIndexState ix = nameindex_state();
+            char names[32];
+            if (ix.names < 1000000) snprintf(names, sizeof names, "%lld", (long long)ix.names);
+            else snprintf(names, sizeof names, "%.1f million", (double)ix.names / 1e6);
+            if (ix.on && ix.reading)
+                snprintf(help, sizeof help, "Reading drive %c: %s names so far. Search works as usual until this is done.", (char)ix.reading, names);
+            else if (ix.on && ix.ready)
+                snprintf(help, sizeof help, "%s names on %d of %d NTFS drives. Turning this off deletes the index.", names, ix.ready, ix.drives);
+            bool all = search_drives_on();
+            if (toggle(BARE_ID("set_drives"), "Index the names on all drives", help, all, true)) search_drives_set(!all);
+            divider();
+        }
         bool paused = search_index_paused();
         if (toggle(BARE_ID("set_index"), "Keep the local search index up to date",
                    "Indexes the folders in your global search, and pauses when this is off.", !paused, true))
