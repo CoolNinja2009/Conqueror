@@ -1,5 +1,5 @@
-# Makes a DRAFT release: the setup program for Windows and, if you select them, the Linux packages and the Mac disk image. With
-# the option `publish`, publish.yml then makes it public. GitHub makes the tag at that moment. The guide is docs/notes/ci.md.
+# Makes a release: the setup program for Windows and, if you select them, the Linux packages and the Mac disk image. With
+# the option `publish` (on), publish.yml then makes it public. Without it, the release stays a draft. GitHub makes the tag at that moment. The guide is docs/notes/ci.md.
 name: Release
 run-name: Release${{ inputs.prerelease && format(' ({0})', inputs.prerelease) || '' }} from ${{ github.ref_name }}${{ !inputs.draft && ' (files only)' || '' }}
 on:
@@ -14,9 +14,9 @@ on:
         type: boolean
         default: true
       publish:
-        description: Publish the draft when all jobs pass
+        description: Publish the draft when all jobs pass (clear this to look at the draft first)
         type: boolean
-        default: false
+        default: true
       tests:
         description: Run the build and the tests of Windows and Linux too
         type: boolean

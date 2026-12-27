@@ -1,22 +1,23 @@
 # Builds Conqueror for Windows and Linux and runs the tests. No test that can reach a disk runs here: tools/ci/tests.json has the
 # list. The guide is docs/notes/ci.md.
 name: Build
+# A person starts it. The owner decided on 2026-12-27: a push or a pull request starts no build.
 on:
-  push:
-    branches: [master]
-    paths-ignore: ["**.md", "docs/**", "promo/**", ".github/dependabot.yml"]
-  pull_request:
-    paths-ignore: ["**.md", "docs/**", "promo/**", ".github/dependabot.yml"]
   workflow_dispatch:
+    inputs:
+      known:
+        description: Also run the tests that are known to fail on a runner. On Windows, they stopped the runner (2026-12-26)
+        type: boolean
+        default: false
   workflow_call:      # release.yml
 permissions:
   contents: read
 env:
-  # The tests that are known to fail on a runner need some minutes, so they run only by hand
-  KNOWN: ${{ github.event_name == 'workflow_dispatch' && '--known' || '' }}
+  # Only by hand, with the option. Release never runs them
+  KNOWN: ${{ inputs.known && '--known' || '' }}
 concurrency:
   group: build-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 jobs:
   windows:
     name: Windows
@@ -42,7 +43,7 @@ jobs:
           python tools/ci/run_tests.py --build build --system windows --jobs 2 @known
       # Without ffmpeg (large) and without the programs that write to disks. A full storage quota does not stop the job.
       - name: Upload the programs
-        if: ${{ !cancelled() && github.event_name != 'push' }}
+        if: ${{ !cancelled() }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

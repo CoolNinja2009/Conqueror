@@ -1,18 +1,14 @@
-# The tests of the helper programs in Rust and Go. It runs only when one of them changes. The tests of disk/ compile and do not run,
+# The tests of the helper programs in Rust and Go. Start it after a change of one of them. The tests of disk/ compile and do not run,
 # because that crate has the code that writes to disks (tools/ci/tests.json).
 name: Helpers
+# A person starts it. The owner decided on 2026-12-27: a push or a pull request starts no build.
 on:
-  push:
-    branches: [master]
-    paths: ["remote/**", "disk/**", "context/**", ".github/pins.env", ".github/actions/**", ".github/workflows/helpers.yml"]
-  pull_request:
-    paths: ["remote/**", "disk/**", "context/**", ".github/pins.env", ".github/actions/**", ".github/workflows/helpers.yml"]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: helpers-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 defaults:
   run:
     shell: bash

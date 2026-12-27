@@ -1,7 +1,7 @@
 # GitHub workflows
 
 The workflows build Conqueror, test it and make its releases. They are in `.github/workflows/`. Only a person
-can start the workflows that publish a release.
+can start a build or a release. The owner decided this on 2026-12-27: a push or a pull request starts no build.
 
 **State on 2026-12-25:** Build and Lint are green on `master` (run 51763396571). The known failures below come from an older run on the branch
 `cloud-dev` (run 51583207314).
@@ -10,14 +10,14 @@ can start the workflows that publish a release.
 
 | Workflow | File | Start | Job |
 |---|---|---|---|
-| Build | `build.yml` | Push to `master`, pull request, by hand, Release | Builds Windows (about 30 minutes) and Linux (about 17 minutes) and runs the tests |
-| Helpers | `helpers.yml` | A change of `remote/`, `disk/` or `context/`, by hand | Tests `remote` and `context` (Rust) and Ravager (Go). Compiles `disk` and its tests, and runs none of them. Clippy gives information only |
+| Build | `build.yml` | By hand, Release | Builds Windows and Linux (about 15 minutes each, at the same time) and runs the tests |
+| Helpers | `helpers.yml` | By hand, after a change of `remote/`, `disk/` or `context/` | Tests `remote` and `context` (Rust) and Ravager (Go). Compiles `disk` and its tests, and runs none of them. Clippy gives information only |
 | Lint | `lint.yml` | Push to `master`, pull request, by hand | actionlint, full SHA of each action, the tools below, `check_plat`, `check_text`. shellcheck gives information only |
 | Dependencies | `audit.yml` | Each Monday, a change of a `Cargo.lock`, by hand | cargo-deny, govulncheck. In a public repository also the review of new dependencies |
-| CodeQL | `codeql.yml` | Push to `master`, pull request, by hand | Looks for security faults. It skips while the repository is private |
+| CodeQL | `codeql.yml` | By hand | Looks for security faults. It skips while the repository is private |
 | Sanitizers | `sanitizers.yml` | By hand | The Linux tests with AddressSanitizer and UndefinedBehaviorSanitizer |
 | macOS | `macos.yml` | By hand, Release | The core tests on Apple silicon and Intel. With `app`: the app and its disk image |
-| Release | `release.yml` | By hand | Makes a draft release |
+| Release | `release.yml` | By hand | Builds, tests, makes the draft release and publishes it |
 | Publish | `publish.yml` | By hand, Release with `publish` | Publishes a draft, after a check of its files and of the tests of its commit |
 | Version bump | `version-bump.yml` | After a release is published, by hand | Writes the next version into `CMakeLists.txt` on `master` |
 
@@ -51,7 +51,7 @@ Its other commands are `next`, `check` and `set bump|minor|major`. Do not write 
 
 ## How to make a release
 
-1. Push the change to `master`, and wait until Build and Lint are green.
+1. Push the change to `master`, and wait until Lint is green. A separate Build is not necessary: Release runs it.
 2. Open Actions > Release > Run workflow. Keep the branch `master`.
 3. Select the options, and start the workflow:
 
@@ -59,15 +59,14 @@ Its other commands are `next`, `check` and `set bump|minor|major`. Do not write 
 |---|---|---|
 | `prerelease` | empty | The label of a test release, for example `beta`. GitHub shows it as a pre-release. It has the setup program for Windows only |
 | `draft` | on | Makes the draft. Without it, the files stay in the run for 5 days, and a different branch than `master` is possible |
-| `publish` | off | Publishes the draft when all jobs pass |
+| `publish` | **on** | Publishes the draft when all jobs pass. Clear it to look at the draft first |
 | `tests` | on | Runs Build too. A failure stops the draft |
 | `disk_writes` | **off** | Conqueror can change disks. Select it only after the disk tests on the main PC pass (TASKS.md, Milestone 24) |
 | `linux` | off | `.deb`, `.rpm`, `.tar.gz` and AppImage for x86_64 and arm64, and a build for musl. It needs `disk_writes`, because these packages always have the program that writes to disks |
 | `macos` | off | The disk image of the macOS preview |
 
-4. Open the draft on the page Releases. Download the setup program and compare it with `SHA256SUMS`. Install it on a PC.
-5. Correct the notes, then start the workflow **Publish** with the tag of the draft. GitHub makes the tag now. With the option `publish` of
-   Release, steps 4 and 5 are automatic.
+4. Without `publish`: open the draft on the page Releases. Download the setup program and compare it with `SHA256SUMS`. Install it on a PC.
+5. Without `publish`: correct the notes, then start the workflow **Publish** with the tag of the draft. GitHub makes the tag now.
 6. Version bump then writes the next version to `master`. Pull `master` before you continue to work.
 
 The workflow stops before the build when the version is already released. Start Version bump by hand in that case. A second run for the same
@@ -111,7 +110,8 @@ If one of them becomes private, `.github/actions/setup/action.yml` needs a token
   `tools/test_disk_suite.ps1` are in no workflow. The one exception is `apfs`: the Mac workflow runs it when a person starts it
   with the option `apfs`, on virtual disks of the runner.
 - `no_disk`: tests with a disk name that touch no disk. They run.
-- `known_failures`: tests that fail on a runner of GitHub. Build runs them only by hand and in Release, and their result does not stop it.
+- `known_failures`: tests that fail on a runner of GitHub. Build runs them only by hand with the option `known`, and their result does not stop it.
+  Release does not run them. On 2026-12-26 the Windows runner stopped two times during these tests (run 51978537205). The cause is not known.
 - `other_workflow`: tests that Helpers runs.
 
 A new test with "disk", "wipe" or a similar word in its name must go into `disk` or `no_disk`. Until then, the job stops before it starts a test.
@@ -124,8 +124,7 @@ python tools/ci/run_tests.py --check-list
 ## Costs
 
 The repository is private, so GitHub counts the minutes: Windows counts twice, and macOS ten times. One run of Build is about 80 counted minutes. A free account
-has 2,000 each month. For that reason a change of documents only starts no Build, a new push to a pull request stops the old run, Mac runs start by hand,
-and Release has options. Uploaded programs stay for 3 days, test reports for 7 and release files for 5.
+has 2,000 each month. For that reason all builds start by hand, and Release has options. Uploaded programs stay for 3 days, test reports for 7 and release files for 5.
 
 ## Safety
 

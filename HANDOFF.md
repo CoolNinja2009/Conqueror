@@ -9,6 +9,12 @@ Newest entry first. After each task, add an entry so the next agent can carry on
 - Open: what is left, what is broken, anything claude should review
 ```
 
+## 2026-12-27, claude, GitHub builds start by hand only
+- Owner: a push must start no build, because the builds are slow. Release publishes by default.
+- Changed: Build, Helpers and CodeQL. Lint and Dependencies stay automatic: they are short and build nothing. Bare and Ravager still build after a push (owner).
+- The option `known` of Build is new and off. The tests `instant`, `seeds` and `seed_sys` ran only in Release, and the Windows runner stopped there two times.
+- Open: the cause of that stop. The three tests pass on the PC of the owner (Windows 11).
+
 ## 2026-12-26, claude, the right-click menu of a drive
 - Owner: the menu must have all that File Explorer has, and the disk manager. Cause: "Manage disk" was low in a long menu, and there was no Format.
 - Changed: `drive_menu` in `ui_context.c`: Manage disk, Format, Rename, BitLocker, a list "Disk tools", Eject, Disconnect (network drive), Paste, Previous versions.
