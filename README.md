@@ -115,6 +115,25 @@ is better, and the better number is bold. Where the two are within 5%, no number
 | Start with a process that waits in the background, 1,000 files | 74 ms | **64 ms** |
 | Memory with 1,000 files open, after a cold start | 60 MB | **43 MB** |
 
+Conqueror 1.0.3 next to [Arke](https://github.com/Koimsurai/Arke) 0.15.1, with the same rules:
+
+| Work | Conqueror | Arke |
+|---|---:|---:|
+| Move 3,000 files to the Recycle Bin | **2,558 ms** | 2,765 ms |
+| Move 3,000 files on one drive | **1,357 ms** | 1,521 ms |
+| Copy 20,000 files | 3,169 ms | 3,263 ms |
+| Delete 20,000 files permanently | 820 ms | **775 ms** |
+| List a folder with 100,000 files, sorted | **56 ms** | 71 ms |
+| Copy 300 files to a USB stick | **3,858 ms** | 4,889 ms |
+| Cold start until the files show, 3,000 files | **81 ms** | 274 ms |
+| Cold start until the files show, 100,000 files | **81 ms** | 618 ms |
+| Start with a process that waits in the background, empty folder | 90 ms | **40 ms** |
+| Memory with 3,000 files open, after a cold start | 63 MB | **47 MB** |
+| Make the index of the names on all drives | 94 s | **59 s** |
+
+The index of all drives is new in 1.0.3 and off until you turn it on (Settings > Search). With it, a search of `C:\` with 2.4 million
+names takes 9 to 33 ms in place of 2.4 to 2.9 s. We did not measure the time of a search in Arke.
+
 We made Conqueror and ran these tests ourselves, on one PC (Ryzen 7 7700X, NVMe SSD, Windows 11, Defender on). The numbers are medians.
 The start times and the memory are for the look Normal. The default look, Liquid, can't be timed in the same way, and it needs more memory.
 [benchmarks.md](docs/notes/benchmarks.md) has the method, all results and the limits.
@@ -143,6 +162,7 @@ Open a group to see what is in it. [features.md](docs/notes/features.md) has the
 - A command palette (Ctrl+K) with all actions and their shortcuts.
 - Search by name with filters, wildcards, regular expressions and ranks, in this folder, in selected folders or
   on all drives (This PC).
+- An index of the names on all NTFS drives makes a search of whole drives almost immediate. It is off until you turn it on.
 - Search inside files needs `rg.exe`. The build and the installer include it.
 - The installed goz service can give faster folder searches.
 
