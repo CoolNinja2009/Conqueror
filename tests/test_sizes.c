@@ -5,13 +5,15 @@
 #include "../src/words.h"
 #include "test.h"
 #include "sizes.h"
+#include "dirsize.h"
 #include "db.h"
 #include "ops.h"
 #include "util.h"
 #include <aclapi.h>
 #include <stdlib.h>
 
-static void wake(void) {}
+static PlatAtomic wakes;
+static void wake(void) { plat_atomic_inc(&wakes); }
 
 /* Waits until no request waits or runs (and at least one revision passed after since), 10 s at most. */
 static bool settle(uint64_t since) {
@@ -277,6 +279,85 @@ TEST(queue_is_bounded) {
     open_state();
 }
 
+/* A saved total of a folder: how long its last scan took, and how long ago that was. */
+typedef struct Saved { OpsId id; const char *path; int took_ms; int64_t age_ms; int stale; } Saved;
+static bool save_total(sqlite3 *db, void *ctx) {
+    const Saved *v = ctx;
+    char sql[900];
+    snprintf(sql, sizeof sql, "INSERT OR REPLACE INTO folder_sizes VALUES (%lld, %lld, '%s', 5, 1, 0, 0, %d, %lld, %d)", (long long)(uint32_t)v->id.volume,
+             (long long)v->id.file, v->path, v->took_ms, (long long)(db_now() - v->age_ms), v->stale);
+    return sqlite3_exec(db, sql, NULL, NULL, NULL) == SQLITE_OK;
+}
+
+/* Shows a folder with a saved total. True: that starts a new scan. */
+static bool scans_again(int took_ms, int64_t age_ms, int stale) {
+    wchar_t p[MAX_PATH * 2];
+    Saved v = { .took_ms = took_ms, .age_ms = age_ms, .stale = stale };
+    id_of(L"slow", &v.id, p);
+    char *u = u8_dup_w(p);
+    v.path = u;
+    sizes_free();
+    CHECK(u && db_call(save_total, &v));
+    sizes_load(wake);
+    free(u);
+    uint64_t r = sizes_revision();
+    sizes_want((uint32_t)v.id.volume, v.id.file, p, SIZE_PLACE_LOCAL);
+    bool again = sizes_pending() > 0 || sizes_revision() != r;
+    if (again) settle(r);
+    else {
+        SizeInfo s = sizes_get((uint32_t)v.id.volume, v.id.file);
+        CHECK(s.has_total && s.bytes == 5 && !s.recalculating && s.cached);   /* the old total shows, and does not say that a scan runs */
+    }
+    return again;
+}
+
+/* A visit to a folder must not read a large tree again and again: this made the fans loud. */
+TEST(slow_folder_rests) {
+    fx_dir(L"slow");
+    fx_file(L"slow\\a.txt", "abc");
+    CHECK(!scans_again(60000, 60 * 1000, 0));              /* the user comes back after a minute */
+    CHECK(!scans_again(60000, 15 * 60 * 1000, 1));         /* it changes all the time, as C:\Users does */
+    CHECK(scans_again(60000, 2 * 3600 * 1000, 0));         /* an old total is calculated again */
+    CHECK(scans_again(60000, 2 * 3600 * 1000, 1));
+    CHECK(scans_again(20, 60 * 1000, 0));                  /* a small folder costs nothing: again at once */
+}
+
+/* A program that writes all the time below the open folder must not make the window draw all the time. */
+TEST(busy_folder_wakes_seldom) {
+    fx_dir(L"busy");
+    fx_dir(L"busy\\app");
+    CHECK(calc(L"busy\\app").state == SIZE_COMPLETE);
+    wchar_t dir[MAX_PATH * 2], app[MAX_PATH * 2];
+    fx_path(dir, L"busy");
+    OpsId id;
+    id_of(L"busy\\app", &id, app);
+    sizes_watch(dir);
+    Sleep(300);
+    long before = plat_atomic_get(&wakes);
+    for (int i = 0; i < 100; i++) {
+        fx_file(L"busy\\app\\log.txt", i & 1 ? "a" : "bcd");
+        Sleep(20);
+    }
+    long n = plat_atomic_get(&wakes) - before;
+    printf("  wakes: %ld\n", n);
+    CHECK(n > 0 && n <= 5);
+    /* The folder is quiet now. The window shows it, then gets one call when the new total can be calculated. */
+    before = plat_atomic_get(&wakes);
+    sizes_want((uint32_t)id.volume, id.file, app, SIZE_PLACE_LOCAL);
+    for (int i = 0; i < 80 && plat_atomic_get(&wakes) == before; i++) Sleep(100);
+    CHECK(plat_atomic_get(&wakes) > before);
+    uint64_t r = sizes_revision();
+    sizes_want((uint32_t)id.volume, id.file, app, SIZE_PLACE_LOCAL);
+    CHECK(settle(r) && sizes_get((uint32_t)id.volume, id.file).bytes == 1);
+    sizes_unwatch(dir);
+}
+
+TEST(long_scan_rests) {
+    CHECK(dirsize_rest(100, 100, 4) == 0 && dirsize_rest(400, 100, 4) == 0);   /* a short scan runs at full speed */
+    CHECK(dirsize_rest(5000, 100, 4) == 300 && dirsize_rest(5000, 100, 8) == 700);
+    CHECK(dirsize_rest(5000, 60000, 4) <= 1200);                              /* a stop never waits long */
+}
+
 TEST(text) {
     SizeInfo s = { 0 };
     char out[1024];
@@ -333,6 +414,9 @@ int main(void) {
     RUN(rename_keeps_total);
     RUN(distinct_roots);
     RUN(queue_is_bounded);
+    RUN(slow_folder_rests);
+    RUN(busy_folder_wakes_seldom);
+    RUN(long_scan_rests);
     RUN(text);
     close_state();
     fx_end();

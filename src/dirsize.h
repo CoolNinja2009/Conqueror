@@ -36,4 +36,11 @@ typedef enum DirSizeStatus {
 DirSizeStatus dirsize_scan(const wchar_t *root, PlatAtomic *cancel, void (*progress)(const DirSize *, void *),
                            void *ctx, DirSize *out);
 
+/* How long an automatic scan rests now, in ms. ran: since its start; burst: since its last rest. A short scan does not rest.
+ * After half a second, a scan works for one part of the time in `parts`, so the processor stays cool and quiet. */
+static inline uint32_t dirsize_rest(uint64_t ran, uint64_t burst, uint32_t parts) {
+    uint64_t rest = burst * (parts - 1);
+    return ran < 500 ? 0 : rest > 1200 ? 1200 : (uint32_t)rest;
+}
+
 #endif

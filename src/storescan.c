@@ -1,6 +1,7 @@
 /* storescan.c: the scan, the samples and the saved state of the storage graph (see storescan.h). */
 #include "storescan.h"
 #include "db.h"
+#include "dirsize.h"
 #include "sizes.h"
 #include "treecache.h"
 #include "util.h"
@@ -194,7 +195,7 @@ StScan *store_scan(const wchar_t *root, bool cloud, PlatAtomic *cancel, void (*p
             if (!(++seen & 255)) {
                 if (cancel && plat_atomic_get(cancel)) { stop = true; break; }
                 uint64_t t = now_ms();
-                if (progress && t - told >= 150) { told = t; progress(ctx, s->files, s->bytes); }
+                if (progress && t - told >= 150) { progress(ctx, s->files, s->bytes); told = now_ms(); }
             }
             if (e.attrs & PLAT_ATTR_DIRECTORY) {
                 if ((e.attrs & PLAT_ATTR_REPARSE_POINT) && plat_reparse_is_name_surrogate(e.reparse_tag)) continue;
@@ -1479,15 +1480,26 @@ static void background(bool *is, bool want) {       /* the scan thread only */
     *is = want;
 }
 
+static uint64_t resumed;                /* the end of the last rest of the scan */
+
 static void progress(void *ctx, uint64_t files, uint64_t bytes) {
-    bool front = false;
+    bool front = false, large = false;
+    uint64_t now = now_ms(), began = now;
     plat_lock(&lock);
-    if (S.scanning) front = waits(S.scanning);
+    if (S.scanning) {
+        front = waits(S.scanning);
+        large = front && (S.scanning->again || S.scanning->detail || !S.scanning->cur);
+        began = S.scanning->scan_began;
+    }
     S.prog_files = files;
     S.prog_bytes = bytes;
     plat_unlock(&lock);
     background(ctx, !front);            /* the large view can open or close during the scan */
     changed();
+    /* The strip is only an extra: its scan stays quiet. The large view and "Calculate again" get full speed. */
+    uint32_t rest = large ? 0 : dirsize_rest(now - began, now - resumed, 8);
+    if (rest && !plat_atomic_get(&S.cancel)) plat_sleep(rest);
+    resumed = now_ms();
 }
 
 static unsigned scan_main(void *arg) {
@@ -1524,7 +1536,7 @@ static unsigned scan_main(void *arg) {
         changed();
         bool denied = false;
         background(&back, !front);
-        uint64_t t = now_ms();
+        uint64_t t = resumed = now_ms();
         StScan *s = path ? store_scan(path, cloud, &S.cancel, progress, &back, &denied) : NULL;
         background(&back, false);
         PlatFileInfo f;

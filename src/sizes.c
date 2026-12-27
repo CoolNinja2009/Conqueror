@@ -19,9 +19,11 @@
 #define MAX_WATCH     32
 #define WORKERS       2
 #define DROP_WAIT_MS  2000       /* an automatic request not wanted for this long is removed before it starts */
-#define DROP_RUN_MS   10000      /* an automatic scan not wanted for this long is cancelled */
+#define DROP_RUN_MS   3000       /* an automatic scan not wanted for this long is cancelled */
 #define QUIET_MS      2000       /* a stale folder is scanned again only after this long without a change */
 #define MIN_AGAIN_MS  5000
+#define AGAIN_TIMES   40         /* an automatic total rests this many times as long as its scan took, so big folders are not read again and again */
+#define MAX_AGAIN_MS  3600000
 #define WATCH_BUF     (64 * 1024)
 
 typedef enum Prio { PRIO_UNVERIFIED, PRIO_STALE, PRIO_MISSING, PRIO_FORCED } Prio;
@@ -43,6 +45,7 @@ typedef struct Entry {
     PlatAtomic cancel;
     PlatAtomic64 wanted_at;     /* now_ms() of the last sizes_want */
     uint64_t last_change, last_end;
+    uint64_t began, resumed;    /* the scan that runs: its start, and the end of its last rest */
 } Entry;
 
 typedef struct Watch {
@@ -70,6 +73,7 @@ static struct {
     PlatThread *workers[WORKERS];
     PlatThread *watcher;
     PlatEvent *control;
+    uint64_t due;               /* the watcher wakes the UI at this time: a total on the screen can be calculated again. 0: none */
     Watch watch[MAX_WATCH];
 } S = { .lock = PLAT_LOCK_INIT, .work = PLAT_COND_INIT };
 
@@ -265,8 +269,10 @@ static bool load_job(sqlite3 *db, void *ctx) {
     snprintf(sql, sizeof sql, "DELETE FROM folder_sizes WHERE (volume, folder_id) NOT IN (SELECT volume, folder_id "
              "FROM folder_sizes ORDER BY calculated_at DESC LIMIT %d)", MAX_ENTRIES);
     sqlite3_exec(db, sql, NULL, NULL, NULL);
+    int64_t wall = db_now();
+    uint64_t now = now_ms();
     sqlite3_stmt *st;
-    if (sqlite3_prepare_v2(db, "SELECT volume, folder_id, path, bytes, files, folders, skipped, duration_ms, stale "
+    if (sqlite3_prepare_v2(db, "SELECT volume, folder_id, path, bytes, files, folders, skipped, duration_ms, stale, calculated_at "
                                "FROM folder_sizes ORDER BY calculated_at", -1, &st, NULL) != SQLITE_OK)
         return false;
     while (sqlite3_step(st) == SQLITE_ROW) {
@@ -288,6 +294,8 @@ static bool load_job(sqlite3 *db, void *ctx) {
         e->complete = e->skipped == 0;
         e->duration_ms = (uint32_t)sqlite3_column_int64(st, 7);
         e->stale = sqlite3_column_int(st, 8) != 0;
+        int64_t age = wall - sqlite3_column_int64(st, 9);
+        e->last_end = now - (uint64_t)(age < 0 ? MAX_AGAIN_MS : age);   /* can be before the start of the PC: only differences count */
         e->cached = true;
     }
     sqlite3_finalize(st);
@@ -359,6 +367,16 @@ static Entry *dequeue(void) {
     return e;
 }
 
+/* With the lock held: an automatic total that is not sure (stale or not verified) can be calculated again now. */
+static uint64_t rest_left(const Entry *e, uint64_t now) {
+    uint64_t rest = (uint64_t)e->duration_ms * AGAIN_TIMES;
+    if (rest < MIN_AGAIN_MS) rest = MIN_AGAIN_MS;
+    if (rest > MAX_AGAIN_MS) rest = MAX_AGAIN_MS;
+    uint64_t gone = now - e->last_end;
+    return gone < rest ? rest - gone : 0;
+}
+static bool rested(const Entry *e, uint64_t now) { return !rest_left(e, now); }
+
 /* ---- workers ---- */
 
 static void progress(const DirSize *d, void *ctx) {
@@ -373,6 +391,9 @@ static void progress(const DirSize *d, void *ctx) {
         static volatile uint64_t last_wake;
         if (now - last_wake >= 1000) { last_wake = now; S.wake(); }
     }
+    uint32_t rest = dirsize_rest(now - e->began, now - e->resumed, 4);
+    if (rest && !plat_atomic_get(&e->cancel)) plat_sleep(rest);
+    e->resumed = now_ms();
 }
 
 static SizeWhy why_of_error(uint32_t err) {
@@ -415,6 +436,7 @@ static unsigned worker(void *arg) {
         SizeWhy fail = SIZE_WHY_NONE;
         bool link = false, persist = false;
         uint64_t t0 = now_ms();
+        e->began = e->resumed = t0;
         if (!forced) plat_thread_priority(NULL, PLAT_PRIORITY_BACKGROUND_BEGIN);
         OpsId oid;
         uint32_t attrs = path ? plat_attrs(path) : PLAT_ATTR_INVALID;
@@ -481,24 +503,27 @@ static unsigned worker(void *arg) {
 
 /* ---- invalidation ---- */
 
-/* With the lock held. */
-static void mark_stale(Entry *e, uint64_t now) {
+/* With the lock held. True: the window shows something different now. A folder in which a program writes all the time gives this once
+ * for each calculation, not for each write, so the window does not draw all the time. */
+static bool mark_stale(Entry *e, uint64_t now) {
     e->last_change = now;
     if (e->running) e->changed_during = true;
     if (e->has_total && !e->stale) {
         e->stale = true;
         post_row(e, 1);
+        return true;
     }
+    return false;
 }
 
-/* With the lock held: the entry at norm and the entries of all its ancestors. */
+/* With the lock held: the entry at norm and the entries of all its ancestors. Gives the number of those that changed for the window. */
 static int stale_up(const wchar_t *norm, uint64_t now) {
     int n = 0;
     wchar_t *p = _wcsdup(norm);
     if (!p) return 0;
     for (;;) {
         Entry *e = find_norm(p);
-        if (e) { mark_stale(e, now); n++; }
+        if (e && mark_stale(e, now)) n++;
         wchar_t *cut = wcsrchr(p, PLAT_SEP);
         if (!cut) break;
         *cut = 0;
@@ -528,15 +553,15 @@ static void watch_close(Watch *w) {
     memset(w, 0, sizeof *w);
 }
 
-/* With the lock held: the records of one completed read. overflow: the list of changes was lost. */
-static void watch_records(Watch *w, bool overflow) {
+/* With the lock held: the records of one completed read. overflow: the list of changes was lost. True: the window shows something different. */
+static bool watch_records(Watch *w, bool overflow) {
     uint64_t now = now_ms();
+    int n = 0;
     if (overflow) {
         /* The buffer overflowed: anything below the folder can have changed. */
         for (int i = 0; i < S.count; i++)
-            if (norm_inside(w->norm, S.e[i]->norm, false)) mark_stale(S.e[i], now);
-        stale_up(w->norm, now);
-        return;
+            if (norm_inside(w->norm, S.e[i]->norm, false)) n += mark_stale(S.e[i], now);
+        return n + stale_up(w->norm, now) > 0;
     }
     size_t pos = 0;
     const wchar_t *name;
@@ -553,10 +578,11 @@ static void watch_records(Watch *w, bool overflow) {
             /* The parent of the item that changed, and every folder above it. */
             wchar_t *cut = wcsrchr(full, PLAT_SEP);
             if (cut) *cut = 0;
-            stale_up(full, now);
+            n += stale_up(full, now);
             free(full);
         }
     }
+    return n > 0;
 }
 
 static unsigned watcher(void *arg) {
@@ -587,9 +613,15 @@ static unsigned watcher(void *arg) {
             slot[n++] = i;
         }
         ev[n] = S.control;
+        uint64_t now = now_ms();
+        bool due = S.due && now >= S.due;
+        if (due) S.due = 0;
+        uint32_t wait = S.due ? (uint32_t)(S.due - now) : PLAT_FOREVER;
         plat_unlock(&S.lock);
+        if (due) { bump(); if (S.wake) S.wake(); }          /* a frame that shows the folder calls sizes_want */
 
-        int r = plat_wait_any(ev, n + 1, PLAT_FOREVER);
+        int r = plat_wait_any(ev, n + 1, wait);
+        if (r == PLAT_WAIT_TIMEOUT) continue;
         if (r == n) continue;                                 /* control: the list changed or stopping */
         if (r < 0) { plat_sleep(50); continue; }
         plat_lock(&S.lock);
@@ -597,7 +629,7 @@ static unsigned watcher(void *arg) {
         bool changed = false;
         if (w->dir && !w->closing && w->pw) {
             PlatWatchResult res = plat_watch_result(w->pw);
-            if (res != PLAT_WATCH_FAILED) { watch_records(w, res == PLAT_WATCH_OVERFLOW); changed = true; }
+            if (res != PLAT_WATCH_FAILED) changed = watch_records(w, res == PLAT_WATCH_OVERFLOW);
             if (!plat_watch_next(w->pw)) {
                 /* The folder went away or the drive was removed. */
                 plat_watch_close(w->pw);
@@ -808,8 +840,10 @@ static SizeInfo info_of(const Entry *e) {
         if (e->stale && !automatic && !busy) { s.state = SIZE_NONE; s.why = SIZE_WHY_CHANGED; return s; }
         s.state = e->complete ? SIZE_COMPLETE : SIZE_PARTIAL;
         s.has_total = true;
-        s.cached = e->cached;
-        s.recalculating = busy || (automatic && (e->stale || !e->verified));
+        bool unsure = e->stale || !e->verified;
+        bool soon = (uint64_t)e->duration_ms * AGAIN_TIMES <= MIN_AGAIN_MS || rested(e, now_ms());   /* a small folder waits some seconds only */
+        s.recalculating = busy || (automatic && unsure && soon);
+        s.cached = e->cached || unsure;      /* a total that rests is not from just now */
         s.bytes = e->bytes;
         s.files = e->files;
         s.folders = e->folders;
@@ -853,6 +887,7 @@ static Entry *entry_for(uint32_t volume, uint64_t id, const wchar_t *path) {
 void sizes_want(uint32_t volume, uint64_t id, const wchar_t *path, SizePlace place) {
     if (!S.loaded || !path || !*path) return;
     uint64_t now = now_ms();
+    bool sooner = false;
     plat_lock(&S.lock);
     Entry *e = entry_for(volume, id, path);
     if (e) {
@@ -861,13 +896,17 @@ void sizes_want(uint32_t volume, uint64_t id, const wchar_t *path, SizePlace pla
         if (S.auto_on && !e->on_demand && !e->link && !e->fail && !e->queued && !e->running) {
             if (!e->has_total) enqueue(e, PRIO_MISSING, false);
             else if (e->stale) {
-                uint64_t again = e->duration_ms * 10ull;
-                if (again < MIN_AGAIN_MS) again = MIN_AGAIN_MS;
-                if (now - e->last_change >= QUIET_MS && now - e->last_end >= again) enqueue(e, PRIO_STALE, false);
-            } else if (!e->verified && now - e->last_end >= MIN_AGAIN_MS) enqueue(e, PRIO_UNVERIFIED, false);
+                if (now - e->last_change >= QUIET_MS && rested(e, now)) enqueue(e, PRIO_STALE, false);
+            } else if (!e->verified && rested(e, now)) enqueue(e, PRIO_UNVERIFIED, false);
+            if (!e->queued && e->has_total && (e->stale || !e->verified)) {
+                uint64_t left = rest_left(e, now), quiet = e->stale ? now - e->last_change : QUIET_MS;
+                if (quiet < QUIET_MS && QUIET_MS - quiet > left) left = QUIET_MS - quiet;
+                if (left && (!S.due || now + left < S.due)) { S.due = now + left + 10; sooner = true; }
+            }
         }
     }
     plat_unlock(&S.lock);
+    if (sooner) plat_event_set(S.control);
 }
 
 void sizes_calculate(uint32_t volume, uint64_t id, const wchar_t *path) {

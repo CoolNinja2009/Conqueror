@@ -48,6 +48,8 @@ One scan gives a list of items, sorted by date. An item is one file with its nam
 subfolder and one type together. When there are more than 200,000 named files, the limit for "small" doubles and more files go
 into cells. Thus the memory has a limit also for a full drive. The scan reads no file content. It runs at low priority
 while the user looks at the place, and in the background mode of Windows when not. On a busy disk that mode was 27 times slower.
+For the strip, the scan works for one eighth of the time after the first 0.5 s (`dirsize_rest`). The large view and "Calculate
+again" get full speed.
 
 Sparse, compressed and large files count with their space on the disk, not with their size (`plat_file_disk_size`).
 

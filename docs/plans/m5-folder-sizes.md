@@ -120,13 +120,17 @@ Only `complete` with zero bytes shows `0 KB`. A partial total always shows `At l
 - `sizes_want` is called for each visible folder row in each frame. It only updates a "last wanted" time and adds
   a request if one is necessary. It does no input or output.
 - An automatic request that was not wanted for 2 s is removed before it starts. An automatic scan in progress is
-  cancelled (the `cancel` flag of `dirsize_scan`) if its folder was not wanted for 10 s. A forced scan continues
+  cancelled (the `cancel` flag of `dirsize_scan`) if its folder was not wanted for 3 s. A forced scan continues
   until it is complete, the drive goes away, or the application closes.
 - Automatic scans run with `THREAD_MODE_BACKGROUND_BEGIN` (low input/output priority) so that the folder listing
   stays fast. Forced scans run at normal priority.
-- A stale folder that stays visible is scanned again only after 2 s without a new change, and not earlier than
-  `max(5 s, 10 × the last duration)` after its last scan. This prevents continuous scans of folders such as
-  `C:\Users`.
+- An automatic scan runs at full speed for 0.5 s. After that it works for a quarter of the time (`dirsize_rest`), so the
+  fans stay quiet.
+- A total that is stale or not verified is calculated again not earlier than `max(5 s, 40 × the last duration)` after its
+  last scan, and after one hour at most. This is also true after a restart and when the user comes back to a folder. A stale
+  folder must also have 2 s without a new change. Until then the old total shows as a cached result.
+- A change wakes the window only when a total becomes stale, not for each write. One timed wake (`S.due`) comes when a visible
+  total can be calculated again.
 - After a scan: `DIRSIZE_NOT_FOUND` gives "gone"; `DIRSIZE_DENIED` gives "denied"; `DIRSIZE_NOT_A_FOLDER` gives
   "gone". If the result has skipped folders, examine the root again (`GetFileAttributesW`): if the root is gone
   or the device is not ready, the result is "offline" and is not cached (a drive that was removed during the

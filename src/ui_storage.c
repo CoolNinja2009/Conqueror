@@ -247,6 +247,8 @@ static void keep_part(const StScan *was, const StScan *is) {
         if (!wcscmp(is->names + is->parts[i].name, was->names + was->parts[part].name)) { sg_b.part = i; return; }
 }
 
+static void set_range(SgView *v, int range, float secs);
+
 void sg_pull(SgView *v) {
     v->now = (double)time(NULL);
     uint64_t rev = store_revision();
@@ -270,11 +272,11 @@ void sg_pull(SgView *v) {
     if (d && d->n && !v->set) {
         /* The first data of a place can come before its scan: then the estimate moves the start, and the range is set again. */
         v->set = d->n > 2 || (d->scan && !v->in.scanning);
-        if (!v->custom) sg_set_range(v, v->range, 0);
+        if (!v->custom) set_range(v, v->range, 0);      /* in each frame until the scan ends: it must not ask for a frame */
     }
 }
 
-void sg_set_range(SgView *v, int range, float secs) {
+static void set_range(SgView *v, int range, float secs) {
     v->range = range;
     v->custom = false;
     double span = range_span[range] > 0 ? range_span[range] : v->now - v->tmin, lead = 0;
@@ -283,6 +285,10 @@ void sg_set_range(SgView *v, int range, float secs) {
     TlView to = { from, v->now + lead };
     tl_axis_bounds(&v->ax, v->tmin, v->tmax, fmaxf(v->xw, 40));
     tl_axis_set(&v->ax, to, app_reduced_motion() ? 0 : secs);
+}
+
+void sg_set_range(SgView *v, int range, float secs) {
+    set_range(v, range, secs);
     bare_wake();
 }
 
