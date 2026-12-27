@@ -46,7 +46,7 @@ The setup program has no signature, so Windows can show a warning. To check the 
 the same page:
 
 ```powershell
-Get-FileHash .\Conqueror-1.0.0-setup.exe
+Get-FileHash .\Conqueror-1.0.2-setup.exe
 ```
 
 On a new install, the option *Open folders in Conqueror* is selected. Clear it if you want to keep File Explorer for that.
