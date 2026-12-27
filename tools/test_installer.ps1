@@ -135,6 +135,7 @@ if (Test-Path -LiteralPath $uninstaller) {
     } finally {
         Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue
         $holder.WaitForExit()
+        Remove-Item -LiteralPath $ready -ErrorAction SilentlyContinue   # the end of the test removes only an empty folder
     }
     Check 'update preserves user file' ((Test-Path -LiteralPath $userFile) -and [IO.File]::ReadAllText($userFile) -eq $contents)
 
