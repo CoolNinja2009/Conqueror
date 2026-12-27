@@ -95,6 +95,7 @@ tools\make_installer.ps1
 
 The script builds the Release app with MSVC and packs it with CPack and NSIS 3 into
 `build-msvc\Conqueror-<version>-setup.exe`. Install [NSIS](https://nsis.sourceforge.io) first.
+At its end, `tools\make_portable.ps1` makes `Conqueror-<version>-portable.zip` from the same files.
 
 - `-Build <build folder>` uses a different build folder.
 - The installer includes ripgrep. `-Rg <path to rg.exe>` includes a different one. Its licence files must be next

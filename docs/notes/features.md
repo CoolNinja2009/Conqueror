@@ -888,7 +888,7 @@ Conqueror.exe --picker save --dir "C:\Projects" --name "Draft" --ext txt
 - **Portable mode.** `:portable on` (or *Settings > Startup*) puts the file `Conqueror.portable` next to
   `Conqueror.exe` and copies the state to `ConquerorData`. At the next start, Conqueror and its helpers keep all
   state there and write nothing to the registry or to `%LOCALAPPDATA%`. The default file manager setting is not
-  available in portable mode.
+  available in portable mode. The file `Conqueror-<version>-portable.zip` of a release has portable mode on from the start.
 
 ## Saved state
 

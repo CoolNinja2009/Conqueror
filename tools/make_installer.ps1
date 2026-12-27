@@ -1,9 +1,9 @@
 <#
-make_installer.ps1: builds Conqueror (MSVC, Release) and its setup wizard.
+make_installer.ps1: builds Conqueror (MSVC, Release), its setup wizard and the portable ZIP.
 
     tools\make_installer.ps1 [-Rg <path to rg.exe>] [-Build <build folder>] [-DiskWrites] [-Prerelease beta]
 
-Writes <build folder>\Conqueror-<version>-setup.exe. Needs Visual Studio 2022 and NSIS 3
+Writes <build folder>\Conqueror-<version>-setup.exe and Conqueror-<version>-portable.zip (tools\make_portable.ps1). Needs Visual Studio 2022 and NSIS 3
 (https://nsis.sourceforge.io). The installer ships ripgrep: CMake fetches its pinned release, or -Rg names
 another rg.exe, whose license files must be next to it, as they are in ripgrep's release zip.
 
@@ -47,3 +47,4 @@ try {
 } finally { Pop-Location }
 Get-ChildItem $Build -Filter 'Conqueror-*-setup.exe' | Sort-Object LastWriteTime | Select-Object -Last 1 |
     ForEach-Object { "Installer: $($_.FullName) ($([math]::Round($_.Length / 1MB, 1)) MB)" }
+& (Join-Path $PSScriptRoot 'make_portable.ps1') -Build $Build

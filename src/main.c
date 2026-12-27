@@ -1119,7 +1119,8 @@ static bool open_window(bool spare, bool early) {
     }
     if (win && sscanf(win, "%dx%d", &ww, &wh) != 2) ww = 1280, wh = 800;
     BareWindowOptions o = { .width = ww, .height = wh, .title = picker_active() ? picker_title() : "Conqueror", .frameless = !picker_active(), .min_width = 720,
-                            .min_height = 460, .zoom = zoom ? (float)atof(zoom) : 0, .maximized = place.max, .prepared = spare };
+                            .min_height = 460, .zoom = zoom ? (float)atof(zoom) : 0, .maximized = place.max, .prepared = spare,
+                            .no_snapshot = portable_on() };   /* getenv in Bare does not see the BARE_BEATER of portable.c */
     return early ? bare_window_early_(&o) : bare_window_with_(&o);
 }
 

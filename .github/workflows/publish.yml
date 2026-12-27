@@ -60,6 +60,7 @@ jobs:
             [ "$f" = SHA256SUMS ] || awk '{print $2}' SHA256SUMS | grep -qxF "$f" || fail "$f is not in SHA256SUMS."
           done
           [ -f "Conqueror-${TAG#v}-setup.exe" ] || fail "The setup program is missing."
+          [ -f "Conqueror-${TAG#v}-portable.zip" ] || fail "The portable ZIP is missing."
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
       - name: Publish
         run: |

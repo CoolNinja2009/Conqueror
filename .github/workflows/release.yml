@@ -1,4 +1,4 @@
-# Makes a release: the setup program for Windows and, if you select them, the Linux packages and the Mac disk image. With
+# Makes a release: the setup program and the portable ZIP for Windows and, if you select them, the Linux packages and the Mac disk image. With
 # the option `publish` (on), publish.yml then makes it public. Without it, the release stays a draft. GitHub makes the tag at that moment. The guide is docs/notes/ci.md.
 name: Release
 run-name: Release${{ inputs.prerelease && format(' ({0})', inputs.prerelease) || '' }} from ${{ github.ref_name }}${{ !inputs.draft && ' (files only)' || '' }}
@@ -68,7 +68,7 @@ jobs:
           if [ -n "$PRERELEASE" ]; then
             [[ "$PRERELEASE" =~ ^(alpha|beta|rc)(\.[1-9][0-9]*)?$ ]] || fail "The label of a test release is alpha, beta or rc, with an optional number: beta.2"
             # Only the Windows build has the label. A package with the plain version would look like the final one.
-            if [ "$LINUX" = true ] || [ "$MACOS" = true ]; then fail "A test release has the setup program for Windows only."; fi
+            if [ "$LINUX" = true ] || [ "$MACOS" = true ]; then fail "A test release has the files for Windows only."; fi
           fi
           git ls-remote --tags origin > "$RUNNER_TEMP/tags"
           if [ "$DRAFT" = true ]; then
@@ -87,7 +87,7 @@ jobs:
     if: inputs.tests
     uses: ./.github/workflows/build.yml
   windows:
-    name: Windows setup program
+    name: Windows setup program and portable ZIP
     needs: version
     runs-on: windows-2022
     timeout-minutes: 120
@@ -143,7 +143,7 @@ jobs:
           cmake -S . -B build-release -G 'Visual Studio 17 2022' -A x64 -DCONQUEROR_DEV_TOOLS=OFF "-DSPLORER_SIGN_SHA1=$($cert.Thumbprint)"
           if ($LASTEXITCODE) { throw 'cmake failed' }
           'signed=true' >> $env:GITHUB_OUTPUT
-      - name: Build the setup program
+      - name: Build the setup program and the portable ZIP
         run: |
           $options = @{ Build = Join-Path $PWD 'build-release'; Prerelease = $env:PRERELEASE }
           if ($env:DISK_WRITES -eq 'true') { $options.DiskWrites = $true }
@@ -151,12 +151,16 @@ jobs:
           ./tools/make_installer.ps1 @options
       - name: Check the files and the versions in the setup program
         run: ./tools/ci/check_setup.ps1 -Setup "build-release/Conqueror-$env:RELEASE-setup.exe" -Version $env:VERSION -Release $env:RELEASE -DiskWrites:($env:DISK_WRITES -eq 'true')
+      - name: Check the files and the versions in the portable ZIP
+        run: ./tools/ci/check_setup.ps1 -Portable "build-release/Conqueror-$env:RELEASE-portable.zip" -Version $env:VERSION -Release $env:RELEASE -DiskWrites:($env:DISK_WRITES -eq 'true')
       - name: Install, update and uninstall
         run: ./tools/test_installer.ps1 -Setup "build-release/Conqueror-$env:RELEASE-setup.exe"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-windows
-          path: Conqueror/build-release/Conqueror-*-setup.exe
+          path: |
+            Conqueror/build-release/Conqueror-*-setup.exe
+            Conqueror/build-release/Conqueror-*-portable.zip
           if-no-files-found: error
           retention-days: 5
   linux:

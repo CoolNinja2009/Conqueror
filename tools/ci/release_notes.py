@@ -12,6 +12,7 @@ from pathlib import Path
 
 KINDS = [      # the end of the file name, and what the file is
     ("-setup.exe", "Windows 10 and 11 (64-bit), setup program"),
+    ("-portable.zip", "Windows 10 and 11 (64-bit), portable: extract it and start `Conqueror.exe`"),
     ("_amd64.deb", "Debian, Ubuntu and Mint (x86-64)"),
     ("_arm64.deb", "Debian and Ubuntu (ARM64)"),
     (".x86_64.rpm", "Fedora, openSUSE and Rocky Linux (x86-64)"),

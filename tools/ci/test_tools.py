@@ -102,9 +102,10 @@ class Tests(unittest.TestCase):
 
 class Notes(unittest.TestCase):
     def test_notes(self):
-        names = ["Conqueror-0.2.1-setup.exe", "SHA256SUMS", "conqueror_0.2.1_arm64.deb", "conqueror-0.2.1-linux-x86_64-musl.tar.gz"]
+        names = ["Conqueror-0.2.1-setup.exe", "Conqueror-0.2.1-portable.zip", "SHA256SUMS", "conqueror_0.2.1_arm64.deb", "conqueror-0.2.1-linux-x86_64-musl.tar.gz"]
         got = release_notes.notes("0.2.1", names, ["One"] * 101, True, True)
         self.assertIn("| `Conqueror-0.2.1-setup.exe` | Windows", got)
+        self.assertIn("| `Conqueror-0.2.1-portable.zip` | Windows 10 and 11 (64-bit), portable", got)
         self.assertIn("Alpine", got)
         self.assertIn("(ARM64)", got)
         self.assertNotIn("| `SHA256SUMS`", got)

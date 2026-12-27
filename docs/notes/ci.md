@@ -58,7 +58,7 @@ Its other commands are `next`, `check` and `set bump|minor|major`. Do not write 
 
 | Option | Default | Effect |
 |---|---|---|
-| `prerelease` | empty | The label of a test release, for example `beta`. GitHub shows it as a pre-release. It has the setup program for Windows only |
+| `prerelease` | empty | The label of a test release, for example `beta`. GitHub shows it as a pre-release. It has the files for Windows only |
 | `draft` | on | Makes the draft. Without it, the files stay in the run for 5 days, and a different branch than `master` is possible |
 | `publish` | **on** | Publishes the draft when all jobs pass. Clear it to look at the draft first |
 | `tests` | on | Runs Build too. A failure stops the draft |
@@ -73,9 +73,12 @@ Its other commands are `next`, `check` and `set bump|minor|major`. Do not write 
 The workflow stops before the build when the version is already released. Start Version bump by hand in that case. A second run for the same
 version replaces the files of the draft and keeps the notes. It never changes a public release.
 
-The setup program always comes from a build with `CONQUEROR_DEV_TOOLS=OFF`. Without `disk_writes`, `tools/make_installer.ps1` must have its
+The setup program and the portable ZIP always come from a build with `CONQUEROR_DEV_TOOLS=OFF`. Without `disk_writes`, `tools/make_installer.ps1` must have its
 switch `-DiskWrites`, which the branch `windows-rest` adds. The workflow stops when the switch is not there. It also installs the setup program
 on the runner, compares the version of each program, looks for the disk writers, and removes it again (`tools/ci/check_setup.ps1`).
+
+`tools/make_portable.ps1` makes `Conqueror-<version>-portable.zip` from the same staged files, without goz and with the file
+`Conqueror.portable`. `check_setup.ps1 -Portable` checks it. Publish stops when a draft has no setup program or no portable ZIP.
 
 ## Secrets and settings
 
