@@ -432,6 +432,17 @@ static BareFont load_font(const wchar_t *file) {
     return bare_font_load(u8);
 }
 
+/* Characters that a font does not have, for text that ui_text_font does not change (the code editor, text previews and other
+ * text in the mono font). A file is read when the first such character comes. */
+static void add_fallback(const wchar_t *file, uint32_t c) {
+    wchar_t path[PLAT_PATH_MAX];
+    if (!plat_font_for_char(c, false, path, PLAT_PATH_MAX) && !plat_font_file(file, path, PLAT_PATH_MAX)) return;
+    char u8[PLAT_PATH_MAX * 3];
+    u8_from_w(u8, sizeof u8, path, -1);
+    BareFont f = bare_font_later(u8);
+    if (f) bare_font_add_fallback(f);
+}
+
 static void load_fonts(void) {
     /* Inter, built into Bare (regular, semibold, bold), for the UI, headings and names; ui_text_font picks a Windows
      * font for text it can't draw. */
@@ -441,6 +452,9 @@ static void load_fonts(void) {
     const void *icons = plat_font_icons(&size);
     app.icons = icons ? bare_font_from_memory(icons, size) : load_font(L"SegoeIcons.ttf");
     if (!app.icons) app.icons = load_font(L"segmdl2.ttf");
+    add_fallback(L"segoeui.ttf", 0x0628);     /* Arabic, Hebrew, Greek and Cyrillic */
+    add_fallback(L"msyh.ttc", 0x4E2D);        /* Chinese and Japanese */
+    add_fallback(L"malgun.ttf", 0xD55C);      /* Korean */
 }
 
 BareFont app_load_system_font(const wchar_t *regular, const wchar_t *semibold, const wchar_t *bold) {
