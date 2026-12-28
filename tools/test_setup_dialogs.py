@@ -67,12 +67,15 @@ def make(folder, app):
 !include LogicLib.nsh
 !include Sections.nsh
 !define APP "Conqueror"
+!define UNINSTALLER "Uninstall Conqueror.exe"
 Name "part"
 OutFile "part.exe"
 RequestExecutionLevel user
 AutoCloseWindow true
 InstallDir "{app}"
 Page instfiles
+Var DialogsWereOn
+Var PickerWasOn
 {part(t, 'Function DialogsAreOn', 'FunctionEnd')}
 Section "app"
 {part(t, '  Call DialogsAreOn', '  ClearErrors')}
@@ -134,21 +137,30 @@ def main():
              ('new install, the user clears the option', 'new', 'page', 'clear', False),
              ('the next update remembers that too', '', 'page', '', False),
              ('silent new install: nobody saw the option', 'new', 'silent', '', False),
-             ('a later update with the page', '', 'page', '', True)]
+             ('a later update with the page stays off', '', 'page', '', False),
+             ('the user ticks the option again', '', 'page', 'tick', True)]
     try:
         setup = make(root, app)
         for title, before, how, pick, want in cases:
             if before:
                 undo()
+            installed = os.path.join(app, 'Uninstall Conqueror.exe')   # setup knows an update by this file
+            own = os.path.join(app, 'picker.enabled')
             if before == 'new':
                 forget()
+                for f in (installed, own):
+                    if os.path.exists(f):
+                        os.remove(f)
+            had_own, had_on = os.path.exists(own), exists(KEY + r'\Saved')
             if how == 'silent':
                 code = subprocess.run([setup, '/S'], env={**os.environ, 'PICK': pick}, timeout=30).returncode
             else:
                 code, _ = h.run(setup, [], {'PICK': pick}, desk, 30)
             dll, marker = server(), os.path.exists(os.path.join(app, 'picker.enabled'))
+            open(installed, 'w').close()
+            keeps = had_own and not had_on   # only the other apps were off: the picker of Conqueror itself stays
             on = bool(dll) and dll.lower().startswith(app.lower()) and exists(KEY + r'\Saved') and marker
-            off = not dll and not exists(KEY + r'\Saved') and not marker
+            off = not dll and not exists(KEY + r'\Saved') and marker == keeps
             started = app.lower() in sign_in().lower()   # the user has no other option of the helper here, or the value stays
             ok = code == 0 and (on and started if want else off and (had_run or not started))
             bad += not ok
