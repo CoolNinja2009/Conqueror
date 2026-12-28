@@ -51,6 +51,12 @@ jobs:
           commit=$(jq -r .targetCommitish "$RUNNER_TEMP/release.json")
           if [ "$TESTED" != true ]; then
             good=$(gh run list --workflow build.yml --commit "$commit" --status success --json databaseId --jq length)
+            # GitHub does not list a Build that Release started, so look at the test jobs of the Release runs too
+            for run in $(gh run list --workflow release.yml --commit "$commit" --status success --json databaseId --jq '.[].databaseId'); do
+              [ "$good" -eq 0 ] || break
+              passed=$(gh run view "$run" --json jobs --jq '[.jobs[] | select(.conclusion == "success" and (.name == "Tests / Windows" or .name == "Tests / Linux"))] | length')
+              [ "$passed" -ne 2 ] || good=1
+            done
             [ "$good" -gt 0 ] || fail "Build is not green for $commit. Start Build, or Release with 'tests'."
           fi
           mkdir "$RUNNER_TEMP/files" && cd "$RUNNER_TEMP/files"

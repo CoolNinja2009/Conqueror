@@ -42,11 +42,13 @@ Conqueror is written in C11 on its own UI framework, [Bare](https://github.com/C
 1. Get `Conqueror-<version>-setup.exe` from the [latest release](https://github.com/CoolNinja2009/Conqueror/releases/latest).
 2. Run it. It needs 64-bit Windows 10 or 11, and it installs for you only, without an administrator.
 
+To use it without an installation, get `Conqueror-<version>-portable.zip` from the same page. Extract it and start `Conqueror.exe`.
+
 The setup program has no signature, so Windows can show a warning. To check the file, compare its SHA-256 with `SHA256SUMS` on
 the same page:
 
 ```powershell
-Get-FileHash .\Conqueror-1.0.2-setup.exe
+Get-FileHash .\Conqueror-1.0.3-setup.exe
 ```
 
 On a new install, the option *Open folders in Conqueror* is selected. Clear it if you want to keep File Explorer for that.
