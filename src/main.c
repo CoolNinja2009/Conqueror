@@ -8,6 +8,7 @@
 #include "plat/plat_ui.h"
 #include "plat/plat_window.h"
 #include "ui_commands.h"
+#include "ui_openalways.h"
 #include "ui_profiles.h"
 #include "ui_rules.h"
 #include "ui_continue.h"
@@ -604,7 +605,7 @@ bool app_sheet_open(void) {
            ui_settings_open_now() || ui_getplayer_open() || ui_rename_open_now() || ui_icons_open_now() || app.review_open || ui_ctx_open() ||
            ui_palette_open() || ui_rules_sheet_open() || ui_coder_sheet_open() || ui_vedit_sheet_open() ||
            ui_download_sheet_open() || ui_tools_sheet_open() || ui_quick_open_now() || ui_hashes_open() || ui_persona_open() ||
-           ui_workspace_sheet_open() || ui_plugins_sheet_open() || ui_timeline_menu_open() || ui_storage_menu_open() || ui_setup_open_now();
+           ui_workspace_sheet_open() || ui_plugins_sheet_open() || ui_timeline_menu_open() || ui_storage_menu_open() || ui_setup_open_now() || ui_openalways_open();
 }
 
 static void shortcuts(void) {
@@ -612,7 +613,7 @@ static void shortcuts(void) {
     if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_K) && !ui_ops_sheet_open() && !ui_xfer_sheet_open() &&
         !ui_history_sheet_open() && !ui_settings_open_now() && !ui_getplayer_open() && !ui_rename_open_now() && !ui_icons_open_now() &&
         !ui_arc_sheet_open() && !ui_remote_sheet_open() && !ui_rules_sheet_open() && !ui_coder_sheet_open() && !ui_vedit_sheet_open() &&
-        !ui_download_sheet_open() && !ui_tools_sheet_open() && !ui_workspace_sheet_open() && !ui_plugins_sheet_open() && !ui_setup_open_now()) {
+        !ui_download_sheet_open() && !ui_tools_sheet_open() && !ui_workspace_sheet_open() && !ui_plugins_sheet_open() && !ui_setup_open_now() && !ui_openalways_open()) {
         ui_palette_toggle();
         return;
     }

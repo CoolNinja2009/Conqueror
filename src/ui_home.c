@@ -12,6 +12,7 @@
 #include "ui_repos.h"
 #include "ui_profiles.h"
 #include "ui_continue.h"
+#include "ui_openalways.h"
 #include "plat/plat_ui.h"
 
 #include <math.h>
@@ -293,7 +294,7 @@ static void recent_row(const Recent *r, int i) {
         BareState s = bare_this();
         NavState ns = ui_nav_page(id, s.rect);
         if (s.clicked || ns.activate) {
-            if (!plat_ui_shell_open(NULL, r->target, NULL, NULL, true))
+            if (!ui_openalways_start(r->target) && !plat_ui_shell_open(NULL, r->target, NULL, NULL, true))
                 app_toast("Couldn't open %s. It may have moved or been deleted.", r->name);
         }
         if (s.right_clicked || ns.menu) ui_ctx_path(r->target, false);

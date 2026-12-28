@@ -14,6 +14,7 @@
 #include "rpath.h"
 #include "ui_commands.h"
 #include "ui_net.h"
+#include "ui_openalways.h"
 
 #define MAX_RECENT 8
 #define MAX_OPENS 8
@@ -174,7 +175,7 @@ static void finish_opens(void) {
         if (!opens[i].job || !ops_finished(opens[i].job, &r)) continue;
         if (r.done == 1) {
             wchar_t err[512];
-            if (!addr_open(opens[i].file, err, countof(err))) {
+            if (!ui_openalways_start(opens[i].file) && !addr_open(opens[i].file, err, countof(err))) {
                 char msg[600];
                 u8_from_w(msg, sizeof msg, err, -1);
                 app_toast("%s", msg);

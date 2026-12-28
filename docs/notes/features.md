@@ -212,8 +212,12 @@ subcommand, typed arguments, help, and a mark when it changes files. [commands.m
 
 Right-click an item, a selection, the empty space of a folder, a Home tile, a drive or a sidebar place.
 
-- **Items:** Open, Open in new tab, Open file location (search results and recent files), Open with, Cut, Copy,
+- **Items:** Open, Open in new tab, Open file location (search results and recent files), Open with, Always open with
+  (videos, songs and pictures), Cut, Copy,
   Rename, Delete, Copy as path, Open in Terminal, Properties.
+- **Always open with** saves one app for each media extension, only in Conqueror. The first row of its list, Default, goes
+  back to the player of Conqueror (or, for pictures, the default app of the system). Play, Resume and Continue watching
+  always use the player of Conqueror, because only that player keeps the position.
 - **Empty space:** View and Sort, New folder, Paste, Undo, Select all, Open in Terminal, Copy folder path,
   Properties.
 - **Every menu** ends with *Show more options*. This is the menu of the Windows shell, with all that extensions

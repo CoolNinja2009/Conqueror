@@ -5,6 +5,7 @@
  * and the scroll position; Up selects the folder we came out of. */
 #include "app.h"
 #include "ui_commands.h"
+#include "ui_openalways.h"
 #include "ui_seeds.h"
 #include "picker.h"
 #include "arcview.h"
@@ -14,6 +15,7 @@
 #include "doccache.h"
 #include "docsearch.h"
 #include "goz.h"
+#include "openwith.h"
 #include "query.h"
 #include "repos.h"
 #include "sizes.h"
@@ -1160,20 +1162,6 @@ void tab_reveal(Tab *t, const FsEntry *e) {
     if (p[0] && path_parent(p, parent, countof(parent))) tab_go(t, LOC_DIR, parent, name);
 }
 
-/* True unless the path is a ".ts" file that is not an MPEG transport stream. A transport stream has the sync byte
-   0x47 at the start of each 188-byte packet. TypeScript source has the same extension and opens in its own app. */
-static bool media_ts(const wchar_t *path) {
-    const wchar_t *ext = wcsrchr(path, L'.');
-    if (!ext || _wcsicmp(ext, L".ts")) return true;
-    PlatFile *f = plat_file_open(path, PLAT_OPEN_READ | PLAT_SHARE_ALL);
-    if (!f) return false;
-    unsigned char b[189];
-    uint32_t got = 0;
-    bool ok = plat_file_read(f, b, sizeof b, &got) && got == sizeof b && b[0] == 0x47 && b[188] == 0x47;
-    plat_file_close(f);
-    return ok;
-}
-
 void tab_open(Tab *t, const FsEntry *e) {
     wchar_t p[ADDR_MAX];
     tab_entry_path(t, e, p, countof(p));
@@ -1196,11 +1184,12 @@ void tab_open(Tab *t, const FsEntry *e) {
         return;
     }
     if (ui_seeds_is_packet(p)) { ui_cmd_on(UC_SEEDS_PLANT, t, (const wchar_t *[]){ p }, 1); return; }
+    if (ui_openalways_start(p)) return;   /* the app of "Always open with" */
     /* Media plays in Conqueror's own player (the "player" setting: Conqueror Player, else VLC), whatever Windows'
        default app for the type is (owner request, 2026-12-17). A video resumes where its progress is kept; with no
        player, the default app opens it and Conqueror offers a player. */
     WatchKey k;
-    if (tab_watch_key(t, e, &k) && media_ts(p)) {
+    if (tab_watch_key(t, e, &k) && openwith_ts_ok(p)) {
         ui_ops_play(t, e, true, PLAYER_PREFERRED);
         return;
     }

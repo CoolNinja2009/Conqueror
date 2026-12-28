@@ -15,6 +15,7 @@
 #include "recheck.h"
 #include "rpath.h"
 #include "ui_continue.h"
+#include "ui_openalways.h"
 #include "watch.h"
 #include "plat/plat.h"
 #include "plat/plat_ui.h"
@@ -69,7 +70,10 @@ static void start(void) {
     recheck_set_wake(app_wake);
 }
 
+static bool resume_here;     /* Continue watching: only Conqueror's player goes on where the user stopped */
+
 void ui_play_checked(const wchar_t *path) {
+    resume_here = false;
     static WatchKey k;
     start();
     memset(&k, 0, sizeof k);
@@ -79,6 +83,7 @@ void ui_play_checked(const wchar_t *path) {
 }
 
 static void play_file(const WatchKey *k) {
+    if (!resume_here && ui_openalways_start(k->path)) return;
     if (!player_is_audio(k->path)) { ui_ops_play_file(k, true, PLAYER_PREFERRED); return; }
     if (player_play(k->path, 0, PLAYER_PREFERRED) == PLAYER_STARTED) return;
     if (!plat_ui_shell_open(NULL, k->path, NULL, NULL, true)) app_toast("The player couldn't start");
@@ -228,7 +233,7 @@ static void card(const WatchItem *it, const RecheckResult *f, int i, float w) {
         }
         if (ring && !app_sheet_open() && !app.menu && bare_key_pressed(BARE_KEY_DELETE)) gone = true;
         if (gone) remove_video(it, name);
-        else if (s.clicked || ns.activate) ui_play_checked(f->key.path);
+        else if (s.clicked || ns.activate) { ui_play_checked(f->key.path); resume_here = true; }
         else if (s.right_clicked || ns.menu) ui_ctx_path(f->key.path, false);
     }
 }

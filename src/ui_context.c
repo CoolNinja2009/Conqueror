@@ -21,6 +21,7 @@
 #include "covers.h"
 #include "git.h"
 #include "player.h"
+#include "openwith.h"
 #include "db.h"
 #include "rpath.h"
 #include "quick.h"
@@ -196,6 +197,7 @@ static void close_menu(void) {
 static bool any_dir, any_file;
 static int songs;                    /* the songs among the items, and those with a cover that the user chose */
 static int own_covers;
+static bool media;                   /* one video, song or picture: "Always open with" */
 
 static void free_paths(void) {
     ui_rules_context_prepare(NULL, 0);
@@ -203,6 +205,7 @@ static void free_paths(void) {
     path_count = 0;
     any_dir = any_file = false;
     songs = own_covers = 0;
+    media = false;
 }
 
 /* The songs among the items, for "Add cover art" (covers.h). Once for each opening: covers_own reads a file. */
@@ -225,6 +228,7 @@ static int gather(Tab *t) {
         any_dir = C.path_dir;
         any_file = !C.path_dir;
         if (any_file) count_songs();
+        media = any_file && _wcsnicmp(C.path, L"peer://", 7) && openwith_media(C.path, NULL, 0) && openwith_ts_ok(C.path);
         ui_rules_context_prepare((const wchar_t *const *)paths, 1);
         return 1;
     }
@@ -240,6 +244,7 @@ static int gather(Tab *t) {
         else any_file = true;
     }
     if (!t->arc && !t->remote && any_file) count_songs();
+    media = !t->arc && !t->remote && path_count == 1 && any_file && openwith_media(paths[0], NULL, 0) && openwith_ts_ok(paths[0]);
     ui_rules_context_prepare((const wchar_t *const *)paths, path_count);   /* the rules for these items */
     return path_count;
 }
@@ -710,6 +715,7 @@ static void items_menu(Tab *t) {
         if (row("tree_open", IC_OPEN, "Open", "", true)) action = UC_OPEN;
         if (!C.path_dir && row("tree_quick", IC_EYE, "Quick look", "Space", true)) action = UC_QUICK;
         if (!C.path_dir && row("tree_with", IC_OPEN, "Open with\xE2\x80\xA6", "", true)) action = UC_OPEN_WITH;
+        if (media && row("tree_always", IC_OPEN, "Always open with\xE2\x80\xA6", "", true)) action = UC_OPEN_ALWAYS;
         if (C.path_dir && row("tree_tab", IC_ADD, "Open in new tab", "", true)) action = UC_TAB_NEW;
         if (row("tree_reveal", IC_FOLDER, "Show in folder", "Ctrl+Enter", true)) action = UC_MAP_REVEAL;
         sep();
@@ -814,6 +820,11 @@ static void items_menu(Tab *t) {
     if (one_file && row("cx_with", IC_OPEN, "Open with\xE2\x80\xA6", "", true)) {
         close_menu();
         ui_cmd_on(UC_OPEN_WITH, t, (const wchar_t *const *)paths, 1);
+        return;
+    }
+    if (one_file && media && row("cx_always", IC_OPEN, "Always open with\xE2\x80\xA6", "", true)) {
+        close_menu();
+        ui_cmd_on(UC_OPEN_ALWAYS, t, (const wchar_t *const *)paths, 1);
         return;
     }
     if (C.kind == CTX_ITEMS && dir_view) {

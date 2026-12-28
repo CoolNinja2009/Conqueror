@@ -13,6 +13,7 @@
 #include "ui_settings.h"
 #include "ui_rules.h"
 #include "ui_net.h"
+#include "ui_openalways.h"
 #include "ui_props.h"
 #include "ui_tags.h"
 #include "ui_fm.h"
@@ -126,6 +127,8 @@ static const CmdDef table[] = {
     /* items */
     { UC_OPEN, "open", NULL, "Open", "Opens the selection, or the items you name.", "Enter", IC_OPEN, SEL, { PATHS("items") }, 1 },
     { UC_OPEN_WITH, "openwith", NULL, "Open with\xE2\x80\xA6", "Shows the apps that can open a file.", "", IC_OPEN, SEL,
+      { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_OPEN_ALWAYS, "openwith", "always", "Always open with\xE2\x80\xA6", "Chooses the app that opens every file of this media type.", "", IC_OPEN, SEL,
       { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
     { UC_LOCATE, "locate", NULL, "Open file location", "Opens the folder of a file, with the file selected.", "Ctrl+Enter", IC_FOLDER, SEL,
       { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
@@ -1277,7 +1280,7 @@ static bool disk_only(int id) {
     case UC_GROUP: case UC_MOVE_TO: case UC_COPY_TO: case UC_PANE_COPY: case UC_PANE_MOVE: case UC_SHARE:
     case UC_TERMINAL: case UC_PROMPT: case UC_CODE: case UC_FOLDER_PROPERTIES: case UC_PROPERTIES: case UC_NEW_FOLDER:
     case UC_SIZE_CALC: case UC_SIZE_RECALC: case UC_SEARCH_INCLUDE: case UC_CONTENTS: case UC_WATCHED: case UC_UNWATCH:
-    case UC_PLAY: case UC_PLAY_OVER: case UC_MORE: case UC_CUT: case UC_COPY: case UC_COPY_PATH: case UC_OPEN_WITH:
+    case UC_PLAY: case UC_PLAY_OVER: case UC_MORE: case UC_CUT: case UC_COPY: case UC_COPY_PATH: case UC_OPEN_WITH: case UC_OPEN_ALWAYS:
     case UC_FOLDER_ICON: case UC_COVER_ADD: case UC_COVER_REMOVE: case UC_HASH: case UC_IN_USE: case UC_VERSIONS: case UC_KEEP: case UC_FREE:
     case UC_SHRINK: case UC_SEEDS_BACK: case UC_SEEDS_PACK:
         return true;
@@ -1828,7 +1831,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
                     if (!went) tab_go(t, LOC_DIR, it.list[i], NULL);
                     else app_new_tab(LOC_DIR, it.list[i], false);
                     went = true;
-                } else if (!plat_ui_shell_open(NULL, it.list[i], NULL, NULL, true)) {
+                } else if (!ui_openalways_start(it.list[i]) && !plat_ui_shell_open(NULL, it.list[i], NULL, NULL, true)) {
                     app_toast("Couldn't open it");
                     ok = false;
                 }
@@ -1841,6 +1844,11 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         items_get(&it, t, paths, n, argv, argc, 0);
         if (it.n != 1) { app_toast("Select one file first"); ok = false; break; }
         if (!ui_openwith_run((const wchar_t *const *)it.list, 1)) { app_toast("Couldn't show the list of apps"); ok = false; }
+        break;
+    case UC_OPEN_ALWAYS:
+        items_get(&it, t, paths, n, argv, argc, 0);
+        if (it.n != 1) { app_toast("Select one file first"); ok = false; break; }
+        ok = ui_openalways_run(it.list[0]);
         break;
     case UC_LOCATE: {
         if (!(paths && n) && !argc) {

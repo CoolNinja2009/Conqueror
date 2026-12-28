@@ -76,6 +76,7 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:address` | Selects the address so you can enter a new one. | Ctrl+L |  |
 | `:open [items...]` | Opens the selection, or the items you name. | Enter |  |
 | `:openwith [file]` | Shows the apps that can open a file. |  |  |
+| `:openwith always [file]` | Chooses the app that opens every file of this media type. |  |  |
 | `:locate [file]` | Opens the folder of a file, with the file selected. | Ctrl+Enter |  |
 | `:code [items...]` | Opens the selection, or this folder, in Visual Studio Code. |  |  |
 | `:code locate` | Chooses the Visual Studio Code app to use. |  |  |

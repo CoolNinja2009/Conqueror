@@ -6,6 +6,7 @@
 #include "app.h"
 #include "icons.h"
 #include "ui_commands.h"
+#include "ui_openalways.h"
 #include "ui_rules.h"
 #include "ui_quick.h"
 #include "sizes.h"
@@ -1165,6 +1166,7 @@ void ui_overlays(void) {
     ui_tools_sheet();
     ui_hashes_sheet();
     ui_props_sheet();
+    ui_openalways_sheet();
     ui_persona_sheet();
     ui_ctx_overlay();
     if (!ui_props_open()) ui_sizes_overlay();

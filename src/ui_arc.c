@@ -10,6 +10,7 @@
 #include "plat/plat_fileop.h"
 #include "plat/plat_ui.h"
 #include "ui_commands.h"
+#include "ui_openalways.h"
 #include "ui_seeds.h"
 #include "arcpath.h"
 #include "arctools.h"
@@ -866,7 +867,7 @@ static void job_ended(AJob *j) {
     if (j->kind == J_OPEN) {
         if (j->res.status == ARC_OK) {
             wchar_t err[512];
-            if (!addr_open(j->open, err, countof(err))) {
+            if (!ui_openalways_start(j->open) && !addr_open(j->open, err, countof(err))) {
                 char msg[600];
                 u8_from_w(msg, sizeof msg, err, -1);
                 app_toast("%s", msg);

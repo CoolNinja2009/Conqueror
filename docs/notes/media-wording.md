@@ -21,6 +21,20 @@ The rules for all areas are in `docs/notes/product-voice.md`.
 | Palette / menu with a video selected | Play or resume the video / Start the video over | |
 | Double-click / Enter on a video | (opens in the tracked player according to the preference) | |
 
+### Always open with
+
+| Where it appears | Title / control | Body / toast |
+| --- | --- | --- |
+| Context menu, one video, song or picture | Always open with… | |
+| Sheet | Always open .mp4 files with | This applies in Conqueror only. You can change it here at any time. |
+| First row, video or song | Default (the player in Conqueror) | |
+| First row, picture | Default (the Windows default app) | |
+| The row in use | Current | |
+| Buttons | Choose another app… / Cancel / Always open | |
+| After a choice | | .mp4 files now open with VLC media player. |
+| After Default | | Conqueror opens .mp4 files the default way again. |
+| The app is gone or doesn't start | | Couldn't open it with VLC media player. Choose another app in "Always open with". |
+
 ### Cover art of songs
 
 | Where it appears | Title / control | Body / toast |
