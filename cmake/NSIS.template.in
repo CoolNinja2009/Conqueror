@@ -249,6 +249,34 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+; ConquerorOpen.exe can still run after --quit: a second copy waits for "Show in folder", or the first one ends slowly. Windows then
+; refuses to replace the file, and a silent setup keeps the old program and tells nothing. An old helper looks for the dialog DLL of
+; its own version, so --set-dialogs fails and other apps get the Windows dialogs. A program that runs can get a different name. The
+; next start of the helper after that deletes it (plat_dialogs_repair).
+!macro FREE_OPEN
+  ${If} ${FileExists} "$INSTDIR\ConquerorOpen.exe"
+    StrCpy $R8 0
+    ${Do}
+      ClearErrors
+      FileOpen $R9 "$INSTDIR\ConquerorOpen.exe" a
+      ${IfNot} ${Errors}
+        FileClose $R9
+        ${ExitDo}
+      ${EndIf}
+      Sleep 100
+      IntOp $R8 $R8 + 1
+    ${LoopUntil} $R8 >= 20
+    ${If} $R8 >= 20   ; not ${Errors}: a test of it clears it
+      StrCpy $R8 1
+      ${DoWhile} ${FileExists} "$INSTDIR\ConquerorOpen.old$R8.exe"
+        IntOp $R8 $R8 + 1
+      ${Loop}
+      Rename "$INSTDIR\ConquerorOpen.exe" "$INSTDIR\ConquerorOpen.old$R8.exe"
+    ${EndIf}
+    ClearErrors
+  ${EndIf}
+!macroend
+
 ; An uninstall stops the copies. The complete files stay. A file without its bytes would never open again.
 !macro STOP_INSTANT
   ${If} ${FileExists} "$INSTDIR\ConquerorInstant.exe"
@@ -474,6 +502,7 @@ Section "${APP}" SecApp
   ${If} ${FileExists} "$INSTDIR\${UNINSTALLER}"
     ExecWait '"$INSTDIR\${UNINSTALLER}" /S /UPDATE _?=$INSTDIR'
   ${EndIf}
+  !insertmacro FREE_OPEN
 
   SetOutPath "$INSTDIR"
   ; the player is the option below: an earlier one goes, and comes back only if it's still chosen
@@ -871,6 +900,7 @@ Section "Uninstall"
   !insertmacro FREE_DLL "ConquerorDialog-${RELEASE}"
   !insertmacro FREE_DLL "ConquerorDialog32-${RELEASE}"
   Delete /REBOOTOK "$INSTDIR\ConquerorDialog*.dll"
+  Delete /REBOOTOK "$INSTDIR\ConquerorOpen.old*.exe"
   ; only what this installer copied (CPack's list), never the whole folder
   Delete "$INSTDIR\picker.enabled"
 @CPACK_NSIS_DELETE_FILES@

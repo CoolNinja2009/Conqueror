@@ -196,12 +196,33 @@ void picker_activate(Tab *t, const FsEntry *e) {
     } else choose(t, path);
 }
 
+void picker_made(Tab *t, const char *name) {
+    snprintf(picker.made, sizeof picker.made, "%s", name);
+    picker.made_nav = t->nav;
+}
+
+bool picker_fresh(Tab *t) {
+    if (!picker.made[0] || picker.made_nav != t->nav) return false;
+    if (t->soon[0]) return !strcmp(t->soon, picker.made);
+    int pos = t->sel.count == 1 && t->focus && tab_selected(t, t->focus) ? tab_find(t, t->focus) : -1;
+    if (pos < 0) return false;
+    const FsEntry *e = tab_at(t, pos);
+    return strlen(picker.made) == (size_t)e->name_len && !memcmp(e->name, picker.made, (size_t)e->name_len);
+}
+
 void picker_accept(Tab *t) {
     Picker *p = &picker;
     if (p->done || p->waiting) return;
     p->error = NULL;
     if (t->arc || t->remote) { p->error = "Choose a local or network folder."; return; }
     wchar_t path[ADDR_MAX];
+    /* a folder that the user made a moment ago: the list does not show it yet, so it is not selected */
+    if (!p->edited && t->soon[0] && picker_fresh(t) && t->path) {
+        wchar_t *soon = w_dup_u8(t->soon);
+        bool there = soon && path_join(path, ADDR_MAX, t->path, soon) && plat_attrs(path) != PLAT_ATTR_INVALID;
+        free(soon);
+        if (there) { choose(t, path); return; }
+    }
     if (!p->edited && t->sel.count) {
         if (t->sel.count > 1 && !(p->options & PO_MANY)) { p->error = "Choose just one item."; return; }
         wchar_t **all = calloc((size_t)t->sel.count, sizeof *all);

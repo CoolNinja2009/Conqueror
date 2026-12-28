@@ -44,6 +44,10 @@ The setting for other apps is off. Look for the key `HKCU\Software\Conqueror\Dia
 setting is on. The switch "Use the Conqueror picker inside Conqueror" and the file `picker.enabled` of setup do not change
 other apps.
 
+An update can also turn it off (up to 1.0.3). Setup could not replace a `ConquerorOpen.exe` that still ran, and told nothing. The old helper
+then looked for the DLL of its own version, and `--set-dialogs` failed. To see this, compare the version of `ConquerorOpen.exe` with
+`Conqueror.exe`. Since 1.0.4, setup gives the old helper a different name first (`FREE_OPEN`, `tools/test_setup_locked.py`).
+
 ## When a caught app still gets the Windows dialog
 
 - The app uses the option `FOS_ALLNONSTORAGEITEMS` (items that are not files).

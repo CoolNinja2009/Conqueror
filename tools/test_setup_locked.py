@@ -1,4 +1,4 @@
-"""Tests setup while another program has a dialog DLL loaded.
+"""Tests setup while another program has a dialog DLL loaded, and while ConquerorOpen.exe still runs.
 
     python tools/test_setup_locked.py [ConquerorDialog-<version>.dll]
 
@@ -41,6 +41,76 @@ SectionEnd
     if r.returncode:
         sys.exit(r.stdout + r.stderr)
     return out
+
+
+def make_open(root, app, macro, free):
+    out = os.path.join(root, 'open-free.exe' if free else 'open-plain.exe')
+    with open(os.path.join(root, 'open.nsi'), 'w', encoding='utf-8') as f:
+        f.write(f'''Unicode true
+!include LogicLib.nsh
+Name "part"
+OutFile "{out}"
+RequestExecutionLevel user
+InstallDir "{app}"
+{macro}
+Section
+  SetOutPath "$INSTDIR"
+  {'!insertmacro FREE_OPEN' if free else ''}
+  File "{os.path.join(root, 'new', 'ConquerorOpen.exe')}"
+SectionEnd
+''')
+    r = subprocess.run([MAKENSIS, '/V2', '/WX', os.path.join(root, 'open.nsi')], capture_output=True, text=True)
+    if r.returncode:
+        sys.exit(r.stdout + r.stderr)
+    return out
+
+
+def test_open(template):
+    """The helper runs while setup replaces it. ping.exe is the helper here."""
+    i = template.index('!macro FREE_OPEN')
+    macro = template[i:template.index('!macroend', i) + len('!macroend')]
+    use, copy = template.index('!insertmacro FREE_OPEN'), template.index('File /r /x player')
+    root, bad, p = tempfile.mkdtemp(prefix='cq-open-'), 0, None
+    app, new = os.path.join(root, 'app'), os.path.join(root, 'new')
+    exe = os.path.join(app, 'ConquerorOpen.exe')
+    os.mkdir(app), os.mkdir(new)
+    with open(os.path.expandvars(r'%SystemRoot%\System32\ping.exe'), 'rb') as f:
+        old = f.read()
+    fresh = old + b'the new version'
+    with open(exe, 'wb') as f:
+        f.write(old)
+    with open(os.path.join(new, 'ConquerorOpen.exe'), 'wb') as f:
+        f.write(fresh)
+
+    def read(path):
+        with open(path, 'rb') as f:
+            return f.read()
+
+    def check(title, ok):
+        nonlocal bad
+        bad += not ok
+        print('ok  ' if ok else 'FAIL', title, '' if ok else sorted(os.listdir(app)))
+
+    try:
+        check('setup frees the helper before it copies the files', use < copy)
+        plain, free = make_open(root, app, macro, False), make_open(root, app, macro, True)
+        p = subprocess.Popen([exe, '-n', '60', '127.0.0.1'], stdout=subprocess.DEVNULL)
+        subprocess.run([plain, '/S'], timeout=30)
+        check('without FREE_OPEN, the old helper stays (the fault is there)', read(exe) == old and p.poll() is None)
+        subprocess.run([free, '/S'], timeout=30)
+        check('with FREE_OPEN, the new helper is there', read(exe) == fresh and p.poll() is None)
+        check('the helper that runs has a new name', read(os.path.join(app, 'ConquerorOpen.old1.exe')) == old)
+        p.kill()
+        p.wait(10)
+        os.remove(os.path.join(app, 'ConquerorOpen.old1.exe'))
+        subprocess.run([free, '/S'], timeout=30)
+        check('an update when no helper runs', read(exe) == fresh and os.listdir(app) == ['ConquerorOpen.exe'])
+    finally:
+        if p:
+            p.kill()
+            p.wait(10)
+        shutil.rmtree(root, ignore_errors=True)
+    return bad
 
 
 def main():
@@ -107,6 +177,7 @@ def main():
             p.kill()
             p.wait(10)
         shutil.rmtree(root, ignore_errors=True)
+    bad += test_open(t)
     return 1 if bad else 0
 
 

@@ -11,6 +11,8 @@ typedef struct {
     char title[512], name[ADDR_MAX * 3], type[1536];
     const char *error;
     bool all, edited, done;
+    char made[NAME_MAX_U8];          /* the folder that the user made last, in the listing made_nav */
+    unsigned made_nav;
     int result;
     uint32_t options;              /* PO_ values: what the caller asked for */
     bool pipe, waiting;            /* another app asks (pickpipe.c); waiting: the app decides about the result */
@@ -29,6 +31,8 @@ void picker_start(void);
 void picker_frame(void);
 void picker_activate(Tab *t, const FsEntry *e);
 void picker_accept(Tab *t);
+void picker_made(Tab *t, const char *name);   /* New folder made this folder */
+bool picker_fresh(Tab *t);                    /* that folder is the selection, or will be when the list shows it */
 int picker_result(void);
 /* The end of a pick: the paths go to the caller. For another app, its answer decides if the picker closes. */
 void picker_commit(Tab *t, wchar_t *const *paths, int n);

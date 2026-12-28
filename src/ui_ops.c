@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "app.h"
+#include "picker.h"
 #include "icons.h"
 #include "plat/plat_ui.h"
 #include "addr.h"
@@ -686,6 +687,7 @@ static void named_done(uint32_t e, bool made, Tab *t, const wchar_t *dir, const 
     if (t) {
         if (tab_searching(t)) tab_reload(t, true);   /* a search isn't watched: run it again */
         tab_select_soon(t, name);
+        if (made && picker_active()) picker_made(t, name);
     }
 }
 

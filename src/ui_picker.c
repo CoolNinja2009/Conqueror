@@ -48,6 +48,7 @@ static void keys(Tab *t) {
         if (ctrl && bare_key_pressed(BARE_KEY_Z)) ui_cmd(UC_UNDO, t);
         else if (app.nav_side) ui_nav_keys(NAV_SIDE);
         else if (!tab_lists(t)) ui_nav_keys(NAV_PAGE + app.pane);
+        else if (!alt && picker_fresh(t) && bare_key_pressed(BARE_KEY_ENTER)) { picker.edited = false; picker_accept(t); }   /* New folder, a name, Enter, Enter */
         else if (picker.mode == PICK_FOLDER && !t->sel.count && bare_key_pressed(BARE_KEY_ENTER)) picker_accept(t);
         else ui_files_keys();
     }

@@ -38,6 +38,10 @@ Test-PickerCase 'open' '25:key:alt+n;32:text:report.txt;45:key:enter' 0 $two
 Test-PickerCase 'multi' '24:key:end;36:key:shift+up;50:key:enter' 0 @($one,$two)
 Test-PickerCase 'folder' '25:key:enter' 0 $dir
 Test-PickerCase 'folder' '18:key:home;25:key:enter;45:key:home;55:key:enter;75:key:enter' 0 $empty
+# New folder, then Enter for the name and Enter for the folder, faster than the list shows the new folder
+Test-PickerCase 'folder' '25:key:ctrl+shift+n;35:text:Fresh;45:key:enter;47:key:enter' 0 (Join-Path $dir 'Fresh')
+Test-PickerCase 'save --name Notes.txt' '25:key:ctrl+shift+n;35:text:Deep;45:key:enter;47:key:enter;85:key:alt+n;92:key:enter' 0 (Join-Path $dir 'Deep\Notes.txt')
+Test-PickerCase 'folder' '25:key:ctrl+shift+n;35:text:Slow;45:key:enter;90:key:enter' 0 (Join-Path $dir 'Slow')
 Test-PickerCase 'open --name missing.txt' '20:key:alt+n;35:key:enter;70:key:esc' 1
 Test-PickerCase 'save --name Notes --filter *.txt' '30:key:enter' 0 (Join-Path $dir 'Notes.txt')
 Test-PickerCase 'save --name report.txt' '25:key:enter;48:key:esc;60:key:esc' 1

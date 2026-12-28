@@ -177,6 +177,20 @@ PlatErr plat_dialogs_undo(void) {
     return e;
 }
 
+/* Setup gives a helper that still runs a different name (FREE_OPEN in cmake/NSIS.template.in). A delete fails while it runs. */
+static void delete_old_helpers(const wchar_t *dir) {
+    wchar_t pattern[MAX_PATH * 3], path[MAX_PATH * 3];
+    WIN32_FIND_DATAW fd;
+    swprintf(pattern, MAX_PATH * 3, L"%lsConquerorOpen.old*.exe", dir);
+    HANDLE f = FindFirstFileW(pattern, &fd);
+    if (f == INVALID_HANDLE_VALUE) return;
+    do {
+        swprintf(path, MAX_PATH * 3, L"%ls%ls", dir, fd.cFileName);
+        DeleteFileW(path);
+    } while (FindNextFileW(f, &fd));
+    FindClose(f);
+}
+
 void plat_dialogs_repair(void) {
     wchar_t saved[300], key[300], v[MAX_PATH * 3], dll[MAX_PATH * 3], dir[MAX_PATH * 2], pattern[MAX_PATH * 3];
     HANDLE mx = lock();
@@ -193,6 +207,7 @@ void plat_dialogs_repair(void) {
         if (mine && (!exists || (same_dir && _wcsicmp(v, dll)))) set_locked();
         else if (!mine && !exists) undo_locked();
     }
+    if (folder_of_program(dir, MAX_PATH * 2)) delete_old_helpers(dir);
     if (folder_of_program(dir, MAX_PATH * 2) && (dll_path(dll, MAX_PATH * 3, false))) {
         WIN32_FIND_DATAW fd;
         swprintf(pattern, MAX_PATH * 3, L"%lsConquerorDialog*.dll", dir);
