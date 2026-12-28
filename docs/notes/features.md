@@ -845,11 +845,11 @@ current folder in File Explorer.
 
 ## File picker and file dialogs
 
-Both settings are in *Settings > Startup*, below *File dialogs*.
+The switch **Use Conqueror to open and save files** is at the top of *Settings > Startup*. `:dialogs on` and `:dialogs off` do the
+same. It sets both parts:
 
-- **Use Conqueror to open and save files in other apps** replaces the Open and Save dialogs of other apps. Setup turns
-  it on, if you do not clear the option. Apps that run as administrator keep the Windows dialog. See
-  [the list](file-dialogs.md).
+- **Other apps.** It replaces their Open and Save dialogs. Setup turns it on, if you do not clear the option. Apps that run as
+  administrator keep the Windows dialog. See [the list](file-dialogs.md). *More options* has a list of apps that keep the Windows dialogs.
 - **Use the Conqueror picker inside Conqueror** is for the requests of Conqueror itself: a folder, files for an archive,
   cover art, folder pictures and the place of a program. A saved setting has priority over the choice in setup. If the picker
   cannot start, Conqueror opens the Windows dialog.

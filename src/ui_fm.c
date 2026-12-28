@@ -9,6 +9,7 @@
 #include "plat/plat_sync.h"
 #include "explorerkeep.h"
 #include "db.h"
+#include "picker.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -226,8 +227,25 @@ void ui_dialogs_set(bool on) {
     dlg_state = -1;
     helper_refresh();   /* it catches the dialogs that the DLL does not get */
     if (e != PLAT_ERR_SUCCESS) app_toast("Couldn't change the file dialogs of other apps (error %u).", (unsigned)e);
-    else app_toast(on ? "Other apps now use Conqueror to open and save files."
-                      : "Other apps use the " W_OS " dialogs again.");
+    else app_toast(on ? "Your apps now use Conqueror to open and save files."
+                      : "Your apps use the " W_OS " dialogs again.");
+}
+
+static bool others_can(void) {
+#ifdef _WIN32
+    return ui_dialogs_possible() || (!portable_env() && ui_dialogs_state() != UI_FM_OFF);
+#else
+    return false;
+#endif
+}
+bool ui_dialogs_on(void) { return others_can() ? ui_dialogs_state() == UI_FM_ON : picker_enabled(); }
+
+void ui_dialogs_use(bool on) {
+    if (others_can()) {
+        ui_dialogs_set(on);
+        if ((ui_dialogs_state() == UI_FM_ON) != on) return;   /* it tells the error */
+    } else app_toast(on ? "Conqueror now uses its own picker." : "Conqueror uses the " W_OS " dialogs again.");
+    db_set_bool("dialogs.conqueror", on);
 }
 
 /* At start: repairs the registration, and tells one time about a program in which the picker failed twice. */

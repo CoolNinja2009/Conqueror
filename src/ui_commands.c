@@ -823,6 +823,12 @@ static const CmdDef table[] = {
       "", IC_SEARCH, 0, { { "name", CMD_ARG_TEXT, false, true, NULL } }, 1 },
     { UC_SMART_REMOVE, "smart", "remove", "Remove a smart folder", "Removes the smart folder from the sidebar.", "",
       IC_DELETE, 0, { { "name", CMD_ARG_TEXT, false, true, NULL } }, 1 },
+#ifndef __APPLE__
+    { UC_DIALOGS_ON, "dialogs", "on", "Use Conqueror to open and save files", "Conqueror takes the place of the Open and Save dialogs, also in your other apps.",
+      "", IC_FOLDER, 0, { { 0 } }, 0 },
+    { UC_DIALOGS_OFF, "dialogs", "off", "Use the " W_OS " dialogs to open and save files", "Your apps get the " W_OS " dialogs again.",
+      "", IC_FOLDER, 0, { { 0 } }, 0 },
+#endif
     /* the default file manager (ui_fm.c) */
     { UC_FM_ON, "fm", "on", "Open folders in Conqueror",
       "Folders on the desktop and in other apps open in Conqueror. Use \"all\" for every user of this PC, which needs "
@@ -1668,6 +1674,11 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         { wchar_t tp[ADDR_MAX]; bool comb = false; if (!(paths && n) && t == active_tab() && ui_tools_map_shown() && ui_tools_map_preview(tp, countof(tp), NULL, &comb, NULL) && !comb && tp[0]) { const wchar_t *onep[1] = { tp }; ok = ui_tags_run(id, t, one, argc ? 1 : 0, onep, 1); } else ok = ui_tags_run(id, t, one, argc ? 1 : 0, it.list, it.n); }
         break;
     }
+#ifndef __APPLE__
+    case UC_DIALOGS_ON: case UC_DIALOGS_OFF:
+        ui_dialogs_use(id == UC_DIALOGS_ON);
+        break;
+#endif
     case UC_FM_ON: case UC_FM_OFF:
         ok = ui_fm_run(id, argc > 0 && strcmp(argv[0], "all") == 0, NULL);
         break;

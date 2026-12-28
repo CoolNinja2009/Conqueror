@@ -35,6 +35,8 @@ bool ui_fm_option(int o);
 UiFmState ui_dialogs_state(void);
 bool ui_dialogs_possible(void);
 void ui_dialogs_set(bool on);
+bool ui_dialogs_on(void);       /* the one switch: other apps, or only Conqueror where other apps can't use it */
+void ui_dialogs_use(bool on);   /* sets both: other apps and Conqueror itself */
 int ui_dialogs_apps(const wchar_t **exe, bool *failed, int max);
 void ui_dialogs_exclude(const wchar_t *exe, bool on);
 void ui_fm_set_option(int o, bool on);
