@@ -1,4 +1,4 @@
-"""Regression test: a file drag that rests on a tab opens that tab.
+"""Regression test: a file drag that rests on a tab opens that tab, and one that rests on a part of the address bar goes there.
 
     python tools/test_tab_drag.py <Conqueror.exe> [--keep]
 
@@ -31,6 +31,21 @@ def drag(frame, a, b, rest):
     end = frame + 30 + rest
     return steps + [f'{end}:key:escape', f'{end + 6}:up:{b[0]}:{b[1]}']
 
+
+# The folders of the address cases. Five parts are in the address bar, so what comes before them does not change the places.
+TRAIL = ['alpha folder', 'bravo folder', 'charlie folder', 'delta folder', 'echo folder']
+NEXUS = 'nexus dark'
+CRUMBS = {
+    # name: (look, the place on the address bar, the third item of the list, frames of rest, the log tells this folder or None)
+    'address, Normal': (NORMAL, (434, 64), (300, 303), 60, 'charlie folder'),
+    'address, a long rest goes one time': (NORMAL, (434, 64), (300, 303), 160, 'charlie folder'),
+    'address, a short rest': (NORMAL, (434, 64), (300, 303), 20, None),
+    'address, the open folder': (NORMAL, (620, 64), (300, 303), 60, None),
+    'address, the folders before': (NORMAL, (178, 64), (300, 303), 160, 'trail'),
+    'address, Liquid': (LIQUID, (487, 111), (330, 327), 160, 'charlie folder'),
+    'address, Nexus': (NEXUS, (542, 89), (330, 327), 160, 'charlie folder'),
+}
+WENT = 'a rest opens the folder '
 
 CASES = {
     # name: (look, the command that fills the second tab, frames of rest at 60 a second, the tab opens)
@@ -76,8 +91,33 @@ def main():
             return title, False, 'the drag did not stop at Esc'
         return title, (OPENED in text) == opens, 'the tab opened' if OPENED in text else 'the tab did not open'
 
+    def crumb(item):
+        i, (title, (look, at, row, rest, goes)) = item
+        base = os.path.join(root, f'c{i}')
+        folder = os.path.join(base, 'trail', *TRAIL)
+        os.makedirs(folder)
+        os.makedirs(os.path.join(base, 'state'))
+        for n in range(6):
+            open(os.path.join(folder, f'file {n}.txt'), 'w').close()
+        log = os.path.join(base, 'drag.log')
+        env = {'CONQUEROR_STATE_DIR': os.path.join(base, 'state'), 'CONQUEROR_NET_SHEET': 'none', 'CONQUEROR_APPEARANCE': look,
+               'CONQUEROR_PROFILE_PANEL': 'none', 'CONQUEROR_DND_LOG': log, 'BARE_FIXED_DT': '0.016667',
+               'BARE_EVENTS': '; '.join(drag(90, row, at, rest)), 'BARE_CAPTURE': os.path.join(base, 'end.bmp'),
+               'BARE_CAPTURE_FRAMES': str(180 + rest)}
+        code, crash = h.run(exe, [folder], env, desk, 50)
+        text = open(log, encoding='utf-8', errors='replace').read() if os.path.exists(log) else ''
+        if code != 0:
+            return title, False, 'did not stop' if code is None else f'exit 0x{code:08X}' + (f' at +0x{crash:X}' if crash else '')
+        if 'start 1 items' not in text:
+            return title, False, 'the drag did not start'
+        if 'escape' not in text or 'release at' in text:
+            return title, False, 'the drag did not stop at Esc'
+        went = [os.path.basename(x.split(WENT, 1)[1].strip()) for x in text.splitlines() if WENT in x]
+        return title, went == ([goes] if goes else []), f'went to {went}'
+
     with ThreadPoolExecutor(4) as pool:
-        results = list(pool.map(case, enumerate(CASES.items())))
+        tabs = pool.map(case, enumerate(CASES.items()))
+        results = list(tabs) + list(pool.map(crumb, enumerate(CRUMBS.items())))
     for title, ok, why in results:
         print(f'{"ok  " if ok else "FAIL"} {title}: {why}')
     if '--keep' in sys.argv:

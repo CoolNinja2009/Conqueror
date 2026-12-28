@@ -99,13 +99,28 @@ static void tab_glyph(const Tab *t, float size, BareColor c) {
     else ui_icon(IC_FOLDER, size - 2, c);
 }
 
+/* After a rest opened something, the drag must move before the next rest counts: the parts of the address bar move when a
+ * folder opens, so a pointer that stays there can be on a different folder. */
+static struct { bool on; BareVec2 at; } rest_held;
+
+static bool drag_held(void) {
+    BareVec2 m;
+    if (!rest_held.on) return false;
+    if (ui_dnd_pointer(&m)) {
+        float dx = m.x - rest_held.at.x, dy = m.y - rest_held.at.y;
+        if (dx * dx + dy * dy < 20.0f * 20.0f) return true;
+    }
+    rest_held.on = false;
+    return false;
+}
+
 /* A drag that rests 0.6 s on a tab opens it, as in a browser. This is for all tabs: from Home or This PC, for example,
  * the drag goes on to a folder or a drive. on: the tab is open now. */
-static bool drag_rests(BareId id, bool on) {
+static bool drag_rested(BareId id, bool on) {
     static BareId rest_id;
     static double rest_t0;
     const double least = 0.6;
-    if (on || !ui_dnd_over(id)) {
+    if (on || !ui_dnd_over(id) || drag_held()) {
         if (rest_id == id) rest_id = 0;
         return false;
     }
@@ -113,6 +128,11 @@ static bool drag_rests(BareId id, bool on) {
     if (rest_id != id) { rest_id = id; rest_t0 = now; }
     if (now - rest_t0 < least) { bare_wake_in((float)(least - (now - rest_t0)) + 0.02f); return false; }
     rest_id = 0;
+    rest_held.on = ui_dnd_pointer(&rest_held.at);
+    return true;
+}
+static bool drag_rests(BareId id, bool on) {
+    if (!drag_rested(id, on)) return false;
     ui_dnd_log("a rest opens the tab %08x", (unsigned)id);
     return true;
 }
@@ -282,12 +302,16 @@ static bool tight;   /* the header has no space for a long trail: the panes besi
 static bool trail;   /* the Liquid header's trail: smaller crumbs under the title */
 
 static bool crumb_middle;   /* the last crumb() call: the segment got a middle-click */
+static bool crumb_rest;     /* the last crumb() call: a drag rested on the segment, so its place opens */
+static const wchar_t *crumb_open;   /* the open folder: a drop goes there while the drag still is where it opened the folder */
 
-/* dir is the folder that the segment opens (NULL: not a drop target). */
+/* dir is the folder that the segment opens (NULL: no drop, but a drag that rests there opens it). */
 static bool crumb(BareId id, const char *label, bool last, const wchar_t *dir) {
     bool clicked = false;
-    bool hot = dir && ui_dnd_hot(id);
+    bool here = last && !trail, held = drag_held();
+    bool hot = held ? here && ui_dnd_hot(id) : here ? dir && ui_dnd_hot(id) : ui_dnd_over(id);
     crumb_middle = false;
+    crumb_rest = drag_rested(id, here);
     bare_row(.id = id, .height = trail || L.compact ? 22.0f : L.liquid ? 28.0f : 26.0f, .pad = { 0, trail ? 6.0f : 7.0f, 0, trail ? 6.0f : 7.0f },
              .a11y = { .role = BARE_ROLE_BUTTON, .help = last ? "Edit the address" : "Go to this folder" },
              .align = BARE_CENTER, .radius = L.liquid ? 14.0f : 4.0f, .hover = { .color = L.hover },
@@ -296,7 +320,9 @@ static bool crumb(BareId id, const char *label, bool last, const wchar_t *dir) {
         BareState cs = bare_this();
         clicked = cs.clicked;
         crumb_middle = cs.middle_clicked;
-        if (dir) ui_dnd_zone(id, cs.rect, dir);
+        if (held && crumb_open) ui_dnd_zone(id, cs.rect, crumb_open);
+        else if (dir) ui_dnd_zone(id, cs.rect, dir);
+        else ui_dnd_rest_zone(id, cs.rect);
         bare_text(label, .font = app.font, .size = trail ? 12.0f : L.font, .color = last && !trail ? L.text : L.muted,
                   .nowrap = true, .ellipsis = true, .weight = last && L.liquid && !trail ? BARE_SEMIBOLD : BARE_REGULAR,
                   .shadow = L.text_shadow);
@@ -310,11 +336,20 @@ static void path_node(void) {
     bare_box(.width = 6, .height = 6, .radius = 3, .color = L.accent, .shadow = {0, 0, 8, 2, L.accent});
 }
 
+static void rest_goes(Tab *t, LocKind kind, const wchar_t *path) {
+    wchar_t go[ADDR_MAX] = L"";
+    if (path) wcscpy(go, path);
+    ui_dnd_log("a rest opens the folder %ls", kind == LOC_DIR ? go : kind == LOC_HOME ? L"Home" : L"This PC");
+    tab_go(t, kind, kind == LOC_DIR ? go : NULL, NULL);
+}
+
 static void breadcrumbs(Tab *t) {
+    crumb_open = t->kind == LOC_DIR && !t->remote ? t->path : NULL;
     if (t->kind == LOC_HOME || t->kind == LOC_THISPC) {
         ui_icon(t->kind == LOC_HOME ? IC_HOME : IC_PC, 14, L.muted);
         if (t->kind == LOC_THISPC) {
             if (crumb(BARE_ID("crumb_home"), "Home", false, NULL)) tab_go(t, LOC_HOME, NULL, NULL);
+            else if (crumb_rest) { rest_goes(t, LOC_HOME, NULL); return; }
             path_node();
         }
         if (crumb(BARE_ID("crumb_last"), t->title, true, NULL)) app_begin_edit();
@@ -379,15 +414,18 @@ static void breadcrumbs(Tab *t) {
         if (end > 0) path_node();
     } else if (show_from == 0) {
         if (crumb(BARE_ID("crumb_pc"), W_PC, false, NULL)) tab_go(t, LOC_THISPC, NULL, NULL);
+        else if (crumb_rest) { rest_goes(t, LOC_THISPC, NULL); return; }
         if (end > 0) path_node();
     } else {
         if (crumb(BARE_ID("crumb_more"), "\xE2\x80\xA6", false, NULL)) app_begin_edit();
+        else if (crumb_rest) { rest_goes(t, LOC_DIR, prefix[show_from - 1]); return; }   /* the nearest folder that is not shown */
         path_node();
     }
     for (int i = show_from; i < end; i++) {
         bool last = i == end - 1;
         bool seg_click = crumb(BARE_IDI("crumb", (uint32_t)i), label[i], last,
                               rpath_is_remote(prefix[i]) ? NULL : prefix[i]);
+        if (crumb_rest) { rest_goes(t, LOC_DIR, prefix[i]); return; }
         bool seg_new = crumb_middle || (seg_click && bare_key_down(BARE_KEY_CTRL));   /* middle or Ctrl+click: new tab */
         if (seg_new) {
             wchar_t go[ADDR_MAX];
