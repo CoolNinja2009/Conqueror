@@ -19,13 +19,30 @@ static struct {
     wchar_t path[ADDR_MAX];
     char ext[8];
     PlatOpener *apps;
+    BareImage *icons;               /* one for each app, 0: none or not read yet */
+    int read;                       /* the icons that were read: some in each frame, because a disk can be slow */
     int n, cur;                     /* cur: -1 is the row Default */
     int saved;                      /* the row of the saved choice */
 } S;
 
+/* The icons of a closed sheet. The frame that closed it still draws them, so the next frame frees them. */
+static struct { BareImage *v; int n; } old;
+
+static void free_old(void) {
+    for (int i = 0; i < old.n; i++) if (old.v[i]) bare_image_free(old.v[i]);
+    free(old.v);
+    old.v = NULL;
+    old.n = 0;
+}
+
 bool ui_openalways_open(void) { return S.open; }
 
 static void close_sheet(void) {
+    if (S.icons) {
+        free_old();
+        old.v = S.icons;
+        old.n = S.n;
+    }
     free(S.apps);
     memset(&S, 0, sizeof S);
 }
@@ -34,7 +51,7 @@ bool ui_openalways_start(const wchar_t *path) {
     OpenChoice c;
     if (!_wcsnicmp(path, L"peer://", 7) || !openwith_get(path, &c) || !openwith_ts_ok(path)) return false;
     ui_seeds_opens(path);
-    if (plat_opener_open(c.id, path)) return true;
+    if (plat_opener_open(c.id, c.name, path)) return true;
     app_toast("Couldn't open it with %s. Choose another app in \"Always open with\".", c.name);
     return false;
 }
@@ -44,12 +61,35 @@ static bool put_first(const char *id, const char *name) {
     PlatOpener *v = realloc(S.apps, (size_t)(S.n + 1) * sizeof *v);
     if (!v) return false;
     S.apps = v;
+    BareImage *icons = realloc(S.icons, (size_t)(S.n + 1) * sizeof *icons);
+    if (!icons) return false;
+    S.icons = icons;
+    memmove(icons + 1, icons, (size_t)S.n * sizeof *icons);
+    icons[0] = 0;
+    S.read = 0;
     memmove(v + 1, v, (size_t)S.n * sizeof *v);
     memset(v, 0, sizeof *v);
     snprintf(v->id, sizeof v->id, "%s", id);
     snprintf(v->name, sizeof v->name, "%s", name);
+    snprintf(v->icon, sizeof v->icon, "%s", id);
     S.n++;
     return true;
+}
+
+static void read_icons(void) {
+    for (int k = 0; k < 3 && S.icons && S.read < S.n; k++, S.read++) {
+        const char *from = S.apps[S.read].icon;
+        size_t len = strlen(from);
+        if (S.icons[S.read] || !len) continue;
+        if (len > 4 && !_stricmp(from + len - 4, ".png")) { S.icons[S.read] = bare_image_load(from); continue; }
+        wchar_t file[1024];
+        int index = -1;
+        w_from_u8(file, 1024, from, -1);
+        unsigned char *px = plat_shell_item(file, NULL, 0, &index) && index >= 0 ? plat_shell_icon_pixels(index, false) : NULL;
+        if (px) S.icons[S.read] = bare_image_from_pixels(48, 48, px);
+        free(px);
+    }
+    if (S.read < S.n) app_wake();
 }
 
 static int find(const char *id) {
@@ -67,10 +107,12 @@ bool ui_openalways_run(const wchar_t *path) {
     wcscpy(S.path, path);
     snprintf(S.ext, sizeof S.ext, "%s", ext);
     S.n = plat_openers(path, &S.apps);
+    S.icons = calloc((size_t)S.n + 1, sizeof *S.icons);
     OpenChoice c;
     S.saved = -1;
     if (openwith_get(path, &c)) {
         S.saved = find(c.id);
+        for (int i = 0; S.saved < 0 && i < S.n; i++) if (!strcmp(S.apps[i].name, c.name)) S.saved = i;   /* a Store app after an update */
         if (S.saved < 0 && put_first(c.id, c.name)) S.saved = 0;
     }
     S.cur = S.saved;
@@ -129,6 +171,10 @@ static bool app_row(int i, const char *name, const char *note) {
         BareState s = bare_this();
         if (s.clicked) S.cur = i;
         if (s.double_clicked) { S.cur = i; go = true; }
+        bare_stack(.width = 20, .height = 20, .align = BARE_CENTER) {
+            if (i >= 0 && S.icons && S.icons[i]) bare_box(.width = 20, .height = 20, .image = S.icons[i]);
+            else ui_icon(i >= 0 ? IC_OPEN : quick_is_image(S.path) ? IC_PICTURES : IC_PLAY, 15, L.muted);
+        }
         bare_text(name, .font = app.font, .size = 13, .color = L.text, .nowrap = true, .ellipsis = true);
         if (note) bare_text(note, .font = app.font, .size = 11.5f, .color = L.muted, .nowrap = true);
     }
@@ -136,7 +182,9 @@ static bool app_row(int i, const char *name, const char *note) {
 }
 
 void ui_openalways_sheet(void) {
+    free_old();
     if (!S.open) return;
+    read_icons();
     if (bare_key_pressed(BARE_KEY_ESCAPE)) { close_sheet(); return; }
     if (bare_key_pressed(BARE_KEY_DOWN) && S.cur < S.n - 1) { S.cur++; S.reveal = true; }
     if (bare_key_pressed(BARE_KEY_UP) && S.cur > -1) { S.cur--; S.reveal = true; }

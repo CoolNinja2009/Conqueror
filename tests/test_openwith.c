@@ -55,9 +55,9 @@ TEST(an_app_that_is_gone) {
     fx_file(L"clip.mp4", "x");
     fx_path(p, L"clip.mp4");
 #ifdef _WIN32
-    CHECK(!plat_opener_open("C:\\No such folder\\player.exe", p));
+    CHECK(!plat_opener_open("C:\\No such folder\\player.exe", "No such player", p));
 #endif
-    CHECK(!plat_opener_open("no-such-app", p));
+    CHECK(!plat_opener_open("no-such-app", "No such app", p));
 }
 
 #ifdef _WIN32
@@ -66,6 +66,9 @@ TEST(the_apps_of_windows) {
     int n = plat_openers(L"C:\\x.txt", &v);                   /* each Windows has an app for text */
     CHECK(n > 0);
     for (int i = 0; i < n; i++) CHECK(v[i].id[0] && v[i].name[0]);
+    int icons = 0;
+    for (int i = 0; i < n; i++) icons += v[i].icon[0] && v[i].icon[0] != '@';
+    CHECK(icons > 0);
     free(v);
 }
 #endif

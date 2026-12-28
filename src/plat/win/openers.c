@@ -33,6 +33,19 @@ static bool walk(const PlatChar *path, bool (*each)(IAssocHandler *h, const char
     return hit;
 }
 
+/* The icon of a Store app is a PNG file in its package ("@{package?ms-resource:...}"). */
+static void icon_of(IAssocHandler *h, char *out, int cap) {
+    LPWSTR at = NULL;
+    int index = 0;
+    wchar_t file[1024];
+    if (SUCCEEDED(IAssocHandler_GetIconLocation(h, &at, &index)) && at) {
+        const wchar_t *from = at;
+        if (at[0] == L'@') from = SUCCEEDED(SHLoadIndirectString(at, file, 1024, NULL)) ? file : L"";
+        if (!narrow(from, out, cap)) out[0] = 0;
+    }
+    CoTaskMemFree(at);
+}
+
 typedef struct List { PlatOpener *v; int n, cap, front; } List;
 
 static bool add(IAssocHandler *h, const char *id, void *user) {
@@ -44,6 +57,7 @@ static bool add(IAssocHandler *h, const char *id, void *user) {
     CoTaskMemFree(ui);
     for (int i = 0; ok && i < l->n; i++) ok = _stricmp(l->v[i].id, id) != 0;
     if (!ok) return false;
+    icon_of(h, o.icon, sizeof o.icon);
     if (l->n == l->cap) {
         int cap = l->cap ? l->cap * 2 : 16;
         PlatOpener *v = realloc(l->v, (size_t)cap * sizeof *v);
@@ -65,25 +79,40 @@ int plat_openers(const PlatChar *path, PlatOpener **out) {
     return l.n;
 }
 
-typedef struct Start { const char *id; IDataObject *data; bool ok; } Start;
+/* An app that was removed can still be in the list of Windows. */
+static bool there(const char *id) {
+    wchar_t exe[1024];
+    return MultiByteToWideChar(CP_UTF8, 0, id, -1, exe, 1024) && (PathIsRelativeW(exe) || PathFileExistsW(exe));
+}
+
+typedef struct Start { const char *id, *name; bool by_name; IDataObject *data; bool ok; } Start;
 
 static bool start(IAssocHandler *h, const char *id, void *user) {
     Start *s = user;
-    if (_stricmp(id, s->id)) return false;
+    if (s->by_name) {
+        LPWSTR ui = NULL;
+        char name[128];
+        bool same = SUCCEEDED(IAssocHandler_GetUIName(h, &ui)) && ui && narrow(ui, name, sizeof name) && !strcmp(name, s->name);
+        CoTaskMemFree(ui);
+        if (!same) return false;
+    } else if (_stricmp(id, s->id)) return false;
+    if (!there(id)) return false;
     s->ok = SUCCEEDED(IAssocHandler_Invoke(h, s->data));
     return true;
 }
 
-bool plat_opener_open(const char *id, const PlatChar *path) {
+bool plat_opener_open(const char *id, const char *name, const PlatChar *path) {
     wchar_t exe[1024];
     if (!MultiByteToWideChar(CP_UTF8, 0, id, -1, exe, 1024)) return false;
-    bool program = !PathIsRelativeW(exe);
-    if (program && !PathFileExistsW(exe)) return false;      /* removed: the list of Windows can still have it */
+    bool program = !PathIsRelativeW(exe) && PathFileExistsW(exe);
     IShellItem *item = NULL;
-    Start s = { .id = id };
+    Start s = { .id = id, .name = name };
     if (SUCCEEDED(SHCreateItemFromParsingName(path, NULL, &IID_IShellItem, (void **)&item))) {
         if (SUCCEEDED(IShellItem_BindToHandler(item, NULL, &BHID_DataObject, &IID_IDataObject, (void **)&s.data))) {
-            walk(path, start, &s);
+            if (!walk(path, start, &s) && !program && name[0]) {
+                s.by_name = true;
+                walk(path, start, &s);
+            }
             IDataObject_Release(s.data);
         }
         IShellItem_Release(item);
