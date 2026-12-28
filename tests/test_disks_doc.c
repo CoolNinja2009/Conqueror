@@ -98,6 +98,9 @@ TEST(health_and_scan) {
     CHECK(is(&d, "Health", "Watch this disk. 3 bad sectors were replaced.", DOC_WATCH) && is(&d, "Life left", "80%", DOC_PLAIN) && is(&d, "Errors of the cable", "2", DOC_WATCH));
     CHECK(is(&d, "Time in use", "18,452 hours", DOC_PLAIN) && !fact(&d, "Starts") && !fact(&d, "Life used"));
     doc_clear(&d);
+    answer(&d, "smart", NULL, 0, "{\"level\":\"good\",\"reason\":\"A note.\",\"bad_sectors\":1}");
+    CHECK(is(&d, "Health", "Healthy. A note.", DOC_GOOD) && is(&d, "Bad sectors", "1", DOC_PLAIN));
+    doc_clear(&d);
     answer(&d, "scan", NULL, 0, "{\"read\":1000000,\"seconds\":65,\"counts\":[1,2,3,4,5,0],\"bad\":2,\"bad_bytes\":8192}");
     CHECK(is(&d, "Time", "1 min 05 s", DOC_PLAIN) && fact(&d, "Can't be read")->tone == DOC_BAD);
     CHECK(d.line[d.n - 2].tone == DOC_WATCH && d.line[d.n - 1].tone == DOC_PLAIN);

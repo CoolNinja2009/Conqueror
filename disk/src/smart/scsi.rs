@@ -135,7 +135,7 @@ pub fn health(p: &Pages) -> Option<(Health, Vec<Row>)> {
         h.raise(Level::Watch, "The disk had errors that it could not correct.");
     }
     if let Some(n) = h.bad_sectors.filter(|n| *n > 0) {
-        h.raise(Level::Watch, format!("The disk replaced {n} bad sectors."));
+        h.raise(Level::Watch, super::health::replaced_text(n));
     }
     if h.wear_percent.is_some_and(|w| w >= 90) {
         h.raise(Level::Watch, "The disk is near the end of its planned life.");

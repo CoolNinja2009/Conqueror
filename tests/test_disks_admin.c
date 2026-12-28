@@ -785,8 +785,14 @@ TEST(smart) {
     attribute(d, 0, 5, 1, 90, 8);
     sum(d);
     CHECK(wd_smart_parse(d, NULL, 0, false, &h) && h.level == DISK_HEALTH_WATCH && h.bad_sectors == 8 && strstr(h.reason, "8"));
+    CHECK(wd_smart_parse(d, NULL, 0, true, &h) && h.level == DISK_HEALTH_GOOD && h.bad_sectors == 8 && strstr(h.reason, "8 weak blocks"));   /* normal for an SSD */
+    attribute(d, 0, 5, 1, 90, 11);
+    sum(d);
+    CHECK(wd_smart_parse(d, NULL, 0, true, &h) && h.level == DISK_HEALTH_WATCH && !strcmp(h.reason, "The disk replaced 11 bad sectors."));
+    attribute(d, 0, 5, 1, 90, 8);
     attribute(d, 3, 197, 0, 100, 3);
     sum(d);
+    CHECK(wd_smart_parse(d, NULL, 0, true, &h) && h.level == DISK_HEALTH_WATCH);
     CHECK(wd_smart_parse(d, NULL, 0, false, &h) && h.bad_sectors == 11 && strstr(h.reason, "can't read 3"));
     t[2] = 5; t[3] = 95;                                                 /* the limit of attribute 5 is 95, and its value is 90 */
     sum(t);

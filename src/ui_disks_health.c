@@ -210,7 +210,7 @@ static void graph(float w, float h) {
         if (s.rect.w < 80) continue;
         w = s.rect.w;
         float bottom = h - 24;
-        BareColor c = v == V_TEMP && hi >= 70 ? L.warn : (v == V_BAD || v == V_CABLE) && hi > 0 ? L.danger : L.accent;
+        BareColor c = v == V_TEMP && hi >= 70 ? L.warn : ((v == V_BAD && H.now.level != DISK_HEALTH_GOOD) || v == V_CABLE) && hi > 0 ? L.danger : L.accent;
         sg_begin(&H.canvas, w, h, bottom);
         float px = 0, py = 0, near = 1e9f, nx = 0, ny = 0;
         int at = -1, some = 0;

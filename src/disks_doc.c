@@ -471,7 +471,7 @@ void doc_health(DiskDoc *d, const DiskHealth *h) {
     if (h->wear_percent >= 0) doc_fact(d, h->wear_percent >= 90 ? DOC_WATCH : DOC_PLAIN, "Life used", "%d%%", h->wear_percent);
     count_fact(d, "Time in use", h->hours, false, " hours");
     if (h->bytes_written >= 0) { disk_size_text((uint64_t)h->bytes_written, a, sizeof a); doc_fact(d, DOC_PLAIN, "Written in total", "%s", a); }
-    count_fact(d, "Bad sectors", h->bad_sectors, true, "");
+    count_fact(d, "Bad sectors", h->bad_sectors, h->level != DISK_HEALTH_GOOD, "");   /* a few on a good SSD are normal */
     count_fact(d, "Read and write errors", h->media_errors, true, "");
     count_fact(d, "Unsafe shutdowns", h->unsafe_stops, false, "");
 }

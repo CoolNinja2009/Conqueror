@@ -81,6 +81,7 @@ A line about a loss tells the drive, its size and the disk, and that there is no
 | --- | --- |
 | Title | `Health of {disk}` |
 | Level | the words of the view, then the reason of the disk |
+| Replaced blocks | An SSD with 1 to 10 and no other trouble is `Healthy`: `The disk replaced {n} weak blocks with spare memory. This is normal for an SSD.` · Other disks, or more: `The disk replaced {n} bad sectors.` · With 1: `1 weak block`, `1 bad sector` |
 | Facts | `Temperature` · `Life used` · `Time in use` · `Written in total` · `Bad sectors` · `Read and write errors` · `Unsafe shutdowns` · `Serial number` · `Connection` · `Size` · `Layout` |
 | Values | `41 °C` · `4%` · `2,310 hours` · `Not known` |
 | Layouts | `GPT` · `MBR` · `Not set up` · `Managed by the system` |

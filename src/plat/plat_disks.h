@@ -37,7 +37,7 @@ typedef struct DiskHealth {
     int celsius;               /* -1: not known; also for each value below */
     int wear_percent;          /* 0 new, 100 at the end of the planned life */
     int64_t hours, bad_sectors, media_errors, unsafe_stops, bytes_written;
-    char reason[160];          /* English, for WATCH and FAILING */
+    char reason[160];          /* English, for WATCH and FAILING. For GOOD: empty, or a note */
 } DiskHealth;
 
 typedef struct DiskInfo {

@@ -248,10 +248,15 @@ pub fn smart(data: &[u8], limits: Option<&[u8]>, failing: Option<bool>, ssd: boo
         h.raise(Level::Watch, "The disk had errors that it could not correct.");
     }
     if let Some(n) = low(5).filter(|n| *n > 0) {
-        h.raise(Level::Watch, format!("The disk replaced {n} bad sectors."));
+        if !ssd {
+            h.raise(Level::Watch, super::health::replaced_text(n));
+        }
     }
     if h.wear_percent.is_some_and(|w| w >= 90) {
         h.raise(Level::Watch, "The disk is near the end of its planned life.");
+    }
+    if ssd {
+        h.note_blocks(low(5).unwrap_or(0));
     }
 
     let rows = list
@@ -259,6 +264,8 @@ pub fn smart(data: &[u8], limits: Option<&[u8]>, failing: Option<bool>, ssd: boo
         .map(|a| {
             let state = if a.below() {
                 if a.prefail { "bad" } else { "watch" }
+            } else if a.id == 5 && h.level == Level::Good {
+                "ok"
             } else if matches!(a.id, 5 | 187 | 197 | 198 | 199) && a.low() > 0 {
                 "watch"
             } else {

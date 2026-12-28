@@ -96,11 +96,14 @@ bool wd_smart_parse(const uint8_t *data, const uint8_t *thresholds, int status, 
         reason(&h, DISK_HEALTH_WATCH, text);
     }
     if (h.media_errors > 0) reason(&h, DISK_HEALTH_WATCH, "The disk had errors that it could not correct.");
-    if (a[5].there && (a[5].raw & 0xFFFFFFFF)) {
-        snprintf(text, sizeof text, "The disk replaced %llu bad sectors.", (unsigned long long)(a[5].raw & 0xFFFFFFFF));
+    if (h.wear_percent >= 90) reason(&h, DISK_HEALTH_WATCH, "The disk is near the end of its planned life.");
+    unsigned long long moved = a[5].there ? a[5].raw & 0xFFFFFFFF : 0;
+    if (ssd && moved && moved <= 10 && h.level == DISK_HEALTH_GOOD)      /* a few weak blocks are normal: FEW_BLOCKS in disk/src/smart/health.rs */
+        snprintf(h.reason, sizeof h.reason, "The disk replaced %llu weak block%s with spare memory. This is normal for an SSD.", moved, moved == 1 ? "" : "s");
+    else if (moved) {
+        snprintf(text, sizeof text, "The disk replaced %llu bad sector%s.", moved, moved == 1 ? "" : "s");
         reason(&h, DISK_HEALTH_WATCH, text);
     }
-    if (h.wear_percent >= 90) reason(&h, DISK_HEALTH_WATCH, "The disk is near the end of its planned life.");
     *out = h;
     return true;
 }

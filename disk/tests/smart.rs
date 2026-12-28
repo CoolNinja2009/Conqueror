@@ -263,6 +263,22 @@ fn smart_values_of_a_good_disk() {
 }
 
 #[test]
+fn a_few_replaced_blocks_of_an_ssd_are_a_note() {
+    let look = |list: &[(u8, bool, u8, u8, u64)], ssd: bool| {
+        let (h, rows) = ata::smart(&smart_block(list), None, Some(false), ssd, "X").unwrap();
+        (h.level, h.reason, rows[0].state)
+    };
+    let one = [(5, true, 100, 100, 1), (187, false, 100, 100, 0)];
+    assert_eq!(look(&one, true), (Level::Good, "The disk replaced 1 weak block with spare memory. This is normal for an SSD.".into(), "ok"));
+    assert_eq!(look(&one, false), (Level::Watch, "The disk replaced 1 bad sector.".into(), "watch"));
+    assert_eq!(look(&[(5, true, 100, 100, 10)], true).0, Level::Good);
+    assert_eq!(look(&[(5, true, 100, 100, 11)], true), (Level::Watch, "The disk replaced 11 bad sectors.".into(), "watch"));
+    // other trouble keeps its warning
+    assert_eq!(look(&[(5, true, 100, 100, 1), (187, false, 100, 100, 2)], true), (Level::Watch, "The disk had errors that it could not correct.".into(), "watch"));
+    assert_eq!(look(&[(5, true, 100, 100, 1), (197, false, 100, 100, 1)], true).0, Level::Watch);
+}
+
+#[test]
 fn smart_levels_and_reasons() {
     let limits = limits_block(&[(5, 36)]);
     let bad = smart_block(&[(5, true, 30, 30, 900), (197, false, 100, 100, 8)]);

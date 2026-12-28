@@ -31,7 +31,24 @@ pub struct Health {
     pub life_left_percent: Option<u64>,
 }
 
+/// An SSD replaces a few weak blocks in its normal life. Up to this number, without other trouble, it is a note and not a warning.
+pub const FEW_BLOCKS: u64 = 10;
+
+/// The sentence for sectors that the disk replaced.
+pub fn replaced_text(n: u64) -> String {
+    if n == 1 { "The disk replaced 1 bad sector.".into() } else { format!("The disk replaced {n} bad sectors.") }
+}
+
 impl Health {
+    /// The replaced blocks of an SSD. Call it after all other values: only a disk that is good stays good.
+    pub fn note_blocks(&mut self, n: u64) {
+        if self.level == Level::Good && n > 0 && n <= FEW_BLOCKS {
+            let blocks = if n == 1 { "1 weak block".into() } else { format!("{n} weak blocks") };
+            self.reason = format!("The disk replaced {blocks} with spare memory. This is normal for an SSD.");
+        } else if n > 0 {
+            self.raise(Level::Watch, replaced_text(n));
+        }
+    }
     /// The first text of the highest level stays.
     pub fn raise(&mut self, level: Level, text: impl Into<String>) {
         if level > self.level {
