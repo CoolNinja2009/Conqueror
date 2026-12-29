@@ -1900,7 +1900,7 @@ static void part_videos(void) {
     check_row(BARE_ID("dl_add_list"), "Get the whole playlist or channel", &S.f.playlist);
     if (S.f.playlist) add_text(BARE_ID("dl_add_items"), "Only these numbers of the playlist (empty for all)", S.f.items, sizeof S.f.items, "1-5, 8");
     check_row(BARE_ID("dl_add_meta"), "Put the title, chapters and cover into the file", &S.f.meta);
-    if (!S.f.audio) check_row(BARE_ID("dl_add_sponsor"), "Cut out sponsor parts (asks sponsor.ajay.app about the video)", &S.f.sponsor);
+    if (!S.f.audio) check_row(BARE_ID("dl_add_sponsor"), "Cut out sponsor parts with SponsorBlock (asks sponsor.ajay.app about the video)", &S.f.sponsor);
     cookies_from(40, S.f.browser, sizeof S.f.browser, S.f.cookies, sizeof S.f.cookies);
 }
 
