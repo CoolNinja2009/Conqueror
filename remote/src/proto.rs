@@ -68,6 +68,7 @@ pub const DL_CTRL: u16 = 72;
 pub const DL_DETAIL: u16 = 73;
 pub const DL_SET: u16 = 74;
 pub const DL_CHOOSE: u16 = 75;
+pub const DL_OPTIONS: u16 = 76;
 /// The most links in one DL_CHOOSE.
 pub const DL_MAX_CHOOSE: usize = 1000;
 
@@ -240,17 +241,20 @@ pub enum Request {
     /// Turns the LocalSend compatibility on or off.
     NetLocalSend { on: bool },
     /// A new download: replies NET_STARTED with its ID.
-    DlAdd { url: String, folder: String, send_to: String, flags: u32, start_at: u64, limit: u64, referrer: String },
+    DlAdd { url: String, folder: String, send_to: String, flags: u32, start_at: u64, limit: u64, referrer: String, options: String },
     /// Replies DL_EVENT until CANCEL: first the global state and each download, then each change.
     DlWatch,
     /// An operation (crate::dl::OP_*) on a download, or on all downloads (id 0).
     DlCtrl { id: u32, op: u8, value: u64 },
     /// Replies NET_TEXT: one line for each item, the fields separated by tabs.
     DlDetail { id: u32, what: u8 },
-    /// The limits of all downloads (bytes/s, 0 none), the number of active downloads, the ffmpeg folder.
-    DlSet { down: u64, up: u64, active: u32, ffmpeg: String },
+    /// The limits of all downloads (bytes/s, 0 none), the number of active downloads, the ffmpeg folder, and the options
+    /// of all downloads (crate::dl::opts).
+    DlSet { down: u64, up: u64, active: u32, ffmpeg: String, options: String },
     /// The links that the user selected on a page (a download in the state CHOOSE).
     DlChoose { id: u32, urls: Vec<String> },
+    /// New options of a download: lines key=value, an empty value removes one.
+    DlOptions { id: u32, options: String },
 }
 
 /// One DL_EVENT (docs/plans/m12-downloads.md, section 5). ID 0 is the state of all downloads.
@@ -547,11 +551,13 @@ pub fn parse_request(body: &[u8]) -> Result<(u32, Request), BadMessage> {
             start_at: r.u64()?,
             limit: r.u64()?,
             referrer: r.str()?,
+            options: r.str()?,
         },
         DL_WATCH => Request::DlWatch,
         DL_CTRL => Request::DlCtrl { id: r.u32()?, op: r.u8()?, value: r.u64()? },
         DL_DETAIL => Request::DlDetail { id: r.u32()?, what: r.u8()? },
-        DL_SET => Request::DlSet { down: r.u64()?, up: r.u64()?, active: r.u32()?, ffmpeg: r.str()? },
+        DL_SET => Request::DlSet { down: r.u64()?, up: r.u64()?, active: r.u32()?, ffmpeg: r.str()?, options: r.str()? },
+        DL_OPTIONS => Request::DlOptions { id: r.u32()?, options: r.str()? },
         DL_CHOOSE => {
             let id = r.u32()?;
             let n = r.u32()? as usize;
@@ -625,6 +631,7 @@ pub fn write_request(id: u32, req: &Request) -> Vec<u8> {
         Request::DlDetail { .. } => DL_DETAIL,
         Request::DlSet { .. } => DL_SET,
         Request::DlChoose { .. } => DL_CHOOSE,
+        Request::DlOptions { .. } => DL_OPTIONS,
     };
     w.u16(kind).u32(id);
     match req {
@@ -733,8 +740,8 @@ pub fn write_request(id: u32, req: &Request) -> Vec<u8> {
         Request::NetLocalSend { on } => {
             w.bool(*on);
         }
-        Request::DlAdd { url, folder, send_to, flags, start_at, limit, referrer } => {
-            w.str(url).str(folder).str(send_to).u32(*flags).u64(*start_at).u64(*limit).str(referrer);
+        Request::DlAdd { url, folder, send_to, flags, start_at, limit, referrer, options } => {
+            w.str(url).str(folder).str(send_to).u32(*flags).u64(*start_at).u64(*limit).str(referrer).str(options);
         }
         Request::DlWatch => {}
         Request::DlCtrl { id, op, value } => {
@@ -743,8 +750,11 @@ pub fn write_request(id: u32, req: &Request) -> Vec<u8> {
         Request::DlDetail { id, what } => {
             w.u32(*id).u8(*what);
         }
-        Request::DlSet { down, up, active, ffmpeg } => {
-            w.u64(*down).u64(*up).u32(*active).str(ffmpeg);
+        Request::DlSet { down, up, active, ffmpeg, options } => {
+            w.u64(*down).u64(*up).u32(*active).str(ffmpeg).str(options);
+        }
+        Request::DlOptions { id, options } => {
+            w.u32(*id).str(options);
         }
         Request::DlChoose { id, urls } => {
             w.u32(*id).u32(urls.len() as u32);
@@ -1013,11 +1023,13 @@ mod tests {
                 start_at: 5,
                 limit: 1000,
                 referrer: "https://example.com/".into(),
+                options: "quality=720\n".into(),
             },
             Request::DlWatch,
             Request::DlCtrl { id: 3, op: 1, value: 9 },
             Request::DlDetail { id: 3, what: 2 },
-            Request::DlSet { down: 1, up: 2, active: 3, ffmpeg: "C:\\f".into() },
+            Request::DlSet { down: 1, up: 2, active: 3, ffmpeg: "C:\\f".into(), options: "retry=1\n".into() },
+            Request::DlOptions { id: 3, options: "files=1".into() },
             Request::DlChoose { id: 4, urls: vec!["https://a/b.mp4".into(), "magnet:?xt=urn:btih:x".into()] },
         ];
         for (i, r) in all.iter().enumerate() {

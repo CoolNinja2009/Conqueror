@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use tokio::io::AsyncWriteExt;
 
 /// What yt-dlp knows about a page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,15 +26,29 @@ fn utf8(c: &mut tokio::process::Command) {
     c.env("PYTHONIOENCODING", "utf-8").env("PYTHONUTF8", "1");
 }
 
+/// The standard input of yt-dlp: a pipe when it reads options from it (opts.rs).
+pub fn input(text: &str) -> std::process::Stdio {
+    if text.is_empty() { std::process::Stdio::null() } else { std::process::Stdio::piped() }
+}
+
+/// Gives yt-dlp the options that must not be on its command line.
+pub async fn give(child: &mut tokio::process::Child, text: &str) {
+    if let Some(mut p) = child.stdin.take() {
+        let _ = p.write_all(text.as_bytes()).await;
+        let _ = p.shutdown().await;
+    }
+}
+
 /// Asks yt-dlp what a page has (60 s at most). None when yt-dlp knows no video on the page.
-pub async fn probe(exe: &Path, url: &str) -> Option<Probe> {
+pub async fn probe(exe: &Path, url: &str, more: &(Vec<String>, String)) -> Option<Probe> {
     let mut c = tokio::process::Command::new(exe);
-    c.args(["-J", "--flat-playlist", "--no-playlist", "--no-warnings", "--encoding", "utf-8", "--", url]);
+    c.args(["-J", "--flat-playlist", "--no-playlist", "--no-warnings", "--encoding", "utf-8"]).args(&more.0).args(["--", url]);
     utf8(&mut c);
     crate::win::background(&mut c);
     c.kill_on_drop(true);
-    c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
-    let child = c.spawn().ok()?;
+    c.stdin(input(&more.1)).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+    let mut child = c.spawn().ok()?;
+    give(&mut child, &more.1).await;
     let out = tokio::time::timeout(Duration::from_secs(60), child.wait_with_output()).await.ok()?.ok()?;
     if !out.status.success() {
         return None;
@@ -48,8 +63,9 @@ pub fn parse_probe(json: &[u8]) -> Option<Probe> {
     Some(Probe { extractor, title: s("title"), playlist: s("_type") == "playlist" })
 }
 
-/// The command line of a download (after the program). limit: bytes/s, 0 none.
-pub fn args(url: &str, folder: &str, ffmpeg: &str, limit: u64, audio: bool) -> Vec<String> {
+/// The command line of a download (after the program). limit: bytes/s, 0 none. more: the options of opts.rs. list: a
+/// playlist gets a folder of its own, with a number before each name.
+pub fn args(url: &str, folder: &str, ffmpeg: &str, limit: u64, more: &[String], list: bool) -> Vec<String> {
     let mut a: Vec<String> = [
         "--newline",
         "--no-colors",
@@ -66,7 +82,7 @@ pub fn args(url: &str, folder: &str, ffmpeg: &str, limit: u64, audio: bool) -> V
         "--print",
         "after_move:CQF %(filepath)s",
         "-o",
-        "%(title).150B [%(id)s].%(ext)s",
+        if list { "%(playlist_title).100B/%(playlist_index)03d %(title).150B [%(id)s].%(ext)s" } else { "%(title).150B [%(id)s].%(ext)s" },
         "-P",
     ]
     .iter()
@@ -81,9 +97,7 @@ pub fn args(url: &str, folder: &str, ffmpeg: &str, limit: u64, audio: bool) -> V
         a.push("--limit-rate".into());
         a.push(limit.to_string());
     }
-    if audio {
-        a.push("-x".into());
-    }
+    a.extend_from_slice(more);
     a.push("--".into());
     a.push(url.to_owned());
     a
@@ -96,6 +110,8 @@ pub enum Line {
     Progress { done: u64, total: u64, speed: u64 },
     Title(String),
     File(String),
+    /// A file that yt-dlp writes now (also one stream of the video).
+    Part(String),
     Error(String),
     Other(String),
 }
@@ -121,6 +137,9 @@ pub fn parse_line(line: &str) -> Line {
     }
     if let Some(p) = line.strip_prefix("CQF ") {
         return Line::File(p.to_owned());
+    }
+    if let Some(p) = line.strip_prefix("[download] Destination: ") {
+        return Line::Part(p.to_owned());
     }
     if let Some(e) = line.strip_prefix("ERROR: ") {
         return Line::Error(e.to_owned());
@@ -154,7 +173,7 @@ mod tests {
 
     #[test]
     fn command_line() {
-        let a = args("https://x/v", "C:\\D", "", 1000, true);
+        let a = args("https://x/v", "C:\\D", "", 1000, &["-x".to_owned()], false);
         assert_eq!(&a[a.len() - 2..], ["--", "https://x/v"]);
         assert!(a.windows(2).any(|w| w == ["--limit-rate", "1000"]));
         assert!(a.contains(&"-x".to_owned()) && !a.contains(&"--ffmpeg-location".to_owned()));

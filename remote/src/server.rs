@@ -285,7 +285,8 @@ impl Server {
             | Request::DlCtrl { .. }
             | Request::DlDetail { .. }
             | Request::DlSet { .. }
-            | Request::DlChoose { .. }) => {
+            | Request::DlChoose { .. }
+            | Request::DlOptions { .. }) => {
                 self.dl.request(id, req, &out).await;
                 return;
             }

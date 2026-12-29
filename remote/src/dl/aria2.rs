@@ -5,6 +5,14 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+/// The program name that Conqueror gives to a server, for the check of a link and for its download. Some servers refuse
+/// the name of aria2.
+pub const AGENT: &str = if cfg!(windows) {
+    concat!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Conqueror/", env!("CARGO_PKG_VERSION"))
+} else {
+    concat!("Mozilla/5.0 (X11; Linux x86_64) Conqueror/", env!("CARGO_PKG_VERSION"))
+};
+
 /// The fields that the poll reads of each download.
 pub const KEYS: &[&str] = &[
     "gid",
@@ -74,12 +82,16 @@ impl Aria2 {
             .arg(format!("--rpc-secret={token}"))
             .arg(format!("--stop-with-process={}", std::process::id()))
             .arg(format!("--dir={}", o.dir.display()))
+            .arg(format!("--user-agent={AGENT}"))
             // Conqueror has the queue (next_up in mod.rs): aria2 runs all that it gets.
             .arg("--max-concurrent-downloads=1000")
             .arg(format!("--max-overall-download-limit={}", o.down))
             .arg(format!("--max-overall-upload-limit={}", o.up))
             .args([
-                "--continue=true",
+                // Never --continue=true: it takes a file of the user with the same name as the start of the download, and writes
+                // into it. aria2 continues its own downloads from their .aria2 files without it, and gives a new name to
+                // a download whose name is in use.
+                "--continue=false",
                 // A server that can not continue a file: start it again, do not fail.
                 "--always-resume=false",
                 "--follow-torrent=true",

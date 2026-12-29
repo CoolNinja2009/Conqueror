@@ -6,7 +6,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use conqueror_remote::dl::{tools, Dl, OP_PAUSE, OP_RESUME, ST_ACTIVE, ST_FAILED, ST_FINISHED, ST_PAUSED, ST_SEEDING};
+use conqueror_remote::dl::{
+    tools, Dl, FL_PICK, OP_PAUSE, OP_REMOVE_FILES, OP_RESUME, OP_STOP_SEEDING, ST_ACTIVE, ST_FAILED, ST_FINISHED, ST_PAUSED, ST_REMOVED,
+    ST_SCHEDULED, ST_SEEDING, WHAT_FILES,
+};
 use conqueror_remote::proto::{self, DlEvent, Reply};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -16,11 +19,14 @@ fn data(len: usize) -> Vec<u8> {
     (0..len).map(|i| (i * 31 + i / 251) as u8).collect()
 }
 
-/// The web server: /slow/<n> is 2 MB in about 2 s (only the odd ones can continue: Range), /m.meta4 has two files, /announce is the tracker.
+/// The web server: /slow/<n> is 2 MB in about 2 s (only the odd ones can continue: Range), /m.meta4 has two files, /announce is the tracker,
+/// /busy answers 503 the first time, and /auth needs me:pw and the cookie k=v.
 async fn serve(l: tokio::net::TcpListener, seed_port: u16) {
+    let busy = Arc::new(AtomicUsize::new(0));
     let port = l.local_addr().unwrap().port();
     loop {
         let (mut s, _) = l.accept().await.unwrap();
+        let busy = busy.clone();
         tokio::spawn(async move {
             let mut head = Vec::new();
             let mut b = [0u8; 2048];
@@ -59,6 +65,14 @@ async fn serve(l: tokio::net::TcpListener, seed_port: u16) {
                 more = format!("Content-Range: bytes {a}-{}/{all}\r\n", b - 1);
                 body = body[a..b].to_vec();
             }
+            if path == "/busy" && busy.fetch_add(1, Ordering::SeqCst) == 0 {
+                code = "503 Service Unavailable";
+            }
+            let low = text.to_ascii_lowercase();
+            if path == "/auth" && !(low.contains("authorization: basic bwu6chc=") && low.contains("cookie: k=v")) {
+                code = "401 Unauthorized";
+                more = "WWW-Authenticate: Basic realm=\"x\"\r\n".into();
+            }
             let h = format!("HTTP/1.1 {code}\r\nContent-Type: {kind}\r\n{more}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len());
             if s.write_all(h.as_bytes()).await.is_ok() {
                 for c in body.chunks(64 << 10) {
@@ -75,13 +89,20 @@ async fn serve(l: tokio::net::TcpListener, seed_port: u16) {
     }
 }
 
-fn torrent(port: u16, body: &[u8]) -> Vec<u8> {
+/// A torrent with the file seed.bin, or with the folder `set` and two halves of the data.
+fn torrent(port: u16, body: &[u8], two: bool) -> Vec<u8> {
     let mut pieces = Vec::new();
     for p in body.chunks(PIECE) {
         pieces.extend_from_slice(ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, p).as_ref());
     }
     let url = format!("http://127.0.0.1:{port}/announce");
-    let mut v = format!("d8:announce{}:{url}4:infod6:lengthi{}e4:name8:seed.bin12:piece lengthi{PIECE}e6:pieces{}:", url.len(), body.len(), pieces.len()).into_bytes();
+    let what = if two {
+        let half = body.len() / 2;
+        format!("5:filesld6:lengthi{half}e4:pathl5:a.bineed6:lengthi{}e4:pathl5:b.bineee4:name3:set", body.len() - half)
+    } else {
+        format!("6:lengthi{}e4:name8:seed.bin", body.len())
+    };
+    let mut v = format!("d8:announce{}:{url}4:infod{what}12:piece lengthi{PIECE}e6:pieces{}:", url.len(), pieces.len()).into_bytes();
     v.extend_from_slice(&pieces);
     v.extend_from_slice(b"7:privatei1eee");
     v
@@ -92,6 +113,16 @@ struct Watch(Arc<Mutex<Vec<DlEvent>>>);
 impl Watch {
     fn last(&self, id: u32) -> Option<DlEvent> {
         self.0.lock().unwrap().iter().rev().find(|e| e.id == id).cloned()
+    }
+    async fn failed(&self, id: u32) -> String {
+        let end = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < end {
+            if let Some(e) = self.last(id).filter(|e| e.state == ST_FAILED) {
+                return e.error;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{id} did not fail: {:?}", self.last(id));
     }
     async fn state(&self, id: u32, state: u8) -> DlEvent {
         let end = Instant::now() + Duration::from_secs(40);
@@ -107,7 +138,11 @@ impl Watch {
 }
 
 async fn add(dl: &Arc<Dl>, url: String, folder: &Path) -> u32 {
-    match dl.add(url, folder.to_string_lossy().into_owned(), String::new(), 0, 0, 0, String::new()).await {
+    add_with(dl, url, folder, "").await
+}
+
+async fn add_with(dl: &Arc<Dl>, url: String, folder: &Path, options: &str) -> u32 {
+    match dl.add(url, folder.to_string_lossy().into_owned(), String::new(), 0, 0, 0, String::new(), options).await {
         Reply::NetStarted { id } => id,
         r => panic!("{r:?}"),
     }
@@ -126,7 +161,9 @@ async fn run(dir: PathBuf, aria2: PathBuf) {
     let body = data(300_000);
     std::fs::write(seed.join("seed.bin"), &body).unwrap();
     let tor = dir.join("t.torrent");
-    std::fs::write(&tor, torrent(port, &body)).unwrap();
+    std::fs::write(&tor, torrent(port, &body, false)).unwrap();
+    let tor2 = dir.join("two.torrent");
+    std::fs::write(&tor2, torrent(port, &body, true)).unwrap();
     let _seeder = tokio::process::Command::new(&aria2)
         .args(["--no-conf", "--check-integrity=true", "--seed-ratio=0.0", "--enable-dht=false", "--quiet=true"])
         .arg(format!("--listen-port={seed_port}"))
@@ -138,7 +175,7 @@ async fn run(dir: PathBuf, aria2: PathBuf) {
         .unwrap();
 
     let dl = Dl::new(dir.join("list"));
-    dl.set(0, 0, 2, String::new()).await;
+    dl.set(0, 0, 2, String::new(), "").await;
     let (tx, mut rx) = tokio::sync::mpsc::channel(256);
     let w = Watch(Arc::new(Mutex::new(Vec::new())));
     let (d2, ev) = (dl.clone(), w.0.clone());
@@ -208,7 +245,64 @@ async fn run(dir: PathBuf, aria2: PathBuf) {
     assert_eq!(w.last(t).unwrap().state, ST_PAUSED, "the seed did not stay paused");
     dl.ctrl(t, OP_RESUME, 0).await;
     w.state(t, ST_SEEDING).await;
+    dl.ctrl(t, OP_STOP_SEEDING, 0).await;
+    w.state(t, ST_FINISHED).await;
     println!("torrent: ok");
+
+    // The user selects one file of a torrent.
+    let k = add_with(&dl, tor2.to_string_lossy().into_owned(), &out, "pick=1").await;
+    let e = w.state(k, ST_PAUSED).await;
+    let end = Instant::now() + Duration::from_secs(10);
+    while w.last(k).unwrap().flags & FL_PICK == 0 {
+        assert!(Instant::now() < end, "no selection: {e:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    match dl.detail(k, WHAT_FILES).await {
+        Reply::NetText { text } => assert_eq!(text.lines().count(), 2, "{text}"),
+        r => panic!("{r:?}"),
+    }
+    assert!(matches!(dl.options(k, "files=2").await, Reply::Ok));
+    let end = Instant::now() + Duration::from_secs(20);
+    while w.last(k).unwrap().state != ST_ACTIVE {
+        assert!(Instant::now() < end, "it did not start: {:?}", w.last(k));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let e = w.last(k).unwrap();
+    // aria2 counts whole pieces.
+    assert!((150_000..150_000 + 2 * PIECE as u64).contains(&e.total) && e.flags & FL_PICK == 0, "{e:?}");
+    println!("torrent files: ok");
+
+    // A name, a checksum, a sign-in, and a server that is busy one time.
+    let hash = |v: &[u8]| ring::digest::digest(&ring::digest::SHA256, v).as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let url = |p: &str| format!("http://127.0.0.1:{port}{p}");
+    let good = add_with(&dl, url("/part/x"), &out, &format!("name=my file.bin\nhash={}", hash(&data(50_000)))).await;
+    let bad = add_with(&dl, url("/part/y"), &out, &format!("hash={}", hash(b"other"))).await;
+    let no = add_with(&dl, url("/auth"), &out, "").await;
+    let yes = add_with(&dl, url("/auth"), &out, "name=auth.bin\nuser=me\npass=pw\ncookie=k=v").await;
+    let busy = add(&dl, url("/busy"), &out).await;
+    assert_eq!(w.state(good, ST_FINISHED).await.path, out.join("my file.bin").to_string_lossy());
+    assert!(w.failed(bad).await.contains("checksum"));
+    assert!(w.failed(no).await.contains("password"));
+    w.state(yes, ST_FINISHED).await;
+    assert!(!std::fs::read_to_string(dir.join("list").join("downloads.json")).unwrap().contains("pass="));
+    let e = w.state(busy, ST_SCHEDULED).await;
+    assert!(e.error.contains("busy"), "{e:?}");
+    w.state(busy, ST_FINISHED).await;
+    println!("options and retry: ok");
+
+    // Remove with the partial files. A file of the user with the same name stays.
+    std::fs::write(out.join("9.bin"), b"mine").unwrap();
+    let r = add(&dl, url("/slow/9.bin"), &out).await;
+    w.state(r, ST_ACTIVE).await;
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert!(matches!(dl.add(url("/slow/9.bin"), out.to_string_lossy().into_owned(), String::new(), 0, 0, 0, String::new(), "").await, Reply::Error { .. }));
+    let names = || std::fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.starts_with("9.")).collect::<Vec<_>>();
+    assert!(names().len() > 1, "{:?}", names());
+    dl.ctrl(r, OP_REMOVE_FILES, 0).await;
+    w.state(r, ST_REMOVED).await;
+    assert_eq!(names(), ["9.bin"]);
+    assert_eq!(std::fs::read(out.join("9.bin")).unwrap(), b"mine");
+    println!("remove: ok");
     dl.shutdown().await;
 }
 

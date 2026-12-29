@@ -115,7 +115,7 @@ impl Window {
     }
 
     async fn settings(&mut self) {
-        let r = self.call(Request::DlSet { down: 0, up: 0, active: 3, ffmpeg: String::new() }).await;
+        let r = self.call(Request::DlSet { down: 0, up: 0, active: 3, ffmpeg: String::new(), options: String::new() }).await;
         assert!(matches!(r, Reply::Ok), "{r:?}");
     }
 
@@ -129,6 +129,7 @@ impl Window {
                 start_at: 0,
                 limit: 0,
                 referrer: String::new(),
+                options: String::new(),
             })
             .await;
         match r {

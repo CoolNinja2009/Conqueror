@@ -7,6 +7,7 @@
 //! Each window has a process of its own, but only one process has the list and runs the downloads (share.rs).
 
 pub mod aria2;
+pub mod opts;
 pub mod scan;
 pub mod share;
 pub mod tools;
@@ -14,7 +15,7 @@ pub mod ytdlp;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
@@ -23,6 +24,7 @@ use tokio::sync::{broadcast, mpsc};
 
 use crate::proto::{self, DlEvent, Reply, Request};
 use aria2::{n, s, Aria2};
+use opts::Opts;
 
 // States (DL_EVENT state).
 pub const ST_CHECKING: u8 = 0;
@@ -48,6 +50,8 @@ pub const FL_AUDIO: u32 = 1;
 pub const FL_PAUSED: u32 = 2;
 pub const FL_JUST_FINISHED: u32 = 256;
 pub const FL_NO_MARK: u32 = 512;
+/// A torrent that waits until the user selects its files (the option "pick").
+pub const FL_PICK: u32 = 1024;
 
 // The tools found (flags of the DL_EVENT with ID 0).
 pub const TOOL_ARIA2: u32 = 1;
@@ -67,6 +71,9 @@ pub const OP_RETRY: u8 = 9;
 pub const OP_START_NOW: u8 = 10;
 pub const OP_CLEAR: u8 = 11;
 pub const OP_SCHEDULE: u8 = 12;
+/// Removes a download that is not complete, and deletes its partial files.
+pub const OP_REMOVE_FILES: u8 = 13;
+pub const OP_STOP_SEEDING: u8 = 14;
 
 // DL_DETAIL.
 pub const WHAT_FILES: u8 = 1;
@@ -124,7 +131,14 @@ struct Item {
     files: Vec<String>,
     links: Vec<scan::Link>,
     no_mark: bool,
+    /// The options (opts.rs). The file keeps them without the secrets.
+    opts: Opts,
+    /// The files that yt-dlp wrote until now.
+    parts: Vec<String>,
     // Not kept in the file.
+    /// The tries after an error that can go away, and the bytes at the last one.
+    tries: usize,
+    tried_at: u64,
     down: u64,
     up: u64,
     peers: u32,
@@ -151,6 +165,28 @@ impl Item {
     fn busy(&self) -> bool {
         matches!(self.state, ST_CHECKING | ST_QUEUED | ST_ACTIVE | ST_SEEDING | ST_SCHEDULED)
     }
+    /// A torrent whose files are known, and the user must select some of them.
+    fn picks(&self) -> bool {
+        self.kind == K_TORRENT && self.state == ST_PAUSED && self.named && self.opts.on("pick")
+    }
+    /// The download failed. After an error that can go away (`soft`) it tries again later: it is SCHEDULED and keeps the error.
+    fn fail(&mut self, msg: impl Into<String>, soft: bool) {
+        self.error = msg.into();
+        self.log(self.error.clone());
+        self.down = 0;
+        self.up = 0;
+        if self.done > self.tried_at {
+            self.tries = 0;   // the last try got more bytes
+        }
+        self.tried_at = self.done;
+        self.state = ST_FAILED;
+        if let Some(wait) = opts::WAITS.get(self.tries).filter(|_| soft) {
+            self.tries += 1;
+            self.start_at = now_ms() + wait;
+            self.state = ST_SCHEDULED;
+            self.log(format!("Tries again in {} s.", wait / 1000));
+        }
+    }
     /// All GIDs of the download in aria2.
     fn gids(&self) -> Vec<String> {
         std::iter::once(self.gid.clone()).chain(self.more.iter().cloned()).collect()
@@ -174,6 +210,9 @@ impl Item {
         }
         if self.no_mark {
             flags |= FL_NO_MARK;
+        }
+        if self.picks() {
+            flags |= FL_PICK;
         }
         DlEvent {
             id: self.id,
@@ -204,7 +243,7 @@ impl Item {
             "folder": self.folder, "name": self.name, "error": self.error, "path": self.path, "gid0": self.gid0,
             "added": self.added, "finished": self.finished, "start_at": self.start_at, "limit": self.limit,
             "flags": self.flags & (FL_AUDIO | FL_PAUSED), "send_to": self.send_to, "done": self.done, "total": self.total,
-            "files": self.files, "no_mark": self.no_mark,
+            "files": self.files, "no_mark": self.no_mark, "options": self.opts.saved(), "parts": self.parts,
             "links": self.links.iter().map(|l| json!({"url": l.url, "kind": l.kind, "name": l.name})).collect::<Vec<_>>(),
         })
     }
@@ -253,6 +292,8 @@ impl Item {
             total: nu("total"),
             files: strs("files"),
             links,
+            opts: Opts::load(&st("options")),
+            parts: strs("parts"),
             no_mark: v.get("no_mark").and_then(|x| x.as_bool()).unwrap_or(false),
             ..Default::default()
         })
@@ -268,6 +309,8 @@ struct St {
     up_limit: u64,
     active: u32,
     ffmpeg: String,
+    /// The options of all downloads.
+    opts: Opts,
     /// The download limit that aria2 has now (tick_limits). None: aria2 is new.
     aria2_limit: Option<u64>,
     aria2_error: String,
@@ -373,7 +416,8 @@ enum Found {
     Torrent(String),
     Video(String),
     Page(Vec<scan::Link>),
-    Fail(String),
+    /// The text, and true when the error can go away.
+    Fail(String, bool),
 }
 
 pub struct Dl {
@@ -383,7 +427,8 @@ pub struct Dl {
     events: broadcast::Sender<DlEvent>,
     started: AtomicBool,
     stop: AtomicBool,
-    http: OnceLock<reqwest::Client>,
+    /// The client of the checks, and its proxy.
+    http: Mutex<Option<(String, reqwest::Client)>>,
 }
 
 fn err(code: u16, msg: impl Into<String>) -> Reply {
@@ -410,7 +455,7 @@ impl Dl {
             events,
             started: AtomicBool::new(false),
             stop: AtomicBool::new(false),
-            http: OnceLock::new(),
+            http: Mutex::new(None),
         })
     }
 
@@ -446,6 +491,7 @@ impl Dl {
                     st.next_id = v.get("next").and_then(|x| x.as_u64()).unwrap_or(1).max(1) as u32;
                     st.down_limit = v.get("down").and_then(|x| x.as_u64()).unwrap_or(0);
                     st.up_limit = v.get("up").and_then(|x| x.as_u64()).unwrap_or(0);
+                    st.opts = Opts::load(v.get("options").and_then(|x| x.as_str()).unwrap_or(""));
                     st.active = v.get("active").and_then(|x| x.as_u64()).unwrap_or(3).clamp(1, 20) as u32;
                     for it in v.get("items").and_then(|x| x.as_array()).into_iter().flatten() {
                         if let Some(mut i) = Item::from_json(it) {
@@ -481,22 +527,26 @@ impl Dl {
     }
 
     fn http(&self) -> Option<reqwest::Client> {
-        if let Some(c) = self.http.get() {
-            return Some(c.clone());
+        let proxy = self.st.lock().unwrap().opts.get("proxy").unwrap_or("").to_owned();
+        let mut http = self.http.lock().unwrap();
+        if let Some((p, c)) = http.as_ref() {
+            if *p == proxy {
+                return Some(c.clone());
+            }
         }
         let tls = crate::backend::tls_config().ok()?;
-        let c = reqwest::Client::builder()
+        let mut b = reqwest::Client::builder();
+        if !proxy.is_empty() {
+            b = b.proxy(reqwest::Proxy::all(&proxy).ok()?);
+        }
+        let c = b
             .use_preconfigured_tls(tls)
             .connect_timeout(Duration::from_secs(20))
             .read_timeout(Duration::from_secs(30))
-            .user_agent(if cfg!(windows) {
-                concat!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Conqueror/", env!("CARGO_PKG_VERSION"))
-            } else {
-                concat!("Mozilla/5.0 (X11; Linux x86_64) Conqueror/", env!("CARGO_PKG_VERSION"))
-            })
+            .user_agent(aria2::AGENT)
             .build()
             .ok()?;
-        let _ = self.http.set(c.clone());
+        *http = Some((proxy, c.clone()));
         Some(c)
     }
 
@@ -505,13 +555,14 @@ impl Dl {
     /// Runs a download request and sends its replies. `own`: it comes from the window of this process.
     async fn request(self: &Arc<Self>, id: u32, req: Request, own: bool, out: &mpsc::Sender<Vec<u8>>) {
         let reply = match req {
-            Request::DlAdd { url, folder, send_to, flags, start_at, limit, referrer } => {
-                self.add(url, folder, send_to, flags, start_at, limit, referrer).await
+            Request::DlAdd { url, folder, send_to, flags, start_at, limit, referrer, options } => {
+                self.add(url, folder, send_to, flags, start_at, limit, referrer, &options).await
             }
             Request::DlWatch => return self.watch(id, own, out).await,
             Request::DlCtrl { id: n, op, value } => self.ctrl(n, op, value).await,
             Request::DlDetail { id: n, what } => self.detail(n, what).await,
-            Request::DlSet { down, up, active, ffmpeg } => self.set(down, up, active, ffmpeg).await,
+            Request::DlSet { down, up, active, ffmpeg, options } => self.set(down, up, active, ffmpeg, &options).await,
+            Request::DlOptions { id: n, options } => self.options(n, &options).await,
             Request::DlChoose { id: n, urls } => self.choose(n, urls).await,
             _ => err(proto::E_PROTOCOL, "The message is not valid."),
         };
@@ -528,8 +579,13 @@ impl Dl {
         start_at: u64,
         limit: u64,
         referrer: String,
+        options: &str,
     ) -> Reply {
         self.ensure();
+        let opts = match Opts::parse(options) {
+            Ok(o) => o,
+            Err(e) => return err(proto::E_INVALID, e),
+        };
         let url = url.trim().to_owned();
         if url.is_empty() || url.len() > 8192 {
             return err(proto::E_INVALID, "The link is not valid.");
@@ -549,6 +605,20 @@ impl Dl {
             if st.items.len() >= MAX_ITEMS {
                 return err(proto::E_INVALID, "The list has 5000 downloads. Clear the finished downloads first.");
             }
+            // Two downloads of one link into one folder write the same file.
+            let link = url.strip_prefix("ytdlp:").unwrap_or(&url);
+            let audio = flags & FL_AUDIO;
+            let same = |i: &&Item| {
+                i.url == link
+                    && i.folder == folder
+                    && !matches!(i.state, ST_FINISHED | ST_SEEDING | ST_FAILED)
+                    && i.opts.get("name") == opts.get("name")
+                    // A video in two sizes, or its sound too, gives two files.
+                    && (i.kind != K_VIDEO || (i.opts == opts && i.flags & FL_AUDIO == audio))
+            };
+            if let Some(i) = st.items.iter().find(same) {
+                return err(proto::E_INVALID, format!("This link is in the list already: {}", i.name));
+            }
             let id = st.next_id;
             st.next_id += 1;
             let mut it = Item {
@@ -559,6 +629,7 @@ impl Dl {
                 start_at,
                 limit,
                 referrer,
+                opts,
                 added: now_ms(),
                 gid0: aria2::new_gid(),
                 ..Default::default()
@@ -640,8 +711,52 @@ impl Dl {
         v
     }
 
-    pub async fn set(self: &Arc<Self>, down: u64, up: u64, active: u32, ffmpeg: String) -> Reply {
+    /// New options of one download. aria2 starts a running download again for some of them; so does yt-dlp for all.
+    pub async fn options(self: &Arc<Self>, id: u32, options: &str) -> Reply {
         self.ensure();
+        let new = match Opts::parse(options) {
+            Ok(o) => o,
+            Err(e) => return err(proto::E_INVALID, e),
+        };
+        let (gids, live, opts, picked) = {
+            let mut st = self.st.lock().unwrap();
+            let all = st.opts.clone();
+            let Some(it) = st.find(id) else { return err(proto::E_NOT_FOUND, "The download is not in the list.") };
+            if it.state == ST_FINISHED {
+                return err(proto::E_INVALID, "This download is complete.");
+            }
+            let picked = it.picks() && new.get("files").is_some();
+            it.opts.merge(new);
+            if picked {
+                it.opts.remove("pick");
+            }
+            let live = it.aria() && it.in_aria2;
+            let r = (it.gids(), live, opts::aria2(&it.opts, &all, it.kind == K_TORRENT), picked);
+            st.dirty = true;
+            st.saved_at = None;
+            r
+        };
+        if live {
+            for g in gids {
+                if let Err(e) = self.aria_call("aria2.changeOption", vec![json!(g), Value::Object(opts.clone())]).await {
+                    return err(proto::E_INVALID, format!("aria2 did not take the options: {e}"));
+                }
+            }
+        }
+        if picked {
+            self.resume(id).await;
+        }
+        self.restart_videos(Some(id)).await;
+        self.publish();
+        Reply::Ok
+    }
+
+    pub async fn set(self: &Arc<Self>, down: u64, up: u64, active: u32, ffmpeg: String, options: &str) -> Reply {
+        self.ensure();
+        let new = match Opts::parse(options) {
+            Ok(o) => o,
+            Err(e) => return err(proto::E_INVALID, e),
+        };
         // yt-dlp reads these at its start. Each window sends the settings, so equal values must not stop a download.
         let restart = {
             let mut st = self.st.lock().unwrap();
@@ -650,6 +765,7 @@ impl Dl {
             st.up_limit = up;
             st.active = active.clamp(1, 20);
             st.ffmpeg = ffmpeg;
+            st.opts = new;   // the next start of each download reads them
             st.dirty = true;
             st.saved_at = None;
             restart
@@ -669,7 +785,7 @@ impl Dl {
 
     pub async fn choose(self: &Arc<Self>, id: u32, urls: Vec<String>) -> Reply {
         self.ensure();
-        let (folder, send_to, flags, page, limit) = {
+        let (folder, send_to, flags, page, limit, options) = {
             let mut st = self.st.lock().unwrap();
             let Some(it) = st.find(id) else { return err(proto::E_NOT_FOUND, "The download is not in the list.") };
             if it.state != ST_CHOOSE {
@@ -679,10 +795,10 @@ impl Dl {
             if urls.iter().any(|u| !it.links.iter().any(|l| &l.url == u)) {
                 return err(proto::E_INVALID, "A link is not on the page.");
             }
-            (it.folder.clone(), it.send_to.clone(), it.flags, it.url.clone(), it.limit)
+            (it.folder.clone(), it.send_to.clone(), it.flags, it.url.clone(), it.limit, it.opts.all())
         };
         for u in urls {
-            let r = self.add(u, folder.clone(), send_to.clone(), flags, 0, limit, page.clone()).await;
+            let r = self.add(u, folder.clone(), send_to.clone(), flags, 0, limit, page.clone(), &options).await;
             if let Reply::Error { .. } = r {
                 return r;
             }
@@ -714,7 +830,13 @@ impl Dl {
                     self.resume(i).await;
                 }
             }
-            OP_REMOVE if id != 0 => self.remove(id).await,
+            OP_REMOVE if id != 0 => self.remove(id, false).await,
+            OP_REMOVE_FILES if id != 0 => self.remove(id, true).await,
+            OP_STOP_SEEDING => {
+                for i in ids {
+                    self.stop_seeding(i).await;
+                }
+            }
             OP_TOP | OP_UP | OP_DOWN | OP_BOTTOM if id != 0 => self.move_item(id, op),
             OP_LIMIT if id != 0 => self.limit(id, value).await,
             OP_RETRY => {
@@ -734,7 +856,7 @@ impl Dl {
                         .collect()
                 };
                 for i in gone {
-                    self.remove(i).await;
+                    self.remove(i, false).await;
                 }
             }
             _ => return err(proto::E_INVALID, "This operation is not valid."),
@@ -902,6 +1024,7 @@ impl Dl {
             }
             let check = it.kind == K_UNKNOWN;
             it.state = if check { ST_CHECKING } else { ST_QUEUED };
+            it.error.clear();
             it.flags &= !FL_PAUSED;
             st.dirty = true;
             check
@@ -911,20 +1034,75 @@ impl Dl {
         }
     }
 
-    async fn remove(self: &Arc<Self>, id: u32) {
-        let (gids, aria, pid) = {
+    /// `files`: also deletes what a download that is not complete wrote until now.
+    async fn remove(self: &Arc<Self>, id: u32, files: bool) {
+        let (gids, aria, pid, it) = {
             let mut st = self.st.lock().unwrap();
             let Some(it) = st.find(id) else { return };
             it.run += 1;
-            (it.gids(), it.aria() && it.in_aria2, it.pid.take())
+            (it.gids(), it.aria() && it.in_aria2, it.pid.take(), it.clone())
         };
+        let files = files && !matches!(it.state, ST_FINISHED | ST_SEEDING) && it.finished == 0;
+        let mut paths = it.parts.clone();
+        if files && aria {
+            for g in &gids {
+                if let Ok(Value::Array(fs)) = self.aria_call("aria2.getFiles", vec![json!(g)]).await {
+                    paths.extend(fs.iter().map(|f| win_path(s(f, "path"))));
+                }
+            }
+        } else if files && it.kind == K_FILE {
+            paths.push(Path::new(&it.folder).join(&it.name).to_string_lossy().into_owned());
+        }
         if aria {
             self.aria_each("aria2.forceRemove", &gids).await;
         }
         if let Some(p) = pid {
             crate::win::kill_tree(p).await;
         }
+        if files && aria {
+            // aria2 writes its control file one more time before it lets a download go.
+            for g in &gids {
+                for _ in 0..40 {
+                    match self.aria_call("aria2.tellStatus", vec![json!(g), json!(["status"])]).await {
+                        Ok(v) if !matches!(s(&v, "status"), "removed" | "complete" | "error") => {}
+                        _ => break,
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            }
+        }
+        if files {
+            let _ = tokio::task::spawn_blocking(move || {
+                for _ in 0..20 {
+                    if tools::delete_parts(&it.folder, &it.name, &paths, it.aria(), it.added) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(150));
+                }
+            })
+            .await;
+        }
         self.remove_item(id);
+    }
+
+    /// The seeding ends, and the download is finished.
+    async fn stop_seeding(self: &Arc<Self>, id: u32) {
+        let gids = {
+            let mut st = self.st.lock().unwrap();
+            let Some(it) = st.find(id) else { return };
+            // A paused seed has its files and its end too.
+            if !(it.state == ST_SEEDING || (it.state == ST_PAUSED && it.finished != 0)) {
+                return;
+            }
+            let g = it.gids();
+            it.state = ST_FINISHED;
+            it.down = 0;
+            it.up = 0;
+            it.forget_aria2();
+            st.dirty = true;
+            g
+        };
+        self.aria_each("aria2.forceRemove", &gids).await;
     }
 
     fn remove_item(&self, id: u32) {
@@ -996,6 +1174,7 @@ impl Dl {
                 return;
             }
             it.error.clear();
+            it.tries = 0;
             let check = it.kind == K_UNKNOWN || it.kind == K_PAGE;
             it.state = if check { ST_CHECKING } else { ST_QUEUED };
             if check {
@@ -1061,6 +1240,7 @@ impl Dl {
             let Some(it) = st.find(id) else { return };
             let check = it.kind == K_UNKNOWN;
             it.state = if check { ST_CHECKING } else { ST_QUEUED };
+            it.error.clear();
             st.dirty = true;
             check
         };
@@ -1074,18 +1254,20 @@ impl Dl {
     fn spawn_check(self: &Arc<Self>, id: u32) {
         let me = self.clone();
         tokio::spawn(async move {
-            let (url, ytdlp) = {
+            let (url, ytdlp, opts, all, referrer) = {
                 let mut st = me.st.lock().unwrap();
                 if st.ytdlp_path.is_none() {
                     // A check can come before the first look of the timer (the list at start).
                     st.ytdlp_path = tools::find("yt-dlp", "CONQUEROR_YTDLP");
                 }
                 let yt = st.ytdlp_path.clone();
+                let all = st.opts.clone();
                 let Some(it) = st.find(id) else { return };
-                (it.url.clone(), yt)
+                (it.url.clone(), yt, it.opts.clone(), all, it.referrer.clone())
             };
-            let found = me.classify(&url, ytdlp.as_deref()).await;
+            let found = me.classify(&url, ytdlp.as_deref(), &opts, &all, &referrer).await;
             let mut st = me.st.lock().unwrap();
+            let retry = st.opts.get("retry") != Some("0");
             let Some(it) = st.find(id) else { return };
             if it.state != ST_CHECKING {
                 return;
@@ -1093,7 +1275,9 @@ impl Dl {
             let paused = it.flags & FL_PAUSED != 0;
             it.flags &= !FL_PAUSED;
             match &found {
-                Found::File(name) | Found::Torrent(name) if !name.is_empty() => it.name = name.clone(),
+                Found::File(name) | Found::Torrent(name) if !name.is_empty() => {
+                    it.name = it.opts.get("name").filter(|_| matches!(found, Found::File(_))).unwrap_or(name).to_owned()
+                }
                 _ => {}
             }
             match &found {
@@ -1121,11 +1305,7 @@ impl Dl {
                     it.links = links.clone();
                     it.log(format!("The page has {} links.", links.len()));
                 }
-                Found::Fail(msg) => {
-                    it.state = ST_FAILED;
-                    it.error = msg.clone();
-                    it.log(msg.clone());
-                }
+                Found::Fail(msg, soft) => it.fail(msg.clone(), *soft && retry),
             }
             st.dirty = true;
             st.saved_at = None;
@@ -1134,11 +1314,11 @@ impl Dl {
         });
     }
 
-    async fn classify(&self, url: &str, ytdlp: Option<&Path>) -> Found {
+    async fn classify(&self, url: &str, ytdlp: Option<&Path>, opts: &Opts, all: &Opts, referrer: &str) -> Found {
         if local_torrent(url) {
             return Found::Torrent(Path::new(url).file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
         }
-        let Ok(u) = url::Url::parse(url) else { return Found::Fail("The link is not valid.".into()) };
+        let Ok(u) = url::Url::parse(url) else { return Found::Fail("The link is not valid.".into(), false) };
         match u.scheme() {
             "magnet" => return Found::Torrent(scan::name_of(&u)),
             "ftp" | "sftp" => return Found::File(scan::name_of(&u)),
@@ -1148,7 +1328,20 @@ impl Dl {
             return Found::Torrent(String::new());
         }
         let Some(http) = self.http() else { return Found::File(scan::name_of(&u)) };
-        let resp = match http.get(u.clone()).send().await {
+        let mut get = http.get(u.clone());
+        if let Some(user) = opts.get("user") {
+            get = get.basic_auth(user, opts.get("pass"));
+        }
+        if let Some(c) = opts.get("cookie") {
+            get = get.header(reqwest::header::COOKIE, c);
+        }
+        if let Some((k, v)) = opts.get("header").and_then(|h| h.split_once(':')) {
+            get = get.header(k, v.trim());
+        }
+        if !referrer.is_empty() {
+            get = get.header(reqwest::header::REFERER, referrer);
+        }
+        let resp = match get.send().await {
             Ok(r) => r,
             Err(e) => {
                 let why = if e.is_timeout() {
@@ -1158,12 +1351,18 @@ impl Dl {
                 } else {
                     "The request failed."
                 };
-                return Found::Fail(why.into());
+                return Found::Fail(why.into(), true);
             }
         };
         let status = resp.status();
         if status == reqwest::StatusCode::NOT_FOUND || status == reqwest::StatusCode::GONE {
-            return Found::Fail(format!("The server has no file at this link ({}).", status.as_u16()));
+            return Found::Fail(format!("The server has no file at this link ({}).", status.as_u16()), false);
+        }
+        if status == reqwest::StatusCode::UNAUTHORIZED {
+            return Found::Fail("The server asks for a user name and a password. Add the link again with them.".into(), false);
+        }
+        if matches!(status.as_u16(), 429 | 500 | 502 | 503 | 504) {
+            return Found::Fail(format!("The server is busy ({}).", status.as_u16()), true);
         }
         let final_url = resp.url().clone();
         let ctype = resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
@@ -1188,7 +1387,12 @@ impl Dl {
         }
         body.truncate(MAX_PAGE);
         let probe = match ytdlp {
-            Some(y) => ytdlp::probe(y, url).await,
+            Some(y) => {
+                // Only what the page needs before it shows its video.
+                let mut o = opts.clone();
+                ["quality", "container", "subs", "autosubs", "sponsor", "meta", "cut", "items"].iter().for_each(|k| o.remove(k));
+                ytdlp::probe(y, url, &opts::ytdlp(&o, all, false)).await
+            }
             None => None,
         };
         if let Some(p) = &probe {
@@ -1203,7 +1407,7 @@ impl Dl {
             links.truncate(scan::MAX_LINKS);
         }
         if links.is_empty() {
-            return Found::Fail("The page has no links to files.".into());
+            return Found::Fail("The page has no links to files.".into(), false);
         }
         Found::Page(links)
     }
@@ -1295,17 +1499,22 @@ impl Dl {
         }
 
         // Give aria2 the downloads that it does not have. One that waits for a place stays here.
-        let adds: Vec<Item> = {
+        let (adds, all_opts): (Vec<Item>, Opts) = {
             let st = self.st.lock().unwrap();
-            st.items
+            let v = st.items
                 .iter()
                 .filter(|i| i.aria() && !i.in_aria2 && matches!(i.state, ST_ACTIVE | ST_PAUSED | ST_SEEDING))
                 .cloned()
-                .collect()
+                .collect();
+            (v, st.opts.clone())
         };
         for it in adds {
-            let mut opts = json!({ "dir": it.folder, "gid": it.gid0 });
-            if it.state == ST_PAUSED {
+            let mut opts = Value::Object(opts::aria2(&it.opts, &all_opts, it.kind == K_TORRENT));
+            opts["dir"] = json!(it.folder);
+            opts["gid"] = json!(it.gid0);
+            // A torrent file whose files the user must select: aria2 has it, and it does not run.
+            let pick = it.opts.on("pick") && local_torrent(&it.url);
+            if it.state == ST_PAUSED || pick {
                 opts["pause"] = json!("true");
             }
             if it.limit > 0 {
@@ -1328,14 +1537,13 @@ impl Dl {
                     Ok(_) => {
                         x.in_aria2 = true;
                         x.gid = x.gid0.clone();
+                        if pick {
+                            x.state = ST_PAUSED;
+                        }
                     }
                     // aria2 has it already (the GID is in use).
                     Err(e) if e.contains("not unique") => x.in_aria2 = true,
-                    Err(e) => {
-                        x.state = ST_FAILED;
-                        x.error = e.clone();
-                        x.log(e);
-                    }
+                    Err(e) => x.fail(e, false),
                 }
             }
         }
@@ -1359,6 +1567,7 @@ impl Dl {
         let mut name: Vec<(u32, String)> = Vec::new();
         {
             let mut st = self.st.lock().unwrap();
+            let retry = st.opts.get("retry") != Some("0");
             for v in &all {
                 let gid = s(v, "gid");
                 let status = s(v, "status");
@@ -1370,11 +1579,11 @@ impl Dl {
                     continue;
                 };
                 if it.more.is_empty() {
-                    apply(it, v, status, &mut forget, &mut finish);
+                    apply(it, v, status, retry, &mut forget, &mut finish);
                 } else {
                     let parts: Vec<&Value> = all.iter().filter(|x| s(x, "gid") == it.gid || it.more.iter().any(|g| g == s(x, "gid"))).collect();
                     let one = join_status(&parts);
-                    apply(it, &one, s(&one, "status"), &mut forget, &mut finish);
+                    apply(it, &one, s(&one, "status"), retry, &mut forget, &mut finish);
                 }
                 if !it.named && it.total > 0 && it.kind == K_FILE {
                     name.push((it.id, it.gid.clone()));
@@ -1502,10 +1711,11 @@ impl Dl {
     }
 
     fn spawn_video(self: &Arc<Self>, id: u32) {
-        let (exe, args, run, url, referrer) = {
+        let (exe, args, stdin, run, url, referrer) = {
             let mut st = self.st.lock().unwrap();
             let Some(exe) = st.ytdlp_path.clone() else { return };
             let ffmpeg = st.ffmpeg.clone();
+            let all = st.opts.clone();
             let total = st.down_limit;
             let files = st.items.iter().any(|i| i.aria() && i.state == ST_ACTIVE);
             let others = st.items.iter().filter(|i| i.kind == K_VIDEO && i.state == ST_ACTIVE && i.id != id).count();
@@ -1517,8 +1727,12 @@ impl Dl {
             let limit = least(it.limit, share);
             it.rate = limit;
             it.rate_at = Some(Instant::now());
-            let args = ytdlp::args(&it.url, &it.folder, &ffmpeg, limit, it.flags & FL_AUDIO != 0);
-            (exe, args, it.run, it.url.clone(), it.referrer.clone())
+            let (mut more, stdin) = opts::ytdlp(&it.opts, &all, it.flags & FL_AUDIO != 0);
+            if !it.referrer.is_empty() {
+                more.extend(["--referer".to_owned(), it.referrer.clone()]);
+            }
+            let args = ytdlp::args(&it.url, &it.folder, &ffmpeg, limit, &more, it.opts.get("items").is_some());
+            (exe, args, stdin, it.run, it.url.clone(), it.referrer.clone())
         };
         let me = self.clone();
         tokio::spawn(async move {
@@ -1526,7 +1740,7 @@ impl Dl {
             c.args(&args).env("PYTHONIOENCODING", "utf-8").env("PYTHONUTF8", "1");
             crate::win::background(&mut c);
             c.kill_on_drop(true);
-            c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+            c.stdin(ytdlp::input(&stdin)).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
             let mut child = match c.spawn() {
                 Ok(ch) => ch,
                 Err(e) => {
@@ -1534,6 +1748,7 @@ impl Dl {
                     return;
                 }
             };
+            ytdlp::give(&mut child, &stdin).await;
             if let Some(p) = child.id() {
                 let stale = {
                     let mut st = me.st.lock().unwrap();
@@ -1594,6 +1809,12 @@ impl Dl {
                             it.files.push(f);
                         }
                     }
+                    ytdlp::Line::Part(f) => {
+                        it.log(format!("Writes {f}"));
+                        if !it.parts.contains(&f) && it.parts.len() < MAX_FILES {
+                            it.parts.push(f);
+                        }
+                    }
                     ytdlp::Line::Error(e) => {
                         it.log(format!("ERROR: {e}"));
                         last_error = e;
@@ -1621,6 +1842,7 @@ impl Dl {
     async fn video_end(self: &Arc<Self>, id: u32, run: u64, error: Option<String>, url: &str, referrer: &str) {
         let files = {
             let mut st = self.st.lock().unwrap();
+            let retry = st.opts.get("retry") != Some("0");
             let Some(it) = st.find(id) else { return };
             if it.run != run {
                 return;
@@ -1628,8 +1850,8 @@ impl Dl {
             it.pid = None;
             it.down = 0;
             if let Some(e) = error {
-                it.state = ST_FAILED;
-                it.error = e;
+                let soft = opts::ytdlp_soft(&e);
+                it.fail(e, retry && soft);
                 st.dirty = true;
                 st.saved_at = None;
                 return;
@@ -1698,6 +1920,7 @@ impl Dl {
             "down": st.down_limit,
             "up": st.up_limit,
             "active": st.active,
+            "options": st.opts.saved(),
             "items": st.items.iter().map(Item::to_json).collect::<Vec<_>>(),
         });
         let busy = st.items.iter().any(Item::busy);
@@ -1733,7 +1956,7 @@ impl Dl {
 }
 
 /// Puts one aria2 status into a download.
-fn apply(it: &mut Item, v: &Value, status: &str, forget: &mut Vec<String>, finish: &mut Vec<u32>) {
+fn apply(it: &mut Item, v: &Value, status: &str, retry: bool, forget: &mut Vec<String>, finish: &mut Vec<u32>) {
     it.total = n(v, "totalLength");
     it.done = n(v, "completedLength");
     it.down = n(v, "downloadSpeed");
@@ -1781,16 +2004,28 @@ fn apply(it: &mut Item, v: &Value, status: &str, forget: &mut Vec<String>, finis
                 }
             }
         }
+        "error" if it.state == ST_PAUSED => {
+            // It failed while the user paused it: Resume starts it again.
+            forget.extend(it.gids());
+            it.forget_aria2();
+        }
         "error" => {
             if it.state != ST_FAILED {
-                let msg = s(v, "errorMessage");
-                it.error = if msg.is_empty() { format!("aria2 stopped with error {}.", s(v, "errorCode")) } else { msg.to_owned() };
-                let e = it.error.clone();
-                it.log(e);
+                let (msg, code) = (s(v, "errorMessage"), s(v, "errorCode"));
+                let text = match code {
+                    "9" => "There is not enough space on the drive.".to_owned(),
+                    "24" => "The server asks for a user name and a password. Add the link again with them.".to_owned(),
+                    "32" => "The file is not the one of the checksum.".to_owned(),
+                    _ if msg.is_empty() => format!("aria2 stopped with error {code}."),
+                    _ => msg.to_owned(),
+                };
+                it.fail(text, retry && opts::aria2_soft(code));
+                if it.state == ST_SCHEDULED {
+                    // The next try is a new start: aria2 must forget this one.
+                    forget.extend(it.gids());
+                    it.forget_aria2();
+                }
             }
-            it.state = ST_FAILED;
-            it.down = 0;
-            it.up = 0;
         }
         "removed" => {
             if it.state != ST_FAILED {
@@ -1864,20 +2099,20 @@ mod tests {
         let mut it = Item { id: 1, kind: K_TORRENT, state: ST_QUEUED, gid: "a".into(), ..Default::default() };
         let (mut forget, mut finish) = (Vec::new(), Vec::new());
         let meta = json!({"gid": "a", "status": "complete", "followedBy": ["b"], "totalLength": "10", "completedLength": "10"});
-        apply(&mut it, &meta, "complete", &mut forget, &mut finish);
+        apply(&mut it, &meta, "complete", true, &mut forget, &mut finish);
         assert_eq!((it.gid.as_str(), it.state, forget.len(), finish.len()), ("b", ST_ACTIVE, 1, 0));
         let seed = json!({"gid": "b", "status": "active", "seeder": "true", "bittorrent": {"info": {"name": "Big"}}});
-        apply(&mut it, &seed, "active", &mut forget, &mut finish);
+        apply(&mut it, &seed, "active", true, &mut forget, &mut finish);
         assert_eq!((it.state, it.name.as_str(), finish.clone()), (ST_SEEDING, "Big", vec![1]));
         // A paused seed stays paused; one that waits for a place again is still paused in aria2.
         it.state = ST_QUEUED;
-        apply(&mut it, &json!({"gid": "b", "status": "paused"}), "paused", &mut forget, &mut finish);
+        apply(&mut it, &json!({"gid": "b", "status": "paused"}), "paused", true, &mut forget, &mut finish);
         assert_eq!(it.state, ST_QUEUED);
         it.state = ST_ACTIVE;
-        apply(&mut it, &json!({"gid": "b", "status": "paused"}), "paused", &mut forget, &mut finish);
+        apply(&mut it, &json!({"gid": "b", "status": "paused"}), "paused", true, &mut forget, &mut finish);
         assert_eq!(it.state, ST_PAUSED);
         let mut f = Item { id: 2, kind: K_FILE, state: ST_ACTIVE, ..Default::default() };
-        apply(&mut f, &json!({"status": "error", "errorCode": "3", "errorMessage": ""}), "error", &mut forget, &mut finish);
+        apply(&mut f, &json!({"status": "error", "errorCode": "3", "errorMessage": ""}), "error", true, &mut forget, &mut finish);
         assert_eq!((f.state, f.error.as_str()), (ST_FAILED, "aria2 stopped with error 3."));
     }
 
@@ -1915,16 +2150,16 @@ mod tests {
     fn metalink_with_several_files() {
         let mut it = Item { id: 1, kind: K_FILE, state: ST_ACTIVE, gid: "a".into(), gid0: "a".into(), in_aria2: true, ..Default::default() };
         let (mut forget, mut finish) = (Vec::new(), Vec::new());
-        apply(&mut it, &json!({"gid": "a", "status": "complete", "followedBy": ["b", "c"]}), "complete", &mut forget, &mut finish);
+        apply(&mut it, &json!({"gid": "a", "status": "complete", "followedBy": ["b", "c"]}), "complete", true, &mut forget, &mut finish);
         assert_eq!(it.gids(), ["b", "c"]);
         let b = json!({"gid": "b", "status": "complete", "totalLength": "10", "completedLength": "10"});
         let mut c = json!({"gid": "c", "status": "active", "totalLength": "30", "completedLength": "5"});
         let v = join_status(&[&b, &c]);
-        apply(&mut it, &v, s(&v, "status"), &mut forget, &mut finish);
+        apply(&mut it, &v, s(&v, "status"), true, &mut forget, &mut finish);
         assert_eq!((it.state, it.done, it.total), (ST_ACTIVE, 15, 40));
         c["status"] = json!("complete");
         let v = join_status(&[&b, &c]);
-        apply(&mut it, &v, s(&v, "status"), &mut forget, &mut finish);
+        apply(&mut it, &v, s(&v, "status"), true, &mut forget, &mut finish);
         assert_eq!((it.state, finish.len()), (ST_FINISHED, 1));
         it.forget_aria2();
         assert_eq!(it.gids(), ["a"]);

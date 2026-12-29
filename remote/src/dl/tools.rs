@@ -29,6 +29,63 @@ pub fn find(name: &str, env: &str) -> Option<PathBuf> {
     dirs.into_iter().map(|d| d.join(&file)).find(|p| p.is_file())
 }
 
+/// Deletes what a download that is not complete wrote. Only files in its folder that are newer than the download: a file
+/// of the user with the same name stays. aria2: only while its control file proves that the file is not complete.
+/// False when a file is still open: try again.
+pub fn delete_parts(folder: &str, name: &str, paths: &[String], aria2: bool, added: u64) -> bool {
+    let folder = Path::new(folder);
+    let mine = |p: &Path| -> bool {
+        let inside = p.strip_prefix(folder).is_ok_and(|r| {
+            r.components().next().is_some() && r.components().all(|c| matches!(c, std::path::Component::Normal(_)))
+        });
+        let new = std::fs::symlink_metadata(p).ok().filter(|m| m.is_file()).and_then(|m| m.created().ok()).is_some_and(|t| {
+            t.duration_since(std::time::UNIX_EPOCH).is_ok_and(|d| d.as_millis() as u64 >= added)
+        });
+        inside && new
+    };
+    let with = |p: &Path, end: &str| PathBuf::from(format!("{}{end}", p.display()));
+    let ok = std::cell::Cell::new(true);
+    let delete = |p: &Path| {
+        if mine(p) && std::fs::remove_file(p).is_err() {
+            ok.set(false);
+        }
+    };
+    let whole = with(&folder.join(name), ".aria2");   // the control file of a torrent
+    let whole_there = whole.is_file();
+    for p in paths.iter().map(Path::new) {
+        if aria2 {
+            let control = with(p, ".aria2");
+            if whole_there || control.is_file() {
+                delete(p);
+                if !p.exists() {
+                    delete(&control);
+                }
+            }
+        } else {
+            for end in ["", ".part", ".ytdl"] {
+                delete(&with(p, end));
+            }
+        }
+    }
+    if aria2 && ok.get() {
+        delete(&whole);
+    }
+    if !ok.get() {
+        return false;
+    }
+    // The folders of the download that are empty now.
+    for p in paths.iter().map(Path::new) {
+        let mut d = p.parent();
+        while let Some(x) = d.filter(|x| *x != folder && x.starts_with(folder)) {
+            if std::fs::remove_dir(x).is_err() {
+                break;
+            }
+            d = x.parent();
+        }
+    }
+    true
+}
+
 /// A URL for the mark: without a user name and a password.
 fn clean(u: &str) -> String {
     match url::Url::parse(u) {

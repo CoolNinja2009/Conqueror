@@ -111,7 +111,7 @@ impl Shared {
     pub async fn request(&self, id: u32, req: Request, out: &mpsc::Sender<Vec<u8>>) {
         let watch = matches!(req, Request::DlWatch);
         // These can run two times without harm.
-        let again = watch || matches!(req, Request::DlDetail { .. } | Request::DlSet { .. });
+        let again = watch || matches!(req, Request::DlDetail { .. } | Request::DlSet { .. } | Request::DlOptions { .. });
         let end = Instant::now() + FIND_OWNER;
         loop {
             if self.owner().await {
@@ -220,6 +220,12 @@ async fn client<S: AsyncRead + AsyncWrite + Send + 'static>(s: S, dl: Arc<Dl>) {
 pub fn is_download(r: &Request) -> bool {
     matches!(
         r,
-        Request::DlAdd { .. } | Request::DlWatch | Request::DlCtrl { .. } | Request::DlDetail { .. } | Request::DlSet { .. } | Request::DlChoose { .. }
+        Request::DlAdd { .. }
+            | Request::DlWatch
+            | Request::DlCtrl { .. }
+            | Request::DlDetail { .. }
+            | Request::DlSet { .. }
+            | Request::DlChoose { .. }
+            | Request::DlOptions { .. }
     )
 }
