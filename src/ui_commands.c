@@ -366,6 +366,10 @@ static const CmdDef table[] = {
     { UC_CODER, "coder", NULL, "Open the editor", "Opens the editor, or opens the file that you name in it.", "", IC_DOC, 0,
       { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
     { UC_CODER_SAVE, "coder", "save", "Save", "Saves the document.", "Ctrl+S", IC_DOC, 0, { { 0 } }, 0 },
+    { UC_CODER_NEW, "coder", "new", "New document", "Opens an empty document in the editor.", "Ctrl+N", IC_ADD, 0, { { 0 } }, 0 },
+    { UC_CODER_SAVE_AS, "coder", "save-as", "Save as", "Saves the document to a different file.", "Ctrl+Shift+S", IC_DOC, 0,
+      { { "file", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_CODER_SAVE_ALL, "coder", "save-all", "Save all", "Saves all documents that have changes.", "", IC_DOC, 0, { { 0 } }, 0 },
     { UC_CODER_CLOSE, "coder", "close", "Close document", "Closes the document. Asks first if the document has changes.",
       "Ctrl+W", IC_CLOSE, 0, { { 0 } }, 0 },
     { UC_CODER_NEXT, "coder", "next", "Next document", "Shows the next document.", "Ctrl+PgDn", IC_FORWARD, 0, { { 0 } }, 0 },
@@ -2532,7 +2536,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_CODER_REPLACE: case UC_CODER_GOTO: case UC_CODER_SYMBOL: case UC_CODER_WRAP:
     case UC_CODER_CHANGES: case UC_CODER_CHANGE: case UC_CODER_CHANGE_BACK:
     case UC_CODER_MINIMAP: case UC_CODER_HEX: case UC_CODER_ENCODING: case UC_CODER_REOPEN: case UC_CODER_EOL:
-    case UC_CODER_RELOAD: case UC_CODER_COMPARE:
+    case UC_CODER_RELOAD: case UC_CODER_COMPARE: case UC_CODER_NEW: case UC_CODER_SAVE_AS: case UC_CODER_SAVE_ALL:
         ok = ui_coder_run(id, argv, argc);
         break;
     case UC_CODER_FOLDER:   /* the folder search panel (ui_coder_find.c): the named folder, else the tab's */
