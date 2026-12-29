@@ -43,6 +43,7 @@ void queue_clear(void);         /* all but the item that plays */
 void queue_step(int dir);       /* the next or the previous one */
 int  queue_next_index(void);    /* what comes after the item that plays, -1: nothing */
 void queue_sort(int by);        /* 0: album, disc and track, 1: title, 2: artist, 3: file name */
+ShuffleKind queue_shuffle_kind(void);   /* the kind that the button turns on */
 void queue_set_shuffle(ShuffleKind k);
 void queue_set_repeat(PlistRepeat r);
 void queue_set_mode(PlistMode choice);

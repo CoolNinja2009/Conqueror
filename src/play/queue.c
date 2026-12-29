@@ -607,9 +607,15 @@ void queue_sort(int by) {
 void queue_set_shuffle(ShuffleKind k) {
     Q.shuffle = k;
     pref_set_int("shuffle", (int)k);
+    if (k != SHUFFLE_OFF) pref_set_int("shuffle-kind", (int)k);
     if (k != SHUFFLE_OFF && S.shuffled) shuffle_now(false);   /* a different kind, or a new order */
     else check_order();
     changed();
+}
+
+ShuffleKind queue_shuffle_kind(void) {
+    int k = pref_int("shuffle-kind", SHUFFLE_SMART);
+    return k > SHUFFLE_OFF && k <= SHUFFLE_ALBUMS ? (ShuffleKind)k : SHUFFLE_SMART;
 }
 
 void queue_set_repeat(PlistRepeat r) {

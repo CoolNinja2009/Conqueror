@@ -19,7 +19,7 @@
 
 #define HIDE_AFTER 2.2
 
-typedef enum Menu { MENU_NONE, MENU_AUDIO, MENU_SUBS, MENU_SPEED, MENU_CONTEXT, MENU_ITEM, MENU_QUEUE } Menu;
+typedef enum Menu { MENU_NONE, MENU_AUDIO, MENU_SUBS, MENU_SPEED, MENU_CONTEXT, MENU_ITEM, MENU_QUEUE, MENU_SHUFFLE } Menu;
 
 static struct {
     Menu menu;
@@ -153,9 +153,22 @@ static void context_menu(void) {
 }
 
 /* The open menu as a floating panel; true while it's open. */
+static bool shuffle_menu(void) {
+    static const char *const names[] = { "Off", "Smart", "Random", "Albums" }, *const help[] = { "", "No repeats of an artist", "Any order", "One after the other" };
+    bool done = false;
+    kit_heading("SHUFFLE");
+    for (int i = SHUFFLE_OFF; i <= SHUFFLE_ALBUMS; i++)
+        if (kit_menu_row(BARE_IDI("sh_kind", i), names[i], help[i], Q.shuffle == (ShuffleKind)i)) { queue_set_shuffle((ShuffleKind)i); done = true; }
+    if (Q.shuffle != SHUFFLE_OFF) {
+        kit_separator();
+        if (kit_menu_row(BARE_ID("sh_again"), "Shuffle again", "", false)) { queue_set_shuffle(Q.shuffle); done = true; }
+    }
+    return done;
+}
+
 static void menu_panel(BareVec2 size) {
     if (U.menu == MENU_NONE) return;
-    bool at_mouse = U.menu == MENU_CONTEXT || U.menu == MENU_ITEM || U.menu == MENU_QUEUE;
+    bool at_mouse = U.menu == MENU_CONTEXT || U.menu == MENU_ITEM || U.menu == MENU_QUEUE || U.menu == MENU_SHUFFLE;
     float w = at_mouse ? 250.0f : 280.0f;
     float x, y;
     if (at_mouse) {
@@ -170,7 +183,7 @@ static void menu_panel(BareVec2 size) {
                 .scroll = BARE_SCROLL_Y, .padding = 6, .gap = 1, .radius = 14, .color = BARE_RGBA(22, 22, 28, 240),
                 .border = 1, .border_color = BARE_RGBA(255, 255, 255, 18), .shadow = SHADOW,
                 .a11y = { .role = BARE_ROLE_MENU, .label = U.menu == MENU_AUDIO ? "Audio" : U.menu == MENU_SUBS ? "Subtitles" :
-                                                           U.menu == MENU_SPEED ? "Speed" : U.menu == MENU_QUEUE ? "Queue options" : U.menu == MENU_ITEM ? "Item" :
+                                                           U.menu == MENU_SPEED ? "Speed" : U.menu == MENU_SHUFFLE ? "Shuffle" : U.menu == MENU_QUEUE ? "Queue options" : U.menu == MENU_ITEM ? "Item" :
                                                            "Player" }) {
         MARK();
         if (bare_this().rect.h > 0 && U.menu_h != bare_this().rect.h) { U.menu_h = bare_this().rect.h; bare_wake(); }
@@ -187,6 +200,7 @@ static void menu_panel(BareVec2 size) {
         case MENU_SUBS: kit_heading("SUBTITLES"); tracks_menu("sub", "sid"); break;
         case MENU_SPEED: kit_heading("SPEED"); speed_menu(); break;
         case MENU_ITEM: if (side_item_menu(U.menu_item)) U.menu = MENU_NONE; break;
+        case MENU_SHUFFLE: if (shuffle_menu()) U.menu = MENU_NONE; break;
         case MENU_QUEUE: if (side_queue_menu()) U.menu = MENU_NONE; break;
         case MENU_CONTEXT: context_menu(); break;
         default: break;
@@ -387,9 +401,18 @@ static void video_buttons(bool compact) {
     full_button();
 }
 
-static void shuffle_button(void) {
+static bool shuffle_icon(void) {
     static const char *const names[] = { "Shuffle: off", "Shuffle: smart", "Shuffle: random", "Shuffle: albums" };
-    if (kit_icon_button(BARE_ID("shuffle"), names[Q.shuffle], IC_SHUFFLE, 14, 36, Q.shuffle != SHUFFLE_OFF)) queue_set_shuffle(Q.shuffle == SHUFFLE_OFF ? SHUFFLE_SMART : SHUFFLE_OFF);
+    return kit_icon_button(BARE_ID("shuffle"), names[Q.shuffle], IC_SHUFFLE, 14, 36, Q.shuffle != SHUFFLE_OFF);
+}
+
+static void shuffle_button(void) {
+    bool turn = false;
+    bare_row(.id = BARE_ID("shuffle_box")) {
+        if (bare_this().right_clicked) open_menu(MENU_SHUFFLE);
+        turn = shuffle_icon();
+    }
+    if (turn) queue_set_shuffle(Q.shuffle == SHUFFLE_OFF ? queue_shuffle_kind() : SHUFFLE_OFF);
 }
 
 static void repeat_button(void) {
@@ -587,7 +610,7 @@ void ui_message(int argc, const char **argv) {
     else if (!strcmp(a, "next")) queue_step(1);
     else if (!strcmp(a, "previous")) queue_step(-1);
     else if (!strcmp(a, "shuffle")) {
-        queue_set_shuffle(Q.shuffle == SHUFFLE_OFF ? SHUFFLE_SMART : SHUFFLE_OFF);
+        queue_set_shuffle(Q.shuffle == SHUFFLE_OFF ? queue_shuffle_kind() : SHUFFLE_OFF);
         kit_say(Q.shuffle == SHUFFLE_OFF ? "Shuffle is off." : "Shuffle is on.");
     } else if (!strcmp(a, "mode") && argc > 1) queue_set_mode(!strcmp(argv[1], "music") ? PLIST_MUSIC : !strcmp(argv[1], "video") ? PLIST_VIDEOS : PLIST_AUTO);
 }
