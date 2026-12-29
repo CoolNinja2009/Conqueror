@@ -233,9 +233,35 @@ TEST(size_of_a_folder) {
     stop = 1;
     CHECK(plat_pc_folder_bytes(u, &stop) == 0);
 }
+
+/* `test_pcapps read` reads the lists of this PC and prints only counts, with no names. It changes nothing. */
+static int read_real(void) {
+    PlatAtomic stop = 0;
+    int na = 0, ns = 0, nd = 0, sized = 0, used = 0, folder = 0, ready = 0, on = 0, mine = 0;
+    ULONGLONG t0 = GetTickCount64();
+    PcApp *a = plat_pc_apps(&na);
+    ULONGLONG t1 = GetTickCount64();
+    PcStart *s = plat_pc_starts(&ns);
+    PcDisk *d = plat_pc_disks(&nd);
+    for (int i = 0; i < na; i++) {
+        sized += a[i].size > 0; used += a[i].last_used > 0; folder += a[i].folder && a[i].folder[0]; ready += a[i].uninstall && a[i].uninstall[0];
+    }
+    for (int i = 0; i < ns; i++) { on += s[i].on; mine += s[i].mine; }
+    printf("apps %d in %llu ms: size %d, last use %d, folder %d, uninstall command %d\n", na, t1 - t0, sized, used, folder, ready);
+    printf("startup apps %d: on %d, only this user %d\n", ns, on, mine);
+    for (int i = 0; i < nd; i++) printf("disk %d: %s, %.1f GB\n", i, d[i].docker ? "Docker" : "WSL", (double)d[i].bytes / 1e9);
+    printf("update downloads: %.2f GB\n", (double)plat_pc_update_bytes(&stop) / 1e9);
+    pc_apps_free(a, na); pc_starts_free(s, ns); pc_disks_free(d, nd);
+    return 0;
+}
 #endif
 
-int wmain(void) {
+int wmain(int argc, wchar_t **argv) {
+#ifdef _WIN32
+    if (argc > 1 && !wcscmp(argv[1], L"read")) return read_real();
+#else
+    (void)argc; (void)argv;
+#endif
     fx_begin(L"pcapps");
     RUN(uninstall_commands);
     RUN(folders_to_measure);
