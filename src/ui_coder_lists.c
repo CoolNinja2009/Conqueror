@@ -308,7 +308,11 @@ void coder_hover_after(uint32_t uid) {
     if (!coder_doc(uid, &d) || !d.doc) return;
     BareTextPos at, caret = bare_doc_caret(d.doc);
     BareRect r;
-    if (H.uid && (H.changes != d.changes || H.uid != uid || (H.fixed && (caret.line != H.caret.line || caret.col != H.caret.col)))) hover_off();
+    if (H.uid && H.uid != uid) {        /* the other document of the two that are side by side */
+        if (H.fixed || !bare_editor_hover(d.doc, &at, &r)) return;
+        hover_off();
+    }
+    if (H.uid && (H.changes != d.changes || (H.fixed && (caret.line != H.caret.line || caret.col != H.caret.col)))) hover_off();
     if (coder_complete_shown()) { hover_off(); return; }
     if (H.fixed) { bare_editor_caret(d.doc, &H.rect); return; }
     if (!bare_editor_hover(d.doc, &at, &r)) { if (H.uid) hover_off(); return; }

@@ -867,6 +867,187 @@ int edsyntax_scan_step(EdSymbolScan *sc, const EdSyntax *s, const EdText *t, EdS
     return 0;
 }
 
+/* ---- folds ------------------------------------------------------------------------------------------------------- */
+
+#define FOLD_DEEP 256
+
+struct EdFoldScan {
+    const EdSyntax *s;
+    uint64_t version;
+    TSTree *tree;
+    TSTreeCursor cur;
+    bool have_cur, done;
+    int depth;                         /* of the cursor: 0 is the root */
+    struct { const char *type; int row; } up[FOLD_DEEP];
+    EdFold *v;
+    int n, cap;
+};
+
+EdFoldScan *edsyntax_folds_new(EdSyntax *s) {
+    if (!s || s->too_large || !s->tree) return NULL;
+    EdFoldScan *sc = calloc(1, sizeof *sc);
+    if (!sc) return NULL;
+    sc->s = s;
+    sc->version = s->version;
+    sc->tree = ts_tree_copy(s->tree);
+    if (!sc->tree) { free(sc); return NULL; }
+    sc->cur = ts_tree_cursor_new(ts_tree_root_node(sc->tree));
+    sc->have_cur = true;
+    return sc;
+}
+
+void edsyntax_folds_free(EdFoldScan *sc) {
+    if (!sc) return;
+    if (sc->have_cur) ts_tree_cursor_delete(&sc->cur);
+    ts_tree_delete(sc->tree);
+    free(sc->v);
+    free(sc);
+}
+
+static bool word_in(const char *list, const char *w) {      /* list: "|a|b|" */
+    size_t n = strlen(w);
+    for (const char *p = list; (p = strstr(p, w)) != NULL; p++) if (p > list && p[-1] == '|' && p[n] == '|') return true;
+    return false;
+}
+
+static bool scope_type(const char *t) {
+    static const char *const part[] = { "function_def", "function_decl", "function_item", "method_def", "method_decl", "class_spec", "class_def",
+                                        "class_decl", "struct_spec", "struct_item", "impl_item", "namespace_def", "trait_item", "interface_decl",
+                                        "enum_spec", "enum_item", "enum_decl", "union_spec", "mod_item", "arrow_function", "generator_function",
+                                        "function_expression", "lambda_expression" };
+    if (!strcmp(t, "function_declarator")) return false;
+    for (int i = 0; i < (int)(sizeof part / sizeof part[0]); i++) if (!strncmp(t, part[i], strlen(part[i]))) return true;
+    return false;
+}
+
+/* Before col, the line has only spaces and closing brackets. */
+static bool leads(const EdText *t, int row, int col) {
+    int n = 0;
+    const char *s = row < t->count(t->user) ? t->line(t->user, row, &n) : NULL;
+    if (!s || col > n) return false;
+    for (int i = 0; i < col; i++) if (!strchr(" \t)]}", s[i])) return false;
+    return true;
+}
+static bool blank_line(const EdText *t, int row) {
+    int n;
+    const char *s = t->line(t->user, row, &n);
+    for (int i = 0; i < n; i++) if (s[i] != ' ' && s[i] != '\t' && s[i] != '\r') return false;
+    return true;
+}
+
+static void fold_add(EdFoldScan *sc, int line, int last, int head) {
+    if (last <= line || line < 0) return;
+    if (sc->n == sc->cap) {
+        int cap = sc->cap ? sc->cap * 2 : 128;
+        EdFold *v = realloc(sc->v, sizeof *v * (size_t)cap);
+        if (!v) return;
+        sc->v = v;
+        sc->cap = cap;
+    }
+    sc->v[sc->n++] = (EdFold){ line, last - line, head };
+}
+
+static void fold_node(EdFoldScan *sc, const EdText *t, TSNode n, const char *type) {
+    int a = (int)ts_node_start_point(n).row;
+    TSPoint end = ts_node_end_point(n);
+    int b = (int)end.row - (end.column == 0), all = t->count(t->user);
+    if (b >= all) b = all - 1;
+    bool body = !strcmp(type, "block");             /* of Python: its first line can be its last */
+    if ((b <= a && !body) || sc->depth == 0) return;
+    const char *up = sc->depth <= FOLD_DEEP ? sc->up[sc->depth - 1].type : "";
+    int up_row = sc->depth <= FOLD_DEEP ? sc->up[sc->depth - 1].row : a;
+    uint32_t kids = ts_node_child_count(n);
+    if (word_in("|comment|block_comment|line_comment|section|block_mapping_pair|block_sequence_item|", type)) {
+        while (b > a && blank_line(t, b)) b--;
+        fold_add(sc, a, b, !strcmp(type, "section") ? a : -1);
+        return;
+    }
+    if (!kids) return;
+    TSNode last = ts_node_child(n, kids - 1);
+    if (body && strcmp(ts_node_type(last), "}") != 0) {      /* Python: the lines after the colon */
+        TSNode before = ts_node_prev_sibling(n);
+        int from = ts_node_is_null(before) ? up_row : (int)ts_node_end_point(before).row;
+        while (b > from && blank_line(t, b)) b--;
+        fold_add(sc, from, b, scope_type(up) ? up_row : -1);
+        return;
+    }
+    const char *lt = ts_node_type(last);
+    if (!word_in("|}|)|]|end|done|fi|esac|#endif|jsx_closing_element|fenced_code_block_delimiter|", lt)) return;
+    TSPoint close = ts_node_start_point(last);
+    if (leads(t, (int)close.row, (int)close.column)) b = (int)close.row - 1;    /* the closing line stays */
+    int head = scope_type(type) ? a : lt[0] == '}' && scope_type(up) ? up_row : -1;
+    fold_add(sc, a, b, head);
+}
+
+static int fold_order(const void *x, const void *y) {
+    const EdFold *a = x, *b = y;
+    if (a->line != b->line) return a->line < b->line ? -1 : 1;
+    if (a->count != b->count) return a->count > b->count ? -1 : 1;
+    return (b->head >= 0) - (a->head >= 0);
+}
+
+int edsyntax_folds_step(EdFoldScan *sc, const EdSyntax *s, const EdText *t, double budget_ms) {
+    if (!sc || sc->done) return 0;
+    if (s != sc->s || !s || s->version != sc->version) return -1;
+    uint64_t deadline = budget_ms > 0 ? plat_perf_counter() + (uint64_t)(budget_ms * (double)plat_perf_frequency() / 1000.0)
+                                      : UINT64_MAX;
+    for (int k = 0;; k++) {
+        if (k && k % 128 == 0 && plat_perf_counter() >= deadline) return 1;
+        TSNode n = ts_tree_cursor_current_node(&sc->cur);
+        const char *type = ts_node_type(n);
+        bool more_rows = ts_node_end_point(n).row > ts_node_start_point(n).row;
+        if (more_rows || !strcmp(type, "block")) fold_node(sc, t, n, type);
+        if (more_rows) {               /* a node in one line has no folds below it */
+            if (sc->depth < FOLD_DEEP) {
+                sc->up[sc->depth].type = type;
+                sc->up[sc->depth].row = (int)ts_node_start_point(n).row;
+            }
+            if (ts_tree_cursor_goto_first_child(&sc->cur)) { sc->depth++; continue; }
+        }
+        while (!ts_tree_cursor_goto_next_sibling(&sc->cur)) {
+            if (!ts_tree_cursor_goto_parent(&sc->cur)) { sc->done = true; break; }
+            sc->depth--;
+        }
+        if (sc->done) break;
+    }
+    if (sc->n) qsort(sc->v, (size_t)sc->n, sizeof *sc->v, fold_order);
+    int k = 0;
+    for (int i = 0; i < sc->n; i++) {
+        if (!k || sc->v[k - 1].line != sc->v[i].line) sc->v[k++] = sc->v[i];
+        else if (sc->v[k - 1].head < 0) sc->v[k - 1].head = sc->v[i].head;
+    }
+    sc->n = k;
+    return 0;
+}
+
+const EdFold *edsyntax_folds(const EdFoldScan *sc, int *count) {
+    *count = sc && sc->done ? sc->n : 0;
+    return sc ? sc->v : NULL;
+}
+
+int edsyntax_indent_folds(const EdText *t, int tab, EdFold *out, int cap) {
+    struct { int at, line; } st[128];  /* the lines that are open, with their indent */
+    int n = 0, k = 0, last = 0, all = t->count(t->user);
+    if (tab < 1) tab = 4;
+    for (int i = 0; i <= all; i++) {
+        int len = 0, w = -1, c = 0;
+        if (i < all) {
+            const char *s = t->line(t->user, i, &len);
+            w = 0;
+            while (c < len && (s[c] == ' ' || s[c] == '\t')) { w = s[c] == '\t' ? (w / tab + 1) * tab : w + 1; c++; }
+            if (c == len || s[c] == '\r') continue;     /* an empty line belongs to the lines around it */
+        }
+        while (k && st[k - 1].at >= w) {
+            k--;
+            if (last > st[k].line && n < cap) out[n++] = (EdFold){ st[k].line, last - st[k].line, -1 };
+        }
+        if (i < all && k < (int)(sizeof st / sizeof st[0])) { st[k].at = w; st[k++].line = i; }
+        last = i;
+    }
+    if (n) qsort(out, (size_t)n, sizeof *out, fold_order);
+    return n;
+}
+
 int edsyntax_symbols(EdSyntax *s, const EdText *t, EdSymbol *out, int cap) {
     if (cap <= 0) return 0;
     EdSymbolScan *sc = edsyntax_scan_new(s);

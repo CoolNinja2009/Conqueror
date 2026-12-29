@@ -432,6 +432,7 @@ set(conqueror_ui_sources
     src/ui_coder_recover.c
     src/ui_coder_complete.c
     src/ui_coder_lsp.c
+    src/ui_coder_fold.c
     src/ui_coder_lists.c
     src/ui_coder_saveas.c
     src/ui_coder_find.c

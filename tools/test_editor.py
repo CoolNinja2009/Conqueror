@@ -305,6 +305,36 @@ def server_hang(c):
     c.same('a.c', 'int word_one;\nword_one')
 
 
+FUNCTIONS = ''.join(f'int f{i}(int a)\n{{\n    if (a) {{\n        return {i};\n    }}\n    return 0;\n}}\n\n' for i in range(12))
+
+
+@case
+def fold_and_bookmarks(c):
+    c.write('a.c', FUNCTIONS)
+    c.run(OPEN.format('a.c') + 'key down\nkey down\nkey down\n' + at(4, 1) + 'key shortcut+shift+leftbracket\nwait 1\nshot "fold.png"\n' + at(3, 13) + 'key down\n' + at(5, 6) +
+          'key up\nkey shortcut+shift+rightbracket\nkey down\n' + at(4, 13) + 'key shortcut+f2\nkey pagedown\nkey shortcut+f2\nkey shortcut+home\nkey enter\nkey enter\nkey alt+f2\n' + at(6, 1) +
+          'key alt+shift+f2\nkey alt+f2\n' + at(6, 1) + 'wait 1\nshot "pins.png"\nkey shortcut+s\nexpect tab "a.c"\n')
+    c.run(AGAIN.format('a.c') + 'key alt+f2\n' + at(6, 1))
+
+
+@case
+def lines_stay_at_the_top(c):
+    c.write('a.py', 'class Thing:\n    def long(self):\n' + ''.join(f'        self.a{i} = {i}\n' for i in range(120)))
+    c.run(OPEN.format('a.py') + 'expect tab "a.py"\nkey pagedown\nkey pagedown\nwait 1\nshot "sticky.png"\n')
+
+
+@case
+def side_by_side(c):
+    c.write('a.c', FUNCTIONS)
+    c.write('b.c', 'int b;\n')
+    c.run(OPEN.format('a.c') +
+          'click tab "files"\nkey shortcut+l\ntype ":coder b.c"\nkey enter\nexpect tab "b.c"\nkey shortcut+backslash\nexpect pane "Next to it: a.c"\nwait 1\nshot "split.png"\n'
+          'click tab "a.c"\nexpect pane "Next to it: b.c"\nkey shortcut+end\ntype "// a"\nclick #coder_ed[2]\nexpect pane "Next to it: a.c"\nkey shortcut+home\ntype "// b"\nkey enter\n'
+          'wait 1\nshot "split2.png"\nkey shortcut+s\nexpect tab "b.c"\nexpect tab "a.c, has changes"\nkey shortcut+w\nexpect #coder_part gone\nkey shortcut+s\nexpect tab "a.c"\n')
+    c.same('a.c', FUNCTIONS + '// a')
+    c.same('b.c', '// b\nint b;\n')
+
+
 def main():
     args = sys.argv[1:]
     shots, keep = None, '--keep' in args

@@ -101,6 +101,18 @@ int       edsyntax_scan_step(EdSymbolScan *sc, const EdSyntax *s, const EdText *
                              double budget_ms);
 void      edsyntax_scan_free(EdSymbolScan *sc);
 
+/* A range of lines that can fold: count lines after line. head: the first line of the function, the class or the section
+ * that the range is the body of, or -1. */
+typedef struct EdFold { int line, count, head; } EdFold;
+typedef struct EdFoldScan EdFoldScan;
+/* The folds of the tree, one for each first line, sorted. The use is the same as for EdSymbolScan. */
+EdFoldScan *edsyntax_folds_new(EdSyntax *s);   /* NULL: no tree */
+int         edsyntax_folds_step(EdFoldScan *sc, const EdSyntax *s, const EdText *t, double budget_ms);
+const EdFold *edsyntax_folds(const EdFoldScan *sc, int *count);   /* complete after a step that returned 0 */
+void        edsyntax_folds_free(EdFoldScan *sc);
+/* For a text without a tree: a line and the lines below it that have more indent. Returns the count (cap at most). */
+int         edsyntax_indent_folds(const EdText *t, int tab, EdFold *out, int cap);
+
 /* Frees the compiled queries that all EdSyntax objects share (at the end of the program). */
 void      edsyntax_release_all(void);
 

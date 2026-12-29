@@ -394,6 +394,26 @@ static const CmdDef table[] = {
       { { 0 } }, 0 },
     { UC_CODER_BACK, "coder", "back", "Go back in the editor", "Returns to the place before the last jump.", "Alt+Left", IC_BACK, 0,
       { { 0 } }, 0 },
+    { UC_CODER_SPLIT, "coder", "split", "Side by side", "Shows the next document at the right of this one, or only this one again.", "Ctrl+\\", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_STICKY, "coder", "sticky", "Keep function at the top", "Keeps the first line of the function or the class at the top while you scroll, or not.", "", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_FOLD, "coder", "fold", "Fold", "Hides the lines of the block at the caret.", "Ctrl+Shift+[", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_UNFOLD, "coder", "unfold", "Unfold", "Shows the lines that the line at the caret hides.", "Ctrl+Shift+]", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_FOLD_ALL, "coder", "fold-all", "Fold all", "Hides the lines of all blocks in the document.", "", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_UNFOLD_ALL, "coder", "unfold-all", "Unfold all", "Shows all lines of the document.", "", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_BOOKMARK, "coder", "bookmark", "Add or remove bookmark", "Puts a bookmark in the line of the caret, or removes it.", "Ctrl+F2", IC_PIN, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_BOOKMARK_NEXT, "coder", "next-bookmark", "Next bookmark", "Goes to the next bookmark of the document.", "Alt+F2", IC_PIN, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_BOOKMARK_BACK, "coder", "previous-bookmark", "Previous bookmark", "Goes to the bookmark before this line.", "Alt+Shift+F2", IC_PIN, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_BOOKMARKS, "coder", "bookmarks", "Bookmarks", "Lists the bookmarks of all files.", "", IC_PIN, 0,
+      { { 0 } }, 0 },
     { UC_CODER_CLOSE, "coder", "close", "Close document", "Closes the document. Asks first if the document has changes.",
       "Ctrl+W", IC_CLOSE, 0, { { 0 } }, 0 },
     { UC_CODER_NEXT, "coder", "next", "Next document", "Shows the next document.", "Ctrl+PgDn", IC_FORWARD, 0, { { 0 } }, 0 },
@@ -2564,6 +2584,8 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_CODER_COMPLETE: case UC_CODER_COMPLETE_AUTO: case UC_CODER_TRUST: case UC_CODER_PROBLEMS: case UC_CODER_PROBLEM:
     case UC_CODER_PROBLEM_BACK: case UC_CODER_HOVER: case UC_CODER_DEFINITION: case UC_CODER_REFERENCES: case UC_CODER_RENAME:
     case UC_CODER_FORMAT: case UC_CODER_BACK:
+    case UC_CODER_SPLIT: case UC_CODER_STICKY: case UC_CODER_FOLD: case UC_CODER_UNFOLD: case UC_CODER_FOLD_ALL: case UC_CODER_UNFOLD_ALL:
+    case UC_CODER_BOOKMARK: case UC_CODER_BOOKMARK_NEXT: case UC_CODER_BOOKMARK_BACK: case UC_CODER_BOOKMARKS:
         ok = ui_coder_run(id, argv, argc);
         break;
     case UC_CODER_FOLDER:   /* the folder search panel (ui_coder_find.c): the named folder, else the tab's */

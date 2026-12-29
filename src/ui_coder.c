@@ -140,6 +140,9 @@ static struct {
     bool had_focus;                 /* the workspace editor had the focus in the last frame */
     bool wrap, minimap, changes;    /* coder.wrap, coder.minimap, coder.changes */
     uint32_t next_uid;
+    uint32_t other;                 /* the document next to the active one (0: none) */
+    uint32_t was;                   /* the active document of the last frame */
+    bool other_left;                /* it is at the left */
     bool arrows;                    /* Up and Down are bound for the editor now */
     bool discard;                   /* the user closes the window and does not want the changes */
 } W;
@@ -384,6 +387,7 @@ static void on_change(void *user, const BareDocChange *c) {
     EdDoc *d = user;
     d->changes++;
     coder_lsp_edited(d->uid, c);
+    coder_fold_edited(d->uid, c);
     if (c->reset) edmarks_reset(d->marks, &d->text);
     else edmarks_edit(d->marks, &d->text, c->start.line, c->old_end.line, c->new_end.line);
     if (!d->syn) return;
@@ -805,6 +809,7 @@ static int save_doc(EdDoc *d, bool force, int then) {
         d->fresh = false;
         check_stop(d);   /* a check load of before the save is out of date; the bars are answered */
         coder_lsp_saved(d->uid);
+        coder_fold_saved(d->uid);
         bare_announce(said, false);
         return SAVE_DONE;
     case ED_SAVE_CHANGED:
@@ -1613,6 +1618,8 @@ bool ui_coder_open_at(const wchar_t *path, int line, int col, int len) {
 /* ---- places to go to, and back (the language servers) ---- */
 #define BACK_MAX 50
 static EdDoc *visible(void);
+static EdDoc *split_other(void);
+static bool split_toggle(void);
 static struct { wchar_t *path; uint32_t uid; BareTextPos at; } jumps[BACK_MAX];
 static int backs;
 
@@ -1745,6 +1752,7 @@ void ui_coder_init(void) {
     W.minimap = db_get_bool("coder.minimap", true);
     W.changes = db_get_bool("coder.changes", true);
     coder_recover_init();
+    coder_fold_init();
     coder_complete_init();
 }
 
@@ -1754,6 +1762,7 @@ void ui_coder_quit(void) {
     coder_complete_quit();
     coder_lists_quit();
     coder_lsp_quit();
+    coder_fold_quit();
     edsyntax_scan_free(Y.scan);
     Y.scan = NULL;
     free(Y.all);
@@ -1909,6 +1918,8 @@ void ui_coder_frame(void) {
     marks_frame(v);
     bool picker_reads = v && Y.open && Y.reading && Y.doc == v->uid;   /* the picker parses with its own budget */
     if (v && v->syn && v->doc && !picker_reads && edsyntax_work(v->syn, &v->text, 4.0)) bare_wake();
+    EdDoc *o = W.shown ? split_other() : NULL;
+    if (o && o->syn && has_text(o) && edsyntax_work(o->syn, &o->text, 2.0)) bare_wake();
     /* Up and Down: main.c unbinds them for the single-line fields; the editor and the multi-line fields need them */
     bool arrows = (v && v->doc && bare_editor_focused(v->doc)) || ui_timeline_multiline_focused();
     if (arrows != W.arrows) {
@@ -1970,6 +1981,11 @@ bool ui_coder_keys(void) {
     else if (c && s && !a && bare_key_pressed(BARE_KEY_SPACE)) id = UC_CODER_HOVER;
     else if (!c && !a && bare_key_pressed(BARE_KEY_F8)) id = s ? UC_CODER_PROBLEM_BACK : UC_CODER_PROBLEM;
     else if (!c && !a && bare_key_pressed(BARE_KEY_F12)) id = s ? UC_CODER_REFERENCES : UC_CODER_DEFINITION;
+    else if (c && s && !a && bare_key_pressed(BARE_KEY_LEFT_BRACKET)) id = UC_CODER_FOLD;
+    else if (c && s && !a && bare_key_pressed(BARE_KEY_RIGHT_BRACKET)) id = UC_CODER_UNFOLD;
+    else if (c && !s && !a && bare_key_pressed(BARE_KEY_BACKSLASH)) id = UC_CODER_SPLIT;
+    else if (c && !s && !a && bare_key_pressed(BARE_KEY_F2)) id = UC_CODER_BOOKMARK;
+    else if (a && !c && bare_key_pressed(BARE_KEY_F2)) id = s ? UC_CODER_BOOKMARK_BACK : UC_CODER_BOOKMARK_NEXT;
     else if (!c && !a && !s && bare_key_pressed(BARE_KEY_F2)) id = UC_CODER_RENAME;
     else if (a && s && !c && bare_key_pressed(BARE_KEY_F)) id = UC_CODER_FORMAT;
     else if (a && !s && !c && backs && bare_key_pressed(BARE_KEY_LEFT)) id = UC_CODER_BACK;
@@ -2423,6 +2439,20 @@ bool ui_coder_run(int id, const char *const *argv, int argc) {
         case UC_CODER_TRUST: coder_trust_open(d->uid); return true;
         default: return coder_lsp_format(d->uid, 0, NULL);
         }
+    case UC_CODER_SPLIT: return split_toggle();
+    case UC_CODER_STICKY: coder_sticky_toggle(); return true;
+    case UC_CODER_BOOKMARKS: ui_coder_show(true); coder_pins_show(); return true;
+    case UC_CODER_FOLD: case UC_CODER_UNFOLD: case UC_CODER_FOLD_ALL: case UC_CODER_UNFOLD_ALL:   /* ui_coder_fold.c */
+    case UC_CODER_BOOKMARK: case UC_CODER_BOOKMARK_NEXT: case UC_CODER_BOOKMARK_BACK:
+        d = need_text();
+        if (!d) return false;
+        if (d != visible()) bring(d);
+        switch (id) {
+        case UC_CODER_FOLD: case UC_CODER_UNFOLD: coder_fold_here(d->uid, id == UC_CODER_UNFOLD); return true;
+        case UC_CODER_FOLD_ALL: case UC_CODER_UNFOLD_ALL: coder_fold_all(d->uid, id == UC_CODER_UNFOLD_ALL); return true;
+        case UC_CODER_BOOKMARK: coder_pin_toggle(d->uid); return true;
+        default: return coder_pin_go(d->uid, id == UC_CODER_BOOKMARK_NEXT ? 1 : -1);
+        }
     case UC_CODER_COMPLETE_AUTO:
         coder_complete_set(!coder_complete_on());
         app_toast(coder_complete_on() ? "Completions show while you type." : "Completions show only with Ctrl+Space.");
@@ -2629,7 +2659,9 @@ static bool doc_key(void *user, int key, int mods) {
 }
 
 static void draw_editor(EdDoc *d, bool preview) {
-    int nmarks = 0, nnotes = 0;
+    int nmarks = 0, nnotes = 0, nfolds = 0, npins = 0;
+    const BareFold *folds = preview ? NULL : coder_folds(d->uid, &nfolds);
+    const int *pins = preview ? NULL : coder_pins(d->uid, &npins);
     const BareLineNote *notes = coder_lsp_lines(d->uid, &nnotes);
     const BareLineMark *marks = line_marks(d, &nmarks);
     BareTheme saved = *bare_theme(), th = saved;   /* the editor reads the theme for its gutter and its marks */
@@ -2645,7 +2677,7 @@ static void draw_editor(EdDoc *d, bool preview) {
                     .color = back, .border = 1, .border_color = L.field_border };
     if (preview) box.radius = L.liquid ? 12.0f : 4.0f;
     BareId id = editor_id(d);
-    if (!preview && W.focus_next && !S.kind) { W.focus_next = false; bare_focus(id); }
+    if (!preview && W.focus_next && !S.kind && d == active_doc()) { W.focus_next = false; bare_focus(id); }
     uint64_t ver = edsyntax_version(d->syn);
     bare_editor(d->doc, .id = id, .style = &box, .size = preview ? 12.0f : 13.0f, .line_height = 1.45f,
                 .tab_size = d->indent.width, .spaces = !d->indent.tabs, .line_numbers = !preview,
@@ -2655,10 +2687,12 @@ static void draw_editor(EdDoc *d, bool preview) {
                 .finder = &finder, .minimap = W.minimap, .minimap_width = preview ? preview_map() : 0,
                 .marks = marks, .mark_count = nmarks, .mark_lane = !d->compare, .overview = true,
                 .label = d->label, .caret = L.accent, .key = doc_key, .key_user = d,
-                .notes = notes, .note_count = nnotes,
+                .notes = notes, .note_count = nnotes, .folding = !preview, .folds = folds, .fold_count = nfolds,
+                .pins = pins, .pin_count = npins, .pin_color = L.accent,
+                .sticky = preview ? NULL : coder_sticky, .sticky_user = &d->uid, .sticky_color = back,
                 .selection = alpha_of(L.accent, L.dark ? 110 : 80));
     bare_set_theme(&saved);
-    coder_complete_after(d->uid);
+    if (preview || d == active_doc()) coder_complete_after(d->uid);
     coder_hover_after(d->uid);
 }
 
@@ -3140,14 +3174,14 @@ static void doc_tabs(void) {
              .a11y = { .role = BARE_ROLE_TAB_LIST, .label = "Documents" }) {
         for (int i = 0; i < W.count; i++) {
             EdDoc *d = W.docs[i];
-            bool on = i == W.active, dot = modified(d);
+            bool on = i == W.active, dot = modified(d), next = W.other == d->uid;
             char spoken[NAME_MAX_U8 + 24];
             snprintf(spoken, sizeof spoken, dot ? "%s, has changes" : "%s", d->name);
             bare_row(.id = BARE_IDI("coder_tab", d->uid), .width = w, .height = 30, .pad = { 0, 4, 0, 12 }, .gap = 6,
                      .align = BARE_CENTER, .radius = L.liquid ? 15.0f : 4.0f, .focusable = true,
                      .a11y = { .role = BARE_ROLE_TAB, .label = spoken, .selected = on, .index = i + 1, .count = W.count },
                      .color = on ? (L.liquid ? L.accent_soft : L.bar) : BARE_CLEAR, .hover = { .color = L.hover },
-                     .border = 1, .border_color = on && !L.liquid ? L.hairline : BARE_CLEAR,
+                     .border = 1, .border_color = next || (on && !L.liquid) ? L.hairline : BARE_CLEAR,
                      .focus = { .border_color = L.accent }, .animate = L.fast) {
                 BareState s = bare_this();
                 if (s.clicked || (s.focused && bare_key_pressed(BARE_KEY_ENTER))) pick = i;
@@ -3340,6 +3374,49 @@ static void empty_workspace(void) {
     }
 }
 
+/* ---- two documents side by side ---- */
+
+/* The document next to the active one, or NULL. When that document becomes the active one (a click in its text or its
+ * tab, a jump), the two change their parts and both stay in their places. */
+static EdDoc *split_other(void) {
+    EdDoc *d = active_doc();
+    if (W.other && d && d->uid == W.other) {
+        W.other = by_uid(W.was) && W.was != d->uid ? W.was : 0;
+        W.other_left = !W.other_left;
+    }
+    EdDoc *o = by_uid(W.other);
+    if (!d || !o || doc_index(o) < 0) { W.other = 0; o = NULL; }
+    W.was = d ? d->uid : 0;
+    return o;
+}
+
+static bool split_toggle(void) {
+    if (split_other()) { W.other = 0; return true; }
+    if (W.count < 2) { app_toast("Open a second document first."); return false; }
+    W.other = W.docs[(W.active + 1) % W.count]->uid;
+    W.other_left = false;
+    W.focus_next = true;
+    ui_coder_show(true);
+    return true;
+}
+
+/* The part without the focus. It shows only a text: a hex view or a large file opens with its button. */
+static void split_part(EdDoc *o) {
+    bool text = has_text(o) && !o->hex_on;
+    char label[NAME_MAX_U8 + 24];
+    snprintf(label, sizeof label, "Next to it: %s", o->name);
+    bare_column(.id = BARE_ID("coder_part"), .width = BARE_GROW, .height = BARE_GROW, .a11y = { .role = BARE_ROLE_PANE, .label = label }) {
+        if (text) body(o, false);
+        else {
+            bare_column(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 10) {
+                bare_text(o->name, .font = app.font, .size = L.font, .color = L.text, .shadow = L.text_shadow);
+                if (ui_button(BARE_ID("coder_part_show"), 0, "Open here", true, false).clicked) { W.active = doc_index(o); W.focus_next = true; }
+            }
+        }
+    }
+    if (text && !S.kind && bare_editor_focused(o->doc) && o != active_doc()) W.active = doc_index(o);
+}
+
 static void workspace_body(void) {
     doc_tabs();
     EdDoc *d = active_doc();   /* after the tabs: a click there changes it, and the focus goes to the new one */
@@ -3351,7 +3428,15 @@ static void workspace_body(void) {
     bare_row(.width = BARE_GROW, .height = BARE_GROW, .gap = 8, .pad = { 0, 8, 0, 8 }) {
         if (ui_coder_find_shown()) ui_coder_find_panel();   /* the folder search panel (ui_coder_find.c) */
         bare_column(.width = BARE_GROW, .height = BARE_GROW) {
-            if (d) body(d, false);
+            EdDoc *o = split_other();
+            if (d && o) {
+                bare_row(.width = BARE_GROW, .height = BARE_GROW, .gap = 8) {
+                    bool left = W.other_left;
+                    if (left) split_part(o);
+                    bare_column(.id = BARE_ID("coder_main"), .width = BARE_GROW, .height = BARE_GROW) { body(d, false); }
+                    if (!left) split_part(o);
+                }
+            } else if (d) body(d, false);
             else empty_workspace();
             coder_panel_draw();   /* the list of problems or places (ui_coder_lists.c) */
         }

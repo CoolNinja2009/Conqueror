@@ -152,6 +152,22 @@ void coder_lists_sheet(bool top);
 void coder_lists_frame(void);
 void coder_lists_quit(void);
 
+/* ---- folds, lines at the top and bookmarks (ui_coder_fold.c) ---- */
+void coder_fold_init(void);
+void coder_fold_quit(void);
+const BareFold *coder_folds(uint32_t uid, int *n);              /* some work in each frame */
+int  coder_sticky(void *user, const BareDoc *doc, int line, int *out, int cap);    /* a BareStickyLines; user: the uid */
+bool coder_sticky_on(void);
+void coder_sticky_toggle(void);
+void coder_fold_edited(uint32_t uid, const BareDocChange *c);
+void coder_fold_saved(uint32_t uid);
+void coder_fold_here(uint32_t uid, bool open);                  /* at the caret */
+void coder_fold_all(uint32_t uid, bool open);
+const int *coder_pins(uint32_t uid, int *n);                    /* the lines with a bookmark */
+void coder_pin_toggle(uint32_t uid);
+bool coder_pin_go(uint32_t uid, int dir);
+void coder_pins_show(void);
+
 /* ---- places (ui_coder.c) ---- */
 void coder_mark_place(void);                    /* Back returns to the place of the caret now */
 bool coder_back(void);
