@@ -156,6 +156,22 @@ static void item_free(CleanItem *it) {
     free(it);
 }
 
+typedef struct Text { const char *code, *text; } Text;
+
+static const Text categories[] = {
+    {"shader", "Shader caches"},
+    {"appcache", "App caches"},
+    {"pkgcache", "Package manager caches"},
+    {"build", "Build output"},
+    {"ai", "AI tools"},
+    {"leftover", "Old installers and crash dumps"},
+    {"orphan", "Left by removed apps"},
+    {"stale", "Not used for a long time"},
+    {"empty", "Empty folders"},
+    {"shortcut", "Broken shortcuts"},
+    {"unknown", "Other items"},
+};
+
 /* ---- levels ---- */
 
 CleanLevel clean_level_default(const char *category, const char *rule) {
@@ -334,6 +350,12 @@ static bool matches_filter(const CleanItem *it, const char *f) {
            has_text(clean_category_text(it->category), f) || has_text(it->category, f);
 }
 
+static bool within_limits(const CleanView *v, const CleanItem *it) {
+    if (it->size < v->min_size) return false;
+    if (v->min_days > 0 && (!it->last_used || it->last_used > v->now - (int64_t)v->min_days * 86400)) return false;
+    return !v->only[0] || !strcmp(it->category, v->only);
+}
+
 /* The drive of an item: "C:", or the mounted volume on Linux. "" for a network folder. */
 static const char *drive_of(const CleanItem *it, char *buf, size_t cap) {
     buf[0] = 0;
@@ -372,7 +394,7 @@ void clean_recount(CleanModel *m) {
     filter[fl] = 0;
     for (int i = 0; i < m->n_items; i++) {
         CleanItem *it = m->items[i];
-        it->hidden = it->level > m->view.level || !matches_filter(it, filter);
+        it->hidden = it->level > m->view.level || !within_limits(&m->view, it) || !matches_filter(it, filter);
     }
     for (int g = 0; g < CLEAN_GROUPS; g++) {
         bool open = m->groups[g].open;
@@ -474,12 +496,8 @@ static bool row_add(CleanModel *m, CleanRowKind kind, int group, int cat, int it
     return true;
 }
 
-void clean_rows_build(CleanModel *m) {
-    clean_recount(m);
-    m->n_rows = 0;
-    if (m->n_items == 0) return;
-    SortKey *keys = malloc((size_t)m->n_items * sizeof *keys);
-    if (!keys) return;
+/* The items that the view shows, in the order of the list. keys has space for all items. */
+static int view_order(const CleanModel *m, SortKey *keys) {
     int nk = 0;
     for (int i = 0; i < m->n_items; i++) {
         CleanItem *it = m->items[i];
@@ -493,6 +511,16 @@ void clean_rows_build(CleanModel *m) {
     sort_by = m->view.sort;
     sort_heads = m->view.by;
     qsort(keys, (size_t)nk, sizeof *keys, sort_cmp);
+    return nk;
+}
+
+void clean_rows_build(CleanModel *m) {
+    clean_recount(m);
+    m->n_rows = 0;
+    if (m->n_items == 0) return;
+    SortKey *keys = malloc((size_t)m->n_items * sizeof *keys);
+    if (!keys) return;
+    int nk = view_order(m, keys);
     int cur_group = -1, cur_cat = -1;
     for (int k = 0; k < nk; k++) {
         const CleanItem *it = keys[k].it;
@@ -599,6 +627,14 @@ void clean_set_level(CleanModel *m, CleanLevel level) {
 
 void clean_set_filter(CleanModel *m, const char *text) {
     snprintf(m->view.filter, sizeof m->view.filter, "%s", text ? text : "");
+    clean_rows_build(m);
+}
+
+void clean_set_limits(CleanModel *m, uint64_t min_size, int min_days, int64_t now, const char *category) {
+    m->view.min_size = min_size;
+    m->view.min_days = min_days > 0 ? min_days : 0;
+    m->view.now = now;
+    snprintf(m->view.only, sizeof m->view.only, "%s", category ? category : "");
     clean_rows_build(m);
 }
 
@@ -833,6 +869,102 @@ char *clean_write_list_mem(const CleanModel *m, size_t *len) {
         free(s.buf);
         return NULL;
     }
+    if (len) *len = s.len;
+    return s.buf;
+}
+
+/* ---- the report ---- */
+
+static bool put(MemSink *s, const char *t) { return write_mem_cb(t ? t : "", t ? strlen(t) : 0, s); }
+
+/* One cell with its quotes. A cell that starts as a formula gets a ' before it, because a file name is not to be trusted. */
+static bool put_cell(MemSink *s, const char *t, bool last) {
+    if (!t) t = "";
+    bool ok = put(s, "\"") && (!*t || !strchr("=+-@\t\r", *t) || put(s, "'"));
+    for (const char *p = t; ok && *p; p++) ok = write_mem_cb(p, 1, s) && (*p != '"' || put(s, "\""));
+    return ok && put(s, last ? "\"\r\n" : "\",");
+}
+
+static bool put_json(MemSink *s, const char *t) {
+    if (!t) return put(s, "null");
+    bool ok = put(s, "\"");
+    for (const char *p = t; ok && *p; p++) {
+        char e[8];
+        if (*p == '"' || *p == '\\') { snprintf(e, sizeof e, "\\%c", *p); ok = put(s, e); }
+        else if ((unsigned char)*p < 0x20) { snprintf(e, sizeof e, "\\u%04x", (unsigned char)*p); ok = put(s, e); }
+        else ok = write_mem_cb(p, 1, s);
+    }
+    return ok && put(s, "\"");
+}
+
+/* Seconds since 1970 as "2026-11-21T07:54:16Z", "" for 0 (H. Hinnant, civil_from_days). */
+static const char *iso_time(int64_t t, char *buf, size_t cap) {
+    buf[0] = 0;
+    if (t <= 0) return buf;
+    int64_t z = t / 86400 + 719468, sec = t % 86400, era = z / 146097, doe = z - era * 146097;
+    int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365, doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    int64_t mp = (5 * doy + 2) / 153, mo = mp < 10 ? mp + 3 : mp - 9;
+    snprintf(buf, cap, "%04d-%02d-%02dT%02d:%02d:%02dZ", (int)(yoe + era * 400 + (mo <= 2)), (int)mo, (int)(doy - (153 * mp + 2) / 5 + 1),
+             (int)(sec / 3600), (int)(sec / 60 % 60), (int)(sec % 60));
+    return buf;
+}
+
+int clean_categories(const CleanModel *m, const char *codes[], int cap) {
+    int n = 0;
+    for (size_t c = 0; c < sizeof categories / sizeof categories[0] && n < cap; c++)
+        for (int i = 0; i < m->n_items; i++)
+            if (m->items[i]->level <= m->view.level && !strcmp(m->items[i]->category, categories[c].code)) { codes[n++] = categories[c].code; break; }
+    return n;
+}
+
+char *clean_report(const CleanModel *m, CleanReport kind, const char *scope, int64_t now, size_t *len) {
+    MemSink s = {0};
+    SortKey *keys = malloc((size_t)(m->n_items ? m->n_items : 1) * sizeof *keys);
+    if (!keys) return NULL;
+    int n = view_order(m, keys);
+    char num[64], when[32];
+    uint64_t bytes = 0;
+    for (int k = 0; k < n; k++) bytes += keys[k].it->size;
+    bool ok;
+    if (kind == CLEAN_CSV) {
+        ok = put(&s, "\xEF\xBB\xBFPath,Kind,Size (bytes),Files,Group,Category,Level,App,Rule,Last used,In use by,Marked,Reason\r\n");
+    } else {
+        ok = put(&s, "{\n  \"report\": \"clean\",\n  \"version\": 1,\n  \"created\": ") && put_json(&s, iso_time(now, when, sizeof when)) &&
+             put(&s, ",\n  \"scope\": ") && put_json(&s, scope) && put(&s, ",\n  \"level\": ") && put_json(&s, clean_level_word(m->view.level));
+        snprintf(num, sizeof num, ",\n  \"min_size\": %llu", (unsigned long long)m->view.min_size);
+        ok = ok && put(&s, num);
+        snprintf(num, sizeof num, ",\n  \"min_days\": %d,\n  \"category\": ", m->view.min_days);
+        ok = ok && put(&s, num) && put_json(&s, m->view.only[0] ? m->view.only : NULL) && put(&s, ",\n  \"search\": ") &&
+             put_json(&s, m->view.filter[0] ? m->view.filter : NULL);
+        snprintf(num, sizeof num, ",\n  \"count\": %d,\n  \"bytes\": %llu", n, (unsigned long long)bytes);
+        ok = ok && put(&s, num) && put(&s, ",\n  \"items\": [");
+    }
+    for (int k = 0; ok && k < n; k++) {
+        const CleanItem *it = keys[k].it;
+        char size[32], files[32];
+        const char *used = iso_time(it->last_used, when, sizeof when), *group = it->group == CLEAN_SAFE ? "safe" : "review";
+        const char *by = it->n_blocked > 0 ? it->blocked_by[0] : NULL;
+        snprintf(size, sizeof size, "%llu", (unsigned long long)it->size);
+        snprintf(files, sizeof files, "%llu", (unsigned long long)it->files);
+        if (kind == CLEAN_CSV) {
+            ok = put_cell(&s, it->path, false) && put_cell(&s, it->is_dir ? "folder" : "file", false) && put_cell(&s, size, false) &&
+                 put_cell(&s, files, false) && put_cell(&s, group, false) && put_cell(&s, clean_category_text(it->category), false) &&
+                 put_cell(&s, clean_level_text(it->level), false) && put_cell(&s, it->app, false) && put_cell(&s, it->rule, false) &&
+                 put_cell(&s, used, false) && put_cell(&s, by, false) && put_cell(&s, it->marked ? "yes" : "no", false) &&
+                 put_cell(&s, it->text, true);
+            continue;
+        }
+        ok = put(&s, k ? ",\n    { \"path\": " : "\n    { \"path\": ") && put_json(&s, it->path) && put(&s, ", \"kind\": ") &&
+             put_json(&s, it->is_dir ? "folder" : "file") && put(&s, ", \"size\": ") && put(&s, size) && put(&s, ", \"files\": ") &&
+             put(&s, files) && put(&s, ", \"group\": ") && put_json(&s, group) && put(&s, ", \"category\": ") && put_json(&s, it->category) &&
+             put(&s, ", \"level\": ") && put_json(&s, clean_level_word(it->level)) && put(&s, ", \"app\": ") && put_json(&s, it->app) &&
+             put(&s, ", \"rule\": ") && put_json(&s, it->rule) && put(&s, ", \"last_used\": ") && put_json(&s, *used ? used : NULL) &&
+             put(&s, ", \"in_use_by\": ") && put_json(&s, by) && put(&s, ", \"marked\": ") && put(&s, it->marked ? "true" : "false") &&
+             put(&s, ", \"reason\": ") && put_json(&s, it->text) && put(&s, " }");
+    }
+    if (ok && kind == CLEAN_JSON) ok = put(&s, n ? "\n  ]\n}\n" : "]\n}\n");
+    free(keys);
+    if (!ok) { free(s.buf); return NULL; }
     if (len) *len = s.len;
     return s.buf;
 }
@@ -1269,20 +1401,6 @@ int clean_result_stats(const CleanModel *m, CleanOutcome o, uint64_t *bytes, int
 
 /* ---- texts ---- */
 
-typedef struct Text { const char *code, *text; } Text;
-
-static const Text categories[] = {
-    {"shader", "Shader caches"},
-    {"appcache", "App caches"},
-    {"pkgcache", "Package manager caches"},
-    {"build", "Build output"},
-    {"ai", "AI tools"},
-    {"leftover", "Old installers and crash dumps"},
-    {"orphan", "Left by removed apps"},
-    {"stale", "Not used for a long time"},
-    {"unknown", "Other items"},
-};
-
 const char *clean_category_text(const char *code) {
     if (!code) return "";
     for (size_t i = 0; i < sizeof categories / sizeof categories[0]; i++)
@@ -1309,6 +1427,8 @@ static const Text whys[] = {
     {"too_small", CHANGED}, {"no_proof", CHANGED}, {"rule_inside", CHANGED}, {"no_evidence", CHANGED},
     {"system_folder", CHANGED},
     {"too_new", "It was used recently."},
+    {"not_empty", "It isn't empty."}, {"target_exists", "Its target is back."},
+    {"no_target", CHANGED}, {"drive_missing", "The drive of its target isn't connected."},
     {"app_installed", "Its app is installed."},
     {"online_only", "It has online-only files."},
     {"reparse", "It is a link, or a folder above it is a link."},
@@ -1422,6 +1542,7 @@ struct CleanRun {
     wchar_t *list_file;            /* the file of --from */
     bool review;
     int del;                       /* clean_run_set_delete */
+    wchar_t *removed;              /* clean_run_set_removed */
     bool admin;                    /* a clean through ConquerorAdmin.exe */
     void *owner;                   /* the window of the prompt */
     RunJob *jobs;
@@ -1866,7 +1987,7 @@ static unsigned worker_main(void *arg) {
     if (!po) {
         snprintf(err, sizeof err, "There isn't enough memory.");
     } else if (r->kind == CLEAN_RUN_SCAN || r->kind == CLEAN_RUN_DRY || r->kind == CLEAN_RUN_CLEAN) {
-        const wchar_t *args[8];
+        const wchar_t *args[10];
         int n = 0;
         if (r->kind == CLEAN_RUN_SCAN) {
             args[n++] = L"scan";
@@ -1885,6 +2006,10 @@ static unsigned worker_main(void *arg) {
             }
             if (r->review) args[n++] = L"--review";
             if (r->del && !(r->kind == CLEAN_RUN_CLEAN && r->admin)) args[n++] = r->del == CLEAN_DELETE_MADE ? L"--delete-made" : L"--delete-safe";
+        }
+        if (r->removed && !(r->kind == CLEAN_RUN_CLEAN && r->admin)) {
+            args[n++] = L"--removed";
+            args[n++] = r->removed;
         }
         plat_lock(&r->lock);
         clean_begin_stream(&r->model, false);
@@ -2145,6 +2270,15 @@ static bool start_clean(CleanRun *r, bool admin, void *owner) {
 bool clean_run_clean(CleanRun *r) { return start_clean(r, false, NULL); }
 void clean_run_set_delete(CleanRun *r, int what) { if (r) r->del = what; }
 
+bool clean_run_set_removed(CleanRun *r, const char *app) {
+    if (!r || plat_atomic_get(&r->busy)) return false;
+    wchar_t *w = app && app[0] ? w_dup_u8(app) : NULL;
+    if (app && app[0] && (!w || w[0] == L'-')) { free(w); return false; }   /* never a different option */
+    free(r->removed);
+    r->removed = w;
+    return true;
+}
+
 bool clean_run_clean_admin(CleanRun *r, void *owner) { return start_clean(r, true, owner); }
 
 void clean_run_set_admin(CleanRun *r, const wchar_t *exe, bool plain) {
@@ -2274,6 +2408,7 @@ void clean_run_free(CleanRun *r) {
     }
     free_work(r);
     free(r->exe_override);
+    free(r->removed);
     free(r->admin_override);
     for (int i = 0; i < r->n_unfold_bad; i++) free(r->unfold_bad[i]);
     free(r->unfold_bad);

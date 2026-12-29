@@ -1112,10 +1112,12 @@ void ui_clean_always_keep(int item);            /* Always keep: `feedback keep-a
 void ui_clean_forget(const char *path);         /* Remove in "Kept items": `feedback forget`, then the list again */
 void ui_clean_open_list(void);                  /* "Kept items": `feedback list` */
 bool ui_clean_problem_text(char *buf, int cap); /* the wording-note text of a failed last run; false when it did not fail */
+bool ui_clean_report(bool json, const wchar_t *to);   /* `:clean report`: the shown items as a file in a folder (NULL: asks) */
 void ui_clean_level(int level);                 /* the level of the screen (0 Surface to 4 All); saved */
 bool ui_clean_safe(const wchar_t *folder, int level, char *why, int cap);   /* `:clean safe|auto` (rules): scan, dry run, clean
                                                    of the safe items that no program uses; false and why when it can't start */
 bool ui_clean_open(Tab *t, const wchar_t *folder);   /* `:clean [folder]`: shows the screen in the tab; scans, or shows the last result */
+bool ui_clean_page(Tab *t, int page);           /* `:clean windows|apps|startup`: a CleanPage of ui_clean_pc.h, without a scan */
 bool ui_clean_on(const Tab *t);                 /* the tab t has the screen */
 void ui_clean_close(const Tab *t);              /* hides the screen when the tab t has it (another tool opens there); the model stays */
 bool ui_clean_sheet_open(void);                 /* a sheet of the screen is open */

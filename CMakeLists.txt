@@ -371,6 +371,7 @@ set(conqueror_ui_sources
     src/ui_download.c
     src/ui_tools.c
     src/ui_clean.c
+    src/ui_clean_pc.c
     src/ui_games.c
     src/ui_disks.c
     src/ui_disks_health.c

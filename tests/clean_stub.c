@@ -16,7 +16,8 @@
  *                    folder CLEAN_STUB_DIR, for tools/test_workflows.py; exit 0
  *   feedback ...     appends "feedback <decision>" to the marker file, prints a feedback line; exit 0. With
  *                    "slowqueue" it waits 400 ms first
- *   feedback list    prints nothing; exit 0 */
+ *   feedback list    prints nothing; exit 0
+ * With the option --removed, the marker file also gets "removed <command> <app>". */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -60,6 +61,12 @@ int main(int argc, char **argv) {
     const char *mode = getenv("CLEAN_STUB");
     if (!mode) mode = "";
     if (argc < 2) return 1;
+    for (int i = 1; i + 1 < argc; i++)
+        if (!strcmp(argv[i], "--removed")) {
+            char l[300];
+            snprintf(l, sizeof l, "removed %s %.200s", argv[1], argv[i + 1]);
+            mark(l);
+        }
     if (!strcmp(mode, "files") && (!strcmp(argv[1], "scan") || !strcmp(argv[1], "clean"))) {
         const char *dir = getenv("CLEAN_STUB_DIR");
         char l[2048];

@@ -106,6 +106,29 @@ static bool stub_scan_dry(CleanRun *r) {
     return two && poll_buf.dry_ready;
 }
 
+/* The name of an app that the user removed goes to the scan, the dry run and the clean, so all three find the same items. */
+TEST(stub_removed) {
+    CleanRun *r = stub_run();
+    CHECK(r != NULL);
+    if (!r) return;
+    CHECK(!clean_run_set_removed(r, "--delete-safe"));   /* a name is never an option */
+    CHECK(clean_run_set_removed(r, "My App 2"));
+    if (stub_scan_dry(r)) {
+        CHECK(clean_run_clean(r));
+        CHECK(wait_results(r, 1, 10000));
+        CHECK(!clean_run_set_removed(r, NULL));          /* not during a run */
+        clean_run_stop(r);
+        CHECK(wait_idle(r, 10000));
+        clean_run_clean_handled(r);
+    }
+    CHECK(marker_count("removed scan My App 2") == 1 && marker_count("removed clean My App 2") == 2);
+    CHECK(clean_run_set_removed(r, NULL));
+    CHECK(clean_run_scan(r, NULL));
+    CHECK(wait_idle(r, 10000));
+    CHECK(marker_count("removed scan My App 2") == 1);
+    clean_run_free(r);
+}
+
 TEST(stub_stop_clean) {
     CleanRun *r = stub_run();
     CHECK(r != NULL);
@@ -561,6 +584,7 @@ int main(void) {
     fx_path(marker, L"stub-mark.txt");
     SetEnvironmentVariableW(L"CLEAN_STUB_MARK", marker);
     CHECK(GetFileAttributesW(stub) != INVALID_FILE_ATTRIBUTES);
+    RUN(stub_removed);
     RUN(stub_stop_clean);
     RUN(stub_failures);
     RUN(stub_at_once);
