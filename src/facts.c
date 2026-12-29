@@ -4,6 +4,7 @@
 #include "cardfacts.h"
 #include "doc_preview.h"
 #include "media.h"
+#include "pics.h"
 #include "quick.h"
 #include "util.h"
 #include "plat/plat.h"
@@ -313,7 +314,13 @@ void facts_read(const wchar_t *path, uint64_t size, uint32_t attrs, Facts *out) 
     PlatProps *p = plat_props_open(path, false);
     if (kind == QK_IMAGE) {
         int w = 0, h = 0;
-        if (!plat_image_size(path, &w, &h)) w = h = 0;
+        if (!plat_image_size(path, &w, &h)) {
+            uint8_t head[32];
+            uint32_t got = 0;
+            PlatFile *file = plat_file_open(path, PLAT_OPEN_READ | PLAT_SHARE_ALL);
+            if (!file || !plat_file_read(file, head, sizeof head, &got) || !pics_header_size(head, (int)got, &w, &h)) w = h = 0;
+            if (file) plat_file_close(file);
+        }
         facts_of_image(out, w, h, from_props, p);
     } else if (kind == QK_VIDEO || kind == QK_AUDIO) {
         char v[64];

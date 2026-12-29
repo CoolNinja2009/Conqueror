@@ -23,6 +23,8 @@
 #include "ui_nexus.h"
 #include "ui_tags.h"
 #include "doc_preview.h"
+#include "pics.h"
+#include "ui_pics.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -711,10 +713,8 @@ void ui_preview(void) {
                 else where[0] = 0;
                 float k = bare_pixel_scale();
                 const char *x = e->name + e->ext;
-                bool pic = !fs_is_dir(e) && (_stricmp(x, "jpg") == 0 || _stricmp(x, "jpeg") == 0 || _stricmp(x, "png") == 0 ||
-                                             _stricmp(x, "gif") == 0 || _stricmp(x, "webp") == 0 || _stricmp(x, "bmp") == 0 ||
-                                             _stricmp(x, "heic") == 0 || _stricmp(x, "mp4") == 0 || _stricmp(x, "mkv") == 0 ||
-                                             _stricmp(x, "mov") == 0 || _stricmp(x, "webm") == 0 || _stricmp(x, "avif") == 0);
+                bool pic = !fs_is_dir(e) && ui_pic_class_shows(x) && (in_tree || (t && !t->remote));
+                PicClass pc = pics_class(x);
                 char copy8[ADDR_MAX * 3];
                 if (!in_tree && t && t->arc) {   /* no picture until the copy is there */
                     if (copy) u8_from_w(copy8, sizeof copy8, copy, -1);
@@ -725,8 +725,10 @@ void ui_preview(void) {
                  * pane's edge does not decode it again for each pixel */
                 float pw = w - 36, ph = pw * 0.75f;
                 int dw = ((int)(pw * k) + 63) / 64 * 64;
-                BareImage img = pic ? bare_picture(!in_tree && t && t->arc ? copy8 : p, .width = dw, .height = dw * 3 / 4,
-                                                   .still = true, .cached_only = cloud) : 0;
+                bool whole = pc == PIC_MADE;   /* a cover, a drawing or a model shows whole, a photo fills the area */
+                BareImage img = 0;
+                if (pic && !in_tree && t->arc) ui_copy_picture(copy, dw, whole ? 0 : dw * 3 / 4, &img);
+                else if (pic) ui_file_picture(wp, e->size, e->mtime, e->attrs, dw, whole ? 0 : dw * 3 / 4, &img);
 #ifdef CONQUEROR_DOC_PREVIEW
                 const DocPreview *doc = try_doc && !cloud ? ui_doc_preview(!in_tree && t && t->arc ? copy : wp, e->size, e->mtime) : NULL;
                 BareImage page = doc ? doc->image : 0;
@@ -734,7 +736,9 @@ void ui_preview(void) {
                     page = bare_picture(!in_tree && t && t->arc ? copy8 : p, .width = dw, .poster = true, .still = true, .cached_only = cloud);
                 }
                 BareVec2 dims = page ? bare_image_size(page) : (BareVec2){0};
-                if (dims.x > 0 && dims.y > 0) {
+                if (img && whole) {
+                    bare_row(.width = BARE_GROW, .justify = BARE_CENTER) { ui_pic_whole(img, pw, app.win.y * 0.55f, x, 4); }
+                } else if (dims.x > 0 && dims.y > 0) {
                     float scale = fminf(pw / dims.x, app.win.y * 0.55f / dims.y);
                     bare_row(.width = BARE_GROW, .justify = BARE_CENTER) {
                         bare_box(.width = dims.x * scale, .height = dims.y * scale, .image = page,
@@ -746,6 +750,10 @@ void ui_preview(void) {
                                 .border = 1, .border_color = L.hairline) {
                         bare_text(doc->text, .font = app.font, .size = 14, .color = L.text, .max_lines = 12, .ellipsis = true);
                     }
+                } else
+#else
+                if (img && whole) {
+                    bare_row(.width = BARE_GROW, .justify = BARE_CENTER) { ui_pic_whole(img, pw, app.win.y * 0.55f, x, 4); }
                 } else
 #endif
                 bare_stack(.width = BARE_GROW, .height = ph, .align = BARE_CENTER) {

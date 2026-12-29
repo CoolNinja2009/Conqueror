@@ -1,6 +1,7 @@
 /* The preview: a single document per process. Only facts, pixels or plain text go back to the pane.
  * The third argument is the page of a PDF, from 0.
- * The text mode for the content search (a third argument "text") is in doc_text.c. */
+ * "picture <file> <new file>" makes a picture file (doc_pic.c). The text mode for the content search (a third argument "text") is in doc_text.c. */
+#include "doc_pic.h"
 #include "doc_preview.h"
 #include "doc_text.h"
 #include "plat/plat.h"
@@ -127,6 +128,7 @@ int main(void) {
     wchar_t **args = plat_args(&argc);
     bool text = args && argc == 4 && !wcscmp(args[3], L"text");
     if (!args || argc != 4) return 1;
+    if (!wcscmp(args[1], L"picture")) return doc_pic(args[2], args[3]);
     int page = (int)wcstol(args[3], NULL, 10);
     PlatFile *in = plat_worker_pipe_open(wcstoull(args[1], NULL, 10));
     PlatFile *out = plat_worker_pipe_open(wcstoull(args[2], NULL, 10));

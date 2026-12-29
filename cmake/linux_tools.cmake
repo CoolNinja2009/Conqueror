@@ -22,7 +22,7 @@ if(pdf_name)
         SOURCE_SUBDIR unused)
     FetchContent_MakeAvailable(docpdf doczip)
     file(WRITE "${doczip_BINARY_DIR}/miniz_export.h" "#define MINIZ_EXPORT\n")
-    add_executable(ConquerorDoc src/doc_worker.c src/doc_text.c src/plat/win/apps/doc_pdf.c ${doczip_SOURCE_DIR}/miniz.c
+    add_executable(ConquerorDoc src/doc_worker.c src/doc_text.c src/doc_pic.c src/doc_piclayers.c src/doc_pic3d.c src/plat/win/apps/doc_pdf.c ${doczip_SOURCE_DIR}/miniz.c
         ${doczip_SOURCE_DIR}/miniz_zip.c ${doczip_SOURCE_DIR}/miniz_tinfl.c)
     target_compile_definitions(ConquerorDoc PRIVATE MINIZ_NO_STDIO MINIZ_NO_DEFLATE_APIS)
     target_include_directories(ConquerorDoc PRIVATE src ${docpdf_SOURCE_DIR}/include ${doczip_SOURCE_DIR} ${doczip_BINARY_DIR} ${stb_SOURCE_DIR})
