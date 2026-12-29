@@ -1174,6 +1174,7 @@ int main(void) {
     if (picker_active()) saving = false;
     portable_apply();               /* portable mode: the state folder next to the program, before Bare and db_open */
     bare_window_cpu(ui_theme_starts_on_processor());     /* then there is no GPU device to make */
+    bare_window_low_power(true);    /* a list of files does not need the fast GPU of a PC with two */
     bare_prepare();                 /* the GPU device is made on a thread while the setup below runs */
     plat_ui_thread_begin();
     if (spare) {                    /* only what does not depend on the saved state */
