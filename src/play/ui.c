@@ -457,6 +457,25 @@ static void music_buttons(BareVec2 size, bool compact) {
     }
 }
 
+/* The file has no video and no cover: what mpv drew last is of the file before it. */
+static bool no_picture(void) {
+    for (int i = 0; i < P.ntracks; i++) if (!strcmp(P.tracks[i].type, "video")) return false;
+    return P.ntracks > 0;
+}
+
+/* A song without a picture in its file, and no visualizer: the cover in the middle of the window. */
+static void big_cover(BareVec2 size) {
+    const PlistItem *it = queue_now();
+    if (!it || it->kind != PLIST_SONG || !queue_music() || P.idle || vis_active() || size.x < 420 || size.y < 420) return;
+    double since = bare_time() - P.loaded_at;   /* mpv adds a picture that is next to the song a moment after the load */
+    if (!no_picture()) return;   /* mpv shows it */
+    if (since < 0.4) { bare_wake_in(0.4f); return; }
+    float room = size.x - side_width(size), s = fminf(fminf(room * 0.7f, size.y - 260), 460);
+    bare_column(.position = BARE_ABSOLUTE, .x = (room - s) / 2, .y = (size.y - 110 - s) / 2, .width = s, .gap = 10, .align = BARE_CENTER, .passthrough = true) {
+        if (art_box(it, s, s, 14) == ART_GENERATED) bare_text("Generated cover", .size = 11.5f, .color = FAINT, .nowrap = true);
+    }
+}
+
 static void bottom_panel(BareVec2 size, bool show) {
     bool compact = size.x < 560;
     bare_row(.position = BARE_ABSOLUTE, .anchor = BARE_BOTTOM_LEFT, .x = 0, .y = 0, .width = size.x, .pad = { 0, 16, 16, 16 },
@@ -686,6 +705,7 @@ void ui_frame(void) {
     kit_frame();
     if (want_details && Q.l.n) { want_details = false; details_open(Q.l.v, Q.l.n); }
     details_frame();
+    art_frame();
     open_chosen();
     BareVec2 size = bare_window_size(), m = bare_mouse();
     bool inside = plat_playwin_mouse_inside();
@@ -718,7 +738,7 @@ void ui_frame(void) {
 
     U.over_ui = false;
     bare_stack(.id = BARE_ID("root"), .width = BARE_GROW, .height = BARE_GROW, .window_drag = P.pip,
-               .image = vis_active() || P.idle ? 0 : picture_image((int)(size.x * bare_pixel_scale() + 0.5f), (int)(size.y * bare_pixel_scale() + 0.5f))) {
+               .image = vis_active() || P.idle || no_picture() ? 0 : picture_image((int)(size.x * bare_pixel_scale() + 0.5f), (int)(size.y * bare_pixel_scale() + 0.5f))) {
         vis_view(size);   /* the visualiser of an audio-only file: below all controls */
         if (P.pip) {
             pip_controls(size, show);
@@ -726,6 +746,9 @@ void ui_frame(void) {
             centre(size, show);
             up_next(size);
             top_bar(size, show);
+            big_cover(size);
+            if (show && vis_cover_generated())
+                bare_row(.position = BARE_ABSOLUTE, .x = 18, .y = 50, .passthrough = true) bare_text("Generated cover", .size = 11.5f, .color = FAINT, .nowrap = true);
             if (!(P.idle && !P.path[0])) bottom_panel(size, show);
             side_panel(size);
             if (side_hovered()) U.over_ui = true;

@@ -29,6 +29,7 @@ static struct {
     int64_t press, drag;        /* ids, 0: none */
     float press_y, grab;
     int to;
+    int64_t cover_of;           /* the item whose cover the user chooses */
     int64_t followed;           /* the list scrolled to this item when it started */
 } S;
 
@@ -72,6 +73,18 @@ bool side_item_menu(int64_t id) {
         }
         if (!strstr(it->path, "://")) {
             kit_separator();
+            if (it->kind == PLIST_SONG) {
+                ArtKind art;
+                art_of(it, 64, &art);
+                S.cover_of = id;
+                if (art == ART_GENERATED) kit_heading("GENERATED COVER");
+                if (kit_menu_row(BARE_ID("im_cover"), "Choose a cover\xE2\x80\xA6", "", false)) {
+                    bare_file_dialog(BARE_ID("cover_file"), BARE_FILE_OPEN, "Pictures:jpg;jpeg;png;webp;bmp", NULL);
+                    return true;
+                }
+                if (art == ART_ONLINE && kit_menu_row(BARE_ID("im_wrong"), "Wrong cover", "", false)) { art_wrong(it); return true; }
+                if (art == ART_OWN && kit_menu_row(BARE_ID("im_own"), "Remove my cover", "", false)) { art_remove_own(it); return true; }
+            }
             if (it->kind == PLIST_SONG && kit_menu_row(BARE_ID("im_details"), "Get song details\xE2\x80\xA6", "", false)) { details_open(it, 1); return true; }
             if (kit_menu_row(BARE_ID("im_folder"), "Show in folder", "", false)) {
                 wchar_t w[4096];
@@ -97,6 +110,8 @@ bool side_queue_menu(void) {
     }
     if (queue_has_last() && kit_menu_row(BARE_ID("qm_last"), "Go back to the last queue", "", false)) { queue_open_last(); done = true; }
     if (queue_music() && Q.l.n && kit_menu_row(BARE_ID("qm_details"), "Get song details\xE2\x80\xA6", "", false)) { details_open(Q.l.v, Q.l.n); done = true; }
+    int looked, all;
+    if (queue_music() && Q.l.n && !art_finding(&looked, &all) && kit_menu_row(BARE_ID("qm_covers"), "Find missing covers", "", false)) { art_find_all(); done = true; }
     kit_separator();
     kit_heading("SORT BY");
     static const char *const sorts[] = { "Album and track", "Title", "Artist", "File name" };
@@ -117,6 +132,9 @@ bool side_queue_menu(void) {
 void side_dialogs(void) {
     const char *f = bare_file_chosen(BARE_ID("queue_add"));
     if (f && f[0]) queue_add(&f, 1, false, -1);
+    f = bare_file_chosen(BARE_ID("cover_file"));
+    int song = queue_find(S.cover_of);
+    if (f && f[0] && song >= 0) art_choose(&Q.l.v[song], f);
     f = bare_file_chosen(BARE_ID("queue_open"));
     if (f && f[0]) queue_open(&f, 1, -1);
     f = bare_file_chosen(BARE_ID("queue_save"));
@@ -235,6 +253,15 @@ static void queue_page(void) {
         bare_box(.width = BARE_GROW);
         if (kit_icon_button(BARE_ID("q_add"), "Add a file", IC_ADD, 13, 30, false)) bare_file_dialog(BARE_ID("queue_add"), BARE_FILE_OPEN, NULL, NULL);
         if (kit_icon_button(BARE_ID("q_more"), "Queue options", IC_MORE, 14, 30, false)) ui_queue_menu();
+    }
+    int looked, all;
+    if (art_finding(&looked, &all)) {
+        bare_row(.width = BARE_GROW, .align = BARE_CENTER, .gap = 8, .pad = { 0, 0, 0, 6 }) {
+            snprintf(head, sizeof head, "Looking for covers: %d of %d\xE2\x80\xA6", looked, all);
+            bare_text(head, .size = 12, .color = DIM, .nowrap = true);
+            bare_box(.width = BARE_GROW);
+            if (kit_button(BARE_ID("q_covers_stop"), "Stop", false, false)) art_stop_finding();
+        }
     }
     if (Q.l.n > 7 || S.find[0]) kit_field(BARE_ID("q_find"), S.find, sizeof S.find, "Find in the queue", BARE_GROW);
     filter();

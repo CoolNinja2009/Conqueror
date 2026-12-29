@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "covergen_ui.h"
 #include "db.h"
 #include "library.h"
 #include "picker.h"
@@ -335,7 +336,9 @@ static void picture(const LibItem *it, float w, float h, float radius, uint32_t 
     bare_stack(.width = w, .height = h, .radius = radius, .clip = true, .align = BARE_CENTER, .justify = BARE_CENTER, .color = L.track,
                .passthrough = true) {
         if (img) bare_box(.width = w, .height = h, .image = img, .image_fit = BARE_FIT_COVER);
-        else ui_icon(glyph, h > 80 ? 28.0f : 18.0f, L.faint);
+        else if (it && it->song && h > 40 && (img = covergen_image(it->artist, it->album, it->title, (int)(w * k))) != 0) {   /* no cover known: one from the names */
+            bare_box(.width = w, .height = h, .image = img, .image_fit = BARE_FIT_COVER);
+        } else ui_icon(glyph, h > 80 ? 28.0f : 18.0f, L.faint);
     }
 }
 

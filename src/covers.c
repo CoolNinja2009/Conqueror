@@ -842,7 +842,7 @@ bool covers_cached(const wchar_t *path, uint64_t size, uint64_t mtime, wchar_t *
         struct Memo fill = { ph, size, mtime, 0, now, true, false, { 0 }, -1 };
         if (own_name(ph, fill.own)) fill.found = true;   /* the cover that the user chose wins */
         else if ((fill.beside = beside_find(path)) >= 0) fill.found = true;
-        else fill.found = file_record(ph, size, mtime, &song) && cache_file(pic, PATH_CAP, L"k-", song, L".jpg") &&
+        else fill.found = file_record(ph, size, mtime, &song) && song && cache_file(pic, PATH_CAP, L"k-", song, L".jpg") &&
                           exists(pic);
         fill.song = song;
         *m = fill;
@@ -1033,7 +1033,8 @@ static void add_key(CoverSong keys[4], int *n, const CoverSong *k) {
 static CoversState search(const wchar_t *file, uint64_t size, uint64_t mtime, const CoverSong *tags, const Stop *q,
                           wchar_t *picture) {
     uint64_t ph = path_hash(file), song = 0;
-    if (file_record(ph, size, mtime, &song) && cache_file(picture, PATH_CAP, L"k-", song, L".jpg") && exists(picture))
+    if (file_record(ph, size, mtime, &song) && !song) return COVERS_NOT_FOUND;   /* the user said that the cover was wrong (covers_reject) */
+    if (song && cache_file(picture, PATH_CAP, L"k-", song, L".jpg") && exists(picture))
         return COVERS_FOUND;
 
     /* the keys, the most exact first: the tags; "Artist - Title" in the file name; then the words of the file name
@@ -1065,6 +1066,7 @@ static CoversState search(const wchar_t *file, uint64_t size, uint64_t mtime, co
         if (r == KEY_FOUND) {
             song = covers_song_hash(&keys[i]);
             write_file_record(ph, size, mtime, song);
+            forget(ph);
             return cache_file(picture, PATH_CAP, L"k-", song, L".jpg") ? COVERS_FOUND : COVERS_NOT_FOUND;
         }
         if (r == KEY_NOT_FOUND) not_found = true;
@@ -1088,6 +1090,18 @@ static CoversState search(const wchar_t *file, uint64_t size, uint64_t mtime, co
         if (stopped(q)) return COVERS_BUSY;
     }
     return not_found || !nkeys ? COVERS_NOT_FOUND : COVERS_OFFLINE;
+}
+
+void covers_reject(const wchar_t *path, uint64_t size, uint64_t mtime) {
+    uint64_t ph = path_hash(path);
+    write_file_record(ph, size, mtime, 0);
+    forget(ph);
+}
+
+bool covers_is_cache(const wchar_t *picture) {
+    wchar_t dir[PATH_CAP];
+    const wchar_t *name = wcsrchr(picture, PLAT_SEP);
+    return name && name[1] == L'k' && name[2] == L'-' && covers_folder(dir, PATH_CAP) && !wcsncmp(dir, picture, wcslen(dir));
 }
 
 CoversState covers_find(const wchar_t *path, uint64_t size, uint64_t mtime, const CoverSong *tags, bool (*stop)(void *ctx), void *ctx, wchar_t *picture, int cap) {

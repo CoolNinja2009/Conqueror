@@ -128,6 +128,10 @@ bool covers_keep(const wchar_t *path, uint64_t size, uint64_t mtime, const Cover
                  bool (*stop)(void *ctx), void *ctx);
 /* The tags of a file changed, so its size and time did too: the cover stays. */
 void covers_moved(const wchar_t *path, uint64_t old_size, uint64_t old_mtime, uint64_t size, uint64_t mtime);
+/* The found cover of a file is wrong: it goes, and no search looks for this file again (until its tags change). */
+void covers_reject(const wchar_t *path, uint64_t size, uint64_t mtime);
+/* True for a picture from the internet (a name of covers_cached). */
+bool covers_is_cache(const wchar_t *picture);
 /* Stops the worker (it does not wait for a request that runs: the process can end). */
 void covers_shutdown(void);
 

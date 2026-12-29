@@ -21,6 +21,7 @@
 #include "mpvlib.h"
 #include "opts.h"
 #include "picture.h"
+#include "artjob.h"
 #include "queue.h"
 #include "store.h"
 #include "tagjob.h"
@@ -540,6 +541,7 @@ int main(int argc, char **argv) {
         ui_frame();
     }
     tagjob_stop();
+    artjob_stop();
     queue_close();
     thumbs_close();
     vis_shutdown();

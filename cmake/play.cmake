@@ -18,7 +18,9 @@ if(NOT MSVC)
 endif()
 add_dependencies(conq_play check_plat)
 target_sources(ConquerorPlayer PRIVATE
+    src/covergen_ui.c
     src/play/art.c
+    src/play/artjob.c
     src/play/details.c
     src/play/kit.c
     src/play/panel.c
@@ -28,8 +30,9 @@ target_sources(ConquerorPlayer PRIVATE
     src/play/tagread.c
 )
 target_link_libraries(ConquerorPlayer PRIVATE conq_play)
+target_sources(Conqueror PRIVATE src/covergen_ui.c)
 
-foreach(name plist shuffle tagfind tagwrite)
+foreach(name plist shuffle tagfind tagwrite covergen)
     set(source tests/test_${name}.c)
     if(NOT WIN32)
         conqueror_test_source(test_${name} source)
