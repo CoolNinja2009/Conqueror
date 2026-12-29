@@ -456,6 +456,8 @@ static void load_fonts(void) {
     app.icons = icons ? bare_font_from_memory(icons, size) : load_font(L"SegoeIcons.ttf");
     if (!app.icons) app.icons = load_font(L"segmdl2.ttf");
     add_fallback(L"segoeui.ttf", 0x0628);     /* Arabic, Hebrew, Greek and Cyrillic */
+    add_fallback(L"CascadiaMono.ttf", 0x276F); /* blocks and arrows of terminal programs, one cell wide */
+    add_fallback(L"seguisym.ttf", 0x273B);    /* other symbols */
     add_fallback(L"msyh.ttc", 0x4E2D);        /* Chinese and Japanese */
     add_fallback(L"malgun.ttf", 0xD55C);      /* Korean */
 }

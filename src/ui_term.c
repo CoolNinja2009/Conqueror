@@ -532,6 +532,27 @@ static int put_utf8(char *o, uint32_t c) {
     return 4;
 }
 
+/* The width that the font gives to a character. A symbol from a fallback font is often wider or smaller than its cells. */
+static float char_w(uint32_t ch) {
+    static struct { uint32_t ch; float w; } cache[512];
+    unsigned h = (ch * 2654435761u) >> 23;
+    if (cache[h].ch != ch) {
+        char s[5];
+        s[put_utf8(s, ch)] = 0;
+        cache[h].w = bare_text_width(s, &(BareTextStyle){ .font = BARE_MONO, .size = FONT_SIZE });
+        cache[h].ch = ch;
+    }
+    return cache[h].w;
+}
+
+/* A character that does not fill its cells exactly. It is drawn alone, so the text after it stays in its columns. */
+static bool odd_width(const TermCell *c, int x, int cols) {
+    uint32_t ch = c[x].ch;
+    if (ch < 0x80 || ch == 0xFFFFFFFFu) return false;
+    float want = x + 1 < cols && c[x + 1].ch == 0xFFFFFFFFu ? 2 * T.cell_w : T.cell_w, d = char_w(ch) - want;
+    return d > 0.01f || d < -0.01f;
+}
+
 /* One line of the model at row r of the body: runs of cells with the same look. */
 static void draw_line(int r, int y, bool cursor_here, int cursor_x) {
     const TermCell *cells = term_line(T.term, y);
@@ -544,7 +565,9 @@ static void draw_line(int r, int y, bool cursor_here, int cursor_x) {
         uint8_t attr = cells[x].attr;
         bool sel = in_sel(x, y), cur = cursor_here && x == cursor_x;
         int end = x + 1;
-        while (end < cols && cells[end].fg == fg && cells[end].bg == bg && cells[end].attr == attr &&
+        bool odd = odd_width(cells, x, cols);
+        if (odd) { if (end < cols && cells[end].ch == 0xFFFFFFFFu) end++; }
+        else while (end < cols && !odd_width(cells, end, cols) && cells[end].fg == fg && cells[end].bg == bg && cells[end].attr == attr &&
                in_sel(end, y) == sel && !(cursor_here && end == cursor_x) && !cur)
             end++;
         BareColor f = color_of(fg, true, attr), b = color_of(bg, false, 0);
@@ -565,12 +588,18 @@ static void draw_line(int r, int y, bool cursor_here, int cursor_x) {
             k += put_utf8(text + k, ch ? ch : ' ');
         }
         text[k] = 0;
+        float size = FONT_SIZE, dx = 0;
+        if (odd) {   /* too wide: smaller, so it stays in its cells. In the middle of them. */
+            float room = (float)(end - x) * T.cell_w, w = char_w(cells[x].ch);
+            if (w > room) { size *= room / w; w = room; }
+            dx = (room - w) / 2;
+        }
         if (!blank)
-            bare_text(text, .font = BARE_MONO, .size = FONT_SIZE, .color = (attr & TERM_FAINT) ? BARE_RGBA(f.r, f.g, f.b, 150) : f,
+            bare_text(text, .font = BARE_MONO, .size = size, .color = (attr & TERM_FAINT) ? BARE_RGBA(f.r, f.g, f.b, 150) : f,
                       .weight = (attr & TERM_BOLD) ? BARE_BOLD : BARE_REGULAR, .italic = (attr & TERM_ITALIC) != 0,
                       .underline = (attr & TERM_UNDERLINE) != 0, .strike = (attr & TERM_STRIKE) != 0, .nowrap = true,
-                      .line_height = T.cell_h / FONT_SIZE, .position = BARE_ABSOLUTE,
-                      .x = PAD + (float)x * T.cell_w, .y = top);
+                      .line_height = T.cell_h / size, .position = BARE_ABSOLUTE,
+                      .x = PAD + (float)x * T.cell_w + dx, .y = top);
         x = end;
     }
 }

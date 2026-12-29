@@ -50,6 +50,51 @@ TEST(text_and_wrap) {
     term_free(t);
 }
 
+/* The last column: a color or a mode between two characters does not stop the wrap. Claude Code writes full lines this way. */
+TEST(wrap_after_color) {
+    static const char *const keep[] = { "\x1b[m", "\x1b[38;2;1;2;3m", "\x1b[?25l", "\x1b[?25h", "\x1b[6n", "\x1b[>4;1m", "\x1b[?u" };
+    for (int i = 0; i < (int)(sizeof keep / sizeof *keep); i++) {
+        Term *t = term_new(5, 3, 0);
+        feed(t, "abcde");
+        feed(t, keep[i]);
+        feed(t, "fg");
+        CHECK_LINE(t, 0, "abcde");
+        CHECK_LINE(t, 1, "fg");
+        term_free(t);
+    }
+    static const char *const stop[] = { "\x1b[K", "\x1b[J", "\x1b[1;5H", "\x1b[X" };   /* these do stop it */
+    for (int i = 0; i < (int)(sizeof stop / sizeof *stop); i++) {
+        Term *t = term_new(5, 3, 0);
+        feed(t, "abcde");
+        feed(t, stop[i]);
+        feed(t, "f");
+        CHECK_LINE(t, 0, "abcdf");
+        CHECK_LINE(t, 1, "");
+        term_free(t);
+    }
+    Term *t = term_new(5, 3, 0);   /* a saved cursor keeps the wrap */
+    feed(t, "abcde\x1b[s\x1b[H\x1b[uf");
+    CHECK_LINE(t, 0, "abcde");
+    CHECK_LINE(t, 1, "f");
+    term_free(t);
+}
+
+/* The width of a symbol is the width that the console uses, else the text after it moves. */
+TEST(symbol_width) {
+    static const struct { const char *s; int w; } c[] = {
+        { "\xE2\x97\x8F", 1 }, { "\xE2\x9C\xBB", 1 }, { "\xE2\x8E\xBF", 1 }, { "\xE2\x9D\xAF", 1 },   /* U+25CF, 273B, 23BF, 276F */
+        { "\xE2\x9C\x85", 2 }, { "\xE2\x9D\x8C", 2 }, { "\xE2\xAD\x90", 2 },                          /* U+2705, 274C, 2B50 */
+        { "\xF0\x9F\x9A\x80", 2 }, { "\xF0\x9F\x98\x80", 2 }, { "\xF0\x9F\xAA\x90", 2 } };            /* U+1F680, 1F600, 1FA90 */
+    for (int i = 0; i < (int)(sizeof c / sizeof *c); i++) {
+        Term *t = term_new(10, 1, 0);
+        feed(t, c[i].s);
+        int x;
+        cursor_at(t, &x, NULL);
+        CHECK(x == c[i].w);
+        term_free(t);
+    }
+}
+
 TEST(utf8) {
     Term *t = term_new(20, 2, 0);
     const char *s = "\xD0\xBF\xD1\x80\xD0\xB8 \xE2\x82\xAC";   /* "при €" */
@@ -344,6 +389,8 @@ int main(void) {
     fx_begin(L"term");
     RUN(powershell_quotes);
     RUN(text_and_wrap);
+    RUN(wrap_after_color);
+    RUN(symbol_width);
     RUN(utf8);
     RUN(cursor_and_erase);
     RUN(colors);
