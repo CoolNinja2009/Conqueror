@@ -131,6 +131,11 @@ struct Item {
     seeds: u32,
     log: Vec<String>,
     in_aria2: bool,
+    /// The other GIDs of a Metalink with several files: one row shows all of them.
+    more: Vec<String>,
+    /// The limit that the running yt-dlp got at its start (bytes/s, 0 none), and when it started.
+    rate: u64,
+    rate_at: Option<Instant>,
     named: bool,
     run: u64,
     pid: Option<u32>,
@@ -145,6 +150,16 @@ impl Item {
     /// A download that still has work (or seeds).
     fn busy(&self) -> bool {
         matches!(self.state, ST_CHECKING | ST_QUEUED | ST_ACTIVE | ST_SEEDING | ST_SCHEDULED)
+    }
+    /// All GIDs of the download in aria2.
+    fn gids(&self) -> Vec<String> {
+        std::iter::once(self.gid.clone()).chain(self.more.iter().cloned()).collect()
+    }
+    /// aria2 does not have the download any more: the next start gives it again with its first GID.
+    fn forget_aria2(&mut self) {
+        self.in_aria2 = false;
+        self.more.clear();
+        self.gid = self.gid0.clone();
     }
     fn log(&mut self, line: impl Into<String>) {
         if self.log.len() >= MAX_LOG {
@@ -188,7 +203,7 @@ impl Item {
             "id": self.id, "url": self.url, "referrer": self.referrer, "kind": self.kind, "state": self.state,
             "folder": self.folder, "name": self.name, "error": self.error, "path": self.path, "gid0": self.gid0,
             "added": self.added, "finished": self.finished, "start_at": self.start_at, "limit": self.limit,
-            "flags": self.flags & FL_AUDIO, "send_to": self.send_to, "done": self.done, "total": self.total,
+            "flags": self.flags & (FL_AUDIO | FL_PAUSED), "send_to": self.send_to, "done": self.done, "total": self.total,
             "files": self.files, "no_mark": self.no_mark,
             "links": self.links.iter().map(|l| json!({"url": l.url, "kind": l.kind, "name": l.name})).collect::<Vec<_>>(),
         })
@@ -232,7 +247,7 @@ impl Item {
             finished: nu("finished"),
             start_at: nu("start_at"),
             limit: nu("limit"),
-            flags: nu("flags") as u32 & FL_AUDIO,
+            flags: nu("flags") as u32 & (FL_AUDIO | FL_PAUSED),
             send_to: st("send_to"),
             done: nu("done"),
             total: nu("total"),
@@ -253,6 +268,8 @@ struct St {
     up_limit: u64,
     active: u32,
     ffmpeg: String,
+    /// The download limit that aria2 has now (tick_limits). None: aria2 is new.
+    aria2_limit: Option<u64>,
     aria2_error: String,
     aria2_path: Option<PathBuf>,
     ytdlp_path: Option<PathBuf>,
@@ -298,6 +315,56 @@ impl St {
             ..Default::default()
         }
     }
+}
+
+/// The downloads that can start now, in the order of the list. Files, torrents and videos share the places: `active` is
+/// the most downloads at the same time of all kinds. A seeding torrent uses no place. A download whose program is missing
+/// waits and blocks no other.
+fn next_up(items: &[Item], active: u32, aria2: bool, ytdlp: bool) -> Vec<u32> {
+    let running = items.iter().filter(|i| i.state == ST_ACTIVE).count();
+    let free = (active as usize).saturating_sub(running);
+    items
+        .iter()
+        .filter(|i| i.state == ST_QUEUED && if i.kind == K_VIDEO { ytdlp } else { i.aria() && aria2 })
+        .take(free)
+        .map(|i| i.id)
+        .collect()
+}
+
+/// The part of the total limit that one video gets (0: no limit). aria2 is one more part when it downloads.
+fn video_share(total: u64, videos: usize, files: bool) -> u64 {
+    if total == 0 {
+        return 0;
+    }
+    (total / (videos.max(1) + usize::from(files)) as u64).max(1)
+}
+
+/// The limit of aria2: what the running videos leave of the total (0: no limit).
+fn aria2_share(total: u64, videos: &[u64]) -> u64 {
+    if total == 0 {
+        return 0;
+    }
+    total.saturating_sub(videos.iter().sum()).max(1024)
+}
+
+/// The smaller of two limits, where 0 is no limit.
+fn least(a: u64, b: u64) -> u64 {
+    match (a, b) {
+        (0, x) | (x, 0) => x,
+        (a, b) => a.min(b),
+    }
+}
+
+/// The states of the files of one Metalink as one state.
+fn join_status(parts: &[&Value]) -> Value {
+    let sum = |k: &str| parts.iter().map(|v| n(v, k)).sum::<u64>().to_string();
+    let any = |st: &str| parts.iter().find(|v| s(v, "status") == st);
+    let lead = any("active").or(any("waiting")).or(any("paused")).or(any("error")).or(any("removed")).unwrap_or(&parts[0]);
+    let mut v = (*lead).clone();
+    for k in ["totalLength", "completedLength", "downloadSpeed", "uploadSpeed", "connections"] {
+        v[k] = json!(sum(k));
+    }
+    v
 }
 
 /// What the check of a link found.
@@ -351,6 +418,22 @@ impl Dl {
         self.dir.join("downloads.json")
     }
 
+    /// Reads the list. When the file is damaged, it stays as downloads.damaged.json and the copy of the save before it is
+    /// used: a bad file must never become an empty list without a trace.
+    fn load(&self) -> Option<Value> {
+        let read = |p: &Path| -> Option<Value> {
+            serde_json::from_slice::<Value>(&std::fs::read(p).ok()?).ok().filter(|v| v.get("items").is_some_and(|i| i.is_array()))
+        };
+        let main = self.file();
+        if let Some(v) = read(&main) {
+            return Some(v);
+        }
+        if main.exists() {
+            let _ = std::fs::copy(&main, self.dir.join("downloads.damaged.json"));
+        }
+        read(&self.dir.join("downloads.json.bak"))
+    }
+
     /// Reads the list and starts the timer, on the first request.
     fn ensure(self: &Arc<Self>) {
         if self.started.swap(true, Ordering::SeqCst) {
@@ -358,16 +441,16 @@ impl Dl {
         }
         let checks: Vec<u32> = {
             let mut st = self.st.lock().unwrap();
-            if let Ok(text) = std::fs::read(self.file()) {
-                if let Ok(v) = serde_json::from_slice::<Value>(&text) {
+            {
+                if let Some(v) = self.load() {
                     st.next_id = v.get("next").and_then(|x| x.as_u64()).unwrap_or(1).max(1) as u32;
                     st.down_limit = v.get("down").and_then(|x| x.as_u64()).unwrap_or(0);
                     st.up_limit = v.get("up").and_then(|x| x.as_u64()).unwrap_or(0);
                     st.active = v.get("active").and_then(|x| x.as_u64()).unwrap_or(3).clamp(1, 20) as u32;
                     for it in v.get("items").and_then(|x| x.as_array()).into_iter().flatten() {
                         if let Some(mut i) = Item::from_json(it) {
-                            // A yt-dlp download that ran starts again; the speeds of the last run are gone.
-                            if i.kind == K_VIDEO && i.state == ST_ACTIVE {
+                            // A download that ran starts again; the speeds of the last run are gone.
+                            if i.state == ST_ACTIVE {
                                 i.state = ST_QUEUED;
                             }
                             if st.next_id <= i.id {
@@ -562,7 +645,7 @@ impl Dl {
         // yt-dlp reads these at its start. Each window sends the settings, so equal values must not stop a download.
         let restart = {
             let mut st = self.st.lock().unwrap();
-            let restart = st.down_limit != down || st.ffmpeg != ffmpeg;
+            let restart = st.ffmpeg != ffmpeg;   // tick_limits gives a new speed limit to the videos
             st.down_limit = down;
             st.up_limit = up;
             st.active = active.clamp(1, 20);
@@ -573,14 +656,10 @@ impl Dl {
         };
         let a = self.aria.lock().await;
         if let Some(a) = a.as_ref() {
-            let opts = json!({
-                "max-overall-download-limit": down.to_string(),
-                "max-overall-upload-limit": up.to_string(),
-                "max-concurrent-downloads": active.clamp(1, 20).to_string(),
-            });
-            let _ = a.call("aria2.changeGlobalOption", vec![opts]).await;
+            let _ = a.call("aria2.changeGlobalOption", vec![json!({ "max-overall-upload-limit": up.to_string() })]).await;
         }
         drop(a);
+        self.tick_limits().await;
         if restart {
             self.restart_videos(None).await;
         }
@@ -590,7 +669,7 @@ impl Dl {
 
     pub async fn choose(self: &Arc<Self>, id: u32, urls: Vec<String>) -> Reply {
         self.ensure();
-        let (folder, send_to, flags, page) = {
+        let (folder, send_to, flags, page, limit) = {
             let mut st = self.st.lock().unwrap();
             let Some(it) = st.find(id) else { return err(proto::E_NOT_FOUND, "The download is not in the list.") };
             if it.state != ST_CHOOSE {
@@ -600,10 +679,10 @@ impl Dl {
             if urls.iter().any(|u| !it.links.iter().any(|l| &l.url == u)) {
                 return err(proto::E_INVALID, "A link is not on the page.");
             }
-            (it.folder.clone(), it.send_to.clone(), it.flags, it.url.clone())
+            (it.folder.clone(), it.send_to.clone(), it.flags, it.url.clone(), it.limit)
         };
         for u in urls {
-            let r = self.add(u, folder.clone(), send_to.clone(), flags, 0, 0, page.clone()).await;
+            let r = self.add(u, folder.clone(), send_to.clone(), flags, 0, limit, page.clone()).await;
             if let Reply::Error { .. } = r {
                 return r;
             }
@@ -636,7 +715,7 @@ impl Dl {
                 }
             }
             OP_REMOVE if id != 0 => self.remove(id).await,
-            OP_TOP | OP_UP | OP_DOWN | OP_BOTTOM if id != 0 => self.move_item(id, op).await,
+            OP_TOP | OP_UP | OP_DOWN | OP_BOTTOM if id != 0 => self.move_item(id, op),
             OP_LIMIT if id != 0 => self.limit(id, value).await,
             OP_RETRY => {
                 for i in ids {
@@ -782,11 +861,19 @@ impl Dl {
         }
     }
 
+    /// One call for each GID of a download.
+    async fn aria_each(&self, method: &str, gids: &[String]) {
+        for g in gids {
+            let _ = self.aria_call(method, vec![json!(g)]).await;
+        }
+    }
+
     async fn pause(self: &Arc<Self>, id: u32) {
-        let (gid, aria, pid) = {
+        let (gids, aria, pid) = {
             let mut st = self.st.lock().unwrap();
             let Some(it) = st.find(id) else { return };
-            if !matches!(it.state, ST_QUEUED | ST_ACTIVE | ST_SCHEDULED) {
+            // A link in the check stops too: its result is ignored (spawn_check), and Resume checks it again.
+            if !matches!(it.state, ST_CHECKING | ST_QUEUED | ST_ACTIVE | ST_SCHEDULED | ST_SEEDING) {
                 return;
             }
             it.state = ST_PAUSED;
@@ -795,46 +882,44 @@ impl Dl {
             it.run += 1;
             st.dirty = true;
             let it = st.find(id).unwrap();
-            (it.gid.clone(), it.aria() && it.in_aria2, it.pid.take())
+            (it.gids(), it.aria() && it.in_aria2, it.pid.take())
         };
         if aria {
-            let _ = self.aria_call("aria2.forcePause", vec![json!(gid)]).await;
+            self.aria_each("aria2.forcePause", &gids).await;
         }
         if let Some(p) = pid {
             crate::win::kill_tree(p).await;
         }
     }
 
+    /// The download waits for a place again; the timer starts it (next_up), also when aria2 has it paused.
     async fn resume(self: &Arc<Self>, id: u32) {
-        let (gid, aria) = {
+        let check = {
             let mut st = self.st.lock().unwrap();
             let Some(it) = st.find(id) else { return };
             if it.state != ST_PAUSED {
                 return;
             }
-            it.state = if it.kind == K_UNKNOWN { ST_CHECKING } else { ST_QUEUED };
+            let check = it.kind == K_UNKNOWN;
+            it.state = if check { ST_CHECKING } else { ST_QUEUED };
+            it.flags &= !FL_PAUSED;
             st.dirty = true;
-            let it = st.find(id).unwrap();
-            (it.gid.clone(), it.aria() && it.in_aria2)
+            check
         };
-        if aria {
-            let _ = self.aria_call("aria2.unpause", vec![json!(gid)]).await;
-        }
-        let check = self.st.lock().unwrap().find(id).map(|i| i.state == ST_CHECKING).unwrap_or(false);
         if check {
             self.spawn_check(id);
         }
     }
 
     async fn remove(self: &Arc<Self>, id: u32) {
-        let (gid, aria, pid) = {
+        let (gids, aria, pid) = {
             let mut st = self.st.lock().unwrap();
             let Some(it) = st.find(id) else { return };
             it.run += 1;
-            (it.gid.clone(), it.aria() && it.in_aria2, it.pid.take())
+            (it.gids(), it.aria() && it.in_aria2, it.pid.take())
         };
         if aria {
-            let _ = self.aria_call("aria2.forceRemove", vec![json!(gid)]).await;
+            self.aria_each("aria2.forceRemove", &gids).await;
         }
         if let Some(p) = pid {
             crate::win::kill_tree(p).await;
@@ -850,39 +935,34 @@ impl Dl {
         let _ = self.events.send(DlEvent { id, state: ST_REMOVED, ..Default::default() });
     }
 
-    async fn move_item(self: &Arc<Self>, id: u32, op: u8) {
-        let order: Vec<String> = {
-            let mut st = self.st.lock().unwrap();
-            let Some(i) = st.items.iter().position(|x| x.id == id) else { return };
-            let it = st.items.remove(i);
-            let last = st.items.len();
-            let to = match op {
-                OP_TOP => 0,
-                OP_UP => i.saturating_sub(1),
-                OP_DOWN => (i + 1).min(last),
-                _ => last,
-            };
-            st.items.insert(to, it);
-            st.dirty = true;
-            st.items.iter().filter(|x| x.aria() && x.in_aria2 && x.state == ST_QUEUED).map(|x| x.gid.clone()).collect()
+    fn move_item(self: &Arc<Self>, id: u32, op: u8) {
+        let mut st = self.st.lock().unwrap();
+        let Some(i) = st.items.iter().position(|x| x.id == id) else { return };
+        let it = st.items.remove(i);
+        let last = st.items.len();
+        let to = match op {
+            OP_TOP => 0,
+            OP_UP => i.saturating_sub(1),
+            OP_DOWN => (i + 1).min(last),
+            _ => last,
         };
-        // aria2 starts the waiting downloads in its own order: give it the order of the list.
-        for (pos, gid) in order.iter().enumerate() {
-            let _ = self.aria_call("aria2.changePosition", vec![json!(gid), json!(pos), json!("POS_SET")]).await;
-        }
+        st.items.insert(to, it);
+        st.dirty = true;
     }
 
     async fn limit(self: &Arc<Self>, id: u32, value: u64) {
-        let (gid, aria) = {
+        let (gids, aria) = {
             let mut st = self.st.lock().unwrap();
             let Some(it) = st.find(id) else { return };
             it.limit = value;
             st.dirty = true;
             let it = st.find(id).unwrap();
-            (it.gid.clone(), it.aria() && it.in_aria2)
+            (it.gids(), it.aria() && it.in_aria2)
         };
         if aria {
-            let _ = self.aria_call("aria2.changeOption", vec![json!(gid), json!({"max-download-limit": value.to_string()})]).await;
+            for g in gids {
+                let _ = self.aria_call("aria2.changeOption", vec![json!(g), json!({"max-download-limit": value.to_string()})]).await;
+            }
         }
         self.restart_videos(Some(id)).await;
     }
@@ -921,9 +1001,10 @@ impl Dl {
             if check {
                 it.kind = K_UNKNOWN;
             }
-            let r = (vec![it.gid.clone(), it.gid0.clone()], it.aria() && it.in_aria2, check);
-            it.in_aria2 = false;
-            it.gid = it.gid0.clone();
+            let mut gids = it.gids();
+            gids.push(it.gid0.clone());
+            let r = (gids, it.aria() && it.in_aria2, check);
+            it.forget_aria2();
             st.dirty = true;
             r
         };
@@ -951,7 +1032,7 @@ impl Dl {
     }
 
     async fn schedule(self: &Arc<Self>, id: u32, at: u64) {
-        let (gid, aria, pid) = {
+        let (gids, aria, pid) = {
             let mut st = self.st.lock().unwrap();
             let Some(it) = st.find(id) else { return };
             if !matches!(it.state, ST_QUEUED | ST_ACTIVE | ST_PAUSED | ST_SCHEDULED | ST_FAILED) {
@@ -963,10 +1044,10 @@ impl Dl {
             it.down = 0;
             st.dirty = true;
             let it = st.find(id).unwrap();
-            (it.gid.clone(), it.aria() && it.in_aria2, it.pid.take())
+            (it.gids(), it.aria() && it.in_aria2, it.pid.take())
         };
         if aria {
-            let _ = self.aria_call("aria2.forcePause", vec![json!(gid)]).await;
+            self.aria_each("aria2.forcePause", &gids).await;
         }
         if let Some(p) = pid {
             crate::win::kill_tree(p).await;
@@ -975,18 +1056,14 @@ impl Dl {
 
     /// A scheduled download whose time came.
     async fn due(self: &Arc<Self>, id: u32) {
-        let (gid, aria, check) = {
+        let check = {
             let mut st = self.st.lock().unwrap();
             let Some(it) = st.find(id) else { return };
             let check = it.kind == K_UNKNOWN;
             it.state = if check { ST_CHECKING } else { ST_QUEUED };
             st.dirty = true;
-            let it = st.find(id).unwrap();
-            (it.gid.clone(), it.aria() && it.in_aria2, check)
+            check
         };
-        if aria {
-            let _ = self.aria_call("aria2.unpause", vec![json!(gid)]).await;
-        }
         if check {
             self.spawn_check(id);
         }
@@ -1038,6 +1115,9 @@ impl Dl {
                 Found::Page(links) => {
                     it.kind = K_PAGE;
                     it.state = ST_CHOOSE;
+                    if paused {
+                        it.flags |= FL_PAUSED;   // for the links that the user selects
+                    }
                     it.links = links.clone();
                     it.log(format!("The page has {} links.", links.len()));
                 }
@@ -1152,15 +1232,16 @@ impl Dl {
         }
         self.tick_aria2().await;
         self.tick_videos();
+        self.tick_limits().await;
         self.publish();
         self.save(false);
     }
 
     async fn tick_aria2(self: &Arc<Self>) {
-        let (needed, exe, dir, down, up, active) = {
+        let (needed, exe, dir, down, up) = {
             let st = self.st.lock().unwrap();
             let needed = st.items.iter().any(|i| i.aria() && matches!(i.state, ST_QUEUED | ST_ACTIVE | ST_SEEDING));
-            (needed, st.aria2_path.clone(), self.dir.clone(), st.down_limit, st.up_limit, st.active)
+            (needed, st.aria2_path.clone(), self.dir.clone(), st.down_limit, st.up_limit)
         };
         let mut guard = self.aria.lock().await;
         let dead = guard.as_mut().is_some_and(|a| !a.alive());
@@ -1168,10 +1249,8 @@ impl Dl {
             *guard = None;
             let mut st = self.st.lock().unwrap();
             st.aria2_error = "aria2 stopped. Conqueror starts it again.".into();
-            for i in st.items.iter_mut() {
-                i.in_aria2 = false;
-                i.gid = i.gid0.clone();
-            }
+            st.aria2_limit = None;
+            st.items.iter_mut().for_each(Item::forget_aria2);
         }
         if guard.is_none() {
             if !needed {
@@ -1182,15 +1261,13 @@ impl Dl {
                 return;
             };
             let _ = crate::win::private_dir(&dir);
-            match Aria2::start(&aria2::Start { exe: &exe, dir: &dir, down, up, active }).await {
+            match Aria2::start(&aria2::Start { exe: &exe, dir: &dir, down, up }).await {
                 Ok(a) => {
                     *guard = Some(a);
                     let mut st = self.st.lock().unwrap();
                     st.aria2_error.clear();
-                    for i in st.items.iter_mut() {
-                        i.in_aria2 = false;
-                        i.gid = i.gid0.clone();
-                    }
+                    st.aria2_limit = None;
+                    st.items.iter_mut().for_each(Item::forget_aria2);
                 }
                 Err(e) => {
                     self.st.lock().unwrap().aria2_error = e;
@@ -1200,12 +1277,29 @@ impl Dl {
         }
         let Some(a) = guard.as_ref() else { return };
 
-        // Give aria2 the downloads that it does not have.
+        // The downloads that get a place now. aria2 has some of them paused.
+        let wake: Vec<String> = {
+            let mut st = self.st.lock().unwrap();
+            let next = next_up(&st.items, st.active, true, st.ytdlp_path.is_some());
+            let mut wake = Vec::new();
+            for it in st.items.iter_mut().filter(|i| i.aria() && next.contains(&i.id)) {
+                it.state = ST_ACTIVE;
+                if it.in_aria2 {
+                    wake.extend(it.gids());
+                }
+            }
+            wake
+        };
+        for g in wake {
+            let _ = a.call("aria2.unpause", vec![json!(g)]).await;
+        }
+
+        // Give aria2 the downloads that it does not have. One that waits for a place stays here.
         let adds: Vec<Item> = {
             let st = self.st.lock().unwrap();
             st.items
                 .iter()
-                .filter(|i| i.aria() && !i.in_aria2 && matches!(i.state, ST_QUEUED | ST_ACTIVE | ST_PAUSED | ST_SEEDING))
+                .filter(|i| i.aria() && !i.in_aria2 && matches!(i.state, ST_ACTIVE | ST_PAUSED | ST_SEEDING))
                 .cloned()
                 .collect()
         };
@@ -1269,12 +1363,19 @@ impl Dl {
                 let gid = s(v, "gid");
                 let status = s(v, "status");
                 let Some(it) = st.items.iter_mut().find(|i| i.aria() && i.in_aria2 && i.gid == gid) else {
-                    if matches!(status, "complete" | "error" | "removed") {
+                    let part = st.items.iter().any(|i| i.in_aria2 && i.more.iter().any(|g| g == gid));
+                    if !part && matches!(status, "complete" | "error" | "removed") {
                         forget.push(gid.to_owned());
                     }
                     continue;
                 };
-                apply(it, v, status, &mut forget, &mut finish);
+                if it.more.is_empty() {
+                    apply(it, v, status, &mut forget, &mut finish);
+                } else {
+                    let parts: Vec<&Value> = all.iter().filter(|x| s(x, "gid") == it.gid || it.more.iter().any(|g| g == s(x, "gid"))).collect();
+                    let one = join_status(&parts);
+                    apply(it, &one, s(&one, "status"), &mut forget, &mut finish);
+                }
                 if !it.named && it.total > 0 && it.kind == K_FILE {
                     name.push((it.id, it.gid.clone()));
                 }
@@ -1282,8 +1383,7 @@ impl Dl {
             // Downloads that aria2 does not know (it lost them): add them again at the next tick.
             for it in st.items.iter_mut() {
                 if it.aria() && it.in_aria2 && matches!(it.state, ST_QUEUED | ST_ACTIVE | ST_SEEDING) && !all.iter().any(|v| s(v, "gid") == it.gid) {
-                    it.in_aria2 = false;
-                    it.gid = it.gid0.clone();
+                    it.forget_aria2();
                 }
             }
         }
@@ -1301,15 +1401,17 @@ impl Dl {
             }
         }
         for id in finish {
-            let (gid, url, referrer, bt_name) = {
+            let (gids, url, referrer, bt_name) = {
                 let mut st = self.st.lock().unwrap();
                 let Some(it) = st.find(id) else { continue };
-                (it.gid.clone(), it.url.clone(), it.referrer.clone(), if it.kind == K_TORRENT { it.name.clone() } else { String::new() })
+                (it.gids(), it.url.clone(), it.referrer.clone(), if it.kind == K_TORRENT { it.name.clone() } else { String::new() })
             };
-            let files: Vec<(String, bool)> = match a.call("aria2.getFiles", vec![json!(gid)]).await {
-                Ok(Value::Array(fs)) => fs.iter().map(|f| (win_path(s(f, "path")), s(f, "selected") != "false")).collect(),
-                _ => Vec::new(),
-            };
+            let mut files: Vec<(String, bool)> = Vec::new();
+            for g in &gids {
+                if let Ok(Value::Array(fs)) = a.call("aria2.getFiles", vec![json!(g)]).await {
+                    files.extend(fs.iter().map(|f| (win_path(s(f, "path")), s(f, "selected") != "false")));
+                }
+            }
             let paths: Vec<String> = files.into_iter().filter(|(p, sel)| *sel && !p.is_empty()).map(|(p, _)| p).collect();
             let marked = tokio::task::spawn_blocking({
                 let paths = paths.clone();
@@ -1330,7 +1432,7 @@ impl Dl {
             if it.state == ST_FINISHED {
                 // aria2 can forget it: the list keeps the files.
                 it.in_aria2 = false;
-                forget.push(gid.clone());
+                forget.extend(gids.iter().cloned());
             }
             it.finished = now_ms();
             it.just_finished = true;
@@ -1350,12 +1452,52 @@ impl Dl {
             if st.ytdlp_path.is_none() {
                 return;
             }
-            let running = st.items.iter().filter(|i| i.kind == K_VIDEO && i.state == ST_ACTIVE).count();
-            let free = (st.active as usize).saturating_sub(running);
-            st.items.iter().filter(|i| i.kind == K_VIDEO && i.state == ST_QUEUED).take(free).map(|i| i.id).collect()
+            let next = next_up(&st.items, st.active, st.aria2_path.is_some() && st.aria2_error.is_empty(), true);
+            st.items.iter().filter(|i| i.kind == K_VIDEO && next.contains(&i.id)).map(|i| i.id).collect()
         };
         for id in start {
             self.spawn_video(id);
+        }
+    }
+
+    /// Shares the total download limit: aria2 changes its limit at once. A yt-dlp has the limit of its start, so it starts
+    /// again (it continues its .part file) when it has too much, or after a minute with much less than its share.
+    async fn tick_limits(self: &Arc<Self>) {
+        let (stop, new) = {
+            let mut st = self.st.lock().unwrap();
+            let total = st.down_limit;
+            let files = st.items.iter().any(|i| i.aria() && i.state == ST_ACTIVE);
+            let videos = st.items.iter().filter(|i| i.kind == K_VIDEO && i.state == ST_ACTIVE).count();
+            let share = video_share(total, videos, files);
+            let mut stop = Vec::new();
+            for it in st.items.iter_mut().filter(|i| i.kind == K_VIDEO && i.state == ST_ACTIVE) {
+                let want = least(it.limit, share);
+                let more = it.rate != 0 && (want == 0 || want > it.rate.saturating_mul(3) / 2);
+                let less = want != 0 && (it.rate == 0 || it.rate > want);
+                if less || (more && it.rate_at.is_none_or(|t| t.elapsed() > Duration::from_secs(60))) {
+                    stop.push(it.id);
+                }
+            }
+            let used: Vec<u64> = st
+                .items
+                .iter()
+                .filter(|i| i.kind == K_VIDEO && i.state == ST_ACTIVE)
+                .map(|i| if stop.contains(&i.id) { least(i.limit, share) } else { i.rate })
+                .collect();
+            let aria2 = aria2_share(total, &used);
+            let new = (st.aria2_limit != Some(aria2)).then_some(aria2);
+            (stop, new)
+        };
+        for id in stop {
+            self.restart_videos(Some(id)).await;
+        }
+        if let Some(v) = new {
+            let a = self.aria.lock().await;
+            if let Some(a) = a.as_ref() {
+                if a.call("aria2.changeGlobalOption", vec![json!({ "max-overall-download-limit": v.to_string() })]).await.is_ok() {
+                    self.st.lock().unwrap().aria2_limit = Some(v);
+                }
+            }
         }
     }
 
@@ -1364,12 +1506,17 @@ impl Dl {
             let mut st = self.st.lock().unwrap();
             let Some(exe) = st.ytdlp_path.clone() else { return };
             let ffmpeg = st.ffmpeg.clone();
-            let global = st.down_limit;
+            let total = st.down_limit;
+            let files = st.items.iter().any(|i| i.aria() && i.state == ST_ACTIVE);
+            let others = st.items.iter().filter(|i| i.kind == K_VIDEO && i.state == ST_ACTIVE && i.id != id).count();
+            let share = video_share(total, others + 1, files);
             let Some(it) = st.find(id) else { return };
             it.state = ST_ACTIVE;
             it.error.clear();
             it.run += 1;
-            let limit = if it.limit > 0 { it.limit } else { global };
+            let limit = least(it.limit, share);
+            it.rate = limit;
+            it.rate_at = Some(Instant::now());
             let args = ytdlp::args(&it.url, &it.folder, &ffmpeg, limit, it.flags & FL_AUDIO != 0);
             (exe, args, it.run, it.url.clone(), it.referrer.clone())
         };
@@ -1562,7 +1709,15 @@ impl Dl {
         let _ = crate::win::private_dir(&self.dir);
         let tmp = self.dir.join("downloads.json.tmp");
         if let Ok(text) = serde_json::to_vec_pretty(&v) {
-            if std::fs::write(&tmp, text).is_ok() {
+            let write = || -> std::io::Result<()> {
+                use std::io::Write;
+                let mut f = std::fs::File::create(&tmp)?;
+                f.write_all(&text)?;
+                f.sync_all()
+            };
+            if write().is_ok() {
+                // The list before this one stays as a copy (load).
+                let _ = std::fs::rename(self.file(), self.dir.join("downloads.json.bak"));
                 let _ = std::fs::rename(&tmp, self.file());
             }
         }
@@ -1604,14 +1759,17 @@ fn apply(it: &mut Item, v: &Value, status: &str, forget: &mut Vec<String>, finis
             }
         }
         "active" => it.state = ST_ACTIVE,
-        "waiting" => it.state = ST_QUEUED,
+        "waiting" => it.state = ST_ACTIVE,
+        // A download that waits for a place can be paused in aria2 (resume).
+        "paused" if it.state == ST_QUEUED => {}
         "paused" => it.state = ST_PAUSED,
         "complete" => {
-            let next = v.get("followedBy").and_then(|f| f.as_array()).and_then(|a| a.first()).and_then(|g| g.as_str());
-            if let Some(next) = next {
+            let mut next = v.get("followedBy").and_then(|f| f.as_array()).into_iter().flatten().filter_map(|g| g.as_str());
+            if let Some(first) = next.next() {
                 // The torrent data of a magnet or a .torrent link: the download goes on with the GID that follows.
                 forget.push(it.gid.clone());
-                it.gid = next.to_owned();
+                it.gid = first.to_owned();
+                it.more = next.map(str::to_owned).collect();   // a Metalink with several files
                 it.state = ST_ACTIVE;
                 it.log("The torrent data is here. The download of the files starts.");
             } else {
@@ -1711,8 +1869,79 @@ mod tests {
         let seed = json!({"gid": "b", "status": "active", "seeder": "true", "bittorrent": {"info": {"name": "Big"}}});
         apply(&mut it, &seed, "active", &mut forget, &mut finish);
         assert_eq!((it.state, it.name.as_str(), finish.clone()), (ST_SEEDING, "Big", vec![1]));
+        // A paused seed stays paused; one that waits for a place again is still paused in aria2.
+        it.state = ST_QUEUED;
+        apply(&mut it, &json!({"gid": "b", "status": "paused"}), "paused", &mut forget, &mut finish);
+        assert_eq!(it.state, ST_QUEUED);
+        it.state = ST_ACTIVE;
+        apply(&mut it, &json!({"gid": "b", "status": "paused"}), "paused", &mut forget, &mut finish);
+        assert_eq!(it.state, ST_PAUSED);
         let mut f = Item { id: 2, kind: K_FILE, state: ST_ACTIVE, ..Default::default() };
         apply(&mut f, &json!({"status": "error", "errorCode": "3", "errorMessage": ""}), "error", &mut forget, &mut finish);
         assert_eq!((f.state, f.error.as_str()), (ST_FAILED, "aria2 stopped with error 3."));
+    }
+
+    #[test]
+    fn one_queue_for_all_kinds() {
+        let it = |id, kind, state| Item { id, kind, state, ..Default::default() };
+        let v = vec![
+            it(1, K_VIDEO, ST_ACTIVE),
+            it(2, K_TORRENT, ST_SEEDING),
+            it(3, K_VIDEO, ST_QUEUED),
+            it(4, K_FILE, ST_QUEUED),
+            it(5, K_FILE, ST_QUEUED),
+            it(6, K_FILE, ST_PAUSED),
+        ];
+        assert_eq!(next_up(&v, 3, true, true), [3, 4]);
+        assert_eq!(next_up(&v, 1, true, true), [0u32; 0]);
+        // yt-dlp is missing: the video waits, and the files after it start.
+        assert_eq!(next_up(&v, 3, true, false), [4, 5]);
+        assert_eq!(next_up(&v, 9, false, true), [3]);
+    }
+
+    #[test]
+    fn total_limit_is_shared() {
+        for (videos, files) in [(1, false), (3, false), (3, true), (1, true)] {
+            let one = video_share(900_000, videos, files);
+            let rates = vec![one; videos];
+            let all = rates.iter().sum::<u64>() + if files { aria2_share(900_000, &rates) } else { 0 };
+            assert!(all <= 900_000 && all > 890_000, "{videos} {files} {all}");
+        }
+        assert_eq!((video_share(0, 3, true), aria2_share(0, &[])), (0, 0));
+        assert_eq!((least(0, 5), least(5, 0), least(7, 5), least(0, 0)), (5, 5, 5, 0));
+    }
+
+    #[test]
+    fn metalink_with_several_files() {
+        let mut it = Item { id: 1, kind: K_FILE, state: ST_ACTIVE, gid: "a".into(), gid0: "a".into(), in_aria2: true, ..Default::default() };
+        let (mut forget, mut finish) = (Vec::new(), Vec::new());
+        apply(&mut it, &json!({"gid": "a", "status": "complete", "followedBy": ["b", "c"]}), "complete", &mut forget, &mut finish);
+        assert_eq!(it.gids(), ["b", "c"]);
+        let b = json!({"gid": "b", "status": "complete", "totalLength": "10", "completedLength": "10"});
+        let mut c = json!({"gid": "c", "status": "active", "totalLength": "30", "completedLength": "5"});
+        let v = join_status(&[&b, &c]);
+        apply(&mut it, &v, s(&v, "status"), &mut forget, &mut finish);
+        assert_eq!((it.state, it.done, it.total), (ST_ACTIVE, 15, 40));
+        c["status"] = json!("complete");
+        let v = join_status(&[&b, &c]);
+        apply(&mut it, &v, s(&v, "status"), &mut forget, &mut finish);
+        assert_eq!((it.state, finish.len()), (ST_FINISHED, 1));
+        it.forget_aria2();
+        assert_eq!(it.gids(), ["a"]);
+    }
+
+    #[test]
+    fn damaged_list() {
+        let dir = std::env::temp_dir().join(format!("cq-dl-bad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dl = Dl::new(dir.clone());
+        assert!(dl.load().is_none());
+        std::fs::write(dir.join("downloads.json.bak"), br#"{"items": [], "next": 7}"#).unwrap();
+        std::fs::write(dir.join("downloads.json"), b"{\"items\": [").unwrap();
+        assert_eq!(dl.load().unwrap()["next"], 7);
+        assert_eq!(std::fs::read(dir.join("downloads.damaged.json")).unwrap(), b"{\"items\": [");
+        std::fs::write(dir.join("downloads.json"), br#"{"items": [], "next": 9}"#).unwrap();
+        assert_eq!(dl.load().unwrap()["next"], 9);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

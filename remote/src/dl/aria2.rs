@@ -37,7 +37,6 @@ pub struct Start<'a> {
     pub dir: &'a Path,
     pub down: u64,
     pub up: u64,
-    pub active: u32,
 }
 
 fn hex(b: &[u8]) -> String {
@@ -75,11 +74,14 @@ impl Aria2 {
             .arg(format!("--rpc-secret={token}"))
             .arg(format!("--stop-with-process={}", std::process::id()))
             .arg(format!("--dir={}", o.dir.display()))
-            .arg(format!("--max-concurrent-downloads={}", o.active.max(1)))
+            // Conqueror has the queue (next_up in mod.rs): aria2 runs all that it gets.
+            .arg("--max-concurrent-downloads=1000")
             .arg(format!("--max-overall-download-limit={}", o.down))
             .arg(format!("--max-overall-upload-limit={}", o.up))
             .args([
                 "--continue=true",
+                // A server that can not continue a file: start it again, do not fail.
+                "--always-resume=false",
                 "--follow-torrent=true",
                 "--follow-metalink=true",
                 "--bt-save-metadata=true",

@@ -341,6 +341,7 @@ dependencies = [
  "percent-encoding",
  "quick-xml 0.42.0",
  "reqwest",
+ "ring",
  "russh",
  "russh-sftp",
  "rustix",

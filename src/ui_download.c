@@ -1073,7 +1073,7 @@ static const char *toggle_label(const RemoteDlEvent *e) {
 
 static bool available(int id, const RemoteDlEvent *e) {
     switch (id) {
-    case UC_DL_OPEN: return complete(e) && e->path[0];
+    case UC_DL_OPEN: return e->path[0] != 0;   /* set at the end; a paused seed has it too */
     case UC_DL_LOCATE: return e->path[0] || e->folder[0];
     case UC_DL_FOLDER: case UC_DL_DIR: return e->folder[0] != 0;
     case UC_DL_TOGGLE: return toggle_label(e) != NULL;
@@ -1602,7 +1602,10 @@ static void choose_sheet(void) {
     SHEET("dl_choose_sheet", "Select links", 660) {
         title_row(IC_LIST, "Select links");
         char line[2300];
-        snprintf(line, sizeof line, "No video found on %s. Select the links to download.", e ? e->url : "the page");
+        bool video = false;   /* yt-dlp found one */
+        for (int i = 0; i < S.link_count; i++) video |= !strcmp(S.kind_of[i], "found");
+        snprintf(line, sizeof line, video ? "Found a video on %s. Select what to download." :
+                 "No video found on %s. Select the links to download.", e ? e->url : "the page");
         para(line, L.muted);
         int picked = 0;
         for (int i = 0; i < S.link_count; i++) picked += S.pick[i];
