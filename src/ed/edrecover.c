@@ -297,18 +297,30 @@ static int newest(const void *a, const void *b) {
     return x->time < y->time ? 1 : x->time > y->time ? -1 : 0;
 }
 
-/* True when the run of the session is still there: its lock file is open. The lock file of a run that ended goes
+/* True when the run of the session is still there: its process runs and its lock file is open. The lock file of a killed
+ * process can stay busy for a moment, so the process counts too. The number of a process can come again, so it is not
+ * enough alone. The lock file of a run that ended goes
  * when the session has no copies any more (last). */
 static bool alive(EdRecover *e, const PlatChar *session, bool last) {
+    bool runs = plat_process_alive((uint32_t)wcstoul(session, NULL, 10));       /* "<process>-<time>-<number>" */
     PlatChar name[128], p[ADDR_MAX], api[ADDR_MAX];
     swprintf(name, countof(name), L"%ls.lock", session);
     if (!path_join(p, ADDR_MAX, e->dir, name)) return true;
     path_for_api(api, ADDR_MAX, p);
     PlatFile *f = plat_file_open(api, PLAT_OPEN_WRITE | PLAT_OPEN_DELETE);
-    if (!f) return plat_attrs(api) != PLAT_ATTR_INVALID;
+    if (!f) return runs && plat_attrs(api) != PLAT_ATTR_INVALID;
     if (last) plat_file_delete_on_close(f, true);
     plat_file_close(f);
     return false;
+}
+
+/* Moves a file of a run that ended, or deletes it (to NULL). Right after a crash the file can be busy for a moment. */
+static bool take_file(const PlatChar *from, const PlatChar *to, int *tries) {
+    for (;;) {
+        if (to ? plat_move(from, to, 0) : plat_delete_file(from)) return true;
+        if (plat_last_error() != PLAT_ERR_SHARING_VIOLATION || --*tries < 0) return false;
+        plat_sleep(5);
+    }
 }
 
 int edrecover_take(EdRecover *e, EdRecord ***out) {
@@ -334,7 +346,7 @@ int edrecover_take(EdRecover *e, EdRecord ***out) {
     }
     plat_dir_close(d);
     EdRecord **r = calloc((size_t)nn + 1, sizeof *r);
-    int n = 0;
+    int n = 0, tries = 20;              /* for all files: a start never waits longer than 0.1 seconds */
     for (int i = 0; i < nn && r; i++) {
         size_t k = wcslen(names[i]);
         bool copy = k > 4 && !wcscmp(names[i] + k - 4, L".cqr");
@@ -349,14 +361,14 @@ int edrecover_take(EdRecover *e, EdRecord ***out) {
         PlatChar p[ADDR_MAX];
         if (!path_join(p, ADDR_MAX, e->dir, names[i])) continue;
         path_for_api(api, ADDR_MAX, p);
-        if (part) { plat_delete_file(api); continue; }   /* a copy that the crash cut: the earlier one is complete */
+        if (part) { take_file(api, NULL, &tries); continue; }   /* a copy that the crash cut: the earlier one is complete */
         /* This session takes the file with a rename, so a second start at the same time does not get it too. A crash
          * now leaves it to the next start. */
         PlatChar mine[ADDR_MAX], name[128];
         swprintf(name, countof(name), L"%ls-r%d.cqr", e->session, ++e->taken);
         if (!path_join(p, ADDR_MAX, e->dir, name)) continue;
         path_for_api(mine, ADDR_MAX, p);
-        if (!plat_move(api, mine, 0)) continue;
+        if (!take_file(api, mine, &tries)) continue;
         size_t bytes = 0;
         uint8_t *b = read_file(mine, &bytes);
         EdRecord *x = b ? edrecord_unpack(b, bytes) : NULL;

@@ -181,6 +181,8 @@ TEST(killed) {
         plat_proc_kill_tree(p, 9);
         uint32_t code = 0;
         for (int i = 0; i < 500 && !plat_proc_exit_code(p, &code); i++) plat_sleep(10);
+        uint32_t pid = plat_proc_id(p);        /* the exit code comes before the end of the process */
+        for (int i = 0; i < 500 && plat_process_alive(pid); i++) plat_sleep(10);
         plat_proc_free(p);
         plat_file_close(rd);
         EdRecover *e = edrecover_start(dir);
