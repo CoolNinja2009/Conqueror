@@ -13,6 +13,8 @@
 #include "db.h"
 #include "library.h"
 #include "picker.h"
+#include "player.h"
+#include "ui_openalways.h"
 #include "ui_continue.h"
 #include "ui_safety.h"
 #include "watch.h"
@@ -510,6 +512,36 @@ static void episode_row(const Row *r) {
     }
 }
 
+/* Plays the songs of an album from one of them, in the order of the album. details: the player opens its sheet "Song details" too. */
+static void play_songs(int first, int count, int at, bool details) {
+    const wchar_t *paths[500];
+    int from = at - first >= 500 ? at - 499 : first, n = 0;
+    for (int i = from; i < first + count && n < 500; i++) paths[n++] = U.snap->songs[i]->path;
+    if (n < 2 && !details) { ui_play_checked(U.snap->songs[at]->path); return; }
+    if (!details && ui_openalways_start(U.snap->songs[at]->path)) return;
+    if (player_play_list(paths, n, at - from, details) != PLAYER_STARTED) ui_play_checked(U.snap->songs[at]->path);
+}
+
+static void play_song(int at) {
+    for (int i = 0; i < U.snap->album_count; i++) {
+        const LibAlbum *al = &U.snap->albums[i];
+        if (at >= al->first && at < al->first + al->count) { play_songs(al->first, al->count, at, false); return; }
+    }
+    ui_play_checked(U.snap->songs[at]->path);
+}
+
+/* The sheet for song details is a part of Conqueror Player. */
+static bool own_player(void) {
+    wchar_t exe[1024];
+    static uint64_t asked;
+    static bool own;
+    if (!asked || plat_ticks_ms() - asked > 5000) {
+        own = player_preferred() == PLAYER_MPV && player_find_mpv(exe, 1024) && wcsstr(exe, L"ConquerorPlayer") != NULL;
+        asked = plat_ticks_ms();
+    }
+    return own;
+}
+
 static void album_row(const Row *r) {
     const LibAlbum *al = &U.snap->albums[r->a];
     const LibItem *it = U.snap->songs[al->first];
@@ -527,7 +559,9 @@ static void album_row(const Row *r) {
         }
         char name[LIBNAME_MAX + 8];
         snprintf(name, sizeof name, "Play %s", title);
-        if (ui_button_named(PID("lib_play", r->a), IC_PLAY, "Play", name, true, false).clicked) ui_play_checked(it->path);
+        if (ui_button_named(PID("lib_play", r->a), IC_PLAY, "Play", name, true, false).clicked) play_songs(al->first, al->count, al->first, false);
+        snprintf(name, sizeof name, "Get song details of %s", title);
+        if (own_player() && ui_button_named(PID("lib_details", r->a), IC_TAG, "Details", name, true, false).clicked) play_songs(al->first, al->count, al->first, true);
     }
 }
 
@@ -554,7 +588,7 @@ static void song_row(const Row *r) {
             if (who[0]) text(who, 12, L.muted, false);
         }
         text(len, 12, L.muted, false);
-        if (s.clicked || ns.activate) ui_play_checked(it->path);
+        if (s.clicked || ns.activate) play_song(r->a);
         else if (s.right_clicked || ns.menu) ui_ctx_path(it->path, false);
     }
 }

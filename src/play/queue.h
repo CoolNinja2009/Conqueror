@@ -53,5 +53,6 @@ bool queue_has_last(void);
 void queue_open_last(void);     /* the queue before this one */
 double queue_length(int *unknown);   /* seconds of all items. unknown: how many have no length */
 int  queue_find(int64_t id);
+void queue_reread(const char *path);   /* the tags of this file changed */
 
 #endif

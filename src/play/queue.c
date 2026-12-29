@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "bare.h"
+#include "covers.h"
 #include "kit.h"
 #include "libname.h"
 #include "opts.h"
@@ -713,11 +714,12 @@ static void take_tags(void) {
         it->written = t.written;
         if (t.length > 0) it->length = t.length;
         if (it->kind == PLIST_SONG) {
-            LibSongName name = { 0 };
-            const char *rel = it->path + strlen(it->path);   /* the last three parts: artist, album, song */
-            for (int parts = 0; rel > it->path; rel--)
-                if ((rel[-1] == '/' || rel[-1] == PLAT_SEPC) && ++parts == 3) break;
-            libname_song(rel, &name);
+            LibSongName name = { 0 };   /* folders are no sure sign of an artist: only the name of the file counts */
+            CoverSong song = { 0 };
+            if (!t.title[0] && covers_song_from_name(it->path, &song) && song.artist[0]) {
+                snprintf(name.title, sizeof name.title, "%s", song.title);
+                snprintf(name.artist, sizeof name.artist, "%s", song.artist);
+            } else libname_song(kit_base_name(it->path), &name);
             plist_set(&it->title, t.title[0] ? t.title : name.title);
             plist_set(&it->artist, t.artist[0] ? t.artist : t.album_artist[0] ? t.album_artist : t.title[0] ? "" : name.artist);
             plist_set(&it->album, t.album);
@@ -740,6 +742,11 @@ static void take_tags(void) {
         S.again = false;
         if (S.shuffled && Q.shuffle != SHUFFLE_RANDOM) shuffle_now(true);
     }
+}
+
+void queue_reread(const char *path) {
+    for (int i = 0; i < Q.l.n; i++)
+        if (!strcmp(Q.l.v[i].path, path)) tagread_add(Q.l.v[i].id, path, Q.l.v[i].kind);
 }
 
 void queue_frame(void) {

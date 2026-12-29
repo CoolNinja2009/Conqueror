@@ -8,6 +8,7 @@ options of mpv. "# state: <name>=<text>" puts a file into the state folder ("|" 
 <build folder>/bare-player.
 """
 import os, shutil, subprocess, sys, tempfile, glob
+import http.server, json, threading, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -16,6 +17,52 @@ SONGS = [  # artist, album, year, genre, titles, has a cover
     ('Mira Vale', 'Paper Suns', 2019, 'Electronic', ['Paper Suns', 'Slow Neon', 'Glass Garden', 'Afterglow'], '0xd9822b'),
     ('Oskar Lindqvist Trio', 'Night Bus', 1998, 'Jazz', ['Night Bus', 'Two Stops Early', 'Rain on Platform 4', 'Last Call'], None),
 ]
+
+
+class Databases(http.server.BaseHTTPRequestHandler):
+    """The music databases that the player asks (src/webget.c), with the songs above. The address is "/<host>/<path>"."""
+
+    def log_message(self, *a):
+        pass
+
+    def answer(self, body, kind='application/json', code=200):
+        body = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header('Content-Type', kind)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        url = urllib.parse.urlparse(self.path)
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
+        host = url.path.split('/')[1]
+        asked = (q.get('term', '') + ' ' + q.get('query', '')).lower()
+        songs = []
+        for a, (artist, album, year, genre, titles, colour) in enumerate(SONGS):
+            for i, title in enumerate(titles):
+                songs.append(dict(artist=artist, album=album, year=year, genre=genre, title=title, track=i + 1, length=(40 + i * 7) * 1000 + 50, id=100 + a, colour=colour))
+        base = f'http://127.0.0.1:{self.server.server_port}'
+        if host == 'itunes.apple.com':
+            if 'lookup' in url.path:
+                hit = [s for s in songs if str(s['id']) == q.get('id')]
+            elif q.get('entity') == 'album':
+                hit = [s for s in songs if s['album'].lower() in asked and s['track'] == 1]
+            else:
+                hit = [s for s in songs if s['title'].lower() in asked and s['artist'].lower().replace('the ', '') in asked]
+            return self.answer({'resultCount': len(hit), 'results': [
+                dict(kind='song', wrapperType='track', trackName=s['title'], artistName=s['artist'], collectionName=s['album'], primaryGenreName=s['genre'], releaseDate=f"{s['year']}-01-01T00:00:00Z",
+                     trackNumber=s['track'], trackTimeMillis=s['length'], collectionId=s['id'], artworkUrl100=base + '/picture/' + str(s['id']) + '/100x100bb.png') for s in hit]})
+        if host == 'musicbrainz.org':
+            return self.answer({'recordings': [], 'release-groups': []})
+        if host in ('picture', '127.0.0.1:' + str(self.server.server_port)):
+            return self.answer(self.server.picture, 'image/png')
+        if host == 'lrclib.net':
+            if q.get('track_name') == 'Slow Neon':
+                return self.answer({'id': 1, 'trackName': 'Slow Neon', 'artistName': 'Mira Vale', 'duration': 47, 'instrumental': False, 'plainLyrics': 'One\nTwo',
+                                    'syncedLyrics': '\n'.join(f'[00:{i * 4:02}.00]Made-up line number {i + 1}' for i in range(11))})
+            return self.answer({'code': 404}, code=404)
+        self.answer({}, code=404)
 
 
 def option(name, default=None):
@@ -54,6 +101,9 @@ def make_media(root, ffmpeg):
                 os.path.join(folder, f'{i + 1:02} {title}.mp3'))
             note += 20
     os.makedirs(os.path.join(root, 'Loose'))
+    os.makedirs(os.path.join(root, 'Untagged'))
+    for i, name in enumerate(['Mira Vale - Slow Neon', 'Mira Vale - Glass Garden', 'Mira Vale - Afterglow (Live)', 'Oskar Lindqvist Trio - Two Stops Early']):
+        run('-f', 'lavfi', '-i', f'sine=frequency={250 + i * 30}:duration={[47, 54, 61, 47][i]}', '-c:a', 'libmp3lame', '-b:a', '64k', os.path.join(root, 'Untagged', name + '.mp3'))
     run('-f', 'lavfi', '-i', 'sine=frequency=330:duration=12', os.path.join(root, 'Loose', 'Unknown Song.mp3'))
     shows = os.path.join(root, 'Shows', 'Tidewater', 'Season 1')
     os.makedirs(shows)
@@ -85,6 +135,11 @@ def main():
     if not os.path.isdir(media):
         make_media(media, ffmpeg or find_ffmpeg(build))
 
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Databases)
+    with open(os.path.join(media, 'Paper Suns.png'), 'rb') as f:
+        server.picture = f.read() + b'\0' * 4096
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
     def run(script):
         head = {}
         with open(script, encoding='utf-8') as f:
@@ -102,7 +157,7 @@ def main():
                 name, text = s.split('=', 1)
                 with open(os.path.join(state, name), 'w', encoding='utf-8') as f:
                     f.write(text.replace('|', '\n').replace('{media}', files))
-            env = {**os.environ, 'CONQUEROR_STATE_DIR': state, 'MPV_HOME': os.path.join(root, 'mpv'), 'CONQUEROR_PLAYER_OFFLINE': '1'}
+            env = {**os.environ, 'CONQUEROR_STATE_DIR': state, 'MPV_HOME': os.path.join(root, 'mpv'), 'CONQUEROR_WEB_SERVER': '' if 'offline' in head else f'http://127.0.0.1:{server.server_port}'}
             with open(script, encoding='utf-8') as f:
                 text = ('expect #play\n' if any(head.get('open', [])) else '') + f.read().replace('{media}', files.replace('\\', '/')).replace('{state}', state.replace('\\', '/'))
             own = os.path.join(root, os.path.basename(script))

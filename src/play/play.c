@@ -23,6 +23,7 @@
 #include "picture.h"
 #include "queue.h"
 #include "store.h"
+#include "tagjob.h"
 #include "thumbs.h"
 #include "ui.h"
 #include "vis.h"
@@ -245,6 +246,7 @@ static void apply_args(void) {
             if (eq) { *eq = 0; value = eq + 1; }
             else if (!strncmp(name, "no-", 3)) { name += 3; value = "no"; }
             if (!strcmp(name, "conqueror-private")) { store_private(true); continue; }   /* no queue and no history on the disk */
+            if (!strcmp(name, "conqueror-details")) { ui_want_details(); continue; }
             if (!strcmp(name, "wid") || !strcmp(name, "osc")) continue;   /* ours */
             if (!strcmp(name, "start")) copy(P.start, sizeof P.start, value);
             M.mpv_set_option_string(P.mpv, name, value);
@@ -537,6 +539,7 @@ int main(int argc, char **argv) {
         queue_frame();
         ui_frame();
     }
+    tagjob_stop();
     queue_close();
     thumbs_close();
     vis_shutdown();

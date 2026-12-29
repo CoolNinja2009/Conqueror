@@ -65,6 +65,7 @@ void win_direct(bool on);
 
 void ui_item_menu(int64_t id);      /* the menu of an item of the queue, at the mouse */
 void ui_queue_menu(void);
+void ui_want_details(void);         /* open the song details as soon as the queue is there */
 
 void ui_init(void);
 void ui_frame(void);

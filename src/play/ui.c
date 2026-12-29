@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "art.h"
+#include "details.h"
 #include "kit.h"
 #include "opts.h"
 #include "panel.h"
@@ -114,6 +115,9 @@ static void open_menu(Menu m) {
 }
 void ui_item_menu(int64_t id) { U.menu_item = id; open_menu(MENU_ITEM); }
 void ui_queue_menu(void) { open_menu(MENU_QUEUE); }
+
+static bool want_details;
+void ui_want_details(void) { want_details = true; }
 
 static void context_menu(void) {
     if (kit_menu_row(BARE_ID("cx_pause"), P.pause ? "Play" : "Pause", "Space", false)) { mpv_cmd("cycle", "pause", NULL); U.menu = MENU_NONE; }
@@ -599,7 +603,7 @@ bool ui_wants_key(PlatPlayKey vk) {
 }
 
 bool ui_over_controls(void) { return U.over_ui || U.menu != MENU_NONE || opts_open(); }
-bool ui_typing(void) { return opts_typing() || kit_typing(); }
+bool ui_typing(void) { return opts_typing() || kit_typing() || details_is_open(); }
 
 void ui_init(void) { side_init(); }
 
@@ -680,6 +684,8 @@ static void follow_contrast(void) {
 void ui_frame(void) {
     follow_contrast();
     kit_frame();
+    if (want_details && Q.l.n) { want_details = false; details_open(Q.l.v, Q.l.n); }
+    details_frame();
     open_chosen();
     BareVec2 size = bare_window_size(), m = bare_mouse();
     bool inside = plat_playwin_mouse_inside();
@@ -694,7 +700,7 @@ void ui_frame(void) {
     }
     double idle_for = now() - P.last_input;
     bool show = (inside && idle_for < HIDE_AFTER) || P.pause || P.eof || P.idle || U.menu != MENU_NONE || U.dragging ||
-                U.panel_hover || U.volume_drag || opts_open() || side_hovered() || (U.kbd && U.focus);
+                U.panel_hover || U.volume_drag || opts_open() || side_hovered() || details_is_open() || (U.kbd && U.focus);
     if (inside && !show) P.hide_cursor = true;
     else P.hide_cursor = false;
     if (show && !P.pause && !P.eof && U.menu == MENU_NONE) bare_wake_in((float)(HIDE_AFTER - idle_for + 0.05));
@@ -725,6 +731,7 @@ void ui_frame(void) {
             if (side_hovered()) U.over_ui = true;
             kit_message(size);
             menu_panel(size);
+            details_sheet(size);
             bare_stack(.position = BARE_ABSOLUTE, .x = 0, .y = 0, .width = size.x, .height = size.y, .passthrough = true) {
                 opts_panel(size);
             }

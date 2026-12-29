@@ -1,0 +1,19 @@
+# open: Untagged
+click button "Queue"
+click button "Queue options"
+click menu-item "Get song details…"
+expect text "New details for 3 songs."
+shot "details.png"
+expect list-item "Mira Vale - Afterglow (Live).mp3" value "Not found."
+click button "Change 3 songs"
+expect list-item "Mira Vale - Slow Neon.mp3" value "Changed."
+shot "details_done.png"
+click #dt_close
+expect list-item "Slow Neon, Mira Vale"
+shot "details_queue.png"
+# the way back, also later
+click button "Queue options"
+click menu-item "Get song details…"
+expect text "No new details to write."
+click button "Undo last change"
+expect text "Restored the old tags of 3 songs."

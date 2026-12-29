@@ -515,6 +515,8 @@ static void arg_put(wchar_t *cmd, size_t cap, const wchar_t *a) {
 
 PlayerResult player_play(const wchar_t *path, int64_t start_ms, PlayerKind kind) { return player_play_from(path, path, start_ms, kind); }
 
+static bool details_next;   /* for the next start (player_play_list) */
+
 PlayerResult player_play_from(const wchar_t *path, const wchar_t *from, int64_t start_ms, PlayerKind kind) {
     wchar_t exe[WATCH_PATH], vlc_dir[WATCH_PATH];
     if (kind == PLAYER_PREFERRED) {
@@ -554,6 +556,7 @@ PlayerResult player_play_from(const wchar_t *path, const wchar_t *from, int64_t 
         const wchar_t *name = wcsrchr(exe, PLAT_SEP);
         if (watch_private() && name && !_wcsicmp(name + 1, L"ConquerorPlayer" PLAT_EXE))
             arg_put(cmd, cap, L"--conqueror-private");   /* no queue and no history on the disk */
+        if (details_next && name && !_wcsicmp(name + 1, L"ConquerorPlayer" PLAT_EXE)) arg_put(cmd, cap, L"--conqueror-details");
     }
     if (start_ms > 0) {
         swprintf(a, countof(a), L"--start=%lld.%03lld", (long long)(start_ms / 1000), (long long)(start_ms % 1000));
@@ -576,6 +579,33 @@ PlayerResult player_play_from(const wchar_t *path, const wchar_t *from, int64_t 
         free(pl);
     }
     return PLAYER_STARTED;
+}
+
+PlayerResult player_play_list(const wchar_t *const *paths, int n, int index, bool details) {
+    if (n <= 0) return PLAYER_FAILED;
+    if (index < 0 || index >= n) index = 0;
+    wchar_t dir[WATCH_PATH], file[WATCH_PATH + 32];
+    size_t cap = (size_t)n * WATCH_PATH * 3 + 256, len = 0;
+    db_state_dir(dir, WATCH_PATH);
+    char *text = n > 1 && !watch_private() && dir[0] && path_join(file, WATCH_PATH + 32, dir, L"library-play.m3u8") ? malloc(cap) : NULL;
+    bool ok = text != NULL;
+    if (ok) {
+        len = (size_t)snprintf(text, cap, "#EXTM3U\n#CONQUEROR: index=%d pos=0 mode=1 repeat=0 shuffle=0\n", index);
+        for (int i = 0; i < n; i++) {
+            int k = plat_utf16_to_utf8(paths[i], -1, text + len, WATCH_PATH * 3);
+            if (k <= 0) continue;
+            len += strlen(text + len);
+            text[len++] = '\n';
+        }
+        PlatFile *f = plat_file_open(file, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS);
+        ok = f && plat_file_write_all(f, text, len);
+        if (f) plat_file_close(f);
+    }
+    free(text);
+    details_next = details;
+    PlayerResult r = player_play_from(paths[index], ok ? file : paths[index], 0, PLAYER_PREFERRED);
+    details_next = false;
+    return r;
 }
 
 int player_running(void) {

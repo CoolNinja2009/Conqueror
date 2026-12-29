@@ -19,10 +19,12 @@ endif()
 add_dependencies(conq_play check_plat)
 target_sources(ConquerorPlayer PRIVATE
     src/play/art.c
+    src/play/details.c
     src/play/kit.c
     src/play/panel.c
     src/play/queue.c
     src/play/store.c
+    src/play/tagjob.c
     src/play/tagread.c
 )
 target_link_libraries(ConquerorPlayer PRIVATE conq_play)

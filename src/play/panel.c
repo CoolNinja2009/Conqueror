@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "art.h"
+#include "details.h"
 #include "kit.h"
 #include "queue.h"
 #include "store.h"
@@ -71,6 +72,7 @@ bool side_item_menu(int64_t id) {
         }
         if (!strstr(it->path, "://")) {
             kit_separator();
+            if (it->kind == PLIST_SONG && kit_menu_row(BARE_ID("im_details"), "Get song details\xE2\x80\xA6", "", false)) { details_open(it, 1); return true; }
             if (kit_menu_row(BARE_ID("im_folder"), "Show in folder", "", false)) {
                 wchar_t w[4096];
                 if (plat_utf8_to_utf16(it->path, -1, w, 4096)) plat_playwin_show_in_folder(w);
@@ -94,6 +96,7 @@ bool side_queue_menu(void) {
         done = true;
     }
     if (queue_has_last() && kit_menu_row(BARE_ID("qm_last"), "Go back to the last queue", "", false)) { queue_open_last(); done = true; }
+    if (queue_music() && Q.l.n && kit_menu_row(BARE_ID("qm_details"), "Get song details\xE2\x80\xA6", "", false)) { details_open(Q.l.v, Q.l.n); done = true; }
     kit_separator();
     kit_heading("SORT BY");
     static const char *const sorts[] = { "Album and track", "Title", "Artist", "File name" };
