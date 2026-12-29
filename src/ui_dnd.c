@@ -144,6 +144,13 @@ static const Zone *zone_at(float x, float y) {
     return NULL;
 }
 
+/* The folder row behind a pin zone. */
+static const Zone *row_behind(const Zone *pin, float x, float y) {
+    for (const Zone *z = pin - 1; z >= zones[zw ^ 1]; z--)
+        if (!z->pin && !z->rest && z->dir[0] && x >= z->r.x && y >= z->r.y && x < z->r.x + z->r.w && y < z->r.y + z->r.h) return z;
+    return NULL;
+}
+
 /* ---- the drag under way --------------------------------------------------------------------------------------- */
 
 static struct {
@@ -167,6 +174,7 @@ static struct {
     bool from_arc;              /* entries of an archive tab are dragged (copy only) ... */
     ArcDrag *arc;               /* ... and extracted when they are dropped, as they were when the drag started */
     bool right;                 /* dragged with the right button: the drop asks what to do */
+    bool of_place;              /* a folder of the sidebar (ui_dnd_start_folder) */
     int other;                  /* from another program, with no file paths: OTHER_* */
     wchar_t *text;              /* OTHER_TEXT and OTHER_URL: the text */
 } D;
@@ -217,6 +225,37 @@ bool ui_dnd_over(BareId id) { return D.active && D.hot == id; }
 bool ui_dnd_pointer(BareVec2 *at) {
     if (!D.active || D.to_ole) return false;
     if (at) *at = D.at;
+    return true;
+}
+bool ui_dnd_of_place(void) { return D.active && D.of_place; }
+
+/* After a rest opened something, the drag must move before the next rest counts: the parts of the address bar move when a
+ * folder opens, so a pointer that stays there can be on a different folder. */
+static struct { bool on; BareVec2 at; } rest_held;
+
+bool ui_dnd_held(void) {
+    BareVec2 m;
+    if (!rest_held.on) return false;
+    if (ui_dnd_pointer(&m)) {
+        float dx = m.x - rest_held.at.x, dy = m.y - rest_held.at.y;
+        if (dx * dx + dy * dy < 20.0f * 20.0f) return true;
+    }
+    rest_held.on = false;
+    return false;
+}
+
+bool ui_dnd_rested(BareId id, bool on, double least) {
+    static BareId rest_id;
+    static double rest_t0;
+    if (on || !ui_dnd_over(id) || ui_dnd_held()) {
+        if (rest_id == id) rest_id = 0;
+        return false;
+    }
+    double now = bare_time();
+    if (rest_id != id) { rest_id = id; rest_t0 = now; }
+    if (now - rest_t0 < least) { bare_wake_in((float)(least - (now - rest_t0)) + 0.02f); return false; }
+    rest_id = 0;
+    rest_held.on = ui_dnd_pointer(&rest_held.at);
     return true;
 }
 int ui_dnd_pin_hot(void) { return D.active && D.hot_pin && D.effect != PLAT_DROP_NONE ? D.hot_pin - 1 : -1; }
@@ -451,6 +490,10 @@ static BareVec2 pointer_at(int x, int y) {
 static void retarget(BareVec2 at, bool ctrl, bool shift, bool alt) {
     D.at = at;
     const Zone *z = zone_at(at.x, at.y);
+    if (z && z->pin && (D.other || pin_effect() == PLAT_DROP_NONE)) {   /* files can't be pinned: they have the whole row of the folder */
+        const Zone *row = row_behind(z, at.x, at.y);
+        if (row) z = row;
+    }
     BareId was = D.hot;
     uint32_t was_e = D.effect;
     if (z) {
@@ -796,7 +839,11 @@ static void drag_path(const wchar_t *path, uint32_t allowed) {
     ui_dnd_log("start path %ls", path);
 }
 
-void ui_dnd_start_folder(const wchar_t *path) { drag_path(path, PLAT_DROP_LINK); }
+void ui_dnd_start_folder(const wchar_t *path) {
+    if (D.active) return;
+    drag_path(path, PLAT_DROP_LINK);
+    D.of_place = D.internal;
+}
 void ui_dnd_start_path(const wchar_t *path, bool right) {
     if (D.active) return;
     drag_path(path, PLAT_DROP_COPY | PLAT_DROP_MOVE | PLAT_DROP_LINK);

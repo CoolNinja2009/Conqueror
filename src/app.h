@@ -657,6 +657,11 @@ void ui_dnd_unclip(void);                   /* ... until this */
 void ui_dnd_rest_zone(BareId id, BareRect r);   /* takes no files, but ui_dnd_over tells that a drag is on it (a Home tab) */
 bool ui_dnd_hot(BareId id);                 /* a drag is over this zone and would drop there */
 bool ui_dnd_over(BareId id);                /* a drag is over this zone, also when it would not drop there */
+#define DND_REST_TAB 0.6      /* a drag rests this long (seconds) on a tab or a part of the address bar: it opens */
+#define DND_REST_FOLDER 1.0   /* and this long on a folder or a drive, which also takes a drop */
+bool ui_dnd_rested(BareId id, bool on, double least);   /* each frame: true one time, when a drag rested on this zone (on: it is open now) */
+bool ui_dnd_held(void);                     /* a rest opened something, and the drag did not move away from there yet */
+bool ui_dnd_of_place(void);                 /* the drag is a folder of the sidebar, which goes to a new place there */
 bool ui_dnd_pointer(BareVec2 *at);          /* files are dragged over the window: where the pointer is (logical pixels) */
 void ui_dnd_pin_zone(BareId id, BareRect r, int at);   /* the Pinned section: a drop pins folders before pin at */
 int  ui_dnd_pin_hot(void);                  /* where a drop would pin now, or -1 */

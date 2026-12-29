@@ -302,6 +302,14 @@ static bool item(const Item *it, int index, bool selected) {
             ui_cmd_new_tab(it->view, !s.middle_clicked);
             clicked = false;
         }
+        /* A drag that rests on a folder, a drive, Home or This PC opens it, so the drag can go on to a folder in it. A
+         * folder that the user moves to a new place in the sidebar opens nothing. */
+        bool place = folder || (it->enabled && !it->hide && !it->bin && (it->kind == LOC_HOME || it->kind == LOC_THISPC));
+        if (place && !folder) ui_dnd_rest_zone(it->id, s.rect);
+        if (place && ui_dnd_rested(it->id, selected || ui_dnd_of_place(), DND_REST_FOLDER)) {
+            ui_dnd_log("a rest opens the place %ls", folder ? it->path : it->kind == LOC_HOME ? L"Home" : L"This PC");
+            clicked = true;
+        }
         if (it->hide && (s.right_clicked || ns.menu)) ui_ctx_side_row((SidePart)(it->hide - 1), it->view);
         else if (it->view && it->enabled && (s.right_clicked || ns.menu)) ui_ctx_view(it->view);
         if (((s.right_clicked && !chev_hit) || ns.menu) && it->kind == LOC_DIR && it->path && (it->enabled || shell_is_drive(it->path))) {
@@ -531,7 +539,7 @@ void ui_sidebar(void) {
 
     bool picking = picker_active();         /* a file dialog has no tools */
     bool recent = side_on(SIDE_RECENT);
-    if (recent) recent_update();
+    if (recent && !ui_dnd_pointer(NULL)) recent_update();   /* no row moves below a drag: a drop would go to a different folder */
 
     Item items[SIDE_MAX];   /* Home, 8 recent folders, 32 pins, This PC, 26 drives, 12 tools, Recycle Bin */
     int n = 0, from[SIDE_GROUPS] = { 0 }, to[SIDE_GROUPS] = { 0 };

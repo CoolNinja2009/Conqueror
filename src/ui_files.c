@@ -1896,6 +1896,9 @@ static void drive_card(Tab *t, const Drive *d, int i, float w) {
         if (bare_this().double_clicked || (L.liquid && bare_this().clicked) || ns.activate) {
             if (d->ready) tab_go(t, LOC_DIR, d->root, NULL);
             else app_toast("%s isn't ready", d->label);
+        } else if (d->ready && ui_dnd_rested(id, false, DND_REST_FOLDER)) {
+            ui_dnd_log("a rest opens the place %ls", d->root);
+            tab_go(t, LOC_DIR, d->root, NULL);
         }
         BareImage img = icons_for_drive(d->root, (int)d->type, 48);
         if (img) bare_box(.width = 48, .height = 48, .image = img);
@@ -1927,19 +1930,22 @@ static void drive_card(Tab *t, const Drive *d, int i, float w) {
 
 static void place_card(Tab *t, const Place *p, int i, float w) {
     BareId id = PIDI("place_card", (uint32_t)i);
-    bool ring = ui_nav_page_ring(id);
+    bool ring = ui_nav_page_ring(id), hot = ui_dnd_hot(id);
     char spoken_path[PLAT_PATH_MAX * 3];
     u8_from_w(spoken_path, sizeof spoken_path, p->path, -1);
     bare_row(.id = id, .width = w, .height = 64, .pad = { 0, 14, 0, 12 }, .gap = 12,
              .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = p->name, .value = spoken_path, .focused = ring },
              .align = BARE_CENTER, .radius = L.liquid ? 18.0f : 6.0f,
              .glass = L.liquid && !L.glassy ? L.glass_knob : (BareGlass){ 0 },
-             .color = L.glassy || L.sheet ? L.card : L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR,
-             .border = ring ? 2.0f : 1.0f, .border_color = ring ? L.accent : L.sheet ? L.card_border : L.liquid ? L.hairline : BARE_CLEAR,
+             .color = hot ? L.accent_soft : L.glassy || L.sheet ? L.card : L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR,
+             .border = ring || hot ? 2.0f : 1.0f, .border_color = ring || hot ? L.accent : L.sheet ? L.card_border : L.liquid ? L.hairline : BARE_CLEAR,
              .hover = { .color = L.hover, .offset = { 0, L.liquid ? -2.0f : 0 } },
              .press = { .scale = L.liquid ? 0.98f : 0 }, .animate = L.ui) {
         NavState ns = ui_nav_page(id, bare_this().rect);
-        if (bare_this().double_clicked || (L.liquid && bare_this().clicked) || ns.activate) tab_go(t, LOC_DIR, p->path, NULL);
+        ui_dnd_zone(id, bare_this().rect, p->path);
+        bool rested = ui_dnd_rested(id, false, DND_REST_FOLDER);
+        if (rested) ui_dnd_log("a rest opens the place %ls", p->path);
+        if (bare_this().double_clicked || (L.liquid && bare_this().clicked) || ns.activate || rested) tab_go(t, LOC_DIR, p->path, NULL);
         if (bare_this().right_clicked || ns.menu) ui_ctx_path(p->path, true);
         BareImage img = icons_for_folder(p->path, 40);
         if (img) bare_box(.width = 40, .height = 40, .image = img);

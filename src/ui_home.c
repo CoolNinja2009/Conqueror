@@ -172,13 +172,14 @@ static void storage_card(const Drive *d, int dn, float w) {
 static void quick_tile(Tab *t, const Place *p, int i, float w) {
     BareColor hue = ui_place_hue(p->glyph);
     BareId id = BARE_IDI("quick", (uint32_t)i);
-    bool ring = ui_nav_page_ring(id);
+    bool ring = ui_nav_page_ring(id), hot = ui_dnd_hot(id);
     char spoken_path[PLAT_PATH_MAX * 3];
     u8_from_w(spoken_path, sizeof spoken_path, p->path, -1);
     bare_column(.id = id, .width = w, .height = 104, .pad = { 14, 14, 12, 14 }, .gap = 4,
                 .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = p->name, .value = spoken_path, .index = i + 1,
                           .count = app.place_count, .focused = ring },
-                .radius = L.r_card, .color = L.card, .border = ring ? 2.0f : 1.0f, .border_color = ring ? L.accent : L.card_border,
+                .radius = L.r_card, .color = hot ? L.accent_soft : L.card, .border = ring || hot ? 2.0f : 1.0f,
+                .border_color = ring || hot ? L.accent : L.card_border,
                 .hover = { .color = alpha(hue, L.dark ? 26 : 34), .border_color = alpha(hue, 120), .offset = { 0, -1.5f } },
                 .press = { .scale = 0.985f }, .animate = L.ui) {
         BareState s = bare_this();
@@ -187,6 +188,12 @@ static void quick_tile(Tab *t, const Place *p, int i, float w) {
         if (s.middle_clicked) app_new_tab(LOC_DIR, p->path, false);
         else if ((s.clicked || ns.activate) && bare_key_down(BARE_KEY_CTRL)) app_new_tab(LOC_DIR, p->path, true);
         else if (s.clicked || ns.activate) tab_go(t, LOC_DIR, p->path, NULL);
+        /* files can be dropped on the folder, and a drag that rests there opens it */
+        ui_dnd_zone(id, s.rect, p->path);
+        if (ui_dnd_rested(id, false, DND_REST_FOLDER)) {
+            ui_dnd_log("a rest opens the place %ls", p->path);
+            tab_go(t, LOC_DIR, p->path, NULL);
+        }
         if (s.right_clicked || ns.menu) ui_ctx_path(p->path, true);
         /* the folder's own colour: a short bar on the top edge, and the tile takes it on hover */
         if (!L.sheet) bare_box(.position = BARE_ABSOLUTE, .x = 14, .y = 0, .width = s.hovered ? 40.0f : 22.0f, .height = 3,
@@ -219,10 +226,10 @@ static void drive_meter(Tab *t, const Drive *d, int i) {
         fmt_size(fb, sizeof fb, d->total);
         snprintf(spoken, sizeof spoken, "%s free of %s, %d%% used", fa, fb, (int)(u * 100 + 0.5f));
     } else if (d->ready) spoken[0] = 0;
-    bool go_drive = false;
+    bool go_drive = false, hot = d->ready && ui_dnd_hot(id);
     bare_column(.id = id, .width = BARE_GROW, .pad = { 10, 14, 12, 12 }, .gap = 9,
                 .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = d->label, .value = spoken, .focused = ring },
-                .radius = L.r_control, .border = ring ? 2.0f : 0, .border_color = L.accent,
+                .radius = L.r_control, .color = hot ? L.accent_soft : BARE_CLEAR, .border = ring || hot ? 2.0f : 0, .border_color = L.accent,
                 .hover = { .color = L.hover }, .press = { .scale = 0.99f }, .animate = L.fast) {
         BareState s = bare_this();
         NavState ns = ui_nav_page(id, s.rect);
@@ -285,6 +292,13 @@ static void drive_meter(Tab *t, const Drive *d, int i) {
             if (s.middle_clicked) app_new_tab(LOC_DIR, d->root, false);
             else if (bare_key_down(BARE_KEY_CTRL)) app_new_tab(LOC_DIR, d->root, true);
             else tab_go(t, LOC_DIR, d->root, NULL);
+        }
+        if (d->ready) {
+            ui_dnd_zone(id, s.rect, d->root);
+            if (ui_dnd_rested(id, false, DND_REST_FOLDER)) {
+                ui_dnd_log("a rest opens the place %ls", d->root);
+                tab_go(t, LOC_DIR, d->root, NULL);
+            }
         }
     }
 }

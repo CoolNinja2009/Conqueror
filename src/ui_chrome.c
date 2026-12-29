@@ -100,40 +100,10 @@ static void tab_glyph(const Tab *t, float size, BareColor c) {
     else ui_icon(IC_FOLDER, size - 2, c);
 }
 
-/* After a rest opened something, the drag must move before the next rest counts: the parts of the address bar move when a
- * folder opens, so a pointer that stays there can be on a different folder. */
-static struct { bool on; BareVec2 at; } rest_held;
-
-static bool drag_held(void) {
-    BareVec2 m;
-    if (!rest_held.on) return false;
-    if (ui_dnd_pointer(&m)) {
-        float dx = m.x - rest_held.at.x, dy = m.y - rest_held.at.y;
-        if (dx * dx + dy * dy < 20.0f * 20.0f) return true;
-    }
-    rest_held.on = false;
-    return false;
-}
-
-/* A drag that rests 0.6 s on a tab opens it, as in a browser. This is for all tabs: from Home or This PC, for example,
- * the drag goes on to a folder or a drive. on: the tab is open now. */
-static bool drag_rested(BareId id, bool on) {
-    static BareId rest_id;
-    static double rest_t0;
-    const double least = 0.6;
-    if (on || !ui_dnd_over(id) || drag_held()) {
-        if (rest_id == id) rest_id = 0;
-        return false;
-    }
-    double now = bare_time();
-    if (rest_id != id) { rest_id = id; rest_t0 = now; }
-    if (now - rest_t0 < least) { bare_wake_in((float)(least - (now - rest_t0)) + 0.02f); return false; }
-    rest_id = 0;
-    rest_held.on = ui_dnd_pointer(&rest_held.at);
-    return true;
-}
+/* A drag that rests on a tab opens it, as in a browser. This is for all tabs: from Home or This PC, for example, the drag
+ * goes on to a folder or a drive. on: the tab is open now. */
 static bool drag_rests(BareId id, bool on) {
-    if (!drag_rested(id, on)) return false;
+    if (!ui_dnd_rested(id, on, DND_REST_TAB)) return false;
     ui_dnd_log("a rest opens the tab %08x", (unsigned)id);
     return true;
 }
@@ -309,10 +279,10 @@ static const wchar_t *crumb_open;   /* the open folder: a drop goes there while 
 /* dir is the folder that the segment opens (NULL: no drop, but a drag that rests there opens it). */
 static bool crumb(BareId id, const char *label, bool last, const wchar_t *dir) {
     bool clicked = false;
-    bool here = last && !trail, held = drag_held();
+    bool here = last && !trail, held = ui_dnd_held();
     bool hot = held ? here && ui_dnd_hot(id) : here ? dir && ui_dnd_hot(id) : ui_dnd_over(id);
     crumb_middle = false;
-    crumb_rest = drag_rested(id, here);
+    crumb_rest = ui_dnd_rested(id, here, DND_REST_TAB);
     bare_row(.id = id, .height = trail || L.compact ? 22.0f : L.liquid ? 28.0f : 26.0f, .pad = { 0, trail ? 6.0f : 7.0f, 0, trail ? 6.0f : 7.0f },
              .a11y = { .role = BARE_ROLE_BUTTON, .help = last ? "Edit the address" : "Go to this folder" },
              .align = BARE_CENTER, .radius = L.liquid ? 14.0f : 4.0f, .hover = { .color = L.hover },
