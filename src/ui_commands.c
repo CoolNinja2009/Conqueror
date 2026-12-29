@@ -64,6 +64,9 @@ static const char *const level_choices[] = { "surface", "mid", "deep", "extreme"
 static const char *const encoding_choices[] = { "utf-8", "utf-8-bom", "utf-16le", "utf-16be", "ansi", NULL };
 static const char *const eol_choices[] = { "crlf", "lf", "cr", NULL };
 static const char *const zoom_choices[] = { "in", "out", "fit", NULL };
+static const char *const clips_choices[] = { "all", "none", NULL }, *const move_choices[] = { "left", "right", NULL };
+static const char *const flip_choices[] = { "horizontal", "vertical", NULL }, *const switch_choices[] = { "on", "off", NULL };
+static const char *const transition_choices[] = { "none", "fade", "black", NULL }, *const marker_choices[] = { "next", "previous", NULL };
 static const char *const rotate_choices[] = { "0", "90", "180", "270", NULL };
 static const char *const stop_choices[] = { "all", NULL };
 static const char *const ui_choices[] = { "show", "hide", NULL };
@@ -424,8 +427,8 @@ static const CmdDef table[] = {
     { UC_EDIT_ZOOM, "edit", "zoom", "Zoom the timeline", "Shows more or less time in the timeline.", "", IC_SEARCH, 0,
       { { "zoom", CMD_ARG_CHOICE, false, false, zoom_choices } }, 1 },
     { UC_EDIT_FILTERS, "edit", "filters", "Filters", "Shows or hides the filters.", "F", IC_VIEW, 0, { { 0 } }, 0 },
-    { UC_EDIT_CROP, "edit", "crop", "Crop", "Crops the picture to a rectangle. Without numbers, removes the crop.", "",
-      IC_VIEW, 0, { { "width", CMD_ARG_NUMBER, true, false, NULL }, { "height", CMD_ARG_NUMBER, true, false, NULL },
+    { UC_EDIT_CROP, "edit", "crop", "Crop", "Crops the picture to a shape (16:9) or a rectangle. Alone, it removes the crop.", "",
+      IC_VIEW, 0, { { "width", CMD_ARG_TEXT, true, false, NULL }, { "height", CMD_ARG_NUMBER, true, false, NULL },
                     { "left", CMD_ARG_NUMBER, true, false, NULL }, { "top", CMD_ARG_NUMBER, true, false, NULL } }, 4 },
     { UC_EDIT_ROTATE, "edit", "rotate", "Rotate", "Turns the picture clockwise.", "", IC_REFRESH, 0,
       { { "degrees", CMD_ARG_CHOICE, true, false, rotate_choices } }, 1 },
@@ -446,6 +449,35 @@ static const CmdDef table[] = {
     { UC_EDIT_STOP, "edit", "stop", "Stop export",
       "Stops the running export and removes its temporary files. With \"all\", queued exports stop too.", "",
       IC_CLOSE, 0, { { "all", CMD_ARG_CHOICE, true, false, stop_choices } }, 1 },
+    { UC_EDIT_SAVE, "edit", "save", "Save project", "Saves the edit as a project, so you can go on later.", "Ctrl+S", 0xE74E, 0, { { 0 } }, 0 },
+    { UC_EDIT_SAVE_AS, "edit", "saveas", "Save project as", "Saves the edit as a new project file.", "Ctrl+Shift+S", 0xE74E, 0, { { 0 } }, 0 },
+    { UC_EDIT_RESTORE, "edit", "restore", "Restore the last edit", "Opens the edit that was not saved when Conqueror closed.", "",
+      IC_HISTORY, 0, { { 0 } }, 0 },
+    { UC_EDIT_SELECT, "edit", "select", "Select clips", "Selects all clips, or none.", "Ctrl+A", IC_CHECK, 0,
+      { { "clips", CMD_ARG_CHOICE, true, false, clips_choices } }, 1 },
+    { UC_EDIT_MOVE, "edit", "move", "Move clips", "Moves the selected clips one place to the left or to the right.", "Ctrl+Shift+Right",
+      IC_FORWARD, 0, { { "side", CMD_ARG_CHOICE, false, false, move_choices } }, 1 },
+    { UC_EDIT_STEP, "edit", "step", "Step frames", "Moves the playhead by exact frames. A negative number goes back.", ". ,", IC_FORWARD, 0,
+      { { "frames", CMD_ARG_NUMBER, true, false, NULL } }, 1 },
+    { UC_EDIT_FLIP, "edit", "flip", "Flip", "Changes left and right, or top and bottom.", "", IC_REFRESH, 0,
+      { { "way", CMD_ARG_CHOICE, true, false, flip_choices } }, 1 },
+    { UC_EDIT_MUTE, "edit", "mute", "Mute clips", "Removes the sound of the selected clips, or puts it back.", "", 0xE74F, 0,
+      { { "switch", CMD_ARG_CHOICE, true, false, switch_choices } }, 1 },
+    { UC_EDIT_REVERSE, "edit", "reverse", "Play backwards", "Plays the selected clips from the end to the start.", "", IC_BACK, 0,
+      { { "switch", CMD_ARG_CHOICE, true, false, switch_choices } }, 1 },
+    { UC_EDIT_STEADY, "edit", "steady", "Less shake", "Removes the shake of the camera from the selected clips.", "", IC_VIDEO, 0,
+      { { "switch", CMD_ARG_CHOICE, true, false, switch_choices } }, 1 },
+    { UC_EDIT_LOUD, "edit", "loudness", "Same loudness", "Measures the sound and makes the clips equally loud.", "", IC_MUSIC, 0, { { 0 } }, 0 },
+    { UC_EDIT_TRANS, "edit", "transition", "Transition", "Sets the change between two clips, and its seconds.", "", IC_LINK, 0,
+      { { "kind", CMD_ARG_CHOICE, false, false, transition_choices }, { "seconds", CMD_ARG_NUMBER, true, false, NULL } }, 2 },
+    { UC_EDIT_MUSIC, "edit", "music", "Add music", "Puts music below the video.", "", IC_MUSIC, 0, { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_EDIT_PICTURE, "edit", "picture", "Add picture", "Puts a picture, such as a logo, on top of the video.", "", IC_PICTURES, 0,
+      { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
+    { UC_EDIT_TITLE, "edit", "title", "Add title", "Puts text on the video at the playhead.", "T", 0xE8D2, 0,
+      { { "text", CMD_ARG_TEXT, true, true, NULL } }, 1 },
+    { UC_EDIT_MARKER, "edit", "marker", "Marker", "Adds or removes a marker at the playhead, or goes to the next one.", "M", IC_PIN, 0,
+      { { "go", CMD_ARG_CHOICE, true, false, marker_choices } }, 1 },
+    { UC_EDIT_FRAME, "edit", "frame", "Save frame as picture", "Saves the picture at the playhead as a PNG file.", "", 0xE722, CHG, { { 0 } }, 0 },
 
     /* remote locations (ui_remote.c) */
     { UC_CONNECT, "connect", NULL, "Connect to a server",
@@ -2553,8 +2585,14 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_EDIT_DELETE: case UC_EDIT_UNDO: case UC_EDIT_REDO: case UC_EDIT_PLAY: case UC_EDIT_KEYFRAMES:
     case UC_EDIT_ZOOM: case UC_EDIT_FILTERS: case UC_EDIT_CROP: case UC_EDIT_ROTATE: case UC_EDIT_SPEED:
     case UC_EDIT_COLOR: case UC_EDIT_GAIN: case UC_EDIT_FADE: case UC_EDIT_RESET: case UC_EDIT_EXPORT: case UC_EDIT_CLOSE:
-    case UC_EDIT_STOP:
+    case UC_EDIT_STOP: case UC_EDIT_SAVE: case UC_EDIT_SAVE_AS: case UC_EDIT_RESTORE: case UC_EDIT_SELECT: case UC_EDIT_MOVE:
+    case UC_EDIT_STEP: case UC_EDIT_FLIP: case UC_EDIT_MUTE: case UC_EDIT_REVERSE: case UC_EDIT_STEADY: case UC_EDIT_LOUD:
+    case UC_EDIT_TRANS: case UC_EDIT_TITLE: case UC_EDIT_MARKER: case UC_EDIT_FRAME:
         ok = ui_vedit_run(id, t, argv, argc, NULL, 0);
+        break;
+    case UC_EDIT_MUSIC: case UC_EDIT_PICTURE:   /* without a file, they ask for one */
+        if ((paths && n) || argc) items_get(&it, t, paths, n, argv, argc, 0);
+        ok = ui_vedit_run(id, t, argv, argc, it.list, it.n);
         break;
 
     /* ---- workspaces, plugins and portable mode ---- */

@@ -25,7 +25,8 @@ target_link_libraries(conq_vedit PUBLIC splorer_core)
 
 # The UI of the editor (section 2.9): the workspace, the preview and the export queue (docs/plans/m13-export.md,
 # section 2.7), in the Conqueror program.
-target_sources(Conqueror PRIVATE src/ui_vedit.c src/ui_vedit_preview.c src/ui_vedit_export.c)
+target_sources(Conqueror PRIVATE src/ui_vedit.c src/ui_vedit_timeline.c src/ui_vedit_panel.c
+    src/ui_vedit_sheets.c src/ui_vedit_project.c src/ui_vedit_media.c src/ui_vedit_preview.c src/ui_vedit_export.c)
 target_link_libraries(Conqueror PRIVATE conq_vedit)
 
 add_executable(test_vedit tests/test_vedit.c)
