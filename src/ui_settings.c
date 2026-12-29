@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "app.h"
+#include "plat/plat_window.h"
 #include "picker.h"
 #include "icons.h"
 #include "sizes.h"
@@ -255,6 +256,16 @@ static void appearance(void) {
                                   : "Full: panels, menus and indicators move, whatever " W_OS_OWN " setting is.",
                         motions, 3, app.motion);
         if (mo >= 0) { app.motion = mo; app.reduced_motion = app_reduced_motion(); look_update(); }
+        if (plat_window_two_gpus()) {
+            static const char *const cards[] = { "Power saving", "High performance" };
+            static int card = -1;       /* a file has the choice: not a read in each frame */
+            if (card < 0) card = app_fast_gpu();
+            divider();
+            int gpu = choice("set_gpu", "Graphics card",
+                             "Power saving draws on the integrated card. High performance can make Liquid smoother, but uses more power. Changes the next time you start Conqueror.",
+                             cards, 2, card);
+            if (gpu >= 0) card = app_fast_gpu_set(gpu == 1) ? gpu : app_fast_gpu();
+        }
         divider();
         static const char *const icons[] = { "Graphite", "Amber", "Teal" };
         int ic = choice("set_app_icon", "App icon",

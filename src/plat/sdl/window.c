@@ -173,3 +173,5 @@ int plat_shell_dialog_wait(PlatProc *child, PlatFile *pipe, char **data) {
     for (int i = 0; i < 200 && !plat_proc_exit_code(child, &code); i++) plat_wait(child, 50);
     return failed ? 2 : (int)code;
 }
+
+bool plat_window_two_gpus(void) { return false; }     /* no choice in Settings yet */

@@ -23,6 +23,9 @@ bool plat_window_front(void);
 bool plat_window_fullscreen(void);
 bool plat_window_fullscreen_on(void);     /* only tells */
 
+/* True when the PC has more than one graphics card (an integrated and a dedicated one). The first call asks the system. */
+bool plat_window_two_gpus(void);
+
 /* Makes the main window an owned window of owner (a window of another process) and centres it on it. With owner 0 the
  * window goes to the middle of the monitor of the pointer. The window can still be hidden. */
 void plat_window_own(int64_t owner);
