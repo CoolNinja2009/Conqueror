@@ -73,6 +73,12 @@ The download folder of the state: `CONQUEROR_DL_DIR`, else `<CONQUEROR_STATE_DIR
 
 The process writes `downloads.json` to `downloads.json.tmp` and renames it.
 
+Each window has its own `ConquerorRemote`, but only one process runs the downloads (`remote/src/dl/share.rs`). This owner
+holds a lock on the file `lock` and writes the name of its pipe to the file `owner`. The other processes send their
+download requests through that pipe. When the owner ends, a process that watches the downloads becomes the owner and
+continues them. Only the window of the owner gets the flag "finished now", so the rules run one time. `DL_SET` starts the
+yt-dlp downloads again only when the download limit or the ffmpeg folder is different.
+
 ## 5. Pipe messages
 
 The frames are those of `docs/notes/remote-protocol.md`. An older process answers with `E_PROTOCOL`.

@@ -3,9 +3,12 @@
 //!
 //! The list in `downloads.json` is the source of truth. aria2 has no session file: when aria2 starts, each download
 //! that is not finished goes to aria2 again with its old GID, and aria2 continues from its `.aria2` control file.
+//!
+//! Each window has a process of its own, but only one process has the list and runs the downloads (share.rs).
 
 pub mod aria2;
 pub mod scan;
+pub mod share;
 pub mod tools;
 pub mod ytdlp;
 
@@ -18,7 +21,7 @@ use serde_json::{json, Value};
 use tokio::io::AsyncBufReadExt;
 use tokio::sync::{broadcast, mpsc};
 
-use crate::proto::{self, DlEvent, Reply};
+use crate::proto::{self, DlEvent, Reply, Request};
 use aria2::{n, s, Aria2};
 
 // States (DL_EVENT state).
@@ -416,6 +419,22 @@ impl Dl {
 
     // ---- requests ----------------------------------------------------------------------------------------------
 
+    /// Runs a download request and sends its replies. `own`: it comes from the window of this process.
+    async fn request(self: &Arc<Self>, id: u32, req: Request, own: bool, out: &mpsc::Sender<Vec<u8>>) {
+        let reply = match req {
+            Request::DlAdd { url, folder, send_to, flags, start_at, limit, referrer } => {
+                self.add(url, folder, send_to, flags, start_at, limit, referrer).await
+            }
+            Request::DlWatch => return self.watch(id, own, out).await,
+            Request::DlCtrl { id: n, op, value } => self.ctrl(n, op, value).await,
+            Request::DlDetail { id: n, what } => self.detail(n, what).await,
+            Request::DlSet { down, up, active, ffmpeg } => self.set(down, up, active, ffmpeg).await,
+            Request::DlChoose { id: n, urls } => self.choose(n, urls).await,
+            _ => err(proto::E_PROTOCOL, "The message is not valid."),
+        };
+        let _ = out.send(proto::write_reply(id, &reply)).await;
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub async fn add(
         self: &Arc<Self>,
@@ -494,7 +513,9 @@ impl Dl {
         Reply::NetStarted { id: id.0 }
     }
 
-    pub async fn watch(self: &Arc<Self>, id: u32, out: &mpsc::Sender<Vec<u8>>) {
+    /// Sends the list, then each change. Only the window of this process (`own`) learns that a download finished now: it
+    /// runs the rules and sends the file to a computer, and that must occur one time.
+    pub async fn watch(self: &Arc<Self>, id: u32, own: bool, out: &mpsc::Sender<Vec<u8>>) {
         self.ensure();
         let mut rx = self.events.subscribe();
         let all = self.snapshot();
@@ -505,7 +526,10 @@ impl Dl {
         }
         loop {
             match rx.recv().await {
-                Ok(e) => {
+                Ok(mut e) => {
+                    if !own {
+                        e.flags &= !FL_JUST_FINISHED;
+                    }
                     if out.send(proto::write_reply(id, &Reply::DlEvent(e))).await.is_err() {
                         return;
                     }
@@ -535,15 +559,18 @@ impl Dl {
 
     pub async fn set(self: &Arc<Self>, down: u64, up: u64, active: u32, ffmpeg: String) -> Reply {
         self.ensure();
-        {
+        // yt-dlp reads these at its start. Each window sends the settings, so equal values must not stop a download.
+        let restart = {
             let mut st = self.st.lock().unwrap();
+            let restart = st.down_limit != down || st.ffmpeg != ffmpeg;
             st.down_limit = down;
             st.up_limit = up;
             st.active = active.clamp(1, 20);
             st.ffmpeg = ffmpeg;
             st.dirty = true;
             st.saved_at = None;
-        }
+            restart
+        };
         let a = self.aria.lock().await;
         if let Some(a) = a.as_ref() {
             let opts = json!({
@@ -554,7 +581,9 @@ impl Dl {
             let _ = a.call("aria2.changeGlobalOption", vec![opts]).await;
         }
         drop(a);
-        self.restart_videos(None).await;
+        if restart {
+            self.restart_videos(None).await;
+        }
         self.publish();
         Reply::Ok
     }

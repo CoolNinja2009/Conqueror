@@ -33,7 +33,7 @@ pub struct Server {
     out: mpsc::Sender<Vec<u8>>,
     test_root: Option<PathBuf>,
     net: Arc<crate::net::Net>,
-    dl: Arc<crate::dl::Dl>,
+    dl: crate::dl::share::Shared,
     netboot: crate::netboot::Slot,
 }
 
@@ -280,17 +280,15 @@ impl Server {
             Request::NetStream { device, path } => self.net.stream(device, path).await,
             Request::NetAddAddress { address } => self.net.add_address(address).await,
             Request::NetLocalSend { on } => self.net.localsend(on).await,
-            Request::DlAdd { url, folder, send_to, flags, start_at, limit, referrer } => {
-                self.dl.add(url, folder, send_to, flags, start_at, limit, referrer).await
-            }
-            Request::DlWatch => {
-                self.dl.watch(id, &out).await;
+            req @ (Request::DlAdd { .. }
+            | Request::DlWatch
+            | Request::DlCtrl { .. }
+            | Request::DlDetail { .. }
+            | Request::DlSet { .. }
+            | Request::DlChoose { .. }) => {
+                self.dl.request(id, req, &out).await;
                 return;
             }
-            Request::DlCtrl { id: n, op, value } => self.dl.ctrl(n, op, value).await,
-            Request::DlDetail { id: n, what } => self.dl.detail(n, what).await,
-            Request::DlSet { down, up, active, ffmpeg } => self.dl.set(down, up, active, ffmpeg).await,
-            Request::DlChoose { id: n, urls } => self.dl.choose(n, urls).await,
             Request::Hello { .. } | Request::Ping | Request::Cancel { .. } => Reply::Ok,
         };
         send(&out, id, reply).await;
@@ -304,7 +302,7 @@ fn staging_name() -> String {
 }
 
 /// Reads one frame body; None at the end of the pipe or for a frame with a bad length.
-async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> Option<Vec<u8>> {
+pub(crate) async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> Option<Vec<u8>> {
     let mut len = [0u8; 4];
     r.read_exact(&mut len).await.ok()?;
     let n = u32::from_le_bytes(len) as usize;
@@ -355,7 +353,7 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Send + 'static>(stream: S, test_r
         out: out.clone(),
         test_root,
         net: Arc::new(crate::net::Net::new(crate::net::default_dir())),
-        dl: crate::dl::Dl::new(crate::dl::default_dir()),
+        dl: crate::dl::share::Shared::new(crate::dl::default_dir()),
         netboot: Default::default(),
     });
 

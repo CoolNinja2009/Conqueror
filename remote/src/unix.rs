@@ -43,6 +43,40 @@ pub fn create_pipe(name: &str) -> io::Result<PipeServer> {
     Ok(s)
 }
 
+/// Connects to a socket of this user.
+pub async fn connect_pipe(name: &str) -> io::Result<UnixStream> {
+    UnixStream::connect(name).await
+}
+
+/// A socket that accepts more than one client (dl/share.rs).
+pub struct Listener(PipeServer);
+
+/// Makes a socket with a name of its own in the runtime folder of the user, or in `dir` when there is none. `leaf` is a
+/// part that no other process uses.
+pub fn listen(leaf: &str, dir: &std::path::Path) -> io::Result<Listener> {
+    let run = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).filter(|p| p.is_absolute() && p.is_dir());
+    let dir = run.map(|r| r.join("conqueror")).unwrap_or_else(|| dir.to_owned());
+    private_dir(&dir)?;
+    Ok(Listener(create_pipe(&dir.join(leaf).to_string_lossy())?))
+}
+
+impl Listener {
+    pub fn name(&self) -> &str {
+        &self.0.path
+    }
+    pub async fn accept(&mut self) -> io::Result<UnixStream> {
+        let s = self.0.accept().await?;
+        pipe_client_pid(&s)?; // only this user
+        Ok(s)
+    }
+}
+
+/// True for a name that listen() makes.
+pub fn good_listener(name: &str, leaf: &str) -> bool {
+    let p = std::path::Path::new(name);
+    p.is_absolute() && p.file_name().is_some_and(|f| f.to_string_lossy().starts_with(leaf))
+}
+
 /// The process at the other end, when it belongs to this user.
 pub fn pipe_client_pid(s: &UnixStream) -> io::Result<u32> {
     let c = s.peer_cred()?;

@@ -14,6 +14,11 @@ path = "src/lib.rs"
 name = "ConquerorRemote"
 path = "src/main.rs"
 
+# Its own main: the test program is also the yt-dlp of the test.
+[[test]]
+name = "downloads"
+harness = false
+
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "macros", "time", "fs", "process"] }
 async-trait = "0.1"

@@ -9,7 +9,7 @@ use std::io;
 use std::os::windows::io::AsRawHandle;
 use std::ptr::{null, null_mut};
 
-use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions};
 use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, ERROR_NOT_FOUND, HANDLE, HLOCAL};
 use windows_sys::Win32::NetworkManagement::WNet::{
     WNetAddConnection2W, WNetCancelConnection2W, NETRESOURCEW, RESOURCETYPE_DISK,
@@ -73,6 +73,11 @@ fn user_sid() -> io::Result<String> {
 /// Makes the one instance of the pipe `name`. Only this Windows user can open it, no other machine can, and the
 /// call fails when the name exists already (another process squats on it).
 pub fn create_pipe(name: &str) -> io::Result<NamedPipeServer> {
+    pipe_instance(name, true, 1)
+}
+
+/// One instance of the pipe `name`, with the permissions of create_pipe. `first`: the call fails when the name exists.
+fn pipe_instance(name: &str, first: bool, max: usize) -> io::Result<NamedPipeServer> {
     let sddl = wide(&format!("D:P(A;;GA;;;{})", user_sid()?));
     let mut sd: PSECURITY_DESCRIPTOR = null_mut();
     // SAFETY: sddl is NUL-terminated; sd gets a descriptor that LocalFree frees below, after the pipe exists (the
@@ -87,15 +92,53 @@ pub fn create_pipe(name: &str) -> io::Result<NamedPipeServer> {
             bInheritHandle: 0,
         };
         let pipe = ServerOptions::new()
-            .first_pipe_instance(true)
+            .first_pipe_instance(first)
             .reject_remote_clients(true)
-            .max_instances(1)
+            .max_instances(max)
             .in_buffer_size(1 << 16)
             .out_buffer_size(1 << 16)
             .create_with_security_attributes_raw(name, &mut sa as *mut SECURITY_ATTRIBUTES as *mut c_void);
         LocalFree(sd as HLOCAL);
         pipe
     }
+}
+
+/// Connects to a pipe of this computer.
+pub async fn connect_pipe(name: &str) -> io::Result<NamedPipeClient> {
+    ClientOptions::new().open(name)
+}
+
+/// A pipe that accepts more than one client (dl/share.rs).
+pub struct Listener {
+    name: String,
+    next: NamedPipeServer,
+}
+
+/// Makes a pipe with a name of its own. `leaf` is a part that no other process uses.
+pub fn listen(leaf: &str, _dir: &std::path::Path) -> io::Result<Listener> {
+    let name = format!(r"\\.\pipe\{leaf}");
+    let next = pipe_instance(&name, true, 64)?;
+    Ok(Listener { name, next })
+}
+
+impl Listener {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub async fn accept(&mut self) -> io::Result<NamedPipeServer> {
+        if let Err(e) = self.next.connect().await {
+            let _ = self.next.disconnect(); // a client that left at once; the instance waits for the next one
+            return Err(e);
+        }
+        // The next client finds an instance at once.
+        let new = pipe_instance(&self.name, false, 64)?;
+        Ok(std::mem::replace(&mut self.next, new))
+    }
+}
+
+/// True for a name that listen() makes: a pipe of this computer.
+pub fn good_listener(name: &str, leaf: &str) -> bool {
+    name.strip_prefix(r"\\.\pipe\").is_some_and(|l| l.starts_with(leaf) && !l.contains('\\'))
 }
 
 /// The process id of the client on the other end of the pipe.
