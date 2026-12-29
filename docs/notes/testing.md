@@ -89,6 +89,22 @@ All commands of a script are in `../Bare/docs/TESTING.md`. These points are spec
 - `CONQUEROR_APPEARANCE=normal`, `nexus` or `theme-ink` selects the look. `--gpu` also draws the shaders.
 - `bare time <Conqueror.exe>` measures the start.
 
+### The pages of Clean
+
+The pages Windows, Apps and Startup show made-up lists in a hidden test, and with `CONQUEROR_PC_SAMPLE=1` in a build with developer tools.
+Then no button changes the PC. `tests/bare/clean_pages.test` goes through them. `test_winclean` has a false Windows, and `test_pcapps` has a private registry hive.
+
+These parts run only on a real system. Test them by hand in a virtual PC with a snapshot, never on a PC with data that you need:
+
+1. Install an update of Windows that leaves `C:\Windows.old`.
+2. Open `:clean windows` and select "Check". Approve the question of Windows.
+3. Compare the three sizes with "Storage" in the Settings of Windows.
+4. Delete each item. Make sure that the page shows the progress and the space that it got back.
+5. Select "No" at the question of Windows. The page must stay as it was.
+6. Close Conqueror while an item is in work. The tool of Windows must finish its work.
+7. In `:clean apps`, uninstall one app with an MSI package and one with an NSIS uninstaller. The question "Find what it left" must come after each one.
+8. In `:clean startup`, turn off an app. Task Manager must show it as disabled. Turn it on again.
+
 ## Fixtures
 
 - `tools\make_fixture.ps1` makes a folder of 100,000 files with mixed names, and empty and nested folders, for
