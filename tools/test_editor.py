@@ -95,8 +95,8 @@ def case(f):
 
 # In the editor, Ctrl+L selects a line: the address bar needs the tab of the folder first.
 LINE = 'click tab "files"\nkey shortcut+l\n'
-AGAIN = 'key shortcut+l\ntype ":coder {0}"\nkey enter\nexpect tab "{0}"\n'      # the first command of a second run
-OPEN = LINE + 'type ":coder {0}"\nkey enter\nexpect tab "{0}"\n'
+AGAIN = 'key shortcut+l\ntype ":coder {0}"\nkey enter\nexpect tab "{0}"\nexpect #coder_enc\n'      # the first command of a second run
+OPEN = LINE + 'type ":coder {0}"\nkey enter\nexpect tab "{0}"\nexpect #coder_enc\n'
 
 
 # ---- crash recovery ----
