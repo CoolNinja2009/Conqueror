@@ -30,7 +30,7 @@ enum {
     K_NET_SHARES = 57, K_NET_SHARE_SET = 58, K_NET_SHARE_ALLOW = 59, K_NET_GUEST_CODE = 60, K_NET_GUEST_JOIN = 61,
     K_NET_SYNC_SET = 62, K_NET_PROGRESS_PUT = 63, K_NET_COMMAND = 64, K_NET_NOTICE = 68, K_NET_STREAM = 65, K_NET_ADD_ADDRESS = 66,
     K_NET_LOCALSEND = 67,
-    K_DL_ADD = 70, K_DL_WATCH = 71, K_DL_CTRL = 72, K_DL_DETAIL = 73, K_DL_SET = 74, K_DL_CHOOSE = 75,
+    K_DL_ADD = 70, K_DL_WATCH = 71, K_DL_CTRL = 72, K_DL_DETAIL = 73, K_DL_SET = 74, K_DL_CHOOSE = 75, K_DL_OPTIONS = 76,
     R_HELLO_OK = 101, R_OK = 102, R_ERROR = 103, R_OPENED = 104, R_ENTRIES = 105, R_DATA = 106, R_STAT_OK = 107,
     R_AUTH_NEEDED = 108, R_HOST_KEY = 109, R_WRITTEN = 110, R_NET_STATE = 120, R_NET_RECOVERY_CODE = 121,
     R_NET_EVENT = 122, R_NET_STARTED = 123, R_NET_TEXT = 124, R_NET_SHARE_LIST = 125, R_DL_EVENT = 130
@@ -1235,7 +1235,7 @@ bool remote_dl_pending(void) {
 }
 
 int remote_dl_add(const char *url, const char *folder, const char *send_to, uint32_t flags, uint64_t start_at,
-                  uint64_t limit, const char *referrer, uint32_t *id, RemoteError *err) {
+                  uint64_t limit, const char *referrer, const char *options, uint32_t *id, RemoteError *err) {
     *id = 0;
     Buf b = { 0 };
     begin(&b, K_DL_ADD, 0);
@@ -1246,6 +1246,7 @@ int remote_dl_add(const char *url, const char *folder, const char *send_to, uint
     put_u64(&b, start_at);
     put_u64(&b, limit);
     put_str(&b, referrer ? referrer : "");
+    put_str(&b, options ? options : "");
     Call c;
     int rc = call_begin(&c, &b);
     free(b.p);
@@ -1349,13 +1350,22 @@ int remote_dl_detail(uint32_t id, int what, char **text, RemoteError *err) {
     return rc;
 }
 
-int remote_dl_set(uint64_t down, uint64_t up, uint32_t active, const char *ffmpeg, RemoteError *err) {
+int remote_dl_set(uint64_t down, uint64_t up, uint32_t active, const char *ffmpeg, const char *options, RemoteError *err) {
     Buf b = { 0 };
     begin(&b, K_DL_SET, 0);
     put_u64(&b, down);
     put_u64(&b, up);
     put_u32(&b, active);
     put_str(&b, ffmpeg ? ffmpeg : "");
+    put_str(&b, options ? options : "");
+    return net_call(&b, NULL, NULL, 0, err);
+}
+
+int remote_dl_options(uint32_t id, const char *options, RemoteError *err) {
+    Buf b = { 0 };
+    begin(&b, K_DL_OPTIONS, 0);
+    put_u32(&b, id);
+    put_str(&b, options);
     return net_call(&b, NULL, NULL, 0, err);
 }
 

@@ -42,3 +42,6 @@ bool plat_launch_install_command(PlatTool tool, PlatChar *out, int cap) {
     }
     return px_fail(PLAT_ERR_FILE_NOT_FOUND);
 }
+
+/* The package managers above install the newest version that the system has, also when an older one is there. */
+bool plat_launch_update_command(PlatTool tool, PlatChar *out, int cap) { return plat_launch_install_command(tool, out, cap); }

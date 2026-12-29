@@ -106,8 +106,11 @@ PlatProc *plat_launch_helper(const PlatProcSpec *spec, bool *create_failed) {
     return p;
 }
 
-bool plat_launch_install_command(PlatTool tool, PlatChar *out, int cap) {
+static bool winget(const wchar_t *verb, PlatTool tool, PlatChar *out, int cap) {
     static const wchar_t *const id[] = { L"shinchiro.mpv", L"VideoLAN.VLC", L"aria2.aria2", L"yt-dlp.yt-dlp" };
-    int n = _snwprintf(out, (size_t)cap, L"winget.exe install --exact --id %ls --source winget", id[tool]);
+    int n = _snwprintf(out, (size_t)cap, L"winget.exe %ls --exact --id %ls --source winget", verb, id[tool]);
     return n > 0 && n < cap;
 }
+
+bool plat_launch_install_command(PlatTool tool, PlatChar *out, int cap) { return winget(L"install", tool, out, cap); }
+bool plat_launch_update_command(PlatTool tool, PlatChar *out, int cap) { return winget(L"upgrade", tool, out, cap); }

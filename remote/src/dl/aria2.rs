@@ -96,6 +96,8 @@ impl Aria2 {
                 "--always-resume=false",
                 "--follow-torrent=true",
                 "--follow-metalink=true",
+                // No copy of a .torrent file in the folder of the user: Conqueror gives the file again after a restart.
+                "--rpc-save-upload-metadata=false",
                 "--bt-save-metadata=true",
                 "--bt-load-saved-metadata=true",
                 "--auto-save-interval=10",

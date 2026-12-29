@@ -873,7 +873,8 @@ void ui_dnd_frame(void) {
     if (swallow > 0) swallow--;
     if (P.waiting) {
         P.waiting = false;
-        if (P.text) text_drop(P.text, P.url, P.dir);
+        if (ui_download_drop(P.text, P.paths, P.paths && !P.link && !P.bin && !P.pin ? P.count : 0, P.dir)) { }
+        else if (P.text) text_drop(P.text, P.url, P.dir);
         else if (P.pin) pin_drop(P.paths, P.count, P.pin - 1);
         else if (P.bin) ui_ops_delete_paths((const wchar_t *const *)P.paths, P.count, false);
         else if (P.link) link_drop(P.paths, P.count, P.dir);

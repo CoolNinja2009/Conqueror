@@ -1,0 +1,37 @@
+# The download sheets: options, the check of the start time, a download for a later day, more than one selected, the settings.
+key ctrl+k
+type "Show downloads"
+key enter
+click #dl_add
+type "http://127.0.0.1:9/later.bin http://127.0.0.1:9/second.bin" in #dl_add_url
+click button "Videos"
+click checkbox "Keep only the sound"
+expect button "Files"
+click button "Files"
+type "x.bin" in #dl_add_name
+click button "Torrents"
+expect checkbox "Let me select the files first" checked
+type "25:00" in #dl_add_start
+click #dl_add_ok
+expect text "Enter the start time as HH:MM, for example 23:30, or with a date: 2027-01-31 23:30."
+click #dl_add_start
+key ctrl+a
+type "2090-01-31 23:30"
+click #dl_add_ok
+expect list-item "x.bin"
+expect list-item "second.bin"
+click #dl_list
+key ctrl+a
+key delete
+expect text "Remove 2 downloads from the list? The ones that are not complete stop."
+click #dl_rm_ok
+expect list-item "second.bin" gone
+click #dl_limits
+click #dl_lim_slow
+click #dl_lim_ok
+expect text "Enter the speed for the slow hours."
+type "500" in #dl_lim_rate
+click #dl_lim_ok
+expect #dl_limits_sheet gone
+click #dl_limits
+expect #dl_lim_rate value "500"

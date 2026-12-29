@@ -1066,6 +1066,7 @@ void ui_download_workspace(void);               /* in place of the folder (ui_ma
 bool ui_download_sheet_open(void);
 void ui_download_sheet(void);                   /* with the overlays */
 void ui_download_add_sheet(const char *url);    /* the add sheet, with a link or NULL */
+bool ui_download_drop(const wchar_t *text, wchar_t *const *paths, int count, const wchar_t *dir);   /* links or .torrent files dropped on the list; true: taken */
 void ui_download_choose(uint32_t id);           /* the sheet that selects the links of a page */
 /* The UC_DOWNLOAD commands (ui_commands.c). */
 bool ui_download_run(int id, Tab *t, const char *const *argv, int argc);

@@ -496,6 +496,8 @@ static const CmdDef table[] = {
     { UC_DL_FOLDER, NULL, NULL, "Open destination folder", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
     { UC_DL_TOGGLE, NULL, NULL, "Pause, resume, retry or choose links", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
     { UC_DL_NOW, NULL, NULL, "Start now", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_STOP_SEED, NULL, NULL, "Stop seeding", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
+    { UC_DL_FILES, NULL, NULL, "Select files\xE2\x80\xA6", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
     { UC_DL_OPTIONS, NULL, NULL, "Schedule and speed limit", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE, { { 0 } }, 0 },
     { UC_DL_AGAIN, NULL, NULL, "Download again\xE2\x80\xA6", "", "", IC_DOWNLOAD, CMD_NO_LINE | CMD_NO_PALETTE,
       { { 0 } }, 0 },
@@ -512,7 +514,8 @@ static const CmdDef table[] = {
     { UC_DL_RETRY_ALL, "download", "retry", "Retry all failed downloads", "Tries all failed downloads again.", "", IC_REFRESH, 0, { { 0 } }, 0 },
     { UC_DL_PASTE, "download", "paste", "Paste download links", "Shows the links on the clipboard so you can check them before they download.", "", IC_LINK, 0, { { 0 } }, 0 },
     { UC_DL_CLEAR, "download", "clear", "Clear finished and failed downloads", "Removes finished and failed downloads from the Downloads list.", "", IC_DOWNLOAD, 0, { { 0 } }, 0 },
-    { UC_DL_LIMITS, "download", "limits", "Queue and speed limits", "Opens the queue and speed limits of Downloads.", "", IC_DOWNLOAD, 0, { { 0 } }, 0 },
+    { UC_DL_UPDATE, "download", "update", "Update yt-dlp", "Gets the newest yt-dlp. Video sites change often, and an old yt-dlp stops working with them.", "", IC_DOWNLOAD, 0, { { 0 } }, 0 },
+    { UC_DL_LIMITS, "download", "limits", "Download settings", "Opens the queue, speed limits, slow hours, proxy and seeding settings of Downloads.", "", IC_DOWNLOAD, 0, { { 0 } }, 0 },
     { UC_DOWNLOAD_UI, "download", "ui", "Show downloads", "Shows the Downloads tab, or hides it with \"hide\".", "",
       IC_DOWNLOAD, 0, { { "show", CMD_ARG_CHOICE, true, false, ui_choices } }, 1 },
     { UC_DOWNLOAD_PAUSE, "download", "pause", "Pause all downloads", "Pauses all downloads.", "", IC_DOWNLOAD,
@@ -1623,7 +1626,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_DL_OPEN: case UC_DL_LOCATE: case UC_DL_FOLDER: case UC_DL_TOGGLE: case UC_DL_NOW:
     case UC_DL_OPTIONS: case UC_DL_AGAIN: case UC_DL_LINK: case UC_DL_PATH: case UC_DL_DIR:
     case UC_DL_NAME: case UC_DL_ERROR: case UC_DL_TOP: case UC_DL_UP: case UC_DL_DOWN:
-    case UC_DL_RETRY_ALL: case UC_DL_PASTE:
+    case UC_DL_RETRY_ALL: case UC_DL_PASTE: case UC_DL_STOP_SEED: case UC_DL_FILES: case UC_DL_UPDATE:
     case UC_DL_BOTTOM: case UC_DL_REMOVE: case UC_DL_CLEAR: case UC_DL_LIMITS:
     case UC_DOWNLOAD: case UC_DOWNLOAD_UI: case UC_DOWNLOAD_PAUSE: case UC_DOWNLOAD_RESUME: case UC_DOWNLOAD_LIMIT:
         ok = ui_download_run(id, t, argv, argc);

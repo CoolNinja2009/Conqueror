@@ -266,14 +266,17 @@ enum {
     REMOTE_DLF_AUDIO = 1,               /* yt-dlp keeps the sound only */
     REMOTE_DLF_PAUSED = 2,              /* remote_dl_add: add it paused */
     REMOTE_DLF_JUST_FINISHED = 256,     /* this event ends the download: run the rules and the send */
-    REMOTE_DLF_NO_MARK = 512            /* the disk did not take Mark-of-the-Web */
+    REMOTE_DLF_NO_MARK = 512,           /* the disk did not take Mark-of-the-Web */
+    REMOTE_DLF_PICK = 1024              /* a torrent that waits until the user selects its files */
 };
 /* The flags of the event with id 0: the tools that the process found. */
 enum { REMOTE_DLT_ARIA2 = 1, REMOTE_DLT_YTDLP = 2, REMOTE_DLT_FFMPEG = 4 };
 enum {
     REMOTE_DLO_PAUSE = 1, REMOTE_DLO_RESUME = 2, REMOTE_DLO_REMOVE = 3, REMOTE_DLO_TOP = 4, REMOTE_DLO_UP = 5,
     REMOTE_DLO_DOWN = 6, REMOTE_DLO_BOTTOM = 7, REMOTE_DLO_LIMIT = 8, REMOTE_DLO_RETRY = 9, REMOTE_DLO_START_NOW = 10,
-    REMOTE_DLO_CLEAR = 11, REMOTE_DLO_SCHEDULE = 12
+    REMOTE_DLO_CLEAR = 11, REMOTE_DLO_SCHEDULE = 12,
+    REMOTE_DLO_REMOVE_FILES = 13,       /* remove a download that is not complete, and delete its partial files */
+    REMOTE_DLO_STOP_SEEDING = 14
 };
 enum { REMOTE_DLD_FILES = 1, REMOTE_DLD_PEERS = 2, REMOTE_DLD_TRACKERS = 3, REMOTE_DLD_LINKS = 4, REMOTE_DLD_LOG = 5 };
 
@@ -299,9 +302,10 @@ typedef struct RemoteDlEvent {
  * process). Conqueror starts the downloads at the start when it is true. */
 bool remote_dl_pending(void);
 /* A new download. folder: an existing folder (UTF-8). send_to: a device or "". start_at: Unix ms or 0. limit:
- * bytes/s or 0. referrer: the page of the link or "". *id gets the download id. */
+ * bytes/s or 0. referrer: the page of the link or "". options: as in
+ * remote_dl_options, or NULL. *id gets the download id. */
 int remote_dl_add(const char *url, const char *folder, const char *send_to, uint32_t flags, uint64_t start_at,
-                  uint64_t limit, const char *referrer, uint32_t *id, RemoteError *err);
+                  uint64_t limit, const char *referrer, const char *options, uint32_t *id, RemoteError *err);
 /* Calls fn for each event until fn returns false or the process ends. Blocks: run it on a thread of its own. The
  * first events are the state of all downloads and each download. */
 typedef bool (*RemoteDlEventFn)(const RemoteDlEvent *e, void *user);
@@ -311,7 +315,9 @@ int remote_dl_ctrl(uint32_t id, int op, uint64_t value, RemoteError *err);
 /* Lines with fields separated by tabs (REMOTE_DLD_*). *text: free it. */
 int remote_dl_detail(uint32_t id, int what, char **text, RemoteError *err);
 /* The limits of all downloads (bytes/s, 0 none), the number of active downloads, and the folder of ffmpeg. */
-int remote_dl_set(uint64_t down, uint64_t up, uint32_t active, const char *ffmpeg, RemoteError *err);
+int remote_dl_set(uint64_t down, uint64_t up, uint32_t active, const char *ffmpeg, const char *options, RemoteError *err);
+/* New options of a download: lines key=value (dlopts.h, remote/src/dl/opts.rs). An empty value removes one. */
+int remote_dl_options(uint32_t id, const char *options, RemoteError *err);
 /* Downloads the links of a page that the user selected (only links that the page scan found). */
 int remote_dl_choose(uint32_t id, const char *const *urls, int count, RemoteError *err);
 

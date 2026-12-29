@@ -450,7 +450,15 @@ impl Dl {
         let (events, _) = broadcast::channel(512);
         Arc::new(Dl {
             dir,
-            st: Mutex::new(St { active: 3, next_id: 1, ..Default::default() }),
+            // The tools now, so that the window does not say for a moment that aria2 is missing.
+            st: Mutex::new(St {
+                active: 3,
+                next_id: 1,
+                aria2_path: tools::find("aria2c", "CONQUEROR_ARIA2"),
+                ytdlp_path: tools::find("yt-dlp", "CONQUEROR_YTDLP"),
+                tools_at: Some(Instant::now()),
+                ..Default::default()
+            }),
             aria: tokio::sync::Mutex::new(None),
             events,
             started: AtomicBool::new(false),
@@ -639,6 +647,9 @@ impl Dl {
                 Ok(u) => scan::name_of(&u),
                 Err(_) => Path::new(&url).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
             };
+            if let Some(name) = it.opts.get("name").filter(|_| !url.starts_with("magnet:") && !local_torrent(&url)) {
+                it.name = name.to_owned();   // the name of the user, also before the download starts
+            }
             if let Some(page) = url.strip_prefix("ytdlp:") {
                 it.kind = K_VIDEO;
                 it.url = page.to_owned();

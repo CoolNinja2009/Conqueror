@@ -18,6 +18,8 @@ bool plat_power_off(void);
  * system has no package manager that this function knows. */
 typedef enum PlatTool { PLAT_TOOL_MPV, PLAT_TOOL_VLC, PLAT_TOOL_ARIA2, PLAT_TOOL_YTDLP } PlatTool;
 bool plat_launch_install_command(PlatTool tool, PlatChar *out, int cap);
+/* The command that gets a newer version of an installed tool. */
+bool plat_launch_update_command(PlatTool tool, PlatChar *out, int cap);
 
 /* The program writes its output to a terminal, so it needs a terminal window. (Windows makes a console for such a
  * program itself, so the answer is false. Linux: no application of the desktop starts this program without one.) */
