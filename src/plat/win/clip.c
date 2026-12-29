@@ -160,7 +160,8 @@ static bool open_clipboard(void *owner) {
 }
 
 bool plat_clip_put_files(const PlatChar *const *paths, int count, bool cut, void *owner) {
-    DWORD preferred = cut ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
+    /* as File Explorer: without LINK, Windows makes "Paste shortcut" gray on the desktop and in Explorer */
+    DWORD preferred = cut ? DROPEFFECT_MOVE : DROPEFFECT_COPY | DROPEFFECT_LINK;
     IDataObject *obj = DATA(plat_clip_shell_data(paths, count));
     if (obj) {
         FORMATETC fmt = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };

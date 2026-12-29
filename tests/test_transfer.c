@@ -9,6 +9,7 @@
 #include "ops.h"
 #include "util.h"
 #include "clip.h"
+#include "plat/plat_clip.h"
 
 static bool fast_engine;   /* the tests run one time with each engine */
 
@@ -555,6 +556,50 @@ TEST(shell_file_data_object) {
     OleUninitialize();
 }
 
+/* What a copy and a cut tell other programs. File Explorer gives COPY and LINK for a copy: without LINK, "Paste
+ * shortcut" is gray in Windows. The clipboard is that of a new window station, so the user keeps their own. */
+typedef struct { HDESK desk; const wchar_t *file; uint32_t effect[2]; bool cut[2]; int files[2]; } ClipEffects;
+
+static DWORD WINAPI clip_effects_thread(void *arg) {
+    ClipEffects *c = arg;
+    if (!SetThreadDesktop(c->desk) || FAILED(OleInitialize(NULL))) return 0;
+    HWND w = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 10, 10, NULL, NULL, NULL, NULL);
+    for (int i = 0; i < 2; i++) {
+        wchar_t **list = NULL;
+        if (!clip_put_files(&c->file, 1, i == 1, w)) continue;
+        c->files[i] = plat_clip_get_files(&list, &c->effect[i], w);
+        clip_free_list(list, c->files[i]);
+        list = NULL;
+        int n = clip_get_files(&list, &c->cut[i], w);
+        clip_free_list(list, n);
+    }
+    DestroyWindow(w);
+    OleUninitialize();
+    return 0;
+}
+
+TEST(copied_files_can_paste_as_shortcuts) {
+    fx_file(L"app.exe", "x");
+    wchar_t file[MAX_PATH * 2];
+    fx_path(file, L"app.exe");
+    HWINSTA old = GetProcessWindowStation(), own = CreateWindowStationW(NULL, 0, WINSTA_ALL_ACCESS, NULL);
+    CHECK(own != NULL);
+    if (!own) return;
+    if (SetProcessWindowStation(own)) {
+        ClipEffects c = { .desk = CreateDesktopW(L"clip", NULL, NULL, 0, GENERIC_ALL, NULL), .file = file };
+        HANDLE t = c.desk ? CreateThread(NULL, 0, clip_effects_thread, &c, 0, NULL) : NULL;
+        CHECK(t != NULL);
+        if (t) { WaitForSingleObject(t, INFINITE); CloseHandle(t); }
+        SetProcessWindowStation(old);
+        if (c.desk) CloseDesktop(c.desk);
+        CHECK(c.files[0] == 1 && c.files[1] == 1);
+        CHECK(c.effect[0] == (PLAT_CLIP_EFFECT_COPY | PLAT_CLIP_EFFECT_LINK));
+        CHECK(c.effect[1] == PLAT_CLIP_EFFECT_MOVE);
+        CHECK(!c.cut[0] && c.cut[1]);   /* a paste in Conqueror still copies the first and moves the second */
+    }
+    CloseWindowStation(own);
+}
+
 TEST(clipboard_screenshot_encodes_a_png) {
     HRESULT ole = OleInitialize(NULL);
     CHECK(SUCCEEDED(ole));
@@ -751,6 +796,7 @@ static void all(bool fast) {
 #endif
 #ifdef _WIN32
     RUN(shell_file_data_object);
+    RUN(copied_files_can_paste_as_shortcuts);
 #endif
     RUN(clipboard_text_creates_utf8_and_keeps_existing_file);
 #ifdef _WIN32
