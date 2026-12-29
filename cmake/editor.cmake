@@ -212,7 +212,8 @@ add_custom_command(OUTPUT "${conq_gen}/ed_queries.c" "${conq_gen}/ed_queries.h"
 # No Bare, so the headless tests link it. The Windows code stays in src/plat/ (splorer_core links it).
 add_library(conq_editor STATIC "${conq_gen}/ed_queries.c"
     src/ed/edfile.c src/ed/edtext.c src/ed/eddiff.c src/ed/edmarks.c src/ed/edsearch.c src/ed/edsyntax.c src/ed/edhex.c
-    src/ed/edwatch.c src/ed/edbig.c src/ed/edrecover.c)
+    src/ed/edwatch.c src/ed/edbig.c src/ed/edrecover.c
+    src/ed/edwords.c)
 target_include_directories(conq_editor PUBLIC "${conq_gen}" "${PROJECT_SOURCE_DIR}/src/ed")
 target_compile_options(conq_editor PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(conq_editor PUBLIC splorer_core conq_treesitter pcre2-8-static)
@@ -220,7 +221,7 @@ target_link_libraries(conq_editor PUBLIC splorer_core conq_treesitter pcre2-8-st
 # The tests in the foreach list of CMakeLists.txt that also need conq_editor. They are made after this file is
 # read, so the link is deferred to the end of the folder. test_edfixture runs tools/make_text_fixture.ps1 from the
 # source folder (CONQ_SOURCE_DIR) and makes a 17 MB file, so it gets a longer time limit.
-set(conq_editor_tests edlibs edfile edsearch edsyntax eddiff edmarks edrecover edfixture edwatch edbig)
+set(conq_editor_tests edlibs edfile edsearch edsyntax eddiff edmarks edrecover edwords edfixture edwatch edbig)
 function(conq_editor_link_tests)
     foreach(t IN LISTS conq_editor_tests)
         if(TARGET test_${t})

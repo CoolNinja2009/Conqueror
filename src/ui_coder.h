@@ -66,4 +66,31 @@ void coder_recover_frame(void);                 /* writes copies, and gives back
 void coder_recover_restored(uint32_t uid, EdRecord *r);   /* the text of the record is in the document (r is owned) */
 void coder_recover_quit(bool discard);          /* before the documents go. discard: the user said "Don't save" */
 
+/* ---- the completion list (ui_coder_complete.c) ---- */
+void coder_complete_init(void);
+void coder_complete_quit(void);
+bool coder_complete_on(void);
+void coder_complete_set(bool on);
+void coder_complete_want(void);                 /* Ctrl+Space: opens the list at the next frame of the text area */
+bool coder_complete_shown(void);
+void coder_complete_close(void);
+bool coder_complete_key(int key, int mods);     /* BareEditor.key: true when the list took the key */
+void coder_complete_after(uint32_t uid);        /* after the text area of the document ran */
+void coder_complete_refresh(uint32_t uid);      /* the answer of the server is here */
+void coder_complete_draw(void);
+
+/* ---- the language servers (ui_coder_lsp.c) ---- */
+/* An entry of the server for the completion list. */
+typedef struct CoderCompletion {
+    const char *label, *filter, *detail, *insert;   /* insert NULL: the label */
+    int order;                      /* 0 to 40: the order of the server as a part of the score */
+} CoderCompletion;
+int  coder_lsp_complete_items(uint32_t uid, CoderCompletion *out, int i);   /* out NULL: the number of entries */
+void coder_lsp_complete_ask(uint32_t uid, BareTextPos at, int start);
+bool coder_lsp_complete_again(uint32_t uid);    /* the last answer was not complete: ask for each letter */
+void coder_lsp_complete_stop(void);
+bool coder_lsp_trigger(uint32_t uid, char c);   /* the server gives entries after this character */
+/* Puts entry i into the text, from start to the caret. False: the caller does it. */
+bool coder_lsp_complete_apply(uint32_t uid, int i, BareTextPos start, BareTextPos caret);
+
 #endif

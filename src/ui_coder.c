@@ -1677,11 +1677,13 @@ void ui_coder_init(void) {
     W.minimap = db_get_bool("coder.minimap", true);
     W.changes = db_get_bool("coder.changes", true);
     coder_recover_init();
+    coder_complete_init();
 }
 
 void ui_coder_quit(void) {
     ui_coder_find_quit();   /* the folder search and replace workers end first */
     coder_recover_quit(W.discard);
+    coder_complete_quit();
     edsyntax_scan_free(Y.scan);
     Y.scan = NULL;
     free(Y.all);
@@ -1892,6 +1894,7 @@ bool ui_coder_keys(void) {
     else if (c && !s && bare_key_pressed(BARE_KEY_G)) id = UC_CODER_GOTO;
     else if (c && s && bare_key_pressed(BARE_KEY_O)) id = UC_CODER_SYMBOL;
     else if (a && !c && bare_key_pressed(BARE_KEY_Z)) id = UC_CODER_WRAP;
+    else if (c && !s && !a && bare_key_pressed(BARE_KEY_SPACE)) id = UC_CODER_COMPLETE;
     else if (a && !c && bare_key_pressed(BARE_KEY_F5)) id = s ? UC_CODER_CHANGE_BACK : UC_CODER_CHANGE;
     if (id == UC_NONE) return false;
     ui_cmd(id, t);
@@ -2316,6 +2319,17 @@ bool ui_coder_run(int id, const char *const *argv, int argc) {
         }
         coder_saveas_open(d->uid, THEN_NONE);
         return true;
+    case UC_CODER_COMPLETE:
+        d = need_text();
+        if (!d) return false;
+        if (d != visible()) bring(d);
+        coder_focus_text();
+        coder_complete_want();
+        return true;
+    case UC_CODER_COMPLETE_AUTO:
+        coder_complete_set(!coder_complete_on());
+        app_toast(coder_complete_on() ? "Completions show while you type." : "Completions show only with Ctrl+Space.");
+        return true;
     case UC_CODER_SAVE_ALL:
         if (!ui_coder_unsaved()) { bare_announce("All documents are saved.", false); return true; }
         if (P.doc && P.owned && modified(P.doc) && W.count) preview_to_workspace(false);
@@ -2510,6 +2524,12 @@ static float preview_map(void) {
     return w < 40 ? 40 : w > 80 ? 80 : w;
 }
 
+/* Each key of the text area: the completion list first (ui_coder_complete.c). */
+static bool doc_key(void *user, int key, int mods) {
+    (void)user;
+    return coder_complete_key(key, mods);
+}
+
 static void draw_editor(EdDoc *d, bool preview) {
     int nmarks = 0;
     const BareLineMark *marks = line_marks(d, &nmarks);
@@ -2535,9 +2555,10 @@ static void draw_editor(EdDoc *d, bool preview) {
                 .spans = d->syn || d->compare ? line_spans : NULL, .spans_user = d, .spans_version = ver * 4 + look_key(),
                 .finder = &finder, .minimap = W.minimap, .minimap_width = preview ? preview_map() : 0,
                 .marks = marks, .mark_count = nmarks, .mark_lane = !d->compare, .overview = true,
-                .label = d->label, .caret = L.accent,
+                .label = d->label, .caret = L.accent, .key = doc_key, .key_user = d,
                 .selection = alpha_of(L.accent, L.dark ? 110 : 80));
     bare_set_theme(&saved);
+    coder_complete_after(d->uid);
 }
 
 static void size_text(char *out, int cap, uint64_t size) { fmt_size(out, cap, size); }
@@ -3376,6 +3397,7 @@ static void status_menu(bool top) {
 }
 
 void ui_coder_sheet(void) {
+    coder_complete_draw();
     /* the review and result sheets of the folder search, the symbol picker, then the save sheets on top */
     if (ui_coder_find_sheet_open()) ui_coder_find_sheet(!S.kind && !Y.open);
     if (Y.open) picker(!S.kind);

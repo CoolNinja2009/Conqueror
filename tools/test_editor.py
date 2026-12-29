@@ -196,6 +196,23 @@ def save_all(c):
     c.same('c.txt', '3')
 
 
+# ---- the completion list ----
+
+@case
+def complete_words(c):
+    """The list opens while the user types and with Ctrl+Space. Tab takes a row, Enter stays a new line, Escape closes."""
+    c.write('a.c', 'int counter_first;\nint counter_second;\nvoid helper_function(void) {}\n\n')
+    c.write('b.txt', 'only_in_b\n')
+    c.run(OPEN.format('b.txt') + OPEN.format('a.c') + 'key shortcut+end\n'
+          'type "co"\nexpect list "Completions"\nshot "list.png"\nkey tab\nexpect list "Completions" gone\ntype ";"\nkey enter\n'
+          'type "he"\nexpect list-item "helper_function"\nkey enter\nexpect list "Completions" gone\n'            # Enter: a new line
+          'type "co"\nexpect list "Completions"\nkey down\nkey enter\nkey enter\n'                     # the arrows: Enter takes the row
+          'type "// co"\nexpect list "Completions" absent\nkey enter\n'                                       # no list in a comment
+          'type "hf"\nkey shortcut+space\nexpect list-item "helper_function"\nkey escape\nexpect list "Completions" gone\ntype "x"\nkey enter\n'
+          'type "on"\nkey shortcut+space\nexpect list-item "only_in_b"\nkey enter\nkey shortcut+s\nexpect tab "a.c"\n')
+    c.same('a.c', 'int counter_first;\nint counter_second;\nvoid helper_function(void) {}\n\ncounter_first;\nhe\ncounter_second\n// co\nhfx\nonly_in_b')
+
+
 def main():
     args = sys.argv[1:]
     shots, keep = None, '--keep' in args
