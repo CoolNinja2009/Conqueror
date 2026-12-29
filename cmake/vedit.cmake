@@ -10,7 +10,10 @@ add_library(conq_vedit STATIC
     src/vedit/keys.c
     src/vedit/parse.c
     src/vedit/enc.c
+    src/vedit/graph.c
     src/vedit/plan.c
+    src/vedit/project.c
+    src/vedit/measure.c
     src/vedit/run.c
     src/vedit/probe.c
     src/vedit/export.c
@@ -35,6 +38,15 @@ target_compile_options(test_vedit_cut PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(test_vedit_cut PRIVATE conq_vedit)
 add_test(NAME vedit_cut COMMAND test_vedit_cut)
 set_tests_properties(vedit_cut PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# Real exports of each part of the editor, checked with ffprobe and the pixels of the output.
+add_executable(test_vedit_make tests/test_vedit_make.c)
+target_compile_options(test_vedit_make PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(test_vedit_make PRIVATE conq_vedit)
+foreach(part filters join overs music outputs reverse keep project)
+    add_test(NAME vedit_make_${part} COMMAND test_vedit_make ${part})
+    set_tests_properties(vedit_make_${part} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+endforeach()
 
 # The failure tests of the export (docs/plans/m13-export.md, step 3). vedit_fake_ffmpeg acts as ffmpeg for some
 # cases (section 2.8); the test finds it next to itself. The test returns 77 (skipped) when it finds no ffmpeg or

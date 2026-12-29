@@ -75,6 +75,7 @@ static void text_add(void *user, const char *b, int n) {
 bool vedit_probe_source(const wchar_t *ffprobe, const wchar_t *path, VeditSource *out, volatile long *stop,
                         char *err, int cap) {
     set_err(err, cap, "");
+    if (out) memset(out, 0, sizeof *out);
     if (!ffprobe || !ffprobe[0]) { set_err(err, cap, "ffmpeg wasn't found."); return false; }
     if (!path || !path[0] || wcslen(path) >= VEDIT_PATH) { set_err(err, cap, "Couldn't read this video."); return false; }
 
@@ -90,7 +91,8 @@ bool vedit_probe_source(const wchar_t *ffprobe, const wchar_t *path, VeditSource
         L"-v", L"error", L"-protocol_whitelist", L"file",
         L"-show_entries",
         L"format=format_name,start_time,duration:stream=index,codec_type,codec_name,duration,width,height,pix_fmt,"
-        L"r_frame_rate,time_base,sample_rate,channels:stream_side_data=rotation",
+        L"r_frame_rate,time_base,sample_rate,channels:stream_side_data=rotation:chapter=start_time,end_time:"
+        L"chapter_tags=title",
         L"-of", L"flat", api
     };
     Text t = { .limit = 1 << 20 };
@@ -110,8 +112,34 @@ bool vedit_probe_source(const wchar_t *ffprobe, const wchar_t *path, VeditSource
         out->keys = NULL;
         ok = true;
     }
+    if (!ok) { free(out->chapters); out->chapters = NULL; out->nchapters = 0; }
     free(t.p);
     return ok;
+}
+
+bool vedit_probe_asset(const wchar_t *ffprobe, const wchar_t *path, VeditAssetKind kind, VeditAsset *out, volatile long *stop,
+                       char *err, int cap) {
+    set_err(err, cap, "");
+    const char *bad = kind == VEDIT_ASSET_SOUND ? "Couldn't read the sound of this file." : "Couldn't read this picture.";
+    memset(out, 0, sizeof *out);
+    wchar_t api[VEDIT_PATH + 8];
+    PlatStat st;
+    if (!ffprobe || !ffprobe[0] || !path || wcslen(path) >= VEDIT_PATH) { set_err(err, cap, bad); return false; }
+    path_for_api(api, COUNT(api), path);
+    if (!plat_stat(api, &st) || (st.attrs & PLAT_ATTR_DIRECTORY)) { set_err(err, cap, bad); return false; }
+    const wchar_t *argv[] = {
+        L"-v", L"error", L"-protocol_whitelist", L"file", L"-show_entries",
+        L"format=format_name,start_time,duration:stream=index,codec_type,codec_name,duration,width,height", L"-of", L"flat", api
+    };
+    Text t = { .limit = 1 << 20 };
+    bool ok = vedit_run(ffprobe, argv, COUNT(argv), NULL, text_add, &t, stop, NULL, 0) == 0 && !t.bad && t.p &&
+              vedit_parse_asset(t.p, kind, out);
+    free(t.p);
+    if (!ok) { set_err(err, cap, bad); return false; }
+    wcscpy(out->path, path);
+    out->size = st.size;
+    out->mtime = st.written;
+    return true;
 }
 
 /* ---- the keyframe scan ----------------------------------------------------------------------------------------- */
@@ -221,6 +249,11 @@ bool vedit_caps(const wchar_t *ffmpeg, VeditCaps *out) {
     bool ok = rc == 0 && !t.bad && t.p;
     if (ok) {
         vedit_parse_encoders(t.p, out);
+        const wchar_t *fargv[] = { L"-hide_banner", L"-filters" };
+        Text f = { .limit = 1 << 20 };
+        if (vedit_run(ffmpeg, fargv, COUNT(fargv), NULL, text_add, &f, NULL, NULL, 0) == 0 && !f.bad && f.p)
+            out->no_filter = vedit_parse_filters(f.p);
+        free(f.p);
         plat_lock(&caps_lock);
         wcscpy(caps_for, ffmpeg);
         caps_kept = *out;

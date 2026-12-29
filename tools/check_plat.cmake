@@ -80,8 +80,10 @@ set(slashes
     ui_rules.c=3
     ui_term.c=1
     util.c=7
+    vedit/graph.c=2
     vedit/journal.c=2
-    vedit/plan.c=2)
+    vedit/parse.c=1
+    vedit/plan.c=3)
 
 file(GLOB_RECURSE files "${SRC}/*.c" "${SRC}/*.h" "${SRC}/*.cpp" "${SRC}/*.hpp")
 set(bad "")

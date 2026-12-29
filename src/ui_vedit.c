@@ -492,13 +492,26 @@ static bool at_playhead(int *clip, int64_t *src) {
     return vedit_at(V.list, V.playhead, clip, src);
 }
 
+/* The filters of the selected clip, or of the first clip. */
+static const VeditFilters *shown_filters(void) {
+    static VeditFilters none;
+    const VeditClip *c = clip_at(V.sel);
+    if (!c) c = clip_at(0);
+    if (c) return &c->fx;
+    vedit_filters_reset(&none);
+    return &none;
+}
+
 /* The filters and the speed go to the preview. */
 static void preview_filters(void) {
     if (!V.list) return;
-    char f[512];
-    vedit_video_filters(&V.list->filters, f, (int)sizeof f);
+    char f[512] = "";
+    int c;
+    int64_t src;
+    if (!at_playhead(&c, &src)) return;
+    vedit_video_filters(&V.list->clips[c].fx, f, (int)sizeof f);
     vprev_filters(f, V.pv_width);
-    vprev_speed(V.list->filters.speed);
+    vprev_speed(vedit_clip_speed(&V.list->clips[c]));
 }
 
 /* The preview shows the frame at the playhead (while it does not play). */
@@ -568,7 +581,7 @@ static void play_frame(void) {
     int64_t start = vedit_clip_start(V.list, V.play_clip);
     if (!vprev_ready()) {   /* no preview: the clock moves the playhead */
         double now = bare_time();
-        V.playhead += (int64_t)((now - V.play_clock) * 1e6 * V.list->filters.speed);
+        V.playhead += (int64_t)((now - V.play_clock) * 1e6);
         V.play_clock = now;
         int64_t len = vedit_length(V.list);
         if (V.playhead >= len) { V.playhead = len; stop_playing(); return; }
@@ -598,7 +611,7 @@ static void play_frame(void) {
         return;
     }
     if (pos < c->in_us) pos = c->in_us;
-    V.playhead = start + (pos - c->in_us);
+    V.playhead = start + (int64_t)((double)(pos - c->in_us) / vedit_clip_speed(c));
     V.pv_us = pos;
     V.reveal = true;
 }
@@ -785,7 +798,7 @@ bool ui_vedit_run(int id, Tab *t, const char *const *argv, int argc, const wchar
     if (id == UC_EDIT_CLOSE && V.shown && !V.open) { ui_vedit_show(false); return true; }   /* the empty workspace */
     if (!need_edit()) return false;
     VeditList *l = V.list;
-    VeditFilters f = l->filters;
+    VeditFilters f = *shown_filters();
     double v;
     switch (id) {
     case UC_EDIT_SPLIT:
@@ -798,7 +811,7 @@ bool ui_vedit_run(int id, Tab *t, const char *const *argv, int argc, const wchar
         if (ok) {
             V.sel = c;
             V.playhead = id == UC_EDIT_START ? vedit_clip_start(l, c) : vedit_clip_start(l, c) +
-                                                                          (l->clips[c].out_us - l->clips[c].in_us);
+                                                                          vedit_clip_len(&l->clips[c]);
         }
         return op_done(ok);
     }
@@ -939,8 +952,8 @@ static void step(int dir) {
     if (V.list->on_keys && s->keys) {
         int64_t key;
         bool found = vedit_keys_snap(s->keys, dir > 0 ? src + 1 : src - 1, dir > 0 ? VEDIT_SNAP_AFTER : VEDIT_SNAP_BEFORE, &key);
-        if (found && key >= k.in_us && key < k.out_us) t = start + (key - k.in_us);
-        else t = dir > 0 ? start + (k.out_us - k.in_us) : (src > k.in_us ? start : start - 1);
+        if (found && key >= k.in_us && key < k.out_us) t = start + (int64_t)((double)(key - k.in_us) / vedit_clip_speed(&k));
+        else t = dir > 0 ? start + vedit_clip_len(&k) : (src > k.in_us ? start : start - 1);
         if (dir < 0 && t >= V.playhead) t = V.playhead - 1;
     } else {
         t += dir * vedit_min_clip_us(s);
@@ -1111,7 +1124,7 @@ static void preview_area(void) {
 /* ---- drawing: the filter panel ----------------------------------------------------------------------------------- */
 
 static void field_value(int i, char *out, int cap) {
-    const VeditFilters *f = &V.list->filters;
+    const VeditFilters *f = shown_filters();
     double v = 0;
     switch (i) {
     case F_CW: v = f->crop_w; break;
@@ -1174,7 +1187,7 @@ static void filter_panel(void) {
             for (int i = 0; i < F_COUNT; i++)
                 if (group_of[i] == g) field_value(i, V.field[i], (int)sizeof V.field[i]);
     }
-    const VeditFilters *fl = &V.list->filters;
+    const VeditFilters *fl = shown_filters();
     float half = (PANEL_W - 2 * 14 - 8) / 2;
     float third = (PANEL_W - 2 * 14 - 16) / 3;
     bare_column(.id = BARE_ID("vedit_panel"), .width = PANEL_W, .height = BARE_GROW, .scroll = BARE_SCROLL_Y,
@@ -1294,7 +1307,7 @@ static void tools(void) {
         bare_box(.width = 1, .height = 22, .color = L.hairline);
         if (ui_button(BARE_ID("ve_cut"), IC_CUT, "Cut", sel, false).clicked) ui_cmd(UC_EDIT_CUT, t);
         if (ui_button(BARE_ID("ve_copy"), IC_COPY, "Copy", sel, false).clicked) ui_cmd(UC_EDIT_COPY, t);
-        if (ui_button(BARE_ID("ve_paste"), IC_PASTE, "Paste", l->has_clipboard, false).clicked) ui_cmd(UC_EDIT_PASTE, t);
+        if (ui_button(BARE_ID("ve_paste"), IC_PASTE, "Paste", l->nclipboard > 0, false).clicked) ui_cmd(UC_EDIT_PASTE, t);
         if (ui_button(BARE_ID("ve_delete"), IC_DELETE, "Delete", sel, false).clicked) ui_cmd(UC_EDIT_DELETE, t);
         bare_box(.width = 1, .height = 22, .color = L.hairline);
         if (ui_button(BARE_ID("ve_undo"), IC_BACK, "Undo", true, false).clicked) ui_cmd(UC_EDIT_UNDO, t);
@@ -1322,7 +1335,7 @@ static int edge_at(double x, VeditEdge *which) {
     VeditList *l = V.list;
     int64_t at = 0;
     for (int i = 0; i < l->nclips; i++) {
-        int64_t len = l->clips[i].out_us - l->clips[i].in_us;
+        int64_t len = vedit_clip_len(&l->clips[i]);
         double x0 = TRACK_PAD + at / 1e6 * V.pps - V.scroll, x1 = x0 + len / 1e6 * V.pps;
         if (x1 - x0 >= 3 * EDGE_PX) {   /* a clip too narrow for a drag gives no edge */
             if (fabs(x - x0) <= EDGE_PX && x >= x0) { *which = VEDIT_EDGE_START; return i; }
@@ -1377,7 +1390,7 @@ static void timeline_input(BareState st) {
         } else if (V.drag == DRAG_SCRUB) {
             V.playhead = t;
         } else if (V.drag_clip < l->nclips) {
-            vedit_trim_edge(l, V.drag_clip, V.drag_edge, V.drag_orig_us + (t - V.drag_at_us));
+            vedit_trim_edge(l, V.drag_clip, V.drag_edge, V.drag_orig_us + (int64_t)((double)(t - V.drag_at_us) * vedit_clip_speed(&l->clips[V.drag_clip])));
             after_change();
         }
     } else if (V.drag != DRAG_NONE) {
@@ -1396,7 +1409,7 @@ static void clip_box(int i, double x0, double w, float h, int thumb_source) {
     bool sel = i == V.sel;
     char start[32], len[32], label[400];
     fmt_us(start, sizeof start, vedit_clip_start(l, i));
-    fmt_us(len, sizeof len, c.out_us - c.in_us);
+    fmt_us(len, sizeof len, vedit_clip_len(&c));
     snprintf(label, sizeof label, "Clip %d of %d, %s, starts at %s, %s", i + 1, l->nclips, V.names[c.source], start, len);
     float bw = (float)(w > 2 ? w : 2);
     bare_stack(.id = BARE_IDI("vedit_clip", i), .position = BARE_ABSOLUTE, .x = (float)x0, .y = 14, .width = bw,
@@ -1414,7 +1427,7 @@ static void clip_box(int i, double x0, double w, float h, int thumb_source) {
             for (int j = 0; j * tw < w && j < 400; j++) {
                 double tx = x0 + j * tw;
                 if (tx + tw < 0 || tx > view) continue;
-                double mid = (j * tw + tw / 2) / V.pps * 1e6 + (double)c.in_us;
+                double mid = (j * tw + tw / 2) / V.pps * 1e6 * vedit_clip_speed(&c) + (double)c.in_us;
                 if (mid >= (double)c.out_us) mid = (double)c.out_us - 1;
                 double frac = s->duration_us > 0 ? (mid - (double)s->start_us) / (double)s->duration_us : 0;
                 BareImage img = thumbs_at(frac);
@@ -1441,7 +1454,7 @@ static void key_ticks(int i, double x0, double w, float y) {
     for (int j = a; j < b; j++) {
         VeditKey key;
         if (!vedit_keys_get(k, j, &key)) break;
-        double x = x0 + (key.pts_us - c.in_us) / 1e6 * V.pps;
+        double x = x0 + (key.pts_us - c.in_us) / 1e6 * V.pps / vedit_clip_speed(&c);
         if (x < 0) continue;
         if (x > view) break;
         bare_box(.position = BARE_ABSOLUTE, .x = (float)x, .y = y, .width = 1, .height = 7, .color = L.muted,
@@ -1500,7 +1513,7 @@ static void timeline(void) {
             timeline_input(st);
             int64_t at = 0;
             for (int i = 0; i < l->nclips; i++) {
-                int64_t clen = l->clips[i].out_us - l->clips[i].in_us;
+                int64_t clen = vedit_clip_len(&l->clips[i]);
                 double x0 = TRACK_PAD + at / 1e6 * V.pps - V.scroll, cw = clen / 1e6 * V.pps;
                 clip_box(i, x0, cw, h - 30, thumb_source);
                 if (x0 + cw >= 0 && x0 <= V.track.w) key_ticks(i, x0, cw, h - 12);

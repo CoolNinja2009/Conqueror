@@ -115,7 +115,7 @@ static const wchar_t *ext_of(const wchar_t *path) {
 /* Step 1 of the sequence: the plan writes only into its temporary folder, and never to a source. */
 static bool plan_ok(const VeditPlan *p, bool replace) {
     if (!p || p->nsteps <= 0 || p->ntemp <= 0 || !p->temp_dir[0] || !p->final_path[0] || !p->ffmpeg[0]) return false;
-    if (p->nsources < 1 || (replace && p->nsources != 1)) return false;
+    if (p->nsources < 1) return false;   /* a replace of an edit with music has more than one: the first is the video */
     VeditJournalData *d = malloc(sizeof *d);
     bool ok = d && vedit_journal_from_plan(p, replace ? p->sources[0].path : NULL, d);
     free(d);
@@ -144,6 +144,11 @@ static bool plan_ok(const VeditPlan *p, bool replace) {
         return false;
     /* Replace: the output has the extension of the original (the journal check made sure that the folder is the
      * same). */
+    if (replace && p->what != VEDIT_OUT_VIDEO) return false;
+    for (int i = 0; i < p->ntexts; i++)
+        if (p->texts[i].temp < 0 || p->texts[i].temp >= p->ntemp - 1 || !p->texts[i].text ||
+            _wcsicmp(ext_of(p->temp_files[p->texts[i].temp]), L".txt") != 0)
+            return false;
     if (replace && _wcsicmp(ext_of(p->temp_files[p->ntemp - 1]), ext_of(p->sources[0].path)) != 0) return false;
     return true;
 }
@@ -152,6 +157,7 @@ static bool plan_ok(const VeditPlan *p, bool replace) {
 static bool space_ok(const VeditPlan *p) {
     double need = (double)p->estimated_bytes * 1.1;
     if (p->copy && p->nsteps > 1) need *= 2.0;
+    need += (double)p->temp_bytes;
     need += 64.0 * 1024.0 * 1024.0;
     uint64_t avail = 0;
     if (fault() != VEDIT_FAULT_NO_SPACE) {
@@ -269,6 +275,16 @@ static void text_add(void *user, const char *b, int n) {
 
 typedef enum Check { CHECK_OK, CHECK_FAILED, CHECK_STOPPED } Check;
 
+/* A sound file, a GIF or a picture: ffprobe opens it, it has the stream of its kind, and a sound file has its length. */
+static bool other_ok(const VeditPlan *p, const char *text) {
+    VeditAsset a;
+    memset(&a, 0, sizeof a);
+    if (p->what != VEDIT_OUT_SOUND) return vedit_parse_asset(text, VEDIT_ASSET_PICTURE, &a) && a.width == p->out_width && a.height == p->out_height;
+    if (!vedit_parse_asset(text, VEDIT_ASSET_SOUND, &a)) return false;
+    int64_t diff = a.duration_us - p->length_us;
+    return (diff < 0 ? -diff : diff) <= p->length_us / 50 + 500000;
+}
+
 /* Section 2.5: ffprobe opens the output, it has a video stream (and an audio stream when the plan has sound), and
  * its duration is near the length of the plan. */
 static Check check_output(Run *R, const wchar_t *ffprobe, const wchar_t *out, volatile long *stop) {
@@ -278,10 +294,15 @@ static Check check_output(Run *R, const wchar_t *ffprobe, const wchar_t *out, vo
     PlatStat st;
     if (!plat_stat(api, &st) || (st.attrs & PLAT_ATTR_DIRECTORY) || st.size == 0) return CHECK_FAILED;
     const wchar_t *args[] = { L"-v", L"error", L"-protocol_whitelist", L"file", L"-show_entries",
-                              L"format=duration:stream=codec_type", L"-of", L"flat", api };
+                              L"format=duration:stream=codec_type,width,height", L"-of", L"flat", api };
     Text t = { 0 };
     int rc = vedit_run_pid(ffprobe, args, COUNT(args), NULL, VEDIT_RUN_LOW_PRIORITY, text_add, NULL, &t, stop, NULL, 0);
     if (stopped(stop)) { free(t.p); return CHECK_STOPPED; }
+    if (p->what != VEDIT_OUT_VIDEO) {
+        bool good = rc == 0 && t.p && other_ok(p, t.p);
+        free(t.p);
+        return good ? CHECK_OK : CHECK_FAILED;
+    }
     VeditSource *s = malloc(sizeof *s);
     bool ok = rc == 0 && t.p && s && vedit_parse_source(t.p, s);
     if (ok && p->has_audio && !s->has_audio) ok = false;
@@ -456,17 +477,18 @@ static VeditExportState export_core(const VeditPlan *p, const VeditExportOptions
     plat_set_attrs(dir_api, PLAT_ATTR_HIDDEN);
     report(&R);
 
-    if (p->list_index >= 0) {
+    for (int i = p->list_index >= 0 ? -1 : 0; i < p->ntexts; i++) {   /* -1: the list of the parts */
+        const char *text = i < 0 ? p->list_text : p->texts[i].text;
         wchar_t lapi[VEDIT_PATH + 8];
-        api_of(lapi, COUNT(lapi), p->temp_files[p->list_index]);
+        api_of(lapi, COUNT(lapi), p->temp_files[i < 0 ? p->list_index : p->texts[i].temp]);
         PlatFile *f = plat_file_open(lapi, PLAT_OPEN_WRITE | PLAT_CREATE_NEW);
-        bool ok = f && plat_file_write_all(f, p->list_text, strlen(p->list_text));
+        bool ok = f && plat_file_write_all(f, text, strlen(text));
         PlatErr e = ok ? 0 : plat_last_error();
         if (f) plat_file_close(f);
         if (!ok) {
             if (e == PLAT_ERR_DISK_FULL || e == PLAT_ERR_HANDLE_DISK_FULL) set_err(r, T_NO_SPACE);
             else if (e == PLAT_ERR_ACCESS_DENIED) set_err(r, T_FOLDER);
-            else set_err(r, "The export failed. Couldn't write the list of parts.");
+            else set_err(r, i < 0 ? "The export failed. Couldn't write the list of parts." : "The export failed. Couldn't write a temporary file.");
             goto fail;
         }
     }
