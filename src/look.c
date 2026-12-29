@@ -14,6 +14,7 @@
  *   ui          controls that change shape, menus, sheets     spring, settles in ~180 ms
  *   panel_anim  panes and panels that open, close or resize   spring, settles in ~220 ms
  *   slide       indicators that travel (tab, selection rail)  spring, settles in ~200 ms, a little bounce
+ * The rows and tiles of a folder never travel: a search sorts new results in about every 150 ms, so they would move all the time.
  * Every animation starts from where the element is now, so a reversed input retargets without a jump, and
  * rows are keyed by file ID, so a row never inherits another file's animation. Reduced motion (Windows'
  * Animation effects, or Settings > Appearance > Motion) makes them all instant. Liquid's opaque glass keeps
