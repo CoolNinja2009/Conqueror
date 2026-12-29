@@ -21,6 +21,8 @@
 #include "mpvlib.h"
 #include "opts.h"
 #include "picture.h"
+#include "queue.h"
+#include "store.h"
 #include "thumbs.h"
 #include "ui.h"
 #include "vis.h"
@@ -37,7 +39,7 @@ Player P;
 
 enum {   /* observed properties, by reply id */
     OB_PAUSE = 1, OB_TIME, OB_DURATION, OB_VOLUME, OB_MUTE, OB_TITLE, OB_PATH, OB_FULLSCREEN, OB_TRACKS, OB_CHAPTERS,
-    OB_PLPOS, OB_PLCOUNT, OB_EOF, OB_IDLE, OB_SPEED, OB_CACHE, OB_DW, OB_DH, OB_AB_A, OB_AB_B, OB_CHAPTER, OB_PLAYLIST,
+    OB_EOF, OB_IDLE, OB_SPEED, OB_CACHE, OB_DW, OB_DH, OB_AB_A, OB_AB_B, OB_CHAPTER, OB_PLAYLIST,
     OB_LOOP_FILE,
 };
 
@@ -125,18 +127,6 @@ static void read_chapters(const mpv_node *n) {
     }
 }
 
-static void read_playlist(const mpv_node *n) {
-    P.nplaylist = 0;
-    if (n->format != MPV_FORMAT_NODE_ARRAY) return;
-    for (int i = 0; i < n->u.list->num && P.nplaylist < MAX_PLAYLIST; i++) {
-        const mpv_node *e = &n->u.list->values[i];
-        const char *f = node_str(e, "filename"), *t = node_str(e, "title");
-        copy(P.playlist[P.nplaylist].file, sizeof P.playlist[0].file, f);
-        copy(P.playlist[P.nplaylist].title, sizeof P.playlist[0].title, t);
-        P.nplaylist++;
-    }
-}
-
 static bool refit;   /* the size of the picture changed: fit after all events, when the width and the height both came */
 
 static void on_property(const mpv_event *e) {
@@ -156,9 +146,7 @@ static void on_property(const mpv_event *e) {
     case OB_FULLSCREEN: win_fullscreen(flag); break;
     case OB_TRACKS: if (!none) read_tracks(p->data); else P.ntracks = 0; vis_tracks_changed(); break;
     case OB_CHAPTERS: if (!none) read_chapters(p->data); else P.nchapters = 0; break;
-    case OB_PLAYLIST: if (!none) read_playlist(p->data); else P.nplaylist = 0; break;
-    case OB_PLPOS: P.plpos = none ? -1 : (int64_t)d; break;
-    case OB_PLCOUNT: P.plcount = none ? 0 : (int64_t)d; break;
+    case OB_PLAYLIST: queue_event(e); break;
     case OB_EOF: P.eof = flag; break;
     case OB_IDLE: P.idle = flag; vis_idle_changed(); break;
     case OB_SPEED: P.speed = d; break;
@@ -189,6 +177,7 @@ static void pump(void) {
         if (e->event_id == MPV_EVENT_NONE) break;
         if (e->event_id == MPV_EVENT_PLAYBACK_RESTART || e->event_id == MPV_EVENT_SEEK) { read_clock(); vis_seeked(); }
         if (e->event_id == MPV_EVENT_PROPERTY_CHANGE) on_property(e);
+        else if (e->event_id == MPV_EVENT_COMMAND_REPLY) queue_event(e);
         else if (e->event_id == MPV_EVENT_SHUTDOWN) P.quit = true;
         else if (e->event_id == MPV_EVENT_FILE_LOADED) {
             P.loaded_at = bare_time();
@@ -201,6 +190,7 @@ static void pump(void) {
         else if (e->event_id == MPV_EVENT_CLIENT_MESSAGE) {
             const mpv_event_client_message *m = e->data;
             if (m && m->num_args >= 1 && !strcmp(m->args[0], "conqueror-vis")) vis_message(m->num_args - 1, m->args + 1);
+            else if (m && m->num_args >= 2 && !strcmp(m->args[0], "conqueror")) ui_message(m->num_args - 1, m->args + 1);
         }
     }
     if (refit) {
@@ -216,8 +206,8 @@ static void observe(void) {
         { OB_MUTE, "mute", MPV_FORMAT_FLAG }, { OB_TITLE, "media-title", MPV_FORMAT_STRING },
         { OB_PATH, "path", MPV_FORMAT_STRING }, { OB_FULLSCREEN, "fullscreen", MPV_FORMAT_FLAG },
         { OB_TRACKS, "track-list", MPV_FORMAT_NODE }, { OB_CHAPTERS, "chapter-list", MPV_FORMAT_NODE },
-        { OB_PLAYLIST, "playlist", MPV_FORMAT_NODE }, { OB_PLPOS, "playlist-pos", MPV_FORMAT_INT64 },
-        { OB_PLCOUNT, "playlist-count", MPV_FORMAT_INT64 }, { OB_EOF, "eof-reached", MPV_FORMAT_FLAG },
+        { OB_PLAYLIST, "playlist", MPV_FORMAT_NODE },
+        { OB_EOF, "eof-reached", MPV_FORMAT_FLAG },
         { OB_IDLE, "idle-active", MPV_FORMAT_FLAG }, { OB_SPEED, "speed", MPV_FORMAT_DOUBLE },
         { OB_DW, "dwidth", MPV_FORMAT_INT64 },
         { OB_DH, "dheight", MPV_FORMAT_INT64 }, { OB_AB_A, "ab-loop-a", MPV_FORMAT_DOUBLE },
@@ -239,12 +229,13 @@ static bool w16(const char *s, wchar_t *out, int cap) {
     return plat_utf8_to_utf16(s, -1, out, cap) > 0;
 }
 
-/* mpv's options and files from our command line. Returns the number of files queued. */
-static int apply_args(void) {
+/* mpv's options and the files from our command line. */
+static void apply_args(void) {
     int argc = 0, files = 0;
     wchar_t **argv = plat_args(&argc);
+    char **list = argv ? calloc((size_t)argc + 1, sizeof *list) : NULL;
     bool options = true;
-    for (int i = 1; argv && i < argc; i++) {
+    for (int i = 1; list && i < argc; i++) {
         char a[8192];
         if (!u8(argv[i], a, sizeof a)) continue;
         if (options && !strcmp(a, "--")) { options = false; continue; }
@@ -253,16 +244,18 @@ static int apply_args(void) {
             const char *value = "yes";
             if (eq) { *eq = 0; value = eq + 1; }
             else if (!strncmp(name, "no-", 3)) { name += 3; value = "no"; }
+            if (!strcmp(name, "conqueror-private")) { store_private(true); continue; }   /* no queue and no history on the disk */
             if (!strcmp(name, "wid") || !strcmp(name, "osc")) continue;   /* ours */
             if (!strcmp(name, "start")) copy(P.start, sizeof P.start, value);
             M.mpv_set_option_string(P.mpv, name, value);
             continue;
         }
-        files++;
-        mpv_cmd("loadfile", a, files == 1 ? "replace" : "append");
+        if ((list[files] = _strdup(a)) != NULL) files++;
     }
     plat_args_free(argv);
-    return files;
+    queue_start((const char *const *)list, files);
+    for (int i = 0; i < files; i++) free(list[i]);
+    free(list);
 }
 
 /* Our changes to mpv's built-in bindings, in a section of default (weak) bindings on top of mpv's: they replace
@@ -279,7 +272,13 @@ static void default_bindings(void) {
         "Alt+KP_SUBTRACT script-binding positioning/cursor-centric-zoom -0.1\n"
         "ZOOMIN script-binding positioning/cursor-centric-zoom 0.1\n"
         "ZOOMOUT script-binding positioning/cursor-centric-zoom -0.1\n"
-        "Ctrl+= add audio-delay 0.1\n";
+        "Ctrl+= add audio-delay 0.1\n"
+        "Ctrl+l script-message conqueror queue\n"
+        "> script-message conqueror next\n"
+        "< script-message conqueror previous\n"
+        "NEXT script-message conqueror next\n"
+        "PREV script-message conqueror previous\n"
+        "Ctrl+h script-message conqueror shuffle\n";
     int defaults = 1;   /* --no-input-default-bindings turns ours off too */
     if (M.mpv_get_property(P.mpv, "input-default-bindings", MPV_FORMAT_FLAG, &defaults) >= 0 && !defaults) return;
     mpv_cmd4("define-section", "conqueror", section, "default");
@@ -356,8 +355,8 @@ static bool start_mpv(void) {
     M.mpv_set_option_string(P.mpv, "screenshot-directory", "~~desktop/");
     M.mpv_set_option_string(P.mpv, "osd-bar", "no");             /* our bar shows seeks */
     M.mpv_set_option_string(P.mpv, "osd-font-size", "40");
-    M.mpv_set_option_string(P.mpv, "autocreate-playlist", "filter");   /* the rest of the folder: next, previous, up next */
-    M.mpv_set_option_string(P.mpv, "directory-filter-types", "video");
+    M.mpv_set_option_string(P.mpv, "autocreate-playlist", "same");   /* the rest of the folder, videos or songs (queue.c) */
+    M.mpv_set_option_string(P.mpv, "directory-filter-types", "video,audio");
     M.mpv_set_option_string(P.mpv, "directory-mode", "ignore");  /* a subfolder is not the next video */
     opts_load_config();                                          /* options kept from the settings panel */
     if (!own_window) {
@@ -394,7 +393,7 @@ static void hook_close(void) {
 }
 
 static const PlatPlayHooks hooks = {
-    .ready = hook_ready, .command = mpv_cmd, .key = ui_key, .wants_key = ui_wants_key, .typing = opts_typing,
+    .ready = hook_ready, .command = mpv_cmd, .key = ui_key, .wants_key = ui_wants_key, .typing = ui_typing,
     .over_controls = ui_over_controls, .input = hook_input, .close = hook_close,
 };
 
@@ -502,7 +501,6 @@ int main(int argc, char **argv) {
     P.pos = -1;
     P.cache = -1;
     P.ab_a = P.ab_b = -1;
-    P.plpos = -1;
     P.chapter = -1;
     if (!mpvlib_load(NULL)) {
 #ifdef _WIN32
@@ -529,13 +527,17 @@ int main(int argc, char **argv) {
         return 2;
     }
     vis_init();
+    queue_init();
+    ui_init();
     apply_args();
     bare_background(BARE_RGBA(0, 0, 0, plat_playwin_video_id() ? 0 : 255));   /* clear: the video shows wherever there are no controls */
     while (!P.quit && bare_frame()) {
         pump();
         if (P.quit) break;
+        queue_frame();
         ui_frame();
     }
+    queue_close();
     thumbs_close();
     vis_shutdown();
     picture_stop();

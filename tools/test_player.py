@@ -1,0 +1,137 @@
+"""Runs scripts of "bare test" on Conqueror Player. No window and no sound is on the desktop.
+
+    python tools/test_player.py <build folder> [script.test ...] [--keep <folder>] [--ffmpeg <ffmpeg.exe>]
+
+Without scripts, all of tests/bare_player/ run, at the same time. Made-up songs, videos and subtitles are made once with ffmpeg. The first
+line of a script tells what the player opens: "# open: Music" (a path below the media folder), or "# open:" for nothing. "# args: ..." adds
+options of mpv. "# state: <name>=<text>" puts a file into the state folder ("|" is a line break). Pictures of "shot" go to
+<build folder>/bare-player.
+"""
+import os, shutil, subprocess, sys, tempfile, glob
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SONGS = [  # artist, album, year, genre, titles, has a cover
+    ('The Quiet Harbour', 'Low Tide', 2014, 'Folk', ['Harbour Light', 'Low Tide', 'Rope and Salt', 'Morning Ferry'], '0x2f6f8f'),
+    ('Mira Vale', 'Paper Suns', 2019, 'Electronic', ['Paper Suns', 'Slow Neon', 'Glass Garden', 'Afterglow'], '0xd9822b'),
+    ('Oskar Lindqvist Trio', 'Night Bus', 1998, 'Jazz', ['Night Bus', 'Two Stops Early', 'Rain on Platform 4', 'Last Call'], None),
+]
+
+
+def option(name, default=None):
+    if name in sys.argv:
+        i = sys.argv.index(name)
+        value = sys.argv[i + 1]
+        del sys.argv[i:i + 2]
+        return value
+    return default
+
+
+def find_ffmpeg(build):
+    for p in (os.path.join(build, 'bin', 'Release', 'ffmpeg.exe'), shutil.which('ffmpeg'),
+              os.path.expandvars(r'%LOCALAPPDATA%\Programs\Conqueror\ffmpeg.exe')):
+        if p and os.path.isfile(p):
+            return p
+    sys.exit('ffmpeg is not here. Give it with --ffmpeg.')
+
+
+def make_media(root, ffmpeg):
+    jobs = []
+    run = lambda *a: jobs.append([ffmpeg, '-v', 'error', '-y', *a])
+    note = 220
+    for artist, album, year, genre, titles, colour in SONGS:
+        folder = os.path.join(root, 'Music', artist, album)
+        os.makedirs(folder)
+        cover = os.path.join(root, album + '.png')
+        if colour:
+            subprocess.run([ffmpeg, '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color={colour}:s=300x300,drawbox=60:60:180:180:white@0.5:20',
+                            '-frames:v', '1', cover], check=True)
+        for i, title in enumerate(titles):
+            tags = {'title': title, 'artist': artist, 'album': album, 'album_artist': artist, 'date': year, 'genre': genre, 'track': f'{i + 1}/{len(titles)}'}
+            meta = [x for k, v in tags.items() for x in ('-metadata', f'{k}={v}')]
+            art = ['-i', cover, '-map', '0', '-map', '1', '-c:v', 'png', '-disposition:v', 'attached_pic'] if colour else []
+            run('-f', 'lavfi', '-i', f'sine=frequency={note}:duration={40 + i * 7}', *art, '-c:a', 'libmp3lame', '-b:a', '64k', '-id3v2_version', '3', *meta,
+                os.path.join(folder, f'{i + 1:02} {title}.mp3'))
+            note += 20
+    os.makedirs(os.path.join(root, 'Loose'))
+    run('-f', 'lavfi', '-i', 'sine=frequency=330:duration=12', os.path.join(root, 'Loose', 'Unknown Song.mp3'))
+    shows = os.path.join(root, 'Shows', 'Tidewater', 'Season 1')
+    os.makedirs(shows)
+    for i, part in enumerate(['The Ferry', 'High Water', 'Lanterns']):
+        name = os.path.join(shows, f'Tidewater S01E{i + 1:02} {part}')
+        with open(name + '.en.srt', 'w') as f:
+            f.write('1\n00:00:00,000 --> 00:01:20,000\nThe tide turns at six.\n')
+        run('-f', 'lavfi', '-i', f'testsrc2=size=640x360:rate=12:duration=80,hue=h={i * 90}', '-f', 'lavfi', '-i', 'sine=frequency=300:duration=80', '-f', 'lavfi', '-i',
+            'sine=frequency=500:duration=80', '-map', '0', '-map', '1', '-map', '2', '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=fra',
+            '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '35', '-c:a', 'aac', '-b:a', '48k', name + '.mkv')
+    with ThreadPoolExecutor(4) as pool:
+        for r in pool.map(lambda a: subprocess.run(a, capture_output=True, text=True), jobs):
+            if r.returncode:
+                sys.exit('ffmpeg: ' + r.stderr)
+
+
+def main():
+    keep, ffmpeg = option('--keep'), option('--ffmpeg')
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    build = os.path.abspath(sys.argv[1])
+    programs = os.path.join(build, 'bin', 'Release')
+    bare, app = os.path.join(programs, 'bare.exe'), os.path.join(programs, 'ConquerorPlayer.exe')
+    scripts = [os.path.abspath(s) for s in sys.argv[2:]] or sorted(glob.glob(os.path.join(HERE, '..', 'tests', 'bare_player', '*.test')))
+    shots = os.path.join(build, 'bare-player')
+    os.makedirs(shots, exist_ok=True)
+    top = keep or tempfile.mkdtemp(prefix='conqueror-player-')
+    media = os.path.join(top, 'media')
+    if not os.path.isdir(media):
+        make_media(media, ffmpeg or find_ffmpeg(build))
+
+    def run(script):
+        head = {}
+        with open(script, encoding='utf-8') as f:
+            for line in f:
+                if line.startswith('# ') and ':' in line:
+                    key, value = line[2:].split(':', 1)
+                    head.setdefault(key.strip(), []).append(value.strip())
+        with tempfile.TemporaryDirectory(prefix='run-', dir=top, ignore_cleanup_errors=True) as root:
+            state, files = os.path.join(root, 'state'), os.path.join(root, 'media')
+            os.makedirs(state)
+            shutil.copytree(media, files)          # a script can write to the files
+            with open(os.path.join(state, 'player-visualiser.conf'), 'w') as f:
+                f.write('style=off\n')             # it moves all the time
+            for s in head.get('state', []):
+                name, text = s.split('=', 1)
+                with open(os.path.join(state, name), 'w', encoding='utf-8') as f:
+                    f.write(text.replace('|', '\n').replace('{media}', files))
+            env = {**os.environ, 'CONQUEROR_STATE_DIR': state, 'MPV_HOME': os.path.join(root, 'mpv'), 'CONQUEROR_PLAYER_OFFLINE': '1'}
+            with open(script, encoding='utf-8') as f:
+                text = ('expect #play\n' if any(head.get('open', [])) else '') + f.read().replace('{media}', files.replace('\\', '/')).replace('{state}', state.replace('\\', '/'))
+            own = os.path.join(root, os.path.basename(script))
+            with open(own, 'w', encoding='utf-8') as f:
+                f.write(text)
+            args = ['--ao=null', '--mute=yes', '--media-controls=no', '--pause', *' '.join(head.get('args', [])).split()]
+            opened = [os.path.join(files, p) for p in head.get('open', []) if p]
+            r = subprocess.run([bare, 'test', app, own, '--timeout', '50', '--size', head.get('size', ['1100x700'])[0], '--', *args, '--', *opened], cwd=shots, env=env,
+                               capture_output=True, text=True, encoding='utf-8', errors='replace')
+            log = r.stdout + r.stderr
+            for want in head.get('file', []) if r.returncode == 0 else []:      # "# file: player-queue.m3u8 has Low Tide"
+                name, words = want.split(' has ', 1)
+                p = os.path.join(state, name.replace('{media}', files))
+                got = open(p, encoding='utf-8').read() if os.path.isfile(p) else ''
+                if words not in got:
+                    return 1, log + f'\n{name} does not have "{words}":\n{got[:1500]}'
+            return r.returncode, log
+
+    bad = 0
+    with ThreadPoolExecutor(4) as pool:
+        for script, (code, text) in zip(scripts, pool.map(run, scripts)):
+            print(('passed  ' if code == 0 else 'FAILED  ') + os.path.basename(script))
+            if code or 'note' in text or '--print' in os.environ.get('PLAYER_TEST', ''):
+                print(text.strip()[:6000])
+            bad += code != 0
+    if not keep:
+        shutil.rmtree(top, ignore_errors=True)
+    print(f'{len(scripts) - bad} of {len(scripts)} passed')
+    return 1 if bad else 0
+
+
+sys.exit(main())

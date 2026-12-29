@@ -551,6 +551,9 @@ PlayerResult player_play_from(const wchar_t *path, const wchar_t *from, int64_t 
     if (!vlc) {
         arg_put(cmd, cap, L"--force-window=immediate");
         arg_put(cmd, cap, L"--resume-playback=no");
+        const wchar_t *name = wcsrchr(exe, PLAT_SEP);
+        if (watch_private() && name && !_wcsicmp(name + 1, L"ConquerorPlayer" PLAT_EXE))
+            arg_put(cmd, cap, L"--conqueror-private");   /* no queue and no history on the disk */
     }
     if (start_ms > 0) {
         swprintf(a, countof(a), L"--start=%lld.%03lld", (long long)(start_ms / 1000), (long long)(start_ms % 1000));

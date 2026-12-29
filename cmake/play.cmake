@@ -15,6 +15,14 @@ if(NOT MSVC)
     target_link_libraries(conq_play PUBLIC m)
 endif()
 add_dependencies(conq_play check_plat)
+target_sources(ConquerorPlayer PRIVATE
+    src/play/art.c
+    src/play/kit.c
+    src/play/panel.c
+    src/play/queue.c
+    src/play/store.c
+    src/play/tagread.c
+)
 target_link_libraries(ConquerorPlayer PRIVATE conq_play)
 
 foreach(name plist shuffle)

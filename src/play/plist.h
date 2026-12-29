@@ -21,7 +21,9 @@ typedef struct PlistItem {
     int     year, disc, track;  /* 0: not known */
     double  length;             /* seconds, 0: not known */
     int     rating;             /* 0 to 99, as the tag keeps it */
-    bool    read;               /* the tags of the file were read */
+    double  bpm;                /* 0: not known */
+    uint64_t size, written;     /* of the file, 0: not known */
+    bool    asked, read;        /* the tags of the file: their read was asked for, and it ended */
     bool    next;               /* "Play next" put it here, and it did not play yet */
     PlistKind kind;
 } PlistItem;
