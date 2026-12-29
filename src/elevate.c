@@ -5,16 +5,18 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const wchar_t *const op_names[] = { L"copy", L"move", L"recycle", L"delete", L"rename", L"restore", L"clean", L"disks" };
+static const wchar_t *const op_names[] = { L"copy", L"move", L"recycle", L"delete", L"rename", L"restore", L"clean", L"disks", L"windows" };
 #define N_OPS ((int)(sizeof op_names / sizeof op_names[0]))
 static const wchar_t *const how_names[] = { L"keep", L"skip", L"replace" };
 
+static bool session(ElevOp op) { return op == ELEV_DISKS || op == ELEV_WINDOWS; }   /* only a pipe name, no paths */
+
 static bool has_target(ElevOp op) {
-    return op == ELEV_COPY || op == ELEV_MOVE || op == ELEV_RENAME || op == ELEV_CLEAN || op == ELEV_DISKS;
+    return op == ELEV_COPY || op == ELEV_MOVE || op == ELEV_RENAME || op == ELEV_CLEAN || session(op);
 }
 
 static bool count_ok(ElevOp op, int n) {
-    if (op == ELEV_DISKS) return n == 0;
+    if (session(op)) return n == 0;
     if (n <= 0) return false;
     if (op == ELEV_RENAME) return n == 1;
     if (op == ELEV_RESTORE) return n % 2 == 0;
@@ -40,7 +42,7 @@ wchar_t *elev_build(const ElevJob *j) {
     if (has_target(j->op)) ok = ok && win_arg_append(cmd, (int)cap, &n, j->target);
     if (j->op == ELEV_COPY || j->op == ELEV_MOVE) ok = ok && win_arg_append(cmd, (int)cap, &n, how_names[j->how]);
     if (j->op == ELEV_CLEAN) ok = ok && win_arg_append(cmd, (int)cap, &n, j->review ? L"review" : L"safe");
-    if (j->op != ELEV_DISKS) ok = ok && win_arg_append(cmd, (int)cap, &n, L"--");
+    if (!session(j->op)) ok = ok && win_arg_append(cmd, (int)cap, &n, L"--");
     for (int i = 0; ok && i < j->count; i++) ok = win_arg_append(cmd, (int)cap, &n, j->paths[i]);
     if (!ok) { free(cmd); return NULL; }
     return cmd;
@@ -82,7 +84,7 @@ bool elev_parse(int argc, const wchar_t *const *argv, ElevJob *out) {
         if (!safe && !out->review) { elev_free(out); return false; }
         k++;
     }
-    if (out->op == ELEV_DISKS) {
+    if (session(out->op)) {
         if (k == argc) return true;
         elev_free(out);
         return false;
