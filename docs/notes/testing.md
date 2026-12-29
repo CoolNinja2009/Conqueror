@@ -75,6 +75,9 @@ on Windows.
    feature that stays.
 5. Add `shot "a.png"` to a script to get a picture, and look at it after a visual change. The picture goes to the build folder.
 
+The code editor has its own cases: `python tools/test_editor.py <build folder> [case]... [--shots <folder>]`. In all scripts, `wait` lets only the
+time of the app pass. To wait for a real program, such as Git or a shell, use `expect`.
+
 All commands of a script are in `../Bare/docs/TESTING.md`. These points are special to Conqueror:
 
 - The app sees that it is a hidden test (`plat_test_run`). It uses a new state folder and its own clipboard. It does not start the helper of

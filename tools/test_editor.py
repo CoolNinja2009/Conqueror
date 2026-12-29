@@ -221,7 +221,7 @@ def at(line, column):
     return f'expect text "Line {line}, column {column}  \u00b7  C"\n'
 
 
-TRUST = 'click button "clangd: Use clangd"\nclick button "Trust folder"\n'
+TRUST = 'expect button "clangd: Use clangd"\nclick button "clangd: Use clangd"\nclick button "Trust folder"\n'
 
 
 def stub(c, mode=''):
