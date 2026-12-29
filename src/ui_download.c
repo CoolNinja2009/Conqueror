@@ -1490,15 +1490,29 @@ static bool submit_add(void) {
         snprintf(S.error, sizeof S.error, "That folder doesn't exist.");
         return false;
     }
-    /* Links separated by spaces or line ends: each one is a download. */
+    /* Links separated by spaces or line ends: each one is a download. A part in quotes is one link, and so is a
+     * field that is the path of one .torrent file, also with spaces. */
     int added = 0;
     char *copy = _strdup(S.url);
     if (!copy) return false;
-    char *ctx = NULL;
-    for (char *tok = strtok_s(copy, " \t\r\n", &ctx); tok; tok = strtok_s(NULL, " \t\r\n", &ctx)) {
-        if (add(tok, S.folder, (S.audio ? REMOTE_DLF_AUDIO : 0) | (S.paused ? REMOTE_DLF_PAUSED : 0), (uint64_t)at,
-                (uint64_t)lim, dev, NULL, true))
+    char *s = copy;
+    while (*s && strchr(" \t\r\n", *s)) s++;
+    size_t len = strlen(s);
+    while (len && strchr(" \t\r\n", s[len - 1])) s[--len] = 0;
+    if (len >= 2 && s[0] == '"' && s[len - 1] == '"' && strchr(s + 1, '"') == s + len - 1) { s[--len] = 0; s++; len--; }
+    bool one = len > 8 && !_stricmp(s + len - 8, ".torrent") && plat_is_abs8(s) &&
+               w_from_u8(w, PLAT_PATH_MAX, s, -1) > 0 && plat_attrs(w) != PLAT_ATTR_INVALID;
+    while (*s) {
+        char *tok = s, *end;
+        if (one) end = s + len;
+        else if (*s == '"' && (end = strchr(s + 1, '"')) != NULL) tok++;
+        else end = s + strcspn(s, " \t\r\n");
+        s = *end ? end + 1 : end;
+        *end = 0;
+        if (*tok && add(tok, S.folder, (S.audio ? REMOTE_DLF_AUDIO : 0) | (S.paused ? REMOTE_DLF_PAUSED : 0), (uint64_t)at,
+                        (uint64_t)lim, dev, NULL, true))
             added++;
+        while (*s && strchr(" \t\r\n", *s)) s++;
     }
     free(copy);
     if (!added) { snprintf(S.error, sizeof S.error, "Enter a link."); return false; }
@@ -1701,7 +1715,14 @@ static void remove_sheet(void) {
     if (escape) { sheet_close(); return; }
     RemoteDlEvent *e = row(S.id);
     if (!e) { sheet_close(); return; }
-    bool can_delete = e->state == REMOTE_DL_FINISHED && e->path[0];
+    /* Several files with no folder of their own have the download folder as path (Open uses it). Never delete that
+     * folder: it can have other files of the user. */
+    size_t np = strlen(e->path), nf = strlen(e->folder);
+    while (np && plat_is_sep((wchar_t)(unsigned char)e->path[np - 1])) np--;
+    while (nf && plat_is_sep((wchar_t)(unsigned char)e->folder[nf - 1])) nf--;
+    bool shared = np == nf && !_strnicmp(e->path, e->folder, np);
+    bool finished = e->state == REMOTE_DL_FINISHED && e->path[0];
+    bool can_delete = finished && !shared;
     SHEET("dl_rm_sheet", "Remove the download", 460) {
         title_row(IC_DELETE, "Remove the download");
         char line[800];
@@ -1709,6 +1730,7 @@ static void remove_sheet(void) {
                  e->state == REMOTE_DL_FINISHED ? "" : " The download stops, and the part already on disk stays.");
         para(line, L.muted);
         if (can_delete) check_row(BARE_ID("dl_rm_files"), "Also put the downloaded files in the " W_BIN, &S.audio);
+        else if (finished) para("The files stay on the disk, because this download has no folder of its own.", L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             bool cancel = ui_button(BARE_ID("dl_rm_cancel"), 0, "Cancel", true, false).clicked;
             bool ok = ui_button(BARE_ID("dl_rm_ok"), IC_DELETE, "Remove", true, true).clicked;

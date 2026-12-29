@@ -91,10 +91,14 @@ static bool start_conqueror_proc(PlatFmTarget target, const wchar_t *path, const
     wchar_t exe[MAX_PATH * 2], cmd[MAX_PATH * 6];
     conqueror_exe(exe, MAX_PATH * 2);
     const wchar_t *arg = target == PLAT_FM_TO_PC ? L":pc" : target == PLAT_FM_TO_HOME ? L":home" : path;
+    /* A backslash before the closing quote makes the quote a part of the argument ("E:\"), so each backslash at the
+     * end of the path goes in two times. */
+    size_t end = wcslen(arg);
+    while (end && arg[end - 1] == L'\\') end--;
     if (select && select[0] && target == PLAT_FM_TO_FOLDER)
-        swprintf(cmd, MAX_PATH * 6, L"\"%ls\" --fm \"%ls\" --select \"%ls\"", exe, arg, select);
+        swprintf(cmd, MAX_PATH * 6, L"\"%ls\" --fm \"%ls%ls\" --select \"%ls\"", exe, arg, arg + end, select);
     else
-        swprintf(cmd, MAX_PATH * 6, L"\"%ls\" --fm \"%ls\"", exe, arg);
+        swprintf(cmd, MAX_PATH * 6, L"\"%ls\" --fm \"%ls%ls\"", exe, arg, arg + end);
     STARTUPINFOW si = { sizeof si };
     PROCESS_INFORMATION pi;
     AllowSetForegroundWindow(ASFW_ANY);   /* the new window comes to the front, as the shell let us do */
@@ -1462,6 +1466,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR line, int show) {
     } else if (argc > 1 && (_wcsicmp(argv[1], L"--background") == 0 || _wcsicmp(argv[1], L"--quit") == 0)) {
         rc = background(_wcsicmp(argv[1], L"--quit") == 0);
     } else {
+        /* The shell puts a drive root into "%1" as D:\ and the command line then gives D:" for it. A path can not
+         * have a quote, so a quote at the end is that backslash. */
+        size_t n = argc > 1 ? wcslen(argv[1]) : 0;
+        if (n && argv[1][n - 1] == L'"') argv[1][n - 1] = L'\\';
         rc = launcher(argc > 1 ? argv[1] : NULL);
     }
     LocalFree(argv);

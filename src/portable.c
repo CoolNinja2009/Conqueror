@@ -68,21 +68,26 @@ bool portable_env(void) {
 
 bool portable_next_start(void) { return portable_detect(exe_dir, NULL, 0); }
 
-/* Copies the files (not the subfolders) of one folder into another, and does not replace a file. */
-static void copy_flat(const wchar_t *from, const wchar_t *to) {
-    PlatDir *d = plat_dir_open(from, 0);
+/* Copies the files and subfolders of one folder into another, and does not replace a file. A link to a folder is not
+ * followed. */
+static void copy_tree(const wchar_t *from, const wchar_t *to, int depth) {
+    PlatDir *d = depth < 16 ? plat_dir_open(from, 0) : NULL;
     if (!d) return;
     plat_make_dirs(to);
     PlatDirEntry e;
     while (plat_dir_next(d, &e)) {
-        if (e.attrs & PLAT_ATTR_DIRECTORY) continue;
+        if (!wcscmp(e.name, L".") || !wcscmp(e.name, L"..")) continue;
         wchar_t a[PLAT_PATH_MAX], b[PLAT_PATH_MAX];
         if (!path_join(a, PLAT_PATH_MAX, from, e.name) || !path_join(b, PLAT_PATH_MAX, to, e.name)) continue;
+        if (e.attrs & PLAT_ATTR_DIRECTORY) {
+            if (!(e.attrs & PLAT_ATTR_REPARSE_POINT)) copy_tree(a, b, depth + 1);
+            continue;
+        }
         PlatFile *in = plat_file_open(a, PLAT_OPEN_READ | PLAT_SHARE_ALL);
         if (!in) continue;
         PlatFile *out = plat_file_open(b, PLAT_OPEN_WRITE | PLAT_CREATE_NEW);
         if (out) {
-            char buf[65536];
+            char buf[16384];   /* one for each level on the stack */
             uint32_t got = 0, put = 0;
             bool ok = true;
             while (ok && plat_file_read(in, buf, sizeof buf, &got) && got) ok = plat_file_write(out, buf, got, &put) && put == got;
@@ -94,35 +99,72 @@ static void copy_flat(const wchar_t *from, const wchar_t *to) {
     plat_dir_close(d);
 }
 
+/* The folder pictures that the user chose are stored as "file:<full path>": the copied database must name the copies. */
+static void move_icon_specs(const char *db8, const wchar_t *state, const wchar_t *data) {
+    wchar_t a[PLAT_PATH_MAX], b[PLAT_PATH_MAX];
+    if (!path_join(a, PLAT_PATH_MAX, state, L"icons") || !path_join(b, PLAT_PATH_MAX, data, L"icons")) return;
+    char *a8 = u8_dup_w(a), *b8 = u8_dup_w(b);
+    char from[PLAT_PATH_MAX * 3 + 8], to[PLAT_PATH_MAX * 3 + 8];
+    sqlite3 *db = NULL;
+    if (a8 && b8 && sqlite3_open_v2(db8, &db, SQLITE_OPEN_READWRITE, NULL) == SQLITE_OK) {
+        snprintf(from, sizeof from, "file:%s", a8);
+        snprintf(to, sizeof to, "file:%s", b8);
+        sqlite3_stmt *st;
+        if (sqlite3_prepare_v2(db, "UPDATE folder_icons SET spec = ?2 || substr(spec, length(?1) + 1) "
+                                   "WHERE substr(spec, 1, length(?1)) = ?1", -1, &st, NULL) == SQLITE_OK) {
+            sqlite3_bind_text(st, 1, from, -1, SQLITE_STATIC);
+            sqlite3_bind_text(st, 2, to, -1, SQLITE_STATIC);
+            sqlite3_step(st);
+            sqlite3_finalize(st);
+        }
+    }
+    if (db) sqlite3_close(db);
+    free(a8);
+    free(b8);
+}
+
+static PortableCopy last_copy;
+
+PortableCopy portable_copied(void) { return last_copy; }
+
 /* Copies the state now into the data folder: state.db through VACUUM INTO on a second connection that only reads
- * (the writer thread keeps its own), then the files of the rules and plugins folders. */
-static void copy_state(const wchar_t *data) {
+ * (the writer thread keeps its own), then the folders of the rules, plugins, themes and folder pictures. A database
+ * that is there already stays. Seeds are not copied: two copies must not manage the same seeds. False when the
+ * database could not be copied. */
+static bool copy_state(const wchar_t *data) {
     wchar_t dst[PLAT_PATH_MAX], state[PLAT_PATH_MAX];
     const wchar_t *db = db_file();
-    if (!db || !db[0] || !path_join(dst, PLAT_PATH_MAX, data, L"state.db")) return;
-    if (plat_attrs(dst) == PLAT_ATTR_INVALID && db_status() == DB_OK) {
+    if (!db || !db[0] || !path_join(dst, PLAT_PATH_MAX, data, L"state.db") || !path_parent(db, state, PLAT_PATH_MAX))
+        return false;
+    bool there = plat_attrs(dst) != PLAT_ATTR_INVALID, done = false;
+    char *dst8 = u8_dup_w(dst);
+    if (!there && (db_status() == DB_OK || db_status() == DB_FRESH)) {
         db_flush();
-        char *src8 = u8_dup_w(db), *dst8 = u8_dup_w(dst);
+        char *src8 = u8_dup_w(db);
         sqlite3 *ro = NULL;
         if (src8 && dst8 && sqlite3_open_v2(src8, &ro, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK) {
             sqlite3_stmt *st;
             if (sqlite3_prepare_v2(ro, "VACUUM INTO ?", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_text(st, 1, dst8, -1, SQLITE_STATIC);
-                sqlite3_step(st);
+                done = sqlite3_step(st) == SQLITE_DONE;
                 sqlite3_finalize(st);
             }
         }
         if (ro) sqlite3_close(ro);
         free(src8);
-        free(dst8);
+        if (!done) plat_delete_file(dst);   /* a partial file: there was none before */
     }
-    if (!path_parent(db, state, PLAT_PATH_MAX)) return;
-    static const wchar_t *const subs[] = { L"rules", L"plugins" };
-    for (int i = 0; i < 2; i++) {
+    if (!there && !done) { free(dst8); return false; }
+    static const wchar_t *const subs[] = { L"rules", L"plugins", L"themes", L"icons" };
+    for (int i = 0; i < 4; i++) {
         wchar_t a[PLAT_PATH_MAX], b[PLAT_PATH_MAX];
         if (path_join(a, PLAT_PATH_MAX, state, subs[i]) && path_join(b, PLAT_PATH_MAX, data, subs[i]) && plat_path_cmp(a, b))
-            copy_flat(a, b);
+            copy_tree(a, b, 0);
     }
+    if (done) move_icon_specs(dst8, state, data);
+    free(dst8);
+    last_copy = done ? PORTABLE_COPIED : PORTABLE_KEPT;
+    return true;
 }
 
 bool portable_set(bool want, char *why, int cap) {
@@ -138,7 +180,9 @@ bool portable_set(bool want, char *why, int cap) {
         if (why) snprintf(why, (size_t)cap, "Couldn't change the Conqueror folder. Remove the file Conqueror.portable.");
         return false;
     }
-    if (plat_attrs(marker) == PLAT_ATTR_INVALID) {
+    last_copy = PORTABLE_ACTIVE;
+    bool made = plat_attrs(marker) == PLAT_ATTR_INVALID;
+    if (made) {
         PlatFile *f = plat_file_open(marker, PLAT_OPEN_WRITE | PLAT_CREATE_NEW);
         if (!f) {
             if (why) snprintf(why, (size_t)cap, "Couldn't write to the Conqueror folder. Move Conqueror to a folder that you can change.");
@@ -155,6 +199,10 @@ bool portable_set(bool want, char *why, int cap) {
         if (why) snprintf(why, (size_t)cap, "Couldn't create the folder ConquerorData.");
         return false;
     }
-    if (!on) copy_state(data);
+    if (!on && !copy_state(data)) {
+        if (made) plat_delete_file(marker);
+        if (why) snprintf(why, (size_t)cap, "Couldn't copy your data to ConquerorData. Check the free space, then try again.");
+        return false;
+    }
     return true;
 }

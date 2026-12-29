@@ -15,6 +15,7 @@ static struct {
     bool open, focus;
     uint32_t tab;
     wchar_t **paths;
+    bool *folder;               /* for each path */
     int n;
     char name[FIELD], find[FIELD], repl[FIELD], start[16];
     bool match_case, include_ext;
@@ -37,6 +38,7 @@ static void close_sheet(void) {
     plan_free();
     for (int i = 0; R.paths && i < R.n; i++) free(R.paths[i]);
     free(R.paths);
+    free(R.folder);
     memset(&R, 0, sizeof R);
 }
 
@@ -57,6 +59,15 @@ void ui_rename_open(Tab *t) {
     R.tab = t->uid;
     R.paths = list;
     R.n = n;
+    /* the folder flags, in the order of ui_xfer_selection: a remote path cannot be asked */
+    R.folder = calloc((size_t)n, sizeof *R.folder);
+    for (int i = 0, k = 0; R.folder && i < tab_count(t) && k < n; i++) {
+        const FsEntry *e = tab_at(t, i);
+        if (t->sel.count ? !tab_selected(t, e->id) : e->id != t->focus) continue;
+        wchar_t p[ADDR_MAX];
+        tab_entry_path(t, e, p, ADDR_MAX);
+        if (p[0]) R.folder[k++] = fs_is_dir(e);
+    }
     snprintf(R.start, sizeof R.start, "1");
     app.menu = MENU_NONE;
 }
@@ -77,7 +88,7 @@ static void replan(void) {
     w_from_u8(repl, FIELD, R.repl, -1);
     RenameRule rule = { .name = name, .start = atoi(R.start), .find = find, .replace = repl,
                         .match_case = R.match_case, .include_ext = R.include_ext, .change_case = R.casing };
-    R.ok = rename_plan((const wchar_t *const *)R.paths, R.n, &rule, R.out, R.issue);
+    R.ok = rename_plan((const wchar_t *const *)R.paths, R.n, R.folder, &rule, R.out, R.issue);
     R.same = R.bad = 0;
     for (int i = 0; i < R.n; i++) {
         if (R.issue[i] == RENAME_SAME) R.same++;
@@ -134,6 +145,7 @@ static void apply(void) {
         }
         if (names[i] && errs[i] && first_err < 0) first_err = i;
     }
+    uint32_t mark = ui_undo_mark();
     if (k) ui_undo_renames(moved, olds, k);
     if (done == asked) app_toast(done == 1 ? "Renamed 1 item" : "Renamed %d items", done);
     else if (first_err >= 0) {
@@ -141,7 +153,7 @@ static void apply(void) {
         u8_from_w(name, sizeof name, path_leaf(R.paths[first_err]), -1);
         app_toast("Renamed %d of %d. \"%s\" wasn't renamed because %s.", done, asked, name, error_text(errs[first_err]));
     }
-    if (k) {
+    if (ui_undo_mark() != mark) {   /* remote items have no record */
         app.toast_undo = true;
         bare_wake_in(6.2f);
     }

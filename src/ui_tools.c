@@ -230,6 +230,8 @@ static void close_tool(void) {
     work_stop();
     clear_results();
     drop_snap();
+    /* The watch of the folder must not stop a rename or delete of a parent folder. */
+    if (T.tool == TOOL_MAP && T.map_dir) treecache_release(T.map_dir);
     T.tool = TOOL_NONE;
     T.map_from_view = false;
     T.tab = 0;
@@ -1385,6 +1387,7 @@ static void map_zoom(uint32_t idx) {
 
 static void map_go(const wchar_t *dir) {
     if (!dir) return;
+    if (T.map_dir && plat_path_cmp(T.map_dir, dir)) treecache_release(T.map_dir);
     set_str(&T.map_dir, dir);
     run_map_mode(false);
 }

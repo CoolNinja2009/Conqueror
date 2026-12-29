@@ -165,9 +165,8 @@ static struct {
     int refusal;                /* why nothing would: 0, or REFUSE_* */
     BareVec2 at;                /* the pointer, logical window coordinates */
     bool from_arc;              /* entries of an archive tab are dragged (copy only) ... */
-    Tab *arc_tab;               /* ... from this tab ... */
-    ArcDrag *arc;               /* ... and extracted when they are dropped (the data object owns it once out) */
-    bool right;                 /* ours, dragged with the right button: the drop asks what to do */
+    ArcDrag *arc;               /* ... and extracted when they are dropped, as they were when the drag started */
+    bool right;                 /* dragged with the right button: the drop asks what to do */
     int other;                  /* from another program, with no file paths: OTHER_* */
     wchar_t *text;              /* OTHER_TEXT and OTHER_URL: the text */
 } D;
@@ -189,7 +188,7 @@ static struct {
     int pin;                    /* pinned before pin - 1 (0: not a pin drop) */
     bool bin;                   /* deleted (to the Recycle Bin) */
     bool link;                  /* shortcuts to them made in dir */
-    Tab *arc_tab;               /* archive entries: extracted into dir */
+    ArcDrag *arc;               /* archive entries: extracted into dir */
     wchar_t *text;              /* a web link or text: a file made from it in dir */
     bool url;
     wchar_t dir[ADDR_MAX];
@@ -237,15 +236,28 @@ static uint32_t pin_effect(void) {
     return (D.allowed & PLAT_DROP_LINK) ? PLAT_DROP_LINK : (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY : PLAT_DROP_NONE;
 }
 
-/* A drop with Alt, or "Create shortcuts here": a shortcut in dir to each item. */
+/* A drop with Alt, or "Create shortcuts here": a shortcut in dir to each item. All of them are one Undo step. */
 static void link_drop(wchar_t *const *paths, int count, const wchar_t *dir) {
-    int made = 0;
+    int made = 0, kept = 0;
     uint32_t err = 0;
+    wchar_t **links = calloc((size_t)count, sizeof *links), path[ADDR_MAX];
     for (int i = 0; i < count; i++) {
-        uint32_t e = ops_new_shortcut(dir, paths[i], NULL, 0);
-        if (e) err = e;
-        else made++;
+        path[0] = 0;
+        uint32_t e = ops_new_shortcut(dir, paths[i], path, ADDR_MAX);
+        if (e) { err = e; continue; }
+        made++;
+        if (links && path[0] && (links[kept] = w_dup(path))) kept++;
     }
+    if (kept == 1) {
+        char name[NAME_MAX_U8];
+        u8_from_w(name, sizeof name, path_leaf(links[0]), -1);
+        ui_undo_new_file(links[0], name);
+    } else if (kept) {
+        char what[64];
+        snprintf(what, sizeof what, "%d " W_SHORTCUT "s", kept);
+        ui_undo_copies((const wchar_t *const *)links, kept, what);
+    }
+    free_paths(links, kept);
     if (made && !err) app_toast(made == 1 ? "Created a " W_SHORTCUT : "Created %d " W_SHORTCUT "s", made);
     else if (made) app_toast("Created %d " W_SHORTCUT "s. Some couldn't be created (" W_ERROR " %lu).", made, (unsigned long)err);
     else app_toast("Couldn't create the " W_SHORTCUT " (" W_ERROR " %lu).", (unsigned long)err);
@@ -347,6 +359,12 @@ static bool links_ok(const wchar_t *dir) {
     return !D.from_arc && (D.allowed & PLAT_DROP_LINK) && !ui_arc_in_archive(dir) && !rpath_is_remote(dir);
 }
 
+static bool all_here(const wchar_t *dir) {
+    for (int i = 0; i < D.count; i++)
+        if (!parent_is(D.paths[i], dir)) return false;
+    return true;
+}
+
 /* Explorer's rule: Ctrl copies, Shift moves, Alt (or Ctrl+Shift) makes shortcuts; otherwise a move on the same
  * drive and a copy to another. Only what the source allows. */
 static uint32_t decide(const wchar_t *dir, bool ctrl, bool shift, bool alt) {
@@ -368,10 +386,15 @@ static uint32_t decide(const wchar_t *dir, bool ctrl, bool shift, bool alt) {
             : same_volume(D.paths[0], dir) ? PLAT_DROP_MOVE : PLAT_DROP_COPY;
     if (!(D.allowed & e)) e = (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY
                            : (D.allowed & PLAT_DROP_MOVE) ? PLAT_DROP_MOVE : PLAT_DROP_NONE;
-    if (e == PLAT_DROP_MOVE) {
-        bool all_here = true;
-        for (int i = 0; i < D.count && all_here; i++) all_here = parent_is(D.paths[i], dir);
-        if (all_here) { D.refusal = REFUSE_HERE; return PLAT_DROP_NONE; }
+    if (e == PLAT_DROP_MOVE && all_here(dir)) {
+#ifdef _WIN32
+        /* The right button asks what to do, so a copy or shortcuts in the same folder stay possible. Linux has no
+         * such menu (plat_dnd_choose takes the preferred effect): there, a short slip must not copy the file. */
+        if (D.right && (D.allowed & PLAT_DROP_COPY)) return PLAT_DROP_COPY;
+        if (D.right && links_ok(dir)) return PLAT_DROP_LINK;
+#endif
+        D.refusal = REFUSE_HERE;
+        return PLAT_DROP_NONE;
     }
     return e;
 }
@@ -434,12 +457,14 @@ static void retarget(BareVec2 at, bool ctrl, bool shift, bool alt) {
         D.hot = z->id;
         wcsncpy(D.hot_dir, z->dir, ADDR_MAX - 1);
         D.hot_dir[ADDR_MAX - 1] = 0;
-        D.hot_execute = z->execute;
+        bool self = false;       /* a dragged program is not a target for itself */
+        for (int i = 0; z->execute && i < D.count && !self; i++) self = plat_path_cmp(z->dir, D.paths[i]) == 0;
+        D.hot_execute = z->execute && !self;
         D.hot_peer = z->peer;
         D.hot_pin = z->pin;
         D.hot_bin = z->bin;
         D.refusal = REFUSE_NONE;
-        D.effect = z->rest ? PLAT_DROP_NONE
+        D.effect = z->rest || self ? PLAT_DROP_NONE
                  : z->pin ? pin_effect()
                  : z->bin ? (D.from_arc ? PLAT_DROP_NONE : D.allowed & PLAT_DROP_MOVE)
                  : z->peer ? (!D.from_arc && (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY : PLAT_DROP_NONE)
@@ -549,6 +574,7 @@ static uint32_t dt_enter(PlatDragData *data, uint32_t ks, int x, int y, uint32_t
     }
     D.active = D.count > 0 || D.other;
     D.allowed = allowed;
+    if (!D.ours) D.right = (ks & PLAT_DRAG_RIGHT) != 0;
     bool c, s, a;
     keys_of(ks, &c, &s, &a);
     if (D.active) retarget(pointer_at(x, y), c, s, a);
@@ -562,6 +588,7 @@ static uint32_t dt_over(uint32_t ks, int x, int y, uint32_t allowed) {
     if (TabDrag.on) return tab_over(pointer_at(x, y));
     if (!D.active) return PLAT_DROP_NONE;
     D.allowed = allowed;
+    if (!D.ours) D.right = (ks & PLAT_DRAG_RIGHT) != 0;
     bool c, s, a;
     keys_of(ks, &c, &s, &a);
     retarget(pointer_at(x, y), c, s, a);
@@ -592,6 +619,7 @@ static uint32_t dt_drop_at(uint32_t ks, int x, int y, uint32_t allowed) {
     uint32_t e = PLAT_DROP_NONE;
     if (D.active) {
         D.allowed = allowed;
+        if (!D.ours) D.right = (ks & PLAT_DRAG_RIGHT) != 0;
         bool c, s, a;
         keys_of(ks, &c, &s, &a);
         retarget(pointer_at(x, y), c, s, a);
@@ -601,6 +629,7 @@ static uint32_t dt_drop_at(uint32_t ks, int x, int y, uint32_t allowed) {
             !D.from_arc) {
             uint32_t can = D.allowed & (PLAT_DROP_COPY | PLAT_DROP_MOVE);
             if (ui_arc_in_archive(D.hot_dir)) can &= PLAT_DROP_COPY;
+            if (all_here(D.hot_dir)) can &= ~PLAT_DROP_MOVE;
             if (links_ok(D.hot_dir)) can |= PLAT_DROP_LINK;
             static const wchar_t *const labels[4] = { L"Move here", L"Copy here", L"Create " W_WIDE(W_SHORTCUT) L"s here", L"Cancel" };
             e = plat_dnd_choose(x, y, can, e, labels);
@@ -635,7 +664,8 @@ static uint32_t dt_drop(PlatDragData *data, uint32_t e) {
         P.pin = D.hot_pin;
         P.bin = D.hot_bin;
         P.link = e == PLAT_DROP_LINK && !D.hot_pin && !D.hot_execute && !D.hot_peer;
-        P.arc_tab = D.from_arc ? D.arc_tab : NULL;
+        P.arc = D.arc;          /* taken over */
+        D.arc = NULL;
         wcsncpy(P.dir, D.hot_dir, ADDR_MAX - 1);
         P.dir[ADDR_MAX - 1] = 0;
         D.paths = NULL;
@@ -676,8 +706,8 @@ static void arc_end(void *ctx) { ui_arc_drag_end((ArcDrag *)ctx); }
 static void drag_out(void) {
     PlatDragData *obj = NULL;
     if (D.arc) {
-        obj = plat_dnd_lazy_files(arc_files, arc_end, D.arc);   /* takes the drag: the object frees it */
-        D.arc = NULL;           /* the object owns it now */
+        /* the object has its own reference: ours stays for a drop back on this window */
+        obj = plat_dnd_lazy_files(arc_files, arc_end, ui_arc_drag_ref(D.arc));
     } else {
         obj = clip_shell_data((const wchar_t *const *)D.paths, D.count);
     }
@@ -741,7 +771,6 @@ void ui_dnd_start(Tab *t) {
     drag_clear();
     if (t->arc && !(D.arc = ui_arc_drag_begin(t))) { free_paths(list, n); return; }
     D.from_arc = D.arc != NULL;
-    D.arc_tab = t->arc ? t : NULL;
     D.paths = list;
     D.count = n;
     D.allowed = D.from_arc ? PLAT_DROP_COPY : PLAT_DROP_COPY | PLAT_DROP_MOVE | PLAT_DROP_LINK;
@@ -801,14 +830,15 @@ void ui_dnd_frame(void) {
         else if (P.pin) pin_drop(P.paths, P.count, P.pin - 1);
         else if (P.bin) ui_ops_delete_paths((const wchar_t *const *)P.paths, P.count, false);
         else if (P.link) link_drop(P.paths, P.count, P.dir);
-        else if (P.arc_tab) ui_arc_extract_selected_to(P.arc_tab, P.dir);
+        else if (P.arc) ui_arc_extract_drag_to(P.arc, P.dir);
         else if (P.execute) open_with_drop(P.dir, P.paths, P.count);
         else if (P.peer) peer_drop(P.dir, P.paths, P.count);
         else ui_xfer_drop((const wchar_t *const *)P.paths, P.count, P.move, P.dir);
         free_paths(P.paths, P.count);
         P.paths = NULL;
         P.count = 0;
-        P.arc_tab = NULL;
+        ui_arc_drag_end(P.arc);
+        P.arc = NULL;
         P.pin = 0;
         P.bin = false;
         P.link = false;
@@ -829,6 +859,7 @@ void ui_dnd_frame(void) {
             /* the right button: Explorer's menu of what to do */
             uint32_t can = D.allowed & (PLAT_DROP_COPY | PLAT_DROP_MOVE);
             if (D.from_arc || ui_arc_in_archive(D.hot_dir)) can &= PLAT_DROP_COPY;
+            if (all_here(D.hot_dir)) can &= ~PLAT_DROP_MOVE;
             if (links_ok(D.hot_dir)) can |= PLAT_DROP_LINK;
             static const wchar_t *const labels[4] = { L"Move here", L"Copy here", L"Create " W_WIDE(W_SHORTCUT) L"s here", L"Cancel" };
             e = plat_dnd_choose(sx, sy, can, e, labels);
@@ -838,7 +869,7 @@ void ui_dnd_frame(void) {
         } else if (e != PLAT_DROP_NONE && D.hot_bin) {
             ui_ops_delete_paths((const wchar_t *const *)D.paths, D.count, false);
         } else if (e != PLAT_DROP_NONE && D.from_arc) {
-            ui_arc_extract_selected_to(D.arc_tab, D.hot_dir);
+            ui_arc_extract_drag_to(D.arc, D.hot_dir);
         } else if (e != PLAT_DROP_NONE) {
             if (D.hot_peer) peer_drop(D.hot_dir, D.paths, D.count);
             else if (D.hot_execute) open_with_drop(D.hot_dir, D.paths, D.count);

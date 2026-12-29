@@ -168,6 +168,8 @@ TEST(subcommands_and_arguments) {
     CHECK(!cmd_parse(":send laptop", &ctx, &p));               /* no peers yet */
     CHECK(cmd_parse(":copy sub @laptop", &ctx, &p) && !strcmp(p.peer, "laptop") && p.argc == 1);   /* paths are there */
     CHECK(!cmd_parse(":copy sub @", &ctx, &p) && p.status == CMD_NO_PEERS);
+    fx_dir(L"@types");
+    CHECK(cmd_parse(":go \"@types\"", &ctx, &p) && !p.peer[0] && p.argc == 1);   /* in quotes it is a name */
     CmdContext rule = ctx;
     rule.syntax_only = true;
     CHECK(!cmd_parse(":copy sub @laptop", &rule, &p) && p.status == CMD_NO_PEERS);

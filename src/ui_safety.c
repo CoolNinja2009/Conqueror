@@ -105,6 +105,7 @@ static struct {
     uint32_t *errors;
     int n;
     wchar_t *target;
+    ElevHow how;                  /* copy, move: when the name is taken */
     bool locked, denied, info_only;
     PlatLocker lockers[MAX_LOCKERS];
     int nlockers;
@@ -293,6 +294,7 @@ static bool keep_failed(UiSafeOp op, const wchar_t *const *paths, const uint32_t
         if (errors[i] == PLAT_ERR_ACCESS_DENIED) S.denied = true;
     }
     S.op = op;
+    S.how = ELEV_KEEP_BOTH;
     if (target) S.target = w_dup(target);
     return S.n > 0;
 }
@@ -307,6 +309,8 @@ bool ui_safety_failed(UiSafeOp op, const wchar_t *const *paths, const uint32_t *
     S.sheet = SH_FAILED;
     return true;
 }
+
+void ui_safety_conflict(OpsConflict how) { S.how = (ElevHow)how; }
 
 static void show_in_use(const wchar_t *path) {
     if (S.sheet != SH_NONE) return;
@@ -361,12 +365,13 @@ static void retry(void) {
         }
         if (e) { app_toast("Couldn't rename to \"%s\" (" W_ERR_TEXT ").", name, W_ERR_ARG(e)); break; }
         wchar_t parent[ADDR_MAX], now[ADDR_MAX];
+        app_toast("Renamed to \"%s\"", name);   /* first: a new message removes the Undo button */
         if (path_parent(S.paths[0], parent, ADDR_MAX) && path_join(now, ADDR_MAX, parent, S.target)) {
+            uint32_t mark = ui_undo_mark();
             ui_undo_rename(now, path_leaf(S.paths[0]));
-            app.toast_undo = true;
-            bare_wake_in(6.2f);
+            app.toast_undo = ui_undo_mark() != mark;
+            if (app.toast_undo) bare_wake_in(6.2f);
         }
-        app_toast("Renamed to \"%s\"", name);
         Tab *t = active_tab();
         if (t) { tab_select_soon(t, name); tab_reload(t, true); }
         break;
@@ -393,7 +398,7 @@ static void run_as_admin(void) {
     ElevJob j = { 0 };
     j.op = S.op == UI_SAFE_COPY ? ELEV_COPY : S.op == UI_SAFE_MOVE ? ELEV_MOVE : S.op == UI_SAFE_RECYCLE ? ELEV_RECYCLE
          : S.op == UI_SAFE_DELETE ? ELEV_DELETE : ELEV_RENAME;
-    j.how = ELEV_KEEP_BOTH;
+    j.how = S.how;
     j.target = S.target;
     j.paths = calloc((size_t)S.n, sizeof *j.paths);
     for (int i = 0; j.paths && i < S.n; i++)
@@ -507,12 +512,14 @@ static void restore_marked(void) {
         if (path_parent(it->original, parent, ADDR_MAX)) {
             uint32_t a = plat_attrs(parent);
             if (a == PLAT_ATTR_INVALID) plat_make_dirs(parent);   /* the folder was deleted too: it comes back */
-            if (plat_attrs(to) != PLAT_ATTR_INVALID) {   /* the name is taken: a free name, so nothing is lost */
+            if (ops_taken(parent, path_leaf(it->original))) {   /* the name is taken: a free name, so nothing is lost */
                 wchar_t free_name[300];
                 if (ops_free_name(parent, path_leaf(it->original), free_name, 300)) path_join(to, ADDR_MAX, parent, free_name);
             }
         }
-        uint32_t e = plat_recycle_restore(it->recycled, to);
+        wchar_t api[ADDR_MAX + 16];
+        path_for_api(api, countof(api), to);
+        uint32_t e = plat_recycle_restore(it->recycled, api);
         if (e) {
             failed++;
             if (!why[0]) {

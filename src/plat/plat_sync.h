@@ -79,6 +79,8 @@ void     plat_thread_priority(PlatThread *t, PlatPriority p);
 void     plat_thread_cancel_io(PlatThread *t);
 uint32_t plat_thread_id(void);
 uint32_t plat_process_id(void);
+/* True while a process with this id runs, also when it can not be opened. */
+bool     plat_process_alive(uint32_t pid);
 
 /* The calling thread's use of COM and the shell. PLAT_APARTMENT_UI: a single-threaded apartment for a window's
  * thread (and no OLE1 DDE). Returns true when the thread must call plat_thread_os_end later. */

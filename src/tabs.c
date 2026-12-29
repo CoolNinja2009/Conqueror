@@ -20,6 +20,7 @@
 #include "repos.h"
 #include "sizes.h"
 #include "tags.h"
+#include "plat/plat.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -120,8 +121,10 @@ const FsEntry *tab_at(Tab *t, int pos) {
 
 int tab_find(Tab *t, uint64_t id) {
     int n = tab_count(t);
-    for (int i = 0; i < n; i++)
-        if (tab_at(t, i)->id == id) return i;
+    for (int i = 0; i < n; i++) {
+        const FsEntry *e = tab_at(t, i);   /* NULL: a refresh gave a shorter list, and the view is not made again yet */
+        if (e && e->id == id) return i;
+    }
     return -1;
 }
 
@@ -811,6 +814,7 @@ static void close_listing(Tab *t) {
     ui_sizes_watch(t, NULL);
     t->list = t->next = NULL;
     t->watch = NULL;
+    t->changed_at = t->changed_first = 0;
     memset(&t->snap, 0, sizeof t->snap);
     free(t->view);   /* positions in the old list. Home and This PC make no new view, so it must not stay */
     t->view = NULL;
@@ -1082,7 +1086,7 @@ void tab_reload(Tab *t, bool keep_view) {
     }
     /* A refresh in place: load beside the current listing and swap when it's
      * complete, so rows update without the view, focus or selection resetting. */
-    if (t->search_q[0]) { start_search(t); return; }   /* searching: search again */
+    if (t->search_q[0]) start_search(t);   /* searching: search again. The folder reloads too, for the box that clears */
     fs_release(t->next);
     t->next = open_listing(t);
 }
@@ -1100,6 +1104,7 @@ void tab_set_sort(Tab *t, FsSort sort, bool desc) {
     t->sort = sort;
     t->desc = desc;
     if (t->list) fs_sort(t->list, sort, desc);
+    if (t->next) fs_sort(t->next, sort, desc);   /* a refresh that loads must not bring the old order back */
     t->reveal = true;
     views_changed(t);   /* a folder with its own view keeps the new order */
 }
@@ -1162,6 +1167,17 @@ void tab_reveal(Tab *t, const FsEntry *e) {
     if (p[0] && path_parent(p, parent, countof(parent))) tab_go(t, LOC_DIR, parent, name);
 }
 
+/* A shortcut (.lnk) to a folder opens the folder here, as in Explorer. A network target is not examined, because a
+ * share that is offline stops the window: Windows opens it. */
+bool tab_link_folder(const wchar_t *path, wchar_t *out, int cap) {
+    const wchar_t *dot = wcsrchr(path, L'.');
+    wchar_t raw[ADDR_MAX];
+    if (!dot || _wcsicmp(dot, L".lnk") || !plat_shell_link_target(path, raw, countof(raw))) return false;
+    if (!plat_env_expand(raw, out, cap) || path_is_unc(out)) return false;
+    uint32_t a = plat_attrs(out);
+    return a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY);
+}
+
 void tab_open(Tab *t, const FsEntry *e) {
     wchar_t p[ADDR_MAX];
     tab_entry_path(t, e, p, countof(p));
@@ -1183,6 +1199,8 @@ void tab_open(Tab *t, const FsEntry *e) {
         tab_go(t, LOC_DIR, p, NULL);
         return;
     }
+    wchar_t folder[ADDR_MAX];
+    if (tab_link_folder(p, folder, countof(folder))) { tab_go(t, LOC_DIR, folder, NULL); return; }
     if (ui_seeds_is_packet(p)) { ui_cmd_on(UC_SEEDS_PLANT, t, (const wchar_t *[]){ p }, 1); return; }
     if (ui_openalways_start(p)) return;   /* the app of "Always open with" */
     /* Media plays in Conqueror's own player (the "player" setting: Conqueror Player, else VLC), whatever Windows'
@@ -1206,7 +1224,47 @@ void tab_open(Tab *t, const FsEntry *e) {
     }
 }
 
+#define OPEN_MANY_MAX 15
+
+/* Open all: the files open first. Then the folders and archives open, the first in this tab and the others in new tabs.
+ * Only one video or song plays, because each player start replaces the one before. */
+static void open_selected(Tab *t) {
+    uint64_t ids[OPEN_MANY_MAX];
+    wchar_t *folders[OPEN_MANY_MAX];
+    int n = 0, nf = 0;
+    bool played = false, skipped = false;
+    for (int i = 0; i < tab_count(t); i++) {   /* the items that show: a filter can hide a part of the selection */
+        const FsEntry *e = tab_at(t, i);
+        if (!e || !tab_selected(t, e->id)) continue;
+        if (n == OPEN_MANY_MAX) { app_toast("Select %d items or fewer to open them at the same time.", OPEN_MANY_MAX); return; }
+        ids[n++] = e->id;
+    }
+    for (int k = 0; k < n; k++) {
+        int at = tab_find(t, ids[k]);
+        if (at < 0) continue;
+        const FsEntry *e = tab_at(t, at);
+        wchar_t p[ADDR_MAX], link[ADDR_MAX];
+        tab_entry_path(t, e, p, countof(p));
+        if (!p[0]) continue;
+        bool local = !t->remote && !t->arc;
+        const wchar_t *folder = fs_is_dir(e) || (local && arcview_is_archive_name(p)) ? p
+                              : local && tab_link_folder(p, link, countof(link)) ? link : NULL;
+        if (folder) { if ((folders[nf] = _wcsdup(folder)) != NULL) nf++; continue; }
+        WatchKey key;
+        if (player_is_audio(p) || tab_watch_key(t, e, &key)) {
+            if (played) { skipped = true; continue; }
+            played = true;
+        }
+        tab_open(t, e);
+    }
+    for (int k = 1; k < nf; k++) app_new_tab(LOC_DIR, folders[k], false);
+    if (nf) tab_go(t, LOC_DIR, folders[0], NULL);
+    for (int k = 0; k < nf; k++) free(folders[k]);
+    if (skipped) app_toast("Only one video or song plays at a time.");
+}
+
 void tab_open_selection(Tab *t) {
+    if (t->sel.count > 1 && !picker_active()) { open_selected(t); return; }   /* the picker accepts the selection itself */
     int p = t->focus ? tab_find(t, t->focus) : -1;
     if (p >= 0 && (tab_selected(t, t->focus) || t->sel.count == 0)) { tab_open(t, tab_at(t, p)); return; }
     for (int i = 0; i < tab_count(t); i++) {
@@ -1229,7 +1287,7 @@ static int kept_by_name(const void *a, const void *b) { return _stricmp(((const 
 
 /* A program that writes a file by a replace (a new file, then a rename over the old one) gives it a new file ID. A star
  * rating does this too. The selection and the focus go by ID, so they find the item again by its name in the new listing ns. */
-static void keep_replaced(Tab *t, const FsSnap *ns) {
+static void keep_replaced(Tab *t, const FsSnap *ns, uint64_t *anchor) {
     if (!t->list || t->sel.count < 1) return;
     Kept *k = malloc(sizeof *k * (size_t)t->sel.count);
     if (!k) return;
@@ -1258,6 +1316,7 @@ static void keep_replaced(Tab *t, const FsSnap *ns) {
         tab_select(t, hit->id, false);
         tab_select(t, e->id, true);
         if (t->focus == hit->id) t->focus = e->id;
+        if (*anchor == hit->id) *anchor = e->id;
     }
     free(k);
 }
@@ -1268,12 +1327,15 @@ void tab_update(Tab *t) {
         tab_wake(t);
     }
     if (t->kind != LOC_DIR && !t->filter[0] && !t->search && !t->search_q[0]) return;   /* the places */
+    /* The anchor of Shift ranges is a position. A sort, a filter or a refresh moves the items, so it follows its item. */
+    const FsEntry *at = t->focus ? tab_at(t, t->anchor) : NULL;
+    uint64_t anchor = at ? at->id : 0;
     search_update(t);
     /* a background refresh finished: swap it in, keeping the view */
     if (t->next) {
         FsSnap ns = fs_snap(t->next);
         if (ns.status != FS_LOADING && (ns.sorted || ns.status != FS_READY)) {
-            keep_replaced(t, &ns);
+            keep_replaced(t, &ns, &anchor);
             if (t->shown == t->list) t->shown = t->next;
             fs_release(t->list);
             t->list = t->next;
@@ -1304,10 +1366,19 @@ void tab_update(Tab *t) {
         }
     }
     /* changes in the folder: refresh after they settle (a burst of writes is one refresh) */
-    if (fs_watch_changed(t->watch)) t->changed_at = now_ms();
-    if (t->changed_at && now_ms() - t->changed_at > 250 && !t->next) {
-        t->changed_at = 0;
-        t->next = open_listing(t);   /* the folder only: a running search isn't restarted for it */
+    if (fs_watch_changed(t->watch)) {
+        t->changed_at = now_ms();
+        if (!t->changed_first) t->changed_first = t->changed_at;
+    }
+    if (t->changed_at && !t->next) {
+        /* Changes that do not stop get a refresh too. A folder that is slow to read waits longer for it. */
+        double done = 0;
+        fs_timing(t->list, NULL, &done);
+        uint64_t longest = done > 500 ? (uint64_t)done * 4 : 2000;
+        if (now_ms() - t->changed_at > 250 || now_ms() - t->changed_first > longest) {
+            t->changed_at = t->changed_first = 0;
+            t->next = open_listing(t);   /* the folder only: a running search isn't restarted for it */
+        }
     }
     if (t->changed_at) bare_wake_in(0.3f);
 
@@ -1344,16 +1415,21 @@ void tab_update(Tab *t) {
             /* Keep the focused row where it is on the screen: scroll by how far it moved in the list. */
             int after = tab_find(t, t->focus);
             float step = ui_files_row_step(t);
-            if (after >= 0) t->anchor = after;
             if (after >= 0 && after != before && step > 0) {
                 float y = t->scroll_y + (float)(after - before) * step;
                 bare_scroll_to(tab_list_id(t), -1, y < 0 ? 0 : y, true);
             }
         }
         if (t->continue_watching || t->last_watched) {
-            int p = t->focus ? tab_find(t, t->focus) : -1;
-            t->anchor = p >= 0 ? p : 0;
-            t->reveal = p >= 0;
+            t->reveal = t->focus && tab_find(t, t->focus) >= 0;
+        }
+        if (anchor && t->focus) {
+            at = tab_at(t, t->anchor);
+            if (!at || at->id != anchor) {
+                int p = tab_find(t, anchor);
+                if (p < 0) p = tab_find(t, t->focus);
+                t->anchor = p < 0 ? 0 : p;
+            }
         }
         t->sel_dirty = true;
         /* Bare hit-tests against where things were drawn last frame: one more frame after the rows move, so a

@@ -82,6 +82,8 @@ bool ui_list_jump;             /* see app.h */
 
 static bool kb_focus;          /* show the focus ring: the keyboard moved it */
 
+bool ui_files_focus_shown(void) { return kb_focus; }
+
 /* Drag to select (see band_update) */
 static struct {
     bool down;            /* a press on this list is going on */
@@ -278,6 +280,11 @@ static bool archive_state(Tab *t, const FsSnap *s) {
     return true;
 }
 
+/* A folder with no rows has its own menu too: New, Paste, Properties. Call it inside the element of the state. */
+static void folder_menu_click(Tab *t) {
+    if (bare_this().right_clicked && t->kind == LOC_DIR && !ui_dnd_swallow()) { tab_select_none(t); ui_ctx_space(); }
+}
+
 /* True when a state was shown instead of the items. */
 static bool folder_state(Tab *t) {
     FsSnap *s = &t->snap;
@@ -329,14 +336,20 @@ static bool folder_state(Tab *t) {
                      t->progress.documents_unread == 1 ? " 1 document couldn't be fully read."
                                                        : " %d documents couldn't be fully read.", t->progress.documents_unread);
         bool cloud = tab_content_shown(t) && t->progress.cloud;
-        state_card(IC_SEARCH, "No matches", detail, &action, "Clear search", cloud ? "Search online-only files" : NULL);
+        bare_stack(.id = PID("nomatch_search"), .width = BARE_GROW, .height = BARE_GROW) {
+            folder_menu_click(t);
+            state_card(IC_SEARCH, "No matches", detail, &action, "Clear search", cloud ? "Search online-only files" : NULL);
+        }
         if (action == 1) t->filter[0] = 0;
         else if (action == 2) ui_ops_search_cloud(t);
         return true;
     }
     if (tab_count(t) == 0 && t->qf_query && s->count > 0 && s->status != FS_LOADING) {   /* the folder filter */
         snprintf(detail, sizeof detail, "Nothing that %s shows matches the filter \"%s\".", t->title, t->qf);
-        state_card(IC_SEARCH, "No matches", detail, &action, "Remove the filter", NULL);
+        bare_stack(.id = PID("nomatch_filter"), .width = BARE_GROW, .height = BARE_GROW) {
+            folder_menu_click(t);
+            state_card(IC_SEARCH, "No matches", detail, &action, "Remove the filter", NULL);
+        }
         if (action == 1) ui_cmd(UC_FILTER_CLEAR, t);
         return true;
     }
@@ -384,6 +397,7 @@ static bool folder_state(Tab *t) {
             bare_stack(.id = PID("empty_drop"), .width = BARE_GROW, .height = BARE_GROW) {
                 if (t->kind == LOC_DIR && t->path && (!t->arc || ui_arc_can_change(t)) && !tab_searching(t))
                     ui_dnd_zone(tab_list_id(t), bare_this().rect, t->path);
+                folder_menu_click(t);
                 state_card(IC_FOLDER, "This folder is empty",
                            "New files and folders appear here as soon as they're created.", &action, NULL, NULL);
             }
@@ -493,6 +507,7 @@ static void item_box(Tab *t, const FsEntry *e, bool sel, bool show, float x, flo
         if (b.clicked) {
             tab_select(t, e->id, !sel);
             t->focus = e->id;
+            kb_focus = false;
             int p = tab_find(t, e->id);
             if (p >= 0) t->anchor = p;
         }
@@ -767,6 +782,11 @@ static void drag_source(Tab *t, const FsEntry *e, int pos, BareState s, BareId i
         } else if (spring_id == id) spring_id = 0;
     } else {
         const char *ext = e->name + e->ext;
+        if (s.middle_clicked && !t->remote && !_stricmp(ext, "lnk")) {   /* a shortcut to a folder, as a folder */
+            wchar_t p[ADDR_MAX], folder[ADDR_MAX];
+            tab_entry_path(t, e, p, ADDR_MAX);
+            if (tab_link_folder(p, folder, ADDR_MAX)) app_new_tab(LOC_DIR, folder, false);
+        }
         if (!_stricmp(ext, "exe") || !_stricmp(ext, "com") ||
             !_stricmp(ext, "bat") || !_stricmp(ext, "cmd")) {
             wchar_t p[ADDR_MAX];
@@ -2007,20 +2027,26 @@ static void type_ahead(Tab *t, char c) {
     app.type_ahead[len] = c;
     app.type_ahead[len + 1] = 0;
     app.type_ahead_at = now;
-    int n = tab_count(t), start = tab_find(t, t->focus);
-    if (start < 0) start = 0;
-    else if (len == 0) start++;   /* the same letter again moves on to the next match */
-    for (int k = 0; k < n; k++) {
-        int i = (start + k) % n;
-        const FsEntry *e = tab_at(t, i);
-        if (u8_starts_with_ci(e->name, app.type_ahead)) {
-            tab_select_none(t);
-            tab_select(t, e->id, true);
-            t->focus = e->id;
-            t->anchor = i;
-            t->reveal = true;
-            kb_focus = true;
-            return;
+    int n = tab_count(t), at = tab_find(t, t->focus);
+    /* The same letter again moves on to the next match: when no name starts with "aaa", "a" does from the next item. */
+    bool same = true;
+    for (size_t i = 0; i <= len; i++) if (app.type_ahead[i] != c) same = false;
+    char one[2] = { c, 0 };
+    for (int pass = 0; pass < (same && len ? 2 : 1); pass++) {
+        const char *prefix = pass ? one : app.type_ahead;
+        int start = at < 0 ? 0 : pass || !len ? at + 1 : at;
+        for (int k = 0; k < n; k++) {
+            int i = (start + k) % n;
+            const FsEntry *e = tab_at(t, i);
+            if (u8_starts_with_ci(e->name, prefix)) {
+                tab_select_none(t);
+                tab_select(t, e->id, true);
+                t->focus = e->id;
+                t->anchor = i;
+                t->reveal = true;
+                kb_focus = true;
+                return;
+            }
         }
     }
 }
@@ -2055,17 +2081,12 @@ void ui_files_keys(void) {
     if (n == 0) return;
     if (ctrl && bare_key_pressed(BARE_KEY_A)) { tab_select_all(t); return; }
     if (ctrl && shift && bare_key_pressed(BARE_KEY_C)) {   /* Copy as path, as Explorer */
-        static const wchar_t *list[4096];
-        static wchar_t store[64][ADDR_MAX];
-        int k = 0;
-        for (int i = 0; i < n && k < 64; i++) {
-            const FsEntry *e = tab_at(t, i);
-            if (!tab_selected(t, e->id)) continue;
-            tab_entry_path(t, e, store[k], ADDR_MAX);
-            list[k] = store[k];
-            k++;
-        }
-        if (k) { shell_copy_paths(list, k); app_toast(k == 1 ? "Copied the path" : "Copied %d paths", k); }
+        /* The paths go with the command: with no selection it takes the folder, and in an archive it refuses the selection. */
+        wchar_t **list = NULL;
+        int k = t->sel.count ? ui_xfer_selection(t, &list) : 0;
+        if (k) ui_cmd_on(UC_COPY_PATH, t, (const wchar_t *const *)list, k);
+        for (int i = 0; i < k; i++) free(list[i]);
+        free(list);
         return;
     }
     if (bare_key_pressed(BARE_KEY_ENTER)) {

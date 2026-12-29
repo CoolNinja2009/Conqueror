@@ -71,9 +71,22 @@ static bool place_set;
 static BareVec2 place_at;
 static int gather(Tab *t);
 static void free_paths(void);
-#define MAX_PATHS 512
-static wchar_t *paths[MAX_PATHS];
-static int path_count;
+#define CHECK_PATHS 512              /* the most items that a check of the menu reads from the disk */
+static wchar_t **paths;              /* all items of the menu: the actions get each of them */
+static int path_count, path_cap;
+
+static bool add_path(const wchar_t *path) {
+    if (path_count == path_cap) {
+        int cap = path_cap ? path_cap * 2 : 64;
+        wchar_t **more = realloc(paths, sizeof *more * (size_t)cap);
+        if (!more) return false;
+        paths = more;
+        path_cap = cap;
+    }
+    if (!(paths[path_count] = _wcsdup(path))) return false;
+    path_count++;
+    return true;
+}
 
 void ui_ctx_place(float x, float y) { place_set = true; place_at = (BareVec2){ x, y }; }
 
@@ -176,8 +189,7 @@ void ui_ctx_more(const wchar_t *const *list, int n) {
     C.tab = t->uid;
     if (list && n > 0) {
         free_paths();
-        for (int i = 0; i < n && path_count < MAX_PATHS; i++)
-            if ((paths[path_count] = _wcsdup(list[i])) != NULL) path_count++;
+        for (int i = 0; i < n && add_path(list[i]); i++) { }
     } else {
         Kind k = C.kind;
         C.kind = CTX_ITEMS;
@@ -214,7 +226,7 @@ static void count_songs(void) {
     for (int i = 0; i < path_count; i++) {
         if (!player_is_audio(paths[i])) continue;
         songs++;
-        if (own_covers < 64 && covers_own(paths[i], picture, ADDR_MAX)) own_covers++;
+        if (i < CHECK_PATHS && own_covers < 64 && covers_own(paths[i], picture, ADDR_MAX)) own_covers++;
     }
 }
 
@@ -222,9 +234,7 @@ static void count_songs(void) {
 static int gather(Tab *t) {
     free_paths();
     if (C.kind == CTX_PATH) {
-        paths[0] = _wcsdup(C.path);
-        if (!paths[0]) return 0;
-        path_count = 1;
+        if (!add_path(C.path)) return 0;
         any_dir = C.path_dir;
         any_file = !C.path_dir;
         if (any_file) count_songs();
@@ -233,13 +243,12 @@ static int gather(Tab *t) {
         return 1;
     }
     if (!t) return 0;
-    for (int i = 0; i < tab_count(t) && path_count < MAX_PATHS; i++) {
+    for (int i = 0; i < tab_count(t); i++) {
         const FsEntry *e = tab_at(t, i);
         if (!tab_selected(t, e->id)) continue;
-        wchar_t *p = malloc(sizeof(wchar_t) * ADDR_MAX);
-        if (!p) break;
+        wchar_t p[ADDR_MAX];
         tab_entry_path(t, e, p, ADDR_MAX);
-        paths[path_count++] = p;
+        if (!add_path(p)) break;
         if (fs_is_dir(e)) any_dir = true;
         else any_file = true;
     }
@@ -311,6 +320,14 @@ static void run_native(void) {
         r = shell_menu_show(NULL, (const wchar_t *const *)paths, same_folder());
     }
     if (r == SHELL_MENU_RENAME && k == CTX_ITEMS) ui_ops_rename(t);
+    else if (r == SHELL_MENU_RENAME && k == CTX_PATH && path_count == 1) {
+        if (!shell_is_drive(paths[0])) ui_ops_rename_path(t, paths[0]);
+        else {   /* the Disks view has no network drives and discs */
+            PlatDriveType dt = plat_drive_type(paths[0]);
+            bool disk = dt != PLAT_DRIVE_CDROM && dt != PLAT_DRIVE_REMOTE;
+            ui_cmd_on(disk && ui_cmd_here(UC_DISKS_RENAME) ? UC_DISKS_RENAME : UC_PROPERTIES, t, (const wchar_t *const *)paths, 1);
+        }
+    }
     else if (r == SHELL_MENU_FAILED) app_toast("The " W_OS " menu isn't available for this item");
 }
 
@@ -458,9 +475,9 @@ static bool label_row(Tab *t, int n) {
 static bool star_row(Tab *t, int n) {
     int now = -1, can = 0, hit = -1;
     bool all = C.kind == CTX_ITEMS && t && n == t->sel.count;   /* else the menu has only a part of a large selection */
-    for (int i = 0; i < n; i++) can += quick_meta_kind(paths[i]) != QK_OTHER;
+    for (int i = 0; i < n && !can; i++) can += quick_meta_kind(paths[i]) != QK_OTHER;
     if (!can) return false;
-    if (C.kind == CTX_ITEMS && t && t->sel.count <= MAX_PATHS)
+    if (C.kind == CTX_ITEMS && t && t->sel.count <= CHECK_PATHS)
         for (int i = 0; i < tab_count(t); i++) {
             PhotoInfo p;
             const FsEntry *e = tab_at(t, i);
@@ -1194,6 +1211,7 @@ static void space_menu(Tab *t) {
 }
 
 void ui_ctx_overlay(void) {
+    ui_cmd_frame();
     C.frame++;
     static BareVec2 last;
     BareVec2 m = bare_mouse();

@@ -128,6 +128,7 @@ bool seedview_group(const SeedView *v, int64_t group, SeedGroup *out) {
         if (j->state >= JOB_DONE) out->ended++;
         if (j->state == JOB_CANCELLED) out->cancelled++;
         if (j->state == JOB_FAILED) { out->failed++; if (!out->bad) out->bad = j; }
+        if (j->kind == JOB_PLANT && j->state == JOB_DONE && j->fault != FAULT_NONE && !out->bad) out->bad = j;   /* some files were left out */
         if (j->state == JOB_WORKS && !out->works) out->works = j;
     }
     return out->jobs > 0;

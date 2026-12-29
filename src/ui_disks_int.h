@@ -302,7 +302,7 @@ bool dk_backup_off_runs(void);                     /* a job of the kind "Before 
 /* ---- ui_disks_off.c: "Back up, then turn off" ---- */
 
 bool dk_off_active(void);
-const char *dk_off_blocked(void);                  /* the reason why the PC must stay on now: a change of a disk or a copy. NULL: none */
+const char *dk_off_blocked(void);                  /* the reason why the PC must stay on now: a change of a disk, unsaved work or a copy. NULL: none */
 bool dk_off_open(void);
 void dk_off_sheet(bool esc);
 void dk_off_frame(void);

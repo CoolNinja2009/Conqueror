@@ -80,10 +80,20 @@ static bool has_ext(const wchar_t *name) {
     return dot && dot != name && !wcschr(dot, PLAT_SEP);
 }
 
+static bool executable_ext(const wchar_t *name) {
+    const wchar_t *dot = wcsrchr(name, L'.');
+    if (!dot) return false;
+    wchar_t pathext[512];
+    if (!plat_env_get(L"PATHEXT", pathext, countof(pathext))) wcscpy(pathext, L".COM;.EXE;.BAT;.CMD");
+    for (wchar_t *ctx = NULL, *e = wcstok_s(pathext, L";", &ctx); e; e = wcstok_s(NULL, L";", &ctx))
+        if (_wcsicmp(e, dot) == 0) return true;
+    return false;
+}
+
 /* App Paths, as the Run dialog and Explorer's address bar use them. */
 static bool app_path(const wchar_t *name, wchar_t *out, int cap) {
     wchar_t key[600], exe[300];
-    _snwprintf(exe, countof(exe), has_ext(name) ? L"%ls" : L"%ls.exe", name);
+    _snwprintf(exe, countof(exe), has_ext(name) && executable_ext(name) ? L"%ls" : L"%ls.exe", name);
     exe[countof(exe) - 1] = 0;
     _snwprintf(key, countof(key), L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\%ls", exe);
     key[countof(key) - 1] = 0;
@@ -105,30 +115,40 @@ static bool app_path(const wchar_t *name, wchar_t *out, int cap) {
     return false;
 }
 
-static bool executable_ext(const wchar_t *name) {
-    const wchar_t *dot = wcsrchr(name, L'.');
-    if (!dot) return false;
-    wchar_t pathext[512];
-    if (!plat_env_get(L"PATHEXT", pathext, countof(pathext))) wcscpy(pathext, L".COM;.EXE;.BAT;.CMD");
-    for (wchar_t *ctx = NULL, *e = wcstok_s(pathext, L";", &ctx); e; e = wcstok_s(NULL, L";", &ctx))
-        if (_wcsicmp(e, dot) == 0) return true;
-    return false;
-}
-
 /* A bare program name on PATH (never the browsed folder: a misspelled path or
- * a file someone left in a download folder must not run by being typed). */
+ * a file someone left in a download folder must not run by being typed). As cmd does, the first folder of PATH that has the
+ * name with one of the extensions wins. */
 static bool find_program(const wchar_t *name, wchar_t *out, int cap) {
     if (app_path(name, out, cap)) return true;
     wchar_t path[32767];
     if (!plat_env_get(L"PATH", path, countof(path))) return false;
-    if (has_ext(name)) {
-        if (!executable_ext(name)) return false;
-        return plat_search_path(path, name, NULL, out, cap) > 0;
-    }
+    bool exact = has_ext(name) && executable_ext(name);   /* "python3.11" is not: its ".11" is part of the name */
     wchar_t pathext[512];
     if (!plat_env_get(L"PATHEXT", pathext, countof(pathext))) wcscpy(pathext, L".COM;.EXE;.BAT;.CMD");
-    for (wchar_t *ctx = NULL, *e = wcstok_s(pathext, L";", &ctx); e; e = wcstok_s(NULL, L";", &ctx))
-        if (plat_search_path(path, name, e, out, cap) > 0) return true;
+    for (const wchar_t *p = path; *p; ) {
+        wchar_t dir[ADDR_MAX];
+        int n = 0;
+        for (bool quoted = false; *p && (quoted || *p != L';'); p++) {
+            if (*p == L'"') quoted = !quoted;
+            else if (n < countof(dir) - 1) dir[n++] = *p;
+        }
+        dir[n] = 0;
+        if (*p) p++;
+        if (!n) continue;
+        if (exact) {
+            if (plat_search_path(dir, name, NULL, out, cap) > 0) return true;
+            continue;
+        }
+        wchar_t exts[512];
+        wcscpy(exts, pathext);
+        for (wchar_t *ctx = NULL, *e = wcstok_s(exts, L";", &ctx); e; e = wcstok_s(NULL, L";", &ctx)) {
+            wchar_t file[ADDR_MAX];
+            _snwprintf(file, countof(file), L"%ls%ls", name, e);
+            file[countof(file) - 1] = 0;
+            /* no extension argument: SearchPathW ignores it when the name has a dot */
+            if (plat_search_path(dir, file, NULL, out, cap) > 0) return true;
+        }
+    }
     return false;
 }
 
@@ -199,9 +219,13 @@ void addr_classify(const wchar_t *text, const wchar_t *cwd, AddrResult *r) {
         wchar_t full[ADDR_MAX];
         FsKind asis = FS_KIND_NONE;
         bool one_root = PLAT_ROOT_LEN == 1;
-        if (one_root && wcspbrk(cand, L"$%")) {   /* a name with "$" on the disk wins over a variable */
+        /* a name with "$" or "%" on the disk wins over a variable ("report%20final%20v2") */
+        if (one_root ? wcspbrk(cand, L"$%") != NULL : wcschr(cand, L'%') && !wcspbrk(cand, L"<>|\"?*")) {
             if (is_absolute(cand)) wcscpy(full, cand);
+            else if (!one_root && cand[0] == PLAT_SEP && cwd && plat_has_root(cwd))
+                _snwprintf(full, countof(full), L"%c:%ls", cwd[0], cand);   /* "\name": the drive's root */
             else if (!cwd || !path_join(full, countof(full), cwd, cand)) full[0] = 0;
+            full[countof(full) - 1] = 0;
             if (full[0] && path_normalize(full, countof(full), full)) asis = fs_kind(full, NULL);
         }
         if (asis != FS_KIND_NONE || resolve_path(cand, cwd, full, countof(full))) {
@@ -288,6 +312,17 @@ static int unc_prefix(wchar_t *out, int cap, const wchar_t *unc) {
     return n < 0 ? 0 : n;
 }
 
+/* The arguments of a program that starts without cmd, with %VARS% expanded as the Run dialog does. An unknown name stays. */
+static const wchar_t *program_args(const AddrResult *r, wchar_t *out, int cap) {
+    return r->args[0] && plat_env_expand(r->args, out, cap) ? out : r->args;
+}
+
+/* Windows starts these itself. Another file of PATHEXT (.msc, .vbs) needs the shell. */
+static bool is_image(const wchar_t *p) {
+    const wchar_t *dot = wcsrchr(p, L'.');
+    return dot && (_wcsicmp(dot, L".exe") == 0 || _wcsicmp(dot, L".com") == 0);
+}
+
 bool addr_build(const AddrResult *r, const wchar_t *cwd, AddrLaunch *o) {
     memset(o, 0, sizeof *o);
     if (!cwd || r->needs_folder) return false;
@@ -338,7 +373,9 @@ bool addr_build(const AddrResult *r, const wchar_t *cwd, AddrLaunch *o) {
         } else {
             wcsncpy(o->app, r->path, countof(o->app) - 1);
             wcsncpy(o->workdir, cwd, countof(o->workdir) - 1);   /* programs take UNC working folders */
-            if (r->args[0]) _snwprintf(o->cmdline, (size_t)cap, L"\"%ls\" %ls", r->path, r->args);
+            wchar_t args[ADDR_MAX];
+            const wchar_t *a = program_args(r, args, countof(args));
+            if (a[0]) _snwprintf(o->cmdline, (size_t)cap, L"\"%ls\" %ls", r->path, a);
             else _snwprintf(o->cmdline, (size_t)cap, L"\"%ls\"", r->path);
         }
         break;
@@ -426,7 +463,17 @@ bool addr_run(const AddrResult *r, const wchar_t *cwd, wchar_t *err, int err_cap
     }
     PlatProcSpec spec = { .exe = l.app, .cmdline = l.cmdline, .cwd = l.workdir,
                           .flags = PLAT_PROC_UNICODE_ENV | (l.console ? PLAT_PROC_NEW_CONSOLE : 0) };
+#ifdef _WIN32
+    bool program = r->kind == ADDR_EXEC && !r->script;
+    PlatProc *p = program && !is_image(r->path) ? NULL : plat_proc_start(&spec);
+    /* 740: ERROR_ELEVATION_REQUIRED. The shell asks for the rights (UAC). */
+    if (!p && program && (!is_image(r->path) || plat_last_error() == 740u)) {
+        wchar_t args[ADDR_MAX];
+        if (plat_proc_shell(r->path, program_args(r, args, countof(args)), l.workdir)) return true;
+    }
+#else
     PlatProc *p = plat_proc_start(&spec);
+#endif
     if (!p) {
         if (err) win_error(err, err_cap, L"Couldn't start", plat_last_error());
         return false;

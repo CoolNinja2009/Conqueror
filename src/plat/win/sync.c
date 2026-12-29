@@ -138,6 +138,14 @@ void plat_thread_cancel_io(PlatThread *t) { if (t) CancelSynchronousIo(t->h); }
 uint32_t plat_thread_id(void) { return GetCurrentThreadId(); }
 uint32_t plat_process_id(void) { return GetCurrentProcessId(); }
 
+bool plat_process_alive(uint32_t pid) {
+    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (!h) return GetLastError() == ERROR_ACCESS_DENIED;
+    bool alive = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+    CloseHandle(h);
+    return alive;
+}
+
 bool plat_thread_os_begin(PlatApartment a) {
     DWORD mode = a == PLAT_APARTMENT_MULTI ? COINIT_MULTITHREADED
                : a == PLAT_APARTMENT_UI ? COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE

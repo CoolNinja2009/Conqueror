@@ -29,8 +29,15 @@ const wchar_t *portable_exe_dir(void);    /* the folder of Conqueror.exe ("" bef
 
 /* Makes or removes the marker file (it takes effect at the next start). With on, it makes the data folder and copies
  * the database now into it (VACUUM INTO, after db_flush) when there is no state.db there yet. False with a sentence in
- * why when the folder of the program can't be written. */
+ * why when the folder of the program can't be written, or the copy failed (portable mode then stays off). */
 bool portable_set(bool on, char *why, int cap);
+/* What the last portable_set(true) that returned true did with the data. */
+typedef enum PortableCopy {
+    PORTABLE_ACTIVE,    /* portable mode runs now: the data is in the folder already */
+    PORTABLE_COPIED,
+    PORTABLE_KEPT       /* an older state.db was there: it stays, and the next start uses it */
+} PortableCopy;
+PortableCopy portable_copied(void);
 /* True when the marker file is there now (after portable_set, before a restart). */
 bool portable_next_start(void);
 

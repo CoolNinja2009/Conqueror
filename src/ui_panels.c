@@ -291,6 +291,7 @@ static BareState dock_button_help(BareId id, uint32_t glyph, bool enabled, bool 
         ui_icon(glyph, 15, !enabled ? L.faint : st.hovered || on ? tint : L.text);
     }
     if (!enabled) st.clicked = false;
+    if (st.clicked && st.focused) bare_focus(0);   /* as in ui_icon_button_help (look.c) */
     if (enabled && st.focused && bare_key_pressed(BARE_KEY_ENTER)) st.clicked = true;
     return st;
 }

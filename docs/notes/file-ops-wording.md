@@ -33,6 +33,7 @@ The rules for all areas are in `docs/notes/product-voice.md`.
 | Permanent delete confirmation, many items | Delete {count} items permanently? | Delete the selected items? This can't be undone. Review their names before continuing. | Delete permanently, Cancel |
 | Permanent delete success toast, one item | Item deleted | Permanently deleted `{name}`. | Dismiss |
 | Permanent delete success toast, many items | Items deleted | Permanently deleted {count} items. | Dismiss |
+| Delete to the Recycle Bin, some items deleted permanently | Items deleted | Moved to the Recycle Bin: {binned}. Permanently deleted: {count}. | Undo, Dismiss |
 | Copy, destination review | Copy {count} items | From `{source}` to `{destination}`. | Copy, Cancel |
 | Move, destination review | Move {count} items | From `{source}` to `{destination}`. | Move, Cancel |
 | Add to new folder, name field | Add to new folder | Create a folder in `{destination}` and move {count} items into it. Enter a name. | Create and move, Cancel |

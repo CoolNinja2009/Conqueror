@@ -41,6 +41,11 @@ bool dup_run(const wchar_t *const *roots, int nroots, uint64_t min_size, PlatAto
              void (*progress)(int stage, uint64_t done, uint64_t total, void *ctx), void *ctx, DupResult *out);
 void dup_free(DupResult *r);
 
+/* True when the folder name in dir holds deleted items (the Recycle Bin or a trash folder at the root of a volume) or
+ * data of the system there. A walk that can delete files must not go into it. A folder that the user names as a root
+ * is not such an item. compare.c uses this also. */
+bool dupes_is_bin(const wchar_t *dir, const wchar_t *name);
+
 /* A 128-bit hash of the bytes, for tests (the two halves have different seeds). */
 void dup_hash(const void *data, size_t n, uint64_t out[2]);
 

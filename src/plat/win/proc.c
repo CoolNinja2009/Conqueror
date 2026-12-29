@@ -76,6 +76,16 @@ bool plat_proc_exit_code(PlatProc *p, uint32_t *code) {
     return true;
 }
 
+bool plat_proc_shell(const PlatChar *exe, const PlatChar *args, const PlatChar *cwd) {
+    SHELLEXECUTEINFOW sei = { sizeof sei };
+    sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    sei.lpFile = exe;
+    sei.lpParameters = args && args[0] ? args : NULL;
+    sei.lpDirectory = cwd;
+    sei.nShow = SW_SHOWNORMAL;
+    return ShellExecuteExW(&sei) || GetLastError() == ERROR_CANCELLED;
+}
+
 void plat_proc_kill(PlatProc *p, uint32_t code) {
     if (!p) return;
     if (p->job) TerminateJobObject(p->job, code);
@@ -239,6 +249,53 @@ bool plat_proc_runs_in(const PlatChar *dir) {
         if (!h) continue;
         DWORD n = 32768;
         found = QueryFullProcessImageNameW(h, 0, path, &n) && n > k && path[k] == L'\\' && !_wcsnicmp(path, dir, k);
+        CloseHandle(h);
+    }
+    free(path);
+    CloseHandle(snap);
+    return found;
+}
+
+bool plat_proc_runs(const PlatChar *exe) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    bool found = false;
+    wchar_t *path = malloc(32768 * sizeof *path);
+    PROCESSENTRY32W e = { sizeof e };
+    for (BOOL ok = path && Process32FirstW(snap, &e); ok && !found; ok = Process32NextW(snap, &e)) {
+        HANDLE h = e.th32ProcessID ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.th32ProcessID) : NULL;
+        if (!h) continue;
+        DWORD n = 32768;
+        found = QueryFullProcessImageNameW(h, 0, path, &n) && !_wcsicmp(path, exe);
+        CloseHandle(h);
+    }
+    free(path);
+    CloseHandle(snap);
+    return found;
+}
+
+/* The waiting spare (win/spare.c) has a window of this class. */
+static bool is_spare(DWORD pid) {
+    for (HWND w = NULL; (w = FindWindowExW(NULL, w, L"ConquerorSpare", NULL)) != NULL;) {
+        DWORD p = 0;
+        GetWindowThreadProcessId(w, &p);
+        if (p == pid) return true;
+    }
+    return false;
+}
+
+bool plat_proc_other_runs(const PlatChar *exe) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    bool found = false;
+    wchar_t *path = malloc(32768 * sizeof *path);
+    PROCESSENTRY32W e = { sizeof e };
+    for (BOOL ok = path && Process32FirstW(snap, &e); ok && !found; ok = Process32NextW(snap, &e)) {
+        DWORD pid = e.th32ProcessID;
+        HANDLE h = pid && pid != GetCurrentProcessId() ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : NULL;
+        if (!h) continue;
+        DWORD n = 32768;
+        found = QueryFullProcessImageNameW(h, 0, path, &n) && !_wcsicmp(path, exe) && !is_spare(pid);
         CloseHandle(h);
     }
     free(path);

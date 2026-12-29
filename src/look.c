@@ -651,6 +651,7 @@ BareState ui_icon_button_help(BareId id, uint32_t cp, bool enabled, const char *
         ui_icon(cp, L.compact ? 11.0f : 14.0f, enabled ? L.text : L.faint);
     }
     if (!enabled) st.clicked = false;
+    if (st.clicked && st.focused) bare_focus(0);   /* a click does not take the keys from the file list; Enter is for a button that Tab reached */
     if (enabled && st.focused && bare_key_pressed(BARE_KEY_ENTER)) st.clicked = true;
     return st;
 }

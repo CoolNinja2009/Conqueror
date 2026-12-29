@@ -210,10 +210,13 @@ TEST(folder_is_ready_at_once) {
     plat_set_attrs(p, PLAT_ATTR_READONLY);
 #ifdef _WIN32
     fx_file(L"src\\trip\\day 1\\raw\\x.exe:Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n");
+    fx_path(p, L"src\\trip");
+    plat_set_attrs(p, PLAT_ATTR_HIDDEN);          /* the top folder keeps its mark */
 #endif
     const wchar_t *list[] = { L"src\\trip" };
     uint64_t id = submit(list, 1, L"out");
     CHECK(id != 0);
+    CHECK(instant_exists(state, id));
     Serve s;
     serve_start(&s, 2048);
     InstantStatus st = until(id, INSTANT_COPYING, 10000);
@@ -256,6 +259,9 @@ TEST(folder_is_ready_at_once) {
     fx_path(p, L"src\\trip\\a.jpg"); CHECK(plat_stat(p, &a));
     fx_path(p, L"out\\trip\\a.jpg"); CHECK(plat_stat(p, &b));
     CHECK(a.written == b.written && (b.attrs & PLAT_ATTR_READONLY));
+#ifdef _WIN32
+    fx_path(p, L"out\\trip"); CHECK(plat_attrs(p) & PLAT_ATTR_HIDDEN);
+#endif
     fx_path(p, L"src\\trip\\day 1\\raw\\x.exe"); CHECK(plat_stat(p, &a));
     fx_path(p, L"out\\trip\\day 1\\raw\\x.exe"); CHECK(plat_stat(p, &b));
     CHECK(a.written == b.written);
@@ -271,6 +277,7 @@ TEST(folder_is_ready_at_once) {
     CHECK(it.n == 1 && !wcscmp(it.to[0], p));
     instant_items_free(&it);
     CHECK(instant_forget(state, id));
+    CHECK(!instant_exists(state, id));
     CHECK(instant_jobs(state, &id, 1) == 0);
 }
 

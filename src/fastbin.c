@@ -53,6 +53,12 @@ static bool read_folder(Lane *a, const wchar_t *dir) {
             size_t k = wcslen(e.name);
             wchar_t *p = malloc((n + k + 2) * sizeof *p);
             if (p) { wmemcpy(p, dir, n); p[n] = PLAT_SEP; wmemcpy(p + n + 1, e.name, k + 1); }
+            if (p && path_dotted(p)) {                              /* not yet the form that keeps the name */
+                wchar_t *q = malloc((n + k + 10) * sizeof *q);
+                if (q) path_for_api(q, (int)(n + k + 10), p);
+                free(p);
+                p = q;
+            }
             ok = push(&a->out, p);
         }
     }

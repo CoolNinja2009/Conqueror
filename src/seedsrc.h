@@ -53,7 +53,7 @@ const wchar_t *seeds_plain(const wchar_t *path);
 
 /* ---- ZIP ---- */
 typedef struct SeedZip SeedZip;
-typedef struct SeedZipItem { const wchar_t *name; uint64_t size; uint32_t crc; bool good; } SeedZipItem;   /* good: this code can read it */
+typedef struct SeedZipItem { const wchar_t *name; uint64_t size; uint32_t crc; bool good, encrypted; } SeedZipItem;   /* good: this code can read it */
 SeedZip *seedzip_open(const wchar_t *path);
 int      seedzip_count(const SeedZip *z);
 bool     seedzip_item(SeedZip *z, int i, SeedZipItem *out);         /* name stays valid until the next call. False: a folder */

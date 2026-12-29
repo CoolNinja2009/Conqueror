@@ -109,7 +109,9 @@ ArcSplitResult arc_file_split(const wchar_t *src, const wchar_t *out_prefix, uin
                               void (*progress)(void *user, uint64_t done, uint64_t total),
                               bool (*cancelled)(void *user), void *user);
 
-ArcSplitResult arc_file_combine(const wchar_t *first_part, const wchar_t *out_path,
+/* replace: false gives PLAT_ERR_ALREADY_EXISTS when out_path is there. A missing part in the middle gives
+ * PLAT_ERR_FILE_NOT_FOUND with parts set to the last part before it. */
+ArcSplitResult arc_file_combine(const wchar_t *first_part, const wchar_t *out_path, bool replace,
                                 void (*progress)(void *user, uint64_t done, uint64_t total),
                                 bool (*cancelled)(void *user), void *user);
 

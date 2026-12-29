@@ -73,6 +73,8 @@ void          instant_plan_free(InstantPlan *p);
 bool instant_launch(const wchar_t *exe, const wchar_t *state_dir);
 /* The jobs on the disk. Returns their number, up to cap. */
 int  instant_jobs(const wchar_t *state_dir, uint64_t *ids, int cap);
+/* False when the job was removed (instant_forget). */
+bool instant_exists(const wchar_t *state_dir, uint64_t id);
 bool instant_status(const wchar_t *state_dir, uint64_t id, InstantStatus *out);
 /* Some of the files that the helper copies at this time. */
 bool instant_now(const wchar_t *state_dir, uint64_t id, FastFile now[FASTCOPY_LANES]);

@@ -1,7 +1,8 @@
 /* side_tree.c: the model of the folder tree of the navigation pane. See side_tree.h.
  * A node has a path, an open flag and a list of kids. The list never changes after the worker made it. A new read
  * makes a new list and puts the old one on a retire list. The UI thread frees the retire list in side_tree_frame,
- * when it holds no pointer into the lists. Nodes stay for the session. */
+ * when it holds no pointer into the lists. Nodes stay for the session. A closed node without subfolders goes back to
+ * unread, so its chevron stays and the next open reads again. */
 #include "side_tree.h"
 #include "plat/plat.h"
 #include <stdint.h>
@@ -144,6 +145,19 @@ typedef struct Job {
     wchar_t *path;
 } Job;
 
+/* The caller holds the lock. A closed node that shows no subfolder forgets its read: the folder can get one later. */
+static void forget_empty(Node *n) {
+    if (n->open || n->state == SIDE_TREE_LOADING) return;
+    for (int i = 0; n->kids && i < n->kids->n; i++)
+        if (!n->kids->kid[i].hidden) return;   /* a list with only hidden folders is read again too */
+    if (n->kids) {
+        n->kids->next = retired;
+        retired = n->kids;
+        n->kids = NULL;
+    }
+    n->state = SIDE_TREE_UNREAD;
+}
+
 static unsigned job_run(void *arg) {
     Job *j = arg;
     bool ok;
@@ -156,6 +170,7 @@ static unsigned job_run(void *arg) {
         old->next = retired;
         retired = old;
     }
+    forget_empty(j->node);   /* the user closed the node while the worker read it */
     plat_unlock(&lock);
     free(j->path);
     free(j);
@@ -205,6 +220,7 @@ void side_tree_toggle(const wchar_t *path) {
     }
     n->open = !n->open;
     if (n->open && n->state != SIDE_TREE_LOADING) start_read(n);
+    else forget_empty(n);
     plat_unlock(&lock);
 }
 

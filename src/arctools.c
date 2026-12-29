@@ -714,7 +714,7 @@ ArcSplitResult arc_file_split(const wchar_t *src, const wchar_t *out_prefix, uin
     return r;
 }
 
-ArcSplitResult arc_file_combine(const wchar_t *first_part, const wchar_t *out_path,
+ArcSplitResult arc_file_combine(const wchar_t *first_part, const wchar_t *out_path, bool replace,
                                 void (*progress)(void *user, uint64_t done, uint64_t total),
                                 bool (*cancelled)(void *user), void *user) {
     ArcSplitResult r = { 0 };
@@ -735,6 +735,19 @@ ArcSplitResult arc_file_combine(const wchar_t *first_part, const wchar_t *out_pa
         count++;
     }
     if (!count) { r.error = PLAT_ERR_FILE_NOT_FOUND; return r; }
+    /* A later part after the first gap: a part is missing. r.parts tells the last part before the gap. */
+    for (uint32_t k = count + 2; k < count + 66 && k < 10000; k++) {
+        wchar_t path[32768];
+        swprintf(path, 32768, L"%.*ls.%03u", (int)(len - 4), first_part, k);
+        PlatStat st;
+        if (plat_stat(path, &st) && !(st.attrs & PLAT_ATTR_DIRECTORY)) {
+            r.error = PLAT_ERR_FILE_NOT_FOUND;
+            r.parts = count;
+            return r;
+        }
+    }
+    PlatStat old;
+    if (!replace && plat_stat(out_path, &old)) { r.error = PLAT_ERR_ALREADY_EXISTS; return r; }
 
     wchar_t tmp[32768];
     swprintf(tmp, 32768, L"%ls.conq-join-%u.tmp", out_path, (unsigned)plat_ticks_ms());
@@ -769,8 +782,9 @@ ArcSplitResult arc_file_combine(const wchar_t *first_part, const wchar_t *out_pa
         plat_delete_file(tmp);
     } else {
         plat_set_attrs(tmp, PLAT_ATTR_NORMAL);
-        if (!plat_move(tmp, out_path, PLAT_MOVE_REPLACE | PLAT_MOVE_WRITE_THROUGH)) {
+        if (!plat_move(tmp, out_path, (replace ? PLAT_MOVE_REPLACE : 0) | PLAT_MOVE_WRITE_THROUGH)) {
             r.error = plat_last_error();
+            if (r.error == PLAT_ERR_FILE_EXISTS) r.error = PLAT_ERR_ALREADY_EXISTS;
             plat_delete_file(tmp);
         } else {
             r.ok = true;

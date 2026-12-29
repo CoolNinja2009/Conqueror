@@ -801,7 +801,7 @@ static void strip_body(Tab *t, GitLog *log) {
 /* A shallow clone has its own index and objects. Keep the return path in the app database
  * so Back to latest also works after a restart. Never delete a copy that the user can edit. */
 static struct {
-    uint64_t ticket;
+    GeJob *job;          /* its own thread: a long clone does not block the log thread */
     uint32_t uid, nav;
     wchar_t dest[1024];
     char from[ADDR_MAX * 3];
@@ -822,16 +822,15 @@ static bool copy_origin(const wchar_t *root, wchar_t *path) {
 
 static bool open_copy(Tab *t) {
     GitLog *log = cur_log();
-    wchar_t root[1024], temp[1024], name[96], rev[96];
+    wchar_t root[1024], temp[1024], name[96];
     int i = TL.selected;
-    if (copy_job.ticket || TL.job || TL.edit) return false;
+    if (copy_job.job || TL.job || TL.edit) return false;
     if (!TL.big || !log || i < 0 || i >= log->n || !tab_root(t, root, countof(root)) || wcscmp(root, TL.root)) {
         app_toast("Select a commit in the Git timeline first.");
         return false;
     }
     const char *oid = log->c[i].oid;
     swprintf(name, countof(name), L"Conqueror-%.10hs-%llu", oid, (unsigned long long)plat_ticks_ms());
-    swprintf(rev, countof(rev), L"--revision=%hs", oid);
     wchar_t buf[ADDR_MAX];
     const wchar_t *dir = tab_dir(t, buf, (int)countof(buf));
     if (!dir || !plat_temp_dir(temp, countof(temp)) || !path_join(copy_job.dest, countof(copy_job.dest), temp, name)
@@ -839,12 +838,14 @@ static bool open_copy(Tab *t) {
         app_toast("Couldn't create a temporary folder. Check the permissions and free space.");
         return false;
     }
-    const wchar_t *args[] = { L"-c", L"core.hooksPath=NUL", L"clone", L"--quiet", L"--no-local",
-                              L"--depth=1", L"--no-tags", L"--no-recurse-submodules", rev, L"--", L".", copy_job.dest };
+    static GeRequest rq;   /* too large for the stack */
+    memset(&rq, 0, sizeof rq);
+    memcpy(rq.oid, oid, 41);
+    wcsncpy(rq.folder, copy_job.dest, countof(rq.folder) - 1);
     copy_job.uid = t->uid;
     copy_job.nav = t->nav;
-    copy_job.ticket = git_query(root, args, countof(args), 65536);
-    if (!copy_job.ticket) {
+    copy_job.job = ge_job_start(GE_JOB_CLONE, root, &rq, NULL, NULL);
+    if (!copy_job.job) {
         plat_remove_dir(copy_job.dest);
         app_toast("Couldn't start the copy. Try again.");
         return false;
@@ -854,17 +855,14 @@ static bool open_copy(Tab *t) {
 }
 
 static void copy_tick(void) {
-    GitOutput out = { 0 };
-    bool failed = false;
-    if (!copy_job.ticket || !git_query_take(copy_job.ticket, &out, &failed)) return;
-    copy_job.ticket = 0;
-    bool ok = !failed && !out.code;
-    git_output_free(&out);
-    if (!ok) {
-        plat_remove_dir(copy_job.dest);   /* Only removes an empty folder. */
-        app_toast("Couldn't open the copy. Check free space and that Git supports clone --revision.");
-        return;
-    }
+    if (!copy_job.job) return;
+    if (!ge_job_done(copy_job.job)) { bare_wake_in(0.1f); return; }
+    const GeResult *r = ge_job_result(copy_job.job);
+    bool ok = r->ok;
+    if (!ok) app_toast("%s", r->err);
+    ge_job_free(copy_job.job);
+    copy_job.job = NULL;
+    if (!ok) return;
     char key[3100];
     if (copy_key(copy_job.dest, key, sizeof key)) db_set_text(key, copy_job.from);
     Tab *t = app_tab_by_uid(copy_job.uid);
@@ -896,10 +894,7 @@ bool ui_timeline_strip(Tab *t) {
         ge_job_free(tools.job);
         tools.job = NULL;
     }
-    if (copy_job.ticket) {
-        ui_git_tick();
-        copy_tick();
-    }
+    copy_tick();
     wchar_t root[1024], origin[ADDR_MAX];
     bool repo = tab_root(t, root, countof(root));
     const wchar_t *leaf = repo ? path_leaf(root) : L"";
@@ -1582,6 +1577,7 @@ static void big_select(const GitLog *log, int i) {
     if (i < 0 && i != TL_NOW) i = TL_NOW;
     if (TL.job || TL.confirm) return;
     if (TL.edit && !TL.job && (i < 0 || strcmp(log->c[i].oid, TL.ed_oid))) edit_cancel();
+    if (i < 0 || strcmp(log->c[i].oid, TL.sel_oid)) TL.edit_after_open = false;   /* it was for the other commit */
     TL.selected = i;
     TL.graph_scroll = true;
     if (i >= 0) {
@@ -1649,17 +1645,24 @@ static bool first_parent(const GlDetail *d, char out[41]) {
 
 static void edit_start(const GitLog *log, int kind) {
     int i = TL.selected;
-    if (!log || i < 0 || i >= log->n || TL.job || copy_job.ticket) return;
+    if (!log || i < 0 || i >= log->n || TL.job || copy_job.job) return;
     const GitCommit *c = &log->c[i];
     bool failed = false;
     const GlDetail *d = ui_gitdiff_detail(&failed);
     if (d && strcmp(d->oid, c->oid)) d = NULL;
+    /* The full message comes with the detail. Without it, a change of the message would drop the body. */
+    if (!d && (kind == ED_MESSAGE || kind == ED_SQUASH)) {
+        if (failed) view_toast("Git couldn't read the message.", false);
+        else if (kind == ED_MESSAGE) TL.edit_after_open = true;   /* edit_tick starts it */
+        else view_toast("Git still reads the message. Try again.", false);
+        return;
+    }
     edit_cancel();
     TL.edit = kind;
     TL.ed_date[0] = 0;
     memcpy(TL.ed_oid, c->oid, 41);
     TL.ed_focus = true;
-    const char *msg = d ? d->message : pool(log, c->subject);
+    const char *msg = d ? d->message : pool(log, c->subject);   /* without d: a kind that has no message */
     snprintf(TL.ed_msg, sizeof TL.ed_msg, "%s", msg);
     if (kind == ED_BRANCH || kind == ED_TAG) TL.ed_name[0] = 0;
     else if (kind == ED_AUTHOR) {
@@ -2105,25 +2108,27 @@ static void commit_column(GitLog *log) {
             }
             bool editing = TL.edit != ED_NONE && !strcmp(TL.ed_oid, c->oid);
             if (!editing) {
-                if (ui_button(BARE_ID("tl_open_copy"), IC_HISTORY, copy_job.ticket ? "Opening copy\xE2\x80\xA6" : "Open at commit",
-                              !TL.job && !copy_job.ticket, true).clicked)
-                    ui_cmd(UC_COMMIT_COPY, active_tab());
+                if (ui_button(BARE_ID("tl_open_copy"), IC_HISTORY, copy_job.job ? "Cancel the copy" : "Open at commit",
+                              !TL.job || copy_job.job, true).clicked) {
+                    if (copy_job.job) ge_job_cancel(copy_job.job);
+                    else ui_cmd(UC_COMMIT_COPY, active_tab());
+                }
                 bare_row(.gap = 6, .align = BARE_CENTER) {
-                    if (pill_button(BARE_ID("tl_branch"), 0, "New branch", !TL.job && !copy_job.ticket,
+                    if (pill_button(BARE_ID("tl_branch"), 0, "New branch", !TL.job && !copy_job.job,
                                     "Create a local branch here without switching branches"))
                         ui_cmd(UC_GIT_BRANCH, active_tab());
-                    if (pill_button(BARE_ID("tl_tag"), 0, "New tag", !TL.job && !copy_job.ticket,
+                    if (pill_button(BARE_ID("tl_tag"), 0, "New tag", !TL.job && !copy_job.job,
                                     "Create a local lightweight tag here"))
                         ui_cmd(UC_GIT_TAG, active_tab());
                 }
                 bare_row(.gap = 6, .align = BARE_CENTER) {
-                    if (pill_button(BARE_ID("tl_ed_b_msg"), IC_RENAME, "Edit message", d != NULL && !TL.job && !copy_job.ticket,
+                    if (pill_button(BARE_ID("tl_ed_b_msg"), IC_RENAME, "Edit message", d != NULL && !TL.job && !copy_job.job,
                                     "Change the message of this commit (F2)"))
                         edit_start(log, ED_MESSAGE);
-                    if (pill_button(BARE_ID("tl_ed_b_author"), 0, "Edit author", d != NULL && !TL.job && !copy_job.ticket,
+                    if (pill_button(BARE_ID("tl_ed_b_author"), 0, "Edit author", d != NULL && !TL.job && !copy_job.job,
                                     "Change the author name and email of this commit"))
                         edit_start(log, ED_AUTHOR);
-                    if (pill_button(BARE_ID("tl_ed_b_squash"), 0, "Squash", d != NULL && c->parents == 1 && !TL.job && !copy_job.ticket,
+                    if (pill_button(BARE_ID("tl_ed_b_squash"), 0, "Squash", d != NULL && c->parents == 1 && !TL.job && !copy_job.job,
                                     c->parents == 1 ? "Squash this commit into the one before it"
                                                     : "Only a commit with one parent can be squashed"))
                         edit_start(log, ED_SQUASH);
@@ -2562,7 +2567,7 @@ static void tools_draw(void) {
         tools.job = NULL;
     }
     bool busy = tools.job != NULL;
-    if (busy) bare_wake();
+    if (busy) bare_wake_in(0.1f);   /* a fetch can take many minutes */
     BareBox field = { .padding = 8, .color = L.field, .radius = 6, .border = 1, .border_color = L.field_border };
     BareTextStyle ink = { .font = app.font, .size = 14, .color = L.text };
     bare_row(.width = BARE_GROW, .height = BARE_GROW, .padding = 16, .gap = 16) {
@@ -2639,6 +2644,11 @@ static void tools_draw(void) {
                         else tools.review = true;
                     }
                 }
+                /* a fetch or a submodule update can take long */
+                if (busy && p->apply && (k == GT_HOST || (k == GT_REMOTE && !strcmp(p->value, "fetch")) ||
+                                         (k == GT_MODULE && !strcmp(p->value, "update"))) &&
+                    ui_button(BARE_ID("gt_stop"), 0, "Stop", true, false).clicked)
+                    ge_job_cancel(tools.job);
                 bare_text(busy ? "Running Git\xE2\x80\xA6" : tools.review ? "Check the details before continuing." :
                           tools.loaded && !ready ? "Reload this path first." : p->status,
                           .font = app.font, .size = 13, .color = L.muted);
@@ -2817,6 +2827,16 @@ static void big_view(GitLog *log) {
 
 /* ---- the keys, the command and the large view --------------------------------------------------------------- */
 
+/* The focus is in a field with more than one line, which needs Up and Down (ui_coder.c binds them). */
+bool ui_timeline_multiline_focused(void) {
+    BareId f = bare_focused();
+    if (!f) return false;
+    if (f == BARE_ID("tl_ed_msg")) return true;
+    for (int i = 0; i < 3; i++) if (f == BARE_IDI("gt_side", i)) return true;
+    for (int k = 0; k < 32; k++) if (f == BARE_IDI("gt_content", k)) return true;   /* one for each tool */
+    return false;
+}
+
 bool ui_timeline_keys(void) {
     if (TL.big) return false;   /* the large view takes its keys in big_view */
     if (TL.shown_frame != TL.frame || bare_focused() != BARE_ID("tl_axis")) { TL.kactive = false; return false; }
@@ -2883,7 +2903,7 @@ bool ui_timeline_run(int id, Tab *t, const char *const *argv, int argc) {
     if (id == UC_GIT_BRANCH || id == UC_GIT_TAG || id == UC_GIT_GRAPH || id == UC_GIT_SNAPSHOT ||
         id == UC_GIT_ANCESTRY || id == UC_GIT_FILE_LOG || id == UC_GIT_EXPORT) {
         GitLog *log = cur_log();
-        if (!TL.big || !log || !log->n || TL.edit || TL.job || copy_job.ticket) {
+        if (!TL.big || !log || !log->n || TL.edit || TL.job || copy_job.job) {
             app_toast("Open the Git timeline and finish any current edit first.");
             return false;
         }

@@ -366,6 +366,31 @@ TEST(literal_program_arguments) {
     }
 }
 
+#ifdef _WIN32
+/* The first folder of PATH wins, and a dot in a name is not an extension. */
+TEST(path_search_order_and_dots) {
+    wchar_t a[MAX_PATH * 2], b[MAX_PATH * 2], path[MAX_PATH * 5], want[MAX_PATH * 2];
+    static wchar_t old[32767];
+    fx_dir(L"bin a");
+    fx_dir(L"binb");
+    fx_file(L"bin a\\conqshim.bat", "@echo hi");
+    fx_file(L"bin a\\conqdot3.11.exe", "x");
+    fx_file(L"binb\\conqshim.exe", "x");
+    fx_path(a, L"bin a");
+    fx_path(b, L"binb");
+    DWORD had = GetEnvironmentVariableW(L"PATH", old, countof(old));
+    _snwprintf(path, countof(path), L"\"%ls\";%ls", a, b);
+    SetEnvironmentVariableW(L"PATH", path);
+    addr_classify(L"conqshim x", cwd, &r);
+    fx_path(want, L"bin a\\conqshim.bat");
+    CHECK(r.kind == ADDR_EXEC && !_wcsicmp(r.path, want));
+    addr_classify(L"conqdot3.11 x", cwd, &r);
+    fx_path(want, L"bin a\\conqdot3.11.exe");
+    CHECK(r.kind == ADDR_EXEC && !_wcsicmp(r.path, want));
+    SetEnvironmentVariableW(L"PATH", had ? old : NULL);
+}
+#endif
+
 int main(void) {
     SetConsoleOutputCP(CP_UTF8);
     setup();
@@ -389,6 +414,9 @@ int main(void) {
 #endif
     RUN(folder_suggestions);
     RUN(literal_program_arguments);
+#ifdef _WIN32
+    RUN(path_search_order_and_dots);
+#endif
     fx_end();
     return TEST_EXIT();
 }

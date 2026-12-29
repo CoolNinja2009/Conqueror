@@ -1447,6 +1447,7 @@ typedef struct CacheEntry {
     PlatAtomic64 prog_files, prog_dirs, prog_bytes;
     uint32_t   error;
     bool       evicted;         /* removed from TC.entries; freed once worker and watcher release it */
+    bool       released;        /* no view shows it: no watch until the next request */
 } CacheEntry;
 
 typedef struct WatchSlot {
@@ -1537,7 +1538,7 @@ static uint32_t next_wait_ms_locked(uint64_t now) {
 /* Hand off a freshly created watch to the watcher thread (must hold TC.lock). */
 static void attach_watch_locked(CacheEntry *e, PlatWatch *pw) {
     if (!pw) return;
-    if (e->evicted || TC.stopping) { plat_watch_close(pw); return; }
+    if (e->evicted || e->released || TC.stopping) { plat_watch_close(pw); return; }
     if (e->new_watch) plat_watch_close(e->new_watch);
     e->new_watch = pw;
     e->want_watch = true;
@@ -1577,7 +1578,7 @@ static void run_entry_job(CacheEntry *e) {
     local = e->local;
     old_vol = e->volume;
     old_id = e->folder_id;
-    need_watch = local && !e->watched && !e->new_watch;
+    need_watch = local && !e->released && !e->watched && !e->new_watch;
     if (e->need_load) {
         do_load = true;
         e->need_load = false;
@@ -1893,6 +1894,7 @@ static unsigned watcher_main(void *arg) {
     for (;;) {
         bool wake_worker = false;
         plat_lock(&TC.lock);
+        plat_event_reset(TC.ctrl_ev);   /* first: the loops below open the lock, and a signal of that time must stay */
         bool stop = TC.stopping;
         /* Close evicted or dropped slots. */
         for (int i = 0; i < TC_MAX_WATCH; i++) {
@@ -1916,6 +1918,12 @@ static unsigned watcher_main(void *arg) {
             for (int i = 0; i < TC.count; i++) {
                 CacheEntry *e = TC.entries[i];
                 if (!e->new_watch) continue;
+                if (e->released) {      /* the view closed before the watch got here */
+                    plat_watch_close(e->new_watch);
+                    e->new_watch = NULL;
+                    e->watched = e->verified = e->drop_watch = false;
+                    continue;
+                }
                 int free_slot = -1, lru = 0;
                 for (int k = 0; k < TC_MAX_WATCH; k++) {
                     if (slots[k].entry == e) { free_slot = k; break; }
@@ -1950,7 +1958,6 @@ static unsigned watcher_main(void *arg) {
                 e->watched = true;
             }
         }
-        plat_event_reset(TC.ctrl_ev);
         void *objs[TC_MAX_WATCH + 1];
         int map[TC_MAX_WATCH + 1];
         objs[0] = TC.ctrl_ev;
@@ -2076,6 +2083,8 @@ void treecache_request(const wchar_t *root, bool force_rescan) {
         free(disp);
         e->last_used = now;
         e->local = local;
+        e->released = false;
+        e->drop_watch = false;      /* the watcher has not closed it yet: keep it */
         if (force_rescan) {
             e->force_full = true;
             e->full_dirty = false;
@@ -2084,18 +2093,22 @@ void treecache_request(const wchar_t *root, bool force_rescan) {
             plat_cond_wake(&TC.cond);
         } else if (e->snap) {
             TC.stats.mem_hits++;
-            if (local && (!e->verified || !e->watched) && !e->verifying && !e->updating && !e->working) {
-                if (e->full_dirty || e->dirty.full || e->dirty.count > 0) {
+            if ((!e->verified || !e->watched) && !e->verifying && !e->updating && !e->working) {
+                if (e->watched && (e->full_dirty || e->dirty.full || e->dirty.count > 0)) {
                     e->dirty_last_ms = 0;   /* refresh now */
-                } else {
+                } else {                    /* without a watch the dirty list is not complete: verify adds to it */
                     e->need_verify = true;
                 }
                 plat_cond_wake(&TC.cond);
             }
-        } else if (e->state == TREE_FAILED && !e->working) {
+        } else if (!e->need_load && !e->force_full && (!e->working || plat_atomic_get(&e->cancel))) {
+            /* No snapshot and no job that will make one: the read failed or the user stopped it. */
             e->force_full = true;
+            e->state = TREE_SCANNING;
             plat_cond_wake(&TC.cond);
         }
+        /* The view closed and opened again during a job: the job has no watch, so verify and watch after it. */
+        if (!force_rescan && e->working && local && !e->watched) e->need_verify = true;
         plat_unlock(&TC.lock);
         return;
     }
@@ -2160,6 +2173,24 @@ void treecache_cancel(const wchar_t *root) {
     free(norm);
 }
 
+void treecache_release(const wchar_t *root) {
+    if (!root || !root[0]) return;
+    wchar_t *norm = norm_of(root);
+    if (!norm) return;
+    plat_lock(&TC.lock);
+    CacheEntry *e = find_norm(norm);
+    if (e) {
+        e->released = true;
+        e->verified = false;
+        if (e->watched || e->new_watch) {
+            e->drop_watch = true;       /* the watcher closes it, also one that it did not take yet */
+            if (TC.ctrl_ev) plat_event_set(TC.ctrl_ev);
+        }
+    }
+    plat_unlock(&TC.lock);
+    free(norm);
+}
+
 void treecache_invalidate_path(const wchar_t *path) {
     if (!path || !path[0]) return;
     wchar_t *norm = norm_of(path);
@@ -2207,6 +2238,8 @@ void treecache_invalidate_all_unwatched(void) {
         if (!e->snap) continue;
         if (!e->watched) {
             e->verified = false;
+            /* Verify the tree that a view shows now. A released one is verified at its next request. */
+            if (!e->released) e->need_verify = true;
             wake = true;
         }
     }

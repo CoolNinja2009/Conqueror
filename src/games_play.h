@@ -7,8 +7,9 @@
 #include <stdint.h>
 #include <wchar.h>
 
-/* The game with this key started. wake: called from the thread when games_play_take has something new. */
-void games_play_start(const char *key, const wchar_t *dir, void (*wake)(void));
+/* The game with this key started. exe: only this program counts, because dir has other programs too; NULL: each program of dir.
+ * wake: called from the thread when games_play_take has something new. */
+void games_play_start(const char *key, const wchar_t *dir, const wchar_t *exe, void (*wake)(void));
 bool games_play_runs(const char *key);
 /* The seconds that were counted since the last call, for one game after the other. False when there is nothing new. */
 bool games_play_take(char *key, int cap, uint32_t *seconds);

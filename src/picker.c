@@ -281,6 +281,14 @@ void picker_accept(Tab *t) {
     }
     wchar_t *name = w_dup_u8(p->name);
     if (!name) return;
+    /* "C:\a b.txt" from Copy as path of Explorer: the quotes are not a part of the path. */
+    size_t from = 0, to = wcslen(name);
+    while (name[from] == L' ') from++;
+    while (to > from && name[to - 1] == L' ') to--;
+    if (to - from >= 3 && name[from] == L'"' && name[to - 1] == L'"' && wcschr(name + from + 1, L'"') == name + to - 1) {
+        wmemmove(name, name + from + 1, to - from - 2);
+        name[to - from - 2] = 0;
+    }
     wchar_t vars[ADDR_MAX];
     if (wcschr(name, L'%') && plat_env_expand(name, vars, ADDR_MAX) > 0 && wcscmp(vars, name) &&
         plat_has_root(vars)) {

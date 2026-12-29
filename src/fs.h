@@ -86,6 +86,7 @@ FsSnap         fs_snap(FsListing *l);
 const FsEntry *fs_at(FsListing *l, const FsSnap *s, int i);
 void           fs_sort(FsListing *l, FsSort sort, bool desc);
 uint32_t       fs_volume(FsListing *l);            /* volume serial number (0 until known) */
+bool           fs_ids_stable(FsListing *l);        /* the file IDs of the volume stay with their items (not FAT, exFAT) */
 /* Milliseconds from fs_open to the first published entries and to completion (-1 until then). */
 void           fs_timing(FsListing *l, double *first_ms, double *done_ms);
 

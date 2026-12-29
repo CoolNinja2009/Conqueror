@@ -46,6 +46,15 @@ static bool installed_here(void) {
 #endif
 }
 
+/* Setup can't replace a program that runs: another window of Conqueror, or the player. */
+static bool other_runs(void) {
+    wchar_t exe[PLAT_PATH_MAX], dir[PLAT_PATH_MAX], player[PLAT_PATH_MAX];
+    if (plat_exe_path(exe, countof(exe)) <= 0) return false;
+    if (plat_proc_other_runs(exe)) return true;
+    return path_parent(exe, dir, countof(dir)) && path_join(player, countof(player), dir, L"ConquerorPlayer.exe") &&
+           plat_proc_runs(player);
+}
+
 void ui_update_init(void) {
     static wchar_t dir[PLAT_PATH_MAX], folder[PLAT_PATH_MAX];
     db_state_dir(dir, countof(dir));
@@ -93,7 +102,11 @@ void ui_update_frame(void) {
 }
 
 bool ui_update_at_quit(void) {
-    bool go = (A.install || automatic()) && !plat_session_is_ending() && update_install(A.relaunch);
+    UpdateInfo i;
+    update_get(&i);
+    /* while another window or the player runs, setup stops without a message: the last window to close installs */
+    bool go = (A.install || automatic()) && !plat_session_is_ending() && !(i.state == UPDATE_READY && other_runs()) &&
+              update_install(A.relaunch);
     update_quit();
     return go;
 }
@@ -174,6 +187,7 @@ void ui_about_page(void) {
         if (ui_settings_action(BARE_ID("about_update"), "New versions", text, button)) {
             if (i.state == UPDATE_READY) {
                 if (ui_coder_unsaved() > 0 || ui_vedit_dirty() || ui_vedit_exporting() || ui_disks_busy()) app_toast("Save or finish your work first.");
+                else if (other_runs()) app_toast("Close the other Conqueror windows and the player first.");
                 else {
                     A.install = A.relaunch = true;
                     bare_window_close();

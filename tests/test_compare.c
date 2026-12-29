@@ -196,12 +196,28 @@ TEST(map_layout) {
         }
 }
 
+/* The walks of compare and duplicates leave the bin of a volume out, but not a folder with that name deeper down. */
+static void bins(void) {
+#ifdef _WIN32
+    CHECK(dupes_is_bin(L"C:\\", L"$RECYCLE.BIN"));
+    CHECK(dupes_is_bin(L"C:\\", L"System Volume Information"));
+    CHECK(!dupes_is_bin(L"C:\\data", L"$Recycle.Bin"));
+    CHECK(!dupes_is_bin(L"C:\\", L"Photos"));
+#else
+    CHECK(dupes_is_bin(L"/", L".Trash-1000"));
+    CHECK(!dupes_is_bin(L"/tmp/data", L".Trash"));
+    CHECK(dupes_is_bin(L"/home/me/.local/share", L"Trash"));
+    CHECK(!dupes_is_bin(L"/home/me", L"Trash"));
+#endif
+}
+
 int main(void) {
     fx_begin(L"compare");
     RUN(compare_states);
     RUN(compare_modes_and_plan);
     RUN(duplicates);
     RUN(map_layout);
+    RUN(bins);
     fx_end();
     return TEST_EXIT();
 }

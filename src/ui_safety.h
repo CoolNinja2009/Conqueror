@@ -6,6 +6,7 @@
 #define CONQUEROR_UI_SAFETY_H
 
 #include "app.h"
+#include "ops.h"
 
 void ui_safety_frame(void);          /* each frame: the results of the workers and the steps of a restore */
 void ui_safety_quit(void);
@@ -27,6 +28,9 @@ typedef enum UiSafeOp { UI_SAFE_NONE = 0, UI_SAFE_COPY, UI_SAFE_MOVE, UI_SAFE_RE
  * because of its permissions, a sheet shows the items, the programs that use them, Retry, Skip and "Try as
  * administrator", and the function returns true. Else it returns false and shows nothing. */
 bool ui_safety_failed(UiSafeOp op, const wchar_t *const *paths, const uint32_t *errors, int n, const wchar_t *target);
+/* After a copy or a move that showed the sheet: what the job does with a taken name. "Try as administrator" does the
+ * same. Without this call it keeps both. */
+void ui_safety_conflict(OpsConflict how);
 
 /* Undo of a delete: Windows refused to put these items back (bins[i] to to[i]). ConquerorAdmin.exe does it after the
  * prompt of Windows. after(ctx, paths, n) gets the paths that are back, then drop(ctx) runs (both can be NULL). True when

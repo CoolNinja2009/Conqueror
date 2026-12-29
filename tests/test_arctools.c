@@ -215,8 +215,17 @@ static void test_split_and_combine(const wchar_t *dir) {
     CHECK(sr.parts == 3);
     CHECK(sr.bytes == total);
 
-    ArcSplitResult cr = arc_file_combine(part1, combined, NULL, NULL, NULL);
+    ArcSplitResult cr = arc_file_combine(part1, combined, false, NULL, NULL, NULL);
     CHECK(cr.ok);
+    /* an output that is there stays without replace */
+    CHECK(arc_file_combine(part1, combined, false, NULL, NULL, NULL).error == PLAT_ERR_ALREADY_EXISTS);
+    CHECK(arc_file_combine(part1, combined, true, NULL, NULL, NULL).ok);
+    /* a part that is missing in the middle */
+    wchar_t part2[PLAT_PATH_MAX];
+    swprintf(part2, PLAT_PATH_MAX, L"%ls\\data.bin.002", dir);
+    CHECK(plat_delete_file(part2));
+    ArcSplitResult gap = arc_file_combine(part1, combined, true, NULL, NULL, NULL);
+    CHECK(!gap.ok && gap.error == PLAT_ERR_FILE_NOT_FOUND && gap.parts == 1);
     CHECK(cr.parts == 3);
     CHECK(cr.bytes == total);
     CHECK(cr.crc32 == sr.crc32);

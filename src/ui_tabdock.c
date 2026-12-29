@@ -101,6 +101,7 @@ void ui_tabdock_tab(int i, BareState s) {
             int sx, sy;
             plat_window_cursor(&sx, &sy);
             if (app.tab_count > 1 || ui_coder_tab_wanted() || ui_vedit_tab_wanted() || ui_download_tab_wanted()) app_move_tab_to_window_at(i, true, sx, sy);
+            else plat_window_place(sx, sy, S.press.x, S.press.y);   /* the only tab: the window goes there */
         }
         if (!S.to_ole) reset();
         return;
@@ -146,6 +147,8 @@ float ui_tabdock_mark(void) {
 static void take_arrived(void) {
     if (!A.waiting) return;
     A.waiting = false;
+    /* A full window keeps the saved tab: with no answer, the other window keeps its tab. */
+    if (app.tab_count >= MAX_TABS) { app_toast("You have %d tabs open. Close one first.", MAX_TABS); return; }
     int at = place_at(A.x, -1);
     Tab *t = session_take_tab(A.token);
     wchar_t wtoken[40], name[80];
@@ -267,6 +270,7 @@ void ui_tabdock_after_frame(void) {
 uint32_t ui_tabdock_over(BareVec2 at) {
     BareRect b = bar_rect();
     bool on = at.y >= 0 && at.y <= b.y + b.h + BAND;
+    if (app.tab_count >= MAX_TABS && !outgoing[0]) on = false;   /* no room for a tab of another window */
     if (on != H.over || (on && H.x != at.x)) bare_wake();
     H.over = on;
     H.x = at.x;

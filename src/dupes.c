@@ -163,6 +163,21 @@ static bool cand_add(Cands *c, const wchar_t *dir, const wchar_t *name, uint64_t
     return true;
 }
 
+bool dupes_is_bin(const wchar_t *dir, const wchar_t *name) {
+    size_t n = wcslen(dir);
+    while (n && dir[n - 1] == PLAT_SEP) n--;
+    /* the trash of the home folder on Linux */
+    if (!wcscmp(name, L"Trash")) return n >= 13 && !wcsncmp(dir + n - 13, L"/.local/share", 13);
+    if (_wcsicmp(name, L"$Recycle.Bin") && _wcsicmp(name, L"System Volume Information") && wcscmp(name, L".Trash") &&
+        wcsncmp(name, L".Trash-", 7))
+        return false;
+    wchar_t root[1024];
+    if (!plat_volume_root(dir, root, 1024)) return false;
+    size_t m = wcslen(root);
+    while (m && root[m - 1] == PLAT_SEP) m--;
+    return n == m;
+}
+
 static bool walk(Run *r, const wchar_t *root, uint64_t min_size, Cands *out, bool *root_ok) {
     wchar_t **stack = NULL;
     int sn = 0, scap = 0;
@@ -191,6 +206,7 @@ static bool walk(Run *r, const wchar_t *root, uint64_t min_size, Cands *out, boo
             if (!wcscmp(e.name, L".") || !wcscmp(e.name, L"..")) continue;
             if ((e.attrs & PLAT_ATTR_REPARSE_POINT) && plat_reparse_is_name_surrogate(e.reparse_tag)) continue;
             if (e.attrs & PLAT_ATTR_DIRECTORY) {
+                if (dupes_is_bin(dir, e.name)) continue;   /* a deleted copy must not be the copy that stays */
                 size_t a = wcslen(dir), b = wcslen(e.name);
                 wchar_t *p = malloc((a + b + 2) * sizeof *p);
                 if (!p) { ok = false; break; }

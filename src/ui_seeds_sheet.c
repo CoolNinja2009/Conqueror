@@ -33,6 +33,10 @@ static struct {
     bool listed;                           /* the list of the files could be read */
 } F;
 
+/* What the user did in the sheet, by path, for the next look for sources: a typed link (url), or a check box that is not at its default. */
+typedef struct Kept { wchar_t *path; char *url; bool on; } Kept;
+static struct { Kept *item; int n, cap; } K;
+
 typedef enum Sheet { SH_NONE, SH_SHRINK, SH_ASK, SH_PLANT } Sheet;
 static struct {
     Sheet kind;
@@ -127,6 +131,37 @@ static unsigned look(void *arg) {
     return 0;
 }
 
+static bool usable(const SeedWant *w) { return !w->no && !w->small && w->nsrc > 0 && w->needed_by < 0; }
+
+/* A link that a browser saved is only a proposal: the user selects it. */
+static bool on_by_default(const SeedWant *w) {
+    for (int k = 0; usable(w) && k < w->nsrc; k++) if (w->src[k].kind != SEED_LINK) return true;
+    return false;
+}
+
+static void keep(const wchar_t *path, const char *url, bool on) {
+    if (K.n == K.cap) {
+        Kept *g = realloc(K.item, (size_t)(K.cap ? K.cap * 2 : 8) * sizeof *g);
+        if (!g) return;
+        K.item = g;
+        K.cap = K.cap ? K.cap * 2 : 8;
+    }
+    Kept c = { w_dup(path), url ? malloc(strlen(url) + 1) : NULL, on };
+    if (c.url) strcpy(c.url, url);
+    if (c.path && (!url || c.url)) K.item[K.n++] = c;
+    else { free(c.path); free(c.url); }
+}
+
+/* Removes the kept check boxes, and with all the links too. */
+static void keep_drop(bool all) {
+    int n = 0;
+    for (int i = 0; i < K.n; i++) {
+        if (!all && K.item[i].url) K.item[n++] = K.item[i];
+        else { free(K.item[i].path); free(K.item[i].url); }
+    }
+    K.n = n;
+}
+
 static void look_clear(bool all) {
     if (F.thread) {
         plat_atomic_set(&F.cancel, 1);
@@ -140,6 +175,7 @@ static void look_clear(bool all) {
     free(S.on);
     S.on = NULL;
     if (!all) return;
+    keep_drop(true);
     for (int i = 0; i < F.npath; i++) free(F.path[i]);
     free(F.path);
     F.path = NULL;
@@ -147,6 +183,10 @@ static void look_clear(bool all) {
 }
 
 static bool look_start(bool deep) {
+    if (S.on) {
+        keep_drop(false);
+        for (int i = 0; i < F.n; i++) if (usable(&F.want[i]) && S.on[i] != on_by_default(&F.want[i])) keep(F.want[i].path, NULL, S.on[i]);
+    }
     look_clear(false);
     places_read();
     static wchar_t skip[ADDR_MAX];
@@ -160,8 +200,6 @@ static bool look_start(bool deep) {
     F.thread = plat_thread_start(look, NULL);
     return F.thread != NULL;
 }
-
-static bool usable(const SeedWant *w) { return !w->no && !w->small && w->nsrc > 0 && w->needed_by < 0; }
 
 static void sums(void) {
     S.gain = 0;
@@ -190,9 +228,12 @@ static void look_done(void) {
     S.on = calloc((size_t)(F.n ? F.n : 1), sizeof *S.on);
     S.small = 0;
     for (int i = 0; i < F.n; i++) {
-        S.small += F.want[i].small;
-        /* a link that a browser saved is only a proposal: the user selects it */
-        for (int k = 0; S.on && usable(&F.want[i]) && k < F.want[i].nsrc; k++) S.on[i] |= F.want[i].src[k].kind != SEED_LINK;
+        SeedWant *w = &F.want[i];
+        S.small += w->small;
+        for (int c = 0; c < K.n; c++) if (K.item[c].url && seeds_same_path(K.item[c].path, w->path)) seedfind_link(w, K.item[c].url);
+        if (!S.on) continue;
+        S.on[i] = on_by_default(w);
+        for (int c = 0; c < K.n; c++) if (!K.item[c].url && seeds_same_path(K.item[c].path, w->path)) S.on[i] = K.item[c].on && usable(w);
     }
     if (F.n == 1) S.sel = 0;
     sums();
@@ -287,6 +328,7 @@ static void link_add(void) {
     SeedWant *w = S.sel >= 0 && S.sel < F.n ? &F.want[S.sel] : NULL;
     if (!w || w->no || w->small || w->needed_by >= 0) return;
     if (!seedfind_link(w, u)) { snprintf(S.error, sizeof S.error, "Enter an address that starts with https:// and gives the file itself."); return; }
+    keep(w->path, u, true);
     S.on[S.sel] = true;
     S.link_open = false;
     S.link[0] = S.error[0] = 0;

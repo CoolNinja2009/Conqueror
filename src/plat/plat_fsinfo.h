@@ -18,6 +18,10 @@ typedef struct PlatFileIndex {
 } PlatFileIndex;
 bool plat_file_index(PlatFile *f, PlatFileIndex *out);
 
+/* True when the index of an item stays with that item on the volume of f (NTFS, ReFS, the usual Linux file systems).
+ * FAT and exFAT make it from the place of the entry, so a new file can get the index of a deleted or moved one. */
+bool plat_file_ids_stable(PlatFile *f);
+
 /* The 128-bit identity of an open item (Windows: FileIdInfo). False when the file system does not give it. */
 bool plat_file_id128(PlatFile *f, uint64_t *volume, uint8_t id[16]);
 
@@ -35,6 +39,7 @@ typedef struct PlatDirIdEntry {
     uint64_t size;
     uint64_t written;                 /* file time */
     uint64_t id;                      /* the 64-bit file id */
+    uint32_t reparse_tag;             /* when attrs has PLAT_ATTR_REPARSE_POINT */
 } PlatDirIdEntry;
 
 /* Reads the next items of folder dir (opened with PLAT_OPEN_LIST and PLAT_OPEN_DIR) into buf. restart: start at

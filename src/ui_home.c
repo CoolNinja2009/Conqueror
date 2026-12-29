@@ -183,7 +183,10 @@ static void quick_tile(Tab *t, const Place *p, int i, float w) {
                 .press = { .scale = 0.985f }, .animate = L.ui) {
         BareState s = bare_this();
         NavState ns = ui_nav_page(id, s.rect);
-        if (s.clicked || ns.activate) tab_go(t, LOC_DIR, p->path, NULL);
+        /* Ctrl+click and the middle button open the folder in a new tab, as in the sidebar */
+        if (s.middle_clicked) app_new_tab(LOC_DIR, p->path, false);
+        else if ((s.clicked || ns.activate) && bare_key_down(BARE_KEY_CTRL)) app_new_tab(LOC_DIR, p->path, true);
+        else if (s.clicked || ns.activate) tab_go(t, LOC_DIR, p->path, NULL);
         if (s.right_clicked || ns.menu) ui_ctx_path(p->path, true);
         /* the folder's own colour: a short bar on the top edge, and the tile takes it on hover */
         if (!L.sheet) bare_box(.position = BARE_ABSOLUTE, .x = 14, .y = 0, .width = s.hovered ? 40.0f : 22.0f, .height = 3,
@@ -227,7 +230,7 @@ static void drive_meter(Tab *t, const Drive *d, int i) {
         /* a full fixed drive offers the Clean screen (ui_clean.c) */
         bool full = d->ready && d->total && u >= 0.85f && (d->type == PLAT_DRIVE_FIXED || d->type == PLAT_DRIVE_REMOVABLE) &&
                     db_get_bool("clean.home_button", true);   /* Settings > Clean */
-        if (s.clicked || ns.activate) {
+        if (s.clicked || s.middle_clicked || ns.activate) {
             if (d->ready) go_drive = true;
             else app_toast("%s isn't ready", d->label);
         }
@@ -278,7 +281,11 @@ static void drive_meter(Tab *t, const Drive *d, int i) {
                              .color = alpha(L.dark ? BARE_BLACK : BARE_WHITE, 90), .passthrough = true);
             }
         }
-        if (go_drive && !child) tab_go(t, LOC_DIR, d->root, NULL);
+        if (go_drive && !child) {
+            if (s.middle_clicked) app_new_tab(LOC_DIR, d->root, false);
+            else if (bare_key_down(BARE_KEY_CTRL)) app_new_tab(LOC_DIR, d->root, true);
+            else tab_go(t, LOC_DIR, d->root, NULL);
+        }
     }
 }
 
@@ -294,7 +301,9 @@ static void recent_row(const Recent *r, int i) {
         BareState s = bare_this();
         NavState ns = ui_nav_page(id, s.rect);
         if (s.clicked || ns.activate) {
-            if (!ui_openalways_start(r->target) && !plat_ui_shell_open(NULL, r->target, NULL, NULL, true))
+            wchar_t parent[ADDR_MAX];   /* a program starts in its own folder */
+            bool in = path_parent(r->target, parent, ADDR_MAX);
+            if (!ui_openalways_start(r->target) && !plat_ui_shell_open(NULL, r->target, NULL, in ? parent : NULL, true))
                 app_toast("Couldn't open %s. It may have moved or been deleted.", r->name);
         }
         if (s.right_clicked || ns.menu) ui_ctx_path(r->target, false);

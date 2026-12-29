@@ -293,9 +293,24 @@ void path_disk_case(wchar_t *p, int cap) {
 #endif
 }
 
+bool path_dotted(const wchar_t *p) {
+    bool drive = PLAT_ROOT_LEN != 1 && p[0] && p[1] == L':' && p[2] == L'\\';
+    if (PLAT_ROOT_LEN == 1 || !(drive || path_is_unc(p)) || wcschr(p, L'/')) return false;
+    for (const wchar_t *s = p + 2, *e; *s; s = *e ? e + 1 : e) {
+        e = wcschr(s, L'\\');
+        if (!e) e = s + wcslen(s);
+        size_t n = (size_t)(e - s);
+        if (!n || (s[0] == L'.' && (n == 1 || (n == 2 && s[1] == L'.')))) continue;
+        if (e[-1] == L'.' || e[-1] == L' ') return true;
+    }
+    return false;
+}
+
 void path_for_api(wchar_t *out, int cap, const wchar_t *p) {
     size_t n = wcslen(p);
-    if (PLAT_ROOT_LEN == 1 || n < 240 || wcsncmp(p, L"\\\\?\\", 4) == 0) {
+    /* Windows removes a dot or a space at the end of a name, and then the path names a different item. The long form
+     * keeps it. */
+    if (PLAT_ROOT_LEN == 1 || (n < 240 && !path_dotted(p)) || wcsncmp(p, L"\\\\?\\", 4) == 0) {
         if (cap <= 0) return;
         if (n >= (size_t)cap) n = (size_t)cap - 1;   /* not wcsncpy: it fills all of a 64 KB buffer, for each folder of a search */
         wmemcpy(out, p, n);

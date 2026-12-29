@@ -218,6 +218,7 @@ void history_clear(HistKind k) {
 void history_clear_closed(void) {
     for (int i = 0; i < app.closed_count; i++) tabstate_free(&app.closed[i]);
     app.closed_count = 0;
+    session_clear_closed();   /* a folder window does not write the session, so session_save alone leaves the list */
     session_save(true);   /* now, rather than up to 2 s later: a crash mustn't bring them back */
 }
 

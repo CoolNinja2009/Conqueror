@@ -51,7 +51,7 @@ typedef struct PlatProps PlatProps;
 PlatProps *plat_props_open(const PlatChar *path, bool write);
 /* The value of a property by its canonical name ("System.Title") as UTF-8 text: "" when it has none. Lists have
  * "; " between the words, numbers are decimal, dates are "YYYY-MM-DD HH:MM:SS" (local time). False when the
- * name is not known. */
+ * name is not known, or when the value can't be read or does not fit: out is then empty or has only the start. */
 bool plat_props_get(PlatProps *p, const char *name, char *out, int cap);
 /* True when the handler of the file can write the property. */
 bool plat_props_writable(PlatProps *p, const char *name);

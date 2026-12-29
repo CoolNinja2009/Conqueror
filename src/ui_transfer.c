@@ -144,7 +144,7 @@ void ui_undo_renames(const wchar_t *const *now, const wchar_t *const *old_names,
         u->ids[u->count] = u->ids[i];
         u->count++;
     }
-    if (!u->count) { undo_free(u); undo_count--; return; }
+    if (!u->count) { undo_free(u); undo_count--; undo_mark--; return; }
     snprintf(u->what, sizeof u->what, u->count == 1 ? "%d item" : "%d items", u->count);
 }
 
@@ -232,6 +232,7 @@ typedef enum JobWhat { DO_COPY, DO_MOVE, DO_UNDO_MOVE, DO_UNDO_COPY } JobWhat;
 static struct {
     OpsJob *job;
     JobWhat what;
+    OpsConflict how;           /* copy, move: when the name is taken */
     uint32_t tab;              /* where it was started from (selects the result) */
     int count;
     wchar_t **from_dir;        /* copy, move: each item's folder before, for Undo */
@@ -247,7 +248,7 @@ static struct {
     int left_alone;            /* undo: items that changed since and were left */
     wchar_t *group_path;       /* Add to New Folder: remove it only by identity and only when empty */
     OpsId group_id;
-    bool *pre;                 /* copy: the destination was there before the job, so Undo must not remove it */
+    bool *pre;                 /* the destination was there before the job, so Undo must not remove it or move it */
 } X;
 
 /* What failed, kept on screen until it's closed. */
@@ -297,11 +298,14 @@ static bool job_start_checked(JobWhat what, wchar_t **paths, const wchar_t *cons
                               int n, OpsConflict how, uint32_t tab, const OpsId *expected, OpsId destination) {
     bool move = what == DO_MOVE || what == DO_UNDO_MOVE;
     /* Replace merges into a folder that is there. Undo must not send the old contents to the Recycle Bin. Look before the job
-     * starts, because it makes the first items at once. */
+     * starts, because it makes the first items at once. A move that replaces a file keeps its Undo: the record is the file that
+     * moved. A move into a folder that is there merges, and Undo must not move the whole folder away. */
     bool *pre = calloc((size_t)n, sizeof *pre);
-    for (int i = 0; pre && what == DO_COPY && how == OPS_REPLACE && i < n; i++) {
+    for (int i = 0; pre && (what == DO_COPY || what == DO_MOVE) && how == OPS_REPLACE && i < n; i++) {
         wchar_t target[ADDR_MAX];
-        pre[i] = path_join(target, ADDR_MAX, dirs[i], path_leaf(paths[i])) && plat_attrs(target) != PLAT_ATTR_INVALID;
+        if (!path_join(target, ADDR_MAX, dirs[i], path_leaf(paths[i]))) continue;
+        uint32_t a = plat_attrs(target);
+        pre[i] = a != PLAT_ATTR_INVALID && (what == DO_COPY || (a & PLAT_ATTR_DIRECTORY));
     }
     if (move) ui_seeds_let_go((const wchar_t *const *)paths, n);
     OpsJob *j = ops_transfer_checked((const wchar_t *const *)paths, dirs, names, n, move, how, owner(), app_wake,
@@ -315,6 +319,7 @@ static bool job_start_checked(JobWhat what, wchar_t **paths, const wchar_t *cons
     job_clear();
     X.job = j;
     X.what = what;
+    X.how = how;
     X.tab = tab;
     X.count = n;
     X.started = bare_time();
@@ -400,7 +405,7 @@ int ui_xfer_selection(Tab *t, wchar_t ***out) {
     if (!list) return 0;
     for (int i = 0; i < tab_count(t) && n < cap; i++) {
         const FsEntry *e = tab_at(t, i);
-        bool take = t->sel.count ? tab_selected(t, e->id) : e->id == t->focus;
+        bool take = t->sel.count ? tab_selected(t, e->id) : e->id == t->focus && ui_files_focus_shown();
         if (!take) continue;
         wchar_t p[ADDR_MAX];
         tab_entry_path(t, e, p, ADDR_MAX);
@@ -411,7 +416,9 @@ int ui_xfer_selection(Tab *t, wchar_t ***out) {
     return n;
 }
 
-bool ui_xfer_can_copy(const Tab *t) { return t && tab_lists(t) && !t->arc && (t->sel.count > 0 || t->focus); }
+bool ui_xfer_can_copy(const Tab *t) {
+    return t && tab_lists(t) && !t->arc && (t->sel.count > 0 || (t->focus && ui_files_focus_shown()));
+}
 bool ui_xfer_can_paste(const Tab *t) {
     if (t && t->arc) return ui_arc_can_change(t) && clip_has_files();   /* files are added to the archive */
     return t && t->kind == LOC_DIR && t->path && !ui_xfer_busy() && !ui_ops_busy() &&
@@ -578,7 +585,9 @@ static void transfer_into(wchar_t **list, int n, bool move, bool from_cut, uint3
     OpsConflict rule_how;
     bool unattended = ui_cmd_unattended(&rule_how);
     if (!taken || unattended) {   /* a copy into its own folder gets "name - Copy", as in Explorer */
-        if (!move && !taken && !here && !unattended && instant_try(list, n, dest, tab, ids, destination)) return;
+        /* Not for the staged files of another app (V): they go away when this function returns, before an instant copy has them. */
+        bool staged = V.job && !V.preparing;
+        if (!move && !taken && !here && !unattended && !staged && instant_try(list, n, dest, tab, ids, destination)) return;
         /* a rule gives its own answer (conflict:) and no sheet opens */
         if (taken && rule_how == OPS_REPLACE && !rule_can_replace(list, n, dest)) {
             ui_cmd_unattended_note(UI_NOTE_REFUSED, "A seed needs the item.");
@@ -633,13 +642,14 @@ void ui_xfer_drop_virtual(PlatClipData *data, const wchar_t *dest) {
 void ui_xfer_paste(Tab *t) { ui_xfer_paste_into(t, NULL); }
 
 void ui_xfer_paste_into(Tab *t, const wchar_t *dir) {
-    if (!t || t->kind != LOC_DIR || !t->path) return;
-    if (t->arc) {   /* the files are added to the archive; a cut leaves them where they are */
+    /* With a destination (a drive or a folder of a menu) the tab can show Home, This PC or an archive. */
+    if (!t || (!dir && (t->kind != LOC_DIR || !t->path))) return;
+    if (dir ? ui_arc_in_archive(dir) : t->arc) {   /* the files are added to the archive; a cut leaves them where they are */
         wchar_t **files;
         bool was_cut = false;
         int k = clip_get_files(&files, &was_cut, owner());
         if (!k) { app_toast("The clipboard has no files to add to the archive."); return; }
-        ui_arc_add(t->path, (const wchar_t *const *)files, k);
+        ui_arc_add(dir ? dir : t->path, (const wchar_t *const *)files, k);
         for (int i = 0; i < k; i++) free(files[i]);
         free(files);
         return;
@@ -1028,6 +1038,7 @@ static bool safety_sheet(void) {
     bool shown = paths && errors &&
                  ui_safety_failed(X.what == DO_MOVE ? UI_SAFE_MOVE : UI_SAFE_COPY, (const wchar_t *const *)paths, errors,
                                   X.count, X.dest);
+    if (shown) ui_safety_conflict(X.how);
     free_list(paths, paths ? X.count : 0);
     free(errors);
     return shown;
@@ -1201,7 +1212,11 @@ void ui_xfer_update(void) {
     char title[200];
     if (move && X.from_cut && r.done == r.count) clip_moved(X.seq, owner());   /* can't be pasted a second time */
     if (move && X.from_cut) cut_clear();
+    uint32_t mark = undo_mark;
+    int merged = 0;                  /* a move into a folder that was there: no Undo for it */
+    for (int i = 0; move && X.pre && i < X.count; i++) merged += X.pre[i] && ops_item(X.job, i, NULL, NULL, NULL) == OPS_ITEM_DONE;
     if (copy || move) record_undo();
+    const bool recorded = undo_mark != mark;   /* else the Undo button would undo an older action */
 
     if (X.what == DO_UNDO_COPY || X.what == DO_UNDO_MOVE) {
         const char *done = X.what == DO_UNDO_COPY ? "Undid the copy. Moved %d to the " W_BIN : "Moved %d back";
@@ -1226,7 +1241,7 @@ void ui_xfer_update(void) {
         if (r.partial && r.count == 1) app_toast("Stopped. Only a part of \"%s\" was %s.", X.first, verb);
         else if (r.partial) app_toast("Stopped. %d of %d items %s %s, %d of them only in part.", r.done, r.count, was, verb, r.partial);
         else app_toast("Stopped. %d of %d %s %s %s.", r.done, r.count, r.count == 1 ? "item" : "items", was, verb);
-        toast_undo();
+        if (recorded) toast_undo();
         if (r.failed + r.missing) stopped_report(&r);
     } else if (r.failed) {
         if (r.done) snprintf(title, sizeof title, "%d of %d items %s %s. These weren't:", r.done, r.count,
@@ -1234,12 +1249,12 @@ void ui_xfer_update(void) {
         else snprintf(title, sizeof title, r.count == 1 ? "It couldn't be %s:" : "None of the items could be %s:", verb);
         if (!safety_sheet()) report_failures(title);
         else if (r.missing) report_missing(&r, copy);
-        if (r.done) { app_toast("%d of %d items %s %s", r.done, r.count, r.done == 1 ? "was" : "were", verb); toast_undo(); }
+        if (r.done) { app_toast("%d of %d items %s %s", r.done, r.count, r.done == 1 ? "was" : "were", verb); if (recorded) toast_undo(); }
     } else if (r.missing) {
         report_missing(&r, copy);
         if (r.count == 1) app_toast(copy ? "Copied \"%s\", but not all of it" : "Moved \"%s\", but not all of it", X.first);
         else app_toast(copy ? "Copied %d items, but not all of them completely" : "Moved %d items, but not all of them completely", r.done);
-        toast_undo();
+        if (recorded) toast_undo();
     } else if (r.done == 0) {
         if (r.skipped == 1) app_toast("Skipped. Nothing was %s.", verb);
         else app_toast("All %d were skipped. Nothing was %s.", r.skipped, verb);
@@ -1252,7 +1267,17 @@ void ui_xfer_update(void) {
                       r.skipped == 1 ? "was" : "were");
         }
         else app_toast(copy ? "Copied %d items to %s" : "Moved %d items to %s", r.done, X.dest_u8);
-        toast_undo();
+        if (recorded) toast_undo();
+    }
+    if (merged) {   /* added to the message of the end, and its Undo button stays */
+        char said[sizeof app.toast];
+        snprintf(said, sizeof said, "%s", app.toast);
+        size_t len = strlen(said);
+        if (len && said[len - 1] == '.') said[len - 1] = 0;
+        const bool can = app.toast_undo;
+        app_toast("%s. Merged folders can't be undone.", said);
+        app.toast_undo = can;
+        if (can) bare_wake_in(6.2f);
     }
     if (move && X.group_path && !r.done) ops_remove_new_folder(X.group_path, X.group_id);
     else if (copy || move) select_result();

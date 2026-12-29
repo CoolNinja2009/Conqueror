@@ -43,6 +43,7 @@ typedef struct AJob {
     char select[NAME_MAX_U8];           /* J_UPDATE: that item */
     wchar_t **recycle_after;            /* paths to send to Recycle Bin after ARC_OK */
     int recycle_count;
+    bool keep_originals;                /* a mask or a selection leaves items out: recycle_after stays */
     bool open_after;                    /* open destination folder after ARC_OK */
     int count;                          /* entries or source items asked for (0: all) */
     char first[NAME_MAX_U8];            /* the only one, when count is 1 */
@@ -181,6 +182,7 @@ static struct {
     int vol;
     char pw[256], pw2[256];
     char error[200];
+    char replace_for[ADDR_MAX * 3];     /* the output that is there, after the question: a second click replaces it */
 } CV;
 
 /* New Folder in Archive sheet */
@@ -206,6 +208,7 @@ static struct {
     wchar_t first[ADDR_MAX];
     char out_path[ADDR_MAX * 3];
     char error[200];
+    char replace_for[ADDR_MAX * 3];     /* as CV.replace_for */
 } CB;
 
 /* Session password vault sheet */
@@ -367,7 +370,7 @@ static int selected_indices(Tab *t, ArcView *v, const wchar_t *inner, uint32_t *
     first[0] = 0;
     for (int i = 0; i < n; i++) {
         const FsEntry *e = tab_at(t, i);
-        bool on = t->sel.count ? tab_selected(t, e->id) : e->id == t->focus;
+        bool on = t->sel.count ? tab_selected(t, e->id) : e->id == t->focus && ui_files_focus_shown();
         if (!on) continue;
         if (!first[0]) snprintf(first, (size_t)first_cap, "%s", e->name);
         if (fs_is_dir(e)) names[dirs++] = e->name;
@@ -381,7 +384,7 @@ static int selected_indices(Tab *t, ArcView *v, const wchar_t *inner, uint32_t *
 
 static int selected_rows(const Tab *t) {
     if (!t || !tab_lists(t)) return 0;
-    return t->sel.count ? t->sel.count : t->focus ? 1 : 0;
+    return t->sel.count ? t->sel.count : t->focus && ui_files_focus_shown() ? 1 : 0;
 }
 
 /* ---- what can be done ---------------------------------------------------------------------------------------- */
@@ -489,6 +492,24 @@ static bool reaches_rules(const wchar_t *dest) {
     return n > 0 && wcslen(rf) > n && !plat_path_ncmp(rf, dest, n) && rf[n] == PLAT_SEP;
 }
 
+/* Starts the extract job j of r, which asks about each conflict. size and mtime: the archive as it was listed, for
+ * which the indices are valid. */
+static void start_extract(AJob *j, ArcRequest *r, uint64_t size, uint64_t mtime) {
+    r->op = ARC_OP_EXTRACT;
+    r->rule = ARC_RULE_ASK;
+    r->expect_size = size;
+    r->expect_mtime = mtime;
+    /* Files from an archive in the rules folder need review, also when they replace a reviewed file. Each reload
+     * from here to the end of the job (job_ended) marks them. */
+    bool arrival = reaches_rules(r->dest);
+    if (arrival) rules_arrival_begin(RULE_SRC_ARCHIVE);
+    start_job(j, r);
+    if (arrival) {
+        if (j->job) j->arrival = true;
+        else rules_arrival_end();   /* 7-Zip did not start: start_job dropped the job */
+    }
+}
+
 static void extract_to(Tab *t, bool selected, const wchar_t *dest) {
     wchar_t archive[ADDR_MAX], inner[ADDR_MAX];
     ArcView *v = view_of(t, archive, ADDR_MAX, inner, ADDR_MAX);
@@ -515,30 +536,13 @@ static void extract_to(Tab *t, bool selected, const wchar_t *dest) {
     if (selected && selected_rows(t) == 1) snprintf(j->first, sizeof j->first, "%s", first);
     ArcRequest r;
     memset(&r, 0, sizeof r);
-    r.op = ARC_OP_EXTRACT;
     r.archive = archive;
     r.dest = dest;
     r.base = selected ? inner : NULL;
     r.indices = idx;
     r.index_count = (uint32_t)n;
-    r.rule = ARC_RULE_ASK;
-    r.expect_size = v->size;     /* the indices are valid for the archive as it was listed */
-    r.expect_mtime = v->mtime;
-    /* Files from an archive in the rules folder need review, also when they replace a reviewed file. Each reload
-     * from here to the end of the job (job_ended) marks them. */
-    bool arrival = reaches_rules(dest);
-    if (arrival) rules_arrival_begin(RULE_SRC_ARCHIVE);
-    start_job(j, &r);
-    if (arrival) {
-        if (j->job) j->arrival = true;
-        else rules_arrival_end();   /* 7-Zip did not start: start_job dropped the job */
-    }
+    start_extract(j, &r, v->size, v->mtime);
     free(idx);
-}
-
-void ui_arc_extract_selected_to(Tab *t, const wchar_t *dest) {
-    if (ui_arc_in_archive(dest)) { app_toast("Extract the entries to a folder first, then add them to the archive."); return; }
-    extract_to(t, true, dest);
 }
 
 /* ---- dragging entries out ------------------------------------------------------------------------------------- */
@@ -554,10 +558,45 @@ struct ArcDrag {
     bool done;
     wchar_t **paths;                    /* after files: dir\name for each name that was written */
     int got;
+    int more_refs;                      /* owners other than the first */
 };
+
+ArcDrag *ui_arc_drag_ref(ArcDrag *d) {
+    if (d) d->more_refs++;
+    return d;
+}
+
+/* A drop of the dragged entries on a folder: the same extract job as Extract selected, without the sheet. It uses
+ * what the drag took at its start, because the tab can show a different folder now. */
+void ui_arc_extract_drag_to(ArcDrag *d, const wchar_t *dest) {
+    if (!d) return;
+    if (ui_arc_in_archive(dest)) { app_toast("Extract the entries to a folder first, then add them to the archive."); return; }
+    if (!make_dest(dest)) {
+        char u[ADDR_MAX * 3];
+        u8_from_w(u, sizeof u, dest, -1);
+        app_toast("%s isn't available or you can't write there. Choose another folder, then try again.", u);
+        return;
+    }
+    AJob *j = new_job(J_EXTRACT, d->archive);
+    if (!j) return;
+    wcsncpy(j->dest, dest, ADDR_MAX - 1);
+    u8_from_w(j->dest_u8, sizeof j->dest_u8, dest, -1);
+    j->count = d->name_count == 1 ? 1 : d->n;
+    if (d->name_count == 1) u8_from_w(j->first, sizeof j->first, d->names[0], -1);
+    if (d->password) j->trying = w_dup(d->password);
+    ArcRequest r;
+    memset(&r, 0, sizeof r);
+    r.archive = d->archive;
+    r.dest = dest;
+    r.base = d->base;
+    r.indices = d->idx;
+    r.index_count = (uint32_t)d->n;
+    start_extract(j, &r, d->size, d->mtime);
+}
 
 void ui_arc_drag_end(ArcDrag *d) {
     if (!d) return;
+    if (d->more_refs > 0) { d->more_refs--; return; }
     /* The drop is done (or a transfer of Conqueror copies the files now). The drop target is not known here. When a
      * dragged name is a file of the rules folder, the drop can replace it, also after this call: rules_arrived marks
      * the changes of each reload in the next 60 seconds. A new name needs review anyway. */
@@ -615,7 +654,8 @@ int ui_arc_drag_files(ArcDrag *d, const wchar_t *const **paths) {
         d->done = true;
         wchar_t tmp[PLAT_PATH_MAX];
         plat_temp_dir(tmp, PLAT_PATH_MAX);
-        _snwprintf(d->dir, ADDR_MAX, L"%lsConqueror-open" PLAT_SEPW L"drag-%08x", tmp, next_job_id++);
+        _snwprintf(d->dir, ADDR_MAX, L"%lsConqueror-open" PLAT_SEPW L"p%u" PLAT_SEPW L"drag-%08x", tmp,
+                   (unsigned)plat_process_id(), next_job_id++);
         d->dir[ADDR_MAX - 1] = 0;
         if (!make_dest(d->dir) || !(d->paths = calloc((size_t)d->name_count, sizeof *d->paths))) return 0;
         ArcRequest r;
@@ -690,7 +730,8 @@ void ui_arc_open_entry(Tab *t, const FsEntry *e) {
     if (arcview_indices(v, inner, &id, 1, NULL, 0, &idx) != 1) { free(idx); return; }
     wchar_t tmp[PLAT_PATH_MAX], dest[ADDR_MAX], leaf[NAME_MAX_U8];
     plat_temp_dir(tmp, PLAT_PATH_MAX);
-    _snwprintf(dest, ADDR_MAX, L"%lsConqueror-open" PLAT_SEPW L"%08x", tmp, next_job_id++);
+    _snwprintf(dest, ADDR_MAX, L"%lsConqueror-open" PLAT_SEPW L"p%u" PLAT_SEPW L"%08x", tmp,
+               (unsigned)plat_process_id(), next_job_id++);
     dest[ADDR_MAX - 1] = 0;
     if (!make_dest(dest)) { free(idx); app_toast("Couldn't create a temporary folder to open the file."); return; }
     AJob *j = new_job(J_OPEN, archive);
@@ -753,7 +794,8 @@ const wchar_t *ui_arc_preview_path(Tab *t, const FsEntry *e) {
     if (arcview_indices(v, inner, &id, 1, NULL, 0, &idx) != 1) { free(idx); return NULL; }
     wchar_t tmp[PLAT_PATH_MAX], leaf[NAME_MAX_U8];
     plat_temp_dir(tmp, PLAT_PATH_MAX);
-    _snwprintf(PV.dir, ADDR_MAX, L"%lsConqueror-open" PLAT_SEPW L"preview-%08x", tmp, next_job_id++);
+    _snwprintf(PV.dir, ADDR_MAX, L"%lsConqueror-open" PLAT_SEPW L"p%u" PLAT_SEPW L"preview-%08x", tmp,
+               (unsigned)plat_process_id(), next_job_id++);
     PV.dir[ADDR_MAX - 1] = 0;
     w_from_u8(leaf, countof(leaf), e->name, -1);
     AJob *j = make_dest(PV.dir) && path_join(PV.path, ADDR_MAX, PV.dir, leaf) ? new_job(J_PREVIEW, archive) : NULL;
@@ -793,7 +835,19 @@ static void clean_open_folders(void) {
     _snwprintf(root, countof(root), L"%lsConqueror-open", tmp);
     root[countof(root) - 1] = 0;
     if (plat_attrs(root) == PLAT_ATTR_INVALID) return;
-    plat_delete_tree_quiet(root);   /* a file still open in an app stays, and goes next time */
+    /* Each process has its folder p<id>. The folder of another window that still runs stays, because the user can
+     * have saved edits in it. A file still open in an app stays also, and goes next time. */
+    PlatDir *d = plat_dir_open(root, 0);
+    if (!d) return;
+    PlatDirEntry e;
+    while (plat_dir_next(d, &e)) {
+        if (!wcscmp(e.name, L".") || !wcscmp(e.name, L"..")) continue;
+        uint32_t pid = e.name[0] == L'p' ? (uint32_t)wcstoul(e.name + 1, NULL, 10) : 0;
+        if (pid && pid != plat_process_id() && plat_process_alive(pid)) continue;
+        wchar_t one[ADDR_MAX];
+        if (path_join(one, ADDR_MAX, root, e.name)) plat_delete_tree_quiet(one);
+    }
+    plat_dir_close(d);
 }
 
 /* ---- results ------------------------------------------------------------------------------------------------- */
@@ -851,7 +905,7 @@ static void job_ended(AJob *j) {
     arc_free(j->job);
     j->job = NULL;
     j->ended = true;
-    if (j->arrival) {   /* see extract_to */
+    if (j->arrival) {   /* see start_extract */
         j->arrival = false;
         rules_arrival_end();
     }
@@ -943,6 +997,10 @@ static void job_ended(AJob *j) {
         app_toast("Combined %u %s into \"%s\".", j->res.done, plural((int)j->res.done, "part", "parts"), j->dest_u8);
         job_drop(j);
         return;
+    }
+    if (ok && j->recycle_count > 0 && (j->keep_originals || j->res.status != ARC_OK || j->res.skipped)) {
+        app_toast("Kept the original files, because some items were left out.");
+        free_paths(&j->recycle_after, &j->recycle_count);
     }
     if (ok && j->res.status == ARC_OK && j->recycle_count > 0) {
         /* the message tells why the files stay */
@@ -1089,7 +1147,7 @@ static bool compress_begin(Tab *t, ArcKind kind, wchar_t *base, int cap) {
     }
     wcsncpy(K.dir, t->path, ADDR_MAX - 1);
     if (n == 1) stem_of(path_leaf(paths[0]), base, cap);
-    else wcsncpy(base, path_leaf(t->path), (size_t)cap - 1);
+    else if (path_leaf(t->path) != t->path) wcsncpy(base, path_leaf(t->path), (size_t)cap - 1);   /* a root: "Archive" */
     if (n == 1 && !base[0]) wcsncpy(base, path_leaf(paths[0]), (size_t)cap - 1);
     if (n == 1) {   /* a file's own extension goes: "report.pdf" gives "report.zip" */
         uint32_t a = plat_attrs(paths[0]);
@@ -1303,6 +1361,7 @@ static void start_create_one(bool replace, const wchar_t *archive_path, const wc
     j->count = nsrc;
     snprintf(j->first, sizeof j->first, "%s", j->name);
     if (K.custom && K.delete_after) copy_recycle_list(j, srcs, nsrc);
+    j->keep_originals = K.custom && (K.inc_mask[0] || K.exc_mask[0]);
     ArcSource *src = calloc((size_t)nsrc, sizeof *src);
     if (!src) { job_drop(j); return; }
     for (int i = 0; i < nsrc; i++) {
@@ -1783,6 +1842,7 @@ static void extract_start_path(const wchar_t *archive, const wchar_t *dest, ArcR
         const wchar_t *one[1] = { archive };
         copy_recycle_list(j, one, 1);
     }
+    j->keep_originals = (inc_mask && inc_mask[0]) || (exc_mask && exc_mask[0]);
     j->open_after = open_after;
     ArcRequest r;
     memset(&r, 0, sizeof r);
@@ -1892,6 +1952,7 @@ static void extract_submit(void) {
     if (selected && selected_rows(t) == 1) snprintf(j->first, sizeof j->first, "%s", first);
     if (pw_w[0]) j->trying = w_dup(pw_w);
     if (del_after) { const wchar_t *one[1] = { archive }; copy_recycle_list(j, one, 1); }
+    j->keep_originals = selected || inc_w[0] || exc_w[0];
     j->open_after = open_after;
     ArcRequest r;
     memset(&r, 0, sizeof r);
@@ -2619,6 +2680,23 @@ static void outcome(const AJob *j, const char **title, char *text, int cap, bool
                                     "changed. Choose another name.", j->name);
         return;
     }
+    if (j->kind == J_CONVERT && r->status == ARC_PARTIAL) {
+        *title = "Conversion not complete";
+        snprintf(text, (size_t)cap, "Some entries in \"%s\" couldn't be converted, so no new archive was made. The original "
+                                    "was kept. Review the transfer panel.", j->name);
+        return;
+    }
+    if ((j->kind == J_CONVERT || j->kind == J_COMBINE) && r->status == ARC_EXISTS) {
+        *title = "Name already in use";
+        snprintf(text, (size_t)cap, "\"%s\" is there now. Choose another name, then try again.", j->dest_u8);
+        return;
+    }
+    if (j->kind == J_COMBINE && r->status == ARC_BROKEN) {
+        *title = "A part is missing";
+        snprintf(text, (size_t)cap, "Part %03u of \"%s\" is missing. No file was saved. Copy or download that part again, "
+                                    "then try again.", r->done + 1, j->name);
+        return;
+    }
     switch (r->status) {
     case ARC_OK:
         *problem = false;
@@ -3319,6 +3397,44 @@ static void repair_sheet(void) {
 
 /* ---- Convert Archive sheet --------------------------------------------------------------------------------- */
 
+/* The output next to the source, with the extension of the target format. It is never the source itself. */
+static void convert_default_dest(void) {
+    wchar_t parent[ADDR_MAX], stem[NAME_MAX_U8], out_name[NAME_MAX_U8], out_path[ADDR_MAX];
+    if (!path_parent(CV.archive, parent, ADDR_MAX)) return;
+    arc_stem_of(path_leaf(CV.archive), stem, countof(stem));
+    for (int i = 1; i < 100; i++) {
+        if (i == 1) _snwprintf(out_name, countof(out_name), L"%ls%ls", stem[0] ? stem : L"converted", ext_of_kind(CV.kind));
+        else _snwprintf(out_name, countof(out_name), L"%ls (%d)%ls", stem[0] ? stem : L"converted", i, ext_of_kind(CV.kind));
+        out_name[countof(out_name) - 1] = 0;
+        if (!path_join(out_path, ADDR_MAX, parent, out_name)) return;
+        if (i == 1 ? plat_path_cmp(out_path, CV.archive) != 0 : plat_attrs(out_path) == PLAT_ATTR_INVALID) break;
+    }
+    u8_from_w(CV.dest, sizeof CV.dest, out_path, -1);
+}
+
+/* Whether the output path is taken. The first call writes the question into error and keeps the text of the field in
+ * replace_for, so that the next click replaces the file. A folder is never replaced. */
+static bool output_taken(const wchar_t *path, const char *field, char *replace_for, int rcap, char *error, int ecap) {
+    wchar_t api[32768];
+    path_for_api(api, countof(api), path);
+    uint32_t a = plat_attrs(api);
+    if (a == PLAT_ATTR_INVALID) return false;
+    if (a & PLAT_ATTR_DIRECTORY) {
+        replace_for[0] = 0;
+        snprintf(error, (size_t)ecap, "A folder with this name is there. Choose another name.");
+        return true;
+    }
+    if (replace_for[0] && !strcmp(replace_for, field)) return false;   /* the answer is Replace */
+    snprintf(replace_for, (size_t)rcap, "%s", field);
+    snprintf(error, (size_t)ecap, "A file with this name is there. Click Replace to replace it.");
+    return true;
+}
+
+/* After an edit of the field, the question about the old name goes. */
+static void output_edited(const char *field, char *replace_for, char *error) {
+    if (replace_for[0] && strcmp(replace_for, field)) replace_for[0] = error[0] = 0;
+}
+
 void ui_arc_convert_open(const wchar_t *archive) {
     if (!archive || !archive[0]) return;
     convert_close();
@@ -3328,13 +3444,7 @@ void ui_arc_convert_open(const wchar_t *archive) {
     CV.kind = arc_is_zip_ext(archive) ? ARC_KIND_7Z : ARC_KIND_ZIP;
     CV.preset = 3;
     CV.solid = CV.kind == ARC_KIND_7Z;
-    wchar_t parent[ADDR_MAX], stem[NAME_MAX_U8], out_name[NAME_MAX_U8], out_path[ADDR_MAX];
-    if (path_parent(archive, parent, ADDR_MAX)) {
-        arc_stem_of(path_leaf(archive), stem, countof(stem));
-        _snwprintf(out_name, countof(out_name), L"%ls%ls", stem[0] ? stem : L"converted", ext_of_kind(CV.kind));
-        out_name[countof(out_name) - 1] = 0;
-        if (path_join(out_path, ADDR_MAX, parent, out_name)) u8_from_w(CV.dest, sizeof CV.dest, out_path, -1);
-    }
+    convert_default_dest();
 }
 
 static void convert_sheet(void) {
@@ -3354,13 +3464,7 @@ static void convert_sheet(void) {
         if (f >= 0 && fkinds[f] != CV.kind) {
             CV.kind = fkinds[f];
             CV.solid = CV.kind == ARC_KIND_7Z;
-            wchar_t parent[ADDR_MAX], stem[NAME_MAX_U8], out_name[NAME_MAX_U8], out_path[ADDR_MAX];
-            if (path_parent(CV.archive, parent, ADDR_MAX)) {
-                arc_stem_of(path_leaf(CV.archive), stem, countof(stem));
-                _snwprintf(out_name, countof(out_name), L"%ls%ls", stem[0] ? stem : L"converted", ext_of_kind(CV.kind));
-                out_name[countof(out_name) - 1] = 0;
-                if (path_join(out_path, ADDR_MAX, parent, out_name)) u8_from_w(CV.dest, sizeof CV.dest, out_path, -1);
-            }
+            convert_default_dest();
         }
         static const char *const presets[] = { "Store", "Fastest", "Fast", "Normal", "Max", "Ultra" };
         int p = chips("arc_cv_pre", "Level", presets, 6, CV.preset, NULL);
@@ -3374,6 +3478,7 @@ static void convert_sheet(void) {
         BareBox fb = field_box(CV.error[0] != 0);
         bare_input(CV.dest, sizeof CV.dest, .id = BARE_ID("arc_cv_dest"), .style = &fb,
                    .width = BARE_GROW, .caret = L.accent, .label = "Output archive");
+        output_edited(CV.dest, CV.replace_for, CV.error);
         if (can_enc) {
             toggle_row("arc_cv_enc", "Encrypt output (AES-256)", &CV.encrypt);
             if (CV.encrypt) {
@@ -3385,22 +3490,25 @@ static void convert_sheet(void) {
         if (CV.error[0]) note(CV.error, L.danger);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             if (ui_button(BARE_ID("arc_cv_cancel"), 0, "Cancel", true, false).clicked) convert_close();
-            if (ui_button(BARE_ID("arc_cv_ok"), IC_ZIP, "Convert", CV.dest[0] != 0 && free_slot() >= 0, true).clicked) {
-                wchar_t dest_w[ADDR_MAX], pw_w[256] = L"";
-                w_from_u8(dest_w, ADDR_MAX, CV.dest, -1);
+            bool replace = CV.replace_for[0] && !strcmp(CV.replace_for, CV.dest);
+            if (ui_button(BARE_ID("arc_cv_ok"), IC_ZIP, replace ? "Replace" : "Convert",
+                          CV.dest[0] != 0 && free_slot() >= 0, true).clicked) {
+                wchar_t raw[ADDR_MAX], dest_w[ADDR_MAX], pw_w[256] = L"";
+                w_from_u8(raw, ADDR_MAX, CV.dest, -1);
                 if (CV.encrypt && can_enc && !CV.pw[0]) {
                     snprintf(CV.error, sizeof CV.error, "Enter a password or turn off encryption.");
-                } else {
+                } else if (!plat_is_abs(raw) || !path_normalize(dest_w, ADDR_MAX, raw)) {
+                    snprintf(CV.error, sizeof CV.error, "Enter the full path of the output archive.");
+                } else if (!plat_path_cmp(dest_w, CV.archive)) {
+                    snprintf(CV.error, sizeof CV.error, "The output is the source archive. Choose another name.");
+                } else if (!output_taken(dest_w, CV.dest, CV.replace_for, sizeof CV.replace_for, CV.error, sizeof CV.error)) {
                     static const int levels[6] = { 0, 1, 3, 5, 7, 9 };
                     AJob *j = new_job(J_CONVERT, CV.archive);
                     if (j) {
                         wcsncpy(j->dest, dest_w, ADDR_MAX - 1);
                         u8_from_w(j->dest_u8, sizeof j->dest_u8, dest_w, -1);
-                        if (CV.encrypt && can_enc) {
-                            w_from_u8(pw_w, countof(pw_w), CV.pw, -1);
-                            j->trying = w_dup(pw_w);
-                            plat_secure_zero(pw_w, sizeof pw_w);
-                        }
+                        /* j->trying stays empty: it is for the password of the source */
+                        if (CV.encrypt && can_enc) w_from_u8(pw_w, countof(pw_w), CV.pw, -1);
                         if (CV.delete_after) { const wchar_t *one[1] = { CV.archive }; copy_recycle_list(j, one, 1); }
                         ArcRequest r;
                         memset(&r, 0, sizeof r);
@@ -3411,10 +3519,12 @@ static void convert_sheet(void) {
                         r.level = levels[CV.preset];
                         r.solid = CV.kind == ARC_KIND_7Z && CV.solid;
                         r.password = CV.encrypt && can_enc;
-                        r.rule = ARC_RULE_REPLACE;
+                        r.rule = replace ? ARC_RULE_REPLACE : ARC_RULE_ASK;
+                        r.new_password = pw_w[0] ? pw_w : NULL;
                         r.journal_dir = journal_dir[0] ? journal_dir : NULL;
                         r.job_id = next_job_id++;
                         start_job(j, &r);
+                        plat_secure_zero(pw_w, sizeof pw_w);
                         convert_close();
                     }
                 }
@@ -3553,13 +3663,17 @@ static void combine_sheet(void) {
         BareBox fb = field_box(CB.error[0] != 0);
         bare_input(CB.out_path, sizeof CB.out_path, .id = BARE_ID("arc_cb_out"), .style = &fb,
                    .width = BARE_GROW, .caret = L.accent, .label = "Output file");
+        output_edited(CB.out_path, CB.replace_for, CB.error);
         if (CB.error[0]) note(CB.error, L.danger);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             if (ui_button(BARE_ID("arc_cb_cancel"), 0, "Cancel", true, false).clicked) CB.open = false;
-            if (ui_button(BARE_ID("arc_cb_ok"), IC_CHECK, "Combine", CB.out_path[0] != 0 && free_slot() >= 0, true).clicked) {
+            bool replace = CB.replace_for[0] && !strcmp(CB.replace_for, CB.out_path);
+            if (ui_button(BARE_ID("arc_cb_ok"), IC_CHECK, replace ? "Replace" : "Combine",
+                          CB.out_path[0] != 0 && free_slot() >= 0, true).clicked) {
                 wchar_t out_w[ADDR_MAX];
                 w_from_u8(out_w, ADDR_MAX, CB.out_path, -1);
-                AJob *j = new_job(J_COMBINE, CB.first);
+                bool ask = output_taken(out_w, CB.out_path, CB.replace_for, sizeof CB.replace_for, CB.error, sizeof CB.error);
+                AJob *j = ask ? NULL : new_job(J_COMBINE, CB.first);
                 if (j) {
                     wcsncpy(j->dest, out_w, ADDR_MAX - 1);
                     u8_from_w(j->dest_u8, sizeof j->dest_u8, path_leaf(out_w), -1);
@@ -3568,6 +3682,7 @@ static void combine_sheet(void) {
                     r.op = ARC_OP_COMBINE;
                     r.archive = CB.first;
                     r.dest = out_w;
+                    r.rule = replace ? ARC_RULE_REPLACE : ARC_RULE_ASK;
                     start_job(j, &r);
                     CB.open = false;
                 }

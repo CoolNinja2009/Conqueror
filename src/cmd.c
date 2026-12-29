@@ -265,10 +265,10 @@ bool cmd_parse(const char *line, const CmdContext *ctx, CmdParse *out) {
 
     const char *words[CMD_MAX_ARGS + 2];
     int at[CMD_MAX_ARGS + 2], count = 0;
+    int q = 0;   /* the last word has quotes */
     char *b = out->buf, *end = out->buf + sizeof out->buf;
     while (*p) {
         if (count == CMD_MAX_ARGS + 2) { fail(out, CMD_TOO_MANY, starts[0] + (int)(p - text), "Too many words.", 0, 0); return false; }
-        int q;
         int pos = starts[0] + (int)(p - text);
         const char *e = word(p, b, (int)(end - b), &q);
         if (!e) { fail(out, CMD_BAD_QUOTE, pos, "A quote (\") isn't closed.", 0, 0); return false; }
@@ -282,7 +282,7 @@ bool cmd_parse(const char *line, const CmdContext *ctx, CmdParse *out) {
     /* an @peer suffix: a paired computer runs the command. A rule uses :on COMPUTER COMMAND, which shows in the
        dry run of the rule. */
     CmdContext peer_ctx;
-    if (count > 1 && words[count - 1][0] == '@') {
+    if (count > 1 && words[count - 1][0] == '@' && !q) {   /* "@types" in quotes is a name */
         if (ctx && ctx->syntax_only) {
             fail(out, CMD_NO_PEERS, at[count - 1], "A rule can't use %s. To run a command on a paired computer, use :on COMPUTER COMMAND.",
                  words[count - 1], 0);
@@ -514,7 +514,7 @@ void cmd_complete(const char *line, const CmdCursor *c, const char *with, bool o
     if (keep >= cap) keep = cap - 1;
     memcpy(out, line, (size_t)keep);
     out[keep] = 0;
-    bool quote = strchr(with, ' ') != NULL || strchr(with, '\t') != NULL || strchr(with, ';') != NULL;
+    bool quote = with[0] == '@' || strchr(with, ' ') != NULL || strchr(with, '\t') != NULL || strchr(with, ';') != NULL;
     snprintf(out + keep, (size_t)(cap - keep), quote ? (open ? "\"%s" : "\"%s\" ") : (open ? "%s" : "%s "), with);
 }
 
@@ -534,7 +534,7 @@ static bool quotable(const char *s, const char *name, char *err, int err_cap) {
 
 /* inside: the placeholder is already inside quotes of the user, so it gets none. */
 static int put_quoted(char *out, int n, int cap, const char *s, bool inside) {
-    bool q = !inside && strpbrk(s, " \t;") != NULL;
+    bool q = !inside && (s[0] == '@' || strpbrk(s, " \t;") != NULL);
     return n + snprintf(out + n, (size_t)(cap > n ? cap - n : 0), q ? "\"%s\"" : "%s", s);
 }
 

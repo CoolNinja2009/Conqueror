@@ -483,6 +483,7 @@ TEST(play_time) {
     CHECK(path_parent(me, dir, MAX_PATH * 2) && plat_proc_runs_in(dir));   /* this test runs there */
     fx_path(dir, L"loose");
     CHECK(!plat_proc_runs_in(dir) && !plat_proc_runs_in(L""));
+    CHECK(plat_proc_runs(me) && !plat_proc_runs(dir));                     /* one program, by its full path */
 
     /* the counter: this test plays the part of the game */
     char key[64];
@@ -490,9 +491,9 @@ TEST(play_time) {
     CHECK(!games_play_take(key, sizeof key, &seconds));
     games_play_every(100);
     path_parent(me, dir, MAX_PATH * 2);
-    games_play_start("the game", dir, NULL);
+    games_play_start("the game", dir, NULL, NULL);
     fx_path(dir, L"loose");
-    games_play_start("not here", dir, NULL);
+    games_play_start("not here", dir, NULL, NULL);
     plat_sleep(1800);
     CHECK(games_play_runs("the game") && !games_play_runs("not here"));
     games_play_quit();

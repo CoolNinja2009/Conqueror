@@ -62,6 +62,7 @@ struct FsListing {
     Order *volatile order;
     PlatAtomic want_sort;                 /* (sort | desc << 8 | 1 << 16) when a re-sort is asked for */
     PlatAtomic volume;
+    PlatAtomic ids_stable;                /* plat_file_ids_stable, set before volume */
     PlatEvent *wake_event;                /* a re-sort was asked for, or stop */
     PlatThread *thread;
     FsOptions opt;
@@ -96,6 +97,7 @@ struct FsListing {
     PlatAtomic cloud;
     PlatLock add_lock;                    /* content searches: rg and the documents add results on two threads */
     double added;                         /* ... the time of the last publish */
+    int rg_root_len;                      /* ... rg got the full root: the characters to remove from its paths */
     DocSearch *volatile docs;
     PlatAtomic doc_count;
     char message[200];             /* content searches: why it failed */
@@ -129,6 +131,12 @@ static uint64_t hash_name(const wchar_t *s, int n) {
     uint64_t h = 1469598103934665603ull;
     for (int i = 0; i < n; i++) { h ^= (uint64_t)towlower(s[i]); h *= 1099511628211ull; }
     return h | 1ull << 63;   /* never collides with a real NTFS ID's usual range */
+}
+
+/* A folder that a search must not enter: a junction or a link. A cloud folder (OneDrive) is a reparse point too, but it is
+ * not a link. */
+static bool is_link_dir(uint32_t attrs, uint32_t tag) {
+    return (attrs & PLAT_ATTR_REPARSE_POINT) && plat_reparse_is_name_surrogate(tag);
 }
 
 /* Adds one entry (worker). False when out of memory or room. */
@@ -518,6 +526,7 @@ static unsigned worker(void *arg) {
     } else {
         PlatFileIndex info;
         if (plat_file_index(h, &info)) {
+            plat_atomic_set(&l->ids_stable, plat_file_ids_stable(h));
             plat_atomic_set(&l->volume, (long)info.volume);
             if (!(info.attrs & PLAT_ATTR_DIRECTORY)) {
                 plat_file_close(h);
@@ -795,8 +804,8 @@ static uint32_t walk_folder(WalkThread *t, Walk *w, const wchar_t *dir_rel) {
                 bad = true;
             }
         }
-        if (dir && !w->flat && !(attrs & PLAT_ATTR_REPARSE_POINT) && !(absolute && skipped_dir(l, w->base, b->rel, rl, b->dir_abs)) &&
-            !queue_push(&t->dirs, b->rel, rl)) bad = true;
+        if (dir && !w->flat && !is_link_dir(attrs, fd.reparse_tag) &&
+            !(absolute && skipped_dir(l, w->base, b->rel, rl, b->dir_abs)) && !queue_push(&t->dirs, b->rel, rl)) bad = true;
         if (bad) {
             plat_lock(&t->p->lock);
             t->p->full = true;
@@ -1077,8 +1086,8 @@ static bool listable(const wchar_t *api, uint32_t *attrs) {
     PlatFile *h = plat_file_open(api, PLAT_OPEN_LIST | PLAT_OPEN_ATTRS | PLAT_SHARE_ALL | PLAT_OPEN_DIR |
                                       PLAT_OPEN_NO_FOLLOW);
     if (!h) return false;
-    uint32_t a = 0;
-    bool ok = plat_file_attr_tag(h, &a, NULL) && (a & PLAT_ATTR_DIRECTORY) && !(a & PLAT_ATTR_REPARSE_POINT);
+    uint32_t a = 0, tag = 0;
+    bool ok = plat_file_attr_tag(h, &a, &tag) && (a & PLAT_ATTR_DIRECTORY) && !is_link_dir(a, tag);
     if (ok) *attrs = a;
     plat_file_close(h);
     return ok;
@@ -1389,25 +1398,33 @@ static void buf_put(Buf *b, const char *s, size_t n) {
 }
 static void buf_putc(Buf *b, char c) { buf_put(b, &c, 1); }
 
-/* One ignore-file line that matches exactly rel (below rg's working folder, the root): anchored, with
- * forward slashes and every glob character escaped. */
-static void ignore_line(Buf *b, const wchar_t *rel, int len, bool dir) {
+/* A path as part of an ignore-file line: forward slashes and every glob character escaped. last: the line ends here. */
+static void ignore_path(Buf *b, const wchar_t *path, int len, bool last) {
     char u8[32768 * 3];
-    int n = plat_utf16_to_utf8(rel, len, u8, (int)sizeof u8);
-    if (n <= 0) return;
-    buf_putc(b, '/');
+    int n = plat_utf16_to_utf8(path, len, u8, (int)sizeof u8);
     for (int i = 0; i < n; i++) {
         char c = u8[i];
         if (c == PLAT_SEPC) { buf_putc(b, '/'); continue; }
-        if (strchr("*?[]{}!#\\", c) || (c == ' ' && i == n - 1)) buf_putc(b, '\\');
+        if (strchr("*?[]{}!#\\", c) || (c == ' ' && last && i == n - 1)) buf_putc(b, '\\');
         buf_putc(b, c);
     }
+}
+
+/* One ignore-file line that matches exactly rel below the root, anchored. top: the full root when rg searches it by that
+ * path; NULL when the root is rg's working folder. */
+static void ignore_line(Buf *b, const wchar_t *top, const wchar_t *rel, int len, bool dir) {
+    buf_putc(b, '/');
+    if (top) {
+        ignore_path(b, top, (int)wcslen(top), false);
+        buf_putc(b, '/');
+    }
+    ignore_path(b, rel, len, true);
     if (dir) buf_putc(b, '/');
     buf_putc(b, '\n');
 }
 
 /* The metadata-only walk: what rg must not read. False when the root can't be read (err says why). */
-static bool content_prewalk(FsListing *l, Buf *ignore, DocItems *docs, uint32_t *err) {
+static bool content_prewalk(FsListing *l, const wchar_t *top, Buf *ignore, DocItems *docs, uint32_t *err) {
     enum { CAP = 32768 };
     wchar_t *full = malloc(sizeof(wchar_t) * CAP), *api = malloc(sizeof(wchar_t) * CAP);
     wchar_t *pattern = malloc(sizeof(wchar_t) * CAP), *rel = malloc(sizeof(wchar_t) * CAP);
@@ -1449,12 +1466,12 @@ static bool content_prewalk(FsListing *l, Buf *ignore, DocItems *docs, uint32_t 
             memcpy(rel + rl - nl, name, sizeof(wchar_t) * (size_t)(nl + 1));
             uint32_t a = fd.attrs;
             bool dir = (a & PLAT_ATTR_DIRECTORY) != 0;
-            if ((!l->opt.hidden && (a & PLAT_ATTR_HIDDEN)) || (dir && (a & PLAT_ATTR_REPARSE_POINT))) {
-                ignore_line(ignore, rel, rl, dir);
+            if ((!l->opt.hidden && (a & PLAT_ATTR_HIDDEN)) || (dir && is_link_dir(a, fd.reparse_tag))) {
+                ignore_line(ignore, top, rel, rl, dir);
                 continue;
             }
             if (!dir && (a & CLOUD_ATTRS) && !l->opt.include_cloud) {
-                ignore_line(ignore, rel, rl, false);
+                ignore_line(ignore, top, rel, rl, false);
                 plat_atomic_inc(&l->cloud);
                 continue;
             }
@@ -1562,6 +1579,11 @@ static void add_hit(FsListing *l, Hit *h, const char **dir_cache, wchar_t *dir_w
     if (rn <= 0) return;
     rel[rn] = 0;
     for (int i = 0; i < rn; i++) if (rel[i] == L'/') rel[i] = PLAT_SEP;
+    if (l->rg_root_len && rn > l->rg_root_len) {   /* rg got the full root: keep the path below it */
+        int from = l->rg_root_len;
+        while (rel[from] == PLAT_SEP) from++;
+        wmemmove(rel, rel + from, (size_t)(rn - from) + 1);
+    }
     plat_lock(&l->add_lock);
     add_match(l, rel, &h->m, h->hits, NULL, dir_cache, dir_w, dir_wn);
     plat_unlock(&l->add_lock);
@@ -1637,7 +1659,17 @@ static unsigned content_worker(void *arg) {
             int k = snprintf(line, sizeof line, "*.%s\n!*.%s/\n", docsearch_extensions[i], docsearch_extensions[i]);
             buf_put(&ignore, line, (size_t)k);
         }
-    if (!content_prewalk(l, &ignore, &docs, &err)) {
+    /* Windows takes no working folder longer than MAX_PATH. Then rg starts in the temporary folder and gets the full root
+     * (with \\?\) as its search path. The ignore lines and the result paths have that prefix too. */
+    wchar_t *top = PLAT_ROOT_LEN != 1 && wcslen(l->dir) >= 258 ? malloc(sizeof(wchar_t) * 32768) : NULL;
+    if (top) {
+        path_for_api(top, 32768, l->dir);
+        size_t len = wcslen(top);
+        while (len && top[len - 1] == PLAT_SEP) top[--len] = 0;
+        l->rg_root_len = (int)len;
+    }
+    if (!content_prewalk(l, top, &ignore, &docs, &err)) {
+        free(top);
         docitems_free(&docs);
         free(ignore.p);
         if (!l->stop) fail(l, err);
@@ -1657,6 +1689,7 @@ static unsigned content_worker(void *arg) {
         uint32_t w = 0;
         if (!ign || !plat_file_write(ign, ignore.p, (uint32_t)ignore.n, &w) || w != ignore.n) {
             if (ign) plat_file_close(ign);
+            free(top);
             free(ignore.p);
             docitems_free(&docs);
             snprintf(l->message, sizeof l->message, "Couldn't write the list of files to leave out");
@@ -1678,11 +1711,15 @@ static unsigned content_worker(void *arg) {
     if (ok) ok = win_arg_append(cl, 32768, &n, l->rg);
     for (int i = 0; ok && i < countof(base); i++) ok = win_arg_append(cl, 32768, &n, base[i]);
     if (ok && !l->regex) ok = win_arg_append(cl, 32768, &n, L"--fixed-strings");
+    /* With --crlf, $ also matches before \r\n. rg then refuses a pattern that looks for \r itself. */
+    if (ok && l->regex && !strstr(l->pattern, "\\r")) ok = win_arg_append(cl, 32768, &n, L"--crlf");
     if (ok && ign)
         ok = win_arg_append(cl, 32768, &n, L"--ignore-file") && win_arg_append(cl, 32768, &n, tmp) &&
              win_arg_append(cl, 32768, &n, L"--ignore-file-case-insensitive");
     if (ok) ok = win_arg_append(cl, 32768, &n, L"--regexp") && win_arg_append(cl, 32768, &n, pat) &&
-                 win_arg_append(cl, 32768, &n, L"--") && win_arg_append(cl, 32768, &n, L".");
+                 win_arg_append(cl, 32768, &n, L"--") && win_arg_append(cl, 32768, &n, top ? top : L".");
+    wchar_t short_cwd[PLAT_PATH_MAX] = L"";
+    if (top) plat_temp_dir(short_cwd, PLAT_PATH_MAX);
 
     PlatFile *out_r = NULL, *out_w = NULL, *err_r = NULL, *err_w = NULL, *nul = NULL;
     PlatProc *proc = NULL;
@@ -1693,7 +1730,7 @@ static unsigned content_worker(void *arg) {
     }
     if (ok) {
         /* only these three handles reach rg, so a search in another tab never holds our pipe open */
-        PlatProcSpec spec = { .exe = l->rg, .cmdline = cl, .cwd = l->dir,
+        PlatProcSpec spec = { .exe = l->rg, .cmdline = cl, .cwd = top ? short_cwd : l->dir,
                               .flags = PLAT_PROC_NO_WINDOW | PLAT_PROC_KILL_ON_CLOSE | PLAT_PROC_INHERIT,
                               .std_in = nul, .std_out = out_w, .std_err = err_w };
         bool create_failed = false;
@@ -1714,6 +1751,7 @@ static unsigned content_worker(void *arg) {
     plat_file_close(err_w);
     plat_file_close(nul);
     free(cl);
+    free(top);
 
     /* rg's output, a line at a time */
     if (ok) {
@@ -1993,6 +2031,7 @@ void fs_sort(FsListing *l, FsSort sort, bool desc) {
 }
 
 uint32_t fs_volume(FsListing *l) { return l ? (uint32_t)plat_atomic_get(&l->volume) : 0; }
+bool fs_ids_stable(FsListing *l) { return l && plat_atomic_get(&l->ids_stable) != 0; }
 
 void fs_timing(FsListing *l, double *first_ms, double *done_ms) {
     if (first_ms) *first_ms = l ? l->first_ms : -1;

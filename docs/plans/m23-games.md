@@ -72,6 +72,7 @@ kept in `<state folder>\games`, so a game is asked for once. Settings > Playback
 Steam saves the minutes in `localconfig.vdf`, and GOG Galaxy saves them in the table `GameTimes`. For the other games, `src/games_play.c` looks
 every 5 seconds for a program that runs from the folder of the game. It starts at Play and ends when the game ends. It saves the time each minute.
 Conqueror must be open during the game. A program that does not tell its path to Windows is not counted.
+A game that the user added can be on a drive root, or in Downloads, Desktop or Documents. Then only its own program counts.
 
 ## Mods and saved games
 

@@ -330,8 +330,19 @@ TEST(conpty) {
     free(r2.out);
 }
 
+/* PowerShell ends a single-quoted string at a typographic apostrophe too. */
+TEST(powershell_quotes) {
+    char out[64];
+    CHECK(term_ps_quote("a'b \xE2\x80\x99; calc; \xE2\x80\x98", out, sizeof out));
+    CHECK(!strcmp(out, "a''b \xE2\x80\x99\xE2\x80\x99; calc; \xE2\x80\x98\xE2\x80\x98"));
+    CHECK(term_ps_quote("\xE2\x80\x9A\xE2\x80\x9B\xE2\x80\x9C", out, sizeof out));
+    CHECK(!strcmp(out, "\xE2\x80\x9A\xE2\x80\x9A\xE2\x80\x9B\xE2\x80\x9B\xE2\x80\x9C"));
+    CHECK(!term_ps_quote("abcd", out, 4));
+}
+
 int main(void) {
     fx_begin(L"term");
+    RUN(powershell_quotes);
     RUN(text_and_wrap);
     RUN(utf8);
     RUN(cursor_and_erase);

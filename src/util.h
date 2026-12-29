@@ -44,6 +44,7 @@ bool  path_normalize(wchar_t *out, int cap, const wchar_t *p);
 void  path_disk_case(wchar_t *p, int cap);
 /* The \\?\ form when needed for Win32 calls on long paths. */
 void  path_for_api(wchar_t *out, int cap, const wchar_t *p);
+bool  path_dotted(const wchar_t *p);   /* Windows: a name in the full path ends in a dot or a space */
 bool  win_arg_append(wchar_t *cmd, int cap, int *n, const wchar_t *arg);
 bool  path_is_unc(const wchar_t *p);
 

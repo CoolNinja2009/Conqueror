@@ -135,8 +135,10 @@ static bool scan_paths(sqlite3_stmt *put, const wchar_t *root, long revision, in
                         ok = sqlite3_step(put) == SQLITE_DONE;
                         sqlite3_reset(put);
                         free(u8);
+                        /* a cloud folder (OneDrive) is a reparse point, but not a link: read it */
                         if (ok && (row.attrs & PLAT_ATTR_DIRECTORY) &&
-                            !(row.attrs & PLAT_ATTR_REPARSE_POINT)) ok = queue_dir(&pending, full);
+                            !((row.attrs & PLAT_ATTR_REPARSE_POINT) && plat_reparse_is_name_surrogate(row.reparse_tag)))
+                            ok = queue_dir(&pending, full);
                     } else ok = false;
                 }
                 if (!plat_dir_next(find, &row)) { error = plat_last_error(); break; }
@@ -207,6 +209,12 @@ static bool unchanged(PlatWatch *w) {
     return plat_wait_any(o, 1, 0) == PLAT_WAIT_TIMEOUT;
 }
 
+static PlatWatch *watch_root(const wchar_t *root) {
+    wchar_t api[DISK_PATH];
+    path_for_api(api, countof(api), root);
+    return plat_watch_start(api, true, PLAT_WATCH_FILE_NAME | PLAT_WATCH_DIR_NAME | PLAT_WATCH_SECURITY);
+}
+
 static unsigned maintain(void *arg) {
     (void)arg;
     sqlite3 *db = open_index(false);
@@ -225,38 +233,50 @@ static unsigned maintain(void *arg) {
         if (remove) sqlite3_exec(db, "DELETE FROM roots; DELETE FROM paths; VACUUM", NULL, NULL, NULL);
         if (quit) break;
 
-        void *signal[CATALOG_ROOT_MAX + 1] = { C.wake };
-        int watched = 1, watching[CATALOG_ROOT_MAX];
+        PlatWatch *change[CATALOG_ROOT_MAX] = { 0 };
         bool retry[CATALOG_ROOT_MAX] = { 0 };
         for (int i = 0; i < count && current(revision); i++) {
             if (!roots[i]) continue;
-            wchar_t api[DISK_PATH];
-            path_for_api(api, countof(api), roots[i]);
-            PlatWatch *change = plat_watch_start(api, true, PLAT_WATCH_FILE_NAME | PLAT_WATCH_DIR_NAME |
-                                                            PLAT_WATCH_SECURITY);
-            if (change) { watching[watched - 1] = i; signal[watched++] = change; }
-            retry[i] = !record_root(db, roots[i], revision) || !change;
-            set_ready(i, revision, !retry[i] && unchanged(change));
+            change[i] = watch_root(roots[i]);
+            retry[i] = !record_root(db, roots[i], revision) || !change[i];
+            set_ready(i, revision, !retry[i] && unchanged(change[i]));
         }
         while (current(revision)) {
+            void *signal[CATALOG_ROOT_MAX + 1] = { C.wake };
+            int watched = 1, watching[CATALOG_ROOT_MAX];
+            for (int i = 0; i < count; i++)
+                if (change[i]) { watching[watched - 1] = i; signal[watched++] = change[i]; }
             int which = plat_wait_any(signal, watched, count ? 30000 : PLAT_FOREVER);
             if (which == PLAT_WAIT_TIMEOUT) {
-                /* Reopen notifications too. A USB device or share may have reconnected under the same path. */
-                bool reconnect = false;
-                for (int i = 0; i < count; i++) reconnect |= retry[i];
-                if (reconnect) break;
+                /* Only the roots that failed: the others keep their index. A USB device or share may have reconnected
+                 * under the same path, so the notification opens again too. */
+                for (int i = 0; i < count && current(revision); i++) {
+                    char id[96];
+                    if (!retry[i] || !roots[i]) continue;
+                    if (change[i]) { plat_watch_close(change[i]); change[i] = NULL; }
+                    if (!root_identity(roots[i], id)) continue;   /* still away */
+                    change[i] = watch_root(roots[i]);
+                    retry[i] = !record_root(db, roots[i], revision) || !change[i];
+                    set_ready(i, revision, !retry[i] && unchanged(change[i]));
+                }
             } else if (which > 0 && which < watched) {
-                int slot = which;
-                int i = watching[slot - 1];
+                int i = watching[which - 1];
                 set_ready(i, revision, false);
-                if (!plat_watch_next(signal[slot])) break;
+                if (!plat_watch_next(change[i])) {   /* the drive went away */
+                    plat_watch_close(change[i]);
+                    change[i] = NULL;
+                    retry[i] = true;
+                    continue;
+                }
                 if (plat_wait(C.wake, 300)) break;
                 retry[i] = !record_root(db, roots[i], revision);
-                set_ready(i, revision, !retry[i] && unchanged(signal[slot]));
+                set_ready(i, revision, !retry[i] && unchanged(change[i]));
             } else break;
         }
-        for (int i = 1; i < watched; i++) plat_watch_close(signal[i]);
-        for (int i = 0; i < count; i++) free(roots[i]);
+        for (int i = 0; i < count; i++) {
+            if (change[i]) plat_watch_close(change[i]);
+            free(roots[i]);
+        }
     }
     sqlite3_close(db);
     return 0;

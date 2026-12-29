@@ -108,7 +108,7 @@ static unsigned quick_main(void *arg) {
     return 0;
 }
 
-/* The items an operation acts on: the selection, or the focused item when nothing is selected. */
+/* The items an operation acts on: the selection, or the focused item when nothing is selected and its ring shows. */
 static int targets(Tab *t, const FsEntry **out, int cap) {
     int n = 0;
     if (t->sel.count) {
@@ -116,7 +116,7 @@ static int targets(Tab *t, const FsEntry **out, int cap) {
             const FsEntry *e = tab_at(t, i);
             if (tab_selected(t, e->id)) out[n++] = e;
         }
-    } else if (t->focus) {
+    } else if (t->focus && ui_files_focus_shown()) {
         int p = tab_find(t, t->focus);
         if (p >= 0 && cap > 0) out[n++] = tab_at(t, p);
     }
@@ -126,16 +126,17 @@ static int targets(Tab *t, const FsEntry **out, int cap) {
 bool ui_ops_can_new(const Tab *t) { return t && t->kind == LOC_DIR && t->path && !t->arc && !busy(); }
 bool ui_ops_can_rename(const Tab *t) {
     if (t && t->arc) return ui_arc_can_rename(t);   /* an entry in an archive: an update of the archive */
-    return t && tab_lists(t) && (t->sel.count >= 1 || t->focus) && !busy();
+    return t && tab_lists(t) && (t->sel.count >= 1 || (t->focus && ui_files_focus_shown())) && !busy();
 }
 bool ui_ops_can_delete(const Tab *t) {
     if (t && t->arc) return ui_arc_can_delete(t);
-    return t && tab_lists(t) && (t->sel.count > 0 || t->focus) && !busy();
+    return t && tab_lists(t) && (t->sel.count > 0 || (t->focus && ui_files_focus_shown())) && !busy();
 }
 
 /* Files only: Windows' share sheet doesn't take folders. */
 bool ui_ops_can_share(const Tab *t) {
-    if (!t || t->kind != LOC_DIR || t->arc || !(t->sel.count > 0 || t->focus) || !shell_can_share()) return false;
+    if (!t || t->kind != LOC_DIR || t->arc || !(t->sel.count > 0 || (t->focus && ui_files_focus_shown())) || !shell_can_share())
+        return false;
     int left = t->sel.count;
     for (int i = 0, n = tab_count(t); i < n && (left > 0 || !t->sel.count); i++) {
         const FsEntry *e = tab_at((Tab *)t, i);
@@ -320,9 +321,8 @@ void ui_ops_new_text_file(Tab *t) {
         if (remote) {
             for (int k = 0; k < tab_count(t) && !used; k++) used = _stricmp(tab_at(t, k)->name, u8) == 0;
         } else {
-            wchar_t w[300], full[ADDR_MAX];
-            used = w_from_u8(w, countof(w), u8, -1) && path_join(full, ADDR_MAX, t->path, w) &&
-                   plat_attrs(full) != PLAT_ATTR_INVALID;
+            wchar_t w[300];
+            used = w_from_u8(w, countof(w), u8, -1) && ops_taken(t->path, w);
         }
         if (!used) break;
     }
@@ -368,8 +368,10 @@ void ui_ops_group(Tab *t, const wchar_t *const *paths, int n) {
 
 void ui_ops_rename_path(Tab *t, const wchar_t *path) {
     if (!t || !path || busy() || wcslen(path) >= ADDR_MAX) return;
-    uint32_t attrs = plat_attrs(path);
-    if (attrs == PLAT_ATTR_INVALID) { app_toast("That item is gone. Refresh Tree, then try again."); return; }
+    wchar_t api[ADDR_MAX + 16];
+    path_for_api(api, countof(api), path);
+    uint32_t attrs = plat_attrs(api);
+    if (attrs == PLAT_ATTR_INVALID) { app_toast("That item is gone. Refresh the folder, then try again."); return; }
     close_sheet();
     S.kind = SHEET_RENAME;
     S.tab = t->uid;
@@ -493,7 +495,9 @@ static void delete_paths(const wchar_t *const *paths, int n, bool permanent, boo
         if (!paths[i] || !paths[i][0] || !(S.paths[S.count] = w_dup(paths[i]))) continue;
         if (S.count < DELETE_LISTED) u8_for_view(S.listed[S.count], NAME_MAX_U8, path_leaf(paths[i]));
         if (S.count == 0) {
-            uint32_t a = plat_attrs(paths[i]);
+            wchar_t api[ADDR_MAX + 16];
+            path_for_api(api, countof(api), paths[i]);
+            uint32_t a = plat_attrs(api);
             S.is_dir = a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY);
         }
         S.count++;
@@ -620,9 +624,10 @@ static void submit_name(void) {
                                              : ops_new_data(S.dir, wname, S.png, S.png_size);
         if (error) { win_error(error, S.name); S.focus = true; return; }
         wchar_t path[ADDR_MAX];
+        uint32_t mark = ui_undo_mark();
         if (path_join(path, ADDR_MAX, S.dir, wname)) ui_undo_new_file(path, S.name);
         app_toast("Created \"%s\"", S.name);
-        app.toast_undo = ui_undo_available();
+        app.toast_undo = ui_undo_mark() != mark;   /* a remote file has no record */
         if (app.toast_undo) bare_wake_in(6.2f);
         if (t) { tab_select_soon(t, S.name); tab_reload(t, true); }
         close_sheet();
@@ -679,10 +684,11 @@ static void named_done(uint32_t e, bool made, Tab *t, const wchar_t *dir, const 
     if (sheet) close_sheet();
     app_toast(made ? "Created \"%s\"" : "Renamed to \"%s\"", name);
     if (now[0]) {
+        uint32_t mark = ui_undo_mark();
         if (made) ui_undo_new_folder(now, name);
         else ui_undo_rename(now, old_name);
-        app.toast_undo = true;
-        bare_wake_in(6.2f);
+        app.toast_undo = ui_undo_mark() != mark;   /* a remote item has no record */
+        if (app.toast_undo) bare_wake_in(6.2f);
     }
     if (t) {
         if (tab_searching(t)) tab_reload(t, true);   /* a search isn't watched: run it again */
@@ -782,6 +788,15 @@ void ui_ops_update(void) {
     if (J.seeds && seeds && J.permanent) can_undo = ui_seeds_after_delete(J.seeds, NULL, NULL, 0, J.first);
     else free(J.seeds);
     J.seeds = NULL;
+    /* Windows can delete an item for good after its own warning. It then has no place in the Recycle Bin. */
+    int binned = 0, nuked = 0;
+    for (int i = 0; !J.permanent && i < J.count; i++) {
+        const wchar_t *now = NULL;
+        if (ops_item(J.job, i, &now, NULL, NULL) != OPS_ITEM_DONE) continue;
+        if (now) binned++;
+        else nuked++;
+    }
+    const bool forever = J.permanent || (nuked && !binned);
     bool sheet = false;   /* items that a program uses or that need an administrator: the sheet of ui_safety.c */
     uint32_t *errors = r.failed ? calloc((size_t)J.count, sizeof *errors) : NULL;
     for (int i = 0; errors && i < J.count; i++) {
@@ -803,12 +818,14 @@ void ui_ops_update(void) {
     else if (not_binned && r.count == 1) app_toast("Deleted \"%s\". Seeds don't go to the " W_BIN ".", J.first);
     else if (not_binned) app_toast(r.done == 1 ? "Deleted %d item. Seeds don't go to the " W_BIN "."
                                                : "Deleted %d items. Seeds don't go to the " W_BIN ".", r.done);
+    else if (r.failed == 0 && binned && nuked)
+        app_toast("Moved to the " W_BIN ": %d. Permanently deleted: %d.", binned, nuked);
     else if (r.failed == 0 && r.count == 1)
-        app_toast(J.permanent ? "Permanently deleted \"%s\"" : "Moved \"%s\" to the " W_BIN, J.first);
+        app_toast(forever ? "Permanently deleted \"%s\"" : "Moved \"%s\" to the " W_BIN, J.first);
     else if (r.failed == 0 && r.done == 1)
-        app_toast(J.permanent ? "Permanently deleted 1 item" : "Moved 1 item to the " W_BIN);
+        app_toast(forever ? "Permanently deleted 1 item" : "Moved 1 item to the " W_BIN);
     else if (r.failed == 0)
-        app_toast(J.permanent ? "Permanently deleted %d items" : "Moved %d items to the " W_BIN, r.done);
+        app_toast(forever ? "Permanently deleted %d items" : "Moved %d items to the " W_BIN, r.done);
     else if (r.done == 0)
         app_toast(r.count == 1 ? "\"%s\" couldn't be deleted. It may be open in another app, or you may not have permission."
                                : "None of the items could be deleted. They may be open in another app, or you may not have permission.",

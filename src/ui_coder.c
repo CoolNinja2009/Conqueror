@@ -779,7 +779,7 @@ static int save_doc(EdDoc *d, bool force, int then) {
     case ED_SAVE_TOO_LARGE: save_failed(d, "the text is larger than 16 MB"); return SAVE_FAILED;
     case ED_SAVE_KEPT:
         app_toast("\"%s\" wasn't saved because %s, and the file is gone from the disk. The new text is in "
-                  "\"%s.~conq-<numbers>.tmp\" in the same folder.", d->name, err_reason(err, true), d->name);
+                  "\"%s.~conq-<numbers>.tmp\" (a long name is cut) in the same folder.", d->name, err_reason(err, true), d->name);
         return SAVE_FAILED;
     default: save_failed(d, err_reason(err, true)); return SAVE_FAILED;
     }
@@ -1553,8 +1553,8 @@ void ui_coder_frame(void) {
     marks_frame(v);
     bool picker_reads = v && Y.open && Y.reading && Y.doc == v->uid;   /* the picker parses with its own budget */
     if (v && v->syn && v->doc && !picker_reads && edsyntax_work(v->syn, &v->text, 4.0)) bare_wake();
-    /* Up and Down: main.c unbinds them for the single-line fields; the editor needs them */
-    bool arrows = v && v->doc && bare_editor_focused(v->doc);
+    /* Up and Down: main.c unbinds them for the single-line fields; the editor and the multi-line fields need them */
+    bool arrows = (v && v->doc && bare_editor_focused(v->doc)) || ui_timeline_multiline_focused();
     if (arrows != W.arrows) {
         W.arrows = arrows;
         bare_edit_bind(BARE_KEY_UP, 0, arrows ? BARE_EDIT_UP : BARE_EDIT_NONE);

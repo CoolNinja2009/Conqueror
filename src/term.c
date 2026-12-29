@@ -672,6 +672,29 @@ char *term_text(const Term *t, int x0, int y0, int x1, int y1) {
     return out;
 }
 
+bool term_ps_quote(const char *s, char *out, int cap) {
+    int k = 0;
+    while (*s) {
+        const unsigned char *u = (const unsigned char *)s;
+        int n = 0;   /* the bytes of a quote character, 0 for any other byte */
+        if (u[0] == '\'') n = 1;
+        else if (u[0] == 0xE2 && u[1] == 0x80 && u[2] >= 0x98 && u[2] <= 0x9B) n = 3;
+        int need = n ? 2 * n : 1;
+        if (k + need >= cap) return false;
+        if (n) {
+            memcpy(out + k, s, (size_t)n);
+            memcpy(out + k + n, s, (size_t)n);
+            s += n;
+        } else {
+            out[k] = *s++;
+        }
+        k += need;
+    }
+    if (k >= cap) return false;
+    out[k] = 0;
+    return true;
+}
+
 uint32_t term_palette(int i) {
     /* Campbell, the scheme of Windows Terminal and the console */
     static const uint32_t base[16] = { 0x0C0C0C, 0xC50F1F, 0x13A10E, 0xC19C00, 0x0037DA, 0x881798, 0x3A96DD, 0xCCCCCC,

@@ -663,12 +663,14 @@ static MetaWrite props_try(const wchar_t *path, const char *const *props, const 
     for (int i = 0; i < n; i++)
         if (!plat_props_writable(p, props[i])) { plat_props_close(p); return MW_NO_FIELD; }
     int before = u ? u->n : 0;
-    bool ok = true;
-    for (int i = 0; i < n && ok; i++) {
-        char old[1024];
-        plat_props_get(p, props[i], old, sizeof old);
-        ok = plat_props_set(p, props[i], vals[i]) && (!u || mu_add(u, path, props[i], old));
-    }
+    /* a comment of a photo can be very long. Undo needs all of the old value: else no write */
+    enum { OLD_CAP = 1 << 18 };
+    char *old = u ? malloc(OLD_CAP) : NULL;
+    bool ok = !u || old;
+    for (int i = 0; i < n && ok; i++)
+        ok = (!u || plat_props_get(p, props[i], old, OLD_CAP)) && plat_props_set(p, props[i], vals[i]) &&
+             (!u || mu_add(u, path, props[i], old));
+    free(old);
     if (ok) ok = plat_props_commit(p);
     plat_props_close(p);
     if (!ok && u) mu_trim(u, before);
@@ -889,10 +891,11 @@ static bool meta_open(const wchar_t *path) {
     if (M.n > MF) M.n = MF;
     for (int i = 0; i < M.n; i++) {
         char raw[256];
-        plat_props_get(p, M.f[i]->prop, raw, sizeof raw);
+        const bool all = plat_props_get(p, M.f[i]->prop, raw, sizeof raw);
         quick_field_show(M.f[i], raw, M.shown[i], sizeof M.shown[i]);
+        if (!all) snprintf(M.shown[i], sizeof M.shown[i], "Too long to edit here");   /* never an empty field that replaces it */
         memcpy(M.val[i], M.shown[i], sizeof M.val[i]);
-        M.can[i] = !M.read_only && plat_props_writable(p, M.f[i]->prop);
+        M.can[i] = all && !M.read_only && plat_props_writable(p, M.f[i]->prop);
     }
     plat_props_close(p);
     M.open = true;
@@ -1038,7 +1041,7 @@ static void conv_free_items(void) {
     C.n = 0;
 }
 
-typedef struct ConvUndo { wchar_t **paths; OpsId *ids; int n; } ConvUndo;
+typedef struct ConvUndo { wchar_t **paths; OpsId *ids; PlatStat *was; int n; } ConvUndo;
 
 static void cu_free(void *ctx) {
     ConvUndo *u = (ConvUndo *)ctx;
@@ -1046,6 +1049,7 @@ static void cu_free(void *ctx) {
     for (int i = 0; i < u->n; i++) free(u->paths[i]);
     free(u->paths);
     free(u->ids);
+    free(u->was);
     free(u);
 }
 
@@ -1066,7 +1070,9 @@ static void cu_run(void *ctx) {
     int k = 0, failed = 0, changed = 0;
     for (int i = 0; items && i < u->n; i++) {
         OpsId id;
-        if (!ops_identity(u->paths[i], &id) || id.volume != u->ids[i].volume || id.file != u->ids[i].file) { changed++; continue; }
+        PlatStat now;                                   /* a save in place keeps the identity */
+        if (!ops_identity(u->paths[i], &id) || id.volume != u->ids[i].volume || id.file != u->ids[i].file ||
+            !plat_stat(u->paths[i], &now) || now.size != u->was[i].size || now.written != u->was[i].written) { changed++; continue; }
         items[k++].path = u->paths[i];
     }
     if (k) {
@@ -1172,9 +1178,13 @@ static void conv_finish(void) {
         u->paths = C.made;
         u->n = C.nmade;
         u->ids = (OpsId *)calloc((size_t)C.nmade, sizeof *u->ids);
-        for (int i = 0; u->ids && i < u->n; i++) ops_identity(u->paths[i], &u->ids[i]);
+        u->was = (PlatStat *)calloc((size_t)C.nmade, sizeof *u->was);
+        for (int i = 0; u->ids && u->was && i < u->n; i++) {
+            ops_identity(u->paths[i], &u->ids[i]);
+            plat_stat(u->paths[i], &u->was[i]);
+        }
         C.made = NULL;
-        if (u->ids) ui_undo_custom(u->n == 1 ? "the new picture" : "the new pictures", cu_run, cu_free, u);
+        if (u->ids && u->was) ui_undo_custom(u->n == 1 ? "the new picture" : "the new pictures", cu_run, cu_free, u);
         else cu_free(u);
     } else {
         cu_free(u);

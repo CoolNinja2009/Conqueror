@@ -108,11 +108,16 @@ bool treecache_get(const wchar_t *root, TreeInfo *out);
 /* Cancel an active scan for root (used when closing Tree view before an initial scan completes). */
 void treecache_cancel(const wchar_t *root);
 
+/* The Tree view of root closed: close its folder watch, so that a parent folder can be renamed or deleted. The
+ * snapshot stays in memory, and the next request verifies it and watches again. */
+void treecache_release(const wchar_t *root);
+
 /* Mark path (file or folder) dirty in any overlapping cached tree. Watched/active trees schedule a debounced
  * incremental refresh; unwatched cached trees are marked unverified and reconciled when opened next. */
 void treecache_invalidate_path(const wchar_t *path);
 
-/* Mark cached trees without an active live watch as unverified (called after file operations without exact paths). */
+/* Mark cached trees without an active live watch as unverified (called after file operations without exact paths).
+ * A tree that was not released is verified at once. */
 void treecache_invalidate_all_unwatched(void);
 
 /* Release a snapshot reference obtained from treecache_get. Safe on NULL. */

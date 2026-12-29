@@ -502,6 +502,36 @@ bool plat_proc_runs_in(const PlatChar *dir) {
     return found;
 }
 
+/* Only setup asks this, and these systems have none. */
+bool plat_proc_other_runs(const PlatChar *exe) { (void)exe; return false; }
+
+/* Also the second argument: a script runs as its interpreter. */
+bool plat_proc_runs(const PlatChar *exe) {
+    char want[4096 * 4], link[300], path[4096 * 4];
+    if (wcstombs(want, exe, sizeof want) == (size_t)-1) return false;
+    want[sizeof want - 1] = 0;
+    DIR *d = want[0] ? opendir("/proc") : NULL;
+    bool found = false;
+    for (struct dirent *e; d && !found && (e = readdir(d)) != NULL;) {
+        if (e->d_name[0] < '1' || e->d_name[0] > '9') continue;
+        snprintf(link, sizeof link, "/proc/%s/exe", e->d_name);
+        ssize_t n = readlink(link, path, sizeof path - 1);
+        if (n > 0) { path[n] = 0; found = !strcmp(path, want); }
+        if (found) break;
+        snprintf(link, sizeof link, "/proc/%s/cmdline", e->d_name);
+        int fd = open(link, O_RDONLY | O_CLOEXEC);
+        if (fd < 0) continue;
+        n = read(fd, path, sizeof path - 1);
+        close(fd);
+        if (n <= 0) continue;
+        path[n] = 0;
+        const size_t first = strlen(path) + 1;
+        found = !strcmp(path, want) || (first < (size_t)n && !strcmp(path + first, want));
+    }
+    if (d) closedir(d);
+    return found;
+}
+
 uint32_t plat_proc_id(PlatProc *p) { return p ? (uint32_t)p->pid : 0; }
 void plat_proc_free(PlatProc *p) {
     if (!p) return;

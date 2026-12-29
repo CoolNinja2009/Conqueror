@@ -17,6 +17,7 @@
 #include <stddef.h>
 
 #include "../plat_shell_menu.h"
+#include "../../util.h"
 
 #define CMD_FIRST 1
 #define CMD_LAST 0x7FFF
@@ -40,7 +41,7 @@ static LRESULT CALLBACK forward(HWND w, UINT m, WPARAM wp, LPARAM lp, UINT_PTR i
 
 /* The items' context menu. All must share one folder; NULL if they can't be found. */
 static IContextMenu *items_menu(HWND hwnd, const wchar_t *const *paths, int count) {
-    if (count <= 0 || count > 512) return NULL;
+    if (count <= 0) return NULL;   /* no upper limit: a part of the selection must never stand for all of it */
     PIDLIST_ABSOLUTE *abs = calloc((size_t)count, sizeof *abs);
     PCUITEMID_CHILD *kids = calloc((size_t)count, sizeof *kids);
     IShellFolder *parent = NULL;
@@ -48,7 +49,8 @@ static IContextMenu *items_menu(HWND hwnd, const wchar_t *const *paths, int coun
     int n = 0;
     if (!abs || !kids) goto done;
     for (int i = 0; i < count; i++) {
-        if (FAILED(SHParseDisplayName(paths[i], NULL, &abs[i], 0, NULL))) goto done;
+        /* the shell reads "name." as "name": no menu, so that Delete can't remove the other item */
+        if (path_dotted(paths[i]) || FAILED(SHParseDisplayName(paths[i], NULL, &abs[i], 0, NULL))) goto done;
         n = i + 1;
     }
     if (FAILED(SHBindToParent(abs[0], &IID_IShellFolder, (void **)&parent, &kids[0]))) goto done;

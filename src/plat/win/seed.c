@@ -24,7 +24,8 @@
 
 typedef struct SeedId { uint32_t magic, version; PlatSeedId id; } SeedId;
 
-typedef struct Root { PlatSeeds *p; wchar_t *path; CloudLink link; } Root;       /* path: "\\?\C:\x", no separator at the end */
+/* path: "\\?\C:\x", no separator at the end. gone: this folder was deleted, and the path can be a new folder now */
+typedef struct Root { PlatSeeds *p; wchar_t *path; CloudLink link; bool gone; } Root;
 
 typedef struct Give {                     /* a request for bytes that runs */
     uint64_t seed;                        /* 0: free */
@@ -467,12 +468,12 @@ PlatSeeds *plat_seeds_open(const PlatChar *state_dir, const PlatSeedHost *host) 
 
 static Root *root_at(PlatSeeds *p, const wchar_t *dir, int *at) {      /* p->lock is held */
     for (int i = 0; i < p->n; i++)
-        if (within(plain(dir), plain(p->root[i]->path))) { if (at) *at = i; return p->root[i]; }
+        if (!p->root[i]->gone && within(plain(dir), plain(p->root[i]->path))) { if (at) *at = i; return p->root[i]; }
     return NULL;
 }
 
 static bool root_below(PlatSeeds *p, const wchar_t *dir) {             /* p->lock is held */
-    for (int i = 0; i < p->n; i++) if (within(plain(p->root[i]->path), plain(dir))) return true;
+    for (int i = 0; i < p->n; i++) if (!p->root[i]->gone && within(plain(p->root[i]->path), plain(dir))) return true;
     return false;
 }
 
@@ -533,9 +534,13 @@ PlatErr plat_seeds_attach(PlatSeeds *p, const PlatChar *root) {
         { CF_CALLBACK_TYPE_NOTIFY_DEHYDRATE, on_dehydrate }, { CF_CALLBACK_TYPE_NOTIFY_FILE_CLOSE_COMPLETION, on_closed },
         { CF_CALLBACK_TYPE_NOTIFY_RENAME_COMPLETION, on_renamed }, { CF_CALLBACK_TYPE_NOTIFY_DELETE_COMPLETION, on_deleted },
         CF_CALLBACK_REGISTRATION_END };
+    wchar_t *at = cloud_long_path(root);
+    const bool fresh = at && GetFileAttributesW(at) != INVALID_FILE_ATTRIBUTES && !cloud_in_root(at);      /* a folder that nobody registered */
+    free(at);
     plat_lock(&p->lock);
-    const Root *old = root_at(p, root, NULL);
-    const bool same = old && trimmed(plain(old->path)) == trimmed(plain(root));
+    Root *old = root_at(p, root, NULL);
+    bool same = old && trimmed(plain(old->path)) == trimmed(plain(root));
+    if (same && fresh) { old->gone = true; old = NULL; same = false; }       /* deleted and made again: it needs its own registration */
     const bool bad = (old && !same) || (!old && (root_below(p, root) || p->n == ROOTS));
     plat_unlock(&p->lock);
     if (same) return PLAT_ERR_SUCCESS;

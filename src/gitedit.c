@@ -14,6 +14,7 @@
 #include <string.h>
 
 #define RUN_MS 30000u
+#define RUN_LONG_MS (60u * 60u * 1000u)   /* a clone, a fetch, a submodule update and a write of the work tree */
 #define BIG ((size_t)512 << 20)
 
 /* ---- the buffer ------------------------------------------------------------------------------------------------ */
@@ -278,6 +279,22 @@ static int git_code(const wchar_t *root, int argc, const wchar_t *const *a) {
 }
 #define GIT_CODE(...) git_code(root, countof(((const wchar_t *const[]){ __VA_ARGS__ })), \
                                (const wchar_t *const[]){ __VA_ARGS__ })
+
+/* GIT_CODE for a command that can take long. *stopped tells why it ended early. */
+static int long_code(const wchar_t *root, const volatile long *cancel, int *stopped, int argc, const wchar_t *const *a) {
+    GitOutput o;
+    char err[160] = "";
+    if (git_exec(root, a, argc, RUN_LONG_MS, 1 << 20, cancel, &o, err, (int)sizeof err)) {
+        int c = (int)o.code;
+        git_output_free(&o);
+        return c;
+    }
+    if (cancel && *cancel) *stopped = 2;
+    else if (!strncmp(err, "git took", 8)) *stopped = 1;
+    return -1;
+}
+#define LONG_CODE(cancel, ...) long_code(root, (cancel), &p->stopped, countof(((const wchar_t *const[]){ __VA_ARGS__ })), \
+                                         (const wchar_t *const[]){ __VA_ARGS__ })
 
 static void wide(wchar_t *w, int cap, const char *s) { w_from_u8(w, cap, s, -1); }
 
@@ -1071,13 +1088,13 @@ static bool apply_current(const wchar_t *root, GePanel *p, const char *tip) {
     wide(next, 48, tip);
     snprintf(commands, sizeof commands, "verify %s %s\ncreate %s %s\n%s", branch, head, ref, head, prune);
     if (!update_refs(root, L"Conqueror before branch edit", commands)) return false;
-    if (GIT_CODE(L"read-tree", L"-m", L"-u", old, next)) return false;
+    if (LONG_CODE(NULL, L"read-tree", L"-m", L"-u", old, next)) return false;
     char active[256];
     snprintf(commands, sizeof commands, "update %s %s %s\n", branch, tip, head);
     if (GIT_LINE(active, L"symbolic-ref", L"-q", L"HEAD") && !strcmp(active, branch) &&
         update_refs(root, L"Conqueror branch edit", commands)) return true;
     /* Two-tree checkout refuses to overwrite a concurrent local change. */
-    GIT_CODE(L"read-tree", L"-m", L"-u", next, old);
+    LONG_CODE(NULL, L"read-tree", L"-m", L"-u", next, old);
     return false;
 }
 
@@ -1290,26 +1307,26 @@ static bool tool_manage(const wchar_t *root, GePanel *p, const wchar_t *path, co
         if (!strcmp(p->value, "fetch")) {
             char remote[2048];
             return GIT_LINE(remote, L"remote", L"get-url", path) &&
-                   !GIT_CODE(L"fetch", L"--no-recurse-submodules", L"--", path);
+                   !LONG_CODE(p->cancel, L"fetch", L"--no-recurse-submodules", L"--", path);
         }
         if (!strcmp(p->value, "remove")) return !GIT_CODE(L"remote", L"remove", path);
         return !strncmp(p->value, "https://", 8) && !GIT_CODE(L"remote", L"add", path, value);
     case GT_STASH:
         if (!p->apply) return READ_TOOL(NULL, p->text, L"stash", L"list", L"--format=%gd  %H  %s");
-        if (!strcmp(p->value, "save")) return tool_checkpoint(root, false) && !GIT_CODE(L"stash", L"push", L"-m", path);
-        return *path && !strcmp(p->value, "apply") && tool_checkpoint(root, false) && !GIT_CODE(L"stash", L"apply", path);
+        if (!strcmp(p->value, "save")) return tool_checkpoint(root, false) && !LONG_CODE(NULL, L"stash", L"push", L"-m", path);
+        return *path && !strcmp(p->value, "apply") && tool_checkpoint(root, false) && !LONG_CODE(NULL, L"stash", L"apply", path);
     case GT_WORKTREE:
         if (!p->apply) return READ_TOOL(NULL, p->text, L"worktree", L"list");
         if (!*path) return false;
         if (!strcmp(p->value, "lock")) return !GIT_CODE(L"worktree", L"lock", path);
         if (!strcmp(p->value, "unlock")) return !GIT_CODE(L"worktree", L"unlock", path);
         if (!strcmp(p->value, "remove")) return !GIT_CODE(L"worktree", L"remove", path);
-        return !strcmp(p->value, "add") && !GIT_CODE(L"worktree", L"add", L"--detach", path, L"HEAD");
+        return !strcmp(p->value, "add") && !LONG_CODE(NULL, L"worktree", L"add", L"--detach", path, L"HEAD");
     case GT_MODULE:
         if (!p->apply) return READ_TOOL(NULL, p->text, L"submodule", L"status");
         if (!*path) return false;
         if (!strcmp(p->value, "sync")) return !GIT_CODE(L"submodule", L"sync", L"--", path);
-        return !strcmp(p->value, "update") && !GIT_CODE(L"submodule", L"update", L"--init", L"--checkout", L"--", path);
+        return !strcmp(p->value, "update") && !LONG_CODE(p->cancel, L"submodule", L"update", L"--init", L"--checkout", L"--", path);
     case GT_RECOVER: {
         if (!p->apply) return READ_TOOL(NULL, p->text, L"for-each-ref", L"--sort=-committerdate", L"--count=120",
             L"--format=%(refname)  %(subject)", L"refs/conqueror/undo/", L"refs/conqueror/checkpoints/");
@@ -1341,7 +1358,7 @@ static bool tool_manage(const wchar_t *root, GePanel *p, const wchar_t *path, co
                      !strcmp(p->value, "GitLab") ? L"merge-requests" : L"pull", p->review_id);
             char branch[80], tip[41];
             snprintf(branch, sizeof branch, "review/%s-%s", p->value, p->review_id);
-            return !GIT_CODE(L"fetch", L"--no-tags", L"--no-recurse-submodules", L"--refmap=", L"--",
+            return !LONG_CODE(p->cancel, L"fetch", L"--no-tags", L"--no-recurse-submodules", L"--refmap=", L"--",
                              *path ? path : L"origin", source) &&
                    GIT_LINE(tip, L"rev-parse", L"--verify", L"FETCH_HEAD^{commit}") && publish_tool(root, branch, tip);
         }
@@ -1360,6 +1377,7 @@ bool ge_tool(const wchar_t *root, GePanel *p) {
     bool ok = (!*p->path || w_from_u8(path, countof(path), p->path, -1)) &&
               (!*p->value || w_from_u8(value, countof(value), p->value, -1));
     wide(id, 48, p->oid);
+    p->stopped = 0;
     if (!p->apply) {
         p->text[0] = 0;
         p->expected_head[0] = 0;
@@ -1369,7 +1387,9 @@ bool ge_tool(const wchar_t *root, GePanel *p) {
     else if (ok && (p->tool == GT_STAGE || p->tool == GT_UNSTAGE)) ok = tool_lines(root, p, path);
     else if (ok && p->tool == GT_MERGE) ok = tool_merge(root, p, path);
     else if (ok) ok = tool_manage(root, p, path, value);
-    snprintf(p->status, sizeof p->status, "%s", !ok ?
+    snprintf(p->status, sizeof p->status, "%s", !ok && p->stopped == 1 ?
+        "Git took too long, so Conqueror stopped it. Check the repository status, then reload." : !ok && p->stopped == 2 ?
+        "Stopped. Check the repository status, then reload." : !ok ?
         "Git couldn't finish. Check the inputs, conflicts and repository status, then reload." :
         !p->apply ? "Loaded" : p->tool == GT_MERGE ? "Resolution staged and written to the working file." :
         p->current && p->tool >= GT_REBASE && p->tool <= GT_REVERT ? "Updated the current branch. The previous tip is in Recovery." :
@@ -1389,11 +1409,32 @@ struct GeJob {
     GeResult res;
     PlatAtomic done;
     PlatThread *th;
+    volatile long cancel;
 };
+
+/* A shallow clone of one commit into rq->folder. A clone that does not complete leaves no partial copy. */
+static void clone_commit(const wchar_t *root, const GeRequest *rq, const volatile long *cancel, GeResult *r) {
+    wchar_t rev[96];
+    swprintf(rev, countof(rev), L"--revision=%hs", rq->oid);
+    const wchar_t *args[] = { L"-c", L"core.hooksPath=NUL", L"clone", L"--quiet", L"--no-local",
+                              L"--depth=1", L"--no-tags", L"--no-recurse-submodules", rev, L"--", L".", rq->folder };
+    GitOutput o;
+    char err[160] = "";
+    if (git_exec(root, args, countof(args), RUN_LONG_MS, 65536, cancel, &o, err, (int)sizeof err)) {
+        r->ok = !o.code;
+        git_output_free(&o);
+    }
+    if (r->ok) return;
+    plat_delete_tree_quiet(rq->folder);   /* the caller made this folder for the copy */
+    snprintf(r->err, sizeof r->err, "%s", *cancel ? "Stopped the copy." :
+             !strncmp(err, "git took", 8) ? "Git took too long, so Conqueror removed the partial copy." :
+             "Couldn't open the copy. Check free space and that Git supports clone --revision.");
+}
 
 static unsigned job_main(void *arg) {
     GeJob *j = arg;
     if (j->kind == GE_JOB_TOOL) j->res.ok = ge_tool(j->root, j->panel);
+    else if (j->kind == GE_JOB_CLONE) clone_commit(j->root, &j->rq, &j->cancel, &j->res);
     else if (j->kind == GE_JOB_EXPORT) {
         ge_save_blob(j->root, &j->rq, &j->res);
     } else if (j->kind == GE_JOB_CREATE) {
@@ -1436,6 +1477,7 @@ GeJob *ge_tool_start(const wchar_t *root, const GePanel *panel) {
     GeJob *j = calloc(1, sizeof *j);
     if (!j || wcslen(root) >= 2048 || !(j->panel = malloc(sizeof *panel))) { free(j); return NULL; }
     *j->panel = *panel;
+    j->panel->cancel = &j->cancel;
     j->kind = GE_JOB_TOOL;
     wcscpy(j->root, root);
     j->th = plat_thread_start(job_main, j);
@@ -1444,6 +1486,8 @@ GeJob *ge_tool_start(const wchar_t *root, const GePanel *panel) {
 }
 
 const GePanel *ge_tool_result(GeJob *job) { return job->panel; }
+
+void ge_job_cancel(GeJob *j) { if (j) j->cancel = 1; }
 
 void ge_job_free(GeJob *j) {
     if (!j) return;

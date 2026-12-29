@@ -8,6 +8,7 @@
 #include "icons.h"
 #include "remoteview.h"
 #include "rpath.h"
+#include "ui_commands.h"
 #include "ui_git.h"
 #include "ui_persona.h"
 
@@ -710,7 +711,7 @@ void ui_toolbar(void) {
             tab_forward(t);
         }
         if (ui_icon_button(BARE_ID("up"), IC_UP, t->kind != LOC_HOME, "Up").clicked) { app_end_edit(); tab_up(t); }
-        if (ui_icon_button(BARE_ID("refresh"), IC_REFRESH, true, "Refresh").clicked) tab_reload(t, true);
+        if (ui_icon_button(BARE_ID("refresh"), IC_REFRESH, true, "Refresh").clicked) ui_cmd(UC_REFRESH, t);
         bare_box(.width = 4);
 
         /* address */
@@ -986,7 +987,7 @@ static void nav_capsule(Tab *t) {
             tab_forward(t);
         }
         if (ui_icon_button(BARE_ID("up"), IC_UP, t->kind != LOC_HOME, "Up").clicked) { app_end_edit(); tab_up(t); }
-        if (ui_icon_button(BARE_ID("refresh"), IC_REFRESH, true, "Refresh").clicked) tab_reload(t, true);
+        if (ui_icon_button(BARE_ID("refresh"), IC_REFRESH, true, "Refresh").clicked) ui_cmd(UC_REFRESH, t);
     }
 }
 

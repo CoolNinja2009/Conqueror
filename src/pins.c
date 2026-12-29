@@ -7,6 +7,7 @@
 #include "app.h"
 #include "plat/plat_ui.h"
 #include "db.h"
+#include "rpath.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -81,7 +82,7 @@ static void name_of(const wchar_t *norm, char *name, size_t cap) {
         if (!plat_path_cmp(app.places[i].path, norm)) snprintf(name, cap, "%s", app.places[i].name);
     if (name[0]) return;
     wchar_t shown[PLAT_PATH_MAX];
-    if (plat_ui_display_name(norm, shown, countof(shown)))
+    if (!rpath_is_remote(norm) && plat_ui_display_name(norm, shown, countof(shown)))
         u8_from_w(name, (int)cap, shown, -1);
     else
         u8_from_w(name, (int)cap, path_leaf(norm), -1);
@@ -184,10 +185,15 @@ static void save(void) {
 
 /* ---- changing the list ---- */
 
+/* The form of a path in the list. A remote location keeps its "/" and gets no current folder. */
+static bool pin_path(wchar_t *out, const wchar_t *path) {
+    return rpath_is_remote(path) ? rpath_normalize(path, out, ADDR_MAX) : path_normalize(out, ADDR_MAX, path);
+}
+
 int pins_find(const wchar_t *path) {
     if (!path) return -1;
     wchar_t norm[ADDR_MAX];
-    if (!path_normalize(norm, ADDR_MAX, path)) return -1;
+    if (!pin_path(norm, path)) return -1;
     for (int i = 0; i < app.pin_count; i++)
         if (!plat_path_cmp(app.pins[i].path, norm)) return i;
     return -1;
@@ -195,7 +201,7 @@ int pins_find(const wchar_t *path) {
 
 bool pins_add(const wchar_t *path) {
     wchar_t norm[ADDR_MAX];
-    if (!path || !path_normalize(norm, ADDR_MAX, path) || pins_find(norm) >= 0) return false;
+    if (!path || !pin_path(norm, path) || pins_find(norm) >= 0) return false;
     if (app.pin_count >= MAX_PINS) {
         app_toast("You can pin up to %d folders. Unpin one first.", MAX_PINS);
         return false;
@@ -213,7 +219,7 @@ bool pins_add(const wchar_t *path) {
 bool pins_replace(int i, const wchar_t *path) {
     wchar_t norm[ADDR_MAX];
     if (i < 0 || i >= app.pin_count) return false;
-    if (!path || !path_normalize(norm, ADDR_MAX, path)) return false;
+    if (!path || !pin_path(norm, path)) return false;
     int other = pins_find(norm);
     if (other == i) return false;
     if (other >= 0) {

@@ -70,8 +70,8 @@ static struct {
 } R;
 
 /* The list changes when the history changes, and each 3 s (a folder that was deleted goes). Drive roots are left out
- * (Devices lists the drives), and so are remote locations. A folder on this PC must still exist; a network share is
- * not checked, as a check can wait for the network. */
+ * (Devices lists the drives), and so are remote locations. A folder on this PC must still exist; a network share or
+ * a folder on a network drive is not checked, as a check can wait for the network. */
 static void recent_update(void) {
     const char *head = history_at(HIST_LOCATION, 0);
     int count = history_count(HIST_LOCATION);
@@ -86,7 +86,8 @@ static void recent_update(void) {
         wchar_t *p = R.path[R.n];
         w_from_u8(p, ADDR_MAX, v, -1);
         if (!p[0] || path_is_root(p) || rpath_is_remote(p)) continue;
-        bool share = path_is_unc(p);
+        wchar_t root[PLAT_PATH_MAX];
+        bool share = path_is_unc(p) || (plat_drive_root(p, root, countof(root)) && plat_drive_type(root) == PLAT_DRIVE_REMOTE);
         if (!share) {
             uint32_t a = plat_attrs(p);
             if (a == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY)) continue;

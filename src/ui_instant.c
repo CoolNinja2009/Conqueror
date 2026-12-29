@@ -51,8 +51,10 @@ static struct {
     int n;
     wchar_t state[ADDR_MAX], exe[ADDR_MAX];
     int on;                             /* 0: not read yet, 1: on, -1: off */
-    double next;
-    bool attached, test;                /* test: CONQUEROR_INSTANT_LIMIT makes each source a slow one (instant_helper.c) */
+    double next, attach_next, looked;   /* looked: the last read of the list of jobs */
+    uint64_t gone[MAX_JOBS];            /* the jobs that this window removed last: attach leaves them out */
+    int gone_at;
+    bool test;                          /* test: CONQUEROR_INSTANT_LIMIT makes each source a slow one (instant_helper.c) */
 } I;
 
 /* The look through the sources of one copy. */
@@ -62,6 +64,8 @@ static struct {
     wchar_t **paths, *dest;
     int n;
     bool ok;
+    bool stopped;                       /* the user chose Cancel */
+    double started;
     uint64_t id;
     uint32_t tab;
 } S;
@@ -133,17 +137,21 @@ bool ui_instant_offer(const wchar_t *const *paths, int n, const wchar_t *dest, u
     S.dest = w_dup(dest);
     for (int i = 0; S.paths && i < n; i++) if ((S.paths[S.n] = w_dup(paths[i])) != NULL) S.n++;
     S.tab = tab;
+    S.started = bare_time();
     if (!S.paths || !S.dest || S.n != n || !(S.thread = plat_thread_start(scan, NULL))) { scan_free(); return false; }
     return true;
 }
 
 static Job *job_add(uint64_t id) {
+    for (int i = 0; i < I.n; i++) if (I.job[i].id == id) return &I.job[i];   /* attach was first */
     if (I.n >= MAX_JOBS) return NULL;
     Job *j = &I.job[I.n];
     memset(j, 0, sizeof *j);
     if (!instant_items(I.state, id, &j->items) || !j->items.n) { instant_items_free(&j->items); return NULL; }
     j->id = id;
     j->started = bare_time();
+    InstantStatus st;                   /* a job that has ended must not hold its items until the next look */
+    if (instant_status(I.state, id, &st)) j->st = st;
     if (j->items.n == 1) {
         char name[NAME_MAX_U8];
         u8_from_w(name, sizeof name, path_leaf(j->items.to[0]), -1);
@@ -161,6 +169,8 @@ static Job *job_add(uint64_t id) {
 }
 
 static void job_remove(Job *j) {
+    I.gone[I.gone_at] = j->id;
+    I.gone_at = (I.gone_at + 1) % MAX_JOBS;
     instant_items_free(&j->items);
     sg_free(&j->view.cv);
     int k = (int)(j - I.job);
@@ -173,11 +183,25 @@ static void launch(Job *j) {
     instant_launch(I.exe, I.state);
 }
 
-/* 0: the look is not complete. 1: the copy is an instant job now. -1: make an ordinary copy. */
+/* Adds the jobs that this window does not have: from an earlier run, or from another window. The questions of other parts
+ * call it too, because a window at rest draws no frames. */
+static void attach(void) {
+    if (!ready() || (I.looked && bare_time() - I.looked < 0.2)) return;   /* some questions come for each frame */
+    I.looked = bare_time();
+    uint64_t ids[MAX_JOBS];
+    int n = instant_jobs(I.state, ids, MAX_JOBS);
+    for (int i = 0; i < n; i++) {
+        bool gone = false;
+        for (int k = 0; k < MAX_JOBS; k++) gone |= I.gone[k] == ids[i];
+        if (!gone) job_add(ids[i]);
+    }
+}
+
+/* 0: the look is not complete. 1: the copy is an instant job now, or the user canceled it. -1: make an ordinary copy. */
 int ui_instant_answer(void) {
     if (!S.thread) return -1;
     if (!plat_atomic_get(&S.done)) return 0;
-    bool ok = S.ok;
+    bool ok = S.ok, stopped = S.stopped;
     if (ok) {
         Job *j = job_add(S.id);
         if (j) {
@@ -185,12 +209,17 @@ int ui_instant_answer(void) {
             j->tab = S.tab;
             j->undo_mark = ui_undo_mark();
             ui_xfer_detail_follow(j->id);
+            if (stopped) { j->stopping = true; instant_stop(I.state, j->id); }   /* the job was written before the Cancel */
             launch(j);
-        } else instant_launch(I.exe, I.state);
+        } else {
+            if (stopped) instant_stop(I.state, S.id);
+            instant_launch(I.exe, I.state);
+        }
         I.next = 0;
     }
     scan_free();
-    return ok ? 1 : -1;
+    if (stopped && !ok) app_toast("Paste canceled.");
+    return ok || stopped ? 1 : -1;
 }
 
 static bool same(const wchar_t *a, const wchar_t *b, size_t n) {
@@ -216,7 +245,8 @@ static void select_first(const Job *j) {
 /* The end of a job. True when the job can go from the list. */
 static bool job_ended(Job *j) {
     if (!j->ours && !j->over) { j->over = bare_time(); return false; }
-    if (!j->ours && bare_time() - j->over < 2.0) return false;       /* the window that started it tells the end */
+    /* The window that started it tells the end. After a refusal it can wait for another transfer before its ordinary copy. */
+    if (!j->ours && bare_time() - j->over < (j->st.state == INSTANT_REFUSED ? 30.0 : 2.0)) return false;
     InstantStatus st = j->st;
     if (st.state == INSTANT_REFUSED) {
         if (ui_xfer_busy() || ui_ops_busy()) return false;
@@ -282,12 +312,9 @@ static void view_feed(Job *j) {
 }
 
 void ui_instant_update(void) {
-    if (!I.attached) {
-        I.attached = true;
-        if (!ready()) return;
-        uint64_t ids[MAX_JOBS];
-        int n = instant_jobs(I.state, ids, MAX_JOBS);
-        for (int i = 0; i < n; i++) job_add(ids[i]);
+    if (bare_time() >= I.attach_next) {
+        I.attach_next = bare_time() + 1.0;
+        attach();
     }
     if (!I.n) return;
     if (bare_time() < I.next) { bare_wake_in((float)(I.next - bare_time())); return; }
@@ -298,14 +325,17 @@ void ui_instant_update(void) {
         InstantStatus st;
         bool have = instant_status(I.state, j->id, &st);
         if (have) { j->st = st; view_feed(j); }
+        else if (!instant_exists(I.state, j->id)) {   /* another window told the end and removed the job */
+            ui_sizes_after_ops();
+            ui_xfer_detail_gone(j->id, &j->view, NULL);
+            job_remove(j);
+            i--;
+            continue;
+        }
         double wait = bare_time() - (j->asked ? j->asked : j->started);
         /* The helper writes its state all the time. When it is silent, start it again: a second one ends at once. */
         bool silent = have ? plat_time_now() > j->st.when + 5 * PLAT_FILETIME_PER_SECOND : bare_time() - j->started > 1.5;
-        if (!(have && instant_ended(j->st.state)) && silent && (!j->asked || wait > 5.0)) {
-            uint64_t one;
-            if (!have && !instant_jobs(I.state, &one, 1)) { ui_xfer_detail_gone(j->id, &j->view, NULL); job_remove(j); i--; continue; }
-            launch(j);
-        }
+        if (!(have && instant_ended(j->st.state)) && silent && (!j->asked || wait > 5.0)) launch(j);
         if (!have) continue;
         if (!j->ready && j->st.state >= INSTANT_COPYING && !instant_ended(j->st.state)) {
             j->ready = true;
@@ -321,10 +351,16 @@ void ui_instant_update(void) {
 
 void ui_instant_quit(void) {
     if (S.thread) {
-        plat_atomic_set(&S.cancel, 1);
-        /* a job that was written goes on without this window */
-        plat_thread_join(S.thread, PLAT_FOREVER);
-        if (S.ok) instant_launch(I.exe, I.state);
+        /* The user pasted, so the look can end and the job goes on without this window. The window is hidden now, but a slow
+         * share must not hold the process, its database and an update for a long time. */
+        if (!plat_thread_join(S.thread, 20000)) {
+            plat_atomic_set(&S.cancel, 1);
+            plat_thread_join(S.thread, PLAT_FOREVER);
+        }
+        if (S.ok) {
+            if (S.stopped) instant_stop(I.state, S.id);
+            instant_launch(I.exe, I.state);
+        }
     }
     scan_free();
     while (I.n) job_remove(&I.job[0]);
@@ -350,6 +386,7 @@ static bool below(const wchar_t *path, const wchar_t *dir) {      /* path is dir
 }
 
 bool ui_instant_needs(const wchar_t *const *paths, int n) {
+    attach();
     for (int i = 0; i < I.n; i++) {
         Job *j = &I.job[i];
         if (instant_ended(j->st.state)) continue;
@@ -365,6 +402,7 @@ bool ui_instant_needs(const wchar_t *const *paths, int n) {
 }
 
 const char *ui_instant_uses_drive(const wchar_t *root) {
+    attach();
     for (int i = 0; i < I.n; i++) {
         Job *j = &I.job[i];
         if (instant_ended(j->st.state)) continue;
@@ -388,8 +426,11 @@ bool ui_instant_covers(const wchar_t *dir) {
 
 static bool has_card(const Job *j) { return !instant_ended(j->st.state) && (j->ready || bare_time() - j->started > 0.6); }
 
+/* The look through the sources takes a time that the user sees: a card says so, with Cancel. */
+static bool preparing(void) { return S.thread && !plat_atomic_get(&S.done) && bare_time() - S.started > 0.6; }
+
 int ui_instant_panel_cards(void) {
-    int n = 0;
+    int n = preparing();
     for (int i = 0; i < I.n; i++) n += has_card(&I.job[i]);
     return n < SHOWN ? n : SHOWN;
 }
@@ -437,8 +478,33 @@ static void card(Job *j, int k, float room) {
     }
 }
 
+static void preparing_card(void) {
+    char title[NAME_MAX_U8 + 32], sub[NAME_MAX_U8 + 8], name[NAME_MAX_U8];
+    if (S.n == 1) {
+        u8_from_w(name, sizeof name, path_leaf(S.paths[0]), -1);
+        snprintf(title, sizeof title, "Preparing \"%s\"", name);
+    } else snprintf(title, sizeof title, "Preparing %d items", S.n);
+    u8_from_w(name, sizeof name, path_leaf(S.dest), -1);
+    snprintf(sub, sizeof sub, "To %s", name);
+    bare_column(.id = BARE_ID("instant_prepare"), .width = 380, .padding = 16, .gap = 9, .radius = L.liquid ? 20.0f : 8.0f,
+                .a11y = { .role = BARE_ROLE_GROUP, .label = title },
+                .glass = L.liquid ? L.glass_menu : (BareGlass){ 0 }, .color = L.liquid ? BARE_RGBA(0, 0, 0, 0) : L.bar,
+                .border = 1, .border_color = L.hairline, .shadow = L.float_shadow, .animate = L.ui) {
+        bare_text(title, .font = app.font, .size = L.font, .weight = BARE_SEMIBOLD, .color = L.text, .nowrap = true, .ellipsis = true,
+                  .shadow = L.text_shadow);
+        bare_text(sub, .font = app.font, .size = 12.5f, .color = L.muted, .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);
+        bare_row(.width = BARE_GROW, .justify = BARE_END) {
+            if (ui_button(BARE_ID("instant_prepare_stop"), 0, S.stopped ? "Stopping" : "Cancel", !S.stopped, false).clicked) {
+                S.stopped = true;
+                plat_atomic_set(&S.cancel, 1);
+            }
+        }
+    }
+}
+
 void ui_instant_panel(float room, float small_card) {
-    int shown = 0, cards = ui_instant_panel_cards();
+    int cards = ui_instant_panel_cards(), shown = preparing();
+    if (shown) preparing_card();
     for (int i = 0; i < I.n && shown < SHOWN; i++)
         if (has_card(&I.job[i])) card(&I.job[i], shown++, room - small_card * (float)(cards - 1));
 }

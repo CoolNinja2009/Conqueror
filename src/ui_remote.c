@@ -249,6 +249,8 @@ static bool connect_to(const char *text, char *err, int cap) {
     char url[1024], inner[ADDR_MAX];
     if (rpath_split(path, url, sizeof url, inner, sizeof inner)) remember(url);
     app_end_edit();
+    RemoteView *v = remoteview_of(path, false);   /* a location that failed or that the user canceled tries again */
+    if (v && (v->state == RV_FAILED || v->cancelled)) remoteview_retry(v);
     app_new_tab(LOC_DIR, path, true);
     return true;
 }
@@ -276,10 +278,16 @@ void ui_remote_open_entry(Tab *t, const FsEntry *e) {
     w_from_u8(leaf, countof(leaf), e->name, -1);
     path_join(src, ADDR_MAX, t->path, leaf);
     plat_temp_dir(tmp, PLAT_PATH_MAX);
-    _snwprintf(dest, ADDR_MAX, L"%lsConqueror-open" PLAT_SEPW L"r%08x", tmp, ++open_counter);
-    dest[ADDR_MAX - 1] = 0;
-    PlatErr pe = plat_make_dirs(dest);
-    if (pe != PLAT_ERR_SUCCESS && pe != PLAT_ERR_ALREADY_EXISTS) {
+    /* A folder of this process that is new: another window must not replace a copy that the user saved. */
+    PlatErr pe;
+    int tries = 0;
+    do {
+        _snwprintf(dest, ADDR_MAX, L"%lsConqueror-open" PLAT_SEPW L"p%u" PLAT_SEPW L"r%08x", tmp,
+                   (unsigned)plat_process_id(), ++open_counter);
+        dest[ADDR_MAX - 1] = 0;
+        pe = plat_make_dirs(dest);
+    } while ((pe == PLAT_ERR_ALREADY_EXISTS || pe == PLAT_ERR_FILE_EXISTS) && ++tries < 1000);
+    if (pe != PLAT_ERR_SUCCESS) {
         app_toast("Couldn't create a temporary folder to open the file.");
         return;
     }
@@ -536,7 +544,7 @@ void ui_remote_side(void) {
             RemoteView *v = remoteview_of(root, false);
             app_end_edit();
             tab_go(t, LOC_DIR, root, NULL);
-            if (v && v->state == RV_FAILED) remoteview_retry(v);
+            if (v && (v->state == RV_FAILED || v->cancelled)) remoteview_retry(v);
         }
     }
     bare_row(.id = BARE_ID("side_connect"), .width = BARE_GROW, .height = L.side_row_h, .pad = { 0, 10, 0, 26 },

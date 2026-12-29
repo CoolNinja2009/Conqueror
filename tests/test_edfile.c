@@ -507,6 +507,22 @@ TEST(save_without_change) {
     CHECK(tmp_files() == 0);
 }
 
+/* The name of the temporary file is cut, so a file with a very long name can be saved. */
+TEST(save_long_name) {
+    wchar_t p[MAX_PATH * 2], full[MAX_PATH * 2], name[260];
+    for (int i = 0; i < 245; i++) name[i] = L'n';
+    wcscpy(name + 245, L".txt");
+    fx_path(full, name);
+#ifdef _WIN32
+    _snwprintf(p, MAX_PATH * 2, L"\\\\?\\%ls", full);   /* the path is longer than MAX_PATH */
+#else
+    wcscpy(p, full);
+#endif
+    CHECK(round_trip(p, "a long name\n", 12));
+    CHECK(tmp_files() == 0);
+    CHECK(DeleteFileW(p));   /* fx_end can't delete a path that is this long */
+}
+
 /* ANSI on code page 1252, whatever the code page of this machine is. */
 TEST(ansi_round_trip) {
     static const char data[] = "caf\xE9 costs 3 \x80\r\n\x81\x8D\x8F\x90\x9D the five holes\r\nlast";
@@ -1722,6 +1738,7 @@ int main(void) {
     RUN(ansi_unstorable);
     RUN(mixed_map_edits);
     RUN(save_after_edit);
+    RUN(save_long_name);
     RUN(locked_target);
     RUN(zone_identifier_survives);
     RUN(save_keeps_metadata);

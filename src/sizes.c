@@ -413,6 +413,18 @@ static bool root_present(const wchar_t *path) {
     return !plat_drive_root(p, root, PLAT_PATH_MAX) || plat_attrs(root) != PLAT_ATTR_INVALID;
 }
 
+/* True when the folder leads to another name (junction, link). A OneDrive folder has the reparse attribute too,
+ * but it holds its own files and is counted. */
+static bool root_is_link(const wchar_t *path) {
+    wchar_t *api = malloc(32768 * sizeof *api);
+    if (!api) return true;
+    path_for_api(api, 32768, path);
+    PlatFileInfo fi;
+    bool link = !plat_path_info(api, true, &fi) || plat_reparse_is_name_surrogate(fi.reparse_tag);
+    free(api);
+    return link;
+}
+
 static unsigned worker(void *arg) {
     (void)arg;
     for (;;) {
@@ -445,7 +457,7 @@ static unsigned worker(void *arg) {
             uint32_t err = plat_last_error();
             fail = root_present(path) ? why_of_error(err) : SIZE_WHY_OFFLINE;
         } else if (!(attrs & PLAT_ATTR_DIRECTORY)) fail = SIZE_WHY_GONE;
-        else if (attrs & PLAT_ATTR_REPARSE_POINT) link = true;
+        else if ((attrs & PLAT_ATTR_REPARSE_POINT) && root_is_link(path)) link = true;
         else {
             persist = ops_identity(path, &oid) && (uint32_t)oid.volume == volume && oid.file == id;
             st = dirsize_scan(path, &e->cancel, progress, e, &d);
@@ -843,7 +855,8 @@ static SizeInfo info_of(const Entry *e) {
         bool unsure = e->stale || !e->verified;
         bool soon = (uint64_t)e->duration_ms * AGAIN_TIMES <= MIN_AGAIN_MS || rested(e, now_ms());   /* a small folder waits some seconds only */
         s.recalculating = busy || (automatic && unsure && soon);
-        s.cached = e->cached || unsure;      /* a total that rests is not from just now */
+        /* A total that rests is not from just now. A place that is calculated on demand has no watch. */
+        s.cached = e->cached || unsure || (e->on_demand && now_ms() - e->last_end > 60000);
         s.bytes = e->bytes;
         s.files = e->files;
         s.folders = e->folders;

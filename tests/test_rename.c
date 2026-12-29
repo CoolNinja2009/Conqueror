@@ -61,7 +61,7 @@ static int plan_rel(const wchar_t *const *rel, int n, const RenameRule *rule, wc
         fx_path(paths[i], rel[i]);
         p[i] = paths[i];
     }
-    return rename_plan(p, n, rule, out, issue);
+    return rename_plan(p, n, NULL, rule, out, issue);
 }
 
 static int apply_rel(const wchar_t *const *rel, const wchar_t *const *names, int n, uint32_t *errors, wchar_t **now) {
@@ -72,6 +72,19 @@ static int apply_rel(const wchar_t *const *rel, const wchar_t *const *names, int
         p[i] = paths[i];
     }
     return rename_apply(p, names, n, errors, now);
+}
+
+TEST(remote_folders_keep_their_whole_name) {
+    const wchar_t *p[] = { L"sftp://host/backup.2024", L"sftp://host/notes.txt" };
+    const bool folder[] = { true, false };
+    RenameRule rule = { 0 };
+    rule.name = L"old";
+    wchar_t *out[2] = { 0 };
+    RenameIssue issue[2] = { 0 };
+    rename_plan(p, 2, folder, &rule, out, issue);
+    CHECK(out[0] && !wcscmp(out[0], L"old (1)"));
+    CHECK(out[1] && !wcscmp(out[1], L"old (2).txt"));
+    free_names(out, 2);
 }
 
 TEST(trip_hashes) {

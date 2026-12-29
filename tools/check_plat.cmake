@@ -79,7 +79,7 @@ set(slashes
     ui_disks_tools.c=1
     ui_rules.c=3
     ui_term.c=1
-    util.c=5
+    util.c=7
     vedit/journal.c=2
     vedit/plan.c=2)
 

@@ -1436,7 +1436,8 @@ static bool ex_begin(void *u, uint32_t index, bool test, Arc7Out *out) {
     else if (!links_on && is_link(&it)) why = ARC_WHY_LINK;
     else ok = true;
     if (!ok) {
-        report(j, index, p, ARC_ITEM_REFUSED, why, detail);
+        /* "." is the root folder of a tar made with "tar -c .": there is nothing to make, and nothing is lost. */
+        if (!(pc == ARC_PATH_EMPTY && it.is_dir && p[0])) report(j, index, p, ARC_ITEM_REFUSED, why, detail);
         arc7_item_free(&it);
         return false;
     }
@@ -1459,8 +1460,7 @@ static bool ex_begin(void *u, uint32_t index, bool test, Arc7Out *out) {
         }
     }
     if (j->r->path_mode == ARC_PATH_FLATTEN) {
-        if (it.is_dir) {
-            report(j, index, p, ARC_ITEM_SKIPPED, ARC_WHY_NONE, 0);
+        if (it.is_dir) {   /* not made on purpose, so not a skip: a skip tells the caller to keep the archive */
             arc7_item_free(&it);
             return false;
         }
@@ -1765,7 +1765,10 @@ typedef struct NewItem {
     uint64_t size, mtime;
     uint32_t attrib;
     wchar_t *link;     /* a symbolic link: its target (Linux), else NULL */
+    wchar_t *key;      /* an old item: the path as the view shows it, when it is not path ("./a" shows as "a") */
 } NewItem;
+
+#define ITEM_KEY(it) ((it)->key ? (it)->key : (it)->path)
 
 typedef struct List { NewItem *v; int n, cap; } List;
 
@@ -1784,7 +1787,7 @@ static NewItem *list_add(List *l) {
 }
 
 static void list_free(List *l) {
-    for (int i = 0; i < l->n; i++) { free(l->v[i].path); free(l->v[i].disk); free(l->v[i].link); }
+    for (int i = 0; i < l->n; i++) { free(l->v[i].path); free(l->v[i].disk); free(l->v[i].link); free(l->v[i].key); }
     free(l->v);
     memset(l, 0, sizeof *l);
 }
@@ -1821,10 +1824,12 @@ static ArcStatus walk_in(Job *j, List *l, const wchar_t *disk, const wchar_t *na
     if (link) d.attrs &= ~(uint32_t)PLAT_ATTR_DIRECTORY;     /* the link itself, not the folder that it shows */
     bool is_dir = (d.attrs & PLAT_ATTR_DIRECTORY) != 0;
     if (!is_dir && ((j->r->include_mask && j->r->include_mask[0]) || (j->r->exclude_mask && j->r->exclude_mask[0]))) {
-        if (!arc_filter_allows(j->r->include_mask, j->r->exclude_mask, name)) return ARC_OK;
+        if (!arc_filter_allows(j->r->include_mask, j->r->exclude_mask, name)) { j->res->skipped++; return ARC_OK; }
     }
-    if (is_dir && j->r->exclude_mask && j->r->exclude_mask[0] && arc_mask_match(j->r->exclude_mask, name, false))
+    if (is_dir && j->r->exclude_mask && j->r->exclude_mask[0] && arc_mask_match(j->r->exclude_mask, name, false)) {
+        j->res->skipped++;   /* the caller keeps the sources when something is left out */
         return ARC_OK;
+    }
     if (is_dir && j->r->path_mode == ARC_PATH_FLATTEN) {
         /* Skip directory entry itself; walk its files directly into archive root. */
     } else {
@@ -2307,26 +2312,31 @@ static ArcStatus op_update(Job *j) {
     List l = { 0 };
     uint32_t n = arc7_count(o.arc);
     wchar_t *now = malloc(LONGP * sizeof *now), *moved = malloc(LONGP * sizeof *moved);
-    if (!now || !moved) st = ARC_IO;
+    wchar_t *key = malloc(LONGP * sizeof *key);
+    bool *hit = calloc((size_t)(ne ? ne : 1), sizeof *hit);   /* a delete or rename that found its item */
+    if (!now || !moved || !key || !hit) st = ARC_IO;
     for (uint32_t i = 0; st == ARC_OK && i < n; i++) {
         Arc7Item it;
         if (!arc7_item(o.arc, i, &it)) continue;
         swprintf(now, LONGP, L"%ls", it.path ? it.path : L"");
         norm_sep(now);
+        /* the edits name items as the view shows them */
+        if (arc_path_check(now, key, LONGP, NULL) != ARC_PATH_OK) swprintf(key, LONGP, L"%ls", now);
         bool drop = false, renamed = false;
         for (int e = 0; e < ne; e++) {
             const wchar_t *rest;
             const ArcUpdateOp *op = &r->edits[e];
-            if (op->edit == ARC_EDIT_DELETE && under(now, epath[e], NULL)) drop = true;
-            else if (op->edit == ARC_EDIT_RENAME && under(now, epath[e], &rest)) {
+            if (op->edit == ARC_EDIT_DELETE && under(key, epath[e], NULL)) drop = hit[e] = true;
+            else if (op->edit == ARC_EDIT_RENAME && under(key, epath[e], &rest)) {
                 swprintf(moved, LONGP, L"%ls%ls", eto[e], rest);
+                swprintf(key, LONGP, L"%ls", moved);
                 swprintf(now, LONGP, L"%ls", moved);
-                renamed = true;
+                renamed = hit[e] = true;
             }
         }
         if (!drop) {
             NewItem *ni = list_add(&l);
-            if (!ni || !(ni->path = wdup(now))) st = ARC_IO;
+            if (!ni || !(ni->path = wdup(now)) || (wcscmp(key, now) && !(ni->key = wdup(key)))) st = ARC_IO;
             else {
                 ni->old = i;
                 ni->props = renamed;
@@ -2340,11 +2350,16 @@ static ArcStatus op_update(Job *j) {
     }
     free(now);
     free(moved);
+    free(key);
+    /* nothing to change is a failure, not an update */
+    for (int e = 0; st == ARC_OK && e < ne; e++)
+        if ((r->edits[e].edit == ARC_EDIT_DELETE || r->edits[e].edit == ARC_EDIT_RENAME) && !hit[e]) st = ARC_REFUSED;
+    free(hit);
     /* a renamed item must not land on another item's name */
     for (int a2 = 0; st == ARC_OK && a2 < l.n; a2++)
         if (l.v[a2].props)
             for (int b2 = 0; b2 < l.n; b2++)
-                if (b2 != a2 && !plat_path_cmp(l.v[a2].path, l.v[b2].path)) { st = ARC_EXISTS; break; }
+                if (b2 != a2 && !plat_path_cmp(ITEM_KEY(&l.v[a2]), ITEM_KEY(&l.v[b2]))) { st = ARC_EXISTS; break; }
     /* the added items replace old items with the same path */
     int first_new = l.n;
     for (int e = 0; st == ARC_OK && e < ne; e++) {
@@ -2363,14 +2378,16 @@ static ArcStatus op_update(Job *j) {
     }
     for (int a2 = first_new; st == ARC_OK && a2 < l.n; a2++)
         for (int b2 = 0; b2 < first_new; b2++)
-            if (l.v[b2].path && !wcscmp(l.v[a2].path, l.v[b2].path)) {
+            if (l.v[b2].path && !plat_path_cmp(l.v[a2].path, ITEM_KEY(&l.v[b2]))) {
+                /* a new folder (it has an empty disk path) never takes the place of a file */
+                if (l.v[a2].disk && !l.v[a2].disk[0] && !l.v[b2].is_dir) { st = ARC_EXISTS; break; }
                 free(l.v[b2].path);
                 l.v[b2].path = NULL;   /* removed below */
             }
     int added = l.n - first_new, k = 0;
     for (int a2 = 0; a2 < l.n; a2++) {
         if (l.v[a2].path) l.v[k++] = l.v[a2];
-        else free(l.v[a2].disk);
+        else { free(l.v[a2].disk); free(l.v[a2].key); }
     }
     l.n = k;
     free(epath);
@@ -2414,7 +2431,10 @@ static bool tool_cancelled(void *u) {
 
 static ArcStatus op_convert(Job *j) {
     const ArcRequest *r = j->r;
-    if (!r->archive || !r->dest) { j->res->refusal = ARC_REFUSE_DEST; return ARC_REFUSED; }
+    if (!r->archive || !r->dest || !plat_path_cmp(r->archive, r->dest)) {
+        j->res->refusal = ARC_REFUSE_DEST;
+        return ARC_REFUSED;
+    }
     wchar_t tmpdir[PLAT_PATH_MAX], stage[LONGP];
     if (!plat_temp_dir(tmpdir, PLAT_PATH_MAX)) return ARC_IO;
     swprintf(stage, LONGP, L"%lsconq-conv-%08x", tmpdir, j->tag);
@@ -2440,9 +2460,15 @@ static ArcStatus op_convert(Job *j) {
         j->r = keep;
         close_opened(&o);
     }
-    if (st != ARC_OK && st != ARC_PARTIAL) {
+    if (st != ARC_OK) {   /* also ARC_PARTIAL: a new archive without all entries must not look complete */
         plat_delete_tree_quiet(stage);
         return st;
+    }
+    /* The new archive and its check use the new password from here on. */
+    if (r->new_password && r->new_password[0]) {
+        plat_secure_zero(j->pw, sizeof j->pw);
+        wcsncpy_s(j->pw, PW_CAP, r->new_password, _TRUNCATE);
+        j->have_pw = true;
     }
 
     /* Step 2: gather extracted top-level entries and create target archive at r->dest */
@@ -2529,9 +2555,18 @@ static ArcStatus op_combine(Job *j) {
     const ArcRequest *r = j->r;
     if (!r->archive || !r->dest) { j->res->refusal = ARC_REFUSE_DEST; return ARC_REFUSED; }
     j->phase = ARC_PHASE_READ;
-    ArcSplitResult sr = arc_file_combine(r->archive, r->dest, tool_progress, tool_cancelled, j);
+    ArcSplitResult sr = arc_file_combine(r->archive, r->dest, r->rule == ARC_RULE_REPLACE, tool_progress,
+                                         tool_cancelled, j);
     if (sr.cancelled || j->stop == STOP_CANCEL) return ARC_CANCELLED;
-    if (!sr.ok) { j->res->error = sr.error; return ARC_IO; }
+    if (!sr.ok) {
+        j->res->error = sr.error;
+        if (sr.error == PLAT_ERR_ALREADY_EXISTS) return ARC_EXISTS;
+        if (sr.error == PLAT_ERR_FILE_NOT_FOUND && sr.parts) {   /* a gap: done is the last part before it */
+            j->res->done = sr.parts;
+            return ARC_BROKEN;
+        }
+        return ARC_IO;
+    }
     j->res->done = sr.parts;
     j->res->bytes_in = sr.bytes;
     j->res->bytes_out = sr.bytes;

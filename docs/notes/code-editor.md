@@ -115,7 +115,7 @@ All writes go through `edfile_save_text` (a document) or `edfile_save_bytes` (a 
 4. Compare the identity (volume and file id), the size and the written time with the values of the last read.
    If the file is not on the disk, stop with `ED_SAVE_GONE`. If a value is different, stop with
    `ED_SAVE_CHANGED`. The user can say yes (`force`), and then the save continues.
-5. Make a temporary file in the same folder with `PLAT_CREATE_NEW`: `<name>.~conq-<pid>-<n>.tmp`.
+5. Make a temporary file in the same folder with `PLAT_CREATE_NEW`: `<name>.~conq-<pid>-<n>.tmp`. A long `<name>` is cut.
 6. Write the bytes through a 64 KB buffer. Flush the file, close it and check its size.
 7. Replace the target with `plat_replace_file`. The temporary file first gets the alternate data streams (the
    mark of the web), the attributes, the creation time and an ACL of its own (not only inherited entries) of the

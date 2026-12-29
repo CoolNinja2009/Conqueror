@@ -108,7 +108,8 @@ static bool same_dir(const wchar_t *a, const wchar_t *b) {
 
 static bool same_name(const wchar_t *a, const wchar_t *b) { return plat_path_equal(a, -1, b, -1); }
 
-int rename_plan(const wchar_t *const *paths, int n, const RenameRule *rule, wchar_t **out, RenameIssue *issue) {
+int rename_plan(const wchar_t *const *paths, int n, const bool *folder, const RenameRule *rule, wchar_t **out,
+                RenameIssue *issue) {
     if (n <= 0) return 0;
     wchar_t **dirs = calloc((size_t)n, sizeof *dirs);
     bool *exists = calloc((size_t)n, sizeof *exists);
@@ -124,7 +125,7 @@ int rename_plan(const wchar_t *const *paths, int n, const RenameRule *rule, wcha
         if (!path_parent(paths[i], parent, countof(parent))) continue;
         dirs[i] = w_dup(parent);
         const wchar_t *leaf = path_leaf(paths[i]);
-        bool dir = is_dir(paths[i]);
+        bool dir = folder ? folder[i] : is_dir(paths[i]);
         size_t ext = ext_at(leaf, dir);
 
         wchar_t name[NAME_CAP];

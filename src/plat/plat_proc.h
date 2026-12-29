@@ -48,6 +48,11 @@ bool      plat_proc_kill_tree_id(uint32_t pid, uint32_t code);
 uint32_t  plat_proc_id(PlatProc *p);
 /* Closes the handle. With PLAT_PROC_KILL_ON_CLOSE this ends the process. */
 void      plat_proc_free(PlatProc *p);
+#ifdef _WIN32
+/* Starts exe with args through the shell (ShellExecuteExW), so a manifest can ask for elevation and a file such as .msc or
+ * .vbs starts with its program. True also when the user cancels the UAC prompt. False and the last error on failure. */
+bool      plat_proc_shell(const PlatChar *exe, const PlatChar *args, const PlatChar *cwd);
+#endif
 /* Lets the process with this id bring its window to the front (AllowSetForegroundWindow). */
 void      plat_proc_allow_foreground(uint32_t pid);
 /* True when the file is a console program: it opens no window of its own (Windows: a PE image whose subsystem is the
@@ -97,6 +102,11 @@ int  plat_search_path(const PlatChar *dir, const PlatChar *name, const PlatChar 
 
 /* A program of this folder (or below it) runs now. False also when the system does not tell the path of a program. */
 bool plat_proc_runs_in(const PlatChar *dir);
+/* The same for one program, by its full path. */
+bool plat_proc_runs(const PlatChar *exe);
+/* As plat_proc_runs, but this process and the spare of plat_spare.h do not count (setup ends the spare by itself).
+ * False on systems without setup. */
+bool plat_proc_other_runs(const PlatChar *exe);
 
 /* The number of logical processors. */
 int  plat_cpu_count(void);

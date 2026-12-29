@@ -65,6 +65,25 @@ static bool exists(const wchar_t *path) {
     return plat_attrs(api) != PLAT_ATTR_INVALID || plat_last_error() == PLAT_ERR_SHARING_VIOLATION;
 }
 
+/* Whether a delete removed path. A drive or a share that went away also gives "not found", so the root of the volume must
+ * answer too. "Access denied" is the answer for a deleted file that another program still has open (FAT32, exFAT, shares).
+ * *error: why the item does not count as removed, 0 when it is there. */
+static bool gone(const wchar_t *path, uint32_t *error) {
+    *error = 0;
+    if (rpath_is_remote(path)) return !remote_exists(path);
+    wchar_t api[32768], root[32768];
+    path_for_api(api, countof(api), path);
+    if (plat_attrs(api) != PLAT_ATTR_INVALID) return false;
+    uint32_t e = plat_last_error();
+    if (e == PLAT_ERR_FILE_NOT_FOUND || e == PLAT_ERR_PATH_NOT_FOUND || e == PLAT_ERR_ACCESS_DENIED) {
+        if (plat_volume_root(api, root, countof(root)) && plat_attrs(root) != PLAT_ATTR_INVALID) return true;
+        uint32_t r = plat_last_error();
+        if (e != PLAT_ERR_ACCESS_DENIED && (r == PLAT_ERR_ACCESS_DENIED || r == PLAT_ERR_SHARING_VIOLATION)) return true;
+        *error = r ? r : e;
+    } else if (e != PLAT_ERR_SHARING_VIOLATION) *error = e;
+    return false;
+}
+
 bool ops_free_name(const wchar_t *dir, const wchar_t *base, wchar_t *out, int cap) {
     wchar_t name[300], full[32768];
     for (int i = 1; i < 1000; i++) {
@@ -540,7 +559,8 @@ static void fast_delete(OpsJob *j) {
     fastdelete_run(paths, j->count, &(FastDeleteHost){ j, &j->cancel, delete_progress });
     free((void *)paths);
     for (int i = 0; i < j->count; i++) {
-        if (exists(j->items[i].path)) continue;
+        uint32_t error;
+        if (!gone(j->items[i].path, &error)) continue;
         j->items[i].state = OPS_ITEM_DONE;
         plat_atomic_inc(&j->items_done);
     }
@@ -651,6 +671,18 @@ static unsigned job_worker(void *arg) {
             if (j->items[i].state == OPS_ITEM_PENDING && (j->kind == JOB_COPY || other_volume(&j->items[i])))
                 plat_instant_finish(j->items[i].path, &j->cancel);
 
+    /* The shell reads "name." or "name " as "name", and would act on that item. Such an item does not go to it. */
+    for (int i = 0; i < j->count && !plat_atomic_get(&j->cancel); i++) {
+        JobItem *it = &j->items[i];
+        if (it->state != OPS_ITEM_PENDING) continue;
+        bool dotted = path_dotted(it->path) || (it->dir && path_dotted(it->dir));
+        if (!dotted && it->name && *it->name && PLAT_ROOT_LEN != 1) {
+            wchar_t last = it->name[wcslen(it->name) - 1];
+            dotted = last == L'.' || last == L' ';
+        }
+        if (dotted) { it->state = OPS_ITEM_FAILED; it->error = PLAT_ERR_INVALID_NAME; }
+    }
+
     /* Only the items still pending go to the shell. It ends at an item whose name was taken in the meantime, so the items after
      * that one get a new run. */
     PlatResult hr = 0;
@@ -682,10 +714,11 @@ static unsigned job_worker(void *arg) {
         JobItem *it = &j->items[i];
         if (it->moved) continue;
         if (j->kind == JOB_DELETE) {
-            if (!exists(it->path)) it->state = OPS_ITEM_DONE;
-            else if (it->state == OPS_ITEM_DONE || (it->state == OPS_ITEM_PENDING && !r->aborted)) {
-                it->state = OPS_ITEM_FAILED;
-                if (!it->error) it->error = PLAT_ERR_ACCESS_DENIED;
+            uint32_t error;
+            if (gone(it->path, &error)) it->state = OPS_ITEM_DONE;
+            else if ((it->state == OPS_ITEM_DONE && !error) || (it->state == OPS_ITEM_PENDING && !r->aborted)) {
+                it->state = OPS_ITEM_FAILED;   /* error: the volume went away after the engine removed the item */
+                if (!it->error) it->error = error ? error : PLAT_ERR_ACCESS_DENIED;
             }
             continue;
         }

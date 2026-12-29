@@ -409,7 +409,23 @@ int ui_progline_sel(void) { return ui_progline_on() ? P.sel : -1; }
 
 bool ui_progline_field(Tab *t, BareState s) {
     if (!ui_progline_on()) { P.seen[0] = 1; P.count = 0; P.sel = -1; return false; }
-    if (strcmp(P.seen, app.addr) != 0 || (P.help && plat_atomic_get(&P.help->state) != P.seen_state)) update();
+    if (strcmp(P.seen, app.addr) != 0 || (P.help && plat_atomic_get(&P.help->state) != P.seen_state)) {
+        /* Only the help state changed: the highlight stays on its row, or Enter would run the incomplete line. */
+        static Row held;
+        bool keep = !strcmp(P.seen, app.addr) && P.sel >= 0 && P.sel < P.count;
+        if (keep) held = P.rows[P.sel];
+        update();
+        if (keep) {
+            int i = 0;
+            while (i < P.count && (P.rows[i].kind != held.kind || strcmp(P.rows[i].with, held.with))) i++;
+            if (i == P.count) {   /* the new rows pushed it out */
+                if (P.count < MAX_ROWS) P.count++;
+                else i = MAX_ROWS - 1;
+                P.rows[i] = held;
+            }
+            P.sel = i;
+        }
+    }
     if (!s.focused) return false;
     if (P.count) {
         int move = bare_key_pressed(BARE_KEY_DOWN) ? 1 : bare_key_pressed(BARE_KEY_UP) ? -1 : 0;

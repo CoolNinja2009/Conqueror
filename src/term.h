@@ -70,4 +70,8 @@ char *term_text(const Term *t, int x0, int y0, int x1, int y1);
 /* The 256 colors of the palette as 0xRRGGBB (0..15: the standard colors of the Campbell scheme). */
 uint32_t term_palette(int index);
 
+/* Writes s (UTF-8) as the inside of a single-quoted PowerShell string: each character that PowerShell reads as a single
+ * quote (U+0027, U+2018, U+2019, U+201A, U+201B) is written twice. False when out is too small. */
+bool term_ps_quote(const char *s, char *out, int cap);
+
 #endif

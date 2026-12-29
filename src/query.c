@@ -27,7 +27,7 @@ typedef struct Term {
     TermKind kind;
     bool neg;
     bool on_path;                     /* T_GLOB: the pattern has a separator, so it matches the path */
-    wchar_t *text;                    /* lowercase (T_REGEX: as typed); T_EXT: a NUL-separated list, "" ends it */
+    wchar_t *text;                    /* lowercase (T_REGEX: not \D, \W and \S); T_EXT: a NUL-separated list, "" ends it */
     int len;
     uint64_t lo, hi;                  /* T_SIZE, T_DATE: [lo, hi); T_LABEL: lo is the label (0: any) */
     bool dirs;                        /* T_KIND */
@@ -120,13 +120,13 @@ static bool size_point(const wchar_t *s, int n, uint64_t now, uint64_t *lo, uint
     double v = wcstod(buf, &end);
     if (end == buf || v < 0) return false;
     while (*end == L' ') end++;
-    double mult;
+    double mult, k = fmt_size_is_binary() ? 1024.0 : 1000.0;   /* the units that the list shows */
     int un = (int)wcslen(end);
     if (un == 0 || is_key(end, un, L"b")) mult = 1;
-    else if (is_key(end, un, L"k") || is_key(end, un, L"kb")) mult = 1024.0;
-    else if (is_key(end, un, L"m") || is_key(end, un, L"mb")) mult = 1024.0 * 1024;
-    else if (is_key(end, un, L"g") || is_key(end, un, L"gb")) mult = 1024.0 * 1024 * 1024;
-    else if (is_key(end, un, L"t") || is_key(end, un, L"tb")) mult = 1024.0 * 1024 * 1024 * 1024;
+    else if (is_key(end, un, L"k") || is_key(end, un, L"kb")) mult = k;
+    else if (is_key(end, un, L"m") || is_key(end, un, L"mb")) mult = k * k;
+    else if (is_key(end, un, L"g") || is_key(end, un, L"gb")) mult = k * k * k;
+    else if (is_key(end, un, L"t") || is_key(end, un, L"tb")) mult = k * k * k * k;
     else return false;
     double bytes = v * mult + 0.5;
     if (bytes >= 1.8e19) return false;
@@ -335,6 +335,9 @@ static bool add_text(Query *q, const wchar_t *s, int n, bool neg, bool quoted) {
     t->neg = neg;
     bool wild = !quoted && (wcspbrk(s, L"*?") != NULL);
     bool sep = wcspbrk(s, L"\\/") != NULL;
+    /* In Windows, *.* is all names, also a name without a dot. */
+    if (PLAT_SEPC == '\\' && wild && n >= 3 && !wcscmp(s + n - 3, L"*.*") && (n == 3 || s[n - 4] == L'\\' || s[n - 4] == L'/'))
+        n -= 2;
     t->kind = wild ? T_GLOB : sep ? T_PATH : T_TEXT;
     t->on_path = wild && sep;
     t->text = wdup_n(s, n);
@@ -416,6 +419,11 @@ static bool add_term(Query *q, wchar_t *tok, int n, bool neg, bool quoted, int q
             t->text = wdup_n(v, vn);
             if (!t->text) return false;
             t->len = vn;
+            /* Lowercase like the names, also outside A-Z. \D, \W and \S have a meaning of their own. */
+            for (int i = 0; i < vn; i++) {
+                if (t->text[i] == L'\\' && i + 1 < vn && wcschr(L"DWS", t->text[++i])) continue;
+                lower(t->text + i, 1);
+            }
             q->count++;
             return true;
         }

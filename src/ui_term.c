@@ -47,6 +47,7 @@ static struct {
     bool has_sel;
     int sx0, sy0, sx1, sy1;    /* the selection, in the coordinates of term_line */
     char typed[512];           /* the hidden field */
+    char alt_letter;           /* Alt+letter of this frame, sent only when the key typed no text; 0: none */
     float cell_w, cell_h;
     int want_cols, want_rows;
     uint64_t seen_pushed;      /* term_pushed at the last frame */
@@ -199,10 +200,10 @@ static void send_str(const char *s) { send(s, (int)strlen(s)); }
 
 /* ---- edit keys of the fields ------------------------------------------------------------------------------------ */
 
-/* The default bindings that a terminal needs as keys (Bare's edit.c, Windows), so they can be bound again. */
+/* The default bindings that a terminal needs as keys (Bare's edit.c, Windows), so they can be bound again. Up and Down are
+ * not here: ui_coder_frame (ui_coder.c) is the one place that binds them. */
 static const struct { int key, mods, action; } edit_keys[] = {
     { BARE_KEY_LEFT, 0, BARE_EDIT_LEFT }, { BARE_KEY_RIGHT, 0, BARE_EDIT_RIGHT },
-    { BARE_KEY_UP, 0, BARE_EDIT_UP }, { BARE_KEY_DOWN, 0, BARE_EDIT_DOWN },
     { BARE_KEY_PAGE_UP, 0, BARE_EDIT_PAGE_UP }, { BARE_KEY_PAGE_DOWN, 0, BARE_EDIT_PAGE_DOWN },
     { BARE_KEY_HOME, 0, BARE_EDIT_LINE_START }, { BARE_KEY_END, 0, BARE_EDIT_LINE_END },
     { BARE_KEY_A, BARE_MOD_SHORTCUT, BARE_EDIT_SELECT_ALL },
@@ -392,11 +393,13 @@ bool ui_term_keys(void) {
         if (!any && bare_key_pressed(BARE_KEY_RIGHT_BRACKET)) { send_str("\x1d"); any = true; }
         if (!any && bare_key_pressed(BARE_KEY_SPACE)) { send("\0", 1); any = true; }
     }
-    if (!any && alt() && !c) {   /* Alt+letter: ESC and the letter */
+    /* Alt+letter: ESC and the letter. AltGr arrives as Alt too and types a character (Polish AltGr+C), so the letter
+     * waits for ui_term_pane to see if the key typed text. */
+    T.alt_letter = 0;
+    if (!any && alt() && !c) {
         for (int k = 0; k < 26; k++)
             if (bare_key_pressed((BareKey)(BARE_KEY_A + k))) {
-                char b[3] = { '\x1b', (char)((s ? 'A' : 'a') + k), 0 };
-                send_str(b);
+                T.alt_letter = (char)((s ? 'A' : 'a') + k);
                 any = true;
                 break;
             }
@@ -485,10 +488,8 @@ static void follow_tab(void) {
 #else
     if (T.powershell) {   /* single quotes, with each quote doubled */
         k = snprintf(cmd, sizeof cmd, "\x1bSet-Location -LiteralPath '");
-        for (const char *c = p; *c && k < (int)sizeof cmd - 8; c++) {
-            if (*c == '\'') cmd[k++] = '\'';
-            cmd[k++] = *c;
-        }
+        if (!term_ps_quote(p, cmd + k, (int)sizeof cmd - k - 8)) return;
+        k += (int)strlen(cmd + k);
         k += snprintf(cmd + k, sizeof cmd - (size_t)k, "'\r");
     } else {
         k = snprintf(cmd, sizeof cmd, "\x1b" "cd /d \"%s\"\r", p);
@@ -787,6 +788,11 @@ void ui_term_pane(void) {
                                                 .border = 0, .opacity = 0.01f },
                            .color = BARE_RGBA(0, 0, 0, 1), .caret = BARE_RGBA(0, 0, 0, 1),
                            .selection = BARE_RGBA(0, 0, 0, 1));
+                if (T.alt_letter) {
+                    char esc[3] = { '\x1b', T.alt_letter, 0 };
+                    if (!T.typed[0]) send_str(esc);
+                    T.alt_letter = 0;
+                }
                 if (T.typed[0]) {   /* typed text goes to the shell, and the field is empty again */
                     send_str(T.typed);
                     T.typed[0] = 0;

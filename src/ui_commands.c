@@ -22,10 +22,12 @@
 #include "ui_hashes.h"
 #include "ui_persona.h"
 #include "ui_storage.h"
+#include "remoteview.h"
 #include "disks_release.h"
 #include "ui_side.h"
 #include "ui_timeline.h"
 #include "ui_gitdiff.h"
+#include "git.h"
 #include "ui_repos.h"
 #include "ui_profiles.h"
 #include "ui_safety.h"
@@ -1209,7 +1211,7 @@ static bool join_quoted(const char *const *argv, int argc, char *out, int cap) {
     out[0] = 0;
     for (int i = 0; i < argc; i++) {
         if (strchr(argv[i], '"')) return false;
-        bool q = !argv[i][0] || strpbrk(argv[i], " \t;") != NULL;
+        bool q = !argv[i][0] || argv[i][0] == '@' || strpbrk(argv[i], " \t;") != NULL;
         int w = snprintf(out + k, (size_t)(cap - k), q ? "%s\"%s\"" : "%s%s", i ? " " : "", argv[i]);
         if (w < 0 || w >= cap - k) return false;   /* too long */
         k += w;
@@ -1238,13 +1240,14 @@ static void sort_by(Tab *t, FsSort s, bool desc_default, const char *const *argv
 /* "Add cover art" and "Remove cover art" (covers.h): a picture for the selected songs, in the cover cache of
  * Conqueror. The music files do not change. */
 static bool cover_art(const Items *it, bool add) {
-    const wchar_t *songs[256];
+    const wchar_t **songs = malloc(sizeof *songs * (size_t)(it->n > 0 ? it->n : 1));
+    if (!songs) return false;
     int k = 0;
-    for (int i = 0; i < it->n && k < countof(songs); i++) {
+    for (int i = 0; i < it->n; i++) {
         uint32_t a = plat_attrs(it->list[i]);
         if (a != PLAT_ATTR_INVALID && !(a & PLAT_ATTR_DIRECTORY) && player_is_audio(it->list[i])) songs[k++] = it->list[i];
     }
-    if (!k) { app_toast("Select a song first"); return false; }
+    if (!k) { app_toast("Select a song first"); free(songs); return false; }
     if (!add) {
         int removed = 0;
         for (int i = 0; i < k; i++)
@@ -1252,6 +1255,7 @@ static bool cover_art(const Items *it, bool add) {
         if (!removed) app_toast(k == 1 ? "The song has no cover art that you added" : "The songs have no cover art that you added");
         else app_toast(removed == 1 ? "Removed the cover art" : "Removed the cover art of %d songs", removed);
         app_wake();
+        free(songs);
         return removed > 0;
     }
     static const PlatFileType types[] = {
@@ -1260,8 +1264,10 @@ static bool cover_art(const Items *it, bool add) {
     };
     wchar_t dir[ADDR_MAX], picture[PLAT_PATH_MAX];
     if (!path_parent(songs[0], dir, ADDR_MAX)) dir[0] = 0;
-    if (!picker_one(dir, false, L"Choose the cover art", types, countof(types), picture, countof(picture)))
+    if (!picker_one(dir, false, L"Choose the cover art", types, countof(types), picture, countof(picture))) {
+        free(songs);
         return true;   /* the user closed the dialog */
+    }
     int done = 0, result = 1;
     for (int i = 0; i < k && result != 0; i++) {
         result = covers_set_own(songs[i], picture);
@@ -1271,7 +1277,64 @@ static bool cover_art(const Items *it, bool add) {
     else if (done < k) app_toast(done ? "Couldn't add the cover art to some songs" : "Couldn't use this picture");
     else app_toast(k == 1 ? "Added the cover art" : "Added the cover art to %d songs", k);
     app_wake();
+    free(songs);
     return done > 0;
+}
+
+/* ---- Eject ----------------------------------------------------------------------------------------------------- */
+
+#ifdef _WIN32
+/* The verb of the shell gives success also when another program keeps the drive in use. So a worker waits until the
+ * volume is gone, and only then Conqueror says that the drive is safe to remove. */
+typedef struct Ejecting { wchar_t root[PLAT_PATH_MAX]; char tag[128]; PlatAtomic state; } Ejecting;
+enum { EJECT_FREE, EJECT_WAIT, EJECT_GONE, EJECT_IN_USE };
+static Ejecting ejecting[8];
+
+static unsigned eject_wait(void *arg) {
+    Ejecting *e = arg;
+    uint32_t mode = plat_quiet_errors_begin();
+    int gone = 0;
+    for (int i = 0; i < 40 && gone < 2; i++) {   /* 20 seconds */
+        plat_sleep(500);
+        /* Two reads: for a moment, a volume that Windows locks does not answer. */
+        uint64_t total;
+        bool away = plat_drive_type(e->root) == PLAT_DRIVE_NONE || !plat_disk_space(e->root, NULL, &total, NULL);
+        gone = away ? gone + 1 : 0;
+    }
+    plat_quiet_errors_end(mode);
+    plat_atomic_set(&e->state, gone >= 2 ? EJECT_GONE : EJECT_IN_USE);
+    app_wake();
+    return 0;
+}
+
+static bool eject_watch(const wchar_t *root, const char *tag) {
+    for (int i = 0; i < (int)countof(ejecting); i++) {
+        Ejecting *e = &ejecting[i];
+        if (plat_atomic_get(&e->state) != EJECT_FREE) continue;
+        wcsncpy(e->root, root, PLAT_PATH_MAX - 1);
+        e->root[PLAT_PATH_MAX - 1] = 0;
+        snprintf(e->tag, sizeof e->tag, "%s", tag);
+        plat_atomic_set(&e->state, EJECT_WAIT);
+        if (plat_thread_detach(eject_wait, e)) return true;
+        plat_atomic_set(&e->state, EJECT_FREE);
+        break;
+    }
+    return false;
+}
+#endif
+
+void ui_cmd_frame(void) {
+#ifdef _WIN32
+    for (int i = 0; i < (int)countof(ejecting); i++) {
+        Ejecting *e = &ejecting[i];
+        long state = plat_atomic_get(&e->state);
+        if (state == EJECT_GONE) app_toast("Ejected %s. It's safe to remove.", e->tag);
+        else if (state == EJECT_IN_USE) app_toast("%s is still in use. Close the files that are open on it, then eject it again.", e->tag);
+        else continue;
+        plat_atomic_set(&e->state, EJECT_FREE);
+        shell_refresh_drives();
+    }
+#endif
 }
 
 /* In an archive, the actions for files on disk aren't available. */
@@ -1332,6 +1395,20 @@ static bool unattended_refuses(int id, const char *const *argv, int argc, const 
     return false;
 }
 
+/* True when the command would work on the selection of a folder view that does not show (a tool, Downloads or an
+ * editor is in its place). */
+static bool takes_hidden_selection(int id, const Tab *t, int argc) {
+    switch (id) {
+    case UC_OPEN: case UC_DELETE: case UC_DELETE_PERMANENT: case UC_GROUP: if (argc > 0) return false; break;   /* the typed items */
+    case UC_MOVE_TO: case UC_COPY_TO: if (argc > 1) return false; break;   /* a destination, then the typed items */
+    case UC_RENAME: case UC_CUT: case UC_COPY: case UC_ARC_RENAME: case UC_ARC_DELETE: break;
+    case UC_ARC_EXTRACT_HERE: case UC_ARC_EXTRACT_TO: case UC_ARC_CONVERT: case UC_ARC_INFO: case UC_ARC_COMMENT: case UC_ARC_REPAIR: break;
+    default: return false;
+    }
+    return t == active_tab() && (ui_download_shown() || (ui_tools_shown() && !ui_tools_map_shown()) ||
+                                 ui_coder_shown() || ui_vedit_shown());
+}
+
 /* ---- running --------------------------------------------------------------------------------------------------- */
 
 bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t *const *paths, int n) {
@@ -1344,6 +1421,10 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     }
     if (id >= UC_PLUGIN_BASE) return ui_plugins_run(id, t, argv, argc, paths, n);
     bool dir = t->kind == LOC_DIR;
+    if (!(paths && n) && takes_hidden_selection(id, t, argc)) {
+        app_toast("Go back to the folder first.");
+        return false;
+    }
     if (t->arc && !(paths && n) && disk_only(id)) {
         app_toast("This action isn't available in archives. Extract the files first.");
         return false;
@@ -1351,25 +1432,44 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     wchar_t folder[ADDR_MAX];
     Items it = { 0 };
     bool ok = true;
+    bool many = id == UC_ARC_EXTRACT_HERE || id == UC_ARC_EXTRACT_TO;
+    if (!(paths && n) && !t->arc && (many || id == UC_ARC_CONVERT || id == UC_ARC_INFO || id == UC_ARC_COMMENT || id == UC_ARC_REPAIR)) {
+        /* the palette and the ":" line give no items: use the selected archives */
+        items_get(&it, t, NULL, 0, argv, argc, 0);
+        int k = 0;
+        for (int i = 0; i < it.owned_n; i++) {
+            uint32_t a = plat_attrs(it.owned[i]);
+            if (a != PLAT_ATTR_INVALID && !(a & PLAT_ATTR_DIRECTORY) && arcview_is_archive_name(it.owned[i])) it.owned[k++] = it.owned[i];
+            else free(it.owned[i]);
+        }
+        it.owned_n = it.n = k;
+        if (k && (many || k == 1)) { paths = it.list; n = k; }
+    }
     switch (id) {
     /* ---- tabs and places ---- */
     case UC_TAB_NEW:
         if ((paths && n) || argc) {
             items_get(&it, t, paths, n, argv, argc, 0);
+            int before = app.tab_count;
             for (int i = 0; i < it.n; i++) app_new_tab(LOC_DIR, it.list[i], false);
-            app_toast(it.n == 1 ? "Opened in a new tab" : "Opened %d new tabs", it.n);
+            int added = app.tab_count - before;   /* at the limit of tabs, app_new_tab adds none and tells why */
+            if (added) app_toast(added == 1 ? "Opened in a new tab" : "Opened %d new tabs", added);
+            else ok = false;
         } else {
             app_new_tab(t->kind, t->path, true);
         }
         break;
     case UC_TAB_CLOSE: app_close_tab(app.active); break;
     case UC_TAB_WINDOW: app_move_tab_to_window(); break;
-    case UC_WINDOW_NEW:
+    case UC_WINDOW_NEW: {
         /* A new tab at the folder, then that tab goes to a window of its own */
+        int before = app.tab_count;
         if (((paths && n) || argc) && one_folder(t, paths, n, argv, argc, folder)) app_new_tab(LOC_DIR, folder, true);
         else app_new_tab(t->kind, t->path, true);
-        app_move_tab_to_window();
+        if (app.tab_count > before) app_move_tab_to_window();
+        else ok = false;   /* no new tab: the current tab must not move */
         break;
+    }
     case UC_FULLSCREEN: plat_window_fullscreen(); break;
     case UC_SHORTCUT_CREATE: case UC_SHORTCUT_PASTE: {
         /* Create shortcut: next to each item. Paste shortcut: here, to each file on the clipboard. */
@@ -1385,25 +1485,47 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
             if (!it.n) { app_toast("Select the items first"); ok = false; break; }
         }
         const wchar_t *const *list = id == UC_SHORTCUT_PASTE ? (const wchar_t *const *)clip : it.list;
-        int count = id == UC_SHORTCUT_PASTE ? clip_n : it.n, made = 0;
+        int count = id == UC_SHORTCUT_PASTE ? clip_n : it.n, made = 0, on_desktop = 0;
         uint32_t err = 0;
         wchar_t last[ADDR_MAX] = L"";
+        wchar_t **links = calloc(count > 0 ? (size_t)count : 1, sizeof *links);   /* all of them: one Undo step */
+        int kept = 0;
         for (int i = 0; i < count; i++) {
             wchar_t where[ADDR_MAX];
             if (id == UC_SHORTCUT_PASTE) wcsncpy(where, t->path, ADDR_MAX - 1), where[ADDR_MAX - 1] = 0;
-            else if (!path_parent(list[i], where, ADDR_MAX)) continue;
+            bool root = id == UC_SHORTCUT_CREATE && !path_parent(list[i], where, ADDR_MAX);
+            if (root) {   /* a drive has no folder next to it: the shortcut goes on the desktop, as in Explorer */
+                PlatChar *desktop = plat_known_folder(PLAT_FOLDER_DESKTOP, 0);
+                if (!desktop) { err = PLAT_ERR_PATH_NOT_FOUND; continue; }
+                wcsncpy(where, desktop, ADDR_MAX - 1);
+                where[ADDR_MAX - 1] = 0;
+                free(desktop);
+            }
             uint32_t e = ops_new_shortcut(where, list[i], last, ADDR_MAX);
             if (e) err = e;
-            else made++;
+            else {
+                made++;
+                on_desktop += root;
+                if (links && (links[kept] = w_dup(last))) kept++;
+            }
         }
         if (clip) clip_free_list(clip, clip_n);
+        if (kept > 1) {
+            char what[64];
+            snprintf(what, sizeof what, "%d " W_SHORTCUT "s", kept);
+            ui_undo_copies((const wchar_t *const *)links, kept, what);
+        }
+        for (int i = 0; i < kept; i++) free(links[i]);
+        free(links);
         if (made == 1) {
             char name[NAME_MAX_U8];
             u8_from_w(name, sizeof name, path_leaf(last), -1);
             ui_undo_new_file(last, name);
-            if (t->kind == LOC_DIR) tab_select_soon(t, name);
+            wchar_t in[ADDR_MAX];
+            if (t->kind == LOC_DIR && t->path && path_parent(last, in, ADDR_MAX) && !plat_path_cmp(in, t->path)) tab_select_soon(t, name);
         }
-        if (made && !err) app_toast(made == 1 ? "Created a " W_SHORTCUT : "Created %d " W_SHORTCUT "s", made);
+        if (made && !err && on_desktop == made) app_toast(made == 1 ? "Created a " W_SHORTCUT " on the desktop" : "Created %d " W_SHORTCUT "s on the desktop", made);
+        else if (made && !err) app_toast(made == 1 ? "Created a " W_SHORTCUT : "Created %d " W_SHORTCUT "s", made);
         else if (made) app_toast("Created %d " W_SHORTCUT "s. Some couldn't be created (" W_ERROR " %lu).", made, (unsigned long)err);
         else { app_toast("Couldn't create the " W_SHORTCUT " (" W_ERROR " %lu).", (unsigned long)err); ok = false; }
         if (t->kind == LOC_DIR) tab_reload(t, true);
@@ -1424,8 +1546,13 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         if (ui_disks_busy()) { app_toast("A disk job is running. Wait until it finishes."); ok = false; break; }
         ui_seeds_let_go(one, 1);   /* the helper of the seeds can hold their sources open */
         ui_backup_let_go(folder);
-        if (plat_shell_menu_verb("eject", NULL, one, 1)) app_toast("Ejected %s. It's safe to remove.", tag);
-        else { app_toast("Couldn't eject %s. Close the files that are open on it, then try again.", tag); ok = false; }
+        if (!plat_shell_menu_verb("eject", NULL, one, 1)) { app_toast("Couldn't eject %s. Close the files that are open on it, then try again.", tag); ok = false; }
+#ifdef _WIN32
+        else if (eject_watch(folder, tag)) app_toast("Ejecting %s\xE2\x80\xA6", tag);
+        else app_toast("Wait until Windows says that you can remove %s.", tag);
+#else
+        else app_toast("Ejected %s. It's safe to remove.", tag);
+#endif
         shell_refresh_drives();
         break;
     }
@@ -1460,7 +1587,13 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         if (one_folder(t, paths, n, argv, argc, folder)) tab_go(t, LOC_DIR, folder, NULL);
         else ok = false;
         break;
-    case UC_REFRESH: tab_reload(t, true); break;
+    case UC_REFRESH: {   /* the user asks again, also after Cancel on the sign-in or server key sheet */
+        RemoteView *v = t->remote && t->path ? remoteview_of(t->path, false) : NULL;
+        if (v && v->cancelled) remoteview_retry(v);
+        git_look_again();
+        tab_reload(t, true);
+        break;
+    }
     case UC_ADDRESS: app_begin_edit(); break;
     case UC_CONNECT: {
         char text[1024];
@@ -1692,6 +1825,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_FM_MEMORY: {
         int mode = argc < 1 ? -1 : !strcmp(argv[0], "off") ? 0 : !strcmp(argv[0], "ask") ? 1 : !strcmp(argv[0], "auto") ? 2 : -1;
         if ((ok = mode >= 0)) ui_fm_set_keep(mode);
+        else app_toast("Enter off, ask or auto, as in :fm memory ask");
         break;
     }
 #endif
@@ -1805,6 +1939,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_ON: {
         char text[CMD_LINE_MAX];
         ok = argc >= 2;
+        if (!ok) app_toast("Enter a computer and a command, as in :on NAME COMMAND");
         if (ok && !join_quoted(argv + 1, argc - 1, text, (int)sizeof text)) {
             app_toast("A word in the command has a quote mark, or the command is too long.");
             ok = false;
@@ -1827,13 +1962,20 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
             bool went = false;
             for (int i = 0; i < it.n; i++) {
                 uint32_t a = plat_attrs(it.list[i]);
-                if (a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY)) {
-                    if (!went) tab_go(t, LOC_DIR, it.list[i], NULL);
-                    else app_new_tab(LOC_DIR, it.list[i], false);
+                const wchar_t *dir_path = a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY) ? it.list[i] : NULL;
+                wchar_t linked[ADDR_MAX];
+                if (!dir_path && tab_link_folder(it.list[i], linked, countof(linked))) dir_path = linked;
+                if (dir_path) {
+                    if (!went) tab_go(t, LOC_DIR, dir_path, NULL);
+                    else app_new_tab(LOC_DIR, dir_path, false);
                     went = true;
-                } else if (!ui_openalways_start(it.list[i]) && !plat_ui_shell_open(NULL, it.list[i], NULL, NULL, true)) {
-                    app_toast("Couldn't open it");
-                    ok = false;
+                } else if (!ui_openalways_start(it.list[i])) {
+                    wchar_t parent[ADDR_MAX];   /* a program starts in its own folder, as from the file list */
+                    bool in = path_parent(it.list[i], parent, ADDR_MAX);
+                    if (!plat_ui_shell_open(NULL, it.list[i], NULL, in ? parent : NULL, true)) {
+                        app_toast("Couldn't open it");
+                        ok = false;
+                    }
                 }
             }
         } else {
@@ -2092,8 +2234,10 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         break;
     case UC_ARC_CONVERT:
         if (paths && n > 0) ui_arc_convert_open(paths[0]);
-        else if (t->arc) ui_arc_info_tab(t);
-        else { app_toast("Open or select an archive first."); ok = false; }
+        else if (t->arc) {
+            wchar_t a[ADDR_MAX], in[ADDR_MAX];
+            if (arcview_split(t->path, a, ADDR_MAX, in, ADDR_MAX)) ui_arc_convert_open(a);
+        } else { app_toast("Open or select an archive first."); ok = false; }
         break;
     case UC_ARC_INFO:
         if (paths && n > 0) ui_arc_info_open(paths[0]);
@@ -2310,6 +2454,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         bool given = n > 0 || argc > 0;
         if (n > 0) wcsncpy(file, paths[0], ADDR_MAX - 1), file[ADDR_MAX - 1] = 0;
         else if (argc > 0) w_from_u8(file, ADDR_MAX, argv[0], -1);
+        if (id == UC_THEME_TRY && !given) app_toast("Enter a theme file, as in :appearance try FILE");
         ok = id == UC_THEME_TRY ? given && ui_theme_try(file) : ui_theme_import(given ? file : NULL);
         break;
     }

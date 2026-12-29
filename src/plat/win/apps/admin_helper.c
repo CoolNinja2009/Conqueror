@@ -68,7 +68,10 @@ static uint32_t rename_item(const wchar_t *path, const wchar_t *name) {
     if (!to) return ERROR_NOT_ENOUGH_MEMORY;
     wmemcpy(to, path, dl);
     wcscpy(to + dl, name);
-    uint32_t e = MoveFileExW(path, to, 0) ? 0 : GetLastError();
+    wchar_t from_api[32768], to_api[32768];   /* the long form: a dot or a space at the end of a name stays */
+    path_for_api(from_api, 32768, path);
+    path_for_api(to_api, 32768, to);
+    uint32_t e = MoveFileExW(from_api, to_api, 0) ? 0 : GetLastError();
     free(to);
     return e;
 }
@@ -77,7 +80,9 @@ static uint32_t rename_item(const wchar_t *path, const wchar_t *name) {
 static uint32_t restore(const ElevJob *j) {
     uint32_t first = 0;
     for (int i = 0; i + 1 < j->count; i += 2) {
-        uint32_t e = plat_recycle_restore(j->paths[i], j->paths[i + 1]);
+        wchar_t to[32768];
+        path_for_api(to, 32768, j->paths[i + 1]);
+        uint32_t e = plat_recycle_restore(j->paths[i], to);
         if (e && !first) first = e;
     }
     return first;
@@ -140,9 +145,11 @@ static uint32_t run(const ElevJob *j) {
     if (j->op == ELEV_RENAME) return rename_item(j->paths[0], j->target);
     PlatFileOpItem *items = calloc((size_t)j->count, sizeof *items);
     if (!items) return ERROR_NOT_ENOUGH_MEMORY;
-    bool any = false;
+    bool any = false, dotted = false;
     for (int i = 0; i < j->count; i++) {
         items[i].path = j->paths[i];
+        /* the shell reads "name." as "name", another item (job_worker in ops.c) */
+        if (path_dotted(j->paths[i]) || (j->target && path_dotted(j->target))) { items[i].skip = dotted = true; continue; }
         if (j->op == ELEV_COPY || j->op == ELEV_MOVE) {
             items[i].dir = j->target;
             items[i].skip = j->how == ELEV_SKIP && taken(j->target, j->paths[i]);
@@ -164,7 +171,7 @@ static uint32_t run(const ElevJob *j) {
         if (com) plat_thread_os_end();
     }
     free(items);
-    return e;
+    return !e && dotted ? ERROR_INVALID_NAME : e;
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR line, int show) {

@@ -12,6 +12,7 @@ bool ui_workspace_open(const char *name);     /* :workspace open <name>: saves t
 bool ui_workspace_delete(const char *name);   /* :workspace delete <name> */
 void ui_workspace_show(void);                 /* :workspace show: the Workspaces sheet */
 const char *ui_workspace_current(void);       /* the name of the open workspace, or "" */
+void ui_workspace_session(bool restored);     /* this window saves the session. restored: with its tabs, so it holds the open workspace */
 void ui_workspace_frame(void);                /* at the start of a frame, before the tabs: applies an open */
 void ui_workspace_quit(void);                 /* at exit: saves the open workspace */
 

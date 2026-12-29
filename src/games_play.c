@@ -14,6 +14,7 @@
 typedef struct Playing {
     char key[1024 * 3];
     wchar_t dir[1024];
+    wchar_t exe[1024];       /* "": each program of dir counts */
     bool used, runs, seen, ended;
     uint64_t at;             /* the last look that found it, or the start */
     uint32_t ms;             /* counted and not taken */
@@ -39,13 +40,14 @@ static unsigned watch(void *arg) {
         if (step > step_ms * 3 + 10000) step = step_ms;   /* the PC slept */
         bool tell = false;
         for (int i = 0; i < GAMES; i++) {
-            wchar_t dir[1024];
+            wchar_t dir[1024], exe[1024];
             plat_lock(&P.lock);
             bool look = P.v[i].used && !P.v[i].ended;
             wcscpy(dir, P.v[i].dir);
+            wcscpy(exe, P.v[i].exe);
             plat_unlock(&P.lock);
             if (!look) continue;
-            bool runs = plat_proc_runs_in(dir);
+            bool runs = exe[0] ? plat_proc_runs(exe) : plat_proc_runs_in(dir);
             plat_lock(&P.lock);
             Playing *p = &P.v[i];
             if (runs) {
@@ -70,8 +72,9 @@ static unsigned watch(void *arg) {
 
 void games_play_every(uint32_t ms) { step_ms = ms; }
 
-void games_play_start(const char *key, const wchar_t *dir, void (*wake)(void)) {
+void games_play_start(const char *key, const wchar_t *dir, const wchar_t *exe, void (*wake)(void)) {
     if (!key || !dir || strlen(key) >= sizeof P.v[0].key || wcslen(dir) >= countof(P.v[0].dir)) return;
+    if (exe && wcslen(exe) >= countof(P.v[0].exe)) return;
     if (!P.stop && !(P.stop = plat_event_new(true, false))) return;
     plat_lock(&P.lock);
     Playing *p = NULL;
@@ -81,6 +84,7 @@ void games_play_start(const char *key, const wchar_t *dir, void (*wake)(void)) {
     if (p) {
         strcpy(p->key, key);
         wcscpy(p->dir, dir);
+        wcscpy(p->exe, exe ? exe : L"");
         p->ended = false;
         p->at = plat_ticks_ms();
         if (!p->runs) p->seen = false;

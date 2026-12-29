@@ -23,6 +23,7 @@
 
 #include "../plat_fileop.h"
 #include "../plat_safety.h"
+#include "../../util.h"
 
 enum { HEAD = 28, TELL_MAX = 64 };
 
@@ -185,7 +186,11 @@ uint32_t plat_bin_put(PlatBin *b, const PlatChar *path, uint64_t size, bool fold
     const wchar_t *leaf = wcsrchr(path, L'\\'), *ext = leaf ? wcsrchr(leaf, L'.') : NULL;
     if (!leaf || len >= MAX_PATH || cap < MAX_PATH || path[1] != L':' || wcslen(b->dir) + 10 + (ext ? wcslen(ext) : 0) >= MAX_PATH)
         return ERROR_INVALID_PARAMETER;
-    HANDLE h = new_record(b, ext ? ext : L"", info, item);
+    /* Windows removes a dot or a space at the end of these names too, and `now` must be the name on the disk. */
+    wchar_t end[MAX_PATH] = L"";
+    if (ext) wcscpy(end, ext);
+    for (size_t n = wcslen(end); n && (end[n - 1] == L'.' || end[n - 1] == L' '); n--) end[n - 1] = 0;
+    HANDLE h = new_record(b, end, info, item);
     if (h == INVALID_HANDLE_VALUE) return ERROR_WRITE_FAULT;
     BYTE rec[HEAD + MAX_PATH * sizeof(wchar_t)];
     FILETIME ft;
@@ -203,7 +208,9 @@ uint32_t plat_bin_put(PlatBin *b, const PlatChar *path, uint64_t size, bool fold
     /* The item moves only when its record is there: a virus scanner can take a new file away. */
     WIN32_FILE_ATTRIBUTE_DATA a;
     if (!ok || !GetFileAttributesExW(info, GetFileExInfoStandard, &a) || a.nFileSizeLow != want) { DeleteFileW(info); return ERROR_WRITE_FAULT; }
-    if (!MoveFileExW(path, item, 0)) {                             /* 0: it never replaces and never copies */
+    wchar_t from[MAX_PATH + 8];
+    path_for_api(from, MAX_PATH + 8, path);                        /* a dot or a space at the end stays */
+    if (!MoveFileExW(from, item, 0)) {                             /* 0: it never replaces and never copies */
         DWORD e = GetLastError();
         DeleteFileW(info);
         return e ? e : ERROR_GEN_FAILURE;
@@ -258,12 +265,17 @@ static bool same_list(PACL a, PACL b) {
 }
 
 bool plat_move_same_access(const PlatChar *from_dir, const PlatChar *to_dir) {
+    enum { CAP = 32768 };
     const PlatChar *dir[2] = { from_dir, to_dir };
     PACL list[2] = { 0 }, label[2] = { 0 };
     PSECURITY_DESCRIPTOR d[2] = { 0 };
-    bool ok = true;
-    for (int i = 0; ok && i < 2; i++)
-        ok = !GetNamedSecurityInfoW((LPWSTR)dir[i], SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION, NULL, NULL, &list[i], &label[i], &d[i]);
+    wchar_t *api = malloc(CAP * sizeof *api);
+    bool ok = api != NULL;
+    for (int i = 0; ok && i < 2; i++) {
+        path_for_api(api, CAP, dir[i]);
+        ok = !GetNamedSecurityInfoW(api, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION, NULL, NULL, &list[i], &label[i], &d[i]);
+    }
+    free(api);
     ok = ok && same_list(list[0], list[1]) && same_list(label[0], label[1]);
     for (int i = 0; i < 2; i++) if (d[i]) LocalFree(d[i]);
     return ok;

@@ -36,7 +36,7 @@ enum {
     DEPTH_MAX = 8192,
 };
 #define SAVE_LAG (8ll << 20)             /* bytes of journal after which the saved index is brought up to date */
-#define MAGIC 0x31584449454D414Eull      /* "NAMEIDX1" */
+#define MAGIC 0x32584449454D414Eull      /* "NAMEIDX2": version 1 did not read cloud folders */
 #define CHUNK ((size_t)1 << 20)
 #define FILE_MAX_BYTES (3ull << 30)
 #define NONE UINT32_MAX
@@ -243,7 +243,8 @@ static bool buf_name(ReadBuf *b, const PlatDirIdEntry *e) {
         b->cap = cap;
     }
     bool dir = (e->attrs & PLAT_ATTR_DIRECTORY) != 0, wide = false;
-    if (dir && !(e->attrs & PLAT_ATTR_REPARSE_POINT)) {
+    /* a cloud folder (OneDrive) is a reparse point, but not a link: read it */
+    if (dir && !((e->attrs & PLAT_ATTR_REPARSE_POINT) && plat_reparse_is_name_surrogate(e->reparse_tag))) {
         if (b->kid_count == b->kid_cap) {
             size_t cap = b->kid_cap ? b->kid_cap * 2 : 256;
             Child *kids = realloc(b->kids, sizeof *kids * cap);

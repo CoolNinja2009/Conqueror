@@ -161,6 +161,25 @@ TEST(live_watch_incremental_updates) {
     treecache_snap_release(info.snap);
 }
 
+TEST(release_closes_the_watch) {
+    wchar_t root[MAX_PATH * 2];
+    fx_path(root, L"tc_root");
+    treecache_release(root);
+    TreeInfo info = { 0 };
+    bool watched = true;
+    for (int i = 0; i < 300 && watched; i++) {
+        if (!treecache_get(root, &info)) break;
+        watched = info.watched;
+        treecache_snap_release(info.snap);
+        if (watched) Sleep(20);
+    }
+    CHECK(!watched);
+    treecache_request(root, false);
+    CHECK(wait_ready(root, true, 4500, true, &info));
+    CHECK(info.watched);
+    treecache_snap_release(info.snap);
+}
+
 TEST(disk_cache_and_offline_changes) {
     wchar_t root[MAX_PATH * 2];
     fx_path(root, L"tc_root");
@@ -233,6 +252,7 @@ int main(void) {
     open_state();
     RUN(scan_and_mem_hit);
     RUN(live_watch_incremental_updates);
+    RUN(release_closes_the_watch);
     RUN(disk_cache_and_offline_changes);
     RUN(empty_and_missing_and_replaced);
     treecache_clear_disk();

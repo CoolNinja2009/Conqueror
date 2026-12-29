@@ -144,6 +144,7 @@ void ui_commands_init(void);
 /* False for a command that this system does not have ("Show more options" and Command Prompt on Linux). */
 bool ui_cmd_here(int id);
 bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t *const *paths, int n);
+void ui_cmd_frame(void);   /* once each frame: the end of an Eject */
 static inline bool ui_cmd(int id, Tab *t) { return ui_cmd_run(id, t, NULL, 0, NULL, 0); }
 static inline bool ui_cmd_on(int id, Tab *t, const wchar_t *const *paths, int n) {
     return ui_cmd_run(id, t, NULL, 0, paths, n);

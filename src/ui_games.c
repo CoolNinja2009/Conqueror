@@ -108,13 +108,36 @@ static void scan(void) {
     games_start(fake_root(), U.choices, app_wake);
 }
 
+typedef struct Choice { char kind; const char *key, *value; bool add; char *out; } Choice;
+
+/* On the writer thread, in its transaction: the saved value can have the changes of a different window, so the change goes into it. */
+static bool choose_job(sqlite3 *db, void *ctx) {
+    Choice *c = ctx;
+    sqlite3_stmt *get = NULL, *set = NULL;
+    bool ok = sqlite3_prepare_v2(db, "SELECT value FROM settings WHERE key = 'games.choices'", -1, &get, NULL) == SQLITE_OK;
+    const int row = ok ? sqlite3_step(get) : SQLITE_ERROR;
+    if (row == SQLITE_ROW || row == SQLITE_DONE)
+        c->out = games_choose(row == SQLITE_ROW ? (const char *)sqlite3_column_text(get, 0) : NULL, c->kind, c->key, c->value, c->add);
+    sqlite3_finalize(get);
+    ok = c->out && sqlite3_prepare_v2(db, "INSERT INTO settings (key, value, updated_at) VALUES ('games.choices', ?1, ?2) "
+                                          "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                                      -1, &set, NULL) == SQLITE_OK &&
+         sqlite3_bind_text(set, 1, c->out, -1, SQLITE_STATIC) == SQLITE_OK && sqlite3_bind_int64(set, 2, db_now()) == SQLITE_OK &&
+         sqlite3_step(set) == SQLITE_DONE;
+    sqlite3_finalize(set);
+    return ok;
+}
+
 /* Changes the saved choices (games_choose), and looks again. value NULL: only the key. */
 static void choose_key(char kind, const char *key, const char *value, bool add) {
-    char *t = games_choose(U.choices, kind, key, value, add);
-    if (!t) return;
+    Choice c = { kind, key, value, add, NULL };
+    if (!db_call(choose_job, &c)) {                      /* not saved: the change stays for this run */
+        if (!c.out) c.out = games_choose(U.choices, kind, key, value, add);   /* else it has the saved value with the change */
+        if (!c.out) return;
+        db_set_text("games.choices", c.out);
+    }
     free(U.choices);
-    U.choices = t;
-    db_set_text("games.choices", t);
+    U.choices = c.out;
     U.again = true;
 }
 static void choose(char kind, const wchar_t *path, bool add) {
@@ -453,6 +476,19 @@ bool ui_games_add(Tab *t, const wchar_t *dir) {
     return true;
 }
 
+/* A drive, or a folder of the user that holds all kinds of files. */
+static bool shared_folder(const wchar_t *dir) {
+    static const PlatKnownFolder known[] = { PLAT_FOLDER_DOWNLOADS, PLAT_FOLDER_DESKTOP, PLAT_FOLDER_DOCUMENTS };
+    wchar_t up[ADDR_MAX];
+    bool shared = !path_parent(dir, up, ADDR_MAX);
+    for (int i = 0; i < countof(known) && !shared; i++) {
+        wchar_t *k = plat_known_folder(known[i], PLAT_KNOWN_DONT_VERIFY);
+        shared = k && !plat_path_cmp(k, dir);
+        free(k);
+    }
+    return shared;
+}
+
 static void act_run(const Game *g, Act a) {
     if (!g || a == ACT_NONE || !can(g, a)) return;
     wchar_t in[ADDR_MAX] = L"";
@@ -470,7 +506,8 @@ static void act_run(const Game *g, Act a) {
         games_key(g, key, sizeof key);
         saved_key("played", key, k, sizeof k);
         db_set_int(k, (int64_t)plat_time_now());
-        games_play_start(key, g->dir, app_wake);
+        /* a program that the user added can be in a folder of many programs: then only the program itself counts */
+        games_play_start(key, g->dir, g->manual && g->exe && shared_folder(g->dir) ? g->exe : NULL, app_wake);
         { int i = games_find(U.list, g->store, g->id); if (i >= 0) { U.list->v[i].played = plat_time_now(); U.stale = true; } }
         break;
     case ACT_OPEN: open_folder(g->dir, false); break;

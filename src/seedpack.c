@@ -54,9 +54,37 @@ static void hex(Text *t, const uint8_t *p, size_t n) {
     add(t, "\"", 1);
 }
 
+/* Adds rel to the sorted names of the packet, with " (2)" and so on when the name is there: Plant refuses two files with one name. NULL:
+ * no memory. */
+static const wchar_t *unique_name(wchar_t **used, int *n, const wchar_t *rel) {
+    const wchar_t *leaf = path_leaf(rel), *dot = wcsrchr(leaf, L'.');
+    const int stem = (int)((dot && dot != leaf ? dot : rel + wcslen(rel)) - rel);
+    wchar_t name[2048];
+    if (swprintf(name, countof(name), L"%ls", rel) < 0) return NULL;
+    for (int k = 2;; k++) {
+        int lo = 0, hi = *n;
+        while (lo < hi) {
+            const int mid = (lo + hi) / 2;
+            if (plat_path_cmp(used[mid], name) < 0) lo = mid + 1; else hi = mid;
+        }
+        if (lo == *n || plat_path_cmp(used[lo], name)) {
+            wchar_t *c = w_dup(name);
+            if (!c) return NULL;
+            memmove(&used[lo + 1], &used[lo], (size_t)(*n - lo) * sizeof *used);
+            used[lo] = c;
+            ++*n;
+            return c;
+        }
+        if (swprintf(name, countof(name), L"%.*ls (%d)%ls", stem, rel, k, rel + stem) < 0) return NULL;
+    }
+}
+
 bool seedpack_write(SeedsDb *d, const wchar_t *file, const Seed *seeds, int n, const wchar_t *dir, int *written, int *skipped) {
     Text t = { 0 };
     *written = *skipped = 0;
+    wchar_t **used = malloc((size_t)(n > 0 ? n : 1) * sizeof *used);
+    int nused = 0;
+    if (!used) t.bad = true;
     put(&t, "{\"conqueror_seeds\":1,\"files\":[");
     for (int i = 0; i < n && !t.bad; i++) {
         const Seed *s = &seeds[i];
@@ -69,7 +97,8 @@ bool seedpack_write(SeedsDb *d, const wchar_t *file, const Seed *seeds, int n, c
             while (s->path[k] == PLAT_SEP) k++;
             if (s->path[k]) rel = s->path + k;
         }
-        char *name = u8_dup_w(rel);
+        rel = unique_name(used, &nused, rel);
+        char *name = rel ? u8_dup_w(rel) : NULL;
         uint32_t count = 0;
         uint8_t *blocks = seedsdb_blocks(d, (int64_t)s->id.seed, &count);
         if (!name || !blocks) t.bad = true;
@@ -96,6 +125,8 @@ bool seedpack_write(SeedsDb *d, const wchar_t *file, const Seed *seeds, int n, c
         free(blocks);
     }
     put(&t, "\n]}\n");
+    for (int i = 0; i < nused; i++) free(used[i]);
+    free(used);
     bool ok = !t.bad && *written;
     if (!ok) plat_set_last_error(t.bad ? PLAT_ERR_NOT_ENOUGH_MEMORY : PLAT_ERR_NOT_FOUND);
     if (ok) {

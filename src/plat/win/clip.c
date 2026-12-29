@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "../plat_clip.h"
+#include "../../util.h"
 
 _Static_assert(PLAT_CLIP_EFFECT_NONE == DROPEFFECT_NONE && PLAT_CLIP_EFFECT_COPY == DROPEFFECT_COPY &&
                PLAT_CLIP_EFFECT_MOVE == DROPEFFECT_MOVE && PLAT_CLIP_EFFECT_LINK == DROPEFFECT_LINK, "drop effects");
@@ -33,7 +34,8 @@ PlatClipData *plat_clip_shell_data(const PlatChar *const *paths, int n) {
     PIDLIST_ABSOLUTE *ids = calloc((size_t)n, sizeof *ids);
     if (!ids) return NULL;
     int k = 0;
-    while (k < n && paths[k] && paths[k][0] && SUCCEEDED(SHParseDisplayName(paths[k], NULL, &ids[k], 0, NULL))) k++;
+    /* The shell reads "name." as "name", another item. No shell data then: the clipboard gets the plain list. */
+    while (k < n && paths[k] && paths[k][0] && !path_dotted(paths[k]) && SUCCEEDED(SHParseDisplayName(paths[k], NULL, &ids[k], 0, NULL))) k++;
     IDataObject *obj = NULL;
     if (k == n) {
         IShellItemArray *arr = NULL;
@@ -360,6 +362,8 @@ uint32_t plat_clip_virtual_list(PlatClipData *data, PlatClipVirtual **out, int *
             list[i].has_size = (d->dwFlags & FD_FILESIZE) != 0;
             list[i].attrs = d->dwFileAttributes;
             list[i].size = (uint64_t)d->nFileSizeHigh << 32 | d->nFileSizeLow;
+            if (d->dwFlags & FD_WRITESTIME)
+                list[i].written = (uint64_t)d->ftLastWriteTime.dwHighDateTime << 32 | d->ftLastWriteTime.dwLowDateTime;
         }
         if (list) { *out = list; *count = n; }
     }

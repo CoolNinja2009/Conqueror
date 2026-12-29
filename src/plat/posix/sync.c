@@ -4,8 +4,10 @@
  * ready. An object that can be waited for has a file descriptor (PxWait), and the waits use poll. */
 #include "posix.h"
 
+#include <errno.h>
 #include <poll.h>
 #include <sched.h>
+#include <signal.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
 
@@ -285,6 +287,7 @@ uint32_t plat_thread_id(void) {
 #endif
 }
 uint32_t plat_process_id(void) { return (uint32_t)getpid(); }
+bool plat_process_alive(uint32_t pid) { return pid > 0 && pid <= 0x7FFFFFFFu && (!kill((pid_t)pid, 0) || errno == EPERM); }
 
 bool plat_thread_os_begin(PlatApartment a) { (void)a; return true; }
 void plat_thread_os_end(void) {}

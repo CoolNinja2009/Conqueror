@@ -18,6 +18,8 @@
 #define MAX_ITEMS 1000000u
 #define MAX_POOL (512u << 20)
 #define SPARE_BYTES (256ull << 20)     /* the space that a job leaves on the target */
+/* The attributes that a new top folder gets from its source at the end. They are in the bits 8 and up of JobRoot.made. */
+#define ROOT_ATTRS (PLAT_ATTR_READONLY | PLAT_ATTR_HIDDEN | PLAT_ATTR_SYSTEM)
 #define MB (1ull << 20)
 
 /* ---- the job file -------------------------------------------------------------------------------------------------- */
@@ -31,7 +33,7 @@ typedef struct JobHead {
     uint32_t dest, char_size;
     uint64_t dest_volume;
 } JobHead;
-typedef struct JobRoot { uint32_t path, first, count, made; } JobRoot;   /* made: the root is a new folder of this job */
+typedef struct JobRoot { uint32_t path, first, count, made; } JobRoot;   /* made: not 0 when the root is a new folder of this job */
 typedef struct JobTop {
     uint32_t from, to, volume_root, slow;
     uint64_t volume;
@@ -251,7 +253,7 @@ InstantPlan *instant_scan(const wchar_t *const *from, int n, const wchar_t *dest
                 put_item(p, top, rel, skip, st.attrs, dir ? 0 : st.size, st.written);
             } else {
                 if (!grow32((void **)&p->roots, p->h.roots + 1, &p->roots_cap, sizeof *p->roots)) { p->why = PLAT_ERR_NOT_ENOUGH_MEMORY; break; }
-                p->roots[p->h.roots++] = (JobRoot){ .path = t.to, .first = p->h.items, .made = 1 };
+                p->roots[p->h.roots++] = (JobRoot){ .path = t.to, .first = p->h.items, .made = 1 | (st.attrs & ROOT_ATTRS) << 8 };
             }
             if (dir && !p->why) {
                 wcscpy(buf, long_from);
@@ -456,6 +458,17 @@ int instant_jobs(const wchar_t *state_dir, uint64_t *ids, int cap) {
     return n;
 }
 
+bool instant_exists(const wchar_t *state_dir, uint64_t id) {
+    wchar_t *job = job_path_new(state_dir, id, L"job");
+    bool yes = true;
+    if (job && plat_attrs(job) == PLAT_ATTR_INVALID) {   /* another error does not tell that the file is gone */
+        PlatErr e = plat_last_error();
+        yes = e != PLAT_ERR_FILE_NOT_FOUND && e != PLAT_ERR_PATH_NOT_FOUND;
+    }
+    free(job);
+    return yes;
+}
+
 bool instant_items(const wchar_t *state_dir, uint64_t id, InstantItems *out) {
     memset(out, 0, sizeof *out);
     InstantPlan *p = job_load(state_dir, id);
@@ -564,11 +577,17 @@ static bool source_path(Job *j, uint32_t g, wchar_t *out, int cap) {
     const JobItem *it = &j->plan->items[g];
     const wchar_t *rest = txt(j, it->src) + it->skip;
     if (*rest == PLAT_SEP) rest++;
+    wchar_t *plain = malloc(PATH_CAP * sizeof *plain);
+    if (!plain) return false;
     plat_lock_shared(&j->lock);
     const wchar_t *from = j->from[it->top];
-    int n = *rest ? swprintf(out, (size_t)cap, L"%ls" PLAT_SEPW L"%ls", from, rest) : swprintf(out, (size_t)cap, L"%ls", from);
+    int n = *rest ? swprintf(plain, PATH_CAP, L"%ls" PLAT_SEPW L"%ls", from, rest) : swprintf(plain, PATH_CAP, L"%ls", from);
     plat_unlock_shared(&j->lock);
-    return n > 0 && n < cap;
+    /* a file deep below a short top can have a long path, which needs the long form (up to 8 characters more) */
+    bool ok = n > 0 && n < PATH_CAP - 8 && n + (n >= 240 ? 8 : 0) < cap;
+    if (ok) path_for_api(out, cap, plain);
+    free(plain);
+    return ok;
 }
 
 static bool is_away(const wchar_t *volume_root, uint64_t volume) {
@@ -1094,6 +1113,17 @@ static bool roots_open(Job *j, PlatInstantStart start) {
     return true;
 }
 
+/* A new top folder gets the Hidden, System and Read-only marks of its source (a folder with its own icon needs one). */
+static void root_attrs(Job *j, uint32_t i) {
+    uint32_t add = (j->plan->roots[i].made >> 8) & ROOT_ATTRS;
+    wchar_t *api = add ? malloc(PATH_CAP * sizeof *api) : NULL;
+    if (!api) return;
+    path_for_api(api, PATH_CAP, j->roots[i].path);
+    uint32_t now = plat_attrs(api);
+    if (now != PLAT_ATTR_INVALID) plat_set_attrs(api, (now & (ROOT_ATTRS | PLAT_ATTR_ARCHIVE)) | add);
+    free(api);
+}
+
 /* Makes ordinary files of all roots. stop: the items without their bytes go away. False: the job must start again. */
 static bool settle_all(Job *j, bool stop) {
     uint32_t cap = j->plan->h.items + 1, *left = malloc((size_t)cap * sizeof *left);
@@ -1104,7 +1134,11 @@ static bool settle_all(Job *j, bool stop) {
         for (int round = 0; !r->settled; round++) {
             if (plat_atomic_get(&j->quit) || (!stop && plat_atomic_get(&j->stop))) { free(left); return false; }
             int n = plat_instant_left(r->p, left, (int)cap);
-            if (n == 0 && plat_instant_settle(r->p) == PLAT_ERR_SUCCESS) { r->settled = true; break; }
+            if (n == 0 && plat_instant_settle(r->p) == PLAT_ERR_SUCCESS) {
+                r->settled = true;
+                if (!stop) root_attrs(j, i);
+                break;
+            }
             if (is_away(txt(j, j->plan->h.dest), j->plan->h.dest_volume)) { plat_atomic_set(&j->target_away, 1); free(left); return false; }
             if (n > (int)cap) n = (int)cap;
             for (int k = 0; stop && k < n; k++) {

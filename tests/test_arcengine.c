@@ -516,6 +516,26 @@ TEST(update) {
     T c = { 0 };
     CHECK(run(&r, &c).status == ARC_EXISTS);
 
+    /* an added file takes the place of a name with a different letter case */
+    ArcUpdateOp upper = { ARC_EDIT_ADD, L"tree\\NEW.txt", add, NULL };
+    r.edits = &upper;
+    r.edit_count = 1;
+    T up = { 0 };
+    CHECK(run(&r, &up).status == ARC_OK);
+    T ul = { 0 };
+    CHECK(list(L"u.zip", &ul).status == ARC_OK);
+#ifdef _WIN32
+    CHECK(ul.entries == 10);
+#else
+    CHECK(ul.entries == 11);   /* two different names */
+#endif
+
+    /* a delete that matches no item is not an update */
+    ArcUpdateOp none = { ARC_EDIT_DELETE, L"tree\\not there", NULL, NULL };
+    r.edits = &none;
+    T no = { 0 };
+    CHECK(run(&r, &no).status == ARC_REFUSED);
+
     /* the archive changed since it was read */
     r.edits = ops + 2;
     r.expect_size = 1;
@@ -837,6 +857,30 @@ int main(int argc, char **argv) {
         ArcRequest cr = req(ARC_OP_CONVERT, zcmt);
         cr.dest = conv; cr.kind = ARC_KIND_7Z; cr.level = 5; cr.solid = true; cr.rule = ARC_RULE_REPLACE;
         CHECK(run(&cr, &t).status == ARC_OK);
+        cr.rule = ARC_RULE_ASK;   /* the output is there now */
+        CHECK(run(&cr, &t).status == ARC_EXISTS);
+        cr.dest = zcmt; cr.rule = ARC_RULE_REPLACE;   /* the source is never the output */
+        CHECK(run(&cr, &t).status == ARC_REFUSED);
+
+        /* Convert with a new password: the output opens with the new one, not with that of the source */
+        T old_pw = { .password = L"old" }, new_pw = { .password = L"new" };
+        CHECK(create(L"cvpw.zip", ARC_KIND_ZIP, &old_pw, NULL).status == ARC_OK);
+        wchar_t cvpw[MAX_PATH * 2], cvout[MAX_PATH * 2];
+        fx_path(cvpw, L"cvpw.zip");
+        fx_path(cvout, L"cvpw.7z");
+        cr = req(ARC_OP_CONVERT, cvpw);
+        cr.dest = cvout; cr.kind = ARC_KIND_7Z; cr.password = true; cr.new_password = L"new";
+        CHECK(run(&cr, &old_pw).status == ARC_OK);
+        CHECK(extract(L"cvpw.7z", L"cvpw-old", ARC_RULE_ASK, &old_pw).status == ARC_WRONG_PASSWORD);
+        CHECK(extract(L"cvpw.7z", L"cvpw-new", ARC_RULE_ASK, &new_pw).status == ARC_OK);
+
+        /* a create with a mask counts what it leaves out */
+        wchar_t masked[MAX_PATH * 2];
+        fx_path(masked, L"masked.zip");
+        r = req(ARC_OP_CREATE, masked);
+        r.kind = ARC_KIND_ZIP; r.sources = &s; r.source_count = 1; r.exclude_mask = L"*.bin";
+        ArcResult mres = run(&r, &t);
+        CHECK(mres.status == ARC_OK && mres.skipped > 0);
 
         /* Mkdir in ZIP */
         ArcUpdateOp mk = { ARC_EDIT_MKDIR, L"empty-dir", NULL, NULL };
@@ -851,6 +895,9 @@ int main(int argc, char **argv) {
         fr.include_mask = L"*.txt";
         ArcResult fres = run(&fr, &t);
         CHECK(fres.status == ARC_OK && fres.done > 0);
+        fr.include_mask = NULL;   /* the folders are not made, and that is not a skip */
+        fres = run(&fr, &t);
+        CHECK(fres.status == ARC_OK && fres.skipped == 0);
 
         /* Benchmark */
         ArcRequest br = req(ARC_OP_BENCHMARK, NULL);

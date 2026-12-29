@@ -789,15 +789,19 @@ static bool make_again(Serve *s, SeedJob *j) {
     if (there) fail(j, FAULT_EXISTS, 0);
     else if (!some) fail(j, FAULT_NO_SOURCE, 0);                      /* the user deletes the last one now */
     else if (info_at(path, true, &i)) fail(j, FAULT_EXISTS, 0);
-    else if (!root_ready(s, path, &e)) fail(j, FAULT_SYSTEM, e);
     else {
-        seedsdb_set_state(s->db, j->seed, SEED_SHRINKING);
-        e = plat_seeds_make(s->sys, path, &r->id);
-        ok = e == PLAT_ERR_SUCCESS;
-        if (ok) seedsdb_set_file(s->db, j->seed, path, info_at(path, true, &i) ? &i : NULL);
-        else fail(j, FAULT_SYSTEM, e);
-        seedsdb_set_state(s->db, j->seed, ok ? SEED_ON : SEED_GONE);
-        changed(s);
+        wchar_t dir[SEEDS_PATH];
+        if (path_parent(path, dir, countof(dir))) plat_make_dirs(dir);      /* the delete can have removed the folder too */
+        if (!root_ready(s, path, &e)) fail(j, FAULT_SYSTEM, e);
+        else {
+            seedsdb_set_state(s->db, j->seed, SEED_SHRINKING);
+            e = plat_seeds_make(s->sys, path, &r->id);
+            ok = e == PLAT_ERR_SUCCESS;
+            if (ok) seedsdb_set_file(s->db, j->seed, path, info_at(path, true, &i) ? &i : NULL);
+            else fail(j, FAULT_SYSTEM, e);
+            seedsdb_set_state(s->db, j->seed, ok ? SEED_ON : SEED_GONE);
+            changed(s);
+        }
     }
     plat_unlock(&s->commit);
     free(there);

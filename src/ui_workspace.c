@@ -32,8 +32,21 @@ static char current[WS_NAME_MAX];
 static bool current_read;
 static WsLayout pending;          /* the layout that ui_workspace_frame applies */
 static bool have_pending;
+/* This window holds the open workspace: it restored the session, or it saved or opened a workspace. A folder window
+ * or a new window has other tabs, and must not write them to the workspace. */
+static bool owned;
+/* This window saves the session. The setting workspace.current goes with the saved session: from a folder window, it
+ * would put its name on the tabs of the main window, and the next quit would write those tabs to it. */
+static bool keeps_session;
+
+void ui_workspace_session(bool restored) {
+    keeps_session = true;
+    owned = restored;
+    if (!restored) db_unset("workspace.current");   /* the session that this window saves has other tabs */
+}
 
 const char *ui_workspace_current(void) {
+    if (!owned) return "";
     if (!current_read) {
         current_read = true;
         if (!db_get_text("workspace.current", current, sizeof current) || !ws_exists(current)) current[0] = 0;
@@ -44,6 +57,8 @@ const char *ui_workspace_current(void) {
 static void set_current(const char *name) {
     snprintf(current, sizeof current, "%s", name ? name : "");
     current_read = true;
+    owned = true;
+    if (!keeps_session) return;
     if (current[0]) db_set_text("workspace.current", current);
     else db_unset("workspace.current");
 }

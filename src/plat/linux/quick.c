@@ -251,8 +251,8 @@ bool plat_props_get(PlatProps *p, const char *name, char *out, int cap) {
     int i = name_of(name);
     if (cap > 0) out[0] = 0;
     if (i < 0) return false;
-    snprintf(out, (size_t)cap, "%s", p->value[i]);
-    return true;
+    const int n = snprintf(out, (size_t)cap, "%s", p->value[i]);
+    return n < cap && n < TEXT - 5;                 /* false too when the read cut the value: read_exif stops up to 5 bytes before the end */
 }
 bool plat_props_writable(PlatProps *p, const char *name) {
     int i = name_of(name);

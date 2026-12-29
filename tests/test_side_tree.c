@@ -78,6 +78,8 @@ TEST(empty_and_missing) {
     side_tree_toggle(p);
     CHECK(wait_ready(p, &k, &n) == SIDE_TREE_FAILED);
     CHECK(n == 0 && side_tree_has_kids(p, true) == 0);
+    side_tree_toggle(p);   /* a closed node without subfolders keeps its chevron */
+    CHECK(side_tree_has_kids(p, true) == -1);
 }
 
 int main(void) {

@@ -374,8 +374,10 @@ static bool start_rg(DocSearch *d) {
         ok = pat[0] && win_arg_append(cl, CMD, &n, d->rg_path);
     }
     const wchar_t *args[] = { L"--json", L"--no-config", L"--no-messages", L"--ignore-case", L"--text", L"--line-buffered",
-                              d->spec.regex ? L"--no-fixed-strings" : L"--fixed-strings", L"--regexp", pat, L"--regexp", L"\x01",
-                              L"--", L"-" };
+                              d->spec.regex ? L"--no-fixed-strings" : L"--fixed-strings",
+                              /* $ also matches before \r\n. rg then refuses a pattern that looks for \r itself. */
+                              d->spec.regex && !strstr(d->pattern, "\\r") ? L"--crlf" : L"--no-crlf",
+                              L"--regexp", pat, L"--regexp", L"\x01", L"--", L"-" };
     for (int i = 0; ok && i < countof(args); i++) ok = win_arg_append(cl, CMD, &n, args[i]);
     ok = ok && plat_pipe(&in, &d->rg_in, 1 << 20, true, false) && plat_pipe(&d->rg_out, &out, 1 << 16, false, true) &&
          (nul = plat_file_open(L"NUL", PLAT_OPEN_WRITE | PLAT_SHARE_READ | PLAT_SHARE_WRITE | PLAT_OPEN_INHERIT)) != NULL;

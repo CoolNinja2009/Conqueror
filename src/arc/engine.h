@@ -137,6 +137,7 @@ typedef struct ArcRequest {
     bool keep_broken;            /* extract: keep damaged files instead of deleting temp */
     bool keep_ctime, keep_atime; /* create: store creation / access times (7z tc/ta) */
     const wchar_t *comment;      /* set-comment / create: ZIP archive comment */
+    const wchar_t *new_password; /* convert: the password of the new archive (NULL: the one of the source) */
     const ArcSource *sources;
     int source_count;
     /* update */

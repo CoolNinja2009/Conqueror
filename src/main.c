@@ -539,6 +539,7 @@ static bool open_start(void) {
     int first = want_job[0] ? 3 : desk || want_disks ? 2 : 1;       /* the argument that is a path */
     bool plain = !want_disks && !(argv && argc > first);
     int restored = saving ? session_load() : 0;   /* a forced-look capture run neither restores nor saves tabs */
+    if (saving) ui_workspace_session(restored > 0);   /* the restored tabs are those of the open workspace */
     bool opened = false;
     if (argv && argc > first) {
         wchar_t cwd[ADDR_MAX], full[ADDR_MAX];
@@ -692,6 +693,7 @@ static void shortcuts(void) {
         return;
     }
     if (ctrl() && bare_key_pressed(BARE_KEY_W)) {
+        if (ui_download_shown()) { ui_download_close_tab(); return; }   /* not the folder tab behind it */
         if (app.split && app.pane == 1) app_split(false);   /* the second pane closes like a tab */
         else app_close_tab(app.active);
         return;
@@ -751,7 +753,7 @@ static void shortcuts(void) {
     if (alt() && bare_key_pressed(BARE_KEY_P)) { app.preview = !app.preview; if (app.preview) app.details = false; return; }
     if ((bare_key_pressed(BARE_KEY_F5) && !alt()) || (ctrl() && bare_key_pressed(BARE_KEY_R))) {
         if (in_tree) ui_cmd(UC_MAP_SCAN, t);
-        else tab_reload(t, true);
+        else ui_cmd(UC_REFRESH, t);
         return;
     }
     if (bare_key_pressed(BARE_KEY_ESCAPE) && app.menu) { app.menu = MENU_NONE; return; }

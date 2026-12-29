@@ -720,6 +720,47 @@ TEST(move_takes_the_permissions_of_the_new_folder) {
 }
 #endif
 
+#ifdef _WIN32
+static void dotted_file(const wchar_t *rel) {
+    wchar_t p[MAX_PATH * 2], api[32768];
+    fx_path(p, rel);
+    path_for_api(api, countof(api), p);
+    HANDLE h = CreateFileW(api, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+}
+
+/* "notes." is not "notes": a delete and a copy act on the item that was named. */
+TEST(names_that_end_in_a_dot_or_a_space) {
+    CHECK(path_dotted(L"C:\\a\\notes.") && path_dotted(L"C:\\a \\b") && path_dotted(L"\\\\server\\share\\x "));
+    CHECK(!path_dotted(L"C:\\a\\..\\.\\b.txt") && !path_dotted(L"a\\notes.") && !path_dotted(L"\\\\.\\pipe\\x."));
+    fx_dir(L"dots");
+    fx_dir(L"dots\\to");
+    fx_file(L"dots\\notes", "keep");
+    fx_file(L"dots\\n2", "keep");
+    dotted_file(L"dots\\notes.");
+    dotted_file(L"dots\\n2 ");
+    wchar_t a[MAX_PATH * 2], b[MAX_PATH * 2], to[MAX_PATH * 2];
+    fx_path(a, L"dots\\notes.");
+    fx_path(b, L"dots\\n2 ");
+    fx_path(to, L"dots\\to");
+    const wchar_t *one[] = { a }, *two[] = { b }, *dirs[] = { to };
+    OpsResult r = wait_job(ops_transfer(two, dirs, NULL, 1, false, OPS_KEEP_BOTH, NULL, NULL));
+    CHECK(r.done == 1 && there(L"dots\\to\\n2 ") && there(L"dots\\n2 "));
+    r = wait_job(ops_transfer(one, dirs, NULL, 1, true, OPS_KEEP_BOTH, NULL, NULL));
+    CHECK(r.done == 1 && there(L"dots\\to\\notes.") && !there(L"dots\\notes.") && there(L"dots\\notes"));
+    fx_file(L"dots\\to\\notes", "keep");
+    fx_path(a, L"dots\\to\\notes.");
+    r = wait_job(ops_delete(one, 1, false, NULL, NULL));
+    CHECK(r.done == 1 && !there(L"dots\\to\\notes.") && there(L"dots\\to\\notes"));
+    r = wait_job(ops_delete(two, 1, false, NULL, NULL));
+    CHECK(r.done == 1 && !there(L"dots\\n2 ") && there(L"dots\\n2"));
+    fx_path(a, L"dots\\to\\n2 ");
+    r = wait_job(ops_delete(one, 1, false, NULL, NULL));
+    CHECK(r.done == 1);
+}
+#endif
+
 int main(void) {
     fx_begin(L"ops");
     RUN(names);
@@ -739,6 +780,9 @@ int main(void) {
     RUN(recycle_record_is_that_of_windows);
     RUN(recycle_many_items);
     RUN(move_takes_the_permissions_of_the_new_folder);
+#endif
+#ifdef _WIN32
+    RUN(names_that_end_in_a_dot_or_a_space);
 #endif
     RUN(permanent_delete_has_no_path);
     RUN(kill_tree);

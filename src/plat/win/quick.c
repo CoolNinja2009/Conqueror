@@ -370,22 +370,20 @@ bool plat_props_get(PlatProps *p, const char *name, char *out, int cap) {
     if (!p || !out || cap < 1 || !key_of(name, &k, NULL)) return false;
     PROPVARIANT v;
     PropVariantInit(&v);
-    if (FAILED(IPropertyStore_GetValue(p->store, &k, &v))) return true;
+    if (FAILED(IPropertyStore_GetValue(p->store, &k, &v))) return false;
+    bool all = true;
     if (v.vt == VT_FILETIME) {
-        FILETIME local;
-        SYSTEMTIME s;
-        if (FileTimeToLocalFileTime(&v.filetime, &local) && FileTimeToSystemTime(&local, &s))
+        SYSTEMTIME utc, s;      /* the rules of daylight saving of the date itself, as parse_local_time has them */
+        if (FileTimeToSystemTime(&v.filetime, &utc) && SystemTimeToTzSpecificLocalTime(NULL, &utc, &s))
             snprintf(out, (size_t)cap, "%04u-%02u-%02u %02u:%02u:%02u", s.wYear, s.wMonth, s.wDay, s.wHour, s.wMinute,
                      s.wSecond);
     } else if (v.vt != VT_EMPTY) {
         PWSTR s = NULL;
-        if (SUCCEEDED(PropVariantToStringAlloc(&v, &s))) {
-            to_utf8(s, out, cap);
-            CoTaskMemFree(s);
-        }
+        all = SUCCEEDED(PropVariantToStringAlloc(&v, &s)) && to_utf8(s, out, cap);
+        CoTaskMemFree(s);
     }
     PropVariantClear(&v);
-    return true;
+    return all;
 }
 
 bool plat_props_writable(PlatProps *p, const char *name) {
@@ -562,8 +560,15 @@ bool plat_image_write(const PlatChar *src, const PlatChar *dst, PlatImageFormat 
     IWICBitmapEncoder *enc = NULL;
     IWICBitmapFrameEncode *out = NULL;
     IPropertyBag2 *bag = NULL;
+    IWICFormatConverter *clear = NULL;
+    IWICBitmap *flat = NULL;
+    BYTE *px = NULL;
     if (!fr) goto done;
     IWICBitmapSource *at = (IWICBitmapSource *)fr;
+    /* JPEG and BMP keep no transparency: such pixels go on white, not on the colour that is stored below them. A JPEG has none. */
+    GUID from = GUID_NULL;
+    IWICBitmapDecoder_GetContainerFormat(dec, &from);
+    const bool on_white = (format == PLAT_IMG_JPEG || format == PLAT_IMG_BMP) && !IsEqualGUID(&from, &GUID_ContainerFormatJpeg);
     WICBitmapTransformOptions t = transform_of(orientation(fr));
     if (t != WICBitmapTransformRotate0) {
         /* turn a copy in memory: a turn of the decoder itself reads the file again for each strip */
@@ -573,6 +578,13 @@ bool plat_image_write(const PlatChar *src, const PlatChar *dst, PlatImageFormat 
             goto done;
         at = (IWICBitmapSource *)turn;
     }
+    if (on_white) {        /* before the scale, so the hidden colours do not go into the pixels next to them */
+        if (FAILED(IWICImagingFactory_CreateFormatConverter(f, &clear)) ||
+            FAILED(IWICFormatConverter_Initialize(clear, at, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, NULL, 0,
+                                                  WICBitmapPaletteTypeCustom)))
+            goto done;
+        at = (IWICBitmapSource *)clear;
+    }
     UINT sw = 0, sh = 0;
     IWICBitmapSource_GetSize(at, &sw, &sh);
     if ((int)sw != w || (int)sh != h) {
@@ -580,6 +592,23 @@ bool plat_image_write(const PlatChar *src, const PlatChar *dst, PlatImageFormat 
             FAILED(IWICBitmapScaler_Initialize(scale, at, (UINT)w, (UINT)h, WICBitmapInterpolationModeFant)))
             goto done;
         at = (IWICBitmapSource *)scale;
+    }
+    if (on_white) {
+        const unsigned long long bytes = (unsigned long long)w * (unsigned)h * 4;
+        if (bytes > 0x7FFFFFFFu || !(px = malloc((size_t)bytes)) ||
+            FAILED(IWICBitmapSource_CopyPixels(at, NULL, (UINT)w * 4, (UINT)bytes, px)))
+            goto done;
+        for (size_t i = 0, n = (size_t)w * (size_t)h; i < n; i++) {   /* in place: the 3 bytes never pass the 4 */
+            const int white = 255 - px[i * 4 + 3];
+            for (int c = 0; c < 3; c++) {
+                const int v = px[i * 4 + c] + white;
+                px[i * 3 + c] = (BYTE)(v > 255 ? 255 : v);
+            }
+        }
+        if (FAILED(IWICImagingFactory_CreateBitmapFromMemory(f, (UINT)w, (UINT)h, &GUID_WICPixelFormat24bppBGR, (UINT)w * 3,
+                                                             (UINT)w * 3 * (UINT)h, px, &flat)))
+            goto done;
+        at = (IWICBitmapSource *)flat;
     }
     if (FAILED(IWICImagingFactory_CreateFormatConverter(f, &conv))) goto done;
     if (format == PLAT_IMG_GIF) {
@@ -629,7 +658,10 @@ done:
     if (stream) IWICStream_Release(stream);
     if (pal) IWICPalette_Release(pal);
     if (conv) IWICFormatConverter_Release(conv);
+    if (flat) IWICBitmap_Release(flat);
+    free(px);
     if (scale) IWICBitmapScaler_Release(scale);
+    if (clear) IWICFormatConverter_Release(clear);
     if (turn) IWICBitmapFlipRotator_Release(turn);
     if (turned) IWICBitmap_Release(turned);
     if (fr) IWICBitmapFrameDecode_Release(fr);

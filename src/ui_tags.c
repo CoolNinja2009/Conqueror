@@ -44,7 +44,7 @@ static bool key_of(Tab *t, const FsEntry *e, TagKey *k) {
     if (!k->path[0]) return false;
     /* a folder listing's IDs are file IDs on its volume; a search result's are name hashes */
     uint32_t vol = !e->dir && t->list && t->shown == t->list ? fs_volume(t->list) : 0;
-    k->has_id = vol && e->id;
+    k->has_id = vol && e->id && fs_ids_stable(t->list);   /* else the path alone finds the row */
     k->volume = vol;
     k->file_id = k->has_id ? e->id : 0;
     return true;

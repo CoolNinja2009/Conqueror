@@ -70,6 +70,8 @@ bool git_tick(void);
 const GitStatus *git_folder(const wchar_t *folder, char *rel, int cap);
 /* The root of the repository of folder, without a result ("" and false when none). UI thread. Cached. */
 bool git_root_of(const wchar_t *folder, wchar_t *root, int cap);
+/* The next git_root_of of each folder looks at the disk again, also on a network drive (the user refreshes). */
+void git_look_again(void);
 /* Runs the status of the repository of folder again now. */
 void git_refresh(const wchar_t *folder);
 /* Goes up by one each time a result changes. */

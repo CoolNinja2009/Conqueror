@@ -101,6 +101,17 @@ TEST(wildcards_and_paths) {
     CHECK(!mf("photos\\img", L"trip\\img_1.png"));
     CHECK(mf("trip\\*\\*.png", L"trip\\photos\\a.png"));
     CHECK(!mf("\"img*\"", L"img_1.png"));                             /* quoted: '*' is literal, not a wildcard */
+#ifdef _WIN32
+    CHECK(mf("*.*", L"README"));                                      /* all names, as in Windows */
+    CHECK(mf("src\\*.*", L"src\\Makefile"));
+#endif
+}
+
+TEST(size_units_follow_the_list) {
+    fmt_size_units(false);
+    CHECK(m("size:>1gb", L"x.bin", 0, 1050000000, now_ft(), NULL));
+    CHECK(m("size:1kb", L"x.bin", 0, 1000, now_ft(), NULL));
+    fmt_size_units(true);
 }
 
 TEST(filters) {
@@ -184,6 +195,7 @@ TEST(regular_expressions) {
     CHECK(mf("regex:\\.png$|\\.jpg$", L"x.JPG"));
     CHECK(mf("re:\\s\\w", L"a b"));
     CHECK(!mf("re:\\S\\S\\S", L"a b"));
+    CHECK(mf("regex:^\xD0\xA4", L"\x0424\x043E\x0442\x043E.jpg"));     /* a capital letter outside A-Z */
 }
 
 TEST(syntax_errors_are_reported) {
@@ -445,6 +457,14 @@ TEST(content_regex_and_its_errors) {
     s = wait_done(l);
     CHECK(s.count == 1 && find(l, &s, "flag.txt", "") >= 0);
     fs_release(l);
+    l = grep("lines;$", true, false);   /* $ before \r\n */
+    s = wait_done(l);
+    CHECK(s.count == 1 && find(l, &s, "crlf.txt", "") >= 0);
+    fs_release(l);
+    l = grep("lines;\\r", true, false);   /* a search for \r itself */
+    s = wait_done(l);
+    CHECK(s.count == 1 && find(l, &s, "crlf.txt", "") >= 0);
+    fs_release(l);
 }
 
 TEST(content_cancels_promptly) {
@@ -457,6 +477,8 @@ TEST(content_cancels_promptly) {
 
 int main(void) {
     SetConsoleOutputCP(CP_UTF8);
+    fmt_size_units(true);   /* the size cases below use 1,024 */
+    RUN(size_units_follow_the_list);
     RUN(words_phrases_and_exclusions);
     RUN(query_edge_cases);
     RUN(wildcards_and_paths);
@@ -502,6 +524,7 @@ int main(void) {
     fx_file(L"x\\[x] #1 !.txt", "a budget line\n");
     fx_file(L"none.txt", "nothing to see\n");
     fx_file(L"flag.txt", "use -v for more\n");
+    fx_bytes(L"crlf.txt", "windows lines;\r\n", 16);
     fx_file(FX_DOT L"secret.txt", "budget hidden\n");
     {
         wchar_t p[MAX_PATH * 2];

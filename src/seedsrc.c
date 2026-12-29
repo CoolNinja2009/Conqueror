@@ -158,7 +158,7 @@ int seedzip_count(const SeedZip *z) { return (int)mz_zip_reader_get_num_files((m
 bool seedzip_item(SeedZip *z, int i, SeedZipItem *out) {
     mz_zip_archive_file_stat st;
     if (!mz_zip_reader_file_stat(&z->z, (mz_uint)i, &st) || st.m_is_directory || !zip_name(st.m_filename, z->name, countof(z->name))) return false;
-    *out = (SeedZipItem){ z->name, st.m_uncomp_size, (uint32_t)st.m_crc32, !st.m_is_encrypted && st.m_is_supported };
+    *out = (SeedZipItem){ z->name, st.m_uncomp_size, (uint32_t)st.m_crc32, !st.m_is_encrypted && st.m_is_supported, st.m_is_encrypted != 0 };
     return true;
 }
 void seedzip_close(SeedZip *z) { if (z) { mz_zip_reader_end(&z->z); plat_file_close(z->f); free(z); } }

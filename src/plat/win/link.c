@@ -18,8 +18,9 @@ uint32_t plat_link_create(const PlatChar *lnk, const PlatChar *target) {
         wcsncpy(dir, target, ARRAYSIZE(dir) - 1);
         dir[ARRAYSIZE(dir) - 1] = 0;
         wchar_t *slash = wcsrchr(dir, L'\\');
-        if (slash && slash > dir && slash[-1] != L':') {
-            *slash = 0;
+        if (slash && slash > dir && !(slash[-1] == L':' && !slash[1])) {   /* a drive root itself has none */
+            if (slash[-1] == L':') slash[1] = 0;   /* "E:\": the backslash stays */
+            else *slash = 0;
             link->lpVtbl->SetWorkingDirectory(link, dir);
         }
     }

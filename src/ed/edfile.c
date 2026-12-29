@@ -637,6 +637,28 @@ static bool known_identity(const PlatFileInfo *f) {
     return false;
 }
 
+/* The units that a character adds to a name: UTF-16 units on Windows, UTF-8 bytes on Linux. A name has at most 255. */
+static int name_units(wchar_t c) {
+#ifdef _WIN32
+    (void)c;
+    return 1;
+#else
+    return c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+#endif
+}
+
+/* "<final><suffix>". A long file name is cut, so that the name of the temporary file is not too long. tmp has
+ * PLAT_LONG_PATH_MAX + 64 characters. */
+static void temp_name(wchar_t *tmp, const wchar_t *final, const wchar_t *suffix) {
+    const wchar_t *leaf = wcsrchr(final, PLAT_SEP);
+    leaf = leaf ? leaf + 1 : final;
+    int units = (int)wcslen(suffix), keep = 0;   /* the suffix is ASCII */
+    while (leaf[keep] && units + name_units(leaf[keep]) <= 255) units += name_units(leaf[keep++]);
+    if (leaf[keep] && keep && leaf[keep - 1] >= 0xD800 && leaf[keep - 1] < 0xDC00) keep--;   /* not half a pair */
+    _snwprintf(tmp, PLAT_LONG_PATH_MAX + 64, L"%.*ls%ls", (int)(leaf - final) + keep, final, suffix);
+    tmp[PLAT_LONG_PATH_MAX + 63] = 0;
+}
+
 /* Writes bytes to the temporary file in parts, as the fault point allows. */
 static bool write_parts(PlatFile *f, const uint8_t *bytes, size_t n, const Fault *fault, PlatErr *err) {
     size_t done = 0;
@@ -713,9 +735,10 @@ static EdSave save_with(const PlatChar *path, EdFileInfo *info, const uint8_t *b
     static PlatAtomic counter;
     PlatFile *f = NULL;
     for (int tries = 0; tries < 50 && !f; tries++) {
-        _snwprintf(tmp, PLAT_LONG_PATH_MAX + 64, L"%ls.~conq-%lu-%ld.tmp", final, (unsigned long)plat_process_id(),
-                   plat_atomic_inc(&counter));
-        tmp[PLAT_LONG_PATH_MAX + 63] = 0;
+        wchar_t suffix[64];
+        _snwprintf(suffix, 64, L".~conq-%lu-%ld.tmp", (unsigned long)plat_process_id(), plat_atomic_inc(&counter));
+        suffix[63] = 0;
+        temp_name(tmp, final, suffix);
         f = plat_file_open(tmp, PLAT_OPEN_WRITE | PLAT_CREATE_NEW);
         if (!f) {
             PlatErr e = plat_last_error();

@@ -62,12 +62,12 @@ bool tags_identify(const wchar_t *path, TagKey *k) {
     PlatFile *h = plat_file_open(api, PLAT_OPEN_ATTRS | PLAT_SHARE_ALL | PLAT_OPEN_DIR);
     if (!h) return false;
     PlatFileIndex fi;
-    bool ok = plat_file_index(h, &fi);
+    bool ok = plat_file_index(h, &fi), stable = ok && plat_file_ids_stable(h);
     plat_file_close(h);
     if (!ok) return false;
     k->volume = fi.volume;
     k->file_id = fi.index;
-    k->has_id = k->file_id != 0;
+    k->has_id = stable && k->file_id != 0;   /* else the path alone finds the row */
     return true;
 }
 

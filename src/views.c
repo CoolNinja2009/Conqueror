@@ -322,10 +322,10 @@ void views_set_group(Tab *t, GroupBy g) {
  * what it shows. */
 static void refresh_tabs(void) {
     applying = true;
-    for (int i = 0; i < app.tab_count; i++) {
-        Tab *t = app.tabs[i];
+    for (int i = 0; i <= app.tab_count; i++) {
+        Tab *t = i == app.tab_count ? app.pane2 : app.tabs[i];
         wchar_t key[ADDR_MAX];
-        if (t->kind != LOC_DIR || !make_key(t->path, key, ADDR_MAX)) continue;
+        if (!t || t->kind != LOC_DIR || !make_key(t->path, key, ADDR_MAX)) continue;
         int from;
         const SavedView *v = resolve(key, &from);
         t->view_from = from;

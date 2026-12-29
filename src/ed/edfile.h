@@ -20,8 +20,8 @@
  *  3. Stop when the target has the read-only attribute or more than one hard link.
  *  4. Stop with ED_SAVE_CHANGED when the identity (volume and file id), the size or the written time is not the same
  *     as in EdFileInfo.disk. Stop with ED_SAVE_GONE when the file is no longer on the disk. force continues.
- *  5. Write a new file "<name>.~conq-<pid>-<n>.tmp" in the same folder (PLAT_CREATE_NEW). Flush it, close it and
- *     check its size.
+ *  5. Write a new file "<name>.~conq-<pid>-<n>.tmp" in the same folder (PLAT_CREATE_NEW), with a long <name> cut
+ *     to the limit of the file system. Flush it, close it and check its size.
  *  6. Replace the target with plat_replace_file. The target keeps its ACL, attributes, creation time and streams.
  *  7. On a failure, delete the temporary file. The original file does not change. There is never a write into
  *     the original file. When a failed replace removed the original file, give the temporary file the original

@@ -12,6 +12,7 @@
 #include <sys/file.h>
 #include <sys/statvfs.h>
 #ifdef __linux__
+#include <sys/vfs.h>
 #include <sys/xattr.h>
 #endif
 
@@ -415,6 +416,16 @@ bool plat_file_index(PlatFile *f, PlatFileIndex *out) {
     out->written = i.written;
     return true;
 }
+bool plat_file_ids_stable(PlatFile *f) {
+    struct statvfs v;
+    if (!f) return false;
+#ifdef __linux__
+    struct statfs s;
+    /* vfat (MSDOS_SUPER_MAGIC) and exfat */
+    if (!fstatfs(f->fd, &s)) return (uint32_t)s.f_type != 0x4d44u && (uint32_t)s.f_type != 0x2011BAB0u;
+#endif
+    return !fstatvfs(f->fd, &v);
+}
 bool plat_fileop_index(PlatFile *f, uint64_t *volume, uint64_t *index, uint32_t *attrs) {
     PlatFileIndex i;
     if (!plat_file_index(f, &i)) return false;
@@ -679,7 +690,7 @@ void plat_dir_close(PlatDir *d) {
 }
 
 /* One record in the buffer of plat_dir_read_ids: this head, then the name. next is 0 for the last one. */
-typedef struct IdHead { uint32_t next, attrs; uint64_t size, written, id; int32_t len; } IdHead;
+typedef struct IdHead { uint32_t next, attrs; uint64_t size, written, id; int32_t len; uint32_t tag; } IdHead;
 
 bool plat_dir_read_ids(PlatFile *f, void *buf, uint32_t size, bool restart) {
     if (!f) return px_fail(PLAT_ERR_INVALID_HANDLE);
@@ -705,7 +716,7 @@ bool plat_dir_read_ids(PlatFile *f, void *buf, uint32_t size, bool restart) {
         if (!entry_stat(d, e->d_name, &s)) continue;
         IdHead *h = (IdHead *)(void *)at;
         int n = plat_utf8_to_utf16(e->d_name, -1, (wchar_t *)(void *)(at + sizeof *h), NAME_MAX + 1);
-        *h = (IdHead){ 0, s.attrs, s.size, s.written, px_index(&s), n };
+        *h = (IdHead){ 0, s.attrs, s.size, s.written, px_index(&s), n, s.tag };
         if (last) last->next = (uint32_t)(at - (char *)last);
         last = h;
         at += (sizeof *h + (size_t)n * sizeof(wchar_t) + 7) & ~(size_t)7;
@@ -716,7 +727,7 @@ bool plat_dir_read_ids(PlatFile *f, void *buf, uint32_t size, bool restart) {
 bool plat_dir_next_id(const void *buf, size_t *pos, PlatDirIdEntry *out) {
     if (*pos == SIZE_MAX) return false;
     const IdHead *h = (const IdHead *)(const void *)((const char *)buf + *pos);
-    *out = (PlatDirIdEntry){ (const wchar_t *)(const void *)(h + 1), h->len, h->attrs, h->size, h->written, h->id };
+    *out = (PlatDirIdEntry){ (const wchar_t *)(const void *)(h + 1), h->len, h->attrs, h->size, h->written, h->id, h->tag };
     *pos = h->next ? *pos + h->next : SIZE_MAX;
     return true;
 }

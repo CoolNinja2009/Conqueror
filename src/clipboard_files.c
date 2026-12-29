@@ -20,6 +20,12 @@ typedef struct StagedItem {
     OpsId file_id, folder_id;
 } StagedItem;
 
+/* A folder that the source gave, below the folder "tree" of the stage. */
+typedef struct StagedDir {
+    wchar_t *path;
+    OpsId id;
+} StagedDir;
+
 struct ClipboardFiles {
     PlatThread *worker;
     PlatClipHandoff *source;
@@ -27,8 +33,10 @@ struct ClipboardFiles {
     wchar_t root[STAGE_PATH];
     OpsId root_id;
     StagedItem *items;
-    const wchar_t **paths;
-    int count;
+    StagedDir *dirs;            /* in the order that made them: a folder comes before the folders in it */
+    int dir_count, dir_cap;
+    const wchar_t **paths;      /* what to paste: the loose files and the top folders */
+    int count, path_count;
     uint32_t error;
     PlatAtomic cancelled;
 };
@@ -57,26 +65,45 @@ static void clean_stage(ClipboardFiles *job) {
         free(item->file);
         free(item->folder);
     }
+    for (int i = job->dir_count - 1; i >= 0; i--) {   /* the deepest first */
+        ops_remove_new_folder(job->dirs[i].path, job->dirs[i].id);
+        free(job->dirs[i].path);
+    }
+    free(job->dirs);
     if (job->root[0]) ops_remove_new_folder(job->root, job->root_id);
     free(job->items);
     free(job->paths);
 }
 
-static uint32_t stage_item(ClipboardFiles *job, PlatClipData *source, const PlatClipVirtual *desc, int i) {
-    if (!wmemchr(desc->name, 0, countof(desc->name)) || ops_check_name(desc->name) != OPS_NAME_OK ||
-        (desc->has_attrs && (desc->attrs & (PLAT_ATTR_DIRECTORY | PLAT_ATTR_REPARSE_POINT))))
-        return PLAT_ERR_INVALID_NAME;
+/* The folder parent\name of the stage, made at its first use. *made: this call made it. */
+static uint32_t stage_dir(ClipboardFiles *job, const wchar_t *parent, const wchar_t *name, wchar_t *path, int cap, bool *made) {
+    *made = false;
+    if (!path_join(path, cap, parent, name)) return PLAT_ERR_FILENAME_EXCED_RANGE;
+    for (int i = job->dir_count - 1; i >= 0; i--)
+        if (!plat_path_cmp(job->dirs[i].path, path)) return 0;
+    if (job->dir_count == job->dir_cap) {
+        int c = job->dir_cap ? job->dir_cap * 2 : 16;
+        StagedDir *d = realloc(job->dirs, (size_t)c * sizeof *d);
+        if (!d) return PLAT_ERR_NOT_ENOUGH_MEMORY;
+        job->dirs = d;
+        job->dir_cap = c;
+    }
+    StagedDir *d = &job->dirs[job->dir_count];
+    *d = (StagedDir){ .path = w_dup(path) };
+    if (!d->path) return PLAT_ERR_NOT_ENOUGH_MEMORY;
+    uint32_t error = ops_new_folder(parent, name);
+    if (!error && !ops_identity(path, &d->id)) error = PLAT_ERR_ACCESS_DENIED;
+    if (error) { free(d->path); return error; }
+    job->dir_count++;
+    *made = true;
+    return 0;
+}
+
+static uint32_t stage_file(ClipboardFiles *job, PlatClipData *source, const PlatClipVirtual *desc, int i, const wchar_t *path) {
     StagedItem *item = &job->items[i];
-    wchar_t leaf[24], folder[STAGE_PATH], path[STAGE_PATH], api[STAGE_PATH + 16];
-    swprintf(leaf, countof(leaf), L"%d", i);
-    if (!path_join(folder, countof(folder), job->root, leaf) || !path_join(path, countof(path), folder, desc->name))
-        return PLAT_ERR_FILENAME_EXCED_RANGE;
-    item->folder = w_dup(folder);
     item->file = w_dup(path);
-    if (!item->folder || !item->file) return PLAT_ERR_NOT_ENOUGH_MEMORY;
-    uint32_t error = ops_new_folder(job->root, leaf);
-    if (error) return error;
-    if (!ops_identity(folder, &item->folder_id)) return PLAT_ERR_ACCESS_DENIED;
+    if (!item->file) return PLAT_ERR_NOT_ENOUGH_MEMORY;
+    wchar_t api[STAGE_PATH + 16];
     path_for_api(api, countof(api), path);
     PlatFile *output = plat_file_open(api, PLAT_OPEN_WRITE | PLAT_OPEN_ATTRS | PLAT_OPEN_DELETE | PLAT_SHARE_READ |
                                            PLAT_CREATE_NEW);
@@ -88,11 +115,57 @@ static uint32_t stage_item(ClipboardFiles *job, PlatClipData *source, const Plat
         return failure;
     }
     uint64_t written = 0;
-    error = plat_clip_virtual_save(source, i, output, desc->has_size, desc->size, &job->cancelled, &written);
+    uint32_t error = plat_clip_virtual_save(source, i, output, desc->has_size, desc->size, &job->cancelled, &written);
     if (!error && desc->has_size && written != desc->size) error = PLAT_ERR_INVALID_DATA;
     if (!error && !plat_file_flush(output)) error = plat_last_error();
+    /* the date of the source stays. The file is complete without it, so a failure does not matter */
+    if (!error && desc->written) plat_file_set_times(output, 0, 0, desc->written);
     plat_file_close(output);
-    if (!error) job->paths[i] = item->file;
+    return error;
+}
+
+/* An entry of a folder: its name is a path below the top folder, as "Folder\sub\a.txt". Each part must be a good name, so that
+ * nothing goes out of the stage. */
+static uint32_t stage_tree(ClipboardFiles *job, PlatClipData *source, const PlatClipVirtual *desc, int i, bool is_dir) {
+    wchar_t name[PLAT_PATH_MAX], parent[STAGE_PATH], path[STAGE_PATH];
+    bool made;
+    wcscpy(name, desc->name);
+    uint32_t error = stage_dir(job, job->root, L"tree", parent, countof(parent), &made);
+    for (wchar_t *part = name, *next; !error && part; part = next) {
+        wchar_t *end = part + wcscspn(part, L"\\/");
+        next = *end && (end[1] || !is_dir) ? end + 1 : NULL;    /* a folder can have a separator at the end */
+        *end = 0;
+        if (ops_check_name(part) != OPS_NAME_OK) return PLAT_ERR_INVALID_NAME;
+        if (!next && !is_dir) {
+            if (!path_join(path, countof(path), parent, part)) return PLAT_ERR_FILENAME_EXCED_RANGE;
+            return stage_file(job, source, desc, i, path);
+        }
+        error = stage_dir(job, parent, part, path, countof(path), &made);
+        if (!error && made && part == name) job->paths[job->path_count++] = job->dirs[job->dir_count - 1].path;
+        if (!error) wcscpy(parent, path);
+    }
+    return error;
+}
+
+static uint32_t stage_item(ClipboardFiles *job, PlatClipData *source, const PlatClipVirtual *desc, int i) {
+    if (!wmemchr(desc->name, 0, countof(desc->name)) || (desc->has_attrs && (desc->attrs & PLAT_ATTR_REPARSE_POINT)))
+        return PLAT_ERR_INVALID_NAME;
+    bool is_dir = desc->has_attrs && (desc->attrs & PLAT_ATTR_DIRECTORY);
+    if (is_dir || wcspbrk(desc->name, L"\\/")) return stage_tree(job, source, desc, i, is_dir);
+    /* a loose file has a folder of its own, so that two files with one name do not meet */
+    if (ops_check_name(desc->name) != OPS_NAME_OK) return PLAT_ERR_INVALID_NAME;
+    StagedItem *item = &job->items[i];
+    wchar_t leaf[24], folder[STAGE_PATH], path[STAGE_PATH];
+    swprintf(leaf, countof(leaf), L"%d", i);
+    if (!path_join(folder, countof(folder), job->root, leaf) || !path_join(path, countof(path), folder, desc->name))
+        return PLAT_ERR_FILENAME_EXCED_RANGE;
+    item->folder = w_dup(folder);
+    if (!item->folder) return PLAT_ERR_NOT_ENOUGH_MEMORY;
+    uint32_t error = ops_new_folder(job->root, leaf);
+    if (error) return error;
+    if (!ops_identity(folder, &item->folder_id)) return PLAT_ERR_ACCESS_DENIED;
+    error = stage_file(job, source, desc, i, path);
+    if (!error) job->paths[job->path_count++] = item->file;
     return error;
 }
 
@@ -168,7 +241,7 @@ void clipboard_stage_cancel(ClipboardFiles *job) {
 
 const wchar_t *const *clipboard_stage_paths(ClipboardFiles *job, int *count) {
     uint32_t error;
-    *count = clipboard_stage_done(job, &error) && !error ? job->count : 0;
+    *count = clipboard_stage_done(job, &error) && !error ? job->path_count : 0;
     return *count ? job->paths : NULL;
 }
 

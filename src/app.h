@@ -198,6 +198,8 @@ bool app_fast_start(void);          /* a process waits for the next start (plat_
 void app_fast_start_set(bool on);
 int  session_load(void);            /* restores open tabs if app.restore_session, and the closed list; returns tabs opened */
 void session_save(bool now);        /* every frame: writes when tabs changed (at most every 2 s, or now) */
+void session_clear_closed(void);    /* removes the saved closed list, also when this window did not load the session */
+int  session_saved_closed(void);    /* the saved closed tabs that this window did not load (0 when it loaded them) */
 
 /* Saved settings (main.c)
 : read once at start, written when they change. */
@@ -300,6 +302,7 @@ typedef struct Tab {
     FsWatch *watch;
     bool asleep;                    /* restored and not on the screen since: it did not read its folder (tab_wake) */
     uint64_t changed_at;            /* a change was reported (debounce) */
+    uint64_t changed_first;         /* the first change that no refresh has read yet: the longest wait starts here */
     uint64_t opened_at;
 
     char filter[256];               /* the search box: filters at once, then searches the subfolders */
@@ -876,6 +879,8 @@ bool ui_palette_open(void);
 void ui_palette(void);
 void ui_summary(Tab *t, char *out, int cap);   /* "14 items  ·  2 selected" */
 float ui_files_row_step(const Tab *t);         /* the height of one row in Details and List; 0 for tiles */
+bool ui_files_focus_shown(void);               /* the focus ring shows: with no selection, commands act on that item */
+bool tab_link_folder(const wchar_t *path, wchar_t *out, int cap);   /* a .lnk to a folder gives that folder (tabs.c) */
 
 /* Archives (ui_arc.c; a folder in an archive is listed by arcview.c). */
 enum { UI_ARC_CHANGE = 1, UI_ARC_SELECT, UI_ARC_RENAME, UI_ARC_DELETE };
@@ -922,13 +927,14 @@ const char *ui_arc_why_not(const Tab *t, int action);   /* UI_ARC_*: why it is d
 void ui_arc_tip(BareId id, BareState s, const char *text);
 /* Dragging entries out of an archive tab. begin takes the selected entries (NULL, with a message, when they can't be
  * dragged); files extracts them once into a temporary folder, waiting for the end, and gives the extracted
- * top-level paths (the drag keeps them); end frees the drag. */
+ * top-level paths (the drag keeps them); ref adds an owner; end frees the drag when its last owner calls it. */
 typedef struct ArcDrag ArcDrag;
 ArcDrag *ui_arc_drag_begin(Tab *t);
 int ui_arc_drag_files(ArcDrag *d, const wchar_t *const **paths);
+ArcDrag *ui_arc_drag_ref(ArcDrag *d);
 void ui_arc_drag_end(ArcDrag *d);
-/* A drop of the selected entries on a folder: the same extract job as Extract selected, without the sheet. */
-void ui_arc_extract_selected_to(Tab *t, const wchar_t *dest);
+/* A drop of the dragged entries on a folder: the same extract job as Extract selected, without the sheet. */
+void ui_arc_extract_drag_to(ArcDrag *d, const wchar_t *dest);
 /* Extract bar shown above the file list when a tab is inside an archive (Normal, Liquid, Nexus). */
 void ui_arc_bar(Tab *t);
 /* One-click and batch archive actions (from right-click menus, Extract bar, and commands). */
@@ -972,6 +978,7 @@ void ui_sizes_overlay(void);                                                    
 void ui_coder_init(void);                       /* at start: the loader thread and the saved settings */
 void ui_coder_quit(void);                       /* at the end: frees the documents and stops the loader */
 void ui_coder_frame(void);                      /* each frame, before the keys: finished loads and the parse */
+bool ui_timeline_multiline_focused(void);       /* the focus is in a multi-line field of ui_timeline.c */
 bool ui_coder_shown(void);                      /* the workspace is shown */
 bool ui_coder_text_focused(void);                /* the caret is in the text of the editor or the preview: it needs no focus ring */
 void ui_coder_show(bool on);

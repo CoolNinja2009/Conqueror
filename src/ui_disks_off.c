@@ -20,6 +20,8 @@ static struct {
     char running[17];          /* the job that this flow started */
     int left;
     double held_at, unseen;
+    int docs;                  /* DOCS_*: unsaved documents */
+    bool docs_only;            /* only they are the reason of the hold */
     char name[100];
 } O;
 
@@ -30,20 +32,36 @@ static bool end_session(PlatEnd how) {
     return plat_session_end(how);
 }
 
+/* The editor or the video editor has work that the end of the session would lose. */
+enum { DOCS_NONE, DOCS_CHANGED, DOCS_EXPORT };
+static int documents_unsaved(void) {
+    return ui_coder_unsaved() > 0 || ui_vedit_dirty() ? DOCS_CHANGED : ui_vedit_exporting() ? DOCS_EXPORT : DOCS_NONE;
+}
+
 const char *dk_off_blocked(void) {
     if (ui_disks_busy()) return "A change of a disk is in work, so the PC stays on.";
+    int docs = documents_unsaved();
+    if (docs == DOCS_CHANGED) return "A document has changes that are not saved, so the PC stays on.";
+    if (docs == DOCS_EXPORT) return "The export of a video is in work, so the PC stays on.";
     if (ui_copies_busy() || ui_images_busy() || dk_remote_runs() || dk_backup_runs()) return "A copy is in work, so the PC stays on.";
     return NULL;
 }
 
 static void hold_step(void) {
-    if (dk_sample() || (O.held_at && bare_time() - O.held_at < 2)) return;
+    if (dk_sample()) return;
+    int docs = documents_unsaved();    /* a change of this one does not wait for the 2 seconds */
+    if (docs == O.docs && O.held_at && bare_time() - O.held_at < 2) return;
+    O.docs = docs;
     O.held_at = bare_time();
     bool need = dk_backup_off_runs(), busy = ui_disks_busy();
     const DiskTasks *l = dk_backup_jobs();
     int64_t now = db_now();
     for (int i = 0; !need && i < l->n; i++) need = task_due_off(&l->v[i], now);
-    plat_session_hold(busy ? "A change of a disk is in work. Turn off this PC after it ends, or you can lose files. Select Cancel." : need ? "A backup runs before this PC turns off. Select Cancel. Then select Back up, then turn off in Conqueror." : NULL, app_wake);
+    O.docs_only = docs && !busy && !need;
+    plat_session_hold(busy ? "A change of a disk is in work. Turn off this PC after it ends, or you can lose files. Select Cancel."
+                      : need ? "A backup runs before this PC turns off. Select Cancel. Then select Back up, then turn off in Conqueror."
+                      : docs == DOCS_CHANGED ? "A document has changes that are not saved. Select Cancel, then save it."
+                      : docs ? "The export of a video is in work. Select Cancel, then wait for its end." : NULL, app_wake);
 }
 
 static void show(void) {
@@ -91,10 +109,13 @@ static void job_step(void) {
 
 void dk_off_frame(void) {
     PlatEnd how;
+    bool docs_only = O.docs_only;      /* of the hold that stopped the try: hold_step can change it */
     hold_step();
     if (!dk_sample() && plat_session_tried(&how) && !shut_active(&O.f)) {
         if (ui_disks_busy()) app_toast("A change of a disk is in work. Turn off this PC after it ends.");
-        else begin(how, true);
+        else if (docs_only) {
+            if (documents_unsaved()) ui_vedit_window_close();   /* the sheet of the video editor, then the Save sheet of the editor */
+        } else begin(how, true);
     }
     if (O.f.state == SHUT_RUN) job_step();
     if (O.f.state == SHUT_COUNT) {

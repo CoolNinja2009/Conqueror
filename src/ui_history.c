@@ -58,7 +58,10 @@ static const Item items[IT_COUNT] = {
 static bool open_;
 static int asking = -1;                /* the item whose confirmation shows, or -1 for the list */
 
+static int saved_closed;               /* closed tabs that are saved and not loaded here, read when the sheet opens */
+
 void ui_history_open(void) {
+    saved_closed = session_saved_closed();
     open_ = true;
     asking = -1;
     app.menu = MENU_NONE;
@@ -70,7 +73,7 @@ static int kept(int i) {
     switch (i) {
     case IT_LOCATIONS: return history_count(HIST_LOCATION);
     case IT_SEARCHES: return history_count(HIST_SEARCH);
-    case IT_CLOSED: return app.closed_count;
+    case IT_CLOSED: return saved_closed + app.closed_count;
     case IT_PLAYBACK: return watch_count();
     case IT_THUMBNAILS: return media_count() + photo_count();
     case IT_DOCUMENTS: return doccache_count();
@@ -83,7 +86,7 @@ static void clear(int i) {
     switch (i) {
     case IT_LOCATIONS: history_clear(HIST_LOCATION); repos_clear(); break;
     case IT_SEARCHES: history_clear(HIST_SEARCH); break;
-    case IT_CLOSED: history_clear_closed(); break;
+    case IT_CLOSED: history_clear_closed(); saved_closed = 0; break;
     case IT_PLAYBACK: watch_clear_all(); break;
     case IT_THUMBNAILS: media_clear(); photo_clear(); posters_clear(); break;
     case IT_DOCUMENTS: doccache_clear(); break;

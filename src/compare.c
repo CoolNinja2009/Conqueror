@@ -1,5 +1,6 @@
 /* compare.c: the compare of two folder trees and the plan of a sync. See compare.h. */
 #include "compare.h"
+#include "dupes.h"
 #include <stdlib.h>
 #include <string.h>
 #include "util.h"
@@ -77,6 +78,7 @@ static Ent *list(Walk *w, const wchar_t *dir, int *n) {
     while (plat_dir_next(d, &de)) {
         if (!wcscmp(de.name, L".") || !wcscmp(de.name, L"..")) continue;
         if (is_link(de.attrs) && plat_reparse_is_name_surrogate(de.reparse_tag)) continue;
+        if ((de.attrs & PLAT_ATTR_DIRECTORY) && dupes_is_bin(dir, de.name)) continue;   /* a mirror must not act on it */
         if (count == cap) {
             int nc = cap ? cap * 2 : 32;
             Ent *ne = realloc(e, (size_t)nc * sizeof *ne);

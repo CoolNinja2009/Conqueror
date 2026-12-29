@@ -79,6 +79,7 @@ typedef struct PlatClipVirtual {
     bool has_attrs, has_size;
     uint32_t attrs;                 /* PLAT_ATTR_* when has_attrs */
     uint64_t size;                  /* when has_size */
+    uint64_t written;               /* the time of the last change (file time), or 0 when the source gives none */
 } PlatClipVirtual;
 
 /* Whether the clipboard, or the data, has virtual files. */

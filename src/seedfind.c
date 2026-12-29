@@ -188,7 +188,7 @@ static void look_in_archive(SeedFind *f, const wchar_t *path) {
     if (z) {
         SeedZipItem it;
         for (int i = 0, n = seedzip_count(z); i < n && !stopped(f); i++)
-            if (seedzip_item(z, i, &it) && it.size >= p->smallest) look_at_item(f, path, &a.file, it.name, it.size);
+            if (seedzip_item(z, i, &it) && !it.encrypted && it.size >= p->smallest) look_at_item(f, path, &a.file, it.name, it.size);
         seedzip_close(z);
         return;
     }
@@ -299,10 +299,15 @@ static void end(SeedFind *f) {
         const int j = usable(w) && w->nsrc ? in_list(f, i, &w->src[0]) : -1;
         if (j < 0 || w->needed_by >= 0) continue;
         const SeedWant *o = &f->want[j];
-        if (o->needed_by < 0 && usable(o) && o->nsrc && in_list(f, j, &o->src[0]) < 0) {
+        const int m = o->nsrc ? in_list(f, j, &o->src[0]) : -1;
+        if (o->needed_by < 0 && usable(o) && o->nsrc && (m < 0 || f->want[m].needed_by >= 0)) {
             /* the other file becomes a seed itself, and it has the same bytes: its sources are good for this one too */
             while (w->nsrc) drop(w, 0);
-            for (int k = 0; k < o->nsrc; k++) { SeedSrc c; if (seedsrc_copy(&c, &o->src[k])) add_source(w, &c); }
+            for (int k = 0; k < o->nsrc; k++) {
+                const int s = in_list(f, j, &o->src[k]);
+                SeedSrc c;
+                if ((s < 0 || f->want[s].needed_by >= 0) && seedsrc_copy(&c, &o->src[k])) add_source(w, &c);   /* not a file that can lose its bytes */
+            }
         } else {
             /* only files of the list have these bytes: one of them stays */
             for (int k = w->nsrc - 1; k > 0; k--) drop(w, k);

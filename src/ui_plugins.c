@@ -846,7 +846,16 @@ bool ui_plugins_portable(const char *word) {
         wchar_t d[ADDR_MAX];
         if (path_join(d, ADDR_MAX, portable_exe_dir(), PORTABLE_DATA)) u8_from_w(data, (int)sizeof data, d, -1);
         else data[0] = 0;
-        app_toast("Portable mode starts at the next start. Your data was copied to %s.", data);
+        wchar_t state[ADDR_MAX], seeds[ADDR_MAX];
+        db_state_dir(state, ADDR_MAX);
+        bool seeded = !portable_on() && path_join(seeds, ADDR_MAX, state, L"seeds" PLAT_SEPW L"seeds.db") &&
+                      plat_attrs(seeds) != PLAT_ATTR_INVALID;
+        const char *rest = seeded ? " Your seeds don't move with it." : "";
+        if (portable_copied() == PORTABLE_COPIED)
+            app_toast("Portable mode starts at the next start. Your data was copied to %s.%s", data, rest);
+        else if (portable_copied() == PORTABLE_KEPT)
+            app_toast("Portable mode starts at the next start. It uses the older data that is already in %s.%s", data, rest);
+        else app_toast("Portable mode stays on at the next start.");
     } else {
         app_toast("Portable mode stops at the next start. The files in ConquerorData don't change.");
     }

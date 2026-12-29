@@ -188,6 +188,7 @@ static inline void proto_put_request(PBuf *b, const ArcRequest *r) {
     pb_str(b, r->include_mask);
     pb_str(b, r->exclude_mask);
     pb_str(b, r->comment);
+    pb_str(b, r->new_password);
     uint32_t ni = r->indices ? r->index_count : 0;
     pb_u32(b, r->indices ? ni : PROTO_NO_STRING);
     for (uint32_t i = 0; i < ni; i++) pb_u32(b, r->indices[i]);
@@ -216,6 +217,8 @@ static inline void proto_free_request(ArcRequest *r) {
     free((void *)r->include_mask);
     free((void *)r->exclude_mask);
     free((void *)r->comment);
+    if (r->new_password) plat_secure_zero((void *)r->new_password, wcslen(r->new_password) * sizeof(wchar_t));
+    free((void *)r->new_password);
     free((void *)r->indices);
     for (int i = 0; r->sources && i < r->source_count; i++) {
         free((void *)r->sources[i].disk);
@@ -264,6 +267,7 @@ static inline bool proto_get_request(PRd *d, ArcRequest *r) {
     r->include_mask = pr_str(d);
     r->exclude_mask = pr_str(d);
     r->comment = pr_str(d);
+    r->new_password = pr_str(d);
     uint32_t ni = pr_u32(d);
     if (!d->bad && ni != PROTO_NO_STRING) {
         if ((size_t)(d->end - d->p) / 4 < ni) d->bad = true;

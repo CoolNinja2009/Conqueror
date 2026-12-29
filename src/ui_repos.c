@@ -43,8 +43,9 @@ static void repo_row(Tab *t, const RepoRow *r, int i, int count, float w) {
              .hover = { .color = L.hover }, .press = { .scale = L.liquid ? 0.99f : 0 }, .animate = L.fast) {
         BareState s = bare_this();
         NavState ns = ui_nav_page(id, s.rect);
-        if (s.clicked || ns.activate) tab_go(t, LOC_DIR, r->root, NULL);
-        else if (s.middle_clicked) app_new_tab(LOC_DIR, r->root, false);
+        if (s.middle_clicked) app_new_tab(LOC_DIR, r->root, false);
+        else if ((s.clicked || ns.activate) && bare_key_down(BARE_KEY_CTRL)) app_new_tab(LOC_DIR, r->root, true);
+        else if (s.clicked || ns.activate) tab_go(t, LOC_DIR, r->root, NULL);
         else if (s.right_clicked || ns.menu) ui_ctx_repo(r->root);
         BareImage img = icons_for_folder(r->root, 32);
         if (img) bare_box(.width = 32, .height = 32, .image = img);

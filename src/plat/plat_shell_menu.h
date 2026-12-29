@@ -13,8 +13,8 @@ typedef enum PlatMenuResult {
     PLAT_MENU_FAILED,       /* no menu, or the command failed */
 } PlatMenuResult;
 
-/* Shows the shell's menu at the pointer and runs the command the user chooses. paths: items, all in one folder
- * (at most 512); count 0: the menu of the empty space of folder. Blocks while the menu is open. Shift held: the
+/* Shows the shell's menu at the pointer and runs the command the user chooses. paths: items, all in one folder;
+ * count 0: the menu of the empty space of folder. Blocks while the menu is open. Shift held: the
  * extended commands too, as in Explorer. */
 PlatMenuResult plat_shell_menu_show(const PlatChar *folder, const PlatChar *const *paths, int count);
 

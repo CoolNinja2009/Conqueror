@@ -88,6 +88,9 @@ TEST(set_and_copy) {
     CHECK(exists(L"app2\\ConquerorData\\rules\\tidy.yaml"));
     CHECK(portable_next_start());
     CHECK(!portable_on());   /* at the next start */
+    CHECK(portable_copied() == PORTABLE_COPIED);
+    CHECK(portable_set(true, why, sizeof why));
+    CHECK(portable_copied() == PORTABLE_KEPT);   /* the state.db that is there stays */
     db_close();
 
     /* the next start reads the copy */

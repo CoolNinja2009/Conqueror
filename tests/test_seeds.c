@@ -420,6 +420,18 @@ TEST(programs_copy_move_change_and_delete) {
     IS_SEED(L"a" FX_SEP L"two.bin");
     CHECK(!run_job(JOB_MAKE, id_of(L"a" FX_SEP L"two.bin"), NULL, NULL, NULL, 0) && done.fault == FAULT_EXISTS);
     CHECK(other(L"--read", L"a" FX_SEP L"two.bin", NULL, 1) == 0);
+    /* the same when its folder was deleted too */
+    wchar_t with[LONG];
+    fx_dir(L"a" FX_SEP L"with");
+    at(with, L"a" FX_SEP L"with");
+    make(L"a" FX_SEP L"with" FX_SEP L"three.bin", 1, SIZE);
+    CHECK(shrink(L"a" FX_SEP L"with" FX_SEP L"three.bin", copy_of(COPY)));
+    CHECK(other(L"--delete", L"a" FX_SEP L"with" FX_SEP L"three.bin", NULL, 1) == 0 && plat_remove_dir(with));
+#ifdef _WIN32
+    CHECK(becomes(L"a" FX_SEP L"with" FX_SEP L"three.bin", SEED_GONE));
+#endif
+    CHECK(run_job(JOB_MAKE, id_of(L"a" FX_SEP L"with" FX_SEP L"three.bin"), NULL, NULL, NULL, 0));
+    IS_SEED(L"a" FX_SEP L"with" FX_SEP L"three.bin");
 }
 
 TEST(the_user_needs_a_source) {
@@ -794,6 +806,13 @@ TEST(packets) {
     CHECK(seedpack_write(D, p, s, 1, dir, &w, &k) && seedpack_read(p, &pack) && pack.n == 1 && pack.item[0].count == 3 && !wcscmp(pack.item[0].name, L"one.bin") &&
           !memcmp(pack.item[0].id.sha, s->id.sha, 32) && pack.item[0].nsrc == 1);
     seedpack_free(&pack);
+    Seed two[2] = { *s, *s };                              /* two folders, one name: the packet keeps both */
+    wchar_t other_path[LONG], twice[LONG];
+    at(other_path, L"b" FX_SEP L"one.bin");
+    at(twice, L"twice.cqseeds");
+    two[1].path = other_path;
+    CHECK(seedpack_write(D, twice, two, 2, dir, &w, &k) && w == 2 && seedpack_read(twice, &pack) && pack.n == 2 && !wcscmp(pack.item[1].name, L"one (2).bin"));
+    seedpack_free(&pack);
     CHECK(run_job(JOB_PLANT, 0, L"games.cqseeds", L"planted", NULL, 0));
     IS_SEED(L"planted" FX_SEP L"one.bin");
     CHECK(other(L"--read", L"planted" FX_SEP L"one.bin", NULL, 1) == 1);         /* no such server: an error and no zeros */
@@ -876,6 +895,31 @@ TEST(it_finds_sources) {
     }
     seedwants_free(want, n);
     CHECK(other(L"--read", L"game" FX_SEP L"data" FX_SEP L"one.bin", NULL, 1) == 0 && other(L"--read", L"game" FX_SEP L"data" FX_SEP L"twin.bin", NULL, 1) == 0);
+}
+
+/* n equal files with no other copy: all but one can become seeds. */
+TEST(equal_files_keep_one) {
+    for (int count = 3; count <= 4; count++) {
+        wchar_t dir[LONG], rel[64];
+        const uint32_t size = SIZE + 4096u * (uint32_t)count;
+        swprintf(rel, 64, L"equal%d", count);
+        fx_dir(rel);
+        at(dir, rel);
+        for (int i = 0; i < count; i++) {
+            swprintf(rel, 64, L"equal%d" FX_SEP L"%d.bin", count, i);
+            make(rel, 20 + (uint64_t)count, size);
+        }
+        SeedWant *want = NULL;
+        int n = 0, files = 0;
+        CHECK(seedfind_list(&want, &n, dir, NULL) && n == count);
+        SeedFind f = { .want = want, .n = n };
+        seedfind_near(&f);
+        CHECK(seedwants_gain(want, n, &files) == (uint64_t)(count - 1) * size && files == count - 1);
+        for (int i = 0; i < n; i++)                        /* no seed has a source that becomes a seed too */
+            for (int k = 0; want[i].needed_by < 0 && k < want[i].nsrc; k++)
+                for (int m = 0; m < n; m++) if (seeds_same_path(want[m].path, want[i].src[k].place)) CHECK(want[m].needed_by >= 0);
+        seedwants_free(want, n);
+    }
 }
 
 /* The last bytes of a small file and the end of the job come at the same time: the job must not tell of an error. */

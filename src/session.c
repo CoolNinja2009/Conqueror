@@ -156,6 +156,31 @@ static void copy_state(TabState *to, const TabState *from) {
     to->count = from->count;
 }
 
+/* ---- the closed list in a window that did not load the session (a folder window) ---- */
+
+static bool clear_closed_job(sqlite3 *db, void *ctx) {
+    (void)ctx;
+    /* session_visits goes with it (ON DELETE CASCADE). A tab on its way to another window stays. */
+    return sqlite3_exec(db, "DELETE FROM session_tabs WHERE list = 'closed' AND move_token IS NULL", NULL, NULL, NULL) == SQLITE_OK;
+}
+
+void session_clear_closed(void) { db_post(clear_closed_job, NULL, NULL); }
+
+static bool count_closed_job(sqlite3 *db, void *ctx) {
+    sqlite3_stmt *st;
+    if (sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM session_tabs WHERE list = 'closed' AND move_token IS NULL", -1, &st, NULL)
+        != SQLITE_OK) return false;
+    if (sqlite3_step(st) == SQLITE_ROW) *(int *)ctx = sqlite3_column_int(st, 0);
+    sqlite3_finalize(st);
+    return true;
+}
+
+int session_saved_closed(void) {
+    int n = 0;
+    if (!loaded) db_call(count_closed_job, &n);
+    return n;
+}
+
 /* What would be written: changes with navigation, sorting, views, tabs opened, closed or reordered. Scroll and
  * focus alone don't count; they are written with the next change, and on exit. */
 static uint64_t signature(void) {

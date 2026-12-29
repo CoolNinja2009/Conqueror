@@ -117,9 +117,13 @@ typedef struct GePanel {
     bool apply, current;
     char branch[256], work_oid[41];
     char expected_head[41], review_id[16], oid[41], path[1024], value[512], text[GE_TEXT_CAP], sides[3][GE_TEXT_CAP], status[320];
+    const volatile long *cancel;   /* stops a fetch or a submodule update. ge_tool_start sets it */
+    int stopped;                   /* a long command ended early: 1 the time limit, 2 the user */
 } GePanel;
 bool ge_tool(const wchar_t *root, GePanel *p);
-typedef enum GeJobKind { GE_JOB_TOOL, GE_JOB_CHECK, GE_JOB_RUN, GE_JOB_UNDO, GE_JOB_REDO, GE_JOB_CREATE, GE_JOB_EXPORT } GeJobKind;
+typedef enum GeJobKind { GE_JOB_TOOL, GE_JOB_CHECK, GE_JOB_RUN, GE_JOB_UNDO, GE_JOB_REDO, GE_JOB_CREATE, GE_JOB_EXPORT,
+    GE_JOB_CLONE   /* a shallow copy of rq->oid in rq->folder, an empty folder that the caller made. A failed job removes it */
+} GeJobKind;
 typedef struct GeJob GeJob;
 /* rq for CHECK, CREATE and RUN, chk for RUN, edit for UNDO. The job copies them. NULL when no thread starts. */
 GeJob *ge_job_start(GeJobKind kind, const wchar_t *root, const GeRequest *rq, const GeCheck *chk,
@@ -132,6 +136,7 @@ GeJobKind ge_job_kind(const GeJob *j);
 const GeRequest *ge_job_request(const GeJob *j);
 const GeCheck *ge_job_check(const GeJob *j);     /* CHECK */
 const GeResult *ge_job_result(const GeJob *j);   /* RUN; UNDO: ok and err */
+void ge_job_cancel(GeJob *j);                    /* stops a clone, a fetch or a submodule update */
 void ge_job_free(GeJob *j);                      /* waits for the thread */
 
 #endif

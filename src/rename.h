@@ -58,8 +58,10 @@ typedef enum RenameIssue {
 } RenameIssue;
 
 /* For each of paths[0..n): its new name (out[i], malloc'd, free with free; NULL only when out of memory) and its
- * issue. Reads the disk only to see what's taken. Returns how many are RENAME_OK. */
-int rename_plan(const wchar_t *const *paths, int n, const RenameRule *rule, wchar_t **out, RenameIssue *issue);
+ * issue. folder[i]: paths[i] is a folder; NULL: ask the disk (which cannot tell it for a remote path).
+ * Else reads the disk only to see what's taken. Returns how many are RENAME_OK. */
+int rename_plan(const wchar_t *const *paths, int n, const bool *folder, const RenameRule *rule, wchar_t **out,
+                RenameIssue *issue);
 
 /* Renames paths[i] to names[i] (in its own folder) for each i whose names[i] is not NULL. errors[i]: 0 or the Win32
  * error for that item, which then keeps its old name. now[i] (may be NULL): where each item is afterwards,

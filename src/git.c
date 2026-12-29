@@ -17,6 +17,9 @@
 #define RETRY_MS 5000         /* the first wait after a failed run */
 #define UNUSED_MS 30000       /* a repository that no tab showed for this long loses its watch and its result */
 #define MAX_REPOS 32
+#define ROOT_MS 10000         /* a cached repository root is looked up again after this long */
+#define NONE_MS 2000          /* and "not in a repository" after this long, for a `git init`. On a network drive only
+                                 git_look_again does it: the walk is on the UI thread, and a server can be away */
 
 const char *git_state_word(GitState s) {
     static const char *const w[GIT_STATE_COUNT] = { "", "Ignored", "Untracked", "Added", "Renamed", "Modified",
@@ -468,7 +471,7 @@ static struct {
     int repo_n;
     uint64_t revision;
     uint64_t last_prune;
-    struct { wchar_t *folder; wchar_t *root; } cache[128];   /* root "" : not in a repository */
+    struct { wchar_t *folder; wchar_t *root; uint64_t at; bool far_away; } cache[128];   /* root "" : not in a repository. at 0: look again */
     int cache_next;
 } G;
 
@@ -478,7 +481,7 @@ uint64_t git_revision(void) { return G.revision; }
 /* Worker thread: a watch for each wanted root. */
 typedef struct Watched {
     wchar_t root[ROOT_MAX];
-    PlatWatch *w;
+    PlatWatch *w, *w2;        /* w2: the git folder of a linked worktree or submodule, which is outside the root */
     uint64_t dirty_at, last_run;
     bool dirty, run_now;
     int fails;                /* failed runs in a row: the next try waits longer */
@@ -499,6 +502,39 @@ static void post_result(const wchar_t *root, GitStatus *st) {
     r->st = st;
     plat_unlock(&G.lock);
     if (G.wake) G.wake();
+}
+
+/* The git folder that a `.git` file names ("gitdir: <path>", absolute or relative to the root). False when `.git` is
+ * a folder or can't be read. */
+static bool linked_git_dir(const wchar_t *root, wchar_t *out, int cap) {
+    wchar_t p[ROOT_MAX + 8], api[ROOT_MAX + 16], dir[ROOT_MAX], full[ROOT_MAX * 2];
+    if (!path_join(p, countof(p), root, L".git")) return false;
+    path_for_api(api, countof(api), p);
+    uint32_t a = plat_attrs(api);
+    if (a == PLAT_ATTR_INVALID || (a & PLAT_ATTR_DIRECTORY)) return false;
+    PlatFile *f = plat_file_open(api, PLAT_OPEN_READ | PLAT_SHARE_ALL);
+    if (!f) return false;
+    char text[ROOT_MAX * 3];
+    uint32_t got = 0;
+    bool ok = plat_file_read(f, text, sizeof text - 1, &got);
+    plat_file_close(f);
+    if (!ok) return false;
+    text[got] = 0;
+    if (strncmp(text, "gitdir:", 7)) return false;
+    char *s = text + 7;
+    while (*s == ' ') s++;
+    s[strcspn(s, "\r\n")] = 0;
+    if (!*s || w_from_u8(dir, countof(dir), s, -1) <= 0) return false;
+    bool absolute = plat_is_sep(dir[0]) || plat_has_root(dir);
+    if (!absolute && !path_join(full, countof(full), root, dir)) return false;
+    int n = plat_full_path(absolute ? dir : full, out, cap);
+    return n > 0 && n < cap;
+}
+
+static void unwatch(Watched *w) {
+    if (w->w) plat_watch_close(w->w);
+    if (w->w2) plat_watch_close(w->w2);
+    w->w = w->w2 = NULL;
 }
 
 static unsigned worker(void *arg) {
@@ -526,7 +562,7 @@ static unsigned worker(void *arg) {
                 bool keep = false;
                 for (int k = 0; k < jn && !keep; k++) keep = !wcscmp(w[i].root, jobs[k].root);
                 if (keep) { i++; continue; }
-                if (w[i].w) plat_watch_close(w[i].w);
+                unwatch(&w[i]);
                 w[i] = w[--wn];
             }
             for (int k = 0; k < jn; k++) {
@@ -540,6 +576,12 @@ static unsigned worker(void *arg) {
                     path_for_api(api, countof(api), jobs[k].root);
                     w[wn].w = plat_watch_start(api, true, PLAT_WATCH_FILE_NAME | PLAT_WATCH_DIR_NAME | PLAT_WATCH_SIZE |
                                                               PLAT_WATCH_WRITE);
+                    wchar_t gd[ROOT_MAX];
+                    if (linked_git_dir(jobs[k].root, gd, ROOT_MAX)) {   /* a commit writes only there */
+                        path_for_api(api, countof(api), gd);
+                        w[wn].w2 = plat_watch_start(api, true, PLAT_WATCH_FILE_NAME | PLAT_WATCH_DIR_NAME | PLAT_WATCH_SIZE |
+                                                                   PLAT_WATCH_WRITE);
+                    }
                     w[wn].run_now = true;   /* a new root: the first result */
                     wn++;
                 }
@@ -575,21 +617,24 @@ static unsigned worker(void *arg) {
                 if (left < timeout) timeout = left;
             }
         }
-        void *objs[1 + MAX_REPOS];
-        int map[1 + MAX_REPOS], n = 0;
+        void *objs[64];       /* the limit of one wait */
+        int map[64], n = 0;   /* 2 * repository, plus 1 for its second watch */
         objs[n] = G.ev;
         map[n++] = -1;
-        for (int i = 0; i < wn && n < 64; i++)
-            if (w[i].w) { objs[n] = w[i].w; map[n++] = i; }
+        for (int i = 0; i < wn; i++) {
+            if (w[i].w && n < 64) { objs[n] = w[i].w; map[n++] = 2 * i; }
+            if (w[i].w2 && n < 64) { objs[n] = w[i].w2; map[n++] = 2 * i + 1; }
+        }
         int r = plat_wait_any(objs, n, timeout);
         if (r > 0 && r < n) {
-            Watched *x = &w[map[r]];
-            if (!plat_watch_next(x->w)) { plat_watch_close(x->w); x->w = NULL; }
+            Watched *x = &w[map[r] / 2];
+            PlatWatch **h = map[r] % 2 ? &x->w2 : &x->w;
+            if (!plat_watch_next(*h)) { plat_watch_close(*h); *h = NULL; }
             x->dirty = true;
             x->dirty_at = plat_ticks_ms();   /* the quiet time starts again with each change */
         }
     }
-    for (int i = 0; i < wn; i++) if (w[i].w) plat_watch_close(w[i].w);
+    for (int i = 0; i < wn; i++) unwatch(&w[i]);
     return 0;
 }
 
@@ -714,8 +759,12 @@ static bool has_git_item(const wchar_t *dir) {
 bool git_root_of(const wchar_t *folder, wchar_t *root, int cap) {
     root[0] = 0;
     if (!G.on || !folder || !folder[0] || wcslen(folder) >= ROOT_MAX) return false;
+    uint64_t now = plat_ticks_ms();
+    int k = -1;
     for (int i = 0; i < countof(G.cache); i++)
-        if (G.cache[i].folder && !wcscmp(G.cache[i].folder, folder)) {
+        if (G.cache[i].folder && G.cache[i].root && !wcscmp(G.cache[i].folder, folder)) {
+            uint64_t life = G.cache[i].root[0] ? ROOT_MS : NONE_MS;
+            if (!G.cache[i].at || (!G.cache[i].far_away && now - G.cache[i].at >= life)) { k = i; break; }   /* look again, in the same entry */
             wcsncpy(root, G.cache[i].root, (size_t)cap - 1);
             root[cap - 1] = 0;
             return root[0] != 0;
@@ -727,13 +776,21 @@ bool git_root_of(const wchar_t *folder, wchar_t *root, int cap) {
         if (!path_parent(cur, up, ROOT_MAX)) break;
         wcscpy(cur, up);
     }
-    int k = G.cache_next;
-    G.cache_next = (G.cache_next + 1) % countof(G.cache);
-    free(G.cache[k].folder);
+    if (k < 0) {
+        k = G.cache_next;
+        G.cache_next = (G.cache_next + 1) % countof(G.cache);
+        free(G.cache[k].folder);
+        G.cache[k].folder = w_dup(folder);
+        G.cache[k].far_away = path_is_unc(folder) || (plat_drive_root(folder, up, ROOT_MAX) && plat_drive_type(up) == PLAT_DRIVE_REMOTE);
+    }
     free(G.cache[k].root);
-    G.cache[k].folder = w_dup(folder);
     G.cache[k].root = w_dup(root);
+    G.cache[k].at = now;
     return root[0] != 0;
+}
+
+void git_look_again(void) {
+    for (int i = 0; i < countof(G.cache); i++) G.cache[i].at = 0;
 }
 
 static void relative(const wchar_t *folder, const wchar_t *root, char *rel, int cap) {

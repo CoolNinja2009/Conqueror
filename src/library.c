@@ -158,8 +158,9 @@ static void reader_drop(Reader *r) {
 }
 
 static void text_prop(PlatProps *p, const char *name, char *out, int cap) {
-    char v[LIBNAME_MAX * 2];
-    if (!plat_props_get(p, name, v, sizeof v)) return;
+    char v[LIBNAME_MAX * 2] = "";
+    plat_props_get(p, name, v, sizeof v);                /* false also for a value that was cut: its start is good here */
+    if (!v[0]) return;
     size_t a = strspn(v, " \t\r\n"), n = strlen(v);
     while (n > a && strchr(" \t\r\n", v[n - 1])) n--;
     if (n - a >= (size_t)cap) {
@@ -264,6 +265,9 @@ static bool wanted(const wchar_t *name, uint64_t size, bool *song) {
 /* An item of the disk: the item that the library has already, or a new one. */
 static LibItem *item_for(Root *r, const wchar_t *path, bool song, uint64_t size, uint64_t mtime, uint32_t attrs) {
     LibItem *old = find(r, path);
+    /* an online-only file that is on this computer now: its tags and length were never read */
+    const uint32_t cloud = PLAT_ATTR_OFFLINE | PLAT_ATTR_RECALL_ON_OPEN | PLAT_ATTR_RECALL_ON_DATA_ACCESS;
+    if (old && (old->attrs & cloud) && !(attrs & cloud)) old = NULL;
     if (old && old->size == size && old->mtime == mtime && !wcscmp(old->path, path)) return lib_item_keep(old);
     if (old && old->size == size && old->mtime == mtime) {      /* only the case of the name changed */
         LibTags t;
@@ -694,7 +698,15 @@ static bool read_files(void) {
             for (int k = 0; k < r->count; k++) {
                 if (r->items[k]->read) continue;
                 LibItem *it = read_item(r->items[k]);
-                if (it) { lib_item_drop(r->items[k]); r->items[k] = it; W.unsaved = true; }
+                wchar_t api[LIB_PATH + 16];
+                PlatStat st;
+                path_for_api(api, countof(api), r->items[k]->path);
+                if (it && !plat_stat(api, &st)) {       /* not "read": the drive can be away, and a later pass reads it */
+                    lib_item_drop(it);
+                    path_for_api(api, countof(api), r->path);
+                    if (!plat_stat(api, &st)) break;
+                }
+                else if (it) { lib_item_drop(r->items[k]); r->items[k] = it; W.unsaved = true; }
                 else { drop_below(r, r->items[k]->path); k--; }
                 done++;
                 if (must_stop()) return false;

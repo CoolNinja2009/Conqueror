@@ -214,18 +214,18 @@ do:
   - ":move \"E:\\Media\\Inbox\" {file}"
 ```
 
-## 13. Share the Exchange folder when the desktop is online
+## 13. Tell me when the desktop is online
 
-Opens the shared folder of the desktop in a new tab when the desktop comes online.
+Shows a message when the paired computer Desktop comes online. A rule can't open a folder of another computer.
 
 ```yaml
-name: Open the desktop's Exchange folder
+name: Desktop is online
 on:
   - peer: online
 if:
   peer: Desktop
 do:
-  - ":tab new \"@Desktop\\Exchange\""
+  - ":notify \"The desktop is online.\""
 ```
 
 ## 14. Make a weekly ZIP of the documents folder

@@ -16,6 +16,12 @@ bool plat_file_index(PlatFile *f, PlatFileIndex *out) {
     return true;
 }
 
+bool plat_file_ids_stable(PlatFile *f) {
+    wchar_t fs[16];
+    return f && GetVolumeInformationByHandleW(f->h, NULL, 0, NULL, NULL, NULL, fs, 16) &&
+           (!_wcsicmp(fs, L"NTFS") || !_wcsicmp(fs, L"ReFS"));
+}
+
 bool plat_file_id128(PlatFile *f, uint64_t *volume, uint8_t id[16]) {
     FILE_ID_INFO info;
     if (!f || !GetFileInformationByHandleEx(f->h, FileIdInfo, &info, sizeof info)) return false;
@@ -65,6 +71,7 @@ bool plat_dir_next_id(const void *buf, size_t *pos, PlatDirIdEntry *out) {
         out->size = (uint64_t)d->EndOfFile.QuadPart;
         out->written = (uint64_t)d->LastWriteTime.QuadPart;
         memcpy(&out->id, d->FileId.Identifier, sizeof out->id);   /* on NTFS the upper half is 0 */
+        out->reparse_tag = (d->FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ? d->ReparsePointTag : 0;
         next = d->NextEntryOffset;
     } else {
         const FILE_ID_BOTH_DIR_INFO *d = (const FILE_ID_BOTH_DIR_INFO *)at;
@@ -74,6 +81,8 @@ bool plat_dir_next_id(const void *buf, size_t *pos, PlatDirIdEntry *out) {
         out->size = (uint64_t)d->EndOfFile.QuadPart;
         out->written = (uint64_t)d->LastWriteTime.QuadPart;
         out->id = (uint64_t)d->FileId.QuadPart;
+        /* for a reparse point, this class gives the tag in the place of the size of the extended attributes */
+        out->reparse_tag = (d->FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ? d->EaSize : 0;
         next = d->NextEntryOffset;
     }
     *pos = next ? *pos + next : SIZE_MAX;
