@@ -520,7 +520,7 @@ static void up_next(BareVec2 size) {
     const PlistItem *e = &Q.l.v[next];
     char title[300];
     queue_title(e, title, sizeof title);
-    bare_column(.position = BARE_ABSOLUTE, .anchor = BARE_BOTTOM_RIGHT, .x = -24, .y = -120, .width = fminf(320, size.x - 48), .padding = 14,
+    bare_column(.position = BARE_ABSOLUTE, .anchor = BARE_BOTTOM_RIGHT, .x = -24 - side_width(size), .y = -120, .width = fminf(320, size.x - 48 - side_width(size)), .padding = 14,
                 .gap = 8, .radius = 16, .color = BARE_RGBA(22, 22, 28, 235), .shadow = SHADOW,
                 .a11y = { .role = BARE_ROLE_GROUP, .label = "Up next" }) {
         MARK();

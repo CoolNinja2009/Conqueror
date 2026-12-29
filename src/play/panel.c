@@ -130,6 +130,7 @@ bool side_queue_menu(void) {
         bool on = pref_int("autoplay", 1) != 0;
         if (kit_menu_row(BARE_ID("qm_auto"), "Play the next video by itself", "", on)) { pref_set_int("autoplay", !on); done = true; }
     }
+    if (kit_menu_row(BARE_ID("qm_forget"), "Clear play history", "", false)) { plays_clear(); kit_say("Play history cleared."); done = true; }
     if (kit_menu_row(BARE_ID("qm_clear"), "Clear the queue", "", false)) { queue_clear(); done = true; }
     return done;
 }

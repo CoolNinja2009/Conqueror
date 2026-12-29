@@ -81,4 +81,8 @@ void player_kill(void);
 /* Tests: closes every player's window, as its close button would. */
 void player_close(void);
 
+/* What Conqueror Player keeps by itself in the state folder: the songs and videos that it played, and its queue. Clear also removes the queue. */
+int  player_kept_count(void);
+void player_kept_clear(void);
+
 #endif

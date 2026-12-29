@@ -1,8 +1,10 @@
 # open: Shows/Tidewater/Season 1/Tidewater S01E01 The Ferry.mkv
 click button "Playlist"
+expect text "3 videos  ·  4:00"
 click tab "Picture"
 click button "4:3"
 click button "90°"
+wait 1
 shot "picture.png"
 scroll #picture_page to 15
 click button "Set loop start"

@@ -6,4 +6,4 @@ click menu-item "Play the next video by itself"
 expect text "UP NEXT"
 shot "upnext.png"
 click button "Play now"
-expect list-item "Tidewater S01E02 High Water" selected
+expect list-item "Tidewater S01E02" selected

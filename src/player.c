@@ -656,3 +656,28 @@ void player_quit(void) {
         free(x);
     }
 }
+
+static bool kept_file(const wchar_t *name, wchar_t *out) {
+    wchar_t dir[WATCH_PATH] = L"";
+    db_state_dir(dir, WATCH_PATH);
+    return dir[0] && path_join(out, WATCH_PATH, dir, name);
+}
+
+int player_kept_count(void) {
+    wchar_t path[WATCH_PATH];
+    PlatFile *f = kept_file(L"player-plays.txt", path) ? plat_file_open(path, PLAT_OPEN_READ | PLAT_SHARE_ALL) : NULL;
+    char buf[4096];
+    uint32_t got = 0;
+    int lines = 0;
+    while (f && plat_file_read(f, buf, sizeof buf, &got) && got)
+        for (uint32_t i = 0; i < got; i++) lines += buf[i] == '\n';
+    if (f) plat_file_close(f);
+    return lines;
+}
+
+void player_kept_clear(void) {
+    static const wchar_t *const names[] = { L"player-plays.txt", L"player-queue.m3u8", L"player-queue-last.m3u8", L"library-play.m3u8" };
+    wchar_t path[WATCH_PATH];
+    for (int i = 0; i < (int)(sizeof names / sizeof *names); i++)
+        if (kept_file(names[i], path)) plat_delete_file(path);
+}
