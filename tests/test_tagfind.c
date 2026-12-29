@@ -147,7 +147,7 @@ TEST(answers) {
         "\"releases\":[{\"title\":\"Paper Suns\",\"status\":\"Official\",\"date\":\"2021\",\"release-group\":{\"id\":\"01234567-0123-0123-0123-0123456789ab\","
         "\"primary-type\":\"Album\"},\"media\":[{\"track\":[{\"number\":\"2\"}]}]},{\"title\":\"Paper Suns\",\"status\":\"Official\",\"date\":\"2019-05-01\","
         "\"release-group\":{\"primary-type\":\"Album\"}},{\"title\":\"Fake\",\"status\":\"Bootleg\"},{\"title\":\"Summer\",\"release-group\":{\"primary-type\":\"Album\","
-        "\"secondary-types\":[\"Compilation\"]}}]},{\"title\":\"Slow Neon\",\"disambiguation\":\"live, 2020\",\"releases\":[{\"title\":\"Tour\"}]}]}";
+        "\"secondary-types\":[\"Compilation\"]}}]},{\"title\":\"Slow Neon\",\"disambiguation\":\"live, 2020\",\"artist-credit\":[{\"name\":\"Mira Vale\"}],\"releases\":[{\"title\":\"Tour\"}]}]}";
     TagHit h[8];
     int n = tagfind_read(TAG_ITUNES, itunes, strlen(itunes), h, 8);
     CHECK(n == 1);
@@ -159,6 +159,13 @@ TEST(answers) {
     CHECK(strstr(h[0].picture, "release-group/01234567") != NULL);
     CHECK(h[1].kind == TAG_KIND_OTHER);
     CHECK(strstr(h[2].tags.title, "live") != NULL);
+    /* a name that does not fit is not cut: the song or the field goes */
+    char big[400], json[1400];
+    memset(big, 'x', 299);
+    big[299] = 0;
+    n = snprintf(json, sizeof json, "{\"results\":[{\"kind\":\"song\",\"trackName\":\"%s\",\"artistName\":\"Mira Vale\"},"
+                 "{\"kind\":\"song\",\"trackName\":\"One\",\"artistName\":\"Mira Vale\",\"collectionName\":\"%s\"}]}", big, big);
+    CHECK(tagfind_read(TAG_ITUNES, json, (size_t)n, h, 8) == 1 && !strcmp(h[0].tags.title, "One") && !h[0].tags.album[0]);
     CHECK(tagfind_read(TAG_ITUNES, "<html>", 6, h, 8) == -1);
     CHECK(tagfind_read(TAG_ITUNES, "{\"error\":1}", 11, h, 8) == -1);
 }

@@ -598,14 +598,17 @@ static void pip_controls(BareVec2 size, bool show) {
 
 /* ---- each frame ---- */
 
+void ui_start_done(void) {
+    if (!P.start[0]) return;   /* --start was for the file Conqueror asked for, not the rest of the folder */
+    P.start[0] = 0;
+    M.mpv_set_property_string(P.mpv, "start", "none");
+}
+
 void ui_file_loaded(void) {
     sound_loaded();
     U.upnext_at = 0;
     U.upnext_cancelled = false;
-    if (P.start[0]) {   /* --start was for the file Conqueror asked for, not the rest of the folder */
-        P.start[0] = 0;
-        M.mpv_set_property_string(P.mpv, "start", "none");
-    }
+    ui_start_done();
     thumbs_open(P.path);
 }
 

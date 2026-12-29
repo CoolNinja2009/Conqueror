@@ -72,6 +72,7 @@ void ui_frame(void);
 void ui_message(int argc, const char **argv);   /* "script-message conqueror <words>": the keys of the player use it */
 bool ui_typing(void);               /* a text field has the keyboard */
 void ui_file_loaded(void);
+void ui_start_done(void);   /* the next file starts at its begin */
 bool ui_key(PlatPlayKey key);       /* keys the controls take before mpv (Esc closes a menu) */
 bool ui_wants_key(PlatPlayKey key);  /* Bare takes it: Tab walks the controls, Enter and Space press the focused one */
 bool ui_over_controls(void);  /* the mouse is on a control, a menu or the options panel: its clicks aren't mpv's */

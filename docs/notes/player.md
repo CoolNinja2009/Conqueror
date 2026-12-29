@@ -22,6 +22,13 @@ picture and shows *Up next*.
 
 - **Song details.** A write needs a sure match: the title, the artist and the length must agree. A song without a sure match stays as it is. The
   journal `player-tags-undo.txt` is on the disk before the first write, so *Undo last change* also works after a crash.
+  A change goes to `player-tags-undo.txt.new` until its first song is written, so a change that fails keeps the undo before it. A value that
+  is too long to show is never changed, and a name that is too long is never cut.
+- **Files that the player has open.** The song that plays, the next song (mpv opens it early) and the old song of a crossfade are written later,
+  or when the player closes.
+- **Two windows.** Both use the same state files. A write reads the file again and adds only its own changes. *Clear playback history* in
+  Conqueror writes `player-cleared`, so a player that is open does not bring the old plays back.
+- **Commands to mpv.** mpv keeps about 1,000 answers. `queue.c` sends 400 commands at most and keeps the rest, or a long queue loses songs.
 - **The order of covers.** The choice of the user, the file, a picture next to the song, the internet, then a generated cover. A generated
   cover is never saved and never goes to a file. Large views show "Generated cover".
 - **Requests.** `src/webget.c` makes all of them. They contain the artist, title, album and length of a song, never a path. The switch for online
@@ -38,6 +45,6 @@ picture and shows *Up next*.
 
 ## Tests
 
-- Without a window: `test_plist`, `test_shuffle`, `test_tagfind`, `test_tagwrite`, `test_covergen`, `test_lyrics`, `test_soundrule`, `test_covers`.
+- Without a window: `test_plist`, `test_shuffle`, `test_tagfind`, `test_tagwrite`, `test_covergen`, `test_lyrics`, `test_soundrule`, `test_store`, `test_covers`.
 - Hidden window: `python tools/test_player.py <build folder> [script.test]`. It makes its own media, answers as the music databases do, and
   makes no sound. `--keep <folder>` keeps the media for the next run.

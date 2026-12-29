@@ -24,6 +24,7 @@ bool sound_night_on(void);      /* quiet parts louder, loud parts quieter */
 void sound_night_turn(bool on);
 int  sound_fade(void);          /* seconds, 0: off */
 void sound_set_fade(int seconds);
+const char *sound_tail_file(void);   /* the file that the second mpv has open, or NULL */
 bool sound_fading(void);
 
 enum { SLEEP_OFF = 0, SLEEP_END = -1 };   /* else minutes */

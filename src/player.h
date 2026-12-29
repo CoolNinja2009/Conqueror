@@ -62,7 +62,9 @@ bool player_is_audio(const wchar_t *path);
 /* Plays path from start_ms (0: the beginning) in the player asked for. */
 PlayerResult player_play(const wchar_t *path, int64_t start_ms, PlayerKind kind);
 /* The same for the video path, but the player reads the copy at from (a seed has no bytes, its source has them). */
-/* Plays the songs of a list, from the song at index. details: Conqueror Player also looks for their song details (it has a sheet for them). */
+/* Plays the songs of a list, from the song at index. details: Conqueror Player also looks for their song details (it has a sheet for them).
+ * Other players get the one song: they can't start in the middle of a list. */
+bool player_is_own(void);   /* the preferred player is Conqueror Player */
 PlayerResult player_play_list(const wchar_t *const *paths, int n, int index, bool details);
 PlayerResult player_play_from(const wchar_t *path, const wchar_t *from, int64_t start_ms, PlayerKind kind);
 

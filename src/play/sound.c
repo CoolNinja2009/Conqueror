@@ -41,7 +41,6 @@ static struct {
 
     int sleep;
     double sleep_at;
-    bool held;                 /* keep-open is ours: the player stops at the end */
 } S;
 
 /* ---- the filters ---- */
@@ -135,6 +134,10 @@ void sound_level_turn(bool on) { S.level = on; pref_set_int("level", on); apply_
 
 int  sound_fade(void) { return S.fade; }
 void sound_set_fade(int s) { S.fade = s; pref_set_int("fade", s); }
+const char *sound_tail_file(void) {
+    int i = S.tail && S.from ? queue_find(S.from) : -1;
+    return i < 0 ? NULL : Q.l.v[i].path;
+}
 bool sound_fading(void) { return S.state == TAIL_PLAYS; }
 
 static void tail_gain(double db) {
@@ -202,8 +205,11 @@ static double fade_frame(void) {
     S.last = now;
     if (S.state == TAIL_PLAYS) {
         if (!it || (it->id != S.to && it->id != S.from) || P.idle) { end_tail(); return 0; }
-        int paused = P.pause;
+        int paused = P.pause, mute = P.mute;
+        double volume = P.volume;
         M.mpv_set_property(S.tail, "pause", MPV_FORMAT_FLAG, &paused);
+        M.mpv_set_property(S.tail, "mute", MPV_FORMAT_FLAG, &mute);
+        if (volume >= 0) M.mpv_set_property(S.tail, "volume", MPV_FORMAT_DOUBLE, &volume);
         if (!P.pause) S.left -= step;
         if (S.left <= 0) { end_tail(); return 0; }
         double out, in;
@@ -251,16 +257,10 @@ void sound_seeked(void) {   /* a new song also gives this event: only a move ins
 
 /* ---- the sleep timer ---- */
 
-static void hold(bool on) {
-    if (S.held == on) return;
-    S.held = on;
-    M.mpv_set_property_string(P.mpv, "keep-open", on || !queue_music() ? "always" : "yes");
-}
-
 void sound_sleep(int minutes) {
     S.sleep = minutes;
     S.sleep_at = minutes > 0 ? bare_time() + minutes * 60.0 : 0;
-    hold(minutes == SLEEP_END);
+    queue_hold_end(minutes == SLEEP_END);
     bare_wake();
 }
 
@@ -270,6 +270,8 @@ bool sound_sleeps_at_end(void) { return S.sleep == SLEEP_END; }
 
 static double sleep_frame(void) {
     if (S.sleep == SLEEP_END) {
+        if (P.loop_file && Q.repeat == PLIST_REPEAT_ONE)   /* a song that repeats has no end */
+            queue_set_repeat(pref_int("repeat", 0) ? PLIST_REPEAT_ALL : PLIST_REPEAT_OFF);
         if (P.eof) { mpv_set_flag("pause", true); sound_sleep(SLEEP_OFF); kit_say("The sleep timer stopped playback."); }
         return 0;
     }

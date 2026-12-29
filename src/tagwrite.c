@@ -18,8 +18,11 @@ static const char *const props[TAG_FIELDS] = {
     "System.Title", "System.Music.Artist", "System.Music.AlbumTitle", "System.Music.AlbumArtist", "System.Media.Year", "System.Music.TrackNumber", "System.Music.Genre",
 };
 
-static void get(PlatProps *p, const char *name, char *out, size_t cap) {
-    if (!plat_props_get(p, name, out, (int)cap)) out[0] = 0;
+/* 0, or the bit of the field when its value does not fit. */
+static unsigned get(PlatProps *p, int field, char *out, size_t cap) {
+    if (plat_props_get(p, props[field], out, (int)cap)) return 0;
+    out[0] = 0;
+    return 1u << field;
 }
 
 bool tagwrite_read(const wchar_t *path, TagSet *t) {
@@ -27,14 +30,11 @@ bool tagwrite_read(const wchar_t *path, TagSet *t) {
     memset(t, 0, sizeof *t);
     PlatProps *p = plat_props_open(path, false);
     if (!p) return false;
-    get(p, props[0], t->title, sizeof t->title);
-    get(p, props[1], t->artist, sizeof t->artist);
-    get(p, props[2], t->album, sizeof t->album);
-    get(p, props[3], t->album_artist, sizeof t->album_artist);
-    get(p, props[6], t->genre, sizeof t->genre);
-    get(p, props[4], v, sizeof v);
+    t->unread = get(p, 0, t->title, sizeof t->title) | get(p, 1, t->artist, sizeof t->artist) | get(p, 2, t->album, sizeof t->album) |
+                get(p, 3, t->album_artist, sizeof t->album_artist) | get(p, 6, t->genre, sizeof t->genre);
+    t->unread |= get(p, 4, v, sizeof v);
     t->year = libname_number(v);
-    get(p, props[5], v, sizeof v);
+    t->unread |= get(p, 5, v, sizeof v);
     t->track = libname_number(v);
     plat_props_close(p);
     return true;
@@ -63,10 +63,49 @@ static void unescape(char *s) {
     *o = 0;
 }
 
+static char *load(const wchar_t *path);
+static bool append(const wchar_t *journal, const char *text, size_t n);
+
+/* The first song of a change goes to "<journal>.new". This file takes the place of the journal when the song has its new tags, so a change
+ * that fails keeps the undo of the change before it. */
+static bool fresh;
+
+static bool new_name(const wchar_t *journal, const wchar_t *end, wchar_t *out) {
+    int n = swprintf(out, PLAT_LONG_PATH_MAX, L"%ls%ls", journal, end);
+    return n > 0 && n < PLAT_LONG_PATH_MAX;
+}
+
+/* Two windows of the player share the journal. NULL: the other one did not let go. */
+static PlatFile *hold(const wchar_t *journal) {
+    wchar_t *name = malloc(sizeof *name * PLAT_LONG_PATH_MAX);
+    PlatFile *f = NULL;
+    if (name && new_name(journal, L".lock", name))
+        for (int k = 0; k < 200 && !f; k++) {
+            if (k) plat_sleep(50);
+            f = plat_file_open(name, PLAT_OPEN_WRITE | PLAT_OPEN_ALWAYS);
+        }
+    free(name);
+    return f;
+}
+
+static void let_go(PlatFile *f) { if (f) plat_file_close(f); }   /* the file stays: a delete here can meet the open of the other window */
+
+/* The program ended between the write of a song and the move of its journal: these lines belong to the journal too. */
+static void absorb(const wchar_t *journal) {
+    wchar_t *name = malloc(sizeof *name * PLAT_LONG_PATH_MAX);
+    char *text = name && new_name(journal, L".new", name) ? load(name) : NULL;
+    char *end = text ? strrchr(text, '\n') : NULL;
+    if (text && (!end || append(journal, text, (size_t)(end + 1 - text)))) plat_delete_file(name);
+    free(text);
+    free(name);
+}
+
 bool tagwrite_begin(const wchar_t *journal) {
-    PlatFile *f = plat_file_open(journal, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS);
-    if (!f) return false;
-    plat_file_close(f);
+    PlatFile *lock = hold(journal);
+    if (!lock) return false;
+    absorb(journal);
+    let_go(lock);
+    fresh = true;
     return true;
 }
 
@@ -94,6 +133,25 @@ static TagWrite commit(const wchar_t *path, const char *const *names, const char
         if (ok && plat_props_commit(p)) r = TAGW_OK;
         plat_props_close(p);
     }
+    return r;
+}
+
+/* The old values are on the disk before the song changes. */
+static TagWrite write_with(const wchar_t *journal, const wchar_t *path, const char *lines, size_t len, const char *const *names, const char *const *values, int n) {
+    wchar_t *name = malloc(sizeof *name * PLAT_LONG_PATH_MAX);
+    PlatFile *lock = name && new_name(journal, L".new", name) ? hold(journal) : NULL;
+    TagWrite r = TAGW_FAILED;
+    if (lock) {
+        absorb(journal);
+        if (!fresh) r = append(journal, lines, len) ? commit(path, names, values, n) : TAGW_FAILED;
+        else {
+            r = append(name, lines, len) ? commit(path, names, values, n) : TAGW_FAILED;
+            if (r != TAGW_OK) plat_delete_file(name);
+            else if (plat_move(name, journal, PLAT_MOVE_REPLACE)) fresh = false;
+        }
+        let_go(lock);
+    }
+    free(name);
     return r;
 }
 
@@ -128,7 +186,7 @@ TagWrite tagwrite_file(const wchar_t *journal, const wchar_t *path, unsigned fie
         n++;
     }
     plat_props_close(p);
-    TagWrite r = !ok ? TAGW_FAILED : !n ? TAGW_OK : append(journal, lines, len) ? commit(path, names, values, n) : TAGW_FAILED;
+    TagWrite r = !ok ? TAGW_FAILED : !n ? TAGW_OK : write_with(journal, path, lines, len, names, values, n);
     free(old);
     free(lines);
     free(u8);
@@ -186,9 +244,11 @@ int tagwrite_undo_count(const wchar_t *journal) {
 
 static bool same_value(const char *a, const char *b) { return !strcmp(a, b) || (libname_number(a) && libname_number(a) == libname_number(b) && strlen(a) < 6); }
 
-int tagwrite_undo(const wchar_t *journal, int *failed, void (*done)(void *ctx, const wchar_t *path), void *ctx) {
-    char *text = load(journal), *at = text;
-    int changed = 0, bad = 0;
+int tagwrite_undo(const wchar_t *journal, int *failed, int *waits, bool (*busy)(const char *path), void (*done)(void *ctx, const wchar_t *path), void *ctx) {
+    PlatFile *lock = hold(journal);
+    if (lock) absorb(journal);
+    char *text = lock ? load(journal) : NULL, *at = text;
+    int changed = 0, bad = text ? 0 : 1, later = 0;
     wchar_t *path = malloc(sizeof *path * PLAT_LONG_PATH_MAX);
     char *now = malloc(VALUE);
     Line l = { 0 };
@@ -196,7 +256,8 @@ int tagwrite_undo(const wchar_t *journal, int *failed, void (*done)(void *ctx, c
     while (more) {
         const char *file = l.path, *names[TAG_FIELDS], *values[TAG_FIELDS];
         int n = 0;
-        PlatProps *p = plat_utf8_to_utf16(file, -1, path, PLAT_LONG_PATH_MAX) > 0 ? plat_props_open(path, false) : NULL;
+        bool wait = busy && busy(file);
+        PlatProps *p = !wait && plat_utf8_to_utf16(file, -1, path, PLAT_LONG_PATH_MAX) > 0 ? plat_props_open(path, false) : NULL;
         bool here = p != NULL;
         do {
             if (p && n < TAG_FIELDS && plat_props_get(p, l.prop, now, VALUE) && same_value(now, l.now)) {
@@ -206,7 +267,8 @@ int tagwrite_undo(const wchar_t *journal, int *failed, void (*done)(void *ctx, c
             more = next_line(&at, &l);
         } while (more && !strcmp(l.path, file));
         if (p) plat_props_close(p);
-        if (!here) bad++;
+        if (wait) later++;
+        else if (!here) bad++;
         else if (n) {
             if (commit(path, names, values, n) == TAGW_OK) {
                 changed++;
@@ -217,7 +279,9 @@ int tagwrite_undo(const wchar_t *journal, int *failed, void (*done)(void *ctx, c
     free(path);
     free(now);
     free(text);
-    if (!bad) plat_delete_file(journal);
+    if (!bad && !later) plat_delete_file(journal);
+    let_go(lock);
     if (failed) *failed = bad;
+    if (waits) *waits = later;
     return changed;
 }

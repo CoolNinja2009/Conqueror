@@ -515,6 +515,7 @@ static void arg_put(wchar_t *cmd, size_t cap, const wchar_t *a) {
 
 PlayerResult player_play(const wchar_t *path, int64_t start_ms, PlayerKind kind) { return player_play_from(path, path, start_ms, kind); }
 
+#define LISTS 8
 static bool details_next;   /* for the next start (player_play_list) */
 
 PlayerResult player_play_from(const wchar_t *path, const wchar_t *from, int64_t start_ms, PlayerKind kind) {
@@ -581,13 +582,26 @@ PlayerResult player_play_from(const wchar_t *path, const wchar_t *from, int64_t 
     return PLAYER_STARTED;
 }
 
+bool player_is_own(void) {
+    wchar_t exe[WATCH_PATH], vlc[WATCH_PATH];
+    if (!player_find_mpv(exe, WATCH_PATH)) return false;
+    if (player_preferred() == PLAYER_VLC && player_find_vlc(vlc, WATCH_PATH, exe, WATCH_PATH)) return false;
+    if (!player_find_mpv(exe, WATCH_PATH)) return false;
+    const wchar_t *name = wcsrchr(exe, PLAT_SEP);
+    return !_wcsicmp(name ? name + 1 : exe, L"ConquerorPlayer" PLAT_EXE);
+}
+
 PlayerResult player_play_list(const wchar_t *const *paths, int n, int index, bool details) {
+    static unsigned turn;   /* a new name each time: the player before can still read its list */
     if (n <= 0) return PLAYER_FAILED;
     if (index < 0 || index >= n) index = 0;
+    if (!player_is_own()) return player_play_from(paths[index], paths[index], 0, PLAYER_PREFERRED);   /* others don't know our list */
+    wchar_t leaf[32];
+    swprintf(leaf, countof(leaf), L"library-play-%u.m3u8", turn++ % LISTS);
     wchar_t dir[WATCH_PATH], file[WATCH_PATH + 32];
     size_t cap = (size_t)n * WATCH_PATH * 3 + 256, len = 0;
     db_state_dir(dir, WATCH_PATH);
-    char *text = n > 1 && !watch_private() && dir[0] && path_join(file, WATCH_PATH + 32, dir, L"library-play.m3u8") ? malloc(cap) : NULL;
+    char *text = n > 1 && !watch_private() && dir[0] && path_join(file, WATCH_PATH + 32, dir, leaf) ? malloc(cap) : NULL;
     bool ok = text != NULL;
     if (ok) {
         len = (size_t)snprintf(text, cap, "#EXTM3U\n#CONQUEROR: index=%d pos=0 mode=1 repeat=0 shuffle=0\n", index);
@@ -675,9 +689,28 @@ int player_kept_count(void) {
     return lines;
 }
 
+/* The words of the songs that played: "<hash>.lrc" in the folder "lyrics" of the state folder. */
+static void clear_lyrics(void) {
+    wchar_t dir[WATCH_PATH], path[WATCH_PATH];
+    PlatDir *d = kept_file(L"lyrics", dir) ? plat_dir_open(dir, 0) : NULL;
+    PlatDirEntry e;
+    while (d && plat_dir_next(d, &e)) {
+        size_t n = wcslen(e.name);
+        if (!(e.attrs & PLAT_ATTR_DIRECTORY) && n > 4 && !wcscmp(e.name + n - 4, L".lrc") && path_join(path, WATCH_PATH, dir, e.name)) plat_delete_file(path);
+    }
+    if (d) plat_dir_close(d);
+}
+
 void player_kept_clear(void) {
-    static const wchar_t *const names[] = { L"player-plays.txt", L"player-queue.m3u8", L"player-queue-last.m3u8", L"library-play.m3u8" };
-    wchar_t path[WATCH_PATH];
+    static const wchar_t *const names[] = { L"player-plays.txt", L"player-queue.m3u8", L"player-queue-last.m3u8" };
+    wchar_t path[WATCH_PATH], leaf[32];
+    PlatFile *f = kept_file(L"player-cleared", path) ? plat_file_open(path, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS) : NULL;   /* a player that runs now sees the time */
+    if (f) { plat_file_write_all(f, "1", 1); plat_file_close(f); }
+    for (unsigned i = 0; i < LISTS; i++) {
+        swprintf(leaf, countof(leaf), L"library-play-%u.m3u8", i);
+        if (kept_file(leaf, path)) plat_delete_file(path);
+    }
+    clear_lyrics();
     for (int i = 0; i < (int)(sizeof names / sizeof *names); i++)
         if (kept_file(names[i], path)) plat_delete_file(path);
 }

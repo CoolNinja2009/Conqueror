@@ -106,6 +106,7 @@ void art_stop_finding(void) { F.on = false; artjob_cancel(); }
 
 void art_frame(void) {
     if (artjob_news()) bare_wake();
+    if (artjob_left() && !covers_enabled()) artjob_cancel();   /* the user turned the search off */
     if (!F.on) return;
     F.total = Q.l.n;
     for (int k = 0; k < 4 && F.at < Q.l.n && artjob_left() < 40; k++) {   /* the first look tells which songs have a picture */

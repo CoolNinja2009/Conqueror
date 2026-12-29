@@ -13,7 +13,13 @@
 #define N 256
 #define COUNT(a) ((int)(sizeof(a) / sizeof *(a)))
 
-static void copy(char *out, size_t cap, const char *in) { snprintf(out, cap, "%s", in ? in : ""); }
+/* A text that does not fit is no text: a cut name must never go into a file. */
+static void copy(char *out, size_t cap, const char *in) {
+    size_t n = in ? strlen(in) : 0;
+    if (n >= cap) n = 0;
+    memcpy(out, n ? in : "", n);
+    out[n] = 0;
+}
 
 /* ---- names ---- */
 
@@ -191,6 +197,7 @@ static int read_itunes(const JsonNode *root, TagHit *out, int max) {
         *h = (TagHit){ .source = TAG_ITUNES };
         copy(h->tags.title, N, title);
         copy(h->tags.artist, N, json_get_str(r, "artistName"));
+        if (!h->tags.title[0] || !h->tags.artist[0]) { n--; continue; }
         copy(h->tags.album, N, json_get_str(r, "collectionName"));
         copy(h->tags.album_artist, N, json_get_str(r, "collectionArtistName"));
         if (cut_tail(h->tags.album, " - Single")) h->kind = TAG_KIND_SINGLE;
@@ -215,6 +222,7 @@ static void credit(const JsonNode *list, char *out, size_t cap) {
         const char *name = json_get_str(c, "name"), *join = json_get_str(c, "joinphrase");
         o += (size_t)snprintf(out + o, cap - o, "%s%s", name ? name : "", join ? join : "");
     }
+    if (o >= cap) out[0] = 0;   /* does not fit */
 }
 
 static int read_musicbrainz(const JsonNode *root, TagHit *out, int max) {
@@ -233,9 +241,12 @@ static int read_musicbrainz(const JsonNode *root, TagHit *out, int max) {
             const JsonNode *second = json_get(group, "secondary-types");
             if (!second || !second->child) h.kind = type && !strcmp(type, "Single") ? TAG_KIND_SINGLE : TAG_KIND_ALBUM;
             unsigned v = note ? version_of(note) : 0;
-            if (v && !version_mark(title)) snprintf(h.tags.title, N, "%.120s (%.120s)", title, note);   /* "live, 1998-06-01": a different recording */
+            if (v && !version_mark(title)) {   /* "live, 1998-06-01": a different recording */
+                if (snprintf(h.tags.title, N, "%s (%s)", title, note) >= N) continue;
+            }
             else copy(h.tags.title, N, title);
             credit(json_get(r, "artist-credit"), h.tags.artist, N);
+            if (!h.tags.title[0] || !h.tags.artist[0]) continue;
             copy(h.tags.album, N, json_get_str(rel, "title"));
             credit(json_get(rel, "artist-credit"), h.tags.album_artist, N);
             if (!h.tags.album_artist[0]) copy(h.tags.album_artist, N, h.tags.artist);
@@ -385,7 +396,7 @@ unsigned tagfind_changes(const TagSet *have, const TagPick *pick, bool replace) 
         unsigned f = 1u << i;
         char x[16], y[16];
         const char *a = tagfind_text(have, f, x), *b = tagfind_text(&pick->tags, f, y);
-        if (!(pick->sure & f) || !b[0] || !strcmp(a, b)) continue;
+        if (!(pick->sure & f) || (have->unread & f) || !b[0] || !strcmp(a, b)) continue;
         if (empty_name(a) || replace) m |= f;
     }
     return m;

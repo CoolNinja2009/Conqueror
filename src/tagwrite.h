@@ -21,13 +21,15 @@ typedef enum TagWrite {
 
 /* The tags of a file now. False when it has no readable tags. */
 bool tagwrite_read(const wchar_t *path, TagSet *out);
-/* Starts a new journal (it replaces the last one). False: no write must follow. */
+/* Starts a new change: its first song that gets new tags replaces the journal of the change before. Without this call, the next songs join
+ * that change. False: no write must follow. */
 bool tagwrite_begin(const wchar_t *journal);
 /* Writes the fields of new_tags to a file. The last journal of tagwrite_begin gets the old values. */
 TagWrite tagwrite_file(const wchar_t *journal, const wchar_t *path, unsigned fields, const TagSet *new_tags);
 /* How many files the journal can take back. */
 int  tagwrite_undo_count(const wchar_t *journal);
-/* Puts the old values back, tells each file to done, and removes the journal when no file failed. Returns the files that changed. */
-int  tagwrite_undo(const wchar_t *journal, int *failed, void (*done)(void *ctx, const wchar_t *path), void *ctx);
+/* Puts the old values back, tells each file to done, and removes the journal when no file failed or waits. busy (or NULL): this file must
+ * not change now. waits: how many of these there are; call again for them. Returns the files that changed. */
+int  tagwrite_undo(const wchar_t *journal, int *failed, int *waits, bool (*busy)(const char *path), void (*done)(void *ctx, const wchar_t *path), void *ctx);
 
 #endif

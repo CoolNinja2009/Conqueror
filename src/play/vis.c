@@ -19,6 +19,7 @@
 #include "vis.h"
 #include "vis_draw.h"
 #include "vis_dsp.h"
+#include "store.h"
 #include "vis_feed.h"
 #include "../plat/plat.h"
 
@@ -406,7 +407,7 @@ static void online_step(void) {
         if (beside) bare_wake();
         else draw_cover();
         PlatStat st;
-        if (!beside && covers_enabled() && named && plat_stat(full, &st)) {
+        if (!beside && covers_enabled() && !store_is_private() && named && plat_stat(full, &st)) {
             CoverSong song = { .duration = P.dur > 0 ? P.dur : 0 };
             mpv_node meta;
             if (M.mpv_get_property(P.mpv, "metadata", MPV_FORMAT_NODE, &meta) >= 0) {

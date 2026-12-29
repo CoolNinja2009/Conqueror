@@ -17,7 +17,7 @@
 #include "ui.h"
 
 #define HAND 4.0        /* seconds after a turn of the wheel until the words follow the song again */
-#define LINES 600
+#define LINES 1500
 
 /* ---- lyrics ---- */
 
@@ -106,7 +106,8 @@ void lyrics_page(void) {
         if (again) ask(it, true);
         return;
     }
-    int active = l->synced ? lyrics_at(l, P.pos - Y.shift) : -1, n = l->n < LINES ? l->n : LINES;
+    int n = l->n < LINES ? l->n : LINES, active = l->synced ? lyrics_at(l, P.pos - Y.shift) : -1;
+    if (active >= n) active = n - 1;
     BareState list = { 0 };
     bare_column(.id = BARE_ID("ly_list"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .pad = { 10, 10, l->synced ? 260.0f : 20.0f, 10 }, .gap = 2,
                 .a11y = { .role = BARE_ROLE_LIST, .label = "Lyrics" }) {

@@ -4,7 +4,7 @@
 
 Without scripts, all of tests/bare_player/ run, at the same time. Made-up songs, videos and subtitles are made once with ffmpeg. The first
 line of a script tells what the player opens: "# open: Music" (a path below the media folder), or "# open:" for nothing. "# args: ..." adds
-options of mpv. "# state: <name>=<text>" puts a file into the state folder ("|" is a line break). Pictures of "shot" go to
+options of mpv. "# state: <name>=<text>" puts a file into the state folder ("|" is a line break, "{many}" is 3,000 songs). Pictures of "shot" go to
 <build folder>/bare-player.
 """
 import os, shutil, subprocess, sys, tempfile, glob
@@ -156,7 +156,7 @@ def main():
             for s in head.get('state', []):
                 name, text = s.split('=', 1)
                 with open(os.path.join(state, name), 'w', encoding='utf-8') as f:
-                    f.write(text.replace('|', '\n').replace('{media}', files))
+                    f.write(text.replace('{many}', '|'.join(['{media}/Loose/Unknown Song.mp3'] * 3000)).replace('|', '\n').replace('{media}', files))
             env = {**os.environ, 'CONQUEROR_STATE_DIR': state, 'MPV_HOME': os.path.join(root, 'mpv'), 'CONQUEROR_WEB_SERVER': '' if 'offline' in head else f'http://127.0.0.1:{server.server_port}'}
             with open(script, encoding='utf-8') as f:
                 text = ('expect #play\n' if any(head.get('open', [])) else '') + f.read().replace('{media}', files.replace('\\', '/')).replace('{state}', state.replace('\\', '/'))

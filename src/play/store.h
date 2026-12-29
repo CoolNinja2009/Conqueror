@@ -13,6 +13,8 @@ char *store_read(const wchar_t *path, size_t max, size_t *len);
 /* Writes a new file and puts it in the place of the old one, so that a stop at any time leaves one of the two. */
 bool store_write(const wchar_t *path, const void *data, size_t len);
 
+/* Two windows can write the same files, so each write reads the file again and puts only its own changes on top. */
+
 /* The choices. A test or private playback without a state folder keeps them in memory only. */
 int  pref_int(const char *key, int def);
 void pref_set_int(const char *key, int value);
@@ -31,6 +33,8 @@ void  plays_part(const char *path, double part);
 void  plays_watched(const char *path, bool on);   /* the user marks a video */
 /* Forgets all plays. */
 void  plays_clear(void);
+/* The user cleared the playback history in Conqueror after this file time, while this player ran. */
+bool  store_cleared_after(uint64_t t);
 /* Private playback: nothing is written from now on. */
 void  store_private(bool on);
 bool  store_is_private(void);

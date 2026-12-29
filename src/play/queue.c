@@ -35,6 +35,8 @@ static struct {
     bool shuffled;              /* the order now is a shuffled one */
     bool again;                 /* shuffled before the tags were known: once more when they are */
     double save_at;             /* 0: nothing to save */
+    uint64_t changed_at;        /* file time of the last change */
+    bool reopens;               /* the kept queue opens again: it is not the last one */
     int64_t playing;            /* id of the item that plays */
     char *path;                 /* its path */
     PlistKind kind;
@@ -47,9 +49,40 @@ static struct {
 
 /* ---- mpv ---- */
 
+/* mpv has room for about 1,000 answers. Commands above IN_MPV wait here, in their order: a command that is lost would lose a song. */
+#define IN_MPV 400
+typedef struct Later { struct Later *next; char *arg[4]; } Later;
+static struct { Later *first, **last; int in_mpv; } W;
+
+static bool give(const char *const v[4]) {
+    const char *args[] = { v[0], v[1], v[2], v[3], NULL };
+    int r = M.mpv_command_async(P.mpv, QUEUE_REPLY, args);
+    if (r >= 0) W.in_mpv++;
+    else if (r != MPV_ERROR_EVENT_QUEUE_FULL && S.open > 0) S.open--;   /* it can never run */
+    return r != MPV_ERROR_EVENT_QUEUE_FULL;
+}
+
+static void give_more(void) {
+    while (W.first && W.in_mpv < IN_MPV) {
+        Later *l = W.first;
+        if (!give((const char *const *)l->arg)) { bare_wake_in(0.05f); return; }
+        W.first = l->next;
+        for (int i = 0; i < 4; i++) free(l->arg[i]);
+        free(l);
+    }
+}
+
 static void send(const char *a, const char *b, const char *c, const char *d) {
-    const char *args[] = { a, b, c, d, NULL };
-    if (M.mpv_command_async(P.mpv, QUEUE_REPLY, args) >= 0) S.open++;
+    const char *v[4] = { a, b, c, d };
+    S.open++;
+    if (!W.first && W.in_mpv < IN_MPV && give(v)) return;
+    Later *l = calloc(1, sizeof *l);
+    if (!l) { S.open--; return; }
+    for (int i = 0; i < 4 && v[i]; i++) l->arg[i] = _strdup(v[i]);
+    if (!W.first) W.last = &W.first;
+    *W.last = l;
+    W.last = &l->next;
+    bare_wake();
 }
 
 static void send_index(const char *cmd, int a, int b) {
@@ -65,6 +98,7 @@ static void option(const char *name, const char *value) {
 
 static void changed(void) {
     Q.changes++;
+    S.changed_at = plat_time_now();
     S.save_at = bare_time() + SAVE_AFTER;
     bare_wake_in((float)SAVE_AFTER + 0.05f);
 }
@@ -88,12 +122,28 @@ void queue_title(const PlistItem *it, char *out, size_t cap) {
 
 /* ---- the mode ---- */
 
+static struct { bool on; char *before; } H;   /* the sleep timer holds the player at the end of the item */
+
+void queue_hold_end(bool on) {
+    if (H.on == on) return;
+    H.on = on;
+    if (on) {
+        H.before = M.mpv_get_property_string(P.mpv, "keep-open");
+        M.mpv_set_property_string(P.mpv, "keep-open", "always");
+    } else {
+        bool own = opts_saved("keep-open");   /* the choice of the user comes back; else the mode decides, which can be a new one */
+        M.mpv_set_property_string(P.mpv, "keep-open", own && H.before ? H.before : Q.mode == PLIST_MUSIC ? "yes" : "always");
+        M.mpv_free(H.before);
+        H.before = NULL;
+    }
+}
+
 static void apply_mode(void) {
     Q.mode = plist_mode(&Q.l, Q.choice);
     if (S.applied == Q.mode) return;
     S.applied = Q.mode;
     bool music = Q.mode == PLIST_MUSIC;
-    option("keep-open", music ? "yes" : "always");   /* always: "Up next" counts down on the last picture */
+    if (!H.on) option("keep-open", music ? "yes" : "always");   /* always: "Up next" counts down on the last picture */
     option("prefetch-playlist", music ? "yes" : "no");
     option("gapless-audio", "weak");
 }
@@ -288,6 +338,8 @@ void queue_event(const mpv_event *e) {
     if (e->event_id == MPV_EVENT_COMMAND_REPLY) {
         if (e->reply_userdata != QUEUE_REPLY) return;
         if (S.open > 0) S.open--;
+        if (W.in_mpv > 0) W.in_mpv--;
+        give_more();
         if (!S.open) sync_now();
     } else {
         const mpv_event_property *p = e->data;
@@ -303,7 +355,7 @@ static bool kept_file(const wchar_t *name, wchar_t *out) { return opts_state_fil
 static void save(void) {
     S.save_at = 0;
     wchar_t file[PLAT_PATH_MAX];
-    if (store_is_private() || !Q.l.n || !kept_file(KEPT, file)) return;
+    if (store_is_private() || !Q.l.n || store_cleared_after(S.changed_at) || !kept_file(KEPT, file)) return;
     PlistFile x = { .index = Q.l.at, .pos = P.eof || P.pos < 5 ? 0 : P.pos, .mode = Q.choice, .repeat = Q.repeat, .shuffle = S.shuffled ? Q.shuffle : 0 };
     size_t n = 0;
     char *text = plist_write(&Q.l, NULL, &x, &n);
@@ -314,7 +366,7 @@ static void save(void) {
 /* The queue of the last start becomes the "last queue" when a different one takes its place. */
 static void keep_last(void) {
     wchar_t file[PLAT_PATH_MAX], last[PLAT_PATH_MAX];
-    if (store_is_private()) return;
+    if (store_is_private() || S.reopens) return;
     if (Q.l.n) save();
     if (kept_file(KEPT, file) && kept_file(KEPT_LAST, last) && plat_attrs(file) != PLAT_ATTR_INVALID) plat_move(file, last, PLAT_MOVE_REPLACE);
 }
@@ -672,10 +724,17 @@ static bool open_kept(const wchar_t *name, bool play) {
 
 void queue_open_last(void) {
     wchar_t last[PLAT_PATH_MAX], other[PLAT_PATH_MAX];
+    if (store_is_private()) {   /* nothing on the disk changes */
+        if (!open_kept(KEPT_LAST, true)) kit_say("Couldn't open the last queue.");
+        return;
+    }
     if (!kept_file(KEPT_LAST, last) || !kept_file(L"player-queue-open.m3u8", other)) return;
     if (!plat_move(last, other, PLAT_MOVE_REPLACE)) return;   /* take() writes the queue of now to the name of the last one */
-    if (!open_kept(L"player-queue-open.m3u8", true)) kit_say("Couldn't open the last queue.");
-    plat_delete_file(other);
+    if (open_kept(L"player-queue-open.m3u8", true)) plat_delete_file(other);
+    else {
+        plat_move(other, last, PLAT_MOVE_REPLACE);
+        kit_say("Couldn't open the last queue.");
+    }
 }
 
 double queue_length(int *unknown) {
@@ -699,7 +758,11 @@ void queue_init(void) {
 
 void queue_start(const char *const *files, int n) {
     if (n) open_files(files, n, -1, KEEP);
-    else open_kept(KEPT, false);
+    else {
+        S.reopens = true;
+        open_kept(KEPT, false);
+        S.reopens = false;
+    }
 }
 
 static void take_tags(void) {
@@ -750,6 +813,7 @@ void queue_reread(const char *path) {
 }
 
 void queue_frame(void) {
+    give_more();
     take_tags();
     uint64_t tick = plat_ticks_ms();
     static bool played;

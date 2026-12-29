@@ -5,19 +5,28 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "covers.h"
 #include "kit.h"
 #include "queue.h"
+#include "sound.h"
+#include "store.h"
 #include "tagjob.h"
 #include "ui.h"
 
 #define ROW 50.0f
 
-static struct { bool open, replace; bool chosen; int at; int undo; TagJob ran; } S;
+static struct { bool open, replace, online; bool chosen; int at; int undo; TagJob ran; } S;
 
 static const char *const labels[TAG_FIELDS] = { "Title", "Artist", "Album", "Album artist", "Year", "Track", "Genre" };
 
 void details_open(const PlistItem *items, int n) {
-    if (!tagjob_search(items, n)) { kit_say("Wait until the tags are written."); return; }
+    if (tagjob_running() == TAGJOB_WRITE || tagjob_running() == TAGJOB_UNDO) {   /* the sheet of the change that runs or waits */
+        S.open = true;
+        bare_wake();
+        return;
+    }
+    S.online = covers_enabled() && !store_is_private();
+    if (!tagjob_search(items, n, S.online)) { kit_say("Wait until the tags are written."); return; }
     S.open = true;
     S.at = 0;
     S.chosen = false;
@@ -30,9 +39,15 @@ static void changed(const char *path) { queue_reread(path); }
 
 void details_frame(void) {
     const PlistItem *it = queue_now();
-    tagjob_playing(it && P.path[0] && !P.idle ? it->path : NULL);
+    /* mpv opens the next song early, and a fade has the last one open. With two songs that repeat, one of them must be free at some time */
+    int next = queue_music() && !(Q.repeat == PLIST_REPEAT_ALL && Q.l.n <= 2) ? queue_next_index() : -1;
+    bool on = it && P.path[0] && !P.idle;
+    tagjob_playing((const char *const[TAGJOB_OPEN]){ on ? it->path : NULL, on && next >= 0 ? Q.l.v[next].path : NULL, sound_tail_file() });
     TagJob ran = tagjob_running();
     tagjob_poll(changed);
+    static bool rested;
+    if (tagjob_rests() && !rested) S.undo = tagjob_undo_count();
+    rested = tagjob_rests();
     if (ran == TAGJOB_NONE || tagjob_running() != TAGJOB_NONE) return;
     char text[160], count[48];
     S.undo = tagjob_undo_count();
@@ -83,6 +98,8 @@ static const char *state_text(const TagRow *r, unsigned fields, bool replace) {
     case ROW_NONE: return "Not found.";
     case ROW_OFFLINE: return "No answer. Check your connection.";
     case ROW_NO_TAGS: return "This type of file can't hold tags.";
+    case ROW_CLOUD: return "This file is only online.";
+    case ROW_OFF: return "Not checked.";
     default: return fields ? "" : tagfind_changes(&r->have, &r->pick, replace) ? "Turned off." : "Nothing to change.";
     }
 }
@@ -101,7 +118,7 @@ static void song_row(int i, TagRow *r) {
     char what[1200], name[400];
     const char *title = r->have.title[0] ? r->have.title : kit_base_name(r->path);
     change_text(r, fields, what, sizeof what);
-    if (!what[0]) snprintf(what, sizeof what, "%s", state_text(r, fields, S.replace));
+    if (!what[0] || r->wrote != WROTE_NOT) snprintf(what, sizeof what, "%s", state_text(r, fields, S.replace));
     snprintf(name, sizeof name, "%s", title);
     bare_row(.id = BARE_IDI("dt_row", i), .width = BARE_GROW, .height = ROW - 2, .pad = { 0, 10, 0, 10 }, .gap = 12, .radius = 10, .align = BARE_CENTER,
              .color = S.at == i ? BARE_RGBA(72, 160, 255, 40) : BARE_CLEAR, .hover = { .color = S.at == i ? BARE_RGBA(72, 160, 255, 40) : HOVER }, .focusable = true,
@@ -161,7 +178,8 @@ void details_sheet(BareVec2 size) {
                 if (kit_icon_button(BARE_ID("dt_close"), "Close", IC_CLOSE, 11, 32, false)) close = true;
             }
             if (job == TAGJOB_SEARCH) snprintf(text, sizeof text, "Checking song %d of %d\xE2\x80\xA6", tagjob_done() + (tagjob_done() < n), n);
-            else if (job != TAGJOB_NONE) snprintf(text, sizeof text, waits ? "Changing the tags\xE2\x80\xA6" : "Restoring the old tags\xE2\x80\xA6");
+            else if (job != TAGJOB_NONE) snprintf(text, sizeof text, tagjob_rests() ? "The last songs change when they end." : waits ? "Changing the tags\xE2\x80\xA6" : tagjob_waits() ? "The last old tags come back when their songs end." : "Restoring the old tags\xE2\x80\xA6");
+            else if (!S.online) snprintf(text, sizeof text, "%s", store_is_private() ? "Private playback doesn't search online." : "Online search for music details is off in Conqueror's settings.");
             else {
                 kit_count(count, sizeof count, songs, "song", "songs");
                 snprintf(text, sizeof text, songs ? "New details for %s." : "No new details to write.", count);
@@ -183,10 +201,10 @@ void details_sheet(BareVec2 size) {
                 }
             }
             bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
-                bare_text("Names and lengths go to iTunes and MusicBrainz.", .size = 11.5f, .color = FAINT, .nowrap = true, .ellipsis = true, .max_lines = 1);
+                bare_text(S.online ? "Names and lengths go to iTunes and MusicBrainz." : " ", .size = 11.5f, .color = FAINT, .nowrap = true, .ellipsis = true, .max_lines = 1);
                 bare_box(.width = BARE_GROW);
                 if (job == TAGJOB_SEARCH) { if (kit_button(BARE_ID("dt_stop"), "Stop", false, false)) tagjob_cancel(); }
-                else if (S.undo && kit_button(BARE_ID("dt_undo"), "Undo last change", false, job != TAGJOB_NONE)) tagjob_undo();
+                else if (S.undo && kit_button(BARE_ID("dt_undo"), "Undo last change", false, job != TAGJOB_NONE && !tagjob_rests())) tagjob_undo();
                 kit_count(count, sizeof count, songs, "song", "songs");
                 snprintf(text, sizeof text, songs ? "Change %s" : "Change songs", count);
                 if (kit_button(BARE_ID("dt_write"), text, true, !songs || job != TAGJOB_NONE)) tagjob_write(S.replace);

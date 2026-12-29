@@ -191,6 +191,10 @@ static void pump(void) {
             vis_file_loaded();
         }
         else if (e->event_id == MPV_EVENT_START_FILE) P.ab_a = P.ab_b = -1;
+        else if (e->event_id == MPV_EVENT_END_FILE) {
+            const mpv_event_end_file *end = e->data;
+            if (end && end->reason == MPV_END_FILE_REASON_ERROR) ui_start_done();   /* the place was for this file only */
+        }
         else if (e->event_id == MPV_EVENT_VIDEO_RECONFIG) video_children();
         else if (e->event_id == MPV_EVENT_CLIENT_MESSAGE) {
             const mpv_event_client_message *m = e->data;
@@ -555,6 +559,7 @@ int main(int argc, char **argv) {
     M.mpv_terminate_destroy(P.mpv);   /* tells IPC clients (Conqueror) it ended */
     P.mpv = NULL;
     plat_playwin_destroy();
+    tagjob_finish();   /* now no song is open */
     bare_quit();
     return 0;
 }

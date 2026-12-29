@@ -535,11 +535,10 @@ static void play_song(int at) {
 
 /* The sheet for song details is a part of Conqueror Player. */
 static bool own_player(void) {
-    wchar_t exe[1024];
     static uint64_t asked;
     static bool own;
     if (!asked || plat_ticks_ms() - asked > 5000) {
-        own = player_preferred() == PLAYER_MPV && player_find_mpv(exe, 1024) && wcsstr(exe, L"ConquerorPlayer") != NULL;
+        own = player_is_own();
         asked = plat_ticks_ms();
     }
     return own;

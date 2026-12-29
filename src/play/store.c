@@ -7,11 +7,13 @@
 
 #include "opts.h"
 #include "../plat/plat_file.h"
+#include "../plat/plat_fsinfo.h"
 #include "../plat/plat_paths.h"
 #include "../plat/plat_sync.h"
 #include "../plat/plat_time.h"
 
 #define MAX_PREFS 128
+#define MAX_SHIFTS 60           /* choices for one song ("words-..."): the oldest go first */
 #define MAX_PLAYS 20000        /* the oldest go first */
 #define HOUR 36000000000ull    /* in file time */
 
@@ -55,11 +57,15 @@ bool store_write(const wchar_t *path, const void *data, size_t len) {
 static struct { char key[40], value[256]; } prefs[MAX_PREFS];
 static int nprefs = -1;
 
-static void prefs_read(void) {
-    if (nprefs >= 0) return;
+static bool there(const wchar_t *file) { return plat_attrs(file) != PLAT_ATTR_INVALID; }
+
+/* Reads the file again, so that the choices of another window stay. False: the file is there, but it cannot be read now. */
+static bool prefs_load(void) {
+    if (nprefs < 0) nprefs = 0;
+    wchar_t file[PLAT_PATH_MAX] = L"";
+    char *all = opts_state_file(L"player-prefs.conf", file) ? store_read(file, 1 << 17, NULL) : NULL;
+    if (!all) return !file[0] || !there(file);
     nprefs = 0;
-    wchar_t file[PLAT_PATH_MAX];
-    char *all = opts_state_file(L"player-prefs.conf", file) ? store_read(file, 1 << 16, NULL) : NULL;
     for (char *s = all ? strtok(all, "\r\n") : NULL; s && nprefs < MAX_PREFS; s = strtok(NULL, "\r\n")) {
         char *eq = strchr(s, '=');
         if (!eq || *s == '#') continue;
@@ -68,6 +74,22 @@ static void prefs_read(void) {
         snprintf(prefs[nprefs++].value, sizeof prefs[0].value, "%s", eq + 1);
     }
     free(all);
+    return true;
+}
+
+static void prefs_read(void) { if (nprefs < 0) prefs_load(); }
+
+static void pref_drop(int i) {
+    memmove(prefs + i, prefs + i + 1, sizeof prefs[0] * (size_t)(nprefs - i - 1));
+    nprefs--;
+}
+
+/* Room for one more: the oldest choice for one song goes. */
+static void prefs_room(bool song) {
+    int songs = 0, first = -1;
+    for (int i = 0; i < nprefs; i++)
+        if (!strncmp(prefs[i].key, "words-", 6)) { songs++; if (first < 0) first = i; }
+    if (first >= 0 && ((song && songs >= MAX_SHIFTS) || nprefs == MAX_PREFS)) pref_drop(first);
 }
 
 static int pref_index(const char *key) {
@@ -90,7 +112,13 @@ int pref_int(const char *key, int def) {
 void pref_set_text(const char *key, const char *value) {
     int i = pref_index(key);
     if (i >= 0 && !strcmp(prefs[i].value, value)) return;
+    char now[sizeof prefs[0].value];
+    snprintf(now, sizeof now, "%s", value);   /* value can be a part of the table */
+    value = now;
+    bool can = prefs_load();
+    i = pref_index(key);
     if (i < 0) {
+        prefs_room(!strncmp(key, "words-", 6));
         if (nprefs == MAX_PREFS) return;
         i = nprefs++;
         snprintf(prefs[i].key, sizeof prefs[0].key, "%s", key);
@@ -99,7 +127,7 @@ void pref_set_text(const char *key, const char *value) {
     for (char *c = prefs[i].value; *c; c++)
         if (*c == '\r' || *c == '\n') *c = ' ';
     wchar_t file[PLAT_PATH_MAX];
-    if (!opts_state_file(L"player-prefs.conf", file)) return;
+    if (!can || !opts_state_file(L"player-prefs.conf", file)) return;
     size_t cap = (size_t)nprefs * sizeof prefs[0] + 64, n = 0;
     char *out = malloc(cap);
     if (!out) return;
@@ -116,10 +144,12 @@ void pref_set_int(const char *key, int value) {
 
 /* ---- the plays ---- */
 
-typedef struct Row { uint64_t song, last; int plays, skips, part; } Row;
+/* plays0, skips0: what the file had. mine: this window changed the row, set: the user marked it. */
+typedef struct Row { uint64_t song, last; int plays, skips, part, plays0, skips0; bool mine, set; } Row;
 static Row *rows;          /* sorted by song */
 static int nrows = -1, rows_cap;
 static bool dirty;
+static uint64_t began;     /* file time of the first read */
 
 static uint64_t path_hash(const char *path) {
     uint64_t h = 0xCBF29CE484222325ull;
@@ -149,21 +179,54 @@ static bool room(void) {
     return true;
 }
 
-static void plays_read(void) {
-    if (nrows >= 0) return;
+/* False: the file is there, but it cannot be read now. */
+static bool plays_load(void) {
     nrows = 0;
-    wchar_t file[PLAT_PATH_MAX];
+    wchar_t file[PLAT_PATH_MAX] = L"";
     char *all = opts_state_file(L"player-plays.txt", file) ? store_read(file, 4 << 20, NULL) : NULL;
+    bool ok = all || !file[0] || !there(file);
     for (char *s = all ? strtok(all, "\r\n") : NULL; s; s = strtok(NULL, "\r\n")) {
         Row r = { 0 };
         unsigned long long song, last;
         if (sscanf(s, "%llx %d %d %llu %d", &song, &r.plays, &r.skips, &last, &r.part) < 4 || !room()) continue;
         r.song = song;
         r.last = last;
+        r.plays0 = r.plays;
+        r.skips0 = r.skips;
         rows[nrows++] = r;
     }
     free(all);
     if (nrows) qsort(rows, (size_t)nrows, sizeof *rows, by_song);
+    return ok;
+}
+
+static void plays_read(void) {
+    if (nrows >= 0) return;
+    began = plat_time_now();
+    plays_load();
+}
+
+/* The row of a song, new when there is none. */
+static Row *row_of(uint64_t song) {
+    Row key = { .song = song };
+    Row *r = nrows ? bsearch(&key, rows, (size_t)nrows, sizeof *rows, by_song) : NULL;
+    if (r) return r;
+    if (!room()) return NULL;
+    int at = nrows++;
+    while (at > 0 && rows[at - 1].song > song) { rows[at] = rows[at - 1]; at--; }
+    rows[at] = key;
+    return &rows[at];
+}
+
+/* Conqueror writes this file when the user clears the playback history: what a player knows from before does not come back. */
+static uint64_t cleared_at(void) {
+    wchar_t file[PLAT_PATH_MAX];
+    PlatStat st;
+    return opts_state_file(L"player-cleared", file) && plat_stat(file, &st) ? st.written : 0;
+}
+bool store_cleared_after(uint64_t t) {
+    uint64_t c = cleared_at();
+    return c > t && began && c > began;
 }
 
 Plays plays_of(const char *path) {
@@ -178,15 +241,9 @@ Plays plays_of(const char *path) {
 static Row *row_for(const char *path) {
     if (secret) return NULL;
     plays_read();
-    Row key = { .song = path_hash(path) };
-    Row *r = nrows ? bsearch(&key, rows, (size_t)nrows, sizeof *rows, by_song) : NULL;
-    if (!r) {
-        if (!room()) return NULL;
-        int at = nrows++;
-        while (at > 0 && rows[at - 1].song > key.song) { rows[at] = rows[at - 1]; at--; }
-        rows[at] = key;
-        r = &rows[at];
-    }
+    Row *r = row_of(path_hash(path));
+    if (!r) return NULL;
+    r->mine = true;
     r->last = plat_time_now();
     dirty = true;
     return r;
@@ -210,19 +267,43 @@ void plays_watched(const char *path, bool on) {
     Row *r = row_for(path);
     if (!r) return;
     r->plays = on ? 1 : 0;
+    r->set = true;
     r->part = 0;
 }
 
 void plays_clear(void) {
     plays_read();
     nrows = 0;
-    dirty = true;
-    store_close();
+    dirty = false;
+    wchar_t file[PLAT_PATH_MAX];
+    if (!secret && opts_state_file(L"player-plays.txt", file)) store_write(file, "", 0);
+}
+
+/* Another window can have written the file since the first read: only the changes of this one go on top. */
+static bool plays_merge(void) {
+    int n = 0;
+    Row *mine = malloc(sizeof *mine * (size_t)(nrows + 1));
+    if (!mine) return false;
+    uint64_t cleared = cleared_at();
+    for (int i = 0; i < nrows; i++) if (rows[i].mine && rows[i].last > cleared) mine[n++] = rows[i];
+    if (!plays_load()) { free(mine); return false; }
+    for (int i = 0; i < n; i++) {
+        const Row *m = &mine[i];
+        Row *r = row_of(m->song);
+        if (!r) continue;
+        r->plays = m->set ? m->plays : r->plays + (m->plays > m->plays0 ? m->plays - m->plays0 : 0);
+        r->skips += m->skips > m->skips0 ? m->skips - m->skips0 : 0;
+        if (m->last >= r->last) { r->last = m->last; r->part = m->part; }
+        r->plays0 = r->plays;
+        r->skips0 = r->skips;
+    }
+    free(mine);
+    return true;
 }
 
 void store_close(void) {
     wchar_t file[PLAT_PATH_MAX];
-    if (!dirty || nrows < 0 || !opts_state_file(L"player-plays.txt", file)) return;
+    if (!dirty || nrows < 0 || !opts_state_file(L"player-plays.txt", file) || !plays_merge()) return;
     dirty = false;
     if (nrows > MAX_PLAYS) {
         qsort(rows, (size_t)nrows, sizeof *rows, by_last);

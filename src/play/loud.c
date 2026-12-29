@@ -22,7 +22,7 @@
 #define REPORT (64 * 1024)
 #define NO_GAIN 1000.0      /* silence, or a file that ffmpeg cannot read */
 
-typedef struct Known { uint64_t key; double gain; } Known;
+typedef struct Known { uint64_t key; double gain; bool now; } Known;   /* now: ffmpeg did not run, so the next start tries again */
 typedef struct Job { uint64_t key; wchar_t *path; } Job;
 
 static struct {
@@ -56,21 +56,23 @@ static char *measure(const wchar_t *path) {
     int cap = (int)(wcslen(L.exe) + wcslen(path)) * 2 + 512, n = 0;
     wchar_t *cl = malloc(sizeof *cl * (size_t)cap);
     char *text = malloc(REPORT + 1);
-    PlatFile *rd = NULL, *wr = NULL, *nul = NULL;
+    PlatFile *rd = NULL, *wr = NULL, *nul = NULL, *in = NULL;
     bool ok = cl && text;
     for (size_t i = 0; ok && i < sizeof args / sizeof *args; i++) ok = vis_arg_append(cl, cap, &n, args[i]);
     ok = ok && plat_pipe(&rd, &wr, 1 << 16, false, true) &&
-         (nul = plat_file_open(PL("NUL"), PLAT_OPEN_READ | PLAT_OPEN_WRITE | PLAT_SHARE_READ | PLAT_SHARE_WRITE | PLAT_OPEN_INHERIT)) != NULL;
+         (nul = plat_file_open(PL("NUL"), PLAT_OPEN_WRITE | PLAT_SHARE_READ | PLAT_SHARE_WRITE | PLAT_OPEN_INHERIT)) != NULL &&
+         (in = plat_file_open(PL("NUL"), PLAT_OPEN_READ | PLAT_SHARE_READ | PLAT_SHARE_WRITE | PLAT_OPEN_INHERIT)) != NULL;   /* Windows takes each handle once */
     PlatProc *proc = NULL;
     if (ok) {
         PlatProcSpec spec = { .exe = L.exe, .cmdline = cl, .flags = PLAT_PROC_NO_WINDOW | PLAT_PROC_LOW_PRIORITY | PLAT_PROC_KILL_ON_CLOSE | PLAT_PROC_INHERIT,
-                              .std_in = nul, .std_out = nul, .std_err = wr };
+                              .std_in = in, .std_out = nul, .std_err = wr };
         bool failed = false;
         proc = plat_launch_helper(&spec, &failed);
         ok = proc != NULL;
     }
     if (wr) plat_file_close(wr);
     if (nul) plat_file_close(nul);
+    if (in) plat_file_close(in);
     free(cl);
     size_t have = 0;
     if (ok) {
@@ -106,11 +108,12 @@ static unsigned run(void *arg) {
         plat_unlock(&L.lock);
         char *report = measure(j.path);
         double lufs = 0, peak = 0, gain = report && loud_read(report, &lufs, &peak) ? loud_gain(lufs, peak) : NO_GAIN;
+        bool ran = report && strstr(report, "Summary:");
         free(report);
         free(j.path);
         plat_lock(&L.lock);
         L.busy = 0;
-        if (!plat_atomic_get(&L.quit) && L.ndone < WAITING * 2) L.done[L.ndone++] = (Known){ j.key, gain };
+        if (!plat_atomic_get(&L.quit) && L.ndone < WAITING * 2) L.done[L.ndone++] = (Known){ j.key, gain, !ran };
         bare_wake();
     }
     plat_unlock(&L.lock);
@@ -185,7 +188,7 @@ void loud_stop(void) {
     size_t cap = (size_t)L.n * 32 + 1, n = 0;
     char *text = L.dirty && !store_is_private() && opts_state_file(L"player-loudness.txt", file) ? malloc(cap) : NULL;
     if (!text) return;
-    for (int i = 0; i < L.n; i++) n += (size_t)snprintf(text + n, cap - n, "%016" PRIx64 " %.2f\n", L.v[i].key, L.v[i].gain);
+    for (int i = 0; i < L.n; i++) if (!L.v[i].now) n += (size_t)snprintf(text + n, cap - n, "%016" PRIx64 " %.2f\n", L.v[i].key, L.v[i].gain);
     store_write(file, text, n);
     free(text);
 }

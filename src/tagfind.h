@@ -11,6 +11,7 @@
 typedef struct TagSet {
     char title[256], artist[256], album[256], album_artist[256], genre[128];   /* UTF-8 */
     int year, track;                                                           /* 0: none */
+    unsigned unread;    /* TAG_...: the file has a value that is too long for here, or that cannot be read. It must stay */
 } TagSet;
 
 enum { TAG_TITLE = 1, TAG_ARTIST = 2, TAG_ALBUM = 4, TAG_ALBUM_ARTIST = 8, TAG_YEAR = 16, TAG_TRACK = 32, TAG_GENRE = 64, TAG_FIELDS = 7, TAG_ALL = 127 };

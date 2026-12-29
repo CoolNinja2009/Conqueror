@@ -14,6 +14,8 @@ shot "details_queue.png"
 # the way back, also later
 click button "Queue options"
 click menu-item "Get song details…"
-expect text "No new details to write."
+# the song that plays and the next one are open in the player: a change waits, and the way back is there
+expect text "The last songs change when they end."
+expect list-item "Mira Vale - Glass Garden.mp3" value "Changes when this song ends."
 click button "Undo last change"
-expect text "Restored the old tags of 3 songs."
+expect text "Restored the old tags of 2 songs."

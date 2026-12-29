@@ -22,6 +22,7 @@ void queue_init(void);          /* after mpv started */
 void queue_start(const char *const *files, int n);   /* of the command line. Without a file, the kept queue comes back and waits */
 void queue_frame(void);
 void queue_close(void);
+void queue_hold_end(bool on);   /* true: the player stops at the end of the item (the sleep timer) */
 void queue_event(const mpv_event *e);   /* playlist changes and replies */
 #define QUEUE_REPLY 0xC0DEull           /* the reply number of the commands here */
 
