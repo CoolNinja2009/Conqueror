@@ -1361,6 +1361,20 @@ int remote_dl_set(uint64_t down, uint64_t up, uint32_t active, const char *ffmpe
     return net_call(&b, NULL, NULL, 0, err);
 }
 
+bool remote_dl_keep(void) {
+    wchar_t exe[PLAT_PATH_MAX], self[PLAT_PATH_MAX], cmd[PLAT_PATH_MAX + 64];
+    int n = plat_exe_path(self, PLAT_PATH_MAX), cn = 0;
+    while (n > 0 && self[n - 1] != PLAT_SEP) n--;
+    self[n] = 0;
+    cmd[0] = 0;
+    if (!n || !path_join(exe, PLAT_PATH_MAX, self, L"ConquerorRemote" PLAT_EXE) || !win_arg_append(cmd, countof(cmd), &cn, exe) ||
+        !win_arg_append(cmd, countof(cmd), &cn, L"--downloads")) return false;
+    PlatProcSpec spec = { .exe = exe, .cmdline = cmd, .cwd = self, .flags = PLAT_PROC_NO_WINDOW };
+    PlatProc *p = plat_proc_start(&spec);
+    if (p) plat_proc_free(p);
+    return p != NULL;
+}
+
 int remote_dl_options(uint32_t id, const char *options, RemoteError *err) {
     Buf b = { 0 };
     begin(&b, K_DL_OPTIONS, 0);

@@ -32,9 +32,11 @@ fn wrong(key: &str, v: &str) -> Option<&'static str> {
         "sound" => one_of(&["mp3", "m4a", "opus", "flac", "wav"]),
         "subs" => only(v, ".*,-_"),
         "items" => v == "all" || v.chars().all(|c| c.is_ascii_digit() || ",:-".contains(c)),
+        // A cookies.txt file. yt-dlp gets a copy of it, because it writes to the file.
+        "cookiefile" => std::path::Path::new(v).is_absolute() && !v.contains('"'),
         "browser" => one_of(&["firefox", "edge", "chrome", "chromium", "brave", "opera", "vivaldi"]),
         "autosubs" | "meta" | "sponsor" | "pick" => one_of(&["0", "1"]),
-        "retry" => one_of(&["0", "1"]),
+        "retry" | "bytype" => one_of(&["0", "1"]),
         "cut" => v.contains('-') && v.chars().all(|c| c.is_ascii_digit() || ":.-".contains(c)),
         // Files.
         "hash" => matches!(v.len(), 32 | 40 | 64 | 128) && v.chars().all(|c| c.is_ascii_hexdigit()),
@@ -59,6 +61,7 @@ fn wrong(key: &str, v: &str) -> Option<&'static str> {
         "header" => "Enter the header as Name: value.",
         "ratio" => "Enter the seed ratio as a number, for example 1.5.",
         "trackers" => "A tracker must start with http://, https:// or udp://.",
+        "cookiefile" => "Enter the full path of the cookies.txt file.",
         "proxy" => "Enter the proxy as http://server:port.",
         "subs" => "Enter the subtitle languages as codes, for example en,de.",
         _ => "An option of the download is not valid.",
@@ -207,7 +210,8 @@ pub fn ytdlp(it: &Opts, all: &Opts, audio: bool) -> (Vec<String>, String) {
     if let Some(c) = it.get("cut") {
         put(&["--download-sections", &format!("*{c}")]);
     }
-    if let Some(b) = it.get("browser").or(all.get("browser")) {
+    // The file wins (mod.rs gives --cookies with a copy of it).
+    if let Some(b) = it.get("browser").or(all.get("browser")).filter(|_| cookie_file(it, all).is_none()) {
         put(&["--cookies-from-browser", b]);
     }
     if let Some(i) = it.get("items") {
@@ -236,9 +240,51 @@ pub fn ytdlp(it: &Opts, all: &Opts, audio: bool) -> (Vec<String>, String) {
     (a, stdin)
 }
 
+pub fn cookie_file<'a>(it: &'a Opts, all: &'a Opts) -> Option<&'a str> {
+    it.get("cookiefile").or(all.get("cookiefile"))
+}
+
+/// A sentence that tells what to do about an error of yt-dlp, or "".
+pub fn ytdlp_help(msg: &str) -> &'static str {
+    let m = msg.to_ascii_lowercase();
+    let has = |l: &[&str]| l.iter().any(|x| m.contains(x));
+    if has(&["not a bot", "private video", "members-only", "members only", "login required", "sign in to", "age-restricted", "confirm your age"]) {
+        "The site wants an account. Add the video again with the cookies of Firefox or a cookies.txt file."
+    } else if has(&["could not copy chrome cookie", "failed to decrypt", "dpapi"]) {
+        "Chrome, Edge and Brave lock their cookies. Use Firefox or a cookies.txt file."
+    } else if has(&["no such option", "http error 403", "unable to extract", "nsig", "signature extraction", "player response"]) {
+        "yt-dlp can be too old for this site. Select Update yt-dlp in the download settings, then try again."
+    } else if has(&["requested format is not available"]) {
+        "YouTube needs the program Deno for all formats. Install it with: winget install DenoLand.Deno"
+    } else {
+        ""
+    }
+}
+
 /// A value for a configuration of yt-dlp, which it splits as a POSIX shell does.
 fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\"'\"'"))
+}
+
+/// The folder for a kind of file, in the folder of the download (the option bytype). None: it stays there.
+pub fn type_folder(name: &str) -> Option<&'static str> {
+    let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    let is = |list: &str| list.split(' ').any(|x| x == ext);
+    if is("mp4 mkv webm avi mov wmv flv m4v mpg mpeg ts") {
+        Some("Videos")
+    } else if is("mp3 flac wav ogg opus m4a aac wma") {
+        Some("Music")
+    } else if is("jpg jpeg png gif webp bmp tif tiff heic avif svg psd") {
+        Some("Pictures")
+    } else if is("pdf doc docx xls xlsx ppt pptx odt ods odp txt rtf epub mobi csv") {
+        Some("Documents")
+    } else if is("zip 7z rar tar gz xz bz2 zst tgz cab") {
+        Some("Archives")
+    } else if is("exe msi msix msixbundle appx deb rpm appimage apk dmg pkg iso img") {
+        Some("Programs")
+    } else {
+        None
+    }
 }
 
 /// The waits before the next tries of a download that failed.
@@ -294,6 +340,18 @@ mod tests {
         let t = aria2(&Opts::parse("files=2\nname=x\npick=1").unwrap(), &all, true);
         assert_eq!((&t["select-file"], &t["pause-metadata"]), (&json!("2"), &json!("true")));
         assert!(!t.contains_key("out"));
+    }
+
+    #[test]
+    fn help_and_cookies() {
+        assert!(ytdlp_help("[youtube] x: Sign in to confirm you're not a bot").contains("cookies"));
+        assert!(ytdlp_help("HTTP Error 403: Forbidden").contains("Update yt-dlp"));
+        assert_eq!(ytdlp_help("Video unavailable"), "");
+        assert_eq!((type_folder("a.b.MKV"), type_folder("setup.exe"), type_folder("x"), type_folder("a.bin")), (Some("Videos"), Some("Programs"), None, None));
+        let file = if cfg!(windows) { "cookiefile=C:\\a b\\c.txt" } else { "cookiefile=/a b/c.txt" };
+        let o = Opts::parse(&format!("{file}\nbrowser=firefox")).unwrap();
+        assert!(!ytdlp(&o, &Opts::default(), false).0.iter().any(|a| a == "--cookies-from-browser"));
+        assert!(Opts::parse("cookiefile=c.txt").is_err());
     }
 
     #[test]

@@ -68,7 +68,7 @@ A frame that does not parse stops the connection. The process never trusts a len
 | 80 | `NETBOOT` | the start over the network: u8 op and three strings. The reply is `NET_TEXT` (`docs/notes/netboot-protocol.md`) |
 
 Kinds 40 to 68 are the Conqueror network requests. See `docs/notes/network-protocol.md`. Kinds 70 to 75 are the
-download requests (`DL_ADD`, `DL_WATCH`, `DL_CTRL`, `DL_DETAIL`, `DL_SET`, `DL_CHOOSE`), and kind 130 is their event
+download requests (`DL_ADD`, `DL_WATCH`, `DL_CTRL`, `DL_DETAIL`, `DL_SET`, `DL_CHOOSE`, `DL_OPTIONS`), and kind 130 is their event
 reply (`DL_EVENT`). See `docs/plans/m12-downloads.md`. `OPEN` of a
 `peer://<device>/` URL opens the shared folders of a computer of the Conqueror network.
 

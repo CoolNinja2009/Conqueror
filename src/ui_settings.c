@@ -479,6 +479,8 @@ static void files(void) {
                        units, 2, app.size_binary);
         if (u >= 0) app_size_units(u == 1);
     }
+    heading("Downloads");
+    CARD() ui_download_settings();
 }
 
 static void search(void) {

@@ -212,7 +212,8 @@ FunctionEnd
 
 ; ConquerorInstant.exe does the copies of instant files, also after Conqueror closes (docs/plans/m22-instant-files.md).
 ; ConquerorSeeds.exe gives the bytes of the seeds to other programs (docs/plans/m27-seeds.md).
-; Both end here, so that their files can be replaced or removed. They continue when they start again.
+; ConquerorRemote.exe can finish downloads after Conqueror closes (remote/src/dl/share.rs).
+; They end here, so that their files can be replaced or removed. They continue when they start again.
 !macro END_HELPER exe
   ${If} ${FileExists} "$INSTDIR\${exe}"
     ExecWait '"$INSTDIR\${exe}" --state "$LOCALAPPDATA\${APP}" --quit'
@@ -457,6 +458,24 @@ FunctionEnd
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'   ; SHCNE_ASSOCCHANGED
 !macroend
 
+; Magnet links and torrent files, when the user turned them on in Settings (src/plat/win/links.c writes the same keys). "magnet" goes
+; only when its command is still the one that Conqueror wrote.
+!macro LINKS_FORGET
+  ClearErrors
+  ReadRegStr $0 HKCU "Software\Conqueror\Downloads" "OwnMagnet"
+  ReadRegStr $1 HKCU "${CLASSES}\magnet\shell\open\command" ""
+  ${If} $0 != ""
+  ${AndIf} $0 == $1
+    DeleteRegKey HKCU "${CLASSES}\magnet"
+  ${EndIf}
+  DeleteRegKey HKCU "${CLASSES}\Conqueror.Magnet"
+  DeleteRegKey HKCU "${CLASSES}\Conqueror.Torrent"
+  DeleteRegValue HKCU "${CLASSES}\.torrent\OpenWithProgids" "Conqueror.Torrent"
+  DeleteRegValue HKCU "Software\RegisteredApplications" "Conqueror Downloads"
+  DeleteRegKey HKCU "Software\Conqueror\Downloads"
+  ClearErrors
+!macroend
+
 ; $R0 is 1 when other apps get their Open and Save dialogs from Conqueror (docs/plans/m18-file-dialogs.md). The key "Saved" is
 ; there only while the setting is on, and "Apps" can come before it.
 Function DialogsAreOn
@@ -497,6 +516,7 @@ Section "${APP}" SecApp
   ${EndIf}
   !insertmacro END_HELPER ConquerorInstant.exe
   !insertmacro END_HELPER ConquerorSeeds.exe
+  !insertmacro END_HELPER ConquerorRemote.exe
   !insertmacro FREE_DLL "ConquerorDialog-${RELEASE}"
   !insertmacro FREE_DLL "ConquerorDialog32-${RELEASE}"
   ${If} ${FileExists} "$INSTDIR\${UNINSTALLER}"
@@ -860,6 +880,7 @@ Section "Uninstall"
   ${EndIf}
   !insertmacro END_HELPER ConquerorInstant.exe
   !insertmacro END_HELPER ConquerorSeeds.exe
+  !insertmacro END_HELPER ConquerorRemote.exe
   ${If} ${FileExists} "$INSTDIR\ConquerorOpen.exe"
     ExecWait '"$INSTDIR\ConquerorOpen.exe" --quit'
     ${If} $R5 == 0
@@ -916,6 +937,9 @@ Section "Uninstall"
   !insertmacro REMOVE_BUNDLED_PLAYER
   !insertmacro ARC_FORGET
   !insertmacro AUD_FORGET
+  ${If} $R5 != 1   ; an update keeps the choice of the user
+    !insertmacro LINKS_FORGET
+  ${EndIf}
 
   ; an open app can still have a dialog DLL loaded: then the file goes at the next start of Windows
   !insertmacro FREE_DLL "ConquerorDialog-${RELEASE}"

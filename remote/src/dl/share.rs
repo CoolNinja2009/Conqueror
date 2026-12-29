@@ -30,6 +30,9 @@ const FIND_OWNER: Duration = Duration::from_secs(10);
 /// The wait after an owner that was killed: its yt-dlp and aria2 see that it is gone and stop.
 const AFTER_CRASH: Duration = Duration::from_secs(2);
 
+/// run_alone ends after this time without a new byte, for example with a torrent that nobody has.
+const NO_DATA: Duration = Duration::from_secs(30 * 60);
+
 /// What the owner holds.
 struct Own {
     /// None: the folder has no locks (some network folders). Then the process works alone, as if it was the owner.
@@ -134,6 +137,37 @@ impl Shared {
         }
     }
 
+    /// The last window closed, and the user wants the downloads to continue (`--downloads`). This process takes the list when
+    /// the old owner gives it, and ends when there is no more work. A window that opens later talks to it.
+    pub async fn run_alone(&self) {
+        let end = Instant::now() + Duration::from_secs(60);
+        while !self.owner().await {
+            if Instant::now() > end {
+                return; // another window has them
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        let mut idle = 0;
+        let mut last = (0, Instant::now());
+        let quit = self.dir.join("quit");
+        let _ = std::fs::remove_file(&quit);
+        while idle < 5 && !quit.exists() {
+            win::keep_awake(true);
+            let (busy, bytes, waits) = self.dl.busy();
+            if bytes != last.0 || waits {
+                last = (bytes, Instant::now());
+            }
+            if last.1.elapsed() > NO_DATA {
+                break;
+            }
+            idle = if busy { 0 } else { idle + 1 };
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        win::keep_awake(false);
+        self.shutdown().await;
+        let _ = std::fs::remove_file(&quit);
+    }
+
     /// The app closed the pipe. The owner stops its downloads and saves the list before another process can have it.
     pub async fn shutdown(&self) {
         let own = self.own.lock().await.take();
@@ -146,6 +180,17 @@ impl Shared {
         }
         drop(own);
     }
+}
+
+/// Asks the process of run_alone to end, and waits until its list is free (15 s at most).
+pub fn quit_alone(dir: &Path) {
+    let Ok(f) = File::options().write(true).open(dir.join("lock")) else { return };
+    let end = Instant::now() + Duration::from_secs(15);
+    while matches!(f.try_lock(), Err(TryLockError::WouldBlock)) && Instant::now() < end {
+        let _ = std::fs::write(dir.join("quit"), b"");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let _ = std::fs::remove_file(dir.join("quit"));
 }
 
 async fn write_frame<W: AsyncWrite + Unpin>(w: &mut W, body: &[u8]) -> std::io::Result<()> {

@@ -380,6 +380,13 @@ pub fn user_name() -> Option<String> {
     std::env::var("USERNAME").ok()
 }
 
+/// Keeps the PC from sleep by itself while this thread lives. Call it from one thread only (Windows counts for each thread).
+pub fn keep_awake(on: bool) {
+    use windows_sys::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
+    // SAFETY: the call takes a number and changes only the state of this thread.
+    unsafe { SetThreadExecutionState(if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS }) };
+}
+
 /// A console program without a console window.
 pub fn background(c: &mut tokio::process::Command) {
     c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW

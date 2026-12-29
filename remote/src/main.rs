@@ -1,5 +1,7 @@
 //! ConquerorRemote.exe --pipe \\.\pipe\ConquerorRemote-<id> --parent <pid> [--test-root <folder>]
 //!
+//! ConquerorRemote.exe --downloads: continues the downloads after the last window closed (dl/share.rs).
+//!
 //! On Linux the pipe is a socket in the runtime folder of the user: --pipe /run/user/1000/conqueror/ConquerorRemote-<id>.
 //!
 //! Conqueror starts this process on first use. The process makes the pipe (only this Windows user can open it),
@@ -24,6 +26,19 @@ fn main() -> ExitCode {
     let mut parent = None;
     let mut test_root = None;
     let mut args = std::env::args().skip(1);
+    // Setup: --state <folder> --quit ends a process that finishes downloads.
+    let all: Vec<String> = std::env::args().skip(1).collect();
+    if let [state, dir, quit] = all.as_slice() {
+        if state == "--state" && quit == "--quit" {
+            conqueror_remote::dl::share::quit_alone(&PathBuf::from(dir).join("downloads"));
+            return ExitCode::SUCCESS;
+        }
+    }
+    if std::env::args().nth(1).as_deref() == Some("--downloads") {
+        let Ok(rt) = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() else { return ExitCode::from(3) };
+        rt.block_on(conqueror_remote::dl::share::Shared::new(conqueror_remote::dl::default_dir()).run_alone());
+        return ExitCode::SUCCESS;
+    }
     while let Some(a) = args.next() {
         match a.as_str() {
             "--pipe" => pipe = args.next(),

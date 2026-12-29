@@ -66,7 +66,7 @@ static bool make_key(wchar_t out[24]) {
 }
 
 bool plat_spare_hand(void) {
-    static const wchar_t *const window[] = { L"--fm", L"--take-tab", L"--open", L"--disks", L"--job" };
+    static const wchar_t *const window[] = { L"--fm", L"--take-tab", L"--open", L"--disks", L"--job", L"--download" };
     wchar_t key[24];
     /* The first argument, without plat_args: that loads shell32, and this process must end in a few milliseconds. */
     const wchar_t *a1 = GetCommandLineW();

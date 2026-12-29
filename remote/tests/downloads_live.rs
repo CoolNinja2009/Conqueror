@@ -174,7 +174,7 @@ async fn run(dir: PathBuf, aria2: PathBuf) {
         .spawn()
         .unwrap();
 
-    let dl = Dl::new(dir.join("list"));
+    let dl = Dl::new(dir.join("downloads"));
     dl.set(0, 0, 2, String::new(), "").await;
     let (tx, mut rx) = tokio::sync::mpsc::channel(256);
     let w = Watch(Arc::new(Mutex::new(Vec::new())));
@@ -270,6 +270,7 @@ async fn run(dir: PathBuf, aria2: PathBuf) {
     let e = w.last(k).unwrap();
     // aria2 counts whole pieces.
     assert!((150_000..150_000 + 2 * PIECE as u64).contains(&e.total) && e.flags & FL_PICK == 0, "{e:?}");
+    dl.ctrl(k, 3, 0).await;   // remove: nobody has it
     println!("torrent files: ok");
 
     // A name, a checksum, a sign-in, and a server that is busy one time.
@@ -284,7 +285,7 @@ async fn run(dir: PathBuf, aria2: PathBuf) {
     assert!(w.failed(bad).await.contains("checksum"));
     assert!(w.failed(no).await.contains("password"));
     w.state(yes, ST_FINISHED).await;
-    assert!(!std::fs::read_to_string(dir.join("list").join("downloads.json")).unwrap().contains("pass="));
+    assert!(!std::fs::read_to_string(dir.join("downloads").join("downloads.json")).unwrap().contains("pass="));
     let e = w.state(busy, ST_SCHEDULED).await;
     assert!(e.error.contains("busy"), "{e:?}");
     w.state(busy, ST_FINISHED).await;
@@ -303,7 +304,40 @@ async fn run(dir: PathBuf, aria2: PathBuf) {
     assert_eq!(names(), ["9.bin"]);
     assert_eq!(std::fs::read(out.join("9.bin")).unwrap(), b"mine");
     println!("remove: ok");
+
+    // The app closes in the middle of a download: a process without a window finishes it, and then it ends.
+    let r = add(&dl, url("/slow/11.bin"), &out).await;
+    dl.ctrl(r, conqueror_remote::dl::OP_LIMIT, 400_000).await;
+    w.state(r, ST_ACTIVE).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
     dl.shutdown().await;
+    assert!(std::fs::read(out.join("11.bin")).unwrap_or_default() != data(2 << 20));
+    let start = || {
+        let mut c = tokio::process::Command::new(env!("CARGO_BIN_EXE_ConquerorRemote"));
+        c.arg("--downloads").env("CONQUEROR_DL_DIR", dir.join("downloads")).env("CONQUEROR_ARIA2", &aria2).kill_on_drop(true).spawn().unwrap()
+    };
+    let end = tokio::time::timeout(Duration::from_secs(40), start().wait()).await.unwrap_or_else(|_| {
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("downloads/downloads.json")).unwrap()).unwrap();
+        let left: Vec<_> = v["items"].as_array().unwrap().iter().map(|i| (i["url"].clone(), i["state"].clone(), i["error"].clone(), i["done"].clone())).collect();
+        panic!("it does not end: {left:?}");
+    }).unwrap();
+    assert!(end.success());
+    assert_eq!(std::fs::read(out.join("11.bin")).unwrap(), data(2 << 20));
+
+    // Setup ends it.
+    let list = std::fs::read_to_string(dir.join("downloads/downloads.json")).unwrap();
+    let mut v: serde_json::Value = serde_json::from_str(&list).unwrap();
+    v["items"].as_array_mut().unwrap().iter_mut().for_each(|i| {
+        i["state"] = ST_SCHEDULED.into();
+        i["start_at"] = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 + 3_600_000).into();
+    });
+    std::fs::write(dir.join("downloads/downloads.json"), v.to_string()).unwrap();
+    let mut p = start();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(p.try_wait().unwrap().is_none(), "it waits for a download that starts in an hour");
+    let q = tokio::process::Command::new(env!("CARGO_BIN_EXE_ConquerorRemote")).arg("--state").arg(&dir).arg("--quit").status().await.unwrap();
+    assert!(q.success() && p.try_wait().unwrap().is_some());
+    println!("after the window: ok");
 }
 
 fn main() {

@@ -492,6 +492,7 @@ impl Dl {
         if self.started.swap(true, Ordering::SeqCst) {
             return;
         }
+        ytdlp::clear_cookies(&self.dir);
         let checks: Vec<u32> = {
             let mut st = self.st.lock().unwrap();
             {
@@ -962,6 +963,17 @@ impl Dl {
     }
 
     /// The app closed the pipe: yt-dlp and aria2 stop, and the list is saved.
+    /// True while a download runs or waits, also one that starts in the next day (seeds do not count), the bytes of all
+    /// downloads, and true when one waits for its time.
+    pub fn busy(self: &Arc<Self>) -> (bool, u64, bool) {
+        self.ensure();
+        let st = self.st.lock().unwrap();
+        let soon = now_ms() + 24 * 3_600_000;
+        let waits = st.items.iter().any(|i| i.state == ST_SCHEDULED && i.start_at < soon);
+        let runs = st.items.iter().any(|i| matches!(i.state, ST_CHECKING | ST_QUEUED | ST_ACTIVE));
+        (runs || waits, st.items.iter().map(|i| i.done).sum(), waits)
+    }
+
     pub async fn shutdown(&self) {
         self.stop.store(true, Ordering::SeqCst);
         let pids: Vec<u32> = {
@@ -1283,6 +1295,7 @@ impl Dl {
             if it.state != ST_CHECKING {
                 return;
             }
+            let by_type = all.on("bytype");
             let paused = it.flags & FL_PAUSED != 0;
             it.flags &= !FL_PAUSED;
             match &found {
@@ -1294,6 +1307,13 @@ impl Dl {
             match &found {
                 Found::File(_) => {
                     it.kind = K_FILE;
+                    // A second check (retry) finds the folder of the type already there.
+                    if let Some(t) = opts::type_folder(&it.name).filter(|t| by_type && !Path::new(&it.folder).ends_with(t)) {
+                        let to = Path::new(&it.folder).join(t);
+                        if std::fs::create_dir_all(&to).is_ok() {
+                            it.folder = to.to_string_lossy().into_owned();
+                        }
+                    }
                     it.state = if paused { ST_PAUSED } else { ST_QUEUED };
                 }
                 Found::Torrent(_) => {
@@ -1402,7 +1422,11 @@ impl Dl {
                 // Only what the page needs before it shows its video.
                 let mut o = opts.clone();
                 ["quality", "container", "subs", "autosubs", "sponsor", "meta", "cut", "items"].iter().for_each(|k| o.remove(k));
-                ytdlp::probe(y, url, &opts::ytdlp(&o, all, false)).await
+                let mut more = opts::ytdlp(&o, all, false);
+                more.0.extend(ytdlp::runtime());
+                let cookies = opts::cookie_file(&o, all).and_then(|f| ytdlp::Cookies::copy(f, &self.dir).ok());
+                more.0.extend(cookies.iter().flat_map(|c| c.args()));
+                ytdlp::probe(y, url, &more).await
             }
             None => None,
         };
@@ -1722,7 +1746,7 @@ impl Dl {
     }
 
     fn spawn_video(self: &Arc<Self>, id: u32) {
-        let (exe, args, stdin, run, url, referrer) = {
+        let (exe, args, stdin, run, url, referrer, cookies) = {
             let mut st = self.st.lock().unwrap();
             let Some(exe) = st.ytdlp_path.clone() else { return };
             let ffmpeg = st.ffmpeg.clone();
@@ -1742,11 +1766,20 @@ impl Dl {
             if !it.referrer.is_empty() {
                 more.extend(["--referer".to_owned(), it.referrer.clone()]);
             }
+            more.extend(ytdlp::runtime());
+            let cookies = opts::cookie_file(&it.opts, &all).map(|f| ytdlp::Cookies::copy(f, &self.dir)).transpose();
+            if let Ok(Some(c)) = &cookies {
+                more.extend(c.args());
+            }
             let args = ytdlp::args(&it.url, &it.folder, &ffmpeg, limit, &more, it.opts.get("items").is_some());
-            (exe, args, stdin, it.run, it.url.clone(), it.referrer.clone())
+            (exe, args, stdin, it.run, it.url.clone(), it.referrer.clone(), cookies)
         };
         let me = self.clone();
         tokio::spawn(async move {
+            let _cookies = match cookies {
+                Ok(c) => c,   // stays until yt-dlp ends
+                Err(e) => return me.video_end(id, run, Some(e), &url, &referrer).await,
+            };
             let mut c = tokio::process::Command::new(&exe);
             c.args(&args).env("PYTHONIOENCODING", "utf-8").env("PYTHONUTF8", "1");
             crate::win::background(&mut c);
@@ -1862,7 +1895,8 @@ impl Dl {
             it.down = 0;
             if let Some(e) = error {
                 let soft = opts::ytdlp_soft(&e);
-                it.fail(e, retry && soft);
+                let help = opts::ytdlp_help(&e);
+                it.fail(if help.is_empty() { e } else { format!("{help} ({e})") }, retry && soft);
                 st.dirty = true;
                 st.saved_at = None;
                 return;

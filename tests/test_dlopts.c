@@ -53,6 +53,11 @@ int main(void) {
     CHECK(o[0] == 1 && o[1] == 0);
     free(r);
 
+    CHECK(dlopts_batch("http://a/img[001-100].jpg") == 100 && dlopts_batch("http://[::1]/a[2-3]") == 2 && dlopts_batch("http://a/[5-1]") == 1);
+    CHECK(dlopts_batch("http://a/[1-2000]") == 1 && dlopts_batch("http://a/[x]") == 1);
+    CHECK(dlopts_batch_link("http://a/img[001-100].jpg", 9, out, sizeof out) && !strcmp(out, "http://a/img010.jpg"));
+    CHECK(dlopts_batch_link("http://a/b", 0, out, sizeof out) && !strcmp(out, "http://a/b") && !dlopts_batch_link("http://a/b", 0, out, 5));
+
     CHECK(dlopts_links("https://a/b magnet:?xt=urn:btih:1\r\n"));
     CHECK(!dlopts_links("see https://a/b") && !dlopts_links("") && !dlopts_links("https://") && !dlopts_links("file:///c"));
     return TEST_EXIT();

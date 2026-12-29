@@ -6,7 +6,6 @@ click #dl_add
 type "http://127.0.0.1:9/later.bin http://127.0.0.1:9/second.bin" in #dl_add_url
 click button "Videos"
 click checkbox "Keep only the sound"
-expect button "Files"
 click button "Files"
 type "x.bin" in #dl_add_name
 click button "Torrents"

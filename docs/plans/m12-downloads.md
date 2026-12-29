@@ -85,20 +85,29 @@ The frames are those of `docs/notes/remote-protocol.md`. An older process answer
 
 | Kind | Request | Payload | Reply |
 |---|---|---|---|
-| 70 | `DL_ADD` | link, folder, send-to device (strings), flags `u32`, start time `u64` (Unix ms, 0 now), limit `u64` (bytes/s, 0 none), referrer string | `NET_STARTED` with the download ID |
+| 70 | `DL_ADD` | link, folder, send-to device (strings), flags `u32`, start time `u64` (Unix ms, 0 now), limit `u64` (bytes/s, 0 none), referrer string, options string | `NET_STARTED` with the download ID |
 | 71 | `DL_WATCH` | none | `DL_EVENT` replies until `CANCEL` |
 | 72 | `DL_CTRL` | ID `u32` (0 all), operation `u8`, value `u64` | `OK` |
 | 73 | `DL_DETAIL` | ID `u32`, what `u8` | `NET_TEXT`: one line for each item, the fields separated by tabs |
-| 74 | `DL_SET` | download limit `u64`, upload limit `u64`, active downloads `u32`, ffmpeg folder string | `OK` |
+| 74 | `DL_SET` | download limit `u64`, upload limit `u64`, active downloads `u32`, ffmpeg folder string, options string | `OK` |
 | 75 | `DL_CHOOSE` | ID `u32`, count `u32` (1 to 1000), links (strings) | `OK` |
+| 76 | `DL_OPTIONS` | ID `u32`, options string (new values; an empty value removes one) | `OK` |
+
+**Options** are lines `key=value`. `remote/src/dl/opts.rs` has the list and checks each value.
+
+- Videos: `quality`, `container`, `sound`, `subs`, `autosubs`, `items`, `browser`, `cookiefile`, `meta`, `sponsor`, `cut`.
+- Files: `name`, `hash`, `user`, `pass`, `cookie`, `header`. The last four stay in memory. They are never in a file or on a command line.
+- Torrents: `files`, `pick` (the torrent waits until the user selects files), `ratio`, `seedtime`, `trackers`.
+- All downloads (`DL_SET`): `retry`, `bytype`, `proxy`, `ratio`, `seedtime`, `browser`, `cookiefile`.
 
 `DL_ADD` flags: `AUDIO` 1 (yt-dlp keeps the sound only), `PAUSED` 2 (add it paused).
 
 `DL_CTRL` operations: `PAUSE` 1, `RESUME` 2, `REMOVE` 3 (the files stay), `TOP` 4, `UP` 5, `DOWN` 6, `BOTTOM` 7,
 `LIMIT` 8 (value: bytes/s, 0 none), `RETRY` 9, `START_NOW` 10, `CLEAR` 11 (ID 0: removes the finished and failed
-downloads from the list), `SCHEDULE` 12 (value: Unix ms).
+downloads from the list), `SCHEDULE` 12 (value: Unix ms), `REMOVE_FILES` 13 (also deletes the partial files that
+the download made), `STOP_SEEDING` 14.
 
-`DL_DETAIL` what: `FILES` 1 (path, size, done), `PEERS` 2 (address, client, download speed, upload speed, percent,
+`DL_DETAIL` what: `FILES` 1 (path, size, done, 1 when selected), `PEERS` 2 (address, client, download speed, upload speed, percent,
 seeder), `TRACKERS` 3 (address, tier), `LINKS` 4 (link, kind, name), `LOG` 5 (one message on each line).
 
 | Kind | Reply | Payload |
@@ -112,7 +121,8 @@ download limit, total = the upload limit, peers = the number of active downloads
 `DL_EVENT` state: `CHECKING` 0, `QUEUED` 1, `ACTIVE` 2, `PAUSED` 3, `SEEDING` 4, `FINISHED` 5, `FAILED` 6,
 `SCHEDULED` 7, `CHOOSE` 8, `REMOVED` 255 (the app removes the row). Kind: `UNKNOWN` 0, `FILE` 1, `TORRENT` 2,
 `VIDEO` 3, `PAGE` 4. Flags: `AUDIO` 1, `JUST_FINISHED` 256 (this event is the end of the download: the app runs
-the rules and the send), `NO_MARK` 512 (the disk did not take the mark).
+the rules and the send), `NO_MARK` 512 (the disk did not take the mark), `PICK` 1024 (a torrent that waits for a selection of its
+files). A download with the state `SCHEDULED` and an error text tries again at its start time.
 
 ## 6. App side
 
@@ -125,6 +135,6 @@ the rules and the send), `NO_MARK` 512 (the disk did not take the mark).
 
 ## 7. Not in this milestone
 
-- Downloads that continue while the main window is closed (a tray icon). The process stops with the app; the
-  downloads continue at the next start.
+- A tray icon. Downloads can continue without a window (Settings > Files): `ConquerorRemote.exe --downloads` takes the list when
+  the last window closes. It ends when there is no more work, or after 30 minutes without new data.
 - A browser extension that sends links to Conqueror.

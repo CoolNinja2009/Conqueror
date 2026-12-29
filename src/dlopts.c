@@ -63,6 +63,7 @@ bool dlopts_build(const DlForm *f, char *out, int cap) {
     }
     put_trim(&o, "cut", f->cut);
     put(&o, "browser", f->browser);
+    put_trim(&o, "cookiefile", f->cookies);
     put_trim(&o, "name", f->name);
     char h[160];
     trim(f->hash, h, sizeof h);
@@ -177,6 +178,35 @@ void dlopts_order(const RemoteDlEvent *rows, int n, DlSort key, bool down, int *
     sort_by = key;
     sort_down = down;
     qsort(out, (size_t)n, sizeof *out, by);
+}
+
+/* The pattern: its start and end in the link, the two numbers and the digits of the first one. */
+static bool pattern(const char *s, const char **a, const char **b, int *from, int *to, int *digits) {
+    for (const char *p = strchr(s, '['); p; p = strchr(p + 1, '[')) {
+        int n = 0, m = 0;
+        if (sscanf(p, "[%6d-%6d%n", from, to, &n) != 2 || p[n] != ']' || p[1] == '-' || p[1] == '+' || p[1] == ' ') continue;
+        while (p[1 + m] != '-') m++;
+        if (*to < *from || *to - *from >= 1000) continue;
+        *a = p;
+        *b = p + n + 1;
+        *digits = m;
+        return true;
+    }
+    return false;
+}
+
+int dlopts_batch(const char *link) {
+    const char *a, *b;
+    int from, to, digits;
+    return pattern(link, &a, &b, &from, &to, &digits) ? to - from + 1 : 1;
+}
+
+bool dlopts_batch_link(const char *link, int i, char *out, int cap) {
+    const char *a, *b;
+    int from, to, digits, n;
+    if (pattern(link, &a, &b, &from, &to, &digits)) n = snprintf(out, (size_t)cap, "%.*s%0*d%s", (int)(a - link), link, digits, from + i, b);
+    else n = snprintf(out, (size_t)cap, "%s", link);
+    return n >= 0 && n < cap;
 }
 
 bool dlopts_links(const char *s) {

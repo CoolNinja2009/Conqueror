@@ -16,6 +16,7 @@ typedef struct DlForm {
     char sound[8];                    /* mp3, m4a, opus, flac, wav or "" (sound only) */
     char subs[96], items[64], cut[40];
     char browser[12];                 /* the browser with the cookies, or "" */
+    char cookies[1024];               /* the path of a cookies.txt file, or "" */
     bool audio, autosubs, meta, sponsor, playlist;
     /* files */
     char name[240], hash[160], user[128], pass[128], header[600];
@@ -40,6 +41,11 @@ int64_t dlopts_start(const char *s, time_t now);
 typedef enum DlSort { DL_BY_QUEUE, DL_BY_NAME, DL_BY_SIZE, DL_BY_PROGRESS, DL_BY_STATE, DL_BY_DOWN, DL_BY_UP, DL_BY_LEFT, DL_BY_PEERS, DL_BY_ADDED } DlSort;
 /* Writes the indexes of rows in this order to out (n). Equal rows keep the order of the queue. */
 void dlopts_order(const RemoteDlEvent *rows, int n, DlSort by, bool down, int *out);
+
+/* A link with one pattern such as [001-100] is that many links. n: the number of links (1 without a pattern, 1000 at most). Writes link i
+ * (0 is the first) to out. False when it does not fit. */
+int dlopts_batch(const char *link);
+bool dlopts_batch_link(const char *link, int i, char *out, int cap);
 
 /* True when the text is only links that Conqueror can download (one or more, with space between them). */
 bool dlopts_links(const char *s);

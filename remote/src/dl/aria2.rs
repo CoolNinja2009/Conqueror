@@ -105,7 +105,11 @@ impl Aria2 {
                 "--allow-overwrite=false",
                 "--max-connection-per-server=8",
                 "--split=8",
-                "--min-split-size=4M",
+                "--min-split-size=1M",
+                "--disk-cache=64M",
+                // The usual way writes the whole file with zeros first: a large download does not start for minutes.
+                "--file-allocation=none",
+                "--content-disposition-default-utf8=true",
                 "--console-log-level=error",
                 "--summary-interval=0",
                 "--show-console-readout=false",

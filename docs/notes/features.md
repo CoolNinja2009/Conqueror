@@ -822,6 +822,15 @@ The download manager (`:download`, the Downloads tab) runs `aria2c.exe` for file
 or on PATH. The Downloads tab offers to install a missing program with winget (`aria2.aria2`, `yt-dlp.yt-dlp`).
 The list of downloads is in `%LOCALAPPDATA%\Conqueror\downloads`. `CONQUEROR_DL_DIR` changes this.
 
+- **Options of a download.** Videos: quality, file format, sound format, subtitles, playlist items, a part of the video, cookies. Files: name,
+  checksum, user name, header. Torrents: the files, the seed ratio, more trackers. `[01-20]` in a link makes 20 links.
+- **After an error of the network**, a download tries again after 10 seconds, 30 seconds, 2 minutes, 10 minutes and 30 minutes.
+- **Download settings** (`:download limits`): speed limits, slow hours, retry, seed ratio, proxy, folders by type, and an offer for links that you copy.
+- **Settings > Files > Downloads**: continue after Conqueror closes, and open magnet links and torrent files of other programs. Both are off at first.
+- **Files of yours.** A download never writes into a file that is there. It gets a different name.
+- **YouTube.** yt-dlp needs Deno or Node.js for all formats (`winget install DenoLand.Deno`). On Windows, only the cookies of Firefox and a
+  `cookies.txt` file work, because Chrome, Edge and Brave lock their cookies.
+
 ## Compare and duplicates
 
 These tools show in place of the folder view of a tab.

@@ -313,6 +313,9 @@ pub fn user_name() -> Option<String> {
 
 // ---- programs -------------------------------------------------------------------------------------------------------
 
+/// Linux: the desktops have no common way without a session bus call. The PC follows its own settings.
+pub fn keep_awake(_on: bool) {}
+
 /// A program that this process starts: in a process group of its own (for kill_tree), and it ends with this process.
 pub fn background(c: &mut tokio::process::Command) {
     c.process_group(0);

@@ -317,6 +317,8 @@ int remote_dl_detail(uint32_t id, int what, char **text, RemoteError *err);
 /* The limits of all downloads (bytes/s, 0 none), the number of active downloads, and the folder of ffmpeg. */
 int remote_dl_set(uint64_t down, uint64_t up, uint32_t active, const char *ffmpeg, const char *options, RemoteError *err);
 /* New options of a download: lines key=value (dlopts.h, remote/src/dl/opts.rs). An empty value removes one. */
+/* The downloads continue in a process of their own after this one ends. Call it at quit. */
+bool remote_dl_keep(void);
 int remote_dl_options(uint32_t id, const char *options, RemoteError *err);
 /* Downloads the links of a page that the user selected (only links that the page scan found). */
 int remote_dl_choose(uint32_t id, const char *const *urls, int count, RemoteError *err);

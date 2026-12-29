@@ -25,6 +25,9 @@
 #include "plat/plat_clip.h"
 #include "plat/plat_shell.h"
 #include "plat/plat_taskbar.h"
+#include "plat/plat_links.h"
+#include "portable.h"
+#include "ui_settings.h"
 #include "plat/plat_dnd.h"
 
 #include <stdio.h>
@@ -134,8 +137,8 @@ static struct {
     int link_count;
     /* limits */
     char down[16], up[16], active[8];
-    char slow_from[8], slow_to[8], slow_rate[16], ratio[12], proxy[256], browser[12];
-    bool slow, retry, awake, watch;
+    char slow_from[8], slow_to[8], slow_rate[16], ratio[12], proxy[256], browser[12], cookies[1024];
+    bool slow, retry, awake, watch, bytype;
 } S;
 
 /* ---- the threads ---------------------------------------------------------------------------------------------- */
@@ -301,11 +304,12 @@ static void send_settings(void) {
     j->a = (uint64_t)D.rate_sent;
     j->b = (uint64_t)db_get_int("download.up", 0);
     j->c = (uint64_t)db_get_int("download.active", 3);
-    char browser[12] = "", ratio[12] = "", proxy[256] = "", opts[400];
+    char browser[12] = "", ratio[12] = "", proxy[256] = "", cookies[1024] = "", opts[1600];
+    db_get_text("download.cookies", cookies, sizeof cookies);
     db_get_text("download.browser", browser, sizeof browser);
     db_get_text("download.ratio", ratio, sizeof ratio);
     db_get_text("download.proxy", proxy, sizeof proxy);
-    snprintf(opts, sizeof opts, "retry=%d\nbrowser=%s\nratio=%s\nproxy=%s\n", db_get_bool("download.retry", true), browser, ratio, proxy);
+    snprintf(opts, sizeof opts, "retry=%d\nbytype=%d\nbrowser=%s\nratio=%s\nproxy=%s\ncookiefile=%s\n", db_get_bool("download.retry", true), db_get_bool("download.bytype", false), browser, ratio, proxy, cookies);
     j->s5 = dup(opts);
     push(j);
 }
@@ -592,6 +596,12 @@ void ui_download_stop(void) {
 void ui_download_quit(void) {
     if (!Q.init) return;
     ui_download_stop();
+    bool work = false;
+    for (int i = 0; i < D.count; i++) {
+        int s = D.rows[i].state;
+        work |= s == REMOTE_DL_ACTIVE || s == REMOTE_DL_QUEUED || s == REMOTE_DL_CHECKING || s == REMOTE_DL_SCHEDULED;
+    }
+    if (work && !plat_test_run() && db_get_bool("download.keep", false)) remote_dl_keep();
     /* remote_quit stopped the process: the calls that wait end now. A join before remote_quit waits the full time. */
     if (Q.watcher) { plat_thread_join(Q.watcher, 3000); plat_thread_free(Q.watcher); }
     if (Q.worker) { plat_thread_join(Q.worker, 3000); plat_thread_free(Q.worker); }
@@ -885,6 +895,7 @@ static void open_limits(void) {
     S.retry = db_get_bool("download.retry", true);
     S.awake = db_get_bool("download.awake", true);
     S.watch = db_get_bool("download.watch", false);
+    S.bytype = db_get_bool("download.bytype", false);
     int from = (int)db_get_int("download.slow_from", 9 * 60), to = (int)db_get_int("download.slow_to", 17 * 60);
     snprintf(S.slow_from, sizeof S.slow_from, "%02d:%02d", from / 60 % 24, from % 60);
     snprintf(S.slow_to, sizeof S.slow_to, "%02d:%02d", to / 60 % 24, to % 60);
@@ -894,6 +905,8 @@ static void open_limits(void) {
     db_get_text("download.ratio", S.ratio, sizeof S.ratio);
     db_get_text("download.proxy", S.proxy, sizeof S.proxy);
     db_get_text("download.browser", S.browser, sizeof S.browser);
+    S.cookies[0] = 0;
+    db_get_text("download.cookies", S.cookies, sizeof S.cookies);
     int64_t dn = db_get_int("download.down", 0), up = db_get_int("download.up", 0);
     S.down[0] = S.up[0] = 0;
     if (dn) snprintf(S.down, sizeof S.down, "%lld", (long long)(dn / 1024));
@@ -1778,8 +1791,12 @@ static bool submit_add(void) {
         else end = s + strcspn(s, " \t\r\n");
         s = *end ? end + 1 : end;
         *end = 0;
-        if (*tok && add(tok, S.folder, (S.f.audio ? REMOTE_DLF_AUDIO : 0) | (S.paused ? REMOTE_DLF_PAUSED : 0), (uint64_t)at,
-                        (uint64_t)lim, dev, NULL, opts, true)) {
+        int batch = *tok && !one ? dlopts_batch(tok) : 1;
+        for (int i = 0; *tok && i < batch; i++) {
+            char link[2048];
+            if (batch > 1 && !dlopts_batch_link(tok, i, link, sizeof link)) break;
+            if (!add(batch > 1 ? link : tok, S.folder, (S.f.audio ? REMOTE_DLF_AUDIO : 0) | (S.paused ? REMOTE_DLF_PAUSED : 0), (uint64_t)at,
+                     (uint64_t)lim, dev, NULL, opts, true)) continue;
             added++;
             if (S.f.name[0] || S.f.hash[0]) {   /* these are for one file: the first */
                 S.f.name[0] = S.f.hash[0] = 0;
@@ -1819,8 +1836,32 @@ static void chips(uint32_t base, const char *what, const char *const *names, con
     }
 }
 
+/* Windows: Chrome, Edge and the browsers made from them lock their cookies, so yt-dlp can't read them. */
+#ifdef _WIN32
+#define BROWSERS 2
+#define BROWSER_NOTE "For videos that need an account. Chrome, Edge and Brave lock their cookies: use a cookies.txt file for them."
+#else
+#define BROWSERS 7
+#define BROWSER_NOTE "For videos that need an account. yt-dlp reads the cookies on this computer."
+#endif
 static const char *const browser_names[] = { "None", "Firefox", "Edge", "Chrome", "Brave", "Opera", "Vivaldi" };
 static const char *const browser_values[] = { "", "firefox", "edge", "chrome", "brave", "opera", "vivaldi" };
+
+/* The browser or the file that has the cookies of the user. */
+static void cookies_from(uint32_t base, char *browser, int cap, char *file, int fcap) {
+    chips(base, "Cookies from", browser_names, browser_values, BROWSERS, browser, cap);
+    bare_row(.width = BARE_GROW, .gap = 6, .align = BARE_CENTER) {
+        field(BARE_IDI("dl_cookie", base), file, fcap, "Cookies file", "or the path of a cookies.txt file", false);
+        if (ui_icon_button(BARE_IDI("dl_cookie_open", base), IC_FOLDER, true, "Choose a cookies file").clicked) {
+            wchar_t **files = NULL;
+            int n = shell_pick_files(NULL, L"Choose a cookies file", &files);
+            if (n) u8_from_w(file, fcap, files[0], -1);
+            for (int i = 0; i < n; i++) free(files[i]);
+            free(files);
+        }
+    }
+    small(BROWSER_NOTE, L.muted);
+}
 
 static void part_row(int part, const char *name, const char *help) {
     bool on = S.part == part;
@@ -1860,8 +1901,7 @@ static void part_videos(void) {
     if (S.f.playlist) add_text(BARE_ID("dl_add_items"), "Only these numbers of the playlist (empty for all)", S.f.items, sizeof S.f.items, "1-5, 8");
     check_row(BARE_ID("dl_add_meta"), "Put the title, chapters and cover into the file", &S.f.meta);
     if (!S.f.audio) check_row(BARE_ID("dl_add_sponsor"), "Cut out sponsor parts (asks sponsor.ajay.app about the video)", &S.f.sponsor);
-    chips(40, "Sign-in from", browser_names, browser_values, 7, S.f.browser, sizeof S.f.browser);
-    small("For videos that need an account: yt-dlp reads the cookies of this browser on this computer.", L.muted);
+    cookies_from(40, S.f.browser, sizeof S.f.browser, S.f.cookies, sizeof S.f.cookies);
 }
 
 static void part_files(void) {
@@ -1900,6 +1940,46 @@ static void add_torrent_files(wchar_t *const *paths, int n) {
     }
 }
 
+bool ui_download_good_link(const wchar_t *link) {
+    size_t n = wcslen(link);
+    for (size_t i = 0; i < n; i++) if (link[i] < 32 || link[i] == L'"') return false;
+    if (n > 8 && !_wcsnicmp(link, L"magnet:?", 8)) return !wcspbrk(link, L" ");
+    return n > 8 && !_wcsicmp(link + n - 8, L".torrent") && plat_attrs(link) != PLAT_ATTR_INVALID;
+}
+
+void ui_download_open_link(const wchar_t *link) {
+    char u[sizeof S.url], q[sizeof S.url];
+    if (plat_utf16_to_utf8(link, -1, u, sizeof u) <= 0) return;
+    ui_download_show(true);
+    snprintf(q, sizeof q, u[1] == 'a' && strchr(u, '?') ? "%s" : "\"%s\"", u);
+    ui_download_add_sheet(q);
+}
+
+void ui_download_settings(void) {
+    if (ui_settings_action(BARE_ID("set_dl"), "Speed, proxy and retries", "Limits, slow hours, seeding, cookies and copied links.", "Open")) {
+        ui_settings_close();
+        ui_download_show(true);
+        ui_cmd(UC_DL_LIMITS, active_tab());
+    }
+    ui_settings_divider();
+    bool keep = db_get_bool("download.keep", false);
+    if (ui_settings_toggle(BARE_ID("set_dl_keep"), "Continue downloads after Conqueror closes",
+                           "A process without a window finishes them, and then it ends.", keep, true))
+        db_set_bool("download.keep", !keep);
+    if (!plat_links_can()) return;
+    ui_settings_divider();
+    static int on = -1;   /* the registry is not read in each frame */
+    if (on < 0) on = plat_links_on();
+    if (ui_settings_toggle(BARE_ID("set_dl_links"), "Open magnet links and torrent files",
+                           portable_env() ? "Not available in portable mode." : "Links in a browser open the add sheet. " W_OS " can ask you to choose the app.",
+                           on == 1, !portable_env())) {
+        bool want = on != 1;
+        if (!plat_links_set(want)) app_toast("Couldn't change the setting for links.");
+        else if (want) plat_links_choose();
+        on = plat_links_on();
+    }
+}
+
 bool ui_download_drop(const wchar_t *dropped, wchar_t *const *paths, int count, const wchar_t *dir) {
     if (!D.shown) return false;
     (void)dir;
@@ -1928,7 +2008,7 @@ static void add_sheet(void) {
         title_row(IC_DOWNLOAD, "Add a download");
         bool submitted = false;
         bare_column(.id = BARE_ID("dl_add_body"), .width = BARE_GROW, .gap = 8, .pad = { 0, 10, 0, 0 }, .max_height = most < 200 ? 200 : most, .scroll = BARE_SCROLL_Y) {
-            label("http, https, ftp, magnet, .torrent or video page links, separated by spaces");
+            label("http, https, ftp, magnet, .torrent or video page links, separated by spaces. [01-20] in a link makes 20 links");
             if (S.focus) { S.focus = false; bare_focus(BARE_ID("dl_add_url")); }
             bare_row(.width = BARE_GROW, .gap = 6, .align = BARE_CENTER) {
                 BareState fu = field(BARE_ID("dl_add_url"), S.url, sizeof S.url, "Links", "https://example.com/file.zip", S.error[0] != 0);
@@ -2176,7 +2256,8 @@ static bool save_limits(void) {
                       S.slow && (from < 0 || to < 0) ? "Enter the slow hours as HH:MM, for example 09:00 and 17:00." :
                       S.slow && !slow ? "Enter the speed for the slow hours." :
                       *end || ratio < 0 || ratio > 1000 ? "Enter the seed ratio as a number, for example 1.5." :
-                      S.proxy[0] && _strnicmp(S.proxy, "http://", 7) ? "Enter the proxy as http://server:port." : NULL;
+                      S.proxy[0] && _strnicmp(S.proxy, "http://", 7) ? "Enter the proxy as http://server:port." :
+                      S.cookies[0] && !plat_is_abs8(S.cookies) ? "Enter the full path of the cookies file." : NULL;
     if (bad) { snprintf(S.error, sizeof S.error, "%s", bad); return false; }
     db_set_int("download.down", dn);
     db_set_int("download.up", up);
@@ -2188,9 +2269,11 @@ static bool save_limits(void) {
     db_set_bool("download.retry", S.retry);
     db_set_bool("download.awake", S.awake);
     db_set_bool("download.watch", S.watch);
+    db_set_bool("download.bytype", S.bytype);
     db_set_text("download.ratio", S.ratio);
     db_set_text("download.proxy", S.proxy);
     db_set_text("download.browser", S.browser);
+    db_set_text("download.cookies", S.cookies);
     send_settings();
     return true;
 }
@@ -2218,12 +2301,12 @@ static void limits_sheet(void) {
             check_row(BARE_ID("dl_lim_retry"), "Try again after a network error", &S.retry);
             check_row(BARE_ID("dl_lim_awake"), "Keep the computer awake while files download", &S.awake);
             check_row(BARE_ID("dl_lim_watch"), "Offer to download links that I copy", &S.watch);
+            check_row(BARE_ID("dl_lim_type"), "Put files into folders by type, such as Videos or Archives", &S.bytype);
             bare_row(.width = BARE_GROW, .gap = 10) {
                 add_text(BARE_ID("dl_lim_ratio"), "Seed torrents until this ratio", S.ratio, sizeof S.ratio, "1.0");
                 add_text(BARE_ID("dl_lim_proxy"), "Proxy", S.proxy, sizeof S.proxy, "http://server:port");
             }
-            chips(60, "Sign-in from", browser_names, browser_values, 7, S.browser, sizeof S.browser);
-            small("For video pages that need an account: yt-dlp reads the cookies of this browser on this computer.", L.muted);
+            cookies_from(60, S.browser, sizeof S.browser, S.cookies, sizeof S.cookies);
         }
         if (S.error[0]) para(S.error, L.danger);
         bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {

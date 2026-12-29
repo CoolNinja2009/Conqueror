@@ -478,6 +478,7 @@ static bool saving;                 /* settings_load: off for a run whose look w
 static double precise_ms(void);
 static char want_job[200];          /* --job "<name>": starts this backup job with the first frame */
 static bool want_disks;             /* --disks: open the Disks view with the first frame (the rescue stick starts so) */
+static wchar_t want_link[8200];     /* --download <link or .torrent file>: the add sheet opens with it */
 static double want_front_until;   /* --fm: bring the window to the front once it is on the screen (until this time) */
 
 /* True for a start without a folder or a file: the profile panel can show then (ui_profiles.c). */
@@ -536,6 +537,14 @@ static bool open_start(void) {
             plat_args_free(argv);
             return false;
         }
+    }
+    /* A magnet link comes from a web page: only this form is good, and nothing starts before the user says so. */
+    if (argv && argc == 3 && !wcscmp(argv[1], L"--download")) {
+        if (wcslen(argv[2]) < countof(want_link) && ui_download_good_link(argv[2])) wcscpy(want_link, argv[2]);
+        app_new_tab(LOC_HOME, NULL, true);
+        want_front_until = precise_ms() + 2000;
+        plat_args_free(argv);
+        return false;
     }
     want_disks = argv && argc == 2 && !wcscmp(argv[1], L"--disks");
     if (argv && argc == 3 && !wcscmp(argv[1], L"--job")) { u8_from_w(want_job, sizeof want_job, argv[2], -1); want_disks = true; }
@@ -975,6 +984,7 @@ static void frame(void) {
     ui_clean_frame();               /* the end of a run of ravager.exe (the Undo record of a clean), the feedback jobs */
     static bool fm_started;         /* the default file manager helper (ui_fm.c), once */
     if (!fm_started) { fm_started = true; ui_fm_start(); }
+    if (want_link[0]) { ui_download_open_link(want_link); want_link[0] = 0; }
     if (want_disks) { want_disks = false; ui_cmd(want_job[0] ? UC_DISKS_BACKUPS : UC_DISKS, active_tab()); }
     if (want_job[0]) { ui_backup_run(want_job); want_job[0] = 0; }
     if (ui_fm_tick()) want_front_until = precise_ms() + 2000;   /* a late "Show in folder" item came */

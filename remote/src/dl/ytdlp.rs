@@ -39,6 +39,44 @@ pub async fn give(child: &mut tokio::process::Child, text: &str) {
     }
 }
 
+/// yt-dlp needs a JavaScript program for YouTube. It finds only Deno by itself, in PATH and next to it.
+pub fn runtime() -> Vec<String> {
+    if super::tools::find("deno", "CONQUEROR_DENO").is_some() {
+        return Vec::new();
+    }
+    super::tools::find("node", "CONQUEROR_NODE").map(|p| vec!["--js-runtimes".into(), format!("node:{}", p.display())]).unwrap_or_default()
+}
+
+/// A copy of a cookies.txt file for one run of yt-dlp, which writes to it. The end of the value removes it.
+pub struct Cookies(std::path::PathBuf);
+
+impl Cookies {
+    pub fn copy(from: &str, dir: &Path) -> Result<Cookies, String> {
+        let to = Cookies(dir.join(format!("cookies-{}.txt", super::aria2::new_gid())));
+        std::fs::copy(from, &to.0).map_err(|e| format!("Conqueror could not read the cookies file: {e}"))?;
+        Ok(to)
+    }
+    pub fn args(&self) -> [String; 2] {
+        ["--cookies".into(), self.0.display().to_string()]
+    }
+}
+
+impl Drop for Cookies {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Removes the copies that a killed process left.
+pub fn clear_cookies(dir: &Path) {
+    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let n = f.file_name().to_string_lossy().into_owned();
+        if n.starts_with("cookies-") && n.ends_with(".txt") {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
+}
+
 /// Asks yt-dlp what a page has (60 s at most). None when yt-dlp knows no video on the page.
 pub async fn probe(exe: &Path, url: &str, more: &(Vec<String>, String)) -> Option<Probe> {
     let mut c = tokio::process::Command::new(exe);
@@ -75,6 +113,15 @@ pub fn args(url: &str, folder: &str, ffmpeg: &str, limit: u64, more: &[String], 
         "--no-mtime",
         "--no-playlist",
         "--continue",
+        // Parts of a stream at the same time, and more tries for a part that fails.
+        "--concurrent-fragments",
+        "4",
+        "--retries",
+        "10",
+        "--fragment-retries",
+        "10",
+        "--socket-timeout",
+        "20",
         "--progress-template",
         "download:CQP %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.speed)s",
         "--print",
