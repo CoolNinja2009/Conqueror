@@ -165,11 +165,11 @@ TEST(ffmpeg_poster) {
     uint32_t attrs;
     stat_of(source, &size, &mtime, &attrs);
     posters_start(NULL);
-    CHECK(!posters_request(source, size, mtime, attrs | FILE_ATTRIBUTE_OFFLINE, poster, countof(poster)));
+    CHECK(posters_get(source, size, mtime, attrs | FILE_ATTRIBUTE_OFFLINE, poster, countof(poster)) == POSTER_NONE);
     bool ready = false;
     for (int i = 0; i < 120 && !ready; i++) {
         posters_frame();
-        ready = posters_request(source, size, mtime, attrs, poster, countof(poster));
+        ready = posters_get(source, size, mtime, attrs, poster, countof(poster)) == POSTER_READY;
         if (!ready) Sleep(50);
     }
     CHECK(ready);
