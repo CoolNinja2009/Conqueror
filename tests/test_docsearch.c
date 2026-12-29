@@ -191,6 +191,7 @@ static void make_formats(void) {
     pdf(L"scan.pdf", none, 1);
 
     fx_dir(L"sub");
+    /* each case has its own file: a helper that ends can still hold the last one */
     Part word[] = {
         { "word/document.xml", "<?xml version='1.0'?><!DOCTYPE w [<!ENTITY z 'expanded'>]><w:document xmlns:w='w'><w:body>"
           "<w:p><w:r><w:t>Intro</w:t></w:r></w:p><!-- <w:t>commentword</w:t> --><w:p><w:r><w:t>The word</w:t></w:r><w:r><w:t>budget &amp; "
@@ -605,19 +606,19 @@ TEST(a_preview_has_facts_and_pages) {
     Part word[] = { { "word/document.xml", "<w:p><w:t>hello</w:t></w:p>" },
         { "docProps/core.xml", "<cp:coreProperties><dc:title>Plan &amp; cost</dc:title><dc:creator>Ana</dc:creator></cp:coreProperties>" },
         { "docProps/app.xml", "<Properties><Pages>7</Pages><Words>2100</Words></Properties>" } };
-    package(L"facts.docx", word, 3, 0);
-    CHECK(preview(L"facts.docx", 0, &f, &r) && f.pages == 7 && f.words == 2100 && !strcmp(f.title, "Plan & cost") && !strcmp(f.author, "Ana"));
+    package(L"facts1.docx", word, 3, 0);
+    CHECK(preview(L"facts1.docx", 0, &f, &r) && f.pages == 7 && f.words == 2100 && !strcmp(f.title, "Plan & cost") && !strcmp(f.author, "Ana"));
     CHECK(r.bytes == 5 && !r.width);
     word[2].text = "<Properties><Pages>1</Pages><Words>0</Words></Properties>";     /* a program that counts nothing */
-    package(L"facts.docx", word, 3, 0);
-    CHECK(preview(L"facts.docx", 0, &f, &r) && !f.pages && !f.words);
+    package(L"facts2.docx", word, 3, 0);
+    CHECK(preview(L"facts2.docx", 0, &f, &r) && !f.pages && !f.words);
     static char longer[2000];
     int k = sprintf(longer, "<c><title>");
     memset(longer + k, 'x', 1000);
     strcpy(longer + k + 1000, "</title><creator>Bo</creator></c>");
     word[1].text = longer;
-    package(L"facts.docx", word, 3, 0);
-    CHECK(preview(L"facts.docx", 0, &f, &r) && strlen(f.title) < sizeof f.title && !strcmp(f.author, "Bo"));
+    package(L"facts3.docx", word, 3, 0);
+    CHECK(preview(L"facts3.docx", 0, &f, &r) && strlen(f.title) < sizeof f.title && !strcmp(f.author, "Bo"));
 
     Part book[] = { { "xl/workbook.xml", "<workbook><sheets><sheet name='A' r:id='r1'/><sheet name='B' r:id='r2'/></sheets></workbook>" } };
     package(L"facts.xlsx", book, 1, 0);
