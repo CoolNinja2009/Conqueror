@@ -5,8 +5,10 @@
 
 #include "app.h"
 #include "ed/edfile.h"
+#include "ed/edlsp.h"
 #include "ed/edrecover.h"
 #include "ed/edsyntax.h"
+#include "ed/edwords.h"
 
 #ifndef ELL
 #define ELL "\xE2\x80\xA6"          /* the ellipsis of the wording note */
@@ -48,6 +50,7 @@ bool coder_put_text(uint32_t uid, const char *text, size_t len);
 void coder_restore(EdRecord *r);
 /* Gives the focus to the text of the document on the screen. */
 void coder_focus_text(void);
+BareColor coder_card_color(void);               /* a card over the text: the text below does not show through */
 void coder_show(uint32_t uid);                  /* the workspace shows the document */
 bool coder_escape(void);                        /* Escape went down in this frame, also when a field took it */
 
@@ -89,8 +92,70 @@ int  coder_lsp_complete_items(uint32_t uid, CoderCompletion *out, int i);   /* o
 void coder_lsp_complete_ask(uint32_t uid, BareTextPos at, int start);
 bool coder_lsp_complete_again(uint32_t uid);    /* the last answer was not complete: ask for each letter */
 void coder_lsp_complete_stop(void);
+bool coder_lsp_on(uint32_t uid);                /* a server gives entries for this document */
 bool coder_lsp_trigger(uint32_t uid, char c);   /* the server gives entries after this character */
 /* Puts entry i into the text, from start to the caret. False: the caller does it. */
 bool coder_lsp_complete_apply(uint32_t uid, int i, BareTextPos start, BareTextPos caret);
+
+typedef enum CoderServerState {
+    CODER_SERVER_NONE, CODER_SERVER_MISSING, CODER_SERVER_ASK, CODER_SERVER_STARTING, CODER_SERVER_READY, CODER_SERVER_FAILED
+} CoderServerState;
+typedef struct CoderServer {
+    CoderServerState state;         /* ASK: the server is on this PC, and the user did not trust the folder yet */
+    const char *name, *why;
+    const wchar_t *root;
+    bool busy;
+    int errors, warnings;
+} CoderServer;
+typedef struct CoderNote { int line, col, end; int severity; char *text; } CoderNote;   /* 1: error, 2: warning, 3 and 4: less */
+
+void coder_lsp_frame(void);
+void coder_lsp_quit(void);
+void coder_lsp_state(uint32_t uid, CoderServer *out);
+void coder_lsp_restart(uint32_t uid);
+void coder_lsp_saved(uint32_t uid);
+void coder_lsp_edited(uint32_t uid, const BareDocChange *c);
+const CoderNote *coder_lsp_notes(uint32_t uid, int *count);
+const BareLineNote *coder_lsp_lines(uint32_t uid, int *count);   /* the same for BareEditor.notes */
+bool coder_trusted(const wchar_t *root);
+void coder_trust(const wchar_t *root, bool on);
+
+bool coder_lsp_can_hover(uint32_t uid);
+void coder_lsp_hover(uint32_t uid, BareTextPos at);
+void coder_lsp_hover_stop(void);
+bool coder_lsp_definition(uint32_t uid);        /* of the name at the caret */
+bool coder_lsp_references(uint32_t uid);
+bool coder_lsp_can_rename(uint32_t uid);        /* says the reason when it can't */
+bool coder_lsp_rename(uint32_t uid, BareTextPos at, const char *to);
+bool coder_lsp_can_format(uint32_t uid);
+/* limit: ms, 0 for the usual time. done NULL: a message tells about a failure. */
+bool coder_lsp_format(uint32_t uid, uint32_t limit, void (*done)(uint32_t uid, bool ok));
+/* The edits of a server as one step of Undo. utf8: the unit of their columns is the byte. */
+bool coder_apply_edits(uint32_t uid, const EdLspEdit *e, int n, bool utf8);
+
+/* ---- the lists, the sheets and the card for the servers (ui_coder_lists.c) ---- */
+void coder_hover_text(uint32_t uid, BareTextPos at, const char *text);      /* the answer of the server ("": none) */
+void coder_hover_after(uint32_t uid);           /* after the text area of the document ran */
+void coder_hover_at_caret(uint32_t uid);
+void coder_hover_draw(void);
+bool coder_hover_key(int key);                  /* a key ends the card at the caret; true: it was Escape */
+void coder_places_show(const char *title, EdLspPlace *v, int n, bool utf8); /* v is owned now */
+void coder_problems_toggle(void);
+bool coder_problem_go(uint32_t uid, int dir);   /* 1: the next problem, -1: the one before */
+void coder_panel_draw(void);                    /* below the text */
+void coder_trust_open(uint32_t uid);
+void coder_rename_open(uint32_t uid);
+void coder_rename_failed(const char *why);
+void coder_rename_review(const char *to, EdLspFile *v, int n, bool utf8);   /* v is owned now */
+bool coder_lists_sheet_open(void);
+void coder_lists_sheet(bool top);
+void coder_lists_frame(void);
+void coder_lists_quit(void);
+
+/* ---- places (ui_coder.c) ---- */
+void coder_mark_place(void);                    /* Back returns to the place of the caret now */
+bool coder_back(void);
+void coder_go(uint32_t uid, int line, int col, int len);
+void coder_go_path(const wchar_t *path, int line, int col, int len, bool utf16);   /* utf16: the unit of col and len */
 
 #endif

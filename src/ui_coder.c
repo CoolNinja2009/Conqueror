@@ -86,6 +86,7 @@ typedef struct EdDoc {
     EdIndent indent;
     bool go;                        /* select go_line, go_col and go_len when the text is there */
     int go_line, go_col, go_len;
+    bool go_utf16;                  /* go_col and go_len are UTF-16 units */
     bool hex_on;                    /* the workspace shows the hex view of the file */
     bool hex_tried;                 /* a binary large file opened the hex view by itself one time */
     UiHex *hex;
@@ -382,6 +383,7 @@ static void reload(EdDoc *d) {
 static void on_change(void *user, const BareDocChange *c) {
     EdDoc *d = user;
     d->changes++;
+    coder_lsp_edited(d->uid, c);
     if (c->reset) edmarks_reset(d->marks, &d->text);
     else edmarks_edit(d->marks, &d->text, c->start.line, c->old_end.line, c->new_end.line);
     if (!d->syn) return;
@@ -549,6 +551,11 @@ static BareColor alpha_of(BareColor c, int a) { c.a = (uint8_t)a; return c; }
 static BareColor surface(void) {
     if (app.high_contrast || !L.liquid) return L.field;
     return L.dark ? BARE_RGB(26, 28, 38) : BARE_RGB(250, 250, 252);
+}
+BareColor coder_card_color(void) {
+    BareColor c = surface();
+    c.a = 255;
+    return c;
 }
 
 /* Syntax colours. Each has a contrast of 4.5:1 or more on the surfaces above (dark: on 55,55,55 and 26,28,38;
@@ -797,6 +804,7 @@ static int save_doc(EdDoc *d, bool force, int then) {
         d->format_changed = false;
         d->fresh = false;
         check_stop(d);   /* a check load of before the save is out of date; the bars are answered */
+        coder_lsp_saved(d->uid);
         bare_announce(said, false);
         return SAVE_DONE;
     case ED_SAVE_CHANGED:
@@ -1595,10 +1603,65 @@ bool ui_coder_open_at(const wchar_t *path, int line, int col, int len) {
     if (i < 0) return true;
     EdDoc *d = W.docs[i];
     d->go = true;
+    d->go_utf16 = false;
     d->go_line = line;
     d->go_col = col;
     d->go_len = len;
     return true;
+}
+
+/* ---- places to go to, and back (the language servers) ---- */
+#define BACK_MAX 50
+static EdDoc *visible(void);
+static struct { wchar_t *path; uint32_t uid; BareTextPos at; } jumps[BACK_MAX];
+static int backs;
+
+void coder_mark_place(void) {
+    EdDoc *d = visible();
+    if (!has_text(d)) return;
+    if (backs == BACK_MAX) {
+        free(jumps[0].path);
+        memmove(jumps, jumps + 1, sizeof jumps[0] * (BACK_MAX - 1));
+        backs--;
+    }
+    jumps[backs].path = w_dup(d->path);
+    jumps[backs].uid = d->uid;
+    jumps[backs++].at = bare_doc_caret(d->doc);
+}
+
+void coder_go(uint32_t uid, int line, int col, int len) {
+    EdDoc *d = by_uid(uid);
+    if (!d) return;
+    coder_show(uid);
+    d->go = true;
+    d->go_utf16 = false;
+    d->go_line = line;
+    d->go_col = col;
+    d->go_len = len;
+    bare_wake();
+}
+
+void coder_go_path(const wchar_t *path, int line, int col, int len, bool utf16) {
+    if (!ui_coder_open_at(path, line, col, len)) return;
+    int i = find_path(path);
+    if (i >= 0) W.docs[i]->go_utf16 = utf16;
+}
+
+bool coder_back(void) {
+    while (backs) {
+        backs--;
+        wchar_t *path = jumps[backs].path;
+        BareTextPos at = jumps[backs].at;
+        uint32_t uid = jumps[backs].uid;
+        jumps[backs].path = NULL;
+        bool ok = true;
+        if (by_uid(uid)) coder_go(uid, at.line, at.col, 0);
+        else if (path && path[0]) coder_go_path(path, at.line, at.col, 0, false);
+        else ok = false;
+        free(path);
+        if (ok) return true;
+    }
+    return false;
 }
 
 /* Selects the place that ui_coder_open_at asked for, when the text is there. */
@@ -1609,7 +1672,12 @@ static void go_now(EdDoc *d) {
     int lines = bare_doc_lines(d->doc), n = 0;
     int line = d->go_line < 0 ? 0 : d->go_line >= lines ? lines - 1 : d->go_line;
     if (line < 0) return;
-    bare_doc_line(d->doc, line, &n);
+    const char *text = bare_doc_line(d->doc, line, &n);
+    if (d->go_utf16) {                  /* the units of a language server */
+        int end = edlsp_bytes(text, n, d->go_col + d->go_len, false);
+        d->go_col = edlsp_bytes(text, n, d->go_col, false);
+        d->go_len = end - d->go_col;
+    }
     int a = d->go_col < 0 ? 0 : d->go_col > n ? n : d->go_col;
     int b = a + (d->go_len > 0 ? d->go_len : 0);
     if (b > n) b = n;
@@ -1684,6 +1752,8 @@ void ui_coder_quit(void) {
     ui_coder_find_quit();   /* the folder search and replace workers end first */
     coder_recover_quit(W.discard);
     coder_complete_quit();
+    coder_lists_quit();
+    coder_lsp_quit();
     edsyntax_scan_free(Y.scan);
     Y.scan = NULL;
     free(Y.all);
@@ -1822,6 +1892,8 @@ void ui_coder_frame(void) {
     }
     for (int i = 0; i < W.count; i++) go_now(W.docs[i]);
     coder_recover_frame();
+    coder_lsp_frame();
+    coder_lists_frame();
     ui_coder_find_frame();
     watch_frame();
     if (P.doc && P.owned && take(P.doc)) {
@@ -1895,6 +1967,12 @@ bool ui_coder_keys(void) {
     else if (c && s && bare_key_pressed(BARE_KEY_O)) id = UC_CODER_SYMBOL;
     else if (a && !c && bare_key_pressed(BARE_KEY_Z)) id = UC_CODER_WRAP;
     else if (c && !s && !a && bare_key_pressed(BARE_KEY_SPACE)) id = UC_CODER_COMPLETE;
+    else if (c && s && !a && bare_key_pressed(BARE_KEY_SPACE)) id = UC_CODER_HOVER;
+    else if (!c && !a && bare_key_pressed(BARE_KEY_F8)) id = s ? UC_CODER_PROBLEM_BACK : UC_CODER_PROBLEM;
+    else if (!c && !a && bare_key_pressed(BARE_KEY_F12)) id = s ? UC_CODER_REFERENCES : UC_CODER_DEFINITION;
+    else if (!c && !a && !s && bare_key_pressed(BARE_KEY_F2)) id = UC_CODER_RENAME;
+    else if (a && s && !c && bare_key_pressed(BARE_KEY_F)) id = UC_CODER_FORMAT;
+    else if (a && !s && !c && backs && bare_key_pressed(BARE_KEY_LEFT)) id = UC_CODER_BACK;
     else if (a && !c && bare_key_pressed(BARE_KEY_F5)) id = s ? UC_CODER_CHANGE_BACK : UC_CODER_CHANGE;
     if (id == UC_NONE) return false;
     ui_cmd(id, t);
@@ -2326,6 +2404,25 @@ bool ui_coder_run(int id, const char *const *argv, int argc) {
         coder_focus_text();
         coder_complete_want();
         return true;
+    case UC_CODER_PROBLEMS: coder_problems_toggle(); ui_coder_show(true); return true;
+    case UC_CODER_BACK:
+        if (!coder_back()) { app_toast("There is no place to go back to."); return false; }
+        return true;
+    case UC_CODER_HOVER: case UC_CODER_PROBLEM: case UC_CODER_PROBLEM_BACK: case UC_CODER_REFERENCES: case UC_CODER_DEFINITION:
+    case UC_CODER_RENAME: case UC_CODER_FORMAT: case UC_CODER_TRUST:   /* the language server (ui_coder_lsp.c) */
+        d = need_text();
+        if (!d) return false;
+        if (d != visible()) bring(d);
+        switch (id) {
+        case UC_CODER_HOVER: coder_hover_at_caret(d->uid); return true;
+        case UC_CODER_PROBLEM: return coder_problem_go(d->uid, 1);
+        case UC_CODER_PROBLEM_BACK: return coder_problem_go(d->uid, -1);
+        case UC_CODER_REFERENCES: return coder_lsp_references(d->uid);
+        case UC_CODER_DEFINITION: return coder_lsp_definition(d->uid);
+        case UC_CODER_RENAME: coder_rename_open(d->uid); return true;
+        case UC_CODER_TRUST: coder_trust_open(d->uid); return true;
+        default: return coder_lsp_format(d->uid, 0, NULL);
+        }
     case UC_CODER_COMPLETE_AUTO:
         coder_complete_set(!coder_complete_on());
         app_toast(coder_complete_on() ? "Completions show while you type." : "Completions show only with Ctrl+Space.");
@@ -2524,14 +2621,16 @@ static float preview_map(void) {
     return w < 40 ? 40 : w > 80 ? 80 : w;
 }
 
-/* Each key of the text area: the completion list first (ui_coder_complete.c). */
+/* Each key of the text area: the completion list first (ui_coder_complete.c), then the hover card. */
 static bool doc_key(void *user, int key, int mods) {
     (void)user;
-    return coder_complete_key(key, mods);
+    if (coder_complete_key(key, mods)) return true;
+    return coder_hover_key(key);
 }
 
 static void draw_editor(EdDoc *d, bool preview) {
-    int nmarks = 0;
+    int nmarks = 0, nnotes = 0;
+    const BareLineNote *notes = coder_lsp_lines(d->uid, &nnotes);
     const BareLineMark *marks = line_marks(d, &nmarks);
     BareTheme saved = *bare_theme(), th = saved;   /* the editor reads the theme for its gutter and its marks */
     BareColor back = surface();
@@ -2556,9 +2655,11 @@ static void draw_editor(EdDoc *d, bool preview) {
                 .finder = &finder, .minimap = W.minimap, .minimap_width = preview ? preview_map() : 0,
                 .marks = marks, .mark_count = nmarks, .mark_lane = !d->compare, .overview = true,
                 .label = d->label, .caret = L.accent, .key = doc_key, .key_user = d,
+                .notes = notes, .note_count = nnotes,
                 .selection = alpha_of(L.accent, L.dark ? 110 : 80));
     bare_set_theme(&saved);
     coder_complete_after(d->uid);
+    coder_hover_after(d->uid);
 }
 
 static void size_text(char *out, int cap, uint64_t size) { fmt_size(out, cap, size); }
@@ -3157,6 +3258,27 @@ static void big_status(EdDoc *d, char *out, int cap) {
     snprintf(out, (size_t)cap, "%s  \xC2\xB7  %s%s%s  \xC2\xB7  %s", first, enc, eol[0] ? "  \xC2\xB7  " : "", eol, ro);
 }
 
+/* The language server of the document in the status line: the offer to use it, its state, or its problems. */
+static void server_button(const EdDoc *d) {
+    CoderServer s;
+    char text[120], label[160];
+    bool click = false;
+    coder_lsp_state(d->uid, &s);
+    if (s.state <= CODER_SERVER_MISSING) return;
+    if (s.state == CODER_SERVER_ASK) snprintf(text, sizeof text, "Use %s", s.name);
+    else if (s.state == CODER_SERVER_FAILED) snprintf(text, sizeof text, "%s stopped", s.name);
+    else if (s.state == CODER_SERVER_STARTING) snprintf(text, sizeof text, "%s is starting", s.name);
+    else if (!s.errors && !s.warnings) snprintf(text, sizeof text, "No problems");
+    else {
+        int k = 0;
+        if (s.errors) k = snprintf(text, sizeof text, s.errors == 1 ? "%d error" : "%d errors", s.errors);
+        if (s.warnings) snprintf(text + k, sizeof text - (size_t)k, s.warnings == 1 ? "%s%d warning" : "%s%d warnings", k ? ", " : "", s.warnings);
+    }
+    snprintf(label, sizeof label, "%s: %s", s.name, text);
+    status_button(BARE_ID("coder_server"), text, label, false, &click);
+    if (click) ui_cmd(s.state == CODER_SERVER_READY ? UC_CODER_PROBLEMS : UC_CODER_TRUST, active_tab());
+}
+
 static void status(EdDoc *d) {
     char text[NAME_MAX_U8 + 256] = "", after[NAME_MAX_U8 + 256] = "", enc[64] = "", eol[40] = "";
     bool buttons = false;
@@ -3196,6 +3318,7 @@ static void status(EdDoc *d) {
                 snprintf(label, sizeof label, "Next change: %s", said);
                 status_button(BARE_ID("coder_changes"), said, label, false, &next_click);
             }
+            server_button(d);
             bare_row(.width = BARE_GROW, .clip = true, .pad = { 0, 0, 0, 6 }) {
                 bare_text(after, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .ellipsis = true,
                           .shadow = L.text_shadow);
@@ -3230,6 +3353,7 @@ static void workspace_body(void) {
         bare_column(.width = BARE_GROW, .height = BARE_GROW) {
             if (d) body(d, false);
             else empty_workspace();
+            coder_panel_draw();   /* the list of problems or places (ui_coder_lists.c) */
         }
     }
     status(d);
@@ -3260,7 +3384,7 @@ void ui_coder_workspace(void) {
 
 bool ui_coder_sheet_open(void) {
     return S.kind != SHEET_NONE || M.kind != MENU_C_NONE || Y.open || ui_coder_find_sheet_open() ||
-           coder_saveas_shown();
+           coder_saveas_shown() || coder_lists_sheet_open();
 }
 
 static void save_sheet(void);
@@ -3397,7 +3521,9 @@ static void status_menu(bool top) {
 }
 
 void ui_coder_sheet(void) {
+    coder_hover_draw();
     coder_complete_draw();
+    if (coder_lists_sheet_open()) coder_lists_sheet(!S.kind && !coder_saveas_shown());
     /* the review and result sheets of the folder search, the symbol picker, then the save sheets on top */
     if (ui_coder_find_sheet_open()) ui_coder_find_sheet(!S.kind && !Y.open);
     if (Y.open) picker(!S.kind);

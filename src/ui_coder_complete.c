@@ -218,7 +218,7 @@ void coder_complete_after(uint32_t uid) {
             bool letters = at.col - start >= 2 && !(s[start] >= '0' && s[start] <= '9');
             char trigger = at.col > 0 ? s[at.col - 1] : 0;
             bool asked = coder_lsp_trigger(uid, trigger);
-            if ((letters || asked) && (d.lang || asked) && !(d.lang && !strcmp(edlang_name(d.lang), "Markdown")) && !in_prose(&d, at))
+            if ((letters || asked) && (d.lang || asked || coder_lsp_on(uid)) && !(d.lang && !strcmp(edlang_name(d.lang), "Markdown")) && !in_prose(&d, at))
                 open_at(&d, at, start, false);
         }
     } else if (C.open && (moved || !usable)) {
@@ -301,7 +301,7 @@ void coder_complete_draw(void) {
     if (y + h > app.win.y - 8) y = at.y - h - 3;
     int pick = -1;
     bare_column(.id = BARE_ID("cc_list"), .position = BARE_ABSOLUTE, .x = x, .y = y, .width = w, .height = h, .padding = 5,
-                .radius = L.liquid ? 10.0f : 6.0f, .color = L.bar.a ? (BareColor){ L.bar.r, L.bar.g, L.bar.b, 255 } : L.panel,
+                .radius = L.liquid ? 10.0f : 6.0f, .color = coder_card_color(),
                 .border = 1, .border_color = L.edge, .shadow = L.float_shadow, .clip = true,
                 .a11y = { .role = BARE_ROLE_LIST, .label = "Completions" }) {
         BareState st = bare_this();

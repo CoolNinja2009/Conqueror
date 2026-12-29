@@ -95,6 +95,7 @@ def case(f):
 
 # In the editor, Ctrl+L selects a line: the address bar needs the tab of the folder first.
 LINE = 'click tab "files"\nkey shortcut+l\n'
+AGAIN = 'key shortcut+l\ntype ":coder {0}"\nkey enter\nexpect tab "{0}"\n'      # the first command of a second run
 OPEN = LINE + 'type ":coder {0}"\nkey enter\nexpect tab "{0}"\n'
 
 
@@ -211,6 +212,97 @@ def complete_words(c):
           'type "hf"\nkey shortcut+space\nexpect list-item "helper_function"\nkey escape\nexpect list "Completions" gone\ntype "x"\nkey enter\n'
           'type "on"\nkey shortcut+space\nexpect list-item "only_in_b"\nkey enter\nkey shortcut+s\nexpect tab "a.c"\n')
     c.same('a.c', 'int counter_first;\nint counter_second;\nvoid helper_function(void) {}\n\ncounter_first;\nhe\ncounter_second\n// co\nhfx\nonly_in_b')
+
+
+# ---- language servers, with the made-up server tests/lsp_stub.c ----
+
+def at(line, column):
+    """The place of the caret in the status line, for a C document."""
+    return f'expect text "Line {line}, column {column}  \u00b7  C"\n'
+
+
+TRUST = 'click button "clangd: Use clangd"\nclick button "Trust folder"\n'
+
+
+def stub(c, mode=''):
+    c.env.update(CONQUEROR_LSP_SERVER=program(c.build, 'lsp_stub'), CQ_LSP_MODE=mode)
+
+
+@case
+def server_trust_and_problems(c):
+    """No server runs before the user trusts the folder. Then the problems have marks and a list, and F8 goes to them."""
+    stub(c)
+    c.write('a.c', 'int a;\nint BUG;\n\nint BUG;\n')
+    c.run(OPEN.format('a.c') + 'expect button "clangd: Use clangd"\nexpect button "clangd: No problems" absent\nclick button "clangd: Use clangd"\nshot "trust.png"\n'
+          'click button "Cancel"\nexpect button "clangd: Use clangd"\n' + TRUST +
+          'expect button "clangd: 1 error, 1 warning"\nkey f8\n' + at(2, 8) + 'key f8\n' + at(4, 8) +
+          'click button "clangd: 1 error, 1 warning"\nexpect list-item "a.c, line 2: This is bug 1."\nwait 1\nshot "problems.png"\nkey enter\n' + at(2, 8) +
+          'type "fine"\nexpect button "clangd: 1 error"\nkey shortcut+z\nexpect button "clangd: 1 error, 1 warning"\n')
+    c.run(AGAIN.format('a.c') + 'expect button "clangd: 1 error, 1 warning"\n')     # the trust stays
+
+
+@case
+def server_completion_and_hover(c):
+    stub(c, 'slow')
+    c.write('a.c', 'int word;\n\n')
+    c.run(OPEN.format('a.c') + TRUST + 'expect button "clangd: No problems"\nkey shortcut+end\ntype "se"\nexpect list-item "server_alpha"\nexpect list-item "server_beta" value "void ()"\n'
+          'shot "complete.png"\nkey down\nkey enter\ntype ";"\nkey shortcut+home\nkey down\nkey end\nkey left\nkey shortcut+shift+space\nexpect #ch_card contains "int word"\nshot "hover.png"\nkey escape\n'
+          'expect #ch_card gone\nkey shortcut+s\nexpect tab "a.c"\n')
+    c.same('a.c', '#include <beta>\nint word;\n\nserver_beta();')
+
+
+@case
+def server_definition_and_references(c):
+    """F12, Shift+F12 and Alt+Left, also into a file that is not open and has other letters before the name."""
+    stub(c)
+    c.write('a.c', 'int word;\n/* \u00e9 */ word = 1;\n')
+    c.write('other.c', '\n/* \u00e9\U0001f600 */ int word; // the other\n')
+    c.run(OPEN.format('a.c') + TRUST + 'expect button "clangd: No problems"\nkey down\nkey end\nkey left\nkey left\nkey left\nkey left\nkey left\nkey f12\n' + at(1, 9) +
+          'key alt+left\n' + at(2, 13) + 'key shift+f12\nexpect list "References"\nexpect list-item "other.c, line 2: /* \u00e9\U0001f600 */ int word; // the other"\nwait 1\nshot "references.png"\n'
+          'click list-item "other.c, line 2: /* \u00e9\U0001f600 */ int word; // the other"\nexpect tab "other.c"\n' + at(2, 18) + 'click button "Close list"\nexpect list "References" gone\n')
+
+
+@case
+def server_rename(c):
+    """The review shows all changes first. The open document is changed and not saved; the other file changes on the disk."""
+    stub(c)
+    c.write('a.c', 'int word;\nword = 1;\n')
+    c.write('other.c', '\ufeff/* \u00e9 */ word();\r\nwords();\r\n')
+    c.run(OPEN.format('a.c') + TRUST + 'expect button "clangd: No problems"\nkey down\nkey f2\nexpect dialog "Rename \\"word\\""\ntype "name"\nkey enter\n'
+          'expect dialog "Rename \\"word\\" to \\"name\\"?"\nexpect list-item "other.c  \u00b7  1 change, on the disk"\nexpect list-item "Line 1: /* \u00e9 */ name();"\nwait 1\nshot "rename.png"\nclick button "Cancel"\nwait 1\n')
+    c.same('other.c', '\ufeff/* \u00e9 */ word();\r\nwords();\r\n')
+    c.run(AGAIN.format('a.c') + 'expect button "clangd: No problems"\nkey down\nkey f2\nexpect dialog "Rename \\"word\\""\ntype "name"\nkey enter\nexpect list-item "other.c  \u00b7  1 change, on the disk"\n'
+          'click button "Rename"\nexpect tab "a.c, has changes"\nwait 1\nkey shortcut+s\nexpect tab "a.c"\n')
+    c.same('other.c', '\ufeff/* \u00e9 */ name();\r\nwords();\r\n')
+    c.same('a.c', 'int name;\nname = 1;\n')
+
+
+@case
+def server_format(c):
+    stub(c)
+    c.write('a.c', 'int a    = 1;\r\nint b= 2;\r\n')
+    c.run(OPEN.format('a.c') + TRUST + 'expect button "clangd: No problems"\nkey alt+shift+f\nexpect tab "a.c, has changes"\nkey shortcut+s\nexpect tab "a.c"\n')
+    c.same('a.c', 'int a = 1;\r\nint b = 2;\r\n')
+
+
+@case
+def server_crash(c):
+    """The editor goes on after a crash of the server, and tells the reason after the last try."""
+    stub(c, 'crash')
+    c.write('a.c', 'int word;\n')
+    c.run(OPEN.format('a.c') + TRUST + 'expect button "clangd: No problems"\n' + 'key f12\nexpect button "clangd: clangd is starting"\nwait 1\nexpect button "clangd: No problems"\n'
+          'key f12\nexpect button "clangd: clangd is starting"\nwait 5\nexpect button "clangd: No problems"\nkey f12\nexpect button "clangd: clangd is starting"\nwait 25\n'
+          'expect button "clangd: No problems"\nkey f12\nexpect button "clangd: clangd stopped"\ntype "x"\nexpect tab "a.c, has changes"\nclick button "clangd: clangd stopped"\n'
+          'shot "stopped.png"\nexpect text "It ended with this message: the stub breaks now"\nclick button "Start again"\nexpect button "clangd: No problems"\n')
+
+
+@case
+def server_hang(c):
+    """A server that never answers: the text and the words still work."""
+    stub(c, 'hang')
+    c.write('a.c', 'int word_one;\n')
+    c.run(OPEN.format('a.c') + TRUST + 'expect button "clangd: No problems"\nkey f12\nkey shortcut+end\ntype "wo"\nexpect list-item "word_one"\nkey tab\nkey shortcut+s\nexpect tab "a.c"\n')
+    c.same('a.c', 'int word_one;\nword_one')
 
 
 def main():

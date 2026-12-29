@@ -374,6 +374,26 @@ static const CmdDef table[] = {
       { { 0 } }, 0 },
     { UC_CODER_COMPLETE_AUTO, "coder", "complete-auto", "Completions while you type", "Turns the list of completions while you type on or off.", "",
       IC_LIST, 0, { { 0 } }, 0 },
+    { UC_CODER_TRUST, "coder", "trust", "Language server", "Shows the language server of the document, and if you trust its folder.", "", IC_LOCK, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_PROBLEMS, "coder", "problems", "Problems", "Shows or hides the list of problems in the open documents.", "", IC_WARN, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_PROBLEM, "coder", "next-problem", "Next problem", "Goes to the next problem of the document.", "F8", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_PROBLEM_BACK, "coder", "previous-problem", "Previous problem", "Goes to the problem before this one.", "Shift+F8", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_HOVER, "coder", "info", "Show information", "Shows the type and the help of the name at the caret.", "Ctrl+Shift+Space", IC_INFO, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_DEFINITION, "coder", "definition", "Go to definition", "Goes to the place that defines the name at the caret.", "F12", IC_LINK, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_REFERENCES, "coder", "references", "Find references", "Lists the places that use the name at the caret.", "Shift+F12", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_RENAME, "coder", "rename", "Rename symbol", "Changes the name at the caret in all files that use it. Shows the changes first.", "F2", IC_RENAME, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_FORMAT, "coder", "format", "Format document", "Formats the document with its language server.", "Alt+Shift+F", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_BACK, "coder", "back", "Go back in the editor", "Returns to the place before the last jump.", "Alt+Left", IC_BACK, 0,
+      { { 0 } }, 0 },
     { UC_CODER_CLOSE, "coder", "close", "Close document", "Closes the document. Asks first if the document has changes.",
       "Ctrl+W", IC_CLOSE, 0, { { 0 } }, 0 },
     { UC_CODER_NEXT, "coder", "next", "Next document", "Shows the next document.", "Ctrl+PgDn", IC_FORWARD, 0, { { 0 } }, 0 },
@@ -2541,7 +2561,9 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_CODER_CHANGES: case UC_CODER_CHANGE: case UC_CODER_CHANGE_BACK:
     case UC_CODER_MINIMAP: case UC_CODER_HEX: case UC_CODER_ENCODING: case UC_CODER_REOPEN: case UC_CODER_EOL:
     case UC_CODER_RELOAD: case UC_CODER_COMPARE: case UC_CODER_NEW: case UC_CODER_SAVE_AS: case UC_CODER_SAVE_ALL:
-    case UC_CODER_COMPLETE: case UC_CODER_COMPLETE_AUTO:
+    case UC_CODER_COMPLETE: case UC_CODER_COMPLETE_AUTO: case UC_CODER_TRUST: case UC_CODER_PROBLEMS: case UC_CODER_PROBLEM:
+    case UC_CODER_PROBLEM_BACK: case UC_CODER_HOVER: case UC_CODER_DEFINITION: case UC_CODER_REFERENCES: case UC_CODER_RENAME:
+    case UC_CODER_FORMAT: case UC_CODER_BACK:
         ok = ui_coder_run(id, argv, argc);
         break;
     case UC_CODER_FOLDER:   /* the folder search panel (ui_coder_find.c): the named folder, else the tab's */

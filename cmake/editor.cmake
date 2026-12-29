@@ -213,7 +213,7 @@ add_custom_command(OUTPUT "${conq_gen}/ed_queries.c" "${conq_gen}/ed_queries.h"
 add_library(conq_editor STATIC "${conq_gen}/ed_queries.c"
     src/ed/edfile.c src/ed/edtext.c src/ed/eddiff.c src/ed/edmarks.c src/ed/edsearch.c src/ed/edsyntax.c src/ed/edhex.c
     src/ed/edwatch.c src/ed/edbig.c src/ed/edrecover.c
-    src/ed/edwords.c)
+    src/ed/edwords.c src/ed/edlsp.c src/ed/edlsp_read.c)
 target_include_directories(conq_editor PUBLIC "${conq_gen}" "${PROJECT_SOURCE_DIR}/src/ed")
 target_compile_options(conq_editor PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(conq_editor PUBLIC splorer_core conq_treesitter pcre2-8-static)
@@ -221,13 +221,16 @@ target_link_libraries(conq_editor PUBLIC splorer_core conq_treesitter pcre2-8-st
 # The tests in the foreach list of CMakeLists.txt that also need conq_editor. They are made after this file is
 # read, so the link is deferred to the end of the folder. test_edfixture runs tools/make_text_fixture.ps1 from the
 # source folder (CONQ_SOURCE_DIR) and makes a 17 MB file, so it gets a longer time limit.
-set(conq_editor_tests edlibs edfile edsearch edsyntax eddiff edmarks edrecover edwords edfixture edwatch edbig)
+set(conq_editor_tests edlibs edfile edsearch edsyntax eddiff edmarks edrecover edwords edlsp edfixture edwatch edbig)
 function(conq_editor_link_tests)
     foreach(t IN LISTS conq_editor_tests)
         if(TARGET test_${t})
             target_link_libraries(test_${t} PRIVATE conq_editor)
         endif()
     endforeach()
+    if(TARGET test_edlsp)
+        add_dependencies(test_edlsp lsp_stub)
+    endif()
     if(TARGET test_edfixture)
         target_compile_definitions(test_edfixture PRIVATE CONQ_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     endif()
@@ -236,6 +239,11 @@ function(conq_editor_link_tests)
     endif()
 endfunction()
 cmake_language(DEFER CALL conq_editor_link_tests)
+
+# tests/lsp_stub.c is a made-up language server, for test_edlsp and tools/test_editor.py.
+add_executable(lsp_stub tests/lsp_stub.c)
+target_compile_options(lsp_stub PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(lsp_stub PRIVATE conq_editor)
 
 # --- Notices ----------------------------------------------------------------------------------------------------
 # "<license file>|<name in licenses/>", added to splorer_notices in cmake/packaging.cmake.
