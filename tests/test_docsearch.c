@@ -6,6 +6,7 @@
  *   test_docsearch --bench <folder> <text>   measures a search without a cache, then two with it */
 #include "test.h"
 #include "doc_text.h"
+#include "doc_preview.h"
 #include "docsearch.h"
 #include "doccache.h"
 #include "fs.h"
@@ -558,6 +559,84 @@ static int bench(const wchar_t *folder, const char *pattern) {
     return 0;
 }
 
+/* ---- the preview: the facts, then one page ---- */
+
+/* What the helper sends for one document. The pixels are read and not kept. */
+static bool preview(const wchar_t *rel, int page, DocFacts *f, DocReply *r) {
+    wchar_t self[MAX_PATH * 2], dir[MAX_PATH * 2], exe[MAX_PATH * 2], cmd[128], path[MAX_PATH * 2];
+    memset(f, 0, sizeof *f);
+    memset(r, 0, sizeof *r);
+    fx_path(path, rel);
+    plat_exe_path(self, countof(self));
+    path_parent(self, dir, countof(dir));
+    path_join(exe, countof(exe), dir, L"ConquerorDoc" PLAT_EXE);
+    PlatFile *in = NULL, *send = NULL, *from = NULL, *out = NULL;
+    uint32_t len = (uint32_t)wcslen(path);
+    bool ok = plat_pipe(&in, &send, 65536, false, false) && plat_pipe(&from, &out, 65536, false, false) &&
+              plat_file_write_all(send, &len, sizeof len) && plat_file_write_all(send, path, len * sizeof *path);
+    swprintf(cmd, countof(cmd), L"ConquerorDoc %llu %llu %d", (unsigned long long)plat_worker_pipe_id(in),
+             (unsigned long long)plat_worker_pipe_id(out), page);
+    PlatProc *p = ok ? plat_worker_start(exe, cmd, in, out) : NULL;
+    plat_file_close(send);
+    plat_file_close(in);
+    plat_file_close(out);
+    ok = p && plat_file_read_all(from, f, sizeof *f);
+    if (ok && plat_file_read_all(from, r, sizeof *r)) {
+        char *b = malloc(r->bytes);
+        CHECK(b && plat_file_read_all(from, b, r->bytes));
+        free(b);
+    }
+    plat_file_close(from);
+    plat_proc_free(p);
+    return ok;
+}
+
+TEST(a_preview_has_facts_and_pages) {
+    DocFacts f;
+    DocReply r;
+    static const char *const pages[] = { "first", "second", "third" };
+    pdf(L"three.pdf", pages, 3);
+    CHECK(preview(L"three.pdf", 0, &f, &r) && f.pages == 3 && f.width == 600 && f.height == 800 && r.height == DOC_EDGE);
+    CHECK(preview(L"three.pdf", 2, &f, &r) && f.pages == 3 && r.height == DOC_EDGE);
+    CHECK(preview(L"three.pdf", 3, &f, &r) && f.pages == 3 && !r.bytes);            /* no such page */
+    fx_bytes(L"secret.pdf", encrypted_pdf, sizeof encrypted_pdf);
+    CHECK(preview(L"secret.pdf", 0, &f, &r) && f.secret && !f.pages && !r.bytes);
+
+    Part word[] = { { "word/document.xml", "<w:p><w:t>hello</w:t></w:p>" },
+        { "docProps/core.xml", "<cp:coreProperties><dc:title>Plan &amp; cost</dc:title><dc:creator>Ana</dc:creator></cp:coreProperties>" },
+        { "docProps/app.xml", "<Properties><Pages>7</Pages><Words>2100</Words></Properties>" } };
+    package(L"facts.docx", word, 3, 0);
+    CHECK(preview(L"facts.docx", 0, &f, &r) && f.pages == 7 && f.words == 2100 && !strcmp(f.title, "Plan & cost") && !strcmp(f.author, "Ana"));
+    CHECK(r.bytes == 5 && !r.width);
+    word[2].text = "<Properties><Pages>1</Pages><Words>0</Words></Properties>";     /* a program that counts nothing */
+    package(L"facts.docx", word, 3, 0);
+    CHECK(preview(L"facts.docx", 0, &f, &r) && !f.pages && !f.words);
+    static char longer[2000];
+    int k = sprintf(longer, "<c><title>");
+    memset(longer + k, 'x', 1000);
+    strcpy(longer + k + 1000, "</title><creator>Bo</creator></c>");
+    word[1].text = longer;
+    package(L"facts.docx", word, 3, 0);
+    CHECK(preview(L"facts.docx", 0, &f, &r) && strlen(f.title) < sizeof f.title && !strcmp(f.author, "Bo"));
+
+    Part book[] = { { "xl/workbook.xml", "<workbook><sheets><sheet name='A' r:id='r1'/><sheet name='B' r:id='r2'/></sheets></workbook>" } };
+    package(L"facts.xlsx", book, 1, 0);
+    CHECK(preview(L"facts.xlsx", 0, &f, &r) && f.sheets == 2 && !f.slides);
+    Part show[] = { { "ppt/presentation.xml", "<p:presentation><p:sldIdLst><p:sldId id='256' r:id='r1'/><p:sldId id='257' r:id='r2'/><p:sldId id='258' r:id='r3'/></p:sldIdLst></p:presentation>" } };
+    package(L"facts.pptx", show, 1, 0);
+    CHECK(preview(L"facts.pptx", 0, &f, &r) && f.slides == 3);
+    Part odt[] = { { "content.xml", "<text:p>hi</text:p>" },
+        { "meta.xml", "<office:meta><dc:title>Notes</dc:title><dc:creator>Second</dc:creator><meta:initial-creator>First</meta:initial-creator>"
+                      "<meta:document-statistic meta:table-count='4' meta:page-count='9' meta:word-count='300'/></office:meta>" } };
+    package(L"facts.odt", odt, 2, 0);
+    CHECK(preview(L"facts.odt", 0, &f, &r) && f.pages == 9 && f.words == 300 && !f.sheets && !strcmp(f.author, "First") && !strcmp(f.title, "Notes"));
+    odt[0].text = "<draw:page/><draw:page></draw:page>";
+    package(L"facts.odp", odt, 2, 0);
+    CHECK(preview(L"facts.odp", 0, &f, &r) && f.slides == 2 && !f.pages && !f.sheets);
+    fx_bytes(L"broken.docx", "PK\x03\x04 this is not a package at all", 38);
+    CHECK(preview(L"broken.docx", 0, &f, &r) && !f.pages && !r.bytes);
+}
+
 int main(void) {
     int argc;
     wchar_t **argv = plat_args(&argc);
@@ -581,6 +660,8 @@ int main(void) {
     } else {
         CHECK(docsearch_available());
         fx_begin(L"docsearch");
+        RUN(a_preview_has_facts_and_pages);
+        fx_begin(L"docsearch");            /* the searches count all documents of the folder */
         RUN(clean_text_and_marks);
         make_formats();
         RUN(each_format_with_its_place);

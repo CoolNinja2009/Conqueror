@@ -1037,6 +1037,14 @@ static const char *reason_of(SizeWhy why) {
     }
 }
 
+void sizes_holds_text(const SizeInfo *s, char *out, int cap) {
+    char files[32], folders[32];
+    fmt_count(files, sizeof files, s->files);
+    fmt_count(folders, sizeof folders, s->folders);
+    int k = snprintf(out, (size_t)cap, "%s %s", files, s->files == 1 ? "file" : "files");
+    if (s->folders && k > 0 && k < cap) snprintf(out + k, (size_t)(cap - k), ", %s %s", folders, s->folders == 1 ? "folder" : "folders");
+}
+
 void sizes_tooltip_text(const char *folder, const SizeInfo *s, char *out, int cap) {
     char size[32], bytes[32], files[32], folders[32], skipped[32], took[32];
     if (!s->has_total) {

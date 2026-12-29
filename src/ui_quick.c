@@ -12,6 +12,7 @@
 #include "ui_seeds.h"
 #include "ui_commands.h"
 #include "quick.h"
+#include "facts.h"
 #include "arcview.h"
 #include "ops.h"
 #include "icons.h"
@@ -50,7 +51,8 @@ static struct {
     char *text;                   /* QK_TEXT: the lines, each one ends with a NUL */
     int *lines, nlines;
     bool text_cut;                /* the file is longer than what shows */
-    int img_w, img_h;             /* QK_IMAGE: the size of the picture */
+    uint64_t size, mtime;         /* of the file, for the previews and the facts */
+    uint32_t attrs;
     char au_title[256], au_artist[256], au_album[256];
     bool handler_tried, handler_on;
     BareRect body;                /* the content area, from the last frame */
@@ -139,7 +141,6 @@ static void content_free(void) {
     Q.nlines = 0;
     Q.text_cut = false;
     Q.handler_tried = Q.handler_on = false;
-    Q.img_w = Q.img_h = 0;
     Q.au_title[0] = Q.au_artist[0] = Q.au_album[0] = 0;
     Q.waiting = Q.info_only = false;
     Q.loaded = false;
@@ -238,13 +239,15 @@ static void load(Tab *t, const FsEntry *e) {
         else Q.info_only = true;
     }
     u8_from_w(Q.path8, sizeof Q.path8, Q.path, -1);
+    PlatStat st;
+    Q.size = e ? e->size : 0;
+    Q.mtime = e ? e->mtime : 0;
+    Q.attrs = e ? e->attrs : 0;
+    if (!e && plat_stat(Q.path, &st)) { Q.size = st.size; Q.mtime = st.written; Q.attrs = st.attrs; }
     if (Q.info_only || Q.is_dir) return;
     switch (Q.kind) {
     case QK_TEXT:
         if (!text_load()) Q.kind = QK_OTHER;
-        break;
-    case QK_IMAGE:
-        plat_image_size(Q.path, &Q.img_w, &Q.img_h);
         break;
     case QK_AUDIO:
         sound_tags();
@@ -444,8 +447,14 @@ static void view_archive(void) {
     if (!v || v->state == AV_LISTING) { bare_wake_in(0.2f); centered_note(IC_ZIP, "Reading the archive\xE2\x80\xA6"); return; }
     if (v->state == AV_LOCKED) { centered_note(IC_LOCK, "This archive has a password. Open it to enter the password."); return; }
     if (v->state == AV_FAILED) { centered_note(IC_WARN, "Couldn't read this archive."); return; }
-    char head[96];
-    snprintf(head, sizeof head, v->count == 1 ? "1 item" : "%d items", v->count);
+    char head[200], unpacked[48];
+    AvStats sum;
+    arcview_stats(v, L"", &sum);
+    fmt_size(unpacked, sizeof unpacked, sum.total_size);
+    int k = snprintf(head, sizeof head, sum.files == 1 ? "1 file" : "%d files", sum.files);
+    if (sum.dirs) k += snprintf(head + k, sizeof head - (size_t)k, sum.dirs == 1 ? "  \xC2\xB7  1 folder" : "  \xC2\xB7  %d folders", sum.dirs);
+    k += snprintf(head + k, sizeof head - (size_t)k, "  \xC2\xB7  %s extracted", unpacked);
+    if (sum.encrypted) snprintf(head + k, sizeof head - (size_t)k, "  \xC2\xB7  Password needed");
     line(head, 12, L.muted, false);
     float rh = 26;
     bare_column(.id = BARE_ID("ql_arc"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .padding = 6,
@@ -484,14 +493,15 @@ static void view_info(Tab *t, const FsEntry *e) {
 }
 
 /* Without a preview handler: page one or the first text from ConquerorDoc (doc_preview.c). false: it has nothing to show. */
-static bool view_doc(const FsEntry *e) {
+static bool view_doc(void) {
 #ifdef CONQUEROR_DOC_PREVIEW
-    const DocPreview *doc = e && !e->size ? NULL : doc_preview(Q.path, e ? e->size : 0, e ? e->mtime : 0);
+    const DocPreview *doc = Q.size ? doc_preview(Q.path, Q.size, Q.mtime) : NULL;
     BareVec2 d = doc && doc->image ? bare_image_size(doc->image) : (BareVec2){ 0 };
     if (d.x > 0 && d.y > 0 && Q.body.w > 40 && Q.body.h > 40) {
-        float k = fminf(Q.body.w / d.x, Q.body.h / d.y);
-        bare_column(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER) {
+        float k = fminf(Q.body.w / d.x, (Q.body.h - (doc->pages > 1 ? 44 : 0)) / d.y);
+        bare_column(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER, .gap = 8) {
             bare_box(.width = d.x * k, .height = d.y * k, .radius = 4, .image = doc->image);
+            ui_doc_pages(doc, 1);
         }
         return true;
     }
@@ -501,11 +511,26 @@ static bool view_doc(const FsEntry *e) {
         }
         return true;
     }
-#else
-    (void)e;
 #endif
     return false;
 }
+
+#ifdef CONQUEROR_DOC_PREVIEW
+const DocPreview *ui_doc_preview(const wchar_t *path, uint64_t size, uint64_t mtime) {
+    return ui_quick_shows_doc() ? doc_preview_peek(path) : doc_preview(path, size, mtime);
+}
+
+void ui_doc_pages(const DocPreview *doc, int where) {
+    if (!doc || doc->pages < 2 || !doc->image) return;
+    char at[64];
+    snprintf(at, sizeof at, "Page %d of %d", doc->page + 1, doc->pages);
+    bare_row(.width = BARE_GROW, .height = 34, .gap = 8, .align = BARE_CENTER, .justify = BARE_CENTER) {
+        if (ui_icon_button(BARE_IDI("doc_prev", where), IC_BACK, doc->page > 0, "Previous page").clicked) doc_preview_go(doc->page - 1);
+        bare_text(at, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .shadow = L.text_shadow);
+        if (ui_icon_button(BARE_IDI("doc_next", where), IC_FORWARD, doc->page + 1 < doc->pages, "Next page").clicked) doc_preview_go(doc->page + 1);
+    }
+}
+#endif
 
 bool ui_quick_shows_doc(void) {
     return Q.open && !Q.waiting && !Q.info_only && !Q.is_dir && (Q.kind == QK_PDF || Q.kind == QK_OTHER);
@@ -518,10 +543,10 @@ static void view_handler(void) {
         float k = bare_pixel_scale();
         Q.handler_on = plat_qprev_open(Q.path, (int)(Q.body.x * k), (int)(Q.body.y * k), (int)(Q.body.w * k),
                                        (int)(Q.body.h * k));
-        if (!Q.handler_on && !text_load()) Q.kind = QK_OTHER;
+        if (!Q.handler_on && Q.kind != QK_PDF && !text_load()) Q.kind = QK_OTHER;   /* the source of a PDF can look like text */
     }
     if (Q.kind == QK_TEXT) { view_text(); return; }
-    if (!Q.handler_on && Q.handler_tried) { view_info(NULL, NULL); return; }
+    if (!Q.handler_on && Q.handler_tried) { if (!view_doc()) view_info(NULL, NULL); return; }
     centered_note(0, Q.handler_tried ? "" : "Loading the preview\xE2\x80\xA6");
 }
 
@@ -589,20 +614,27 @@ static void quick_sheet(void) {
                     case QK_TEXT: view_text(); break;
                     case QK_PDF: case QK_OTHER:
                         if (plat_qprev_available(Q.path) || Q.handler_tried) view_handler();
-                        else if (!view_doc(e)) view_info(t, e);
+                        else if (!view_doc()) view_info(t, e);
                         break;
                     default: view_info(t, e); break;
                 }
             }
             /* the facts */
-            char facts[400] = "", when[64] = "", size[32] = "", dims[48] = "";
+            char facts[640] = "", when[64] = "", size[32] = "", own[320] = "";
             if (e) {
                 fmt_time(when, sizeof when, e->mtime);
                 if (!Q.is_dir) fmt_size(size, sizeof size, e->size);
             }
-            if (Q.img_w > 0) snprintf(dims, sizeof dims, "%d \xC3\x97 %d", Q.img_w, Q.img_h);
+            if (!Q.waiting && !Q.info_only && !Q.is_dir && Q.kind != QK_ARCHIVE) {   /* the list of an archive has its counts */
+                facts_line(facts_get(Q.path, Q.size, Q.mtime, Q.attrs), own, sizeof own);
+#ifdef CONQUEROR_DOC_PREVIEW
+                /* also with a preview handler of the system, which does not tell the number of pages */
+                const DocPreview *doc = !own[0] && Q.size && ui_quick_shows_doc() ? doc_preview(Q.path, Q.size, Q.mtime) : NULL;
+                if (doc) facts_line(&doc->facts, own, sizeof own);
+#endif
+            }
             snprintf(facts, sizeof facts, "%s%s%s%s%s%s%s", e ? shell_type_name(e) : "", size[0] ? "  \xC2\xB7  " : "", size,
-                     dims[0] ? "  \xC2\xB7  " : "", dims, when[0] ? "  \xC2\xB7  " : "", when);
+                     own[0] ? "  \xC2\xB7  " : "", own, when[0] ? "  \xC2\xB7  " : "", when);
             bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER, .pad = { 0, 6, 0, 6 }) {
                 bare_row(.width = BARE_GROW, .clip = true) {
                     bare_text(facts, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .ellipsis = true,

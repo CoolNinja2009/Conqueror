@@ -64,6 +64,7 @@ int       sizes_distinct_roots(const wchar_t *const *paths, int n, bool *keep);
 /* Text from docs/notes/m5-wording.md. Make it each frame; do not keep it. */
 void      sizes_cell_text(const SizeInfo *s, char *out, int cap);
 void      sizes_spoken_text(const SizeInfo *s, char *out, int cap);
+void      sizes_holds_text(const SizeInfo *s, char *out, int cap);    /* "1,204 files, 1 folder" (has_total) */
 void      sizes_tooltip_text(const char *folder, const SizeInfo *s, char *out, int cap);
 
 #endif

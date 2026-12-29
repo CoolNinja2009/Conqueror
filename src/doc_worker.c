@@ -1,4 +1,5 @@
-/* The preview: a single document per process. Only pixels or plain text go back to the pane.
+/* The preview: a single document per process. Only facts, pixels or plain text go back to the pane.
+ * The third argument is the page of a PDF, from 0.
  * The text mode for the content search (a third argument "text") is in doc_text.c. */
 #include "doc_preview.h"
 #include "doc_text.h"
@@ -125,7 +126,8 @@ int main(void) {
     int argc;
     wchar_t **args = plat_args(&argc);
     bool text = args && argc == 4 && !wcscmp(args[3], L"text");
-    if (!args || (argc != 3 && !text)) return 1;
+    if (!args || argc != 4) return 1;
+    int page = (int)wcstol(args[3], NULL, 10);
     PlatFile *in = plat_worker_pipe_open(wcstoull(args[1], NULL, 10));
     PlatFile *out = plat_worker_pipe_open(wcstoull(args[2], NULL, 10));
     plat_args_free(args);
@@ -144,8 +146,13 @@ int main(void) {
     PlatFile *file = plat_file_open(path, PLAT_OPEN_READ | PLAT_SHARE_ALL);
     if (!file) return 1;
     const wchar_t *ext = wcsrchr(path, '.');
-    if (ext && !_wcsicmp(ext, L".pdf")) plat_pdf_preview(file, st.size, out);
-    else if (ext) office_preview(file, st.size, out, !_wcsnicmp(ext, L".pp", 3) || !_wcsicmp(ext, L".odp"));
+    if (ext && !_wcsicmp(ext, L".pdf")) plat_pdf_preview(file, st.size, page, out);
+    else if (ext) {
+        DocFacts facts = { 0 };
+        doc_facts_package(file, st.size, ext, &facts);
+        if (plat_file_write_all(out, &facts, sizeof facts) && !facts.secret)
+            office_preview(file, st.size, out, !_wcsnicmp(ext, L".pp", 3) || !_wcsicmp(ext, L".odp"));
+    }
     plat_file_close(file);
     plat_file_close(out);
     plat_file_close(in);

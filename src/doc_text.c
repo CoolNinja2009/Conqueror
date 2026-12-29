@@ -2,6 +2,7 @@
  * XML. Each part is unpacked in blocks and read by a small tokenizer that knows no entities of the document, no
  * external files and no links, so a hostile file can not make it load or expand anything. */
 #include "doc_text.h"
+#include "doc_preview.h"
 #include "plat/plat.h"
 #include "plat/plat_time.h"
 #include "plat/plat_worker.h"
@@ -157,6 +158,10 @@ struct Xml {
     Refs *refs;
     const char *want;                      /* refs: the element to list */
     bool found;
+    struct DocFacts *facts;                /* facts: the target, and the text of the open element */
+    bool grab;
+    char got[256];
+    int ngot;
 };
 
 static bool space(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
@@ -840,6 +845,14 @@ static void odf(Doc *d, char kind) {
 
 /* ---- one document ---- */
 
+static void find_main(Doc *d, wchar_t k, char *out, size_t cap) {
+    snprintf(out, cap, "%s", k == 'd' ? "word/document.xml" : k == 'x' ? "xl/workbook.xml" : "ppt/presentation.xml");
+    Links l = links_of(d, "");
+    for (int i = 0; i < l.n; i++)
+        if (!strcmp(l.v[i].type, "officeDocument")) { resolve("", l.v[i].target, out, cap); break; }
+    free(l.v);
+}
+
 static void package(PlatFile *file, uint64_t size, const wchar_t *ext, DocText *t) {
     static const unsigned char cfb[8] = { 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1 };
     unsigned char head[8];
@@ -856,11 +869,7 @@ static void package(PlatFile *file, uint64_t size, const wchar_t *ext, DocText *
     else {
         wchar_t k = (wchar_t)towlower(ext[1]);
         char main_part[512];
-        snprintf(main_part, sizeof main_part, "%s", k == 'd' ? "word/document.xml" : k == 'x' ? "xl/workbook.xml" : "ppt/presentation.xml");
-        Links l = links_of(d, "");
-        for (int i = 0; i < l.n; i++)
-            if (!strcmp(l.v[i].type, "officeDocument")) { resolve("", l.v[i].target, main_part, sizeof main_part); break; }
-        free(l.v);
+        find_main(d, k, main_part, sizeof main_part);
         if (t->status != DOC_TEXT_OK) {}
         else if (k == 'd') word(d, main_part);
         else if (k == 'x') sheets(d, main_part);
@@ -887,6 +896,118 @@ static void read_document(const wchar_t *path, uint32_t flags, DocText *t) {
     if (!_wcsicmp(ext, L".pdf")) plat_pdf_text(file, st.size, t);
     else package(file, st.size, ext, t);
     plat_file_close(file);
+}
+
+/* ---- the facts of a document ---- */
+
+void doc_facts_utf16(const unsigned short *s, int n, char *out, int cap) {
+    int k = 0;
+    for (int i = 0; i < n && s[i]; i++) {
+        uint32_t c = s[i];
+        if (c >= 0xD800 && c < 0xDC00 && i + 1 < n && s[i + 1] >= 0xDC00 && s[i + 1] < 0xE000) c = 0x10000 + ((c - 0xD800) << 10) + (s[++i] - 0xDC00);
+        char u[4];
+        int len = c >= 0xD800 && c < 0xE000 ? 0 : utf8(c, u);
+        if (k + len >= cap) break;
+        memcpy(out + k, u, (size_t)len);
+        k += len;
+    }
+    out[k] = 0;
+}
+
+static uint32_t count_attr(const Xml *x, const char *name) {
+    char v[16];
+    return xml_attr(x, name, v, sizeof v) ? (uint32_t)strtoul(v, NULL, 10) : 0;
+}
+
+static void facts_open(Xml *x, const char *name) {
+    x->grab = true;
+    x->ngot = 0;
+    if (!strcmp(name, "document-statistic")) {
+        x->facts->pages = count_attr(x, "page-count");
+        x->facts->words = count_attr(x, "word-count");
+        x->facts->sheets = count_attr(x, "table-count");
+    }
+}
+
+static void facts_text(Xml *x, const char *s, size_t n) {
+    if (!x->grab || x->ngot + n >= sizeof x->got) { x->grab = x->grab && !n; return; }     /* a value that is too long ends here */
+    memcpy(x->got + x->ngot, s, n);
+    x->ngot += (int)n;
+}
+
+static void facts_close(Xml *x, const char *name) {
+    DocFacts *f = x->facts;
+    x->got[x->ngot] = 0;
+    if (!strcmp(name, "title")) memcpy(f->title, x->got, sizeof f->title);
+    else if (!strcmp(name, "initial-creator") || (!strcmp(name, "creator") && !f->author[0])) memcpy(f->author, x->got, sizeof f->author);
+    else if (!strcmp(name, "Pages")) f->pages = (uint32_t)strtoul(x->got, NULL, 10);
+    else if (!strcmp(name, "Words")) f->words = (uint32_t)strtoul(x->got, NULL, 10);
+    x->grab = false;
+    x->ngot = 0;
+}
+
+static void facts_part(Doc *d, DocFacts *f, const char *name) {
+    Xml *x = reader(d);
+    if (!x) return;
+    x->facts = f;
+    x->open = facts_open;
+    x->close = facts_close;
+    x->text = facts_text;
+    part(x, name);
+    free(x);
+}
+
+static void slide_open(Xml *x, const char *name) { if (!strcmp(name, "page")) x->count++; }
+
+static void odf_facts(Doc *d, wchar_t kind, DocFacts *f) {
+    Xml *x = reader(d);
+    if (!x) return;
+    x->open = manifest_open;
+    part(x, "META-INF/manifest.xml");
+    f->secret = x->found;
+    free(x);
+    if (f->secret) return;
+    facts_part(d, f, "meta.xml");
+    if (kind != 's') f->sheets = 0;        /* a text document counts its tables */
+    if (kind != 't') f->pages = f->words = 0;
+    if (kind != 'p' || !(x = reader(d))) return;
+    x->open = slide_open;
+    part(x, "content.xml");
+    if (d->t->status == DOC_TEXT_OK) f->slides = x->count;     /* a limit gives no wrong count */
+    free(x);
+}
+
+void doc_facts_package(PlatFile *file, uint64_t size, const wchar_t *ext, DocFacts *f) {
+    static const unsigned char cfb[8] = { 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1 };
+    unsigned char head[8];
+    if (size < 22 || wcslen(ext) < 4 || !plat_file_seek(file, 0, PLAT_SEEK_SET, NULL) || !plat_file_read_all(file, head, 8)) return;
+    if (!memcmp(head, cfb, 8)) { f->secret = 1; return; }
+    Doc *d = calloc(1, sizeof *d);
+    if (!d) return;
+    DocText t = { .deadline = plat_ticks_ms() + 2000 };        /* the host waits for 5 s, and the preview comes after this */
+    d->t = &t;
+    d->zip.m_pRead = zip_read;
+    d->zip.m_pIO_opaque = file;
+    if (!mz_zip_reader_init(&d->zip, size, 0)) { free(d); return; }
+    if (mz_zip_reader_get_num_files(&d->zip) > ITEMS_MAX) {}
+    else if (!_wcsnicmp(ext, L".od", 3)) odf_facts(d, (wchar_t)towlower(ext[3]), f);
+    else {
+        wchar_t k = (wchar_t)towlower(ext[1]);
+        facts_part(d, f, "docProps/core.xml");
+        if (k == 'd') {
+            facts_part(d, f, "docProps/app.xml");
+            if (!f->words) f->pages = 0;   /* a program that does not count the words writes "1" for the pages */
+        } else {
+            char main_part[512];
+            find_main(d, k, main_part, sizeof main_part);
+            Refs r = refs_of(d, main_part, k == 'x' ? "sheet" : "sldId");
+            if (k == 'x') f->sheets = (uint32_t)r.n;
+            else f->slides = (uint32_t)r.n;
+            free(r.v);
+        }
+    }
+    mz_zip_reader_end(&d->zip);
+    free(d);
 }
 
 void doc_text_serve(PlatFile *in, PlatFile *out) {

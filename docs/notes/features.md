@@ -162,10 +162,28 @@ previews work on Windows x64:
 
 | Type | Preview |
 |---|---|
-| PDF | The first page |
+| PDF | One page, with buttons for the other pages |
 | PPTX, PPTM, PPSX, PPSM, ODP | A saved cover picture or a text excerpt |
 | PPT, PPS | The Windows thumbnail provider, when one is available |
 | DOCX, XLSX, ODT, ODS | A text excerpt. A spreadsheet can show stored strings out of cell order. |
+
+The preview pane and the Details pane (Alt+Shift+P) also show the facts of a file. Quick look shows the short ones in its last line.
+
+| Type | Facts |
+|---|---|
+| PDF, Word, OpenDocument text | Pages, words, page size (PDF), title, author, and if the document needs a password |
+| Presentation, spreadsheet | Slides or sheets, title, author |
+| Picture | Dimensions, date taken, camera, lens, exposure |
+| Video | Length, dimensions, frame rate, format, bit rate |
+| Song | Title, artist, album, year, genre, length, bit rate, sample rate, channels |
+| ZIP, TAR | Files, and the size when extracted |
+| Text | Lines, and words for TXT and Markdown |
+| Program, font, shortcut | Version and company, font name, target |
+| Folder | Size, files and folders, when the folder size is known |
+
+The pages and words of a Word file are the numbers that the last program saved in it. Conqueror doesn't count them.
+On Linux, the camera, lens, exposure, frame rate and bit rate don't show.
+A file that is only online shows no facts except its dates, because a read would download it.
 
 If Conqueror cannot make a preview, the icon stays. Press Enter or double-click to open the document in the
 default app of Windows. [code-editor.md](code-editor.md) describes text files in the pane.

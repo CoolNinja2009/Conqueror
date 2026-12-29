@@ -10,6 +10,7 @@
 #include "ui_rules.h"
 #include "ui_quick.h"
 #include "sizes.h"
+#include "facts.h"
 #include "ui_term.h"
 #include "ui_hashes.h"
 #include "ui_props.h"
@@ -585,7 +586,7 @@ void ui_preview(void) {
     /* a text file (by its content): the editor draws the pane (ui_coder.c) */
     bool coder = !tree_combined && ui_coder_preview_wants_path(t, e, explicit_path, show && !det, copy, copy_busy);
 #ifdef CONQUEROR_DOC_PREVIEW
-    bool try_doc = show && !det && !coder && !tree_combined && e && !fs_is_dir(e) && (in_tree || (t && !t->remote));
+    bool try_doc = show && !coder && !tree_combined && e && !fs_is_dir(e) && (in_tree || (t && !t->remote));
     if (!try_doc && !ui_quick_shows_doc()) doc_preview_clear();
 #endif
     bool tree_tag_ok = false;
@@ -727,7 +728,7 @@ void ui_preview(void) {
                 BareImage img = pic ? bare_picture(!in_tree && t && t->arc ? copy8 : p, .width = dw, .height = dw * 3 / 4,
                                                    .still = true, .cached_only = cloud) : 0;
 #ifdef CONQUEROR_DOC_PREVIEW
-                const DocPreview *doc = try_doc && !cloud ? doc_preview(!in_tree && t && t->arc ? copy : wp, e->size, e->mtime) : NULL;
+                const DocPreview *doc = try_doc && !cloud ? ui_doc_preview(!in_tree && t && t->arc ? copy : wp, e->size, e->mtime) : NULL;
                 BareImage page = doc ? doc->image : 0;
                 if (try_doc && (in_tree || (t && (!t->arc || copy))) && (!_stricmp(x, "ppt") || !_stricmp(x, "pps"))) {
                     page = bare_picture(!in_tree && t && t->arc ? copy8 : p, .width = dw, .poster = true, .still = true, .cached_only = cloud);
@@ -739,6 +740,7 @@ void ui_preview(void) {
                         bare_box(.width = dims.x * scale, .height = dims.y * scale, .image = page,
                                  .shadow = { 0, 4, 12, 0, BARE_RGBA(0, 0, 0, 60) });
                     }
+                    if (doc && doc->image) ui_doc_pages(doc, 0);
                 } else if (doc && doc->text[0]) {
                     bare_column(.width = BARE_GROW, .padding = 14, .radius = 6, .color = L.panel,
                                 .border = 1, .border_color = L.hairline) {
@@ -767,7 +769,26 @@ void ui_preview(void) {
                 } else if (!fs_is_dir(e)) fmt_size(size, sizeof size, e->size);
                 meta("Type", shell_type_name(e));
                 meta("Size", size);
+#ifdef CONQUEROR_DOC_PREVIEW
+                for (int i = 0; doc && i < doc->facts.n; i++) meta(doc->facts.row[i].label, doc->facts.row[i].value);
+#endif
+                if (fs_is_dir(e)) {
+                    SizeInfo si;
+                    char holds[96];
+                    if (sizes_get_path(wp, &si) && si.has_total) {
+                        fmt_size(size, sizeof size, si.bytes);
+                        if (!in_tree) meta("Size", size);
+                        sizes_holds_text(&si, holds, sizeof holds);
+                        meta("Contains", holds);
+                    }
+                }
+                const wchar_t *local = !in_tree && t && t->arc ? copy : in_tree || (t && !t->remote) ? wp : NULL;
+                const Facts *facts = local ? facts_get(local, e->size, e->mtime, e->attrs) : NULL;
+                for (int i = 0; facts && i < facts->n; i++) meta(facts->row[i].label, facts->row[i].value);
+                char made[64] = "";
+                if (facts && local == wp) fmt_time(made, sizeof made, facts->created);
                 meta("Modified", when);
+                meta("Created", made);
                 meta("Location", where);
                 char seed[NAME_MAX_U8 + 80];
                 if (cloud && ui_seeds_line(wp, seed, sizeof seed)) meta("Content", seed);

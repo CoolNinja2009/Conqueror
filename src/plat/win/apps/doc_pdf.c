@@ -3,18 +3,37 @@
 #include "../../../doc_preview.h"
 #include "../../../doc_text.h"
 #include <fpdfview.h>
+#include <fpdf_doc.h>
 #include <fpdf_text.h>
 
 static int pdf_read(void *ctx, unsigned long offset, unsigned char *dst, unsigned long n) {
     return plat_file_seek(ctx, offset, PLAT_SEEK_SET, NULL) && plat_file_read_all(ctx, dst, n);
 }
 
-void plat_pdf_preview(PlatFile *file, uint64_t size, PlatFile *out) {
+static void meta(FPDF_DOCUMENT doc, const char *name, char *out, int cap) {
+    static unsigned short b[1024];
+    unsigned long bytes = FPDF_GetMetaText(doc, name, b, sizeof b);
+    if (bytes > 2 && bytes <= sizeof b) doc_facts_utf16(b, (int)(bytes / 2), out, cap);
+}
+
+void plat_pdf_preview(PlatFile *file, uint64_t size, int number, PlatFile *out) {
+    DocFacts facts = { 0 };
     if (size > UINT32_MAX) return;
     FPDF_InitLibrary();
     FPDF_FILEACCESS access = { (unsigned long)size, pdf_read, file };
     FPDF_DOCUMENT doc = FPDF_LoadCustomDocument(&access, NULL);
-    FPDF_PAGE page = doc ? FPDF_LoadPage(doc, 0) : NULL;
+    FPDF_PAGE page = doc ? FPDF_LoadPage(doc, number) : NULL;
+    if (doc) {
+        int pages = FPDF_GetPageCount(doc);
+        facts.pages = pages > 0 ? (uint32_t)pages : 0;
+        meta(doc, "Title", facts.title, sizeof facts.title);
+        meta(doc, "Author", facts.author, sizeof facts.author);
+    } else facts.secret = FPDF_GetLastError() == FPDF_ERR_PASSWORD;
+    if (page) {
+        facts.width = (float)FPDF_GetPageWidth(page);
+        facts.height = (float)FPDF_GetPageHeight(page);
+    }
+    if (!plat_file_write_all(out, &facts, sizeof facts)) return;
     if (page) {
         double w = FPDF_GetPageWidth(page), h = FPDF_GetPageHeight(page);
         if (w > 0 && h > 0 && w < 1000000 && h < 1000000) {

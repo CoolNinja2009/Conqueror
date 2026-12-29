@@ -16,6 +16,9 @@ typedef enum CardKind { CARD_NOTHING, CARD_SOUND, CARD_ARCHIVE } CardKind;
 typedef struct CardFacts {
     bool has;                          /* false: the file gave nothing */
     int count;                         /* CARD_ARCHIVE: all entries */
+    int files;                         /* ... and the ones that are not folders */
+    uint64_t bytes;                    /* ... and their size when extracted, if sized */
+    bool sized, more;                  /* more: the walk stopped before the end of the archive */
     char name[CARD_NAMES][64];         /* CARD_ARCHIVE: the first entries at the top level */
     int names;
     uint8_t bar[CARD_BARS];            /* CARD_SOUND: the loudness, 0 to 100 */

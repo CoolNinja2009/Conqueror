@@ -16,6 +16,7 @@
 #include "ui_seeds.h"
 #include "arcview.h"
 #include "sizes.h"
+#include "facts.h"
 #include "treecache.h"
 #include "library.h"
 #include "catalog.h"
@@ -1297,6 +1298,7 @@ int main(void) {
     media_load();
     media_set_wake(bare_wake);
     photo_set_wake(bare_wake);
+    facts_set_wake(bare_wake);
     query_stars = photo_query_stars;   /* rating: in a search */
     posters_start(bare_wake);
     player_set_wake(bare_wake);

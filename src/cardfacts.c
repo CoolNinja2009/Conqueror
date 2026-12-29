@@ -54,10 +54,15 @@ static bool read_zip(PlatFile *file, uint64_t size, CardFacts *f) {
             uint8_t *dir = malloc(bytes);
             if (dir && plat_file_seek(file, from, PLAT_SEEK_SET, NULL) && plat_file_read_all(file, dir, bytes)) {
                 size_t p = 0;
+                f->sized = true;
                 while (p + 46 <= bytes && le32(dir + p) == 0x02014B50) {
                     size_t name = le16(dir + p + 28), skip = 46 + name + le16(dir + p + 30) + le16(dir + p + 32);
                     if (p + 46 + name > bytes) break;
                     add_name(f, (const char *)dir + p + 46, name);
+                    uint32_t len = le32(dir + p + 24);
+                    if (!name || dir[p + 45 + name] != '/') f->files++;
+                    if (len == 0xFFFFFFFF) f->sized = false;       /* ZIP64 has the size in a different place */
+                    f->bytes += len;
                     p += skip;
                 }
                 ok = f->count > 0;
@@ -73,6 +78,7 @@ static bool read_zip(PlatFile *file, uint64_t size, CardFacts *f) {
 static bool read_tar(PlatFile *file, uint64_t size, CardFacts *f) {
     uint8_t h[512];
     uint64_t at = 0;
+    f->sized = true;
     while (at + 512 <= size && f->count < 4000) {
         if (!plat_file_seek(file, (int64_t)at, PLAT_SEEK_SET, NULL) || !plat_file_read_all(file, h, 512)) break;
         if (!h[0]) break;
@@ -84,8 +90,10 @@ static bool read_tar(PlatFile *file, uint64_t size, CardFacts *f) {
         for (int i = 124; i < 136 && h[i] >= '0' && h[i] < '8'; i++) len = len * 8 + (h[i] - '0');
         if (h[156] == '0' || h[156] == 0 || h[156] == '5') add_name(f, (const char *)h, strnlen((const char *)h, 100));
         if (len > size) return false;
+        if (h[156] == '0' || h[156] == 0) { f->files++; f->bytes += len; }
         at += 512 + (len + 511) / 512 * 512;
     }
+    f->more = f->count >= 4000;
     return f->count > 0;
 }
 

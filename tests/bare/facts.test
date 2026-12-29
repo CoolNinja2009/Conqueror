@@ -1,0 +1,8 @@
+# The facts of a text file in the Details pane.
+click row "notes.txt"
+key alt+shift+p
+expect text "Lines"
+expect text "Words"
+expect text "Date created"
+click row "Alpha"
+expect text "Lines" gone

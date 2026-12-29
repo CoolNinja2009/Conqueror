@@ -37,6 +37,7 @@
 #include "app.h"
 #include "ui_commands.h"
 #include "db.h"
+#include "facts.h"
 #include "ed/edbig.h"
 #include "ed/eddiff.h"
 #include "ed/edwatch.h"
@@ -2675,12 +2676,16 @@ void ui_coder_preview_draw(void) {
             if (ui_icon_button(BARE_ID("cpv_save"), IC_SAVE, can_save, "Save (Ctrl+S)").clicked) ui_cmd(UC_CODER_SAVE, active_tab());
             if (ui_button(BARE_ID("cpv_open"), 0, "Open in editor", true, false).clicked) open_preview_in_editor();
         }
-        char size[32], when[64], line[160];
+        char size[32], when[64], line[260];
         size_text(size, sizeof size, P.size);
         fmt_time(when, sizeof when, P.mtime);
         int k = snprintf(line, sizeof line, "%s  \xC2\xB7  %s", size, when), changes = marks_count(d);
         if (changes && k > 0 && k < (int)sizeof line)
             snprintf(line + k, sizeof line - (size_t)k, changes == 1 ? "  \xC2\xB7  1 change" : "  \xC2\xB7  %d changes", changes);
+        char counts[96];
+        facts_line(facts_get(P.path, P.size, P.mtime, 0), counts, sizeof counts);
+        k = (int)strlen(line);
+        if (counts[0]) snprintf(line + k, sizeof line - (size_t)k, "  \xC2\xB7  %s", counts);
         bare_text(line, .font = app.font, .size = 11.5f, .color = L.muted, .nowrap = true, .ellipsis = true,
                   .shadow = L.text_shadow);
         const char *ro = d && d->loaded ? read_only_reason(d->info.read_only) : NULL;

@@ -11,6 +11,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <wchar.h>
 
 #define DOC_MARK '\x01'
 #define DOC_MARK_PAGE 'P'
@@ -51,6 +52,11 @@ bool doc_text_more(DocText *t);            /* false: a limit is reached, and the
 void doc_text_rune(DocText *t, uint32_t c);
 void doc_text_break(DocText *t);           /* the end of a line */
 void doc_text_page(DocText *t, unsigned page);
+
+/* The facts of an Office or OpenDocument file (doc_preview.h): pages, slides, sheets, words, title and author. */
+struct DocFacts;
+void doc_facts_package(struct PlatFile *file, uint64_t size, const wchar_t *ext, struct DocFacts *out);
+void doc_facts_utf16(const unsigned short *s, int n, char *out, int cap);
 
 /* Answers requests until the host closes the pipe. */
 void doc_text_serve(struct PlatFile *in, struct PlatFile *out);
