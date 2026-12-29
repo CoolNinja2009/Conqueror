@@ -536,6 +536,19 @@ TEST(stub_admin_clean) {
 }
 #endif
 
+#ifdef _MSC_VER
+/* Windows gives the exit code before the process is at its end: the lines after that must arrive too. */
+TEST(stub_late_exit) {
+    CleanRun *r = stub_run();
+    stub_mode(L"lateexit");
+    CHECK(r && clean_run_scan(r, NULL) && wait_idle(r, 10000));
+    clean_run_poll(r, &poll_buf);
+    CHECK(poll_buf.result == CLEAN_RES_OK);
+    clean_run_free(r);
+    stub_mode(NULL);
+}
+#endif
+
 /* A program that writes all its lines at its end and is gone at once: no line may be lost. */
 static void stub_at_once(void) {
     wchar_t dir[MAX_PATH * 2], file[MAX_PATH * 2 + 8];
@@ -588,6 +601,9 @@ int main(void) {
     RUN(stub_stop_clean);
     RUN(stub_failures);
     RUN(stub_at_once);
+#ifdef _MSC_VER
+    RUN(stub_late_exit);
+#endif
     RUN(stub_queue_stop);
     RUN(stub_quit);
 #ifdef _WIN32
