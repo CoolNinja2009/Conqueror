@@ -67,7 +67,8 @@ pub fn delete_parts(folder: &str, name: &str, paths: &[String], aria2: bool, add
             }
         }
     }
-    if aria2 && ok.get() {
+    // Without the paths, the control file must stay: it is the only sign that the files are not complete.
+    if aria2 && ok.get() && !paths.is_empty() {
         delete(&whole);
     }
     if !ok.get() {

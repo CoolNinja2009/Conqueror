@@ -309,7 +309,7 @@ static void send_settings(void) {
     db_get_text("download.browser", browser, sizeof browser);
     db_get_text("download.ratio", ratio, sizeof ratio);
     db_get_text("download.proxy", proxy, sizeof proxy);
-    snprintf(opts, sizeof opts, "retry=%d\nbytype=%d\nbrowser=%s\nratio=%s\nproxy=%s\ncookiefile=%s\n", db_get_bool("download.retry", true), db_get_bool("download.bytype", false), browser, ratio, proxy, cookies);
+    snprintf(opts, sizeof opts, "retry=%d\nbytype=%d\nawake=%d\nbrowser=%s\nratio=%s\nproxy=%s\ncookiefile=%s\n", db_get_bool("download.retry", true), db_get_bool("download.bytype", false), db_get_bool("download.awake", true), browser, ratio, proxy, cookies);
     j->s5 = dup(opts);
     push(j);
 }
@@ -475,11 +475,11 @@ static void apply(const RemoteDlEvent *e) {
     }
     *r = *e;
     if (e->flags & REMOTE_DLF_JUST_FINISHED) finished(e);
-    if ((e->flags & REMOTE_DLF_PICK) && D.choose_next == e->id) {
+    if ((e->flags & REMOTE_DLF_PICK) && D.choose_next == e->id && S.open == SH_NONE) {   /* not over a sheet that the user fills */
         D.choose_next = 0;
         ui_download_files(e->id);
     }
-    if (e->state == REMOTE_DL_CHOOSE && D.choose_next == e->id) {
+    if (e->state == REMOTE_DL_CHOOSE && D.choose_next == e->id && S.open == SH_NONE) {
         D.choose_next = 0;
         ui_download_choose(e->id);
     }
@@ -1786,12 +1786,13 @@ static bool submit_add(void) {
                w_from_u8(w, PLAT_PATH_MAX, s, -1) > 0 && plat_attrs(w) != PLAT_ATTR_INVALID;
     while (*s) {
         char *tok = s, *end;
+        bool quoted = false;
         if (one) end = s + len;
-        else if (*s == '"' && (end = strchr(s + 1, '"')) != NULL) tok++;
+        else if (*s == '"' && (end = strchr(s + 1, '"')) != NULL) { tok++; quoted = true; }
         else end = s + strcspn(s, " \t\r\n");
         s = *end ? end + 1 : end;
         *end = 0;
-        int batch = *tok && !one ? dlopts_batch(tok) : 1;
+        int batch = *tok && !one && !quoted ? dlopts_batch(tok) : 1;
         for (int i = 0; *tok && i < batch; i++) {
             char link[2048];
             if (batch > 1 && !dlopts_batch_link(tok, i, link, sizeof link)) break;
@@ -1982,7 +1983,11 @@ void ui_download_settings(void) {
 
 bool ui_download_drop(const wchar_t *dropped, wchar_t *const *paths, int count, const wchar_t *dir) {
     if (!D.shown) return false;
-    (void)dir;
+    if (dir && dir[0]) {   /* a folder of the sidebar gets the file itself */
+        char to[1024], into[1024];
+        default_folder(into, sizeof into);
+        if (plat_utf16_to_utf8(dir, -1, to, sizeof to) <= 0 || _stricmp(to, into)) return false;
+    }
     if (dropped) {
         char urls[sizeof S.url];
         if (plat_utf16_to_utf8(dropped, -1, urls, sizeof urls) <= 0 || !dlopts_links(urls)) return false;
@@ -2304,7 +2309,7 @@ static void limits_sheet(void) {
             check_row(BARE_ID("dl_lim_type"), "Put files into folders by type, such as Videos or Archives", &S.bytype);
             bare_row(.width = BARE_GROW, .gap = 10) {
                 add_text(BARE_ID("dl_lim_ratio"), "Seed torrents until this ratio", S.ratio, sizeof S.ratio, "1.0");
-                add_text(BARE_ID("dl_lim_proxy"), "Proxy", S.proxy, sizeof S.proxy, "http://server:port");
+                add_text(BARE_ID("dl_lim_proxy"), "Proxy", S.proxy, sizeof S.proxy, "http://server:port (saved with its password)");
             }
             cookies_from(60, S.browser, sizeof S.browser, S.cookies, sizeof S.cookies);
         }

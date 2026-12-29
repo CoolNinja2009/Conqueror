@@ -36,7 +36,7 @@ fn wrong(key: &str, v: &str) -> Option<&'static str> {
         "cookiefile" => std::path::Path::new(v).is_absolute() && !v.contains('"'),
         "browser" => one_of(&["firefox", "edge", "chrome", "chromium", "brave", "opera", "vivaldi"]),
         "autosubs" | "meta" | "sponsor" | "pick" => one_of(&["0", "1"]),
-        "retry" | "bytype" => one_of(&["0", "1"]),
+        "retry" | "bytype" | "awake" => one_of(&["0", "1"]),
         "cut" => v.contains('-') && v.chars().all(|c| c.is_ascii_digit() || ":.-".contains(c)),
         // Files.
         "hash" => matches!(v.len(), 32 | 40 | 64 | 128) && v.chars().all(|c| c.is_ascii_hexdigit()),
@@ -108,9 +108,21 @@ impl Opts {
     pub fn saved(&self) -> String {
         self.text(false)
     }
-    /// All lines (a link that the user selected gets the options of its page).
-    pub fn all(&self) -> String {
-        self.text(true)
+    /// The lines for a link that the user selected on `page`. The name and the checksum are of one file. The sign-in goes only to
+    /// the server of the page.
+    pub fn for_link(&self, page: &str, link: &str) -> String {
+        let mut o = self.clone();
+        let of = |u: &str| url::Url::parse(u.strip_prefix("ytdlp:").unwrap_or(u)).ok().map(|u| u.origin()).filter(|o| o.is_tuple());
+        if of(page).is_none() || of(page) != of(link) {
+            SECRET.iter().for_each(|k| o.remove(k));
+        }
+        o.remove("name");
+        o.remove("hash");
+        o.text(true)
+    }
+    /// True with a password, a cookie or a header.
+    pub fn secret(&self) -> bool {
+        SECRET.iter().any(|k| self.get(k).is_some())
     }
     fn text(&self, secrets: bool) -> String {
         let keep = self.0.iter().filter(|(k, v)| !v.is_empty() && (secrets || !SECRET.contains(&k.as_str())));
@@ -316,7 +328,7 @@ mod tests {
         let o = Opts::parse("quality=1080\nuser=me\npass=a=b'c\nfiles=1,3-5\n").unwrap();
         assert_eq!(o.get("pass"), Some("a=b'c"));
         assert_eq!(o.saved(), "files=1,3-5\nquality=1080\n");
-        assert_eq!(Opts::load(&o.saved()).all(), o.saved());
+        assert_eq!(Opts::load(&o.saved()).text(true), o.saved());
         let mut p = o.clone();
         p.merge(Opts::parse("files=\nquality=720").unwrap());
         assert_eq!((p.get("files"), p.get("quality")), (None, Some("720")));
@@ -340,6 +352,17 @@ mod tests {
         let t = aria2(&Opts::parse("files=2\nname=x\npick=1").unwrap(), &all, true);
         assert_eq!((&t["select-file"], &t["pause-metadata"]), (&json!("2"), &json!("true")));
         assert!(!t.contains_key("out"));
+    }
+
+    #[test]
+    fn links_of_a_page() {
+        let o = Opts::parse("user=u\npass=p\nheader=A: b\nname=x\nhash=\nquality=720").unwrap();
+        assert!(o.secret() && !Opts::parse("user=\nquality=720").unwrap().secret());
+        assert_eq!(o.for_link("https://a.example/list", "https://a.example/x"), "header=A: b\npass=p\nquality=720\nuser=u\n");
+        assert_eq!(o.for_link("https://a.example/list", "ytdlp:https://a.example/list"), "header=A: b\npass=p\nquality=720\nuser=u\n");
+        for other in ["https://b.example/x", "http://a.example/x", "https://a.example:8443/x", "magnet:?xt=1"] {
+            assert_eq!(o.for_link("https://a.example/list", other), "quality=720\n", "{other}");
+        }
     }
 
     #[test]

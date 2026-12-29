@@ -196,6 +196,8 @@ static bool pattern(const char *s, const char **a, const char **b, int *from, in
 }
 
 int dlopts_batch(const char *link) {
+    /* The name in a magnet link and the path of a torrent file can have such a part: they are one download. */
+    if (_strnicmp(link, "http://", 7) && _strnicmp(link, "https://", 8) && _strnicmp(link, "ftp://", 6) && _strnicmp(link, "sftp://", 7)) return 1;
     const char *a, *b;
     int from, to, digits;
     return pattern(link, &a, &b, &from, &to, &digits) ? to - from + 1 : 1;

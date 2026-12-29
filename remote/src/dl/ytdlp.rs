@@ -108,6 +108,8 @@ pub fn args(url: &str, folder: &str, ffmpeg: &str, limit: u64, more: &[String], 
         "--newline",
         "--no-colors",
         "--progress",
+        // --print makes yt-dlp quiet. Without this, it does not name the files that it writes.
+        "--no-quiet",
         "--encoding",
         "utf-8",
         "--no-mtime",
@@ -125,7 +127,7 @@ pub fn args(url: &str, folder: &str, ffmpeg: &str, limit: u64, more: &[String], 
         "--progress-template",
         "download:CQP %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.speed)s",
         "--print",
-        "before_dl:CQN %(title)s",
+        "before_dl:CQN %(title)j",
         "--print",
         "after_move:CQF %(filepath)s",
         "-o",
@@ -180,7 +182,8 @@ pub fn parse_line(line: &str) -> Line {
         }
     }
     if let Some(t) = line.strip_prefix("CQN ") {
-        return Line::Title(t.to_owned());
+        // JSON: a title can have a line break, and the next line must not look like one of ours.
+        return Line::Title(serde_json::from_str(t).unwrap_or_default());
     }
     if let Some(p) = line.strip_prefix("CQF ") {
         return Line::File(p.to_owned());
@@ -202,7 +205,7 @@ mod tests {
     fn lines() {
         assert_eq!(parse_line("CQP 1024 2048 NA 512.5\r"), Line::Progress { done: 1024, total: 2048, speed: 512 });
         assert_eq!(parse_line("CQP 10 NA 99.7 NA"), Line::Progress { done: 10, total: 99, speed: 0 });
-        assert_eq!(parse_line("CQN Ä title"), Line::Title("Ä title".into()));
+        assert_eq!(parse_line("CQN \"\\u00c4 title\""), Line::Title("Ä title".into()));
         assert_eq!(parse_line("CQF C:\\D\\a [x].mp4"), Line::File("C:\\D\\a [x].mp4".into()));
         assert_eq!(parse_line("ERROR: [youtube] x: Video unavailable"), Line::Error("[youtube] x: Video unavailable".into()));
         assert_eq!(parse_line("CQP bad"), Line::Other("CQP bad".into()));

@@ -152,15 +152,15 @@ impl Shared {
         let quit = self.dir.join("quit");
         let _ = std::fs::remove_file(&quit);
         while idle < 5 && !quit.exists() {
-            win::keep_awake(true);
-            let (busy, bytes, waits) = self.dl.busy();
-            if bytes != last.0 || waits {
-                last = (bytes, Instant::now());
+            let b = self.dl.busy();
+            win::keep_awake(b.awake);
+            if b.bytes != last.0 || b.waits {
+                last = (b.bytes, Instant::now());
             }
             if last.1.elapsed() > NO_DATA {
                 break;
             }
-            idle = if busy { 0 } else { idle + 1 };
+            idle = if b.work { 0 } else { idle + 1 };
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
         win::keep_awake(false);

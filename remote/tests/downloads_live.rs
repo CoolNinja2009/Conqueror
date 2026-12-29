@@ -305,6 +305,8 @@ async fn run(dir: PathBuf, aria2: PathBuf) {
     assert_eq!(std::fs::read(out.join("9.bin")).unwrap(), b"mine");
     println!("remove: ok");
 
+    let seeds = dir.join("seeds");
+    std::fs::create_dir_all(&seeds).unwrap();
     // The app closes in the middle of a download: a process without a window finishes it, and then it ends.
     let r = add(&dl, url("/slow/11.bin"), &out).await;
     dl.ctrl(r, conqueror_remote::dl::OP_LIMIT, 400_000).await;
@@ -323,6 +325,63 @@ async fn run(dir: PathBuf, aria2: PathBuf) {
     }).unwrap();
     assert!(end.success());
     assert_eq!(std::fs::read(out.join("11.bin")).unwrap(), data(2 << 20));
+
+    // It told no window about the end, so the next one learns it, one time.
+    let dl = Dl::new(dir.join("downloads"));
+    let (tx, mut rx) = tokio::sync::mpsc::channel(256);
+    let t2 = tokio::spawn({
+        let dl = dl.clone();
+        async move { dl.watch(1, false, &tx).await }
+    });
+    let mut told = 0;
+    let end = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < end {
+        if let Ok(Some(b)) = tokio::time::timeout(Duration::from_millis(200), rx.recv()).await {
+            if let Ok((_, Reply::DlEvent(e))) = proto::parse_reply(&b) {
+                told += u32::from(e.id == r && e.flags & 256 != 0);
+            }
+        }
+    }
+    assert_eq!(told, 1, "the end of the download was told {told} times");
+
+    // A complete torrent seeds again after a restart.
+    let s2 = add(&dl, tor.to_string_lossy().into_owned(), &seeds).await;
+    let state = |dl: &Arc<Dl>| {
+        let dl = dl.clone();
+        async move {
+            let (tx, mut rx) = tokio::sync::mpsc::channel(256);
+            let t = tokio::spawn(async move { dl.watch(1, true, &tx).await });
+            let end = Instant::now() + Duration::from_secs(30);
+            loop {
+                assert!(Instant::now() < end, "the torrent does not seed");
+                if let Ok(Some(b)) = tokio::time::timeout(Duration::from_millis(200), rx.recv()).await {
+                    if let Ok((_, Reply::DlEvent(e))) = proto::parse_reply(&b) {
+                        assert!(e.id != s2 || e.state != ST_FAILED, "{e:?}");
+                        if e.id == s2 && e.state == ST_SEEDING && e.up + e.done > 0 && e.position < 5000 && e.total > 0 {
+                            break;
+                        }
+                    }
+                }
+            }
+            t.abort();
+        }
+    };
+    state(&dl).await;
+    t2.abort();
+    dl.shutdown().await;
+    let dl = Dl::new(dir.join("downloads"));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (tx, _keep) = tokio::sync::mpsc::channel(4096);
+    let t3 = tokio::spawn({
+        let dl = dl.clone();
+        async move { dl.watch(1, false, &tx).await }
+    });
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    state(&dl).await;
+    dl.ctrl(s2, 3, 0).await;
+    t3.abort();
+    dl.shutdown().await;
+    println!("seeds again: ok");
 
     // Setup ends it.
     let list = std::fs::read_to_string(dir.join("downloads/downloads.json")).unwrap();
