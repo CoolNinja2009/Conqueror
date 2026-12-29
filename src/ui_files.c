@@ -78,7 +78,6 @@ static float tile_top(int row, int split, int n, int cols) {
 }
 
 float ui_list_top;             /* see app.h */
-bool ui_list_jump;             /* see app.h */
 
 static bool kb_focus;          /* show the focus ring: the keyboard moved it */
 
@@ -920,7 +919,7 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                 .border_color = hot ? L.accent : sel ? L.sel_border : foc ? L.accent : CARDS && !fs_is_dir(e) ? L.hairline : BARE_CLEAR,
                 .shadow = CARDS && sel ? (BareShadow){0,0,15,0,L.sel_glow} : (BareShadow){0},
                 .hover = { .color = sel ? L.sel_hover : L.hover }, .opacity = ui_xfer_is_cut(t, e) ? 0.45f : hidden ? 0.6f : 1.0f, .animate = L.fast,
-                .animate_layout = ui_list_jump ? BARE_INSTANT : L.fast) {
+                .animate_layout = BARE_INSTANT) {
         BareState s = bare_this();
         if (e->id == t->focus) focus_rect = s.rect;
         if (size_help[0] && item_has_focus(t, e)) ui_sizes_tip(e->id, s, true, size_help);
@@ -1090,7 +1089,7 @@ static void group_heading(Tab *t, int g, float h) {
     char text[200];
     snprintf(text, sizeof text, "%s (%d)", label, end - first);
     bare_row(.id = PIDI("ghead", (uint32_t)g), .width = BARE_GROW, .height = h, .pad = { 6, 8, 0, 10 }, .gap = 10,
-             .align = BARE_CENTER, .radius = 4, .hover = { .color = L.hover }, .animate = L.fast,
+             .align = BARE_CENTER, .radius = 4, .hover = { .color = L.hover }, .animate = L.fast, .animate_layout = BARE_INSTANT,
              .a11y = { .role = BARE_ROLE_BUTTON, .label = text, .help = "Selects the items of this group." }) {
         if (bare_this().clicked && !band_busy(t) && !ui_dnd_swallow()) {   /* as in Explorer: the group's items */
             if (!bare_key_down(BARE_KEY_CTRL)) tab_select_none(t);
@@ -1620,7 +1619,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                 .border_color = hot ? L.accent : sel ? L.sel_border : foc ? L.accent : CARDS && !fs_is_dir(e) ? L.hairline : BARE_CLEAR,
                 .shadow = CARDS && sel ? (BareShadow){0,0,15,0,L.sel_glow} : (BareShadow){0},
                 .hover = { .color = sel ? L.sel_hover : L.hover }, .press = { .scale = L.liquid ? 0.97f : 0 },
-                .opacity = ui_xfer_is_cut(t, e) ? 0.45f : 1.0f, .animate = L.fast, .animate_layout = ui_list_jump ? BARE_INSTANT : L.fast) {
+                .opacity = ui_xfer_is_cut(t, e) ? 0.45f : 1.0f, .animate = L.fast, .animate_layout = BARE_INSTANT) {
         BareState s = bare_this();
         if (e->id == t->focus) focus_rect = s.rect;
         if (s.hovered) band_under = band_under_name = true;
@@ -1888,7 +1887,7 @@ static void drive_card(Tab *t, const Drive *d, int i, float w) {
              .color = hot ? L.accent_soft : (L.glassy || L.sheet ? L.card : L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR),
              .border = ring || hot ? 2.0f : 1.0f, .border_color = ring || hot ? L.accent : L.sheet ? L.card_border : L.liquid ? L.hairline : BARE_CLEAR,
              .hover = { .color = L.hover, .offset = { 0, L.liquid ? -2.0f : 0 } },
-             .press = { .scale = L.liquid ? 0.98f : 0 }, .animate = L.ui) {
+             .press = { .scale = L.liquid ? 0.98f : 0 }, .animate = L.ui, .animate_layout = BARE_INSTANT) {
         NavState ns = ui_nav_page(id, bare_this().rect);
         if (d->ready) ui_dnd_zone(id, bare_this().rect, d->root);
         if (bare_this().middle_clicked && d->ready) app_new_tab(LOC_DIR, d->root, false);
@@ -1940,7 +1939,7 @@ static void place_card(Tab *t, const Place *p, int i, float w) {
              .color = hot ? L.accent_soft : L.glassy || L.sheet ? L.card : L.liquid ? BARE_RGBA(255, 255, 255, L.dark ? 8 : 50) : BARE_CLEAR,
              .border = ring || hot ? 2.0f : 1.0f, .border_color = ring || hot ? L.accent : L.sheet ? L.card_border : L.liquid ? L.hairline : BARE_CLEAR,
              .hover = { .color = L.hover, .offset = { 0, L.liquid ? -2.0f : 0 } },
-             .press = { .scale = L.liquid ? 0.98f : 0 }, .animate = L.ui) {
+             .press = { .scale = L.liquid ? 0.98f : 0 }, .animate = L.ui, .animate_layout = BARE_INSTANT) {
         NavState ns = ui_nav_page(id, bare_this().rect);
         ui_dnd_zone(id, bare_this().rect, p->path);
         bool rested = ui_dnd_rested(id, false, DND_REST_FOLDER);

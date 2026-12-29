@@ -490,7 +490,6 @@ static void folder_panel(Tab *t) {
     static float top_h;
     if (top_h <= 0) top_h = L.compact ? 60.0f : 130.0f;
     float top = over ? top_h : 0;
-    ui_list_jump = top != ui_list_top;
     ui_list_top = top;
     bare_column(.id = BARE_ID("main"), .width = BARE_GROW, .height = BARE_GROW, .radius = L.radius, .clip = true,
                 .glass = L.glass_panel, .color = L.panel, .border = L.glassy ? 0.0f : 1.0f, .border_color = L.panel_edge,
