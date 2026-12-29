@@ -285,7 +285,7 @@ void vm_frame_end(void) {
     bool waits = false;
     for (int i = 0; i < PICTURES; i++) waits = waits || W.pic[i].state == S_WAIT || W.pic[i].state == S_BUSY;
     plat_unlock(&W.lock);
-    if (waits && plat_test_run()) plat_sleep(4);   /* the clock of a hidden test does not wait for a thread: its pictures get the frames too */
+    if (waits && plat_test_run()) plat_sleep(10);   /* the clock of a hidden test does not wait for a thread: its pictures get the frames too */
 }
 
 /* ---- sound ------------------------------------------------------------------------------------------------------- */

@@ -373,7 +373,7 @@ static void got_asset(VeProbe *p) {
         VeditOver o = { 0 };
         o.kind = VEDIT_OVER_PICTURE;
         o.asset = a;
-        o.start_us = V.playhead < len ? V.playhead : 0;
+        o.start_us = V.playhead < len ? V.playhead : len > TITLE_US ? len - TITLE_US : 0;   /* at the end of the video: its last seconds */
         o.end_us = o.start_us + PICTURE_US < len ? o.start_us + PICTURE_US : len;
         o.size = 0.2;
         o.x = 0.87;
@@ -988,7 +988,7 @@ static bool new_title(const char *text) {
     VeditOver o = { 0 };
     o.kind = VEDIT_OVER_TITLE;
     o.asset = -1;
-    o.start_us = V.playhead < len ? V.playhead : 0;
+    o.start_us = V.playhead < len ? V.playhead : len > TITLE_US ? len - TITLE_US : 0;   /* at the end of the video: its last seconds */
     o.end_us = o.start_us + TITLE_US < len ? o.start_us + TITLE_US : len;
     o.x = 0.5;
     o.y = 0.85;
@@ -1327,6 +1327,7 @@ static void step(int dir) {
     const VeditClip *k = &V.list->clips[c];
     const VeditSource *s = &V.list->sources[k->source];
     if (!V.list->on_keys || !s->keys || k->fx.reverse) { frame_step(dir); return; }
+    if (!vedit_keys_covers(s->keys, dir > 0 ? src + 1 : src - 1, dir > 0 ? VEDIT_SNAP_AFTER : VEDIT_SNAP_BEFORE)) { frame_step(dir); return; }   /* the scan is not there yet */
     int64_t start = vedit_clip_start(V.list, c), t, key;
     bool found = vedit_keys_snap(s->keys, dir > 0 ? src + 1 : src - 1, dir > 0 ? VEDIT_SNAP_AFTER : VEDIT_SNAP_BEFORE, &key);
     if (found && key >= k->in_us && key < k->out_us) t = start + (int64_t)((double)(key - k->in_us) / vedit_clip_speed(k));
@@ -1691,7 +1692,7 @@ static void tools(void) {
     Tab *t = active_tab();
     VeditList *l = V.list;
     bool any = l->nclips > 0, sel = vedit_marked(l) > 0, item = sel || V.pick != PICK_CLIP;
-    bool tight = V.track.w > 0 && V.track.w < 940, tiny = V.track.w > 0 && V.track.w < 700;   /* a small window: icons in place of the words */
+    bool tight = V.track.w > 0 && V.track.w < 1040, tiny = V.track.w > 0 && V.track.w < 700;   /* a small window: icons in place of the words */
     bare_row(.id = BARE_ID("vedit_tools"), .width = BARE_GROW, .height = 42, .pad = { 0, 8, 0, 8 }, .gap = 4,
              .align = BARE_CENTER, .clip = true, .a11y = { .role = BARE_ROLE_TOOLBAR, .label = "Video editor tools" }) {
         static const struct { const char *label; uint32_t icon; int cmd; } cut[] = {
