@@ -78,6 +78,7 @@ bool plat_session_tried(PlatEnd *how) {
 bool plat_session_is_ending(void) { return GetSystemMetrics(SM_SHUTTINGDOWN) != 0; }
 
 bool plat_session_end(PlatEnd how) {
+    if (plat_test_run()) return true;                 /* a hidden test never ends the session */
     HANDLE t;
     TOKEN_PRIVILEGES p = { .PrivilegeCount = 1 };
     if (how != PLAT_END_SIGNOUT) {

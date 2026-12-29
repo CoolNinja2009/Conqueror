@@ -291,7 +291,7 @@ static void ask_default(void) {
 }
 
 void ui_fm_start(void) {
-    if (portable_env()) return;   /* no helper, no question: portable mode does not change the registry */
+    if (portable_env() || plat_test_run()) return;   /* no helper, no question: portable mode and a hidden test do not change the registry */
     dialogs_start();
     if (any_option()) plat_fm_run_helper(L"--background", false, NULL);   /* exits at once when one already runs */
     UiFmState st = ui_fm_state(false);

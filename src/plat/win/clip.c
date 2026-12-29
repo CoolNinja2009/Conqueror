@@ -21,6 +21,10 @@ _Static_assert(PLAT_PATH_MAX == MAX_PATH, "FILEDESCRIPTORW names");
 
 static IDataObject *owned;
 
+/* A hidden test (plat_test_run) has its own clipboard: `owned`, this text and this number. The clipboard of the user stays as it is. */
+static wchar_t *test_text;
+static uint32_t test_seq;
+
 static UINT effect_format(void) {
     static UINT f;
     if (!f) f = RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT);
@@ -72,6 +76,10 @@ void plat_clip_data_release(PlatClipData *data) {
 }
 
 PlatClipData *plat_clip_get(void) {
+    if (plat_test_run()) {
+        if (owned) IDataObject_AddRef(owned);
+        return (PlatClipData *)owned;
+    }
     IDataObject *obj = NULL;
     if (FAILED(OleGetClipboard(&obj))) return NULL;
     return (PlatClipData *)obj;
@@ -101,6 +109,19 @@ void plat_clip_handoff_free(PlatClipHandoff *h) {
 static void release_owned(void) {
     if (owned) IDataObject_Release(owned);
     owned = NULL;
+}
+
+static void test_clear(void) {
+    release_owned();
+    free(test_text);
+    test_text = NULL;
+    test_seq++;
+}
+
+bool clip_private_text(const wchar_t *text) {
+    test_clear();
+    test_text = _wcsdup(text);
+    return test_text != NULL;
 }
 
 void plat_clip_flush(void) {
@@ -169,13 +190,15 @@ bool plat_clip_put_files(const PlatChar *const *paths, int count, bool cut, void
         FORMATETC fmt = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
         if (SUCCEEDED(IDataObject_QueryGetData(obj, &fmt)) &&
             plat_clip_data_effect((PlatClipData *)obj, CFSTR_PREFERREDDROPEFFECT, preferred) &&
-            SUCCEEDED(OleSetClipboard(obj))) {
+            (plat_test_run() || SUCCEEDED(OleSetClipboard(obj)))) {
+            if (plat_test_run()) test_clear();
             release_owned();
             owned = obj;
             return true;
         }
         IDataObject_Release(obj);
     }
+    if (plat_test_run()) return false;
     HGLOBAL drop = plat_clip_hdrop_make(paths, count);
     if (!drop) return false;
     HGLOBAL effect = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
@@ -198,10 +221,11 @@ bool plat_clip_put_files(const PlatChar *const *paths, int count, bool cut, void
     return ok;
 }
 
-bool plat_clip_has_files(void) { return IsClipboardFormatAvailable(CF_HDROP) != 0; }
-bool plat_clip_has_text(void) { return IsClipboardFormatAvailable(CF_UNICODETEXT) != 0; }
+bool plat_clip_has_files(void) { return plat_test_run() ? owned != NULL : IsClipboardFormatAvailable(CF_HDROP) != 0; }
+bool plat_clip_has_text(void) { return plat_test_run() ? test_text != NULL : IsClipboardFormatAvailable(CF_UNICODETEXT) != 0; }
 
 PlatChar *plat_clip_text(void *owner) {
+    if (plat_test_run()) return test_text && test_text[0] ? _wcsdup(test_text) : NULL;
     if (!plat_clip_has_text() || !open_clipboard(owner)) return NULL;
     HGLOBAL block = GetClipboardData(CF_UNICODETEXT);
     const wchar_t *text = block ? GlobalLock(block) : NULL;
@@ -215,7 +239,7 @@ PlatChar *plat_clip_text(void *owner) {
     return copy;
 }
 
-bool plat_clip_has_image(void) { return IsClipboardFormatAvailable(CF_BITMAP) != 0; }
+bool plat_clip_has_image(void) { return !plat_test_run() && IsClipboardFormatAvailable(CF_BITMAP) != 0; }
 
 void *plat_clip_encode_png(void *bitmap, uint32_t *count) {
     *count = 0;
@@ -273,12 +297,12 @@ void *plat_clip_png(void *owner, uint32_t *count) {
     return data;
 }
 
-uint32_t plat_clip_seq(void) { return GetClipboardSequenceNumber(); }
+uint32_t plat_clip_seq(void) { return plat_test_run() ? test_seq : GetClipboardSequenceNumber(); }
 
 int plat_clip_get_files(PlatChar ***out, uint32_t *effect_out, void *owner) {
     *out = NULL;
-    IDataObject *obj = NULL;
-    if (plat_clip_has_files() && SUCCEEDED(OleGetClipboard(&obj))) {
+    IDataObject *obj = plat_clip_has_files() ? DATA(plat_clip_get()) : NULL;
+    if (obj) {
         FORMATETC fmt = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
         STGMEDIUM medium = { 0 };
         int n = 0;
@@ -297,7 +321,7 @@ int plat_clip_get_files(PlatChar ***out, uint32_t *effect_out, void *owner) {
         IDataObject_Release(obj);
         if (n) return n;
     }
-    if (!plat_clip_has_files() || !open_clipboard(owner)) return 0;
+    if (plat_test_run() || !plat_clip_has_files() || !open_clipboard(owner)) return 0;
     int n = plat_clip_hdrop_read(GetClipboardData(CF_HDROP), out);
     HANDLE effect = GetClipboardData(effect_format());
     if (n && effect_out && effect && GlobalSize(effect) >= sizeof(DWORD)) {
@@ -309,6 +333,7 @@ int plat_clip_get_files(PlatChar ***out, uint32_t *effect_out, void *owner) {
 }
 
 void plat_clip_moved(uint32_t seq, void *owner) {
+    if (plat_test_run()) { if (test_seq == seq) test_clear(); return; }
     IDataObject *obj = NULL;
     if (plat_clip_seq() == seq && SUCCEEDED(OleGetClipboard(&obj))) {
         if (plat_clip_seq() == seq) {
@@ -333,7 +358,7 @@ static uint32_t hresult_code(HRESULT hr) {
     return HRESULT_FACILITY(hr) == FACILITY_WIN32 ? (uint32_t)HRESULT_CODE(hr) : (uint32_t)hr;
 }
 
-bool plat_clip_has_virtual_files(void) { return IsClipboardFormatAvailable(descriptor_format()) != 0; }
+bool plat_clip_has_virtual_files(void) { return !plat_test_run() && IsClipboardFormatAvailable(descriptor_format()) != 0; }
 
 bool plat_clip_data_has_virtual_files(PlatClipData *data) {
     FORMATETC fmt = { descriptor_format(), NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };

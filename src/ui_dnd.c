@@ -850,13 +850,13 @@ void ui_dnd_start_path(const wchar_t *path, bool right) {
     if (D.internal) D.right = right;
 }
 
-/* Played input (BARE_EVENTS): a test or a recording drags with the pointer and the button of its script. The real
+/* Played input (BARE_EVENTS, bare test): a test or a recording drags with the pointer and the button of its script. The real
  * mouse, which the user can move at the same time, has no effect on it. */
 static bool played(void) {
     static int on = -1;
     if (on < 0) {
         const char *e = getenv("BARE_EVENTS");
-        on = e && e[0];
+        on = (e && e[0]) || plat_test_run();
     }
     return on > 0;
 }

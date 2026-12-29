@@ -8,6 +8,8 @@
 
 #include "../plat.h"
 
+bool clip_private_text(const wchar_t *text);   /* clip.c: the clipboard of a hidden test */
+
 /* Each object that can be waited for starts with its handle, so plat_wait_any reads the handle of any of them. */
 typedef struct WinObj { HANDLE h; } WinObj;
 struct PlatFile   { HANDLE h; };

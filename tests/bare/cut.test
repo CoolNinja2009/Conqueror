@@ -1,0 +1,10 @@
+# Move a file with Cut and Paste.
+click row "second.txt"
+key shortcut+x
+double-click row "Alpha"
+expect row "inside.txt"
+key shortcut+v
+expect row "second.txt"
+key alt+left
+expect row "notes.txt"
+expect row "second.txt" gone

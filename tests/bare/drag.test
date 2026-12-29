@@ -1,0 +1,5 @@
+# Drag a file to a folder. Drag from the name: the free part of a row starts a selection.
+drag cell "notes.txt" to row "Alpha"
+expect row "notes.txt" gone
+double-click row "Alpha"
+expect row "notes.txt"

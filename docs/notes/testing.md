@@ -63,6 +63,32 @@ The APFS test makes and detaches two temporary disk images. Run it as a regular 
 Git timeline and visualiser tests cover their portable parts. Run the checks of the Windows service and the feed
 on Windows.
 
+## Test the app hidden (for agents)
+
+`bare` runs Conqueror with no window, sound or mouse on the desktop, and gives a script real clicks and keys. One script takes about
+1 second. A build with developer tools (the default) puts `bare.exe` next to `Conqueror.exe`.
+
+1. Build the target Conqueror.
+2. Run all scripts of `tests/bare/`: `python tools/test_hidden.py <build folder>`.
+3. To see what is in the window, run `bare tree <Conqueror.exe> -- <folder>`. Each line starts with the name that a script uses.
+4. Write a script for your change, and run it: `python tools/test_hidden.py <build folder> my.test`. Add it to `tests/bare/` when it tests a
+   feature that stays.
+5. Add `shot "a.png"` to a script to get a picture, and look at it after a visual change. The picture goes to the build folder.
+
+All commands of a script are in `../Bare/docs/TESTING.md`. These points are special to Conqueror:
+
+- The app sees that it is a hidden test (`plat_test_run`). It uses a new state folder and its own clipboard. It does not start the helper of
+  File Explorer, does not change the registry settings for folders, and does not end the session of Windows.
+- Do not use `--keep-profile`: then the app uses the real state of the user.
+- Files are real. A script that deletes puts the files into the real Recycle Bin. Use only disposable folders, as `test_hidden.py` does.
+- Do not open a file with a program, start a task that needs an administrator, or change a disk. These show windows to the user.
+- Drag from a name (`drag cell "notes.txt" to row "Alpha"`). The free part of a row starts a selection.
+- Do not drag out of the window. Windows then uses the real mouse.
+- `expect ... disabled` always fails on a gray button of Conqueror, and `click` on it passes, because the buttons set only `.a11y.disabled`.
+  `bare tree` shows such a button as `disabled?`. In a script, click it and check that nothing changed.
+- `CONQUEROR_APPEARANCE=normal`, `nexus` or `theme-ink` selects the look. `--gpu` also draws the shaders.
+- `bare time <Conqueror.exe>` measures the start.
+
 ## Fixtures
 
 - `tools\make_fixture.ps1` makes a folder of 100,000 files with mixed names, and empty and nested folders, for

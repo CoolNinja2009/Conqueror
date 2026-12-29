@@ -42,7 +42,7 @@ static bool admin(void) {
 
 /* False: this process must not use a spare. A capture or a test plays its own clock and events. */
 static bool make_key(wchar_t out[24]) {
-    static const wchar_t *const never[] = { L"BARE_CAPTURE", L"BARE_RECORD", L"BARE_EVENTS", L"BARE_FIXED_DT", L"BARE_GPU_DEBUG", L"CONQUEROR_APPEARANCE",
+    static const wchar_t *const never[] = { L"BARE_TEST", L"BARE_CAPTURE", L"BARE_RECORD", L"BARE_EVENTS", L"BARE_FIXED_DT", L"BARE_GPU_DEBUG", L"CONQUEROR_APPEARANCE",
                                             L"CONQUEROR_NO_SPARE" };
     wchar_t exe[MAX_PATH * 2];
     DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH * 2);

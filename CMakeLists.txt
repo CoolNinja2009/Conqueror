@@ -46,6 +46,8 @@ if(NOT WIN32)
     include(cmake/linux_flags.cmake)      # before Bare: the flags are for all code
 endif()
 include(cmake/source_paths.cmake)         # before Bare too: no program holds a folder of this computer
+set(BARE_BUILD_CLI ${CONQUEROR_DEV_TOOLS})    # bare: runs Conqueror hidden for a test (docs/notes/testing.md)
+set(BARE_TESTABLE ${CONQUEROR_DEV_TOOLS})     # a released program has no test driver
 add_subdirectory(${BARE_DIR} bare)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
@@ -441,6 +443,10 @@ add_executable(Conqueror WIN32 ${conqueror_ui_sources} src/app.rc)
 target_compile_definitions(Conqueror PRIVATE "CONQUEROR_VERSION=\"${CONQUEROR_RELEASE}\"" "CONQUEROR_UPDATE_REPO=\"${CONQUEROR_UPDATE_REPO}\"")
 target_compile_options(Conqueror PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(Conqueror PRIVATE splorer_core bare conq_editor)
+if(TARGET bare_cli)
+    set_target_properties(bare_cli PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+    add_dependencies(Conqueror bare_cli)
+endif()
 conqueror_version_info(Conqueror "Conqueror")
 
 # Document previews run outside the file manager. PDFium is the build without V8 or XFA.

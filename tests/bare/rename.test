@@ -1,0 +1,11 @@
+# Rename with F2, then Undo.
+click row "notes.txt"
+expect row "notes.txt" selected
+key f2
+key shortcut+a
+type "renamed.txt"
+key enter
+expect row "renamed.txt"
+expect row "notes.txt" gone
+key shortcut+z
+expect row "notes.txt"

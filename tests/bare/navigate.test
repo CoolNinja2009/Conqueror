@@ -1,0 +1,12 @@
+# Open a folder, a nested folder, Back, Up and an empty folder.
+double-click row "Alpha"
+expect row "inside.txt"
+expect row "notes.txt" gone
+double-click row "Nested"
+expect row "inside.txt" gone
+key alt+left
+expect row "inside.txt"
+key alt+up
+expect row "notes.txt"
+double-click row "Empty"
+expect row "notes.txt" gone

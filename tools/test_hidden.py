@@ -1,0 +1,60 @@
+"""Runs scripts of "bare test" on Conqueror. No window, sound or mouse is on the desktop.
+
+    python tools/test_hidden.py <build folder> [script.test ...]
+
+Without scripts, all of tests/bare/ run. Each run gets a new folder with files (Alpha/inside.txt, Alpha/Nested, Empty, notes.txt,
+second.txt), a new state folder and its own clipboard. The scripts run at the same time. The guide is docs/notes/testing.md, and the
+commands of a script are in ../Bare/docs/TESTING.md. Pictures of failures go to <build folder>/bare-test.
+"""
+import glob, os, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def program(build, name):
+    for folder in ('bin/Release', 'bin', 'bin/Debug'):
+        for end in ('.exe', ''):
+            p = os.path.join(build, folder, name + end)
+            if os.path.isfile(p):
+                return os.path.abspath(p)
+    sys.exit(f'{name} is not in {build}. Build the target Conqueror first.')
+
+
+def files(root):
+    os.makedirs(os.path.join(root, 'Alpha', 'Nested'))
+    os.makedirs(os.path.join(root, 'Empty'))
+    for name in ('notes.txt', 'second.txt', 'Alpha/inside.txt'):
+        with open(os.path.join(root, name), 'w') as f:
+            f.write(name)
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    build = sys.argv[1]
+    bare, app = program(build, 'bare'), program(build, 'Conqueror')
+    scripts = [os.path.abspath(s) for s in sys.argv[2:]] or sorted(glob.glob(os.path.join(HERE, '..', 'tests', 'bare', '*.test')))
+    env = {k: v for k, v in os.environ.items() if not k.startswith('CONQUEROR_STATE')}
+
+    def run(script):
+        with tempfile.TemporaryDirectory(prefix='conqueror-hidden-', ignore_cleanup_errors=True) as root:
+            folder = os.path.join(root, 'files')
+            files(folder)
+            r = subprocess.run([bare, 'test', app, script, '--timeout', '60', '--', folder], cwd=build, env=env, capture_output=True,
+                               text=True, encoding='utf-8', errors='replace')
+            return r.returncode, r.stdout + r.stderr
+
+    bad = 0
+    with ThreadPoolExecutor(6) as pool:
+        for script, (code, text) in zip(scripts, pool.map(run, scripts)):
+            print(('passed  ' if code == 0 else 'FAILED  ') + os.path.basename(script))
+            rest = text.split('\n', 1)[1].strip() if '\n' in text else text
+            if code or rest:
+                print(rest)
+            bad += code != 0
+    print(f'{len(scripts) - bad} of {len(scripts)} passed')
+    return 1 if bad else 0
+
+
+sys.exit(main())

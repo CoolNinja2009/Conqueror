@@ -1183,6 +1183,17 @@ static unsigned early_shell(void *arg) {
     return 0;
 }
 
+/* A hidden test (bare test) has a new home folder, but Windows still gives the real one. So the state, and the helpers that get this
+ * environment, go to the folder that the variable names. */
+static void test_state(void) {
+    wchar_t dir[ADDR_MAX];
+    if (!plat_test_run() || plat_env_get(L"CONQUEROR_STATE_DIR", dir, ADDR_MAX) > 0) return;
+    if (plat_env_get(L"LOCALAPPDATA", dir, ADDR_MAX - 16) <= 0) return;
+    wcscat(dir, PLAT_SEPW PLAT_APP_FOLDER);
+    plat_make_dirs(dir);
+    plat_env_set(L"CONQUEROR_STATE_DIR", dir);
+}
+
 int main(void) {
     if (plat_spare_hand()) return 0;   /* a process that is ready takes this start (plat_spare.h) */
     mark("main");
@@ -1203,6 +1214,7 @@ int main(void) {
     if (!spare && !picker_parse()) return 2;
     if (picker_active()) saving = false;
     portable_apply();               /* portable mode: the state folder next to the program, before Bare and db_open */
+    test_state();
     bare_window_cpu(ui_theme_starts_on_processor());     /* then there is no GPU device to make */
     bare_window_low_power(!app_fast_gpu());
     bare_prepare();                 /* the GPU device is made on a thread while the setup below runs */

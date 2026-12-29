@@ -1,0 +1,9 @@
+# Copy a file into a folder. A hidden test has its own clipboard.
+click row "notes.txt"
+key shortcut+c
+double-click row "Alpha"
+expect row "inside.txt"
+key shortcut+v
+expect row "notes.txt"
+key alt+left
+expect row "notes.txt"

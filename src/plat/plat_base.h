@@ -18,6 +18,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <wchar.h>
 
 #if defined(__APPLE__)
@@ -188,6 +189,15 @@ typedef int32_t PlatResult;
 #define PLAT_FAILED(r) ((PlatResult)(r) < 0)
 #define PLAT_RESULT_FROM_ERR(e) ((PlatResult)(e) <= 0 ? (PlatResult)(e) : (PlatResult)(((e) & 0x0000FFFFu) | 0x80070000u))
 #define PLAT_RESULT_CANCELLED PLAT_RESULT_FROM_ERR(PLAT_ERR_CANCELLED)
+
+/* ---- a hidden test ---------------------------------------------------------------------------------------------- */
+
+/* True when "bare test" or "bare tree" started this program (docs/notes/testing.md). Such a run has its own state folder and its own
+ * clipboard, its drags follow the mouse of the script, and it never ends the session. */
+static inline bool plat_test_run(void) {
+    const char *script = getenv("BARE_TEST");
+    return script && script[0];
+}
 
 /* ---- small helpers --------------------------------------------------------------------------------------------- */
 

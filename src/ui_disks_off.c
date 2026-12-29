@@ -28,7 +28,7 @@ static struct {
 /* The one function that ends a session for this flow. A capture with sample data, and a run with played input or a capture, get one
  * that does nothing: a test can never end the session. */
 static bool end_session(PlatEnd how) {
-    if (dk_sample() || getenv("BARE_CAPTURE") || getenv("BARE_EVENTS") || getenv("BARE_RECORD")) { app_toast("This is a test run. The PC stays on."); return true; }
+    if (dk_sample() || plat_test_run() || getenv("BARE_CAPTURE") || getenv("BARE_EVENTS") || getenv("BARE_RECORD")) { app_toast("This is a test run. The PC stays on."); return true; }
     return plat_session_end(how);
 }
 

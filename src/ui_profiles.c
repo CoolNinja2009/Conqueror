@@ -276,7 +276,7 @@ void ui_profiles_init(void) {
     const char *panel = getenv("CONQUEROR_PROFILE_PANEL");
     if (panel && !strcmp(panel, "none")) return;
     if (panel && !strcmp(panel, "show")) { P.waiting = true; return; }
-    if (env("BARE_CAPTURE") || env("BARE_RECORD") || env("BARE_EVENTS")) return;
+    if (plat_test_run() || env("BARE_CAPTURE") || env("BARE_RECORD") || env("BARE_EVENTS")) return;
     P.waiting = db_get_text("profiles.setup", text, sizeof text) && !strcmp(text, "ask");
 }
 

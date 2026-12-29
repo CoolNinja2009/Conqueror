@@ -1,0 +1,6 @@
+# A command in the address bar.
+key shortcut+l
+key shortcut+a
+type ":about"
+key enter
+expect text "Licenses"

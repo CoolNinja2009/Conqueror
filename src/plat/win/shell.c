@@ -369,6 +369,7 @@ bool plat_shell_animations(void) {
 }
 
 bool plat_shell_clip_text(const PlatChar *text) {
+    if (plat_test_run()) return clip_private_text(text);
     size_t chars = wcslen(text) + 1;
     HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, chars * sizeof(wchar_t));
     if (!mem) return false;
