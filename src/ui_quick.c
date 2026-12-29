@@ -21,6 +21,8 @@
 #include "plat/plat_sync.h"
 #include "plat/plat_fileop.h"
 #include "plat/plat_ui.h"
+#include "pics.h"
+#include "ui_pics.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -326,15 +328,30 @@ static void view_picture(void) {
     float k = bare_pixel_scale();
     float bw = Q.body.w > 40 ? Q.body.w : 800, bh = Q.body.h > 40 ? Q.body.h : 500;
     int dw = ((int)(bw * k) + 63) / 64 * 64;
-    BareImage img = bare_picture(Q.path8, .width = dw);
+    BareImage img = 0;
+    bool own = pics_class_of(Q.path) != PIC_PLAIN && Q.kind == QK_IMAGE, failed;
+    if (own) failed = ui_copy_picture(Q.path, dw, 0, &img) == UI_PIC_NONE;
+    else {
+        img = bare_picture(Q.path8, .width = dw);    /* also moving pictures and videos */
+        failed = !img && bare_picture_failed(Q.path8, (BarePictureOptions){ .width = dw });
+        if (failed) failed = ui_copy_picture(Q.path, dw, 0, &img) == UI_PIC_NONE;
+    }
+    char ext[16];
+    pics_ext(Q.path, ext, sizeof ext);
+    if (own && failed) {                             /* no picture: its text, or the preview handler of the system */
+        if (!pics_can_be_text(ext) || !text_load()) Q.kind = QK_OTHER;
+        bare_wake();
+        return;
+    }
     bare_column(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER) {
         if (img) {
             BareVec2 s = bare_image_size(img);
             float w, h;
             fit_box(bw, bh, s.x / k, s.y / k, &w, &h);
-            bare_box(.width = w, .height = h, .image = img, .radius = L.liquid ? 10.0f : 2.0f,
-                     .shadow = { 0, 8, 24, 0, BARE_RGBA(0, 0, 0, 70) });
-        } else if (bare_picture_failed(Q.path8, (BarePictureOptions){ .width = dw })) {
+            if (own) ui_pic_whole(img, w, h, ext, 2);
+            else bare_box(.width = w, .height = h, .image = img, .radius = L.liquid ? 10.0f : 2.0f,
+                          .shadow = { 0, 8, 24, 0, BARE_RGBA(0, 0, 0, 70) });
+        } else if (failed) {
             centered_note(IC_PICTURES, "Couldn't show this picture.");
         } else {
             centered_note(0, "Loading the picture\xE2\x80\xA6");

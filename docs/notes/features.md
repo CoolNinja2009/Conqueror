@@ -167,6 +167,24 @@ previews work on Windows x64:
 | PPT, PPS | The Windows thumbnail provider, when one is available |
 | DOCX, XLSX, ODT, ODS | A text excerpt. A spreadsheet can show stored strings out of cell order. |
 
+These files show a picture as a thumbnail, in the preview pane, in the Details pane and in Quick look:
+
+| Type | Extensions | Picture |
+|---|---|---|
+| Camera RAW | CR2, CR3, CRW, NEF, NRW, ARW, SR2, DNG, ORF, RW2, RAF, PEF, SRW, 3FR, FFF, ERF, KDC, MRW, RWL, X3F, IIQ, MEF, MOS, GPR and more | The JPEG picture that the camera saved in the file, the right way up |
+| Drawings of programs | PSD, PSB, XCF, KRA, ORA, ASE, Sketch, Figma, XD, Procreate, Affinity, AI, EPS, INDD, CDR | The layers together, or the picture that the program saved |
+| Other pictures | JXL, JP2, EXR, HDR, DDS, QOI, SVG, SVGZ, TGA, PCX, PNM, SGI, DPX, FITS, XBM, XPM, ICNS, CUR and more | The picture |
+| 3D models | STL, OBJ, PLY, OFF, GLB, GLTF, 3MF, GCODE | A view of the model |
+| 3D and CAD projects | BLEND, SKP, DWG, RVT, SLDPRT, FCSTD, F3D | The picture that the program saved |
+| Books and comics | EPUB, MOBI, AZW, AZW3, FB2, CBZ, CBT | The cover |
+| Fonts | TTF, OTF, TTC, WOFF | An example of the letters |
+| Others | Pages, Numbers, Keynote, MSCZ, APK, IPA | The preview or the icon in the file |
+
+PDF, Office and OpenDocument files show their first page or saved cover as a thumbnail, when they have one.
+A helper process reads these files, because a file can be damaged or unsafe. Conqueror keeps the pictures in its state folder, 400 MB at most.
+When a file has no picture that Conqueror can read, it shows the thumbnail of Windows, the text or the icon. There is no picture
+for CBR, CB7, WOFF2, FBX, STEP and DJVU, for a compressed BLEND file, or for a RAW file without a saved JPEG when Windows has no RAW codec.
+
 The preview pane and the Details pane (Alt+Shift+P) also show the facts of a file. Quick look shows the short ones in its last line.
 
 | Type | Facts |
