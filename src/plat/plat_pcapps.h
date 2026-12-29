@@ -12,6 +12,8 @@
 PcApp *plat_pc_apps(int *n);
 /* The entry is still there: the app is installed. */
 bool plat_pc_app_there(const char *id);
+/* An entry has this name: the app is installed, also with a new key after an update. */
+bool plat_pc_name_there(const char *name);
 /* The bytes of the files below a folder. It reads names only and never goes into a link. *stop ends it (the result is then 0). */
 uint64_t plat_pc_folder_bytes(const char *folder, PlatAtomic *stop);
 /* The bytes of the downloads of Windows Update (SoftwareDistribution\Download), as above. */

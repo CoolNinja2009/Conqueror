@@ -411,6 +411,8 @@ enum { CLEAN_DELETE_NONE, CLEAN_DELETE_SAFE, CLEAN_DELETE_MADE };   /* MADE: als
 void clean_run_set_delete(CleanRun *r, int what);
 /* For the next runs: the user removed this app, so its folders are leftovers at once (`--removed <app>`). NULL: none. Not for a clean with
  * administrator rights, which then keeps them. False: no memory, or a run works. */
+/* The name of an app that `ravager --removed` takes: 3 letters or digits or more, and never an option. */
+bool clean_removed_ok(const char *app);
 bool clean_run_set_removed(CleanRun *r, const char *app);
 /* How much of the dry run or the clean is done, 0 to 1. Call it with the lock held. */
 double clean_progress(const CleanModel *m);

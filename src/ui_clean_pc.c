@@ -12,6 +12,7 @@
 #include "plat/plat_launch.h"
 #include "plat/plat_pcapps.h"
 #include "plat/plat_ui.h"
+#include "clean.h"
 #include "ui_clean_pc.h"
 #include "ui_commands.h"
 #include "util.h"
@@ -47,7 +48,9 @@ static struct {
     PcApp pick;                            /* UNINSTALL, LEFT: a copy of id and name */
     char *gone_id, *gone_name;             /* the app whose uninstaller runs */
     PlatProc *proc;
-    uint64_t asked, until;                 /* the last look at its entry, and the end of the looks (ms) */
+    uint64_t asked, until, ended;          /* the last look at its entry, the end of the looks, and the end of its process (ms) */
+    int gone;                              /* the looks one after the other that did not find the entry */
+    bool closed;                           /* the screen is closed */
 } P;
 
 const char *clean_page_text(CleanPage p) {
@@ -165,7 +168,13 @@ static void watch_end(void) {
     P.gone_id = P.gone_name = NULL;
     if (P.proc) plat_proc_free(P.proc);
     P.proc = NULL;
+    P.ended = 0;
+    P.gone = 0;
 }
+
+/* The uninstaller is open, as far as Conqueror can tell. Many uninstallers start a copy of themselves and end, so the end of the process says
+ * little. But one minute after it, the user can have canceled: then the buttons work again, and the looks go on. */
+static bool watch_busy(void) { return P.gone_id && (!P.ended || plat_ticks_ms() - P.ended < 60000); }
 
 static void pick_set(const char *id, const char *name) {
     free(P.pick.id);
@@ -179,16 +188,29 @@ static void watch_frame(void) {
     uint64_t now = plat_ticks_ms();
     if (now - P.asked < 1000) { bare_wake_in(1.1f); return; }
     P.asked = now;
-    if (!plat_pc_app_there(P.gone_id)) {
+    if (!P.ended && P.proc && plat_proc_exit_code(P.proc, NULL)) P.ended = now;
+    P.gone = plat_pc_app_there(P.gone_id) ? 0 : P.gone + 1;
+    if (P.gone >= 3 && P.ended) {          /* an uninstaller can remove its entry first and work on, and an update writes a new entry */
+        bool new_entry = plat_pc_name_there(P.gone_name);
         pick_set(P.gone_id, P.gone_name);
         watch_end();
         read_lists();
-        if (ui_clean_shown() && P.pick.name) P.sheet = PS_LEFT;
+        if (new_entry || !P.pick.name || !ui_clean_shown()) return;
+        if (clean_removed_ok(P.pick.name)) P.sheet = PS_LEFT;
+        else app_toast("%s is uninstalled.", P.pick.name);
         return;
     }
-    /* An uninstaller often starts a copy of itself and ends, so its end says nothing. After 30 minutes, the looks stop. */
     if (now > P.until) watch_end();
     else bare_wake_in(1.1f);
+}
+
+/* No idle program with administrator rights stays behind a closed screen. */
+static void idle_end(void) {
+    WcPoll w = { .state = WC_OFF };
+    if (P.wc) wc_run_poll(P.wc, &w);
+    if (w.state != WC_READY) return;
+    wc_run_free(P.wc);
+    P.wc = NULL;
 }
 
 void clean_pc_frame(void) {
@@ -199,20 +221,18 @@ void clean_pc_frame(void) {
         if (P.again && !plat_atomic_get(&P.stop)) { P.again = false; read_lists(); }
     }
     watch_frame();
+    if (P.closed && P.wc) idle_end();      /* a check or a delete ended after the screen closed */
 }
 
 void clean_pc_show(CleanPage p) {
     P.sheet = PS_NONE;
+    P.closed = false;
     if (p != CP_FILES) read_lists();
 }
 void clean_pc_close(void) {
-    WcPoll w = { .state = WC_OFF };
     P.sheet = PS_NONE;
-    if (P.wc) wc_run_poll(P.wc, &w);
-    if (w.state == WC_READY) {             /* no idle program with administrator rights stays behind a closed screen */
-        wc_run_free(P.wc);
-        P.wc = NULL;
-    }
+    P.closed = true;
+    idle_end();
 }
 
 void clean_pc_quit(void) {
@@ -339,7 +359,7 @@ static void windows_page(void) {
         if (P.updates_known) fmt_size(sz, sizeof sz, P.updates);
         bare_column(.width = BARE_GROW, .gap = 2) {
             line("Windows Update downloads", L.text, L.font, true);
-            para("Windows has no tool that deletes only these. Storage Sense in Settings can clean them, together with other temporary files.", L.muted, 12);
+            para("Windows has no tool that deletes only these. The storage settings of Windows can clean old updates and temporary files.", L.muted, 12);
         }
         line(sz, L.muted, L.font, false);
         if (ui_button(BARE_ID("cw_sense"), IC_SETTINGS, "Open Storage Sense", true, false).clicked) open_url("ms-settings:storagesense");
@@ -390,7 +410,7 @@ static void apps_page(void) {
     for (int i = 0; at && i < P.n_apps; i++) if (pc_app_matches(&P.apps[i], P.find)) { at[n++] = i; sum += P.apps[i].size; }
     char txt[200], sz[32];
     fmt_size(sz, sizeof sz, sum);
-    if (P.gone_name) snprintf(txt, sizeof txt, "The uninstaller of %s is open.", P.gone_name);
+    if (watch_busy()) snprintf(txt, sizeof txt, "The uninstaller of %s is open.", P.gone_name);
     else if (!P.loaded) snprintf(txt, sizeof txt, "Reading the list");
     else snprintf(txt, sizeof txt, n == 1 ? "%d app, %s" : "%d apps, %s", n, sz);
     bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER, .pad = { 6, 14, 6, 14 }) {
@@ -422,7 +442,7 @@ static void apps_page(void) {
                 }
                 bare_row(.width = 150) { line(used, L.muted, 12, false); }
                 bare_row(.width = 80, .justify = BARE_END) { line(s2, L.text, L.font, false); }
-                if (ui_button_named(BARE_IDI("ca_un", (uint32_t)k), IC_DELETE, "Uninstall\xE2\x80\xA6", a->name, !P.gone_id, false).clicked) pick = at[k];
+                if (ui_button_named(BARE_IDI("ca_un", (uint32_t)k), IC_DELETE, "Uninstall\xE2\x80\xA6", a->name, !watch_busy(), false).clicked) pick = at[k];
             }
         }
     }
@@ -434,12 +454,14 @@ static void apps_page(void) {
 static void uninstall(void) {
     PcApp a = { 0 };
     uint32_t err = PLAT_ERR_FILE_NOT_FOUND;
+    bool started = false;
     if (sample()) { app_toast("A test starts no uninstaller."); return; }
     plat_lock(&P.lock);
     for (int i = 0; P.pick.id && i < P.n_apps; i++)
         if (!strcmp(P.apps[i].id, P.pick.id)) { a = P.apps[i]; a.id = _strdup(a.id); a.name = _strdup(a.name); a.uninstall = _strdup(a.uninstall); }
     plat_unlock(&P.lock);
     if (a.id && a.name && a.uninstall) {   /* plat_pc_uninstall uses only these texts and msi */
+        watch_end();                       /* an earlier uninstaller that the user canceled */
         P.proc = plat_pc_uninstall(&a, plat_ui_owner(), &err);
         if (P.proc) {
             P.gone_id = _strdup(a.id);
@@ -447,11 +469,12 @@ static void uninstall(void) {
             P.asked = plat_ticks_ms();
             P.until = P.asked + 30ull * 60 * 1000;
             if (!P.gone_id || !P.gone_name) watch_end();
+            started = true;
         }
     }
-    if (!P.proc && err == PLAT_ERR_CANCELLED) app_toast("The uninstall was canceled.");
-    else if (!P.proc && err == PLAT_ERR_FILE_NOT_FOUND) app_toast("Couldn't find the uninstaller of this app. Try Settings > Apps.");
-    else if (!P.proc) app_toast("The uninstaller didn't start (error %u).", err);
+    if (!started && err == PLAT_ERR_CANCELLED) app_toast("The uninstall was canceled.");
+    else if (!started && err == PLAT_ERR_FILE_NOT_FOUND) app_toast("Couldn't find the uninstaller of this app. Try Settings > Apps.");
+    else if (!started) app_toast("The uninstaller didn't start (error %u).", err);
     free(a.id); free(a.name); free(a.uninstall);
 }
 

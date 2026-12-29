@@ -2270,10 +2270,18 @@ static bool start_clean(CleanRun *r, bool admin, void *owner) {
 bool clean_run_clean(CleanRun *r) { return start_clean(r, false, NULL); }
 void clean_run_set_delete(CleanRun *r, int what) { if (r) r->del = what; }
 
+bool clean_removed_ok(const char *app) {
+    int n = 0;
+    for (const unsigned char *p = (const unsigned char *)app; p && *p; p++)
+        n += (*p >= '0' && *p <= '9') || (*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || *p >= 0xC3;   /* the first byte of a letter that is not ASCII */
+    return n >= 3 && app[0] != '-';
+}
+
 bool clean_run_set_removed(CleanRun *r, const char *app) {
+    if (app && app[0] && !clean_removed_ok(app)) return false;
     if (!r || plat_atomic_get(&r->busy)) return false;
     wchar_t *w = app && app[0] ? w_dup_u8(app) : NULL;
-    if (app && app[0] && (!w || w[0] == L'-')) { free(w); return false; }   /* never a different option */
+    if (app && app[0] && !w) return false;
     free(r->removed);
     r->removed = w;
     return true;

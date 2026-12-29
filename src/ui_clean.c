@@ -1081,6 +1081,7 @@ static void view_apply(void);
 static bool scan_now(const wchar_t *folder) {
     wchar_t *keep = folder ? w_dup(folder) : NULL;   /* `folder` can be U.scope itself */
     view_apply();   /* before the scan: the first marks follow the level */
+    clean_run_set_removed(C.run, U.left_app);   /* a rule can have cleared it since the last scan */
     bool ok = ui_clean_scan(keep);
     bool busy = !ok && clean_run_busy(C.run);
     if (!busy) {
@@ -2689,7 +2690,10 @@ bool ui_clean_report(bool json, const wchar_t *to) {
     if (f) plat_file_close(f);
     free(data);
     if (ok) app_toast("Saved %s", leaf);
-    else app_toast("Couldn't save the report. Check the permissions and free space.");
+    else {
+        if (f) plat_delete_file(file);     /* the part of the file that this call made */
+        app_toast("Couldn't save the report. Check the permissions and free space.");
+    }
     return ok;
 }
 

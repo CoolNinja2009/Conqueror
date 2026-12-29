@@ -94,6 +94,10 @@ static void take(WcRun *r, const char *line, size_t n) {
         if (f->failed) result_text(json_get_str(o, "error"), (uint32_t)json_get_num(o, "code", 0), true, f->error, sizeof f->error);
         r->p.state = WC_READY;
         r->p.percent = -1;
+    } else if (!strcmp(type, "error") && (r->p.state == WC_CLEANING || r->p.state == WC_CHECKING)) {
+        snprintf(r->p.error, sizeof r->p.error, "The administrator step couldn't do this. Nothing was deleted. Check again.");
+        r->p.state = WC_READY;
+        r->p.percent = -1;
     }
     plat_unlock(&r->lock);
     json_free(o);

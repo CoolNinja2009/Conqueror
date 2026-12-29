@@ -180,6 +180,27 @@ PcApp *plat_pc_apps(int *n_out) {
     return v;
 }
 
+bool plat_pc_name_there(const char *name) {
+    bool found = false;
+    for (int p = 0; name && !found && p < PLACES; p++) {
+        HKEY k;
+        LSTATUS r = RegOpenKeyExW(places[p].root, places[p].key, 0, KEY_READ, &k);
+        if (r == ERROR_FILE_NOT_FOUND) continue;
+        if (r != ERROR_SUCCESS) return true;   /* nobody can tell */
+        for (DWORD i = 0; !found; i++) {
+            wchar_t key[256], w[512];
+            DWORD nl = 256, size = sizeof w;
+            if (RegEnumKeyExW(k, i, key, &nl, NULL, NULL, NULL, NULL) != ERROR_SUCCESS) break;
+            if (RegGetValueW(k, key, L"DisplayName", RRF_RT_REG_SZ, NULL, w, &size) != ERROR_SUCCESS) continue;
+            char *u = u8_dup_w(w);
+            found = u && !_stricmp(u, name);
+            free(u);
+        }
+        RegCloseKey(k);
+    }
+    return found;
+}
+
 bool plat_pc_app_there(const char *id) {
     for (int p = 0; id && p < PLACES; p++) {
         size_t wl = strlen(places[p].word);

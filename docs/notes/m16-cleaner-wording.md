@@ -129,7 +129,7 @@ A filter hides items, and a clean never moves a hidden item. An item with no kno
 | State of an item | Not checked, Nothing to delete, {size}, Up to {size} (components), Windows is deleting it: {n}%, Deleted. Free space grew by {size}. Restart the PC to finish. |
 | Items | Previous version of Windows, Delivery Optimization files, Old versions of Windows components, Windows Update downloads |
 | Delete sheet | Delete "{item}"? {warning} Windows runs: {tool}. Buttons: Cancel (primary), Delete permanently |
-| Windows Update downloads | Windows has no tool that deletes only these. Storage Sense in Settings can clean them, together with other temporary files. Button: Open Storage Sense |
+| Windows Update downloads | Windows has no tool that deletes only these. The storage settings of Windows can clean old updates and temporary files. Button: Open Storage Sense |
 | Heading | Virtual disks of WSL and Docker. Buttons: Show in folder, Instructions |
 | Apps, top | {count} apps, {size}. Search the apps (Ctrl+F). Sort: Size, Name, Longest unused |
 | Apps, last use | Used today, Used {n} days ago, Used {n} months ago, Last use not known |

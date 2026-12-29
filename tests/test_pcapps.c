@@ -155,6 +155,10 @@ TEST(the_list_of_apps) {
         CHECK(plat_pc_app_there(one->id));
         RegDeleteTreeW(user, UN L"One");
         CHECK(!plat_pc_app_there(one->id));
+        CHECK(!plat_pc_name_there("One App") && plat_pc_name_there("two") && plat_pc_name_there("Two"));
+        put(user, UN L"One new key", L"DisplayName", L"One App");      /* an update with a new key */
+        CHECK(!plat_pc_app_there(one->id) && plat_pc_name_there("One App"));
+        RegDeleteTreeW(user, UN L"One new key");
         CHECK(plat_pc_app_there("strange") && plat_pc_app_there("user:"));   /* no proof that an app is gone */
         uint32_t err = 0;
         CHECK(!plat_pc_uninstall(one, NULL, &err) && err == PLAT_ERR_FILE_NOT_FOUND);   /* its program does not exist */

@@ -112,6 +112,8 @@ TEST(stub_removed) {
     CHECK(r != NULL);
     if (!r) return;
     CHECK(!clean_run_set_removed(r, "--delete-safe"));   /* a name is never an option */
+    CHECK(!clean_run_set_removed(r, "7z") && !clean_run_set_removed(r, "-- C#"));   /* Ravager refuses them */
+    CHECK(clean_removed_ok("\xC3\x9C\xC3\x96\xC3\x84") && clean_removed_ok("7-Zip") && !clean_removed_ok(""));
     CHECK(clean_run_set_removed(r, "My App 2"));
     if (stub_scan_dry(r)) {
         CHECK(clean_run_clean(r));

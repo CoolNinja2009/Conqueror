@@ -2,6 +2,7 @@
 #include "../plat_pcapps.h"
 
 PcApp *plat_pc_apps(int *n) { *n = 0; return NULL; }
+bool plat_pc_name_there(const char *name) { (void)name; return true; }
 bool plat_pc_app_there(const char *id) { (void)id; return false; }
 uint64_t plat_pc_folder_bytes(const char *folder, PlatAtomic *stop) { (void)folder; (void)stop; return 0; }
 uint64_t plat_pc_update_bytes(PlatAtomic *stop) { (void)stop; return 0; }

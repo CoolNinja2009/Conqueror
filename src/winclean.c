@@ -39,7 +39,7 @@ bool wc_word_parse(const char *word, WcItem *out) {
     return false;
 }
 
-/* The module has its full path, so no module of a different folder can take its place. */
+/* The module has its full path. The helper gives PSModulePath without the folders of the user, for the modules that this one loads. */
 #define PS_EXE L"WindowsPowerShell\\v1.0\\powershell.exe"
 #define PS_ARGS(what) L"-NoLogo -NoProfile -NonInteractive -Command \"$ErrorActionPreference='Stop'; try { " \
     L"Import-Module ($PSHOME + '\\Modules\\DeliveryOptimization\\DeliveryOptimization.psd1'); " what L" } catch { exit 1 }\""

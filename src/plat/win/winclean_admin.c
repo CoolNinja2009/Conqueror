@@ -14,6 +14,7 @@
 #include "../plat_proc.h"
 #include "../plat_safety.h"
 #include "../plat_sync.h"
+#include "disks_engine.h"
 #include "winclean_admin.h"
 
 typedef struct Real { PlatFile *in, *out; char buf[2048]; size_t n; } Real;
@@ -51,9 +52,13 @@ static bool run(void *user, const wchar_t *exe, const wchar_t *args, WcLineFn li
     PlatFile *from = NULL, *to = NULL;
     if (!plat_pipe(&from, &to, 1 << 16, false, true)) return false;
     PlatFile *nul = plat_file_open(L"NUL", PLAT_OPEN_READ | PLAT_SHARE_READ | PLAT_SHARE_WRITE | PLAT_OPEN_INHERIT);
-    PlatProcSpec spec = { .exe = full, .cmdline = cmd, .cwd = sys, .flags = PLAT_PROC_NO_WINDOW | PLAT_PROC_INHERIT,
+    /* The user can change the environment of this process, also with the setting COR_PROFILER, which puts a DLL into PowerShell. So the tools
+     * get a fixed one, and PSModulePath names only the modules of Windows. */
+    wchar_t *env = wd_engine_env();
+    PlatProcSpec spec = { .exe = full, .cmdline = cmd, .cwd = sys, .env = env, .flags = PLAT_PROC_NO_WINDOW | PLAT_PROC_INHERIT | PLAT_PROC_UNICODE_ENV,
                           .std_in = nul, .std_out = to, .std_err = to };
-    PlatProc *p = nul ? plat_proc_start(&spec) : NULL;
+    PlatProc *p = nul && env ? plat_proc_start(&spec) : NULL;
+    free(env);
     plat_file_close(to);
     if (nul) plat_file_close(nul);
     if (p) {
