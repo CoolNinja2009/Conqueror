@@ -50,7 +50,7 @@ BareImage ui_video_picture(const wchar_t *path, uint64_t size, uint64_t mtime, u
     BareImage img = bare_picture_(p, options);
     if (img || cloud || !bare_picture_failed(p, options)) return img;
     wchar_t poster[2048];
-    if (!posters_request(path, size, mtime, attrs, poster, countof(poster))) return 0;
+    if (posters_get(path, size, mtime, attrs, poster, countof(poster)) != POSTER_READY) return 0;
     char decoded[3 * countof(poster)];
     u8_from_w(decoded, sizeof decoded, poster, -1);
     return bare_picture(decoded, .width = width, .height = height, .still = true);

@@ -2,6 +2,7 @@
 #include "../../plat_doc_pdf.h"
 #include "../../../doc_preview.h"
 #include "../../../doc_text.h"
+#include <stdlib.h>
 #include <fpdfview.h>
 #include <fpdf_doc.h>
 #include <fpdf_text.h>
@@ -54,6 +55,33 @@ void plat_pdf_preview(PlatFile *file, uint64_t size, int number, PlatFile *out) 
     }
     if (doc) FPDF_CloseDocument(doc);
     FPDF_DestroyLibrary();
+}
+
+uint8_t *plat_pdf_picture(PlatFile *file, uint64_t size, int edge, int *w, int *h) {
+    uint8_t *px = NULL;
+    if (size > UINT32_MAX) return NULL;
+    FPDF_InitLibrary();
+    FPDF_FILEACCESS access = { (unsigned long)size, pdf_read, file };
+    FPDF_DOCUMENT doc = FPDF_LoadCustomDocument(&access, NULL);
+    FPDF_PAGE page = doc ? FPDF_LoadPage(doc, 0) : NULL;
+    double pw = page ? FPDF_GetPageWidth(page) : 0, ph = page ? FPDF_GetPageHeight(page) : 0;
+    if (pw > 0 && ph > 0 && pw < 1000000 && ph < 1000000) {
+        double k = edge / (pw > ph ? pw : ph);
+        *w = (int)(pw * k + 0.5), *h = (int)(ph * k + 0.5);
+        if (*w < 1) *w = 1;
+        if (*h < 1) *h = 1;
+        px = malloc((size_t)*w * *h * 4);
+        FPDF_BITMAP bitmap = px ? FPDFBitmap_CreateEx(*w, *h, FPDFBitmap_BGRA, px, *w * 4) : NULL;
+        if (bitmap) {
+            FPDFBitmap_FillRect(bitmap, 0, 0, *w, *h, 0xffffffff);
+            FPDF_RenderPageBitmap(bitmap, page, 0, 0, *w, *h, 0, FPDF_REVERSE_BYTE_ORDER | FPDF_ANNOT);
+            FPDFBitmap_Destroy(bitmap);
+        } else { free(px); px = NULL; }
+    }
+    if (page) FPDF_ClosePage(page);
+    if (doc) FPDF_CloseDocument(doc);
+    FPDF_DestroyLibrary();
+    return px;
 }
 
 /* The lines of the paper are joined, so a phrase that continues on the next line is found. A line of the text ends

@@ -5,7 +5,7 @@
 
 static const char *const pictures[] = {
     "jpg", "jpeg", "jpe", "jfif", "png", "gif", "webp", "bmp", "heic", "heif", "avif", "tif", "tiff", "jxr", "jxl", "psd",
-    "dng", "cr2", "cr3", "nef", "arw", "orf", "rw2", "raf",
+    "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "sr2", "orf", "rw2", "raf", "pef", "srw", "3fr", "iiq", "x3f", "rwl",
     "mp4", "m4v", "mkv", "webm", "avi", "mov", "wmv", "mpg", "mpeg", "m2ts", "mts", "flv", "3gp", "ogv", "vob", 0 };
 static const char *const songs[] = {
     "mp3", "m4a", "aac", "flac", "wav", "ogg", "oga", "opus", "wma", "aif", "aiff", "alac", "ape", "wv", 0 };
