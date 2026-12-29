@@ -1073,6 +1073,34 @@ void app_fast_start_set(bool on) {
     else plat_spare_quit();
 }
 
+/* The choice is an empty file next to the saved state, as "processor" is (ui_theme.h): the GPU device is made before the state is open. */
+static void fast_gpu_note(wchar_t *out) {
+    db_state_dir(out, ADDR_MAX - 16);
+    wcscat(out, PLAT_SEPW L"fast-gpu");
+}
+
+bool app_fast_gpu(void) {
+    wchar_t path[ADDR_MAX];
+    fast_gpu_note(path);
+    return plat_attrs(path) != PLAT_ATTR_INVALID;
+}
+
+bool app_fast_gpu_set(bool on) {
+    if (on == app_fast_gpu()) return true;
+    wchar_t path[ADDR_MAX];
+    fast_gpu_note(path);
+    if (on) {
+        PlatFile *f = plat_file_open(path, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS);
+        if (f) plat_file_close(f);
+    } else plat_delete_file(path);
+    if (on != app_fast_gpu()) return false;
+    if (app_fast_start()) {         /* the process that waits for the next start has a device on the other card */
+        plat_spare_quit();
+        plat_spare_start();
+    }
+    return true;
+}
+
 /* The next start is fast when a process waits for it. It starts when this window is at rest: 3 seconds after its first frame. */
 static void next_spare(bool first) {
     static double at;
@@ -1176,6 +1204,7 @@ int main(void) {
     if (picker_active()) saving = false;
     portable_apply();               /* portable mode: the state folder next to the program, before Bare and db_open */
     bare_window_cpu(ui_theme_starts_on_processor());     /* then there is no GPU device to make */
+    bare_window_low_power(!app_fast_gpu());
     bare_prepare();                 /* the GPU device is made on a thread while the setup below runs */
     plat_ui_thread_begin();
     if (spare) {                    /* only what does not depend on the saved state */

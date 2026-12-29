@@ -13,7 +13,7 @@ static const struct { const char *typed, *has; } same[] = {
     { "animation", "motion" }, { "animations", "motion" }, { "effects", "motion" }, { "transparency", "glass" }, { "transparent", "glass" },
     { "blur", "glass" }, { "wallpaper", "background" }, { "screenshot", "background updates" }, { "boot", "start" }, { "launch", "start" },
     { "login", "background" }, { "trash", "recycle" }, { "bin", "recycle" }, { "navigation", "sidebar" }, { "panel", "sidebar" },
-    { "autoplay", "drive" }, { "usb", "drive" }, { "ram", "memory" }, { "movies", "video" }, { "movie", "video" }, { "films", "video" },
+    { "autoplay", "drive" }, { "usb", "drive" }, { "ram", "memory" }, { "gpu", "graphics" }, { "dgpu", "graphics" }, { "igpu", "graphics" }, { "battery", "graphics" }, { "movies", "video" }, { "movie", "video" }, { "films", "video" },
     { "music", "cover" }, { "incognito", "private" }, { "delete", "clear" }, { "upgrade", "update" }, { "version", "update" },
     { "addon", "plugins" }, { "addons", "plugins" }, { "extensions", "plugins" }, { "default", "open folders" }, { "session", "restore" },
     { "hotkey", "shortcut" }, { "dialog", "open and save" }, { "junk", "clean" }, { "cache", "clean" }, { "accent", "color" },

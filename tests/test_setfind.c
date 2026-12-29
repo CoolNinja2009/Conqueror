@@ -22,6 +22,7 @@ TEST(order) {
 
 TEST(other_words) {
     CHECK(s("night", "Dark or light") > 0 && s("colour", "Accent color") > 0 && s("animations", "Motion") > 0 && s("font", "Text size") > 0);
+    CHECK(s("gpu", "Graphics card") > 0 && s("igpu", "Graphics card") > 0);
     CHECK(s("dark", "Dark or light") > s("night", "Dark or light"));
     CHECK(!setfind_score("night", "Motion", NULL, NULL, NULL));
 }
