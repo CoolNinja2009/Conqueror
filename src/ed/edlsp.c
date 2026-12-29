@@ -144,7 +144,7 @@ static bool look_in(const PlatChar *dir, const char *name, const PlatChar *root,
     return false;
 }
 
-bool edlsp_find(const EdLspServer *s, const PlatChar *root, EdLspCommand *o) {
+bool edlsp_program(const char *name, const PlatChar *root, PlatChar *found, int cap) {
 #ifdef _WIN32
     static const PlatChar *const usual[] = { L"%USERPROFILE%\\.cargo\\bin", L"%USERPROFILE%\\go\\bin", L"%APPDATA%\\npm",
                                              L"%ProgramFiles%\\LLVM\\bin", L"%USERPROFILE%\\.local\\bin", L"%USERPROFILE%\\scoop\\shims" };
@@ -154,7 +154,7 @@ bool edlsp_find(const EdLspServer *s, const PlatChar *root, EdLspCommand *o) {
     const PlatChar sep = L':';
 #endif
     enum { PATH_CAP = 32768 };
-    PlatChar found[1024], dir[1024];
+    PlatChar dir[1024];
     PlatChar *path = malloc(sizeof *path * PATH_CAP);
     if (!path) return false;
     bool ok = false;
@@ -168,14 +168,19 @@ bool edlsp_find(const EdLspServer *s, const PlatChar *root, EdLspCommand *o) {
         if (k && k < countof(dir)) {
             memcpy(dir, a, k * sizeof *dir);
             dir[k] = 0;
-            ok = look_in(dir, s->name, root, found, countof(found));
+            ok = look_in(dir, name, root, found, cap);
         }
         p += n + (e != NULL);
     }
     free(path);
     for (int i = 0; i < countof(usual) && !ok; i++)
-        ok = plat_env_expand(usual[i], dir, countof(dir)) > 0 && look_in(dir, s->name, root, found, countof(found));
-    return ok && edlsp_command(found, s->args, root, o);
+        ok = plat_env_expand(usual[i], dir, countof(dir)) > 0 && look_in(dir, name, root, found, cap);
+    return ok;
+}
+
+bool edlsp_find(const EdLspServer *s, const PlatChar *root, EdLspCommand *o) {
+    PlatChar found[1024];
+    return edlsp_program(s->name, root, found, countof(found)) && edlsp_command(found, s->args, root, o);
 }
 
 /* ---- JSON text -------------------------------------------------------------------------------------------------- */

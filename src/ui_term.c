@@ -269,6 +269,81 @@ bool ui_term_run(int id, Tab *t, const char *const *argv, int argc) {
     return true;
 }
 
+/* One word for the shell. */
+static bool quote(const char *s, char *out, int cap) {
+    int k = 0;
+    for (const char *c = s; *c; c++) if ((unsigned char)*c < 32 || *c == 127) return false;   /* the terminal acts on them */
+#ifdef _WIN32
+    if (!T.powershell) {                /* cmd.exe has no way to write these in quotes */
+        if (strpbrk(s, "\"%!")) return false;
+        k = snprintf(out, (size_t)cap, "\"%s\"", s);
+        return k > 0 && k < cap;
+    }
+    if (cap < 4) return false;
+    out[k++] = '\'';
+    if (!term_ps_quote(s, out + k, cap - k - 2)) return false;
+    k += (int)strlen(out + k);
+#else
+    if (cap < 4) return false;
+    out[k++] = '\'';
+    for (const char *c = s; *c; c++) {
+        if (k > cap - 8) return false;
+        if (*c == '\'') { memcpy(out + k, "'\\''", 4); k += 4; }
+        else out[k++] = *c;
+    }
+#endif
+    out[k++] = '\'';
+    out[k] = 0;
+    return true;
+}
+
+bool ui_term_type(const wchar_t *folder, const char *const *argv, int argc) {
+    enum { CAP = 32768 };
+    if (T.open && T.term && T.pty && !T.exited && term_alt_screen(T.term)) {
+        app_toast("The terminal is busy. Close the program in it first.");
+        return false;
+    }
+    bool was = T.open;
+    if (!T.open) open_pane();
+    if (T.exited) { pty_stop(); if (!pty_start()) app_toast("%s", T.err); }
+    if (!was) T.focus_next = false;     /* the focus stays in the text */
+    if (!T.pty) return false;
+    char *cmd = malloc(CAP), *dir8 = malloc(ADDR_MAX * 3);
+    bool ok = cmd && dir8;
+    int k = 0;
+    if (ok) {
+        u8_from_w(dir8, ADDR_MAX * 3, folder, -1);
+        bool there = !plat_path_cmp(folder, T.cwd);
+#ifdef _WIN32
+        /* Escape removes what is typed. "Escape, P" starts a control string in a terminal, so the "&" stands between. */
+        k = snprintf(cmd, CAP, there ? "\x1b" : T.powershell ? "\x1b& Push-Location -LiteralPath " : "\x1bpushd ");
+#else
+        k = snprintf(cmd, CAP, there ? "\x15 " : "\x15 (cd -- ");
+#endif
+        if (!there) { ok = quote(dir8, cmd + k, CAP - k); k += ok ? (int)strlen(cmd + k) : 0; }
+#ifdef _WIN32
+        if (ok) k += snprintf(cmd + k, (size_t)(CAP - k), "%s%s", there ? "" : T.powershell ? "; " : " && ", T.powershell ? "& " : "");
+#else
+        if (ok) k += snprintf(cmd + k, (size_t)(CAP - k), "%s", there ? "" : " && ");
+#endif
+        for (int i = 0; ok && i < argc && k < CAP - 64; i++) {
+            if (i) cmd[k++] = ' ';
+            ok = quote(argv[i], cmd + k, CAP - k - 40);
+            k += ok ? (int)strlen(cmd + k) : 0;
+        }
+#ifdef _WIN32
+        if (ok) k += snprintf(cmd + k, (size_t)(CAP - k), "%s\r", there ? "" : T.powershell ? "; Pop-Location" : " & popd");
+#else
+        if (ok) k += snprintf(cmd + k, (size_t)(CAP - k), "%s\r", there ? "" : ")");
+#endif
+        if (ok) { T.scroll = 0; send(cmd, k); }
+        else app_toast("The terminal can't take this name.");
+    }
+    free(cmd);
+    free(dir8);
+    return ok;
+}
+
 bool ui_term_shown(void) { return T.open; }
 float ui_term_height(void) { return T.open ? T.height : 0.0f; }
 bool ui_term_focused(void) { return T.open && bare_focused() == INPUT_ID; }

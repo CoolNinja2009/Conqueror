@@ -60,6 +60,7 @@ set(slashes
     ed/edconfig.c=5
     ed/edlsp.c=2
     ed/edlsp_read.c=2
+    ed/edmd.c=6
     fs.c=1
     games.c=4
     games_scan.c=2
@@ -81,7 +82,7 @@ set(slashes
     ui_copies.c=1
     ui_disks_tools.c=1
     ui_rules.c=3
-    ui_term.c=1
+    ui_term.c=2
     util.c=7
     vedit/journal.c=2
     vedit/plan.c=2)

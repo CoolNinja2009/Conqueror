@@ -35,6 +35,7 @@
  * the last commit, which marks_frame reads with git, or else the text at the open. Bare draws the marks at the line
  * numbers, in the minimap and in the overview strip, in the workspace and in the preview pane. */
 #include "ui_coder.h"
+#include "ui_term.h"
 #include "ui_commands.h"
 #include "db.h"
 #include "facts.h"
@@ -176,7 +177,7 @@ static struct {
 
 /* The sheets. */
 enum { SHEET_NONE, SHEET_DOC, SHEET_WINDOW, SHEET_CHANGED, SHEET_GONE, SHEET_ENCODING };
-enum { THEN_NONE, THEN_CLOSE, THEN_WINDOW, THEN_ALL };
+enum { THEN_NONE, THEN_CLOSE, THEN_WINDOW, THEN_ALL, THEN_RUN };
 static struct {
     int kind;
     uint32_t doc;                   /* SHEET_DOC and SHEET_CHANGED */
@@ -987,6 +988,7 @@ void coder_saveas_then(uint32_t uid, int then) {
     EdDoc *d = by_uid(uid);
     if (then == THEN_CLOSE && d) close_doc(d);
     else if (then == THEN_WINDOW || then == THEN_ALL) save_all(then);
+    else if (then == THEN_RUN && d) coder_run_file(uid);
 }
 
 static void ask_close(EdDoc *d) {
@@ -1779,6 +1781,8 @@ void ui_coder_init(void) {
     coder_recover_init();
     coder_fold_init();
     coder_format_init();
+    coder_blame_init();
+    coder_md_init();
     coder_complete_init();
 }
 
@@ -1790,6 +1794,8 @@ void ui_coder_quit(void) {
     coder_lsp_quit();
     coder_fold_quit();
     coder_format_quit();
+    coder_blame_quit();
+    coder_md_quit();
     edsyntax_scan_free(Y.scan);
     Y.scan = NULL;
     free(Y.all);
@@ -1865,7 +1871,7 @@ static void watch_frame(void) {
 /* The changed lines of the document on the screen: asks git for the file in the last commit, again after each new
  * commit, and runs the comparison. A file without a commit keeps the text at the open as its base. */
 static void marks_frame(EdDoc *d) {
-    if (!d || !d->marks || !W.changes) return;
+    if (!d || !d->marks || (!W.changes && !coder_blame_on())) return;
     ui_git_tick();                  /* the editor hides the file list, which does this for a folder */
     if (d->commit_ticket) {
         GitOutput out = { 0 };
@@ -1892,6 +1898,21 @@ static void marks_frame(EdDoc *d) {
                 const wchar_t *args[] = { L"cat-file", L"blob", wspec };
                 if (k > 0 && k < (int)sizeof spec) d->commit_ticket = git_query(root, args, 3, ED_TEXT_MAX);
                 if (!d->commit_ticket) edmarks_commit(d->marks, NULL, 0, 0);
+            }
+        }
+    }
+    if (coder_blame_on() && W.shown && edmarks_from_commit(d->marks) && d->commit[0]) {
+        wchar_t folder[ADDR_MAX], root[ADDR_MAX];
+        char rel[ADDR_MAX], leaf8[NAME_MAX_U8];
+        const GitStatus *s = path_parent(d->path, folder, ADDR_MAX) ? git_folder(folder, rel, sizeof rel) : NULL;
+        if (s && git_root_of(folder, root, ADDR_MAX)) {
+            size_t k = strlen(rel);
+            u8_from_w(leaf8, sizeof leaf8, path_leaf(d->path), -1);
+            int nm;
+            const EdMark *m = edmarks_get(d->marks, &nm);
+            if (k + strlen(leaf8) + 2 < sizeof rel) {
+                snprintf(rel + k, sizeof rel - k, "%s%s", k ? "/" : "", leaf8);
+                coder_blame_frame(d->uid, m, nm, edmarks_settled(d->marks), root, d->commit, rel);
             }
         }
     }
@@ -1931,6 +1952,7 @@ void ui_coder_frame(void) {
     coder_lsp_frame();
     coder_lists_frame();
     coder_format_frame();
+    coder_run_frame();
     ui_coder_find_frame();
     watch_frame();
     if (P.doc && P.owned && take(P.doc)) {
@@ -2012,6 +2034,8 @@ bool ui_coder_keys(void) {
     else if (c && s && !a && bare_key_pressed(BARE_KEY_LEFT_BRACKET)) id = UC_CODER_FOLD;
     else if (c && s && !a && bare_key_pressed(BARE_KEY_RIGHT_BRACKET)) id = UC_CODER_UNFOLD;
     else if (c && !s && !a && bare_key_pressed(BARE_KEY_BACKSLASH)) id = UC_CODER_SPLIT;
+    else if (!c && !s && !a && bare_key_pressed(BARE_KEY_F5)) id = UC_CODER_RUN;
+    else if (c && s && !a && bare_key_pressed(BARE_KEY_V)) id = UC_CODER_PREVIEW;
     else if (c && !s && !a && bare_key_pressed(BARE_KEY_F2)) id = UC_CODER_BOOKMARK;
     else if (a && !c && bare_key_pressed(BARE_KEY_F2)) id = s ? UC_CODER_BOOKMARK_BACK : UC_CODER_BOOKMARK_NEXT;
     else if (!c && !a && !s && bare_key_pressed(BARE_KEY_F2)) id = UC_CODER_RENAME;
@@ -2467,6 +2491,26 @@ bool ui_coder_run(int id, const char *const *argv, int argc) {
         case UC_CODER_TRUST: coder_trust_open(d->uid); return true;
         default: return coder_lsp_format(d->uid, 0, NULL);
         }
+    case UC_CODER_BLAME:
+        coder_blame_toggle();
+        app_toast(coder_blame_on() ? "The line of the caret shows who changed it last." : "The line of the caret doesn't show who changed it.");
+        return true;
+    case UC_CODER_PREVIEW:
+        d = need_text();
+        if (!d) return false;
+        if (d != visible() || !W.shown) bring(d);
+        ui_coder_show(true);
+        return coder_md_toggle(d->uid);
+    case UC_CODER_RUN: {
+        d = need_text();
+        if (!d) return false;
+        if (d->load_flags & ED_LOAD_COPY) return coder_run_file(d->uid);
+        bring(d);
+        ui_coder_show(true);            /* the terminal is there */
+        uint32_t uid = d->uid;
+        if ((modified(d) || untitled(d)) && save_doc(d, false, THEN_RUN) != SAVE_DONE) return true;     /* it goes on after the save */
+        return coder_run_file(uid);
+    }
     case UC_CODER_SPLIT: return split_toggle();
     case UC_CODER_STICKY: coder_sticky_toggle(); return true;
     case UC_CODER_BOOKMARKS: ui_coder_show(true); coder_pins_show(); return true;
@@ -2699,7 +2743,7 @@ static void draw_editor(EdDoc *d, bool preview) {
     int nmarks = 0, nnotes = 0, nfolds = 0, npins = 0;
     const BareFold *folds = preview ? NULL : coder_folds(d->uid, &nfolds);
     const int *pins = preview ? NULL : coder_pins(d->uid, &npins);
-    const BareLineNote *notes = coder_lsp_lines(d->uid, &nnotes);
+    const BareLineNote *notes = preview ? coder_lsp_lines(d->uid, &nnotes) : coder_notes(d->uid, &nnotes);
     const BareLineMark *marks = line_marks(d, &nmarks);
     BareTheme saved = *bare_theme(), th = saved;   /* the editor reads the theme for its gutter and its marks */
     BareColor back = surface();
@@ -3376,6 +3420,9 @@ static void status(EdDoc *d) {
              .align = BARE_CENTER, .a11y = { .role = BARE_ROLE_STATUS_BAR, .label = "Editor status" }) {
         bare_text(text, .font = app.font, .size = 12, .color = L.muted, .nowrap = true, .ellipsis = !buttons,
                   .shadow = L.text_shadow);
+        const char *blame = buttons ? coder_blame_text(d->uid) : "";
+        if (blame[0])                   /* the text area draws it; this is for screen readers */
+            bare_box(.id = BARE_ID("coder_blame"), .width = 1, .height = 12, .a11y = { .role = BARE_ROLE_TEXT, .label = blame });
         if (buttons) {
             char label[96];
             snprintf(label, sizeof label, "Encoding: %s", enc);
@@ -3466,7 +3513,12 @@ static void workspace_body(void) {
         if (ui_coder_find_shown()) ui_coder_find_panel();   /* the folder search panel (ui_coder_find.c) */
         bare_column(.width = BARE_GROW, .height = BARE_GROW) {
             EdDoc *o = split_other();
-            if (d && o) {
+            if (has_text(d) && !d->hex_on && coder_md_on(d->uid)) {      /* the preview takes the place of a second document */
+                bare_row(.width = BARE_GROW, .height = BARE_GROW, .gap = 8) {
+                    bare_column(.id = BARE_ID("coder_main"), .width = BARE_GROW, .height = BARE_GROW) { body(d, false); }
+                    coder_md_draw(d->uid);
+                }
+            } else if (d && o) {
                 bare_row(.width = BARE_GROW, .height = BARE_GROW, .gap = 8) {
                     bool left = W.other_left;
                     if (left) split_part(o);
@@ -3478,6 +3530,7 @@ static void workspace_body(void) {
             coder_panel_draw();   /* the list of problems or places (ui_coder_lists.c) */
         }
     }
+    ui_term_pane();   /* the terminal, when it is open: the folder does not show it now */
     status(d);
     /* Escape in the text gives the focus away (Bare); in the workspace the editor keeps it */
     bool focused = d && d->doc && bare_editor_focused(d->doc);
@@ -3737,7 +3790,6 @@ static void save_sheet(void) {
             format_update(d);
         }
         if (save_doc(d, kind != SHEET_ENCODING, then) != SAVE_DONE) return;
-        if (then == THEN_CLOSE) close_doc(d);
-        else if (then == THEN_WINDOW || then == THEN_ALL) save_all(then);
+        coder_saveas_then(d->uid, then);
     }
 }

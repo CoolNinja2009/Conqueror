@@ -6,6 +6,7 @@
 #include "app.h"
 #include "ed/edfile.h"
 #include "ed/edlsp.h"
+#include "ed/edmarks.h"
 #include "ed/edrecover.h"
 #include "ed/edsyntax.h"
 #include "ed/edwords.h"
@@ -178,6 +179,24 @@ bool coder_format_first(uint32_t uid, bool force, int then);    /* true: the sav
 bool coder_format_toggle(int what);             /* 0: format, 1: spaces, 2: new line. Returns the new value */
 void coder_save_after_format(uint32_t uid, bool force, int then);   /* in ui_coder.c */
 void coder_set_indent(uint32_t uid, EdIndent in);
+
+/* ---- git blame of the line, and Run file (ui_coder_blame.c) ---- */
+void coder_blame_init(void);
+void coder_blame_quit(void);
+bool coder_blame_on(void);
+void coder_blame_toggle(void);
+void coder_blame_frame(uint32_t uid, const EdMark *m, int n, bool settled, const wchar_t *root, const char *oid, const char *rel);
+const char *coder_blame_text(uint32_t uid);     /* "" none */
+const BareLineNote *coder_notes(uint32_t uid, int *n);          /* with those of the language server */
+bool coder_run_file(uint32_t uid);              /* the file on the disk, in the terminal pane */
+void coder_run_frame(void);
+
+/* ---- the preview of Markdown (ui_coder_md.c) ---- */
+void coder_md_init(void);
+void coder_md_quit(void);
+bool coder_md_on(uint32_t uid);
+bool coder_md_toggle(uint32_t uid);
+void coder_md_draw(uint32_t uid);
 
 /* ---- places (ui_coder.c) ---- */
 void coder_mark_place(void);                    /* Back returns to the place of the caret now */

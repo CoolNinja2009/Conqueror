@@ -164,7 +164,19 @@ TEST(edits_keep_the_hashes) {
     edmarks_free(m);
 }
 
+TEST(base_lines) {
+    EdMark m[] = { { 2, 2, ED_MARK_ADDED, 0 }, { 6, 1, ED_MARK_CHANGED, 3 }, { 9, 0, ED_MARK_DELETED, 1 } };
+    CHECK(edmarks_base_line(m, 3, 1) == 1);
+    CHECK(edmarks_base_line(m, 3, 2) == -1);
+    CHECK(edmarks_base_line(m, 3, 4) == 2);
+    CHECK(edmarks_base_line(m, 3, 6) == -1);
+    CHECK(edmarks_base_line(m, 3, 7) == 7);
+    CHECK(edmarks_base_line(m, 3, 9) == 10);
+    CHECK(edmarks_base_line(NULL, 0, 5) == 5);
+}
+
 int main(void) {
+    RUN(base_lines);
     RUN(kinds);
     RUN(shift_moves_the_marks);
     RUN(next_goes_around);

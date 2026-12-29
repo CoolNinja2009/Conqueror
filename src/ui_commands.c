@@ -420,6 +420,12 @@ static const CmdDef table[] = {
       { { 0 } }, 0 },
     { UC_CODER_NEWLINE_SAVE, "coder", "newline-on-save", "End with a new line on save", "Turns the new line at the end of the text at each save on or off.", "", IC_DOC, 0,
       { { 0 } }, 0 },
+    { UC_CODER_BLAME, "coder", "blame", "Last change of the line", "Shows who changed the line of the caret last, or not (Git).", "", IC_INFO, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_PREVIEW, "coder", "preview", "Markdown preview", "Shows or hides the preview of a Markdown document next to its text.", "Ctrl+Shift+V", IC_VIEW, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_RUN, "coder", "run", "Run file", "Saves the document and runs it in the terminal.", "F5", IC_CMD, 0,
+      { { 0 } }, 0 },
     { UC_CODER_CLOSE, "coder", "close", "Close document", "Closes the document. Asks first if the document has changes.",
       "Ctrl+W", IC_CLOSE, 0, { { 0 } }, 0 },
     { UC_CODER_NEXT, "coder", "next", "Next document", "Shows the next document.", "Ctrl+PgDn", IC_FORWARD, 0, { { 0 } }, 0 },
@@ -2593,6 +2599,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_CODER_SPLIT: case UC_CODER_STICKY: case UC_CODER_FOLD: case UC_CODER_UNFOLD: case UC_CODER_FOLD_ALL: case UC_CODER_UNFOLD_ALL:
     case UC_CODER_BOOKMARK: case UC_CODER_BOOKMARK_NEXT: case UC_CODER_BOOKMARK_BACK: case UC_CODER_BOOKMARKS:
     case UC_CODER_FORMAT_SAVE: case UC_CODER_TRIM_SAVE: case UC_CODER_NEWLINE_SAVE:
+    case UC_CODER_BLAME: case UC_CODER_PREVIEW: case UC_CODER_RUN:
         ok = ui_coder_run(id, argv, argc);
         break;
     case UC_CODER_FOLDER:   /* the folder search panel (ui_coder_find.c): the named folder, else the tab's */

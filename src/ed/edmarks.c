@@ -22,7 +22,7 @@ int edmarks_find(const uint64_t *base, int bn, const uint64_t *now, int n, EdMar
     for (int i = 0; i < k; i++) {
         if (ops[i].kind != ED_DIFF_CHANGE) continue;
         m[c++] = (EdMark){ ops[i].b, ops[i].bn,
-                           !ops[i].bn ? ED_MARK_DELETED : !ops[i].an ? ED_MARK_ADDED : ED_MARK_CHANGED };
+                           !ops[i].bn ? ED_MARK_DELETED : !ops[i].an ? ED_MARK_ADDED : ED_MARK_CHANGED, ops[i].an };
     }
     free(ops);
     if (!c) { free(m); m = NULL; }
@@ -44,9 +44,18 @@ int edmarks_shift(EdMark *m, int n, int first, int old_last, int new_last) {
         int a = moved(m[i].line, first, old_last, new_last);
         int b = moved(m[i].line + m[i].count, first, old_last, new_last);
         if (b <= a && m[i].kind != ED_MARK_DELETED) continue;   /* the edit removed all its lines */
-        m[k++] = (EdMark){ a, m[i].kind == ED_MARK_DELETED ? 0 : b - a, m[i].kind };
+        m[k++] = (EdMark){ a, m[i].kind == ED_MARK_DELETED ? 0 : b - a, m[i].kind, m[i].base };
     }
     return k;
+}
+
+int edmarks_base_line(const EdMark *m, int n, int line) {
+    int by = 0;
+    for (int i = 0; i < n && m[i].line <= line; i++) {
+        if (line < m[i].line + m[i].count) return -1;
+        by += m[i].count - m[i].base;
+    }
+    return line - by;
 }
 
 int edmarks_next(const EdMark *m, int n, int line, int dir) {
@@ -314,3 +323,5 @@ const EdMark *edmarks_get(const EdMarks *m, int *n) {
     *n = m ? m->count : 0;
     return m ? m->marks : NULL;
 }
+
+bool edmarks_settled(const EdMarks *m) { return m && !m->lost && !m->touched && m->shown == m->version; }

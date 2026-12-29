@@ -26,6 +26,8 @@ bool edlsp_root(const EdLspServer *s, const PlatChar *file, PlatChar *out, int c
 /* Finds the program in the folders of PATH and in the usual folders of such programs, never in root. It makes
  * the program to start, its command line and the folder where it starts. False: it is not on this PC. */
 typedef struct EdLspCommand { PlatChar exe[1024], line[2300], dir[1024]; } EdLspCommand;
+/* A program in PATH or in a usual folder for tools, but never one below root. The disk is read: use a worker. */
+bool edlsp_program(const char *name, const PlatChar *root, PlatChar *out, int cap);
 bool edlsp_find(const EdLspServer *s, const PlatChar *root, EdLspCommand *out);
 /* The same for a program that the caller names. */
 bool edlsp_command(const PlatChar *program, const char *args, const PlatChar *root, EdLspCommand *out);

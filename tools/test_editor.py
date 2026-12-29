@@ -364,6 +364,47 @@ def format_on_save(c):
     c.same('a.c', 'xint c   = 3;\nint a = 1;\nint b =2;')
 
 
+@case
+def blame(c):
+    """The line of the caret shows its last commit. A changed line says that it has none."""
+    def git(*a):
+        subprocess.run(['git', '-c', 'user.name=Ada Test', '-c', 'user.email=ada@example.invalid', '-c', 'core.autocrlf=false', *a], cwd=c.dir, check=True, capture_output=True)
+    git('init', '-q')
+    c.write('a.c', 'int a;\nint b;\n')
+    git('add', '.')
+    git('commit', '-q', '-m', 'Add the first lines')
+    c.write('a.c', 'int a;\nint b;\nint c;\n')
+    git('commit', '-q', '-a', '-m', 'Add a third line')
+    c.run(OPEN.format('a.c') + 'key down\nkey down\nexpect #coder_blame contains "Add a third line"\nshot "third.png"\nkey shortcut+home\nkey enter\nkey up\nexpect #coder_blame contains "Not committed yet"\nshot "new.png"\nkey down\nexpect #coder_blame contains "Add the first lines"\nshot "first.png"\nkey shortcut+s\nexpect tab "a.c"\n')
+
+
+@case
+def markdown_preview(c):
+    c.write('a.md', '# Title\n\nA **bold** and *italic* text with `code`, ~~old~~ and a [link](b.md).\n\n- one\n- two\n  1. three\n- [x] done\n- [ ] open\n\n> A quote\n> of two lines\n\n```c\nint main(void) {\n    return 0;\n}\n```\n\n'
+            '| Name | Size |\n|---|---|\n| a | 1 |\n| b | **2** |\n\n---\n\n## End\n\n![A picture](x.png)\n')
+    c.write('b.md', 'The other one.\n')
+    c.run(OPEN.format('a.md') + 'key shortcut+shift+v\nexpect pane "Preview of \\"a.md\\""\nwait 1\nshot "preview.png"\nclick #md_b[1]\nexpect tab "b.md"\nexpect pane "Preview of \\"b.md\\""\n'
+          'type "# New"\nkey enter\nkey enter\nwait 1\nshot "typed.png"\nkey shortcut+shift+v\nexpect pane "Preview of \\"b.md\\"" gone\nkey shortcut+s\nexpect tab "b.md"\n')
+
+
+@case
+def run_file(c):
+    """The program runs in the folder of the file, after a save. The file has a name with a quote and a space."""
+    name = "it's a.py"
+    c.write('sub [1]/' + name, 'import os\nprint("it-ran")\n')
+    script = LINE + 'type ":coder \\"sub [1]/it\'s a.py\\""\nkey enter\nexpect tab "it\'s a.py"\nkey shortcut+end\ntype "open(\'out.txt\', \'w\').write(os.path.basename(os.getcwd()))"\nkey f5\nexpect pane "Terminal"\nexpect tab "it\'s a.py"\nexpect text "it-ran"\nshot "run.png"\n'
+    c.run(script)
+    c.same('sub [1]/out.txt', 'sub [1]')
+    if os.name == 'nt':                 # the other shell of Windows
+        os.remove(c.path('sub [1]/out.txt'))
+        c.write('sub [1]/' + name, 'import os\nprint("it-ran")\n')
+        c.env['CONQUEROR_TERM_SHELL'] = 'cmd.exe'
+        c.state = c.state + '2'
+        os.makedirs(c.state)
+        c.run(script)
+        c.same('sub [1]/out.txt', 'sub [1]')
+
+
 def main():
     args = sys.argv[1:]
     shots, keep = None, '--keep' in args
