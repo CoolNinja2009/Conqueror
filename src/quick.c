@@ -2,6 +2,7 @@
 #include "plat/plat_text.h"
 #include "quick.h"
 #include "arcview.h"
+#include "pics.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -28,7 +29,7 @@ static bool ext_in(const wchar_t *ext, const wchar_t *const *list) {
 static const wchar_t *const image_exts[] = { L"jpg", L"jpeg", L"jpe", L"jfif", L"png", L"gif", L"webp", L"bmp", L"dib",
                                              L"heic", L"heif", L"avif", L"tif", L"tiff", L"ico", L"jxr", L"wdp", NULL };
 static const wchar_t *const video_exts[] = { L"mp4", L"m4v", L"mkv", L"mov", L"webm", L"avi", L"wmv", L"mpg", L"mpeg",
-                                             L"ts", L"m2ts", L"3gp", L"flv", NULL };
+                                             L"ts", L"m2ts", L"mts", L"3gp", L"flv", L"ogv", L"vob", L"divx", L"asf", L"rm", L"rmvb", NULL };
 static const wchar_t *const audio_exts[] = { L"mp3", L"wav", L"flac", L"m4a", L"aac", L"ogg", L"oga", L"opus", L"wma",
                                              L"aif", L"aiff", NULL };
 static const wchar_t *const font_exts[] = { L"ttf", L"otf", NULL };
@@ -43,11 +44,15 @@ QkKind quick_kind(const wchar_t *name, bool is_dir) {
     if (!name) return QK_OTHER;
     const wchar_t *x = ext_of(name);
     if (_wcsicmp(x, L"pdf") == 0) return QK_PDF;
-    if (ext_in(x, image_exts)) return QK_IMAGE;
+    char ext[16];
+    pics_ext(name, ext, sizeof ext);
+    PicClass pic = pics_class(ext);
+    if (ext_in(x, image_exts) || pic == PIC_PLAIN || pic == PIC_RAW || pics_is_book(ext)) return QK_IMAGE;
     if (ext_in(x, video_exts)) return QK_VIDEO;   /* before the text list: .ts is a video here, not TypeScript */
     if (ext_in(x, audio_exts)) return QK_AUDIO;
     if (ext_in(x, font_exts)) return QK_FONT;
     if (arcview_is_archive_name(name)) return QK_ARCHIVE;
+    if (pic == PIC_MADE) return QK_IMAGE;   /* not only pictures: also the cover of a book, a 3D model, ... */
     if (ext_in(x, text_exts)) return QK_TEXT;
     return QK_OTHER;
 }
