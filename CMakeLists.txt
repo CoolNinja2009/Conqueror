@@ -552,6 +552,8 @@ endif()
 include(cmake/vis.cmake)
 # Cover art from the internet for the player and the file list.
 include(cmake/covers.cmake)
+# Playlists and the other rules of the player.
+include(cmake/play.cmake)
 include(cmake/themes.cmake)
 target_include_directories(Conqueror PRIVATE ${CMAKE_BINARY_DIR}/generated)
 
