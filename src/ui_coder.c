@@ -436,6 +436,7 @@ static void adopt(EdDoc *d, EdLoad *r) {
     bare_doc_watch(d->doc, on_change, d);
     d->marks = edmarks_new(&d->text);
     d->indent = ed_detect_indent(&d->text);
+    coder_config_read(d->uid);          /* an .editorconfig file has the last word (ui_coder_format.c) */
     if (d->indent.width < 1) d->indent.width = 4;
 }
 
@@ -787,6 +788,8 @@ static void save_failed(const EdDoc *d, const char *reason) {
     app_toast("\"%s\" wasn't saved because %s. The file on disk didn't change.", d->name, reason);
 }
 
+static bool formatted_now;             /* the save after the format of a language server */
+
 /* Saves one document. force: "Overwrite" after "changed on disk", or "Save again" after "no longer on the disk"
  * (this writes also a document without changes). then: what continues after Overwrite. */
 static int save_doc(EdDoc *d, bool force, int then) {
@@ -796,6 +799,10 @@ static int save_doc(EdDoc *d, bool force, int then) {
     char said[NAME_MAX_U8 + 16];
     snprintf(said, sizeof said, "Saved \"%s\".", d->name);
     if (!modified(d) && !force) { bare_announce(said, false); return SAVE_DONE; }
+    if (bare_doc_modified(d->doc)) {    /* ui_coder_format.c; a text without changes stays as it is */
+        if (!formatted_now && coder_format_first(d->uid, force, then)) return SAVE_ASKED;
+        coder_tidy(d->uid);
+    }
     wchar_t api[ADDR_MAX];
     path_for_api(api, ADDR_MAX, d->path);
     EdSaveArgs sa = { .text = &d->text, .map = &d->map, .force = force };
@@ -810,6 +817,8 @@ static int save_doc(EdDoc *d, bool force, int then) {
         check_stop(d);   /* a check load of before the save is out of date; the bars are answered */
         coder_lsp_saved(d->uid);
         coder_fold_saved(d->uid);
+        if (!wcscmp(path_leaf(d->path), L".editorconfig"))
+            for (int i = 0; i < W.count; i++) coder_config_read(W.docs[i]->uid);
         bare_announce(said, false);
         return SAVE_DONE;
     case ED_SAVE_CHANGED:
@@ -862,6 +871,20 @@ void ui_coder_reload(const wchar_t *path) {
     if (P.doc && P.owned && !modified(P.doc) && !plat_path_cmp(P.doc->path, path)) reload(P.doc);
 }
 
+void coder_save_after_format(uint32_t uid, bool force, int then) {
+    EdDoc *d = by_uid(uid);
+    if (!d) return;
+    formatted_now = true;
+    int r = save_doc(d, force, then);
+    formatted_now = false;
+    if (r == SAVE_DONE) coder_saveas_then(uid, then);
+}
+
+void coder_set_indent(uint32_t uid, EdIndent in) {
+    EdDoc *d = by_uid(uid);
+    if (d) d->indent = in;
+}
+
 /* Saves each document with changes. A document that needs an answer stops it; the answer continues here (then:
  * THEN_ALL, or THEN_WINDOW of the close-window sheet, which closes the window after the last one). */
 static void save_all(int then) {
@@ -893,6 +916,7 @@ int coder_save_to(uint32_t uid, const wchar_t *path) {
         app_toast("\"%s\" has unsaved changes in the editor. Save or close it first.", name);
         return SAVE_FAILED;
     }
+    if (bare_doc_modified(d->doc)) coder_tidy(uid);
     wchar_t api[ADDR_MAX];
     path_for_api(api, ADDR_MAX, path);
     EdFileInfo info = d->info;
@@ -953,6 +977,7 @@ int coder_save_to(uint32_t uid, const wchar_t *path) {
     char said[NAME_MAX_U8 + 16];
     snprintf(said, sizeof said, "Saved \"%s\".", d->name);
     bare_announce(said, false);
+    coder_config_read(uid);
     if (W.shown) W.focus_next = true;
     return SAVE_DONE;
 }
@@ -1753,6 +1778,7 @@ void ui_coder_init(void) {
     W.changes = db_get_bool("coder.changes", true);
     coder_recover_init();
     coder_fold_init();
+    coder_format_init();
     coder_complete_init();
 }
 
@@ -1763,6 +1789,7 @@ void ui_coder_quit(void) {
     coder_lists_quit();
     coder_lsp_quit();
     coder_fold_quit();
+    coder_format_quit();
     edsyntax_scan_free(Y.scan);
     Y.scan = NULL;
     free(Y.all);
@@ -1903,6 +1930,7 @@ void ui_coder_frame(void) {
     coder_recover_frame();
     coder_lsp_frame();
     coder_lists_frame();
+    coder_format_frame();
     ui_coder_find_frame();
     watch_frame();
     if (P.doc && P.owned && take(P.doc)) {
@@ -2456,6 +2484,15 @@ bool ui_coder_run(int id, const char *const *argv, int argc) {
     case UC_CODER_COMPLETE_AUTO:
         coder_complete_set(!coder_complete_on());
         app_toast(coder_complete_on() ? "Completions show while you type." : "Completions show only with Ctrl+Space.");
+        return true;
+    case UC_CODER_FORMAT_SAVE:
+        app_toast(coder_format_toggle(0) ? "Each save formats the document with its language server." : "A save doesn't format the document.");
+        return true;
+    case UC_CODER_TRIM_SAVE:
+        app_toast(coder_format_toggle(1) ? "Each save removes the spaces at line ends." : "A save keeps the spaces at line ends.");
+        return true;
+    case UC_CODER_NEWLINE_SAVE:
+        app_toast(coder_format_toggle(2) ? "Each save ends the text with a new line." : "A save keeps the end of the text as it is.");
         return true;
     case UC_CODER_SAVE_ALL:
         if (!ui_coder_unsaved()) { bare_announce("All documents are saved.", false); return true; }

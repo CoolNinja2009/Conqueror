@@ -335,6 +335,35 @@ def side_by_side(c):
     c.same('b.c', '// b\nint b;\n')
 
 
+@case
+def editorconfig_and_line_ends(c):
+    """The files decide about the indent and the clean-up. A text without changes and a string stay as they are."""
+    c.write('.editorconfig', 'root = true\n[*.c]\nindent_style = tab\ntab_width = 3\ntrim_trailing_whitespace = true\ninsert_final_newline = true\n')
+    c.write('a.c', 'int a;  \r\n\t\r\nchar *s = "x  \\\r\ny";\r\nint b; ')
+    c.write('b.txt', 'one  \ntwo')
+    c.run(OPEN.format('a.c') + 'expect text "Tabs: 3"\nkey shortcut+s\n' + LINE + 'type ":coder b.txt"\nkey enter\nexpect tab "b.txt"\ntype "x"\nkey shortcut+s\nexpect tab "b.txt"\n')
+    c.same('a.c', 'int a;  \r\n\t\r\nchar *s = "x  \\\r\ny";\r\nint b; ')
+    c.same('b.txt', 'xone  \ntwo')
+    c.run('key shortcut+l\ntype ":coder trim-on-save"\nkey enter\nkey shortcut+l\ntype ":coder newline-on-save"\nkey enter\nkey shortcut+l\ntype ":coder b.txt"\nkey enter\nexpect tab "b.txt"\ntype "y"\nkey shortcut+s\n'
+          'expect tab "b.txt"\nwait 6\nclick #tab[1]\nkey shortcut+l\ntype ":coder a.c"\nkey enter\nexpect tab "a.c"\nexpect text "Tabs: 3"\ntype "/**/"\nkey shortcut+s\nexpect tab "a.c"\n')
+    c.same('a.c', '/**/int a;\r\n\r\nchar *s = "x  \\\r\ny";\r\nint b;\r\n')
+    c.same('b.txt', 'yxone\ntwo\n')
+
+
+@case
+def format_on_save(c):
+    stub(c)
+    c.write('a.c', 'int a   = 1;\n')
+    c.run('key shortcut+l\ntype ":coder format-on-save"\nkey enter\nwait 6\n' + OPEN.format('a.c') + TRUST + 'expect button "clangd: No problems"\nkey shortcut+end\ntype "int b=2;"\nkey shortcut+s\n'
+          'expect tab "a.c"\n')
+    c.same('a.c', 'int a = 1;\nint b =2;')
+    stub(c, 'hang')         # no answer: the save goes on without the format
+    c.run(AGAIN.format('a.c') + 'expect button "clangd: No problems"\ntype "int c   = 3;"\nkey enter\nkey shortcut+s\nwait 3\nexpect tab "a.c"\n')
+    c.same('a.c', 'int c   = 3;\nint a = 1;\nint b =2;')
+    c.run(AGAIN.format('a.c') + 'expect button "clangd: No problems"\ntype "x"\nkey shortcut+w\nclick #coder_b1\nwait 3\nexpect tab "a.c, has changes" gone\n')
+    c.same('a.c', 'xint c   = 3;\nint a = 1;\nint b =2;')
+
+
 def main():
     args = sys.argv[1:]
     shots, keep = None, '--keep' in args

@@ -414,6 +414,12 @@ static const CmdDef table[] = {
       { { 0 } }, 0 },
     { UC_CODER_BOOKMARKS, "coder", "bookmarks", "Bookmarks", "Lists the bookmarks of all files.", "", IC_PIN, 0,
       { { 0 } }, 0 },
+    { UC_CODER_FORMAT_SAVE, "coder", "format-on-save", "Format on save", "Turns the format of a document at each save on or off.", "", IC_DOC, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_TRIM_SAVE, "coder", "trim-on-save", "Remove spaces at line ends on save", "Turns the removal of spaces at line ends at each save on or off.", "", IC_DOC, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_NEWLINE_SAVE, "coder", "newline-on-save", "End with a new line on save", "Turns the new line at the end of the text at each save on or off.", "", IC_DOC, 0,
+      { { 0 } }, 0 },
     { UC_CODER_CLOSE, "coder", "close", "Close document", "Closes the document. Asks first if the document has changes.",
       "Ctrl+W", IC_CLOSE, 0, { { 0 } }, 0 },
     { UC_CODER_NEXT, "coder", "next", "Next document", "Shows the next document.", "Ctrl+PgDn", IC_FORWARD, 0, { { 0 } }, 0 },
@@ -2586,6 +2592,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_CODER_FORMAT: case UC_CODER_BACK:
     case UC_CODER_SPLIT: case UC_CODER_STICKY: case UC_CODER_FOLD: case UC_CODER_UNFOLD: case UC_CODER_FOLD_ALL: case UC_CODER_UNFOLD_ALL:
     case UC_CODER_BOOKMARK: case UC_CODER_BOOKMARK_NEXT: case UC_CODER_BOOKMARK_BACK: case UC_CODER_BOOKMARKS:
+    case UC_CODER_FORMAT_SAVE: case UC_CODER_TRIM_SAVE: case UC_CODER_NEWLINE_SAVE:
         ok = ui_coder_run(id, argv, argc);
         break;
     case UC_CODER_FOLDER:   /* the folder search panel (ui_coder_find.c): the named folder, else the tab's */

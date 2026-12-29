@@ -168,6 +168,17 @@ void coder_pin_toggle(uint32_t uid);
 bool coder_pin_go(uint32_t uid, int dir);
 void coder_pins_show(void);
 
+/* ---- before a save, and .editorconfig (ui_coder_format.c) ---- */
+void coder_format_init(void);
+void coder_format_frame(void);
+void coder_format_quit(void);
+void coder_config_read(uint32_t uid);           /* the .editorconfig files of the document, on a worker */
+void coder_tidy(uint32_t uid);                  /* spaces at line ends and the last new line, as the settings say */
+bool coder_format_first(uint32_t uid, bool force, int then);    /* true: the save goes on after the format */
+bool coder_format_toggle(int what);             /* 0: format, 1: spaces, 2: new line. Returns the new value */
+void coder_save_after_format(uint32_t uid, bool force, int then);   /* in ui_coder.c */
+void coder_set_indent(uint32_t uid, EdIndent in);
+
 /* ---- places (ui_coder.c) ---- */
 void coder_mark_place(void);                    /* Back returns to the place of the caret now */
 bool coder_back(void);
