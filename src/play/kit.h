@@ -39,6 +39,8 @@ bool kit_button(BareId id, const char *label, bool main, bool disabled);
 bool kit_chip(BareId id, const char *label, bool on, BareRole role);
 /* A switch with its name at the left. True when the user changed it. */
 bool kit_switch(BareId id, const char *label, const char *help, bool on);
+/* A slider with its name at the left and its value at the right. The value is a button that sets it back to def when it is different. */
+bool kit_slider(BareId id, const char *label, const char *value, float *v, float lo, float hi, float step, float def);
 bool kit_menu_row(BareId id, const char *label, const char *detail, bool checked);
 void kit_heading(const char *text);
 void kit_separator(void);

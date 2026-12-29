@@ -7,8 +7,10 @@ add_library(conq_play STATIC
     src/libname.c
     src/tagfind.c
     src/tagwrite.c
+    src/play/lyrics.c
     src/play/plist.c
     src/play/shuffle.c
+    src/play/soundrule.c
 )
 target_include_directories(conq_play PUBLIC src src/play)
 target_compile_options(conq_play PRIVATE ${SPLORER_WARNINGS})
@@ -23,8 +25,12 @@ target_sources(ConquerorPlayer PRIVATE
     src/play/artjob.c
     src/play/details.c
     src/play/kit.c
+    src/play/loud.c
+    src/play/lyricjob.c
+    src/play/pages.c
     src/play/panel.c
     src/play/queue.c
+    src/play/sound.c
     src/play/store.c
     src/play/tagjob.c
     src/play/tagread.c
@@ -32,7 +38,7 @@ target_sources(ConquerorPlayer PRIVATE
 target_link_libraries(ConquerorPlayer PRIVATE conq_play)
 target_sources(Conqueror PRIVATE src/covergen_ui.c)
 
-foreach(name plist shuffle tagfind tagwrite covergen)
+foreach(name plist shuffle tagfind tagwrite covergen lyrics soundrule)
     set(source tests/test_${name}.c)
     if(NOT WIN32)
         conqueror_test_source(test_${name} source)

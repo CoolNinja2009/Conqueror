@@ -10,8 +10,11 @@
 #include "kit.h"
 #include "opts.h"
 #include "panel.h"
+#include "pages.h"
 #include "picture.h"
 #include "queue.h"
+#include "sound.h"
+#include "store.h"
 #include "thumbs.h"
 #include "ui.h"
 #include "vis.h"
@@ -130,10 +133,13 @@ static void context_menu(void) {
     snprintf(sp, sizeof sp, "%gx", P.speed > 0 ? P.speed : 1.0);
     if (kit_menu_row(BARE_ID("cx_speed"), "Speed", sp, false)) U.menu = MENU_SPEED;
     if (kit_menu_row(BARE_ID("cx_list"), queue_music() ? "Queue" : "Playlist", "Ctrl+L", side_open() == SIDE_QUEUE)) { side_toggle(SIDE_QUEUE); U.menu = MENU_NONE; }
+    if (queue_music() && kit_menu_row(BARE_ID("cx_lyrics"), "Lyrics", "", side_open() == SIDE_LYRICS)) { side_toggle(SIDE_LYRICS); U.menu = MENU_NONE; }
+    if (!queue_music() && kit_menu_row(BARE_ID("cx_picture"), "Picture and playback", "", side_open() == SIDE_PICTURE)) { side_toggle(SIDE_PICTURE); U.menu = MENU_NONE; }
+    if (kit_menu_row(BARE_ID("cx_sound"), "Equalizer and sleep timer", "", side_open() == SIDE_SOUND)) { side_toggle(SIDE_SOUND); U.menu = MENU_NONE; }
     kit_separator();
     const char *ab = P.ab_a < 0 ? "Set loop start" : P.ab_b < 0 ? "Set loop end" : "Clear A-B loop";
     if (kit_menu_row(BARE_ID("cx_ab"), ab, "L", P.ab_a >= 0 && P.ab_b >= 0)) { mpv_cmd("ab-loop", NULL, NULL); U.menu = MENU_NONE; }
-    if (kit_menu_row(BARE_ID("cx_loop"), "Repeat this video", "", P.loop_file)) {
+    if (kit_menu_row(BARE_ID("cx_loop"), queue_music() ? "Repeat this song" : "Repeat this video", "", P.loop_file)) {
         mpv_cmd("cycle-values", "loop-file", P.loop_file ? "no" : "inf");
         U.menu = MENU_NONE;
     }
@@ -396,6 +402,7 @@ static void video_buttons(bool compact) {
             if (bare_this().clicked || kit_key_pressed(bare_this())) U.menu = U.menu == MENU_SPEED ? MENU_NONE : MENU_SPEED;
             bare_text(sp, .size = 12, .weight = BARE_SEMIBOLD, .color = BARE_WHITE, .nowrap = true);
         }
+        if (sound_sleep_kind() && kit_icon_button(BARE_ID("sleep_on"), "Sleep timer", IC_TIMER, 14, 36, true)) side_toggle(SIDE_SOUND);
         if (kit_icon_button(BARE_ID("list"), "Playlist", IC_LIST, 14, 36, side_open() == SIDE_QUEUE)) side_toggle(SIDE_QUEUE);
     }
     if (kit_icon_button(BARE_ID("audio"), "Audio track", IC_AUDIO, 14, 36, U.menu == MENU_AUDIO)) U.menu = U.menu == MENU_AUDIO ? MENU_NONE : MENU_AUDIO;
@@ -436,7 +443,7 @@ static void music_buttons(BareVec2 size, bool compact) {
             snprintf(sub, sizeof sub, "%s%s%s", it->artist, it->artist[0] && it->album[0] ? "  \xC2\xB7  " : "", it->album);
             art_box(it, 44, 44, 8);
             bare_column(.width = BARE_GROW, .gap = 1) {
-                bare_text(title, .size = 13.5f, .weight = BARE_SEMIBOLD, .color = BARE_WHITE, .nowrap = true, .ellipsis = true, .max_lines = 1);
+                bare_text(title, .id = BARE_ID("now_title"), .size = 13.5f, .weight = BARE_SEMIBOLD, .color = BARE_WHITE, .nowrap = true, .ellipsis = true, .max_lines = 1);
                 if (sub[0]) bare_text(sub, .size = 12, .color = DIM, .nowrap = true, .ellipsis = true, .max_lines = 1);
             }
         }
@@ -450,6 +457,8 @@ static void music_buttons(BareVec2 size, bool compact) {
     }
     bare_row(.width = BARE_GROW, .gap = 2, .align = BARE_CENTER, .justify = BARE_END) {
         if (!compact) time_text();
+        if (sound_sleep_kind() && kit_icon_button(BARE_ID("sleep_on"), "Sleep timer", IC_TIMER, 14, 36, true)) side_toggle(SIDE_SOUND);
+        if (!compact && kit_icon_button(BARE_ID("lyrics"), "Lyrics", IC_LYRICS, 14, 36, side_open() == SIDE_LYRICS)) side_toggle(SIDE_LYRICS);
         if (kit_icon_button(BARE_ID("list"), "Queue", IC_LIST, 14, 36, side_open() == SIDE_QUEUE)) side_toggle(SIDE_QUEUE);
         if (wide) volume_control();
         if (kit_icon_button(BARE_ID("settings"), "Options", IC_SETTINGS, 15, 36, opts_open())) opts_toggle();
@@ -498,14 +507,16 @@ static void up_next(BareVec2 size) {
     int next = P.eof && !queue_music() ? queue_next_index() : -1;
     if (next < 0) { U.upnext_at = 0; U.upnext_cancelled = false; return; }
     if (U.upnext_at == 0) U.upnext_at = now();
-    if (U.upnext_cancelled) return;
+    if (U.upnext_cancelled || sound_sleeps_at_end()) return;
+    bool hand = !pref_int("autoplay", 1);
     double left = 8 - (now() - U.upnext_at);
     if (left <= 0) {
         U.upnext_at = 0;
         queue_play(next);
         return;
     }
-    bare_wake_in(0.25f);
+    if (hand) U.upnext_at = now();   /* the card waits */
+    else bare_wake_in(0.25f);
     const PlistItem *e = &Q.l.v[next];
     char title[300];
     queue_title(e, title, sizeof title);
@@ -514,7 +525,8 @@ static void up_next(BareVec2 size) {
                 .a11y = { .role = BARE_ROLE_GROUP, .label = "Up next" }) {
         MARK();
         char head[48];
-        snprintf(head, sizeof head, "UP NEXT IN %d", (int)ceil(left));
+        if (hand) snprintf(head, sizeof head, "UP NEXT");
+        else snprintf(head, sizeof head, "UP NEXT IN %d", (int)ceil(left));
         kit_heading(head);
         bare_text(title, .size = 14, .weight = BARE_SEMIBOLD, .color = BARE_WHITE, .max_lines = 2,
                   .ellipsis = true);
@@ -587,6 +599,7 @@ static void pip_controls(BareVec2 size, bool show) {
 /* ---- each frame ---- */
 
 void ui_file_loaded(void) {
+    sound_loaded();
     U.upnext_at = 0;
     U.upnext_cancelled = false;
     if (P.start[0]) {   /* --start was for the file Conqueror asked for, not the rest of the folder */
@@ -624,12 +637,18 @@ bool ui_wants_key(PlatPlayKey vk) {
 bool ui_over_controls(void) { return U.over_ui || U.menu != MENU_NONE || opts_open(); }
 bool ui_typing(void) { return opts_typing() || kit_typing() || details_is_open(); }
 
-void ui_init(void) { side_init(); }
+void ui_init(void) {
+    side_init();
+    sound_init();
+    pages_init();
+}
 
 /* The words of "script-message conqueror". Keys of the player (play.c) and input.conf of the user can send them. */
 void ui_message(int argc, const char **argv) {
     const char *a = argc > 0 ? argv[0] : "";
     if (!strcmp(a, "queue")) side_toggle(SIDE_QUEUE);
+    else if (!strcmp(a, "lyrics")) side_toggle(SIDE_LYRICS);
+    else if (!strcmp(a, "sound")) side_toggle(SIDE_SOUND);
     else if (!strcmp(a, "next")) queue_step(1);
     else if (!strcmp(a, "previous")) queue_step(-1);
     else if (!strcmp(a, "shuffle")) {
@@ -706,6 +725,7 @@ void ui_frame(void) {
     if (want_details && Q.l.n) { want_details = false; details_open(Q.l.v, Q.l.n); }
     details_frame();
     art_frame();
+    pages_frame();
     open_chosen();
     BareVec2 size = bare_window_size(), m = bare_mouse();
     bool inside = plat_playwin_mouse_inside();

@@ -1,4 +1,5 @@
 /* panel.c: see panel.h. This file has the frame of the panel and the queue. */
+#include "pages.h"
 #include "panel.h"
 
 #include <math.h>
@@ -125,6 +126,10 @@ bool side_queue_menu(void) {
         if (kit_menu_row(BARE_IDI("qm_mode", i), modes[i].name, detail, Q.choice == modes[i].mode)) { queue_set_mode(modes[i].mode); done = true; }
     }
     kit_separator();
+    if (!queue_music()) {
+        bool on = pref_int("autoplay", 1) != 0;
+        if (kit_menu_row(BARE_ID("qm_auto"), "Play the next video by itself", "", on)) { pref_set_int("autoplay", !on); done = true; }
+    }
     if (kit_menu_row(BARE_ID("qm_clear"), "Clear the queue", "", false)) { queue_clear(); done = true; }
     return done;
 }
@@ -313,12 +318,19 @@ void side_panel(BareVec2 size) {
         S.hovered = bare_this().hovered;
         bare_row(.width = BARE_GROW, .align = BARE_CENTER, .gap = 2, .a11y = { .role = BARE_ROLE_TAB_LIST }) {
             tab(SIDE_QUEUE, queue_music() ? "Queue" : "Playlist");
+            if (queue_music()) tab(SIDE_LYRICS, "Lyrics");
+            else { tab(SIDE_PICTURE, "Picture"); tab(SIDE_SUBS, "Subtitles"); }
+            tab(SIDE_SOUND, "Sound");
             bare_box(.width = BARE_GROW);
             if (kit_icon_button(BARE_ID("side_close"), "Close the panel", IC_CLOSE, 10, 28, false)) side_close();
         }
         kit_separator();
         switch (side_open()) {
         case SIDE_QUEUE: queue_page(); break;
+        case SIDE_LYRICS: lyrics_page(); break;
+        case SIDE_PICTURE: picture_page(); break;
+        case SIDE_SUBS: subs_page(); break;
+        case SIDE_SOUND: sound_page(); break;
         default: break;
         }
     }

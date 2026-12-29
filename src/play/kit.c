@@ -87,6 +87,23 @@ bool kit_switch(BareId id, const char *label, const char *help, bool on) {
     return clicked;
 }
 
+bool kit_slider(BareId id, const char *label, const char *value, float *v, float lo, float hi, float step, float def) {
+    bool changed = false, moved = fabsf(*v - def) > step * 0.4f;
+    bare_row(.width = BARE_GROW, .height = 30, .pad = { 0, 4, 0, 6 }, .gap = 10, .align = BARE_CENTER) {
+        bare_row(.width = 76) bare_text(label, .size = 12.5f, .color = DIM, .nowrap = true);
+        if (bare_slider(v, lo, hi, .id = id, .width = BARE_GROW, .a11y = { .label = label })) { *v = roundf(*v / step) * step; changed = true; }
+        char name[96];
+        snprintf(name, sizeof name, "Reset %s", label);
+        bare_row(.id = BARE_IDI("kit_reset", (int)(id & 0x7FFFFFFF)), .width = 62, .height = 24, .radius = 7, .align = BARE_CENTER, .justify = BARE_CENTER, .passthrough = !moved, .focusable = moved,
+                 .hover = { .color = moved ? HOVER : BARE_CLEAR }, .cursor = moved ? BARE_CURSOR_HAND : BARE_CURSOR_DEFAULT,
+                 .a11y = { .role = moved ? BARE_ROLE_BUTTON : BARE_ROLE_TEXT, .label = moved ? name : value, .value = value }) {
+            if (moved && (bare_this().clicked || kit_key_pressed(bare_this()))) { *v = def; changed = true; }
+            bare_text(value, .size = 12, .color = moved ? BARE_WHITE : FAINT, .nowrap = true);
+        }
+    }
+    return changed;
+}
+
 bool kit_menu_row(BareId id, const char *label, const char *detail, bool checked) {
     bool clicked = false;
     bare_row(.id = id, .width = BARE_GROW, .pad = { 7, 12, 7, 8 }, .gap = 8, .radius = 8, .align = BARE_CENTER,

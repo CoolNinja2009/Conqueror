@@ -22,7 +22,9 @@
 #include "opts.h"
 #include "picture.h"
 #include "artjob.h"
+#include "lyricjob.h"
 #include "queue.h"
+#include "sound.h"
 #include "store.h"
 #include "tagjob.h"
 #include "thumbs.h"
@@ -178,6 +180,7 @@ static void pump(void) {
         mpv_event *e = M.mpv_wait_event(P.mpv, 0);
         if (e->event_id == MPV_EVENT_NONE) break;
         if (e->event_id == MPV_EVENT_PLAYBACK_RESTART || e->event_id == MPV_EVENT_SEEK) { read_clock(); vis_seeked(); }
+        if (e->event_id == MPV_EVENT_SEEK) sound_seeked();
         if (e->event_id == MPV_EVENT_PROPERTY_CHANGE) on_property(e);
         else if (e->event_id == MPV_EVENT_COMMAND_REPLY) queue_event(e);
         else if (e->event_id == MPV_EVENT_SHUTDOWN) P.quit = true;
@@ -538,10 +541,13 @@ int main(int argc, char **argv) {
         pump();
         if (P.quit) break;
         queue_frame();
+        sound_frame();
         ui_frame();
     }
     tagjob_stop();
     artjob_stop();
+    lyricjob_stop();
+    sound_close();
     queue_close();
     thumbs_close();
     vis_shutdown();

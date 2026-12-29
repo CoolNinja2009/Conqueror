@@ -1,0 +1,6 @@
+# open: Untagged
+# offline: yes
+click button "Lyrics"
+expect text "Lyrics need the internet, and it isn't there now."
+expect button "Search again"
+shot "lyrics_none.png"
