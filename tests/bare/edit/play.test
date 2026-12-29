@@ -1,0 +1,48 @@
+# The play goes through a joint with a cross-fade and stops at the end. A clip that plays backwards plays too.
+click row "first.mp4"
+key shortcut+l
+type ":edit"
+key enter
+expect list-item "Clip 1 of 1, first.mp4, starts at 0:00.0, 0:08.0"
+key shortcut+l
+type ":edit add second.mp4"
+key enter
+expect list-item "Clip 2 of 2, second.mp4, starts at 0:08.0, 0:05.0" selected
+wait 4
+click radio "Cross-fade"
+answer-dialog "files/song.wav"
+click button "Music"
+expect list-item "Music song.wav"
+click #vedit_timeline
+key shortcut+right
+expect text "0:07.0 / 0:12.0"
+key left
+key left
+expect text "0:06.0 / 0:12.0"
+key space
+expect button "Pause"
+wait 4.4
+shot "play.png"
+wait 15
+expect text "0:12.0 / 0:12.0"
+expect button "Play"
+click #vedit_timeline
+key shortcut+l
+type ":edit reverse on"
+key enter
+key home
+key space
+wait 1
+expect button "Pause"
+key space
+expect button "Play"
+key home
+key period
+expect text "0:00.0 / 0:12.0"
+key period
+key period
+expect text "0:00.1 / 0:12.0"
+key comma
+key comma
+key comma
+expect text "0:00.0 / 0:12.0"

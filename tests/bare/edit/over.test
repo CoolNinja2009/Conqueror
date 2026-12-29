@@ -1,0 +1,37 @@
+# Titles and pictures on top of the video, and music below it.
+click row "first.mp4"
+key shortcut+l
+type ":edit"
+key enter
+expect list-item "Clip 1 of 1, first.mp4, starts at 0:00.0, 0:08.0"
+wait 4
+key t
+expect list-item "Title Title" selected
+click edit "Text"
+key shortcut+a
+type "My holiday"
+expect list-item "Title My holiday"
+wait 15
+shot "title.png"
+key shortcut+z
+answer-dialog "files/logo.png"
+click button "Picture"
+expect list-item "Picture logo.png" selected
+click radio "Bottom right"
+expect radio "Bottom right" checked
+answer-dialog "files/song.wav"
+click button "Music"
+expect list-item "Music song.wav" selected
+expect checkbox "Quieter under speech" checked
+click edit "Gain (dB)"
+key shortcut+a
+type "99"
+key enter
+expect text "Enter a value from -30 to 30."
+expect edit "Gain (dB)" value "-6"
+wait 15
+shot "over.png"
+key delete
+expect list-item "Music song.wav" gone
+key shortcut+z
+expect list-item "Music song.wav"

@@ -1,0 +1,11 @@
+# The next start offers the edit. The marker that the project does not have comes back.
+expect text "Conqueror closed before you saved your last edit."
+click button "Restore"
+expect list-item "Clip 1 of 2, first.mp4, starts at 0:00.0, 0:03.0"
+expect text "Marker at 0:03.0"
+expect text "2 clips  ·  0:08.0  ·  Not saved"
+key shortcut+s
+expect text "2 clips  ·  0:08.0"
+shot "project.png"
+key shortcut+w
+expect text "Select a video and choose" absent

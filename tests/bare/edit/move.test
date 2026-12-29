@@ -1,0 +1,27 @@
+# Drag a clip to a new place, and select more than one clip.
+click row "first.mp4"
+key shortcut+l
+type ":edit"
+key enter
+expect list-item "Clip 1 of 1, first.mp4, starts at 0:00.0, 0:08.0"
+key shortcut+l
+type ":edit add second.mp4"
+key enter
+expect list-item "Clip 2 of 2, second.mp4, starts at 0:08.0, 0:05.0"
+wait 4
+click #vedit_timeline
+expect list-item "Clip 1 of 2, first.mp4, starts at 0:00.0, 0:08.0" selected
+drag #vedit_timeline by 480 0
+expect list-item "Clip 2 of 2, first.mp4, starts at 0:05.0, 0:08.0" selected
+expect list-item "Clip 1 of 2, second.mp4, starts at 0:00.0, 0:05.0"
+key shortcut+z
+expect list-item "Clip 1 of 2, first.mp4, starts at 0:00.0, 0:08.0"
+key s
+expect text "3 clips  ·  0:13.0  ·  Not saved"
+key shortcut+a
+expect text "3 clips" in #vedit_panel
+shot "move.png"
+click radio "2×"
+expect text "3 clips  ·  0:06.5  ·  Not saved"
+key shortcut+z
+expect text "3 clips  ·  0:13.0  ·  Not saved"

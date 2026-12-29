@@ -1,0 +1,36 @@
+# Exports: a copy, a small video, a GIF, the sound and one picture.
+click row "first.mp4"
+key shortcut+l
+type ":edit"
+key enter
+expect list-item "Clip 1 of 1, first.mp4, starts at 0:00.0, 0:08.0"
+wait 4
+key right
+key right
+key s
+key shortcut+a
+key shortcut+e
+wait 1
+shot "export.png"
+click #ve_go
+expect button "Show in folder"
+key shortcut+e
+click radio "Sound only"
+click radio "M4A"
+click #ve_go
+wait 1
+key shortcut+e
+click radio "GIF"
+click radio "240p"
+click #ve_go
+wait 1
+key shortcut+e
+click radio "Encode again"
+click radio "480p"
+click radio "24"
+shot "export2.png"
+click #ve_go
+wait 1
+click button "Save frame"
+wait 600
+shot "exported.png"
