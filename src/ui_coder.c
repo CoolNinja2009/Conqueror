@@ -49,6 +49,8 @@
 #include "git.h"
 #include "ui_git.h"
 #include "plat/plat_ui.h"
+#include "pics.h"
+#include "ui_pics.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -3089,6 +3091,9 @@ static bool preview_wants_inner(Tab *t, const FsEntry *e, const wchar_t *explici
             else if (!t->arc) tab_entry_path(t, e, path, ADDR_MAX);
             else if (!copy_busy) cls = NAME_BINARY;   /* no copy: a large entry, or the copy failed */
         }
+        /* a drawing or a model that is text (SVG, OBJ): its picture, and its text only when it has no picture */
+        if (cls != NAME_BINARY && !t->arc && !t->remote && ui_pic_class_shows(e->name + e->ext) && pics_class(e->name + e->ext) != PIC_NONE &&
+            !ui_pic_gone(path, e->size, e->mtime)) cls = NAME_BINARY;
     }
     bool on = cls != NAME_BINARY;
     uint64_t eid = on ? e->id : 0;

@@ -102,6 +102,8 @@ All commands of a script are in `../Bare/docs/TESTING.md`. These points are spec
 - `tools\make_orientation_fixture.py <folder> [--many <number>]` makes JPEG photos with each of the eight EXIF
   orientations, smaller and larger than 1 MB, and three with bad EXIF data. A photo is correct when its arrow points
   up and its number reads normally. `--many 10000` adds a folder for a measurement of the scroll speed.
+- `tools\test_pictures.py <build folder>` makes a small file of about 65 formats (RAW, PSD, 3D models, books) and checks the picture that
+  `ConquerorDoc.exe` makes of each one. It needs Pillow. With files or folders after the build folder, it tells what each real file gives.
 
 ## Measure
 

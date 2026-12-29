@@ -20,7 +20,9 @@
 #include "icons.h"
 #include "arcview.h"
 #include "play/mpvlib.h"
+#include "pics.h"
 #include "play/thumbs.h"
+#include "ui_pics.h"
 #include "ui_commands.h"
 #include "ui_tags.h"
 #include "ui_continue.h"
@@ -111,11 +113,8 @@ static BareId PIDI(const char *n, uint32_t i) { return bare_id_index(n, ui_pane 
 static BareId row_id(const char *kind, uint64_t id) { return PIDI(kind, (uint32_t)(id ^ (id >> 32))); }
 
 static bool is_picture_ext(const char *ext) {
-    static const char *x[] = { "jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "heif", "tif", "tiff", "avif",
-                               "jfif", "tga", "ico", "mp4", "mkv", "mov", "webm", "avi", "wmv", "m4v", "mpg",
-                               "mpeg", "ts", "m2ts", "3gp" };
-    for (int i = 0; i < countof(x); i++) if (_stricmp(ext, x[i]) == 0) return true;
-    return false;
+    PicClass c = pics_class(ext);
+    return c == PIC_PLAIN || c == PIC_RAW || (c == PIC_MADE && pics_by_ffmpeg(ext));
 }
 
 /* Songs whose file has no picture: the try of the Windows picture failed. Bare tries a failed picture again each
@@ -860,7 +859,7 @@ uint32_t ui_line_icon(const FsEntry *e) {
     const char *ext = e->name + e->ext;
     if (is_video(e)) return IC_VIDEO;
     if (is_audio_ext(ext)) return IC_MUSIC;
-    if (is_picture_ext(ext) && _stricmp(ext, "ts")) return IC_PICTURES;
+    if (is_picture_ext(ext)) return IC_PICTURES;
     char word[16];
     int n = 0;
     word[n++] = ' ';
@@ -1627,21 +1626,19 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
         int lines = 0;
         int play = 0;   /* 1 Play or Resume, 2 Start over: a button on the picture took the click */
         BareImage img = 0;
-        bool video = is_video(e), photo = video || (!fs_is_dir(e) && is_picture_ext(e->name + e->ext));
+        const char *ext = e->name + e->ext;
+        PicClass pc = fs_is_dir(e) ? PIC_NONE : pics_class(ext);
+        bool video = is_video(e), whole = pc == PIC_MADE || pc == PIC_DOC;   /* a cover or a drawing shows whole, a photo fills the tile */
         if (video) {   /* the thumbnail of the system, else a poster (ui_continue.c) */
             wchar_t source[ADDR_MAX];
             tab_entry_path(t, e, source, countof(source));
             float k = bare_pixel_scale();
             img = ui_video_picture(source, e->size, e->mtime, e->attrs, (int)(PIC_W * k), (int)(PIC_H * k));
-        } else if (photo) {
-            char p[ADDR_MAX * 3];
-            entry_u8_path(t, e, p, sizeof p);
+        } else if (pc != PIC_NONE && !t->arc && !t->remote) {   /* an online-only file is never read, which would download it */
+            wchar_t source[ADDR_MAX];
+            tab_entry_path(t, e, source, countof(source));
             float k = bare_pixel_scale();
-            /* an online-only file is never read, which would download it: only a thumbnail the system already keeps */
-            bool cloud = (e->attrs & (FS_ATTR_OFFLINE | FS_ATTR_RECALL | PLAT_ATTR_RECALL_ON_OPEN)) != 0;
-            BarePictureOptions options = { .width = (int)(PIC_W * k), .height = (int)(PIC_H * k), .still = true,
-                                           .cached_only = cloud };
-            img = bare_picture_(p, options);
+            ui_file_picture(source, e->size, e->mtime, e->attrs, (int)(PIC_W * k), whole ? 0 : (int)(PIC_H * k), &img);
         } else if (!fs_is_dir(e) && is_audio_ext(e->name + e->ext)) {
             /* a song: the cover art that the user chose; else the cover in the file (the picture Explorer shows);
              * else a picture next to the song, or the cover that the player found online (covers.h) */
@@ -1660,7 +1657,9 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
             float frac = 0;
             BareImage frame = video && !cloud && s.hovered ? scrub_frame(t, e, bare_this().rect, &frac) : 0;
             if (frame) img = frame;
-            if (img) {
+            if (img && whole) {
+                ui_pic_whole(img, PIC_W, PIC_H, ext, L.liquid ? 6.0f : 3.0f);
+            } else if (img) {
                 bare_box(.width = PIC_W, .height = PIC_H, .radius = L.liquid ? 10.0f : 4.0f, .image = img,
                          .image_fit = BARE_FIT_COVER, .border = 1, .border_color = L.hairline,
                          .shadow = { 0, 4, 12, 0, BARE_RGBA(0, 0, 0, L.sheet ? 0 : 70) });

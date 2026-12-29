@@ -15,6 +15,8 @@
 #include "ui_seeds.h"
 #include "util.h"
 #include "plat/plat_file.h"
+#include "pics.h"
+#include "ui_pics.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -59,8 +61,6 @@ void ui_details_draw(Tab *t, const FsEntry *e, float w) {
 }
 
 void ui_details_draw_path(Tab *t, const FsEntry *e, const wchar_t *explicit_path, float w) {
-    static const char *const thumbs[] = { "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "avif", "mp4", "mkv", "mov",
-                                          "webm", NULL };
     bool tree_mode = explicit_path != NULL && explicit_path[0] != 0;
     bool lists = tree_mode || (t && tab_lists(t));
     int n = tree_mode ? (e ? 1 : 0) : (lists ? t->sel.count : 0);
@@ -103,7 +103,8 @@ void ui_details_draw_path(Tab *t, const FsEntry *e, const wchar_t *explicit_path
             bool dir = fs_is_dir(e);
             const char *x = e->name + e->ext;
             wchar_t wp[ADDR_MAX];
-            char p[ADDR_MAX * 3], copy8[ADDR_MAX * 3];
+            char p[ADDR_MAX * 3];
+            const wchar_t *copy = NULL;
             if (tree_mode) { wcsncpy(wp, explicit_path, countof(wp) - 1); wp[countof(wp) - 1] = 0; }
             else tab_entry_path(t, e, wp, countof(wp));
             u8_from_w(p, sizeof p, wp, -1);
@@ -112,17 +113,22 @@ void ui_details_draw_path(Tab *t, const FsEntry *e, const wchar_t *explicit_path
             bool online = disk && (e->attrs & (PLAT_ATTR_OFFLINE | PLAT_ATTR_RECALL_ON_OPEN | PLAT_ATTR_RECALL_ON_DATA_ACCESS)) != 0;
             const Facts *facts = disk ? facts_get(wp, e->size, e->mtime, e->attrs) : NULL;
             /* the large picture: a thumbnail of a picture or a video, else the icon */
-            bool thumb = !dir && ext_in(x, thumbs) && disk;
+            bool thumb = !dir && (ui_pic_class_shows(x) || pics_class(x) == PIC_DOC) && disk;
             if (!tree_mode && t->arc) {
                 const wchar_t *c = ui_arc_preview_path(t, e);
-                thumb = !dir && ext_in(x, thumbs) && c;
-                if (c) u8_from_w(copy8, sizeof copy8, c, -1);
+                thumb = !dir && ui_pic_class_shows(x) && c;
+                copy = c;
             }
             float k = bare_pixel_scale();
             int dw = ((int)(128 * k) + 63) / 64 * 64;
-            BareImage img = thumb ? bare_picture(!tree_mode && t->arc ? copy8 : p, .width = dw, .height = dw, .still = true, .cached_only = online) : 0;
+            PicClass pc = pics_class(x);
+            bool whole = pc == PIC_MADE || pc == PIC_DOC;
+            BareImage img = 0;
+            if (thumb && !tree_mode && t->arc) ui_copy_picture(copy, dw, whole ? 0 : dw, &img);
+            else if (thumb) ui_file_picture(wp, e->size, e->mtime, e->attrs, dw, whole ? 0 : dw, &img);
             bare_stack(.width = BARE_GROW, .height = 128, .align = BARE_CENTER) {
-                if (img) bare_box(.width = 128, .height = 128, .radius = L.liquid ? 12.0f : 4.0f, .image = img,
+                if (img && whole) ui_pic_whole(img, 200, 128, x, 3);
+                else if (img) bare_box(.width = 128, .height = 128, .radius = L.liquid ? 12.0f : 4.0f, .image = img,
                                   .image_fit = BARE_FIT_COVER);
                 else {
                     BareImage big = dir ? (tree_mode ? icons_for_folder(wp, 128) : icons_for_entry(t, e, 128)) : 0;
