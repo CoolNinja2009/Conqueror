@@ -5,6 +5,8 @@
 
 add_library(conq_play STATIC
     src/libname.c
+    src/tagfind.c
+    src/tagwrite.c
     src/play/plist.c
     src/play/shuffle.c
 )
@@ -25,7 +27,7 @@ target_sources(ConquerorPlayer PRIVATE
 )
 target_link_libraries(ConquerorPlayer PRIVATE conq_play)
 
-foreach(name plist shuffle)
+foreach(name plist shuffle tagfind tagwrite)
     set(source tests/test_${name}.c)
     if(NOT WIN32)
         conqueror_test_source(test_${name} source)

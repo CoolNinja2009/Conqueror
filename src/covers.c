@@ -7,14 +7,13 @@
 #include <string.h>
 
 #include "json.h"
+#include "webget.h"
 #include "plat/plat.h"
 #include "plat/plat_http.h"
 #include "plat/plat_paths.h"
 #include "plat/plat_quick.h"
 
 #define PATH_CAP 2048
-#define USER_AGENT "ConquerorPlayer/1.0 (cover art search)"
-#define TIMEOUT_MS 10000
 #define ANSWER_MAX (2u << 20)          /* a JSON answer */
 #define PICTURE_MAX (8u << 20)         /* a picture */
 #define PICTURE_MIN 1024
@@ -373,23 +372,6 @@ bool covers_match(const CoverSong *want, const char *artist, const char *title, 
 
 /* ---- the URLs and the answers ---------------------------------------------------------------------------------- */
 
-static void url_encode(const char *in, char *out, size_t cap) {
-    static const char hex[] = "0123456789ABCDEF";
-    size_t o = 0;
-    for (const unsigned char *p = (const unsigned char *)in; *p && o + 4 < cap; p++) {
-        unsigned char c = *p;
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ||
-            c == '.' || c == '~') {
-            out[o++] = (char)c;
-        } else {
-            out[o++] = '%';
-            out[o++] = hex[c >> 4];
-            out[o++] = hex[c & 15];
-        }
-    }
-    out[o] = 0;
-}
-
 static void normalised(const CoverSong *s, char artist[COVERS_TEXT], char title[COVERS_TEXT]) {
     if (s->loose) artist[0] = 0;
     else clean(s->artist, artist, COVERS_TEXT);
@@ -401,7 +383,7 @@ bool covers_url_itunes(const CoverSong *s, char *url, size_t cap) {
     normalised(s, a, t);
     if (!t[0]) return false;
     snprintf(term, sizeof term, "%s%s%s", a, a[0] ? " " : "", t);
-    url_encode(term, enc, sizeof enc);
+    web_encode(term, enc, sizeof enc);
     int n = snprintf(url, cap, "https://itunes.apple.com/search?media=music&entity=song&limit=10&term=%s", enc);
     return n > 0 && (size_t)n < cap;
 }
@@ -413,7 +395,7 @@ bool covers_url_deezer(const CoverSong *s, char *url, size_t cap) {
     if (s->loose) snprintf(q, sizeof q, "%s", t);   /* the words in any order */
     else if (a[0]) snprintf(q, sizeof q, "artist:\"%s\" track:\"%s\"", a, t);
     else snprintf(q, sizeof q, "track:\"%s\"", t);
-    url_encode(q, enc, sizeof enc);
+    web_encode(q, enc, sizeof enc);
     int n = snprintf(url, cap, "https://api.deezer.com/search?limit=10&q=%s", enc);
     return n > 0 && (size_t)n < cap;
 }
@@ -425,7 +407,7 @@ bool covers_url_musicbrainz(const CoverSong *s, char *url, size_t cap) {
     if (s->loose) snprintf(q, sizeof q, "%s", t);
     else if (a[0]) snprintf(q, sizeof q, "recording:\"%s\" AND artist:\"%s\"", t, a);
     else snprintf(q, sizeof q, "recording:\"%s\"", t);
-    url_encode(q, enc, sizeof enc);
+    web_encode(q, enc, sizeof enc);
     int n = snprintf(url, cap, "https://musicbrainz.org/ws/2/recording?fmt=json&limit=10&query=%s", enc);
     return n > 0 && (size_t)n < cap;
 }
@@ -891,7 +873,6 @@ static struct {
     bool have_tags;
     CoversState state;
     wchar_t picture[PATH_CAP];
-    uint64_t mb_at;                /* the time of the last MusicBrainz request (one each second) */
 } W;
 
 static bool stale(unsigned gen) {
@@ -901,24 +882,15 @@ static bool stale(unsigned gen) {
     return s;
 }
 
-/* 1: an answer with status 200; 0: the server answered "no" (404, 400); -1: no answer (offline, busy, an error). */
-static int fetch(const char *url, size_t max, PlatHttpResult *res) {
-    if (!plat_http_get(url, USER_AGENT, TIMEOUT_MS, max, res)) return -1;
-    if (res->status == 503) {   /* MusicBrainz sheds load with 503 and "Retry-After: 1": one more try */
-        free(res->body);
-        plat_sleep(1500);
-        if (!plat_http_get(url, USER_AGENT, TIMEOUT_MS, max, res)) return -1;
-    }
-    if (res->status == 200) return 1;
-    free(res->body);
-    res->body = NULL;
-    return res->status == 404 || res->status == 400 ? 0 : -1;
-}
+/* Who can stop a search. */
+typedef struct Stop { bool (*f)(void *ctx); void *ctx; } Stop;
+static bool stopped(const Stop *q) { return q->f && q->f(q->ctx); }
+static bool newer(void *ctx) { return stale(*(const unsigned *)ctx); }
 
 /* Downloads a picture into the cache as the picture of the song. 1 saved, 0 no picture there, -1 no answer. */
-static int save_picture(const char *url, uint64_t song) {
+static int save_picture(const char *url, uint64_t song, const Stop *q) {
     PlatHttpResult res;
-    int r = fetch(url, PICTURE_MAX, &res);
+    int r = web_get(url, PICTURE_MAX, q->f, q->ctx, &res);
     if (r <= 0) return r;
     int ok = 0;
     wchar_t path[PATH_CAP];
@@ -928,9 +900,69 @@ static int save_picture(const char *url, uint64_t song) {
     return ok;
 }
 
+/* ---- the cover of the album, when no source has the song ---- */
+
+/* The words of two names are the same, or one has only some words more in brackets. */
+static bool same_name(const char *a, const char *b) {
+    char x[COVERS_TEXT], y[COVERS_TEXT];
+    covers_normalise(a ? a : "", x, sizeof x);
+    covers_normalise(b ? b : "", y, sizeof y);
+    return x[0] && !strcmp(x, y);
+}
+
+int covers_pick_album(const char *json, size_t len, const char *artist, const char *album, char *url, size_t cap) {
+    JsonNode *root = json_parse(json, len);
+    const JsonNode *groups = json_get(root, "release-groups"), *results = json_get(root, "results");
+    int n = groups || results ? 0 : -1;
+    for (const JsonNode *r = groups ? groups->child : NULL; r && n <= 0; r = r->next) {   /* MusicBrainz */
+        const char *id = json_get_str(r, "id");
+        const JsonNode *credit = json_get(r, "artist-credit");
+        if (id && strlen(id) == 36 && same_name(json_get_str(r, "title"), album) && credit && same_name(json_get_str(credit->child, "name"), artist))
+            n = snprintf(url, cap, "https://coverartarchive.org/release-group/%s/front-1200", id);
+    }
+    for (const JsonNode *r = results ? results->child : NULL; r && n <= 0; r = r->next) {   /* iTunes */
+        const char *art = json_get_str(r, "artworkUrl100"), *name = json_get_str(r, "collectionName"), *small = art ? strstr(art, "100x100bb") : NULL;
+        char title[COVERS_TEXT];
+        snprintf(title, sizeof title, "%s", name ? name : "");
+        char *tail = strstr(title, " - Single");
+        if (!tail) tail = strstr(title, " - EP");
+        if (tail) *tail = 0;
+        if (small && same_name(title, album) && same_name(json_get_str(r, "artistName"), artist))
+            n = snprintf(url, cap, "%.*s1200x1200bb%s", (int)(small - art), art, small + 9);
+    }
+    json_free(root);
+    return n > 0 && (size_t)n < cap ? 1 : n < 0 ? -1 : 0;
+}
+
+/* The picture of an album becomes the picture of the song. 1, 0 or -1 as web_get. */
+static int search_album(const CoverSong *s, uint64_t song, const Stop *q) {
+    char a[COVERS_TEXT], b[COVERS_TEXT], term[COVERS_TEXT * 2 + 48], enc[COVERS_TEXT * 6 + 160], url[2048], pic[2048];
+    covers_normalise(s->artist, a, sizeof a);
+    covers_normalise(s->album, b, sizeof b);
+    if (!a[0] || !b[0]) return 0;
+    int answer = 0;
+    for (int source = 0; source < 2; source++) {
+        if (source) snprintf(term, sizeof term, "releasegroup:\"%s\" AND artist:\"%s\"", b, a);
+        else snprintf(term, sizeof term, "%s %s", a, b);
+        web_encode(term, enc, sizeof enc);
+        snprintf(url, sizeof url, source ? "https://musicbrainz.org/ws/2/release-group?fmt=json&limit=10&query=%s"
+                                         : "https://itunes.apple.com/search?media=music&entity=album&limit=10&term=%s", enc);
+        PlatHttpResult res;
+        int r = web_get(url, ANSWER_MAX, q->f, q->ctx, &res);
+        if (r > 0) {
+            r = covers_pick_album(res.body, res.size, s->artist, s->album, pic, sizeof pic);
+            free(res.body);
+            if (r > 0) r = save_picture(pic, song, q);
+        }
+        if (r > 0) return 1;
+        if (r < 0) answer = -1;
+    }
+    return answer;
+}
+
 typedef enum { KEY_FOUND, KEY_NOT_FOUND, KEY_OFFLINE, KEY_STOPPED } KeyResult;
 
-static KeyResult search_song(const CoverSong *s, unsigned gen) {
+static KeyResult search_song(const CoverSong *s, const Stop *q) {
     uint64_t song = covers_song_hash(s);
     wchar_t path[PATH_CAP];
     if (cache_file(path, PATH_CAP, L"k-", song, L".jpg") && exists(path)) return KEY_FOUND;
@@ -943,17 +975,12 @@ static KeyResult search_song(const CoverSong *s, unsigned gen) {
     bool answered = false, failed = false;
     char url[2048], pic[2048];
     for (int source = 0; source < 3; source++) {
-        if (stale(gen)) return KEY_STOPPED;
+        if (stopped(q)) return KEY_STOPPED;
         bool made = source == 0 ? covers_url_itunes(s, url, sizeof url)
                   : source == 1 ? covers_url_deezer(s, url, sizeof url) : covers_url_musicbrainz(s, url, sizeof url);
         if (!made) continue;
-        if (source == 2) {   /* MusicBrainz: one request each second */
-            uint64_t since = plat_ticks_ms() - W.mb_at;
-            if (W.mb_at && since < 1100) plat_sleep((uint32_t)(1100 - since));
-            W.mb_at = plat_ticks_ms();
-        }
         PlatHttpResult res;
-        int r = fetch(url, ANSWER_MAX, &res);
+        int r = web_get(url, ANSWER_MAX, q->f, q->ctx, &res);
         if (r < 0) { failed = true; continue; }
         if (r == 0) { answered = true; continue; }
         int got;
@@ -967,7 +994,7 @@ static KeyResult search_song(const CoverSong *s, unsigned gen) {
             if (empty) continue;
             answered = true;
             if (got) {
-                int saved = save_picture(pic, song);
+                int saved = save_picture(pic, song, q);
                 if (saved > 0) return KEY_FOUND;
                 if (saved < 0) failed = true;
             }
@@ -978,9 +1005,9 @@ static KeyResult search_song(const CoverSong *s, unsigned gen) {
             if (got < 0) { failed = true; continue; }
             answered = true;
             for (int i = 0; i < got; i++) {
-                if (stale(gen)) return KEY_STOPPED;
+                if (stopped(q)) return KEY_STOPPED;
                 snprintf(pic, sizeof pic, "https://coverartarchive.org/release-group/%s/front-1200", ids[i]);
-                int saved = save_picture(pic, song);
+                int saved = save_picture(pic, song, q);
                 if (saved > 0) return KEY_FOUND;
                 if (saved < 0) failed = true;
             }
@@ -1003,7 +1030,7 @@ static void add_key(CoverSong keys[4], int *n, const CoverSong *k) {
     keys[(*n)++] = *k;
 }
 
-static CoversState search(const wchar_t *file, uint64_t size, uint64_t mtime, const CoverSong *tags, unsigned gen,
+static CoversState search(const wchar_t *file, uint64_t size, uint64_t mtime, const CoverSong *tags, const Stop *q,
                           wchar_t *picture) {
     uint64_t ph = path_hash(file), song = 0;
     if (file_record(ph, size, mtime, &song) && cache_file(picture, PATH_CAP, L"k-", song, L".jpg") && exists(picture))
@@ -1033,7 +1060,7 @@ static CoversState search(const wchar_t *file, uint64_t size, uint64_t mtime, co
 
     bool not_found = false;
     for (int i = 0; i < nkeys; i++) {
-        KeyResult r = search_song(&keys[i], gen);
+        KeyResult r = search_song(&keys[i], q);
         if (r == KEY_STOPPED) return COVERS_BUSY;
         if (r == KEY_FOUND) {
             song = covers_song_hash(&keys[i]);
@@ -1042,7 +1069,48 @@ static CoversState search(const wchar_t *file, uint64_t size, uint64_t mtime, co
         }
         if (r == KEY_NOT_FOUND) not_found = true;
     }
+    if (stopped(q)) return COVERS_BUSY;
+    if (nkeys && tags && tags->album[0]) {
+        char text[64];
+        song = covers_song_hash(&keys[0]);
+        wchar_t none[PATH_CAP];
+        bool known = cache_file(none, PATH_CAP, L"a-", song, L".txt") && read_small(none, text, sizeof text) &&
+                     plat_time_now() - strtoull(text, NULL, 10) < NOT_FOUND_FOR;
+        int r = known ? 0 : search_album(tags, song, q);
+        if (r > 0) {
+            write_file_record(ph, size, mtime, song);
+            return cache_file(picture, PATH_CAP, L"k-", song, L".jpg") ? COVERS_FOUND : COVERS_NOT_FOUND;
+        }
+        if (!r && !known) {
+            int n = snprintf(text, sizeof text, "%llu\n", (unsigned long long)plat_time_now());
+            if (n > 0) write_file(none, text, (size_t)n);
+        }
+        if (stopped(q)) return COVERS_BUSY;
+    }
     return not_found || !nkeys ? COVERS_NOT_FOUND : COVERS_OFFLINE;
+}
+
+CoversState covers_find(const wchar_t *path, uint64_t size, uint64_t mtime, const CoverSong *tags, bool (*stop)(void *ctx), void *ctx, wchar_t *picture, int cap) {
+    wchar_t *found = calloc(PATH_CAP, sizeof *found);
+    if (!found) return COVERS_OFFLINE;
+    Stop q = { stop, ctx };
+    CoversState st = search(path, size, mtime, tags, &q, found);
+    if (picture && cap > 0) swprintf(picture, (size_t)cap, L"%ls", st == COVERS_FOUND ? found : L"");
+    free(found);
+    return st;
+}
+
+bool covers_keep(const wchar_t *path, uint64_t size, uint64_t mtime, const CoverSong *song, const char *url, bool (*stop)(void *ctx), void *ctx) {
+    Stop q = { stop, ctx };
+    uint64_t h = covers_song_hash(song);
+    if (save_picture(url, h, &q) <= 0) return false;
+    write_file_record(path_hash(path), size, mtime, h);
+    return true;
+}
+
+void covers_moved(const wchar_t *path, uint64_t old_size, uint64_t old_mtime, uint64_t size, uint64_t mtime) {
+    uint64_t ph = path_hash(path), song = 0;
+    if (file_record(ph, old_size, old_mtime, &song)) write_file_record(ph, size, mtime, song);
 }
 
 static unsigned worker(void *arg) {
@@ -1062,7 +1130,8 @@ static unsigned worker(void *arg) {
         plat_unlock(&W.lock);
 
         picture[0] = 0;
-        CoversState st = search(path, size, mtime, have_tags ? &tags : NULL, gen, picture);
+        Stop q = { newer, &gen };
+        CoversState st = search(path, size, mtime, have_tags ? &tags : NULL, &q, picture);
 
         plat_lock(&W.lock);
         if (W.gen == gen && st != COVERS_BUSY) {

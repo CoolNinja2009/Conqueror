@@ -9,6 +9,7 @@
  *   k-<hash of the song>.jpg   the picture of a song (normalised artist and title)
  *   f-<hash of the path>.txt   "<size> <last-write time> <hash of the song>": which song a file is
  *   n-<hash of the song>.txt   no source had the song, at this time (FILETIME); kept for 7 days
+ *   a-<hash of the song>.txt   the same for the album of the song
  *   u-<hash of the path>.txt   the name of the picture that the user chose for a file:
  *   u-<hash of the path>-<time>.jpg or .png (a new name for each change)
  *   t-<hash of the path>.jpg  a JPEG copy of a picture next to a song in another format (covers_readable)
@@ -27,6 +28,7 @@ typedef struct CoverSong {
     char artist[COVERS_TEXT], title[COVERS_TEXT];   /* UTF-8; artist can be empty */
     double duration;                                /* seconds; 0 when not known */
     bool loose;                                     /* title holds the words of artist and title in any order */
+    char album[COVERS_TEXT];                        /* "" when not known: then no search for the cover of the album */
 } CoverSong;
 
 /* ---- the rules (no network, no files) ---- */
@@ -61,6 +63,8 @@ int covers_pick_deezer(const char *json, size_t len, const CoverSong *s, char *p
 /* The release groups of the matching recordings (up to max ids, 36 characters each), the first match first: the
  * count, 0 for no match, or -1 as above. */
 int covers_pick_musicbrainz(const char *json, size_t len, const CoverSong *s, char ids[][40], int max);
+/* The front cover of an album in an answer of MusicBrainz (release groups) or iTunes (albums): both names must be equal. */
+int covers_pick_album(const char *json, size_t len, const char *artist, const char *album, char *picture_url, size_t cap);
 /* The name of a song in the cache (a hash of the normalised artist and title). */
 uint64_t covers_song_hash(const CoverSong *s);
 /* True for the start of a JPEG or a PNG file. */
@@ -115,6 +119,15 @@ typedef enum CoversState {
 void covers_start(const wchar_t *path, uint64_t size, uint64_t mtime, const CoverSong *tags);
 /* The state of the last search. picture: cap characters, or NULL. */
 CoversState covers_poll(wchar_t *picture, int cap);
+/* The same search on the thread of the caller, for many songs one after the other. stop (or NULL) can end it: the answer is
+ * then COVERS_BUSY. After the song itself, it looks for the album of the tags. */
+CoversState covers_find(const wchar_t *path, uint64_t size, uint64_t mtime, const CoverSong *tags, bool (*stop)(void *ctx),
+                        void *ctx, wchar_t *picture, int cap);
+/* Keeps the picture of an address as the cover of a file. */
+bool covers_keep(const wchar_t *path, uint64_t size, uint64_t mtime, const CoverSong *song, const char *url,
+                 bool (*stop)(void *ctx), void *ctx);
+/* The tags of a file changed, so its size and time did too: the cover stays. */
+void covers_moved(const wchar_t *path, uint64_t old_size, uint64_t old_mtime, uint64_t size, uint64_t mtime);
 /* Stops the worker (it does not wait for a request that runs: the process can end). */
 void covers_shutdown(void);
 
