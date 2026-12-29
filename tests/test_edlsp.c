@@ -40,9 +40,10 @@ TEST(places) {
     free(p);
     u = edlsp_uri(L"\\\\srv\\share\\a.c");
     CHECK(!strcmp(u, "file://srv/share/a.c"));
-    p = edlsp_path(u);
-    CHECK_WSTR(p, L"\\\\srv\\share\\a.c");
-    free(u); free(p);
+    CHECK(!edlsp_path(u));              /* a server can't make Conqueror open a file of another computer */
+    free(u);
+    CHECK(!edlsp_path("file:////srv/share/a.c") && !edlsp_path("file:///%5Csrv/share/a.c") && !edlsp_path("file:///%3F%3F/UNC/srv/share/a.c"));
+    CHECK(!edlsp_inside(L"C:\\work\\..\\a.c", L"C:\\work") && !edlsp_inside(L"C:\\work\\x\\..", L"C:\\work") && edlsp_inside(L"C:\\work\\..a\\b..c", L"C:\\work"));
     CHECK(edlsp_inside(L"c:\\Work\\x\\a.c", L"C:\\work") && edlsp_inside(L"C:\\work", L"C:\\work\\") && !edlsp_inside(L"C:\\workshop\\a", L"C:\\work"));
 #endif
     CHECK(!edlsp_path("untitled:x") && !edlsp_path("file:///a%00b") && !edlsp_path(NULL));
@@ -101,6 +102,36 @@ TEST(edits) {
     n = edlsp_edits(j, &e);
     CHECK(!edlsp_apply("a\nb", 3, e, n, false, &len));
     edlsp_edits_free(e, n); json_free(j);
+}
+
+/* Many edits in the wrong order are sorted fast, and edits at one place keep their order. */
+TEST(many_edits) {
+    enum { N = 60000 };
+    char *s = malloc(N * 120 + 8);
+    size_t k = 0;
+    s[k++] = '[';
+    for (int i = 0; i < N; i++) {
+        int line = (N - 1 - i) / 2;
+        k += (size_t)sprintf(s + k, "%s{\"newText\":\"%d\",\"range\":{\"start\":{\"line\":%d,\"character\":0},\"end\":{\"line\":%d,\"character\":0}}}", i ? "," : "", i, line, line);
+    }
+    strcpy(s + k, "]");
+    JsonNode *j = json_parse(s, k + 1);
+    EdLspEdit *e = NULL;
+    uint64_t from = plat_ticks_ms();
+    int n = edlsp_edits(j, &e);
+    CHECK(plat_ticks_ms() - from < 1000);
+    bool ok = n == N;
+    for (int i = 1; ok && i < n; i++) ok = e[i].at.line > e[i - 1].at.line || (e[i].at.line == e[i - 1].at.line && atoi(e[i].text) > atoi(e[i - 1].text));
+    CHECK(ok);
+    edlsp_edits_free(e, n);
+    json_free(j);
+    j = J("[{'label':'\xE2'},{'label':'\xE2\x80'},{'label':'\xE2\x80\xA2x'}]");     /* a cut letter at the end */
+    EdLspItem *v;
+    bool more;
+    n = edlsp_items(j, &v, 9, &more);
+    CHECK(n == 3);
+    edlsp_items_free(v, n);
+    json_free(j);
 }
 
 TEST(completion_items) {
@@ -365,6 +396,7 @@ int main(void) {
     RUN(places);
     RUN(frames);
     RUN(edits);
+    RUN(many_edits);
     RUN(completion_items);
     RUN(locations_and_changes);
     RUN(notes_and_hover);

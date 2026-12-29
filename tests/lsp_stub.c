@@ -180,6 +180,10 @@ static void request(const JsonNode *id, const char *m, const JsonNode *p) {
         char *o = other(uri, ou, sizeof ou);
         add(ren ? "{\"changes\":{" : "[");
         int n = 0;
+        if (ren && !strcmp(mode, "outside") && asked == 1) {   /* the first answer leaves the folder */
+            add("\"%.*s/x/../../out.c\":[{\"newText\":\"bad\",\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}}}]", (int)(strrchr(uri, '/') - uri), uri);
+            n++;
+        }
         for (int i = 0; i <= ndocs; i++) {
             const char *t = i < ndocs ? docs[i].text : o, *u = i < ndocs ? docs[i].uri : ou;
             if (!t || !t[0]) continue;
@@ -189,7 +193,8 @@ static void request(const JsonNode *id, const char *m, const JsonNode *p) {
                     if (!k) add("%s\"%s\":[", n ? "," : "", u);
                     add("%s{\"newText\":\"%s\",\"range\":", k ? "," : "", to);
                 } else add("%s{\"uri\":\"%s\",\"range\":", n + k ? "," : "", u);
-                range(t, (size_t)(q - t), (size_t)(q - t) + strlen(w));
+                size_t off = ren && i == ndocs && !strcmp(mode, "stale") ? 1 : 0;   /* the places of an older text */
+                range(t, (size_t)(q - t) + off, (size_t)(q - t) + strlen(w) + off);
                 add("}");
                 k++;
             }

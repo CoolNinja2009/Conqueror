@@ -86,6 +86,8 @@ bool edlsp_root(const EdLspServer *s, const PlatChar *file, PlatChar *out, int c
 }
 
 bool edlsp_inside(const PlatChar *path, const PlatChar *folder) {
+    for (const PlatChar *p = path; *p; p++)        /* ".." could leave the folder */
+        if (p[0] == L'.' && p[1] == L'.' && (!p[2] || plat_is_sep(p[2])) && (p == path || plat_is_sep(p[-1]))) return false;
     size_t n = wcslen(folder);
     while (n && plat_is_sep(folder[n - 1])) n--;
     if (!n || wcslen(path) < n) return false;
@@ -279,6 +281,8 @@ PlatChar *edlsp_path(const char *uri) {
     if (p[0] == '/' && p[1] && p[2] == ':') p++;          /* /C:/x */
     for (char *q = p; *q; q++) if (*q == '/') *q = PLAT_SEPC;
     if (p[0] >= 'a' && p[0] <= 'z' && p[1] == ':') p[0] = (char)(p[0] - 32);
+    /* only a file on a drive: Windows sends the name of the user to each other computer that a path names */
+    if (!(p[0] >= 'A' && p[0] <= 'Z' && p[1] == ':' && plat_is_sep(p[2]))) { free(o); return NULL; }
 #endif
     PlatChar *w = w_dup_u8(p);
     free(o);
@@ -354,6 +358,7 @@ struct EdLsp {
     /* below: with the lock */
     Out *first, *last;
     size_t waiting;
+    size_t writing;                    /* the bytes of the write that runs now */
     EdLspEvent *ev_first, *ev_last;
     EdLspState state;
     bool told_stop;
@@ -604,12 +609,16 @@ static unsigned writer_main(void *arg) {
             l->first = o->next;
             if (!l->first) l->last = NULL;
             l->waiting -= o->len;
+            l->writing = o->len;
         }
         bool gone = l->state == EDLSP_STOPPED;
         plat_unlock(&l->lock);
         if (!o) break;                  /* stop, and all is written */
         if (!gone && l->in) plat_file_write_all(l->in, o->data, o->len);
         free(o);
+        plat_lock(&l->lock);
+        l->writing = 0;
+        plat_unlock(&l->lock);
     }
     if (l->in) { plat_file_close(l->in); l->in = NULL; }
     if (l->proc) {
@@ -693,7 +702,7 @@ void edlsp_free(EdLsp *l) {
     puts_(&b, "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}");
     send_free(l, &b);
     plat_lock(&l->lock);
-    bool stuck = l->waiting > 65536 && l->state != EDLSP_STARTING;
+    bool stuck = l->waiting + l->writing > 65536 && l->state != EDLSP_STARTING;
     uint32_t pid = stuck && l->proc ? plat_proc_id(l->proc) : 0;
     plat_atomic_set(&l->stop, 1);
     plat_cond_wake_all(&l->cond);
@@ -771,6 +780,13 @@ static void doc_note(EdLsp *l, const char *method, const PlatChar *path) {
     send_free(l, &b);
 }
 void edlsp_saved(EdLsp *l, const PlatChar *path) { if (edlsp_can(l) & EDLSP_SAVE) doc_note(l, "didSave", path); }
+void edlsp_file_changed(EdLsp *l, const PlatChar *path) {
+    Buf b = { 0 };
+    puts_(&b, "{\"jsonrpc\":\"2.0\",\"method\":\"workspace/didChangeWatchedFiles\",\"params\":{\"changes\":[{\"uri\":");
+    put_uri(&b, path);
+    puts_(&b, ",\"type\":2}]}}");
+    send_free(l, &b);
+}
 void edlsp_close(EdLsp *l, const PlatChar *path) { doc_note(l, "didClose", path); }
 
 static void send_request(EdLsp *l, uint32_t wire, const char *body) {

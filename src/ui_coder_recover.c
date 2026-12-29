@@ -19,6 +19,7 @@ typedef struct Slot {
     uint32_t uid;
     bool live;                      /* the document was there in this frame */
     bool copied;                    /* a copy of it is on the disk, or on its way */
+    bool again;                        /* the last write failed */
     uint32_t written;               /* CoderDoc.changes of that copy */
     double since;                   /* when the first change without a copy came (0: none) */
     wchar_t *file;                  /* the file of an earlier run that the next copy replaces (heap) */
@@ -74,6 +75,7 @@ static void put(Slot *s, const CoderDoc *d) {
     edrecover_put(R.store, s->uid, r);
     s->copied = true;
     s->written = d->changes;
+    s->again = false;
     s->since = 0;
 }
 
@@ -123,6 +125,8 @@ void coder_recover_frame(void) {
         look();
     }
     double now = bare_time(), wait = -1;
+    if (edrecover_failed(R.store))      /* for example a full disk: all copies again in 10 seconds */
+        for (int i = 0; i < R.count; i++) { R.slots[i].again = true; R.slots[i].since = now + 10; }
     for (int i = 0; i < R.count; i++) R.slots[i].live = false;
     for (int i = 0, n = coder_count(); i < n; i++) {
         CoderDoc d;
@@ -135,7 +139,7 @@ void coder_recover_frame(void) {
         Slot *s = slot_of(d.uid);
         if (!s) continue;
         s->live = true;
-        if (s->copied && s->written == d.changes) continue;
+        if (s->copied && s->written == d.changes && !s->again) continue;
         if (s->since <= 0) s->since = now;
         int lines = bare_doc_lines(d.doc);
         double gap = lines > 20000 || d.info.disk.size > (1u << 20) ? WRITE_GAP_LARGE : WRITE_GAP;
@@ -159,7 +163,7 @@ void coder_recover_quit(bool discard) {
         Slot *s;
         if (!coder_at(i, &d) || !d.loaded || !d.modified || (s = slot_of(d.uid)) == NULL) continue;
         keep = true;
-        if (!s->copied || s->written != d.changes) put(s, &d);
+        if (!s->copied || s->again || s->written != d.changes) put(s, &d);
     }
     for (int i = 0; i < R.count && !keep; i++) drop(&R.slots[i]);
     edrecover_stop(R.store, keep);

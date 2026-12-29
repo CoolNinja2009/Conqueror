@@ -107,7 +107,7 @@ static void go(void) {
     int then = V.then;
     uint32_t uid = V.doc;
     V.on = false;   /* the save can open a sheet of its own */
-    if (coder_save_to(uid, full) != SAVE_DONE) { coder_focus_text(); return; }
+    if (coder_save_to(uid, full, then) != SAVE_DONE) { coder_focus_text(); return; }
     coder_saveas_then(uid, then);
 }
 

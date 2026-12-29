@@ -57,7 +57,7 @@ bool coder_escape(void);                        /* Escape went down in this fram
 
 /* ---- Save as (ui_coder_saveas.c) ---- */
 enum { SAVE_DONE, SAVE_ASKED, SAVE_FAILED };
-int  coder_save_to(uint32_t uid, const wchar_t *path);   /* SAVE_DONE: the document is the document of that file now */
+int  coder_save_to(uint32_t uid, const wchar_t *path, int then);   /* SAVE_DONE: the document is the document of that file now */
 void coder_saveas_then(uint32_t uid, int then);          /* continues what asked for the save (then: THEN_*) */
 void coder_saveas_open(uint32_t uid, int then);
 bool coder_saveas_run(uint32_t uid, const wchar_t *to);  /* to: a path or a name. A file that is there asks first */
@@ -128,6 +128,8 @@ bool coder_lsp_definition(uint32_t uid);        /* of the name at the caret */
 bool coder_lsp_references(uint32_t uid);
 bool coder_lsp_can_rename(uint32_t uid);        /* says the reason when it can't */
 bool coder_lsp_rename(uint32_t uid, BareTextPos at, const char *to);
+bool coder_lsp_rename_knows(uint32_t uid, int version);
+void coder_lsp_file_changed(const wchar_t *path);      /* Conqueror wrote a file that is not open */
 bool coder_lsp_can_format(uint32_t uid);
 /* limit: ms, 0 for the usual time. done NULL: a message tells about a failure. */
 bool coder_lsp_format(uint32_t uid, uint32_t limit, void (*done)(uint32_t uid, bool ok));

@@ -91,8 +91,9 @@ static void flush(In *in, Out *o, uint8_t style, const char *url) {
 }
 
 /* The end of a run of c with n characters that can close, or NULL. Code is skipped. */
-static const char *closer(const char *s, const char *e, char c, int n) {
+static const char *closer(EdMd *m, const char *s, const char *e, char c, int n) {
     const char *stop = e - s > LOOK ? s + LOOK : e;
+    if (m->left < 0) return NULL;
     for (const char *p = s; p < stop;) {
         if (*p == '\\' && p + 1 < e) { p += 2; continue; }
         if (*p == '`') {
@@ -110,12 +111,13 @@ static const char *closer(const char *s, const char *e, char c, int n) {
             int k = 0;
             while (p + k < e && p[k] == c) k++;
             bool can = p > s && !space(p[-1]) && (c != '_' || p + k >= e || !word(p[k]));
-            if (can && (k == n || k == 3 || (k > n && n == 2))) return n == 1 && k == 3 ? p + 2 : p;
+            if (can && (k == n || k == 3 || (k > n && n == 2))) { m->left -= (long)(p - s); return n == 1 && k == 3 ? p + 2 : p; }
             p += k;
             continue;
         }
         p++;
     }
+    m->left -= (long)(stop - s);
     return NULL;
 }
 
@@ -128,14 +130,16 @@ static void put_utf8(Out *o, unsigned long c) {
 }
 
 /* "[...]" with brackets inside: the closing one, or NULL. */
-static const char *bracket(const char *s, const char *e) {
+static const char *bracket(EdMd *m, const char *s, const char *e) {
     int depth = 0;
+    if (m->left < 0) return NULL;
     if (e - s > LOOK) e = s + LOOK;
     for (const char *p = s; p < e; p++) {
         if (*p == '\\') { p++; continue; }
         if (*p == '[') depth++;
-        if (*p == ']' && --depth == 0) return p;
+        if (*p == ']' && --depth == 0) { m->left -= (long)(p - s); return p; }
     }
+    m->left -= (long)(e - s);
     return NULL;
 }
 
@@ -191,11 +195,12 @@ static void inlines(In *in, const char *s, const char *e, uint8_t style, const c
             int k = 0;
             while (p + k < e && p[k] == '`') k++;
             const char *q = p + k;
-            for (int run = 0; q < e && q - p < LOOK; q++) {
+            for (int run = 0; q < e && q - p < LOOK && in->m->left >= 0; q++) {
                 run = *q == '`' ? run + 1 : 0;
                 if (run == k && (q + 1 >= e || q[1] != '`')) break;
             }
-            if (q < e && q - p < LOOK) {
+            in->m->left -= (long)(q - p);
+            if (q < e && q - p < LOOK && in->m->left >= 0) {
                 const char *a = p + k, *b = q - k + 1;
                 if (b - a > 2 && *a == ' ' && b[-1] == ' ') { a++; b--; }
                 flush(in, &o, style, url);
@@ -211,7 +216,7 @@ static void inlines(In *in, const char *s, const char *e, uint8_t style, const c
             bool open = p + k < e && !space(p[k]) && (c != '_' || p == all || !word(p[-1]));
             int n = c == '~' ? 2 : k >= 3 ? 3 : k;
             if (open && k <= 3 && !(c == '~' && k != 2)) {
-                const char *q = closer(p + k, e, c, n == 3 ? 3 : n);
+                const char *q = closer(in->m, p + k, e, c, n == 3 ? 3 : n);
                 if (q) {
                     flush(in, &o, style, url);
                     inlines(in, p + k, q, style | (c == '~' ? ED_MD_STRUCK : n == 3 ? ED_MD_BOLD | ED_MD_ITALIC : n == 2 ? ED_MD_BOLD : ED_MD_ITALIC), url);
@@ -224,10 +229,10 @@ static void inlines(In *in, const char *s, const char *e, uint8_t style, const c
         }
         bool image = c == '!' && p + 1 < e && p[1] == '[';
         if ((c == '[' || image) && !deep && (image || !(style & ED_MD_LINK))) {
-            const char *a = p + image, *b = bracket(a, e), *after = b ? b + 1 : NULL, *to = NULL;
+            const char *a = p + image, *b = bracket(in->m, a, e), *after = b ? b + 1 : NULL, *to = NULL;
             if (b && after < e && *after == '(') to = address(in->m, after + 1, e, &after);
             else if (b && after < e && *after == '[') {
-                const char *b2 = bracket(after, e);
+                const char *b2 = bracket(in->m, after, e);
                 if (b2) { to = b2 == after + 1 ? ref_find(in->refs, a + 1, (size_t)(b - a - 1)) : ref_find(in->refs, after + 1, (size_t)(b2 - after - 1)); after = b2 + 1; }
             } else if (b) to = ref_find(in->refs, a + 1, (size_t)(b - a - 1));
             if (to) {
@@ -244,6 +249,7 @@ static void inlines(In *in, const char *s, const char *e, uint8_t style, const c
         if (c == '<') {
             const char *q = p + 1;
             while (q < e && *q != '>' && *q != '<' && q - p < LOOK) q++;
+            in->m->left -= (long)(q - p);
             if (q < e && *q == '>' && q > p + 1 && !space(p[1])) {
                 size_t n = (size_t)(q - p - 1);
                 const char *colon = memchr(p + 1, ':', n), *at = memchr(p + 1, '@', n);
@@ -370,7 +376,7 @@ static int table_bar(const Line *l) {
         else if (c == '-') dash++;
         else if (c != ':' && c != ' ' && c != '\t') return 0;
     }
-    return cols;
+    return cols < 64 ? cols : 64;
 }
 
 static void table_row(EdMd *m, const Refs *refs, const Line *l, int i, int cols, bool head, int level) {
@@ -424,9 +430,9 @@ static void text_end(EdMd *m, const Refs *refs, int *open, Buf *b) {
     b->n = 0;
 }
 
-static bool ref_line(const Line *l, const char **name, int *nn, const char **url, int *un) {
+static bool ref_line(EdMd *m, const Line *l, const char **name, int *nn, const char **url, int *un) {
     if (l->n < 5 || *l->s != '[' || l->col > 3) return false;
-    const char *e = l->s + l->n, *b = bracket(l->s, e);
+    const char *e = l->s + l->n, *b = bracket(m, l->s, e);
     if (!b || b + 1 >= e || b[1] != ':' || b == l->s + 1) return false;
     const char *p = b + 2;
     while (p < e && space(*p)) p++;
@@ -441,6 +447,7 @@ static bool ref_line(const Line *l, const char **name, int *nn, const char **url
 
 void edmd_parse(EdMd *m, const EdText *t) {
     memset(m, 0, sizeof *m);
+    m->left = 20L * 1000 * 1000;       /* a text that is made to be slow loses its styles, not the window */
     int all = t->count(t->user), lines = 0;
     Refs refs = { 0 };
     size_t size = 0;
@@ -452,7 +459,7 @@ void edmd_parse(EdMd *m, const EdText *t) {
         size += (size_t)l.n + 1;
         if (size > MOST_BYTES) break;
         if (fence(&l)) code = !code;
-        if (code || !ref_line(&l, &name, &nn, &url, &un)) continue;
+        if (code || !ref_line(m, &l, &name, &nn, &url, &un)) continue;
         Ref *v = realloc(refs.v, sizeof *v * (size_t)(refs.n + 1));
         if (!v) continue;
         refs.v = v;
@@ -498,7 +505,7 @@ void edmd_parse(EdMd *m, const EdText *t) {
         blank = false;
         while (depth && (st[depth - 1].quote > l.quote || l.col < st[depth - 1].col)) depth--;
         int in = depth ? st[depth - 1].col : 0, level = depth;
-        if (ref_line(&l, &x, &xn, &x, &xn)) { blank = true; continue; }
+        if (ref_line(m, &l, &x, &xn, &x, &xn)) { blank = true; continue; }
         if (is_rule(&l)) {
             EdMdBlock *q = block_add(m, ED_MD_RULE, i);
             if (q) { q->quote = l.quote; q->level = level; }

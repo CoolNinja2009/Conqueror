@@ -35,6 +35,7 @@ typedef struct EdMd {
     EdMdSpan *spans;
     int nspans, scap;
     void *text;                         /* the memory of all strings */
+    long left;                          /* how many bytes the search for the ends of styles can still read */
 } EdMd;
 
 /* Always free it. A text over 1 MB gives only its first part. */

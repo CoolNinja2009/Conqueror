@@ -57,6 +57,9 @@ typedef struct Ld {                     /* what this file knows about a document
     CoderNote *notes;
     int count, errors, warnings;
     BareLineNote *lines;
+    bool stale;                         /* lines is of an older text; the next frame makes it again */
+    uint32_t asked;                     /* the text that the server had at the last question for a rename */
+    bool asked_ok;
 } Ld;
 
 typedef struct Ask { uint32_t id, uid, changes; Srv *srv; BareTextPos at; } Ask;
@@ -111,6 +114,8 @@ bool coder_trusted(const wchar_t *root) { size_t n; return root[0] && trust_line
 void coder_trust(const wchar_t *root, bool on) {
     size_t n;
     char *p;
+    free(Q.trust);                      /* a different window can have a newer list */
+    Q.trust = NULL;
     trust_load();
     if (!Q.trust || !root[0]) return;
     if (on) {
@@ -307,6 +312,7 @@ bool coder_apply_edits(uint32_t uid, const EdLspEdit *e, int n, bool utf8) {
 
 static void lines_make(Ld *d) {
     free(d->lines);
+    d->stale = false;
     d->lines = d->count ? calloc((size_t)d->count, sizeof *d->lines) : NULL;
     for (int i = 0; d->lines && i < d->count; i++) {
         const CoderNote *n = &d->notes[i];
@@ -369,7 +375,7 @@ void coder_lsp_edited(uint32_t uid, const BareDocChange *c) {
         d->notes[k++] = n;
     }
     d->count = k;
-    lines_make(d);
+    d->stale = true;                    /* the text area can read the old list until the end of this frame */
 }
 
 const CoderNote *coder_lsp_notes(uint32_t uid, int *count) {
@@ -385,6 +391,7 @@ const BareLineNote *coder_lsp_lines(uint32_t uid, int *count) {
         for (int i = 0; i < Q.count; i++) lines_make(&Q.docs[i]);
     }
     Ld *d = ld_of(uid);
+    if (d && d->stale) lines_make(d);
     *count = d && d->lines ? d->count : 0;
     return d ? d->lines : NULL;
 }
@@ -395,7 +402,12 @@ const BareLineNote *coder_lsp_lines(uint32_t uid, int *count) {
 static Ld *ready_doc(uint32_t uid, CoderDoc *c, unsigned can, const char *what, bool say) {
     Ld *d = ld_of(uid);
     if (!coder_doc(uid, c) || !c->doc) return NULL;
-    if (d && d->srv && d->srv->ready && (edlsp_can(d->srv->l) & can)) { sync_now(d, c); return d->open ? d : NULL; }
+    if (d && d->srv && d->srv->ready && (edlsp_can(d->srv->l) & can)) {
+        sync_now(d, c);
+        if (d->open && d->sent == c->changes) return d;
+        if (say) app_toast("%s isn't available because \"%s\" is too large.", what, c->name);
+        return NULL;
+    }
     if (!say) return NULL;
     if (!d || (d->known && !d->found)) app_toast("%s needs a language server, and this PC has none for \"%s\".", what, c->name);
     else if (d->known && !coder_trusted(d->root)) coder_trust_open(uid);
@@ -486,7 +498,29 @@ bool coder_lsp_rename(uint32_t uid, BareTextPos at, const char *to) {
     Ld *d = ready_doc(uid, &c, EDLSP_CAN_RENAME, "Rename", true);
     if (!d) return false;
     snprintf(Q.new_name, sizeof Q.new_name, "%s", to);
+    for (int i = 0; i < Q.count; i++) { /* the answer is for the text of all open documents as it is now */
+        Ld *o = &Q.docs[i];
+        CoderDoc x;
+        o->asked_ok = false;
+        if (o->srv != d->srv || !coder_doc(o->uid, &x) || !x.doc) continue;
+        sync_now(o, &x);
+        o->asked_ok = o->open && o->sent == x.changes;
+        o->asked = o->sent;
+    }
     return send_ask(&Q.rename, d, &c, EDLSP_ASK_RENAME, at, to, 20000) != 0;
+}
+
+/* The edits of the last rename are for the text of this document: the server had it, or it is the text of the file. */
+bool coder_lsp_rename_knows(uint32_t uid, int version) {
+    CoderDoc c;
+    Ld *d = ld_of(uid);
+    if (!coder_doc(uid, &c) || !c.doc) return false;
+    if (d && d->asked_ok) return d->asked == c.changes && (version < 0 || (uint32_t)version == c.changes);
+    return !c.modified;
+}
+void coder_lsp_file_changed(const wchar_t *path) {
+    for (int i = 0; i < SERVERS; i++)
+        if (Q.srv[i] && Q.srv[i]->l && Q.srv[i]->ready && edlsp_inside(path, Q.srv[i]->root)) edlsp_file_changed(Q.srv[i]->l, path);
 }
 
 bool coder_lsp_can_format(uint32_t uid) {
@@ -495,9 +529,16 @@ bool coder_lsp_can_format(uint32_t uid) {
 }
 bool coder_lsp_format(uint32_t uid, uint32_t limit, void (*done)(uint32_t uid, bool ok)) {
     CoderDoc c;
+    if (Q.format_done) {                /* first: it saves, and can close, its document */
+        void (*f)(uint32_t, bool) = Q.format_done;
+        uint32_t old = Q.format.uid;
+        Q.format_done = NULL;
+        if (Q.format.id && Q.format.srv && Q.format.srv->l) edlsp_cancel(Q.format.srv->l, Q.format.id);
+        memset(&Q.format, 0, sizeof Q.format);
+        f(old, false);
+    }
     Ld *d = ready_doc(uid, &c, EDLSP_CAN_FORMAT, "Format", !done);
     if (!d || c.read_only) return false;
-    if (Q.format_done) { void (*f)(uint32_t, bool) = Q.format_done; Q.format_done = NULL; f(Q.format.uid, false); }
     if (!send_ask(&Q.format, d, &c, EDLSP_ASK_FORMAT, bare_doc_caret(c.doc), NULL, limit)) return false;
     Q.format_done = done;
     return true;
@@ -717,7 +758,9 @@ void coder_lsp_frame(void) {
     for (int i = 0; i < Q.count; i++) {
         Ld *d = &Q.docs[i];
         CoderDoc c;
-        d->srv = d->known && d->found && coder_trusted(d->root) ? srv_for(d) : NULL;
+        Srv *srv = d->known && d->found && coder_trusted(d->root) ? srv_for(d) : NULL;
+        if (srv != d->srv) { d->open = false; notes_free(d); }       /* a new server has no document yet */
+        d->srv = srv;
         if (!d->srv || !coder_doc(d->uid, &c)) continue;
         d->srv->idle = -1;
         if (d->seen != c.changes) { d->seen = c.changes; d->changed_at = now; }
@@ -749,9 +792,11 @@ void coder_lsp_frame(void) {
                 if (!s->l) { s->failed = true; snprintf(s->why, sizeof s->why, "there isn't enough memory"); }
             }
         }
+        uint64_t from = plat_ticks_ms();
         for (EdLspEvent *e; s->l && (e = edlsp_take(s->l)) != NULL;) {
             take_event(s, e);
             edlsp_event_free(e);
+            if (plat_ticks_ms() - from > 8) { bare_wake(); break; }     /* the rest comes in the next frame */
         }
         if (s->l && (!s->ready || Q.comp.id || Q.hover.id || Q.place.id || Q.rename.id || Q.format.id)) bare_wake_in(0.25f);   /* the time limits */
     }

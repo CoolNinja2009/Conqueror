@@ -65,6 +65,7 @@ void   edlsp_last_words(EdLsp *l, char *out, int cap);   /* the last line of std
 void edlsp_open(EdLsp *l, const PlatChar *path, const char *id, int version, const char *text, size_t len);
 void edlsp_change(EdLsp *l, const PlatChar *path, int version, const char *text, size_t len);
 void edlsp_saved(EdLsp *l, const PlatChar *path);
+void edlsp_file_changed(EdLsp *l, const PlatChar *path);         /* a file that is not open has new bytes on the disk */
 void edlsp_close(EdLsp *l, const PlatChar *path);
 
 /* Sends a request; the number of the request, 0 when the server cannot do it. line and col are units of the server.

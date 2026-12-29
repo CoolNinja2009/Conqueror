@@ -94,6 +94,7 @@ void coder_tidy(uint32_t uid) {
     bool markdown = d.lang && !strcmp(edlang_name(d.lang), "Markdown");    /* two spaces are a line break there */
     bool trim = c && c->have && c->c.trim >= 0 ? c->c.trim == 1 : on_trim && !markdown;
     bool newline = c && c->have && c->c.final_newline >= 0 ? c->c.final_newline == 1 : on_newline;
+    if (d.lang && !edsyntax_known(d.syn)) trim = false;    /* no one knows yet which spaces are in a string */
     int lines = bare_doc_lines(d.doc), n = 0, cap = 0, len;
     BareTextEdit *e = NULL;
     for (int i = trim ? 0 : lines - 1; i < lines && (trim || newline); i++) {
@@ -133,7 +134,11 @@ static void formatted(uint32_t uid, bool ok) {
 }
 
 bool coder_format_first(uint32_t uid, bool force, int then) {
-    if (wait.uid == uid) { wait.then = then; return true; }     /* it waits already */
+    if (wait.uid == uid) {              /* it waits already */
+        wait.force |= force;
+        if (then) wait.then = then;
+        return true;
+    }
     if (!on_format || !coder_lsp_can_format(uid)) return false;
     if (wait.uid) return false;                                 /* another document waits: this one is saved now */
     wait.uid = uid;

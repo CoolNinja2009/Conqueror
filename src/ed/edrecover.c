@@ -138,6 +138,7 @@ struct EdRecover {
     PlatCond more, idle;
     Job *jobs;                         /* the oldest first */
     bool busy, stop;
+    PlatAtomic failed;
     PlatThread *thread;
     int taken;                         /* the files that edrecover_take got */
 };
@@ -157,7 +158,11 @@ static bool write_record(EdRecover *e, uint32_t key, const EdRecord *r) {
     size_t n = 0;
     uint8_t *b = edrecord_pack(r, &n);
     if (!b) return false;
-    PlatFile *f = plat_file_open(tmp, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS);
+    uint32_t how = PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS;
+#ifndef _WIN32
+    how |= PLAT_NEW_TEMPORARY;          /* only this user can read it: the file of the user can be private too */
+#endif
+    PlatFile *f = plat_file_open(tmp, how);
     bool ok = f && plat_file_write_all(f, b, n) && plat_file_flush(f);
     if (f) plat_file_close(f);
     free(b);
@@ -179,6 +184,7 @@ static unsigned worker(void *arg) {
         PlatChar p[ADDR_MAX];
         if (j->put) {
             bool ok = write_record(e, j->key, j->put);
+            if (!ok) plat_atomic_set(&e->failed, 1);
             if (ok && j->put->file) plat_delete_file(j->put->file);   /* the new copy is on the disk: the old one can go */
         } else if (j->file) {
             plat_delete_file(j->file);
@@ -257,6 +263,12 @@ static void add(EdRecover *e, uint32_t key, EdRecord *put, PlatChar *file) {
 void edrecover_put(EdRecover *e, uint32_t key, EdRecord *r) {
     if (!e || !r) { edrecord_free(r); return; }
     add(e, key, r, NULL);
+}
+
+bool edrecover_failed(EdRecover *e) {
+    if (!e || !plat_atomic_get(&e->failed)) return false;
+    plat_atomic_set(&e->failed, 0);
+    return true;
 }
 
 void edrecover_drop(EdRecover *e, uint32_t key) { if (e) add(e, key, NULL, NULL); }

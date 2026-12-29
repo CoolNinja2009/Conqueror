@@ -362,6 +362,11 @@ the user closes the document without a save.
   only takes finished answers, so a server that stops or hangs never blocks a frame.
 - The app looks for a server in `PATH` and in the usual folders for tools. It never uses a program from the project, and it
   installs nothing. A server starts only after the user trusts the folder (`:coder trust`).
+- A question goes to a server only when the server has the text of now. Above 2 MB the server gets no text.
+- A path from a server must be on a drive, and a rename must stay in the trusted folder without "..". Windows sends the name of
+  the user to each other computer that a path names.
+- A rename stops when the server had an older text of an open document, or when a place in a file on the disk doesn't have the
+  old name. The server gets a message about each file that Conqueror wrote.
 - A rename shows a review first. Files that are open change in the editor. Other files go through the safe save.
 
 ## Folds, bookmarks, two documents
@@ -385,6 +390,7 @@ not change.
   `edmarks_base_line` gives the line in the last commit. A problem from a server on the same line hides the text.
 - `src/ed/edmd.c` reads the usual forms of Markdown, not all of CommonMark. `src/ui_coder_md.c` draws only the blocks near the
   view. It loads no pictures. A link opens only after a click: a web or mail address, or a file with a relative path.
+- `git blame` runs with `--no-textconv` and `--no-lazy-fetch`, so a repository can't start a program and nothing is downloaded.
 - Run file (F5) saves the document, finds the program for the extension in `PATH`, and types one line into the terminal. A
   document from an archive does not run. Rules, scripts and plugins cannot call `:coder` commands. If a program waits for input
   in the terminal, it gets the line, because the terminal cannot know this.

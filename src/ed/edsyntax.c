@@ -745,6 +745,8 @@ static SpanBlock *fill_block(EdSyntax *s, const EdText *t, int first) {
     return blk;
 }
 
+bool edsyntax_known(const EdSyntax *s) { return s && !s->too_large && s->tree; }
+
 int edsyntax_spans(EdSyntax *s, const EdText *t, int line, EdSpan *out, int cap) {
     if (!s || s->too_large || !s->tree || line < 0 || !s->lq->hl.q) return 0;
     int first = line - line % ED_SPAN_LINES;

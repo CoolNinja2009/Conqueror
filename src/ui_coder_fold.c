@@ -177,7 +177,7 @@ void coder_fold_all(uint32_t uid, bool open) {
     if (!coder_doc(uid, &d) || !d.doc) return;
     if (open) { bare_doc_unfold_all(d.doc); return; }
     const BareFold *b = coder_folds(uid, &n);
-    for (int i = 0; i < n; i++) bare_doc_fold(d.doc, b[i].line, b[i].count);
+    bare_doc_fold_many(d.doc, b, n);
 }
 
 /* ---- bookmarks --------------------------------------------------------------------------------------------------- */

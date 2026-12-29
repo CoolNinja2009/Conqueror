@@ -67,6 +67,18 @@ static char *dup_lf(const char *s) {   /* the documents have "\n" only */
 
 static int before(int al, int ac, int bl, int bc) { return al != bl ? al - bl : ac - bc; }
 
+/* A stable sort: inserts at one place keep their order. */
+static void sort_edits(EdLspEdit *v, EdLspEdit *tmp, int n) {
+    if (n < 2) return;
+    int m = n / 2, i = 0, j = m, k = 0;
+    sort_edits(v, tmp, m);
+    sort_edits(v + m, tmp, n - m);
+    if (before(v[m - 1].at.line, v[m - 1].at.col, v[m].at.line, v[m].at.col) <= 0) return;
+    while (i < m && j < n) tmp[k++] = before(v[j].at.line, v[j].at.col, v[i].at.line, v[i].at.col) < 0 ? v[j++] : v[i++];
+    while (i < m) tmp[k++] = v[i++];
+    memcpy(v, tmp, sizeof *v * (size_t)k);      /* the rest is in its place */
+}
+
 int edlsp_edits(const JsonNode *list, EdLspEdit **out) {
     *out = NULL;
     if (!list || list->type != JSON_ARRAY || !list->count) return 0;
@@ -77,10 +89,12 @@ int edlsp_edits(const JsonNode *list, EdLspEdit **out) {
         EdLspEdit e = { 0 };
         const char *text = json_get_str(c, "newText");
         if (!text || !range_of(json_get(c, "range"), &e.at) || !(e.text = dup_lf(text))) { edlsp_edits_free(v, n); return -1; }
-        int k = n++;                    /* a stable sort: inserts at one place keep their order */
-        while (k > 0 && before(e.at.line, e.at.col, v[k - 1].at.line, v[k - 1].at.col) < 0) { v[k] = v[k - 1]; k--; }
-        v[k] = e;
+        v[n++] = e;
     }
+    EdLspEdit *tmp = malloc(sizeof *tmp * (size_t)(n ? n : 1));
+    if (!tmp) { edlsp_edits_free(v, n); return -1; }
+    sort_edits(v, tmp, n);
+    free(tmp);
     for (int i = 1; i < n; i++)
         if (before(v[i - 1].at.end_line, v[i - 1].at.end_col, v[i].at.line, v[i].at.col) > 0) { edlsp_edits_free(v, n); return -1; }
     *out = v;
@@ -198,7 +212,7 @@ int edlsp_items(const JsonNode *r, EdLspItem **out, int max, bool *incomplete) {
         const JsonNode *c = node[order[i].i], *edit = json_get(c, "textEdit");
         EdLspItem *t = &v[k];
         const char *label = json_get_str(c, "label"), *text = NULL, *s;
-        while (*label == ' ' || (unsigned char)*label == 0xE2) label += *label == ' ' ? 1 : 3;   /* clangd: a mark before the name */
+        while (*label == ' ' || ((unsigned char)*label == 0xE2 && label[1] && label[2])) label += *label == ' ' ? 1 : 3;   /* clangd: a mark before the name */
         const JsonNode *range = json_get(edit, "range");
         if (!range) range = json_get(edit, "insert");
         if (edit) text = json_get_str(edit, "newText");

@@ -85,6 +85,8 @@ uint64_t  edsyntax_version(const EdSyntax *s);
 /* True when the document is larger than ED_SYNTAX_MAX (no spans). */
 bool      edsyntax_too_large(const EdSyntax *s);
 /* The spans of one line, in order. Returns their count (cap at most). */
+/* A tree is there: edsyntax_spans can tell what a text is. */
+bool      edsyntax_known(const EdSyntax *s);
 int       edsyntax_spans(EdSyntax *s, const EdText *t, int line, EdSpan *out, int cap);
 /* The symbols of the document, in the order of their lines. Returns their count (cap at most). */
 int       edsyntax_symbols(EdSyntax *s, const EdText *t, EdSymbol *out, int cap);

@@ -537,6 +537,21 @@ void coder_rename_open(uint32_t uid) {
     snprintf(N.to, sizeof N.to, "%s", N.old);
 }
 
+/* Back to the field with the name: nothing of the last answer stays. */
+static void rename_again(void) {
+    for (int i = 0; i < N.nrows; i++) free(N.rows[i].text);
+    for (int i = 0; N.rf && i < N.n; i++) edload_free(N.rf[i].load);
+    free(N.rows);
+    free(N.rf);
+    edlsp_files_free(N.files, N.n);
+    N.rows = NULL;
+    N.rf = NULL;
+    N.files = NULL;
+    N.n = N.nrows = N.changes = N.open = N.closed = 0;
+    N.state = REN_FIELD;
+    N.frames = 0;
+}
+
 void coder_rename_failed(const char *why) {
     if (N.state != REN_WAIT) return;
     N.state = REN_FIELD;
@@ -571,6 +586,15 @@ static char *new_line(const char *s, int len, const EdLspFile *f, int k) {
 }
 
 /* All texts are here: the rows of the review. A file that Conqueror can't change stops the rename. */
+/* The place of a change has the old name. If not, the server knows an older text of a file that is not open. */
+static bool old_name_at(const char *s, int len, const EdLspEdit *e) {
+    if (e->at.line != e->at.end_line || !N.old[0]) return e->at.line == e->at.end_line;
+    int a = edlsp_bytes(s, len, e->at.col, N.utf8), b = edlsp_bytes(s, len, e->at.end_col, N.utf8), n = (int)strlen(N.old);
+    if (a == b) return true;            /* only new text */
+    for (int i = a; i + n <= b; i++) if (!memcmp(s + i, N.old, (size_t)n)) return true;
+    return false;
+}
+
 static void review_make(void) {
     for (int i = 0; i < N.n; i++) {
         CoderDoc d = { 0 };
@@ -579,28 +603,35 @@ static void review_make(void) {
         EdLoad *l = N.rf[i].load;
         if (open && (!coder_doc(N.rf[i].uid, &d) || !d.doc)) bad = "was closed";
         else if (open && d.read_only) bad = "is read-only";
+        else if (open && d.changes != N.rf[i].changes) bad = "changed";
         else if (!open && (!l || l->info.kind != ED_KIND_TEXT || !l->text)) bad = "can't be read as text";
         else if (!open && l->info.read_only) bad = "is read-only";
         if (bad) {
             snprintf(N.note, sizeof N.note, "Couldn't rename: \"%s\" %s.", N.rf[i].name, bad);
-            N.state = REN_FIELD;
-            N.frames = 0;
+            rename_again();
             return;
         }
         add_row(i, -1, N.files[i].count, NULL);
         N.changes += N.files[i].count;
         if (open) N.open++; else N.closed++;
         const char *p = open ? NULL : l->text;
-        int line = 0, last = -1;
+        int line = 0, last = -1, line_at;
         for (int k = 0; k < N.files[i].count && N.nrows < 5000; k++) {
             int want = N.files[i].edits[k].at.line, len = 0;
             const char *s = "";
             if (want == last) continue;
             last = want;
+            line_at = k;
             if (open) { if (want < bare_doc_lines(d.doc)) s = bare_doc_line(d.doc, want, &len); }
             else {
                 while (p && line < want) { p = strchr(p, '\n'); if (p) p++; line++; }
                 if (p) { const char *e = strchr(p, '\n'); s = p; len = e ? (int)(e - p) : (int)strlen(p); }
+            }
+            for (int q = line_at; !open && q < N.files[i].count && N.files[i].edits[q].at.line == want; q++) {
+                if (old_name_at(s, len, &N.files[i].edits[q])) continue;
+                snprintf(N.note, sizeof N.note, "Couldn't rename: \"%s\" changed since the language server read it. Try again.", N.rf[i].name);
+                rename_again();
+                return;
             }
             add_row(i, want, 0, new_line(s, len, &N.files[i], k));
         }
@@ -623,17 +654,24 @@ void coder_rename_review(const char *to, EdLspFile *v, int n, bool utf8) {
     for (int i = 0; i < n; i++) {
         CoderDoc d;
         if (!s.root || !edlsp_inside(v[i].path, s.root)) {
-            edlsp_files_free(N.files, N.n);
-            free(N.rf);
-            N.files = NULL;
-            N.rf = NULL;
-            N.n = 0;
             coder_rename_failed("it changes files outside the folder that you trust");
+            rename_again();
             return;
         }
-        u8_from_w(N.rf[i].name, sizeof N.rf[i].name, path_leaf(v[i].path), -1);
-        if (coder_find(v[i].path, &d) && d.doc) { N.rf[i].uid = d.uid; N.rf[i].changes = d.changes; }
-        else closed++;
+        const wchar_t *rel = v[i].path + wcslen(s.root);       /* with its folder: names can be there two times */
+        while (plat_is_sep(*rel)) rel++;
+        u8_from_w(N.rf[i].name, sizeof N.rf[i].name, wcslen(rel) < sizeof N.rf[i].name / 3 ? rel : path_leaf(v[i].path), -1);
+        if (coder_find(v[i].path, &d) && d.doc) {
+            N.rf[i].uid = d.uid;
+            N.rf[i].changes = d.changes;
+            if (!coder_lsp_rename_knows(d.uid, v[i].version)) {
+                char why[300];
+                snprintf(why, sizeof why, "the language server doesn't have the changes in \"%s\". Save it first", N.rf[i].name);
+                coder_rename_failed(why);
+                rename_again();
+                return;
+            }
+        } else closed++;
     }
     N.state = REN_READ;
     plat_atomic_set(&N.done, closed ? 0 : 1);
@@ -662,6 +700,7 @@ static void rename_finish(void) {
     char first[200] = "", files[80];
     for (int i = 0; i < N.n; i++) {
         if (N.rf[i].uid) N.rf[i].failed = !coder_apply_edits(N.rf[i].uid, N.files[i].edits, N.files[i].count, N.utf8);
+        else if (!N.rf[i].failed) coder_lsp_file_changed(N.files[i].path);
         if (N.rf[i].failed && !bad++) snprintf(first, sizeof first, "%s", N.rf[i].name);
     }
     snprintf(files, sizeof files, N.n - bad == 1 ? "%d file" : "%d files", N.n - bad);

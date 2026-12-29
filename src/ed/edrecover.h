@@ -34,6 +34,8 @@ EdRecover *edrecover_start(const PlatChar *dir);
 /* The copy of the document `key` becomes r (it owns r now). When r->file is set, that file of an earlier run is
  * deleted after the new copy is on the disk. Returns at once. */
 void edrecover_put(EdRecover *e, uint32_t key, EdRecord *r);
+/* True one time after a copy that could not be written (a full disk): put it again later. */
+bool edrecover_failed(EdRecover *e);
 /* The document has no changes now: its copy goes. */
 void edrecover_drop(EdRecover *e, uint32_t key);
 /* The user does not want a record of an earlier run. */

@@ -106,7 +106,8 @@ void coder_blame_frame(uint32_t uid, const EdMark *m, int n, bool settled, const
     swprintf(range, countof(range), L"%d,%d", base + 1, base + 1);
     w_from_u8(woid, countof(woid), oid, -1);
     w_from_u8(wrel, ADDR_MAX, rel, -1);
-    const wchar_t *args[] = { L"blame", L"--porcelain", L"-L", range, woid, L"--", wrel };
+    /* no filter program of the repository runs, and nothing comes from the network */
+    const wchar_t *args[] = { L"--no-lazy-fetch", L"blame", L"--no-textconv", L"--porcelain", L"-L", range, woid, L"--", wrel };
     B.ticket = git_query(root, args, countof(args), 64 * 1024);
     free(wrel);
 }
@@ -180,6 +181,13 @@ static void run_now(void) {
 #endif
     }
     argv[n++] = file;
+#ifdef _WIN32
+    size_t pn = wcslen(R.prog);         /* cmd.exe reads the names for a batch file one more time */
+    if ((!R.run || (pn > 4 && (!_wcsicmp(R.prog + pn - 4, L".cmd") || !_wcsicmp(R.prog + pn - 4, L".bat")))) && strpbrk(R.leaf, "&|<>^%!\"")) {
+        app_toast("\"%s\" can't run because of a character in its name. Rename it first.", R.leaf);
+        return;
+    }
+#endif
     ui_term_type(R.folder, argv, n);
 }
 

@@ -185,6 +185,7 @@ static struct {
     uint32_t doc;                   /* SHEET_DOC and SHEET_CHANGED */
     int then;                       /* SHEET_CHANGED, SHEET_GONE, SHEET_ENCODING: what continues after the save */
     int bad_line, bad_col;          /* SHEET_ENCODING: the first character that the encoding cannot store (from 0) */
+    wchar_t *to;                    /* SHEET_ENCODING of a Save as: the new file (heap), else NULL */
 } S;
 
 /* The menus of the status line (encoding, line endings). They open at the button, over the status line. */
@@ -433,6 +434,7 @@ static void adopt(EdDoc *d, EdLoad *r) {
     ed_eolmap_free(d->map);
     d->map = r->map;   /* the document owns the map now */
     r->map = NULL;
+    d->changes++;                       /* a server has the text of before */
     d->fmt0 = format_of(&d->info);
     d->format_changed = false;
     set_lang(d);
@@ -754,6 +756,8 @@ static const BareFinder finder = { NULL, f_prepare, f_match, f_replace, f_failed
 
 /* A sheet takes the keys: the editor gives its focus away, so that Enter and Escape come to the sheet. */
 static void open_sheet(int kind, uint32_t doc, int then) {
+    free(S.to);
+    S.to = NULL;
     S.kind = kind;
     S.doc = doc;
     S.then = then;
@@ -908,10 +912,10 @@ static void save_all(int then) {
 
 /* Saves the text of the document to a different path. The document becomes the document of that file. The encoding,
  * the BOM and the line endings stay as the status line shows them. The caller asked about a file that is there. */
-int coder_save_to(uint32_t uid, const wchar_t *path) {
+int coder_save_to(uint32_t uid, const wchar_t *path, int then) {
     EdDoc *d = by_uid(uid);
     if (!has_text(d)) return SAVE_FAILED;
-    if (d->path[0] && !plat_path_cmp(d->path, path) && !(d->info.read_only & ED_RO_COPY)) return save_doc(d, true, THEN_NONE);
+    if (d->path[0] && !plat_path_cmp(d->path, path) && !(d->info.read_only & ED_RO_COPY)) return save_doc(d, false, then);
     char name[NAME_MAX_U8];
     u8_from_w(name, sizeof name, path_leaf(path), -1);
     int at = find_path(path);
@@ -940,10 +944,11 @@ int coder_save_to(uint32_t uid, const wchar_t *path) {
     EdSaveArgs sa = { .text = &d->text, .map = &d->map, .force = true };
     EdSave r = edfile_save_text(api, &info, &sa);
     if (r == ED_SAVE_ENCODING) {
-        open_sheet(SHEET_ENCODING, d->uid, THEN_NONE);
+        open_sheet(SHEET_ENCODING, d->uid, then);
         S.bad_line = sa.bad_line;
         S.bad_col = sa.bad_col;
-        return SAVE_FAILED;
+        S.to = w_dup(path);
+        return S.to ? SAVE_ASKED : (S.kind = SHEET_NONE, SAVE_FAILED);
     }
     if (r != ED_SAVE_OK) {
         app_toast("\"%s\" wasn't saved because %s.", name, r == ED_SAVE_READ_ONLY ? "the file is read-only"
@@ -3787,6 +3792,19 @@ static void save_sheet(void) {
         if (pressed == 2) { W.discard = true; bare_window_close(); }
         else save_all(THEN_WINDOW);
     } else {   /* Overwrite, Save again, Save as UTF-8 */
+        if (kind == SHEET_ENCODING && S.to) {       /* Save as: the new file, never the one of before */
+            wchar_t *to = S.to;
+            EdFileInfo was = d->info;
+            S.to = NULL;
+            d->info.encoding = ED_ENC_UTF8;
+            d->info.bom = false;
+            d->info.code_page = 0;
+            int r = coder_save_to(d->uid, to, then);
+            free(to);
+            if (r == SAVE_DONE) coder_saveas_then(d->uid, then);
+            else d->info = was;
+            return;
+        }
         if (kind == SHEET_ENCODING) {
             EdFileInfo *i = &d->info;
             i->encoding = ED_ENC_UTF8;

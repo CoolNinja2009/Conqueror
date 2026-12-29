@@ -90,6 +90,18 @@ TEST(limits) {
         if (took > 200) printf("  \"%s\": %d ms\n", part[i], (int)took);
         edmd_free(&m);
     }
+    for (int i = 0; i < 200000; i += 2) memcpy(s + i, "a|", 2);     /* a table with 100,000 columns */
+    static char bar[200001];
+    for (int i = 0; i < 200000; i += 2) memcpy(bar + i, "-|", 2);
+    T.n = 2;
+    T.at[0] = s;
+    T.at[1] = bar;
+    T.len[0] = T.len[1] = 200000;
+    EdText t = { &T, t_count, t_line };
+    EdMd m;
+    edmd_parse(&m, &t);
+    for (int i = 0; i < m.count; i++) CHECK(m.blocks[i].cells <= 64);
+    edmd_free(&m);
     free(s);
 }
 

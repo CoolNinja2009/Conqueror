@@ -313,18 +313,18 @@ bool ui_term_type(const wchar_t *folder, const char *const *argv, int argc) {
     int k = 0;
     if (ok) {
         u8_from_w(dir8, ADDR_MAX * 3, folder, -1);
-        bool there = !plat_path_cmp(folder, T.cwd);
+        /* always with the folder: the user can go to a different one in the shell, and no one tells the pane */
 #ifdef _WIN32
         /* Escape removes what is typed. "Escape, P" starts a control string in a terminal, so the "&" stands between. */
-        k = snprintf(cmd, CAP, there ? "\x1b" : T.powershell ? "\x1b& Push-Location -LiteralPath " : "\x1bpushd ");
+        k = snprintf(cmd, CAP, T.powershell ? "\x1b& Push-Location -LiteralPath " : "\x1bpushd ");
 #else
-        k = snprintf(cmd, CAP, there ? "\x15 " : "\x15 (cd -- ");
+        k = snprintf(cmd, CAP, "\x15 (cd -- ");
 #endif
-        if (!there) { ok = quote(dir8, cmd + k, CAP - k); k += ok ? (int)strlen(cmd + k) : 0; }
+        ok = quote(dir8, cmd + k, CAP - k); k += ok ? (int)strlen(cmd + k) : 0;
 #ifdef _WIN32
-        if (ok) k += snprintf(cmd + k, (size_t)(CAP - k), "%s%s", there ? "" : T.powershell ? "; " : " && ", T.powershell ? "& " : "");
+        if (ok) k += snprintf(cmd + k, (size_t)(CAP - k), "%s%s", T.powershell ? "; " : " && ", T.powershell ? "& " : "");
 #else
-        if (ok) k += snprintf(cmd + k, (size_t)(CAP - k), "%s", there ? "" : " && ");
+        if (ok) k += snprintf(cmd + k, (size_t)(CAP - k), "%s", " && ");
 #endif
         for (int i = 0; ok && i < argc && k < CAP - 64; i++) {
             if (i) cmd[k++] = ' ';
@@ -332,9 +332,9 @@ bool ui_term_type(const wchar_t *folder, const char *const *argv, int argc) {
             k += ok ? (int)strlen(cmd + k) : 0;
         }
 #ifdef _WIN32
-        if (ok) k += snprintf(cmd + k, (size_t)(CAP - k), "%s\r", there ? "" : T.powershell ? "; Pop-Location" : " & popd");
+        if (ok) k += snprintf(cmd + k, (size_t)(CAP - k), "%s\r", T.powershell ? "; Pop-Location" : " & popd");
 #else
-        if (ok) k += snprintf(cmd + k, (size_t)(CAP - k), "%s\r", there ? "" : ")");
+        if (ok) k += snprintf(cmd + k, (size_t)(CAP - k), "%s\r", ")");
 #endif
         if (ok) { T.scroll = 0; send(cmd, k); }
         else app_toast("The terminal can't take this name.");

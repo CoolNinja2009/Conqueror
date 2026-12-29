@@ -6,7 +6,7 @@ Each case has its own folder with made-up files and its own state folder. A case
 (docs/notes/testing.md), and then a check of the files on the disk. "kill" ends the app in the middle of its script, as a crash does.
 --shots copies the pictures of the scripts to a folder. --keep leaves the folders of the cases that failed.
 """
-import os, shutil, subprocess, sys, tempfile, time
+import os, shutil, struct, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -187,6 +187,39 @@ def save_as_keeps_the_format(c):
 
 
 @case
+def save_as_with_letters_that_do_not_fit(c):
+    """The encoding of the old file can't store a new letter: UTF-8 goes to the new file, and the old file stays.
+    A PC with UTF-8 as its code page makes no document in windows-1252: the recovery copy gets that encoding here."""
+    c.write('w.txt', 'cafe\n')
+    c.run(OPEN.format('w.txt') + 'type "\u4e2d"\nwait 3\n')
+    p = os.path.join(c.state, 'recover', c.copies()[0])
+    with open(p, 'rb') as f:
+        b = bytearray(f.read())
+    struct.pack_into('<II', b, 56, 4, 1252)             # Head.encoding (ED_ENC_ANSI) and Head.code_page
+    h = 0xcbf29ce484222325
+    for x in b[16:]:
+        h = ((h ^ x) * 0x100000001b3) & 0xffffffffffffffff
+    struct.pack_into('<Q', b, 8, h)
+    with open(p, 'wb') as f:
+        f.write(b)
+    c.run('expect text "Unsaved text of 1 document is back in the editor."\nkey shortcut+l\ntype ":coder"\nkey enter\nexpect tab "w.txt, has changes"\n'
+          'key shortcut+shift+s\nexpect dialog "Save \\"w.txt\\" as"\nkey shortcut+a\ntype "copy.txt"\nkey enter\nexpect button "Save as UTF-8"\nshot "encoding.png"\n'
+          'click button "Save as UTF-8"\nexpect tab "copy.txt"\n')
+    c.same('w.txt', 'cafe\n')
+    c.same('copy.txt', '\u4e2dcafe\n')
+
+
+@case
+def save_as_to_its_own_changed_file(c):
+    """Save as to the path of the document asks, as Save does, when the file changed on the disk."""
+    c.write('a.txt', 'one\n')
+    c.run(OPEN.format('a.txt') + 'type "MINE "\nwait 3\n')
+    c.write('a.txt', 'other\n')
+    c.run('expect text "Unsaved text of 1 document is back in the editor."\nkey shortcut+l\ntype ":coder"\nkey enter\nexpect button "Keep my changes"\nkey shortcut+shift+s\nexpect dialog "Save \\"a.txt\\" as"\nkey shortcut+a\ntype "a.txt"\nkey enter\nwait 1\nshot "own.png"\nwait 1\n')
+    c.same('a.txt', 'other\n')
+
+
+@case
 def save_all(c):
     c.write('a.txt', 'a')
     c.write('b.txt', 'b')
@@ -275,6 +308,38 @@ def server_rename(c):
           'click button "Rename"\nexpect tab "a.c, has changes"\nwait 1\nkey shortcut+s\nexpect tab "a.c"\n')
     c.same('other.c', '\ufeff/* \u00e9 */ name();\r\nwords();\r\n')
     c.same('a.c', 'int name;\nname = 1;\n')
+
+
+@case
+def server_rename_refused(c):
+    """An answer that leaves the trusted folder, or that is for an older text, changes nothing. The next rename works."""
+    ask = 'key f2\nexpect dialog "Rename \\"word\\""\ntype "name"\nkey enter\n'
+    stub(c, 'outside')
+    c.write('a.c', 'int word;\n')
+    c.write('other.c', 'word();\n')
+    c.write('../out.c', 'keep\n')
+    c.run(OPEN.format('a.c') + TRUST + 'expect button "clangd: No problems"\nkey end\nkey left\n' + ask +
+          'expect text "Couldn\'t rename: it changes files outside the folder that you trust."\nshot "outside.png"\nkey enter\n'
+          'expect list-item "other.c  \u00b7  1 change, on the disk"\nclick button "Rename"\nexpect tab "a.c, has changes"\nwait 1\nkey shortcut+s\nexpect tab "a.c"\n')
+    c.same('../out.c', 'keep\n')
+    c.same('a.c', 'int name;\n')
+    c.same('other.c', 'name();\n')
+    stub(c, 'stale')
+    c.write('a.c', 'int word;\n')
+    c.write('other.c', 'word();\n')
+    c.run(AGAIN.format('a.c') + 'expect button "clangd: No problems"\nkey end\nkey left\n' + ask + 'expect text "Couldn\'t rename: \\"other.c\\" changed since the language server read it. Try again."\n')
+    c.same('other.c', 'word();\n')
+
+
+@case
+def server_after_a_reload(c):
+    """A program changes the open file: the server gets the new text, so its edits are for the right places."""
+    stub(c)
+    c.write('a.c', 'int a    = 1;\n')
+    c.write('b.py', 'open("a.c", "w", newline="").write("/* more\\n lines */\\nint abc     = 1;\\n")\nprint("it-ran")\n')
+    c.run(OPEN.format('a.c') + TRUST + 'expect button "clangd: No problems"\n' + OPEN.format('b.py') + 'key f5\nexpect text "it-ran"\nwait 1\n'
+          'click tab "a.c"\nexpect edit "Text of \\"a.c\\"" contains "more"\nkey alt+shift+f\nexpect tab "a.c, has changes"\nkey shortcut+s\nexpect tab "a.c"\n')
+    c.same('a.c', '/* more\n lines */\nint abc = 1;\n')
 
 
 @case
@@ -406,6 +471,7 @@ def run_file(c):
 
 
 def main():
+    sys.stdout.reconfigure(errors='replace')
     args = sys.argv[1:]
     shots, keep = None, '--keep' in args
     if keep:
