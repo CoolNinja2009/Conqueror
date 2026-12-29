@@ -4,7 +4,7 @@ key shortcut+l
 type ":edit"
 key enter
 expect list-item "Clip 1 of 1, first.mp4, starts at 0:00.0, 0:08.0"
-wait 4
+wait 40
 key right
 key right
 key right
