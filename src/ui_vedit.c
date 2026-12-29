@@ -168,7 +168,7 @@ static unsigned probe_thread(void *arg) {
     int cap = (int)sizeof p->err;
     switch (p->kind) {
     case GET_PROJECT:
-        p->list = vedit_project_open(p->path, p->ffprobe, &p->extra, &p->stop, p->err, cap);
+        p->list = vedit_project_open(p->path, p->ffprobe, p->servers, &p->extra, &p->stop, p->err, cap);
         p->ok = p->list != NULL;
         break;
     case GET_SOUND: p->ok = vedit_probe_asset(p->ffprobe, p->path, VEDIT_ASSET_SOUND, &p->asset, &p->stop, p->err, cap); break;
@@ -188,6 +188,7 @@ static bool probe_start(int kind, const wchar_t *path) {
     wcscpy(p->ffprobe, V.ffprobe);
     wcscpy(p->ffmpeg, V.ffmpeg);
     wcsncpy(p->path, path, VEDIT_PATH - 1);
+    if (kind == GET_PROJECT) vp_servers(p->servers, 1500);
     p->thread = plat_thread_start(probe_thread, p);
     if (!p->thread) { free(p); return false; }
     V.probe = p;
@@ -329,6 +330,7 @@ static void source_ready(int i) {
 static void got_video(VeProbe *p) {
     bool first = V.list->nsources == 0;
     int before = V.list->nsources;
+    vp_trust(p->path);
     int i = vedit_add_source(V.list, &p->src);
     if (i < 0) {
         app_toast("%s", V.list->why == VEDIT_WHY_FULL ? T_FULL_VIDEOS : "Couldn't read this video.");
@@ -353,6 +355,7 @@ static void got_video(VeProbe *p) {
 
 static void got_asset(VeProbe *p) {
     VeditList *l = V.list;
+    vp_trust(p->path);
     int a = vedit_add_asset(l, &p->asset);
     if (a < 0) { app_toast("The project has too many files."); return; }
     int64_t len = vedit_length(l);
@@ -400,6 +403,12 @@ void ve_adopt(VeProbe *p) {
     V.sel = -1;
     V.clean = l->changes;
     vp_adopted(p);
+    for (int i = 0; i < l->nsources; i++) vp_trust(l->sources[i].path);
+    for (int i = 0; i < l->nassets; i++) vp_trust(l->assets[i].path);
+    if (p->extra.lost > 0) {
+        V.clean = l->changes - 1;   /* the edit is not what the file has */
+        app_toast("A video is shorter than before, so %d clip%s changed. Save as a new project to keep the old one.", p->extra.lost, p->extra.lost == 1 ? "" : "s");
+    }
     ve_after_change();
 }
 
@@ -469,7 +478,7 @@ void vedit_let_go(const wchar_t *path) {
     ve_stop_playing();
     vm_loudness_clear();   /* the measurement that runs can read the file */
     V.nloud = 0;
-    for (int d = 0; d < VPREV_MUSIC; d++) deck_off(d);   /* the preview mpv lets go of the file */
+    for (int d = 0; d < VPREV_DECKS; d++) deck_off(d);   /* the preview mpv lets go of the file (it can also be the music) */
     vm_release(path);      /* the frames of the timeline and the waveform */
 }
 
@@ -1103,7 +1112,7 @@ bool ui_vedit_run(int id, Tab *t, const char *const *argv, int argc, const wchar
     }
     case UC_EDIT_RESTORE:
         if (ui_vedit_dirty()) {
-            if (!vp_recoverable()) return vp_restore();   /* the message */
+            if (!vp_look()) { app_toast("There is no edit to restore."); return false; }   /* never a restore over this edit */
             V.sheet = SHEET_CLOSE;
             V.then = THEN_RESTORE;
             ui_vedit_show(true);
@@ -1592,20 +1601,21 @@ static void overs_layer(BareRect r) {
 }
 
 static void preview_area(void) {
+    VeditMix m;
+    vedit_mix_at(V.list, V.playhead, &m);
+    int hold = HOLD_NONE;
+    bool failed = false;
+    for (int j = 0; j < m.n; j++) {
+        int s = V.list->clips[m.clip[j]].source;
+        if (V.hold[s] > hold) hold = V.hold[s];
+        failed = failed || vprev_failed(m.clip[j] & 1);
+    }
+    const char *say = hold == HOLD_GONE ? T_CHANGED : hold != HOLD_REPLACE && failed ? "Couldn't read this video." : "Preview";
     bare_stack(.id = BARE_ID("vedit_preview"), .width = BARE_GROW, .height = BARE_GROW, .clip = true,
                .radius = L.liquid ? 10.0f : 2.0f, .color = BARE_RGB(12, 12, 14), .align = BARE_CENTER,
-               .justify = BARE_CENTER, .a11y = { .role = BARE_ROLE_IMAGE, .label = "Preview" }) {
+               .justify = BARE_CENTER, .a11y = { .role = BARE_ROLE_IMAGE, .label = say }) {
         BareRect r = bare_this().rect;
         if (r.w > 0) V.pv_width = r.w < 700 ? 640 : 960;
-        VeditMix m;
-        vedit_mix_at(V.list, V.playhead, &m);
-        int hold = HOLD_NONE;
-        bool failed = false;
-        for (int j = 0; j < m.n; j++) {
-            int s = V.list->clips[m.clip[j]].source;
-            if (V.hold[s] > hold) hold = V.hold[s];
-            failed = failed || vprev_failed(m.clip[j] & 1);
-        }
         if (hold == HOLD_GONE) center_text(T_CHANGED);   /* Replace removed the file */
         else if (hold == HOLD_REPLACE) {}                /* Replace holds the file: no frame */
         else if (!vprev_ready()) center_text(T_NO_LIBMPV);

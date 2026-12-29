@@ -207,16 +207,53 @@ static double get_num(const Line *l, const char *key, double def, double lo, dou
 }
 static int get_flag(const Line *l, const char *key) { return get_int(l, key, 0) != 0; }
 
+/* The server of "\\server\share\...", for a path that Windows opens over the network. */
+bool vedit_server_of(const wchar_t *path, wchar_t *out, int cap) {
+    out[0] = 0;
+    if (PLAT_ROOT_LEN == 1 || !path || path[0] != PLAT_SEP || path[1] != PLAT_SEP) return false;
+    size_t n = 0;
+    while (path[2 + n] && path[2 + n] != PLAT_SEP && path[2 + n] != L'/') n++;
+    if (!n || (int)n >= cap || wcschr(L"?.", path[2]) || wmemchr(path + 2, L'|', n)) return false;
+    wmemcpy(out, path + 2, n);
+    out[n] = 0;
+    return true;
+}
+
+bool vedit_server_known(const wchar_t *list, const wchar_t *server) {
+    size_t n = wcslen(server);
+    for (const wchar_t *s = list; s && *s; s = wcschr(s, L'|')) {
+        while (*s == L'|') s++;
+        if (n && !_wcsnicmp(s, server, n) && s[n] == L'|') return true;
+        if (!*s) break;
+    }
+    return false;
+}
+
+/* A project can come from another person. Its paths may name a file on a drive, or on a server that the user knows: the one
+ * of the project itself, or one of the list. Another server would get a sign-in of Windows. */
+static bool path_ok(const wchar_t *p, const wchar_t *project, const wchar_t *servers) {
+#ifndef _WIN32
+    (void)project; (void)servers;
+    return p[0] == L'/';
+#else
+    if (((p[0] | 32) >= L'a' && (p[0] | 32) <= L'z') && p[1] == L':' && p[2] == PLAT_SEP) return true;
+    wchar_t a[256], b[256];
+    if (!vedit_server_of(p, a, 256)) return false;
+    return vedit_server_known(servers, a) || (vedit_server_of(project, b, 256) && !_wcsicmp(a, b));
+#endif
+}
+
 /* The path of a "video", "sound" or "picture" line: the path, else the one from the folder of the project, else a file with
  * the same name in this folder. */
-static void read_path(const Line *l, const wchar_t *project, wchar_t *out) {
+static void read_path(const Line *l, const wchar_t *project, const wchar_t *servers, wchar_t *out) {
     wchar_t dir[VEDIT_PATH], t[VEDIT_PATH], api[VEDIT_PATH + 8];
     out[0] = 0;
     const char *p = get(l, "path"), *r = get(l, "rel");
     if (p) w_from_u8(out, VEDIT_PATH, p, -1);
     if (!project || !project[0] || !path_parent(project, dir, VEDIT_PATH)) return;
+    bool safe = path_ok(out, project, servers);
     path_for_api(api, COUNT(api), out);
-    if (out[0] && plat_attrs(api) != PLAT_ATTR_INVALID) return;
+    if (safe && plat_attrs(api) != PLAT_ATTR_INVALID) return;
     for (int i = 0; i < 2; i++) {
         wchar_t rel[VEDIT_PATH];
         if (i == 0) { if (!r) continue; w_from_u8(rel, VEDIT_PATH, r, -1); if (wcsstr(rel, L"..")) continue; for (wchar_t *c = rel; *c; c++) if (*c == L'/') *c = PLAT_SEP; }
@@ -225,9 +262,11 @@ static void read_path(const Line *l, const wchar_t *project, wchar_t *out) {
         path_for_api(api, COUNT(api), t);
         if (plat_attrs(api) != PLAT_ATTR_INVALID) { wcscpy(out, t); return; }
     }
+    if (!safe && path_join(t, VEDIT_PATH, dir, path_leaf(out))) wcscpy(out, t);   /* the message names it, and nothing opens the first path */
+    else if (!safe) out[0] = 0;
 }
 
-VeditList *vedit_project_parse(const char *text, const wchar_t *project, VeditProject *x, char *err, int cap) {
+VeditList *vedit_project_parse(const char *text, const wchar_t *project, const wchar_t *servers, VeditProject *x, char *err, int cap) {
     set_err(err, cap, "");
     memset(x, 0, sizeof *x);
     if (!text || strncmp(text, MAGIC, strlen(MAGIC)) != 0) { set_err(err, cap, "This file isn't a video project."); return NULL; }
@@ -255,12 +294,12 @@ VeditList *vedit_project_parse(const char *text, const wchar_t *project, VeditPr
             if (as) w_from_u8(x->saved_as, VEDIT_PATH, as, -1);
         } else if (!strcmp(q.word, "video")) {
             if (l->nsources >= VEDIT_MAX_SOURCES) { bad = true; break; }
-            read_path(&q, project, l->sources[l->nsources++].path);
+            read_path(&q, project, servers, l->sources[l->nsources++].path);
         } else if (!strcmp(q.word, "sound") || !strcmp(q.word, "picture")) {
             if (l->nassets >= VEDIT_MAX_ASSETS) { bad = true; break; }
             VeditAsset *a = &l->assets[l->nassets++];
             a->kind = q.word[0] == 's' ? VEDIT_ASSET_SOUND : VEDIT_ASSET_PICTURE;
-            read_path(&q, project, a->path);
+            read_path(&q, project, servers, a->path);
         } else if (!strcmp(q.word, "clip")) {
             int64_t src = get_int(&q, "video", -1), in = get_int(&q, "in", 0), end = get_int(&q, "out", 0);
             if (l->nclips >= VEDIT_MAX_CLIPS || src < 0 || src >= l->nsources || end <= in) { bad = true; break; }
@@ -329,7 +368,7 @@ static bool exists(const wchar_t *path) {
     return a != PLAT_ATTR_INVALID && !(a & PLAT_ATTR_DIRECTORY);
 }
 
-VeditList *vedit_project_open(const wchar_t *path, const wchar_t *ffprobe, VeditProject *x, volatile long *stop, char *err, int cap) {
+VeditList *vedit_project_open(const wchar_t *path, const wchar_t *ffprobe, const wchar_t *servers, VeditProject *x, volatile long *stop, char *err, int cap) {
     wchar_t api[VEDIT_PATH + 8];
     path_for_api(api, COUNT(api), path);
     PlatFile *f = plat_file_open(api, PLAT_OPEN_READ | PLAT_SHARE_ALL);
@@ -339,7 +378,7 @@ VeditList *vedit_project_open(const wchar_t *path, const wchar_t *ffprobe, Vedit
     if (f) plat_file_close(f);
     if (!ok) { free(text); set_err(err, cap, "Couldn't read the project."); return NULL; }
     text[size] = 0;
-    VeditList *l = vedit_project_parse(text, path, x, err, cap);
+    VeditList *l = vedit_project_parse(text, path, servers, x, err, cap);
     free(text);
     if (!l) return NULL;
     for (int i = 0; i < l->nsources + l->nassets; i++) {
@@ -365,6 +404,7 @@ VeditList *vedit_project_open(const wchar_t *path, const wchar_t *ffprobe, Vedit
         int64_t end = s->start_us + s->duration_us;
         if (c.in_us < s->start_us) c.in_us = s->start_us;
         if (c.out_us > end) c.out_us = end;
+        if (l->clips[i].out_us - c.out_us > vedit_min_clip_us(s) || c.in_us - l->clips[i].in_us > vedit_min_clip_us(s)) x->lost++;
         if (c.out_us - c.in_us < vedit_min_clip_us(s)) continue;
         vedit_fit_crop(s, &c.fx);
         l->clips[n++] = c;

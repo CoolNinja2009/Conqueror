@@ -76,6 +76,7 @@ enum { GET_VIDEO, GET_PROJECT, GET_SOUND, GET_PICTURE };   /* what a probe reads
 typedef struct VeProbe {
     int kind;                       /* GET_ */
     wchar_t ffprobe[VEDIT_PATH], ffmpeg[VEDIT_PATH], path[VEDIT_PATH];
+    wchar_t servers[1500];          /* vp_servers, for a project */
     VeditSource src;
     VeditAsset asset;
     VeditList *list;                /* a project */
@@ -194,7 +195,10 @@ void vp_frame(void);                       /* each frame: the automatic copy */
 void vp_init(void);                        /* at start: looks for copies that a crash left */
 void vp_forget(void);                      /* the edit closes: its automatic copy goes */
 void vp_quit(void);                        /* an edit with changes keeps its copy */
-int  vp_recoverable(void);                 /* the number of copies that wait */
+int  vp_recoverable(void);                 /* the number of copies that wait, as vp_init or vp_look saw them */
+int  vp_look(void);                        /* reads the folder again */
+void vp_servers(wchar_t *out, int cap);    /* the servers that a project can name */
+void vp_trust(const wchar_t *path);        /* the user opened this file: its server is known */
 bool vp_restore(void);                     /* opens the newest one */
 void vp_adopted(const VeProbe *p);
 void vp_ask_music(void);

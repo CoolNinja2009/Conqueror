@@ -303,6 +303,7 @@ static void ruler(float w) {
     static const double steps[] = { 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600 };
     double step = 3600;
     for (size_t i = 0; i < sizeof steps / sizeof *steps; i++) if (steps[i] * V.pps >= 70) { step = steps[i]; break; }
+    while (step * V.pps < 70) step *= 2;   /* a file can give a false length of many years */
     double len = (double)vedit_length(V.list) / 1e6;
     for (double n = floor((V.scroll - PAD) / V.pps / step); n * step <= len + 0.001; n++) {
         if (n < 0) continue;

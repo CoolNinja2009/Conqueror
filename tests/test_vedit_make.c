@@ -427,6 +427,42 @@ TEST(p_keep) {   /* subtitles and chapters */
     }
 }
 
+TEST(p_odd) {   /* files with a changing frame rate: a recording of a screen has long times without a new frame */
+    wchar_t vfr[MAX_PATH * 2], fast[MAX_PATH * 2], file[MAX_PATH * 2], out[VEDIT_PATH];
+    char err[300];
+    fx_path(vfr, L"vfr.mkv"); fx_path(fast, L"fast.mkv"); fx_path(file, L"short.cqedit");
+    const wchar_t *a[] = { L"-v", L"error", L"-y", L"-f", L"lavfi", L"-i", L"testsrc2=s=160x120:r=25:d=13", L"-vf", L"select='lt(t,1)+gte(t,3)'",
+                           L"-fps_mode", L"passthrough", L"-c:v", L"mpeg4", L"-g", L"1", vfr, NULL };
+    CHECK(tool(a));
+    VeditList *l = vedit_list_new();
+    l->on_keys = false;
+    add(l, vfr);
+    l->clips[0].in_us = 2 * SEC; l->clips[0].out_us = 125 * SEC / 10;   /* its last piece is 2.0 to 2.5 s, and has no frame */
+    VeditFilters f = reset();
+    f.reverse = 1;
+    CHECK(vedit_apply_filters(l, &f, VEDIT_FX_REVERSE, true) && export(l, enc(), out));
+    printf("    %d frames in reverse\n", frames(out));
+    CHECK(abs(frames(out) - 262) <= 2);
+    vedit_list_free(l);
+    /* a frame rate of 1000, as the recorder of a browser writes it, with a picture each 40 ms */
+    const wchar_t *b[] = { L"-v", L"error", L"-y", L"-f", L"lavfi", L"-i", L"testsrc2=s=160x120:r=25:d=3", L"-c:v", L"mpeg4", fast, NULL };
+    CHECK(tool(b));
+    l = vedit_list_new();
+    add(l, fast);
+    l->sources[0].fps_num = 1000; l->sources[0].fps_den = 1;
+    VeditOptions o = { .what = VEDIT_OUT_FRAME, .at_us = 1990000 };
+    CHECK(export(l, o, out));
+    /* a project whose video is shorter now tells it */
+    l->sources[0].fps_num = 25;
+    l->clips[0].out_us = 9 * SEC;
+    VeditProject x = { 0 }, y;
+    CHECK(vedit_project_save(l, &x, file, err, (int)sizeof err));
+    VeditList *r = vedit_project_open(file, ffprobe, NULL, &y, NULL, err, (int)sizeof err);
+    CHECK(r && y.lost == 1 && r->nclips == 1 && r->clips[0].out_us <= 3100000);
+    vedit_list_free(r);
+    vedit_list_free(l);
+}
+
 TEST(p_project) {
     wchar_t file[MAX_PATH * 2], out[VEDIT_PATH], out2[VEDIT_PATH];
     char err[300];
@@ -437,7 +473,7 @@ TEST(p_project) {
     fx_path(file, L"my edit.cqedit");
     VeditProject x = { .playhead_us = 5 }, y;
     CHECK(vedit_project_save(l, &x, file, err, (int)sizeof err));
-    VeditList *r = vedit_project_open(file, ffprobe, &y, NULL, err, (int)sizeof err);
+    VeditList *r = vedit_project_open(file, ffprobe, NULL, &y, NULL, err, (int)sizeof err);
     CHECK(r != NULL && y.playhead_us == 5);
     if (r) {
         r->on_keys = false;
@@ -446,7 +482,7 @@ TEST(p_project) {
     }
     vedit_list_free(r);
     CHECK(DeleteFileW(blue));
-    r = vedit_project_open(file, ffprobe, &y, NULL, err, (int)sizeof err);
+    r = vedit_project_open(file, ffprobe, NULL, &y, NULL, err, (int)sizeof err);
     CHECK(!r && strstr(err, "it's blue.mp4"));
     vedit_list_free(l);
     /* loudness */
@@ -467,7 +503,7 @@ TEST(p_project) {
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     static const struct { const char *name; void (*run)(void); } parts[] = {
-        { "filters", p_filters }, { "join", p_join }, { "overs", p_overs }, { "music", p_music }, { "outputs", p_outputs },
+        { "filters", p_filters }, { "join", p_join }, { "overs", p_overs }, { "music", p_music }, { "odd", p_odd }, { "outputs", p_outputs },
         { "reverse", p_reverse }, { "keep", p_keep }, { "project", p_project } };
     if (!vedit_tools(ffmpeg, ffprobe, VEDIT_PATH)) { printf("skipped: no ffmpeg\n"); return 77; }
     CHECK(vedit_caps(ffmpeg, &caps) && caps.no_filter == 0 && !caps.no_mp3);

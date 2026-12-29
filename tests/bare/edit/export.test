@@ -13,6 +13,7 @@ key shortcut+e
 wait 1
 shot "export.png"
 click #ve_go
+wait 60
 expect button "Show in folder"
 key shortcut+e
 click radio "Sound only"

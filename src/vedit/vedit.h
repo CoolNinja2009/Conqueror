@@ -460,6 +460,7 @@ enum { VEDIT_RUN_LOW_PRIORITY = 1 };   /* vedit_run_ex flags: the program runs b
  * program and all programs that it started (plat_proc_kill_tree) and waits 2 seconds at most. Returns the exit
  * code, or -1 when the program did not start or was stopped. err_tail (can be NULL) gets the last err_cap - 1
  * bytes of stderr. out can be NULL. */
+bool vedit_run_fits(const wchar_t *exe, const wchar_t *const *argv, int argc);   /* the command line is not too long for Windows */
 int vedit_run(const wchar_t *exe, const wchar_t *const *argv, int argc, const wchar_t *cwd,
               VeditOutFn out, void *user, volatile long *stop, char *err_tail, int err_cap);
 int vedit_run_ex(const wchar_t *exe, const wchar_t *const *argv, int argc, const wchar_t *cwd, unsigned flags,
@@ -541,19 +542,22 @@ bool vedit_picture_pixels(const wchar_t *ffmpeg, const wchar_t *path, int w, int
 typedef struct VeditProject {
     int64_t playhead_us;
     wchar_t saved_as[VEDIT_PATH];   /* a recovery file: the project file of the edit, or "" */
+    int     lost;                   /* vedit_project_open: the clips that are shorter or gone, because their video is shorter now */
 } VeditProject;
 
 /* The text of a project (UTF-8, on the heap). path: the project file, for the relative paths; "" for none. */
 char *vedit_project_text(const VeditList *l, const VeditProject *extra, const wchar_t *path);
 /* Reads the text. The sources and assets of the list have a path only: vedit_project_open fills the rest. NULL with a text
- * in err. */
-VeditList *vedit_project_parse(const char *text, const wchar_t *path, VeditProject *extra, char *err, int cap);
+ * in err. servers: "|name|name|", the servers that a path can name; NULL for none but the server of the project. */
+VeditList *vedit_project_parse(const char *text, const wchar_t *path, const wchar_t *servers, VeditProject *extra, char *err, int cap);
 /* Writes the file (a temporary file, then a replace). It refuses a file that is there and is no project. */
 bool vedit_project_save(const VeditList *l, const VeditProject *extra, const wchar_t *path, char *err, int cap);
 bool vedit_project_write(const char *text, const wchar_t *path, char *err, int cap);   /* the same with a text that is ready */
 /* Reads the file and probes its videos, music and pictures. A video that moved is searched next to the project file. Each
  * clip then fits into its source. It blocks: call it on a worker thread. */
-VeditList *vedit_project_open(const wchar_t *path, const wchar_t *ffprobe, VeditProject *extra, volatile long *stop, char *err, int cap);
+VeditList *vedit_project_open(const wchar_t *path, const wchar_t *ffprobe, const wchar_t *servers, VeditProject *extra, volatile long *stop, char *err, int cap);
+bool vedit_server_of(const wchar_t *path, wchar_t *out, int cap);
+bool vedit_server_known(const wchar_t *list, const wchar_t *server);
 bool vedit_is_project(const wchar_t *path);   /* by the extension */
 
 /* ---- the recovery journal (journal.c) -------------------------------------------------------------------------- */

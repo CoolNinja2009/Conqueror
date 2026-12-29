@@ -75,12 +75,14 @@ static mpv_handle *make_mpv(const char *vf, bool sound_only) {
 /* Waits for an event; false on a timeout, a shutdown or (for a load) the end of the file. */
 static bool wait_for(Deck *P, mpv_handle *h, mpv_event_id id, double secs) {
     double until = plat_ticks_ms() / 1000.0 + secs;
+    bool started = false;   /* a load also ends the file before it: only an end after the start of the new file is a failure */
     for (;;) {
         double left = until - plat_ticks_ms() / 1000.0;
         if (left <= 0) return false;
         mpv_event *e = M.mpv_wait_event(h, left);
         if (e->event_id == id) return true;
-        if (e->event_id == MPV_EVENT_SHUTDOWN || (e->event_id == MPV_EVENT_END_FILE && id == MPV_EVENT_FILE_LOADED))
+        if (e->event_id == MPV_EVENT_START_FILE) started = true;
+        if (e->event_id == MPV_EVENT_SHUTDOWN || (e->event_id == MPV_EVENT_END_FILE && id == MPV_EVENT_FILE_LOADED && started))
             return false;
         plat_lock_shared(&P->lock);
         bool stop = P->stop;

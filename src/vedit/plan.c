@@ -79,7 +79,7 @@ static bool same_format(const VeditSource *a, const VeditSource *b) {
     return !strcmp(a->container, b->container) && !strcmp(a->vcodec, b->vcodec) && a->width == b->width &&
            a->height == b->height && !strcmp(a->pix_fmt, b->pix_fmt) && !strcmp(a->v_time_base, b->v_time_base) &&
            !strcmp(a->acodec, b->acodec) && a->sample_rate == b->sample_rate && a->channels == b->channels &&
-           a->has_audio == b->has_audio;
+           a->has_audio == b->has_audio && a->rotation == b->rotation;
 }
 
 VeditCopyCheck vedit_copy_check(const VeditList *l) {
@@ -329,7 +329,7 @@ static int chapters_file(const VeditList *l, VeditPlan *p, const wchar_t *ext) {
             const VeditChapter *ch = s && s->nchapters ? &s->chapters[c->fx.reverse ? s->nchapters - 1 - k : k] : NULL;
             int64_t from = 0, to = 0;
             if (ch) {
-                int64_t a = ch->start_us + s->start_us, z = ch->end_us + s->start_us;
+                int64_t a = ch->start_us, z = ch->end_us;   /* ffprobe gives them on the clock of the file, as the clips */
                 if (a < c->in_us) a = c->in_us;
                 if (z > c->out_us) z = c->out_us;
                 if (z - a < 200000) continue;   /* a cut next to the edge of a chapter leaves a small part of it */
@@ -480,12 +480,19 @@ void vedit_atempo(char *out, size_t cap, double s) {
 
 /* The filter "reverse" keeps all of its frames in memory. So a clip in reverse is made in pieces, the last piece first,
  * each with no loss in a temporary file. The memory of one piece is 700 MB at most. */
-enum { REV_PIECES = 200, REV_BYTES = 700 * 1000 * 1000 };
+enum { REV_PIECES = 200, REV_BYTES = 700 * 1000 * 1000, REV_PRE_S = 5 };
 
 static void source_fps(const VeditSource *s, int *num, int *den) {
     *num = s->fps_num;
     *den = s->fps_den;
     if (*num <= 0 || *den <= 0 || (double)*num / *den > 300 || (double)*num / *den < 1) { *num = 30; *den = 1; }
+}
+
+/* The time of one frame, with the rate that the graph uses: a recording of a browser can say 1000 frames per second. */
+static int64_t frame_us(const VeditSource *s) {
+    int num, den;
+    source_fps(s, &num, &den);
+    return (1000000ll * den + num - 1) / num;
 }
 
 static bool reverse_steps(const VeditList *l, VeditPlan *p, VeditRev *rev, bool video, bool audio, char *err, int cap) {
@@ -514,16 +521,22 @@ static bool reverse_steps(const VeditList *l, VeditPlan *p, VeditRev *rev, bool 
             b_add(&list, "ffconcat version 1.0\n");
             for (int64_t end = frames; end > 0; end -= piece) {
                 int64_t from = end > piece ? end - piece : 0, n = end - from;
-                int64_t at = c->in_us + (int64_t)llround((double)from / fps * 1e6), dur = (int64_t)llround((double)n / fps * 1e6);
+                /* The piece starts some time before its first frame: a video with a changing frame rate can have no frame in it. */
+                int64_t pre = (int64_t)(fps * REV_PRE_S);
+                int64_t most = from + (int64_t)((double)(c->in_us - s->start_us) / 1e6 * fps);   /* also before the clip */
+                if (pre > most) pre = most;
+                if (pre < 0) pre = 0;
+                int64_t at = c->in_us + (int64_t)llround((double)(from - pre) / fps * 1e6), dur = (int64_t)llround((double)n / fps * 1e6);
                 _snwprintf(name, 31, L"part%d.mkv", ++part);
                 name[31] = 0;
                 int k = vedit_plan_temp(p, name);
                 Args a = { 0 };
                 if (k < 0) { free(list.p); return false; }
                 a_common(&a);
-                vedit_input(&a, s, at, dur, false);
+                vedit_input(&a, s, at, dur + (int64_t)llround((double)pre / fps * 1e6), false);
                 a_str(&a, "-an"); a_str(&a, "-sn"); a_str(&a, "-dn"); a_str(&a, "-map_chapters"); a_str(&a, "-1"); a_str(&a, "-vf");
-                a_fmt(&a, "fps=%d/%d:start_time=0,tpad=stop=-1:stop_mode=clone,trim=end_frame=%lld,reverse", num, den, (long long)n);
+                a_fmt(&a, "fps=%d/%d:start_time=0,tpad=stop=-1:stop_mode=clone,trim=start_frame=%lld:end_frame=%lld,setpts=PTS-STARTPTS,reverse", num, den,
+                      (long long)pre, (long long)(pre + n));
                 a_str(&a, "-c:v"); a_str(&a, "ffv1"); a_str(&a, "-level"); a_str(&a, "3"); a_str(&a, "-slices"); a_str(&a, "16");
                 a_path(&a, p->temp_files[k]);
                 if (!add_step(p, &a, dur)) { free(list.p); return false; }
@@ -1022,7 +1035,7 @@ static void trim_clip(VeditClip *c, int64_t before, int64_t after) {
  * whole video. */
 static bool build_frame(const VeditList *l, const VeditOptions *o, VeditPlan *p, char *err, int cap) {
     int64_t t = o->at_us, total = vedit_length(l);
-    int64_t frame = vedit_min_clip_us(&l->sources[l->clips[0].source]);
+    int64_t frame = frame_us(&l->sources[l->clips[0].source]);
     if (t > total - frame) t = total - frame;
     if (t < 0) t = 0;
     VeditMix m;
@@ -1041,7 +1054,7 @@ static bool build_frame(const VeditList *l, const VeditOptions *o, VeditPlan *p,
         const VeditClip *c = &l->clips[m.clip[i]];
         int64_t start = vedit_clip_start(l, m.clip[i]), len = vedit_clip_len(c), off = t - start;
         /* some frames before the time: a video with a lower frame rate has no frame right at the time */
-        int64_t own = vedit_min_clip_us(&l->sources[c->source]), before = off - 3 * (own > frame ? own : frame), after = off + 4 * frame;
+        int64_t own = frame_us(&l->sources[c->source]), before = off - (3 * (own > frame ? own : frame) > 1000000 ? 3 * (own > frame ? own : frame) : 1000000), after = off + 4 * frame;
         if (before < 0) before = 0;
         if (i == 1 || off < (int64_t)(c->fx.fade_in_s * 1e6)) before = 0;
         if ((m.n == 2 && i == 0) || len - off < (int64_t)(c->fx.fade_out_s * 1e6)) after = len;
@@ -1175,6 +1188,12 @@ bool vedit_plan_build(const VeditList *l, const VeditOptions *o, const VeditCaps
     if (!ok) {
         if (err && cap > 0 && !err[0]) set_err(err, cap, "Couldn't plan the export.");
         vedit_plan_free(p);
+        return false;
+    }
+    for (int i = 0; i < p->nsteps; i++) {
+        if (vedit_run_fits(p->ffmpeg, (const wchar_t *const *)p->steps[i].argv, p->steps[i].argc)) continue;
+        vedit_plan_free(p);
+        set_err(err, cap, "This edit has too many clips for one export. Export it in two parts, then join the two videos.");
         return false;
     }
     return true;

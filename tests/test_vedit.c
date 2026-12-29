@@ -2216,7 +2216,7 @@ TEST(t_plan_outputs) {
         CHECK(p->nsteps == want[i].steps && !p->copy && wcsstr(p->final_path, want[i].ext) != NULL && p->what == want[i].what);
         if (p->nsteps) join_step(&p->steps[p->nsteps - 1], got, sizeof got);
         CHECK(has_text(got, want[i].text));
-        if (want[i].what == VEDIT_OUT_FRAME) CHECK(has_text(got, "-i C:\\vid\\clip.mp4") && has_text(got, "-ss 4.899"));   /* it does not decode from the start */
+        if (want[i].what == VEDIT_OUT_FRAME) CHECK(has_text(got, "-i C:\\vid\\clip.mp4") && has_text(got, "-ss 3.999"));   /* it does not decode from the start */
         vedit_plan_free(p);
         free(p);
     }
@@ -2249,15 +2249,34 @@ TEST(t_plan_reverse) {
     CHECK(p->nsteps == 5 && p->ntexts == 1 && p->temp_bytes > 0 && p->length_us == 25000000);
     if (p->nsteps == 5) {
         join_step(&p->steps[0], got, sizeof got);
-        CHECK(has_text(got, "-ss 14.999500 -t 10.000000") && has_text(got, ",reverse") && has_text(got, "part1.mkv"));
+        CHECK(has_text(got, "-ss 9.999500 -t 15.000000") && has_text(got, "trim=start_frame=150:end_frame=450,setpts=PTS-STARTPTS,reverse") && has_text(got, "part1.mkv"));
         join_step(&p->steps[2], got, sizeof got);
-        CHECK(!has_text(got, "-ss ") && has_text(got, "end_frame=150,reverse"));
+        CHECK(!has_text(got, "-ss ") && has_text(got, "start_frame=0:end_frame=150,setpts=PTS-STARTPTS,reverse"));
         join_step(&p->steps[3], got, sizeof got);
         CHECK(has_text(got, "areverse") && has_text(got, "part4.wav"));
         CHECK(has_text(p->texts[0].text, "file 'part1.mkv'\nduration 10.000000\nfile 'part2.mkv'"));
     }
     vedit_plan_free(p);
     free(p);
+    vedit_list_free(l);
+}
+
+TEST(t_plan_many) {   /* a command line that Windows can not run is refused in the plan, with a reason */
+    wchar_t vid[MAX_PATH * 2], name[160];
+    wmemset(name, L'n', 140); wcscpy(name + 140, L".mp4");
+    fx_path(vid, name);
+    VeditList *l = mk_list(vid, 0, 60, false);
+    l->on_keys = false;
+    for (int i = 1; i < 250; i++) CHECK(vedit_split(l, i * 200000ll));
+    VeditOver t = mk_title(0, 1000000, "x");
+    CHECK(vedit_add_over(l, &t) == 0);
+    VeditOptions o = { .encode = true };
+    VeditCaps c = caps_of(false, true, false, false);
+    VeditPlan *p = vedit_plan_new();
+    char err[300] = "";
+    CHECK(!vedit_plan_build(l, &o, &c, L"C:\\ffmpeg.exe", p, err, sizeof err) && has_text(err, "too many clips"));
+    printf("    %s\n", err);
+    vedit_plan_free(p); free(p);
     vedit_list_free(l);
 }
 
@@ -2315,7 +2334,7 @@ TEST(t_project) {
     CHECK(vedit_project_save(l, &x, path, err, sizeof err) && vedit_project_save(l, &x, path, err, sizeof err));   /* new, then again */
     char *text = vedit_project_text(l, &x, path);
     CHECK(has_text(text, "rel=sub/my%20clip.mp4"));
-    VeditList *r = vedit_project_parse(text, path, &y, err, sizeof err);
+    VeditList *r = vedit_project_parse(text, path, NULL, &y, err, sizeof err);
     CHECK(r != NULL);
     if (r) {
         CHECK(y.playhead_us == 1234567 && r->nsources == 1 && !wcscmp(r->sources[0].path, vid) && r->nclips == 2 && r->nassets == 2);
@@ -2331,7 +2350,7 @@ TEST(t_project) {
     fx_path(path2, L"proj2\\edit.cqedit");
     fx_path(vid2, L"proj2\\sub\\my clip.mp4");
     CHECK(MoveFileW(dir, dir2));
-    r = vedit_project_parse(text, path2, &y, err, sizeof err);
+    r = vedit_project_parse(text, path2, NULL, &y, err, sizeof err);
     CHECK(r != NULL);
     if (r) CHECK_WSTR(r->sources[0].path, vid2);
     vedit_list_free(r);
@@ -2342,14 +2361,24 @@ TEST(t_project) {
     WIN32_FIND_DATAW fd;
     CHECK(FindFirstFileW(path, &fd) == INVALID_HANDLE_VALUE);
     /* Damaged text: no crash, a clear reason. Each cut of the text also has to be safe. */
-    CHECK(!vedit_project_parse("hello", NULL, &y, err, sizeof err) && has_text(err, "isn't a video project"));
-    CHECK(!vedit_project_parse("conqueror-video-edit 2\n", NULL, &y, err, sizeof err) && has_text(err, "newer"));
-    CHECK(!vedit_project_parse("conqueror-video-edit 1\nclip video=0 in=0 out=5\n", NULL, &y, err, sizeof err) && has_text(err, "damaged"));
-    CHECK(!vedit_project_parse("conqueror-video-edit 1\nvideo path=a\nlogo from=0 to=5 file=7\n", NULL, &y, err, sizeof err));
-    CHECK(!vedit_project_parse("conqueror-video-edit 1\nvideo path=a\nclip video=9 in=0 out=5\n", NULL, &y, err, sizeof err));
+    CHECK(!vedit_project_parse("hello", NULL, NULL, &y, err, sizeof err) && has_text(err, "isn't a video project"));
+    CHECK(!vedit_project_parse("conqueror-video-edit 2\n", NULL, NULL, &y, err, sizeof err) && has_text(err, "newer"));
+    CHECK(!vedit_project_parse("conqueror-video-edit 1\nclip video=0 in=0 out=5\n", NULL, NULL, &y, err, sizeof err) && has_text(err, "damaged"));
+    CHECK(!vedit_project_parse("conqueror-video-edit 1\nvideo path=a\nlogo from=0 to=5 file=7\n", NULL, NULL, &y, err, sizeof err));
+    CHECK(!vedit_project_parse("conqueror-video-edit 1\nvideo path=a\nclip video=9 in=0 out=5\n", NULL, NULL, &y, err, sizeof err));
+    /* A path of another server is not opened: only a server that the user knows, or the one of the project. */
+    const char *evil = "conqueror-video-edit 1\nvideo path=\\\\evil\\s\\x.mp4\nclip video=0 in=0 out=5\n";
+    r = vedit_project_parse(evil, L"C:\\p\\a.cqedit", L"|nas|", &y, err, sizeof err);
+    CHECK(r && !wcscmp(r->sources[0].path, L"C:\\p\\x.mp4"));
+    vedit_list_free(r);
+    r = vedit_project_parse(evil, NULL, NULL, &y, err, sizeof err);
+    vedit_list_free(r);
+    wchar_t srv[64];
+    CHECK(vedit_server_of(L"\\\\nas\\s\\x", srv, 64) && !wcscmp(srv, L"nas") && !vedit_server_of(L"\\\\?\\C:\\x", srv, 64) && !vedit_server_of(L"C:\\x", srv, 64));
+    CHECK(vedit_server_known(L"|a|NAS|", L"nas") && !vedit_server_known(L"|nas2|", L"nas") && !vedit_server_known(L"|xnas|", L"nas") && !vedit_server_known(L"", L"nas") && !vedit_server_known(NULL, L"nas"));
     for (size_t n = strlen(text); n > 0; n--) {
         text[n - 1] = 0;
-        vedit_list_free(vedit_project_parse(text, NULL, &y, err, sizeof err));
+        vedit_list_free(vedit_project_parse(text, NULL, NULL, &y, err, sizeof err));
     }
     test_checks++;
     free(text);
@@ -2378,6 +2407,7 @@ int main(void) {
     RUN(t_plan_composed);
     RUN(t_plan_outputs);
     RUN(t_plan_reverse);
+    RUN(t_plan_many);
     RUN(t_plan_keep);
     RUN(t_project);
     RUN(t_edl_keys);

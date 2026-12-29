@@ -134,6 +134,27 @@ void vp_init(void) {
 }
 
 int vp_recoverable(void) { return P.found; }
+int vp_look(void) { look(); return P.found; }
+
+/* The servers of the videos that the user opened, as "|nas|media|". A project of another person must not make Windows sign in
+ * to a server that the user never used. */
+#define SERVERS "edit.servers"
+void vp_servers(wchar_t *out, int cap) {
+    char u8[1500] = "";
+    out[0] = 0;
+    if (db_get_text(SERVERS, u8, sizeof u8)) w_from_u8(out, cap, u8, -1);
+}
+
+void vp_trust(const wchar_t *path) {
+    wchar_t name[256], all[1500], next[1800];
+    char u8[1500];
+    vp_servers(all, 1500);
+    if (!vedit_server_of(path, name, 256) || vedit_server_known(all, name)) return;
+    _snwprintf(next, 1799, L"|%ls%ls", name, all[0] ? all : L"|");
+    next[1799] = 0;
+    if (wcslen(next) < 480) { u8_from_w(u8, sizeof u8, next, -1); db_set_text(SERVERS, u8); }
+    else { _snwprintf(next, 1799, L"|%ls|", name); u8_from_w(u8, sizeof u8, next, -1); db_set_text(SERVERS, u8); }   /* full: start again */
+}
 
 void vp_frame(void) {
     if (P.then) {
@@ -254,8 +275,13 @@ void vp_dialogs(void) {
         bool ok = false;
         if (c[0] && ve_have_edit()) {
             w_from_u8(w, VEDIT_PATH - 16, c, -1);
-            if (!vedit_is_project(w)) wcscat(w, VEDIT_PROJECT_EXT);
-            ok = save_to(w);
+            bool added = !vedit_is_project(w);
+            if (added) wcscat(w, VEDIT_PROJECT_EXT);
+            wchar_t api[VEDIT_PATH + 8];
+            api_path(api, VEDIT_PATH + 8, w);
+            if (added && plat_attrs(api) != PLAT_ATTR_INVALID)   /* the dialog asked about the name without the extension */
+                app_toast("A project with this name is already there. Choose another name.");
+            else ok = save_to(w);
         }
         if (P.then_after) {
             P.then_after = false;

@@ -123,6 +123,10 @@ The export engine (`vedit_export_run`, `vedit_export_start`) is in the section "
 - The project has the paths of the videos, not the videos. It also has the path from its own folder, so that a folder
   with the project and its videos can move.
 - A save never replaces a file that is not a project.
+- A project can come from another person. A path on a server opens only when the user opened a file of that server before,
+  or when the project is on the same server. The setting `edit.servers` has these names. Windows would else sign in to an
+  unknown server. For another path, the editor looks for the file next to the project.
+- When a video is shorter than before, its clips become shorter or go. The editor tells the number of clips.
 - The editor writes a copy 2 seconds after a change to `video-edits` in the state folder. A lock file tells that a
   window uses the copy. At the next start of the editor, a copy without a lock is offered with Restore.
 - Conqueror removes the copy after a save or "Don't save". It removes copies that are older than 60 days.
@@ -157,6 +161,7 @@ hides its button or gives the reason, and the plan of the export fails before a 
 
 ## Limits
 
+- One export can have about 100 to 200 clips, because Windows limits the length of a command line. The plan refuses more.
 - One video track, up to 16 sources, 256 clips and one music track.
 - A stream copy keeps all audio streams, and the subtitles and chapters that the new file can hold. An
   encode of one video also keeps all audio streams. An edit through `graph.c` has one sound.
