@@ -235,7 +235,7 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:edit keyframes` | Sets whether each cut moves to a keyframe. | K | video editor keys |
 | `:edit zoom <in / out / fit>` | Shows more or less time in the timeline. | +, -, 0 | video editor keys |
 | `:edit filters` | Shows or hides the filters. | F | video editor keys |
-| `:edit crop [width height left top]` | Crops the picture to a rectangle. Without numbers, removes the crop. |  |  |
+| `:edit crop [shape, or width height left top]` | Crops the picture to a shape (`16:9`) or a rectangle. Without a value, removes the crop. |  |  |
 | `:edit rotate [0 / 90 / 180 / 270]` | Turns the picture clockwise. Without a value, it shows the filters. |  |  |
 | `:edit speed [number]` | Sets the speed, from 0.25 to 4. Without a value, it shows the filters. |  |  |
 | `:edit color [brightness contrast saturation]` | Sets the brightness (-1 to 1), the contrast (0.5 to 2) and the saturation (0 to 3). Without values, it shows the filters. |  |  |
@@ -245,6 +245,23 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:edit export` | Shows the export options and makes a new video file. The export runs in the background, and up to 8 exports wait. The original file does not change, except with "Replace the original": then the original goes to the Recycle Bin, and Undo puts it back. | Ctrl+E | video editor keys, changes files |
 | `:edit close` | Closes the edit. Asks first if the edit has changes. | Ctrl+W | video editor keys |
 | `:edit stop [all]` | Stops the running export and removes its temporary files. With "all", queued exports stop too. Without an export, it shows "No export is running.". |  |  |
+| `:edit save` | Saves the edit as a project (`.cqedit`), so you can go on later. | Ctrl+S | video editor keys |
+| `:edit saveas` | Saves the edit as a new project file. | Ctrl+Shift+S | video editor keys |
+| `:edit restore` | Opens the edit that was not saved when Conqueror closed. |  |  |
+| `:edit select [all / none]` | Selects all clips, or none. | Ctrl+A | video editor keys |
+| `:edit move <left / right>` | Moves the selected clips one place. | Ctrl+Shift+Left, Ctrl+Shift+Right | video editor keys |
+| `:edit step [frames]` | Moves the playhead by exact frames. A negative number goes back. | `.` and `,` | video editor keys |
+| `:edit flip` | Changes left and right, or top and bottom. |  |  |
+| `:edit mute` | Removes the sound of the selected clips, or puts it back. |  |  |
+| `:edit reverse` | Plays the selected clips from the end to the start. |  |  |
+| `:edit steady` | Removes the shake of the camera from the selected clips. |  |  |
+| `:edit loudness` | Measures the sound and makes the clips equally loud. |  |  |
+| `:edit transition` | Sets the change between two clips, and its seconds. |  |  |
+| `:edit music [file]` | Puts music below the video. |  |  |
+| `:edit picture [file]` | Puts a picture, such as a logo, on top of the video. |  |  |
+| `:edit title [text]` | Puts text on the video at the playhead. | T | video editor keys |
+| `:edit marker` | Adds or removes a marker at the playhead, or goes to the next one. | M | video editor keys |
+| `:edit frame` | Saves the picture at the playhead as a PNG file. |  | changes files |
 | `:net` | Shows your network identity and who can see you. The first time, sets up the network. |  |  |
 | `:net lock` | Locks your network identity until you enter the password. |  |  |
 | `:net recovery` | Saves a recovery file for your network identity in Documents. Asks for the password first. |  |  |

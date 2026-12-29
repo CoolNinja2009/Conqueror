@@ -68,6 +68,12 @@ def main():
             for f, t in before.items():   # the editor never changes a video of the user
                 if not os.path.isfile(os.path.join(folder, f)) or os.path.getmtime(os.path.join(folder, f)) != t:
                     text, code = text + f'\n{f} changed\n', 1
+            made = os.path.join(folder, 'first (edited).mp4')
+            if name == 'all':   # the length, the sound and one picture of the export
+                err = subprocess.run([ffmpeg, '-hide_banner', '-i', made], capture_output=True, text=True, errors='replace').stderr
+                if 'Duration: 00:00:12.0' not in err or 'Audio: aac' not in err or '1280x720' not in err:
+                    text, code = text + f'\nwrong export: {err}\n', 1
+                subprocess.run([ffmpeg, '-y', '-v', 'error', '-ss', '7.6', '-i', made, '-frames:v', '1', os.path.join(shots, 'all-export.png')])
             return code, text + 'files: ' + ', '.join(sorted(set(os.listdir(folder)) - set(before)))
 
         bad = 0

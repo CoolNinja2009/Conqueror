@@ -1,0 +1,38 @@
+# All in one export: a cross-fade, a title, a picture and music. The preview and the export must look the same at 7.6 s.
+click row "first.mp4"
+key shortcut+l
+type ":edit"
+key enter
+expect list-item "Clip 1 of 1, first.mp4, starts at 0:00.0, 0:08.0"
+key shortcut+l
+type ":edit add second.mp4"
+key enter
+wait 20
+key shortcut+l
+type ":edit transition fade 1"
+key enter
+expect text "2 clips  ·  0:12.0  ·  Not saved"
+click #vedit_timeline
+key shortcut+right
+key period
+key period
+key period
+key period
+key shortcut+l
+type ":edit title Hello"
+key enter
+answer-dialog "files/logo.png"
+click button "Picture"
+expect list-item "Picture logo.png"
+answer-dialog "files/song.wav"
+click button "Music"
+expect list-item "Music song.wav"
+key escape
+wait 60
+expect text "Reading the keyframes: 0%" gone
+wait 60
+shot "all-preview.png"
+key shortcut+e
+click #ve_go
+wait 60
+expect button "Show in folder"

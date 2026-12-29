@@ -816,6 +816,13 @@ AV1. It uses the encoders of the graphics card (NVIDIA NVENC, Intel Quick Sync, 
 Foundation) that pass a short test encode. When they fail, it uses a processor encoder. See
 [video-editor.md](video-editor.md), section "Hardware export".
 
+- An edit is saved as a project file (`.cqedit`). Conqueror also keeps a copy while you edit, and offers it after a crash.
+- You can drag clips to a new place, select more than one clip, and set speed, crop, turn, flip, color, sound and fades
+  for each clip. Two clips can change with a cross-fade or through black.
+- Titles, pictures and music have their own rows in the timeline. The music can become quieter while someone speaks.
+- *Export* makes a video, a sound file (MP3, M4A or WAV), a GIF or a picture. Without filters, it copies the video with
+  no quality loss.
+
 The download manager (`:download`, the Downloads tab) runs `aria2c.exe` for files, torrents and magnet links, and
 `yt-dlp.exe` for video pages. The build does not include them. `ConquerorRemote.exe` finds them through
 `CONQUEROR_ARIA2` and `CONQUEROR_YTDLP`, next to itself (also in a `tools` folder), in the Links folder of winget,

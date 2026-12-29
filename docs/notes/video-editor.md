@@ -14,7 +14,17 @@ for the UI are in `docs/notes/m13-wording.md`.
 | `src/vedit/plan.c` | The copy check and the plan builder (the ffmpeg command lines). |
 | `src/vedit/enc.c` | The table of the video encoders and the choice of the encoders for an export. |
 | `src/vedit/run.c`, `probe.c`, `export.c` | Child processes, the probe, the keyframe scan and the export engine. |
-| `src/ui_vedit.c`, `src/ui_vedit_preview.c` | The workspace, the 24 commands and the preview. |
+| `src/vedit/graph.c` | The filter graph of an edit that has more than cuts. |
+| `src/vedit/measure.c` | Frames, sound peaks, loudness, and the pixels of titles and pictures for the window. |
+| `src/vedit/project.c` | The project file. |
+| `src/ui_vedit.c`, `src/ui_vedit.h` | The workspace: state, commands, keys, play, tools. The header is private to `ui_vedit*.c`. |
+| `src/ui_vedit_timeline.c` | The timeline: drags, selection, snap, frames, sound waves, markers. |
+| `src/ui_vedit_panel.c` | The values of the selected clips, title, picture or music. |
+| `src/ui_vedit_sheets.c` | The sheets Export, Stop and Close. |
+| `src/ui_vedit_project.c` | Save, the copy for recovery, and the file dialogs. |
+| `src/ui_vedit_media.c` | The workers that read frames, sound and titles for the window. |
+| `src/ui_vedit_preview.c` | The mpv decks: two for video and one for music. |
+| `src/ui_vedit_export.c` | The export queue. |
 
 ## The edit list
 
@@ -27,8 +37,11 @@ for the UI are in `docs/notes/m13-wording.md`.
 - When `on_keys` is true, split, set start, set end and trim edge move the time to the nearest keyframe. The start
   and the end of a source are always permitted. When the index does not cover the time, the operation fails with
   `VEDIT_WAIT_KEYS`.
-- The filters are for the whole output: crop, rotate, speed, brightness, contrast, saturation, gain and fades.
-- The clipboard of the editor holds one clip. It is not the Windows clipboard.
+- Each clip has its own filters: speed, crop, rotate, flip, brightness, contrast, saturation, gain, mute, fades, reverse,
+  less shake and the correction of its loudness.
+- The timeline shows the time of the output. A speed of 2 makes a clip half as long, and a cross-fade makes two clips overlap.
+- The list also holds up to 32 titles and pictures, one music track and up to 64 markers. Undo includes all of them.
+- The clipboard of the editor holds the selected clips. It is not the Windows clipboard.
 
 ## The stream-copy recipe
 
@@ -104,19 +117,55 @@ The plan holds:
 
 The export engine (`vedit_export_run`, `vedit_export_start`) is in the section "The export".
 
-## Limits of version one
+## Project files
 
-- One video track. Each filter applies to the whole output.
-- The program keeps the first video stream and all audio streams. It drops subtitles, chapters and data streams.
-- Up to 16 sources and 256 clips. The editor clipboard holds one clip.
-- The timeline shows frames for the clips of the source under the playhead only (`thumbs` holds one file).
-- The length in the timeline is the source time. It does not show the change of the speed filter.
-- The preview has no frame step. Left and Right do an exact seek of one frame, or a snap to a keyframe.
+- A project is a UTF-8 text file with the extension `.cqedit`. The header comment of `src/vedit/project.c` has the format.
+- The project has the paths of the videos, not the videos. It also has the path from its own folder, so that a folder
+  with the project and its videos can move.
+- A save never replaces a file that is not a project.
+- The editor writes a copy 2 seconds after a change to `video-edits` in the state folder. A lock file tells that a
+  window uses the copy. At the next start of the editor, a copy without a lock is offered with Restore.
+- Conqueror removes the copy after a save or "Don't save". It removes copies that are older than 60 days.
+
+## The composed graph
+
+An edit with only cuts uses the stream copy or the encode of one source. Each other edit uses `src/vedit/graph.c`:
+
+1. Each clip gets its filters, the size of the output and a fixed count of frames and samples.
+2. `concat`, `xfade` and `acrossfade` join the clips. "Through black" is a fade out and a fade in.
+3. `drawtext` and `overlay` put the titles and the pictures on top. The text of a title goes through a file and never
+   into the graph, so no character of the user can change the graph.
+4. `sidechaincompress` makes the music quieter while the video has sound, and `amix` adds it.
+
+A reversed clip needs all its frames in memory. Thus the export first writes it in short parts, from the last part to the first.
+
+The bundled ffmpeg has no `vidstab`, so "Less shake" uses `deshake`. `loudnorm` changes the sound over time, so
+"Same loudness" measures each clip with `ebur128` and uses one gain to get to -16 LUFS.
+
+`vedit_caps` reads the list of filters one time. When a filter is missing, the window
+hides its button or gives the reason, and the plan of the export fails before a file is made.
+
+## The window
+
+- Two mpv decks show the video. The second deck gets the next clip before a joint and draws the cross-fade.
+- The titles in the preview are pixels that ffmpeg made with the filter of the export, so they look the same.
+- The music plays in a third deck. The window calculates the lower volume from the sound peaks. This is near to the export,
+  but not equal.
+- mpv runs without `deshake` while the preview is paused, because one frame has no frame before it.
+- `python tools/test_video_editor.py <build folder> [name]` tests the window hidden, with videos that it makes. The scripts
+  are in `tests/bare/edit/`.
+
+## Limits
+
+- One video track, up to 16 sources, 256 clips and one music track.
+- A stream copy keeps all audio streams, and the subtitles and chapters that the new file can hold. An
+  encode of one video also keeps all audio streams. An edit through `graph.c` has one sound.
+- The editor has no automatic subtitles, no green screen and no change of a value over time.
 - The bundled LGPL ffmpeg has no libx264 and no libx265. On the processor, H.264 uses OpenH264 or Media Foundation,
   HEVC has no encoder, and AV1 uses SVT-AV1, libaom or rav1e. See "Hardware export".
 - The bundled LGPL ffmpeg has no `eq` filter (it is GPL only). The color filters use `lutyuv` for the brightness
   and the contrast of the luma, and `hue=s=` for the saturation. A comma in the `lutyuv` text is `\,`.
-- In the Liquid look, the `:` address bar is hidden while the workspace shows. Use Ctrl+K there.
+- In the Liquid look, the `:` address bar is hidden while the workspace shows. Use Ctrl+K or Ctrl+L there.
 
 ## The export
 

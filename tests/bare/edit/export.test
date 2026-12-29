@@ -32,5 +32,5 @@ shot "export2.png"
 click #ve_go
 wait 1
 click button "Save frame"
-wait 600
+wait 60
 shot "exported.png"
