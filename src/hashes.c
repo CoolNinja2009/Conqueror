@@ -23,7 +23,7 @@ static void to_hex(const uint8_t *b, int n, char *out) {
 static bool open_all(PlatHash *h[HASH_KINDS]) {
     for (int k = 0; k < HASH_KINDS; k++) h[k] = plat_hash_new((PlatHashAlg)k);
     for (int k = 0; k < HASH_KINDS; k++)
-        if (!h[k]) { for (int i = 0; i < HASH_KINDS; i++) plat_hash_free(h[i]); return false; }
+        if (!h[k]) { for (int i = 0; i < HASH_KINDS; i++) { plat_hash_free(h[i]); h[i] = NULL; } return false; }
     return true;
 }
 
@@ -172,8 +172,9 @@ int hash_clean(const char *pasted, char *out, int cap) {
     if (letter && (*p == ':' || *p == '=')) s = p + 1;
     int n = 0;
     /* all of it, when it is only hex with spaces ("a1 b2 c3 ..." from certutil) */
-    if (hex_only(s, (int)strlen(s), out, cap, &n) && n) return n;
-    /* else the first word that is a hash of a known length ("<hash>  file.iso" from sha256sum) */
+    bool hex = hex_only(s, (int)strlen(s), out, cap, &n);
+    if (hex && (n == 32 || n == 40 || n == 64)) return n;
+    /* else the first word that is a hash of a known length ("<hash>  file.iso" from sha256sum; the name can be hex too) */
     for (const char *w = s; *w;) {
         while (is_space(*w)) w++;
         const char *e = w;
@@ -181,6 +182,7 @@ int hash_clean(const char *pasted, char *out, int cap) {
         if (e > w && hex_only(w, (int)(e - w), out, cap, &n) && (n == 32 || n == 40 || n == 64)) return n;
         w = e;
     }
+    if (hex && hex_only(s, (int)strlen(s), out, cap, &n) && n) return n;
     out[0] = 0;
     return 0;
 }

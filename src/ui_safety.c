@@ -12,6 +12,7 @@
 #include "ui_safety.h"
 #include "ui_seeds.h"
 #include "elevate.h"
+#include "icons.h"
 #include "ops.h"
 #include "recover.h"
 #include "ui_commands.h"
@@ -100,6 +101,7 @@ static struct {
     Work *load, *act;
     /* the "couldn't" sheet */
     Sheet sheet;
+    bool up;                      /* the Enter that opened the sheet is up, so the next one is an answer */
     UiSafeOp op;
     wchar_t **paths;
     uint32_t *errors;
@@ -125,6 +127,18 @@ static struct {
 static void free_list(wchar_t **l, int n) {
     for (int i = 0; l && i < n; i++) free(l[i]);
     free(l);
+}
+
+/* The attributes of a path of any length, and an item back from the Recycle Bin to one. */
+static uint32_t attrs_of(const wchar_t *path) {
+    wchar_t api[ADDR_MAX + 16];
+    path_for_api(api, countof(api), path);
+    return plat_attrs(api);
+}
+static uint32_t put_back(const wchar_t *recycled, const wchar_t *to) {
+    wchar_t api[ADDR_MAX + 16];
+    path_for_api(api, countof(api), to);
+    return plat_recycle_restore(recycled, api);
 }
 
 static void leaf8(char *out, int cap, const wchar_t *path) { u8_from_w(out, cap, path ? path_leaf(path) : L"", -1); }
@@ -343,6 +357,10 @@ static const char *reason_of(uint32_t e) {
 /* Retry: the same operation again, for the failed items only. */
 static void retry(void) {
     const wchar_t *const *p = (const wchar_t *const *)S.paths;
+    if (S.op != UI_SAFE_RENAME && (ui_xfer_busy() || ui_ops_busy())) {
+        app_toast("Wait for the current transfer to finish.");
+        return;   /* the sheet stays, with the items */
+    }
     switch (S.op) {
     case UI_SAFE_COPY: case UI_SAFE_MOVE:
         if (S.target) ui_xfer_drop(p, S.n, S.op == UI_SAFE_MOVE, S.target);
@@ -352,6 +370,7 @@ static void retry(void) {
         break;
     case UI_SAFE_RENAME: {
         if (!S.target) break;
+        ui_seeds_let_go(p, 1);
         uint32_t e = ops_rename(S.paths[0], S.target);
         char name[NAME_MAX_U8];
         u8_from_w(name, sizeof name, S.target, -1);
@@ -367,6 +386,10 @@ static void retry(void) {
         wchar_t parent[ADDR_MAX], now[ADDR_MAX];
         app_toast("Renamed to \"%s\"", name);   /* first: a new message removes the Undo button */
         if (path_parent(S.paths[0], parent, ADDR_MAX) && path_join(now, ADDR_MAX, parent, S.target)) {
+            icons_moved(S.paths[0], now);   /* a folder keeps the icon it was given */
+            ui_seeds_moved(S.paths[0], now);
+            const wchar_t *place = now;
+            ui_xfer_tags_moved(p, &place, 1);
             uint32_t mark = ui_undo_mark();
             ui_undo_rename(now, path_leaf(S.paths[0]));
             app.toast_undo = ui_undo_mark() != mark;
@@ -462,7 +485,7 @@ static void restore_admin_end(Work *w) {
     const wchar_t **back = calloc((size_t)(w->n ? w->n : 1), sizeof *back);
     int n = 0;
     for (int i = 0; back && !w->error && i < w->n; i++)
-        if (plat_attrs(w->list[i]) != PLAT_ATTR_INVALID) back[n++] = w->list[i];
+        if (attrs_of(w->list[i]) != PLAT_ATTR_INVALID) back[n++] = w->list[i];
     if (w->error == PLAT_ERR_CANCELLED) app_toast("The administrator step was canceled. The items stay in the " W_BIN ".");
     else if (w->error) app_toast("Couldn't start the administrator step (" W_ERR_TEXT ").", W_ERR_ARG(w->error));
     else if (n == w->n) app_toast(n == 1 ? "Restored 1 item as an administrator." : "Restored %d items as an administrator.", n);
@@ -502,7 +525,7 @@ static void restore_marked(void) {
     if (!n) { app_toast("Select the items to restore."); return; }
     BinUndo *u = calloc(1, sizeof *u);
     if (u) u->paths = calloc((size_t)n, sizeof *u->paths);
-    char first[NAME_MAX_U8] = "", why[160] = "";
+    char first[NAME_MAX_U8] = "", why[NAME_MAX_U8 + 96] = "";
     for (int i = 0; i < S.bin.count; i++) {
         if (!S.mark[i]) continue;
         RbItem *it = &S.bin.items[i];
@@ -654,7 +677,7 @@ static void restore_version(const VerItem *v) {
     leaf8(S.rv_name, sizeof S.rv_name, S.item);
     when_text(S.rv_when, sizeof S.rv_when, v);
     if (!S.rv_path || !S.rv_version) { rv_clear(); return; }
-    if (plat_attrs(S.item) == PLAT_ATTR_INVALID) { rv_copy(); return; }   /* the item is gone: only the copy */
+    if (attrs_of(S.item) == PLAT_ATTR_INVALID) { rv_copy(); return; }   /* the item is gone: only the copy */
     const wchar_t *one[1] = { S.item };
     if (!ui_seeds_free_or_say(one, 1)) { rv_clear(); return; }
     S.job = ops_delete(one, 1, true, plat_ui_owner(), app_wake);
@@ -691,12 +714,13 @@ static void step(void) {
         S.job = NULL;
         S.phase = PH_IDLE;
         if (st != OPS_ITEM_DONE) {
-            if (S.rv_recycled) plat_recycle_restore(S.rv_recycled, S.rv_path);   /* the item comes back */
+            if (S.rv_recycled) put_back(S.rv_recycled, S.rv_path);   /* the item comes back */
             const char *w = reason_of(err);
             app_toast("Couldn't restore the version%s%s. Nothing was changed.", w ? " because " : "", w ? w : "");
             rv_clear();
             return;
         }
+        app_toast("Restored \"%s\" from %s", S.rv_name, S.rv_when);   /* first: a new message removes the Undo button */
         RvUndo *u = calloc(1, sizeof *u);
         if (u && S.rv_recycled) {
             u->path = w_dup(S.rv_path);
@@ -710,7 +734,6 @@ static void step(void) {
         } else {
             free(u);
         }
-        app_toast("Restored \"%s\" from %s", S.rv_name, S.rv_when);
         rv_clear();
         if (S.view == V_VER) load();
         return;
@@ -719,7 +742,7 @@ static void step(void) {
         ops_free(S.job);
         S.job = NULL;
         S.phase = PH_IDLE;
-        uint32_t e = st == OPS_ITEM_DONE && S.rv_recycled ? plat_recycle_restore(S.rv_recycled, S.rv_path) : 1;
+        uint32_t e = st == OPS_ITEM_DONE && S.rv_recycled ? put_back(S.rv_recycled, S.rv_path) : 1;
         if (!e) app_toast("Undid the restore of \"%s\"", S.rv_name);
         else app_toast("Couldn't undo the restore of \"%s\". The earlier item is in the " W_BIN ".", S.rv_name);
         rv_clear();
@@ -1146,7 +1169,7 @@ static void ver_view(void) {
                 text(when, L.text, 170);
                 bare_row(.width = 90, .justify = BARE_END) { text(sz, L.muted, 0); }
                 bare_row(.width = BARE_GROW, .clip = true, .pad = { 0, 0, 0, 12 }) { text(src, L.muted, 0); }
-                bool idle = S.phase == PH_IDLE;
+                bool idle = S.phase == PH_IDLE && !S.load;   /* a new list can change the places of the versions */
                 if (ui_button(BARE_IDI("ver_open", (uint32_t)k), IC_OPEN, "Open", !S.act, false).clicked) open_version(v);
                 if (ui_button(BARE_IDI("ver_copy", (uint32_t)k), IC_COPY, "Copy to", true, false).clicked) copy_version(v);
                 if (ui_button(BARE_IDI("ver_restore", (uint32_t)k), IC_RESTORE_ITEM, "Restore", idle && !v->dir, false).clicked) {
@@ -1263,7 +1286,7 @@ static void lockers_box(void) {
     }
 }
 
-static void failed_sheet(void) {
+static void failed_sheet(bool enter) {
     if (escape_pressed()) { S.sheet = SH_NONE; failed_clear(); return; }
     char title[NAME_MAX_U8 + 96], name[NAME_MAX_U8];
     leaf8(name, sizeof name, S.n ? S.paths[0] : NULL);
@@ -1302,14 +1325,13 @@ static void failed_sheet(void) {
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             if (S.info_only) {
                 bool again = ui_button(BARE_ID("safe_again"), IC_REFRESH, "Look again", true, false).clicked;
-                bool done = ui_button(BARE_ID("safe_done"), 0, "Close", true, true).clicked || bare_key_pressed(BARE_KEY_ENTER);
+                bool done = ui_button(BARE_ID("safe_done"), 0, "Close", true, true).clicked || enter;
                 if (again) find_lockers();
                 else if (done) { S.sheet = SH_NONE; failed_clear(); }
             } else {
                 bool skip = ui_button(BARE_ID("safe_skip"), 0, "Skip", true, false).clicked;
                 bool admin = admin_possible() && ui_button(BARE_ID("safe_admin"), IC_SHIELD, "Try as administrator", !S.act, false).clicked;
-                bool again = ui_button(BARE_ID("safe_retry"), IC_REFRESH, "Retry", true, true).clicked ||
-                             bare_key_pressed(BARE_KEY_ENTER);
+                bool again = ui_button(BARE_ID("safe_retry"), IC_REFRESH, "Retry", true, true).clicked || enter;
                 if (skip) { S.sheet = SH_NONE; failed_clear(); }
                 else if (admin) run_as_admin();
                 else if (again) retry();
@@ -1369,7 +1391,7 @@ static void purge_sheet(bool all) {
     }
 }
 
-static void restore_sheet(void) {
+static void restore_sheet(bool enter) {
     if (escape_pressed() || S.ver_i < 0 || S.ver_i >= S.ver.count) { S.sheet = SH_NONE; return; }
     VerItem *v = &S.ver.items[S.ver_i];
     char title[NAME_MAX_U8 + 64], name[NAME_MAX_U8], when[64], line[NAME_MAX_U8 + 200];
@@ -1383,8 +1405,7 @@ static void restore_sheet(void) {
         para(line, L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             bool cancel = ui_button(BARE_ID("safe_restore_no"), 0, "Cancel", true, false).clicked;
-            bool yes = ui_button(BARE_ID("safe_restore_yes"), IC_RESTORE_ITEM, "Restore", true, true).clicked ||
-                       bare_key_pressed(BARE_KEY_ENTER);
+            bool yes = ui_button(BARE_ID("safe_restore_yes"), IC_RESTORE_ITEM, "Restore", true, true).clicked || enter;
             if (cancel) S.sheet = SH_NONE;
             else if (yes) { S.sheet = SH_NONE; restore_version(v); }
         }
@@ -1392,8 +1413,12 @@ static void restore_sheet(void) {
 }
 
 void ui_safety_sheet(void) {
+    bool pressed = bare_key_pressed(BARE_KEY_ENTER), enter = S.up && pressed;
+    if (S.sheet != SH_NONE && !S.up) bare_focus(0);   /* the button behind the sheet must not get the next Enter */
+    if (S.sheet == SH_NONE) S.up = false;
+    else if (!pressed && !bare_key_down(BARE_KEY_ENTER)) S.up = true;
     switch (S.sheet) {
-    case SH_FAILED: failed_sheet(); break;
+    case SH_FAILED: failed_sheet(enter); break;
     case SH_CLOSE: close_sheet(); break;
     case SH_PURGE: case SH_EMPTY:
         if (!ui_safety_shown() || S.view != V_BIN) S.sheet = SH_NONE;
@@ -1401,7 +1426,7 @@ void ui_safety_sheet(void) {
         break;
     case SH_RESTORE:
         if (!ui_safety_shown() || S.view != V_VER) S.sheet = SH_NONE;
-        else restore_sheet();
+        else restore_sheet(enter);
         break;
     default: break;
     }

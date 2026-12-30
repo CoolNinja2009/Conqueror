@@ -217,22 +217,43 @@ typedef struct Renames {
     const wchar_t *const *names;
     wchar_t **cur, **dirs;          /* where each item is now, and its folder */
     uint32_t *errors;
-    int done;
+    int done, n;
 } Renames;
+
+/* Item i has the path `to` now. The items of the batch that are inside it (search results) went with it. */
+static void set_now(Renames *r, int i, const wchar_t *to) {
+    size_t old = wcslen(r->cur[i]);
+    wchar_t p[32768];
+    path_for_api(p, countof(p), to);
+    const uint32_t a = plat_attrs(p);
+    const bool folder = a == PLAT_ATTR_INVALID || (a & PLAT_ATTR_DIRECTORY);      /* a file has nothing in it: no search with 10,000 files */
+    for (int k = 0; folder && k < r->n; k++) {
+        if (k == i || !r->cur[k] || !r->dirs[k] || !ops_inside(r->dirs[k], r->cur[i])) continue;
+        if (!path_join(p, countof(p), to, r->cur[k] + old + 1)) continue;
+        wchar_t up[32768], *cur = w_dup(p), *dir = path_parent(p, up, countof(up)) ? w_dup(up) : NULL;
+        if (cur && dir) {
+            free(r->cur[k]);
+            free(r->dirs[k]);
+            r->cur[k] = cur;
+            r->dirs[k] = dir;
+        } else { free(cur); free(dir); }
+    }
+    free(r->cur[i]);
+    r->cur[i] = w_dup(to);
+}
 
 static void rename_one(Renames *r, int i) {
     wchar_t to[32768];
     uint32_t e = path_join(to, countof(to), r->dirs[i], r->names[i]) ? ops_rename(r->cur[i], r->names[i]) : PLAT_ERR_FILENAME_EXCED_RANGE;
     r->errors[i] = e;
     if (e) return;
-    free(r->cur[i]);
-    r->cur[i] = w_dup(to);
+    set_now(r, i, to);
     r->done++;
 }
 
 int rename_apply(const wchar_t *const *paths, const wchar_t *const *names, int n, uint32_t *errors, wchar_t **now) {
     if (n <= 0) return 0;
-    Renames r = { names, calloc((size_t)n, sizeof *r.cur), calloc((size_t)n, sizeof *r.dirs), errors, 0 };
+    Renames r = { names, calloc((size_t)n, sizeof *r.cur), calloc((size_t)n, sizeof *r.dirs), errors, 0, n };
     int *after = calloc((size_t)n, sizeof *after);      /* the item that gets the name which this one has now, or -1 */
     bool *active = calloc((size_t)n, sizeof *active), *waits = calloc((size_t)n, sizeof *waits);
     if (!r.cur || !r.dirs || !after || !active || !waits) {
@@ -266,14 +287,12 @@ int rename_apply(const wchar_t *const *paths, const wchar_t *const *names, int n
         active[i] = false;
         wchar_t to[32768];
         uint32_t e = rename_aside(r.cur[i], r.dirs[i], i, to, countof(to));
-        if (!e) { free(r.cur[i]); r.cur[i] = w_dup(to); }
+        if (!e) set_now(&r, i, to);
         for (int k = after[i]; k >= 0 && active[k]; k = after[k]) { rename_one(&r, k); active[k] = false; }
         if (e) { errors[i] = e; continue; }
         rename_one(&r, i);
-        if (errors[i] && !ops_rename(r.cur[i], path_leaf(paths[i]))) {      /* back to its old name */
-            free(r.cur[i]);
-            r.cur[i] = w_dup(paths[i]);
-        }
+        if (errors[i] && !ops_rename(r.cur[i], path_leaf(paths[i])) && path_join(to, countof(to), r.dirs[i], path_leaf(paths[i])))
+            set_now(&r, i, to);                                             /* back to its old name */
     }
 
     for (int i = 0; i < n; i++) {

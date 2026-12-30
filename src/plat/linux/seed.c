@@ -155,7 +155,7 @@ static bool good_place(const char *dir) {
     static const char *const no[] = { "/usr", "/etc", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/dev", "/proc", "/sys", "/run", "/snap", "/var/lib", "/nix" };
     static const char *const no_home[] = { ".config", ".cache", ".ssh", ".gnupg", ".local/state", ".local/share/Trash", ".local/share/keyrings" };
     char p[PATH_MAX];
-    for (size_t i = 0; i < sizeof no / sizeof *no; i++) if (starts(dir, no[i])) return false;
+    for (size_t i = 0; i < sizeof no / sizeof *no; i++) if (starts(dir, no[i]) && !starts(dir, "/run/media")) return false;      /* the drives of the user */
     for (size_t i = 0; i < sizeof no_home / sizeof *no_home; i++) {
         snprintf(p, sizeof p, "%s/%s", px_home(), no_home[i]);
         if (starts(dir, p)) return false;
@@ -617,7 +617,7 @@ static void do_lookup(PlatSeeds *p, const struct fuse_in_header *h, const char *
     }
     const int e = f ? attr_of(p, node, &o.attr) : ENOENT;
     o.nodeid = node;                                                       /* no time: a file that came back leaves this file system */
-    if (!reply(p, h->unique, e, &o, OUT_ENTRY) && f) file_put(p, f, 1);
+    if ((!reply(p, h->unique, e, &o, OUT_ENTRY) || e) && f) file_put(p, f, 1);      /* after an error the kernel forgets nothing */
 }
 
 static void do_getattr(PlatSeeds *p, const struct fuse_in_header *h) {

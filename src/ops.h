@@ -21,7 +21,8 @@ typedef enum OpsName {
 
 OpsName ops_check_name(const wchar_t *name);
 
-/* A name for a new item in dir that isn't taken: base, then "base (2)", "base (3)"... false if none is free. */
+/* A name for a new item in dir that isn't taken: base, then "base (2)", "base (3)"... false if none is free. The number goes before
+ * the extension ("a (2).txt"), so the file keeps its type. */
 bool ops_free_name(const wchar_t *dir, const wchar_t *base, wchar_t *out, int cap);
 
 /* Both return 0 or a Win32 error: ERROR_ALREADY_EXISTS when the name is taken, ERROR_INVALID_NAME when
@@ -58,7 +59,8 @@ typedef struct OpsResult {
 typedef enum OpsConflict {
     OPS_KEEP_BOTH = 0,    /* the new one gets a free name, as "name (2)" */
     OPS_SKIP,             /* leave that item where it is */
-    OPS_REPLACE           /* the one there is replaced (folders: merged, files with the same name replaced) */
+    OPS_REPLACE           /* the one there is replaced (folders: merged, files with the same name replaced). Two items of the job
+                           * with one name do not replace each other: the second one gets a free name */
 } OpsConflict;
 
 OpsJob *ops_transfer(const wchar_t *const *paths, const wchar_t *const *dirs, const wchar_t *const *names, int count,
@@ -103,6 +105,10 @@ OpsItemState ops_item(OpsJob *j, int i, const wchar_t **now, uint32_t *error, Op
  * path: the source of the first one (until ops_free), error: its Win32 error. Each may be NULL. 0 when nothing is missing.
  * On Linux it is always 0, because the engine there gives the folder as failed. */
 int ops_missing(OpsJob *j, int i, const wchar_t **path, uint32_t *error);
+
+/* After it finished: item i has a free name ("x (2).txt"), because an item before it in this job has the name (OPS_REPLACE). So it
+ * replaced nothing, and it did not merge with a folder. */
+bool ops_free_named(OpsJob *j, int i);
 
 /* Whether dir already holds an item called leaf. */
 bool ops_taken(const wchar_t *dir, const wchar_t *leaf);

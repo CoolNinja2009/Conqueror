@@ -62,6 +62,7 @@ typedef struct SyncUndo {
     int ncopies;
     wchar_t **from, **recycled;
     int nrec;
+    int removed;              /* by an undo: the copies that went to the Recycle Bin */
 } SyncUndo;
 
 enum { SH_NONE, SH_SYNC };
@@ -400,9 +401,31 @@ static void to_front(Tab *t) {
     ui_disks_close(t);
 }
 
+/* The attributes, also of a path of 260 characters or more. */
+static uint32_t attrs_long(const wchar_t *path) {
+    int cap = (int)wcslen(path) + 16;                  /* room for "\\?\UNC\" */
+    wchar_t *api = malloc((size_t)cap * sizeof *api);
+    if (!api) return PLAT_ATTR_INVALID;
+    path_for_api(api, cap, path);
+    uint32_t a = plat_attrs(api);
+    free(api);
+    return a;
+}
+
+/* p is below the folder dir. */
+static bool is_inside(const wchar_t *dir, const wchar_t *p) {
+    size_t n = wcslen(dir);
+    if (n && dir[n - 1] == PLAT_SEP) n--;
+    return !plat_path_ncmp(dir, p, n) && p[n] == PLAT_SEP && p[n + 1];
+}
+
 bool ui_tools_compare(Tab *t, const wchar_t *left, const wchar_t *right) {
     if (!plat_path_cmp(left, right)) { app_toast("Select two different folders."); return false; }
-    uint32_t la = plat_attrs(left), ra = plat_attrs(right);
+    if (is_inside(left, right) || is_inside(right, left)) {   /* a mirror would delete its own source */
+        app_toast("Select two folders that aren't inside each other.");
+        return false;
+    }
+    uint32_t la = attrs_long(left), ra = attrs_long(right);
     if (la == PLAT_ATTR_INVALID || !(la & PLAT_ATTR_DIRECTORY) || ra == PLAT_ATTR_INVALID || !(ra & PLAT_ATTR_DIRECTORY)) {
         app_toast("Couldn't compare. One of the folders doesn't exist.");
         return false;
@@ -486,7 +509,7 @@ static void dupes_prune(void) {
         int first = nf, count = 0;
         for (int k = 0; k < dg.count; k++) {
             int i = dg.first + k;
-            if (plat_attrs(T.dup.files[i].path) == PLAT_ATTR_INVALID) { free(T.dup.files[i].path); continue; }
+            if (attrs_long(T.dup.files[i].path) == PLAT_ATTR_INVALID) { free(T.dup.files[i].path); continue; }
             T.dup.files[nf] = T.dup.files[i];
             T.mark[nf] = T.mark[i];
             nf++;
@@ -637,6 +660,7 @@ static void undo_start(void) {
         if (ops_identity(u->copies[i], &id) && ops_same(id, u->ids[i])) list[n++] = u->copies[i];
     }
     if (n) T.job = ops_delete(list, n, true, plat_ui_owner(), wake_ui);
+    u->removed = T.job ? n : 0;
     free(list);
     T.phase = PH_UNDO_RECYCLE;
     if (!T.job) T.phase = PH_UNDO_RECYCLE;   /* nothing to remove: the restore runs next frame */
@@ -650,7 +674,7 @@ static void undo_finish(void) {
         if (!e) back++;
         else left++;
     }
-    int removed = u->ncopies;
+    int removed = u->removed;
     su_free(u);
     T.undo = NULL;
     T.phase = PH_IDLE;

@@ -873,6 +873,13 @@ static PlatErr take_new_version(Job *j, Root *r, uint32_t g) {
     return e;
 }
 
+/* The source of the item is gone. A file that a program changed stays, with the data of the program. */
+static void give_up(Job *j, Root *r, uint32_t g) {
+    plat_instant_drop(r->p, g - r->first);
+    finish(j, g, IT_FAILED);
+    plat_instant_keep(r->p, g - r->first);
+}
+
 static void fill_item(Job *j, uint32_t g) {
     Root *r = root_of(j, g);
     const JobTop *top = &j->plan->tops[j->plan->items[g].top];
@@ -897,6 +904,7 @@ static void fill_item(Job *j, uint32_t g) {
             e = take_new_version(j, r, g);
             if (!e) { if (!j->plan->items[g].size) return; rest(j, 200); continue; }
             if (e == PLAT_ERR_SHARING_VIOLATION) { rest(j, 1000); if (++j->tries[g] < 60) continue; }
+            if (e == PLAT_ERR_LOCK_VIOLATION) { give_up(j, r, g); return; }      /* the edit of the user stays */
         }
         if (src) {
             /* A drive that goes away gives many errors. The question that counts is if the same drive is still there. */
@@ -912,8 +920,7 @@ static void fill_item(Job *j, uint32_t g) {
         bool gone = src == PLAT_ERR_FILE_NOT_FOUND || src == PLAT_ERR_PATH_NOT_FOUND;
         if (gone && source_find(j, j->plan->items[g].top)) continue;
         if (++j->tries[g] < (gone ? 2 : 5)) { rest(j, gone ? 300 : 1000); continue; }
-        plat_instant_drop(r->p, g - r->first);
-        finish(j, g, IT_FAILED);
+        give_up(j, r, g);
         return;
     }
 }
@@ -1144,7 +1151,18 @@ static bool settle_all(Job *j, bool stop) {
             for (int k = 0; stop && k < n; k++) {
                 plat_instant_drop(r->p, left[k]);
                 /* an item that a program changed must be complete, else its data goes away */
-                if (round > 1) { plat_atomic_set(&j->force, 1); plat_instant_fill(r->p, left[k]); plat_atomic_set(&j->force, 0); }
+                if (round < 2) continue;
+                const uint32_t g = r->first + left[k];
+                const JobTop *top = &j->plan->tops[j->plan->items[g].top];
+                plat_atomic_set(&j->read_error[g], 0);
+                plat_atomic_set(&j->force, 1);
+                PlatErr e = plat_instant_fill(r->p, left[k]), src = (PlatErr)plat_atomic_set(&j->read_error[g], 0);
+                plat_atomic_set(&j->force, 0);
+                if (!e || !src) continue;
+                const bool gone = src == PLAT_ERR_FILE_NOT_FOUND || src == PLAT_ERR_PATH_NOT_FOUND;
+                if (round < 20 && ((!gone && src != PLAT_ERR_INVALID_DATA) || is_away(txt(j, top->volume_root), top->volume))) continue;
+                if (gone && source_find(j, j->plan->items[g].top)) continue;
+                give_up(j, r, g);                        /* its other bytes can never come */
             }
             if (!stop && n > 0) {
                 plat_lock(&j->lock);
@@ -1152,13 +1170,14 @@ static bool settle_all(Job *j, bool stop) {
                 for (int k = 0; k < n; k++) {
                     uint32_t g = r->first + left[k];
                     if (j->state[g] == IT_FAILED) continue;
+                    if (j->state[g] == IT_DONE || j->state[g] == IT_AWAY) j->st.files--;      /* finish counts it again */
                     j->state[g] = IT_WAIT;
                     j->queue[j->queued++] = g;
                 }
                 j->st.state = INSTANT_COPYING;
                 plat_unlock(&j->lock);
                 for (int k = 0; k < n; k++)
-                    if (j->state[r->first + left[k]] == IT_FAILED) plat_instant_drop(r->p, left[k]);
+                    if (j->state[r->first + left[k]] == IT_FAILED) { plat_instant_drop(r->p, left[k]); plat_instant_keep(r->p, left[k]); }
                 run_queue(j);
                 if (plat_atomic_get(&j->target_away)) { free(left); return false; }
                 plat_lock(&j->lock);

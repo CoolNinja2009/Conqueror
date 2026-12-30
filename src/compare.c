@@ -14,6 +14,7 @@ typedef struct Ent {
     wchar_t *name;
     uint32_t attrs;
     uint64_t size, time;
+    bool link;
 } Ent;
 
 typedef struct Walk {
@@ -65,19 +66,25 @@ static bool is_cloud(uint32_t attrs) {
     return (attrs & (PLAT_ATTR_OFFLINE | PLAT_ATTR_RECALL_ON_DATA_ACCESS | PLAT_ATTR_RECALL_ON_OPEN)) != 0;
 }
 
-/* The items of a folder, sorted; NULL with *n = -1 when it can not be read. Links and junctions are left out
- * (a link to a folder is a name surrogate; the walk does not follow it, and a copy of it is not wanted). */
+/* The items of a folder, sorted; NULL with *n = -1 when it can not be read in full: a part of a list would give a
+ * mirror the wrong items to delete. A link or a junction (a name surrogate) has the mark `link`. The walk leaves
+ * its name out on both sides, also when the other side has a real item with this name. */
 static Ent *list(Walk *w, const wchar_t *dir, int *n) {
     *n = -1;
     path_for_api(w->api, API_MAX, dir);
     PlatDir *d = plat_dir_open(w->api, PLAT_DIR_LARGE_FETCH);
-    if (!d) return NULL;
+    if (!d) {
+        /* Windows: the root of an empty volume. A folder that is gone gives a different error. */
+        if (PLAT_ROOT_LEN > 1 && plat_last_error() == PLAT_ERR_FILE_NOT_FOUND) *n = 0;
+        return NULL;
+    }
     Ent *e = NULL;
     int count = 0, cap = 0;
     PlatDirEntry de;
-    while (plat_dir_next(d, &de)) {
+    bool all = false;
+    for (;;) {
+        if (!plat_dir_next(d, &de)) { all = plat_last_error() == PLAT_ERR_NO_MORE_FILES; break; }
         if (!wcscmp(de.name, L".") || !wcscmp(de.name, L"..")) continue;
-        if (is_link(de.attrs) && plat_reparse_is_name_surrogate(de.reparse_tag)) continue;
         if ((de.attrs & PLAT_ATTR_DIRECTORY) && dupes_is_bin(dir, de.name)) continue;   /* a mirror must not act on it */
         if (count == cap) {
             int nc = cap ? cap * 2 : 32;
@@ -91,9 +98,15 @@ static Ent *list(Walk *w, const wchar_t *dir, int *n) {
         e[count].attrs = de.attrs;
         e[count].size = (de.attrs & PLAT_ATTR_DIRECTORY) ? 0 : de.size;
         e[count].time = de.written;
+        e[count].link = is_link(de.attrs) && plat_reparse_is_name_surrogate(de.reparse_tag);
         count++;
     }
     plat_dir_close(d);
+    if (!all) {
+        for (int i = 0; i < count; i++) free(e[i].name);
+        free(e);
+        return NULL;
+    }
     if (count) qsort(e, (size_t)count, sizeof *e, ent_cmp);
     *n = count;
     return e;
@@ -202,7 +215,9 @@ static bool walk(Walk *w, const wchar_t *rel) {
         wchar_t *crel = child(rel, (l ? l : r)->name);
         if (!crel) { ok = false; break; }
         report(w);
-        if (l && r) {
+        if ((l && l->link) || (r && r->link)) {
+            /* not followed, and nothing acts on it */
+        } else if (l && r) {
             bool dl = (l->attrs & PLAT_ATTR_DIRECTORY) != 0, dr = (r->attrs & PLAT_ATTR_DIRECTORY) != 0;
             if (dl && dr) ok = walk(w, crel);
             else if (dl != dr) ok = add(w, crel, l, r, CMP_TYPE);

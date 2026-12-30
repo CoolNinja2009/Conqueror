@@ -90,6 +90,30 @@ TEST(compare_states) {
     CHECK(res.count == 0);
 }
 
+#ifdef _WIN32
+/* A link on one side hides its name on both sides: a mirror must not delete the real folder of the other side. */
+TEST(compare_links_left_out) {
+    fx_dir(L"J");
+    fx_dir(L"J\\l");
+    fx_dir(L"J\\r");
+    fx_dir(L"J\\target");
+    fx_dir(L"J\\r\\x");
+    fx_file(L"J\\r\\x\\keep.txt", "k");
+    wchar_t link[MAX_PATH * 2], target[MAX_PATH * 2], cmd[MAX_PATH * 8];
+    fx_path(link, L"J\\l\\x");
+    fx_path(target, L"J\\target");
+    _snwprintf(cmd, MAX_PATH * 8, L"cmd.exe /d /c mklink /J \"%ls\" \"%ls\" >nul 2>nul", link, target);
+    CHECK(_wsystem(cmd) == 0);
+    wchar_t l[MAX_PATH * 2], r[MAX_PATH * 2];
+    fx_path(l, L"J\\l");
+    fx_path(r, L"J\\r");
+    CmpResult res;
+    CHECK(cmp_run(l, r, 0, NULL, NULL, NULL, &res));
+    CHECK(res.count == 0);
+    cmp_free(&res);
+}
+#endif
+
 TEST(compare_modes_and_plan) {
     wchar_t l[MAX_PATH * 2], r[MAX_PATH * 2];
     fx_path(l, L"L");
@@ -215,6 +239,9 @@ int main(void) {
     fx_begin(L"compare");
     RUN(compare_states);
     RUN(compare_modes_and_plan);
+#ifdef _WIN32
+    RUN(compare_links_left_out);
+#endif
     RUN(duplicates);
     RUN(map_layout);
     RUN(bins);

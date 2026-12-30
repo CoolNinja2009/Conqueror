@@ -38,6 +38,7 @@ static struct {
     wchar_t **paths;           /* delete */
     OpsId *ids;                /* Add to New Folder: the selected identities */
     wchar_t *text;             /* Paste as text file: the clipboard at the time Paste was invoked */
+    bool up;                   /* delete: the Enter that opened the sheet is up, so the next one is an answer */
     bool blank;                /* New text document: an empty file (text is NULL) */
     void *png;
     uint32_t png_size;
@@ -602,7 +603,7 @@ static void named_done(uint32_t e, bool made, Tab *t, const wchar_t *dir, const 
 static void submit_name(void) {
     char buf[300];
     if (S.waiting) return;   /* the remote change is not finished */
-    wchar_t wname[300];
+    wchar_t wname[NAME_MAX_U8];   /* all of the field: a name that is too long must come to the check */
     S.error[0] = 0;
     if (S.kind == SHEET_RENAME && !strcmp(S.name, S.original)) { close_sheet(); return; }
     w_from_u8(wname, countof(wname), S.name, -1);
@@ -681,6 +682,8 @@ static void named_done(uint32_t e, bool made, Tab *t, const wchar_t *dir, const 
     ui_tree_changed_path(made ? dir : (now[0] ? now : path));
     if (!made && now[0]) icons_moved(path, now);   /* a folder keeps the icon it was given */
     if (!made && now[0]) ui_seeds_moved(path, now);
+    const wchar_t *place = now;
+    if (!made && now[0]) ui_xfer_tags_moved(&path, &place, 1);
     if (sheet) close_sheet();
     app_toast(made ? "Created \"%s\"" : "Renamed to \"%s\"", name);
     if (now[0]) {
@@ -1011,7 +1014,9 @@ static void delete_sheet(void) {
         bool cancel = ui_button(BARE_ID("sheet_cancel"), 0, "Cancel", true, false).clicked;
         /* Enter confirms a move to the Recycle Bin; a permanent delete takes a click */
         bool go = ui_button(BARE_ID("sheet_ok"), 0, S.permanent ? "Delete permanently" : ui_seeds_not_in_bin((const wchar_t *const *)S.paths, S.count) ? "Delete" : "Move", true, true).clicked;
-        if (!S.permanent && bare_key_pressed(BARE_KEY_ENTER)) go = true;
+        if (!S.up) bare_focus(0);   /* the button of the dock that opened the sheet must not get the next Enter */
+        if (!S.permanent && S.up && bare_key_pressed(BARE_KEY_ENTER)) go = true;
+        if (!bare_key_down(BARE_KEY_ENTER) && !bare_key_pressed(BARE_KEY_ENTER)) S.up = true;
         if (cancel) close_sheet();   /* no return inside a layout block: it would leave the block open */
         else if (go) start_delete();
     }

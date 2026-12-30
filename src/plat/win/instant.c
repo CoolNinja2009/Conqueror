@@ -81,6 +81,7 @@ struct PlatInstant {
     bool parts;                /* it has a large video or sound file, which a program can use before all its bytes are there */
     volatile LONG *error;      /* for each item: the last error of host.read */
     volatile char *extras;     /* for each item: the named streams are copied */
+    volatile char *zeros;      /* for each item: its bytes can never come, so it gets zeros (plat_instant_keep) */
     struct Play *play;         /* for each item: where a program reads it now */
     Ahead ahead[PLAYS];
     SRWLOCK flying_lock;
@@ -294,7 +295,9 @@ static bool send_bytes(PlatInstant *p, const CF_CALLBACK_INFO *ci, uint32_t item
                        DWORD step, bool urgent, LONGLONG first) {
     DWORD n = (DWORD)min(end - *off, (LONGLONG)step);
     if (*off + n < ci->FileSize.QuadPart && n >= 4096) n &= ~4095u;   /* multiples of 4 KB, except at the end */
-    PlatErr e = p->host.read(p->host.user, item, (uint64_t)*off, buf, n, urgent);
+    PlatErr e = PLAT_ERR_SUCCESS;
+    if (p->zeros[item]) memset(buf, 0, n);
+    else e = p->host.read(p->host.user, item, (uint64_t)*off, buf, n, urgent);
     if (e) {
         InterlockedExchange(&p->error[item], (LONG)e);
         cloud_transfer(ci, NULL, *off, end - *off, true);
@@ -401,7 +404,7 @@ static void on_fetch_in(const CF_CALLBACK_INFO *ci, const CF_CALLBACK_PARAMETERS
         cloud_transfer(ci, NULL, off, end - off, true);
         return;
     }
-    if (is_ours(p, ci->FileIdentity, ci->FileIdentityLength, &item) && (uint64_t)size == p->items[item].size)
+    if (is_ours(p, ci->FileIdentity, ci->FileIdentityLength, &item) && ((uint64_t)size == p->items[item].size || p->zeros[item]))
         buf = VirtualAlloc(NULL, CHUNK, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     if (!buf) { cloud_transfer(ci, NULL, off, end - off, true); return; }
     Play *play = &p->play[item];
@@ -726,6 +729,7 @@ PlatInstant *plat_instant_open(const PlatChar *root, uint64_t id, const PlatInst
     p->root = cloud_long_path(root);
     p->error = calloc((size_t)count + 1, sizeof *p->error);
     p->extras = calloc((size_t)count + 1, 1);
+    p->zeros = calloc((size_t)count + 1, 1);
     p->play = calloc((size_t)count + 1, sizeof *p->play);
     p->at = calloc((size_t)count + 1, sizeof *p->at);
     bool events = true;
@@ -734,7 +738,7 @@ PlatInstant *plat_instant_open(const PlatChar *root, uint64_t id, const PlatInst
         p->ahead[i].go = plat_event_new(false, false);
         events &= p->ahead[i].go != NULL;
     }
-    HRESULT hr = p->root && p->error && p->extras && p->play && p->at && events ? S_OK : E_OUTOFMEMORY;
+    HRESULT hr = p->root && p->error && p->extras && p->zeros && p->play && p->at && events ? S_OK : E_OUTOFMEMORY;
     if (SUCCEEDED(hr)) {
         p->dir = CreateFileW(p->root, FILE_READ_ATTRIBUTES, SHARE_ALL, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
         if (p->dir == INVALID_HANDLE_VALUE) hr = HRESULT_FROM_WIN32(GetLastError());
@@ -762,15 +766,16 @@ PlatInstant *plat_instant_open(const PlatChar *root, uint64_t id, const PlatInst
 }
 
 /* Opens an item without a read of its data, and checks that it is the item of this root. PLAT_ERR_FILE_NOT_FOUND: the
- * item is gone, or an ordinary file is in its place (*ordinary). */
+ * item is gone, or an ordinary file is in its place (*ordinary). For a delete, no program can have it open to write: its data
+ * would go away. */
 static PlatErr item_open(PlatInstant *p, uint32_t item, DWORD access, HANDLE *out, wchar_t **path, bool *ordinary) {
     *out = INVALID_HANDLE_VALUE;
     *ordinary = false;
     for (int round = 0; round < 2; round++) {
         *path = item_path(p, item);
         if (!*path) return PLAT_ERR_NOT_ENOUGH_MEMORY;
-        HANDLE h = CreateFileW(*path, access | FILE_READ_ATTRIBUTES, SHARE_ALL, NULL, OPEN_EXISTING,
-                               FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        HANDLE h = CreateFileW(*path, access | FILE_READ_ATTRIBUTES, access & DELETE ? SHARE_ALL & ~FILE_SHARE_WRITE : SHARE_ALL, NULL,
+                               OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
         DWORD e = GetLastError();
         if (h != INVALID_HANDLE_VALUE) {
             BYTE info[sizeof(CF_PLACEHOLDER_BASIC_INFO) + 64];
@@ -1156,6 +1161,20 @@ void plat_instant_drop(PlatInstant *p, uint32_t item) {
     free(path);
 }
 
+void plat_instant_keep(PlatInstant *p, uint32_t item) {
+    if (item >= p->count) return;
+    HANDLE h;
+    wchar_t *path;
+    bool ordinary;
+    if (item_open(p, item, FILE_WRITE_ATTRIBUTES | WRITE_DAC, &h, &path, &ordinary)) return;
+    if (changed(h)) {
+        InterlockedExchange8(&p->zeros[item], 1);
+        fill_open(p, item, h, path);
+    }
+    CloseHandle(h);
+    free(path);
+}
+
 PlatErr plat_instant_renew(PlatInstant *p, uint32_t item, const PlatInstantItem *now) {
     if (item >= p->count) return PLAT_ERR_INVALID_PARAMETER;
     HANDLE h;
@@ -1163,7 +1182,8 @@ PlatErr plat_instant_renew(PlatInstant *p, uint32_t item, const PlatInstantItem 
     bool ordinary;
     PlatErr e = item_open(p, item, DELETE, &h, &path, &ordinary);
     if (e) return e;
-    if (!delete_open(h)) e = GetLastError();
+    if (changed(h)) e = PLAT_ERR_LOCK_VIOLATION;
+    else if (!delete_open(h)) e = GetLastError();
     CloseHandle(h);
     if (!e && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) e = PLAT_ERR_SHARING_VIOLATION;
     if (!e) {
@@ -1207,6 +1227,7 @@ void plat_instant_close(PlatInstant *p) {
     free(p->root);
     free((void *)p->error);
     free((void *)p->extras);
+    free((void *)p->zeros);
     for (uint32_t i = 0; p->at && i < p->count; i++) free(p->at[i]);
     free(p->at);
     free(p->play);

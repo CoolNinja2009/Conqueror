@@ -232,6 +232,8 @@ PlatResult plat_fileop_run(PlatFileOpKind kind, bool recycle, bool keep_both, vo
             flags |= FOF_SILENT;
             if (keep_both) flags |= FOF_RENAMEONCOLLISION;
         }
+        for (int i = 0; i < count; i++)
+            if (!items[i].skip && items[i].alone) flags |= FOF_NO_CONNECTED_ELEMENTS;
         hr = IFileOperation_SetOperationFlags(op, flags);
         if (SUCCEEDED(hr) && owner) IFileOperation_SetOwnerWindow(op, (HWND)owner);
         if (SUCCEEDED(hr)) advised = SUCCEEDED(IFileOperation_Advise(op, &sink.iface, &cookie));

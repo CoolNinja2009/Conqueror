@@ -84,11 +84,19 @@ static bool gone(const wchar_t *path, uint32_t *error) {
     return false;
 }
 
+/* "name (2).ext" for keep-both. */
+static void numbered(const wchar_t *name, int k, wchar_t *out, int cap) {
+    const wchar_t *dot = wcsrchr(name, L'.');
+    if (!dot || dot == name) { _snwprintf(out, (size_t)cap, L"%ls (%d)", name, k); }
+    else _snwprintf(out, (size_t)cap, L"%.*ls (%d)%ls", (int)(dot - name), name, k, dot);
+    out[cap - 1] = 0;
+}
+
 bool ops_free_name(const wchar_t *dir, const wchar_t *base, wchar_t *out, int cap) {
     wchar_t name[300], full[32768];
     for (int i = 1; i < 1000; i++) {
         if (i == 1) _snwprintf(name, countof(name), L"%ls", base);
-        else _snwprintf(name, countof(name), L"%ls (%d)", base, i);
+        else numbered(base, i, name, countof(name));
         name[countof(name) - 1] = 0;
         if (!path_join(full, countof(full), dir, name)) return false;
         if (!exists(full)) {
@@ -254,6 +262,8 @@ typedef struct JobItem {
     OpsId id, expected;
     bool queued, reported;        /* handed to the shell; the shell said how it went */
     bool moved;                   /* one rename did it, and id is known: there is nothing to check afterwards */
+    bool free_named;              /* same_targets gave it a free name */
+    bool alone, ran;              /* see web_pages; it was in a run of the system's engine */
     bool taken;                   /* OPS_SKIP: the name was taken when its turn came */
     bool partial;                 /* a folder that the stop of the user left with a part of its files */
     int missing;                  /* items inside this folder that failed */
@@ -285,6 +295,7 @@ struct OpsJob {
 };
 
 static unsigned remote_worker(void *arg);
+static void same_targets(OpsJob *j);
 
 /* The progress sink: which top-level item is being worked on, how each one ended, and a way to stop. The shell
  * also reports the items inside a folder it copies; of those, only the failures count (miss). An item that the shell did not
@@ -656,11 +667,40 @@ static bool other_volume(const JobItem *it) {
     return !plat_volume_root(it->path, from, countof(from)) || !plat_volume_root(it->dir, to, countof(to)) || _wcsicmp(from, to) != 0;
 }
 
+static int by_path(const void *a, const void *b) { return plat_path_cmp((*(JobItem *const *)a)->path, (*(JobItem *const *)b)->path); }
+
+/* The shell takes the folder "page_files" together with "page.htm", and the page with the folder. When the job has both, the folder
+ * would come two times. Then each of them goes alone. */
+static void web_pages(OpsJob *j) {
+    JobItem **s = NULL, key = { 0 }, *want = &key;
+    for (int i = 0; PLAT_ROOT_LEN != 1 && i < j->count; i++) {
+        const wchar_t *path = j->items[i].path, *dot = wcsrchr(path_leaf(path), L'.');
+        if (!dot || (_wcsicmp(dot, L".htm") && _wcsicmp(dot, L".html"))) continue;
+        if (!s) {                 /* only a job with a page needs the sorted list */
+            if (!(s = malloc((size_t)j->count * sizeof *s))) return;
+            for (int k = 0; k < j->count; k++) s[k] = &j->items[k];
+            qsort(s, (size_t)j->count, sizeof *s, by_path);
+        }
+        size_t n = (size_t)(dot - path);
+        wchar_t *folder = malloc((n + 8) * sizeof *folder);
+        for (int k = 0; folder && k < 2; k++) {
+            wmemcpy(folder, path, n);
+            wcscpy(folder + n, k ? L".files" : L"_files");
+            key.path = folder;
+            JobItem **hit = bsearch(&want, s, (size_t)j->count, sizeof *s, by_path);
+            if (hit) (*hit)->alone = j->items[i].alone = true;
+        }
+        free(folder);
+    }
+    free(s);
+}
+
 static unsigned job_worker(void *arg) {
     OpsJob *j = arg;
     OpsResult *r = &j->result;
     if (j->kind != JOB_DELETE)
         for (int i = 0; i < j->count; i++) precheck(j, &j->items[i]);
+    same_targets(j);
     if (j->kind == JOB_COPY && !only_shell()) fast_copy(j);
     if (j->kind == JOB_DELETE && !only_shell()) { if (j->recycle) fast_recycle(j); else fast_delete(j); }
     if (j->kind == JOB_MOVE && !only_shell()) fast_move(j);
@@ -684,26 +724,46 @@ static unsigned job_worker(void *arg) {
     }
 
     /* Only the items still pending go to the shell. It ends at an item whose name was taken in the meantime, so the items after
-     * that one get a new run. */
+     * that one get a new run. The items that go alone have a run of their own. */
     PlatResult hr = 0;
+    bool more;
+    web_pages(j);
     do {
         int pending = 0;
-        for (int i = 0; i < j->count; i++) pending += !(j->ops[i].skip = j->items[i].state != OPS_ITEM_PENDING);
-        hr = 0;
+        bool alone = false, failed = false;
+        more = false;
+        for (int i = 0; i < j->count; i++) {
+            JobItem *it = &j->items[i];
+            bool wait = it->state == OPS_ITEM_PENDING && !it->ran;
+            if (wait && !pending) alone = it->alone;
+            j->ops[i].skip = !wait || it->alone != alone;
+            j->ops[i].alone = it->alone;
+            pending += !j->ops[i].skip;
+            more = more || (wait && it->alone != alone);
+        }
         j->refused = false;
         if (!pending) break;
         if ((j->kind != JOB_DELETE || !j->recycle) && plat_atomic_get(&j->cancel)) { r->aborted = true; break; }
         bool init = plat_thread_os_begin(PLAT_APARTMENT_UI), stop = false;
         PlatFileOpSink sink = { j, &j->cancel, queued, before, after, progress, figures };
         fastcopy_stats(&j->stats, &j->before_run);
-        hr = plat_fileop_run((PlatFileOpKind)j->kind, j->recycle, j->how == OPS_KEEP_BOTH, j->owner, j->ops, j->count, &sink, &stop);
+        PlatResult h = plat_fileop_run((PlatFileOpKind)j->kind, j->recycle, j->how == OPS_KEEP_BOTH, j->owner, j->ops, j->count, &sink, &stop);
         if (init) plat_thread_os_end();
-        r->aborted = stop && !j->refused;
+        for (int i = 0; !j->refused && i < j->count; i++) {
+            if (j->ops[i].skip) continue;
+            j->items[i].ran = true;
+            failed = failed || j->items[i].state == OPS_ITEM_FAILED || j->items[i].missing;
+        }
+        if (!j->refused) {
+            r->aborted = r->aborted || stop;
+            if (PLAT_FAILED(h)) hr = h;
+            if (stop && !failed) more = false;      /* the user stopped it */
+        }
         /* The shell gives a folder as made before its files. */
         int last = (int)plat_atomic_get(&j->current);
-        if (j->kind == JOB_COPY && plat_atomic_get(&j->cancel) && PLAT_FAILED(hr) && last >= 0 && j->items[last].state == OPS_ITEM_DONE &&
+        if (j->kind == JOB_COPY && plat_atomic_get(&j->cancel) && PLAT_FAILED(h) && last >= 0 && j->items[last].state == OPS_ITEM_DONE &&
             is_folder(j->items[last].path)) j->items[last].partial = true;
-    } while (j->refused);
+    } while (j->refused || more);
     /* The shell also says "aborted" when an item failed. That is not a stop: the window must name the item. */
     if (j->kind != JOB_DELETE && r->aborted && !plat_atomic_get(&j->cancel))
         for (int i = 0; i < j->count; i++)
@@ -759,7 +819,7 @@ static void job_free(OpsJob *j) {
 static OpsJob *job_start(OpsJob *j) {
     for (int i = 0; i < j->count; i++) {
         JobItem *it = &j->items[i];
-        j->ops[i] = (PlatFileOpItem){ it->path, it->dir, it->name, false };
+        j->ops[i] = (PlatFileOpItem){ it->path, it->dir, it->name, false, false };
     }
     /* Remote items: their locations must be connected now (the UI thread knows them); the worker uses the ids. */
     for (int i = 0; i < j->count; i++) {
@@ -865,6 +925,10 @@ int ops_missing(OpsJob *j, int i, const wchar_t **path, uint32_t *error) {
     if (path) *path = ok ? j->items[i].miss_path : NULL;
     if (error) *error = ok ? j->items[i].miss_error : 0;
     return ok ? j->items[i].missing : 0;
+}
+
+bool ops_free_named(OpsJob *j, int i) {
+    return j && i >= 0 && i < j->count && plat_atomic_get(&j->finished) && j->items[i].free_named;
 }
 
 bool ops_finished(OpsJob *j, OpsResult *r) {
@@ -997,6 +1061,63 @@ static uint32_t side_stat(const Side *s, Meta *m) {
     return 0;
 }
 
+typedef struct Target { wchar_t *path; int i; } Target;
+
+static int by_target(const void *a, const void *b) {
+    const Target *x = a, *y = b;
+    int c = plat_path_cmp(x->path, y->path);
+    return c ? c : (x->i > y->i) - (x->i < y->i);
+}
+
+static bool target_free(const JobItem *it, const Target *t, int n, const wchar_t *path) {
+    for (int i = 0; i < n; i++) if (!plat_path_cmp(t[i].path, path)) return false;
+    Side s;
+    Meta m;
+    return side_of(&s, it->dst_loc, path) && side_stat(&s, &m) == PLAT_ERR_FILE_NOT_FOUND;
+}
+
+/* Replace is the answer for an item that was there before the job. Two items of the job with one name (search results) must not
+ * replace each other: with a move, the first one would be gone. The second one gets a free name. */
+static void same_targets(OpsJob *j) {
+    if (j->kind == JOB_DELETE || j->how != OPS_REPLACE || j->count < 2) return;
+    Target *t = calloc((size_t)j->count, sizeof *t);
+    wchar_t *path = malloc(32768 * sizeof *path), alt[600];
+    int n = 0;
+    bool ok = t && path;
+    for (int i = 0; ok && i < j->count; i++) {
+        JobItem *it = &j->items[i];
+        if (it->state != OPS_ITEM_PENDING || !path_join(path, 32768, it->dir, it->name ? it->name : path_leaf(it->path))) continue;
+        ok = (t[n].path = w_dup(path)) != NULL;
+        if (ok) t[n++].i = i;
+    }
+    if (ok) qsort(t, (size_t)n, sizeof *t, by_target);
+    for (int a = 0, b; ok && a < n; a = b) {
+        const JobItem *one = &j->items[t[a].i];
+        int k = 2;
+        for (b = a + 1; b < n && !plat_path_cmp(t[a].path, t[b].path); b++) {
+            JobItem *it = &j->items[t[b].i];
+            /* the same item again. On a server, "Readme" and "README" are two items */
+            if (rpath_is_remote(it->path) ? !wcscmp(one->path, it->path) : !plat_path_cmp(one->path, it->path)) { it->state = OPS_ITEM_SKIPPED; continue; }
+            const wchar_t *leaf = it->name ? it->name : path_leaf(it->path);
+            wchar_t *name = NULL;
+            for (; k < 1000 && !name; k++) {
+                numbered(leaf, k, alt, countof(alt));
+                if (path_join(path, 32768, it->dir, alt) && target_free(it, t, n, path)) name = w_dup(alt);
+            }
+            if (!name) { it->state = OPS_ITEM_FAILED; it->error = PLAT_ERR_ALREADY_EXISTS; continue; }
+            free(it->name);
+            it->name = name;
+            it->free_named = true;
+            j->ops[t[b].i].name = name;
+        }
+    }
+    for (int i = 0; !ok && i < j->count; i++)
+        if (j->items[i].state == OPS_ITEM_PENDING) { j->items[i].state = OPS_ITEM_FAILED; j->items[i].error = PLAT_ERR_NOT_ENOUGH_MEMORY; }
+    for (int i = 0; i < n; i++) free(t[i].path);
+    free(t);
+    free(path);
+}
+
 static uint32_t side_mkdir(const Side *s) {
     if (s->loc) {
         int rc = remote_mkdir(s->loc, s->inner, NULL);
@@ -1015,7 +1136,14 @@ static uint32_t side_delete(const Side *s, bool dir) {
     wchar_t api[32768];
     path_for_api(api, countof(api), s->path);
     if (dir) { plat_delete_tree_quiet(api); return plat_attrs(api) == PLAT_ATTR_INVALID ? 0 : PLAT_ERR_ACCESS_DENIED; }
-    return plat_delete_file(api) ? 0 : plat_last_error();
+    if (plat_delete_file(api)) return 0;
+    uint32_t e = plat_last_error(), a = plat_attrs(api);
+    if (e != PLAT_ERR_ACCESS_DENIED || a == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_READONLY)) return e;
+    a &= PLAT_ATTR_READONLY | PLAT_ATTR_HIDDEN | PLAT_ATTR_SYSTEM;
+    /* a move takes a read-only file too, as in Explorer */
+    if (plat_set_attrs(api, a == PLAT_ATTR_READONLY ? PLAT_ATTR_NORMAL : a & ~(uint32_t)PLAT_ATTR_READONLY) && plat_delete_file(api)) return 0;
+    plat_set_attrs(api, a);
+    return e;
 }
 
 static void add_done(OpsJob *j, uint64_t bytes) {
@@ -1096,7 +1224,10 @@ static uint32_t copy_file(OpsJob *j, const Side *src, const Side *dst, uint64_t 
             plat_delete_file(api);
             return rc == REMOTE_E_CANCELLED ? PLAT_ERR_OPERATION_ABORTED : remoteview_error(rc);
         }
-        return plat_move(api, dapi, PLAT_MOVE_REPLACE) ? 0 : plat_last_error();
+        if (plat_move(api, dapi, PLAT_MOVE_REPLACE)) return 0;
+        uint32_t e = plat_last_error();
+        plat_delete_file(api);         /* the name belongs to a folder or to a file in use: no part stays */
+        return e;
     }
     if (!src->loc && dst->loc) {   /* upload: chunks; the process puts the file in place after the last one */
         wchar_t api[32768];
@@ -1116,6 +1247,7 @@ static uint32_t copy_file(OpsJob *j, const Side *src, const Side *dst, uint64_t 
                 rc = REMOTE_E_INTERNAL;
                 break;
             }
+            if (!n && at < size) { rc = REMOTE_E_INTERNAL; break; }   /* the file became shorter: its end never comes */
             bool last = at + n >= size;
             uint8_t flags = (begun ? 0 : REMOTE_W_BEGIN) | (last ? REMOTE_W_END : 0);
             rc = remote_write(dst->loc, dst->inner, at, flags, buf, n, &has, NULL);
@@ -1158,11 +1290,37 @@ static uint32_t copy_file(OpsJob *j, const Side *src, const Side *dst, uint64_t 
     return PLAT_ERR_NOT_SUPPORTED;   /* local to local is the shell's work */
 }
 
+static int by_name(const void *a, const void *b) { return plat_path_cmp(*(const wchar_t *const *)a, *(const wchar_t *const *)b); }
+
+/* Two names of a server can be one name on this disk ("Readme" and "README"). The second file would replace the first one. */
+static bool names_meet(wchar_t *const *names, int n) {
+    const wchar_t **s = malloc((size_t)(n ? n : 1) * sizeof *s);
+    if (!s) return true;
+    for (int i = 0; i < n; i++) s[i] = names[i];
+    qsort((void *)s, (size_t)n, sizeof *s, by_name);
+    bool meet = false;
+    for (int i = 1; i < n && !meet; i++) meet = !plat_path_cmp(s[i - 1], s[i]);
+    free((void *)s);
+    return meet;
+}
+
+/* What one level of folders needs. It is not on the stack: a few levels would fill the 1 MB of a thread. */
+typedef struct Level {
+    wchar_t from[32768], to[32768];
+    Side src, dst;
+} Level;
+
 /* Copies src (a file, or a folder and everything in it) to dst, merging with a folder there. */
 static uint32_t copy_tree(OpsJob *j, const Side *src, const Side *dst, const Meta *m) {
+#ifdef _WIN32
+    /* a name of a server with ":" would be a hidden stream of another file here */
+    if (src->loc && !dst->loc && ops_check_name(path_leaf(dst->path)) == OPS_NAME_CHARS) return PLAT_ERR_INVALID_NAME;
+#endif
     if (!m->dir) return copy_file(j, src, dst, m->size);
     uint32_t err = side_mkdir(dst);
     if (err) return err;
+    Level *v = malloc(sizeof *v);
+    if (!v) return PLAT_ERR_NOT_ENOUGH_MEMORY;
     /* the names in src: from the location, or from the disk */
     wchar_t **names = NULL;
     Meta *metas = NULL;
@@ -1171,31 +1329,28 @@ static uint32_t copy_tree(OpsJob *j, const Side *src, const Side *dst, const Met
     if (src->loc) {
         RemoteListing l;
         int rc = remote_list(src->loc, src->inner, &l, NULL);
-        if (rc != REMOTE_OK) return remoteview_error(rc);
-        cap = l.count;
-        names = calloc((size_t)cap + 1, sizeof *names);
-        metas = calloc((size_t)cap + 1, sizeof *metas);
-        for (int i = 0; names && metas && i < l.count; i++) {
+        if (rc != REMOTE_OK) { free(v); return remoteview_error(rc); }
+        names = calloc((size_t)l.count + 1, sizeof *names);
+        metas = calloc((size_t)l.count + 1, sizeof *metas);
+        if (!names || !metas) err = PLAT_ERR_NOT_ENOUGH_MEMORY;
+        for (int i = 0; !err && i < l.count; i++) {
             wchar_t w[1024];
             if (w_from_u8(w, countof(w), l.items[i].name, -1) <= 0 || l.items[i].kind == REMOTE_LINK) { skipped = true; continue; }
-            names[n] = w_dup(w);
             metas[n] = (Meta){ l.items[i].kind == REMOTE_DIR, l.items[i].size };
-            if (names[n]) n++;
+            if ((names[n] = w_dup(w)) != NULL) n++;
+            else err = PLAT_ERR_NOT_ENOUGH_MEMORY;
         }
         remote_listing_free(&l);
+        if (!err && !dst->loc && names_meet(names, n)) err = PLAT_ERR_ALREADY_EXISTS;
     } else {
-        wchar_t api[32768];
-        path_for_api(api, countof(api), src->path);
-        PlatDir *d = plat_dir_open(api, 0);
-        if (!d) return plat_last_error();
+        path_for_api(v->from, countof(v->from), src->path);
+        PlatDir *d = plat_dir_open(v->from, 0);
+        if (!d) { err = plat_last_error(); free(v); return err; }
         PlatDirEntry e;
-        while (plat_dir_next(d, &e)) {
+        bool end = false;
+        while (!err && !(end = !plat_dir_next(d, &e))) {
             if (!wcscmp(e.name, L".") || !wcscmp(e.name, L"..")) continue;
-            if (e.attrs & PLAT_ATTR_REPARSE_POINT) {
-                wchar_t *link = malloc(PLAT_PATH_MAX * sizeof *link);
-                if (link && path_join(link, PLAT_PATH_MAX, src->path, e.name)) seed_as_file(link, &e.attrs, &e.size);
-                free(link);
-            }
+            if ((e.attrs & PLAT_ATTR_REPARSE_POINT) && path_join(v->from, countof(v->from), src->path, e.name)) seed_as_file(v->from, &e.attrs, &e.size);
             if (e.attrs & PLAT_ATTR_REPARSE_POINT) { skipped = true; continue; }   /* links and junctions stay here */
             if (n == cap) {
                 cap = cap ? cap * 2 : 64;
@@ -1203,37 +1358,29 @@ static uint32_t copy_tree(OpsJob *j, const Side *src, const Side *dst, const Met
                 Meta *nm = realloc(metas, sizeof *nm * (size_t)cap);
                 if (nn) names = nn;
                 if (nm) metas = nm;
-                if (!nn || !nm) break;
+                if (!nn || !nm) { err = PLAT_ERR_NOT_ENOUGH_MEMORY; break; }
             }
-            names[n] = w_dup(e.name);
             metas[n] = (Meta){ (e.attrs & PLAT_ATTR_DIRECTORY) != 0, e.size };
-            if (names[n]) n++;
+            if ((names[n] = w_dup(e.name)) != NULL) n++;
+            else err = PLAT_ERR_NOT_ENOUGH_MEMORY;
         }
+        /* a list that broke off is not the whole folder, and a move deletes the folder afterwards */
+        if (end && plat_last_error() != PLAT_ERR_NO_MORE_FILES) err = plat_last_error();
         plat_dir_close(d);
     }
-    if (!names || !metas) { free(names); free(metas); return PLAT_ERR_NOT_ENOUGH_MEMORY; }
     for (int i = 0; i < n && !err; i++) {
         if (plat_atomic_get(&j->cancel)) { err = PLAT_ERR_OPERATION_ABORTED; break; }
-        wchar_t sp[32768], dp[32768];
-        Side s2, d2;
-        if (!path_join(sp, countof(sp), src->path, names[i]) || !path_join(dp, countof(dp), dst->path, names[i]) ||
-            !side_of(&s2, src->loc, sp) || !side_of(&d2, dst->loc, dp)) { err = PLAT_ERR_FILENAME_EXCED_RANGE; break; }
-        err = copy_tree(j, &s2, &d2, &metas[i]);
+        if (!path_join(v->from, countof(v->from), src->path, names[i]) || !path_join(v->to, countof(v->to), dst->path, names[i]) ||
+            !side_of(&v->src, src->loc, v->from) || !side_of(&v->dst, dst->loc, v->to)) { err = PLAT_ERR_FILENAME_EXCED_RANGE; break; }
+        err = copy_tree(j, &v->src, &v->dst, &metas[i]);
     }
     /* A move must not delete the source when an entry stayed there. */
     if (!err && skipped && j->kind == JOB_MOVE) err = PLAT_ERR_NOT_SUPPORTED;
     for (int i = 0; i < n; i++) free(names[i]);
     free(names);
     free(metas);
+    free(v);
     return err;
-}
-
-/* "name (2).ext" for keep-both. */
-static void numbered(const wchar_t *name, int k, wchar_t *out, int cap) {
-    const wchar_t *dot = wcsrchr(name, L'.');
-    if (!dot || dot == name) { _snwprintf(out, (size_t)cap, L"%ls (%d)", name, k); }
-    else _snwprintf(out, (size_t)cap, L"%.*ls (%d)%ls", (int)(dot - name), name, k, dot);
-    out[cap - 1] = 0;
 }
 
 static void remote_item(OpsJob *j, JobItem *it) {
@@ -1313,10 +1460,11 @@ static unsigned remote_worker(void *arg) {
         if (side_of(&s, j->items[i].src_loc, j->items[i].path) && !side_stat(&s, &m) && !m.dir) total += (long)(m.size >> 10);
     }
     plat_atomic_set(&j->work_total, total);
+    same_targets(j);
     for (int i = 0; i < j->count && !j->result.aborted; i++) {
         if (plat_atomic_get(&j->cancel)) { j->result.aborted = true; break; }
         plat_atomic_set(&j->current, i);
-        remote_item(j, &j->items[i]);
+        if (j->items[i].state == OPS_ITEM_PENDING) remote_item(j, &j->items[i]);
         plat_atomic_inc(&j->items_done);
     }
     tally(j);

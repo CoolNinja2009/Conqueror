@@ -11,8 +11,11 @@
 #include "clip.h"
 #include "ui_xfer_detail.h"
 #include "clipboard_files.h"
+#include "icons.h"
 #include "ops.h"
 #include "rename.h"
+#include "rules_engine.h"
+#include "tags.h"
 #include "ui_commands.h"
 #include "plat/plat_fileop.h"
 #include "vedit.h"
@@ -45,6 +48,49 @@ static bool parent_is(const wchar_t *path, const wchar_t *dir) {
 }
 
 static void *owner(void) { return plat_ui_owner(); }
+
+/* The attributes of a path of any length. */
+static uint32_t attrs_of(const wchar_t *path) {
+    wchar_t api[ADDR_MAX + 16];
+    path_for_api(api, countof(api), path);
+    return plat_attrs(api);
+}
+
+/* True when Enter answers a sheet: not for the Enter that opened it and is still down. up: false when the sheet opens. */
+static bool enter_answers(bool *up) {
+    bool pressed = bare_key_pressed(BARE_KEY_ENTER), answers = *up && pressed;
+    if (!*up) bare_focus(0);   /* the button behind the sheet that opened it must not get the next Enter */
+    if (!pressed && !bare_key_down(BARE_KEY_ENTER)) *up = true;
+    return answers;
+}
+
+/* ---- the tags of items that moved ---------------------------------------------------------------------------- */
+
+static bool retagged;   /* the searches with a tag term start again in the next frame: the caller can still work on its tab */
+
+void ui_xfer_tags_moved(const wchar_t *const *from, const wchar_t *const *to, int n) {
+    if (!tags_moved(from, to, n)) return;   /* a folder filter sees tags_revision */
+    retagged = true;
+    app_wake();
+}
+
+static void retag_list(Tab *t) {
+    if (t && tab_searching(t) && (strstr(t->search_q, "tag:") || strstr(t->search_q, "label:"))) tab_reload(t, true);
+}
+
+static void retag_update(void) {
+    if (!retagged) return;
+    retagged = false;
+    for (int i = 0; i < app.tab_count; i++) retag_list(app.tabs[i]);
+    retag_list(app.pane2);
+}
+
+/* A rule must not take an item that Undo puts back into its folder. */
+static void undo_guard(const wchar_t *path) {
+    char *p = path ? u8_dup_w(path) : NULL;
+    if (p) rules_loop_guard_undo(p);
+    free(p);
+}
 
 /* ---- Undo ------------------------------------------------------------------------------------------------- */
 
@@ -254,7 +300,7 @@ static struct {
 /* What failed, kept on screen until it's closed. */
 static struct {
     bool open;
-    char title[200];
+    char title[NAME_MAX_U8 + 96];
     char line[LISTED][NAME_MAX_U8 + 96];
     int lines, more;
 } R;
@@ -296,6 +342,7 @@ static void job_clear(void) {
 /* Moves or copies paths into one folder, or, for an undo, each back into its own (dirs and names per item). */
 static bool job_start_checked(JobWhat what, wchar_t **paths, const wchar_t *const *dirs, const wchar_t *const *names,
                               int n, OpsConflict how, uint32_t tab, const OpsId *expected, OpsId destination) {
+    if (X.job) { app_toast("Wait for the current transfer to finish."); return false; }   /* its result and its Undo must stay */
     bool move = what == DO_MOVE || what == DO_UNDO_MOVE;
     /* Replace merges into a folder that is there. Undo must not send the old contents to the Recycle Bin. Look before the job
      * starts, because it makes the first items at once. A move that replaces a file keeps its Undo: the record is the file that
@@ -304,7 +351,7 @@ static bool job_start_checked(JobWhat what, wchar_t **paths, const wchar_t *cons
     for (int i = 0; pre && (what == DO_COPY || what == DO_MOVE) && how == OPS_REPLACE && i < n; i++) {
         wchar_t target[ADDR_MAX];
         if (!path_join(target, ADDR_MAX, dirs[i], path_leaf(paths[i]))) continue;
-        uint32_t a = plat_attrs(target);
+        uint32_t a = attrs_of(target);
         pre[i] = a != PLAT_ATTR_INVALID && (what == DO_COPY || (a & PLAT_ATTR_DIRECTORY));
     }
     if (move) ui_seeds_let_go((const wchar_t *const *)paths, n);
@@ -342,7 +389,7 @@ static bool job_start_checked(JobWhat what, wchar_t **paths, const wchar_t *cons
 }
 
 uint32_t ui_xfer_group(Tab *t, wchar_t **paths, const OpsId *ids, int n, const wchar_t *parent, const wchar_t *name) {
-    if (X.job || ui_ops_busy()) return PLAT_ERR_BUSY;
+    if (ui_xfer_busy() || ui_ops_busy()) return PLAT_ERR_BUSY;
     wchar_t dest[ADDR_MAX];
     if (!path_join(dest, ADDR_MAX, parent, name)) return PLAT_ERR_FILENAME_EXCED_RANGE;
     for (int i = 0; i < n; i++)
@@ -466,7 +513,7 @@ static void copy_owned(wchar_t **list, int n, bool cut) {
 /* ---- Paste, and the question about taken names ------------------------------------------------------------- */
 
 static struct {
-    bool open;
+    bool open, up;
     bool move, from_cut;
     uint32_t tab, seq;
     wchar_t **paths;
@@ -553,7 +600,7 @@ static void transfer_into(wchar_t **list, int n, bool move, bool from_cut, uint3
                           uint32_t tab, OpsId *ids, OpsId destination) {
     int here = 0, taken = 0;
     for (int i = 0; i < n; i++) {
-        uint32_t a = plat_attrs(list[i]);
+        uint32_t a = attrs_of(list[i]);
         if (a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY) && ops_inside(dest, list[i])) {
             char name[NAME_MAX_U8];
             leaf_u8(name, sizeof name, list[i]);
@@ -618,7 +665,7 @@ static void transfer_into(wchar_t **list, int n, bool move, bool from_cut, uint3
 }
 
 static bool stage_destination(const wchar_t *dest, uint32_t tab) {
-    if (ui_xfer_busy() || ui_ops_busy() || Q.open || V.job || !dest || wcslen(dest) >= ADDR_MAX) return false;
+    if (ui_xfer_busy() || ui_ops_busy() || ui_xfer_sheet_open() || V.job || !dest || wcslen(dest) >= ADDR_MAX) return false;
     if (!ops_identity(dest, &V.destination)) return false;
     wcscpy(V.dest, dest);
     V.tab = tab;
@@ -694,7 +741,7 @@ void ui_xfer_drop(const wchar_t *const *paths, int n, bool move, const wchar_t *
         ui_cmd_unattended_note(UI_NOTE_REFUSED, "Another transfer is running.");
         return;
     }
-    if (Q.open) {
+    if (Q.open || (ui_xfer_sheet_open() && !ui_cmd_unattended(NULL))) {
         ui_cmd_unattended_note(UI_NOTE_REFUSED, "Another transfer is running.");
         return;
     }
@@ -711,7 +758,7 @@ void ui_xfer_drop(const wchar_t *const *paths, int n, bool move, const wchar_t *
 /* ---- to the other pane: says where first ------------------------------------------------------------------ */
 
 static struct {
-    bool open, move, choose, focus;
+    bool open, up, move, choose, focus;
     uint32_t tab;
     wchar_t **paths;
     OpsId *ids;
@@ -739,7 +786,7 @@ static void select_destination(const wchar_t *path) {
 
 static void destination_sheet(Tab *t, const wchar_t *const *paths, int n, bool move, Tab *o) {
     if (!t) return;
-    if (X.job) { app_toast("Wait for the current transfer to finish."); return; }
+    if (ui_xfer_busy() || ui_ops_busy()) { app_toast("Wait for the current transfer to finish."); return; }
     pane_close();
     if (paths && n > 0) {
         T.paths = calloc((size_t)n, sizeof *T.paths);
@@ -795,6 +842,10 @@ static void destination_confirm(void) {
     OpsId destination;
     if (attrs == PLAT_ATTR_INVALID || !(attrs & PLAT_ATTR_DIRECTORY) || !ops_identity(dest, &destination)) {
         snprintf(T.error, sizeof T.error, "Choose an available destination folder.");
+        return;
+    }
+    if (ui_xfer_busy() || ui_ops_busy() || Q.open) {   /* one that started while this sheet was open */
+        snprintf(T.error, sizeof T.error, "Wait for the current transfer to finish.");
         return;
     }
     wchar_t **list = T.paths;
@@ -865,8 +916,8 @@ static void pane_sheet(void) {
             if (T.error[0]) body(T.error, L.danger);
             bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
                 bool cancel = ui_button(BARE_ID("pane_cancel"), 0, "Cancel", true, false).clicked;
-                bool go = ui_button(BARE_ID("pane_go"), 0, verb, true, true).clicked || submitted ||
-                          (!T.choose && bare_key_pressed(BARE_KEY_ENTER));
+                bool go = ui_button(BARE_ID("pane_go"), 0, verb, true, true).clicked || submitted;
+                if (!T.choose && enter_answers(&T.up)) go = true;
                 if (cancel) pane_close();
                 else if (go) destination_confirm();
             }
@@ -882,15 +933,17 @@ typedef struct Held {
     bool move, from_cut;
     uint32_t seq, tab;
 } Held;
+static int held;   /* pastes that wait for that answer: the staged files of another app (V) must stay for them */
 static void held_free(void *ctx) {
     Held *h = ctx;
+    held--;
     free_list(h->paths, h->n);
     free(h->ids);
     free(h);
 }
 static void held_go(void *ctx) {
     Held *h = ctx;
-    const uint32_t a = plat_attrs(h->dest);
+    const uint32_t a = attrs_of(h->dest);
     if (ui_xfer_busy() || ui_ops_busy()) app_toast("Another operation is running, so nothing was replaced.");
     else if (a == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY)) app_toast("That folder is gone. Nothing was changed.");
     else paste_start(h->paths, h->n, h->move, h->from_cut, h->seq, h->dest, h->tab, OPS_REPLACE, h->ids, h->destination);
@@ -903,8 +956,9 @@ static bool replace_asks(void) {
     if (over && h) {
         *h = (Held){ .paths = Q.paths, .ids = Q.ids, .destination = Q.destination, .n = Q.count, .move = Q.move, .from_cut = Q.from_cut, .seq = Q.seq, .tab = Q.tab };
         wcscpy(h->dest, Q.dest);
+        held++;
         asks = ui_seeds_asks((const wchar_t *const *)over, Q.count, UI_SEEDS_REPLACE, held_go, held_free, h);
-        if (!asks) ui_seeds_let_go((const wchar_t *const *)over, Q.count);
+        if (!asks) { held--; ui_seeds_let_go((const wchar_t *const *)over, Q.count); }
     }
     if (over) free_list(over, Q.count);
     if (asks) { Q.paths = NULL; Q.ids = NULL; Q.count = 0; }
@@ -913,8 +967,9 @@ static bool replace_asks(void) {
 }
 
 static void question_answer(OpsConflict how) {
+    if (ui_xfer_busy() || ui_ops_busy()) { app_toast("Wait for the current transfer to finish."); return; }   /* the sheet stays */
     if (how == OPS_REPLACE && replace_asks()) { question_close(); return; }
-    uint32_t a = plat_attrs(Q.dest);
+    uint32_t a = attrs_of(Q.dest);
     if (a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY))
         paste_start(Q.paths, Q.count, Q.move, Q.from_cut, Q.seq, Q.dest, Q.tab, how, Q.ids, Q.destination);
     else app_toast("That folder is gone. Nothing was changed.");
@@ -1066,7 +1121,7 @@ static void record_undo(void) {
         if (X.from_dir && X.from_dir[i]) u->back_dir[k] = w_dup(X.from_dir[i]);
         if (X.from_name && X.from_name[i]) u->back_name[k] = w_dup(X.from_name[i]);
     }
-    if (u->count == 1) snprintf(u->what, sizeof u->what, "\"%s\"", X.first);
+    if (u->count == 1) leaf_u8(u->what, sizeof u->what, u->now[0]);   /* not X.first: that one can be an item that failed */
     else snprintf(u->what, sizeof u->what, "%d items", u->count);
 }
 
@@ -1109,7 +1164,7 @@ static void stage_release(void) {
 static void stage_update(void) {
     if (!V.job) return;
     if (!V.preparing) {
-        if (!X.job && !Q.open) stage_release();
+        if (!X.job && !Q.open && !held) stage_release();
         return;
     }
     uint32_t error;
@@ -1187,6 +1242,7 @@ bool ui_xfer_last(UiJobOutcome *out) {
 }
 
 void ui_xfer_update(void) {
+    retag_update();
     if (C.count && clip_seq() != C.seq) cut_clear();   /* something else went on the clipboard */
     stage_update();
     instant_wait();
@@ -1198,12 +1254,22 @@ void ui_xfer_update(void) {
     ui_xfer_detail_feed(X.job);                                               /* the last figures */
     ui_sizes_after_ops();
     bool copy = X.what == DO_COPY, move = X.what == DO_MOVE;
+    wchar_t **olds = calloc((size_t)(X.count ? X.count : 1), sizeof *olds);
+    const wchar_t **news = calloc((size_t)(X.count ? X.count : 1), sizeof *news);
     for (int i = 0; (move || X.what == DO_UNDO_MOVE) && i < X.count; i++) {   /* seeds and their sources have new places */
         const wchar_t *now = NULL;
         wchar_t was[ADDR_MAX];
         if (ops_item(X.job, i, &now, NULL, NULL) == OPS_ITEM_DONE && now && X.from_dir && X.from_dir[i] && X.from_name && X.from_name[i] &&
-            path_join(was, ADDR_MAX, X.from_dir[i], X.from_name[i])) ui_seeds_moved(was, now);
+            path_join(was, ADDR_MAX, X.from_dir[i], X.from_name[i])) {
+            ui_seeds_moved(was, now);
+            icons_moved(was, now);   /* a folder keeps the icon it was given */
+            if (olds && news) { olds[i] = w_dup(was); news[i] = now; }
+            if (!move) undo_guard(now);   /* again: the job can be longer than the guard of its start */
+        }
     }
+    if (olds && news) ui_xfer_tags_moved((const wchar_t *const *)olds, news, X.count);
+    free_list(olds, X.count);
+    free(news);
     const wchar_t **places = calloc((size_t)(X.count ? X.count : 1), sizeof *places);
     for (int i = 0; places && i < X.count; i++) if (ops_item(X.job, i, &places[i], NULL, NULL) != OPS_ITEM_DONE) places[i] = NULL;
     if (places) ui_seeds_changed(places, X.count, false);                     /* a replaced item can be a source */
@@ -1212,6 +1278,8 @@ void ui_xfer_update(void) {
     char title[200];
     if (move && X.from_cut && r.done == r.count) clip_moved(X.seq, owner());   /* can't be pasted a second time */
     if (move && X.from_cut) cut_clear();
+    /* the second item with one name got a free name: what was there before is not its place, so Undo can take it back */
+    for (int i = 0; X.pre && i < X.count; i++) if (ops_free_named(X.job, i)) X.pre[i] = false;
     uint32_t mark = undo_mark;
     int merged = 0;                  /* a move into a folder that was there: no Undo for it */
     for (int i = 0; move && X.pre && i < X.count; i++) merged += X.pre[i] && ops_item(X.job, i, NULL, NULL, NULL) == OPS_ITEM_DONE;
@@ -1289,7 +1357,7 @@ void ui_xfer_update(void) {
     ui_xfer_detail_end(app.toast);
     ops_free(X.job);
     job_clear();
-    if (V.job && !V.preparing) stage_release();
+    if (V.job && !V.preparing && !Q.open && !held) stage_release();
 }
 
 /* ---- Undo ------------------------------------------------------------------------------------------------- */
@@ -1298,7 +1366,7 @@ void ui_undo_toast(void) { toast_undo(); }
 
 void ui_undo(void) {
     if (!X.job && ui_instant_undo()) return;
-    if (X.job || ui_ops_busy()) { app_toast("Wait for the current transfer to finish, then undo."); return; }
+    if (ui_xfer_busy() || ui_ops_busy()) { app_toast("Wait for the current transfer to finish, then undo."); return; }
     if (!undo_count) { app_toast("There's nothing to undo."); return; }
     Undo *u = &undo[undo_count - 1];
     Tab *t = active_tab();
@@ -1323,15 +1391,28 @@ void ui_undo(void) {
     case UNDO_RENAME: {
         u8_from_w(name, sizeof name, u->back_name[0], -1);
         ui_seeds_let_go((const wchar_t *const *)u->now, 1);
+        wchar_t up[ADDR_MAX], back[ADDR_MAX];
+        bool placed = u->now[0] && path_parent(u->now[0], up, ADDR_MAX) && path_join(back, ADDR_MAX, up, u->back_name[0]);
+        if (ok && ok[0] && placed) undo_guard(back);
         uint32_t e = ok && ok[0] ? ops_rename(u->now[0], u->back_name[0]) : PLAT_ERR_FILE_NOT_FOUND;
         if (!e) {
-            wchar_t up[ADDR_MAX], back[ADDR_MAX];
-            if (path_parent(u->now[0], up, ADDR_MAX) && path_join(back, ADDR_MAX, up, u->back_name[0])) ui_seeds_moved(u->now[0], back);
+            if (placed) {
+                ui_seeds_moved(u->now[0], back);
+                icons_moved(u->now[0], back);
+                const wchar_t *place = back;
+                ui_xfer_tags_moved((const wchar_t *const *)u->now, &place, 1);
+            }
             app_toast("Renamed back to \"%s\"", name);
             if (t && !tab_searching(t)) tab_select_soon(t, name);
             else if (t) tab_reload(t, true);
         } else if (e == PLAT_ERR_ALREADY_EXISTS || e == PLAT_ERR_FILE_EXISTS) {
             app_toast("Couldn't rename it back. The name \"%s\" is already taken.", name);
+        } else if (e == PLAT_ERR_SHARING_VIOLATION || e == PLAT_ERR_LOCK_VIOLATION) {
+            app_toast("\"%s\" is open in another app. Close it there, then undo again.", u->what);
+            free(ok);
+            return;   /* the record stays for a second try */
+        } else if (e == PLAT_ERR_ACCESS_DENIED) {   /* it can stay so, and then the records before it would wait for ever */
+            app_toast("\"%s\" couldn't be renamed back. You may not have permission, or an app is using something in it.", u->what);
         } else {
             app_toast("\"%s\" has been moved or changed since, so the change wasn't undone.", u->what);
         }
@@ -1341,11 +1422,20 @@ void ui_undo(void) {
         /* the ones still where the rename left them, back to their old names, in an order that frees names first */
         const wchar_t **names = calloc((size_t)u->count, sizeof *names);
         uint32_t *errs = calloc((size_t)u->count, sizeof *errs);
+        wchar_t **places = calloc((size_t)u->count, sizeof *places);
         int back = 0;
         if (names && errs) {
-            for (int i = 0; i < u->count; i++) names[i] = ok[i] ? u->back_name[i] : NULL;
+            for (int i = 0; i < u->count; i++) {
+                wchar_t up[ADDR_MAX], was[ADDR_MAX];
+                names[i] = ok && ok[i] ? u->back_name[i] : NULL;
+                if (names[i] && path_parent(u->now[i], up, ADDR_MAX) && path_join(was, ADDR_MAX, up, names[i])) undo_guard(was);
+            }
             ui_seeds_let_go((const wchar_t *const *)u->now, u->count);
-            back = rename_apply((const wchar_t *const *)u->now, names, u->count, errs, NULL);
+            back = rename_apply((const wchar_t *const *)u->now, names, u->count, errs, places);
+            if (places) {
+                icons_moved_many((const wchar_t *const *)u->now, (const wchar_t *const *)places, u->count);
+                ui_xfer_tags_moved((const wchar_t *const *)u->now, (const wchar_t *const *)places, u->count);
+            }
             for (int i = 0; i < u->count; i++) {
                 wchar_t up[ADDR_MAX], was[ADDR_MAX];
                 if (names[i] && !errs[i] && path_parent(u->now[i], up, ADDR_MAX) && path_join(was, ADDR_MAX, up, names[i])) ui_seeds_moved(u->now[i], was);
@@ -1356,6 +1446,7 @@ void ui_undo(void) {
         else if (back) app_toast("Restored %d of %d items. Skipped %d that changed since or couldn't be renamed.",
                                  back, back + left, left);
         else app_toast("Nothing was renamed back. The items have changed since.");
+        free_list(places, u->count);
         free(names);
         free(errs);
         if (t) tab_reload(t, true);
@@ -1378,6 +1469,10 @@ void ui_undo(void) {
         }
         bool started = false;
         if (k && u->kind == UNDO_MOVE) {
+            for (int i = 0; i < k; i++) {
+                wchar_t was[ADDR_MAX];
+                if (path_join(was, ADDR_MAX, dirs[i], names[i])) undo_guard(was);
+            }
             started = job_start_checked(DO_UNDO_MOVE, paths, dirs, names, k, OPS_SKIP, tab, expected, (OpsId){ 0 });
             if (started && u->group_path) {
                 X.group_path = u->group_path;
@@ -1403,7 +1498,7 @@ void ui_undo(void) {
                 X.count = k;
                 X.started = bare_time();
                 ui_xfer_detail_begin(k);
-                snprintf(X.first, sizeof X.first, "%s", u->what);
+                leaf_u8(X.first, sizeof X.first, paths[0]);
                 started = true;
             }
         }
@@ -1428,6 +1523,7 @@ void ui_undo(void) {
         for (int i = 0; i < u->count; i++) {
             if (!(ok && ok[i])) continue;
             if (api) path_for_api(api, PLAT_LONG_PATH_MAX, u->back_dir[i]);
+            undo_guard(u->back_dir[i]);
             uint32_t e = api ? plat_recycle_restore(u->now[i], api) : PLAT_ERR_NOT_ENOUGH_MEMORY;
             if (!e) {
                 if (!back) leaf_u8(first, sizeof first, u->back_dir[i]);
@@ -1484,7 +1580,9 @@ void ui_undo(void) {
         }
         char fresh_u8[NAME_MAX_U8];
         leaf_u8(fresh_u8, sizeof fresh_u8, fresh);
-        e = plat_recycle_restore(u->recycled, u->now[0]);
+        wchar_t api[ADDR_MAX + 16];
+        path_for_api(api, countof(api), u->now[0]);
+        e = plat_recycle_restore(u->recycled, api);
         if (e) {
             char why[NAME_MAX_U8 + 160];
             if (e == PLAT_ERR_ALREADY_EXISTS || e == PLAT_ERR_FILE_EXISTS)
@@ -1505,11 +1603,15 @@ void ui_undo(void) {
         break;
     }
     case UNDO_CUSTOM: {
-        void *ctx = u->ctx;
+        /* the record goes first: run can put a new one on the list (:fm on and :fm off undo each other) */
+        void (*run)(void *) = u->run, (*drop)(void *) = u->drop, *ctx = u->ctx;
+        free(ok);
         u->ctx = NULL;
-        if (u->run) u->run(ctx);
-        else if (u->drop) u->drop(ctx);
-        break;
+        undo_free(u);
+        undo_count--;
+        if (run) run(ctx);
+        else if (drop) drop(ctx);
+        return;
     }
     }
     free(ok);
@@ -1570,8 +1672,8 @@ static void question_sheet(void) {
                 bool replace = ui_button(BARE_ID("xfer_replace"), 0, "Replace", true, false).clicked;
                 bool skip = ui_button(BARE_ID("xfer_skip"), 0, "Skip", true, false).clicked;
                 /* Enter keeps both: the answer that loses nothing */
-                bool both = ui_button(BARE_ID("xfer_both"), 0, "Keep both", true, true).clicked ||
-                            bare_key_pressed(BARE_KEY_ENTER);
+                bool both = ui_button(BARE_ID("xfer_both"), 0, "Keep both", true, true).clicked;
+                if (enter_answers(&Q.up)) both = true;
                 if (cancel) question_close();
                 else if (replace) question_answer(OPS_REPLACE);
                 else if (skip) question_answer(OPS_SKIP);

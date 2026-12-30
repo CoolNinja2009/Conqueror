@@ -471,6 +471,25 @@ TEST(two_folders) {
     free_names(now, 3);
 }
 
+/* A search shows a folder and a file in it. Both get new names, also when the folder is first, and Undo takes both back. */
+TEST(folder_and_a_file_in_it) {
+    fx_dir(L"nest");
+    fx_dir(L"nest\\old");
+    fx_file(L"nest\\old\\old.txt", "x");
+    for (int first = 0; first < 2; first++) {
+        const wchar_t *rel[] = { first ? L"nest\\old\\old.txt" : L"nest\\old", first ? L"nest\\old" : L"nest\\old\\old.txt" };
+        const wchar_t *names[] = { first ? L"new.txt" : L"new", first ? L"new" : L"new.txt" };
+        uint32_t errors[2] = { 1, 1 };
+        wchar_t *now[2] = { 0 };
+        CHECK(apply_rel(rel, names, 2, errors, now) == 2 && !errors[0] && !errors[1]);
+        CHECK(has(L"nest\\new\\new.txt", "x"));
+        const wchar_t *olds[] = { path_leaf(rel[0]), path_leaf(rel[1]) };
+        CHECK(rename_apply((const wchar_t *const *)now, olds, 2, errors, NULL) == 2);
+        CHECK(has(L"nest\\old\\old.txt", "x"));
+        free_names(now, 2);
+    }
+}
+
 int main(void) {
     fx_begin(L"rename");
     RUN(trip_hashes);
@@ -489,6 +508,7 @@ int main(void) {
     RUN(locked_item);
 #endif
     RUN(two_folders);
+    RUN(folder_and_a_file_in_it);
     fx_end();
     return TEST_EXIT();
 }

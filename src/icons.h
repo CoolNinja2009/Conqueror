@@ -86,6 +86,8 @@ void icons_load(void);
 bool icons_set(const wchar_t *path, const char *spec);
 /* A folder was renamed or moved: its own icon, and those of the folders in it, follow it. */
 void icons_moved(const wchar_t *from, const wchar_t *to);
+/* The same for items that changed places in one step ("a" to "b" and "b" to "c"). A NULL path is left out. */
+void icons_moved_many(const wchar_t *const *from, const wchar_t *const *to, int n);
 /* The folder's own spec, or false. */
 bool icons_get(const wchar_t *path, char *spec, size_t cap);
 /* The library spec that a known folder shows in the current style ("pink/music"), or false. */

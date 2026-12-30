@@ -291,11 +291,11 @@ void ui_xfer_detail_body(XferView *v, float width, float room, bool cancelling) 
     if (rest) small(W_OS " copies the other items, so their speed isn't known.", L.muted);
     if (v->ended && speed && v->p.items_done > v->f.items) small(W_OS " copied the other items, so their speed isn't known.", L.muted);
     if (v->f.failed) {
-        char name[400], view[420];
+        char name[121], view[150];
         u8_from_w(name, sizeof name, v->f.failed_name, -1);
         name_for_view(name, view, sizeof view);
-        if (v->f.failed == 1) snprintf(text, sizeof text, "Couldn't copy %.120s", view);
-        else snprintf(text, sizeof text, "Couldn't copy %.120s and %u more", view, v->f.failed - 1);
+        if (v->f.failed == 1) snprintf(text, sizeof text, "Couldn't copy %s", view);
+        else snprintf(text, sizeof text, "Couldn't copy %s and %u more", view, v->f.failed - 1);
         bare_row(.id = BARE_ID("xd_failed"), .width = width, .gap = 8, .align = BARE_CENTER) { ui_icon(IC_WARN, 13, L.warn); small(text, L.text); }
     }
     if (speed && !v->ended && !rest && v->rows && room >= 680) files_now(v, width);

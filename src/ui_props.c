@@ -63,6 +63,7 @@ static struct {
     wchar_t **paths;
     int n;
     bool ready, busy, deep;
+    bool scan;                            /* the size waits for the end of the scan of an earlier sheet */
     Info info;
     PlatErr err;
     PlatApp *apps;
@@ -202,17 +203,18 @@ static unsigned scanner(void *arg) {
     app_wake();
     return 0;
 }
-static void scan_start(void) {
+/* False: the scan of an earlier sheet did not end yet. Its end wakes the app, and take tries again. */
+static bool scan_start(void) {
     plat_lock(&lock);
     bool can = !scan_runs;
+    scan_ended = false;
+    memset(&scan_now, 0, sizeof scan_now);
     if (can) {
         scan_runs = true;
-        scan_ended = false;
-        memset(&scan_now, 0, sizeof scan_now);
         threads++;
     }
     plat_unlock(&lock);
-    if (!can) return;
+    if (!can) return false;
     plat_atomic_set(&scan_stop, 0);
     Scan *s = calloc(1, sizeof *s);
     if (s && (s->paths = calloc((size_t)S.n, sizeof *s->paths)) != NULL) {
@@ -221,7 +223,7 @@ static void scan_start(void) {
             PlatFileInfo fi;
             if (plat_path_info(S.paths[i], false, &fi) && (fi.attrs & FS_ATTR_DIR) && (s->paths[s->n] = _wcsdup(S.paths[i])) != NULL) s->n++;
         }
-        if (plat_thread_detach(scanner, s)) return;
+        if (plat_thread_detach(scanner, s)) return true;
         free_paths(s->paths, s->n);
     }
     free(s);
@@ -229,6 +231,7 @@ static void scan_start(void) {
     scan_runs = false;
     threads--;
     plat_unlock(&lock);
+    return true;
 }
 
 /* ---- open and close ---- */
@@ -277,6 +280,7 @@ void ui_props_quit(void) {
 }
 
 static void take(void) {
+    if (S.scan) S.scan = !scan_start();
     plat_lock(&lock);
     Work *w = done;
     done = NULL;
@@ -293,7 +297,7 @@ static void take(void) {
             S.apps_main = w->apps_main;
             w->apps = NULL;
         }
-        if (!S.ready && S.open == SH_PROPS && w->info.folders) scan_start();
+        if (!S.ready && S.open == SH_PROPS && w->info.folders) S.scan = !scan_start();
         S.ready = true;
     }
     work_free(w);

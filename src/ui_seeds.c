@@ -542,7 +542,8 @@ bool ui_seeds_pack(const wchar_t *const *paths, int n, const wchar_t *folder) {
     if (!path_parent(paths[0], dir, ADDR_MAX)) wcsncpy(dir, paths[0], ADDR_MAX - 1);
     const uint32_t a = plat_attrs(paths[0]);
     const bool one = n == 1 && a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY);
-    const bool ok = pack_ids(l, folder ? folder : dir, one ? paths[0] : dir, n == 1 ? path_leaf(paths[0]) : path_leaf(dir)[0] ? path_leaf(dir) : L"Seeds");
+    const wchar_t *named = n == 1 ? paths[0] : dir;                      /* the leaf of a drive has a separator, which no name can have */
+    const bool ok = pack_ids(l, folder ? folder : dir, one ? paths[0] : dir, path_is_root(named) ? L"Seeds" : path_leaf(named));
     if (!ok) app_toast("Couldn't save the packet. Choose another folder.");
     free(l);
     return ok;

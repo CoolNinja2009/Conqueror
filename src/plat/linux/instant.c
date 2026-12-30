@@ -1045,6 +1045,16 @@ static Moved *moved_items(PlatInstant *p, const Node *n, uint32_t *count) {
     return m;
 }
 
+/* An item that waits is in this folder or below it. tree is held. */
+static bool has_items(const PlatInstant *p, const Node *n) {
+    for (uint32_t i = 0; n && i < p->count; i++) {
+        const Node *x = p->v[i].state == IT_WAITS ? p->v[i].node : NULL;
+        while (x && x != n) x = x->parent;
+        if (x) return true;
+    }
+    return false;
+}
+
 static void do_rename(PlatInstant *p, const struct fuse_in_header *h, uint64_t to_id, uint32_t flags, const char *from) {
     const char *to = from + strlen(from) + 1;
     Node *op = node_of(p, h->nodeid), *np = node_of(p, to_id);
@@ -1061,6 +1071,7 @@ static void do_rename(PlatInstant *p, const struct fuse_in_header *h, uint64_t t
     struct stat st;
     if (!e && x == y && x) goto done;
     if (!e && (flags & ~(uint32_t)RENAME_NOREPLACE) && (wx || wy || flags != RENAME_EXCHANGE)) e = EINVAL;
+    else if (!e && flags == RENAME_EXCHANGE && (has_items(p, x) || has_items(p, y))) e = EINVAL;      /* the items would lose their folder */
     else if (!e && wy && (flags & RENAME_NOREPLACE)) e = EEXIST;
     else if (!e && wx && p->loose) e = EBUSY;
     else if (!e && wx && !wy) {                       /* the target can be a real file: it goes away */
@@ -1709,6 +1720,9 @@ void plat_instant_drop(PlatInstant *p, uint32_t item) {
     if (name) notify_name(p, parent, name);
     free(name);
 }
+
+/* A write of a program gets all bytes first (make_real), so an item that waits has no data of a program. */
+void plat_instant_keep(PlatInstant *p, uint32_t item) { (void)p; (void)item; }
 
 PlatErr plat_instant_renew(PlatInstant *p, uint32_t item, const PlatInstantItem *now) {
     if (item >= p->count) return PLAT_ERR_INVALID_PARAMETER;

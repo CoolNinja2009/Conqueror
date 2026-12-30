@@ -6,6 +6,8 @@
 #include "test.h"
 #include "ops.h"
 #include "fastbin.h"
+#include "remoteview.h"
+#include "rpath.h"
 #include "util.h"
 #include "plat/plat_fileop.h"
 #include "plat/plat_proc.h"
@@ -100,6 +102,8 @@ TEST(new_folder_and_free_names) {
     CHECK(ops_free_name(fixture_root, L"New folder", name, countof(name)));
     CHECK_WSTR(name, L"New folder (3)");
     fx_file(L"taken.txt", "x");
+    CHECK(ops_free_name(fixture_root, L"taken.txt", name, countof(name)));
+    CHECK_WSTR(name, L"taken (2).txt");                      /* the file keeps its type */
     CHECK(ops_new_folder(fixture_root, L"taken.txt") == ERROR_ALREADY_EXISTS);   /* a file has the name */
 #ifdef _WIN32
     CHECK(ops_new_folder(fixture_root, L"bad:name") == ERROR_INVALID_NAME);
@@ -202,6 +206,28 @@ static OpsResult wait_job(OpsJob *j) {
     for (int i = 0; i < 2000 && !ops_finished(j, &r); i++) Sleep(5);
     ops_free(j);
     return r;
+}
+
+#ifdef _WIN32
+static int count_in(const wchar_t *rel) {
+    wchar_t p[MAX_PATH * 2];
+    fx_path(p, rel);
+    wcscat(p, L"\\*");
+    WIN32_FIND_DATAW fd;
+    int n = 0;
+    HANDLE f = FindFirstFileW(p, &fd);
+    if (f == INVALID_HANDLE_VALUE) return -1;
+    do if (wcscmp(fd.cFileName, L".") && wcscmp(fd.cFileName, L"..")) n++; while (FindNextFileW(f, &fd));
+    FindClose(f);
+    return n;
+}
+#endif
+
+static int size_of(const wchar_t *rel) {
+    wchar_t p[MAX_PATH * 2];
+    fx_path(p, rel);
+    PlatStat s;
+    return plat_stat(p, &s) ? (int)s.size : -1;
 }
 
 TEST(delete_permanently) {
@@ -761,6 +787,108 @@ TEST(names_that_end_in_a_dot_or_a_space) {
 }
 #endif
 
+/* Search results: two files with one name go to a folder that has that name too. Replace is for the file there, not for the other one. */
+TEST(replace_never_takes_an_item_of_the_job) {
+    fx_dir(L"twin"); fx_dir(L"twin\\a"); fx_dir(L"twin\\b"); fx_dir(L"twin\\to");
+    fx_file(L"twin\\a\\x.txt", "a"); fx_file(L"twin\\b\\x.txt", "bb"); fx_file(L"twin\\to\\x.txt", "old one");
+    wchar_t a[MAX_PATH * 2], b[MAX_PATH * 2], to[MAX_PATH * 2];
+    fx_path(a, L"twin\\a\\x.txt"); fx_path(b, L"twin\\b\\x.txt"); fx_path(to, L"twin\\to");
+    const wchar_t *paths[] = { a, b }, *dirs[] = { to, to };
+    OpsResult r = wait_job(ops_transfer(paths, dirs, NULL, 2, true, OPS_REPLACE, NULL, NULL));
+    CHECK(r.done == 2 && size_of(L"twin\\to\\x.txt") == 1 && size_of(L"twin\\to\\x (2).txt") == 2);
+
+    /* Undo asks which item replaced something: only the first one */
+    fx_file(L"twin\\a\\x.txt", "a"); fx_file(L"twin\\b\\x.txt", "bb");
+    OpsJob *j = ops_transfer(paths, dirs, NULL, 2, false, OPS_REPLACE, NULL, NULL);
+    CHECK(!ops_free_named(j, 2));
+    for (int i = 0; i < 3000 && !ops_finished(j, &r); i++) Sleep(10);
+    const wchar_t *now = NULL;
+    CHECK(ops_finished(j, &r) && r.done == 2 && !ops_free_named(j, 0) && ops_free_named(j, 1));
+    CHECK(ops_item(j, 1, &now, NULL, NULL) == OPS_ITEM_DONE && now && !wcscmp(path_leaf(now), L"x (3).txt"));   /* not the file that was there */
+    CHECK(size_of(L"twin\\to\\x (2).txt") == 2);
+    ops_free(j);
+}
+
+#ifdef _WIN32
+/* The folder of a saved web page goes with its page. With both selected, nothing comes twice. */
+TEST(web_page_with_its_folder) {
+    fx_dir(L"web"); fx_dir(L"web\\to"); fx_dir(L"web\\to2");
+    fx_dir(L"web\\page_files");
+    fx_file(L"web\\page_files\\a.css", "a");
+    fx_file(L"web\\page.htm", "<html>");
+    wchar_t a[MAX_PATH * 2], b[MAX_PATH * 2], to[MAX_PATH * 2];
+    fx_path(a, L"web\\page_files"); fx_path(b, L"web\\page.htm"); fx_path(to, L"web\\to");
+    const wchar_t *paths[] = { a, b }, *dirs[] = { to, to };
+    OpsResult r = wait_job(ops_transfer(paths, dirs, NULL, 2, false, OPS_KEEP_BOTH, NULL, NULL));
+    CHECK(r.done == 2 && !r.failed && there(L"web\\to\\page.htm") && there(L"web\\to\\page_files\\a.css"));
+    CHECK(count_in(L"web\\to") == 2);
+    fx_path(to, L"web\\to2");
+    r = wait_job(ops_transfer(paths, dirs, NULL, 2, true, OPS_KEEP_BOTH, NULL, NULL));
+    CHECK(r.done == 2 && !r.failed && !there(L"web\\page.htm") && !there(L"web\\page_files"));
+    CHECK(count_in(L"web\\to2") == 2);
+    /* a delete gives the place of both in the Recycle Bin, for Undo */
+    fx_path(a, L"web\\to2\\page_files"); fx_path(b, L"web\\to2\\page.htm");
+    OpsJob *j = ops_delete(paths, 2, true, NULL, NULL);
+    CHECK(job_done(j, &r) && r.done == 2 && count_in(L"web\\to2") == 0);
+    for (int i = 0; i < 2; i++) {
+        const wchar_t *now = NULL;
+        CHECK(ops_item(j, i, &now, NULL, NULL) == OPS_ITEM_DONE && now);
+        if (now) CHECK(!plat_recycle_restore(now, paths[i]));
+    }
+    ops_free(j);
+    CHECK(count_in(L"web\\to2") == 2);
+}
+
+/* The transfers with a location, against the ConquerorRemote.exe next to this test. */
+TEST(remote_transfers) {
+    wchar_t exe[MAX_PATH], srv[MAX_PATH * 2], up[MAX_PATH * 2], down[MAX_PATH * 2], p[MAX_PATH * 2];
+    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    wcscpy(wcsrchr(exe, L'\\') + 1, L"ConquerorRemote.exe");
+    if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) { printf("  no ConquerorRemote.exe, left out\n"); return; }
+    fx_dir(L"srv"); fx_dir(L"down");
+    fx_path(srv, L"srv"); fx_path(down, L"down"); fx_path(up, L"up");
+    remote_configure(exe, srv);
+    rpath_allow_test(true);
+    remoteview_init(NULL);
+    RemoteView *v = remoteview_of(L"test://x/", true);
+    for (int i = 0; v && v->state == RV_CONNECTING && i < 2000; i++) { Sleep(5); remoteview_update(); }
+    CHECK(v && v->state == RV_READY);
+    if (v && v->state == RV_READY) {
+        /* twelve levels, a folder without items and a read-only file */
+        wchar_t rel[200] = L"up";
+        fx_dir(rel);
+        fx_dir(L"up\\empty");
+        for (int i = 0; i < 12; i++) { wcscat(rel, L"\\d"); fx_dir(rel); }
+        wcscat(rel, L"\\f.txt");
+        fx_file(rel, "deep");
+        const wchar_t *from[] = { up }, *to[] = { L"test://x/" };
+        OpsResult r = wait_job(ops_transfer(from, to, NULL, 1, false, OPS_KEEP_BOTH, NULL, NULL));
+        CHECK(r.done == 1 && there(L"srv\\up\\empty") && there(L"srv\\up\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\f.txt"));
+        const wchar_t *back[] = { L"test://x/up" }, *here[] = { down };
+        r = wait_job(ops_transfer(back, here, NULL, 1, true, OPS_KEEP_BOTH, NULL, NULL));
+        CHECK(r.done == 1 && !there(L"srv\\up") && there(L"down\\up\\empty") && there(L"down\\up\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\f.txt"));
+        fx_file(L"ro.txt", "x");
+        fx_path(p, L"ro.txt");
+        SetFileAttributesW(p, FILE_ATTRIBUTE_READONLY);
+        from[0] = p;
+        r = wait_job(ops_transfer(from, to, NULL, 1, true, OPS_KEEP_BOTH, NULL, NULL));
+        CHECK(r.done == 1 && !there(L"ro.txt") && there(L"srv\\ro.txt"));
+        /* the file there is open: it stays, and no part of the download stays */
+        fx_file(L"srv\\busy.txt", "new");
+        fx_file(L"down\\busy.txt", "old");
+        fx_path(p, L"down\\busy.txt");
+        HANDLE h = CreateFileW(p, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+        back[0] = L"test://x/busy.txt";
+        r = wait_job(ops_transfer(back, here, NULL, 1, false, OPS_REPLACE, NULL, NULL));
+        CloseHandle(h);
+        CHECK(r.failed == 1 && there(L"down\\busy.txt") && !there(L"down\\busy.txt.conqpart"));
+    }
+    remoteview_quit();
+    remote_quit();
+    rpath_allow_test(false);
+}
+#endif
+
 int main(void) {
     fx_begin(L"ops");
     RUN(names);
@@ -783,8 +911,11 @@ int main(void) {
 #endif
 #ifdef _WIN32
     RUN(names_that_end_in_a_dot_or_a_space);
+    RUN(web_page_with_its_folder);
+    RUN(remote_transfers);
 #endif
     RUN(permanent_delete_has_no_path);
+    RUN(replace_never_takes_an_item_of_the_job);
     RUN(kill_tree);
     fx_end();
     return TEST_EXIT();

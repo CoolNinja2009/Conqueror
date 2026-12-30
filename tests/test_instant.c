@@ -450,6 +450,8 @@ TEST(a_program_keeps_a_file_open) {
     CHECK(code == 0);
     serve_end(&s, false);
     CHECK(made(L"out\\trip\\day 1\\raw\\last.bin", 5, 2 * KB * KB));
+    InstantStatus st;
+    CHECK(instant_status(state, id, &st) && st.files == st.files_total);      /* the open file counts one time */
 }
 
 /* A video of this size does not wait for a scan of all its bytes, so a program gets the parts that it reads. */
@@ -521,6 +523,41 @@ TEST(two_programs_read_one_video) {
 }
 
 #ifdef _WIN32
+/* A program writes to a video that waits, and then the source gets a new version or goes away. The file of the user stays. */
+static void edited(bool gone, bool longer, bool stop) {
+    Serve s;
+    uint64_t id = videos(&s, 20 * KB);
+    const wchar_t *rel = L"out\\card\\c.mp4";
+    const uint64_t at = longer ? VIDEO : 60 * KB * KB;
+    wchar_t p[MAX_PATH * 2], q[MAX_PATH * 2];
+    fx_path(p, rel);
+    fx_path(q, L"src\\card\\c.mp4");
+    CHECK(waits(rel));
+    PlatFile *f = plat_file_open(p, PLAT_OPEN_WRITE | PLAT_SHARE_ALL);
+    CHECK(f && plat_file_seek(f, (int64_t)at, PLAT_SEEK_SET, NULL) && plat_file_write_all(f, "THE EDIT", 8));
+    if (f) plat_file_close(f);
+    const bool early = waits(rel);                    /* else the copy took this video first, and the edit is in a complete file */
+    if (!early) printf("  the copy was too fast\n");
+    CHECK(plat_delete_file(q));                       /* the copy can have it open, so a new version is a new file */
+    if (!gone) make(L"src\\card\\c.mp4", 24, VIDEO);
+    if (stop) CHECK(instant_stop(state, id));
+    CHECK(ended_as(id, stop ? INSTANT_STOPPED : INSTANT_DONE));
+    serve_end(&s, false);
+    InstantStatus st = { 0 };
+    CHECK(instant_status(state, id, &st) && st.failed == (early ? 1u : 0u) && (!early || !wcscmp(st.failed_name, L"c.mp4")));
+    PlatStat is = { 0 };
+    CHECK(plat_stat(p, &is) && is.size == VIDEO + (longer ? 8 : 0) && !(is.attrs & RECALL));
+    char b[8] = { 0 };
+    uint32_t got = 0;
+    f = plat_file_open(p, PLAT_OPEN_READ | PLAT_SHARE_ALL);
+    CHECK(f && plat_file_read_at(f, at, b, 8, &got) && got == 8 && !memcmp(b, "THE EDIT", 8));
+    if (f) plat_file_close(f);
+}
+TEST(an_edit_stays_with_a_new_source) { edited(false, false, false); }
+TEST(an_edit_stays_without_a_source) { edited(true, false, false); }
+TEST(an_edit_at_the_end_stays) { edited(false, true, false); }
+TEST(an_edit_stays_after_a_stop) { edited(true, false, true); }
+
 /* Conqueror itself copies files that are still on their way, in its own process (--job) and with its own engine. CopyFile alone
  * fails with error 379 in a folder with a large video. */
 static bool conqueror_copies(const wchar_t *rel, const wchar_t *to) {
@@ -703,6 +740,7 @@ TEST(the_setup_can_end_it) {
 }
 
 int main(int argc, char **argv) {
+    setvbuf(stdout, NULL, _IONBF, 0);           /* the output before a crash is not lost */
     if (argc > 2 && (!strcmp(argv[1], "--submit") || !strcmp(argv[1], "--status"))) return script(argc);
     if (argc >= 4) {                          /* the other program */
         int n;
@@ -753,6 +791,8 @@ int main(int argc, char **argv) {
 #ifndef _WIN32
                                          the_linux_cases,
 #else
+                                         an_edit_stays_with_a_new_source, an_edit_stays_without_a_source, an_edit_at_the_end_stays,
+                                         an_edit_stays_after_a_stop,
                                          conqueror_copies_what_waits,
 #endif
     };
@@ -765,6 +805,8 @@ int main(int argc, char **argv) {
 #ifndef _WIN32
                                          "the_linux_cases",
 #else
+                                         "an_edit_stays_with_a_new_source", "an_edit_stays_without_a_source", "an_edit_at_the_end_stays",
+                                         "an_edit_stays_after_a_stop",
                                          "conqueror_copies_what_waits",
 #endif
     };

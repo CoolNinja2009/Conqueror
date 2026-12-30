@@ -108,6 +108,7 @@ TEST(check) {
     CHECK(hash_check("hello", hex) == -2);
     CHECK(hash_check("", hex) == -2);
     CHECK(hash_check("90015098", hex) == -2);                           /* no hash has 8 digits */
+    CHECK(hash_check("900150983cd24fb0d6963f7d28e17f72  cafe", hex) == HASH_MD5);   /* a name of hex digits */
     const char *none[HASH_KINDS] = { "", "", "" };
     CHECK(hash_check("900150983cd24fb0d6963f7d28e17f72", none) == -1);
     char out[80];

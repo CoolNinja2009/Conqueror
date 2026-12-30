@@ -625,30 +625,51 @@ bool icons_set(const wchar_t *path, const char *spec) {
     return store(n, spec);
 }
 
-void icons_moved(const wchar_t *from, const wchar_t *to) {
-    if (!own_count || !from || !to) return;
-    wchar_t a[ADDR_MAX], b[ADDR_MAX];
-    norm(from, a, countof(a));
-    norm(to, b, countof(b));
-    size_t len = wcslen(a);
-    /* the folder, and the folders in it: from the end, as store() moves the last entry into a dropped one */
-    for (int i = own_count - 1; i >= 0; i--) {
-        if (i >= own_count) continue;
-        const wchar_t *p = own[i].path;
-        if (plat_path_ncmp(p, a, len) || (p[len] && p[len] != PLAT_SEP)) continue;
-        wchar_t moved[ADDR_MAX];
-        _snwprintf(moved, countof(moved), L"%ls%ls", b, p + len);
-        moved[countof(moved) - 1] = 0;
-        char *spec = _strdup(own[i].spec);
-        wchar_t *old = w_dup(p);
-        if (spec && old) {
-            store(old, NULL);
-            store(moved, spec);
+void icons_moved_many(const wchar_t *const *from, const wchar_t *const *to, int n) {
+    int had = own_count;
+    if (!had) return;
+    wchar_t **olds = calloc((size_t)had, sizeof *olds), **news = calloc((size_t)had, sizeof *news);
+    char **specs = calloc((size_t)had, sizeof *specs);
+    size_t *best = calloc((size_t)had, sizeof *best);   /* a folder and a folder in it: the inner one tells the new place of what is in it */
+    /* each folder with an icon that moved, and the folders in it: all new places come from the places before the step */
+    for (int k = 0; olds && news && specs && best && k < n; k++) {
+        if (!from[k] || !to[k] || !wcscmp(from[k], to[k])) continue;
+        wchar_t a[ADDR_MAX], b[ADDR_MAX], moved[ADDR_MAX];
+        norm(from[k], a, countof(a));
+        norm(to[k], b, countof(b));
+        size_t len = wcslen(a), lb = wcslen(b);
+        if (len && a[len - 1] == PLAT_SEP) len--;              /* the root of a drive ends in a separator: a new drive letter */
+        if (lb && b[lb - 1] == PLAT_SEP) b[lb - 1] = 0;
+        for (int i = 0; i < had; i++) {
+            const wchar_t *p = own[i].path;
+            if ((news[i] && len <= best[i]) || plat_path_ncmp(p, a, len) || (p[len] && p[len] != PLAT_SEP)) continue;
+            _snwprintf(moved, countof(moved), L"%ls%ls", b, p + len);
+            moved[countof(moved) - 1] = 0;
+            wchar_t *place = w_dup(moved);
+            if (!place) continue;
+            free(news[i]);
+            news[i] = place;
+            best[i] = len;
+            if (!olds[i]) olds[i] = w_dup(p);
+            if (!specs[i]) specs[i] = _strdup(own[i].spec);
         }
-        free(spec);
-        free(old);
     }
+    /* the old places go first: one of them can be the new place of another folder */
+    for (int pass = 0; olds && news && specs && pass < 2; pass++)
+        for (int i = 0; i < had; i++)
+            if (olds[i] && news[i] && specs[i]) store(pass ? news[i] : olds[i], pass ? specs[i] : NULL);
+    for (int i = 0; i < had; i++) {
+        if (olds) free(olds[i]);
+        if (news) free(news[i]);
+        if (specs) free(specs[i]);
+    }
+    free(olds);
+    free(news);
+    free(specs);
+    free(best);
 }
+
+void icons_moved(const wchar_t *from, const wchar_t *to) { icons_moved_many(&from, &to, 1); }
 
 bool icons_get(const wchar_t *path, char *spec, size_t cap) {
     if (!own_count) return false;

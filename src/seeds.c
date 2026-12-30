@@ -8,6 +8,7 @@
 #include <wctype.h>
 
 #include "plat/plat_instant.h"
+#include "plat/plat_text.h"
 #include "plat/plat_time.h"
 #include "sqlite3.h"
 #include "util.h"
@@ -40,7 +41,7 @@ static const char *const schema =
 
 bool seeds_same_path(const wchar_t *a, const wchar_t *b) {
 #ifdef _WIN32
-    return !_wcsicmp(a, b);
+    return !plat_path_cmp(a, b);
 #else
     return !wcscmp(a, b);
 #endif

@@ -131,6 +131,9 @@ static void apply(void) {
     ui_seeds_let_go((const wchar_t *const *)R.paths, R.n);
     int done = rename_apply((const wchar_t *const *)R.paths, names, R.n, errs, now);
 
+    icons_moved_many((const wchar_t *const *)R.paths, (const wchar_t *const *)now, R.n);   /* a folder keeps the icon it was given */
+    ui_xfer_tags_moved((const wchar_t *const *)R.paths, (const wchar_t *const *)now, R.n);
+
     /* Undo: the ones that changed, with their old names */
     const wchar_t **moved = calloc((size_t)(done ? done : 1), sizeof *moved);
     const wchar_t **olds = calloc((size_t)(done ? done : 1), sizeof *olds);
@@ -139,7 +142,6 @@ static void apply(void) {
         if (names[i] && !errs[i] && moved && olds && k < done) {
             moved[k] = now[i];
             olds[k] = path_leaf(R.paths[i]);
-            icons_moved(R.paths[i], now[i]);   /* a folder keeps the icon it was given */
             ui_seeds_moved(R.paths[i], now[i]);
             k++;
         }

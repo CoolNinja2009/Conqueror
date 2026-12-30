@@ -286,9 +286,9 @@ int ver_list_roots(const wchar_t *path, const wchar_t *volume, const wchar_t *co
     PlatStat now;
     bool have_now = plat_stat(path, &now);
     for (int r = 0; r < nroots; r++) {
-        wchar_t p[PLAT_PATH_MAX];
+        wchar_t p[1024];                                                    /* a root is about 50 characters longer than "C:\" */
         PlatStat st;
-        if (!path_join(p, PLAT_PATH_MAX, roots[r], rel) || !plat_stat(p, &st)) continue;
+        if (!path_join(p, countof(p), roots[r], rel) || !plat_stat(p, &st)) continue;
         VerItem it = { .time = st.written, .size = st.size, .dir = (st.attrs & PLAT_ATTR_DIRECTORY) != 0,
                        .source = VER_SNAPSHOT };
         if (it.dir) it.size = 0;

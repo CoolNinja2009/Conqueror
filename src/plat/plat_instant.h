@@ -80,8 +80,13 @@ int plat_instant_left(PlatInstant *p, uint32_t *out, int cap);
 /* Removes one item that can never be complete (its source is gone). It leaves an item that a program changed. */
 void plat_instant_drop(PlatInstant *p, uint32_t item);
 
+/* Ends an item that a program changed and that can never be complete: the bytes that are not there become zeros, and the
+ * file is an ordinary one with the data of the program. It does nothing for an item that no program changed. */
+void plat_instant_keep(PlatInstant *p, uint32_t item);
+
 /* The source of an item changed before the item was complete: shows it again with its new size and times and no bytes.
- * PLAT_ERR_SHARING_VIOLATION when a program has it open. The host changes its data in the same call order: first the
+ * PLAT_ERR_SHARING_VIOLATION when a program has it open. PLAT_ERR_LOCK_VIOLATION when a program changed it: the item stays
+ * as it is, because the data of the program would go away. The host changes its data in the same call order: first the
  * host, then this function. */
 PlatErr plat_instant_renew(PlatInstant *p, uint32_t item, const PlatInstantItem *now);
 

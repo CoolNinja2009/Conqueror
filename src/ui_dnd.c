@@ -889,7 +889,7 @@ void ui_dnd_frame(void) {
         P.arc = NULL;
         P.pin = 0;
         P.bin = false;
-        P.link = false;
+        P.link = P.execute = P.peer = P.move = false;   /* a drop of text or a link does not set them */
         free(P.text);
         P.text = NULL;
     }

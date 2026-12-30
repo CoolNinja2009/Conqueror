@@ -112,7 +112,7 @@ static PlatResult sh_before(void *u, const PlatChar *p) { (void)u; (void)p; retu
 static PlatResult sh_after(void *u, const PlatChar *p, PlatResult r, PlatFileOpMade *m) { (void)u; (void)p; (void)m; CHECK(!r); return 0; }
 static void sh_progress(void *u, uint32_t t, uint32_t d) { (void)u; (void)t; (void)d; }
 static void shell_copy(const wchar_t *from, const wchar_t *dir, const wchar_t *name) {
-    PlatFileOpItem it = { from, dir, name, false };
+    PlatFileOpItem it = { from, dir, name, false, false };
     PlatFileOpSink s = { NULL, &no_cancel, sh_queued, sh_before, sh_after, sh_progress };
     bool aborted = false;
     CHECK(!plat_fileop_run(PLAT_FILEOP_COPY, false, false, NULL, &it, 1, &s, &aborted) && !aborted);

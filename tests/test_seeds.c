@@ -843,6 +843,40 @@ TEST(packets) {
     }
 }
 
+/* The helper ends while it plants: the next one makes the other files. */
+TEST(a_plant_continues) {
+    enum { FILES = 150 };
+    start_files();
+    CHECK(shrink(ONE, copy_of(COPY)));
+    Seed *s = record(ONE), many[FILES];
+    if (!s) return;
+    SeedSrc link = { .kind = SEED_LINK, .place = w_dup(L"https://conqueror.invalid/one.bin") }, *had = s->src;
+    s->src = &link;
+    const int nhad = s->nsrc;
+    s->nsrc = 1;
+    for (int i = 0; i < FILES; i++) many[i] = *s;
+    wchar_t p[LONG], q[LONG];
+    int w, k;
+    at(p, L"many.cqseeds");
+    at(q, L"many");
+    CHECK(seedpack_write(D, p, many, FILES, NULL, &w, &k) && w == FILES);
+    s->src = had;
+    s->nsrc = nhad;
+    seeds_free(s, 1);
+    seedsrc_clear(&link, 1);
+    SeedJob j = { .kind = JOB_PLANT, .path = p, .to = q, .group = seedsdb_group(D) };
+    CHECK(seedsdb_job_add(D, &j));
+    seeds_wake(state);
+    at(q, L"many" FX_SEP L"one (5).bin");
+    for (int i = 0; i < 4000 && plat_attrs(q) == PLAT_ATTR_INVALID; i++) plat_sleep(5);
+    serve_stop();
+    at(q, L"many" FX_SEP L"one (150).bin");
+    if (plat_attrs(q) != PLAT_ATTR_INVALID) printf("  the plant was too fast for this test\n");
+    serve_start();
+    CHECK(wait_job(j.id) && done.fault == FAULT_NONE && done.gained == (uint64_t)FILES * SIZE);
+    CHECK(plat_attrs(q) != PLAT_ATTR_INVALID);
+}
+
 TEST(it_finds_sources) {
     char out[2048];
     CHECK(seedsrc_link_from("https://example.com/a.iso", "", "a.iso", out, sizeof out) && !strcmp(out, "https://example.com/a.iso"));
@@ -1224,7 +1258,7 @@ int main(int argc, char **argv) {
         { "it_shrinks_again", it_shrinks_again }, { "a_job_stops", a_job_stops },
         { "bring_back_all_stops_the_shrinks", bring_back_all_stops_the_shrinks },
         { "bring_back_a_folder_stops_its_shrinks", bring_back_a_folder_stops_its_shrinks },
-        { "packets", packets }, { "it_finds_sources", it_finds_sources },
+        { "packets", packets }, { "a_plant_continues", a_plant_continues }, { "it_finds_sources", it_finds_sources },
         { "small_files_come_back", small_files_come_back }, { "the_recycle_bin", the_recycle_bin }, { "the_window_follows", the_window_follows },
     };
     for (int i = 0; i < countof(all); i++) {

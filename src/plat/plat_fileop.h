@@ -82,6 +82,8 @@ typedef struct PlatFileOpItem {
     const PlatChar *dir;        /* copy, move: the folder it goes into */
     const PlatChar *name;       /* copy, move: its new name, NULL: its own name */
     bool skip;                  /* do not give this item to the engine */
+    bool alone;                 /* Windows: without the page or the folder that the shell connects to it ("page.htm", "page_files"). It
+                                 * counts for all items of the call */
 } PlatFileOpItem;
 
 /* The item that the engine made, valid only during an "after" call. */
