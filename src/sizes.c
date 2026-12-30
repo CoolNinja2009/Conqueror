@@ -41,6 +41,7 @@ typedef struct Entry {
     bool stale, verified, cached, link;
     SizeWhy fail;               /* not SIZE_WHY_NONE: the last calculation in this run failed */
     bool queued, running, forced, changed_during;
+    bool unwatched_during;      /* the watch ended during the scan: a later change is not seen */
     Prio prio;
     PlatAtomic cancel;
     PlatAtomic64 wanted_at;     /* now_ms() of the last sizes_want */
@@ -200,6 +201,8 @@ static bool set_path(Entry *e, const wchar_t *path) {
     free(e->norm);
     e->path = p;
     e->norm = n;
+    e->fail = SIZE_WHY_NONE;    /* the result was about the old path */
+    e->link = false;
     rehash(S.hcap);
     return true;
 }
@@ -433,7 +436,7 @@ static unsigned worker(void *arg) {
         while (!S.stopping && !(e = dequeue())) plat_cond_wait(&S.work, &S.lock, 1000);
         if (S.stopping) { plat_unlock(&S.lock); return 0; }
         e->running = true;
-        e->changed_during = false;
+        e->changed_during = e->unwatched_during = false;
         plat_atomic_set(&e->cancel, 0);
         bool forced = e->forced;
         wchar_t *path = _wcsdup(e->path);
@@ -476,16 +479,16 @@ static unsigned worker(void *arg) {
         }
         if (!forced) plat_thread_priority(NULL, PLAT_PRIORITY_BACKGROUND_END);
         uint64_t took = now_ms() - t0;
-        free(path);
 
         plat_lock(&S.lock);
+        bool moved = path && wcscmp(path, e->path) != 0;    /* renamed during the scan: a missing old path says nothing about the folder */
         e->running = false;
         e->forced = false;
         e->last_end = now_ms();
-        if (link) {
-            e->link = true;
-        } else if (st == DIRSIZE_CANCELLED && !fail) {
+        if ((st == DIRSIZE_CANCELLED && !fail) || (moved && (link || fail || d.skipped))) {
             /* nothing is stored */
+        } else if (link) {
+            e->link = true;
         } else if (fail) {
             e->fail = fail;
             if (fail == SIZE_WHY_GONE && e->has_total) post_row(e, 2);
@@ -500,7 +503,7 @@ static unsigned worker(void *arg) {
             e->skipped = d.skipped;
             e->duration_ms = (uint32_t)(took > UINT32_MAX ? UINT32_MAX : took);
             e->cached = false;
-            e->verified = true;
+            e->verified = !e->unwatched_during;
             e->stale = e->changed_during;
             if (persist) {
                 post_row(e, 0);
@@ -508,6 +511,7 @@ static unsigned worker(void *arg) {
             }
         }
         plat_unlock(&S.lock);
+        free(path);
         bump();
         if (S.wake) S.wake();
     }
@@ -648,6 +652,8 @@ static unsigned watcher(void *arg) {
                 w->pw = NULL;
                 w->failed = true;
                 stale_up(w->norm, now_ms());
+                for (int k = 0; k < S.count; k++)
+                    if (norm_inside(w->norm, S.e[k]->norm, false)) S.e[k]->verified = false, S.e[k]->unwatched_during = true;
                 changed = true;
             }
         }
@@ -694,7 +700,7 @@ void sizes_unwatch(const wchar_t *dir) {
         signal = true;
         /* Changes below it can be missed from now on. */
         for (int k = 0; k < S.count; k++)
-            if (norm_inside(n, S.e[k]->norm, false)) S.e[k]->verified = false;
+            if (norm_inside(n, S.e[k]->norm, false)) S.e[k]->verified = false, S.e[k]->unwatched_during = true;
         break;
     }
     plat_unlock(&S.lock);
@@ -746,7 +752,9 @@ SizePlace sizes_place(const wchar_t *dir) {
     SizePlace place = SIZE_PLACE_ON_DEMAND;
     wchar_t root[PLAT_PATH_MAX];
     if (plat_drive_root(dir, root, PLAT_PATH_MAX)) {
-        if (plat_drive_type(root) == PLAT_DRIVE_FIXED) place = SIZE_PLACE_LOCAL;
+        PlatDriveType type = plat_drive_type(root);
+        if (type == PLAT_DRIVE_NONE) { free(n); return place; }     /* the drive is away now: ask again when it is back */
+        if (type == PLAT_DRIVE_FIXED) place = SIZE_PLACE_LOCAL;
         if (place == SIZE_PLACE_LOCAL) {
             plat_lock(&S.lock);
             if (!P.sync_read) read_sync_roots();

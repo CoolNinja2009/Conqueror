@@ -241,6 +241,25 @@ TEST(gone_folder) {
     CHECK(s.state == SIZE_UNAVAILABLE && s.why == SIZE_WHY_GONE);
 }
 
+/* A folder got a new name while its size was calculated: the old path is gone, and the folder is not. */
+TEST(renamed_before_its_total) {
+    fx_dir(L"new name");
+    fx_file(L"new name\\z.txt", "123");
+    wchar_t p[MAX_PATH * 2], old[MAX_PATH * 2];
+    OpsId id;
+    id_of(L"new name", &id, p);
+    fx_path(old, L"old name");
+    uint64_t r = sizes_revision();
+    sizes_calculate((uint32_t)id.volume, id.file, old);
+    settle(r);
+    CHECK(sizes_get((uint32_t)id.volume, id.file).state == SIZE_UNAVAILABLE);
+    r = sizes_revision();
+    sizes_want((uint32_t)id.volume, id.file, p, SIZE_PLACE_LOCAL);
+    settle(r);
+    SizeInfo s = sizes_get((uint32_t)id.volume, id.file);
+    CHECK(s.state == SIZE_COMPLETE && s.bytes == 3);
+}
+
 TEST(rename_keeps_total) {
     fx_dir(L"before");
     fx_file(L"before\\z.txt", "12");
@@ -411,6 +430,7 @@ int main(void) {
     RUN(auto_off);
     RUN(places);
     RUN(gone_folder);
+    RUN(renamed_before_its_total);
     RUN(rename_keeps_total);
     RUN(distinct_roots);
     RUN(queue_is_bounded);

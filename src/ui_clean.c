@@ -79,7 +79,7 @@ static struct {
     CleanRunResult screen_result;
     char screen_error[CLEAN_ERR_CAP];
     bool stopped_sheet;            /* an `error` line stopped the last clean: step 3 shows the sheet "Cleanup stopped" */
-    int stopped_done;              /* the items that the stopped clean moved to the Recycle Bin */
+    int stopped_done, stopped_del; /* the items that the stopped clean cleaned, and how many of them it deleted permanently */
     char stopped_name[NAME_MAX_U8];/* the name of the item of the `error` line */
     char stopped_text[512];        /* the text of its why code */
     bool admin;                    /* the clean that starts next runs with administrator rights */
@@ -197,7 +197,7 @@ static void undo_ctx_free(void *ctx) {
 static bool screen_has(const wchar_t *const *paths, int n);   /* part 2: does the result of the screen hold one of them */
 
 /* Undo put back these items: unpack each folded one, then `feedback keep` for each (the user wants to keep them). */
-static void hist_add(const char *kind, int items, uint64_t bytes);   /* below: the history */
+static void hist_add(const char *kind, int items, int deleted, uint64_t bytes);   /* below: the history */
 
 static void after_undo(void *ctx, const wchar_t *const *restored, int n) {
     CleanUndo *u = ctx;
@@ -219,7 +219,7 @@ static void after_undo(void *ctx, const wchar_t *const *restored, int n) {
         }
         free(p);
     }
-    if (n > 0) hist_add("undo", n, 0);
+    if (n > 0) hist_add("undo", n, 0, 0);
     if (n > 0 && screen_has(restored, n)) C.rescan = true;   /* ui_clean_frame scans when the queue has ended */
     app_wake();   /* ui_clean_frame starts the jobs: this runs inside an Undo, which must not make a new record */
 }
@@ -233,10 +233,11 @@ static void hist_set_scope(const wchar_t *folder) {
     else hist_scope[0] = 0;
 }
 
-static void hist_add(const char *kind, int items, uint64_t bytes) {
+static void hist_add(const char *kind, int items, int deleted, uint64_t bytes) {
     CleanHist e = { 0 };
     e.when = (int64_t)(plat_time_now() / 10000000ULL) - 11644473600LL;
     e.items = items;
+    e.deleted = deleted;
     e.bytes = bytes;
     snprintf(e.kind, sizeof e.kind, "%s", kind);
     snprintf(e.scope, sizeof e.scope, "%s", hist_scope);
@@ -250,6 +251,8 @@ static void hist_add(const char *kind, int items, uint64_t bytes) {
     db_set_text("clean.history", nt);
     free(nt);
     if (strcmp(kind, "undo")) {
+        int64_t gone = db_get_int("clean.total_cleans", 0) > 0 ? db_get_int("clean.total_deleted", 0) : 0;   /* 0 after Clear history */
+        db_set_int("clean.total_deleted", gone + deleted);
         db_set_int("clean.total_bytes", db_get_int("clean.total_bytes", 0) + (int64_t)bytes);
         db_set_int("clean.total_items", db_get_int("clean.total_items", 0) + items);
         db_set_int("clean.total_cleans", db_get_int("clean.total_cleans", 0) + 1);
@@ -302,6 +305,7 @@ static void clean_ended(CleanRunResult result) {
     C.stopped_sheet = m->run_stopped && !rule;   /* a rule clean has no screen: the toast tells it */
     if (m->run_stopped) {
         C.stopped_done = n_cl;
+        C.stopped_del = n_del;
         leaf8(C.stopped_name, sizeof C.stopped_name, m->stop_path);
         clean_why_text(m->stop_why, NULL, C.stopped_text, sizeof C.stopped_text);
         if (m->stop_error && *m->stop_error) {
@@ -323,7 +327,7 @@ static void clean_ended(CleanRunResult result) {
 
     char size[32];
     fmt_size(size, sizeof size, bytes);
-    if (n_cl > 0) hist_add(rule ? "rule" : "clean", n_cl, bytes);
+    if (n_cl > 0) hist_add(rule ? "rule" : "clean", n_cl, n_del, bytes);
     if (n_cl == 0) {
         if (result == CLEAN_RES_FAILED || result == CLEAN_RES_NOT_FOUND || result == CLEAN_RES_WRONG_VERSION) {
             char text[CLEAN_ERR_CAP + 64];
@@ -342,8 +346,10 @@ static void clean_ended(CleanRunResult result) {
         if (n_kept) snprintf(rest, sizeof rest, " The list shows the %d that stayed.", n_kept);
         else if (left) snprintf(rest, sizeof rest, " %s stayed, because apps use it now.", open);
         else if (n_undo) snprintf(rest, sizeof rest, " Undo can restore %d of them.", n_undo);
-        if (n_cl == 1) app_toast("Cleaned \"%s\" (%s).%s", first, size, rest);
-        else app_toast("Cleaned %d items (%s).%s", n_cl, size, rest);
+        char what[160];
+        clean_done_text(n_cl, n_del, size, what, sizeof what);
+        if (n_cl == 1) app_toast("Deleted \"%s\" permanently (%s).%s", first, size, rest);
+        else app_toast("%s.%s", what, rest);
     } else if (n_undo < n_cl && n_cl == 1) {
         app_toast("Moved \"%s\" (%s) to the " W_BIN ". Undo can't restore it.", first, size);
     } else if (n_undo < n_cl) {               /* Undo cannot restore all the moved items */
@@ -872,13 +878,13 @@ static void sheet_reset(void) {
     U.n_admin = U.n_del = U.n_full = 0;
     U.admin_bytes = U.del_bytes = U.full_bytes = 0;
     U.full_drives = 0;
+    U.then_clean = false;   /* without its sheet, the next check must ask again */
     U.sheet = SH_NONE;
 }
 
 static void close_screen(void) {
     if (U.sheet == SH_CHECK) ui_clean_stop();   /* a dry run only reads */
     if (J.th) plat_atomic_set(&J.stop, 1);
-    U.then_clean = false;
     sheet_reset();
     C.stopped_sheet = false;
     U.open = false;
@@ -954,10 +960,12 @@ static void check_now(void);
 static void job_frame(void) {
     if (!J.th || !plat_atomic_get(&J.done)) return;
     job_end();
-    if (U.sheet == SH_WORK) U.sheet = SH_NONE;
+    bool left = U.sheet != SH_WORK;   /* the user went to another page: the marks can be different now */
+    if (!left) U.sheet = SH_NONE;
     if (!U.open || plat_atomic_get(&J.stop)) return;
     if (J.empty) {
         if (J.left) app_toast("Some items of the " W_BIN " are in use, so they stayed.");
+        if (left) return;
         U.then_clean = true;
         check_now();
         if (U.sheet != SH_CHECK) U.then_clean = false;
@@ -972,7 +980,7 @@ static void job_frame(void) {
 static void time_left(void) {
     double now = (double)plat_ticks_ms() / 1000;
     if (U.P.state != U.run_kind) {
-        if (U.run_kind == CLEAN_RUN_SCAN && U.run_start && U.P.last == CLEAN_RUN_SCAN && U.P.result == CLEAN_RES_OK && !U.scope)
+        if (U.run_kind == CLEAN_RUN_SCAN && U.run_start && U.P.last == CLEAN_RUN_SCAN && U.P.result == CLEAN_RES_OK && !hist_scope[0])   /* also a rule can scan a folder */
             db_set_int("clean.scan_ms", (int64_t)(plat_ticks_ms() - U.run_start));
         U.run_kind = U.P.state;
         U.run_start = U.P.state == CLEAN_IDLE ? 0 : plat_ticks_ms();
@@ -985,7 +993,7 @@ static void time_left(void) {
     double took = now - (double)U.run_start / 1000, left = -1;
     if (U.P.state == CLEAN_RUN_SCAN) {
         double last = (double)db_get_int("clean.scan_ms", 0) / 1000;
-        if (!U.scope && last > took) left = last - took;
+        if (!hist_scope[0] && last > took) left = last - took;
     } else if (U.P.state == CLEAN_RUN_CLEAN || U.P.state == CLEAN_RUN_DRY) {
         CleanModel *m = clean_run_lock(C.run);
         double f = clean_progress(m);
@@ -2000,6 +2008,7 @@ static void bottom_bar(const Snap *sn, bool busy) {
             }
             l += (size_t)snprintf(drives + l, sizeof drives - l, "%s%s on %s%s", i ? ", " : "Frees ", ds,
                                   net ? "network folders" : d[i], fs);
+            if (l >= sizeof drives) l = sizeof drives - 1;   /* long mount paths */
         }
         if (l) snprintf(drives + l, sizeof drives - l, delete_on() ? "." : " after you empty the " W_BIN ".");
     }
@@ -2043,7 +2052,9 @@ static void details_strip(void) {
             if (it->is_dir && it->files > 0)
                 l += (size_t)snprintf(meta + l, sizeof meta - l, it->files == 1 ? "%llu file" : "%llu files", (unsigned long long)it->files);
             if (it->app && it->app[0]) l += (size_t)snprintf(meta + l, sizeof meta - l, "%s%s", l ? ", " : "", it->app);
+            if (l >= sizeof meta) l = sizeof meta - 1;
             if (it->rule && it->rule[0]) l += (size_t)snprintf(meta + l, sizeof meta - l, "%sRule: %s", l ? ", " : "", it->rule);
+            if (l >= sizeof meta) l = sizeof meta - 1;
             if (it->shared > 0) {
                 char ss[32];
                 fmt_size(ss, sizeof ss, it->shared);
@@ -2277,7 +2288,10 @@ static void check_sheet(bool esc) {
         sheet_title(IC_BROOM, line, L.accent);
         if (lt[0]) para(lt, L.muted);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
-            if (ui_button(BARE_ID("cl_check_cancel"), 0, "Cancel", true, false).clicked || esc) ui_clean_stop();
+            if (ui_button(BARE_ID("cl_check_cancel"), 0, "Cancel", true, false).clicked || esc) {
+                U.then_clean = false;   /* also when the check ends before it sees the stop */
+                ui_clean_stop();
+            }
         }
     }
 }
@@ -2485,9 +2499,12 @@ static void work_sheet(bool esc) {
 
 static void stopped_sheet(bool esc) {
     char body[400], detail[1400], cnt[32];
-    count_text(cnt, sizeof cnt, C.stopped_done);
-    snprintf(body, sizeof body, "The cleanup stopped because a check after a move failed. %s %s in the " W_BIN ".", cnt,
-             C.stopped_done == 1 ? "is" : "are");
+    int del = C.stopped_del, moved = C.stopped_done - del;
+    count_text(cnt, sizeof cnt, moved || !del ? moved : del);
+    if (!del) snprintf(body, sizeof body, "The cleanup stopped because a check after a move failed. %s %s in the " W_BIN ".", cnt, moved == 1 ? "is" : "are");
+    else if (!moved) snprintf(body, sizeof body, "The cleanup stopped because a check after a move failed. %s %s deleted permanently.", cnt, del == 1 ? "was" : "were");
+    else snprintf(body, sizeof body, "The cleanup stopped because a check after a move failed. %s %s in the " W_BIN ", and %d %s deleted permanently.", cnt,
+                  moved == 1 ? "is" : "are", del, del == 1 ? "was" : "were");
     snprintf(detail, sizeof detail, "\"%s\": %s", C.stopped_name, C.stopped_text);
     bool close = esc, bin = false;
     SHEET("cl_stopped", "Cleanup stopped", 520) {
@@ -3078,10 +3095,11 @@ static void history_sheet(bool esc) {
         sheet_title(IC_HISTORY, "History", L.accent);
         char line[300], sz[32];
         fmt_size(sz, sizeof sz, (uint64_t)(tb > 0 ? tb : 0));
-        if (tc > 0)
-            snprintf(line, sizeof line, "Moved %lld %s (%s) to the " W_BIN " in %lld %s. Undo doesn't change this total.",
-                     (long long)ti, ti == 1 ? "item" : "items", sz, (long long)tc, tc == 1 ? "cleanup" : "cleanups");
-        else
+        if (tc > 0) {
+            char done[160];
+            clean_done_text(ti, db_get_int("clean.total_deleted", 0), sz, done, sizeof done);
+            snprintf(line, sizeof line, "%s in %lld %s. Undo doesn't change this total.", done, (long long)tc, tc == 1 ? "cleanup" : "cleanups");
+        } else
             snprintf(line, sizeof line, "No cleanups yet.");
         para(line, L.muted);
         if (nh > 0) {
@@ -3096,6 +3114,7 @@ static void history_sheet(bool esc) {
                     fmt_size(s2, sizeof s2, e->bytes);
                     const char *kind = !strcmp(e->kind, "rule") ? "Rule" : !strcmp(e->kind, "undo") ? "Undo" : "Clean screen";
                     if (!strcmp(e->kind, "undo")) snprintf(what, sizeof what, e->items == 1 ? "Restored 1 item" : "Restored %d items", e->items);
+                    else if (e->deleted) clean_done_text(e->items, e->deleted, s2, what, sizeof what);
                     else if (e->items == 1) snprintf(what, sizeof what, "Moved 1 item (%s)", s2);
                     else snprintf(what, sizeof what, "Moved %d items (%s)", e->items, s2);
                     bare_row(.id = BARE_IDI("cl_hist", (uint32_t)k), .width = BARE_GROW, .height = 44, .gap = 10, .align = BARE_CENTER,
@@ -3120,6 +3139,7 @@ static void history_sheet(bool esc) {
         db_unset("clean.history");
         db_unset("clean.total_bytes");
         db_unset("clean.total_items");
+        db_unset("clean.total_deleted");
         db_unset("clean.total_cleans");
         nh = -1;
         app_toast("Cleanup history cleared.");

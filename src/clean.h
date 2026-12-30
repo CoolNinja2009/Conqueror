@@ -313,6 +313,7 @@ int clean_mark_project(CleanModel *m, const char *project, bool on);
 typedef struct CleanHist {
     int64_t when;              /* seconds since 1970 (UTC) */
     int items;
+    int deleted;               /* of the items: deleted permanently (0 also in a record of an older version) */
     uint64_t bytes;
     char kind[8];              /* "clean" (the screen), "rule" or "undo" */
     char scope[512];           /* the folder of the scan, "" for the PC */
@@ -320,6 +321,8 @@ typedef struct CleanHist {
 #define CLEAN_HIST_MAX 100
 /* A new text with e as its first line and at most max_lines lines (malloc; NULL when out of memory). */
 char *clean_history_add(const char *old, const CleanHist *e, int max_lines);
+/* "Moved 3 items (2 GB) to the Recycle Bin", "Deleted 3 items permanently (2 GB)", or both numbers. No period at the end. */
+void clean_done_text(int64_t items, int64_t deleted, const char *size, char *out, size_t cap);
 int clean_history_parse(const char *text, CleanHist *out, int cap);   /* the lines that parse, the newest first */
 
 /* ---- the runs of ravager.exe ------------------------------------------------------------------------------------

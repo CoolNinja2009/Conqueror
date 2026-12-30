@@ -705,6 +705,12 @@ static bool build_scan_dir(BuildTree *bt, uint32_t node_idx, const wchar_t *path
     return !plat_atomic_get(bt->cancel);
 }
 
+/* The folder attributes of a node that a patch builds. The listing of the parent gave dst the current ones; the root has
+ * no listing of a parent, so it keeps the old ones. */
+static uint8_t patched_attrs(const BuildTree *bt, uint32_t dst, const TreeSnap *old_snap, uint32_t old_idx) {
+    return (uint8_t)((old_idx ? bt->nodes[dst].flags : old_snap->nodes[old_idx].flags) & TC_RELEVANT_ATTRS);
+}
+
 /* Clone an unchanged subtree from old_snap verbatim (zero disk I/O). */
 static bool build_clone_sub(BuildTree *bt, uint32_t dst_parent, const TreeSnap *old_snap, uint32_t old_idx,
                             bool skip_root_add, uint32_t *out_dst) {
@@ -719,8 +725,8 @@ static bool build_clone_sub(BuildTree *bt, uint32_t dst_parent, const TreeSnap *
         bt->nodes[dst].needs_sort = false;   /* already sorted in old_snap */
     } else {
         bt->nodes[dst].id = on->id;
-        bt->nodes[dst].mtime = on->mtime;
-        bt->nodes[dst].flags = on->flags;
+        if (!old_idx || !bt->nodes[dst].mtime) bt->nodes[dst].mtime = on->mtime;
+        bt->nodes[dst].flags = (uint8_t)((on->flags & ~TC_RELEVANT_ATTRS) | patched_attrs(bt, dst, old_snap, old_idx));
         bt->nodes[dst].size = on->group == 0 && !(on->flags & TNODE_COMBINED) ? 0 : on->size;
         bt->nodes[dst].needs_sort = false;
     }
@@ -952,7 +958,7 @@ static bool patch_node(BuildTree *bt, uint32_t dst_idx, const TreeSnap *old_snap
     if ((on->flags & TNODE_COMBINED) || depth >= TREE_MAX_DEPTH) {
         bool p = false;
         bt->nodes[dst_idx].size = build_dirsize(bt, abs_path, &p);
-        bt->nodes[dst_idx].flags = (uint8_t)(TNODE_COMBINED | (p ? TNODE_PARTIAL : 0));
+        bt->nodes[dst_idx].flags = (uint8_t)(patched_attrs(bt, dst_idx, old_snap, old_idx) | TNODE_COMBINED | (p ? TNODE_PARTIAL : 0));
         bt->nodes[dst_idx].needs_sort = false;
         bt->combined++;
         return !plat_atomic_get(bt->cancel);
@@ -960,7 +966,7 @@ static bool patch_node(BuildTree *bt, uint32_t dst_idx, const TreeSnap *old_snap
 
     if (!exact && desc) {
         /* Only a descendant is dirty: copy direct children from old_snap and recurse only into affected kids. */
-        bt->nodes[dst_idx].flags = on->flags;
+        bt->nodes[dst_idx].flags = (uint8_t)((on->flags & ~TC_RELEVANT_ATTRS) | patched_attrs(bt, dst_idx, old_snap, old_idx));
         bt->nodes[dst_idx].needs_sort = true;
         if (on->flags & TNODE_PARTIAL) bt->skipped++;
         for (uint32_t k = 0; k < on->kid_count && !plat_atomic_get(bt->cancel); k++) {
@@ -995,7 +1001,7 @@ static bool patch_node(BuildTree *bt, uint32_t dst_idx, const TreeSnap *old_snap
         raw_dir_free(&rd);
         return !plat_atomic_get(bt->cancel);
     }
-    bt->nodes[dst_idx].flags = (uint8_t)((on->flags & TC_RELEVANT_ATTRS) | (rd.partial ? TNODE_PARTIAL : 0));
+    bt->nodes[dst_idx].flags = (uint8_t)(patched_attrs(bt, dst_idx, old_snap, old_idx) | (rd.partial ? TNODE_PARTIAL : 0));
     bt->nodes[dst_idx].needs_sort = true;
     if (rd.partial) bt->skipped++;
 

@@ -190,13 +190,18 @@ The rule runs `:clean auto <level> <folder>` each Sunday at 10:00. The rule gets
 ## History
 
 Conqueror keeps the last 100 cleans and the totals in state.db. Undo adds a line, but it does not change the totals.
+A record of an older version does not know which items were deleted permanently. It keeps the text "Moved".
 
 | Where | Text |
 | --- | --- |
 | Title | History |
 | Totals | Moved {count} items ({size}) to the Recycle Bin in {count} cleanups. Undo doesn't change this total. |
 | No clean | No cleanups yet. |
+| Totals, all permanent | Deleted {count} items permanently ({size}) in {count} cleanups. Undo doesn't change this total. |
+| Totals, both | Moved {count} items to the Recycle Bin and deleted {count} permanently ({size}) in {count} cleanups. Undo doesn't change this total. |
 | Row, a clean | Moved {count} items ({size}) |
+| Row, all permanent | Deleted {count} items permanently ({size}) |
+| Row, both | Moved {count} items to the Recycle Bin and deleted {count} permanently ({size}) |
 | Row, an Undo | Restored {count} items |
 | Row, second line | Clean screen, Rule or Undo. {folder}, or This PC |
 | Buttons | Clear history, Close |
@@ -329,7 +334,7 @@ These are the category codes of the rule pack `2026.12.6` (`ravager rules --json
 | Progress, button | Stop |
 | After Stop | Stopping after the items in work… |
 | Toast, all cleaned | Moved {count} items ({size}) to the Recycle Bin. |
-| Toast, items went permanently | Cleaned {count} items ({size}). Then one of: The list shows the {count} that stayed. {size} stayed, because apps use it now. Undo can restore {count} of them. |
+| Toast, items went permanently | Deleted {count} items permanently ({size}). With both: Moved {count} items to the Recycle Bin and deleted {count} permanently ({size}). One item: Deleted "{name}" permanently ({size}). Then one of: The list shows the {count} that stayed. {size} stayed, because apps use it now. Undo can restore {count} of them. |
 | Toast, one item | Moved "{name}" ({size}) to the Recycle Bin. |
 | Toast, some kept | Moved {done} of {count} items to the Recycle Bin. The list shows the other {count}. |
 | Toast, none cleaned | Nothing was cleaned. The list shows why. |
@@ -337,7 +342,7 @@ These are the category codes of the rule pack `2026.12.6` (`ravager rules --json
 | Toast, the program stopped in the clean | Clean stopped unexpectedly. Items moved to the Recycle Bin: {done}. |
 | Toast button | Undo |
 | Sheet title, run stopped | Cleanup stopped |
-| Sheet body, run stopped | The cleanup stopped because a check after a move failed. {done} items are in the Recycle Bin. |
+| Sheet body, run stopped | The cleanup stopped because a check after a move failed. {done} items are in the Recycle Bin. All permanent: {done} items were deleted permanently. Both: {count} items are in the Recycle Bin, and {count} were deleted permanently. |
 | Sheet body, detail | "{name}": {text} |
 | Sheet buttons, run stopped | Open Recycle Bin, Close |
 | After Undo, unpack failed | "{name}" is back, but some files with very long paths are still packed inside it. |

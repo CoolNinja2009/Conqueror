@@ -742,6 +742,23 @@ int clean_mark_project(CleanModel *m, const char *project, bool on) {
 
 /* ---- the history ---- */
 
+void clean_done_text(int64_t items, int64_t deleted, const char *size, char *out, size_t cap) {
+    long long d = (long long)(deleted < 0 ? 0 : deleted > items ? items : deleted), b = (long long)items - d;
+    if (!d) snprintf(out, cap, "Moved %lld %s (%s) to the " W_BIN, b, b == 1 ? "item" : "items", size);
+    else if (!b) snprintf(out, cap, "Deleted %lld %s permanently (%s)", d, d == 1 ? "item" : "items", size);
+    else snprintf(out, cap, "Moved %lld %s to the " W_BIN " and deleted %lld permanently (%s)", b, b == 1 ? "item" : "items", d, size);
+}
+
+/* The number of permanent deletes has its own line after the line of its clean: "<when> <number> 0 gone". An older version
+ * skips a line of a kind that it does not know, so it reads the clean as before. */
+static bool gone_line(const char *p) {
+    for (int t = 0; t < 3; t++) {
+        p += strcspn(p, "\t\n");
+        if (*p++ != '\t') return false;
+    }
+    return !strncmp(p, "gone\t", 5);
+}
+
 char *clean_history_add(const char *old, const CleanHist *e, int max_lines) {
     char scope[sizeof e->scope];
     size_t k = 0;
@@ -751,6 +768,8 @@ char *clean_history_add(const char *old, const CleanHist *e, int max_lines) {
     int ll = snprintf(line, sizeof line, "%lld\t%d\t%llu\t%s\t%s\n", (long long)e->when, e->items, (unsigned long long)e->bytes,
                       e->kind[0] ? e->kind : "clean", scope);
     if (ll < 0) return NULL;
+    if (e->deleted > 0 && (size_t)ll < sizeof line - 48)
+        ll += snprintf(line + ll, sizeof line - (size_t)ll, "%lld\t%d\t0\tgone\t\n", (long long)e->when, e->deleted);
     size_t ol = old ? strlen(old) : 0;
     char *out = malloc((size_t)ll + ol + 1);
     if (!out) return NULL;
@@ -758,14 +777,15 @@ char *clean_history_add(const char *old, const CleanHist *e, int max_lines) {
     size_t len = (size_t)ll;
     int lines = 1;
     const char *p = old;
-    while (p && *p && lines < max_lines) {
+    while (p && *p && (lines < max_lines || gone_line(p))) {
         const char *e2 = strchr(p, '\n');
         size_t n = e2 ? (size_t)(e2 - p) + 1 : strlen(p);
+        bool more = gone_line(p);   /* it belongs to the line before it */
         if (n > 1) {
             memcpy(out + len, p, n);
             len += n;
             if (!e2) out[len++] = '\n';
-            lines++;
+            lines += !more;
         }
         p += n;
     }
@@ -776,7 +796,7 @@ char *clean_history_add(const char *old, const CleanHist *e, int max_lines) {
 int clean_history_parse(const char *text, CleanHist *out, int cap) {
     int n = 0;
     const char *p = text;
-    while (p && *p && n < cap) {
+    while (p && *p && (n < cap || gone_line(p))) {
         const char *e = strchr(p, '\n');
         size_t len = e ? (size_t)(e - p) : strlen(p);
         char line[700];
@@ -797,6 +817,7 @@ int clean_history_parse(const char *text, CleanHist *out, int cap) {
                 ok = ok && end && !*end && h.items >= 0;
                 h.bytes = strtoull(f[2], &end, 10);
                 ok = ok && end && !*end;
+                if (ok && !strcmp(f[3], "gone") && n && out[n - 1].when == h.when) out[n - 1].deleted = h.items < out[n - 1].items ? h.items : out[n - 1].items;
                 ok = ok && (!strcmp(f[3], "clean") || !strcmp(f[3], "rule") || !strcmp(f[3], "undo"));
                 if (ok) {
                     snprintf(h.kind, sizeof h.kind, "%s", f[3]);
@@ -1191,7 +1212,7 @@ int clean_blocking_apps(const CleanModel *m, char (*names)[CLEAN_APP_CAP], int c
     return n;
 }
 
-/* The line `clean`. Returns true when the list changed (an item left). */
+/* The line `clean`. Returns true when the list changed (an item left or lost its mark). */
 static bool apply_clean_line(CleanModel *m, const JsonNode *line, const char *result) {
     CleanOutcome o;
     if (strcmp(result, "cleaned") == 0) o = CLEAN_CLEANED;
@@ -1221,6 +1242,7 @@ static bool apply_clean_line(CleanModel *m, const JsonNode *line, const char *re
             it->blocked_by = bb;
             it->n_blocked = n;
             it->marked = false;   /* a blocked item never has a mark */
+            return true;
         } else {
             free_list(bb, n);
         }

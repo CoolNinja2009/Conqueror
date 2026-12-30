@@ -220,6 +220,29 @@ TEST(disk_cache_and_offline_changes) {
     CHECK(st.patch_scans >= 1);
 }
 
+/* A patch must take the new attributes of a folder, not those of the cached tree. */
+TEST(hidden_folder_in_patch) {
+    fx_dir(L"tc_attr");
+    fx_dir(L"tc_attr\\sub");
+    write_sized(L"tc_attr\\sub\\a.bin", 100, 'a');
+    wchar_t root[MAX_PATH * 2], sub[MAX_PATH * 2];
+    fx_path(root, L"tc_attr");
+    fx_path(sub, L"tc_attr\\sub");
+    treecache_request(root, false);
+    TreeInfo info = { 0 };
+    CHECK(wait_ready(root, true, 100, true, &info));
+    treecache_snap_release(info.snap);
+    close_state();
+    CHECK(SetFileAttributesW(sub, FILE_ATTRIBUTE_HIDDEN) != 0);
+    write_sized(L"tc_attr\\b.bin", 50, 'b');
+    open_state();
+    treecache_request(root, false);
+    CHECK(wait_ready(root, true, 150, true, &info));
+    uint32_t n = treecache_find_rel(info.snap, L"sub", NULL);
+    CHECK(n != TREE_NONE && (info.snap->nodes[n].flags & TNODE_HIDDEN));
+    treecache_snap_release(info.snap);
+}
+
 TEST(empty_and_missing_and_replaced) {
     fx_dir(L"tc_empty");
     wchar_t empty[MAX_PATH * 2], missing[MAX_PATH * 2];
@@ -254,6 +277,7 @@ int main(void) {
     RUN(live_watch_incremental_updates);
     RUN(release_closes_the_watch);
     RUN(disk_cache_and_offline_changes);
+    RUN(hidden_folder_in_patch);
     RUN(empty_and_missing_and_replaced);
     treecache_clear_disk();
     close_state();

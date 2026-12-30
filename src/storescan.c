@@ -351,6 +351,7 @@ typedef struct Place {
     /* the state thread only */
     char key[64];
     bool loaded;
+    bool away;                          /* the folder or the drive was not there at the load, so the key is only its path */
     StPoint *rec, *base;
     int rec_n, rec_cap, base_n;
     StChange *ch;
@@ -367,6 +368,7 @@ typedef struct Place {
     uint64_t sampled_ms;                /* the last answer of the drive */
     PlatWatch *watch;
     bool changed;                       /* the data must be made again */
+    bool outside;                       /* a network drive or a disc: a window can show it, but it is not a part of This PC */
     bool tried;                         /* the past of the drive had its scan in this run */
     /* with the lock */
     StoreData *data;
@@ -869,7 +871,7 @@ static void rebuild_pc(Place *pc) {
     plat_lock(&lock);
     for (int i = 0; i < S.n; i++) {
         Place *q = S.p[i];
-        if (q->kind != STORE_DRIVE || !q->has_now || !q->data || c == DRIVES) continue;
+        if (q->kind != STORE_DRIVE || q->outside || !q->has_now || !q->data || hn == DRIVES) continue;
         hold[hn] = q->data;
         plat_atomic_inc(&q->data->refs);
         hn++;
@@ -906,6 +908,10 @@ static void rebuild_pc(Place *pc) {
 
 /* A new value of a folder or a drive. */
 static void sample(Place *p, StPoint now) {
+    /* The clock was ahead for some time: points from the future would stop the record until that time. The database keeps
+     * them. When all points are newer than now, the clock is wrong now. */
+    if (p->rec_n && p->rec[0].at <= now.at)
+        while (p->rec[p->rec_n - 1].at > now.at + 3600) p->rec_n--, p->changed = true;
     const StPoint *last = p->rec_n ? &p->rec[p->rec_n - 1] : NULL;
     uint64_t before = p->has_now ? p->now.used : last ? last->used : now.used;
     check_limit(p, before, now.used);
@@ -942,7 +948,7 @@ static bool drive_value(Place *p, uint64_t total, uint64_t free_) {     /* total
 }
 
 static void parts_changed(Place *p, const StScan *s, int64_t at) {
-    bool first = p->known_n == 0;
+    bool first = p->known_n == 0 && !p->scan_at;       /* small subfolders have no row: a later scan is not the first */
     Save *w = save_new(p);
     if (!w) return;
     w->ch = calloc((size_t)MAX_KNOWN * 2, sizeof *w->ch);
@@ -1019,7 +1025,8 @@ static void absorb(Place *p, StScan *s, bool again, uint64_t total, uint64_t fre
     if ((!p->base_n || again) && p->rec_n) {
         StPoint *b = NULL;
         int n = st_build(p->rec, 1, s, &p->rec[0], COARSE, &b);
-        while (n && b[n - 1].src == ST_RECORDED) n--;
+        /* The time is the key of a row: a point of the estimate at the same second would replace the recorded one. */
+        while (n && (b[n - 1].src == ST_RECORDED || b[n - 1].at >= p->rec[0].at)) n--;
         Save *w = n ? save_new(p) : NULL;
         StPoint *copy = w ? malloc(sizeof *copy * (size_t)n) : NULL;
         if (copy) {
@@ -1074,7 +1081,8 @@ static void load(Place *p) {            /* a folder or This PC. A drive gets its
         wchar_t *api = malloc(sizeof *api * (PATH_CAP + 16));
         if (!api) return;
         path_for_api(api, PATH_CAP + 16, p->path);
-        if (plat_path_info(api, false, &f)) {
+        p->away = !plat_path_info(api, false, &f);
+        if (!p->away) {
             int n = snprintf(p->key, sizeof p->key, "dir:%llx:", (unsigned long long)f.volume);
             bool wide = false;
             for (int i = 8; i < 16; i++) wide |= f.id[i] != 0;
@@ -1084,6 +1092,14 @@ static void load(Place *p) {            /* a folder or This PC. A drive gets its
         manual = sizes_place(p->path) != SIZE_PLACE_LOCAL;
     }
     load_saved(p, manual);
+}
+
+/* The disk was away at the load: the saved state has another key. Read it when the disk can be there again. */
+static void load_again(Place *p) {
+    if (!p->away || !p->loaded) return;
+    clear_saved(p);
+    p->loaded = p->away = p->has_now = false;
+    p->scan_at = 0;
 }
 
 static bool counted(PlatDriveType t) { return t == PLAT_DRIVE_FIXED || t == PLAT_DRIVE_REMOVABLE || t == PLAT_DRIVE_RAMDISK; }
@@ -1161,7 +1177,10 @@ static bool drives_take(void) {
         bool skipped = !r->any && !counted(r->type);    /* only its type was read */
         if (!p && !skipped) p = place(STORE_DRIVE, r->path);
         if (p && !skipped) {            /* a window can show a skipped drive since then: state_main asks again */
+            p->outside = !counted(r->type);
+            if (r->has_id) load_again(p);
             if (!p->loaded) {
+                p->away = !r->has_id && !r->total;
                 if (r->has_id) snprintf(p->key, sizeof p->key, "vol:%llx", (unsigned long long)r->volume);
                 else path_key(p);
                 load_saved(p, r->type != PLAT_DRIVE_FIXED);
@@ -1194,6 +1213,7 @@ static bool order_run(Order *o) {       /* false: the drive did not answer yet, 
             p->scan = NULL;
             plat_lock(&lock);
             p->scan_end = 0;
+            p->scan_at = 0;
             plat_unlock(&lock);
         }
         db_call(count_job, &S.count);
@@ -1261,12 +1281,13 @@ static uint32_t plan(void) {
         bool cur = p->cur || (p->kind == STORE_DRIVE && pc_cur && p->has_now);
         uint64_t since = p->cur ? p->cur_ms : pc_cur ? pc->cur_ms : 0;
         bool detail = p->detail || pc_detail;
-        if (p->tracked && wall - p->scan_at > 20 * 3600 && !p->manual) { p->forced = true; queue(p); new_scan = true; continue; }
+        int64_t age = p->scan_at > wall + 60 ? INT32_MAX : wall - p->scan_at;      /* a scan from the future: the clock was wrong */
+        if (p->tracked && age > 20 * 3600 && !p->manual) { p->forced = true; queue(p); new_scan = true; continue; }
         if (!cur || p->manual) continue;
         bool want = false;
         uint32_t settle = p->kind == STORE_DRIVE && !detail ? 2500 : any_scan ? SETTLE_MS : 0;      /* the folder of a start is not one on the way to another */
         if (p->kind == STORE_DRIVE) want = !p->scan && !p->tried && (detail || (past && !p->base_n));
-        else if (!p->scan) want = detail || !p->rec_n || wall - p->scan_at > 600;
+        else if (!p->scan) want = detail || !p->rec_n || age > 600;
         else {
             uint32_t rest = p->scan_ms > 750 ? p->scan_ms * 20 : 15000;     /* a scan takes 5% of the time at most */
             if (p->dirty0) {
@@ -1274,7 +1295,7 @@ static uint32_t plan(void) {
                 if (due < p->scan_end + rest) due = p->scan_end + rest;
                 if (now >= due) want = true;
                 else if (due - now < next) next = (uint32_t)(due - now);
-            } else if (since > p->scan_end) want = wall - p->scan_at > (p->scan_ms > 5000 ? 1800 : 300);
+            } else if (since > p->scan_end) want = age > (p->scan_ms > 5000 ? 1800 : 300);
         }
         if (!want) continue;
         if (now < since + settle) {
@@ -1310,7 +1331,7 @@ static void show_update(void) {
             cur = true;
             detail = detail || S.show[k].detail;
         }
-        if (cur && !p->cur) { p->cur_ms = now_ms(); p->failed = false; }
+        if (cur && !p->cur) { p->cur_ms = now_ms(); p->failed = false; load_again(p); }
         if (cur) p->used_ms = now_ms();
         if (p->kind == STORE_PC && detail != p->detail) p->changed = true;
         p->cur = cur;
@@ -1424,6 +1445,10 @@ static unsigned state_main(void *arg) {
                 p->failed = denied;
             }
             plat_unlock(&lock);
+            if (s && p->away && p->kind == STORE_FOLDER) {             /* the folder is there now */
+                load_again(p);
+                load(p);
+            }
             if (s) absorb(p, s, again, total, free_);
             else if (done) p->changed = p->tried = true;
             if (p->kind == STORE_DRIVE && (p->cur || pc_live) && t - p->sampled_ms >= LIVE_MS) drive_read(p->path);

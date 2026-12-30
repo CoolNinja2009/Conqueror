@@ -270,6 +270,59 @@ TEST(after_a_restart_and_a_rename) {
     CHECK(store_count() >= 1);
 }
 
+/* The first scan found only small subfolders. One of them that grows later is a change. */
+TEST(a_small_folder_grows) {
+    wchar_t p[600];
+    StoreInfo in = { 0 };
+    fx_dir(L"tiny");
+    fx_dir(L"tiny\\sub");
+    sized(L"tiny\\sub\\a.txt", 10, now_ - DAY);
+    fx_path(p, L"tiny");
+    CHECK(scans(p, &in) && in.data->used == 10 && in.data->change_n == 0);
+    store_data_free(in.data);
+    CHECK(store_idle(10000));
+    sized(L"tiny\\sub\\b.bin", 4000000, now_);
+    store_calculate(STORE_FOLDER, p);
+    CHECK(store_idle(20000));
+    CHECK(store_get(STORE_FOLDER, p, &in) && in.data && in.data->change_n == 1 && in.data->changes[0].delta == 4000010);
+    store_data_free(in.data);
+}
+
+static bool ahead_job(sqlite3 *db, void *ctx) {
+    (void)ctx;
+    char sql[300];
+    snprintf(sql, sizeof sql, "INSERT INTO storage_points(key,at,used,total,files,source) SELECT key,%lld,777,0,1,1 FROM storage_places "
+             "WHERE path LIKE '%%tiny'", (long long)(now_ + 300 * DAY));
+    char end[200];
+    snprintf(end, sizeof end, "UPDATE storage_places SET scanned_at=%lld WHERE path LIKE '%%tiny'", (long long)(now_ + 300 * DAY));
+    return sqlite3_exec(db, sql, NULL, NULL, NULL) == SQLITE_OK && sqlite3_exec(db, end, NULL, NULL, NULL) == SQLITE_OK;
+}
+
+/* The clock of the PC was ahead for some time. The record goes on after the correction. */
+TEST(the_clock_was_ahead) {
+    wchar_t p[600];
+    StoreInfo in = { 0 };
+    plat_sleep(1100);                           /* points have whole seconds: the next scan must have a later one */
+    store_free();
+    CHECK(db_call(ahead_job, NULL));
+    store_load(NULL);
+    fx_path(p, L"tiny");
+    sized(L"tiny\\sub\\c.bin", 3000000, now_);
+    store_show(0, STORE_FOLDER, p, false);      /* without the large view, only an old scan starts a new one */
+    for (int i = 0; i < 500; i++) {             /* the scan waits a moment, and store_idle does not know that */
+        CHECK(store_idle(20000));
+        if (store_get(STORE_FOLDER, p, &in) && in.data && in.data->used != 777) break;
+        store_data_free(in.data);
+        in.data = NULL;
+        plat_sleep(20);
+    }
+    CHECK(in.data != NULL);
+    if (!in.data) return;
+    const StPoint *last = &in.data->pts[in.data->n - 1];
+    CHECK(last->at < now_ + DAY && last->used == 7000010 && last->src == ST_RECORDED && in.data->used == 7000010);
+    store_data_free(in.data);
+}
+
 TEST(drives) {
     wchar_t dr[PLAT_PATH_MAX];
     CHECK(plat_drive_root(fixture_root, dr, PLAT_PATH_MAX));
@@ -393,6 +446,8 @@ int main(void) {
     RUN(the_estimate_follows_its_setting);
     RUN(a_daily_record_stays_in_memory);
     RUN(after_a_restart_and_a_rename);
+    RUN(a_small_folder_grows);
+    RUN(the_clock_was_ahead);
     RUN(drives);
     RUN(a_slow_drive_stops_nothing);
     RUN(only_the_folder_on_the_screen);

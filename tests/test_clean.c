@@ -366,6 +366,7 @@ TEST(apply_clean_run) {
                   "\"group\":\"safe\",\"result\":\"kept\",\"why\":\"blocked\",\"blocked_by\":[\"Code.exe\"]}");
     c4 = clean_find_id(&m, "c4");
     CHECK(m.items[c4]->n_blocked == 1 && !m.items[c4]->marked);
+    CHECK(m.n_marked == 2 && m.marked_size == 300);   /* the totals lose it too */
     clean_item_why(m.items[c4], buf, sizeof buf);
     CHECK(strcmp(buf, "Code.exe is using it. Close Code.exe, then scan again.") == 0);
     CHECK(m.results[3].app && strcmp(m.results[3].app, "Code.exe") == 0);
@@ -895,6 +896,38 @@ TEST(history_text) {
     free(t3);
 }
 
+/* The number of permanent deletes: a new record, an old record, and what an older version reads. */
+TEST(history_deleted) {
+    static const char old[] = "100\t4\t50\tclean\tC:\\a\n";
+    CleanHist e = { .when = 200, .items = 5, .deleted = 3, .bytes = 70, .kind = "clean" }, out[8];
+    char *t = clean_history_add(old, &e, 2);
+    /* the line of the clean has its old form; an older version skips the line "gone" as a kind that it does not know */
+    CHECK(t && !strcmp(t, "200\t5\t70\tclean\t\n200\t3\t0\tgone\t\n100\t4\t50\tclean\tC:\\a\n"));
+    int n = clean_history_parse(t, out, 8);
+    CHECK(n == 2 && out[0].items == 5 && out[0].deleted == 3 && !out[0].scope[0]);
+    CHECK(out[1].items == 4 && out[1].deleted == 0 && !strcmp(out[1].scope, "C:\\a"));
+    CHECK(clean_history_parse(t, out, 1) == 1 && out[0].deleted == 3);
+    /* the limit counts cleans, and a number leaves together with its clean */
+    CleanHist r = { .when = 300, .items = 1, .bytes = 1, .kind = "rule" };
+    char *t2 = clean_history_add(t, &r, 2);
+    CHECK(t2 && !strcmp(t2, "300\t1\t1\trule\t\n200\t5\t70\tclean\t\n200\t3\t0\tgone\t\n"));
+    char *t3 = clean_history_add(t2, &r, 2);
+    CHECK(t3 && !strstr(t3, "gone") && clean_history_parse(t3, out, 8) == 2);
+    /* a number without its clean, or larger than its clean */
+    CHECK(clean_history_parse("9\t1\t0\tgone\t\n8\t2\t1\tclean\t\n7\t1\t0\tgone\t\n", out, 8) == 1 && out[0].deleted == 0);
+    CHECK(clean_history_parse("8\t2\t1\tclean\t\n8\t9\t0\tgone\t\n", out, 8) == 1 && out[0].deleted == 2);
+    free(t);
+    free(t2);
+    free(t3);
+    char s[160];
+    clean_done_text(3, 0, "2 GB", s, sizeof s);
+    CHECK(!strcmp(s, "Moved 3 items (2 GB) to the " W_BIN));
+    clean_done_text(3, 3, "2 GB", s, sizeof s);
+    CHECK(!strcmp(s, "Deleted 3 items permanently (2 GB)"));
+    clean_done_text(3, 2, "2 GB", s, sizeof s);
+    CHECK(!strcmp(s, "Moved 1 item to the " W_BIN " and deleted 2 permanently (2 GB)"));
+}
+
 TEST(project_marks) {
     CleanModel m;
     clean_init(&m);
@@ -1030,6 +1063,7 @@ int main(void) {
     RUN(level_field_wins);
     RUN(filter_sort_and_headings);
     RUN(history_text);
+    RUN(history_deleted);
     RUN(project_marks);
     RUN(size_age_and_category);
     RUN(reports);

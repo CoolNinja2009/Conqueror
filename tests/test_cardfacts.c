@@ -25,6 +25,13 @@ static size_t zip(uint8_t *b, const char *const *names, int n) {
     return at_ + 22;
 }
 
+static void tar_sum(uint8_t *h) {
+    uint32_t sum = 0;
+    memset(h + 148, ' ', 8);
+    for (int k = 0; k < 512; k++) sum += h[k];
+    snprintf((char *)h + 148, 8, "%06o", sum);
+}
+
 static size_t tar(uint8_t *b, const char *const *names, int n) {
     memset(b, 0, 16384);
     size_t p = 0;
@@ -32,10 +39,7 @@ static size_t tar(uint8_t *b, const char *const *names, int n) {
         snprintf((char *)b + p, 100, "%s", names[i]);
         snprintf((char *)b + p + 124, 12, "%011o", 600);
         b[p + 156] = '0';
-        uint32_t sum = 0;
-        memset(b + p + 148, ' ', 8);
-        for (int k = 0; k < 512; k++) sum += b[p + k];
-        snprintf((char *)b + p + 148, 8, "%06o", sum);
+        tar_sum(b + p);
         p += 512 + 1024;
     }
     return p + 1024;
@@ -57,6 +61,13 @@ TEST(archives) {
     for (size_t i = 0; i < n; i += 7) { zip(b, names, 7); save(L"cut.zip", b, i); CHECK(!card_read_archive(at(L"cut.zip"), &f)); }
     save(L"a.tar", b, tar(b, names, 4));
     CHECK(card_read_archive(at(L"a.tar"), &f) && f.count == 4 && f.names == 3 && !strcmp(f.name[1], "readme.md"));
+    static const char *const dotted[] = { "./", "./src/a.c", "./src/b.c", "./readme.md" };     /* "tar cf a.tar ." */
+    save(L"a.tar", b, tar(b, dotted, 4));
+    CHECK(card_read_archive(at(L"a.tar"), &f) && f.names == 2 && !strcmp(f.name[0], "src") && !strcmp(f.name[1], "readme.md"));
+    n = tar(b, names, 4);                                /* the start of a long path is in the prefix, and a size can be binary */
+    memcpy(b + 257, "ustar", 6); strcpy((char *)b + 345, "project/deep"); memset(b + 124, 0, 12); b[124] = 0x80; le(b + 134, 0x5802, 2); tar_sum(b);
+    save(L"a.tar", b, n);
+    CHECK(card_read_archive(at(L"a.tar"), &f) && f.count == 4 && f.bytes == 2400 && !strcmp(f.name[0], "project") && !strcmp(f.name[1], "src"));
     tar(b, names, 4); b[3] ^= 1; save(L"bad.tar", b, 8192);
     CHECK(!card_read_archive(at(L"bad.tar"), &f));
     save(L"none.zip", "hello", 5);

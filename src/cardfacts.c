@@ -29,6 +29,7 @@ static uint32_t le16(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8; }
 /* Counts an entry and keeps the first names of the top level: "src/a.c" gives "src". */
 static void add_name(CardFacts *f, const char *name, size_t len) {
     f->count++;
+    while (len && (plat_is_sep(name[0]) || (name[0] == '.' && len > 1 && plat_is_sep(name[1])))) name++, len--;   /* "./src/a.c" too */
     size_t n = 0;
     while (n < len && !plat_is_sep(name[n])) n++;
     if (!n || (n == 1 && name[0] == '.')) return;
@@ -87,8 +88,14 @@ static bool read_tar(PlatFile *file, uint64_t size, CardFacts *f) {
         for (int i = 148; i < 156 && (h[i] == ' ' || (h[i] >= '0' && h[i] < '8')); i++) if (h[i] != ' ') want = want * 8 + (h[i] - '0');
         if (sum != want) return false;
         uint64_t len = 0;
-        for (int i = 124; i < 136 && h[i] >= '0' && h[i] < '8'; i++) len = len * 8 + (h[i] - '0');
-        if (h[156] == '0' || h[156] == 0 || h[156] == '5') add_name(f, (const char *)h, strnlen((const char *)h, 100));
+        if (h[124] & 0x80) for (int i = 128; i < 136; i++) len = len << 8 | h[i];   /* 8 GB and more: a binary number */
+        else for (int i = 124; i < 136 && (h[i] == ' ' || (h[i] >= '0' && h[i] < '8')); i++) if (h[i] != ' ') len = len * 8 + (h[i] - '0');
+        if (h[156] == '0' || h[156] == 0 || h[156] == '5') {
+            char name[260];                 /* a long path has its start in the prefix field */
+            bool split = !memcmp(h + 257, "ustar", 6) && h[345];
+            int k = split ? snprintf(name, sizeof name, "%.155s/%.100s", (const char *)h + 345, (const char *)h) : snprintf(name, sizeof name, "%.100s", (const char *)h);
+            add_name(f, name, (size_t)k);
+        }
         if (len > size) return false;
         if (h[156] == '0' || h[156] == 0) { f->files++; f->bytes += len; }
         at += 512 + (len + 511) / 512 * 512;

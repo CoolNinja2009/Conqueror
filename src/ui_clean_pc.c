@@ -184,7 +184,7 @@ static void pick_set(const char *id, const char *name) {
 }
 
 static void watch_frame(void) {
-    if (!P.gone_id) return;
+    if (!P.gone_id || P.sheet != PS_NONE) return;   /* an open sheet can show P.pick, which the end changes */
     uint64_t now = plat_ticks_ms();
     if (now - P.asked < 1000) { bare_wake_in(1.1f); return; }
     P.asked = now;

@@ -38,6 +38,7 @@ static struct {
     /* the list of the period. It is made again when `key` changes */
     uint64_t key;
     const StoreData *data;
+    int list;                           /* the list that the rows and the groups are of */
     double p0, p1;                      /* the period */
     StStats stats;
     StBucket *steps;
@@ -276,6 +277,7 @@ static void numbers(SgView *v) {
     if (key == G.key && G.data == d) return;
     G.key = key;
     G.data = d;
+    G.list = sg_b.list;
     G.row_n = G.file_n = G.group_n = G.jump_n = 0;
     G.rows_h = 0;
     memset(&G.stats, 0, sizeof G.stats);
@@ -453,6 +455,7 @@ static void stack_make(SgView *v, int samples) {
         int n = shell_drives(dv, DRIVES_MAX);
         for (int i = 0; i < n; i++) {
             StoreInfo in;
+            if (dv[i].type == PLAT_DRIVE_REMOTE || dv[i].type == PLAT_DRIVE_CDROM) continue;    /* not a part of This PC (storescan.c) */
             store_get(STORE_DRIVE, dv[i].root, &in);
             if (in.data && in.data->n) {
                 int row = G.stack_k < STACK ? G.stack_k : STACK;
@@ -1139,7 +1142,9 @@ static void list(SgView *v) {
         BareState s = bare_this();
         float h = s.rect.h > 0 ? s.rect.h : 400;
         if (!d || !d->n) continue;
-        if (d != G.data) { bare_wake(); continue; }     /* a click in this frame brought new data: the rows are of the old one */
+        /* A click in this frame brought new data or another list: the rows are of the old one. A group of Folders is not a
+         * type of Types. */
+        if (d != G.data || G.list != sg_b.list) { bare_wake(); continue; }
         bool need = sg_b.list != SL_LOG;
         if (need && !d->scan) { waiting(v, "Reading the dates of the files\xE2\x80\xA6"); continue; }
         int n = sg_b.list == SL_LOG ? G.row_n : sg_b.list == SL_FILES ? G.file_n : G.group_n;
