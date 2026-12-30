@@ -212,6 +212,13 @@ static void queue_clear(void) {
     V.nqueue = 0;
 }
 
+/* The drag of a title in the preview ends here: a command, or the end of the workspace, comes before the button is up. */
+static void over_drag_end(void) {
+    if (V.over_drag < 0) return;
+    if (V.list) vedit_group_end(V.list);
+    V.over_drag = -2;   /* until the button is up */
+}
+
 static void deck_off(int d) {
     if (V.deck[d].source >= 0 || V.deck[d].asset >= 0) vprev_open(d, NULL, 0);
     V.deck[d].source = V.deck[d].clip = V.deck[d].asset = -1;
@@ -359,6 +366,7 @@ static void got_asset(VeProbe *p) {
     int a = vedit_add_asset(l, &p->asset);
     if (a < 0) { app_toast("The project has too many files."); return; }
     int64_t len = vedit_length(l);
+    if (len <= 0 && p->kind != GET_SOUND) { app_toast("%s", T_NO_CLIPS); return; }
     if (p->kind == GET_SOUND) {
         VeditMusic m = l->music;
         if (!m.on) {
@@ -551,7 +559,8 @@ static void deck_look(int d, const VeditClip *c) {
     char f[512] = "";
     VeditFilters fx = c->fx;
     if (!V.playing || fx.reverse) fx.steady = 0;   /* it compares each frame with the one before: only a play has them in order */
-    vedit_video_filters(&fx, f, (int)sizeof f);
+    int n = vedit_square_filter(&V.list->sources[c->source], f, (int)sizeof f);
+    if (vedit_video_filters(&fx, f + n + (n > 0), (int)sizeof f - n - 1) && n) f[n] = ',';
     vprev_filters(d, f, V.pv_width);
     vprev_speed(d, vedit_clip_speed(c));
 }
@@ -792,6 +801,7 @@ void ui_vedit_show(bool on) {
     } else if (V.shown) {
         V.shown = false;
         ve_stop_playing();
+        over_drag_end();
         BareId f = bare_focused();
         if (f == ve_timeline_id()) bare_focus(0);
     }
@@ -989,6 +999,16 @@ static bool crop_shape(const char *word, VeditFilters *f) {
     return true;
 }
 
+/* Removes a character at the end that has not all of its bytes (a buffer was too small for the text). */
+static void u8_trim_cut(char *s) {
+    size_t n = strlen(s), k = n;
+    while (k > 0 && ((unsigned char)s[k - 1] & 0xC0) == 0x80) k--;
+    if (k == 0) return;
+    unsigned char c = (unsigned char)s[k - 1];
+    size_t want = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+    if (n - (k - 1) < want) s[k - 1] = 0;
+}
+
 static bool new_title(const char *text) {
     if (!can_or_say(VEDIT_NO_TITLE)) return false;
     VeditList *l = V.list;
@@ -1008,6 +1028,7 @@ static bool new_title(const char *text) {
     o.font = VEDIT_FONT_BOLD;
     o.box = 1;
     snprintf(o.text, sizeof o.text, "%s", text && text[0] ? text : "Title");
+    u8_trim_cut(o.text);
     int i = vedit_add_over(l, &o);
     if (i < 0) { app_toast("The video has 32 titles and pictures at most."); return false; }
     V.pick = PICK_OVER;
@@ -1129,6 +1150,7 @@ bool ui_vedit_run(int id, Tab *t, const char *const *argv, int argc, const wchar
     if (!need_edit()) return false;
     ve_drag_cancel();
     ve_panel_done();
+    over_drag_end();
     VeditList *l = V.list;
     VeditFilters f = ve_shown_filters();
     double v;
@@ -1258,7 +1280,7 @@ bool ui_vedit_run(int id, Tab *t, const char *const *argv, int argc, const wchar
         VeditTrans kind = word && !_stricmp(word, "none") ? VEDIT_TRANS_NONE : word && !_stricmp(word, "black") ? VEDIT_TRANS_BLACK
                                                                                                              : VEDIT_TRANS_FADE;
         double secs = 1;
-        if (argc > 1 && !number_in(argv[1], 0.1, 10, &secs)) return false;
+        if (argc > 1 && !number_in(argv[1], 0.1, 5, &secs)) return false;
         /* into the selected clips; a single first clip means the change to the next one */
         int marked = vedit_marked(l), done = 0;
         int64_t src;
@@ -1269,7 +1291,7 @@ bool ui_vedit_run(int id, Tab *t, const char *const *argv, int argc, const wchar
             if (marked ? !l->clips[i].marked : i != at) continue;
             int into = i > 0 ? i : marked <= 1 ? 1 : 0;
             if (into > 0 && into < l->nclips) {
-                if (argc < 2 && l->clips[into].trans != VEDIT_TRANS_NONE) secs = (double)l->clips[into].trans_us / 1e6;
+                if (argc < 2) secs = l->clips[into].trans != VEDIT_TRANS_NONE ? (double)l->clips[into].trans_us / 1e6 : 1;
                 done += vedit_set_transition(l, into, kind, kind == VEDIT_TRANS_NONE ? 0 : (int64_t)(secs * 1e6)) || l->why == VEDIT_WHY_NOTHING;
             }
         }
@@ -1557,6 +1579,7 @@ static void overs_layer(BareRect r) {
             bool shows = V.playhead >= o->start_us && V.playhead < o->end_us;
             if (!shows || fabs(mx - o->x) > w / 2 + 0.01 || fabs(my - o->y) > h / 2 + 0.01) continue;
             ve_stop_playing();
+            ve_panel_done();   /* the value that the user typed is its own undo step */
             V.pick = PICK_OVER;
             V.over = V.over_drag = i;
             V.over_dx = o->x - mx;

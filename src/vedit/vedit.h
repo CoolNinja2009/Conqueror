@@ -74,11 +74,14 @@ typedef struct VeditSource {
     wchar_t  path[VEDIT_PATH];
     uint64_t size, mtime;           /* at open; the export refuses a source that changed */
     int64_t  start_us, duration_us; /* format start_time and duration */
-    int      width, height, rotation; /* rotation: the display rotation of ffprobe, 0 to 359 */
+    int      width, height, rotation; /* with square pixels: the shape on the screen. rotation: the display rotation of ffprobe, 0 to 359 */
+    int      coded_w;               /* the width of the stored frames when their pixels are not square; 0: as width */
+    bool     square_crop;           /* a project file: its crops count square pixels */
     int      fps_num, fps_den;      /* r_frame_rate */
     bool     has_audio;
     char     container[32], vcodec[32], acodec[32], pix_fmt[32];
     int      sample_rate, channels;
+    uint32_t audio_tracks;          /* bit i: the audio stream 0:a:i can be decoded */
     char     v_time_base[24];
     int      nsubs;                 /* the number of subtitle streams */
     struct VeditChapter *chapters;  /* NULL: none; the list owns them */
@@ -442,6 +445,8 @@ void vedit_plan_free(VeditPlan *plan);     /* frees what the plan owns and zeroe
 /* The text of the picture filters of a clip: steady, crop, rotate, flip and color (the preview and the export both use
  * it). Returns the length; 0 when no such filter is set. */
 int  vedit_video_filters(const VeditFilters *f, char *out, int cap);
+/* The filter that gives the frames of a source square pixels, before all other filters; 0 when they are square. */
+int  vedit_square_filter(const VeditSource *s, char *out, int cap);
 /* The gain, mute and the fades of the sound of a clip of len_s seconds. */
 int  vedit_sound_filters(const VeditFilters *f, double len_s, char *out, int cap);
 /* The drawtext filter of a title for a picture of height h. text_file: the name of a file in the folder where ffmpeg

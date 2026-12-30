@@ -72,7 +72,7 @@ static void look(void) {
     while (plat_dir_next(d, &e)) {
         wchar_t path[VEDIT_PATH];
         if ((e.attrs & PLAT_ATTR_DIRECTORY) || !vedit_is_project(e.name) || !path_join(path, VEDIT_PATH, dir, e.name)) continue;
-        if (P.file[0] && !_wcsicmp(path, P.file)) continue;
+        if (P.file[0] && !plat_path_cmp(path, P.file)) continue;
         PlatFile *lock = lock_open(path);
         if (!lock) continue;
         plat_file_close(lock);

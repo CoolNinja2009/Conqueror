@@ -106,6 +106,7 @@ static void video_chain(const VeditGraph *G, int i, Span sp, int input, Buf *g) 
     char fx[600], n1[48], n2[48];
     int w, h;
     b_fmt(g, "[%d:v:0]", input);
+    if (vedit_square_filter(s, fx, (int)sizeof fx)) { b_add(g, fx); b_add(g, ","); }
     if (vedit_video_filters(&c->fx, fx, (int)sizeof fx)) { b_add(g, fx); b_add(g, ","); }
     vedit_clip_size(s, &c->fx, &w, &h);
     if (w != G->w || h != G->h)

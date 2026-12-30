@@ -106,7 +106,9 @@ bool vedit_frame_pixels(const wchar_t *ffmpeg, const VeditSource *s, int64_t at_
     a_str(&a, "-nostdin"); a_str(&a, "-v"); a_str(&a, "error");
     vedit_input(&a, s, at_us, 2000000, false);
     a_str(&a, "-map"); a_str(&a, "0:v:0"); a_str(&a, "-vf");
-    a_fmt(&a, "scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2", w, h, w, h);
+    char sq[64];
+    int n = vedit_square_filter(s, sq, (int)sizeof sq);
+    a_fmt(&a, "%s%sscale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2", sq, n ? "," : "", w, h, w, h);
     return run_pixels(ffmpeg, &a, NULL, w, h, rgba, stop);
 }
 

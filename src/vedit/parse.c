@@ -1,5 +1,6 @@
 /* parse.c: parsers for the text of ffprobe and ffmpeg (docs/plans/m13-video-edit.md, section 2.3). All are pure. */
 #include "vedit.h"
+#include <math.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,6 +51,7 @@ typedef struct Stream {
     bool valid;
     char type[16], codec[32], pix[32], tb[24];
     int  width, height, num, den, rate, channels, rotation;
+    int  sar_num, sar_den;   /* the shape of a pixel; 0: not known */
     int64_t dur_us;   /* the duration of the stream, when it has one */
     bool have_dur;
 } Stream;
@@ -58,7 +60,10 @@ typedef struct Stream {
 
 static void copy_text(char *dst, size_t cap, const char *s) {
     size_t n = strlen(s);
-    if (n >= cap) n = cap - 1;
+    if (n >= cap) {   /* no cut in a UTF-8 character */
+        n = cap - 1;
+        while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
+    }
     memcpy(dst, s, n);
     dst[n] = 0;
 }
@@ -73,7 +78,10 @@ static void apply_stream_field(Stream *st, const char *field, const char *val) {
         if (vedit_parse_time_us(val, &v)) { st->dur_us = v; st->have_dur = true; }
     } else if (!strcmp(field, "width")) st->width = atoi(val);
     else if (!strcmp(field, "height")) st->height = atoi(val);
-    else if (!strcmp(field, "sample_rate")) st->rate = atoi(val);
+    else if (!strcmp(field, "sample_aspect_ratio")) {
+        int n = 0, d = 0;
+        if (sscanf(val, "%d:%d", &n, &d) == 2 && n > 0 && d > 0) { st->sar_num = n; st->sar_den = d; }
+    } else if (!strcmp(field, "sample_rate")) st->rate = atoi(val);
     else if (!strcmp(field, "channels")) st->channels = atoi(val);
     else if (!strcmp(field, "r_frame_rate")) {
         int n = 0, d = 0;
@@ -174,14 +182,36 @@ static void read_media(const char *text, Media *m) {
     }
 }
 
+/* An audio stream that ffmpeg can decode. A phone can write a second sound with no codec name. ffmpeg has a name but no
+ * decoder for some others (television, for example). One such stream would stop the whole encode. */
+static bool can_decode(const Stream *s) {
+    static const char *const no[] = { "", "unknown", "none", "ac4", "mpegh_3d_audio", "4gv", "celt", "smv" };
+    for (size_t i = 0; i < sizeof no / sizeof no[0]; i++) if (!strcmp(s->codec, no[i])) return false;
+    return s->channels > 0 && s->rate > 0;
+}
+
+/* The width of the picture with square pixels, even. A shape that no camera makes counts as square. */
+static int square_width(const Stream *v) {
+    if (v->sar_num <= 0 || v->sar_den <= 0 || v->width <= 0) return v->width;
+    double k = (double)v->sar_num / v->sar_den, w = v->width * k;
+    if (k < 0.1 || k > 10 || w < 2 || w > 16384 || fabs(w - v->width) < 1.5) return v->width;
+    return (int)lround(w / 2) * 2;
+}
+
 bool vedit_parse_source(const char *text, VeditSource *out) {
     Media *m = malloc(sizeof *m);
     if (!m) return false;
     read_media(text, m);
     const Stream *v = NULL, *a = NULL;
-    int nsubs = 0;
+    int nsubs = 0, naudio = 0;
+    uint32_t tracks = 0;
     for (int i = 0; i < MAX_STREAMS; i++) {
         if (!m->streams[i].valid) continue;
+        const Stream *st = &m->streams[i];
+        if (!strcmp(st->type, "audio")) {
+            if (can_decode(st)) tracks |= 1u << naudio;
+            naudio++;
+        }
         if (!v && !strcmp(m->streams[i].type, "video")) v = &m->streams[i];
         else if (!a && !strcmp(m->streams[i].type, "audio")) a = &m->streams[i];
         else if (!strcmp(m->streams[i].type, "subtitle")) nsubs++;
@@ -193,7 +223,8 @@ bool vedit_parse_source(const char *text, VeditSource *out) {
     out->start_us = m->start;
     /* A file from a browser recorder has no duration for the format ("N/A"): use the one of the video stream. */
     out->duration_us = m->have_duration ? m->duration : (v->have_dur ? v->dur_us : 0);
-    out->width = v->width;
+    out->width = square_width(v);
+    if (out->width != v->width) out->coded_w = v->width;
     out->height = v->height;
     out->rotation = v->rotation;
     out->fps_num = v->num;
@@ -207,6 +238,7 @@ bool vedit_parse_source(const char *text, VeditSource *out) {
         out->sample_rate = a->rate;
         out->channels = a->channels;
     }
+    out->audio_tracks = tracks;
     out->nsubs = nsubs;
     out->chapters = m->chapters;
     out->nchapters = m->nchapters;

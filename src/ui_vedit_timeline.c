@@ -32,7 +32,7 @@ static struct {
     int       what;
     int       item;             /* the clip or the title */
     VeditEdge edge;
-    double    x;                /* where the press was */
+    double    x, from;          /* where the press was: x goes with the scroll of the timeline, from stays */
     int64_t   at_us, orig_us, orig_end;
     int       to;               /* DRAG_CLIPS: the clips go before this clip */
     bool      grouped;
@@ -130,12 +130,12 @@ static int hit(double x, double y, int *item, VeditEdge *edge) {
     return DRAG_SCRUB;
 }
 
-/* A time near a joint, a marker or the playhead goes to it. */
+/* A time near a joint, a marker or the playhead goes to it. The playhead itself does not hold the drag that moves it. */
 static int64_t snap(int64_t t) {
     VeditList *l = V.list;
     if (bare_key_down(BARE_KEY_ALT)) return t;
     int64_t near = (int64_t)(6 / V.pps * 1e6), best = t, d = near;
-    for (int i = -2; i < l->nclips + l->nmarkers; i++) {
+    for (int i = D.what == DRAG_SCRUB ? -1 : -2; i < l->nclips + l->nmarkers; i++) {
         int64_t at = i == -2 ? V.playhead : i == -1 ? vedit_length(l) : i < l->nclips ? vedit_clip_start(l, i) : l->markers[i - l->nclips];
         if (llabs(at - t) < d) { d = llabs(at - t); best = at; }
     }
@@ -157,7 +157,7 @@ static void press(double x, double y) {
     ve_stop_playing();
     ve_panel_done();
     D.what = hit(x, y, &D.item, &D.edge);
-    D.x = x;
+    D.x = D.from = x;
     D.at_us = time_at(x);
     D.to = -1;
     D.grouped = false;
@@ -210,7 +210,8 @@ static void drag(double x) {
     switch (D.what) {
     case DRAG_SCRUB: V.playhead = snap(t); break;
     case DRAG_EDGE: {
-        if (D.item >= l->nclips) break;
+        /* a click on the edge moves nothing; an edge that moved can go back to its place */
+        if (D.item >= l->nclips || (fabs(x - D.x) < 2 && !l->group_pushed)) break;
         double k = vedit_clip_speed(&l->clips[D.item]) * (l->clips[D.item].fx.reverse ? -1 : 1);
         vedit_trim_edge(l, D.item, D.edge, D.orig_us + (int64_t)((double)by * k));
         ve_after_change();
@@ -273,18 +274,28 @@ static void release(double x) {
     ve_after_change();
 }
 
+/* Scrolls the timeline. What the mouse drags goes with it. */
+static void scroll_by(double by) {
+    double was = V.scroll, most = (double)vedit_length(V.list) / 1e6 * V.pps + 2 * PAD - V.track.w;
+    V.scroll += by;
+    if (V.scroll > most) V.scroll = most;
+    if (V.scroll < 0) V.scroll = 0;
+    D.x -= V.scroll - was;
+}
+
 static void input(BareState st) {
     BareVec2 m = bare_mouse();
     double x = m.x - st.rect.x, y = m.y - st.rect.y;
     if (x >= 0 && x < st.rect.w && y >= 0 && y < st.rect.h) {
         BareVec2 wh = bare_wheel();
         if (bare_key_down(BARE_KEY_CTRL) && wh.y != 0) ve_zoom(pow(1.25, -wh.y / 100.0), x);
-        else if (wh.x != 0 || wh.y != 0) V.scroll += wh.x != 0 ? wh.x : wh.y;
+        else if (wh.x != 0 || wh.y != 0) scroll_by(wh.x != 0 ? wh.x : wh.y);
     }
     if (st.pressed) {
         if (D.what == DRAG_NONE) press(x, y);
-        else if (D.what != DRAG_DEAD && !V.fit && (x < 12 || x > st.rect.w - 12)) {   /* at the side: the timeline moves on */
-            V.scroll += x < 12 ? -10 : 10;
+        else if (D.what != DRAG_DEAD && !V.fit && (x < 12 || x > st.rect.w - 12) &&
+                 (D.what == DRAG_SCRUB || fabs(x - D.from) > DRAG_PX)) {   /* at the side: the timeline moves on */
+            scroll_by(x < 12 ? -10 : 10);
             bare_wake_in(1.0f / 60);
         }
         if (D.what != DRAG_DEAD) drag(x);

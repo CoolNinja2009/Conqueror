@@ -164,7 +164,12 @@ hides its button or gives the reason, and the plan of the export fails before a 
 - One export can have about 100 to 200 clips, because Windows limits the length of a command line. The plan refuses more.
 - One video track, up to 16 sources, 256 clips and one music track.
 - A stream copy keeps all audio streams, and the subtitles and chapters that the new file can hold. An
-  encode of one video also keeps all audio streams. An edit through `graph.c` has one sound.
+  encode of one video also keeps all audio streams that ffmpeg can decode, and each gets the cuts, the speed, the gain and
+  the fades. An edit that needs a mix or more than one video (`graph.c`, or a join of different videos) has one sound, from the
+  first audio stream of each video. An export with a file size keeps only the first audio stream when all of them need more than
+  a quarter of that size.
+- A video with pixels that are not square gets square pixels first (`vedit_square_filter`): the width is the stored width times
+  the sample aspect ratio. The preview, the crop and the encode use this size. A stream copy does not change the pixels.
 - The editor has no automatic subtitles, no green screen and no change of a value over time.
 - The bundled LGPL ffmpeg has no libx264 and no libx265. On the processor, H.264 uses OpenH264 or Media Foundation,
   HEVC has no encoder, and AV1 uses SVT-AV1, libaom or rav1e. See "Hardware export".

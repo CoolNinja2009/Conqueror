@@ -95,6 +95,9 @@ static int run_core(const wchar_t *exe, const wchar_t *const *argv, int argc, co
         if (flags & VEDIT_RUN_LOW_PRIORITY) pf |= PLAT_PROC_LOW_PRIORITY;
         wchar_t exe_api[VEDIT_PATH + 8];
         path_for_api(exe_api, (int)(sizeof exe_api / sizeof exe_api[0]), exe);
+        /* Windows starts no program in a folder with a longer path. All paths in argv are full: only the text of a title
+         * needs the folder. */
+        if (cwd && PLAT_ROOT_LEN != 1 && wcslen(cwd) > 256) cwd = NULL;
         PlatProcSpec spec = { .exe = exe_api, .cmdline = cl, .cwd = cwd, .flags = pf,
                               .std_in = nul, .std_out = out_w, .std_err = err_w };
         bool create_failed = false;

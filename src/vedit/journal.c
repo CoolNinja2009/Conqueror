@@ -378,6 +378,24 @@ static bool delete_listed(const wchar_t *path) {
     return false;
 }
 
+/* False when the drive or the share of a path is not there now. */
+static bool root_there(const wchar_t *path) {
+#ifdef _WIN32
+    wchar_t root[VEDIT_PATH];
+    copy_w(root, VEDIT_PATH, path);
+    if (root[0] == PLAT_SEP) {   /* the server and the share */
+        wchar_t *s = wcschr(root + 2, PLAT_SEP);
+        s = s ? wcschr(s + 1, PLAT_SEP) : NULL;
+        if (!s) return true;
+        s[1] = 0;
+    } else root[3] = 0;
+    return attrs_of(root) != PLAT_ATTR_INVALID;
+#else
+    (void)path;
+    return true;
+#endif
+}
+
 /* Handles one journal. True when the journal was deleted. */
 static bool recover_one(const wchar_t *path, VeditRecoverFn report, void *user) {
     wchar_t api[VEDIT_PATH + 80];
@@ -401,6 +419,14 @@ static bool recover_one(const wchar_t *path, VeditRecoverFn report, void *user) 
         plat_file_close(f);
         free(d);
         if (report) report(user, VEDIT_RECOVER_REFUSED, path, NULL);
+        return false;
+    }
+
+    /* The files are on a drive that is away: the journal waits for it. */
+    if (!root_there(d->temp_dir)) {
+        plat_file_close(f);
+        free(d);
+        if (report) report(user, VEDIT_RECOVER_KEPT, path, NULL);
         return false;
     }
 

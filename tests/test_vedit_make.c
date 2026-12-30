@@ -387,7 +387,12 @@ TEST(p_reverse) {
     vedit_list_free(l);
 }
 
+static void metadata(void);
+static void deep_folder(void);
+
 TEST(p_keep) {   /* subtitles and chapters */
+    metadata();
+    deep_folder();
     wchar_t mkv[MAX_PATH * 2], srt[MAX_PATH * 2], meta[MAX_PATH * 2], out[VEDIT_PATH];
     char err[200];
     fx_file(L"s.srt", "1\n00:00:00,500 --> 00:00:01,500\nHello\n\n2\n00:00:02,500 --> 00:00:03,500\nWorld\n\n");
@@ -427,9 +432,192 @@ TEST(p_keep) {   /* subtitles and chapters */
     }
 }
 
+/* The title of the video stays in an encode, also with chapters. The chapters of the music do not come in. */
+static void metadata(void) {
+    wchar_t meta[MAX_PATH * 2], vid[MAX_PATH * 2], book[MAX_PATH * 2], out[VEDIT_PATH];
+    char err[200], t[512] = "";
+    fx_file(L"md.txt", ";FFMETADATA1\ntitle=My trip\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=2000\ntitle=One\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=2000\nEND=4000\ntitle=Two\n");
+    fx_path(meta, L"md.txt");
+    fx_path(vid, L"meta.mp4");
+    fx_path(book, L"book.m4a");
+    const wchar_t *a[] = { L"-v", L"error", L"-y", L"-i", bars, L"-i", meta, L"-map", L"0", L"-map_metadata", L"1", L"-map_chapters", L"1", L"-c", L"copy", vid, NULL };
+    const wchar_t *b[] = { L"-v", L"error", L"-y", L"-i", red, L"-i", meta, L"-map", L"0:a", L"-map_chapters", L"1", L"-c", L"copy", book, NULL };
+    CHECK(tool(a) && tool(b));
+    VeditList *l = vedit_list_new();
+    add(l, vid);
+    CHECK(export(l, enc(), out));
+    const wchar_t *q[] = { L"-v", L"error", L"-show_entries", L"format_tags=title", L"-of", L"csv=p=0", out };
+    vedit_run(ffprobe, q, 7, NULL, text_add, t, NULL, NULL, 0);
+    CHECK(strstr(t, "My trip") != NULL);
+    vedit_list_free(l);
+    l = vedit_list_new();
+    add(l, red);
+    VeditAsset as;
+    CHECK(vedit_probe_asset(ffprobe, book, VEDIT_ASSET_SOUND, &as, NULL, err, (int)sizeof err));
+    VeditMusic m;
+    memset(&m, 0, sizeof m);
+    m.on = 1;
+    m.asset = vedit_add_asset(l, &as);
+    VeditSource s;
+    CHECK(vedit_set_music(l, &m) && export(l, enc(), out) && vedit_probe_source(ffprobe, out, &s, NULL, err, (int)sizeof err) && s.nchapters == 0);
+    vedit_list_free(l);
+}
+
+/* An export into a folder with a long path: Windows starts no program in the temporary folder. */
+static void deep_folder(void) {
+    wchar_t keep[MAX_PATH * 2], api[VEDIT_PATH + 8], out[VEDIT_PATH];
+    wcscpy(keep, outdir);
+    while (wcslen(outdir) < 225) {
+        wcscat(outdir, L"\\deep folder name");
+        _snwprintf(api, VEDIT_PATH, L"\\\\?\\%ls", outdir);
+        CHECK(CreateDirectoryW(api, NULL));
+    }
+    VeditList *l = vedit_list_new();
+    add(l, red);
+    CHECK(export(l, enc(), out) && wcslen(out) > 225);
+    vedit_list_free(l);
+    _snwprintf(api, VEDIT_PATH, L"\\\\?\\%ls", out);
+    CHECK(DeleteFileW(api));
+    while (wcslen(outdir) > wcslen(keep)) {
+        _snwprintf(api, VEDIT_PATH, L"\\\\?\\%ls", outdir);
+        CHECK(RemoveDirectoryW(api));
+        *wcsrchr(outdir, L'\\') = 0;
+    }
+}
+
+/* ffprobe: one line for each stream. */
+static void streams_of(const wchar_t *path, const wchar_t *what, char *t) {
+    t[0] = 0;
+    const wchar_t *q[] = { L"-v", L"error", L"-show_entries", what, L"-of", L"csv=p=0", path };
+    vedit_run(ffprobe, q, 7, NULL, text_add, t, NULL, NULL, 0);
+}
+
+/* The width and height of the white box in the frame at a time, in pixels of a picture of w x h. */
+static void box_of(const wchar_t *path, int64_t at, int w, int h, int *bw, int *bh) {
+    *bw = *bh = 0;
+    uint8_t *px = malloc((size_t)w * h * 4);
+    VeditSource s;
+    char err[200];
+    if (px && vedit_probe_source(ffprobe, path, &s, NULL, err, (int)sizeof err) && vedit_frame_pixels(ffmpeg, &s, s.start_us + at, w, h, px, NULL)) {
+        for (int x = 0; x < w; x++) *bw += px[((h / 2) * w + x) * 4] > 128;
+        for (int y = 0; y < h; y++) *bh += px[(y * w + w / 2) * 4] > 128;
+    }
+    free(px);
+}
+
+/* The output has this size, square pixels, this number of audio streams, and the box is still a square. */
+static bool shape_ok(const wchar_t *out, int w, int h, int sounds) {
+    char v[2000];
+    int gw = 0, gh = 0, n = 0, bw, bh;
+    streams_of(out, L"stream=codec_type,width,height,sample_aspect_ratio", v);
+    char *at = strstr(v, "video,");
+    if (at) sscanf(at, "video,%d,%d", &gw, &gh);
+    for (const char *c = v; (c = strstr(c, "audio")) != NULL; c++) n++;
+    box_of(out, 300000, w, h, &bw, &bh);
+    bool ok = at && gw == w && gh == h && strstr(at, ",1:1") && n == sounds && bw > 100 && abs(bw - bh) <= 6;
+    if (!ok) printf("    %d x %d, box %d x %d, %d sounds: %s\n", gw, gh, bw, bh, n, v);
+    return ok;
+}
+
+/* The highest sound of audio stream k of a video. */
+static int peak_of(const wchar_t *path, int k, double from, double to) {
+    wchar_t wav[MAX_PATH * 2], map[16];
+    fx_path(wav, L"one.wav");
+    _snwprintf(map, 16, L"0:a:%d", k);
+    const wchar_t *a[] = { L"-v", L"error", L"-y", L"-i", path, L"-map", map, wav, NULL };
+    return tool(a) ? peak(wav, from, to) : -1;
+}
+
+/* A video of a camera: 720 x 576 with pixels of 64:45 (1024 x 576 on the screen), a white square, and two audio streams. */
+static void camera(void) {
+    wchar_t cam[MAX_PATH * 2], turned[MAX_PATH * 2], prj[MAX_PATH * 2], out[VEDIT_PATH];
+    char t[2000], err[300];
+    fx_path(cam, L"cam.mp4");
+    fx_path(turned, L"cam turned.mp4");
+    fx_path(prj, L"cam.cqedit");
+    const wchar_t *a[] = { L"-v", L"error", L"-y", L"-f", L"lavfi", L"-t", L"6", L"-i",
+        L"color=c=black:s=720x576:r=25,drawbox=x=290:y=188:w=140:h=200:c=white:t=fill,setsar=64/45", L"-f", L"lavfi", L"-t", L"6", L"-i", L"sine=f=440:r=48000,volume=4",
+        L"-f", L"lavfi", L"-t", L"6", L"-i", L"sine=f=900:r=48000,volume='if(lt(t,2),0,2)':eval=frame", L"-map", L"0", L"-map", L"1", L"-map", L"2", L"-metadata:s:a:0", L"language=eng",
+        L"-metadata:s:a:1", L"language=fra", L"-c:v", L"mpeg4", L"-q:v", L"2", L"-g", L"25", L"-c:a", L"aac", cam, NULL };
+    const wchar_t *b[] = { L"-v", L"error", L"-y", L"-display_rotation", L"90", L"-i", cam, L"-map", L"0", L"-c", L"copy", turned, NULL };
+    CHECK(tool(a) && tool(b));
+
+    /* One clip: a cut, a higher speed and less gain go to both streams. The second one has no sound before 2 s. */
+    VeditList *l = vedit_list_new();
+    add(l, cam);
+    CHECK(l->sources[0].width == 1024 && l->sources[0].coded_w == 720 && l->sources[0].audio_tracks == 3);
+    CHECK(vedit_trim_edge(l, 0, VEDIT_EDGE_START, SEC));
+    VeditFilters f;
+    vedit_filters_reset(&f);
+    f.speed = 2;
+    f.gain_db = -3;
+    CHECK(vedit_set_filters(l, &f) && export(l, enc(), out) && shape_ok(out, 1024, 576, 2) && about(length(out), 2500000, 100000));
+    streams_of(out, L"stream_tags=language", t);
+    CHECK(strstr(t, "eng") && strstr(t, "fra") && strstr(t, "eng") < strstr(t, "fra"));
+    CHECK(peak_of(out, 0, 0.1, 0.4) > 30 && peak_of(out, 1, 0.1, 0.4) < 5 && peak_of(out, 1, 0.7, 2.3) > 15);
+    vedit_list_free(l);
+
+    /* A part in the middle goes: both streams get the cut. */
+    l = vedit_list_new();
+    add(l, cam);
+    CHECK(vedit_split(l, SEC) && vedit_split(l, 3 * SEC));
+    vedit_mark(l, 1, 1, true);
+    CHECK(vedit_delete_marked(l) && l->nclips == 2 && export(l, enc(), out) && shape_ok(out, 1024, 576, 2) && about(length(out), 4 * SEC, 100000));
+    CHECK(peak_of(out, 1, 0.1, 0.9) < 5 && peak_of(out, 1, 1.2, 3.8) > 15);
+    /* The same cut without an encode: nothing changes in the streams. */
+    VeditOptions copy = { 0 };
+    VeditScan *scan = vedit_probe_keys_start(ffprobe, &l->sources[0], NULL, NULL);
+    while (vedit_probe_keys_state(scan) == VEDIT_SCAN_RUNNING) Sleep(10);
+    vedit_probe_keys_stop(scan);
+    CHECK(export(l, copy, out));
+    streams_of(out, L"stream=codec_type,width,sample_aspect_ratio", t);
+    CHECK(strstr(t, "video,720,64:45") && strstr(t, "audio") && strstr(strstr(t, "audio") + 1, "audio"));
+    /* A transition needs a mix: one sound, and the same shape. */
+    CHECK(vedit_set_transition(l, 1, VEDIT_TRANS_FADE, 500000) && export(l, enc(), out) && shape_ok(out, 1024, 576, 1));
+    vedit_list_free(l);
+
+    /* A clip in reverse, and a join with a different video. */
+    l = vedit_list_new();
+    add(l, cam);
+    vedit_filters_reset(&f);
+    f.reverse = 1;
+    CHECK(vedit_trim_edge(l, 0, VEDIT_EDGE_END, 2 * SEC) && vedit_set_filters(l, &f) && export(l, enc(), out) && shape_ok(out, 1024, 576, 1));
+    f.reverse = 0;
+    CHECK(vedit_set_filters(l, &f));
+    add(l, red);
+    CHECK(export(l, enc(), out) && shape_ok(out, 1024, 576, 1));
+    vedit_list_free(l);
+
+    /* A video that the camera turned. */
+    l = vedit_list_new();
+    add(l, turned);
+    CHECK(export(l, enc(), out) && shape_ok(out, 576, 1024, 2));
+    vedit_list_free(l);
+
+    /* A crop counts square pixels. A project from before counts the stored pixels: 406 of 720 is 576 of 1024. */
+    l = vedit_list_new();
+    add(l, cam);
+    f.crop_w = f.crop_h = 576;
+    f.crop_x = 224;
+    CHECK(vedit_set_filters(l, &f) && export(l, enc(), out) && shape_ok(out, 576, 576, 2));
+    VeditProject x = { 0 }, y;
+    CHECK(vedit_project_save(l, &x, prj, err, (int)sizeof err));
+    vedit_list_free(l);
+    l = vedit_project_open(prj, ffprobe, NULL, &y, NULL, err, (int)sizeof err);
+    CHECK(l && l->clips[0].fx.crop_w == 576 && l->clips[0].fx.crop_x == 224);
+    vedit_list_free(l);
+    fx_file(L"old.cqedit", "conqueror-video-edit 1\nvideo path=x rel=cam.mp4\nclip video=0 in=0 out=4000000 crop_w=406 crop_h=576 crop_x=158 crop_y=0\n");
+    fx_path(prj, L"old.cqedit");
+    l = vedit_project_open(prj, ffprobe, NULL, &y, NULL, err, (int)sizeof err);
+    CHECK(l && l->nclips == 1 && abs(l->clips[0].fx.crop_w - 576) <= 2 && l->clips[0].fx.crop_h == 576 && abs(l->clips[0].fx.crop_x - 224) <= 2);
+    if (!l) printf("    %s\n", err);
+    vedit_list_free(l);
+}
+
 TEST(p_odd) {   /* files with a changing frame rate: a recording of a screen has long times without a new frame */
     wchar_t vfr[MAX_PATH * 2], fast[MAX_PATH * 2], file[MAX_PATH * 2], out[VEDIT_PATH];
     char err[300];
+    camera();
     fx_path(vfr, L"vfr.mkv"); fx_path(fast, L"fast.mkv"); fx_path(file, L"short.cqedit");
     const wchar_t *a[] = { L"-v", L"error", L"-y", L"-f", L"lavfi", L"-i", L"testsrc2=s=160x120:r=25:d=13", L"-vf", L"select='lt(t,1)+gte(t,3)'",
                            L"-fps_mode", L"passthrough", L"-c:v", L"mpeg4", L"-g", L"1", vfr, NULL };
@@ -481,7 +669,18 @@ TEST(p_project) {
         CHECK(export(l, enc(), out) && export(r, enc(), out2) && frames(out) == frames(out2));
     }
     vedit_list_free(r);
+    /* A video that no clip uses can be away. */
+    wchar_t file2[MAX_PATH * 2];
+    fx_path(file2, L"one.cqedit");
+    VeditList *u = vedit_list_new();
+    add(u, blue); add(u, red);
+    vedit_mark(u, 0, 0, true);
+    CHECK(vedit_delete_marked(u) && vedit_project_save(u, &x, file2, err, (int)sizeof err));
+    vedit_list_free(u);
     CHECK(DeleteFileW(blue));
+    r = vedit_project_open(file2, ffprobe, NULL, &y, NULL, err, (int)sizeof err);
+    CHECK(r && r->nsources == 1 && r->nclips == 1 && r->clips[0].source == 0 && r->sources[0].width == 320);
+    vedit_list_free(r);
     r = vedit_project_open(file, ffprobe, NULL, &y, NULL, err, (int)sizeof err);
     CHECK(!r && strstr(err, "it's blue.mp4"));
     vedit_list_free(l);

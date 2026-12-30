@@ -71,7 +71,9 @@ char *vedit_project_text(const VeditList *l, const VeditProject *x, const wchar_
     if (x && x->saved_as[0]) put_wide(&b, "saved_as", x->saved_as);
     b_add(&b, "\n");
     for (int i = 0; i < l->nsources; i++) {
-        b_add(&b, "video"); put_file(&b, l->sources[i].path, project); b_add(&b, "\n");
+        b_add(&b, "video"); put_file(&b, l->sources[i].path, project);
+        put_flag(&b, "square", l->sources[i].coded_w > 0);   /* the crops of its clips count square pixels */
+        b_add(&b, "\n");
     }
     for (int i = 0; i < l->nassets; i++) {
         b_add(&b, l->assets[i].kind == VEDIT_ASSET_SOUND ? "sound" : "picture"); put_file(&b, l->assets[i].path, project); b_add(&b, "\n");
@@ -134,8 +136,11 @@ bool vedit_project_write(const char *text, const wchar_t *path, char *err, int c
     path_for_api(api, COUNT(api), path);
     int there = kind_of_file(api);
     if (there == 0) { set_err(err, cap, "A file with this name is there, and it isn't a video project. Choose another name."); return false; }
-    _snwprintf(tmp, COUNT(tmp) - 1, L"%ls.%.8ls.tmp", path, guid + 1);
-    tmp[COUNT(tmp) - 1] = 0;
+    /* A short name of its own: the name of the project can have the full 255 characters. */
+    wchar_t dir[VEDIT_PATH], leaf[40];
+    _snwprintf(leaf, COUNT(leaf) - 1, L".conqueror-%.8ls.tmp", guid + 1);
+    leaf[COUNT(leaf) - 1] = 0;
+    if (!path_parent(path, dir, VEDIT_PATH) || !path_join(tmp, COUNT(tmp), dir, leaf)) { set_err(err, cap, "Couldn't save the project."); return false; }
     path_for_api(tapi, COUNT(tapi), tmp);
     PlatFile *f = plat_file_open(tapi, PLAT_OPEN_WRITE | PLAT_CREATE_NEW);
     bool ok = f && plat_file_write_all(f, text, strlen(text)) && plat_file_flush(f);
@@ -243,6 +248,15 @@ static bool path_ok(const wchar_t *p, const wchar_t *project, const wchar_t *ser
 #endif
 }
 
+/* True for a path with a ".." part. A name such as "my..clip.mp4" is a good name. */
+static bool goes_up(const wchar_t *rel) {
+    for (const wchar_t *c = rel; *c; c++) {
+        if (c != rel && !plat_is_sep(c[-1])) continue;
+        if (c[0] == L'.' && c[1] == L'.' && (!c[2] || plat_is_sep(c[2]))) return true;
+    }
+    return false;
+}
+
 /* The path of a "video", "sound" or "picture" line: the path, else the one from the folder of the project, else a file with
  * the same name in this folder. */
 static void read_path(const Line *l, const wchar_t *project, const wchar_t *servers, wchar_t *out) {
@@ -256,7 +270,7 @@ static void read_path(const Line *l, const wchar_t *project, const wchar_t *serv
     if (safe && plat_attrs(api) != PLAT_ATTR_INVALID) return;
     for (int i = 0; i < 2; i++) {
         wchar_t rel[VEDIT_PATH];
-        if (i == 0) { if (!r) continue; w_from_u8(rel, VEDIT_PATH, r, -1); if (wcsstr(rel, L"..")) continue; for (wchar_t *c = rel; *c; c++) if (*c == L'/') *c = PLAT_SEP; }
+        if (i == 0) { if (!r) continue; w_from_u8(rel, VEDIT_PATH, r, -1); if (goes_up(rel)) continue; for (wchar_t *c = rel; *c; c++) if (*c == L'/') *c = PLAT_SEP; }
         else wcscpy(rel, path_leaf(out));
         if (!rel[0] || !path_join(t, VEDIT_PATH, dir, rel)) continue;
         path_for_api(api, COUNT(api), t);
@@ -294,6 +308,7 @@ VeditList *vedit_project_parse(const char *text, const wchar_t *project, const w
             if (as) w_from_u8(x->saved_as, VEDIT_PATH, as, -1);
         } else if (!strcmp(q.word, "video")) {
             if (l->nsources >= VEDIT_MAX_SOURCES) { bad = true; break; }
+            l->sources[l->nsources].square_crop = get_flag(&q, "square") != 0;
             read_path(&q, project, servers, l->sources[l->nsources++].path);
         } else if (!strcmp(q.word, "sound") || !strcmp(q.word, "picture")) {
             if (l->nassets >= VEDIT_MAX_ASSETS) { bad = true; break; }
@@ -342,7 +357,7 @@ VeditList *vedit_project_parse(const char *text, const wchar_t *project, const w
             m->asset = (int)get_int(&q, "file", -1);
             m->at_us = get_int(&q, "at", 0); m->in_us = get_int(&q, "in", 0);
             m->duck = get_flag(&q, "duck"); m->loop = get_flag(&q, "loop");
-            m->gain_db = get_num(&q, "gain", 0, -40, 20); m->fade_in_s = get_num(&q, "fade_in", 0, 0, 30); m->fade_out_s = get_num(&q, "fade_out", 0, 0, 30);
+            m->gain_db = get_num(&q, "gain", 0, -40, 30); m->fade_in_s = get_num(&q, "fade_in", 0, 0, 30); m->fade_out_s = get_num(&q, "fade_out", 0, 0, 30);
             if (m->asset < 0 || m->asset >= l->nassets || l->assets[m->asset].kind != VEDIT_ASSET_SOUND || m->at_us < 0 || m->in_us < 0) bad = true;
         } else if (!strcmp(q.word, "marker")) {
             int64_t at = get_int(&q, "at", -1);
@@ -368,6 +383,40 @@ static bool exists(const wchar_t *path) {
     return a != PLAT_ATTR_INVALID && !(a & PLAT_ATTR_DIRECTORY);
 }
 
+/* Removes the files that the edit does not use now (their clips were deleted): a project does not fail because of them. */
+static void drop_unused(VeditList *l) {
+    int at[VEDIT_MAX_SOURCES > VEDIT_MAX_ASSETS ? VEDIT_MAX_SOURCES : VEDIT_MAX_ASSETS], n = 0;
+    for (int i = 0; l->nclips && i < l->nsources; i++) {
+        bool used = false;
+        for (int k = 0; k < l->nclips; k++) used = used || l->clips[k].source == i;
+        at[i] = n;
+        if (used && n++ != i) l->sources[n - 1] = l->sources[i];
+    }
+    if (l->nclips) l->nsources = n;
+    for (int k = 0; k < l->nclips; k++) l->clips[k].source = at[l->clips[k].source];
+    n = 0;
+    for (int i = 0; i < l->nassets; i++) {
+        bool used = l->music.on && l->music.asset == i;
+        for (int k = 0; k < l->novers; k++) used = used || (l->overs[k].kind == VEDIT_OVER_PICTURE && l->overs[k].asset == i);
+        at[i] = n;
+        if (used && n++ != i) l->assets[n - 1] = l->assets[i];
+    }
+    l->nassets = n;
+    if (l->music.on) l->music.asset = at[l->music.asset];
+    for (int k = 0; k < l->novers; k++) if (l->overs[k].kind == VEDIT_OVER_PICTURE) l->overs[k].asset = at[l->overs[k].asset];
+}
+
+/* The project is from before the square pixels: its crop counts the stored pixels. */
+static void square_crop(const VeditSource *s, VeditFilters *f) {
+    bool turned = s->rotation == 90 || s->rotation == 270;
+    double k = (double)s->width / s->coded_w;
+    int *at = turned ? &f->crop_y : &f->crop_x, *size = turned ? &f->crop_h : &f->crop_w;
+    if (f->crop_w <= 0 || f->crop_h <= 0) return;
+    *at = (int)lround(*at * k / 2) * 2;
+    *size = (int)lround(*size * k / 2) * 2;
+    if (*size < 2) *size = 2;
+}
+
 VeditList *vedit_project_open(const wchar_t *path, const wchar_t *ffprobe, const wchar_t *servers, VeditProject *x, volatile long *stop, char *err, int cap) {
     wchar_t api[VEDIT_PATH + 8];
     path_for_api(api, COUNT(api), path);
@@ -381,6 +430,7 @@ VeditList *vedit_project_open(const wchar_t *path, const wchar_t *ffprobe, const
     VeditList *l = vedit_project_parse(text, path, servers, x, err, cap);
     free(text);
     if (!l) return NULL;
+    drop_unused(l);
     for (int i = 0; i < l->nsources + l->nassets; i++) {
         wchar_t p[VEDIT_PATH];
         wcscpy(p, i < l->nsources ? l->sources[i].path : l->assets[i - l->nsources].path);
@@ -388,7 +438,10 @@ VeditList *vedit_project_open(const wchar_t *path, const wchar_t *ffprobe, const
         if (!exists(p)) { missing(err, cap, p); goto fail; }
         if (i < l->nsources) {
             VeditSource *s = &l->sources[i];
+            bool square = s->square_crop;
             if (!vedit_probe_source(ffprobe, p, s, stop, err, cap)) { s->keys = NULL; goto fail; }
+            if (!square && s->coded_w > 0)
+                for (int k = 0; k < l->nclips; k++) if (l->clips[k].source == i) square_crop(s, &l->clips[k].fx);
             s->keys = vedit_keys_new();
             if (!s->keys) { set_err(err, cap, "There isn't enough memory."); goto fail; }
         } else {

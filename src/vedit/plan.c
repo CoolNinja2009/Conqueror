@@ -16,6 +16,13 @@ static int64_t half_frame(const VeditSource *s) { return vedit_min_clip_us(s) / 
 
 /* ---- filters --------------------------------------------------------------------------------------------------- */
 
+int vedit_square_filter(const VeditSource *s, char *out, int cap) {
+    if (cap > 0) out[0] = 0;
+    if (cap <= 0 || s->coded_w <= 0 || s->coded_w == s->width) return 0;
+    bool turned = s->rotation == 90 || s->rotation == 270;   /* ffmpeg turned the frame before the filters */
+    return snprintf(out, (size_t)cap, "scale=%d:%d,setsar=1", turned ? s->height : s->width, turned ? s->width : s->height);
+}
+
 int vedit_video_filters(const VeditFilters *f, char *out, int cap) {
     char t[160];
     if (cap <= 0) return 0;
@@ -76,7 +83,7 @@ static bool at_source_end(const VeditSource *s, int64_t t) {
 }
 
 static bool same_format(const VeditSource *a, const VeditSource *b) {
-    return !strcmp(a->container, b->container) && !strcmp(a->vcodec, b->vcodec) && a->width == b->width &&
+    return !strcmp(a->container, b->container) && !strcmp(a->vcodec, b->vcodec) && a->width == b->width && a->coded_w == b->coded_w &&
            a->height == b->height && !strcmp(a->pix_fmt, b->pix_fmt) && !strcmp(a->v_time_base, b->v_time_base) &&
            !strcmp(a->acodec, b->acodec) && a->sample_rate == b->sample_rate && a->channels == b->channels &&
            a->has_audio == b->has_audio && a->rotation == b->rotation;
@@ -153,6 +160,17 @@ static bool path_exists(const wchar_t *path) {
     return plat_attrs(api) != PLAT_ATTR_INVALID;
 }
 
+/* The length of a name as the file system counts it: UTF-16 units, or the bytes of UTF-8 on Linux. */
+static size_t name_units(const wchar_t *s) {
+#ifdef _WIN32
+    return wcslen(s);
+#else
+    size_t n = 0;
+    for (; *s; s++) n += *s < 0x80 ? 1 : *s < 0x800 ? 2 : *s < 0x10000 ? 3 : 4;
+    return n;
+#endif
+}
+
 /* tag "edited": "<stem> (edited)<ext>", "<stem> (edited 2)<ext>". No tag: "<stem><ext>", "<stem> (2)<ext>". */
 static bool find_free(const wchar_t *folder, const wchar_t *stem, const wchar_t *ext, const wchar_t *tag,
                       wchar_t *out, int cap) {
@@ -162,7 +180,16 @@ static bool find_free(const wchar_t *folder, const wchar_t *stem, const wchar_t 
         else if (tag) _snwprintf(mid, 95, L" (%ls %d)", tag, n);
         else if (n > 1) _snwprintf(mid, 95, L" (%d)", n);
         mid[95] = 0;
-        _snwprintf(name, 599, L"%ls%ls%ls", stem, mid, ext);
+        size_t len = wcslen(stem), room = name_units(mid) + name_units(ext);
+        if (len > 399) len = 399;
+        wmemcpy(name, stem, len);
+        name[len] = 0;
+        while (len > 1 && name_units(name) + room > 255) {   /* a leaf has 255 units at most: the stem gets shorter */
+            len--;
+            if (((uint32_t)name[len] & 0xFC00) == 0xDC00 && len > 1) len--;   /* both halves of a pair */
+            name[len] = 0;
+        }
+        _snwprintf(name + len, 599 - len, L"%ls%ls", mid, ext);
         name[599] = 0;
         if (!path_join(out, cap, folder, name)) return false;
         if (!path_exists(out)) return true;
@@ -355,6 +382,18 @@ static int chapters_file(const VeditList *l, VeditPlan *p, const wchar_t *ext) {
     return vedit_plan_text(p, b.p);
 }
 
+/* The options for the metadata of an output: the chapters of the file and nothing else, for example no chapters of the
+ * music. The title and the date come from the first video (in: its input), not from the file of the chapters. */
+static void chapters_map(Args *a, int chapters_in, int video_in) {
+    char t[16];
+    a_str(a, "-map_chapters");
+    if (chapters_in < 0) { a_str(a, "-1"); return; }
+    snprintf(t, sizeof t, "%d", chapters_in);
+    a_str(a, t);
+    snprintf(t, sizeof t, "%d", video_in);
+    a_str(a, "-map_metadata"); a_str(a, t);
+}
+
 static void chapters_input(Args *a, const VeditPlan *p, int file) {
     if (file < 0) return;
     a_str(a, "-f"); a_str(a, "ffmetadata"); a_str(a, "-i"); a_path(a, p->temp_files[file]);
@@ -387,6 +426,12 @@ static bool build_copy(const VeditList *l, VeditPlan *p, const wchar_t *ext, cha
         for (const wchar_t *e = ext + 1; safe && *e; e++)
             if (!((*e >= L'0' && *e <= L'9') || (*e >= L'a' && *e <= L'z') || (*e >= L'A' && *e <= L'Z'))) safe = false;
         if (!safe) ext = L".mkv";
+        /* ffmpeg chooses the container by the extension, and it does not know these. The final name keeps its own. */
+        static const wchar_t *const same[][2] = {
+            { L".mk3d", L".mkv" }, { L".divx", L".avi" }, { L".qt", L".mov" }, { L".mp4v", L".mp4" }, { L".tod", L".ts" },
+            { L".trp", L".ts" }, { L".tp", L".ts" }, { L".mod", L".mpg" },
+        };
+        for (size_t i = 0; i < sizeof same / sizeof same[0]; i++) if (!_wcsicmp(ext, same[i][0])) { ext = same[i][1]; break; }
     }
 
     if (multi) {
@@ -510,7 +555,8 @@ static bool reverse_steps(const VeditList *l, VeditPlan *p, VeditRev *rev, bool 
             double fps = (double)num / den;
             int64_t frames = (int64_t)llround((double)len / 1e6 * fps);
             if (frames < 1) frames = 1;
-            int64_t piece = (int64_t)(REV_BYTES / ((double)s->width * s->height * (strstr(s->pix_fmt, "10") ? 3.0 : 1.5) + 1));
+            int stored = s->coded_w > 0 ? s->coded_w : s->width;
+            int64_t piece = (int64_t)(REV_BYTES / ((double)stored * s->height * (strstr(s->pix_fmt, "10") ? 3.0 : 1.5) + 1));
             if (piece < 1) piece = 1;
             if (piece > (int64_t)(fps * 10) && fps >= 1) piece = (int64_t)(fps * 10);
             if ((frames + piece - 1) / piece > REV_PIECES || p->ntemp > VEDIT_JOURNAL_MAX_TEMP - REV_PIECES - 80) {
@@ -541,7 +587,7 @@ static bool reverse_steps(const VeditList *l, VeditPlan *p, VeditRev *rev, bool 
                 a_path(&a, p->temp_files[k]);
                 if (!add_step(p, &a, dur)) { free(list.p); return false; }
                 b_fmt(&list, "file 'part%d.mkv'\nduration %.6f\n", part, (double)n / fps);
-                p->temp_bytes += (uint64_t)((double)n * s->width * s->height * 0.75);
+                p->temp_bytes += (uint64_t)((double)n * stored * s->height * 0.75);
             }
             if (list.bad) { free(list.p); return false; }
             rev[i].list = vedit_plan_text(p, list.p);
@@ -580,6 +626,7 @@ typedef struct Enc1 {
     bool one_source, any_audio, hwdec, graph;
     int base_w, base_h;   /* the picture size of the first source, even (the join of other sources) */
     int pr, chapters;
+    int ntracks, tracks[32];   /* the audio streams of the output: numbers of the streams in each clip */
     const VeditRev *rev;
     const wchar_t *out;
 } Enc1;
@@ -602,6 +649,13 @@ static bool add_graph(VeditPlan *p, Args *a, Buf *g) {
     if (k < 0) return false;
     a_str(a, "-/filter_complex"); a_path(a, p->temp_files[k]);
     return true;
+}
+
+/* The start of the label of an audio stream in the graph: "" for the first one, then "t1", "t2"... */
+static const char *track_name(int k, char out[16]) {
+    if (k) snprintf(out, 16, "t%d", k);
+    else out[0] = 0;
+    return out;
 }
 
 /* The command line of the encode with encoder e. w, h: the size of the picture. vbps: the video rate. */
@@ -682,6 +736,7 @@ static bool encode_args(const Enc1 *E, VeditEnc e, VeditPlan *p, Args *a, int *o
     chapters_input(a, p, E->chapters);
     int c_in = E->chapters >= 0 ? 1 : 0;   /* the chapters are input 0: the graph counts its inputs after it */
     const char *vlast = vfx[0] ? "vc" : "v", *alast = afx[0] ? "ac" : "a";
+    char tn[16];
     Buf g = { 0 };
     if (E->graph) {
         VeditGraph G = { l, p, E->rev, true, E->any_audio, E->hwdec, w, h, E->fps_num, E->fps_den, c_in };
@@ -704,39 +759,47 @@ static bool encode_args(const Enc1 *E, VeditEnc e, VeditPlan *p, Args *a, int *o
         }
         for (int i = 0; i < n; i++) {
             const VeditSource *s = &l->sources[l->clips[i].source];
-            char norm[300];
-            if (E->one_source) snprintf(norm, sizeof norm, "setsar=1,format=yuv420p");
+            char norm[360];
+            int k = vedit_square_filter(s, norm, 64);
+            if (k) norm[k++] = ',';
+            if (E->one_source) snprintf(norm + k, sizeof norm - (size_t)k, "setsar=1,format=yuv420p");
             else {
-                int fn = s0->fps_num > 0 ? s0->fps_num : 30, fd = s0->fps_den > 0 ? s0->fps_den : 1;
-                snprintf(norm, sizeof norm,
+                snprintf(norm + k, sizeof norm - (size_t)k,
                          "scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,fps=%d/%d,"
-                         "setsar=1,format=yuv420p", E->base_w, E->base_h, E->base_w, E->base_h, fn, fd);
+                         "setsar=1,format=yuv420p", E->base_w, E->base_h, E->base_w, E->base_h, E->fps_num, E->fps_den);
             }
             if (g.n) b_add(&g, ";");
             if (n == 1) b_fmt(&g, "[%d:v:0]%s[%s]", c_in, norm, vlast);
             else b_fmt(&g, "[%d:v:0]%s[v%d]", i + c_in, norm, i);
             if (E->any_audio) {
                 int ai = (s->has_audio ? i : silent_index[i]) + c_in;
-                if (n == 1) b_fmt(&g, ";[%d:a:0]aresample=48000,aformat=channel_layouts=stereo[%s]", ai, alast);
-                else b_fmt(&g, ";[%d:a:0]aresample=48000,aformat=channel_layouts=stereo[a%d]", ai, i);
+                for (int t0 = 0; t0 < E->ntracks; t0++) {
+                    b_fmt(&g, ";[%d:a:%d]aresample=48000,aformat=channel_layouts=stereo", ai, s->has_audio ? E->tracks[t0] : 0);
+                    if (n == 1) b_fmt(&g, "[%s%s]", track_name(t0, tn), alast);
+                    else b_fmt(&g, "[%sa%d]", track_name(t0, tn), i);
+                }
             }
         }
         if (n > 1) {
             b_add(&g, ";");
             for (int i = 0; i < n; i++) {
                 b_fmt(&g, "[v%d]", i);
-                if (E->any_audio) b_fmt(&g, "[a%d]", i);
+                for (int k = 0; k < E->ntracks; k++) b_fmt(&g, "[%sa%d]", track_name(k, tn), i);
             }
-            b_fmt(&g, "concat=n=%d:v=1:a=%d[%s]", n, E->any_audio ? 1 : 0, vlast);
-            if (E->any_audio) b_fmt(&g, "[%s]", alast);
+            b_fmt(&g, "concat=n=%d:v=1:a=%d[%s]", n, E->ntracks, vlast);
+            for (int k = 0; k < E->ntracks; k++) b_fmt(&g, "[%s%s]", track_name(k, tn), alast);
         }
     }
     if (vfx[0]) b_fmt(&g, ";[vc]%s[v]", vfx);
-    if (E->any_audio && afx[0]) b_fmt(&g, ";[ac]%s[a]", afx);
+    for (int k = 0; k < E->ntracks && afx[0]; k++) { b_fmt(&g, ";[%sac]%s", track_name(k, tn), afx); b_fmt(&g, "[%sa]", tn); }
     if (!add_graph(p, a, &g)) return false;
     a_str(a, "-map"); a_str(a, "[v]");
-    if (E->any_audio) { a_str(a, "-map"); a_str(a, "[a]"); }
-    if (E->chapters >= 0) { a_str(a, "-map_chapters"); a_str(a, "0"); }
+    for (int k = 0; k < E->ntracks; k++) { a_str(a, "-map"); a_fmt(a, "[%sa]", track_name(k, tn)); }
+    chapters_map(a, E->chapters >= 0 ? 0 : -1, c_in);
+    for (int k = 0; k < E->ntracks && E->ntracks > 1; k++) {   /* the language and the name of each stream */
+        a_fmt(a, "-map_metadata:s:a:%d", k);
+        a_fmt(a, "%d:s:a:%d", c_in, E->tracks[k]);
+    }
 
     /* The encoder. The rate in bits for each pixel and frame (in thousandths) is for H.264; HEVC and AV1 need less
      * for the same quality. */
@@ -746,7 +809,7 @@ static bool encode_args(const Enc1 *E, VeditEnc e, VeditPlan *p, Args *a, int *o
     int pr = E->pr;
     double codec_k = info->codec == VEDIT_HEVC ? 0.7 : info->codec == VEDIT_AV1 ? 0.6 : 1.0;
     int64_t video_bps = (int64_t)llround((double)w * h * E->fps * factor_milli[pr] / 1000.0 * codec_k);
-    int64_t audio_bps = E->any_audio ? (int64_t)audio_k[pr] * 1000 : 0;
+    int64_t audio_bps = (int64_t)audio_k[pr] * 1000 * E->ntracks;
     int64_t size_bps = 0;
     if (pr == VEDIT_SIZE) {
         double bytes = (double)(o->size_mb > 0 ? o->size_mb : 1) * 1024.0 * 1024.0;
@@ -860,6 +923,15 @@ static bool build_encode(const VeditList *l, const VeditOptions *o, const VeditC
         if (l->clips[i].source != l->clips[0].source) E.one_source = false;
         if (l->sources[l->clips[i].source].has_audio) E.any_audio = true;
     }
+    /* The cuts and the filters of one video go to each of its audio streams. A mix has one sound: the first stream. */
+    if (E.any_audio) {
+        E.ntracks = 1;
+        if (E.one_source && !E.graph) {
+            int k = 0;
+            for (int i = 0; i < 32; i++) if (s0->audio_tracks >> i & 1) E.tracks[k++] = i;
+            if (k) E.ntracks = k;
+        }
+    }
     E.out_us = p->length_us = vedit_length(l);
     E.out_s = (double)E.out_us / 1e6;
     int w = s0->width, h = s0->height;
@@ -872,6 +944,9 @@ static bool build_encode(const VeditList *l, const VeditOptions *o, const VeditC
     E.pr = (int)o->preset;
     if (E.pr < 0 || E.pr > 3) E.pr = 1;
     E.hwdec = caps->hwdec && !o->no_hardware && !o->force;
+    /* A small file for a long video has no room for more sounds: the picture gets three quarters at least, or one sound stays. */
+    if (E.pr == VEDIT_SIZE && E.ntracks > 1 &&
+        E.ntracks * 96000.0 * E.out_s > (o->size_mb > 0 ? o->size_mb : 1) * 1024.0 * 1024.0 * 8.0 / 4) E.ntracks = 1;
 
     VeditRev *rev = calloc((size_t)n, sizeof *rev);
     if (!rev) return false;
@@ -914,7 +989,7 @@ static bool build_encode(const VeditList *l, const VeditOptions *o, const VeditC
     if (!add_temp(p, L"out.mp4")) return false;   /* the output is the last file */
 
     static const int audio_k[4] = { 192, 128, 96, 96 };
-    int64_t audio_bps = E.any_audio ? (int64_t)audio_k[E.pr] * 1000 : 0;
+    int64_t audio_bps = (int64_t)audio_k[E.pr] * 1000 * E.ntracks;
     int64_t est = vbps0 + audio_bps;
     if (E.pr == VEDIT_SIZE) est = (int64_t)llround((double)(o->size_mb > 0 ? o->size_mb : 1) * 1024.0 * 1024.0 * 8.0 / (E.out_s > 0.001 ? E.out_s : 0.001));
     p->estimated_bytes = (uint64_t)((double)est * E.out_s / 8.0);

@@ -864,7 +864,7 @@ TEST(t_plan_encode_graph) {
     join_step(&p->steps[0], got, sizeof got);
     snprintf(exp, sizeof exp,
              "-nostdin -v error -nostats -progress pipe:1 -n -protocol_whitelist file -ss 1.999500 -t 2.000000 "
-             "-i C:\\vid\\clip.mp4 -filter_complex %s -map [v] -map [a] -c:v libx264 -crf 23 -preset medium "
+             "-i C:\\vid\\clip.mp4 -filter_complex %s -map [v] -map [a] -map_chapters -1 -c:v libx264 -crf 23 -preset medium "
              "-c:a aac -b:a 128k -movflags +faststart %s", g, out);
     CHECK(!strcmp(got, exp));
     if (strcmp(got, exp)) printf("    got: %s\n    exp: %s\n", got, exp);
@@ -971,7 +971,7 @@ TEST(t_plan_encode_inputs) {
     VeditPlan *p = enc1(NULL, VEDIT_BALANCED, 0, &x264, g, sizeof g, 320, 240, false);
     CHECK(!strcmp(g, G_V "[v]"));
     join_step(&p->steps[0], got, sizeof got);
-    CHECK(has_text(got, "-map [v] -c:v libx264") && !has_text(got, "-map [a]") && has_text(got, " -an -movflags +faststart ") &&
+    CHECK(has_text(got, "-map [v] -map_chapters -1 -c:v libx264") && !has_text(got, "-map [a]") && has_text(got, " -an -movflags +faststart ") &&
           !has_text(got, "-c:a"));
     vedit_plan_free(p);
     free(p);
@@ -2390,8 +2390,185 @@ TEST(t_project) {
     vedit_list_free(l);
 }
 
+/* Names at the limit of 255 characters, and the extensions that ffmpeg does not know. */
+TEST(t_plan_long_name) {
+    char err[256] = "", got[2048];
+    VeditCaps caps = caps_of(true, false, false, true);
+    wchar_t src[400] = L"C:\\vid\\";
+    for (int i = 0; i < 251; i++) wcscat(src, L"n");
+    wcscat(src, L".mp4");
+    VeditList *l = mk_list(src, 0, 8, true);
+    VeditPlan *p = build(l, false, VEDIT_BALANCED, 0, &caps, NULL, NULL, err, true);
+    const wchar_t *leaf = wcsrchr(p->final_path, L'\\') + 1;
+    CHECK(wcslen(leaf) == 255 && wcsstr(leaf, L"nnn (edited).mp4"));
+    vedit_plan_free(p);
+    free(p);
+    vedit_list_free(l);
+
+    l = mk_list(L"C:\\vid\\a.mk3d", 0, 8, true);
+    p = build(l, false, VEDIT_BALANCED, 0, &caps, NULL, NULL, err, true);
+    CHECK_WSTR(p->final_path, L"C:\\vid\\a (edited).mk3d");
+    w2u(p->temp_files[p->ntemp - 1], got, sizeof got);
+    CHECK(strstr(got, "out.mkv") != NULL);
+    vedit_plan_free(p);
+    free(p);
+    vedit_list_free(l);
+
+    /* The recording of a browser says 1000 frames per second: the join uses 30. */
+    l = vedit_list_new();
+    VeditSource a = mk_source(L"C:\\vid\\a.webm", 0, 4000000, 640, 360, true), b = mk_source(L"C:\\vid\\b.mp4", 0, 4000000, 640, 360, true);
+    a.fps_num = 1000;
+    CHECK(vedit_add_source(l, &a) == 0 && vedit_add_source(l, &b) == 1);
+    p = build(l, true, VEDIT_BALANCED, 0, &caps, NULL, NULL, err, true);
+    graph_of(p, got, sizeof got);
+    CHECK(has_text(got, "fps=30/1") && !has_text(got, "fps=1000/1"));
+    vedit_plan_free(p);
+    free(p);
+    vedit_list_free(l);
+}
+
+/* A chapter title that is too long ends with a whole character. */
+TEST(t_parse_long_title) {
+    static char text[2000];
+    strcpy(text, FLAT_MP4);
+    strcat(text, "chapters.chapter.0.start_time=\"0.000000\"\nchapters.chapter.0.end_time=\"2.000000\"\nchapters.chapter.0.tags.title=\"a");
+    for (int i = 0; i < 100; i++) strcat(text, "\xD0\xB6");
+    strcat(text, "\"\n");
+    VeditSource s;
+    CHECK(vedit_parse_source(text, &s) && s.nchapters == 1);
+    if (s.nchapters == 1) {
+        size_t n = strlen(s.chapters[0].title);
+        CHECK(n > 100 && n % 2 == 1);   /* "a" and pairs of bytes */
+    }
+    free(s.chapters);
+}
+
+/* The shape of the pixels and the audio streams of a source, and what the encode does with them. */
+TEST(t_square_and_tracks) {
+    static char text[3000], got[4096];
+    char err[256] = "", sq[64];
+    static const struct { const char *sar; int w, coded; } cases[] = {
+        { "64:45", 1024, 720 }, { "8:9", 640, 720 }, { "1:1", 720, 0 }, { "0:1", 720, 0 }, { "N/A", 720, 0 }, { "-4:3", 720, 0 }, { "9000:1", 720, 0 }, { "720:719", 720, 0 } };
+    VeditSource s;
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        snprintf(text, sizeof text, "streams.stream.0.codec_type=\"video\"\nstreams.stream.0.width=720\nstreams.stream.0.height=576\nstreams.stream.0.sample_aspect_ratio=\"%s\"\n"
+                 "format.duration=\"4\"\n", cases[i].sar);
+        CHECK(vedit_parse_source(text, &s) && s.width == cases[i].w && s.coded_w == cases[i].coded && s.height == 576);
+        CHECK((vedit_square_filter(&s, sq, sizeof sq) > 0) == (cases[i].coded > 0));
+    }
+    strcpy(text, FLAT_MP4);
+    strcat(text, "streams.stream.2.codec_type=\"audio\"\nstreams.stream.2.channels=4\nstreams.stream.2.sample_rate=\"48000\"\n"   /* ffmpeg does not know the codec */
+                 "streams.stream.3.codec_type=\"audio\"\nstreams.stream.3.codec_name=\"aac\"\nstreams.stream.3.channels=1\nstreams.stream.3.sample_rate=\"44100\"\n");
+    CHECK(vedit_parse_source(text, &s) && s.audio_tracks == 5 && s.rotation == 270);
+    s.coded_w = 240;   /* turned: the width is the height of the frame */
+    CHECK(vedit_square_filter(&s, sq, sizeof sq) && !strcmp(sq, "scale=240:320,setsar=1"));
+
+    strcat(text, "streams.stream.4.codec_type=\"audio\"\nstreams.stream.4.codec_name=\"ac4\"\nstreams.stream.4.channels=2\nstreams.stream.4.sample_rate=\"48000\"\n");
+    CHECK(vedit_parse_source(text, &s) && s.audio_tracks == 5);   /* ffmpeg has no decoder for it */
+
+    s = mk_source(SRC, 0, 8000000, 1024, 576, true);
+    s.coded_w = 720;
+    s.audio_tracks = 5;
+    VeditList *l = vedit_list_new();
+    CHECK(vedit_add_source(l, &s) == 0);
+    VeditCaps caps = caps_of(true, false, false, true);
+    VeditPlan *p = build(l, true, VEDIT_BALANCED, 0, &caps, NULL, NULL, err, true);
+    graph_of(p, got, sizeof got);
+    CHECK(!strcmp(got, "[0:v:0]scale=1024:576,setsar=1,setsar=1,format=yuv420p[v];[0:a:0]aresample=48000,aformat=channel_layouts=stereo[a];"
+                       "[0:a:2]aresample=48000,aformat=channel_layouts=stereo[t1a]"));
+    join_step(&p->steps[0], got, sizeof got);
+    CHECK(has_text(got, "-map [a] -map [t1a]") && has_text(got, "-map_metadata:s:a:1 0:s:a:2") && p->out_width == 1024 && p->out_height == 576);
+    vedit_plan_free(p);
+    free(p);
+    /* 1 MB for 8 seconds has room for both sounds. For 60 seconds it has not: one stays, and the file keeps its size. */
+    p = build(l, true, VEDIT_SIZE, 1, &caps, NULL, NULL, err, true);
+    join_step(&p->steps[0], got, sizeof got);
+    CHECK(has_text(got, "-map [t1a]"));
+    vedit_plan_free(p);
+    free(p);
+    vedit_list_free(l);
+    s.duration_us = 60000000;
+    l = vedit_list_new();
+    CHECK(vedit_add_source(l, &s) == 0);
+    p = build(l, true, VEDIT_SIZE, 1, &caps, NULL, NULL, err, true);
+    join_step(&p->steps[0], got, sizeof got);
+    CHECK(has_text(got, "-map [a]") && !has_text(got, "[t1a]"));
+    vedit_plan_free(p);
+    free(p);
+    vedit_list_free(l);
+}
+
+#ifdef _WIN32
+/* The export was on a drive that is away now: its journal stays for the next start. */
+TEST(t_recover_no_drive) {
+    wchar_t dir[] = L"?:\\v", jdir[MAX_PATH * 2], jpath[MAX_PATH * 2];
+    DWORD have = GetLogicalDrives();
+    for (int i = 25; i > 2 && dir[0] == L'?'; i--) if (!(have >> i & 1)) dir[0] = (wchar_t)(L'A' + i);
+    if (dir[0] == L'?') return;
+    fx_dir(L"nd");
+    fx_path(jdir, L"nd");
+    VeditList *l;
+    VeditPlan *p = jr_plan(&l, dir);
+    VeditJournal *j = vedit_journal_create(jdir, p, NULL);
+    CHECK(j != NULL && vedit_journal_set_state(j, VEDIT_JOURNAL_PUBLISHING));
+    journal_file(p, jdir, jpath);
+    vedit_journal_close(j, false);
+    Reports rp;
+    memset(&rp, 0, sizeof rp);
+    CHECK(vedit_recover(jdir, on_report, &rp) == 0 && rp.n[VEDIT_RECOVER_KEPT] == 1 && exists_w(jpath));
+    vedit_plan_free(p);
+    free(p);
+    vedit_list_free(l);
+}
+#endif
+
+/* A project with the longest name, loud music and a file with two dots in a folder. */
+TEST(t_project_edges) {
+    char err[300];
+    wchar_t path[MAX_PATH * 3], clip[MAX_PATH * 2], leaf[260] = L"";
+    fx_dir(L"pe");
+    fx_dir(L"pe\\sub");
+    fx_file(L"pe\\sub\\my..clip.mp4", "x");
+    fx_path(clip, L"pe\\sub\\my..clip.mp4");
+    for (int i = 0; i < 248; i++) wcscat(leaf, L"p");
+    wcscat(leaf, L".cqedit");
+    wchar_t dir[MAX_PATH * 2];
+    fx_path(dir, L"pe");
+    _snwprintf(path, MAX_PATH * 3, L"%ls\\%ls", dir, leaf);
+    VeditList *l = mk_list(clip, 0, 8, true);
+    VeditAsset a = { 0 };
+    a.kind = VEDIT_ASSET_SOUND;
+    a.duration_us = 9000000;
+    wcscpy(a.path, L"C:\\vid\\song.mp3");
+    VeditMusic m;
+    memset(&m, 0, sizeof m);
+    m.on = 1;
+    m.asset = vedit_add_asset(l, &a);
+    m.gain_db = 30;
+    CHECK(vedit_set_music(l, &m));
+    VeditProject x = { 0 }, y;
+    CHECK(vedit_project_save(l, &x, path, err, sizeof err));
+    VeditList *r = vedit_project_parse("conqueror-video-edit 1\nvideo path=C:\\gone\\my..clip.mp4 rel=sub/my..clip.mp4\n", path, NULL, &y, err, sizeof err);
+    CHECK(r != NULL);
+    if (r) CHECK_WSTR(r->sources[0].path, clip);
+    vedit_list_free(r);
+    char *text = vedit_project_text(l, &x, path);
+    r = vedit_project_parse(text, path, NULL, &y, err, sizeof err);
+    CHECK(r && r->music.gain_db == 30);
+    vedit_list_free(r);
+    free(text);
+    vedit_list_free(l);
+}
+
 int main(void) {
     fx_begin(L"vedit");
+    RUN(t_plan_long_name);
+    RUN(t_parse_long_title);
+    RUN(t_square_and_tracks);
+#ifdef _WIN32
+    RUN(t_recover_no_drive);
+#endif
+    RUN(t_project_edges);
     RUN(t_parse_time);
     RUN(t_parse_source);
     RUN(t_parse_encoders);

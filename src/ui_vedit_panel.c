@@ -26,8 +26,10 @@ static struct {
 } F = { .had = -1 };
 
 void ve_panel_done(void) {
+    bool back = F.bad && F.grouped && V.list && V.list->group_pushed;   /* "99": the 9 was a good value, but nobody wants it */
     if (F.grouped && V.list) vedit_group_end(V.list);
     F.grouped = false;
+    if (back) { vedit_undo(V.list); ve_after_change(); }
 }
 
 bool ve_panel_typing(void) { return V.filters && F.had >= 0; }
@@ -151,7 +153,7 @@ static void clip_panel(void) {
         hit = chips("Transition", BARE_ID("ve_tr"), kinds, 3, k->trans, ~0u, false, 0);
         if (hit >= 0) run_words(UC_EDIT_TRANS, words[hit], NULL);
         if (k->trans != VEDIT_TRANS_NONE &&
-            num(F_TRANS, "Seconds", third, (double)k->trans_us / 1e6, 0.1, 10, &v)) {
+            num(F_TRANS, "Seconds", third, (double)k->trans_us / 1e6, 0.1, 5, &v)) {
             vedit_set_transition(l, into, (VeditTrans)k->trans, (int64_t)(v * 1e6));
             ve_after_change();
         }
@@ -385,9 +387,7 @@ void ve_panel(void) {
                 ve_fmt_num(b, sizeof b, F.hi);
                 app_toast("Enter a value from %s to %s.", a, b);
             }
-            bool back = F.bad && F.grouped && V.list->group_pushed;   /* "99": the 9 was a good value, but nobody wants it */
             ve_panel_done();
-            if (back) { vedit_undo(V.list); ve_after_change(); }
         }
         F.bad = false;
         F.had = F.now;
