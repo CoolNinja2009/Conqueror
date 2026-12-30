@@ -46,6 +46,11 @@ typedef struct CleanView {
     CleanBy by;                /* the headings in a group */
     char filter[128];          /* a part of the name, folder, app, rule or reason (no case); empty: all */
     bool mark_review;          /* the first marks also take the review items (the screen). false: only the safe items (a rule) */
+    /* The filters. 0 or an empty text: all. An item with no known time never passes an age filter. */
+    uint64_t min_size;         /* only the items of this size or more */
+    int min_days;              /* only the items not used for this number of days or more, counted from `now` */
+    int64_t now;               /* seconds since 1970 (UTC), for min_days */
+    char only[32];             /* one category code */
 } CleanView;
 
 /* One candidate of a scan. The strings belong to the model. */
@@ -276,6 +281,15 @@ void clean_set_level(CleanModel *m, CleanLevel level);
 /* The first marks again for each item that the view shows. Returns the number of items whose mark changed. */
 int clean_mark_level(CleanModel *m);
 void clean_set_filter(CleanModel *m, const char *text);
+void clean_set_limits(CleanModel *m, uint64_t min_size, int min_days, int64_t now, const char *category);
+/* The category codes of the items of the level, each one time, in the order of clean_category_text. At most cap. */
+int clean_categories(const CleanModel *m, const char *codes[], int cap);
+
+/* A report of the items that the view shows (also the items of a closed heading), in the order of the list. CSV: UTF-8
+ * with a byte order mark, and a cell that a spreadsheet can read as a formula gets a ' before it. scope: the folder of the
+ * scan, NULL for the PC. A malloc buffer, NULL when out of memory. */
+typedef enum CleanReport { CLEAN_CSV = 0, CLEAN_JSON } CleanReport;
+char *clean_report(const CleanModel *m, CleanReport kind, const char *scope, int64_t now, size_t *len);
 void clean_set_sort(CleanModel *m, CleanSort sort);
 void clean_set_by(CleanModel *m, CleanBy by);
 /* The name of a heading row: the category text, the app, the drive, the project folder or the level text. */
@@ -395,6 +409,11 @@ bool clean_why_detail(const char *code);
  * they need no space in the Recycle Bin. A clean with administrator rights does not use it. Windows only. */
 enum { CLEAN_DELETE_NONE, CLEAN_DELETE_SAFE, CLEAN_DELETE_MADE };   /* MADE: also the items of "Review first" (--delete-made) */
 void clean_run_set_delete(CleanRun *r, int what);
+/* For the next runs: the user removed this app, so its folders are leftovers at once (`--removed <app>`). NULL: none. Not for a clean with
+ * administrator rights, which then keeps them. False: no memory, or a run works. */
+/* The name of an app that `ravager --removed` takes: 3 letters or digits or more, and never an option. */
+bool clean_removed_ok(const char *app);
+bool clean_run_set_removed(CleanRun *r, const char *app);
 /* How much of the dry run or the clean is done, 0 to 1. Call it with the lock held. */
 double clean_progress(const CleanModel *m);
 /* The apps that keep items from a clean: the names of blocked_by of the items that the view shows, each one time.

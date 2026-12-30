@@ -16,7 +16,8 @@
  *                    folder CLEAN_STUB_DIR, for tools/test_workflows.py; exit 0
  *   feedback ...     appends "feedback <decision>" to the marker file, prints a feedback line; exit 0. With
  *                    "slowqueue" it waits 400 ms first
- *   feedback list    prints nothing; exit 0 */
+ *   feedback list    prints nothing; exit 0
+ * With the option --removed, the marker file also gets "removed <command> <app>". */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +25,27 @@
 #include <windows.h>
 #else
 #include "posix/win.h"
+#endif
+
+#ifdef _MSC_VER
+/* Mode "lateexit": the lines go out while the process ends. Windows already gives the exit code then, as for the last flush of a C program
+ * whose runtime is a DLL. */
+static int late;
+static void NTAPI at_detach(void *h, DWORD why, void *x) {
+    static const char L[] = "{\"v\":1,\"type\":\"hello\",\"tool\":\"ravager\",\"version\":\"0\",\"rules\":\"x\"}\n"
+                            "{\"v\":1,\"type\":\"done\",\"candidates\":0,\"skipped\":0}\n";
+    DWORD put;
+    (void)h; (void)x;
+    if (why != DLL_PROCESS_DETACH || !late) return;
+    Sleep(150);
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), L, sizeof L - 1, &put, NULL);
+}
+#pragma comment(linker, "/INCLUDE:_tls_used")
+#pragma comment(linker, "/INCLUDE:stub_tls")
+#pragma const_seg(".CRT$XLB")
+extern const PIMAGE_TLS_CALLBACK stub_tls;
+const PIMAGE_TLS_CALLBACK stub_tls = at_detach;
+#pragma const_seg()
 #endif
 
 static void out(const char *line) {
@@ -60,6 +82,12 @@ int main(int argc, char **argv) {
     const char *mode = getenv("CLEAN_STUB");
     if (!mode) mode = "";
     if (argc < 2) return 1;
+    for (int i = 1; i + 1 < argc; i++)
+        if (!strcmp(argv[i], "--removed")) {
+            char l[300];
+            snprintf(l, sizeof l, "removed %s %.200s", argv[1], argv[i + 1]);
+            mark(l);
+        }
     if (!strcmp(mode, "files") && (!strcmp(argv[1], "scan") || !strcmp(argv[1], "clean"))) {
         const char *dir = getenv("CLEAN_STUB_DIR");
         char l[2048];
@@ -80,6 +108,9 @@ int main(int argc, char **argv) {
         fclose(f);
         return 0;
     }
+#ifdef _MSC_VER
+    if (!strcmp(mode, "lateexit")) { late = 1; return 0; }
+#endif
     if (!strcmp(argv[1], "scan")) {
         if (!strcmp(mode, "baddata")) {
             out("{\"v\":1,\"type\":\"error\",\"why\":\"bad_data_dir\",\"error\":\"RAVAGER_DATA_DIR is not absolute\"}");

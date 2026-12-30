@@ -57,6 +57,7 @@ set(slashes
     disks_doc.c=1
     disks_hist.c=2
     elevate.c=3
+    clean.c=1
     fs.c=1
     games.c=4
     games_scan.c=2

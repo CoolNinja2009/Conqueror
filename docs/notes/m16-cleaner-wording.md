@@ -91,10 +91,55 @@ shows the size of its items. The keys 1 to 5 choose a level. Conqueror keeps the
 | Search field, clear button tip | Clear the search |
 | Sort button | Sort: {Size, Name, Oldest first, App} |
 | Group by button | Group by: {Category, App, Drive, Project, Level} |
+| Filter button, no filter | Filter |
+| Filter button, with filters | {size}, {age}, {category} |
 | Marks button | Select |
 | Group by Drive, a network path | Network |
 | Group by Project, an item with no project | No project |
 | Group by App, an item with no app | Other |
+
+## The filter (2026-12-30)
+
+| Where | Text |
+| --- | --- |
+| Smallest size | Any size, 10 MB or more, 100 MB or more, 1 GB or more |
+| Age | Any age, Not used for 30 days, Not used for 90 days, Not used for 180 days, Not used for a year |
+| Category | All categories, and the categories of the list |
+| Last row | Clear the filter |
+| Empty list | No items match the filter. Or: No items match the search and the filter. Button: Clear the filter |
+
+A filter hides items, and a clean never moves a hidden item. An item with no known age never matches an age. Conqueror does not save the filter.
+
+## The report (2026-12-30)
+
+| Where | Text |
+| --- | --- |
+| Rows of the menus | Save the list as CSV…, Save the list as JSON… |
+| Command `:clean report [csv or json] [folder]` | Save the Clean list |
+| Its help | Saves the items that Clean shows as a file (csv or json) in a folder. Without a folder, asks for it. |
+| File name | Clean report.csv, then Clean report (2).csv. It never replaces a file. |
+
+## The pages Windows, Apps and Startup (2026-12-30, Windows only)
+
+| Where | Text |
+| --- | --- |
+| Page bar | Files, Windows, Apps, Startup |
+| Windows, top | Only the tools of Windows delete these items, with administrator rights. They don't go to the Recycle Bin, so this can't be undone. |
+| Its button | Check, Checking, Check again |
+| State of an item | Not checked, Nothing to delete, {size}, Up to {size} (components), Windows is deleting it: {n}%, Deleted. Free space grew by {size}. Restart the PC to finish. |
+| Items | Previous version of Windows, Delivery Optimization files, Old versions of Windows components, Windows Update downloads |
+| Delete sheet | Delete "{item}"? {warning} Windows runs: {tool}. Buttons: Cancel (primary), Delete permanently |
+| Windows Update downloads | Windows has no tool that deletes only these. The storage settings of Windows can clean old updates and temporary files. Button: Open Storage Sense |
+| Heading | Virtual disks of WSL and Docker. Buttons: Show in folder, Instructions |
+| Apps, top | {count} apps, {size}. Search the apps (Ctrl+F). Sort: Size, Name, Longest unused |
+| Apps, last use | Used today, Used {n} days ago, Used {n} months ago, Last use not known |
+| Uninstall sheet | Uninstall {app}? This opens the uninstaller of the app, and it decides what it removes. Buttons: Cancel, Open the uninstaller |
+| Sheet after it | {app} is uninstalled. Clean can look for folders that it left. Buttons: Not now, Find what it left |
+| Bar of that scan | Folders that {app} left. Check each one before you clean. Button: Show everything |
+| Startup, place | Registry, only for you. Registry, for all users. Startup folder, only for you. Startup folder, for all users |
+| Startup, button | Open Startup settings |
+
+The text of each warning is in `src/winclean.c`. The words "can't be undone" must stay in it (`tests/test_winclean.c`).
 
 The search finds a part of the name, the folder, the app, the rule, the reason or the category, with no case.
 
@@ -243,6 +288,8 @@ Ravager gives the category as a code. Show these names. Show an unknown code as 
 | leftover | Old installers and crash dumps |
 | orphan | Left by removed apps |
 | stale | Not used for a long time |
+| empty | Empty folders |
+| shortcut | Broken shortcuts |
 | unknown | Other items |
 
 These are the category codes of the rule pack `2026.12.6` (`ravager rules --json`).
@@ -329,6 +376,9 @@ one. For a code that is not in the table, show: It couldn't be cleaned ({code}).
 | `inside_other` | It is in another item of this list. |
 | `id_mismatch`, `not_candidate`, `rule_changed`, `group_changed`, `kind_changed`, `review_needs_flag`, `no_rule`, `empty`, `too_small`, `no_proof`, `rule_inside`, `no_evidence`, `system_folder` | It changed after the scan. Scan again. |
 | `too_new` | It was used recently. |
+| `not_empty` | It isn't empty. |
+| `target_exists` | Its target is back. |
+| `drive_missing` | The drive of its target isn't connected. |
 | `app_installed` | Its app is installed. |
 | `online_only` | It has online-only files. |
 | `reparse` | It is a link, or a folder above it is a link. |

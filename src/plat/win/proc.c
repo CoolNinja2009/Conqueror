@@ -71,7 +71,8 @@ void plat_proc_resume(PlatProc *p) { if (p && p->thread) ResumeThread(p->thread)
 
 bool plat_proc_exit_code(PlatProc *p, uint32_t *code) {
     DWORD c = 0;
-    if (!p || !GetExitCodeProcess(p->h, &c) || c == STILL_ACTIVE) return false;
+    /* the wait, not the code: Windows sets the code at the start of the end of a process, and the last flush of its output can come after that */
+    if (!p || WaitForSingleObject(p->h, 0) != WAIT_OBJECT_0 || !GetExitCodeProcess(p->h, &c)) return false;
     if (code) *code = c;
     return true;
 }

@@ -912,6 +912,76 @@ TEST(project_marks) {
     clean_free(&m);
 }
 
+static void limit_scan(CleanModel *m) {
+    char l[1024];
+    feed_line(m, HELLO);
+    cand2(l, sizeof l, "a", "C:\\\\w\\\\a", 500, "safe", "appcache", "=1+1", "surface", "2026-01-01T00:00:00Z"); feed_line(m, l);
+    cand2(l, sizeof l, "b", "C:\\\\w\\\\b", 50, "safe", "build", "B", "surface", "2026-06-20T00:00:00Z"); feed_line(m, l);
+    cand2(l, sizeof l, "c", "C:\\\\w\\\\c \\\"q\\\"", 5, "review", "empty", "", "all", NULL); feed_line(m, l);
+}
+
+TEST(size_age_and_category) {
+    CleanModel m;
+    clean_init(&m);
+    m.view.mark_review = true;
+    limit_scan(&m);
+    int64_t now = clean_time_parse("2026-07-01T00:00:00Z");
+    CHECK(m.n_marked == 3);
+    clean_set_limits(&m, 50, 0, now, NULL);
+    CHECK(m.n_marked == 2 && !m.items[0]->hidden && !m.items[1]->hidden && m.items[2]->hidden);
+    size_t len = 0;
+    char *list = clean_write_list_mem(&m, &len);   /* a hidden item never moves, and its mark stays */
+    CHECK(list && !strstr(list, "\"id\":\"c\"") && m.items[2]->marked);
+    free(list);
+    clean_set_limits(&m, 0, 30, now, NULL);        /* an unknown time is not old */
+    CHECK(!m.items[0]->hidden && m.items[1]->hidden && m.items[2]->hidden && m.n_marked == 1);
+    clean_set_limits(&m, 0, 11, now, NULL);
+    CHECK(!m.items[0]->hidden && !m.items[1]->hidden);   /* exactly 11 days */
+    clean_set_limits(&m, 0, 0, now, "build");
+    CHECK(m.items[0]->hidden && !m.items[1]->hidden && m.n_marked == 1 && m.view.only[0]);
+    CHECK(clean_mark_visible(&m, false) == 1 && m.items[0]->marked);
+    clean_reset(&m);                               /* the filter stays for the next scan */
+    limit_scan(&m);
+    CHECK(m.items[0]->hidden && !m.items[1]->hidden);
+    clean_set_limits(&m, 0, 0, now, "");
+    const char *codes[8];
+    CHECK(clean_categories(&m, codes, 8) == 3 && !strcmp(codes[0], "appcache") && !strcmp(codes[2], "empty"));
+    clean_set_level(&m, CLEAN_LEVEL_SURFACE);
+    CHECK(clean_categories(&m, codes, 8) == 2 && clean_categories(&m, codes, 1) == 1);
+    CHECK(!strcmp(clean_category_text("empty"), "Empty folders") && !strcmp(clean_category_text("shortcut"), "Broken shortcuts"));
+    clean_free(&m);
+}
+
+TEST(reports) {
+    CleanModel m;
+    clean_init(&m);
+    m.view.mark_review = true;
+    limit_scan(&m);
+    int64_t now = clean_time_parse("2026-07-01T10:20:30Z");
+    size_t len = 0;
+    char *csv = clean_report(&m, CLEAN_CSV, NULL, now, &len);
+    CHECK(csv && len == strlen(csv) && !strncmp(csv, "\xEF\xBB\xBFPath,", 8));
+    CHECK(csv && strstr(csv, "\"C:\\w\\a\",\"folder\",\"500\",\"1\",\"safe\",\"App caches\",\"Surface\",\"'=1+1\",\"r\",\"2026-01-01T00:00:00Z\",\"\",\"yes\",\"t\"\r\n"));
+    CHECK(csv && strstr(csv, "\"C:\\w\\c \"\"q\"\"\""));   /* also the items of a closed heading (Review first) */
+    free(csv);
+    char *js = clean_report(&m, CLEAN_JSON, "C:\\w", now, &len);
+    JsonNode *root = js ? json_parse(js, len) : NULL;
+    CHECK(root && !strcmp(json_get_str(root, "created"), "2026-07-01T10:20:30Z") && !strcmp(json_get_str(root, "scope"), "C:\\w"));
+    const JsonNode *items = root ? json_get(root, "items") : NULL;
+    CHECK(items && items->type == JSON_ARRAY && items->count == 3 && json_get_num(root, "bytes", 0) == 555);
+    json_free(root);
+    free(js);
+    clean_set_limits(&m, 1000, 0, now, NULL);      /* no item */
+    js = clean_report(&m, CLEAN_JSON, NULL, now, &len);
+    root = js ? json_parse(js, len) : NULL;
+    CHECK(root && json_get(root, "items") && json_get(root, "items")->count == 0 && json_get(root, "scope")->type == JSON_NULL);
+    json_free(root);
+    free(js);
+    CHECK((csv = clean_report(&m, CLEAN_CSV, NULL, now, &len)) != NULL && strchr(csv, '\n') == csv + len - 1);
+    free(csv);
+    clean_free(&m);
+}
+
 static void deleted_and_progress(void) {
     CleanModel m;
     clean_init(&m);
@@ -961,5 +1031,7 @@ int main(void) {
     RUN(filter_sort_and_headings);
     RUN(history_text);
     RUN(project_marks);
+    RUN(size_age_and_category);
+    RUN(reports);
     return TEST_EXIT();
 }

@@ -1,0 +1,38 @@
+# The pages Windows, Apps and Startup of Clean, with made-up lists. No button changes the PC.
+key shortcut+l
+key shortcut+a
+type ":clean apps"
+key enter
+expect list-item "Racing Game"
+expect text "6 apps, 57.7 GB"
+shot "clean_apps.png"
+click #ca_un[0]
+expect text "Uninstall Racing Game?"
+shot "clean_uninstall.png"
+click button "Open the uninstaller"
+expect text "A test starts no uninstaller."
+expect #toast gone
+type "contoso" in #ca_find
+expect list-item "Racing Game" gone
+expect list-item "Mail Assistant"
+click radio "Startup"
+expect checkbox "Audio driver"
+expect checkbox "Chat" checked
+click checkbox "Chat"
+expect checkbox "Chat" unchecked
+click checkbox "Audio driver"
+expect checkbox "Audio driver" checked
+shot "clean_startup.png"
+click radio "Windows"
+expect text "Not checked" count 3
+click #cw_check
+expect text "Up to 2.9 GB"
+shot "clean_windows.png"
+click #cw_delete[0]
+expect button "Delete permanently"
+shot "clean_delete.png"
+key escape
+expect button "Delete permanently" gone
+click #cw_delete[2]
+click button "Delete permanently"
+expect text "A test deletes nothing."

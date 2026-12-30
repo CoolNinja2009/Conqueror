@@ -166,3 +166,24 @@ those files. Do not commit.
 - The Tree map has the switch "Space to clean". It starts a scan that only reads. `cleanmap.c` adds the sizes below each tile.
   A tile shows "Safe to clean" or "Review first". "Open Clean here" opens the Clean screen for that folder.
 - This work needs Ravager 84ca62a or later. It is on `main` of Ravager since 2026-12-22.
+
+## 8. The filters, the report and the other pages (2026-12-30)
+
+- **Filters.** Smallest size, age and category are parts of `CleanView`, next to the level and the search. A hidden item is never in the list of a clean.
+- **Report.** `clean_report` writes the items that the view shows as CSV or JSON. A cell that a spreadsheet would run as a formula gets a `'` first.
+- **The page Windows** (`winclean.h`). The previous version of Windows, the cache of Delivery Optimization and the component store. `ConquerorAdmin.exe
+  windows <pipe>` starts only `cleanmgr /autoclean`, `Delete-DeliveryOptimizationCache -Force` and `Dism /StartComponentCleanup`, with their full paths. It
+  cleans only an item that the check of the same session found. It never uses `/ResetBase`, never deletes a file itself and never stops a tool. The tools get
+  a fixed environment, because a user can change the one of the helper.
+  `SoftwareDistribution` has no documented tool for a clean, so the page shows its size and opens Storage Sense.
+- **WSL and Docker.** The page shows the size of each disk file and opens the instructions of the maker. A compact of a disk needs all distributions to stop
+  and can damage the file when the power fails, so it is not a part of this page.
+- **The page Apps** (`pcapps.h`). The entries of the Uninstall keys. The size comes from the entry, else from a measurement of its folder. The last use comes from
+  `UserAssist`, which Microsoft does not document, so it can be absent. Conqueror starts the own uninstaller of the app with its windows, never a silent one.
+  When the entry is gone, a scan with `--removed <app>` finds the folders with the name of the app, with no age limit. A folder with only one word of the name needs 30 days without use, because
+  other apps can use it. They are in "Review first" and have no mark. The app counts as gone after three looks without its entry, when the uninstaller has ended and no entry has its name.
+- **The page Startup.** The switch writes the value of Task Manager (`StartupApproved`) for the entries of this user. The entry itself does not change. For the entries
+  of all users, the page opens Settings.
+- **Tests.** `test_winclean` has a false Windows and is its own helper. `test_pcapps` maps the registry to a private hive. A hidden test and
+  `CONQUEROR_PC_SAMPLE=1` (developer tools) show made-up lists, and no button changes the PC. The tools of Windows did not run on a real PC: test them in a
+  virtual PC with a snapshot.

@@ -51,6 +51,7 @@
 #include "ops.h"
 #include "library.h"
 #include "ui_library.h"
+#include "ui_clean_pc.h"
 #endif
 
 #include <stdio.h>
@@ -60,6 +61,7 @@
 static const char *const order_choices[] = { "ascending", "descending", NULL };
 static const char *const guide_choices[] = { "ssd", "failing", "full", "practice", "sale", NULL };
 static const char *const player_choices[] = { "mpv", "vlc", NULL };
+static const char *const report_choices[] = { "csv", "json", NULL };
 static const char *const level_choices[] = { "surface", "mid", "deep", "extreme", "all", NULL };
 static const char *const encoding_choices[] = { "utf-8", "utf-8-bom", "utf-16le", "utf-16be", "ansi", NULL };
 static const char *const eol_choices[] = { "crlf", "lf", "cr", NULL };
@@ -547,6 +549,17 @@ static const CmdDef table[] = {
       "Moves the safe items of a level (surface, mid, deep, extreme or all) that no app is using to the " W_BIN ", "
       "without a list. For rules. Undo puts them back.", "", 0xEA99 /* Broom */, CMD_IN_RULES | CMD_RULE_DRY_RUN | CMD_NO_PALETTE,
       { { "level", CMD_ARG_CHOICE, false, false, level_choices }, FOLDER_OPT("folder") }, 2 },
+    { UC_CLEAN_REPORT, "clean", "report", "Save the Clean list",
+      "Saves the items that Clean shows as a file (csv or json) in a folder. Without a folder, asks for it.", "", IC_SHARE, 0,
+      { { "format", CMD_ARG_CHOICE, true, false, report_choices }, FOLDER_OPT("folder") }, 2 },
+#ifdef _WIN32
+    { UC_CLEAN_WINDOWS, "clean", "windows", "Clean: Windows",
+      "Shows the previous version of Windows, update files and virtual disks, and the space they use.", "", 0xEA99 /* Broom */, 0, { { 0 } }, 0 },
+    { UC_CLEAN_APPS, "clean", "apps", "Clean: Installed apps",
+      "Shows your installed apps with their size and last use. You can open their uninstallers.", "", 0xEA99 /* Broom */, 0, { { 0 } }, 0 },
+    { UC_CLEAN_STARTUP, "clean", "startup", "Clean: Startup apps",
+      "Shows the apps that start when you sign in, with a switch for each one.", "", 0xEA99 /* Broom */, 0, { { 0 } }, 0 },
+#endif
     { UC_CLEAN_SURFACE, "clean", "surface", "Clean: Surface (caches)",
       "Opens Clean at the Surface level, with caches that apps rebuild on their own.", "", 0xEA99 /* Broom */, 0,
       { FOLDER_OPT("folder") }, 1 },
@@ -1654,6 +1667,15 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         ok = ui_clean_open(t, (paths && n == 1) || argc > 0 ? cf : NULL);
         break;
     }
+    case UC_CLEAN_WINDOWS: ok = ui_clean_page(t, CP_WINDOWS); break;
+    case UC_CLEAN_APPS: ok = ui_clean_page(t, CP_APPS); break;
+    case UC_CLEAN_STARTUP: ok = ui_clean_page(t, CP_STARTUP); break;
+    case UC_CLEAN_REPORT: {   /* `:clean report [csv|json] [folder]` */
+        wchar_t cf[ADDR_MAX];
+        if (argc > 1 && !full_path(t, argv[1], cf, ADDR_MAX)) { app_toast("Enter the full path of a folder."); ok = false; break; }
+        ok = ui_clean_report(argc > 0 && !_stricmp(argv[0], "json"), argc > 1 ? cf : NULL);
+        break;
+    }
     case UC_GAMES: ok = ui_games_open(t); break;
     case UC_SEEDS: ok = ui_seeds_open(t); break;
     case UC_SEEDS_BACK_ALL: ok = ui_seeds_back_all(); break;
@@ -2587,6 +2609,7 @@ bool ui_cmd_has_view(int id) {
     switch (id) {
     case UC_GO_HOME: case UC_GO_PC: case UC_DOWNLOAD_UI: case UC_LIBRARY: case UC_RECYCLE: case UC_GAMES: case UC_SEEDS: case UC_CLEAN:
     case UC_CLEAN_SURFACE: case UC_CLEAN_MID: case UC_CLEAN_DEEP: case UC_CLEAN_EXTREME: case UC_CLEAN_ALL:
+    case UC_CLEAN_WINDOWS: case UC_CLEAN_APPS: case UC_CLEAN_STARTUP:
     case UC_DUPLICATES: case UC_DISKMAP: case UC_DISKS:
         return true;
     default:

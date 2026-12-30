@@ -106,6 +106,31 @@ static bool stub_scan_dry(CleanRun *r) {
     return two && poll_buf.dry_ready;
 }
 
+/* The name of an app that the user removed goes to the scan, the dry run and the clean, so all three find the same items. */
+TEST(stub_removed) {
+    CleanRun *r = stub_run();
+    CHECK(r != NULL);
+    if (!r) return;
+    CHECK(!clean_run_set_removed(r, "--delete-safe"));   /* a name is never an option */
+    CHECK(!clean_run_set_removed(r, "7z") && !clean_run_set_removed(r, "-- C#"));   /* Ravager refuses them */
+    CHECK(clean_removed_ok("\xC3\x9C\xC3\x96\xC3\x84") && clean_removed_ok("7-Zip") && !clean_removed_ok(""));
+    CHECK(clean_run_set_removed(r, "My App 2"));
+    if (stub_scan_dry(r)) {
+        CHECK(clean_run_clean(r));
+        CHECK(wait_results(r, 1, 10000));
+        CHECK(!clean_run_set_removed(r, NULL));          /* not during a run */
+        clean_run_stop(r);
+        CHECK(wait_idle(r, 10000));
+        clean_run_clean_handled(r);
+    }
+    CHECK(marker_count("removed scan My App 2") == 1 && marker_count("removed clean My App 2") == 2);
+    CHECK(clean_run_set_removed(r, NULL));
+    CHECK(clean_run_scan(r, NULL));
+    CHECK(wait_idle(r, 10000));
+    CHECK(marker_count("removed scan My App 2") == 1);
+    clean_run_free(r);
+}
+
 TEST(stub_stop_clean) {
     CleanRun *r = stub_run();
     CHECK(r != NULL);
@@ -513,6 +538,19 @@ TEST(stub_admin_clean) {
 }
 #endif
 
+#ifdef _MSC_VER
+/* Windows gives the exit code before the process is at its end: the lines after that must arrive too. */
+TEST(stub_late_exit) {
+    CleanRun *r = stub_run();
+    stub_mode(L"lateexit");
+    CHECK(r && clean_run_scan(r, NULL) && wait_idle(r, 10000));
+    clean_run_poll(r, &poll_buf);
+    CHECK(poll_buf.result == CLEAN_RES_OK);
+    clean_run_free(r);
+    stub_mode(NULL);
+}
+#endif
+
 /* A program that writes all its lines at its end and is gone at once: no line may be lost. */
 static void stub_at_once(void) {
     wchar_t dir[MAX_PATH * 2], file[MAX_PATH * 2 + 8];
@@ -561,9 +599,13 @@ int main(void) {
     fx_path(marker, L"stub-mark.txt");
     SetEnvironmentVariableW(L"CLEAN_STUB_MARK", marker);
     CHECK(GetFileAttributesW(stub) != INVALID_FILE_ATTRIBUTES);
+    RUN(stub_removed);
     RUN(stub_stop_clean);
     RUN(stub_failures);
     RUN(stub_at_once);
+#ifdef _MSC_VER
+    RUN(stub_late_exit);
+#endif
     RUN(stub_queue_stop);
     RUN(stub_quit);
 #ifdef _WIN32
