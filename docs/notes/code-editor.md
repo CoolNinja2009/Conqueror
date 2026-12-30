@@ -348,17 +348,82 @@ These strings follow the rules of `docs/notes/m10-wording.md`.
 | Hex view, read error in a row | `Couldn't read these bytes.` |
 | Status line, hex view | `Hex view`, `{size}`, `Read-only` |
 
+## Recovery of unsaved text
+
+`src/ui_coder_recover.c` and `src/ed/edrecover.c` write a copy of each changed document into the folder `recover` of the
+state folder, about one second after the last edit. A copy never goes next to the file. After a crash or a restart the text
+comes back as a changed document. Only a save by the user writes it to the file. The copy goes away after a save, or when
+the user closes the document without a save.
+
+## Completion and language servers
+
+- `src/ed/edwords.c` finds the words of the open documents. The list also has the symbols of tree-sitter.
+- `src/ed/edlsp.c` has one thread for each server. It starts the program, reads and writes its pipes, and stops it. The UI thread
+  only takes finished answers, so a server that stops or hangs never blocks a frame.
+- The app looks for a server in `PATH` and in the usual folders for tools. It never uses a program from the project, and it
+  installs nothing. A server starts only after the user trusts the folder (`:coder trust`).
+- A question goes to a server only when the server has the text of now. Above 2 MB the server gets no text.
+- A path from a server must be on a drive, and a rename must stay in the trusted folder without "..". Windows sends the name of
+  the user to each other computer that a path names.
+- A rename stops when the server had an older text of an open document, or when a place in a file on the disk doesn't have the
+  old name. The server gets a message about each file that Conqueror wrote.
+- A rename shows a review first. Files that are open change in the editor. Other files go through the safe save.
+
+## Folds, bookmarks, two documents
+
+- `edsyntax_folds_*` finds the folds and the heads of blocks in small steps. A language without a grammar uses the indent.
+- `src/ui_coder_fold.c` has the folds, the lines that stay at the top, and the bookmarks (setting `coder.bookmarks`).
+- Bare draws the folds, the notes on lines and the pins (`BareFold`, `BareLineNote`, `BareEditor.pins`).
+- The second document of `:coder split` shows text only. The preview of a Markdown document takes the same place.
+
+## Actions at a save
+
+`src/ed/edconfig.c` reads `.editorconfig` files. The editor uses `indent_style`, `indent_size`, `tab_width`,
+`trim_trailing_whitespace` and `insert_final_newline`. It ignores `charset` and `end_of_line`, because the safe save keeps
+those of the file. The three switches (`:coder format-on-save`, `trim-on-save`, `newline-on-save`) are off at first. A value in
+`.editorconfig` wins over the last two. These actions are edits before the save, so Undo takes them back. The save itself did
+not change.
+
+## Git blame, Markdown preview, Run file
+
+- `src/ui_coder_blame.c` asks Git for one line, when the caret stays in it for 0.35 seconds (`:coder blame`, on at first).
+  `edmarks_base_line` gives the line in the last commit. A problem from a server on the same line hides the text.
+- `src/ed/edmd.c` reads the usual forms of Markdown, not all of CommonMark. `src/ui_coder_md.c` draws only the blocks near the
+  view. It loads no pictures. A link opens only after a click: a web or mail address, or a file with a relative path.
+- `git blame` runs with `--no-textconv` and `--no-lazy-fetch`, so a repository can't start a program and nothing is downloaded.
+- Run file (F5) saves the document, finds the program for the extension in `PATH`, and types one line into the terminal. A
+  document from an archive does not run. Rules, scripts and plugins cannot call `:coder` commands. If a program waits for input
+  in the terminal, it gets the line, because the terminal cannot know this.
+- A line for the terminal must not start with `Escape` and `P`. A terminal reads this as the start of a control string.
+
+## New keys and commands
+
+| Command | Key |
+| --- | --- |
+| `:coder new`, `save-as`, `save-all` | Ctrl+N, Ctrl+Shift+S |
+| `:coder complete`, `info` | Ctrl+Space, Ctrl+Shift+Space |
+| `:coder next-problem`, `previous-problem`, `problems` | F8, Shift+F8 |
+| `:coder definition`, `references`, `back` | F12, Shift+F12, Alt+Left |
+| `:coder rename`, `format` | F2, Alt+Shift+F |
+| `:coder fold`, `unfold`, `fold-all`, `unfold-all` | Ctrl+Shift+[, Ctrl+Shift+] |
+| `:coder bookmark`, `next-bookmark`, `previous-bookmark`, `bookmarks` | Ctrl+F2, Alt+F2, Alt+Shift+F2 |
+| `:coder split`, `preview`, `run` | Ctrl+\, Ctrl+Shift+V, F5 |
+| `:coder trust`, `sticky`, `blame`, `format-on-save`, `trim-on-save`, `newline-on-save` | |
+
+`tools/test_editor.py <build folder> [case]...` tests these parts in the hidden app. The names of the cases are the names of its
+functions.
+
 ## Not in this task
 
 These are from section 5 of the plan.
 
 - Editing in the large-file view, UTF-32, and a deleted bar or a moved bar for the large-file view.
 - A save off the UI thread. The save of a document runs on the UI thread, so a very slow disk blocks the window.
-- Remote and peer files (their backends do not exist). Save as, and a new file from the editor.
+- Remote and peer files (their backends do not exist).
 - The Editor tab in a window of its own, and the open documents in the saved session.
 - A match across line breaks. Highlighting inside Markdown code fences. A PowerShell grammar.
-- Multiple cursors from commands, folding, LSP (the specification says "later").
-- A full UI Automation text pattern for the editor. An undo for a folder replace. Recovery files.
+- Multiple cursors from commands.
+- A full UI Automation text pattern for the editor. An undo for a folder replace.
 - A preview pane that the user can resize.
 
 ## Parts that need the owner

@@ -512,6 +512,73 @@ TEST(symbols_in_parts) {
     doc_free(&d);
 }
 
+/* ---- folds ---- */
+
+/* The folds of a text as "line+count" with "@head" for a scope, with a space after each. */
+static const char *folds_text(const char *lang, const char *text) {
+    static char out[600];
+    Doc d = doc_new(text);
+    EdText t = text_of(&d);
+    int k = 0, n;
+    out[0] = 0;
+    if (!lang) {
+        EdFold v[64];
+        n = edsyntax_indent_folds(&t, 4, v, 64);
+        for (int i = 0; i < n; i++) k += snprintf(out + k, sizeof out - (size_t)k, "%d+%d ", v[i].line, v[i].count);
+    } else {
+        EdSyntax *s = edsyntax_new(edlang_by_name(lang));
+        while (edsyntax_work(s, &t, 50)) {}
+        EdFoldScan *sc = edsyntax_folds_new(s);
+        while (edsyntax_folds_step(sc, s, &t, 0.0001) > 0) {}
+        const EdFold *v = edsyntax_folds(sc, &n);
+        for (int i = 0; i < n && k < 500; i++) {
+            k += snprintf(out + k, sizeof out - (size_t)k, "%d+%d", v[i].line, v[i].count);
+            if (v[i].head >= 0) k += snprintf(out + k, sizeof out - (size_t)k, "@%d", v[i].head);
+            k += snprintf(out + k, sizeof out - (size_t)k, " ");
+        }
+        edsyntax_folds_free(sc);
+        edsyntax_free(s);
+    }
+    doc_free(&d);
+    return out;
+}
+#define CHECK_FOLDS(lang, text, want) do { const char *got_ = folds_text(lang, text); \
+    CHECK(!strcmp(got_, want)); if (strcmp(got_, want)) printf("  %s: %s, not %s\n", lang ? lang : "indent", got_, want); } while (0)
+
+TEST(folds) {
+    /* the closing line stays, and "else" is not hidden with "if" */
+    CHECK_FOLDS("C", "/* a\n b */\nint f(void) {\n  if (a) {\n    b();\n  } else {\n    c();\n  }\n}\n", "0+1 2+5@2 3+1 5+1 ");
+    CHECK_FOLDS("C", "int f(void)\n{\n  a();\n}\nstruct s {\n  int a;\n};\n#ifdef A\nint b;\n#endif\n", "1+1@0 4+1@4 7+1 ");
+    CHECK_FOLDS("C", "int a = f(1,\n  2);\nint b;\n", "0+1 ");
+    CHECK_FOLDS("C++", "class A {\n  void f() {\n    b();\n  }\n};\n", "0+3@0 1+1@1 ");
+    CHECK_FOLDS("Python", "class A:\n    def f(self,\n          b):\n        if b:\n            c()\n        else:\n            d()\n\n\nx = [\n    1,\n]\n",
+                "0+6@0 1+1 2+4@1 3+1 5+1 9+1 ");
+    CHECK_FOLDS("JavaScript", "const f = () => {\n  g({\n    a: 1,\n  });\n};\n", "0+3@0 1+1 ");
+    CHECK_FOLDS("Rust", "/// a\n/// b\nimpl A {\n  fn f() {\n    b();\n  }\n}\n", "2+3@2 3+1@3 ");
+    CHECK_FOLDS("Lua", "function f()\n  if a then\n    b()\n  end\nend\n", "0+3@0 1+1 ");
+    CHECK_FOLDS("Bash", "f() {\n  if a; then\n    b\n  fi\n}\n", "0+3@0 1+1 ");
+    CHECK_FOLDS("JSON", "{\n  \"a\": [\n    1\n  ]\n}\n", "0+3 1+1 ");
+    CHECK_FOLDS("YAML", "a:\n  b: 1\n  c:\n    - d\ne: 2\n", "0+3 2+1 ");
+    CHECK_FOLDS("Markdown", "# A\ntext\n\n## B\nmore\n\n# C\n", "0+4@0 3+1@3 ");
+    CHECK_FOLDS(NULL, "a\n  b\n\n    c\n  d\n\ne\n\tf\n", "0+4 1+2 6+1 ");
+    CHECK_FOLDS(NULL, "", "");
+    CHECK_FOLDS("C", "", "");
+}
+
+TEST(folds_stop_after_a_change) {
+    Doc d = doc_new("int f(void) {\n  a();\n}\n");
+    EdText t = text_of(&d);
+    EdSyntax *s = edsyntax_new(edlang_by_name("C"));
+    while (edsyntax_work(s, &t, 50)) {}
+    EdFoldScan *sc = edsyntax_folds_new(s);
+    edsyntax_reset(s);
+    CHECK(edsyntax_folds_step(sc, s, &t, 0) == -1);
+    edsyntax_folds_free(sc);
+    CHECK(edsyntax_folds_new(s) == NULL);
+    edsyntax_free(s);
+    doc_free(&d);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);   /* the output before a crash is not lost */
     RUN(language_for_name);
@@ -522,6 +589,8 @@ int main(void) {
     RUN(no_spans_above_the_limit);
     RUN(symbols);
     RUN(symbols_in_parts);
+    RUN(folds);
+    RUN(folds_stop_after_a_change);
     edsyntax_release_all();
     return TEST_EXIT();
 }

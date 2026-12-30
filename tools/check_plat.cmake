@@ -58,6 +58,10 @@ set(slashes
     disks_hist.c=2
     elevate.c=3
     clean.c=1
+    ed/edconfig.c=5
+    ed/edlsp.c=2
+    ed/edlsp_read.c=2
+    ed/edmd.c=6
     fs.c=1
     games.c=4
     games_scan.c=2
@@ -81,7 +85,7 @@ set(slashes
     ui_copies.c=1
     ui_disks_tools.c=1
     ui_rules.c=3
-    ui_term.c=1
+    ui_term.c=2
     util.c=7
     vedit/graph.c=2
     vedit/journal.c=2

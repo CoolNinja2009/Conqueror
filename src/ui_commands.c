@@ -371,6 +371,66 @@ static const CmdDef table[] = {
     { UC_CODER, "coder", NULL, "Open the editor", "Opens the editor, or opens the file that you name in it.", "", IC_DOC, 0,
       { { "file", CMD_ARG_PATH, true, false, NULL } }, 1 },
     { UC_CODER_SAVE, "coder", "save", "Save", "Saves the document.", "Ctrl+S", IC_DOC, 0, { { 0 } }, 0 },
+    { UC_CODER_NEW, "coder", "new", "New document", "Opens an empty document in the editor.", "Ctrl+N", IC_ADD, 0, { { 0 } }, 0 },
+    { UC_CODER_SAVE_AS, "coder", "save-as", "Save as", "Saves the document to a different file.", "Ctrl+Shift+S", IC_DOC, 0,
+      { { "file", CMD_ARG_TEXT, true, false, NULL } }, 1 },
+    { UC_CODER_SAVE_ALL, "coder", "save-all", "Save all", "Saves all documents that have changes.", "", IC_DOC, 0, { { 0 } }, 0 },
+    { UC_CODER_COMPLETE, "coder", "complete", "Complete the word", "Shows the words that can follow at the caret.", "Ctrl+Space", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_COMPLETE_AUTO, "coder", "complete-auto", "Completions while you type", "Turns the list of completions while you type on or off.", "",
+      IC_LIST, 0, { { 0 } }, 0 },
+    { UC_CODER_TRUST, "coder", "trust", "Language server", "Shows the language server of the document, and if you trust its folder.", "", IC_LOCK, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_PROBLEMS, "coder", "problems", "Problems", "Shows or hides the list of problems in the open documents.", "", IC_WARN, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_PROBLEM, "coder", "next-problem", "Next problem", "Goes to the next problem of the document.", "F8", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_PROBLEM_BACK, "coder", "previous-problem", "Previous problem", "Goes to the problem before this one.", "Shift+F8", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_HOVER, "coder", "info", "Show information", "Shows the type and the help of the name at the caret.", "Ctrl+Shift+Space", IC_INFO, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_DEFINITION, "coder", "definition", "Go to definition", "Goes to the place that defines the name at the caret.", "F12", IC_LINK, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_REFERENCES, "coder", "references", "Find references", "Lists the places that use the name at the caret.", "Shift+F12", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_RENAME, "coder", "rename", "Rename symbol", "Changes the name at the caret in all files that use it. Shows the changes first.", "F2", IC_RENAME, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_FORMAT, "coder", "format", "Format document", "Formats the document with its language server.", "Alt+Shift+F", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_BACK, "coder", "back", "Go back in the editor", "Returns to the place before the last jump.", "Alt+Left", IC_BACK, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_SPLIT, "coder", "split", "Side by side", "Shows the next document at the right of this one, or only this one again.", "Ctrl+\\", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_STICKY, "coder", "sticky", "Keep function at the top", "Keeps the first line of the function or the class at the top while you scroll, or not.", "", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_FOLD, "coder", "fold", "Fold", "Hides the lines of the block at the caret.", "Ctrl+Shift+[", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_UNFOLD, "coder", "unfold", "Unfold", "Shows the lines that the line at the caret hides.", "Ctrl+Shift+]", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_FOLD_ALL, "coder", "fold-all", "Fold all", "Hides the lines of all blocks in the document.", "", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_UNFOLD_ALL, "coder", "unfold-all", "Unfold all", "Shows all lines of the document.", "", IC_LIST, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_BOOKMARK, "coder", "bookmark", "Add or remove bookmark", "Puts a bookmark in the line of the caret, or removes it.", "Ctrl+F2", IC_PIN, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_BOOKMARK_NEXT, "coder", "next-bookmark", "Next bookmark", "Goes to the next bookmark of the document.", "Alt+F2", IC_PIN, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_BOOKMARK_BACK, "coder", "previous-bookmark", "Previous bookmark", "Goes to the bookmark before this line.", "Alt+Shift+F2", IC_PIN, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_BOOKMARKS, "coder", "bookmarks", "Bookmarks", "Lists the bookmarks of all files.", "", IC_PIN, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_FORMAT_SAVE, "coder", "format-on-save", "Format on save", "Turns the format of a document at each save on or off.", "", IC_DOC, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_TRIM_SAVE, "coder", "trim-on-save", "Remove spaces at line ends on save", "Turns the removal of spaces at line ends at each save on or off.", "", IC_DOC, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_NEWLINE_SAVE, "coder", "newline-on-save", "End with a new line on save", "Turns the new line at the end of the text at each save on or off.", "", IC_DOC, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_BLAME, "coder", "blame", "Last change of the line", "Shows who changed the line of the caret last, or not (Git).", "", IC_INFO, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_PREVIEW, "coder", "preview", "Markdown preview", "Shows or hides the preview of a Markdown document next to its text.", "Ctrl+Shift+V", IC_VIEW, 0,
+      { { 0 } }, 0 },
+    { UC_CODER_RUN, "coder", "run", "Run file", "Saves the document and runs it in the terminal.", "F5", IC_CMD, 0,
+      { { 0 } }, 0 },
     { UC_CODER_CLOSE, "coder", "close", "Close document", "Closes the document. Asks first if the document has changes.",
       "Ctrl+W", IC_CLOSE, 0, { { 0 } }, 0 },
     { UC_CODER_NEXT, "coder", "next", "Next document", "Shows the next document.", "Ctrl+PgDn", IC_FORWARD, 0, { { 0 } }, 0 },
@@ -2589,7 +2649,14 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_CODER_REPLACE: case UC_CODER_GOTO: case UC_CODER_SYMBOL: case UC_CODER_WRAP:
     case UC_CODER_CHANGES: case UC_CODER_CHANGE: case UC_CODER_CHANGE_BACK:
     case UC_CODER_MINIMAP: case UC_CODER_HEX: case UC_CODER_ENCODING: case UC_CODER_REOPEN: case UC_CODER_EOL:
-    case UC_CODER_RELOAD: case UC_CODER_COMPARE:
+    case UC_CODER_RELOAD: case UC_CODER_COMPARE: case UC_CODER_NEW: case UC_CODER_SAVE_AS: case UC_CODER_SAVE_ALL:
+    case UC_CODER_COMPLETE: case UC_CODER_COMPLETE_AUTO: case UC_CODER_TRUST: case UC_CODER_PROBLEMS: case UC_CODER_PROBLEM:
+    case UC_CODER_PROBLEM_BACK: case UC_CODER_HOVER: case UC_CODER_DEFINITION: case UC_CODER_REFERENCES: case UC_CODER_RENAME:
+    case UC_CODER_FORMAT: case UC_CODER_BACK:
+    case UC_CODER_SPLIT: case UC_CODER_STICKY: case UC_CODER_FOLD: case UC_CODER_UNFOLD: case UC_CODER_FOLD_ALL: case UC_CODER_UNFOLD_ALL:
+    case UC_CODER_BOOKMARK: case UC_CODER_BOOKMARK_NEXT: case UC_CODER_BOOKMARK_BACK: case UC_CODER_BOOKMARKS:
+    case UC_CODER_FORMAT_SAVE: case UC_CODER_TRIM_SAVE: case UC_CODER_NEWLINE_SAVE:
+    case UC_CODER_BLAME: case UC_CODER_PREVIEW: case UC_CODER_RUN:
         ok = ui_coder_run(id, argv, argc);
         break;
     case UC_CODER_FOLDER:   /* the folder search panel (ui_coder_find.c): the named folder, else the tab's */

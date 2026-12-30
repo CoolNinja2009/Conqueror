@@ -8,6 +8,9 @@
 
 /* Runs UC_TERM_PANE (argv[0]: "open", "close", or none: open or close). Called by ui_cmd_run only. */
 bool ui_term_run(int id, Tab *t, const char *const *argv, int argc);
+/* Types a program with its arguments into the shell, in this folder. The pane opens. False: a program has the whole
+ * screen of the terminal, or the shell can't take the text (a message tells). */
+bool ui_term_type(const wchar_t *folder, const char *const *argv, int argc);
 bool ui_term_shown(void);
 /* The height of the pane, or 0 when it is closed. */
 float ui_term_height(void);
