@@ -413,6 +413,16 @@ The limit of this check: the log comes from the present shuffle, so it does not 
 `tests/test_taste.c` has a made listener with secret likes and a fixed seed. The new rules must give 15% fewer early skips than the
 present rules in 2,000 simulated songs. This test decides the merge. The log of the owner decides the default (step C5).
 
+**Results with made data** (the log of the owner does not exist yet):
+
+- The made listener: 15.9% fewer early skips, as a mean of 5 and also of 40 more listeners. The limit is 15%, so the margin is small. Most of
+  the gain comes from the songs that the listener starts by hand.
+- `bench_shuffle` with 6,000 made events: over 28 days the AUC goes from 0.64 to 0.73, over 100 days from 0.71 to 0.75 (both pass). Over 500
+  days with a taste that never changes, it goes from 0.77 to 0.76 (no pass), because the new rules forget old skips on purpose.
+- The order of 1,500 songs takes about 19 ms in place of 18 ms.
+
+So "Learn from my plays" (`shuffle-learn`) is off until `bench_shuffle` passes on the log of the owner.
+
 ### C.7 How the user clears the log
 
 - "Clear play history" in the queue menu of the player (`panel.c`) clears the plays and the log. The message stays "Play history cleared."

@@ -1,0 +1,15 @@
+# open: Music
+# file: player-prefs.conf has shuffle-learn=1
+# state: player-log.txt={events}
+# The new rules of the shuffle are off until the user turns them on.
+click button "Queue"
+expect list-item "Glass Garden, Mira Vale"
+right-click #shuffle
+expect menu-item "Learn from my plays" absent
+click menu-item "Smart"
+right-click #shuffle
+expect menu-item "Learn from my plays"
+click menu-item "Learn from my plays"
+right-click #shuffle
+expect menu-item "Learn from my plays"
+expect text "12 songs  ·  10:06"

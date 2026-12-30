@@ -27,13 +27,25 @@ double shuffle_skip_rate(int plays, int skips) {
     return (skips + 1.0) / (plays + skips + 4.0);
 }
 
+double shuffle_start_cost(const ShuffleSong *s) {
+    double c = s->has_like ? fmax(-2, fmin(4, 1.0 - 0.35 * s->like)) - 0.5 * s->hour_fit : 4 * shuffle_skip_rate(s->plays, s->skips);
+    if (s->hours >= 0) c += 6 * exp(-s->hours / 72);
+    else if (s->plays <= 0 && s->skips <= 0) c -= 0.7;
+    if (s->rating >= 63) c -= 1.5;            /* 4 or 5 stars */
+    else if (s->rating > 0 && s->rating <= 37) c += 1.5;   /* 1 or 2 stars */
+    return c;
+}
+
 /* ---- the songs as numbers ---- */
 
 typedef struct Song {
     int artist, album, title, genre;     /* the number of a text, -1: not known */
     int year;
+    int8_t surprise;                     /* the cost at a place for a surprise */
+    bool near;                           /* log->after[] has a song */
     double beat;                         /* log2 of the tempo, moved into one octave, below 0: not known */
     double early;                        /* the cost at the start of the order. It goes to 0 at the end */
+    const ShuffleSong *log;              /* its key and after[], NULL without a log */
 } Song;
 
 typedef struct Name { const char *s; int i; } Name;
@@ -90,25 +102,29 @@ static Song *numbers(const ShuffleSong *in, int n) {
             double b = log2(in[i].bpm / 80);
             s[i].beat = b - floor(b);
         }
-        double cost = 4 * shuffle_skip_rate(in[i].plays, in[i].skips);
-        if (in[i].hours >= 0) cost += 6 * exp(-in[i].hours / 72);
-        else if (in[i].plays <= 0 && in[i].skips <= 0) cost -= 0.7;
-        if (in[i].rating >= 63) cost -= 1.5;            /* 4 or 5 stars */
-        else if (in[i].rating > 0 && in[i].rating <= 37) cost += 1.5;   /* 1 or 2 stars */
-        s[i].early = cost;
+        s[i].early = shuffle_start_cost(&in[i]);
+        if (!in[i].has_like) continue;
+        s[i].surprise = in[i].surprise ? -2 : 1;
+        s[i].log = &in[i];
+        for (int k = 0; k < 4; k++) s[i].near |= in[i].after[k] != 0;
     }
     return s;
 }
 
 /* ---- the cost ---- */
 
-/* two songs at distance d */
+/* The places 4, 12, 20 and so on are for songs that the user did not hear for a long time. */
+static double own_cost(const Song *s, int p, int n) { return s->early * (1 - (double)p / n) + ((p & 7) == 4 ? s->surprise : 0); }
+
+/* a, and b at distance d after it */
 static double pair(const Song *a, const Song *b, int d) {
     double c = 0;
     if (a->artist >= 0 && a->artist == b->artist) c += 8.0 / d;
     if (a->album >= 0 && a->album == b->album) c += 5.0 / d;
     if (a->title >= 0 && a->title == b->title) c += 10.0 / d;
     if (d > 1) return c;
+    if (a->near && b->log)
+        for (int i = 0; i < 4; i++) if (a->log->after[i] && a->log->after[i] == b->log->key) c += a->log->after_cost[i];
     /* a smooth step to the next song */
     if (a->genre >= 0 && b->genre >= 0 && a->genre != b->genre) c += 0.8;
     if (a->year > 0 && b->year > 0) c += 0.6 * fmin(1, abs(a->year - b->year) / 25.0);
@@ -122,7 +138,7 @@ static double pair(const Song *a, const Song *b, int d) {
 
 /* the cost of the song at place p with the songs near it */
 static double at_place(const Song *s, const int *o, int n, int p) {
-    double c = s[o[p]].early * (1 - (double)p / n);
+    double c = own_cost(&s[o[p]], p, n);
     for (int d = 1; d <= NEAR; d++) {
         if (p - d >= 0) c += pair(&s[o[p - d]], &s[o[p]], d);
         if (p + d < n) c += pair(&s[o[p]], &s[o[p + d]], d);
@@ -133,7 +149,7 @@ static double at_place(const Song *s, const int *o, int n, int p) {
 static double cost(const Song *s, const int *o, int n) {
     double c = 0;
     for (int p = 0; p < n; p++) {
-        c += s[o[p]].early * (1 - (double)p / n);
+        c += own_cost(&s[o[p]], p, n);
         for (int d = 1; d <= NEAR && p + d < n; d++) c += pair(&s[o[p]], &s[o[p + d]], d);
     }
     return c;

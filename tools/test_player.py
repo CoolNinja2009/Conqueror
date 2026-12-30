@@ -204,7 +204,7 @@ def main():
             for s in head.get('state', []):
                 name, text = s.split('=', 1)
                 with open(os.path.join(state, name), 'w', encoding='utf-8') as f:
-                    f.write(text.replace('{many}', '|'.join(['{media}/Loose/Unknown Song.mp3'] * 3000)).replace('|', '\n').replace('{media}', files))
+                    f.write(text.replace('{many}', '|'.join(['{media}/Loose/Unknown Song.mp3'] * 3000)).replace('|', '\n').replace('{media}', files).replace('{events}', '\n'.join(f'{i + 1:x} {i % 9 + 1:016x} s 100 100 e {i % 24} 0' for i in range(200))))
             env = {**os.environ, 'CONQUEROR_STATE_DIR': state, 'MPV_HOME': os.path.join(root, 'mpv'), 'CONQUEROR_WEB_SERVER': '' if 'offline' in head else f'http://127.0.0.1:{server.server_port}'}
             env['CONQUEROR_YTDLP'] = os.path.join(programs, 'no-yt-dlp')
             if 'youtube' in head:

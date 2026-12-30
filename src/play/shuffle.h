@@ -25,6 +25,12 @@ typedef struct ShuffleSong {
     double hours;                                 /* since the song played, below 0: never */
     int    plays, skips;
     int    rating;                                /* 0 to 99 */
+    /* from the log of the player (taste.h), when has_like is true. like then takes the place of plays and skips */
+    bool   has_like, surprise;
+    double like, hour_fit;
+    uint64_t key;                                 /* the name of the song in after[] of other songs */
+    uint64_t after[4];                            /* songs that fit directly after this one (a cost below 0) or do not. 0: none */
+    float  after_cost[4];
 } ShuffleSong;
 
 /* The order of n songs into out (indexes). first: this song stays at the start (the one that plays), or -1. False without
@@ -32,6 +38,8 @@ typedef struct ShuffleSong {
 bool shuffle_order(ShuffleKind kind, const ShuffleSong *songs, int n, int first, uint64_t seed, int *out);
 /* The cost of an order, for tests: lower is better. */
 double shuffle_cost(const ShuffleSong *songs, const int *order, int n);
+/* The part of the cost that the song has by itself, at the start of the order. */
+double shuffle_start_cost(const ShuffleSong *s);
 /* The chance that the user skips the song, from 0 to 1. A song without a history gives 0.25. */
 double shuffle_skip_rate(int plays, int skips);
 

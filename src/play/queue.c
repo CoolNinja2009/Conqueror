@@ -16,6 +16,7 @@
 #include "opts.h"
 #include "store.h"
 #include "tagread.h"
+#include "taste.h"
 #include "ui.h"
 #include "ytcover.h"
 #include "../plat/plat.h"
@@ -181,6 +182,14 @@ static void shuffle_now(bool rest) {
     ShuffleSong *songs = calloc((size_t)n, sizeof *songs);
     char (*albums)[LIBNAME_MAX * 2] = calloc((size_t)n, sizeof *albums);
     if (!want || !songs || !albums) { free(want); free(songs); free(albums); return; }
+    Taste *taste = NULL;
+    PlatDate date = { 0 };
+    if (Q.shuffle == SHUFFLE_SMART && pref_int("shuffle-learn", 0)) {
+        int events;
+        const PlayEvent *log = plays_log_read(&events);
+        taste = taste_build(log, events, plat_time_now());
+        plat_time_to_local(plat_time_now(), &date);
+    }
     int *from = want + n, *out = from + n, m = 0, next = at + 1;
     while (next > 0 && next < n && Q.l.v[next].next) next++;
     if (rest) for (int i = 0; i < at; i++) want[head++] = i;
@@ -198,6 +207,17 @@ static void shuffle_now(bool rest) {
         songs[m] = (ShuffleSong){ .artist = it->artist, .album = albums[m], .title = it->title, .genre = it->genre, .year = it->year,
                                   .disc = it->disc, .track = it->track, .length = it->length, .bpm = it->bpm, .hours = p.hours,
                                   .plays = p.plays, .skips = p.skips, .rating = it->rating };
+        if (taste) {
+            ShuffleSong *s = &songs[m];
+            s->key = plays_hash(it->path);
+            TasteOf t = taste_of(taste, s->key, date.hour);
+            s->has_like = true;
+            s->like = t.like;
+            s->hour_fit = t.hour_fit;
+            s->surprise = t.surprise && (t.known || p.hours < 0 || p.hours > 180 * 24);   /* a play can be older than the log */
+            memcpy(s->after, t.after, sizeof s->after);
+            memcpy(s->after_cost, t.after_cost, sizeof s->after_cost);
+        }
         from[m++] = i;
     }
     shuffle_order(Q.shuffle, songs, m, first, plat_perf_counter(), out);
@@ -210,6 +230,7 @@ static void shuffle_now(bool rest) {
     if (head == n) reorder(want);
     S.shuffled = true;
     S.again = tagread_left() > 0;
+    taste_free(taste);
     free(want);
     free(songs);
     free(albums);

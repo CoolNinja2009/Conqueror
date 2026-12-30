@@ -11,6 +11,7 @@ add_library(conq_play STATIC
     src/play/plist.c
     src/play/shuffle.c
     src/play/soundrule.c
+    src/play/taste.c
 )
 target_include_directories(conq_play PUBLIC src src/play)
 target_compile_options(conq_play PRIVATE ${SPLORER_WARNINGS})
@@ -39,7 +40,7 @@ target_sources(ConquerorPlayer PRIVATE
 target_link_libraries(ConquerorPlayer PRIVATE conq_play)
 target_sources(Conqueror PRIVATE src/covergen_ui.c)
 
-foreach(name plist shuffle tagfind tagwrite covergen lyrics soundrule store ytcover toolfind)
+foreach(name plist shuffle tagfind tagwrite covergen lyrics soundrule store ytcover toolfind taste)
     set(source tests/test_${name}.c)
     if(NOT WIN32)
         conqueror_test_source(test_${name} source)
@@ -55,4 +56,9 @@ foreach(name plist shuffle tagfind tagwrite covergen lyrics soundrule store ytco
     set_tests_properties(${name} PROPERTIES TIMEOUT 60)
 endforeach()
 target_sources(test_store PRIVATE src/play/store.c)
+# bench_shuffle <player-log.txt>: are the new rules of the shuffle better than the old ones for this listener? By hand.
+add_executable(bench_shuffle EXCLUDE_FROM_ALL tests/bench_shuffle.c src/play/store.c)
+target_compile_options(bench_shuffle PRIVATE ${SPLORER_WARNINGS})
+target_include_directories(bench_shuffle PRIVATE ${BARE_DIR}/include)
+target_link_libraries(bench_shuffle PRIVATE conq_play)
 target_include_directories(test_store PRIVATE ${BARE_DIR}/include)

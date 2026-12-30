@@ -173,6 +173,10 @@ static bool shuffle_menu(void) {
         kit_separator();
         if (kit_menu_row(BARE_ID("sh_again"), "Shuffle again", "", false)) { queue_set_shuffle(Q.shuffle); done = true; }
     }
+    if (Q.shuffle == SHUFFLE_SMART) {
+        bool on = pref_int("shuffle-learn", 0) != 0;
+        if (kit_menu_row(BARE_ID("sh_learn"), "Learn from my plays", "", on)) { pref_set_int("shuffle-learn", !on); queue_set_shuffle(Q.shuffle); done = true; }
+    }
     return done;
 }
 

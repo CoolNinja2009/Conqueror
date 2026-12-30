@@ -156,6 +156,46 @@ TEST(large_lists) {
     CHECK(pairs(1000) == 0);
 }
 
+static double mean_place(int song, int seeds) {
+    double at = 0;
+    for (int s = 1; s <= seeds; s++) {
+        shuffle_order(SHUFFLE_SMART, songs, 100, -1, (uint64_t)s, order_);
+        at += place(100, song);
+    }
+    return at / seeds;
+}
+
+TEST(the_log_of_the_player) {
+    fill(100, 50, 1);
+    for (int i = 0; i < 100; i++) songs[i].has_like = true, songs[i].key = (uint64_t)i + 1, songs[i].plays = 1;
+    songs[10].like = 6, songs[20].like = -5, songs[30].hour_fit = 1;
+    double liked = mean_place(10, 60), skipped = mean_place(20, 60), hour = mean_place(30, 60);
+    printf("  mean place of 100: liked %.0f, skipped %.0f, right hour %.0f\n", liked, skipped, hour);
+    CHECK(liked < 25 && skipped > 65 && hour < 45);
+    songs[20].like = -5 / 8.0, songs[20].surprise = true;      /* 90 days later: taste_of gives the song a new chance */
+    double back_again = mean_place(20, 60);
+    printf("  the skipped song after 90 days: %.0f\n", back_again);
+    CHECK(back_again < skipped - 20);
+    CHECK(fabs(shuffle_start_cost(&songs[50]) - 1) < 1e-9);    /* the same as a song without a history before */
+    /* the places 4, 12, 20 and so on */
+    songs[10].like = songs[20].like = songs[30].hour_fit = 0, songs[20].surprise = false;
+    for (int i = 0; i < 100; i += 5) songs[i].surprise = true;
+    int there = 0;
+    for (uint64_t s = 1; s <= 20; s++) {
+        shuffle_order(SHUFFLE_SMART, songs, 100, -1, s, order_);
+        for (int p = 4; p < 100; p += 8) there += songs[order_[p]].surprise;
+    }
+    printf("  surprises at their places: %d of 240\n", there);
+    CHECK(there > 180 && complete(100));
+    /* partners: only in this direction */
+    int go[2] = { 0, 1 }, back[2] = { 1, 0 };
+    fill(2, 2, 1);
+    songs[0].has_like = songs[1].has_like = true;
+    songs[0].key = 1, songs[1].key = 2;
+    songs[0].after[2] = 2, songs[0].after_cost[2] = -1;
+    CHECK(fabs(shuffle_cost(songs, go, 2) - shuffle_cost(songs, back, 2) + 1) < 1e-6);
+}
+
 int main(void) {
     RUN(all_songs_once);
     RUN(same_seed);
@@ -164,6 +204,7 @@ int main(void) {
     RUN(steps_are_smooth);
     RUN(versions_of_a_song);
     RUN(albums_stay_whole);
+    RUN(the_log_of_the_player);
     RUN(large_lists);
     return TEST_EXIT();
 }
