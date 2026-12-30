@@ -23,6 +23,11 @@ bool plat_http_get(const char *url, const char *user_agent, uint32_t timeout_ms,
  * the server that the user chose. status: 0 when no server answered. False: it did not arrive (the last error says why). */
 bool plat_http_post_json(const char *url, const char *user_agent, const char *json, uint32_t timeout_ms, int *status);
 
+/* Sends a form (application/x-www-form-urlencoded) and gets the answer as plat_http_get does. headers: more lines for the head, each with
+ * "\r\n" at its end, or "". A redirect is not followed. Only https, or http to 127.0.0.1 (a test). */
+bool plat_http_post_form(const char *url, const char *user_agent, const char *headers, const char *form, uint32_t timeout_ms, size_t max_bytes,
+                         PlatHttpResult *out);
+
 /* The answer of a server before its first byte. */
 typedef struct PlatHttpHead {
     int status;            /* 200 or 206 when bytes come */

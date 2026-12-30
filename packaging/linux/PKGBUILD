@@ -6,7 +6,7 @@ pkgdesc="File manager with tabs, search and archives"
 arch=(x86_64 aarch64)
 license=(AGPL-3.0-or-later)
 depends=(glibc vulkan-icd-loader)
-optdepends=('vulkan-swrast: draw without a graphics driver' 'mpv: Conqueror Player' 'ffmpeg: video editor and posters' 'git: Git timeline' 'polkit: change files as administrator' 'udisks2: disk manager' 'partclone: clone, backup and restore of partitions'
+optdepends=('vulkan-swrast: draw without a graphics driver' 'mpv: Conqueror Player' 'ffmpeg: video editor, posters and song names from the sound' 'chromaprint: song names from the sound without ffmpeg' 'git: Git timeline' 'polkit: change files as administrator' 'udisks2: disk manager' 'partclone: clone, backup and restore of partitions'
             'fuse3: use large copies right away' 'xdg-utils: open links' 'shared-mime-info: names and pictures of file types')
 options=(!strip !debug)
 package() {

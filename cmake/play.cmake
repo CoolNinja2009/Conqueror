@@ -4,6 +4,7 @@
 # conq_play: playlists, shuffle and the other rules. No Bare code, no Windows headers.
 
 add_library(conq_play STATIC
+    src/acoustid.c
     src/libname.c
     src/tagfind.c
     src/tagwrite.c
@@ -14,6 +15,12 @@ add_library(conq_play STATIC
     src/play/taste.c
 )
 target_include_directories(conq_play PUBLIC src src/play)
+# The key of this application for AcoustID (names from the sound). The owner makes it on https://acoustid.org/new-application. Without a key the
+# player shows and sends nothing of this. Never write the key into a file of the repository.
+set(CONQUEROR_ACOUSTID_KEY "$ENV{CONQUEROR_ACOUSTID_KEY}" CACHE STRING "Application key for AcoustID, empty: no names from the sound")
+if(CONQUEROR_ACOUSTID_KEY)
+    set_property(SOURCE src/acoustid.c APPEND PROPERTY COMPILE_DEFINITIONS "CONQUEROR_ACOUSTID_KEY=\"${CONQUEROR_ACOUSTID_KEY}\"")
+endif()
 target_compile_options(conq_play PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(conq_play PUBLIC conq_covers conqueror_plat)
 if(NOT MSVC)
@@ -33,6 +40,7 @@ target_sources(ConquerorPlayer PRIVATE
     src/play/panel.c
     src/play/queue.c
     src/play/sound.c
+    src/play/soundid.c
     src/play/store.c
     src/play/tagjob.c
     src/play/tagread.c
@@ -40,7 +48,7 @@ target_sources(ConquerorPlayer PRIVATE
 target_link_libraries(ConquerorPlayer PRIVATE conq_play)
 target_sources(Conqueror PRIVATE src/covergen_ui.c)
 
-foreach(name plist shuffle tagfind tagwrite covergen lyrics soundrule store ytcover toolfind taste)
+foreach(name plist shuffle tagfind tagwrite covergen lyrics soundrule store ytcover toolfind taste acoustid soundid)
     set(source tests/test_${name}.c)
     if(NOT WIN32)
         conqueror_test_source(test_${name} source)
@@ -56,6 +64,8 @@ foreach(name plist shuffle tagfind tagwrite covergen lyrics soundrule store ytco
     set_tests_properties(${name} PROPERTIES TIMEOUT 60)
 endforeach()
 target_sources(test_store PRIVATE src/play/store.c)
+target_sources(test_soundid PRIVATE src/play/soundid.c src/play/store.c)
+target_include_directories(test_soundid PRIVATE ${BARE_DIR}/include)
 # bench_shuffle <player-log.txt>: are the new rules of the shuffle better than the old ones for this listener? By hand.
 add_executable(bench_shuffle EXCLUDE_FROM_ALL tests/bench_shuffle.c src/play/store.c)
 target_compile_options(bench_shuffle PRIVATE ${SPLORER_WARNINGS})

@@ -88,6 +88,7 @@ Secrets and variables > Actions. The two certificates are the base64 text of the
 | Secret | Use |
 |---|---|
 | `WINDOWS_CERTIFICATE_PFX`, `WINDOWS_CERTIFICATE_PASSWORD` | The signature of the Windows programs |
+| `ACOUSTID_APP_KEY` | The key of Conqueror for AcoustID. Without it, the player has no names from the sound (`docs/notes/player.md`) |
 | `MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD`, `MACOS_SIGN_IDENTITY` | The signature of the Mac app ("Developer ID Application: ...") |
 | `NOTARY_APPLE_ID`, `NOTARY_TEAM_ID`, `NOTARY_PASSWORD` | The notarization by Apple, with an app password |
 

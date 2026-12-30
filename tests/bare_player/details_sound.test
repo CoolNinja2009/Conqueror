@@ -1,0 +1,17 @@
+# open: Sounds
+# sound: yes
+# file: acoustid.key matches \Auser\d+\Z
+click button "Queue"
+click button "Queue options"
+click menu-item "Get song details…"
+expect text "3 songs aren't in the music databases by name. Connect AcoustID to find them by sound."
+expect list-item "track03.mp3" value "Needs your AcoustID account."
+click button "Connect"
+expect text "Enter the code WT14-9E3S on acoustid.org to connect."
+expect button "Open acoustid.org"
+shot "details_sound.png"
+expect text "New details for 2 songs."
+expect list-item "12.mp3" value "Not found."
+shot "details_sound_found.png"
+click button "Change 2 songs"
+expect list-item "track03.mp3" value "Changed."

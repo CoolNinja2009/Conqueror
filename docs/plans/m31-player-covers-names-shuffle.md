@@ -23,7 +23,7 @@ key from 1 January 2027.
 | FFmpeg has a `chromaprint` muxer. Default output: compressed, base64. Default algorithm 1. Input: signed 16-bit audio, 2 channels or fewer. | Confirmed | https://ffmpeg.org/ffmpeg-formats.html#chromaprint |
 | The ffmpeg that Conqueror ships for Windows has `--enable-chromaprint`. | Confirmed | `third_party/ffmpeg/NOTICES.md` |
 | yt-dlp: `--ignore-config`, `--flat-playlist`, `-J`, `--no-cache-dir`, `--socket-timeout`; fields `duration`, `channel`, `artist`, `track`, `album`. | Confirmed | https://man.archlinux.org/man/yt-dlp.1 |
-| The fingerprint of the ffmpeg muxer is equal to the fingerprint of `fpcalc` for the same 120 seconds. | **Not confirmed** | step B2 measures it |
+| The fingerprint of the ffmpeg muxer is equal to the fingerprint of `fpcalc` for the same 120 seconds. | **Not confirmed**: `fpcalc` is not on the PC. ffmpeg gives algorithm 1, the one of the database. | step B2, see B.13 |
 | An album track has a 16:9 thumbnail with the square album cover in the centre. | Confirmed (6 of 6): 1280 x 720 JPEG. The two bars have one colour each, with a standard deviation of 0. | step A1 |
 | A search with `--flat-playlist` gives `channel`, `duration` and `thumbnails` for each result. | Confirmed for `ytsearch8:`. | step A1 |
 | The description of an album track starts with "Provided to YouTube by". | Confirmed (6 of 6). An official video does not have it (2 of 2), and has no `artist`, `track` and `album`. | step A1 |
@@ -324,6 +324,20 @@ package files of `packaging/linux/` name it as an optional package. The user key
 2. On 100 songs of the owner with removed tags and new names, the measure is in this document: found, weak, wrong. No wrong name is strong.
 3. The tests of B.11 pass on Windows and Linux.
 4. Settings > Playback tells in one sentence what goes to AcoustID.
+
+### B.13 What was built, and what is not measured (2026-12-30)
+
+- The files are `src/acoustid.c` (pure) and `src/play/soundid.c`, with `web_post` in `webget.c` and `plat_http_post_form`. The keys go in the
+  heads `Acoustid-App-Key` and `Acoustid-User-Key`, never in an address and never in a body.
+- A user key that waits for its approval is in `acoustid.wait`, an approved one in `acoustid.key` (state folder). When the user approves the code
+  after the player closed, the next search finds this.
+- A server that asks for a pause gets one more request after 30 seconds. The next refusal starts a pause of 5 minutes. In this time a song shows
+  "No answer" at once, so the sheet does not stand still.
+- Without a key, `soundid_on()` is false: no row, no text and no request (`tests/bare_player/details_sound_off.test`).
+- **Not measured, because there is no key:** a real answer of AcoustID, the two result limits (0.90 and 0.70) on real songs, and the form of an error.
+  The reader takes the error numbers 14 and 21 from the documentation. For a wrong key it also looks at the text.
+- **Not measured, because `fpcalc` is not on the PC:** the comparison of B2. The ffmpeg that Conqueror ships gives a fingerprint of algorithm 1
+  (it starts with `AQ`), which is the algorithm of the database, and two runs give the same text (`tests/test_soundid.c`).
 
 ## C. A play log for the shuffle
 

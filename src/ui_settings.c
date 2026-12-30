@@ -562,6 +562,12 @@ static void playback(void) {
             if (action(BARE_ID("get_ytdlp"), "YouTube needs yt-dlp", "This free app reads the pages of YouTube. It isn't on this PC yet.", "Install yt-dlp"))
                 ui_download_install_ytdlp();
         }
+        if (player_sound_connected()) {
+            divider();
+            if (action(BARE_ID("sound_off"), "AcoustID is connected",
+                       "For a song that these databases don't find by name, the player sends a fingerprint of its sound to AcoustID.", "Disconnect"))
+                player_sound_disconnect();
+        }
         divider();
         if (toggle(BARE_ID("set_games_online"), "Find game covers online",
                    "Games sends the names of your games to the Steam store to get covers and details.", ui_games_online_on(), true))

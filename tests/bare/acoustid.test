@@ -1,0 +1,11 @@
+# The row for AcoustID is in Settings only when the user connected it in the player.
+# state: acoustid.key=madeupkey
+key shortcut+l
+key shortcut+a
+type ":settings covers and names"
+key enter
+key enter
+expect text "AcoustID is connected"
+shot "acoustid.png"
+click button "Disconnect"
+expect text "AcoustID is connected" gone

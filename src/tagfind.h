@@ -21,7 +21,7 @@ typedef struct TagWant {
     double length;      /* seconds, 0: not known */
 } TagWant;
 
-typedef enum TagSource { TAG_ITUNES, TAG_MUSICBRAINZ, TAG_YOUTUBE } TagSource;   /* YOUTUBE: the data of the video that the file comes from */
+typedef enum TagSource { TAG_ITUNES, TAG_MUSICBRAINZ, TAG_YOUTUBE, TAG_ACOUSTID } TagSource;   /* YOUTUBE: the video that the file comes from. ACOUSTID: its sound */
 typedef enum TagKind { TAG_KIND_ALBUM, TAG_KIND_SINGLE, TAG_KIND_OTHER } TagKind;   /* OTHER: a compilation, a concert, a soundtrack */
 
 typedef struct TagHit {
@@ -37,6 +37,8 @@ typedef enum TagMatch { TAG_NONE, TAG_WEAK, TAG_STRONG } TagMatch;
 
 /* Fills the empty title and artist from the name of the file ("Artist - Title.mp3"). True when the title comes from the name. */
 bool tagfind_from_name(TagWant *w, const char *path);
+/* The tags and the name of a file tell nothing: no artist, and a title such as "Track 03" or "AUD-20240113-WA0007". have: the tags only. */
+bool tagfind_useless(const TagSet *have, const char *path);
 /* The request for a song. False when there is not enough to ask for. */
 bool tagfind_url(TagSource s, const TagWant *w, char *url, size_t cap);
 bool tagfind_url_album(long long album_id, char *url, size_t cap);     /* all songs of an album of iTunes */

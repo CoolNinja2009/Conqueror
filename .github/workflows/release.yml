@@ -128,6 +128,7 @@ jobs:
         id: sign
         env:
           PFX: ${{ secrets.WINDOWS_CERTIFICATE_PFX }}
+          CONQUEROR_ACOUSTID_KEY: ${{ secrets.ACOUSTID_APP_KEY }}      # the first cmake of the folder keeps it
           PFX_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           if (-not $env:PFX) {
@@ -144,6 +145,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'cmake failed' }
           'signed=true' >> $env:GITHUB_OUTPUT
       - name: Build the setup program and the portable ZIP
+        env:
+          CONQUEROR_ACOUSTID_KEY: ${{ secrets.ACOUSTID_APP_KEY }}
         run: |
           $options = @{ Build = Join-Path $PWD 'build-release'; Prerelease = $env:PRERELEASE }
           if ($env:DISK_WRITES -eq 'true') { $options.DiskWrites = $true }
@@ -187,6 +190,8 @@ jobs:
           packages: "false"
       # The runner has no makepkg, so there is no Arch package
       - name: Build in containers
+        env:
+          CONQUEROR_ACOUSTID_KEY: ${{ secrets.ACOUSTID_APP_KEY }}
         run: sh Conqueror/packaging/linux/all.sh "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/dist" "$TARGET"
       - name: Each package has the version in its name
         run: |

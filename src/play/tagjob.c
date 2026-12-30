@@ -9,6 +9,7 @@
 #include "covers.h"
 #include "kit.h"
 #include "opts.h"
+#include "soundid.h"
 #include "tagwrite.h"
 #include "webget.h"
 #include "ytcover.h"
@@ -195,14 +196,43 @@ static void ask_video(const char *file, TagWant *w, int i, Hits *hits, TagHit *r
     else w[i] = was;
 }
 
+/* The names from the sound. The databases then know the album, the year and the track. True: the user must connect an account first. */
+static bool ask_sound(const char *file, TagWant *w, int i, bool useless, Hits *hits, TagHit *room, wchar_t *path, TagPick *pick, bool *answered, bool *offline) {
+    AidFound f;
+    if (!wide(file, path)) return false;
+    SoundAnswer a = soundid_ask(path, w[i].length, useless ? "" : w[i].have.title, &f, quitting, NULL);
+    if (a == SOUND_NEEDS_USER) return true;
+    if (a == SOUND_OFFLINE) *offline = true;
+    if (a != SOUND_FOUND) return false;
+    *answered = true;
+    TagWant was = w[i];
+    TagPick better = { 0 };
+    if (f.match == TAG_STRONG) {
+        bool more = false;                       /* the databases only add to a sure name */
+        snprintf(w[i].have.title, sizeof w[i].have.title, "%s", f.title);
+        snprintf(w[i].have.artist, sizeof w[i].have.artist, "%s", f.artist);
+        choose(hits, &w[i], i, "", &better);
+        if (better.match != TAG_STRONG) ask_all(w, i, hits, room, &better, answered, &more);
+    }
+    if (better.match != TAG_STRONG) {
+        better = (TagPick){ .match = f.match, .source = TAG_ACOUSTID, .sure = TAG_TITLE | TAG_ARTIST };
+        snprintf(better.tags.title, sizeof better.tags.title, "%s", f.title);
+        snprintf(better.tags.artist, sizeof better.tags.artist, "%s", f.artist);
+    }
+    if (f.match != TAG_STRONG) w[i] = was;
+    *pick = better;
+    return false;
+}
+
 static void search_folder(const Todo *t, int n, TagHit *room, wchar_t *path) {
     TagWant *w = calloc((size_t)n, sizeof *w);
     RowState *state = calloc((size_t)n, sizeof *state);
+    bool *named = calloc((size_t)n, sizeof *named);
     Hits hits = { 0 };
     long long albums[8];
     int nalbums = 0;
     char album[256] = "";
-    if (!w || !state) goto end;
+    if (!w || !state || !named) goto end;
     for (int i = 0; i < n && !quitting(NULL); i++) {
         Note a = { .row = t[i].row, .tags = true };
         PlatStat st;
@@ -215,6 +245,7 @@ static void search_folder(const Todo *t, int n, TagHit *room, wchar_t *path) {
         if (!here || !tagwrite_read(path, &a.have)) state[i] = a.state = ROW_NO_TAGS;
         else if (!J.online) state[i] = a.state = ROW_OFF;
         w[i].have = a.have;
+        named[i] = !tagfind_useless(&a.have, t[i].path);
         w[i].length = t[i].length > 0 ? t[i].length : here ? (double)plat_media_duration_ms(path, false) / 1000 : 0;
         tagfind_from_name(&w[i], t[i].path);
         send_note(&a);
@@ -225,8 +256,11 @@ static void search_folder(const Todo *t, int n, TagHit *room, wchar_t *path) {
         TagPick pick;
         choose(&hits, &w[i], i, "", &pick);   /* an album of an earlier song can have this one too */
         bool answered = pick.match == TAG_STRONG && (pick.sure & TAG_ALBUM), offline = false;
-        if (!answered) ask_all(w, i, &hits, room, &pick, &answered, &offline);
+        bool sound = soundid_on() && w[i].length >= SOUNDID_SHORTEST, useless = sound && !named[i], needs = false;
+        if (!answered && !useless) ask_all(w, i, &hits, room, &pick, &answered, &offline);
         if (pick.match != TAG_STRONG && !quitting(NULL)) ask_video(t[i].path, w, i, &hits, room, path, &pick, &answered, &offline);
+        if (sound && pick.match == TAG_NONE && !quitting(NULL)) needs = ask_sound(t[i].path, w, i, useless, &hits, room, path, &pick, &answered, &offline);
+        if (useless && pick.match == TAG_NONE && !quitting(NULL)) ask_all(w, i, &hits, room, &pick, &answered, &offline);
         if (quitting(NULL)) break;
         if (pick.match == TAG_STRONG && pick.album_id && n > 1 && nalbums < 8) {   /* all songs of the album with one request */
             int k = 0;
@@ -236,7 +270,7 @@ static void search_folder(const Todo *t, int n, TagHit *room, wchar_t *path) {
                 if (tagfind_url_album(pick.album_id, url, sizeof url)) ask(TAG_ITUNES, url, w, i + 1, n, &hits, room);
             }
         }
-        state[i] = pick.match == TAG_STRONG ? ROW_FOUND : pick.match == TAG_WEAK ? ROW_WEAK : answered && !offline ? ROW_NONE : ROW_OFFLINE;
+        state[i] = pick.match == TAG_STRONG ? ROW_FOUND : pick.match == TAG_WEAK ? ROW_WEAK : needs ? ROW_NEEDS_KEY : answered && !offline ? ROW_NONE : ROW_OFFLINE;
         send_note(&(Note){ .row = t[i].row, .found = true, .pick = pick, .state = state[i] });
     }
     /* the folder as a whole can tell the album */
@@ -245,12 +279,13 @@ static void search_folder(const Todo *t, int n, TagHit *room, wchar_t *path) {
             if (state[i] != ROW_FOUND) continue;
             TagPick pick;
             choose(&hits, &w[i], i, album, &pick);
-            if (pick.match != TAG_STRONG) continue;   /* the names of YouTube stay */
+            if (pick.match != TAG_STRONG) continue;   /* the names of YouTube or of the sound stay */
             send_note(&(Note){ .row = t[i].row, .found = true, .pick = pick, .state = state[i] });
         }
 end:
     free(w);
     free(state);
+    free(named);
     free(hits.v);
     free(hits.song);
 }
@@ -439,6 +474,20 @@ bool tagjob_search(const PlistItem *items, int n, bool online) {
     J.pending = true;
     J.next_online = online;
     return J.thread ? true : start_next();
+}
+
+bool tagjob_again(RowState which) {
+    if (J.thread || J.pending) return false;
+    J.next = calloc((size_t)J.n + 1, sizeof *J.next);
+    for (int i = 0; J.next && i < J.n; i++) {
+        char *path = J.rows[i].state == which ? _strdup(J.rows[i].path) : NULL;
+        if (!path) continue;
+        J.rows[i].state = ROW_WAITS;
+        J.next[J.nnext++] = (Todo){ .row = i, .path = path };
+    }
+    if (!J.nnext) { free_next(); return false; }
+    J.next_online = true;
+    return start_next();
 }
 
 void tagjob_poll(void (*changed)(const char *path)) {

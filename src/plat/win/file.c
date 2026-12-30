@@ -312,6 +312,7 @@ int plat_zone_id(const PlatChar *path) {
 /* ---- items by path ------------------------------------------------------------------------------------------- */
 
 bool plat_delete_file(const PlatChar *path) { return DeleteFileW(path) != 0; }
+bool plat_make_private(const PlatChar *path) { (void)path; return true; }
 bool plat_make_dir(const PlatChar *path) { return CreateDirectoryW(path, NULL) != 0; }
 bool plat_remove_dir(const PlatChar *path) { return RemoveDirectoryW(path) != 0; }
 

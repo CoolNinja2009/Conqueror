@@ -473,6 +473,14 @@ bool plat_delete_file(const PlatChar *path) {
     px_path_free(&p);
     return ok;
 }
+bool plat_make_private(const PlatChar *path) {
+    PxPath p;
+    if (!px_path(&p, path)) return false;
+    bool ok = chmod(p.s, 0600) == 0;
+    if (!ok) px_errno();
+    px_path_free(&p);
+    return ok;
+}
 bool plat_make_dir(const PlatChar *path) {
     PxPath p;
     if (!px_path(&p, path)) return false;

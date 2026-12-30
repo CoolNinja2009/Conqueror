@@ -170,6 +170,26 @@ TEST(answers) {
     CHECK(tagfind_read(TAG_ITUNES, "{\"error\":1}", 11, h, 8) == -1);
 }
 
+static bool useless(const char *path) { TagSet t = { 0 }; return tagfind_useless(&t, path); }
+
+TEST(names_that_tell_nothing) {
+    static const char *const no[] = { "track03.mp3", "Track 3.mp3", "Track_03.mp3", "01.mp3", "0012 - 3.mp3", "AUD-20240113-WA0007.mp3", "AUD_20240113_WA0007.m4a", "VID_20240113_101112.m4a",
+        "Audio.mp3", "audio (2).mp3", "song.mp3", "Song 12.mp3", "rec001.wav", "Recording.m4a", "Recording (14).m4a", "New Recording 7.m4a", "voice-004.mp3", "file12.mp3", "Untitled.mp3",
+        "unknown.mp3", "d41d8cd98f00b204e9800998ecf8427e.mp3", "123e4567-e89b-12d3-a456-426614174000.mp3", "___.mp3", "ab.mp3", "Unknown Track 5.mp3", "music/PTT-20240113-WA0001.opus" };
+    static const char *const yes[] = { "Low Tide.mp3", "03 Low Tide.mp3", "Track of My Tears.mp3", "Song 2 Blur.mp3", "Voices.mp3", "The Quiet Harbour - 25.mp3", "Audioslave.mp3", "Recorder Song.mp3",
+        "\xE6\xB5\xB7.mp3", "\xD9\x86.mp3", "facade.mp3", "Unknown Pleasures 1979 Side.mp3", "deadbeefcafe.mp3", "Untitled Love.mp3" };
+    for (size_t i = 0; i < sizeof no / sizeof *no; i++) { if (!useless(no[i])) printf("  %s\n", no[i]); CHECK(useless(no[i])); }
+    for (size_t i = 0; i < sizeof yes / sizeof *yes; i++) { if (useless(yes[i])) printf("  %s\n", yes[i]); CHECK(!useless(yes[i])); }
+    TagSet t = want("Mira Vale", "", "", 0).have;
+    CHECK(!tagfind_useless(&t, "track03.mp3"));                 /* an artist is something */
+    t = want("", "Track 3", "", 0).have;
+    CHECK(!tagfind_useless(&t, "Low Tide.mp3") && tagfind_useless(&t, "track03.mp3"));   /* the name of the file counts */
+    t = want("", "AUD-20240113-WA0007", "", 0).have;
+    CHECK(tagfind_useless(&t, "Low Tide.mp3"));
+    t = want("", "Low Tide", "", 0).have;
+    CHECK(!tagfind_useless(&t, "track03.mp3"));
+}
+
 int main(void) {
     RUN(a_strong_match_needs_names_and_length);
     RUN(artists_in_other_forms);
@@ -179,5 +199,6 @@ int main(void) {
     RUN(only_empty_fields_change_without_replace);
     RUN(a_folder_votes_for_one_album);
     RUN(answers);
+    RUN(names_that_tell_nothing);
     return TEST_EXIT();
 }

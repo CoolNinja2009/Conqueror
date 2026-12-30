@@ -43,10 +43,17 @@ def main():
         with tempfile.TemporaryDirectory(prefix='conqueror-hidden-', ignore_cleanup_errors=True) as root:
             folder = os.path.join(root, 'files')
             files(folder)
+            own = env
             for line in open(script, encoding='utf-8'):
+                if line.startswith('# state: '):             # "name=text": a file in the state folder of this script
+                    own = dict(env, CONQUEROR_STATE_DIR=os.path.join(root, 'state'))
+                    os.makedirs(own['CONQUEROR_STATE_DIR'], exist_ok=True)
+                    name, _, text = line[9:].strip().partition('=')
+                    with open(os.path.join(root, 'state', name), 'w') as f:
+                        f.write(text)
                 if line.startswith('# file: '):              # one more file for this script
                     open(os.path.join(folder, line[8:].strip()), 'w').close()
-            r = subprocess.run([bare, 'test', app, script, '--timeout', '60', '--', folder], cwd=build, env=env, capture_output=True,
+            r = subprocess.run([bare, 'test', app, script, '--timeout', '60', '--', folder], cwd=build, env=own, capture_output=True,
                                text=True, encoding='utf-8', errors='replace')
             return r.returncode, r.stdout + r.stderr
 

@@ -85,6 +85,8 @@ void player_close(void);
 
 /* What Conqueror Player keeps by itself in the state folder: the songs and videos that it played, and its queue. Clear also removes the queue. */
 int  player_kept_count(void);
+bool player_sound_connected(void);   /* the user connected AcoustID in the player (src/play/soundid.c) */
+void player_sound_disconnect(void);
 void player_kept_clear(void);
 
 #endif

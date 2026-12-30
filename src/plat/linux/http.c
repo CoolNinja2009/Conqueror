@@ -57,7 +57,8 @@ static size_t take(char *data, size_t size, size_t count, void *user) {
     return n;
 }
 
-bool plat_http_get(const char *url, const char *agent, uint32_t timeout_ms, size_t max_bytes, PlatHttpResult *out) {
+/* form: a POST of it, with the lines of headers. NULL: a GET. */
+static bool whole(const char *url, const char *agent, void *headers, const char *form, uint32_t timeout_ms, size_t max_bytes, PlatHttpResult *out) {
     memset(out, 0, sizeof *out);
     if (strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) return px_fail(PLAT_ERR_INVALID_PARAMETER);
     if (!load()) return px_fail(PLAT_ERR_MOD_NOT_FOUND);
@@ -67,8 +68,10 @@ bool plat_http_get(const char *url, const char *agent, uint32_t timeout_ms, size
     long seconds = (long)(timeout_ms + 999) / 1000;
     C.set(c, OPT_URL, url);
     C.set(c, OPT_USERAGENT, agent);
-    C.set(c, OPT_FOLLOWLOCATION, 1L);
+    C.set(c, OPT_FOLLOWLOCATION, form ? 0L : 1L);
     C.set(c, OPT_MAXREDIRS, 10L);
+    if (form) C.set(c, OPT_COPYPOSTFIELDS, form);      /* the type of a form is the default */
+    if (headers) C.set(c, OPT_HTTPHEADER, headers);
     C.set(c, OPT_NOSIGNAL, 1L);
     C.set(c, OPT_CONNECTTIMEOUT_MS, (long)timeout_ms);
     C.set(c, OPT_LOW_SPEED_LIMIT, 1L);                 /* no byte in this time ends the call */
@@ -91,6 +94,27 @@ bool plat_http_get(const char *url, const char *agent, uint32_t timeout_ms, size
     out->body = b.p;
     out->size = b.n;
     return true;
+}
+
+bool plat_http_get(const char *url, const char *agent, uint32_t timeout_ms, size_t max_bytes, PlatHttpResult *out) {
+    return whole(url, agent, NULL, NULL, timeout_ms, max_bytes, out);
+}
+
+bool plat_http_post_form(const char *url, const char *agent, const char *headers, const char *form, uint32_t timeout_ms, size_t max_bytes, PlatHttpResult *out) {
+    memset(out, 0, sizeof *out);
+    if (strncmp(url, "https://", 8) && strncmp(url, "http://127.0.0.1:", 17)) return px_fail(PLAT_ERR_INVALID_PARAMETER);
+    if (!load()) return px_fail(PLAT_ERR_MOD_NOT_FOUND);
+    void *list = NULL;
+    for (const char *at = headers, *end; (end = strstr(at, "\r\n")) != NULL; at = end + 2) {
+        char line[400];
+        if (end - at <= 0 || end - at >= (long)sizeof line) continue;
+        memcpy(line, at, (size_t)(end - at));
+        line[end - at] = 0;
+        list = C.append(list, line);
+    }
+    bool ok = whole(url, agent, list, form, timeout_ms, max_bytes, out);
+    if (list) C.free_all(list);
+    return ok;
 }
 
 static size_t drop(char *data, size_t size, size_t count, void *user) { (void)data; (void)user; return size * count; }

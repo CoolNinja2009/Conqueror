@@ -8,6 +8,7 @@
 #include "covers.h"
 #include "kit.h"
 #include "queue.h"
+#include "soundid.h"
 #include "sound.h"
 #include "store.h"
 #include "tagjob.h"
@@ -96,6 +97,7 @@ static const char *state_text(const TagRow *r, unsigned fields, bool replace) {
     case ROW_WAITS: return tagjob_running() == TAGJOB_SEARCH ? "Waiting\xE2\x80\xA6" : "Not checked.";
     case ROW_WEAK: return "A similar song was found, but it isn't a sure match.";
     case ROW_NONE: return "Not found.";
+    case ROW_NEEDS_KEY: return "Needs your AcoustID account.";
     case ROW_OFFLINE: return "No answer. Check your connection.";
     case ROW_NO_TAGS: return "This type of file can't hold tags.";
     case ROW_CLOUD: return "This file is only online.";
@@ -108,6 +110,7 @@ static void change_text(const TagRow *r, unsigned fields, char *out, size_t cap)
     size_t n = 0;
     out[0] = 0;
     if (fields && r->pick.source == TAG_YOUTUBE) n = (size_t)snprintf(out, cap, "From YouTube");
+    if (fields && r->pick.source == TAG_ACOUSTID) n = (size_t)snprintf(out, cap, "From the sound");
     for (int i = 0; i < TAG_FIELDS && n < cap; i++) {
         char x[16];
         if (fields & (1u << i)) n += (size_t)snprintf(out + n, cap - n, "%s%s: %s", n ? "  \xC2\xB7  " : "", labels[i], tagfind_text(&r->pick.tags, 1u << i, x));
@@ -134,6 +137,32 @@ static void song_row(int i, TagRow *r) {
     }
 }
 
+/* The songs that only their sound can tell, and the way to an account. */
+static void connect_row(int songs) {
+    char code[24], text[200], count[48];
+    LinkState s = soundid_link(code);
+    if (s == LINK_DONE) { soundid_connect_stop(); tagjob_again(ROW_NEEDS_KEY); return; }
+    kit_count(count, sizeof count, songs, "song isn't", "songs aren't");
+    if (s == LINK_NONE) snprintf(text, sizeof text, "%s in the music databases by name. Connect AcoustID to find %s by sound.", count, songs == 1 ? "it" : "them");
+    else if (s == LINK_WAITS) snprintf(text, sizeof text, "Enter the code %s on acoustid.org to connect.", code);
+    else snprintf(text, sizeof text, "%s", s == LINK_ASKS ? "Asking AcoustID for a code\xE2\x80\xA6" : s == LINK_DECLINED ? "AcoustID isn't connected, because the code was declined." :
+                  s == LINK_EXPIRED ? "The code is no longer valid. Connect again to get a new one." : "No answer from AcoustID. Check your connection.");
+    if (s == LINK_ASKS || s == LINK_WAITS) bare_wake_in(0.3f);
+    bare_row(.id = BARE_ID("dt_sound"), .width = BARE_GROW, .pad = { 8, 10, 8, 14 }, .gap = 10, .radius = 10, .align = BARE_CENTER, .color = BARE_RGBA(255, 255, 255, 10)) {
+        bare_column(.width = BARE_GROW) bare_text(text, .size = 13, .color = BARE_WHITE, .max_lines = 2);
+        if (s == LINK_WAITS) { if (kit_button(BARE_ID("dt_page"), "Open acoustid.org", false, false)) soundid_open_page(); }
+        else if (s != LINK_ASKS && kit_button(BARE_ID("dt_connect"), "Connect", false, false)) soundid_connect();
+    }
+}
+
+/* What a search sends, for the last line of the sheet. */
+static const char *who_gets(void) {
+    bool video = covers_youtube_enabled(), sound = soundid_on();
+    return video && sound ? "Names and lengths go to iTunes and MusicBrainz, video IDs to YouTube, and sound fingerprints to AcoustID." :
+           sound ? "Names and lengths go to iTunes and MusicBrainz, and sound fingerprints to AcoustID." :
+           video ? "Names and lengths go to iTunes and MusicBrainz, and video IDs to YouTube." : "Names and lengths go to iTunes and MusicBrainz.";
+}
+
 /* All fields of one song: the value now, and the new one. */
 static void song_fields(TagRow *r) {
     unsigned all = r->state == ROW_FOUND ? tagfind_changes(&r->have, &r->pick, S.replace) : 0;
@@ -157,10 +186,10 @@ static void song_fields(TagRow *r) {
 
 void details_sheet(BareVec2 size) {
     if (!S.open) return;
-    int n, songs = 0, waits = 0;
+    int n, songs = 0, waits = 0, sounds = 0;
     TagRow *rows = tagjob_rows(&n);
     TagJob job = tagjob_running();
-    for (int i = 0; i < n; i++) { songs += tagjob_fields(&rows[i], S.replace) != 0; waits += rows[i].wrote == WROTE_WAITS; }
+    for (int i = 0; i < n; i++) { songs += tagjob_fields(&rows[i], S.replace) != 0; waits += rows[i].wrote == WROTE_WAITS; sounds += rows[i].state == ROW_NEEDS_KEY; }
     if (S.at >= n) S.at = 0;
     for (int i = 0; !S.chosen && i < n; i++)   /* the first song with something to see */
         if (tagjob_fields(&rows[i], S.replace)) { S.at = i; S.chosen = true; }
@@ -178,7 +207,7 @@ void details_sheet(BareVec2 size) {
                 bare_box(.width = BARE_GROW);
                 if (kit_icon_button(BARE_ID("dt_close"), "Close", IC_CLOSE, 11, 32, false)) close = true;
             }
-            if (job == TAGJOB_SEARCH) snprintf(text, sizeof text, "Checking song %d of %d\xE2\x80\xA6", tagjob_done() + (tagjob_done() < n), n);
+            if (job == TAGJOB_SEARCH) snprintf(text, sizeof text, "Checking song %d of %d\xE2\x80\xA6", tagjob_done() + (tagjob_done() < tagjob_total()), tagjob_total());
             else if (job != TAGJOB_NONE) snprintf(text, sizeof text, tagjob_rests() ? "The last songs change when they end." : waits ? "Changing the tags\xE2\x80\xA6" : tagjob_waits() ? "The last old tags come back when their songs end." : "Restoring the old tags\xE2\x80\xA6");
             else if (!S.online) snprintf(text, sizeof text, "%s", store_is_private() ? "Private playback doesn't search online." : "Online search for music details is off in Conqueror's settings.");
             else {
@@ -186,6 +215,7 @@ void details_sheet(BareVec2 size) {
                 snprintf(text, sizeof text, songs ? "New details for %s." : "No new details to write.", count);
             }
             bare_text(text, .size = 13, .color = DIM);
+            if (sounds && job == TAGJOB_NONE && soundid_on()) connect_row(sounds);
             bare_row(.width = BARE_GROW, .gap = 6, .align = BARE_CENTER, .a11y = { .role = BARE_ROLE_GROUP, .label = "What changes" }) {
                 if (kit_chip(BARE_ID("dt_fill"), "Fill empty fields", !S.replace, BARE_ROLE_RADIO)) S.replace = false;
                 if (kit_chip(BARE_ID("dt_replace"), "Replace all fields", S.replace, BARE_ROLE_RADIO)) S.replace = true;
@@ -202,7 +232,7 @@ void details_sheet(BareVec2 size) {
                 }
             }
             bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
-                bare_text(S.online ? covers_youtube_enabled() ? "Names and lengths go to iTunes and MusicBrainz, and video IDs to YouTube." : "Names and lengths go to iTunes and MusicBrainz." : " ", .size = 11.5f, .color = FAINT, .nowrap = true, .ellipsis = true, .max_lines = 1);
+                bare_text(S.online ? who_gets() : " ", .size = 11.5f, .color = FAINT, .nowrap = true, .ellipsis = true, .max_lines = 1);
                 bare_box(.width = BARE_GROW);
                 if (job == TAGJOB_SEARCH) { if (kit_button(BARE_ID("dt_stop"), "Stop", false, false)) tagjob_cancel(); }
                 else if (S.undo && kit_button(BARE_ID("dt_undo"), "Undo last change", false, job != TAGJOB_NONE && !tagjob_rests())) tagjob_undo();
@@ -215,6 +245,7 @@ void details_sheet(BareVec2 size) {
     if (close) {
         S.open = false;
         tagjob_cancel();
+        soundid_connect_stop();
         bare_wake();
     }
 }

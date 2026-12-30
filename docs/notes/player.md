@@ -16,6 +16,8 @@ picture and shows *Up next*.
 | `art.c`, `artjob.c`, `../covergen.c` | The picture of an item, the search for missing covers, and the covers that are drawn from names |
 | `details.c`, `tagjob.c`, `../tagfind.c`, `../tagwrite.c` | *Song details*: the sheet, its worker, the match rules, the write with a journal |
 | `lyrics.c`, `lyricjob.c` | The reader of LRC files, and the search for words |
+| `soundid.c`, `../acoustid.c` | The names from the sound (AcoustID): the fingerprint, the account of the user, the answers |
+| `taste.c` | What the log of plays (`player-log.txt`) says about a song, for the shuffle |
 | `sound.c`, `soundrule.c`, `loud.c` | The equalizer, even loudness, crossfade, night sound and the sleep timer |
 
 ## Rules that are easy to break
@@ -33,6 +35,12 @@ picture and shows *Up next*.
 - **Commands to mpv.** mpv keeps about 1,000 answers. `queue.c` sends 400 commands at most and keeps the rest, or a long queue loses songs.
 - **The order of covers.** The choice of the user, the file, a picture next to the song, the internet, then a generated cover. A generated
   cover is never saved and never goes to a file. Large views show "Generated cover".
+- **Names from the sound (`soundid.c`).** Only a build with a key for AcoustID has this: `-DCONQUEROR_ACOUSTID_KEY=<key>`, or the variable with this
+  name at the first run of cmake. Never write the key into a file of the repository. The search asks for the sound only when the names give nothing.
+  The fingerprint, the length and the keys leave the PC, never a name or a path. Each user connects an account of AcoustID.
+- **The log of plays (`store.c`).** `player-log.txt` has a hash of each song, the time, how it started and how it ended, and no name. "Clear history"
+  deletes it. The shuffle uses it only when "Learn from my plays" is on (off at the start). Run `bench_shuffle <player-log.txt>` on a log of four weeks
+  or more before you change this start value: it tells if the log predicts the skips better than the shuffle without it.
 - **YouTube (`../ytcover.c`).** A song that no database knows gets the cover of its album track. With a video ID in the name or the comment of
   the file, only this upload counts. yt-dlp reads the pages, without the configuration and the cookies of the user. One call each 4
   seconds, 600 in a day, and 6 hours of pause after a block. `CONQUEROR_COVERS_LIVE=youtube test_covers` tries it with known songs.
@@ -51,6 +59,7 @@ picture and shows *Up next*.
 
 ## Tests
 
-- Without a window: `test_plist`, `test_shuffle`, `test_tagfind`, `test_tagwrite`, `test_covergen`, `test_lyrics`, `test_soundrule`, `test_store`, `test_covers`, `test_ytcover`, `test_toolfind`.
+- Without a window: `test_plist`, `test_shuffle`, `test_tagfind`, `test_tagwrite`, `test_covergen`, `test_lyrics`, `test_soundrule`, `test_store`, `test_covers`, `test_ytcover`, `test_toolfind`, `test_taste`,
+  `test_acoustid`, `test_soundid` (it needs the ffmpeg of the build).
 - Hidden window: `python tools/test_player.py <build folder> [script.test]`. It makes its own media, answers as the music databases do, and
   makes no sound. `--keep <folder>` keeps the media for the next run.

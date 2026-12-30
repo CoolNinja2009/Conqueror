@@ -4,7 +4,7 @@
 
 Without scripts, all of tests/bare_player/ run, at the same time. Made-up songs, videos and subtitles are made once with ffmpeg. The first
 line of a script tells what the player opens: "# open: Music" (a path below the media folder), or "# open:" for nothing. "# args: ..." adds
-options of mpv. "# youtube: yes" lets tests/ytdlp_stub.c answer in the place of yt-dlp (UPLOADS below). "# state: <name>=<text>" puts a file into the state folder ("|" is a line break, "{many}" is 3,000 songs). Pictures of "shot" go to
+options of mpv. "# sound: yes" gives the player a key for the false AcoustID. "# youtube: yes" lets tests/ytdlp_stub.c answer in the place of yt-dlp (UPLOADS below). "# state: <name>=<text>" puts a file into the state folder ("|" is a line break, "{many}" is 3,000 songs). Pictures of "shot" go to
 <build folder>/bare-player.
 """
 import os, re, shutil, subprocess, sys, tempfile, glob
@@ -53,6 +53,27 @@ class Databases(http.server.BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def do_POST(self):
+        """AcoustID. A key must be in the head, and no name or path in the body."""
+        body = self.rfile.read(int(self.headers.get('Content-Length', 0))).decode()
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(body).items()}
+        what, user = self.path.partition('/api.acoustid.org/v2/')[2], self.headers.get('Acoustid-User-Key')
+        if self.headers.get('Acoustid-App-Key') != 'testkey' or 'client' in q or 'user' in q or '?' in self.path or set(q) - {'format', 'meta', 'duration', 'fingerprint', 'device'}:
+            return self.answer({'status': 'error', 'error': {'code': 4, 'message': 'invalid API key'}}, code=400)
+        polls = self.server.polls
+        if what == 'user/request_link' and q.get('device') == 'Conqueror':
+            key = f'user{len(polls)}'
+            polls[key] = 0
+            return self.answer({'status': 'ok', 'user': {'apikey': key, 'link': {'code': 'WT14-9E3S', 'url': 'https://acoustid.org/link?code=WT14-9E3S', 'expires': '2099-01-01T00:00:00+00:00'}}})
+        if what == 'user/link_status' and user in polls:
+            polls[user] += 1
+            return self.answer({'status': 'ok', 'key': {'state': 'approved' if polls[user] > 3 else 'pending', 'expires': '2099-01-01T00:00:00+00:00'}})
+        if what == 'lookup' and polls.get(user, 0) > 3 and len(q.get('fingerprint', '')) > 200:
+            title, artist = {'40': ('Harbour Light', 'The Quiet Harbour'), '47': ('Tin Roof', 'Somebody Made Up')}.get(q['duration'], (None, None))
+            found = [{'id': '1', 'score': 0.97, 'recordings': [{'id': '2', 'duration': float(q['duration']), 'title': title, 'artists': [{'id': '3', 'name': artist}]}]}] if title else []
+            return self.answer({'status': 'ok', 'results': found})
+        self.answer({'status': 'error', 'error': {'code': 21, 'message': 'user key required'}}, code=400)
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
@@ -137,6 +158,10 @@ def make_media(root, ffmpeg):
     for i, name in enumerate(['Mira Vale - Slow Neon', 'Mira Vale - Glass Garden', 'Mira Vale - Afterglow (Live)', 'Oskar Lindqvist Trio - Two Stops Early']):
         run('-f', 'lavfi', '-i', f'sine=frequency={250 + i * 30}:duration={[47, 54, 61, 47][i]}', '-c:a', 'libmp3lame', '-b:a', '64k', os.path.join(root, 'Untagged', name + '.mp3'))
     run('-f', 'lavfi', '-i', 'sine=frequency=330:duration=12', os.path.join(root, 'Loose', 'Unknown Song.mp3'))
+    os.makedirs(os.path.join(root, 'Sounds'))
+    for name, length in (('track03', 40), ('AUD-20240113-WA0007', 47), ('12', 33)):      # noise, because one tone gives almost no fingerprint
+        run('-f', 'lavfi', '-i', f'anoisesrc=d={length}:c=pink:seed={length}', '-af', 'tremolo=f=0.3:d=0.9,aphaser', '-map_metadata', '-1', '-c:a', 'libmp3lame', '-b:a', '64k',
+            os.path.join(root, 'Sounds', name + '.mp3'))
     os.makedirs(os.path.join(root, 'YouTube'))
     for name, length in (('Harbour Bells [aaaaaaaaaaA]', 40), ('clip 7 [bbbbbbbbbbE]', 47), ('Mira Vale - Night Ferry', 33)):
         run('-f', 'lavfi', '-i', f'sine=frequency=330:duration={length}', '-c:a', 'libmp3lame', '-b:a', '64k', os.path.join(root, 'YouTube', name + '.mp3'))
@@ -185,6 +210,7 @@ def main():
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Databases)
     with open(os.path.join(media, 'Paper Suns.png'), 'rb') as f:
         server.picture = f.read() + b'\0' * 4096
+    server.polls = {}
     server.thumbnails = [open(os.path.join(media, n), 'rb').read() for n in ('video.jpg', 'album.jpg')]
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
@@ -207,6 +233,9 @@ def main():
                     f.write(text.replace('{many}', '|'.join(['{media}/Loose/Unknown Song.mp3'] * 3000)).replace('|', '\n').replace('{media}', files).replace('{events}', '\n'.join(f'{i + 1:x} {i % 9 + 1:016x} s 100 100 e {i % 24} 0' for i in range(200))))
             env = {**os.environ, 'CONQUEROR_STATE_DIR': state, 'MPV_HOME': os.path.join(root, 'mpv'), 'CONQUEROR_WEB_SERVER': '' if 'offline' in head else f'http://127.0.0.1:{server.server_port}'}
             env['CONQUEROR_YTDLP'] = os.path.join(programs, 'no-yt-dlp')
+            env.pop('CONQUEROR_ACOUSTID_KEY', None)
+            if 'sound' in head:
+                env.update(CONQUEROR_ACOUSTID_KEY='testkey', CONQUEROR_FFMPEG=ffmpeg or find_ffmpeg(build))
             if 'youtube' in head:
                 env.update(CONQUEROR_YTDLP=os.path.join(programs, 'ytdlp_stub' + end), YTDLP_STUB_DIR=os.path.join(state, 'youtube'))
                 make_youtube(env['YTDLP_STUB_DIR'])

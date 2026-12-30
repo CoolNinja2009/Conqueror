@@ -1,6 +1,7 @@
 /* tagfind.c: see tagfind.h. */
 #include "tagfind.h"
 
+#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,6 +10,7 @@
 #include "covers.h"
 #include "json.h"
 #include "webget.h"
+#include "plat/plat_base.h"
 
 #define N 256
 #define COUNT(a) ((int)(sizeof(a) / sizeof *(a)))
@@ -115,6 +117,48 @@ bool tagfind_from_name(TagWant *w, const char *path) {
     if (title) copy(w->have.title, sizeof w->have.title, s.title);
     if (!w->have.artist[0] && (title || tagfind_same(w->have.title, s.title))) copy(w->have.artist, sizeof w->have.artist, s.artist);
     return title;
+}
+
+/* The title is a word for no name, with or without a number. */
+static bool no_title(const char *s) {
+    static const char *const words[] = { "track", "audio", "aud", "song", "rec", "recording", "voice", "file", "untitled", "unknown", "new recording", "vid", "img", "ptt",
+                                         "audio track", "voice recording", "unknown track", "piste", "titel" };
+    char t[N], word[N];
+    copy(t, sizeof t, s);
+    size_t n = 0, letters = 0, others = 0, hex = 0, digits = 0, dashes = 0, all = strlen(t);
+    for (const unsigned char *c = (const unsigned char *)t; *c; c++) {
+        if (*c >= 0x80) others++;
+        else if (isalpha(*c)) { letters++; hex += isxdigit(*c) != 0; }
+        else if (isdigit(*c)) digits++;
+        else if (*c == '-') dashes++;
+    }
+    if (others) return false;                                             /* a name in a different script can be short */
+    if (letters <= 2) return true;                                        /* also digits and signs only */
+    if (hex == letters && digits && hex + digits >= 12 && hex + digits + dashes == all) return true;   /* a hash or a UUID */
+    /* the letters before the first digit, without signs at the end; after the digits no other word than a mark such as WA0007 */
+    for (const char *c = t; *c && !isdigit((unsigned char)*c) && n + 1 < sizeof word; c++) word[n++] = (char)(*c == '_' || *c == '-' || *c == '.' ? ' ' : tolower((unsigned char)*c));
+    while (n && (word[n - 1] == ' ' || word[n - 1] == '(' || word[n - 1] == '#')) n--;
+    word[n] = 0;
+    bool known = false;
+    for (int i = 0; i < COUNT(words); i++) known |= !strcmp(word, words[i]);
+    if (!known) return false;
+    int rest = 0;
+    for (const char *c = strpbrk(t, "0123456789"); c && *c; c++) rest += isalpha((unsigned char)*c) != 0;
+    return rest <= 2;                                                     /* WA, or the T of a time */
+}
+
+bool tagfind_useless(const TagSet *have, const char *path) {
+    if (have->artist[0] && !empty_name(have->artist)) return false;
+    if (have->title[0] && !empty_name(have->title)) return no_title(have->title);
+    const char *a = strrchr(path, '/'), *b = strrchr(path, PLAT_SEPC), *s = a > b ? a : b;
+    char name[N];
+    s = s ? s + 1 : path;
+    const char *dot = strrchr(s, '.');
+    size_t n = dot && dot > s ? (size_t)(dot - s) : strlen(s);
+    if (n >= sizeof name) return false;
+    memcpy(name, s, n);
+    name[n] = 0;
+    return no_title(name);
 }
 
 /* ---- the requests ---- */

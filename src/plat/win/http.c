@@ -78,14 +78,13 @@ done:
     return err;
 }
 
-bool plat_http_get(const char *url, const char *user_agent, uint32_t timeout_ms, size_t max_bytes,
-                   PlatHttpResult *out) {
+static bool whole(const char *url, const char *user_agent, uint32_t timeout_ms, const wchar_t *headers, const char *post, size_t max_bytes, PlatHttpResult *out) {
     memset(out, 0, sizeof *out);
     bool ok = false;
     char *body = NULL;
     Http h;
     int status = 0;
-    DWORD err = http_open(&h, url, user_agent, timeout_ms, NULL, NULL, &status);
+    DWORD err = http_open(&h, url, user_agent, timeout_ms, headers, post, &status);
     if (err) goto done;
 
     size_t size = 0, cap = 16384;
@@ -118,6 +117,27 @@ done:
     free(body);
     http_close(&h);
     if (!ok) SetLastError(err ? err : ERROR_GEN_FAILURE);
+    return ok;
+}
+
+bool plat_http_get(const char *url, const char *user_agent, uint32_t timeout_ms, size_t max_bytes, PlatHttpResult *out) {
+    return whole(url, user_agent, timeout_ms, NULL, NULL, max_bytes, out);
+}
+
+bool plat_http_post_form(const char *url, const char *user_agent, const char *headers, const char *form, uint32_t timeout_ms, size_t max_bytes,
+                         PlatHttpResult *out) {
+    static const char type[] = "Content-Type: application/x-www-form-urlencoded\r\n";
+    memset(out, 0, sizeof *out);
+    if (strncmp(url, "https://", 8) && strncmp(url, "http://127.0.0.1:", 17)) { SetLastError(ERROR_INVALID_PARAMETER); return false; }
+    size_t n = strlen(headers) + sizeof type;
+    char *all = malloc(n);
+    if (!all) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return false; }
+    memcpy(all, type, sizeof type - 1);
+    memcpy(all + sizeof type - 1, headers, strlen(headers) + 1);
+    wchar_t *w = wide(all);
+    free(all);
+    bool ok = w && whole(url, user_agent, timeout_ms, w, form, max_bytes, out);
+    free(w);
     return ok;
 }
 

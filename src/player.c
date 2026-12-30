@@ -677,6 +677,15 @@ static bool kept_file(const wchar_t *name, wchar_t *out) {
     return dir[0] && path_join(out, WATCH_PATH, dir, name);
 }
 
+bool player_sound_connected(void) {
+    wchar_t path[WATCH_PATH];
+    return kept_file(L"acoustid.key", path) && plat_attrs(path) != PLAT_ATTR_INVALID;
+}
+void player_sound_disconnect(void) {
+    wchar_t path[WATCH_PATH];
+    if (kept_file(L"acoustid.key", path)) plat_delete_file(path);
+}
+
 int player_kept_count(void) {
     wchar_t path[WATCH_PATH];
     PlatFile *f = kept_file(L"player-plays.txt", path) ? plat_file_open(path, PLAT_OPEN_READ | PLAT_SHARE_ALL) : NULL;

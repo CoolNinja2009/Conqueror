@@ -1,0 +1,9 @@
+# open: Sounds
+# A build without a key for AcoustID shows nothing of it.
+click button "Queue"
+click button "Queue options"
+click menu-item "Get song details…"
+expect text "No new details to write."
+expect list-item "track03.mp3" value "Not found."
+wait 1
+expect button "Connect" absent

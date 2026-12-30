@@ -142,6 +142,8 @@ int  plat_zone_id(const PlatChar *path);
 /* ---- items by path --------------------------------------------------------------------------------------------- */
 
 bool plat_delete_file(const PlatChar *path);
+/* Only this user can read the file (mode 0600). Windows: the folders of the user do this already. */
+bool plat_make_private(const PlatChar *path);
 bool plat_make_dir(const PlatChar *path);
 bool plat_remove_dir(const PlatChar *path);        /* an empty folder */
 enum { PLAT_MOVE_REPLACE = 1, PLAT_MOVE_COPY_ALLOWED = 2, PLAT_MOVE_WRITE_THROUGH = 4 };

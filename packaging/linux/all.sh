@@ -24,14 +24,14 @@ for t in ${*:-x86_64 aarch64 musl}; do
         i=conqueror-build; objdump=objdump
         [ $t = aarch64 ] && { i=conqueror-build-arm64; objdump=aarch64-linux-gnu-objdump; image $i Containerfile.arm64; }
         ARCH=$t sh "$here/helpers.sh" "$top/pack-$t" "$top/downloads" fetch
-        podman run --rm $net -v "$top:/work" -e ARCH=$t localhost/$i sh $b/build.sh /work/pack-$t
+        podman run --rm $net -v "$top:/work" -e ARCH=$t -e CONQUEROR_ACOUSTID_KEY localhost/$i sh $b/build.sh /work/pack-$t
         podman run --rm $net -v "$top:/work" -e ARCH=$t -e OBJDUMP=$objdump localhost/$i sh $b/package.sh /work/pack-$t "$o"
         arch_package $t "$top/pack-$t" ;;
     musl)
         image conqueror-build-alpine Containerfile.alpine
         sh "$here/helpers.sh" "$top/pack-x86_64" "$top/downloads" fetch
         podman run --rm $net -v "$top:/work" -e LIBC=-musl -e ONLY=remote localhost/conqueror-build sh $b/build.sh /work/pack-x86_64-musl
-        podman run --rm $net -v "$top:/work" -e LIBC=-musl localhost/conqueror-build-alpine sh $b/build.sh /work/pack-x86_64-musl
+        podman run --rm $net -v "$top:/work" -e LIBC=-musl -e CONQUEROR_ACOUSTID_KEY localhost/conqueror-build-alpine sh $b/build.sh /work/pack-x86_64-musl
         podman run --rm $net -v "$top:/work" -e LIBC=-musl localhost/conqueror-build sh $b/package.sh /work/pack-x86_64-musl "$o" tar ;;
     esac
 done
