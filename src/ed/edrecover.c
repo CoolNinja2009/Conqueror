@@ -26,6 +26,9 @@ typedef struct Head {
     uint32_t disk_links, disk_attrs;
 } Head;
 #define HASHED offsetof(Head, head_size)
+/* The text is UTF-8: that of a UTF-16 or ANSI file of ED_TEXT_MAX bytes is longer than ED_TEXT_MAX, and the user can add
+ * text. The document has no more than INT32_MAX bytes. */
+#define RECORD_MAX (0x7FFFFFFFull + (1u << 20))
 
 void edrecord_free(EdRecord *r) {
     if (!r) return;
@@ -83,7 +86,7 @@ EdRecord *edrecord_unpack(const uint8_t *b, size_t n) {
     if (!b || n < sizeof h) return NULL;
     memcpy(&h, b, sizeof h);
     if (memcmp(h.magic, MAGIC, 8) || h.head_size != sizeof h || h.char_size != sizeof(PlatChar)) return NULL;
-    if (h.path_chars > 40000 || h.name_bytes >= sizeof((EdRecord *)0)->name || h.text_bytes > ED_TEXT_MAX) return NULL;
+    if (h.path_chars > 40000 || h.name_bytes >= sizeof((EdRecord *)0)->name || h.text_bytes > n) return NULL;
     size_t need = sizeof h + (size_t)h.path_chars * sizeof(PlatChar) + h.name_bytes + (size_t)h.text_bytes;
     if (need != n || h.hash != ed_hash(ED_HASH_START, b + HASHED, n - HASHED)) return NULL;
     if (h.encoding > ED_ENC_ANSI || h.eol > ED_EOL_MIXED || h.new_eol > ED_EOL_MIXED) return NULL;
@@ -130,6 +133,9 @@ typedef struct Job {
     PlatChar *file;                    /* delete this file of an earlier run */
 } Job;
 
+/* A file of an earlier run that must go with the next copy of its document, because the write of the last one failed. */
+typedef struct Left { struct Left *next; uint32_t key; PlatChar *file; } Left;
+
 struct EdRecover {
     PlatChar dir[ADDR_MAX];
     PlatChar session[64];
@@ -140,6 +146,7 @@ struct EdRecover {
     bool busy, stop;
     PlatAtomic failed;
     PlatThread *thread;
+    Left *left;                        /* the worker only */
     int taken;                         /* the files that edrecover_take got */
 };
 
@@ -171,6 +178,25 @@ static bool write_record(EdRecover *e, uint32_t key, const EdRecord *r) {
     return ok;
 }
 
+static void left_add(EdRecover *e, uint32_t key, PlatChar *file) {
+    Left *l = malloc(sizeof *l);
+    if (!l) { free(file); return; }     /* the file stays for the next start */
+    *l = (Left){ e->left, key, file };
+    e->left = l;
+}
+
+/* The document has a new copy, or no changes: the old files go. */
+static void left_delete(EdRecover *e, uint32_t key) {
+    for (Left **p = &e->left; *p;) {
+        Left *l = *p;
+        if (l->key != key) { p = &l->next; continue; }
+        *p = l->next;
+        plat_delete_file(l->file);
+        free(l->file);
+        free(l);
+    }
+}
+
 static unsigned worker(void *arg) {
     EdRecover *e = arg;
     plat_lock(&e->lock);
@@ -186,10 +212,13 @@ static unsigned worker(void *arg) {
             bool ok = write_record(e, j->key, j->put);
             if (!ok) plat_atomic_set(&e->failed, 1);
             if (ok && j->put->file) plat_delete_file(j->put->file);   /* the new copy is on the disk: the old one can go */
+            if (ok) left_delete(e, j->key);
+            else if (j->put->file) { left_add(e, j->key, j->put->file); j->put->file = NULL; }
         } else if (j->file) {
             plat_delete_file(j->file);
-        } else if (file_of(e, j->key, L".cqr", p)) {
-            plat_delete_file(p);
+        } else {
+            if (file_of(e, j->key, L".cqr", p)) plat_delete_file(p);
+            left_delete(e, j->key);
         }
         edrecord_free(j->put);
         free(j->file);
@@ -295,7 +324,7 @@ static uint8_t *read_file(const PlatChar *path, size_t *n) {
     PlatFile *f = plat_file_open(path, PLAT_OPEN_READ | PLAT_SHARE_READ | PLAT_SHARE_DELETE);
     uint64_t size = 0;
     uint8_t *b = NULL;
-    if (f && plat_file_size(f, &size) && size >= sizeof(Head) && size < (uint64_t)ED_TEXT_MAX + (1u << 20)) {
+    if (f && plat_file_size(f, &size) && size >= sizeof(Head) && size < RECORD_MAX) {
         b = malloc((size_t)size);
         if (b && !plat_file_read_all(f, b, (size_t)size)) { free(b); b = NULL; }
     }
@@ -434,5 +463,6 @@ void edrecover_stop(EdRecover *e, bool keep) {
     if (d) plat_dir_close(d);
     if (!left) plat_file_delete_on_close(e->lock_file, true);
     plat_file_close(e->lock_file);
+    while (e->left) { Left *l = e->left; e->left = l->next; free(l->file); free(l); }   /* the files stay */
     free(e);
 }

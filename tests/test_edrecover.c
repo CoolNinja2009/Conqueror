@@ -64,6 +64,18 @@ TEST(bytes) {
         CHECK(b->info.disk.size == 5 && b->info.disk.id[3] == 9 && b->info.kind == ED_KIND_TEXT);
     }
     edrecord_free(b);
+    EdRecord *big = make(L"", "x");         /* the UTF-8 text of a UTF-16 file can be over ED_TEXT_MAX */
+    free(big->text);
+    big->len = (size_t)ED_TEXT_MAX + 5000000;
+    big->text = malloc(big->len + 1);
+    memset(big->text, 'y', big->len);
+    size_t bn = 0;
+    uint8_t *bp = edrecord_pack(big, &bn);
+    EdRecord *back = edrecord_unpack(bp, bn);
+    CHECK(back && back->len == big->len);
+    edrecord_free(back);
+    edrecord_free(big);
+    free(bp);
     for (size_t i = 0; i < n; i++) {   /* each byte counts, and each cut */
         p[i] ^= 0x41;
         b = edrecord_unpack(p, n);
@@ -143,6 +155,36 @@ TEST(drop_after_put_with_file) {
     edrecover_stop(e, false);
 }
 
+/* The first copy that replaces a file of an earlier run can't be written: the old file stays, and goes with the next one. */
+TEST(failed_put_keeps_then_removes_old_file) {
+    EdRecover *e = edrecover_start(dir);
+    edrecover_put(e, 1, make(L"", "x"));
+    edrecover_flush(e, 5000);
+    edrecover_stop(e, true);
+    e = edrecover_start(dir);
+    EdRecord **r = NULL;
+    int n = edrecover_take(e, &r);
+    CHECK(n == 1);
+    wchar_t block[ADDR_MAX];                /* a folder with the name of the temporary file stops the write */
+    if (n) {
+        wcscpy(block, r[0]->file);
+        wchar_t *end = wcsrchr(block, L'-');
+        wcscpy(end, L"-5.tmp");
+        CHECK(plat_make_dirs(block) == PLAT_ERR_SUCCESS);
+        EdRecord *a = make(L"", "x");
+        a->file = w_dup(r[0]->file);
+        edrecover_put(e, 5, a);
+        CHECK(edrecover_flush(e, 5000) && edrecover_failed(e) && files(L".cqr") == 1);
+        CHECK(plat_remove_dir(block));
+        edrecover_put(e, 5, make(L"", "x2"));
+        CHECK(edrecover_flush(e, 5000) && !edrecover_failed(e) && files(L".cqr") == 1);
+        edrecover_drop(e, 5);
+        CHECK(edrecover_flush(e, 5000) && files(L".cqr") == 0);
+    }
+    free_all(r, n);
+    edrecover_stop(e, false);
+}
+
 /* The child: it has two documents with changes, tells that they are on the disk, and waits for its end. */
 static int child(const wchar_t *folder) {
     EdRecover *e = edrecover_start(folder);
@@ -214,6 +256,7 @@ int main(int argc, char **argv) {
     RUN(bytes);
     RUN(jobs);
     RUN(drop_after_put_with_file);
+    RUN(failed_put_keeps_then_removes_old_file);
     RUN(killed);
     fx_end();
     return TEST_EXIT();

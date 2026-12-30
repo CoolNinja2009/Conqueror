@@ -34,6 +34,8 @@ static bool match(const char *p, const char *pe, const Rest *next, const char *s
             next = next->next;
             continue;
         }
+        /* two stars between two "/" can also be nothing: the files of the folder itself match too */
+        if (*p == '/' && pe - p >= 4 && p[1] == '*' && p[2] == '*' && p[3] == '/' && match(p + 3, pe, next, s, steps)) return true;
         if (*p == '*') {
             bool deep = p + 1 < pe && p[1] == '*';
             p += deep ? 2 : 1;
@@ -133,6 +135,7 @@ bool edconfig_match(const char *pattern, const char *path) {
         const char *leaf = strrchr(path, '/');
         if (leaf) path = leaf + 1;
     }
+    if (!strncmp(pattern, "**/", 3) && match(pattern + 3, e, NULL, path, &steps)) return true;   /* no folder */
     return match(pattern, e, NULL, path, &steps);
 }
 

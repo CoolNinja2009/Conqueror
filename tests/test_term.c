@@ -385,6 +385,58 @@ TEST(powershell_quotes) {
     CHECK(!term_ps_quote("abcd", out, 4));
 }
 
+/* The parts after a colon belong to the attribute before it. */
+TEST(colon_parts) {
+    Term *t = term_new(20, 3, 0);
+    feed(t, "\x1b[4:3mA\x1b[4:0mB\x1b[38:2::10:20:30mC\x1b[38:2:1:2:3mD\x1b[38:5:7mE\x1b[0;58;2;1;3;7mF");
+    const TermCell *c = term_line(t, 0);
+    CHECK(c[0].attr == TERM_UNDERLINE);
+    CHECK(c[1].attr == 0);
+    CHECK(c[2].fg == (TERM_RGB | 0x0A141E) && c[2].attr == 0);
+    CHECK(c[3].fg == (TERM_RGB | 0x010203) && c[3].attr == 0);
+    CHECK(c[4].fg == (TERM_INDEX | 7) && c[4].attr == 0);
+    CHECK(c[5].fg == TERM_DEFAULT && c[5].attr == 0);
+    feed(t, "\r\n\x1b[0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;4;3mG");   /* more parameters than fit: the rest goes */
+    CHECK(term_line(t, 1)[0].attr == TERM_UNDERLINE && term_line(t, 1)[0].bg == TERM_DEFAULT);
+    term_free(t);
+}
+
+TEST(short_escapes_and_title) {
+    Term *t = term_new(20, 3, 0);
+    feed(t, "\x1b%Ga\x1b#8b\x1b Fc\x1b\x1b[1md");
+    CHECK_LINE(t, 0, "abcd");
+    char s[400] = "\x1b]0;x";
+    for (int i = 0; i < 150; i++) strcat(s, "\xC3\xA9");
+    strcat(s, "\x07");
+    feed(t, s);
+    CHECK(strlen(term_title(t)) >= 254);
+    CHECK((strlen(term_title(t)) - 1) % 2 == 0);              /* no half of a character at the end */
+    term_free(t);
+}
+
+/* A narrow character over one half of a wide one: the other half is empty, and the text after it keeps its column. */
+TEST(half_of_a_wide_character) {
+    Term *t = term_new(20, 3, 0);
+    feed(t, "\xE4\xB8\xADx\ra\r\n\xE4\xB8\xADx\r\x1b[Cb");
+    CHECK_LINE(t, 0, "a x");
+    CHECK_LINE(t, 1, " bx");
+    term_free(t);
+}
+
+/* The pane gets lower while a program has the second screen: the prompt of the first screen stays. */
+TEST(resize_below_second_screen) {
+    Term *t = term_new(10, 5, 10);
+    feed(t, "1\r\n2\r\n3\r\n4\r\n$ vi\x1b[?1049h\x1b[H");
+    term_resize(t, 10, 3);
+    feed(t, "\x1b[?1049l");
+    int x, y;
+    cursor_at(t, &x, &y);
+    CHECK_LINE(t, 2, "$ vi");
+    CHECK_LINE(t, -1, "2");
+    CHECK(x == 4 && y == 2 && term_scrollback(t) == 2);
+    term_free(t);
+}
+
 int main(void) {
     fx_begin(L"term");
     RUN(powershell_quotes);
@@ -394,6 +446,10 @@ int main(void) {
     RUN(utf8);
     RUN(cursor_and_erase);
     RUN(colors);
+    RUN(colon_parts);
+    RUN(short_escapes_and_title);
+    RUN(half_of_a_wide_character);
+    RUN(resize_below_second_screen);
     RUN(scroll_region);
     RUN(alt_screen_and_modes);
     RUN(mouse_and_pushed);

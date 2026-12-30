@@ -364,6 +364,16 @@ void edlsp_notes_free(EdLspNote *v, int n) {
 
 /* ---- hover ------------------------------------------------------------------------------------------------------ */
 
+/* "[text](url)" starts at p. Other brackets are text ("int[]"). */
+static bool link_at(const char *p, const char *end) {
+    int deep = 0;
+    for (; p < end; p++) {
+        if (*p == '[') deep++;
+        else if (*p == ']' && --deep == 0) return p + 1 < end && p[1] == '(';
+    }
+    return false;
+}
+
 static void hover_text(const char *s, bool markdown, char *out, int cap, int *n) {
     bool fence = false;
     while (*s && *n < cap - 2) {
@@ -381,13 +391,17 @@ static void hover_text(const char *s, bool markdown, char *out, int cap, int *n)
             const char *p = s, *end = s + len;
             if (markdown && !fence) while (p < end && *p == '#') p++;
             if (p > s) while (p < end && *p == ' ') p++;
+            bool code = false;
+            int links = 0;
             for (; p < end && *n < cap - 2; p++) {
-                if (markdown && !fence) {
+                if (markdown && !fence && *p == '`') { code = !code; continue; }
+                if (markdown && !fence && !code) {   /* the text of `code` stays as it is */
                     if (*p == '\\' && p + 1 < end) { out[(*n)++] = *++p; continue; }
-                    if (*p == '`' || (*p == '*' && p + 1 < end && p[1] == '*') || (*p == '*' && p > s && p[-1] == '*')) continue;
-                    if (*p == '[') continue;
-                    if (*p == ']') {    /* a link: its text only */
-                        if (p + 1 < end && p[1] == '(') while (p < end && *p != ')') p++;
+                    if ((*p == '*' && p + 1 < end && p[1] == '*') || (*p == '*' && p > s && p[-1] == '*')) continue;
+                    if (*p == '[' && link_at(p, end)) { links++; continue; }
+                    if (*p == ']' && links && p + 1 < end && p[1] == '(') {   /* a link: its text only */
+                        links--;
+                        while (p < end && *p != ')') p++;
                         continue;
                     }
                 }
@@ -410,6 +424,8 @@ void edlsp_hover(const JsonNode *r, char *out, int cap) {
         if (s) hover_text(s, p->type == JSON_STRING || (kind && !strcmp(kind, "markdown")), out, cap, &n);
     }
     while (n && (out[n - 1] == '\n' || out[n - 1] == ' ')) n--;
-    while (n && ((unsigned char)out[n - 1] & 0xC0) == 0x80 && n >= cap - 6) n--;   /* a cut character at the end */
+    int q = n;                          /* a cut character at the end goes, a complete one stays */
+    while (q && n - q < 4 && ((unsigned char)out[q - 1] & 0xC0) == 0x80) q--;
+    if (q && (unsigned char)out[q - 1] >= 0xC0 && q - 1 + seq_len((unsigned char)out[q - 1]) > n) n = q - 1;
     out[n] = 0;
 }

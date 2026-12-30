@@ -208,6 +208,16 @@ TEST(notes_and_hover) {
     edlsp_hover(j, h, 8);
     CHECK(strlen(h) < 8);
     json_free(j);
+    j = J("{'contents':'an int[] of `char **a[i]` in [x[0]](u)'}");
+    edlsp_hover(j, h, sizeof h);
+    CHECK(!strcmp(h, "an int[] of char **a[i] in x[0]"));
+    json_free(j);
+    j = J("{'contents':'ab\xE2\x82\xAC\xE2\x82\xAC'}");
+    edlsp_hover(j, h, 10);                  /* a complete character at the end stays */
+    CHECK(!strcmp(h, "ab\xE2\x82\xAC\xE2\x82\xAC"));
+    edlsp_hover(j, h, 9);                   /* a cut one goes, with its first byte */
+    CHECK(!strcmp(h, "ab\xE2\x82\xAC"));
+    json_free(j);
     edlsp_hover(NULL, h, 8);
     CHECK(!h[0]);
 }

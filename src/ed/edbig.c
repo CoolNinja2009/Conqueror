@@ -304,12 +304,15 @@ static int line_span(EdBig *b, uint64_t line, uint64_t *s, uint64_t *e) {
 static bool utf8_length(EdBig *b, uint64_t s, uint64_t e, uint64_t *out) {
     if (b->enc == ED_ENC_UTF8 || b->enc == ED_ENC_UNKNOWN) { *out = e - s; return true; }
     uint64_t total = 0, pos = s;
+    EdCodec own;         /* not b->codec: that one has the text of the caller */
+    ed_codec_init(&own, b->enc, b->codec.code_page);
+    bool ok = true;
     bool high = false;   /* UTF-16: the unit before was a high surrogate */
     while (pos < e) {
-        if (cancelled(b)) return false;
+        if (cancelled(b)) { ok = false; break; }
         uint64_t n = e - pos < ED_BIG_BLOCK ? e - pos : ED_BIG_BLOCK;
         int64_t got = read_range(b, pos, b->part, n);
-        if (got < 0) return false;
+        if (got < 0) { ok = false; break; }
         if (got == 0) break;   /* the file became shorter */
         if (b->unit == 2) {
             for (int64_t i = 0; i + 1 < got; i += 2) {
@@ -328,14 +331,15 @@ static bool utf8_length(EdBig *b, uint64_t s, uint64_t e, uint64_t *out) {
                 if (i > got - 16 && i > 1) cut = i;
             }
             bool exact;
-            int k = ed_decode_line(&b->codec, b->part, (int)cut, &exact);
-            if (k < 0) { plat_set_last_error(PLAT_ERR_NOT_ENOUGH_MEMORY); return false; }
+            int k = ed_decode_line(&own, b->part, (int)cut, &exact);
+            if (k < 0) { plat_set_last_error(PLAT_ERR_NOT_ENOUGH_MEMORY); ok = false; break; }
             total += (uint64_t)k;
             pos += (uint64_t)cut;
         }
     }
+    ed_codec_free(&own);
     *out = total;
-    return true;
+    return ok;
 }
 
 /* The decoded text of the line [s, e), at most cap UTF-8 bytes (never a part of a character). The text is in

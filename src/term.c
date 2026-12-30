@@ -31,7 +31,8 @@ struct Term {
     bool mouse_sgr, alt_scroll;
     uint64_t pushed;                 /* all lines that went to the scrollback */
     int state;
-    int params[MAX_PARAMS], nparams;
+    int params[MAX_PARAMS + 1], nparams;   /* the last one takes all that is past the limit; csi() drops it */
+    uint32_t sub;                    /* bit i: a colon stands before parameter i (4:3) */
     bool have_param;
     char priv, inter;
     char osc[512];
@@ -168,6 +169,10 @@ static void put_char(Term *t, uint32_t ch) {
     TermCell c = t->pen;
     c.ch = ch;
     TermCell *r = row(t, t->cy);
+    /* half of a wide character that stays would take its cell from the copied text, or show in one cell */
+    int next = t->cx + w;
+    if (r[t->cx].ch == WIDE_CONT && t->cx > 0) r[t->cx - 1].ch = 0;
+    if (next < t->cols && r[next].ch == WIDE_CONT) r[next].ch = 0;
     r[t->cx] = c;
     if (w == 2 && t->cx + 1 < t->cols) {
         c.ch = WIDE_CONT;
@@ -265,7 +270,10 @@ static void sgr(Term *t) {
         case 1: t->pen.attr |= TERM_BOLD; break;
         case 2: t->pen.attr |= TERM_FAINT; break;
         case 3: t->pen.attr |= TERM_ITALIC; break;
-        case 4: t->pen.attr |= TERM_UNDERLINE; break;
+        case 4:   /* 4:0 is no underline, 4:3 a curly one */
+            if (i + 1 < t->nparams && (t->sub >> (i + 1) & 1) && t->params[i + 1] == 0) t->pen.attr &= (uint8_t)~TERM_UNDERLINE;
+            else t->pen.attr |= TERM_UNDERLINE;
+            break;
         case 7: t->pen.attr |= TERM_INVERSE; break;
         case 9: t->pen.attr |= TERM_STRIKE; break;
         case 21: t->pen.attr |= TERM_UNDERLINE; break;
@@ -276,9 +284,15 @@ static void sgr(Term *t) {
         case 29: t->pen.attr &= (uint8_t)~TERM_STRIKE; break;
         case 39: t->pen.fg = TERM_DEFAULT; break;
         case 49: t->pen.bg = TERM_DEFAULT; break;
-        case 38: case 48: {
+        case 38: case 48: case 58: {   /* 58: the color of the underline, which has no use here */
             uint32_t c = TERM_DEFAULT;
-            if (i + 2 < t->nparams && t->params[i + 1] == 5) {
+            int last = i;   /* the last part with a colon: 38:2:<color space>:r:g:b has one more than 38:2:r:g:b */
+            while (last + 1 < t->nparams && (t->sub >> (last + 1) & 1)) last++;
+            if (last - i >= 5 && t->params[i + 1] == 2) {
+                c = TERM_RGB | ((uint32_t)clampi(t->params[i + 3], 0, 255) << 16) |
+                    ((uint32_t)clampi(t->params[i + 4], 0, 255) << 8) | (uint32_t)clampi(t->params[i + 5], 0, 255);
+                i += 5;
+            } else if (i + 2 < t->nparams && t->params[i + 1] == 5) {
                 c = TERM_INDEX | (uint32_t)clampi(t->params[i + 2], 0, 255);
                 i += 2;
             } else if (i + 4 < t->nparams && t->params[i + 1] == 2) {
@@ -290,7 +304,7 @@ static void sgr(Term *t) {
                 break;
             }
             if (p == 38) t->pen.fg = c;
-            else t->pen.bg = c;
+            else if (p == 48) t->pen.bg = c;
             break;
         }
         default:
@@ -300,6 +314,7 @@ static void sgr(Term *t) {
             else if (p >= 100 && p <= 107) t->pen.bg = TERM_INDEX | (uint32_t)(p - 100 + 8);
             break;
         }
+        while (i + 1 < t->nparams && (t->sub >> (i + 1) & 1)) i++;   /* the parts after a colon are no attributes of their own */
     }
 }
 
@@ -338,6 +353,7 @@ static void erase_line(Term *t, int how) {
 }
 
 static void csi(Term *t, char final) {
+    if (t->nparams > MAX_PARAMS) t->nparams = MAX_PARAMS;
     int n = param(t, 0, 1);
     if (final != 'm' && final != 'h' && final != 'l') {
         if (t->inter) {   /* DECSCUSR (" q"), DECSTR ("!p") and other sequences with an intermediate byte */
@@ -423,7 +439,15 @@ static void csi(Term *t, char final) {
 static void osc_end(Term *t) {
     t->osc[t->osc_len] = 0;
     if ((t->osc[0] == '0' || t->osc[0] == '2') && t->osc[1] == ';')
-        snprintf(t->title, sizeof t->title, "%s", t->osc + 2);
+    {
+        size_t n = strlen(t->osc + 2);
+        if (n > sizeof t->title - 1) {
+            n = sizeof t->title - 1;
+            while (n > 0 && ((unsigned char)t->osc[2 + n] & 0xC0) == 0x80) n--;   /* a character stays whole */
+        }
+        memcpy(t->title, t->osc + 2, n);
+        t->title[n] = 0;
+    }
 }
 
 static void control(Term *t, unsigned char c) {
@@ -443,11 +467,13 @@ static void control(Term *t, unsigned char c) {
 static void esc(Term *t, unsigned char c) {
     t->state = S_GROUND;
     switch (c) {
-    case '[': t->state = S_CSI; t->nparams = 0; t->have_param = false; t->priv = t->inter = 0;
+    case '[': t->state = S_CSI; t->nparams = 0; t->have_param = false; t->priv = t->inter = 0; t->sub = 0;
               memset(t->params, 0, sizeof t->params); break;
     case ']': t->state = S_OSC; t->osc_len = 0; break;
     case 'P': case 'X': case '^': case '_': t->state = S_DCS; break;
-    case '(': case ')': case '*': case '+': t->state = S_SKIP1; break;
+    case 0x1b: t->state = S_ESC; break;
+    case '(': case ')': case '*': case '+': case '-': case '.': case '/':   /* a character set, and "ESC % G", "ESC # 8", "ESC SP F" */
+    case '%': case '#': case ' ': t->state = S_SKIP1; break;
     case '7': save_cursor(t); break;
     case '8': restore_cursor(t); break;
     case 'D': linefeed(t); break;
@@ -486,14 +512,15 @@ static void byte(Term *t, unsigned char c) {
         if (c == 0x18 || c == 0x1a) { t->state = S_GROUND; return; }
         if (c < 0x20) { control(t, c); return; }
         if (c >= '0' && c <= '9') {
-            if (!t->have_param) { t->have_param = true; if (t->nparams < MAX_PARAMS) t->nparams++; }
+            if (!t->have_param) { t->have_param = true; if (t->nparams <= MAX_PARAMS) t->nparams++; }
             int *p = &t->params[t->nparams - 1];
             if (*p < 100000) *p = *p * 10 + (c - '0');
             return;
         }
         if (c == ';' || c == ':') {
-            if (!t->have_param && t->nparams < MAX_PARAMS) t->nparams++;   /* an empty parameter is 0 */
+            if (!t->have_param && t->nparams <= MAX_PARAMS) t->nparams++;   /* an empty parameter is 0 */
             t->have_param = false;
+            if (c == ':') t->sub |= 1u << t->nparams;
             return;
         }
         if (c >= '<' && c <= '?') { t->priv = (char)c; return; }
@@ -586,7 +613,11 @@ void term_resize(Term *t, int cols, int rows) {
     if (drop < 0) drop = 0;
     if (!t->alt_on)
         for (int y = 0; y < drop; y++) push_scrollback(t, t->main + (size_t)y * (size_t)t->cols);
-    TermCell *m = resized(t, t->main, cols, rows, t->alt_on ? 0 : drop);
+    int under = t->alt_on ? t->saved.cy - (rows - 1) : drop;   /* the same for the main screen below the second one */
+    if (under < 0) under = 0;
+    if (t->alt_on)
+        for (int y = 0; y < under; y++) push_scrollback(t, t->main + (size_t)y * (size_t)t->cols);
+    TermCell *m = resized(t, t->main, cols, rows, under);
     TermCell *a = resized(t, t->alt, cols, rows, t->alt_on ? drop : 0);
     TermCell *tmp = calloc((size_t)cols, sizeof(TermCell));
     if (!m || !a || !tmp) { free(m); free(a); free(tmp); return; }
@@ -605,6 +636,7 @@ void term_resize(Term *t, int cols, int rows) {
     t->wrap_pending = false;
     t->top = 0;
     t->bot = rows - 1;
+    if (t->alt_on) t->saved.cy -= under;
     t->saved.cx = clampi(t->saved.cx, 0, cols - 1);
     t->saved.cy = clampi(t->saved.cy, 0, rows - 1);
     t->saved_alt.cx = clampi(t->saved_alt.cx, 0, cols - 1);

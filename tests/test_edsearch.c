@@ -737,6 +737,43 @@ TEST(open_set_finds_another_spelling) {
     if (have_short) CHECK(same_bytes(L"spell\\a long file name.txt", "foo\n", 4));
 }
 
+/* A lone CR ends a line for the replace too: ".*" and "[^b]*" stay in one line, and "^" finds each line. */
+TEST(replace_lone_cr) {
+    fx_dir(L"cr");
+    const char a[] = "foo x\rbar y\rfoo z\r\nfoo\n\r";
+    CHECK(write_bytes(L"cr\\a.txt", a, sizeof a - 1));
+    EdFind *f = NULL;
+    EdReplaceFile files[4];
+    int n = search_into(L"cr", "^foo[^!]*", ED_FIND_REGEX, &f, files, 4);
+    CHECK(n == 1);
+    if (n == 1) {
+        EdReplace *r = run_replace("^foo[^!]*", ED_FIND_REGEX, "N", files, n, NULL, NULL, NULL);
+        EdReplaceResult res = edreplace_result(r, 0);
+        CHECK(res.outcome == ED_REPL_REPLACED && res.count == 3);
+        edreplace_free(r);
+        CHECK(same_bytes(L"cr\\a.txt", "N\rbar y\rN\r\nN\n\r", 14));
+    }
+    edfind_free(f);
+}
+
+/* \K: the second match starts directly after the first one. */
+TEST(replace_reset_start) {
+    fx_dir(L"k");
+    CHECK(write_bytes(L"k\\a.txt", "ababab\n", 7));
+    EdFind *f = NULL;
+    EdReplaceFile files[4];
+    int n = search_into(L"k", "a\\Kb", ED_FIND_REGEX, &f, files, 4);
+    CHECK(n == 1);
+    if (n == 1) {
+        EdReplace *r = run_replace("a\\Kb", ED_FIND_REGEX, "c", files, n, NULL, NULL, NULL);
+        EdReplaceResult res = edreplace_result(r, 0);
+        CHECK(res.outcome == ED_REPL_REPLACED && res.count == 3);
+        edreplace_free(r);
+        CHECK(same_bytes(L"k\\a.txt", "acacac\n", 7));
+    }
+    edfind_free(f);
+}
+
 int main(void) {
     fx_begin(L"edsearch");
     RUN(literal_queries);
@@ -753,6 +790,8 @@ int main(void) {
     RUN(substitute_error_text);
     RUN(replace_not_valid_fails_the_file);
     RUN(replace_limit_fails_the_file);
+    RUN(replace_lone_cr);
+    RUN(replace_reset_start);
     RUN(open_set_entries);
     RUN(open_set_of_100_files);
     RUN(open_set_changes_during_the_job);

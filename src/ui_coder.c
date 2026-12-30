@@ -1163,7 +1163,7 @@ static void apply_reload(EdDoc *d, EdLoad *r) {
     d->map = r->map;   /* the document owns the map now */
     r->map = NULL;
     d->fmt0 = format_of(&d->info);
-    d->format_changed = false;
+    d->format_changed = d->fresh = false;
     ui_hex_free(d->hex);   /* the hex view opens again with the new bytes */
     d->hex = NULL;
     put_caret(d, caret);
@@ -1514,6 +1514,10 @@ static void use_new_path(EdDoc *d) {
         d->watched = true;
     }
     d->bar = BAR_NONE;
+    ui_hex_free(d->hex);   /* it has the old path */
+    d->hex = NULL;
+    if (has_text(d)) set_lang(d);
+    coder_config_read(d->uid);
 }
 
 /* A button of a bar: 0, 1 or 2 from the left. */
@@ -1705,9 +1709,16 @@ bool coder_back(void) {
     return false;
 }
 
+static void big_start(EdDoc *d);
+
 /* Selects the place that ui_coder_open_at asked for, when the text is there. */
 static void go_now(EdDoc *d) {
     if (!d->go || !d->loaded) return;
+    if (is_big(d)) {
+        if (d != active_doc() || !W.shown) return;      /* it takes the focus */
+        big_start(d);
+        if (d->big) ui_big_go(d->big, d->go_line > 0 ? (uint64_t)d->go_line : 0);
+    }
     d->go = false;
     if (!has_text(d)) return;
     int lines = bare_doc_lines(d->doc), n = 0;
@@ -1733,6 +1744,13 @@ static void dedupe(EdDoc *d) {
         EdDoc *o = W.docs[i];
         if (o == d || !same_file(o, d) || modified(d)) continue;   /* never drop changes (a recovered text) */
         bool was_active = active_doc() == d;
+        if (d->go) {                    /* the place that waits for the text */
+            o->go = true;
+            o->go_utf16 = d->go_utf16;
+            o->go_line = d->go_line;
+            o->go_col = d->go_col;
+            o->go_len = d->go_len;
+        }
         close_doc(d);
         if (was_active) W.active = doc_index(o);
         return;

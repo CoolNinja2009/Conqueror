@@ -34,6 +34,7 @@ static struct {
     int qn, qcap;
     bool ended;                /* the reader thread ended: the console closed */
     bool exited;               /* the shell ended */
+    double ended_at;           /* bare_time() when the console closed before the shell gave its code; 0: it did not */
     uint32_t code;
     bool powershell;
     char shell_name[64];
@@ -54,11 +55,16 @@ static struct {
     float wheel_rest;          /* the part of a wheel step that did not make a full line or notch */
     bool unbound;              /* the edit keys of the text fields are unbound now */
     bool focus_next;
+    bool had_focus, esc_prev;  /* the input had the focus, and Escape was down, in the last frame */
     BareId drag_id;            /* the edge or the bar that is being dragged, or 0 */
     float drag_from, drag_h;
 } T;
 
 #define INPUT_ID BARE_ID("term_input")
+
+/* The Escape key for a shell, before a text. ConPTY reads "ESC S" as Alt+S, so the plain character would remove nothing
+ * from the line. These two are the key down and up in the form of the Windows console. */
+#define ESC_KEY "\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_"
 
 /* ---- the shell ------------------------------------------------------------------------------------------------- */
 
@@ -132,8 +138,8 @@ static void shell_cmdline(wchar_t *out, int cap) {
 #endif
 }
 
-/* Ends the shell and the reader; the model stays (its text shows until a restart). */
-static void pty_stop(void) {
+/* Ends the shell and the reader. The output that the reader took stays in the queue. */
+static void pty_end(void) {
     if (!T.pty) return;
     plat_pty_close(T.pty);
     if (!plat_thread_join(T.reader, 3000)) {   /* the read did not end: stop it */
@@ -145,15 +151,21 @@ static void pty_stop(void) {
     plat_pty_free(T.pty);
     T.pty = NULL;
     plat_lock(&T.lock);
-    T.qn = 0;
     T.ended = false;
     plat_unlock(&T.lock);
 }
 
-static void start_folder(wchar_t *out, int cap) {
+/* The same, without the output that waits; the model stays (its text shows until a restart). */
+static void pty_stop(void) {
+    if (!T.pty) return;
+    pty_end();
+    T.qn = 0;
+}
+
+static void start_folder(wchar_t *out, int cap, bool home) {
     out[0] = 0;
     Tab *t = active_tab();
-    if (t && t->kind == LOC_DIR && t->path && !t->arc && !t->remote && plat_attrs(t->path) != PLAT_ATTR_INVALID)
+    if (!home && t && t->kind == LOC_DIR && t->path && !t->arc && !t->remote && plat_attrs(t->path) != PLAT_ATTR_INVALID)
         wcsncpy(out, t->path, (size_t)cap - 1);
     else if (plat_env_expand(PL("%USERPROFILE%"), out, cap) <= 0 || out[0] == L'%')
         out[0] = 0;
@@ -163,6 +175,7 @@ static void start_folder(wchar_t *out, int cap) {
 static bool pty_start(void) {
     T.err[0] = 0;
     T.exited = false;
+    T.ended_at = 0;
     if (!plat_pty_supported()) {
         snprintf(T.err, sizeof T.err, W_NO_PTY);
         return false;
@@ -172,14 +185,19 @@ static bool pty_start(void) {
     else {   /* a new shell: the modes of the program that ended do not stay */
         static const char modes[] = "\x1b[?1049l\x1b[?1000l\x1b[?1006l\x1b[?1007h\x1b[?2004l\x1b[?1l\x1b[?25h\x1b[r\x1b[999B\x1b[0m";
         if (term_alt_screen(T.term) || term_mouse(T.term)) term_feed(T.term, modes, (int)sizeof modes - 1);
+        else term_feed(T.term, "\x1b[?2004l\x1b[!p", 12);   /* a hidden cursor and a scroll region too; the cursor stays */
         term_resize(T.term, cols, rows);
     }
     if (!T.term) { snprintf(T.err, sizeof T.err, "There isn't enough memory for the terminal."); return false; }
     wchar_t *cmd = malloc(sizeof(wchar_t) * 4096);
     if (!cmd) return false;
     shell_cmdline(cmd, 4096);
-    start_folder(T.cwd, ADDR_MAX);
+    start_folder(T.cwd, ADDR_MAX, false);
     T.pty = plat_pty_start(cmd, T.cwd[0] ? T.cwd : NULL, cols, rows);
+    if (!T.pty && T.cwd[0]) {   /* a folder that no program can start in (no permission, a long path): the home folder */
+        start_folder(T.cwd, ADDR_MAX, true);
+        T.pty = plat_pty_start(cmd, T.cwd[0] ? T.cwd : NULL, cols, rows);
+    }
     free(cmd);
     if (!T.pty) {
         snprintf(T.err, sizeof T.err, "%s didn't start (error %lu).", T.shell_name, (unsigned long)plat_last_error());
@@ -305,7 +323,7 @@ bool ui_term_type(const wchar_t *folder, const char *const *argv, int argc) {
     }
     bool was = T.open;
     if (!T.open) open_pane();
-    if (T.exited) { pty_stop(); if (!pty_start()) app_toast("%s", T.err); }
+    else if (T.exited || !T.pty) { pty_stop(); if (!pty_start()) app_toast("%s", T.err[0] ? T.err : "The terminal didn't start."); }
     if (!was) T.focus_next = false;     /* the focus stays in the text */
     if (!T.pty) return false;
     char *cmd = malloc(CAP), *dir8 = malloc(ADDR_MAX * 3);
@@ -315,8 +333,8 @@ bool ui_term_type(const wchar_t *folder, const char *const *argv, int argc) {
         u8_from_w(dir8, ADDR_MAX * 3, folder, -1);
         /* always with the folder: the user can go to a different one in the shell, and no one tells the pane */
 #ifdef _WIN32
-        /* Escape removes what is typed. "Escape, P" starts a control string in a terminal, so the "&" stands between. */
-        k = snprintf(cmd, CAP, T.powershell ? "\x1b& Push-Location -LiteralPath " : "\x1bpushd ");
+        /* Escape removes what is typed. */
+        k = snprintf(cmd, CAP, T.powershell ? ESC_KEY "Push-Location -LiteralPath " : ESC_KEY "pushd ");
 #else
         k = snprintf(cmd, CAP, "\x15 (cd -- ");
 #endif
@@ -378,6 +396,8 @@ static void paste(void) {
     if (br) { memcpy(s, "\x1b[200~", 6); k = 6; }
     for (size_t i = 0; i < n; i++) {   /* line breaks go as CR, as a terminal sends Enter */
         if (c[i] == '\r' && c[i + 1] == '\n') continue;
+        /* a control character in the text would act as a key: ESC [ 201 ~ ends the paste, and the rest runs */
+        if (((unsigned char)c[i] < 32 && c[i] != '\t' && c[i] != '\r' && c[i] != '\n') || c[i] == 127) continue;
         s[k++] = c[i] == '\n' ? '\r' : c[i];
     }
     if (br) { memcpy(s + k, "\x1b[201~", 6); k += 6; }
@@ -416,7 +436,17 @@ bool ui_term_keys(void) {
         ui_cmd(UC_TERM_PANE, active_tab());
         return true;
     }
+    bool had = T.had_focus;
+    T.had_focus = false;   /* ui_term_pane sets it again, in each frame that shows the pane */
+    if (T.open && T.term && had && !ui_term_focused() && !T.exited && shift() && bare_key_down(BARE_KEY_TAB)) {
+        /* Bare moved the focus back at Shift+Tab: it stays here, and the program gets the key */
+        bare_focus(INPUT_ID);
+        send_str("\x1b[Z");
+        T.scroll = 0;
+        return true;
+    }
     if (!ui_term_focused() || !T.term) return false;
+    bool esc = bare_key_down(BARE_KEY_ESCAPE) && !T.esc_prev;   /* Bare takes the press of Escape for the field */
     bool c = ctrl(), s = shift();
     if (c && s && bare_key_pressed(BARE_KEY_C)) { copy_selection(); return true; }
     if ((c && bare_key_pressed(BARE_KEY_V)) || (s && bare_key_pressed(BARE_KEY_INSERT))) { paste(); return true; }
@@ -432,8 +462,8 @@ bool ui_term_keys(void) {
     int view = 0;   /* a key for the program puts the view back at the end */
     if (bare_key_pressed(BARE_KEY_ENTER)) send_str(alt() ? "\x1b\r" : "\r");
     else if (bare_key_pressed(BARE_KEY_BACKSPACE)) send_str(c ? "\x17" : alt() ? "\x1b\x7f" : "\x7f");
-    else if (bare_key_pressed(BARE_KEY_TAB)) send_str(s ? "\x1b[Z" : "\t");
-    else if (bare_key_pressed(BARE_KEY_ESCAPE)) send_str("\x1b");
+    else if (bare_key_pressed(BARE_KEY_TAB)) send_str(s ? "\x1b[Z" : "\t");   /* Ctrl+Shift+Tab comes here */
+    else if (esc || bare_key_pressed(BARE_KEY_ESCAPE)) send_str("\x1b");
     else if (bare_key_pressed(BARE_KEY_UP)) send_key(app_keys ? "\x1bOA" : "\x1b[A", 'A', 0);
     else if (bare_key_pressed(BARE_KEY_DOWN)) send_key(app_keys ? "\x1bOB" : "\x1b[B", 'B', 0);
     else if (bare_key_pressed(BARE_KEY_RIGHT)) send_key(app_keys ? "\x1bOC" : "\x1b[C", 'C', 0);
@@ -516,13 +546,21 @@ static void pump(void) {
     }
     if (more) app_wake();
     uint32_t code = 0;
-    if (T.pty && !T.exited && (ended || plat_pty_exited(T.pty, &code))) {
+    bool gone = T.pty && !T.exited && plat_pty_exited(T.pty, &code);
+    if (ended && !gone && T.pty && !T.exited) {   /* the console closed first: the code comes a moment later */
+        if (T.ended_at <= 0) T.ended_at = bare_time();
+        gone = bare_time() - T.ended_at > 1;
+        bare_wake_in(0.02f);
+    }
+    if (gone) {
         T.exited = true;
         T.code = code;
         char note[160];
         snprintf(note, sizeof note, "\r\n\x1b[0;90m[%s ended with code %lu. Press Enter to start it again.]\x1b[0m\r\n",
                  T.shell_name, (unsigned long)code);
-        pty_stop();
+        pty_end();
+        if (T.qn) term_feed(T.term, T.q, T.qn);   /* the last output of the shell; the reader ended */
+        T.qn = 0;
         term_feed(T.term, note, (int)strlen(note));
     }
     /* New lines move the text up. A view that is not at the end stays on its lines, and so does the selection. */
@@ -562,12 +600,12 @@ static void follow_tab(void) {
     k += snprintf(cmd + k, sizeof cmd - (size_t)k, "'\r");
 #else
     if (T.powershell) {   /* single quotes, with each quote doubled */
-        k = snprintf(cmd, sizeof cmd, "\x1bSet-Location -LiteralPath '");
+        k = snprintf(cmd, sizeof cmd, ESC_KEY "Set-Location -LiteralPath '");
         if (!term_ps_quote(p, cmd + k, (int)sizeof cmd - k - 8)) return;
         k += (int)strlen(cmd + k);
         k += snprintf(cmd + k, sizeof cmd - (size_t)k, "'\r");
     } else {
-        k = snprintf(cmd, sizeof cmd, "\x1b" "cd /d \"%s\"\r", p);
+        k = snprintf(cmd, sizeof cmd, ESC_KEY "cd /d \"%s\"\r", p);
     }
 #endif
     send(cmd, k);
@@ -738,7 +776,7 @@ static void do_paste(void) { paste(); T.focus_next = true; }
 static void do_clear(void) {
     if (!T.term) return;
     term_clear(T.term);
-    send_str(PLAT_SEPC == '/' ? "\x0c" : T.powershell ? "\x1b" "Clear-Host\r" : "\x1b" "cls\r");   /* Ctrl+L in a Linux shell */
+    send_str(PLAT_SEPC == '/' ? "\x0c" : T.powershell ? ESC_KEY "Clear-Host\r" : ESC_KEY "cls\r");   /* Ctrl+L in a Linux shell */
     T.has_sel = false;
     T.focus_next = true;
 }
@@ -778,7 +816,8 @@ static void drag_height(BareState s) {
 }
 
 void ui_term_pane(void) {
-    if (!T.open) { unbind_edit_keys(false); return; }
+    T.esc_prev = bare_key_down(BARE_KEY_ESCAPE);
+    if (!T.open) { T.had_focus = false; unbind_edit_keys(false); return; }
     measure();
     pump();
     follow_tab();
@@ -920,4 +959,5 @@ void ui_term_pane(void) {
             }
         }
     }
+    T.had_focus = bare_focused() == INPUT_ID;
 }

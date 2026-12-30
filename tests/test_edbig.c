@@ -362,12 +362,36 @@ TEST(binary_and_missing) {
     }
 }
 
+/* An ANSI line of more than one read block: the full length comes from later parts, the text is still its start. */
+TEST(ansi_long_line) {
+    uint32_t cp = plat_ansi_code_page();
+    if (cp == 65001 || cp == 932 || cp == 936 || cp == 949 || cp == 950) return;
+    size_t n = 200000;
+    char *s = malloc(n), text[ED_BIG_TEXT + 1];
+    memset(s, 'z', n);
+    memcpy(s, "start\xE9", 6);
+    for (size_t i = 6; i < 5000; i++) s[i] = 'a';
+    wchar_t path[MAX_PATH * 2];
+    fx_path(path, L"ansi.txt");
+    CHECK(write_bytes(path, s, n));
+    EdBig *b = edbig_open(path, NULL, NULL);
+    EdBigInfo in;
+    uint64_t full = 0;
+    CHECK(b && wait_done(b, &in) && in.encoding == ED_ENC_ANSI);
+    int len = get_line(b, 0, text, &full);
+    CHECK(len == ED_BIG_TEXT && !strncmp(text, "start", 5) && text[len - 1] == 'a');
+    CHECK(full >= n);
+    edbig_close(b);
+    free(s);
+}
+
 int main(void) {
     fx_begin(L"edbig");
     RUN(mixed_file);
     RUN(cancel);
     RUN(utf16);
     RUN(long_lines);
+    RUN(ansi_long_line);
     RUN(binary_and_missing);
     fx_end();
     return TEST_EXIT();

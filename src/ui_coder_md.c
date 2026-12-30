@@ -99,7 +99,8 @@ static void open_link(const CoderDoc *d, const char *url) {
             if (t) t[k] = 0;
             wchar_t dir[ADDR_MAX];
             w_from_u8(w, ADDR_MAX, t ? t : "", -1);
-            if (path_parent(d->path, dir, ADDR_MAX) && path_join(path, ADDR_MAX, dir, w) && plat_attrs(path) != PLAT_ATTR_INVALID) {
+            if (plat_is_sep(w[0]) || wcschr(w, L':')) app_toast("Conqueror doesn't open links of this kind.");    /* %5C%5Cserver */
+            else if (path_parent(d->path, dir, ADDR_MAX) && path_join(path, ADDR_MAX, dir, w) && plat_attrs(path) != PLAT_ATTR_INVALID) {
                 coder_mark_place();
                 ui_coder_open(path);
             } else app_toast("\"%s\" isn't there.", t ? t : url);

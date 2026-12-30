@@ -246,6 +246,7 @@ static void srv_stop(Srv *s) {
     s->l = NULL;
     s->ready = false;
     if (Q.comp.srv == s) coder_lsp_complete_stop();
+    if (Q.rename.srv == s) coder_rename_failed("the language server stopped");
     Ask *a[] = { &Q.hover, &Q.place, &Q.rename };
     for (int i = 0; i < countof(a); i++) if (a[i]->srv == s) memset(a[i], 0, sizeof *a[i]);
     if (Q.format.srv == s) {
@@ -290,8 +291,10 @@ bool coder_apply_edits(uint32_t uid, const EdLspEdit *e, int n, bool utf8) {
     if (!v) return false;
     for (int i = 0; i < n; i++) {       /* the caret stays on its line */
         if (v[i].start.line >= at.line) break;
-        for (const char *p = v[i].text; *p; p++) above += *p == '\n';
-        above -= (v[i].end.line < at.line ? v[i].end.line : at.line) - v[i].start.line;
+        int had = (v[i].end.line < at.line ? v[i].end.line : at.line) - v[i].start.line, has = 0;
+        for (const char *p = v[i].text; *p; p++) has += *p == '\n';
+        if (v[i].end.line > at.line && has > had) has = had;    /* the caret is in the text that changes */
+        above += has - had;
     }
     bool ok = bare_doc_apply(d.doc, v, n);
     free(v);

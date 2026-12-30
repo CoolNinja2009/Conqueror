@@ -340,6 +340,7 @@ bool edlsp_feed(EdLspFrames *f, const char *data, size_t n, void (*fn)(void *, c
 #define ANSWER_MS 10000
 #define INIT_MS 60000
 #define GRACE_MS 1500
+#define STUCK_MS 500                    /* a write that takes longer: the server does not read */
 
 typedef struct Out { struct Out *next; size_t len; char data[1]; } Out;
 typedef struct Pending { uint32_t id, wire; EdLspAsk what; uint64_t until; char *body; } Pending;
@@ -359,6 +360,7 @@ struct EdLsp {
     Out *first, *last;
     size_t waiting;
     size_t writing;                    /* the bytes of the write that runs now */
+    uint64_t write_since;              /* when it started */
     EdLspEvent *ev_first, *ev_last;
     EdLspState state;
     bool told_stop;
@@ -610,6 +612,7 @@ static unsigned writer_main(void *arg) {
             if (!l->first) l->last = NULL;
             l->waiting -= o->len;
             l->writing = o->len;
+            l->write_since = plat_ticks_ms();
         }
         bool gone = l->state == EDLSP_STOPPED;
         plat_unlock(&l->lock);
@@ -702,7 +705,9 @@ void edlsp_free(EdLsp *l) {
     puts_(&b, "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}");
     send_free(l, &b);
     plat_lock(&l->lock);
-    bool stuck = l->waiting + l->writing > 65536 && l->state != EDLSP_STARTING;
+    /* The pipe holds 64 KB: also a short write waits for ever when the server does not read. */
+    bool stuck = (l->waiting + l->writing > 65536 && l->state != EDLSP_STARTING) ||
+                 (l->writing && plat_ticks_ms() - l->write_since > STUCK_MS);
     uint32_t pid = stuck && l->proc ? plat_proc_id(l->proc) : 0;
     plat_atomic_set(&l->stop, 1);
     plat_cond_wake_all(&l->cond);

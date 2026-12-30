@@ -242,6 +242,10 @@ TEST(classification_table) {
     CHECK(i.encoding == ED_ENC_UNKNOWN);
     i = classify("caf\xC3\xA9 \xF0\x9F\x98\x80", 10, PLAT_ATTR_ARCHIVE, 1);
     CHECK(i.encoding == ED_ENC_UTF8 && i.read_only == 0 && i.eol == ED_EOL_NONE && i.new_eol == ED_EOL_CRLF);
+    i = classify("\xFF\xFE\xFF\xFE" "a\0", 6, PLAT_ATTR_ARCHIVE, 1);   /* two BOMs: the widget would remove the second */
+    CHECK(i.encoding == ED_ENC_UTF16LE && i.bom && i.read_only == ED_RO_ENCODING);
+    i = classify("\xEF\xBB\xBF\xEF\xBB\xBF" "a", 7, PLAT_ATTR_ARCHIVE, 1);
+    CHECK(i.encoding == ED_ENC_UTF8 && i.bom && i.read_only == ED_RO_ENCODING);
     i = classify("\xEF\xBB\xBF" "a\xFF", 5, PLAT_ATTR_ARCHIVE, 1);   /* a UTF-8 BOM, then a bad byte */
     CHECK(i.encoding == ED_ENC_UTF8 && i.bom && i.read_only == ED_RO_ENCODING);
 

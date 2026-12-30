@@ -172,7 +172,8 @@ int edregex_substitute(EdRegex *re, const char *s, int len, int start, const cha
         bool found = false;
         while (from <= len && run(re, s, len, from, PCRE2_NOTEMPTY)) {
             if (ov[0] == (PCRE2_SIZE)start && ov[1] > ov[0]) { found = true; break; }
-            from = (int)(ov[1] > ov[0] ? ov[1] : ov[0]) + 1;
+            /* the next match can start at the end of this one */
+            from = ov[1] > ov[0] && (int)ov[1] > from ? (int)ov[1] : (int)(ov[1] > ov[0] ? ov[1] : ov[0]) + 1;
         }
         if (!found) return -1;
         anchored = 0;
@@ -596,11 +597,12 @@ static int replace_bytes(EdRegex *re, const char *with, const uint8_t *b, size_t
     int count = 0;
     char small[1024];
     for (;;) {
-        const uint8_t *nl = memchr(b + i, '\n', n - i);
-        size_t end = nl ? (size_t)(nl - b) : n, content = end;
-        if (content > i && b[content - 1] == '\r') content--;
+        /* The same lines as in search_bytes: LF, CR or CRLF. */
+        size_t end = i;
+        while (end < n && b[end] != '\n' && b[end] != '\r') end++;
+        size_t next = end < n && b[end] == '\r' && end + 1 < n && b[end + 1] == '\n' ? end + 2 : end + 1;
         const char *s = (const char *)b + i;
-        int len = (int)(content - i), from = 0, ms, me, copied = 0;
+        int len = (int)(end - i), from = 0, ms, me, copied = 0;
         while (edregex_match(re, s, len, from, &ms, &me)) {
             int k = edregex_substitute(re, s, len, ms, with, small, (int)sizeof small);
             if (k < 0) return edregex_stopped(re) ? RB_SLOW : RB_REPLACEMENT;
@@ -620,10 +622,10 @@ static int replace_bytes(EdRegex *re, const char *with, const uint8_t *b, size_t
             count++;
         }
         if (edregex_stopped(re)) return RB_SLOW;   /* the rest of the line was not searched */
-        buf_put(out, s + copied, end - i - (size_t)copied);   /* the rest of the line and its "\r" */
-        if (!nl) break;
-        buf_put(out, "\n", 1);
-        i = end + 1;
+        buf_put(out, s + copied, end - i - (size_t)copied);   /* the rest of the line */
+        if (end >= n) break;
+        buf_put(out, b + end, next - end);
+        i = next;
     }
     return out->failed ? RB_NO_MEMORY : count;
 }

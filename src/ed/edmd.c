@@ -253,7 +253,8 @@ static void inlines(In *in, const char *s, const char *e, uint8_t style, const c
             if (q < e && *q == '>' && q > p + 1 && !space(p[1])) {
                 size_t n = (size_t)(q - p - 1);
                 const char *colon = memchr(p + 1, ':', n), *at = memchr(p + 1, '@', n);
-                if ((colon || at) && !memchr(p + 1, ' ', n) && p[1] != '/') {
+                bool letter = (p[1] | 32) >= 'a' && (p[1] | 32) <= 'z';
+                if ((colon ? letter : at != NULL) && !memchr(p + 1, ' ', n) && p[1] != '/') {   /* "<10:30>" is text */
                     char *t = keep(in->m, p + 1, n), *u = t;
                     if (t && !colon) {
                         char *with = malloc(n + 8);
@@ -262,8 +263,10 @@ static void inlines(In *in, const char *s, const char *e, uint8_t style, const c
                     }
                     flush(in, &o, style, url);
                     span_add(in->m, p + 1, n, style | ED_MD_LINK, u, in->cell);
+                    p = q + 1;
+                    continue;
                 } else if (n >= 2 && low(p[1]) == 'b' && low(p[2]) == 'r' && (n == 2 || !word(p[3]))) o.s[o.n++] = '\n';
-                if (((p[1] | 32) >= 'a' && (p[1] | 32) <= 'z') || p[1] == '/' || p[1] == '!') { p = q + 1; continue; }     /* a tag */
+                if (letter || p[1] == '/' || p[1] == '!') { p = q + 1; continue; }     /* a tag */
             }
         }
         if (c == '&') {
@@ -390,7 +393,7 @@ static void table_row(EdMd *m, const Refs *refs, const Line *l, int i, int cols,
     const char *p = l->s, *e = l->s + l->n;
     if (p < e && *p == '|') p++;
     for (const char *q = p; cell < cols && q <= e; q++) {
-        if (q < e && *q == '\\') { q++; continue; }
+        if (q + 1 < e && *q == '\\') { q++; continue; }
         if (q < e && *q != '|') continue;
         const char *a = p, *z = q > e ? e : q;
         while (a < z && space(*a)) a++;

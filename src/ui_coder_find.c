@@ -141,7 +141,7 @@ static void start_search(const wchar_t *root, const char *query, int flags) {
     K.told = false;
     if (!query[0]) return;
     if (root != K.root) { wcsncpy(K.root, root, ADDR_MAX - 1); K.root[ADDR_MAX - 1] = 0; }
-    snprintf(K.s_query, sizeof K.s_query, "%s", query);
+    if (query != K.s_query) snprintf(K.s_query, sizeof K.s_query, "%s", query);     /* the same buffer after a replace */
     K.s_flags = flags;
     EdFindSpec spec = { .folder = K.root, .query = K.s_query, .flags = flags, .show_hidden = app.show_hidden };
     char why[320] = "";

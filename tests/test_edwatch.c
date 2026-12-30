@@ -222,6 +222,24 @@ TEST(many_folders) {
     edwatch_stop(w);
 }
 
+/* The path of a key changes while the UI did not take the event of the old path: only the new path counts. */
+TEST(event_of_the_old_path) {
+    wchar_t gone[MAX_PATH * 2], here[MAX_PATH * 2];
+    fx_path(gone, L"never-there.txt");
+    fx_path(here, L"here.txt");
+    CHECK(write_text(here, "here"));
+    ResetEvent(woke);
+    EdWatch *w = edwatch_start(on_wake, NULL);
+    if (!w) { CHECK(false); return; }
+    edwatch_set(w, 1, gone);
+    CHECK(WaitForSingleObject(woke, EVENT_MS) == WAIT_OBJECT_0);
+    edwatch_set(w, 1, here);
+    EdWatchEvent e;
+    CHECK(wait_event(w, 1, EVENT_MS, &e) >= 0 && e.exists && e.now.size == 4);
+    free(e.moved_to);
+    edwatch_stop(w);
+}
+
 int main(void) {
     woke = CreateEventW(NULL, FALSE, FALSE, NULL);
     fx_begin(L"edwatch");
@@ -229,6 +247,7 @@ int main(void) {
     RUN(path_from_id);
 #endif
     RUN(events);
+    RUN(event_of_the_old_path);
     RUN(many_folders);
     fx_end();
     CloseHandle(woke);

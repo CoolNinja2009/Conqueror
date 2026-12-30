@@ -458,6 +458,17 @@ void edwatch_stop(EdWatch *w) {
     free(w);
 }
 
+/* Removes the event of a key that the UI did not take (under the lock). */
+static void drop_event(EdWatch *w, uint32_t key) {
+    for (int i = 0; i < w->nev; i++) {
+        if (w->ev[i].key != key) continue;
+        free(w->ev[i].moved_to);
+        memmove(w->ev + i, w->ev + i + 1, (size_t)(w->nev - i - 1) * sizeof *w->ev);
+        w->nev--;
+        break;
+    }
+}
+
 void edwatch_set(EdWatch *w, uint32_t key, const PlatChar *path) {
     if (!w) return;
     bool wake = false;
@@ -468,13 +479,7 @@ void edwatch_set(EdWatch *w, uint32_t key, const PlatChar *path) {
         if (at >= 0) {
             free(w->keys[at].path);
             w->keys[at] = w->keys[--w->nkeys];
-            for (int i = 0; i < w->nev; i++) {
-                if (w->ev[i].key != key) continue;
-                free(w->ev[i].moved_to);
-                memmove(w->ev + i, w->ev + i + 1, (size_t)(w->nev - i - 1) * sizeof *w->ev);
-                w->nev--;
-                break;
-            }
+            drop_event(w, key);
             wake = w->dirty = true;
         }
     } else if (at < 0 || !pc_ieq(w->keys[at].path, path)) {
@@ -482,6 +487,7 @@ void edwatch_set(EdWatch *w, uint32_t key, const PlatChar *path) {
         if (copy && at >= 0) {
             free(w->keys[at].path);
             w->keys[at].path = copy;
+            drop_event(w, key);         /* it tells about the old path */
             wake = w->dirty = true;
         } else if (copy) {
             if (w->nkeys == w->capkeys) {

@@ -177,8 +177,6 @@ static void classify(const uint8_t *b, size_t n, uint32_t cp, EdEncoding force, 
     if (enc == ED_ENC_UNKNOWN) info->read_only |= ED_RO_ENCODING;
     const uint8_t *t = b + skip;
     size_t tn = n - skip;
-    /* The editor widget removes a leading BOM from the text. A second BOM would be lost on save: keep the file. */
-    if (enc == ED_ENC_UTF8 && tn >= 3 && t[0] == 0xEF && t[1] == 0xBB && t[2] == 0xBF) info->read_only |= ED_RO_ENCODING;
     bool wide = enc == ED_ENC_UTF16LE || enc == ED_ENC_UTF16BE;
     if (!wide && tn && memchr(t, 0, tn)) { info->kind = ED_KIND_HEX; return; }   /* U+0000 */
 
@@ -208,6 +206,9 @@ static void classify(const uint8_t *b, size_t n, uint32_t cp, EdEncoding force, 
         cnt[e]++;
         lines++;
         last_empty = k == 0;
+        /* The editor widget removes a leading U+FEFF from the text. One after the BOM would be lost on save: keep the
+         * file. */
+        if (lines == 1 && k >= 3 && !memcmp(c.text, "\xEF\xBB\xBF", 3)) info->read_only |= ED_RO_ENCODING;
         if (keep && longest > ED_LINE_MAX) keep = false;   /* ED_KIND_LARGE_LINE: no text */
         if (keep && ((lines > 1 && !so_text(o, "\n", 1)) || !so_text(o, c.text, (size_t)k) || !so_eol(o, e))) {
             o->failed = true;

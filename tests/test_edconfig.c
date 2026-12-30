@@ -12,6 +12,9 @@ TEST(patterns) {
     CHECK(!edconfig_match("a/*.c", "a/x/b.c"));
     CHECK(edconfig_match("a/**.c", "a/x/b.c"));
     CHECK(edconfig_match("**/b.c", "a/x/b.c"));
+    CHECK(edconfig_match("**/b.c", "b.c"));
+    CHECK(edconfig_match("a/**/*.c", "a/b.c") && edconfig_match("a/**/*.c", "a/x/y/b.c"));
+    CHECK(!edconfig_match("a/**/b.c", "axb.c") && !edconfig_match("a/**/b.c", "a/xb.c"));
     CHECK(edconfig_match("*.{c,h}", "b.h"));
     CHECK(edconfig_match("*.{c,{h,x}pp}", "b.xpp"));
     CHECK(!edconfig_match("*.{c,h}", "b.m"));

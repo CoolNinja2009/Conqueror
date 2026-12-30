@@ -56,6 +56,7 @@ TEST(blocks) {
     CHECK_MD("```\nnever ends", "C0:never ends");
     /* test-text: off */
     CHECK_MD("|a|b\n|-|:-:|\n| *c* | d\\|e | f |\n\nx | y", "R0:a|b / R0:_c'|d|e / T0:x | y");
+    CHECK_MD("|a|b\n|-|-|\n| x | C:\\", "R0:a|b / R0:x|C:\\");   /* a backslash at the end of the row */
     /* test-text: on */
     CHECK_MD("<!-- a -->\n<div align=\"x\">\n\n<b>b</b>", "T0:b");
 }
@@ -77,6 +78,12 @@ TEST(text) {
 }
 
 /* Bad input ends, and fast. */
+TEST(angle_brackets) {
+    CHECK_MD("at <10:30> now", "T0:at <10:30> now");
+    CHECK_MD("<1a@b.c>!", "T0:1a@b.c->mailto:1a@b.c!");
+    CHECK_MD("<x:y> z", "T0:x:y->x:y z");
+}
+
 TEST(limits) {
     char *s = malloc(400001);
     const char *part[] = { "*a ", "[", "`", "**", "<", "> ", "_a*", "![](" };
@@ -114,6 +121,7 @@ TEST(limits) {
 int main(void) {
     RUN(blocks);
     RUN(text);
+    RUN(angle_brackets);
     RUN(limits);
     return TEST_EXIT();
 }
