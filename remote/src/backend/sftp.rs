@@ -205,9 +205,11 @@ impl Backend for Sftp {
         }
         // The new file takes the place of the old one: POSIX rename where the server has it, else remove and rename.
         if self.sftp.posix_rename(tmp.as_str(), path).await.is_err() {
-            let _ = self.sftp.remove_file(path).await;
+            let gone = self.sftp.remove_file(path).await.is_ok();
             if let Err(e) = self.sftp.rename(tmp.as_str(), path).await {
-                let _ = self.sftp.remove_file(tmp.as_str()).await;
+                if !gone {   // without the old file, the temporary one is the only copy there
+                    let _ = self.sftp.remove_file(tmp.as_str()).await;
+                }
                 return Err(err(e));
             }
         }
@@ -224,6 +226,10 @@ impl Backend for Sftp {
         } else {
             self.sftp.remove_file(path).await.map_err(err)
         }
+    }
+
+    async fn is_link(&self, path: &str) -> bool {
+        self.sftp.symlink_metadata(path).await.is_ok_and(|a| a.is_symlink())
     }
 
     async fn rename(&self, from: &str, to: &str) -> Res<()> {

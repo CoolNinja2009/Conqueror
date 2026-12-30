@@ -17,7 +17,8 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 
-use super::runtime::{free_name_in, Shared};
+use super::files::Temp;
+use super::runtime::{allowed, bind_port, free_name_in, part_name, End, Shared, STOPPED};
 use super::wire;
 use crate::proto::{self, NetEvent};
 
@@ -60,23 +61,53 @@ fn info(sh: &Shared, fingerprint: &str) -> Value {
     })
 }
 
+/// Receives while the network is allowed (as the session listener does: not on a public network, unless the user permits it).
 pub async fn run(sh: Arc<Shared>) {
+    const CHECK: Duration = Duration::from_secs(15);
+    let mut told = false;
+    loop {
+        if allowed(&sh).await {
+            match bind_port(sh.cfg.bind, port()).await {
+                Ok(l) => {
+                    let not_allowed = async {
+                        while allowed(&sh).await {
+                            tokio::time::sleep(CHECK).await;
+                        }
+                    };
+                    tokio::select! {
+                        _ = serve(&sh, l) => {}
+                        _ = not_allowed => {}
+                    }
+                }
+                Err(e) if !told => {
+                    told = true;
+                    sh.log(SocketAddr::from((Ipv4Addr::LOCALHOST, port())), &format!("LocalSend: the port is in use ({e})"));
+                }
+                Err(_) => {}
+            }
+        }
+        tokio::time::sleep(CHECK).await;
+    }
+}
+
+async fn serve(sh: &Arc<Shared>, listener: TcpListener) {
     let mut rnd = [0u8; 16];
     let _ = getrandom::fill(&mut rnd);
     let fingerprint = hex::encode(rnd);
-    let listener = match TcpListener::bind((Ipv4Addr::UNSPECIFIED, port())).await {
-        Ok(l) => l,
-        Err(e) => {
-            sh.log(SocketAddr::from((Ipv4Addr::LOCALHOST, port())), &format!("LocalSend: the port is in use ({e})"));
-            return;
-        }
-    };
     let st = Arc::new(Mutex::new(State::default()));
     let udp = tokio::spawn(announce(sh.clone(), fingerprint.clone()));
     let _guard = Abort(udp.abort_handle());
-    while let Ok((s, addr)) = listener.accept().await {
+    // The requests stop with the listener.
+    let mut tasks = tokio::task::JoinSet::new();
+    loop {
+        // A client that closed too early is an error of accept on Windows: the other transfers go on.
+        let Ok((s, addr)) = listener.accept().await else {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            continue;
+        };
+        while tasks.try_join_next().is_some() {}
         let (sh, st, fp) = (sh.clone(), st.clone(), fingerprint.clone());
-        tokio::spawn(async move {
+        tasks.spawn(async move {
             let _ = request(&sh, &st, &fp, s, addr).await;
         });
     }
@@ -213,6 +244,14 @@ fn label(alias: &str) -> String {
     format!("{} (LocalSend, not verified)", if a.is_empty() { "Unknown device" } else { &a })
 }
 
+/// Waits until the other side closes the connection.
+async fn closed(s: &TcpStream) {
+    let mut b = [0u8; 1];
+    while s.peek(&mut b).await.is_ok_and(|n| n > 0) {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
 async fn prepare(sh: &Arc<Shared>, st: &Arc<Mutex<State>>, s: &mut TcpStream, v: Value, addr: SocketAddr) -> std::io::Result<()> {
     let from = label(v["info"]["alias"].as_str().unwrap_or(""));
     let Some(map) = v["files"].as_object() else { return reply(s, "400 Bad Request", None).await };
@@ -238,7 +277,7 @@ async fn prepare(sh: &Arc<Shared>, st: &Arc<Mutex<State>>, s: &mut TcpStream, v:
         return reply(s, "409 Conflict", None).await;
     }
     let id = sh.id();
-    let total: u64 = files.iter().map(|f| f.2).sum();
+    let total = files.iter().fold(0u64, |n, f| n.saturating_add(f.2));
     let tops: std::collections::HashSet<&str> = files.iter().filter_map(|f| f.1.split('/').next()).collect();
     let first = files[0].1.split('/').next().unwrap_or("").to_string();
     let rx = sh.wait_for(id);
@@ -253,9 +292,18 @@ async fn prepare(sh: &Arc<Shared>, st: &Arc<Mutex<State>>, s: &mut TcpStream, v:
         a: total,
         b: files.len() as u64,
     });
-    let ok = matches!(tokio::time::timeout(Duration::from_secs(120), rx).await, Ok(Ok(true)));
-    sh.waits.lock().unwrap().remove(&id);
+    let ended = |text: &str| done_event(&Session { id, from: from.clone(), dir: PathBuf::new(), files: HashMap::new() }, false, text);
+    let mut end = End { sh: sh.clone(), id, event: Some(ended(STOPPED)) };
+    // Err: the offer ended without an answer of the user, so the app must take it away.
+    let answer = tokio::select! {
+        r = rx => Ok(matches!(r, Ok(true))),
+        _ = closed(s) => Err("The other device canceled the transfer."),
+        _ = tokio::time::sleep(Duration::from_secs(120)) => Err("There was no answer in time."),
+    };
+    end.event = answer.err().map(ended);
+    drop(end);
     st.lock().unwrap().busy = false;
+    let ok = answer == Ok(true);
     sh.log(addr, &format!("LocalSend offer from {from}: {}", if ok { "accepted" } else { "declined" }));
     if !ok {
         return reply(s, "403 Forbidden", None).await;
@@ -280,7 +328,11 @@ async fn prepare(sh: &Arc<Shared>, st: &Arc<Mutex<State>>, s: &mut TcpStream, v:
 }
 
 fn done(sh: &Shared, g: &Session, ok: bool, text: &str) {
-    sh.emit(NetEvent {
+    sh.emit(done_event(g, ok, text));
+}
+
+fn done_event(g: &Session, ok: bool, text: &str) -> NetEvent {
+    NetEvent {
         kind: proto::EV_TRANSFER_DONE,
         id: g.id,
         device: DEVICE.into(),
@@ -288,7 +340,7 @@ fn done(sh: &Shared, g: &Session, ok: bool, text: &str) {
         text: if ok { g.dir.to_string_lossy().into_owned() } else { text.into() },
         flags: if ok { proto::PF_OK } else { 0 },
         ..Default::default()
-    });
+    }
 }
 
 async fn upload(sh: &Arc<Shared>, st: &Arc<Mutex<State>>, s: &mut TcpStream, r: &Req) -> std::io::Result<()> {
@@ -311,16 +363,15 @@ async fn upload(sh: &Arc<Shared>, st: &Arc<Mutex<State>>, s: &mut TcpStream, r: 
         at.push(p);
     }
     tokio::fs::create_dir_all(&at).await?;
-    let part = at.join(format!("{}.{}.conqpart", parts.last().copied().unwrap_or("file"), &sid[..8]));
-    let mut f = tokio::fs::File::create(&part).await?;
+    // The part goes on each way out: an error of the disk or the connection too.
+    let part = Temp(at.join(part_name(parts.last().copied().unwrap_or("file"), &sid[..8])));
+    let mut f = tokio::fs::File::create(&part.0).await?;
     let mut left = size;
     const BUF: usize = 256 * 1024;
     let mut buf = vec![0u8; BUF];
     while left > 0 {
         let n = s.read(&mut buf[..(left.min(BUF as u64) as usize)]).await?;
         if n == 0 {
-            drop(f);
-            let _ = tokio::fs::remove_file(&part).await;
             return Ok(());
         }
         f.write_all(&buf[..n]).await?;
@@ -329,7 +380,7 @@ async fn upload(sh: &Arc<Shared>, st: &Arc<Mutex<State>>, s: &mut TcpStream, r: 
     f.flush().await?;
     drop(f);
     let target = free_name_in(&at, parts.last().copied().unwrap_or("file"));
-    tokio::fs::rename(&part, &target).await?;
+    tokio::fs::rename(&part.0, &target).await?;
     let _ = crate::win::mark_of_the_web(&target, &from);
     let finished = {
         let mut g = st.lock().unwrap();

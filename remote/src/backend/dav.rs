@@ -162,6 +162,15 @@ impl Dav {
     }
 }
 
+/// The end of a DELETE or a MOVE. 207 is a success for HTTP, but it lists the items that the server left as they were.
+fn whole(s: StatusCode) -> Res<()> {
+    match s {
+        StatusCode::MULTI_STATUS => Err(RError::new(proto::E_DENIED, "The server refused some of the items.")),
+        s if s.is_success() => Ok(()),
+        s => Err(status_err(s)),
+    }
+}
+
 fn entry(name: String, p: &Prop) -> Entry {
     Entry {
         flags: if name.starts_with('.') { proto::F_HIDDEN } else { 0 },
@@ -272,16 +281,12 @@ impl Backend for Dav {
             return Err(RError::new(proto::E_EXISTS, "The folder is not empty."));
         }
         let resp = self.req(Method::DELETE, path).send().await.map_err(http_err)?;
-        if !resp.status().is_success() {
-            return Err(status_err(resp.status()));
-        }
-        Ok(())
+        whole(resp.status())
     }
 
     async fn remove_tree(&self, path: &str) -> Option<Res<()>> {
         Some(match self.req(Method::DELETE, path).send().await {
-            Ok(r) if r.status().is_success() => Ok(()),
-            Ok(r) => Err(status_err(r.status())),
+            Ok(r) => whole(r.status()),
             Err(e) => Err(http_err(e)),
         })
     }
@@ -295,10 +300,7 @@ impl Backend for Dav {
             .send()
             .await
             .map_err(http_err)?;
-        if !resp.status().is_success() {
-            return Err(status_err(resp.status()));
-        }
-        Ok(())
+        whole(resp.status())
     }
 }
 
@@ -321,6 +323,13 @@ mod tests {
         assert_eq!(p[1].mtime, 784111777000);
         assert!(p[2].dir);
         assert_eq!(href_path(&p[2].href), "/dav/sub");
+    }
+
+    #[test]
+    fn end_of_a_delete() {
+        assert!(whole(StatusCode::NO_CONTENT).is_ok() && whole(StatusCode::CREATED).is_ok());
+        assert_eq!(whole(StatusCode::MULTI_STATUS).unwrap_err().code, proto::E_DENIED);
+        assert_eq!(whole(StatusCode::NOT_FOUND).unwrap_err().code, proto::E_NOT_FOUND);
     }
 
     #[test]

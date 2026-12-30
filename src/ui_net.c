@@ -123,6 +123,7 @@ static struct {
     Sheet sheet;
     After after;
     bool open_when_known;      /* :net before the state was known */
+    bool unlock_at_start;      /* the answer of the status call of the start opens the unlock sheet */
     bool busy;
     bool focus;
     bool escape;
@@ -249,6 +250,18 @@ static bool start(Job kind) {
     N.error[0] = 0;
     return true;
 }
+
+/* A call from a command or a download, for one computer. N.dev keeps the computer of the sheet that is open. */
+static bool start_for(Job kind, const char *device) {
+    char keep[sizeof N.dev];
+    memcpy(keep, N.dev, sizeof keep);
+    snprintf(N.dev, sizeof N.dev, "%s", device);
+    bool ok = start(kind);
+    memcpy(N.dev, keep, sizeof keep);
+    return ok;
+}
+
+bool ui_net_busy(void) { return J.thread != NULL; }
 
 /* The messages about finished jobs have their own thread: a job can end while a call of a sheet runs. */
 #define NOTICES 4
@@ -401,11 +414,12 @@ static void finish(void) {
     case NJ_STATUS:
         if (rc != REMOTE_OK) { if (N.open_when_known) app_toast("%s", msg); N.open_when_known = false; break; }
         if (N.open_when_known) { N.open_when_known = false; open_for_state(); }
-        else if (N.st.setup && !N.st.unlocked && N.sheet == NS_NONE) {
+        else if (N.unlock_at_start && N.st.setup && !N.st.unlocked && N.sheet == NS_NONE) {
             /* The start of the app: the identity unlocks with Windows Hello or with the password. */
             open_for_state();
             if (N.st.hello) start(NJ_UNLOCK);   /* N.pw is empty: Windows Hello */
         }
+        N.unlock_at_start = false;   /* a later status (after a lock) asks for nothing */
         break;
     case NJ_SETUP:
         if (rc != REMOTE_OK) { snprintf(N.error, sizeof N.error, "%s", msg); break; }
@@ -915,7 +929,7 @@ void ui_net_init(void) {
 
 void ui_net_ask_start(void) {
     const char *sheet = getenv("CONQUEROR_NET_SHEET"), *capture = getenv("BARE_CAPTURE");
-    if (N.exists && N.ask_at_start && !(capture && capture[0]) && !(sheet && sheet[0])) start(NJ_STATUS);
+    if (N.exists && N.ask_at_start && !(capture && capture[0]) && !(sheet && sheet[0])) N.unlock_at_start = start(NJ_STATUS);
 }
 
 void ui_net_quit(void) {
@@ -1027,10 +1041,9 @@ bool ui_net_send(const char *peer, const wchar_t *const *paths, int n) {
         if (list[i]) u8_from_w(list[i], PLAT_PATH_MAX * 3, paths[i], -1);
         else { for (int k = 0; k < i; k++) free(list[k]); free(list); return false; }
     }
-    snprintf(N.dev, sizeof N.dev, "%s", p->device);
     J.paths = list;
     J.path_count = n;
-    if (!start(NJ_SEND)) {
+    if (!start_for(NJ_SEND, p->device)) {
         for (int i = 0; i < n; i++) free(list[i]);
         free(list);
         J.paths = NULL;
@@ -1143,8 +1156,7 @@ bool ui_net_command(const char *peer, const char *line) {
     snprintf(J.line, sizeof J.line, ":%s", line);
     size_t n = strlen(J.line);
     while (n > 1 && J.line[n - 1] == ' ') J.line[--n] = 0;
-    snprintf(N.dev, sizeof N.dev, "%s", p->device);
-    return start(NJ_COMMAND);
+    return start_for(NJ_COMMAND, p->device);
 }
 
 bool ui_net_play_peer(const wchar_t *path, int player_kind) {
@@ -1154,11 +1166,12 @@ bool ui_net_play_peer(const wchar_t *path, int player_kind) {
     char *slash = strchr(u8, '/');
     if (!slash || slash - u8 >= 40) { app_toast("The address of the video isn't valid."); return true; }
     if (J.thread) { app_toast("Wait a moment and try again."); return true; }
-    snprintf(N.dev, sizeof N.dev, "%.*s", (int)(slash - u8), u8);
+    char device[40];
+    snprintf(device, sizeof device, "%.*s", (int)(slash - u8), u8);
     snprintf(J.root, sizeof J.root, "%s", slash);
     J.player = player_kind;
-    start(NJ_STREAM);
-    app_toast("Starting the video from %s\xE2\x80\xA6", ui_net_peer_name(N.dev));
+    start_for(NJ_STREAM, device);
+    app_toast("Starting the video from %s\xE2\x80\xA6", ui_net_peer_name(device));
     return true;
 }
 

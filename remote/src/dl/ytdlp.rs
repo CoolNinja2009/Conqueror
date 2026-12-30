@@ -87,7 +87,17 @@ pub async fn probe(exe: &Path, url: &str, more: &(Vec<String>, String)) -> Optio
     c.stdin(input(&more.1)).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
     let mut child = c.spawn().ok()?;
     give(&mut child, &more.1).await;
-    let out = tokio::time::timeout(Duration::from_secs(60), child.wait_with_output()).await.ok()?.ok()?;
+    let pid = child.id();
+    let wait = child.wait_with_output();
+    tokio::pin!(wait);
+    let Ok(out) = tokio::time::timeout(Duration::from_secs(60), &mut wait).await else {
+        // yt-dlp.exe starts itself again: an end of the first process only would leave the second one.
+        if let Some(p) = pid {
+            crate::win::kill_tree(p).await;
+        }
+        return None;
+    };
+    let out = out.ok()?;
     if !out.status.success() {
         return None;
     }

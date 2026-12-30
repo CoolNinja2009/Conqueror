@@ -90,11 +90,13 @@ static void save_recent(void) {
 }
 
 /* A location that the user removed from the list: tabs that show it do not add it again until no tab shows it. */
-static char dropped[1024];
+static char dropped[MAX_RECENT][1024];
 
 static void forget_recent(int i) {
     if (i < 0 || i >= recent_count) return;
-    snprintf(dropped, sizeof dropped, "%s", recent[i]);
+    int free_at = 0;
+    while (free_at < MAX_RECENT - 1 && dropped[free_at][0]) free_at++;
+    snprintf(dropped[free_at], sizeof dropped[0], "%s", recent[i]);
     for (int k = i; k + 1 < recent_count; k++) memcpy(recent[k], recent[k + 1], sizeof recent[k]);
     recent_count--;
     save_recent();
@@ -156,15 +158,16 @@ void ui_remote_quit(void) {
             opens[i].job = NULL;
         }
     plat_secure_zero(S.pw, sizeof S.pw);
+    if (D.thread) plat_event_set(D.stop);
+    remoteview_quit();   /* this ends the process, so a call of the devices thread returns */
     if (D.thread) {
-        plat_event_set(D.stop);
-        plat_thread_join(D.thread, 5000);
+        /* A call that began after the end of the process started a new one: end that one too. */
+        while (!plat_thread_join(D.thread, 1000)) remote_quit();
         plat_thread_free(D.thread);
         D.thread = NULL;
     }
     if (D.stop) plat_event_free(D.stop);
     D.stop = NULL;
-    remoteview_quit();
     remote_quit();
     ui_net_quit();
 }
@@ -193,15 +196,17 @@ void ui_remote_update(void) {
     ui_net_update();
     finish_opens();
     /* The sidebar lists each location that a tab showed. */
-    bool dropped_shown = false;
+    bool dropped_shown[MAX_RECENT] = { 0 };
     for (int i = 0; i < app.tab_count; i++) {
         Tab *t = app.tabs[i];
         if (!t->remote || !t->path) continue;
         char url[1024], inner[ADDR_MAX];
         /* Devices have a list of their own (D). */
         if (!rpath_split(t->path, url, sizeof url, inner, sizeof inner)) continue;
-        if (dropped[0] && strcmp(url, dropped) == 0) {
-            dropped_shown = true;
+        int gone = 0;
+        while (gone < MAX_RECENT && !(dropped[gone][0] && strcmp(url, dropped[gone]) == 0)) gone++;
+        if (gone < MAX_RECENT) {
+            dropped_shown[gone] = true;
             continue;
         }
         if (strncmp(url, "adb://", 6) != 0 &&
@@ -211,7 +216,8 @@ void ui_remote_update(void) {
             if (!known) remember(url);
         }
     }
-    if (!dropped_shown) dropped[0] = 0;
+    for (int i = 0; i < MAX_RECENT; i++)
+        if (!dropped_shown[i]) dropped[i][0] = 0;
     /* A new question from a location: the sheet starts empty, with the user name that the location suggests. */
     RemoteView *v = remoteview_asking();
     if (v && v->state == RV_ASK_AUTH && (S.view != v || S.gen != v->gen)) {

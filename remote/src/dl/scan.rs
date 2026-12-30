@@ -140,7 +140,7 @@ pub fn scan(html: &str, page: &Url) -> Vec<Link> {
     let mut base = page.clone();
     let mut found: Vec<Url> = Vec::new();
     let mut rest = html;
-    while let Some(lt) = rest.find('<') {
+    'page: while let Some(lt) = rest.find('<') {
         rest = &rest[lt + 1..];
         // Comments, and the text of scripts and styles, have no links to keep.
         if rest.starts_with("!--") {
@@ -199,7 +199,7 @@ pub fn scan(html: &str, page: &Url) -> Vec<Link> {
                 found.push(u);
             }
             if found.len() >= MAX_LINKS * 4 {
-                break;
+                break 'page;
             }
         }
     }

@@ -20,7 +20,7 @@ use tokio::net::TcpStream;
 use super::peers::{now_secs, Peer};
 use super::runtime::{bad_message, hello, link_err, Shared};
 use super::shares::{self, PERM_NONE, PERM_READ, PERM_WRITE};
-use super::wire::{self, Link, Msg, Shook};
+use super::wire::{self, Link, LinkError, Msg, Shook};
 use crate::backend::{self, Backend, Loc, RError, Reader, Res};
 use crate::proto::{self, Entry};
 
@@ -40,6 +40,12 @@ fn good_path(p: &str) -> bool {
     p == "/" || (p.starts_with('/') && p.len() <= 4096 && p[1..].split('/').all(good_part))
 }
 
+/// Windows removes dots and spaces at the end of a name, so "/..." is the folder itself and "/a." is "/a". A name such
+/// as "nul" is a device. No file of a share can have such a name.
+fn windows_path(p: &str) -> bool {
+    p[1..].split('/').all(|n| !n.ends_with(['.', ' ']) && (n.contains('.') || !wire::reserved_name(n)))
+}
+
 /// Refuses a path that leaves root through a junction or a link: the deepest part that exists must be in root.
 fn guard(root: &Path, path: &str) -> Res<()> {
     let base = std::fs::canonicalize(root).map_err(|_| RError::not_found())?;
@@ -56,8 +62,8 @@ fn guard(root: &Path, path: &str) -> Res<()> {
     }
 }
 
-/// A file in the network folder that goes when it is dropped.
-struct Temp(PathBuf);
+/// A file that goes when it is dropped, if it still has this name.
+pub(super) struct Temp(pub(super) PathBuf);
 
 impl Drop for Temp {
     fn drop(&mut self) {
@@ -218,6 +224,9 @@ async fn handle(
     }
     let (loc, local, inner) = backend_for(sh, &root).await?;
     if let Some(r) = &local {
+        if cfg!(windows) && (!windows_path(path) || (op == wire::FS_RENAME && !windows_path(path2))) {
+            return Err(RError::new(proto::E_INVALID, "The name is not valid on Windows."));
+        }
         guard(r, path)?;
         if op == wire::FS_RENAME {
             guard(r, path2)?;
@@ -279,15 +288,19 @@ async fn handle(
             if got != a {
                 return Err(RError::new(proto::E_PROTOCOL, "The file is smaller than its size."));
             }
-            loc.put(path, &tmp.0, a).await?;
-            if let Some(r) = &local {
-                let mut p = r.clone();
-                let path = shown;
-                for part in path.split('/').filter(|s| !s.is_empty()) {
-                    p.push(part);
+            // A task of its own: the whole file arrived, so a lock does not stop the copy and leave a part of it in the share.
+            let (to, shown, name) = (path.to_string(), shown.to_string(), name.to_string());
+            let copy = tokio::spawn(async move {
+                loc.put(&to, &tmp.0, a).await?;
+                if let Some(mut p) = local {
+                    for part in shown.split('/').filter(|s| !s.is_empty()) {
+                        p.push(part);
+                    }
+                    let _ = crate::win::mark_of_the_web(&p, &name);
                 }
-                let _ = crate::win::mark_of_the_web(&p, name);
-            }
+                Res::Ok(())
+            });
+            copy.await.map_err(|e| RError::new(proto::E_INTERNAL, e.to_string()))??;
             ok(got)
         }
         wire::FS_MKDIR => {
@@ -320,23 +333,25 @@ async fn guest_answer(sh: &Shared, link: &mut Link<TcpStream>, key: &[u8; 32], h
     }
     let slot = String::from_utf8_lossy(&data[..3]).into_owned();
     let (code, share, perm) = {
-        let c = sh.codes.lock().unwrap();
+        let mut c = sh.codes.lock().unwrap();
         let g = c.find(&slot).ok_or_else(|| wrong.clone())?;
-        (g.code.clone(), g.share.clone(), g.perm)
+        let found = (g.code.clone(), g.share.clone(), g.perm);
+        // The try counts before the answer: our confirmation tells the other side if its code is right, so it can close
+        // the connection after a wrong one.
+        c.wrong(&slot);
+        found
     };
     let (s, mut out) = Spake2::<Ed25519Group>::start_b(&Password::new(code.as_bytes()), &Identity::new(key), &Identity::new(&sh.me.public));
-    let Ok(k) = s.finish(&data[3..]) else {
-        sh.codes.lock().unwrap().wrong(&slot);
-        return Err(wrong);
-    };
+    let Ok(k) = s.finish(&data[3..]) else { return Err(wrong) };
     out.extend(confirm(&k, b"B", hash));
     link.send(&Msg::Pake { data: out }).await.map_err(link_err)?;
     let answer = link.recv_within(Duration::from_secs(60)).await.map_err(link_err)?;
     if answer != (Msg::Pake { data: confirm(&k, b"A", hash) }) {
-        sh.codes.lock().unwrap().wrong(&slot);
         return Err(wrong);
     }
-    sh.codes.lock().unwrap().used(&slot);
+    if !sh.codes.lock().unwrap().used(&code) {
+        return Err(wrong);
+    }
     sh.shares.lock().unwrap().allow(&share, &shares::who_key(key), name, perm)?;
     sh.save_shares()?;
     link.send(&Msg::FsOk { a: 0 }).await.map_err(link_err)?;
@@ -410,15 +425,18 @@ pub async fn guest_join(sh: &Shared, device: &[u8; 16], code: &str) -> Result<St
 }
 
 enum Ex {
-    Link(String),
+    Link(LinkError),
     Remote(RError),
 }
 
 async fn exchange(link: &mut Link<TcpStream>, req: &Msg) -> Result<Vec<Msg>, Ex> {
-    link.send(req).await.map_err(|e| Ex::Link(e.to_string()))?;
+    link.send(req).await.map_err(Ex::Link)?;
+    // A folder with many files takes long to delete.
+    let tree = matches!(req, Msg::FsReq { op: wire::FS_REMOVE, a: 2, .. });
+    let wait = Duration::from_secs(if tree { 1800 } else { 120 });
     let mut out = Vec::new();
     loop {
-        match link.recv_within(Duration::from_secs(120)).await.map_err(|e| Ex::Link(e.to_string()))? {
+        match link.recv_within(wait).await.map_err(Ex::Link)? {
             Msg::FsErr { code, text } => return Err(Ex::Remote(RError::new(code, text))),
             m @ Msg::FsOk { .. } => {
                 out.push(m);
@@ -437,49 +455,68 @@ async fn exchange(link: &mut Link<TcpStream>, req: &Msg) -> Result<Vec<Msg>, Ex>
 
 /// The backend of peer://<device>/: the shares of the computer are the folders of the root.
 pub struct PeerFs {
-    sh: Arc<Shared>,
+    now: Now,
     device: [u8; 16],
-    ctrl: tokio::sync::Mutex<Option<Link<TcpStream>>>,
+    ctrl: tokio::sync::Mutex<Option<(Arc<Shared>, Link<TcpStream>)>>,
 }
 
+/// Gives the runtime that runs now, or E_LOCKED: an open tab lives longer than a lock or a change of the settings.
+pub type Now = Box<dyn Fn() -> Res<Arc<Shared>> + Send + Sync>;
+
 impl PeerFs {
-    pub fn new(sh: Arc<Shared>, device: [u8; 16]) -> PeerFs {
-        PeerFs { sh, device, ctrl: tokio::sync::Mutex::new(None) }
+    pub fn new(now: Now, device: [u8; 16]) -> PeerFs {
+        PeerFs { now, device, ctrl: tokio::sync::Mutex::new(None) }
     }
 
     async fn link(&self) -> Res<Link<TcpStream>> {
-        Ok(connect(&self.sh, &self.device, wire::P_FILES, true).await?.link)
+        Ok(connect(&*(self.now)()?, &self.device, wire::P_FILES, true).await?.link)
     }
 
-    /// A request on the session that the backend keeps; a session that closed is opened again one time.
+    /// A request on the session that the backend keeps; a kept session that closed is opened again one time. After a
+    /// timeout the request does not go again: the other computer can still work on it.
     async fn call(&self, req: Msg) -> Res<Vec<Msg>> {
         let mut g = self.ctrl.lock().await;
-        for attempt in 0..2 {
-            if g.is_none() {
-                *g = Some(self.link().await?);
-            }
-            match exchange(g.as_mut().unwrap(), &req).await {
-                Ok(v) => return Ok(v),
-                Err(Ex::Remote(e)) => return Err(e),
-                Err(Ex::Link(e)) => {
-                    *g = None;
-                    if attempt == 1 {
-                        return Err(RError::offline(e));
-                    }
+        loop {
+            // The session is back in its place only after a complete answer: a request that is canceled drops it. A session
+            // of a runtime that stopped is not used.
+            let sh = (self.now)()?;
+            let (mut link, kept) = match g.take() {
+                Some((s, l)) if Arc::ptr_eq(&s, &sh) => (l, true),
+                _ => (connect(&sh, &self.device, wire::P_FILES, true).await?.link, false),
+            };
+            let r = exchange(&mut link, &req).await;
+            match r {
+                Ok(v) => {
+                    *g = Some((sh, link));
+                    return Ok(v);
                 }
+                Err(Ex::Remote(e)) => {
+                    *g = Some((sh, link));
+                    return Err(e);
+                }
+                Err(Ex::Link(e)) if !kept || matches!(e, LinkError::Timeout) => return Err(RError::offline(e)),
+                Err(Ex::Link(_)) => {}
             }
         }
-        unreachable!()
     }
 
     async fn entries(&self, op: u8, share: &str, path: &str) -> Res<Vec<Entry>> {
         let msgs = self.call(req(op, share, path, "", 0)).await?;
+        // A name from the other computer must not lead to a different folder. A stat gives the name that we asked for.
+        let stat = op == wire::FS_STAT;
         Ok(msgs
             .into_iter()
             .flat_map(|m| match m {
                 Msg::FsEntries { entries, .. } => entries,
                 _ => vec![],
             })
+            .map(|mut e| {
+                if stat {
+                    e.name = proto::file_name(if path == "/" { share } else { path }).to_string();
+                }
+                e
+            })
+            .filter(|e| backend::good_name(&e.name))
             .collect())
     }
 }
@@ -573,7 +610,8 @@ impl Backend for PeerFs {
             sent += n as u64;
         }
         link.send(&Msg::FsEnd).await.map_err(RError::offline)?;
-        match link.recv_within(Duration::from_secs(300)).await.map_err(RError::offline)? {
+        // The other computer copies the file to its place now: a second for each MiB more.
+        match link.recv_within(Duration::from_secs(300 + (size >> 20))).await.map_err(RError::offline)? {
             Msg::FsOk { .. } => Ok(()),
             Msg::FsErr { code, text } => Err(RError::new(code, text)),
             _ => Err(RError::new(proto::E_PROTOCOL, bad_message())),
@@ -604,13 +642,21 @@ impl Backend for PeerFs {
             Ok(x) => x,
             Err(e) => return Some(Err(e)),
         };
-        Some(self.call(req(wire::FS_REMOVE, &s, &p, "", 2)).await.map(|_| ()))
+        // A session of its own: it can take long, and the tab lists other folders during that time.
+        let mut link = match self.link().await {
+            Ok(l) => l,
+            Err(e) => return Some(Err(e)),
+        };
+        Some(exchange(&mut link, &req(wire::FS_REMOVE, &s, &p, "", 2)).await.map(|_| ()).map_err(|e| match e {
+            Ex::Link(e) => RError::offline(e),
+            Ex::Remote(e) => e,
+        }))
     }
 }
 
-/// The location of peer://<device>/.
+/// The location of peer://<device>/ in one runtime.
 pub fn open(sh: Arc<Shared>, device: [u8; 16]) -> Loc {
-    Arc::new(PeerFs::new(sh, device))
+    Arc::new(PeerFs::new(Box::new(move || Ok(sh.clone())), device))
 }
 
 #[cfg(test)]
@@ -638,6 +684,12 @@ mod tests {
         }
         for bad in ["", "a", "/a/../b", "/a/./b", "/a//b", "/a:b", "/a\\b", "/a/\u{1}"] {
             assert!(!good_path(bad), "{bad}");
+        }
+        for ok in ["/", "/a", "/a b/.git/nul.txt", "/a..b"] {
+            assert!(windows_path(ok), "{ok}");
+        }
+        for bad in ["/...", "/a.", "/a /b", "/a/NUL", "/com1"] {
+            assert!(!windows_path(bad), "{bad}");
         }
     }
 }

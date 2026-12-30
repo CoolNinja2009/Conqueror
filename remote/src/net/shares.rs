@@ -2,7 +2,7 @@
 //! paired computer or guest. A root is a folder of this computer, or a remote location of this computer (a URL such
 //! as sftp://me@host/srv): peers then use the location through this computer, and its credentials stay here.
 //!
-//! Guest codes live in memory only: a code is for one share, expires after 10 minutes and allows 3 wrong tries.
+//! Guest codes live in memory only: a code is for one share, expires after 10 minutes and allows 3 tries.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -201,17 +201,18 @@ impl Codes {
         self.list.iter().find(|c| c.code[..3] == *slot && c.made.elapsed() < CODE_LIFE && c.tries < CODE_TRIES)
     }
 
-    /// A wrong try: after 3, the code goes.
+    /// Counts a try: after 3, find does not give the code any more. It stays in the list for `used`.
     pub fn wrong(&mut self, slot: &str) {
         if let Some(c) = self.list.iter_mut().find(|c| c.code[..3] == *slot) {
-            c.tries += 1;
+            c.tries = c.tries.saturating_add(1);
         }
-        self.list.retain(|c| c.tries < CODE_TRIES);
     }
 
-    /// A code works one time.
-    pub fn used(&mut self, slot: &str) {
-        self.list.retain(|c| c.code[..3] != *slot);
+    /// A code works one time: false when another computer used it first.
+    pub fn used(&mut self, code: &str) -> bool {
+        let n = self.list.len();
+        self.list.retain(|c| c.code != code);
+        self.list.len() < n
     }
 }
 
@@ -262,7 +263,11 @@ mod tests {
         c.wrong(&code[..3]);
         assert!(c.find(&code[..3]).is_none());
         let code = normalize_code(&c.make("Photos", PERM_READ)).unwrap();
-        c.used(&code[..3]);
+        // The third try can be the correct one, and only one of two computers at the same time gets the code.
+        for _ in 0..3 {
+            c.wrong(&code[..3]);
+        }
+        assert!(c.used(&code) && !c.used(&code));
         assert!(c.find(&code[..3]).is_none());
         assert!(normalize_code("12 34").is_none());
         assert_eq!(normalize_code("123-456 789").as_deref(), Some("123456789"));

@@ -223,7 +223,8 @@ Session messages use the encoding of the pipe protocol (little-endian, strings w
 2. The receiver refuses a computer that is not paired. It asks its user, and waits at most 10 minutes.
 3. The receiver sends `Accept` messages, or `Decline`. An entry with a partial file (`<name>.<4 bytes of the transfer
    ID>.conqpart`) has its size as the offset. An entry that arrived in an earlier try has the offset `u64::MAX`, and
-   the sender skips it.
+   the sender skips it. A partial name above 255 characters is cut and gets a part of its hash. Each side waits 30 s,
+   and 1 s more for each 8 MiB of the partial file.
 4. The sender sends the rest of each file in chunks, then `FileEnd` with the SHA-256 of the whole file. An empty
    folder has only `FileEnd`.
 5. The receiver checks the hash, renames the partial file (`a (2).txt` when the name is in use), writes
@@ -237,8 +238,8 @@ send has at most 10,000 entries, 32 folder levels and 1024 bytes in one name. Th
 name, and refuses two entries with the same name.
 
 A top folder whose name is in use in Downloads gets a free name (`Photos (2)`). The receiver keeps a record of the
-transfer in `transfers\<transfer ID>.txt` in the net folder: the folder name of each top folder, and each entry that
-arrived. The next try of the same transfer uses the same folders and skips what arrived. The record goes when the
+transfer in `transfers\<transfer ID>.txt` in the net folder: the folder name of each top folder, and each file that
+arrived, with the name that it got. A file that is not there any more, or has a different size, comes again with a free name. The next try of the same transfer uses the same folders and skips what arrived. The record goes when the
 transfer is complete.
 
 The offer event gives the first top item in text, `folder` in extra when it is a folder, the number of top items in
@@ -287,7 +288,7 @@ Mark-of-the-Web, as a received file does. The share itself can not be removed or
 ### Guest codes
 
 The owner selects a share and makes a guest code: 9 digits, shown as `123 456 789`. The code works one time, for
-10 minutes, and allows 3 wrong tries. The guest selects the owner's computer and types the code (purpose 4):
+10 minutes, and allows 3 tries. The guest selects the owner's computer and types the code (purpose 4):
 
 1. The guest sends `Pake`: the first 3 digits (they pick the code) and the SPAKE2 message A. The password of
    SPAKE2 is all 9 digits. The identities are the two public keys of the Noise session.
@@ -367,7 +368,7 @@ When the user turns on "Receive files from LocalSend apps", the process acts as 
 HTTP on port 53317: it announces itself to the LocalSend multicast group (224.0.0.167) and takes `register`,
 `info`, `prepare-upload`, `upload` and `cancel`. LocalSend has no pairing and no verified identity. The offer
 shows the sender as "NAME (LocalSend, not verified)", the user accepts each transfer, and the files go to the
-Downloads folder with Mark-of-the-Web. Conqueror does not send to LocalSend devices. The choice is in
+Downloads folder with Mark-of-the-Web. It works on private networks only, as the other parts do. Conqueror does not send to LocalSend devices. The choice is in
 `localsend.txt`.
 
 ### A changed key

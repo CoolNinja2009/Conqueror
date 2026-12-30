@@ -41,7 +41,9 @@ pub struct Net {
     st: tokio::sync::Mutex<State>,
     /// The events of NET_WATCH. The sender outlives each runtime, so a watch goes on after a lock and an unlock.
     events: broadcast::Sender<NetEvent>,
-    rt: std::sync::Mutex<Option<runtime::Runtime>>,
+    rt: std::sync::Arc<std::sync::Mutex<Option<runtime::Runtime>>>,
+    /// The stream servers of the runtimes before a change of the settings. A lock stops them too.
+    old_streams: std::sync::Mutex<Vec<tokio::task::AbortHandle>>,
     cfg: runtime::Config,
 }
 
@@ -87,7 +89,8 @@ impl Net {
             dir,
             st: tokio::sync::Mutex::new(State { id, key: None, confirmed: None, hello_available: None }),
             events,
-            rt: std::sync::Mutex::new(None),
+            rt: Default::default(),
+            old_streams: Default::default(),
             cfg: runtime::Config::default(),
         }
     }
@@ -105,6 +108,9 @@ impl Net {
             private_only: id.private_only,
         };
         let old = self.rt.lock().unwrap().take();
+        if let Some(t) = old.as_ref().and_then(|o| o.shared.sync.lock().unwrap().stream_task.take()) {
+            self.old_streams.lock().unwrap().push(t);
+        }
         drop(old);
         let rt = runtime::Runtime::start(me, self.dir.clone(), self.cfg.clone(), self.events.clone());
         *self.rt.lock().unwrap() = Some(rt);
@@ -112,8 +118,12 @@ impl Net {
     }
 
     fn stop_rt(&self) {
+        for t in self.old_streams.lock().unwrap().drain(..) {
+            t.abort();
+        }
         let old = self.rt.lock().unwrap().take();
-        if old.is_some() {
+        if let Some(old) = old {
+            sync::stop_streams(&old.shared);
             drop(old);
             let _ = self.events.send(NetEvent { kind: proto::EV_STATE, ..Default::default() });
         }
@@ -220,7 +230,10 @@ impl Net {
             return Err(crate::backend::RError::new(proto::E_DENIED, "Pair with this computer first, or join one of its shares with a guest code."));
         }
         let name = sh.peer_name(&d).unwrap_or_else(|| "Computer".into());
-        Ok((files::open(sh, d), name))
+        // The runtime of each request, not of now: the tab stays open over a lock and a change of the settings.
+        let rt = self.rt.clone();
+        let now = move || rt.lock().unwrap().as_ref().map(|r| r.shared.clone()).ok_or_else(locked);
+        Ok((std::sync::Arc::new(files::PeerFs::new(Box::new(now), d)), name))
     }
 
     pub async fn shares(&self) -> Reply {
@@ -526,10 +539,11 @@ impl Net {
     }
 
     pub async fn lock(&self) -> Reply {
-        self.stop_rt();
+        // The key goes first: a start that waits for the state finds none, and starts nothing after the stop.
         let mut st = self.st.lock().await;
         st.key = None;
         st.confirmed = None;
+        self.stop_rt();
         Reply::Ok
     }
 
@@ -649,10 +663,10 @@ impl Net {
 
     /// Removes the identity: a new setup makes a new key, and the contacts must pair again.
     pub async fn reset(&self) -> Reply {
-        self.stop_rt();
         let mut st = self.st.lock().await;
         st.key = None;
         st.confirmed = None;
+        self.stop_rt();
         if st.id.take().is_some() {
             let _ = std::fs::remove_file(self.id_path());
             let _ = std::fs::remove_file(self.dir.join("peers.txt"));

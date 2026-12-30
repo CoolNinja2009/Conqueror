@@ -77,6 +77,8 @@ impl Aria2 {
         let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(|e| e.to_string())?.port();
         let mut c = tokio::process::Command::new(o.exe);
         c.arg("--enable-rpc=true")
+            // Not the aria2.conf of the user: an "input-file" or "rpc-secure" in it would start other downloads or stop the RPC.
+            .arg("--no-conf=true")
             .arg("--rpc-listen-all=false")
             .arg(format!("--rpc-listen-port={port}"))
             .arg(format!("--rpc-secret={token}"))
@@ -106,7 +108,8 @@ impl Aria2 {
                 "--max-connection-per-server=8",
                 "--split=8",
                 "--min-split-size=1M",
-                "--disk-cache=64M",
+                // No write cache: aria2 1.37 stops in it on a busy PC ("Assertion failed", Piece.cc), and all downloads start again.
+                "--disk-cache=0",
                 // The usual way writes the whole file with zeros first: a large download does not start for minutes.
                 "--file-allocation=none",
                 "--content-disposition-default-utf8=true",
@@ -151,14 +154,18 @@ impl Aria2 {
 
     async fn post(&self, body: &Value) -> Result<Value, String> {
         let data = serde_json::to_vec(body).map_err(|e| e.to_string())?;
-        let r = self
-            .http
-            .post(&self.url)
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(data)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
+        // A connection can fail one time. Then the same request again.
+        let mut tries = 0;
+        let r = loop {
+            let r = self.http.post(&self.url).header(reqwest::header::CONTENT_TYPE, "application/json").body(data.clone()).send().await;
+            match r {
+                Err(e) if !e.is_timeout() && tries < 3 => {
+                    tries += 1;
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                r => break r.map_err(|e| e.to_string())?,
+            }
+        };
         let bytes = r.bytes().await.map_err(|e| e.to_string())?;
         serde_json::from_slice(&bytes).map_err(|e| e.to_string())
     }

@@ -366,6 +366,14 @@ pub fn parse_msg(b: &[u8]) -> Result<Msg, BadMessage> {
     Ok(m)
 }
 
+/// A name of a device of Windows, also with an extension ("nul", "COM1.log").
+pub fn reserved_name(n: &str) -> bool {
+    let stem = n.split('.').next().unwrap_or("").to_ascii_uppercase();
+    let reserved = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
+    let numbered = (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit();
+    reserved.contains(&stem.as_str()) || numbered
+}
+
 /// A file name from another computer, checked: one name, no folder, nothing that Windows treats in a special way.
 pub fn safe_name(n: &str) -> Option<&str> {
     if n.is_empty() || n.len() > 255 || n == "." || n == ".." {
@@ -374,10 +382,7 @@ pub fn safe_name(n: &str) -> Option<&str> {
     if n.chars().any(|c| c.is_control() || "<>:\"/\\|?*".contains(c)) || n.ends_with('.') || n.ends_with(' ') || n.starts_with(' ') {
         return None;
     }
-    let stem = n.split('.').next().unwrap_or("").to_ascii_uppercase();
-    let reserved = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
-    let numbered = (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit();
-    if reserved.contains(&stem.as_str()) || numbered {
+    if reserved_name(n) {
         return None;
     }
     Some(n)
@@ -436,6 +441,11 @@ impl std::fmt::Display for LinkError {
 }
 
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long to wait for a computer that first reads `bytes` of a file (a resume), also from a slow disk.
+pub fn hash_wait(bytes: u64) -> Duration {
+    IO_TIMEOUT + Duration::from_secs(bytes >> 23)
+}
 
 async fn read_frame<S: AsyncRead + Unpin>(io: &mut S, buf: &mut Vec<u8>) -> Result<(), LinkError> {
     let mut len = [0u8; 2];
@@ -527,13 +537,18 @@ pub async fn respond<S: AsyncRead + AsyncWrite + Unpin>(mut io: S, key: &[u8; 32
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
     pub async fn send(&mut self, m: &Msg) -> Result<(), LinkError> {
+        self.send_within(m, IO_TIMEOUT).await
+    }
+
+    /// `wait`: how long the other side can take before it reads again (a file that it reads first, see hash_wait).
+    pub async fn send_within(&mut self, m: &Msg, wait: Duration) -> Result<(), LinkError> {
         let plain = write_msg(m);
         if plain.len() > MAX_PLAIN {
             return Err(LinkError::Bad);
         }
         let mut out = vec![0u8; plain.len() + 16];
         let n = self.noise.write_message(&plain, &mut out).map_err(|_| LinkError::Noise)?;
-        timed(write_frame(&mut self.io, &out[..n])).await
+        tokio::time::timeout(wait, write_frame(&mut self.io, &out[..n])).await.map_err(|_| LinkError::Timeout)?
     }
 
     /// The next message; `wait` is how long the other side may take (a user who decides takes long).

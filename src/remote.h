@@ -287,10 +287,10 @@ typedef struct RemoteDlEvent {
     uint8_t state, kind;                /* REMOTE_DL_*, REMOTE_DLK_* */
     uint32_t flags;                     /* REMOTE_DLF_* */
     char name[512];
-    char folder[1024];
-    char url[2048];
+    char folder[4096];
+    char url[8200];                     /* the process takes links of 8,192 bytes */
     char error[512];
-    char path[1024];                    /* the finished file, or the folder of a torrent with many files */
+    char path[4096];                    /* the finished file, or the folder of a torrent with many files */
     char send_to[40];                   /* the device that gets the files at the end, or "" */
     uint64_t done, total, down, up;     /* bytes, bytes/s */
     uint32_t peers, seeds;

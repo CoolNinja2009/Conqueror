@@ -86,8 +86,11 @@ impl Backend for Local {
     async fn put(&self, path: &str, src: &Path, _size: u64) -> Res<()> {
         let dst = self.real(path);
         let tmp = dst.with_file_name(format!("{}.conqpart", proto::file_name(path)));
-        tokio::fs::copy(src, &tmp).await?;
-        if let Err(e) = tokio::fs::rename(&tmp, &dst).await {
+        let copied = tokio::fs::copy(src, &tmp).await;
+        if let Err(e) = match copied {
+            Ok(_) => tokio::fs::rename(&tmp, &dst).await,
+            Err(e) => Err(e),   // for example a full drive: no part stays
+        } {
             let _ = tokio::fs::remove_file(&tmp).await;
             return Err(e.into());
         }
@@ -100,14 +103,57 @@ impl Backend for Local {
 
     async fn remove(&self, path: &str, is_dir: bool) -> Res<()> {
         let p = self.real(path);
+        // Windows removes a link to a folder as an empty folder.
+        let is_dir = is_dir || (cfg!(windows) && self.is_link(path).await && p.is_dir());
         Ok(if is_dir { tokio::fs::remove_dir(p).await? } else { tokio::fs::remove_file(p).await? })
     }
 
+    async fn is_link(&self, path: &str) -> bool {
+        tokio::fs::symlink_metadata(self.real(path)).await.is_ok_and(|m| m.is_symlink())
+    }
+
     async fn rename(&self, from: &str, to: &str) -> Res<()> {
+        // A change of capital letters only: on Windows, the new name is the item itself.
+        let same = cfg!(windows) && from.to_lowercase() == to.to_lowercase();
         let to = self.real(to);
-        if tokio::fs::symlink_metadata(&to).await.is_ok() {
+        // Rust and NTFS do not agree on all letters, and a folder can tell capital letters apart: then the other item stays.
+        let same = same && std::fs::canonicalize(self.real(from)).is_ok_and(|f| std::fs::canonicalize(&to).is_ok_and(|t| f == t));
+        if !same && tokio::fs::symlink_metadata(&to).await.is_ok() {
             return Err(super::RError::new(proto::E_EXISTS, "An item with this name already exists."));
         }
         Ok(tokio::fs::rename(self.real(from), to).await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link(to: &Path, at: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(to, at).unwrap();
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).args([at, to]).output().unwrap().status.success());
+    }
+
+    #[tokio::test]
+    async fn delete_keeps_what_a_link_points_to() {
+        let d = std::env::temp_dir().join(format!("conq-local-{}", std::process::id()));
+        for n in ["keep", "tree/sub"] {
+            std::fs::create_dir_all(d.join(n)).unwrap();
+        }
+        std::fs::write(d.join("keep/a.txt"), b"x").unwrap();
+        link(&d.join("keep"), &d.join("link"));
+        link(&d.join("keep"), &d.join("tree").join("link"));
+        let b = Local::new(d.clone());
+        super::super::delete(&b, "/link", true).await.unwrap();
+        super::super::delete(&b, "/tree", true).await.unwrap();
+        assert!(!d.join("link").exists() && !d.join("tree").exists() && d.join("keep/a.txt").exists());
+        // Only the capital letters change.
+        b.rename("/keep/a.txt", "/keep/A.txt").await.unwrap();
+        assert_eq!(b.list("/keep").await.unwrap()[0].name, "A.txt");
+        std::fs::write(d.join("keep/b.txt"), b"x").unwrap();
+        assert_eq!(b.rename("/keep/b.txt", "/keep/A.txt").await.unwrap_err().code, proto::E_EXISTS);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

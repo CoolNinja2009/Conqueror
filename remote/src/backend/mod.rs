@@ -84,6 +84,10 @@ pub trait Backend: Send + Sync {
     /// Removes a file, or an empty folder.
     async fn remove(&self, path: &str, is_dir: bool) -> Res<()>;
     async fn rename(&self, from: &str, to: &str) -> Res<()>;
+    /// True for a link to another item, when `stat` or `list` shows it as that item.
+    async fn is_link(&self, _path: &str) -> bool {
+        false
+    }
     /// Removes a folder and everything in it, for backends where that is one call.
     async fn remove_tree(&self, _path: &str) -> Option<Res<()>> {
         None
@@ -92,8 +96,12 @@ pub trait Backend: Send + Sync {
 
 pub type Loc = Arc<dyn Backend>;
 
-/// Removes path; with recursive, a folder and everything below it, the deepest items first.
+/// Removes path; with recursive, a folder and everything below it, the deepest items first. Of a link only the link goes,
+/// never the items in the folder that it points to.
 pub async fn delete(b: &dyn Backend, path: &str, recursive: bool) -> Res<()> {
+    if b.is_link(path).await {
+        return b.remove(path, false).await;
+    }
     let e = b.stat(path).await?;
     if e.kind != proto::KIND_DIR {
         return b.remove(path, false).await;
@@ -112,7 +120,7 @@ pub async fn delete(b: &dyn Backend, path: &str, recursive: bool) -> Res<()> {
             todo.push((dir.clone(), true));
             for child in b.list(&dir).await? {
                 let p = join(&dir, &child.name);
-                if child.kind == proto::KIND_DIR {
+                if child.kind == proto::KIND_DIR && !b.is_link(&p).await {
                     todo.push((p, false));
                 } else {
                     b.remove(&p, false).await?;

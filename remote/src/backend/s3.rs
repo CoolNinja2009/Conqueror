@@ -416,6 +416,9 @@ impl Backend for S3 {
         if !resp.status().is_success() {
             return Err(status_err(resp.status()));
         }
+        if offset > 0 && resp.status() != StatusCode::PARTIAL_CONTENT {
+            return Err(RError::unsupported()); // the storage sent the whole file: a resume would be wrong
+        }
         let stream = resp.bytes_stream().map_err(std::io::Error::other);
         Ok(Box::pin(tokio_util::io::StreamReader::new(stream)))
     }
@@ -487,6 +490,12 @@ impl Backend for S3 {
         let resp = self.req(Method::PUT, Some(key(to)), &[], &extra).send().await.map_err(http_err)?;
         if !resp.status().is_success() {
             return Err(status_err(resp.status()));
+        }
+        // S3 can answer 200 and give the error in the body.
+        let text = resp.text().await.map_err(http_err)?;
+        if text.contains("<Error>") {
+            let msg = xml_text(&text, "Message").unwrap_or_else(|| "The storage did not copy the file.".into());
+            return Err(RError::new(proto::E_INTERNAL, msg));
         }
         // The copy is complete (S3 answers after the copy): only now remove the source.
         self.delete_key(key(from)).await

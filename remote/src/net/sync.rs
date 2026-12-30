@@ -47,6 +47,7 @@ pub struct SyncState {
     /// The streams that the local server gives: token -> (device, path).
     pub streams: HashMap<String, ([u8; 16], String)>,
     pub stream_port: u16,
+    pub stream_task: Option<tokio::task::AbortHandle>,
     /// The times of the last notices that each paired computer showed here.
     pub notices: HashMap<[u8; 16], VecDeque<Instant>>,
 }
@@ -262,8 +263,13 @@ pub async fn clip_watch(sh: Arc<Shared>) {
         if text.is_empty() || text.len() > wire::MAX_CLIP {
             continue;
         }
-        if sh.sync.lock().unwrap().clip_from_peer.as_deref() == Some(text.as_str()) {
-            continue;
+        {
+            let mut s = sh.sync.lock().unwrap();
+            if s.clip_from_peer.as_deref() == Some(text.as_str()) {
+                continue;
+            }
+            // The user copied something new. The text of the peer goes out if the user copies it again after this.
+            s.clip_from_peer = None;
         }
         for d in peers {
             let (sh, text) = (sh.clone(), text.clone());
@@ -287,8 +293,10 @@ pub async fn stream_url(sh: &Arc<Shared>, device: [u8; 16], path: &str) -> Resul
     } else {
         let l = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
         let port = l.local_addr().map_err(|e| e.to_string())?.port();
-        sh.sync.lock().unwrap().stream_port = port;
-        tokio::spawn(stream_serve(sh.clone(), l));
+        let task = tokio::spawn(stream_serve(sh.clone(), l)).abort_handle();
+        let mut s = sh.sync.lock().unwrap();
+        s.stream_port = port;
+        s.stream_task = Some(task);
         port
     };
     let mut rnd = [0u8; 16];
@@ -306,13 +314,30 @@ pub async fn stream_url(sh: &Arc<Shared>, device: [u8; 16], path: &str) -> Resul
     Ok(format!("http://127.0.0.1:{port}/s/{token}/{enc}"))
 }
 
+/// Stops the stream server and its streams (a lock). A change of the settings keeps them: a video can play.
+pub fn stop_streams(sh: &Shared) {
+    let mut s = sh.sync.lock().unwrap();
+    s.streams.clear();
+    s.stream_port = 0;
+    if let Some(t) = s.stream_task.take() {
+        t.abort();
+    }
+}
+
 async fn stream_serve(sh: Arc<Shared>, l: TcpListener) {
-    while let Ok((s, peer)) = l.accept().await {
+    let mut tasks = tokio::task::JoinSet::new();
+    loop {
+        // A client that closed too early is an error of accept on Windows: the server goes on.
+        let Ok((s, peer)) = l.accept().await else {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            continue;
+        };
+        while tasks.try_join_next().is_some() {}
         if !peer.ip().is_loopback() {
             continue;
         }
         let sh = sh.clone();
-        tokio::spawn(async move {
+        tasks.spawn(async move {
             let _ = stream_one(sh, s).await;
         });
     }
@@ -374,7 +399,9 @@ async fn stream_one(sh: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
     if method == "HEAD" || len == 0 {
         return Ok(());
     }
-    let r = match loc.open_read(&path, a).await {
+    // The session of the stat closes first: the other computer takes only a few sessions from one address.
+    drop(loc);
+    let r = match files::open(sh.clone(), device).open_read(&path, a).await {
         Ok(r) => r,
         Err(_) => return Ok(()),
     };

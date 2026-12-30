@@ -25,6 +25,13 @@ struct Upload {
     size: u64,
 }
 
+/// The staged file goes with the upload, also when the app closes while the backend sends it.
+impl Drop for Upload {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.file);
+    }
+}
+
 pub struct Server {
     locs: Mutex<HashMap<u32, Arc<Location>>>,
     next_loc: AtomicU32,
@@ -155,9 +162,7 @@ impl Server {
             if offset != 0 {
                 return Err(RError::new(proto::E_PROTOCOL, "A new upload starts at offset 0."));
             }
-            if let Some(old) = ups.remove(&key) {
-                let _ = tokio::fs::remove_file(old.file).await;
-            }
+            ups.remove(&key);
             let file = open::data_dir("staging").join(staging_name());
             tokio::fs::write(&file, b"").await?;
             ups.insert(key.clone(), Upload { file, size: 0 });
@@ -182,7 +187,6 @@ impl Server {
             self.uploads.lock().await.insert(key, up);
             return Err(e);
         }
-        let _ = tokio::fs::remove_file(&up.file).await;
         // The upload counts as done only when the location reports the full size.
         let e = l.backend.stat(path).await?;
         if e.size != up.size {
@@ -407,9 +411,7 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Send + 'static>(stream: S, test_r
     for (_, h) in srv.running.lock().unwrap().drain() {
         h.abort();
     }
-    for (_, up) in srv.uploads.lock().await.drain() {
-        let _ = tokio::fs::remove_file(up.file).await;
-    }
+    srv.uploads.lock().await.clear();
     // The start over the network ends with the app.
     if let Some(n) = srv.netboot.lock().await.take() {
         n.stop().await;

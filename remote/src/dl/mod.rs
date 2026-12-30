@@ -137,7 +137,7 @@ struct Item {
     no_mark: bool,
     /// The options (opts.rs). The file keeps them without the secrets.
     opts: Opts,
-    /// The files that yt-dlp wrote until now.
+    /// The files that yt-dlp or aria2 wrote until now.
     parts: Vec<String>,
     // Not kept in the file.
     /// The tries after an error that can go away, and the bytes at the last one.
@@ -746,8 +746,11 @@ impl Dl {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let me = Gone(self, NEXT.fetch_add(1, Ordering::SeqCst));
         self.watchers.lock().unwrap().push((me.1, own));
+        // The rows of this window: one that is late missed the events of downloads that are gone.
+        let mut has = std::collections::HashSet::new();
         let all = self.snapshot();
         for e in all {
+            has.insert(e.id);
             if out.send(proto::write_reply(id, &Reply::DlEvent(e))).await.is_err() {
                 return;
             }
@@ -758,12 +761,21 @@ impl Dl {
                     if self.lead() != Some(me.1) {
                         e.flags &= !FL_JUST_FINISHED;
                     }
+                    if e.state == ST_REMOVED {
+                        has.remove(&e.id);
+                    } else {
+                        has.insert(e.id);
+                    }
                     if out.send(proto::write_reply(id, &Reply::DlEvent(e))).await.is_err() {
                         return;
                     }
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {
-                    for e in self.snapshot() {
+                    let mut all = self.snapshot();
+                    let now = all.iter().map(|e| e.id).collect();
+                    all.extend(has.difference(&now).map(|&id| DlEvent { id, state: ST_REMOVED, ..Default::default() }));
+                    has = now;
+                    for e in all {
                         if out.send(proto::write_reply(id, &Reply::DlEvent(e))).await.is_err() {
                             return;
                         }
@@ -805,7 +817,8 @@ impl Dl {
             if picked {
                 it.opts.remove("pick");
             }
-            let live = it.aria() && it.in_aria2;
+            // aria2 refuses new options for a download that failed. Retry gives them to it.
+            let live = it.aria() && it.in_aria2 && it.state != ST_FAILED;
             let r = (it.gids(), live, opts::aria2(&it.opts, &all, it.kind == K_TORRENT), picked);
             st.dirty = true;
             st.saved_at = None;
@@ -1115,6 +1128,9 @@ impl Dl {
             if it.state != ST_PAUSED {
                 return;
             }
+            if it.picks() {
+                it.opts.remove("pick");   // all its files: the next start of aria2 must not wait for a selection again
+            }
             let check = it.kind == K_UNKNOWN;
             it.state = if check { ST_CHECKING } else { ST_QUEUED };
             it.error.clear();
@@ -1129,6 +1145,11 @@ impl Dl {
 
     /// `files`: also deletes what a download that is not complete wrote until now.
     async fn remove(self: &Arc<Self>, id: u32, files: bool) {
+        // The timer gives downloads to aria2 and takes them back. It must not do this between the look at the item and the end
+        // of the remove: aria2 then writes files that nothing deletes. The timer holds the same lock.
+        let owned = self.st.lock().unwrap().find(id).is_some_and(|it| it.aria() || it.kind == K_UNKNOWN);
+        let guard = if owned { Some(self.aria.lock().await) } else { None };
+        let a = guard.as_ref().and_then(|g| g.as_ref());
         let (gids, aria, pid, it) = {
             let mut st = self.st.lock().unwrap();
             let Some(it) = st.find(id) else { return };
@@ -1137,28 +1158,33 @@ impl Dl {
         };
         let files = files && !matches!(it.state, ST_FINISHED | ST_SEEDING) && it.finished == 0;
         let mut paths = it.parts.clone();
-        if files && aria {
+        if let Some(a) = a.filter(|_| files && aria) {
             for g in &gids {
-                if let Ok(Value::Array(fs)) = self.aria_call("aria2.getFiles", vec![json!(g)]).await {
-                    paths.extend(fs.iter().map(|f| win_path(s(f, "path"))));
+                if let Ok(Value::Array(fs)) = a.call("aria2.getFiles", vec![json!(g)]).await {
+                    paths.extend(fs.iter().map(|f| win_path(s(f, "path"))).filter(|p| !p.is_empty()));
                 }
             }
-        } else if files && it.kind == K_FILE {
+        }
+        if files && paths.is_empty() && it.kind == K_FILE {
             paths.push(Path::new(&it.folder).join(&it.name).to_string_lossy().into_owned());
         }
-        if aria {
-            self.aria_each("aria2.forceRemove", &gids).await;
+        if let Some(a) = a.filter(|_| aria) {
+            for g in &gids {
+                let _ = a.call("aria2.forceRemove", vec![json!(g)]).await;
+            }
         }
         if let Some(p) = pid {
             crate::win::kill_tree(p).await;
         }
-        if files && aria {
+        if let Some(a) = a.filter(|_| files && aria) {
             // aria2 writes its control file one more time before it lets a download go.
+            let end = Instant::now() + Duration::from_secs(10);
             for g in &gids {
-                for _ in 0..40 {
-                    match self.aria_call("aria2.tellStatus", vec![json!(g), json!(["status"])]).await {
-                        Ok(v) if !matches!(s(&v, "status"), "removed" | "complete" | "error") => {}
-                        _ => break,
+                while Instant::now() < end {
+                    match a.call("aria2.tellStatus", vec![json!(g), json!(["status"])]).await {
+                        Ok(v) if matches!(s(&v, "status"), "removed" | "complete" | "error") => break,
+                        Err(e) if e.contains("GID") => break,   // aria2 does not have it any more
+                        _ => {}
                     }
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
@@ -1167,7 +1193,7 @@ impl Dl {
         if files {
             let _ = tokio::task::spawn_blocking(move || {
                 for _ in 0..20 {
-                    if tools::delete_parts(&it.folder, &it.name, &paths, it.aria(), it.added) {
+                    if tools::delete_parts(&it.folder, &it.name, &paths, it.aria(), it.kind == K_FILE, it.added) {
                         break;
                     }
                     std::thread::sleep(Duration::from_millis(150));
@@ -1487,9 +1513,12 @@ impl Dl {
             let name = resp
                 .headers()
                 .get(reqwest::header::CONTENT_DISPOSITION)
-                .and_then(|v| v.to_str().ok())
-                .and_then(disposition_name)
+                .and_then(|v| disposition_name(&String::from_utf8_lossy(v.as_bytes())))
                 .unwrap_or_else(|| scan::name_of(&final_url));
+            // A link such as "download.php?id=3" can give a torrent too. aria2 follows it by the same type.
+            if status.is_success() && ctype.starts_with("application/x-bittorrent") {
+                return Found::Torrent(String::new());
+            }
             return Found::File(name);
         }
         // A page: what yt-dlp knows, then the links.
@@ -1568,6 +1597,9 @@ impl Dl {
             (needed, st.aria2_path.clone(), self.dir.clone(), st.down_limit, st.up_limit)
         };
         let mut guard = self.aria.lock().await;
+        if self.stop.load(Ordering::SeqCst) {
+            return;   // shutdown stopped aria2 while this waited
+        }
         let dead = guard.as_mut().is_some_and(|a| !a.alive());
         if dead {
             *guard = None;
@@ -1658,20 +1690,30 @@ impl Dl {
             } else {
                 a.call("aria2.addUri", vec![json!([it.url]), opts]).await
             };
-            let mut st = self.st.lock().unwrap();
-            if let Some(x) = st.find(it.id) {
-                match r {
-                    Ok(_) => {
+            // aria2 has it already (the GID is in use): the answer to the first request was lost.
+            let r = r.or_else(|e| if e.contains("not unique") { Ok(Value::Null) } else { Err(e) });
+            // The user can pause or remove it while aria2 takes it. Nothing told aria2 then.
+            let late = {
+                let mut st = self.st.lock().unwrap();
+                match (st.find(it.id), r) {
+                    (Some(x), Ok(_)) => {
                         x.in_aria2 = true;
                         x.gid = x.gid0.clone();
                         if pick {
                             x.state = ST_PAUSED;
                         }
+                        (it.state != ST_PAUSED && !pick && matches!(x.state, ST_PAUSED | ST_SCHEDULED)).then_some("aria2.forcePause")
                     }
-                    // aria2 has it already (the GID is in use).
-                    Err(e) if e.contains("not unique") => x.in_aria2 = true,
-                    Err(e) => x.fail(e, false),
+                    (Some(x), Err(e)) => {
+                        x.fail(e, false);
+                        None
+                    }
+                    (None, Ok(_)) => Some("aria2.forceRemove"),
+                    (None, Err(_)) => None,
                 }
+            };
+            if let Some(method) = late {
+                let _ = a.call(method, vec![json!(it.gid0)]).await;
             }
         }
 
@@ -1732,6 +1774,7 @@ impl Dl {
                     if !leaf.is_empty() && !leaf.starts_with("[METADATA]") {
                         it.name = leaf;
                         it.named = true;
+                        it.parts = vec![first];   // a remove deletes it also when aria2 does not have it
                     }
                 }
             }
@@ -1752,10 +1795,11 @@ impl Dl {
             }
         }
         for id in finish {
-            let (gids, url, referrer, torrent) = {
+            let (gids, url, referrer, torrent, known) = {
                 let mut st = self.st.lock().unwrap();
                 let Some(it) = st.find(id) else { continue };
-                (it.gids(), it.url.clone(), it.referrer.clone(), it.kind == K_TORRENT)
+                let torrent = it.kind == K_TORRENT;
+                (it.gids(), it.url.clone(), it.referrer.clone(), torrent, if torrent { Vec::new() } else { it.parts.clone() })
             };
             let mut files: Vec<(String, bool)> = Vec::new();
             for g in &gids {
@@ -1764,9 +1808,11 @@ impl Dl {
                 }
             }
             let paths: Vec<String> = files.into_iter().filter(|(p, sel)| *sel && !p.is_empty()).map(|(p, _)| p).collect();
+            // aria2 gave no answer: the file is known from before.
+            let paths = if paths.is_empty() { known } else { paths };
             let marked = tokio::task::spawn_blocking({
                 let paths = paths.clone();
-                move || paths.iter().all(|p| tools::mark(Path::new(p), &url, &referrer))
+                move || tools::mark_all(&paths, &url, &referrer)
             })
             .await
             .unwrap_or(false);
@@ -1855,6 +1901,9 @@ impl Dl {
     fn spawn_video(self: &Arc<Self>, id: u32) {
         let (exe, args, stdin, run, url, referrer, cookies) = {
             let mut st = self.st.lock().unwrap();
+            if self.stop.load(Ordering::SeqCst) {
+                return;   // shutdown stopped the videos already
+            }
             let Some(exe) = st.ytdlp_path.clone() else { return };
             let ffmpeg = st.ffmpeg.clone();
             let all = st.opts.clone();
@@ -2021,7 +2070,7 @@ impl Dl {
         };
         let marked = tokio::task::spawn_blocking({
             let (files, url, referrer) = (files.clone(), url.to_owned(), referrer.to_owned());
-            move || !files.is_empty() && files.iter().all(|f| tools::mark(Path::new(f), &url, &referrer))
+            move || !files.is_empty() && tools::mark_all(&files, &url, &referrer)
         })
         .await
         .unwrap_or(false);
@@ -2112,6 +2161,8 @@ impl Dl {
                 // The list before this one stays as a copy (load).
                 let _ = std::fs::rename(self.file(), self.dir.join("downloads.json.bak"));
                 let _ = std::fs::rename(&tmp, self.file());
+            } else {
+                self.st.lock().unwrap().dirty = true;   // for example a full drive: the timer tries again
             }
         }
         if marker_changed {
@@ -2221,7 +2272,12 @@ fn apply(it: &mut Item, v: &Value, status: &str, retry: bool, forget: &mut Vec<S
 /// The file name of a Content-Disposition header ("attachment; filename*=UTF-8''a%20b.zip").
 fn disposition_name(h: &str) -> Option<String> {
     let mut plain = None;
-    for part in h.split(';').map(str::trim) {
+    let mut quoted = false;   // a ";" in quotes is a part of the name
+    let parts = h.split(|c| {
+        quoted ^= c == '"';
+        c == ';' && !quoted
+    });
+    for part in parts.map(str::trim) {
         let lower = part.to_ascii_lowercase();
         if let Some(v) = lower.strip_prefix("filename*=").map(|_| &part[10..]) {
             let enc = v.splitn(3, '\'').nth(2).unwrap_or(v);
@@ -2251,6 +2307,40 @@ mod tests {
         assert_eq!(disposition_name("attachment; filename*=UTF-8''%C3%A4.zip; filename=x.zip").as_deref(), Some("ä.zip"));
         assert_eq!(disposition_name("attachment; filename=\"../../evil.exe\"").as_deref(), Some("evil.exe"));
         assert_eq!(disposition_name("inline").as_deref(), None);
+        assert_eq!(disposition_name("attachment; filename=\"a; b.pdf\"; size=3").as_deref(), Some("a; b.pdf"));
+    }
+
+    /// Many downloads go at once, and the window is slower: it must learn that all are gone.
+    #[tokio::test]
+    async fn late_window() {
+        let dir = std::env::temp_dir().join(format!("cq-dl-late-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dl = Dl::new(dir.clone());
+        dl.ensure();
+        dl.st.lock().unwrap().items =
+            (1..=900).map(|id| Item { id, url: "https://x/a".into(), kind: K_FILE, state: ST_FINISHED, finished: 1, ..Default::default() }).collect();
+        let (out, mut rx) = mpsc::channel(16);
+        let watch = tokio::spawn({
+            let dl = dl.clone();
+            async move { dl.watch(1, true, &out).await }
+        });
+        let mut rows = std::collections::HashSet::new();
+        let mut take = |b: Vec<u8>| {
+            let Ok((_, Reply::DlEvent(e))) = proto::parse_reply(&b) else { panic!("not an event") };
+            if e.state == ST_REMOVED {
+                rows.remove(&e.id);
+            } else if e.id != 0 {
+                rows.insert(e.id);
+            }
+            rows.len()
+        };
+        while take(rx.recv().await.unwrap()) < 900 {}
+        dl.ctrl(0, OP_CLEAR, 0).await;
+        let end = async { while take(rx.recv().await.unwrap()) > 0 {} };
+        assert!(tokio::time::timeout(Duration::from_secs(5), end).await.is_ok(), "rows stay in the window");
+        watch.abort();
+        dl.shutdown().await;
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

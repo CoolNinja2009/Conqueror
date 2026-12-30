@@ -79,6 +79,7 @@ static struct {
     int event_count, event_cap;
     Job *jobs, *jobs_tail;
     Done *done, *done_tail;
+    bool again;                       /* the watch ended: the next process needs the settings */
 } Q;
 
 static struct {
@@ -135,6 +136,7 @@ static struct {
     char **url_of, **kind_of, **name_of;
     bool *pick;
     int link_count;
+    bool cut, rest;                   /* the list is longer than one message; files: the unlisted ones stay selected */
     /* limits */
     char down[16], up[16], active[8];
     char slow_from[8], slow_to[8], slow_rate[16], ratio[12], proxy[256], browser[12], cookies[1024];
@@ -144,6 +146,9 @@ static struct {
 /* ---- the threads ---------------------------------------------------------------------------------------------- */
 
 static void ui_download_files(uint32_t id);
+static bool marked(uint32_t id);
+static void mark(uint32_t id, bool on);
+static void ambient(void);
 static char *dup(const char *s);
 static BareState field(BareId id, char *buf, int cap, const char *lbl, const char *hint, bool error);
 
@@ -169,6 +174,7 @@ static unsigned watch_main(void *arg) {
         remote_dl_watch(on_event, NULL, &err);
         plat_lock(&Q.lock);
         /* The process ended (or did not start): wait, then watch again (that starts it again). */
+        Q.again = true;
         if (!Q.quit) plat_cond_wait(&Q.cond, &Q.lock, 2000);
         bool quit = Q.quit;
         plat_unlock(&Q.lock);
@@ -403,7 +409,7 @@ static int64_t parse_speed(const char *s) {
     if (!*s) return 0;
     char *end;
     double v = strtod(s, &end);
-    if (end == s || v < 0) return -1;
+    if (end == s || !(v >= 0 && v < 1e12)) return -1;   /* also "inf" and "nan" */
     while (*end == ' ') end++;
     double mul = 1024;
     if (*end == 'k' || *end == 'K') { mul = 1024; end++; }
@@ -430,15 +436,42 @@ static void default_folder(char *out, int cap) {
 
 /* ---- the hooks at the end of a download ------------------------------------------------------------------------ */
 
+/* Finished files that go to a paired computer. The network runs one call at a time, so they wait here. */
+typedef struct Send {
+    struct Send *next;
+    char device[40];
+    wchar_t *path;
+} Send;
+static Send *sends;
+
+static void send_later(const char *device, const wchar_t *path) {
+    Send *s = calloc(1, sizeof *s);
+    if (!s || !(s->path = _wcsdup(path))) { free(s); return; }
+    snprintf(s->device, sizeof s->device, "%s", device);
+    Send **at = &sends;
+    while (*at) at = &(*at)->next;
+    *at = s;
+}
+
+/* Starts the next one when the network is free. The end of a call wakes the window. */
+static void send_waiting(void) {
+    if (!sends || ui_net_busy()) return;
+    Send *s = sends;
+    sends = s->next;
+    const wchar_t *p = s->path;
+    ui_net_send(s->device, &p, 1);
+    free(s->path);
+    free(s);
+    if (sends) bare_wake_in(0.5f);
+}
+
 static void finished(const RemoteDlEvent *e) {
-    wchar_t path[PLAT_PATH_MAX];
-    if (!e->path[0] || w_from_u8(path, PLAT_PATH_MAX, e->path, -1) <= 0) return;
+    wchar_t path[ADDR_MAX];
+    if (!e->path[0] || w_from_u8(path, ADDR_MAX, e->path, -1) <= 0) return;
     rules_on_download_finished(path, e->url);
     plat_taskbar_attention();
-    if (e->send_to[0]) {
-        const wchar_t *p = path;
-        ui_net_send(e->send_to, &p, 1);
-    } else if (!D.shown) {
+    if (e->send_to[0]) send_later(e->send_to, path);
+    else if (!D.shown) {
         app_toast("Downloaded \"%s\".%s", e->name, (e->flags & REMOTE_DLF_NO_MARK) ? " Couldn't mark this file as downloaded from the internet." : "");
     }
 }
@@ -459,8 +492,10 @@ static void apply(const RemoteDlEvent *e) {
             D.count--;
         }
         if (D.sel == e->id) D.sel = 0;
-        for (int i = 0; i < D.mark_count; i++)
-            if (D.marks[i] == e->id) { D.marks[i] = D.marks[--D.mark_count]; break; }
+        mark(e->id, false);
+        /* sel stays one of the marked rows: the actions must not go to a row that does not look selected */
+        if (D.mark_count && !marked(D.sel)) D.sel = D.marks[D.mark_count - 1];
+        if (D.mark_count == 1) D.mark_count = 0;
         return;
     }
     if (!r) {
@@ -490,8 +525,8 @@ static int by_position(const void *a, const void *b) {
     return x->position < y->position ? -1 : x->position > y->position;
 }
 
-static void ambient(void);
 static void watch_clipboard(void);
+static void send_waiting(void);
 
 void ui_download_frame(void) {
     if (!Q.init) return;
@@ -500,7 +535,7 @@ void ui_download_frame(void) {
         D.start_at = 0;
         start();
         send_settings();
-    }
+    } else if (D.start_at) bare_wake_in((float)(D.start_at - plat_ticks_ms()) / 1000.0f + 0.05f);   /* an idle window has no frames */
     if (D.shown && (ui_coder_shown() || ui_vedit_shown())) D.shown = false;
     watch_clipboard();
     if (!Q.started) return;
@@ -514,10 +549,18 @@ void ui_download_frame(void) {
     }
     Done *done = Q.done;
     Q.done = Q.done_tail = NULL;
+    bool again = Q.again && n;   /* events again: the new process runs */
+    if (again) Q.again = false;
     plat_unlock(&Q.lock);
     for (int i = 0; i < n; i++) apply(&ev[i]);
     free(ev);
-    if (n > 1) qsort(D.rows, (size_t)D.count, sizeof *D.rows, by_position);
+    /* also for one event: each event of a move can come in a frame of its own */
+    for (int i = 1; n && i < D.count; i++)   /* a row is large: move the rows only when the order changed */
+        if (D.rows[i].position < D.rows[i - 1].position) { qsort(D.rows, (size_t)D.count, sizeof *D.rows, by_position); break; }
+    if (again) send_settings();   /* the new process does not have the folder of ffmpeg */
+    /* Now, not only every 5 s: after the last event of a download no more frames can come. */
+    if (n) ambient();
+    send_waiting();
     while (done) {
         Done *d = done;
         done = d->next;
@@ -817,8 +860,8 @@ bool ui_download_run(int id, Tab *t, const char *const *argv, int argc) {
             folder = here;
         }
         if (folder) {
-            wchar_t w[PLAT_PATH_MAX];
-            if (w_from_u8(w, PLAT_PATH_MAX, folder, -1) <= 0 || !(plat_attrs(w) != PLAT_ATTR_INVALID && (plat_attrs(w) & PLAT_ATTR_DIRECTORY))) {
+            wchar_t w[ADDR_MAX];
+            if (w_from_u8(w, ADDR_MAX, folder, -1) <= 0 || !(plat_attrs(w) != PLAT_ATTR_INVALID && (plat_attrs(w) & PLAT_ATTR_DIRECTORY))) {
                 app_toast("The folder \"%s\" doesn't exist.", folder);
                 return false;
             }
@@ -1002,16 +1045,16 @@ static void header(void) {
 
 static void open_item(const RemoteDlEvent *e) {
     if (!e->path[0]) return;
-    wchar_t w[PLAT_PATH_MAX];
-    if (w_from_u8(w, PLAT_PATH_MAX, e->path, -1) <= 0) return;
+    wchar_t w[ADDR_MAX];
+    if (w_from_u8(w, ADDR_MAX, e->path, -1) <= 0) return;
     const wchar_t *p = w;
     ui_cmd_on(UC_OPEN, active_tab(), &p, 1);
 }
 
 static void locate_item(const RemoteDlEvent *e) {
-    wchar_t w[PLAT_PATH_MAX];
+    wchar_t w[ADDR_MAX];
     const char *p = e->path[0] ? e->path : e->folder;
-    if (w_from_u8(w, PLAT_PATH_MAX, p, -1) <= 0) return;
+    if (w_from_u8(w, ADDR_MAX, p, -1) <= 0) return;
     ui_download_show(false);
     const wchar_t *pp = w;
     if (e->path[0]) ui_cmd_on(UC_LOCATE, active_tab(), &pp, 1);
@@ -1315,8 +1358,8 @@ static bool queue_many(int id) {
         if (!w) return true;
         for (int i = 0; i < D.count; i++) {
             if (!marked(D.rows[i].id)) continue;
-            int k = w_from_u8(w + n, (int)cap - n, D.rows[i].url, -1);   /* counts the 0 */
-            if (k > 1) { n += k - 1; w[n++] = L'\r'; w[n++] = L'\n'; }
+            int k = w_from_u8(w + n, (int)cap - n, D.rows[i].url, -1);   /* does not count the 0 */
+            if (k > 0) { n += k; w[n++] = L'\r'; w[n++] = L'\n'; }
         }
         w[n] = 0;
         plat_shell_clip_text(w);
@@ -1371,8 +1414,8 @@ static bool queue_action(int id) {
     case UC_DL_OPEN: open_item(e); break;
     case UC_DL_LOCATE: locate_item(e); break;
     case UC_DL_FOLDER: {
-        wchar_t w[PLAT_PATH_MAX];
-        if (w_from_u8(w, PLAT_PATH_MAX, e->folder, -1) <= 0) return false;
+        wchar_t w[ADDR_MAX];
+        if (w_from_u8(w, ADDR_MAX, e->folder, -1) <= 0) return false;
         ui_download_show(false);
         app_new_tab(LOC_DIR, w, true);
         break;
@@ -1404,8 +1447,8 @@ static bool queue_action(int id) {
     default: return false;
     }
     if (copy) {
-        wchar_t w[2048];
-        if (w_from_u8(w, 2048, copy, -1) <= 0 || !plat_shell_clip_text(w)) {
+        wchar_t w[8200];
+        if (w_from_u8(w, 8200, copy, -1) <= 0 || !plat_shell_clip_text(w)) {
             app_toast("Couldn't copy. Try again.");
             return false;
         }
@@ -1614,6 +1657,14 @@ static void workspace_body(void) {
         RemoteDlEvent *selected = row(D.sel);
         if (selected && !matches(selected)) D.sel = 0;
         build_view();   /* a filter can change above */
+        if (D.mark_count) {   /* a row that the filter hides is not selected: Remove must not take it */
+            for (int i = D.mark_count - 1; i >= 0; i--) {
+                const RemoteDlEvent *m = row(D.marks[i]);
+                if (!m || !matches(m)) mark(D.marks[i], false);
+            }
+            if (D.mark_count && !marked(D.sel)) D.sel = D.marks[D.mark_count - 1];
+            if (D.mark_count == 1) D.mark_count = 0;
+        }
         for (int i = 0; i < D.view_count; i++) {
             const RemoteDlEvent *e = &D.rows[D.view[i]];
             if (!D.sel) D.sel = e->id;
@@ -1766,9 +1817,9 @@ static bool submit_add(void) {
         if (!d) { snprintf(S.error, sizeof S.error, "No paired computer has the name \"%s\".", S.peer); return false; }
         snprintf(dev, sizeof dev, "%s", d);
     }
-    wchar_t w[PLAT_PATH_MAX];
+    wchar_t w[ADDR_MAX];
     uint32_t a = 0;
-    if (w_from_u8(w, PLAT_PATH_MAX, S.folder, -1) <= 0 || (a = plat_attrs(w)) == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY)) {
+    if (w_from_u8(w, ADDR_MAX, S.folder, -1) <= 0 || (a = plat_attrs(w)) == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY)) {
         snprintf(S.error, sizeof S.error, "That folder doesn't exist.");
         return false;
     }
@@ -1785,7 +1836,7 @@ static bool submit_add(void) {
     while (len && strchr(" \t\r\n", s[len - 1])) s[--len] = 0;
     if (len >= 2 && s[0] == '"' && s[len - 1] == '"' && strchr(s + 1, '"') == s + len - 1) { s[--len] = 0; s++; len--; }
     bool one = len > 8 && !_stricmp(s + len - 8, ".torrent") && plat_is_abs8(s) &&
-               w_from_u8(w, PLAT_PATH_MAX, s, -1) > 0 && plat_attrs(w) != PLAT_ATTR_INVALID;
+               w_from_u8(w, ADDR_MAX, s, -1) > 0 && plat_attrs(w) != PLAT_ATTR_INVALID;
     while (*s) {
         char *tok = s, *end;
         bool quoted = false;
@@ -2061,9 +2112,21 @@ static void add_sheet(void) {
     }
 }
 
+/* A detail text has 32 KB at most (remote-protocol.md, strings). Removes the part of a line at the end of a full one,
+ * and says if the text is full. */
+static bool cut_text(char *t) {
+    size_t n = strlen(t);
+    if (n + 4 < (32u << 10)) return false;
+    char *end = strrchr(t, '\n');
+    if (end) end[1] = 0;
+    else t[0] = 0;
+    return true;
+}
+
 /* The lines of the files (path, size, done, selected) into the arrays of the sheet. */
 static void files_parse(void) {
     if (S.url_of || !S.links) return;
+    S.cut = cut_text(S.links);
     int n = 1;
     for (const char *p = S.links; *p; p++) if (*p == '\n') n++;
     S.url_of = calloc((size_t)n, sizeof *S.url_of);
@@ -2073,6 +2136,7 @@ static void files_parse(void) {
     if (!S.url_of || !S.kind_of || !S.name_of || !S.pick) { S.link_count = 0; return; }
     const RemoteDlEvent *e = row(S.id);
     size_t skip = e ? strlen(e->folder) : 0;
+    while (skip && plat_is_sep((unsigned char)e->folder[skip - 1])) skip--;   /* "D:\" */
     int k = 0;
     for (char *line = S.links, *next; line && *line && k < n; line = next) {
         next = strchr(line, '\n');
@@ -2084,15 +2148,17 @@ static void files_parse(void) {
         S.pick[k] = last && last[1] == '1';
         S.url_of[k] = line;
         S.kind_of[k] = size;
-        S.name_of[k] = skip && !strncmp(line, e->folder, skip) && line[skip] ? line + skip + 1 : line;
+        S.name_of[k] = skip && !strncmp(line, e->folder, skip) && plat_is_sep((unsigned char)line[skip]) ? line + skip + 1 : line;
         k++;
     }
     S.link_count = k;
+    S.rest = true;
+    for (int i = 0; i < k; i++) S.rest &= S.pick[i];
 }
 
 /* "files=1,3-5": the numbers of the selected files. */
 static void files_ok(void) {
-    size_t cap = (size_t)S.link_count * 12 + 16, n = 0;
+    size_t cap = (size_t)S.link_count * 12 + 48, n = 0;
     char *t = malloc(cap);
     Job *j = calloc(1, sizeof *j);
     if (!t || !j) { free(t); free(j); return; }
@@ -2104,6 +2170,8 @@ static void files_ok(void) {
         n += (size_t)snprintf(t + n, cap - n, end > i ? "%s%d-%d" : "%s%d", t[n - 1] == '=' ? "" : ",", i + 1, end + 1);
         i = end;
     }
+    /* The files after the list: a range up to more files than a torrent has. */
+    if (S.cut && S.rest) n += (size_t)snprintf(t + n, cap - n, "%s%d-999999", t[n - 1] == '=' ? "" : ",", S.link_count + 1);
     snprintf(t + n, cap - n, "\n");
     j->kind = J_OPTIONS;
     j->id = S.id;
@@ -2128,6 +2196,7 @@ static void files_sheet(void) {
                 bool all = ui_button(BARE_ID("dl_fi_all"), 0, "Select all", true, false).clicked;
                 bool none = ui_button(BARE_ID("dl_fi_none"), 0, "Clear", true, false).clicked;
                 for (int i = 0; (all || none) && i < S.link_count; i++) S.pick[i] = all;
+                if (all || none) S.rest = all;
                 char sum[96], sz[32];
                 dl_size(bytes, sz, sizeof sz);
                 snprintf(sum, sizeof sum, "%d of %d files, %s", picked, S.link_count, sz);
@@ -2146,7 +2215,7 @@ static void files_sheet(void) {
                         bare_row(.width = 80) { small(sz, L.muted); }
                     }
                 }
-                if (S.link_count > 3000) small("The other files are selected or cleared with the buttons above.", L.muted);
+                if (S.link_count > 3000 || S.cut) small("The other files are selected or cleared with the buttons above.", L.muted);
             }
         }
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
@@ -2161,6 +2230,7 @@ static void files_sheet(void) {
 /* Splits the links text into the arrays of the choose sheet (once, when it arrives). */
 static void choose_parse(void) {
     if (S.url_of || !S.links) return;
+    S.cut = cut_text(S.links);   /* a cut link is not on the page: the process would refuse all */
     int n = 1;
     for (const char *p = S.links; *p; p++) if (*p == '\n') n++;
     S.url_of = calloc((size_t)n, sizeof *S.url_of);
@@ -2239,6 +2309,7 @@ static void choose_sheet(void) {
                         }
                     }
                 }
+                if (S.cut) small("The page has more links. Only the first ones show.", L.muted);
             }
         }
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
@@ -2375,8 +2446,8 @@ static void remove_now(void) {
         if (S.id ? e->id != S.id : !marked(e->id)) continue;
         bool whole = e->state == REMOTE_DL_FINISHED;
         ctrl(e->id, S.files && !whole && !complete(e) ? REMOTE_DLO_REMOVE_FILES : REMOTE_DLO_REMOVE, 0);
-        wchar_t w[PLAT_PATH_MAX];
-        if (S.files && whole && own_files(e) && paths && w_from_u8(w, PLAT_PATH_MAX, e->path, -1) > 0) paths[n++] = _wcsdup(w);
+        wchar_t w[ADDR_MAX];
+        if (S.files && whole && own_files(e) && paths && w_from_u8(w, ADDR_MAX, e->path, -1) > 0) paths[n++] = _wcsdup(w);
     }
     if (n) ui_cmd_on(UC_DELETE, active_tab(), (const wchar_t *const *)paths, n);   /* the Recycle Bin, with Undo */
     for (int i = 0; i < n; i++) free(paths[i]);

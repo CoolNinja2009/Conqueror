@@ -266,7 +266,7 @@ fn cache_file(key: &str, path: &str) -> PathBuf {
 }
 
 pub fn cache_save(key: &str, path: &str, entries: &[Entry]) {
-    let body = proto::write_reply(0, &proto::Reply::Entries { entries: entries.to_vec(), more: false, offline: true });
+    let body = cache_bytes(entries);
     let f = cache_file(key, path);
     let tmp = f.with_extension("tmp");
     if std::fs::write(&tmp, body).is_ok() {
@@ -275,11 +275,34 @@ pub fn cache_save(key: &str, path: &str, entries: &[Entry]) {
 }
 
 pub fn cache_load(key: &str, path: &str) -> Option<Vec<Entry>> {
-    let body = std::fs::read(cache_file(key, path)).ok()?;
-    match proto::parse_reply(&body) {
+    cache_parse(&std::fs::read(cache_file(key, path)).ok()?)
+}
+
+/// One ENTRIES body. A folder with more entries than one page can hold has the length (u32) and the body of each page.
+fn cache_bytes(entries: &[Entry]) -> Vec<u8> {
+    let page = |e: &[Entry]| proto::write_reply(0, &proto::Reply::Entries { entries: e.to_vec(), more: false, offline: true });
+    if entries.len() <= proto::PAGE {
+        return page(entries);
+    }
+    entries.chunks(proto::PAGE).map(page).flat_map(|b| [(b.len() as u32).to_le_bytes().to_vec(), b].concat()).collect()
+}
+
+fn cache_parse(mut data: &[u8]) -> Option<Vec<Entry>> {
+    let page = |b: &[u8]| match proto::parse_reply(b) {
         Ok((_, proto::Reply::Entries { entries, .. })) => Some(entries),
         _ => None,
+    };
+    if let Some(one) = page(data) {
+        return Some(one);
     }
+    let mut all = Vec::new();
+    while !data.is_empty() {
+        let (len, rest) = data.split_first_chunk::<4>()?;
+        let (body, next) = rest.split_at_checked(u32::from_le_bytes(*len) as usize)?;
+        all.extend(page(body)?);
+        data = next;
+    }
+    (!all.is_empty()).then_some(all)
 }
 
 /// A location that could not connect: every call fails as offline, and listings come from the cache.
@@ -364,6 +387,15 @@ pub async fn open(t: &Target, test_root: Option<&PathBuf>) -> Result<(Loc, bool)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_of_a_large_folder() {
+        for n in [0, 3, proto::PAGE, proto::PAGE + 1, 2 * proto::PAGE + 7] {
+            let v: Vec<Entry> = (0..n).map(|i| Entry { name: format!("ä{i}"), kind: 0, size: i as u64, mtime: 1, flags: 0 }).collect();
+            assert_eq!(cache_parse(&cache_bytes(&v)).as_ref(), Some(&v), "{n}");
+        }
+        assert!(cache_parse(b"bad").is_none() && cache_parse(b"").is_none());
+    }
 
     #[test]
     fn targets() {

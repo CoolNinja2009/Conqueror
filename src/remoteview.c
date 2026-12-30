@@ -28,6 +28,7 @@ typedef struct Folder {
     int count;
     uint32_t error;               /* F_FAILED: remoteview_error */
     bool offline;                 /* from the process's cache */
+    bool again;                   /* it changed while it was listed: list it once more */
     uint64_t gen, used_at;
 } Folder;
 
@@ -36,6 +37,7 @@ typedef struct View {
     Folder folders[MAX_FOLDERS];
     int folder_count;
     bool busy;                    /* a connect job runs */
+    bool dead;                    /* offline after a restart of the process: loc is not valid until a connect */
 } View;
 
 typedef enum JobKind { J_OPEN, J_LIST, J_SIGN_IN, J_TRUST } JobKind;
@@ -182,6 +184,10 @@ static void connect(View *v) {
 
 static void list(View *v, Folder *f) {
     if (v->pub.state != RV_READY || f->state == F_LISTING) return;
+    if (v->dead) {   /* no location id: a list call would only start a connect again */
+        if (!f->items) { f->state = F_FAILED; f->error = remoteview_error(v->pub.err.code); }
+        return;
+    }
     Job *j = new_job(J_LIST, v);
     if (!j) return;
     j->loc = v->pub.loc;
@@ -279,7 +285,7 @@ void remoteview_refresh(const wchar_t *path) {
     if (f->state != F_LISTING) {
         f->state = f->items ? F_READY : F_WANTED;
         list(v, f);
-    }
+    } else f->again = true;
 }
 
 void remoteview_changed(const wchar_t *path) {
@@ -290,7 +296,7 @@ void remoteview_changed(const wchar_t *path) {
     if (f && f->state != F_LISTING) {
         f->state = f->items ? F_READY : F_WANTED;
         list(v, f);
-    }
+    } else if (f) f->again = true;
 }
 
 bool remoteview_home(const wchar_t *path, wchar_t *out, int cap) {
@@ -377,6 +383,7 @@ static void opened(View *v, Job *j) {
     switch (j->rc) {
     case REMOTE_OK:
         p->state = RV_READY;
+        v->dead = false;
         p->loc = j->opened.loc;
         p->caps = j->opened.caps;
         p->epoch = j->epoch;
@@ -406,6 +413,13 @@ static void opened(View *v, Job *j) {
         else p->state = RV_FAILED;
         p->err = j->err;
         if (!p->err.code) p->err.code = j->rc;
+        if (p->state == RV_READY && p->epoch != j->epoch) {
+            /* The old id is of the old process. One attempt for each new process, not one for each frame. */
+            p->epoch = j->epoch;
+            v->dead = true;
+            for (int i = 0; i < v->folder_count; i++)
+                if (v->folders[i].state == F_WANTED) list(v, &v->folders[i]);
+        }
         break;
     }
     p->gen = next_gen();
@@ -423,6 +437,7 @@ static void listed(View *v, Job *j) {
         f->offline = j->offline;
         f->state = F_READY;
         if (j->offline != v->pub.offline) { v->pub.offline = j->offline; v->pub.gen = next_gen(); }
+        if (f->again) { f->again = false; list(v, f); }
     } else if (j->rc == REMOTE_E_GONE || j->rc == REMOTE_E_NO_LOCATION) {
         /* the process restarted: connect again, and list this folder after */
         f->state = f->items ? F_READY : F_WANTED;

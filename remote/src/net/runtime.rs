@@ -68,6 +68,44 @@ struct Seen {
     at: Instant,
 }
 
+/// A transfer that is not at its end: how to stop it, and the event that tells the app about the stop.
+pub(crate) struct Transfer {
+    stop: futures::future::AbortHandle,
+    done: NetEvent,
+}
+
+/// The entry of a transfer that this computer receives. When its session stops before the end, the app gets the event.
+struct Receiving(Arc<Shared>, u32);
+
+impl Drop for Receiving {
+    fn drop(&mut self) {
+        self.0.waits.lock().unwrap().remove(&self.1);
+        let t = self.0.transfers.lock().unwrap().remove(&self.1);
+        if let Some(t) = t {
+            self.0.emit(NetEvent { text: STOPPED.into(), ..t.done });
+        }
+    }
+}
+
+pub(crate) const STOPPED: &str = "The Conqueror network stopped.";
+
+/// The end of a pairing or an offer that waits for the user: the app gets the event when this goes, also when a lock or a
+/// change of the network stops the session.
+pub(crate) struct End {
+    pub sh: Arc<Shared>,
+    pub id: u32,
+    pub event: Option<NetEvent>,
+}
+
+impl Drop for End {
+    fn drop(&mut self) {
+        self.sh.waits.lock().unwrap().remove(&self.id);
+        if let Some(e) = self.event.take() {
+            self.sh.emit(e);
+        }
+    }
+}
+
 pub struct Shared {
     pub(crate) me: Me,
     pub(crate) dir: PathBuf,
@@ -76,7 +114,9 @@ pub struct Shared {
     seen: Mutex<HashMap<[u8; 16], Seen>>,
     pub(crate) events: broadcast::Sender<NetEvent>,
     pub(crate) waits: Mutex<HashMap<u32, oneshot::Sender<bool>>>,
-    pub(crate) transfers: Mutex<HashMap<u32, tokio::task::AbortHandle>>,
+    transfers: Mutex<HashMap<u32, Transfer>>,
+    /// The pairings that this computer started. They stop with the runtime.
+    pairings: Mutex<tokio::task::JoinSet<()>>,
     pub(crate) next: AtomicU32,
     pub(crate) port: AtomicU16,
     pub(crate) listening: AtomicBool,
@@ -103,8 +143,11 @@ pub struct Runtime {
 impl Drop for Runtime {
     fn drop(&mut self) {
         self.task.abort();
-        for (_, h) in self.shared.transfers.lock().unwrap().drain() {
-            h.abort();
+        self.shared.pairings.lock().unwrap().abort_all();
+        let open: Vec<Transfer> = self.shared.transfers.lock().unwrap().drain().map(|(_, t)| t).collect();
+        for t in open {
+            t.stop.abort();
+            self.shared.emit(NetEvent { text: STOPPED.into(), ..t.done });
         }
         self.shared.waits.lock().unwrap().clear();
         self.shared.listening.store(false, Ordering::Relaxed);
@@ -132,6 +175,7 @@ impl Runtime {
             events,
             waits: Mutex::new(HashMap::new()),
             transfers: Mutex::new(HashMap::new()),
+            pairings: Mutex::new(Default::default()),
             next: AtomicU32::new(1),
             port: AtomicU16::new(0),
             listening: AtomicBool::new(false),
@@ -276,6 +320,7 @@ impl Shared {
     }
 
     pub fn forget(&self, device: &[u8; 16]) -> bool {
+        let key = self.book.lock().unwrap().by_device(device).map(|p| p.public);
         let gone = self.book.lock().unwrap().remove(device);
         let host = self.hosts.lock().unwrap().remove(device);
         if host {
@@ -284,6 +329,10 @@ impl Shared {
         if gone {
             self.save_book();
             self.shares.lock().unwrap().forget(&super::shares::who_device(device));
+            // It can have a permission by its key too, from a guest code before the pairing.
+            if let Some(k) = key {
+                self.shares.lock().unwrap().forget(&super::shares::who_key(&k));
+            }
             let _ = self.save_shares();
         }
         if gone || host {
@@ -320,12 +369,17 @@ impl Shared {
     }
 
     pub fn cancel_transfer(&self, id: u32) -> bool {
-        if let Some(h) = self.transfers.lock().unwrap().remove(&id) {
-            h.abort();
-            self.emit(NetEvent { kind: proto::EV_TRANSFER_DONE, id, text: "Canceled.".into(), ..Default::default() });
+        // An offer that waits for its answer: a no.
+        if self.answer(id, false) {
             return true;
         }
-        self.answer(id, false)
+        let t = self.transfers.lock().unwrap().remove(&id);
+        if let Some(t) = t {
+            t.stop.abort();
+            self.emit(NetEvent { text: "Canceled.".into(), ..t.done });
+            return true;
+        }
+        false
     }
 
     /// The public key that a computer must have: the paired key, or the key that a guest code proved.
@@ -352,7 +406,7 @@ impl Shared {
 
 // ---- the supervisor: runs discovery and the listener while the network is allowed ------------------------------------
 
-async fn allowed(sh: &Shared) -> bool {
+pub(crate) async fn allowed(sh: &Shared) -> bool {
     !sh.me.private_only || !tokio::task::spawn_blocking(crate::win::on_public_network).await.unwrap_or(true)
 }
 
@@ -375,9 +429,10 @@ impl Drop for LocalSendGuard {
 }
 
 async fn supervise(sh: Arc<Shared>) {
-    let mut running: Option<(tokio::task::AbortHandle, Option<tokio::task::AbortHandle>)> = None;
-    let sweep = tokio::spawn(expire(sh.clone()));
     // The guards stop these tasks when the supervisor stops (a lock or a change of the settings).
+    let mut running: Option<(AbortOnDrop, Option<AbortOnDrop>)> = None;
+    let sweep = tokio::spawn(expire(sh.clone()));
+    let _sweep = AbortOnDrop(sweep.abort_handle());
     let _clip = AbortOnDrop(tokio::spawn(super::sync::clip_watch(sh.clone())).abort_handle());
     let _probe = AbortOnDrop(tokio::spawn(probe_saved(sh.clone())).abort_handle());
     let _ls = LocalSendGuard(sh.clone());
@@ -389,20 +444,15 @@ async fn supervise(sh: Arc<Shared>) {
         match (ok, running.is_some()) {
             (true, false) => {
                 if let Some(listener) = bind(&sh).await {
-                    let l = tokio::spawn(listen(sh.clone(), listener)).abort_handle();
-                    let d = sh.cfg.discovery.then(|| tokio::spawn(discover(sh.clone())).abort_handle());
+                    let l = AbortOnDrop(tokio::spawn(listen(sh.clone(), listener)).abort_handle());
+                    let d = sh.cfg.discovery.then(|| AbortOnDrop(tokio::spawn(discover(sh.clone())).abort_handle()));
                     sh.listening.store(true, Ordering::Relaxed);
                     sh.emit(NetEvent { kind: proto::EV_STATE, ..Default::default() });
                     running = Some((l, d));
                 }
             }
             (false, true) => {
-                if let Some((l, d)) = running.take() {
-                    l.abort();
-                    if let Some(d) = d {
-                        d.abort();
-                    }
-                }
+                running = None;
                 sh.listening.store(false, Ordering::Relaxed);
                 sh.emit(NetEvent { kind: proto::EV_STATE, ..Default::default() });
             }
@@ -433,8 +483,21 @@ async fn expire(sh: Arc<Shared>) {
     }
 }
 
+/// A listener at a port. A runtime that stopped just now can still hold the port for a moment.
+pub(crate) async fn bind_port(ip: Ipv4Addr, port: u16) -> std::io::Result<TcpListener> {
+    let mut tries = 0;
+    loop {
+        match TcpListener::bind((ip, port)).await {
+            Err(_) if tries < 20 => {}
+            r => return r,
+        }
+        tries += 1;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 async fn bind(sh: &Shared) -> Option<TcpListener> {
-    let l = match TcpListener::bind((sh.cfg.bind, sh.cfg.tcp_port)).await {
+    let l = match bind_port(sh.cfg.bind, sh.cfg.tcp_port).await {
         Ok(l) => l,
         // The port is in use (another Windows user on this computer): any free port, announced.
         Err(_) => TcpListener::bind((sh.cfg.bind, 0)).await.ok()?,
@@ -469,7 +532,13 @@ fn my_packet(sh: &Shared, kind: u8) -> Packet {
 }
 
 async fn discover(sh: Arc<Shared>) {
-    let Ok(sock) = udp_socket(sh.cfg.udp_port) else { return };
+    // Without a network the multicast group is not available yet: try again.
+    let sock = loop {
+        match udp_socket(sh.cfg.udp_port) {
+            Ok(s) => break s,
+            Err(_) => tokio::time::sleep(Duration::from_secs(15)).await,
+        }
+    };
     let group = SocketAddr::from((wire::GROUP, sh.cfg.udp_port));
     if sh.me.visibility != identity::VIS_HIDDEN {
         let _ = sock.send_to(&wire::write_packet(&my_packet(&sh, wire::D_QUERY)), group).await;
@@ -585,9 +654,12 @@ impl Drop for AddressSlot {
     }
 }
 
+/// Takes the sessions. They stop with the listener: after a lock, no session has the key.
 async fn listen(sh: Arc<Shared>, l: TcpListener) {
+    let mut tasks = tokio::task::JoinSet::new();
     loop {
         let Ok((stream, addr)) = l.accept().await else { continue };
+        while tasks.try_join_next().is_some() {}
         // Rate limits: a few sessions from each address, and a small number in all.
         let Ok(permit) = sh.sessions.clone().try_acquire_owned() else { continue };
         {
@@ -600,7 +672,7 @@ async fn listen(sh: Arc<Shared>, l: TcpListener) {
         }
         let slot = AddressSlot { sh: sh.clone(), ip: addr.ip() };
         let s = sh.clone();
-        tokio::spawn(async move {
+        tasks.spawn(async move {
             let _permit = permit;
             let _slot = slot;
             incoming(s, stream, addr).await;
@@ -649,11 +721,18 @@ pub async fn probe(sh: &Arc<Shared>, address: &str) -> Result<String, String> {
         format!("{address}:{}", wire::PORT)
     };
     let addrs: Vec<SocketAddr> = tokio::net::lookup_host(&with_port).await.map_err(|_| "Couldn't find this address.".to_string())?.collect();
-    let addr = *addrs.first().ok_or("Couldn't find this address.")?;
-    let stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr))
-        .await
-        .map_err(|_| "Couldn't connect to this address. Make sure that Conqueror network runs on the other computer.".to_string())?
-        .map_err(|_| "Couldn't connect to this address. Make sure that Conqueror network runs on the other computer.".to_string())?;
+    if addrs.is_empty() {
+        return Err("Couldn't find this address.".into());
+    }
+    // A name can have an IPv6 address first, and the listener has only IPv4: try each address.
+    let mut open = None;
+    for addr in addrs {
+        if let Ok(Ok(s)) = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr)).await {
+            open = Some((addr, s));
+            break;
+        }
+    }
+    let (addr, stream) = open.ok_or("Couldn't connect to this address. Make sure that Conqueror network runs on the other computer.")?;
     let shook = wire::initiate(stream, &sh.me.key, &hello(sh, wire::P_PROBE)).await.map_err(link_err)?;
     let Msg::Hello { device, name, .. } = shook.remote else { return Err(bad_message()) };
     if device == sh.me.device {
@@ -669,13 +748,14 @@ pub async fn probe(sh: &Arc<Shared>, address: &str) -> Result<String, String> {
 }
 
 /// Probes the saved addresses again (at the start, and each 15 seconds), so that those computers stay online.
+/// All at the same time, so that a computer that is off does not make the others late (SEEN_FOR).
 async fn probe_saved(sh: Arc<Shared>) {
+    let mut tick = tokio::time::interval(Duration::from_secs(15));
     loop {
+        tick.tick().await;
         let saved = std::fs::read_to_string(sh.dir.join("addresses.txt")).unwrap_or_default();
-        for a in saved.lines().filter(|l| !l.trim().is_empty()) {
-            let _ = probe(&sh, a).await;
-        }
-        tokio::time::sleep(Duration::from_secs(15)).await;
+        let all = saved.lines().filter(|l| !l.trim().is_empty()).map(|a| tokio::time::timeout(Duration::from_secs(12), probe(&sh, a)));
+        futures::future::join_all(all).await;
     }
 }
 
@@ -685,7 +765,9 @@ async fn probe_saved(sh: Arc<Shared>) {
 pub fn start_pair(sh: &Arc<Shared>, device: [u8; 16]) -> Result<(), String> {
     let (addr, _) = sh.address_of(&device).ok_or("This computer isn't on the network.")?;
     let s = sh.clone();
-    tokio::spawn(async move {
+    let mut tasks = sh.pairings.lock().unwrap();
+    while tasks.try_join_next().is_some() {}
+    tasks.spawn(async move {
         let fail = |text: String| NetEvent { kind: proto::EV_PAIR_DONE, device: dev_hex(&device), text, flags: proto::PF_MINE, ..Default::default() };
         let stream = match tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr)).await {
             Ok(Ok(st)) => st,
@@ -729,26 +811,34 @@ async fn pair(sh: Arc<Shared>, mut shook: wire::Shook<TcpStream>, device: [u8; 1
         flags: mine_flag | if ok { proto::PF_OK } else { 0 },
         ..Default::default()
     };
+    let mut end = End { sh: sh.clone(), id, event: Some(done(false, STOPPED)) };
     // Our user's answer first, then the other user's answer.
     let local = matches!(tokio::time::timeout(PAIR_WAIT, rx).await, Ok(Ok(true)));
     sh.waits.lock().unwrap().remove(&id);
     if shook.link.send(&Msg::Confirm { ok: local }).await.is_err() {
-        return sh.emit(done(false, "The other computer stopped the pairing."));
+        end.event = Some(done(false, "The other computer stopped the pairing."));
+        return;
     }
     if !local {
-        return sh.emit(done(false, "You stopped the pairing."));
+        end.event = Some(done(false, "You stopped the pairing."));
+        return;
     }
     let remote = match shook.link.recv_within(PAIR_WAIT).await {
         Ok(Msg::Confirm { ok }) => ok,
-        Ok(Msg::Error { text }) => return sh.emit(done(false, &text)),
+        Ok(Msg::Error { text }) => {
+            end.event = Some(done(false, &text));
+            return;
+        }
         _ => false,
     };
     if !remote {
-        return sh.emit(done(false, "The other person said that the numbers are not the same, or stopped the pairing."));
+        end.event = Some(done(false, "The other person said that the numbers are not the same, or stopped the pairing."));
+        return;
     }
     sh.book.lock().unwrap().upsert(Peer { device, public: shook.remote_key, name: name.clone(), since: now_secs(), ..Default::default() });
     sh.save_book();
-    sh.emit(done(true, ""));
+    end.event = Some(done(true, ""));
+    drop(end);
     sh.emit_peer(&device);
 }
 
@@ -790,10 +880,15 @@ fn too_many() -> String {
 /// Links and junctions in a folder are not followed.
 fn collect(paths: &[String]) -> Result<Vec<Outgoing>, String> {
     let mut out = Vec::new();
+    let mut tops = std::collections::HashSet::new();
     for p in paths {
         let path = PathBuf::from(p);
         let m = std::fs::symlink_metadata(&path).map_err(|_| format!("Couldn't read \"{p}\"."))?;
         let name = path.file_name().and_then(|n| n.to_str()).ok_or("A file name is not valid.")?.to_string();
+        // Two folders with the same name would become one folder on the other computer.
+        if !tops.insert(name.to_lowercase()) {
+            return Err(format!("Two of the items are named \"{name}\". Send them one at a time."));
+        }
         if m.is_dir() {
             walk(&path, &name, 1, &mut out)?;
         } else if m.is_file() {
@@ -872,25 +967,24 @@ pub fn start_send(sh: &Arc<Shared>, device: [u8; 16], paths: &[String]) -> Resul
     let (addr, _) = sh.address_of(&device).ok_or_else(|| format!("{} isn't on the network.", peer.name))?;
     let id = sh.id();
     let s = sh.clone();
-    let task = tokio::spawn(async move {
+    let done = transfer_done(id, &peer, proto::PF_MINE);
+    let (run, stop) = futures::future::abortable(async move {
         let r = send(&s, id, &peer, addr, &files).await;
-        s.transfers.lock().unwrap().remove(&id);
-        let (ok, text) = match r {
-            Ok(()) => (true, String::new()),
-            Err(t) => (false, t),
-        };
-        s.emit(NetEvent {
-            kind: proto::EV_TRANSFER_DONE,
-            id,
-            device: dev_hex(&peer.device),
-            name: peer.name.clone(),
-            text,
-            flags: proto::PF_MINE | if ok { proto::PF_OK } else { 0 },
-            ..Default::default()
+        // Not in the list: a stop told the app already.
+        let Some(t) = s.transfers.lock().unwrap().remove(&id) else { return };
+        s.emit(match r {
+            Ok(()) => NetEvent { flags: t.done.flags | proto::PF_OK, ..t.done },
+            Err(text) => NetEvent { text, ..t.done },
         });
     });
-    sh.transfers.lock().unwrap().insert(id, task.abort_handle());
+    // The entry is there before the send runs: a send can fail at once.
+    sh.transfers.lock().unwrap().insert(id, Transfer { stop, done });
+    tokio::spawn(run);
     Ok(id)
+}
+
+fn transfer_done(id: u32, peer: &Peer, flags: u32) -> NetEvent {
+    NetEvent { kind: proto::EV_TRANSFER_DONE, id, device: dev_hex(&peer.device), name: peer.name.clone(), flags, ..Default::default() }
 }
 
 pub(crate) fn link_err(e: LinkError) -> String {
@@ -954,6 +1048,8 @@ async fn send(sh: &Shared, id: u32, peer: &Peer, addr: SocketAddr, files: &[Outg
             continue;
         }
         let mut hash = Sha256::new();
+        // The receiver reads its part of the file too, and takes no data before that.
+        let wait = wire::hash_wait(off);
         if !f.folder {
             let mut file = tokio::fs::File::open(&f.path).await.map_err(|e| format!("{}: {e}", f.name))?;
             // The part that the receiver has counts in the hash too: read it here.
@@ -974,7 +1070,7 @@ async fn send(sh: &Shared, id: u32, peer: &Peer, addr: SocketAddr, files: &[Outg
                     return Err(format!("\"{}\" changed while it was sent.", f.name));
                 }
                 hash.update(&buf[..n]);
-                link.send(&Msg::Chunk { file: i as u32, data: buf[..n].to_vec() }).await.map_err(link_err)?;
+                link.send_within(&Msg::Chunk { file: i as u32, data: buf[..n].to_vec() }, wait).await.map_err(link_err)?;
                 sent += n as u64;
                 done += n as u64;
                 if last.elapsed() > Duration::from_millis(250) {
@@ -983,8 +1079,8 @@ async fn send(sh: &Shared, id: u32, peer: &Peer, addr: SocketAddr, files: &[Outg
                 }
             }
         }
-        link.send(&Msg::FileEnd { file: i as u32, sha: hash.finalize().into() }).await.map_err(link_err)?;
-        match link.recv_within(Duration::from_secs(120)).await.map_err(link_err)? {
+        link.send_within(&Msg::FileEnd { file: i as u32, sha: hash.finalize().into() }, wait).await.map_err(link_err)?;
+        match link.recv_within(Duration::from_secs(90) + wait).await.map_err(link_err)? {
             Msg::FileResult { file, ok: true } if file == i as u32 => {}
             Msg::FileResult { .. } => return Err(format!("\"{}\" arrived damaged. Send it again.", f.name)),
             Msg::Error { text } => return Err(text),
@@ -1044,7 +1140,7 @@ async fn receive(sh: Arc<Shared>, mut shook: wire::Shook<TcpStream>, addr: Socke
         return sh.log(addr, "send refused: a bad file name");
     }
     let id = sh.id();
-    let total: u64 = files.iter().map(|f| f.1).sum();
+    let total = files.iter().fold(0u64, |n, f| n.saturating_add(f.1));
     let count = files.iter().filter(|f| !f.0.ends_with('/')).count();
     let (first_top, first_folder) = {
         let (parts, folder) = wire::safe_path(&files[0].0).unwrap_or_default();
@@ -1052,6 +1148,9 @@ async fn receive(sh: Arc<Shared>, mut shook: wire::Shook<TcpStream>, addr: Socke
     };
     let tops: std::collections::HashSet<&str> = files.iter().filter_map(|f| f.0.split('/').next()).collect();
     let rx = sh.wait_for(id);
+    let (stop, stopped) = futures::future::AbortHandle::new_pair();
+    sh.transfers.lock().unwrap().insert(id, Transfer { stop, done: transfer_done(id, &peer, 0) });
+    let _entry = Receiving(sh.clone(), id);
     sh.emit(NetEvent {
         kind: proto::EV_OFFER,
         id,
@@ -1063,31 +1162,60 @@ async fn receive(sh: Arc<Shared>, mut shook: wire::Shook<TcpStream>, addr: Socke
         a: total,
         b: count as u64,
     });
-    let ok = matches!(tokio::time::timeout(ANSWER_WAIT, rx).await, Ok(Ok(true)));
+    // The sender says nothing before our answer: a message or the end of the connection is a stop.
+    let answer = tokio::select! {
+        r = rx => Ok(matches!(r, Ok(true))),
+        m = link.recv_within(ANSWER_WAIT) => Err(match m {
+            Err(LinkError::Timeout) => "There was no answer in time.",
+            _ => "The other computer canceled it.",
+        }),
+    };
     sh.waits.lock().unwrap().remove(&id);
-    if !ok {
-        let _ = link.send(&Msg::Decline).await;
-        return;
-    }
-    let result = receive_files(&sh, id, &peer, link, tid, &files).await;
+    let result = match answer {
+        Ok(true) => {
+            let run = receive_files(&sh, id, &peer, link, tid, &files);
+            // Canceled: the app knows it already.
+            let Ok(r) = futures::future::Abortable::new(run, stopped).await else { return };
+            r
+        }
+        Ok(false) => {
+            // The app knows its own no.
+            sh.transfers.lock().unwrap().remove(&id);
+            let _ = link.send(&Msg::Decline).await;
+            return;
+        }
+        Err(text) => {
+            let _ = link.send(&Msg::Decline).await;
+            Err(text.to_string())
+        }
+    };
     let (ok, text) = match result {
         Ok(dir) => (true, dir.to_string_lossy().into_owned()),
         Err(t) => (false, t),
     };
     sh.log(addr, &format!("received {} files: {}", files.len(), if ok { "ok" } else { &text }));
-    sh.emit(NetEvent {
-        kind: proto::EV_TRANSFER_DONE,
-        id,
-        device: dev_hex(&peer.device),
-        name: peer.name.clone(),
-        text,
-        flags: if ok { proto::PF_OK } else { 0 },
-        ..Default::default()
-    });
+    let t = sh.transfers.lock().unwrap().remove(&id);
+    if let Some(t) = t {
+        sh.emit(NetEvent { text, flags: if ok { proto::PF_OK } else { 0 }, ..t.done });
+    }
+}
+
+/// The name of a file that is not complete. A file system takes 255 characters (Linux: bytes), so a long name is cut,
+/// and a part of its hash keeps it different from the others.
+pub(crate) fn part_name(name: &str, tag: &str) -> String {
+    let tail = format!(".{tag}.conqpart");
+    if name.len() + tail.len() <= 255 {
+        return format!("{name}{tail}");
+    }
+    let mut n = name.len().min(200);
+    while !name.is_char_boundary(n) {
+        n -= 1;
+    }
+    format!("{}~{}{tail}", &name[..n], hex::encode(&Sha256::digest(name.as_bytes())[..4]))
 }
 
 fn part_path(dir: &Path, name: &str, tid: &[u8; 16]) -> PathBuf {
-    dir.join(format!("{name}.{}.conqpart", hex::encode(&tid[..4])))
+    dir.join(part_name(name, &hex::encode(&tid[..4])))
 }
 
 pub(crate) fn free_name_in(dir: &Path, name: &str) -> PathBuf {
@@ -1116,12 +1244,13 @@ fn free_folder(dir: &Path, name: &str) -> String {
 }
 
 /// What a receiver keeps about a transfer that is not complete, in <net folder>\transfers\<id>.txt: the folder that
-/// each top folder of the send goes to ("top\t<name>\t<folder>"), and each file that arrived ("done\t<index>").
-/// The next try of the same transfer continues from it. The file goes when the transfer is complete.
+/// each top folder of the send goes to ("top\t<name>\t<folder>"), and each file that arrived ("done\t<index>\t<name>",
+/// with the name that it got; an older version wrote no name). The next try of the same transfer continues from it.
+/// The file goes when the transfer is complete.
 struct Record {
     path: PathBuf,
     tops: HashMap<String, String>,
-    done: std::collections::HashSet<usize>,
+    done: HashMap<usize, String>,
 }
 
 impl Record {
@@ -1135,9 +1264,9 @@ impl Record {
                     ["top", a, b] if wire::safe_name(a).is_some() && wire::safe_name(b).is_some() => {
                         r.tops.insert(a.to_string(), b.to_string());
                     }
-                    ["done", i] => {
+                    ["done", i, rest @ ..] => {
                         if let Ok(i) = i.parse() {
-                            r.done.insert(i);
+                            r.done.insert(i, rest.first().copied().unwrap_or("").to_string());
                         }
                     }
                     _ => {}
@@ -1196,7 +1325,14 @@ async fn receive_files(
     // A part from an earlier try of the same transfer continues at its size. A file that arrived is skipped.
     let mut offsets = Vec::with_capacity(files.len());
     for (i, ((_, size), (at, name, folder))) in files.iter().zip(&targets).enumerate() {
-        if record.done.contains(&i) {
+        // A file that arrived and is not there now (the user deleted or moved it) comes again. A different size is a different
+        // file: it stays, and ours comes again with a free name. The time tells nothing: we do not set the time of the sender.
+        let arrived = match record.done.get(&i) {
+            Some(n) if n.is_empty() => true,
+            Some(n) if wire::safe_name(n).is_some() => tokio::fs::metadata(at.join(n)).await.is_ok_and(|m| m.is_file() && m.len() == *size),
+            _ => false,
+        };
+        if arrived {
             offsets.push(HAVE_ALL);
         } else if *folder {
             offsets.push(0);
@@ -1212,8 +1348,8 @@ async fn receive_files(
         let part = list.iter().skip(k * wire::BATCH).take(wire::BATCH).copied().collect();
         link.send(&Msg::Accept { more: k + 1 < batches, offsets: part }).await.map_err(link_err)?;
     }
-    let total: u64 = files.iter().map(|f| f.1).sum();
-    let mut done: u64 = files.iter().zip(&offsets).map(|(f, &o)| if o == HAVE_ALL { f.1 } else { o }).sum();
+    let total = files.iter().fold(0u64, |n, f| n.saturating_add(f.1));
+    let mut done = files.iter().zip(&offsets).fold(0u64, |n, (f, &o)| n.saturating_add(if o == HAVE_ALL { f.1 } else { o }));
     let mut last = Instant::now();
     let mut buf = vec![0u8; wire::CHUNK];
     for (i, (((label, size), &off), (at, name, folder))) in files.iter().zip(&offsets).zip(&targets).enumerate() {
@@ -1222,9 +1358,9 @@ async fn receive_files(
         }
         tokio::fs::create_dir_all(at).await.map_err(|e| e.to_string())?;
         if *folder {
+            // Not in the record: an empty folder costs nothing, and the next try makes it again when it is gone.
             match link.recv().await.map_err(link_err)? {
                 Msg::FileEnd { file, .. } if file == i as u32 => {
-                    record.add(&format!("done\t{i}"));
                     link.send(&Msg::FileResult { file, ok: true }).await.map_err(link_err)?;
                     continue;
                 }
@@ -1247,8 +1383,10 @@ async fn receive_files(
         }
         f.seek(std::io::SeekFrom::Start(off)).await.map_err(|e| e.to_string())?;
         let mut have = off;
+        // The sender reads its part of the file before it sends the rest.
+        let wait = wire::hash_wait(off);
         loop {
-            match link.recv().await.map_err(link_err)? {
+            match link.recv_within(wait).await.map_err(link_err)? {
                 Msg::Chunk { file, data } if file == i as u32 && have + data.len() as u64 <= *size => {
                     f.write_all(&data).await.map_err(|e| e.to_string())?;
                     hash.update(&data);
@@ -1271,7 +1409,7 @@ async fn receive_files(
                     let to = free_name(at, name);
                     tokio::fs::rename(&part, &to).await.map_err(|e| e.to_string())?;
                     let _ = crate::win::mark_of_the_web(&to, &peer.name);
-                    record.add(&format!("done\t{i}"));
+                    record.add(&format!("done\t{i}\t{}", to.file_name().and_then(|n| n.to_str()).unwrap_or("")));
                     link.send(&Msg::FileResult { file, ok: true }).await.map_err(link_err)?;
                     break;
                 }
@@ -1443,6 +1581,61 @@ mod tests {
         assert!(got.join("sub").join("b.bin").exists());
         assert!(!inbox.join("Photos (3)").exists());
 
+        // The record names a file that the user deleted after the break: it comes again. "sub/b.bin" is there: it does not.
+        std::fs::remove_dir_all(&got).unwrap();
+        std::fs::create_dir_all(got.join("sub")).unwrap();
+        let kept = vec![7u8; 100_000];
+        std::fs::write(got.join("sub").join("b.bin"), &kept).unwrap();
+        let last = collect(&fp).unwrap().iter().position(|f| f.name == "Photos/sub/b.bin").unwrap();
+        std::fs::write(
+            base.join("b").join("transfers").join(format!("{}.txt", hex::encode(tid))),
+            format!("top\tPhotos\tPhotos (5)\ndone\t1\ta.txt\ndone\t{last}\tb.bin\n"),
+        )
+        .unwrap();
+        start_send(&ra.shared, b_dev, &fp).unwrap();
+        let offer = next(&mut xb, proto::EV_OFFER).await;
+        rb.shared.answer(offer.id, true);
+        assert_ne!(next(&mut xa, proto::EV_TRANSFER_DONE).await.flags & proto::PF_OK, 0);
+        assert_eq!(std::fs::read(got.join("a.txt")).unwrap(), b"a");
+        assert_eq!(std::fs::read(got.join("sub").join("b.bin")).unwrap(), kept);
+        assert!(!got.join("sub").join("b (2).bin").exists());
+        assert!(got.join("Empty").is_dir());
+
+        // A file of the user has the name of the file that arrived, with a different size: both are there after the resume.
+        std::fs::write(got.join("a.txt"), b"mine").unwrap();
+        std::fs::write(
+            base.join("b").join("transfers").join(format!("{}.txt", hex::encode(tid))),
+            "top\tPhotos\tPhotos (5)\ndone\t1\ta.txt\n",
+        )
+        .unwrap();
+        start_send(&ra.shared, b_dev, &fp).unwrap();
+        let offer = next(&mut xb, proto::EV_OFFER).await;
+        rb.shared.answer(offer.id, true);
+        assert_ne!(next(&mut xa, proto::EV_TRANSFER_DONE).await.flags & proto::PF_OK, 0);
+        assert_eq!(std::fs::read(got.join("a.txt")).unwrap(), b"mine");
+        assert_eq!(std::fs::read(got.join("a (2).txt")).unwrap(), b"a");
+
+        // A long name: the name of the part has room for it.
+        let long = format!("{}.txt", "n".repeat(240));
+        std::fs::write(src.join(&long), b"long").unwrap();
+        start_send(&ra.shared, b_dev, &[src.join(&long).to_string_lossy().into_owned()]).unwrap();
+        let offer = next(&mut xb, proto::EV_OFFER).await;
+        rb.shared.answer(offer.id, true);
+        let d = next(&mut xa, proto::EV_TRANSFER_DONE).await;
+        assert_ne!(d.flags & proto::PF_OK, 0, "{}", d.text);
+        assert_eq!(std::fs::read(inbox.join(&long)).unwrap(), b"long");
+
+        // The sender cancels before the answer: both apps get the end, with the computer.
+        while xb.try_recv().is_ok() {}
+        let id = start_send(&ra.shared, b_dev, &paths[1..]).unwrap();
+        let offer = next(&mut xb, proto::EV_OFFER).await;
+        assert!(ra.shared.cancel_transfer(id));
+        let d = next(&mut xa, proto::EV_TRANSFER_DONE).await;
+        assert_eq!((d.id, d.device.as_str(), d.name.as_str(), d.flags), (id, &*dev_hex(&b_dev), "Bo", proto::PF_MINE));
+        let d = next(&mut xb, proto::EV_TRANSFER_DONE).await;
+        assert_eq!((d.id, d.device.as_str(), d.flags), (offer.id, &*dev_hex(&a_dev), 0), "{}", d.text);
+        assert!(!rb.shared.answer(offer.id, true));
+
         // The receiver forgets the sender: the send is refused.
         assert!(rb.shared.forget(&a_dev));
         start_send(&ra.shared, b_dev, &paths[1..]).unwrap();
@@ -1458,6 +1651,81 @@ mod tests {
         assert_eq!(next(&mut xa, proto::EV_PAIR_DONE).await.flags & proto::PF_OK, 0);
         drop((ra, rb));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A lock and an unlock: the old runtime stops its listener and its sessions, so the new one gets the same port. A
+    /// transfer that waits has an end for the app.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stop_closes_the_port_and_the_sessions() {
+        let base = tmp("stop");
+        let free = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port();
+        let cfg = |p: u16| Config { udp_port: 0, tcp_port: p, discovery: false, bind: Ipv4Addr::LOCALHOST, receive_dir: Some(base.join("in")) };
+        for d in ["a", "b"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        let (ea, _) = broadcast::channel(64);
+        let (eb, _) = broadcast::channel(64);
+        let (a_me, b_me) = (me("Ana"), me("Bo"));
+        let (a_dev, b_dev, a_pub, b_pub) = (a_me.device, b_me.device, a_me.public, b_me.public);
+        let b_again = Me { key: b_me.key.clone(), public: b_pub, device: b_dev, user: "Bo".into(), visibility: b_me.visibility, private_only: false };
+        let ra = Runtime::start(a_me, base.join("a"), cfg(0), ea.clone());
+        let rb = Runtime::start(b_me, base.join("b"), cfg(free), eb.clone());
+        assert_eq!(wait_port(&rb.shared).await, free);
+        ra.shared.add_address(b_dev, b_pub, "Bo", SocketAddr::from((Ipv4Addr::LOCALHOST, free)));
+        ra.shared.book.lock().unwrap().upsert(Peer { device: b_dev, public: b_pub, name: "Bo".into(), since: 1, ..Default::default() });
+        rb.shared.book.lock().unwrap().upsert(Peer { device: a_dev, public: a_pub, name: "Ana".into(), since: 1, ..Default::default() });
+        let (mut xa, mut xb) = (ea.subscribe(), eb.subscribe());
+        std::fs::write(base.join("f.txt"), b"x").unwrap();
+        start_send(&ra.shared, b_dev, &[base.join("f.txt").to_string_lossy().into_owned()]).unwrap();
+        let offer = next(&mut xb, proto::EV_OFFER).await;
+        drop(rb);
+        assert_eq!(next(&mut xb, proto::EV_TRANSFER_DONE).await.id, offer.id);
+        assert_eq!(next(&mut xa, proto::EV_TRANSFER_DONE).await.flags & proto::PF_OK, 0);
+        let rb = Runtime::start(b_again, base.join("b"), cfg(free), eb.clone());
+        assert_eq!(wait_port(&rb.shared).await, free);
+        // A pairing that waits for the other user (Ana) and for this user (Bo) has an end for both apps too.
+        start_pair(&ra.shared, b_dev).unwrap();
+        let ca = next(&mut xa, proto::EV_PAIR_CODE).await;
+        let cb = next(&mut xb, proto::EV_PAIR_CODE).await;
+        assert!(ra.shared.answer(ca.id, true));
+        drop(ra);
+        let d = next(&mut xa, proto::EV_PAIR_DONE).await;
+        assert_eq!((d.id, d.flags & proto::PF_OK), (ca.id, 0));
+        drop(rb);
+        let d = next(&mut xb, proto::EV_PAIR_DONE).await;
+        assert_eq!((d.id, d.flags & proto::PF_OK), (cb.id, 0));
+        let mut open = true;
+        for _ in 0..100 {
+            open = TcpStream::connect((Ipv4Addr::LOCALHOST, free)).await.is_ok();
+            if !open {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(!open, "the listener runs after the stop");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn two_top_items_with_one_name() {
+        let base = tmp("tops");
+        for d in ["x", "y"] {
+            std::fs::create_dir_all(base.join(d).join("Photos")).unwrap();
+            std::fs::write(base.join(d).join("Photos").join(format!("{d}.txt")), d).unwrap();
+        }
+        let p = |d: &str| base.join(d).join("Photos").to_string_lossy().into_owned();
+        assert!(collect(&[p("x")]).is_ok());
+        assert!(collect(&[p("x"), p("y")]).err().unwrap().contains("Photos"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn part_names() {
+        assert_eq!(part_name("a.txt", "00112233"), "a.txt.00112233.conqpart");
+        let (a, b) = ("ä".repeat(125), format!("{}x", "ä".repeat(125)));
+        let (pa, pb) = (part_name(&a, "00112233"), part_name(&b, "00112233"));
+        assert!(pa.len() <= 255 && pb.len() <= 255 && pa != pb, "{pa} {pb}");
+        assert!(wire::safe_name(&pa).is_some());
     }
 
     #[test]
@@ -1524,7 +1792,7 @@ mod tests {
         s.write_all(req.as_bytes()).await.unwrap();
         let mut all = Vec::new();
         s.read_to_end(&mut all).await.unwrap();
-        let at = all.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        let at = all.windows(4).position(|w| w == b"\r\n\r\n").unwrap_or_else(|| panic!("no answer to {req}")) + 4;
         (String::from_utf8_lossy(&all[..at]).into_owned(), all[at..].to_vec())
     }
 
@@ -1608,6 +1876,35 @@ mod tests {
         assert!(!root.join("new").exists());
         assert!(peer.remove("/Pub", true).await.is_err());
 
+        // Windows reads "/..." as the share itself and "/big.bin." as "/big.bin".
+        #[cfg(windows)]
+        {
+            assert!(peer.remove_tree("/Pub/...").await.unwrap().is_err());
+            assert!(peer.remove("/Pub/big.bin.", false).await.is_err());
+            assert!(peer.put("/Pub/nul", &base.join("up.txt"), 8).await.is_err());
+        }
+        assert!(root.join("big.bin").exists() && root.join("sub").exists());
+
+        // A request that is canceled: its answer is not the answer of the next request.
+        for ms in 0..20 {
+            let _ = tokio::time::timeout(Duration::from_micros(ms * 50), peer.list("/Pub")).await;
+            let sub: Vec<String> = peer.list("/Pub/sub").await.unwrap().into_iter().map(|e| e.name).collect();
+            assert_eq!(sub, vec!["ä.txt"]);
+        }
+
+        // An open tab: no answer after a lock, also on the session that it keeps, and answers again after the unlock.
+        let now = Arc::new(Mutex::new(Some(rb.shared.clone())));
+        let n = now.clone();
+        let locked = || crate::backend::RError::new(proto::E_LOCKED, "locked");
+        let tab = files::PeerFs::new(Box::new(move || n.lock().unwrap().clone().ok_or_else(locked)), a_dev);
+        use crate::backend::Backend;
+        assert!(tab.list("/Pub/sub").await.is_ok());
+        now.lock().unwrap().take();
+        assert_eq!(tab.list("/Pub/sub").await.unwrap_err().code, proto::E_LOCKED);
+        *now.lock().unwrap() = Some(rb.shared.clone());
+        assert!(tab.list("/Pub/sub").await.is_ok());
+        drop(tab);
+
         // The stream server gives a range of a peer's file.
         let url = sync::stream_url(&rb.shared, a_dev, "/Pub/big.bin").await.unwrap();
         let rest = url.strip_prefix("http://127.0.0.1:").unwrap();
@@ -1677,9 +1974,30 @@ mod tests {
         assert_eq!((top.len(), top[0].name.as_str(), top[0].flags & proto::F_READONLY), (1, "Pub", proto::F_READONLY));
         assert!(shares::ShareBook::load(&base.join("a").join("shares.txt")).grants.iter().any(|g| g.who.starts_with("key:")));
         assert!(Book::load(&base.join("c").join("hosts.txt")).by_device(&a_dev).is_some());
+        // A guest that learns from the confirmation that its code is wrong, and closes: each try counts.
+        let code = shares::normalize_code(&ra.shared.codes.lock().unwrap().make("Pub", shares::PERM_READ)).unwrap();
+        for _ in 0..3 {
+            use spake2::{Ed25519Group, Identity, Password, Spake2};
+            assert!(ra.shared.codes.lock().unwrap().find(&code[..3]).is_some());
+            let mut link = files::connect(&rc.shared, &a_dev, wire::P_GUEST, false).await.unwrap().link;
+            let (_, m) = Spake2::<Ed25519Group>::start_a(&Password::new(b"guess"), &Identity::new(&rc.shared.me.public), &Identity::new(&a_pub));
+            link.send(&Msg::Pake { data: [&code.as_bytes()[..3], &m[..]].concat() }).await.unwrap();
+            assert!(matches!(link.recv().await.unwrap(), Msg::Pake { .. }));
+        }
+        assert!(ra.shared.codes.lock().unwrap().find(&code[..3]).is_none());
+
+        // A name can have an IPv6 address first.
+        assert_eq!(probe(&rc.shared, &format!("localhost:{pa}")).await.unwrap(), "Ana");
+
         // Sync from a guest host is refused: it is not paired.
         assert!(sync::send_one(&rc.shared, &a_dev, Msg::Clip { text: "x".into() }).await.is_err());
         assert!(sync::send_one(&rc.shared, &a_dev, Msg::Notice { text: "x".into() }).await.is_err());
+
+        // Ana pairs with the guest and forgets it: the permission of the guest code goes too.
+        let (c_dev, c_pub) = (rc.shared.me.device, rc.shared.me.public);
+        ra.shared.book.lock().unwrap().upsert(Peer { device: c_dev, public: c_pub, name: "Cy".into(), since: 1, ..Default::default() });
+        assert!(ra.shared.forget(&c_dev));
+        assert!(guest.list("/").await.is_err());
 
         if made {
             let _ = std::fs::remove_dir(&j);
@@ -1721,6 +2039,16 @@ mod tests {
         assert_ne!(next(&mut xa, proto::EV_TRANSFER_DONE).await.flags & proto::PF_OK, 0);
         assert_eq!(std::fs::read(base.join("in").join("a.txt")).unwrap(), b"hello");
         assert_eq!(std::fs::read(base.join("in").join("dir").join("b.txt")).unwrap(), b"abc");
+        // The other device closes before the answer: the offer ends, and the next one is not refused as busy.
+        for _ in 0..2 {
+            let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, free)).await.unwrap();
+            s.write_all(format!("POST /api/localsend/v2/prepare-upload HTTP/1.1\r\nContent-Length: {}\r\n\r\n{json}", json.len()).as_bytes()).await.unwrap();
+            let offer = next(&mut xa, proto::EV_OFFER).await;
+            drop(s);
+            let d = next(&mut xa, proto::EV_TRANSFER_DONE).await;
+            assert_eq!((d.id, d.flags & proto::PF_OK), (offer.id, 0));
+            assert!(!ra.shared.answer(offer.id, true));
+        }
         // A wrong token is refused.
         let (head, _) = http(free, &format!("POST /api/localsend/v2/upload?sessionId={sid}&fileId=f1&token=x HTTP/1.1\r\nContent-Length: 1\r\n\r\nx")).await;
         assert!(head.starts_with("HTTP/1.1 403"));
