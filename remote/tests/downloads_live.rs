@@ -128,7 +128,8 @@ impl Watch {
         let end = Instant::now() + Duration::from_secs(40);
         loop {
             let e = self.last(id);
-            if let Some(e) = e.clone().filter(|e| e.state == state) {
+            // The path of a finished download comes some milliseconds after its state.
+            if let Some(e) = e.clone().filter(|e| e.state == state && (state != ST_FINISHED || !e.path.is_empty())) {
                 return e;
             }
             assert!(Instant::now() < end && !e.as_ref().is_some_and(|e| e.state == ST_FAILED), "{id} did not get the state {state}: {e:?}");
@@ -227,6 +228,21 @@ async fn run(dir: PathBuf, aria2: PathBuf) {
     counter.abort();
     assert!((1..=2).contains(&most.load(Ordering::SeqCst)), "{} files at the same time", most.load(Ordering::SeqCst));
     println!("queue: ok");
+
+    // Pause after the first complete piece, on a server that can not continue a file.
+    let id = add(&dl, format!("http://127.0.0.1:{port}/slow/6.bin"), &out).await;
+    w.state(id, ST_ACTIVE).await;
+    let end = Instant::now() + Duration::from_secs(20);
+    while w.last(id).unwrap().done < 1 << 20 {
+        assert!(Instant::now() < end, "{:?}", w.last(id));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    dl.ctrl(id, OP_PAUSE, 0).await;
+    w.state(id, ST_PAUSED).await;
+    dl.ctrl(id, OP_RESUME, 0).await;
+    let e = w.state(id, ST_FINISHED).await;
+    assert!(std::fs::read(&e.path).unwrap() == data(2 << 20), "{} has wrong bytes", e.path);
+    println!("resume from the start: ok");
 
     // A Metalink with two files is one row with both.
     let m = add(&dl, format!("http://127.0.0.1:{port}/m.meta4"), &out).await;
