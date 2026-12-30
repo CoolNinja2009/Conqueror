@@ -298,7 +298,8 @@ fn examine(sh: &Shared, pool: &SyncSender<Piece>, t: &Task, buf: &mut Vec<u8>) -
         let same = t.before.as_ref().filter(|b| {
             !sh.full
                 && b.what == What::File
-                && (b.size, b.mtime, b.born) == (i.size, i.mtime, i.born)
+                && (b.size, b.mtime) == (i.size, i.mtime)
+                && b.same_born(&i)
                 && (b.number == i.number || b.number == 0 || i.number == 0)
                 && b.flags & FRESH == 0
                 && sh.reader.has(sh.index, &b.data)

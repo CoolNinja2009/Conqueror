@@ -172,9 +172,13 @@ impl Item {
     pub fn same_bytes(&self, o: &Item) -> bool {
         self.what == o.what && self.size == o.size && self.hash == o.hash && self.extras == o.extras && self.link == o.link && (self.what != What::Folder || self.data == o.data)
     }
+    /// 0 is a time that is not known: older versions of Conqueror on Linux did not save it.
+    pub fn same_born(&self, o: &Item) -> bool {
+        self.born == o.born || self.born == 0 || o.born == 0
+    }
     /// Also the times and the attributes. The number of the file is not a part of this.
     pub fn same_all(&self, o: &Item) -> bool {
-        self.same_bytes(o) && (self.mtime, self.born, self.attrs, self.uid, self.gid) == (o.mtime, o.born, o.attrs, o.uid, o.gid)
+        self.same_bytes(o) && self.same_born(o) && (self.mtime, self.attrs, self.uid, self.gid) == (o.mtime, o.attrs, o.uid, o.gid)
     }
 }
 

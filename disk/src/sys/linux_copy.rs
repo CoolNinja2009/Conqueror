@@ -46,7 +46,8 @@ fn info_of(m: &fs::Metadata) -> Info {
         size: if kind == Kind::File { m.len() } else { 0 },
         mtime: ns(m.mtime(), m.mtime_nsec()),
         atime: ns(m.atime(), m.atime_nsec()),
-        born: 0,
+        // ext4 gives a new file the number of a deleted one, so only this time tells them apart
+        born: m.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as i64),
         attrs: m.mode(),
         id: (m.dev(), m.ino()),
         links: m.nlink(),
