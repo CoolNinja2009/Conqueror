@@ -24,11 +24,21 @@ key from 1 January 2027.
 | The ffmpeg that Conqueror ships for Windows has `--enable-chromaprint`. | Confirmed | `third_party/ffmpeg/NOTICES.md` |
 | yt-dlp: `--ignore-config`, `--flat-playlist`, `-J`, `--no-cache-dir`, `--socket-timeout`; fields `duration`, `channel`, `artist`, `track`, `album`. | Confirmed | https://man.archlinux.org/man/yt-dlp.1 |
 | The fingerprint of the ffmpeg muxer is equal to the fingerprint of `fpcalc` for the same 120 seconds. | **Not confirmed** | step B2 measures it |
-| A "Topic" upload has a 16:9 thumbnail with the square album cover in the centre. | **Not confirmed** | no page tells the size; step A1 measures it |
-| A search with `--flat-playlist` gives `channel`, `duration` and `thumbnails` for each result. | **Not confirmed** | step A1 measures it |
-| The description of a "Topic" upload starts with "Provided to YouTube by". | **Not confirmed** (known from use) | step A1 measures it |
+| An album track has a 16:9 thumbnail with the square album cover in the centre. | Confirmed (6 of 6): 1280 x 720 JPEG. The two bars have one colour each, with a standard deviation of 0. | step A1 |
+| A search with `--flat-playlist` gives `channel`, `duration` and `thumbnails` for each result. | Confirmed for `ytsearch8:`. | step A1 |
+| The description of an album track starts with "Provided to YouTube by". | Confirmed (6 of 6). An official video does not have it (2 of 2), and has no `artist`, `track` and `album`. | step A1 |
 | YouTube has no public limit for searches without an account. | **Not confirmed** | the limits in A.6 are our choice |
 | The other error codes of AcoustID (wrong key, wrong fingerprint). | **Not confirmed** | the page lists 14 and 21 only |
+
+**Two assumptions were false (step A1, 2026-12-30, yt-dlp 2026.11.23, 12 public songs):**
+
+1. `ytsearch8:` gives an album track for 3 of 12 songs only. The song search of YouTube Music
+   (`https://music.youtube.com/search?q=<text>#songs`) gave one as the first results for 6 of 6. It gives the ID and the title only.
+2. The channel of an album track is often the channel of the artist ("Queen Official"), not "<artist> - Topic". So the channel name proves
+   nothing. The description, `artist`, `track` and the length prove the upload.
+
+A.4 and A.5 have the new rules. A search needs 2 seconds and the data of one upload 4 seconds. The first result for "First Love" of
+Hikaru Utada was a cover version of a different artist: the check of `artist` rejects it.
 
 ## A0. First: the YouTube ID in the file name
 
@@ -88,22 +98,17 @@ thumbnail only. It never downloads a video or a sound. The song file never chang
 ### A.4 The search and the match rules
 
 1. `ytcover_query` makes the text `<artist> <title>` from the clean names (`covers_clean`). A changed version ("slowed", "nightcore") stops here.
-2. Call 1: `yt-dlp --ignore-config --no-cache-dir --no-warnings --flat-playlist -J --encoding utf-8 --socket-timeout 15 -- "ytsearch8:<text>"`.
-3. `ytcover_pick` keeps a result when all of these are true:
-   - the channel name ends with " - Topic";
-   - `covers_match(want, <channel without " - Topic">, <title>, <duration>)` is true;
-   - the two lengths are known and the difference is 5 seconds or less;
-   - `covers_version` gives the same set of version words for the two titles (live, remix, acoustic, instrumental, karaoke, cover, demo,
-     radio edit, extended, sped up, slowed, nightcore).
-4. The results that stay are in the order of `covers_score`. The player takes the first two at most.
+2. Call 1: `yt-dlp --ignore-config --no-cache-dir --no-warnings --flat-playlist --playlist-items 1-8 -J --encoding utf-8 --socket-timeout 15 -- "https://music.youtube.com/search?q=<text>#songs"`.
+3. `ytcover_pick` keeps a result when the clean titles are equal, or one contains the other, and `covers_version` gives the same set of
+   version words for the two titles (live, remix, acoustic, instrumental, karaoke, cover, demo, radio edit, extended, sped up, slowed,
+   nightcore).
+4. Equal titles come first, then the order of YouTube. The player takes the first three at most.
 5. Call 2, for each of them: `yt-dlp --ignore-config --no-cache-dir --no-warnings -J --skip-download --encoding utf-8 --socket-timeout 15 -- "https://www.youtube.com/watch?v=<id>"`.
-6. `ytcover_proof` accepts the upload when the description starts with "Provided to YouTube by", and the fields `artist` and `track` pass
-   `covers_match` again. When the file has an album tag, the field `album` must be the same name (`same_name` in `covers.c`). If the
-   album is different, the next result gets its turn.
+6. `ytcover_proof` accepts the upload when the description starts with "Provided to YouTube by", the fields `artist` and `track` pass
+   `covers_match`, the version words are the same, and the length is known and different by 5 seconds or less. When the file has an album
+   tag, `album` must be the same name. If the album is different, the next result gets its turn.
 7. The thumbnail: from the list `thumbnails`, the JPEG address on `i.ytimg.com` with the largest height. WebP addresses are not used,
    because the player reads JPEG and PNG only. `web_get` downloads it (8 MB at most), and `covers_is_picture` checks it.
-
-If step 1 of the checks in A.0 shows that the flat search has no channel name, call 1 changes to a full search of 5 results. The rules stay.
 
 ### A.5 The square (`ytcover_square`)
 
@@ -111,11 +116,8 @@ The function is pure: it gets RGBA and gives a square or "no cover".
 
 1. Width equal to height (2% tolerance): the whole picture is the cover.
 2. Width to height between 1.70 and 1.80, and a height of 480 or more: the centre square (side = height) is the candidate. It is the
-   cover only when the two side strips are bars. A strip is a bar when one of these is true:
-   - **Flat:** the standard deviation of each colour channel in the strip is below 6.
-   - **Hard edge:** at the two borders of the square, the mean difference of the neighbour columns is 3 times the median difference of the
-     16 columns on each side or more, in 70% of the rows or more.
-   - **Blur:** the mean gradient of the strip is below 25% of the mean gradient of the square.
+   cover only when the two side strips are flat: the standard deviation of each colour channel in each strip is below 6. (The rules for a
+   hard edge and for blur are gone. Step A1 did not need them, and one side of an official video passed the rule for blur.)
 3. All other shapes (4:3 with bars above and below, a real 16:9 photo, a height below 480): no cover.
 4. A square with a standard deviation below 4 is blank: no cover.
 
