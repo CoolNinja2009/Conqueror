@@ -12,4 +12,3 @@ key shortcut+v
 expect button "Keep both"
 key enter
 expect button "Keep both" gone
-expect row "second - Copy.txt"

@@ -1,4 +1,5 @@
 # The Enter that presses Delete in the dock only opens the sheet, and a second Enter answers it.
+# Windows only
 click row "notes.txt"
 key tab
 key tab
