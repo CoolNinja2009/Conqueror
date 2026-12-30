@@ -210,7 +210,7 @@ static void test_split_and_combine(const wchar_t *dir) {
     for (uint32_t i = 0; i < total; i++) orig[i] = (uint8_t)((i * 37u + 13u) & 0xFFu);
     CHECK(write_bytes(src, orig, total));
 
-    ArcSplitResult sr = arc_file_split(src, prefix, 3500, NULL, NULL, NULL);
+    ArcSplitResult sr = arc_file_split(src, prefix, 3500, false, NULL, NULL, NULL);
     CHECK(sr.ok);
     CHECK(sr.parts == 3);
     CHECK(sr.bytes == total);
@@ -235,6 +235,58 @@ static void test_split_and_combine(const wchar_t *dir) {
     CHECK(got && got_len == total && memcmp(got, orig, total) == 0);
     free(got);
     free(orig);
+}
+
+static uint64_t size_of(const wchar_t *p) { PlatStat st; return plat_stat(p, &st) ? st.size : UINT64_MAX; }
+
+static void test_repair_and_split_keep_files(const wchar_t *dir) {
+    wchar_t src[PLAT_PATH_MAX], dst[PLAT_PATH_MAX];
+    swprintf(src, PLAT_PATH_MAX, L"%ls\\bad.zip", dir);
+    swprintf(dst, PLAT_PATH_MAX, L"%ls\\mine.zip", dir);
+    uint8_t zip[4096];
+    uint32_t n = 0, len = 0;
+
+    /* a repair that finds nothing leaves the file with the output name as it was */
+    memset(zip, 'x', sizeof zip);
+    CHECK(write_bytes(src, zip, sizeof zip) && write_bytes(dst, "mine", 4));
+    CHECK(!arc_zip_repair(src, dst, NULL, NULL, NULL).ok);
+    CHECK(size_of(dst) == 4);
+
+    /* a streamed entry: no sizes in its header, and a descriptor without a signature */
+    uint32_t good = build_stored_zip(zip, true), dlen = 17;
+    uint32_t second = 30 + 9 + dlen;
+    memmove(zip + second + 12, zip + second, good - second);
+    memcpy(zip + second, zip + 14, 4);
+    memcpy(zip + second + 4, &dlen, 4);
+    memcpy(zip + second + 8, &dlen, 4);
+    zip[6] = 8;
+    memset(zip + 14, 0, 12);
+    CHECK(write_bytes(src, zip, good + 12));
+    CHECK(arc_zip_repair(src, dst, NULL, NULL, NULL).recovered == 2);
+    uint8_t *b = read_all(dst, &len);
+    CHECK(b && len > second);
+    if (b) {
+        uint32_t crc = arc_crc32_bytes("Hello, Conqueror!", 17);
+        CHECK(!memcmp(b + 14, &crc, 4) && !memcmp(b + 18, &dlen, 4) && !memcmp(b + 22, &dlen, 4));
+        CHECK(!memcmp(b + 39, "Hello, Conqueror!", 17) && !memcmp(b + second, "PK\3\4", 4));
+    }
+    free(b);
+
+    /* parts that are there stay, unless the caller replaces them. Then the parts of a longer split go too. */
+    wchar_t prefix[PLAT_PATH_MAX], p[5][PLAT_PATH_MAX];
+    swprintf(prefix, PLAT_PATH_MAX, L"%ls\\sp.bin", dir);
+    for (int i = 1; i < 5; i++) swprintf(p[i], PLAT_PATH_MAX, L"%ls.%03d", prefix, i);
+    CHECK(write_bytes(src, zip, 4000) && write_bytes(p[3], "old", 3) && write_bytes(p[4], "old", 3));
+    CHECK(arc_file_split(src, prefix, 2000, false, NULL, NULL, NULL).error == PLAT_ERR_ALREADY_EXISTS);
+    CHECK(size_of(p[3]) == 3 && size_of(p[1]) == UINT64_MAX);
+    ArcSplitResult r = arc_file_split(src, prefix, 2000, true, NULL, NULL, NULL);
+    CHECK(r.ok && r.parts == 2 && size_of(p[3]) == UINT64_MAX && size_of(p[4]) == UINT64_MAX);
+
+    /* the source has the name of the first part: it stays */
+    n = 3000;
+    CHECK(write_bytes(p[1], zip, n));
+    CHECK(!arc_file_split(p[1], prefix, 1024, true, NULL, NULL, NULL).ok);
+    CHECK(size_of(p[1]) == n);
 }
 
 static void test_password_vault(void) {
@@ -265,6 +317,7 @@ int main(void) {
     test_formats_and_stems();
     test_zip_comment_and_repair(dir);
     test_split_and_combine(dir);
+    test_repair_and_split_keep_files(dir);
     test_password_vault();
     plat_delete_tree_quiet(dir);
     return TEST_EXIT();

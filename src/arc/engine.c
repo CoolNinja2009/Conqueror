@@ -192,12 +192,14 @@ typedef struct Job {
     /* the password, asked once in a job */
     wchar_t pw[PW_CAP];
     bool have_pw, asked_pw, refused_pw, wrong_before, encrypt_new;
+    bool gave_pw;             /* the password was given since open_archive reset this */
     /* temporary outputs and the journal */
     uint32_t tag;
     Pair *pairs;
     int pair_count, pair_cap;
     wchar_t journal[LONGP];
     bool journaled;
+    int published;            /* outputs that have their final name */
     wchar_t arc_dir[LONGP];   /* the archive's folder: sibling volumes come only from here */
     void *ctx;                /* the operation's own state */
 } Job;
@@ -214,6 +216,7 @@ static bool job_password(void *u, bool wrong, wchar_t *buf, int cap) {
         j->pw[PW_CAP - 1] = 0;
         j->have_pw = true;
     }
+    j->gave_pw = true;
     wcsncpy_s(buf, (size_t)cap, j->pw, _TRUNCATE);
     return true;
 }
@@ -453,7 +456,13 @@ static int fmt(const wchar_t *name) { return arc7_format_by_name(name); }
 static bool is_stream_format(int f) {
     const Arc7Format *a = arc7_format(f);
     return a && (!_wcsicmp(a->name, L"gzip") || !_wcsicmp(a->name, L"bzip2") ||
-                 !_wcsicmp(a->name, L"xz") || !_wcsicmp(a->name, L"zstd") || !_wcsicmp(a->name, L"lzma"));
+                 !_wcsicmp(a->name, L"xz") || !_wcsicmp(a->name, L"zstd") || !_wcsicmp(a->name, L"lzma") || !_wcsicmp(a->name, L"Z"));
+}
+
+/* A disk image: its one item has no name. */
+static bool is_image_format(int f) {
+    const Arc7Format *a = arc7_format(f);
+    return a && (!_wcsicmp(a->name, L"VHD") || !_wcsicmp(a->name, L"VHDX") || !_wcsicmp(a->name, L"VMDK") || !_wcsicmp(a->name, L"VDI"));
 }
 
 /* Formats to try for a file name, best first. */
@@ -506,6 +515,9 @@ static int formats_by_signature(FileIn *f, int *out, int cap) {
         const Arc7Format *a = arc7_format(i);
         if (a->sig_len > 0 && a->sig_offset + (uint32_t)a->sig_len <= got &&
             !memcmp(head + a->sig_offset, a->sig, (size_t)a->sig_len))
+            out[n++] = i;
+        /* 7z.dll gives the signatures of ZIP in another form: a local header, or the end record of an empty archive */
+        else if (got >= 4 && !_wcsicmp(a->name, L"zip") && (!memcmp(head, "PK\3\4", 4) || !memcmp(head, "PK\5\6", 4)))
             out[n++] = i;
     }
     return n;
@@ -657,16 +669,17 @@ static ArcStatus open_archive(Job *j, const wchar_t *const *paths, int n, const 
         Arc7In in;
         fin_as(f, &in);
         Arc7 *a = NULL;
+        j->gave_pw = false;
         int hr = arc7_open(&in, order[k], &c, &a);
         if (hr == ARC7_OK) { o->outer = o->arc = a; o->format = order[k]; break; }
         if (j->stop == STOP_CANCEL) return ARC_CANCELLED;
         if (j->refused_pw) return ARC_NO_PASSWORD;
-        if (j->have_pw) return ARC_WRONG_PASSWORD;   /* encrypted headers: the password did not open them */
+        if (j->gave_pw) return ARC_WRONG_PASSWORD;   /* encrypted headers: the password did not open them */
     }
     /* none opened it: damaged when its content starts like an archive, else not an archive at all (a text file
      * named .zip) */
     if (!o->outer) return ns ? ARC_BROKEN : ARC_NOT_ARCHIVE;
-    if (is_stream_format(o->format)) {
+    if (is_stream_format(o->format) || is_image_format(o->format)) {
         Arc7Item it;
         arc7_item(o->outer, 0, &it);
         const wchar_t *lf = leaf_of(name);
@@ -675,10 +688,12 @@ static ArcStatus open_archive(Job *j, const wchar_t *const *paths, int n, const 
             swprintf(o->single_name, PLAT_PATH_MAX, L"%ls", lf);
             wchar_t *dot = wcsrchr(o->single_name, L'.');
             if (dot) {
-                bool short_tar = !_wcsicmp(dot, L".tgz") || !_wcsicmp(dot, L".tbz2") || !_wcsicmp(dot, L".txz");
+                bool short_tar = !_wcsicmp(dot, L".tgz") || !_wcsicmp(dot, L".tbz2") || !_wcsicmp(dot, L".txz") ||
+                                 !_wcsicmp(dot, L".tzst");
                 if (short_tar) wcscpy_s(dot, PLAT_PATH_MAX - (size_t)(dot - o->single_name), L".tar");
                 else *dot = 0;
             }
+            if (is_image_format(o->format)) wcscat_s(o->single_name, PLAT_PATH_MAX, L".img");
         }
         arc7_item_free(&it);
         o->single = true;
@@ -1591,6 +1606,16 @@ static bool ex_begin(void *u, uint32_t index, bool test, Arc7Out *out) {
     return true;
 }
 
+/* Keep both: the final name becomes one that is free now. */
+static void free_final(Ex *x) {
+    wchar_t dir[LONGP], name[PLAT_PATH_MAX];
+    swprintf(dir, LONGP, L"%ls", x->final);
+    wchar_t *cut = wcsrchr(dir, PLAT_SEP);
+    if (cut) *cut = 0;
+    if (free_name(dir, leaf_of(x->final), name, PLAT_PATH_MAX)) join(x->final, LONGP, dir, name);
+    new_name(x, x->final);   /* an item of the archive can have this name too */
+}
+
 static void ex_end(void *u, uint32_t index, int result) {
     Job *j = u;
     Ex *x = j->ctx;
@@ -1634,30 +1659,25 @@ static void ex_end(void *u, uint32_t index, int result) {
     plat_file_close(x->h);
     x->h = NULL;
     if (result != ARC7_RES_OK || j->stop) {
-        bool keep = j->r->keep_broken && !j->stop &&
+        bool wrong = result == ARC7_RES_WRONG_PASSWORD ||
+                     (x->encrypted && j->have_pw && (result == ARC7_RES_DATA_ERROR || result == ARC7_RES_CRC_ERROR));
+        /* the output of a wrong password is no damaged file: it never takes the place of a good one */
+        bool keep = j->r->keep_broken && !j->stop && !wrong &&
                     (result == ARC7_RES_DATA_ERROR || result == ARC7_RES_CRC_ERROR || result == ARC7_RES_UNEXPECTED_END);
         if (keep) {
+            if (x->keep_both) free_final(x);
             long_path(lf, LONGP, x->final);
             if (x->replace) plat_set_attrs(lf, PLAT_ATTR_NORMAL);
             plat_set_attrs(lt, PLAT_ATTR_NORMAL);
-            plat_move(lt, lf, x->replace ? PLAT_MOVE_REPLACE : 0);
-        } else if (on_disk) {
-            plat_delete_file(lt);
+            keep = plat_move(lt, lf, x->replace ? PLAT_MOVE_REPLACE : 0);
         }
-        if (result == ARC7_RES_WRONG_PASSWORD ||
-            (x->encrypted && j->have_pw && (result == ARC7_RES_DATA_ERROR || result == ARC7_RES_CRC_ERROR)))
-            job_stop(j, STOP_WRONG_PW, 0);
+        if (!keep && on_disk) plat_delete_file(lt);
+        if (wrong) job_stop(j, STOP_WRONG_PW, 0);
         if (result != ARC7_RES_OK) report(j, index, p, ARC_ITEM_FAILED, ARC_WHY_DATA, (uint32_t)result);
         arc7_item_free(&it);
         return;
     }
-    if (x->keep_both) {
-        wchar_t dir[LONGP], name[PLAT_PATH_MAX];
-        swprintf(dir, LONGP, L"%ls", x->final);
-        wchar_t *cut = wcsrchr(dir, PLAT_SEP);
-        if (cut) *cut = 0;
-        if (free_name(dir, leaf_of(x->final), name, PLAT_PATH_MAX)) join(x->final, LONGP, dir, name);
-    }
+    if (x->keep_both) free_final(x);
     long_path(lf, LONGP, x->final);
     if (x->replace) plat_set_attrs(lf, PLAT_ATTR_NORMAL);
     uint32_t flags = x->replace ? PLAT_MOVE_REPLACE : 0;   /* no write-through: the data of the file has none either */
@@ -1762,7 +1782,7 @@ typedef struct NewItem {
     int64_t old;       /* old index, or -1 */
     bool props;        /* new properties (a new or renamed item) */
     bool is_dir;
-    uint64_t size, mtime;
+    uint64_t size, mtime, ctime, atime;   /* ctime and atime: 0 when they are not saved */
     uint32_t attrib;
     wchar_t *link;     /* a symbolic link: its target (Linux), else NULL */
     wchar_t *key;      /* an old item: the path as the view shows it, when it is not path ("./a" shows as "a") */
@@ -1841,6 +1861,8 @@ static ArcStatus walk_in(Job *j, List *l, const wchar_t *disk, const wchar_t *na
         it->is_dir = is_dir;
         it->size = is_dir ? 0 : d.size;
         it->mtime = d.written;
+        it->ctime = j->r->keep_ctime ? d.created : 0;
+        it->atime = j->r->keep_atime ? d.accessed : 0;
         it->attrib = d.attrs & (PLAT_ATTR_READONLY | PLAT_ATTR_HIDDEN | PLAT_ATTR_SYSTEM | PLAT_ATTR_ARCHIVE |
                                 PLAT_ATTR_DIRECTORY);
         PlatPerms pm;
@@ -1896,6 +1918,8 @@ static void up_item(void *u, uint32_t index, Arc7UpdateItem *out) {
     out->is_dir = it->is_dir;
     out->size = it->size;
     out->mtime = it->mtime;
+    out->ctime = it->ctime;
+    out->atime = it->atime;
     out->attrib = it->attrib;
     out->link_target = it->link;
 }
@@ -1998,7 +2022,9 @@ static ArcStatus verify(Job *j, VolOut *vo, const wchar_t *name, uint32_t expect
         j->io = io;
         j->res->done = keep_done;
         j->res->failed = keep_failed;
-        if (st != ARC_OK && st != ARC_CANCELLED && st != ARC_NO_PASSWORD) st = ARC_BROKEN;
+        /* An update tests the old items too, so a wrong password is a question again, and no damage. */
+        bool ask = st == ARC_WRONG_PASSWORD && j->r->op == ARC_OP_UPDATE;
+        if (st != ARC_OK && st != ARC_CANCELLED && st != ARC_NO_PASSWORD && !ask) st = ARC_BROKEN;
     }
     close_opened(&o);
     return st;
@@ -2013,12 +2039,21 @@ static ArcStatus publish(Job *j, const wchar_t *final, uint64_t vol, int volumes
         long_path(lt, LONGP, j->pairs[i].temp);
         if (!j->pairs[i].final) { plat_delete_file(lt); continue; }
         long_path(lf, LONGP, j->pairs[i].final);
+        uint32_t was = plat_attrs(lf);
         plat_set_attrs(lf, PLAT_ATTR_NORMAL);
         plat_set_attrs(lt, PLAT_ATTR_NORMAL);
-        if (!plat_move(lt, lf, PLAT_MOVE_REPLACE | PLAT_MOVE_WRITE_THROUGH)) {
-            j->res->error = plat_last_error();
-            return ARC_IO;   /* the journal stays: arc_recover finishes the work */
+        bool moved;
+        for (int tries = 0; !(moved = plat_move(lt, lf, PLAT_MOVE_REPLACE | PLAT_MOVE_WRITE_THROUGH)); tries++) {
+            uint32_t e = j->res->error = plat_last_error();   /* a virus scanner can have the file open for a moment */
+            if ((e != PLAT_ERR_SHARING_VIOLATION && e != PLAT_ERR_ACCESS_DENIED) || tries == 10) break;
+            plat_sleep(100);
         }
+        if (!moved) {   /* after a part of the volumes, the journal stays: arc_recover finishes the work */
+            if (was != PLAT_ATTR_INVALID) plat_set_attrs(lf, was);
+            return ARC_IO;
+        }
+        j->res->error = 0;
+        j->published++;
     }
     if (vol) {   /* volumes of an older, longer archive with the same name */
         for (int k = volumes + 1; k < 10000; k++) {
@@ -2041,9 +2076,10 @@ static int add_prop(Arc7Prop *p, int n, const wchar_t *name, int kind, uint32_t 
     return n + 1;
 }
 
-/* After a failure: keep the work for arc_recover only when the publication started. */
+/* After a failure: keep the work for arc_recover only when some volumes have their final name. Else the user hears that
+ * nothing changed, and a later start must not replace the archive. */
 static void finish_failed(Job *j) {
-    if (j->phase == ARC_PHASE_PUBLISH && j->journal[0]) return;
+    if (j->published && j->journal[0]) return;
     job_discard(j);
 }
 
@@ -2344,6 +2380,13 @@ static ArcStatus op_update(Job *j) {
                 ni->size = it.size;
                 ni->mtime = it.mtime;
                 ni->attrib = it.has_attrib ? it.attrib : (it.is_dir ? PLAT_ATTR_DIRECTORY : 0);
+                if (it.has_posix && !(ni->attrib & 0x8000)) ni->attrib |= 0x8000 | it.posix_mode << 16;   /* tar */
+                ni->ctime = it.ctime;
+                ni->atime = it.atime;
+                if (renamed && it.link_target && !_wcsicmp(f->name, L"tar")) {   /* 7-Zip writes a new header for a new name */
+                    if (it.hard_link) { j->res->refusal = ARC_REFUSE_FORMAT; st = ARC_REFUSED; }   /* it would lose its target */
+                    else if (!(ni->link = wdup(it.link_target))) st = ARC_IO;
+                }
             }
         }
         arc7_item_free(&it);
@@ -2387,7 +2430,7 @@ static ArcStatus op_update(Job *j) {
     int added = l.n - first_new, k = 0;
     for (int a2 = 0; a2 < l.n; a2++) {
         if (l.v[a2].path) l.v[k++] = l.v[a2];
-        else { free(l.v[a2].disk); free(l.v[a2].key); }
+        else { free(l.v[a2].disk); free(l.v[a2].key); free(l.v[a2].link); }
     }
     l.n = k;
     free(epath);
@@ -2526,7 +2569,10 @@ static ArcStatus op_repair_zip(Job *j) {
     const ArcRequest *r = j->r;
     if (!r->archive || !r->dest) { j->res->refusal = ARC_REFUSE_DEST; return ARC_REFUSED; }
     j->phase = ARC_PHASE_READ;
-    ArcRepairResult rr = arc_zip_repair(r->archive, r->dest, tool_progress, tool_cancelled, j);
+    wchar_t from[LONGP], to[LONGP];
+    long_path(from, LONGP, r->archive);
+    long_path(to, LONGP, r->dest);
+    ArcRepairResult rr = arc_zip_repair(from, to, tool_progress, tool_cancelled, j);
     if (j->stop == STOP_CANCEL) return ARC_CANCELLED;
     if (!rr.ok) {
         j->res->error = rr.error;
@@ -2542,9 +2588,15 @@ static ArcStatus op_split(Job *j) {
     const ArcRequest *r = j->r;
     if (!r->archive || !r->dest || r->volume_size < 1024) { j->res->refusal = ARC_REFUSE_DEST; return ARC_REFUSED; }
     j->phase = ARC_PHASE_COMPRESS;
-    ArcSplitResult sr = arc_file_split(r->archive, r->dest, r->volume_size, tool_progress, tool_cancelled, j);
+    wchar_t from[LONGP], to[LONGP];
+    long_path(from, LONGP, r->archive);
+    long_path(to, LONGP, r->dest);
+    ArcSplitResult sr = arc_file_split(from, to, r->volume_size, r->rule == ARC_RULE_REPLACE, tool_progress, tool_cancelled, j);
     if (sr.cancelled || j->stop == STOP_CANCEL) return ARC_CANCELLED;
-    if (!sr.ok) { j->res->error = sr.error; return ARC_IO; }
+    if (!sr.ok) {
+        j->res->error = sr.error;
+        return sr.error == PLAT_ERR_ALREADY_EXISTS ? ARC_EXISTS : ARC_IO;
+    }
     j->res->done = sr.parts;
     j->res->bytes_in = sr.bytes;
     j->res->bytes_out = sr.bytes;
@@ -2555,7 +2607,10 @@ static ArcStatus op_combine(Job *j) {
     const ArcRequest *r = j->r;
     if (!r->archive || !r->dest) { j->res->refusal = ARC_REFUSE_DEST; return ARC_REFUSED; }
     j->phase = ARC_PHASE_READ;
-    ArcSplitResult sr = arc_file_combine(r->archive, r->dest, r->rule == ARC_RULE_REPLACE, tool_progress,
+    wchar_t from[LONGP], to[LONGP];
+    long_path(from, LONGP, r->archive);
+    long_path(to, LONGP, r->dest);
+    ArcSplitResult sr = arc_file_combine(from, to, r->rule == ARC_RULE_REPLACE, tool_progress,
                                          tool_cancelled, j);
     if (sr.cancelled || j->stop == STOP_CANCEL) return ARC_CANCELLED;
     if (!sr.ok) {
@@ -2577,7 +2632,9 @@ static ArcStatus op_set_comment(Job *j) {
     const ArcRequest *r = j->r;
     if (!r->archive || !arc_is_zip_ext(r->archive)) { j->res->refusal = ARC_REFUSE_FORMAT; return ARC_REFUSED; }
     uint32_t err = 0;
-    if (!arc_zip_set_comment(r->archive, r->comment, &err)) {
+    wchar_t lp[LONGP];
+    long_path(lp, LONGP, r->archive);
+    if (!arc_zip_set_comment(lp, r->comment, &err)) {
         j->res->error = err;
         return err == PLAT_ERR_BAD_FORMAT ? ARC_BROKEN : ARC_IO;
     }

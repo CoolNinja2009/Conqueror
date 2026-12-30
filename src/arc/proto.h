@@ -47,6 +47,7 @@ static inline void pb_u64(PBuf *b, uint64_t v) { pb_raw(b, &v, 8); }
 static inline void pb_str(PBuf *b, const wchar_t *s) {
     if (!s) { pb_u32(b, PROTO_NO_STRING); return; }
     uint32_t n = (uint32_t)wcslen(s);
+    if (n > 32767) n = 32767;   /* the limit of pr_str: a ZIP comment can be longer */
     pb_u32(b, n);
     pb_raw(b, s, n * sizeof(wchar_t));
 }

@@ -5,6 +5,8 @@
  * Usage: test_arcengine <path of 7z.dll>. Exit 77 (skipped) when 7z.dll is not there. */
 #include "test.h"
 #include "arc/engine.h"
+#include "arctools.h"
+#include "plat/plat_file.h"
 
 #include <stdlib.h>
 
@@ -731,6 +733,251 @@ TEST(recovery) {
     CHECK(arc_recover(journal) == 0);
 }
 
+static void fx_bytes(const wchar_t *rel, const void *b, size_t n) {
+    wchar_t p[MAX_PATH * 2];
+    fx_path(p, rel);
+    FILE *f = _wfopen(p, L"wb");
+    if (f) { fwrite(b, 1, n, f); fclose(f); }
+}
+
+/* An update that can't replace the archive changes nothing, also not at a later start. */
+TEST(publish_failure) {
+    T t = { 0 };
+    CHECK(create(L"held.zip", ARC_KIND_ZIP, &t, NULL).status == ARC_OK);
+    wchar_t arc[MAX_PATH * 2];
+    fx_path(arc, L"held.zip");
+    PlatFile *held = plat_file_open(arc, PLAT_OPEN_READ | PLAT_SHARE_READ);
+    CHECK(held != NULL);
+    ArcRequest r = req(ARC_OP_UPDATE, arc);
+    ArcUpdateOp del = { ARC_EDIT_DELETE, L"tree\\hello.txt", NULL, NULL };
+    r.edits = &del;
+    r.edit_count = 1;
+#ifdef _WIN32
+    CHECK(run(&r, &t).status == ARC_IO);
+#endif
+    if (held) plat_file_close(held);
+    CHECK(!has_temp(fixture_root));
+    CHECK(arc_recover(journal) == 0);
+#ifdef _WIN32
+    T l = { 0 };
+    CHECK(list(L"held.zip", &l).status == ARC_OK && l.entries == 10);
+
+    /* the temporary file of a job that runs in another window: its journal stays */
+    wchar_t temp[MAX_PATH * 2];
+    fx_path(temp, L"busy.tmp");
+    fx_file(L"busy.tmp", "writing");
+    const wchar_t *tt[1] = { temp }, *ff[1] = { arc };
+    CHECK(arc_journal_write(journal, 7, false, tt, ff, 1));
+    held = plat_file_open(temp, PLAT_OPEN_READ | PLAT_SHARE_READ);
+    CHECK(arc_recover(journal) == 0 && there(L"busy.tmp"));
+    if (held) plat_file_close(held);
+    CHECK(arc_recover(journal) == 1 && !there(L"busy.tmp"));
+#endif
+}
+
+/* An encrypted ZIP: the wrong password of an update is a wrong password, and a repair keeps the password. */
+TEST(zip_password_edits) {
+    wchar_t arc[MAX_PATH * 2], src[MAX_PATH * 2], fixed[MAX_PATH * 2];
+    fx_path(src, L"src\\tree");
+    for (int k = 0; k < 2; k++) {
+        const wchar_t *name = k ? L"zc.zip" : L"za.zip", *out = k ? L"zc-fixed.zip" : L"za-fixed.zip";
+        T pw = { .password = L"right" }, bad = { .password = L"bad" };
+        fx_path(arc, name);
+        fx_path(fixed, out);
+        ArcSource s = { src, L"tree" };
+        ArcRequest r = req(ARC_OP_CREATE, arc);
+        r.kind = ARC_KIND_ZIP;
+        r.sources = &s;
+        r.source_count = 1;
+        r.password = true;
+        r.enc_mode = k ? ARC_ENC_ZIPCRYPTO : ARC_ENC_DEFAULT;
+        CHECK(run(&r, &pw).status == ARC_OK);
+        ArcUpdateOp del = { ARC_EDIT_DELETE, L"tree\\zero.bin", NULL, NULL };
+        ArcRequest u = req(ARC_OP_UPDATE, arc);
+        u.edits = &del;
+        u.edit_count = 1;
+        CHECK(run(&u, &bad).status == ARC_WRONG_PASSWORD);
+        CHECK(!has_temp(fixture_root));
+        CHECK(arc_zip_repair(arc, fixed, NULL, NULL, NULL).ok);
+        CHECK(extract(out, k ? L"zc-out" : L"za-out", ARC_RULE_ASK, &pw).status == ARC_OK);
+        check_tree(k ? L"zc-out\\tree" : L"za-out\\tree");
+
+        /* "Keep damaged files" and a wrong password: the good file stays */
+        wchar_t dest[MAX_PATH * 2], good[MAX_PATH * 2], orig[MAX_PATH * 2];
+        fx_path(dest, k ? L"zc-out" : L"za-out");
+        fx_path(good, k ? L"zc-out\\tree\\big.bin" : L"za-out\\tree\\big.bin");
+        fx_path(orig, L"src\\tree\\big.bin");
+        ArcRequest x = req(ARC_OP_EXTRACT, arc);
+        x.dest = dest;
+        x.rule = ARC_RULE_REPLACE;
+        x.keep_broken = true;
+        CHECK(run(&x, &bad).status == ARC_WRONG_PASSWORD);
+        CHECK(same_file(good, orig));
+    }
+}
+
+/* "Keep damaged files" with "Keep both": the damaged copy gets a free name, and no temporary file stays. */
+TEST(keep_damaged) {
+    fx_dir(L"kd");
+    fx_file(L"kd\\a.txt", "good");
+    wchar_t arc[MAX_PATH * 2], src[MAX_PATH * 2], dest[MAX_PATH * 2];
+    fx_path(arc, L"kd.zip");
+    fx_path(src, L"kd\\a.txt");
+    fx_path(dest, L"kd");
+    ArcSource s = { src, L"a.txt" };
+    ArcRequest r = req(ARC_OP_CREATE, arc);
+    r.kind = ARC_KIND_ZIP;
+    r.level = 0;
+    r.sources = &s;
+    r.source_count = 1;
+    T t = { 0 };
+    CHECK(run(&r, &t).status == ARC_OK);
+    size_t n = 0;
+    char *b = slurp(arc, &n);
+    for (size_t i = 0; b && i + 4 < n; i++) if (!memcmp(b + i, "good", 4)) { b[i] = 'f'; break; }
+    if (b) fx_bytes(L"kd.zip", b, n);
+    free(b);
+    ArcRequest x = req(ARC_OP_EXTRACT, arc);
+    x.dest = dest;
+    x.rule = ARC_RULE_KEEP_BOTH;
+    x.keep_broken = true;
+    CHECK(run(&x, &t).status == ARC_PARTIAL);
+    CHECK(there(L"kd\\a (2).txt") && !has_temp(dest));
+}
+
+typedef struct Times { uint64_t c, a; } Times;
+static Times seen;
+static void times_entry(void *u, const ArcEntry *e) { (void)u; seen.c = e->ctime; seen.a = e->atime; }
+
+/* "Store created time" and "Store accessed time" */
+TEST(stored_times) {
+    wchar_t arc[MAX_PATH * 2], src[MAX_PATH * 2];
+    fx_path(src, L"src\\tree\\hello.txt");
+    PlatStat st = { 0 };
+    CHECK(plat_stat(src, &st));
+    for (int k = 0; k < 2; k++) {
+        fx_path(arc, k ? L"times.7z" : L"times.zip");
+        ArcSource s = { src, L"hello.txt" };
+        ArcRequest r = req(ARC_OP_CREATE, arc);
+        r.kind = k ? ARC_KIND_7Z : ARC_KIND_ZIP;
+        r.sources = &s;
+        r.source_count = 1;
+        r.keep_ctime = r.keep_atime = true;
+        T t = { 0 };
+        CHECK(run(&r, &t).status == ARC_OK);
+        ArcIO io = io_of(&t);
+        io.entry = times_entry;
+        ArcRequest l = req(ARC_OP_LIST, arc);
+        ArcResult res;
+        seen = (Times){ 0 };
+        arc_engine_run(&l, &io, false, &res);
+        CHECK(res.status == ARC_OK && seen.c == st.created && seen.a != 0);
+    }
+}
+
+static size_t tar_put(uint8_t *b, const char *name, int mode, char type, const char *link, const char *data) {
+    size_t n = strlen(data);
+    memset(b, 0, 1024);
+    strcpy((char *)b, name);
+    sprintf((char *)b + 100, "%07o", mode);
+    sprintf((char *)b + 108, "%07o", 0);
+    sprintf((char *)b + 116, "%07o", 0);
+    sprintf((char *)b + 124, "%011o", (unsigned)n);
+    sprintf((char *)b + 136, "%011o", 1500000000u);
+    memset(b + 148, ' ', 8);
+    b[156] = (uint8_t)type;
+    strcpy((char *)b + 157, link);
+    memcpy(b + 257, "ustar\0" "00", 8);
+    unsigned sum = 0;
+    for (int i = 0; i < 512; i++) sum += b[i];
+    sprintf((char *)b + 148, "%06o", sum);
+    memcpy(b + 512, data, n);
+    return n ? 1024 : 512;
+}
+
+/* A new name in a tar keeps the permissions and the target of a link. */
+TEST(tar_rename) {
+    static uint8_t tar[8192];
+    size_t n = tar_put(tar, "run.sh", 0755, '0', "", "echo");
+    n += tar_put(tar + n, "to.sh", 0777, '2', "run.sh", "");
+    fx_bytes(L"modes.tar", tar, n + 1024);
+    wchar_t arc[MAX_PATH * 2];
+    fx_path(arc, L"modes.tar");
+    ArcUpdateOp ops[2] = { { ARC_EDIT_RENAME, L"run.sh", NULL, L"go.sh" }, { ARC_EDIT_RENAME, L"to.sh", NULL, L"by.sh" } };
+    ArcRequest r = req(ARC_OP_UPDATE, arc);
+    r.edits = ops;
+    r.edit_count = 2;
+    T t = { 0 };
+    CHECK(run(&r, &t).status == ARC_OK);
+    char *b = slurp(arc, &n);
+    CHECK(b && n >= 2048);
+    if (b && n >= 2048) {
+        CHECK(!strcmp(b, "go.sh") && strtol(b + 100, NULL, 8) == 0755);
+        CHECK(!strcmp(b + 1024, "by.sh") && b[1024 + 156] == '2' && !strcmp(b + 1024 + 157, "run.sh"));
+    }
+    free(b);
+}
+
+/* Formats that the name does not tell, and items that have no name in the archive */
+TEST(names_and_formats) {
+    T t = { 0 };
+    CHECK(create(L"n.zip", ARC_KIND_ZIP, &t, NULL).status == ARC_OK);
+    wchar_t from[MAX_PATH * 2], to[MAX_PATH * 2];
+    fx_path(from, L"n.zip");
+    fx_path(to, L"n.rar");
+    CHECK(CopyFileW(from, to, FALSE));
+    T l = { 0 };
+    CHECK(list(L"n.rar", &l).status == ARC_OK && l.entries == 10);
+
+    static const uint8_t z[] = { 0x1F, 0x9D, 0x90, 'A', 0 };   /* compress: one 9-bit code */
+    fx_bytes(L"note.txt.Z", z, sizeof z);
+    T lz = { 0 };
+    CHECK(list(L"note.txt.Z", &lz).status == ARC_OK && lz.entries == 1 && !wcscmp(lz.names[0], L"note.txt"));
+    CHECK(extract(L"note.txt.Z", L"zz", ARC_RULE_ASK, &lz).status == ARC_OK && there(L"zz\\note.txt"));
+
+    /* a fixed VHD: 1 MB of data and its footer */
+    size_t n = (1u << 20) + 512;
+    uint8_t *v = calloc(1, n), *f = v + (1u << 20);
+    memcpy(f, "conectix", 8);
+    f[11] = 2;                                  /* features, always set */
+    f[13] = 1;                                  /* version 1.0 */
+    memset(f + 16, 0xFF, 8);                    /* no dynamic header */
+    f[45] = f[53] = 0x10;                       /* 1 MB: the original and the current size */
+    f[63] = 2;                                  /* fixed */
+    uint32_t sum = 0;
+    for (int i = 0; i < 512; i++) sum += f[i];
+    sum = ~sum;
+    for (int i = 0; i < 4; i++) f[64 + i] = (uint8_t)(sum >> (24 - 8 * i));
+    fx_bytes(L"disk.vhd", v, n);
+    free(v);
+    T lv = { 0 };
+    CHECK(list(L"disk.vhd", &lv).status == ARC_OK && lv.entries == 1 && !wcscmp(lv.names[0], L"disk.img"));
+    CHECK(extract(L"disk.vhd", L"vv", ARC_RULE_ASK, &lv).status == ARC_OK && there(L"vv\\disk.img"));
+}
+
+/* More than 65,535 entries need the ZIP64 end record. */
+TEST(repair_many) {
+    enum { N = 70000 };
+    uint8_t *b = calloc(N, 36);
+    for (uint32_t i = 0; b && i < N; i++) {
+        uint8_t *h = b + i * 36;
+        char name[8];
+        memcpy(h, "PK\3\4\x14", 5);
+        h[26] = 6;
+        snprintf(name, sizeof name, "f%05u", i);
+        memcpy(h + 30, name, 6);
+    }
+    if (b) fx_bytes(L"many.zip", b, N * 36);
+    free(b);
+    wchar_t arc[MAX_PATH * 2], out[MAX_PATH * 2];
+    fx_path(arc, L"many.zip");
+    fx_path(out, L"many-fixed.zip");
+    ArcRepairResult r = arc_zip_repair(arc, out, NULL, NULL, NULL);
+    CHECK(r.ok && r.recovered == N);
+    T l = { 0 };
+    CHECK(list(L"many-fixed.zip", &l).status == ARC_OK && l.entries == N);
+}
+
 /* ---- part 2: the fixture of tools/make_archive_fixture.ps1 --------------------------------------------- */
 
 static wchar_t fixture[MAX_PATH];
@@ -829,6 +1076,13 @@ int main(int argc, char **argv) {
     RUN(create_refusals);
     RUN(methods);
     RUN(recovery);
+    RUN(publish_failure);
+    RUN(zip_password_edits);
+    RUN(keep_damaged);
+    RUN(stored_times);
+    RUN(tar_rename);
+    RUN(names_and_formats);
+    RUN(repair_many);
     /* Extended WinRAR + 7-Zip engine features: tar.bz2, tar.xz, mkdir, convert, info, comment, flatten, masks, benchmark */
     {
         wchar_t src[MAX_PATH * 2], tbz[MAX_PATH * 2], txz[MAX_PATH * 2], conv[MAX_PATH * 2], zcmt[MAX_PATH * 2], flat[MAX_PATH * 2];

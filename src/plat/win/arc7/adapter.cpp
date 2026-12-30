@@ -269,12 +269,16 @@ public:
             break;
         case kpidIsAnti: value->vt = VT_BOOL; value->boolVal = VARIANT_FALSE; break;
         case kpidMTime:
-            if (it.mtime) {
+        case kpidCTime:
+        case kpidATime: {
+            uint64_t t = id == kpidMTime ? it.mtime : id == kpidCTime ? it.ctime : it.atime;
+            if (t) {
                 value->vt = VT_FILETIME;
-                value->filetime.dwLowDateTime = (DWORD)it.mtime;
-                value->filetime.dwHighDateTime = (DWORD)(it.mtime >> 32);
+                value->filetime.dwLowDateTime = (DWORD)t;
+                value->filetime.dwHighDateTime = (DWORD)(t >> 32);
             }
             break;
+        }
         default: break;
         }
         return S_OK;

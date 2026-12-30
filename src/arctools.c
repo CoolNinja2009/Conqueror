@@ -442,10 +442,58 @@ bool arc_zip_set_comment(const wchar_t *zip_path, const wchar_t *comment, uint32
 
 typedef struct ZipCDEntry {
     uint16_t version_needed, flags, method, mod_time, mod_date;
-    uint32_t crc, comp_size, uncomp_size, local_off;
-    uint16_t name_len;
-    uint8_t *name;
+    uint32_t crc;
+    uint64_t comp_size, uncomp_size, local_off;
+    uint16_t name_len, extra_len;
+    uint8_t *name;              /* the name, then the extra fields that stay */
 } ZipCDEntry;
+
+/* The error of a write or a read that failed. A short one leaves no error code. */
+static uint32_t io_error(void) {
+    uint32_t e = plat_last_error();
+    return e ? e : PLAT_ERR_WRITE_FAULT;
+}
+
+static uint64_t rd_u64(const uint8_t *p) { return (uint64_t)rd_u32(p) | ((uint64_t)rd_u32(p + 4) << 32); }
+static void wr_u64(uint8_t *p, uint64_t v) { wr_u32(p, (uint32_t)v); wr_u32(p + 4, (uint32_t)(v >> 32)); }
+static uint32_t clamp32(uint64_t v) { return v >= 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)v; }
+
+/* The first local header, central directory or end record from `from` on; fsz when there is none. */
+static uint64_t next_record(PlatFile *f, uint64_t from, uint64_t fsz, bool (*cancelled)(void *user), void *user) {
+    uint8_t b[65536];
+    while (from + 4 <= fsz) {
+        if (cancelled && cancelled(user)) return fsz;
+        uint32_t want = fsz - from > sizeof b ? (uint32_t)sizeof b : (uint32_t)(fsz - from), got = 0;
+        if (!plat_file_seek(f, (int64_t)from, PLAT_SEEK_SET, NULL) || !plat_file_read(f, b, want, &got) || got < 4) return fsz;
+        for (uint32_t i = 0; i + 4 <= got; i++)
+            if (b[i] == 0x50 && b[i + 1] == 0x4B && ((b[i + 2] == 3 && b[i + 3] == 4) || (b[i + 2] == 1 && b[i + 3] == 2) ||
+                                                     (b[i + 2] == 5 && b[i + 3] == 6))) return from + i;
+        from += got - 3;
+    }
+    return fsz;
+}
+
+/* Keeps the extra fields that an entry needs or that stay true: AES, the UTF-8 name and the NTFS times. Reads the
+ * sizes of ZIP64. Returns the new length; the fields that stay are at the start of x. */
+static uint16_t keep_extra(uint8_t *x, uint16_t n, uint64_t *usz, uint64_t *csz, bool *zip64, bool *aes) {
+    uint32_t in = 0, out = 0;
+    while (in + 4 <= n) {
+        uint16_t id = rd_u16(x + in), len = rd_u16(x + in + 2);
+        if (in + 4 + len > n) break;
+        if (id == 0x0001) {
+            uint32_t at = in + 4, end = at + len;
+            *zip64 = true;
+            if (*usz == 0xFFFFFFFFu && at + 8 <= end) { *usz = rd_u64(x + at); at += 8; }
+            if (*csz == 0xFFFFFFFFu && at + 8 <= end) *csz = rd_u64(x + at);
+        } else if (id == 0x9901 || id == 0x7075 || id == 0x000A) {
+            if (id == 0x9901) *aes = true;
+            memmove(x + out, x + in, 4u + len);
+            out += 4u + len;
+        }
+        in += 4u + len;
+    }
+    return (uint16_t)out;
+}
 
 ArcRepairResult arc_zip_repair(const wchar_t *src_zip, const wchar_t *dst_zip,
                                void (*progress)(void *user, uint64_t done, uint64_t total),
@@ -460,7 +508,10 @@ ArcRepairResult arc_zip_repair(const wchar_t *src_zip, const wchar_t *dst_zip,
         return res;
     }
 
-    PlatFile *dst = plat_file_open(dst_zip, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS);
+    /* A new file next to the output, so a repair that fails leaves a file with that name as it was. */
+    wchar_t tmp[32768];
+    swprintf(tmp, 32768, L"%ls.conq-fix-%u.tmp", dst_zip, (unsigned)plat_ticks_ms());
+    PlatFile *dst = plat_file_open(tmp, PLAT_OPEN_WRITE | PLAT_CREATE_NEW | PLAT_NEW_HIDDEN);
     if (!dst) {
         res.error = plat_last_error();
         plat_file_close(src);
@@ -483,10 +534,10 @@ ArcRepairResult arc_zip_repair(const wchar_t *src_zip, const wchar_t *dst_zip,
             !plat_file_read(src, lh, 30, &got) || got != 30) break;
 
         if (lh[0] != 0x50 || lh[1] != 0x4B || lh[2] != 0x03 || lh[3] != 0x04) {
-            /* Hit Central Directory or garbage: scan forward 1 byte until next PK\x03\x04 or CD end */
+            /* The central directory is the end. In other bytes, look for the next record. */
             if (lh[0] == 0x50 && lh[1] == 0x4B && lh[2] == 0x01 && lh[3] == 0x02) break;
             if (lh[0] == 0x50 && lh[1] == 0x4B && lh[2] == 0x05 && lh[3] == 0x06) break;
-            pos++;
+            pos = next_record(src, pos + 1, fsz, cancelled, user);
             continue;
         }
 
@@ -496,18 +547,23 @@ ArcRepairResult arc_zip_repair(const wchar_t *src_zip, const wchar_t *dst_zip,
         uint16_t mtime = rd_u16(lh + 10);
         uint16_t mdate = rd_u16(lh + 12);
         uint32_t crc = rd_u32(lh + 14);
-        uint32_t csz = rd_u32(lh + 18);
-        uint32_t usz = rd_u32(lh + 22);
+        uint64_t csz = rd_u32(lh + 18);
+        uint64_t usz = rd_u32(lh + 22);
         uint16_t nlen = rd_u16(lh + 26);
         uint16_t elen = rd_u16(lh + 28);
 
         if (nlen == 0 || pos + 30 + nlen + elen > fsz) { res.skipped++; pos += 4; continue; }
 
-        uint8_t *name = malloc(nlen);
+        uint8_t *name = malloc((size_t)nlen + elen);
         if (!name) { res.error = PLAT_ERR_NOT_ENOUGH_MEMORY; break; }
-        if (!plat_file_read(src, name, nlen, &got) || got != nlen) { free(name); res.skipped++; break; }
-
+        if (!plat_file_read(src, name, (uint32_t)nlen + elen, &got) || got != (uint32_t)nlen + elen) {
+            free(name);
+            res.skipped++;
+            break;
+        }
+        bool zip64 = false, aes = false;
         uint64_t data_off = pos + 30 + nlen + elen;
+        elen = keep_extra(name + nlen, elen, &usz, &csz, &zip64, &aes);
         uint64_t data_len = csz;
 
         /* If data descriptor flag (bit 3) is set and csz == 0, scan for next PK signature */
@@ -522,53 +578,82 @@ ArcRepairResult arc_zip_repair(const wchar_t *src_zip, const wchar_t *dst_zip,
                     !plat_file_read(src, sb, want, &got) || got < 4) break;
                 for (uint32_t i = 0; i + 4 <= got; i++) {
                     if (sb[i] == 0x50 && sb[i + 1] == 0x4B) {
-                        if ((sb[i + 2] == 0x07 && sb[i + 3] == 0x08 && i + 16 <= got)) {
-                            crc = rd_u32(sb + i + 4);
-                            data_len = rd_u32(sb + i + 8);
-                            usz = rd_u32(sb + i + 12);
-                            if (data_off + data_len == scan + i) { found_end = true; break; }
+                        uint32_t dd = zip64 ? 24 : 16;
+                        if ((sb[i + 2] == 0x07 && sb[i + 3] == 0x08 && i + dd <= got)) {
+                            uint64_t n = zip64 ? rd_u64(sb + i + 8) : rd_u32(sb + i + 8);
+                            if (data_off + n == scan + i) {
+                                crc = rd_u32(sb + i + 4);
+                                usz = zip64 ? rd_u64(sb + i + 16) : rd_u32(sb + i + 12);
+                                data_len = n;
+                                found_end = true;
+                                break;
+                            }
                         }
                         if ((sb[i + 2] == 0x03 && sb[i + 3] == 0x04) ||
                             (sb[i + 2] == 0x01 && sb[i + 3] == 0x02) ||
                             (sb[i + 2] == 0x05 && sb[i + 3] == 0x06)) {
                             data_len = (scan + i) - data_off;
+                            /* A descriptor can be there without its signature. Its size tells if it is one. */
+                            uint32_t bare = zip64 ? 20 : 12;
+                            uint8_t d[20];
+                            uint32_t dn = 0;
+                            if (data_len >= bare && plat_file_seek(src, (int64_t)(scan + i - bare), PLAT_SEEK_SET, NULL) &&
+                                plat_file_read(src, d, bare, &dn) && dn == bare &&
+                                (zip64 ? rd_u64(d + 4) : rd_u32(d + 4)) == data_len - bare) {
+                                crc = rd_u32(d);
+                                usz = zip64 ? rd_u64(d + 12) : rd_u32(d + 8);
+                                data_len -= bare;
+                            }
                             found_end = true;
                             break;
                         }
                     }
                 }
                 if (got < sizeof sb) break;
-                scan += got - 16;
+                scan += got - 24;
             }
             if (!found_end) { free(name); res.skipped++; pos += 4; continue; }
-            csz = (uint32_t)data_len;
-            flags &= 0xFFF7u;
+            csz = data_len;
         }
 
-        if (data_off + data_len > fsz) {
+        if (data_len > fsz - data_off) {
             /* Truncated final entry: skip it cleanly */
             free(name);
             res.skipped++;
             break;
         }
 
-        /* Write normalized local header (no extra field, no data descriptor) + data */
-        uint8_t out_lh[30];
+        /* Write a local header with the sizes, and the data. The password check of ZipCrypto uses the time when bit 3 is
+         * set, and else the CRC. So such an entry keeps bit 3 and its descriptor. */
+        bool descriptor = (flags & 0x0009u) == 0x0009u && !aes;
+        if (!descriptor) flags &= 0xFFF7u;
+        bool big = usz >= 0xFFFFFFFFu || csz >= 0xFFFFFFFFu;
+        if (big && ver < 45) ver = 45;
+        uint8_t out_lh[30], x64[20], dd[24];
         memcpy(out_lh, lh, 30);
+        wr_u16(out_lh + 4, ver);
         wr_u16(out_lh + 6, flags);
         wr_u32(out_lh + 14, crc);
-        wr_u32(out_lh + 18, csz);
-        wr_u32(out_lh + 22, usz);
-        wr_u16(out_lh + 28, 0);
+        wr_u32(out_lh + 18, big ? 0xFFFFFFFFu : (uint32_t)csz);
+        wr_u32(out_lh + 22, big ? 0xFFFFFFFFu : (uint32_t)usz);
+        wr_u16(out_lh + 28, (uint16_t)(elen + (big ? 20 : 0)));
+        wr_u16(x64, 1);
+        wr_u16(x64 + 2, 16);
+        wr_u64(x64 + 4, usz);
+        wr_u64(x64 + 12, csz);
+        wr_u32(dd, 0x08074B50u);
+        wr_u32(dd + 4, crc);
+        if (big) { wr_u64(dd + 8, csz); wr_u64(dd + 16, usz); }
+        else { wr_u32(dd + 8, (uint32_t)csz); wr_u32(dd + 12, (uint32_t)usz); }
 
-        uint32_t entry_off = (uint32_t)out_pos;
-        if (!write_all(dst, out_lh, 30) || !write_all(dst, name, nlen) ||
-            !copy_range(src, data_off, data_len, dst, cancelled, user)) {
+        uint64_t entry_off = out_pos;
+        if (!write_all(dst, out_lh, 30) || !write_all(dst, name, (uint32_t)nlen + elen) || (big && !write_all(dst, x64, 20)) ||
+            !copy_range(src, data_off, data_len, dst, cancelled, user) || (descriptor && !write_all(dst, dd, big ? 24 : 16))) {
             free(name);
-            res.error = plat_last_error();
+            res.error = cancelled && cancelled(user) ? PLAT_ERR_OPERATION_ABORTED : io_error();
             break;
         }
-        out_pos += 30 + nlen + data_len;
+        out_pos += 30u + nlen + elen + (big ? 20u : 0u) + data_len + (descriptor ? big ? 24u : 16u : 0u);
 
         if (cd_n == cd_cap) {
             uint32_t ncap = cd_cap ? cd_cap * 2 : 64;
@@ -588,65 +673,100 @@ ArcRepairResult arc_zip_repair(const wchar_t *src_zip, const wchar_t *dst_zip,
         ce->uncomp_size = usz;
         ce->local_off = entry_off;
         ce->name_len = nlen;
+        ce->extra_len = elen;
         ce->name = name;
         res.recovered++;
 
         pos = data_off + data_len;
         /* Skip optional data descriptor if original had bit 3 */
         if (pos + 4 <= fsz) {
-            uint8_t dd[4];
+            uint8_t sig[4];
             if (plat_file_seek(src, (int64_t)pos, PLAT_SEEK_SET, NULL) &&
-                plat_file_read(src, dd, 4, &got) && got == 4 &&
-                dd[0] == 0x50 && dd[1] == 0x4B && dd[2] == 0x07 && dd[3] == 0x08) {
-                pos += 16;
+                plat_file_read(src, sig, 4, &got) && got == 4 &&
+                sig[0] == 0x50 && sig[1] == 0x4B && sig[2] == 0x07 && sig[3] == 0x08) {
+                pos += zip64 ? 24 : 16;
             }
         }
     }
+    if (!res.error && cancelled && cancelled(user)) res.error = PLAT_ERR_OPERATION_ABORTED;
 
     if (!res.error && res.recovered > 0) {
         uint64_t cd_off = out_pos;
         uint64_t cd_size = 0;
         for (uint32_t i = 0; i < cd_n; i++) {
             ZipCDEntry *ce = &cd[i];
+            uint8_t x[28];   /* ZIP64: only the values that do not fit below */
+            uint16_t xn = 4;
+            if (ce->uncomp_size >= 0xFFFFFFFFu) { wr_u64(x + xn, ce->uncomp_size); xn += 8; }
+            if (ce->comp_size >= 0xFFFFFFFFu) { wr_u64(x + xn, ce->comp_size); xn += 8; }
+            if (ce->local_off >= 0xFFFFFFFFu) { wr_u64(x + xn, ce->local_off); xn += 8; }
+            wr_u16(x, 1);
+            wr_u16(x + 2, (uint16_t)(xn - 4));
+            if (xn == 4) xn = 0;
             uint8_t ch[46] = { 0 };
             ch[0] = 0x50; ch[1] = 0x4B; ch[2] = 0x01; ch[3] = 0x02;
-            wr_u16(ch + 4, 20);
-            wr_u16(ch + 6, ce->version_needed);
+            wr_u16(ch + 4, xn ? 45 : 20);
+            wr_u16(ch + 6, xn && ce->version_needed < 45 ? 45 : ce->version_needed);
             wr_u16(ch + 8, ce->flags);
             wr_u16(ch + 10, ce->method);
             wr_u16(ch + 12, ce->mod_time);
             wr_u16(ch + 14, ce->mod_date);
             wr_u32(ch + 16, ce->crc);
-            wr_u32(ch + 20, ce->comp_size);
-            wr_u32(ch + 24, ce->uncomp_size);
+            wr_u32(ch + 20, clamp32(ce->comp_size));
+            wr_u32(ch + 24, clamp32(ce->uncomp_size));
             wr_u16(ch + 28, ce->name_len);
-            wr_u32(ch + 42, ce->local_off);
-            if (!write_all(dst, ch, 46) || !write_all(dst, ce->name, ce->name_len)) {
-                res.error = plat_last_error();
+            wr_u16(ch + 30, (uint16_t)(ce->extra_len + xn));
+            wr_u32(ch + 42, clamp32(ce->local_off));
+            if (!write_all(dst, ch, 46) || !write_all(dst, ce->name, (uint32_t)ce->name_len + ce->extra_len) || !write_all(dst, x, xn)) {
+                res.error = io_error();
                 break;
             }
-            cd_size += 46 + ce->name_len;
+            cd_size += 46u + ce->name_len + ce->extra_len + xn;
         }
         if (!res.error) {
+            uint8_t z[76] = { 0 };   /* the end record of ZIP64 and its locator */
+            uint32_t zn = 0;
+            if (cd_n >= 0xFFFFu || cd_size >= 0xFFFFFFFFu || cd_off >= 0xFFFFFFFFu) {
+                zn = 76;
+                wr_u32(z, 0x06064B50u);
+                wr_u64(z + 4, 44);
+                wr_u16(z + 12, 45);
+                wr_u16(z + 14, 45);
+                wr_u64(z + 24, cd_n);
+                wr_u64(z + 32, cd_n);
+                wr_u64(z + 40, cd_size);
+                wr_u64(z + 48, cd_off);
+                wr_u32(z + 56, 0x07064B50u);
+                wr_u64(z + 64, cd_off + cd_size);
+                wr_u32(z + 72, 1);
+            }
             uint8_t eocd[22] = { 0 };
             eocd[0] = 0x50; eocd[1] = 0x4B; eocd[2] = 0x05; eocd[3] = 0x06;
             wr_u16(eocd + 8, (uint16_t)(cd_n > 0xFFFFu ? 0xFFFFu : cd_n));
             wr_u16(eocd + 10, (uint16_t)(cd_n > 0xFFFFu ? 0xFFFFu : cd_n));
-            wr_u32(eocd + 12, (uint32_t)cd_size);
-            wr_u32(eocd + 16, (uint32_t)cd_off);
-            if (!write_all(dst, eocd, 22) || !plat_file_flush(dst))
-                res.error = plat_last_error();
-            out_pos += cd_size + 22;
+            wr_u32(eocd + 12, clamp32(cd_size));
+            wr_u32(eocd + 16, clamp32(cd_off));
+            if (!write_all(dst, z, zn) || !write_all(dst, eocd, 22) || !plat_file_flush(dst))
+                res.error = io_error();
+            out_pos += cd_size + zn + 22;
         }
     }
 
     for (uint32_t i = 0; i < cd_n; i++) free(cd[i].name);
     free(cd);
     plat_file_close(dst);
+    if (!res.error && res.recovered == 0) res.error = PLAT_ERR_FILE_CORRUPT;
+    if (!res.error) {   /* the source is still open, so it can't be the output */
+        plat_set_attrs(tmp, PLAT_ATTR_NORMAL);
+        int tries = 0;
+        bool moved;
+        do moved = plat_move(tmp, dst_zip, PLAT_MOVE_REPLACE | PLAT_MOVE_WRITE_THROUGH);
+        while (!moved && held_for_a_moment(&tries));
+        if (!moved) res.error = io_error();
+    }
     plat_file_close(src);
-    if (res.error || res.recovered == 0) {
-        plat_delete_file(dst_zip);
-        if (!res.error) res.error = PLAT_ERR_FILE_CORRUPT;
+    if (res.error) {
+        plat_delete_file(tmp);
     } else {
         res.ok = true;
         res.bytes_out = out_pos;
@@ -657,7 +777,22 @@ ArcRepairResult arc_zip_repair(const wchar_t *src_zip, const wchar_t *dst_zip,
 
 /* ---- Split & Combine --------------------------------------------------------------------------------- */
 
-ArcSplitResult arc_file_split(const wchar_t *src, const wchar_t *out_prefix, uint64_t part_size,
+/* The number of parts, 1 for an empty file. */
+static uint64_t part_count(uint64_t total, uint64_t part_size) { return total ? (total - 1) / part_size + 1 : 1; }
+
+bool arc_split_taken(const wchar_t *out_prefix, uint64_t total, uint64_t part_size) {
+    if (part_size < 1024) return false;
+    uint64_t n = part_count(total, part_size) + 1;   /* a part after the last one would join the others in Combine */
+    for (uint32_t k = 1; k <= n && k < 10000; k++) {
+        wchar_t path[32768];
+        PlatStat st;
+        swprintf(path, 32768, L"%ls.%03u", out_prefix, k);
+        if (plat_stat(path, &st)) return true;
+    }
+    return false;
+}
+
+ArcSplitResult arc_file_split(const wchar_t *src, const wchar_t *out_prefix, uint64_t part_size, bool replace,
                               void (*progress)(void *user, uint64_t done, uint64_t total),
                               bool (*cancelled)(void *user), void *user) {
     ArcSplitResult r = { 0 };
@@ -666,26 +801,30 @@ ArcSplitResult arc_file_split(const wchar_t *src, const wchar_t *out_prefix, uin
     if (!in) { r.error = plat_last_error(); return r; }
     uint64_t total = 0;
     if (!plat_file_size(in, &total)) { r.error = plat_last_error(); plat_file_close(in); return r; }
+    if (part_count(total, part_size) > 9999) r.error = PLAT_ERR_INVALID_PARAMETER;   /* Combine reads up to .9999 */
+    else if (!replace && arc_split_taken(out_prefix, total, part_size)) r.error = PLAT_ERR_ALREADY_EXISTS;
+    if (r.error) { plat_file_close(in); return r; }
 
     uint8_t buf[65536];
     uint64_t done = 0, last_prog = 0;
     uint32_t crc = 0;
     while (done < total || (total == 0 && r.parts == 0)) {
         if (cancelled && cancelled(user)) { r.cancelled = true; break; }
-        r.parts++;
         wchar_t path[32768];
-        swprintf(path, 32768, L"%ls.%03u", out_prefix, r.parts);
+        swprintf(path, 32768, L"%ls.%03u", out_prefix, r.parts + 1);
+        if (!plat_path_cmp(path, src)) { r.error = PLAT_ERR_ALREADY_EXISTS; break; }   /* the source is never a part */
         PlatFile *out = plat_file_open(path, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS);
         if (!out) { r.error = plat_last_error(); break; }
+        r.parts++;   /* only a part that this split made is deleted after an error */
         uint64_t part_written = 0;
         while (part_written < part_size && done < total) {
             if (cancelled && cancelled(user)) { r.cancelled = true; break; }
             uint64_t rem = part_size - part_written;
             if (rem > total - done) rem = total - done;
             uint32_t want = rem > sizeof buf ? (uint32_t)sizeof buf : (uint32_t)rem, got = 0;
-            if (!plat_file_read(in, buf, want, &got) || !got) { r.error = plat_last_error(); break; }
+            if (!plat_file_read(in, buf, want, &got) || !got) { r.error = io_error(); break; }
             crc = arc_crc32_update(crc, buf, got);
-            if (!write_all(out, buf, got)) { r.error = plat_last_error(); break; }
+            if (!write_all(out, buf, got)) { r.error = io_error(); break; }
             part_written += got;
             done += got;
             uint64_t now = plat_ticks_ms();
@@ -706,6 +845,11 @@ ArcSplitResult arc_file_split(const wchar_t *src, const wchar_t *out_prefix, uin
         }
         r.parts = 0;
     } else {
+        for (uint32_t k = r.parts + 1; replace && k < 10000; k++) {   /* the last parts of an older, longer split */
+            wchar_t path[32768];
+            swprintf(path, 32768, L"%ls.%03u", out_prefix, k);
+            if (!plat_path_cmp(path, src) || !plat_delete_file(path)) break;
+        }
         r.ok = true;
         r.bytes = done;
         r.crc32 = crc;
@@ -768,7 +912,7 @@ ArcSplitResult arc_file_combine(const wchar_t *first_part, const wchar_t *out_pa
             if (!plat_file_read(in, buf, sizeof buf, &got)) { r.error = plat_last_error(); break; }
             if (!got) break;
             crc = arc_crc32_update(crc, buf, got);
-            if (!write_all(out, buf, got)) { r.error = plat_last_error(); break; }
+            if (!write_all(out, buf, got)) { r.error = io_error(); break; }
             done += got;
             uint64_t now = plat_ticks_ms();
             if (progress && now - last_prog >= 100) { last_prog = now; progress(user, done, total); }

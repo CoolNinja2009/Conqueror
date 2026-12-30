@@ -258,6 +258,11 @@ TEST(views) {
     CHECK(arcview_is_archive_name(L"x.TAR.GZ") && arcview_is_archive_name(L"a.zip.001") && arcview_is_archive_name(L"b.7z") &&
           arcview_is_archive_name(L"a.gz") && arcview_is_archive_name(L"d.iso") && arcview_is_archive_name(L"e.cab"));
     CHECK(!arcview_is_archive_name(L"notes.txt") && !arcview_is_archive_name(L"zip"));
+    wchar_t deep[700];
+    wmemset(deep, L'd', 600);
+    for (int i = 100; i < 600; i += 100) deep[i] = PLAT_SEP;
+    wcscpy(deep + 600, PLAT_SEPW L"x.zip");
+    CHECK(arcview_is_archive_name(deep));   /* a long path */
     wchar_t arc[MAX_PATH * 2], path[MAX_PATH * 3], a[MAX_PATH * 3], in[MAX_PATH];
     fx_path(arc, L"t.zip");
     _snwprintf(path, countof(path), L"%ls\\tree\\a\\", arc);

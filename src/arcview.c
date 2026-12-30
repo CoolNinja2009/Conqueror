@@ -36,6 +36,8 @@ static void wipe(wchar_t **pw) {
 
 static AvFormat format_of(const wchar_t *name, size_t n) {
     wchar_t buf[512];
+    for (size_t i = n; i > 0; i--)   /* only the last part: a path can be longer than the buffer */
+        if (plat_is_sep(name[i - 1])) { name += i; n -= i; break; }
     if (n == 0 || n >= 512) return 0;
     memcpy(buf, name, n * sizeof(wchar_t));
     buf[n] = 0;
@@ -255,11 +257,11 @@ static void list_ended(ArcView *v) {
     switch (r.status) {
     case ARC_OK: case ARC_PARTIAL:
         take_list(v);
+        v->names_hidden = v->trying != NULL;   /* the file can be another archive now, with names that are not encrypted */
         if (v->trying) {   /* the password that opened it is kept for extraction */
             wipe(&v->password);
             v->password = v->trying;
             v->trying = NULL;
-            v->names_hidden = true;
         }
         v->state = AV_READY;
         v->error = 0;
@@ -328,6 +330,7 @@ void arcview_update(void) {
                 free_ents(v);
                 v->state = AV_FAILED;
                 v->error = PLAT_ERR_FILE_NOT_FOUND;
+                v->size = v->mtime = 0;   /* the same file can come back: then it is listed again */
                 v->gen++;
             } else if (there && (size != v->size || mtime != v->mtime) && v->state != AV_LOCKED) {
                 start_list(v);

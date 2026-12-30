@@ -169,6 +169,7 @@ static struct {
     wchar_t archive[ADDR_MAX];
     char dest[ADDR_MAX * 3];
     char error[200];
+    char replace_for[ADDR_MAX * 3];     /* as CV.replace_for */
 } RP;
 
 /* Convert Archive sheet */
@@ -200,6 +201,7 @@ static struct {
     char size_text[32];
     int preset;                         /* index into split_sizes */
     char error[200];
+    char replace_for[ADDR_MAX * 3 + 48]; /* the choices with parts that are there, after the question */
 } SP;
 
 /* Combine Files sheet */
@@ -727,7 +729,8 @@ void ui_arc_open_entry(Tab *t, const FsEntry *e) {
     if (!v || v->state != AV_READY || fs_is_dir(e)) return;
     uint64_t id = e->id;
     uint32_t *idx = NULL;
-    if (arcview_indices(v, inner, &id, 1, NULL, 0, &idx) != 1) { free(idx); return; }
+    int n = arcview_indices(v, inner, &id, 1, NULL, 0, &idx);   /* a tar can have a name twice: the last one wins */
+    if (n < 1) return;
     wchar_t tmp[PLAT_PATH_MAX], dest[ADDR_MAX], leaf[NAME_MAX_U8];
     plat_temp_dir(tmp, PLAT_PATH_MAX);
     _snwprintf(dest, ADDR_MAX, L"%lsConqueror-open" PLAT_SEPW L"p%u" PLAT_SEPW L"%08x", tmp,
@@ -748,7 +751,7 @@ void ui_arc_open_entry(Tab *t, const FsEntry *e) {
     r.dest = dest;
     r.base = inner;
     r.indices = idx;
-    r.index_count = 1;
+    r.index_count = n;
     r.rule = ARC_RULE_REPLACE;
     r.expect_size = v->size;
     r.expect_mtime = v->mtime;
@@ -791,7 +794,8 @@ const wchar_t *ui_arc_preview_path(Tab *t, const FsEntry *e) {
     if ((v->any_encrypted && !v->password) || free_slot() < 0) return NULL;
     uint64_t id = e->id;
     uint32_t *idx = NULL;
-    if (arcview_indices(v, inner, &id, 1, NULL, 0, &idx) != 1) { free(idx); return NULL; }
+    int n = arcview_indices(v, inner, &id, 1, NULL, 0, &idx);
+    if (n < 1) return NULL;
     wchar_t tmp[PLAT_PATH_MAX], leaf[NAME_MAX_U8];
     plat_temp_dir(tmp, PLAT_PATH_MAX);
     _snwprintf(PV.dir, ADDR_MAX, L"%lsConqueror-open" PLAT_SEPW L"p%u" PLAT_SEPW L"preview-%08x", tmp,
@@ -809,7 +813,7 @@ const wchar_t *ui_arc_preview_path(Tab *t, const FsEntry *e) {
     r.dest = PV.dir;
     r.base = inner;
     r.indices = idx;
-    r.index_count = 1;
+    r.index_count = n;
     r.rule = ARC_RULE_REPLACE;
     r.expect_size = v->size;
     r.expect_mtime = v->mtime;
@@ -933,8 +937,9 @@ static void job_ended(AJob *j) {
         return;
     }
     if (j->kind == J_TEST && j->res.status == ARC_OK) {
-        app_toast("Archive is intact. Tested %d %s in \"%s\".", j->count,
-                  plural(j->count, "entry", "entries"), j->name);
+        int tested = j->count ? j->count : (int)j->res.done;   /* a test from the file list doesn't know the count */
+        app_toast("Archive is intact. Tested %d %s in \"%s\".", tested,
+                  plural(tested, "entry", "entries"), j->name);
         job_drop(j);
         return;
     }
@@ -945,17 +950,11 @@ static void job_ended(AJob *j) {
             Tab *t = active_tab();
             if (j->select[0] && t && t->kind == LOC_DIR && t->path && !plat_path_cmp(t->path, j->select_in))
                 tab_select_soon(t, j->select);
+            if (j->res.status == ARC_PARTIAL) return;   /* the panel tells what was left out */
             app_toast("Updated \"%s\" in %s.", j->name, j->dest_u8);
             job_drop(j);
             return;
         }
-    }
-    if ((j->res.status == ARC_CANCELLED || j->res.status == ARC_NO_PASSWORD) && j->res.done == 0) {
-        if (j->kind == J_UPDATE) app_toast("Update canceled. The original archive was not changed.");
-        else if (j->kind == J_CREATE) app_toast("Compression canceled. The incomplete archive was removed.");
-        else if (j->kind == J_EXTRACT) app_toast("Extraction canceled. No entries were extracted.");
-        job_drop(j);
-        return;
     }
     if (j->kind == J_BENCHMARK) {
         if (BM.job == (int)(j - jobs)) {
@@ -965,12 +964,19 @@ static void job_ended(AJob *j) {
                 BM.done = true;
                 BM.comp_bps = j->res.comp_bps;
                 BM.decomp_bps = j->res.decomp_bps;
-            } else {
+            } else if (j->res.status != ARC_CANCELLED) {
                 snprintf(BM.error, sizeof BM.error, "Benchmark failed (status %d).", (int)j->res.status);
             }
         }
         job_drop(j);
         app_wake();
+        return;
+    }
+    if ((j->res.status == ARC_CANCELLED || j->res.status == ARC_NO_PASSWORD) && j->res.done == 0) {
+        if (j->kind == J_UPDATE) app_toast("Update canceled. The original archive was not changed.");
+        else if (j->kind == J_CREATE) app_toast("Compression canceled. The incomplete archive was removed.");
+        else if (j->kind == J_EXTRACT) app_toast("Extraction canceled. No entries were extracted.");
+        job_drop(j);
         return;
     }
     if (j->kind == J_COMMENT) {
@@ -1089,7 +1095,7 @@ void ui_arc_update(void) {
 static void default_dest(const wchar_t *archive, char *out, int cap) {
     wchar_t dir[ADDR_MAX], stem[NAME_MAX_U8], d[ADDR_MAX];
     if (!path_parent(archive, dir, ADDR_MAX)) { out[0] = 0; return; }
-    stem_of(path_leaf(archive), stem, countof(stem));
+    arc_stem_of(path_leaf(archive), stem, countof(stem));
     if (!stem[0]) wcscpy(stem, L"Extracted");
     path_join(d, ADDR_MAX, dir, stem);
     u8_from_w(out, cap, d, -1);
@@ -2272,8 +2278,9 @@ static void compress_submit(void) {
     wcsncpy(K.dir, dest, ADDR_MAX - 1);
     wcsncpy(K.out, out, countof(K.out) - 1);
     if (!(K.separate && K.count > 1)) {
-        wchar_t full[ADDR_MAX];
-        if (path_join(full, ADDR_MAX, K.dir, K.out) && plat_attrs(full) != PLAT_ATTR_INVALID) {
+        wchar_t full[ADDR_MAX], file[NAME_MAX_U8 + 8];
+        _snwprintf(file, countof(file), can_split && K.vol ? L"%ls.001" : L"%ls", K.out);   /* the first volume */
+        if (path_join(full, ADDR_MAX, K.dir, file) && plat_attrs(full) != PLAT_ATTR_INVALID) {
             K.replace_ask = true;
             return;
         }
@@ -2723,6 +2730,11 @@ static void outcome(const AJob *j, const char **title, char *text, int cap, bool
             *title = "This archive has problems";
             snprintf(text, (size_t)cap, "%u %s failed the integrity test. Review the transfer panel before extracting.",
                      r->failed + r->refused, plural((int)(r->failed + r->refused), "entry", "entries"));
+        } else if (create) {
+            uint32_t left = r->failed + r->refused;
+            *title = update ? "Archive updated with problems" : "Archive created with problems";
+            snprintf(text, (size_t)cap, "%u %s couldn't be added to \"%s\" in %s. Review the transfer panel.", left,
+                     plural((int)left, "item", "items"), j->name, j->dest_u8);
         } else if (r->done == 0 && r->failed == 0 && r->refused) {
             *title = "No entries were extracted";
             snprintf(text, (size_t)cap, "Every entry in \"%s\" was skipped because it could write outside %s or uses a "
@@ -2797,6 +2809,11 @@ static void outcome(const AJob *j, const char **title, char *text, int cap, bool
         snprintf(text, (size_t)cap, "%s already has \"%s\". Choose another name, then try again.", j->dest_u8, j->name);
         return;
     case ARC_REFUSED:
+        if (!create && r->refusal == ARC_REFUSE_CHANGED) {
+            *title = "The archive changed";
+            snprintf(text, (size_t)cap, "\"%s\" changed after it was opened, so nothing was extracted. Try again.", j->name);
+            return;
+        }
         *title = "Choose another destination";
         snprintf(text, (size_t)cap, "%s isn't available or you can't write there. Choose another folder, then try again.",
                  j->dest_u8);
@@ -3337,6 +3354,29 @@ static void comment_sheet(void) {
     }
 }
 
+/* Whether the output path is taken. The first call writes the question into error and keeps the text of the field in
+ * replace_for, so that the next click replaces the file. A folder is never replaced. */
+static bool output_taken(const wchar_t *path, const char *field, char *replace_for, int rcap, char *error, int ecap) {
+    wchar_t api[32768];
+    path_for_api(api, countof(api), path);
+    uint32_t a = plat_attrs(api);
+    if (a == PLAT_ATTR_INVALID) return false;
+    if (a & PLAT_ATTR_DIRECTORY) {
+        replace_for[0] = 0;
+        snprintf(error, (size_t)ecap, "A folder with this name is there. Choose another name.");
+        return true;
+    }
+    if (replace_for[0] && !strcmp(replace_for, field)) return false;   /* the answer is Replace */
+    snprintf(replace_for, (size_t)rcap, "%s", field);
+    snprintf(error, (size_t)ecap, "A file with this name is there. Click Replace to replace it.");
+    return true;
+}
+
+/* After an edit of the field, the question about the old name goes. */
+static void output_edited(const char *field, char *replace_for, char *error) {
+    if (replace_for[0] && strcmp(replace_for, field)) replace_for[0] = error[0] = 0;
+}
+
 /* ---- Repair ZIP sheet -------------------------------------------------------------------------------------- */
 
 void ui_arc_repair_open(const wchar_t *archive) {
@@ -3366,17 +3406,21 @@ static void repair_sheet(void) {
         BareBox fb = field_box(RP.error[0] != 0);
         BareState f = bare_input(RP.dest, sizeof RP.dest, .id = BARE_ID("arc_rp_dest"), .style = &fb,
                                  .width = BARE_GROW, .caret = L.accent, .label = "Output file");
+        output_edited(RP.dest, RP.replace_for, RP.error);
         if (RP.error[0]) note(RP.error, L.danger);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             if (ui_button(BARE_ID("arc_rp_cancel"), 0, "Cancel", true, false).clicked) RP.open = false;
-            if (ui_button(BARE_ID("arc_rp_ok"), IC_CHECK, "Repair", RP.dest[0] != 0 && free_slot() >= 0, true).clicked ||
+            bool replace = RP.replace_for[0] && !strcmp(RP.replace_for, RP.dest);
+            if (ui_button(BARE_ID("arc_rp_ok"), IC_CHECK, replace ? "Replace" : "Repair", RP.dest[0] != 0 && free_slot() >= 0, true).clicked ||
                 (f.submitted && RP.dest[0])) {
-                wchar_t dest_w[ADDR_MAX];
-                w_from_u8(dest_w, ADDR_MAX, RP.dest, -1);
-                if (!plat_path_cmp(dest_w, RP.archive)) {
+                wchar_t raw[ADDR_MAX], dest_w[ADDR_MAX];
+                w_from_u8(raw, ADDR_MAX, RP.dest, -1);
+                if (!plat_is_abs(raw) || !path_normalize(dest_w, ADDR_MAX, raw)) {
+                    snprintf(RP.error, sizeof RP.error, "Enter the full path of the output file.");
+                } else if (!plat_path_cmp(dest_w, RP.archive)) {
                     snprintf(RP.error, sizeof RP.error,
                              "Choose a different name. The new file can't replace the original archive.");
-                } else {
+                } else if (!output_taken(dest_w, RP.dest, RP.replace_for, sizeof RP.replace_for, RP.error, sizeof RP.error)) {
                     AJob *j = new_job(J_REPAIR, RP.archive);
                     if (j) {
                         wcsncpy(j->dest, dest_w, ADDR_MAX - 1);
@@ -3410,29 +3454,6 @@ static void convert_default_dest(void) {
         if (i == 1 ? plat_path_cmp(out_path, CV.archive) != 0 : plat_attrs(out_path) == PLAT_ATTR_INVALID) break;
     }
     u8_from_w(CV.dest, sizeof CV.dest, out_path, -1);
-}
-
-/* Whether the output path is taken. The first call writes the question into error and keeps the text of the field in
- * replace_for, so that the next click replaces the file. A folder is never replaced. */
-static bool output_taken(const wchar_t *path, const char *field, char *replace_for, int rcap, char *error, int ecap) {
-    wchar_t api[32768];
-    path_for_api(api, countof(api), path);
-    uint32_t a = plat_attrs(api);
-    if (a == PLAT_ATTR_INVALID) return false;
-    if (a & PLAT_ATTR_DIRECTORY) {
-        replace_for[0] = 0;
-        snprintf(error, (size_t)ecap, "A folder with this name is there. Choose another name.");
-        return true;
-    }
-    if (replace_for[0] && !strcmp(replace_for, field)) return false;   /* the answer is Replace */
-    snprintf(replace_for, (size_t)rcap, "%s", field);
-    snprintf(error, (size_t)ecap, "A file with this name is there. Click Replace to replace it.");
-    return true;
-}
-
-/* After an edit of the field, the question about the old name goes. */
-static void output_edited(const char *field, char *replace_for, char *error) {
-    if (replace_for[0] && strcmp(replace_for, field)) replace_for[0] = error[0] = 0;
 }
 
 void ui_arc_convert_open(const wchar_t *archive) {
@@ -3609,16 +3630,32 @@ static void split_sheet(void) {
         BareBox fb = field_box(false);
         bare_input(SP.out_dir, sizeof SP.out_dir, .id = BARE_ID("arc_sp_dir"), .style = &fb,
                    .width = BARE_GROW, .caret = L.accent, .label = "Destination folder");
+        char now[sizeof SP.out_dir + sizeof SP.size_text + 16];
+        snprintf(now, sizeof now, "%d|%s|%s", SP.preset, SP.size_text, SP.out_dir);
+        output_edited(now, SP.replace_for, SP.error);
         if (SP.error[0]) note(SP.error, L.danger);
         bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_END) {
             if (ui_button(BARE_ID("arc_sp_cancel"), 0, "Cancel", true, false).clicked) SP.open = false;
-            if (ui_button(BARE_ID("arc_sp_ok"), IC_ZIP, "Split", free_slot() >= 0, true).clicked) {
+            bool replace = SP.replace_for[0] != 0;
+            if (ui_button(BARE_ID("arc_sp_ok"), IC_ZIP, replace ? "Replace" : "Split", free_slot() >= 0, true).clicked) {
                 uint64_t sz = SP.preset == 7 ? parse_size(SP.size_text) : split_presets[SP.preset];
                 if (sz < 65536) snprintf(SP.error, sizeof SP.error, "Enter a part size of 64 KB or more (for example 20 MB).");
                 else {
-                    wchar_t dir[ADDR_MAX], prefix[ADDR_MAX];
-                    w_from_u8(dir, ADDR_MAX, SP.out_dir, -1);
-                    if (path_join(prefix, ADDR_MAX, dir, path_leaf(SP.src))) {
+                    wchar_t raw[ADDR_MAX], dir[ADDR_MAX], prefix[ADDR_MAX], api[32768];
+                    PlatStat st;
+                    w_from_u8(raw, ADDR_MAX, SP.out_dir, -1);
+                    path_for_api(api, countof(api), SP.src);
+                    uint64_t total = plat_stat(api, &st) ? st.size : 0;
+                    if (!plat_is_abs(raw) || !path_normalize(dir, ADDR_MAX, raw)) {
+                        snprintf(SP.error, sizeof SP.error, "Enter the full path of the destination folder.");
+                    } else if (!path_join(prefix, ADDR_MAX, dir, path_leaf(SP.src))) {
+                        snprintf(SP.error, sizeof SP.error, "That path is too long.");
+                    } else if (total / sz >= 9999) {
+                        snprintf(SP.error, sizeof SP.error, "This size gives too many parts. Enter a larger size.");
+                    } else if (path_for_api(api, countof(api), prefix), !replace && arc_split_taken(api, total, sz)) {
+                        snprintf(SP.replace_for, sizeof SP.replace_for, "%s", now);
+                        snprintf(SP.error, sizeof SP.error, "Parts with this name are there. Click Replace to replace them.");
+                    } else {
                         AJob *j = new_job(J_SPLIT, SP.src);
                         if (j) {
                             wcsncpy(j->dest, dir, ADDR_MAX - 1);
@@ -3629,6 +3666,7 @@ static void split_sheet(void) {
                             r.archive = SP.src;
                             r.dest = prefix;
                             r.volume_size = sz;
+                            r.rule = replace ? ARC_RULE_REPLACE : ARC_RULE_ASK;
                             start_job(j, &r);
                             SP.open = false;
                         }
@@ -3670,9 +3708,11 @@ static void combine_sheet(void) {
             bool replace = CB.replace_for[0] && !strcmp(CB.replace_for, CB.out_path);
             if (ui_button(BARE_ID("arc_cb_ok"), IC_CHECK, replace ? "Replace" : "Combine",
                           CB.out_path[0] != 0 && free_slot() >= 0, true).clicked) {
-                wchar_t out_w[ADDR_MAX];
-                w_from_u8(out_w, ADDR_MAX, CB.out_path, -1);
-                bool ask = output_taken(out_w, CB.out_path, CB.replace_for, sizeof CB.replace_for, CB.error, sizeof CB.error);
+                wchar_t raw[ADDR_MAX], out_w[ADDR_MAX];
+                w_from_u8(raw, ADDR_MAX, CB.out_path, -1);
+                bool ask = !plat_is_abs(raw) || !path_normalize(out_w, ADDR_MAX, raw);
+                if (ask) snprintf(CB.error, sizeof CB.error, "Enter the full path of the output file.");
+                else ask = output_taken(out_w, CB.out_path, CB.replace_for, sizeof CB.replace_for, CB.error, sizeof CB.error);
                 AJob *j = ask ? NULL : new_job(J_COMBINE, CB.first);
                 if (j) {
                     wcsncpy(j->dest, out_w, ADDR_MAX - 1);

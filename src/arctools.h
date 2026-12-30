@@ -105,7 +105,12 @@ typedef struct ArcSplitResult {
     uint32_t crc32;
 } ArcSplitResult;
 
-ArcSplitResult arc_file_split(const wchar_t *src, const wchar_t *out_prefix, uint64_t part_size,
+/* True when a split with this prefix would write over a file, or leave an old part after its last one. */
+bool arc_split_taken(const wchar_t *out_prefix, uint64_t total, uint64_t part_size);
+
+/* replace: false gives PLAT_ERR_ALREADY_EXISTS when arc_split_taken is true. true also deletes the last parts of an
+ * older split that had more parts. */
+ArcSplitResult arc_file_split(const wchar_t *src, const wchar_t *out_prefix, uint64_t part_size, bool replace,
                               void (*progress)(void *user, uint64_t done, uint64_t total),
                               bool (*cancelled)(void *user), void *user);
 

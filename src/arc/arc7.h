@@ -131,7 +131,7 @@ typedef struct Arc7UpdateItem {
     int64_t old_index;
     const wchar_t *path;      /* stays valid until the update ends */
     bool is_dir;
-    uint64_t size, mtime;
+    uint64_t size, mtime, ctime, atime;   /* FILETIME values; 0 = none */
     uint32_t attrib;          /* with 0x8000: the high half has the Unix mode and type */
     const wchar_t *link_target;   /* a symbolic link: its target, also the data of the item (UTF-8); else NULL */
 } Arc7UpdateItem;

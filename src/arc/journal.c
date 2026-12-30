@@ -80,7 +80,11 @@ static wchar_t *get_str(const uint8_t **p, const uint8_t *end) {
     return s;
 }
 
-/* Handles one journal file and deletes it. false: it is not a journal (or it could not be read). */
+/* A temporary file that is still there, because a program (or the job of another window) has it open. */
+static bool still_there(const wchar_t *p) { return plat_attrs(p) != PLAT_ATTR_INVALID; }
+
+/* Handles one journal file and deletes it. A journal with a file that is still in use stays for the next time.
+ * false: that, or it is not a journal (or it could not be read). */
 static bool recover_file(const wchar_t *path) {
     PlatFile *h = plat_file_open(path, PLAT_OPEN_READ | PLAT_SHARE_READ);
     if (!h) return false;
@@ -97,6 +101,7 @@ static bool recover_file(const wchar_t *path) {
         memcpy(&state, buf + 8, 4);
         memcpy(&n, buf + 12, 4);
         const uint8_t *p = buf + 16, *end = buf + got;
+        bool left = false;
         for (uint32_t i = 0; i < n; i++) {
             wchar_t *temp = get_str(&p, end), *final = temp ? get_str(&p, end) : NULL;
             if (!temp || !final) { free(temp); break; }
@@ -104,19 +109,26 @@ static bool recover_file(const wchar_t *path) {
             jlong(lf, JLONG, final);
             if (state == 2 && final[0]) {
                 /* publishing: the output was verified; finish the rename if it is not done */
-                if (plat_attrs(lt) != PLAT_ATTR_INVALID) {
-                    plat_set_attrs(lf, PLAT_ATTR_NORMAL);
+                PlatStat now, new;
+                if (plat_stat(lt, &new)) {
                     plat_set_attrs(lt, PLAT_ATTR_NORMAL);
-                    plat_move(lt, lf, PLAT_MOVE_REPLACE | PLAT_MOVE_WRITE_THROUGH);
+                    if (plat_stat(lf, &now) && now.written > new.written) {   /* changed since then: the later one stays */
+                        plat_delete_file(lt);
+                    } else {
+                        plat_set_attrs(lf, PLAT_ATTR_NORMAL);
+                        plat_move(lt, lf, PLAT_MOVE_REPLACE | PLAT_MOVE_WRITE_THROUGH);
+                    }
+                    left |= still_there(lt);
                 }
             } else {
                 plat_set_attrs(lt, PLAT_ATTR_NORMAL);
-                plat_delete_file(lt);
+                if (!plat_delete_file(lt)) left |= still_there(lt);
             }
             free(temp);
             free(final);
         }
-        plat_delete_file(path);
+        if (left) ok = false;
+        else plat_delete_file(path);
     }
     free(lt);
     free(lf);
