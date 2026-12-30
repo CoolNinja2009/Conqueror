@@ -702,7 +702,7 @@ static void clear_lyrics(void) {
 }
 
 void player_kept_clear(void) {
-    static const wchar_t *const names[] = { L"player-plays.txt", L"player-queue.m3u8", L"player-queue-last.m3u8" };
+    static const wchar_t *const names[] = { L"player-plays.txt", L"player-log.txt", L"player-queue.m3u8", L"player-queue-last.m3u8" };
     wchar_t path[WATCH_PATH], leaf[32];
     PlatFile *f = kept_file(L"player-cleared", path) ? plat_file_open(path, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS) : NULL;   /* a player that runs now sees the time */
     if (f) { plat_file_write_all(f, "1", 1); plat_file_close(f); }

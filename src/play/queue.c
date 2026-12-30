@@ -43,6 +43,8 @@ static struct {
     PlistKind kind;
     double heard, pos, dur;     /* seconds that it played, and where it is */
     uint64_t tick;
+    char how, how_next, end;    /* of the log (PlayEvent): of this song, of the next one when the user chose it, 0: by itself */
+    uint64_t began, before;     /* the start of this song, and the song before it */
     bool step;                  /* the user went to a different one: a short play is a skip */
     PlistMode applied;          /* the options of mpv are for this mode */
     double restore_pos;
@@ -231,7 +233,20 @@ static void check_order(void) {
 
 /* ---- the item that plays ---- */
 
+static void log_play(void) {
+    PlatDate d = { 0 };
+    PlayEvent e = { .start = S.began, .song = plays_hash(S.path), .before = S.before, .heard = (int)fmin(S.heard, S.dur), .length = (int)ceil(S.dur),
+                    .how = S.how, .end = S.end };
+    /* no call of this file ended it: the end, a crossfade before the end, or a key of mpv */
+    if (!e.end) e.end = S.pos >= S.dur - 20 || S.heard >= S.dur * 0.8 ? 'e' : 'n';
+    if (plat_time_to_local(S.began, &d)) e.hour = d.hour;
+    plays_log(&e);
+    S.before = e.song;
+}
+
 static void leave(void) {
+    if (S.path && S.kind == PLIST_SONG && S.dur > 0 && S.heard > 0 && Q.mode == PLIST_MUSIC) log_play();
+    S.end = 0;
     if (S.path && S.kind == PLIST_SONG && S.dur > 0) {
         bool full = S.heard >= 30 || S.heard >= S.dur / 2;
         if (full || S.step) plays_note(S.path, !full);
@@ -251,6 +266,9 @@ static void check_playing(void) {
     S.playing = id;
     S.path = _strdup(it->path);
     S.kind = it->kind;
+    S.began = plat_time_now();
+    S.how = S.how_next ? S.how_next : it->next ? 'h' : S.shuffled ? 's' : 'o';
+    S.how_next = 0;
     Q.l.v[Q.l.at].next = false;
     changed();
 }
@@ -481,6 +499,8 @@ static bool add_path(PList *l, const char *path, PlistFile *x) {
 /* Takes l: it becomes the queue, and the item at index plays. KEEP: mpv stays paused or not, as it is. */
 typedef enum Start { WAIT, GO, KEEP } Start;
 static void take(PList *l, int index, double pos, Start start) {
+    S.end = 'p';
+    S.how_next = 0;
     leave();
     keep_last();
     tagread_clear();
@@ -516,7 +536,7 @@ static void open_files(const char *const *paths, int n, int index, Start start) 
     for (int i = 0; i < n; i++)
         if (add_path(&l, paths[i], &x)) lists++;
     if (!l.n) { kit_say("Nothing to play there."); return; }
-    bool one = lists == 1 && n == 1;
+    bool one = lists == 1 && n == 1, hand = !lists && (index >= 0 || l.n == 1);
     if (one) index = x.index;
     if (Q.choice != PLIST_AUTO) Q.choice = PLIST_AUTO;   /* a new queue: look at its files again */
     if (one && x.mode != PLIST_AUTO) Q.choice = x.mode;
@@ -524,6 +544,7 @@ static void open_files(const char *const *paths, int n, int index, Start start) 
     bool music = plist_mode(&l, Q.choice) == PLIST_MUSIC;
     if (index < 0) index = one && music && Q.shuffle != SHUFFLE_OFF && l.n > 1 ? (int)(plat_perf_counter() % (uint64_t)l.n) : 0;
     take(&l, index, 0, start);
+    if (hand) S.how_next = 'h';
 }
 
 void queue_open(const char *const *paths, int n, int index) { open_files(paths, n, index, GO); }
@@ -561,6 +582,8 @@ void queue_play(int i) {
     if (i < 0 || i >= Q.l.n) return;
     if (i == Q.l.at) { mpv_cmd("seek", "0", "absolute"); mpv_set_flag("pause", false); return; }
     S.step = true;
+    S.end = 'p';
+    S.how_next = 'h';
     const PlistItem *it = &Q.l.v[i];
     if (it->kind == PLIST_VIDEO && it->length > 60) {   /* a video that did not end goes on where it was */
         Plays p = plays_of(it->path);
@@ -585,7 +608,7 @@ void queue_play_next(int i) {
 
 void queue_remove(int i) {
     if (i < 0 || i >= Q.l.n) return;
-    if (i == Q.l.at) S.step = true;
+    if (i == Q.l.at) { S.step = true; S.end = 'x'; }
     plist_remove(&Q.l, i);
     send_index("playlist-remove", i, -1);
     changed();
@@ -624,6 +647,8 @@ void queue_step(int dir) {
     if (i < 0 && dir < 0 && Q.repeat == PLIST_REPEAT_ALL && Q.l.n > 1) i = Q.l.n - 1;
     if (i < 0) { if (dir < 0) mpv_cmd("seek", "0", "absolute"); return; }
     S.step = dir > 0;
+    S.end = dir > 0 ? 'n' : 'q';   /* a step back tells nothing about this song */
+    if (dir < 0) S.how_next = 'h';
     send_index("playlist-play-index", i, -1);
     mpv_set_flag("pause", false);
 }
@@ -841,6 +866,7 @@ void queue_frame(void) {
 
 void queue_close(void) {
     save();
+    S.end = 'q';
     leave();
     store_close();
     tagread_stop();

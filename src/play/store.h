@@ -31,7 +31,22 @@ void  plays_note(const char *path, bool skipped);
 /* A video stopped here: from 0.9 it is watched. */
 void  plays_part(const char *path, double part);
 void  plays_watched(const char *path, bool on);   /* the user marks a video */
-/* Forgets all plays. */
+
+/* One start of a song in music mode, for the shuffle. player-log.txt has a line for each: "<start, file time, hex> <hash of the path>
+ * <how> <seconds heard> <seconds> <end> <local hour> <hash of the song before, or 0>". */
+typedef struct PlayEvent {
+    uint64_t start, song, before;
+    int  heard, length;      /* seconds */
+    int  hour;               /* local, 0 to 23 */
+    char how;                /* h by hand, s the shuffle chose it, o the next in order */
+    char end;                /* e the song ended, n Next, p the user chose a different song, q the player closed or went back, x removed */
+} PlayEvent;
+uint64_t plays_hash(const char *path);
+void  plays_log(const PlayEvent *e);
+const PlayEvent *plays_log_read(int *n);   /* all lines and the ones of this window, by time. Valid until the next call of this file */
+unsigned plays_log_changes(void);          /* a new number after each change */
+
+/* Forgets all plays, and the log. */
 void  plays_clear(void);
 /* The user cleared the playback history in Conqueror after this file time, while this player ran. */
 bool  store_cleared_after(uint64_t t);

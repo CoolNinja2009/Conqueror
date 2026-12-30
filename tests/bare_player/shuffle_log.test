@@ -1,0 +1,11 @@
+# open: Music
+# file: player-log.txt matches \A\w+ \w{16} o \d+ \d+ n \d+ 0\n\w+ \w{16} o \d+ \d+ p \d+ \w{16}\n\w+ \w{16} h \d+ \d+ q \d+ \w{16}\n\Z
+# The first song in order, the next one with the button, one by hand, and the end of the player.
+click button "Queue"
+expect list-item "Glass Garden, Mira Vale"
+click #play
+wait 3
+click button "Next"
+wait 2
+click list-item "Glass Garden, Mira Vale"
+wait 2

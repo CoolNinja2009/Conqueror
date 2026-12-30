@@ -343,9 +343,11 @@ week. Some places go to songs that the user did not hear for a long time. All ru
 | Field | Values |
 |---|---|
 | how | `h` by hand (`queue_play`, `queue_open` with an index, "Play next", Previous), `s` the shuffle chose it, `o` the next in order |
-| end | `e` the song ended, `n` Next, `p` the user chose another song, `q` the player closed or stopped, `x` removed or an error |
+| end | `e` the song ended, `n` Next, `p` the user chose another song, `q` the player closed, or Previous (it tells nothing about this song), `x` removed |
 | heard | the seconds of `S.heard` (speed counted), not more than the length |
 
+- A song that did not play at all (the kept queue of the last time) gives no line. An end by itself is `e` in the last 20 seconds or with
+  80% heard (a crossfade ends a song early), else `n` (a key of mpv).
 - An **early skip** is an end `n` or `p` with less than 20 seconds or less than 15% heard. A **late skip** has 50% or more.
 - The file holds 50,000 lines at most. `store_close` then removes the oldest 10,000.
 - Two windows: `store_close` reads the file again and adds only its own new lines, as `plays_merge` does.

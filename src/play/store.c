@@ -15,6 +15,8 @@
 #define MAX_PREFS 128
 #define MAX_SHIFTS 60           /* choices for one song ("words-..."): the oldest go first */
 #define MAX_PLAYS 20000        /* the oldest go first */
+#define MAX_LOG 50000          /* lines of the log: then only the newest KEEP_LOG stay */
+#define KEEP_LOG 40000
 #define HOUR 36000000000ull    /* in file time */
 
 static bool secret;
@@ -160,6 +162,8 @@ static uint64_t path_hash(const char *path) {
     return h;
 }
 
+uint64_t plays_hash(const char *path) { return path_hash(path); }
+
 static int by_song(const void *a, const void *b) {
     uint64_t x = ((const Row *)a)->song, y = ((const Row *)b)->song;
     return x < y ? -1 : x > y;
@@ -238,6 +242,100 @@ Plays plays_of(const char *path) {
     return (Plays){ r->plays, r->skips, now > r->last ? (double)(now - r->last) / (double)HOUR : 0, r->part / 1000.0 };
 }
 
+/* ---- the log ---- */
+
+typedef struct Events { PlayEvent *v; int n, cap; } Events;
+static Events all, own;        /* all: the file and own. own: what this window did not write yet */
+static bool log_known;
+static unsigned log_changes;
+
+static bool event_add(Events *l, const PlayEvent *e) {
+    if (l->n == l->cap) {
+        int cap = l->cap ? l->cap * 2 : 256;
+        PlayEvent *v = realloc(l->v, sizeof *v * (size_t)cap);
+        if (!v) return false;
+        l->v = v;
+        l->cap = cap;
+    }
+    l->v[l->n++] = *e;
+    return true;
+}
+
+static int by_start(const void *a, const void *b) {
+    uint64_t x = ((const PlayEvent *)a)->start, y = ((const PlayEvent *)b)->start;
+    return x < y ? -1 : x > y;
+}
+
+/* False: the file is there, but it cannot be read now. */
+static bool log_load(void) {
+    all.n = 0;
+    log_changes++;
+    wchar_t file[PLAT_PATH_MAX] = L"";
+    char *text = opts_state_file(L"player-log.txt", file) ? store_read(file, 16 << 20, NULL) : NULL;
+    bool ok = text || !file[0] || !there(file);
+    for (char *s = text ? strtok(text, "\r\n") : NULL; s; s = strtok(NULL, "\r\n")) {
+        PlayEvent e = { 0 };
+        unsigned long long start, song, before;
+        if (sscanf(s, "%llx %llx %c %d %d %c %d %llx", &start, &song, &e.how, &e.heard, &e.length, &e.end, &e.hour, &before) != 8 ||
+            !strchr("hso", e.how) || !strchr("enpqx", e.end) || e.heard < 0 || e.length <= 0 || e.hour < 0 || e.hour > 23) continue;
+        e.start = start;
+        e.song = song;
+        e.before = before;
+        event_add(&all, &e);
+    }
+    free(text);
+    for (int i = 0; i < own.n; i++) event_add(&all, &own.v[i]);
+    if (all.n) qsort(all.v, (size_t)all.n, sizeof *all.v, by_start);   /* two windows can write */
+    return ok;
+}
+
+const PlayEvent *plays_log_read(int *n) {
+    if (!log_known) { log_known = true; log_load(); }
+    *n = all.n;
+    return all.v;
+}
+unsigned plays_log_changes(void) { return log_changes; }
+
+void plays_log(const PlayEvent *e) {
+    int n;
+    if (secret || !e->song || e->length <= 0) return;
+    if (!began) began = plat_time_now();
+    plays_log_read(&n);
+    if (event_add(&own, e)) event_add(&all, e);
+    log_changes++;
+}
+
+static void log_close(void) {
+    wchar_t file[PLAT_PATH_MAX];
+    if (!own.n || !opts_state_file(L"player-log.txt", file)) return;
+    uint64_t cleared = cleared_at();
+    int n = 0;
+    for (int i = 0; i < own.n; i++) if (own.v[i].start > cleared) own.v[n++] = own.v[i];
+    own.n = n;
+    if (!log_load()) return;
+    int from = all.n > MAX_LOG ? all.n - KEEP_LOG : 0;
+    size_t cap = (size_t)(all.n - from) * 100 + 1, len = 0;
+    char *out = malloc(cap);
+    if (!out) return;
+    for (int i = from; i < all.n; i++) {
+        const PlayEvent *e = &all.v[i];
+        len += (size_t)snprintf(out + len, cap - len, "%llx %016llx %c %d %d %c %d %llx\n", (unsigned long long)e->start, (unsigned long long)e->song,
+                                e->how, e->heard, e->length, e->end, e->hour, (unsigned long long)e->before);
+    }
+    if (store_write(file, out, len)) own.n = 0;
+    free(out);
+}
+
+static void log_clear(void) {
+    all.n = own.n = 0;
+    log_known = true;
+    log_changes++;
+    wchar_t file[PLAT_PATH_MAX];
+    if (!secret && opts_state_file(L"player-log.txt", file)) store_write(file, "", 0);
+}
+
+/* ---- the changes ---- */
+
 static Row *row_for(const char *path) {
     if (secret) return NULL;
     plays_read();
@@ -272,6 +370,7 @@ void plays_watched(const char *path, bool on) {
 }
 
 void plays_clear(void) {
+    log_clear();
     plays_read();
     nrows = 0;
     dirty = false;
@@ -302,6 +401,7 @@ static bool plays_merge(void) {
 }
 
 void store_close(void) {
+    log_close();
     wchar_t file[PLAT_PATH_MAX];
     if (!dirty || nrows < 0 || !opts_state_file(L"player-plays.txt", file) || !plays_merge()) return;
     dirty = false;

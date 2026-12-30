@@ -1,0 +1,7 @@
+# open: Music
+# state: player-log.txt=1 00000000000000aa s 100 200 e 23 0|
+# file: player-log.txt matches \A\Z
+click button "Queue"
+click button "Queue options"
+click menu-item "Clear play history"
+expect text "Play history cleared."

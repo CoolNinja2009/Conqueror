@@ -7,7 +7,7 @@ line of a script tells what the player opens: "# open: Music" (a path below the 
 options of mpv. "# youtube: yes" lets tests/ytdlp_stub.c answer in the place of yt-dlp (UPLOADS below). "# state: <name>=<text>" puts a file into the state folder ("|" is a line break, "{many}" is 3,000 songs). Pictures of "shot" go to
 <build folder>/bare-player.
 """
-import os, shutil, subprocess, sys, tempfile, glob
+import os, re, shutil, subprocess, sys, tempfile, glob
 import http.server, json, threading, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
@@ -220,11 +220,11 @@ def main():
             r = subprocess.run([bare, 'test', app, own, '--timeout', '50', '--size', head.get('size', ['1100x700'])[0], '--', *args, '--', *opened], cwd=shots, env=env,
                                capture_output=True, text=True, encoding='utf-8', errors='replace')
             log = r.stdout + r.stderr
-            for want in head.get('file', []) if r.returncode == 0 else []:      # "# file: player-queue.m3u8 has Low Tide"
-                name, words = want.split(' has ', 1)
+            for want in head.get('file', []) if r.returncode == 0 else []:      # "# file: player-queue.m3u8 has Low Tide", or "matches" and a pattern
+                name, how, words = re.split(' (has|matches) ', want, maxsplit=1)
                 p = os.path.join(state, name.replace('{media}', files))
                 got = open(p, encoding='utf-8').read() if os.path.isfile(p) else ''
-                if words not in got:
+                if not re.search(words, got) if how == 'matches' else words not in got:
                     return 1, log + f'\n{name} does not have "{words}":\n{got[:1500]}'
             return r.returncode, log
 
