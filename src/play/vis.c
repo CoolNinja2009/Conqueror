@@ -20,6 +20,7 @@
 #include "vis_draw.h"
 #include "vis_dsp.h"
 #include "store.h"
+#include "vis_face.h"
 #include "vis_feed.h"
 #include "../plat/plat.h"
 
@@ -46,7 +47,8 @@ static struct {
     VisClock clock;
     VisAnalyser an;
     VisAudio audio;
-    float samples[VIS_FFT_N];
+    float samples[VIS_FFT_N], wide[VIS_WIDE_N];
+    int real_wide;
     int real;                  /* real samples in the last window */
     double paused_at;          /* when the pause started (0: playing) */
     bool animations;
@@ -609,6 +611,7 @@ void vis_view(BareVec2 size) {
     if (shown) {
         vis_feed_set_time(V.feed, pos);
         V.real = vis_feed_window(V.feed, pos, V.samples, VIS_FFT_N);
+        V.real_wide = V.opt.style == VIS_STYLE_PHONK ? vis_feed_window(V.feed, pos, V.wide, VIS_WIDE_N) : 0;
         if (V.full_after < 0 && V.seek_at > 0 && V.real == VIS_FFT_N) V.full_after = t - V.seek_at;
         int nbands = vis_draw_bands(&V.opt, size);
         vis_analyse(&V.an, V.real > 0 ? V.samples : NULL, VIS_RATE, nbands, dt, &V.opt, !paused, &V.audio);
@@ -624,16 +627,26 @@ void vis_view(BareVec2 size) {
     t0 = plat_perf_counter();
     bare_stack(.position = BARE_ABSOLUTE, .x = 0, .y = 0, .width = size.x, .height = size.y, .passthrough = true,
                .clip = true, .a11y = { .role = BARE_ROLE_IMAGE, .label = "Visualizer" }) {
+        const PlistItem *song = V.opt.style == VIS_STYLE_PHONK ? queue_now() : NULL;
+        char title[300];
         VisFrame f = {
             .audio = &V.audio, .opt = &V.opt, .size = size, .scale = bare_pixel_scale(), .time = t, .dt = dt,
             .idle = idle, .cover = &V.colours, .cover_image = V.cover, .animations = V.animations,
-            .paused = paused,
+            .wide = V.real_wide > 0 && !paused ? V.wide : NULL, .paused = paused, .title = P.title, .artist = song ? song->artist : NULL, .position = P.dur > 0 ? pos : -1,
         };
+        if (song) {
+            queue_title(song, title, sizeof title);
+            f.title = title;
+        }
         if (!shown) {
             /* Nothing shows: draw nothing, so that no element changes and asks for more frames. */
         } else if (V.opt.style == VIS_STYLE_PARTICLES) {
             if (!f.cover_image && V.cover_failed && P.path[0]) f.cover_image = bare_picture(P.path, .poster = true);
             vis_particles_draw(&f);
+        } else if (V.opt.style == VIS_STYLE_PHONK) {
+            if (!f.cover_image && V.cover_failed && P.path[0]) f.cover_image = bare_picture(P.path, .poster = true);
+            f.face = vis_face_picture((VisPlace)vis_phonk_place(&f), size.x * f.scale, size.y * f.scale, &f.face_wait);
+            vis_phonk_draw(&f);
         } else {
             vis_ascii_draw(&f);
         }

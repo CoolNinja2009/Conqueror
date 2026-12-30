@@ -33,6 +33,8 @@ A status line shows under the help line only when it applies.
 | No ffmpeg was found (`vis_find_ffmpeg`) | ffmpeg wasn't found. The visualizer can't follow the sound. |
 | The source is not a local file (a network stream, an archive, an EDL), or ffmpeg cannot read it | The visualizer can't follow this source. |
 | The device cannot make the canvases or the shaders of the style Particles (the picture uses the ASCII style with no glow) | Particles isn't available on this PC. |
+| The same for the style Phonk | Phonk isn't available on this PC. |
+| "A different preset for each song" is on (below the presets) | Each song has its own preset now. Turn this off below to use the preset that you select. |
 
 ### The options
 
@@ -41,7 +43,7 @@ The file is `player-visualiser.conf` in the state folder of the player (`%LOCALA
 
 | Key | Values | Label in the tab | Choices in the tab |
 | --- | --- | --- | --- |
-| `style` | `ascii`, `particles`, `off` | Style | ASCII spectrum, Particles, Off |
+| `style` | `ascii`, `particles`, `phonk`, `off` | Style | ASCII spectrum, Particles, Phonk, Off |
 | `sensitivity` | `auto`, `low`, `normal`, `high` | Sensitivity | Auto, Low, Normal, High |
 | `idle` | `yes`, `no` | Idle animation on pause | On, Off |
 | `ascii-layout` | `symmetric`, `linear`, `ring` | Layout | Symmetric, Left to right, Ring |
@@ -57,6 +59,13 @@ The file is `player-visualiser.conf` in the state folder of the player (`%LOCALA
 | `particles-ring` | `line`, `bars`, `dots` | Ring | Bars, Line, Dots |
 | `particles-bass` | `normal`, `low`, `high` | Bass sensitivity | Low, Normal, High |
 | `particles-shake` | `yes`, `no` | Camera shake | On, Off |
+| `phonk-look` | The 52 values of `src/play/vis_looks.h` | Preset | The 52 labels of `src/play/vis_looks.h`, four in a row |
+| `phonk-change` | `no`, `yes` | A different preset for each song | On, Off |
+| `phonk-colour` | `look`, `cover`, `gold`, `red`, `green`, `blue`, `violet`, `white` | Color | From the preset, Cover art, Gold, Red, Green, Blue, Violet, White |
+| `phonk-centre` | `letters`, `cover`, `none` | Center | Initials, Cover art, Nothing |
+| `phonk-timer` | `yes`, `no` | Song time | On, Off |
+| `phonk-smoke` | `yes`, `no` | Smoke | On, Off |
+| `phonk-camera` | `yes`, `no` | Camera moves | On, Off |
 
 The chips Blocks and Dots show only when a font with these characters is available (JetBrains Mono, else
 Cascadia Mono). The style Particles shows no logo and no name.

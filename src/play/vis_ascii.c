@@ -130,6 +130,7 @@ static bool grid_of(const VisOpts *o, BareVec2 s, Grid *g) {
 
 int vis_draw_bands(const VisOpts *opt, BareVec2 size) {
     if (opt->style == VIS_STYLE_PARTICLES && vis_particles_available()) return 64;   /* the ring: 64 for each half */
+    if (opt->style == VIS_STYLE_PHONK && vis_phonk_available()) return 64;
     Grid g;
     if (!grid_of(opt, size, &g)) return 32;
     int n = opt->ascii_layout == VIS_LAYOUT_LINEAR ? g.cols : opt->ascii_layout == VIS_LAYOUT_RING ? 96 : g.cols / 2;
@@ -333,6 +334,7 @@ void vis_ascii_draw(const VisFrame *f) {
 
 void vis_draw_free(void) {
     vis_particles_free();
+    vis_phonk_free();
     if (G.canvas) bare_image_free(G.canvas);
     if (G.levels) bare_image_free(G.levels);
     if (G.shader) bare_shader_free(G.shader);

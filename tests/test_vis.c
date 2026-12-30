@@ -337,6 +337,36 @@ static int count_beats(Signal sig, float dt, double seconds, float *max_bass) {
     return beats;
 }
 
+/* The kicks, and a bass that never stops, as in phonk. */
+static double held_bass_sig(double t) { return 0.35 * sin(2 * 3.14159265358979 * 55 * t) + 0.6 * kick_sig(t); }
+
+TEST(kick_over_a_held_bass) {
+    static float x[N];
+    static VisAnalyser a;
+    static VisAudio out;
+    VisOpts o = fixed_opts();
+    static const float dts[] = { 1.0f / 60, 1.0f / 144, 1.0f / 30 };
+    for (int k = 0; k < 3; k++) {
+        vis_analyser_reset(&a);
+        int hits = 0, low = 0, frames = (int)(10 / dts[k]);
+        float top = 0;
+        bool range = true;
+        for (int i = 0; i < frames; i++) {
+            frame_at(held_bass_sig, i * (double)dts[k] - 0.2, x);
+            vis_analyse(&a, x, RATE, 64, dts[k], &o, true, &out);
+            hits += out.kick_now;
+            low += out.kick < 0.2f;
+            top = fmaxf(top, out.kick);
+            if (!(out.kick >= 0 && out.kick <= 1)) range = false;
+        }
+        printf("  held bass at %.0f frames each second: %d hits, up to %.2f, quiet %.0f%% of the time\n", 1 / dts[k], hits, top, 100.0 * low / frames);
+        CHECK(range);
+        CHECK(hits >= 18 && hits <= 22);
+        CHECK(top > 0.8f);
+        CHECK(low > frames / 3);   /* it goes down between the hits */
+    }
+}
+
 TEST(bass_and_beat) {
     float bass = 0;
     int b60 = count_beats(kick_sig, 1.0f / 60, 10, &bass);
@@ -356,6 +386,43 @@ TEST(bass_and_beat) {
 }
 
 /* ---- layouts ----------------------------------------------------------------------------------------------------- */
+
+/* The ring of the Phonk style: a note is at its frequency, a short window has a wider peak, and silence is 0. */
+TEST(ring) {
+    static float wide[VIS_WIDE_N], out[VIS_RING_WINDOWS][VIS_RING_N];
+    const float lo = 30, hi = 125;
+    for (float hz = 45; hz <= 110; hz += 13) {
+        for (int i = 0; i < VIS_WIDE_N; i++) wide[i] = 0.5f * sinf(2 * 3.14159265f * hz * (float)i / VIS_RATE);
+        vis_ring(wide, lo, hi, out);
+        int width[VIS_RING_WINDOWS];
+        for (int w = 0; w < VIS_RING_WINDOWS; w++) {
+            int best = 0;
+            for (int i = 0; i < VIS_RING_N; i++) if (out[w][i] > out[w][best]) best = i;
+            CHECK(fabsf(lo + (hi - lo) * (float)best / (VIS_RING_N - 1) - hz) < 2.0f);
+            CHECK(out[w][best] > 0.45f && out[w][best] < 0.53f);
+            width[w] = 0;
+            for (int i = 0; i < VIS_RING_N; i++) width[w] += out[w][i] > out[w][best] * 0.5f;
+        }
+        CHECK(width[0] > width[3]);
+    }
+    /* A hit now: the short window has more of it than the long one. A hit 85 ms ago: only the long window has it. */
+    for (int late = 0; late < 2; late++) {
+        int mid = VIS_WIDE_N / 2 - (late ? VIS_RATE * 85 / 1000 : 0), half = VIS_RATE * 12 / 1000;
+        for (int i = 0; i < VIS_WIDE_N; i++)
+            wide[i] = abs(i - mid) < half ? sinf(2 * 3.14159265f * 80 * (float)i / VIS_RATE) : 0;
+        vis_ring(wide, lo, hi, out);
+        float top[2] = { 0, 0 };
+        for (int i = 0; i < VIS_RING_N; i++) top[0] = fmaxf(top[0], out[0][i]), top[1] = fmaxf(top[1], out[3][i]);
+        CHECK(late ? top[1] > top[0] : top[0] > top[1] * 1.5f);
+    }
+    /* 1,300 Hz: one of 32 samples would move this note into the bass without the filter. */
+    for (int i = 0; i < VIS_WIDE_N; i++) wide[i] = sinf(2 * 3.14159265f * 1300 * (float)i / VIS_RATE);
+    vis_ring(wide, lo, hi, out);
+    for (int i = 0; i < VIS_RING_N; i++) CHECK(out[0][i] < 0.02f);
+    memset(wide, 0, sizeof wide);
+    vis_ring(wide, lo, hi, out);
+    for (int i = 0; i < VIS_RING_N; i++) CHECK(out[3][i] == 0);
+}
 
 TEST(layouts) {
     static const int cols[] = { 2, 3, 80, 81, 320 };
@@ -586,8 +653,9 @@ TEST(options) {
     vis_opts_defaults(&o);
     CHECK(o.style == VIS_STYLE_ASCII && o.sensitivity == VIS_SENS_AUTO && o.idle && o.ascii_mirror &&
           o.ascii_peaks && o.ascii_glow && o.particles_shake && o.ascii_layout == VIS_LAYOUT_SYMMETRIC &&
-          o.particles_colour == VIS_PCOL_COVER && o.particles_ring == VIS_RING_LINE);
-    CHECK(vis_opts_key_count() == 16);
+          o.particles_colour == VIS_PCOL_COVER && o.particles_ring == VIS_RING_LINE && o.phonk_look == VIS_PHONK_LIQUID && o.phonk_timer && o.phonk_smoke &&
+          o.phonk_camera && !o.phonk_change);
+    CHECK(vis_opts_key_count() == 23);
     for (int k = 0; k < vis_opts_key_count(); k++)
         CHECK(!strcmp(vis_opts_get(&o, vis_opts_key(k)), vis_opts_value_name(k, 0)));
 
@@ -922,6 +990,8 @@ int main(void) {
     RUN(auto_gain);
     RUN(motion);
     RUN(bass_and_beat);
+    RUN(kick_over_a_held_bass);
+    RUN(ring);
     RUN(layouts);
     RUN(ascii_cells);
     RUN(vis_clock);

@@ -15,7 +15,7 @@
 /* Each enum option is an int in VisOpts. */
 typedef char vis_enum_is_int[sizeof(VisStyle) == sizeof(int) ? 1 : -1];
 
-static const char *const STYLE[] = { "ascii", "particles", "off", NULL };
+static const char *const STYLE[] = { "ascii", "particles", "phonk", "off", NULL };
 static const char *const SENS[] = { "auto", "low", "normal", "high", NULL };
 static const char *const YESNO[] = { "yes", "no", NULL };
 static const char *const LAYOUT[] = { "symmetric", "linear", "ring", NULL };
@@ -27,6 +27,13 @@ static const char *const PCOL[] = { "cover", "blue", "violet", "pink", "amber", 
 static const char *const COUNT[] = { "normal", "few", "many", NULL };
 static const char *const RING[] = { "line", "bars", "dots", NULL };
 static const char *const BASS[] = { "normal", "low", "high", NULL };
+
+#define X(id, key, label) key,
+static const char *const PHLOOK[] = { VIS_LOOKS(X) NULL };
+#undef X
+static const char *const NOYES[] = { "no", "yes", NULL };
+static const char *const PHCOL[] = { "look", "cover", "gold", "red", "green", "blue", "violet", "white", NULL };
+static const char *const PHCEN[] = { "letters", "cover", "none", NULL };
 
 typedef struct Key {
     const char *key;
@@ -54,6 +61,13 @@ static const Key KEYS[] = {
     E("particles-ring", RING, particles_ring),
     E("particles-bass", BASS, particles_bass),
     B("particles-shake", particles_shake),
+    E("phonk-look", PHLOOK, phonk_look),
+    E("phonk-colour", PHCOL, phonk_colour),
+    E("phonk-centre", PHCEN, phonk_centre),
+    E("phonk-change", NOYES, phonk_change),
+    B("phonk-timer", phonk_timer),
+    B("phonk-smoke", phonk_smoke),
+    B("phonk-camera", phonk_camera),
 };
 #undef E
 #undef B

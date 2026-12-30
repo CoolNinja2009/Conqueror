@@ -39,6 +39,16 @@ void vis_band_edges(int nbands, int b, float *f0, float *f1);
  * tilt of its centre frequency. nbands: 1 to VIS_MAX_BANDS. */
 void vis_band_db(const VisSpectrum *s, int rate, int nbands, float *db_out);
 
+/* ---- the ring of the Phonk style -------------------------------------------------------------------------------- */
+
+#define VIS_WIDE_N 8832         /* samples in the longest window of the ring (0.2 s at 44,100 Hz) */
+#define VIS_RING_N 96           /* points of the ring */
+#define VIS_RING_WINDOWS 4      /* windows of 0.100, 0.131, 0.151 and 0.200 s, all with the same middle */
+/* The magnitude at VIS_RING_N frequencies from lo to hi (Hz, equal steps) for each window. A full-scale sine reads 1.
+ * samples: VIS_WIDE_N values at VIS_RATE with the play position in the middle. A short window follows a hit sooner and
+ * has wider peaks, so the difference of two windows is a line that is thick on a hit and thin on a held note. */
+void vis_ring(const float *samples, float lo, float hi, float out[VIS_RING_WINDOWS][VIS_RING_N]);
+
 /* ---- the analyser ---------------------------------------------------------------------------------------------- */
 
 typedef struct VisAudio {
@@ -48,6 +58,8 @@ typedef struct VisAudio {
     float bass;                   /* 0 to 1 */
     float beat;                   /* 1 at the start of a beat, then it falls */
     bool beat_now;                /* a beat started in this frame */
+    float kick;                   /* a hit of the drums or the bass: up in 0.03 s, then down to 0 also when the bass goes on */
+    bool kick_now;                /* a hit started in this frame */
     float rms;                    /* of the raw samples */
     float gain_db;                /* the gain in use */
 } VisAudio;
@@ -63,6 +75,11 @@ typedef struct VisAnalyser {
     float energy_prev, flux_avg, since_beat, beat;
     bool energy_known;
     int beats;                    /* beats since the reset */
+    float low_max, mid_max;       /* the slow maximum of the two parts of a hit */
+    float hit_e[24], hit_t[24];   /* the last energies and their times */
+    int hit_n;
+    float hit_time, hit_ref, hit_last, hit_since, hit_to, kick;
+    bool hit_over;                /* the rise of the last hit ended */
 } VisAnalyser;
 
 void vis_analyser_reset(VisAnalyser *a);

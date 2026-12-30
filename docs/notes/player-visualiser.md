@@ -623,3 +623,58 @@ It plays for 180 s, with Particles. The script seeks to 2 h 50 min (10,200 s) at
 - The feed never read the file in full: the ring has 524,288 samples (step 1 checked the limit with a source of
   3 hours). The player took about 130 MB of working set before the visualiser started to work, so most of the working
   set is not the visualiser.
+
+## The Phonk style
+
+The style Phonk is `src/play/vis_phonk.c` and four shaders: `vis_skull.glsl`, `vis_field.glsl`, `vis_phonk.glsl` and
+`vis_zoom.glsl`. The plan is `docs/plans/m32-visualiser-phonk.md`. The style has one engine and
+a table of 52 presets (`LOOKS`). `src/play/vis_looks.h` has their names.
+
+### The source of the looks
+
+We studied the popular Shorts of one phonk channel. The parts agree with public templates for the Android app Avee Player:
+the same text ring, the same time below the ring and the same skulls. The channel does not name its tool. We copied no
+template, code, picture or font. The skulls, the face, the liquid and the letters are formulas in our own code.
+
+### The background pictures
+
+The videos show pictures behind the disc: an anime statue, a dark figure and two walls of skulls. A drawing cannot look the
+same, so these presets can show a picture that the user chooses: Settings > Visualizer > Background picture.
+
+| Key in `visualizer-face.txt` | Presets | Window |
+|---|---|---|
+| `tall`, `wide` | Grin, Blue grin, Toxic grin, Deep grin, Red grin | The shape of the picture decides. If one is empty, the other one shows |
+| `figure` | Shadow, Ronin, Inferno, Spirit | All |
+| `skulls` | The presets with `BACK_SKULLS` | Tall only. The drawn wall is better at the sides of a wide window |
+| `pile` | The presets with `BACK_BONES` | Tall only |
+
+- The style takes only the light of the picture. The preset gives the color. Pale parts and red lights get their own color.
+- The pictures of `figure`, `skulls` and `pile` have the disc in the middle, at 0.515 of the height. Its radius is 0.1068 of
+  the height. Thus the picture agrees with the disc in each window.
+- The file is in the state folder and has only the paths. The player does not copy or change the pictures.
+- Without a picture, or when the file is gone, the drawing of `vis_skull.glsl` shows.
+- Do not put a picture of the videos into the repository or a package. It belongs to its owner.
+
+### Measured values
+
+The values come from 624 frames of one Short, with 16.8 ms between two frames.
+
+| Part | In the video | In the style |
+| --- | --- | --- |
+| Outline | The left half mirrors the right half. | The same, 96 radii |
+| Ears | The spectrum of the bass around the disc: the note decides the place | The same (`vis_ring`) |
+| Outline on a kick | Up in 2 to 3 frames. It stays while the bass stays, then falls in about 0.33 s | The same times |
+| Camera | Up to 1.4 to 1.5 times the size, with a blur from the centre | A value for each look |
+| Room light | Up in about 50 ms, back with a time constant of 150 ms | The same times |
+
+### Light and motion
+
+A beat changes the room light of this style. This is an exception to the 12% rule of the other styles. A guard limits
+it: with four or more beats in 1.2 s, the light stays at 62% or more. When the animations of the system are off, the
+light and the camera stay calm. "Camera moves" turns the camera off.
+
+### Speed
+
+At 1920 x 1080 the fast graphics card of the test PC used 5.0 ms for each frame. The integrated chip used 26.6 ms with
+the look Hyper. When a frame takes more than 1/48 s for 1.5 s, the style makes its canvases 25% smaller, down to half
+the size. The integrated chip then used 12.4 ms. If a smaller canvas does not help, the style goes back one step.

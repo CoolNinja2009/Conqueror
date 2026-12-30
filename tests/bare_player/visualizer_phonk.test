@@ -1,0 +1,23 @@
+# open: Music
+# args: --playlist-start=0
+# size: 1000x900
+# state: player-visualiser.conf=style=phonk|phonk-look=neon
+# file: player-visualiser.conf has style=phonk
+# file: player-visualiser.conf has phonk-look=shadow
+# file: player-visualiser.conf has phonk-change=yes
+# file: player-visualiser.conf has phonk-timer=no
+expect image "Visualizer"
+click #settings
+click tab "Visualizer"
+expect radio "Phonk" checked
+expect radio "Neon" checked
+click radio "Shadow"
+expect radio "Shadow" checked
+expect radio "Neon" unchecked
+shot "visualizer_phonk_options.png"
+expect radio "Void" count 1
+scroll #vis_tab to 12
+click radio "On" in #vis_row[16]
+expect text "Each song has its own preset now. Turn this off below to use the preset that you select."
+click radio "Off" in #vis_row[19]
+shot "visualizer_phonk_options2.png"
