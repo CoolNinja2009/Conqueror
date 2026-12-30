@@ -35,6 +35,7 @@ set_tests_properties(vis_ffmpeg PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180)
 add_library(conq_vis_draw STATIC
     src/play/vis_ascii.c
     src/play/vis_particles.c
+    src/play/vis_phonk.c
 )
 target_compile_options(conq_vis_draw PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(conq_vis_draw PUBLIC conq_vis bare)
@@ -47,6 +48,10 @@ bare_add_shaders(conq_vis_draw OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/src/play/gener
     src/play/shaders/vis_bloom.glsl
     src/play/shaders/vis_blur.glsl
     src/play/shaders/vis_post.glsl
+    src/play/shaders/vis_skull.glsl
+    src/play/shaders/vis_field.glsl
+    src/play/shaders/vis_phonk.glsl
+    src/play/shaders/vis_zoom.glsl
 )
 
 # The controller (vis.c) and the tab (vis_ui.c) are parts of the player.

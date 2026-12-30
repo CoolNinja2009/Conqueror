@@ -1,0 +1,19 @@
+# open: Music
+# args: --playlist-start=0
+# size: 1000x900
+# state: player-visualiser.conf=style=phonk|phonk-look=neon
+# file: player-visualiser.conf has style=phonk
+# file: player-visualiser.conf has phonk-look=text
+# file: player-visualiser.conf has phonk-timer=no
+expect image "Visualizer"
+shot "visualizer_phonk.png"
+click #settings
+click tab "Visualizer"
+expect radio "Phonk" checked
+expect radio "Neon" checked
+click radio "Text ring"
+expect radio "Text ring" checked
+shot "visualizer_phonk_options.png"
+scroll #vis_tab to 11
+click #vis_opt[305]
+shot "visualizer_phonk_options2.png"

@@ -1,0 +1,218 @@
+#version 450
+// vis_phonk.glsl: the picture of the Phonk style (src/play/vis_phonk.c), one pass into an RGBA16F canvas. From back to
+// front: the background (skulls or the cover), the sparks, the glow and the echoes of the outline, the black shape,
+// the liquid and the letters in it, the timer, the bright outline, and the smoke. The unit of all lengths is the base
+// radius of the shape, and the camera (zoom, turn, shift) moves all of it.
+layout(location = 0) in vec2 v_uv;
+layout(location = 0) out vec4 o_color;
+layout(set = 2, binding = 0) uniform sampler2D u_field;
+layout(set = 2, binding = 1) uniform sampler2D u_back;
+layout(set = 2, binding = 2) uniform sampler2D u_cover;
+layout(set = 2, binding = 3) uniform sampler2D u_emblem;
+layout(set = 2, binding = 4) uniform sampler2D u_glyphs;
+layout(set = 3, binding = 0) uniform Params {
+    vec4 view;     // the canvas (pixels), the base radius (pixels), time (s)
+    vec4 cam;      // zoom, turn, shift (units)
+    vec4 env;      // the punch of the kick, the light of the room, the travel of the sparks, the size of one pixel (units)
+    vec4 glow;     // the colour of the glow (rgb), its strength
+    vec4 core;     // the colour of the bright parts (rgb), the half width of the outline (units)
+    vec4 back;     // the colour of the background (rgb), its kind (0 skulls, 1 cover in its colours, 2 face, 3 none)
+    vec4 mix1;     // the smoke, the liquid, the echoes, the width of an echo
+    vec4 mix2;     // the sparks, the text ring, the badge arcs, the second ring inside
+    vec4 centre;   // 0 none, 1 letters, 2 cover; the tilt of the letters around y and around x; its size
+    vec4 crop;     // the middle square of the cover (u, v, width, height)
+    vec4 field;    // the area of the field canvas (units), the size of the background, the turn of the text ring
+    vec4 timer;    // the number of characters, the size, y, the number of characters of the text ring
+    vec4 digits[2];
+    vec4 ring[16]; // the characters of the text ring, four in each vec4
+};
+
+const float PI = 3.14159265;
+
+float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + 1.0), f.x), f.y);
+}
+mat2 rot(float a) { float s = sin(a), c = cos(a); return mat2(c, s, -s, c); }
+
+// The distance to a character (index in the glyph canvas: 8 columns, 5 rows), g from 0 to 1 in its cell. In units of
+// the cell height; negative inside.
+float glyph(float idx, vec2 g) {
+    if (idx < 0.0 || g.x < 0.0 || g.x > 1.0 || g.y < 0.0 || g.y > 1.0) return 1.0;
+    vec2 cell = vec2(mod(idx, 8.0), floor(idx / 8.0));
+    return (0.5 - textureLod(u_glyphs, (cell + clamp(g, 0.02, 0.98)) / vec2(8.0, 5.0), 0.0).r) * 0.5;
+}
+
+// Silk: a band between two levels of a noise that a slower noise bends. x: the body, y: the bright edges.
+vec2 silk(vec2 p, float t, float lo, float hi, float soft) {
+    vec2 w = vec2(noise(p * 0.55 + vec2(0.0, t * 0.23)), noise(p * 0.55 + vec2(7.3, -t * 0.19)));
+    vec2 q = p * 0.42 + (w - 0.5) * 2.3;
+    q += 0.35 * vec2(noise(q * 1.7 + t * 0.31), noise(q * 1.7 + 11.0 - t * 0.27));
+    float n = noise(q + vec2(t * 0.11, 3.0));
+    float body = smoothstep(lo - soft, lo + soft, n) * (1.0 - smoothstep(hi - soft, hi + soft, n));
+    float edge = exp(-pow((n - lo) / soft, 2.0)) + exp(-pow((n - hi) / soft, 2.0));
+    return vec2(body, edge);
+}
+
+void main() {
+    float t = view.w, punch = env.x, px = env.w;
+    vec2 s = (v_uv - 0.5) * view.xy / view.z;
+    s.y = -s.y;                                              // y up
+    vec2 p = rot(cam.y) * (s - cam.zw) / cam.x;              // the picture without the camera
+    float r = length(p), ang = atan(p.x, p.y);
+    vec3 col = vec3(0.0);
+
+    // 1. the background: it moves less than the shape
+    vec2 bp = mix(s, p, 0.75) / field.z;                     // -0.5 to 0.5 in y
+    vec2 asp = vec2(view.y / view.x, 1.0);
+    vec2 buv = vec2(bp.x * asp.x + 0.5, 0.5 - bp.y);
+    float room = env.y;
+    if (back.w < 0.5) {
+        vec3 k = texture(u_back, buv).rgb;
+        col = back.rgb * (k.r * k.r * 1.2 + k.r * 0.22) * room;
+    } else if (back.w < 1.5) {
+        vec2 cuv = vec2(bp.x, -bp.y) / max(1.0, view.x / view.y) + 0.5;
+        vec3 k = texture(u_cover, crop.xy + clamp(cuv, 0.0, 1.0) * crop.zw).rgb;
+        float l = dot(k, vec3(0.3, 0.6, 0.1));
+        k = max(mix(vec3(l), k, 1.45), 0.0);                 // stronger colours
+        col = k * k * (0.35 + 1.1 * l) * room * 1.5;
+    } else if (back.w < 2.5) {
+        vec3 k = texture(u_back, buv).rgb;
+        float l = k.r * (0.50 + 0.95 * k.r);
+        vec3 pale = back.rgb * 0.75 + vec3(0.25, 0.09, 0.40) * max(back.r, max(back.g, back.b));   // the teeth
+        col = mix(back.rgb, pale, k.g) * l * room;
+        col += (back.rgb * 0.5 + 0.5) * k.b * k.b * (0.5 + 1.3 * room);                            // the eyes
+    }
+    col *= 1.0 - 0.55 * smoothstep(1.2, 4.2, length(s * vec2(view.y / view.x * 1.2, 1.0)));
+
+    vec4 d4 = texture(u_field, vec2(abs(p.x) / field.x, 0.5 - 0.5 * p.y / field.y));
+    float d = d4.x;
+
+    // 2. the sparks: they fly from the centre, and a kick makes them longer
+    if (mix2.x > 0.0) {
+        float light = 0.0;
+        for (int i = 0; i < 3; i++) {
+            float fi = float(i), n = 26.0 + 17.0 * fi;
+            float a = ang / (2.0 * PI) * n, z = log(max(r, 0.05)) * (3.2 + fi) - env.z * (0.8 + 0.35 * fi);
+            vec2 id = vec2(mod(floor(a), n), floor(z));
+            vec2 h = vec2(hash(id + fi * 31.0), hash(id.yx + 57.0 + fi * 13.0));
+            if (h.x > 0.42) continue;
+            vec2 q = vec2(fract(a) - 0.25 - 0.5 * h.y, fract(z) - 0.5);
+            q.x *= 2.0 * PI * r / n;
+            q.y *= r / (3.2 + fi);
+            q = rot((h.y - 0.5) * 1.3) * q;
+            float len = 0.012 + 0.075 * h.y * (0.35 + punch), wid = 0.007 + 0.010 * h.x;
+            float e = length(vec2(q.x, max(abs(q.y) - len, 0.0)));
+            light += smoothstep(wid, wid * 0.25, e) * (0.45 + 1.4 * h.y) * smoothstep(0.8, 1.6, r);
+        }
+        col += mix(glow.rgb, core.rgb, 0.55) * light * mix2.x * (0.35 + 0.65 * room);
+    }
+
+    // 3. the glow behind the shape, and the echoes
+    float outd = max(d, 0.0);
+    col += glow.rgb * glow.w * (0.55 * exp(-outd * 7.0) + 0.30 * exp(-outd * 2.2)) * (0.30 + 0.95 * punch);
+    vec3 e = d4.yzw;
+    vec3 grow = clamp((d4.xxx - e) * 6.0, 0.0, 1.0);         // an echo shows only away from the outline
+    vec3 lines = exp(-pow(e / mix1.w, vec3(2.0))) * grow * vec3(1.0, 0.62, 0.36);
+    vec3 halo = exp(-abs(e) * 9.0) * grow * vec3(0.35, 0.22, 0.12);
+    col += (mix(glow.rgb, core.rgb, 0.45) * (lines.x + lines.y + lines.z) * 1.25 + glow.rgb * (halo.x + halo.y + halo.z)) *
+           mix1.z;
+
+    // 4. the black shape
+    float inside = smoothstep(px, -px, d);
+    col *= 1.0 - inside;
+
+    vec2 lens = vec2(0.0);
+    if (inside > 0.0) {
+        vec3 in_c = vec3(0.0);
+        // 5. the liquid: bright pools with an outline that run in the shape and bend the letters
+        float deep = smoothstep(0.0, 0.16, -d);
+        if (mix1.y > 0.0) {
+            vec2 q = p * (0.95 + 0.10 * punch) + vec2(sin(t * 0.7), cos(t * 0.9)) * 0.35;
+            vec2 w = vec2(noise(q * 1.3 + vec2(0.0, t * 0.9)), noise(q * 1.3 + vec2(5.2, -t * 0.8))) - 0.5;
+            float n = noise(q * 1.55 + w * 1.9 + vec2(t * 0.35, -t * 0.42));
+            float lim = 0.66 - 0.03 * punch;
+            float pool = smoothstep(lim, lim + 0.035, n), rim = exp(-pow((n - lim - 0.012) / 0.028, 2.0));
+            float hole = smoothstep(lim + 0.045, lim + 0.085, n) * (1.0 - smoothstep(lim + 0.15, lim + 0.20, n));
+            float edge = smoothstep(0.30, 0.02, -d);         // more of it near the edge of the shape
+            float keep = clamp(0.45 + edge, 0.0, 1.0) * smoothstep(0.0, 0.03, -d) * smoothstep(1.25, 0.95, r);
+            in_c += (glow.rgb * pool * (1.0 - 0.92 * hole) * 0.95 + core.rgb * rim * 1.15 +
+                     core.rgb * smoothstep(lim + 0.15, lim + 0.22, n) * 0.55) * keep * mix1.y;
+            lens = w * pool * 0.55 * mix1.y;
+        }
+        // 6. a ring of arcs, or a thin ring
+        if (mix2.z > 0.0 || mix2.w > 0.0) {
+            float seg = abs(fract(ang / (2.0 * PI) * 6.0 + t * 0.05) - 0.5);
+            float arc = smoothstep(0.075, 0.06, abs(r - 0.80 + 0.03 * sin(ang * 6.0))) * smoothstep(0.10, 0.13, seg);
+            float shine = pow(0.5 + 0.5 * sin(ang * 3.0 + t * 0.9 + r * 9.0), 5.0);
+            in_c += (glow.rgb * 0.25 + core.rgb * shine * 1.5) * arc * mix2.z;
+            in_c += (glow.rgb * 0.55 * exp(-abs(r - 0.86) * 30.0) + core.rgb * 0.35 * exp(-pow((r - 0.86) * 60.0, 2.0))) * mix2.w;
+            in_c += glow.rgb * mix2.w * 0.16 * smoothstep(0.2, 0.9, r) * step(r, 0.88);
+            in_c *= mix(1.0, smoothstep(1.02, 0.95, r), clamp(mix2.z, 0.0, 1.0) * 0.4);
+        }
+        // 7. the text around the disc
+        if (mix2.y > 0.0 && timer.w > 0.0 && r > 0.55 && r < 1.02) {
+            float n = timer.w, a = fract(ang / (2.0 * PI) + field.w) * n;
+            int i = clamp(int(a), 0, int(n) - 1);
+            float w = 2.0 * PI * 0.79 / n, h = 0.215;
+            vec2 g = vec2((fract(a) - 0.5) * w / (h * 0.75) + 0.5, 0.5 - (r - 0.79) / h);
+            float gd = glyph(ring[i >> 2][i & 3], g) * h;
+            in_c += core.rgb * smoothstep(px, -px, gd) * 0.95 * mix2.y;
+        }
+        // 8. the letters or the cover
+        if (centre.x > 0.5) {
+            vec2 q = p + lens;
+            vec2 c = cos(centre.yz), sn = sin(centre.yz);
+            float per = 1.0 + 0.35 * (q.x * sn.x + q.y * sn.y);   // a turn in depth
+            q = q * per / max(abs(c), vec2(0.18)) / centre.w;
+            if (centre.x < 1.5) {
+                vec2 uv = vec2(q.x, -q.y) * 0.5 + 0.5;
+                if (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {
+                    float ed = (0.5 - textureLod(u_emblem, uv, 0.0).r) * centre.w;
+                    float body = smoothstep(px, -px, ed), line = exp(-pow(ed / 0.014, 2.0));
+                    float shine = 0.5 + 0.5 * sin((q.x + q.y * 0.6) * 3.4 + t * 1.6 + centre.y * 5.0);
+                    float fill = mix(0.10, 1.0, smoothstep(0.35, 0.75, shine));
+                    in_c = mix(in_c, core.rgb * fill * (0.75 + 0.5 * punch), body * 0.92);
+                    in_c += mix(glow.rgb, core.rgb, 0.4) * line * 0.95 + glow.rgb * 0.22 * exp(-max(ed, 0.0) * 14.0);
+                }
+            } else {
+                float cr = length(q);
+                vec3 k = texture(u_cover, crop.xy + clamp(vec2(q.x, -q.y) * 0.5 + 0.5, 0.0, 1.0) * crop.zw).rgb;
+                float a = smoothstep(1.0, 0.985, cr);
+                in_c = mix(in_c, k * k * 1.05, a) + core.rgb * exp(-pow((cr - 1.0) / 0.018, 2.0)) * 0.6;
+            }
+        }
+        col += in_c * inside * mix(1.0, deep, 0.35);
+    }
+
+    // 9. the outline
+    float w0 = core.w * (0.55 + 0.75 * punch);
+    float line = smoothstep(w0 + px, max(w0 - px, 0.0), abs(d));
+    col += core.rgb * line * (0.55 + 0.9 * punch) + glow.rgb * exp(-abs(d) / (core.w * 2.2)) * 0.55 * (0.4 + punch);
+
+    // 10. the timer
+    if (timer.x > 0.0) {
+        float h = timer.y, w = h * 0.70, n = timer.x;
+        vec2 q = vec2(p.x / w + n * 0.5, 0.5 - (p.y - timer.z) / h);
+        if (q.x > 0.0 && q.x < n && q.y > -0.5 && q.y < 1.5) {
+            int i = int(q.x);
+            float gd = glyph(digits[i >> 2][i & 3], vec2((fract(q.x) - 0.5) * 0.93 + 0.5, q.y)) * h;
+            col = mix(col, core.rgb * (0.75 + 0.6 * punch), smoothstep(px, -px, gd));
+            col += glow.rgb * 0.35 * exp(-max(gd, 0.0) * 26.0);
+        }
+    }
+
+    // 11. the smoke, in front of all
+    if (mix1.x > 0.0) {
+        vec2 q = p * vec2(0.60, 0.85);
+        vec2 k = silk(q + vec2(0.0, 2.0), t, 0.58, 0.74, 0.030);
+        float gate = smoothstep(0.25, 0.75, noise(vec2(t * 0.35, 1.0) + q * 0.18) + 0.18 * punch);
+        float body = k.x * 0.62 * gate, edge = k.y * 0.55 * gate;
+        float shade = 0.55 + 0.45 * noise(q * 1.4 - t * 0.4);
+        vec3 c = glow.rgb * (body * shade * 0.55 + edge * 0.60);
+        col = mix(col, vec3(0.0), body * 0.55 * mix1.x) + c * mix1.x * (0.28 + 0.72 * room);
+    }
+    o_color = vec4(max(col, 0.0), 1.0);
+}

@@ -22,6 +22,8 @@ typedef struct VisFrame {
     const VisCoverColours *cover;     /* NULL: no cover */
     BareImage cover_image;            /* 0: no cover picture */
     bool animations;                  /* the system setting for animations */
+    const char *title, *artist;       /* the names of the song for the Phonk style; NULL or "": not known */
+    double position;                  /* the time in the song (seconds), less than 0: not known */
     bool paused;                      /* mpv does not play: the particles stop (not in the idle animation) */
 } VisFrame;
 
@@ -36,6 +38,10 @@ void vis_particles_draw(const VisFrame *f);
 bool vis_particles_available(void);
 /* Frees the canvases and the shaders of the Particles style (vis_draw_free calls it). */
 void vis_particles_free(void);
+/* The Phonk style: seven looks of phonk channels (vis_phonk.c). The same fallback as the Particles style. */
+void vis_phonk_draw(const VisFrame *f);
+bool vis_phonk_available(void);
+void vis_phonk_free(void);
 /* False when no font has the glyphs of this character set with one advance (Blocks and Dots). Needs the window. */
 bool vis_ascii_chars_available(VisChars chars);
 /* Frees the canvases, the textures and the shaders. */

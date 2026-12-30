@@ -14,7 +14,7 @@
 
 typedef struct Choice { const char *label, *value; } Choice;
 
-typedef enum Scope { ALL, ASCII_ONLY, PARTICLES_ONLY } Scope;
+typedef enum Scope { ALL, ASCII_ONLY, PARTICLES_ONLY, PHONK_ONLY } Scope;
 
 typedef struct Row {
     const char *key, *label;
@@ -22,7 +22,7 @@ typedef struct Row {
     Choice choices[8];   /* in the order of the tab; ends with a NULL label */
 } Row;
 
-static const Row STYLE = { "style", "Style", ALL, { { "ASCII spectrum", "ascii" }, { "Particles", "particles" }, { "Off", "off" } } };
+static const Row STYLE = { "style", "Style", ALL, { { "ASCII spectrum", "ascii" }, { "Particles", "particles" }, { "Phonk", "phonk" }, { "Off", "off" } } };
 
 static const Row ROWS[] = {
     { "sensitivity", "Sensitivity", ALL, { { "Auto", "auto" }, { "Low", "low" }, { "Normal", "normal" }, { "High", "high" } } },
@@ -42,6 +42,14 @@ static const Row ROWS[] = {
     { "particles-ring", "Ring", PARTICLES_ONLY, { { "Bars", "bars" }, { "Line", "line" }, { "Dots", "dots" } } },
     { "particles-bass", "Bass sensitivity", PARTICLES_ONLY, { { "Low", "low" }, { "Normal", "normal" }, { "High", "high" } } },
     { "particles-shake", "Camera shake", PARTICLES_ONLY, { { "On", "yes" }, { "Off", "no" } } },
+    { "phonk-look", "Look", PHONK_ONLY, { { "Liquid", "liquid" }, { "Hyper", "hyper" }, { "Neon", "neon" }, { "Grin", "grin" },
+                                          { "Text ring", "text" }, { "Halo", "halo" }, { "Chrome", "chrome" } } },
+    { "phonk-colour", "Color", PHONK_ONLY, { { "From the look", "look" }, { "Cover art", "cover" }, { "Gold", "gold" }, { "Red", "red" },
+                                             { "Green", "green" }, { "Blue", "blue" }, { "Violet", "violet" }, { "White", "white" } } },
+    { "phonk-centre", "Center", PHONK_ONLY, { { "Initials", "letters" }, { "Cover art", "cover" }, { "Nothing", "none" } } },
+    { "phonk-timer", "Song time", PHONK_ONLY, { { "On", "yes" }, { "Off", "no" } } },
+    { "phonk-smoke", "Smoke", PHONK_ONLY, { { "On", "yes" }, { "Off", "no" } } },
+    { "phonk-camera", "Camera moves", PHONK_ONLY, { { "On", "yes" }, { "Off", "no" } } },
 };
 
 /* A chip that shows the value but cannot change it. */
@@ -88,11 +96,14 @@ void vis_options_tab(void) {
         if (status) bare_text(status, .size = 12, .color = BARE_RGBA(255, 196, 60, 255));
         if (!vis_particles_available())
             bare_text("Particles isn't available on this PC.", .size = 12, .color = BARE_RGBA(255, 196, 60, 255));
+        if (!vis_phonk_available())
+            bare_text("Phonk isn't available on this PC.", .size = 12, .color = BARE_RGBA(255, 196, 60, 255));
         row(0, &STYLE);
         if (o->style != VIS_STYLE_OFF) {
             for (int i = 0; i < (int)(sizeof ROWS / sizeof ROWS[0]); i++) {
                 const Row *r = &ROWS[i];
                 if (r->scope == ASCII_ONLY && o->style != VIS_STYLE_ASCII) continue;
+                if (r->scope == PHONK_ONLY && o->style != VIS_STYLE_PHONK) continue;
                 if (r->scope == PARTICLES_ONLY && o->style != VIS_STYLE_PARTICLES) continue;
                 row(i + 1, r);
             }

@@ -624,16 +624,25 @@ void vis_view(BareVec2 size) {
     t0 = plat_perf_counter();
     bare_stack(.position = BARE_ABSOLUTE, .x = 0, .y = 0, .width = size.x, .height = size.y, .passthrough = true,
                .clip = true, .a11y = { .role = BARE_ROLE_IMAGE, .label = "Visualizer" }) {
+        const PlistItem *song = V.opt.style == VIS_STYLE_PHONK ? queue_now() : NULL;
+        char title[300];
         VisFrame f = {
             .audio = &V.audio, .opt = &V.opt, .size = size, .scale = bare_pixel_scale(), .time = t, .dt = dt,
             .idle = idle, .cover = &V.colours, .cover_image = V.cover, .animations = V.animations,
-            .paused = paused,
+            .paused = paused, .title = P.title, .artist = song ? song->artist : NULL, .position = P.dur > 0 ? pos : -1,
         };
+        if (song) {
+            queue_title(song, title, sizeof title);
+            f.title = title;
+        }
         if (!shown) {
             /* Nothing shows: draw nothing, so that no element changes and asks for more frames. */
         } else if (V.opt.style == VIS_STYLE_PARTICLES) {
             if (!f.cover_image && V.cover_failed && P.path[0]) f.cover_image = bare_picture(P.path, .poster = true);
             vis_particles_draw(&f);
+        } else if (V.opt.style == VIS_STYLE_PHONK) {
+            if (!f.cover_image && V.cover_failed && P.path[0]) f.cover_image = bare_picture(P.path, .poster = true);
+            vis_phonk_draw(&f);
         } else {
             vis_ascii_draw(&f);
         }
