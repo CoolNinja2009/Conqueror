@@ -128,7 +128,7 @@ The function is pure: it gets RGBA and gives a square or "no cover".
 - **Threads.** `ytcover_find` runs on the worker of `covers.c` (the song that plays) or of `src/play/artjob.c` (the queue). One lock in
   `ytcover.c` lets only one yt-dlp run at a time. The `stop` function of the caller ends the wait and kills the process tree.
 - **Pause.** 4 seconds or more between two starts of yt-dlp. One call has a limit of 30 seconds.
-- **Day limit.** 300 songs in a day. `y-budget.txt` in the cache folder: `<day number> <count>`.
+- **Day limit.** 600 calls of yt-dlp in a day (a song without an ID needs 2 or more). `y-budget.txt` in the cache folder: `<day number> <count>`.
 - **Blocked.** When yt-dlp ends with "Sign in to confirm", "HTTP Error 429" or "HTTP Error 403" in its error text, `y-pause.txt` gets
   the time. The player does not ask YouTube for 6 hours. The song gets no record, so a later search tries again.
 - **Records** in the covers cache folder (`covers_folder`), next to the records that are there:
@@ -143,7 +143,9 @@ The function is pure: it gets RGBA and gives a square or "no cover".
 
 ### A.7 What the user sees
 
-- The large cover in the queue has the label "FROM YOUTUBE" in the place where a generated cover has "GENERATED COVER" (`panel.c`).
+- The menu of the song has the label "COVER FROM YOUTUBE" or "COVER FROM THE VIDEO" in the place where a generated cover has
+  "GENERATED COVER" (`panel.c`). The large cover has "From YouTube" or "From the video" below it (`art_label`).
+- The names in the queue do not show the ID at the end of a file name (`queue_drop_id`).
 - The right-click menu of the song has "Wrong cover" (it is there now for covers from the internet). It removes the cover, and the
   player does not look for this song on YouTube again. The message stays "Cover removed. The player won't look for this one again."
 - "Choose a cover…" stays the way to give the right picture. A cover that the user chose always wins (`covers_own`).
@@ -151,8 +153,8 @@ The function is pure: it gets RGBA and gives a square or "no cover".
 
 ### A.8 The switch, and a PC without yt-dlp
 
-- Settings > Playback gets a row below "Find cover art online": **"Find covers on YouTube"**, with the text "For a song that the music
-  databases don't have, the player sends its artist and title to YouTube and keeps the picture of its album track. Needs yt-dlp."
+- Settings > Playback gets a row below "Find cover art online": **"Find covers and names on YouTube"**, with the text "For a song that
+  these databases don't have, the player sends its artist and title, or the video ID in its file name, to YouTube."
 - The value is in `settings.txt` of the cache folder (`youtube=off`). It is on when "Find cover art online" is on. Private playback
   never searches (`store_is_private`, as now).
 - Without yt-dlp the row has the button "Install yt-dlp" (`ui_download_install_ytdlp`). The player never installs a program. It skips

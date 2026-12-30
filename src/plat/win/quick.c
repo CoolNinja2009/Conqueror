@@ -670,3 +670,62 @@ done:
     if (!ok && made) DeleteFileW(dst);
     return ok;
 }
+
+unsigned char *plat_image_pixels(const PlatChar *path, int *w, int *h) {
+    IWICImagingFactory *f = wic();
+    if (!f) return NULL;
+    IWICBitmapDecoder *dec = NULL;
+    IWICBitmapFrameDecode *fr = open_frame(f, path, &dec);
+    IWICFormatConverter *conv = NULL;
+    BYTE *px = NULL;
+    UINT a = 0, b = 0;
+    if (fr && SUCCEEDED(IWICBitmapFrameDecode_GetSize(fr, &a, &b)) && a && b && (unsigned long long)a * b <= 64000000u &&
+        SUCCEEDED(IWICImagingFactory_CreateFormatConverter(f, &conv)) &&
+        SUCCEEDED(IWICFormatConverter_Initialize(conv, (IWICBitmapSource *)fr, &GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, NULL, 0,
+                                                 WICBitmapPaletteTypeCustom)) &&
+        (px = malloc((size_t)a * b * 4)) != NULL) {
+        if (SUCCEEDED(IWICFormatConverter_CopyPixels(conv, NULL, a * 4, a * b * 4, px))) {
+            *w = (int)a;
+            *h = (int)b;
+        } else {
+            free(px);
+            px = NULL;
+        }
+    }
+    if (conv) IWICFormatConverter_Release(conv);
+    if (fr) IWICBitmapFrameDecode_Release(fr);
+    if (dec) IWICBitmapDecoder_Release(dec);
+    IWICImagingFactory_Release(f);
+    return px;
+}
+
+/* The part goes to a BMP file next to dst, and plat_image_write makes the JPEG from it. */
+bool plat_image_crop(const PlatChar *src, const PlatChar *dst, int x, int y, int side, int out_side, int quality) {
+    int w = 0, h = 0;
+    unsigned char *px = plat_image_pixels(src, &w, &h);
+    wchar_t part[MAX_PATH * 4];
+    bool ok = px && side > 0 && x >= 0 && y >= 0 && x + side <= w && y + side <= h && _snwprintf_s(part, MAX_PATH * 4, _TRUNCATE, L"%ls.bmp", dst) > 0;
+    HANDLE to = ok ? CreateFileW(part, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL) : INVALID_HANDLE_VALUE;
+    if (to != INVALID_HANDLE_VALUE) {
+        const DWORD stride = ((DWORD)side * 3 + 3) & ~3u, bytes = stride * (DWORD)side;
+        BITMAPFILEHEADER head = { .bfType = 0x4D42, .bfSize = sizeof head + sizeof(BITMAPINFOHEADER) + bytes, .bfOffBits = sizeof head + sizeof(BITMAPINFOHEADER) };
+        BITMAPINFOHEADER info = { .biSize = sizeof info, .biWidth = side, .biHeight = side, .biPlanes = 1, .biBitCount = 24, .biSizeImage = bytes };
+        BYTE *rows = calloc(1, bytes);
+        for (int r = 0; rows && r < side; r++)   /* a BMP starts with its last row, in the order B, G, R */
+            for (int c = 0; c < side; c++) {
+                const unsigned char *p = px + ((size_t)(y + side - 1 - r) * (size_t)w + (size_t)(x + c)) * 4;
+                BYTE *q = rows + (size_t)r * stride + (size_t)c * 3;
+                q[0] = p[2];
+                q[1] = p[1];
+                q[2] = p[0];
+            }
+        DWORD put = 0;
+        ok = rows && WriteFile(to, &head, sizeof head, &put, NULL) && WriteFile(to, &info, sizeof info, &put, NULL) && WriteFile(to, rows, bytes, &put, NULL) && put == bytes;
+        CloseHandle(to);
+        free(rows);
+        ok = ok && plat_image_write(part, dst, PLAT_IMG_JPEG, out_side, out_side, quality);
+        DeleteFileW(part);
+    } else ok = false;
+    free(px);
+    return ok;
+}

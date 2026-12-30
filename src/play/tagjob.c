@@ -11,6 +11,7 @@
 #include "opts.h"
 #include "tagwrite.h"
 #include "webget.h"
+#include "ytcover.h"
 #include "../plat/plat_file.h"
 #include "../plat/plat_media.h"
 #include "../plat/plat_sync.h"
@@ -127,6 +128,73 @@ static int by_folder(const void *a, const void *b) {
 
 static bool only_online(const PlatStat *st) { return (st->attrs & (PLAT_ATTR_OFFLINE | PLAT_ATTR_RECALL_ON_OPEN | PLAT_ATTR_RECALL_ON_DATA_ACCESS)) != 0; }
 
+/* Asks the databases for song i. answered: one of them knew an answer. offline: one gave none. */
+static void ask_all(const TagWant *w, int i, Hits *hits, TagHit *room, TagPick *pick, bool *answered, bool *offline) {
+    char url[2048];
+    for (int s = TAG_ITUNES; s <= TAG_MUSICBRAINZ && !quitting(NULL); s++) {
+        if (!tagfind_url((TagSource)s, &w[i], url, sizeof url)) { *answered = true; break; }
+        WebAnswer a = ask((TagSource)s, url, w, i, i + 1, hits, room);
+        if (a == WEB_NONE) *offline = true;
+        else *answered = true;
+        choose(hits, &w[i], i, "", pick);
+        if (s == TAG_ITUNES && pick->album_id && w[i].have.album[0]) break;   /* the album of the file, with all its values */
+    }
+}
+
+/* The names of the video that a file comes from, as a better question for the databases. */
+static void names_of_video(TagWant *w, const YtFacts *f) {
+    if (f->album) {
+        snprintf(w->have.title, sizeof w->have.title, "%s", f->track);
+        snprintf(w->have.artist, sizeof w->have.artist, "%s", f->artist);
+        if (!w->have.album[0]) snprintf(w->have.album, sizeof w->have.album, "%s", f->release);
+        return;
+    }
+    char name[COVERS_TEXT + 4], title[COVERS_TEXT];
+    CoverSong s;
+    snprintf(name, sizeof name, "%s.x", f->title);                 /* the name of a file has an end */
+    for (char *c = name; *c; c++) if (plat_is_sep(*c)) *c = ' ';
+    if (!covers_song_from_name(name, &s)) return;
+    if (!s.artist[0]) {
+        snprintf(s.artist, sizeof s.artist, "%s", f->channel);
+        static const char *const ends[] = { " - Topic", "VEVO", " Official" };
+        for (int i = 0; i < 3; i++) {
+            size_t n = strlen(s.artist), m = strlen(ends[i]);
+            if (n > m && !strcmp(s.artist + n - m, ends[i])) s.artist[n - m] = 0;
+        }
+    }
+    covers_clean(s.title, title, sizeof title);
+    snprintf(w->have.title, sizeof w->have.title, "%s", covers_version(s.title) ? s.title : title);   /* "live" can be in brackets */
+    snprintf(w->have.artist, sizeof w->have.artist, "%s", s.artist);
+}
+
+/* The databases did not know the names of the file, but its name or comment tells the video. */
+static void ask_video(const char *file, TagWant *w, int i, Hits *hits, TagHit *room, wchar_t *path, TagPick *pick, bool *answered, bool *offline) {
+    char id[YT_ID];
+    YtFacts f;
+    if (!covers_youtube_enabled() || !wide(file, path) || !covers_video_id(path, id)) return;
+    YtAnswer a = ytcover_facts(id, &f, quitting, NULL);
+    if (a == YT_NONE) *answered = true;
+    if (a != YT_FOUND || !ytcover_length(w[i].length, f.length)) return;
+    *answered = true;
+    TagWant was = w[i];
+    TagPick better = { 0 };
+    names_of_video(&w[i], &f);
+    choose(hits, &w[i], i, "", &better);
+    if (better.match != TAG_STRONG) ask_all(w, i, hits, room, &better, answered, offline);
+    if (better.match != TAG_STRONG && f.album) {   /* the label gave these names to YouTube */
+        better = (TagPick){ .match = TAG_STRONG, .source = TAG_YOUTUBE, .sure = TAG_TITLE | TAG_ARTIST };
+        snprintf(better.tags.title, sizeof better.tags.title, "%s", f.track);
+        snprintf(better.tags.artist, sizeof better.tags.artist, "%s", f.artist);
+        if (f.release[0] && (!was.have.album[0] || tagfind_same(was.have.album, f.release))) {
+            snprintf(better.tags.album, sizeof better.tags.album, "%s", f.release);
+            better.tags.year = f.year;
+            better.sure |= TAG_ALBUM | TAG_YEAR;
+        }
+    }
+    if (better.match == TAG_STRONG) *pick = better;
+    else w[i] = was;
+}
+
 static void search_folder(const Todo *t, int n, TagHit *room, wchar_t *path) {
     TagWant *w = calloc((size_t)n, sizeof *w);
     RowState *state = calloc((size_t)n, sizeof *state);
@@ -157,15 +225,8 @@ static void search_folder(const Todo *t, int n, TagHit *room, wchar_t *path) {
         TagPick pick;
         choose(&hits, &w[i], i, "", &pick);   /* an album of an earlier song can have this one too */
         bool answered = pick.match == TAG_STRONG && (pick.sure & TAG_ALBUM), offline = false;
-        if (!answered)
-            for (int s = TAG_ITUNES; s <= TAG_MUSICBRAINZ && !quitting(NULL); s++) {
-                if (!tagfind_url((TagSource)s, &w[i], url, sizeof url)) { answered = true; break; }
-                WebAnswer a = ask((TagSource)s, url, w, i, i + 1, &hits, room);
-                if (a == WEB_NONE) offline = true;
-                else answered = true;
-                choose(&hits, &w[i], i, "", &pick);
-                if (s == TAG_ITUNES && pick.album_id && w[i].have.album[0]) break;   /* the album of the file, with all its values */
-            }
+        if (!answered) ask_all(w, i, &hits, room, &pick, &answered, &offline);
+        if (pick.match != TAG_STRONG && !quitting(NULL)) ask_video(t[i].path, w, i, &hits, room, path, &pick, &answered, &offline);
         if (quitting(NULL)) break;
         if (pick.match == TAG_STRONG && pick.album_id && n > 1 && nalbums < 8) {   /* all songs of the album with one request */
             int k = 0;
@@ -184,6 +245,7 @@ static void search_folder(const Todo *t, int n, TagHit *room, wchar_t *path) {
             if (state[i] != ROW_FOUND) continue;
             TagPick pick;
             choose(&hits, &w[i], i, album, &pick);
+            if (pick.match != TAG_STRONG) continue;   /* the names of YouTube stay */
             send_note(&(Note){ .row = t[i].row, .found = true, .pick = pick, .state = state[i] });
         }
 end:

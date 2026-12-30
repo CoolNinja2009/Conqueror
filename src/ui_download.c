@@ -795,6 +795,8 @@ static void install(const char *name, PlatTool tool, bool update) {
                        W_INSTALLER " is installing %s in its own window. Answer any questions there.", name);
 }
 
+void ui_download_install_ytdlp(void) { install("yt-dlp", PLAT_TOOL_YTDLP, false); }
+
 /* ---- commands ------------------------------------------------------------------------------------------------- */
 
 static bool queue_action(int id);

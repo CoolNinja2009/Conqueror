@@ -69,5 +69,9 @@ bool plat_image_size(const PlatChar *path, int *w, int *h);
 /* Writes the first frame of src to the new file dst in a format, at w x h, turned by its EXIF orientation.
  * quality: 1 to 100 for JPEG (0: 90). A JPEG from a JPEG keeps its metadata. On failure dst is removed. */
 bool plat_image_write(const PlatChar *src, const PlatChar *dst, PlatImageFormat format, int w, int h, int quality);
+/* The pixels of a picture of 64 MP or less, 4 bytes each (R, G, B, 255), for free(). NULL on failure. Its orientation does not count. */
+unsigned char *plat_image_pixels(const PlatChar *path, int *w, int *h);
+/* The square of side pixels at x, y becomes the new JPEG dst with out_side pixels. On failure dst is removed. */
+bool plat_image_crop(const PlatChar *src, const PlatChar *dst, int x, int y, int side, int out_side, int quality);
 
 #endif

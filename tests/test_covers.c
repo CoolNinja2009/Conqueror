@@ -7,6 +7,8 @@
 
 #include "covers.h"
 #include "json.h"
+#include "plat/plat_base.h"
+#include "ytcover.h"
 
 TEST(json_values) {
     const char *t = "{\"a\": [1, 2.5, -3e2], \"s\": \"x\\\"y\\\\z\\n\\u00e9\\ud83d\\ude00\", \"t\": true, \"n\": null,"
@@ -435,10 +437,194 @@ TEST(beside) {
     CHECK(covers_remove_own(song));
 }
 
+/* ---- YouTube, with tests/ytdlp_stub.c in the place of yt-dlp and a folder of this test as its answers ---- */
+
+static wchar_t stub_dir[MAX_PATH * 2];
+
+static void answer(const wchar_t *name, const char *text) {
+    wchar_t path[MAX_PATH * 3];
+    _snwprintf(path, MAX_PATH * 3, L"%ls\\%ls", stub_dir, name);
+    if (text) write_bytes(path, text, strlen(text));
+    else DeleteFileW(path);
+}
+
+/* The calls since the last look. -1: one of them had a wrong option. */
+static int calls(void) {
+    wchar_t path[MAX_PATH * 3];
+    char text[4096] = "";
+    _snwprintf(path, MAX_PATH * 3, L"%ls\\calls.txt", stub_dir);
+    FILE *f = _wfopen(path, L"rb");
+    if (f) { text[fread(text, 1, sizeof text - 1, f)] = 0; fclose(f); }
+    DeleteFileW(path);
+    int n = 0;
+    for (const char *c = text; *c; c++) n += *c == '\n';
+    return strstr(text, "bad:") ? -1 : n;
+}
+
+static void upload(const char *id, const char *title, const char *track, int length) {
+    char text[1024];
+    wchar_t name[32];
+    snprintf(text, sizeof text, "{\"id\": \"%s\", \"title\": \"%s\", \"channel\": \"Mira Vale\", \"duration\": %d, \"description\": \"%s\", %s%s%s"
+             "\"thumbnails\": [{\"url\": \"https://i.ytimg.com/vi/%s/hq720.jpg\", \"height\": 720}]}", id, title, length, track ? "Provided to YouTube by X" : "A video",
+             track ? "\"artist\": \"Mira Vale\", \"album\": \"Paper Suns\", \"track\": \"" : "", track ? track : "", track ? "\", " : "", id);
+    _snwprintf(name, 32, L"%hs.json", id);
+    answer(name, text);
+}
+
+static bool stop_now(void *ctx) { return GetTickCount() > *(DWORD *)ctx; }
+
+/* With no server for the pictures (CONQUEROR_WEB_SERVER is empty), a search stops before the picture: the records and the calls are what counts here.
+ * tests/bare_player/covers_youtube.test has a server. */
+TEST(youtube) {
+    wchar_t exe[MAX_PATH * 2], song[MAX_PATH * 2], other[MAX_PATH * 2], pic[MAX_PATH * 2], dir[MAX_PATH], rec[MAX_PATH * 2];
+    GetModuleFileNameW(NULL, exe, MAX_PATH * 2);
+    wcscpy(wcsrchr(exe, L'\\') + 1, L"ytdlp_stub" PLAT_EXE);
+    if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) { printf("  no ytdlp_stub\n"); CHECK(false); return; }
+    fx_dir(L"yt");
+    fx_dir(L"songs");
+    fx_path(stub_dir, L"yt");
+    char u8[MAX_PATH * 4];
+    WideCharToMultiByte(CP_UTF8, 0, stub_dir, -1, u8, sizeof u8, NULL, NULL);
+    _putenv_s("YTDLP_STUB_DIR", u8);
+    SetEnvironmentVariableW(L"YTDLP_STUB_DIR", stub_dir);
+    SetEnvironmentVariableW(L"CONQUEROR_YTDLP", exe);
+    _putenv("BARE_TEST=x");
+    fx_file(L"songs\\Mira Vale - Slow Neon.mp3", "x");
+    fx_path(song, L"songs\\Mira Vale - Slow Neon.mp3");
+    CoverSong tags = { "Mira Vale", "Slow Neon", 47 };
+    CHECK(covers_folder(dir, MAX_PATH));
+
+    answer(L"search.json", "{\"entries\": [{\"id\": \"aaaaaaaaaaA\", \"title\": \"Slow Neon\"}, {\"id\": \"aaaaaaaaaaE\", \"title\": \"Slow Neon (Live)\"}, {\"id\": \"aaaaaaaaaaI\", \"title\": \"Slow Neon\"}]}");
+    upload("aaaaaaaaaaA", "Slow Neon", "Slow Neon", 90);      /* a wrong length; "I" is not there */
+
+    covers_set_youtube(false);
+    CHECK(!covers_youtube_enabled() && covers_enabled());
+    covers_find(song, 1, 1, &tags, NULL, NULL, pic, MAX_PATH * 2);
+    covers_set_youtube(true);
+    covers_set_enabled(false);
+    CHECK(!covers_youtube_enabled());
+    covers_find(song, 1, 1, &tags, NULL, NULL, pic, MAX_PATH * 2);
+    covers_set_enabled(true);
+    CHECK(covers_youtube_enabled());
+    CHECK(calls() == 0);                                        /* both switches */
+    CHECK(covers_find(song, 1, 1, NULL, NULL, NULL, pic, MAX_PATH * 2) != COVERS_FOUND);
+    CHECK(calls() == 0);                                        /* no length */
+
+    DWORD soon = GetTickCount() + 700;
+    answer(L"wait", "x");
+    CHECK(covers_find(song, 1, 1, &tags, stop_now, &soon, pic, MAX_PATH * 2) == COVERS_BUSY);
+    CHECK(GetTickCount() - soon < 5000);
+    answer(L"wait", NULL);
+    CHECK(calls() == 1);
+
+    answer(L"offline", "x");
+    CHECK(covers_find(song, 1, 1, &tags, NULL, NULL, pic, MAX_PATH * 2) != COVERS_FOUND);
+    answer(L"offline", NULL);
+    CHECK(calls() == 1);                                        /* no record, no pause: it asks again */
+    CHECK(covers_find(song, 1, 1, &tags, NULL, NULL, pic, MAX_PATH * 2) != COVERS_FOUND);
+    CHECK(calls() == 3);                                        /* the search and two uploads */
+    CHECK(covers_find(song, 1, 1, &tags, NULL, NULL, pic, MAX_PATH * 2) != COVERS_FOUND);
+    CHECK(calls() == 0);                                        /* "none" */
+
+    /* the ID in the name: no search */
+    upload("bbbbbbbbbbA", "Mira Vale - Glass Garden (Official Video)", NULL, 54);
+    fx_file(L"songs\\Glass Garden [bbbbbbbbbbA].mp3", "x");
+    fx_path(other, L"songs\\Glass Garden [bbbbbbbbbbA].mp3");
+    char id[12];
+    CHECK(covers_video_id(other, id) && !strcmp(id, "bbbbbbbbbbA"));
+    CoverSong only = { "", "Glass Garden", 55 };
+    CHECK(covers_find(other, 1, 1, &only, NULL, NULL, pic, MAX_PATH * 2) != COVERS_FOUND);   /* no server for the picture */
+    CHECK(calls() == 1);
+    CHECK(covers_find(other, 1, 1, &only, NULL, NULL, pic, MAX_PATH * 2) != COVERS_FOUND);
+    CHECK(calls() == 0);                                        /* the data of the upload stay */
+
+    /* a cover of YouTube that is wrong goes, and YouTube is not asked again */
+    CoverSong again = { "Mira Vale", "Afterglow", 61 };
+    unsigned long long h = covers_song_hash(&again);
+    static const unsigned char jpeg[2048] = { 0xFF, 0xD8, 0xFF, 0xE0 };
+    _snwprintf(pic, MAX_PATH * 2, L"%ls\\k-%016llx.jpg", dir, h);
+    write_bytes(pic, jpeg, sizeof jpeg);
+    _snwprintf(rec, MAX_PATH * 2, L"%ls\\y-%016llx.txt", dir, h);
+    write_bytes(rec, "album aaaaaaaaaaM\n", 18);
+    wchar_t got[MAX_PATH * 2];
+    CHECK(covers_find(song, 5, 5, &again, NULL, NULL, got, MAX_PATH * 2) == COVERS_FOUND);
+    CHECK(covers_source(got) == COVERS_FROM_YOUTUBE);
+    covers_reject(song, 5, 5);
+    CHECK(GetFileAttributesW(pic) == INVALID_FILE_ATTRIBUTES);
+    CHECK(covers_find(song, 6, 6, &again, NULL, NULL, got, MAX_PATH * 2) != COVERS_FOUND);
+    CHECK(calls() == 0);
+
+    /* YouTube wants to know if this is a person: a pause for all songs */
+    CoverSong third = { "Mira Vale", "Paper Suns", 40 };
+    answer(L"bot", "x");
+    CHECK(covers_find(song, 7, 7, &third, NULL, NULL, got, MAX_PATH * 2) != COVERS_FOUND);
+    answer(L"bot", NULL);
+    CHECK(calls() == 1);
+    CHECK(covers_find(song, 7, 7, &third, NULL, NULL, got, MAX_PATH * 2) != COVERS_FOUND);
+    CHECK(calls() == 0);
+    _snwprintf(rec, MAX_PATH * 2, L"%ls\\y-pause.txt", dir);
+    DeleteFileW(rec);
+
+    /* the limit of the day */
+    char text[64] = "";
+    _snwprintf(rec, MAX_PATH * 2, L"%ls\\y-budget.txt", dir);
+    FILE *f = _wfopen(rec, L"rb");
+    CHECK(f != NULL);
+    if (f) { text[fread(text, 1, 63, f)] = 0; fclose(f); }
+    unsigned long long day = 0;
+    int count = 0;
+    CHECK(sscanf(text, "%llu %d", &day, &count) == 2 && count == 7);
+    snprintf(text, sizeof text, "%llu 600\n", day);
+    write_bytes(rec, text, strlen(text));
+    CHECK(covers_find(song, 7, 7, &third, NULL, NULL, got, MAX_PATH * 2) != COVERS_FOUND);
+    CHECK(calls() == 0);
+    snprintf(text, sizeof text, "%llu 600\n", day - 1);         /* the count of yesterday */
+    write_bytes(rec, text, strlen(text));
+    answer(L"search.json", "an old version prints no JSON");
+    CHECK(covers_find(song, 7, 7, &third, NULL, NULL, got, MAX_PATH * 2) != COVERS_FOUND);
+    CHECK(calls() == 1);
+    CHECK(covers_find(song, 7, 7, &third, NULL, NULL, got, MAX_PATH * 2) != COVERS_FOUND);
+    CHECK(calls() == 0);                                        /* a pause too */
+    SetEnvironmentVariableW(L"CONQUEROR_YTDLP", NULL);
+    _putenv("BARE_TEST=");
+}
+
+/* CONQUEROR_COVERS_LIVE=youtube: the real YouTube with well-known songs, one with its ID and the others by a search. It prints what it finds. */
+TEST(live_youtube) {
+    char on[16] = "";
+    if (!GetEnvironmentVariableA("CONQUEROR_COVERS_LIVE", on, sizeof on) || strcmp(on, "youtube")) { printf("  (skipped)\n"); return; }
+    static const CoverSong songs[] = {
+        { "Queen", "Bohemian Rhapsody", 354 }, { "Daft Punk", "Get Lucky", 369 }, { "Adele", "Hello", 295 }, { "Nirvana", "Come As You Are", 219 },
+        { "Miles Davis", "So What", 562 }, { "Radiohead", "Creep", 238 }, { "a-ha", "Take On Me", 225 }, { "The Weeknd", "Blinding Lights", 200 },
+        { "\xE5\xAE\x87\xE5\xA4\x9A\xE7\x94\xB0\xE3\x83\x92\xE3\x82\xAB\xE3\x83\xAB", "First Love", 258 }, { "Kishore Kumar", "Roop Tera Mastana", 224 },
+        { "Fairuz", "Nassam Alayna El Hawa", 244 }, { "Dua Lipa", "Levitating", 203 }, { "Toto", "Africa", 100 } };   /* the last one has a wrong length */
+    static const char *const said[] = { "found", "none", "later", "stopped" };
+    int found = 0, n = (int)(sizeof songs / sizeof *songs);
+    wchar_t pause[MAX_PATH * 2];
+    fx_path(pause, L"covers\\y-pause.txt");   /* from the test before */
+    DeleteFileW(pause);
+    CHECK(ytcover_ready());
+    for (int i = 0; i < n; i++) {
+        uint64_t h = 0;
+        YtAnswer a = ytcover_find("", 0, &songs[i], &h, NULL, NULL);
+        printf("  %s, %s: %s k-%016llx\n", songs[i].artist, songs[i].title, said[a], (unsigned long long)h);
+        found += a == YT_FOUND;
+        if (i == n - 1) CHECK(a == YT_NONE);
+    }
+    uint64_t h = 0;
+    CHECK(ytcover_find("BSTsnWoslP4", 354, NULL, &h, NULL, NULL) == YT_FOUND && ytcover_source(h) == COVERS_FROM_YOUTUBE);
+    CHECK(ytcover_find("dQw4w9WgXcQ", 213, NULL, &h, NULL, NULL) == YT_FOUND && ytcover_source(h) == COVERS_FROM_VIDEO);
+    wchar_t dir[MAX_PATH];
+    covers_folder(dir, MAX_PATH);
+    printf("  %d of %d found. The pictures are in %ls. Press Enter.\n", found, n - 1, dir);
+    fflush(stdout);
+    if (GetEnvironmentVariableA("CONQUEROR_COVERS_KEEP", on, sizeof on)) getchar();
+}
+
 /* CONQUEROR_COVERS_LIVE=1: the real sources. */
 TEST(live) {
     char on[8];
-    if (!GetEnvironmentVariableA("CONQUEROR_COVERS_LIVE", on, sizeof on)) { printf("  (skipped)\n"); return; }
+    if (!GetEnvironmentVariableA("CONQUEROR_COVERS_LIVE", on, sizeof on) || strcmp(on, "1")) { printf("  (skipped)\n"); return; }
     wchar_t path[MAX_PATH * 2], got[MAX_PATH * 2];
     fx_dir(L"Live");
     fx_file(L"Live\\x.mp3", "x");
@@ -481,6 +667,8 @@ int main(void) {
     RUN(cache);
     RUN(own);
     RUN(beside);
+    RUN(youtube);
+    RUN(live_youtube);
     RUN(live);
     covers_shutdown();
     fx_end();

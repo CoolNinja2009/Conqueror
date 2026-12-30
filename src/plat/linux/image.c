@@ -1,6 +1,7 @@
 /* image.c: pictures with stb (image.h), and the image part of plat_quick.h. */
 #include "image.h"
 
+#include <errno.h>
 #include <math.h>
 
 #include "../plat_quick.h"
@@ -355,6 +356,45 @@ bool plat_image_write(const PlatChar *src, const PlatChar *dst, PlatImageFormat 
     free(px);
     free(file);
     free(s);
+    free(d);
+    return ok;
+}
+
+unsigned char *plat_image_pixels(const PlatChar *path, int *w, int *h) {
+    char *p = px_u8(path);
+    unsigned char *px = p ? lx_image_load(p, w, h) : NULL;
+    free(p);
+    if (px && (int64_t)*w * *h > 64000000) { free(px); px = NULL; }
+    return px;
+}
+
+bool plat_image_crop(const PlatChar *src, const PlatChar *dst, int x, int y, int side, int out_side, int quality) {
+    int w = 0, h = 0;
+    unsigned char *px = plat_image_pixels(src, &w, &h), *part = NULL;
+    char *d = px_u8(dst);
+    Out o = { 0 };
+    bool ok = false;
+    if (px && d && side > 0 && x >= 0 && y >= 0 && x + side <= w && y + side <= h && (part = malloc((size_t)side * (size_t)side * 4)) != NULL) {
+        for (int r = 0; r < side; r++) memcpy(part + (size_t)r * (size_t)side * 4, px + ((size_t)(y + r) * (size_t)w + (size_t)x) * 4, (size_t)side * 4);
+        if (out_side != side) {
+            unsigned char *z = lx_image_scale(part, side, side, out_side, out_side);
+            free(part);
+            part = z;
+        }
+        ok = part && stbi_write_jpg_to_func(put, &o, out_side, out_side, 4, part, quality) != 0 && !o.failed;
+        int fd = ok ? open(d, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666) : -1;
+        ok = fd >= 0;
+        for (size_t k = 0; ok && k < o.n;) {
+            ssize_t r = write(fd, o.p + k, o.n - k);
+            if (r > 0) k += (size_t)r;
+            else ok = r < 0 && errno == EINTR;
+        }
+        if (fd >= 0 && close(fd)) ok = false;
+        if (fd >= 0 && !ok) unlink(d);
+    }
+    free(o.p);
+    free(part);
+    free(px);
     free(d);
     return ok;
 }

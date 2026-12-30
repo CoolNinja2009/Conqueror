@@ -17,6 +17,7 @@
 #include "store.h"
 #include "tagread.h"
 #include "ui.h"
+#include "ytcover.h"
 #include "../plat/plat.h"
 
 #define KEPT L"player-queue.m3u8"
@@ -115,9 +116,18 @@ int queue_find(int64_t id) {
 
 const PlistItem *queue_now(void) { return Q.l.at >= 0 && Q.l.at < Q.l.n ? &Q.l.v[Q.l.at] : NULL; }
 
+void queue_drop_id(char *title) {
+    char id[YT_ID];
+    size_t n = strlen(title);
+    if (n <= 13 || !ytcover_id(title, id)) return;
+    n -= 13;
+    while (n && title[n - 1] == ' ') n--;
+    if (n) title[n] = 0;
+}
+
 void queue_title(const PlistItem *it, char *out, size_t cap) {
     if (it->title[0]) snprintf(out, cap, "%s", it->title);
-    else plist_name(it->path, false, out, cap);
+    else { plist_name(it->path, false, out, cap); queue_drop_id(out); }
 }
 
 /* ---- the mode ---- */
@@ -783,6 +793,7 @@ static void take_tags(void) {
                 snprintf(name.title, sizeof name.title, "%s", song.title);
                 snprintf(name.artist, sizeof name.artist, "%s", song.artist);
             } else libname_song(kit_base_name(it->path), &name);
+            queue_drop_id(name.title);
             plist_set(&it->title, t.title[0] ? t.title : name.title);
             plist_set(&it->artist, t.artist[0] ? t.artist : t.album_artist[0] ? t.album_artist : t.title[0] ? "" : name.artist);
             plist_set(&it->album, t.album);
@@ -796,6 +807,7 @@ static void take_tags(void) {
         } else if (!it->title[0]) {
             char label[300];
             libname_label(it->path, label, sizeof label);
+            queue_drop_id(label);
             plist_set(&it->title, label);
         }
     }

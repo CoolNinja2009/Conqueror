@@ -1,0 +1,18 @@
+# open: YouTube
+# youtube: yes
+# file: youtube/calls.txt has https://music.youtube.com/search?q=mira%20vale%20night%20ferry#songs
+click button "Queue"
+expect list-item "Night Ferry, Mira Vale"
+# from the last row to the first: a menu opens below its row
+right-click list-item "Night Ferry, Mira Vale"
+expect text "COVER FROM YOUTUBE"
+right-click list-item "Harbour Bells"
+expect text "COVER FROM YOUTUBE"
+right-click list-item "clip 7"
+expect text "COVER FROM THE VIDEO"
+shot "covers_youtube.png"
+click menu-item "Wrong cover"
+expect text "Cover removed. The player won't look for this one again."
+wait 1
+right-click list-item "clip 7"
+expect text "GENERATED COVER"

@@ -79,11 +79,13 @@ bool side_item_menu(int64_t id) {
                 art_of(it, 64, &art);
                 S.cover_of = id;
                 if (art == ART_GENERATED) kit_heading("GENERATED COVER");
+                if (art == ART_YOUTUBE) kit_heading("COVER FROM YOUTUBE");
+                if (art == ART_VIDEO) kit_heading("COVER FROM THE VIDEO");
                 if (kit_menu_row(BARE_ID("im_cover"), "Choose a cover\xE2\x80\xA6", "", false)) {
                     bare_file_dialog(BARE_ID("cover_file"), BARE_FILE_OPEN, "Pictures:jpg;jpeg;png;webp;bmp", NULL);
                     return true;
                 }
-                if (art == ART_ONLINE && kit_menu_row(BARE_ID("im_wrong"), "Wrong cover", "", false)) { art_wrong(it); return true; }
+                if ((art == ART_ONLINE || art == ART_YOUTUBE || art == ART_VIDEO) && kit_menu_row(BARE_ID("im_wrong"), "Wrong cover", "", false)) { art_wrong(it); return true; }
                 if (art == ART_OWN && kit_menu_row(BARE_ID("im_own"), "Remove my cover", "", false)) { art_remove_own(it); return true; }
             }
             if (it->kind == PLIST_SONG && kit_menu_row(BARE_ID("im_details"), "Get song details\xE2\x80\xA6", "", false)) { details_open(it, 1); return true; }

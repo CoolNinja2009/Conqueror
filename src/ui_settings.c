@@ -37,6 +37,7 @@
 #include "ui_settings.h"
 #include "ui_about.h"
 #include "setfind.h"
+#include "toolfind.h"
 
 typedef enum Section { S_APPEARANCE, S_PROFILES, S_LAYOUT, S_SIDEBAR, S_FILES, S_SEARCH, S_PLAYBACK, S_PRIVACY, S_STARTUP, S_CLEAN, S_ABOUT, S_COUNT } Section;
 
@@ -522,6 +523,18 @@ static void search(void) {
     }
 }
 
+/* A look at the folders of PATH in each frame would cost too much. */
+static bool has_ytdlp(void) {
+    static bool has;
+    static double looked = -10;
+    if (bare_time() - looked > 3) {
+        wchar_t exe[1024];
+        has = tool_find(L"yt-dlp", L"CONQUEROR_YTDLP", exe, 1024);
+        looked = bare_time();
+    }
+    return has;
+}
+
 static void playback(void) {
     heading("Playback");
     CARD() {
@@ -539,6 +552,16 @@ static void playback(void) {
         if (toggle(BARE_ID("set_covers"), "Find cover art online",
                    "For a song with no cover, the player sends its artist and title to iTunes, Deezer and MusicBrainz.", covers, true))
             covers_set_enabled(!covers);
+        divider();
+        if (toggle(BARE_ID("set_youtube"), "Find covers and names on YouTube",
+                   "For a song that these databases don't have, the player sends its artist and title, or the video ID in its file name, to YouTube.",
+                   covers_youtube_enabled(), covers))
+            covers_set_youtube(!covers_youtube_enabled());
+        if (covers_youtube_enabled() && !has_ytdlp()) {
+            divider();
+            if (action(BARE_ID("get_ytdlp"), "YouTube needs yt-dlp", "This free app reads the pages of YouTube. It isn't on this PC yet.", "Install yt-dlp"))
+                ui_download_install_ytdlp();
+        }
         divider();
         if (toggle(BARE_ID("set_games_online"), "Find game covers online",
                    "Games sends the names of your games to the Steam store to get covers and details.", ui_games_online_on(), true))

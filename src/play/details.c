@@ -107,6 +107,7 @@ static const char *state_text(const TagRow *r, unsigned fields, bool replace) {
 static void change_text(const TagRow *r, unsigned fields, char *out, size_t cap) {
     size_t n = 0;
     out[0] = 0;
+    if (fields && r->pick.source == TAG_YOUTUBE) n = (size_t)snprintf(out, cap, "From YouTube");
     for (int i = 0; i < TAG_FIELDS && n < cap; i++) {
         char x[16];
         if (fields & (1u << i)) n += (size_t)snprintf(out + n, cap - n, "%s%s: %s", n ? "  \xC2\xB7  " : "", labels[i], tagfind_text(&r->pick.tags, 1u << i, x));
@@ -201,7 +202,7 @@ void details_sheet(BareVec2 size) {
                 }
             }
             bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
-                bare_text(S.online ? "Names and lengths go to iTunes and MusicBrainz." : " ", .size = 11.5f, .color = FAINT, .nowrap = true, .ellipsis = true, .max_lines = 1);
+                bare_text(S.online ? covers_youtube_enabled() ? "Names and lengths go to iTunes and MusicBrainz, and video IDs to YouTube." : "Names and lengths go to iTunes and MusicBrainz." : " ", .size = 11.5f, .color = FAINT, .nowrap = true, .ellipsis = true, .max_lines = 1);
                 bare_box(.width = BARE_GROW);
                 if (job == TAGJOB_SEARCH) { if (kit_button(BARE_ID("dt_stop"), "Stop", false, false)) tagjob_cancel(); }
                 else if (S.undo && kit_button(BARE_ID("dt_undo"), "Undo last change", false, job != TAGJOB_NONE && !tagjob_rests())) tagjob_undo();

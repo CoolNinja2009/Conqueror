@@ -58,7 +58,8 @@ static BareImage look(const PlistItem *it, int px, ArtKind *kind, bool front) {
     }
     if (have) {
         BareImage img = bare_picture_(cover8, file);
-        *kind = img ? wcsstr(cover, L"k-") && covers_is_cache(cover) ? ART_ONLINE : ART_BESIDE : ART_LOADING;
+        static const ArtKind of[] = { [COVERS_FROM_DATABASE] = ART_ONLINE, [COVERS_FROM_YOUTUBE] = ART_YOUTUBE, [COVERS_FROM_VIDEO] = ART_VIDEO };
+        *kind = img ? wcsstr(cover, L"k-") && covers_is_cache(cover) ? of[covers_source(cover)] : ART_BESIDE : ART_LOADING;
         if (img || !bare_picture_failed(cover8, file)) return img;
     }
     *kind = ART_GENERATED;
@@ -81,6 +82,10 @@ ArtKind art_box(const PlistItem *it, float w, float h, float radius) {
         if (!img) kit_icon(it->kind == PLIST_SONG ? IC_AUDIO : IC_VIDEO, h * 0.36f, FAINT);
     }
     return kind;
+}
+
+const char *art_label(ArtKind kind) {
+    return kind == ART_GENERATED ? "Generated cover" : kind == ART_YOUTUBE ? "From YouTube" : kind == ART_VIDEO ? "From the video" : "";
 }
 
 /* ---- all songs ---- */

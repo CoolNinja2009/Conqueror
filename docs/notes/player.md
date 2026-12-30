@@ -33,6 +33,10 @@ picture and shows *Up next*.
 - **Commands to mpv.** mpv keeps about 1,000 answers. `queue.c` sends 400 commands at most and keeps the rest, or a long queue loses songs.
 - **The order of covers.** The choice of the user, the file, a picture next to the song, the internet, then a generated cover. A generated
   cover is never saved and never goes to a file. Large views show "Generated cover".
+- **YouTube (`../ytcover.c`).** A song that no database knows gets the cover of its album track. With a video ID in the name or the comment of
+  the file, only this upload counts. yt-dlp reads the pages, without the configuration and the cookies of the user. One call each 4
+  seconds, 600 in a day, and 6 hours of pause after a block. `CONQUEROR_COVERS_LIVE=youtube test_covers` tries it with known songs.
+  The switch is in Settings > Playback.
 - **Requests.** `src/webget.c` makes all of them. They contain the artist, title, album and length of a song, never a path. The switch for online
   search in Settings stops all of them, and private playback asks for nothing.
 - **Lyrics.** An `.lrc` file next to the song, the tag of the file, the cache (`lyrics` in the state folder), then LRCLIB. "Not found" stays for
@@ -47,6 +51,6 @@ picture and shows *Up next*.
 
 ## Tests
 
-- Without a window: `test_plist`, `test_shuffle`, `test_tagfind`, `test_tagwrite`, `test_covergen`, `test_lyrics`, `test_soundrule`, `test_store`, `test_covers`.
+- Without a window: `test_plist`, `test_shuffle`, `test_tagfind`, `test_tagwrite`, `test_covergen`, `test_lyrics`, `test_soundrule`, `test_store`, `test_covers`, `test_ytcover`, `test_toolfind`.
 - Hidden window: `python tools/test_player.py <build folder> [script.test]`. It makes its own media, answers as the music databases do, and
   makes no sound. `--keep <folder>` keeps the media for the next run.

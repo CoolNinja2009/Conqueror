@@ -13,7 +13,8 @@
  *   u-<hash of the path>.txt   the name of the picture that the user chose for a file:
  *   u-<hash of the path>-<time>.jpg or .png (a new name for each change)
  *   t-<hash of the path>.jpg  a JPEG copy of a picture next to a song in another format (covers_readable)
- *   settings.txt              "find=off" when the user turned the search off */
+ *   settings.txt              "find=off" when the user turned the search off, "youtube=off" for YouTube only
+ *   i-, y-                    of the search on YouTube (ytcover.h) */
 #ifndef CONQUEROR_COVERS_H
 #define CONQUEROR_COVERS_H
 
@@ -40,6 +41,10 @@ void covers_normalise(const char *in, char *out, size_t cap);
  * ...", and a variant mark ("slowed", "sped up", "reverb", "nightcore", "8d", ...) with all the words after it.
  * True for such a changed version: its duration does not count. */
 bool covers_clean(const char *in, char *out, size_t cap);
+/* The words of a name, also those in brackets. */
+void covers_plain(const char *in, char *out, size_t cap);
+/* The words of a title that make a different recording (live, remix, acoustic, ...), one bit for each. */
+unsigned covers_version(const char *name);
 /* The song in a file name (UTF-8, with or without its folder): "Artist - Title.mp3". A track number at the start
  * ("01 ", "01. ", "01 - ", "1-01 ") is removed. No " - ": a title only. False when no title is left. */
 bool covers_song_from_name(const char *name, CoverSong *out);
@@ -77,6 +82,9 @@ bool covers_folder(wchar_t *out, int cap);
 /* "Find cover art online": on unless the user turned it off. */
 bool covers_enabled(void);
 void covers_set_enabled(bool on);
+/* "Find covers and names on YouTube": on with covers_enabled, unless the user turned it off. */
+bool covers_youtube_enabled(void);
+void covers_set_youtube(bool on);
 /* The cached picture of a file, when the player found one for it and the file has the same size and last-write
  * time (FILETIME) now. For the file list: no network, and a small memory of recent answers, so it is fast enough
  * for each frame. */
@@ -132,6 +140,11 @@ void covers_moved(const wchar_t *path, uint64_t old_size, uint64_t old_mtime, ui
 void covers_reject(const wchar_t *path, uint64_t size, uint64_t mtime);
 /* True for a picture from the internet (a name of covers_cached). */
 bool covers_is_cache(const wchar_t *picture);
+/* Where such a picture comes from. */
+typedef enum CoversSource { COVERS_FROM_DATABASE, COVERS_FROM_YOUTUBE, COVERS_FROM_VIDEO } CoversSource;   /* VIDEO: the picture of the video of this file */
+CoversSource covers_source(const wchar_t *picture);
+/* The ID of the video that a song comes from: in its name ("Title [ID].mp3") or in its comment. */
+bool covers_video_id(const wchar_t *path, char id[12]);
 /* Stops the worker (it does not wait for a request that runs: the process can end). */
 void covers_shutdown(void);
 

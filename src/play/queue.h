@@ -30,6 +30,7 @@ static inline bool queue_music(void) { return Q.mode == PLIST_MUSIC; }
 /* The item that plays, or NULL. */
 const PlistItem *queue_now(void);
 /* Its title for the user, and its artist ("" when not known). */
+void    queue_drop_id(char *title);   /* removes the ID of a YouTube video at the end of a name */
 void queue_title(const PlistItem *it, char *out, size_t cap);
 
 /* Opens files, folders or playlist files in place of the queue, and plays. index: which one plays first. */

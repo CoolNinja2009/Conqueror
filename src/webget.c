@@ -23,6 +23,7 @@ static Host hosts[] = {
     { "coverartarchive.org", 300, 0 },
     { "lrclib.net", 500, 0 },
     { "api.deezer.com", 200, 0 },
+    { "i.ytimg.com", 500, 0 },
 };
 
 void web_encode(const char *in, char *out, size_t cap) {

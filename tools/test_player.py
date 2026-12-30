@@ -4,7 +4,7 @@
 
 Without scripts, all of tests/bare_player/ run, at the same time. Made-up songs, videos and subtitles are made once with ffmpeg. The first
 line of a script tells what the player opens: "# open: Music" (a path below the media folder), or "# open:" for nothing. "# args: ..." adds
-options of mpv. "# state: <name>=<text>" puts a file into the state folder ("|" is a line break, "{many}" is 3,000 songs). Pictures of "shot" go to
+options of mpv. "# youtube: yes" lets tests/ytdlp_stub.c answer in the place of yt-dlp (UPLOADS below). "# state: <name>=<text>" puts a file into the state folder ("|" is a line break, "{many}" is 3,000 songs). Pictures of "shot" go to
 <build folder>/bare-player.
 """
 import os, shutil, subprocess, sys, tempfile, glob
@@ -17,6 +17,27 @@ SONGS = [  # artist, album, year, genre, titles, has a cover
     ('Mira Vale', 'Paper Suns', 2019, 'Electronic', ['Paper Suns', 'Slow Neon', 'Glass Garden', 'Afterglow'], '0xd9822b'),
     ('Oskar Lindqvist Trio', 'Night Bus', 1998, 'Jazz', ['Night Bus', 'Two Stops Early', 'Rain on Platform 4', 'Last Call'], None),
 ]
+
+
+# What the false YouTube has, by the ID of the video: title, channel, seconds, and artist, track and album of an album track
+UPLOADS = {
+    'aaaaaaaaaaA': ('Harbour Bells', 'The Quiet Harbour', 40, ('The Quiet Harbour', 'Harbour Bells', 'Slack Water')),
+    'bbbbbbbbbbE': ('Mira Vale - Slow Neon (Official Video)', 'Mira Vale', 47, None),
+    'ccccccccccI': ('Night Ferry', 'Mira Vale', 33, ('Mira Vale', 'Night Ferry', 'Ferry Songs')),
+}
+
+
+def make_youtube(folder):
+    os.makedirs(folder)
+    for id, (title, channel, length, track) in UPLOADS.items():
+        data = dict(id=id, title=title, channel=channel, duration=length, description='Provided to YouTube by Made Up Records' if track else 'A video',
+                    thumbnails=[dict(url=f'https://i.ytimg.com/vi/{id}/hq720.jpg', height=720)])
+        if track:
+            data.update(artist=track[0], track=track[1], album=track[2], release_year=2021)
+        with open(os.path.join(folder, id + '.json'), 'w') as f:
+            json.dump(data, f)
+    with open(os.path.join(folder, 'search.json'), 'w') as f:
+        json.dump({'entries': [{'id': i, 'title': UPLOADS[i][0], 'channel': None, 'duration': None} for i in UPLOADS]}, f)
 
 
 class Databases(http.server.BaseHTTPRequestHandler):
@@ -57,6 +78,8 @@ class Databases(http.server.BaseHTTPRequestHandler):
             return self.answer({'recordings': [], 'release-groups': []})
         if host in ('picture', '127.0.0.1:' + str(self.server.server_port)):
             return self.answer(self.server.picture, 'image/png')
+        if host == 'i.ytimg.com':
+            return self.answer(self.server.thumbnails[UPLOADS[url.path.split('/')[3]][3] is not None], 'image/jpeg')
         if host == 'lrclib.net':
             if q.get('track_name') == 'Slow Neon':
                 return self.answer({'id': 1, 'trackName': 'Slow Neon', 'artistName': 'Mira Vale', 'duration': 47, 'instrumental': False, 'plainLyrics': 'One\nTwo',
@@ -114,6 +137,11 @@ def make_media(root, ffmpeg):
     for i, name in enumerate(['Mira Vale - Slow Neon', 'Mira Vale - Glass Garden', 'Mira Vale - Afterglow (Live)', 'Oskar Lindqvist Trio - Two Stops Early']):
         run('-f', 'lavfi', '-i', f'sine=frequency={250 + i * 30}:duration={[47, 54, 61, 47][i]}', '-c:a', 'libmp3lame', '-b:a', '64k', os.path.join(root, 'Untagged', name + '.mp3'))
     run('-f', 'lavfi', '-i', 'sine=frequency=330:duration=12', os.path.join(root, 'Loose', 'Unknown Song.mp3'))
+    os.makedirs(os.path.join(root, 'YouTube'))
+    for name, length in (('Harbour Bells [aaaaaaaaaaA]', 40), ('clip 7 [bbbbbbbbbbE]', 47), ('Mira Vale - Night Ferry', 33)):
+        run('-f', 'lavfi', '-i', f'sine=frequency=330:duration={length}', '-c:a', 'libmp3lame', '-b:a', '64k', os.path.join(root, 'YouTube', name + '.mp3'))
+    run('-f', 'lavfi', '-i', 'testsrc=s=720x720', '-vf', 'pad=1280:720:280:0:0x304860', '-frames:v', '1', os.path.join(root, 'album.jpg'))
+    run('-f', 'lavfi', '-i', 'testsrc2=s=1280x720', '-frames:v', '1', os.path.join(root, 'video.jpg'))
     world = os.path.join(root, 'World')
     os.makedirs(world)
     for i, name in enumerate(WORLD):
@@ -157,6 +185,7 @@ def main():
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Databases)
     with open(os.path.join(media, 'Paper Suns.png'), 'rb') as f:
         server.picture = f.read() + b'\0' * 4096
+    server.thumbnails = [open(os.path.join(media, n), 'rb').read() for n in ('video.jpg', 'album.jpg')]
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
     def run(script):
@@ -177,6 +206,10 @@ def main():
                 with open(os.path.join(state, name), 'w', encoding='utf-8') as f:
                     f.write(text.replace('{many}', '|'.join(['{media}/Loose/Unknown Song.mp3'] * 3000)).replace('|', '\n').replace('{media}', files))
             env = {**os.environ, 'CONQUEROR_STATE_DIR': state, 'MPV_HOME': os.path.join(root, 'mpv'), 'CONQUEROR_WEB_SERVER': '' if 'offline' in head else f'http://127.0.0.1:{server.server_port}'}
+            env['CONQUEROR_YTDLP'] = os.path.join(programs, 'no-yt-dlp')
+            if 'youtube' in head:
+                env.update(CONQUEROR_YTDLP=os.path.join(programs, 'ytdlp_stub' + end), YTDLP_STUB_DIR=os.path.join(state, 'youtube'))
+                make_youtube(env['YTDLP_STUB_DIR'])
             with open(script, encoding='utf-8') as f:
                 text = ('expect #play\n' if any(head.get('open', [])) else '') + f.read().replace('{media}', files.replace('\\', '/')).replace('{state}', state.replace('\\', '/'))
             own = os.path.join(root, os.path.basename(script))

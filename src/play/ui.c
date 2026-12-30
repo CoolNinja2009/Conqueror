@@ -326,6 +326,7 @@ static void top_bar(BareVec2 size, bool show) {
             const PlistItem *it = queue_now();
             char song[620];
             if (it && it->kind == PLIST_SONG && it->artist[0]) snprintf(song, sizeof song, "%.300s \xE2\x80\x93 %.300s", it->artist, it->title);
+            else if (it && it->kind == PLIST_SONG && !strstr(it->path, "://")) queue_title(it, song, sizeof song);
             else snprintf(song, sizeof song, "%s", P.title[0] ? P.title : "Conqueror Player");
             bare_text(song, .size = 13, .weight = BARE_SEMIBOLD, .color = BARE_WHITE,
                       .nowrap = true, .ellipsis = true, .max_lines = 1);
@@ -481,7 +482,8 @@ static void big_cover(BareVec2 size) {
     if (since < 0.4) { bare_wake_in(0.4f); return; }
     float room = size.x - side_width(size), s = fminf(fminf(room * 0.7f, size.y - 260), 460);
     bare_column(.position = BARE_ABSOLUTE, .x = (room - s) / 2, .y = (size.y - 110 - s) / 2, .width = s, .gap = 10, .align = BARE_CENTER, .passthrough = true) {
-        if (art_box(it, s, s, 14) == ART_GENERATED) bare_text("Generated cover", .size = 11.5f, .color = FAINT, .nowrap = true);
+        const char *label = art_label(art_box(it, s, s, 14));
+        if (label[0]) bare_text(label, .size = 11.5f, .color = FAINT, .nowrap = true);
     }
 }
 

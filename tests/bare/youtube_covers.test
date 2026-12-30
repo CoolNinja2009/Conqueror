@@ -1,0 +1,11 @@
+# The switch for YouTube in Settings goes with the one for cover art.
+key shortcut+l
+key shortcut+a
+type ":settings covers and names"
+key enter
+key enter
+expect #set_youtube checked
+click #set_youtube
+expect #set_youtube unchecked
+click #set_youtube
+expect #set_youtube checked

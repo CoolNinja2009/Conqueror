@@ -39,7 +39,7 @@ target_sources(ConquerorPlayer PRIVATE
 target_link_libraries(ConquerorPlayer PRIVATE conq_play)
 target_sources(Conqueror PRIVATE src/covergen_ui.c)
 
-foreach(name plist shuffle tagfind tagwrite covergen lyrics soundrule store)
+foreach(name plist shuffle tagfind tagwrite covergen lyrics soundrule store ytcover toolfind)
     set(source tests/test_${name}.c)
     if(NOT WIN32)
         conqueror_test_source(test_${name} source)

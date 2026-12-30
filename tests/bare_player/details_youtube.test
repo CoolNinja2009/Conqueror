@@ -1,0 +1,7 @@
+# open: YouTube
+# youtube: yes
+click button "Queue"
+click button "Queue options"
+click menu-item "Get song details…"
+expect text "New details for 2 songs."
+shot "details_youtube.png"

@@ -23,41 +23,12 @@ static void copy(char *out, size_t cap, const char *in) {
 
 /* ---- names ---- */
 
-/* Lower case and one space between words, with the text in brackets: covers_normalise removes that. */
-static void plain(const char *in, char *out, size_t cap) {
-    char open[N * 2];
-    size_t n = 0;
-    for (; in && *in && n + 1 < sizeof open; in++) open[n++] = strchr("()[]{}", *in) ? ' ' : *in;
-    open[n] = 0;
-    covers_normalise(open, out, cap);
-}
-
-/* Words that make a different recording. They must be in both titles or in none. */
-static const char *const versions[] = {
-    "live", "remix", "acoustic", "karaoke", "cover", "demo", "sped up", "slowed", "nightcore", "instrumental", "radio edit", "extended",
-    "unplugged", "reprise", "tribute", "8d", "orchestral", "a cappella", "acapella", "mix",
-};
-static unsigned version_of(const char *name) {
-    char p[N * 2 + 4], t[N * 2] = "";
-    plain(name, t, sizeof t);
-    char *plain_mix = strstr(t, "original mix");   /* the normal version of a dance track */
-    if (plain_mix) memset(plain_mix, ' ', 12);
-    snprintf(p, sizeof p, " %s ", t);
-    unsigned m = 0;
-    for (int i = 0; i < COUNT(versions); i++) {
-        char w[24];
-        snprintf(w, sizeof w, " %s ", versions[i]);
-        if (strstr(p, w)) m |= 1u << i;
-    }
-    return m;
-}
-
 /* A title that is a word of the list itself ("Live", "Cover Me"): the word counts in brackets or after " - " only. */
 static unsigned version_mark(const char *title) {
     const char *b = strpbrk(title, "([");
     const char *d = strstr(title, " - ");
     if (d && (!b || d < b)) b = d;
-    return b && b != title ? version_of(b) : 0;
+    return b && b != title ? covers_version(b) : 0;
 }
 
 bool tagfind_same(const char *a, const char *b) {
@@ -74,8 +45,8 @@ static void title_key(const char *in, char *out, size_t cap) {
     char *d = strstr(t, " - ");
     if (d && d > t) {
         char tail[N];
-        plain(d, tail, sizeof tail);
-        if (version_of(d) || strstr(tail, "remaster") || strstr(tail, "single version") || strstr(tail, "album version") || strstr(tail, "mono") || strstr(tail, "stereo")) *d = 0;
+        covers_plain(d, tail, sizeof tail);
+        if (covers_version(d) || strstr(tail, "remaster") || strstr(tail, "single version") || strstr(tail, "album version") || strstr(tail, "mono") || strstr(tail, "stereo")) *d = 0;
     }
     covers_normalise(t, out, cap);
 }
@@ -201,7 +172,7 @@ static int read_itunes(const JsonNode *root, TagHit *out, int max) {
         copy(h->tags.album, N, json_get_str(r, "collectionName"));
         copy(h->tags.album_artist, N, json_get_str(r, "collectionArtistName"));
         if (cut_tail(h->tags.album, " - Single")) h->kind = TAG_KIND_SINGLE;
-        else if (tagfind_same(h->tags.album_artist, "Various Artists") || (version_of(h->tags.album) & 1)) h->kind = TAG_KIND_OTHER;
+        else if (tagfind_same(h->tags.album_artist, "Various Artists") || (covers_version(h->tags.album) & 1)) h->kind = TAG_KIND_OTHER;
         cut_tail(h->tags.album, " - EP");
         if (!h->tags.album_artist[0]) copy(h->tags.album_artist, N, h->tags.artist);
         copy(h->tags.genre, sizeof h->tags.genre, json_get_str(r, "primaryGenreName"));
@@ -240,7 +211,7 @@ static int read_musicbrainz(const JsonNode *root, TagHit *out, int max) {
             TagHit h = { .source = TAG_MUSICBRAINZ, .length = json_get_num(r, "length", 0) / 1000, .kind = TAG_KIND_OTHER };
             const JsonNode *second = json_get(group, "secondary-types");
             if (!second || !second->child) h.kind = type && !strcmp(type, "Single") ? TAG_KIND_SINGLE : TAG_KIND_ALBUM;
-            unsigned v = note ? version_of(note) : 0;
+            unsigned v = note ? covers_version(note) : 0;
             if (v && !version_mark(title)) {   /* "live, 1998-06-01": a different recording */
                 if (snprintf(h.tags.title, N, "%s (%s)", title, note) >= N) continue;
             }
@@ -282,8 +253,8 @@ TagMatch tagfind_match(const TagWant *w, const TagHit *h) {
     char names[N * 3], want[N * 3];
     snprintf(names, sizeof names, "%s %s", h->tags.artist, h->tags.album);
     snprintf(want, sizeof want, "%s %s", w->have.artist, w->have.album);
-    plain(names, names, sizeof names);
-    plain(want, want, sizeof want);
+    covers_plain(names, names, sizeof names);
+    covers_plain(want, want, sizeof want);
     for (int i = 0; i < COUNT(fakes); i++) if (strstr(names, fakes[i]) && !strstr(want, fakes[i])) return TAG_NONE;
     if (!same_artist(w->have.artist, h->tags.artist)) {
         if (w->have.artist[0]) return TAG_NONE;
@@ -293,7 +264,7 @@ TagMatch tagfind_match(const TagWant *w, const TagHit *h) {
     if (w->length <= 0 || h->length <= 0) return album ? TAG_STRONG : TAG_WEAK;
     double d = fabs(w->length - h->length);
     if (d > 10) return TAG_NONE;
-    if ((version_of(h->tags.album) & 1) && !album) return TAG_WEAK;   /* from a concert */
+    if ((covers_version(h->tags.album) & 1) && !album) return TAG_WEAK;   /* from a concert */
     return d <= 3 || album ? TAG_STRONG : TAG_WEAK;
 }
 
@@ -349,6 +320,7 @@ void tagfind_choose(const TagWant *w, const TagHit *hits, int n, const char *alb
     const TagHit *b = &hits[best];
     out->match = tagfind_match(w, b);
     out->tags = b->tags;
+    out->source = b->source;
     copy(out->picture, sizeof out->picture, b->picture);
     if (out->match != TAG_STRONG) return;
     bool agree = false;

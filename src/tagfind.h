@@ -21,7 +21,7 @@ typedef struct TagWant {
     double length;      /* seconds, 0: not known */
 } TagWant;
 
-typedef enum TagSource { TAG_ITUNES, TAG_MUSICBRAINZ } TagSource;
+typedef enum TagSource { TAG_ITUNES, TAG_MUSICBRAINZ, TAG_YOUTUBE } TagSource;   /* YOUTUBE: the data of the video that the file comes from */
 typedef enum TagKind { TAG_KIND_ALBUM, TAG_KIND_SINGLE, TAG_KIND_OTHER } TagKind;   /* OTHER: a compilation, a concert, a soundtrack */
 
 typedef struct TagHit {
@@ -51,6 +51,7 @@ bool tagfind_vote(const TagWant *wants, int songs, const TagHit *hits, const int
 
 typedef struct TagPick {
     TagMatch match;
+    TagSource source;
     TagSet tags;
     unsigned sure;              /* the fields that the databases agree on */
     long long album_id;

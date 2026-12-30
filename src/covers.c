@@ -6,17 +6,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "covers_int.h"
 #include "json.h"
 #include "webget.h"
+#include "ytcover.h"
 #include "plat/plat.h"
 #include "plat/plat_http.h"
+#include "plat/plat_file.h"
 #include "plat/plat_paths.h"
 #include "plat/plat_quick.h"
 
-#define PATH_CAP 2048
+#define PATH_CAP COVERS_PATH
 #define ANSWER_MAX (2u << 20)          /* a JSON answer */
-#define PICTURE_MAX (8u << 20)         /* a picture */
-#define PICTURE_MIN 1024
+#define PICTURE_MAX COVERS_PICTURE_MAX
+#define PICTURE_MIN COVERS_PICTURE_MIN
 #define NOT_FOUND_FOR (7ull * 24 * 3600 * 10000000)   /* 7 days, in FILETIME units */
 #define DURATION_SLACK 10.0
 
@@ -214,6 +217,35 @@ static bool clean_words(char *w[], int *n) {
         else if (*n > 2 && phrase_at(w, *n, *n - 2, "out now")) { *n -= 2; more = true; }
     }
     return variant;
+}
+
+/* The words of a name, also those in brackets. */
+void covers_plain(const char *in, char *out, size_t cap) {
+    char open[COVERS_TEXT * 2];
+    size_t n = 0;
+    for (; in && *in && n + 1 < sizeof open; in++) open[n++] = strchr("()[]{}", *in) ? ' ' : *in;
+    open[n] = 0;
+    covers_normalise(open, out, cap);
+}
+
+/* Words that make a different recording. They must be in both titles or in none. */
+static const char *const versions[] = {
+    "live", "remix", "acoustic", "karaoke", "cover", "demo", "sped up", "slowed", "nightcore", "instrumental", "radio edit", "extended",
+    "unplugged", "reprise", "tribute", "8d", "orchestral", "a cappella", "acapella", "mix",
+};
+unsigned covers_version(const char *name) {
+    char p[COVERS_TEXT * 2 + 4], t[COVERS_TEXT * 2] = "";
+    covers_plain(name, t, sizeof t);
+    char *plain_mix = strstr(t, "original mix");   /* the normal version of a dance track */
+    if (plain_mix) memset(plain_mix, ' ', 12);
+    snprintf(p, sizeof p, " %s ", t);
+    unsigned m = 0;
+    for (size_t i = 0; i < sizeof versions / sizeof *versions; i++) {
+        char w[24];
+        snprintf(w, sizeof w, " %s ", versions[i]);
+        if (strstr(p, w)) m |= 1u << i;
+    }
+    return m;
 }
 
 /* covers_normalise, then clean_words. When nothing is left, the normalised text. */
@@ -553,20 +585,20 @@ bool covers_folder(wchar_t *out, int cap) {
 }
 
 /* A file of the cache folder: "<prefix><hash><suffix>". */
-static bool cache_file(wchar_t *out, int cap, const wchar_t *prefix, uint64_t hash, const wchar_t *suffix) {
+bool covers_file(wchar_t *out, int cap, const wchar_t *prefix, uint64_t hash, const wchar_t *suffix) {
     wchar_t dir[PATH_CAP];
     if (!covers_folder(dir, PATH_CAP)) return false;
     int n = swprintf(out, (size_t)cap, L"%ls" PLAT_SEPW L"%ls%016llx%ls", dir, prefix, (unsigned long long)hash, suffix);
     return n > 0 && n < cap;
 }
 
-static bool exists(const wchar_t *path) {
+bool covers_exists(const wchar_t *path) {
     uint32_t a = plat_attrs(path);
     return a != PLAT_ATTR_INVALID && !(a & PLAT_ATTR_DIRECTORY);
 }
 
 /* A small text file into buf (NUL-terminated); false when it is not there. */
-static bool read_small(const wchar_t *path, char *buf, size_t cap) {
+bool covers_read_small(const wchar_t *path, char *buf, size_t cap) {
     PlatFile *f = plat_file_open(path, PLAT_OPEN_READ | PLAT_SHARE_ALL);
     if (!f) return false;
     uint32_t got = 0;
@@ -577,7 +609,7 @@ static bool read_small(const wchar_t *path, char *buf, size_t cap) {
 }
 
 /* Writes data to a temporary file next to path, then puts it in place, so that a reader never sees half a file. */
-static bool write_file(const wchar_t *path, const void *data, size_t n) {
+bool covers_write_file(const wchar_t *path, const void *data, size_t n) {
     wchar_t tmp[PATH_CAP];
     if (swprintf(tmp, PATH_CAP, L"%ls.%u.tmp", path, (unsigned)plat_process_id()) < 0) return false;
     PlatFile *f = plat_file_open(tmp, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS);
@@ -590,45 +622,64 @@ static bool write_file(const wchar_t *path, const void *data, size_t n) {
 }
 
 static PlatLock settings_lock;
-static struct { bool known, on; uint64_t at; } settings;
+static struct { bool known, on, youtube; uint64_t at; } settings;
 
 static bool settings_path(wchar_t *out) {
     wchar_t dir[PATH_CAP];
     return covers_folder(dir, PATH_CAP) && swprintf(out, PATH_CAP, L"%ls" PLAT_SEPW L"settings.txt", dir) > 0;
 }
 
+/* Reads the switches again after a second: the other process can change them. Under settings_lock. */
+static void read_settings(void) {
+    uint64_t now = plat_ticks_ms();
+    if (settings.known && now - settings.at <= 1000) return;
+    wchar_t path[PATH_CAP];
+    char text[256] = "";
+    if (!settings_path(path) || !covers_read_small(path, text, sizeof text)) text[0] = 0;
+    settings.on = !strstr(text, "find=off");
+    settings.youtube = !strstr(text, "youtube=off");
+    settings.known = true;
+    settings.at = now;
+}
+
 bool covers_enabled(void) {
     plat_lock(&settings_lock);
-    uint64_t now = plat_ticks_ms();
-    if (!settings.known || now - settings.at > 1000) {   /* the other process can change it */
-        wchar_t path[PATH_CAP];
-        char text[256];
-        settings.on = !(settings_path(path) && read_small(path, text, sizeof text) && strstr(text, "find=off"));
-        settings.known = true;
-        settings.at = now;
-    }
+    read_settings();
     bool on = settings.on;
     plat_unlock(&settings_lock);
     return on;
 }
 
-void covers_set_enabled(bool on) {
-    wchar_t path[PATH_CAP];
-    if (!settings_path(path)) return;
-    const char *text = on ? "find=on\n" : "find=off\n";
-    write_file(path, text, strlen(text));
+bool covers_youtube_enabled(void) {
     plat_lock(&settings_lock);
-    settings.known = true;
-    settings.on = on;
+    read_settings();
+    bool on = settings.on && settings.youtube;
+    plat_unlock(&settings_lock);
+    return on;
+}
+
+static void set(bool find, bool on) {
+    wchar_t path[PATH_CAP];
+    char text[64];
+    if (!settings_path(path)) return;
+    plat_lock(&settings_lock);
+    read_settings();
+    if (find) settings.on = on;
+    else settings.youtube = on;
+    snprintf(text, sizeof text, "find=%s\nyoutube=%s\n", settings.on ? "on" : "off", settings.youtube ? "on" : "off");
+    covers_write_file(path, text, strlen(text));
     settings.at = plat_ticks_ms();
     plat_unlock(&settings_lock);
 }
+
+void covers_set_enabled(bool on) { set(true, on); }
+void covers_set_youtube(bool on) { set(false, on); }
 
 /* The song of a file, from its f- record, when its size and time are the same. */
 static bool file_record(uint64_t ph, uint64_t size, uint64_t mtime, uint64_t *song) {
     wchar_t path[PATH_CAP];
     char text[128];
-    if (!cache_file(path, PATH_CAP, L"f-", ph, L".txt") || !read_small(path, text, sizeof text)) return false;
+    if (!covers_file(path, PATH_CAP, L"f-", ph, L".txt") || !covers_read_small(path, text, sizeof text)) return false;
     unsigned long long s = 0, m = 0, k = 0;
     if (sscanf(text, "%llu %llu %llx", &s, &m, &k) != 3) return false;
     if (s != size || m != mtime) return false;
@@ -639,15 +690,15 @@ static bool file_record(uint64_t ph, uint64_t size, uint64_t mtime, uint64_t *so
 static void write_file_record(uint64_t ph, uint64_t size, uint64_t mtime, uint64_t song) {
     wchar_t path[PATH_CAP];
     char text[128];
-    if (!cache_file(path, PATH_CAP, L"f-", ph, L".txt")) return;
+    if (!covers_file(path, PATH_CAP, L"f-", ph, L".txt")) return;
     int n = snprintf(text, sizeof text, "%llu %llu %016llx\n", (unsigned long long)size, (unsigned long long)mtime,
                      (unsigned long long)song);
-    if (n > 0) write_file(path, text, (size_t)n);
+    if (n > 0) covers_write_file(path, text, (size_t)n);
 }
 
 /* ---- other picture formats ---- */
 
-#define COVER_SIDE 1200   /* a converted picture is at most this size */
+#define COVER_SIDE COVERS_SIDE
 
 /* The first bytes of a file are a JPEG or PNG picture. */
 static bool file_is_picture(const wchar_t *path) {
@@ -709,7 +760,7 @@ static bool beside_path(const wchar_t *song, int i, wchar_t *out, int cap) {
 static int beside_find(const wchar_t *song) {
     wchar_t path[PATH_CAP];
     for (int i = 0; i < BESIDE_COUNT; i++)
-        if (beside_path(song, i, path, PATH_CAP) && wcscmp(path, song) && exists(path)) return i;
+        if (beside_path(song, i, path, PATH_CAP) && wcscmp(path, song) && covers_exists(path)) return i;
     return -1;
 }
 
@@ -720,7 +771,7 @@ bool covers_beside(const wchar_t *song, wchar_t *picture, int cap) {
 
 bool covers_readable(const wchar_t *picture, wchar_t *out, int cap) {
     if (file_is_picture(picture)) return swprintf(out, (size_t)cap, L"%ls", picture) > 0;
-    return cache_file(out, cap, L"t-", path_hash(picture), L".jpg") && to_jpeg_com(picture, out);
+    return covers_file(out, cap, L"t-", path_hash(picture), L".jpg") && to_jpeg_com(picture, out);
 }
 
 /* ---- the covers that the user chose ---- */
@@ -743,14 +794,14 @@ static bool cache_named(const char *name, wchar_t *out, int cap) {
 static bool own_name(uint64_t ph, char name[OWN_NAME]) {
     wchar_t path[PATH_CAP];
     char text[128];
-    if (!cache_file(path, PATH_CAP, L"u-", ph, L".txt") || !read_small(path, text, sizeof text)) return false;
+    if (!covers_file(path, PATH_CAP, L"u-", ph, L".txt") || !covers_read_small(path, text, sizeof text)) return false;
     size_t n = strcspn(text, "\r\n");
     text[n] = 0;
     if (n < 3 || n >= OWN_NAME || strncmp(text, "u-", 2)) return false;
     for (size_t i = 0; i < n; i++)
         if (!strchr("0123456789abcdefgjnpu-.", text[i]) || (text[i] == '.' && text[i + 1] == '.')) return false;
     memcpy(name, text, n + 1);
-    return cache_named(name, path, PATH_CAP) && exists(path);
+    return cache_named(name, path, PATH_CAP) && covers_exists(path);
 }
 
 #define MEMO 512
@@ -799,14 +850,14 @@ int covers_set_own(const wchar_t *song, const wchar_t *picture) {
     do {
         snprintf(name, sizeof name, "u-%016llx-%016llx.%s", (unsigned long long)ph, (unsigned long long)stamp++, ext);
         ok = cache_named(name, path, PATH_CAP);
-    } while (ok && exists(path));
+    } while (ok && covers_exists(path));
     if (!ok) { free(bytes); return -1; }
-    if (copy_bytes) ok = write_file(path, bytes, (size_t)size);
+    if (copy_bytes) ok = covers_write_file(path, bytes, (size_t)size);
     else if (!to_jpeg_com(picture, path)) { free(bytes); return 0; }   /* not a picture that Windows can read */
     free(bytes);
     char text[OWN_NAME + 2];
     int n = snprintf(text, sizeof text, "%s\n", name);
-    if (ok) ok = cache_file(record, PATH_CAP, L"u-", ph, L".txt") && write_file(record, text, (size_t)n);
+    if (ok) ok = covers_file(record, PATH_CAP, L"u-", ph, L".txt") && covers_write_file(record, text, (size_t)n);
     if (!ok) { plat_delete_file(path); return -1; }
     if (had && strcmp(old, name) && cache_named(old, path, PATH_CAP)) plat_delete_file(path);
     forget(ph);
@@ -825,7 +876,7 @@ bool covers_remove_own(const wchar_t *song) {
     wchar_t path[PATH_CAP];
     bool had = own_name(ph, name);
     if (had && cache_named(name, path, PATH_CAP)) plat_delete_file(path);
-    if (cache_file(path, PATH_CAP, L"u-", ph, L".txt")) plat_delete_file(path);
+    if (covers_file(path, PATH_CAP, L"u-", ph, L".txt")) plat_delete_file(path);
     forget(ph);
     return had;
 }
@@ -842,8 +893,8 @@ bool covers_cached(const wchar_t *path, uint64_t size, uint64_t mtime, wchar_t *
         struct Memo fill = { ph, size, mtime, 0, now, true, false, { 0 }, -1 };
         if (own_name(ph, fill.own)) fill.found = true;   /* the cover that the user chose wins */
         else if ((fill.beside = beside_find(path)) >= 0) fill.found = true;
-        else fill.found = file_record(ph, size, mtime, &song) && song && cache_file(pic, PATH_CAP, L"k-", song, L".jpg") &&
-                          exists(pic);
+        else fill.found = file_record(ph, size, mtime, &song) && song && covers_file(pic, PATH_CAP, L"k-", song, L".jpg") &&
+                          covers_exists(pic);
         fill.song = song;
         *m = fill;
     }
@@ -856,7 +907,7 @@ bool covers_cached(const wchar_t *path, uint64_t size, uint64_t mtime, wchar_t *
     if (!found) return false;
     if (own[0]) return cache_named(own, picture, cap);
     if (beside >= 0) return beside_path(path, beside, picture, cap);
-    return cache_file(picture, cap, L"k-", song, L".jpg");
+    return covers_file(picture, cap, L"k-", song, L".jpg");
 }
 
 /* ---- the search ------------------------------------------------------------------------------------------------ */
@@ -894,8 +945,9 @@ static int save_picture(const char *url, uint64_t song, const Stop *q) {
     if (r <= 0) return r;
     int ok = 0;
     wchar_t path[PATH_CAP];
-    if (res.size >= PICTURE_MIN && covers_is_picture(res.body, res.size) && cache_file(path, PATH_CAP, L"k-", song, L".jpg"))
-        ok = write_file(path, res.body, res.size) ? 1 : -1;
+    if (res.size >= PICTURE_MIN && covers_is_picture(res.body, res.size) && covers_file(path, PATH_CAP, L"k-", song, L".jpg"))
+        ok = covers_write_file(path, res.body, res.size) ? 1 : -1;
+    if (ok > 0) ytcover_forget(song);
     free(res.body);
     return ok;
 }
@@ -965,9 +1017,9 @@ typedef enum { KEY_FOUND, KEY_NOT_FOUND, KEY_OFFLINE, KEY_STOPPED } KeyResult;
 static KeyResult search_song(const CoverSong *s, const Stop *q) {
     uint64_t song = covers_song_hash(s);
     wchar_t path[PATH_CAP];
-    if (cache_file(path, PATH_CAP, L"k-", song, L".jpg") && exists(path)) return KEY_FOUND;
+    if (covers_file(path, PATH_CAP, L"k-", song, L".jpg") && covers_exists(path)) return KEY_FOUND;
     char text[64];
-    if (cache_file(path, PATH_CAP, L"n-", song, L".txt") && read_small(path, text, sizeof text)) {
+    if (covers_file(path, PATH_CAP, L"n-", song, L".txt") && covers_read_small(path, text, sizeof text)) {
         unsigned long long at = strtoull(text, NULL, 10);
         if (at && plat_time_now() - at < NOT_FOUND_FOR) return KEY_NOT_FOUND;
     }
@@ -1013,9 +1065,9 @@ static KeyResult search_song(const CoverSong *s, const Stop *q) {
             }
         }
     }
-    if (answered && !failed && cache_file(path, PATH_CAP, L"n-", song, L".txt")) {
+    if (answered && !failed && covers_file(path, PATH_CAP, L"n-", song, L".txt")) {
         int n = snprintf(text, sizeof text, "%llu\n", (unsigned long long)plat_time_now());
-        if (n > 0) write_file(path, text, (size_t)n);
+        if (n > 0) covers_write_file(path, text, (size_t)n);
     }
     return answered ? KEY_NOT_FOUND : KEY_OFFLINE;
 }
@@ -1034,7 +1086,7 @@ static CoversState search(const wchar_t *file, uint64_t size, uint64_t mtime, co
                           wchar_t *picture) {
     uint64_t ph = path_hash(file), song = 0;
     if (file_record(ph, size, mtime, &song) && !song) return COVERS_NOT_FOUND;   /* the user said that the cover was wrong (covers_reject) */
-    if (song && cache_file(picture, PATH_CAP, L"k-", song, L".jpg") && exists(picture))
+    if (song && covers_file(picture, PATH_CAP, L"k-", song, L".jpg") && covers_exists(picture))
         return COVERS_FOUND;
 
     /* the keys, the most exact first: the tags; "Artist - Title" in the file name; then the words of the file name
@@ -1067,7 +1119,7 @@ static CoversState search(const wchar_t *file, uint64_t size, uint64_t mtime, co
             song = covers_song_hash(&keys[i]);
             write_file_record(ph, size, mtime, song);
             forget(ph);
-            return cache_file(picture, PATH_CAP, L"k-", song, L".jpg") ? COVERS_FOUND : COVERS_NOT_FOUND;
+            return covers_file(picture, PATH_CAP, L"k-", song, L".jpg") ? COVERS_FOUND : COVERS_NOT_FOUND;
         }
         if (r == KEY_NOT_FOUND) not_found = true;
     }
@@ -1076,24 +1128,55 @@ static CoversState search(const wchar_t *file, uint64_t size, uint64_t mtime, co
         char text[64];
         song = covers_song_hash(&keys[0]);
         wchar_t none[PATH_CAP];
-        bool known = cache_file(none, PATH_CAP, L"a-", song, L".txt") && read_small(none, text, sizeof text) &&
+        bool known = covers_file(none, PATH_CAP, L"a-", song, L".txt") && covers_read_small(none, text, sizeof text) &&
                      plat_time_now() - strtoull(text, NULL, 10) < NOT_FOUND_FOR;
         int r = known ? 0 : search_album(tags, song, q);
         if (r > 0) {
             write_file_record(ph, size, mtime, song);
-            return cache_file(picture, PATH_CAP, L"k-", song, L".jpg") ? COVERS_FOUND : COVERS_NOT_FOUND;
+            return covers_file(picture, PATH_CAP, L"k-", song, L".jpg") ? COVERS_FOUND : COVERS_NOT_FOUND;
         }
         if (!r && !known) {
             int n = snprintf(text, sizeof text, "%llu\n", (unsigned long long)plat_time_now());
-            if (n > 0) write_file(none, text, (size_t)n);
+            if (n > 0) covers_write_file(none, text, (size_t)n);
         }
         if (stopped(q)) return COVERS_BUSY;
+    }
+    if (covers_youtube_enabled()) {
+        const CoverSong *exact = NULL;
+        for (int i = 0; i < nkeys && !exact; i++) if (!keys[i].loose && keys[i].artist[0]) exact = &keys[i];
+        char id[YT_ID];
+        covers_video_id(file, id);
+        YtAnswer a = ytcover_find(id, duration, exact, &song, q->f, q->ctx);
+        if (a == YT_STOPPED) return COVERS_BUSY;
+        if (a == YT_FOUND) {
+            write_file_record(ph, size, mtime, song);
+            forget(ph);
+            return covers_file(picture, PATH_CAP, L"k-", song, L".jpg") ? COVERS_FOUND : COVERS_NOT_FOUND;
+        }
     }
     return not_found || !nkeys ? COVERS_NOT_FOUND : COVERS_OFFLINE;
 }
 
+bool covers_video_id(const wchar_t *file, char id[12]) {
+    char *text = malloc(PATH_CAP * 3);
+    bool found = text && plat_utf16_to_utf8(file, -1, text, PATH_CAP * 3) > 0 && ytcover_id(text, id);
+    PlatStat st;
+    /* the comment of the file: yt-dlp writes the address there. A file that is only online stays online */
+    if (text && !found && plat_stat(file, &st) && !(st.attrs & (PLAT_ATTR_OFFLINE | PLAT_ATTR_RECALL_ON_OPEN | PLAT_ATTR_RECALL_ON_DATA_ACCESS))) {
+        bool com = plat_thread_os_begin(PLAT_APARTMENT_UI);
+        PlatProps *p = plat_props_open(file, false);
+        found = p && plat_props_get(p, "System.Comment", text, PATH_CAP * 3) && ytcover_id_link(text, id);
+        if (p) plat_props_close(p);
+        if (com) plat_thread_os_end();
+    }
+    if (!found) id[0] = 0;
+    free(text);
+    return found;
+}
+
 void covers_reject(const wchar_t *path, uint64_t size, uint64_t mtime) {
-    uint64_t ph = path_hash(path);
+    uint64_t ph = path_hash(path), song = 0;
+    if (file_record(ph, size, mtime, &song) && song) ytcover_reject(song);
     write_file_record(ph, size, mtime, 0);
     forget(ph);
 }
@@ -1102,6 +1185,12 @@ bool covers_is_cache(const wchar_t *picture) {
     wchar_t dir[PATH_CAP];
     const wchar_t *name = wcsrchr(picture, PLAT_SEP);
     return name && name[1] == L'k' && name[2] == L'-' && covers_folder(dir, PATH_CAP) && !wcsncmp(dir, picture, wcslen(dir));
+}
+
+CoversSource covers_source(const wchar_t *picture) {
+    const wchar_t *name = wcsrchr(picture, PLAT_SEP);
+    if (!name || !covers_is_cache(picture)) return COVERS_FROM_DATABASE;
+    return ytcover_source(wcstoull(name + 3, NULL, 16));
 }
 
 CoversState covers_find(const wchar_t *path, uint64_t size, uint64_t mtime, const CoverSong *tags, bool (*stop)(void *ctx), void *ctx, wchar_t *picture, int cap) {
