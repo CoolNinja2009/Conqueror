@@ -580,7 +580,7 @@ static bool epub(mz_zip_archive *z, PicOut *o) {
             char v[256], h[512];
             const char *end = strchr(p, '>');
             if (!end) break;
-            if ((p[-1] != '<' && p[-1] != ':') || !attr(p + 1, end, "href", h, sizeof h)) continue;
+            if (p == xml || (p[-1] != '<' && p[-1] != ':') || !attr(p + 1, end, "href", h, sizeof h)) continue;
             bool sure = attr(p + 1, end, "properties", v, sizeof v) && strstr(v, "cover-image");
             if (sure || (id[0] && attr(p + 1, end, "id", v, sizeof v) && !strcmp(v, id))) snprintf(href, sizeof href, "%s", h);
             if (sure) break;
@@ -911,6 +911,7 @@ static bool gcode(PicSrc *s, PicOut *o) {
     int edge = 0;
     for (char *p = t; p && (p = strstr(p, "thumbnail")) != NULL; p++) {
         int w, h;
+        if (!strncmp(p, "thumbnail_QOI", 13)) continue;   /* nothing here reads QOI. A PNG or JPEG can be in the same file */
         char *at = strstr(p, "begin ");
         if (at && at - p < 24 && sscanf(at + 6, "%d%*c%d", &w, &h) == 2 && w > edge) edge = w, best = at;
     }

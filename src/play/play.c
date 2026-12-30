@@ -445,6 +445,7 @@ void win_fit_video(void) {
     int w = (int)(P.dw * s), h = (int)(P.dh * s);
     int minw = (int)(480 * bare_pixel_scale());
     if (w < minw) { h = h * minw / (w ? w : 1); w = minw; }
+    if (h > maxh) h = (int)maxh;   /* a tall video in a narrow window: black bars, and the title stays on the screen */
     int cx = (cur.left + cur.right) / 2, cy = (cur.top + cur.bottom) / 2;
     int x = cx - w / 2, y = cy - h / 2;
     if (x < wa.left) x = wa.left;
@@ -474,7 +475,7 @@ void win_fullscreen(bool on) {
 void win_pip(bool on) {
     if (on == P.pip || !plat_playwin_ready()) return;
     if (on) {
-        if (P.fullscreen) mpv_set_flag("fullscreen", false);
+        if (P.fullscreen) { mpv_set_flag("fullscreen", false); win_fullscreen(false); }   /* now: the event of mpv comes after the small window */
         plat_playwin_rect(&before_pip);
         PlatPlayRect wa = plat_playwin_monitor(true);
         double scale = bare_pixel_scale(), aspect = P.dw > 0 && P.dh > 0 && !vis_active() ? (double)P.dw / P.dh : 16.0 / 9.0;

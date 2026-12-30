@@ -8,6 +8,7 @@
 #include "covers.h"
 #include "json.h"
 #include "plat/plat_base.h"
+#include "webget.h"
 #include "ytcover.h"
 
 TEST(json_values) {
@@ -665,6 +666,18 @@ TEST(live) {
     }
 }
 
+static bool counted_stop(void *ctx) { ++*(int *)ctx; return true; }
+
+/* Requests that stop at once use no turn. No request goes to the network. */
+TEST(stopped_turns) {
+    int asked = 0;
+    for (int i = 0; i < 40; i++) {
+        PlatHttpResult r;
+        CHECK(web_get("https://itunes.apple.com/search", 1000, counted_stop, &asked, &r) == WEB_NONE);
+    }
+    CHECK(asked == 40);   /* a host with more than a minute of turns before this one is not asked */
+}
+
 int main(void) {
     fx_begin(L"covers");
     SetEnvironmentVariableW(L"CONQUEROR_STATE_DIR", fixture_root);
@@ -679,6 +692,7 @@ int main(void) {
     RUN(own);
     RUN(beside);
     RUN(youtube);
+    RUN(stopped_turns);
     RUN(live_youtube);
     RUN(live);
     covers_shutdown();

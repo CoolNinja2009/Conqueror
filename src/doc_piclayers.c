@@ -12,22 +12,24 @@
 
 static uint8_t clamp8(double v) { return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_t)(v + 0.5); }
 
-/* One big-endian sample as a byte. A float is linear light. */
-static uint8_t sample(const uint8_t *p, int bytes, bool real) {
+/* One big-endian sample as a byte. A float is linear light, but the transparency and a mask are values as they are (flat). */
+static uint8_t sample_as(const uint8_t *p, int bytes, bool real, bool flat) {
     if (bytes == 1 || !real) return p[0];
     if (bytes == 4) {
         uint32_t u = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
         float f;
         memcpy(&f, &u, 4);
-        return f > 0 ? clamp8(pow(f, 1 / 2.2) * 255) : 0;
+        return f > 0 ? clamp8((flat ? f : pow(f, 1 / 2.2)) * 255) : 0;
     }
     if (bytes == 2) {                                /* half */
         int e = p[0] >> 2 & 31, m = (p[0] & 3) << 8 | p[1];
         double f = p[0] & 0x80 || (!e && !m) ? 0 : e ? ldexp(1 + m / 1024.0, e - 15) : ldexp(m / 1024.0, -14);
-        return clamp8(pow(f, 1 / 2.2) * 255);
+        return clamp8((flat ? f : pow(f, 1 / 2.2)) * 255);
     }
     return p[0];
 }
+
+static uint8_t sample(const uint8_t *p, int bytes, bool real) { return sample_as(p, bytes, real, false); }
 
 /* ---- Photoshop ------------------------------------------------------------------------------------------------------- */
 
@@ -37,6 +39,7 @@ static bool photoshop(PicSrc *s, PicOut *o) {
     int64_t h = pic_u32(s, 14, true), w = pic_u32(s, 18, true);
     if (pic_u32(s, 0, true) != 0x38425053 || w < 1 || h < 1 || w > 300000 || h > 300000 || chans < 1 || chans > 56) return false;
     if (depth != 1 && depth != 8 && depth != 16 && depth != 32) return false;
+    if (mode == 2 && depth != 8) return false;       /* numbers of colours are bytes */
     uint64_t p = 26;
     uint8_t colours[768] = { 0 };
     uint32_t n = pic_u32(s, p, true);
@@ -137,7 +140,7 @@ static void over(uint8_t *d, const uint8_t *c, int a) {
 
 /* ---- GIMP ------------------------------------------------------------------------------------------------------------- */
 
-typedef struct Xcf { PicSrc *s; bool wide, real; int bytes, packed; } Xcf;
+typedef struct Xcf { PicSrc *s; bool wide, real, flat; int bytes, packed; } Xcf;   /* flat: the colours are not linear light */
 
 static uint64_t pointer(const Xcf *x, uint64_t *p) {
     uint64_t v = pic_u32(x->s, *p, true);
@@ -147,7 +150,7 @@ static uint64_t pointer(const Xcf *x, uint64_t *p) {
 }
 
 /* The pixels of a layer or a mask, with chans bytes for each pixel (free). */
-static uint8_t *tiles(const Xcf *x, uint64_t p, int w, int h, int *chans) {
+static uint8_t *tiles(const Xcf *x, uint64_t p, int w, int h, bool is_mask, int *chans) {
     PicSrc *s = x->s;
     int bpp = (int)pic_u32(s, p + 8, true);
     if ((int)pic_u32(s, p, true) != w || (int)pic_u32(s, p + 4, true) != h || bpp < 1 || bpp > 32 || bpp % x->bytes) return NULL;
@@ -184,7 +187,7 @@ static uint8_t *tiles(const Xcf *x, uint64_t p, int w, int h, int *chans) {
             for (int ty = 0; ty < th; ty++)
                 for (int tx = 0; tx < tw; tx++)
                     for (int c = 0; c < n; c++)
-                        out[((size_t)(y + ty) * w + xx + tx) * n + c] = sample(px + ((size_t)ty * tw + tx) * bpp + c * x->bytes, x->bytes, x->real && !(c == n - 1 && n % 2 == 0));
+                        out[((size_t)(y + ty) * w + xx + tx) * n + c] = sample_as(px + ((size_t)ty * tw + tx) * bpp + c * x->bytes, x->bytes, x->real, x->flat || is_mask || (c == n - 1 && n % 2 == 0));
         }
 done:
     free(in), free(px);
@@ -197,7 +200,7 @@ static bool gimp(PicSrc *s, PicOut *o) {
     int version = head[9] == 'v' ? atoi(head + 10) : 0;
     int w = (int)pic_u32(s, 14, true), h = (int)pic_u32(s, 18, true), base = (int)pic_u32(s, 22, true);
     if (w < 1 || h < 1 || (int64_t)w * h > MOST_PIXELS) return false;
-    Xcf x = { s, version >= 11, false, 1, 1 };
+    Xcf x = { s, version >= 11, false, false, 1, 1 };
     uint64_t p = 26;
     if (version >= 4) {
         int precision = (int)pic_u32(s, p, true);
@@ -205,6 +208,7 @@ static bool gimp(PicSrc *s, PicOut *o) {
         if (version >= 7) {
             x.bytes = precision < 200 ? 1 : precision < 300 || (precision >= 500 && precision < 600) ? 2 : precision < 700 ? 4 : 8;
             x.real = precision >= 500;
+            x.flat = precision % 100 != 0;
         }
     }
     uint8_t colours[768] = { 0 };
@@ -220,7 +224,27 @@ static bool gimp(PicSrc *s, PicOut *o) {
     uint8_t *all = calloc((size_t)w * h, 4);
     int n = 0;
     while (layer && n < 4096 && (layer[n] = pointer(&x, &p)) != 0) n++;
+    bool up[64] = { false };                         /* the groups around a layer that show. The file has a group before its layers */
+    for (int i = 0; layer && i < n; i++) {
+        uint64_t q = layer[i] + 12;
+        bool shown = true, group = false;
+        uint32_t depth = 0;
+        q += 4 + (uint64_t)pic_u32(s, q, true);
+        for (int k = 0; k < 1000; k++) {
+            uint32_t id = pic_u32(s, q, true), len = pic_u32(s, q + 4, true);
+            if (id == 8) shown = pic_u32(s, q + 8, true) != 0;
+            else if (id == 29) group = true;
+            else if (id == 30) depth = len / 4 ? len / 4 - 1 : 0;   /* its path of places from the top */
+            q += 8 + (uint64_t)len;
+            if (!id || q > s->size) break;
+        }
+        if (depth >= 64) continue;
+        shown = shown && (!depth || up[depth - 1]);
+        if (group) up[depth] = shown;
+        else if (!shown) layer[i] = 0;
+    }
     for (int i = n - 1; all && i >= 0; i--) {        /* from the lowest layer */
+        if (!layer[i]) continue;
         uint64_t q = layer[i];
         int lw = (int)pic_u32(s, q, true), lh = (int)pic_u32(s, q + 4, true), ox = 0, oy = 0, chans = 0, mc = 0;
         double opacity = 1;
@@ -239,7 +263,7 @@ static bool gimp(PicSrc *s, PicOut *o) {
         }
         if (!shown || group || lw < 1 || lh < 1 || (int64_t)lw * lh > MOST_PIXELS) continue;
         uint64_t hier = pointer(&x, &q), mask = pointer(&x, &q);
-        uint8_t *px = tiles(&x, hier, lw, lh, &chans), *m = NULL;
+        uint8_t *px = tiles(&x, hier, lw, lh, false, &chans), *m = NULL;
         if (px && mask && masked) {
             mask += 8, mask += 4 + (uint64_t)pic_u32(s, mask, true);
             for (int k = 0; k < 100; k++) {
@@ -247,7 +271,7 @@ static bool gimp(PicSrc *s, PicOut *o) {
                 mask += 8 + (uint64_t)pic_u32(s, mask + 4, true);
                 if (!id) break;
             }
-            m = tiles(&x, pointer(&x, &mask), lw, lh, &mc);
+            m = tiles(&x, pointer(&x, &mask), lw, lh, true, &mc);
         }
         for (int y = 0; px && y < lh; y++)
             for (int xx = 0; xx < lw; xx++) {

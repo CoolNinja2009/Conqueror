@@ -623,7 +623,7 @@ static void known_buttons(bool first_primary) {
         wchar_t has[LIB_PATH];
         for (int k = 0; k < library_folders() && !have; k++) {
             size_t n = library_folder(k, has, NULL) ? wcslen(has) : 0;
-            have = n && !plat_path_ncmp(path[i], has, n) && (!path[i][n] || plat_is_sep(path[i][n]));
+            have = n && !plat_path_ncmp(path[i], has, n) && (!path[i][n] || plat_is_sep(path[i][n]) || plat_is_sep(has[n - 1]));
         }
         if (!have && ui_button(PID("lib_known", i), i ? IC_MUSIC : IC_VIDEO, known[i].label, true, first_primary).clicked) add_folder(path[i]);
     }

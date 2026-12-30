@@ -146,6 +146,7 @@ bool lyricmany_start(const int64_t *ids, int n) {
     }
     if (!L.nids) { forget(); return false; }
     L.again = n == 1;           /* the user asks for this song: also when it was not found some days ago */
+    F.many = false;             /* the result of this search shows "Save as .lrc", not the Undo of an earlier save */
     L.c.total = L.nids;
     L.c.runs = L.on = L.shows = true;
     L.all = L.ended = false;

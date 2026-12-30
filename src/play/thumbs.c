@@ -51,12 +51,14 @@ static mpv_handle *make_mpv(void) {
 /* Waits for an event (playback-restart after a seek, file-loaded after a load); false on timeout or shutdown. */
 static bool wait_for(mpv_handle *h, mpv_event_id id, double secs) {
     double until = plat_ticks_ms() / 1000.0 + secs;
+    bool started = false;   /* before the start of the new file, the end is that of the file before */
     for (;;) {
         double left = until - plat_ticks_ms() / 1000.0;
         if (left <= 0) return false;
         mpv_event *e = M.mpv_wait_event(h, left);
         if (e->event_id == id) return true;
-        if (e->event_id == MPV_EVENT_SHUTDOWN || (e->event_id == MPV_EVENT_END_FILE && id == MPV_EVENT_FILE_LOADED)) return false;
+        if (e->event_id == MPV_EVENT_START_FILE) started = true;
+        if (e->event_id == MPV_EVENT_SHUTDOWN || (e->event_id == MPV_EVENT_END_FILE && started && id == MPV_EVENT_FILE_LOADED)) return false;
     }
 }
 
@@ -129,6 +131,7 @@ static unsigned worker(void *arg) {
         if (!T.mpv) break;
         if (loaded_gen != gen) {
             const char *load[] = { "loadfile", path, "replace", NULL };
+            while (M.mpv_wait_event(T.mpv, 0)->event_id != MPV_EVENT_NONE) {}
             M.mpv_command(T.mpv, load);
             if (!wait_for(T.mpv, MPV_EVENT_FILE_LOADED, 8)) { loaded_gen = gen; continue; }
             double d = 0;

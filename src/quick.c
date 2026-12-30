@@ -176,9 +176,10 @@ bool quick_field_value(const QkField *f, const char *in, char *out, int cap, con
     if (!why) why = &no_why;
     *why = NULL;
     if (!f || !out || cap < 2) { *why = "The value is too long."; return false; }
-    char t[1024];
+    char t[1025];
     trimmed(in ? in : "", t, (int)sizeof t);
     out[0] = 0;
+    if (strlen(t) >= 1024) { *why = "The value is too long."; return false; }   /* never write only the start */
     if (!t[0]) return true;   /* empty: clear the field */
     switch (f->type) {
     case QK_T_TEXT:
@@ -191,12 +192,12 @@ bool quick_field_value(const QkField *f, const char *in, char *out, int cap, con
         while (*p) {
             const char *e = p;
             while (*e && *e != ';' && *e != ',') e++;
-            char word[512];
+            char word[1024];
             int wn = (int)(e - p);
             if (wn >= (int)sizeof word) wn = (int)sizeof word - 1;
             memcpy(word, p, (size_t)wn);
             word[wn] = 0;
-            char w[512];
+            char w[1024];
             trimmed(word, w, (int)sizeof w);
             if (w[0]) {
                 int need = (int)strlen(w) + (o ? 2 : 0);

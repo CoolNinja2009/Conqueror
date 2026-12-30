@@ -34,6 +34,14 @@ TEST(choices_of_both_windows_stay) {
     CHECK(has(L"player-prefs.conf", "level=1") && has(L"player-prefs.conf", "night=1") && has(L"player-prefs.conf", "fade=3"));
 }
 
+TEST(an_empty_queue) {
+    wchar_t p[PLAT_PATH_MAX];
+    opts_state_file(L"player-queue.m3u8", p);
+    CHECK(store_write_queue(p, "a.mp3\n", 6, false) && has(L"player-queue.m3u8", "a.mp3"));
+    CHECK(!store_write_queue(p, NULL, 0, false) && has(L"player-queue.m3u8", "a.mp3"));   /* not read yet, or a failed read */
+    CHECK(store_write_queue(p, NULL, 0, true) && plat_attrs(p) == PLAT_ATTR_INVALID);     /* the user removed the last song */
+}
+
 TEST(many_songs_with_moved_words) {
     char key[40];
     for (int i = 0; i < 200; i++) {
@@ -69,6 +77,17 @@ TEST(plays_of_both_windows_stay) {
     plays_watched("a.mp3", false);
     store_close();
     CHECK(plays_of("a.mp3").plays == 0);
+}
+
+TEST(a_clear_holds_before_the_first_play) {   /* first: this program did not read the plays yet */
+    wchar_t p[PLAT_PATH_MAX];
+    uint64_t before = plat_time_now();
+    plat_sleep(50);
+    put(L"player-cleared", "1");
+    CHECK(store_cleared_after(before));
+    opts_state_file(L"player-cleared", p);
+    plat_delete_file(p);
+    CHECK(!store_cleared_after(before));
 }
 
 TEST(a_clear_in_conqueror_holds) {
@@ -135,7 +154,9 @@ int main(void) {
     if (plat_temp_dir(temp, 800) <= 0) return 1;
     swprintf(dir, 900, L"%lsconqueror-store-%u", temp, (unsigned)plat_process_id());
     plat_make_dirs(dir);
+    RUN(a_clear_holds_before_the_first_play);
     RUN(choices_of_both_windows_stay);
+    RUN(an_empty_queue);
     RUN(many_songs_with_moved_words);
     RUN(plays_of_both_windows_stay);
     RUN(a_clear_in_conqueror_holds);

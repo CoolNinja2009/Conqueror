@@ -197,6 +197,24 @@ TEST(m3u_round) {
     plist_free(&l);
 }
 
+TEST(m3u_cut_tag) {                                                             /* a tag that a buffer cut in a character does not break the names of the files */
+    PList l = LIST(ROOT S "\xE9\x9F\xB3.mp3", ROOT S "b.mp3");
+    plist_set(&l.v[0].title, "\xE9\x9F\xB3\xE6\xA5");
+    plist_set(&l.v[0].album, "\xC3\xA4\xC3");
+    char artist[600];
+    memset(artist, 'a', 511);
+    memcpy(artist + 511, "\xC3\xA4", 3);
+    plist_set(&l.v[1].artist, artist);
+    size_t n = 0;
+    char *t = plist_write(&l, NULL, NULL, &n);
+    PList r = { .at = -1 };
+    CHECK(t && plist_read(&r, t, n, ROOT, NULL) == 2);
+    CHECK(r.n == 2 && !strcmp(r.v[0].path, l.v[0].path) && !strcmp(r.v[0].title, "\xE9\x9F\xB3"));
+    free(t);
+    plist_free(&r);
+    plist_free(&l);
+}
+
 static void undouble(void) {
     PList l = { .at = -1 };
     char name[16];
@@ -220,6 +238,7 @@ int main(void) {
     RUN(episodes);
     RUN(m3u_read);
     RUN(m3u_round);
+    RUN(m3u_cut_tag);
     RUN(undouble);
     return TEST_EXIT();
 }

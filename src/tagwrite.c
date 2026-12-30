@@ -261,8 +261,9 @@ int tagwrite_undo(const wchar_t *journal, int *failed, int *waits, bool (*busy)(
         bool here = p != NULL;
         do {
             if (p && n < TAG_FIELDS && plat_props_get(p, l.prop, now, VALUE) && same_value(now, l.now)) {
-                names[n] = l.prop;
-                values[n++] = l.old;
+                int k = 0;   /* the same song two times in the queue: its first line has the value from before the change */
+                while (k < n && strcmp(names[k], l.prop)) k++;
+                if (k == n) { names[n] = l.prop; values[n++] = l.old; }
             }
             more = next_line(&at, &l);
         } while (more && !strcmp(l.path, file));

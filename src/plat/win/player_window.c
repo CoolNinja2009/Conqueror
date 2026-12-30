@@ -34,6 +34,7 @@ static PlatPlayKey play_key(WPARAM vk) {
     case VK_END: return PLAT_PLAYKEY_END;
     case VK_OEM_COMMA: return PLAT_PLAYKEY_COMMA;
     case 'P': return PLAT_PLAYKEY_P;
+    case VK_DELETE: return PLAT_PLAYKEY_DELETE;
     }
     return PLAT_PLAYKEY_OTHER;
 }
@@ -399,6 +400,7 @@ static LRESULT CALLBACK overlay_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         break;
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
         H->input();
+        if (msg == WM_SYSKEYDOWN && wp == VK_F4 && GetKeyState(VK_CONTROL) >= 0) { H->close(); return 0; }   /* Alt+F4 closes the window: it is no key for mpv */
         if (H->typing() && !(wp == VK_ESCAPE || (wp == VK_OEM_COMMA && GetKeyState(VK_CONTROL) < 0))) break;   /* typing in a field */
         bare_took_key = H->wants_key(play_key(wp));
         if (bare_took_key) break;

@@ -11,7 +11,7 @@
 #include "../plat/plat_time.h"
 
 bool kit_focus_first;
-static struct { char text[256]; double until; bool typing, typing_next; } K;
+static struct { char text[256]; double until; bool typing, typing_next; BareId slider; } K;
 
 BareAnim kit_fade(void) {
     static uint64_t next;
@@ -89,9 +89,18 @@ bool kit_switch(BareId id, const char *label, const char *help, bool on) {
 
 bool kit_slider(BareId id, const char *label, const char *value, float *v, float lo, float hi, float step, float def) {
     bool changed = false, moved = fabsf(*v - def) > step * 0.4f;
+    float old = *v;
+    if (bare_focused() == id) K.slider = id;
     bare_row(.width = BARE_GROW, .height = 30, .pad = { 0, 4, 0, 6 }, .gap = 10, .align = BARE_CENTER) {
         bare_row(.width = 76) bare_text(label, .size = 12.5f, .color = DIM, .nowrap = true);
-        if (bare_slider(v, lo, hi, .id = id, .width = BARE_GROW, .a11y = { .label = label })) { *v = roundf(*v / step) * step; changed = true; }
+        if (bare_slider(v, lo, hi, .id = id, .width = BARE_GROW, .a11y = { .label = label })) {
+            float way = *v - old;
+            *v = roundf(*v / step) * step;
+            /* a key moves 1% of the range, and that can be less than one step */
+            bool key = bare_key_pressed(BARE_KEY_LEFT) || bare_key_pressed(BARE_KEY_RIGHT) || bare_key_pressed(BARE_KEY_UP) || bare_key_pressed(BARE_KEY_DOWN);
+            if (key && fabsf(*v - old) < step * 0.5f) *v = fmaxf(lo, fminf(hi, *v + (way > 0 ? step : -step)));
+            changed = true;
+        }
         char name[96];
         snprintf(name, sizeof name, "Reset %s", label);
         bare_row(.id = BARE_IDI("kit_reset", (int)(id & 0x7FFFFFFF)), .width = 62, .height = 24, .radius = 7, .align = BARE_CENTER, .justify = BARE_CENTER, .passthrough = !moved, .focusable = moved,
@@ -103,6 +112,8 @@ bool kit_slider(BareId id, const char *label, const char *value, float *v, float
     }
     return changed;
 }
+
+bool kit_is_slider(BareId focus) { return focus && focus == K.slider; }
 
 bool kit_menu_row(BareId id, const char *label, const char *detail, bool checked) {
     bool clicked = false;

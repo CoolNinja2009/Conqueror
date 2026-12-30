@@ -194,6 +194,15 @@ static bool load_job(sqlite3 *db, void *ctx) {
 
 /* ---- reading ---- */
 
+/* False for a file that another program has locked now: that it has no length is not an answer about the file. */
+static bool can_read(const wchar_t *path) {
+    wchar_t api[PATH_CAP + 16];
+    path_for_api(api, countof(api), path);
+    PlatFile *f = plat_file_open(api, PLAT_OPEN_READ | PLAT_SHARE_ALL);
+    if (f) plat_file_close(f);
+    return f != NULL;
+}
+
 int64_t media_read_duration(const wchar_t *path, bool online_only) {
     return plat_media_duration_ms(path, online_only);
 }
@@ -213,11 +222,11 @@ static unsigned reader(void *arg) {
         uint64_t epoch = M.busy_epoch = M.cache_epoch;
         plat_unlock(&M.lock);
         int64_t ms = media_read_duration(r.path, r.online);
+        bool keep = ms >= 0 || (!r.online && can_read(r.path));   /* an online-only file's none may change once it's downloaded */
         plat_lock(&M.lock);
         if (gen != M.gen) { req_free(&r); break; }
         M.reading = false;
         M.busy = (Req){ 0 };
-        bool keep = ms >= 0 || !r.online;   /* an online-only file's none may change once it's downloaded */
         if (epoch == M.cache_epoch) {
             if (keep) save(r.norm, r.size, r.mtime, ms);
             remember(r.norm, r.hash, r.size, r.mtime, ms);   /* this run, either way */

@@ -12,6 +12,9 @@
 char *store_read(const wchar_t *path, size_t max, size_t *len);
 /* Writes a new file and puts it in the place of the old one, so that a stop at any time leaves one of the two. */
 bool store_write(const wchar_t *path, const void *data, size_t len);
+/* The queue of the next start. text NULL: there are no items. The file goes away only when the user emptied the queue. A queue that is
+ * empty because the file was not read yet, or could not be read, changes nothing. */
+bool store_write_queue(const wchar_t *path, const char *text, size_t len, bool emptied);
 
 /* Two windows can write the same files, so each write reads the file again and puts only its own changes on top. */
 

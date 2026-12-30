@@ -160,45 +160,55 @@ def psd(w, h, big=False, depth=8, mode=3, packed=True):
     return head + b'\0\1' + b''.join(struct.pack('>I' if big else '>H', len(r)) for r in rows) + b''.join(rows)
 
 
-def xcf(w, h, version=11, packed=1, z=False):
+def xcf(w, h, version=11, packed=1, real=False, hidden=False):
+    """real: 32-bit floats in linear light. hidden: a green layer on top, in a group that does not show."""
     ptr = '>Q' if version >= 11 else '>I'
-    im = art(w, h).convert('RGBA').tobytes()
-    head = b'gimp xcf v%03d\0' % version + struct.pack('>III', w, h, 0) + (struct.pack('>I', 150) if version >= 4 else b'')
+    p, size = struct.calcsize(ptr), 16 if real else 4
+    head = b'gimp xcf v%03d\0' % version + struct.pack('>III', w, h, 0) + (struct.pack('>I', 600 if real else 150) if version >= 4 else b'')
     head += struct.pack('>IIB', 17, 1, packed) + struct.pack('>II', 0, 0)
-    at = len(head) + struct.calcsize(ptr) * 3
-    layer = struct.pack('>III', w, h, 1) + struct.pack('>I', 2) + b'a\0' + struct.pack('>III', 6, 4, 255) + struct.pack('>III', 8, 4, 1)
-    layer += struct.pack('>IIii', 15, 8, 0, 0) + struct.pack('>II', 0, 0)
-    hier = at + len(layer) + struct.calcsize(ptr) * 2
-    layer += struct.pack(ptr, hier) + struct.pack(ptr, 0)
-    tiles = []
-    for y in range(0, h, 64):
-        for x in range(0, w, 64):
-            tw, th = min(64, w - x), min(64, h - y)
-            px = b''.join(im[((y + r) * w + x) * 4:((y + r) * w + x + tw) * 4] for r in range(th))
-            if packed == 2:
-                tiles.append(zlib.compress(px))
-            elif packed == 0:
-                tiles.append(px)
-            else:
-                out = b''
-                for c in range(4):
-                    p = px[c::4]
-                    i = 0
-                    while i < len(p):
-                        n = 1
-                        while i + n < len(p) and p[i + n] == p[i] and n < 3000:
-                            n += 1
-                        out += bytes([n - 1, p[i]]) if n <= 127 else b'\x7f' + struct.pack('>H', n) + p[i:i + 1]
-                        i += n
-                tiles.append(out)
-    p = struct.calcsize(ptr)
-    level = hier + 12 + 2 * p
-    data = level + 8 + p * (len(tiles) + 1)
-    out = struct.pack('>III', w, h, 4) + struct.pack(ptr, level) + struct.pack(ptr, 0) + struct.pack('>II', w, h)
-    for t in tiles:
-        out += struct.pack(ptr, data)
-        data += len(t)
-    return head + struct.pack(ptr, at) + bytes(p * 2) + layer + out + struct.pack(ptr, 0) + b''.join(tiles)
+
+    def layer(at, im, shown, *more):
+        out = struct.pack('>III', w, h, 1) + struct.pack('>I', 2) + b'a\0' + struct.pack('>III', 6, 4, 255) + struct.pack('>III', 8, 4, shown)
+        out += struct.pack('>IIii', 15, 8, 0, 0) + b''.join(more) + struct.pack('>II', 0, 0)
+        hier = at + len(out) + p * 2
+        level = hier + 12 + 2 * p
+        out += struct.pack(ptr, hier) + struct.pack(ptr, 0) + struct.pack('>III', w, h, size) + struct.pack(ptr, level) + struct.pack(ptr, 0) + struct.pack('>II', w, h)
+        tiles = []
+        for y in range(0, h, 64):
+            for x in range(0, w, 64):
+                px = im.crop((x, y, min(x + 64, w), min(y + 64, h))).tobytes()
+                if real:
+                    px = b''.join(struct.pack('>f', c / 255 if i % 4 == 3 else (c / 255) ** 2.2) for i, c in enumerate(px))
+                if packed == 2:
+                    tiles.append(zlib.compress(px))
+                elif packed == 0:
+                    tiles.append(px)
+                else:
+                    rows = b''
+                    for c in range(size):
+                        q, i = px[c::size], 0
+                        while i < len(q):
+                            n = 1
+                            while i + n < len(q) and q[i + n] == q[i] and n < 3000:
+                                n += 1
+                            rows += bytes([n - 1, q[i]]) if n <= 127 else b'\x7f' + struct.pack('>H', n) + q[i:i + 1]
+                            i += n
+                    tiles.append(rows)
+        data = at + len(out) + p * (len(tiles) + 1)
+        for t in tiles:
+            out += struct.pack(ptr, data)
+            data += len(t)
+        return out + struct.pack(ptr, 0) + b''.join(tiles)
+
+    layers = [(art(w, h).convert('RGBA'), 1)]
+    if hidden:
+        green = Image.new('RGBA', (w, h), (0, 200, 0, 255))
+        layers = [(green, 0, struct.pack('>II', 29, 0), struct.pack('>III', 30, 4, 0)), (green, 1, struct.pack('>IIII', 30, 8, 0, 0))] + layers
+    at, places, body = len(head) + p * (len(layers) + 2), b'', b''
+    for a in layers:
+        places += struct.pack(ptr, at + len(body))
+        body += layer(at + len(body), *a)
+    return head + places + bytes(p * 2) + body
 
 
 def ase(w, h):
@@ -258,7 +268,7 @@ def others():
                  ('large.psd', psd(6000, 4000)), ('a.psb', psd(700, 500, big=True))):
         size = {'large.psd': (2000, 1333), 'deep.psd': (300, 200), 'ink.psd': (300, 200)}.get(n, (700, 500))
         yield n, d, size, 'plain'
-    for n, a in (('new.xcf', (11, 1)), ('old.xcf', (3, 1)), ('zlib.xcf', (12, 2)), ('flat.xcf', (11, 0))):
+    for n, a in (('new.xcf', (11, 1)), ('old.xcf', (3, 1)), ('zlib.xcf', (12, 2)), ('flat.xcf', (11, 0)), ('float.xcf', (11, 1, True)), ('hidden.xcf', (11, 1, False, True))):
         yield n, xcf(300, 200, *a), (300, 200), 'plain'
     yield 'a.aseprite', ase(32, 16), (640, 320), 'plain'
     yield 'a.kra', zipped({'mimetype': 'application/x-krita', 'preview.png': coded(art(100, 75), 'PNG'), 'mergedimage.png': PNG}), small, 'plain'
@@ -294,6 +304,8 @@ def others():
     yield 'a.icns', b'icns' + struct.pack('>I', 16 + len(PNG)) + b'ic08' + struct.pack('>I', 8 + len(PNG)) + PNG, small, 'plain'
     yield 'a.afphoto', b'\0\xffKA' + os.urandom(3000) + wrong + b'x' * 50 + PNG + b'tail', small, 'plain'
     yield 'a.gcode', b'; thumbnail begin 16x16 40\n; AAAA\n; thumbnail end\n; thumbnail begin 400x300 99\n; ' + \
+        base64.encodebytes(PNG).replace(b'\n', b'\n; ') + b'thumbnail end\nG28\n', small, 'plain'
+    yield 'qoi.gcode', b'; thumbnail_QOI begin 640x480 40\n; cW9pZgAA\n; thumbnail_QOI end\n; thumbnail begin 400x300 99\n; ' + \
         base64.encodebytes(PNG).replace(b'\n', b'\n; ') + b'thumbnail end\nG28\n', small, 'plain'
     yield 'none.gcode', b'G28\nG1 X0\n', None, ''
     bgra = art(64, 48).convert('RGBA').transpose(Image.Transpose.FLIP_TOP_BOTTOM).tobytes()
@@ -365,7 +377,8 @@ def main():
             return name, code == 2, f'code {code}, not 2'
         if code:
             return name, False, f'code {code}'
-        im = ImageOps.exif_transpose(Image.open(dest)).convert('RGB')
+        im = ImageOps.exif_transpose(Image.open(dest)).convert('RGBA')
+        im = Image.alpha_composite(Image.new('RGBA', im.size, 'white'), im).convert('RGB')   # a transparency that is wrong shows
         if im.size != size:
             return name, False, f'{im.size}, not {size}'
         w, h = im.size

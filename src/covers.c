@@ -1133,6 +1133,7 @@ static CoversState search(const wchar_t *file, uint64_t size, uint64_t mtime, co
         int r = known ? 0 : search_album(tags, song, q);
         if (r > 0) {
             write_file_record(ph, size, mtime, song);
+            forget(ph);
             return covers_file(picture, PATH_CAP, L"k-", song, L".jpg") ? COVERS_FOUND : COVERS_NOT_FOUND;
         }
         if (!r && !known) {

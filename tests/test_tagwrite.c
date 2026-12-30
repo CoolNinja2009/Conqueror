@@ -121,6 +121,19 @@ TEST(a_change_that_fails_keeps_the_undo) {
     CHECK(tagwrite_read(a, &now) && !strcmp(now.title, "Paper Suns"));
 }
 
+TEST(a_song_two_times) {
+    wchar_t a[1200], j[1200];
+    at(a, L"b.mp3");
+    at(j, L"undo.txt");
+    make_mp3(a);
+    TagSet old = tags("Before", "", "", 0, 0), t = tags("Paper Suns", "", "", 0, 0), now;
+    CHECK(tagwrite_begin(j) && tagwrite_file(j, a, TAG_TITLE, &old) == TAGW_OK);
+    CHECK(tagwrite_begin(j) && tagwrite_file(j, a, TAG_TITLE, &t) == TAGW_OK && tagwrite_file(j, a, TAG_TITLE, &t) == TAGW_OK);
+    int failed = 9;
+    CHECK(tagwrite_undo(j, &failed, NULL, NULL, done, NULL) == 1 && !failed);
+    CHECK(tagwrite_read(a, &now) && !strcmp(now.title, "Before"));
+}
+
 TEST(long_values_stay) {
     wchar_t a[1200], j[1200];
     at(a, L"b.mp3");
@@ -149,6 +162,7 @@ int main(void) {
     RUN(write_and_take_back);
     RUN(files_that_stay);
     RUN(a_change_that_fails_keeps_the_undo);
+    RUN(a_song_two_times);
     RUN(long_values_stay);
     if (os) plat_thread_os_end();
     static const wchar_t *const names[] = { L"a\u00e4 song.mp3", L"b.mp3", L"undo.txt", L"other.txt", L"ro.mp3", L"undo2.txt", L"notes.txt", L"undo.txt.lock", L"other.txt.lock", L"undo2.txt.lock" };

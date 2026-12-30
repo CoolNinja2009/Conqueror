@@ -29,6 +29,7 @@ static PlatPlayKey play_key(SDL_Keycode k) {
     case SDLK_END: return PLAT_PLAYKEY_END;
     case SDLK_COMMA: return PLAT_PLAYKEY_COMMA;
     case SDLK_P: return PLAT_PLAYKEY_P;
+    case SDLK_DELETE: return PLAT_PLAYKEY_DELETE;
     default: return PLAT_PLAYKEY_OTHER;
     }
 }

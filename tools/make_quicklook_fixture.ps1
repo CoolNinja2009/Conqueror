@@ -11,6 +11,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# The script deletes -Path with all that is in it: only ever under %TEMP%.
+$tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') + '\'
+$full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+if (-not [IO.Path]::GetFullPath($full).TrimEnd('\').StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "The fixture goes under %TEMP% only ($tempRoot), because the script deletes -Path. Choose a folder there."
+}
 if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $Path | Out-Null
 $Path = (Resolve-Path -LiteralPath $Path).Path

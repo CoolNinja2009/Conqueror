@@ -54,6 +54,11 @@ bool store_write(const wchar_t *path, const void *data, size_t len) {
     return ok;
 }
 
+bool store_write_queue(const wchar_t *path, const char *text, size_t len, bool emptied) {
+    if (text) return store_write(path, text, len);
+    return emptied && plat_delete_file(path);
+}
+
 /* ---- the choices ---- */
 
 static struct { char key[40], value[256]; } prefs[MAX_PREFS];
@@ -230,7 +235,7 @@ static uint64_t cleared_at(void) {
 }
 bool store_cleared_after(uint64_t t) {
     uint64_t c = cleared_at();
-    return c > t && began && c > began;
+    return c > t;
 }
 
 Plays plays_of(const char *path) {

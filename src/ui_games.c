@@ -165,6 +165,18 @@ static void add_saved(Game *g) {
     if (minutes > g->minutes) g->minutes = minutes;
 }
 
+/* A game has a new key: its last play and play time go with it. */
+static void move_saved(const char *from, const char *to) {
+    static const char *const what[] = { "played", "time" };
+    for (int i = 0; i < countof(what); i++) {
+        char a[64], b[64];
+        saved_key(what[i], from, a, sizeof a);
+        saved_key(what[i], to, b, sizeof b);
+        int64_t v = db_get_int(a, 0);
+        if (v) db_set_int(b, v);
+    }
+}
+
 /* The time that the counter found since the last frame. */
 static void count_play(void) {
     char key[ID_MAX], own[ID_MAX], k[64];
@@ -419,8 +431,12 @@ static void edit_save(void) {
     if ((E.add || E.manual) && !name[0]) { snprintf(E.error, sizeof E.error, "Enter a name."); E.focus = true; return; }
     u8_from_w(exe, sizeof exe, E.exe, -1);
     if (!U.choices) scan();
+    bool moved = E.manual && strcmp(E.key, exe);   /* the program is the key of a game that the user added */
     if (E.add || E.manual) {
-        if (E.manual && strcmp(E.key, exe)) for (const char *k = "!#@$"; *k; k++) choose_key(*k, E.key, NULL, false);
+        if (moved) {
+            for (const char *k = "!#@$"; *k; k++) choose_key(*k, E.key, NULL, false);
+            move_saved(E.key, exe);
+        }
         snprintf(E.key, sizeof E.key, "%s", exe);
         choose_key('!', E.key, name, true);
         U.sel_store = GAME_FOLDER;
@@ -432,7 +448,7 @@ static void edit_save(void) {
     }
     choose_key('@', E.key, E.picture, E.picture[0] != 0);
     snprintf(number, sizeof number, "%u", E.app);
-    if (E.app != E.old_app) choose_key('$', E.key, number, E.app != 0);
+    if (E.app != E.old_app || (moved && E.app)) choose_key('$', E.key, number, E.app != 0);
     if (E.add) app_toast("Added %s to Games.", name);
     E.open = false;
 }
@@ -476,19 +492,6 @@ bool ui_games_add(Tab *t, const wchar_t *dir) {
     return true;
 }
 
-/* A drive, or a folder of the user that holds all kinds of files. */
-static bool shared_folder(const wchar_t *dir) {
-    static const PlatKnownFolder known[] = { PLAT_FOLDER_DOWNLOADS, PLAT_FOLDER_DESKTOP, PLAT_FOLDER_DOCUMENTS };
-    wchar_t up[ADDR_MAX];
-    bool shared = !path_parent(dir, up, ADDR_MAX);
-    for (int i = 0; i < countof(known) && !shared; i++) {
-        wchar_t *k = plat_known_folder(known[i], PLAT_KNOWN_DONT_VERIFY);
-        shared = k && !plat_path_cmp(k, dir);
-        free(k);
-    }
-    return shared;
-}
-
 static void act_run(const Game *g, Act a) {
     if (!g || a == ACT_NONE || !can(g, a)) return;
     wchar_t in[ADDR_MAX] = L"";
@@ -507,7 +510,7 @@ static void act_run(const Game *g, Act a) {
         saved_key("played", key, k, sizeof k);
         db_set_int(k, (int64_t)plat_time_now());
         /* a program that the user added can be in a folder of many programs: then only the program itself counts */
-        games_play_start(key, g->dir, g->manual && g->exe && shared_folder(g->dir) ? g->exe : NULL, app_wake);
+        games_play_start(key, g->dir, g->manual && g->exe && games_shared_folder(g->dir) ? g->exe : NULL, app_wake);
         { int i = games_find(U.list, g->store, g->id); if (i >= 0) { U.list->v[i].played = plat_time_now(); U.stale = true; } }
         break;
     case ACT_OPEN: open_folder(g->dir, false); break;
@@ -903,6 +906,7 @@ void ui_games_view(void) {
 /* ---- the keys ------------------------------------------------------------------------------------------------------ */
 
 static void move(int step, bool edge) {
+    if (U.stale) make_order();   /* the Home block of the other pane can have a new, shorter list */
     if (!U.n_order) return;
     int at = -1;
     for (int k = 0; k < U.n_order; k++) {
@@ -970,7 +974,7 @@ static void edit_sheet(void) {
                     char pic[ADDR_MAX * 3] = "";
                     GameFacts f;
                     if (!E.picture[0] && (!E.usual[0] || E.app != E.old_app) && E.name[0] && (!E.add || E.app))
-                        games_online_get(E.app ? "?edit" : E.key, E.name, E.app, false, &f, pic, sizeof pic);
+                        games_online_get("?edit", E.name, E.app, false, &f, pic, sizeof pic);   /* its own key: the list asks for the game too */
                     cover_box(E.picture[0] ? E.picture : pic[0] ? pic : E.usual, NULL, E.exe, cover_h, false);
                     if (ui_button(BARE_ID("gm_edit_pic"), 0, "Choose cover", true, false).clicked) edit_picture();
                     if (E.picture[0] && ui_button(BARE_ID("gm_edit_nopic"), 0, "Reset cover", true, false).clicked) E.picture[0] = 0;

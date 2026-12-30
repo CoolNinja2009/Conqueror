@@ -160,7 +160,7 @@ static void context_menu(void) {
         U.menu = MENU_NONE;
     }
     kit_separator();
-    if (P.path[0] && kit_menu_row(BARE_ID("cx_folder"), "Show in folder", "", false)) {
+    if (P.path[0] && !strstr(P.path, "://") && kit_menu_row(BARE_ID("cx_folder"), "Show in folder", "", false)) {
         wchar_t w[2048];
         if (plat_utf8_to_utf16(P.path, -1, w, 2048)) plat_playwin_show_in_folder(w);
         U.menu = MENU_NONE;
@@ -643,7 +643,7 @@ bool ui_key(PlatPlayKey vk) {
     if (vk == PLAT_PLAYKEY_COMMA && ctrl) { opts_toggle(); return true; }
     if (vk == PLAT_PLAYKEY_ESCAPE && opts_open()) { opts_toggle(); return true; }
     if (vk == PLAT_PLAYKEY_ESCAPE && U.menu != MENU_NONE) { U.menu = MENU_NONE; bare_wake(); return true; }
-    if (vk == PLAT_PLAYKEY_ESCAPE && U.kbd && U.focus) { U.blur = true; bare_wake(); return true; }   /* back to the video's keys */
+    if (vk == PLAT_PLAYKEY_ESCAPE && ((U.kbd && U.focus) || kit_typing())) { U.blur = true; bare_wake(); return true; }   /* back to the video's keys */
     if (vk == PLAT_PLAYKEY_ESCAPE && P.pip) { win_pip(false); return true; }
     /* Alt+P: mpv keeps P (pause) and Shift+P */
     if (vk == PLAT_PLAYKEY_P && plat_playwin_held(PLAT_PLAYMOD_ALT) && !ctrl && !plat_playwin_held(PLAT_PLAYMOD_SHIFT)) {
@@ -656,11 +656,13 @@ bool ui_key(PlatPlayKey vk) {
 bool ui_wants_key(PlatPlayKey vk) {
     if (plat_playwin_held(PLAT_PLAYMOD_CTRL) || plat_playwin_held(PLAT_PLAYMOD_ALT)) return false;
     if (vk == PLAT_PLAYKEY_TAB) { U.kbd = true; bare_wake(); return true; }
+    if (vk == PLAT_PLAYKEY_ESCAPE && U.menu == MENU_NONE && !opts_open() && (details_is_open() || side_dragging())) return true;
     if (!U.kbd || !U.focus) return false;
     if (vk == PLAT_PLAYKEY_RETURN || vk == PLAT_PLAYKEY_SPACE) return true;
+    if (vk == PLAT_PLAYKEY_DELETE) return side_open() == SIDE_QUEUE;
     bool arrow = vk == PLAT_PLAYKEY_LEFT || vk == PLAT_PLAYKEY_RIGHT || vk == PLAT_PLAYKEY_UP || vk == PLAT_PLAYKEY_DOWN ||
                  vk == PLAT_PLAYKEY_HOME || vk == PLAT_PLAYKEY_END;
-    return arrow && U.focus == BARE_ID("volume");
+    return arrow && (U.focus == BARE_ID("volume") || kit_is_slider(U.focus));
 }
 
 bool ui_over_controls(void) { return U.over_ui || U.menu != MENU_NONE || opts_open(); }

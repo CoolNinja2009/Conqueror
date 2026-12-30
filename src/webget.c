@@ -59,11 +59,16 @@ static bool turn(Host *h, bool (*stop)(void *), void *ctx) {
     if (at - now > 60000) { plat_unlock(&lock); return false; }
     h->next = at + h->gap;
     plat_unlock(&lock);
-    while ((now = plat_ticks_ms()) < at) {
-        if (stop && stop(ctx)) return false;
+    bool stopped = stop && stop(ctx);
+    while (!stopped && (now = plat_ticks_ms()) < at) {
         plat_sleep((uint32_t)(at - now < 100 ? at - now : 100));
+        stopped = stop && stop(ctx);
     }
-    return !stop || !stop(ctx);
+    if (!stopped) return true;
+    plat_lock(&lock);
+    if (h->next == at + h->gap) h->next = at;   /* the turn was not used: else a few fast changes of the song block the host for a minute */
+    plat_unlock(&lock);
+    return false;
 }
 
 static WebAnswer ask(const char *url, const char *headers, const char *form, size_t max, bool (*stop)(void *ctx), void *ctx, PlatHttpResult *res) {

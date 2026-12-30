@@ -387,7 +387,7 @@ void picture_page(void) {
         bare_row(.pad = { 12, 0, 0, 0 }) {
             if (kit_button(BARE_ID("pic_reset"), "Reset the picture", false, false)) {
                 static const char *const zero[] = { "panscan", "video-zoom", "video-rotate", "brightness", "contrast", "saturation", "gamma", "video-pan-x", "video-pan-y" };
-                for (size_t i = 0; i < sizeof zero / sizeof *zero; i++) mpv_set_double(zero[i], 0);
+                for (size_t i = 0; i < sizeof zero / sizeof *zero; i++) mpv_cmd("set", zero[i], "0");   /* as text: video-rotate does not take a number with a point */
                 mpv_cmd("set", "video-aspect-override", "-1");
                 mpv_set_double("speed", 1);
                 if (turned) turn(0);

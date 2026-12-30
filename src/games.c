@@ -785,12 +785,14 @@ int games_program_score(const char *file, uint64_t size, const char *folder, boo
     char p[260], f[260];
     int np = plain(file, (size_t)(dot - file), p, sizeof p);
     if (!np) return -1;
-    for (int i = 0; i < countof(never); i++) if (strstr(p, never[i])) return -1;
     char title[260];
     games_title(folder, title, sizeof title);
     int nf = plain(title, sizeof title, f, sizeof f), score = 100;
+    bool fits = nf > 2 && np > 2 && (strstr(p, f) || strstr(f, p));
+    for (int i = 0; i < countof(never); i++)      /* CrashBandicoot.exe in "Crash Bandicoot" is the game */
+        if (strstr(p, never[i]) && !(fits && strstr(f, never[i]))) return -1;
     if (nf && !strcmp(p, f)) score += 100;
-    else if (nf > 2 && np > 2 && (strstr(p, f) || strstr(f, p))) score += 60;
+    else if (fits) score += 60;
     else if (script) {   /* a script with a different name: only when it says that it starts something */
         bool ok = false;
         for (int i = 0; i < countof(start); i++) if (!strncmp(p, start[i], strlen(start[i]))) ok = true;

@@ -27,6 +27,9 @@ void games_places_free(GamesPlaces *p);
 /* The scan on this thread. cancel (may be NULL): stops when it is not 0. part (may be NULL): the list so far, after each source. */
 GameList *games_scan(const GamesPlaces *p, volatile long *cancel, void (*part)(const GameList *l, void *user), void *user);
 
+/* A drive, or a folder of the user that holds all kinds of files (Downloads, Desktop, Documents). */
+bool games_shared_folder(const wchar_t *dir);
+
 /* ---- the worker (UI thread calls) ---- */
 
 /* Starts a scan if none runs. root: as games_places_folder, or NULL for this PC. choices: as games_choice, or NULL.

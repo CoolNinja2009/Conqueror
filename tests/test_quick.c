@@ -93,6 +93,14 @@ TEST(fields) {
     CHECK(value_is("date-taken", QK_IMAGE, "2024-02-29", "2024-02-29 00:00:00"));
     CHECK(value_is("date-taken", QK_IMAGE, "2024:07:01 18:30:05", "2024-07-01 18:30:05"));
     CHECK(value_is("date-taken", QK_IMAGE, "2024-07-01T18:30", "2024-07-01 18:30:00"));
+    char long_text[1600];                        /* a value that is too long is not written in part */
+    memset(long_text, 'a', sizeof long_text - 1);
+    long_text[sizeof long_text - 1] = 0;
+    {
+        char big[1024];
+        const char *why = NULL;
+        CHECK(!quick_field_value(quick_field_find("comment", QK_OTHER), long_text, big, sizeof big, &why) && why);
+    }
     CHECK(value_bad("year", "99"));
     CHECK(value_bad("year", "19a9"));
     CHECK(value_bad("track", "0"));
@@ -279,6 +287,8 @@ TEST(properties_round_trip) {
     CHECK(plat_props_get(p, "System.Rating", v, sizeof v) && strcmp(v, "75") == 0);
     CHECK(plat_props_get(p, "System.Photo.DateTaken", v, sizeof v) && strcmp(v, "2024-07-01 18:30:05") == 0);
     CHECK(plat_props_get(p, "System.Copyright", v, sizeof v) && v[0] == 0);
+    char few[18];   /* too long: the start, not in the middle of a character */
+    CHECK(!plat_props_get(p, "System.Title", few, sizeof few) && strcmp(few, "Quick look test ") == 0);
     plat_props_close(p);
 
     p = plat_props_open(jpg, true);   /* an empty value clears the field */

@@ -54,7 +54,7 @@ static unsigned watch(void *arg) {
                 if (p->runs) p->ms += (uint32_t)step;
                 p->seen = true;
                 p->at = now;
-            } else if (now - p->at > (p->seen ? GONE_MS : FIRST_MS)) p->ended = true;
+            } else if (now > p->at && now - p->at > (p->seen ? GONE_MS : FIRST_MS)) p->ended = true;   /* a start can set `at` after `now` */
             if (p->runs != runs || p->ended || p->ms >= TELL_SECONDS * 1000) tell = true;
             p->runs = runs;
             plat_unlock(&P.lock);

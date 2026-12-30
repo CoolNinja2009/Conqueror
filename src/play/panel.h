@@ -13,6 +13,7 @@ Side side_open(void);               /* what shows now */
 void side_toggle(Side s);
 void side_close(void);
 bool side_hovered(void);
+bool side_dragging(void);           /* the mouse moves a row of the queue: Esc stops it */
 float side_width(BareVec2 size);    /* 0 when it is closed */
 void side_panel(BareVec2 size);
 /* The rows of the menus: of one item, and of the whole queue. True when the menu can close. */

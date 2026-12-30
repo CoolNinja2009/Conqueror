@@ -39,9 +39,19 @@ static bool to_utf8(const wchar_t *w, char *out, int cap) {
     if (!out || cap < 1) return false;
     out[0] = 0;
     if (!w) return true;
-    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, out, cap, NULL, NULL);
-    if (n <= 0) { out[0] = 0; return false; }
-    return true;
+    if (WideCharToMultiByte(CP_UTF8, 0, w, -1, out, cap, NULL, NULL) > 0) return true;
+    out[0] = 0;
+    /* too long: the start of the text, cut between two characters */
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+    char *all = n > cap ? (char *)malloc((size_t)n) : NULL;
+    if (all && WideCharToMultiByte(CP_UTF8, 0, w, -1, all, n, NULL, NULL) > 0) {
+        int k = cap - 1;
+        while (k > 0 && ((unsigned char)all[k] & 0xC0) == 0x80) k--;
+        memcpy(out, all, (size_t)k);
+        out[k] = 0;
+    }
+    free(all);
+    return false;
 }
 
 static wchar_t *to_wide(const char *s) {

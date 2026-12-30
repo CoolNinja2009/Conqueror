@@ -268,8 +268,9 @@ static LibItem *item_for(Root *r, const wchar_t *path, bool song, uint64_t size,
     /* an online-only file that is on this computer now: its tags and length were never read */
     const uint32_t cloud = PLAT_ATTR_OFFLINE | PLAT_ATTR_RECALL_ON_OPEN | PLAT_ATTR_RECALL_ON_DATA_ACCESS;
     if (old && (old->attrs & cloud) && !(attrs & cloud)) old = NULL;
-    if (old && old->size == size && old->mtime == mtime && !wcscmp(old->path, path)) return lib_item_keep(old);
-    if (old && old->size == size && old->mtime == mtime) {      /* only the case of the name changed */
+    bool gone_online = old && !(old->attrs & cloud) && (attrs & cloud);     /* the new attributes stop each read of the file */
+    if (old && old->size == size && old->mtime == mtime && !gone_online && !wcscmp(old->path, path)) return lib_item_keep(old);
+    if (old && old->size == size && old->mtime == mtime) {      /* only the case of the name or the place of the bytes changed */
         LibTags t;
         lib_item_tags(old, &t);
         return lib_item_new(path, (int)wcslen(r->path), song, size, mtime, attrs, &t, old->length_ms, old->read);
@@ -342,7 +343,7 @@ static void read_root(Root *r) {
         for (int i = 0; i < w.count; i++) lib_item_drop(w.out[i]);
         free(w.out);
     }
-    if (w.failed) return;                       /* the worker stops, or gets a new list: it reads the folder again */
+    if (w.failed) { r->fresh = false; return; } /* the worker stops, or gets a new list: it reads the folder again */
     r->there = there, r->fresh = true;
     if (!there && r->watch) { plat_watch_close(r->watch); r->watch = NULL; }
 }
@@ -375,6 +376,7 @@ static void read_change(Root *r, const wchar_t *path) {
         wchar_t buf[LIB_PATH];
         wcscpy(buf, path);
         bool ok = walk_dir(&w, buf, 1) && !w.failed;
+        if (w.failed) r->fresh = false;             /* the change is not lost: the worker reads the whole folder */
         if (ok) drop_below(r, path);
         for (int i = 0; i < w.count; i++) if (ok) put_item(r, w.out[i]); else lib_item_drop(w.out[i]);
         free(w.out);
@@ -742,6 +744,7 @@ static unsigned worker(void *arg) {
         }
         bool any = list;
         set_status(true, 0, 0);
+        for (int i = 0; rescan && i < W.count; i++) if (W.root[i]->there) W.root[i]->fresh = false;    /* a stop does not lose the rest */
         for (int pass = 0; pass < 2; pass++)
             for (int i = 0; i < W.count && !must_stop(); i++) {
                 Root *r = W.root[i];

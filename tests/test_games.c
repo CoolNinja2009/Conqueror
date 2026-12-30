@@ -466,6 +466,9 @@ TEST(programs) {
     for (int i = 0; i < (int)(sizeof never / sizeof never[0]); i++) {
         CHECK(games_program_score(never[i], 1 << 20, "Stone Path", false) == -1);
     }
+    CHECK(games_program_score("CrashBandicootNSaneTrilogy.exe", 1 << 20, "Crash Bandicoot - N Sane Trilogy", false) > 0);
+    CHECK(games_program_score("CrashReportClient.exe", 1 << 20, "Crash Bandicoot", false) == -1);
+    CHECK(games_program_score("UnityCrashHandler64.exe", 1 << 20, "Crash Bandicoot", false) == -1);
     CHECK(games_program_score("start.bat", 100, "Stone Path", false) >= 0 && games_program_score("stonepath.bat", 100, "Stone Path", false) >= 0);
     CHECK(games_part_folder("Win64") && games_part_folder("_CommonRedist") && !games_part_folder("Stone Path"));
     CHECK(games_skip_folder("DirectX") && games_skip_folder("UE_5.4") && !games_skip_folder("bin"));
@@ -914,6 +917,27 @@ TEST(loose) {
     l = games_scan(&p, NULL, NULL, NULL);
     g = in_folder(l, L"loose\\Xbox\\Games\\Bad Info");
     CHECK(g && !strcmp(g->name, "Good Name"));
+    games_free(l);
+    free(p.choices);
+
+    /* a program in Documents: the other files there, and the uninstaller, are not of the game */
+    dirs(L"loose\\User\\Documents\\game");
+    dirs(L"loose\\User\\Documents\\Saves");
+    dirs(L"loose\\User\\Documents\\Mods");
+    sized(L"loose\\User\\Documents\\unins000.exe", 90000);
+    sized(L"loose\\User\\Documents\\game\\solo.exe", 77);
+    sized(L"loose\\User\\Documents\\single.exe", 55);
+    fx_path(w, L"loose\\User\\Documents\\single.exe");
+    u8_from_w(key, sizeof key, w, -1);
+    a = games_choose(NULL, '!', key, "Single", true);
+    fx_path(w, L"loose\\User\\Documents\\game\\solo.exe");
+    u8_from_w(key, sizeof key, w, -1);
+    p.choices = games_choose(a, '!', key, "Second", true);
+    free(a);
+    l = games_scan(&p, NULL, NULL, NULL);
+    g = in_folder(l, L"loose\\User\\Documents");
+    CHECK(g && g->size_known && g->size == 55 && !g->remove && !g->mods && !g->saves);
+    CHECK(in_folder(l, L"loose\\User\\Documents\\game") != NULL);
     games_free(l);
     games_places_free(&p);
 }

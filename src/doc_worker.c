@@ -104,7 +104,16 @@ static void office_preview(PlatFile *file, uint64_t size, PlatFile *out, bool pr
         mz_zip_reader_end(&zip);
         return;
     }
-    const char *parts[] = { "word/document.xml", "ppt/slides/slide1.xml", "xl/sharedStrings.xml",
+    /* Word on the web saves the text of some documents as word/document2.xml. */
+    char body[32] = "word/document.xml";
+    mz_uint n = mz_zip_reader_locate_file(&zip, body, NULL, 0) < 0 ? mz_zip_reader_get_num_files(&zip) : 0;
+    for (mz_uint i = 0; i < n; i++) {
+        char name[64];
+        mz_zip_reader_get_filename(&zip, i, name, sizeof name);
+        if (!strncmp(name, "word/document", 13) && strspn(name + 13, "0123456789") == strlen(name) - 17 && strlen(name) < sizeof body &&
+            !strcmp(name + strlen(name) - 4, ".xml")) { strcpy(body, name); break; }
+    }
+    const char *parts[] = { body, "ppt/slides/slide1.xml", "xl/sharedStrings.xml",
                             "xl/worksheets/sheet1.xml", "content.xml" };
     for (int i = 0; i < 5; ++i) {
         int index = mz_zip_reader_locate_file(&zip, parts[i], NULL, 0);

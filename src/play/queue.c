@@ -38,6 +38,7 @@ static struct {
     bool again;                 /* shuffled before the tags were known: once more when they are */
     double save_at;             /* 0: nothing to save */
     uint64_t changed_at;        /* file time of the last change */
+    bool emptied;               /* the user removed the last item: the next start has no queue */
     bool reopens;               /* the kept queue opens again: it is not the last one */
     int64_t playing;            /* id of the item that plays */
     char *path;                 /* its path */
@@ -101,6 +102,7 @@ static void option(const char *name, const char *value) {
 }
 
 static void changed(void) {
+    if (Q.l.n) S.emptied = false;
     Q.changes++;
     S.changed_at = plat_time_now();
     S.save_at = bare_time() + SAVE_AFTER;
@@ -364,8 +366,9 @@ static void sync(const mpv_node *node) {
     /* the tags: from the item that plays, then around */
     for (int k = 0; k < keep; k++) {
         PlistItem *it = &v[((at < 0 ? 0 : at) + k) % keep];
-        if (it->asked || strstr(it->path, "://")) continue;
+        if (it->asked) continue;
         it->asked = true;
+        if (strstr(it->path, "://")) { it->read = true; continue; }   /* a stream has no tags to wait for */
         tagread_add(it->id, it->path, it->kind);
     }
     apply_mode();
@@ -404,11 +407,11 @@ static bool kept_file(const wchar_t *name, wchar_t *out) { return opts_state_fil
 static void save(void) {
     S.save_at = 0;
     wchar_t file[PLAT_PATH_MAX];
-    if (store_is_private() || !Q.l.n || store_cleared_after(S.changed_at) || !kept_file(KEPT, file)) return;
+    if (store_is_private() || (!Q.l.n && !S.emptied) || store_cleared_after(S.changed_at) || !kept_file(KEPT, file)) return;
     PlistFile x = { .index = Q.l.at, .pos = P.eof || P.pos < 5 ? 0 : P.pos, .mode = Q.choice, .repeat = Q.repeat, .shuffle = S.shuffled ? Q.shuffle : 0 };
     size_t n = 0;
-    char *text = plist_write(&Q.l, NULL, &x, &n);
-    if (text) store_write(file, text, n);
+    char *text = Q.l.n ? plist_write(&Q.l, NULL, &x, &n) : NULL;
+    if (text || !Q.l.n) store_write_queue(file, text, n, S.emptied);
     free(text);
 }
 
@@ -416,7 +419,7 @@ static void save(void) {
 static void keep_last(void) {
     wchar_t file[PLAT_PATH_MAX], last[PLAT_PATH_MAX];
     if (store_is_private() || S.reopens) return;
-    if (Q.l.n) save();
+    save();
     if (kept_file(KEPT, file) && kept_file(KEPT_LAST, last) && plat_attrs(file) != PLAT_ATTR_INVALID) plat_move(file, last, PLAT_MOVE_REPLACE);
 }
 
@@ -457,12 +460,12 @@ static bool read_list(const char *path, PList *l, PlistFile *x) {
 
 /* ---- folders ---- */
 
-typedef struct Name { char *path; bool folder; uint8_t key[256]; int nkey; } Name;
+typedef struct Name { char *path; bool folder; uint8_t *key; int nkey; } Name;
 
 static int by_name(const void *a, const void *b) {
     const Name *x = a, *y = b;
     if (x->folder != y->folder) return x->folder ? 1 : -1;   /* the files of a folder come before its folders */
-    int c = memcmp(x->key, y->key, (size_t)(x->nkey < y->nkey ? x->nkey : y->nkey));
+    int both = x->nkey < y->nkey ? x->nkey : y->nkey, c = both ? memcmp(x->key, y->key, (size_t)both) : 0;
     return c ? c : x->nkey - y->nkey;
 }
 
@@ -488,9 +491,11 @@ static void add_folder(PList *l, const wchar_t *dir, int depth) {
         }
         v[n].path = _strdup(u8);
         v[n].folder = folder;
-        v[n].nkey = plat_sort_key(e.name, (int)wcslen(e.name), v[n].key, (int)sizeof v[n].key);
-        if (v[n].nkey < 0 || v[n].nkey > (int)sizeof v[n].key) v[n].nkey = 0;
+        int len = (int)wcslen(e.name), need = plat_sort_key(e.name, len, NULL, 0);
+        v[n].key = need > 0 ? malloc((size_t)need) : NULL;
+        v[n].nkey = v[n].key ? plat_sort_key(e.name, len, v[n].key, need) : 0;
         if (v[n].path) n++;
+        else free(v[n].key);
     }
     plat_dir_close(d);
     if (n) qsort(v, (size_t)n, sizeof *v, by_name);
@@ -498,6 +503,7 @@ static void add_folder(PList *l, const wchar_t *dir, int depth) {
         if (!v[i].folder) plist_insert(l, l->n, v[i].path);
         else if (full && plat_utf8_to_utf16(v[i].path, -1, full, PLAT_LONG_PATH_MAX) > 0) add_folder(l, full, depth + 1);
         free(v[i].path);
+        free(v[i].key);
     }
     free(v);
     free(full);
@@ -631,6 +637,7 @@ void queue_remove(int i) {
     if (i < 0 || i >= Q.l.n) return;
     if (i == Q.l.at) { S.step = true; S.end = 'x'; }
     plist_remove(&Q.l, i);
+    if (!Q.l.n) S.emptied = true;
     send_index("playlist-remove", i, -1);
     changed();
 }
@@ -646,10 +653,12 @@ void queue_move(int from, int to) {
 }
 
 void queue_clear(void) {
+    bool had = Q.l.n > 0;
     for (int i = Q.l.n - 1; i >= 0; i--)
         if (i != Q.l.at) plist_remove(&Q.l, i);
     send("playlist-clear", NULL, NULL, NULL);   /* keeps the one that plays */
     if (Q.l.at < 0) { send("stop", NULL, NULL, NULL); plist_free(&Q.l); }
+    if (had && !Q.l.n) S.emptied = true;
     changed();
 }
 
@@ -677,6 +686,7 @@ void queue_step(int dir) {
 /* ---- sort ---- */
 
 static int sort_by;
+static const int *sort_year;   /* the year of the album of each item: one year for all its songs, or they do not stay together */
 static int cmp_item(const void *a, const void *b) {
     const PlistItem *x = &Q.l.v[*(const int *)a], *y = &Q.l.v[*(const int *)b];
     int c = 0;
@@ -684,7 +694,7 @@ static int cmp_item(const void *a, const void *b) {
     if (sort_by == 0 || sort_by == 2) {
         const char *ax = x->album_artist[0] ? x->album_artist : x->artist, *ay = y->album_artist[0] ? y->album_artist : y->artist;
         c = _stricmp(ax, ay);
-        if (!c && x->year != y->year && _stricmp(x->album, y->album)) c = x->year < y->year ? -1 : 1;
+        if (!c && sort_year) c = sort_year[*(const int *)a] - sort_year[*(const int *)b];
         if (!c) c = _stricmp(x->album, y->album);
         if (!c && x->disc != y->disc) c = x->disc < y->disc ? -1 : 1;
         if (!c && x->track != y->track) c = x->track < y->track ? -1 : 1;
@@ -702,7 +712,26 @@ void queue_sort(int by) {
     if (!want) return;
     for (int i = 0; i < Q.l.n; i++) want[i] = i;
     sort_by = by;
+    sort_year = NULL;
+    int *year = by == 0 || by == 2 ? calloc((size_t)(Q.l.n ? Q.l.n : 1), sizeof *year) : NULL;
+    if (year) {
+        qsort(want, (size_t)Q.l.n, sizeof *want, cmp_item);
+        for (int i = 0, end; i < Q.l.n; i = end) {
+            const PlistItem *x = &Q.l.v[want[i]];
+            const char *who = x->album_artist[0] ? x->album_artist : x->artist;
+            int y = 0;
+            for (end = i; end < Q.l.n; end++) {
+                const PlistItem *e = &Q.l.v[want[end]];
+                if (_stricmp(e->album, x->album) || _stricmp(e->album_artist[0] ? e->album_artist : e->artist, who)) break;
+                if (e->year && (!y || e->year < y)) y = e->year;
+            }
+            for (int k = i; k < end; k++) year[want[k]] = y;
+        }
+        sort_year = year;
+    }
     qsort(want, (size_t)Q.l.n, sizeof *want, cmp_item);
+    sort_year = NULL;
+    free(year);
     if (Q.shuffle != SHUFFLE_OFF) { Q.shuffle = SHUFFLE_OFF; pref_set_int("shuffle", 0); }
     S.shuffled = S.again = false;
     reorder(want);
@@ -825,7 +854,8 @@ void queue_start(const char *const *files, int n) {
 static void take_tags(void) {
     TagInfo t;
     bool any = false;
-    for (int k = 0; k < 64 && tagread_poll(&t); k++) {
+    int k = 0;
+    for (; k < 64 && tagread_poll(&t); k++) {
         int i = queue_find(t.id);
         if (i < 0) continue;
         PlistItem *it = &Q.l.v[i];
@@ -860,6 +890,7 @@ static void take_tags(void) {
     }
     if (!any) return;
     Q.changes++;
+    if (k == 64) { bare_wake(); return; }   /* more answers wait */
     if (S.again && !tagread_left()) {   /* now the artists are known */
         S.again = false;
         if (S.shuffled && Q.shuffle != SHUFFLE_RANDOM) shuffle_now(true);

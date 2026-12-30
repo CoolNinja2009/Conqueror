@@ -141,12 +141,28 @@ static bool choice_text(const Scan *s, char kind, const char *key, char *out, in
     return true;
 }
 
+bool games_shared_folder(const wchar_t *dir) {
+    static const PlatKnownFolder known[] = { PLAT_FOLDER_DOWNLOADS, PLAT_FOLDER_DESKTOP, PLAT_FOLDER_DOCUMENTS };
+    wchar_t up[P_MAX];
+    bool shared = !path_parent(dir, up, countof(up));
+    for (int i = 0; i < countof(known) && !shared; i++) {
+        wchar_t *k = plat_known_folder(known[i], PLAT_KNOWN_DONT_VERIFY);
+        shared = k && !plat_path_cmp(k, dir);
+        free(k);
+    }
+    return shared;
+}
+static bool shared(const Scan *s, const wchar_t *dir) {
+    return games_shared_folder(dir) || (s->p->documents && !plat_path_cmp(s->p->documents, dir));
+}
+
 static void add(Scan *s, Game *g, const GameBases *user) {
+    char *was = NULL;                         /* the name before the choice of the user */
     if (s->p->choices && g->id && g->dir) {   /* the name, the cover and the store item that the user chose */
         char key[P_MAX * 3], t[P_MAX * 3];
         wchar_t w[P_MAX];
         games_key(g, key, sizeof key);
-        if (choice_text(s, '#', key, t, sizeof t)) { free(g->name); g->name = dup8(t); }
+        if (choice_text(s, '#', key, t, sizeof t)) { was = g->name; g->name = dup8(t); }
         if (choice_text(s, '$', key, t, sizeof t)) g->app = (uint32_t)strtoul(t, NULL, 10);
         if (choice_text(s, '@', key, t, sizeof t) && w_from_u8(w, countof(w), t, -1) > 0 && is_file(w)) {
             free(g->picture);
@@ -157,10 +173,14 @@ static void add(Scan *s, Game *g, const GameBases *user) {
     if (!g->offline) {
         GameBases b = *user;
         wchar_t w[P_MAX];
-        char *name = g->name;
-        b.game = g->dir;
-        if (!g->mods && name && games_mods_dir(name, &b, is_dir, w, countof(w))) g->mods = w_dup(w);
-        if (name && games_saves_dir(name, &b, is_dir, w, countof(w))) { free(g->saves); g->saves = w_dup(w); }
+        /* The folders have the real name of the game. A launcher knows it. For a folder, the user can know it better. */
+        const char *name[2] = { g->loose || !was ? g->name : was, g->loose ? was : was ? g->name : NULL };
+        b.game = g->manual && shared(s, g->dir) ? NULL : g->dir;
+        bool mods = g->mods != NULL, saves = false;
+        for (int i = 0; i < 2; i++) {
+            if (!mods && name[i] && (mods = games_mods_dir(name[i], &b, is_dir, w, countof(w)))) g->mods = w_dup(w);
+            if (!saves && name[i] && (saves = games_saves_dir(name[i], &b, is_dir, w, countof(w)))) { free(g->saves); g->saves = w_dup(w); }
+        }
         if (!g->size_known) {
             PlatFileInfo info;
             wchar_t api[P_MAX + 16];
@@ -171,6 +191,7 @@ static void add(Scan *s, Game *g, const GameBases *user) {
             }
         }
     }
+    free(was);
     games_add(s->list, g);
 }
 
@@ -740,7 +761,8 @@ static void scan_parent(Scan *s, const wchar_t *parent) {
     if (d) plat_dir_close(d);
 }
 
-/* The programs that the user added as games. The folder of the game is above "bin", "x64" and so on. */
+/* The programs that the user added as games. The folder of the game is above "bin", "x64" and so on. In a shared folder, only the
+ * program is the game: the other files, and the uninstaller there, are of something else. */
 static void scan_manual(Scan *s) {
     for (const char *c = s->p->choices; c && *c && !stopped(s); ) {
         size_t n = strcspn(c, "\n");
@@ -753,7 +775,7 @@ static void scan_manual(Scan *s) {
             if (w_from_u8(exe, countof(exe), line, -1) > 0 && path_parent(exe, dir, countof(dir))) {
                 for (int i = 0; i < 4; i++) {
                     u8_from_w(leaf, sizeof leaf, path_leaf(dir), -1);
-                    if (!games_part_folder(leaf) || !path_parent(dir, up, countof(up)) || !path_leaf(up)[0]) break;
+                    if (!games_part_folder(leaf) || shared(s, dir) || !path_parent(dir, up, countof(up)) || !path_leaf(up)[0] || shared(s, up)) break;
                     wcscpy(dir, up);
                 }
                 u8_from_w(leaf, sizeof leaf, path_leaf(dir), -1);
@@ -762,7 +784,11 @@ static void scan_manual(Scan *s) {
                     char title[800];
                     games_title(leaf, title, sizeof title);
                     g.name = dup8(name && name[0] ? name : title);
-                    if (join(w, dir, L"unins000.exe", NULL, NULL) && is_file(w)) g.remove = w_dup(w);
+                    PlatStat st;
+                    if (shared(s, dir)) {
+                        path_for_api(w, countof(w), exe);
+                        if (plat_stat(w, &st)) g.size = st.size, g.size_known = true;
+                    } else if (join(w, dir, L"unins000.exe", NULL, NULL) && is_file(w)) g.remove = w_dup(w);
                     GameBases b = user_bases(s->p);
                     add(s, &g, &b);
                 } else games_free_one(&g);

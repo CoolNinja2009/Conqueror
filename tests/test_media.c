@@ -116,6 +116,58 @@ TEST(files_with_none) {
     CHECK(!media_duration(L"", 0, 0, 0, &ms));
 }
 
+/* A file that another program has locked has no length now, but the answer is not saved. */
+TEST(a_locked_file_is_read_later) {
+    fx_wav(L"locked.wav", 2000);
+    wchar_t p[MAX_PATH * 2];
+    fx_path(p, L"locked.wav");
+    HANDLE h = CreateFileW(p, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    int64_t ms = 0;
+    CHECK(!ask(L"locked.wav", &ms));
+    CloseHandle(h);
+    restart();
+    CHECK(ask(L"locked.wav", &ms) && ms >= 1990 && ms <= 2010);
+}
+
+static PosterState poster_of(const wchar_t *rel) {
+    wchar_t p[MAX_PATH * 2], got[2048];
+    fx_path(p, rel);
+    uint64_t size, mtime;
+    uint32_t attrs;
+    stat_of(p, &size, &mtime, &attrs);
+    PosterState st = POSTER_WAIT;
+    for (int i = 0; i < 500 && st == POSTER_WAIT; i++) {
+        posters_frame();
+        st = posters_get(p, size, mtime, attrs, got, countof(got));
+        if (st == POSTER_WAIT) Sleep(10);
+    }
+    if (st == POSTER_READY) CHECK(GetFileAttributesW(got) != INVALID_FILE_ATTRIBUTES);
+    return st;
+}
+
+/* A picture that made room for newer ones is made again. This program itself is ffmpeg: see main. */
+TEST(a_pruned_poster_is_made_again) {
+    wchar_t exe[1024], big[MAX_PATH * 2];
+    GetModuleFileNameW(NULL, exe, 1024);
+    SetEnvironmentVariableW(L"CONQUEROR_FFMPEG", exe);
+    fx_file(L"one.mkv", "1");
+    fx_file(L"two.mkv", "2");
+    posters_start(NULL);
+    CHECK(poster_of(L"one.mkv") == POSTER_READY);
+    Sleep(50);
+    fx_path(big, L"state\\posters\\poster-0123456789abcdef.png");
+    HANDLE h = CreateFileW(big, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    LARGE_INTEGER end = { .QuadPart = 401ll << 20 };   /* more than the space for all the pictures */
+    CHECK(h != INVALID_HANDLE_VALUE && SetFilePointerEx(h, end, NULL, FILE_BEGIN) && SetEndOfFile(h));
+    CloseHandle(h);
+    CHECK(poster_of(L"two.mkv") == POSTER_READY);
+    CHECK(GetFileAttributesW(big) == INVALID_FILE_ATTRIBUTES);
+    CHECK(poster_of(L"one.mkv") == POSTER_READY);
+    posters_stop();
+    SetEnvironmentVariableW(L"CONQUEROR_FFMPEG", NULL);
+}
+
 TEST(scrolled_away_requests_go) {
     /* many asked once, then not again: the frames after drop them before they're read */
     fx_dir(L"many");
@@ -187,7 +239,12 @@ TEST(ffmpeg_poster) {
     posters_stop();
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc > 2 && !strcmp(argv[1], "-nostdin")) {   /* in the place of ffmpeg: a new picture */
+        FILE *f = fopen(argv[argc - 1], "wb");
+        if (f) fputs("picture", f), fclose(f);
+        return !f;
+    }
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     fx_begin(L"media");
     fx_dir(L"state");
@@ -199,6 +256,8 @@ int main(void) {
     RUN(reads_and_keeps_a_length);
     RUN(a_changed_file_is_read_again);
     RUN(files_with_none);
+    RUN(a_locked_file_is_read_later);
+    RUN(a_pruned_poster_is_made_again);
     RUN(scrolled_away_requests_go);
     RUN(clear_thumbnails);
     RUN(ffmpeg_poster);

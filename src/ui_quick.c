@@ -1451,7 +1451,7 @@ bool ui_quick_run(int id, Tab *t, const char *const *argv, int argc, const wchar
         if (n <= 0) { app_toast("Select a picture or a sound file."); return false; }
         if (argc == 0) return meta_open(items[0]);
         {
-            char value[1024] = "";
+            char value[1100] = "";   /* longer than a value can be: quick_field_value refuses a cut one */
             int k = 0;
             for (int i = 1; i < argc && k < (int)sizeof value; i++)
                 k += snprintf(value + k, sizeof value - (size_t)k, "%s%s", i > 1 ? " " : "", argv[i]);

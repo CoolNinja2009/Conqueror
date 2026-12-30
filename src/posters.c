@@ -59,6 +59,14 @@ static bool cache_name(const wchar_t *name) {
     return true;
 }
 
+/* The picture with this name is gone: the next look at its file makes it again. */
+static void forget(const wchar_t *name) {
+    uint64_t key = wcstoull(name + 7, NULL, 16);
+    plat_lock(&P.lock);
+    for (int i = 0; i < POSTER_CACHE; i++) if (P.recent[i].key == key) P.recent[i] = (PosterResult){ 0 };
+    plat_unlock(&P.lock);
+}
+
 /* Removes the oldest pictures until the rest is small enough. */
 static void prune(bool all) {
     wchar_t pattern[POSTER_PATH], file[POSTER_PATH];
@@ -87,6 +95,7 @@ static void prune(bool all) {
         plat_dir_close(scan);
         if (all || (count <= POSTER_LIMIT && bytes <= POSTER_BYTES) || !oldest[0] ||
             !path_join(file, countof(file), P.folder, oldest) || !plat_delete_file(file)) break;
+        forget(oldest);
         count--, bytes -= first_size;
     } while (count > POSTER_LIMIT || bytes > POSTER_BYTES);
     plat_unlock(&prune_lock);

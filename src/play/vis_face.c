@@ -90,6 +90,12 @@ static int shape(const char *path) {
         unsigned char *pixels = bare_image_decode(bytes, (int)size, &width, &height);
         if (pixels) out = width > height;
         bare_free(pixels);
+        BareImage upright = out >= 0 ? bare_image_from_memory(bytes, (int)size) : 0;   /* a tall photo of a phone is stored on its side */
+        if (upright) {
+            BareVec2 d = bare_image_size(upright);
+            out = d.x > d.y;
+            bare_image_free(upright);
+        }
     }
     free(bytes);
     fclose(f);

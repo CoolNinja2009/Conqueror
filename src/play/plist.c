@@ -464,6 +464,19 @@ static void add(Buf *b, const char *s, size_t n) {
     b->s[b->n += n] = 0;
 }
 
+/* A tag that was cut in the middle of a character must not stay so: the reader takes the whole list for Windows-1252 then. */
+static void tag_line(Buf *b, const char *start, const char *text) {
+    add(b, start, strlen(start));
+    while (*text) {
+        size_t k = 1;
+        while (k <= 4 && text[k - 1] && !is_utf8(text, k)) k++;
+        if (k > 4 || !text[k - 1]) { text++; continue; }
+        add(b, *text == '\n' || *text == '\r' ? " " : text, k);
+        text += k;
+    }
+    add(b, "\n", 1);
+}
+
 static void line(Buf *b, const char *start, const char *text) {   /* a line break in a tag must not start a new line */
     add(b, start, strlen(start));
     for (const char *p = text; *p; p++) add(b, *p == '\n' || *p == '\r' ? " " : p, 1);
@@ -498,9 +511,9 @@ char *plist_write(const PList *l, const char *folder, const PlistFile *extra, si
         else plist_name(it->path, false, name, sizeof name);
         snprintf(text, sizeof text, "%.512s%s%s", it->artist, it->artist[0] ? " - " : "", name);
         snprintf(head, sizeof head, "#EXTINF:%d,", it->length > 0 ? (int)(it->length + 0.5) : -1);
-        line(&b, head, text);
-        if (it->album[0]) line(&b, "#EXTALB:", it->album);
-        if (it->genre[0]) line(&b, "#EXTGENRE:", it->genre);
+        tag_line(&b, head, text);
+        if (it->album[0]) tag_line(&b, "#EXTALB:", it->album);
+        if (it->genre[0]) tag_line(&b, "#EXTGENRE:", it->genre);
         if (extra && extra->shuffle) {
             snprintf(head, sizeof head, "#CONQUEROR-ORDER:%.6f\n", it->order);
             add(&b, head, strlen(head));

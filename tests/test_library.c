@@ -240,6 +240,34 @@ TEST(scan_and_updates) {
     stop();
 }
 
+#ifdef _WIN32
+/* "Free up space" changes only the attributes. The item must know it, or the UI opens the file and downloads it. */
+TEST(file_becomes_online_only) {
+    wchar_t dir[MAX_PATH * 2], p[MAX_PATH * 2];
+    fx_dir(L"cloud");
+    fx_file(L"cloud" FX_SEP L"Away (2001).mp4", "1");
+    fx_path(dir, L"cloud"), fx_path(p, L"cloud" FX_SEP L"Away (2001).mp4");
+    start();
+    library_add_folder(dir);                              /* the tests before left 3 files */
+    lib_snap_drop(wait_count(3 + 1));
+    CHECK(SetFileAttributesW(p, FILE_ATTRIBUTE_OFFLINE));
+    fx_file(L"cloud" FX_SEP L"New (2004).mp4", "2");
+    lib_snap_drop(wait_count(3 + 2));
+    library_rescan();
+    bool offline = false;
+    for (int i = 0; i < 500 && !offline; i++) {
+        LibSnap *s = library_take();
+        for (int k = 0; s && k < s->count; k++) offline |= !wcscmp(s->items[k]->path, p) && (s->items[k]->attrs & FILE_ATTRIBUTE_OFFLINE);
+        lib_snap_drop(s);
+        Sleep(10);
+    }
+    CHECK(offline);
+    library_remove_folder(library_folders() - 1);
+    lib_snap_drop(wait_count(3));
+    stop();
+}
+#endif
+
 /* A scan does not go into a hidden folder, so a change below one must not add a file either. */
 TEST(change_in_hidden_folder) {
     wchar_t films[MAX_PATH * 2], p[MAX_PATH * 2];
@@ -325,6 +353,9 @@ int main(void) {
     fixture();
     RUN(folders_of_the_library);
     RUN(scan_and_updates);
+#ifdef _WIN32
+    RUN(file_becomes_online_only);
+#endif
     RUN(change_in_hidden_folder);
     RUN(cache_and_damage);
     RUN(folder_goes_away);

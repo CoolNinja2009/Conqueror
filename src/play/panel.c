@@ -55,6 +55,7 @@ void side_toggle(Side s) {
     bare_wake();
 }
 void side_close(void) { if (S.side) side_toggle(side_open()); }
+bool side_dragging(void) { return S.drag != 0; }
 bool side_hovered(void) { return S.hovered; }   /* also in the frame of the click that closes the panel, or the click goes to the video too */
 float side_width(BareVec2 size) { return side_open() && size.y >= 300 ? fminf(372, size.x - 24) : 0; }
 
@@ -282,7 +283,7 @@ static void row(int i, bool ghost) {
             S.press = it->id;
             S.press_y = bare_mouse().y;
             S.grab = S.press_y - st.rect.y;
-        } else if (((st.clicked && !S.drag) || kit_key_pressed(st)) && !pick(i)) queue_play(i);
+        } else if (((st.clicked && !S.drag && S.press >= 0) || kit_key_pressed(st)) && !pick(i)) queue_play(i);
         if (st.focused && bare_key_pressed(BARE_KEY_DELETE)) queue_remove(i);
     }
 }
@@ -306,7 +307,7 @@ static void drag_step(BareState list) {
             queue_move(from, S.to);
             S.drag = 0;
         }
-        if (bare_key_pressed(BARE_KEY_ESCAPE)) S.drag = S.press = 0;
+        if (bare_key_pressed(BARE_KEY_ESCAPE)) { S.drag = 0; S.press = -1; }   /* -1: no new drag and no click until the button is up */
     }
     if (!held) S.press = 0;
 }

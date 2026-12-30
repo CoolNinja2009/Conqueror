@@ -291,7 +291,11 @@ static bool ply_type(const char *t, Prop *p) {
 }
 
 static double ply_value(const uint8_t **at, const uint8_t *end, int size, int kind, int mode) {
-    if (mode == 0) { const char *p = (const char *)*at; while (*p == '\n' || *p == '\r') p++; float v = number(&p); *at = (const uint8_t *)p; return v; }
+    if (mode == 0) {   /* a space can be at the end of a line, before the next one */
+        const char *p = (const char *)*at;
+        while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+        if (!*p) { *at = end; return 0; }
+        float v = number(&p); *at = (const uint8_t *)p; return v; }
     if (end - *at < size) { *at = end; return 0; }
     uint8_t b[8] = { 0 };
     for (int i = 0; i < size; i++) b[i] = (*at)[mode == 2 ? size - 1 - i : i];
@@ -335,8 +339,9 @@ static void ply(PicSrc *s, Mesh *m) {
     for (int i = 0; i < ne; i++) {
         bool points = !strcmp(el[i].name, "vertex") && !m->nv, faces = !strcmp(el[i].name, "face"), coloured = false;
         for (int k = 0; k < el[i].n; k++) coloured = coloured || el[i].p[k].what == P_R;
+        if (points) free(m->rgb), m->rgb = NULL;   /* a "vertex" element with no points can come first */
         if (points && coloured && el[i].count < MOST_TRIANGLES * 3.0) m->rgb = malloc((size_t)el[i].count * 3 + 3);
-        for (double j = 0; j < el[i].count && at < end && !m->bad; j++) {
+        for (double j = 0; el[i].n && j < el[i].count && at < end && !m->bad; j++) {
             float v[6] = { 0 };
             for (int k = 0; k < el[i].n; k++) {
                 const Prop *q = &el[i].p[k];

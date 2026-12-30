@@ -373,7 +373,7 @@ static const Link *link_id(const Links *l, const char *id) {
 
 static void ref_open(Xml *x, const char *name) {
     Refs *r = x->refs;
-    char v[8];
+    char v[16];                            /* xml_attr needs 5 bytes more than the value: LibreOffice writes "true" */
     if (!strcmp(name, "workbookPr") && xml_attr(x, "date1904", v, sizeof v)) x->d->d1904 = !strcmp(v, "1") || !strcmp(v, "true");
     if (strcmp(name, x->want) || !grow((void **)&r->v, r->n, &r->cap, sizeof *r->v, LIST_MAX)) return;
     Ref *f = &r->v[r->n];

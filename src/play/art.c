@@ -22,7 +22,8 @@
 
 /* Songs whose file has no picture. Bare tries a failed picture again each 5 seconds; then the row would show the sign for a moment. */
 static uint64_t no_art[SLOTS], asked[SLOTS];
-static struct { bool on; int at, total, found; unsigned changes; } F;   /* art_find_all: the item that it looks at */
+/* art_find_all: the ids of the songs at the start, so a sort or a shuffle of the queue skips none. */
+static struct { bool on; int at, total; int64_t *ids; } F;
 
 static uint64_t key_of(const PlistItem *it) {
     uint64_t h = 0xCBF29CE484222325ull;
@@ -93,10 +94,12 @@ const char *art_label(ArtKind kind) {
 void art_find_all(void) {
     memset(asked, 0, sizeof asked);
     artjob_reset();
+    free(F.ids);
+    F.ids = Q.l.n > 0 ? malloc(sizeof *F.ids * (size_t)Q.l.n) : NULL;
+    F.total = F.ids ? Q.l.n : 0;
+    for (int i = 0; i < F.total; i++) F.ids[i] = Q.l.v[i].id;
     F.on = true;
-    F.at = F.found = 0;
-    F.total = Q.l.n;
-    F.changes = Q.changes;
+    F.at = 0;
     bare_wake();
 }
 
@@ -107,22 +110,28 @@ bool art_finding(int *done, int *total) {
     return F.on;
 }
 
-void art_stop_finding(void) { F.on = false; artjob_cancel(); }
+/* The songs that wait are asked for again when a row shows them. */
+static void cancel(void) {
+    artjob_cancel();
+    memset(asked, 0, sizeof asked);
+}
+
+void art_stop_finding(void) { F.on = false; cancel(); }
 
 void art_frame(void) {
     if (artjob_news()) bare_wake();
-    if (artjob_left() && !covers_enabled()) artjob_cancel();   /* the user turned the search off */
+    if (artjob_left() && !covers_enabled()) cancel();   /* the user turned the search off */
     if (!F.on) return;
-    F.total = Q.l.n;
-    for (int k = 0; k < 4 && F.at < Q.l.n && artjob_left() < 40; k++) {   /* the first look tells which songs have a picture */
+    for (int k = 0; k < 4 && F.at < F.total && artjob_left() < 40; k++) {   /* the first look tells which songs have a picture */
         ArtKind kind;
-        const PlistItem *it = &Q.l.v[F.at];
-        if (it->kind == PLIST_SONG) look(it, 64, &kind, false);
+        int i = queue_find(F.ids[F.at]);
+        const PlistItem *it = i >= 0 ? &Q.l.v[i] : NULL;   /* NULL: it left the queue */
+        if (it && it->kind == PLIST_SONG) look(it, 64, &kind, false);
         else kind = ART_NONE;
         if (kind == ART_LOADING) { bare_wake_in(0.1f); break; }
         F.at++;
     }
-    if (F.at < Q.l.n || artjob_left()) { bare_wake_in(0.25f); return; }
+    if (F.at < F.total || artjob_left()) { bare_wake_in(0.25f); return; }
     F.on = false;
     char text[96], count[48];
     kit_count(count, sizeof count, artjob_found(), "cover", "covers");
