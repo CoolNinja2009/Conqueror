@@ -549,6 +549,7 @@ void ui_gitdiff_select(const wchar_t *root, const char *oid, int parents, bool e
         D.cur = &D.work;
     } else {
         D.cur = cache_get(oid, base);
+        D.cur->fail_d = D.cur->fail_ch = false;   /* a run that failed (for example the time limit) gets a new try */
     }
     ask_parts();
     if (browse) {

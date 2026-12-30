@@ -96,6 +96,7 @@ static struct {
     bool kactive;                    /* the axis has the keyboard focus */
     int group[8];
     int group_n;                     /* the marks of the group: the total; group[] keeps the first 8 */
+    int group_last;                  /* the newest mark of the group */
     char a11y[400];
 
     /* a press on the axis */
@@ -197,6 +198,17 @@ static struct {
 #define FLASH_S 0.6   /* the flash of one mark, in seconds */
 
 static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
+
+/* As much of s as out can hold. It never cuts in the middle of a character. */
+static void copy_cut(char *out, size_t cap, const char *s) {
+    size_t n = strlen(s);
+    if (n >= cap) {
+        n = cap - 1;
+        while (n && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
+    }
+    memcpy(out, s, n);
+    out[n] = 0;
+}
 
 /* The y of the line in the axis: in the large view it is lower, so that tall marks and the area chart fit. */
 static float line_y(void) { return TL.in_big ? TL.rect.h * 0.66f : TL.rect.h * 0.5f + LINE_DY; }
@@ -336,10 +348,8 @@ static void first_view(const GitLog *log) {
     char v[160];
     if (db_get_text(TL.root_key, v, sizeof v)) {
         TL.scope_folder = strstr(v, "scope=folder") != NULL;
-        if (TL.scope_folder) {
-            snprintf(TL.scope_rel, sizeof TL.scope_rel, "%s", TL.tab_rel);
-            scope_ask();
-        }
+        if (TL.scope_folder) snprintf(TL.scope_rel, sizeof TL.scope_rel, "%s", TL.tab_rel);
+        scope_ask();   /* also without the scope: it drops a run that on_new_log started for the scope before */
         double span = 0, end = 0;
         if (!strncmp(v, "range=custom", 12) && sscanf(v, "range=custom span=%lf end=%lf", &span, &end) == 2 &&
             span > 0) {
@@ -502,9 +512,7 @@ static void go_now(void) {
 /* A click on a group: zoom so that the group fills 60% of the axis (3 hours at least). */
 static void zoom_group(const GitLog *log) {
     if (TL.group_n < 2) return;
-    /* the marks are sorted by time, so the group is the run group[0] .. group[0] + group_n - 1 */
-    int last = TL.group[0] + TL.group_n - 1;
-    if (last >= log->n) last = log->n - 1;
+    int last = TL.group_last < log->n ? TL.group_last : log->n - 1;
     double a = (double)log->c[TL.group[0]].at, b = (double)log->c[last].at;
     double span = (b - a) / 0.6;
     if (span < 3 * 3600.0) span = 3 * 3600.0;
@@ -653,6 +661,11 @@ static bool layout_marks(const GitLog *log) {
     }
     if (TL.focus >= 0)
         TL.group_n = tl_group(TL.bx, TL.live_on ? TL.live : NULL, TL.lo, TL.hi, TL.focus, GROUP_PX, TL.group, 8);
+    if (TL.focus >= 0) {   /* a scope leaves holes between the marks of a group */
+        TL.group_last = TL.focus;
+        for (int i = TL.focus + 1; i < TL.hi && TL.bx[i] - TL.bx[TL.focus] <= GROUP_PX; i++)
+            if (in_scope(i)) TL.group_last = i;
+    }
     return growing;
 }
 
@@ -696,7 +709,7 @@ static void labels(const GitLog *log) {
         tag_last = x;
         shown++;
         char name[40];
-        snprintf(name, sizeof name, "%s", pool(log, c->refs));
+        copy_cut(name, sizeof name, pool(log, c->refs));
         char *comma = strchr(name, ',');
         if (comma) *comma = 0;
         float op = 1 - 0.6f * TL.ax.k * TL.g[i];
@@ -919,6 +932,8 @@ bool ui_timeline_strip(Tab *t) {
     ui_git_tick();
     TL.now = (double)time(NULL);
     if (wcscmp(root, TL.root)) {   /* another repository */
+        if (TL.save_due && TL.root[0]) save_view();   /* the view belongs to the repository before */
+        TL.save_due = false;
         TL.history_from[0] = TL.history_path[0] = 0;
         tools.open = false;
         TL.undo_n = TL.undo_count = 0;
@@ -929,6 +944,11 @@ bool ui_timeline_strip(Tab *t) {
         TL.statkey[0] = 0;
         TL.mod_n = TL.new_n = 0;
         TL.view_set = false;
+        TL.scope_folder = false;   /* first_view reads the scope of this repository */
+        TL.scope_rel[0] = 0;
+        git_query_forget(TL.t_scope);
+        TL.t_scope = 0;
+        TL.live_on = false;
         TL.gen = 0;
         TL.counts_known = false;
         TL.pulse_at = 0;
@@ -1288,7 +1308,7 @@ static void peek_commit(const GitLog *log, int i) {
         BareColor fill = L.dark ? BARE_RGBA(255, 255, 255, 18) : BARE_RGBA(0, 0, 0, 12);
         if (c->flags & GL_TAG && c->refs) {
             char tag[40];
-            snprintf(tag, sizeof tag, "%s", pool(log, c->refs));
+            copy_cut(tag, sizeof tag, pool(log, c->refs));
             char *comma = strchr(tag, ',');
             if (comma) *comma = 0;
             bare_row(.height = 18, .pad = { 0, 7, 0, 7 }, .radius = 9, .color = fill, .align = BARE_CENTER) {
@@ -1307,10 +1327,10 @@ static void peek_group(const GitLog *log) {
     char head[40];
     snprintf(head, sizeof head, "%d commits here", TL.group_n);
     bare_text(head, .font = app.font_semibold, .size = 13, .color = L.text, .nowrap = true);
-    int kept = TL.group_n < 8 ? TL.group_n : 8, shown = kept < 4 ? kept : 4;
-    for (int k = 0; k < shown; k++) {
-        int i = TL.group[0] + TL.group_n - 1 - k;   /* the newest first (the run is consecutive) */
-        if (i < 0 || i >= log->n) break;
+    int shown = TL.group_n < 4 ? TL.group_n : 4;
+    for (int k = 0, i = TL.group_last; k < shown; k++, i--) {   /* the newest first */
+        while (i >= TL.lo && i < log->n && !in_scope(i)) i--;
+        if (i < TL.lo || i >= log->n) break;
         bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
             bare_box(.width = 6, .height = 6, .radius = 3, .color = author_color(log, i));
             bare_text(pool(log, log->c[i].subject), .font = app.font, .size = 12, .color = L.text, .nowrap = true,
@@ -1603,11 +1623,8 @@ static int step_sel(const GitLog *log, int from, int dir) {
         }
         return row < 0 ? TL_NOW : from;
     }
-    if (from == TL_NOW) {
-        if (dir > 0) return TL_NOW;
-        from = log->n;
-    }
-    int i = from + dir;
+    if (from == TL_NOW && dir > 0) return TL_NOW;
+    int i = (from == TL_NOW ? log->n : from) + dir;
     while (i >= 0 && i < log->n && !in_scope(i)) i += dir;
     if (i >= log->n) return TL_NOW;
     return i < 0 ? from : i;
@@ -1657,6 +1674,10 @@ static void edit_start(const GitLog *log, int kind) {
         else view_toast("Git still reads the message. Try again.", false);
         return;
     }
+    if ((kind == ED_MESSAGE || kind == ED_SQUASH) && strlen(d->message) + 2 > sizeof TL.ed_msg) {
+        view_toast("This message is too long to change here.", false);   /* a cut message would lose its end */
+        return;
+    }
     edit_cancel();
     TL.edit = kind;
     TL.ed_date[0] = 0;
@@ -1676,6 +1697,10 @@ static void edit_start(const GitLog *log, int kind) {
             w_from_u8(w, 48, par, -1);
             const wchar_t *a[] = { L"show", L"-s", L"--no-color", L"--format=%B", w, L"--" };
             TL.t_squash = git_query(TL.root, a, countof(a), (size_t)1 << 20);
+        }
+        if (!TL.t_squash && par[0]) {   /* the squash would lose the message of the commit before */
+            edit_cancel();
+            view_toast("Git couldn't read the message.", false);
         }
     }
     bare_wake();
@@ -1773,10 +1798,16 @@ static void edit_tick(GitLog *log) {
     bool failed = false;
     if (TL.t_squash && git_query_take(TL.t_squash, &o, &failed)) {
         TL.t_squash = 0;
-        if (!failed && o.code == 0 && TL.edit == ED_SQUASH) {
+        bool read = !failed && o.code == 0;
+        while (read && o.len && (o.data[o.len - 1] == '\n' || o.data[o.len - 1] == '\r')) o.data[--o.len] = 0;
+        if (TL.edit != ED_SQUASH) { }
+        else if (!read || o.len + strlen(TL.ed_msg) + 4 > sizeof TL.ed_msg) {
+            /* without the whole message of the commit before, the squash would lose it */
+            edit_cancel();
+            view_toast(read ? "The two messages are too long to change here." : "Git couldn't read the message.", false);
+        } else {
             char mine[GE_MSG_MAX];
             snprintf(mine, sizeof mine, "%s", TL.ed_msg);
-            while (o.len && (o.data[o.len - 1] == '\n' || o.data[o.len - 1] == '\r')) o.data[--o.len] = 0;
             snprintf(TL.ed_msg, sizeof TL.ed_msg, "%s\n\n%s", o.data, mine);
         }
         git_output_free(&o);
@@ -2098,7 +2129,7 @@ static void commit_column(GitLog *log) {
                 }
                 if ((c->flags & GL_TAG) && c->refs) {
                     char tag[40];
-                    snprintf(tag, sizeof tag, "%s", pool(log, c->refs));
+                    copy_cut(tag, sizeof tag, pool(log, c->refs));
                     char *comma = strchr(tag, ',');
                     if (comma) *comma = 0;
                     small_chip(tag, status_color(HUE_TAG), fill);
@@ -2191,7 +2222,7 @@ static void author_chips(GitLog *log) {
         int a = top[k];
         const GitAuthor *au = &log->authors[a];
         char first[48];
-        snprintf(first, sizeof first, "%s", pool(log, au->name));
+        copy_cut(first, sizeof first, pool(log, au->name));
         char *sp = strchr(first, ' ');
         if (sp) *sp = 0;
         bool on = TL.author_filter == a;
@@ -2219,10 +2250,11 @@ static void author_chips(GitLog *log) {
 
 static void scope_switch(void) {
     if (TL.history_from[0]) {
-        char label[256];
+        char label[256], file[29];
+        copy_cut(file, sizeof file, gl_path_name(TL.history_path));
         if (TL.t_scope) snprintf(label, sizeof label, "Loading history\xE2\x80\xA6");
-        else if (TL.history_path[0]) snprintf(label, sizeof label, TL.history_count == 1 ? "%d match for %.28s" : "%d matches for %.28s",
-                                              TL.history_count, gl_path_name(TL.history_path));
+        else if (TL.history_path[0]) snprintf(label, sizeof label, TL.history_count == 1 ? "%d match for %s" : "%d matches for %s",
+                                              TL.history_count, file);
         else snprintf(label, sizeof label, TL.history_count == 1 ? "%d commit from %.8s" : "%d commits from %.8s",
                       TL.history_count, TL.history_from);
         bare_text(label, .font = app.font_semibold, .size = 12, .color = L.text, .nowrap = true);
@@ -2350,9 +2382,9 @@ static void top_band(GitLog *log) {
                 char which[32];
                 snprintf(which, sizeof which, "Page %d", git_log_page(0) + 1);
                 bare_text(which, .font = app.font, .size = 12, .color = L.muted, .nowrap = true);
-                if (ui_button(BARE_ID("tl_newer"), 0, "Newer", git_log_page(0) > 0 && !TL.edit, false).clicked)
+                if (ui_button(BARE_ID("tl_page_newer"), 0, "Newer", git_log_page(0) > 0 && !TL.edit, false).clicked)
                     ui_cmd(UC_GIT_NEWER, active_tab());
-                if (ui_button(BARE_ID("tl_older"), 0, "Older", log && log->more && log->page == git_log_page(0) && !TL.edit, false).clicked)
+                if (ui_button(BARE_ID("tl_page_older"), 0, "Older", log && log->more && log->page == git_log_page(0) && !TL.edit, false).clicked)
                     ui_cmd(UC_GIT_OLDER, active_tab());
             }
             if (ui_button(BARE_ID("tl_tools"), 0, "Tools", !TL.edit, false).clicked)
@@ -2770,6 +2802,8 @@ static void big_keys(GitLog *log) {
     if (ctrl && bare_key_pressed(BARE_KEY_Y)) { edit_redo(); return; }
     if (bare_key_pressed(BARE_KEY_F2) && log && TL.selected >= 0) { edit_start(log, ED_MESSAGE); return; }
     if (bare_focused() == BARE_ID("gd_diff") || !log) return;
+    bool in_text = bare_focused() == BARE_ID("gs_doc");   /* the caret of the snapshot needs Left and Right */
+    if (in_text && (bare_key_pressed(BARE_KEY_LEFT) || bare_key_pressed(BARE_KEY_RIGHT))) return;
     if (bare_key_pressed(BARE_KEY_LEFT) && TL.selected != -1) big_select(log, step_sel(log, TL.selected, -1));
     else if (bare_key_pressed(BARE_KEY_RIGHT) && TL.selected != -1) big_select(log, step_sel(log, TL.selected, 1));
     else ui_gitdiff_keys();
@@ -2850,9 +2884,11 @@ bool ui_timeline_keys(void) {
     }
     if (!left && !right) return false;
     int n = log->n, f = TL.kfocus;
-    if (!TL.kactive || f == -1 || f >= n) f = TL.hi > TL.lo ? TL.hi - 1 : n - 1;
-    else if (left) f = f == TL_NOW ? n - 1 : f > 0 ? f - 1 : 0;
-    else f = f == TL_NOW ? TL_NOW : f + 1 >= n ? TL_NOW : f + 1;
+    if (!TL.kactive || f == -1 || f >= n) {
+        f = TL.hi > TL.lo ? TL.hi - 1 : n - 1;
+        while (f >= 0 && !in_scope(f)) f--;
+        if (f < 0) f = TL_NOW;
+    } else f = step_sel(log, f, left ? -1 : 1);   /* only the marks of the scope */
     TL.kfocus = f;
     TL.kactive = true;
     /* keep the mark 30 px inside the view */
@@ -2892,6 +2928,7 @@ bool ui_timeline_run(int id, Tab *t, const char *const *argv, int argc) {
         } else {
             const GitLog *page = cur_log();
             if (!page || page->page != git_log_page(0) || (id == UC_GIT_OLDER && !page->more)) return false;
+            if (TL.save_due) { TL.save_due = false; save_view(); }   /* first_view reads it for the new page */
             git_log_page(id == UC_GIT_NEWER ? -1 : 1);
             TL.view_set = false;
             TL.graph = true;

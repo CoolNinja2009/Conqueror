@@ -62,6 +62,13 @@ TEST(parse) {
     s = git_parse(det, (int)sizeof det - 1);
     CHECK(s && s->detached && !s->branch[0] && !s->oid[0] && !s->has_ab && s->count == 0);
     git_status_free(s);
+    /* git add -N, also of a file that has a new name */
+    static const char ita[] = "1 .A N... 000000 000000 100644 000 000 n.txt\0"
+                              "2 .R N... 100644 100644 100644 abc abc R100 c.txt\0b.txt\0";
+    s = git_parse(ita, (int)sizeof ita - 1);
+    CHECK(s && s->count == 2 && s->unstaged == 2 && s->staged == 0);
+    CHECK(git_state(s, "n.txt", false) == GIT_ADDED && git_state(s, "c.txt", false) == GIT_RENAMED);
+    git_status_free(s);
     s = git_parse("", 0);
     CHECK(s && s->count == 0 && git_state(s, "", true) == GIT_CLEAN);
     git_status_free(s);

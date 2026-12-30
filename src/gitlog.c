@@ -204,6 +204,7 @@ static void make_initials(char out[8], const char *name, const char *email) {
     for (int i = 0; i < 2; i++) {
         if (!w[i]) continue;
         int l = utf8_len((unsigned char)w[i][0]);
+        if (n + l > 7) break;   /* two characters of 4 bytes do not fit */
         for (int j = 0; j < l && w[i][j] && n < 7; j++) buf[n++] = w[i][j];
         if (l == 1 && w[i][0] >= 'a' && w[i][0] <= 'z') buf[n - 1] = (char)(w[i][0] - 32);
     }
@@ -870,7 +871,10 @@ void gl_message_split(const char *msg, char *subject, int scap, const char **bod
     size_t n = nl ? (size_t)(nl - msg) : strlen(msg);
     if (n && msg[n - 1] == '\r') n--;
     if (scap > 0) {
-        if (n >= (size_t)scap) n = (size_t)scap - 1;
+        if (n >= (size_t)scap) {
+            n = (size_t)scap - 1;
+            while (n && ((unsigned char)msg[n] & 0xC0) == 0x80) n--;   /* not in the middle of a character */
+        }
         memcpy(subject, msg, n);
         subject[n] = 0;
     }

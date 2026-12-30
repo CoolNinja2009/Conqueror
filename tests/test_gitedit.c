@@ -496,6 +496,38 @@ TEST(real_edits) {
     for (char *p = s; (p = strstr(p, "refs/conqueror/undo/")) != NULL; p++) refs++;
     CHECK(refs == 20);
     free(rq);
+
+    /* An author name in an old encoding: a new message would remove the encoding header and break the name. */
+    tip(t0);
+    snprintf(body, sizeof body, "tree %s\nparent %s\nauthor J\xF6rg <j@example.invalid> 1700000000 +0000\n"
+             "committer Ben Lee <ben@example.invalid> 1700000000 +0000\nencoding ISO-8859-1\n\nold\n", tree, t0);
+    fx_file(L"r\\old.obj", body);
+    fx_path(sp, L"r\\old.obj");
+    CHECK(gout(sig, sizeof sig, L"hash-object", L"-t", L"commit", L"-w", L"--no-filters", sp, NULL) == 0);
+    DeleteFileW(sp);
+    wid(w, sig);
+    CHECK(!gout(NULL, 0, L"update-ref", L"refs/heads/main", w, NULL));
+    CHECK(!do_edit(GE_MESSAGE, sig, "new", NULL, NULL, &c, &r) && c.refused && strstr(c.reason, "ISO-8859-1"));
+    gout(s, sizeof s, L"commit-tree", L"HEAD^{tree}", L"-p", L"HEAD", L"-m", L"above", NULL);
+    wid(w, s);
+    CHECK(!gout(NULL, 0, L"update-ref", L"refs/heads/main", w, NULL));
+    CHECK(!do_edit(GE_SQUASH, s, "new", NULL, NULL, &c, &r) && c.refused && strstr(c.reason, "ISO-8859-1"));
+    wid(w, t0);
+    CHECK(!gout(NULL, 0, L"update-ref", L"refs/heads/main", w, NULL));
+
+    /* The oldest commit of a shallow clone: a new hash would name a parent that is not there. */
+    CHECK(run_git_in(repo, L"clone -q --no-local --depth 2 . ../shallow") == 0);
+    wchar_t kept[MAX_PATH * 2];
+    wcscpy(kept, repo);
+    fx_path(repo, L"shallow");
+    run_git_in(repo, L"config user.name \"Ben Lee\"");
+    run_git_in(repo, L"config user.email ben@example.invalid");
+    gout(s, sizeof s, L"rev-parse", L"HEAD~1", NULL);
+    CHECK(!do_edit(GE_MESSAGE, s, "new", NULL, NULL, &c, &r) && c.refused && strstr(c.reason, "shallow"));
+    tip(t1);
+    CHECK(do_edit(GE_MESSAGE, t1, "new", NULL, NULL, &c, &r) && r.ok);
+    CHECK(!gout(s, sizeof s, L"rev-list", L"--count", L"HEAD", NULL) && !strcmp(s, "2"));
+    wcscpy(repo, kept);
 }
 
 static void tool_edits(void) {
@@ -639,10 +671,24 @@ static void tool_edits(void) {
     fx_file(L"r\\later.txt", "dirty\n");
     CHECK(!ge_tool(repo, &p));
     fx_file(L"r\\later.txt", "later\n");
+    fx_file(L"r\\a.txt", "small\n");   /* a new time and the same bytes: not a change */
     CHECK(ge_tool(repo, &p));
     CHECK(!gout(s, sizeof s, L"cat-file", L"-s", L"HEAD:a.txt", NULL) && !strcmp(s, "160001"));
     CHECK(!gout(s, sizeof s, L"show", L"HEAD:later.txt", NULL) && !strcmp(s, "later"));
     CHECK(!gout(s, sizeof s, L"status", L"--porcelain", NULL) && !*s);
+    /* one line of the second change, with a Git setting that joins changes */
+    CHECK(!run_git_in(repo, L"config diff.interHunkContext 5"));
+    commit_file(L"m.txt", "1\n2\n3\n4\n5\n", L"-m lines");
+    fx_file(L"r\\m.txt", "1\nB\n3\n4\nE\n");
+    p.tool = GT_STAGE;
+    p.current = false;
+    p.apply = false;
+    strcpy(p.path, "m.txt");
+    CHECK(ge_tool(repo, &p) && strstr(p.text, "+E"));
+    strcpy(p.value, "4");
+    p.apply = true;
+    CHECK(ge_tool(repo, &p));
+    CHECK(!gout(s, sizeof s, L"show", L":m.txt", NULL) && !strcmp(s, "1\n2\n3\n4\n5\nE"));
     CHECK(fsck_ok());
 }
 

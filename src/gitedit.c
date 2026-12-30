@@ -456,6 +456,15 @@ static bool same_ci(const char *a, size_t n, const char *b) {
 
 static bool utf8_name(const char *v, size_t n) { return same_ci(v, n, "utf-8") || same_ci(v, n, "utf8"); }
 
+/* The author line of a raw commit has bytes that are not ASCII. */
+static bool author_not_ascii(const char *raw, size_t len) {
+    const char *v;
+    size_t n;
+    if (!ge_header(raw, len, "author", &v, &n)) return false;
+    for (size_t i = 0; i < n; i++) if ((unsigned char)v[i] >= 0x80) return true;
+    return false;
+}
+
 static bool bad_ident(const char *s) {
     return !s[0] || strpbrk(s, "<>\n\r") != NULL;
 }
@@ -554,6 +563,7 @@ bool ge_check(const wchar_t *root, const GeRequest *rq, GeCheck *out) {
     bool foreign = ge_header(t.data, t.len, "encoding", &ev, &en) && !utf8_name(ev, en);
     char encname[64];
     snprintf(encname, sizeof encname, "%.*s", foreign ? (int)(en < 60 ? en : 60) : 0, foreign ? ev : "");
+    bool foreign_author = foreign && author_not_ascii(t.data, t.len);
     git_output_free(&t);
     char clean[GE_MSG_MAX];
     snprintf(out->base, sizeof out->base, "%s", rq->oid);
@@ -569,6 +579,9 @@ bool ge_check(const wchar_t *root, const GeRequest *rq, GeCheck *out) {
         if (foreign)
             return refuse(out, true, "This commit has the text encoding %s, so its author can't be changed.", encname);
     }
+    /* The new message is UTF-8, so the encoding header goes. The author line of the old encoding would then be wrong. */
+    if (rq->kind == GE_MESSAGE && foreign_author)
+        return refuse(out, true, "This commit has the text encoding %s, so its message can't be changed.", encname);
     if (rq->kind == GE_SQUASH) {
         if (np == 0) return refuse(out, true, "This commit has no parent commit. There is nothing to squash it into.");
         if (np > 1) return refuse(out, true, "A merge commit can't be squashed.");
@@ -577,9 +590,26 @@ bool ge_check(const wchar_t *root, const GeRequest *rq, GeCheck *out) {
         char pp[2][41];
         int pn = ge_parents(p.data, p.len, pp, 2);
         if (ge_signed(p.data, p.len)) out->signed_n++;
+        foreign_author = ge_header(p.data, p.len, "encoding", &ev, &en) && !utf8_name(ev, en) &&
+                         author_not_ascii(p.data, p.len);
+        if (foreign_author) snprintf(encname, sizeof encname, "%.*s", (int)(en < 60 ? en : 60), ev);
         git_output_free(&p);
         if (pn > 1) return refuse(out, true, "A merge commit can't be squashed.");
+        if (foreign_author)
+            return refuse(out, true, "The commit before this one has the text encoding %s, so it can't be squashed.", encname);
+        np = pn;
         snprintf(out->base, sizeof out->base, "%s", parents[0]);
+    }
+    /* The oldest commit of a shallow clone names parents that are not in the repository. .git/shallow hides this only for
+     * the old hash: with a new one, git can't read the history. */
+    if (np) {
+        wchar_t first[48];
+        char shown[41 * 64];
+        wide(first, 48, out->base);
+        if (!GIT_LINE(shown, L"show", L"-s", L"--no-show-signature", L"--format=%P", first, L"--"))
+            return refuse(out, true, "Git couldn't read this commit.");
+        if (!shown[0])
+            return refuse(out, true, "This is the oldest commit of a shallow clone. Get the full history first (git fetch --unshallow).");
     }
     if (!GIT_LINE(out->committer, L"var", L"GIT_COMMITTER_IDENT") || !out->committer[0])
         return refuse(out, true, "Git has no name and email for you. Set user.name and user.email in Git.");
@@ -1088,6 +1118,8 @@ static bool apply_current(const wchar_t *root, GePanel *p, const char *tip) {
     wide(next, 48, tip);
     snprintf(commands, sizeof commands, "verify %s %s\ncreate %s %s\n%s", branch, head, ref, head, prune);
     if (!update_refs(root, L"Conqueror before branch edit", commands)) return false;
+    /* read-tree refuses a file with a new time and the same bytes, unless the index knows the new time */
+    LONG_CODE(NULL, L"update-index", L"-q", L"--refresh");
     if (LONG_CODE(NULL, L"read-tree", L"-m", L"-u", old, next)) return false;
     char active[256];
     snprintf(commands, sizeof commands, "update %s %s %s\n", branch, tip, head);
@@ -1187,8 +1219,10 @@ static bool line_changes(const wchar_t *root, GePanel *p, const wchar_t *path, c
     wide(obj, 1100, spec);
     if (!*path || !READ_TOOL(NULL, buffers[1], L"cat-file", L"blob", obj)) return false;
     bool ok = p->tool == GT_STAGE ?
-        READ_TOOL(NULL, buffers[0], L"diff", L"--no-ext-diff", L"--no-textconv", L"--no-renames", L"-U0", L"--", path) :
-        READ_TOOL(NULL, buffers[0], L"diff", L"--cached", L"-R", L"--no-ext-diff", L"--no-textconv", L"--no-renames", L"-U0", L"--", path);
+        READ_TOOL(NULL, buffers[0], L"diff", L"--no-ext-diff", L"--no-textconv", L"--no-renames", L"-U0",
+                  L"--inter-hunk-context=0", L"--", path) :
+        READ_TOOL(NULL, buffers[0], L"diff", L"--cached", L"-R", L"--no-ext-diff", L"--no-textconv", L"--no-renames", L"-U0",
+                  L"--inter-hunk-context=0", L"--", path);
     if (!ok || !*diff || strstr(diff, "\n\\ No newline") || strstr(diff, "\nnew file mode")) return false;
     if (p->apply && (strcmp(diff, p->sides[0]) || strcmp(index, p->sides[1]))) return false;
     strcpy(p->sides[0], diff);
@@ -1320,7 +1354,7 @@ static bool tool_manage(const wchar_t *root, GePanel *p, const wchar_t *path, co
         if (!*path) return false;
         if (!strcmp(p->value, "lock")) return !GIT_CODE(L"worktree", L"lock", path);
         if (!strcmp(p->value, "unlock")) return !GIT_CODE(L"worktree", L"unlock", path);
-        if (!strcmp(p->value, "remove")) return !GIT_CODE(L"worktree", L"remove", path);
+        if (!strcmp(p->value, "remove")) return !LONG_CODE(NULL, L"worktree", L"remove", path);
         return !strcmp(p->value, "add") && !LONG_CODE(NULL, L"worktree", L"add", L"--detach", path, L"HEAD");
     case GT_MODULE:
         if (!p->apply) return READ_TOOL(NULL, p->text, L"submodule", L"status");

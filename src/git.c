@@ -34,7 +34,8 @@ static GitState state_of_xy(char x, char y) {
     if (x == 'A') return y == 'D' ? GIT_DELETED : GIT_ADDED;
     if (y == 'D') return GIT_DELETED;
     if (y == 'M' || y == 'T') return GIT_MODIFIED;
-    if (x == 'R' || x == 'C') return GIT_RENAMED;
+    if (y == 'A') return GIT_ADDED;   /* git add -N: the index has the name only */
+    if (x == 'R' || x == 'C' || y == 'R' || y == 'C') return GIT_RENAMED;
     if (x == 'D') return GIT_DELETED;
     if (x == 'M' || x == 'T') return GIT_MODIFIED;
     return GIT_CLEAN;
@@ -874,6 +875,8 @@ static struct {
     QueryJob q[Q_MAX];        /* the queries that wait, oldest first */
     int q_n;
     bool running;             /* the worker does a job now */
+    bool run_query;           /* the job is a query for run_root */
+    wchar_t run_root[ROOT_MAX];
     LogResult *res;
     int res_n, res_cap;
 
@@ -1044,7 +1047,12 @@ static unsigned log_worker(void *arg) {
         }
         else if (L.sizes_set) { job = L.sizes; L.sizes_set = false; }
         else have = 0;
-        if (have) { L.running = true; L.cancel = 0; }
+        if (have) {
+            L.running = true;
+            L.cancel = 0;
+            L.run_query = have == 2;
+            if (L.run_query) wcscpy(L.run_root, qjob.root);
+        }
         plat_unlock(&L.lock);
         if (!have) { plat_wait(L.ev, PLAT_FOREVER); continue; }
         if (have == 2) log_query(&qjob);
@@ -1103,7 +1111,9 @@ void git_log_want(const wchar_t *root, bool again) {
     L.pass1.n = L.page;
     L.pass1_set = true;
     if (L.sizes_set) { L.sizes_set = false; dropped = true; }   /* a block for the old log */
-    if (L.running) L.cancel = 1;   /* the run in progress is for an old generation */
+    /* The run in progress is for an old generation. A query of the same root has no generation: it runs to its end,
+     * or a new commit would give the user a failed diff. */
+    if (L.running && (!L.run_query || wcscmp(L.run_root, root))) L.cancel = 1;
     plat_unlock(&L.lock);
     plat_event_set(L.ev);
     if (dropped) L.size_busy = 0;

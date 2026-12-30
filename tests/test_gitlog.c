@@ -139,6 +139,11 @@ TEST(parse_log) {
     l = gl_parse_log(one, ol - 1, NULL);   /* without the last 0 byte */
     CHECK(l && l->n == 1 && l->head == 0 && !l->authors[0].me && !strcmp(l->authors[0].initials, "S"));
     gl_free(l);
+    /* two initials of 4 bytes each: the second does not fit, and no half of it stays */
+    ol = rec(one, 0, H1, "", "\xF0\x9F\x98\x80 \xF0\x9F\x98\x81", "e@example.com", "7", "7", "HEAD", "Only");
+    l = gl_parse_log(one, ol, NULL);
+    CHECK(l && l->n == 1 && !strcmp(l->authors[0].initials, "\xF0\x9F\x98\x80"));
+    gl_free(l);
 }
 
 TEST(shortstat) {
@@ -737,6 +742,20 @@ TEST(log_service) {
             CHECK(b && gl_find(b, first) < 0);
         }
         printf("  pass 1 of the big root: %llu ms\n", (unsigned long long)(GetTickCount64() - b0));
+        /* A new log of the same root does not stop a query that runs. */
+        const wchar_t *slow[] = { L"log", L"--stat", L"-n", L"4000", L"--" };
+        uint64_t tq = git_query(big_repo, slow, countof(slow), (size_t)16 << 20);
+        Sleep(60);
+        git_log_want(big_repo, true);
+        GitOutput oq = { 0 };
+        bool fq = true, gq = false;
+        for (int i = 0; i < 3000 && !gq; i++) {
+            git_tick();
+            gq = git_query_take(tq, &oq, &fq);
+            Sleep(10);
+        }
+        CHECK(gq && !fq && oq.code == 0);
+        git_output_free(&oq);
         /* git_quit during a pass 1 returns soon */
         git_log_want(big_repo, true);
         Sleep(30);
@@ -765,6 +784,8 @@ TEST(detail_and_changes) {
     CHECK(!strcmp(subj, "Subject line") && !strcmp(body, "Body one\nBody two"));
     gl_message_split("Only a subject", subj, (int)sizeof subj, &body);
     CHECK(!strcmp(subj, "Only a subject") && !strcmp(body, ""));
+    gl_message_split("ab\xC3\xA9", subj, 4, &body);   /* no half of a character at the cut */
+    CHECK(!strcmp(subj, "ab"));
     gl_detail_free(&g);
     CHECK(!gl_parse_detail("short", 5, &g));
 
