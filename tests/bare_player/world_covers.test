@@ -1,0 +1,10 @@
+# open: World covers
+# offline: yes
+# generated covers and tags in other scripts
+click button "Queue"
+expect list-item "海のうた, 港の楽団"
+wait 1
+shot "world_covers.png"
+click list-item "海のうた, 港の楽団"
+wait 1
+shot "world_covers_2.png"

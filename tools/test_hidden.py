@@ -3,7 +3,7 @@
     python tools/test_hidden.py <build folder> [script.test ...]
 
 Without scripts, all of tests/bare/ run. Each run gets a new folder with files (Alpha/inside.txt, Alpha/Nested, Empty, notes.txt,
-second.txt), a new state folder and its own clipboard. The scripts run at the same time. The guide is docs/notes/testing.md, and the
+second.txt, and the names in lines "# file: name" of the script), a new state folder and its own clipboard. The scripts run at the same time. The guide is docs/notes/testing.md, and the
 commands of a script are in ../Bare/docs/TESTING.md. Pictures of failures go to <build folder>/bare-test.
 """
 import glob, os, subprocess, sys, tempfile
@@ -43,6 +43,9 @@ def main():
         with tempfile.TemporaryDirectory(prefix='conqueror-hidden-', ignore_cleanup_errors=True) as root:
             folder = os.path.join(root, 'files')
             files(folder)
+            for line in open(script, encoding='utf-8'):
+                if line.startswith('# file: '):              # one more file for this script
+                    open(os.path.join(folder, line[8:].strip()), 'w').close()
             r = subprocess.run([bare, 'test', app, script, '--timeout', '60', '--', folder], cwd=build, env=env, capture_output=True,
                                text=True, encoding='utf-8', errors='replace')
             return r.returncode, r.stdout + r.stderr

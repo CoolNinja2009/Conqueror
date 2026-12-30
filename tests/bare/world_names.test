@@ -1,0 +1,26 @@
+# File names in many scripts. Look at the picture: a font that is missing leaves a gap.
+# file: اغنية البحر (Remix TikTok) (ريمكس) [8DGb9KUx6xQ].txt
+# file: שיר של ים.txt
+# file: Песня моря.txt
+# file: Τραγούδι της θάλασσας.txt
+# file: เพลงของทะเลที่นี่.txt
+# file: समुद्र का गीत हिन्दी.txt
+# file: সমুদ্রের গান.txt
+# file: கடல் பாடல்.txt
+# file: సముద్రం పాట.txt
+# file: ನೀಲಿ ಹಾಡು.txt
+# file: കടല്‍ പാട്ട്.txt
+# file: ગીત દરિયો.txt
+# file: ਸਮੁੰਦਰ ਦਾ ਗੀਤ.txt
+# file: 海洋之歌.txt
+# file: 海のうた カタカナ.txt
+# file: 바다의 노래.txt
+# file: Party 😀🎵🫠 ❤️ mix.txt
+# file: 𝐑𝐞𝐦𝐢𝐱 ｜ fancy？.txt
+# file: မြန်မာ.txt
+# file: የባሕር ዘፈን.txt
+# file: ზღვა Երգ.txt
+# file: សមុទ្រ.txt
+# file: རྒྱ་མཚོ.txt
+expect row "Песня моря.txt"
+shot "world_names.png"

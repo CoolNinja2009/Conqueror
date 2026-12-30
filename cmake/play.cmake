@@ -21,6 +21,7 @@ endif()
 add_dependencies(conq_play check_plat)
 target_sources(ConquerorPlayer PRIVATE
     src/covergen_ui.c
+    src/textfonts.c
     src/play/art.c
     src/play/artjob.c
     src/play/details.c

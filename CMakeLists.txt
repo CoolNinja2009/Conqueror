@@ -332,6 +332,7 @@ set(conqueror_ui_sources
     src/pickpipe.c
     src/ui_picker.c
     src/look.c
+    src/textfonts.c
     src/shell.c
     src/icons.c
     src/ui_icons.c

@@ -29,6 +29,7 @@
 #include "tagjob.h"
 #include "thumbs.h"
 #include "ui.h"
+#include "../textfonts.h"
 #include "vis.h"
 #include "../plat/plat.h"
 #include "../plat/plat_font.h"
@@ -532,6 +533,7 @@ int main(int argc, char **argv) {
     const void *icons = plat_font_icons(&size);
     P.icons = icons ? bare_font_from_memory(icons, size) : load_system_font(L"SegoeIcons.ttf");
     if (!P.icons) P.icons = load_system_font(L"segmdl2.ttf");
+    textfonts_add();
     if (!start_mpv()) {
         plat_playwin_warn(L"mpv couldn't start.");
         return 2;

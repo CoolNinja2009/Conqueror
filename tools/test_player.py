@@ -82,10 +82,19 @@ def find_ffmpeg(build):
     sys.exit('ffmpeg is not here. Give it with --ffmpeg.')
 
 
+# Names in many scripts, as file names (there is no tag) and in the tags of one album
+WORLD = ['اغنية البحر (Remix TikTok) (ريمكس) [8DGb9KUx6xQ]', 'שיר של ים', 'Песня моря', 'Τραγούδι της θάλασσας',
+         'เพลงของทะเลที่นี่', 'समुद्र का गीत हिन्दी', 'সমুদ্রের গান', 'கடல் பாடல்', 'సముద్రం పాట', 'ನೀಲಿ ಹಾಡು',
+         'കടല്‍ പാട്ട്', 'ગીત દરિયો', 'ਸਮੁੰਦਰ ਦਾ ਗੀਤ', '海洋之歌', '海のうた カタカナ', '바다의 노래',
+         'Party 😀🎵🫠 ❤️ mix', '𝐑𝐞𝐦𝐢𝐱 ｜ fancy？', 'မြန်မာ', 'የባሕር ዘፈን', 'ზღვა Երգ', 'សមុទ្រ', 'རྒྱ་མཚོ']
+
+
 def make_media(root, ffmpeg):
     jobs = []
     run = lambda *a: jobs.append([ffmpeg, '-v', 'error', '-y', *a])
     note = 220
+    x264 = ' libx264 ' in subprocess.run([ffmpeg, '-hide_banner', '-encoders'], capture_output=True, text=True).stdout   # not in our own ffmpeg
+    video = ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '35'] if x264 else ['-c:v', 'libopenh264', '-b:v', '400k']
     for artist, album, year, genre, titles, colour in SONGS:
         folder = os.path.join(root, 'Music', artist, album)
         os.makedirs(folder)
@@ -105,6 +114,16 @@ def make_media(root, ffmpeg):
     for i, name in enumerate(['Mira Vale - Slow Neon', 'Mira Vale - Glass Garden', 'Mira Vale - Afterglow (Live)', 'Oskar Lindqvist Trio - Two Stops Early']):
         run('-f', 'lavfi', '-i', f'sine=frequency={250 + i * 30}:duration={[47, 54, 61, 47][i]}', '-c:a', 'libmp3lame', '-b:a', '64k', os.path.join(root, 'Untagged', name + '.mp3'))
     run('-f', 'lavfi', '-i', 'sine=frequency=330:duration=12', os.path.join(root, 'Loose', 'Unknown Song.mp3'))
+    world = os.path.join(root, 'World')
+    os.makedirs(world)
+    for i, name in enumerate(WORLD):
+        run('-f', 'lavfi', '-i', 'sine=frequency=300:duration=9', '-c:a', 'libmp3lame', '-b:a', '64k', os.path.join(world, f'{name}.mp3'))
+    os.makedirs(os.path.join(root, 'World covers'))
+    for i, (title, artist, album) in enumerate([('أغنية البحر', 'فرقة الميناء', 'المد والجزر'), ('海のうた', '港の楽団', '潮の本'), ('सागर', 'तट वाले', 'लहर')]):
+        run('-f', 'lavfi', '-i', 'sine=frequency=300:duration=9', '-c:a', 'libmp3lame', '-b:a', '64k', '-metadata', 'title=' + title, '-metadata', 'artist=' + artist,
+            '-metadata', 'album=' + album, os.path.join(root, 'World covers', f'{i + 1}.mp3'))
+    with open(os.path.join(root, 'World', WORLD[5] + '.lrc'), 'w', encoding='utf-8') as f:
+        f.write(''.join(f'[00:0{i}.00]{line}\n' for i, line in enumerate([WORLD[0][:10], *WORLD[1:8]])))
     shows = os.path.join(root, 'Shows', 'Tidewater', 'Season 1')
     os.makedirs(shows)
     for i, part in enumerate(['The Ferry', 'High Water', 'Lanterns']):
@@ -113,7 +132,7 @@ def make_media(root, ffmpeg):
             f.write('1\n00:00:00,000 --> 00:01:20,000\nThe tide turns at six.\n')
         run('-f', 'lavfi', '-i', f'testsrc2=size=640x360:rate=12:duration=80,hue=h={i * 90}', '-f', 'lavfi', '-i', 'sine=frequency=300:duration=80', '-f', 'lavfi', '-i',
             'sine=frequency=500:duration=80', '-map', '0', '-map', '1', '-map', '2', '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=fra',
-            '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '35', '-c:a', 'aac', '-b:a', '48k', name + '.mkv')
+            *video, '-c:a', 'aac', '-b:a', '48k', name + '.mkv')
     with ThreadPoolExecutor(4) as pool:
         for r in pool.map(lambda a: subprocess.run(a, capture_output=True, text=True), jobs):
             if r.returncode:

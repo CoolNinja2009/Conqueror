@@ -26,6 +26,8 @@ picture and shows *Up next*.
   is too long to show is never changed, and a name that is too long is never cut.
 - **Files that the player has open.** The song that plays, the next song (mpv opens it early) and the old song of a crossfade are written later,
   or when the player closes.
+- **Scripts.** `src/textfonts.c` gives Bare the fonts for the text that Inter can't draw, for Conqueror and the player. Bare opens a file when
+  the first such character comes. Khmer, Burmese, Tibetan and vowels of India with a part on both sides need HarfBuzz to be fully correct.
 - **Two windows.** Both use the same state files. A write reads the file again and adds only its own changes. *Clear playback history* in
   Conqueror writes `player-cleared`, so a player that is open does not bring the old plays back.
 - **Commands to mpv.** mpv keeps about 1,000 answers. `queue.c` sends 400 commands at most and keeps the rest, or a long queue loses songs.

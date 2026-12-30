@@ -1,0 +1,16 @@
+# open: World
+# offline: yes
+# size: 1100x1000
+# lyrics from a file next to the song, the menu, and Song details with names in other scripts
+click button "Queue"
+type "समुद्र" in #q_find
+click list-item "समुद्र का गीत हिन्दी"
+click tab "Lyrics"
+expect list-item "Песня моря"
+shot "world_lyrics.png"
+click tab "Queue"
+click button "Queue options"
+click menu-item "Get song details…"
+expect text "Song details"
+wait 1
+shot "world_details.png"

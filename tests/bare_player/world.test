@@ -1,0 +1,15 @@
+# open: World
+# offline: yes
+# size: 1100x1000
+# File names in many scripts. Look at the pictures: a font that is missing leaves a gap.
+click button "Queue"
+expect list-item "Песня моря"
+shot "world.png"
+scroll #q_list to 12
+click list-item "海のうた カタカナ"
+expect list-item "海のうた カタカナ" selected
+shot "world_2.png"
+type "Песня" in #q_find
+expect list-item "Песня моря"
+expect list-item "海のうた カタカナ" gone
+shot "world_find.png"
