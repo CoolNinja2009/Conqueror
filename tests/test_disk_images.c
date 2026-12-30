@@ -362,8 +362,10 @@ TEST(mount_folder) {
     image_ask_disk(&a, &d, NULL);
     strcpy(a.folder, "C:\\mnt2");
     CHECK(!image_ask_wrong(&a, t, sizeof t));
+#ifdef _WIN32   /* on Linux, a backslash is a part of a name */
     strcpy(a.folder, "C:\\mnt\\x");
     CHECK(image_ask_wrong(&a, t, sizeof t));
+#endif
     image_ask_disk(&a, &d, &d.parts[1]);
     CHECK_STR(a.name, "Drive C__mnt");
     memset(name, 'a', 198);

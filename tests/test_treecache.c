@@ -220,6 +220,7 @@ TEST(disk_cache_and_offline_changes) {
     CHECK(st.patch_scans >= 1);
 }
 
+#ifdef _WIN32
 /* A patch must take the new attributes of a folder, not those of the cached tree. */
 TEST(hidden_folder_in_patch) {
     fx_dir(L"tc_attr");
@@ -242,6 +243,7 @@ TEST(hidden_folder_in_patch) {
     CHECK(n != TREE_NONE && (info.snap->nodes[n].flags & TNODE_HIDDEN));
     treecache_snap_release(info.snap);
 }
+#endif
 
 TEST(empty_and_missing_and_replaced) {
     fx_dir(L"tc_empty");
@@ -277,7 +279,9 @@ int main(void) {
     RUN(live_watch_incremental_updates);
     RUN(release_closes_the_watch);
     RUN(disk_cache_and_offline_changes);
+#ifdef _WIN32
     RUN(hidden_folder_in_patch);
+#endif
     RUN(empty_and_missing_and_replaced);
     treecache_clear_disk();
     close_state();

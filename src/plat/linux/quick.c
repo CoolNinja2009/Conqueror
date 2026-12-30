@@ -257,6 +257,11 @@ bool plat_props_get(PlatProps *p, const char *name, char *out, int cap) {
     if (cap > 0) out[0] = 0;
     if (i < 0) return false;
     const int n = snprintf(out, (size_t)cap, "%s", p->value[i]);
+    if (n >= cap && cap > 0) {                      /* the cut is not in the middle of a character */
+        int k = cap - 1;
+        while (k > 0 && ((unsigned char)p->value[i][k] & 0xC0) == 0x80) k--;
+        out[k] = 0;
+    }
     return n < cap && n < TEXT - 5;                 /* false too when the read cut the value: read_exif stops up to 5 bytes before the end */
 }
 bool plat_props_writable(PlatProps *p, const char *name) {

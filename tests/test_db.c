@@ -218,6 +218,7 @@ TEST(a_call_sees_everything_queued_before_it) {
     db_close();
 }
 
+#ifdef _WIN32
 static bool old_rows(sqlite3 *db, void *ctx) {
     (void)ctx;
     return sqlite3_exec(db,
@@ -243,6 +244,7 @@ TEST(old_path_forms_are_converted) {
     CHECK(scalar("SELECT count(*) FROM smart_folders WHERE folder = '\\\\nas\\Media'") == 1);
     db_close();
 }
+#endif
 
 static bool full_job(sqlite3 *db, void *ctx) {   /* the next COMMIT fails, as on a full disk */
     (void)ctx;
@@ -350,7 +352,9 @@ int main(void) {
     RUN(a_thousand_posted_jobs);
     RUN(a_thousand_setting_keys);
     RUN(a_call_sees_everything_queued_before_it);
+#ifdef _WIN32
     RUN(old_path_forms_are_converted);
+#endif
     RUN(a_setting_survives_a_failed_commit);
     RUN(four_threads_set_their_own_keys);
     RUN(non_latin_state_folder);

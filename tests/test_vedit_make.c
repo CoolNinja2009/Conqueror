@@ -392,7 +392,9 @@ static void deep_folder(void);
 
 TEST(p_keep) {   /* subtitles and chapters */
     metadata();
+#ifdef _WIN32
     deep_folder();
+#endif
     wchar_t mkv[MAX_PATH * 2], srt[MAX_PATH * 2], meta[MAX_PATH * 2], out[VEDIT_PATH];
     char err[200];
     fx_file(L"s.srt", "1\n00:00:00,500 --> 00:00:01,500\nHello\n\n2\n00:00:02,500 --> 00:00:03,500\nWorld\n\n");
@@ -463,6 +465,7 @@ static void metadata(void) {
     vedit_list_free(l);
 }
 
+#ifdef _WIN32
 /* An export into a folder with a long path: Windows starts no program in the temporary folder. */
 static void deep_folder(void) {
     wchar_t keep[MAX_PATH * 2], api[VEDIT_PATH + 8], out[VEDIT_PATH];
@@ -484,6 +487,7 @@ static void deep_folder(void) {
         *wcsrchr(outdir, L'\\') = 0;
     }
 }
+#endif
 
 /* ffprobe: one line for each stream. */
 static void streams_of(const wchar_t *path, const wchar_t *what, char *t) {

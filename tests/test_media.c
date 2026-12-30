@@ -116,6 +116,7 @@ TEST(files_with_none) {
     CHECK(!media_duration(L"", 0, 0, 0, &ms));
 }
 
+#ifdef _WIN32
 /* A file that another program has locked has no length now, but the answer is not saved. */
 TEST(a_locked_file_is_read_later) {
     fx_wav(L"locked.wav", 2000);
@@ -129,6 +130,7 @@ TEST(a_locked_file_is_read_later) {
     restart();
     CHECK(ask(L"locked.wav", &ms) && ms >= 1990 && ms <= 2010);
 }
+#endif
 
 static PosterState poster_of(const wchar_t *rel) {
     wchar_t p[MAX_PATH * 2], got[2048];
@@ -256,7 +258,9 @@ int main(int argc, char **argv) {
     RUN(reads_and_keeps_a_length);
     RUN(a_changed_file_is_read_again);
     RUN(files_with_none);
+#ifdef _WIN32
     RUN(a_locked_file_is_read_later);
+#endif
     RUN(a_pruned_poster_is_made_again);
     RUN(scrolled_away_requests_go);
     RUN(clear_thumbnails);
