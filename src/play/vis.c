@@ -20,6 +20,7 @@
 #include "vis_draw.h"
 #include "vis_dsp.h"
 #include "store.h"
+#include "vis_face.h"
 #include "vis_feed.h"
 #include "../plat/plat.h"
 
@@ -644,6 +645,7 @@ void vis_view(BareVec2 size) {
             vis_particles_draw(&f);
         } else if (V.opt.style == VIS_STYLE_PHONK) {
             if (!f.cover_image && V.cover_failed && P.path[0]) f.cover_image = bare_picture(P.path, .poster = true);
+            f.face = vis_face_picture(size.x * f.scale, size.y * f.scale, &f.face_wait);
             vis_phonk_draw(&f);
         } else {
             vis_ascii_draw(&f);

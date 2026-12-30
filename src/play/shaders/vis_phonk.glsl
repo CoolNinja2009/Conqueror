@@ -25,6 +25,7 @@ layout(set = 3, binding = 0) uniform Params {
     vec4 timer;    // the number of characters, the size, y, the number of characters of the text ring
     vec4 extra;    // the dust, the throwing stars, 1 for dark letters (dim in vis_phonk.c)
     vec4 back2;    // the second colour of the background
+    vec4 face;     // the part of the width and of the height of the picture that shows (when back2.w is 1)
     vec4 caption;  // the number of characters of the title, the size, y
     vec4 digits[2];
     vec4 title[6];
@@ -93,6 +94,24 @@ void main() {
         float l = dot(k, vec3(0.3, 0.6, 0.1));
         k = max(mix(vec3(l), k, 1.45), 0.0);                 // stronger colours
         col = k * k * (0.35 + 1.1 * l) * room * 1.5;
+    } else if (back.w < 2.5 && back2.w > 0.5) {
+        // The picture of the user: only its light stays, and the look gives the colour. Pale parts (teeth) and red lights
+        // (eyes) get their own colour. The picture stays in the window when the disc is below the middle.
+        vec2 q = vec2(bp.x * asp.x, -bp.y - (view.x > view.y ? 0.42 : 0.04) * 0.75 / field.z) * 0.93 * face.xy;
+        float side = max(abs(q.x) - 0.5, 0.0);
+        q = 1.0 - abs(1.0 - mod(q + 0.5, 2.0));
+        vec3 k = texture(u_back, q).rgb;
+        float hi = max(k.r, max(k.g, k.b)), lo = min(k.r, min(k.g, k.b));
+        float l = pow(hi, 2.0) * 1.22 * exp(-side * side * 60.0);
+        float teeth = smoothstep(0.36, 0.60, lo / max(hi, 0.01)) * smoothstep(0.45, 0.75, hi);
+        float eye = smoothstep(0.12, 0.45, k.r - max(k.g, k.b));
+        vec3 tone = back.rgb;
+        tone.g += 0.50 * tone.b * l;
+        float high = max(back.r, max(back.g, back.b));
+        vec3 pale = back.rgb * 0.85 + mix(vec3(0.15, 0.16, 0.22), vec3(0.15, -0.08, 0.10), smoothstep(0.35, 1.0, room)) * high;
+        float near = room + (1.0 - min(room, 1.0)) * 0.76 * exp(-dot(s - vec2(0.0, -0.3), s - vec2(0.0, -0.3)) / 4.0);
+        col = mix(tone, pale, teeth) * l * (1.0 - eye) * near * 1.28;
+        col += (back.rgb * 0.75 + 0.25) * eye * hi * (0.6 + 1.3 * room);
     } else if (back.w < 2.5) {
         vec3 k = texture(u_back, buv).rgb;
         float l = smoothstep(0.20, 0.66, k.r) * (0.80 + 0.30 * k.r);     // black ink, flat colour

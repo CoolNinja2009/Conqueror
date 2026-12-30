@@ -636,6 +636,17 @@ We studied the popular Shorts of one phonk channel. The parts agree with public 
 the same text ring, the same time below the ring and the same skulls. The channel does not name its tool. We copied no
 template, code, picture or font. The skulls, the face, the liquid and the letters are formulas in our own code.
 
+### The face picture
+
+The videos show a picture of an anime statue behind the disc. A drawing cannot look the same, so the face presets (Grin, Blue
+grin, Toxic grin, Deep grin, Red grin) can show a picture that the user chooses: Settings > Visualizer > Face picture.
+
+- The style takes only the light of the picture. The preset gives the color. Pale parts and red lights get their own color.
+- There is one place for a tall picture and one for a wide picture. If one is empty, the other one shows in both windows.
+- `visualizer-face.txt` in the state folder has the paths. The player does not copy or change the file.
+- Without a picture, or when the file is gone, the drawing of `vis_skull.glsl` shows.
+- Do not put a picture of the anime into the repository or a package. It belongs to its owner.
+
 ### Measured values
 
 The values come from 624 frames of one Short, with 16.8 ms between two frames.

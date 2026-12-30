@@ -22,6 +22,8 @@ typedef struct VisFrame {
     bool idle;                        /* the idle animation (a slow made-up spectrum) */
     const VisCoverColours *cover;     /* NULL: no cover */
     BareImage cover_image;            /* 0: no cover picture */
+    BareImage face;                   /* the picture of the user for the face presets (vis_face.h); 0: none */
+    bool face_wait;                   /* it loads now: show nothing in its place */
     bool animations;                  /* the system setting for animations */
     const char *title, *artist;       /* the names of the song for the Phonk style; NULL or "": not known */
     double position;                  /* the time in the song (seconds), less than 0: not known */

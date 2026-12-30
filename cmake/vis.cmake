@@ -36,6 +36,7 @@ add_library(conq_vis_draw STATIC
     src/play/vis_ascii.c
     src/play/vis_particles.c
     src/play/vis_phonk.c
+    src/play/vis_face_load.c
 )
 target_compile_options(conq_vis_draw PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(conq_vis_draw PUBLIC conq_vis bare)
@@ -55,7 +56,7 @@ bare_add_shaders(conq_vis_draw OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/src/play/gener
 )
 
 # The controller (vis.c) and the tab (vis_ui.c) are parts of the player.
-target_sources(ConquerorPlayer PRIVATE src/play/vis.c src/play/vis_ui.c)
+target_sources(ConquerorPlayer PRIVATE src/play/vis.c src/play/vis_ui.c src/play/vis_face.c)
 target_link_libraries(ConquerorPlayer PRIVATE conq_vis conq_vis_draw)
 
 # vis_demo <file> [key=value ...]: the visualiser of a file in a Bare window, on Bare's clock, with no mpv. With

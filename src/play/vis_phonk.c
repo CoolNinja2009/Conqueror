@@ -89,7 +89,7 @@ typedef struct SkullParams { float view[4]; float shape[FACE_SHAPES][4], box[FAC
 typedef struct FieldParams { float ext[4], rad[N][4]; } FieldParams;
 typedef struct PhonkParams {
     float view[4], cam[4], env[4], glow[4], core[4], back[4], mix1[4], mix2[4], centre[4], crop[4], field[4], timer[4];
-    float extra[4], back2[4], caption[4], digits[8], title[24], ring[64];
+    float extra[4], back2[4], face[4], caption[4], digits[8], title[24], ring[64];
 } PhonkParams;
 typedef struct ZoomParams { float info[4], size[4], move[4]; } ZoomParams;
 typedef struct BloomParams { float info[4]; } BloomParams;
@@ -729,7 +729,12 @@ void vis_phonk_draw(const VisFrame *f) {
     BareVec2 ps = pic ? bare_image_size(pic) : (BareVec2){ 0, 0 };
     if (ps.x < 1 || ps.y < 1) pic = 0;
     Back kind = k->kind == BACK_COVER && !pic ? BACK_SKULLS : k->kind;
-    if (kind != BACK_COVER && kind != BACK_NONE && R.back_kind != (int)kind + 1) {
+    /* The face can be a picture of the user. It covers the window; in a window that is much wider, 0.62 of its height shows
+     * and the sides go to black. */
+    BareVec2 fs = kind == BACK_FACE && f->face ? bare_image_size(f->face) : (BareVec2){ 0, 0 };
+    bool face = fs.x >= 1 && fs.y >= 1;
+    if (kind == BACK_FACE && !face && f->face_wait) kind = BACK_NONE;
+    if (!face && kind != BACK_COVER && kind != BACK_NONE && R.back_kind != (int)kind + 1) {
         SkullParams sp = { { (float)w, (float)h, (float)kind, 0.31f } };
         for (int i = 0, first = 0; i < FACE_SHAPES; first += FACE_SHAPE[i++].count) {
             float *b = sp.box[i];
@@ -771,7 +776,7 @@ void vis_phonk_draw(const VisFrame *f) {
     SET(mix1, f->opt->phonk_smoke ? k->smoke : 0, k->liquid, 0, 0);
     SET(mix2, k->sparks, k->text, (float)k->disc, k->inner);
     SET(extra, k->dust, k->stars, k->dim, 0);
-    SET(back2, back2[0], back2[1], back2[2], 0);
+    SET(back2, back2[0], back2[1], back2[2], face ? 1.0f : 0.0f);
     VisPhonkCentre centre = f->opt->phonk_centre;
     if (centre == VIS_PHCEN_COVER && !pic) centre = VIS_PHCEN_LETTERS;
     float mode = centre == VIS_PHCEN_NONE ? 0.0f : centre == VIS_PHCEN_COVER ? 2.0f : 1.0f;
@@ -780,6 +785,11 @@ void vis_phonk_draw(const VisFrame *f) {
     if (pic) {
         if (ps.x > ps.y) p.crop[2] = ps.y / ps.x, p.crop[0] = (1 - p.crop[2]) * 0.5f;
         else p.crop[3] = ps.x / ps.y, p.crop[1] = (1 - p.crop[3]) * 0.5f;
+    }
+    if (face) {
+        float picture = fs.x / fs.y, window = (float)w / (float)h;
+        float part = fmaxf(fminf(picture / window, 1.0f), 0.62f);   /* the part of its height that shows */
+        SET(face, part * window / picture, part, 0, 0);
     }
     int chars = k->text > 0 ? ring_text(f, p.ring) : 0;
     SET(field, fp.ext[0], fp.ext[1], (float)h / unit, (float)fmod(f->time * 0.035, 1.0));
@@ -801,13 +811,13 @@ void vis_phonk_draw(const VisFrame *f) {
         }
         while (named > 0 && p.title[named - 1] < 0) named--;
     }
-    float below = -1.62f - shape->low;
+    float below = face ? (h > w ? -2.45f : -2.0f) : -1.62f - shape->low;   /* on the chin, not on the teeth */
     SET(caption, (float)named, 0.36f, below + 0.10f, 0);
     SET(timer, (float)digits, named ? 0.26f : 0.40f, named ? below - 0.36f : below, (float)chars);
 #undef SET
     BareImage blue = bare_blue_noise();
     bare_pass(.target = R.scene, .shader = R.phonk,
-              .inputs = { R.dist, R.back, pic ? pic : blue, R.emblem ? R.emblem : R.glyphs, R.glyphs }, BARE_PARAMS(p));
+              .inputs = { R.dist, face ? f->face : R.back, pic ? pic : blue, R.emblem ? R.emblem : R.glyphs, R.glyphs }, BARE_PARAMS(p));
 
     /* 6. the zoom blur and the bloom */
     uint32_t hsh = R.frame * 2654435761u;
