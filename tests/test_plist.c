@@ -197,6 +197,20 @@ TEST(m3u_round) {
     plist_free(&l);
 }
 
+static void undouble(void) {
+    PList l = { .at = -1 };
+    char name[16];
+    for (int i = 0; i < 12; i++) { snprintf(name, sizeof name, "%d.mp3", i % 6); plist_insert(&l, i, name); }
+    plist_remove(&l, 11);                       /* the file that was opened is there once */
+    CHECK(plist_undouble(&l, 8) == 2);          /* the second "2.mp3" */
+    CHECK(l.n == 6);
+    for (int i = 0; i < l.n; i++) { snprintf(name, sizeof name, "%d.mp3", i); CHECK(!strcmp(l.v[i].path, name)); }
+    plist_insert(&l, 6, "0.mp3");               /* one song two times is what the user wants */
+    CHECK(plist_undouble(&l, 6) == 6);
+    CHECK(l.n == 7);
+    plist_free(&l);
+}
+
 int main(void) {
     RUN(kinds);
     RUN(modes);
@@ -206,5 +220,6 @@ int main(void) {
     RUN(episodes);
     RUN(m3u_read);
     RUN(m3u_round);
+    RUN(undouble);
     return TEST_EXIT();
 }

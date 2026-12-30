@@ -1,0 +1,10 @@
+# open: Music/Mira Vale/Paper Suns/02 Slow Neon.mp3
+# size: 620x420
+# a right click next to a menu closes it and opens the menu of the row under the mouse (the middle of the window)
+click button "Queue"
+expect list-item "Slow Neon, Mira Vale" selected
+click #q_more
+expect menu-item "Sort by"
+right-click #menu_outside
+expect menu-item "Sort by" gone
+expect menu-item "Show in folder"

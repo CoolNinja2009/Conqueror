@@ -124,7 +124,7 @@ void lyrics_page(void) {
     int n = l->n < LINES ? l->n : LINES, active = l->synced ? lyrics_at(l, P.pos - Y.shift) : -1;
     if (active >= n) active = n - 1;
     BareState list = { 0 };
-    bare_column(.id = BARE_ID("ly_list"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .pad = { 10, 10, l->synced ? 260.0f : 20.0f, 10 }, .gap = 2,
+    bare_column(.id = BARE_ID("ly_list"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .pad = { 10, 10, 20, 10 }, .gap = 2,
                 .a11y = { .role = BARE_ROLE_LIST, .label = "Lyrics" }) {
         list = bare_this();
         for (int i = 0; i < n; i++) {
@@ -146,6 +146,7 @@ void lyrics_page(void) {
                           .color = on ? BARE_WHITE : !l->synced ? DIM : i < active ? BARE_RGBA(255, 255, 255, 95) : BARE_RGBA(255, 255, 255, 135));
             }
         }
+        if (l->synced) bare_box(.height = 240);   /* the last line can come to the upper third too. Not padding: that can't shrink in a low window */
     }
     /* the line that is sung stays in the upper third, unless the user reads somewhere else */
     float moved = bare_wheel().y;

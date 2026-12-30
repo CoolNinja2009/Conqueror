@@ -18,6 +18,8 @@ void side_panel(BareVec2 size);
 /* The rows of the menus: of one item, and of the whole queue. True when the menu can close. */
 bool side_item_menu(int64_t id);
 bool side_queue_menu(void);
+bool side_sort_menu(void);
+bool side_mode_menu(void);
 void side_dialogs(void);            /* the answers of the file dialogs */
 
 #endif

@@ -1,0 +1,8 @@
+# open: Music/Mira Vale/Paper Suns/02 Slow Neon.mp3
+# script: autoload.lua=mp.register_event("file-loaded", function() mp.commandv("loadfile", mp.get_property("path"), "append") end)
+# script: other.lua=mp.register_event("file-loaded", function() mp.set_property("user-data/other", "yes") end)
+# autoload.lua of mpv adds the folder too, so the player leaves it out
+click button "Queue"
+expect list-item "Afterglow, Mira Vale"
+wait 1
+expect text "4 songs  ·  3:22"

@@ -239,6 +239,11 @@ def main():
                 with open(os.path.join(state, name), 'w', encoding='utf-8') as f:
                     f.write(text.replace('{many}', '|'.join(['{media}/Loose/Unknown Song.mp3'] * 3000)).replace('|', '\n').replace('{media}', files).replace('{events}', '\n'.join(f'{i + 1:x} {i % 9 + 1:016x} s 100 100 e {i % 24} 0' for i in range(200))))
             env = {**os.environ, 'CONQUEROR_STATE_DIR': state, 'MPV_HOME': os.path.join(root, 'mpv'), 'CONQUEROR_WEB_SERVER': '' if 'offline' in head else f'http://127.0.0.1:{server.server_port}'}
+            for x in head.get('script', []):       # "# script: name.lua=code", a script of the user for mpv
+                name, code = x.split('=', 1)
+                os.makedirs(os.path.join(root, 'mpv', 'scripts'), exist_ok=True)
+                with open(os.path.join(root, 'mpv', 'scripts', name), 'w') as f:
+                    f.write(code)
             env['CONQUEROR_YTDLP'] = os.path.join(programs, 'no-yt-dlp')
             env.pop('CONQUEROR_ACOUSTID_KEY', None)
             if 'sound' in head:

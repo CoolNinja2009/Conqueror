@@ -1,0 +1,11 @@
+# open: Music/Mira Vale/Paper Suns/02 Slow Neon.mp3
+# size: 480x360
+# in a low window the row below the words stays in the panel, where a click reaches it
+click button "Queue"
+expect list-item "Slow Neon, Mira Vale" selected
+click tab "Lyrics"
+expect list-item "Made-up line number 1"
+click button "Lyrics later"
+expect text "+0.5 s"
+click list-item "Made-up line number 2"
+shot "lyrics_low.png"

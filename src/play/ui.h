@@ -64,7 +64,10 @@ void win_minimize(void);
 void win_direct(bool on);
 
 void ui_item_menu(int64_t id);      /* the menu of an item of the queue, at the mouse */
+bool ui_right_again(BareState s);   /* a right click closed a menu, and it was on s */
 void ui_queue_menu(void);
+void ui_sort_menu(void);          /* the submenus of the queue menu */
+void ui_mode_menu(void);
 void ui_want_details(void);         /* open the song details as soon as the queue is there */
 
 void ui_init(void);

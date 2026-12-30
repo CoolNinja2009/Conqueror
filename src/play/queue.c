@@ -771,6 +771,7 @@ static bool open_kept(const wchar_t *name, bool play) {
     int count = text ? plist_read(&l, text, n, NULL, &x) : 0;
     free(text);
     if (!count) { plist_free(&l); return false; }
+    x.index = plist_undouble(&l, x.index);
     Q.choice = x.mode;
     take(&l, x.index, x.pos, play ? GO : WAIT);
     if (x.shuffle && x.shuffle == (int)Q.shuffle) S.shuffled = true;   /* the file has the shuffled order */

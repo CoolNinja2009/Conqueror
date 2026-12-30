@@ -312,6 +312,9 @@ static bool replaces_controls(const wchar_t *name) {
     return false;
 }
 
+/* autoload.lua of mpv puts the rest of the folder into the playlist. The player does that itself (queue.c), so each song would be there twice. */
+static bool adds_folder(const wchar_t *name) { return !_wcsnicmp(name, L"autoload", 8); }
+
 static bool script_file(const wchar_t *name) {
     const wchar_t *dot = wcsrchr(name, L'.');
     return dot && (!_wcsicmp(dot, L".lua") || !_wcsicmp(dot, L".js") || !_wcsicmp(dot, L".run") || !_wcsicmp(dot, L".dll"));
@@ -332,7 +335,7 @@ static void load_user_scripts(void) {
     PlatDir *h = plat_dir_open(pattern, PLAT_DIR_PATTERN);
     if (!h) return;
     while (plat_dir_next(h, &fd)) {
-        if (fd.name[0] == L'.' || replaces_controls(fd.name)) continue;
+        if (fd.name[0] == L'.' || replaces_controls(fd.name) || adds_folder(fd.name)) continue;
         bool folder = (fd.attrs & PLAT_ATTR_DIRECTORY) != 0;
         if (!folder && !script_file(fd.name)) continue;
         wchar_t path[PLAT_PATH_MAX * 2];

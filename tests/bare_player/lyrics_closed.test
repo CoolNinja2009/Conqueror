@@ -9,6 +9,8 @@ wait 3
 click button "Queue options"
 expect menu-item "Get lyrics"
 shot "lyrics_closed.png"
+# the first one takes the focus away
+key escape
 key escape
 click tab "Sound"
 expect tab "Sound" selected

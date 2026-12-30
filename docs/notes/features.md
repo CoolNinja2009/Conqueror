@@ -644,7 +644,8 @@ setting. [mpv.md](mpv.md) has the technical detail.
 `ConquerorPlayer.exe` is mpv as a library (`libmpv-2.dll`, loaded at run time) in a window of Conqueror, with
 controls that Bare draws. It takes the command line of mpv and serves the IPC of mpv, so Conqueror follows it as
 it follows `mpv.exe`, and saves it as `mpv`. It reads `mpv.conf`, `input.conf` and the scripts of mpv. It does not
-load scripts that replace the on-screen controls of mpv, such as uosc or ModernX.
+load scripts that replace the on-screen controls of mpv, such as uosc or ModernX. It also leaves out `autoload`,
+because the player puts the files of the folder into the queue itself.
 
 The window has three layers:
 

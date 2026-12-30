@@ -48,6 +48,9 @@ void plist_free(PList *l);
 /* Puts an item with this path at index (or at the end for a larger one). NULL without memory. The order is after the item before it. */
 PlistItem *plist_insert(PList *l, int index, const char *path);
 void plist_remove(PList *l, int index);
+/* A queue that autoload.lua doubled (up to 1.0.5): almost each file is there two times. Removes the second ones and gives the new index
+ * of the item at index. A list with only some files two times stays as it is. */
+int plist_undouble(PList *l, int index);
 /* The item moves from its index to the index `to` in the list without it. at follows the item that plays. */
 void plist_move(PList *l, int from, int to);
 /* Sets a text of an item ("" for NULL). */

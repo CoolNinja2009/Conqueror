@@ -24,7 +24,7 @@
 
 #define HIDE_AFTER 2.2
 
-typedef enum Menu { MENU_NONE, MENU_AUDIO, MENU_SUBS, MENU_SPEED, MENU_CONTEXT, MENU_ITEM, MENU_QUEUE, MENU_SHUFFLE } Menu;
+typedef enum Menu { MENU_NONE, MENU_AUDIO, MENU_SUBS, MENU_SPEED, MENU_CONTEXT, MENU_ITEM, MENU_QUEUE, MENU_SORT, MENU_MODE, MENU_SHUFFLE } Menu;
 
 static struct {
     Menu menu;
@@ -40,6 +40,7 @@ static struct {
     bool upnext_cancelled;
     float volume;
     bool volume_drag;
+    int right_again;             /* frames left for a right click that closed a menu: what is under it opens its own menu */
     bool over_ui;                /* the mouse is on a control: clicks there aren't the video's */
     /* The keyboard: Tab walks the controls (kbd), and the focused control takes Enter and Space. */
     bool kbd;                    /* the last focus move was Tab; a mouse move ends it */
@@ -118,7 +119,15 @@ static void open_menu(Menu m) {
     bare_wake();
 }
 void ui_item_menu(int64_t id) { U.menu_item = id; open_menu(MENU_ITEM); }
+bool ui_right_again(BareState s) {
+    if (!U.right_again || U.menu != MENU_NONE || !s.hovered) return false;
+    U.right_again = 0;
+    return true;
+}
 void ui_queue_menu(void) { open_menu(MENU_QUEUE); }
+static void sub_menu(Menu m) { U.menu = m; U.menu_h = 0; kit_focus_first = U.kbd; bare_wake(); }   /* at the place of the menu before it */
+void ui_sort_menu(void) { sub_menu(MENU_SORT); }
+void ui_mode_menu(void) { sub_menu(MENU_MODE); }
 
 static bool want_details;
 void ui_want_details(void) { want_details = true; }
@@ -183,7 +192,15 @@ static bool shuffle_menu(void) {
 
 static void menu_panel(BareVec2 size) {
     if (U.menu == MENU_NONE) return;
-    bool at_mouse = U.menu == MENU_CONTEXT || U.menu == MENU_ITEM || U.menu == MENU_QUEUE || U.menu == MENU_SHUFFLE;
+    /* a click next to the menu closes it and does nothing else, also on the panel and the buttons */
+    bool outside = false, right = false;
+    bare_stack(.id = BARE_ID("menu_outside"), .position = BARE_ABSOLUTE, .x = 0, .y = 0, .width = size.x, .height = size.y) {
+        MARK();
+        right = bare_this().right_clicked;
+        outside = bare_this().clicked || right;
+    }
+    if (outside || bare_key_pressed(BARE_KEY_ESCAPE)) { U.menu = MENU_NONE; U.right_again = right ? 4 : 0; bare_wake(); return; }
+    bool at_mouse = U.menu == MENU_CONTEXT || U.menu == MENU_ITEM || U.menu == MENU_QUEUE || U.menu == MENU_SORT || U.menu == MENU_MODE || U.menu == MENU_SHUFFLE;
     float w = at_mouse ? 250.0f : 280.0f;
     float x, y;
     if (at_mouse) {
@@ -198,7 +215,7 @@ static void menu_panel(BareVec2 size) {
                 .scroll = BARE_SCROLL_Y, .padding = 6, .gap = 1, .radius = 14, .color = BARE_RGBA(22, 22, 28, 240),
                 .border = 1, .border_color = BARE_RGBA(255, 255, 255, 18), .shadow = SHADOW,
                 .a11y = { .role = BARE_ROLE_MENU, .label = U.menu == MENU_AUDIO ? "Audio" : U.menu == MENU_SUBS ? "Subtitles" :
-                                                           U.menu == MENU_SPEED ? "Speed" : U.menu == MENU_SHUFFLE ? "Shuffle" : U.menu == MENU_QUEUE ? "Queue options" : U.menu == MENU_ITEM ? "Item" :
+                                                           U.menu == MENU_SPEED ? "Speed" : U.menu == MENU_SHUFFLE ? "Shuffle" : U.menu == MENU_QUEUE ? "Queue options" : U.menu == MENU_SORT ? "Sort by" : U.menu == MENU_MODE ? "This queue is" : U.menu == MENU_ITEM ? "Item" :
                                                            "Player" }) {
         MARK();
         if (bare_this().rect.h > 0 && U.menu_h != bare_this().rect.h) { U.menu_h = bare_this().rect.h; bare_wake(); }
@@ -216,6 +233,8 @@ static void menu_panel(BareVec2 size) {
         case MENU_SPEED: kit_heading("SPEED"); speed_menu(); break;
         case MENU_ITEM: if (side_item_menu(U.menu_item)) U.menu = MENU_NONE; break;
         case MENU_SHUFFLE: if (shuffle_menu()) U.menu = MENU_NONE; break;
+        case MENU_SORT: if (side_sort_menu()) U.menu = MENU_NONE; break;
+        case MENU_MODE: if (side_mode_menu()) U.menu = MENU_NONE; break;
         case MENU_QUEUE: if (side_queue_menu()) U.menu = MENU_NONE; break;
         case MENU_CONTEXT: context_menu(); break;
         default: break;
@@ -426,7 +445,7 @@ static bool shuffle_icon(void) {
 static void shuffle_button(void) {
     bool turn = false;
     bare_row(.id = BARE_ID("shuffle_box")) {
-        if (bare_this().right_clicked) open_menu(MENU_SHUFFLE);
+        if (bare_this().right_clicked || ui_right_again(bare_this())) open_menu(MENU_SHUFFLE);
         turn = shuffle_icon();
     }
     if (turn) queue_set_shuffle(Q.shuffle == SHUFFLE_OFF ? queue_shuffle_kind() : SHUFFLE_OFF);
@@ -768,6 +787,7 @@ void ui_frame(void) {
     if (U.click_at > 0) bare_wake_in(0.25f);
 
     U.over_ui = false;
+    if (U.right_again) { U.right_again--; bare_wake(); }
     bare_stack(.id = BARE_ID("root"), .width = BARE_GROW, .height = BARE_GROW, .window_drag = P.pip,
                .image = vis_active() || P.idle || no_picture() ? 0 : picture_image((int)(size.x * bare_pixel_scale() + 0.5f), (int)(size.y * bare_pixel_scale() + 0.5f))) {
         vis_view(size);   /* the visualiser of an audio-only file: below all controls */
@@ -796,11 +816,10 @@ void ui_frame(void) {
         if (!U.over_ui) {
             if (root.double_clicked) { U.click_at = 0; if (P.pip) win_pip(false); else mpv_cmd("cycle", "fullscreen", NULL); }
             else if (root.clicked) {
-                if (U.menu != MENU_NONE) U.menu = MENU_NONE;
-                else if (opts_open()) opts_toggle();
+                if (opts_open()) opts_toggle();
                 else if (!P.idle && !P.pip) U.click_at = now();
             }
-            if (root.right_clicked) { U.menu = MENU_CONTEXT; U.menu_at = m; }
+            if (root.right_clicked || (U.right_again == 1 && ui_right_again(root))) {   /* the last frame: a row or a button comes first */ U.menu = MENU_CONTEXT; U.menu_at = m; }
             /* the wheel over the video goes to mpv from the window's messages (play.c) */
         }
     }

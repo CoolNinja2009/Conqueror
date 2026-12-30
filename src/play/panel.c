@@ -55,7 +55,7 @@ void side_toggle(Side s) {
     bare_wake();
 }
 void side_close(void) { if (S.side) side_toggle(side_open()); }
-bool side_hovered(void) { return S.side && S.hovered; }
+bool side_hovered(void) { return S.hovered; }   /* also in the frame of the click that closes the panel, or the click goes to the video too */
 float side_width(BareVec2 size) { return side_open() && size.y >= 300 ? fminf(372, size.x - 24) : 0; }
 
 static bool contains(const char *text, const char *find) {
@@ -159,6 +159,26 @@ bool side_item_menu(int64_t id) {
     return done;
 }
 
+bool side_sort_menu(void) {
+    bool done = false;
+    kit_heading("SORT BY");
+    static const char *const sorts[] = { "Album and track", "Title", "Artist", "File name" };
+    for (int i = queue_music() ? 0 : 3; i < 4; i++)
+        if (kit_menu_row(BARE_IDI("qm_sort", i), sorts[i], "", false)) { queue_sort(i); done = true; }
+    return done;
+}
+
+bool side_mode_menu(void) {
+    bool done = false;
+    kit_heading("THIS QUEUE IS");
+    static const struct { PlistMode mode; const char *name; } modes[] = { { PLIST_AUTO, "Automatic" }, { PLIST_MUSIC, "Music" }, { PLIST_VIDEOS, "Video" } };
+    for (int i = 0; i < 3; i++) {
+        const char *detail = modes[i].mode == PLIST_AUTO && Q.choice == PLIST_AUTO ? (queue_music() ? "Music" : "Video") : "";
+        if (kit_menu_row(BARE_IDI("qm_mode", i), modes[i].name, detail, Q.choice == modes[i].mode)) { queue_set_mode(modes[i].mode); done = true; }
+    }
+    return done;
+}
+
 bool side_queue_menu(void) {
     bool done = false;
     if (kit_menu_row(BARE_ID("qm_add"), "Add a file\xE2\x80\xA6", "", false)) { bare_file_dialog(BARE_ID("queue_add"), BARE_FILE_OPEN, NULL, NULL); done = true; }
@@ -177,17 +197,8 @@ bool side_queue_menu(void) {
     int looked, all;
     if (queue_music() && Q.l.n && !art_finding(&looked, &all) && kit_menu_row(BARE_ID("qm_covers"), "Find missing covers", "", false)) { art_find_all(); done = true; }
     kit_separator();
-    kit_heading("SORT BY");
-    static const char *const sorts[] = { "Album and track", "Title", "Artist", "File name" };
-    for (int i = queue_music() ? 0 : 3; i < 4; i++)
-        if (kit_menu_row(BARE_IDI("qm_sort", i), sorts[i], "", false)) { queue_sort(i); done = true; }
-    kit_separator();
-    kit_heading("THIS QUEUE IS");
-    static const struct { PlistMode mode; const char *name; } modes[] = { { PLIST_AUTO, "Automatic" }, { PLIST_MUSIC, "Music" }, { PLIST_VIDEOS, "Video" } };
-    for (int i = 0; i < 3; i++) {
-        const char *detail = modes[i].mode == PLIST_AUTO && Q.choice == PLIST_AUTO ? (queue_music() ? "Music" : "Video") : "";
-        if (kit_menu_row(BARE_IDI("qm_mode", i), modes[i].name, detail, Q.choice == modes[i].mode)) { queue_set_mode(modes[i].mode); done = true; }
-    }
+    if (kit_menu_row(BARE_ID("qm_sorts"), "Sort by", ">", false)) ui_sort_menu();
+    if (kit_menu_row(BARE_ID("qm_modes"), "This queue is", ">", false)) ui_mode_menu();
     kit_separator();
     if (!queue_music()) {
         bool on = pref_int("autoplay", 1) != 0;
@@ -266,7 +277,7 @@ static void row(int i, bool ghost) {
             bare_text(len, .size = 11.5f, .color = FAINT, .nowrap = true);
         }
         if (ghost || taken) continue;
-        if (st.right_clicked) ui_item_menu(it->id);
+        if (st.right_clicked || ui_right_again(st)) ui_item_menu(it->id);
         else if (st.pressed && !S.press && it->id) {
             S.press = it->id;
             S.press_y = bare_mouse().y;
@@ -367,7 +378,7 @@ void side_panel(BareVec2 size) {
     float w = side_width(size);
     S.hovered = false;
     if (w <= 0) { S.drag = S.press = 0; return; }
-    bare_column(.id = BARE_ID("side"), .position = BARE_ABSOLUTE, .anchor = BARE_TOP_RIGHT, .x = -12, .y = 58, .width = w, .height = size.y - 58 - 126,
+    bare_column(.id = BARE_ID("side"), .position = BARE_ABSOLUTE, .anchor = BARE_TOP_RIGHT, .x = -12, .y = 58, .width = w, .height = size.y - 58 - (size.y < 400 ? 12 : 126),   /* a low window: over the controls, or one row is left */
                 .padding = 8, .gap = 6, .radius = 16, .color = BARE_RGBA(18, 18, 23, 251), .border = 1, .border_color = BARE_RGBA(255, 255, 255, 16), .shadow = SHADOW,
                 .a11y = { .role = BARE_ROLE_PANE, .label = queue_music() ? "Music panel" : "Video panel" }) {
         S.hovered = bare_this().hovered;

@@ -146,6 +146,28 @@ void plist_remove(PList *l, int index) {
     else if (l->at > index) l->at--;
 }
 
+int plist_undouble(PList *l, int index) {
+    int again = 0;
+    if (l->n > 4000) return index;   /* each file is compared with all before it */
+    for (int i = 0; i < l->n; i++) {
+        int before = 0;
+        for (int k = 0; k < i; k++) before += !strcmp(l->v[k].path, l->v[i].path);
+        if (before > 1) return index;
+        again += before;
+    }
+    int once = l->n - again;
+    if (once < 5 || again * 10 < (once - 1) * 9) return index;
+    for (int i = l->n - 1; i > 0; i--)
+        for (int k = 0; k < i; k++)
+            if (!strcmp(l->v[k].path, l->v[i].path)) {
+                plist_remove(l, i);
+                if (index == i) index = k;
+                else if (index > i) index--;
+                break;
+            }
+    return index;
+}
+
 void plist_move(PList *l, int from, int to) {
     if (from < 0 || from >= l->n || to < 0 || to >= l->n || from == to) return;
     PlistItem it = l->v[from];

@@ -1,0 +1,24 @@
+# open: Music/Mira Vale/Paper Suns/02 Slow Neon.mp3
+# size: 960x540
+click button "Queue"
+expect list-item "Afterglow, Mira Vale"
+click #play
+expect button "Pause"
+# a click next to the menu closes it, and the song goes on
+click #q_more
+expect menu-item "Sort by"
+shot "small_menu.png"
+click #menu_outside
+expect menu-item "Sort by" gone
+wait 0.5
+expect button "Pause"
+click #q_more
+click menu-item "Sort by"
+expect menu-item "Sort by" gone
+click menu-item "Title"
+expect menu-item "Title" gone
+# the X of the panel closes only the panel
+click button "Close the panel"
+expect #q_more gone
+wait 0.5
+expect button "Pause"

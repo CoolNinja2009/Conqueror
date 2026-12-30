@@ -24,6 +24,8 @@ expect list-item "Rope and Salt, The Quiet Harbour"
 expect list-item "Afterglow, Mira Vale" gone
 right-click list-item "Rope and Salt, The Quiet Harbour"
 expect menu-item "Show in folder"
+# the first one takes the focus away
+key escape
 key escape
 # save as a playlist
 click button "Queue options"
@@ -33,9 +35,11 @@ expect text "Playlist saved."
 shot "queue_saved.png"
 # the mode by hand: a page of videos has other controls
 click button "Queue options"
+click menu-item "This queue is"
 click menu-item "Video"
 expect button "Subtitles"
 expect button "Playlist"
 click button "Queue options"
+click menu-item "This queue is"
 click menu-item "Automatic"
 expect button "Shuffle: off"
