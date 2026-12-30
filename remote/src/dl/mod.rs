@@ -143,6 +143,8 @@ struct Item {
     /// The tries after an error that can go away, and the bytes at the last one.
     tries: usize,
     tried_at: u64,
+    /// The server sent the whole file in place of a part: one connection only.
+    single: bool,
     down: u64,
     up: u64,
     peers: u32,
@@ -1639,6 +1641,9 @@ impl Dl {
             if it.state == ST_PAUSED || pick {
                 opts["pause"] = json!("true");
             }
+            if it.single {
+                opts["split"] = json!("1");
+            }
             if it.limit > 0 {
                 opts["max-download-limit"] = json!(it.limit.to_string());
             }
@@ -2177,6 +2182,17 @@ fn apply(it: &mut Item, v: &Value, status: &str, retry: bool, forget: &mut Vec<S
         "error" => {
             if it.state != ST_FAILED {
                 let (msg, code) = (s(v, "errorMessage"), s(v, "errorCode"));
+                if (code == "8" || msg.starts_with("Invalid range header")) && !it.single && retry {
+                    // After Resume, aria2 can ask for a later part first. A server that cannot continue a file then sends all of it, and
+                    // aria2 stops. With one connection it starts the file again.
+                    it.single = true;
+                    forget.extend(it.gids());
+                    it.forget_aria2();
+                    it.state = ST_QUEUED;
+                    it.down = 0;
+                    it.log("The server cannot continue the file. The download starts again with one connection.");
+                    return;
+                }
                 let text = match code {
                     "9" => "There is not enough space on the drive.".to_owned(),
                     "24" => "The server asks for a user name and a password. Add the link again with them.".to_owned(),
@@ -2278,6 +2294,14 @@ mod tests {
         assert_eq!(it.state, ST_PAUSED);
         let mut f = Item { id: 2, kind: K_FILE, state: ST_ACTIVE, ..Default::default() };
         apply(&mut f, &json!({"status": "error", "errorCode": "3", "errorMessage": ""}), "error", true, &mut forget, &mut finish);
+        let mut g = Item { id: 3, kind: K_FILE, state: ST_ACTIVE, gid: "g".into(), gid0: "g".into(), in_aria2: true, ..Default::default() };
+        let whole = json!({"status": "error", "errorCode": "8", "errorMessage": "Invalid range header. Request: 5-9/10, Response: 0-9/10"});
+        let mut old = Vec::new();
+        apply(&mut g, &whole, "error", true, &mut old, &mut finish);
+        assert!(g.state == ST_QUEUED && g.single && !g.in_aria2 && old == ["g"]);
+        g.state = ST_ACTIVE;
+        apply(&mut g, &whole, "error", true, &mut old, &mut finish);
+        assert_eq!(g.state, ST_FAILED);
         assert_eq!((f.state, f.error.as_str()), (ST_FAILED, "aria2 stopped with error 3."));
     }
 
