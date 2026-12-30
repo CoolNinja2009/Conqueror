@@ -465,7 +465,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|a
     FetchContent_MakeAvailable(docpdf doczip)
     file(WRITE "${doczip_BINARY_DIR}/miniz_export.h" "#define MINIZ_EXPORT
 ")
-    add_executable(ConquerorDoc src/doc_worker.c src/doc_text.c src/doc_pic.c src/doc_piclayers.c src/doc_pic3d.c src/json.c src/plat/win/apps/doc_pdf.c ${doczip_SOURCE_DIR}/miniz.c
+    add_executable(ConquerorDoc src/doc_worker.c src/doc_text.c src/doc_pic.c src/doc_piclayers.c src/doc_picraw.c src/doc_pic3d.c src/json.c src/plat/win/apps/doc_pdf.c ${doczip_SOURCE_DIR}/miniz.c
         ${doczip_SOURCE_DIR}/miniz_zip.c ${doczip_SOURCE_DIR}/miniz_tinfl.c)
     conqueror_version_info(ConquerorDoc "Conqueror document preview")
     target_compile_definitions(ConquerorDoc PRIVATE MINIZ_NO_STDIO MINIZ_NO_DEFLATE_APIS)
