@@ -1,0 +1,16 @@
+# open: Untagged
+# file: lyrics/e2c00827b69307fc.lrc has Made-up line number 1
+# the page Lyrics stays closed, and the words come to the cache
+click button "Queue"
+expect list-item "Slow Neon, Mira Vale"
+click list-item "Slow Neon, Mira Vale"
+expect list-item "Slow Neon, Mira Vale" selected
+wait 3
+click button "Queue options"
+expect menu-item "Get lyrics"
+shot "lyrics_closed.png"
+key escape
+click tab "Sound"
+expect tab "Sound" selected
+click tab "Queue"
+expect list-item "Slow Neon, Mira Vale" selected

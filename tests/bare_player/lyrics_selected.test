@@ -1,0 +1,19 @@
+# open: Music
+# Ctrl selects songs, and the menu works for all of them
+click button "Queue"
+expect list-item "Slow Neon, Mira Vale"
+scroll #q_list to 0
+click #q_find
+key tab
+key ctrl+space
+key tab
+key ctrl+space
+right-click list-item "Paper Suns, Mira Vale"
+expect menu-item "Get song details of 2 songs…"
+shot "lyrics_selected.png"
+click menu-item "Get lyrics for 2 songs"
+expect text "Lyrics for 1 of 2 songs."
+click button "Close the result"
+right-click list-item "Glass Garden, Mira Vale"
+click menu-item "Get lyrics"
+expect text "Lyrics for 0 of 1 song."

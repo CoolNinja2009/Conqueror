@@ -1,0 +1,15 @@
+# open: Untagged
+# the .lrc file of the song that plays, and its Undo
+click button "Queue"
+expect list-item "Slow Neon, Mira Vale"
+click list-item "Slow Neon, Mira Vale"
+click tab "Lyrics"
+expect text "Lyrics from LRCLIB"
+click button "Save as .lrc"
+expect text "Saved 1 .lrc file."
+expect text "From the .lrc file"
+shot "lyrics_saved.png"
+click button "Undo"
+expect text "Removed 1 .lrc file."
+expect text "Lyrics from LRCLIB"
+expect button "Save as .lrc"

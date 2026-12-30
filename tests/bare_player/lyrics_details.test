@@ -1,0 +1,14 @@
+# open: Untagged
+# the button next to the search for song details
+click button "Queue"
+click button "Queue options"
+click menu-item "Get song details…"
+expect text "Song details"
+click button "Get lyrics"
+expect text "Lyrics for 1 of 4 songs." in #dt
+expect button "Get lyrics" in #dt
+shot "lyrics_details.png"
+click button "Save as .lrc" in #dt
+expect button "Undo" in #dt
+click button "Undo" in #dt
+expect button "Save as .lrc" in #dt

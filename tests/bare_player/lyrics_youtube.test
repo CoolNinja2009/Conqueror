@@ -1,0 +1,14 @@
+# open: YouTube
+# youtube: yes
+# file: youtube/calls.txt has words en https://www.youtube.com/watch?v=aaaaaaaaaaA
+# LRCLIB does not know the song, and a person made subtitles for its video
+click button "Queue"
+click list-item "Harbour Bells"
+click tab "Lyrics"
+expect list-item "Subtitle number 1"
+expect text "From YouTube" in #side
+shot "lyrics_youtube.png"
+click tab "Queue"
+click button "Queue options"
+click menu-item "Get lyrics"
+expect text "Lyrics for 2 of 3 songs."

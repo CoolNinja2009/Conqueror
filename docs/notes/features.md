@@ -697,7 +697,8 @@ All other keys go to mpv as key presses with the key names of mpv for Windows:
   movement during playback.
 
 The side panel (Ctrl+L) has the queue. For music it also has lyrics, an equalizer, crossfade, even loudness and a sleep timer. For videos it
-has the picture, the subtitles and the sound. *Get song details* finds tags, shows each change before it writes, and has Undo. Each song has a
+has the picture, the subtitles and the sound. *Get song details* finds tags, shows each change before it writes, and has Undo. *Get lyrics*
+finds the words of many songs, and *Save as .lrc* puts them next to the songs. Each song has a
 cover. [player.md](player.md) has the rules.
 
 The source is in `src/play/`. [build.md](build.md#conqueror-player) tells how the build finds libmpv.

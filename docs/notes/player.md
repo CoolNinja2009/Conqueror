@@ -15,7 +15,8 @@ picture and shows *Up next*.
 | `panel.c`, `pages.c`, `kit.c` | The side panel (*Queue*, *Lyrics*, *Sound*, *Picture*, *Subtitles*) and the shared controls |
 | `art.c`, `artjob.c`, `../covergen.c` | The picture of an item, the search for missing covers, and the covers that are drawn from names |
 | `details.c`, `tagjob.c`, `../tagfind.c`, `../tagwrite.c` | *Song details*: the sheet, its worker, the match rules, the write with a journal |
-| `lyrics.c`, `lyricjob.c` | The reader of LRC files, and the search for words |
+| `lyrics.c`, `lyricfind.c` | The reader of LRC files and subtitles, and where the words of one song come from |
+| `lyricjob.c`, `lyricmany.c` | The words of the song that plays, *Get lyrics* for many songs, and *Save as .lrc* with its Undo |
 | `soundid.c`, `../acoustid.c` | The names from the sound (AcoustID): the fingerprint, the account of the user, the answers |
 | `taste.c` | What the log of plays (`player-log.txt`) says about a song, for the shuffle |
 | `sound.c`, `soundrule.c`, `loud.c` | The equalizer, even loudness, crossfade, night sound and the sleep timer |
@@ -47,8 +48,16 @@ picture and shows *Up next*.
   The switch is in Settings > Playback.
 - **Requests.** `src/webget.c` makes all of them. They contain the artist, title, album and length of a song, never a path. The switch for online
   search in Settings stops all of them, and private playback asks for nothing.
-- **Lyrics.** An `.lrc` file next to the song, the tag of the file, the cache (`lyrics` in the state folder), then LRCLIB. "Not found" stays for
-  7 days. "No internet" does not stay.
+- **Lyrics.** An `.lrc` file next to the song, the tag of the file, the cache (`lyrics` in the state folder), LRCLIB, then the subtitles of the
+  video on YouTube. "Not found" stays for 7 days: `none` when only LRCLIB was asked, `none2` when YouTube was asked too. "No internet" does not stay.
+- **Names for lyrics.** The names of the tags without "(Official Video)" and "VEVO", then the parts of "Artist - Title", then the names of the
+  upload on YouTube. An answer counts only with the same title and artist and a length within 2.5 seconds. These names never go to the file.
+- **Subtitles as lyrics.** Only for the video ID of the file or a sure match, only with the length of the song, and only the subtitles that a
+  person made in the language of the upload. Automatic captions and translations never count. The page shows "From YouTube".
+- **When the player looks.** The song that plays is looked for after 2 seconds, also when the page is closed. With the page open, it is at once.
+- **Get lyrics.** For the queue, for the selected songs (Ctrl+click, Shift+click) and in *Song details*. It skips songs with an `.lrc` file, words in
+  the tags or a cached answer. After 3 songs without an answer it stops. For one song, it asks again also when an earlier search found nothing.
+- **Save as .lrc.** Only after a click, and never over a file. Undo removes the files of the last save that did not change. It ends with the player.
 - **Gapless.** mpv opens the next song early. With the same format, the samples join without a gap. With the equalizer on, mpv starts the filter
   again for each file. A small step at the joint is then possible.
 - **Crossfade.** A second mpv plays the end of the old song. There is no fade between songs that follow each other on an album, for songs
@@ -60,6 +69,6 @@ picture and shows *Up next*.
 ## Tests
 
 - Without a window: `test_plist`, `test_shuffle`, `test_tagfind`, `test_tagwrite`, `test_covergen`, `test_lyrics`, `test_soundrule`, `test_store`, `test_covers`, `test_ytcover`, `test_toolfind`, `test_taste`,
-  `test_acoustid`, `test_soundid` (it needs the ffmpeg of the build).
+  `test_lyricfind` (`CONQUEROR_LYRICS_LIVE=1` tries it with known songs), `test_acoustid`, `test_soundid` (it needs the ffmpeg of the build).
 - Hidden window: `python tools/test_player.py <build folder> [script.test]`. It makes its own media, answers as the music databases do, and
   makes no sound. `--keep <folder>` keeps the media for the next run.

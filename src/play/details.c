@@ -159,9 +159,9 @@ static void connect_row(int songs) {
 /* What a search sends, for the last line of the sheet. */
 static const char *who_gets(void) {
     bool video = covers_youtube_enabled(), sound = soundid_on();
-    return video && sound ? "Names and lengths go to iTunes and MusicBrainz, video IDs to YouTube, and sound fingerprints to AcoustID." :
-           sound ? "Names and lengths go to iTunes and MusicBrainz, and sound fingerprints to AcoustID." :
-           video ? "Names and lengths go to iTunes and MusicBrainz, and video IDs to YouTube." : "Names and lengths go to iTunes and MusicBrainz.";
+    return video && sound ? "Names and lengths go to iTunes, MusicBrainz and LRCLIB, video IDs to YouTube, and sound fingerprints to AcoustID." :
+           sound ? "Names and lengths go to iTunes, MusicBrainz and LRCLIB, and sound fingerprints to AcoustID." :
+           video ? "Names and lengths go to iTunes, MusicBrainz and LRCLIB, and video IDs to YouTube." : "Names and lengths go to iTunes, MusicBrainz and LRCLIB.";
 }
 
 /* All fields of one song: the value now, and the new one. */
@@ -241,8 +241,7 @@ void details_sheet(BareVec2 size) {
             }
             lyricmany_row(1);
             bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
-                bare_text(S.online ? who_gets() : " ", .size = 11.5f, .color = FAINT, .nowrap = true, .ellipsis = true, .max_lines = 1);
-                bare_box(.width = BARE_GROW);
+                bare_column(.width = BARE_GROW) bare_text(S.online ? who_gets() : " ", .size = 11.5f, .color = FAINT, .ellipsis = true, .max_lines = 2);
                 if (job == TAGJOB_SEARCH) { if (kit_button(BARE_ID("dt_stop"), "Stop", false, false)) tagjob_cancel(); }
                 else if (S.undo && kit_button(BARE_ID("dt_undo"), "Undo last change", false, job != TAGJOB_NONE && !tagjob_rests())) tagjob_undo();
                 if (S.online && n && lyricmany_can() && kit_button(BARE_ID("dt_lyrics"), "Get lyrics", false, false)) get_lyrics(rows, n);

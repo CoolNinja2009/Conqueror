@@ -79,10 +79,10 @@ bool covers_is_picture(const void *data, size_t len);
 
 /* The cache folder (made when it is not there). out holds cap characters. */
 bool covers_folder(wchar_t *out, int cap);
-/* "Find cover art online": on unless the user turned it off. */
+/* "Find cover art and lyrics online": on unless the user turned it off. */
 bool covers_enabled(void);
 void covers_set_enabled(bool on);
-/* "Find covers and names on YouTube": on with covers_enabled, unless the user turned it off. */
+/* "Find covers, names and lyrics on YouTube": on with covers_enabled, unless the user turned it off. */
 bool covers_youtube_enabled(void);
 void covers_set_youtube(bool on);
 /* The cached picture of a file, when the player found one for it and the file has the same size and last-write

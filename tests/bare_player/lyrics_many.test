@@ -1,0 +1,15 @@
+# open: Music
+# file: {media}/Music/Mira Vale/Paper Suns/02 Slow Neon.lrc has [00:04.00]Made-up line number 2
+# the whole queue: one song is known. Its words go next to the song only after the click
+click button "Queue"
+click button "Queue options"
+click menu-item "Get lyrics"
+expect text "Lyrics for 1 of 12 songs."
+expect text "1 with times  ·  11 not found"
+shot "lyrics_many.png"
+click button "Save as .lrc"
+expect text "Saved 1 .lrc file."
+expect button "Save as .lrc" gone
+expect button "Undo"
+click button "Close the result"
+expect text "Lyrics for 1 of 12 songs." gone

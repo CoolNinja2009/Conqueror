@@ -549,11 +549,11 @@ static void playback(void) {
             db_set_text("player.offer", offer ? "off" : "on");
         divider();
         bool covers = covers_enabled();
-        if (toggle(BARE_ID("set_covers"), "Find cover art online",
-                   "For a song with no cover, the player sends its artist and title to iTunes, Deezer and MusicBrainz.", covers, true))
+        if (toggle(BARE_ID("set_covers"), "Find cover art and lyrics online",
+                   "The player sends the artist and title of a song with no cover to iTunes, Deezer and MusicBrainz. For lyrics, it sends the artist, album, title and length of each song to LRCLIB.", covers, true))
             covers_set_enabled(!covers);
         divider();
-        if (toggle(BARE_ID("set_youtube"), "Find covers and names on YouTube",
+        if (toggle(BARE_ID("set_youtube"), "Find covers, names and lyrics on YouTube",
                    "For a song that these databases don't have, the player sends its artist and title, or the video ID in its file name, to YouTube.",
                    covers_youtube_enabled(), covers))
             covers_set_youtube(!covers_youtube_enabled());

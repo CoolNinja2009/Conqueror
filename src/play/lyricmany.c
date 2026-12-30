@@ -91,12 +91,13 @@ static unsigned search(void *arg) {
         }
         LyricAsk *a = L.v[i];
         plat_unlock(&L.lock);
+        if (!covers_enabled()) { plat_atomic_set(&L.quit, 1); plat_lock(&L.lock); break; }   /* the user turned the search off */
         a->tag = tag_words(a->path);
         a->online = covers_enabled();
         a->youtube = covers_youtube_enabled();
         LyricAnswer r = lyricfind(a, halt, NULL);
         plat_lock(&L.lock);
-        if (!plat_atomic_get(&L.quit)) {
+        if (!halt(NULL)) {   /* an answer after a stop is not complete */
             LyricCount *c = &L.c;
             silent = r.state == LYRIC_OFFLINE ? silent + 1 : 0;
             bool web = r.from == LYRIC_FROM_WEB || r.from == LYRIC_FROM_YOUTUBE;
@@ -315,7 +316,7 @@ static void files_end(void) {
         if (F.failed) snprintf(text, sizeof text, "Removed %s. %d changed since the save, so %s.", count, F.failed, F.failed == 1 ? "it stays" : "they stay");
         else snprintf(text, sizeof text, "Removed %s.", count);
         drop_saved();
-    } else if (F.failed) snprintf(text, sizeof text, "Saved %s. %d couldn't be saved. Check that you can write to the folder.", count, F.failed);
+    } else if (F.failed) snprintf(text, sizeof text, "Saved %s. %d couldn't be saved.", count, F.failed);
     else if (F.there) snprintf(text, sizeof text, "Saved %s. %d %s there before.", count, F.there, F.there == 1 ? "was" : "were");
     else snprintf(text, sizeof text, "Saved %s.", count);
     kit_say(text);

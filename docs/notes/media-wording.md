@@ -49,7 +49,13 @@ The rules for all areas are in `docs/notes/product-voice.md`.
 | After Remove | | Removed the cover art / Removed the cover art of 3 songs |
 | Remove, no chosen cover | | The song has no cover art that you added |
 | Command with no song | | Select a song first |
-| Settings, Playback card | Find cover art online | For a song with no cover, the player sends its artist and title to iTunes, Deezer and MusicBrainz. |
+| Settings, Playback card | Find cover art and lyrics online | The player sends the artist and title of a song with no cover to iTunes, Deezer and MusicBrainz. For lyrics, it sends the artist, album, title and length of each song to LRCLIB. |
+| Settings, Playback card | Find covers, names and lyrics on YouTube | For a song that these databases don't have, the player sends its artist and title, or the video ID in its file name, to YouTube. |
+| Player, menus and Song details | Get lyrics / Get lyrics for 3 songs | Looking for lyrics: 3 of 12… |
+| Player, end of the search | Save as .lrc / Undo / Close the result | Lyrics for 9 of 12 songs. 7 with times · 2 without times · 1 had them before · 1 has no words · 2 not found · 1 without an answer |
+| Player, after Save as .lrc | | Saved 9 .lrc files. / Saved 8 .lrc files. 1 was there before. / Saved 8 .lrc files. 1 couldn't be saved. |
+| Player, after Undo | | Removed 9 .lrc files. / Removed 8 .lrc files. 1 changed since the save, so it stays. |
+| Lyrics page, source | | Lyrics from LRCLIB / From YouTube / From the song file / From the .lrc file |
 | Player, no source had the song | | No cover art found for this song online. |
 
 ### Progress labels

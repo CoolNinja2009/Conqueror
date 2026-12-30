@@ -26,12 +26,18 @@ UPLOADS = {
     'ccccccccccI': ('Night Ferry', 'Mira Vale', 33, ('Mira Vale', 'Night Ferry', 'Ferry Songs')),
 }
 
+SUBTITLES = ['aaaaaaaaaaA']      # the uploads with subtitles that a person made
+
 
 def make_youtube(folder):
     os.makedirs(folder)
     for id, (title, channel, length, track) in UPLOADS.items():
         data = dict(id=id, title=title, channel=channel, duration=length, description='Provided to YouTube by Made Up Records' if track else 'A video',
                     thumbnails=[dict(url=f'https://i.ytimg.com/vi/{id}/hq720.jpg', height=720)])
+        if id in SUBTITLES:
+            data.update(language='en', subtitles={'en': []})
+            with open(os.path.join(folder, id + '.en.vtt'), 'w') as f:
+                f.write('WEBVTT\n\n' + ''.join(f'00:00:{i * 3:02}.000 --> 00:00:{i * 3 + 2:02}.000\nSubtitle number {i + 1}\n\n' for i in range(8)))
         if track:
             data.update(artist=track[0], track=track[1], album=track[2], release_year=2021)
         with open(os.path.join(folder, id + '.json'), 'w') as f:
@@ -102,7 +108,7 @@ class Databases(http.server.BaseHTTPRequestHandler):
         if host == 'i.ytimg.com':
             return self.answer(self.server.thumbnails[UPLOADS[url.path.split('/')[3]][3] is not None], 'image/jpeg')
         if host == 'lrclib.net':
-            if q.get('track_name') == 'Slow Neon':
+            if q.get('track_name', '').lower() == 'slow neon':
                 return self.answer({'id': 1, 'trackName': 'Slow Neon', 'artistName': 'Mira Vale', 'duration': 47, 'instrumental': False, 'plainLyrics': 'One\nTwo',
                                     'syncedLyrics': '\n'.join(f'[00:{i * 4:02}.00]Made-up line number {i + 1}' for i in range(11))})
             return self.answer({'code': 404}, code=404)

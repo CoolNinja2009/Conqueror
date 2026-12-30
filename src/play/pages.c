@@ -161,7 +161,7 @@ void lyrics_page(void) {
     bare_row(.width = BARE_GROW, .align = BARE_CENTER, .gap = 2, .pad = { 0, 0, 0, 6 }) {
         static const char *const names[] = { [LYRIC_FROM_FILE] = "From the .lrc file", [LYRIC_FROM_TAG] = "From the song file", [LYRIC_FROM_WEB] = "Lyrics from LRCLIB",
             [LYRIC_FROM_YOUTUBE] = "From YouTube" };
-        bare_text(names[from], .size = 11.5f, .color = FAINT, .nowrap = true);
+        bare_row(.pad = { 0, 8, 0, 0 }) bare_text(names[from], .size = 11.5f, .color = FAINT, .nowrap = true);
         if (from == LYRIC_FROM_FILE && lyricmany_saved(it->path)) { if (kit_button(BARE_ID("ly_undo"), "Undo", false, false)) lyricmany_undo(); }
         else if ((from == LYRIC_FROM_WEB || from == LYRIC_FROM_YOUTUBE) && lyricjob_folder() && kit_button(BARE_ID("ly_save"), "Save as .lrc", false, false)) lyricmany_save_one(it);
         bare_box(.width = BARE_GROW);

@@ -1,0 +1,9 @@
+# open: Untagged
+# args: --conqueror-private
+# private playback asks nobody
+click button "Lyrics"
+expect text "No lyrics found for this song."
+click tab "Queue"
+click button "Queue options"
+expect menu-item "Get song details…"
+expect menu-item "Get lyrics" absent
