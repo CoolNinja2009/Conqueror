@@ -165,7 +165,8 @@ gets the lock and finds the name of another PC waits 15 seconds. When `beat` cha
 
 ## The order of the writes
 
-A run: packs with their check, index files, then the version. A crash leaves packs that no version needs, and the next run uses their blocks.
+A run: packs with their check, index files, then the version. A crash leaves packs that no version needs, and the next run uses their blocks. All packs with data are on the drive before
+the pack with the record of the version. A stop counts only until that pack has its name.
 
 A prune: the files of the old versions, then the packs without a used block, then the new packs with their check, then the old packs that they replace, then the index.
 A read at the same time finds that a pack is away, reads the index again and goes on.

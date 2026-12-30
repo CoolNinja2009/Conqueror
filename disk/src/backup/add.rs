@@ -130,14 +130,20 @@ impl Adder {
         Ok(Refs { deep: true, ids: list? })
     }
 
+    /// Sends the pack of this class that is still in memory.
+    fn flush(&self, class: usize) -> Result<(), Fail> {
+        let p = hold(&self.grow[class]).take();
+        p.filter(|p| !p.entries.is_empty()).map_or(Ok(()), |p| self.give(p))
+    }
+    /// Adds the record of a version. All data goes to the drive before it: a record there tells that the version is complete.
+    pub fn put_record(&self, record: &[u8]) -> Result<(), Fail> {
+        self.flush(0)?;
+        self.put(kind::RECORD, self.store.keys.id(kind::RECORD, record), record)
+    }
     /// Sends what is still in memory, and ends the thread of the packs.
     pub fn finish(&self) -> Result<(), Fail> {
-        for g in &self.grow {
-            let p = hold(g).take();
-            if let Some(p) = p.filter(|p| !p.entries.is_empty()) {
-                self.give(p)?;
-            }
-        }
+        self.flush(0)?;
+        self.flush(1)?;
         self.close();
         Ok(())
     }

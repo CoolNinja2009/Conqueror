@@ -854,13 +854,10 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
                 "new_bytes": add.new_bytes.load(Ordering::Relaxed), "stored_bytes": add.stored.load(Ordering::Relaxed), "root": root.to_json(), "problems": problems.to_json()});
             // the packs alone are enough to make the file of the version again
             let bytes = record.to_string().into_bytes();
-            let bytes = bytes.as_slice();
-            for (i, part) in bytes.chunks(super::format::MOST_BLOCK).enumerate() {
-                if i > 0 {
-                    return Err(Fail::new("too_large", "The list of the sources is too long."));
-                }
-                add.put(kind::RECORD, store.keys.id(kind::RECORD, part), part)?;
+            if bytes.len() > super::format::MOST_BLOCK {
+                return Err(Fail::new("too_large", "The list of the sources is too long."));
             }
+            add.put_record(&bytes)?;
             hold(&sh.pace.meter).phase = "check";
             add.finish()?;
             Ok(record)
@@ -877,7 +874,8 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
     if let Some(f) = add.failed() {
         return Err(f);
     }
-    // no stop here: all packs are on the drive, also the record of this version. Without its file, a check would ask for a repair
+    // the record is in a pack on the drive, so the version is there. A stop that comes now is too late: without its file, the version would be
+    // work for a repair
     let id = record["id"].as_str().unwrap_or("").to_string();
     store.write_version(&id, record.to_string().as_bytes())?;
 

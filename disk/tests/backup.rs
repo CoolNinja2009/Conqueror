@@ -99,6 +99,11 @@ impl Backup {
     fn check(&self, read: Value) -> Answer {
         self.good("backup_check", json!({"read": read}))
     }
+    /// The store has nothing for a repair.
+    fn sound(&self) {
+        let a = self.check(json!("all"));
+        assert_eq!(a.done["result"], "ok", "{:?} {}", a.rows(), a.done);
+    }
     fn files(&self, folder: &str) -> Vec<PathBuf> {
         let mut out = Vec::new();
         let mut stack = vec![self.env.path(&format!("store/{folder}"))];
@@ -587,10 +592,57 @@ fn a_stop_at_each_point() {
             }
         }
     }
-    let end = b.check(json!("all"));
-    assert_eq!(end.done["result"], "ok", "{} {:?}", end.done, end.rows());
+    b.sound();
     assert_eq!(b.restored(&first, "last"), tree);
     assert_eq!(fs::read_dir(b.env.path("jobs")).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("restore-")).count(), 0);
+}
+
+/// A stop after each file that a run writes, one after the other. The record of a version in a pack without the file of the version is work
+/// for a repair, so a stop must never leave it.
+fn stop_after_each_file(name: &str, pack: usize, size: usize) {
+    /// The files until the stop, and the stop of the job.
+    type Point = Option<(u32, Arc<AtomicBool>)>;
+    let point: Arc<Mutex<Point>> = Arc::default();
+    let at = point.clone();
+    let written = move |_: &Path| {
+        if let Some((n, stop)) = at.lock().unwrap().as_mut() {
+            *n -= 1;
+            if *n == 0 {
+                stop.store(true, Ordering::Relaxed);
+            }
+        }
+    };
+    let b = Backup::new(name, Hooks { pack: Some(pack), written: Some(Arc::new(written)), ..small() });
+    b.env.write("s/a", &data(0, size));
+    b.run();
+    for n in 1..100 {
+        b.env.write("s/a", &data(u64::from(n), size));
+        let (job, sink) = b.env.job(b.args(json!({"sources": [b.env.text("s")], "full_read": true})));
+        *point.lock().unwrap() = Some((n, job.stop.clone()));
+        let a = b.env.run_job("backup_run", &job, &sink);
+        *point.lock().unwrap() = None;
+        println!("stop after file {n}: {:?}", a.error);
+        b.sound();
+        // the stop came too late: the version is there
+        if a.error.is_none() {
+            assert!(n > 2);
+            assert_eq!(b.good("backup_list", json!({})).done["count"], 2);
+            return;
+        }
+        assert_eq!(a.error.as_deref(), Some("stopped"));
+    }
+    panic!("no run came to its end");
+}
+
+#[test]
+fn a_stop_after_the_record() {
+    stop_after_each_file("stop-record", 64 << 10, 200_000);
+}
+
+/// The record fills its pack before the last pack of the data is full.
+#[test]
+fn a_stop_after_a_full_pack_with_the_record() {
+    stop_after_each_file("stop-full", 700, 100);
 }
 
 #[test]
