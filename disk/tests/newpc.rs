@@ -344,6 +344,15 @@ fn drivers_from_a_folder_go_to_dism() {
     r["drivers"] = json!(f.file("drivers"));
     assert_eq!(refused(&pc.send(&mut r.clone(), "plan")), ["drivers"]);
     fs::write(f.0.join("drivers\\nvme\\x.INF"), "[Version]").unwrap();
+    // a folder that nobody can read, as "System Volume Information" on a drive
+    let shut = f.0.join("drivers\\shut");
+    fs::create_dir(&shut).unwrap();
+    let rights = |args: &[&str]| assert!(std::process::Command::new("icacls").arg(&shut).args(args).output().unwrap().status.success());
+    rights(&["/deny", "*S-1-1-0:(RD)"]);
+    let closed = fs::read_dir(&shut).is_err();
+    let plan = pc.send(&mut r.clone(), "plan");
+    rights(&["/remove:d", "*S-1-1-0"]);
+    assert!(closed && plan["can_apply"] == true, "{plan}");
     let done = pc.apply(r.clone());
     assert_eq!(done["event"], "done", "{done}");
     let said = fs::read_to_string(f.0.join("tools\\log.txt")).unwrap();

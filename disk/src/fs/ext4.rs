@@ -423,13 +423,18 @@ impl Ext {
         let flags = u32le(inode, 32);
         let folder = mode == 0x4000;
         let size = u64::from(u32le(inode, 4)) | if mode == 0x8000 || folder { u64::from(u32le(inode, 108)) << 32 } else { 0 };
-        let when = |at: usize| Some(i64::from(u32le(inode, at) as i32)).filter(|t| *t != 0);
+        // a large inode has two more bits of the seconds in the field at `more`, for the time after 2038
+        let when = |at: usize, more: usize| {
+            let has = inode.len() >= more + 4 && 128 + usize::from(u16le(inode, 128)) >= more + 4;
+            let high = if has { i64::from(u32le(inode, more) & 3) << 32 } else { 0 };
+            Some(i64::from(u32le(inode, at) as i32) + high).filter(|t| *t != 0)
+        };
         let mut e = Entry {
             id: n,
             path,
-            modified: when(16),
-            accessed: when(8),
-            created: (inode.len() >= 148 && u16le(inode, 128) >= 20).then(|| when(144)).flatten(),
+            modified: when(16, 136),
+            accessed: when(8, 140),
+            created: (inode.len() >= 148 && u16le(inode, 128) >= 20).then(|| when(144, 148)).flatten(),
             folder,
             encrypted: flags & FL_ENCRYPT != 0,
             compressed: flags & FL_COMPRESSED != 0,

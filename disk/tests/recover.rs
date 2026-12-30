@@ -571,3 +571,33 @@ fn a_stop_keeps_what_was_found() {
     assert_eq!(r.unwrap_err().code, "stopped");
     assert!(found > 0 && found < 6);
 }
+
+#[test]
+fn a_bad_sector_after_the_mark_does_not_hide_a_partition() {
+    let i = ntfs::whole();
+    let mut disk = vec![0; MIB];
+    disk.extend_from_slice(&i.data);
+    disk.resize(disk.len() + MIB, 0);
+    // the start code of the partition is not readable, and the copy of the boot sector is gone
+    let end = MIB + i.data.len();
+    disk[end - 512..end].fill(0);
+    let bad = vec![((MIB + 1024) as u64, 512)];
+    let dev: Arc<dyn Dev> = Arc::new(Faulty { dev: Patched::new(disk), bad, slow: vec![] });
+    let mut found = Vec::new();
+    recover::parts::find(&dev, true, &mut |_, _| Ok(()), &mut |f, _| found.push((f.fs, f.start))).unwrap();
+    assert!(found.contains(&("ntfs", MIB as u64)), "{found:?}");
+}
+
+#[test]
+fn a_file_with_a_colon_in_its_name() {
+    let mut i = ntfs::whole();
+    let name = common::utf16("streams.txt");
+    let at = i.data.windows(name.len()).position(|w| w == name).unwrap();
+    put(&mut i.data, at, &common::utf16("streams:txt"));
+    let image = TempImage::new("colon", &i.data);
+    let (files, _) = find(&image, json!({"how": "all"}));
+    let f = named(&files, "Docs/streams:txt");
+    let to = Folder::new("colon");
+    let (rows, _) = save(&image, &to, json!({"items": [f["id"]]}));
+    assert!(rows.is_empty() && to.files() == BTreeMap::from([("streams_txt".to_string(), content(8, 50))]), "{rows:?}");
+}

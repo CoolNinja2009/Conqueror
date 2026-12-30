@@ -133,6 +133,7 @@ const char *write_target_no(const WriteAsk *a, const DiskInfo *d);
 bool write_has_target(const WriteAsk *a, const DiskInfo *d);
 void write_target(WriteAsk *a, const DiskInfo *d, bool on);            /* one partition and a comparison have one target */
 void write_place(WriteAsk *a, uint64_t start, uint64_t length, int into);
+bool write_place_here(const WriteAsk *a);                              /* the target still has the chosen partition, or the chosen free space */
 /* The places of all partitions on the smallest target. False: they do not fit. */
 bool write_layout(WriteAsk *a);
 uint64_t write_room(const WriteAsk *a);                                /* the end of the last partition can be here. 0: no target */

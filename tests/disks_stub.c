@@ -59,6 +59,8 @@ int main(void) {
     if (is("error_before_ready")) out("{\"event\":\"error\",\"code\":\"denied\",\"message\":\"no\"}");
     else if (is("ready_wrong_v")) out("{\"event\":\"ready\",\"v\":2,\"engine\":\"stub\",\"ops\":[\"format\"]}");
     else if (is("few_ops")) out("{\"event\":\"ready\",\"v\":1,\"engine\":\"stub\",\"ops\":[\"label\"]}");
+    else if (is("all_ops")) out("{\"event\":\"ready\",\"v\":1,\"engine\":\"stub\",\"ops\":[\"label\",\"letter\",\"setup\",\"format\",\"create\",\"delete\",\"resize\",\"allocate\","
+                                "\"backup\",\"restore\",\"move\",\"split\",\"merge\",\"cluster\",\"convert\",\"convert_fs\",\"repair\",\"clone\"]}");
     else out("{\"event\":\"ready\",\"v\":1,\"engine\":\"stub 1\",\"ops\":[\"format\",\"label\",\"letter\",\"create\","
              "\"delete\",\"resize\",\"setup\",\"allocate\",\"clone\",\"backup\",\"restore\"]}");
     int job = 0, plans = 0;

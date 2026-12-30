@@ -2,6 +2,7 @@
 //! uses it too: it counts what is written and read, keeps the bad places, and gives the values of a certificate.
 //!
 //! An error of one place does not end the work, and it never disappears: the result is then "not_complete".
+use std::collections::BTreeMap;
 use std::io;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -503,6 +504,10 @@ pub struct Report {
     pub samples: u64,
     pub checked: bool,
     bad: Vec<Bad>,
+    /// All bad places without overlap: start and end.
+    places: BTreeMap<u64, u64>,
+    /// The kind and the end of the last bad range.
+    last_bad: Option<(&'static str, u64)>,
     pub bad_count: u64,
     bad_bytes: u64,
     phase: &'static str,
@@ -513,6 +518,34 @@ pub struct Report {
     pub reread: Option<bool>,
     /// More members of a purge.
     pub more: Value,
+}
+
+impl Report {
+    fn bad(&mut self, kind: &'static str, at: u64, len: u64) {
+        // a place that did not take the write gives old bytes too, and a later pass finds it again
+        let end = at + len;
+        let (mut from, mut to, mut known) = (at, end, 0);
+        while let Some((&a, &b)) = self.places.range(..=to).next_back().filter(|p| *p.1 >= from) {
+            known += b.min(end).saturating_sub(a.max(at));
+            (from, to) = (from.min(a), to.max(b));
+            self.places.remove(&a);
+        }
+        self.places.insert(from, to);
+        if known == len {
+            return;
+        }
+        self.bad_bytes += len - known;
+        // the list has only the first ranges, and the count has all
+        if self.last_bad != Some((kind, at)) {
+            self.bad_count += 1;
+            if self.bad.len() < MOST_BAD {
+                self.bad.push(Bad { kind, at, len });
+            }
+        } else if let Some(b) = self.bad.last_mut().filter(|b| b.kind == kind && b.at + b.len == at) {
+            b.len += len;
+        }
+        self.last_bad = Some((kind, end));
+    }
 }
 
 /// The work on one target after its lock.
@@ -565,21 +598,7 @@ impl<'a> Work<'a> {
         Ok(())
     }
     pub fn bad(&mut self, kind: &'static str, at: u64, len: u64) {
-        let r = &mut self.report;
-        // a place that did not take the write gives old bytes too, and a later pass finds it again
-        if r.bad.iter().any(|b| b.at <= at && at + len <= b.at + b.len) {
-            return;
-        }
-        r.bad_bytes += len;
-        match r.bad.last_mut() {
-            Some(b) if b.kind == kind && b.at + b.len == at => b.len += len,
-            _ => {
-                r.bad_count += 1;
-                if r.bad.len() < MOST_BAD {
-                    r.bad.push(Bad { kind, at, len });
-                }
-            }
-        }
+        self.report.bad(kind, at, len);
     }
     /// One piece without one good byte, or one with good bytes.
     fn dead(&mut self, dead: bool) -> Result<(), Fail> {
@@ -944,6 +963,23 @@ mod tests {
         assert_eq!(utc(951_782_400), "2000-02-29T00:00:00Z");
         assert_eq!(utc(1_798_081_445), "2026-12-24T03:04:05Z");
         assert_eq!(utc(4_107_542_400), "2100-03-01T00:00:00Z");
+    }
+
+    /// More bad ranges than the list has: the totals still count each place one time.
+    #[test]
+    fn the_totals_of_many_bad_places() {
+        let mut r = Report::default();
+        for _pass in 0..2 {
+            for i in 0..300 {
+                for piece in 0..2 {
+                    r.bad("write", i * MIB + piece * SMALL, SMALL);
+                }
+            }
+        }
+        // a larger piece over a known place
+        r.bad("read", 0, PIECE);
+        assert_eq!((r.bad.len(), r.bad_count, r.bad_bytes), (MOST_BAD, 301, 600 * SMALL + PIECE - 2 * SMALL));
+        assert!(r.bad.iter().all(|b| b.len == 2 * SMALL));
     }
 
     #[test]

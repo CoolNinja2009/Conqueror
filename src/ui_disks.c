@@ -12,6 +12,7 @@
 #include "disks.h"
 #include "disks_release.h"
 #include "disks_hist.h"
+#include "icons.h"
 #include "picker.h"
 #include "ui_commands.h"
 #include "ui_disks_int.h"
@@ -804,7 +805,7 @@ void dk_format_encrypted(void) {
 
 /* "E" for a mount "E:", else "". */
 static void letter_of(const DiskPartInfo *p, char *out, size_t cap) {
-    if (isalpha((unsigned char)p->mount[0]) && p->mount[1] == ':') snprintf(out, cap, "%c", toupper((unsigned char)p->mount[0]));
+    if (isalpha((unsigned char)p->mount[0]) && p->mount[1] == ':' && !p->mount[2]) snprintf(out, cap, "%c", toupper((unsigned char)p->mount[0]));
     else out[0] = 0;
 }
 
@@ -910,6 +911,7 @@ static bool sheet_open(DiskOp op) {
         U.show = 1;
         g = NULL;
         if (!U.can) { no_engine_text(why, sizeof why); app_toast("%s", why); return false; }
+        if (dk_clone_runs() || dk_planned_runs()) { app_toast("Another disk job is running. Wait until it finishes."); return false; }
         if (in_use(d, why, sizeof why)) { app_toast("%s", why); return false; }
     } else if (!can(d, g, op, why, sizeof why)) { app_toast("%s", why); return false; }
     memset(&S, 0, sizeof S);
@@ -1043,8 +1045,10 @@ static void roots_done(bool changed) {
     wchar_t was[300], now[300];
     char m[16];
     snprintf(m, sizeof m, "%s:", S.letter);
-    if (changed && S.op == DISK_OP_LETTER && p && root_of(p->mount, was) && isalpha((unsigned char)S.letter[0]) && !S.letter[1] && root_of(m, now))
+    if (changed && S.op == DISK_OP_LETTER && p && root_of(p->mount, was) && isalpha((unsigned char)S.letter[0]) && !S.letter[1] && root_of(m, now)) {
+        if (!p->mount[2]) icons_moved(was, now);       /* a folder keeps the icon it was given. A drive in a folder keeps that place too */
         ui_seeds_moved(was, now);
+    }
 }
 
 static void step_text(const DiskStep *s, char *out, size_t cap);
@@ -1591,13 +1595,15 @@ static bool choose_body(void) {   /* true: Enter in a field, as Continue */
         enter = name_field();
         letter_grid(true);
         break;
-    case DISK_OP_MERGE:
-        if (part_of(S.from)) part_name(part_of(S.from), a, sizeof a); else a[0] = 0;
-        snprintf(line, sizeof line, "%s gets the files and the space of %s.", name, a);
+    case DISK_OP_MERGE: {
+        char from[400] = "";
+        if (part_of(S.from)) part_name(part_of(S.from), from, sizeof from);
+        snprintf(line, sizeof line, "%s gets the files and the space of %s.", name, from);
         para(line, L.text);
-        snprintf(line, sizeof line, "The files of %s go into a new folder. Its letter goes away.", a);
+        snprintf(line, sizeof line, "The files of %s go into a new folder. Its letter goes away.", from);
         para(line, L.muted);
         break;
+    }
     case DISK_OP_CLUSTER:
         cluster_chips(p, false);
         para("Large clusters suit large files. Small clusters waste less space with many small files.", L.muted);
@@ -1645,6 +1651,7 @@ static bool choose_body(void) {   /* true: Enter in a field, as Continue */
             else if (o->size < S.disk->size && !S.disk->n_parts) snprintf(why, sizeof why, "Too small");
             else if (o->read_only) snprintf(why, sizeof why, "Read-only");
             else if (is_left(o)) snprintf(why, sizeof why, "A job on it didn't finish");
+            else if (planned(o)) snprintf(why, sizeof why, "It has planned changes");      /* the list shows it as it will be */
             else if (w != DISK_CAN) snprintf(why, sizeof why, "Can't be a clone");
             else {   /* the last partition must fit */
                 const DiskPartInfo *last = S.disk->n_parts ? &S.disk->parts[S.disk->n_parts - 1] : NULL;
@@ -2715,6 +2722,7 @@ static bool cmd_run(int cmd) {
     if (dk_is_care(cmd)) return dk_care_cmd(cmd);
     if (cmd == UC_DISKS_PLANNED) { dk_page(DK_DISKS); return dk_planned_show(); }
     if (cmd == UC_DISKS_CONTINUE) return sheet_open(DISK_OP_RESUME);
+    if (U.page != DK_DISKS && planned(disk_now())) dk_page(DK_DISKS);      /* only this page has the disk with its planned changes, and the next one starts from there */
     for (int i = 0; i < countof(acts); i++) if (acts[i].cmd == cmd) return sheet_open((DiskOp)acts[i].op);
     for (int i = 0; i < countof(more_acts); i++) if (more_acts[i].cmd == cmd) return sheet_open(more_acts[i].op);
     return false;
@@ -2734,8 +2742,7 @@ static void want_apply(void) {
     if (found && cmd && ui_disks_shown()) cmd_run(cmd);
 }
 
-/* Each command of the group `disks`. It opens the view or a sheet, and it never starts a change. drive: "D:", or NULL for the selection. */
-bool ui_disks_run(int cmd, Tab *t, const char *drive) {
+static bool run_command(int cmd, Tab *t, const char *drive) {
     if (!t) return false;
     if (S.open && S.hidden && cmd != UC_DISKS && cmd != UC_DISKS_HEALTH && cmd != UC_DISKS_TOOLS && cmd != UC_DISKS_COPIES && cmd != UC_DISKS_IMAGES && cmd != UC_DISKS_BACKUPS && !dk_is_tool(cmd)) { S.hidden = false; return true; }
     snprintf(U.want, sizeof U.want, "%s", drive ? drive : "");
@@ -2762,6 +2769,12 @@ bool ui_disks_run(int cmd, Tab *t, const char *drive) {
     return true;
 }
 
+/* Each command of the group `disks`. It opens the view or a sheet, and it never starts a change. drive: "D:", or NULL for the selection. */
+bool ui_disks_run(int cmd, Tab *t, const char *drive) {
+    U.want_file[0] = 0;          /* the file of an earlier command does not go into this one */
+    return run_command(cmd, t, drive);
+}
+
 bool ui_disks_guide(Tab *t, const char *word) {
     if (!ui_disks_run(UC_DISKS_TOOLS, t, NULL)) return false;
     dk_guide_show(word);
@@ -2771,11 +2784,11 @@ bool ui_disks_guide(Tab *t, const char *word) {
 static bool run_file(int cmd, Tab *t, const wchar_t *file) {
     U.want_file[0] = 0;
     if (file) u8_from_w(U.want_file, sizeof U.want_file, file, -1);
-    return ui_disks_run(cmd, t, NULL);
+    return run_command(cmd, t, NULL);
 }
 bool ui_disks_remote(Tab *t, const char *what) {
     snprintf(U.want_file, sizeof U.want_file, "%s", what ? what : "");
-    return ui_disks_run(UC_DISKS_REMOTE_IMAGE, t, NULL);
+    return run_command(UC_DISKS_REMOTE_IMAGE, t, NULL);
 }
 bool ui_disks_where(Tab *t, const wchar_t *file) { return run_file(UC_DISKS_WHERE, t, file); }
 bool ui_disks_stick(int cmd, Tab *t, const wchar_t *file) { return run_file(cmd, t, file); }      /* also a stick with several systems, and Windows on a USB disk */

@@ -41,6 +41,11 @@ impl Outputs {
         Ok(f)
     }
 
+    /// An error when a file has this name, also when the job does not need the name.
+    pub fn free(path: &Path) -> Result<(), Fail> {
+        if taken(path) { Err(exists(path)) } else { Ok(()) }
+    }
+
     /// The files under their names of now.
     pub fn parts(&self) -> Vec<PathBuf> {
         self.made.iter().map(|m| m.0.clone()).collect()
@@ -75,11 +80,25 @@ impl Drop for Outputs {
     }
 }
 
+/// The text of a path for Windows, in the form that has no limit of 260 characters, as the standard library uses it.
+#[cfg(windows)]
+fn wide(p: &Path) -> io::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt;
+    let full: Vec<u16> = std::path::absolute(p)?.as_os_str().encode_wide().collect();
+    let w = |s: &str| -> Vec<u16> { s.encode_utf16().collect() };
+    let (head, rest) = if full.starts_with(&w(r"\\?\")) || full.starts_with(&w(r"\\.\")) {
+        (Vec::new(), &full[..])
+    } else if full.starts_with(&w(r"\\")) {
+        (w(r"\\?\UNC\"), &full[2..])
+    } else {
+        (w(r"\\?\"), &full[..])
+    };
+    Ok(head.into_iter().chain(rest.iter().copied()).chain([0]).collect())
+}
+
 /// A rename that never replaces a file.
 #[cfg(windows)]
 pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    let wide = |p: &Path| -> io::Result<Vec<u16>> { Ok(std::path::absolute(p)?.as_os_str().encode_wide().chain([0]).collect()) };
     let (a, b) = (wide(from)?, wide(to)?);
     // SAFETY: both texts end with 0.
     if unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileW(a.as_ptr(), b.as_ptr()) } == 0 {
@@ -116,15 +135,15 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 /// The free bytes for a new file in `folder`, and true on FAT32 (a file there is smaller than 4 GiB).
 #[cfg(windows)]
 pub fn space(folder: &Path) -> Result<(u64, bool), Fail> {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetVolumeInformationW, GetVolumePathNameW};
-    let w: Vec<u16> = std::path::absolute(folder)?.as_os_str().encode_wide().chain([0]).collect();
+    let w = wide(folder)?;
     let mut free = 0u64;
     // SAFETY: the text ends with 0, and the call writes one u64.
     if unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) } == 0 {
         return Err(io::Error::last_os_error().into());
     }
-    let mut root = [0u16; 300];
+    // the root of a drive in a folder can be as long as the path
+    let mut root = vec![0u16; w.len().max(300) + 1];
     let mut name = [0u16; 32];
     // SAFETY: the buffers have the lengths that the calls get.
     let fat = unsafe {

@@ -825,7 +825,7 @@ static void plan_clone(Plan *p, const DiskInfo *d, const LxDisk *x, const DiskIn
         p->grow = (!strncmp(id, "ext", 3) || !strcmp(id, "ntfs") || !strcmp(id, "vfat")) && end > q->start + q->length + MIB && !q->encrypted;
         if (p->grow) step(p, "grow", q->number, q->length, end - q->start, 0);
         if (p->grow && !strcmp(id, "ntfs")) check(p, "chkdsk", ST_WARN, NTFS_NOTE, NULL);
-        else check(p, "grow", ST_WARN, "The last partition keeps its size.", NULL);
+        else if (!p->grow) check(p, "grow", ST_WARN, "The last partition keeps its size.", NULL);
     } else p->grow = false;
 }
 

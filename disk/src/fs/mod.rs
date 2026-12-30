@@ -196,7 +196,12 @@ pub trait FileSystem: Send + Sync {
 
 /// Opens the file system of a partition.
 pub fn open(dev: Arc<dyn Dev>) -> Result<Box<dyn FileSystem>, Fail> {
-    let head = read_bytes(&*dev, 0, dev.size().min(2048) as usize)?;
+    let full = read_bytes(&*dev, 0, dev.size().min(2048) as usize);
+    // a bad sector behind the boot sector has only start code of NTFS or exFAT
+    let head = match &full {
+        Ok(b) => b.clone(),
+        Err(_) => read_bytes(&*dev, 0, dev.size().min(512) as usize)?,
+    };
     if head.len() >= 512 {
         if &head[3..11] == b"NTFS    " {
             return Ok(Box::new(ntfs::Ntfs::open(dev)?));
@@ -205,6 +210,7 @@ pub fn open(dev: Arc<dyn Dev>) -> Result<Box<dyn FileSystem>, Fail> {
             return Ok(Box::new(exfat::Exfat::open(dev)?));
         }
     }
+    let head = full?;
     if head.len() >= 2048 && u16le(&head, 1024 + 56) == 0xEF53 {
         return Ok(Box::new(ext4::Ext::open(dev)?));
     }

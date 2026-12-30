@@ -134,3 +134,39 @@ fn partitions_that_came_went_or_changed() {
     assert_eq!((r.rows.len(), r.done()["changed"].as_u64()), (0, Some(0)));
     assert_eq!(ask("image_diff", json!({"old": {"path": a}, "new": {"path": b}, "part": 9})).code(), "protocol");
 }
+
+/// A disc of Windows: the files are in UDF.
+#[test]
+fn a_disc_with_udf() {
+    use std::io::Read;
+    let data = |name: &str| {
+        let mut out = Vec::new();
+        let f = std::fs::File::open(format!("{}/tests/data/{name}.gz", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        flate2::read::GzDecoder::new(f).read_to_end(&mut out).unwrap();
+        out
+    };
+    let mut d = data("media_udf102.iso");
+    let t = Tmp::new();
+    let a = t.write("a.iso", &d);
+    let at = find(&d, &data("media_plain.bin")[..64]);
+    d[at] ^= 1;
+    let r = ask("image_diff", json!({"old": {"path": a}, "new": {"path": t.write("b.iso", &d)}}));
+    assert_eq!(r.done()["changed"], 1, "{:?} {}", r.rows, r.last);
+    assert_eq!(r.rows[0]["path"], "/sources/install.bin");
+}
+
+/// A file that Linux made on NTFS can have a colon in its name: its changes count too.
+#[test]
+fn an_ntfs_file_with_a_colon() {
+    let mut old = ntfs::build().data;
+    let name = common::utf16("streams.txt");
+    let at = find(&old, &name);
+    old[at..at + name.len()].copy_from_slice(&common::utf16("streams:txt"));
+    let mut new = old.clone();
+    let r = record(&new, 33);
+    let at = r + find(&new[r..r + 1024], &common::content(8, 50));
+    new[at] ^= 1;
+    for a in compare(&on_disk(&old), &on_disk(&new)) {
+        assert!(rows(&a).iter().any(|r| r.0 == "changed" && r.1.ends_with("/streams:txt")), "{:?}", a.rows);
+    }
+}

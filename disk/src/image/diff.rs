@@ -6,7 +6,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use super::browse::{partitions, short};
-use super::{cqimg, iso, Shared};
+use super::{cqimg, udf, Shared};
 use crate::dev::{read_bytes, Dev, Window};
 use crate::fs::{self, Entry, FileSystem};
 use crate::job::{Fail, Job};
@@ -37,12 +37,12 @@ impl Side {
     }
 
     fn entries(&self, job: &Job) -> Result<Vec<Entry>, Fail> {
-        let Some(f) = &self.fs else { return Ok(iso::read(&*self.dev, &mut || job.alive())?.entries) };
+        let Some(f) = &self.fs else { return Ok(udf::read_any(&*self.dev, &mut || job.alive())?.0.entries) };
         let mut list = Vec::new();
         let ntfs = self.name == "ntfs";
         f.walk_names(&mut |_, _| job.alive(), &mut |e| {
-            // a named stream is a part of its file
-            if ntfs && e.path.rsplit('/').next().is_some_and(|n| n.contains(':')) || e.path == "/" {
+            // a named stream is a part of its file. It has no mark; the name of a file that Linux made can have a colon too
+            if ntfs && e.mark == 0 && e.path.rsplit('/').next().is_some_and(|n| n.contains(':')) || e.path == "/" {
                 return Ok(());
             }
             if list.len() >= MOST_ENTRIES {

@@ -93,6 +93,12 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
         }
         w.flush()
     };
-    write().map_err(|e| fail_of(&e, "write"))?;
+    let result = write();
+    drop(w);
+    if let Err(e) = result {
+        // a part of a report must not look like a report, and its name must be free for the next try
+        let _ = std::fs::remove_file(&file);
+        return Err(fail_of(&e, "write"));
+    }
     Ok(json!({"file": sys::show(&file)}))
 }

@@ -26,6 +26,12 @@ static bool on_disk(const DiskInfo *d, const char *folder) {
         const char *m = d->parts[i].mount;
         size_t n = strlen(m);
         if (!n) continue;
+        if (n > 3 && m[1] == ':') {          /* mounted in a folder: only that folder, not the whole drive of the folder */
+            size_t k = 0;
+            while (k < n && folder[k] && tolower((unsigned char)folder[k]) == tolower((unsigned char)m[k])) k++;
+            if (k == n && (!folder[n] || folder[n] == 0x5C || folder[n] == '/')) return true;
+            continue;
+        }
         if (same_start(folder, m)) return true;
         if (m[0] == '/' && !strncmp(folder, m, n) && (n == 1 || !folder[n] || folder[n] == '/')) return true;
     }

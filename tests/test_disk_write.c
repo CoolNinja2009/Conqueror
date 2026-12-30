@@ -111,6 +111,24 @@ TEST(layout) {
     write_ask_free(&a);
 }
 
+TEST(mbr_on_a_large_disk) {
+    WriteAsk a;
+    DiskInfo s = source(), large = disk(3, 4000 * GIB);
+    s.style = DISK_MBR;
+    write_ask_init(&a, WRITE_CLONE);
+    write_ask_disk(&a, &s, 0);
+    write_target(&a, &large, true);
+    a.grow = 2;
+    CHECK(write_layout(&a) && sound(&a) && a.part[1].size > 1900 * GIB);
+    for (int i = 0; i < a.n; i++) CHECK(a.part[i].to + a.part[i].size <= (uint64_t)UINT32_MAX * 512);
+    a.gpt = true;
+    CHECK(write_can_gpt(&a) && write_room(&a) > 3990 * GIB);
+    a.gpt = false;
+    a.target[0]->sector = 4096;                       /* the same number of sectors reaches 16 TB */
+    CHECK(write_room(&a) == 4000 * GIB - MIB);
+    write_ask_free(&a);
+}
+
 TEST(drag) {
     WriteAsk a;
     DiskInfo s = source(), large = disk(3, 500 * GIB);
@@ -155,6 +173,23 @@ TEST(one_partition) {
     disk_info_free(after);
     write_place(&a, 5 * GIB, 5 * GIB, 7);
     CHECK(write_ask_wrong(&a, why, sizeof why) && strstr(why, "at least"));
+    /* another program deleted partition 1 of the MBR disk: the number 2 is another partition now */
+    DiskPartInfo old[2] = { { .number = 1, .start = MIB, .length = 90 * GIB }, { .number = 2, .start = 100 * GIB, .length = 90 * GIB } };
+    a.target[0]->parts = old;
+    a.target[0]->n_parts = 2;
+    write_place(&a, 100 * GIB, 90 * GIB, 2);
+    CHECK(write_place_here(&a));
+    old[0].number = 2;
+    old[1].number = 3;
+    CHECK(!write_place_here(&a));
+    a.target[0]->n_parts = 0;
+    CHECK(!write_place_here(&a));
+    write_place(&a, 100 * GIB, 90 * GIB, 0);           /* free space, and then not */
+    CHECK(write_place_here(&a));
+    a.target[0]->n_parts = 2;
+    CHECK(!write_place_here(&a));
+    a.target[0]->parts = NULL;
+    a.target[0]->n_parts = 0;
     write_ask_free(&a);
 }
 

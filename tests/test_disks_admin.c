@@ -1737,6 +1737,14 @@ TEST(session_writer_start) {
     CHECK(has(ask(WIN("D:\\\\Windows", "UEFI", ""), 1), "\"code\":\"protocol\""));
     CHECK(has(ask(WIN("D:\\\\Windows", "UEFI", COPY ",\"force\":true"), 1), "\"code\":\"protocol\""));
     CHECK(!text_file(L"writer.log")[0]);
+
+    /* the disk drivers of a restored Windows: the file for the old values goes to the program too */
+#define NEWPC(more) START("1", "\"op\":\"newpc\",\"targets\":[" W_REF "],\"number\":1,\"start\":1048576" more)
+    CHECK(has(ask(NEWPC(",\"undo\":\"C:\\\\s\\\\SYSTEM.saved\",\"drivers\":\"D:\\\\d\""), 1), "\"can_apply\":true"));
+    CHECK(has(text_file(L"writer.log"), "}],\"number\":1,\"start\":1048576,\"undo\":\"C:\\\\s\\\\SYSTEM.saved\",\"drivers\":\"D:\\\\d\""));
+    remove_file(L"writer.log");
+    CHECK(has(ask(NEWPC(""), 1), "\"code\":\"protocol\""));
+    CHECK(!text_file(L"writer.log")[0]);
     end();
 }
 TEST(session_writer_grow) {

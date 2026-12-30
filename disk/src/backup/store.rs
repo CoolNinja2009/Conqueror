@@ -52,6 +52,28 @@ pub fn read_at(f: &File, at: u64, len: usize) -> io::Result<Vec<u8>> {
     Ok(b)
 }
 
+/// The first `size` bytes of a file. The parts that the drive can't read are zeros, and the second value is their first error.
+fn read_holes(size: usize, read: impl Fn(u64, usize) -> io::Result<Vec<u8>>) -> io::Result<(Vec<u8>, Option<io::Error>)> {
+    let mut out = Vec::with_capacity(size);
+    let mut lost = None;
+    // large pieces, and small ones around an error
+    let mut small_to = 0;
+    while out.len() < size {
+        let at = out.len();
+        let n = (if at < small_to { 4096 } else { 1 << 20 }).min(size - at);
+        match read(at as u64, n) {
+            Ok(b) => out.extend(b),
+            Err(e) if crate::copy::util::code_of(&e) != "damaged" => return Err(e),
+            Err(_) if at >= small_to && n > 4096 => small_to = at + n,
+            Err(e) => {
+                out.resize(at + n, 0);
+                lost.get_or_insert(e);
+            }
+        }
+    }
+    Ok((out, lost))
+}
+
 /// All bytes of a file, from the disk and not from the cache. The second value is false when the system can't do that.
 pub fn read_disk(path: &Path, alive: &dyn Fn() -> Result<(), Fail>) -> Result<(Vec<u8>, bool), Fail> {
     let read = |e: io::Error| fail_of(&e, "read");
@@ -418,7 +440,13 @@ impl Store {
         let read = |e: io::Error| fail_of(&e, "read");
         own_file(&path).map_err(read)?;
         let f = sys::open_read(&path).map_err(read)?;
-        let head = if size >= HEAD as u64 { Head::read(&read_at(&f, 0, HEAD).map_err(read)?, magic::PACK) } else { Err(damaged("a pack is too short")) };
+        // a bad sector is damage as a wrong byte is: the look at each block finds what is still good
+        let weak = |e: &io::Error| crate::copy::util::code_of(e) == "damaged";
+        let start = match read_at(&f, 0, (HEAD as u64).min(size) as usize) {
+            Err(e) if weak(&e) => Vec::new(),
+            r => r.map_err(read)?,
+        };
+        let head = if start.len() == HEAD { Head::read(&start, magic::PACK) } else { Err(damaged("a pack is too short")) };
         let head = head.ok().filter(|h| h.same_store(&self.head) && h.id == *id);
         // the start of a pack is damaged: its values are those of the store and of its name
         let (head, good) = match head {
@@ -426,15 +454,21 @@ impl Store {
             None => (Head { magic: magic::PACK, id: *id, class: 2, ..self.head }, false),
         };
         if good {
-            if let Some(list) = read_tail(&head, &self.keys, size, number, |at, n| read_at(&f, at, n)).map_err(read)? {
-                return Ok((head.class, list, true));
+            match read_tail(&head, &self.keys, size, number, |at, n| read_at(&f, at, n)) {
+                Ok(Some(list)) => return Ok((head.class, list, true)),
+                Ok(None) => {}
+                Err(e) if weak(&e) => {}
+                Err(e) => return Err(read(e)),
             }
         }
         if size > MOST_PACK {
             return Ok((head.class, Vec::new(), false));
         }
-        let bytes = read_at(&f, 0, size as usize).map_err(read)?;
+        let (bytes, lost) = read_holes(size as usize, |at, n| read_at(&f, at, n)).map_err(read)?;
         let list = scan_pack(&head, &self.keys, &bytes, number);
+        if let Some(e) = lost.filter(|_| list.is_empty()) {
+            return Err(read(e));
+        }
         let class = if good { head.class } else { u8::from(list.first().is_some_and(|e| e.kind != format::kind::DATA)) };
         Ok((class, list, false))
     }
@@ -798,6 +832,25 @@ impl Drop for Lock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A bad sector costs its own bytes only. Another error of the drive stops the read.
+    #[test]
+    fn a_read_around_a_bad_sector() {
+        let data: Vec<u8> = (0..3u32 << 20).map(|i| (i % 251) as u8 + 1).collect();
+        let bad = (2 << 20) + 5000;
+        let crc = if cfg!(windows) { 23 } else { 5 };
+        let read = |code: i32| {
+            read_holes(data.len(), |at, n| {
+                let range = at as usize..at as usize + n;
+                if range.contains(&bad) { Err(io::Error::from_raw_os_error(code)) } else { Ok(data[range].to_vec()) }
+            })
+        };
+        let (got, lost) = read(crc).unwrap();
+        assert!(lost.is_some() && got.len() == data.len());
+        let hole = bad / 4096 * 4096..(bad / 4096 + 1) * 4096;
+        assert!((0..data.len()).all(|i| got[i] == if hole.contains(&i) { 0 } else { data[i] }));
+        assert!(read(if cfg!(windows) { 1167 } else { 19 }).is_err());
+    }
 
     /// A program that starts at the end of a job has a copy of all open files for a moment. The lock must not stay in this copy.
     #[cfg(unix)]

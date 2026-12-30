@@ -56,6 +56,7 @@ static struct {                          /* the search */
     DiskReadInfo i;
     Found f;
     bool dirty, stopped, trim;
+    bool halt;                           /* the user stopped the copy: no next part of the list starts */
     double fresh;                        /* the list was sorted at this time */
     int at;                              /* a place in f.view: the file of the preview */
     DiskRead *peek; int peek_of;         /* a place in f.file */
@@ -513,6 +514,7 @@ static void save_start(void) {
     if (F.disk && disk_holds(F.disk, F.to)) { snprintf(F.error, sizeof F.error, "%s", recover_fail_text("same_disk", NULL)); F.to[0] = 0; return; }
     F.next = 0;
     F.files = F.saved = F.bad = 0;
+    F.halt = false;
     save_next();
 }
 
@@ -583,9 +585,9 @@ static void recover_frame(void) {
     if (work == JOB_SAVE) {
         F.files += done ? (uint64_t)json_get_num(done, "files", 0) : F.i.files;
         F.saved += done ? (uint64_t)json_get_num(done, "bytes", 0) : F.i.done;
-        if (done) { save_next(); return; }
+        if (done && !F.halt) { save_next(); return; }
         F.step = F_LIST;
-        if (F.i.state == DISK_READ_STOPPED) snprintf(F.error, sizeof F.error, "Stopped. %llu files are in the folder.", (unsigned long long)F.files);
+        if (F.i.state == DISK_READ_STOPPED || F.halt) snprintf(F.error, sizeof F.error, "Stopped. %llu files are in the folder.", (unsigned long long)F.files);
     }
     disk_read_free(F.read);
     F.read = NULL;
@@ -843,7 +845,7 @@ void dk_recover_sheet(bool esc) {
                 snprintf(t, sizeof t, F.f.marked ? "Copy %d to a folder" ELL : "Copy to a folder" ELL, F.f.marked);
                 if (ui_button(BARE_ID("dr_save"), IC_COPY, t, F.f.marked > 0, true).clicked) { F.to[0] = 0; save_start(); }
             } else if (F.step == F_SAVE) {
-                if (ui_button(BARE_ID("dr_sstop"), 0, "Stop", F.read != NULL, false).clicked) disk_read_stop(F.read);
+                if (ui_button(BARE_ID("dr_sstop"), 0, "Stop", F.read != NULL, false).clicked) { F.halt = true; disk_read_stop(F.read); }
             } else {
                 if (ui_button(BARE_ID("dr_open"), IC_FOLDER, "Open folder", true, false).clicked) {
                     wchar_t *p = w_dup_u8(F.to);
@@ -892,7 +894,7 @@ void dk_recover_ask_sheet(bool esc) {
                 Q.quit = true;
                 S.stop = true;
                 if (S.read) disk_read_stop(S.read);
-                if (F.step == F_SAVE && F.read) disk_read_stop(F.read);
+                if (F.step == F_SAVE && F.read) { F.halt = true; disk_read_stop(F.read); }
             }
             if (ui_button(BARE_ID("dr_ask_keep"), 0, "Keep working", true, true).clicked) Q.ask = false;
         }

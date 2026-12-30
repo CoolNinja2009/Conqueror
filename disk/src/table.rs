@@ -331,14 +331,15 @@ pub fn read(dev: &dyn Dev) -> Table {
     let mut t = Table::default();
     let sectors = dev.size() / u64::from(dev.sector().max(1));
     let zero = sector_at(dev, 0);
+    let mut volume = false;
     if let Some(b) = zero.as_deref().filter(|b| b.len() >= 512 && u16le(b, 510) == 0xAA55) {
         let mut m = Mbr { disk_signature: u32le(b, 440), ..Default::default() };
         for i in 0..4 {
             m.entries[i] = MbrEntry::read(&b[446 + i * 16..462 + i * 16]);
         }
         // the boot sector of a file system also ends with 55 AA: its "entries" have other boot bytes
-        let plausible = m.entries.iter().all(|e| e.boot == 0 || e.boot == 0x80) && !matches!(b.get(3..11), Some(b"NTFS    " | b"EXFAT   "))
-            && !crate::fs::fat::looks_like(b);
+        volume = matches!(b.get(3..11), Some(b"NTFS    " | b"EXFAT   ")) || crate::fs::fat::looks_like(b);
+        let plausible = m.entries.iter().all(|e| e.boot == 0 || e.boot == 0x80) && !volume;
         if plausible && m.entries.iter().any(MbrEntry::used) {
             if let Some(e) = m.entries.iter().find(|e| e.used() && e.extended()) {
                 let c = chain(dev, *e);
@@ -357,8 +358,8 @@ pub fn read(dev: &dyn Dev) -> Table {
         (other > 1 && other < last).then(|| read_gpt(dev, other)).flatten()
     });
     let protective = t.mbr.as_ref().is_none_or(|m| m.entries.iter().any(|e| e.kind == 0xEE));
-    // an old copy at the end of a disk with a new MBR does not make it a GPT disk
-    if protective && (t.main.is_some() || t.copy.is_some()) {
+    // an old copy at the end of a disk with a new MBR, or with one file system from sector 0, does not make it a GPT disk
+    if protective && (t.main.is_some() || t.copy.is_some() && !volume) {
         t.style = Style::Gpt;
     }
     t

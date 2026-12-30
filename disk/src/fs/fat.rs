@@ -61,7 +61,7 @@ impl Fat {
             Kind::Fat16
         };
         let need = match kind {
-            Kind::Fat12 => (clusters + 2) * 3 / 2 + 1,
+            Kind::Fat12 => ((clusters + 2) * 3).div_ceil(2),
             Kind::Fat16 => (clusters + 2) * 2,
             _ => (clusters + 2) * 4,
         };
@@ -71,11 +71,14 @@ impl Fat {
         }
         // FAT32 without mirrors names the FAT that is in use
         let flags = u16le(&b, 40);
-        let active = if fat32 && flags & 0x80 != 0 { u64::from(flags & 15) } else { 0 };
+        let single = fat32 && flags & 0x80 != 0;
+        let active = if single { u64::from(flags & 15) } else { 0 };
         if active >= fats {
             return Err(damaged("the active FAT does not exist"));
         }
-        let table = read_bytes(&*dev, (reserved + active * fat_sectors) * bps, need as usize)?;
+        let read = |n: u64| read_bytes(&*dev, (reserved + n * fat_sectors) * bps, need as usize);
+        // the other FATs are copies of the first one: a bad sector in one of them loses nothing
+        let table = read(active).or_else(|e| (1..fats).filter(|_| !single).find_map(|n| read(n).ok()).ok_or(e))?;
         let root_cluster = if fat32 { u64::from(u32le(&b, 44)) } else { 0 };
         let layout = Layout { cluster_size: spc * bps, clusters, first: data * bps };
         Ok(Fat { dev, kind, layout, table, reserved: reserved * bps, fats, fat_bytes, root_at: (reserved + fats * fat_sectors) * bps, root_bytes: root_entries * 32, root_cluster })
@@ -304,9 +307,12 @@ fn short_name(e: &[u8]) -> String {
 
 impl FileSystem for Fat {
     fn label(&self) -> String {
-        let at = if self.kind == Kind::Fat32 { 71 } else { 43 };
-        let b = read_bytes(&*self.dev, 0, 512).unwrap_or_default();
-        let name: String = b.get(at..at + 11).unwrap_or_default().iter().map(|c| char::from(*c)).collect();
+        // Windows writes the name only to the root folder: the boot sector then says "NO NAME"
+        let own = self.volume_label().or_else(|| {
+            let at = if self.kind == Kind::Fat32 { 71 } else { 43 };
+            read_bytes(&*self.dev, 0, 512).ok()?.get(at..at + 11)?.try_into().ok()
+        });
+        let name: String = own.unwrap_or_default().iter().map(|c| char::from(*c)).collect();
         let name = name.trim_end_matches([' ', '\0']);
         if name == "NO NAME" { String::new() } else { name.to_string() }
     }

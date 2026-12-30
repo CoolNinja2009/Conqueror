@@ -29,6 +29,7 @@ enum {
     WARNINGS_CAP = 16384,
     ITEMS_CAP = 512,             /* checks and steps of one plan */
     JOURNAL_CAP = 4 * 1024 * 1024,
+    OPS_MOST = 32,               /* the Windows engine has 18 */
 };
 
 /* ---- the job ---------------------------------------------------------------------------------------------------- */
@@ -70,7 +71,7 @@ struct DisksJob {
     DiskSess *s;
     bool ready, dirty;
     uint64_t ready_until;
-    char ops[16][16];
+    char ops[OPS_MOST][16];
     int n_ops;
 };
 
@@ -390,7 +391,7 @@ static void on_line(DisksJob *j, const char *line) {
         } else if (!j->ready) {
             j->ready = true;
             j->n_ops = 0;
-            for (const JsonNode *o = ops->child; o && j->n_ops < 16; o = o->next)
+            for (const JsonNode *o = ops->child; o && j->n_ops < OPS_MOST; o = o->next)
                 if (json_str(o)) snprintf(j->ops[j->n_ops++], sizeof j->ops[0], "%s", json_str(o));
         }
     } else if (!get_u64(e, "id", &id) || !id) {

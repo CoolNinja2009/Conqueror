@@ -381,7 +381,9 @@ pub fn format(dev: &dyn Dev, number: u32, label: Option<[u8; 11]>, cluster: u64,
     // a run that stopped between the two copies of the GPT leaves them different: write the type again
     let torn = || p.type_guid.filter(|_| !t.differences(dev).is_empty()).map(Kind::Guid);
     if let Some(kind) = fat_type(&t, &p).or_else(torn) {
-        let change = [Edit { number, kind: Some(kind), ..Default::default() }];
+        // the attributes of a recovery partition ("no drive letter") are not for the new volume
+        let clear = if p.type_guid.is_some_and(|g| Kind::Guid(g) != kind) { u64::MAX } else { 0 };
+        let change = [Edit { number, kind: Some(kind), clear, ..Default::default() }];
         made.stages.extend(if t.style == Style::Gpt { edit::gpt(dev, &t, &change, random)?.0 } else { edit::mbr(dev, &t, &change)? });
         made.zone.extend(table::areas(dev));
         made.steps.push(("table", number, p.start, p.length));

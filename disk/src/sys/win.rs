@@ -145,9 +145,16 @@ pub fn open_disk(d: &DiskRef) -> Result<Arc<dyn Dev>, Fail> {
     Ok(Arc::new(Raw { h, size, sector }))
 }
 
+/// Without a model in the descriptor, the request has the name of the device (as wd_id_diff_ref in src/plat/win/disks_proto.c).
+fn same_model(b: &[u8], model: &str) -> bool {
+    let own = descriptor_model(b);
+    own.is_empty() || own == model
+}
+
+/// Only for reads: the disk writer compares the identity of its disks in write/plan.rs.
 fn prove(h: &Handle, d: &DiskRef, size: u64) -> Result<(), Fail> {
     let b = descriptor(h)?;
-    super::differs((size, d.size), descriptor_text(&b, 24) == d.serial, descriptor_model(&b) == d.model)
+    super::differs((size, d.size), descriptor_text(&b, 24) == d.serial, same_model(&b, &d.model))
 }
 
 /// The disk of a request for the commands of the disk itself (SMART and others). It does not go past the cache.
@@ -185,5 +192,17 @@ pub fn elevated() -> bool {
         let mut n = 0;
         let ok = GetTokenInformation(t.0, TokenElevation, (&raw mut e).cast(), size_of::<TOKEN_ELEVATION>() as u32, &mut n);
         ok == 0 || e.TokenIsElevated != 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_disk_without_a_model() {
+        let mut b = vec![0u8; 64];
+        assert!(super::same_model(&b, "Microsoft Virtual Disk"));
+        b[16] = 40;
+        b[40..44].copy_from_slice(b"Disk");
+        assert!(super::same_model(&b, "Disk") && !super::same_model(&b, "Other") && !super::same_model(&b, ""));
     }
 }

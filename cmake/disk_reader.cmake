@@ -57,10 +57,15 @@ set_tests_properties(disk_reader PROPERTIES TIMEOUT 2400)
 
 find_program(CONQUEROR_POWERSHELL NAMES powershell pwsh)
 set(reader_notices "${CMAKE_BINARY_DIR}/notices/disk-reader-crates.txt")
+# With disk writes, ConquerorDiskWrite.exe ships too, and its feature adds crates.
+set(reader_programs -Program "ConquerorDisk.exe")
+if(CONQUEROR_DISK_WRITES)
+    set(reader_programs -Program "ConquerorDisk.exe and ConquerorDiskWrite.exe" -Features write)
+endif()
 add_custom_command(
     OUTPUT "${reader_notices}"
     COMMAND "${CONQUEROR_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/rust_notices.ps1"
-            -Manifest "${CONQUEROR_DISK_DIR}/Cargo.toml" -Out "${reader_notices}" -Cargo "${CARGO}" -Program "ConquerorDisk.exe"
+            -Manifest "${CONQUEROR_DISK_DIR}/Cargo.toml" -Out "${reader_notices}" -Cargo "${CARGO}" ${reader_programs}
     DEPENDS "${CONQUEROR_DISK_DIR}/Cargo.lock" "${CMAKE_CURRENT_SOURCE_DIR}/tools/rust_notices.ps1"
     COMMENT "Collecting the license notices of the Rust crates of the disk reader"
     VERBATIM)

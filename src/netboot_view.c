@@ -11,7 +11,10 @@ static void field(const char **at, const char *end, char *out, size_t cap) {
     if (!*at) return;
     const char *p = *at, *tab = memchr(p, '\t', (size_t)(end - p));
     size_t n = (size_t)((tab ? tab : end) - p);
-    if (n >= cap) n = cap - 1;
+    if (n >= cap) {
+        n = cap - 1;
+        while (n && ((unsigned char)p[n] & 0xC0) == 0x80) n--;   /* not in the middle of a character */
+    }
     memcpy(out, p, n);
     out[n] = 0;
     *at = tab ? tab + 1 : NULL;

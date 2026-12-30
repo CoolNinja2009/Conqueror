@@ -349,3 +349,84 @@ fn iso_make_list_extract_and_read() {
     assert_eq!(ask("iso_make", json!({"folder": t.path("tree"), "path": t.path("tree/in.iso")})).code(), "protocol");
     assert_eq!(ask("iso_make", json!({"folder": t.path("tree"), "path": t.path("d.iso")})).code(), "exists");
 }
+
+/// Two names that are the same after the cut to 103 characters: the disc has both files.
+#[test]
+fn iso_names_that_are_the_same_after_the_cut() {
+    let t = Tmp::new();
+    std::fs::create_dir(t.path("tree")).unwrap();
+    let long = "x".repeat(110);
+    for n in ["1.txt", "2.txt", "3.txt", "4", "5"] {
+        t.write(&format!("tree/{long}{n}"), n.as_bytes());
+    }
+    let a = ask("iso_make", json!({"folder": t.path("tree"), "path": t.path("d.iso")}));
+    assert_eq!(a.done()["files"], 5, "{:?}", a.rows);
+    std::fs::create_dir(t.path("out")).unwrap();
+    ask("image_extract", json!({"image": {"path": t.path("d.iso")}, "part": 0, "items": ["/"], "folder": t.path("out")})).done();
+    let mut found: Vec<String> = std::fs::read_dir(t.path("out")).unwrap().map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap()).collect();
+    found.sort();
+    assert_eq!(found, ["1.txt", "2.txt", "3.txt", "4", "5"]);
+}
+
+/// A path of more than 260 characters, and a name of more than 255 bytes that has fewer than 255 UTF-16 units.
+#[cfg(windows)]
+#[test]
+fn extract_with_long_paths_and_names() {
+    let t = Tmp::new();
+    let name = format!("{}.txt", "\u{65e5}".repeat(96));
+    std::fs::create_dir(t.path("tree")).unwrap();
+    t.write(&format!("tree/{name}"), b"long");
+    ask("iso_make", json!({"folder": t.path("tree"), "path": t.path("d.iso")})).done();
+    let mut out = t.path("out");
+    while out.len() < 300 {
+        out += "\\a folder with a name of some length";
+    }
+    std::fs::create_dir_all(&out).unwrap();
+    let a = ask("image_extract", json!({"image": {"path": t.path("d.iso")}, "part": 0, "items": ["/"], "folder": out}));
+    assert_eq!(a.done()["failed"], 0, "{:?}", a.rows);
+    assert_eq!(std::fs::read(Path::new(&out).join(&name)).unwrap(), b"long");
+}
+
+/// A file that Linux made on NTFS can have a colon in its name. It is not a stream: it is in the list, and its copy gets a name without it.
+#[test]
+fn a_file_with_a_colon_in_its_name() {
+    let mut image = ntfs::build();
+    let name = common::utf16("streams.txt");
+    let at = image.data.windows(name.len()).position(|w| w == name).unwrap();
+    image.data[at..at + name.len()].copy_from_slice(&common::utf16("streams:txt"));
+    let (path, data) = image.files.iter().find(|f| f.0.ends_with("/streams.txt")).unwrap();
+    let t = Tmp::new();
+    let spec = json!({"path": t.write("disk.img", &image.data)});
+    let mut files = Vec::new();
+    walk(&spec, "", &mut files);
+    let new = path.replace("streams.txt", "streams:txt");
+    assert!(files.contains(&(new.clone(), data.len() as u64)), "{files:?}");
+    assert_eq!(files.iter().filter(|f| f.0.rsplit('/').next().unwrap().contains(':')).count(), 1, "a stream is in the list: {files:?}");
+    std::fs::create_dir(t.path("out")).unwrap();
+    let a = ask("image_extract", json!({"image": spec, "part": 0, "items": [new], "folder": t.path("out")}));
+    assert_eq!((a.done()["files"].as_u64(), a.rows.len()), (Some(1), 0), "{:?}", a.rows);
+    let made: Vec<_> = std::fs::read_dir(t.path("out")).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(made, ["streams_txt"]);
+    assert_eq!(&std::fs::read(t.path("out/streams_txt")).unwrap(), data);
+}
+
+/// A name that is the same as another one without its colon gets a number, and no file is left out.
+#[test]
+fn a_clean_name_that_is_there_already() {
+    let mut image = ntfs::build();
+    let mut rename = |old: &str, new: &str| {
+        let name = common::utf16(old);
+        let at = image.data.windows(name.len()).position(|w| w == name).unwrap();
+        image.data[at..at + 2 * new.len()].copy_from_slice(&common::utf16(new));
+        image.data[at - 2] = new.len() as u8;
+    };
+    rename("with list.bin", "with:list.bin");
+    rename("compressed.dat", "with_list.bin");
+    let t = Tmp::new();
+    std::fs::create_dir(t.path("out")).unwrap();
+    let a = ask("image_extract", json!({"image": {"path": t.write("disk.img", &image.data)}, "part": 0, "items": ["/with:list.bin", "/with_list.bin"], "folder": t.path("out")}));
+    assert_eq!(a.done()["files"], 2, "{:?}", a.rows);
+    let data = |p: &str| &image.files.iter().find(|f| f.0 == p).unwrap().1;
+    assert_eq!(&std::fs::read(t.path("out/with_list (2).bin")).unwrap(), data("/with list.bin"));
+    assert_eq!(&std::fs::read(t.path("out/with_list.bin")).unwrap(), data("/compressed.dat"));
+}

@@ -443,6 +443,19 @@ pub fn find(dev: &Arc<dyn Dev>, deep: bool, tick: &mut dyn FnMut(u64, u64) -> Re
         let whole = (len + TAIL as u64).min(size - at) as usize;
         let (data, good) = match read_bytes(&**dev, at, whole) {
             Ok(d) => (d, true),
+            // a bad sector after this one must not hide its mark: zeros take the place of what is not there
+            Err(_) if len <= sector => match read_bytes(&**dev, at, len as usize) {
+                Ok(mut d) => {
+                    while d.len() < whole {
+                        let n = (whole - d.len()).min(sector as usize);
+                        let Ok(b) = read_bytes(&**dev, at + d.len() as u64, n) else { break };
+                        d.extend(b);
+                    }
+                    d.resize(whole, 0);
+                    (d, true)
+                }
+                Err(_) => (Vec::new(), false),
+            },
             Err(_) => (Vec::new(), false),
         };
         let mut i = 0;

@@ -360,9 +360,13 @@ impl Sys for Linux {
     fn holds(&self, file: &str, disk: &str) -> Vec<(u64, u64)> {
         let (Ok(name), Ok(meta)) = (disk_name(disk), fs::metadata(file)) else { return Vec::new() };
         let dir = fs::canonicalize(format!("/sys/dev/block/{}:{}", libc::major(meta.dev()), libc::minor(meta.dev())));
-        let Some(device) = dir.ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())) else { return Vec::new() };
+        let device = dir.ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+        let Some(device) = device.or_else(|| super::linux_host::device_of(file)) else { return Vec::new() };
         let mut all = BTreeSet::new();
         under(&device, &mut all);
+        for other in btrfs_devices(&device) {
+            under(&other, &mut all);
+        }
         if all.contains(name) {
             return vec![(0, u64::MAX)];
         }

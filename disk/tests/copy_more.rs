@@ -485,3 +485,49 @@ fn the_server_loop() {
     conqueror_disk::serve::serve(std::io::Cursor::new(input), out, false);
     assert_eq!(sink.events().iter().filter(|e| e["code"] == "protocol").count(), 2, "{:?}", sink.events());
 }
+
+/// A name that looks like the BSD form of a hash line.
+#[test]
+fn a_hash_line_with_a_name_like_the_other_form() {
+    let env = Env::new("bsdname");
+    env.write("f/a (1) = b.txt", b"abc");
+    env.call("hash_make", json!({"folder": env.text("f"), "file": env.text("f.sha256")}));
+    let check = env.call("hash_check", json!({"file": env.text("f.sha256"), "folder": env.text("f")}));
+    assert_eq!((&check.error, check.done["same"].as_u64()), (&None, Some(1)), "{:?}", check.events);
+}
+
+/// The German sharp s is not "ss" for a file system: each item keeps its name, and two folders stay two folders.
+#[test]
+fn names_with_a_sharp_s() {
+    let env = Env::new("sharp");
+    for (p, d) in [("s/Ma\u{df}e/a", "1"), ("s/Masse/b", "2"), ("s/stra\u{df}e", "3"), ("s/strasse", "4")] {
+        env.write(p, d.as_bytes());
+    }
+    let r = env.copy(&["s"], &["t"], json!({"mode": "mirror"}));
+    assert_eq!(r.done["failed"], 0, "{:?}", r.events);
+    for (p, d) in [("t/s/Ma\u{df}e/a", "1"), ("t/s/Masse/b", "2"), ("t/s/stra\u{df}e", "3"), ("t/s/strasse", "4")] {
+        assert!(env.exists(p), "{p}");
+        assert_eq!(env.read(p), d.as_bytes(), "{p}");
+    }
+    assert!(!env.exists("t/s/Masse/a") && !env.exists("t/s/Ma\u{df}e/b"));
+}
+
+/// A letter with a large form of two characters: a file system without case has one name for both.
+#[test]
+fn greek_letters_with_an_iota() {
+    use conqueror_disk::copy::util::folded_exact;
+    for (a, b) in [("\u{1f80}", "\u{1f88}"), ("\u{1fa7}", "\u{1faf}"), ("\u{1fb3}", "\u{1fbc}"), ("\u{1ff3}", "\u{1ffc}")] {
+        assert_eq!(folded_exact(a, true), folded_exact(b, true));
+        assert_ne!(folded_exact(a, false), folded_exact(b, false));
+    }
+    assert_ne!(folded_exact("\u{df}", true), folded_exact("ss", true));
+}
+
+#[test]
+fn a_time_at_the_start_of_1970_stays() {
+    let env = Env::new("epoch");
+    env.write("s/a", b"abc");
+    fs::OpenOptions::new().write(true).open(env.path("s/a")).unwrap().set_times(fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH)).unwrap();
+    env.copy(&["s"], &["t"], json!({}));
+    assert_eq!(fs::metadata(env.path("t/s/a")).unwrap().modified().unwrap(), std::time::UNIX_EPOCH);
+}

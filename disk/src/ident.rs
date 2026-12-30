@@ -23,6 +23,37 @@ fn get(dev: &dyn Dev, at: u64, len: u64) -> Vec<u8> {
     let len = len.min(dev.size().saturating_sub(at));
     read_bytes(dev, at, len as usize).unwrap_or_default()
 }
+/// The first 256 KiB, and true when all of it is readable. A sector that nobody can read must not hide the marks before and behind it: it
+/// becomes zeros. A disk can need seconds for each bad sector, so after some of them a bad block of 4 KiB becomes zeros as a whole.
+fn start(dev: &dyn Dev) -> (Vec<u8>, bool) {
+    let most = dev.size().min(256 * 1024);
+    let head = get(dev, 0, most);
+    if head.len() as u64 == most {
+        return (head, true);
+    }
+    let mut head = Vec::new();
+    let mut left = 16u32;
+    for size in (0..most).step_by(4096).map(|at| (most - at).min(4096)) {
+        let at = head.len() as u64;
+        let part = get(dev, at, size);
+        if !part.is_empty() {
+            head.extend(part);
+            continue;
+        }
+        if left == 0 {
+            head.resize(head.len() + size as usize, 0);
+            continue;
+        }
+        let sector = u64::from(dev.sector().max(512));
+        for n in (0..size).step_by(sector as usize) {
+            let len = (size - n).min(sector);
+            let one = get(dev, at + n, len);
+            left = left.saturating_sub(u32::from(one.is_empty()));
+            head.extend(if one.is_empty() { vec![0; len as usize] } else { one });
+        }
+    }
+    (head, false)
+}
 fn has(b: &[u8], at: usize, what: &[u8]) -> bool {
     b.get(at..at + what.len()) == Some(what)
 }
@@ -119,13 +150,7 @@ fn mdraid(dev: &dyn Dev, head: &[u8]) -> Option<Found> {
 /// pool, or a second file system. The map of the old file system does not say which bytes are in use then. A RAID member with its mark at the
 /// end is not in the list, because its file system is in use. None: the file system at the start has the bytes, or there is none.
 pub fn over(dev: &dyn Dev) -> Option<String> {
-    let mut head = Vec::new();
-    while head.len() < 256 * 1024 && (head.len() as u64) < dev.size() {
-        // a sector that nobody can read must not hide the marks behind it
-        let len = (dev.size() - head.len() as u64).min(4096);
-        let part = get(dev, head.len() as u64, len);
-        head.extend(if part.is_empty() { vec![0; len as usize] } else { part });
-    }
+    let head = start(dev).0;
     let one = |at: usize| u32le(&head, at) == RAID_MAGIC && u32le(&head, at + 4) == 1;
     if one(0) || one(4096) {
         return Some("a Linux RAID".into());
@@ -159,11 +184,9 @@ fn entropy(b: &[u8]) -> f64 {
 
 /// What the device (a partition or a full disk) has.
 pub fn identify(dev: &dyn Dev) -> Result<Found, Fail> {
-    let head = get(dev, 0, 256 * 1024);
-    if head.is_empty() && dev.size() > 0 {
-        // give the error of the read
-        read_bytes(dev, 0, dev.size().min(512) as usize)?;
-    }
+    // give the error of the read, before the search for good sectors: a disk that is gone has none
+    read_bytes(dev, 0, dev.size().min(512) as usize)?;
+    let (head, whole) = start(dev);
     if let Some(f) = mdraid(dev, &head) {
         return Ok(f);
     }
@@ -177,7 +200,7 @@ pub fn identify(dev: &dyn Dev) -> Result<Found, Fail> {
     let third = dev.size() / 2 / 4096 * 4096;
     let samples = [head[..head.len().min(64 * 1024)].to_vec(), get(dev, third, 64 * 1024), get(dev, dev.size().saturating_sub(128 * 1024) / 4096 * 4096, 64 * 1024)];
     let full: Vec<&Vec<u8>> = samples.iter().filter(|s| s.len() >= 4096).collect();
-    if !head.is_empty() && samples.iter().chain([&head]).all(|s| s.iter().all(|c| *c == 0)) {
+    if whole && !head.is_empty() && samples.iter().chain([&head]).all(|s| s.iter().all(|c| *c == 0)) {
         return Ok(found("empty", "Empty (zeros)"));
     }
     if !full.is_empty() && full.iter().all(|s| entropy(s) > 7.9) {

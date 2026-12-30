@@ -52,7 +52,7 @@ static struct {
     PlatFile *lock;                    /* this window starts the jobs */
     double next;
     Seek *look;
-    char seen[TASK_MOST][17]; bool there[TASK_MOST]; int n_seen;
+    char seen[TASK_MOST][17]; bool there[TASK_MOST], came[TASK_MOST]; int n_seen;     /* came: the drive connected, and the job did not look at it yet */
     char told[TASK_MOST][17]; int n_told;      /* a message told that this job waits */
     Post *post;
     double off_at;                     /* the PC turns off at this time */
@@ -478,15 +478,15 @@ static void auto_start(DiskTask *t) {
 }
 static void schedule_step(void) {
     if (dk_sample()) return;
-    char came[TASK_MOST][17];
-    int n_came = 0;
     if (T.look) {
         if (!plat_atomic_get(&T.look->done)) return;
         Seek *k = T.look;
         T.look = NULL;
         plat_thread_join(k->thread, PLAT_FOREVER);
         plat_thread_free(k->thread);
-        for (int i = 0; i < k->n; i++) { int s = seen_of(k->id[i]); if (k->there[i] && (s < 0 || !T.there[s])) snprintf(came[n_came++], sizeof *came, "%s", k->id[i]); }
+        bool came[TASK_MOST] = { 0 };
+        for (int i = 0; i < k->n; i++) { int s = seen_of(k->id[i]); came[i] = k->there[i] && (s < 0 || !T.there[s] || T.came[s]); }
+        memcpy(T.came, came, sizeof T.came);
         for (int i = 0; i < k->n; i++) { snprintf(T.seen[i], sizeof *T.seen, "%s", k->id[i]); T.there[i] = k->there[i]; }
         T.n_seen = k->n;
         look_free(k);
@@ -508,12 +508,13 @@ static void schedule_step(void) {
     int64_t now = clock_ms();
     for (int i = 0; i < T.l.n; i++) {
         DiskTask *t = &T.l.v[i];
-        bool arrived = false;
-        for (int k = 0; k < n_came; k++) arrived |= !strcmp(came[k], t->id);
+        int s = seen_of(t->id);
+        bool arrived = s >= 0 && T.came[s];
         bool due = task_due(t, now), waits = due && !is_there(t);
         if (waits) { if (tell_once(t->id)) { app_toast("The backup \"%s\" is due. It starts when you connect its drive.", t->name); show_button(); } continue; }
-        if (!due && !(arrived && task_due_connect(t, now))) continue;
+        if (!due && !(arrived && task_due_connect(t, now))) { if (s >= 0) T.came[s] = false; continue; }
         auto_start(t);
+        if (s >= 0 && (t->kind != TASK_IMAGE || dk_list())) T.came[s] = false;
         if (R.phase) return;           /* one after the other */
     }
 }
@@ -855,6 +856,7 @@ static void view_open(View v) {
 }
 static void folder_open(const char *path) {
     char p[4096];
+    if (B.restoring) return;      /* a new request would end the restore */
     snprintf(p, sizeof p, "%s", path);
     snprintf(B.folder, sizeof B.folder, "%s", p);
     view_open(V_FILES);
@@ -1086,7 +1088,7 @@ static bool open_buttons(void) {
     if (B.view == V_VERSIONS) return true;
     if (ui_button(BARE_ID("bk_back"), IC_BACK, B.view == V_HISTORY ? "Files" : "Backups", true, false).clicked) {
         B.result[0] = B.error[0] = 0;
-        if (B.view == V_HISTORY) view_open(V_FILES); else { B.view = V_VERSIONS; items_free(); B.listed = true; }
+        if (B.view == V_HISTORY) view_open(V_FILES); else { disk_read_free(B.read); B.read = NULL; B.view = V_VERSIONS; items_free(); B.listed = true; }
         return false;
     }
     if (B.view == V_CHANGES) return true;
@@ -1329,7 +1331,8 @@ bool ui_backup_run(const char *name) {
 bool dk_backup_runs(void) { return R.phase != R_NONE || B.restoring; }
 
 void ui_backup_let_go(const wchar_t *drive) {
-    if (S.kind == K_OPEN && towupper(drive[0]) == toupper((unsigned char)B.store[0])) backup_close();
+    /* A restore keeps the store open, so the eject fails and the restore goes on. */
+    if (S.kind == K_OPEN && !B.restoring && towupper(drive[0]) == toupper((unsigned char)B.store[0])) backup_close();
     for (int i = 0; T.close && i < 40; i++) {                /* less than one second: the end of a read, and the close of some files */
         close_step();
         if (T.close) plat_sleep(20);

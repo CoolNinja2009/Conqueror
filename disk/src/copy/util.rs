@@ -137,9 +137,26 @@ pub fn join_rel(folder: &str, name: &str) -> String {
     if folder.is_empty() { name.into() } else { format!("{folder}/{name}") }
 }
 
-/// The form of a path for comparisons on a target.
+/// The form of a path for comparisons on a target. The German sharp s and "SS" are the same here, so two names can only look too much alike.
 pub fn folded(s: &str, folds: bool) -> String {
     if folds { s.to_uppercase() } else { s.into() }
+}
+/// The form of a name that decides if two items need two names: one character stays one character, as in the file systems.
+pub fn folded_exact(s: &str, folds: bool) -> String {
+    if !folds {
+        return s.into();
+    }
+    let up = |c: char| {
+        let mut u = c.to_uppercase();
+        match c {
+            // Greek letters with a small iota: their large form is two characters, but NTFS has one character for it
+            '\u{1f80}'..='\u{1faf}' => char::from_u32(c as u32 | 8).unwrap_or(c),
+            '\u{1fb3}' | '\u{1fc3}' | '\u{1ff3}' => char::from_u32(c as u32 + 9).unwrap_or(c),
+            _ if u.len() == 1 => u.next().unwrap_or(c),
+            _ => c,
+        }
+    };
+    s.chars().map(up).collect()
 }
 
 /// `*` and `?`, without case.

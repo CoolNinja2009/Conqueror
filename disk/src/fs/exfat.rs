@@ -250,6 +250,8 @@ impl FileSystem for Exfat {
                 match kind | 0x80 {
                     0xC0 if s.stream.is_none() && deleted == s.deleted => s.stream = e.try_into().ok(),
                     0xC1 if s.stream.is_some() && deleted == s.deleted && s.name.len() < 17 * 30 => s.name.extend_from_slice(&e[2..32]),
+                    // a benign secondary entry (for example of a vendor): a reader that does not know it ignores it
+                    0xE0..=0xFF if s.stream.is_some() && deleted == s.deleted => {}
                     _ => {
                         set = None;
                         return Ok(true);

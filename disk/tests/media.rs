@@ -211,6 +211,7 @@ fn packed_images() {
         ("a.img.gz", two, false),
         ("a.img.xz", xz(&image), true),
         ("a.img.zst", zst(&image), false),
+        ("pzstd.img.zst", [&[0x50, 0x2A, 0x4D, 0x18, 4, 0, 0, 0, 1, 2, 3, 4][..], &zst(&image)].concat(), false),
         ("a.zip", zip(&[("read me.txt", b"hello", true), ("x/a.img", &image, true)]), true),
         ("b.zip", zip(&[("a.iso", &image, false)]), true),
     ];
@@ -240,7 +241,9 @@ fn packed_images() {
             s = Stream::open(p.as_ref()).unwrap_or(s);
         }
     }
-    for (name, data) in [("a.7z", b"7z\xBC\xAF\x27\x1C----------------".to_vec()), ("two.zip", zip(&[("a.img", b"1", false), ("b.img", b"2", false)])), ("no.zip", zip(&[("a.txt", b"1", false)]))] {
+    let mut vdi = vec![0; 1024];
+    vdi[64..68].copy_from_slice(&0xBEDA_107Fu32.to_le_bytes());
+    for (name, data) in [("a.vdi", vdi), ("dynamic.vhd", [&b"conectix"[..], &[0; 1024]].concat()), ("a.7z", b"7z\xBC\xAF\x27\x1C----------------".to_vec()), ("two.zip", zip(&[("a.img", b"1", false), ("b.img", b"2", false)])), ("no.zip", zip(&[("a.txt", b"1", false)]))] {
         assert_eq!(Stream::open(t.write(name, &data).as_ref()).err().unwrap().code, "unsupported", "{name}");
     }
 }

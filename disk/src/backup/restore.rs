@@ -548,7 +548,7 @@ struct Frame {
 /// The name of an item in the target. A second item with the same name for the target gets a number.
 fn claim(taken: &mut HashSet<String>, name: &[u8], v: &Volume) -> Result<OsString, Fail> {
     let os = name_of(name).filter(|n| name_ok(&n.to_string_lossy(), v)).ok_or_else(|| fail("name"))?;
-    let key = |n: &OsString| folded(&hex_or_text(n), v.folds);
+    let key = |n: &OsString| folded_exact(&hex_or_text(n), v.folds);
     if taken.insert(key(&os)) {
         return Ok(os);
     }
@@ -651,10 +651,15 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
 
     let base = match &to {
         Some(t) => t.clone(),
-        None => match wanted.first() {
-            Some(w) => old_place(&v, &w.1[..1])?.0,
-            None => r.store.dir.clone(),
-        },
+        None => {
+            // the drive of one source can be away: the others still come back, and `all` tells what fails
+            let mut places = wanted.iter().map(|w| old_place(&v, &w.1[..1]));
+            match places.next() {
+                Some(Err(f)) => places.find_map(Result::ok).ok_or(f)?.0,
+                Some(Ok(p)) => p.0,
+                None => r.store.dir.clone(),
+            }
+        }
     };
     let store_id = id_of(&r.store.dir);
     let in_store = |p: &Path| store_id.is_some_and(|id| sys::known_id(id) && chain(p).contains(&id));

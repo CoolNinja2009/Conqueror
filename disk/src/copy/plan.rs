@@ -334,7 +334,7 @@ fn place(p: &mut Planner, targets: &[Target]) -> Result<Vec<Item>, Fail> {
             for k in 1..10_000u32 {
                 let n = if k == 1 { name.clone() } else { numbered(&name, k) };
                 let to = join_rel(&up.to, &n);
-                let key = folded(&to, v.folds);
+                let key = folded_exact(&to, v.folds);
                 if let Some(&other) = claims[t].get(&key) {
                     let o = &items[other];
                     if what == What::Folder && o.what == What::Folder {
@@ -391,7 +391,7 @@ fn place(p: &mut Planner, targets: &[Target]) -> Result<Vec<Item>, Fail> {
         let n = items.len() as u32 + 1;
         for (t, d) in dest.iter().enumerate() {
             if d.action != Action::Skip {
-                claims[t].entry(folded(&d.to, targets[t].volume.folds)).or_insert(items.len());
+                claims[t].entry(folded_exact(&d.to, targets[t].volume.folds)).or_insert(items.len());
             }
         }
         items.push(Item { n, what, path: sys::show(&path), size: info.map_or(0, |i| if what == What::File { i.size } else { 0 }), mtime: info.map_or(0, |i| i.mtime), dest, target: 0, folder: false });

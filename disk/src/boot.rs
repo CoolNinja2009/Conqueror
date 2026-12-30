@@ -215,7 +215,9 @@ pub fn look(dev: &dyn Dev) -> Option<Boot> {
         }
     }
     let main_named = |name: &[u8]| head.len() >= 512 && head.get(3..11) == Some(name);
-    if main_named(b"NTFS    ") || (ntfs_ok(&ntfs_copy) && last > 0) {
+    // a format with a different file system leaves the old copies of NTFS and exFAT: a copy alone counts only when the start has nothing good
+    let other = fat_ok(&head) || head.get(1024..2048).is_some_and(ext_ok);
+    if main_named(b"NTFS    ") || (ntfs_ok(&ntfs_copy) && last > 0 && !other && !main_named(b"EXFAT   ")) {
         let main_ok = ntfs_ok(&head);
         let same = main_ok && ntfs_copy.get(..512) == head.get(..512);
         return pair("ntfs", main_ok, Some(ntfs_at), Some((ntfs_ok(&ntfs_copy), same)));
@@ -225,7 +227,7 @@ pub fn look(dev: &dyn Dev) -> Option<Boot> {
     let shift = u8at(&head, 108);
     let bps = if main_named(b"EXFAT   ") && (9..=12).contains(&shift) { 1u64 << shift } else { sector };
     let (copy, copy_ok) = exfat_region(dev, 12 * bps, bps);
-    if main_named(b"EXFAT   ") || copy_ok {
+    if main_named(b"EXFAT   ") || (copy_ok && !other) {
         let (main, main_ok) = exfat_region(dev, 0, bps);
         let same = main_ok && copy_ok && exfat_checksum(&main[..11 * bps as usize]) == exfat_checksum(&copy[..11 * bps as usize]);
         return pair("exfat", main_ok, Some(12 * bps), Some((copy_ok, same)));

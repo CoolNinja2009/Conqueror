@@ -366,3 +366,27 @@ fn a_target_that_is_too_small() {
     assert_eq!(a.code(), "no_space");
     assert_eq!(t.names(), ["huge.bin"]);
 }
+
+/// A part of an older image would count as a part of the new one, so the new image could not open.
+#[test]
+fn a_part_of_an_old_image_stops_a_new_one() {
+    let t = Tmp::new();
+    let raw = t.write("src.bin", &(0..3u32 << 18).flat_map(u32::to_le_bytes).collect::<Vec<u8>>());
+    for (name, part) in [("a.cqimg.002", 0u64), ("a.cqimg.004", 1 << 20)] {
+        t.write(name, b"old");
+        let make = || ask("image_make", json!({"source": disk(&raw, 512), "target": {"path": t.path("a.cqimg"), "part_size": part, "level": 0}, "mode": "all"}));
+        let first = make();
+        if first.last["event"] == "done" {
+            // more parts than the old number is good too
+            panic!("{name}: {}", first.last);
+        }
+        assert_eq!(first.code(), "exists", "{name}");
+        assert_eq!(t.names(), [name, "src.bin"]);
+        std::fs::remove_file(t.path(name)).unwrap();
+        make().done();
+        ask("image_verify", json!({"image": {"path": t.path("a.cqimg")}})).done();
+        for n in t.names().iter().filter(|n| n.starts_with("a.cqimg")) {
+            std::fs::remove_file(t.path(n)).unwrap();
+        }
+    }
+}

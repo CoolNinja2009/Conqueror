@@ -300,6 +300,8 @@ impl CqWriter {
         if let Some(key) = &key {
             meta = seal(key, b"met\0", 0, &uuid, &meta)?;
         }
+        // a part of an older image would count as a part of this one
+        Outputs::free(&part_path(path, 2))?;
         let mut stream = Stream { path: path.to_path_buf(), part: o.part_size, at: 0, file: None, parts: 0 };
         stream.push(out, &h)?;
         let codec = Arc::new(Codec { key, level: o.level, uuid });
@@ -367,6 +369,7 @@ impl CqWriter {
         if let Some(f) = self.stream.file.take() {
             f.sync_all()?;
         }
+        Outputs::free(&part_path(&self.stream.path, self.stream.parts + 1))?;
         Ok(self.stream.parts)
     }
 }

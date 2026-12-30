@@ -81,6 +81,14 @@ void image_ask_free(ImageAsk *a) {
     wipe(a, sizeof *a);
 }
 
+/* A name that was cut must not end with a part of a character. */
+static void whole_chars(char *s) {
+    size_t n = strlen(s), k = n;
+    while (k && n - k < 3 && ((uint8_t)s[k - 1] & 0xC0) == 0x80) k--;
+    if (!k || (uint8_t)s[k - 1] < 0xC0) return;
+    size_t need = (uint8_t)s[k - 1] >= 0xF0 ? 3 : (uint8_t)s[k - 1] >= 0xE0 ? 2 : 1;
+    if (n - k < need) s[k - 1] = 0;
+}
 static void file_name(char *s) {
     for (; *s; s++) if (strchr("/:*?\"<>|", *s) || *s == 0x5C || (uint8_t)*s < 32) *s = '_';
 }
@@ -95,8 +103,9 @@ void image_ask_disk(ImageAsk *a, const DiskInfo *d, const DiskPartInfo *p) {
     for (int i = 0; a->disk && p && i < d->n_parts && i < IMAGE_ASK_PARTS; i++) if (&d->parts[i] == p) { a->part[i] = true; a->behind = false; }
     if (!p) disk_title(d, t, sizeof t);
     else if (p->label[0] || !p->mount[0]) { DiskPartInfo q = *p; q.mount[0] = 0; disk_part_title(&q, t, sizeof t); }      /* a file name has no ':' */
-    else snprintf(t, sizeof t, "Drive %.60s", p->mount[1] == ':' ? (char[2]){ p->mount[0] } : p->mount);
+    else snprintf(t, sizeof t, "Drive %.60s", p->mount[1] == ':' && !p->mount[2] ? (char[2]){ p->mount[0] } : p->mount);
     snprintf(a->name, sizeof a->name, "%.150s", t);
+    whole_chars(a->name);
     file_name(a->name);
 }
 bool image_ask_file(ImageAsk *a, const char *path) {
@@ -111,6 +120,7 @@ bool image_ask_file(ImageAsk *a, const char *path) {
     a->file = c;
     const char *dot = strrchr(leaf, '.');
     snprintf(a->name, sizeof a->name, "%.*s", dot && dot != leaf ? (int)(dot - leaf) : 150, leaf);
+    whole_chars(a->name);
     if (!a->folder[0]) snprintf(a->folder, sizeof a->folder, "%.*s", (int)(leaf - path), path);
     return true;
 }
@@ -152,7 +162,8 @@ bool image_ask_wrong(const ImageAsk *a, char *why, size_t cap) {
         for (int i = 0; i < a->disk->n_parts && !w; i++) {     /* the image would grow while it is read */
             const char *m = a->disk->parts[i].mount;
             size_t n = strlen(m);
-            if (n && image_ask_uses(a, i) && !_strnicmp(m, a->folder, n) && (n > 1 || !a->folder[1])) w = "The folder is on a partition that goes into the image. Choose a folder on another disk.";
+            if (n && image_ask_uses(a, i) && !_strnicmp(m, a->folder, n) && (n > 1 || !a->folder[1]) &&
+                (m[n - 1] == ':' || plat_is_sep((unsigned char)m[n - 1]) || !a->folder[n] || plat_is_sep((unsigned char)a->folder[n]))) w = "The folder is on a partition that goes into the image. Choose a folder on another disk.";
         }
     if (w) snprintf(why, cap, "%s", w);
     return w != NULL;

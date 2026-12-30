@@ -290,6 +290,76 @@ fn layouts_grow_shrink_and_chosen_parts() {
     assert_eq!(f.plan(request)["can_apply"], false);
 }
 
+/// A blank disk of 3 TB next to the disks in memory. Only for plans.
+struct Large(Fake);
+struct Blank;
+const TB3: u64 = 3 << 40;
+impl conqueror_disk::dev::Dev for Blank {
+    fn size(&self) -> u64 {
+        TB3
+    }
+    fn sector(&self) -> u32 {
+        512
+    }
+    fn read_at(&self, _: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        buf.fill(0);
+        Ok(())
+    }
+}
+impl conqueror_disk::write::dev::Sys for Large {
+    fn facts(&self, path: &str) -> Result<conqueror_disk::write::dev::Facts, conqueror_disk::job::Fail> {
+        if path != "large" {
+            return self.0.facts(path);
+        }
+        Ok(conqueror_disk::write::dev::Facts { serials: vec!["large".into()], model: "fake".into(), size: TB3, sector: 512, ..Default::default() })
+    }
+    fn open(&self, path: &str, sector: u32) -> Result<std::sync::Arc<dyn conqueror_disk::dev::Dev>, conqueror_disk::job::Fail> {
+        if path == "large" { Ok(std::sync::Arc::new(Blank)) } else { self.0.open(path, sector) }
+    }
+    fn open_write(&self, _: &str, _: u32) -> Result<Box<dyn conqueror_disk::write::dev::WriteDev>, conqueror_disk::job::Fail> {
+        panic!("a plan writes nothing")
+    }
+    fn open_volume(&self, path: &str, sector: u32) -> Result<std::sync::Arc<dyn conqueror_disk::dev::Dev>, conqueror_disk::job::Fail> {
+        self.open(path, sector)
+    }
+    fn same(&self, a: &str, b: &str) -> bool {
+        a == b
+    }
+    fn lock_source(&self, path: &str, m: &conqueror_disk::write::dev::Mount) -> Result<Box<dyn std::any::Any + Send + Sync>, conqueror_disk::job::Fail> {
+        self.0.lock_source(path, m)
+    }
+    fn random(&self, buf: &mut [u8]) -> Result<(), conqueror_disk::job::Fail> {
+        self.0.random(buf)
+    }
+}
+
+/// An MBR can't tell a place behind 2 TB, so a partition of an MBR disk grows only to there. A GPT copy uses the full disk.
+#[test]
+fn a_partition_of_an_mbr_disk_grows_to_2_tb() {
+    let f = Fake::default();
+    let mut d = vec![0u8; (8 * MIB) as usize];
+    common::parts::mbr_entry(&mut d, 446, 0, 0x07, 2048, 8192);
+    d[510..512].copy_from_slice(&[0x55, 0xAA]);
+    f.add("source", d, 512);
+    let source = f.request_disk("source");
+    let large = Large(f);
+    let run = |r: Value| {
+        let sink = Sink::default();
+        let out: conqueror_disk::job::Out = std::sync::Arc::new(std::sync::Mutex::new(Box::new(sink.clone())));
+        conqueror_disk::write::run(&large, &r.to_string(), &Default::default(), &out);
+        let text = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+        serde_json::from_str::<Value>(text.lines().last().unwrap()).unwrap()
+    };
+    let i = run(json!({"v": 1, "do": "identify", "path": "large"}));
+    let target = json!({"path": "large", "expect": {"serial": "large", "model": "fake", "size": i["size"], "sector": i["sector"], "guid": i["guid"], "style": i["style"], "layout": i["layout"]}});
+    for (options, least, most) in [(json!({}), (2 << 40) - 2 * MIB, u64::from(u32::MAX) * 512), (json!({"style": "gpt"}), TB3 - 2 * MIB, TB3)] {
+        let p = run(json!({"v": 1, "do": "plan", "op": "clone", "source": source, "targets": [target], "grow": 1, "options": options}));
+        assert_eq!(p["can_apply"], true, "{p}");
+        let end = p["parts"][0]["start"].as_u64().unwrap() + p["parts"][0]["length"].as_u64().unwrap();
+        assert!((least..=most).contains(&end), "{end}");
+    }
+}
+
 #[test]
 fn clone_part_into_free_space_and_into_a_partition() {
     let f = fake(32);

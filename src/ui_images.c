@@ -238,7 +238,10 @@ static void guard_step(void) {
     disk_read_info(S.guard, &i);
     if (i.state < DISK_READ_DONE) return;
     if (i.state == DISK_READ_DONE) { const JsonNode *x = json_get(disk_read_result(S.guard), "protected"); S.info.is_protected = x && x->type == JSON_TRUE; }
-    else snprintf(S.error, sizeof S.error, "%s", image_fail_text(i.code, i.message));
+    else {
+        S.info.is_protected = !S.info.is_protected;      /* the box showed the choice before the answer */
+        snprintf(S.error, sizeof S.error, "%s", image_fail_text(i.code, i.message));
+    }
     disk_read_free(S.guard);
     S.guard = NULL;
 }
@@ -366,7 +369,7 @@ static bool snapshots(const ImageAsk *a, char *args, size_t cap, int *n) {
 #ifdef _WIN32
     for (int i = 0; a->disk && i < a->disk->n_parts && *n < 26; i++) {
         const DiskPartInfo *p = &a->disk->parts[i];
-        if (!image_ask_uses(a, i) || p->mount[1] != ':' || (_stricmp(p->fs, "NTFS") && _stricmp(p->fs, "ReFS"))) continue;
+        if (!image_ask_uses(a, i) || p->mount[1] != ':' || p->mount[2] || (_stricmp(p->fs, "NTFS") && _stricmp(p->fs, "ReFS"))) continue;
         k += (size_t)snprintf(args + k, cap - k, "%s\"%c:\"", *n ? "," : "", p->mount[0]);
         ++*n;
     }
@@ -443,7 +446,7 @@ static void shadow_step(Job *j) {
     for (JsonNode *o; (o = disk_read_row(j->shadow)) != NULL; json_free(o)) {
         const char *v = json_get_str(o, "volume"), *p = json_get_str(o, "path");
         for (int k = 0; v && p && k < j->ask->disk->n_parts && j->ask->n_snap < countof(j->ask->snap); k++)
-            if (j->ask->disk->parts[k].mount[0] == v[0] && v[0]) {
+            if (v[0] && j->ask->disk->parts[k].mount[0] == v[0] && j->ask->disk->parts[k].mount[1] == ':' && !j->ask->disk->parts[k].mount[2]) {      /* not a mount folder on v */
                 ImageSnap *s = &j->ask->snap[j->ask->n_snap++];
                 s->number = j->ask->disk->parts[k].number;
                 snprintf(s->path, sizeof s->path, "%s", p);
@@ -454,7 +457,7 @@ static void shadow_step(Job *j) {
     disk_read_info(j->shadow, &i);
     if (j->read) return;
     if (j->stop) disk_read_stop(j->shadow);
-    if (j->volumes <= 0 && i.state == DISK_READ_RUNNING) { if (!make_begin(j)) disk_read_stop(j->shadow); }
+    if (!j->stop && j->volumes <= 0 && i.state == DISK_READ_RUNNING) { if (!make_begin(j)) disk_read_stop(j->shadow); }
     else if (i.state >= DISK_READ_DONE) {
         if (j->done) { task_end_say(j, false, i.state == DISK_READ_FAILED ? "shadow" : "stopped", i.state == DISK_READ_FAILED ? "Windows couldn't make a snapshot of the disk. Close other backup programs, then try again." : "Stopped. The earlier backups are still there.", NULL); return; }
         if (i.state == DISK_READ_FAILED) app_toast("%s", !strcmp(i.code, "cancelled") ? image_fail_text("cancelled", NULL) : "Windows couldn't make a snapshot of the disk. Close other backup programs, then try again.");
@@ -680,7 +683,7 @@ static void make_body(float w, float most) {
                 int some = 0;
                 for (int i = 0; i < a->disk->n_parts && i < IMAGE_ASK_PARTS; i++) if (a->part[i]) { on = i + 1; some++; }
                 hit = a->disk->n_parts ? dk_chips("im_part", "Partitions", w, a->disk->n_parts + 1 < IMAGE_ASK_PARTS ? a->disk->n_parts + 1 : IMAGE_ASK_PARTS, what_chip, some > 1 ? -1 : on) : -1;
-                if (hit >= 0 && disk_find(l, a->disk) >= 0) image_ask_disk(a, &l->disks[disk_find(l, a->disk)], hit ? &l->disks[disk_find(l, a->disk)].parts[hit - 1] : NULL);
+                if (hit >= 0 && disk_find(l, a->disk) >= 0 && hit <= l->disks[disk_find(l, a->disk)].n_parts) image_ask_disk(a, &l->disks[disk_find(l, a->disk)], hit ? &l->disks[disk_find(l, a->disk)].parts[hit - 1] : NULL);
                 char t[160], z[32];
                 disk_size_text(image_ask_size(a), z, sizeof z);
                 snprintf(t, sizeof t, "At most %s, less with compression.", z);
@@ -899,7 +902,7 @@ static void image_buttons_more(ImageInfo *i, bool busy) {
     }
     if (!S.password[0] && i->n_parts > 0 && i->format < IMAGE_FOREIGN + 1 && i->format != IMAGE_ISO && ui_button(BARE_ID("im_trial"), 0, "Start in a virtual PC" ELL, !busy && !C.trial, false).clicked) {
         TrialAsk a = { .gpt = !strcmp(i->style, "gpt"), .memory_mb = 0 };
-        for (int k = 0; k < i->n_parts; k++) a.windows |= !strcmp(i->part[k].fs, "ntfs");
+        for (int k = 0; k < i->n_parts; k++) a.windows |= !strcmp(i->part[k].fs, "NTFS");
         snprintf(a.image, sizeof a.image, "%s", S.path);
         TrialFormat f = trial_format(i);
         sheet_close();
@@ -1044,11 +1047,9 @@ static void small_go(void) {
         job_run(W_GROW, "vdisk_resize", a, leaf_of(S.from), S.from);
     } else {
         if (!path_of(out, sizeof out, ".iso")) return;
-        char label[64];
-        snprintf(label, sizeof label, "%.32s", S.name);
         q = image_quote(out);
         f = image_quote(S.from);
-        char *n = image_quote(label);
+        char *n = image_quote(S.name);      /* ConquerorDisk keeps the first 32 characters */
         if (q && f && n && (a = malloc(strlen(q) + strlen(f) + strlen(n) + 80)) != NULL) {
             if (S.disc) sprintf(a, "{\"drive\":%s,\"path\":%s,\"check\":true}", f, q); else sprintf(a, "{\"folder\":%s,\"path\":%s,\"label\":%s}", f, q, n);
         }
@@ -1139,7 +1140,7 @@ static void trial_step(void) {
     char t[500];
     if (i.failed) snprintf(t, sizeof t, "%s", i.why);
     else snprintf(t, sizeof t, "The virtual PC is off. \"%.200s\" didn't change.", leaf_of(i.image));
-    app_toast(t);
+    app_toast("%s", t);           /* a file name can have %% */
 }
 
 void dk_image_sheet(bool esc) {
@@ -1309,7 +1310,8 @@ void dk_images_page(float w) {
             text("No images yet.", 15, L.text, true);
             text("An image is one file with a full disk. You can restore it, or take single files from it.", L.font, L.muted, false);
         }
-        int k = 0;
+        int k = 0, act = 0;                /* after the loop: it reads C.recent, and a break would leave a box open */
+        char picked[2300] = "";
         for (const char *s = C.recent ? C.recent : ""; *s; k++) {
             const char *e = strchr(s, '\n');
             char path[2300];
@@ -1321,10 +1323,11 @@ void dk_images_page(float w) {
             CARD(BARE_IDI("im_card", (uint32_t)k), leaf_of(path)) bare_row(.width = BARE_GROW, .gap = 11, .align = BARE_CENTER) {
                 ui_icon(IC_ARCHIVE, 15, L.accent);
                 bare_column(.width = BARE_GROW, .gap = 3, .clip = true) { text(leaf_of(path), L.font + 0.5f, L.text, true); text(path, 12, L.muted, false); }
-                if (ui_button(BARE_IDI("im_show", (uint32_t)k), 0, "Open", true, false).clicked) { image_show(path); break; }
-                if (ui_icon_button(BARE_IDI("im_gone", (uint32_t)k), IC_CLOSE, true, "Remove from this list").clicked) { recent_put(path, false); break; }
+                if (ui_button(BARE_IDI("im_show", (uint32_t)k), 0, "Open", true, false).clicked) { act = 1; snprintf(picked, sizeof picked, "%s", path); }
+                if (ui_icon_button(BARE_IDI("im_gone", (uint32_t)k), IC_CLOSE, true, "Remove from this list").clicked) { act = 2; snprintf(picked, sizeof picked, "%s", path); }
             }
         }
+        if (act == 1) image_show(picked); else if (act == 2) recent_put(picked, false);
     }
 }
 

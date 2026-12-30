@@ -159,8 +159,8 @@ fn entries(job: &Job, reader: &Reader, name: &str) -> Result<Vec<Entry>, Fail> {
             let mut list = Vec::new();
             let ntfs = name == "ntfs";
             f.walk_names(&mut |_, _| job.alive(), &mut |e| {
-                // a named stream of NTFS is not a file of its own
-                if ntfs && name_of(&e.path).contains(':') {
+                // a named stream of NTFS is not a file of its own. It has no mark; the name of a file that Linux made can have a colon too
+                if ntfs && e.mark == 0 && name_of(&e.path).contains(':') {
                     return Ok(());
                 }
                 if list.len() >= 1 << 22 {
@@ -240,7 +240,9 @@ pub fn list(job: &Job, v: &Volume, folder: &str, from: u64, count: u64) -> Resul
 
 /// A name that the target folder can take: no `..`, no separator, no drive, no stream and no reserved name.
 pub fn safe_name(name: &str) -> bool {
-    if name.is_empty() || name == "." || name == ".." || name.len() > 255 || name.ends_with(['.', ' ']) {
+    // Windows counts UTF-16 units, Linux counts bytes
+    let length = if cfg!(windows) { name.encode_utf16().count() } else { name.len() };
+    if name.is_empty() || name == "." || name == ".." || length > 255 || name.ends_with(['.', ' ']) {
         return false;
     }
     if name.chars().any(|c| c < ' ' || "/\\:*?\"<>|".contains(c)) {
@@ -290,12 +292,31 @@ impl Extract<'_> {
         self.job.row(json!({"path": short(path), "code": e.code, "text": e.text}));
     }
 
+    /// The name of an entry in the target. Windows would take a colon as the start of a stream of another file, so it becomes "_". No other
+    /// item of the same folder has the new name.
+    fn clean(&self, i: usize) -> String {
+        let tree = &self.v.tree;
+        let path = &tree.entries[i].path;
+        let name = name_of(path);
+        if !name.contains(':') {
+            return name.to_string();
+        }
+        let plain = |s: &str| s.replace(':', "_").to_lowercase();
+        let new = name.replace(':', "_");
+        let near = tree.folders.get(parent_of(path)).map_or(&[][..], |l| &l[..]);
+        let names: std::collections::HashSet<String> = near.iter().map(|n| name_of(&tree.entries[*n].path).to_lowercase()).collect();
+        // the items before this one that get the same name
+        let before = near.iter().take_while(|n| **n != i).map(|n| name_of(&tree.entries[*n].path)).filter(|n| n.contains(':') && plain(n) == plain(name)).count();
+        let free = (1..).map(|n| if n == 1 { new.clone() } else { numbered(&new, n) }).filter(|n| !names.contains(&n.to_lowercase()));
+        free.into_iter().nth(before).unwrap_or(new)
+    }
+
     /// Copies one entry into `folder`. `folder` is a real folder below the target.
     fn entry(&mut self, i: usize, folder: &Path, depth: usize) -> Result<(), Fail> {
         self.job.alive()?;
         let v = self.v;
         let e = &v.tree.entries[i];
-        let name = name_of(&e.path);
+        let name = &self.clean(i);
         if !safe_name(name) {
             self.skip(&e.path, "name", "This name isn't permitted.");
             return Ok(());

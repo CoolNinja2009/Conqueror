@@ -333,6 +333,7 @@ static void disks_choose(void) {
             char t[200], z[32], note[300], title[200];
             if (!pool_disk_shown(d, k) || (folder && k < 0)) continue;
             const char *no = pool_disk_no(d, k, S.a.what);
+            if (!no && disk_queue_is(dk_planned(), d)) no = "It has planned changes";
             disk_title(d, title, sizeof title);
             disk_size_text(k < 0 ? d->size : d->parts[k].length, z, sizeof z);
             if (k < 0) snprintf(t, sizeof t, "%s", title); else disk_part_title(&d->parts[k], t, sizeof t);

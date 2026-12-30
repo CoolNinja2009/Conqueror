@@ -113,6 +113,19 @@ static void word_of(const JsonNode *d) {
 
 /* ---- the steps ---------------------------------------------------------------------------------------------------------------- */
 
+/* The size field in GB, also with a comma. 0: empty, all that fits. -1: not a size. */
+static double size_gb(void) {
+    char t[sizeof S.size], *end;
+    snprintf(t, sizeof t, "%s", S.size);
+    for (char *c = t; *c; c++) if (*c == ',') *c = '.';
+    double v = strtod(t, &end);
+    bool none = end == t;
+    while (*end == ' ') end++;
+    if (!none && (end[0] | 32) == 'g' && (end[1] | 32) == 'b') for (end += 2; *end == ' ';) end++;      /* "100 GB" */
+    if (*end) return -1;
+    return none ? 0 : v > 0 ? v : -1;
+}
+
 /* The request, for a plan and for its run. A malloc string. */
 static char *request(bool apply) {
     size_t cap = 30000, n = 0;
@@ -124,7 +137,7 @@ static char *request(bool apply) {
     if (S.what != NEW_POOL) ADD(",\"pool\":%s", q[0]);
     if (S.what == NEW_POOL || S.what == NEW_SPACE) ADD(",\"name\":%s", q[3]);
     if (S.what == NEW_SPACE) {
-        double gb = atof(S.size);
+        double gb = size_gb();
         ADD(",\"layout\":\"%s\",\"size\":%.0f", S.layout == 1 ? "mirror" : S.layout == 2 ? "parity" : "simple", gb > 8e6 ? 9007199254740991.0 : gb > 0 ? (double)(uint64_t)(gb * 1024) * 1048576.0 : 0);      /* the check refuses a size that is too large */
     }
     if (S.what == REPAIR || S.what == DELETE_SPACE) ADD(",\"space\":%s", q[1]);
@@ -315,7 +328,7 @@ static void field(const char *id, const char *name, char *buf, size_t cap, const
 static bool form_ok(void) {
     int n = 0;
     for (int i = 0; i < MOST; i++) n += S.pick[i];
-    return S.what == NEW_SPACE ? S.name[0] != 0 : n > 0 && (S.what == ADD_DISK || S.name[0]);
+    return S.what == NEW_SPACE ? S.name[0] && size_gb() >= 0 : n > 0 && (S.what == ADD_DISK || S.name[0]);
 }
 static void form_step(void) {
     if (S.what != ADD_DISK) field("np_name", "Name", S.name, sizeof S.name, "", BARE_GROW);
@@ -369,7 +382,7 @@ static void sure_step(void) {
         bare_input(S.word, sizeof S.word, .id = BARE_ID("np_word"), .style = &b, .width = 260, .caret = L.accent, .label = t);
         return;
     }
-    size_of(atof(S.size) > 0 ? atof(S.size) * 1073741824.0 : (double)S.most, size, sizeof size);
+    size_of(size_gb() > 0 ? size_gb() * 1073741824.0 : (double)S.most, size, sizeof size);
     switch (S.what) {
     case NEW_SPACE: snprintf(t, sizeof t, "Windows makes the space %s with %s in the pool %s. It shows as a new disk. Set it up in Disks to use it.", S.name, size, S.pool_name); break;
     case RETIRE: snprintf(t, sizeof t, "Windows writes nothing new to %s. Repair the spaces after this, and Windows moves the data to the other disks. Keep the disk connected until that ends. Then you can remove it.", S.disk_name); break;

@@ -496,6 +496,7 @@ static int parse_newpc(const JsonNode *a, Plan *p, WdBuf *rest, WdErr *e) {
     if (!full_path(undo)) { wd_fail(e, "protocol", "The file for the old values needs a full path."); return -1; }
     if (json_get(a, "drivers") && (!drivers || drivers[0] == 0x5C || !full_path(drivers) || strchr(drivers, '"') || strlen(drivers) >= 1024)) { wd_fail(e, "protocol", "The folder with drivers needs a full path."); return -1; }
     wd_put(rest, ",\"number\":%u,\"start\":%llu,\"undo\":", p->places[0].number, (unsigned long long)p->places[0].start);
+    wd_str(rest, undo, 32768);
     if (drivers) { wd_put(rest, ",\"drivers\":"); wd_str(rest, drivers, 4096); }
     const JsonNode *restore = json_get(a, "restore");
     if (restore && restore->type == JSON_TRUE) wd_put(rest, ",\"restore\":true");

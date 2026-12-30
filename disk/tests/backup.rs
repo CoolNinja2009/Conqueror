@@ -1257,3 +1257,18 @@ fn a_hundred_thousand_files() {
     println!("backup_restore: {:.1} s, peak {} MiB {}", t.elapsed().as_secs_f64(), peak(), a.done);
     assert_eq!(a.done["files"], 100_000);
 }
+
+/// The old place of the first source can't be there: the other source still comes back.
+#[test]
+fn a_restore_when_the_first_old_place_is_away() {
+    let b = Backup::new("firstaway", small());
+    b.env.write("p/a/one", b"1");
+    b.env.write("q/two", b"2");
+    let v = b.good("backup_run", json!({"sources": [b.env.text("p/a"), b.env.text("q")]})).done["version"].clone();
+    fs::remove_dir_all(b.env.path("p")).unwrap();
+    fs::remove_dir_all(b.env.path("q")).unwrap();
+    b.env.write("p", b"a file");
+    let r = b.good("backup_restore", json!({"version": v}));
+    assert_eq!((&r.done["files"], &r.done["failed"]), (&json!(1), &json!(1)), "{:?} {}", r.rows(), r.done);
+    assert_eq!(b.env.read("q/two"), b"2");
+}

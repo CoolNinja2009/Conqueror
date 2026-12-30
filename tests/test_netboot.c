@@ -25,6 +25,12 @@ int main(void) {
     netboot_status("on\t1.2.3.4\t1\t\npc\t1.2.3.9\t\timage\t999999999999\n", &s);
     CHECK(!s.image[0] && s.pc[0].sent == 999999999999ull && !netboot_asks(&s));
 
+    /* a long path is cut between two characters */
+    char status[600] = "on\t1.2.3.4\t1\t";
+    for (int i = 0; i < 150; i++) strcat(status, "\xC3\xA9");
+    netboot_status(status, &s);
+    CHECK(strlen(s.image) == sizeof s.image - 2);   /* whole two-byte characters only */
+
     CHECK(netboot_code_ok("123456"));
     CHECK(netboot_code_ok(" 123 456 "));
     CHECK(!netboot_code_ok("12345"));

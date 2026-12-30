@@ -877,6 +877,21 @@ fn format_fat32_of_one_partition() {
             assert!(d[end..end + 4096].iter().all(|b| *b == 0));
         }
     }
+    // a recovery partition has the attributes "required" and "no drive letter": the new volume needs a letter
+    let recovery: [u8; 16] = [0xA4, 0xBB, 0x94, 0xDE, 0xD1, 0x06, 0x40, 0x4D, 0xA1, 0x6A, 0xBF, 0xD5, 0x01, 0x79, 0xD6, 0xAC];
+    let mut d = old_disk(&recovery);
+    let last = d.len() - 512;
+    for (h, l) in [(512, 1024), (last, last - 16384)] {
+        put(&mut d, l + 48, &(1u64 << 63 | 1).to_le_bytes());
+        sign(&mut d, h);
+    }
+    let f = fake(d, 512);
+    assert_eq!(run(&f, json!({"op": "format_fat32", "number": 1}))["event"], "done");
+    let d = f.data("disk");
+    same_copies(&d, 512);
+    let t = table_of(&d, 512);
+    let e = &t.gpt().unwrap().entries[0];
+    assert_eq!((guid_text(&e.type_guid).as_str(), e.attributes), (BASIC, 0));
     // an MBR partition gets the type 0x0C, a disk of 4096-byte sectors gets its own sizes
     let mut d = vec![0xAAu8; (262 * MIB) as usize];
     d[..4096].fill(0);

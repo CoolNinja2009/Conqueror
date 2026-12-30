@@ -237,3 +237,72 @@ fn hostile_tables_and_boot() {
         hostile(&whole(image.data, meta), seed, 300, one);
     }
 }
+
+#[test]
+fn old_copies_do_not_hide_a_new_file_system() {
+    // a format as FAT32, exFAT or ext leaves the copy of the NTFS boot sector in the last sector
+    let old = ntfs::build().data[..512].to_vec();
+    for (mut image, fs) in [(fat::build(32), "fat32"), (exfat::build(), "exfat"), (ext::build(), "ext")] {
+        let last = image.data.len() - 512;
+        put(&mut image.data, last, &old);
+        let b = boot::look(&MemDev(image.data, 512)).unwrap();
+        assert_eq!((b.fs, b.main_ok), (fs, true));
+    }
+    // FAT32 over exFAT: the copy of the exFAT boot region is in the reserved sectors
+    let mut d = fat::build(32).data;
+    put(&mut d, 12 * 512, &exfat::build().data[12 * 512..24 * 512]);
+    assert_eq!(boot::look(&MemDev(d, 512)).unwrap().fs, "fat32");
+
+    // one file system from sector 0, with the copy of an old GPT behind it
+    let volume = fat::build(32).data;
+    let sectors = volume.len() / 512 + 100;
+    let mut d = parts::gpt(sectors, 512, &[(2048, 4095, "old")]);
+    put(&mut d, 0, &volume);
+    let dev = MemDev(d, 512);
+    let t = table::read(&dev);
+    assert_eq!((t.style, t.copy.is_some_and(|g| g.ok())), (table::Style::None, true));
+    assert_eq!(ident::identify(&dev).unwrap().kind, "fat");
+}
+
+#[test]
+fn a_bad_sector_does_not_hide_the_file_system() {
+    use conqueror_disk::dev::Faulty;
+    let kind = |data: Vec<u8>, bad: u64| ident::identify(&Faulty { dev: std::sync::Arc::new(MemDev(data, 512)), bad: vec![(bad, 512)], slow: vec![] }).map(|f| f.kind);
+    assert_eq!(kind(ntfs::build().data, 512).unwrap(), "ntfs");
+    assert_eq!(kind(ext::build().data, 100 * 1024).unwrap(), "ext");
+    // nobody knows what the bad sector has, so the disk is not empty
+    assert_eq!(kind(vec![0; MB], 4096).unwrap(), "unknown");
+    assert!(kind(vec![0; MB], 0).is_err());
+}
+
+/// A disk can need seconds for each read of a bad sector: a large bad area must not become hundreds of reads.
+#[test]
+fn a_large_bad_area_costs_few_reads() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    struct Count(Vec<u8>, u64, AtomicU32);
+    impl conqueror_disk::dev::Dev for Count {
+        fn size(&self) -> u64 {
+            self.0.len() as u64
+        }
+        fn sector(&self) -> u32 {
+            512
+        }
+        fn read_at(&self, at: u64, buf: &mut [u8]) -> std::io::Result<()> {
+            if at + buf.len() as u64 > self.1 && at < 256 * 1024 {
+                self.2.fetch_add(1, Ordering::Relaxed);
+                return Err(std::io::ErrorKind::Other.into());
+            }
+            buf.copy_from_slice(&self.0[at as usize..at as usize + buf.len()]);
+            Ok(())
+        }
+    }
+    let mut data = ntfs::build().data;
+    data.resize(MB, 0);
+    let dev = Count(data.clone(), 8192, AtomicU32::new(0));
+    assert_eq!(ident::identify(&dev).unwrap().kind, "ntfs");
+    assert!(dev.2.load(Ordering::Relaxed) < 100, "{:?}", dev.2);
+    // nothing at all: one read tells it
+    let dev = Count(data, 0, AtomicU32::new(0));
+    assert!(ident::identify(&dev).is_err());
+    assert_eq!(dev.2.load(Ordering::Relaxed), 1);
+}

@@ -54,8 +54,10 @@ pub fn parse(text: &str) -> Option<(Algo, String, String)> {
     let by_length = |n: usize| [Algo::Sha256, Algo::Sha1, Algo::Md5, Algo::Xxh64].into_iter().find(|a| a.length() == n);
     if let Some((left, hash)) = text.rsplit_once(") = ") {
         if let Some((name, p)) = left.split_once(" (") {
-            let algo = Algo::parse(&name.to_ascii_lowercase().replace('-', ""))?;
-            return (hex(hash) && hash.len() == algo.length()).then(|| (algo, hash.to_ascii_lowercase(), path(p)));
+            // a line in the GNU form can have a file name with these signs
+            if let Some(algo) = Algo::parse(&name.to_ascii_lowercase().replace('-', "")) {
+                return (hex(hash) && hash.len() == algo.length()).then(|| (algo, hash.to_ascii_lowercase(), path(p)));
+            }
         }
     }
     let (hash, rest) = text.split_once(' ')?;

@@ -388,6 +388,9 @@ impl FileSystem for HfsPlus {
         tree::walk(self, (0, u64::from(ROOT)), what, false, self.files, tick, visit)
     }
     fn walk_names(&self, tick: &mut Tick, visit: &mut Visit) -> Result<(), Fail> {
+        if self.catalog().nodes.is_empty() {
+            return Err(damaged("the catalog of HFS+ can't be read"));
+        }
         tree::walk(self, (0, u64::from(ROOT)), Walk::default(), true, self.files, tick, visit)
     }
     fn read_file(&self, entry: &Entry, offset: u64, buf: &mut [u8]) -> Result<usize, Fail> {

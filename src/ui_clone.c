@@ -304,7 +304,7 @@ static bool snapshots_go(void) {
         const DiskPartInfo *p = &S.a.disk->parts[i];
         bool on = S.a.op == WRITE_COMPARE;
         for (int m = 0; m < S.a.n; m++) on = on || (S.a.part[m].on && S.a.part[m].number == p->number);
-        if (!on || p->mount[0] == 0 || p->mount[1] != ':' || (_stricmp(p->fs, "NTFS") && _stricmp(p->fs, "ReFS"))) continue;
+        if (!on || p->mount[0] == 0 || p->mount[1] != ':' || p->mount[2] || (_stricmp(p->fs, "NTFS") && _stricmp(p->fs, "ReFS"))) continue;
         k += (size_t)snprintf(args + k, 400 - k, "%s\"%c:\"", S.volumes ? "," : "", p->mount[0]);
         S.volumes++;
     }
@@ -351,6 +351,16 @@ static void check_go(void) {
     if (!disks_fresh()) { snprintf(S.error, sizeof S.error, "One of these disks isn't here. Connect it, then try again."); step_set(C_CHOOSE); return; }
     for (int i = 0; i < S.a.n_targets && S.a.op != WRITE_COMPARE; i++)
         if (!dk_can_write(S.a.target[i], S.error, sizeof S.error)) { step_set(C_CHOOSE); return; }
+    /* the view shows such a disk as it will be, so the question would not name all that goes away */
+    for (int i = 0; i < S.a.n_targets && S.a.op != WRITE_COMPARE; i++)
+        if (disk_queue_is(dk_planned(), S.a.target[i])) { snprintf(S.error, sizeof S.error, "The target has planned changes. Run them or clear the list first."); step_set(C_CHOOSE); return; }
+    if (!write_place_here(&S.a)) {
+        bool again = S.a.op == WRITE_CLONE_PART || S.a.op == WRITE_RESTORE_PART;
+        if (again) { S.a.into = 0; S.a.place = S.a.room = 0; }
+        snprintf(S.error, sizeof S.error, again ? "The partitions of the target changed. Choose the place again." : "The partitions of this disk changed. Close this, then start again.");
+        step_set(C_CHOOSE);
+        return;
+    }
     if (write_ask_wrong(&S.a, why, sizeof why)) { snprintf(S.error, sizeof S.error, "%s", why); step_set(C_CHOOSE); return; }
     write_layout(&S.a);
     if (snapshots_go()) step_set(C_SNAPSHOT); else plan_go();
@@ -413,7 +423,7 @@ static void shadow_step(void) {
     DiskReadInfo i;
     for (JsonNode *o; (o = disk_read_row(S.shadow)) != NULL; json_free(o)) {
         const char *v = json_get_str(o, "volume"), *p = json_get_str(o, "path");
-        for (int k = 0; v && p && v[0] && k < S.a.disk->n_parts && S.a.n_snap < countof(S.a.snap); k++) if (S.a.disk->parts[k].mount[0] == v[0]) {
+        for (int k = 0; v && p && v[0] && k < S.a.disk->n_parts && S.a.n_snap < countof(S.a.snap); k++) if (S.a.disk->parts[k].mount[0] == v[0] && S.a.disk->parts[k].mount[1] == ':' && !S.a.disk->parts[k].mount[2]) {
             ImageSnap *s = &S.a.snap[S.a.n_snap++];
             s->number = S.a.disk->parts[k].number;
             snprintf(s->path, sizeof s->path, "%s", p);

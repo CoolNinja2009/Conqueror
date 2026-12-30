@@ -56,6 +56,10 @@ TEST(refusals) {
     CHECK(clone_trial_wrong(&d, "C:\\Temp", 5000 * GB, why, sizeof why));
     d = disk(); snprintf(p[1].mount, sizeof p[1].mount, "/mnt/copy");
     CHECK(clone_trial_wrong(&d, "/mnt/copy/x", 500 * GB, why, sizeof why) && !clone_trial_wrong(&d, "/mnt/copy2", 500 * GB, why, sizeof why));
+    /* a folder mount is not the whole drive of its folder */
+    d = disk(); snprintf(p[1].mount, sizeof p[1].mount, "C:\\mnt\\copy");
+    CHECK(!clone_trial_wrong(&d, "C:\\Temp", 500 * GB, why, sizeof why));
+    CHECK(clone_trial_wrong(&d, "c:\\mnt\\copy\\x", 500 * GB, why, sizeof why));
 }
 /* The start of a virtual PC takes some seconds before it writes its own note. The file must stay for that time. */
 TEST(the_file_stays_until_the_trial_has_its_note) {

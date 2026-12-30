@@ -351,11 +351,34 @@ TEST(real_engine) {
     disks_session_end(5000);
 }
 
+/* A folder mount stops only its own folder, and a cut name ends with a whole character. */
+TEST(mount_folder) {
+    DiskInfo d = disk_of();
+    ImageAsk a;
+    char t[600], name[220];
+    parts[1].label[0] = 0;
+    strcpy(parts[1].mount, "C:\\mnt");
+    image_ask_init(&a);
+    image_ask_disk(&a, &d, NULL);
+    strcpy(a.folder, "C:\\mnt2");
+    CHECK(!image_ask_wrong(&a, t, sizeof t));
+    strcpy(a.folder, "C:\\mnt\\x");
+    CHECK(image_ask_wrong(&a, t, sizeof t));
+    image_ask_disk(&a, &d, &d.parts[1]);
+    CHECK_STR(a.name, "Drive C__mnt");
+    memset(name, 'a', 198);
+    strcpy(name + 198, "\xC3\xA9.vhdx");
+    CHECK(image_ask_file(&a, name));
+    CHECK(strlen(a.name) == 198);
+    image_ask_free(&a);
+}
+
 int main(void) {
     fx_begin(L"disk-images");
     RUN(request);
     RUN(partition_behind_the_last_place);
     RUN(refused);
+    RUN(mount_folder);
     RUN(files);
     RUN(answers);
     RUN(recent_images);

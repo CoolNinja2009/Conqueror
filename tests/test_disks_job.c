@@ -200,6 +200,16 @@ TEST(broken_plans) {
     plan_fails("few_ops", "unsupported");
 }
 
+/* The list of the Windows engine is long, and its last words are repair and clone. */
+TEST(all_operations_of_the_engine) {
+    stub_mode("all_ops");
+    DisksJob *j = disks_job_new(wake);
+    DiskRequest r = request(DISK_OP_REPAIR);
+    CHECK(disks_job_plan(j, &r, NULL));
+    CHECK(wait_state(j, DISK_JOB_PLANNED));
+    disks_job_free(j, 5000);
+}
+
 TEST(plan_taken_back) {
     static const struct { const char *mode, *code; } cases[] = {
         { "error_after_plan", "busy" }, { "error_later", "identity" }, { "end_after_plan", "engine" }, { "two_plans", "protocol" },

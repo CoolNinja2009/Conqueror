@@ -152,7 +152,7 @@ impl Volume {
     /// Gives each deleted file.
     fn each(&self, tick: &mut Tick, f: &mut dyn FnMut(&Volume, Entry)) -> Result<(), Fail> {
         let mut one = |e: Entry| {
-            if !e.folder && !e.system && !e.link && !e.other && e.deleted && !named_stream(self.fs.kind(), &e.path) {
+            if !e.folder && !e.system && !e.link && !e.other && e.deleted && !named_stream(self.fs.kind(), &e) {
                 f(self, e);
             }
             Ok(())
@@ -306,7 +306,7 @@ impl Volume {
         let fs = std::mem::replace(&mut self.fs, Box::new(Nothing(self.layout, kind)));
         let phase = if want(true) { "deleted" } else { "list" };
         let mut one = |v: &mut Volume, e: Entry| {
-            if e.folder || e.system || e.link || e.other || !want(e.deleted) || named_stream(kind, &e.path) {
+            if e.folder || e.system || e.link || e.other || !want(e.deleted) || named_stream(kind, &e) {
                 return Ok(());
             }
             let i = v.item(e);
@@ -347,9 +347,9 @@ impl Volume {
     }
 }
 
-/// A named stream of NTFS ("path:name") is not a file of its own.
-fn named_stream(kind: Kind, path: &str) -> bool {
-    kind == Kind::Ntfs && path.rsplit('/').next().is_some_and(|n| n.contains(':'))
+/// A named stream of NTFS ("path:name") is not a file of its own. Its entry has no mark, but a file that Linux made with a colon in its name has one.
+fn named_stream(kind: Kind, e: &Entry) -> bool {
+    kind == Kind::Ntfs && e.mark == 0 && e.path.rsplit('/').next().is_some_and(|n| n.contains(':'))
 }
 
 /// The place of a reader while it is in work.

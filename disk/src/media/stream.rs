@@ -176,10 +176,11 @@ impl Stream {
                 s.told = Some(s.xz_size()?);
             }
             h if h.starts_with(&[0x1F, 0x8B]) => s.pack = Pack::Gz,
-            h if h.starts_with(&[0x28, 0xB5, 0x2F, 0xFD]) => s.pack = Pack::Zst,
+            // pzstd puts a frame with sizes before the first frame with data
+            h if h.starts_with(&[0x28, 0xB5, 0x2F, 0xFD]) || h.len() > 4 && h[0] & 0xF0 == 0x50 && h[1..4] == [0x2A, 0x4D, 0x18] => s.pack = Pack::Zst,
             h if h.starts_with(b"PK\x03\x04") => s.zip()?,
             h if h.starts_with(b"BZh") || h.starts_with(b"7z\xBC\xAF\x27\x1C") || h.starts_with(b"Rar!") => return packed(". Unpack it first."),
-            h if h.starts_with(crate::image::cqimg::MAGIC) || h.starts_with(b"vhdxfile") || h.starts_with(b"KDMV") || h.starts_with(b"QFI\xfb") => {
+            h if h.starts_with(crate::image::cqimg::MAGIC) || h.starts_with(b"vhdxfile") || h.starts_with(b"KDMV") || h.starts_with(b"QFI\xfb") || h.starts_with(b"conectix") || h.starts_with(crate::image::ewf::MAGIC) || crate::image::vdi::is(h) => {
                 return Err(Fail::unsupported("This is an image of a disk or a virtual disk. Use Restore for it."));
             }
             _ => s.told = Some(s.file_size),

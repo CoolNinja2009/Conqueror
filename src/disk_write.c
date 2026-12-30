@@ -435,12 +435,28 @@ void write_place(WriteAsk *a, uint64_t start, uint64_t length, int into) {
     a->room = into ? length : start + length > a->place ? down(start + length - a->place) : 0;
     write_layout(a);
 }
+/* The request names a place, and the question to the user names a partition by its number. Another program can change the table, and an
+ * MBR disk then gives new numbers: both must still be the same partition. */
+bool write_place_here(const WriteAsk *a) {
+    if (!one_part(a) || !a->n_targets || !a->room) return true;
+    const DiskInfo *d = a->target[0];
+    for (int i = 0; i < d->n_parts; i++) {
+        const DiskPartInfo *p = &d->parts[i];
+        if (a->into ? p->number == a->into : p->start < a->place + a->room && a->place < p->start + p->length) return a->into && p->start == a->place && p->length == a->room;
+    }
+    return !a->into;
+}
 
 /* ---- the layout ------------------------------------------------------------------------------------------------------------------- */
 
 uint64_t write_room(const WriteAsk *a) {
     uint64_t size = 0;
     for (int i = 0; i < a->n_targets; i++) if (!i || a->target[i]->size < size) size = a->target[i]->size;
+    /* an entry of an MBR has 32 bits for a sector. The space behind that place can't be used, and the writer refuses it */
+    if (a->style == DISK_MBR && !(a->gpt && write_can_gpt(a)) && !write_fixed(a)) for (int i = 0; i < a->n_targets; i++) {
+        uint64_t most = (uint64_t)UINT32_MAX * (a->target[i]->sector ? a->target[i]->sector : 512) + MIB;
+        if (size > most) size = most;
+    }
     if (adds_efi(a)) size = size > EFI ? size - EFI : 0;      /* the new partition is behind the others */
     return size > 2 * MIB ? down(size - MIB) : 0;                 /* the last MiB has the second GPT */
 }

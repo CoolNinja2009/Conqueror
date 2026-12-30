@@ -341,8 +341,9 @@ pub fn set_times(p: &Path, i: &Info) -> io::Result<()> {
     };
     let (born, atime, mtime) = (time(i.born), time(i.atime), time(i.mtime));
     let opt = |ns: i64, t: &FILETIME| if ns == 0 { null() } else { t as *const FILETIME };
+    // the time of a change is always known: 0 is the start of 1970, which files from some archives have
     // SAFETY: the times live until the call ends.
-    check(unsafe { SetFileTime(f.as_raw_handle() as HANDLE, opt(i.born, &born), opt(i.atime, &atime), opt(i.mtime, &mtime)) })
+    check(unsafe { SetFileTime(f.as_raw_handle() as HANDLE, opt(i.born, &born), opt(i.atime, &atime), &mtime) })
 }
 
 pub fn set_sparse(f: &File) -> io::Result<()> {

@@ -534,6 +534,7 @@ fn whole_disk(sys: &dyn Sys, req: &Request, from: &Origin, plan: &mut Plan) -> R
     let mixed = plan.sector != plan.old_sector;
     let kept = if gpt { reserve(count, size, sector) } else { 0 };
     let limit = smallest.saturating_sub(kept);
+    let mbr_limit = u64::from(u32::MAX) * sector;
     // the place of a new EFI partition: the end of the disk, so the space behind the last partition stays in one piece
     let mut efi = limit.saturating_sub(req.efi) / MIB * MIB;
     let logical = from.table.mbr.as_ref().is_some_and(|m| !gpt && m.entries.iter().any(|e| e.used() && e.extended()));
@@ -585,7 +586,9 @@ fn whole_disk(sys: &dyn Sys, req: &Request, from: &Origin, plan: &mut Plan) -> R
         }
     } else if req.parts.is_empty() {
         plan.min = up(items.iter().fold(MIB, |end, i| up(end).saturating_add(i.min)).saturating_add(kept).saturating_add(req.efi));
-        if !arrange(&mut items, if req.efi > 0 { efi } else { limit }, req.grow) {
+        // an entry of an MBR can't tell a place behind 2 TB
+        let end = if gpt { limit } else { limit.min(mbr_limit) };
+        if !arrange(&mut items, if req.efi > 0 { efi } else { end }, req.grow) {
             plan.fail("size", format!("The target is too small. It needs at least {} bytes.", plan.min), "Use a larger disk.");
             pack(&mut items, true);
         }
@@ -631,7 +634,6 @@ fn whole_disk(sys: &dyn Sys, req: &Request, from: &Origin, plan: &mut Plan) -> R
     if gpt && (2 + tables::Gpt::list_sectors(count, size, sector)) * sector > MIB {
         plan.fail("table", "The list of partitions in the source's GPT is too long for the space before the first partition.", "");
     }
-    let mbr_limit = u64::from(u32::MAX) * sector;
     if !gpt && items.iter().any(|i| i.start.saturating_add(i.length) > mbr_limit) {
         plan.fail("size", "An MBR disk can't have a partition that ends behind 2 TB (with 512-byte sectors).", "");
     }

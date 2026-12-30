@@ -331,18 +331,18 @@ fn short_name(name: &str, folder: bool) -> String {
     if folder { stem } else { format!("{stem}.{ending}") }
 }
 
-/// The name for the Joliet tree, at most 103 characters. The ending stays.
-fn long_name(name: &str) -> Vec<u16> {
+/// The name for the Joliet tree, at most 103 characters. The ending stays, and so does `mark`, which goes before it.
+fn long_name(name: &str, mark: &str) -> Vec<u16> {
     let name: String = name.chars().map(|c| if c < ' ' || "*/:;?\\".contains(c) { '_' } else { c }).collect();
     let all: Vec<u16> = name.encode_utf16().collect();
-    if all.len() <= 103 {
+    if mark.is_empty() && all.len() <= 103 {
         return all;
     }
     let (stem, ending) = match name.rsplit_once('.') {
         Some((s, e)) if e.encode_utf16().count() <= 16 => (s, format!(".{e}")),
         _ => (name.as_str(), String::new()),
     };
-    let ending: Vec<u16> = ending.encode_utf16().collect();
+    let ending: Vec<u16> = mark.encode_utf16().chain(ending.encode_utf16()).collect();
     let mut out: Vec<u16> = stem.encode_utf16().take(103 - ending.len()).collect();
     // no half of a pair
     if out.last().is_some_and(|c| (0xD800..0xDC00).contains(c)) {
@@ -361,13 +361,6 @@ fn unique<T: std::hash::Hash + Eq + Clone>(seen: &mut HashSet<T>, first: T, next
         n += 1;
     }
     name
-}
-
-fn numbered(name: &str, n: u32) -> String {
-    match name.rsplit_once('.') {
-        Some((s, e)) => format!("{s}~{n}.{e}"),
-        None => format!("{name}~{n}"),
-    }
 }
 
 /// Reads the folder into nodes. `told` gets each file that is left out or gets another name.
@@ -415,8 +408,8 @@ fn scan(folder: &Path, told: &mut dyn FnMut(&Path, &str), alive: &dyn Fn() -> Re
         let mut long = HashSet::new();
         for (name, source, meta) in list {
             let dir = meta.is_dir();
-            let first = long_name(&name);
-            let l = unique(&mut long, first.clone(), |n| long_name(&numbered(&String::from_utf16_lossy(&first), n)));
+            let first = long_name(&name, "");
+            let l = unique(&mut long, first.clone(), |n| long_name(&name, &format!("~{n}")));
             if l != name.encode_utf16().collect::<Vec<_>>() {
                 told(&source, "The name is changed on the disc.");
             }

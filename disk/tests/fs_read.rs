@@ -92,3 +92,80 @@ fn hostile_variants_reach_the_readers() {
     hostile(&ntfs::build(), 0x1111, 2000, one);
     assert!(OPENED.load(Ordering::Relaxed) > 1000, "{OPENED:?}");
 }
+
+#[test]
+fn a_fat12_with_a_full_fat() {
+    // 1022 clusters fill the 3 sectors of each FAT to the last byte
+    let mut d = fat::build(12).data;
+    d.resize(d.len() + 22 * 1024, 0);
+    let total = (d.len() / 512) as u16;
+    p16(&mut d, 19, total);
+    let f = conqueror_disk::fs::open(Patched::new(d)).unwrap();
+    assert_eq!((f.kind(), f.layout().clusters), (Kind::Fat12, 1022));
+}
+
+#[test]
+fn a_bad_sector_in_the_first_fat() {
+    use conqueror_disk::dev::Faulty;
+    for (bits, at) in [(16, 4 * 512), (32, 33 * 512)] {
+        let image = fat::build(bits);
+        let good = walk(&*check(&image), Walk::default());
+        let dev = std::sync::Arc::new(Faulty { dev: Patched::new(image.data), bad: vec![(at, 512)], slow: vec![] });
+        let list = walk(&*conqueror_disk::fs::open(dev).unwrap(), Walk::default());
+        assert!(list.iter().map(|e| (&e.path, &e.extents)).eq(good.iter().map(|e| (&e.path, &e.extents))));
+    }
+}
+
+#[test]
+fn a_bad_sector_in_the_start_code() {
+    use conqueror_disk::dev::Faulty;
+    for (data, kind) in [(ntfs::build().data, Kind::Ntfs), (exfat::build().data, Kind::Exfat)] {
+        let dev = std::sync::Arc::new(Faulty { dev: Patched::new(data), bad: vec![(1024, 512)], slow: vec![] });
+        let f = conqueror_disk::fs::open(dev).unwrap();
+        assert!(f.kind() == kind && walk(&*f, Walk::default()).len() > 5);
+    }
+}
+
+#[test]
+fn a_fat_label_of_windows() {
+    let mut d = fat::build(32).data;
+    put(&mut d, 71, b"NO NAME    ");
+    assert_eq!(conqueror_disk::fs::open(Patched::new(d)).unwrap().label(), "CONQUEROR");
+}
+
+#[test]
+fn exfat_with_an_entry_of_a_vendor() {
+    // the three entries of "empty9" become benign entries of "empty8"
+    let mut d = exfat::build().data;
+    let name = utf16("empty8");
+    let at = d.windows(name.len()).position(|w| w == name).unwrap() - 2 - 64;
+    d[at + 1] = 5;
+    for i in 3..6 {
+        d[at + i * 32] = 0xE0;
+    }
+    let list = walk(&*conqueror_disk::fs::open(Patched::new(d)).unwrap(), Walk::default());
+    assert!(list.iter().any(|e| e.path == "/empty8") && !list.iter().any(|e| e.path == "/empty9"));
+}
+
+#[test]
+fn ntfs_with_a_colon_in_a_name() {
+    let mut image = ntfs::build();
+    let name = utf16("streams.txt");
+    let at = image.data.windows(name.len()).position(|w| w == name).unwrap();
+    put(&mut image.data, at, &utf16("streams:txt"));
+    for f in &mut image.files {
+        f.0 = f.0.replace("streams.txt", "streams:txt");
+    }
+    check(&image);
+}
+
+#[test]
+fn ext4_times_after_2038() {
+    let mut d = ext::build().data;
+    // inode 14, "/tree.bin": one more in the high bits of the seconds of its change
+    let at = 5 * 1024 + 13 * 256;
+    p32(&mut d, at + 136, 1);
+    let list = walk(&*conqueror_disk::fs::open(Patched::new(d)).unwrap(), Walk::default());
+    let e = list.iter().find(|e| e.path == "/tree.bin").unwrap();
+    assert_eq!((e.modified, e.accessed), (Some(1_700_000_000 + (1 << 32)), Some(1_700_000_000)));
+}

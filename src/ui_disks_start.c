@@ -222,7 +222,7 @@ static void field(const char *id, const char *name, char *buf, size_t cap) {
 #ifdef _WIN32
 static bool has_windows(const DiskPartInfo *p, char *folder, size_t cap) {
     wchar_t root[300], file[400];
-    if (!p->mount[0] || p->mount[1] != ':' || p->locked || !dk_root_of(p->mount, root)) return false;
+    if (!p->mount[0] || p->mount[1] != ':' || p->mount[2] || p->locked || !dk_root_of(p->mount, root)) return false;
     snprintf(folder, cap, "%.2s%cWindows", p->mount, 0x5C);
     if (dk_sample()) return !strcmp(p->mount, "C:");
     swprintf(file, 400, L"%lsWindows%cSystem32%cwinload.efi", root, 0x5C, 0x5C);

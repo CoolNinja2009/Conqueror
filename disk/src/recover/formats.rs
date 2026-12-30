@@ -522,21 +522,29 @@ fn ole(s: &mut Src) -> Option<(u64, &'static str)> {
     let size = 1u64 << shift;
     let place = |n: u32| (u64::from(n) + 1) * size;
     let count = u32le(&h, 44) as usize;
+    if count == 0 || count as u64 > s.limit / size {
+        return None;
+    }
     let mut fats: Vec<u32> = (0..109).map(|i| u32le(&h, 76 + i * 4)).filter(|n| *n < 0xFFFF_FFFA).collect();
     let mut next = u32le(&h, 68);
     let mut left = u32le(&h, 72).min(1 << 16);
-    while next < 0xFFFF_FFFA && left > 0 {
+    while next < 0xFFFF_FFFA && left > 0 && fats.len() < count {
         let b = s.get(place(next), size as usize)?.to_vec();
         let n = size as usize / 4 - 1;
         fats.extend((0..n).map(|i| u32le(&b, i * 4)).filter(|n| *n < 0xFFFF_FFFA));
         next = u32le(&b, n * 4);
         left -= 1;
     }
-    if count == 0 || fats.len() < count {
+    fats.truncate(count);
+    // a damaged list can be a circle that names the same sectors again and again
+    let mut each = fats.clone();
+    each.sort_unstable();
+    each.dedup();
+    if each.len() < count {
         return None;
     }
     let mut last = 0u64;
-    for (i, f) in fats[..count].iter().enumerate() {
+    for (i, f) in fats.iter().enumerate() {
         let b = s.get(place(*f), size as usize)?;
         if let Some(j) = (0..size as usize / 4).rev().find(|j| u32le(b, j * 4) != 0xFFFF_FFFF) {
             last = i as u64 * (size / 4) + j as u64;

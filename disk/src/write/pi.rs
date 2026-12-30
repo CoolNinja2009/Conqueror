@@ -131,12 +131,13 @@ pub fn files(way: Way, s: &Settings, salt: &str) -> Vec<(String, Vec<u8>)> {
     let mut add = |name: &str, text: String| out.push((name.into(), text.into_bytes()));
     match way {
         Way::CloudInit => {
+            // in YAML, a name such as `on` or `123` without quotes is no text
             let mut t = String::from("#cloud-config\n");
             if !s.host.is_empty() {
-                t += &format!("hostname: {}\nmanage_etc_hosts: true\n", s.host);
+                t += &format!("hostname: {}\nmanage_etc_hosts: true\n", *quoted(&s.host));
             }
             if !s.user.is_empty() {
-                t += &format!("users:\n- name: {}\n  groups: {GROUPS}\n  shell: /bin/bash\n  lock_passwd: false\n  passwd: {}\n", s.user, *quoted(&hash));
+                t += &format!("users:\n- name: {}\n  groups: {GROUPS}\n  shell: /bin/bash\n  lock_passwd: false\n  passwd: {}\n", *quoted(&s.user), *quoted(&hash));
             }
             if s.ssh {
                 t += "enable_ssh: true\nssh_pwauth: true\n";
@@ -283,7 +284,7 @@ mod tests {
         let s = settings(json!({"host": "raspi", "user": "pi", "password": "topsecret", "ssid": "My \"net\"", "psk": "pass\\word: #1\"", "country": "de", "ssh": true})).ok().unwrap();
         let all = |w: Way| files(w, &s, "abcdefghijklmnop").into_iter().map(|(n, t)| (n, String::from_utf8(t).unwrap())).collect::<Vec<_>>();
         let c = all(Way::CloudInit);
-        assert!(c[0].1.starts_with("#cloud-config\nhostname: raspi\n") && c[0].1.contains("  passwd: \"$6$abcdefghijklmnop$") && c[0].1.contains("ssh_pwauth: true"));
+        assert!(c[0].1.starts_with("#cloud-config\nhostname: \"raspi\"\n") && c[0].1.contains("  passwd: \"$6$abcdefghijklmnop$") && c[0].1.contains("ssh_pwauth: true"));
         assert!(c[1].1.contains("        \"My \\\"net\\\"\":\n          password: \"pass\\\\word: #1\\\"\"\n") && c[1].1.contains("regulatory-domain: \"DE\""), "{}", c[1].1);
         let t = all(Way::Custom);
         assert!(t[0].1.contains("password_encrypted = true") && t[0].1.contains("ssid = \"My \\\"net\\\"\"") && t[0].1.contains("country = \"DE\""));
@@ -293,6 +294,9 @@ mod tests {
             assert!(!t.contains("topsecret"));
         }
         assert_eq!(limits(Way::Files, &s).len(), 1);
+        let odd = settings(json!({"host": "123", "user": "no", "password": "topsecret"})).ok().unwrap();
+        let odd = String::from_utf8(files(Way::CloudInit, &odd, "a")[0].1.clone()).unwrap();
+        assert!(odd.contains("hostname: \"123\"\n") && odd.contains("- name: \"no\"\n"), "{odd}");
         let open = settings(json!({"ssid": "x", "country": "DE"})).ok().unwrap();
         assert!(String::from_utf8(files(Way::CloudInit, &open, "a")[1].1.clone()).unwrap().contains("        \"x\": {}\n"));
     }

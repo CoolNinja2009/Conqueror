@@ -53,6 +53,7 @@ typedef struct Run {
     DiskReadInfo i;
     uint64_t limit;
     bool paused, eject, retry;
+    bool stopped;              /* Stop, before the copy began */
     char **roots;              /* sources and targets: nobody may eject their drives */
     int n_roots, targets_at;
     double started;
@@ -73,6 +74,9 @@ typedef struct Bin {
     uint64_t listed;           /* all that the mirror had to remove */
     char *told;                /* the members of copy_deleted */
     size_t told_len, told_cap;
+    char **roots;              /* of the run: the removes still use the targets */
+    int n_roots, targets_at;
+    bool eject;                /* the targets, after the removes */
 } Bin;
 
 static struct {
@@ -99,6 +103,7 @@ static struct {
     DiskRead *list;
     bool again, read, no_program;
     DiskRead *small;           /* a request without an answer that matters */
+    DiskRead *deleted;         /* copy_deleted. Its own place, so another request does not drop it */
     char gone[24];             /* the job that it removes */
     Bin bin;
 } C;
@@ -142,7 +147,7 @@ static Run *run_of(const char *id) {
     for (int i = 0; i < C.n; i++) if (!strcmp(C.run[i].id, id)) return &C.run[i];
     return NULL;
 }
-bool ui_copies_busy(void) { return C.n > 0 || C.bin.job; }
+bool ui_copies_busy(void) { return C.n > 0 || C.bin.id[0]; }
 
 static void list_read(void) {
     if (C.list) { C.again = true; return; }
@@ -167,13 +172,16 @@ const char *ui_copies_use_drive(const wchar_t *drive) {
     for (int i = 0; i < C.n; i++)
         for (int k = 0; k < C.run[i].n_roots; k++)
             if (drive_of(C.run[i].roots[k], r) && !plat_path_cmp(r, drive)) return C.run[i].title;
+    for (int k = 0; k < C.bin.n_roots; k++)
+        if (drive_of(C.bin.roots[k], r) && !plat_path_cmp(r, drive)) return C.bin.title;
     return NULL;
 }
-static void eject(const Run *r) {
+/* The targets of a copy that is over. Its roots are out of the run, so UC_DRIVE_EJECT sees no copy on them. */
+static void eject(char *const *roots, int first, int n_roots) {
     wchar_t d[ADDR_MAX], seen[COPY_TARGETS][8];
     int n = 0;
-    for (int i = r->targets_at; i < r->n_roots && n < COPY_TARGETS; i++) {
-        if (!drive_of(r->roots[i], d) || plat_drive_type(d) == PLAT_DRIVE_FIXED || plat_drive_type(d) == PLAT_DRIVE_REMOTE) continue;
+    for (int i = first; i < n_roots && n < COPY_TARGETS; i++) {
+        if (!drive_of(roots[i], d) || plat_drive_type(d) == PLAT_DRIVE_FIXED || plat_drive_type(d) == PLAT_DRIVE_REMOTE) continue;
         bool old = false;
         for (int k = 0; k < n; k++) old |= !wcsncmp(seen[k], d, 7);
         if (old && d[1] == L':') continue;
@@ -186,12 +194,15 @@ static void eject(const Run *r) {
 
 /* ---- the running copies -------------------------------------------------------------------------------------------------- */
 
+static void roots_free(char **roots, int n) {
+    for (int i = 0; i < n; i++) free(roots[i]);
+    free(roots);
+}
 static void run_free(Run *r) {
     disk_read_free(r->read);
     disk_read_free(r->shadow);
     free(r->shadows);
-    for (int i = 0; i < r->n_roots; i++) free(r->roots[i]);
-    free(r->roots);
+    roots_free(r->roots, r->n_roots);
     *r = C.run[--C.n];
     memset(&C.run[C.n], 0, sizeof *r);
     db_set_bool("copies.open", C.n > 0);
@@ -285,6 +296,7 @@ static void bin_free(void) {
     free(C.bin.was);
     free(C.bin.at);
     free(C.bin.told);
+    roots_free(C.bin.roots, C.bin.n_roots);
     memset(&C.bin, 0, sizeof C.bin);
 }
 static void bin_page(void) {
@@ -311,9 +323,9 @@ static void shadow_step(Run *r) {
         free(b);
     }
     disk_read_info(r->shadow, &i);
-    if (!r->read && r->volumes <= 0 && i.state == DISK_READ_RUNNING) { if (!run_begin(r)) disk_read_stop(r->shadow); }
+    if (!r->read && !r->stopped && r->volumes <= 0 && i.state == DISK_READ_RUNNING) { if (!run_begin(r)) disk_read_stop(r->shadow); }
     else if (!r->read && i.state >= DISK_READ_DONE) {
-        if (strcmp(i.code, "cancelled")) app_toast("Windows couldn't make a snapshot of the drive. Close the programs that use the files, then try again.");
+        if (!r->stopped && strcmp(i.code, "cancelled")) app_toast("Windows couldn't make a snapshot of the drive. Close the programs that use the files, then try again.");
         run_free(r);
         list_read();
     }
@@ -322,7 +334,7 @@ static void shadow_step(Run *r) {
 static void run_end(Run *r) {
     char t[300], s[700];
     CopyEnd e = { 0 };
-    bool done = r->i.state == DISK_READ_DONE;
+    bool done = r->i.state == DISK_READ_DONE, out = false, removes = false;
     if (done) {
         copy_end_read(&e, disk_read_result(r->read));
         copy_end_text(&e, r->mode, r->check, t, sizeof t);
@@ -335,12 +347,15 @@ static void run_end(Run *r) {
             snprintf(C.bin.id, sizeof C.bin.id, "%s", r->id);
             snprintf(C.bin.title, sizeof C.bin.title, "%s", r->title);
             C.bin.listed = e.deletes + e.kept;
+            C.bin.eject = r->eject;
+            removes = true;
             bin_page();
         } else if ((e.deletes || e.kept) && e.failed) app_toast("%s: %s Because of that, no files were removed from the mirror.", r->title, t);
         else if (e.deletes || e.kept) {
             copy_bin_text(0, 0, e.deletes + e.kept, t, sizeof t);
             app_toast("%s: %s", r->title, t);
-        } else if (r->eject && !e.failed) eject(r);
+            out = r->eject && !e.failed;
+        } else out = r->eject && !e.failed;
     } else if (r->i.state == DISK_READ_FAILED) {
         app_toast("%s: %s", r->title, fail_text(&r->i));
         app.toast_cmd = UC_DISKS_COPIES;
@@ -354,7 +369,16 @@ static void run_end(Run *r) {
         for (int i = 0; i < n; i++) free(w[i]);
         free(w);
     }
+    char **roots = r->roots;
+    int n_roots = r->n_roots, targets_at = r->targets_at;
+    r->roots = NULL;
+    r->n_roots = 0;
     run_free(r);
+    if (removes) { C.bin.roots = roots; C.bin.n_roots = n_roots; C.bin.targets_at = targets_at; }
+    else {
+        if (out) eject(roots, targets_at, n_roots);
+        roots_free(roots, n_roots);
+    }
     list_read();
 }
 
@@ -430,7 +454,8 @@ static void bin_end(void) {
     char *a = malloc(cap);
     if (a) {
         snprintf(a, cap, "{\"job\":\"%s\",\"items\":[%s]}", C.bin.id, C.bin.told ? C.bin.told : "");
-        if (!C.small) C.small = ask("copy_deleted", a);
+        disk_read_free(C.deleted);
+        C.deleted = ask("copy_deleted", a);
         free(a);
     }
     char what[260], text_[500];
@@ -440,7 +465,14 @@ static void bin_end(void) {
     copy_bin_text((uint64_t)binned, (uint64_t)(n - binned), C.bin.listed > (uint64_t)n ? C.bin.listed - (uint64_t)n : 0, text_, sizeof text_);
     if (text_[0]) app_toast("%s: %s", C.bin.title, text_);
     if (undo) ui_undo_toast();
+    bool out = C.bin.eject;
+    char **roots = C.bin.roots;
+    int n_roots = C.bin.n_roots, targets_at = C.bin.targets_at;
+    C.bin.roots = NULL;
+    C.bin.n_roots = 0;
     bin_free();
+    if (out) eject(roots, targets_at, n_roots);
+    roots_free(roots, n_roots);
 }
 /* Removes the next part: all files, then, one level after the other, the folders that are empty now. */
 static void bin_next(void) {
@@ -490,6 +522,7 @@ static void bin_step(void) {
         bin_next();
         return;
     }
+    if (C.bin.id[0] && !C.bin.job) { bin_free(); return; }    /* the list could not be asked for: no file goes */
     OpsResult r;
     if (!C.bin.job || !ops_finished(C.bin.job, &r)) return;
     bin_take();
@@ -1162,7 +1195,7 @@ static void run_buttons(Run *r, int k) {
         r->paused = !r->paused;
         disk_read_say(r->read, r->paused ? "pause" : "resume", 0);
     }
-    if (ui_button(BARE_IDI("cp_halt", (uint32_t)k), 0, "Stop", true, false).clicked) disk_read_stop(r->read ? r->read : r->shadow);
+    if (ui_button(BARE_IDI("cp_halt", (uint32_t)k), 0, "Stop", true, false).clicked) { r->stopped = true; disk_read_stop(r->read ? r->read : r->shadow); }
 }
 
 #define CARD(idv, lbl) bare_column(.id = (idv), .width = BARE_GROW, .padding = 14, .gap = 8, .radius = L.liquid ? 16.0f : 6.0f, .color = L.field, .border = 1, \
@@ -1312,6 +1345,11 @@ void ui_copies_frame(void) {
             C.again = true;
         }
     }
+    if (C.deleted) {
+        DiskReadInfo i;
+        disk_read_info(C.deleted, &i);
+        if (i.state >= DISK_READ_DONE) { disk_read_free(C.deleted); C.deleted = NULL; C.again = true; }
+    }
     if (C.again && !C.list) list_read();
     if (C.list) {
         DiskReadInfo i;
@@ -1349,6 +1387,7 @@ void ui_copies_quit(void) {
     if (C.jobs.n) copy_jobs_free(&C.jobs);
     disk_read_free(C.list);
     disk_read_free(C.small);
-    C.list = C.small = NULL;
+    disk_read_free(C.deleted);
+    C.list = C.small = C.deleted = NULL;
     bin_free();
 }

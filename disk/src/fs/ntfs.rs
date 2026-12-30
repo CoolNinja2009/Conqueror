@@ -772,12 +772,13 @@ impl FileSystem for Ntfs {
         let n = (entry.size - offset).min(buf.len() as u64) as usize;
         if entry.resident {
             let r = self.record_at(entry.id)?;
-            let name = entry.path.rsplit('/').next().and_then(|l| l.split_once(':')).map_or("", |(_, s)| s);
+            // only the entry of a named stream has no mark. The name of a file that Linux made can have a colon too.
+            let name = if entry.mark != 0 { "" } else { entry.path.rsplit('/').next().and_then(|l| l.rsplit_once(':')).map_or("", |(_, s)| s) };
             let find = |r: &[u8]| attributes(r).filter(|(k, a)| *k == 0x80 && &*attribute_name(a) == name).find_map(|(_, a)| resident(a)).map(<[u8]>::to_vec);
             // a long attribute list can put small data into an extension record
             let value = match find(&r) {
                 Some(v) => Some(v),
-                None => self.listed(&r)?.into_iter().find_map(|n| self.record_at(n).ok().and_then(|x| find(&x))),
+                None => self.listed(&r)?.into_iter().find_map(|n| self.record_at(n | (entry.id & OLD)).ok().and_then(|x| find(&x))),
             };
             let value = value.ok_or_else(|| damaged("the data of the file is missing"))?;
             let from = value.get(offset as usize..).unwrap_or_default();

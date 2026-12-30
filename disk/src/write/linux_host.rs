@@ -56,6 +56,15 @@ fn mount_info(text: &str) -> Vec<Mounted> {
         .collect()
 }
 
+/// The device of the file system that has a file, also for btrfs: the device number of its files is in no folder of /sys.
+pub(super) fn device_of(file: &str) -> Option<String> {
+    let f = fs::OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_CLOEXEC).open(file).ok()?;
+    let info = fs::read_to_string(format!("/proc/self/fdinfo/{}", f.as_raw_fd())).ok()?;
+    let id = info.lines().find_map(|l| l.strip_prefix("mnt_id:"))?.trim();
+    let mounts = mount_info(&fs::read_to_string("/proc/self/mountinfo").ok()?);
+    class_name(&mounts.into_iter().find(|m| m.id == id)?.source)
+}
+
 /// The mounts of these devices, the last mount first: a mount can be on top of another one.
 fn mounts_on(info: Vec<Mounted>, hit: impl Fn(&str, &str) -> bool) -> Vec<Mounted> {
     info.into_iter().rev().filter(|m| hit(&m.dev, &m.source)).collect()
@@ -175,8 +184,13 @@ fn trim(name: &str, start: u64, length: u64, go: &dyn Fn() -> Result<(), Fail>) 
     if number(&dir, "queue/discard_max_bytes") == 0 {
         return Err(Fail::unsupported("The disk has no TRIM."));
     }
-    let mount = mounts_of(&BTreeSet::from([part]))?.into_iter().next().ok_or_else(|| Fail::unsupported("The partition isn't mounted."))?;
-    let folder = open_mount(&mount)?;
+    let mounts = mounts_of(&BTreeSet::from([part]))?;
+    let last = mounts.first().ok_or_else(|| Fail::unsupported("The partition isn't mounted."))?;
+    // a mount of one file, or one behind another mount, doesn't open. Each other mount of the partition is as good
+    let (mount, folder) = match mounts.iter().find_map(|m| Some((m, open_mount(m).ok()?))) {
+        Some(m) => m,
+        None => (last, open_mount(last)?),
+    };
     // SAFETY: the call writes the struct, which is only numbers.
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
     // SAFETY: the file is open and the struct lives until the end of the call.

@@ -160,7 +160,13 @@ pub fn change(h: &mut Hive, windows: &Path) -> Result<Vec<String>, Fail> {
 fn drivers_of(folder: &Path) -> Result<Vec<(String, u64)>, Fail> {
     let (mut todo, mut all, mut seen) = (vec![folder.to_path_buf()], Vec::new(), 0);
     while let Some(dir) = todo.pop() {
-        for entry in fs::read_dir(&dir)? {
+        let entries = match fs::read_dir(&dir) {
+            Ok(e) => e,
+            // the root of an NTFS drive has "System Volume Information", which only the system can read
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && dir != folder => continue,
+            Err(e) => return Err(e.into()),
+        };
+        for entry in entries {
             let entry = entry?;
             seen += 1;
             if seen > MOST_ITEMS {
