@@ -43,7 +43,7 @@ typedef struct SkullParams { float view[4]; } SkullParams;
 typedef struct FieldParams { float ext[4], rad[N][4]; } FieldParams;
 typedef struct PhonkParams {
     float view[4], cam[4], env[4], glow[4], core[4], back[4], mix1[4], mix2[4], centre[4], crop[4], field[4], timer[4];
-    float digits[8], ring[64];
+    float extra[4], back2[4], caption[4], digits[8], title[24], ring[64];
 } PhonkParams;
 typedef struct ZoomParams { float info[4], size[4]; } ZoomParams;
 typedef struct BloomParams { float info[4]; } BloomParams;
@@ -52,49 +52,201 @@ typedef struct PostParams { float k[4], size[4]; } PostParams;
 
 /* ---- the looks ------------------------------------------------------------------------------------------------- */
 
-typedef enum Back { BACK_SKULLS, BACK_COVER, BACK_FACE, BACK_NONE } Back;
+/* The backgrounds. The numbers are also in vis_phonk.glsl and vis_skull.glsl. */
+typedef enum Back {
+    BACK_SKULLS, BACK_COVER, BACK_FACE, BACK_NONE,
+    BACK_WARRIOR,   /* a dark figure in front of a light */
+    BACK_EYE,       /* one large eye */
+    BACK_HAZE,      /* a column of light */
+    BACK_NEBULA,    /* clouds of two colours and stars */
+    BACK_STARE,     /* two eyes in the dark */
+    BACK_BONES,     /* a pile of large skulls */
+    BACK_KING       /* one large skull */
+} Back;
+
+/* The pictures in the disc. */
+typedef enum Disc { DISC_NONE, DISC_ARCS, DISC_CLAWS, DISC_MEDALS, DISC_THORNS, DISC_SWIRL } Disc;
+
+/* How the sound moves the outline: up to four peaks on each side. u is 0 at the top and 1 at the bottom. */
+typedef struct Shape {
+    struct { float u, width, gain; } peak[4];
+    float base;     /* how much the spectrum moves the rest of the outline */
+    float gap;      /* the width of the dip at the top, 0 for none */
+    float low;      /* how far the shape goes below the disc: the song time goes down */
+} Shape;
+
+typedef enum ShapeId {
+    SHAPE_CAT, SHAPE_BUNNY, SHAPE_HORN, SHAPE_BAT, SHAPE_BULL, SHAPE_STAR, SHAPE_DEMON, SHAPE_FLIP, SHAPE_PLANET, SHAPE_CROWN,
+    SHAPE_DIAMOND, SHAPE_RING, SHAPE_COUNT
+} ShapeId;
+
+static const Shape SHAPES[SHAPE_COUNT] = {
+    [SHAPE_CAT]     = { { { 0.165f, 0.085f, 1.00f } }, 0.50f, 0.13f, 0 },
+    [SHAPE_BUNNY]   = { { { 0.095f, 0.044f, 1.25f } }, 0.38f, 0.075f, 0 },
+    [SHAPE_HORN]    = { { { 0.000f, 0.050f, 1.20f } }, 0.40f, 0, 0 },
+    [SHAPE_BAT]     = { { { 0.330f, 0.075f, 1.15f }, { 0.13f, 0.035f, 0.30f } }, 0.30f, 0.10f, 0 },
+    [SHAPE_BULL]    = { { { 0.240f, 0.050f, 1.15f } }, 0.38f, 0.10f, 0 },
+    [SHAPE_STAR]    = { { { 0.000f, 0.045f, 0.62f }, { 0.27f, 0.05f, 0.85f }, { 0.54f, 0.05f, 0.62f }, { 0.80f, 0.05f, 0.62f } }, 0.20f, 0, 0.5f },
+    [SHAPE_DEMON]   = { { { 0.150f, 0.050f, 1.05f }, { 0.46f, 0.04f, 0.35f }, { 0.86f, 0.05f, 0.62f } }, 0.28f, 0.12f, 0.6f },
+    [SHAPE_FLIP]    = { { { 0.855f, 0.070f, 0.85f } }, 0.34f, 0, 0.8f },
+    [SHAPE_PLANET]  = { { { 0.500f, 0.060f, 1.00f } }, 0.22f, 0, 0 },
+    [SHAPE_CROWN]   = { { { 0.000f, 0.030f, 0.80f }, { 0.115f, 0.030f, 1.00f }, { 0.23f, 0.030f, 0.70f } }, 0.34f, 0, 0 },
+    [SHAPE_DIAMOND] = { { { 0.000f, 0.065f, 0.90f }, { 0.50f, 0.06f, 0.75f }, { 1.00f, 0.065f, 0.62f } }, 0.18f, 0, 0.5f },
+    [SHAPE_RING]    = { { { 0, 0, 0 } }, 0.60f, 0.10f, 0 },
+};
 
 typedef struct Look {
     float glow[3], core[3], back[3];
+    float back2[3];                 /* the second colour of the nebula, and of the light in an eye */
     Back kind;
+    ShapeId shape;
+    Disc disc;
     float amp;                      /* how far the kick moves the outline (units) */
     float line;                     /* the half width of the outline (units) */
     float glow_k;
     float smoke, liquid;
     float echo, echo_w;             /* the strength and the width of the echoes */
     float echo_gap;                 /* seconds between two echoes */
-    float sparks, text, arcs, inner;
+    float sparks, dust, text, inner;
+    float stars;                    /* the throwing stars at the sides */
+    float caption;                  /* the title below the disc */
     float punch;                    /* the zoom of the camera on a kick */
     float blur;                     /* the zoom blur on a kick */
     float dark, light;              /* the light of the room in a quiet part and on a kick */
     float bloom;
 } Look;
 
-/* In the order of VisPhonkLook. */
+#define TONE(r, g, b, cr, cg, cb) .glow = { r, g, b }, .core = { cr, cg, cb }, .back = { (r) * 0.90f, (g) * 0.90f, (b) * 0.90f }
+#define GOLD    TONE(1.00f, 0.78f, 0.05f, 1.00f, 0.95f, 0.55f)
+#define GREEN   TONE(0.06f, 1.00f, 0.10f, 0.75f, 1.00f, 0.70f)
+#define WHITE   TONE(0.80f, 0.84f, 0.82f, 1.00f, 1.00f, 1.00f)
+#define RED     TONE(1.00f, 0.05f, 0.10f, 1.00f, 0.62f, 0.60f)
+#define BLUE    TONE(0.08f, 0.22f, 1.00f, 0.66f, 0.78f, 1.00f)
+#define VIOLET  TONE(0.42f, 0.12f, 1.00f, 0.86f, 0.74f, 1.00f)
+#define MAGENTA TONE(1.00f, 0.05f, 0.85f, 1.00f, 0.74f, 0.98f)
+#define CYAN    TONE(0.05f, 0.85f, 0.90f, 0.72f, 1.00f, 1.00f)
+#define ORANGE  TONE(1.00f, 0.40f, 0.05f, 1.00f, 0.84f, 0.60f)
+#define LIME    TONE(0.55f, 1.00f, 0.02f, 0.92f, 1.00f, 0.60f)
+#define CREAM   TONE(1.00f, 0.74f, 0.36f, 1.00f, 0.95f, 0.82f)
+
+/* What the videos have in common. A preset starts from one of these, and the later values of its row replace them. */
+#define FLUID  .amp = 1.35f, .line = 0.012f, .glow_k = 1.0f, .smoke = 0.95f, .liquid = 1.0f, .echo = 0.75f, .echo_w = 0.020f, .echo_gap = 0.040f, \
+               .sparks = 0.55f, .punch = 0.40f, .blur = 0.16f, .dark = 0.10f, .light = 0.75f, .bloom = 1.0f
+#define FLOOD  .amp = 1.55f, .line = 0.028f, .glow_k = 1.9f, .smoke = 1.0f, .liquid = 0.9f, .echo = 0.85f, .echo_w = 0.045f, .echo_gap = 0.045f, \
+               .sparks = 0.40f, .punch = 0.55f, .blur = 0.36f, .dark = 0.12f, .light = 1.05f, .bloom = 1.6f
+#define SHARP  .amp = 1.60f, .line = 0.032f, .glow_k = 1.1f, .echo = 1.0f, .echo_w = 0.028f, .echo_gap = 0.050f, \
+               .sparks = 1.6f, .punch = 0.34f, .blur = 0.08f, .dark = 0.14f, .light = 0.80f, .bloom = 0.8f
+#define CALM   .shape = SHAPE_RING, .amp = 0.40f, .line = 0.010f, .glow_k = 0.8f, .smoke = 1.1f, .liquid = 1.0f, .echo = 0.20f, .echo_w = 0.018f, \
+               .echo_gap = 0.050f, .sparks = 0.35f, .punch = 0.20f, .blur = 0.05f, .dark = 0.25f, .light = 0.85f, .bloom = 1.0f
+#define STAGE  .amp = 1.15f, .line = 0.018f, .glow_k = 0.8f, .echo = 0.55f, .echo_w = 0.028f, .echo_gap = 0.045f, \
+               .sparks = 0.45f, .dust = 0.6f, .punch = 0.28f, .blur = 0.12f, .dark = 0.24f, .light = 1.00f, .bloom = 0.8f
+
+#ifdef __clang__
+#pragma clang diagnostic ignored "-Winitializer-overrides"
+#endif
+
 static const Look LOOKS[] = {
-    /* Liquid */
-    { { 1.00f, 0.78f, 0.05f }, { 1.00f, 0.95f, 0.55f }, { 0.95f, 0.74f, 0.06f }, BACK_SKULLS, 1.35f, 0.012f, 1.0f,
-      0.95f, 1.0f, 0.75f, 0.020f, 0.040f, 0.55f, 0, 0, 0, 0.42f, 0.16f, 0.10f, 0.75f, 1.0f },
-    /* Hyper */
-    { { 0.06f, 1.00f, 0.10f }, { 0.75f, 1.00f, 0.70f }, { 0.05f, 0.80f, 0.08f }, BACK_SKULLS, 1.60f, 0.030f, 1.5f,
-      1.00f, 0.9f, 0.85f, 0.040f, 0.045f, 0.45f, 0, 0, 0, 0.55f, 0.34f, 0.10f, 1.00f, 1.5f },
-    /* Neon */
-    { { 1.00f, 0.10f, 0.20f }, { 1.00f, 1.00f, 1.00f }, { 0.85f, 0.10f, 0.14f }, BACK_SKULLS, 1.75f, 0.034f, 1.2f,
-      0.30f, 0, 1.0f, 0.030f, 0.050f, 1.30f, 0, 0, 0, 0.36f, 0.10f, 0.14f, 0.80f, 0.8f },
-    /* Grin */
-    { { 0.18f, 1.00f, 0.12f }, { 0.80f, 1.00f, 0.30f }, { 1.00f, 0.02f, 0.03f }, BACK_FACE, 1.05f, 0.050f, 0.9f,
-      0, 0.35f, 0.25f, 0.030f, 0.040f, 0.25f, 0, 0, 1.0f, 0.30f, 0.12f, 0.22f, 1.00f, 1.1f },
-    /* Text ring */
-    { { 0.95f, 0.95f, 1.00f }, { 1.00f, 1.00f, 1.00f }, { 1.00f, 1.00f, 1.00f }, BACK_COVER, 1.05f, 0.018f, 0.7f,
-      0, 0, 0.45f, 0.028f, 0.045f, 0.90f, 1.0f, 0, 0, 0.32f, 0.20f, 0.10f, 1.00f, 0.7f },
-    /* Halo */
-    { { 1.00f, 0.05f, 0.08f }, { 1.00f, 0.55f, 0.50f }, { 0.75f, 0.04f, 0.05f }, BACK_NONE, 0.55f, 0.010f, 0.8f,
-      1.10f, 0.45f, 0.20f, 0.018f, 0.050f, 0.35f, 0, 0, 0, 0.22f, 0.06f, 0.25f, 0.85f, 1.0f },
-    /* Chrome */
-    { { 1.00f, 0.52f, 0.22f }, { 1.00f, 0.94f, 0.86f }, { 0.80f, 0.42f, 0.20f }, BACK_SKULLS, 1.45f, 0.055f, 1.4f,
-      0, 0, 0.60f, 0.045f, 0.045f, 0.50f, 0, 1.0f, 0, 0.30f, 0.14f, 0.16f, 0.75f, 1.2f },
+    [VIS_PHONK_LIQUID]    = { GOLD, FLUID, .kind = BACK_SKULLS },
+    [VIS_PHONK_HYPER]     = { GREEN, FLOOD, .kind = BACK_SKULLS },
+    [VIS_PHONK_NEON]      = { .glow = { 1.00f, 0.10f, 0.20f }, .core = { 1, 1, 1 }, .back = { 0.85f, 0.10f, 0.14f }, SHARP, .kind = BACK_SKULLS,
+                              .amp = 1.75f, .smoke = 0.3f },
+    [VIS_PHONK_GRIN]      = { .glow = { 0.18f, 1.00f, 0.12f }, .core = { 0.80f, 1.00f, 0.30f }, .back = { 1.00f, 0.02f, 0.03f }, STAGE,
+                              .kind = BACK_FACE, .amp = 1.05f, .line = 0.050f, .liquid = 0.35f, .echo = 0.25f, .inner = 1, .dust = 0, .bloom = 1.1f },
+    [VIS_PHONK_TEXT]      = { .glow = { 0.95f, 0.95f, 1.00f }, .core = { 1, 1, 1 }, .back = { 1, 1, 1 }, STAGE, .kind = BACK_COVER, .text = 1,
+                              .sparks = 0.9f, .dark = 0.10f, .blur = 0.20f },
+    [VIS_PHONK_HALO]      = { RED, CALM, .kind = BACK_NONE, .liquid = 0.45f },
+    [VIS_PHONK_CHROME]    = { .glow = { 1.00f, 0.52f, 0.22f }, .core = { 1.00f, 0.94f, 0.86f }, .back = { 0.80f, 0.42f, 0.20f }, STAGE,
+                              .kind = BACK_SKULLS, .disc = DISC_ARCS, .amp = 1.45f, .line = 0.055f, .glow_k = 1.4f, .dust = 0, .bloom = 1.2f, .light = 0.8f },
+
+    /* the shapes */
+    [VIS_PHONK_BUNNY]     = { GOLD, FLUID, .kind = BACK_SKULLS, .shape = SHAPE_BUNNY },
+    [VIS_PHONK_GHOST]     = { WHITE, FLOOD, .kind = BACK_SKULLS, .shape = SHAPE_BUNNY },
+    [VIS_PHONK_FROST]     = { WHITE, FLUID, .kind = BACK_NONE },
+    [VIS_PHONK_HORN]      = { CYAN, FLUID, .kind = BACK_KING, .shape = SHAPE_HORN },
+    [VIS_PHONK_BAT]       = { BLUE, FLUID, .kind = BACK_KING, .shape = SHAPE_BAT },
+    [VIS_PHONK_STAR]      = { WHITE, FLUID, .kind = BACK_SKULLS, .shape = SHAPE_STAR },
+    [VIS_PHONK_BULL]      = { VIOLET, FLUID, .kind = BACK_SKULLS, .shape = SHAPE_BULL },
+    [VIS_PHONK_DEMON]     = { RED, FLUID, .kind = BACK_KING, .shape = SHAPE_DEMON },
+    [VIS_PHONK_FLIP]      = { VIOLET, FLUID, .kind = BACK_NONE, .shape = SHAPE_FLIP },
+    [VIS_PHONK_PLANET]    = { WHITE, CALM, .kind = BACK_NEBULA, .back2 = { 0.20f, 0.25f, 0.35f }, .shape = SHAPE_PLANET, .amp = 1.0f },
+    [VIS_PHONK_CROWN]     = { MAGENTA, FLUID, .kind = BACK_SKULLS, .shape = SHAPE_CROWN },
+    [VIS_PHONK_DIAMOND]   = { VIOLET, FLUID, .kind = BACK_NONE, .shape = SHAPE_DIAMOND },
+
+    /* the warrior */
+    [VIS_PHONK_SHADOW]    = { WHITE, STAGE, .kind = BACK_WARRIOR, .back2 = { 1.0f, 0.03f, 0.05f }, .disc = DISC_MEDALS, .stars = 1 },
+    [VIS_PHONK_RONIN]     = { GOLD, STAGE, .kind = BACK_WARRIOR, .back2 = { 1.0f, 0.95f, 0.6f }, .disc = DISC_MEDALS, .stars = 1, .shape = SHAPE_BUNNY },
+    [VIS_PHONK_INFERNO]   = { RED, STAGE, .kind = BACK_WARRIOR, .back2 = { 1.0f, 0.7f, 0.3f }, .disc = DISC_MEDALS, .stars = 1, .smoke = 0.6f, .glow_k = 1.3f },
+    [VIS_PHONK_SPIRIT]    = { GREEN, STAGE, .kind = BACK_WARRIOR, .back2 = { 0.8f, 1.0f, 0.8f }, .disc = DISC_MEDALS, .stars = 1, .shape = SHAPE_DEMON,
+                              .liquid = 0.8f },
+
+    /* the eyes */
+    [VIS_PHONK_IRIS]      = { VIOLET, STAGE, .kind = BACK_EYE, .back = { 0.72f, 0.10f, 1.0f }, .back2 = { 1.0f, 0.35f, 1.0f }, .text = 1, .dust = 1.2f },
+    [VIS_PHONK_WATCHER]   = { CYAN, STAGE, .kind = BACK_EYE, .back = { 0.10f, 0.30f, 1.0f }, .back2 = { 0.10f, 1.0f, 0.40f }, .disc = DISC_CLAWS, .dust = 1.2f },
+    [VIS_PHONK_STARE]     = { BLUE, STAGE, .kind = BACK_STARE, .back2 = { 0.15f, 0.75f, 1.0f }, .text = 1, .dust = 1.0f },
+
+    /* the face in other colours */
+    [VIS_PHONK_BLUEGRIN]  = { .glow = { 0.10f, 0.50f, 1.0f }, .core = { 0.70f, 0.92f, 1.0f }, .back = { 0.04f, 0.24f, 1.0f }, STAGE, .kind = BACK_FACE,
+                              .disc = DISC_CLAWS, .dust = 0 },
+    [VIS_PHONK_TOXICGRIN] = { GREEN, FLOOD, .kind = BACK_FACE, .shape = SHAPE_BUNNY, .smoke = 0, .liquid = 0.6f, .inner = 1, .disc = DISC_CLAWS, .blur = 0.18f },
+    [VIS_PHONK_DEEPGRIN]  = { CYAN, SHARP, .kind = BACK_FACE, .back = { 0.02f, 0.42f, 0.42f }, .shape = SHAPE_DIAMOND, .amp = 0.8f, .line = 0.014f, .sparks = 0.4f,
+                              .liquid = 0.7f, .inner = 1 },
+    [VIS_PHONK_REDGRIN]   = { RED, STAGE, .kind = BACK_FACE, .shape = SHAPE_BULL, .disc = DISC_SWIRL, .dust = 0.8f, .line = 0.030f },
+
+    /* the ring of thorns */
+    [VIS_PHONK_THORNS]    = { ORANGE, STAGE, .kind = BACK_BONES, .disc = DISC_THORNS, .caption = 1, .line = 0.036f, .glow_k = 1.3f, .dust = 0.3f, .dark = 0.18f, .light = 0.8f },
+    [VIS_PHONK_POISON]    = { LIME, STAGE, .kind = BACK_BONES, .disc = DISC_THORNS, .shape = SHAPE_RING, .caption = 1, .amp = 0.5f, .line = 0.036f, .glow_k = 1.3f, .dust = 0.3f },
+    [VIS_PHONK_ICE]       = { BLUE, STAGE, .kind = BACK_BONES, .disc = DISC_THORNS, .shape = SHAPE_CROWN, .caption = 1, .line = 0.036f, .glow_k = 1.3f, .dust = 0.5f },
+    [VIS_PHONK_ROSE]      = { MAGENTA, STAGE, .kind = BACK_BONES, .disc = DISC_THORNS, .shape = SHAPE_BUNNY, .caption = 1, .line = 0.036f, .glow_k = 1.3f, .dust = 0.3f },
+
+    /* the column of light */
+    [VIS_PHONK_VELVET]    = { CREAM, STAGE, .kind = BACK_HAZE, .disc = DISC_SWIRL, .shape = SHAPE_BUNNY, .caption = 1, .line = 0.040f, .dust = 1.0f, .sparks = 0.1f },
+    [VIS_PHONK_FLARE]     = { CREAM, STAGE, .kind = BACK_HAZE, .disc = DISC_CLAWS, .shape = SHAPE_BULL, .line = 0.050f, .glow_k = 1.5f, .amp = 1.5f, .dust = 0.8f },
+    [VIS_PHONK_LEAF]      = { GREEN, STAGE, .kind = BACK_HAZE, .disc = DISC_CLAWS, .caption = 1, .dust = 1.6f, .sparks = 0, .light = 0.6f },
+
+    /* white lines and paper */
+    [VIS_PHONK_CONFETTI]  = { GOLD, SHARP, .core = { 1, 1, 1 }, .kind = BACK_SKULLS, .shape = SHAPE_BUNNY, .smoke = 0.5f, .sparks = 2.0f },
+    [VIS_PHONK_STORM]     = { WHITE, SHARP, .kind = BACK_SKULLS, .shape = SHAPE_STAR, .sparks = 2.4f },
+    [VIS_PHONK_CANDY]     = { MAGENTA, SHARP, .core = { 1, 1, 1 }, .kind = BACK_BONES, .shape = SHAPE_BULL, .smoke = 0.5f, .light = 1.0f },
+    [VIS_PHONK_AMETHYST]  = { VIOLET, SHARP, .core = { 1, 1, 1 }, .kind = BACK_NONE, .smoke = 0.4f, .sparks = 1.8f },
+
+    /* two colours */
+    [VIS_PHONK_NEBULA]    = { WHITE, STAGE, .kind = BACK_NEBULA, .back = { 1.0f, 0.03f, 0.10f }, .back2 = { 0.03f, 0.10f, 1.0f }, .text = 1, .shape = SHAPE_BUNNY, .dust = 1.0f },
+    [VIS_PHONK_AURORA]    = { WHITE, STAGE, .kind = BACK_NEBULA, .back = { 0.02f, 0.90f, 0.20f }, .back2 = { 1.0f, 0.03f, 0.05f }, .text = 1, .shape = SHAPE_PLANET, .dust = 1.0f },
+    [VIS_PHONK_GALAXY]    = { MAGENTA, STAGE, .kind = BACK_NEBULA, .back = { 0.85f, 0.05f, 0.90f }, .back2 = { 0.20f, 0.05f, 1.0f }, .text = 1, .shape = SHAPE_BAT, .dust = 1.4f },
+
+    /* a quiet ring */
+    [VIS_PHONK_EMBER]     = { ORANGE, CALM, .kind = BACK_SKULLS, .sparks = 0.9f },
+    [VIS_PHONK_EMERALD]   = { GREEN, CALM, .kind = BACK_NONE, .smoke = 0, .line = 0.034f, .glow_k = 1.6f, .amp = 0.7f },
+    [VIS_PHONK_OCEAN]     = { BLUE, CALM, .kind = BACK_STARE, .back2 = { 0.1f, 0.9f, 1.0f }, .smoke = 1.3f },
+
+    [VIS_PHONK_LIME]      = { LIME, FLOOD, .kind = BACK_SKULLS, .shape = SHAPE_CAT },
+    [VIS_PHONK_KING]      = { WHITE, STAGE, .kind = BACK_KING, .disc = DISC_ARCS, .dust = 1.4f, .line = 0.030f },
+    [VIS_PHONK_TIGER]     = { ORANGE, FLOOD, .kind = BACK_KING, .shape = SHAPE_BAT },
+    [VIS_PHONK_RAGE]      = { RED, FLOOD, .kind = BACK_SKULLS, .shape = SHAPE_CROWN },
+    [VIS_PHONK_VOID]      = { VIOLET, FLOOD, .kind = BACK_NONE, .shape = SHAPE_HORN, .smoke = 1.3f },
 };
 #define NLOOKS ((int)(sizeof LOOKS / sizeof LOOKS[0]))
+_Static_assert(sizeof LOOKS / sizeof LOOKS[0] == VIS_PHONK_COUNT, "LOOKS has a row for each preset");
+
+/* The colours of a preset, for the picker in the tab. */
+void vis_phonk_swatch(int look, float glow[3], float back[3]) {
+    const Look *k = &LOOKS[look >= 0 && look < NLOOKS ? look : 0];
+    memcpy(glow, k->glow, sizeof k->glow);
+    memcpy(back, k->back, sizeof k->back);
+}
+
+/* With "a different preset for each song", the preset comes from the names of the song, so a song keeps its preset. */
+static int look_of(const VisFrame *f) {
+    int look = (int)f->opt->phonk_look;
+    if (f->opt->phonk_change && ((f->title && *f->title) || (f->artist && *f->artist))) {
+        uint32_t x = 2166136261u;
+        for (const char *s = f->title; s && *s; s++) x = (x ^ (unsigned char)*s) * 16777619u;
+        for (const char *s = f->artist; s && *s; s++) x = (x ^ (unsigned char)*s) * 16777619u;
+        x ^= x >> 15;
+        look = (int)(x % (uint32_t)NLOOKS);
+    }
+    return look >= 0 && look < NLOOKS ? look : 0;
+}
 
 /* ---- the state ------------------------------------------------------------------------------------------------- */
 
@@ -338,12 +490,14 @@ static float level_at(const VisAudio *au, float t) {
     return au->level[i] + (au->level[i + 1] - au->level[i]) * (x - (float)i);
 }
 
-/* The radii of this frame. u is 0 at the top and 1 at the bottom. In the videos the kick is at u = 0.17 (30 degrees),
- * the voice and the synths are at u = 0.35 to 0.5, and the highs move the bottom a little. */
+/* The radii of this frame. u is 0 at the top and 1 at the bottom. The kick moves the peaks
+ * of the shape (30 degrees for the ears of a cat), and the spectrum moves the rest: the highs are at the bottom. */
 static void outline(const VisFrame *f, const Look *k, float out[N]) {
     float raw[N];
     const VisAudio *au = f->audio;
     float t = (float)fmod(f->time, 3600.0);
+    const Shape *shape = &SHAPES[k->shape];
+    float kick = au && au->nbands > 1 && !f->idle ? powf(level_at(au, 0.045f + 0.02f), 1.9f) : 0;   /* the low bands */
     for (int i = 0; i < N; i++) {
         float u = (float)i / (N - 1), v = 0;
         if (f->idle) {
@@ -351,9 +505,13 @@ static void outline(const VisFrame *f, const Look *k, float out[N]) {
         } else if (au && au->nbands > 1) {
             float l = level_at(au, 0.045f + fmaxf(u - 0.14f, 0) * 0.72f);
             v = powf(l, 1.9f);
-            float ear = expf(-powf((u - 0.165f) / 0.085f, 2));
-            v *= 0.50f * (1.0f - 0.55f * smoothstepf(0.45f, 1.0f, u)) * (1 - ear) + ear * (0.35f + 0.65f * clamp01(au->bass));
-            v *= 0.42f + 0.58f * smoothstepf(0.0f, 0.13f, u);   /* the gap between the two ears */
+            float ear = 0, tall = 0;
+            for (int j = 0; j < 4 && shape->peak[j].gain > 0; j++) {
+                float e = expf(-powf((u - shape->peak[j].u) / shape->peak[j].width, 2));
+                if (e * shape->peak[j].gain > tall) ear = e, tall = e * shape->peak[j].gain;
+            }
+            v = v * shape->base * (1.0f - 0.55f * smoothstepf(0.45f, 1.0f, u)) * (1 - ear) + tall * kick * (0.35f + 0.65f * clamp01(au->bass));
+            if (shape->gap > 0) v *= 0.42f + 0.58f * smoothstepf(0.0f, shape->gap, u);   /* the gap between the two ears */
         }
         raw[i] = v;
     }
@@ -378,7 +536,8 @@ static const float *past(float seconds) {
 
 /* ---- the colours ----------------------------------------------------------------------------------------------- */
 
-static void colours(const VisFrame *f, const Look *k, float glow[3], float core[3], float back[3]) {
+static void colours(const VisFrame *f, const Look *k, float glow[3], float core[3], float back[3], float back2[3]) {
+    memcpy(back2, k->back2, sizeof k->back2);
     memcpy(glow, k->glow, sizeof k->glow);
     memcpy(core, k->core, sizeof k->core);
     memcpy(back, k->back, sizeof k->back);
@@ -401,6 +560,7 @@ static void colours(const VisFrame *f, const Look *k, float glow[3], float core[
         glow[i] = rgb[i];
         core[i] = k->core[0] >= 1 && k->core[1] >= 1 && k->core[2] >= 1 ? 1.0f : rgb[i] * 0.45f + 0.55f;
         back[i] = rgb[i] * 0.85f;
+        back2[i] = k->kind == BACK_NEBULA ? rgb[(i + 1) % 3] * 0.8f + rgb[i] * 0.2f : core[i];   /* a different colour beside it */
     }
 }
 
@@ -470,8 +630,8 @@ void vis_phonk_draw(const VisFrame *f) {
         vis_ascii_draw(&g);
         return;
     }
-    int li = (int)f->opt->phonk_look;
-    const Look *k = &LOOKS[li >= 0 && li < NLOOKS ? li : 0];
+    const Look *k = &LOOKS[look_of(f)];
+    const Shape *shape = &SHAPES[k->shape];
     const VisAudio *au = f->idle ? NULL : f->audio;
     float dt = f->dt < 0 ? 0 : f->dt > 0.1f ? 0.1f : f->dt;
     float bass = au ? clamp01(au->bass) : 0;
@@ -502,8 +662,9 @@ void vis_phonk_draw(const VisFrame *f) {
     /* 2. the kick: up in two or three frames of 60, down in about 0.12 s (measured in the videos) */
     float hit = bass * bass;
     float ear = 0;
-    for (int i = 8; i < 28; i++) ear = fmaxf(ear, now[i] - 1.0f);
-    hit = clamp01(hit * 0.4f + 0.6f * hit * clamp01(ear / (k->amp * 0.8f)));
+    for (int i = 0; i < N; i++) ear = fmaxf(ear, now[i] - 1.0f);
+    float reach = k->amp * (shape->peak[0].gain > 0 ? 0.75f : 0.35f);
+    hit = clamp01(hit * 0.4f + 0.6f * hit * clamp01(ear / reach));
     R.punch += (hit - R.punch) * (1.0f - expf(-dt / (hit > R.punch ? 0.022f : 0.115f)));
 
     /* The light of the room rises with the kick and falls more slowly. Four or more kicks in 1.2 s would flash the full
@@ -547,8 +708,8 @@ void vis_phonk_draw(const VisFrame *f) {
     BareVec2 ps = pic ? bare_image_size(pic) : (BareVec2){ 0, 0 };
     if (ps.x < 1 || ps.y < 1) pic = 0;
     Back kind = k->kind == BACK_COVER && !pic ? BACK_SKULLS : k->kind;
-    if ((kind == BACK_SKULLS || kind == BACK_FACE) && R.back_kind != (int)kind + 1) {
-        SkullParams sp = { { (float)w, (float)h, kind == BACK_FACE ? 1.0f : 0.0f, 0.31f } };
+    if (kind != BACK_COVER && kind != BACK_NONE && R.back_kind != (int)kind + 1) {
+        SkullParams sp = { { (float)w, (float)h, (float)kind, 0.31f } };
         bare_pass(.target = R.back, .shader = R.skull, BARE_PARAMS(sp));
         R.back_kind = (int)kind + 1;
     }
@@ -567,8 +728,8 @@ void vis_phonk_draw(const VisFrame *f) {
     bare_pass(.target = R.dist, .shader = R.field, BARE_PARAMS(fp));
 
     /* 5. the picture */
-    float glow[3], core[3], back[3];
-    colours(f, k, glow, core, back);
+    float glow[3], core[3], back[3], back2[3];
+    colours(f, k, glow, core, back, back2);
     PhonkParams p;
     memset(&p, 0, sizeof p);
     float t = (float)fmod(f->time, 3600.0);
@@ -580,11 +741,13 @@ void vis_phonk_draw(const VisFrame *f) {
     SET(core, core[0], core[1], core[2], k->line);
     SET(back, back[0], back[1], back[2], (float)kind);
     SET(mix1, f->opt->phonk_smoke ? k->smoke : 0, k->liquid, k->echo, k->echo_w);
-    SET(mix2, k->sparks, k->text, k->arcs, k->inner);
+    SET(mix2, k->sparks, k->text, (float)k->disc, k->inner);
+    SET(extra, k->dust, k->stars, 0, 0);
+    SET(back2, back2[0], back2[1], back2[2], 0);
     VisPhonkCentre centre = f->opt->phonk_centre;
     if (centre == VIS_PHCEN_COVER && !pic) centre = VIS_PHCEN_LETTERS;
     float mode = centre == VIS_PHCEN_NONE ? 0.0f : centre == VIS_PHCEN_COVER ? 2.0f : 1.0f;
-    SET(centre, mode, R.tilt_y, R.tilt_x * 0.6f, mode > 1.5f ? 0.62f : k->text > 0 || k->arcs > 0 ? 0.62f : 0.74f);
+    SET(centre, mode, R.tilt_y, R.tilt_x * 0.6f, mode > 1.5f ? 0.62f : k->text > 0 || k->disc != DISC_NONE ? 0.60f : 0.74f);
     p.crop[2] = p.crop[3] = 1;
     if (pic) {
         if (ps.x > ps.y) p.crop[2] = ps.y / ps.x, p.crop[0] = (1 - p.crop[2]) * 0.5f;
@@ -601,7 +764,18 @@ void vis_phonk_draw(const VisFrame *f) {
         for (const char *c = text; *c && digits < 8; c++)
             p.digits[digits++] = *c == ':' ? (float)GLYPH_COLON : (float)glyph_index((unsigned char)*c);
     }
-    SET(timer, (float)digits, 0.40f, -1.62f, (float)chars);
+    int named = 0;
+    if (k->caption > 0) {
+        for (const char *c = f->title; c && *c && named < 24 && *c != '(' && *c != '['; c++) {
+            int g = glyph_index((unsigned char)*c);
+            if (g < 0 && ((unsigned char)*c & 0x80 || named == 0 || p.title[named - 1] < 0)) continue;   /* one space, and only Latin */
+            p.title[named++] = (float)g;
+        }
+        while (named > 0 && p.title[named - 1] < 0) named--;
+    }
+    float below = -1.62f - shape->low;
+    SET(caption, (float)named, 0.36f, below + 0.10f, 0);
+    SET(timer, (float)digits, named ? 0.26f : 0.40f, named ? below - 0.36f : below, (float)chars);
 #undef SET
     BareImage blue = bare_blue_noise();
     bare_pass(.target = R.scene, .shader = R.phonk,

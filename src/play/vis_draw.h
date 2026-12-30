@@ -38,9 +38,10 @@ void vis_particles_draw(const VisFrame *f);
 bool vis_particles_available(void);
 /* Frees the canvases and the shaders of the Particles style (vis_draw_free calls it). */
 void vis_particles_free(void);
-/* The Phonk style: seven looks of phonk channels (vis_phonk.c). The same fallback as the Particles style. */
+/* The Phonk style: the presets of vis_looks.h (vis_phonk.c). The same fallback as the Particles style. */
 void vis_phonk_draw(const VisFrame *f);
 bool vis_phonk_available(void);
+void vis_phonk_swatch(int look, float glow[3], float back[3]);   /* the colours of a preset, 0 to 1 */
 void vis_phonk_free(void);
 /* False when no font has the glyphs of this character set with one advance (Blocks and Dots). Needs the window. */
 bool vis_ascii_chars_available(VisChars chars);

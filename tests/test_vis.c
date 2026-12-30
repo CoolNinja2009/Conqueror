@@ -587,8 +587,8 @@ TEST(options) {
     CHECK(o.style == VIS_STYLE_ASCII && o.sensitivity == VIS_SENS_AUTO && o.idle && o.ascii_mirror &&
           o.ascii_peaks && o.ascii_glow && o.particles_shake && o.ascii_layout == VIS_LAYOUT_SYMMETRIC &&
           o.particles_colour == VIS_PCOL_COVER && o.particles_ring == VIS_RING_LINE && o.phonk_look == VIS_PHONK_LIQUID && o.phonk_timer && o.phonk_smoke &&
-          o.phonk_camera);
-    CHECK(vis_opts_key_count() == 22);
+          o.phonk_camera && !o.phonk_change);
+    CHECK(vis_opts_key_count() == 23);
     for (int k = 0; k < vis_opts_key_count(); k++)
         CHECK(!strcmp(vis_opts_get(&o, vis_opts_key(k)), vis_opts_value_name(k, 0)));
 

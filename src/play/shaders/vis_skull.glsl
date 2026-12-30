@@ -4,11 +4,13 @@
 // through; no picture file is used.
 //   Pile: two layers of skulls on a grid with random places, turns and sizes.
 //   Face: one large drawn face with a wide grin (no ray). The window centre is in its mouth.
-// Output: r = the light, g = a mask of the teeth, b = the depth (1 near), or for the face the light of the eyes, a = 1.
+//   The warrior, the eye, the column of light, the clouds and the two eyes are drawings without a ray too.
+// Output: r = the light in the first colour, a = 1. For the face, g = a mask of the teeth and b = the light of the eyes.
+// For the other drawings, g = white light and b = the light in the second colour.
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_color;
 layout(set = 3, binding = 0) uniform Params {
-    vec4 view;    // the canvas (pixels), the mode (0 pile, 1 face), the seed
+    vec4 view;    // the canvas (pixels), the background (the numbers of Back in vis_phonk.c), the seed
 };
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -181,16 +183,133 @@ vec3 face(vec2 q) {
     return vec3(clamp(l + glow, 0.0, 1.0), teeth, clamp(glow, 0.0, 1.0));
 }
 
+float fbm(vec2 p, float z) {
+    float a = 0.5, v = 0.0;
+    for (int i = 0; i < 5; i++) { v += a * vnoise(vec3(p, z + float(i) * 3.1)); p = p * 2.03 + 11.7; a *= 0.5; }
+    return v;
+}
+float ellipse(vec2 p, vec2 r) { float a = length(p / r), b = length(p / (r * r)); return a * (a - 1.0) / max(b, 1e-4); }
+
+// A figure with wild hair and a torn coat, in front of a light. Its head is above the disc.
+vec3 warrior(vec2 q) {
+    vec2 p = vec2(abs(q.x), q.y);
+    float rag = (fbm(q * 9.0, 1.0) - 0.5);
+    float a = atan(q.x, q.y - 0.335), hair = 0.030 * abs(fract(a * 2.3 + 0.2 * sin(a * 3.0)) - 0.5) + 0.018 * sin(a * 9.0 + 1.0);
+    float d = ellipse(q - vec2(0.0, 0.325), vec2(0.052, 0.066));
+    d = min(d, max(length(q - vec2(0.004, 0.350)) - 0.068 - hair, 0.30 - q.y));
+    d = min(d, max(p.x - 0.030, abs(q.y - 0.25) - 0.05));                                       // the neck
+    float top = 0.245 - 0.62 * pow(p.x, 1.35) + 0.05 * rag * smoothstep(0.08, 0.25, p.x);        // the shoulders
+    float wide = 0.285 - 0.13 * smoothstep(0.10, -0.35, q.y) + 0.05 * rag + 0.02 * sin(q.y * 31.0 + q.x * 7.0);
+    float body = max(q.y - top, p.x - wide);
+    d = min(d, body);
+    float in_ = smoothstep(0.003, -0.003, d);
+    float air = fbm(q * 3.0 + vec2(0.0, 2.0), 7.0);
+    float light = 0.62 * exp(-pow(length((q - vec2(0.0, 0.20)) * vec2(1.0, 1.25)) / 0.36, 2.0)) * (0.55 + 0.9 * air) + 0.13 * air + 0.10;
+    light += 0.65 * exp(-max(d, 0.0) * 34.0) * smoothstep(-0.10, 0.18, q.y) * (0.5 + air);        // the light on its edge
+    // splinters that fly off the shoulders
+    vec2 u = q * 26.0; vec2 id = floor(u); vec3 h = hash3(id);
+    float bit = smoothstep(0.16, 0.08, length((fract(u) - 0.2 - 0.6 * h.xy) * vec2(1.0, 0.45))) * step(0.90, h.z);
+    float near = exp(-pow((abs(length(q - vec2(0.0, 0.12)) - 0.30)) / 0.12, 2.0));
+    float white = bit * near * 0.8 * (1.0 - in_);
+    light *= 1.0 - in_;
+    light += in_ * (0.05 + 0.10 * smoothstep(0.05, 0.0, -d) * smoothstep(-0.2, 0.2, q.y) + 0.05 * air);
+    vec2 e = vec2(p.x - 0.021, q.y - 0.322 - 0.25 * (p.x - 0.021));
+    float eye = exp(-dot(e * vec2(1.0, 2.6), e * vec2(1.0, 2.6)) / 0.00009) + 0.30 * exp(-dot(e, e) / 0.0009);
+    return vec3(light, white, eye);
+}
+
+// One large eye with an iris, lashes and strands of hair in front of it.
+vec3 one_eye(vec2 q) {
+    vec2 c = (q - vec2(0.0, 0.265)) / 1.45;
+    float up = 0.115 - 0.95 * c.x * c.x - 0.7 * pow(abs(c.x), 3.0), lo = -0.085 + 0.80 * c.x * c.x;
+    float open = max(c.y - up, lo - c.y);
+    float in_ = smoothstep(0.004, -0.004, open);
+    float r = length(c), a = atan(c.y, c.x);
+    float skin = 0.30 + 0.62 * fbm(q * 3.4, 2.0) - 0.16 * smoothstep(0.0, 0.5, abs(q.x));
+    skin *= 1.0 - 0.75 * exp(-pow((c.y - up - 0.055) / 0.012, 2.0)) * smoothstep(0.42, 0.20, abs(c.x));      // the fold of the lid
+    float lash = abs(fract((c.x + (c.y - up) * c.x * 2.2) * 26.0) - 0.5);
+    skin *= 1.0 - smoothstep(0.30, 0.12, lash) * smoothstep(0.085, 0.0, c.y - up) * step(0.0, c.y - up) * smoothstep(0.40, 0.3, abs(c.x));
+    float rays = vnoise(vec3(a * 14.0, r * 9.0, 1.0)) * 0.6 + vnoise(vec3(a * 40.0, r * 20.0, 4.0)) * 0.4;
+    float iris = smoothstep(0.108, 0.100, r) * smoothstep(0.034, 0.042, r);
+    float ball = 0.42 * smoothstep(0.34, 0.05, abs(c.x)) * smoothstep(0.02, -0.05, c.y - up);
+    float light = mix(skin, ball * (1.0 - smoothstep(0.116, 0.106, r)), in_);
+    float second = in_ * iris * (0.35 + 1.1 * rays) * (0.55 + 0.45 * smoothstep(0.06, -0.08, c.y));
+    float white = in_ * (smoothstep(0.018, 0.010, length(c - vec2(-0.035, 0.040))) + 0.6 * smoothstep(0.009, 0.004, length(c - vec2(0.038, -0.030))));
+    light *= 1.0 - 0.9 * exp(-pow(open / 0.008, 2.0));
+    for (int i = 0; i < 13; i++) {                                                               // the hair
+        float f = float(i), h = hash(vec2(f, 3.0)), x = -0.62 + f * 0.105 + 0.05 * h;
+        float y = 0.60 - q.y, bend = x + (h - 0.5) * 0.55 * y + 0.10 * sin(y * 4.0 + f);
+        float w = 0.016 * (1.0 - y / (0.42 + 0.35 * h));
+        float s2 = smoothstep(w, w * 0.4, abs(q.x - bend)) * step(0.0, w);
+        light = mix(light, 0.14 + 0.80 * smoothstep(0.5, 1.0, abs(q.x - bend + w * 0.4) / max(w, 1e-4)), s2);
+        second *= 1.0 - s2; white *= 1.0 - s2;
+    }
+    return vec3(light * (0.6 + 0.4 * smoothstep(-0.7, 0.2, q.y)), white, second);
+}
+
+// A column of light with the grain of paper.
+vec3 haze(vec2 q) {
+    float n = fbm(q * vec2(2.4, 1.3), 3.0), grain = hash(floor(q * 900.0));
+    float l = 0.78 * exp(-pow(q.x / 0.30, 2.0)) * exp(-pow((q.y - 0.12) / 0.42, 2.0)) + 0.10;
+    l += 0.35 * exp(-pow(length((q - vec2(0.0, 0.02)) * vec2(0.8, 1.2)) / 0.34, 2.0));
+    return vec3(l * (0.55 + 0.75 * n) * (0.86 + 0.28 * grain), 0.0, 0.0);
+}
+
+// Clouds of two colours, and stars.
+vec3 nebula(vec2 q) {
+    vec2 w = vec2(fbm(q * 2.1, 1.0), fbm(q * 2.1 + 5.0, 2.0)) - 0.5;
+    float n = fbm(q * 2.6 + w * 2.6, 4.0), m = fbm(q * 5.0 + w * 3.4, 8.0);
+    float body = smoothstep(0.30, 0.72, n) * (0.35 + 1.1 * m) + 0.10;
+    float side = smoothstep(-0.20, 0.20, q.y + 0.5 * q.x + 0.9 * w.x);
+    float stars = 0.0;
+    for (int i = 0; i < 2; i++) {
+        float g = 34.0 + 40.0 * float(i);
+        vec2 u = q * g; vec3 h = hash3(floor(u) + float(i) * 9.0);
+        stars += smoothstep(0.13 * h.z + 0.03, 0.0, length(fract(u) - 0.2 - 0.6 * h.xy)) * step(0.80, h.z) * h.z;
+    }
+    return vec3(body * side, clamp(stars, 0.0, 1.0), body * (1.0 - side));
+}
+
+// Two eyes and a hint of a face in the dark.
+vec3 stare(vec2 q) {
+    vec2 p = vec2(abs(q.x) - 0.135, q.y - 0.265);
+    float slope = 0.26 * p.x;
+    float up = 0.036 - 2.3 * p.x * p.x + slope, lo = -0.026 + 1.9 * p.x * p.x + slope;
+    float open = max(p.y - up, lo - p.y), in_ = smoothstep(0.004, -0.004, open);
+    float r = length(p - vec2(0.0, 0.004));
+    float glow = 0.75 * exp(-max(open, 0.0) * 26.0) + 0.20 * exp(-max(open, 0.0) * 7.0);
+    float iris = in_ * (0.55 + 0.9 * smoothstep(0.034, 0.012, r)), white = in_ * smoothstep(0.022, 0.006, r);
+    float n = fbm(q * 4.0, 6.0);
+    float face = ellipse(q - vec2(0.0, 0.16), vec2(0.34, 0.44));
+    float l = 0.10 * n + 0.30 * exp(-abs(face) * 14.0) * (0.4 + n) * smoothstep(-0.3, 0.4, q.y);
+    l += 0.45 * exp(-pow((p.y - up - 0.050 + 0.10 * abs(p.x)) / 0.010, 2.0)) * smoothstep(0.14, 0.04, abs(p.x));          // the brows
+    l += 0.22 * exp(-pow((q.x - 0.012) / 0.010, 2.0)) * smoothstep(0.24, 0.16, q.y) * smoothstep(0.06, 0.12, q.y);
+    return vec3(l, white, max(iris, glow));
+}
+
 void main() {
     vec2 q = vec2(v_uv.x - 0.5, 0.5 - v_uv.y) * vec2(view.x / view.y, 1.0);   // y up, -0.5 to 0.5
     q /= clamp(view.x / view.y * 0.95, 0.45, 1.0);           // smaller skulls in a tall window
     vec3 col = vec3(0.0);
-    if (view.z > 0.5) {
+    int kind = int(view.z + 0.5);
+    if (kind == 4 || kind == 5 || kind == 8 || kind == 10) q /= mix(1.45, 1.12, smoothstep(0.7, 1.3, view.x / view.y));   // above the ears
+    if (kind >= 4 && kind <= 8) {
+        vec3 k = kind == 4 ? warrior(q) : kind == 5 ? one_eye(q) : kind == 6 ? haze(q) : kind == 7 ? nebula(q) : stare(q);
+        o_color = vec4(clamp(k, 0.0, 1.0), 1.0);
+        return;
+    }
+    if (kind == 10) {
+        // one large skull behind the disc
+        vec4 s = shade(q, vec2(0.0, 0.20), 0.46, turn(vec3(-0.10, 0.10, 0.03)), 2.0);
+        o_color = vec4(clamp(s.x * 0.95, 0.0, 1.0), 0.0, 0.0, 1.0);
+        return;
+    }
+    if (kind == 2) {
         o_color = vec4(clamp(face(q), 0.0, 1.0), 1.0);
         return;
     } else {
         for (int layer = 0; layer < 3; layer++) {
-            float g = layer == 0 ? 0.20 : layer == 1 ? 0.235 : 0.27;
+            float g = (layer == 0 ? 0.20 : layer == 1 ? 0.235 : 0.27) * (kind == 9 ? 1.9 : 1.0);
             float dim = layer == 0 ? 0.30 : layer == 1 ? 0.62 : 1.0;
             vec2 u = q / g + float(layer) * vec2(0.37, 0.61) + view.w;
             vec2 id0 = floor(u);
@@ -201,7 +320,7 @@ void main() {
                 vec2 c = (id + 0.5 + (h.xy - 0.5) * 0.7 - float(layer) * vec2(0.37, 0.61) - view.w) * g;
                 vec3 a = vec3((h.y - 0.5) * 0.7, (h.x - 0.5) * 1.7, (hash(id + 5.0) - 0.5) * 0.9);
                 vec4 s = shade(q, c, g * (0.50 + 0.12 * h.x), turn(a), h.z * 20.0);
-                if (s.w > 0.0) col = vec3(s.x * dim, s.y, s.z);
+                if (s.w > 0.0) col = vec3(s.x * dim, 0.0, 0.0);
             }
         }
     }

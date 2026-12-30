@@ -42,9 +42,8 @@ static const Row ROWS[] = {
     { "particles-ring", "Ring", PARTICLES_ONLY, { { "Bars", "bars" }, { "Line", "line" }, { "Dots", "dots" } } },
     { "particles-bass", "Bass sensitivity", PARTICLES_ONLY, { { "Low", "low" }, { "Normal", "normal" }, { "High", "high" } } },
     { "particles-shake", "Camera shake", PARTICLES_ONLY, { { "On", "yes" }, { "Off", "no" } } },
-    { "phonk-look", "Look", PHONK_ONLY, { { "Liquid", "liquid" }, { "Hyper", "hyper" }, { "Neon", "neon" }, { "Grin", "grin" },
-                                          { "Text ring", "text" }, { "Halo", "halo" }, { "Chrome", "chrome" } } },
-    { "phonk-colour", "Color", PHONK_ONLY, { { "From the look", "look" }, { "Cover art", "cover" }, { "Gold", "gold" }, { "Red", "red" },
+    { "phonk-change", "A different preset for each song", PHONK_ONLY, { { "On", "yes" }, { "Off", "no" } } },
+    { "phonk-colour", "Color", PHONK_ONLY, { { "From the preset", "look" }, { "Cover art", "cover" }, { "Gold", "gold" }, { "Red", "red" },
                                              { "Green", "green" }, { "Blue", "blue" }, { "Violet", "violet" }, { "White", "white" } } },
     { "phonk-centre", "Center", PHONK_ONLY, { { "Initials", "letters" }, { "Cover art", "cover" }, { "Nothing", "none" } } },
     { "phonk-timer", "Song time", PHONK_ONLY, { { "On", "yes" }, { "Off", "no" } } },
@@ -72,7 +71,7 @@ static void row(int index, const Row *r) {
     bool disabled = !strcmp(r->key, "ascii-mirror") && vis_options()->ascii_layout == VIS_LAYOUT_RING;
     bare_column(.width = BARE_GROW, .gap = 4, .pad = { 0, 2, 4, 2 }) {
         bare_text(r->label, .size = 12, .color = DIM);
-        bare_row(.width = BARE_GROW, .gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = r->label }) {
+        bare_row(.id = BARE_IDI("vis_row", index), .width = BARE_GROW, .gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = r->label }) {
             for (int i = 0; i < 8 && r->choices[i].label; i++) {
                 const Choice *c = &r->choices[i];
                 if (!choice_shown(r, c)) continue;
@@ -83,6 +82,45 @@ static void row(int index, const Row *r) {
             }
         }
         if (disabled) bare_text("Not available with the layout Ring.", .size = 11, .color = DIM);
+    }
+}
+
+/* The presets of the Phonk style: a grid of buttons. The ring on a button has the colours of its preset. */
+#define PER_LINE 4
+static void presets(const VisOpts *o) {
+#define X(id, key, label) { label, key },
+    static const Choice LOOK[] = { VIS_LOOKS(X) };
+#undef X
+    const int n = (int)(sizeof LOOK / sizeof LOOK[0]);
+    bare_column(.width = BARE_GROW, .gap = 4, .pad = { 0, 14, 4, 2 }) {
+        bare_text("Preset", .size = 12, .color = DIM);
+        bare_column(.width = BARE_GROW, .gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "Preset" }) {
+            for (int line = 0; line < n; line += PER_LINE) {
+                bare_row(.width = BARE_GROW, .gap = 6) {
+                    for (int i = line; i < line + PER_LINE; i++) {
+                        if (i >= n) { bare_box(.width = BARE_GROW); continue; }
+                        bool on = (int)o->phonk_look == i;
+                        float g[3], b[3];
+                        vis_phonk_swatch(i, g, b);
+                        bare_row(.id = BARE_IDI("vis_look", i), .width = BARE_GROW, .height = 34, .pad = { 0, 8, 0, 6 }, .gap = 7, .radius = 8, .align = BARE_CENTER,
+                                 .color = on ? BARE_RGBA(72, 160, 255, 255) : BARE_RGBA(255, 255, 255, 18), .cursor = BARE_CURSOR_HAND, .focusable = true,
+                                 .hover = { .color = on ? BARE_RGBA(72, 160, 255, 255) : BARE_RGBA(255, 255, 255, 40) },
+                                 .a11y = { .role = BARE_ROLE_RADIO, .label = LOOK[i].label, .checked = on }) {
+                            BareState st = bare_this();
+                            if (!on && (st.clicked || (st.focused && (bare_key_pressed(BARE_KEY_ENTER) || bare_key_pressed(BARE_KEY_SPACE)))))
+                                vis_set_option("phonk-look", LOOK[i].value);
+                            bare_row(.width = 20, .height = 20, .radius = 6, .color = BARE_RGBA((int)(b[0] * 110), (int)(b[1] * 110), (int)(b[2] * 110), 255), .align = BARE_CENTER,
+                                     .justify = BARE_CENTER) {
+                                bare_box(.width = 12, .height = 12, .radius = 6, .color = BARE_RGBA(0, 0, 0, 255), .border = 2,
+                                         .border_color = BARE_RGBA((int)(g[0] * 255), (int)(g[1] * 255), (int)(g[2] * 255), 255));
+                            }
+                            bare_text(LOOK[i].label, .size = 12, .color = BARE_WHITE, .nowrap = true, .ellipsis = true, .max_lines = 1);
+                        }
+                    }
+                }
+            }
+        }
+        if (o->phonk_change) bare_text("Each song has its own preset now. Turn this off below to use the preset that you select.", .size = 11, .color = DIM);
     }
 }
 
@@ -99,6 +137,7 @@ void vis_options_tab(void) {
         if (!vis_phonk_available())
             bare_text("Phonk isn't available on this PC.", .size = 12, .color = BARE_RGBA(255, 196, 60, 255));
         row(0, &STYLE);
+        if (o->style == VIS_STYLE_PHONK) presets(o);
         if (o->style != VIS_STYLE_OFF) {
             for (int i = 0; i < (int)(sizeof ROWS / sizeof ROWS[0]); i++) {
                 const Row *r = &ROWS[i];

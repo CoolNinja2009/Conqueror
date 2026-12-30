@@ -627,7 +627,8 @@ It plays for 180 s, with Particles. The script seeks to 2 h 50 min (10,200 s) at
 ## The Phonk style
 
 The style Phonk is `src/play/vis_phonk.c` and four shaders: `vis_skull.glsl`, `vis_field.glsl`, `vis_phonk.glsl` and
-`vis_zoom.glsl`. The plan is `docs/plans/m32-visualiser-phonk.md`. The style has one engine and a table of seven looks (`LOOKS`).
+`vis_zoom.glsl`. The plan is `docs/plans/m32-visualiser-phonk.md`. The style has one engine and
+a table of 52 presets (`LOOKS`). `src/play/vis_looks.h` has their names.
 
 ### The source of the looks
 

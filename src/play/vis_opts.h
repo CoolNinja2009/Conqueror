@@ -7,6 +7,7 @@
 #define CONQUEROR_VIS_OPTS_H
 
 #include "plat_base.h"
+#include "vis_looks.h"
 
 typedef enum VisStyle { VIS_STYLE_ASCII, VIS_STYLE_PARTICLES, VIS_STYLE_PHONK, VIS_STYLE_OFF } VisStyle;
 typedef enum VisSensitivity { VIS_SENS_AUTO, VIS_SENS_LOW, VIS_SENS_NORMAL, VIS_SENS_HIGH } VisSensitivity;
@@ -25,7 +26,10 @@ typedef enum VisRing { VIS_RING_LINE, VIS_RING_BARS, VIS_RING_DOTS } VisRing;
 typedef enum VisBass { VIS_BASS_NORMAL, VIS_BASS_LOW, VIS_BASS_HIGH } VisBass;
 
 typedef enum VisPhonkLook {
-    VIS_PHONK_LIQUID, VIS_PHONK_HYPER, VIS_PHONK_NEON, VIS_PHONK_GRIN, VIS_PHONK_TEXT, VIS_PHONK_HALO, VIS_PHONK_CHROME
+#define X(id, key, label) VIS_PHONK_##id,
+    VIS_LOOKS(X)
+#undef X
+    VIS_PHONK_COUNT
 } VisPhonkLook;
 typedef enum VisPhonkColour {
     VIS_PHCOL_LOOK, VIS_PHCOL_COVER, VIS_PHCOL_GOLD, VIS_PHCOL_RED, VIS_PHCOL_GREEN, VIS_PHCOL_BLUE, VIS_PHCOL_VIOLET, VIS_PHCOL_WHITE
@@ -52,6 +56,7 @@ typedef struct VisOpts {
     VisPhonkLook phonk_look;
     VisPhonkColour phonk_colour;
     VisPhonkCentre phonk_centre;        /* what is in the middle: the first letters of the artist, the cover, nothing */
+    int phonk_change;                   /* each song has its own preset, from its name */
     bool phonk_timer;                   /* the time of the song below the shape */
     bool phonk_smoke;
     bool phonk_camera;                  /* the zoom, the turn and the blur on a kick */

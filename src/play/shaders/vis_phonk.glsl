@@ -16,14 +16,18 @@ layout(set = 3, binding = 0) uniform Params {
     vec4 env;      // the punch of the kick, the light of the room, the travel of the sparks, the size of one pixel (units)
     vec4 glow;     // the colour of the glow (rgb), its strength
     vec4 core;     // the colour of the bright parts (rgb), the half width of the outline (units)
-    vec4 back;     // the colour of the background (rgb), its kind (0 skulls, 1 cover in its colours, 2 face, 3 none)
+    vec4 back;     // the colour of the background (rgb), its kind (the numbers of Back in vis_phonk.c)
     vec4 mix1;     // the smoke, the liquid, the echoes, the width of an echo
-    vec4 mix2;     // the sparks, the text ring, the badge arcs, the second ring inside
+    vec4 mix2;     // the sparks, the text ring, the picture in the disc (Disc in vis_phonk.c), the ring inside
     vec4 centre;   // 0 none, 1 letters, 2 cover; the tilt of the letters around y and around x; its size
     vec4 crop;     // the middle square of the cover (u, v, width, height)
     vec4 field;    // the area of the field canvas (units), the size of the background, the turn of the text ring
     vec4 timer;    // the number of characters, the size, y, the number of characters of the text ring
+    vec4 extra;    // the dust, the throwing stars
+    vec4 back2;    // the second colour of the background
+    vec4 caption;  // the number of characters of the title, the size, y
     vec4 digits[2];
+    vec4 title[6];
     vec4 ring[16]; // the characters of the text ring, four in each vec4
 };
 
@@ -39,6 +43,13 @@ mat2 rot(float a) { float s = sin(a), c = cos(a); return mat2(c, s, -s, c); }
 
 // The distance to a character (index in the glyph canvas: 8 columns, 5 rows), g from 0 to 1 in its cell. In units of
 // the cell height; negative inside.
+// A star with four bent blades, as distance; s is its radius.
+float blades(vec2 p, float s) {
+    float r = length(p) / s, a = atan(p.y, p.x) + 1.1 * r;
+    float k = abs(fract(a / (2.0 * PI) * 4.0) - 0.5) * 2.0;
+    return max((r - mix(0.30, 1.0, pow(k, 2.2))) * s * 0.45, 0.13 * s - length(p));
+}
+
 float glyph(float idx, vec2 g) {
     if (idx < 0.0 || g.x < 0.0 || g.x > 1.0 || g.y < 0.0 || g.y > 1.0) return 1.0;
     vec2 cell = vec2(mod(idx, 8.0), floor(idx / 8.0));
@@ -69,7 +80,11 @@ void main() {
     vec2 asp = vec2(view.y / view.x, 1.0);
     vec2 buv = vec2(bp.x * asp.x + 0.5, 0.5 - bp.y);
     float room = env.y;
-    if (back.w < 0.5) {
+    if (back.w > 3.5) {
+        vec3 k = texture(u_back, buv).rgb;
+        col = back.rgb * (k.r * k.r * 1.25 + k.r * 0.25) * room;
+        if (back.w < 8.5) col += (core.rgb * k.g * 1.2 + back2.rgb * (k.b * k.b * 1.25 + k.b * 0.25)) * (0.25 + 0.85 * room);
+    } else if (back.w < 0.5) {
         vec3 k = texture(u_back, buv).rgb;
         col = back.rgb * (k.r * k.r * 1.2 + k.r * 0.22) * room;
     } else if (back.w < 1.5) {
@@ -110,6 +125,28 @@ void main() {
         col += mix(glow.rgb, core.rgb, 0.55) * light * mix2.x * (0.35 + 0.65 * room);
     }
 
+    // dust: small lights that rise slowly
+    if (extra.x > 0.0) {
+        float light = 0.0;
+        for (int i = 0; i < 2; i++) {
+            float g = 0.36 + 0.26 * float(i);
+            vec2 u = (mix(s, p, 0.6) + vec2(0.12 * sin(t * 0.4 + float(i)), -t * (0.09 + 0.07 * float(i)))) / g + float(i) * 7.7;
+            vec2 id = floor(u), h = vec2(hash(id), hash(id + 91.0));
+            float size = (0.012 + 0.030 * h.y * h.y) / g;
+            float e = length(fract(u) - 0.2 - 0.6 * h);
+            light += (smoothstep(size, size * 0.3, e) + 0.20 * exp(-e / size * 0.9)) * step(0.35, h.x) * (0.5 + 0.5 * sin(t * (1.0 + 2.0 * h.y) + h.x * 40.0));
+        }
+        col += mix(glow.rgb, core.rgb, 0.5) * light * extra.x * (0.35 + 0.65 * room);
+    }
+
+    // throwing stars that turn at the two sides
+    if (extra.y > 0.0) {
+        vec2 q = vec2(abs(p.x) - 1.72, p.y + 1.55);
+        float e = blades(rot(t * 0.9 + 5.0 * punch) * q, 0.36);
+        col = mix(col, core.rgb * 0.95, smoothstep(px, -px, e) * extra.y);
+        col += glow.rgb * exp(-max(e, 0.0) * 12.0) * 0.35 * extra.y;
+    }
+
     // 3. the glow behind the shape, and the echoes
     float outd = max(d, 0.0);
     col += glow.rgb * glow.w * (0.55 * exp(-outd * 7.0) + 0.30 * exp(-outd * 2.2)) * (0.30 + 0.95 * punch);
@@ -142,15 +179,45 @@ void main() {
                      core.rgb * smoothstep(lim + 0.15, lim + 0.22, n) * 0.55) * keep * mix1.y;
             lens = w * pool * 0.55 * mix1.y;
         }
-        // 6. a ring of arcs, or a thin ring
-        if (mix2.z > 0.0 || mix2.w > 0.0) {
-            float seg = abs(fract(ang / (2.0 * PI) * 6.0 + t * 0.05) - 0.5);
-            float arc = smoothstep(0.075, 0.06, abs(r - 0.80 + 0.03 * sin(ang * 6.0))) * smoothstep(0.10, 0.13, seg);
+        // 6. the picture in the disc: arcs, claws, medals, thorns or a swirl
+        float disc = mix2.z, sector = ang / (2.0 * PI);
+        if (disc > 0.5) {
+            float e = 1.0, fill = 0.0;
             float shine = pow(0.5 + 0.5 * sin(ang * 3.0 + t * 0.9 + r * 9.0), 5.0);
-            in_c += (glow.rgb * 0.25 + core.rgb * shine * 1.5) * arc * mix2.z;
+            if (disc < 1.5) {
+                float seg = abs(fract(sector * 6.0 + t * 0.05) - 0.5);
+                e = max(abs(r - 0.80 + 0.03 * sin(ang * 6.0)) - 0.066, (0.115 - seg) * 0.8);
+                fill = 0.25 + shine * 1.5;
+            } else if (disc < 2.5) {
+                float a = sector * 6.0 + t * 0.06, id = floor(a);
+                vec2 q = vec2((fract(a) - 0.5) * 2.0 * PI * 0.80 / 6.0, r - 0.86) * 1.35;
+                // two blades from one point, as a flame that turns: each is the space between two circles
+                float big = max(length(q - vec2(-0.02, -0.20)) - 0.36, 0.33 - length(q - vec2(-0.09, -0.245)));
+                float small = max(length(q - vec2(-0.03, -0.24)) - 0.29, 0.25 - length(q - vec2(-0.09, -0.27)));
+                big = max(big, -q.x - 0.20); small = max(small, -q.x - 0.12);
+                e = min(big, small);
+                fill = 0.30 + 0.9 * shine;
+            } else if (disc < 3.5) {
+                float a = sector * 9.0 + t * 0.05;
+                vec2 q = vec2((fract(a) - 0.5) * 2.0 * PI * 0.78 / 9.0, r - 0.78);
+                float h = hash(vec2(mod(floor(a), 9.0), 4.0));
+                e = min(blades(rot(h * 6.0 - t * 0.8) * q, 0.125), abs(length(q) - 0.150) - 0.004);
+                fill = 0.75;
+            } else if (disc < 4.5) {
+                float a = abs(fract(sector * 8.0 + 0.5) - 0.5) / 8.0 * 2.0 * PI * r;
+                e = min(abs(r - 0.90) - 0.018, max(a - 0.075 * smoothstep(0.62, 0.90, r), max(r - 0.90, 0.62 - r)));
+                fill = 1.0;
+            } else {
+                float a = fract(sector * 3.0 - r * 2.2 + t * 0.10), b = fract(sector * 5.0 + r * 1.4 - t * 0.07);
+                e = max(min(abs(a - 0.5) - 0.13, abs(b - 0.5) - 0.07) * 0.35, abs(r - 0.80) - 0.15);
+                fill = 0.35 + 1.1 * shine;
+            }
+            in_c += (mix(glow.rgb * 0.5, core.rgb, clamp(fill, 0.0, 1.0)) * fill * smoothstep(px, -px, e) +
+                     core.rgb * 0.35 * smoothstep(px * 1.5, 0.0, abs(e)) + glow.rgb * 0.30 * exp(-max(e, 0.0) * 20.0)) * (0.65 + 0.5 * punch);
+        }
+        if (mix2.w > 0.0) {
             in_c += (glow.rgb * 0.55 * exp(-abs(r - 0.86) * 30.0) + core.rgb * 0.35 * exp(-pow((r - 0.86) * 60.0, 2.0))) * mix2.w;
             in_c += glow.rgb * mix2.w * 0.16 * smoothstep(0.2, 0.9, r) * step(r, 0.88);
-            in_c *= mix(1.0, smoothstep(1.02, 0.95, r), clamp(mix2.z, 0.0, 1.0) * 0.4);
         }
         // 7. the text around the disc
         if (mix2.y > 0.0 && timer.w > 0.0 && r > 0.55 && r < 1.02) {
@@ -199,6 +266,17 @@ void main() {
         if (q.x > 0.0 && q.x < n && q.y > -0.5 && q.y < 1.5) {
             int i = int(q.x);
             float gd = glyph(digits[i >> 2][i & 3], vec2((fract(q.x) - 0.5) * 0.93 + 0.5, q.y)) * h;
+            col = mix(col, core.rgb * (0.75 + 0.6 * punch), smoothstep(px, -px, gd));
+            col += glow.rgb * 0.35 * exp(-max(gd, 0.0) * 26.0);
+        }
+    }
+
+    if (caption.x > 0.0) {
+        float h = caption.y, w = h * 0.70, n = caption.x;
+        vec2 q = vec2(p.x / w + n * 0.5, 0.5 - (p.y - caption.z) / h);
+        if (q.x > 0.0 && q.x < n && q.y > -0.5 && q.y < 1.5) {
+            int i = int(q.x);
+            float gd = glyph(title[i >> 2][i & 3], vec2((fract(q.x) - 0.5) * 0.93 + 0.5, q.y)) * h;
             col = mix(col, core.rgb * (0.75 + 0.6 * punch), smoothstep(px, -px, gd));
             col += glow.rgb * 0.35 * exp(-max(gd, 0.0) * 26.0);
         }
