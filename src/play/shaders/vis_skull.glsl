@@ -206,31 +206,89 @@ float fbm(vec2 p, float z) {
 }
 float ellipse(vec2 p, vec2 r) { float a = length(p / r), b = length(p / (r * r)); return a * (a - 1.0) / max(b, 1e-4); }
 
-// A figure with wild hair and a torn coat, in front of a light. Its head is above the disc.
+// A king in burned clothes in front of a bright haze: a round shell of a head with a small face low in it, a thin neck,
+// ragged shoulders, the arms away from the body and a long coat. q is in units of the disc, with the disc at 0.
+const int BODY = 58;
+const vec2 BODY_AT[BODY] = vec2[](
+    vec2(-0.07, 2.30), vec2(-0.11, 2.02), vec2(-0.32, 1.95), vec2(-0.55, 1.72), vec2(-0.72, 1.86), vec2(-0.95, 1.81),
+    vec2(-1.10, 1.66), vec2(-1.14, 1.40), vec2(-1.10, 1.20), vec2(-1.22, 1.00), vec2(-1.25, 0.80), vec2(-1.17, 0.62),
+    vec2(-1.45, 0.45), vec2(-1.75, 0.24), vec2(-1.95, 0.32), vec2(-2.05, 0.12), vec2(-2.24, 0.04), vec2(-2.30, -0.18),
+    vec2(-2.08, -0.22), vec2(-2.05, -0.46), vec2(-1.78, -0.44), vec2(-1.60, -0.18), vec2(-1.32, -0.04), vec2(-1.02, 0.12),
+    vec2(-0.90, -0.40), vec2(-0.80, -1.00), vec2(-0.74, -1.40), vec2(-0.56, -2.80), vec2(-0.50, -5.00),
+    vec2(1.02, -5.00), vec2(1.06, -2.80), vec2(1.14, -1.30), vec2(1.10, -0.90), vec2(1.04, -0.30), vec2(0.95, 0.40),
+    vec2(0.94, 0.90), vec2(1.00, 1.12), vec2(1.20, 0.72), vec2(1.28, 0.40), vec2(1.36, 0.20), vec2(1.52, 0.28),
+    vec2(1.72, 0.08), vec2(1.80, -0.20), vec2(1.95, -0.34), vec2(2.05, -0.16), vec2(2.22, -0.32), vec2(2.36, -0.10),
+    vec2(2.20, 0.10), vec2(2.00, 0.35), vec2(1.85, 0.52), vec2(1.74, 0.76), vec2(1.50, 0.92), vec2(1.41, 1.12),
+    vec2(1.30, 1.50), vec2(1.29, 1.72), vec2(1.12, 1.90), vec2(0.70, 1.99), vec2(0.23, 1.97));
+
+vec2 rot2(vec2 p, float a) { return vec2(p.x * cos(a) + p.y * sin(a), p.y * cos(a) - p.x * sin(a)); }
+
+float body_at(vec2 p) {
+    float d = dot(p - BODY_AT[0], p - BODY_AT[0]), side = 1.0;
+    for (int i = 0, j = BODY - 1; i < BODY; j = i, i++) {
+        vec2 a = BODY_AT[i], e = BODY_AT[j] - a, w = p - a;
+        vec2 b = w - e * clamp(dot(w, e) / dot(e, e), 0.0, 1.0);
+        d = min(d, dot(b, b));
+        bvec3 c = bvec3(p.y >= a.y, p.y < BODY_AT[j].y, e.x * w.y > e.y * w.x);
+        if (all(c) || all(not(c))) side = -side;
+    }
+    return side * sqrt(d);
+}
+
 vec3 warrior(vec2 q) {
-    vec2 p = vec2(abs(q.x), q.y);
-    float rag = (fbm(q * 9.0, 1.0) - 0.5);
-    float a = atan(q.x, q.y - 0.335), hair = 0.030 * abs(fract(a * 2.3 + 0.2 * sin(a * 3.0)) - 0.5) + 0.018 * sin(a * 9.0 + 1.0);
-    float d = ellipse(q - vec2(0.0, 0.325), vec2(0.052, 0.066));
-    d = min(d, max(length(q - vec2(0.004, 0.350)) - 0.068 - hair, 0.30 - q.y));
-    d = min(d, max(p.x - 0.030, abs(q.y - 0.25) - 0.05));                                       // the neck
-    float top = 0.245 - 0.62 * pow(p.x, 1.35) + 0.05 * rag * smoothstep(0.08, 0.25, p.x);        // the shoulders
-    float wide = 0.285 - 0.13 * smoothstep(0.10, -0.35, q.y) + 0.05 * rag + 0.02 * sin(q.y * 31.0 + q.x * 7.0);
-    float body = max(q.y - top, p.x - wide);
-    d = min(d, body);
-    float in_ = smoothstep(0.003, -0.003, d);
-    float air = fbm(q * 3.0 + vec2(0.0, 2.0), 7.0);
-    float light = 0.62 * exp(-pow(length((q - vec2(0.0, 0.20)) * vec2(1.0, 1.25)) / 0.36, 2.0)) * (0.55 + 0.9 * air) + 0.13 * air + 0.10;
-    light += 0.65 * exp(-max(d, 0.0) * 34.0) * smoothstep(-0.10, 0.18, q.y) * (0.5 + air);        // the light on its edge
-    // splinters that fly off the shoulders
-    vec2 u = q * 26.0; vec2 id = floor(u); vec3 h = hash3(id);
-    float bit = smoothstep(0.16, 0.08, length((fract(u) - 0.2 - 0.6 * h.xy) * vec2(1.0, 0.45))) * step(0.90, h.z);
-    float near = exp(-pow((abs(length(q - vec2(0.0, 0.12)) - 0.30)) / 0.12, 2.0));
-    float white = bit * near * 0.8 * (1.0 - in_);
-    light *= 1.0 - in_;
-    light += in_ * (0.05 + 0.10 * smoothstep(0.05, 0.0, -d) * smoothstep(-0.2, 0.2, q.y) + 0.05 * air);
-    vec2 e = vec2(p.x - 0.021, q.y - 0.322 - 0.25 * (p.x - 0.021));
-    float eye = exp(-dot(e * vec2(1.0, 2.6), e * vec2(1.0, 2.6)) / 0.00009) + 0.30 * exp(-dot(e, e) / 0.0009);
+    float big = fbm(q * 2.3, 1.0) - 0.5, small = fbm(q * 8.0, 4.0) - 0.5;
+    float hands = smoothstep(1.35, 2.0, abs(q.x)), low = smoothstep(-0.8, -2.6, q.y);
+    float calm = 1.0 - 0.85 * smoothstep(0.42, 0.12, abs(q.x - 0.06)) * step(1.5, q.y);          // the neck is smooth
+    float hairs = vnoise(vec3(atan(q.x, q.y - 0.6) * 34.0, length(q - vec2(0.0, 0.6)) * 3.0, 6.0));   // torn threads that stand off
+    float torn = (small * mix(0.13, 0.24, hands) + (0.30 - hairs) * 0.16 * (1.0 - low)) * calm * (1.0 - 0.45 * low);
+    float body = body_at(q + vec2(small, big) * 0.07 * (1.0 + hands) * calm) + torn;
+    // the head: a round shell with thin strands on it, which stand up
+    vec2 h = q - vec2(0.05, 3.07);
+    float strand = vnoise(vec3((h.x - h.y * h.x * 0.35) * 38.0, h.y * 2.0, 2.0));
+    float head = ellipse(h, vec2(0.47, 0.44)) - 0.12 * strand * strand * smoothstep(-0.05, 0.42, h.y) - 0.05 * strand * smoothstep(0.25, 0.45, abs(h.x));
+    float jaw = max(abs(q.x - 0.05) - mix(0.085, 0.36, smoothstep(2.36, 2.80, q.y)), max(q.y - 3.0, 1.9 - q.y));
+    head = min(head, jaw);
+    float d = min(body, head);
+    float in_body = smoothstep(0.085, -0.085, body), in_head = smoothstep(0.07, -0.08, head) * (1.0 - in_body);
+
+    // the haze: clouds that are brighter near the figure, with streaks away from it
+    float ang = atan(q.x, q.y - 1.0), r = length(q - vec2(0.0, 1.0));
+    float air = 0.55 * fbm(q * 0.75 + 3.0, 7.0) + 0.30 * fbm(q * 2.1 + 5.0, 9.0) + 0.15 * vnoise(vec3(ang * 14.0, r * 1.1, 3.0));
+    float light = 0.22 + 0.80 * smoothstep(0.18, 0.85, air);
+    // the light behind it: strong on the shoulders beside the neck, then along the arms
+    vec2 n = vec2(abs(q.x - 0.05), q.y);
+    float neck = exp(-pow(max(n.y - 2.05 + 0.35 * n.x, 0.0) / 0.30, 2.0)) * smoothstep(1.55, 0.5, n.x) * smoothstep(1.4, 1.8, n.y);
+    float arms = exp(-pow((n.x - 1.62 + 0.35 * (n.y - 0.7)) / 0.42, 2.0)) * exp(-pow((n.y - 0.75) / 0.62, 2.0)) * step(0.0, n.x - 1.05);
+    float rim = exp(-max(d, 0.0) * 4.5);
+    light += rim * (0.95 * neck + 0.62 * arms + 0.10) * (0.72 + 0.7 * air);
+    light += 0.30 * exp(-abs(head) * 22.0) * smoothstep(0.25, 0.42, abs(h.x)) * smoothstep(3.45, 3.0, q.y);
+
+    // the figure: the body is black, the head is in the haze, and the coat goes into it below
+    float dark = mix(0.045 + 0.10 * smoothstep(1.55, 2.05, q.y), light * 0.60, low * 0.85);
+    dark += 0.05 * max(small + 0.1, 0.0);
+    light = mix(light, dark, in_body);
+    light = mix(light, 0.27 + 0.30 * smoothstep(2.75, 2.45, q.y), in_head * 0.92);
+
+    // embers and torn bits, which fly away from the edge
+    vec2 away = normalize(q - vec2(0.0, 0.9));
+    float white = 0.0;
+    for (int i = 0; i < 2; i++) {
+        vec2 u = q * (5.5 + 4.0 * float(i)) + float(i) * 9.0, id = floor(u);
+        vec3 k = hash3(id);
+        vec2 e = fract(u) - 0.25 - 0.5 * k.xy;
+        float along = dot(e, away), over = dot(e, vec2(-away.y, away.x));
+        float bit = smoothstep(1.0, 0.3, length(vec2(along / (0.10 + 0.13 * k.y), over / 0.05)));
+        float near = exp(-pow(max(body, 0.0) / 0.42, 2.0)) * smoothstep(-0.30, 0.0, body);
+        if (k.z > 0.62) white += bit * near * (0.35 + 0.4 * k.x) * smoothstep(-1.2, 0.2, q.y);
+        else if (k.z < 0.16) light *= 1.0 - 0.7 * bit * near;
+    }
+
+    // the eyes: two slanted lights, and their glow on the face
+    vec2 y = vec2(abs(q.x - 0.05), q.y - 2.60);
+    vec2 e = rot2(y - vec2(0.165, 0.0), 0.36);
+    float eye = 1.1 * exp(-dot(e / vec2(0.075, 0.026), e / vec2(0.075, 0.026)));
+    vec2 g = vec2(y.x / 0.36, (y.y - 0.08 - 0.25 * y.x) / 0.13);
+    eye += 0.62 * exp(-dot(g, g)) * (0.75 + 0.5 * strand);
     return vec3(light, white, eye);
 }
 
@@ -308,7 +366,11 @@ void main() {
     int kind = int(view.z + 0.5);
     if (kind != 2) q /= clamp(view.x / view.y * 0.95, 0.45, 1.0);   // smaller skulls in a tall window
     vec3 col = vec3(0.0);
-    if (kind == 4 || kind == 5 || kind == 8 || kind == 10) q /= mix(1.45, 1.12, smoothstep(0.7, 1.3, view.x / view.y));   // above the ears
+    if (kind == 4) {   // in units of the disc (unit in vis_phonk.c). It covers 1.14 of the window, so a shake shows no edge
+        bool wide = view.x > view.y;
+        q = vec2(v_uv.x - 0.5, 0.5 - v_uv.y) * view.xy / (0.152 * min(view.x, view.y) * (wide ? 1.0 : 1.40)) * 1.14;
+        q = (q + vec2(0.0, wide ? 0.105 : 0.01)) / (wide ? 0.92 : 0.87);
+    } else if (kind == 5 || kind == 8 || kind == 10) q /= mix(1.45, 1.12, smoothstep(0.7, 1.3, view.x / view.y));   // above the ears
     if (kind >= 4 && kind <= 8) {
         vec3 k = kind == 4 ? warrior(q) : kind == 5 ? one_eye(q) : kind == 6 ? haze(q) : kind == 7 ? nebula(q) : stare(q);
         o_color = vec4(clamp(k, 0.0, 1.0), 1.0);

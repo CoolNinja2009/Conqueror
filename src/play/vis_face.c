@@ -1,4 +1,4 @@
-/* vis_face.c: the saved picture for the face presets (vis_face.h). */
+/* vis_face.c: the saved picture for the backgrounds of the Phonk style (vis_face.h). */
 #include "vis_face.h"
 
 #include <stdio.h>
@@ -13,10 +13,10 @@ enum { PATH = 1024, MAX_FILE = 96 * 1024 * 1024 };
 
 static struct {
     bool read;
-    char path[2][PATH];   /* 0: tall, 1: wide */
+    char path[VIS_PLACE_COUNT][PATH];
 } F;
 
-static const char *const KEY[2] = { "tall=", "wide=" };
+static const char *const KEY[VIS_PLACE_COUNT] = { "tall=", "wide=", "figure=", "skulls=", "pile=" };
 
 static void load(void) {
     if (F.read) return;
@@ -28,8 +28,10 @@ static void load(void) {
     char line[PATH + 16];
     while (fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = 0;
-        for (int i = 0; i < 2; i++)
-            if (!strncmp(line, KEY[i], 5)) snprintf(F.path[i], PATH, "%s", line + 5);
+        for (int i = 0; i < VIS_PLACE_COUNT; i++) {
+            size_t n = strlen(KEY[i]);
+            if (!strncmp(line, KEY[i], n)) snprintf(F.path[i], PATH, "%s", line + n);
+        }
     }
     fclose(f);
 }
@@ -40,7 +42,7 @@ static bool save(void) {
     FILE *f = _wfopen(file, L"wb");
     if (!f) return false;
     bool ok = true;
-    for (int i = 0; i < 2; i++)
+    for (int i = 0; i < VIS_PLACE_COUNT; i++)
         if (F.path[i][0]) ok = fprintf(f, "%s%s\n", KEY[i], F.path[i]) > 0 && ok;
     return fclose(f) == 0 && ok;
 }
@@ -65,11 +67,12 @@ static int shape(const char *path) {
     return out;
 }
 
-bool vis_face_choose(const char *path) {
+bool vis_face_choose(VisPlace place, const char *path) {
     load();
-    if (!path || strlen(path) >= PATH) return false;
-    int place = shape(path);
-    if (place < 0) return false;
+    if (place < 0 || !path || strlen(path) >= PATH) return false;
+    int wide = shape(path);
+    if (wide < 0) return false;
+    if (place == VIS_PLACE_FACE && wide) place = VIS_PLACE_FACE_WIDE;
     char old[PATH];
     memcpy(old, F.path[place], PATH);
     snprintf(F.path[place], PATH, "%s", path);
@@ -78,26 +81,32 @@ bool vis_face_choose(const char *path) {
     return false;
 }
 
-void vis_face_remove(void) {
+void vis_face_remove(VisPlace place) {
     load();
-    F.path[0][0] = F.path[1][0] = 0;
+    if (place < 0) return;
+    F.path[place][0] = 0;
+    if (place == VIS_PLACE_FACE) F.path[VIS_PLACE_FACE_WIDE][0] = 0;
     save();
 }
 
-const char *vis_face_name(bool wide) {
+const char *vis_face_name(VisPlace place) {
     load();
-    const char *p = F.path[wide], *name = p;
+    if (place < 0) return "";
+    const char *p = F.path[place], *name = p;
     for (; *p; p++) if (*p == '/' || *p == (char)PLAT_SEP) name = p + 1;
     return name;
 }
 
-BareImage vis_face_picture(float width, float height, bool *wait) {
+BareImage vis_face_picture(VisPlace place, float width, float height, bool *wait) {
     load();
     *wait = false;
-    int place = width > height;
-    for (int i = 0; i < 2; i++, place = !place) {
-        if (!F.path[place][0]) continue;
-        BareImage image = vis_face_load(F.path[place], height, wait);
+    if (place < 0) return 0;
+    if (place > VIS_PLACE_FIGURE && width > height) return 0;   /* the drawn wall is better at the sides */
+    if (place > VIS_PLACE_FACE_WIDE) return F.path[place][0] ? vis_face_load(F.path[place], height, wait) : 0;
+    int at = width > height;
+    for (int i = 0; i < 2; i++, at = !at) {
+        if (!F.path[at][0]) continue;
+        BareImage image = vis_face_load(F.path[at], height, wait);
         if (image || *wait) return image;
     }
     return 0;

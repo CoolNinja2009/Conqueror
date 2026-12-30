@@ -20,6 +20,7 @@
 
 #include "bare.h"
 #include "vis_draw.h"
+#include "vis_face.h"
 #include "vis_shaders.h"
 
 #define PI_F 3.14159265f
@@ -223,10 +224,10 @@ static const Look LOOKS[] = {
     [VIS_PHONK_DIAMOND]   = { VIOLET, FLUID, .kind = BACK_NONE, .shape = SHAPE_DIAMOND },
 
     /* the warrior */
-    [VIS_PHONK_SHADOW]    = { WHITE, STAGE, .kind = BACK_WARRIOR, .back2 = { 1.0f, 0.03f, 0.05f }, .disc = DISC_MEDALS, .stars = 1 },
-    [VIS_PHONK_RONIN]     = { GOLD, STAGE, .kind = BACK_WARRIOR, .back2 = { 1.0f, 0.95f, 0.6f }, .disc = DISC_MEDALS, .stars = 1, .shape = SHAPE_BUNNY },
-    [VIS_PHONK_INFERNO]   = { RED, STAGE, .kind = BACK_WARRIOR, .back2 = { 1.0f, 0.7f, 0.3f }, .disc = DISC_MEDALS, .stars = 1, .smoke = 0.6f, .glow_k = 1.3f },
-    [VIS_PHONK_SPIRIT]    = { GREEN, STAGE, .kind = BACK_WARRIOR, .back2 = { 0.8f, 1.0f, 0.8f }, .disc = DISC_MEDALS, .stars = 1, .shape = SHAPE_DEMON,
+    [VIS_PHONK_SHADOW]    = { WHITE, STAGE, .kind = BACK_WARRIOR, .back2 = { 1.0f, 0.03f, 0.05f }, .disc = DISC_MEDALS, .stars = 1, .smoke = 0.6f, .dark = 0.36f, .light = 0.80f },
+    [VIS_PHONK_RONIN]     = { GOLD, STAGE, .kind = BACK_WARRIOR, .back2 = { 0.75f, 0.50f, 0.05f }, .disc = DISC_MEDALS, .stars = 1, .smoke = 0.6f, .dark = 0.42f, .light = 1.20f, .shape = SHAPE_BUNNY },
+    [VIS_PHONK_INFERNO]   = { RED, STAGE, .kind = BACK_WARRIOR, .back2 = { 1.0f, 0.10f, 0.08f }, .disc = DISC_MEDALS, .stars = 1, .smoke = 0.6f, .dark = 0.42f, .light = 1.20f, .glow_k = 1.3f },
+    [VIS_PHONK_SPIRIT]    = { GREEN, STAGE, .kind = BACK_WARRIOR, .back2 = { 0.10f, 0.80f, 0.12f }, .disc = DISC_MEDALS, .stars = 1, .smoke = 0.6f, .dark = 0.42f, .light = 1.20f, .shape = SHAPE_DEMON,
                               .liquid = 0.8f },
 
     /* the eyes */
@@ -297,6 +298,18 @@ static int look_of(const VisFrame *f) {
     }
     return look >= 0 && look < NLOOKS ? look : 0;
 }
+
+int vis_phonk_place_of(int look) {
+    switch (LOOKS[look >= 0 && look < NLOOKS ? look : 0].kind) {
+        case BACK_FACE: return VIS_PLACE_FACE;
+        case BACK_WARRIOR: return VIS_PLACE_FIGURE;
+        case BACK_SKULLS: return VIS_PLACE_SKULLS;
+        case BACK_BONES: return VIS_PLACE_PILE;
+        default: return VIS_PLACE_NONE;
+    }
+}
+
+int vis_phonk_place(const VisFrame *f) { return vis_phonk_place_of(look_of(f)); }
 
 /* ---- the state ------------------------------------------------------------------------------------------------- */
 
@@ -731,9 +744,10 @@ void vis_phonk_draw(const VisFrame *f) {
     Back kind = k->kind == BACK_COVER && !pic ? BACK_SKULLS : k->kind;
     /* The face can be a picture of the user. It covers the window; in a window that is much wider, 0.62 of its height shows
      * and the sides go to black. */
-    BareVec2 fs = kind == BACK_FACE && f->face ? bare_image_size(f->face) : (BareVec2){ 0, 0 };
+    bool can = vis_phonk_place(f) != VIS_PLACE_NONE && kind == k->kind;
+    BareVec2 fs = can && f->face ? bare_image_size(f->face) : (BareVec2){ 0, 0 };
     bool face = fs.x >= 1 && fs.y >= 1;
-    if (kind == BACK_FACE && !face && f->face_wait) kind = BACK_NONE;
+    if (can && !face && f->face_wait) kind = BACK_NONE;
     if (!face && kind != BACK_COVER && kind != BACK_NONE && R.back_kind != (int)kind + 1) {
         SkullParams sp = { { (float)w, (float)h, (float)kind, 0.31f } };
         for (int i = 0, first = 0; i < FACE_SHAPES; first += FACE_SHAPE[i++].count) {
@@ -776,7 +790,7 @@ void vis_phonk_draw(const VisFrame *f) {
     SET(mix1, f->opt->phonk_smoke ? k->smoke : 0, k->liquid, 0, 0);
     SET(mix2, k->sparks, k->text, (float)k->disc, k->inner);
     SET(extra, k->dust, k->stars, k->dim, 0);
-    SET(back2, back2[0], back2[1], back2[2], face ? 1.0f : 0.0f);
+    SET(back2, back2[0], back2[1], back2[2], face ? kind == BACK_FACE ? 1.0f : 2.0f : 0.0f);
     VisPhonkCentre centre = f->opt->phonk_centre;
     if (centre == VIS_PHCEN_COVER && !pic) centre = VIS_PHCEN_LETTERS;
     float mode = centre == VIS_PHCEN_NONE ? 0.0f : centre == VIS_PHCEN_COVER ? 2.0f : 1.0f;
@@ -786,7 +800,8 @@ void vis_phonk_draw(const VisFrame *f) {
         if (ps.x > ps.y) p.crop[2] = ps.y / ps.x, p.crop[0] = (1 - p.crop[2]) * 0.5f;
         else p.crop[3] = ps.x / ps.y, p.crop[1] = (1 - p.crop[3]) * 0.5f;
     }
-    if (face) {
+    if (face && kind != BACK_FACE) SET(face, fs.x / fs.y / 0.1068f, 1.0f / 0.1068f, 0.515f, 0);   /* its size in units of the disc */
+    else if (face) {
         float picture = fs.x / fs.y, window = (float)w / (float)h;
         float part = fmaxf(fminf(picture / window, 1.0f), 0.62f);   /* the part of its height that shows */
         SET(face, part * window / picture, part, 0, 0);
@@ -811,7 +826,7 @@ void vis_phonk_draw(const VisFrame *f) {
         }
         while (named > 0 && p.title[named - 1] < 0) named--;
     }
-    float below = face ? (h > w ? -2.45f : -2.0f) : -1.62f - shape->low;   /* on the chin, not on the teeth */
+    float below = face && kind == BACK_FACE ? (h > w ? -2.45f : -2.0f) : -1.62f - shape->low;   /* on the chin, not on the teeth */
     SET(caption, (float)named, 0.36f, below + 0.10f, 0);
     SET(timer, (float)digits, named ? 0.26f : 0.40f, named ? below - 0.36f : below, (float)chars);
 #undef SET

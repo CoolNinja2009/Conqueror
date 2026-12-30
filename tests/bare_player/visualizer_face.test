@@ -2,12 +2,12 @@
 # args: --playlist-start=0
 # size: 1000x900
 # state: player-visualiser.conf=style=phonk|phonk-look=grin
-# state: visualizer-face.txt=tall=C:/not here/statue.png
+# state: visualizer-face.txt=tall=C:/not here/statue.png|figure=C:/not here/king.png
 expect image "Visualizer"
 click #settings
 click tab "Visualizer"
 expect radio "Grin" checked
-expect text "Face picture"
+expect text "Background picture"
 expect text "statue.png"
 expect button "Choose a picture…"
 shot "visualizer_face.png"
@@ -15,5 +15,11 @@ click button "Remove"
 expect text "statue.png" count 0
 expect button "Remove" count 0
 expect button "Choose a picture…"
+click radio "Shadow"
+expect text "king.png"
+click button "Remove"
+expect text "king.png" count 0
 click radio "Neon"
-expect text "Face picture" count 0
+expect text "The picture shows in a tall window."
+click radio "Tiger"
+expect text "Background picture" count 0

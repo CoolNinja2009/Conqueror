@@ -22,7 +22,7 @@ typedef struct VisFrame {
     bool idle;                        /* the idle animation (a slow made-up spectrum) */
     const VisCoverColours *cover;     /* NULL: no cover */
     BareImage cover_image;            /* 0: no cover picture */
-    BareImage face;                   /* the picture of the user for the face presets (vis_face.h); 0: none */
+    BareImage face;                   /* the picture of the user for the background (vis_face.h); 0: none */
     bool face_wait;                   /* it loads now: show nothing in its place */
     bool animations;                  /* the system setting for animations */
     const char *title, *artist;       /* the names of the song for the Phonk style; NULL or "": not known */
@@ -45,6 +45,8 @@ void vis_particles_free(void);
 void vis_phonk_draw(const VisFrame *f);
 bool vis_phonk_available(void);
 void vis_phonk_swatch(int look, float glow[3], float back[3]);   /* the colours of a preset, 0 to 1 */
+int  vis_phonk_place(const VisFrame *f);   /* the background that a picture can replace now (VisPlace) */
+int  vis_phonk_place_of(int look);
 void vis_phonk_free(void);
 /* False when no font has the glyphs of this character set with one advance (Blocks and Dots). Needs the window. */
 bool vis_ascii_chars_available(VisChars chars);

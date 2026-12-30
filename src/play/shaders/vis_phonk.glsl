@@ -25,7 +25,7 @@ layout(set = 3, binding = 0) uniform Params {
     vec4 timer;    // the number of characters, the size, y, the number of characters of the text ring
     vec4 extra;    // the dust, the throwing stars, 1 for dark letters (dim in vis_phonk.c)
     vec4 back2;    // the second colour of the background
-    vec4 face;     // the part of the width and of the height of the picture that shows (when back2.w is 1)
+    vec4 face;     // the part of the width and of the height of the picture that shows (when back2.w is 1), or its size in units of the disc and the height of the disc in it (when back2.w is 2)
     vec4 caption;  // the number of characters of the title, the size, y
     vec4 digits[2];
     vec4 title[6];
@@ -44,11 +44,46 @@ mat2 rot(float a) { float s = sin(a), c = cos(a); return mat2(c, s, -s, c); }
 
 // The distance to a character (index in the glyph canvas: 8 columns, 5 rows), g from 0 to 1 in its cell. In units of
 // the cell height; negative inside.
-// A star with four bent blades, as distance; s is its radius.
+// A star with four blades in the form of an S, as distance; s is its radius. A dark groove divides each blade, and one half
+// is shorter. The centre is a small square.
 float blades(vec2 p, float s) {
-    float r = length(p) / s, a = atan(p.y, p.x) + 1.1 * r;
-    float k = abs(fract(a / (2.0 * PI) * 4.0) - 0.5) * 2.0;
-    return max((r - mix(0.30, 1.0, pow(k, 2.2))) * s * 0.45, 0.13 * s - length(p));
+    p /= s;
+    float r = length(p), a = atan(p.y, p.x) + 1.25 * r - 0.95 * r * r * r;
+    a = (fract(a / (2.0 * PI) * 4.0) - 0.5) / 4.0 * 2.0 * PI;
+    vec2 q = r * vec2(cos(a), sin(a));                       // along the blade, and across it
+    float w = 0.175 * pow(max(1.0 - q.x, 0.0), 0.55);
+    float far = max(abs(q.y - 0.035) - w, q.x - 1.0);
+    far = max(far, min(q.y - 0.0, 1.0) > 0.0 ? -1.0 : q.x - 0.74);
+    far = max(far, 0.042 - abs(q.y + 0.040 * sin(q.x * 4.0)));
+    far = max(far, 0.20 - r);
+    return min(far, max(abs(p.x + p.y), abs(p.x - p.y)) * 0.7071 - 0.135) * s * 0.7;
+}
+
+// A leaf: the space between two circles, from -l to l on the x axis, w wide.
+float leaf(vec2 p, float l, float w) {
+    float k = (l * l - w * w) / (2.0 * w);
+    return length(vec2(p.x, abs(p.y) + k)) - (k + w);
+}
+
+// A laurel wreath that is open above, with a small crown in it and a bow below, as distance. Its radius is 0.15.
+float wreath(vec2 p) {
+    p.x = abs(p.x);
+    float a = atan(p.x, -p.y), step_ = 0.40, e = 1.0;        // 0 below, to both sides
+    for (int i = 0; i < 2; i++) {
+        float n = clamp(floor(a / step_ + (i == 0 ? 0.0 : 0.5)), 0.0, 6.0), at = (n + (i == 0 ? 0.5 : 0.0)) * step_;
+        float away = i == 0 ? 0.152 : 0.118;
+        vec2 c = away * vec2(sin(at), -cos(at));
+        float turn = at + (i == 0 ? -0.45 : 0.45);
+        vec2 q = p - c;
+        q = vec2(q.x * cos(turn) + q.y * sin(turn), q.y * cos(turn) - q.x * sin(turn));
+        e = min(e, leaf(q, 0.036, 0.0125));
+    }
+    vec2 q = p - vec2(0.0, -0.045);                          // the crown: three leaves
+    e = min(e, leaf(q.yx, 0.050, 0.014));
+    q = p - vec2(0.040, -0.058);
+    e = min(e, leaf(vec2(q.x * 0.55 + q.y * 0.83, q.y * 0.55 - q.x * 0.83), 0.044, 0.012));
+    q = p - vec2(0.024, -0.215);                             // the bow
+    return min(e, leaf(vec2(q.x * 0.35 - q.y * 0.94, q.y * 0.35 + q.x * 0.94), 0.042, 0.012));
 }
 
 float glyph(float idx, vec2 g) {
@@ -81,7 +116,16 @@ void main() {
     vec2 asp = vec2(view.y / view.x, 1.0);
     vec2 buv = vec2(bp.x * asp.x + 0.5, 0.5 - bp.y);
     float room = env.y;
-    if (back.w > 3.5) {
+    if (back2.w > 1.5) {
+        // The picture of the user behind the disc, in units of the disc: only its light stays. A red light has its own colour.
+        bool wide = view.x > view.y;
+        vec2 q = (bp * field.z + vec2(0.0, wide ? 0.105 : 0.01)) / (wide ? 0.80 : 0.87);
+        vec3 k = texture(u_back, 1.0 - abs(1.0 - mod(vec2(0.5 + q.x / face.x, face.z - q.y / face.y), 2.0))).rgb;
+        bool figure = abs(back.w - 4.0) < 0.5;
+        float l = figure ? k.g * smoothstep(0.02, 0.24, k.g) : k.g, eye = max(k.r - k.g, 0.0);
+        col = (back.rgb * l + back2.rgb * eye * 0.75) * (figure ? room : 0.34 + 0.72 * room);   // the skulls stay visible in a quiet part
+    } else if (back.w > 3.5) {
+        if (back.w < 4.5) buv = (buv - 0.5) / 1.14 + 0.5;    // the picture of the king is larger than the window
         vec3 k = texture(u_back, buv).rgb;
         col = back.rgb * (k.r * k.r * 1.25 + k.r * 0.25) * room;
         if (back.w < 8.5) col += (core.rgb * k.g * 1.2 + back2.rgb * (k.b * k.b * 1.25 + k.b * 0.25)) * (0.25 + 0.85 * room);
@@ -123,7 +167,7 @@ void main() {
         col = mix(tone, pale, k.g) * l * near * 1.28;
         col += (back.rgb * 0.75 + 0.25) * k.b * k.b * (0.5 + 1.3 * room);                            // the eyes
     }
-    col *= 1.0 - (back.w > 1.5 && back.w < 2.5 ? 0.0 : 0.55) * smoothstep(1.2, 4.2, length(s * vec2(view.y / view.x * 1.2, 1.0)));
+    col *= 1.0 - (back2.w > 0.5 || (back.w > 1.5 && back.w < 2.5) ? 0.0 : 0.55) * smoothstep(1.2, 4.2, length(s * vec2(view.y / view.x * 1.2, 1.0)));
 
     vec4 d4 = texture(u_field, vec2(abs(p.x) / field.x, 0.5 - 0.5 * p.y / field.y));
     float d = min(min(d4.x, d4.y), min(d4.z, d4.w));
@@ -169,10 +213,10 @@ void main() {
 
     // throwing stars that turn at the two sides
     if (extra.y > 0.0) {
-        vec2 q = vec2(abs(p.x) - 1.72, p.y + 1.55);
-        float e = blades(rot(t * 0.9 + 5.0 * punch) * q, 0.36);
+        vec2 q = vec2(abs(p.x) - 1.28, p.y + 1.93);
+        float e = blades(rot(t * 0.9 + 5.0 * punch) * q, 0.47);
         col = mix(col, core.rgb * 0.95, smoothstep(px, -px, e) * extra.y);
-        col += glow.rgb * exp(-max(e, 0.0) * 12.0) * 0.35 * extra.y;
+        col += glow.rgb * (exp(-max(e, 0.0) * 26.0) * 0.35 * smoothstep(0.60, 0.40, length(q)) + 0.22 * exp(-dot(q, q) * 9.0)) * (0.4 + punch) * extra.y;
     }
 
     // 3. the glow behind the shape, and the echoes
@@ -222,9 +266,8 @@ void main() {
             } else if (disc < 3.5) {
                 float a = sector * 9.0 + t * 0.05;
                 vec2 q = vec2((fract(a) - 0.5) * 2.0 * PI * 0.78 / 9.0, r - 0.78);
-                float h = hash(vec2(mod(floor(a), 9.0), 4.0));
-                e = min(blades(rot(h * 6.0 - t * 0.8) * q, 0.125), abs(length(q) - 0.150) - 0.004);
-                fill = 0.75;
+                e = wreath(q);
+                fill = 0.85;
             } else if (disc < 4.5) {
                 float a = abs(fract(sector * 8.0 + 0.5) - 0.5) / 8.0 * 2.0 * PI * r;
                 e = min(abs(r - 0.90) - 0.018, max(a - 0.075 * smoothstep(0.62, 0.90, r), max(r - 0.90, 0.62 - r)));

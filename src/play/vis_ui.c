@@ -126,25 +126,23 @@ static void presets(const VisOpts *o) {
     }
 }
 
-/* The picture for the face presets: its file names, and the buttons to choose and to remove it. */
-static bool has_face(int look) {
-    return look == VIS_PHONK_GRIN || look == VIS_PHONK_BLUEGRIN || look == VIS_PHONK_TOXICGRIN || look == VIS_PHONK_DEEPGRIN || look == VIS_PHONK_REDGRIN;
-}
-
-static void face_row(void) {
+/* The picture for the background of a preset: its file names, and the buttons to choose and to remove it. */
+static void face_row(VisPlace place) {
+    bool face = place == VIS_PLACE_FACE;
     const char *f = bare_file_chosen(BARE_ID("vis_face"));
-    if (f && f[0]) kit_say(vis_face_choose(f) ? "Face picture changed." : "Couldn't use this file. Choose a JPG or PNG picture.");
-    const char *tall = vis_face_name(false), *wide = vis_face_name(true);
-    bare_column(.width = BARE_GROW, .gap = 4, .pad = { 0, 14, 4, 2 }, .a11y = { .role = BARE_ROLE_GROUP, .label = "Face picture" }) {
-        bare_text("Face picture", .size = 12, .color = DIM);
+    if (f && f[0]) kit_say(vis_face_choose(place, f) ? "Background picture changed." : "Couldn't use this file. Choose a JPG or PNG picture.");
+    const char *tall = vis_face_name(place), *wide = face ? vis_face_name(VIS_PLACE_FACE_WIDE) : "";
+    bare_column(.width = BARE_GROW, .gap = 4, .pad = { 0, 14, 4, 2 }, .a11y = { .role = BARE_ROLE_GROUP, .label = "Background picture" }) {
+        bare_text("Background picture", .size = 12, .color = DIM);
         if (*tall) bare_text(tall, .size = 12, .color = BARE_WHITE, .nowrap = true, .ellipsis = true, .max_lines = 1);
         if (*wide) bare_text(wide, .size = 12, .color = BARE_WHITE, .nowrap = true, .ellipsis = true, .max_lines = 1);
         bare_row(.gap = 6) {
             if (opts_chip(BARE_ID("vis_face_choose"), "Choose a picture\xE2\x80\xA6", false, BARE_ROLE_BUTTON))
                 bare_file_dialog(BARE_ID("vis_face"), BARE_FILE_OPEN, "Pictures:jpg;jpeg;png;bmp", NULL);
-            if ((*tall || *wide) && opts_chip(BARE_ID("vis_face_remove"), "Remove", false, BARE_ROLE_BUTTON)) vis_face_remove();
+            if ((*tall || *wide) && opts_chip(BARE_ID("vis_face_remove"), "Remove", false, BARE_ROLE_BUTTON)) vis_face_remove(place);
         }
-        bare_text("A tall picture shows in a tall window, and a wide one in a wide window.", .size = 11, .color = DIM);
+        if (place != VIS_PLACE_FIGURE)
+            bare_text(face ? "A tall picture shows in a tall window, and a wide one in a wide window." : "The picture shows in a tall window.", .size = 11, .color = DIM);
     }
 }
 
@@ -161,7 +159,8 @@ void vis_options_tab(void) {
         if (!vis_phonk_available())
             bare_text("Phonk isn't available on this PC.", .size = 12, .color = BARE_RGBA(255, 196, 60, 255));
         row(0, &STYLE);
-        if (o->style == VIS_STYLE_PHONK && has_face((int)o->phonk_look)) face_row();
+        if (o->style == VIS_STYLE_PHONK && vis_phonk_place_of((int)o->phonk_look) != VIS_PLACE_NONE)
+            face_row((VisPlace)vis_phonk_place_of((int)o->phonk_look));
         if (o->style == VIS_STYLE_PHONK) presets(o);
         if (o->style != VIS_STYLE_OFF) {
             for (int i = 0; i < (int)(sizeof ROWS / sizeof ROWS[0]); i++) {

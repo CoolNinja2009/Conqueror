@@ -645,7 +645,7 @@ void vis_view(BareVec2 size) {
             vis_particles_draw(&f);
         } else if (V.opt.style == VIS_STYLE_PHONK) {
             if (!f.cover_image && V.cover_failed && P.path[0]) f.cover_image = bare_picture(P.path, .poster = true);
-            f.face = vis_face_picture(size.x * f.scale, size.y * f.scale, &f.face_wait);
+            f.face = vis_face_picture((VisPlace)vis_phonk_place(&f), size.x * f.scale, size.y * f.scale, &f.face_wait);
             vis_phonk_draw(&f);
         } else {
             vis_ascii_draw(&f);

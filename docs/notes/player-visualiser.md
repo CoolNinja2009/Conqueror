@@ -636,16 +636,24 @@ We studied the popular Shorts of one phonk channel. The parts agree with public 
 the same text ring, the same time below the ring and the same skulls. The channel does not name its tool. We copied no
 template, code, picture or font. The skulls, the face, the liquid and the letters are formulas in our own code.
 
-### The face picture
+### The background pictures
 
-The videos show a picture of an anime statue behind the disc. A drawing cannot look the same, so the face presets (Grin, Blue
-grin, Toxic grin, Deep grin, Red grin) can show a picture that the user chooses: Settings > Visualizer > Face picture.
+The videos show pictures behind the disc: an anime statue, a dark figure and two walls of skulls. A drawing cannot look the
+same, so these presets can show a picture that the user chooses: Settings > Visualizer > Background picture.
+
+| Key in `visualizer-face.txt` | Presets | Window |
+|---|---|---|
+| `tall`, `wide` | Grin, Blue grin, Toxic grin, Deep grin, Red grin | The shape of the picture decides. If one is empty, the other one shows |
+| `figure` | Shadow, Ronin, Inferno, Spirit | All |
+| `skulls` | The presets with `BACK_SKULLS` | Tall only. The drawn wall is better at the sides of a wide window |
+| `pile` | The presets with `BACK_BONES` | Tall only |
 
 - The style takes only the light of the picture. The preset gives the color. Pale parts and red lights get their own color.
-- There is one place for a tall picture and one for a wide picture. If one is empty, the other one shows in both windows.
-- `visualizer-face.txt` in the state folder has the paths. The player does not copy or change the file.
+- The pictures of `figure`, `skulls` and `pile` have the disc in the middle, at 0.515 of the height. Its radius is 0.1068 of
+  the height. Thus the picture agrees with the disc in each window.
+- The file is in the state folder and has only the paths. The player does not copy or change the pictures.
 - Without a picture, or when the file is gone, the drawing of `vis_skull.glsl` shows.
-- Do not put a picture of the anime into the repository or a package. It belongs to its owner.
+- Do not put a picture of the videos into the repository or a package. It belongs to its owner.
 
 ### Measured values
 
