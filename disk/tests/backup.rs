@@ -587,7 +587,8 @@ fn a_stop_at_each_point() {
             }
         }
     }
-    assert_eq!(b.check(json!("all")).done["result"], "ok");
+    let end = b.check(json!("all"));
+    assert_eq!(end.done["result"], "ok", "{} {:?}", end.done, end.rows());
     assert_eq!(b.restored(&first, "last"), tree);
     assert_eq!(fs::read_dir(b.env.path("jobs")).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("restore-")).count(), 0);
 }

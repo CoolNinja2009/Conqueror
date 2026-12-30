@@ -877,7 +877,7 @@ pub fn run(copier: &Copier, job: &Job) -> Result<Value, Fail> {
     if let Some(f) = add.failed() {
         return Err(f);
     }
-    job.alive()?;
+    // no stop here: all packs are on the drive, also the record of this version. Without its file, a check would ask for a repair
     let id = record["id"].as_str().unwrap_or("").to_string();
     store.write_version(&id, record.to_string().as_bytes())?;
 
