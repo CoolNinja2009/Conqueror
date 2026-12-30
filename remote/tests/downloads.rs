@@ -174,6 +174,11 @@ async fn run(dir: PathBuf) {
     let second = b.add(other, &dir).await;
     assert_ne!(first, second);
     a.state(second, ST_ACTIVE).await;
+    let end = Instant::now() + Duration::from_secs(20);
+    while starts(&log, other) < 1 {          // a pause before this line in the log would hide the start
+        assert!(Instant::now() < end, "the second download did not start");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert!(matches!(b.call(Request::DlCtrl { id: second, op: OP_PAUSE, value: 0 }).await, Reply::Ok));
     a.state(second, ST_PAUSED).await;
     b.state(second, ST_PAUSED).await;
