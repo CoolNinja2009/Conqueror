@@ -1,0 +1,23 @@
+# open: Music
+# args: --playlist-start=0
+# size: 1000x900
+# pictures: yes
+# state: player-visualiser.conf=style=phonk|phonk-look=shadow
+expect image "Visualizer"
+click #settings
+click tab "Visualizer"
+expect radio "Shadow" checked
+expect text "Built-in picture"
+shot "visualizer_built.png"
+click button "Remove"
+expect text "Built-in picture" count 0
+expect button "Remove" count 0
+click button "Use built-in"
+expect text "Built-in picture"
+expect button "Use built-in" count 0
+click radio "Grin"
+expect text "Built-in picture"
+click radio "Neon"
+expect text "Background picture"
+expect text "Built-in picture" count 0
+expect button "Remove" count 0

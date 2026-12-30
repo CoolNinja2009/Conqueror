@@ -167,6 +167,9 @@ endif()
 if(EXISTS "${SPLORER_LIBMPV_DIR}/libmpv-2.dll")
     install(TARGETS ConquerorPlayer RUNTIME DESTINATION player COMPONENT app)
     install(FILES "${SPLORER_LIBMPV_DIR}/libmpv-2.dll" DESTINATION player COMPONENT app)
+    if(conqueror_vis_pictures)
+        install(FILES ${conqueror_vis_pictures} DESTINATION player/visualizer COMPONENT app)
+    endif()
     install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpv/LICENSE.GPL ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpv/Copyright
                   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpv/SOURCE.txt
             DESTINATION player/licenses/mpv COMPONENT app)

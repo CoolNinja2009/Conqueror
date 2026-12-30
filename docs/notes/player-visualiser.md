@@ -639,21 +639,24 @@ template, code, picture or font. The skulls, the face, the liquid and the letter
 ### The background pictures
 
 The videos show pictures behind the disc: an anime statue, a dark figure and two walls of skulls. A drawing cannot look the
-same, so these presets can show a picture that the user chooses: Settings > Visualizer > Background picture.
+same, so these presets show a picture. The built-in pictures are in `res/visualizer`, and the build puts them into the folder
+`visualizer` next to the player. The user can choose a different picture: Settings > Visualizer > Background picture. Remove takes
+the picture of the user away, and the built-in one shows again. A second Remove gives the drawing. "Use built-in" takes it back.
 
-| Key in `visualizer-face.txt` | Presets | Window |
-|---|---|---|
-| `tall`, `wide` | Grin, Blue grin, Toxic grin, Deep grin, Red grin | The shape of the picture decides. If one is empty, the other one shows |
-| `figure` | Shadow, Ronin, Inferno, Spirit | All |
-| `skulls` | The presets with `BACK_SKULLS` | Tall only. The drawn wall is better at the sides of a wide window |
-| `pile` | The presets with `BACK_BONES` | Tall only |
+| Key in `visualizer-face.txt` | Built-in file | Presets | Window |
+|---|---|---|---|
+| `tall`, `wide` | `statue-tall.jpg`, `statue-wide.jpg` | Grin, Blue grin, Toxic grin, Deep grin, Red grin | The shape of the picture decides. If one is empty, the other one shows |
+| `figure` | `figure.jpg` | Shadow, Ronin, Inferno, Spirit | All |
+| `skulls` | `skull-wall.jpg` | The presets with `BACK_SKULLS` | Tall only. The drawn wall is better at the sides of a wide window |
+| `pile` | `skull-pile.jpg` | The presets with `BACK_BONES` | Tall only |
 
 - The style takes only the light of the picture. The preset gives the color. Pale parts and red lights get their own color.
 - The pictures of `figure`, `skulls` and `pile` have the disc in the middle, at 0.515 of the height. Its radius is 0.1068 of
   the height. Thus the picture agrees with the disc in each window.
-- The file is in the state folder and has only the paths. The player does not copy or change the pictures.
+- The file is in the state folder and has only the paths. The value `-` means: no picture, show the drawing. The player does not copy or change the pictures.
 - Without a picture, or when the file is gone, the drawing of `vis_skull.glsl` shows.
-- Do not put a picture of the videos into the repository or a package. It belongs to its owner.
+- The owner of Conqueror made the figure and the two skull pictures. The statue is art of another owner, so `.gitignore` leaves it out.
+  Copy the two statue files into `res/visualizer` before a build. A build without them, also each build on GitHub, has the drawn face.
 
 ### Measured values
 

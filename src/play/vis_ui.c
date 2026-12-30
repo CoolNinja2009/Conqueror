@@ -132,14 +132,17 @@ static void face_row(VisPlace place) {
     const char *f = bare_file_chosen(BARE_ID("vis_face"));
     if (f && f[0]) kit_say(vis_face_choose(place, f) ? "Background picture changed." : "Couldn't use this file. Choose a JPG or PNG picture.");
     const char *tall = vis_face_name(place), *wide = face ? vis_face_name(VIS_PLACE_FACE_WIDE) : "";
+    VisBuiltIn built = vis_face_built(place);
     bare_column(.width = BARE_GROW, .gap = 4, .pad = { 0, 14, 4, 2 }, .a11y = { .role = BARE_ROLE_GROUP, .label = "Background picture" }) {
         bare_text("Background picture", .size = 12, .color = DIM);
         if (*tall) bare_text(tall, .size = 12, .color = BARE_WHITE, .nowrap = true, .ellipsis = true, .max_lines = 1);
         if (*wide) bare_text(wide, .size = 12, .color = BARE_WHITE, .nowrap = true, .ellipsis = true, .max_lines = 1);
+        if (!*tall && !*wide && built == VIS_BUILT_ON) bare_text("Built-in picture", .size = 12, .color = BARE_WHITE);
         bare_row(.gap = 6) {
             if (opts_chip(BARE_ID("vis_face_choose"), "Choose a picture\xE2\x80\xA6", false, BARE_ROLE_BUTTON))
                 bare_file_dialog(BARE_ID("vis_face"), BARE_FILE_OPEN, "Pictures:jpg;jpeg;png;bmp", NULL);
-            if ((*tall || *wide) && opts_chip(BARE_ID("vis_face_remove"), "Remove", false, BARE_ROLE_BUTTON)) vis_face_remove(place);
+            if ((*tall || *wide || built == VIS_BUILT_ON) && opts_chip(BARE_ID("vis_face_remove"), "Remove", false, BARE_ROLE_BUTTON)) vis_face_remove(place);
+            else if (!*tall && !*wide && built == VIS_BUILT_OFF && opts_chip(BARE_ID("vis_face_built"), "Use built-in", false, BARE_ROLE_BUTTON)) vis_face_use_built(place);
         }
         if (place != VIS_PLACE_FIGURE)
             bare_text(face ? "A tall picture shows in a tall window, and a wide one in a wide window." : "The picture shows in a tall window.", .size = 11, .color = DIM);

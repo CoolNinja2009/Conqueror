@@ -54,6 +54,7 @@ strip=${STRIP:-strip}
 for p in $programs; do $strip -o "$work/stage/$p" "$work/build/bin/$p"; chmod 755 "$work/stage/$p"; done
 cp "$work/build/bin/ravager" "$work/stage/"; chmod 755 "$work/stage/ravager"
 for f in 7z.so libpdfium.so; do $strip -o "$work/stage/$f" "$work/build/bin/$f"; chmod 644 "$work/stage/$f"; done
+[ -d "$work/build/bin/visualizer" ] && cp -r "$work/build/bin/visualizer" "$work/stage/"   # the pictures of the visualizer of the player
 cp "$src/LICENSE" "$work/stage/LICENSE.txt"
 cp "$src/THIRD_PARTIES.md" "$work/stage/licenses/"
 # the license text of each library that is in the programs

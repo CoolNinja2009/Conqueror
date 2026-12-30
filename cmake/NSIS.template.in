@@ -345,6 +345,12 @@ FunctionEnd
   Delete "$INSTDIR\licenses\mpv\Copyright"
   Delete "$INSTDIR\licenses\mpv\SOURCE.txt"
   RMDir "$INSTDIR\licenses\mpv"
+  Delete "$INSTDIR\visualizer\statue-tall.jpg"
+  Delete "$INSTDIR\visualizer\statue-wide.jpg"
+  Delete "$INSTDIR\visualizer\figure.jpg"
+  Delete "$INSTDIR\visualizer\skull-wall.jpg"
+  Delete "$INSTDIR\visualizer\skull-pile.jpg"
+  RMDir "$INSTDIR\visualizer"
 !macroend
 
 Function DirectoryLeave
@@ -676,6 +682,7 @@ Section "Conqueror Player" SecPlayer
   SetOutPath "$INSTDIR\licenses\mpv"
   File /r "${INST_DIR}\player\licenses\mpv\*.*"
   SetOutPath "$INSTDIR"
+  File /nonfatal /r "${INST_DIR}\player\visualizer"   ; a build can be without pictures
 SectionEnd
 
 Section "Play audio files in Conqueror Player" SecAudio

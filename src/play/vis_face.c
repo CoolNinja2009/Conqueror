@@ -1,4 +1,4 @@
-/* vis_face.c: the saved picture for the backgrounds of the Phonk style (vis_face.h). */
+/* vis_face.c: the built-in and the saved picture for the backgrounds of the Phonk style (vis_face.h). */
 #include "vis_face.h"
 
 #include <stdio.h>
@@ -7,20 +7,49 @@
 
 #include "opts.h"
 #include "plat_file.h"
+#include "plat_proc.h"
 #include "plat_text.h"
 
 enum { PATH = 1024, MAX_FILE = 96 * 1024 * 1024 };
 
 static struct {
     bool read;
-    char path[VIS_PLACE_COUNT][PATH];
+    char path[VIS_PLACE_COUNT][PATH];    /* "": the built-in picture; NO_PICTURE: the drawing */
+    char built[VIS_PLACE_COUNT][PATH];   /* "": the file is not there */
 } F;
 
 static const char *const KEY[VIS_PLACE_COUNT] = { "tall=", "wide=", "figure=", "skulls=", "pile=" };
+static const wchar_t *const FILES[VIS_PLACE_COUNT] = { L"statue-tall.jpg", L"statue-wide.jpg", L"figure.jpg", L"skull-wall.jpg", L"skull-pile.jpg" };
+static const char NO_PICTURE[] = "-";
+
+/* CONQUEROR_VIS_PICTURES names a different folder (tools/test_player.py). */
+static void find_built(void) {
+    wchar_t dir[PLAT_PATH_MAX], file[PLAT_PATH_MAX];
+    int n = plat_env_get(L"CONQUEROR_VIS_PICTURES", dir, PLAT_PATH_MAX);
+    if (n <= 0 || n >= PLAT_PATH_MAX) {
+        if (!plat_exe_path(file, PLAT_PATH_MAX)) return;
+        wchar_t *slash = wcsrchr(file, PLAT_SEP);
+        if (!slash) return;
+        *slash = 0;
+        n = _snwprintf(dir, PLAT_PATH_MAX, L"%ls" PLAT_SEPW L"visualizer", file);
+        if (n < 0 || n >= PLAT_PATH_MAX) return;
+    }
+    for (int i = 0; i < VIS_PLACE_COUNT; i++) {
+        n = _snwprintf(file, PLAT_PATH_MAX, L"%ls" PLAT_SEPW L"%ls", dir, FILES[i]);
+        if (n < 0 || n >= PLAT_PATH_MAX || plat_attrs(file) == PLAT_ATTR_INVALID) continue;
+        if (plat_utf16_to_utf8(file, -1, F.built[i], PATH) <= 0) F.built[i][0] = 0;
+    }
+}
+
+static bool own(int i) { return F.path[i][0] && strcmp(F.path[i], NO_PICTURE); }
+
+/* The user has a picture for this place. The face has two parts. */
+static bool own_place(VisPlace place) { return own(place) || (place == VIS_PLACE_FACE && own(VIS_PLACE_FACE_WIDE)); }
 
 static void load(void) {
     if (F.read) return;
     F.read = true;
+    find_built();
     wchar_t file[PLAT_PATH_MAX];
     if (!opts_state_file(L"visualizer-face.txt", file)) return;
     FILE *f = _wfopen(file, L"rb");
@@ -76,22 +105,40 @@ bool vis_face_choose(VisPlace place, const char *path) {
     char old[PATH];
     memcpy(old, F.path[place], PATH);
     snprintf(F.path[place], PATH, "%s", path);
+    bool off = place == VIS_PLACE_FACE_WIDE && !strcmp(F.path[VIS_PLACE_FACE], NO_PICTURE);
+    if (off) F.path[VIS_PLACE_FACE][0] = 0;
     if (save()) return true;
     memcpy(F.path[place], old, PATH);
+    if (off) memcpy(F.path[VIS_PLACE_FACE], NO_PICTURE, sizeof NO_PICTURE);
     return false;
 }
 
 void vis_face_remove(VisPlace place) {
     load();
     if (place < 0) return;
+    bool mine = own_place(place);
     F.path[place][0] = 0;
     if (place == VIS_PLACE_FACE) F.path[VIS_PLACE_FACE_WIDE][0] = 0;
+    if (!mine) memcpy(F.path[place], NO_PICTURE, sizeof NO_PICTURE);
     save();
+}
+
+void vis_face_use_built(VisPlace place) {
+    load();
+    if (place < 0 || own_place(place)) return;
+    F.path[place][0] = 0;
+    save();
+}
+
+VisBuiltIn vis_face_built(VisPlace place) {
+    load();
+    if (place < 0 || !(F.built[place][0] || (place == VIS_PLACE_FACE && F.built[VIS_PLACE_FACE_WIDE][0]))) return VIS_BUILT_NONE;
+    return strcmp(F.path[place], NO_PICTURE) ? VIS_BUILT_ON : VIS_BUILT_OFF;
 }
 
 const char *vis_face_name(VisPlace place) {
     load();
-    if (place < 0) return "";
+    if (place < 0 || !own(place)) return "";
     const char *p = F.path[place], *name = p;
     for (; *p; p++) if (*p == '/' || *p == (char)PLAT_SEP) name = p + 1;
     return name;
@@ -102,12 +149,16 @@ BareImage vis_face_picture(VisPlace place, float width, float height, bool *wait
     *wait = false;
     if (place < 0) return 0;
     if (place > VIS_PLACE_FIGURE && width > height) return 0;   /* the drawn wall is better at the sides */
-    if (place > VIS_PLACE_FACE_WIDE) return F.path[place][0] ? vis_face_load(F.path[place], height, wait) : 0;
-    int at = width > height;
-    for (int i = 0; i < 2; i++, at = !at) {
-        if (!F.path[at][0]) continue;
-        BareImage image = vis_face_load(F.path[at], height, wait);
-        if (image || *wait) return image;
+    if (!strcmp(F.path[place], NO_PICTURE)) return 0;
+    /* The pictures of the user come first. When their files are gone, the built-in ones show. */
+    for (int built = own_place(place) ? 0 : 1; built < 2; built++) {
+        int at = place == VIS_PLACE_FACE ? width > height : (int)place;
+        for (int i = 0; i < (place == VIS_PLACE_FACE ? 2 : 1); i++, at = !at) {
+            const char *path = built ? F.built[at] : own(at) ? F.path[at] : "";
+            if (!path[0]) continue;
+            BareImage image = vis_face_load(path, height, wait);
+            if (image || *wait) return image;
+        }
     }
     return 0;
 }

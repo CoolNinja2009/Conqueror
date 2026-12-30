@@ -19,3 +19,4 @@ tools/persona/data/
 __pycache__/
 disk/target*/
 promo/launch/
+res/visualizer/statue-*

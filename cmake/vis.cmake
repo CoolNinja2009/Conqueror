@@ -59,6 +59,21 @@ bare_add_shaders(conq_vis_draw OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/src/play/gener
 target_sources(ConquerorPlayer PRIVATE src/play/vis.c src/play/vis_ui.c src/play/vis_face.c)
 target_link_libraries(ConquerorPlayer PRIVATE conq_vis conq_vis_draw)
 
+# The built-in pictures of the Phonk style, in the folder "visualizer" next to the player (vis_face.c). A picture that is
+# not there is left out: the statue belongs to another owner, so Git does not have it (.gitignore).
+set(conqueror_vis_pictures "")
+foreach(name statue-tall statue-wide figure skull-wall skull-pile)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/res/visualizer/${name}.jpg")
+        list(APPEND conqueror_vis_pictures "${CMAKE_CURRENT_SOURCE_DIR}/res/visualizer/${name}.jpg")
+    endif()
+endforeach()
+if(conqueror_vis_pictures)
+    add_custom_command(TARGET ConquerorPlayer POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:ConquerorPlayer>/visualizer
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${conqueror_vis_pictures} $<TARGET_FILE_DIR:ConquerorPlayer>/visualizer
+        VERBATIM)
+endif()
+
 # vis_demo <file> [key=value ...]: the visualiser of a file in a Bare window, on Bare's clock, with no mpv. With
 # BARE_CAPTURE or BARE_RECORD it gives the same picture on each run. A tool for the checks: not built by default and
 # not installed.

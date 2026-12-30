@@ -1,6 +1,7 @@
-/* vis_face.h: the pictures that the user chooses for the backgrounds of the Phonk style.
+/* vis_face.h: the pictures for the backgrounds of the Phonk style.
  *
- * Conqueror has no picture of its own for this. Without a picture, vis_skull.glsl draws the background. The face (Grin and
+ * The built-in pictures are in the folder "visualizer" next to the player (res/visualizer). The user can choose a different one
+ * for each place, or none. Without a picture, vis_skull.glsl draws the background. The face (Grin and
  * its colours) has two places: one for a tall window and one for a wide window. The shape of a picture decides its place.
  * When one place is empty, the picture of the other place shows. Each other background has one place. Its picture has the
  * disc in the middle: 0.515 of the height from the top, with a radius of 0.1068 of the height. The two
@@ -27,8 +28,14 @@ BareImage   vis_face_picture(VisPlace place, float width, float height, bool *wa
 BareImage   vis_face_load(const char *path, float height, bool *wait);
 /* False: the file is not a picture, or the choice cannot be saved. */
 bool        vis_face_choose(VisPlace place, const char *path);
+/* Removes the picture of the user, and the built-in one shows again. Without one, removes the built-in picture. */
 void        vis_face_remove(VisPlace place);
-/* The file name of a picture, or "". */
+/* The file name of the picture that the user chose, or "". */
 const char *vis_face_name(VisPlace place);
+
+typedef enum VisBuiltIn { VIS_BUILT_NONE, VIS_BUILT_ON, VIS_BUILT_OFF } VisBuiltIn;   /* not there, shows, the user removed it */
+/* The state of the built-in picture when the user has no own picture for this place. */
+VisBuiltIn  vis_face_built(VisPlace place);
+void        vis_face_use_built(VisPlace place);
 
 #endif

@@ -4,7 +4,7 @@
 
 Without scripts, all of tests/bare_player/ run, at the same time. Made-up songs, videos and subtitles are made once with ffmpeg. The first
 line of a script tells what the player opens: "# open: Music" (a path below the media folder), or "# open:" for nothing. "# args: ..." adds
-options of mpv. "# sound: yes" gives the player a key for the false AcoustID. "# youtube: yes" lets tests/ytdlp_stub.c answer in the place of yt-dlp (UPLOADS below). "# state: <name>=<text>" puts a file into the state folder ("|" is a line break, "{many}" is 3,000 songs). Pictures of "shot" go to
+options of mpv. "# sound: yes" gives the player a key for the false AcoustID. "# youtube: yes" lets tests/ytdlp_stub.c answer in the place of yt-dlp (UPLOADS below). "# pictures: yes" gives the visualiser two built-in pictures; without it, there are none. "# state: <name>=<text>" puts a file into the state folder ("|" is a line break, "{many}" is 3,000 songs). Pictures of "shot" go to
 <build folder>/bare-player.
 """
 import os, re, shutil, subprocess, sys, tempfile, glob
@@ -245,6 +245,11 @@ def main():
                 with open(os.path.join(root, 'mpv', 'scripts', name), 'w') as f:
                     f.write(code)
             env['CONQUEROR_YTDLP'] = os.path.join(programs, 'no-yt-dlp')
+            env['CONQUEROR_VIS_PICTURES'] = os.path.join(root, 'pictures')
+            if 'pictures' in head:
+                os.makedirs(env['CONQUEROR_VIS_PICTURES'])
+                for name, source in (('statue-wide.jpg', 'video.jpg'), ('figure.jpg', 'album.jpg')):
+                    shutil.copy(os.path.join(media, source), os.path.join(env['CONQUEROR_VIS_PICTURES'], name))
             env.pop('CONQUEROR_ACOUSTID_KEY', None)
             if 'sound' in head:
                 env.update(CONQUEROR_ACOUSTID_KEY='testkey', CONQUEROR_FFMPEG=ffmpeg or find_ffmpeg(build))
