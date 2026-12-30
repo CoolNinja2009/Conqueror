@@ -1086,23 +1086,24 @@ void app_fast_start_set(bool on) {
     else plat_spare_quit();
 }
 
-/* The choice is an empty file next to the saved state, as "processor" is (ui_theme.h): the GPU device is made before the state is open. */
-static void fast_gpu_note(wchar_t *out) {
+/* The fast card draws unless the user chose Power saving. That choice is an empty file next to the saved state, as "processor" is
+ * (ui_theme.h): the GPU device is made before the state is open. */
+static void saving_gpu_note(wchar_t *out) {
     db_state_dir(out, ADDR_MAX - 16);
-    wcscat(out, PLAT_SEPW L"fast-gpu");
+    wcscat(out, PLAT_SEPW L"saving-gpu");
 }
 
 bool app_fast_gpu(void) {
     wchar_t path[ADDR_MAX];
-    fast_gpu_note(path);
-    return plat_attrs(path) != PLAT_ATTR_INVALID;
+    saving_gpu_note(path);
+    return plat_attrs(path) == PLAT_ATTR_INVALID;
 }
 
 bool app_fast_gpu_set(bool on) {
     if (on == app_fast_gpu()) return true;
     wchar_t path[ADDR_MAX];
-    fast_gpu_note(path);
-    if (on) {
+    saving_gpu_note(path);
+    if (!on) {
         PlatFile *f = plat_file_open(path, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS);
         if (f) plat_file_close(f);
     } else plat_delete_file(path);
