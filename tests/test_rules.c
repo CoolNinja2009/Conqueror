@@ -635,6 +635,31 @@ TEST(hash) {
     hash_of(BASE_HEAD "do:\n  - \":notify a b\"\n", g);
     hash_of(BASE_HEAD "do:\n  - \":notify \\\"a b\\\"\"\n", h);
     CHECK(memcmp(g, h, 32) != 0);
+    /* a change at the end of a long pattern is a change */
+    char x[1600], y[2048];
+    memset(x, 'a', sizeof x);
+    x[sizeof x - 1] = 0;
+    snprintf(y, sizeof y, BASE_HEAD "if:\n  name: \"%s1\"\n" BASE_DO, x);
+    hash_of(y, g);
+    snprintf(y, sizeof y, BASE_HEAD "if:\n  name: \"%s2\"\n" BASE_DO, x);
+    hash_of(y, h);
+    CHECK(memcmp(g, h, 32) != 0);
+}
+
+TEST(label_and_time_text) {
+    char y[1024], label[200] = "";
+    for (int i = 0; i < 60; i++) strcat(label, "\xD0\x96");   /* 60 characters, 120 bytes */
+    snprintf(y, sizeof y, "name: l\non:\n  - context: \"%s\"\ndo: notify hi\n", label);
+    RuleSet s = parse(y);
+    CHECK(s.count == 1 && !s.issue_count);
+    rules_free(&s);
+    snprintf(y, sizeof y, "name: l\non:\n  - context: \"%s!\"\ndo: notify hi\n", label);
+    s = parse(y);
+    CHECK(s.issue_count > 0);
+    rules_free(&s);
+    s = parse(BASE_HEAD "if:\n  modified: before 2026-01-01 10:00pm\n" BASE_DO);
+    CHECK(s.issue_count > 0);
+    rules_free(&s);
 }
 
 /* ---- schedules ------------------------------------------------------------------------------------------------- */
@@ -1092,7 +1117,7 @@ TEST(engine_review) {
     CHECK(rules_queue_count() == 0);
     /* An imported file that the user turned on needs review again when its bytes change. */
     CHECK(review_on("imp.yaml"));
-    CHECK(status_of("imp.yaml", "imp") == RULE_STATUS_WAITS);
+    CHECK(status_of("imp.yaml", "imp") == RULE_STATUS_ON);
     rules_write("imp.yaml", "name: imp\non:\n  - download: finished\ndo:\n  - \":notify {name}\"\n# changed\n");
     reload_ready();
     CHECK(status_of("imp.yaml", "imp") == RULE_STATUS_NEEDS_REVIEW);
@@ -1106,7 +1131,7 @@ TEST(engine_review) {
     CHECK(status_of("imp.yaml", "imp") == RULE_STATUS_NEEDS_REVIEW);
     CHECK(rules_file_info("imp.yaml", &fi) && fi.needs_review);
     CHECK(review_on("imp.yaml"));
-    CHECK(status_of("imp.yaml", "imp") == RULE_STATUS_WAITS);
+    CHECK(status_of("imp.yaml", "imp") == RULE_STATUS_ON);
     rules_remove("imp.yaml");
     rules_remove("imp (2).yaml");
 
@@ -1124,7 +1149,7 @@ TEST(engine_edit_and_dry_run) {
     write_rule("edit.yaml", "name: edit\non:\n  - download: finished\ndo:\n  - ':move %s\\out {file}'\n");
     reload_ready();
     CHECK(review_on("edit.yaml"));
-    CHECK(status_of("edit.yaml", "edit") == RULE_STATUS_WAITS);
+    CHECK(status_of("edit.yaml", "edit") == RULE_STATUS_ON);
     CHECK(needs_dry("edit.yaml", "edit"));
     fx_file(L"src\\edit-1.txt", "x");
     wchar_t p[MAX_PATH * 2];
@@ -1146,13 +1171,13 @@ TEST(engine_edit_and_dry_run) {
     /* A new comment: the same rule. */
     write_rule("edit.yaml", "# my rule\nname: edit\non:\n  - download: finished   # when it ends\ndo:\n  - ':move %s\\out {file}'\n");
     reload_ready();
-    CHECK(status_of("edit.yaml", "edit") == RULE_STATUS_WAITS);   /* a local file stays on after an edit */
+    CHECK(status_of("edit.yaml", "edit") == RULE_STATUS_ON);   /* a local file stays on after an edit */
     CHECK(!needs_dry("edit.yaml", "edit"));
 
     /* A new action: the dry run comes again. */
     write_rule("edit.yaml", "name: edit\non:\n  - download: finished\ndo:\n  - ':copy %s\\out {file}'\n");
     reload_ready();
-    CHECK(status_of("edit.yaml", "edit") == RULE_STATUS_WAITS);
+    CHECK(status_of("edit.yaml", "edit") == RULE_STATUS_ON);
     CHECK(needs_dry("edit.yaml", "edit"));
     rules_on_download_finished(p, NULL);
     CHECK(rules_next_run(&run));
@@ -1235,6 +1260,8 @@ TEST(engine_hooks) {
                 "- name: po\n  on:\n    - peer: Laptop\n  do:\n    - \":notify hello\"\n");
     reload_ready();
     CHECK(review_on("hooks.yaml"));
+    CHECK(status_of("hooks.yaml", "dl") == RULE_STATUS_ON);      /* the download manager calls its hook */
+    CHECK(status_of("hooks.yaml", "tr") == RULE_STATUS_WAITS);
     const RuleSet *s = rules_acquire();
     CHECK(s && rule_at(s, "hooks.yaml", "dl") >= 0 && rule_at(s, "hooks.yaml", "tr") >= 0 && rule_at(s, "hooks.yaml", "po") >= 0);
     if (s && s->issue_count) print_issues(s);
@@ -1337,6 +1364,86 @@ TEST(engine_schedule_clock) {
     reload_ready();
 }
 
+/* An event is not lost and does not run two times. */
+TEST(engine_events) {
+    fx_dir(L"in6");
+    write_rule("ev.yaml", "name: ev\non:\n  - folder: '%s\\in6'\n    settle: 1500ms\n"
+                          "  - folder: '%s\\in6'\n    event: any\n    settle: 1500ms\ndo:\n  - \":notify {name}\"\n");
+    reload_ready();
+    CHECK(review_on("ev.yaml"));
+    CHECK(rules_engine_wait_ready(5000));
+    RuleRun run;
+
+    /* A settle time that is longer than the give-up time still ends, and a reload keeps the item that waits.
+     * Two triggers for one item give it one time. */
+    rules_engine_set_give_up_ms(300);
+    fx_file(L"in6\\a.txt", "a");
+    Sleep(400);
+    reload_ready();
+    CHECK(wait_runs(1, 6000));
+    CHECK(rules_next_run(&run));
+    if (run.rule) {
+        CHECK(run.npaths == 1 && ends_with(run.paths[0], "\\in6\\a.txt"));
+        rules_run_done(&run, RULE_OUT_DONE, 1, 0, NULL, NULL, 0);
+    }
+    rules_engine_set_give_up_ms(0);
+
+    /* The event of an item can come before the run that made the item ends. */
+    fx_file(L"in6\\made.txt", "b");
+    CHECK(wait_runs(1, 6000));
+    char g[MAX_PATH * 3];
+    fx_path8(g, sizeof g, "in6\\made.txt");
+    rules_loop_guard_undo(g);
+    CHECK(rules_queue_count() == 1);
+    rules_loop_guard_add(g);
+    CHECK(!rules_next_run(&run));
+
+    /* A run that waits is dropped when its rule goes off. */
+    fx_file(L"in6\\off.txt", "c");
+    CHECK(wait_runs(1, 6000));
+    write_rule("ev.yaml", "name: ev\nenabled: false\non:\n  - folder: '%s\\in6'\ndo:\n  - \":notify {name}\"\n");
+    reload_ready();
+    CHECK(!rules_next_run(&run));
+    rules_remove("ev.yaml");
+    reload_ready();
+}
+
+TEST(engine_schedule_changes) {
+    uint64_t t0 = at(2026, 3, 10, 12, 0);
+    fake_now = t0;
+    rules_engine_set_clock(fake_clock);
+    fx_dir(L"in7");
+    rules_write("none.lua", "print(1)\n");
+    write_rule("sch2.yaml", "- name: tick\n  on:\n    - schedule: every 10m\n  do:\n    - \":notify tick\"\n"
+                            "- name: scr\n  on:\n    - schedule: every 10m\n      in: '%s\\in7'\n  do:\n    - script: none.lua\n");
+    reload_ready();
+    CHECK(review_on("sch2.yaml"));
+    CHECK(review_on("none.lua"));
+    CHECK(rules_engine_wait_ready(5000));
+
+    /* A reload does not start the interval again. The script runs with no items. */
+    fake_now = t0 + 6 * 60 * PLAT_FILETIME_PER_SECOND;
+    reload_ready();
+    fake_now = t0 + 11 * 60 * PLAT_FILETIME_PER_SECOND;
+    rules_engine_poke();
+    CHECK(wait_runs(2, 3000));
+    CHECK(drain() == 2);
+
+    /* The clock goes back 5 hours: the next run is 10 minutes after the new time. */
+    fake_now = t0 - 5 * 3600 * PLAT_FILETIME_PER_SECOND;
+    rules_engine_poke();
+    Sleep(300);
+    CHECK(rules_queue_count() == 0);
+    fake_now += 11 * 60 * PLAT_FILETIME_PER_SECOND;
+    rules_engine_poke();
+    CHECK(wait_runs(2, 3000));
+    CHECK(drain() == 2);
+    rules_engine_set_clock(NULL);
+    rules_remove("sch2.yaml");
+    rules_remove("none.lua");
+    reload_ready();
+}
+
 TEST(engine_run_log) {
     db_flush();
     RuleLogRow *rows = calloc(RULES_LOG_RUNS, sizeof *rows);
@@ -1434,7 +1541,7 @@ TEST(engine_scripts) {
     rules_on_download_finished(dl, NULL);
     CHECK(rules_queue_count() == 0);
     CHECK(review_on("sort.lua"));
-    CHECK(status_of("scr.yaml", "scr") == RULE_STATUS_WAITS);
+    CHECK(status_of("scr.yaml", "scr") == RULE_STATUS_ON);
     char *b = rules_script_read("sort.lua", &len);
     CHECK(b && len == strlen(lua1) && !memcmp(b, lua1, len));
     free(b);
@@ -1458,7 +1565,7 @@ TEST(engine_scripts) {
     CHECK(folder_notice_waits());   /* it asks for a reload */
     reload_ready();
     CHECK(rules_file_info("sort.lua", &fi) && !fi.needs_review);   /* a local file stays on after an edit */
-    CHECK(status_of("scr.yaml", "scr") == RULE_STATUS_WAITS);
+    CHECK(status_of("scr.yaml", "scr") == RULE_STATUS_ON);
     version_of_rule("scr.yaml", "scr", v2);
     CHECK(memcmp(v1, v2, 32) != 0);
     CHECK(needs_dry("scr.yaml", "scr"));   /* the dry run shows again */
@@ -1510,7 +1617,7 @@ TEST(engine_scripts) {
     reload_ready();
     CHECK(status_of("miss.yaml", "miss") == RULE_STATUS_NEEDS_REVIEW);
     CHECK(review_on("gone.lua"));
-    CHECK(status_msg("miss.yaml", "miss", msg, sizeof msg) == RULE_STATUS_WAITS && !msg[0]);
+    CHECK(status_msg("miss.yaml", "miss", msg, sizeof msg) == RULE_STATUS_ON && !msg[0]);
 
     /* rules_arrival_begin and rules_arrival_end: an extraction that replaces a reviewed local script takes its trust
      * away, also when a reload in the middle of the extraction read the first files. */
@@ -1602,7 +1709,7 @@ TEST(engine_stale_file) {
     rules_write("stale.yaml", "name: stale\non:\n  - download: finished\ndo:\n  - \":notify {name}\"\n");
     reload_ready();
     CHECK(review_on("stale.yaml"));
-    CHECK(status_of("stale.yaml", "stale") == RULE_STATUS_WAITS);
+    CHECK(status_of("stale.yaml", "stale") == RULE_STATUS_ON);
     CHECK(file_rows("stale.yaml") == 1);
 
     /* Another program has the file open with no sharing: the rules and the row stay. */
@@ -1619,10 +1726,10 @@ TEST(engine_stale_file) {
     CHECK(rules_engine_wait_ready(5000));
     RuleFileInfo fi;
     CHECK(rules_file_info("stale.yaml", &fi) && fi.stale && !fi.needs_review);
-    CHECK(status_of("stale.yaml", "stale") == RULE_STATUS_WAITS);
+    CHECK(status_of("stale.yaml", "stale") == RULE_STATUS_ON);
     CHECK(file_rows("stale.yaml") == 1);
     CHECK(rules_reload() == -1);   /* still */
-    CHECK(status_of("stale.yaml", "stale") == RULE_STATUS_WAITS);
+    CHECK(status_of("stale.yaml", "stale") == RULE_STATUS_ON);
     if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
 #ifndef _WIN32
     CHECK(chmod(wx(p), 0600) == 0);
@@ -1632,7 +1739,7 @@ TEST(engine_stale_file) {
     CHECK(rules_reload() >= 0);
     CHECK(rules_engine_wait_ready(5000));
     CHECK(rules_file_info("stale.yaml", &fi) && !fi.stale && !fi.needs_review);
-    CHECK(status_of("stale.yaml", "stale") == RULE_STATUS_WAITS);
+    CHECK(status_of("stale.yaml", "stale") == RULE_STATUS_ON);
 
     /* A file that the listing does not have loses its row. */
     rules_remove("stale.yaml");
@@ -1816,6 +1923,8 @@ static void engine_tests(void) {
     RUN(engine_stale_file);
     RUN(engine_give_up);
     RUN(engine_join);
+    RUN(engine_events);
+    RUN(engine_schedule_changes);
     RUN(engine_run_log);
     RUN(engine_start_stop);
     rules_engine_stop();   /* before db_close */
@@ -1842,6 +1951,7 @@ int main(void) {
     RUN(limits);
     RUN(placeholders_keep_one_word);
     RUN(hash);
+    RUN(label_and_time_text);
     RUN(next_time);
     RUN(random_damage);
     RUN(examples_note);

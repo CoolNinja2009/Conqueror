@@ -575,7 +575,7 @@ static bool parse_when(const char *s, RuleCond *c) {
     if (ieq(w[0], "before") || ieq(w[0], "after")) {
         int y, m, d, hh = 0, mm = 0, used = 0;
         if (sscanf(w[1], "%d-%d-%d%n", &y, &m, &d, &used) != 3 || w[1][used]) return false;
-        if (n == 3 && sscanf(w[2], "%d:%d%n", &hh, &mm, &used) != 2) return false;
+        if (n == 3 && (sscanf(w[2], "%d:%d%n", &hh, &mm, &used) != 2 || w[2][used])) return false;
         if (n > 3 || y < 1700 || y > 9999 || m < 1 || m > 12 || d < 1 || d > 31 || hh < 0 || hh > 23 || mm < 0 || mm > 59) return false;
         PlatDate pd = { y, m, d, 0, hh, mm, 0, 0 };
         uint64_t ft;
@@ -786,10 +786,10 @@ bool rules_match(const Rule *r, const RuleItem *item, uint64_t now) {
 
 static void canon_cond(Buf *b, const RuleCond *c) {
     bput(b, "C%d(", (int)c->kind);
-    char tmp[1024];
     for (int i = 0; c->globs && i < c->nstrs; i++) {
-        u8_from_w(tmp, sizeof tmp, c->globs[i], -1);
-        bstr(b, tmp);
+        char *t = u8_dup_w(c->globs[i]);   /* all of it: an edit at the end is a new version too */
+        bstr(b, t);
+        free(t);
     }
     if (!c->globs) for (int i = 0; i < c->nstrs; i++) bstr(b, c->strs[i]);
     bput(b, "g%d,%d%llu,%d%llu,m%d,%llu", c->group, c->has_lo, (unsigned long long)c->lo, c->has_hi,
@@ -1149,7 +1149,8 @@ static bool parse_trigger(Ctx *c, const YNode *m, RuleTrigger *t) {
         if ((v = map_get(m, "in"))) { free(t->raw_path); t->raw_path = NULL; ok = read_folder(c, v, &t->path, &t->raw_path) && ok; if (!t->raw_path) t->raw_path = sdup(""); }
     } else if (!strcmp(kind, "context") || !strcmp(kind, "menu")) {
         t->kind = RULE_TRIG_CONTEXT;
-        size_t len = strlen(val);
+        int len = 0;
+        for (const char *p = val; *p; p++) if (((unsigned char)*p & 0xC0) != 0x80) len++;   /* characters, not bytes */
         if (!len || len > 60) { ERR_AT(c, kv, RULE_ISSUE_FORMAT, "The label of a menu entry has 1 to 60 characters."); ok = false; }
         else t->label = sdup(val);
     } else if (!strcmp(kind, "download")) {

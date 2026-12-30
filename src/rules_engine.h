@@ -80,8 +80,8 @@ void rules_engine_poke(void);
 bool rules_engine_wait_ready(uint32_t ms);
 /* For tests: the id of the rules thread (the last one that started). */
 uint32_t rules_engine_thread_id(void);
-/* For tests: a folder item that changes for this time is dropped with a "missed" row. 0 gives the default (10
- * minutes). */
+/* For tests: a folder item that changes for this time and its settle time is dropped with a "missed" row. 0 gives
+ * the default (10 minutes). */
 void rules_engine_set_give_up_ms(uint32_t ms);
 /* For tests: the time of rules_arrived before and after the call. 0 gives the default (60 seconds). */
 void rules_engine_set_arrival_ms(uint32_t ms);
@@ -157,7 +157,7 @@ typedef enum RuleStatus {
     RULE_STATUS_PAUSED,
     RULE_STATUS_OFF,                /* enabled: false */
     RULE_STATUS_NEEDS_REVIEW,
-    RULE_STATUS_WAITS,              /* only triggers that do not fire yet (download, transfer, peer) */
+    RULE_STATUS_WAITS,              /* only triggers that do not fire yet (transfer, peer) */
 } RuleStatus;
 /* The state of rule i of a set from rules_acquire. msg (can be NULL) gets a problem of the engine for this rule
  * ("Conqueror can watch 60 folders at most."), or "". A rule with a script action that needs review is
@@ -222,8 +222,12 @@ void rules_run_done(RuleRun *run, RuleOutcome outcome, int done, int failed, con
 /* Drops the run without a log row. */
 void rules_run_free(RuleRun *run);
 
-/* Adds a path that a rule run makes to the loop guard (any thread). */
+/* Adds a path that a rule run makes to the loop guard (any thread). A folder run that waits in the queue loses this
+ * item too. */
 void rules_loop_guard_add(const char *path);
+/* As rules_loop_guard_add, for a path that an undo of a run makes again. It does not change the runs in the queue,
+ * so a second rule still gets the event of an item that this run moved. */
+void rules_loop_guard_undo(const char *path);
 
 /* Starts a run of a rule now: trigger RULE_TRIG_HOTKEY, RULE_TRIG_CONTEXT or RULE_RUN_MANUAL. With paths, the
  * run has these items (the ones that match the conditions). With no paths and an `in` folder on a schedule or

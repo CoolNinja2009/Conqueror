@@ -29,6 +29,7 @@
 #define CACHE_MAX      16      /* column results that are kept */
 #define SHOWN_COLS     8       /* plugin columns in one view, at most */
 #define COL_ITEMS      5000    /* items that a column script gets */
+#define REFRESH_WAIT   2.0     /* seconds between the runs of a column for refreshes of one folder */
 #define PREVIEW_SHOW   (64 * 1024)
 #define REVIEW_SHOW    (64 * 1024)   /* bytes of each file that the review sheet shows */
 #define RUN_TIME_MS    2000
@@ -42,6 +43,8 @@ typedef struct ColCache {
     bool used;
     uint32_t uid, nav;
     int count;
+    const void *list;             /* the listing of the last run: a refresh makes a new one (only compared) */
+    double started;
     char pid[PLUGIN_ID_MAX], digest[65];
     int col;
     Script *run;
@@ -78,6 +81,7 @@ static struct {
         char pid[PLUGIN_ID_MAX], digest[65];
         Script *run;
         bool done;
+        uint64_t shown;           /* the frame that showed it last */
         char err[200];
         char *text;
         int *lines, nlines;
@@ -112,11 +116,17 @@ static const char *base_of(const char *path) {
     return s ? s + 1 : path;
 }
 
-/* Text as lines for bare_visible: tabs become four spaces, \r goes, each line ends in NUL. */
+/* Text as lines for bare_visible: tabs become four spaces and each line ends in NUL. The review sheet must not hide
+ * code: Lua starts a new line at a CR without a LF, and text after a NUL byte does not show. So such a CR ends the
+ * line here too, and a NUL byte becomes <NUL>. */
 static bool split_lines(const char *in, size_t len, char **text, int **lines, int *nlines) {
-    size_t tabs = 0, nl = 1;
-    for (size_t i = 0; i < len; i++) { if (in[i] == '\t') tabs++; if (in[i] == '\n') nl++; }
-    char *t = malloc(len + tabs * 3 + 1);
+    size_t more = 0, nl = 1;
+    for (size_t i = 0; i < len; i++) {
+        if (in[i] == '\t') more += 3;
+        if (!in[i]) more += 4;
+        if (in[i] == '\n' || in[i] == '\r') nl++;
+    }
+    char *t = malloc(len + more + 1);
     int *l = malloc(nl * sizeof *l);
     if (!t || !l) { free(t); free(l); return false; }
     size_t k = 0;
@@ -124,7 +134,11 @@ static bool split_lines(const char *in, size_t len, char **text, int **lines, in
     l[n++] = 0;
     for (size_t i = 0; i < len; i++) {
         char c = in[i];
-        if (c == '\r') continue;
+        if (c == '\r') {
+            if ((i + 1 < len && in[i + 1] == '\n') || (i && in[i - 1] == '\n')) continue;
+            c = '\n';
+        }
+        if (!c) { memcpy(t + k, "<NUL>", 5); k += 5; continue; }
         if (c == '\t') { memcpy(t + k, "    ", 4); k += 4; continue; }
         if (c == '\n') { t[k++] = 0; l[n++] = (int)k; continue; }
         t[k++] = c;
@@ -199,7 +213,13 @@ static ColCache *cache_for(Tab *t, const Plugin *p, int col) {
     for (int i = 0; i < CACHE_MAX; i++) {
         ColCache *c = &P.cc[i];
         if (c->used && c->uid == t->uid && c->col == col && !strcmp(c->pid, p->id) && !strcmp(c->digest, p->digest)) {
-            if (c->nav == t->nav && c->count == count) { c->touched = P.frame; return c; }
+            if (c->nav == t->nav && c->count == count) {
+                c->touched = P.frame;
+                /* a refresh of the folder, for example after a rename: again, but not for each write in a busy folder */
+                double wait = c->list == t->list ? 0 : c->started + REFRESH_WAIT - bare_time();
+                if (c->list == t->list || c->run) return c;
+                if (wait > 0) { bare_wake_in((float)wait + 0.05f); return c; }
+            }
             old = c;   /* the same column of an earlier listing: it shows until the new run ends */
         }
     }
@@ -232,6 +252,9 @@ static ColCache *cache_for(Tab *t, const Plugin *p, int col) {
         c->run = run;
         c->nav = t->nav;
         c->count = count;
+        c->list = t->list;
+        c->started = bare_time();
+        c->touched = P.frame;
         if (!run) snprintf(c->err, sizeof c->err, "The script didn't start.");
         return c;
     }
@@ -244,6 +267,8 @@ static ColCache *cache_for(Tab *t, const Plugin *p, int col) {
     snprintf(c->pid, sizeof c->pid, "%s", p->id);
     snprintf(c->digest, sizeof c->digest, "%s", p->digest);
     c->run = run;
+    c->list = t->list;
+    c->started = bare_time();
     c->touched = P.frame;
     if (!run) snprintf(c->err, sizeof c->err, "The script didn't start.");
     return c;
@@ -384,7 +409,9 @@ bool ui_plugins_preview(const wchar_t *path) {
     int v = 0;
     const Plugin *p = previewer_of(base_of(u), &v);
     if (!p) return false;
-    if (wcscmp(P.pv.path, path) || strcmp(P.pv.pid, p->id) || strcmp(P.pv.digest, p->digest)) {
+    /* a preview that shows again after a pause reads the file again: it can have changed */
+    bool again = P.pv.done && P.frame - P.pv.shown > 1;
+    if (again || wcscmp(P.pv.path, path) || strcmp(P.pv.pid, p->id) || strcmp(P.pv.digest, p->digest)) {
         preview_clear();
         wcsncpy(P.pv.path, path, ADDR_MAX - 1);
         snprintf(P.pv.pid, sizeof P.pv.pid, "%s", p->id);
@@ -394,6 +421,7 @@ bool ui_plugins_preview(const wchar_t *path) {
         P.pv.run = s.text ? script_start(&s) : NULL;
         if (!P.pv.run) { P.pv.done = true; snprintf(P.pv.err, sizeof P.pv.err, "The script didn't start."); }
     }
+    P.pv.shown = P.frame;
     char note[300];
     if (!P.pv.done) {
         snprintf(note, sizeof note, "The plugin \"%s\" makes the preview.", p->name);
@@ -729,8 +757,8 @@ static void review_text(const Plugin *p) {
         const PluginFile *f = &p->files[i];
         size_t len = f->len < REVIEW_SHOW ? f->len : REVIEW_SHOW;
         k += (size_t)snprintf(joined + k, all + 1 - k, f->len == 1 ? "\x01%s (%zu byte)\n" : "\x01%s (%zu bytes)\n", f->name, f->len);
-        memcpy(joined + k, f->text, len);
-        k += len;
+        for (size_t j = 0; j < len; j++)   /* the marks of this list (below) are not from a file */
+            joined[k++] = f->text[j] == '\x01' || f->text[j] == '\x02' ? '?' : f->text[j];
         if (len < f->len) k += (size_t)snprintf(joined + k, all + 1 - k, "\n\x02The first 64 KB show here. Open the folder to read all of the file.");
         joined[k++] = '\n';
     }

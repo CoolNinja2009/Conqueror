@@ -39,7 +39,7 @@ conflict: keep-both                   # optional: keep-both (default) | skip | r
 | `schedule: <when>` | `in: <folder>`, `subfolders` | The items in `in`. With no `in`, there are no items. |
 | `hotkey: <keys>` | `in: <folder>` | The items in `in`, or else the selection of the active tab. |
 | `context: <label>` (or `menu:`) | none | The selected items. The rule shows in the item menu. |
-| `download: finished` | none | The downloaded file. It does not fire yet (milestone 12). |
+| `download: finished` | none | The file that the download manager of Conqueror downloaded. |
 | `transfer: received` | `from: <peer>` | The received files. It does not fire yet (milestone 9). |
 | `peer: <name>` | `event: online` | None. It does not fire yet (milestone 9). |
 
@@ -229,7 +229,7 @@ the run log has a `failed` row and no sheet opens.
 `:rules show` opens the Rules sheet. It has two tabs.
 
 - **Rules.** Each rule has a name, its file, its trigger in words and a state: On, Paused, Off, Needs review,
-  Has errors, Waiting for downloads or Waiting for the network. The buttons of a row are Pause or Resume, Review and
+  Has errors or Waiting for the network. The buttons of a row are Pause or Resume, Review and
   Run now. The buttons of the sheet are Pause all (or Resume all), Open folder and Reload. The errors of a rule
   show under it.
 - **Run log.** Each row has the time, the rule, the trigger and the result ("Moved 3 items", "2 of 5 failed",

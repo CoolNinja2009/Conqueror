@@ -23,7 +23,7 @@
 #define MAX_FILES 200
 #define MAX_PENDING 4096
 #define MAX_NOTICES 16
-#define MAX_RECENT 512
+#define MAX_RECENT (2 * RULES_RUN_MAX_ITEMS + 512)   /* the undo and the result of each item of a full run */
 #define RETRY_MS 30000u
 #define GIVE_UP_MS (10u * 60u * 1000u)   /* a file that does not settle in 10 minutes is dropped */
 #define ARRIVED_WINDOW_MS 60000u         /* rules_arrived: the changes of the reloads in this time before and after it */
@@ -87,7 +87,12 @@ typedef struct RunNode { struct RunNode *next; RuleRun run; } RunNode;
 
 typedef struct Request { struct Request *next; char *file, *name; int trigger; } Request;
 
-typedef struct Recent { wchar_t *path; uint64_t tick; } Recent;
+typedef struct Recent {
+    wchar_t *path;
+    uint32_t hash;                  /* path_hash */
+    bool made;                      /* a run made it: also its events that wait in the queue are dropped */
+    uint64_t tick;
+} Recent;
 
 static struct {
     bool running;
@@ -485,7 +490,26 @@ static void recent_prune(uint64_t now) {
     S.nrecent = k;
 }
 
-void rules_loop_guard_add(const char *path) {
+/* Equal for paths that plat_path_equal calls equal: the case is not a part of it, and other letters are left out. */
+static uint32_t path_hash(const wchar_t *p) {
+    uint32_t h = 2166136261u;
+    for (; *p; p++) {
+        uint32_t c = (uint32_t)*p;
+        if (c >= 'A' && c <= 'Z') c += 32;
+        h = (h ^ (c < 128 ? c : 128u)) * 16777619u;
+    }
+    return h;
+}
+
+/* S.lock held. The index in S.recent, or -1. */
+static int recent_find(const wchar_t *path) {
+    uint32_t h = path_hash(path);
+    for (int i = 0; i < S.nrecent; i++)
+        if (S.recent[i].hash == h && plat_path_equal(S.recent[i].path, -1, path, -1)) return i;
+    return -1;
+}
+
+static void guard_add(const char *path, bool made) {
     if (!path || !*path) return;
     wchar_t w[PATH_CAP], n[PATH_CAP];
     w_from_u8(w, PATH_CAP, path, -1);
@@ -495,25 +519,26 @@ void rules_loop_guard_add(const char *path) {
     uint64_t now = plat_ticks_ms();
     plat_lock(&S.lock);
     recent_prune(now);
-    if (S.nrecent == MAX_RECENT) {   /* full: the oldest goes */
-        free(S.recent[0].path);
-        memmove(S.recent, S.recent + 1, sizeof S.recent[0] * (MAX_RECENT - 1));
+    int k = recent_find(n);
+    if (k >= 0) made |= S.recent[k].made;
+    else if (S.nrecent == MAX_RECENT) k = 0;   /* full: the oldest goes */
+    if (k >= 0) {
+        free(S.recent[k].path);
+        memmove(S.recent + k, S.recent + k + 1, sizeof S.recent[0] * (size_t)(S.nrecent - k - 1));
         S.nrecent--;
     }
-    S.recent[S.nrecent].path = copy;
-    S.recent[S.nrecent].tick = now;
-    S.nrecent++;
+    S.recent[S.nrecent++] = (Recent){ copy, path_hash(n), made, now };
     plat_unlock(&S.lock);
 }
 
+void rules_loop_guard_add(const char *path) { guard_add(path, true); }
+void rules_loop_guard_undo(const char *path) { guard_add(path, false); }
+
 static bool guard_has(const wchar_t *path) {
     uint64_t now = plat_ticks_ms();
-    bool found = false;
     plat_lock(&S.lock);
     recent_prune(now);
-    int len = (int)wcslen(path);
-    for (int i = 0; i < S.nrecent && !found; i++)
-        found = plat_path_equal(S.recent[i].path, -1, path, len);
+    bool found = recent_find(path) >= 0;
     plat_unlock(&S.lock);
     return found;
 }
@@ -534,13 +559,18 @@ static bool run_add_paths(RuleRun *run, const char *const *paths, int n, int *mi
     if (n <= 0) return true;
     int room = RULES_RUN_MAX_ITEMS - run->npaths;
     int take = n < room ? n : (room > 0 ? room : 0);
-    *missed += n - take;
-    if (!take) return true;
-    char **p = realloc(run->paths, sizeof *p * (size_t)(run->npaths + take));
-    if (!p) { *missed += take; return false; }
-    run->paths = p;
-    for (int i = 0; i < take; i++) {
-        char *s = sdup(paths[i]);
+    if (take) {
+        char **p = realloc(run->paths, sizeof *p * (size_t)(run->npaths + take));
+        if (!p) { *missed += n; return false; }
+        run->paths = p;
+    }
+    for (int i = 0; i < n; i++) {
+        /* Two events or two triggers of a rule can name one item: the action runs one time on it. */
+        bool dup = false;
+        for (int j = 0; j < run->npaths && !dup && run->trigger == RULE_TRIG_FOLDER && paths[i]; j++)
+            dup = !strcmp(run->paths[j], paths[i]);
+        if (dup) continue;
+        char *s = run->npaths < RULES_RUN_MAX_ITEMS ? sdup(paths[i]) : NULL;
         if (!s) { (*missed)++; continue; }
         run->paths[run->npaths++] = s;
     }
@@ -635,6 +665,36 @@ static bool push_run(EngSet *es, int ri, int trigger, const char *const *paths, 
 
 static void hex_of(const EngSet *es, int i, char out[65]) { rules_hash_hex(version_of(es, i), out); }
 
+static int rule_index(const EngSet *es, const char *file, const char *name) {
+    for (int i = 0; es && i < es->rs.count; i++)
+        if (!_stricmp(es->rs.rules[i].file, file) && !strcmp(es->rs.rules[i].name, name)) return i;
+    return -1;
+}
+
+/* S.lock held. False when the rule went away or got enabled: false in a reload after the event. */
+static bool still_on(const EngSet *es, int ri) {
+    if (es == S.set) return true;
+    int k = rule_index(S.set, es->rs.rules[ri].file, es->rs.rules[ri].name);
+    return k >= 0 && S.set->rs.rules[k].enabled;
+}
+
+/* S.lock held. Removes the items that a run made from a folder run. The event of an item can come before the end of
+ * the job that made it, and so before its loop guard. False when no item is left. */
+static bool drop_made(RuleRun *run) {
+    if (run->trigger != RULE_TRIG_FOLDER || !run->npaths) return true;
+    recent_prune(plat_ticks_ms());
+    int k = 0;
+    for (int i = 0; i < run->npaths; i++) {
+        wchar_t w[PATH_CAP];
+        w_from_u8(w, PATH_CAP, run->paths[i], -1);
+        int r = recent_find(w);
+        if (r >= 0 && S.recent[r].made) free(run->paths[i]);
+        else run->paths[k++] = run->paths[i];
+    }
+    run->npaths = k;
+    return k > 0;
+}
+
 bool rules_next_run(RuleRun *out) {
     memset(out, 0, sizeof *out);
     for (;;) {
@@ -646,7 +706,7 @@ bool rules_next_run(RuleRun *out) {
         S.qcount--;
         EngSet *es = (EngSet *)node->run.set;
         int ri = node->run.rule_index;
-        bool ok = can_run(es, ri, node->run.trigger == RULE_RUN_MANUAL);
+        bool ok = can_run(es, ri, node->run.trigger == RULE_RUN_MANUAL) && still_on(es, ri) && drop_made(&node->run);
         if (ok) {
             const Rule *r = &es->rs.rules[ri];
             const RuleState *st = state_of(es, ri);
@@ -719,6 +779,7 @@ int rules_join_queued(RuleRun *run, int max_items, int *missed) {
             for (RunNode *t = S.qhead; t; t = t->next) S.qtail = t;
         }
         S.qcount--;
+        drop_made(&q->run);
         for (int i = 0; i < q->run.npaths; i++) {
             const char *p = q->run.paths[i];
             if (run_has_path(run, p)) continue;
@@ -758,7 +819,7 @@ void rules_run_done(RuleRun *run, RuleOutcome outcome, int done, int failed, con
                     const RuleLogItem *items, int nitems) {
     if (!run || !run->rule) return;
     for (int i = 0; i < nitems; i++)
-        if (items[i].dst && items[i].outcome == RULE_ITEM_DONE) rules_loop_guard_add(items[i].dst);
+        if (items[i].dst && items[i].outcome == RULE_ITEM_DONE) guard_add(items[i].dst, true);
     LogJob *j = log_new(run->rule->file, run->rule->name, run->trigger, outcome, run->npaths, message, run->time);
     if (j) {
         j->done = done;
@@ -782,10 +843,11 @@ void rules_run_done(RuleRun *run, RuleOutcome outcome, int done, int failed, con
 /* ---- items ----------------------------------------------------------------------------------------------------- */
 
 static bool is_partial(const wchar_t *leaf) {
-    static const wchar_t *const ends[] = { L".crdownload", L".part", L".partial", L".tmp" };
+    /* .aria2 and .ytdl: the control files of the download manager. A download can't continue without them. */
+    static const wchar_t *const ends[] = { L".crdownload", L".part", L".partial", L".tmp", L".aria2", L".ytdl" };
     int n = (int)wcslen(leaf);
     if (n >= 2 && leaf[0] == L'~' && leaf[1] == L'$') return true;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < countof(ends); i++) {
         int k = (int)wcslen(ends[i]);
         if (n > k && plat_equal_ci(leaf + n - k, k, ends[i], k)) return true;
     }
@@ -853,6 +915,7 @@ typedef struct Thread {
     int npend, pend_cap;
     Sched *sched;
     int nsched;
+    uint64_t clock;                 /* clock_now at the last process_schedules */
 } Thread;
 
 static void set_rule_msg(EngSet *es, int ri, const char *msg) {
@@ -879,8 +942,26 @@ static void watch_failed(Thread *t, int k) {
         if (t->ft[i].watch == k) set_rule_msg(t->set, t->ft[i].rule, "Couldn't watch this folder.");
 }
 
+/* The index in the new set of the rule that is the same (file, name and Rule.hash, so also the same triggers), or -1. */
+static int same_rule(const EngSet *es, const EngSet *old, int i) {
+    if (es == old || !old) return i;
+    const Rule *o = &old->rs.rules[i];
+    int k = rule_index(es, o->file, o->name);
+    return k >= 0 && !memcmp(es->rs.rules[k].hash, o->hash, sizeof o->hash) ? k : -1;
+}
+
 static void rebuild(Thread *t, EngSet *es, uint64_t version) {
     bool new_set = es != t->set;
+    /* A reload does not lose the items that wait for settle, and an interval does not start again. */
+    for (int k = 0; new_set && k < t->nsched; k++) t->sched[k].rule = same_rule(es, t->set, t->sched[k].rule);
+    int keep = 0;
+    for (int i = 0; new_set && i < t->npend; i++) {
+        int k = same_rule(es, t->set, t->pend[i].rule);
+        if (k < 0) { free(t->pend[i].path); continue; }
+        t->pend[i].rule = k;
+        t->pend[keep++] = t->pend[i];
+    }
+    if (new_set) t->npend = keep;
     typedef struct Want { wchar_t path[PATH_CAP]; bool subtree; } Want;
     Want *want = calloc(RULES_MAX_WATCHES, sizeof *want);
     int nwant = 0;
@@ -913,7 +994,7 @@ static void rebuild(Thread *t, EngSet *es, uint64_t version) {
                 s->rule = i;
                 s->trig = j;
                 s->next = 0;
-                for (int k = 0; !new_set && k < old_nsched; k++)
+                for (int k = 0; k < old_nsched; k++)
                     if (old_sched[k].rule == i && old_sched[k].trig == j) s->next = old_sched[k].next;
                 if (!s->next) s->next = rules_next_time(tr, now);
                 if (!s->next) s->next = UINT64_MAX;
@@ -968,7 +1049,6 @@ static void rebuild(Thread *t, EngSet *es, uint64_t version) {
     free(want);
 
     if (new_set) {
-        pending_clear(t);
         set_unref(t->set);
         t->set = es;
     } else {
@@ -1032,7 +1112,11 @@ static void on_item(Thread *t, int k, const wchar_t *rel, int len, PlatWatchActi
         const RuleTrigger *tr = &t->set->rs.rules[f->rule].trig[f->trig];
         if (nested && !tr->subfolders) continue;
         Pending *p = pending_find(t, full, f->rule, f->trig);
-        if (p) { pending_refresh(p, tr->settle_ms); continue; }   /* it still changes: settle starts again */
+        if (p) {   /* it still changes: settle starts again */
+            if (act != PLAT_WATCH_REMOVED && tr->event == RULE_EV_ANY) p->deleted = false;   /* deleted, then made again */
+            pending_refresh(p, tr->settle_ms);
+            continue;
+        }
         if (!event_matches(tr->event, act)) continue;
         if (t->npend >= MAX_PENDING) {
             const Rule *ru = &t->set->rs.rules[f->rule];
@@ -1105,7 +1189,7 @@ static void process_pending(Thread *t) {
         p->gave_up = false;
         /* Before the ready check: each new event of the item moves `ready` forward, so an item that changes all the
          * time never gets past that check. */
-        if (now - p->first > limit) {
+        if (now - p->first > limit + (uint64_t)settle_of(t, p)) {
             p->ready = UINT64_MAX;   /* dropped below */
             p->gave_up = true;
             continue;
@@ -1243,7 +1327,8 @@ static void fire_listing(EngSet *es, int ri, int trigger, const RuleTrigger *tr)
     List l;
     memset(&l, 0, sizeof l);
     list_folder(r, n, tr->subfolders, 0, clock_now(), &l);
-    if (l.n) push_run(es, ri, trigger, (const char *const *)l.paths, l.n, l.missed, NULL, NULL);
+    if (l.n || has_script(r))   /* a script decides by itself what to do with no items */
+        push_run(es, ri, trigger, (const char *const *)l.paths, l.n, l.missed, NULL, NULL);
     else if (trigger != RULE_TRIG_SCHEDULE)   /* a person asked for it: say that nothing matched */
         log_post(log_new(r->file, r->name, trigger, RULE_OUT_NOTHING, 0, "No items match.", clock_now()));
     for (int i = 0; i < l.n; i++) free(l.paths[i]);
@@ -1260,14 +1345,16 @@ static const RuleTrigger *in_trigger(const Rule *r, int trigger) {
     return NULL;
 }
 
-static int rule_index(const EngSet *es, const char *file, const char *name) {
-    for (int i = 0; es && i < es->rs.count; i++)
-        if (!_stricmp(es->rs.rules[i].file, file) && !strcmp(es->rs.rules[i].name, name)) return i;
-    return -1;
-}
-
 static void process_schedules(Thread *t) {
     uint64_t now = clock_now();
+    if (now + 60 * PLAT_FILETIME_PER_SECOND < t->clock) {   /* the clock of the PC went back: the old times are too late */
+        for (int i = 0; i < t->nsched; i++) {
+            Sched *s = &t->sched[i];
+            s->next = rules_next_time(&t->set->rs.rules[s->rule].trig[s->trig], now);
+            if (!s->next) s->next = UINT64_MAX;
+        }
+    }
+    t->clock = now;
     for (int i = 0; i < t->nsched; i++) {
         Sched *s = &t->sched[i];
         if (now < s->next) continue;
@@ -1285,7 +1372,7 @@ static uint32_t next_wait(const Thread *t) {
     for (int i = 0; i < t->npend; i++) {
         uint64_t d = t->pend[i].ready > tick ? t->pend[i].ready - tick : 0;
         if (d < wait) wait = d;
-        uint64_t end = t->pend[i].first + limit + 1;   /* the give-up check */
+        uint64_t end = t->pend[i].first + limit + (uint64_t)settle_of(t, &t->pend[i]) + 1;   /* the give-up check */
         d = end > tick ? end - tick : 0;
         if (d < wait) wait = d;
     }
@@ -2002,8 +2089,7 @@ RuleStatus rules_status(const RuleSet *set, int i, char *msg, int cap) {
     else {
         bool fires = false;
         for (int j = 0; j < r->ntrig; j++)
-            if (r->trig[j].kind != RULE_TRIG_DOWNLOAD && r->trig[j].kind != RULE_TRIG_TRANSFER &&
-                r->trig[j].kind != RULE_TRIG_PEER) fires = true;
+            if (r->trig[j].kind != RULE_TRIG_TRANSFER && r->trig[j].kind != RULE_TRIG_PEER) fires = true;
         s = fires ? RULE_STATUS_ON : RULE_STATUS_WAITS;
     }
     if (msg && cap > 0) {

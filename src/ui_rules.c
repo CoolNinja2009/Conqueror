@@ -166,7 +166,7 @@ static struct {
 /* The rules of the item menu. */
 #define CTX_MAX 32
 static struct {
-    struct { char file[260], name[128], label[128]; } rule[CTX_MAX];
+    struct { char file[260], name[128], label[256]; } rule[CTX_MAX];   /* label: 60 characters of 4 bytes */
     int n;
     char **paths;
     int npaths;
@@ -283,8 +283,21 @@ static bool step_path(Step *s, const char *u8) {
     return true;
 }
 
+/* True when item j of the run is inside a folder that is an item too (subfolders: true). A move or a delete of the
+ * folder takes the item with it, so a step for the item would fail. */
+static bool goes_with_folder(int id, int j) {
+    if (id != UC_MOVE_TO && id != UC_DELETE) return false;
+    const char *p = R.run.paths[j];
+    for (int i = 0; i < R.run.npaths; i++) {
+        size_t n = strlen(R.run.paths[i]);
+        if (i != j && !strncmp(p, R.run.paths[i], n) && plat_is_sep(p[n])) return true;
+    }
+    return false;
+}
+
 static void add_run_items(Step *s) {
-    for (int j = 0; j < R.run.npaths; j++) step_path(s, R.run.paths[j]);
+    for (int j = 0; j < R.run.npaths; j++)
+        if (!goes_with_folder(s->id, j)) step_path(s, R.run.paths[j]);
 }
 
 static void item_of(RuleItem *it, const char *path) {
@@ -344,6 +357,7 @@ static void plan_command(const Rule *r, const RuleAction *a) {
     }
     if (per_item) {   /* one step for each item */
         for (int j = 0; j < nrun; j++) {
+            if (goes_with_folder(d->id, j)) continue;
             Step *s = step_add(d->id, NULL);
             if (!s) return;
             item_of(&it, R.run.paths[j]);
@@ -432,7 +446,7 @@ static void call_build(const ScriptCall *c, Step *s) {
     if (!can) return;
     for (int i = 0; i < c->argc; i++) {
         const char *w = c->argv[i] ? c->argv[i] : "";
-        if (!_stricmp(w, "permanent")) {
+        if (d->id != UC_NOTIFY && !_stricmp(w, "permanent")) {   /* in a message it is only a word */
             call_fail(s, "%s", "A script can't delete items permanently. They go to the " W_BIN ".");
             continue;
         }
@@ -596,8 +610,17 @@ static void take_outcome(const Step *s, const UiJobOutcome *o) {
         if (io == RULE_ITEM_DONE && s->id == UC_MOVE_TO && p->from) {
             /* Undo puts the item back where it was: that is not a new event for the rule (in 10 seconds) */
             char *from = u8_dup_w(p->from);
-            if (from) rules_loop_guard_add(from);
+            if (from) rules_loop_guard_undo(from);
             free(from);
+        }
+        if (io == RULE_ITEM_DONE && p->to) {   /* here for each item: the log keeps only the first LOG_CAP */
+            char *to = u8_dup_w(p->to);
+            if (to) rules_loop_guard_add(to);
+            free(to);
+            /* The folder of the new item changed too. With `event: any`, the rule would move the folder into itself. */
+            wchar_t up[ADDR_MAX];
+            char u8[ADDR_MAX * 3];
+            if (path_parent(p->to, up, ADDR_MAX) && u8_from_w(u8, sizeof u8, up, -1) > 0) rules_loop_guard_add(u8);
         }
     }
     const OpsResult *r = &o->result;
@@ -795,6 +818,20 @@ static void script_stopped(const char *name, const char *why) {
     snprintf(R.stop, sizeof R.stop, "%s \"%s\" stopped. %s", what(), R.name, why);
 }
 
+/* Folders that a run makes in a watched folder are not events for a rule: dir, and each parent that is not there. */
+static void guard_new_dirs(const wchar_t *dir) {
+    wchar_t p[ADDR_MAX], up[ADDR_MAX];
+    if (wcslen(dir) >= ADDR_MAX) return;
+    wcscpy(p, dir);
+    while (plat_attrs(p) == PLAT_ATTR_INVALID) {
+        char u8[ADDR_MAX * 3];
+        u8_from_w(u8, sizeof u8, p, -1);
+        rules_loop_guard_add(u8);
+        if (!path_parent(p, up, ADDR_MAX)) break;
+        wcscpy(p, up);
+    }
+}
+
 /* Runs one step. True when it waits: for a job, or for its script (R.script). For a step that does not wait,
  * R.last_refused and R.last_why tell what happened. */
 static bool step_run(const Step *s) {
@@ -810,11 +847,9 @@ static bool step_run(const Step *s) {
     if (changes(s->id)) R.file_steps++;
     if (s->fail[0]) { refuse(s->fail); step_all(s, RULE_ITEM_FAILED, 0); return false; }
     if (s->make && plat_attrs(s->make) == PLAT_ATTR_INVALID) {
+        guard_new_dirs(s->make);   /* before the folders are there: the events come at once */
         PlatErr e = plat_make_dirs(s->make);
         if (e) { refuse("Couldn't create the destination folder."); step_all(s, RULE_ITEM_FAILED, e); return false; }
-        char made[ADDR_MAX * 3];
-        u8_from_w(made, sizeof made, s->make, -1);
-        rules_loop_guard_add(made);   /* a new folder in a watched folder is not an event for a rule */
     }
     Tab *t = active_tab();
     const char *argv[CMD_MAX_ARGS];
@@ -1329,23 +1364,27 @@ int ui_rules_names(const char *prefix, UiRuleName *out, int cap) {
     return n;
 }
 
-bool ui_rules_run_now(const char *name, Tab *t) {
+/* file: the rules file of the rule, or NULL for the first rule with this name (a name is used one time in a file). */
+static bool run_now(const char *in_file, const char *name, Tab *t) {
     if (!name || !name[0]) { app_toast("Enter the name of a rule."); return false; }
     if (!ensure_started()) { app_toast("Rules aren't available."); return false; }
     const RuleSet *set = rules_acquire();
     int found = -1;
     for (int i = 0; set && i < set->count && found < 0; i++)
-        if (!_stricmp(set->rules[i].name, name)) found = i;
+        if (!_stricmp(set->rules[i].name, name) && (!in_file || !strcmp(set->rules[i].file, in_file))) found = i;
     if (found < 0) {
         if (set) rules_release(set);
         app_toast("There is no rule \"%s\". Enter :rules show to see them.", name);
         return false;
     }
     const Rule *r = &set->rules[found];
-    RuleStatus st = rules_status(set, found, NULL, 0);
+    char msg[200];
+    RuleStatus st = rules_status(set, found, msg, sizeof msg);
     if (st == RULE_STATUS_NEEDS_REVIEW || st == RULE_STATUS_OFF) {
+        bool enabled = r->enabled;   /* on in its file: msg tells the problem of its script */
         rules_release(set);
-        app_toast(st == RULE_STATUS_OFF ? "This rule is off. Set enabled: true in its file." : "Review the rules file first.");
+        if (st == RULE_STATUS_OFF && enabled && msg[0]) app_toast("%s", msg);
+        else app_toast(st == RULE_STATUS_OFF ? "This rule is off. Set enabled: true in its file." : "Review the rules file first.");
         return false;
     }
     bool listed = false;   /* a schedule or hotkey trigger with an `in` folder: the rules thread lists it */
@@ -1362,6 +1401,8 @@ bool ui_rules_run_now(const char *name, Tab *t) {
     if (!ok) app_toast(n ? "The selected items don't match the rule." : "Couldn't run rule \"%s\".", rname);
     return ok;
 }
+
+bool ui_rules_run_now(const char *name, Tab *t) { return run_now(NULL, name, t); }
 
 void ui_rules_pause_all(bool paused) {
     if (!ensure_started()) { app_toast("Rules aren't available."); return; }
@@ -1441,6 +1482,10 @@ bool ui_rules_new_clean(const wchar_t *folder, const char *level) {
     char f8[ADDR_MAX * 3] = "", esc[ADDR_MAX * 6] = "", leaf[NAME_MAX_U8] = W_PC;
     if (folder && folder[0]) {
         u8_from_w(f8, sizeof f8, folder, -1);
+        if (strpbrk(f8, "{};")) {   /* a command of a rule can't have them (rules.c) */
+            app_toast("A rule can't use a folder with {, } or ; in its path.");
+            return false;
+        }
         size_t k = 0;
         bool space = strchr(f8, ' ') != NULL;
         if (space) { esc[k++] = '\\'; esc[k++] = '"'; }
@@ -1453,17 +1498,31 @@ bool ui_rules_new_clean(const wchar_t *folder, const char *level) {
         const wchar_t *lw = path_leaf(folder);
         u8_from_w(leaf, sizeof leaf, lw && lw[0] ? lw : folder, -1);
     }
+    /* the name in a YAML string in single quotes: '' for each '. A name has 100 bytes at most. */
+    char title[180];
+    size_t tn = 0, used = 0;
+    for (const char *p = leaf; *p;) {
+        size_t c = 1;
+        while (((unsigned char)p[c] & 0xC0) == 0x80) c++;
+        if (used + c > 80) break;
+        if (*p == '\'') title[tn++] = '\'';
+        memcpy(title + tn, p, c);
+        tn += c;
+        used += c;
+        p += c;
+    }
+    title[tn] = 0;
     char text[ADDR_MAX * 8];
     snprintf(text, sizeof text,
              "# Made by the Clean screen. Each Sunday at 10:00 it moves the safe items of the level %s to the " W_BIN ".\r\n"
              "# It never moves a \"Review first\" item. Before its first run, Conqueror shows what it will do. Undo puts the items back.\r\n"
-             "name: Clean %s every week\r\n"
+             "name: 'Clean %s every week'\r\n"
              "enabled: true\r\n"
              "on:\r\n"
              "  - schedule: \"weekly sun 10:00\"\r\n"
              "do:\r\n"
              "  - \":clean auto %s%s%s\"\r\n",
-             level, leaf, level, esc[0] ? " " : "", esc);
+             level, title, level, esc[0] ? " " : "", esc);
     wchar_t *wt = w_dup_u8(text);
     if (!wt) return false;
     uint32_t e = ops_new_text(dir, name, wt);
@@ -1696,15 +1755,13 @@ static void chip(const char *text, BareColor c) {
     }
 }
 
-static const char *status_text(RuleStatus s, const Rule *r) {
+static const char *status_text(RuleStatus s) {
     switch (s) {
     case RULE_STATUS_ON: return "On";
     case RULE_STATUS_PAUSED: return "Paused";
     case RULE_STATUS_OFF: return "Off";
     case RULE_STATUS_NEEDS_REVIEW: return "Needs review";
-    case RULE_STATUS_WAITS:
-        return r && r->ntrig && r->trig[0].kind == RULE_TRIG_DOWNLOAD ? "Waiting for downloads"
-                                                                      : "Waiting for the network";
+    case RULE_STATUS_WAITS: return "Waiting for the network";
     }
     return "";
 }
@@ -1855,7 +1912,7 @@ static void rule_card(const RuleSet *set, int i) {
         size_t n = strlen(trig);
         snprintf(trig + n, sizeof trig - n, " (and %d more)", r->ntrig - 1);
     }
-    snprintf(label, sizeof label, "Rule %s, %s", r->name, status_text(st, r));
+    snprintf(label, sizeof label, "Rule %s, %s", r->name, status_text(st));
     snprintf(sub, sizeof sub, "%s. File: %s", trig, r->file);
     const char *hk = hk_fail_text(r->file, r->name);
     char b_pause[200], b_run[200], b_review[200];
@@ -1866,7 +1923,7 @@ static void rule_card(const RuleSet *set, int i) {
                 .color = L.card, .border = 1, .border_color = L.card_border,
                 .a11y = { .role = BARE_ROLE_GROUP, .label = label }) {
         bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) {
-            chip(status_text(st, r), status_color(st));
+            chip(status_text(st), status_color(st));
             bare_column(.width = BARE_GROW, .gap = 1) {
                 bare_text(r->name, .font = app.font, .size = L.font + 0.5f, .weight = BARE_SEMIBOLD, .color = L.text,
                           .shadow = L.text_shadow);
@@ -1883,7 +1940,7 @@ static void rule_card(const RuleSet *set, int i) {
                     H.dirty = true;
                 }
                 if (ui_button_named(BARE_IDI("rules_runnow", (uint32_t)i), IC_PLAY, "Run now", b_run, true, false).clicked) {
-                    if (ui_rules_run_now(r->name, active_tab())) V.close_after = true;
+                    if (run_now(r->file, r->name, active_tab())) V.close_after = true;
                 }
             }
         }
