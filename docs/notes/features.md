@@ -49,7 +49,7 @@ shortcuts and the More button next to the search field. Ink is one plain sheet i
 name shows its size next to the largest item of the folder, and the same line shows how full a drive is. The accent
 colour shows only the selection and the place where you are. The processor draws the window, so Conqueror needs about
 50 MB of memory ([memory.md](memory.md)). *Drawing* in the settings of a theme without glass does the same. On a PC with two graphics cards, Conqueror draws on
-the integrated one. *Graphics card* in Settings > Appearance changes this, from the next start (Windows). You can change the accent colour, the corners and
+the fast one. *Graphics card* in Settings > Appearance changes this to the integrated one, from the next start (Windows). You can change the accent colour, the corners and
 the row height, save the result as your own theme, and import or export a theme file. The format is in
 [the Theme SDK](../theme-sdk/README.md).
 
