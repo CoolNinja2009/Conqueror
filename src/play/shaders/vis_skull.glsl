@@ -11,6 +11,9 @@ layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_color;
 layout(set = 3, binding = 0) uniform Params {
     vec4 view;    // the canvas (pixels), the background (the numbers of Back in vis_phonk.c), the seed
+    vec4 shape[24];    // the drawing of the face: first point, number of points, width and strength of a line
+    vec4 box[24];      // the box around it (least x and y, largest x and y)
+    vec4 points[72];   // two points in each
 };
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -94,92 +97,105 @@ vec4 shade(vec2 q, vec2 c, float size, mat3 m, float seed) {
     return vec4(l, teeth, 1.0 - t / 3.6, 1.0);
 }
 
-// The face: a drawing in flat tones with ink lines, of a stone statue that grins too much. Our own drawing.
+// The face: a stone statue with a helmet, tired lids and a grin that is too large. Our own drawing, in flat tones with
+// ink lines. The points are in units of 1/860 of the height, y down, and x is the distance from the middle.
 float line(vec2 p, vec2 a, vec2 b) { vec2 d = b - a, q = p - a; return length(q - d * clamp(dot(q, d) / dot(d, d), 0.0, 1.0)); }
-float ink(float d, float w) { return 1.0 - smoothstep(w * 0.55, w, abs(d)); }
-float below(float d) { return smoothstep(0.004, -0.004, d); }
+vec2 curve(vec2 a, vec2 b, vec2 c, vec2 d, float t) {
+    return 0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t + (3.0 * b - a - 3.0 * c + d) * t * t * t);
+}
+const int SHAPES = 24, CLOSED = 9;
+vec2 point(int i) { vec4 v = points[i >> 1]; return (i & 1) == 0 ? v.xy : v.zw; }
+float in_(float d) { return smoothstep(0.8, -0.8, d); }
 
 vec3 face(vec2 q) {
-    float side = q.x < 0.0 ? 0.0 : 1.0, x = abs(q.x), y = q.y;
-    vec2 p = vec2(x, y);
-    float stone = vnoise(vec3(q * 9.0, 1.0)) * 0.55 + vnoise(vec3(q * 27.0, 2.0)) * 0.28 + vnoise(vec3(q * 80.0, 3.0)) * 0.17;
+    // 131 units of the drawing are one radius of the disc, and the disc is on the nose
+    bool wide = view.x > view.y;
+    float unit = 0.152 * min(view.x / view.y, 1.0) * (wide ? 1.0 : 1.4), k0 = 131.0 / unit;
+    vec2 p = vec2(abs(q.x) * k0, 468.0 - (wide ? 0.42 : 0.04) * 131.0 - q.y * k0);
+    float side = q.x < 0.0 ? 0.0 : 1.0;
+    vec2 g = q * k0;
+    p += (vec2(vnoise(vec3(g * 0.030, 1.0 + side)), vnoise(vec3(g * 0.030, 4.0 + side))) - 0.5) * 5.0;    // no perfect mirror
+    float x = p.x, y = p.y;
 
-    // the head: wide at the cheeks, a narrow long chin
-    float w = y > -0.08 ? 0.50 - 0.35 * pow(max(y - 0.05, 0.0), 2.0) : 0.50 - 1.45 * pow(-0.08 - y, 1.75);
-    float head = x - w;
-    float l = 0.10 + 0.10 * smoothstep(0.30, 0.75, stone);                       // the dark stone around it
-    l *= 1.0 - 0.7 * ink(x - 0.60 - 0.01 * sin(y * 9.0), 0.006);
-    float skin = 0.66 + 0.26 * smoothstep(0.42, 0.62, stone) - 0.42 * smoothstep(-0.15, 0.0, head + 0.05 * stone);
-    skin -= 0.18 * smoothstep(0.30, 0.55, y);
-
-    // the brows go up at the outer ends of the lids, so the smile does not reach the eyes
-    float bend = 0.330 - 0.55 * pow(x - 0.235, 2.0) * 4.0 - 0.10 * (x - 0.235);
-    float lid = max(y - bend, abs(x - 0.255) - 0.205);
-    float eyelow = 0.175 + 0.9 * pow(x - 0.265, 2.0);
-    float socket = max(lid, eyelow - y);
-    skin = mix(skin, 0.24 - 0.10 * step(0.5, fract(q.x * 150.0 + stone * 0.8)) * smoothstep(0.24, 0.31, y), below(socket));
-    float eye = max(max(y - (0.262 - 2.3 * pow(x - 0.275, 2.0)), 0.182 + 1.0 * pow(x - 0.265, 2.0) - y), abs(x - 0.27) - 0.18);
-    skin *= 1.0 - below(eye);
-    skin *= 1.0 - 0.9 * ink(socket, 0.007);
-    // folds below the eyes, between the brows and from the nose to the ends of the mouth
-    for (int i = 0; i < 3; i++) {
-        float k = float(i);
-        float f = y - (0.150 - 0.026 * k + 1.1 * pow(x - 0.26, 2.0));
-        skin *= 1.0 - (0.75 - 0.18 * k) * ink(f, 0.0065 * smoothstep(0.17 - 0.03 * k, 0.03, abs(x - 0.27 - 0.03 * k)) + 0.0002);
-        skin *= 1.0 - 0.7 * ink(line(p, vec2(0.020 + 0.006 * k, 0.215 + 0.040 * k), vec2(0.062, 0.245 + 0.045 * k)), 0.006);
+    // all the shapes and lines of the drawing (FACE_SHAPES in vis_phonk.c): a distance for a shape, the ink for a line
+    float D[SHAPES], lines = 0.0;
+    float jag = (vnoise(vec3(y * 0.10, side * 7.0, 5.0)) - 0.5) * 12.0;
+    for (int i = 0; i < SHAPES; i++) {
+        bool closed = i < CLOSED;
+        vec2 o = i == SHAPES - 1 ? p + vec2(jag, 0.0) : p;
+        vec2 far = max(max(box[i].xy - o, o - box[i].zw), 0.0);
+        D[i] = closed ? 60.0 : 0.0;
+        if (max(far.x, far.y) > (closed ? 60.0 : 16.0)) continue;
+        int first = int(shape[i].x), n = int(shape[i].y);
+        float d = 1e6, s = 1.0, m = 0.0;
+        vec2 a = point(first);
+        for (int k = 0; k < (closed ? n : n - 1) * 4; k++) {
+            int j = k / 4;
+            float t = float(k - j * 4 + 1) / 4.0;
+            vec2 b = closed ? curve(point(first + (j + n - 1) % n), point(first + j), point(first + (j + 1) % n), point(first + (j + 2) % n), t)
+                            : curve(point(first + max(j - 1, 0)), point(first + j), point(first + j + 1), point(first + min(j + 2, n - 1)), t);
+            float e = line(o, a, b);
+            d = min(d, e);
+            if ((a.y > o.y) != (b.y > o.y) && o.x < (b.x - a.x) * (o.y - a.y) / (b.y - a.y) + a.x) s = -s;
+            m = max(m, in_(e - shape[i].z * (0.25 + 0.75 * sin(3.14159 * (float(j) + t) / float(n - 1)))));
+            a = b;
+        }
+        D[i] = closed ? s * d : m * shape[i].w;
+        if (!closed && i < SHAPES - 2) lines = 1.0 - (1.0 - lines) * (1.0 - D[i]);
     }
-    skin *= 1.0 - 0.8 * ink(y - (0.020 - 0.62 * pow(max(x - 0.06, 0.0), 1.35)), 0.007 * step(0.07, x) * smoothstep(0.42, 0.30, x) + 0.0002);
+    float stone = vnoise(vec3(g * 0.018, 1.0)) * 0.45 + vnoise(vec3(g * 0.055, 2.0)) * 0.32 + vnoise(vec3(g * 0.17, 3.0)) * 0.23;
+    float grain = smoothstep(0.50, 0.66, stone);
 
-    // the nose: a flat dark triangle with two holes
-    float nose = max(x - 0.075 - 0.30 * (y - 0.045) * step(y, 0.045), y - 0.075 + 0.35 * x);
-    nose = max(nose, -0.035 - y + 0.55 * x);
-    skin = mix(skin, 0.26, below(nose));
-    skin *= 1.0 - below(line(p, vec2(0.030, 0.030), vec2(0.045, 0.002)) - 0.012);
-    skin *= 1.0 - 0.8 * ink(nose, 0.006);
+    float head = D[0], socket = D[1], nose = D[3], lip = D[4], mouth = D[5], rim = D[7], top = D[8];
+    // behind the head: the cloth of the hood, with a deep shadow next to the face and below the chin
+    float fold = vnoise(vec3((x + 0.35 * y) * 0.030, y * 0.004, 11.0 + side));
+    float l = 0.44 + 0.34 * smoothstep(0.30, 0.55, fold) + 0.06 * grain;
+    l *= smoothstep(6.0, 34.0, head + 10.0 * fold);
+    l *= 1.0 - smoothstep(250.0, 170.0, x) * smoothstep(700.0, 860.0, y);
+    l *= 1.0 - 0.6 * smoothstep(400.0, 760.0, x);
 
-    // the mouth: its ends are high on the cheeks
-    float top = -0.080 + 0.52 * x * x - 0.10 * smoothstep(0.34, 0.46, x) * (x - 0.34);
-    float low = -0.385 + 1.55 * x * x + 1.6 * pow(x, 4.0);
-    float mouth = max(y - top, low - y);
-    float lip = max(y - top - 0.040 * smoothstep(0.46, 0.15, x), low - 0.032 * smoothstep(0.40, 0.10, x) - y);
-    skin = mix(skin, 0.92, 0.6 * below(lip) * (1.0 - below(mouth - 0.008)));
-    skin *= 1.0 - 0.85 * ink(lip, 0.006);
-    skin *= 1.0 - below(mouth);
-    // the chin
-    skin *= 1.0 - 0.75 * below(length((p - vec2(0.0, -0.462)) * vec2(0.30, 1.0)) - 0.014 - 0.02 * x);
+    // the head
+    float skin = 0.64 + 0.14 * grain - 0.05 * stone;
+    skin *= 1.0 - 0.22 * smoothstep(-20.0, -2.0, head + 8.0 * stone) * smoothstep(860.0, 700.0, y);
+    skin *= 1.0 - 0.35 * smoothstep(0.55, 0.75, vnoise(vec3((x - 0.5 * y) * 0.035, (y + 0.5 * x) * 0.010, 3.0 + side))) * smoothstep(330.0, 420.0, y) * smoothstep(560.0, 480.0, y);
+    // the hollows of the eyes are black, with a thin light brow above them
+    skin = mix(skin, 0.13 + 0.12 * smoothstep(0.55, 0.8, stone) * smoothstep(60.0, 230.0, x), in_(socket));
+    skin *= 1.0 - in_(D[2]);
+    skin *= 1.0 - lines;
+    // the nose
+    skin = mix(skin, 0.27, in_(nose));
+    skin *= 1.0 - D[22];
+    // the mouth and the chin
+    skin += 0.10 * in_(abs(lip - 7.0) - 3.0) * smoothstep(640.0, 700.0, y);
+    skin = mix(skin, 0.10, in_(lip));
+    skin *= 1.0 - in_(mouth);
+    skin = mix(skin, 0.30, 0.6 * in_(D[6]));
 
-    // the teeth: long, pointed, closed; smaller and darker to the sides, with black between them and the lips
+    // the teeth: one row of points that follows the smile
     float teeth = 0.0, shade = 0.0;
-    float u = asin(clamp(x / 0.415, 0.0, 1.0)) / 1.5708 * 8.0;                   // 8 on each side, round the jaw
-    if (x < 0.405) {
-        float n = floor(u), f = abs(fract(u) - 0.5) * 2.0;                       // f: 0 in the middle of a tooth, 1 at its side
-        float tip = 1.0 - 0.26 * f - 0.16 * pow(f, 5.0);
-        float meet = -0.226 + 0.86 * x * x + 0.008 * (1.0 - f);
-        float tall = 0.090 * (1.0 - 0.050 * n) * (0.94 + 0.10 * hash(vec2(n, side)));
-        float up = max(y - meet - tall * tip, meet - y);
-        float dn = max(meet - tall * 0.92 * tip - y, y - meet);
-        float gap = smoothstep(1.0, 0.94, f);
-        teeth = max(below(up), below(dn)) * gap * (1.0 - 0.9 * ink(y - meet, 0.0035));
-        teeth *= below(mouth + 0.006);
-        shade = (1.0 - 0.80 * smoothstep(3.6, 7.0, u)) * (0.80 + 0.20 * (1.0 - f)) * (0.86 + 0.14 * stone);
+    const float B[11] = float[](0.0, 21.0, 42.0, 62.0, 81.0, 99.0, 115.0, 129.0, 141.0, 151.0, 158.0);
+    for (int i = 0; i < 10; i++) {
+        if (x < B[i] || x >= B[i + 1]) continue;
+        float n = float(i), wide = B[i + 1] - B[i], f = abs((x - B[i]) / wide - 0.5) * 2.0, c = (B[i] + B[i + 1]) * 0.5;
+        float up = 611.0 - 0.00190 * c * c + 4.0 * f * f, low = 688.0 - 0.00170 * c * c - 15.0 * pow(f, 1.6) - 6.0 * hash(vec2(n, side));
+        teeth = in_(max(up - y, y - low)) * smoothstep(0.2, 1.6, (1.0 - f) * wide * 0.5);
+        shade = (0.86 + 0.14 * smoothstep(low, up, y)) * (0.92 + 0.08 * stone) * (i > 7 ? 0.55 : 1.0);
     }
+    teeth *= in_(mouth + 1.0);
+    skin *= 1.0 - D[23];
 
-    // cracks: from the eyes down to the jaw, and from the top of the head
-    float jag = (vnoise(vec3(y * 22.0, side * 7.0, 5.0)) - 0.5) * 0.035;
-    float run = x - (0.335 + 0.40 * (0.17 - y) * smoothstep(-0.30, 0.17, y)) - jag;
-    float crack = ink(run, 0.0075 * smoothstep(-0.30, -0.05, y)) * step(y, 0.18);
-    float top2 = q.x + 0.02 + (vnoise(vec3(y * 17.0, 9.0, 5.0)) - 0.5) * 0.07;
-    crack = max(crack, ink(top2, 0.006) * step(0.33, y));
-    skin *= 1.0 - crack * (1.0 - below(mouth));
-    skin += 0.25 * ink(run - 0.008, 0.004) * step(y, 0.16) * step(-0.25, y) * (1.0 - below(mouth));
+    skin *= smoothstep(2.0, 16.0, rim);
+    l = mix(l, max(skin, 0.0), in_(head));
+    // the hood: a point that falls between the eyes, and black below its edge
+    l = mix(l, mix(0.08, 0.46 + 0.07 * smoothstep(0.35, 0.65, fold) + 0.06 * grain, in_(top)), in_(rim));
+    l *= 1.0 - 0.62 * smoothstep(330.0, 640.0, x);                              // the sides of a wide window stay dark
+    l += 0.16 * in_(abs(top + 3.0) - 1.6) * step(y, 420.0);
+    if (y < 180.0) l *= 1.0 - lines;
+    l = max(l * (1.0 - teeth), teeth * shade);
 
-    l = mix(l, max(skin, 0.0), below(head));
-    l *= 1.0 - 0.9 * ink(head, 0.008);
-    l = max(l * (1.0 - teeth), teeth * shade * 0.95);
-
-    // the eyes: small lights in the black
-    float e = length(p - vec2(0.262, 0.217));
-    float glow = below(e - 0.017) * (1.0 - 0.6 * below(abs(e - 0.007) - 0.002)) + 0.55 * exp(-e * e / 0.0011);
+    // the eyes: a small ring of light in the black
+    float e = length(p - vec2(132, 315));
+    float glow = in_(e - 11.0) * (1.0 - 0.45 * in_(abs(e - 5.0) - 1.6)) + 0.35 * exp(-e * e / 300.0);
     return vec3(clamp(l + glow, 0.0, 1.0), teeth, clamp(glow, 0.0, 1.0));
 }
 
@@ -289,9 +305,9 @@ vec3 stare(vec2 q) {
 
 void main() {
     vec2 q = vec2(v_uv.x - 0.5, 0.5 - v_uv.y) * vec2(view.x / view.y, 1.0);   // y up, -0.5 to 0.5
-    q /= clamp(view.x / view.y * 0.95, 0.45, 1.0);           // smaller skulls in a tall window
-    vec3 col = vec3(0.0);
     int kind = int(view.z + 0.5);
+    if (kind != 2) q /= clamp(view.x / view.y * 0.95, 0.45, 1.0);   // smaller skulls in a tall window
+    vec3 col = vec3(0.0);
     if (kind == 4 || kind == 5 || kind == 8 || kind == 10) q /= mix(1.45, 1.12, smoothstep(0.7, 1.3, view.x / view.y));   // above the ears
     if (kind >= 4 && kind <= 8) {
         vec3 k = kind == 4 ? warrior(q) : kind == 5 ? one_eye(q) : kind == 6 ? haze(q) : kind == 7 ? nebula(q) : stare(q);

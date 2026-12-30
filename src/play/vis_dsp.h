@@ -48,6 +48,8 @@ typedef struct VisAudio {
     float bass;                   /* 0 to 1 */
     float beat;                   /* 1 at the start of a beat, then it falls */
     bool beat_now;                /* a beat started in this frame */
+    float kick;                   /* a hit of the drums or the bass: up in 0.03 s, then down to 0 also when the bass goes on */
+    bool kick_now;                /* a hit started in this frame */
     float rms;                    /* of the raw samples */
     float gain_db;                /* the gain in use */
 } VisAudio;
@@ -63,6 +65,11 @@ typedef struct VisAnalyser {
     float energy_prev, flux_avg, since_beat, beat;
     bool energy_known;
     int beats;                    /* beats since the reset */
+    float low_max, mid_max;       /* the slow maximum of the two parts of a hit */
+    float hit_e[24], hit_t[24];   /* the last energies and their times */
+    int hit_n;
+    float hit_time, hit_ref, hit_last, hit_since, hit_to, kick;
+    bool hit_over;                /* the rise of the last hit ended */
 } VisAnalyser;
 
 void vis_analyser_reset(VisAnalyser *a);

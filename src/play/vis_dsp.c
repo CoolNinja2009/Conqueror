@@ -109,6 +109,8 @@ void vis_band_db(const VisSpectrum *s, int rate, int nbands, float *db_out) {
 void vis_analyser_reset(VisAnalyser *a) {
     memset(a, 0, sizeof *a);
     a->bass_max = 1e-3f;
+    a->hit_since = 9;
+    a->hit_over = true;
 }
 
 /* Linear interpolation in v[0 .. n-1] at pos. */
@@ -249,6 +251,45 @@ void vis_analyse(VisAnalyser *a, const float *samples, int rate, int nbands, flo
         a->energy_known = true;
     }
 
+    /* The kick: the rise of the energy against its least value of the last 0.12 s. The bass of phonk does not stop between
+     * the hits, so its level says nothing about them. */
+    int j0 = i1 + 1, j1 = (int)floorf(2500.0f * VIS_FFT_N / (float)rate);
+    if (j1 > VIS_FFT_N / 2 - 1) j1 = VIS_FFT_N / 2 - 1;
+    float mid = 0;
+    for (int i = j0; i <= j1; i++) mid += s.mag[i];
+    mid = playing && j1 >= j0 ? mid / (float)(j1 - j0 + 1) : 0;
+    bool kick_now = false;
+    if (dt > 0) {
+        float keep_max = expf(-dt / 2.5f);
+        a->low_max = fmaxf(fmaxf(x, a->low_max * keep_max), 1e-3f);
+        a->mid_max = fmaxf(fmaxf(mid, a->mid_max * keep_max), 2e-4f);
+        float energy = 0.65f * x / a->low_max + 0.35f * mid / a->mid_max, least = energy;
+        a->hit_time += dt;
+        for (int i = 0; i < 24 && i < a->hit_n; i++)
+            if (a->hit_time - a->hit_t[i] < 0.12f) least = fminf(least, a->hit_e[i]);
+        a->hit_e[a->hit_n % 24] = energy;
+        a->hit_t[a->hit_n % 24] = a->hit_time;
+        if (++a->hit_n >= 48) a->hit_n -= 24;
+        float jump = playing ? energy - least : 0;
+        a->hit_ref = fmaxf(jump, a->hit_ref + (0.05f - a->hit_ref) * (1 - expf(-dt / 2.0f)));
+        float strong = jump / fmaxf(a->hit_ref, 0.12f);
+        a->hit_since += dt;
+        if (strong < 0.30f) a->hit_over = true;   /* one hit is one kick, also when its attack has two parts */
+        if (strong > (a->hit_since > 0.30f ? 0.45f : 0.62f) && (a->hit_over || a->hit_since > 0.30f) && strong >= a->hit_last && a->hit_since > 0.16f) {
+            kick_now = true;
+            a->hit_over = false;
+            a->hit_since = 0;
+            a->hit_to = 0;
+        }
+        if (a->hit_since < 0.05f) {   /* the rest of the attack can be stronger than its first frame */
+            a->hit_to = fmaxf(a->hit_to, fminf(1, 0.35f + 0.75f * strong));
+            a->kick += (fmaxf(a->hit_to, a->kick) - a->kick) * (1 - expf(-dt / 0.016f));
+        } else {
+            a->kick *= expf(-dt / 0.10f);
+        }
+        a->hit_last = strong;
+    }
+
     if (out) {
         memcpy(out->level, a->level, sizeof(float) * (size_t)nbands);
         memcpy(out->peak, a->peak, sizeof(float) * (size_t)nbands);
@@ -256,6 +297,8 @@ void vis_analyse(VisAnalyser *a, const float *samples, int rate, int nbands, flo
         out->bass = clamp01(a->bass_env / a->bass_max * bass_sens);
         out->beat = a->beat;
         out->beat_now = beat_now;
+        out->kick = a->kick;
+        out->kick_now = kick_now;
         out->rms = (float)sqrt(sum / VIS_FFT_N);
         out->gain_db = gain;
     }

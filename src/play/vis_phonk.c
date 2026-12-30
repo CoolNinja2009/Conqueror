@@ -39,13 +39,61 @@ static float smoothstepf(float a, float b, float x) {
 }
 
 /* std140: vec4 values only. */
-typedef struct SkullParams { float view[4]; } SkullParams;
+/* The drawing of the face (vis_skull.glsl): the closed shapes, then the lines of ink. The points are x from the middle
+ * and y down, in 1/860 of the height. */
+enum { FACE_SHAPES = 24, FACE_POINTS = 144 };
+static const struct { int count; float width, strength; } FACE_SHAPE[FACE_SHAPES] = {
+    { 12, 0, 0 },   /* head */
+    { 10, 0, 0 },   /* hollow of the eye */
+    { 6, 0, 0 },   /* eye */
+    { 7, 0, 0 },   /* nose */
+    { 10, 0, 0 },   /* lip */
+    { 10, 0, 0 },   /* mouth */
+    { 5, 0, 0 },   /* chin */
+    { 14, 0, 0 },   /* edge of the hood */
+    { 18, 0, 0 },   /* light part of the hood */
+    { 5, 4.5f, 0.95f },   /* ink */
+    { 4, 3.2f, 0.8f },   /* ink */
+    { 4, 9, 0.3f },   /* ink */
+    { 3, 3, 0.65f },   /* ink */
+    { 3, 7, 0.3f },   /* ink */
+    { 3, 4, 0.8f },   /* ink */
+    { 3, 3.6f, 0.8f },   /* ink */
+    { 3, 3.4f, 0.8f },   /* ink */
+    { 3, 3.2f, 0.75f },   /* ink */
+    { 3, 3, 0.7f },   /* ink */
+    { 3, 2.4f, 0.6f },   /* ink */
+    { 3, 3, 0.7f },   /* ink */
+    { 3, 3, 0.5f },   /* ink */
+    { 3, 6.5f, 1 },   /* nostril */
+    { 5, 2.4f, 0.35f },   /* crack */
+};
+static const float FACE_POINT[FACE_POINTS][2] = {
+    { -60, 168 }, { 30, 168 }, { 60, 182 }, { 134, 187 }, { 214, 218 }, { 262, 300 }, { 270, 420 }, { 263, 536 }, { 246, 655 },
+    { 192, 766 }, { 120, 850 }, { -60, 887 }, { 38, 250 }, { 52, 206 }, { 134, 204 }, { 200, 228 }, { 244, 290 }, { 230, 342 },
+    { 165, 364 }, { 98, 354 }, { 56, 330 }, { 42, 292 }, { 100, 315 }, { 116, 292 }, { 148, 292 }, { 166, 315 }, { 148, 338 },
+    { 116, 338 }, { -20, 406 }, { 26, 407 }, { 42, 426 }, { 55, 456 }, { 36, 476 }, { 14, 494 }, { -14, 494 }, { -30, 612 },
+    { 60, 602 }, { 140, 566 }, { 212, 534 }, { 250, 508 }, { 262, 530 }, { 236, 606 }, { 208, 652 }, { 124, 728 }, { -30, 753 },
+    { -30, 622 }, { 60, 612 }, { 144, 576 }, { 214, 546 }, { 246, 522 }, { 254, 538 }, { 230, 604 }, { 203, 646 }, { 120, 719 },
+    { -30, 744 }, { -30, 790 }, { 36, 789 }, { 62, 782 }, { 42, 797 }, { -30, 799 }, { -30, 160 }, { 0, 168 }, { 18, 152 },
+    { 44, 176 }, { 134, 180 }, { 218, 212 }, { 274, 300 }, { 284, 420 }, { 288, 560 }, { 276, 760 }, { 262, 1000 }, { 1100, 1000 },
+    { 1100, -300 }, { -30, -300 }, { -30, 150 }, { 0, 158 }, { 34, 122 }, { 60, 98 }, { 84, 84 }, { 112, 98 }, { 136, 124 },
+    { 168, 146 }, { 212, 172 }, { 264, 224 }, { 298, 290 }, { 316, 420 }, { 328, 560 }, { 326, 760 }, { 316, 1000 }, { 1100, 1000 },
+    { 1100, -300 }, { -30, -300 }, { 268, 470 }, { 256, 590 }, { 214, 690 }, { 150, 752 }, { 98, 776 }, { 240, 652 }, { 204, 716 },
+    { 150, 780 }, { 110, 800 }, { 262, 384 }, { 222, 410 }, { 196, 446 }, { 190, 490 }, { 120, 376 }, { 168, 392 }, { 206, 420 },
+    { 150, 470 }, { 186, 500 }, { 232, 512 }, { 36, 214 }, { 24, 208 }, { 12, 226 }, { 38, 238 }, { 24, 234 }, { 9, 252 },
+    { 38, 262 }, { 24, 258 }, { 10, 276 }, { 42, 286 }, { 28, 284 }, { 12, 300 }, { 48, 308 }, { 32, 308 }, { 18, 324 },
+    { 112, 372 }, { 150, 384 }, { 200, 374 }, { 230, 560 }, { 180, 590 }, { 150, 600 }, { 130, -30 }, { 104, 20 }, { 88, 78 },
+    { 17, 452 }, { 24, 424 }, { 42, 454 }, { 196, 356 }, { 214, 392 }, { 236, 444 }, { 258, 500 }, { 262, 540 }, { 0, 0 },
+};
+
+typedef struct SkullParams { float view[4]; float shape[FACE_SHAPES][4], box[FACE_SHAPES][4], points[FACE_POINTS / 2][4]; } SkullParams;
 typedef struct FieldParams { float ext[4], rad[N][4]; } FieldParams;
 typedef struct PhonkParams {
     float view[4], cam[4], env[4], glow[4], core[4], back[4], mix1[4], mix2[4], centre[4], crop[4], field[4], timer[4];
     float extra[4], back2[4], caption[4], digits[8], title[24], ring[64];
 } PhonkParams;
-typedef struct ZoomParams { float info[4], size[4]; } ZoomParams;
+typedef struct ZoomParams { float info[4], size[4], move[4]; } ZoomParams;
 typedef struct BloomParams { float info[4]; } BloomParams;
 typedef struct BlurParams { float dir[4]; } BlurParams;
 typedef struct PostParams { float k[4], size[4]; } PostParams;
@@ -65,7 +113,7 @@ typedef enum Back {
 } Back;
 
 /* The pictures in the disc. */
-typedef enum Disc { DISC_NONE, DISC_ARCS, DISC_CLAWS, DISC_MEDALS, DISC_THORNS, DISC_SWIRL } Disc;
+typedef enum Disc { DISC_NONE, DISC_ARCS, DISC_CLAWS, DISC_MEDALS, DISC_THORNS, DISC_SWIRL, DISC_RINGS } Disc;
 
 /* How the sound moves the outline: up to four peaks on each side. u is 0 at the top and 1 at the bottom. */
 typedef struct Shape {
@@ -73,11 +121,12 @@ typedef struct Shape {
     float base;     /* how much the spectrum moves the rest of the outline */
     float gap;      /* the width of the dip at the top, 0 for none */
     float low;      /* how far the shape goes below the disc: the song time goes down */
+    float swell;                    /* the whole shape grows by this on a kick */
 } Shape;
 
 typedef enum ShapeId {
     SHAPE_CAT, SHAPE_BUNNY, SHAPE_HORN, SHAPE_BAT, SHAPE_BULL, SHAPE_STAR, SHAPE_DEMON, SHAPE_FLIP, SHAPE_PLANET, SHAPE_CROWN,
-    SHAPE_DIAMOND, SHAPE_RING, SHAPE_COUNT
+    SHAPE_DIAMOND, SHAPE_RING, SHAPE_HEART, SHAPE_COUNT
 } ShapeId;
 
 static const Shape SHAPES[SHAPE_COUNT] = {
@@ -92,6 +141,7 @@ static const Shape SHAPES[SHAPE_COUNT] = {
     [SHAPE_PLANET]  = { { { 0.500f, 0.060f, 1.00f } }, 0.22f, 0, 0 },
     [SHAPE_CROWN]   = { { { 0.000f, 0.030f, 0.80f }, { 0.115f, 0.030f, 1.00f }, { 0.23f, 0.030f, 0.70f } }, 0.34f, 0, 0 },
     [SHAPE_DIAMOND] = { { { 0.000f, 0.065f, 0.90f }, { 0.50f, 0.06f, 0.75f }, { 1.00f, 0.065f, 0.62f } }, 0.18f, 0, 0.5f },
+    [SHAPE_HEART]   = { { { 0.252f, 0.100f, 0.90f } }, 0.10f, 0.15f, 0, 0.45f },
     [SHAPE_RING]    = { { { 0, 0, 0 } }, 0.60f, 0.10f, 0 },
 };
 
@@ -109,6 +159,7 @@ typedef struct Look {
     float echo_gap;                 /* seconds between two echoes */
     float sparks, dust, text, inner;
     float stars;                    /* the throwing stars at the sides */
+    float dim;                      /* 1: dark letters with a light that runs over them, and no outline in a quiet part */
     float caption;                  /* the title below the disc */
     float punch;                    /* the zoom of the camera on a kick */
     float blur;                     /* the zoom blur on a kick */
@@ -137,7 +188,7 @@ typedef struct Look {
 #define SHARP  .amp = 1.60f, .line = 0.032f, .glow_k = 1.1f, .echo = 1.0f, .echo_w = 0.028f, .echo_gap = 0.050f, \
                .sparks = 1.6f, .punch = 0.34f, .blur = 0.08f, .dark = 0.14f, .light = 0.80f, .bloom = 0.8f
 #define CALM   .shape = SHAPE_RING, .amp = 0.40f, .line = 0.010f, .glow_k = 0.8f, .smoke = 1.1f, .liquid = 1.0f, .echo = 0.20f, .echo_w = 0.018f, \
-               .echo_gap = 0.050f, .sparks = 0.35f, .punch = 0.20f, .blur = 0.05f, .dark = 0.25f, .light = 0.85f, .bloom = 1.0f
+               .echo_gap = 0.050f, .sparks = 0.35f, .punch = 0.32f, .blur = 0.09f, .dark = 0.16f, .light = 1.20f, .bloom = 1.0f
 #define STAGE  .amp = 1.15f, .line = 0.018f, .glow_k = 0.8f, .echo = 0.55f, .echo_w = 0.028f, .echo_gap = 0.045f, \
                .sparks = 0.45f, .dust = 0.6f, .punch = 0.28f, .blur = 0.12f, .dark = 0.24f, .light = 1.00f, .bloom = 0.8f
 
@@ -151,7 +202,8 @@ static const Look LOOKS[] = {
     [VIS_PHONK_NEON]      = { .glow = { 1.00f, 0.10f, 0.20f }, .core = { 1, 1, 1 }, .back = { 0.85f, 0.10f, 0.14f }, SHARP, .kind = BACK_SKULLS,
                               .amp = 1.75f, .smoke = 0.3f },
     [VIS_PHONK_GRIN]      = { .glow = { 0.18f, 1.00f, 0.12f }, .core = { 0.80f, 1.00f, 0.30f }, .back = { 1.00f, 0.02f, 0.03f }, STAGE,
-                              .kind = BACK_FACE, .amp = 1.05f, .line = 0.050f, .liquid = 0.35f, .echo = 0.25f, .inner = 1, .dust = 0, .bloom = 1.1f },
+                              .kind = BACK_FACE, .shape = SHAPE_HEART, .disc = DISC_RINGS, .dim = 1, .amp = 1.0f, .line = 0.088f, .liquid = 0, .echo = 0.25f, .dust = 0, .sparks = 0.35f,
+                              .punch = 0.11f, .blur = 0.20f, .dark = 0.08f, .light = 1.0f, .bloom = 1.1f },
     [VIS_PHONK_TEXT]      = { .glow = { 0.95f, 0.95f, 1.00f }, .core = { 1, 1, 1 }, .back = { 1, 1, 1 }, STAGE, .kind = BACK_COVER, .text = 1,
                               .sparks = 0.9f, .dark = 0.10f, .blur = 0.20f },
     [VIS_PHONK_HALO]      = { RED, CALM, .kind = BACK_NONE, .liquid = 0.45f },
@@ -262,7 +314,7 @@ static struct {
     float past[PAST][N];       /* the older outlines, one for each PAST_DT */
     int past_at;
     double past_time;
-    float punch, room, travel;
+    float ear, punch, room, dark, travel;
     float roll, roll_v, tilt_x, tilt_vx, tilt_y, tilt_vy, shift[2], shift_v[2];
     int beats;
     double beat_at[4];         /* the last four beats: the guard against fast flashes */
@@ -490,6 +542,12 @@ static float level_at(const VisAudio *au, float t) {
     return au->level[i] + (au->level[i + 1] - au->level[i]) * (x - (float)i);
 }
 
+/* The ears fall in a straight line to 0 in about 0.18 s, and the light falls more slowly (measured in the videos). */
+static float ear_of(float kick) {
+    float e = kick > 0.001f ? 1.0f + 0.555f * logf(kick) : 0;
+    return e <= 0 ? 0 : e * e * (1.6f - 0.6f * e);
+}
+
 /* The radii of this frame. u is 0 at the top and 1 at the bottom. The kick moves the peaks
  * of the shape (30 degrees for the ears of a cat), and the spectrum moves the rest: the highs are at the bottom. */
 static void outline(const VisFrame *f, const Look *k, float out[N]) {
@@ -497,7 +555,7 @@ static void outline(const VisFrame *f, const Look *k, float out[N]) {
     const VisAudio *au = f->audio;
     float t = (float)fmod(f->time, 3600.0);
     const Shape *shape = &SHAPES[k->shape];
-    float kick = au && au->nbands > 1 && !f->idle ? powf(level_at(au, 0.045f + 0.02f), 1.9f) : 0;   /* the low bands */
+    float kick = R.ear;
     for (int i = 0; i < N; i++) {
         float u = (float)i / (N - 1), v = 0;
         if (f->idle) {
@@ -510,7 +568,7 @@ static void outline(const VisFrame *f, const Look *k, float out[N]) {
                 float e = expf(-powf((u - shape->peak[j].u) / shape->peak[j].width, 2));
                 if (e * shape->peak[j].gain > tall) ear = e, tall = e * shape->peak[j].gain;
             }
-            v = v * shape->base * (1.0f - 0.55f * smoothstepf(0.45f, 1.0f, u)) * (1 - ear) + tall * kick * (0.35f + 0.65f * clamp01(au->bass));
+            v = v * shape->base * (1.0f - 0.55f * smoothstepf(0.45f, 1.0f, u)) * (1 - ear) * (0.22f + 1.0f * kick) + tall * kick * 1.12f + shape->swell * kick * (1 - 0.5f * ear);
             if (shape->gap > 0) v *= 0.42f + 0.58f * smoothstepf(0.0f, shape->gap, u);   /* the gap between the two ears */
         }
         raw[i] = v;
@@ -634,18 +692,19 @@ void vis_phonk_draw(const VisFrame *f) {
     const Shape *shape = &SHAPES[k->shape];
     const VisAudio *au = f->idle ? NULL : f->audio;
     float dt = f->dt < 0 ? 0 : f->dt > 0.1f ? 0.1f : f->dt;
-    float bass = au ? clamp01(au->bass) : 0;
     if (!f->idle && !f->paused) judge_speed(f->dt);
     bool moves = f->opt->phonk_camera && f->animations && !f->idle;
 
     /* 1. the outline and its past (one for each 1/120 s, so the echoes are the same at each frame rate) */
+    float ear = au ? ear_of(au->kick) : 0;
+    R.ear += (ear - R.ear) * (ear > R.ear ? 1.0f - expf(-dt / 0.045f) : 1.0f);
     float now[N];
     outline(f, k, now);
     if (!R.started) {
         R.started = true;
         for (int i = 0; i < PAST; i++) memcpy(R.past[i], now, sizeof now);
         R.past_time = 0;
-        R.room = k->dark;
+        R.room = R.dark = k->dark;
     }
     float last[N];
     memcpy(last, R.past[R.past_at], sizeof last);
@@ -660,31 +719,28 @@ void vis_phonk_draw(const VisFrame *f) {
     }
 
     /* 2. the kick: up in two or three frames of 60, down in about 0.12 s (measured in the videos) */
-    float hit = bass * bass;
-    float ear = 0;
-    for (int i = 0; i < N; i++) ear = fmaxf(ear, now[i] - 1.0f);
-    float reach = k->amp * (shape->peak[0].gain > 0 ? 0.75f : 0.35f);
-    hit = clamp01(hit * 0.4f + 0.6f * hit * clamp01(ear / reach));
-    R.punch += (hit - R.punch) * (1.0f - expf(-dt / (hit > R.punch ? 0.022f : 0.115f)));
+    float hit = R.ear;
+    R.punch += (hit - R.punch) * (1.0f - expf(-dt / (hit > R.punch ? 0.012f : 0.045f)));
 
     /* The light of the room rises with the kick and falls more slowly. Four or more kicks in 1.2 s would flash the full
      * window more than three times a second, so then the light stays up. */
-    if (au && au->beat_now) {
+    if (au && au->kick_now) {
         R.beat_at[R.beats & 3] = f->time;
         R.beats++;
-        if (au->bass > 0.5f && moves) {
-            float g = au->bass;
-            R.roll_v += random_sign(R.beats, 1) * 1.5f * g;
-            R.tilt_vx += random_sign(R.beats, 2) * 5.5f * g;
+        if (moves) {
+            float g = 1.0f;
+            R.roll_v += random_sign(R.beats, 1) * 2.6f * g;
+            R.tilt_vx += random_sign(R.beats, 2) * 6.5f * g;
             R.tilt_vy += (R.beats & 1 ? 1.0f : -1.0f) * (6.0f + 3.0f * random_sign(R.beats, 3)) * g;
-            R.shift_v[0] += random_sign(R.beats, 4) * 1.7f * g;
-            R.shift_v[1] += random_sign(R.beats, 5) * 1.7f * g;
+            R.shift_v[0] += random_sign(R.beats, 4) * 5.0f * g;
+            R.shift_v[1] += random_sign(R.beats, 5) * 5.0f * g;
         }
     }
     bool fast = R.beats >= 4 && f->time - R.beat_at[R.beats & 3] < 1.2 && f->time >= R.beat_at[R.beats & 3];
     float dark = !f->animations ? 0.55f : fast ? fmaxf(k->dark, 0.62f) : k->dark;
-    float room = f->idle ? 0.30f : dark + (k->light - dark) * clamp01(hit * 1.5f);
-    R.room += (room - R.room) * (1.0f - expf(-dt / (room > R.room ? 0.035f : 0.17f)));
+    R.dark += (dark - R.dark) * (1.0f - expf(-dt / 0.15f));
+    float room = f->idle ? 0.30f : R.dark + (k->light - R.dark) * clamp01(2.7f * (au ? au->kick : 0));   /* full light for 0.1 s, then it falls */
+    R.room += (room - R.room) * (1.0f - expf(-dt / (f->idle ? 0.17f : room > R.room ? 0.036f : 0.014f)));
 
     spring(&R.roll, &R.roll_v, 190, 11, dt);
     spring(&R.tilt_x, &R.tilt_vx, 34, 3.4f, dt);
@@ -710,13 +766,24 @@ void vis_phonk_draw(const VisFrame *f) {
     Back kind = k->kind == BACK_COVER && !pic ? BACK_SKULLS : k->kind;
     if (kind != BACK_COVER && kind != BACK_NONE && R.back_kind != (int)kind + 1) {
         SkullParams sp = { { (float)w, (float)h, (float)kind, 0.31f } };
+        for (int i = 0, first = 0; i < FACE_SHAPES; first += FACE_SHAPE[i++].count) {
+            float *b = sp.box[i];
+            b[0] = b[1] = 1e6f, b[2] = b[3] = -1e6f;
+            for (int j = first; j < first + FACE_SHAPE[i].count; j++) {
+                b[0] = fminf(b[0], FACE_POINT[j][0]), b[1] = fminf(b[1], FACE_POINT[j][1]);
+                b[2] = fmaxf(b[2], FACE_POINT[j][0]), b[3] = fmaxf(b[3], FACE_POINT[j][1]);
+            }
+            sp.shape[i][0] = (float)first, sp.shape[i][1] = (float)FACE_SHAPE[i].count;
+            sp.shape[i][2] = FACE_SHAPE[i].width, sp.shape[i][3] = FACE_SHAPE[i].strength;
+        }
+        memcpy(sp.points, FACE_POINT, sizeof FACE_POINT);
         bare_pass(.target = R.back, .shader = R.skull, BARE_PARAMS(sp));
         R.back_kind = (int)kind + 1;
     }
 
     /* 4. the distances */
     float unit = 0.152f * (float)(h < w ? h : w) * (h > w ? 1.40f : 1.0f);
-    float zoom = moves ? 1.0f + k->punch * R.punch : 1.0f + 0.05f * R.punch;
+    float zoom = moves ? 1.0f + 1.25f * k->punch * R.punch : 1.0f + 0.05f * R.punch;
     FieldParams fp;
     fp.ext[0] = 3.4f, fp.ext[1] = 3.4f, fp.ext[2] = fp.ext[3] = 0;
     const float *echo[3] = { past(k->echo_gap), past(k->echo_gap * 2), past(k->echo_gap * 3) };
@@ -735,14 +802,14 @@ void vis_phonk_draw(const VisFrame *f) {
     float t = (float)fmod(f->time, 3600.0);
 #define SET(v, a, b, c, d) (p.v[0] = (a), p.v[1] = (b), p.v[2] = (c), p.v[3] = (d))
     SET(view, (float)w, (float)h, unit, t);
-    SET(cam, zoom, R.roll, R.shift[0], R.shift[1] - (h < w ? 0.42f : 0.10f));   /* a place for the ears above */
+    SET(cam, zoom, R.roll, R.shift[0], R.shift[1] - (h < w ? 0.42f : 0.04f));   /* a place for the ears above */
     SET(env, R.punch, R.room, R.travel, 1.0f / (unit * zoom));
     SET(glow, glow[0], glow[1], glow[2], k->glow_k * (f->idle ? 0.6f : 1.0f));
     SET(core, core[0], core[1], core[2], k->line);
     SET(back, back[0], back[1], back[2], (float)kind);
     SET(mix1, f->opt->phonk_smoke ? k->smoke : 0, k->liquid, k->echo, k->echo_w);
     SET(mix2, k->sparks, k->text, (float)k->disc, k->inner);
-    SET(extra, k->dust, k->stars, 0, 0);
+    SET(extra, k->dust, k->stars, k->dim, 0);
     SET(back2, back2[0], back2[1], back2[2], 0);
     VisPhonkCentre centre = f->opt->phonk_centre;
     if (centre == VIS_PHCEN_COVER && !pic) centre = VIS_PHCEN_LETTERS;
@@ -786,8 +853,9 @@ void vis_phonk_draw(const VisFrame *f) {
     float nx = (float)(hsh & 63u), ny = (float)((hsh >> 6) & 63u);
     BareImage src = R.scene;
     float blur = k->blur * R.punch;
-    if (moves && blur > 0.004f) {
-        ZoomParams z = { { blur, 0.35f, 0.5f, 0.5f + (h < w ? 0.42f : 0.10f) * unit / (float)h }, { (float)w, (float)h, nx, ny } };
+    float mx = -R.shift_v[0] * unit / (float)w / 40.0f, my = R.shift_v[1] * unit / (float)h / 40.0f;   /* the shutter is open for 1/40 s */
+    if (moves && (blur > 0.004f || mx * mx + my * my > 1e-6f)) {
+        ZoomParams z = { { blur, 0.35f, 0.5f, 0.5f + (h < w ? 0.42f : 0.04f) * unit / (float)h }, { (float)w, (float)h, nx, ny }, { mx, my, 0, 0 } };
         bare_pass(.target = R.blurred, .shader = R.zoom, .inputs = { R.scene, blue }, BARE_PARAMS(z));
         src = R.blurred;
     }

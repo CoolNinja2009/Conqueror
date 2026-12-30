@@ -23,7 +23,7 @@ layout(set = 3, binding = 0) uniform Params {
     vec4 crop;     // the middle square of the cover (u, v, width, height)
     vec4 field;    // the area of the field canvas (units), the size of the background, the turn of the text ring
     vec4 timer;    // the number of characters, the size, y, the number of characters of the text ring
-    vec4 extra;    // the dust, the throwing stars
+    vec4 extra;    // the dust, the throwing stars, 1 for dark letters (dim in vis_phonk.c)
     vec4 back2;    // the second colour of the background
     vec4 caption;  // the number of characters of the title, the size, y
     vec4 digits[2];
@@ -95,12 +95,16 @@ void main() {
         col = k * k * (0.35 + 1.1 * l) * room * 1.5;
     } else if (back.w < 2.5) {
         vec3 k = texture(u_back, buv).rgb;
-        float l = k.r * (0.50 + 0.95 * k.r);
-        vec3 pale = back.rgb * 0.75 + vec3(0.25, 0.09, 0.40) * max(back.r, max(back.g, back.b));   // the teeth
-        col = mix(back.rgb, pale, k.g) * l * room;
-        col += (back.rgb * 0.5 + 0.5) * k.b * k.b * (0.5 + 1.3 * room);                            // the eyes
+        float l = smoothstep(0.20, 0.66, k.r) * (0.80 + 0.30 * k.r);     // black ink, flat colour
+        vec3 tone = back.rgb;
+        tone.g += 0.50 * tone.b * k.r * (1.0 - k.g);         // a blue is too dark without some cyan in the light
+        float high = max(back.r, max(back.g, back.b));       // the teeth: pale in a quiet part, more violet on a kick
+        vec3 pale = back.rgb * 0.85 + mix(vec3(0.15, 0.16, 0.22), vec3(0.15, -0.08, 0.32), smoothstep(0.35, 1.0, room)) * high;
+        float near = room + (1.0 - min(room, 1.0)) * 0.76 * exp(-dot(s - vec2(0.0, -0.3), s - vec2(0.0, -0.3)) / 4.0);   // in a quiet part only the middle has light
+        col = mix(tone, pale, k.g) * l * near * 1.28;
+        col += (back.rgb * 0.75 + 0.25) * k.b * k.b * (0.5 + 1.3 * room);                            // the eyes
     }
-    col *= 1.0 - 0.55 * smoothstep(1.2, 4.2, length(s * vec2(view.y / view.x * 1.2, 1.0)));
+    col *= 1.0 - (back.w > 1.5 && back.w < 2.5 ? 0.0 : 0.55) * smoothstep(1.2, 4.2, length(s * vec2(view.y / view.x * 1.2, 1.0)));
 
     vec4 d4 = texture(u_field, vec2(abs(p.x) / field.x, 0.5 - 0.5 * p.y / field.y));
     float d = d4.x;
@@ -110,14 +114,14 @@ void main() {
         float light = 0.0;
         for (int i = 0; i < 3; i++) {
             float fi = float(i), n = 26.0 + 17.0 * fi;
-            float a = ang / (2.0 * PI) * n, z = log(max(r, 0.05)) * (3.2 + fi) - env.z * (0.8 + 0.35 * fi);
+            float a = abs(ang) / (2.0 * PI) * n, z = log(max(r, 0.05)) * (3.2 + fi) - env.z * (0.8 + 0.35 * fi);
             vec2 id = vec2(mod(floor(a), n), floor(z));
             vec2 h = vec2(hash(id + fi * 31.0), hash(id.yx + 57.0 + fi * 13.0));
             if (h.x > 0.42) continue;
             vec2 q = vec2(fract(a) - 0.25 - 0.5 * h.y, fract(z) - 0.5);
             q.x *= 2.0 * PI * r / n;
             q.y *= r / (3.2 + fi);
-            q = rot((h.y - 0.5) * 1.3) * q;
+            q = rot((h.y - 0.5) * 1.3) * q;                  // the left is a mirror of the right
             float len = 0.012 + 0.075 * h.y * (0.35 + punch), wid = 0.007 + 0.010 * h.x;
             float e = length(vec2(q.x, max(abs(q.y) - len, 0.0)));
             light += smoothstep(wid, wid * 0.25, e) * (0.45 + 1.4 * h.y) * smoothstep(0.8, 1.6, r);
@@ -149,7 +153,7 @@ void main() {
 
     // 3. the glow behind the shape, and the echoes
     float outd = max(d, 0.0);
-    col += glow.rgb * glow.w * (0.55 * exp(-outd * 7.0) + 0.30 * exp(-outd * 2.2)) * (0.30 + 0.95 * punch);
+    col += glow.rgb * glow.w * (0.55 * exp(-outd * mix(7.0, 11.0, extra.z)) + 0.30 * exp(-outd * 2.2) * (1.0 - 0.85 * extra.z)) * (0.30 + 0.95 * punch);
     vec3 e = d4.yzw;
     vec3 grow = clamp((d4.xxx - e) * 6.0, 0.0, 1.0);         // an echo shows only away from the outline
     vec3 lines = exp(-pow(e / mix1.w, vec3(2.0))) * grow * vec3(1.0, 0.62, 0.36);
@@ -207,6 +211,16 @@ void main() {
                 float a = abs(fract(sector * 8.0 + 0.5) - 0.5) / 8.0 * 2.0 * PI * r;
                 e = min(abs(r - 0.90) - 0.018, max(a - 0.075 * smoothstep(0.62, 0.90, r), max(r - 0.90, 0.62 - r)));
                 fill = 1.0;
+            } else if (disc > 5.5) {
+                // three thin rings and small thorns, dark, with lights that run round
+                float a = abs(fract(sector * 7.0 + 0.5) - 0.5) / 7.0 * 2.0 * PI * r;
+                float thorn = max(a - 0.055 * smoothstep(0.70, 0.93, r), max(r - 0.93, 0.70 - r));
+                float rings = min(abs(r - 0.995), min(abs(r - 0.955), abs(r - 0.93))) - 0.004;
+                float run = pow(0.5 + 0.5 * cos(ang - t * 1.1), 14.0) + pow(0.5 + 0.5 * cos(ang + t * 0.8 + 2.4), 20.0);
+                e = 1.0;
+                in_c += glow.rgb * (0.85 + 0.2 * punch) * smoothstep(px * 1.8, 0.0, rings) + glow.rgb * 0.10 * exp(-abs(r - 0.96) * 22.0);
+                in_c += glow.rgb * 0.45 * smoothstep(px * 1.6, 0.0, abs(thorn));
+                in_c += core.rgb * run * (smoothstep(px, -px, thorn) + smoothstep(px, -px, max(abs(r - 0.965) - 0.030, 0.0) - 0.004));
             } else {
                 float a = fract(sector * 3.0 - r * 2.2 + t * 0.10), b = fract(sector * 5.0 + r * 1.4 - t * 0.07);
                 e = max(min(abs(a - 0.5) - 0.13, abs(b - 0.5) - 0.07) * 0.35, abs(r - 0.80) - 0.15);
@@ -233,7 +247,7 @@ void main() {
             vec2 q = p + lens;
             vec2 c = cos(centre.yz), sn = sin(centre.yz);
             float per = 1.0 + 0.35 * (q.x * sn.x + q.y * sn.y);   // a turn in depth
-            q = q * per / max(abs(c), vec2(0.18)) / centre.w;
+            q = q * per / max(abs(c), vec2(0.18)) / (centre.w * (1.0 + 0.32 * extra.z));
             if (centre.x < 1.5) {
                 vec2 uv = vec2(q.x, -q.y) * 0.5 + 0.5;
                 if (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {
@@ -241,8 +255,10 @@ void main() {
                     float body = smoothstep(px, -px, ed), line = exp(-pow(ed / 0.014, 2.0));
                     float shine = 0.5 + 0.5 * sin((q.x + q.y * 0.6) * 3.4 + t * 1.6 + centre.y * 5.0);
                     float fill = mix(0.10, 1.0, smoothstep(0.35, 0.75, shine));
+                    float spot = exp(-dot(q - vec2(0.55 * sin(t * 1.3), 0.45 * cos(t * 0.9)), q - vec2(0.55 * sin(t * 1.3), 0.45 * cos(t * 0.9))) * 14.0);
+                    fill = mix(fill, 0.03 + 1.2 * spot, extra.z);
                     in_c = mix(in_c, core.rgb * fill * (0.75 + 0.5 * punch), body * 0.92);
-                    in_c += mix(glow.rgb, core.rgb, 0.4) * line * 0.95 + glow.rgb * 0.22 * exp(-max(ed, 0.0) * 14.0);
+                    in_c += (mix(glow.rgb, core.rgb, 0.4) * line * 0.95 + glow.rgb * 0.22 * exp(-max(ed, 0.0) * 14.0)) * mix(1.0, 0.22 + 0.9 * spot, extra.z);
                 }
             } else {
                 float cr = length(q);
@@ -255,9 +271,15 @@ void main() {
     }
 
     // 9. the outline
-    float w0 = core.w * (0.55 + 0.75 * punch);
+    float w0 = core.w * mix(1.0, 0.62 + 0.55 * smoothstep(-0.6, 1.3, p.y), extra.z) * mix(0.55 + 0.75 * punch, smoothstep(0.0, 0.5, punch), extra.z);
     float line = smoothstep(w0 + px, max(w0 - px, 0.0), abs(d));
-    col += core.rgb * line * (0.55 + 0.9 * punch) + glow.rgb * exp(-abs(d) / (core.w * 2.2)) * 0.55 * (0.4 + punch);
+    line *= mix(1.0, smoothstep(0.0, 0.25, punch), extra.z);
+    if (extra.z > 0.5) {                                     // a line of paint: yellow at the ears, green below, not white
+        vec3 paint = mix(mix(glow.rgb, core.rgb, 0.35), core.rgb, smoothstep(-0.9, 0.9, p.y));
+        col = mix(col, paint * 1.05, line);
+        line = 0.0;
+    }
+    col += core.rgb * line * (0.55 + 0.9 * punch) + glow.rgb * exp(-abs(d) / (core.w * 2.2)) * 0.55 * (0.4 + punch) * mix(1.0, smoothstep(0.0, 0.3, punch), extra.z);
 
     // 10. the timer
     if (timer.x > 0.0) {

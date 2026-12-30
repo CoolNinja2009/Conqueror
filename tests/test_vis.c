@@ -337,6 +337,36 @@ static int count_beats(Signal sig, float dt, double seconds, float *max_bass) {
     return beats;
 }
 
+/* The kicks, and a bass that never stops, as in phonk. */
+static double held_bass_sig(double t) { return 0.35 * sin(2 * 3.14159265358979 * 55 * t) + 0.6 * kick_sig(t); }
+
+TEST(kick_over_a_held_bass) {
+    static float x[N];
+    static VisAnalyser a;
+    static VisAudio out;
+    VisOpts o = fixed_opts();
+    static const float dts[] = { 1.0f / 60, 1.0f / 144, 1.0f / 30 };
+    for (int k = 0; k < 3; k++) {
+        vis_analyser_reset(&a);
+        int hits = 0, low = 0, frames = (int)(10 / dts[k]);
+        float top = 0;
+        bool range = true;
+        for (int i = 0; i < frames; i++) {
+            frame_at(held_bass_sig, i * (double)dts[k] - 0.2, x);
+            vis_analyse(&a, x, RATE, 64, dts[k], &o, true, &out);
+            hits += out.kick_now;
+            low += out.kick < 0.2f;
+            top = fmaxf(top, out.kick);
+            if (!(out.kick >= 0 && out.kick <= 1)) range = false;
+        }
+        printf("  held bass at %.0f frames each second: %d hits, up to %.2f, quiet %.0f%% of the time\n", 1 / dts[k], hits, top, 100.0 * low / frames);
+        CHECK(range);
+        CHECK(hits >= 18 && hits <= 22);
+        CHECK(top > 0.8f);
+        CHECK(low > frames / 3);   /* it goes down between the hits */
+    }
+}
+
 TEST(bass_and_beat) {
     float bass = 0;
     int b60 = count_beats(kick_sig, 1.0f / 60, 10, &bass);
@@ -923,6 +953,7 @@ int main(void) {
     RUN(auto_gain);
     RUN(motion);
     RUN(bass_and_beat);
+    RUN(kick_over_a_held_bass);
     RUN(layouts);
     RUN(ascii_cells);
     RUN(vis_clock);

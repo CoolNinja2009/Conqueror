@@ -37,3 +37,20 @@ The row Color changes all parts, also the face of Grin.
 
 - Linux and macOS were not built or tested with this style.
 - The letters have only A to Z and digits. The text ring and the initials leave other characters out.
+
+## The kick
+
+The bass of phonk does not stop between the hits, so its level says nothing about them. `vis_analyse` finds the rise of the
+energy against its least value of the last 0.12 s (`VisAudio.kick`). The kick goes up in about 0.05 s and then falls to 0, also
+when the bass goes on.
+
+We measured one video of the channel at 60 frames each second. These rules come from it:
+
+- The ears rise in 3 to 4 frames and fall in a straight line to 0 in about 0.18 s.
+- The light stays full for about 0.1 s after the peak and then falls more slowly than the ears.
+- In Grin the disc grows by 1.1 only. The black shape around it grows by 1.4 (`swell` in `Shape`).
+- The camera smears the picture along its own move (`move` in `vis_zoom.glsl`).
+- Four hits in 1.2 s keep the light at 62% or more, so the window does not flash more than three times each second.
+
+The face is a table of points (`FACE_SHAPE` and `FACE_POINT` in `vis_phonk.c`). The shader reads them as data. Do not put them
+into the shader as constants: the shader compiler then needs many minutes.
