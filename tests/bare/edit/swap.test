@@ -1,0 +1,25 @@
+# The preview opens a different video in a deck that already has one.
+click row "first.mp4"
+key shortcut+l
+type ":edit"
+key enter
+expect list-item "Clip 1 of 1, first.mp4, starts at 0:00.0, 0:08.0"
+wait 40
+key shortcut+l
+type ":edit add second.mp4"
+key enter
+expect list-item "Clip 2 of 2, second.mp4, starts at 0:08.0, 0:05.0"
+wait 40
+drag #vedit_timeline by 480 0
+expect list-item "Clip 1 of 2, second.mp4, starts at 0:00.0, 0:05.0"
+key home
+wait 20
+shot "swap1.png"
+expect image "Preview"
+key shortcut+z
+wait 20
+expect image "Preview"
+key shortcut+y
+wait 20
+shot "swap2.png"
+expect image "Preview"

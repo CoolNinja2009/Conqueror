@@ -49,7 +49,7 @@ Times show as `m:ss.d` (for example `1:05.3`), and as `h:mm:ss.d` for one hour o
 | Done | `Saved {name}.` with the action `Show in folder` |
 | Failed | `The export failed. No file was made.` |
 | Stopped | `The export stopped. No file was made.` |
-| Close sheet | `Close the video editor?` · `The edit is not saved. The video files don't change.` · `Close editor` · `Keep editing` |
+| Close sheet | `Save the edit?` · `A project keeps your cuts, titles and music, so you can go on later. The video files don't change.` · `Save` · `Don't save` · `Keep editing` |
 
 ## Other strings
 
@@ -78,6 +78,22 @@ These strings are not in the plan. The UI code uses them for states that the pla
 | A video that is not there | `Can't find "{name}".` |
 | Export, failure detail | `The export failed. No file was made.` and, under it, the English reason from the export |
 | Export sheet, a name with a bad character | `A name can't have these characters: \ / : * ? " < > \|` |
+
+## Projects, titles and music
+
+| Where | Text |
+| --- | --- |
+| Header state | `{n} clips  ·  {length}  ·  Not saved` |
+| Tools | `Title` · `Picture` · `Music` · `Marker` · `Save frame` |
+| Panel, no clip selected | `All clips` |
+| Panel, clip | `Speed` · `Transition to the next clip` · `Transition from the clip before` · `Fades` · `Sound` · `Crop` · `Rotate and flip` · `Color` · `Motion` |
+| Transition | `None` · `Cross-fade` · `Through black` · `Seconds` |
+| Sound | `Gain (dB)` · `Mute` · `Same loudness` · `This clip: {gain} dB` |
+| Flip | `Left and right` · `Top and bottom` |
+| Title | `Letters` · `Dark box` · `Fade` · `Size and place` · `Or drag it in the preview.` |
+| Music | `Quieter under speech` · `Repeat to the end` · `Skip of the song (s)` · `Other music…` |
+| Export sheet, what | `Video` · `Sound only` · `GIF` · `Picture` |
+| Export sheet, size and rate | `Size` · `Frames/s` · `As the video` |
 
 ## Export
 

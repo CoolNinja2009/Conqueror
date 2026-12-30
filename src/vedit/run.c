@@ -64,6 +64,13 @@ static wchar_t *make_cmdline(const wchar_t *exe, const wchar_t *const *argv, int
     return cl;
 }
 
+bool vedit_run_fits(const wchar_t *exe, const wchar_t *const *argv, int argc) {
+    int cap;
+    wchar_t *cl = make_cmdline(exe, argv, argc, &cap);
+    free(cl);
+    return cl != NULL;
+}
+
 static int run_core(const wchar_t *exe, const wchar_t *const *argv, int argc, const wchar_t *cwd, unsigned flags,
                     VeditOutFn out, VeditPidFn pid_fn, void *user, volatile long *stop, char *err_tail, int err_cap,
                     uint32_t timeout_ms) {

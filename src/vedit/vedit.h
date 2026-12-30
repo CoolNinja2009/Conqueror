@@ -31,7 +31,8 @@ typedef enum VeditWhy {
     VEDIT_WHY_TOO_SHORT,      /* the result would be shorter than one frame */
     VEDIT_WHY_EMPTY_CLIPBOARD,
     VEDIT_WHY_FULL,           /* too many clips or sources */
-    VEDIT_WHY_NOTHING,        /* nothing to undo or redo */
+    VEDIT_WHY_NOTHING,        /* nothing to undo or redo, or no change */
+    VEDIT_WHY_NOT_MARKED,     /* no clip is selected */
     VEDIT_WHY_MEMORY
 } VeditWhy;
 
@@ -67,6 +68,8 @@ bool       vedit_keys_find(VeditKeys *k, int64_t pts_us, int64_t tolerance_us, V
 
 /* ---- the edit list --------------------------------------------------------------------------------------------- */
 
+typedef struct VeditChapter { int64_t start_us, end_us; char title[160]; } VeditChapter;   /* from the start of the file */
+
 typedef struct VeditSource {
     wchar_t  path[VEDIT_PATH];
     uint64_t size, mtime;           /* at open; the export refuses a source that changed */
@@ -77,34 +80,102 @@ typedef struct VeditSource {
     char     container[32], vcodec[32], acodec[32], pix_fmt[32];
     int      sample_rate, channels;
     char     v_time_base[24];
+    int      nsubs;                 /* the number of subtitle streams */
+    struct VeditChapter *chapters;  /* NULL: none; the list owns them */
+    int      nchapters;
     VeditKeys *keys;                /* NULL when the source is added: the list makes one */
 } VeditSource;
 
-typedef struct VeditClip { int source; int64_t in_us, out_us; } VeditClip;   /* [in, out), source timestamps */
-
+/* The filters of one clip. Use vedit_filters_reset first: 0 is not the default of each field. */
 typedef struct VeditFilters {
     int    crop_w, crop_h, crop_x, crop_y;      /* 0 0 0 0: no crop */
     int    rotate;                              /* 0, 90, 180, 270 (clockwise) */
+    int    flip_h, flip_v;                      /* after the rotation: left and right, top and bottom */
+    int    mute, reverse, steady;               /* no sound; plays from its end to its start; less camera shake */
     double speed;                               /* 0.25 to 4; 1: no change */
     double brightness, contrast, saturation;    /* -1..1 (0), 0.5..2 (1), 0..3 (1) */
     double gain_db;                             /* -30..30; 0: no change */
-    double fade_in_s, fade_out_s;               /* 0..10 */
+    double fade_in_s, fade_out_s;               /* 0..10: from and to black, and from and to silence */
+    double loud_db;                             /* the gain of "Same loudness" (vedit_measure_loudness) */
 } VeditFilters;
 
 void vedit_filters_reset(VeditFilters *f);
+void vedit_fit_crop(const VeditSource *s, VeditFilters *f);   /* the crop gets inside the picture of the source */
 bool vedit_filters_active(const VeditFilters *f);   /* true when any filter is not at its default */
+
+/* The change from the clip before to this clip. Both show at the same time for trans_us. */
+typedef enum VeditTrans { VEDIT_TRANS_NONE = 0, VEDIT_TRANS_FADE, VEDIT_TRANS_BLACK, VEDIT_TRANS_COUNT } VeditTrans;
+
+typedef struct VeditClip {
+    int          source;
+    int          marked;            /* the clip is selected (the UI); the operations with "marked" use it */
+    int64_t      in_us, out_us;     /* [in, out), source timestamps, also with reverse */
+    VeditFilters fx;
+    int          trans, pad;        /* VeditTrans; the first clip has none */
+    int64_t      trans_us;          /* as set; vedit_trans_len gives the length that is used */
+} VeditClip;
+
+/* A file that is not a video of the timeline: the music, or a picture on top. */
+typedef enum VeditAssetKind { VEDIT_ASSET_SOUND, VEDIT_ASSET_PICTURE } VeditAssetKind;
+typedef struct VeditAsset {
+    wchar_t  path[VEDIT_PATH];
+    uint64_t size, mtime;
+    VeditAssetKind kind;
+    int64_t  duration_us;           /* sound */
+    int      width, height;         /* picture */
+} VeditAsset;
+
+/* A title or a picture on top of the video. Its times are on the timeline. The positions are parts of the picture: x, y
+ * is the middle of the item (0.5, 0.5: the middle of the video). */
+typedef enum VeditOverKind { VEDIT_OVER_TITLE, VEDIT_OVER_PICTURE } VeditOverKind;
+typedef struct VeditOver {
+    int      kind;                  /* VeditOverKind */
+    int      asset;                 /* a picture: the asset */
+    int64_t  start_us, end_us;
+    double   x, y;
+    double   size;                  /* a title: the height of the letters, a picture: the width; a part of the video (0..1) */
+    double   opacity;               /* 0..1 */
+    uint32_t color;                 /* a title: 0xRRGGBB */
+    int      box;                   /* a title: a dark box behind the text */
+    int      font;                  /* a title: VeditFont */
+    int      fade;                  /* a title: a fade of 0.3 s at both ends */
+    char     text[256];             /* a title: UTF-8; a new line is \n */
+} VeditOver;
+typedef enum VeditFont { VEDIT_FONT_SANS, VEDIT_FONT_BOLD, VEDIT_FONT_SERIF, VEDIT_FONT_MONO, VEDIT_FONTS } VeditFont;
+
+/* The music below the video. */
+typedef struct VeditMusic {
+    int     on;                     /* 0: no music */
+    int     asset;
+    int     duck;                   /* the music gets quieter while the video has sound */
+    int     loop;                   /* starts again until the end of the video */
+    int64_t at_us;                  /* where it starts on the timeline */
+    int64_t in_us;                  /* the part of the file that is not used at its start */
+    double  gain_db, fade_in_s, fade_out_s;
+} VeditMusic;
+
+#define VEDIT_TITLE_FADE_S 0.3
+#define VEDIT_MAX_ASSETS  24
+#define VEDIT_MAX_OVERS   32
+#define VEDIT_MAX_MARKERS 64
 
 typedef struct VeditUndo VeditUndo;
 
 typedef struct VeditList {
     VeditSource sources[VEDIT_MAX_SOURCES];
     int         nsources;
+    VeditAsset  assets[VEDIT_MAX_ASSETS];   /* undo does not remove an asset, as it does not remove a source */
+    int         nassets;
     VeditClip  *clips;
     int         nclips, cap;
-    VeditFilters filters;
+    VeditOver   overs[VEDIT_MAX_OVERS];
+    int         novers;
+    VeditMusic  music;
+    int64_t     markers[VEDIT_MAX_MARKERS];   /* on the timeline, in order */
+    int         nmarkers;
     bool        on_keys;            /* default true: each cut moves to a keyframe */
-    VeditClip   clipboard;          /* the clipboard of the editor (it is not the Windows clipboard) */
-    bool        has_clipboard;
+    VeditClip  *clipboard;          /* the clipboard of the editor (it is not the Windows clipboard) */
+    int         nclipboard;
     VeditWhy    why;                /* the reason that the last operation changed nothing */
     uint32_t    changes;            /* grows with each change, undo and redo included */
     int         group, group_pushed;
@@ -117,6 +188,8 @@ void       vedit_list_free(VeditList *l);
  * number, or -1 (the keys are not freed then). It makes an undo step only when the list has a clip: the open of
  * the first video is not an undo step. */
 int        vedit_add_source(VeditList *l, const VeditSource *s);
+/* The number of the asset (the one that is there for the same path and kind), or -1 when the list is full. */
+int        vedit_add_asset(VeditList *l, const VeditAsset *a);
 
 /* Each operation returns false and sets l->why when it changes nothing. Times on the timeline are in
  * microseconds. When l->on_keys is true, a cut time first moves to a keyframe (nearest) or to the start or the
@@ -125,25 +198,77 @@ bool vedit_split(VeditList *l, int64_t timeline_us);
 bool vedit_set_start(VeditList *l, int clip, int64_t timeline_us);
 bool vedit_set_end(VeditList *l, int clip, int64_t timeline_us);
 typedef enum VeditEdge { VEDIT_EDGE_START, VEDIT_EDGE_END } VeditEdge;
-/* Moves one edge to a source time (it can make the clip longer, up to the source). */
+/* Moves one edge, as the timeline shows it, to a source time (it can make the clip longer, up to the source). In a clip
+ * with reverse, the start on the timeline is the end of the source range. */
 bool vedit_trim_edge(VeditList *l, int clip, VeditEdge which, int64_t source_us);
 bool vedit_delete(VeditList *l, int clip);
 bool vedit_cut(VeditList *l, int clip);
 bool vedit_copy(VeditList *l, int clip);
+/* Puts the clips of the clipboard at the time. They get marked, the others not. */
 bool vedit_paste(VeditList *l, int64_t timeline_us);
-bool vedit_set_filters(VeditList *l, const VeditFilters *f);
+/* The same for the marked clips. */
+int  vedit_marked(const VeditList *l);              /* the number of marked clips */
+void vedit_mark(VeditList *l, int from, int to, bool only);   /* marks from..to; only: no other clip stays marked. No undo step. */
+bool vedit_delete_marked(VeditList *l);
+bool vedit_copy_marked(VeditList *l);
+bool vedit_cut_marked(VeditList *l);
+/* Moves the marked clips, in their order, to the place before clip `to` (nclips: the end), with the numbers before the
+ * move. */
+bool vedit_move_marked(VeditList *l, int to);
+
+/* The groups of filters that vedit_apply_filters sets. */
+enum {
+    VEDIT_FX_CROP = 1, VEDIT_FX_ROTATE = 2, VEDIT_FX_FLIP = 4, VEDIT_FX_SPEED = 8, VEDIT_FX_COLOR = 16, VEDIT_FX_GAIN = 32,
+    VEDIT_FX_MUTE = 64, VEDIT_FX_FADE = 128, VEDIT_FX_REVERSE = 256, VEDIT_FX_STEADY = 512, VEDIT_FX_LOUD = 1024,
+    VEDIT_FX_ALL = 2047
+};
+/* Copies the groups in mask from f to the marked clips (all: to each clip). One undo step. */
+bool vedit_apply_filters(VeditList *l, const VeditFilters *f, unsigned mask, bool all);
+bool vedit_set_filters(VeditList *l, const VeditFilters *f);   /* all groups, each clip */
+bool vedit_set_transition(VeditList *l, int clip, VeditTrans kind, int64_t us);   /* into this clip */
+/* o->asset must be an asset of the list. Returns the number, or -1. */
+int  vedit_add_over(VeditList *l, const VeditOver *o);
+bool vedit_set_over(VeditList *l, int i, const VeditOver *o);
+bool vedit_delete_over(VeditList *l, int i);
+bool vedit_set_music(VeditList *l, const VeditMusic *m);
+/* Adds a marker, or removes the one within near_us. */
+bool vedit_toggle_marker(VeditList *l, int64_t timeline_us, int64_t near_us);
+/* The next (dir 1) or previous (dir -1) marker. False when there is none. */
+bool vedit_next_marker(const VeditList *l, int64_t timeline_us, int dir, int64_t *out_us);
 bool vedit_undo(VeditList *l);
 bool vedit_redo(VeditList *l);
 /* A group makes the changes between begin and end one undo step (a drag of a clip edge). */
 void vedit_group_begin(VeditList *l);
 void vedit_group_end(VeditList *l);
 
+/* The timeline is the output: the speed changes the length of a clip, and a transition puts the start of a clip before
+ * the end of the clip before it. */
+double  vedit_clip_speed(const VeditClip *c);
+int64_t vedit_clip_len(const VeditClip *c);         /* on the timeline, with the speed */
+int64_t vedit_trans_len(const VeditList *l, int clip);   /* 0: no transition. At most half of the shorter clip */
 int64_t vedit_length(const VeditList *l);
 int64_t vedit_clip_start(const VeditList *l, int clip);
+int64_t vedit_clip_source_time(const VeditClip *c, int64_t offset_us);   /* the source time at an offset in the clip */
 int64_t vedit_min_clip_us(const VeditSource *s);   /* one frame */
-/* The clip under a timeline time and the source time in it. A joint belongs to the clip after it. The end of
- * the timeline gives the last clip and its out time. False before 0, after the end, and for an empty list. */
+/* The clip under a timeline time and the source time in it. A joint belongs to the clip after it, and a transition too.
+ * The end of the timeline gives the last clip and its last time. False before 0, after the end, and for an empty list. */
 bool    vedit_at(const VeditList *l, int64_t timeline_us, int *clip, int64_t *source_us);
+/* What the output shows and plays at a time: one clip, or two during a transition. For the preview. */
+typedef struct VeditMix {
+    int     n;                      /* 0, 1 or 2 */
+    int     clip[2];                /* [0] is below, [1] is on top of it */
+    int64_t src[2];
+    double  opacity[2];             /* on black */
+    double  volume[2];              /* a factor: the gain, the fades and mute */
+} VeditMix;
+void    vedit_mix_at(const VeditList *l, int64_t timeline_us, VeditMix *out);
+/* The factor of the music at a time (fades and gain, no ducking), and the time in its file. False: no music there. */
+bool    vedit_music_at(const VeditList *l, int64_t timeline_us, double *volume, int64_t *file_us);
+double  vedit_over_opacity(const VeditOver *o, int64_t timeline_us);   /* 0 outside its time */
+/* The size of the picture of a clip after its crop and rotation. */
+void    vedit_clip_size(const VeditSource *s, const VeditFilters *f, int *w, int *h);
+/* The size of the picture of the output, before a size of the export: the first clip after its crop and rotation, even. */
+void    vedit_canvas(const VeditList *l, int *w, int *h);
 
 /* ---- parsers (pure) -------------------------------------------------------------------------------------------- */
 
@@ -191,14 +316,26 @@ typedef struct VeditCaps {
     bool hw_tested;
     int  d3d12_adapter;     /* the adapter of D3D12 that passed the test: -1 the default adapter */
     bool hwdec;             /* the decoder device of ffmpeg starts (-hwaccel VEDIT_HWDEC) */
+    unsigned no_filter;     /* VEDIT_NO_: ffmpeg lists its filters, and this one is not in the list */
+    bool no_mp3;            /* ffmpeg lists its encoders, and it has none for MP3 */
 } VeditCaps;
+enum {   /* the filters that an ffmpeg can lack (vedit_parse_filters) */
+    VEDIT_NO_TITLE = 1, VEDIT_NO_TRANS = 2, VEDIT_NO_DUCK = 4, VEDIT_NO_STEADY = 8, VEDIT_NO_REVERSE = 16, VEDIT_NO_GIF = 32,
+    VEDIT_NO_LOUD = 64
+};
 
 /* "8.000000", "-0.033333", "2" to microseconds, exact (no double). False for "N/A" and for bad text. */
 bool vedit_parse_time_us(const char *text, int64_t *us);
 /* The output of ffprobe -of flat. False when there is no video stream. */
 bool vedit_parse_source(const char *text, VeditSource *out);
+/* The same text for the music or for a picture on top. False when the file has no sound or no picture. */
+bool vedit_parse_asset(const char *text, VeditAssetKind kind, VeditAsset *out);
 /* The output of ffmpeg -hide_banner -encoders. */
 void vedit_parse_encoders(const char *text, VeditCaps *out);
+/* The output of ffmpeg -hide_banner -filters: the VEDIT_NO_ bits. An empty list gives 0. */
+unsigned vedit_parse_filters(const char *text);
+/* Why this edit can not be made with this ffmpeg (a filter is missing), or NULL. */
+const char *vedit_caps_problem(const VeditCaps *caps, const VeditList *l);
 
 /* The progress text of ffmpeg -progress pipe:1, as a stream: a line can be cut between two calls. It reads
  * out_time_us= (and out_time_ms=, which ffmpeg also writes in microseconds), speed=1.25x and progress=continue|end.
@@ -235,7 +372,12 @@ typedef struct VeditStep {
     struct VeditStep *alt;            /* NULL, or the step to run when this one fails; the plan owns it */
 } VeditStep;
 
+/* What an export makes. */
+typedef enum VeditOut { VEDIT_OUT_VIDEO, VEDIT_OUT_SOUND, VEDIT_OUT_GIF, VEDIT_OUT_FRAME, VEDIT_OUTS } VeditOut;
+typedef enum VeditSound { VEDIT_MP3, VEDIT_M4A, VEDIT_WAV, VEDIT_SOUNDS } VeditSound;
+
 typedef struct VeditPlan {
+    VeditOut  what;
     wchar_t   ffmpeg[VEDIT_PATH];     /* the program to run (argv[0] is not the program) */
     VeditStep *steps;  int nsteps;
     bool      copy;                   /* stream copy: no quality loss */
@@ -243,6 +385,9 @@ typedef struct VeditPlan {
     wchar_t **temp_files; int ntemp;  /* each file that the steps make, the temporary output last */
     int       list_index;             /* the index in temp_files of the list file, or -1 */
     char     *list_text;              /* the ffconcat text, or NULL; the export writes it to temp_files[list_index] */
+    struct { int temp; char *text; } *texts;   /* small files that the export writes before the steps */
+    int       ntexts;
+    uint64_t  temp_bytes;             /* about the size of the temporary files that the output does not need */
     wchar_t   final_path[VEDIT_PATH]; /* a name that was free when the plan was made */
     bool      ext_changed;            /* the typed name got the extension of the container (decision 10) */
     int64_t   length_us;              /* the length of the output, after the speed filter */
@@ -250,8 +395,8 @@ typedef struct VeditPlan {
     int       out_width, out_height;  /* an encode: the size of the picture */
     bool      has_audio;              /* the output has an audio stream */
     int       nclips;                 /* the number of clips (the check of the length uses it) */
-    struct { wchar_t path[VEDIT_PATH]; uint64_t size, mtime; } sources[VEDIT_MAX_SOURCES];
-    int       nsources;
+    struct { wchar_t path[VEDIT_PATH]; uint64_t size, mtime; } sources[VEDIT_MAX_SOURCES + VEDIT_MAX_ASSETS];
+    int       nsources;               /* the videos first, then the music and the pictures */
 } VeditPlan;
 
 typedef struct VeditOptions {
@@ -260,6 +405,11 @@ typedef struct VeditOptions {
     VeditCodec codec;                 /* an encode: the video format (0: H.264) */
     bool no_hardware;                 /* an encode: use only the encoders of the processor */
     VeditEnc force;                   /* an encode: this encoder only, with no alternative (the tests); 0: choose */
+    VeditOut what;                    /* 0: a video. The others do not need encode */
+    int height;                       /* an encode and a GIF: the height of the picture; 0: as the first clip (a GIF: 480 at most) */
+    int fps_num, fps_den;             /* an encode and a GIF: the frame rate; 0: as the first clip (a GIF: 15) */
+    VeditSound sound;                 /* VEDIT_OUT_SOUND: the format */
+    int64_t at_us;                    /* VEDIT_OUT_FRAME: the time on the timeline */
 } VeditOptions;
 
 /* The encoders for an encode, in the order of choice: the hardware encoders that passed the test (when hardware
@@ -289,9 +439,14 @@ const char       *vedit_replace_check_text(VeditReplaceCheck c);   /* the Englis
 bool vedit_plan_build(const VeditList *l, const VeditOptions *o, const VeditCaps *caps, const wchar_t *ffmpeg,
                       VeditPlan *plan, char *err, int cap);
 void vedit_plan_free(VeditPlan *plan);     /* frees what the plan owns and zeroes it; it does not free the plan */
-/* The text of the crop, rotate and color filters only (the preview and the export both use it). Returns the
- * length; 0 when no such filter is set. */
+/* The text of the picture filters of a clip: steady, crop, rotate, flip and color (the preview and the export both use
+ * it). Returns the length; 0 when no such filter is set. */
 int  vedit_video_filters(const VeditFilters *f, char *out, int cap);
+/* The gain, mute and the fades of the sound of a clip of len_s seconds. */
+int  vedit_sound_filters(const VeditFilters *f, double len_s, char *out, int cap);
+/* The drawtext filter of a title for a picture of height h. text_file: the name of a file in the folder where ffmpeg
+ * runs. timed: with its time and its fade (the export); else the title always shows (the preview). */
+int  vedit_title_filter(const VeditOver *o, int h, const char *text_file, bool timed, char *out, int cap);
 /* The first name "<stem> (edited)<ext>", "<stem> (edited 2)<ext>", ... that is free in folder. */
 bool vedit_free_name(const wchar_t *folder, const wchar_t *stem, const wchar_t *ext, wchar_t *out, int cap);
 
@@ -305,6 +460,7 @@ enum { VEDIT_RUN_LOW_PRIORITY = 1 };   /* vedit_run_ex flags: the program runs b
  * program and all programs that it started (plat_proc_kill_tree) and waits 2 seconds at most. Returns the exit
  * code, or -1 when the program did not start or was stopped. err_tail (can be NULL) gets the last err_cap - 1
  * bytes of stderr. out can be NULL. */
+bool vedit_run_fits(const wchar_t *exe, const wchar_t *const *argv, int argc);   /* the command line is not too long for Windows */
 int vedit_run(const wchar_t *exe, const wchar_t *const *argv, int argc, const wchar_t *cwd,
               VeditOutFn out, void *user, volatile long *stop, char *err_tail, int err_cap);
 int vedit_run_ex(const wchar_t *exe, const wchar_t *const *argv, int argc, const wchar_t *cwd, unsigned flags,
@@ -329,6 +485,10 @@ bool vedit_tools(wchar_t *ffmpeg, wchar_t *ffprobe, int cap);
  * success. False with an English text in err. stop can be NULL. */
 bool vedit_probe_source(const wchar_t *ffprobe, const wchar_t *path, VeditSource *out, volatile long *stop,
                         char *err, int cap);
+
+/* The same for the music or a picture on top. */
+bool vedit_probe_asset(const wchar_t *ffprobe, const wchar_t *path, VeditAssetKind kind, VeditAsset *out, volatile long *stop,
+                       char *err, int cap);
 
 /* The keyframe scan of one source: a thread runs ffprobe at low priority and feeds source->keys. */
 typedef struct VeditScan VeditScan;
@@ -355,6 +515,51 @@ void vedit_hw_shutdown(void);
  * a thread), without the "[name @ 0x...]" prefix. */
 void vedit_ffmpeg_reason(const char *tail, char *out, int cap);
 
+/* ---- pictures, waveforms and loudness (measure.c) --------------------------------------------------------------- */
+
+/* All of these block: call them on a worker thread. stop can be NULL. */
+#define VEDIT_PEAKS_PER_S 50
+/* The loudest sample of each 1/50 s, 0 to 255, for a waveform. n: the size of peaks. ready (can be NULL) gets the count of
+ * the values that are there, on the calling thread. False when the file has no sound. */
+bool vedit_measure_peaks(const wchar_t *ffmpeg, const wchar_t *path, uint8_t *peaks, int n, volatile long *ready, void (*wake)(void),
+                         volatile long *stop);
+/* The loudness of a part of a file in LUFS (EBU R 128). False when it is not known. A silent part gives -70. */
+bool vedit_measure_loudness(const wchar_t *ffmpeg, const VeditSource *s, int64_t in_us, int64_t out_us, double *lufs, volatile long *stop);
+#define VEDIT_LOUD_TARGET (-16.0)
+double vedit_loud_gain(double lufs);   /* the gain to the target, from -20 to 20 dB; 0 for silence */
+/* The frame of a video at a source time, in w x h pixels (RGBA, black bars). rgba: w * h * 4 bytes. */
+bool vedit_frame_pixels(const wchar_t *ffmpeg, const VeditSource *s, int64_t at_us, int w, int h, uint8_t *rgba, volatile long *stop);
+/* A title in the picture of a video of w x h pixels, as the export writes it. The rest is transparent. folder: a folder for
+ * a small text file, which the function removes. */
+bool vedit_title_pixels(const wchar_t *ffmpeg, const VeditOver *o, const wchar_t *folder, int w, int h, uint8_t *rgba, volatile long *stop);
+/* A picture in w x h pixels (RGBA). */
+bool vedit_picture_pixels(const wchar_t *ffmpeg, const wchar_t *path, int w, int h, uint8_t *rgba, volatile long *stop);
+
+/* ---- project files (project.c) ----------------------------------------------------------------------------------- */
+
+#define VEDIT_PROJECT_EXT L".cqedit"
+/* What a project keeps next to the edit list. */
+typedef struct VeditProject {
+    int64_t playhead_us;
+    wchar_t saved_as[VEDIT_PATH];   /* a recovery file: the project file of the edit, or "" */
+    int     lost;                   /* vedit_project_open: the clips that are shorter or gone, because their video is shorter now */
+} VeditProject;
+
+/* The text of a project (UTF-8, on the heap). path: the project file, for the relative paths; "" for none. */
+char *vedit_project_text(const VeditList *l, const VeditProject *extra, const wchar_t *path);
+/* Reads the text. The sources and assets of the list have a path only: vedit_project_open fills the rest. NULL with a text
+ * in err. servers: "|name|name|", the servers that a path can name; NULL for none but the server of the project. */
+VeditList *vedit_project_parse(const char *text, const wchar_t *path, const wchar_t *servers, VeditProject *extra, char *err, int cap);
+/* Writes the file (a temporary file, then a replace). It refuses a file that is there and is no project. */
+bool vedit_project_save(const VeditList *l, const VeditProject *extra, const wchar_t *path, char *err, int cap);
+bool vedit_project_write(const char *text, const wchar_t *path, char *err, int cap);   /* the same with a text that is ready */
+/* Reads the file and probes its videos, music and pictures. A video that moved is searched next to the project file. Each
+ * clip then fits into its source. It blocks: call it on a worker thread. */
+VeditList *vedit_project_open(const wchar_t *path, const wchar_t *ffprobe, const wchar_t *servers, VeditProject *extra, volatile long *stop, char *err, int cap);
+bool vedit_server_of(const wchar_t *path, wchar_t *out, int cap);
+bool vedit_server_known(const wchar_t *list, const wchar_t *server);
+bool vedit_is_project(const wchar_t *path);   /* by the extension */
+
 /* ---- the recovery journal (journal.c) -------------------------------------------------------------------------- */
 
 /* Each export has a journal <journal folder>\vedit-<GUID>.job (the GUID of its temporary folder). It is a binary
@@ -368,7 +573,7 @@ enum {
     VEDIT_JOURNAL_REPLACED   = 4    /* the original is in the Recycle Bin */
 };
 #define VEDIT_JOURNAL_LEAF     64
-#define VEDIT_JOURNAL_MAX_TEMP (VEDIT_MAX_CLIPS + 2)
+#define VEDIT_JOURNAL_MAX_TEMP 1000
 
 typedef struct VeditJournalData {
     int     state;

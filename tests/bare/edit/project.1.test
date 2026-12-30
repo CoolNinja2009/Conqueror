@@ -1,0 +1,17 @@
+# Save an edit as a project, change it, and lose the app (the script ends without a close).
+click row "first.mp4"
+key shortcut+l
+type ":edit"
+key enter
+expect list-item "Clip 1 of 1, first.mp4, starts at 0:00.0, 0:08.0"
+wait 40
+key right
+key right
+key right
+key s
+expect list-item "Clip 1 of 2, first.mp4, starts at 0:00.0, 0:03.0"
+answer-dialog "files/work.cqedit"
+key shortcut+s
+expect text "2 clips  ·  0:08.0"
+key m
+wait 40

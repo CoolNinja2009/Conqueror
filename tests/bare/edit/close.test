@@ -1,0 +1,23 @@
+# The close of an edit with changes asks. Save asks for a name first.
+click row "first.mp4"
+key shortcut+l
+type ":edit"
+key enter
+expect list-item "Clip 1 of 1, first.mp4, starts at 0:00.0, 0:08.0"
+key m
+key shortcut+w
+expect text "Save the edit?"
+shot "close.png"
+click button "Keep editing"
+expect text "Marker at 0:00.0"
+key shortcut+w
+answer-dialog "files/kept.cqedit"
+click #ve_close_save
+expect pane "Video editor" gone
+expect row "kept.cqedit"
+double-click row "kept.cqedit"
+expect text "Marker at 0:00.0"
+key m
+key shortcut+w
+click button "Don't save"
+expect pane "Video editor" gone

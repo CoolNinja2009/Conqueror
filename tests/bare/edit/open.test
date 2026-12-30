@@ -1,0 +1,8 @@
+# Open a video: the preview, the panel and the timeline show.
+click row "first.mp4"
+key shortcut+l
+type ":edit"
+key enter
+expect list-item "Clip 1 of 1, first.mp4, starts at 0:00.0, 0:08.0"
+wait 40
+shot "open.png"

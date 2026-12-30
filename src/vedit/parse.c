@@ -87,18 +87,61 @@ static void apply_stream_field(Stream *st, const char *field, const char *val) {
     }
 }
 
-bool vedit_parse_source(const char *text, VeditSource *out) {
+typedef struct Media {
     Stream streams[MAX_STREAMS];
-    memset(streams, 0, sizeof streams);
-    char format[32] = "";
-    int64_t start = 0, duration = 0;
-    bool have_duration = false;
+    char   format[32];
+    int64_t start, duration;
+    bool   have_duration;
+    VeditChapter *chapters;
+    int    nchapters, cap_chapters;
+} Media;
 
+/* The value of a line of -of flat without its quotes and escapes ("\"", "\\", "\n", "\$", "\`"). */
+static char *flat_value(char *val) {
+    size_t vl = strlen(val);
+    if (vl < 2 || val[0] != '"' || val[vl - 1] != '"') return val;
+    val[vl - 1] = 0;
+    val++;
+    char *w = val;
+    for (const char *r = val; *r; r++) {
+        if (*r == '\\' && r[1]) { r++; *w++ = *r == 'n' ? '\n' : *r == 'r' ? '\r' : *r; }
+        else *w++ = *r;
+    }
+    *w = 0;
+    return val;
+}
+
+/* "chapters.chapter.3.start_time": the chapters come in order from 0. */
+static void chapter_field(Media *m, char *num, const char *val) {
+    char *dot = strchr(num, '.');
+    if (!dot) return;
+    *dot = 0;
+    int i = atoi(num);
+    if (i < 0 || i > m->nchapters || i >= 2000) return;
+    if (i == m->nchapters) {
+        if (m->nchapters == m->cap_chapters) {
+            int nc = m->cap_chapters ? m->cap_chapters * 2 : 16;
+            VeditChapter *c = realloc(m->chapters, (size_t)nc * sizeof *c);
+            if (!c) return;
+            m->chapters = c;
+            m->cap_chapters = nc;
+        }
+        memset(&m->chapters[m->nchapters++], 0, sizeof *m->chapters);
+    }
+    VeditChapter *c = &m->chapters[i];
+    int64_t v;
+    if (!strcmp(dot + 1, "start_time")) { if (vedit_parse_time_us(val, &v)) c->start_us = v; }
+    else if (!strcmp(dot + 1, "end_time")) { if (vedit_parse_time_us(val, &v)) c->end_us = v; }
+    else if (!strcmp(dot + 1, "tags.title")) copy_text(c->title, sizeof c->title, val);
+}
+
+static void read_media(const char *text, Media *m) {
+    memset(m, 0, sizeof *m);
     const char *p = text;
     while (p && *p) {
         const char *e = strchr(p, '\n');
         size_t len = e ? (size_t)(e - p) : strlen(p);
-        char line[256];
+        char line[1024];
         if (len < sizeof line) {
             memcpy(line, p, len);
             line[len] = 0;
@@ -106,9 +149,8 @@ bool vedit_parse_source(const char *text, VeditSource *out) {
             char *eq = strchr(line, '=');
             if (eq) {
                 *eq = 0;
-                char *val = eq + 1;
-                size_t vl = strlen(val);
-                if (vl >= 2 && val[0] == '"' && val[vl - 1] == '"') { val[vl - 1] = 0; val++; }
+                char *val = flat_value(eq + 1);
+                int64_t v;
                 if (!strncmp(line, "streams.stream.", 15)) {
                     char *num = line + 15;
                     char *dot = strchr(num, '.');
@@ -116,36 +158,41 @@ bool vedit_parse_source(const char *text, VeditSource *out) {
                         *dot = 0;
                         int idx = atoi(num);
                         if (idx >= 0 && idx < MAX_STREAMS) {
-                            streams[idx].valid = true;
-                            apply_stream_field(&streams[idx], dot + 1, val);
+                            m->streams[idx].valid = true;
+                            apply_stream_field(&m->streams[idx], dot + 1, val);
                         }
                     }
-                } else if (!strcmp(line, "format.format_name")) copy_text(format, sizeof format, val);
-                else if (!strcmp(line, "format.start_time")) {
-                    int64_t v;
-                    if (vedit_parse_time_us(val, &v)) start = v;
-                } else if (!strcmp(line, "format.duration")) {
-                    int64_t v;
-                    if (vedit_parse_time_us(val, &v)) { duration = v; have_duration = true; }
+                } else if (!strncmp(line, "chapters.chapter.", 17)) chapter_field(m, line + 17, val);
+                else if (!strcmp(line, "format.format_name")) copy_text(m->format, sizeof m->format, val);
+                else if (!strcmp(line, "format.start_time")) { if (vedit_parse_time_us(val, &v)) m->start = v; }
+                else if (!strcmp(line, "format.duration")) {
+                    if (vedit_parse_time_us(val, &v)) { m->duration = v; m->have_duration = true; }
                 }
             }
         }
         p = e ? e + 1 : NULL;
     }
+}
 
+bool vedit_parse_source(const char *text, VeditSource *out) {
+    Media *m = malloc(sizeof *m);
+    if (!m) return false;
+    read_media(text, m);
     const Stream *v = NULL, *a = NULL;
+    int nsubs = 0;
     for (int i = 0; i < MAX_STREAMS; i++) {
-        if (!streams[i].valid) continue;
-        if (!v && !strcmp(streams[i].type, "video")) v = &streams[i];
-        else if (!a && !strcmp(streams[i].type, "audio")) a = &streams[i];
+        if (!m->streams[i].valid) continue;
+        if (!v && !strcmp(m->streams[i].type, "video")) v = &m->streams[i];
+        else if (!a && !strcmp(m->streams[i].type, "audio")) a = &m->streams[i];
+        else if (!strcmp(m->streams[i].type, "subtitle")) nsubs++;
     }
-    if (!v) return false;
+    if (!v) { free(m->chapters); free(m); return false; }
 
     memset(out, 0, sizeof *out);
-    copy_text(out->container, sizeof out->container, format);
-    out->start_us = start;
+    copy_text(out->container, sizeof out->container, m->format);
+    out->start_us = m->start;
     /* A file from a browser recorder has no duration for the format ("N/A"): use the one of the video stream. */
-    out->duration_us = have_duration ? duration : (v->have_dur ? v->dur_us : 0);
+    out->duration_us = m->have_duration ? m->duration : (v->have_dur ? v->dur_us : 0);
     out->width = v->width;
     out->height = v->height;
     out->rotation = v->rotation;
@@ -160,7 +207,57 @@ bool vedit_parse_source(const char *text, VeditSource *out) {
         out->sample_rate = a->rate;
         out->channels = a->channels;
     }
+    out->nsubs = nsubs;
+    out->chapters = m->chapters;
+    out->nchapters = m->nchapters;
+    free(m);
     return true;
+}
+
+bool vedit_parse_asset(const char *text, VeditAssetKind kind, VeditAsset *out) {
+    Media *m = malloc(sizeof *m);
+    if (!m) return false;
+    read_media(text, m);
+    const Stream *found = NULL;
+    for (int i = 0; i < MAX_STREAMS && !found; i++)
+        if (m->streams[i].valid && !strcmp(m->streams[i].type, kind == VEDIT_ASSET_SOUND ? "audio" : "video")) found = &m->streams[i];
+    bool ok = found != NULL;
+    if (ok) {
+        out->kind = kind;
+        out->duration_us = m->have_duration ? m->duration : found->have_dur ? found->dur_us : 0;
+        out->width = found->width;
+        out->height = found->height;
+        ok = kind == VEDIT_ASSET_SOUND ? out->duration_us > 0 : out->width > 0 && out->height > 0;
+    }
+    free(m->chapters);
+    free(m);
+    return ok;
+}
+
+unsigned vedit_parse_filters(const char *text) {
+    static const struct { const char *name; unsigned bit; } need[] = {
+        { "drawtext", VEDIT_NO_TITLE }, { "xfade", VEDIT_NO_TRANS }, { "acrossfade", VEDIT_NO_TRANS },
+        { "sidechaincompress", VEDIT_NO_DUCK }, { "deshake", VEDIT_NO_STEADY }, { "reverse", VEDIT_NO_REVERSE },
+        { "areverse", VEDIT_NO_REVERSE }, { "palettegen", VEDIT_NO_GIF }, { "paletteuse", VEDIT_NO_GIF },
+        { "ebur128", VEDIT_NO_LOUD },
+    };
+    unsigned found = 0, no = 0;
+    int lines = 0;
+    for (const char *p = text; p && *p;) {
+        const char *e = strchr(p, '\n');
+        /* " TS. xfade             VV->V      Cross fade ..." */
+        char flags[8], name[40], io[16];
+        if (sscanf(p, " %7s %39s %15s", flags, name, io) == 3 && strstr(io, "->")) {
+            lines++;
+            for (int i = 0; i < (int)(sizeof need / sizeof need[0]); i++)
+                if (!strcmp(name, need[i].name)) found |= 1u << i;
+        }
+        p = e ? e + 1 : NULL;
+    }
+    if (!lines) return 0;
+    for (int i = 0; i < (int)(sizeof need / sizeof need[0]); i++)
+        if (!(found & (1u << i))) no |= need[i].bit;
+    return no;
 }
 
 /* ---- ffmpeg -encoders ------------------------------------------------------------------------------------------ */
@@ -168,6 +265,7 @@ bool vedit_parse_source(const char *text, VeditSource *out) {
 void vedit_parse_encoders(const char *text, VeditCaps *out) {
     memset(out, 0, sizeof *out);
     out->d3d12_adapter = -1;
+    bool mp3 = false;
     const char *p = text;
     while (p && *p) {
         const char *e = strchr(p, '\n');
@@ -187,6 +285,7 @@ void vedit_parse_encoders(const char *text, VeditCaps *out) {
             else if (nl == 7 && !strncmp(name, "h264_mf", 7)) out->h264_mf = true;
             else if (nl == 5 && !strncmp(name, "mpeg4", 5)) out->mpeg4 = true;
             else if (nl == 3 && !strncmp(name, "aac", 3)) out->aac = true;
+            else if (nl == 10 && !strncmp(name, "libmp3lame", 10)) mp3 = true;
             /* Each encoder of the table with this name (h264_mf is a hardware and a software row). */
             for (int k = VEDIT_ENC_NONE + 1; k < VEDIT_ENC_COUNT; k++) {
                 const VeditEncInfo *i = vedit_enc_info((VeditEnc)k);
@@ -195,6 +294,7 @@ void vedit_parse_encoders(const char *text, VeditCaps *out) {
         }
         p = e ? e + 1 : NULL;
     }
+    out->no_mp3 = !mp3;
 }
 
 /* ---- ffmpeg -progress ------------------------------------------------------------------------------------------ */

@@ -381,7 +381,7 @@ TEST(t_edl_clipboard) {
     l->on_keys = false;
     CHECK(vedit_split(l, 2000000) && vedit_split(l, 5000000));   /* [0,2) [2,5) [5,8) */
     CHECK(!vedit_paste(l, 0) && l->why == VEDIT_WHY_EMPTY_CLIPBOARD);
-    CHECK(vedit_copy(l, 1) && l->has_clipboard && l->nclips == 3);
+    CHECK(vedit_copy(l, 1) && l->nclipboard == 1 && l->nclips == 3);
     vedit_list_free(l);
 
     l = mk_list(SRC, 0, 8, true);
@@ -399,7 +399,7 @@ TEST(t_edl_clipboard) {
     CHECK(vedit_length(l) == 8000000 + 3000000);
     CHECK(vedit_undo(l) && l->nclips == 3 && clip_is(l, 2, 0, 5000000, 8000000));   /* one undo step */
     /* Cut: delete and keep. */
-    CHECK(vedit_cut(l, 2) && l->nclips == 2 && l->has_clipboard && l->clipboard.in_us == 5000000);
+    CHECK(vedit_cut(l, 2) && l->nclips == 2 && l->nclipboard == 1 && l->clipboard[0].in_us == 5000000);
     CHECK(vedit_paste(l, 0) && clip_is(l, 0, 0, 5000000, 8000000));
     CHECK(vedit_undo(l) && vedit_undo(l) && l->nclips == 3);   /* the paste and the cut are two steps */
     CHECK(!vedit_copy(l, 9) && l->why == VEDIT_WHY_BAD_ARG && !vedit_cut(l, -1));
@@ -456,15 +456,26 @@ TEST(t_edl_undo_limit) {
     vedit_list_free(l);
 }
 
+/* Puts one clip on the clipboard of the editor. */
+static void put_clip(VeditList *l, int source, int64_t in, int64_t out) {
+    free(l->clipboard);
+    l->clipboard = calloc(1, sizeof *l->clipboard);
+    l->clipboard->source = source;
+    l->clipboard->in_us = in;
+    l->clipboard->out_us = out;
+    vedit_filters_reset(&l->clipboard->fx);
+    l->nclipboard = 1;
+}
+
 TEST(t_edl_filters) {
     VeditList *l = mk_list(SRC, 0, 8, true);
-    VeditFilters f = l->filters;
+    VeditFilters f = l->clips[0].fx;
     CHECK(!vedit_filters_active(&f) && f.speed == 1.0 && f.contrast == 1.0 && f.saturation == 1.0);
     CHECK(!vedit_set_filters(l, &f));   /* no change */
     f.speed = 2.0;
-    CHECK(vedit_set_filters(l, &f) && l->filters.speed == 2.0 && vedit_filters_active(&l->filters));
-    CHECK(vedit_undo(l) && l->filters.speed == 1.0);
-    CHECK(vedit_redo(l) && l->filters.speed == 2.0);
+    CHECK(vedit_set_filters(l, &f) && l->clips[0].fx.speed == 2.0 && vedit_filters_active(&l->clips[0].fx));
+    CHECK(vedit_undo(l) && l->clips[0].fx.speed == 1.0);
+    CHECK(vedit_redo(l) && l->clips[0].fx.speed == 2.0);
     vedit_list_free(l);
 }
 
@@ -523,7 +534,7 @@ TEST(t_copy_check) {
     CHECK(vedit_copy_check_text(VEDIT_COPY_OK)[0] == 0 && vedit_copy_check_text(VEDIT_COPY_NOT_KEY)[0] != 0);
 
     /* Rule 1: a filter. It wins over the other rules. */
-    VeditFilters f = l->filters;
+    VeditFilters f = l->clips[0].fx;
     f.brightness = 0.1;
     CHECK(vedit_set_filters(l, &f));
     l->on_keys = false;
@@ -704,10 +715,7 @@ TEST(t_plan_copy_many) {
     VeditList *l = mk_list(SRC, 0, 8, true);
     CHECK(vedit_trim_edge(l, 0, VEDIT_EDGE_START, 5000000) && vedit_trim_edge(l, 0, VEDIT_EDGE_END, 7000000));
     /* A second clip of the same source, 1 s to 3 s, put after the first. */
-    l->clipboard.source = 0;
-    l->clipboard.in_us = 1000000;
-    l->clipboard.out_us = 3000000;
-    l->has_clipboard = true;
+    put_clip(l, 0, 1000000, 3000000);
     CHECK(vedit_paste(l, vedit_length(l)) && l->nclips == 2);
     VeditPlan *p = build(l, false, VEDIT_BALANCED, 0, &caps, folder, NULL, err, true);
     CHECK(p->copy && p->nsteps == 3 && p->ntemp == 4 && p->list_index == 0 && p->list_text != NULL);
@@ -972,10 +980,7 @@ TEST(t_plan_encode_inputs) {
     VeditList *l = mk_list(SRC, 0, 8, true);
     l->on_keys = false;
     CHECK(vedit_trim_edge(l, 0, VEDIT_EDGE_END, 2000000));
-    l->clipboard.source = 0;
-    l->clipboard.in_us = 5000000;
-    l->clipboard.out_us = 7000000;
-    l->has_clipboard = true;
+    put_clip(l, 0, 5000000, 7000000);
     CHECK(vedit_paste(l, vedit_length(l)) && l->nclips == 2);
     p = build(l, true, VEDIT_BALANCED, 0, &x264, NULL, NULL, err, true);
     graph_of(p, g, sizeof g);
@@ -989,14 +994,15 @@ TEST(t_plan_encode_inputs) {
     vedit_plan_free(p);
     free(p);
 
-    /* Two clips with filters: concat first, then the filters. */
+    /* Two clips with filters: the composed graph, each clip with its own filters and an exact number of frames. */
     VeditFilters f;
     vedit_filters_reset(&f);
     f.rotate = 90;
     CHECK(vedit_set_filters(l, &f));
     p = build(l, true, VEDIT_BALANCED, 0, &x264, NULL, NULL, err, true);
     graph_of(p, g, sizeof g);
-    CHECK(has_text(g, "[v0][a0][v1][a1]concat=n=2:v=1:a=1[vc][a];[vc]transpose=1[v]"));
+    CHECK(has_text(g, "[0:v:0]transpose=1,setsar=1,format=yuv420p,fps=30/1:start_time=0,tpad=stop=-1:stop_mode=clone,trim=end_frame=60"));
+    CHECK(has_text(g, "[1:v:0]transpose=1,") && has_text(g, "atrim=end_sample=96000[a1]") && has_text(g, "[v0][v1]concat=n=2:v=1:a=0"));
     CHECK(p->out_width == 240 && p->out_height == 320);
     vedit_plan_free(p);
     free(p);
@@ -1244,7 +1250,7 @@ TEST(t_plan_ext_rule) {
     free(p);
 
     /* The length of an encode is the length after the speed filter; a source without sound gives no audio. */
-    VeditFilters f = l->filters;
+    VeditFilters f = l->clips[0].fx;
     f.speed = 2.0;
     CHECK(vedit_set_filters(l, &f));
     p = build(l, true, VEDIT_BALANCED, 0, &caps, dir, NULL, err, true);
@@ -1982,6 +1988,404 @@ TEST(t_ffmpeg_reason) {
     CHECK(!strcmp(r, "one line with no end"));
 }
 
+/* ---- the parts of the complete editor ------------------------------------------------------------------------------- */
+
+TEST(t_edl_marked) {
+    VeditList *l = mk_list(SRC, 0, 8, true);
+    CHECK(vedit_split(l, 2000000) && vedit_split(l, 4000000) && vedit_split(l, 6000000) && l->nclips == 4);
+    vedit_mark(l, -1, -1, true);
+    CHECK(vedit_marked(l) == 0 && !vedit_delete_marked(l) && l->why == VEDIT_WHY_NOT_MARKED);
+    vedit_mark(l, 0, 0, true);
+    vedit_mark(l, 2, 2, false);
+    CHECK(vedit_marked(l) == 2);
+    /* 0 2 | 4 6 -> clips 0 and 2 to the end: 1 3 0 2 */
+    CHECK(vedit_move_marked(l, 4) && clip_is(l, 0, 0, 2000000, 4000000) && clip_is(l, 1, 0, 6000000, 8000000) &&
+          clip_is(l, 2, 0, 0, 2000000) && clip_is(l, 3, 0, 4000000, 6000000));
+    CHECK(l->clips[2].marked && l->clips[3].marked && !l->clips[0].marked);
+    CHECK(!vedit_move_marked(l, 4) && !vedit_move_marked(l, 2));   /* they are there */
+    CHECK(vedit_undo(l) && clip_is(l, 0, 0, 0, 2000000) && clip_is(l, 1, 0, 2000000, 4000000));
+    vedit_mark(l, 1, 2, true);
+    CHECK(vedit_copy_marked(l) && l->nclipboard == 2 && vedit_paste(l, 0) && l->nclips == 6 && clip_is(l, 0, 0, 2000000, 4000000) &&
+          clip_is(l, 1, 0, 4000000, 6000000) && vedit_marked(l) == 2);
+    CHECK(vedit_cut_marked(l) && l->nclips == 4 && vedit_undo(l) && l->nclips == 6);
+    vedit_mark(l, 0, 5, true);
+    CHECK(vedit_delete_marked(l) && l->nclips == 0 && vedit_undo(l) && l->nclips == 6);
+    vedit_list_free(l);
+}
+
+TEST(t_edl_clip_filters) {
+    VeditList *l = mk_list(SRC, 0, 8, true);
+    CHECK(vedit_split(l, 4000000));
+    vedit_mark(l, 1, 1, true);
+    VeditFilters f;
+    vedit_filters_reset(&f);
+    f.speed = 2;
+    f.fade_in_s = 1;
+    CHECK(vedit_apply_filters(l, &f, VEDIT_FX_SPEED, false) && l->clips[0].fx.speed == 1 && l->clips[1].fx.speed == 2 &&
+          l->clips[1].fx.fade_in_s == 0);
+    CHECK(vedit_length(l) == 6000000 && vedit_clip_len(&l->clips[1]) == 2000000);
+    int c;
+    int64_t src;
+    CHECK(vedit_at(l, 5000000, &c, &src) && c == 1 && src == 6000000);
+    /* a split at the speed: 5 s on the timeline is 6 s in the source */
+    CHECK(vedit_split(l, 5000000) && clip_is(l, 1, 0, 4000000, 6000000) && clip_is(l, 2, 0, 6000000, 8000000) &&
+          l->clips[2].fx.speed == 2 && vedit_length(l) == 6000000);
+    /* a fade stays at the outer edges */
+    vedit_mark(l, 0, 0, true);
+    f.fade_in_s = 0.5; f.fade_out_s = 0.75;
+    CHECK(vedit_apply_filters(l, &f, VEDIT_FX_FADE, false) && vedit_split(l, 2000000) && l->clips[0].fx.fade_in_s == 0.5 &&
+          l->clips[0].fx.fade_out_s == 0 && l->clips[1].fx.fade_in_s == 0 && l->clips[1].fx.fade_out_s == 0.75);
+    /* reverse: the start on the timeline is the end of the source range */
+    vedit_mark(l, 0, 0, true);
+    f.reverse = 1;
+    CHECK(vedit_apply_filters(l, &f, VEDIT_FX_REVERSE, false) && vedit_at(l, 0, &c, &src) && c == 0 && src == 2000000);
+    CHECK(vedit_split(l, 1000000) && clip_is(l, 0, 0, 1000000, 2000000) && clip_is(l, 1, 0, 0, 1000000));
+    /* a crop outside the picture gets smaller */
+    f.crop_w = 1000; f.crop_h = 100; f.crop_x = 50; f.crop_y = 200;
+    CHECK(vedit_apply_filters(l, &f, VEDIT_FX_CROP, true) && l->clips[0].fx.crop_w == 320 && l->clips[0].fx.crop_x == 0 &&
+          l->clips[0].fx.crop_y == 140);
+    vedit_list_free(l);
+}
+
+TEST(t_edl_transitions) {
+    VeditList *l = mk_list(SRC, 0, 8, true);
+    CHECK(vedit_split(l, 4000000));
+    CHECK(!vedit_set_transition(l, 0, VEDIT_TRANS_FADE, 1000000));   /* the first clip has none */
+    CHECK(vedit_set_transition(l, 1, VEDIT_TRANS_FADE, 1000000));
+    CHECK(vedit_length(l) == 7000000 && vedit_clip_start(l, 1) == 3000000 && vedit_trans_len(l, 1) == 1000000);
+    CHECK(vedit_copy_check(l) == VEDIT_COPY_FILTERS);
+    VeditMix m;
+    vedit_mix_at(l, 1000000, &m);
+    CHECK(m.n == 1 && m.clip[0] == 0 && m.src[0] == 1000000 && m.volume[0] == 1);
+    vedit_mix_at(l, 3500000, &m);
+    CHECK(m.n == 2 && m.clip[0] == 0 && m.clip[1] == 1 && m.src[0] == 3500000 && m.src[1] == 4500000);
+    CHECK(fabs(m.volume[0] - 0.5) < 0.01 && fabs(m.volume[1] - 0.5) < 0.01 && fabs(m.opacity[1] - 0.5) < 0.01);
+    /* half of the shorter clip at most */
+    CHECK(vedit_trim_edge(l, 1, VEDIT_EDGE_END, 5000000) && vedit_trans_len(l, 1) == 500000);
+    CHECK(vedit_set_transition(l, 1, VEDIT_TRANS_NONE, 0) && vedit_length(l) == 5000000);
+    vedit_list_free(l);
+}
+
+static VeditAsset mk_asset(const wchar_t *path, VeditAssetKind kind) {
+    VeditAsset a;
+    memset(&a, 0, sizeof a);
+    wcscpy(a.path, path);
+    a.kind = kind;
+    a.size = 1000;
+    a.mtime = 5;
+    a.duration_us = kind == VEDIT_ASSET_SOUND ? 3000000 : 0;
+    a.width = kind == VEDIT_ASSET_PICTURE ? 100 : 0;
+    a.height = kind == VEDIT_ASSET_PICTURE ? 50 : 0;
+    return a;
+}
+
+static VeditOver mk_title(int64_t from, int64_t to, const char *text) {
+    VeditOver o;
+    memset(&o, 0, sizeof o);
+    o.kind = VEDIT_OVER_TITLE;
+    o.start_us = from; o.end_us = to;
+    o.x = 0.5; o.y = 0.8; o.size = 0.1; o.opacity = 1; o.color = 0xFFCC00; o.fade = 1; o.box = 1;
+    strcpy(o.text, text);
+    return o;
+}
+
+TEST(t_edl_overs) {
+    VeditList *l = mk_list(SRC, 0, 8, true);
+    VeditOver t = mk_title(1000000, 3000000, "Hello");
+    CHECK(vedit_add_over(l, &t) == 0 && l->novers == 1);
+    CHECK(vedit_over_opacity(&t, 999999) == 0 && fabs(vedit_over_opacity(&t, 1150000) - 0.5) < 0.01 && vedit_over_opacity(&t, 2000000) == 1 &&
+          vedit_over_opacity(&t, 3000000) == 0);
+    VeditOver bad = t;
+    bad.end_us = bad.start_us;
+    CHECK(vedit_add_over(l, &bad) == -1 && l->why == VEDIT_WHY_BAD_ARG);
+    bad = t;
+    bad.kind = VEDIT_OVER_PICTURE;
+    CHECK(vedit_add_over(l, &bad) == -1);   /* no such asset */
+    VeditAsset pic = mk_asset(L"C:\\vid\\logo.png", VEDIT_ASSET_PICTURE), snd = mk_asset(L"C:\\vid\\song.mp3", VEDIT_ASSET_SOUND);
+    CHECK(vedit_add_asset(l, &pic) == 0 && vedit_add_asset(l, &snd) == 1 && vedit_add_asset(l, &pic) == 0 && l->nassets == 2);
+    CHECK(vedit_add_over(l, &bad) == 1);
+    VeditMusic m;
+    memset(&m, 0, sizeof m);
+    m.on = 1; m.asset = 1; m.loop = 1; m.at_us = 1000000; m.gain_db = -6; m.fade_out_s = 2;
+    CHECK(vedit_set_music(l, &m));
+    double v;
+    int64_t at;
+    CHECK(!vedit_music_at(l, 500000, &v, &at) && vedit_music_at(l, 5000000, &v, &at) && at == 1000000 && fabs(v - 0.501) < 0.01);
+    CHECK(vedit_music_at(l, 7000000, &v, &at) && fabs(v - 0.2505) < 0.01);
+    CHECK(vedit_toggle_marker(l, 4000000, 1000) && vedit_toggle_marker(l, 2000000, 1000) && l->nmarkers == 2 && l->markers[0] == 2000000);
+    CHECK(vedit_next_marker(l, 2000000, 1, &at) && at == 4000000 && vedit_next_marker(l, 4000000, -1, &at) && at == 2000000 &&
+          !vedit_next_marker(l, 4000000, 1, &at));
+    CHECK(vedit_toggle_marker(l, 4000500, 1000) && l->nmarkers == 1);
+    CHECK(vedit_undo(l) && l->nmarkers == 2 && vedit_undo(l) && vedit_undo(l) && l->nmarkers == 0 && vedit_undo(l) && !l->music.on &&
+          vedit_undo(l) && l->novers == 1 && vedit_undo(l) && l->novers == 0);
+    vedit_list_free(l);
+}
+
+TEST(t_parse_more) {
+    VeditSource s;
+    const char *txt =
+        "streams.stream.0.index=0\nstreams.stream.0.codec_name=\"h264\"\nstreams.stream.0.codec_type=\"video\"\n"
+        "streams.stream.0.width=320\nstreams.stream.0.height=240\nstreams.stream.1.codec_type=\"subtitle\"\n"
+        "streams.stream.2.codec_type=\"audio\"\n"
+        "chapters.chapter.0.start_time=\"0.000000\"\nchapters.chapter.0.end_time=\"2.000000\"\nchapters.chapter.0.tags.title=\"A \\\"b\\\" c\"\n"
+        "chapters.chapter.1.start_time=\"2.000000\"\nchapters.chapter.1.end_time=\"8.000000\"\n"
+        "format.format_name=\"matroska,webm\"\nformat.start_time=\"0.000000\"\nformat.duration=\"8.000000\"\n";
+    CHECK(vedit_parse_source(txt, &s) && s.nsubs == 1 && s.has_audio && s.nchapters == 2 && !strcmp(s.chapters[0].title, "A \"b\" c") &&
+          s.chapters[1].start_us == 2000000 && s.chapters[1].end_us == 8000000 && !s.chapters[1].title[0]);
+    free(s.chapters);
+    VeditAsset a;
+    memset(&a, 0, sizeof a);
+    CHECK(vedit_parse_asset(txt, VEDIT_ASSET_SOUND, &a) && a.duration_us == 8000000);
+    CHECK(vedit_parse_asset(txt, VEDIT_ASSET_PICTURE, &a) && a.width == 320 && a.height == 240);
+    CHECK(!vedit_parse_asset("format.duration=\"8.0\"\n", VEDIT_ASSET_SOUND, &a));
+    CHECK(vedit_parse_filters("") == 0 && vedit_parse_filters(NULL) == 0);
+    unsigned no = vedit_parse_filters("Filters:\n  T.. = Timeline support\n .S. xfade             VV->V      Cross fade.\n .. acrossfade AA->A x\n"
+                                      " T. deshake V->V x\n");
+    CHECK(no == (VEDIT_NO_TITLE | VEDIT_NO_DUCK | VEDIT_NO_REVERSE | VEDIT_NO_GIF | VEDIT_NO_LOUD));
+}
+
+TEST(t_caps_problem) {
+    VeditList *l = mk_list(SRC, 0, 8, true);
+    VeditCaps caps = caps_of(true, false, false, true);
+    char err[256];
+    caps.no_filter = VEDIT_NO_TITLE | VEDIT_NO_TRANS | VEDIT_NO_DUCK | VEDIT_NO_STEADY | VEDIT_NO_REVERSE;
+    CHECK(vedit_caps_problem(&caps, l) == NULL);
+    VeditOver t = mk_title(0, 1000000, "x");
+    vedit_add_over(l, &t);
+    CHECK(has_text(vedit_caps_problem(&caps, l), "titles"));
+    VeditPlan *p = build(l, true, VEDIT_BALANCED, 0, &caps, NULL, NULL, err, false);
+    CHECK(has_text(err, "titles"));
+    free(p);
+    vedit_delete_over(l, 0);
+    vedit_mark(l, 0, 0, true);
+    VeditFilters f;
+    vedit_filters_reset(&f);
+    f.steady = 1;
+    vedit_apply_filters(l, &f, VEDIT_FX_ALL, true);
+    CHECK(has_text(vedit_caps_problem(&caps, l), "steady"));
+    vedit_list_free(l);
+}
+
+/* The composed graph: a transition, a title, a picture and music. */
+TEST(t_plan_composed) {
+    static char g[8192];
+    char err[256] = "", got[16384];
+    VeditCaps caps = caps_of(true, false, false, true);
+    VeditList *l = mk_list(SRC, 0, 8, true);
+    CHECK(vedit_split(l, 4000000) && vedit_set_transition(l, 1, VEDIT_TRANS_BLACK, 1000000));
+    VeditOver t = mk_title(1000000, 3000000, "it's 100% \\ : [x]");
+    CHECK(vedit_add_over(l, &t) == 0);
+    VeditAsset pic = mk_asset(L"C:\\vid\\logo.png", VEDIT_ASSET_PICTURE), snd = mk_asset(L"C:\\vid\\song.mp3", VEDIT_ASSET_SOUND);
+    VeditOver o = t;
+    o.kind = VEDIT_OVER_PICTURE;
+    o.asset = vedit_add_asset(l, &pic);
+    o.text[0] = 0;
+    CHECK(vedit_add_over(l, &o) == 1);
+    VeditMusic m;
+    memset(&m, 0, sizeof m);
+    m.on = 1; m.asset = vedit_add_asset(l, &snd); m.duck = 1; m.loop = 1;
+    CHECK(vedit_set_music(l, &m));
+    VeditPlan *p = build(l, true, VEDIT_BALANCED, 0, &caps, NULL, NULL, err, true);
+    graph_of(p, g, sizeof g);
+    CHECK(has_text(g, "trim=end_frame=105,fade=t=out:st=3.000000:d=0.500000") && has_text(g, "trim=start_frame=15,setpts=PTS-STARTPTS,fade=t=in:st=0:d=0.500000") && has_text(g, "acrossfade=ns=48000"));
+    CHECK(has_text(g, "textfile=part9001.txt:expansion=none") && !has_text(g, "100%") && has_text(g, "overlay="));
+    CHECK(has_text(g, "sidechaincompress") && has_text(g, "alimiter"));
+    CHECK(p->length_us == 7000000 && p->nsources == 3 && p->ntexts >= 1 && !strcmp(p->texts[0].text, "it's 100% \\ : [x]"));
+    VeditJournalData *d = malloc(sizeof *d);
+    CHECK(vedit_journal_from_plan(p, NULL, d));   /* the names of the text files are names that the recovery removes */
+    free(d);
+    join_step(&p->steps[0], got, sizeof got);
+    CHECK(has_text(got, "logo.png") && has_text(got, "song.mp3"));
+    vedit_plan_free(p);
+    free(p);
+    vedit_list_free(l);
+}
+
+TEST(t_plan_outputs) {
+    char err[256] = "", got[16384];
+    VeditCaps caps = caps_of(true, false, false, true);
+    VeditList *l = mk_list(SRC, 0, 8, true);
+    static const struct { VeditOut what; VeditSound sound; const wchar_t *ext; const char *text; int steps; } want[] = {
+        { VEDIT_OUT_SOUND, VEDIT_MP3, L".mp3", "-c:a libmp3lame -b:a 192k", 1 }, { VEDIT_OUT_SOUND, VEDIT_M4A, L".m4a", "-c:a aac", 1 },
+        { VEDIT_OUT_SOUND, VEDIT_WAV, L".wav", "-c:a pcm_s16le", 1 }, { VEDIT_OUT_GIF, 0, L".gif", "paletteuse", 2 },
+        { VEDIT_OUT_FRAME, 0, L".png", "-frames:v 1", 1 } };
+    for (int i = 0; i < 5; i++) {
+        VeditOptions o = { .what = want[i].what, .sound = want[i].sound, .at_us = 5000000 };
+        VeditPlan *p = vedit_plan_new();
+        CHECK(vedit_plan_build(l, &o, &caps, L"C:\\t\\ffmpeg.exe", p, err, sizeof err));
+        CHECK(p->nsteps == want[i].steps && !p->copy && wcsstr(p->final_path, want[i].ext) != NULL && p->what == want[i].what);
+        if (p->nsteps) join_step(&p->steps[p->nsteps - 1], got, sizeof got);
+        CHECK(has_text(got, want[i].text));
+        if (want[i].what == VEDIT_OUT_FRAME) CHECK(has_text(got, "-i C:\\vid\\clip.mp4") && has_text(got, "-ss 3.999"));   /* it does not decode from the start */
+        vedit_plan_free(p);
+        free(p);
+    }
+    caps.no_mp3 = true;
+    VeditOptions o = { .what = VEDIT_OUT_SOUND };
+    VeditPlan *p = vedit_plan_new();
+    CHECK(!vedit_plan_build(l, &o, &caps, L"C:\\t\\ffmpeg.exe", p, err, sizeof err) && has_text(err, "MP3"));
+    vedit_list_free(l);
+    /* a size and a frame rate */
+    l = mk_list(SRC, 0, 8, true);
+    VeditOptions e = { .encode = true, .preset = VEDIT_BALANCED, .height = 120, .fps_num = 15, .fps_den = 1 };
+    CHECK(vedit_plan_build(l, &e, &caps, L"C:\\t\\ffmpeg.exe", p, err, sizeof err) && p->out_width == 160 && p->out_height == 120);
+    join_step(&p->steps[0], got, sizeof got);
+    CHECK(has_text(got, "scale=160:120") && has_text(got, "fps=15/1"));
+    vedit_plan_free(p);
+    free(p);
+    vedit_list_free(l);
+}
+
+TEST(t_plan_reverse) {
+    char err[256] = "", got[16384];
+    VeditCaps caps = caps_of(true, false, false, true);
+    VeditList *l = mk_list(SRC, 0, 25, true);
+    VeditFilters f;
+    vedit_filters_reset(&f);
+    f.reverse = 1;
+    CHECK(vedit_set_filters(l, &f));
+    VeditPlan *p = build(l, true, VEDIT_BALANCED, 0, &caps, NULL, NULL, err, true);
+    /* 25 s in pieces of 10 s, the sound, and the encode */
+    CHECK(p->nsteps == 5 && p->ntexts == 1 && p->temp_bytes > 0 && p->length_us == 25000000);
+    if (p->nsteps == 5) {
+        join_step(&p->steps[0], got, sizeof got);
+        CHECK(has_text(got, "-ss 9.999500 -t 15.000000") && has_text(got, "trim=start_frame=150:end_frame=450,setpts=PTS-STARTPTS,reverse") && has_text(got, "part1.mkv"));
+        join_step(&p->steps[2], got, sizeof got);
+        CHECK(!has_text(got, "-ss ") && has_text(got, "start_frame=0:end_frame=150,setpts=PTS-STARTPTS,reverse"));
+        join_step(&p->steps[3], got, sizeof got);
+        CHECK(has_text(got, "areverse") && has_text(got, "part4.wav"));
+        CHECK(has_text(p->texts[0].text, "file 'part1.mkv'\nduration 10.000000\nfile 'part2.mkv'"));
+    }
+    vedit_plan_free(p);
+    free(p);
+    vedit_list_free(l);
+}
+
+TEST(t_plan_many) {   /* a command line that Windows can not run is refused in the plan, with a reason */
+    wchar_t vid[MAX_PATH * 2], name[160];
+    wmemset(name, L'n', 140); wcscpy(name + 140, L".mp4");
+    fx_path(vid, name);
+    VeditList *l = mk_list(vid, 0, 60, false);
+    l->on_keys = false;
+    for (int i = 1; i < 250; i++) CHECK(vedit_split(l, i * 200000ll));
+    VeditOver t = mk_title(0, 1000000, "x");
+    CHECK(vedit_add_over(l, &t) == 0);
+    VeditOptions o = { .encode = true };
+    VeditCaps c = caps_of(false, true, false, false);
+    VeditPlan *p = vedit_plan_new();
+    char err[300] = "";
+    CHECK(!vedit_plan_build(l, &o, &c, L"C:\\ffmpeg.exe", p, err, sizeof err) && has_text(err, "too many clips"));
+    printf("    %s\n", err);
+    vedit_plan_free(p); free(p);
+    vedit_list_free(l);
+}
+
+TEST(t_plan_keep) {   /* chapters and subtitles stay in a copy */
+    char err[256] = "", got[4096];
+    wchar_t folder[MAX_PATH * 2];
+    VeditCaps caps = caps_of(true, false, false, true);
+    fx_path(folder, L"");
+    VeditList *l = mk_list(L"C:\\vid\\clip.mkv", 0, 8, true);
+    l->sources[0].nsubs = 2;
+    l->sources[0].chapters = calloc(2, sizeof(VeditChapter));
+    l->sources[0].nchapters = 2;
+    l->sources[0].chapters[0] = (VeditChapter){ 0, 3000000, "One = 1; #" };
+    l->sources[0].chapters[1] = (VeditChapter){ 3000000, 8000000, "Two" };
+    CHECK(vedit_trim_edge(l, 0, VEDIT_EDGE_START, 2000000));
+    VeditPlan *p = build(l, false, VEDIT_BALANCED, 0, &caps, folder, NULL, err, true);
+    join_step(&p->steps[0], got, sizeof got);
+    CHECK(has_text(got, "-map 0:s? -map_chapters 1") && !has_text(got, " -sn") && has_text(got, "-f ffmetadata -i"));
+    CHECK(p->ntexts == 1 && has_text(p->texts[0].text, "START=0\nEND=1000000\ntitle=One \\= 1\\; \\#\n") &&
+          has_text(p->texts[0].text, "START=1000000\nEND=6000000\ntitle=Two\n"));
+    vedit_plan_free(p);
+    free(p);
+    vedit_list_free(l);
+}
+
+TEST(t_project) {
+    wchar_t dir[MAX_PATH * 2], path[MAX_PATH * 2], vid[MAX_PATH * 2];
+    char err[300];
+    fx_dir(L"proj");
+    fx_dir(L"proj\\sub");
+    fx_file(L"proj\\sub\\my clip.mp4", "x");
+    fx_file(L"proj\\other.txt", "not a project");
+    fx_path(dir, L"proj");
+    fx_path(vid, L"proj\\sub\\my clip.mp4");
+    fx_path(path, L"proj\\edit.cqedit");
+    VeditList *l = mk_list(vid, 0, 8, true);
+    CHECK(vedit_split(l, 4000000) && vedit_set_transition(l, 1, VEDIT_TRANS_FADE, 700000));
+    vedit_mark(l, 1, 1, true);
+    VeditFilters f;
+    vedit_filters_reset(&f);
+    f.speed = 1.5; f.crop_w = 100; f.crop_h = 80; f.crop_x = 3; f.crop_y = 4; f.rotate = 270; f.flip_v = 1; f.mute = 1; f.reverse = 1;
+    f.steady = 1; f.brightness = -0.25; f.contrast = 1.25; f.saturation = 0.5; f.gain_db = -3.5; f.fade_in_s = 0.3; f.fade_out_s = 0.7; f.loud_db = 2.5;
+    CHECK(vedit_apply_filters(l, &f, VEDIT_FX_ALL, false));
+    VeditOver t = mk_title(1000000, 3000000, "it's 100% = \xC3\xA9\nsecond line");
+    CHECK(vedit_add_over(l, &t) == 0);
+    VeditAsset pic = mk_asset(L"C:\\vid\\logo.png", VEDIT_ASSET_PICTURE), snd = mk_asset(L"C:\\vid\\song.mp3", VEDIT_ASSET_SOUND);
+    VeditOver o = t;
+    o.kind = VEDIT_OVER_PICTURE; o.asset = vedit_add_asset(l, &pic); memset(o.text, 0, sizeof o.text); o.color = 0; o.box = o.fade = 0;
+    CHECK(vedit_add_over(l, &o) == 1);
+    VeditMusic m;
+    memset(&m, 0, sizeof m);
+    m.on = 1; m.asset = vedit_add_asset(l, &snd); m.duck = 1; m.at_us = 500000; m.in_us = 100; m.gain_db = -9; m.fade_out_s = 2;
+    CHECK(vedit_set_music(l, &m) && vedit_toggle_marker(l, 2500000, 1));
+    VeditProject x = { .playhead_us = 1234567 }, y;
+    CHECK(vedit_project_save(l, &x, path, err, sizeof err) && vedit_project_save(l, &x, path, err, sizeof err));   /* new, then again */
+    char *text = vedit_project_text(l, &x, path);
+    CHECK(has_text(text, "rel=sub/my%20clip.mp4"));
+    VeditList *r = vedit_project_parse(text, path, NULL, &y, err, sizeof err);
+    CHECK(r != NULL);
+    if (r) {
+        CHECK(y.playhead_us == 1234567 && r->nsources == 1 && !wcscmp(r->sources[0].path, vid) && r->nclips == 2 && r->nassets == 2);
+        for (int i = 0; i < 2; i++) CHECK(!memcmp(&r->clips[i].fx, &l->clips[i].fx, sizeof f) && r->clips[i].in_us == l->clips[i].in_us &&
+                                          r->clips[i].out_us == l->clips[i].out_us && r->clips[i].trans == l->clips[i].trans && r->clips[i].trans_us == l->clips[i].trans_us);
+        CHECK(r->novers == 2 && !memcmp(&r->overs[0], &l->overs[0], sizeof t) && !memcmp(&r->overs[1], &l->overs[1], sizeof t));
+        CHECK(!memcmp(&r->music, &l->music, sizeof m) && r->nmarkers == 1 && r->markers[0] == 2500000);
+        vedit_list_free(r);
+    }
+    /* The folder moved: the relative path finds the video. */
+    wchar_t dir2[MAX_PATH * 2], path2[MAX_PATH * 2], vid2[MAX_PATH * 2];
+    fx_path(dir2, L"proj2");
+    fx_path(path2, L"proj2\\edit.cqedit");
+    fx_path(vid2, L"proj2\\sub\\my clip.mp4");
+    CHECK(MoveFileW(dir, dir2));
+    r = vedit_project_parse(text, path2, NULL, &y, err, sizeof err);
+    CHECK(r != NULL);
+    if (r) CHECK_WSTR(r->sources[0].path, vid2);
+    vedit_list_free(r);
+    /* It never replaces another file, and it leaves no temporary file. */
+    fx_path(path, L"proj2\\other.txt");
+    CHECK(!vedit_project_save(l, &x, path, err, sizeof err) && has_text(err, "isn't a video project"));
+    fx_path(path, L"proj2\\*.tmp");
+    WIN32_FIND_DATAW fd;
+    CHECK(FindFirstFileW(path, &fd) == INVALID_HANDLE_VALUE);
+    /* Damaged text: no crash, a clear reason. Each cut of the text also has to be safe. */
+    CHECK(!vedit_project_parse("hello", NULL, NULL, &y, err, sizeof err) && has_text(err, "isn't a video project"));
+    CHECK(!vedit_project_parse("conqueror-video-edit 2\n", NULL, NULL, &y, err, sizeof err) && has_text(err, "newer"));
+    CHECK(!vedit_project_parse("conqueror-video-edit 1\nclip video=0 in=0 out=5\n", NULL, NULL, &y, err, sizeof err) && has_text(err, "damaged"));
+    CHECK(!vedit_project_parse("conqueror-video-edit 1\nvideo path=a\nlogo from=0 to=5 file=7\n", NULL, NULL, &y, err, sizeof err));
+    CHECK(!vedit_project_parse("conqueror-video-edit 1\nvideo path=a\nclip video=9 in=0 out=5\n", NULL, NULL, &y, err, sizeof err));
+    /* A path of another server is not opened: only a server that the user knows, or the one of the project. */
+    const char *evil = "conqueror-video-edit 1\nvideo path=\\\\evil\\s\\x.mp4\nclip video=0 in=0 out=5\n";
+    r = vedit_project_parse(evil, L"C:\\p\\a.cqedit", L"|nas|", &y, err, sizeof err);
+    CHECK(r && !wcscmp(r->sources[0].path, L"C:\\p\\x.mp4"));
+    vedit_list_free(r);
+    r = vedit_project_parse(evil, NULL, NULL, &y, err, sizeof err);
+    vedit_list_free(r);
+    wchar_t srv[64];
+    CHECK(vedit_server_of(L"\\\\nas\\s\\x", srv, 64) && !wcscmp(srv, L"nas") && !vedit_server_of(L"\\\\?\\C:\\x", srv, 64) && !vedit_server_of(L"C:\\x", srv, 64));
+    CHECK(vedit_server_known(L"|a|NAS|", L"nas") && !vedit_server_known(L"|nas2|", L"nas") && !vedit_server_known(L"|xnas|", L"nas") && !vedit_server_known(L"", L"nas") && !vedit_server_known(NULL, L"nas"));
+    for (size_t n = strlen(text); n > 0; n--) {
+        text[n - 1] = 0;
+        vedit_list_free(vedit_project_parse(text, NULL, NULL, &y, err, sizeof err));
+    }
+    test_checks++;
+    free(text);
+    CHECK(vedit_is_project(L"C:\\a.CQEDIT") && !vedit_is_project(L"C:\\a.mp4") && !vedit_is_project(L".cqedit"));
+    vedit_list_free(l);
+}
+
 int main(void) {
     fx_begin(L"vedit");
     RUN(t_parse_time);
@@ -1994,6 +2398,18 @@ int main(void) {
     RUN(t_edl_sources);
     RUN(t_edl_undo_limit);
     RUN(t_edl_filters);
+    RUN(t_edl_marked);
+    RUN(t_edl_clip_filters);
+    RUN(t_edl_transitions);
+    RUN(t_edl_overs);
+    RUN(t_parse_more);
+    RUN(t_caps_problem);
+    RUN(t_plan_composed);
+    RUN(t_plan_outputs);
+    RUN(t_plan_reverse);
+    RUN(t_plan_many);
+    RUN(t_plan_keep);
+    RUN(t_project);
     RUN(t_edl_keys);
     RUN(t_copy_check);
     RUN(t_plan_copy_one);

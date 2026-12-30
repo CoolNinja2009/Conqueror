@@ -137,7 +137,7 @@ static void rank(void) {
         if (d->flags & CMD_NO_PALETTE) continue;
         /* A subcommand of the video editor or the code editor acts on what that editor has open. With nothing open,
            it can only say so, and "split" put the editor's Split above "Split view". */
-        bool edit = !strcmp(d->name, "edit") && d->sub && d->id != UC_EDIT_ADD;
+        bool edit = !strcmp(d->name, "edit") && d->sub && d->id != UC_EDIT_ADD && d->id != UC_EDIT_RESTORE;
         bool coder = !strcmp(d->name, "coder") && d->sub && d->id != UC_CODER_FOLDER;
         if ((edit && !ui_vedit_tab_wanted()) || (coder && !ui_coder_tab_wanted())) continue;
         add(G_CMD, d->icon, d->label, d->keys, d->id, 0);

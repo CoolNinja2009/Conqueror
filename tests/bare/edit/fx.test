@@ -1,0 +1,49 @@
+# Filters of one clip, and the change between two clips.
+click row "first.mp4"
+key shortcut+l
+type ":edit"
+key enter
+expect list-item "Clip 1 of 1, first.mp4, starts at 0:00.0, 0:08.0"
+wait 40
+key shortcut+l
+type ":edit add second.mp4"
+key enter
+expect list-item "Clip 2 of 2, second.mp4, starts at 0:08.0, 0:05.0" selected
+wait 40
+click radio "Cross-fade"
+expect text "Cross-fade" in #vedit_timeline
+expect list-item "Clip 2 of 2, second.mp4, starts at 0:07.0, 0:05.0"
+click radio "1:1"
+click checkbox "Mute"
+expect checkbox "Mute" checked
+click checkbox "Left and right"
+key shortcut+l
+type ":edit color 0.1 1.2 0"
+key enter
+key end
+key left
+key shift+left
+key shift+left
+wait 3
+shot "fx.png"
+click #vedit_timeline
+expect checkbox "Mute" unchecked
+key shortcut+l
+type ":edit steady on"
+key enter
+hover checkbox "Less shake"
+expect checkbox "Less shake" checked
+click checkbox "Play backwards"
+expect checkbox "Play backwards" checked
+key shortcut+l
+type ":edit loudness"
+key enter
+hover checkbox "Same loudness"
+expect checkbox "Same loudness" checked
+key shortcut+a
+key shortcut+l
+type ":edit transition black 2"
+key enter
+expect text "Fade through black" in #vedit_timeline
+wait 3
+shot "fx2.png"

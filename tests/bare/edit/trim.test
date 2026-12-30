@@ -1,0 +1,44 @@
+# Drags: an edge of a clip, and a title in the preview. Each drag is one undo step.
+click row "first.mp4"
+key shortcut+l
+type ":edit"
+key enter
+expect list-item "Clip 1 of 1, first.mp4, starts at 0:00.0, 0:08.0"
+wait 40
+key right
+key right
+key right
+key right
+key s
+expect list-item "Clip 2 of 2, first.mp4, starts at 0:04.0, 0:04.0" selected
+drag #vedit_timeline by -130 0
+expect text "2 clips  ·  0:07.0  ·  Not saved"
+key shortcut+z
+expect text "2 clips  ·  0:08.0  ·  Not saved"
+key home
+key t
+click radio "Middle"
+expect radio "Middle" checked
+drag #vedit_canvas by 150 -80
+expect radio "Middle" unchecked
+key shortcut+z
+expect radio "Middle" checked
+click edit "Length (s)"
+key shortcut+a
+type "5"
+key enter
+expect edit "Length (s)" value "5"
+key delete
+expect list-item "Title Title" gone
+key shortcut+z
+expect list-item "Title Title"
+key m
+key end
+key pageup
+expect text "0:00.4 / 0:08.0"
+key shortcut+l
+type ":edit select none"
+key enter
+expect text "All clips" in #vedit_panel
+click radio "0.5×"
+expect text "2 clips  ·  0:16.0  ·  Not saved"

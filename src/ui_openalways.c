@@ -49,6 +49,8 @@ static void close_sheet(void) {
 
 bool ui_openalways_start(const wchar_t *path) {
     OpenChoice c;
+    size_t len = wcslen(path);
+    if (len > 7 && !_wcsicmp(path + len - 7, L".cqedit")) return ui_vedit_open(path);   /* a project of the video editor */
     if (!_wcsnicmp(path, L"peer://", 7) || !openwith_get(path, &c) || !openwith_ts_ok(path)) return false;
     ui_seeds_opens(path);
     if (plat_opener_open(c.id, c.name, path)) return true;

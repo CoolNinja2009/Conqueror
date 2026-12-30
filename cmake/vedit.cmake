@@ -10,7 +10,10 @@ add_library(conq_vedit STATIC
     src/vedit/keys.c
     src/vedit/parse.c
     src/vedit/enc.c
+    src/vedit/graph.c
     src/vedit/plan.c
+    src/vedit/project.c
+    src/vedit/measure.c
     src/vedit/run.c
     src/vedit/probe.c
     src/vedit/export.c
@@ -22,7 +25,8 @@ target_link_libraries(conq_vedit PUBLIC splorer_core)
 
 # The UI of the editor (section 2.9): the workspace, the preview and the export queue (docs/plans/m13-export.md,
 # section 2.7), in the Conqueror program.
-target_sources(Conqueror PRIVATE src/ui_vedit.c src/ui_vedit_preview.c src/ui_vedit_export.c)
+target_sources(Conqueror PRIVATE src/ui_vedit.c src/ui_vedit_timeline.c src/ui_vedit_panel.c
+    src/ui_vedit_sheets.c src/ui_vedit_project.c src/ui_vedit_media.c src/ui_vedit_preview.c src/ui_vedit_export.c)
 target_link_libraries(Conqueror PRIVATE conq_vedit)
 
 add_executable(test_vedit tests/test_vedit.c)
@@ -35,6 +39,15 @@ target_compile_options(test_vedit_cut PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(test_vedit_cut PRIVATE conq_vedit)
 add_test(NAME vedit_cut COMMAND test_vedit_cut)
 set_tests_properties(vedit_cut PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# Real exports of each part of the editor, checked with ffprobe and the pixels of the output.
+add_executable(test_vedit_make tests/test_vedit_make.c)
+target_compile_options(test_vedit_make PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(test_vedit_make PRIVATE conq_vedit)
+foreach(part filters join overs music outputs reverse odd keep project)
+    add_test(NAME vedit_make_${part} COMMAND test_vedit_make ${part})
+    set_tests_properties(vedit_make_${part} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+endforeach()
 
 # The failure tests of the export (docs/plans/m13-export.md, step 3). vedit_fake_ffmpeg acts as ffmpeg for some
 # cases (section 2.8); the test finds it next to itself. The test returns 77 (skipped) when it finds no ffmpeg or
