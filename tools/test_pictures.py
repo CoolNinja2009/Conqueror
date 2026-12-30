@@ -62,6 +62,43 @@ def strip(b, packed=6):
     return [(0x103, 3, packed), (0x111, 4, b), (0x117, 4, len(b))]
 
 
+def old_sigma(w=64, h=48):
+    """The packed picture of an old X3F. Each code has 8 bits here, so the data are the plain differences."""
+    im, rows, starts = art(w, h).tobytes(), b'', []
+    for y in range(h):
+        r = im[y * w * 3:(y + 1) * w * 3]
+        starts.append(len(rows))
+        rows += bytes((r[i] - (r[i - 3] if i > 2 else 0)) & 255 for i in range(len(r)))
+    sec = b'SECi' + struct.pack('<6I', 0x20000, 2, 11, w, h, 0) + struct.pack('<256I', *(8 << 27 | i for i in range(256)))
+    sec += rows + struct.pack('<%dI' % h, *starts)
+    return b'FOVb' + bytes(36) + sec + b'SECd' + struct.pack('<IIII4sI', 0x20000, 1, 40, len(sec), b'IMA2', 40 + len(sec))
+
+
+def kodak(w, h):
+    """The packed picture of a DCR, for a width up to 128."""
+    im, out = art(w, h), b''
+    for y in range(0, h, 2):
+        vals, cb, cr, light = [], 0, 0, [0, 0]
+        for x in range(0, w, 2):
+            r, g, b = (c * 4 for c in im.getpixel((x, y)))
+            low = -((b - g + r - g + 2) >> 2)
+            for k in (0, 1):
+                vals += [g - low - light[k], 0]
+                light[k] = g - low
+            vals += [b - g - cb, r - g - cr]
+            cb, cr = b - g, r - g
+        vals += [0] * (-len(vals) % 4)
+        size = [abs(v).bit_length() for v in vals]
+        out += bytes(size[i] | size[i + 1] << 4 for i in range(0, len(size), 2))
+        bits, have = 0, 0
+        for v, n in zip(vals, size):
+            bits |= (v if v >= 0 else v + (1 << n) - 1) << have
+            have += n
+        raw = bits.to_bytes((have + 31) // 32 * 4, 'little')
+        out += b''.join(raw[i + 1:i + 2] + raw[i:i + 1] for i in range(0, len(raw), 2))
+    return tiff([[(0x100, 3, w), (0x101, 3, h), (0x106, 3, 6)] + strip(out, 65000)], '>')
+
+
 def raws():
     turned = (0x112, 3, 6)
     yield 'canon.cr2', tiff([strip(BIG) + [turned], jpg_tags(THUMB), strip(LOSSLESS)]), (1706, 2560), 'turned'
@@ -78,6 +115,16 @@ def raws():
     cr3 = struct.pack('>I', 24) + b'ftypcrx \0\0\0\1crx isom' + struct.pack('>I', 8 + len(cmt)) + b'CMT1' + cmt
     yield 'canon.cr3', cr3 + b'\0' * 100 + THUMB + b'xx' + MID + LOSSLESS + os.urandom(20000).replace(b'\xff\xd8', b'\0\0'), (1200, 1800), 'turned'
     yield 'sigma.x3f', b'FOVb' + bytes(400) + MID, (1800, 1200), 'plain'
+    crw = b'II' + struct.pack('<I', 26) + b'HEAPCCDR' + b'\0' * 12
+    crw_data = struct.pack('<IIfi', 1800, 1200, 1.0, 90)
+    crw_list = struct.pack('<HHII', 1, 0x1810, len(crw_data), 0) + struct.pack('<I', len(crw_data))
+    part = crw_data + crw_list
+    crw_body = part + MID
+    crw_body += struct.pack('<HHIIHII', 2, 0x300A, len(part), 0, 0x2007, len(MID), len(part)) + struct.pack('<I', len(crw_body))
+    yield 'canon.crw', crw + crw_body, (1200, 1800), 'turned'
+    yield 'old_sigma.x3f', old_sigma(), (64, 48), 'plain'
+    yield 'kodak.dcr', kodak(66, 48), (66, 48), 'plain'
+    yield 'kodak.kdc', tiff([[(0x100, 3, 96), (0x101, 3, 64), (0x106, 3, 2), (0x115, 3, 3)] + strip(art(96, 64).tobytes(), 1)], '>'), (96, 64), 'plain'
     yield 'empty.nef', tiff([[(0x100, 4, 4000)]]) + LOSSLESS, None, ''
 
 

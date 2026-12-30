@@ -1,4 +1,5 @@
-/* doc_pic.c: the picture mode of ConquerorDoc (doc_pic.h). doc_piclayers.c has the files with layers, doc_pic3d.c the 3D models.
+/* doc_pic.c: the picture mode of ConquerorDoc (doc_pic.h). doc_piclayers.c has the files with layers, doc_pic3d.c the 3D models,
+ * doc_picraw.c the pictures of old cameras that are not JPEG files.
  *
  * Most formats keep a finished picture: a camera puts a JPEG into its RAW file, a design program puts a preview into its document. So
  * this file mainly finds that picture. All offsets and sizes come from files that are not trusted: each read goes through PicSrc, which
@@ -122,9 +123,7 @@ static uint8_t *shrink(const uint8_t *src, int w, int h, int dw, int dh) {
     return out;
 }
 
-static bool put_pixels(PicOut *o, const uint8_t *rgba, int w, int h, int turn);
-
-bool pic_put_rgba(PicOut *o, const uint8_t *rgba, int w, int h) { return put_pixels(o, rgba, w, h, 0); }
+bool pic_put_rgba(PicOut *o, const uint8_t *rgba, int w, int h) { return pic_put_turned(o, rgba, w, h, 0); }
 
 /* An EXIF block that has the orientation only. */
 static bool put_turn(PicOut *o, int turn) {
@@ -147,7 +146,7 @@ static void keep(void *ctx, void *data, int n) {
     m->n += (size_t)n;
 }
 
-static bool put_pixels(PicOut *o, const uint8_t *rgba, int w, int h, int turn) {
+bool pic_put_turned(PicOut *o, const uint8_t *rgba, int w, int h, int turn) {
     if (!rgba || w < 1 || h < 1) return false;
     uint8_t *small = NULL;
     if (w > PIC_EDGE || h > PIC_EDGE) {
@@ -162,7 +161,7 @@ static bool put_pixels(PicOut *o, const uint8_t *rgba, int w, int h, int turn) {
     size_t n = (size_t)w * h;
     for (size_t i = 0; i < n && solid; i++) solid = rgba[i * 4 + 3] == 255;
     o->ok = true;
-    if (solid && n > 256 * 256) {
+    if (solid && (n > 256 * 256 || turn > 1)) {
         Bytes m = { 0 };
         o->ok = stbi_write_jpg_to_func(keep, &m, w, h, 4, rgba, 92) && !m.bad && m.n > 2 && plat_file_write_all(o->f, m.b, 2) &&
                 (turn < 2 || put_turn(o, turn)) && plat_file_write_all(o->f, m.b + 2, m.n - 2);
@@ -225,7 +224,7 @@ bool pic_put_file(PicOut *o, const uint8_t *data, size_t n, int turn) {
     bool apple = png && !memcmp(data + 12, "CgBI", 4);
     if (known && (w > PIC_EDGE || h > PIC_EDGE || apple || (!jpeg && !png))) {
         uint8_t *px = pic_decode(data, n, &w, &h);
-        bool ok = px && put_pixels(o, px, w, h, turn);
+        bool ok = px && pic_put_turned(o, px, w, h, turn);
         free(px);
         if (ok || !(jpeg || png)) return ok;
     }
@@ -257,7 +256,7 @@ uint8_t *pic_base64(const char *t, size_t len, size_t *n) {
 /* ---- pictures inside any file ------------------------------------------------------------------------------------- */
 
 typedef struct Found { uint64_t off, len; int w, h; } Found;
-typedef struct Finds { Found at[48]; int n, turn; uint64_t seen[96]; int nseen; } Finds;
+typedef struct Finds { Found at[48]; int n, turn; uint64_t seen[96]; int nseen; PicStrip kodak, rgb; } Finds;
 
 /* A JPEG that a screen can show starts at off: its size, and with len also its end. The data of a RAW file is also a JPEG, but a lossless
  * one, which fails here. */
@@ -381,7 +380,7 @@ static void tags(PicSrc *s, Finds *c, uint64_t base, uint64_t off, bool big, int
         for (int i = 0; i < c->nseen; i++) if (c->seen[i] == at) return;
         if (c->nseen == COUNT(c->seen) || at + 2 > s->size || depth > 4) return;
         c->seen[c->nseen++] = at;
-        uint32_t n = pic_u16(s, at, big), strip = 0, strip_len = 0, packed = 0, jpg = 0, jpg_len = 0;
+        uint32_t n = pic_u16(s, at, big), strip = 0, strip_len = 0, packed = 0, jpg = 0, jpg_len = 0, w = 0, h = 0, colour = 0;
         if (!n || n > 2000) return;
         for (uint32_t i = 0; i < n; i++) {
             uint64_t e = at + 2 + i * 12ull;
@@ -389,7 +388,10 @@ static void tags(PicSrc *s, Finds *c, uint64_t base, uint64_t off, bool big, int
             uint32_t v = type == 3 ? pic_u16(s, e + 8, big) : pic_u32(s, e + 8, big);
             switch (tag) {
             case 0x0112: if (!c->turn && depth == 0 && v >= 1 && v <= 8) c->turn = (int)v; break;
+            case 0x0100: w = v; break;
+            case 0x0101: h = v; break;
             case 0x0103: packed = v; break;
+            case 0x0106: colour = v; break;
             case 0x0111: if (count == 1) strip = v; break;
             case 0x0117: if (count == 1) strip_len = v; break;
             case 0x0201: jpg = v; break;
@@ -404,6 +406,11 @@ static void tags(PicSrc *s, Finds *c, uint64_t base, uint64_t off, bool big, int
         }
         if (jpg && jpg_len) offer(s, c, base + jpg, jpg_len);
         if (strip && strip_len && (packed == 6 || packed == 7)) offer(s, c, base + strip, strip_len);
+        if (strip && w <= 8192 && h <= 8192) {
+            PicStrip p = { base + strip, (int)w, (int)h };
+            if (packed == 65000 && colour == 6 && p.w > c->kodak.w) c->kodak = p;
+            if (packed == 1 && colour == 2 && strip_len == w * h * 3 && p.w > c->rgb.w) c->rgb = p;
+        }
         off = pic_u32(s, at + 2 + n * 12ull, big);
     }
 }
@@ -413,16 +420,18 @@ static bool raw_photo(PicSrc *s, PicOut *o) {
     if (!c) return false;
     uint8_t head[16] = { 0 };
     pic_read(s, 0, head, sizeof head);
+    bool big = head[0] == 'M';
     if (!memcmp(head, "FUJIFILMCCD-RAW", 15)) {
         offer(s, c, pic_u32(s, 84, true), pic_u32(s, 88, true));
+    } else if (!memcmp(head + 6, "HEAPCCDR", 8)) {
+        c->turn = pic_crw_turn(s);
     } else if (!memcmp(head, "II", 2) || !memcmp(head, "MM", 2)) {
-        bool big = head[0] == 'M';
         tags(s, c, 0, pic_u32(s, 4, big), big, 0);
     } else if (!memcmp(head + 4, "ftypcrx ", 8)) {   /* Canon CR3: the box CMT1 is a small TIFF file with the orientation */
         for (uint64_t p = 0; p < 65536 && p + 16 < s->size; p++)
             if (pic_u8(s, p) == 'C' && pic_u32(s, p, true) == 0x434D5431) {
-                bool big = pic_u8(s, p + 4) == 'M';
-                tags(s, c, p + 4, pic_u32(s, p + 8, big), big, 0);
+                bool order = pic_u8(s, p + 4) == 'M';
+                tags(s, c, p + 4, pic_u32(s, p + 8, order), order, 0);
                 break;
             }
     } else if (!memcmp(head, "\0MRM", 4)) {          /* Minolta: a block TTW has the tags */
@@ -437,6 +446,7 @@ static bool raw_photo(PicSrc *s, PicOut *o) {
         c->at[f - c->at] = c->at[c->n - 1];
         c->n--;
     }
+    if (!ok) ok = pic_x3f(s, o) || (c->kodak.w && pic_kodak(s, &c->kodak, big, c->turn, o)) || (c->rgb.w && pic_rgb(s, &c->rgb, c->turn, o));
     free(c);
     return ok;
 }
