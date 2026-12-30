@@ -44,7 +44,8 @@ that of the source, for example `D:\Photos\a.jpg`. For a version from Windows, t
 - `path` and `size` numbers are bytes, and times are Unix ms. `seconds` is a number with a fraction.
 - `progress` has the members of a copy. `phase`: "waiting", "index", "scan", "read", "check" (a run); "write", "check" (a restore); "index", "read", "versions" (a check);
   "index", "versions", "write" (a prune); and "paused". In "scan", `files` counts up and `total` is 0. `left_ms` 0: not known.
-- `read_stop` works at each point, and the answer is `stopped`. The words `pause`, `resume`, `first` and `limit` of `read_say` work.
+- `read_stop` works at each point, and the answer is `stopped`. One point is too late: when the last pack of a `backup_run` has its name, the record of the version is on the drive. Then the run
+  writes the small file of the version and answers `done`. The words `pause`, `resume`, `first` and `limit` of `read_say` work.
 
 ### A version in a row
 
@@ -116,6 +117,7 @@ drive gives back other bytes than it got, two times), `denied`, `unsupported` (a
 - `read`: "index" (default: each version, each folder list, and that each block and pack is there), "all" (also each byte of each pack), or a number from 1 to 100: a random part of the packs in percent.
 - `result`: "ok"; "repair": all files of all versions are good, but the store has damage that `backup_repair` puts in order; "damaged": `files` counts the lost items. With "index" or a part of the
   packs, "ok" says only that nothing is missing. A store that has lists of versions but not their files is "repair" too, because `backup_repair` makes the files again. The text for the user must tell it, and `bytes_read` has the size of the part.
+  A stop of `backup_run` never leaves a store that is "repair". A crash or a failure of the drive between the last pack and the file of the version can.
 - `problem`: "file" and "folder" (an item of `version`), "version" (its file is damaged), "pack" and "list" (`path` is the pack), "weak" (wrong bytes at the first read, correct bytes at the second one), "more".
 - The check notes damaged blocks in the store. Then the next `backup_run` reads the files with these blocks again, and the versions are good again when a source still has the bytes.
   `marked` false: the drive is read-only, so the store has no note.
