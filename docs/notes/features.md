@@ -615,7 +615,7 @@ a checkpoint from a session that is older than the newest one. Private playback 
 - A double-click or Enter on a video resumes it in the preferred player: Conqueror Player, or VLC if you set it in
   Settings. The default app of Windows for the type does not change this.
 - A double-click or Enter on an audio file (for example mp3, flac or wav) plays it from the start in the same
-  player, with its visualiser. Audio has no watch history.
+  player, with its visualiser. Conqueror keeps no watch history of audio. The player counts plays for its smart shuffle.
 - Conqueror cannot follow a player that you start outside it (for example from File Explorer), so that player
   saves no progress.
 
@@ -695,6 +695,10 @@ All other keys go to mpv as key presses with the key names of mpv for Windows:
   outside). The plus key works without Shift: Alt+= zooms in and Ctrl+= adds audio delay.
 - A double-click or Alt+Enter turns on fullscreen. A single click pauses. The controls hide after 2 s without
   movement during playback.
+
+The side panel (Ctrl+L) has the queue. For music it also has lyrics, an equalizer, crossfade, even loudness and a sleep timer. For videos it
+has the picture, the subtitles and the sound. *Get song details* finds tags, shows each change before it writes, and has Undo. Each song has a
+cover. [player.md](player.md) has the rules.
 
 The source is in `src/play/`. [build.md](build.md#conqueror-player) tells how the build finds libmpv.
 

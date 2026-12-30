@@ -345,7 +345,7 @@ typedef struct FfSource {
 /* Appends one argument with the quoting rules of the Windows command line (the rules of win_arg_append in
  * src/util.c: a quote for an empty argument or one with a space, a tab or a quote; backslashes doubled before a
  * quote). */
-static bool arg_append(wchar_t *cmd, int cap, int *n, const wchar_t *arg) {
+bool vis_arg_append(wchar_t *cmd, int cap, int *n, const wchar_t *arg) {
     int k = *n;
     bool quote = !*arg || wcspbrk(arg, L" \t\"") != NULL;
     if (k && k < cap) cmd[k++] = L' ';
@@ -382,7 +382,7 @@ static wchar_t *make_cmdline(const FfSource *s, double start) {
     int n = 0;
     cl[0] = 0;
     for (size_t i = 0; i < sizeof args / sizeof args[0]; i++) {
-        if (!arg_append(cl, cap, &n, args[i])) {
+        if (!vis_arg_append(cl, cap, &n, args[i])) {
             free(cl);
             return NULL;
         }

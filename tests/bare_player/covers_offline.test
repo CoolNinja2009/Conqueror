@@ -1,0 +1,9 @@
+# open: Untagged
+# offline: yes
+click button "Queue"
+click button "Queue options"
+click menu-item "Find missing covers"
+expect text "No new covers were found."
+expect text "Generated cover"
+wait 5
+shot "covers_generated.png"

@@ -11,7 +11,6 @@
 
 #define MAX_TRACKS 64
 #define MAX_CHAPTERS 256
-#define MAX_PLAYLIST 512
 
 typedef struct Track {
     int64_t id;
@@ -25,10 +24,6 @@ typedef struct Chapter {
     double time;
     char title[96];
 } Chapter;
-
-typedef struct PlaylistEntry {
-    char file[1024], title[256];
-} PlaylistEntry;
 
 typedef struct Player {
     mpv_handle *mpv;
@@ -45,9 +40,6 @@ typedef struct Player {
     int ntracks;
     Chapter chapters[MAX_CHAPTERS];
     int nchapters;
-    PlaylistEntry playlist[MAX_PLAYLIST];
-    int nplaylist;
-    int64_t plpos, plcount;
     double loaded_at;
 
     /* window */
@@ -71,10 +63,16 @@ void win_minimize(void);
  * the video and face windows are hidden. Off: the frames go to the face window over the video again. */
 void win_direct(bool on);
 
-void ui_open_path(const char *path, int index);   /* dropped or chosen: a video, or subtitles for the one playing */
+void ui_item_menu(int64_t id);      /* the menu of an item of the queue, at the mouse */
+void ui_queue_menu(void);
+void ui_want_details(void);         /* open the song details as soon as the queue is there */
 
+void ui_init(void);
 void ui_frame(void);
+void ui_message(int argc, const char **argv);   /* "script-message conqueror <words>": the keys of the player use it */
+bool ui_typing(void);               /* a text field has the keyboard */
 void ui_file_loaded(void);
+void ui_start_done(void);   /* the next file starts at its begin */
 bool ui_key(PlatPlayKey key);       /* keys the controls take before mpv (Esc closes a menu) */
 bool ui_wants_key(PlatPlayKey key);  /* Bare takes it: Tab walks the controls, Enter and Space press the focused one */
 bool ui_over_controls(void);  /* the mouse is on a control, a menu or the options panel: its clicks aren't mpv's */

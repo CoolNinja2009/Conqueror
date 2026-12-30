@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "app.h"
+#include "player.h"
 #include "posters.h"
 #include "repos.h"
 
@@ -38,9 +39,9 @@ static const Item items[IT_COUNT] = {
       "Clear command history?", "Removes all entered commands. Your folders and tabs stay.",
       "Command history cleared.", "1 command", "%d commands" },
     { "Clear playback history",
-      "Removes video positions and watched status but keeps video files.",
-      "Clear playback history?", "Removes saved positions and watched status. Video files and thumbnails stay.",
-      "Playback history cleared.", "1 video", "%d videos" },
+      "Removes positions, watched status and plays but keeps the files.",
+      "Clear playback history?", "Removes saved positions, watched status, the plays of songs and the queue of the player. The files and thumbnails stay.",
+      "Playback history cleared.", "1 item", "%d items" },
     { "Clear thumbnails",
       "Removes saved video lengths and posters but keeps playback history.",
       "Clear thumbnails?", "Removes saved video lengths and posters. They're read again when shown.",
@@ -58,10 +59,12 @@ static const Item items[IT_COUNT] = {
 static bool open_;
 static int asking = -1;                /* the item whose confirmation shows, or -1 for the list */
 
+static int player_kept;                /* what the player keeps by itself, read when the sheet opens */
 static int saved_closed;               /* closed tabs that are saved and not loaded here, read when the sheet opens */
 
 void ui_history_open(void) {
     saved_closed = session_saved_closed();
+    player_kept = player_kept_count();
     open_ = true;
     asking = -1;
     app.menu = MENU_NONE;
@@ -74,7 +77,7 @@ static int kept(int i) {
     case IT_LOCATIONS: return history_count(HIST_LOCATION);
     case IT_SEARCHES: return history_count(HIST_SEARCH);
     case IT_CLOSED: return saved_closed + app.closed_count;
-    case IT_PLAYBACK: return watch_count();
+    case IT_PLAYBACK: return watch_count() + player_kept;
     case IT_THUMBNAILS: return media_count() + photo_count();
     case IT_DOCUMENTS: return doccache_count();
     case IT_STORAGE: return store_count();
@@ -87,7 +90,7 @@ static void clear(int i) {
     case IT_LOCATIONS: history_clear(HIST_LOCATION); repos_clear(); break;
     case IT_SEARCHES: history_clear(HIST_SEARCH); break;
     case IT_CLOSED: history_clear_closed(); saved_closed = 0; break;
-    case IT_PLAYBACK: watch_clear_all(); break;
+    case IT_PLAYBACK: watch_clear_all(); player_kept_clear(); player_kept = 0; break;
     case IT_THUMBNAILS: media_clear(); photo_clear(); posters_clear(); break;
     case IT_DOCUMENTS: doccache_clear(); break;
     case IT_STORAGE: store_clear(); break;

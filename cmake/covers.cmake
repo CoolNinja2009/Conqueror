@@ -9,7 +9,7 @@ if(WIN32)
     target_link_libraries(conqueror_plat PUBLIC winhttp)
 endif()
 
-add_library(conq_covers STATIC src/json.c src/covers.c)
+add_library(conq_covers STATIC src/json.c src/webget.c src/covergen.c src/covers.c)
 target_include_directories(conq_covers PUBLIC src)
 target_compile_options(conq_covers PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(conq_covers PUBLIC conqueror_plat)

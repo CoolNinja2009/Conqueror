@@ -1,0 +1,21 @@
+# open: Shows/Tidewater/Season 1/Tidewater S01E01 The Ferry.mkv
+click button "Playlist"
+expect text "3 videos  ·  4:00"
+click tab "Picture"
+click button "4:3"
+click button "90°"
+wait 1
+shot "picture.png"
+scroll #picture_page to 15
+click button "Set loop start"
+click button "Next frame"
+shot "picture2.png"
+click button "Reset the picture"
+click tab "Subtitles"
+expect button "Open a subtitle file…"
+drag #s_size by 40 0
+shot "subs.png"
+click tab "Sound"
+expect checkbox "Night sound"
+click checkbox "Night sound"
+shot "sound_video.png"

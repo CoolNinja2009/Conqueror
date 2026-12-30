@@ -1,0 +1,41 @@
+# open: Music
+# file: player-queue.m3u8 has Slow Neon.mp3
+# file: player-queue.m3u8 has index=2
+# file: {media}/list.m3u8 has The Quiet Harbour - Rope and Salt
+click button "Queue"
+expect list-item "Paper Suns, Mira Vale" selected
+expect list-item "Night Bus, Oskar Lindqvist Trio"
+expect text "12 songs  ·  10:06"
+shot "queue_music.png"
+# a click plays a song
+click list-item "Slow Neon, Mira Vale"
+expect list-item "Slow Neon, Mira Vale" selected
+# "Play next" of an item
+right-click list-item "Night Bus, Oskar Lindqvist Trio"
+click menu-item "Play next"
+expect list-item "Night Bus, Oskar Lindqvist Trio" value "Next, 0:40"
+shot "queue_next.png"
+# a drag to a different place
+drag list-item "Glass Garden, Mira Vale" by 0 -160
+shot "queue_drag.png"
+# find
+type "salt" in #q_find
+expect list-item "Rope and Salt, The Quiet Harbour"
+expect list-item "Afterglow, Mira Vale" gone
+right-click list-item "Rope and Salt, The Quiet Harbour"
+expect menu-item "Show in folder"
+key escape
+# save as a playlist
+click button "Queue options"
+answer-dialog "{media}/list.m3u8"
+click menu-item "Save as a playlist…"
+expect text "Playlist saved."
+shot "queue_saved.png"
+# the mode by hand: a page of videos has other controls
+click button "Queue options"
+click menu-item "Video"
+expect button "Subtitles"
+expect button "Playlist"
+click button "Queue options"
+click menu-item "Automatic"
+expect button "Shuffle: off"

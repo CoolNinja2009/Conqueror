@@ -1,0 +1,23 @@
+# open: Music
+# file: player-prefs.conf has shuffle-kind=3
+# file: player-prefs.conf has repeat=1
+# file: player-queue.m3u8 has shuffle=0
+# file: player-queue.m3u8 has Paper Suns.mp3
+click button "Queue"
+click button "Shuffle: off"
+expect button "Shuffle: smart"
+expect list-item "Paper Suns, Mira Vale" selected
+shot "shuffle_smart.png"
+right-click button "Shuffle: smart"
+shot "shuffle_menu.png"
+click menu-item "Albums"
+expect button "Shuffle: albums"
+shot "shuffle_albums.png"
+click button "Shuffle: albums"
+expect button "Shuffle: off"
+shot "shuffle_off.png"
+click button "Repeat: off"
+click button "Repeat: all"
+click button "Repeat: one"
+click button "Repeat: off"
+expect button "Repeat: all"

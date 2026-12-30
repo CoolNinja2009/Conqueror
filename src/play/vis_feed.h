@@ -72,6 +72,7 @@ void        vis_feed_free(VisFeed *f);
 bool vis_ffmpeg_source(const wchar_t *file, int stream_index, int rate, VisSource *out);
 /* ffmpeg.exe: CONQUEROR_FFMPEG, the folder of this program, its parent when that folder has the name "player",
  * then the absolute folders of PATH. Never the current folder. */
+bool vis_arg_append(wchar_t *cmd, int cap, int *n, const wchar_t *arg);   /* one argument of a command line. n: its length */
 bool vis_find_ffmpeg(wchar_t *out, int cap);
 /* For the tests and the statistics: fn gets the process id of each ffmpeg that the source starts. Set it before any
  * source starts. */

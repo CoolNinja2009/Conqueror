@@ -1,0 +1,9 @@
+# open: Untagged
+# file: player-tags-undo.txt has Glass Garden.mp3
+# a change that waits for the end of a song runs when the player closes
+click button "Queue"
+click button "Queue options"
+click menu-item "Get song details…"
+expect text "New details for 3 songs."
+click button "Change 3 songs"
+expect list-item "Mira Vale - Glass Garden.mp3" value "Changes when this song ends."

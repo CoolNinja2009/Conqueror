@@ -38,6 +38,7 @@ target_include_directories(Conqueror PRIVATE ${CMAKE_BINARY_DIR}/generated)
 include(cmake/vedit.cmake)
 
 include(cmake/linux_tests.cmake)
+include(cmake/play.cmake)
 # The headless tests. The list has no test of a part that only Windows has (goz, fm, dialogs).
 add_executable(ConquerorAdmin src/plat/linux/apps/admin_helper.c)      # one operation with pkexec
 target_compile_options(ConquerorAdmin PRIVATE ${SPLORER_WARNINGS})

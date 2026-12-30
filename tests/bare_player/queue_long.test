@@ -1,0 +1,8 @@
+# open:
+# state: player-queue.m3u8=#EXTM3U|#CONQUEROR: index=1 pos=0 mode=0 repeat=0 shuffle=0|{media}/Music/Mira Vale/Paper Suns/03 Glass Garden.mp3|{media}/Music/Mira Vale/Paper Suns/04 Afterglow.mp3|{many}|{media}/Music/The Quiet Harbour/Low Tide/01 Harbour Light.mp3|
+# file: player-queue.m3u8 has Harbour Light
+# mpv takes a limited number of commands at a time: a long queue keeps all its songs
+click button "Queue"
+wait 2
+expect list-item "Afterglow, Mira Vale" selected
+shot "queue_long.png"

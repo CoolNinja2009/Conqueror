@@ -1,0 +1,13 @@
+# open: Untagged
+# args: --conqueror-private
+# state: player-queue-last.m3u8=#EXTM3U|#CONQUEROR: index=1 pos=0 mode=0 repeat=0 shuffle=0|{media}/Music/Mira Vale/Paper Suns/03 Glass Garden.mp3|{media}/Music/Mira Vale/Paper Suns/04 Afterglow.mp3|
+# file: player-queue-last.m3u8 has Afterglow
+# private playback asks nothing online and changes no file of the state folder
+click button "Queue"
+click button "Queue options"
+click menu-item "Get song details…"
+expect text "Private playback doesn't search online."
+click #dt_close
+click button "Queue options"
+click menu-item "Go back to the last queue"
+expect list-item "Afterglow, Mira Vale" selected

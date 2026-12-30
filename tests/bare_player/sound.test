@@ -1,0 +1,17 @@
+# open: Music
+# args: --playlist-start=0
+# file: player-prefs.conf has eq-on=1
+# file: player-loudness.txt has  4.3
+click button "Queue"
+click tab "Sound"
+click button "Rock"
+shot "sound.png"
+expect checkbox "Equalizer" checked
+click checkbox "Same loudness for all songs"
+expect text "This song plays 4.3 dB louder."
+drag #eq_band[0] by 40 0
+scroll #sound_page to 10
+click button "30 min"
+expect button "Sleep timer"
+shot "sound_sleep.png"
+click button "End of song"

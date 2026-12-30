@@ -1,0 +1,9 @@
+# open: Shows/Tidewater/Season 1/Tidewater S01E01 The Ferry.mkv
+# args: --start=78 --pause=no
+click button "Playlist"
+click button "Queue options"
+click menu-item "Play the next video by itself"
+expect text "UP NEXT"
+shot "upnext.png"
+click button "Play now"
+expect list-item "Tidewater S01E02" selected

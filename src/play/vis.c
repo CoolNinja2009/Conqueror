@@ -11,12 +11,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "covergen_ui.h"
 #include "covers.h"
+#include "queue.h"
 #include "opts.h"
 #include "ui.h"
 #include "vis.h"
 #include "vis_draw.h"
 #include "vis_dsp.h"
+#include "store.h"
 #include "vis_feed.h"
 #include "../plat/plat.h"
 
@@ -24,7 +27,6 @@
 #define COVER_MAX 512          /* the long side of the cover picture */
 #define IDLE_AFTER 1.0         /* seconds of pause before the idle animation */
 #define ONLINE_AFTER 0.3       /* seconds after a load before the cover art search reads the tags */
-#define NOTE_FOR 4.0           /* seconds that "No cover art found" shows */
 
 static struct {
     VisOpts opt;
@@ -57,7 +59,7 @@ static struct {
     int online_id;             /* the load_id of the last cover art search (covers.h) */
     int own_id;                /* the load_id of the last check for a cover that the user chose */
     bool online_wait;          /* that search runs */
-    double note_until;         /* "No cover art found" shows until then */
+    bool generated;            /* the cover is drawn from the names (covergen.c) */
 
     bool fit_pending;          /* the visualiser ended: fit the window to the video when its size is known */
     int fit_dw, fit_dh;        /* the size of the picture when it ended (it can be the old file's) */
@@ -341,14 +343,35 @@ static bool load_found(const wchar_t *picture) {
     return ok;
 }
 
+/* Until a search finds a cover, and when none does: one from the names. */
+static void draw_cover(void) {
+    const PlistItem *it = queue_now();
+    if (!it || it->kind != PLIST_SONG) return;
+    char title[300];
+    queue_title(it, title, sizeof title);
+    unsigned char *px = covergen_pixels(it->artist, it->album, title, 512);
+    V.generated = px && set_cover(px, 512, 512, 512 * 4, false);
+    free(px);
+    bare_wake();
+}
+
+/* The user changed the cover of a song. */
+void vis_cover_changed(const char *path) {
+    if (strcmp(path, P.path)) return;
+    V.own_id = V.online_id = V.cover_id = 0;
+    V.generated = false;
+    bare_wake();
+}
+bool vis_cover_generated(void) { return V.active && V.cover && V.generated; }
+
 /* A local song with no cover: ask covers.c once for each load, then show what it finds. */
 static void online_step(void) {
     if (V.load_id == 0 || !V.audio_only || P.idle || !P.path[0]) return;
     if (V.online_id != V.load_id) {
         V.online_wait = false;
-        V.note_until = 0;
         if (V.cover_id != V.load_id) {   /* as cover_step: the cover of the last file goes (also with no visualiser) */
             free_cover();
+            V.generated = false;
             V.cover_id = V.load_id;
             V.cover_tries = 0;
         }
@@ -382,8 +405,9 @@ static void online_step(void) {
         free(side);
         free(readable);
         if (beside) bare_wake();
+        else draw_cover();
         PlatStat st;
-        if (!beside && covers_enabled() && named && plat_stat(full, &st)) {
+        if (!beside && covers_enabled() && !store_is_private() && named && plat_stat(full, &st)) {
             CoverSong song = { .duration = P.dur > 0 ? P.dur : 0 };
             mpv_node meta;
             if (M.mpv_get_property(P.mpv, "metadata", MPV_FORMAT_NODE, &meta) >= 0) {
@@ -403,12 +427,7 @@ static void online_step(void) {
     CoversState st = covers_poll(picture, FILE_CAP);
     if (st == COVERS_BUSY) { bare_wake_in(0.25f); return; }
     V.online_wait = false;
-    if (st == COVERS_FOUND && !V.cover && load_found(picture)) bare_wake();
-    else if (st == COVERS_NOT_FOUND) {
-        V.note_until = bare_time() + NOTE_FOR;
-        if (!V.active) mpv_cmd("show-text", "No cover art found for this song online.", "4000");
-        bare_wake();
-    }
+    if (st == COVERS_FOUND && (!V.cover || V.generated) && load_found(picture)) { V.generated = false; bare_wake(); }
 }
 
 /* ---- the active state ------------------------------------------------------------------------------------------ */
@@ -618,13 +637,6 @@ void vis_view(BareVec2 size) {
         } else {
             vis_ascii_draw(&f);
         }
-    }
-    if (shown && t < V.note_until) {
-        bare_stack(.position = BARE_ABSOLUTE, .x = 16, .y = size.y - 40, .passthrough = true) {
-            bare_text("No cover art found for this song online.", .size = 12, .color = BARE_RGBA(255, 255, 255, 150),
-                      .nowrap = true);
-        }
-        bare_wake_in((float)(V.note_until - t) + 0.02f);
     }
     double draw = ms_since(t0);
 

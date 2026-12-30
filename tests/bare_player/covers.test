@@ -1,0 +1,18 @@
+# open: Music
+# args: --playlist-start=0
+click button "Queue"
+scroll #q_list to 5
+expect list-item "Two Stops Early, Oskar Lindqvist Trio"
+right-click list-item "Two Stops Early, Oskar Lindqvist Trio"
+expect menu-item "Wrong cover"
+click menu-item "Wrong cover"
+expect text "Cover removed. The player won't look for this one again."
+shot "covers_online.png"
+right-click list-item "Two Stops Early, Oskar Lindqvist Trio"
+expect text "GENERATED COVER"
+answer-dialog "{media}/Low Tide.png"
+click menu-item "Choose a cover…"
+expect text "Cover changed. The song file stays the same."
+click list-item "Last Call, Oskar Lindqvist Trio"
+wait 2
+shot "covers_big.png"

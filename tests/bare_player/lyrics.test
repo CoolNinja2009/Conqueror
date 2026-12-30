@@ -1,0 +1,16 @@
+# open: Music
+# args: --playlist-start=0
+click button "Queue"
+type "Slow Neon" in #q_find
+expect list-item "Slow Neon, Mira Vale"
+click list-item "Slow Neon, Mira Vale"
+click tab "Lyrics"
+expect list-item "Made-up line number 1"
+expect text "Lyrics from LRCLIB"
+click list-item "Made-up line number 8"
+expect list-item "Made-up line number 8" selected
+shot "lyrics.png"
+click button "Lyrics later"
+expect text "+0.5 s"
+click tab "Queue"
+click list-item "Slow Neon, Mira Vale"

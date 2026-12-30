@@ -65,6 +65,8 @@ set(slashes
     goz.c=2
     json.c=4
     pickmsg.c=1
+    play/plist.c=4
+    tagwrite.c=3
     play/vis_feed.c=2
     player.c=5
     query.c=2

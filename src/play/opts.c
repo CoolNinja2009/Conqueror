@@ -54,7 +54,7 @@ static bool state_folder(wchar_t folder[PLAT_PATH_MAX]) {
     int n = value ? plat_env_get(L"CONQUEROR_STATE_DIR", value, PLAT_LONG_PATH_MAX) : 0;
     if (n > 0 && n < PLAT_PATH_MAX) wcscpy(folder, value);
     free(value);
-    if (n >= PLAT_PATH_MAX) return false;
+    if (n >= PLAT_PATH_MAX || (!n && plat_test_run())) return false;   /* a hidden test never uses the files of the user */
     if (!n) {
         wchar_t app[PLAT_PATH_MAX];
         if (!plat_playwin_app_data(app)) return false;
@@ -113,6 +113,8 @@ static int saved_index(const char *name) {
         if (!strcmp(O.saved_names[i], name)) return i;
     return -1;
 }
+
+bool opts_saved(const char *name) { return saved_index(name) >= 0; }
 
 static void remember(const char *name, const char *value) {
     int i = saved_index(name);

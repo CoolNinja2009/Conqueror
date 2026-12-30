@@ -12,6 +12,7 @@ void opts_load_config(void);       /* before mpv_initialize */
 void opts_toggle(void);
 bool opts_open(void);
 void opts_panel(BareVec2 size);
+bool opts_saved(const char *name); /* the user set this option in the panel */
 bool opts_typing(void);            /* a text field in the panel has the keyboard */
 bool opts_hovered(void);           /* the mouse is over the panel */
 /* A file of the player's state next to player.conf (CONQUEROR_STATE_DIR, or %APPDATA%\Conqueror). out holds

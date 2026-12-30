@@ -1,0 +1,50 @@
+# Conqueror Player: music and videos
+
+The player treats a queue of songs and a queue of videos as two different things. More than half songs gives music mode, all else gives video
+mode. *Queue options* > *This queue is* sets the mode by hand. Music mode plays without a gap and has shuffle. Video mode stops on the last
+picture and shows *Up next*.
+
+## Parts (`src/play/`)
+
+| File | Job |
+|---|---|
+| `plist.c` | The queue as data: the kind of a file, the mode, M3U8 read and write, the order without shuffle |
+| `shuffle.c` | The order of smart, plain and album shuffle |
+| `queue.c` | The queue of mpv and its copy with tags, the kept queue, folders, repeat |
+| `tagread.c`, `store.c` | The worker that reads tags. The choices (`player-prefs.conf`) and the plays (`player-plays.txt`) |
+| `panel.c`, `pages.c`, `kit.c` | The side panel (*Queue*, *Lyrics*, *Sound*, *Picture*, *Subtitles*) and the shared controls |
+| `art.c`, `artjob.c`, `../covergen.c` | The picture of an item, the search for missing covers, and the covers that are drawn from names |
+| `details.c`, `tagjob.c`, `../tagfind.c`, `../tagwrite.c` | *Song details*: the sheet, its worker, the match rules, the write with a journal |
+| `lyrics.c`, `lyricjob.c` | The reader of LRC files, and the search for words |
+| `sound.c`, `soundrule.c`, `loud.c` | The equalizer, even loudness, crossfade, night sound and the sleep timer |
+
+## Rules that are easy to break
+
+- **Song details.** A write needs a sure match: the title, the artist and the length must agree. A song without a sure match stays as it is. The
+  journal `player-tags-undo.txt` is on the disk before the first write, so *Undo last change* also works after a crash.
+  A change goes to `player-tags-undo.txt.new` until its first song is written, so a change that fails keeps the undo before it. A value that
+  is too long to show is never changed, and a name that is too long is never cut.
+- **Files that the player has open.** The song that plays, the next song (mpv opens it early) and the old song of a crossfade are written later,
+  or when the player closes.
+- **Two windows.** Both use the same state files. A write reads the file again and adds only its own changes. *Clear playback history* in
+  Conqueror writes `player-cleared`, so a player that is open does not bring the old plays back.
+- **Commands to mpv.** mpv keeps about 1,000 answers. `queue.c` sends 400 commands at most and keeps the rest, or a long queue loses songs.
+- **The order of covers.** The choice of the user, the file, a picture next to the song, the internet, then a generated cover. A generated
+  cover is never saved and never goes to a file. Large views show "Generated cover".
+- **Requests.** `src/webget.c` makes all of them. They contain the artist, title, album and length of a song, never a path. The switch for online
+  search in Settings stops all of them, and private playback asks for nothing.
+- **Lyrics.** An `.lrc` file next to the song, the tag of the file, the cache (`lyrics` in the state folder), then LRCLIB. "Not found" stays for
+  7 days. "No internet" does not stay.
+- **Gapless.** mpv opens the next song early. With the same format, the samples join without a gap. With the equalizer on, mpv starts the filter
+  again for each file. A small step at the joint is then possible.
+- **Crossfade.** A second mpv plays the end of the old song. There is no fade between songs that follow each other on an album, for songs
+  below 30 seconds, for repeat one, and with exclusive audio. A move inside the song ends the fade.
+- **Even loudness.** ReplayGain tags come first: album gain in the order of the album, track gain in shuffle. ffmpeg measures a song without
+  tags (EBU R 128). The target is -18 LUFS with a true peak of -1 dB at most. `player-loudness.txt` keeps the results.
+- **Volume.** Loudness, crossfade and the sleep timer change `volume-gain` only. The volume of the user stays.
+
+## Tests
+
+- Without a window: `test_plist`, `test_shuffle`, `test_tagfind`, `test_tagwrite`, `test_covergen`, `test_lyrics`, `test_soundrule`, `test_store`, `test_covers`.
+- Hidden window: `python tools/test_player.py <build folder> [script.test]`. It makes its own media, answers as the music databases do, and
+  makes no sound. `--keep <folder>` keeps the media for the next run.

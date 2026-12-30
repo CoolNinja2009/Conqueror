@@ -1,0 +1,8 @@
+# open: Shows/Tidewater/Season 1/Tidewater S01E01 The Ferry.mkv
+# file: player-queue.m3u8 has S01E03 Lanterns.mkv
+click button "Playlist"
+expect text "3 videos  ·  4:00"
+shot "queue_video.png"
+click button "Next"
+wait 1
+shot "queue_video2.png"
