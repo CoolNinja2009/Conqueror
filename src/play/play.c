@@ -225,6 +225,8 @@ static void observe(void) {
         { OB_AB_B, "ab-loop-b", MPV_FORMAT_DOUBLE }, { OB_CHAPTER, "chapter", MPV_FORMAT_INT64 },
         { OB_LOOP_FILE, "loop-file", MPV_FORMAT_STRING },
     };
+    int paused = 0;   /* the first message about it can come some frames later, and a file that opens paused must not count as heard */
+    if (M.mpv_get_property(P.mpv, "pause", MPV_FORMAT_FLAG, &paused) >= 0) P.pause = paused;
     for (size_t i = 0; i < sizeof obs / sizeof obs[0]; i++) M.mpv_observe_property(P.mpv, (uint64_t)obs[i].id, obs[i].name, obs[i].f);
 }
 
