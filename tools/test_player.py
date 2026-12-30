@@ -200,6 +200,7 @@ def make_media(root, ffmpeg):
 
 def main():
     keep, ffmpeg = option('--keep'), option('--ffmpeg')
+    sys.stdout.reconfigure(errors='replace')      # a log file can't show every name
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     build = os.path.abspath(sys.argv[1])
