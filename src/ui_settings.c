@@ -262,7 +262,7 @@ static void appearance(void) {
             if (card < 0) card = app_fast_gpu();
             divider();
             int gpu = choice("set_gpu", "Graphics card",
-                             "Power saving draws on the integrated card. High performance can make Liquid smoother, but uses more power. Changes the next time you start Conqueror.",
+                             "High performance draws on the faster card. Power saving draws on the integrated card, but Liquid can be less smooth. Changes the next time you start Conqueror.",
                              cards, 2, card);
             if (gpu >= 0) card = app_fast_gpu_set(gpu == 1) ? gpu : app_fast_gpu();
         }
