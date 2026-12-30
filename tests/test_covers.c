@@ -461,6 +461,18 @@ static int calls(void) {
     return strstr(text, "bad:") ? -1 : n;
 }
 
+/* Stops when the program runs: it writes its call first. After 20 seconds in any case. */
+static bool stop_started(void *ctx) {
+    wchar_t path[MAX_PATH * 3];
+    _snwprintf(path, MAX_PATH * 3, L"%ls\\calls.txt", stub_dir);
+    WIN32_FILE_ATTRIBUTE_DATA d;
+    DWORD *at = ctx;
+    bool runs = GetFileAttributesExW(path, GetFileExInfoStandard, &d) && d.nFileSizeLow;
+    if (!runs && GetTickCount() - *at < 20000) return false;
+    *at = GetTickCount();
+    return true;
+}
+
 static void upload(const char *id, const char *title, const char *track, int length) {
     char text[1024];
     wchar_t name[32];
@@ -471,7 +483,6 @@ static void upload(const char *id, const char *title, const char *track, int len
     answer(name, text);
 }
 
-static bool stop_now(void *ctx) { return GetTickCount() > *(DWORD *)ctx; }
 
 /* With no server for the pictures (CONQUEROR_WEB_SERVER is empty), a search stops before the picture: the records and the calls are what counts here.
  * tests/bare_player/covers_youtube.test has a server. */
@@ -510,9 +521,9 @@ TEST(youtube) {
     CHECK(covers_find(song, 1, 1, NULL, NULL, NULL, pic, MAX_PATH * 2) != COVERS_FOUND);
     CHECK(calls() == 0);                                        /* no length */
 
-    DWORD soon = GetTickCount() + 700;
+    DWORD soon = GetTickCount();
     answer(L"wait", "x");
-    CHECK(covers_find(song, 1, 1, &tags, stop_now, &soon, pic, MAX_PATH * 2) == COVERS_BUSY);
+    CHECK(covers_find(song, 1, 1, &tags, stop_started, &soon, pic, MAX_PATH * 2) == COVERS_BUSY);
     CHECK(GetTickCount() - soon < 5000);
     answer(L"wait", NULL);
     CHECK(calls() == 1);
