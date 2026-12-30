@@ -35,7 +35,9 @@ target_sources(ConquerorPlayer PRIVATE
     src/play/details.c
     src/play/kit.c
     src/play/loud.c
+    src/play/lyricfind.c
     src/play/lyricjob.c
+    src/play/lyricmany.c
     src/play/pages.c
     src/play/panel.c
     src/play/queue.c
@@ -48,7 +50,7 @@ target_sources(ConquerorPlayer PRIVATE
 target_link_libraries(ConquerorPlayer PRIVATE conq_play)
 target_sources(Conqueror PRIVATE src/covergen_ui.c)
 
-foreach(name plist shuffle tagfind tagwrite covergen lyrics soundrule store ytcover toolfind taste acoustid soundid)
+foreach(name plist shuffle tagfind tagwrite covergen lyrics soundrule store ytcover toolfind taste acoustid soundid lyricfind)
     set(source tests/test_${name}.c)
     if(NOT WIN32)
         conqueror_test_source(test_${name} source)
@@ -66,6 +68,13 @@ endforeach()
 target_sources(test_store PRIVATE src/play/store.c)
 target_sources(test_soundid PRIVATE src/play/soundid.c src/play/store.c)
 target_include_directories(test_soundid PRIVATE ${BARE_DIR}/include)
+# test_lyricfind has a small web server, and tests/ytdlp_stub.c in the place of yt-dlp.
+target_sources(test_lyricfind PRIVATE src/play/lyricfind.c src/play/store.c)
+target_include_directories(test_lyricfind PRIVATE ${BARE_DIR}/include)
+if(WIN32)
+    target_link_libraries(test_lyricfind PRIVATE ws2_32)
+endif()
+add_dependencies(test_lyricfind ytdlp_stub)
 # bench_shuffle <player-log.txt>: are the new rules of the shuffle better than the old ones for this listener? By hand.
 add_executable(bench_shuffle EXCLUDE_FROM_ALL tests/bench_shuffle.c src/play/store.c)
 target_compile_options(bench_shuffle PRIVATE ${SPLORER_WARNINGS})

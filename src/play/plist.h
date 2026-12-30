@@ -25,6 +25,7 @@ typedef struct PlistItem {
     uint64_t size, written;     /* of the file, 0: not known */
     bool    asked, read;        /* the tags of the file: their read was asked for, and it ended */
     bool    next;               /* "Play next" put it here, and it did not play yet */
+    bool    picked;             /* the user selected it in the queue */
     PlistKind kind;
 } PlistItem;
 

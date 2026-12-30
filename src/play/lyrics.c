@@ -1,6 +1,7 @@
 /* lyrics.c: see lyrics.h. */
 #include "lyrics.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -152,6 +153,97 @@ bool lyrics_read(Lyrics *l, const char *raw, size_t len) {
     }
     if (!l->n) { lyrics_free(l); return false; }
     return true;
+}
+
+/* ---- subtitles ---- */
+
+#define QUIET 4.0       /* seconds without words that get an empty line */
+#define SONG_LINES 4    /* fewer lines are a note, not the words of a song */
+
+/* "00:01:02.500" or "01:02.500" at s. The characters that it has, or 0. */
+static int cue_time(const char *s, double *at) {
+    size_t n = strspn(s, "0123456789:.");
+    char t[24];
+    if (n < 5 || n >= sizeof t - 1) return 0;
+    memcpy(t, s, n);
+    t[n] = ']';
+    t[n + 1] = 0;
+    return stamp(t, ']', at) ? (int)n : 0;
+}
+
+/* One line of a cue without its styles, its signs of music and the sounds in brackets. The result is in s. */
+static void cue_text(char *s) {
+    static const struct { const char *from, *to; } swap[] = { { "&amp;", "&" }, { "&lt;", "<" }, { "&gt;", ">" }, { "&nbsp;", " " }, { "&#39;", "'" }, { "&quot;", "\"" }, { "&lrm;", "" },
+        { "&rlm;", "" }, { "\xC2\xA0", " " }, { "\xE2\x80\x8B", "" }, { "\xE2\x99\xAA", "" }, { "\xE2\x99\xAB", "" }, { "\xE2\x99\xAC", "" }, { "\t", " " } };
+    char *o = s;
+    for (const char *c = s; *c;) {
+        const char *end = *c == '<' ? strchr(c, '>') : NULL;
+        if (end) { c = end + 1; continue; }
+        size_t i = 0, k = sizeof swap / sizeof *swap;
+        while (i < k && strncmp(c, swap[i].from, strlen(swap[i].from))) i++;
+        if (i == k) { *o++ = *c++; continue; }
+        c += strlen(swap[i].from);
+        for (const char *t = swap[i].to; *t; t++) *o++ = *t;   /* never longer than what it replaces */
+    }
+    *o = 0;
+    size_t lead = strspn(s, " #"), n = strlen(s);
+    if (lead == n) { *s = 0; return; }
+    while (n > lead && (s[n - 1] == ' ' || s[n - 1] == '#')) n--;
+    memmove(s, s + lead, n - lead);
+    s[n - lead] = 0;
+    n -= lead;
+    if ((s[0] == '[' && strchr(s, ']') == s + n - 1) || (s[0] == '(' && strchr(s, ')') == s + n - 1 && strstr(s, "usic"))) *s = 0;   /* "[Music]" */
+}
+
+typedef struct Out { char *text; size_t n, cap; int lines; } Out;
+
+static void out_line(Out *o, double at, const char *text) {
+    size_t need = o->n + strlen(text) + 32;
+    if (need > o->cap) {
+        char *t = realloc(o->text, need * 2);
+        if (!t) return;
+        o->text = t;
+        o->cap = need * 2;
+    }
+    int hundredths = (int)(at * 100 + 0.5);
+    o->n += (size_t)sprintf(o->text + o->n, "[%02d:%02d.%02d]%s\n", hundredths / 6000, hundredths / 100 % 60, hundredths % 100, text);
+    o->lines += text[0] != 0;
+}
+
+char *lyrics_from_vtt(const char *raw, size_t len) {
+    char *text = decode(raw, len), last[200] = "";
+    Out o = { 0 };
+    double quiet = -1, before = -10;   /* the end of the last words, and the start of the last line */
+    for (char *s = text; s && *s;) {
+        char *line = s, *arrow;
+        size_t n = strcspn(s, "\r\n");
+        s += n + (s[n] == '\r' && s[n + 1] == '\n' ? 2 : s[n] ? 1 : 0);
+        line[n] = 0;
+        double from, to;
+        if ((arrow = strstr(line, " --> ")) == NULL || !cue_time(line, &from) || !cue_time(arrow + 5 + strspn(arrow + 5, " "), &to) || to < from || from > 35000) continue;
+        char *words[8];
+        int k = 0;
+        while (*s && *s != '\r' && *s != '\n') {
+            char *w = s;
+            n = strcspn(s, "\r\n");
+            s += n + (s[n] == '\r' && s[n + 1] == '\n' ? 2 : s[n] ? 1 : 0);
+            w[n] = 0;
+            cue_text(w);
+            if (w[0] && k < 8) words[k++] = w;
+        }
+        for (int i = 0; i < k && o.lines < MAX_LINES; i++) {   /* the lines of one cue share its time */
+            double at = from + (to - from) * i / k;
+            if (i == 0 && quiet >= 0 && at - quiet > QUIET) out_line(&o, quiet, "");
+            if (at - before < 1 && !strncmp(last, words[i], sizeof last - 1)) continue;   /* a style that changes in the middle of a line */
+            out_line(&o, at, words[i]);
+            snprintf(last, sizeof last, "%s", words[i]);
+            before = at;
+        }
+        if (k) quiet = to;
+    }
+    free(text);
+    if (o.lines < SONG_LINES) { free(o.text); return NULL; }
+    return o.text;
 }
 
 void lyrics_free(Lyrics *l) {

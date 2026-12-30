@@ -10,6 +10,7 @@
 #include "art.h"
 #include "details.h"
 #include "kit.h"
+#include "lyricmany.h"
 #include "queue.h"
 #include "store.h"
 #include "ui.h"
@@ -31,6 +32,7 @@ static struct {
     float press_y, grab;
     int to;
     int64_t cover_of;           /* the item whose cover the user chooses */
+    int64_t picked;             /* the row that a selection with Shift starts from */
     int64_t followed;           /* the list scrolled to this item when it started */
 } S;
 
@@ -55,6 +57,50 @@ void side_toggle(Side s) {
 void side_close(void) { if (S.side) side_toggle(side_open()); }
 bool side_hovered(void) { return S.side && S.hovered; }
 float side_width(BareVec2 size) { return side_open() && size.y >= 300 ? fminf(372, size.x - 24) : 0; }
+
+static bool contains(const char *text, const char *find) {
+    for (; *text; text++) {
+        size_t i = 0;
+        while (find[i] && text[i] && (text[i] | 32) == (find[i] | 32)) i++;
+        if (!find[i]) return true;
+    }
+    return !find[0];
+}
+
+static bool matches(const PlistItem *it) {
+    return contains(it->title, S.find) || contains(it->artist, S.find) || contains(it->album, S.find) || contains(kit_base_name(it->path), S.find);
+}
+
+/* ---- the selection (Ctrl+click and Shift+click) ---- */
+
+static int picked_count(void) {
+    int n = 0;
+    for (int i = 0; i < Q.l.n; i++) n += Q.l.v[i].picked;
+    return n;
+}
+
+static void pick_none(void) { for (int i = 0; i < Q.l.n; i++) Q.l.v[i].picked = false; S.picked = 0; }
+
+/* True: the click selects, and it does not play. */
+static bool pick(int i) {
+    bool range = bare_key_down(BARE_KEY_SHIFT);
+    if (!range && !bare_key_down(BARE_KEY_SHORTCUT)) { pick_none(); return false; }
+    int from = range && S.picked ? queue_find(S.picked) : -1;
+    if (from < 0) Q.l.v[i].picked = range || !Q.l.v[i].picked;
+    for (int k = from < i ? from : i; from >= 0 && k <= (from < i ? i : from); k++)
+        if (!S.find[0] || matches(&Q.l.v[k])) Q.l.v[k].picked = true;   /* only the rows that show */
+    if (from < 0) S.picked = Q.l.v[i].id;
+    return true;
+}
+
+/* The selected songs when the song belongs to a selection, else the song itself. The strings stay in the queue. For free(). */
+static PlistItem *picked_with(int i, int *n) {
+    PlistItem *v = malloc(sizeof *v * (size_t)Q.l.n);
+    *n = 0;
+    for (int k = 0; v && k < Q.l.n; k++)
+        if (Q.l.v[i].picked ? Q.l.v[k].picked && Q.l.v[k].kind == PLIST_SONG : k == i) v[(*n)++] = Q.l.v[k];
+    return v;
+}
 
 /* ---- the menus ---- */
 
@@ -88,7 +134,21 @@ bool side_item_menu(int64_t id) {
                 if ((art == ART_ONLINE || art == ART_YOUTUBE || art == ART_VIDEO) && kit_menu_row(BARE_ID("im_wrong"), "Wrong cover", "", false)) { art_wrong(it); return true; }
                 if (art == ART_OWN && kit_menu_row(BARE_ID("im_own"), "Remove my cover", "", false)) { art_remove_own(it); return true; }
             }
-            if (it->kind == PLIST_SONG && kit_menu_row(BARE_ID("im_details"), "Get song details\xE2\x80\xA6", "", false)) { details_open(it, 1); return true; }
+            if (it->kind == PLIST_SONG) {
+                int picked = it->picked ? picked_count() : 1, n;
+                char label[80];
+                snprintf(label, sizeof label, picked > 1 ? "Get song details of %d songs\xE2\x80\xA6" : "Get song details\xE2\x80\xA6", picked);
+                bool details = kit_menu_row(BARE_ID("im_details"), label, "", false);
+                snprintf(label, sizeof label, picked > 1 ? "Get lyrics for %d songs" : "Get lyrics", picked);
+                bool lyrics = lyricmany_can() && kit_menu_row(BARE_ID("im_lyrics"), label, "", false);
+                if (details || lyrics) {
+                    PlistItem *v = picked_with(i, &n);
+                    if (v && details) details_open(v, n);
+                    if (v && lyrics) lyricmany_start_items(v, n);
+                    free(v);
+                    return true;
+                }
+            }
             if (kit_menu_row(BARE_ID("im_folder"), "Show in folder", "", false)) {
                 wchar_t w[4096];
                 if (plat_utf8_to_utf16(it->path, -1, w, 4096)) plat_playwin_show_in_folder(w);
@@ -113,6 +173,7 @@ bool side_queue_menu(void) {
     }
     if (queue_has_last() && kit_menu_row(BARE_ID("qm_last"), "Go back to the last queue", "", false)) { queue_open_last(); done = true; }
     if (queue_music() && Q.l.n && kit_menu_row(BARE_ID("qm_details"), "Get song details\xE2\x80\xA6", "", false)) { details_open(Q.l.v, Q.l.n); done = true; }
+    if (queue_music() && Q.l.n && lyricmany_can() && kit_menu_row(BARE_ID("qm_lyrics"), "Get lyrics", "", false)) { lyricmany_start_items(Q.l.v, Q.l.n); done = true; }
     int looked, all;
     if (queue_music() && Q.l.n && !art_finding(&looked, &all) && kit_menu_row(BARE_ID("qm_covers"), "Find missing covers", "", false)) { art_find_all(); done = true; }
     kit_separator();
@@ -151,15 +212,6 @@ void side_dialogs(void) {
 
 /* ---- the queue ---- */
 
-static bool contains(const char *text, const char *find) {
-    for (; *text; text++) {
-        size_t i = 0;
-        while (find[i] && text[i] && (text[i] | 32) == (find[i] | 32)) i++;
-        if (!find[i]) return true;
-    }
-    return !find[0];
-}
-
 static void filter(void) {
     if (S.shown_for == Q.changes && !strcmp(S.shown_find, S.find)) return;
     S.shown_for = Q.changes;
@@ -168,8 +220,7 @@ static void filter(void) {
     if (!S.find[0]) return;
     for (int i = 0; i < Q.l.n && S.nshown < (int)(sizeof S.shown / sizeof *S.shown); i++) {
         const PlistItem *it = &Q.l.v[i];
-        if (contains(it->title, S.find) || contains(it->artist, S.find) || contains(it->album, S.find) || contains(kit_base_name(it->path), S.find))
-            S.shown[S.nshown++] = i;
+        if (matches(it)) S.shown[S.nshown++] = i;
     }
 }
 
@@ -186,11 +237,11 @@ static void row(int i, bool ghost) {
     if (it->length > 0) kit_time(len, sizeof len, it->length);
     snprintf(name, sizeof name, "%s%s%s", title, music && it->artist[0] ? ", " : "", music ? it->artist : "");
     Plays p = it->kind == PLIST_VIDEO ? plays_of(it->path) : (Plays){ 0 };
-    snprintf(value, sizeof value, "%s%s%s", it->next ? "Next, " : p.plays ? "Watched, " : "", len, p.part > 0 ? ", started" : "");
+    snprintf(value, sizeof value, "%s%s%s%s", it->picked && !ghost ? "Selected, " : "", it->next ? "Next, " : p.plays ? "Watched, " : "", len, p.part > 0 ? ", started" : "");
     bool taken = false;
     float pw = music ? 40.0f : 71.0f;
     bare_row(.id = ghost ? BARE_ID("ghost_row") : row_id(it, i), .width = BARE_GROW, .height = ROW - 2, .pad = { 5, 8, 5, 7 }, .gap = 10, .radius = 10, .align = BARE_CENTER,
-             .color = ghost ? BARE_RGBA(52, 52, 62, 250) : now ? BARE_RGBA(72, 160, 255, 46) : BARE_CLEAR, .hover = { .color = now || ghost ? BARE_CLEAR : HOVER },
+             .color = ghost ? BARE_RGBA(52, 52, 62, 250) : now ? BARE_RGBA(72, 160, 255, 46) : it->picked ? BARE_RGBA(255, 255, 255, 30) : BARE_CLEAR, .hover = { .color = now || ghost ? BARE_CLEAR : HOVER },
              .opacity = !ghost && S.drag && S.drag == it->id ? 0.25f : 1, .shadow = ghost ? SHADOW : (BareShadow){ 0 }, .cursor = BARE_CURSOR_HAND, .focusable = !ghost,
              .passthrough = ghost, .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = name, .value = value, .selected = now, .index = i + 1, .count = Q.l.n }) {
         BareState st = bare_this();
@@ -220,7 +271,7 @@ static void row(int i, bool ghost) {
             S.press = it->id;
             S.press_y = bare_mouse().y;
             S.grab = S.press_y - st.rect.y;
-        } else if ((st.clicked && !S.drag) || kit_key_pressed(st)) queue_play(i);
+        } else if (((st.clicked && !S.drag) || kit_key_pressed(st)) && !pick(i)) queue_play(i);
         if (st.focused && bare_key_pressed(BARE_KEY_DELETE)) queue_remove(i);
     }
 }
@@ -271,6 +322,7 @@ static void queue_page(void) {
             if (kit_button(BARE_ID("q_covers_stop"), "Stop", false, false)) art_stop_finding();
         }
     }
+    if (queue_music()) lyricmany_row(0);
     if (Q.l.n > 7 || S.find[0]) kit_field(BARE_ID("q_find"), S.find, sizeof S.find, "Find in the queue", BARE_GROW);
     filter();
     bool found = S.find[0] != 0;

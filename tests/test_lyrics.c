@@ -2,6 +2,7 @@
 #include "test.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "lyrics.h"
@@ -36,6 +37,21 @@ TEST(plain) {
     lyrics_free(&l);
     CHECK(!read_text(&l, "") && !read_text(&l, "\n \n") && !read_text(&l, "[ti:Nothing]\n[00:01.00]\n"));
 }
+TEST(subtitles) {
+    static const char vtt[] = "WEBVTT\r\nKind: captions\r\nLanguage: en\r\n\r\n00:00:01.360 --> 00:00:03.040\r\n[\xE2\x99\xAA\xE2\x99\xAA]\r\n\r\n"
+        "00:00:18.640 --> 00:00:21.880 align:start position:0%\r\n\xE2\x99\xAA <c.colorE5E5E5>One &amp; two</c> \xE2\x99\xAA\r\n\r\n"
+        "7\r\n00:00:22.000 --> 00:00:26.000\r\n# Three\r\nfour #\r\n\r\n00:00:26.200 --> 00:00:27.000\r\n[Applause]\r\n\r\n"
+        "01:00:40.000 --> 01:00:42.000\r\nFive\r\n\r\n01:00:40.300 --> 01:00:42.000\r\nFive\r\n\r\n01:00:43.000 --> 01:00:44.000\r\nFive\r\n";
+    char *t = lyrics_from_vtt(vtt, sizeof vtt - 1);
+    CHECK(t && !strcmp(t, "[00:18.64]One & two\n[00:22.00]Three\n[00:24.00]four\n[00:26.00]\n[60:40.00]Five\n[60:43.00]Five\n"));
+    if (!t) return;
+    Lyrics l;
+    CHECK(read_text(&l, t) && l.synced && l.n == 6 && near_to(l.v[4].at, 3640) && !l.v[3].text[0]);
+    lyrics_free(&l);
+    free(t);
+    CHECK(!lyrics_from_vtt("WEBVTT\n\n00:01.000 --> 00:02.000\nSubscribe\n", 45) && !lyrics_from_vtt("", 0) && !lyrics_from_vtt("00:01 --> x", 11));
+    CHECK(!lyrics_from_vtt("00:00:01.000 --> 00:00:02.000", 29));
+}
 TEST(encodings) {
     Lyrics l;
     CHECK(lyrics_read(&l, "\xFF\xFE[\0" "0\0" "0\0:\0" "0\0" "1\0]\0\xE5\0\x3D\xD8\x00\xDE", 22));
@@ -64,6 +80,7 @@ int main(void) {
     RUN(times);
     RUN(offset_and_words);
     RUN(plain);
+    RUN(subtitles);
     RUN(encodings);
     RUN(damaged);
     return TEST_EXIT();

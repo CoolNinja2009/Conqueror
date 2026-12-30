@@ -7,6 +7,7 @@
 
 #include "covers.h"
 #include "kit.h"
+#include "lyricmany.h"
 #include "queue.h"
 #include "soundid.h"
 #include "sound.h"
@@ -184,6 +185,13 @@ static void song_fields(TagRow *r) {
     }
 }
 
+static void get_lyrics(const TagRow *rows, int n) {
+    int64_t *ids = malloc(sizeof *ids * (size_t)n);
+    for (int i = 0; ids && i < n; i++) ids[i] = rows[i].id;
+    if (ids) lyricmany_start(ids, n);
+    free(ids);
+}
+
 void details_sheet(BareVec2 size) {
     if (!S.open) return;
     int n, songs = 0, waits = 0, sounds = 0;
@@ -231,11 +239,13 @@ void details_sheet(BareVec2 size) {
                                 .scroll = BARE_SCROLL_Y, .a11y = { .role = BARE_ROLE_GROUP, .label = "Fields" }) { song_fields(&rows[S.at]); }
                 }
             }
+            lyricmany_row(1);
             bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {
                 bare_text(S.online ? who_gets() : " ", .size = 11.5f, .color = FAINT, .nowrap = true, .ellipsis = true, .max_lines = 1);
                 bare_box(.width = BARE_GROW);
                 if (job == TAGJOB_SEARCH) { if (kit_button(BARE_ID("dt_stop"), "Stop", false, false)) tagjob_cancel(); }
                 else if (S.undo && kit_button(BARE_ID("dt_undo"), "Undo last change", false, job != TAGJOB_NONE && !tagjob_rests())) tagjob_undo();
+                if (S.online && n && lyricmany_can() && kit_button(BARE_ID("dt_lyrics"), "Get lyrics", false, false)) get_lyrics(rows, n);
                 kit_count(count, sizeof count, songs, "song", "songs");
                 snprintf(text, sizeof text, songs ? "Change %s" : "Change songs", count);
                 if (kit_button(BARE_ID("dt_write"), text, true, !songs || job != TAGJOB_NONE)) tagjob_write(S.replace);

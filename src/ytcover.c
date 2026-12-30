@@ -133,6 +133,51 @@ static void line(char *out, size_t cap, const char *in) {
     out[n] = 0;
 }
 
+void ytcover_channel(char *name) {
+    static const char *const ends[] = { " - Topic", "VEVO", " Official" };
+    for (int i = 0; i < 3; i++) {
+        size_t n = strlen(name), m = strlen(ends[i]);
+        if (n > m && !strcmp(name + n - m, ends[i])) name[n - m] = 0;
+    }
+}
+
+bool ytcover_names(const YtFacts *f, char artist[COVERS_TEXT], char title[COVERS_TEXT]) {
+    if (f->album) {
+        snprintf(title, COVERS_TEXT, "%s", f->track);
+        snprintf(artist, COVERS_TEXT, "%s", f->artist);
+        return true;
+    }
+    char name[COVERS_TEXT + 4], clean[COVERS_TEXT];
+    CoverSong s;
+    snprintf(name, sizeof name, "%s.x", f->title);                 /* the name of a file has an end */
+    for (char *c = name; *c; c++) if (plat_is_sep(*c)) *c = ' ';
+    if (!covers_song_from_name(name, &s)) return false;
+    if (!s.artist[0]) {
+        snprintf(s.artist, sizeof s.artist, "%s", f->channel);
+        ytcover_channel(s.artist);
+    }
+    covers_clean(s.title, clean, sizeof clean);
+    snprintf(title, COVERS_TEXT, "%s", covers_version(s.title) ? s.title : clean);   /* "live" can be in brackets */
+    snprintf(artist, COVERS_TEXT, "%s", s.artist);
+    return true;
+}
+
+/* The subtitles of a person in the language of the song. A translation is not what is sung. Without a language, only a single one counts. */
+static void pick_words(const JsonNode *root, char out[24]) {
+    const JsonNode *all = json_get(root, "subtitles");
+    const char *lang = json_get_str(root, "language"), *only = NULL, *same = NULL;
+    size_t len = lang ? strcspn(lang, "-") : 0;
+    int n = 0;
+    for (const JsonNode *c = all && all->type == JSON_OBJECT ? all->child : NULL; c; c = c->next) {
+        const char *k = c->key;
+        if (!k || !k[0] || k[0] == '-' || strlen(k) > 23 || !strcmp(k, "live_chat") || strspn(k, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") != strlen(k)) continue;
+        n++;
+        only = k;
+        if (len && strcspn(k, "-") == len && !strncmp(k, lang, len) && (!same || !strcmp(k, lang))) same = k;
+    }
+    snprintf(out, 24, "%s", same ? same : n == 1 && !len ? only : "-");
+}
+
 bool ytcover_read(const char *json, size_t len, YtFacts *f) {
     *f = (YtFacts){ 0 };
     JsonNode *root = json_parse(json, len);
@@ -147,6 +192,7 @@ bool ytcover_read(const char *json, size_t len, YtFacts *f) {
         line(f->track, sizeof f->track, json_get_str(root, "track"));
         line(f->release, sizeof f->release, json_get_str(root, "album"));
         f->album = about && !strncmp(about, "Provided to YouTube by", 22) && f->artist[0] && f->track[0];
+        pick_words(root, f->words);
         const JsonNode *list = json_get(root, "thumbnails");
         double best = 0;
         for (const JsonNode *t = list ? list->child : NULL; t; t = t->next) {
@@ -301,6 +347,7 @@ static int read_facts(const char *id, YtFacts *f) {
             else if (!strcmp(s, "track")) snprintf(f->track, sizeof f->track, "%s", v);
             else if (!strcmp(s, "album")) snprintf(f->release, sizeof f->release, "%s", v);
             else if (!strcmp(s, "picture")) snprintf(f->picture, sizeof f->picture, "%s", v);
+            else if (!strcmp(s, "words")) snprintf(f->words, sizeof f->words, "%s", v);
         }
     free(text);
     return f->id[0] ? found : -1;
@@ -311,8 +358,8 @@ static void write_facts(const char *id, const YtFacts *f) {
     char *text = malloc(4096);
     int n = 0;
     if (text && f)
-        n = snprintf(text, 4096, "id %s\nok 1\nlength %.0f\nyear %d\ntrack-of-album %d\ntitle %s\nchannel %s\nartist %s\ntrack %s\nalbum %s\npicture %s\n", id, f->length, f->year,
-                     f->album, f->title, f->channel, f->artist, f->track, f->release, f->picture);
+        n = snprintf(text, 4096, "id %s\nok 1\nlength %.0f\nyear %d\ntrack-of-album %d\ntitle %s\nchannel %s\nartist %s\ntrack %s\nalbum %s\npicture %s\nwords %s\n", id, f->length, f->year,
+                     f->album, f->title, f->channel, f->artist, f->track, f->release, f->picture, f->words);
     else if (text) n = snprintf(text, 4096, "id %s\nnone %llu\n", id, (unsigned long long)plat_time_now());
     if (n > 0 && n < 4096 && covers_file(path, COVERS_PATH, L"i-", id_hash(id), L".txt")) covers_write_file(path, text, (size_t)n);
     free(text);
@@ -378,12 +425,14 @@ static void end_call(void) {
 static bool find_tool(wchar_t *out) { return tool_find(L"yt-dlp", L"CONQUEROR_YTDLP", out, COVERS_PATH); }
 bool ytcover_ready(void) { wchar_t exe[COVERS_PATH]; return find_tool(exe); }
 
-/* The JSON of one address, for free(). Call it between begin_call and end_call. */
-static YtAnswer call(const char *url, bool list, char **json, size_t *len, bool (*stop)(void *), void *ctx) {
+typedef struct Words { const wchar_t *lang, *to; } Words;   /* the subtitles to write, and the template of their file */
+
+/* The JSON of one address, for free(). With words, YT_FOUND only tells that yt-dlp had no error. Call it between begin_call and end_call. */
+static YtAnswer call(const char *url, bool list, const Words *words, char **json, size_t *len, bool (*stop)(void *), void *ctx) {
     wchar_t exe[COVERS_PATH], *wide = malloc(sizeof *wide * COVERS_PATH);
     *json = NULL;
     if (!wide || paused() || !find_tool(exe) || plat_utf8_to_utf16(url, -1, wide, COVERS_PATH) <= 0 || !spend()) { free(wide); return YT_LATER; }
-    const wchar_t *args[20];
+    const wchar_t *args[28];
     int n = 0;
     args[n++] = exe;
     args[n++] = L"--ignore-config";       /* no file of the user, so no cookies */
@@ -391,7 +440,16 @@ static YtAnswer call(const char *url, bool list, char **json, size_t *len, bool 
     args[n++] = L"--no-warnings";
     if (list) { args[n++] = L"--flat-playlist"; args[n++] = L"--playlist-items"; args[n++] = L"1-8"; }
     else { args[n++] = L"--skip-download"; args[n++] = L"--ignore-no-formats-error"; args[n++] = L"--no-playlist"; }
-    args[n++] = L"-J";
+    if (words) {   /* never --write-auto-subs: a program made those */
+        args[n++] = L"--quiet";
+        args[n++] = L"--write-subs";
+        args[n++] = L"--sub-langs";
+        args[n++] = words->lang;
+        args[n++] = L"--sub-format";
+        args[n++] = L"vtt";
+        args[n++] = L"-o";
+        args[n++] = words->to;
+    } else args[n++] = L"-J";
     args[n++] = L"--encoding";
     args[n++] = L"utf-8";
     args[n++] = L"--socket-timeout";
@@ -405,7 +463,7 @@ static YtAnswer call(const char *url, bool list, char **json, size_t *len, bool 
     YtAnswer a = YT_LATER;
     if (end == RUN_STOPPED) a = YT_STOPPED;
     else if (end != RUN_ENDED) a = YT_LATER;
-    else if (!out.code && out.size && out.text[0] == '{') a = YT_FOUND;
+    else if (!out.code && (words || (out.size && out.text[0] == '{'))) a = YT_FOUND;
     else if (!out.code || out.code == 2 || strstr(e, "not a bot") || strstr(e, "HTTP Error 429") || strstr(e, "HTTP Error 403")) pause_now();   /* 2: an old yt-dlp */
     else if (strstr(e, "unavailable") || strstr(e, "not available") || strstr(e, "Private video") || strstr(e, "removed") || strstr(e, "confirm your age") ||
              strstr(e, "members-only") || strstr(e, "Incomplete YouTube ID") || strstr(e, "is not a valid URL")) a = YT_NONE;
@@ -414,23 +472,63 @@ static YtAnswer call(const char *url, bool list, char **json, size_t *len, bool 
     return a;
 }
 
-YtAnswer ytcover_facts(const char *id, YtFacts *out, bool (*stop)(void *), void *ctx) {
+/* words: data without the languages of the subtitles are too old. */
+static int kept_facts(const char *id, YtFacts *out, bool words) {
     int have = read_facts(id, out);
+    return have > 0 && words && !out->words[0] ? -1 : have;
+}
+
+static YtAnswer facts(const char *id, YtFacts *out, bool words, bool (*stop)(void *), void *ctx) {
+    int have = kept_facts(id, out, words);
     if (have >= 0) return have ? YT_FOUND : YT_NONE;
     if (paused() || !ytcover_ready()) return YT_LATER;
     if (!begin_call(stop, ctx)) return YT_STOPPED;
-    have = read_facts(id, out);   /* the other worker asked for it while this one waited */
+    have = kept_facts(id, out, words);   /* the other worker asked for it while this one waited */
     YtAnswer a = have > 0 ? YT_FOUND : YT_NONE;
     if (have < 0) {
         char url[64], *json;
         size_t len = 0;
         snprintf(url, sizeof url, "https://www.youtube.com/watch?v=%s", id);
-        a = call(url, false, &json, &len, stop, ctx);
+        a = call(url, false, NULL, &json, &len, stop, ctx);
         if (a == YT_FOUND && !ytcover_read(json, len, out)) { pause_now(); a = YT_LATER; }
         if (a == YT_FOUND || a == YT_NONE) write_facts(id, a == YT_FOUND ? out : NULL);
         free(json);
     }
     end_call();
+    return a;
+}
+
+YtAnswer ytcover_facts(const char *id, YtFacts *out, bool (*stop)(void *), void *ctx) { return facts(id, out, false, stop, ctx); }
+
+YtAnswer ytcover_words(const char *id, const wchar_t *folder, char **vtt, bool (*stop)(void *), void *ctx) {
+    enum { ROOM = 1 << 18 };
+    YtFacts f;
+    *vtt = NULL;
+    YtAnswer a = facts(id, &f, true, stop, ctx);
+    if (a != YT_FOUND || !strcmp(f.words, "-")) return a == YT_FOUND ? YT_NONE : a;
+    wchar_t to[COVERS_PATH], form[COVERS_PATH * 2], file[COVERS_PATH + 40], lang[24];
+    int n = swprintf(to, COVERS_PATH, L"%ls" PLAT_SEPW L"words-%016llx.%u", folder, (unsigned long long)id_hash(id), (unsigned)plat_process_id()), k = 0;
+    if (n <= 0 || plat_utf8_to_utf16(f.words, -1, lang, 24) <= 0) return YT_LATER;
+    for (const wchar_t *c = to; *c; c++) {   /* "%" has a meaning in a template of yt-dlp */
+        if (*c == '%') form[k++] = *c;
+        form[k++] = *c;
+    }
+    form[k] = 0;
+    swprintf(file, COVERS_PATH + 40, L"%ls.%ls.vtt", to, lang);
+    if (paused() || !ytcover_ready()) return YT_LATER;
+    if (!begin_call(stop, ctx)) return YT_STOPPED;
+    char url[64], *none = NULL, *text = malloc(ROOM);
+    size_t len = 0;
+    snprintf(url, sizeof url, "https://www.youtube.com/watch?v=%s", id);
+    a = text ? call(url, false, &(Words){ lang, form }, &none, &len, stop, ctx) : YT_LATER;
+    end_call();
+    if (a == YT_FOUND) {
+        free(none);
+        if (covers_read_small(file, text, ROOM)) { *vtt = text; text = NULL; }
+        else a = YT_NONE;
+    }
+    plat_delete_file(file);
+    free(text);
     return a;
 }
 
@@ -488,17 +586,54 @@ static YtAnswer find_id(const char *id, double length, uint64_t hash, bool (*sto
     return a;
 }
 
-static YtAnswer search(const CoverSong *s, uint64_t hash, bool (*stop)(void *), void *ctx) {
-    char url[2048], ids[3][YT_ID], *json;
+/* The uploads of a search that can be the song: n of them. */
+static YtAnswer uploads(const CoverSong *s, char ids[3][YT_ID], int *count, bool (*stop)(void *), void *ctx) {
+    char url[2048], *json;
     size_t len = 0;
     int n = 0;
+    *count = 0;
     if (!ytcover_search(s, url, sizeof url)) return YT_NONE;
     if (paused() || !ytcover_ready()) return YT_LATER;
     if (!begin_call(stop, ctx)) return YT_STOPPED;
-    YtAnswer a = call(url, true, &json, &len, stop, ctx);
+    YtAnswer a = call(url, true, NULL, &json, &len, stop, ctx);
     if (a == YT_FOUND && (n = ytcover_pick(json, len, s, ids, 3)) < 0) { pause_now(); a = YT_LATER; }
     free(json);
     end_call();
+    if (a == YT_FOUND) *count = n;
+    return a;
+}
+
+static void no_upload(uint64_t hash) {
+    char now[32];
+    snprintf(now, sizeof now, "%llu", (unsigned long long)plat_time_now());
+    write_record(hash, "none", now);
+}
+
+YtAnswer ytcover_upload(const CoverSong *s, YtFacts *f, bool (*stop)(void *), void *ctx) {
+    char word[16], value[32], ids[3][YT_ID];
+    uint64_t hash = covers_song_hash(s);
+    int n;
+    if (read_record(hash, word, value)) {   /* the search for a cover knows it */
+        if (!strcmp(word, "wrong") || (!strcmp(word, "none") && young(value, NONE_FOR))) return YT_NONE;
+        if (!strcmp(word, "album") && ytcover_facts(value, f, stop, ctx) == YT_FOUND && ytcover_proof(s, f)) return YT_FOUND;
+    }
+    YtAnswer a = uploads(s, ids, &n, stop, ctx);
+    if (a != YT_FOUND) return a;
+    bool later = false;
+    for (int i = 0; i < n; i++) {
+        a = ytcover_facts(ids[i], f, stop, ctx);
+        if (a == YT_STOPPED || (a == YT_FOUND && ytcover_proof(s, f))) return a;
+        later = later || a == YT_LATER;
+    }
+    if (later) return YT_LATER;
+    if (!word[0] || !strcmp(word, "none")) no_upload(hash);
+    return YT_NONE;
+}
+
+static YtAnswer search(const CoverSong *s, uint64_t hash, bool (*stop)(void *), void *ctx) {
+    char ids[3][YT_ID];
+    int n;
+    YtAnswer a = uploads(s, ids, &n, stop, ctx);
     if (a != YT_FOUND) return a;
     bool later = false;
     for (int i = 0; i < n; i++) {
@@ -512,9 +647,7 @@ static YtAnswer search(const CoverSong *s, uint64_t hash, bool (*stop)(void *), 
         later = later || a == YT_LATER;
     }
     if (later) return YT_LATER;
-    char now[32];
-    snprintf(now, sizeof now, "%llu", (unsigned long long)plat_time_now());
-    write_record(hash, "none", now);
+    no_upload(hash);
     return YT_NONE;
 }
 

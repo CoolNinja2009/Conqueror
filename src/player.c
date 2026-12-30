@@ -698,14 +698,14 @@ int player_kept_count(void) {
     return lines;
 }
 
-/* The words of the songs that played: "<hash>.lrc" in the folder "lyrics" of the state folder. */
+/* The words of the songs that played: "<hash>.lrc", and a file of subtitles that a stop left ("words-<hash>.<pid>.<language>.vtt"), in the folder "lyrics" of the state folder. */
 static void clear_lyrics(void) {
     wchar_t dir[WATCH_PATH], path[WATCH_PATH];
     PlatDir *d = kept_file(L"lyrics", dir) ? plat_dir_open(dir, 0) : NULL;
     PlatDirEntry e;
     while (d && plat_dir_next(d, &e)) {
         size_t n = wcslen(e.name);
-        if (!(e.attrs & PLAT_ATTR_DIRECTORY) && n > 4 && !wcscmp(e.name + n - 4, L".lrc") && path_join(path, WATCH_PATH, dir, e.name)) plat_delete_file(path);
+        if (!(e.attrs & PLAT_ATTR_DIRECTORY) && n > 4 && (!wcscmp(e.name + n - 4, L".lrc") || !wcscmp(e.name + n - 4, L".vtt")) && path_join(path, WATCH_PATH, dir, e.name)) plat_delete_file(path);
     }
     if (d) plat_dir_close(d);
 }

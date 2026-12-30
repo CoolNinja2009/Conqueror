@@ -8,6 +8,7 @@
 #include "art.h"
 #include "details.h"
 #include "kit.h"
+#include "lyricmany.h"
 #include "opts.h"
 #include "panel.h"
 #include "pages.h"
@@ -735,6 +736,7 @@ void ui_frame(void) {
     details_frame();
     art_frame();
     pages_frame();
+    lyricmany_frame();
     open_chosen();
     BareVec2 size = bare_window_size(), m = bare_mouse();
     bool inside = plat_playwin_mouse_inside();

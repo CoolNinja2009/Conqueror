@@ -108,7 +108,7 @@ static const Name names[] = {
     { "System.Title", "title", 0x010E, 0x9C9B }, { "System.Music.Artist", "artist", 0, 0 }, { "System.Music.AlbumTitle", "album", 0, 0 }, { "System.Music.AlbumArtist", "album_artist", 0, 0 },
     { "System.Media.Year", "date", 0, 0 }, { "System.Music.TrackNumber", "track", 0, 0 }, { "System.Music.Genre", "genre", 0, 0 }, { "System.Keywords", NULL, 0, 0x9C9E },
     { "System.Author", NULL, 0x013B, 0x9C9D }, { "System.Copyright", "copyright", 0x8298, 0 }, { "System.Rating", NULL, 0x4746, 0 }, { "System.Photo.DateTaken", NULL, 0x9003, 0 },
-    { "System.Comment", "comment", 0, 0x9C9C } };
+    { "System.Comment", "comment", 0, 0x9C9C }, { "System.Music.Lyrics", "lyrics", 0, 0 } };
 enum { NAMES = sizeof names / sizeof names[0], TEXT = 1024 };
 struct PlatProps { char *path; bool write, jpeg, song; char value[NAMES][TEXT]; bool changed[NAMES]; };
 
@@ -198,6 +198,11 @@ static void read_exif(PlatProps *p, const Tiff *t) {
     }
 }
 
+/* ffprobe writes the language of the words of an MP3 after their name: "lyrics-eng". */
+static bool same_tag(const char *tag, const char *name) {
+    return !strcasecmp(tag, name) || (!strcmp(tag, "lyrics") && !strncasecmp(name, "lyrics-", 7));
+}
+
 static void read_song(PlatProps *p) {
     char prog[PATH_MAX], *o = NULL, *save = NULL;
     char *v[] = { prog, (char *)"-v", (char *)"error", (char *)"-show_entries", (char *)"format_tags:stream_tags", (char *)"-of", (char *)"default=nw=1", (char *)"-i", p->path, NULL };
@@ -211,7 +216,7 @@ static void read_song(PlatProps *p) {
         }
         *eq = 0;
         last = -1;
-        for (int i = 0; i < NAMES; i++) if (names[i].tag && !strcasecmp(names[i].tag, l + 4) && !p->value[i][0]) { snprintf(p->value[i], TEXT, "%s", eq + 1); last = i; }
+        for (int i = 0; i < NAMES; i++) if (names[i].tag && same_tag(names[i].tag, l + 4) && !p->value[i][0]) { snprintf(p->value[i], TEXT, "%s", eq + 1); last = i; }
     }
     free(o);
     char *y = p->value[name_of("System.Media.Year")], *t = p->value[name_of("System.Music.TrackNumber")];

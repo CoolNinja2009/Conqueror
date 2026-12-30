@@ -144,28 +144,11 @@ static void ask_all(const TagWant *w, int i, Hits *hits, TagHit *room, TagPick *
 
 /* The names of the video that a file comes from, as a better question for the databases. */
 static void names_of_video(TagWant *w, const YtFacts *f) {
-    if (f->album) {
-        snprintf(w->have.title, sizeof w->have.title, "%s", f->track);
-        snprintf(w->have.artist, sizeof w->have.artist, "%s", f->artist);
-        if (!w->have.album[0]) snprintf(w->have.album, sizeof w->have.album, "%s", f->release);
-        return;
-    }
-    char name[COVERS_TEXT + 4], title[COVERS_TEXT];
-    CoverSong s;
-    snprintf(name, sizeof name, "%s.x", f->title);                 /* the name of a file has an end */
-    for (char *c = name; *c; c++) if (plat_is_sep(*c)) *c = ' ';
-    if (!covers_song_from_name(name, &s)) return;
-    if (!s.artist[0]) {
-        snprintf(s.artist, sizeof s.artist, "%s", f->channel);
-        static const char *const ends[] = { " - Topic", "VEVO", " Official" };
-        for (int i = 0; i < 3; i++) {
-            size_t n = strlen(s.artist), m = strlen(ends[i]);
-            if (n > m && !strcmp(s.artist + n - m, ends[i])) s.artist[n - m] = 0;
-        }
-    }
-    covers_clean(s.title, title, sizeof title);
-    snprintf(w->have.title, sizeof w->have.title, "%s", covers_version(s.title) ? s.title : title);   /* "live" can be in brackets */
-    snprintf(w->have.artist, sizeof w->have.artist, "%s", s.artist);
+    char artist[COVERS_TEXT], title[COVERS_TEXT];
+    if (!ytcover_names(f, artist, title)) return;
+    snprintf(w->have.title, sizeof w->have.title, "%s", title);
+    snprintf(w->have.artist, sizeof w->have.artist, "%s", artist);
+    if (f->album && !w->have.album[0]) snprintf(w->have.album, sizeof w->have.album, "%s", f->release);
 }
 
 /* The databases did not know the names of the file, but its name or comment tells the video. */

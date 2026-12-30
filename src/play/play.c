@@ -23,6 +23,7 @@
 #include "picture.h"
 #include "artjob.h"
 #include "lyricjob.h"
+#include "lyricmany.h"
 #include "queue.h"
 #include "sound.h"
 #include "store.h"
@@ -553,6 +554,7 @@ int main(int argc, char **argv) {
     tagjob_stop();
     artjob_stop();
     lyricjob_stop();
+    lyricmany_stop();
     sound_close();
     queue_close();
     thumbs_close();

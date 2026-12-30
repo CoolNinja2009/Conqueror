@@ -10,6 +10,7 @@
 #include "kit.h"
 #include "loud.h"
 #include "lyricjob.h"
+#include "lyricmany.h"
 #include "panel.h"
 #include "queue.h"
 #include "sound.h"
@@ -18,11 +19,14 @@
 
 #define HAND 4.0        /* seconds after a turn of the wheel until the words follow the song again */
 #define LINES 1500
+#define EARLY 2.0       /* seconds that a song is there before its words are looked for while the page is closed */
 
 /* ---- lyrics ---- */
 
 static struct {
     int64_t song;
+    int64_t waits;           /* the song that is there since `since` */
+    double since;
     bool read;               /* the tags of the song were there when the words were asked for */
     int active;
     double hand_until;
@@ -58,14 +62,20 @@ static char *tag_words(void) {
 
 static void ask(const PlistItem *it, bool again) {
     char *tag = tag_words();
-    lyricjob_ask(it, tag, covers_enabled(), again);
+    lyricjob_ask(it, tag, again);
     free(tag);
 }
 
 void pages_frame(void) {
     const PlistItem *it = queue_now();
-    if (side_open() != SIDE_LYRICS || !it || it->kind != PLIST_SONG || P.idle || P.ntracks == 0) return;
+    if (!queue_music() || !it || it->kind != PLIST_SONG || P.idle || P.ntracks == 0) return;
     if (Y.song == it->id && (Y.read || !it->read)) return;
+    if (side_open() != SIDE_LYRICS) {   /* a user who goes through the songs asks for none of them */
+        if (!it->read) return;
+        if (Y.waits != it->id) { Y.waits = it->id; Y.since = bare_time(); }
+        double left = Y.since + EARLY - bare_time();
+        if (left > 0) { bare_wake_in((float)left + 0.01f); return; }
+    }
     Y.song = it->id;
     Y.read = it->read;
     Y.active = -1;
@@ -75,6 +85,11 @@ void pages_frame(void) {
     if (it->read) ask(it, false);
     bare_scroll_to(BARE_ID("ly_list"), -1, 0, true);
     Y.scroll = 0;
+}
+
+void pages_ask_words(void) {
+    const PlistItem *it = queue_now();
+    if (it && Y.song == it->id && Y.read) ask(it, false);
 }
 
 static void shift_by(double d) {
@@ -144,7 +159,11 @@ void lyrics_page(void) {
     } else if (Y.hand_until > 0) bare_wake_in((float)fmax(0.02, Y.hand_until - bare_time()));
     kit_separator();
     bare_row(.width = BARE_GROW, .align = BARE_CENTER, .gap = 2, .pad = { 0, 0, 0, 6 }) {
-        bare_text(from == LYRIC_FROM_WEB ? "Lyrics from LRCLIB" : from == LYRIC_FROM_TAG ? "From the song file" : "From the .lrc file", .size = 11.5f, .color = FAINT, .nowrap = true);
+        static const char *const names[] = { [LYRIC_FROM_FILE] = "From the .lrc file", [LYRIC_FROM_TAG] = "From the song file", [LYRIC_FROM_WEB] = "Lyrics from LRCLIB",
+            [LYRIC_FROM_YOUTUBE] = "From YouTube" };
+        bare_text(names[from], .size = 11.5f, .color = FAINT, .nowrap = true);
+        if (from == LYRIC_FROM_FILE && lyricmany_saved(it->path)) { if (kit_button(BARE_ID("ly_undo"), "Undo", false, false)) lyricmany_undo(); }
+        else if ((from == LYRIC_FROM_WEB || from == LYRIC_FROM_YOUTUBE) && lyricjob_folder() && kit_button(BARE_ID("ly_save"), "Save as .lrc", false, false)) lyricmany_save_one(it);
         bare_box(.width = BARE_GROW);
         if (l->synced) {
             char text[24];
