@@ -145,6 +145,7 @@ TEST(local_index_reconciles_changes) {
     fx_path(state, L"index-state\\state.db");
     fx_path(docs, L"A\\docs");
     const wchar_t *roots[] = { root_a, docs, root_b };
+    fx_file(L"index-state\\filename-index.db", "not a database, but a text that is longer than the head of one. It fills more than 100 bytes, as a damaged file does.");
     catalog_start(state, NULL);
     catalog_roots(roots, countof(roots), false);
     CHECK(indexed_search(roots, countof(roots), "report", 4));

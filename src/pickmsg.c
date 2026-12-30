@@ -31,6 +31,16 @@ static int small(const JsonNode *m, const char *key, int def) {
     return v >= 0 && v < 1e9 ? (int)v : def;
 }
 
+/* Ends a text of n bytes that was cut, at the start of a character. */
+static void whole_u8(char *s, size_t n) {
+    size_t k = n, need;
+    while (k && ((unsigned char)s[k - 1] & 0xC0) == 0x80) k--;
+    if (!k) return;
+    unsigned char c = (unsigned char)s[k - 1];
+    need = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+    if (n - (k - 1) < need) s[k - 1] = 0;
+}
+
 static void free_types(PickRequest *r) {
     for (int i = 0; i < r->n_types; i++) { free(r->types[i].name); free(r->types[i].spec); }
     free(r->types);
@@ -90,6 +100,7 @@ static void read_ctls(PickRequest *r, const JsonNode *a) {
         x->prominent = json_get_num(p, "prominent", 0) != 0;
         x->label = dup_s(json_get_str(p, "label"));
         snprintf(x->text, sizeof x->text, "%s", text ? text : "");
+        whole_u8(x->text, strlen(x->text));
         const JsonNode *items = json_get(p, "items");
         if (!items || items->type != JSON_ARRAY || !items->count) continue;
         x->items = calloc((size_t)items->count, sizeof *x->items);
@@ -118,9 +129,11 @@ PickMsg pickmsg_read(const char *text, size_t len, PickRequest *r, int64_t *id, 
     } else if (type && (!strcmp(type, "state") || (!strcmp(type, "open") && json_get_num(m, "v", 0) == 1))) {
         out = !strcmp(type, "open") ? PM_OPEN : PM_STATE;
         r->options = u32(m, "options", r->options);
-        r->index = small(m, "index", r->index);
+        int type_rev = small(m, "type_rev", r->type_rev);
+        /* a state from before the user chose another type has the old index: only a new number makes it a change of the app */
+        if (out == PM_OPEN || type_rev != r->type_rev || !json_get(m, "type_rev")) r->index = small(m, "index", r->index);
         r->name_rev = small(m, "name_rev", r->name_rev);
-        r->type_rev = small(m, "type_rev", r->type_rev);
+        r->type_rev = type_rev;
         r->folder_rev = small(m, "folder_rev", r->folder_rev);
         take(&r->title, m, "title");
         take(&r->ok, m, "ok");
@@ -233,7 +246,9 @@ void pick_label(char *out, size_t cap, const char *s) {
         if (*s == '&' && *++s == 0) break;
         out[n++] = *s;
     }
-    if (cap) out[n] = 0;
+    if (!cap) return;
+    out[n] = 0;
+    whole_u8(out, n);
 }
 
 void pick_first_ext(char *out, size_t cap, const char *spec) {

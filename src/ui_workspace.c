@@ -101,8 +101,11 @@ static Tab *make_tab(const WsTab *w) {
     }
     for (int c = 0; c < COL_COUNT && c < WS_COLS; c++)
         if (w->col_w[c] >= 40 && w->col_w[c] <= 1200) t->col_w[c] = w->col_w[c];
-    if (w->sort >= 0 && w->sort <= FS_SORT_FOLDER && ((FsSort)w->sort != t->sort || w->desc != t->desc))
-        tab_set_sort(t, (FsSort)w->sort, w->desc);
+    if (w->sort >= 0 && w->sort <= FS_SORT_TAKEN) {   /* not tab_set_sort: it would write this into the saved view of the folder */
+        t->sort = (FsSort)w->sort;
+        t->desc = w->desc;
+        if (t->list) fs_sort(t->list, t->sort, t->desc);
+    }
     return t;
 }
 
@@ -173,7 +176,7 @@ bool ui_workspace_open(const char *raw) {
     char saved[WS_NAME_MAX];
     if (!ws_load(name, &l, saved)) { app_toast("There is no workspace \"%s\".", name); return false; }
     const char *cur = ui_workspace_current();
-    if (cur[0] && _stricmp(cur, saved)) {   /* keep the open workspace as it is now, so a switch back gives it */
+    if (cur[0] && !have_pending && _stricmp(cur, saved)) {   /* keep the open workspace as it is now, so a switch back gives it */
         WsLayout now;
         capture(&now);
         ws_save(cur, &now);
@@ -208,7 +211,11 @@ void ui_workspace_frame(void) {
 }
 
 void ui_workspace_quit(void) {
-    if (have_pending) { have_pending = false; ws_layout_free(&pending); }
+    if (have_pending) {   /* the tabs are still those of the workspace before, which ui_workspace_open saved */
+        have_pending = false;
+        ws_layout_free(&pending);
+        return;
+    }
     const char *cur = ui_workspace_current();
     if (!cur[0]) return;
     WsLayout l;

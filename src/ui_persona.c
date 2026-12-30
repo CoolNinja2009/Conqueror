@@ -29,6 +29,7 @@ static struct {
     bool asked;                    /* the user started the scan that runs (false: the weekly scan) */
     bool open, all;                /* the sheet; its list of all titles */
     int pick;                      /* the title whose reasons the sheet shows; -1: the first title */
+    bool weekly_tried;             /* one weekly scan in each run */
 } P;
 
 bool ui_persona_on(void) { return db_get_bool("persona.on", true); }
@@ -111,8 +112,8 @@ static void tick(void) {
         return;
     }
     /* the weekly scan: only after a first scan that the user started, and not in the first seconds of a start */
-    if (have() && ui_persona_on() && bare_time() > 20 && db_now() - P.scanned_at > WEEK_MS) {
-        P.scanned_at = db_now();   /* one try in each run */
+    if (!P.weekly_tried && have() && ui_persona_on() && bare_time() > 20 && db_now() - P.scanned_at > WEEK_MS) {
+        P.weekly_tried = true;     /* scanned_at stays: the sheet shows the age of the result */
         start(false);
     }
 }

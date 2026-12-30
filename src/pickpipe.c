@@ -160,8 +160,10 @@ static int64_t begin(PickOut *o, const char *type) {
 
 static void text_event(void) {
     PickOut o;
+    Tab *t = active_tab();
     begin(&o, "text");
-    pickmsg_str(&o, "name", picker.edited || picker.mode == PICK_SAVE ? picker.name : "");
+    /* several items: the field has only their count, which is no name */
+    pickmsg_str(&o, "name", picker.edited || picker.mode == PICK_SAVE || (t && t->sel.count == 1) ? picker.name : "");
     pickmsg_controls(&o, &picker.req);
     send_out(&o);
 }
@@ -229,13 +231,28 @@ void picker_pipe_control(const char *event, uint32_t ctl, int64_t item, bool on)
     send_out(&o);
 }
 
+/* "a.txt" "b.txt", the text of the name box in the Windows dialog for several files. */
+static char *quoted_names(wchar_t *const *paths, int n) {
+    size_t len = 1, k = 0;
+    for (int i = 0; i < n; i++) len += wcslen(path_leaf(paths[i])) * 3 + 3;
+    char *all = malloc(len);
+    if (!all) return NULL;
+    all[0] = 0;
+    for (int i = 0; i < n; i++) {
+        char *leaf = u8_dup_w(path_leaf(paths[i]));
+        if (leaf) k += (size_t)snprintf(all + k, len - k, "%s\"%s\"", k ? " " : "", leaf);
+        free(leaf);
+    }
+    return all;
+}
+
 static void decide(Tab *t, const char *type, int wait, wchar_t *const *paths, int n) {
     sync_state(t);
     char **v = calloc((size_t)n + 1, sizeof *v);
     int k = 0;
     for (int i = 0; v && i < n; i++) if ((v[k] = u8_dup_w(paths[i])) != NULL) k++;
     if (k == n) {
-        char *leaf = n == 1 ? u8_dup_w(path_leaf(paths[0])) : NULL;
+        char *leaf = n == 1 ? u8_dup_w(path_leaf(paths[0])) : picker.edited ? NULL : quoted_names(paths, n);
         PickOut o;
         P.wait_id = begin(&o, type);
         P.wait = wait;
@@ -288,7 +305,8 @@ static void answered(Tab *t, int64_t id, int r) {
             p->replace[0] = 0;
             if (r == 2) p->error = "Another app is using this file. Close it there, or choose a different name.";
         }
-    } else if (r == 1) picker_replace(t);
+    } else if (!p->replace[0]) return;   /* the user chose another name while the app decided */
+    else if (r == 1) picker_replace(t);
     else if (r == 2) p->replace[0] = 0;
     else p->error = "This file already exists. Replace it?";
 }

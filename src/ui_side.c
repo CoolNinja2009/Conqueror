@@ -360,8 +360,9 @@ static uint32_t hash_path(const wchar_t *p) {
     return h;
 }
 
-/* The rows under an open folder, one more level in for each depth. The model reads the folders on a worker. */
-static void tree_rows(const wchar_t *path, int depth, Tab *t, bool can_select) {
+/* The rows under an open folder, one more level in for each depth. The model reads the folders on a worker. root: the row of
+ * the tree. A folder can be in two trees (below a pin and below its drive), so its ID has the root too. */
+static void tree_rows(const wchar_t *path, int depth, Tab *t, bool can_select, BareId root) {
     if (depth > 32 || !side_tree_is_open(path)) return;
     const SideTreeKid *kids;
     SideTreeState st;
@@ -378,7 +379,7 @@ static void tree_rows(const wchar_t *path, int depth, Tab *t, bool can_select) {
         if (kids[i].hidden && !app.show_hidden) continue;
         char name[NAME_MAX_U8];
         u8_from_w(name, sizeof name, kids[i].name, -1);
-        Item it = { .id = BARE_IDI("side_tree", hash_path(kids[i].path)), .kind = LOC_DIR, .path = kids[i].path,
+        Item it = { .id = BARE_IDI("side_tree", hash_path(kids[i].path) ^ (uint32_t)root), .kind = LOC_DIR, .path = kids[i].path,
                     .label = name, .glyph = IC_FOLDER, .image = icons_plain(18), .indent = indent,
                     .enabled = true, .used = -1, .drag = true, .tree = tree_kind(kids[i].path) };
         bool selected = can_select && here(t, &it);
@@ -386,7 +387,7 @@ static void tree_rows(const wchar_t *path, int depth, Tab *t, bool can_select) {
             app_end_edit();
             if (t) tab_go(t, LOC_DIR, it.path, NULL);
         }
-        tree_rows(kids[i].path, depth + 1, t, can_select);
+        tree_rows(kids[i].path, depth + 1, t, can_select, root);
     }
 }
 
@@ -702,7 +703,7 @@ void ui_sidebar(void) {
                 for (int i = from[g]; i < to[g]; i++) {
                     if (!open) { item_rects[i] = (BareRect){ 0 }; continue; }
                     row(&items[i], i, i == sel, t);
-                    if (items[i].tree) tree_rows(items[i].path, 1, t, tree_ok);
+                    if (items[i].tree) tree_rows(items[i].path, 1, t, tree_ok, items[i].id);
                 }
             }
             if (bin_at >= 0) {

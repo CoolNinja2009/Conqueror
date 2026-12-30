@@ -65,6 +65,27 @@ TEST(reread_after_change) {
     side_tree_frame();   /* frees the list that the new read replaced */
 }
 
+#ifdef _WIN32
+TEST(name_that_ends_in_a_dot) {
+    wchar_t p[MAX_PATH * 2], api[MAX_PATH * 2];
+    fx_dir(L"dots");
+    fx_dir(L"dots\\plain");
+    fx_path(p, L"dots\\plain.");
+    _snwprintf(api, MAX_PATH * 2, L"\\\\?\\%ls", p);
+    CHECK(CreateDirectoryW(api, NULL));
+    wcscat(api, L"\\inside");
+    CHECK(CreateDirectoryW(api, NULL));
+    side_tree_toggle(p);
+    const SideTreeKid *k = NULL;
+    int n = -1;
+    CHECK(wait_ready(p, &k, &n) == SIDE_TREE_READY);
+    CHECK(n == 1);                             /* not the folders of "plain" */
+    CHECK(RemoveDirectoryW(api));
+    api[wcslen(api) - 7] = 0;
+    CHECK(RemoveDirectoryW(api));
+}
+#endif
+
 TEST(empty_and_missing) {
     fx_dir(L"empty");
     wchar_t p[MAX_PATH * 2];

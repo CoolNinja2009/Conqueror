@@ -311,7 +311,7 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:workspace delete <name...>` | Deletes a saved workspace. Its folders and files don't change. |  |  |
 | `:workspace show` | Shows the Workspaces sheet, with Open, Delete and Save. |  |  |
 | `:plugin show` | Shows the plugins and their state, with Review and Turn off. |  |  |
-| `:plugin review [plugin]` | Shows what a plugin adds and its files, with Trust this version, Trust the publisher and Keep off. With no name, the shows the first plugin that needs a review. |  |  |
+| `:plugin review [plugin]` | Shows what a plugin adds and its files, with Trust this version, Trust the publisher and Keep off. With no name, it shows the first plugin that needs a review. |  |  |
 | `:plugin off <plugin>` | Turns off a plugin until you review it again. |  |  |
 | `:plugin reload` | Reads the plugin folder again. A change in the folder also reads it again. |  |  |
 | `:plugin folder` | Opens the plugin folder in a new tab. |  |  |

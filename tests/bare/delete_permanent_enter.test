@@ -1,0 +1,10 @@
+# A permanent delete takes a click: Enter does not answer it, also when the dock button opened the sheet.
+click row "notes.txt"
+key shift+delete
+expect button "Delete permanently"
+key enter
+wait 1
+expect button "Delete permanently"
+expect row "notes.txt"
+key escape
+expect button "Delete permanently" gone

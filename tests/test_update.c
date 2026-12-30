@@ -2,6 +2,8 @@
 #include "test.h"
 #include "update.h"
 #include "util.h"
+#include "plat/plat.h"
+#include "plat/plat_file.h"
 
 #define ROOT "https://github.com/a/b/"
 #define FILES ROOT "releases/download/"
@@ -88,10 +90,36 @@ static void sums(void) {
     fx_end();
 }
 
+/* The setup programs of other versions go, and a window finds the one that another window got. */
+static void folder_of_files(void) {
+    fx_begin(L"update-folder");
+    wchar_t dir[MAX_PATH * 2], path[MAX_PATH * 2];
+    fx_dir(L"u");
+    fx_file(L"u\\Conqueror-1.0.1-setup.exe", "a");
+    fx_file(L"u\\Conqueror-1.0.2-setup.exe.part", "b");
+    fx_file(L"u\\Conqueror-notes-setup.exe", "c");
+    fx_path(dir, L"u");
+    CHECK(update_waits(dir, "1.0.0"));
+    CHECK(!update_waits(dir, "1.0.1"));             /* a part is not complete */
+    update_tidy(dir, "1.0.2");
+    fx_path(path, L"u\\Conqueror-1.0.1-setup.exe");
+    CHECK(plat_attrs(path) == PLAT_ATTR_INVALID);
+    fx_path(path, L"u\\Conqueror-1.0.2-setup.exe.part");
+    CHECK(plat_attrs(path) != PLAT_ATTR_INVALID);
+    update_tidy(dir, "");
+    CHECK(plat_attrs(path) == PLAT_ATTR_INVALID);
+    fx_path(path, L"u\\Conqueror-notes-setup.exe");
+    CHECK(plat_attrs(path) != PLAT_ATTR_INVALID);
+    fx_path(dir, L"none");
+    CHECK(!update_waits(dir, "1.0.0"));
+    fx_end();
+}
+
 int main(void) {
     RUN(versions);
     RUN(releases);
     RUN(addresses);
     RUN(sums);
+    RUN(folder_of_files);
     return TEST_EXIT();
 }

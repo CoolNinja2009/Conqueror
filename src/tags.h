@@ -60,6 +60,11 @@ void tags_set_label(const TagKey *k, int label);
 void tags_add(const TagKey *k, const char *names);
 void tags_remove(const TagKey *k, const char *names);   /* NULL or "all": all the tags */
 
+/* Items were renamed or moved in one step ("a" to "b" and "b" to "c" too): the rows of the items and of all that is in them take
+ * the new paths. An item on a different volume has a new file ID there: its row takes that ID when tags_find gets it. A NULL path
+ * is left out. Not for copies. True: a row changed. */
+bool tags_moved(const wchar_t *const *from, const wchar_t *const *to, int n);
+
 /* The tags in use, the most frequent first. Returns how many (at most max). counts may be NULL. */
 int tags_all(char (*out)[TAG_NAME], int *counts, int max);
 

@@ -125,6 +125,14 @@ TEST(new_parts) {     /* the names that Ink brought, and which of them do nothin
     CHECK(!t.has_num[TN_CORNERS] && t.part[TP_FILE_ICONS] == -1);
 }
 
+TEST(error_after_warnings) {       /* the list is full of warnings: the error still shows */
+    char text[2000] = "{\"conqueror_theme\":1,\"name\":\"A\",\"colors\":{";
+    for (int i = 0; i < 40; i++) sprintf(text + strlen(text), "\"unknown%d\":\"#fff\",", i);
+    strcat(text, "\"text\":\"red\"}}");
+    CHECK(!parse(text));
+    CHECK(is.errors == 1 && issue_at("colors.text", true));
+}
+
 TEST(builtin) {       /* each theme in the program is correct */
     bool ink = false;
     for (int i = 0; i < (int)(sizeof builtin_themes / sizeof *builtin_themes); i++) {
@@ -146,6 +154,6 @@ TEST(builtin) {       /* each theme in the program is correct */
 }
 
 int main(void) {
-    RUN(small_theme); RUN(modes); RUN(errors); RUN(warnings); RUN(names); RUN(round_trip); RUN(damage); RUN(contrast); RUN(schema); RUN(new_parts); RUN(builtin);
+    RUN(small_theme); RUN(modes); RUN(errors); RUN(warnings); RUN(error_after_warnings); RUN(names); RUN(round_trip); RUN(damage); RUN(contrast); RUN(schema); RUN(new_parts); RUN(builtin);
     return TEST_EXIT();
 }

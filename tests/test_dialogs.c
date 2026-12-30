@@ -65,6 +65,11 @@ static int picker(const wchar_t *name) {
         hear();
         return 0;
     }
+    if (!strcmp(todo, "wait")) {   /* the app gets an event, and the user does nothing more */
+        say("{\"type\":\"ctl_button\",\"id\":3,\"ctl\":5}");
+        while (answer(NULL, 0) != -1) { }
+        return 0;
+    }
     if (!strcmp(todo, "close")) {
         say("{\"type\":\"ctl_button\",\"id\":3,\"ctl\":5}");
         return answer(NULL, 0) == -2 ? 0 : 7;
@@ -95,7 +100,7 @@ static int picker(const wchar_t *name) {
 
 /* ---- the app ------------------------------------------------------------------------------------------------------ */
 
-typedef struct Events { IFileDialogEvents ev; IFileDialogControlEvents ctl; LONG refs; char log[400]; bool veto_sub, close; } Events;
+typedef struct Events { IFileDialogEvents ev; IFileDialogControlEvents ctl; LONG refs; char log[400]; bool veto_sub, close, twice, quit, crash; DWORD first; } Events;
 static Events E;
 #define LOG(s) strcat_s(E.log, sizeof E.log, s " ")
 
@@ -122,6 +127,7 @@ static HRESULT STDMETHODCALLTYPE ev_ok(IFileDialogEvents *t, IFileDialog *d) {
     if (SUCCEEDED(IFileDialog_GetResult(d, &it))) { LOG("result"); IShellItem_Release(it); }
     if (SUCCEEDED(IFileDialog_QueryInterface(d, &IID_IOleWindow, (void **)&w))) { IOleWindow_GetWindow(w, &h); IOleWindow_Release(w); }
     if (h) LOG("window");
+    if (E.twice) { E.twice = false; IFileDialog_Unadvise(d, E.first); }
     if (bad) { IFileDialog_SetFileName(d, L"better.txt"); return S_FALSE; }
     return S_OK;
 }
@@ -166,6 +172,8 @@ static HRESULT STDMETHODCALLTYPE ce_button(IFileDialogControlEvents *t, IFileDia
     (void)t; (void)id;
     IFileDialog *d = NULL;
     LOG("button");
+    if (E.quit) { E.quit = false; PostQuitMessage(-1); }
+    if (E.crash) { E.crash = false; RaiseException(EXCEPTION_ACCESS_VIOLATION, 0, 0, NULL); }
     if (E.close && SUCCEEDED(IFileDialogCustomize_QueryInterface(c, &IID_IFileDialog, (void **)&d))) {
         IFileDialog_Close(d, (HRESULT)0x80041234);
         IFileDialog_Release(d);
@@ -272,6 +280,34 @@ TEST(save_new_file) {
     done(o, d, cookie);
 }
 
+/* A sink that removes itself in an event: the next sink gets the event too. */
+TEST(two_sinks) {
+    IFileDialog *o, *d;
+    DWORD cookie, second;
+    make(true, &IID_IFileDialog, (void **)&o, &cookie, &d);
+    CHECK(IFileDialog_Advise(d, &E.ev, &second) == S_OK);
+    E.first = cookie;
+    E.twice = true;
+    user("save");
+    CHECK(IFileDialog_Show(o, owner) == S_OK);
+    CHECK(!strncmp(E.log, "changing changing folder folder ok result window ok result window ", 66));
+    done(o, d, second);
+}
+
+/* The app ends with the code -1 while the picker shows: its WM_QUIT must come back, and Show must not say that there is a file. */
+TEST(quit_in_show) {
+    IFileDialog *o, *d;
+    DWORD cookie;
+    MSG m;
+    make(false, &IID_IFileDialog, (void **)&o, &cookie, &d);
+    user("wait");
+    E.quit = true;
+    CHECK(IFileDialog_Show(o, owner) == HRESULT_FROM_WIN32(ERROR_CANCELLED));
+    CHECK(PeekMessageW(&m, NULL, WM_QUIT, WM_QUIT, PM_REMOVE) && m.message == WM_QUIT && (int)m.wParam == -1);
+    CHECK(IsWindowEnabled(owner));
+    done(o, d, cookie);
+}
+
 TEST(cancel_veto_close) {
     IFileDialog *o, *d;
     DWORD cookie;
@@ -290,21 +326,42 @@ TEST(cancel_veto_close) {
     done(o, d, cookie);
 }
 
+static HWND box_of(HWND h) {
+    HWND b = NULL;
+    while ((b = FindWindowExW(h, b, NULL, NULL)) != NULL) {
+        wchar_t cls[32] = L"";
+        GetClassNameW(b, cls, 32);
+        if (!wcscmp(cls, L"Button") && (GetWindowLongW(b, GWL_STYLE) & BS_TYPEMASK) == BS_AUTOCHECKBOX) return b;
+        HWND in = box_of(b);
+        if (in) return in;
+    }
+    return NULL;
+}
+
 static void CALLBACK close_real(HWND h, UINT m, UINT_PTR id, DWORD t) {
     (void)h; (void)m; (void)t;
     HWND w = NULL;
     while ((w = FindWindowExW(NULL, w, L"#32770", NULL)) != NULL) {
         DWORD pid;
         GetWindowThreadProcessId(w, &pid);
-        if (pid == GetCurrentProcessId() && IsWindowVisible(w)) { PostMessageW(w, WM_COMMAND, IDCANCEL, 0); LOG("windows"); KillTimer(NULL, id); return; }
+        if (pid == GetCurrentProcessId() && IsWindowVisible(w)) {
+            HWND box = box_of(w);
+            if (box) { SendMessageW(box, BM_CLICK, 0, 0); LOG("box"); }
+            PostMessageW(w, WM_COMMAND, IDCANCEL, 0); LOG("windows"); KillTimer(NULL, id); return; }
     }
 }
+
+#define ROOT L"Software\\ConquerorTestDialogs"
 
 TEST(fallback) {
     char v[4];
     if (!GetEnvironmentVariableA("CONQUEROR_TEST_WINDOWS", v, 4)) { printf("  skipped (CONQUEROR_TEST_WINDOWS)\n"); return; }
-    const char *ways[] = { "die", "nopipe" };
-    for (int i = 0; i < 2; i++) {
+    const char *ways[] = { "die", "nopipe", "wait" };
+    HKEY own = NULL;   /* the DLL counts failures: in a key of this test, not in the one of the user */
+    RegCreateKeyExW(HKEY_CURRENT_USER, ROOT, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &own, NULL);
+    CHECK(own && RegOverridePredefKey(HKEY_CURRENT_USER, own) == ERROR_SUCCESS);
+    for (int i = 0; i < 3; i++) {
+        E.crash = i == 2;   /* a fault in an event of the app: the picker must end, and the Windows dialog comes */
         IFileDialog *o, *d;
         DWORD cookie;
         make(false, &IID_IFileDialog, (void **)&o, &cookie, &d);
@@ -312,17 +369,31 @@ TEST(fallback) {
         SetTimer(NULL, 0, 200, close_real);
         CHECK(IFileDialog_Show(o, owner) == HRESULT_FROM_WIN32(ERROR_CANCELLED));
         CHECK(strstr(E.log, "windows") != NULL);
+        if (strstr(E.log, "box")) {   /* what the user did in the Windows dialog comes back, not our copy */
+            BOOL on = FALSE;
+            IFileDialogCustomize *c = NULL;
+            IFileDialog_QueryInterface(d, &IID_IFileDialogCustomize, (void **)&c);
+            CHECK(c && IFileDialogCustomize_GetCheckButtonState(c, 6, &on) == S_OK && on);
+            if (c) IFileDialogCustomize_Release(c);
+        } else CHECK(!"no check box in the Windows dialog");
+        if (i == 2) {   /* the fault left the event: only the two references of that call stay */
+            IFileDialogEvents_Release(&E.ev);
+            IFileDialogControlEvents_Release(&E.ctl);
+        }
         done(o, d, cookie);
         wchar_t exe[MAX_PATH];
         GetModuleFileNameW(NULL, exe, MAX_PATH);
         plat_dialogs_exclude(exe, false);   /* the DLL counted the failure of this program */
     }
+    RegOverridePredefKey(HKEY_CURRENT_USER, NULL);
+    if (own) RegCloseKey(own);
+    RegDeleteTreeW(HKEY_CURRENT_USER, ROOT);
 }
 
 /* ---- the registration ----------------------------------------------------------------------------------------------- */
 
-#define ROOT L"Software\\ConquerorTestDialogs"
 #define OPEN_KEY ROOT L"\\CLSID\\{DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7}"
+#define SAVE_KEY ROOT L"\\CLSID\\{C0B4E2F3-BA21-4773-8DBA-335EC946EB8B}"
 
 static bool text_at(const wchar_t *key, const wchar_t *name, wchar_t *out) {
     DWORD n = 1000 * sizeof(wchar_t);
@@ -349,8 +420,12 @@ TEST(registration) {
     CHECK(plat_dialogs_state() == PLAT_DIALOGS_RESET);
     plat_dialogs_repair();
     CHECK(plat_dialogs_state() == PLAT_DIALOGS_ON);
+    /* another program takes the Save dialog later: the undo leaves it */
+    RegSetKeyValueW(HKEY_CURRENT_USER, SAVE_KEY L"\\InprocServer32", NULL, REG_SZ, L"C:\\later.dll", 26);
     CHECK(plat_dialogs_undo() == PLAT_ERR_SUCCESS);
     CHECK(plat_dialogs_state() == PLAT_DIALOGS_OFF);
+    CHECK(text_at(SAVE_KEY L"\\InprocServer32", NULL, v) && !wcscmp(v, L"C:\\later.dll"));
+    RegDeleteTreeW(HKEY_CURRENT_USER, SAVE_KEY);
     CHECK(text_at(OPEN_KEY L"\\InprocServer32", NULL, v) && !wcscmp(v, L"C:\\other.dll"));
     CHECK(!text_at(OPEN_KEY L"\\InprocServer32", L"ThreadingModel", v));
     CHECK(text_at(OPEN_KEY, L"Note", v));
@@ -393,6 +468,8 @@ int wmain(int argc, wchar_t **argv) {
         CHECK(get_class && can_unload);
         RUN(open_many);
         RUN(save_new_file);
+        RUN(two_sinks);
+        RUN(quit_in_show);
         RUN(cancel_veto_close);
         RUN(fallback);
         FreeLibrary(m);

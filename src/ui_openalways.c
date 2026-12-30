@@ -16,6 +16,7 @@
 
 static struct {
     bool open, reveal;
+    bool ready;                     /* the Enter key that opened the sheet is up */
     wchar_t path[ADDR_MAX];
     char ext[8];
     PlatOpener *apps;
@@ -196,6 +197,8 @@ void ui_openalways_sheet(void) {
         S.reveal = false;
     }
     bool go = false, cancel = false, more = false;
+    bool enter = S.ready && bare_key_pressed(BARE_KEY_ENTER);
+    if (!bare_key_down(BARE_KEY_ENTER)) S.ready = true;
     char title[64];
     snprintf(title, sizeof title, "Always open .%s files with", S.ext);
     bare_stack(.id = BARE_ID("oa_scrim"), .position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER,
@@ -225,7 +228,7 @@ void ui_openalways_sheet(void) {
         }
     }
     if (cancel) close_sheet();
-    else if (go || (!more && bare_key_pressed(BARE_KEY_ENTER))) use();
+    else if (go || (!more && enter)) use();
 #ifdef _WIN32
     else if (more) browse();
 #endif

@@ -74,6 +74,36 @@ TEST(a_rename_keeps_progress) {
     CHECK(watch_find(&byname, &w) && w.position_ms == 5000);
 }
 
+static bool changes_job(sqlite3 *db, void *ctx) { *(int *)ctx = sqlite3_total_changes(db); return true; }
+static int changes(void) { int n = -1; db_call(changes_job, &n); return n; }
+
+/* Two names of one file on the screen: the row keeps its path, without a write for each frame, until that name is gone. */
+TEST(two_names_of_one_file) {
+    wchar_t a[MAX_PATH * 2], b[MAX_PATH * 2];
+    fx_file(L"name1.mkv", "x");
+    fx_path(a, L"name1.mkv");
+    fx_path(b, L"name2.mkv");
+    CHECK(CreateHardLinkW(b, a, NULL));
+    WatchKey ka, kb;
+    key_of(L"name1.mkv", &ka);
+    key_of(L"name2.mkv", &kb);
+    CHECK(ka.has_id && ka.file_id == kb.file_id);
+    watch_checkpoint(watch_begin(&ka, "mpv"), &ka, 7000, 0, WATCH_PROGRESS);
+    int before = changes();
+    WatchInfo w;
+    for (int i = 0; i < 50; i++) CHECK(watch_find(&kb, &w) && w.position_ms == 7000 && watch_find(&ka, NULL));
+    CHECK(changes() == before);
+    WatchKey only = kb;                                        /* by the path alone */
+    only.has_id = false;
+    only.file_id = 0;
+    CHECK(!watch_find(&only, NULL));
+    CHECK(DeleteFileW(a));
+    Sleep(2100);
+    CHECK(watch_find(&kb, NULL));
+    CHECK(changes() == before + 1);
+    CHECK(watch_find(&only, &w) && w.position_ms == 7000);
+}
+
 TEST(a_replaced_file_starts_again) {
     fx_file(L"ep1.mp4", "first");
     WatchKey k;
@@ -306,6 +336,26 @@ TEST(labels_of_one) {
     }
 }
 
+TEST(a_rename_over_a_watched_path_leaves_one_video) {
+    watch_clear_all();
+    fx_file(L"one.mkv", "the first video");
+    fx_file(L"two.mkv", "the second video, longer");
+    play_to(L"one.mkv", 600, 5400);
+    play_to(L"two.mkv", 900, 5400);
+    wchar_t one[MAX_PATH * 2], two[MAX_PATH * 2];
+    fx_path(one, L"one.mkv");
+    fx_path(two, L"two.mkv");
+    CHECK(DeleteFileW(one) && MoveFileW(two, one));
+    WatchKey k;
+    key_of(L"one.mkv", &k);
+    WatchInfo w;
+    CHECK(watch_find(&k, &w) && w.position_ms == 900000);
+    static WatchItem it[8];
+    restart();
+    CHECK(watch_unfinished(it, 8) == 1 && it[0].info.position_ms == 900000);
+    watch_clear_all();
+}
+
 int main(void) {
     fx_begin(L"watch");
     fx_dir(L"state");
@@ -317,6 +367,7 @@ int main(void) {
     RUN(videos_by_extension);
     RUN(checkpoints_survive_a_restart);
     RUN(a_rename_keeps_progress);
+    RUN(two_names_of_one_file);
     RUN(a_replaced_file_starts_again);
     RUN(new_identity_with_same_fingerprint);
     RUN(an_older_session_loses);
@@ -325,6 +376,7 @@ int main(void) {
     RUN(unfinished_for_home);
     RUN(recheck_finds_and_misses);
     RUN(labels_of_one);
+    RUN(a_rename_over_a_watched_path_leaves_one_video);
     db_close();
     watch_free();
     fx_end();

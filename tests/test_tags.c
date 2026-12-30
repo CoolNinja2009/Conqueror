@@ -108,6 +108,172 @@ TEST(saved_through_a_new_file) {
     CHECK(tags_find(&b, &info) && tags_has(info.tags, "keep"));   /* the new ID was saved */
 }
 
+static bool changes_job(sqlite3 *db, void *ctx) { *(int *)ctx = sqlite3_total_changes(db); return true; }
+static int changes(void) { int n = -1; db_call(changes_job, &n); return n; }
+
+/* Two names of one file on the screen: the row keeps its path, without a write for each frame, until that name is gone. */
+TEST(two_names_of_one_file) {
+    wchar_t a[MAX_PATH * 2], b[MAX_PATH * 2];
+    fx_file(L"name1.txt", "x");
+    fx_path(a, L"name1.txt");
+    fx_path(b, L"name2.txt");
+    CHECK(CreateHardLinkW(b, a, NULL));
+    TagKey ka, kb;
+    key_of(L"name1.txt", &ka);
+    key_of(L"name2.txt", &kb);
+    CHECK(ka.has_id && ka.file_id == kb.file_id);
+    tags_add(&ka, "both");
+    int before = changes();
+    TagInfo info;
+    for (int i = 0; i < 50; i++) CHECK(tags_find(&kb, &info) && tags_has(info.tags, "both") && tags_find(&ka, NULL));
+    CHECK(changes() == before);
+    CHECK(matches("tag:both", L"name1.txt", false) && !matches("tag:both", L"name2.txt", false));
+    CHECK(DeleteFileW(a));
+    Sleep(2100);
+    CHECK(tags_find(&kb, NULL));
+    CHECK(changes() == before + 1);
+    CHECK(matches("tag:both", L"name2.txt", false) && !matches("tag:both", L"name1.txt", false));
+    tags_remove(&kb, NULL);
+}
+
+static void moved(const wchar_t *from, const wchar_t *to) {
+    wchar_t a[MAX_PATH * 2], b[MAX_PATH * 2];
+    fx_path(a, from);
+    fx_path(b, to);
+    const wchar_t *pa = a, *pb = b;
+    tags_moved(&pa, &pb, 1);
+}
+
+static void tag_path(const wchar_t *rel, const char *tag) {   /* no file and no ID: the path alone */
+    TagKey k;
+    memset(&k, 0, sizeof k);
+    fx_path(k.path, rel);
+    tags_add(&k, tag);
+}
+
+TEST(moved_with_its_folder) {
+    tag_path(L"mv", "mva");
+    tag_path(L"mv\\in\\one.txt", "mvb");
+    tag_path(L"mv2\\two.txt", "mvc");
+    uint64_t rev = tags_revision();
+    moved(L"mvx", L"mvy");
+    CHECK(tags_revision() == rev);
+#ifdef _WIN32
+    moved(L"MV", L"Moved");
+#else
+    moved(L"MV", L"Nowhere");
+    CHECK(tags_revision() == rev);
+    moved(L"mv", L"Moved");
+#endif
+    CHECK(tags_revision() != rev);
+    for (int pass = 0; pass < 2; pass++) {
+        CHECK(matches("tag:mva", L"Moved", true) && !matches("tag:mva", L"mv", true));
+        CHECK(matches("tag:mvb", L"Moved\\in\\one.txt", false) && !matches("tag:mvb", L"mv\\in\\one.txt", false));
+        CHECK(matches("tag:mvc", L"mv2\\two.txt", false));   /* "mv" is not a folder of "mv2" */
+        restart();
+    }
+}
+
+TEST(moved_in_one_step) {
+    tag_path(L"c1", "one");
+    tag_path(L"c2", "two");
+    tag_path(L"c3", "three");
+    wchar_t p[4][MAX_PATH * 2];
+    fx_path(p[0], L"c1");
+    fx_path(p[1], L"c2");
+    fx_path(p[2], L"c3");
+    const wchar_t *from[4] = { p[0], p[1], NULL, p[2] }, *to[4] = { p[1], p[0], p[2], NULL };
+    CHECK(tags_moved(from, to, 4));   /* two names change places */
+    CHECK(matches("tag:one", L"c2", false) && matches("tag:two", L"c1", false) && matches("tag:three", L"c3", false));
+    const wchar_t *from2[2] = { p[0], p[1] }, *to2[2] = { p[1], p[2] };
+    int count = tags_count();
+    CHECK(tags_moved(from2, to2, 2));   /* c1 to c2, c2 to c3. The item that was c3 is replaced */
+    for (int pass = 0; pass < 2; pass++) {
+        CHECK(matches("tag:two", L"c2", false) && matches("tag:one", L"c3", false));
+        CHECK(!matches("tag:three", L"c3", false) && !matches("tag:two", L"c1", false));
+        CHECK(tags_count() == count - 1);
+        restart();
+    }
+}
+
+/* A bulk rename of search results: a folder and a folder in it get new names in one step, in each order. */
+TEST(moved_folder_in_a_folder) {
+    for (int order = 0; order < 2; order++) {
+        tag_path(L"out", "nest1");
+        tag_path(L"out\\in", "nest2");
+        tag_path(L"out\\in\\x.txt", "nest3");
+        tag_path(L"out\\y.txt", "nest4");
+        wchar_t p[4][MAX_PATH * 2];
+        fx_path(p[0], L"out");
+        fx_path(p[1], L"new");
+        fx_path(p[2], L"out\\in");
+        fx_path(p[3], L"new\\deep");
+        const wchar_t *from[2] = { p[order ? 2 : 0], p[order ? 0 : 2] }, *to[2] = { p[order ? 3 : 1], p[order ? 1 : 3] };
+        CHECK(tags_moved(from, to, 2));
+        CHECK(matches("tag:nest1", L"new", true) && matches("tag:nest2", L"new\\deep", true));
+        CHECK(matches("tag:nest3", L"new\\deep\\x.txt", false) && matches("tag:nest4", L"new\\y.txt", false));
+        CHECK(!matches("tag:nest2", L"new\\in", true) && !matches("tag:nest3", L"new\\in\\x.txt", false));
+        CHECK(tags_moved(to, from, 2));   /* Undo */
+        CHECK(matches("tag:nest2", L"out\\in", true) && matches("tag:nest3", L"out\\in\\x.txt", false));
+    }
+}
+
+TEST(moved_with_ids) {
+    fx_dir(L"ids");
+    fx_file(L"ids\\a.txt", "a");
+    TagKey a, b;
+    key_of(L"ids\\a.txt", &a);
+    tags_add(&a, "ida");
+    wchar_t from[MAX_PATH * 2], to[MAX_PATH * 2];
+    fx_path(from, L"ids");
+    fx_path(to, L"ids2");
+    CHECK(MoveFileW(from, to));
+    moved(L"ids", L"ids2");
+    CHECK(matches("tag:ida", L"ids2\\a.txt", false));
+    /* the same volume: the ID still finds the row after a rename that no one told */
+    fx_path(from, L"ids2\\a.txt");
+    fx_path(to, L"ids2\\b.txt");
+    CHECK(MoveFileW(from, to));
+    restart();
+    key_of(L"ids2\\b.txt", &b);
+    TagInfo info;
+    CHECK(b.file_id == a.file_id);
+    CHECK(tags_find(&b, &info) && !strcmp(info.tags, "ida"));
+    /* a copy: the source keeps its tag, and the copy has none */
+    fx_file(L"ids2\\copy.txt", "a");
+    key_of(L"ids2\\copy.txt", &a);
+    CHECK(!tags_find(&a, &info) && tags_find(&b, &info));
+}
+
+#ifdef _WIN32
+TEST(moved_to_a_different_volume) {
+    TagKey k, away, old;
+    memset(&k, 0, sizeof k);
+    fx_path(k.path, L"vol.txt");
+    k.volume = 0x1111;
+    k.file_id = 77;
+    k.has_id = true;
+    tags_add(&k, "vol");
+    away = k;
+    wcscpy(away.path, L"\\\\?\\Volume{0}\\vol.txt");   /* no such volume: no file call can find that it is the same */
+    away.volume = 0x2222;
+    away.file_id = 88;
+    const wchar_t *pa = k.path, *pb = away.path;
+    CHECK(tags_moved(&pa, &pb, 1));
+    /* the old volume gives the ID to a new file: that one has no tag */
+    old = k;
+    fx_path(old.path, L"new.txt");
+    TagInfo info;
+    CHECK(!tags_find(&old, &info));
+    restart();
+    CHECK(tags_find(&away, &info) && !strcmp(info.tags, "vol"));   /* by the path, and the row takes the new ID */
+    restart();
+    fx_path(away.path, L"later.txt");
+    CHECK(tags_find(&away, &info) && !strcmp(info.tags, "vol"));   /* by the new ID */
+    CHECK(!tags_find(&k, &info));
+}
+#endif
+
 TEST(remove_and_labels) {
     fx_file(L"a.jpg", "a");
     TagKey k;
@@ -128,6 +294,21 @@ TEST(remove_and_labels) {
     CHECK(!tags_find(&k, &info));
     restart();
     CHECK(tags_count() == before);
+}
+
+/* 40 letters of two bytes: the tag is cut to 31 of them, and not in the middle of one */
+TEST(a_long_tag_stays_text) {
+    fx_file(L"long.txt", "x");
+    TagKey k;
+    key_of(L"long.txt", &k);
+    char tag[81] = "", want[63] = "";
+    for (int i = 0; i < 40; i++) strcat(tag, "\xD0\xB6");
+    for (int i = 0; i < 31; i++) strcat(want, "\xD0\xB6");
+    tags_add(&k, tag);
+    TagInfo info;
+    CHECK(tags_find(&k, &info) && !strcmp(info.tags, want));
+    tags_remove(&k, tag);
+    CHECK(!tags_find(&k, &info));
 }
 
 TEST(search_terms) {
@@ -188,6 +369,12 @@ TEST(smart_folders) {
     CHECK(!smart_remove("everywhere"));
     restart();
     CHECK(smart_count() == before + 1);
+    /* a different case outside A to Z replaces it too, also in the database */
+    CHECK(smart_save("\xC3\x9C" "bung", L"", "label:red") && smart_save("\xC3\xBC" "bung", L"", "label:blue"));
+    CHECK(smart_count() == before + 2);
+    restart();
+    CHECK(smart_count() == before + 2);
+    CHECK(smart_remove("\xC3\xBC" "bung"));
 }
 
 int main(void) {
@@ -202,7 +389,15 @@ int main(void) {
     RUN(tags_survive_a_restart);
     RUN(a_rename_keeps_tags);
     RUN(saved_through_a_new_file);
+    RUN(two_names_of_one_file);
+    RUN(moved_with_its_folder);
+    RUN(moved_in_one_step);
+    RUN(moved_with_ids);
+#ifdef _WIN32
+    RUN(moved_to_a_different_volume);
+#endif
     RUN(remove_and_labels);
+    RUN(a_long_tag_stays_text);
     RUN(search_terms);
     RUN(smart_folders);
     db_close();

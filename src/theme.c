@@ -53,8 +53,10 @@ void theme_init(Theme *t) {
 void theme_issue(ThemeIssues *is, bool error, const char *where, const char *fmt, ...) {
     if (!is) return;
     if (error) is->errors++;
-    if (is->count >= COUNT(is->at)) return;
-    ThemeIssue *i = &is->at[is->count++];
+    ThemeIssue *i = NULL;
+    if (is->count < COUNT(is->at)) i = &is->at[is->count++];
+    else for (int k = COUNT(is->at) - 1; error && !i && k >= 0; k--) if (!is->at[k].error) i = &is->at[k];   /* an error goes before a warning */
+    if (!i) return;
     i->error = error;
     snprintf(i->where, sizeof i->where, "%s", where);
     va_list ap;

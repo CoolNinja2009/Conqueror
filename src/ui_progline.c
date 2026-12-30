@@ -303,7 +303,7 @@ static void path_rows(const char *word, int limit) {
         bool folder = (e.attrs & PLAT_ATTR_DIRECTORY) != 0;
         char name[NAME_MAX_U8], with[ADDR_MAX];
         u8_from_w(name, sizeof name, e.name, -1);
-        snprintf(with, sizeof with, "%s%s%s", dir_part, name, folder ? "\\" : "");
+        snprintf(with, sizeof with, "%s%s%s", dir_part, name, folder ? PLAT_SEPS : "");
         if (!strcmp(with, word)) continue;
         add_row(ROW_PATH, folder ? IC_FOLDER : IC_DOC, with, folder ? "Folder" : "File", with, folder);
     }

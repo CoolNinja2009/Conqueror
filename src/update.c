@@ -147,6 +147,47 @@ bool update_file_ok(const wchar_t *path, const uint8_t sum[32]) {
     return ok;
 }
 
+/* The version in "Conqueror-<version>-setup.exe". part: ".part" is after it, so the download is not complete. */
+static bool setup_name(const wchar_t *file, char *version, size_t cap, bool *part) {
+    static const char head[] = "Conqueror-", tail[] = "-setup.exe";
+    char name[200];
+    if (wcslen(file) >= 60 || u8_from_w(name, sizeof name, file, -1) <= 0 || strncmp(name, head, sizeof head - 1)) return false;
+    char *end = strstr(name, tail);
+    if (!end || end < name + sizeof head - 1) return false;
+    const char *rest = end + sizeof tail - 1;
+    *part = !strcmp(rest, ".part");
+    if (*rest && !*part) return false;
+    *end = 0;
+    snprintf(version, cap, "%s", name + sizeof head - 1);
+    return update_version_ok(version);
+}
+
+void update_tidy(const wchar_t *folder, const char *keep) {
+    PlatDir *d = plat_dir_open(folder, 0);
+    PlatDirEntry e;
+    while (d && plat_dir_next(d, &e)) {
+        char v[48];
+        bool part;
+        wchar_t path[PLAT_PATH_MAX];
+        if ((e.attrs & PLAT_ATTR_DIRECTORY) || !setup_name(e.name, v, sizeof v, &part) || !strcmp(v, keep)) continue;
+        if (path_join(path, countof(path), folder, e.name)) plat_delete_file(path);
+    }
+    if (d) plat_dir_close(d);
+}
+
+bool update_waits(const wchar_t *folder, const char *current) {
+    PlatDir *d = plat_dir_open(folder, 0);
+    PlatDirEntry e;
+    bool found = false;
+    while (d && !found && plat_dir_next(d, &e)) {
+        char v[48];
+        bool part;
+        found = !(e.attrs & PLAT_ATTR_DIRECTORY) && setup_name(e.name, v, sizeof v, &part) && !part && update_version_cmp(v, current) > 0;
+    }
+    if (d) plat_dir_close(d);
+    return found;
+}
+
 /* ---- the worker --------------------------------------------------------------------------------------------- */
 
 static PlatLock lock = PLAT_LOCK_INIT;
@@ -241,6 +282,7 @@ static unsigned work(void *arg) {
         U.info.checked = (int64_t)(plat_time_now() / 10000000u) - 11644473600ll;
         if (found > 0) U.info.release = r;
         plat_unlock(&lock);
+        if (found >= 0) update_tidy(U.folder, r.version);              /* a release that a newer one replaced, or that is not there now */
         if (found > 0 && U.load && r.setup[0] && r.sums[0]) end = load(&r);
     } else if (got.status == 404) end = UPDATE_NO_RELEASES;
     free(got.body);

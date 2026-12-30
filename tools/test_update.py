@@ -109,7 +109,7 @@ def main():
         check("a file with a wrong checksum goes", run(port, d, lambda: len(ranges) > n and not os.path.exists(f + ".part")) and not os.path.exists(f))
         for mode in ("none", "down"):
             d, f = case(mode)
-            run(port, d, lambda: False) if mode == "none" else None
+            run(port, d, lambda: False)
             check(f"no file without a release ({mode})", os.listdir(os.path.join(d, "updates")) == [])
     finally:
         shutil.rmtree(root, ignore_errors=True)

@@ -1,0 +1,18 @@
+# With many tabs, the button New tab stays in the window.
+key shortcut+t
+key shortcut+t
+key shortcut+t
+key shortcut+t
+key shortcut+t
+key shortcut+t
+key shortcut+t
+key shortcut+t
+key shortcut+t
+key shortcut+t
+key shortcut+t
+key shortcut+t
+wait 1
+expect button "New tab"
+click button "New tab"
+wait 1
+expect #tab[14]

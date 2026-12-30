@@ -46,7 +46,7 @@ static bool key_of(Tab *t, const FsEntry *e, TagKey *k) {
     uint32_t vol = !e->dir && t->list && t->shown == t->list ? fs_volume(t->list) : 0;
     k->has_id = vol && e->id && fs_ids_stable(t->list);   /* else the path alone finds the row */
     k->volume = vol;
-    k->file_id = k->has_id ? e->id : 0;
+    k->file_id = k->has_id ? e->file : 0;
     return true;
 }
 
@@ -85,6 +85,11 @@ void ui_tags_cell(const char *tags, float width) {
             int n = end ? (int)(end - p) : (int)strlen(p);
             char one[TAG_NAME];
             snprintf(one, sizeof one, "%.*s", n < TAG_NAME - 1 ? n : TAG_NAME - 1, p);
+            if (n >= TAG_NAME) {   /* not in the middle of a character */
+                int cut = TAG_NAME - 1;
+                while (cut > 0 && ((unsigned char)p[cut] & 0xC0) == 0x80) cut--;
+                one[cut] = 0;
+            }
             if (one[0])
                 bare_stack(.height = 18, .pad = { 0, 7, 0, 7 }, .radius = 9, .align = BARE_CENTER, .color = L.accent_soft) {
                     bare_text(one, .font = app.font, .size = 11.5f, .color = L.text, .nowrap = true, .shadow = L.text_shadow);
@@ -284,7 +289,10 @@ static int term_key(const char *term, int n, char *key, int cap) {
     if (kl == 6 && !_strnicmp(term, "folder", 6)) { k = "kind"; kl = 4; }
     else if (kl == 4 && !_strnicmp(term, "file", 4)) { k = "kind"; kl = 4; }
     else if (kl == 8 && !_strnicmp(term, "modified", 8)) { k = "date"; kl = 4; }
+    else if (kl == 2 && !_strnicmp(term, "dm", 2)) { k = "date"; kl = 4; }
     else if (kl == 5 && !_strnicmp(term, "color", 5)) { k = "label"; kl = 5; }
+    else if (kl == 4 && !_strnicmp(term, "tags", 4)) { k = "tag"; kl = 3; }
+    else if (kl == 5 && !_strnicmp(term, "stars", 5)) { k = "rating"; kl = 6; }
     snprintf(key, (size_t)cap, "%.*s", kl, k);
     for (char *p = key; *p; p++) if (*p >= 'A' && *p <= 'Z') *p = (char)(*p + 32);
     return kl;
@@ -349,8 +357,8 @@ void ui_tags_filter_toggle(Tab *t, const char *term) {
     if (!was) o += snprintf(out + o, sizeof out - (size_t)o, "%s%s", o ? " " : "", term);
     if (o >= (int)sizeof out) return;
     if (!out[0]) { ui_cmd(UC_FILTER_CLEAR, t); return; }
-    const char *one[1] = { out };
-    ui_cmd_run(UC_FILTER, t, one, 1, NULL, 0);
+    /* the text as it is: as one argument, two terms would get quotes and become one phrase */
+    if (ui_cmd(UC_FILTER, t)) snprintf(t->qf, sizeof t->qf, "%s", out);
     focus_tab = 0;   /* a menu choice: the keys stay with the list */
 }
 
@@ -396,6 +404,7 @@ int ui_tags_column_choices(Tab *t, int col, UiTagChoice *out, int max) {
             if (!e || fs_is_dir(e) || e->ext >= e->name_len || e->name_len - e->ext >= 16) continue;
             char x[16];
             snprintf(x, sizeof x, "%.*s", e->name_len - e->ext, e->name + e->ext);
+            if (strpbrk(x, " \t,;\"")) continue;   /* "v1.2 final": ext: can't name it */
             for (char *p = x; *p; p++) if (*p >= 'A' && *p <= 'Z') *p = (char)(*p + 32);
             int j = 0;
             while (j < ne && strcmp(ext[j].ext, x)) j++;

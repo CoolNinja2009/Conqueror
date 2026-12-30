@@ -6,13 +6,16 @@
 #include "openwith.h"
 #include "player.h"
 #include "quick.h"
+#include "util.h"
 #include "watch.h"
 #include "plat/plat.h"
 
 bool openwith_ts_ok(const wchar_t *path) {
     const wchar_t *ext = wcsrchr(path, L'.');
     if (!ext || _wcsicmp(ext, L".ts")) return true;
-    PlatFile *f = plat_file_open(path, PLAT_OPEN_READ | PLAT_SHARE_ALL);
+    wchar_t api[2048];
+    path_for_api(api, (int)(sizeof api / sizeof *api), path);
+    PlatFile *f = plat_file_open(api, PLAT_OPEN_READ | PLAT_SHARE_ALL);
     if (!f) return false;
     /* a transport stream has the sync byte 0x47 at the start of each packet of 188 bytes */
     unsigned char b[189];

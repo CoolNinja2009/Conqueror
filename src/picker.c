@@ -163,6 +163,12 @@ static void choose(Tab *t, wchar_t *path) {
             return;
         }
     } else if (attrs == PLAT_ATTR_INVALID && check) {
+        wchar_t parent[ADDR_MAX];
+        uint32_t a = path_parent(path, parent, ADDR_MAX) ? plat_attrs(parent) : PLAT_ATTR_INVALID;
+        bool may_be_new = (p->options & PO_CREATE) || !(p->options & PO_FILE_EXISTS);
+        if (may_be_new && (p->options & PO_PATH_EXISTS) && (a == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY))) {
+            p->error = "Check the folder path and permissions."; return;
+        }
         if (p->options & PO_CREATE) {
             if (wcscmp(p->replace, path)) {
                 wcscpy(p->replace, path);

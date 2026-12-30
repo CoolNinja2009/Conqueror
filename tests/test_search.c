@@ -437,6 +437,27 @@ TEST(content_long_lines_are_cut_around_the_match) {
     fs_release(l);
 }
 
+/* A file in an old code page: rg gives its bytes, and each bad byte becomes three in the snippet. */
+TEST(content_in_an_old_code_page) {
+    fx_bytes(L"ansi.txt", "\xE9\xE8\xFC codepage here\n", 18);
+    char line[420];
+    memset(line, 0xE0, 400);
+    memcpy(line + 400, " longcodepage\n", 14);
+    fx_bytes(L"cyrillic.txt", line, 414);
+    FsListing *l = grep("codepage", false, false);
+    FsSnap s = wait_done(l);
+    static const char *const names[] = { "ansi.txt", "cyrillic.txt" };
+    CHECK(s.count == 2);
+    for (int k = 0; k < 2; k++) {
+        int i = find(l, &s, names[k], "");
+        CHECK(i >= 0);
+        if (i < 0) continue;
+        const FsEntry *e = fs_at(l, &s, i);
+        CHECK(e->snippet && e->hit_len == 8 && strlen(e->snippet) > e->hit && !strncmp(e->snippet + e->hit, "codepage", 8));
+    }
+    fs_release(l);
+}
+
 TEST(content_regex_and_its_errors) {
     FsListing *l = grep("bud[a-z]+t\\s+for", true, false);      /* a regex */
     FsSnap s = wait_done(l);
@@ -550,7 +571,8 @@ int main(void) {
     RUN(content_online_only_files_only_when_asked);
 #endif
     RUN(content_long_lines_are_cut_around_the_match);
-    RUN(content_regex_and_its_errors);
+    RUN(content_in_an_old_code_page);
+        RUN(content_regex_and_its_errors);
     {
         /* enough for rg to still be busy when it's released */
         static char big[1 << 20];

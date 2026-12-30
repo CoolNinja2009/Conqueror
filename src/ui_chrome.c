@@ -10,8 +10,10 @@
 #include "rpath.h"
 #include "ui_commands.h"
 #include "ui_git.h"
+#include "ui_nexus.h"
 #include "ui_persona.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -114,10 +116,16 @@ void ui_titlebar(void) {
     bool vedit_tab = ui_vedit_tab_wanted(), vedit_on = ui_vedit_shown(), vedit_click = false;
     bool dl_tab = ui_download_tab_wanted(), dl_on = ui_download_shown(), dl_click = false, dl_close = false;
     int slots = app.tab_count + (coder_tab ? 1 : 0) + (vedit_tab ? 1 : 0) + (dl_tab ? 1 : 0);
+    /* The space for the tabs: without the new tab button, the window buttons and a free part that drags the window. In Liquid
+     * the sidebar stands beside the title bar. */
     float avail = app.win.x - (L.liquid ? 200.0f : 230.0f);
+    if (L.liquid) avail -= 3 * L.gap + (ui_sidebar_visible() ? ui_edge_w(UI_EDGE_SIDEBAR) : 0) + (ui_rail_visible() ? 44 + L.gap : 0);
+    avail -= (L.liquid ? 4.0f : 2.0f) * (float)slots;
     float tab_w = slots ? avail / (float)slots : 200;
     if (tab_w > (L.compact ? 160 : 240)) tab_w = L.compact ? 160.0f : 240.0f;
-    if (tab_w < 64) tab_w = 64;
+    bool over = tab_w < 28;         /* a narrow window with many tabs: the strip ends before the window buttons */
+    if (over) tab_w = 28;
+    bool small = tab_w < 64;        /* only the icon, and on the open tab only the X */
     float h = L.compact ? 24.0f : 34.0f;
     if (L.part[TP_TABS] == 1 && tab_w > 198) tab_w = 198;
 
@@ -126,7 +134,7 @@ void ui_titlebar(void) {
              .color = L.liquid ? BARE_CLEAR : L.chrome) {
         bare_row(.id = BARE_ID("tabstrip"), .height = L.compact ? 26.0f : L.liquid ? 36.0f : 40.0f, .align = L.liquid ? BARE_CENTER : BARE_END,
                  .a11y = { .role = BARE_ROLE_TAB_LIST, .label = "Tabs" },
-                 .gap = L.liquid ? 4.0f : 2.0f) {
+                 .gap = L.liquid ? 4.0f : 2.0f, .clip = over, .max_width = over ? fmaxf(28, avail + (L.liquid ? 4.0f : 2.0f) * (float)slots) : 0) {
             BareRect strip = bare_this().rect;
             /* The active tab's surface slides between tabs; declared first so labels sit on it. */
             BareRect r = dl_on ? dl_rect : vedit_on ? vedit_rect : coder_on ? coder_rect : tab_rects[app.active < MAX_TABS ? app.active : 0];
@@ -153,7 +161,8 @@ void ui_titlebar(void) {
                 uint32_t tool_glyph = 0;   /* a tool in place of the folder gives the tab its name and icon */
                 const char *tool = ui_tools_tab_title(t, &tool_glyph);
                 bool tab_hot = ui_dnd_hot(tab_id);
-                bare_row(.id = tab_id, .width = tab_w, .height = h, .pad = { 0, 6, 0, 12 }, .gap = 8,
+                bare_row(.id = tab_id, .width = tab_w, .height = h, .pad = { 0, small ? 3.0f : 6.0f, 0, small ? 3.0f : 12.0f }, .gap = 8,
+                         .clip = small, .justify = small ? BARE_CENTER : BARE_START,
                          .color = tab_hot ? L.accent_soft : BARE_CLEAR,
                          .border = tab_hot ? 1.0f : 0, .border_color = L.accent,
                          .a11y = { .role = BARE_ROLE_TAB, .label = tool ? tool : t->title, .selected = on, .index = i + 1,
@@ -170,14 +179,15 @@ void ui_titlebar(void) {
                     else ui_dnd_rest_zone(tab_id, s.rect);
                     if (drag_rests(tab_id, on)) activate = i;
                     ui_tabdock_tab(i, s);   /* drag: a new place, a new window, or another window */
-                    if (tool) ui_icon(tool_glyph, L.compact ? 12.0f : 14.0f, on ? L.text : L.muted);
+                    if (small && on) {}      /* the X stands in the place of the icon */
+                    else if (tool) ui_icon(tool_glyph, L.compact ? 12.0f : 14.0f, on ? L.text : L.muted);
                     else tab_glyph(t, L.compact ? 14.0f : 16.0f, on ? L.text : L.muted);
-                    bare_text(tool ? tool : t->title, .font = app.font, .size = L.font, .color = on ? L.text : L.muted,
+                    if (!small) bare_text(tool ? tool : t->title, .font = app.font, .size = L.font, .color = on ? L.text : L.muted,
                               .weight = on && L.liquid ? BARE_SEMIBOLD : BARE_REGULAR, .nowrap = true, .ellipsis = true,
                               .shadow = L.text_shadow, .animate = L.fast);
-                    bare_box(.width = BARE_GROW);
+                    if (!small) bare_box(.width = BARE_GROW);
                     bool show_x = on || s.hovered;
-                    bare_stack(.id = BARE_IDI("tab_x", t->uid), .width = 22, .height = 22, .radius = L.liquid ? 11.0f : 4.0f,
+                    if (!small || on) bare_stack(.id = BARE_IDI("tab_x", t->uid), .width = 22, .height = 22, .radius = L.liquid ? 11.0f : 4.0f,
                                .a11y = { .role = BARE_ROLE_BUTTON, .label = "Close tab", .keys = on ? "Ctrl+W" : NULL },
                                .align = BARE_CENTER, .opacity = show_x ? 1.0f : BARE_ZERO,
                                .hover = { .color = L.hover }, .press = { .scale = 0.85f }, .animate = L.fast) {
@@ -188,7 +198,8 @@ void ui_titlebar(void) {
             }
             if (coder_tab) {   /* the Editor tab (ui_coder.c): the open documents, after the folder tabs */
                 bool dot = ui_coder_unsaved() > 0;
-                bare_row(.id = BARE_ID("tab_coder"), .width = tab_w, .height = h, .pad = { 0, 12, 0, 12 }, .gap = 8,
+                bare_row(.id = BARE_ID("tab_coder"), .width = tab_w, .height = h, .pad = { 0, small ? 3.0f : 12.0f, 0, small ? 3.0f : 12.0f }, .gap = small ? 2.0f : 8.0f,
+                         .clip = small, .justify = small ? BARE_CENTER : BARE_START,
                          .a11y = { .role = BARE_ROLE_TAB, .label = "Editor", .selected = coder_on,
                                    .index = app.tab_count + 1, .count = slots },
                          .align = BARE_CENTER, .radius = L.part[TP_TABS] == 1 ? L.r_control - 1 : L.liquid ? h / 2 : 8,
@@ -198,16 +209,17 @@ void ui_titlebar(void) {
                     ui_dnd_rest_zone(BARE_ID("tab_coder"), s.rect);
                     if (s.clicked || drag_rests(BARE_ID("tab_coder"), coder_on)) coder_click = true;
                     ui_icon(IC_DOC, 14, coder_on ? L.text : L.muted);
-                    bare_text("Editor", .font = app.font, .size = L.font, .color = coder_on ? L.text : L.muted,
+                    if (!small) bare_text("Editor", .font = app.font, .size = L.font, .color = coder_on ? L.text : L.muted,
                               .weight = coder_on && L.liquid ? BARE_SEMIBOLD : BARE_REGULAR, .nowrap = true,
                               .ellipsis = true, .shadow = L.text_shadow, .animate = L.fast);
-                    bare_box(.width = BARE_GROW);
+                    if (!small) bare_box(.width = BARE_GROW);
                     if (dot) bare_box(.width = 8, .height = 8, .radius = 4, .color = L.accent);   /* changes not saved */
                 }
             }
             if (vedit_tab) {   /* the Video editor tab (ui_vedit.c): the edit, after the Editor tab */
                 bool dot = ui_vedit_dirty();
-                bare_row(.id = BARE_ID("tab_vedit"), .width = tab_w, .height = h, .pad = { 0, 12, 0, 12 }, .gap = 8,
+                bare_row(.id = BARE_ID("tab_vedit"), .width = tab_w, .height = h, .pad = { 0, small ? 3.0f : 12.0f, 0, small ? 3.0f : 12.0f }, .gap = small ? 2.0f : 8.0f,
+                         .clip = small, .justify = small ? BARE_CENTER : BARE_START,
                          .a11y = { .role = BARE_ROLE_TAB, .label = "Video editor", .selected = vedit_on,
                                    .index = app.tab_count + (coder_tab ? 2 : 1), .count = slots },
                          .align = BARE_CENTER, .radius = L.part[TP_TABS] == 1 ? L.r_control - 1 : L.liquid ? h / 2 : 8,
@@ -217,15 +229,16 @@ void ui_titlebar(void) {
                     ui_dnd_rest_zone(BARE_ID("tab_vedit"), s.rect);
                     if (s.clicked || drag_rests(BARE_ID("tab_vedit"), vedit_on)) vedit_click = true;
                     ui_icon(IC_VIDEO, 14, vedit_on ? L.text : L.muted);
-                    bare_text("Video editor", .font = app.font, .size = L.font, .color = vedit_on ? L.text : L.muted,
+                    if (!small) bare_text("Video editor", .font = app.font, .size = L.font, .color = vedit_on ? L.text : L.muted,
                               .weight = vedit_on && L.liquid ? BARE_SEMIBOLD : BARE_REGULAR, .nowrap = true,
                               .ellipsis = true, .shadow = L.text_shadow, .animate = L.fast);
-                    bare_box(.width = BARE_GROW);
+                    if (!small) bare_box(.width = BARE_GROW);
                     if (dot) bare_box(.width = 8, .height = 8, .radius = 4, .color = L.accent);   /* changes not saved */
                 }
             }
             if (dl_tab) {   /* the Downloads tab (ui_download.c): the last tab; its X hides it, the downloads go on */
-                bare_row(.id = BARE_ID("tab_download"), .width = tab_w, .height = h, .pad = { 0, 6, 0, 12 }, .gap = 8,
+                bare_row(.id = BARE_ID("tab_download"), .width = tab_w, .height = h, .pad = { 0, small ? 3.0f : 6.0f, 0, small ? 3.0f : 12.0f }, .gap = 8,
+                         .clip = small, .justify = small ? BARE_CENTER : BARE_START,
                          .a11y = { .role = BARE_ROLE_TAB, .label = "Downloads", .selected = dl_on, .index = slots,
                                    .count = slots },
                          .align = BARE_CENTER, .radius = L.part[TP_TABS] == 1 ? L.r_control - 1 : L.liquid ? h / 2 : 8,
@@ -234,12 +247,12 @@ void ui_titlebar(void) {
                     dl_rect = s.rect;
                     ui_dnd_rest_zone(BARE_ID("tab_download"), s.rect);
                     if (s.clicked || drag_rests(BARE_ID("tab_download"), dl_on)) dl_click = true;
-                    ui_icon(IC_DOWNLOAD, 14, dl_on ? L.text : L.muted);
-                    bare_text("Downloads", .font = app.font, .size = L.font, .color = dl_on ? L.text : L.muted,
+                    if (!small || !dl_on) ui_icon(IC_DOWNLOAD, 14, dl_on ? L.text : L.muted);
+                    if (!small) bare_text("Downloads", .font = app.font, .size = L.font, .color = dl_on ? L.text : L.muted,
                               .weight = dl_on && L.liquid ? BARE_SEMIBOLD : BARE_REGULAR, .nowrap = true,
                               .ellipsis = true, .shadow = L.text_shadow, .animate = L.fast);
-                    bare_box(.width = BARE_GROW);
-                    bare_stack(.id = BARE_ID("tab_download_x"), .width = 22, .height = 22,
+                    if (!small) bare_box(.width = BARE_GROW);
+                    if (!small || dl_on) bare_stack(.id = BARE_ID("tab_download_x"), .width = 22, .height = 22,
                                .radius = L.liquid ? 11.0f : 4.0f, .a11y = { .role = BARE_ROLE_BUTTON, .label = "Close tab" },
                                .align = BARE_CENTER, .opacity = dl_on || s.hovered ? 1.0f : BARE_ZERO,
                                .hover = { .color = L.hover }, .press = { .scale = 0.85f }, .animate = L.fast) {
@@ -284,7 +297,7 @@ static bool crumb(BareId id, const char *label, bool last, const wchar_t *dir) {
     crumb_middle = false;
     crumb_rest = ui_dnd_rested(id, here, DND_REST_TAB);
     bare_row(.id = id, .height = trail || L.compact ? 22.0f : L.liquid ? 28.0f : 26.0f, .pad = { 0, trail ? 6.0f : 7.0f, 0, trail ? 6.0f : 7.0f },
-             .a11y = { .role = BARE_ROLE_BUTTON, .help = last ? "Edit the address" : "Go to this folder" },
+             .a11y = { .role = BARE_ROLE_BUTTON, .help = here ? "Edit the address" : "Go to this folder" },
              .align = BARE_CENTER, .radius = L.liquid ? 14.0f : 4.0f, .hover = { .color = L.hover },
              .color = hot ? L.accent_soft : BARE_CLEAR, .border = hot ? 1.0f : 0, .border_color = L.accent,
              .press = { .color = L.press }, .animate = L.fast) {
@@ -346,7 +359,7 @@ static void breadcrumbs(Tab *t) {
         wcscpy(cur, up);
     }
     int first = depth > 24 ? depth - 24 : 0;
-    for (int i = depth - 1; i >= first; i--) {
+    for (int i = depth - 1 - first; i >= 0; i--) {   /* the deepest 24: the last one is the open folder */
         wcscpy(prefix[n], stack[i]);
         if (i == depth - 1 && rpath_is_remote(stack[i])) {
             /* the root of a remote location: the name of the server ("me@host"), as the location gives it */

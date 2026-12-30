@@ -3,7 +3,8 @@
 # partmove.exe, ssdclone.exe, ConquerorDisk.exe and ConquerorDiskWrite.exe are not in the list: ConquerorAdmin.exe compares their SHA-256 with the value of the
 # build before it starts them, and a signature changes the file.
 file(GLOB dialog_dlls RELATIVE "${CPACK_TEMPORARY_INSTALL_DIRECTORY}" "${CPACK_TEMPORARY_INSTALL_DIRECTORY}/ConquerorDialog*.dll")
-foreach(name ${dialog_dlls} ConquerorAdmin.exe Conqueror.exe ConquerorArc.exe ConquerorInstant.exe ConquerorSeeds.exe ConquerorDoc.exe ConquerorVLC.exe ConquerorOpen.exe player/ConquerorPlayer.exe)
+foreach(name ${dialog_dlls} ConquerorAdmin.exe Conqueror.exe ConquerorArc.exe ConquerorInstant.exe ConquerorSeeds.exe ConquerorDoc.exe ConquerorVLC.exe ConquerorOpen.exe
+        ConquerorRemote.exe ravager.exe player/ConquerorPlayer.exe)
     set(file "${CPACK_TEMPORARY_INSTALL_DIRECTORY}/${name}")
     if(NOT EXISTS "${file}")
         continue()

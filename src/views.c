@@ -15,6 +15,7 @@
  * entering a folder never waits on the disk; changes are written in the background. */
 #include "app.h"
 #include "db.h"
+#include "rpath.h"
 #include "viewrule.h"
 
 #include <stdio.h>
@@ -50,6 +51,7 @@ static int scope_of(const char *s) {
 }
 
 static bool make_key(const wchar_t *path, wchar_t *out, int cap) {
+    if (path && rpath_is_remote(path)) return rpath_normalize(path, out, cap);   /* path_normalize would put the current folder before it */
     if (!path || !path_normalize(out, cap, path)) return false;
     plat_path_fold(out, (int)wcslen(out));
     return true;
@@ -59,7 +61,8 @@ static bool make_key(const wchar_t *path, wchar_t *out, int cap) {
 static bool covers(const wchar_t *key, const wchar_t *sub) {
     size_t n = wcslen(key);
     if (wcsncmp(key, sub, n) != 0) return false;
-    return sub[n] == 0 || sub[n] == PLAT_SEP || (n && key[n - 1] == PLAT_SEP);   /* "c:\" covers "c:\x" */
+    wchar_t sep = rpath_is_remote(sub) ? L'/' : PLAT_SEP;
+    return sub[n] == 0 || sub[n] == sep || (n && key[n - 1] == sep);   /* "c:\" covers "c:\x" */
 }
 
 static SavedView *find(int scope, const wchar_t *key) {

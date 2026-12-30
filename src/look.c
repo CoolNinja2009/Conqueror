@@ -55,11 +55,11 @@ static BareFont fallback(BareFont *slot, const wchar_t *r, const wchar_t *s, con
 /* The font that the system prefers for a character (Linux). A font can draw the whole block of the character, so one
  * font is kept for each block of 256 characters. */
 static BareFont system_fallback(uint32_t c) {
-    static struct { uint32_t block; BareFont font; } cache[32];
+    static struct { uint32_t block; BareFont font; } cache[256];   /* enough for a page of names: a search for a font is slow */
     static struct { wchar_t path[PLAT_PATH_MAX]; BareFont font; } loaded[12];
-    static int n, nl;
+    static int n, nl, next;
     for (int i = 0; i < n; i++) if (cache[i].block == c >> 8) return cache[i].font;
-    if (n == (int)countof(cache)) return 0;
+    int at = n < (int)countof(cache) ? n++ : (next = (next + 1) % (int)countof(cache));   /* full: one goes */
     wchar_t path[PLAT_PATH_MAX];
     BareFont f = 0;
     if (plat_font_for_char(c, false, path, PLAT_PATH_MAX)) {
@@ -80,8 +80,8 @@ static BareFont system_fallback(uint32_t c) {
             loaded[nl++].font = f;
         }
     }
-    cache[n].block = c >> 8;
-    return cache[n++].font = f;
+    cache[at].block = c >> 8;
+    return cache[at].font = f;
 }
 
 BareFont ui_text_font(BareFont font, const char *text) {

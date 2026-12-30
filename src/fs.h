@@ -26,11 +26,12 @@ typedef struct FsEntry {
     const uint8_t *key;     /* locale sort key (digits as numbers), NUL-terminated */
     uint64_t size;          /* bytes; 0 for folders */
     uint64_t mtime;         /* FILETIME (UTC) */
-    uint64_t id;            /* file identity on its volume (file ID, or a name hash where there is none) */
+    uint64_t id;            /* the row in its list: the file ID, or a name hash where there is none */
+    uint64_t file;          /* the file on its volume, for saved data. As id, but the names of one file (hard links) in a folder have
+                             * the same file and each its own id */
     uint32_t attrs;
     uint16_t name_len;      /* bytes */
     uint16_t ext;           /* offset of the extension (after the dot) in name; name_len if none */
-    uint8_t rank;           /* searches: how well the name matches (QUERY_RANK_*, lower is better) */
     const char *dir;        /* searches: the parent folder below the search root ("" for the root
                              * itself, "src\ui"); NULL in a folder listing */
     const char *snippet;    /* content searches: the first matching line, trimmed (UTF-8); NULL otherwise */
@@ -38,6 +39,7 @@ typedef struct FsEntry {
     const char *place;      /* documents: "Page 3", "Slide 2", a sheet; "" when the format has none. NULL for a text file */
     uint16_t hit, hit_len;  /* the match within snippet, in bytes */
     uint16_t hits;          /* matching lines in the file, at most FS_CONTENT_HITS */
+    uint8_t rank;           /* searches: how well the name matches (QUERY_RANK_*, lower is better) */
 } FsEntry;
 
 static inline bool fs_is_dir(const FsEntry *e) { return (e->attrs & FS_ATTR_DIR) != 0; }

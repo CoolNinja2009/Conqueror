@@ -218,6 +218,55 @@ TEST(a_call_sees_everything_queued_before_it) {
     db_close();
 }
 
+static bool old_rows(sqlite3 *db, void *ctx) {
+    (void)ctx;
+    return sqlite3_exec(db,
+        "DELETE FROM settings WHERE key = 'paths.form';"
+        "INSERT INTO history VALUES ('location', '\\\\nas\\media\\', '\\\\nas\\Media\\', 2, 1), ('location', '\\\\nas\\media', '\\\\nas\\Media', 1, 1),"
+        " ('location', 'c:\\', 'C:\\', 1, 1), ('location', 'c:\\app\\sftp:\\h\\x', 'sftp://h/X', 1, 1);"
+        "INSERT INTO favorites (kind, label, norm_path, display_path, position, created_at) VALUES"
+        " ('folder', 'm', '\\\\nas\\media\\', '\\\\nas\\Media\\', 0, 0);"
+        "INSERT INTO smart_folders VALUES ('s', '\\\\nas\\Media\\', 'q', 0)", NULL, NULL, NULL) == SQLITE_OK;
+}
+
+TEST(old_path_forms_are_converted) {
+    use_state_dir(L"forms");
+    CHECK(db_open() == DB_OK);
+    CHECK(db_call(old_rows, NULL));
+    db_close();
+    CHECK(db_open() == DB_OK);
+    CHECK(scalar("SELECT count(*) FROM history") == 3);          /* the two forms of the share are one entry */
+    CHECK(scalar("SELECT count(*) FROM history WHERE norm = '\\\\nas\\media' AND value = '\\\\nas\\Media'") == 1);
+    CHECK(scalar("SELECT count(*) FROM history WHERE norm = 'c:\\' AND value = 'C:\\'") == 1);
+    CHECK(scalar("SELECT count(*) FROM history WHERE norm = 'sftp://h/X'") == 1);
+    CHECK(scalar("SELECT count(*) FROM favorites WHERE display_path = '\\\\nas\\Media' AND norm_path = '\\\\nas\\media'") == 1);
+    CHECK(scalar("SELECT count(*) FROM smart_folders WHERE folder = '\\\\nas\\Media'") == 1);
+    db_close();
+}
+
+static bool full_job(sqlite3 *db, void *ctx) {   /* the next COMMIT fails, as on a full disk */
+    (void)ctx;
+    return sqlite3_exec(db, "CREATE TABLE IF NOT EXISTS late_p (n INTEGER PRIMARY KEY);"
+                            "CREATE TABLE IF NOT EXISTS late_c (n INTEGER REFERENCES late_p(n) DEFERRABLE INITIALLY DEFERRED);"
+                            "INSERT INTO late_c VALUES (7)", NULL, NULL, NULL) == SQLITE_OK;
+}
+static volatile LONG hold;
+static bool wait_job(sqlite3 *db, void *ctx) { (void)db; (void)ctx; while (hold) Sleep(1); return true; }
+
+TEST(a_setting_survives_a_failed_commit) {
+    use_state_dir(L"commit");
+    CHECK(db_open() == DB_OK);
+    hold = 1;
+    CHECK(db_post(wait_job, NULL, NULL));       /* the next two go into one batch */
+    db_set_text("kept", "yes");
+    CHECK(db_post(full_job, NULL, NULL));
+    hold = 0;
+    db_close();
+    CHECK(db_open() == DB_OK);
+    CHECK(db_has("kept"));
+    db_close();
+}
+
 typedef struct Writer { char key[32]; int count; } Writer;
 static DWORD WINAPI write_thread(void *arg) {
     Writer *w = arg;
@@ -301,6 +350,8 @@ int main(void) {
     RUN(a_thousand_posted_jobs);
     RUN(a_thousand_setting_keys);
     RUN(a_call_sees_everything_queued_before_it);
+    RUN(old_path_forms_are_converted);
+    RUN(a_setting_survives_a_failed_commit);
     RUN(four_threads_set_their_own_keys);
     RUN(non_latin_state_folder);
     RUN(empty_file_opens_fresh);

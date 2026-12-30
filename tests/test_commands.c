@@ -177,6 +177,31 @@ TEST(subcommands_and_arguments) {
     CHECK(!cmd_parse("   ", &ctx, &p) && p.status == CMD_EMPTY);
 }
 
+/* A command without a subcommand can have one word more than argv holds. */
+TEST(limits_of_one_command) {
+    CmdParse p;
+    char line[CMD_LINE_MAX + 200] = ":move sub";
+    for (int i = 0; i < CMD_MAX_ARGS - 1; i++) strcat(line, " a.txt");
+    CHECK(cmd_parse(line, &ctx, &p) && p.argc == CMD_MAX_ARGS);
+    strcat(line, " a.txt");
+    CHECK(!cmd_parse(line, &ctx, &p) && p.status == CMD_TOO_MANY && p.argc <= CMD_MAX_ARGS && strstr(p.error, "Too many"));
+    /* a text over the limit is refused, and never cut */
+    strcpy(line, ":help ");
+    memset(line + 6, 'x', CMD_LINE_MAX);
+    line[6 + CMD_LINE_MAX] = 0;
+    CHECK(!cmd_parse(line, &ctx, &p) && p.status == CMD_TOO_MANY);
+}
+
+TEST(a_choice_gets_the_spelling_of_the_table) {
+    CmdParse p;
+    CHECK(cmd_parse(":sort name Descending", &ctx, &p) && !strcmp(p.argv[0], "descending"));
+    CHECK(cmd_parse(":play VLC", &ctx, &p) && !strcmp(p.argv[0], "vlc"));
+    CHECK(cmd_parse(":go SUB", &ctx, &p) || PLAT_SEP == L'/');
+    char help[4096];
+    CHECK(cmd_help("COPY", help, sizeof help) && strstr(help, "[destination]"));
+    CHECK(!cmd_help("cop", help, sizeof help));
+}
+
 TEST(quoting) {
     CmdParse p;
     CHECK(cmd_parse(":copy \"My Folder\" \"b c.txt\" a.txt", &ctx, &p));
@@ -317,6 +342,8 @@ int main(void) {
     RUN(colon_text_is_a_command_not_a_folder_or_program);
     RUN(the_command_name_wins_over_a_folder_with_that_name);
     RUN(subcommands_and_arguments);
+    RUN(limits_of_one_command);
+    RUN(a_choice_gets_the_spelling_of_the_table);
     RUN(quoting);
     RUN(placeholders);
     RUN(completion);

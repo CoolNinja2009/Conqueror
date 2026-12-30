@@ -9,6 +9,7 @@
  * Remembering commands can be turned off ("history.commands"); turning it off doesn't clear what's kept. */
 #include "app.h"
 #include "db.h"
+#include "rpath.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,6 +39,11 @@ static char *make_norm(HistKind k, const char *value) {
     if (!w) return NULL;
     if (k == HIST_LOCATION) {
         static wchar_t n[ADDR_MAX];
+        if (rpath_is_remote(w)) {       /* no current folder before it, and the case is a part of a remote name */
+            char *r = u8_dup_w(w);
+            free(w);
+            return r;
+        }
         if (path_normalize(n, ADDR_MAX, w)) { free(w); w = _wcsdup(n); if (!w) return NULL; }
     }
     if (k == HIST_LOCATION) plat_path_fold(w, (int)wcslen(w));

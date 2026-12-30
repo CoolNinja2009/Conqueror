@@ -296,6 +296,11 @@ static int child(const char *what) {
         CHECK(wait_ready());
         CHECK(same("report") == 5);
     } else {
+        int64_t names = nameindex_state().names;
+        fx_file(L"tree\\b\\counted.txt", "x");
+        CHECK(same("counted") == 1);
+        CHECK(nameindex_state().names == names);            /* a search that reads folders again adds nothing */
+        fx_file(L"state\\names\\names-00000000deadbeef.idx", "the index of a drive that is not connected");
         nameindex_enable(false);
         for (int i = 0; i < 400 && count_files(); i++) Sleep(5);
         CHECK(count_files() == 0);

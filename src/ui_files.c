@@ -36,7 +36,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static BareRect focus_rect;    /* where the focused item was last drawn: a menu from the keys opens there */
+static BareRect focus_rect[2]; /* where the focused item of each pane was last drawn: a menu from the keys opens there */
 /* Thumbnails come in three icon sizes (app.icon_size): Medium, Large and Extra large. TK scales the picture of a
  * tile; the name under it keeps its size. tiles() sets TK each frame. */
 static float TK = 1.0f;
@@ -53,7 +53,7 @@ static float TK = 1.0f;
 /* A partial folder row has empty cells before the first file. Keep those cells
  * out of the model, selection, scroll targets and arrow-key navigation. */
 static int tile_break(Tab *t, int n) {
-    if (!CARDS || tab_searching(t) || t->group != GROUP_NONE) return n;
+    if (!CARDS || tab_searching(t) || t->group != GROUP_NONE || t->last_watched) return n;   /* folders are not first there */
     int lo = 0, hi = n;
     while (lo < hi) {
         int mid = lo + (hi - lo) / 2;
@@ -138,7 +138,8 @@ BareImage ui_song_picture(const wchar_t *song, uint64_t size, uint64_t mtime, bo
     if (have) u8_from_w(cover8, sizeof cover8, cover, -1);
     if (have && covers_is_own(cover)) return bare_picture(cover8, .width = width, .height = height, .still = true);
     u8_from_w(song8, sizeof song8, song, -1);
-    uint64_t key = art_key(song8, size, mtime, width, height);
+    uint64_t key = art_key(song8, size, mtime, width, height) ^ (cloud ? 1u : 0u);   /* a song that is on this PC now gets a new try */
+    if (!key) key = 1;
     if (no_art[key % NO_ART] != key) {
         BarePictureOptions options = { .width = width, .height = height, .still = true, .poster = true,
                                        .cached_only = cloud };
@@ -515,7 +516,7 @@ static void item_box(Tab *t, const FsEntry *e, bool sel, bool show, float x, flo
 
 /* The quick filter button of a column (ui_tags.c): shows on a hovered header, or while the column filters. Its
  * press is noted, so the click that it gets does not also sort. */
-static int qf_press = -1;
+static int qf_press[2] = { -1, -1 };   /* one for each pane */
 static void column_filter(Tab *t, int c, bool hovered) {
     if (!ui_tags_column_filters(c)) return;
     bool active = ui_tags_column_active(t, c);
@@ -527,7 +528,7 @@ static void column_filter(Tab *t, int c, bool hovered) {
                .color = active ? L.accent_soft : BARE_CLEAR, .hover = { .color = L.hover }, .animate = L.fast,
                .a11y = { .role = BARE_ROLE_BUTTON, .label = label, .checked = active }) {
         BareState f = bare_this();
-        if (f.pressed || f.clicked) qf_press = c;
+        if (f.pressed || f.clicked) qf_press[ui_pane & 1] = c;
         if (f.clicked) {
             ui_ctx_place(f.rect.x, f.rect.y + f.rect.h + 2);
             ui_ctx_column(c);
@@ -548,16 +549,29 @@ static void fit_column(Tab *t, int c) {
         char buf[NAME_MAX_U8 + 32];
         const char *s = buf;
         buf[0] = 0;
-        if (c == COL_NAME) s = shown_name(e, buf, sizeof buf);
+        float more = 0;
+        if (c == COL_NAME) {
+            s = shown_name(e, buf, sizeof buf);
+            if (app.check_boxes) more = 26;
+        }
         else if (c == COL_MODIFIED) fmt_time(buf, sizeof buf, e->mtime);
         else if (c == COL_TYPE) s = e->dir ? result_folder(t, e) : shell_type_name(e);
         else if (c == COL_SIZE && !fs_is_dir(e)) fmt_size(buf, sizeof buf, e->size);
+        else if (c == COL_SIZE) ui_sizes_cell(t, e, buf, sizeof buf);
+        else if (c == COL_RATING) more = 5 * 12 + 4 * 3;
+        else if (c == COL_TAGS) {   /* each tag is a chip of its own (ui_tags_cell) */
+            TagInfo tag;
+            if (!ui_tags_of(t, e, &tag) || !tag.tags[0]) continue;
+            snprintf(buf, sizeof buf, "%s", tag.tags);
+            more = 14;
+            for (char *p = buf; *p; p++) if (*p == ';') { *p = ' '; more += 14 + 4; }
+        }
         else if (c == COL_DIMS || c == COL_TAKEN) {   /* what is read already */
             PhotoInfo p;
             tab_photo(t, e, false, &p);
             photo_text(&p, c, buf, sizeof buf);
         } else continue;
-        float x = bare_text_width(s, &st) + (c == COL_NAME ? 38.0f + 24.0f : c == COL_SIZE ? 30.0f : 20.0f);
+        float x = bare_text_width(s, &st) + (c == COL_NAME ? 38.0f + 24.0f : c == COL_SIZE ? 30.0f : 20.0f) + more;
         if (x > w) w = x;
     }
     t->col_w[c] = w < 60 ? 60 : w > 1200 ? 1200 : w;
@@ -579,8 +593,10 @@ static float name_w(const Tab *t) {
 static void header(Tab *t) {
     static int drag_col = -1;
     static float drag_x, drag_w;
-    int qf_before = qf_press;
-    qf_press = -1;
+    static uint32_t drag_pane, move_pane;   /* the pane of the drag: the header of the other pane does not end it */
+    if (!app.split && drag_pane != ui_pane) { drag_col = -1; drag_pane = ui_pane; }   /* the second pane closed during its drag */
+    int qf_before = qf_press[ui_pane & 1];
+    qf_press[ui_pane & 1] = -1;
     bare_row(.id = PID("header"), .width = BARE_GROW, .height = L.compact ? 22.0f : 30.0f, .pad = { 0, 8, 0, 8 }, .align = BARE_CENTER,
              .clip = true, .a11y = { .role = BARE_ROLE_HEADER, .label = "Columns" }) {
         int order[COL_COUNT], nc = col_list(order);
@@ -600,7 +616,7 @@ static void header(Tab *t) {
                      .a11y = { .role = BARE_ROLE_HEADER_ITEM, .label = col_name(t, c), .disabled = !sortable,
                                .status = on ? (tab_desc(t) ? "Sorted descending" : "Sorted ascending") : NULL },
                      .pad = { 0, 0, 0, c == 0 ? (app.check_boxes ? 64.0f : 38.0f) : 8.0f }, .radius = L.liquid ? 8.0f : 0.0f,
-                     .opacity = moved && move_col == c ? 0.5f : 1.0f,
+                     .opacity = moved && move_col == c && move_pane == ui_pane ? 0.5f : 1.0f,
                      .justify = col_right(c) ? BARE_END : BARE_START,
                      .hover = { .color = sortable ? L.hover : BARE_CLEAR }, .animate = L.fast) {
                 BareState cell = bare_this();
@@ -613,10 +629,10 @@ static void header(Tab *t) {
                 }
                 if (movable && cell.pressed && drag_col < 0 && qf_before != c) {
                     any_pressed = true;
-                    if (move_col != c) { move_col = c; move_x = bare_mouse().x; moved = false; }
+                    if (move_col != c || move_pane != ui_pane) { move_col = c; move_pane = ui_pane; move_x = bare_mouse().x; moved = false; }
                     if (fabsf(bare_mouse().x - move_x) > 8) moved = true;
                 }
-                if (sortable && cell.clicked && drag_col < 0 && qf_before != c && !(moved && move_col == c))
+                if (sortable && cell.clicked && drag_col < 0 && qf_before != c && !(moved && move_col == c && move_pane == ui_pane))
                     tab_set_sort(t, col_order(t, c), on ? !tab_desc(t) : c == COL_RATING);   /* the best first */
                 if (c == COL_NAME && app.check_boxes) {   /* select all, or none */
                     int n = tab_count(t);
@@ -626,7 +642,7 @@ static void header(Tab *t) {
                                .border_color = all ? L.accent : L.muted, .color = all ? L.accent : BARE_CLEAR,
                                .a11y = { .role = BARE_ROLE_CHECKBOX, .label = "Select all", .checked = all }) {
                         if (bare_this().clicked) {
-                            qf_press = COL_NAME;   /* the header cell gets this click too: no sort */
+                            qf_press[ui_pane & 1] = COL_NAME;   /* the header cell gets this click too: no sort */
                             if (all) tab_select_none(t);
                             else ui_cmd(UC_SELECT_ALL, t);
                         }
@@ -648,19 +664,19 @@ static void header(Tab *t) {
                                        .width = 8, .height = 28, .cursor = BARE_CURSOR_RESIZE_EW);
                 if (g.double_clicked) fit_column(t, c);
                 if (g.pressed) {
-                    if (drag_col != c) { drag_col = c; drag_x = bare_mouse().x; drag_w = c == COL_NAME ? name_w(t) : t->col_w[c]; }
+                    if (drag_col != c || drag_pane != ui_pane) { drag_col = c; drag_pane = ui_pane; drag_x = bare_mouse().x; drag_w = c == COL_NAME ? name_w(t) : t->col_w[c]; }
                     float w = drag_w + bare_mouse().x - drag_x;
                     t->col_w[c] = w < 60 ? 60 : w > 1200 ? 1200 : w;
                     app.col_w[c] = t->col_w[c];   /* what new tabs start with */
 
-                } else if (drag_col == c) {
+                } else if (drag_col == c && drag_pane == ui_pane) {
                     drag_col = -1;
                     views_changed(t);   /* on release: a folder with its own view keeps the width */
                 }
             }
         }
         /* a header that the user drags: an accent line shows its new place; the release moves it */
-        if (move_col >= 0 && moved && edges) {
+        if (move_col >= 0 && move_pane == ui_pane && moved && edges) {
             float mx = bare_mouse().x, line = right_edge;
             int place = COLS_MOVABLE;
             for (int i = 0; i < edges; i++)
@@ -678,7 +694,7 @@ static void header(Tab *t) {
                 move_col = -1;
                 moved = false;
             }
-        } else if (!any_pressed && move_col >= 0 && !moved) {
+        } else if (!any_pressed && move_col >= 0 && move_pane == ui_pane && !moved) {
             move_col = -1;
         }
         ui_plugins_header(t);   /* the columns of plugins, after Git (ui_plugins.c) */
@@ -920,7 +936,7 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                 .hover = { .color = sel ? L.sel_hover : L.hover }, .opacity = ui_xfer_is_cut(t, e) ? 0.45f : hidden ? 0.6f : 1.0f, .animate = L.fast,
                 .animate_layout = BARE_INSTANT) {
         BareState s = bare_this();
-        if (e->id == t->focus) focus_rect = s.rect;
+        if (e->id == t->focus) focus_rect[ui_pane & 1] = s.rect;
         if (size_help[0] && item_has_focus(t, e)) ui_sizes_tip(e->id, s, true, size_help);
         if (s.hovered) { band_under = true; band_under_name = !details || bare_mouse().x < s.rect.x + name_w(t); }
         drag_source(t, e, pos, s, rid);
@@ -1077,7 +1093,7 @@ static int item_row(const Tab *t, int p) {
     return p + k;
 }
 
-static void group_heading(Tab *t, int g, float h) {
+static void group_heading(Tab *t, int g, float h, bool *row_clicked) {
     char label[160];
     int first = tab_group_label(t, g, label, sizeof label);
     int end = g + 1 < t->group_count ? t->group_start[g + 1] : tab_count(t);
@@ -1091,6 +1107,7 @@ static void group_heading(Tab *t, int g, float h) {
              .align = BARE_CENTER, .radius = 4, .hover = { .color = L.hover }, .animate = L.fast, .animate_layout = BARE_INSTANT,
              .a11y = { .role = BARE_ROLE_BUTTON, .label = text, .help = "Selects the items of this group." }) {
         if (bare_this().clicked && !band_busy(t) && !ui_dnd_swallow()) {   /* as in Explorer: the group's items */
+            *row_clicked = true;   /* the list gets this click too, and would clear the selection */
             if (!bare_key_down(BARE_KEY_CTRL)) tab_select_none(t);
             for (int i = first; i < end; i++) {
                 const FsEntry *e = tab_at(t, i);
@@ -1316,7 +1333,7 @@ static void details(Tab *t) {
         int rows = n + groups_shown(t);   /* the items, and a heading over each group */
         bare_visible(r, rows, row_height(t)) {
             int g, i = row_item(t, r, &g);
-            if (i < 0) group_heading(t, g, row_height(t));
+            if (i < 0) group_heading(t, g, row_height(t), &row_clicked);
             else detail_row(t, i, &row_clicked);
         }
         ui_dnd_unclip();
@@ -1620,7 +1637,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                 .hover = { .color = sel ? L.sel_hover : L.hover }, .press = { .scale = L.liquid ? 0.97f : 0 },
                 .opacity = ui_xfer_is_cut(t, e) ? 0.45f : 1.0f, .animate = L.fast, .animate_layout = BARE_INSTANT) {
         BareState s = bare_this();
-        if (e->id == t->focus) focus_rect = s.rect;
+        if (e->id == t->focus) focus_rect[ui_pane & 1] = s.rect;
         if (s.hovered) band_under = band_under_name = true;
         drag_source(t, e, pos, s, rid);
         int lines = 0;
@@ -1629,7 +1646,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
         const char *ext = e->name + e->ext;
         PicClass pc = fs_is_dir(e) ? PIC_NONE : pics_class(ext);
         bool video = is_video(e), whole = pc == PIC_MADE || pc == PIC_DOC;   /* a cover or a drawing shows whole, a photo fills the tile */
-        if (video) {   /* the thumbnail of the system, else a poster (ui_continue.c) */
+        if (video && !t->arc && !t->remote) {   /* the thumbnail of the system, else a poster (ui_continue.c) */
             wchar_t source[ADDR_MAX];
             tab_entry_path(t, e, source, countof(source));
             float k = bare_pixel_scale();
@@ -1639,7 +1656,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
             tab_entry_path(t, e, source, countof(source));
             float k = bare_pixel_scale();
             ui_file_picture(source, e->size, e->mtime, e->attrs, (int)(PIC_W * k), whole ? 0 : (int)(PIC_H * k), &img);
-        } else if (!fs_is_dir(e) && is_audio_ext(e->name + e->ext)) {
+        } else if (!fs_is_dir(e) && !t->arc && !t->remote && is_audio_ext(e->name + e->ext)) {
             /* a song: the cover art that the user chose; else the cover in the file (the picture Explorer shows);
              * else a picture next to the song, or the cover that the player found online (covers.h) */
             wchar_t source[ADDR_MAX];
@@ -1655,7 +1672,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
         bare_stack(.width = PIC_W, .height = PIC_H, .align = BARE_CENTER) {
             bool cloud = (e->attrs & (FS_ATTR_OFFLINE | FS_ATTR_RECALL | PLAT_ATTR_RECALL_ON_OPEN)) != 0;
             float frac = 0;
-            BareImage frame = video && !cloud && s.hovered ? scrub_frame(t, e, bare_this().rect, &frac) : 0;
+            BareImage frame = video && !cloud && !t->arc && !t->remote && s.hovered ? scrub_frame(t, e, bare_this().rect, &frac) : 0;
             if (frame) img = frame;
             if (img && whole) {
                 ui_pic_whole(img, PIC_W, PIC_H, ext, L.liquid ? 6.0f : 3.0f);
@@ -1816,7 +1833,7 @@ static void tiles(Tab *t) {
             bare_column(.id = PIDI("trow", (uint32_t)r), .width = BARE_GROW, .height = unit + (headed ? TILE_HEAD : 0)) {
                 if (headed) bare_row(.height = TILE_HEAD, .width = BARE_GROW, .align = BARE_CENTER, .gap = 10) {
                     {
-                        const char *title = tab_searching(t) ? "Search results" : t->group != GROUP_NONE ? "Items" :
+                        const char *title = tab_searching(t) ? "Search results" : t->group != GROUP_NONE || t->last_watched ? "Items" :
                                             first < split ? "Folders" : "Files";
                         char total[24];
                         snprintf(total, sizeof total, "%d", end - first);
@@ -2068,11 +2085,12 @@ void ui_files_keys(void) {
     if (bare_key_pressed(BARE_KEY_BACKSPACE)) { tab_back(t); return; }
     if (bare_key_pressed(BARE_KEY_F2)) { ui_ops_rename(t); return; }
     if ((shift && bare_key_pressed(BARE_KEY_F10)) || ui_menu_key()) {   /* at the focused item, or the folder's own */
+        BareRect at = focus_rect[app.pane & 1];
         if (t->sel.count) {
-            if (focus_rect.w > 0) ui_ctx_place(focus_rect.x + 32, focus_rect.y + focus_rect.h - 4);
+            if (at.w > 0) ui_ctx_place(at.x + 32, at.y + at.h - 4);
             ui_ctx_selection();
         } else if (t->kind == LOC_DIR) {
-            if (focus_rect.w > 0) ui_ctx_place(focus_rect.x + 32, focus_rect.y + focus_rect.h - 4);
+            if (at.w > 0) ui_ctx_place(at.x + 32, at.y + at.h - 4);
             ui_ctx_space();
         }
         return;
@@ -2105,7 +2123,7 @@ void ui_files_keys(void) {
     if (bare_key_pressed(BARE_KEY_ESCAPE)) { tab_select_none(t); return; }
 
     int cur = tab_find(t, t->focus);
-    int page = t->mode == VIEW_TILES ? 1 : (int)(t->view_h / row_height(t)) - 1;
+    int page = t->mode == VIEW_TILES ? (int)((t->view_h - ui_list_top - DOCK_CLEAR) / (TILE_H + TILE_GAP_Y)) : (int)(t->view_h / row_height(t)) - 1;
     int cols = t->mode == VIEW_TILES ? (t->tile_cols > 0 ? t->tile_cols : 1) : 1;
     if (page < 1) page = 1;
     int to = -2;

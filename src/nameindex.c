@@ -208,6 +208,7 @@ typedef struct Reader {
     uint32_t head, count, cap;
     int active, running;
     bool failed;                         /* out of memory */
+    bool build;                          /* the first read of a drive: Settings shows its count */
     long revision;
     PlatEvent *done;
 } Reader;
@@ -319,7 +320,7 @@ static bool read_folder(Reader *r, uint32_t dir, uint64_t id, ReadBuf *b) {
         }
     }
     plat_unlock(&r->lock);
-    plat_atomic_add(&N.read_names, (long)items);
+    if (r->build) plat_atomic_add(&N.read_names, (long)items);
     return ok;
 }
 
@@ -846,7 +847,7 @@ static void vol_build(Vol *v) {
     plat_atomic_set(&N.reading, v->root[0]);
     tell();
     Tree t = { .at = info.next };        /* changes during the read come from the journal after it */
-    Reader r = { .t = &t, .j = j };
+    Reader r = { .t = &t, .j = j, .build = true };
     uint32_t root = tree_add(&t, info.root, 0);
     bool ok = root == 0 && list_add(&r, root);
     if (ok) t.dirs[0].flags = D_DIRTY;
@@ -927,6 +928,14 @@ static void files_remove(void) {
         if (vol_path(v, path, L".idx")) plat_delete_file(path);
         plat_unlock(&v->lock);
     }
+    /* the files of drives that are not connected now, and those that a killed process did not complete */
+    wchar_t plain[PATH_CAP], folder[PATH_CAP];
+    path_for_api(folder, countof(folder), N.folder);
+    PlatDir *d = plat_dir_open(folder, 0);
+    PlatDirEntry e;
+    while (d && plat_dir_next(d, &e))
+        if (!wcsncmp(e.name, L"names-", 6) && path_join(plain, countof(plain), folder, e.name)) plat_delete_file(plain);
+    if (d) plat_dir_close(d);
 }
 
 static void vols_find(void) {
@@ -969,8 +978,9 @@ static unsigned work(void *arg) {
             plat_make_dirs(folder);
             bool again = plat_atomic_set(&N.rebuild, 0) != 0, none = again;
             for (int i = 0; i < N.vol_count && !N.quit; i++) none |= vol_look(&N.vols[i]);
-            if (first && !none) plat_wait(N.wake, 5000);   /* the start of the app comes first */
+            bool start = first && !none;
             first = false;
+            if (start && plat_wait(N.wake, 5000)) continue;   /* the start of the app comes first. A signal: look at all again */
             for (int i = 0; i < N.vol_count && N.on && !N.quit; i++) {
                 Vol *v = &N.vols[i];
                 plat_lock(&v->lock);
@@ -1009,8 +1019,8 @@ void nameindex_enable(bool on) {
     if (N.folder && N.wake && on != (N.on != 0)) {
         plat_atomic_set(&N.on, on);
         plat_atomic_inc(&N.revision);
-        if (!N.worker) N.worker = plat_thread_start(work, NULL);
-        plat_event_set(N.wake);
+        if (N.worker) plat_event_set(N.wake);
+        else N.worker = plat_thread_start(work, NULL);     /* without a signal, which would end its first wait */
     }
     plat_unlock(&N.lock);
 }

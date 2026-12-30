@@ -32,7 +32,7 @@ enum { A_ADD_SEARCH_ROOT = 10000, A_REMOVE_SEARCH_ROOT = 10001 };   /* + the ind
 
 /* Every candidate is kept until the sort: with one letter typed, most of the 175 commands match, and a limit
    before the sort drops the best matches that come late. */
-#define MAX_CANDS 512
+#define MAX_CANDS 1024
 static struct {
     bool open;
     char text[256], seen[256];
@@ -112,9 +112,10 @@ static void rank(void) {
     P.go[0] = 0;
     /* a folder typed in full */
     if (P.text[0] && (strchr(P.text, PLAT_SEPC) || strchr(P.text, ':'))) {
-        wchar_t w[ADDR_MAX];
-        w_from_u8(w, ADDR_MAX, P.text, -1);
-        uint32_t a = plat_attrs(w);
+        wchar_t w[ADDR_MAX], typed[ADDR_MAX];
+        w_from_u8(typed, ADDR_MAX, P.text, -1);
+        /* full paths only: a relative one starts at the folder of the process. "C:" is the root of the drive. */
+        uint32_t a = plat_has_root(typed) && path_normalize(w, ADDR_MAX, typed) ? plat_attrs(w) : PLAT_ATTR_INVALID;
         if (a != PLAT_ATTR_INVALID && (a & PLAT_ATTR_DIRECTORY)) {
             wcscpy(P.go, w);
             Cand *c = &P.cands[P.count++];
@@ -192,11 +193,10 @@ static void run(const Cand *c, bool new_tab) {
     case G_DRIVE: tab_go(t, LOC_DIR, P.drives[c->action].root, NULL); break;
     case G_TAB: if (c->action < app.tab_count) { app.active = c->action; app.pane = 0; app_show_files(); } break;
     case G_CMD: command(t, c->action); break;
-    case G_SEARCH: {
-        const char *words[1] = { text };
-        ui_cmd_run(UC_EVERYWHERE, t, words, 1, NULL, 0);
+    case G_SEARCH:   /* the text as it is: as one argument, words with a space would get quotes */
+        ui_cmd(UC_EVERYWHERE, t);
+        snprintf(t->filter, sizeof t->filter, "%s", text);
         break;
-    }
     }
 }
 

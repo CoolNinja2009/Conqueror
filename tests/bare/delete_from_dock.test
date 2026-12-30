@@ -1,0 +1,23 @@
+# The Enter that presses Delete in the dock only opens the sheet, and a second Enter answers it.
+click row "notes.txt"
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+expect #cmd_delete focused
+key enter
+expect button "Move"
+expect row "notes.txt"
+key enter
+expect row "notes.txt" gone

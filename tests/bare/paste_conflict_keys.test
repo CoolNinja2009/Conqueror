@@ -1,0 +1,15 @@
+# conflict sheet: Escape closes it, Enter keeps both
+# file: Alpha/second.txt
+click row "second.txt"
+key shortcut+c
+double-click row "Alpha"
+expect row "inside.txt"
+key shortcut+v
+expect button "Keep both"
+key escape
+expect button "Keep both" gone
+key shortcut+v
+expect button "Keep both"
+key enter
+expect button "Keep both" gone
+expect row "second - Copy.txt"

@@ -23,6 +23,7 @@ typedef struct Row {
     char player[4];             /* "mpv", "vlc" or "" */
     int64_t seq, watched_at, created_at;
     int64_t hidden;             /* the session at which the user removed it from Home; valid while it is seq */
+    uint64_t kept_ms;           /* memory only: the time of the last look at the saved path (keeps_path), 0: none */
 } Row;
 
 static struct {
@@ -193,6 +194,22 @@ static void save(const Row *r) {
 
 static bool same_print(const Row *r, const WatchKey *k) { return r->size == k->size && r->mtime == k->mtime; }
 
+/* True when the row must keep its path for a key with its ID and a different path: the saved name is still there (a hard link). Else
+ * the views of two names move the row at each frame, and each move is a write. The disk is asked at most each 2 seconds for a row.
+ * A saved path on a different drive or share is not asked, because it can be away and block. */
+static bool keeps_path(Row *r, const wchar_t *path) {
+    uint64_t now = plat_ticks_ms();
+    if (r->kept_ms && now - r->kept_ms < 2000) return true;
+    r->kept_ms = 0;
+    wchar_t saved[WATCH_PATH];
+    w_from_u8(saved, WATCH_PATH, r->norm, -1);
+    bool near = path_same_root(saved, path);
+    WatchKey k;
+    bool keep = near && watch_identify(saved, &k) && k.has_id && k.volume == r->volume && k.file_id == r->file_id;
+    if (keep || !near) r->kept_ms = now;
+    return keep;
+}
+
 /* The row for the key, or -1. *stale: it's there but the file was replaced. Follows a rename (same ID, new
  * path) and fills in an ID the row didn't have. Under the exclusive lock. */
 static int find_row(const WatchKey *k, bool *stale) {
@@ -211,11 +228,15 @@ static int find_row(const WatchKey *k, bool *stale) {
         return i;
     }
     bool changed = false;
-    if (!by_path && strcmp(r->norm, norm) != 0) {   /* renamed or moved on its volume */
+    if (!by_path && strcmp(r->norm, norm) != 0 && !keeps_path(r, k->path)) {   /* renamed or moved on its volume */
         int other = lookup_path(norm);
         if (other >= 0 && other != i) {   /* an older row for this path: the moved video now owns it */
-            free(W.rows[other].norm);
-            W.rows[other].norm = _strdup("");
+            char *none = _strdup("");
+            if (none) {
+                free(W.rows[other].norm);
+                W.rows[other].norm = none;
+                save(&W.rows[other]);   /* else the next run has two videos at this path */
+            }
         }
         free(r->norm);
         r->norm = norm;

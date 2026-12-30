@@ -173,6 +173,15 @@ static bool id_taken(const char *id) {
     return ui_theme_builtin(id) || !strcmp(id, styles[0]) || !strcmp(id, styles[1]) || plat_attrs(path) != PLAT_ATTR_INVALID;
 }
 
+/* Copies at most max bytes of a name, and never cuts a character in two. */
+static void copy_name(char *out, size_t cap, const char *name, size_t max) {
+    size_t n = strlen(name);
+    if (max > cap - 1) max = cap - 1;
+    if (n > max) for (n = max; n && ((unsigned char)name[n] & 0xC0) == 0x80; n--) {}
+    memcpy(out, name, n);
+    out[n] = 0;
+}
+
 /* A theme never replaces another one: a second "ember" becomes "ember-2". */
 static void free_id(Theme *t) {
     char base[THEME_ID_MAX];
@@ -299,7 +308,7 @@ static Theme current(void) {
 bool ui_theme_save(const char *name) {
     while (*name == ' ') name++;
     Theme t = current();
-    snprintf(t.name, sizeof t.name, "%s", name);
+    copy_name(t.name, sizeof t.name, name, sizeof t.name - 1);
     if (!t.name[0]) { app_toast("Enter a name for the theme."); return false; }
     theme_id_from_name(t.name, t.id, sizeof t.id);
     free_id(&t);
@@ -327,7 +336,7 @@ bool ui_theme_export(void) {
         if (plat_attrs(path) == PLAT_ATTR_INVALID) { ok = write_file(path, text); break; }
     }
     char leaf[128];
-    u8_from_w(leaf, sizeof leaf, path_leaf(path), -1);
+    if (ok) u8_from_w(leaf, sizeof leaf, path_leaf(path), -1);     /* without a Downloads folder there is no path */
     if (ok) app_toast("Saved %s in Downloads.", leaf);
     else app_toast("Couldn't write the theme to Downloads.");
     free(text);
@@ -348,7 +357,10 @@ void ui_theme_load(void) {
     wchar_t path[ADDR_MAX];
     int tries = (int)db_get_int("theme.starts", 0);
     if (!picker_active()) {
-        if (tries >= 2) {
+        wchar_t exe[PLAT_PATH_MAX];
+        /* Three windows that open in the same three seconds are no crash: the ones before still run. */
+        bool others = tries >= 2 && plat_exe_path(exe, countof(exe)) > 0 && plat_proc_other_runs(exe);
+        if (tries >= 2 && !others) {
             snprintf(notice, sizeof notice, "Conqueror stopped twice with the theme \"%s\", so the built-in appearance is in use.", id);
             db_unset("theme.text");
             db_unset("theme.id");
@@ -583,10 +595,13 @@ static void edited(Theme *t) {
     } else if (id_taken(t->id)) {    /* the file of a saved theme stays as it is until Save */
         remember();
         char name[81];
-        snprintf(name, sizeof name, "%.70s (changed)", t->name);
+        copy_name(name, sizeof name, t->name, 70);
+        strcat(name, " (changed)");
         snprintf(t->name, sizeof t->name, "%s", name);
         theme_id_from_name(name, t->id, sizeof t->id);
     }
+    free_id(t);     /* the file of a theme with this id would replace the change at the next start */
+    trying.path[0] = 0;     /* the change is kept, so the next save of a tried file must not replace it */
     apply(t);
 }
 
@@ -699,7 +714,7 @@ void ui_theme_page(void) {
                             const char *a[] = { t->id };
                             ui_cmd_run(UC_THEME_USE, active_tab(), a, 1, NULL, 0);
                         }
-                    } else {
+                    } else if (built - countof(builtin_themes) < users) {   /* a card above can read the list again */
                         const Entry *u = user[built - countof(builtin_themes)];
                         int did = card(i, u->t.name, u->t.description, &u->t, (Appearance)u->t.base, now && !strcmp(now->id, u->t.id), u);
                         if (did == CARD_USE && u->ok) { remember(); trying.path[0] = 0; apply(&u->t); }
@@ -711,7 +726,7 @@ void ui_theme_page(void) {
         }
     }
     if (remove_at >= 0) {   /* a theme that is in use stays in use, from the kept text */
-        plat_delete_file(user[remove_at]->file);
+        if (!plat_delete_file(user[remove_at]->file)) app_toast("Couldn't delete this theme.");
         confirm = -1;
         list_read = false;
     }

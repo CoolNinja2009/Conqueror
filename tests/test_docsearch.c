@@ -363,6 +363,9 @@ TEST(a_date_in_a_cell_is_text) {
         { "xl/worksheets/sheet1.xml", "<worksheet>" ROW("macline", "", "44917") "</worksheet>" },
     };
     package(L"dates\\mac.xlsx", y, 4, 0);
+    y[0].text = "<workbook xmlns:r='r'><workbookPr date1904='true'/><sheets><sheet name='Old' sheetId='1' r:id='rA'/></sheets></workbook>";
+    y[3].text = "<worksheet>" ROW("officeline", "", "44917") "</worksheet>";
+    package(L"dates\\libre.xlsx", y, 4, 0);
 
     wchar_t keep[MAX_PATH], p[MAX_PATH * 2];
     wcscpy(keep, fixture_root);
@@ -383,6 +386,7 @@ TEST(a_date_in_a_cell_is_text) {
     };
     for (int i = 0; i < (int)countof(c); i++) one(c[i].find, "dates.xlsx", "Sheet \"Dates\"", c[i].line);
     one("macline", "mac.xlsx", "Sheet \"Old\"", "macline 23-Dec-26");
+    one("officeline", "libre.xlsx", "Sheet \"Old\"", "officeline 23-Dec-26");
     /* The built-in format 14 is the short date of the user. */
     PlatDate d = { .year = 2026, .month = 12, .day = 23, .weekday = 3 };
     char date[64], line[96];
@@ -514,8 +518,23 @@ TEST(clear_off_and_the_size_limit) {
     char u8[PLAT_PATH_MAX * 3];
     u8_from_w(u8, sizeof u8, db, -1);
     CHECK(sqlite3_open(u8, &raw) == SQLITE_OK && sqlite3_exec(raw, "UPDATE doc SET used=used-id, made=made-1; UPDATE doc SET used=used-200 WHERE id=1", NULL, NULL, NULL) == SQLITE_OK);
-    sqlite3_close(raw);
     CHECK(doccache_count() == 2);                      /* no use for 90 days */
+    sqlite3_stmt *reads = NULL;                        /* a second window reads while this one writes */
+    CHECK(sqlite3_prepare_v2(raw, "SELECT id FROM doc", -1, &reads, NULL) == SQLITE_OK && sqlite3_step(reads) == SQLITE_ROW);
+    doccache_put(doccache_generation(), &(DocKey){ "busy", 1, 1 }, 0, "x", 1);
+    doccache_flush();                                  /* its text is not kept */
+    CHECK(doccache_count() == 2);
+    sqlite3_finalize(reads);
+    doccache_put(doccache_generation(), &(DocKey){ "later", 1, 1 }, 0, "x", 1);
+    doccache_flush();
+    int stored = 0;
+    CHECK(sqlite3_prepare_v2(raw, "SELECT count(*) FROM doc WHERE path='later'", -1, &reads, NULL) == SQLITE_OK && sqlite3_step(reads) == SQLITE_ROW);
+    stored = sqlite3_column_int(reads, 0);
+    sqlite3_finalize(reads);
+    CHECK(stored == 1);
+    CHECK(sqlite3_exec(raw, "DELETE FROM doc WHERE path='later'", NULL, NULL, NULL) == SQLITE_OK);
+    sqlite3_close(raw);
+    doccache_flush();                                  /* counts again */
     uint32_t st, n;
     char *t;
     CHECK(doccache_get(&(DocKey){ "f1", 1, 1 }, &st, &t, &n) && n == 300 && st == 0);   /* used today */
@@ -612,6 +631,9 @@ TEST(a_preview_has_facts_and_pages) {
     word[2].text = "<Properties><Pages>1</Pages><Words>0</Words></Properties>";     /* a program that counts nothing */
     package(L"facts2.docx", word, 3, 0);
     CHECK(preview(L"facts2.docx", 0, &f, &r) && !f.pages && !f.words);
+    word[0].name = "word/document2.xml";                                            /* as Word on the web does */
+    package(L"facts4.docx", word, 3, 0);
+    CHECK(preview(L"facts4.docx", 0, &f, &r) && r.bytes == 5);
     static char longer[2000];
     int k = sprintf(longer, "<c><title>");
     memset(longer + k, 'x', 1000);

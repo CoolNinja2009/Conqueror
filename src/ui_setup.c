@@ -506,6 +506,7 @@ static void changes(ProfileSet set, const ProfilePlan *plan) {
 void ui_profiles_page(void) {
     ProfileSet chosen = ui_profiles_chosen();
     ProfilePlan plan, own;
+    if (!S.draft) S.force = false;      /* its check box does not show without a profile: the values of the user stay */
     ui_profiles_plan(S.draft, S.force, &plan);
     ui_profiles_plan(S.draft, false, &own);
     bool dirty = S.draft != chosen || S.force;

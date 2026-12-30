@@ -33,6 +33,10 @@ int  update_read(const char *json, size_t len, const char *current, const char *
 bool update_sum(const char *text, const char *name, uint8_t out[32]);
 /* True when the file has this SHA-256. */
 bool update_file_ok(const wchar_t *path, const uint8_t sum[32]);
+/* Deletes the setup programs in folder, also the parts, without the ones of the version keep ("": all of them). */
+void update_tidy(const wchar_t *folder, const char *keep);
+/* A complete setup program for a version after current is in folder: a run before this one, or another window, got it. */
+bool update_waits(const wchar_t *folder, const char *current);
 
 /* ---- the worker ---- */
 

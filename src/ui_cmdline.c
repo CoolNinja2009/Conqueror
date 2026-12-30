@@ -40,7 +40,7 @@ static struct {
     bool has_placeholders;
     Row rows[MAX_ROWS];
     int count, sel;
-    char help[4096];
+    char help[20480];               /* ":help" and ":help disks" have about 10,000 bytes */
 } M;
 
 static const char *skip_spaces(const char *s) { while (*s == ' ' || *s == '\t') s++; return s; }
@@ -62,8 +62,8 @@ static Row *add_row(RowKind k, uint32_t icon, const char *title, const char *det
 /* Items of a folder whose names start with the word ("sub\na" lists "sub" for "na"). */
 static void path_rows(const CmdContext *ctx, const char *word, bool folders_only) {
     char dir_part[1024] = "";
-    const char *slash = strrchr(word, PLAT_SEPC);
-    if (!slash) slash = strrchr(word, '/');
+    const char *slash = strrchr(word, PLAT_SEPC), *fwd = strrchr(word, '/');
+    if (fwd && (!slash || fwd > slash)) slash = fwd;
     const char *prefix = slash ? slash + 1 : word;
     if (slash) snprintf(dir_part, sizeof dir_part, "%.*s", (int)(slash - word + 1), word);
     wchar_t w_dir[ADDR_MAX], base[ADDR_MAX], pattern[ADDR_MAX + 8], api[ADDR_MAX + 8];
@@ -91,7 +91,7 @@ static void path_rows(const CmdContext *ctx, const char *word, bool folders_only
         if (folders_only && !folder) continue;
         char name[NAME_MAX_U8], with[1024];
         u8_from_w(name, sizeof name, e.name, -1);
-        snprintf(with, sizeof with, "%s%s%s", dir_part, name, folder ? "\\" : "");
+        snprintf(with, sizeof with, "%s%s%s", dir_part, name, folder ? PLAT_SEPS : "");
         add_row(ROW_PATH, folder ? IC_FOLDER : IC_DOC, with, folder ? "Folder" : "File", with, folder);
     }
     plat_dir_close(d);
@@ -151,9 +151,13 @@ static void workspace_rows(void) {
     int start = arg_start(app.addr);
     char prefix[256];
     snprintf(prefix, sizeof prefix, "%s", app.addr + start);
+    char *q = prefix;
+    if (*q == '"') q++;
+    size_t len = strlen(q);
+    if (len && q[len - 1] == '"') q[len - 1] = 0;
     M.cur.word_start = start;
     char names[MAX_ROWS][64];
-    int n = ui_workspace_names(prefix, names, MAX_ROWS);
+    int n = ui_workspace_names(q, names, MAX_ROWS);
     for (int i = 0; i < n; i++)
         add_row(ROW_CHOICE, IC_WORKSPACE, names[i], !_stricmp(names[i], ui_workspace_current()) ? "Open now" : "Workspace",
                 names[i], false);

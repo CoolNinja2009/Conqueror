@@ -598,6 +598,7 @@ void app_show_files(void);          /* leave the workspace without closing its t
 void app_new_tab(LocKind kind, const wchar_t *path, bool activate);
 void app_close_tab(int i);
 void app_move_tab_to_window(void);
+bool app_tab_moving(void);          /* a tab is on its way to another window: no second one can go */
 void app_move_tab_to_window_at(int i, bool at, int sx, int sy);   /* at: opens under the screen point */
 void app_await_tab_move(PlatEvent *done, const char *token, int i);  /* another window takes tab i */
 void app_adopt_tab(Tab *t, int at);         /* a tab from another window, at position at */
@@ -774,6 +775,9 @@ void ui_xfer_to_pane(bool move);    /* the focused pane's selection into the oth
 void ui_xfer_to_folder(Tab *t, const wchar_t *const *paths, int n, bool move);
 bool ui_xfer_is_cut(const Tab *t, const FsEntry *e);   /* cut and not pasted yet: shown dimmed */
 bool ui_xfer_busy(void);
+/* Items were renamed or moved: their tags follow them (tags.h), and the lists with a tag filter are made again.
+ * A NULL path is left out. */
+void ui_xfer_tags_moved(const wchar_t *const *from, const wchar_t *const *to, int n);
 void ui_xfer_quit(void);                      /* stops a job that runs, and waits for its end (at most 15 s) */
 bool ui_xfer_details(void);                   /* shows or hides the detailed view. false: no copy or move runs */
 bool ui_xfer_sheet_open(void);
@@ -783,7 +787,7 @@ void ui_xfer_update(void);                    /* each frame */
 /* The result of the last job that ended, for a rule run (ui_rules.c): the OpsResult, a sequence number that changes
  * with each job, and the first UI_JOB_PAIRS items with where each was and where it is now. The strings stay valid
  * until the next job of the same file ends. False when no job ended yet. */
-#define UI_JOB_PAIRS 200
+#define UI_JOB_PAIRS 1000
 typedef enum UiJobKind { UI_JOB_COPY, UI_JOB_MOVE, UI_JOB_UNDO, UI_JOB_DELETE, UI_JOB_DELETE_PERMANENT } UiJobKind;
 typedef struct UiJobPair {
     const wchar_t *from, *to;               /* to: NULL when the item did not arrive (and for a delete) */

@@ -89,8 +89,12 @@ static void copy_tree(const wchar_t *from, const wchar_t *to, int depth) {
         if (out) {
             char buf[16384];   /* one for each level on the stack */
             uint32_t got = 0, put = 0;
-            bool ok = true;
-            while (ok && plat_file_read(in, buf, sizeof buf, &got) && got) ok = plat_file_write(out, buf, got, &put) && put == got;
+            bool ok = true, more = true;
+            while (ok && more) {
+                ok = plat_file_read(in, buf, sizeof buf, &got);   /* a read that fails is not the end of the file */
+                more = ok && got;
+                if (more) ok = plat_file_write(out, buf, got, &put) && put == got;
+            }
             plat_file_close(out);
             if (!ok) plat_delete_file(b);
         }

@@ -371,7 +371,7 @@ typedef struct Job {
     bool *result, *finished;        /* db_call's, NULL for db_post */
 } Job;
 
-typedef struct Setting { char *key, *val; bool dirty; } Setting;   /* val NULL: unset, to be deleted */
+typedef struct Setting { char *key, *val; bool dirty, sent; } Setting;   /* val NULL: unset, to be deleted. sent: written, but not committed */
 
 static struct {
     DbStatus status;
@@ -445,6 +445,11 @@ static int migrate(sqlite3 *db, int *version) {
     if (*version >= LATEST) return SQLITE_OK;
     int rc = sqlite3_exec(db, "BEGIN IMMEDIATE", NULL, NULL, NULL);
     if (rc != SQLITE_OK) return rc;
+    /* A second process that started at the same moment can have done it while this one waited. */
+    char now[32];
+    if (query_text(db, "SELECT max(version) FROM schema_migrations", now, sizeof now) == SQLITE_OK && atoi(now) > *version)
+        *version = atoi(now);
+    if (*version >= LATEST) return sqlite3_exec(db, "COMMIT", NULL, NULL, NULL);
     for (int i = 0; i < countof(migrations) && rc == SQLITE_OK; i++) {
         const Migration *m = &migrations[i];
         if (m->version <= *version) continue;
@@ -464,6 +469,27 @@ static int migrate(sqlite3 *db, int *version) {
     if (rc != SQLITE_OK) { sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL); return rc; }
     *version = LATEST;
     return SQLITE_OK;
+}
+
+/* A share has one form now, "\\server\share" (path_normalize), and the key of a remote folder is its address. Older versions also saved
+ * "\\server\share\" and keys with the current folder before the address: those rows get the new form, once for each file. */
+#define OLD_SHARE(c) c " LIKE '\\\\_%\\' AND " c " NOT LIKE '\\\\?\\%' AND " c " NOT LIKE '\\\\.\\%'"
+#define CUT(c) c " = rtrim(" c ", char(92))"   /* the backslash */
+static void one_path_form(sqlite3 *db) {
+    char done[8];
+    if (query_text(db, "SELECT value FROM settings WHERE key = 'paths.form'", done, sizeof done) != SQLITE_OK || done[0]) return;
+    if (sqlite3_exec(db, "BEGIN IMMEDIATE", NULL, NULL, NULL) != SQLITE_OK) return;
+    int rc = sqlite3_exec(db,
+        "UPDATE OR REPLACE saved_views SET " CUT("norm_path") ", " CUT("display_path") " WHERE " OLD_SHARE("norm_path") ";"
+        "UPDATE OR REPLACE history SET " CUT("norm") ", " CUT("value") " WHERE kind = 'location' AND " OLD_SHARE("norm") ";"
+        "UPDATE favorites SET " CUT("norm_path") ", " CUT("display_path") " WHERE kind = 'folder' AND " OLD_SHARE("display_path") ";"
+        "UPDATE session_visits SET " CUT("path") " WHERE " OLD_SHARE("path") ";"
+        "UPDATE workspace_tabs SET " CUT("path") " WHERE " OLD_SHARE("path") ";"
+        "UPDATE smart_folders SET " CUT("folder") " WHERE " OLD_SHARE("folder") ";"
+        "UPDATE OR REPLACE saved_views SET norm_path = display_path WHERE display_path LIKE '%_://%' AND norm_path NOT LIKE '%://%';"
+        "UPDATE OR REPLACE history SET norm = value WHERE kind = 'location' AND value LIKE '%_://%' AND norm <> value;"
+        "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('paths.form', '1', 0)", NULL, NULL, NULL);
+    if (rc != SQLITE_OK || sqlite3_exec(db, "COMMIT", NULL, NULL, NULL) != SQLITE_OK) sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
 }
 
 static bool on_network(const wchar_t *file) {
@@ -510,6 +536,7 @@ static Opened open_file(const wchar_t *file, sqlite3 **db, int *rc_out) {
     D.version = version;
     *rc_out = rc;
     if (rc != SQLITE_OK) return is_damage(rc) ? DAMAGED : (sqlite3_db_readonly(*db, "main") == 1 ? READ_ONLY : FAILED);
+    one_path_form(*db);
     return OPENED;
 }
 
@@ -602,7 +629,7 @@ static Setting *add(const char *key) {
     s->key = _strdup(key);
     if (!s->key) return NULL;
     s->val = NULL;
-    s->dirty = false;
+    s->dirty = s->sent = false;
     D.set_count++;
     return s;
 }
@@ -639,13 +666,12 @@ static bool settings_job(sqlite3 *db, void *ctx) {
         p[n].key = _strdup(s->key);
         p[n].val = s->val ? _strdup(s->val) : NULL;
         s->dirty = false;
+        s->sent = true;
         n++;
     }
     plat_unlock(&D.slock);
 
     bool ok = true;
-    bool *failed = calloc(n ? (size_t)n : 1, sizeof *failed);
-    if (!failed) ok = false;
     sqlite3_stmt *up = NULL, *del = NULL;
     sqlite3_prepare_v2(db, "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
                            "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
@@ -654,30 +680,27 @@ static bool settings_job(sqlite3 *db, void *ctx) {
     for (int i = 0; i < n; i++) {
         sqlite3_stmt *st = p[i].val ? up : del;
         if (!st || !p[i].key) { ok = false; continue; }
-        if (failed) failed[i] = true;
         sqlite3_reset(st);
         sqlite3_bind_text(st, 1, p[i].key, -1, SQLITE_TRANSIENT);
         if (p[i].val) {
             sqlite3_bind_text(st, 2, p[i].val, -1, SQLITE_TRANSIENT);
             sqlite3_bind_int64(st, 3, db_now());
         }
-        if (sqlite3_step(st) == SQLITE_DONE) { if (failed) failed[i] = false; }
-        else ok = false;
+        if (sqlite3_step(st) != SQLITE_DONE) ok = false;
     }
     sqlite3_finalize(up);
     sqlite3_finalize(del);
-    /* A key that was not written is dirty again, so that the next job writes it. */
+    /* One failure takes back the whole job (run_batch): all its keys are dirty again, so that the next job writes them. */
     if (!ok && p) {
         plat_lock(&D.slock);
         for (int i = 0; i < n; i++) {
             Setting *s = p[i].key ? find(p[i].key) : NULL;
-            if (s && (!failed || failed[i])) s->dirty = true;
+            if (s) s->dirty = true;
         }
         plat_unlock(&D.slock);
     }
     for (int i = 0; i < n; i++) { free(p[i].key); free(p[i].val); }
     free(p);
-    free(failed);
     return ok;
 }
 
@@ -770,6 +793,16 @@ void db_unset(const char *key) { put(key, NULL); }
 
 /* ---- the writer ---- */
 
+/* The end of a batch: settings of a transaction that failed (a full disk) are dirty again, and the next job writes them. */
+static void settle_settings(bool committed) {
+    plat_lock(&D.slock);
+    for (int i = 0; i < D.set_count; i++) {
+        if (D.set[i].sent && !committed) D.set[i].dirty = true;
+        D.set[i].sent = false;
+    }
+    plat_unlock(&D.slock);
+}
+
 static void run_batch(Job *list) {
     bool tx = sqlite3_exec(D.db, "BEGIN IMMEDIATE", NULL, NULL, NULL) == SQLITE_OK;
     for (Job *j = list; j; j = j->next) {
@@ -780,10 +813,12 @@ static void run_batch(Job *list) {
             sqlite3_exec(D.db, "RELEASE job", NULL, NULL, NULL);
         }
     }
-    if (tx && sqlite3_exec(D.db, "COMMIT", NULL, NULL, NULL) != SQLITE_OK) {
+    bool committed = !tx || sqlite3_exec(D.db, "COMMIT", NULL, NULL, NULL) == SQLITE_OK;
+    if (!committed) {
         sqlite3_exec(D.db, "ROLLBACK", NULL, NULL, NULL);
         for (Job *j = list; j; j = j->next) j->ok = false;
     }
+    settle_settings(committed);
     if (!tx) for (Job *j = list; j; j = j->next) j->ok = false;   /* ran outside a transaction: not trusted */
 }
 
@@ -796,7 +831,12 @@ static unsigned writer(void *arg) {
         D.head = D.tail = NULL;
         bool quit = D.quit;
         plat_unlock(&D.lock);
-        if (!list) { if (quit) break; continue; }
+        if (!list) {
+            if (!quit) continue;
+            Job last = { .fn = settings_job };   /* the last try for settings that a batch before could not write */
+            run_batch(&last);
+            break;
+        }
 
         run_batch(list);
 

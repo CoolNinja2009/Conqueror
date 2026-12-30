@@ -115,6 +115,43 @@ TEST(release_while_loading_is_safe) {
     CHECK(true);
 }
 
+/* git-core and .cargo have files with many names: a click on one must not select, and Delete must not remove, the others. */
+TEST(hard_links_have_their_own_ids) {
+    wchar_t a[MAX_PATH * 2], b[MAX_PATH * 2];
+    fx_dir(L"links");
+    fx_file(L"links\\one.txt", "1");
+    fx_path(a, L"links\\one.txt");
+    fx_path(b, L"links\\two.txt");
+    CHECK(CreateHardLinkW(b, a, NULL));
+    uint64_t id[2] = { 0 };
+    for (int round = 0; round < 2; round++) {
+        FsListing *l = open_rel(L"links", FS_SORT_NAME, false, false);
+        FsSnap s = wait_ready(l);
+        CHECK(s.count == 2);
+        if (s.count == 2) {
+            uint64_t x = fs_at(l, &s, 0)->id, y = fs_at(l, &s, 1)->id;
+            CHECK(x && y && x != y);
+            CHECK(fs_at(l, &s, 0)->file == fs_at(l, &s, 1)->file);  /* saved data goes by the file */
+            CHECK(!round || (x == id[0] && y == id[1]));           /* the same after a refresh */
+            id[0] = x, id[1] = y;
+        }
+        fs_release(l);
+    }
+}
+
+#ifdef _WIN32
+TEST(a_share_has_one_form) {
+    wchar_t p[MAX_PATH];
+    CHECK(path_parent(L"\\\\nas\\media\\films", p, MAX_PATH));
+    CHECK_WSTR(p, L"\\\\nas\\media");
+    CHECK(path_is_root(p) && !path_parent(p, p, MAX_PATH));
+    CHECK(path_normalize(p, MAX_PATH, L"\\\\nas\\media\\"));
+    CHECK_WSTR(p, L"\\\\nas\\media");
+    CHECK(path_normalize(p, MAX_PATH, L"C:\\"));
+    CHECK_WSTR(p, L"C:\\");
+}
+#endif
+
 /* The fast loops of util.c against plain ones, with random text of few letters, so that near matches are common. */
 static unsigned seed = 7;
 static int rnd(int n) { seed = seed * 1103515245u + 12345u; return (int)((seed >> 16) % (unsigned)n); }
@@ -226,6 +263,10 @@ int main(void) {
     RUN(identity_survives_rename);
     RUN(watch_reports_changes);
     RUN(release_while_loading_is_safe);
+    RUN(hard_links_have_their_own_ids);
+#ifdef _WIN32
+    RUN(a_share_has_one_form);
+#endif
     RUN(sort_by_type_with_long_extensions);
     RUN(each_sort_order_follows_the_full_rule);
     fx_end();

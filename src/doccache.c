@@ -48,10 +48,15 @@ bool doccache_path(const wchar_t *path, char *out, int cap) {
     return k > 0 && k < cap;
 }
 
+static void totals(void);
+
 static void end_txn(void) {
-    if (C.open_txn) sqlite3_exec(C.db, "COMMIT", NULL, NULL, NULL);
+    /* A second window that reads can stop the COMMIT. Without the ROLLBACK the transaction stays open, and no text goes in any more. */
+    bool lost = C.open_txn && sqlite3_exec(C.db, "COMMIT", NULL, NULL, NULL) != SQLITE_OK;
+    if (lost) sqlite3_exec(C.db, "ROLLBACK", NULL, NULL, NULL);
     C.open_txn = false;
     C.rows = 0;
+    if (lost) totals();
 }
 
 static void close_db(void) {

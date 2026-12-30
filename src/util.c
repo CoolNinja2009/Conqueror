@@ -95,7 +95,12 @@ static int fold_cmp(const wchar_t *a, int an, const wchar_t *b, int bn) {
 bool u8_starts_with_ci(const char *s, const char *prefix) {
     wchar_t ws[512], wp[512];
     int pn = w_from_u8(wp, countof(wp), prefix, -1);
-    int sn = w_from_u8(ws, countof(ws), s, -1);
+    int sl = (int)strlen(s);
+    if (sl >= countof(ws)) {                /* only the start counts: a link can have 1,000 characters */
+        sl = countof(ws) - 1;
+        while (sl > 0 && ((unsigned char)s[sl] & 0xC0) == 0x80) sl--;
+    }
+    int sn = w_from_u8(ws, countof(ws), s, sl);
     if (pn > sn) return false;
     return fold_cmp(ws, pn, wp, pn) == 0;
 }
@@ -202,6 +207,17 @@ bool path_is_root(const wchar_t *p) {
     return r > 0 && n <= r;
 }
 
+bool path_same_root(const wchar_t *a, const wchar_t *b) {
+    int r = root_len(a);
+    return r > 0 && r == root_len(b) && !plat_path_ncmp(a, b, (size_t)r);
+}
+
+/* A share has one form, "\\server\share", as a user types it. With a second form ("...\share\", from Up) its saved view, its pin and its
+ * recent entry were not found. */
+static int share_len(const wchar_t *p, int n) {
+    return path_is_unc(p) && n > 3 && n == root_len(p) && p[n - 1] == PLAT_SEP ? n - 1 : n;
+}
+
 bool path_parent(const wchar_t *p, wchar_t *out, int cap) {
     int r = root_len(p);
     int n = (int)wcslen(p);
@@ -209,7 +225,7 @@ bool path_parent(const wchar_t *p, wchar_t *out, int cap) {
     wchar_t sep = rpath_is_remote(p) ? L'/' : PLAT_SEP;   /* remote folders: "/" between the parts */
     int i = n - 1;
     while (i >= r && p[i] != sep) i--;
-    int keep = i < r ? r : i;
+    int keep = i < r ? share_len(p, r) : i;
     if (keep >= cap) return false;
     memcpy(out, p, (size_t)keep * sizeof(wchar_t));
     out[keep] = 0;
@@ -248,6 +264,7 @@ bool path_normalize(wchar_t *out, int cap, const wchar_t *p) {
     if (len == 0) return false;
     int r = root_len(out);
     while (len > r && out[len - 1] == PLAT_SEP) out[--len] = 0;
+    out[len = share_len(out, len)] = 0;
     if (r == 2 && len == 2) { if (cap < 4) return false; out[2] = PLAT_SEP; out[3] = 0; }
     if (iswlower(out[0]) && out[1] == L':') out[0] = (wchar_t)towupper(out[0]);
     return true;

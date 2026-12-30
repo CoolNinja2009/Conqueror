@@ -1,0 +1,10 @@
+# Group by type shows a heading for each type.
+key shortcut+l
+key shortcut+a
+type ":group type"
+key enter
+expect #ghead[0]
+wait 1
+click #ghead[0]
+wait 1
+expect row "Alpha" selected

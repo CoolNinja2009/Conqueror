@@ -129,10 +129,13 @@ int tab_find(Tab *t, uint64_t id) {
 }
 
 static int find_name(Tab *t, const char *name) {
-    int n = tab_count(t);
-    for (int i = 0; i < n; i++)
-        if (_stricmp(tab_at(t, i)->name, name) == 0) return i;
-    return -1;
+    int n = tab_count(t), other = -1;
+    for (int i = 0; i < n; i++) {
+        const char *s = tab_at(t, i)->name;
+        if (strcmp(s, name) == 0) return i;             /* "readme" and "README" can be two files (Linux, remote) */
+        if (other < 0 && _stricmp(s, name) == 0) other = i;
+    }
+    return other;
 }
 
 typedef struct WatchedPosition {
@@ -190,7 +193,7 @@ static bool photo_key(const Tab *t, const FsEntry *e, PhotoKey *k, wchar_t *path
     if (fs_is_dir(e) || t->arc || t->remote || !t->shown || photo_kind_u8(e->name + e->ext) == PHOTO_NO) return false;
     path[0] = 0;
     uint32_t vol = !e->dir && t->list && t->shown == t->list ? fs_volume(t->list) : 0;
-    if (vol && e->id) { *k = (PhotoKey){ vol, e->id, e->size, e->mtime }; return true; }
+    if (vol && e->id) { *k = (PhotoKey){ vol, e->file, e->size, e->mtime }; return true; }
     tab_entry_path(t, e, path, ADDR_MAX);   /* the ID of a search result is the hash of its name */
     return path[0] && photo_key_path(path, e->size, e->mtime, k);
 }
@@ -302,15 +305,26 @@ static const char *const size_groups[] = { "Folders", "Empty (0 KB)", "Tiny (0 \
 
 /* The start of each date group, as file times: today, yesterday, this week, last week, this month, last month,
  * this year. */
+/* The local midnight, some days before another one. A day has 23 or 25 hours when the clock changes. */
+static uint64_t days_before(uint64_t midnight, int days) {
+    uint64_t noon = midnight - (uint64_t)days * DAY_FT + DAY_FT / 2, at;
+    PlatDate d;
+    if (plat_time_to_local(noon, &d)) {
+        d = (PlatDate){ d.year, d.month, d.day, 0, 0, 0, 0, 0 };
+        if (plat_time_from_local(&d, &at)) return at;
+    }
+    return midnight - (uint64_t)days * DAY_FT;
+}
+
 static void date_edges(uint64_t edge[7]) {
     memset(edge, 0, sizeof(uint64_t) * 7);
     PlatDate now;
     if (!plat_time_to_local(plat_time_now(), &now)) return;
     PlatDate d = { now.year, now.month, now.day, 0, 0, 0, 0, 0 };
     if (!plat_time_from_local(&d, &edge[0])) return;
-    edge[1] = edge[0] - DAY_FT;
-    edge[2] = edge[0] - (uint64_t)now.weekday * DAY_FT;
-    edge[3] = edge[2] - 7 * DAY_FT;
+    edge[1] = days_before(edge[0], 1);
+    edge[2] = days_before(edge[0], now.weekday);
+    edge[3] = days_before(edge[2], 7);
     d.day = 1;
     plat_time_from_local(&d, &edge[4]);
     PlatDate last = d;
@@ -883,10 +897,12 @@ static void enter(Tab *t) {
 static void save_visit(Tab *t) {
     if (t->hist_count == 0 || t->asleep) return;     /* a tab that sleeps: its visit has the values of the last run */
     Visit *v = &t->hist[t->pos];
-    v->scroll = t->scroll_y;
+    /* A folder that still loads (or a drive that is away) did not get its place back yet: that place stays saved. */
+    v->scroll = t->kind == LOC_DIR && t->pending_scroll >= 0 ? t->pending_scroll : t->scroll_y;
     v->focus[0] = 0;
     int p = t->focus ? tab_find(t, t->focus) : -1;
     if (p >= 0) strncpy(v->focus, tab_at(t, p)->name, sizeof v->focus - 1);
+    else if (t->kind == LOC_DIR && t->pending_focus[0]) snprintf(v->focus, sizeof v->focus, "%s", t->pending_focus);
     /* the search, so coming Back shows its results again rather than the bare folder */
     snprintf(v->search, sizeof v->search, "%s", t->filter);
     v->content = t->content;
@@ -1044,6 +1060,7 @@ void tab_go(Tab *t, LocKind kind, const wchar_t *path, const char *focus) {
     v->scroll = -1;
     if (focus) strncpy(v->focus, focus, sizeof v->focus - 1);
     t->pos = t->hist_count++;
+    t->soon[0] = 0;                 /* it was a name in the folder before */
     load_visit(t);
     t->pending_scroll = -1;
 }
@@ -1052,6 +1069,7 @@ void tab_back(Tab *t) {
     if (t->pos <= 0) return;
     save_visit(t);
     t->pos--;
+    t->soon[0] = 0;
     load_visit(t);
 }
 
@@ -1059,6 +1077,7 @@ void tab_forward(Tab *t) {
     if (t->pos + 1 >= t->hist_count) return;
     save_visit(t);
     t->pos++;
+    t->soon[0] = 0;
     load_visit(t);
 }
 
@@ -1149,7 +1168,7 @@ bool tab_watch_key(const Tab *t, const FsEntry *e, WatchKey *k) {
     uint32_t vol = !e->dir && t->list && t->shown == t->list ? fs_volume(t->list) : 0;
     k->has_id = vol && e->id;
     k->volume = vol;
-    k->file_id = k->has_id ? e->id : 0;
+    k->file_id = k->has_id ? e->file : 0;
     return true;
 }
 
@@ -1277,7 +1296,7 @@ BareId tab_list_id(const Tab *t) { return BARE_IDI("files", t->uid * 4096u + (t-
 
 /* ---- per frame ---------------------------------------------------------------------------- */
 
-typedef struct Kept { uint64_t id; const char *name; bool found; } Kept;
+typedef struct Kept { uint64_t id; const char *name, *now; bool found; } Kept;   /* now: the name in the new listing */
 
 static int kept_by_id(const void *a, const void *b) {
     uint64_t x = ((const Kept *)a)->id, y = ((const Kept *)b)->id;
@@ -1292,17 +1311,31 @@ static void keep_replaced(Tab *t, const FsSnap *ns, uint64_t *anchor) {
     Kept *k = malloc(sizeof *k * (size_t)t->sel.count);
     if (!k) return;
     int nk = 0, lost = 0;
+    bool moved = false;
     FsSnap os = fs_snap(t->list);
     for (int i = 0; i < os.count && nk < t->sel.count; i++) {
         const FsEntry *e = fs_at(t->list, &os, i);
-        if (e && tab_selected(t, e->id)) k[nk++] = (Kept){ e->id, e->name, false };
+        if (e && tab_selected(t, e->id)) k[nk++] = (Kept){ e->id, e->name, NULL, false };
     }
     qsort(k, (size_t)nk, sizeof *k, kept_by_id);
     for (int i = 0; i < ns->count && nk; i++) {
         const FsEntry *e = fs_at(t->next, ns, i);
         if (!e || !tab_selected(t, e->id)) continue;
-        Kept key = { e->id, NULL, false }, *hit = bsearch(&key, k, (size_t)nk, sizeof *k, kept_by_id);
-        if (hit) hit->found = true;
+        Kept key = { e->id, NULL, NULL, false }, *hit = bsearch(&key, k, (size_t)nk, sizeof *k, kept_by_id);
+        if (hit) hit->found = true, hit->now = e->name, moved |= strcmp(hit->name, e->name) != 0;
+    }
+    /* The file ID goes to a different name of the same file when a hard link comes or goes. That is no rename: the selection must
+     * not go to a name that the user did not select. */
+    for (int side = 0; side < 2 && moved; side++) {
+        const FsSnap *s = side ? ns : &os;
+        for (int i = 0; i < s->count; i++) {
+            const FsEntry *e = fs_at(side ? t->next : t->list, s, i);
+            if (!e || e->file == e->id) continue;
+            Kept key = { e->file, NULL, NULL, false }, *hit = bsearch(&key, k, (size_t)nk, sizeof *k, kept_by_id);
+            if (!hit || !hit->found || !strcmp(hit->name, hit->now) || strcmp(e->name, side ? hit->name : hit->now)) continue;
+            hit->found = false;
+            tab_select(t, hit->id, false);
+        }
     }
     for (int i = 0; i < nk; i++)
         if (!k[i].found) k[lost++] = k[i];
@@ -1310,7 +1343,7 @@ static void keep_replaced(Tab *t, const FsSnap *ns, uint64_t *anchor) {
     for (int i = 0; i < ns->count && lost; i++) {
         const FsEntry *e = fs_at(t->next, ns, i);
         if (!e || tab_selected(t, e->id)) continue;
-        Kept key = { 0, e->name, false }, *hit = bsearch(&key, k, (size_t)lost, sizeof *k, kept_by_name);
+        Kept key = { 0, e->name, NULL, false }, *hit = bsearch(&key, k, (size_t)lost, sizeof *k, kept_by_name);
         if (!hit || hit->found) continue;
         hit->found = true;
         tab_select(t, hit->id, false);
@@ -1318,6 +1351,8 @@ static void keep_replaced(Tab *t, const FsSnap *ns, uint64_t *anchor) {
         if (t->focus == hit->id) t->focus = e->id;
         if (*anchor == hit->id) *anchor = e->id;
     }
+    for (int i = 0; i < lost; i++)     /* its ID is now on another name: a key must not act on that one */
+        if (k[i].now && !k[i].found && t->focus == k[i].id && !tab_selected(t, t->focus)) t->focus = 0;
     free(k);
 }
 
@@ -1409,7 +1444,8 @@ void tab_update(Tab *t) {
     if (t->snap.version != t->view_version || strcmp(t->filter, t->view_filter) != 0 ||
         strcmp(t->qf, t->view_qf) != 0 || revision != t->view_watch_revision || sizes_moved || tags_moved ||
         t->group != t->view_group) {
-        int before = sizes_moved && t->focus ? tab_find(t, t->focus) : -1;
+        /* A new version has new positions: the view of the last frame can't tell where the row was. */
+        int before = sizes_moved && t->focus && t->snap.version == t->view_version ? tab_find(t, t->focus) : -1;
         rebuild_view(t, revision);
         if (before >= 0) {
             /* Keep the focused row where it is on the screen: scroll by how far it moved in the list. */

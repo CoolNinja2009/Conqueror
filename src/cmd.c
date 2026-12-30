@@ -255,7 +255,8 @@ bool cmd_parse(const char *line, const CmdContext *ctx, CmdParse *out) {
 
     /* the first command, into buf as NUL-separated words */
     static char text[CMD_LINE_MAX];
-    int n = lens[0] < CMD_LINE_MAX - 1 ? lens[0] : CMD_LINE_MAX - 1;
+    int n = lens[0];
+    if (n > CMD_LINE_MAX - 1) { fail(out, CMD_TOO_MANY, starts[0], "The command is too long.", 0, 0); return false; }
     memcpy(text, line + starts[0], (size_t)n);
     text[n] = 0;
     const char *p = text;
@@ -346,6 +347,11 @@ bool cmd_parse(const char *line, const CmdContext *ctx, CmdParse *out) {
             snprintf(out->error, sizeof out->error, "%s", why);
             return false;
         }
+        if (out->argc == CMD_MAX_ARGS) { fail(out, CMD_TOO_MANY, at[w], "Too many words.", 0, 0); return false; }
+        if (a->type == CMD_ARG_CHOICE)   /* the spelling of the table: the commands compare with it */
+            for (int c = 0; a->choices && a->choices[c]; c++)
+                if (strlen(a->choices[c]) == strlen(words[w]) && starts_ci(a->choices[c], words[w]))
+                    memcpy(out->buf + (words[w] - out->buf), a->choices[c], strlen(words[w]));
         out->argv[out->argc++] = words[w];
         if (!a->many) ai++;
         else if (w == count - 1) ai++;
@@ -395,7 +401,7 @@ bool cmd_help(const char *name, char *out, int cap) {
     bool any = false;
     for (int i = 0; i < ALL && n < cap; i++) {
         const CmdDef *d = D(i);
-        if (!on_line(d) || strcmp(d->name, name)) continue;
+        if (!on_line(d) || strlen(d->name) != strlen(name) || !starts_ci(d->name, name)) continue;
         cmd_usage(d, u, sizeof u);
         n += snprintf(out + n, (size_t)(cap - n), "%s  %s%s\n", u, d->help,
                       (d->flags & CMD_CHANGES_FILES) ? " It changes files, so it shows what it will do first." : "");

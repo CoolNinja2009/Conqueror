@@ -30,6 +30,7 @@ const wchar_t *w_find(const wchar_t *s, int n, const wchar_t *needle, int needle
 /* Paths. A "dir path" is absolute, uses backslashes, has no trailing backslash
  * except for roots ("C:\", "\\server\share\"). */
 bool  path_is_root(const wchar_t *p);
+bool   path_same_root(const wchar_t *a, const wchar_t *b);   /* the same drive, share or remote location. No disk call */
 /* Parent of p into out; false at a root. */
 bool  path_parent(const wchar_t *p, wchar_t *out, int cap);
 /* The last component ("Documents"), or the drive ("C:") for a root. */

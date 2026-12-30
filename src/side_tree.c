@@ -5,6 +5,7 @@
  * unread, so its chevron stays and the next open reads again. */
 #include "side_tree.h"
 #include "plat/plat.h"
+#include "util.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -87,7 +88,11 @@ static int temp_cmp(const void *a, const void *b) {
 /* Reads the subfolders of dir. NULL when the folder cannot be read. */
 static Kids *read_kids(const wchar_t *dir, bool *ok) {
     *ok = false;
-    PlatDir *d = plat_dir_open(dir, 0);
+    wchar_t *api = malloc(sizeof *api * 32768);   /* a name can end in a dot, and a path can be long */
+    if (!api) return NULL;
+    path_for_api(api, 32768, dir);
+    PlatDir *d = plat_dir_open(api, 0);
+    free(api);
     if (!d) return NULL;
     int cap = 64, n = 0;
     Temp *tmp = malloc((size_t)cap * sizeof *tmp);

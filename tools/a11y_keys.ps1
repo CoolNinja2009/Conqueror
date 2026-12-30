@@ -14,7 +14,11 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path $Exe).Path
-if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
+# The script deletes <Out> with all that is in it, before and after the run: only ever under %TEMP%.
+$tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') + '\'
+$Out = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)).TrimEnd('\')
+if (-not $Out.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase)) { throw "-Out must be a folder below $tempRoot, because the script deletes it." }
+if (Test-Path -LiteralPath $Out) { Remove-Item -LiteralPath $Out -Recurse -Force }
 $fx = Join-Path $Out 'fixture'
 & powershell -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'make_fixture.ps1') -Count 20 -Path $fx | Out-Null
 

@@ -25,6 +25,9 @@ TEST(open_message) {
     CHECK(r.n_places == 1);
     CHECK(rd(&r, "{\"type\":\"state\",\"title\":\"New\",\"index\":99}") == PM_STATE);
     CHECK(!strcmp(r.title, "New") && !strcmp(r.name, "a.txt") && r.n_types == 2 && r.index == 1);
+    r.index = 2;   /* the user chose the second type; an older state of the app must not take it back */
+    CHECK(rd(&r, "{\"type\":\"state\",\"type_rev\":0,\"index\":1}") == PM_STATE && r.index == 2);
+    CHECK(rd(&r, "{\"type\":\"state\",\"type_rev\":1,\"index\":1}") == PM_STATE && r.index == 1);
     CHECK(rd(&r, "{\"type\":\"open\",\"v\":2}") == PM_BAD);
     CHECK(rd(&r, "not json") == PM_BAD);
     int64_t id = 0;
@@ -81,6 +84,8 @@ TEST(labels_and_names) {
     pick_label(s, sizeof s, "&Save && close"); CHECK(!strcmp(s, "Save & close"));
     pick_label(s, sizeof s, "x&"); CHECK(!strcmp(s, "x"));
     pick_label(s, sizeof s, NULL); CHECK(!s[0]);
+    pick_label(s, 6, "ab\xe6\x97\xa5\xe6\x97\xa5"); CHECK(!strcmp(s, "ab\xe6\x97\xa5"));   /* a cut is not in a character */
+    pick_label(s, 7, "ab\xe6\x97\xa5\xe6\x97\xa5"); CHECK(!strcmp(s, "ab\xe6\x97\xa5"));
     CHECK(pick_names("plain name", &v) == 0);
     int n = pick_names("\"a b.txt\" \"c.txt\" d.txt", &v);
     CHECK(n == 3 && !strcmp(v[0], "a b.txt") && !strcmp(v[1], "c.txt") && !strcmp(v[2], "d.txt"));

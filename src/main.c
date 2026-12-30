@@ -281,6 +281,8 @@ static wchar_t *window_environment(void) {
     return copy;
 }
 
+bool app_tab_moving(void) { return moving_tab.event != NULL; }
+
 void app_move_tab_to_window(void) { app_move_tab_to_window_at(app.active, false, 0, 0); }
 
 /* Moves tab i to a new window. at: the new window opens with its first tab under the screen point (sx, sy). */
@@ -543,6 +545,11 @@ static bool open_start(void) {
         wchar_t cwd[ADDR_MAX], full[ADDR_MAX];
         plat_current_dir(cwd, countof(cwd));
         AddrResult r;
+#ifdef _WIN32
+        /* A shell gives "D:\" and "C:\My Folder\" with the last backslash: the argument is then D:" (as in fm_helper.c). */
+        size_t len = wcslen(argv[first]);
+        if (len > 1 && argv[first][len - 1] == L'"') argv[first][len - 1] = 0;
+#endif
         addr_classify(argv[first], cwd, &r);
         if (r.kind == ADDR_FOLDER || (r.kind == ADDR_FILE && arcview_is_archive_name(r.path))) {
             app_new_tab(LOC_DIR, r.path, true);   /* an archive opens as a folder (the opt-in association) */
@@ -669,6 +676,7 @@ static void shortcuts(void) {
         (ctrl() && !shift() && bare_key_pressed(BARE_KEY_E))) {
         app_end_edit();
         if (ui_download_shown() && !shift()) { bare_focus(BARE_ID("dl_query")); return; }
+        if (shift()) app_show_files();   /* also when the tab behind Downloads is Home already */
         if (shift() && t && t->kind != LOC_HOME) {   /* global search opens on Home */
             char typed[256];
             snprintf(typed, sizeof typed, "%s", t->filter);
@@ -840,7 +848,7 @@ void settings_load(void) {
         if (w >= 60 && w <= 1200) app.col_w[i] = (float)w;    /* the same bounds as dragging a column */
     }
     saved = now_chosen();
-    saving = true;
+    saving = !picker_active();      /* a file dialog shows its own panes: they are not the choice of the user */
 }
 
 void settings_save(void) {

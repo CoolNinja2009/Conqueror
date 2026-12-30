@@ -24,6 +24,7 @@
 #include "ui_tags.h"
 #include "ui_side.h"
 #include "ui_plugins.h"
+#include "ui_workspace.h"
 #include "ui_storage.h"
 #include "ui_timeline.h"
 #include "ui_persona.h"
@@ -961,7 +962,7 @@ void ui_settings_sheet(void) {
     bool esc = bare_key_down(BARE_KEY_ESCAPE), esc_hit = esc && !esc_was;
     esc_was = esc;
     if (!open_) return;
-    if (esc_hit) {
+    if (esc_hit && !ui_workspace_sheet_open() && !ui_plugins_sheet_open()) {    /* Esc closes the sheet above first */
         if (!F.text[0]) { open_ = false; return; }
         F.text[0] = 0;                                             /* the first Esc ends the search */
         F.focus = true;

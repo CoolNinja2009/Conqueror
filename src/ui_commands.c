@@ -83,7 +83,8 @@ static const char *const library_choices[] = { "films", "series", "music", NULL 
 static const char *const whoami_choices[] = { "scan", NULL };
 /* the keys of sidebar.c, and the widths of SideSize */
 static const char *const side_choices[] = { "recent", "pinned", "smart", "devices", "tools", "network", "bin", "clean", "downloads", "games", "library",
-                                            "coder", "vedit", "terminal", "storage", "diskmap", "duplicates", "rules", "seeds", NULL };
+                                            "coder", "vedit", "terminal", "storage", "diskmap", "duplicates", "rules", "seeds",
+                                            "disks", "gauge", "filters", NULL };
 static const char *const side_sizes[] = { "medium", "narrow", "wide", "extra-wide", NULL };
 static const char *const timeline_choices[] = { "open", "show", "hide", NULL };
 static const char *const portable_choices[] = { "on", "off", NULL };
@@ -1128,7 +1129,7 @@ static const CmdDef table[] = {
     { UC_PLUGIN_SHOW, "plugin", "show", "Show plugins", "Shows the plugins, their state and what they add.", "",
       IC_PLUGIN, 0, { { 0 } }, 0 },
     { UC_PLUGIN_REVIEW, "plugin", "review", "Review a plugin",
-      "Shows what a plugin adds and the text of its files, with Trust this version and Keep off. With no name, the "
+      "Shows what a plugin adds and the text of its files, with Trust this version and Keep off. With no name, it "
       "shows the first plugin that needs a review.", "", IC_PLUGIN, 0, { { "plugin", CMD_ARG_TEXT, true, false,
         NULL } }, 1 },
     { UC_PLUGIN_OFF, "plugin", "off", "Turn off a plugin",
@@ -1299,6 +1300,7 @@ static int same_parent(const wchar_t **list, int n) {
 
 static void everywhere(Tab *t, const char *text) {
     if (t->kind != LOC_HOME) tab_go(t, LOC_HOME, NULL, NULL);
+    else if (t == front_tab()) app_show_files();   /* tab_go does this too: the results show, and not Downloads */
     tab_set_content(t, false);
     snprintf(t->filter, sizeof t->filter, "%s", text);
     bare_focus(BARE_ID("search"));
@@ -1325,6 +1327,21 @@ static bool join_quoted(const char *const *argv, int argc, char *out, int cap) {
         k += w;
     }
     return true;
+}
+
+/* The words of a search or a filter. A word with a space gets its quotes again, after the "-" and the key (tag:"work trip"):
+ * with a quote before the key, the key is a plain word. */
+static void join_query(const char *const *argv, int argc, char *out, int cap) {
+    int k = 0;
+    out[0] = 0;
+    for (int i = 0; i < argc && k < cap; i++) {
+        const char *s = argv[i];
+        int at = s[0] == '-' && s[1] ? 1 : 0, c = at;
+        bool q = strpbrk(s, " \t") && !strchr(s, '"');
+        while ((s[c] >= 'a' && s[c] <= 'z') || (s[c] >= 'A' && s[c] <= 'Z')) c++;
+        if (c - at > 1 && s[c] == ':' && s[c + 1] && s[c + 1] != ' ') at = c + 1;   /* "Re: meeting" and "C:\My Folder" have no key */
+        k += snprintf(out + k, (size_t)(cap - k), q ? "%s%.*s\"%s\"" : "%s%.*s%s", i ? " " : "", at, s, s + at);
+    }
 }
 
 static bool open_folder_first(Tab *t) {
@@ -1504,11 +1521,15 @@ static bool unattended_refuses(int id, const char *const *argv, int argc, const 
 }
 
 /* True when the command would work on the selection of a folder view that does not show (a tool, Downloads or an
- * editor is in its place). */
+ * editor is in its place). These commands change, send or remove files, or write in them. */
 static bool takes_hidden_selection(int id, const Tab *t, int argc) {
     switch (id) {
     case UC_OPEN: case UC_DELETE: case UC_DELETE_PERMANENT: case UC_GROUP: if (argc > 0) return false; break;   /* the typed items */
-    case UC_MOVE_TO: case UC_COPY_TO: if (argc > 1) return false; break;   /* a destination, then the typed items */
+    case UC_SHRINK: case UC_SHORTCUT_CREATE: if (argc > 0) return false; break;
+    case UC_MOVE_TO: case UC_COPY_TO: case UC_SEND: case UC_LABEL: case UC_RATE:
+        if (argc > 1) return false;
+        break;   /* a destination (a computer, a color, the stars), then the typed items */
+    case UC_TAG: case UC_UNTAG: case UC_META: case UC_IMAGE_CONVERT: case UC_IMAGE_RESIZE: case UC_PANE_COPY: case UC_PANE_MOVE:
     case UC_RENAME: case UC_CUT: case UC_COPY: case UC_ARC_RENAME: case UC_ARC_DELETE: break;
     case UC_ARC_EXTRACT_HERE: case UC_ARC_EXTRACT_TO: case UC_ARC_CONVERT: case UC_ARC_INFO: case UC_ARC_COMMENT: case UC_ARC_REPAIR: break;
     default: return false;
@@ -1567,14 +1588,22 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
             app_new_tab(t->kind, t->path, true);
         }
         break;
-    case UC_TAB_CLOSE: app_close_tab(app.active); break;
+    case UC_TAB_CLOSE:   /* the tab on the screen, as Ctrl+W: never a folder tab behind an editor or Downloads */
+        if (ui_coder_shown()) return ui_cmd(UC_CODER_CLOSE, t);
+        if (ui_vedit_shown()) return ui_cmd(UC_EDIT_CLOSE, t);
+        if (ui_download_shown()) ui_download_close_tab();
+        else if (app.split && app.pane == 1) app_split(false);
+        else app_close_tab(app.active);
+        break;
     case UC_TAB_WINDOW: app_move_tab_to_window(); break;
     case UC_WINDOW_NEW: {
-        /* A new tab at the folder, then that tab goes to a window of its own */
+        /* A new tab at the folder, then that tab goes to a window of its own. It stays behind the current tab, so
+         * that this window shows the same tab after the move. Only one tab can move at a time. */
+        if (app_tab_moving()) { ok = false; break; }
         int before = app.tab_count;
-        if (((paths && n) || argc) && one_folder(t, paths, n, argv, argc, folder)) app_new_tab(LOC_DIR, folder, true);
-        else app_new_tab(t->kind, t->path, true);
-        if (app.tab_count > before) app_move_tab_to_window();
+        if (((paths && n) || argc) && one_folder(t, paths, n, argv, argc, folder)) app_new_tab(LOC_DIR, folder, false);
+        else app_new_tab(t->kind, t->path, false);
+        if (app.tab_count > before) app_move_tab_to_window_at(app.active + 1, false, 0, 0);
         else ok = false;   /* no new tab: the current tab must not move */
         break;
     }
@@ -2048,7 +2077,8 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         break;
     case UC_FILTER: case UC_FILTER_CLEAR: case UC_SMART_SAVE: case UC_SMART_OPEN: case UC_SMART_REMOVE: {
         char text[512];   /* the filter keeps its quotes ("annual report"); a name is the words */
-        if (id != UC_FILTER || !join_quoted(argv, argc, text, (int)sizeof text)) join_words(argv, argc, text, (int)sizeof text);
+        if (id == UC_FILTER) join_query(argv, argc, text, (int)sizeof text);
+        else join_words(argv, argc, text, (int)sizeof text);
         const char *one[1] = { text };
         ok = ui_tags_run(id, t, one, argc ? 1 : 0, NULL, 0);
         break;
@@ -2414,9 +2444,10 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
 
     /* ---- search ---- */
     case UC_FIND:
+        if (t == front_tab()) app_show_files();
         bare_focus(BARE_ID("search"));
-        if (argc) {
-            join_words(argv, argc, t->filter, (int)sizeof t->filter);
+        if (argc) {   /* the search keeps the quotes ("annual report"), as :filter does */
+            join_query(argv, argc, t->filter, (int)sizeof t->filter);
             bare_edit(BARE_ID("search"), BARE_EDIT_TEXT_END);
         } else {
             bare_edit(BARE_ID("search"), BARE_EDIT_SELECT_ALL);
@@ -2424,7 +2455,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         break;
     case UC_EVERYWHERE: {
         char text[sizeof t->filter];
-        join_words(argv, argc, text, (int)sizeof text);
+        join_query(argv, argc, text, (int)sizeof text);
         everywhere(t, text);
         break;
     }
@@ -2570,7 +2601,7 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         wchar_t file[ADDR_MAX];
         bool given = n > 0 || argc > 0;
         if (n > 0) wcsncpy(file, paths[0], ADDR_MAX - 1), file[ADDR_MAX - 1] = 0;
-        else if (argc > 0) w_from_u8(file, ADDR_MAX, argv[0], -1);
+        else if (argc > 0 && !full_path(t, argv[0], file, ADDR_MAX)) { app_toast("Enter the full path of a theme file."); ok = false; break; }
         if (id == UC_THEME_TRY && !given) app_toast("Enter a theme file, as in :appearance try FILE");
         ok = id == UC_THEME_TRY ? given && ui_theme_try(file) : ui_theme_import(given ? file : NULL);
         break;
@@ -2579,8 +2610,8 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_DARK: app.follow_system_theme = false; app.dark = true; look_update(); break;
     case UC_LIGHT: app.follow_system_theme = false; app.dark = false; look_update(); break;
     case UC_FOLLOW: app.follow_system_theme = true; app.dark = shell_dark_mode(); look_update(); break;
-    case UC_CLEAR: app.clear_glass = true; look_update(); break;
-    case UC_FROST: app.clear_glass = false; look_update(); break;
+    case UC_CLEAR: app.clear_glass = true; app.opaque_glass = false; look_update(); break;
+    case UC_FROST: app.clear_glass = false; app.opaque_glass = false; look_update(); break;
     case UC_ICON_GRAPHITE: shell_app_icon_set(APP_ICON_GRAPHITE); break;
     case UC_ICON_AMBER: shell_app_icon_set(APP_ICON_AMBER); break;
     case UC_ICON_TEAL: shell_app_icon_set(APP_ICON_TEAL); break;
@@ -2817,7 +2848,8 @@ bool ui_cmd_run_expanded(const char *expanded, Tab *t, char *err, int cap) {
     static char one[CMD_LINE_MAX];
     static CmdParse p;
     for (int i = 0; i < count; i++) {
-        int len = lens[i] < CMD_LINE_MAX - 1 ? lens[i] : CMD_LINE_MAX - 1;
+        int len = lens[i];
+        if (len > CMD_LINE_MAX - 1) { if (err) snprintf(err, (size_t)cap, "The command is too long."); return false; }
         memcpy(one, expanded + starts[i], (size_t)len);
         one[len] = 0;
         if (!cmd_parse(one, &ctx, &p)) {

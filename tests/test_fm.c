@@ -149,6 +149,21 @@ TEST(lost_saved_copy) {
     RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\Conqueror\\Test");
 }
 
+/* Another file manager took a key after the set: the undo gives back only our keys. */
+TEST(later_file_manager) {
+    RegDeleteTreeW(HKEY_CURRENT_USER, ROOT);
+    const wchar_t *other = L"\"C:\\Other\\other.exe\" \"%1\"";
+    wchar_t v[600];
+    CHECK(plat_fm_set(PLAT_FM_USER, L"C:\\C\\ConquerorOpen.exe") == PLAT_ERR_SUCCESS);
+    CHECK(RegSetKeyValueW(HKEY_CURRENT_USER, OPEN_KEY, NULL, REG_SZ, other, (DWORD)((wcslen(other) + 1) * sizeof(wchar_t))) == ERROR_SUCCESS);
+    CHECK(plat_fm_undo(PLAT_FM_USER) == PLAT_ERR_SUCCESS);
+    CHECK(read_value(OPEN_KEY, NULL, v, 600) && wcscmp(v, other) == 0);
+    CHECK(read_value(OPEN_KEY, L"DelegateExecute", v, 600) && v[0] == 0);
+    CHECK(!key_exists(EXPLORE_KEY) && !key_exists(WINE_KEY) && !key_exists(ROOT L"\\Saved"));
+    RegDeleteTreeW(HKEY_CURRENT_USER, ROOT);
+    RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\Conqueror\\Test");
+}
+
 static DWORD separate_now(void) {   /* 99: no value */
     DWORD v = 0, size = sizeof v;
     return RegGetValueW(HKEY_CURRENT_USER, ROOT L"\\Advanced", L"SeparateProcess", RRF_RT_REG_DWORD, NULL, &v, &size) == ERROR_SUCCESS
@@ -214,6 +229,7 @@ int main(void) {
     RUN(separate_process);
     RUN(autoplay);
     RUN(lost_saved_copy);
+    RUN(later_file_manager);
     plat_fm_test_root(NULL);
     fx_end();
     return TEST_EXIT();

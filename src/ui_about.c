@@ -25,6 +25,7 @@ static struct {
     bool asked;                     /* the user asked in this run */
     bool install, relaunch;         /* "Restart and update" */
     double next;                    /* bare_time() of the next look at the clock */
+    wchar_t folder[PLAT_PATH_MAX];  /* the setup programs */
 } A;
 
 static int64_t now_unix(void) { return (int64_t)(plat_time_now() / 10000000u) - 11644473600ll; }
@@ -56,10 +57,10 @@ static bool other_runs(void) {
 }
 
 void ui_update_init(void) {
-    static wchar_t dir[PLAT_PATH_MAX], folder[PLAT_PATH_MAX];
+    wchar_t dir[PLAT_PATH_MAX];
     db_state_dir(dir, countof(dir));
-    if (!path_join(folder, countof(folder), dir, L"updates")) return;
-    UpdateConfig c = { .repo = CONQUEROR_UPDATE_REPO, .current = CONQUEROR_VERSION, .folder = folder, .wake = app_wake };
+    if (!path_join(A.folder, countof(A.folder), dir, L"updates")) return;
+    UpdateConfig c = { .repo = CONQUEROR_UPDATE_REPO, .current = CONQUEROR_VERSION, .folder = A.folder, .wake = app_wake };
 #ifdef CONQUEROR_DEV_TOOLS                  /* a test with its own server */
     static char api[300], root[300];
     wchar_t w[300];
@@ -98,7 +99,11 @@ void ui_update_frame(void) {
     }
     if (bare_time() < A.next) { bare_wake_in((float)(A.next - bare_time()) + 0.1f); return; }
     A.next = bare_time() + 3600;
-    if (automatic() && now_unix() - db_get_int("update.checked", 0) > DAY) update_start(true);
+    bare_wake_in(3600);
+    if (!automatic()) return;
+    int64_t age = now_unix() - db_get_int("update.checked", 0);        /* less than 0: the clock of the PC was wrong at that check */
+    /* A setup program that waits needs its check in this window too: the last window to close installs it. */
+    if (age > DAY || age < 0 || update_waits(A.folder, CONQUEROR_VERSION)) update_start(true);
 }
 
 bool ui_update_at_quit(void) {
@@ -139,7 +144,7 @@ static const char *update_text(const UpdateInfo *i, char *out, int cap) {
     switch (i->state) {
     case UPDATE_CHECKING: snprintf(out, (size_t)cap, "Looking for a new version\xE2\x80\xA6"); return NULL;
     case UPDATE_CURRENT: snprintf(out, (size_t)cap, "You have the newest version."); return "Check again";
-    case UPDATE_FOUND: snprintf(out, (size_t)cap, "Conqueror %s is available.", i->release.version); return A.own && i->release.setup[0] ? "Download" : "Open page";
+    case UPDATE_FOUND: snprintf(out, (size_t)cap, "Conqueror %s is available.", i->release.version); return A.own && i->release.setup[0] && i->release.sums[0] ? "Download" : "Open page";
     case UPDATE_LOADING:
         fmt_size(a, sizeof a, i->done);
         fmt_size(b, sizeof b, i->total);
@@ -192,7 +197,7 @@ void ui_about_page(void) {
                     A.install = A.relaunch = true;
                     bare_window_close();
                 }
-            } else if (i.state == UPDATE_FOUND && !(A.own && i.release.setup[0])) {
+            } else if (i.state == UPDATE_FOUND && !(A.own && i.release.setup[0] && i.release.sums[0])) {
                 char tag[80];
                 snprintf(tag, sizeof tag, "/releases/tag/v%s", i.release.version);
                 open_link(tag);

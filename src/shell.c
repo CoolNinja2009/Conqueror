@@ -164,6 +164,7 @@ typedef struct TypeSlot {
 
 static TypeSlot types[1024];
 static TypeSlot folder_slot;
+static TypeSlot other_slot;             /* all types that come after the table is full */
 
 static PlatLock type_lock = PLAT_LOCK_INIT;
 static TypeSlot *type_queue[2048];
@@ -261,8 +262,8 @@ static void resolve_type(TypeSlot *s) {
         wcscpy(probe, L"folder");
         folder = true;
     } else if (s->ext[0]) {
-        _snwprintf(probe, countof(probe), L"file.%hs", s->ext);
-        probe[countof(probe) - 1] = 0;
+        wcscpy(probe, L"file.");
+        w_from_u8(probe + 5, countof(probe) - 5, s->ext, -1);
     } else {
         wcscpy(probe, L"file");
     }
@@ -364,7 +365,12 @@ static TypeSlot *slot_of(const char *from, int n) {
             return s;
         }
     }
-    return &types[0];
+    if (!other_slot.used) {
+        other_slot.used = true;
+        strcpy(other_slot.type.name, "File");
+        type_enqueue(&other_slot);
+    }
+    return settle(&other_slot);
 }
 
 static TypeSlot *slot_for(const FsEntry *e) {
@@ -422,7 +428,7 @@ static int path_index(const wchar_t *path) {
 
 static PathIcon *path_icon_find(const wchar_t *path) {
     for (int i = 0; i < path_icon_count; i++)
-        if (plat_path_cmp(path_icons[i].path, path) == 0) return &path_icons[i];
+        if (plat_path_ncmp(path_icons[i].path, path, PLAT_PATH_MAX - 1) == 0) return &path_icons[i];   /* a longer path is stored cut */
     return NULL;
 }
 

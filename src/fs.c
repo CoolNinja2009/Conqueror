@@ -72,6 +72,8 @@ struct FsListing {
 
     FsEntry *blocks[MAX_BLOCKS];
     int total;                            /* worker only: entries read (published or not) */
+    uint64_t *ids;                        /* worker only: the file IDs read so far, a hash set (own_id) */
+    int id_count, id_cap;
     Chunk *chunks;
     Order *old;                           /* retired orders */
     PlatLock lock;                        /* guards order / old swaps */
@@ -182,7 +184,7 @@ static bool add_entry(FsListing *l, const wchar_t *name, int len, uint32_t attrs
     e->key = key;
     e->size = (attrs & PLAT_ATTR_DIRECTORY) ? 0 : size;
     e->mtime = mtime;
-    e->id = id ? id : hash_name(name, len);
+    e->file = e->id = id ? id : hash_name(name, len);
     e->attrs = attrs;
     e->dir = dir;
     e->rank = (uint8_t)rank;
@@ -402,11 +404,40 @@ static unsigned read_ahead(void *arg) {
     return 0;
 }
 
+/* The names of one file (hard links) have the same file ID. In one folder (git-core, .cargo/bin) a click on one of them selected
+ * all, and Delete removed all. So only the first name has the file ID. The others get an ID from the file ID and the name. */
+static uint64_t own_id(FsListing *l, const PlatDirIdEntry *d) {
+    if (!d->id || (d->attrs & PLAT_ATTR_DIRECTORY)) return d->id;
+    if ((l->id_count + 1) * 2 > l->id_cap) {
+        int cap = l->id_cap ? l->id_cap * 2 : 1024;
+        uint64_t *s = calloc((size_t)cap, sizeof *s);
+        if (!s) return d->id;
+        for (int i = 0; i < l->id_cap; i++) {
+            if (!l->ids[i]) continue;
+            int j = (int)(l->ids[i] * 0x9E3779B97F4A7C15ull >> 32 & (uint64_t)(cap - 1));
+            while (s[j]) j = (j + 1) & (cap - 1);
+            s[j] = l->ids[i];
+        }
+        free(l->ids);
+        l->ids = s;
+        l->id_cap = cap;
+    }
+    int j = (int)(d->id * 0x9E3779B97F4A7C15ull >> 32 & (uint64_t)(l->id_cap - 1));
+    for (; l->ids[j]; j = (j + 1) & (l->id_cap - 1))
+        if (l->ids[j] == d->id) return (hash_name(d->name, d->name_len) ^ d->id * 0x9E3779B97F4A7C15ull) | 1ull << 63;
+    l->ids[j] = d->id;
+    l->id_count++;
+    return d->id;
+}
+
 static bool add_buffer(FsListing *l, const void *buf) {
     size_t pos = 0;
     PlatDirIdEntry d;
-    while (plat_dir_next_id(buf, &pos, &d))
-        if (!add(l, d.name, d.name_len, d.attrs, d.size, d.written, d.id)) return false;
+    while (plat_dir_next_id(buf, &pos, &d)) {
+        int before = l->total;
+        if (!add(l, d.name, d.name_len, d.attrs, d.size, d.written, own_id(l, &d))) return false;
+        if (d.id && l->total > before) entry_at(l, before)->file = d.id;
+    }
     return true;
 }
 
@@ -536,6 +567,9 @@ static unsigned worker(void *arg) {
             }
         }
         ok = read_by_handle(l, h, &err);
+        free(l->ids);
+        l->ids = NULL;
+        l->id_count = l->id_cap = 0;
         plat_file_close(h);
         if (!ok && (err == PLAT_ERR_INVALID_PARAMETER || err == PLAT_ERR_NOT_SUPPORTED ||
                     err == PLAT_ERR_INVALID_FUNCTION || err == PLAT_ERR_INVALID_LEVEL)) {
@@ -925,6 +959,7 @@ static FsListing *start(const wchar_t *dir, const FsOptions *options, Query *que
 static unsigned walk_worker(void *arg) {
     FsListing *l = arg;
     uint32_t err = l->walk_rel ? l->walk_fn(l, l->walk_ctx) : PLAT_ERR_NOT_ENOUGH_MEMORY;
+    if (l->walk_dir) plat_atomic_inc(&l->folders);   /* the last folder: no fs_walk_folder comes after it */
     if (err && !l->stop) {
         fail(l, err);
         release(l);
@@ -1554,8 +1589,9 @@ static void add_match(FsListing *l, const wchar_t *rel, const RgMatch *m, int hi
     if (!*dir_cache || l->total >= FS_SEARCH_MAX) { if (*dir_cache) plat_atomic_set(&l->truncated, 1); return; }
     uint64_t size = fa.size;
     uint64_t mt = fa.written;
-    if (!add_entry(l, name, (int)wcslen(name), fa.attrs, size, mt, hash_name(rel, rn), *dir_cache, 0))
-        return;
+    int before = l->total;
+    if (!add_entry(l, name, (int)wcslen(name), fa.attrs, size, mt, hash_name(rel, rn), *dir_cache, 0) || l->total == before)
+        return;   /* no memory, or a file that became hidden after the walk: it has no entry */
     FsEntry *e = entry_at(l, l->total - 1);
     e->snippet = e->place = NULL;
     e->line = (uint32_t)(!place && m->line_no > 0 ? m->line_no : 0);
@@ -2041,6 +2077,7 @@ void fs_timing(FsListing *l, double *first_ms, double *done_ms) {
 /* ---- watching ------------------------------------------------------------------- */
 
 struct FsWatch {
+    PlatAtomic refs;                      /* the tab and the thread */
     PlatThread *thread;
     PlatEvent *stop;
     PlatAtomic changed;
@@ -2048,13 +2085,20 @@ struct FsWatch {
     wchar_t *dir;
 };
 
+static void watch_release(FsWatch *w) {
+    if (plat_atomic_dec(&w->refs) != 0) return;
+    plat_event_free(w->stop);
+    free(w->dir);
+    free(w);
+}
+
 static unsigned watch_thread(void *arg) {
     FsWatch *w = arg;
     wchar_t api[32768];
     path_for_api(api, countof(api), w->dir);
     PlatWatch *n = plat_watch_start(api, false, PLAT_WATCH_FILE_NAME | PLAT_WATCH_DIR_NAME | PLAT_WATCH_SIZE |
                                                 PLAT_WATCH_WRITE | PLAT_WATCH_ATTRIBUTES);
-    if (!n) return 0;
+    if (!n) { watch_release(w); return 0; }
     void *hs[2] = { w->stop, n };
     for (;;) {
         int r = plat_wait_any(hs, 2, PLAT_FOREVER);
@@ -2064,12 +2108,14 @@ static unsigned watch_thread(void *arg) {
         if (!plat_watch_next(n)) break;
     }
     plat_watch_close(n);
+    watch_release(w);
     return 0;
 }
 
 FsWatch *fs_watch_start(const wchar_t *dir, void (*wake)(void)) {
     FsWatch *w = calloc(1, sizeof *w);
     if (!w) return NULL;
+    w->refs = 2;
     w->wake = wake;
     w->dir = w_dup(dir);
     w->stop = plat_event_new(true, false);
@@ -2088,11 +2134,11 @@ bool fs_watch_changed(FsWatch *w) { return w && plat_atomic_set(&w->changed, 0) 
 void fs_watch_stop(FsWatch *w) {
     if (!w) return;
     plat_event_set(w->stop);
-    plat_thread_join(w->thread, PLAT_FOREVER);
+    /* It ends at once, and then the folder has no open handle. But the start of a watch on a share that does not answer waits for
+     * many seconds, and this is the UI thread: such a thread ends alone. */
+    plat_thread_join(w->thread, 100);
     plat_thread_free(w->thread);
-    plat_event_free(w->stop);
-    free(w->dir);
-    free(w);
+    watch_release(w);
 }
 
 FsKind fs_kind(const wchar_t *path, uint32_t *error) {

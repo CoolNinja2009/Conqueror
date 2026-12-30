@@ -20,6 +20,7 @@ typedef struct Row {
     int label;
     char *tags;                 /* "Work;Urgent" */
     wchar_t *lower;             /* "work;urgent" */
+    uint64_t kept_ms;           /* memory only: the time of the last look at the saved path (keeps_path), 0: none */
 } Row;
 
 static struct {
@@ -167,6 +168,14 @@ static const char *next_name(const char **p, int *n) {
     return NULL;
 }
 
+/* The length of a tag that has space in TAG_NAME: a long one does not end in the middle of a character. */
+static int name_fit(const char *s, int n) {
+    if (n < TAG_NAME) return n;
+    n = TAG_NAME - 1;
+    while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
+    return n;
+}
+
 static bool same_ci(const char *a, int an, const char *b, int bn) {
     wchar_t wa[TAG_NAME], wb[TAG_NAME];
     int la = w_from_u8(wa, TAG_NAME, a, an), lb = w_from_u8(wb, TAG_NAME, b, bn);
@@ -258,6 +267,20 @@ static void row_free(Row *r) {
 
 /* ---- finding ---- */
 
+/* True when the row must keep its path for a key with its ID and a different path: the saved name is still there (a hard link). Else
+ * the views of two names move the row at each frame, and each move is a write. The disk is asked at most each 2 seconds for a row.
+ * A saved path on a different drive or share is not asked, because it can be away and block. */
+static bool keeps_path(Row *r, const wchar_t *saved, const wchar_t *path) {
+    uint64_t now = plat_ticks_ms();
+    if (r->kept_ms && now - r->kept_ms < 2000) return true;
+    r->kept_ms = 0;
+    bool near = path_same_root(saved, path);
+    TagKey k;
+    bool keep = near && tags_identify(saved, &k) && k.has_id && k.volume == r->volume && k.file_id == r->file_id;
+    if (keep || !near) r->kept_ms = now;
+    return keep;
+}
+
 /* The row for the key, or -1. Follows a rename (same ID, new path) and takes a new ID that the path brings. Under
  * the exclusive lock. */
 static int find_row(const TagKey *k) {
@@ -270,7 +293,7 @@ static int find_row(const TagKey *k) {
     if (i < 0) return -1;
     Row *r = &T.rows[i];
     bool changed = false;
-    if (!by_path && wcscmp(r->norm, norm) != 0) {   /* renamed or moved on its volume */
+    if (!by_path && wcscmp(r->norm, norm) != 0 && !keeps_path(r, r->norm, norm)) {   /* renamed or moved on its volume */
         wchar_t *nn = _wcsdup(norm);
         if (!nn) return i;
         int other = lookup_path(norm);
@@ -423,7 +446,7 @@ void tags_add(const TagKey *k, const char *names) {
         int n;
         bool changed = false;
         while ((s = next_name(&p, &n)) != NULL) {
-            if (n >= TAG_NAME) n = TAG_NAME - 1;
+            n = name_fit(s, n);
             char one[TAG_NAME];
             memcpy(one, s, (size_t)n);
             one[n] = 0;
@@ -454,7 +477,7 @@ void tags_remove(const TagKey *k, const char *names) {
             bool drop = false;
             const char *q = names, *d;
             int dn;
-            while (!drop && (d = next_name(&q, &dn)) != NULL) drop = same_ci(s, n, d, dn);
+            while (!drop && (d = next_name(&q, &dn)) != NULL) drop = same_ci(s, n, d, name_fit(d, dn));
             if (drop || o + n + 2 >= (int)sizeof out) continue;
             if (o) out[o++] = ';';
             memcpy(out + o, s, (size_t)n);
@@ -469,6 +492,80 @@ void tags_remove(const TagKey *k, const char *names) {
     plat_unlock(&T.lock);
 }
 
+/* False also when a volume can't be found: the path then finds the row, and the row takes the ID again. */
+static bool same_volume(const wchar_t *a, const wchar_t *b) {
+    size_t la = (size_t)(path_leaf(a) - a), lb = (size_t)(path_leaf(b) - b);
+    if (la == lb && !plat_path_ncmp(a, b, la)) return true;   /* a rename: no file call */
+    wchar_t api[TAGS_PATH + 16], ra[TAGS_PATH + 16], rb[TAGS_PATH + 16];
+    path_for_api(api, (int)(sizeof api / sizeof *api), a);
+    if (!plat_volume_root(api, ra, (int)(sizeof ra / sizeof *ra))) return false;
+    path_for_api(api, (int)(sizeof api / sizeof *api), b);
+    return plat_volume_root(api, rb, (int)(sizeof rb / sizeof *rb)) && plat_path_equal(ra, -1, rb, -1);
+}
+
+bool tags_moved(const wchar_t *const *from, const wchar_t *const *to, int n) {
+    plat_lock(&T.lock);
+    int hits = 0;
+    wchar_t **news = T.count ? calloc((size_t)T.count, sizeof *news) : NULL;
+    bool *away = T.count ? calloc((size_t)T.count, sizeof *away) : NULL;
+    int *best = T.count ? calloc((size_t)T.count, sizeof *best) : NULL;   /* a folder and an item in it: the inner one tells its new path */
+    for (int k = 0; news && away && best && k < n; k++) {   /* all new paths come from the paths before the step */
+        wchar_t a[TAGS_PATH], b[TAGS_PATH], moved[TAGS_PATH];
+        if (!from[k] || !to[k]) continue;
+        int al = norm_path(from[k], (int)wcslen(from[k]), NULL, 0, a), bl = norm_path(to[k], (int)wcslen(to[k]), NULL, 0, b);
+        if (al <= 0 || !wcscmp(a, b)) continue;
+        int other = -1;   /* 1: a different volume. Asked only for an item that has a row */
+        for (int i = 0; i < T.count; i++) {
+            const wchar_t *p = T.rows[i].norm;
+            if ((news[i] && al <= best[i]) || wcsncmp(p, a, (size_t)al) || (p[al] && p[al] != PLAT_SEP)) continue;
+            moved[0] = 0;   /* too long for a key: the ID alone finds the row */
+            if (bl > 0 && bl + wcslen(p + al) < TAGS_PATH) {
+                wcscpy(moved, b);
+                wcscpy(moved + bl, p + al);
+            }
+            wchar_t *path = _wcsdup(moved);
+            if (!path) continue;
+            if (!news[i]) hits++;
+            free(news[i]);
+            news[i] = path;
+            best[i] = al;
+            if (other < 0) other = bl > 0 && !same_volume(from[k], to[k]);
+            away[i] = other == 1;
+        }
+    }
+    for (int i = 0, had = hits ? T.count : 0; i < had; i++) {   /* the items that were replaced: their rows give the path up */
+        int old = news[i] ? lookup_path(news[i]) : -1;
+        if (old < 0 || news[old]) continue;
+        T.rows[old].norm[0] = 0;
+        if (away[i]) T.rows[old].has_id = false;   /* a list can have given it the ID of the item that came */
+        save(&T.rows[old], false);
+    }
+    for (int i = 0, had = hits ? T.count : 0; i < had; i++) {
+        if (!news[i]) continue;
+        Row *r = &T.rows[i];
+        free(r->norm);
+        r->norm = news[i];
+        if (away[i]) r->has_id = false;   /* the old volume can give that ID to a different file */
+        save(r, false);
+    }
+    for (int i = hits ? T.count - 1 : -1; i >= 0; i--) {   /* no path and no ID: nothing can find the row */
+        Row *r = &T.rows[i];
+        if (r->has_id || r->norm[0]) continue;
+        save(r, true);
+        row_free(r);
+        *r = T.rows[--T.count];
+    }
+    if (hits) {
+        rebuild();
+        T.revision++;
+    }
+    free(news);   /* the rows have the paths */
+    free(away);
+    free(best);
+    plat_unlock(&T.lock);
+    return hits > 0;
+}
+
 int tags_all(char (*out)[TAG_NAME], int *counts, int max) {
     int n = 0;
     plat_lock_shared(&T.lock);
@@ -476,7 +573,7 @@ int tags_all(char (*out)[TAG_NAME], int *counts, int max) {
         const char *p = T.rows[i].tags ? T.rows[i].tags : "", *s;
         int len;
         while ((s = next_name(&p, &len)) != NULL) {
-            if (len >= TAG_NAME) len = TAG_NAME - 1;
+            len = name_fit(s, len);
             int j = 0;
             while (j < n && !same_ci(out[j], (int)strlen(out[j]), s, len)) j++;
             if (j < n) { if (counts) counts[j]++; continue; }
@@ -578,8 +675,13 @@ bool smart_save(const char *name, const wchar_t *folder, const char *query) {
         T.smart = a;
         T.smart_cap = cap;
     }
-    if (i < 0) i = T.smart_count++;
+    if (i < 0) {
+        i = T.smart_count++;
+        T.smart[i].name[0] = 0;
+    }
     SmartFolder *f = &T.smart[i];
+    /* The database compares only A to Z without the case. A name with a different case in another letter would become a second row. */
+    if (f->name[0] && _stricmp(f->name, name)) smart_post(f, true);
     memset(f, 0, sizeof *f);
     snprintf(f->name, sizeof f->name, "%s", name);
     wcscpy(f->folder, folder ? folder : L"");

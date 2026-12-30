@@ -78,6 +78,7 @@ static void completion(Tab *t, BareId id) {
     }
     if (match[0] && strlen(match) < 65 && ui_button(BARE_ID("pick_completion"), 0, match, true, false).clicked) {
         strcpy(picker.name, match);
+        picker_pipe_text();
         bare_focus(id);
     }
 }
@@ -216,7 +217,8 @@ static void pop_draw(Tab *t) {
     PickRequest *r = &picker.req;
     PickCtl *c = pop.ctl >= 0 && pop.ctl < r->n_ctls ? &r->ctls[pop.ctl] : NULL;
     int n = c ? c->n_items : r->n_types, pick = -1;
-    if (pop.ctl >= 0 && !c) { pop.id = 0; return; }
+    if ((pop.ctl >= 0 && !c) || n <= 0) { pop.id = 0; return; }
+    if (pop.cursor >= n) pop.cursor = n - 1;   /* the app can change a list when it opens */
     float h = 12 + 30.0f * (float)(n < 10 ? n : 10), y = pop.at.y - h - 4;
     if (bare_key_pressed(BARE_KEY_DOWN) && pop.cursor < n - 1) pop.cursor++;
     if (bare_key_pressed(BARE_KEY_UP) && pop.cursor > 0) pop.cursor--;
@@ -249,7 +251,7 @@ static void pop_draw(Tab *t) {
         }
     }
     pop.fresh = false;
-    if (pick >= 0 && c && !(c->items[pick].state & PC_ENABLED)) pick = -1;
+    if (pick >= 0 && c && (c->items[pick].state & (PC_ENABLED | PC_VISIBLE)) != (PC_ENABLED | PC_VISIBLE)) pick = -1;
     if (pick >= 0) {
         pop.id = 0;
         if (!c) { picker_set_type(t, pick + 1); picker_pipe_type(); }
@@ -265,23 +267,38 @@ static void footer(Tab *t) {
     static uint64_t prev;
     static unsigned nav;
     static int count;
-    static bool first = true;
+    static bool first = true, arrived;
     Picker *p = &picker;
     bool folder = p->mode == PICK_FOLDER;
     if (nav != t->nav || prev != t->focus || count != t->sel.count) {
-        if (count > 1 && !t->sel.count && !p->edited) p->name[0] = 0;
+        if (count > 1 && !t->sel.count && !p->edited && p->mode != PICK_SAVE) p->name[0] = 0;
+        if (nav != t->nav) arrived = true;
         p->replace[0] = 0;
         p->error = NULL;
         if (t->sel.count) {
             if (p->wildcard[0] && !p->pattern[0]) p->name[0] = 0;
             int pos = t->focus ? tab_find(t, t->focus) : -1;
-            if (t->sel.count > 1) snprintf(p->name, sizeof p->name, "%d items selected", (int)t->sel.count);
+            if (t->sel.count == 1 && !tab_selected(t, t->focus)) {   /* Ctrl+click took the focus to an item that is not selected */
+                pos = -1;
+                for (int i = 0; i < tab_count(t) && pos < 0; i++) if (tab_selected(t, tab_at(t, i)->id)) pos = i;
+            }
+            /* Save: the name of the new file stays when several items are selected, and when Up or Back selects the item that they left
+             * (Save must not open that folder again) */
+            bool keep = false;
+            if (p->mode == PICK_SAVE && p->name[0]) {
+                const char *from = arrived && t->pos < t->hist_count ? t->hist[t->pos].focus : "";
+                const FsEntry *e = pos >= 0 ? tab_at(t, pos) : NULL;
+                keep = t->sel.count > 1 || (e && strlen(from) == (size_t)e->name_len && !memcmp(from, e->name, (size_t)e->name_len));
+            }
+            if (keep || (t->sel.count > 1 && p->mode == PICK_SAVE)) pos = -1;
+            else if (t->sel.count > 1) snprintf(p->name, sizeof p->name, "%d items selected", (int)t->sel.count);
             else if (pos >= 0) {
                 const FsEntry *e = tab_at(t, pos);
                 if (folder || !fs_is_dir(e)) snprintf(p->name, sizeof p->name, "%.*s", e->name_len, e->name);
                 else if (p->mode != PICK_SAVE) p->name[0] = 0;
             }
-            p->edited = false;
+            arrived = false;
+            p->edited = keep;
         } else if (!p->edited && p->mode != PICK_SAVE) p->name[0] = 0;
         nav = t->nav;
         prev = t->focus;
@@ -368,6 +385,7 @@ void picker_frame(void) {
                     ui_cmd(UC_NEW_FOLDER, t);
                 for (int i = 0; i < picker.req.n_places && i < 4; i++) {   /* the places of the app */
                     const char *path = picker.req.places[i], *leaf = strrchr(path, PLAT_SEPC);
+                    if (!strncmp(path, "::", 2)) continue;   /* a place of the shell that is no folder of a disk */
                     if (ui_button(BARE_IDI("pick_place", (uint32_t)i), 0, leaf && leaf[1] ? leaf + 1 : path, true, false).clicked) {
                         wchar_t *w = w_dup_u8(path);
                         if (w) tab_go(t, LOC_DIR, w, NULL);

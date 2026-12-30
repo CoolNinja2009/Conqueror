@@ -318,7 +318,7 @@ static BareGlass dock_glass(void) {
 
 static void dock(Tab *t, BareRect panel) {
     if (L.part[TP_DOCK] == 2) return;   /* the theme hides it: the menus and the shortcuts have the same commands */
-    bool dir = t->kind == LOC_DIR;
+    bool dir = tab_lists(t);        /* also the results of a search on Home and This PC */
     int selected = dir && L.part[TP_DOCK] == 0 ? t->sel.count : 0;
     bare_row(.position = BARE_ABSOLUTE, .y = panel.h > 0 ? panel.h - (L.glassy ? 60 : 66) : 0, .width = BARE_GROW, .justify = BARE_CENTER,
              .passthrough = true, .opacity = panel.h > 0 ? 1.0f : BARE_ZERO) {
@@ -380,7 +380,7 @@ static void dock(Tab *t, BareRect panel) {
                     if (dock_button(BARE_ID("cmd_paste"), IC_PASTE, ui_xfer_can_paste(t), false, "Paste").clicked) ui_cmd(UC_PASTE, t);
                     if (dock_button(BARE_ID("cmd_delete"), IC_DELETE, ui_ops_can_delete(t), false, "Delete").clicked) ui_cmd(UC_DELETE, t);
                 }
-                if (dir && !t->remote && panel.w > 365 && dock_button(BARE_ID("nx_term"), IC_CMD, true, ui_term_height() > 0, "Terminal").clicked)
+                if (t->kind == LOC_DIR && !t->remote && panel.w > 365 && dock_button(BARE_ID("nx_term"), IC_CMD, true, ui_term_height() > 0, "Terminal").clicked)
                     ui_cmd(UC_TERM_PANE, t);
                 if (dock_button(BARE_ID("nx_settings"), IC_SETTINGS, true, false, "Settings").clicked) ui_cmd(UC_SETTINGS, t);
             } else {
@@ -1022,8 +1022,8 @@ static void menu(Menu which, float width) {
                 ui_cmd(UC_PROMPT, t);
                 app.menu = MENU_NONE;
             }
-            if (menu_item(BARE_ID("more_all"), "Select all", false, open && t->kind == LOC_DIR)) { ui_cmd(UC_SELECT_ALL, t); app.menu = MENU_NONE; }
-            if (menu_item(BARE_ID("more_none"), "Select none", false, open && t->kind == LOC_DIR)) { ui_cmd(UC_SELECT_NONE, t); app.menu = MENU_NONE; }
+            if (menu_item(BARE_ID("more_all"), "Select all", false, open && tab_lists(t))) { ui_cmd(UC_SELECT_ALL, t); app.menu = MENU_NONE; }
+            if (menu_item(BARE_ID("more_none"), "Select none", false, open && tab_lists(t))) { ui_cmd(UC_SELECT_NONE, t); app.menu = MENU_NONE; }
             menu_sep();
             /* folder sizes (ui_sizes.c) */
             const char *size_action = ui_sizes_action(t);
