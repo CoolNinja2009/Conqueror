@@ -387,6 +387,43 @@ TEST(bass_and_beat) {
 
 /* ---- layouts ----------------------------------------------------------------------------------------------------- */
 
+/* The ring of the Phonk style: a note is at its frequency, a short window has a wider peak, and silence is 0. */
+TEST(ring) {
+    static float wide[VIS_WIDE_N], out[VIS_RING_WINDOWS][VIS_RING_N];
+    const float lo = 30, hi = 125;
+    for (float hz = 45; hz <= 110; hz += 13) {
+        for (int i = 0; i < VIS_WIDE_N; i++) wide[i] = 0.5f * sinf(2 * 3.14159265f * hz * (float)i / VIS_RATE);
+        vis_ring(wide, lo, hi, out);
+        int width[VIS_RING_WINDOWS];
+        for (int w = 0; w < VIS_RING_WINDOWS; w++) {
+            int best = 0;
+            for (int i = 0; i < VIS_RING_N; i++) if (out[w][i] > out[w][best]) best = i;
+            CHECK(fabsf(lo + (hi - lo) * (float)best / (VIS_RING_N - 1) - hz) < 2.0f);
+            CHECK(out[w][best] > 0.45f && out[w][best] < 0.53f);
+            width[w] = 0;
+            for (int i = 0; i < VIS_RING_N; i++) width[w] += out[w][i] > out[w][best] * 0.5f;
+        }
+        CHECK(width[0] > width[3]);
+    }
+    /* A hit now: the short window has more of it than the long one. A hit 85 ms ago: only the long window has it. */
+    for (int late = 0; late < 2; late++) {
+        int mid = VIS_WIDE_N / 2 - (late ? VIS_RATE * 85 / 1000 : 0), half = VIS_RATE * 12 / 1000;
+        for (int i = 0; i < VIS_WIDE_N; i++)
+            wide[i] = abs(i - mid) < half ? sinf(2 * 3.14159265f * 80 * (float)i / VIS_RATE) : 0;
+        vis_ring(wide, lo, hi, out);
+        float top[2] = { 0, 0 };
+        for (int i = 0; i < VIS_RING_N; i++) top[0] = fmaxf(top[0], out[0][i]), top[1] = fmaxf(top[1], out[3][i]);
+        CHECK(late ? top[1] > top[0] : top[0] > top[1] * 1.5f);
+    }
+    /* 1,300 Hz: one of 32 samples would move this note into the bass without the filter. */
+    for (int i = 0; i < VIS_WIDE_N; i++) wide[i] = sinf(2 * 3.14159265f * 1300 * (float)i / VIS_RATE);
+    vis_ring(wide, lo, hi, out);
+    for (int i = 0; i < VIS_RING_N; i++) CHECK(out[0][i] < 0.02f);
+    memset(wide, 0, sizeof wide);
+    vis_ring(wide, lo, hi, out);
+    for (int i = 0; i < VIS_RING_N; i++) CHECK(out[3][i] == 0);
+}
+
 TEST(layouts) {
     static const int cols[] = { 2, 3, 80, 81, 320 };
     float ones[64], noise[64], bass[64], out[VIS_MAX_COLS];
@@ -954,6 +991,7 @@ int main(void) {
     RUN(motion);
     RUN(bass_and_beat);
     RUN(kick_over_a_held_bass);
+    RUN(ring);
     RUN(layouts);
     RUN(ascii_cells);
     RUN(vis_clock);

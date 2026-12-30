@@ -38,19 +38,22 @@ The row Color changes all parts, also the face of Grin.
 - Linux and macOS were not built or tested with this style.
 - The letters have only A to Z and digits. The text ring and the initials leave other characters out.
 
-## The kick
+## The outline and the kick
 
-The bass of phonk does not stop between the hits, so its level says nothing about them. `vis_analyse` finds the rise of the
-energy against its least value of the last 0.12 s (`VisAudio.kick`). The kick goes up in about 0.05 s and then falls to 0, also
-when the bass goes on.
+The first version made the ears from a fixed shape and the kick. The ears then fell to 0 after each hit. The videos do not do
+that. Free presets for Avee Player (`.viz` files, a ZIP with `scene.json`) show the method. We read their values only as data. No
+file and no picture from them is in Conqueror.
 
-We measured one video of the channel at 60 frames each second. These rules come from it:
-
-- The ears rise in 3 to 4 frames and fall in a straight line to 0 in about 0.18 s.
-- The light stays full for about 0.1 s after the peak and then falls more slowly than the ears.
-- In Grin the disc grows by 1.1 only. The black shape around it grows by 1.4 (`swell` in `Shape`).
-- The camera smears the picture along its own move (`move` in `vis_zoom.glsl`).
+- The outline is the spectrum of the bass around the disc, and the other half is its mirror image. The low notes are at the top.
+- So the note decides the place of the ears. A held note holds them, and a note that slides moves them.
+- `vis_ring` makes four spectra from windows of 0.100, 0.131, 0.151 and 0.200 s. The shader paints them over each other: light,
+  black, light, black. On a hit the short windows are larger, so a thick light edge shows. On a held note only a line stays.
+- `SHAPES` in `vis_phonk.c` has the frequency range of each shape. We found the range of the cat ears (30 to 128 Hz) from one
+  video and the same song as a file.
+- The outline follows a hit in one frame and falls with a time constant of 0.14 s. A quiet note is lifted. Only silence is a disc.
+- The camera, the zoom and the light follow `R.punch`: the level of the note, and `VisAudio.kick` for the start of a hit.
 - Four hits in 1.2 s keep the light at 62% or more, so the window does not flash more than three times each second.
+- The camera smears the picture along its own move (`move` in `vis_zoom.glsl`).
 
 The face is a table of points (`FACE_SHAPE` and `FACE_POINT` in `vis_phonk.c`). The shader reads them as data. Do not put them
 into the shader as constants: the shader compiler then needs many minutes.

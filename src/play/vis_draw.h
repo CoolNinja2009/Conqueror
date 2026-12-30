@@ -13,6 +13,7 @@
 
 typedef struct VisFrame {
     const VisAudio *audio;            /* the analysis of this frame; NULL: silence */
+    const float *wide;                /* VIS_WIDE_N samples around the play position (vis_ring); NULL: silence */
     const VisOpts *opt;
     BareVec2 size;                    /* logical pixels */
     float scale;                      /* physical pixels for each logical pixel */

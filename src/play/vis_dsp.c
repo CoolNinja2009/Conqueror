@@ -59,6 +59,43 @@ void vis_spectrum(const float *samples, VisSpectrum *s) {
     for (int i = 0; i < VIS_FFT_N / 2; i++) s->mag[i] = sqrtf(re[i] * re[i] + im[i] * im[i]) * 4.0f / VIS_FFT_N;
 }
 
+void vis_ring(const float *samples, float lo, float hi, float out[VIS_RING_WINDOWS][VIS_RING_N]) {
+    /* First 1 of 32 samples after a triangle filter (its first zero is at 1,378 Hz): the ring needs less than 600 Hz. */
+    enum { STEP = 32, M = VIS_WIDE_N / STEP };
+    static const float seconds[VIS_RING_WINDOWS] = { 0.100f, 0.131f, 0.151f, 0.200f };
+    float y[M];
+    for (int m = 0; m < M; m++) {
+        float sum = 0;
+        for (int j = -STEP + 1; j < STEP; j++) {
+            int i = m * STEP + STEP / 2 + j;
+            if (i >= 0 && i < VIS_WIDE_N) sum += samples[i] * (float)(STEP - (j < 0 ? -j : j));
+        }
+        y[m] = sum / (STEP * STEP);
+    }
+    float rate = (float)VIS_RATE / STEP;
+    for (int w = 0; w < VIS_RING_WINDOWS; w++) {
+        int n = (int)(seconds[w] * rate), first = (M - n) / 2;
+        float v[M], all = 0;
+        for (int i = 0; i < n; i++) {
+            float h = 0.5f - 0.5f * cosf(2 * PI_F * ((float)i + 0.5f) / (float)n);
+            v[i] = y[first + i] * h;
+            all += h;
+        }
+        for (int k = 0; k < VIS_RING_N; k++) {
+            float f = lo + (hi - lo) * (float)k / (VIS_RING_N - 1), a = 2 * PI_F * f / rate;
+            float cs = cosf(a), sn = sinf(a), c = 1, s = 0, re = 0, im = 0;
+            for (int i = 0; i < n; i++) {
+                re += v[i] * c;
+                im += v[i] * s;
+                float next = c * cs - s * sn;
+                s = s * cs + c * sn;
+                c = next;
+            }
+            out[w][k] = sqrtf(re * re + im * im) * 2 / all;
+        }
+    }
+}
+
 void vis_band_edges(int nbands, int b, float *f0, float *f1) {
     if (nbands < 1) nbands = 1;
     float lo = logf(VIS_LOW_HZ), hi = logf(VIS_HIGH_HZ);

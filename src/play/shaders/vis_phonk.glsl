@@ -107,7 +107,12 @@ void main() {
     col *= 1.0 - (back.w > 1.5 && back.w < 2.5 ? 0.0 : 0.55) * smoothstep(1.2, 4.2, length(s * vec2(view.y / view.x * 1.2, 1.0)));
 
     vec4 d4 = texture(u_field, vec2(abs(p.x) / field.x, 0.5 - 0.5 * p.y / field.y));
-    float d = d4.x;
+    float d = min(min(d4.x, d4.y), min(d4.z, d4.w));
+    // Four windows of the sound, from the shortest to the longest, painted over each other: light, black, light, black.
+    // On a hit the short windows are larger, so the light shows. On a held note only a thin line stays.
+    vec4 in4 = smoothstep(vec4(px), vec4(-px), d4);
+    float paint = in4.x * (1.0 - in4.y);
+    paint = mix(paint, 1.0, in4.z) * (1.0 - in4.w);
 
     // 2. the sparks: they fly from the centre, and a kick makes them longer
     if (mix2.x > 0.0) {
@@ -154,12 +159,6 @@ void main() {
     // 3. the glow behind the shape, and the echoes
     float outd = max(d, 0.0);
     col += glow.rgb * glow.w * (0.55 * exp(-outd * mix(7.0, 11.0, extra.z)) + 0.30 * exp(-outd * 2.2) * (1.0 - 0.85 * extra.z)) * (0.30 + 0.95 * punch);
-    vec3 e = d4.yzw;
-    vec3 grow = clamp((d4.xxx - e) * 6.0, 0.0, 1.0);         // an echo shows only away from the outline
-    vec3 lines = exp(-pow(e / mix1.w, vec3(2.0))) * grow * vec3(1.0, 0.62, 0.36);
-    vec3 halo = exp(-abs(e) * 9.0) * grow * vec3(0.35, 0.22, 0.12);
-    col += (mix(glow.rgb, core.rgb, 0.45) * (lines.x + lines.y + lines.z) * 1.25 + glow.rgb * (halo.x + halo.y + halo.z)) *
-           mix1.z;
 
     // 4. the black shape
     float inside = smoothstep(px, -px, d);
@@ -271,15 +270,12 @@ void main() {
     }
 
     // 9. the outline
-    float w0 = core.w * mix(1.0, 0.62 + 0.55 * smoothstep(-0.6, 1.3, p.y), extra.z) * mix(0.55 + 0.75 * punch, smoothstep(0.0, 0.5, punch), extra.z);
-    float line = smoothstep(w0 + px, max(w0 - px, 0.0), abs(d));
-    line *= mix(1.0, smoothstep(0.0, 0.25, punch), extra.z);
-    if (extra.z > 0.5) {                                     // a line of paint: yellow at the ears, green below, not white
-        vec3 paint = mix(mix(glow.rgb, core.rgb, 0.35), core.rgb, smoothstep(-0.9, 0.9, p.y));
-        col = mix(col, paint * 1.05, line);
-        line = 0.0;
-    }
-    col += core.rgb * line * (0.55 + 0.9 * punch) + glow.rgb * exp(-abs(d) / (core.w * 2.2)) * 0.55 * (0.4 + punch) * mix(1.0, smoothstep(0.0, 0.3, punch), extra.z);
+    float w0 = core.w * mix(0.35 + 0.45 * punch, 0.10 + 0.55 * punch, extra.z);
+    float line = max(smoothstep(w0 + px, max(w0 - px, 0.0), abs(d)), paint * smoothstep(0.995, 1.03, r));
+    vec3 ink = core.rgb * (0.75 + 0.75 * punch);
+    if (extra.z > 0.5) ink = mix(mix(glow.rgb, core.rgb, 0.35), core.rgb, smoothstep(-0.9, 0.9, p.y)) * 1.05;   // yellow at the ears, green below
+    col = mix(col, ink, line);
+    col += glow.rgb * exp(-abs(d) / max(core.w * 2.2, 0.05)) * 0.55 * min(glow.w, 1.0) * (0.3 + punch) * (1.0 - line);
 
     // 10. the timer
     if (timer.x > 0.0) {

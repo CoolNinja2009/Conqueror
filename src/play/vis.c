@@ -46,7 +46,8 @@ static struct {
     VisClock clock;
     VisAnalyser an;
     VisAudio audio;
-    float samples[VIS_FFT_N];
+    float samples[VIS_FFT_N], wide[VIS_WIDE_N];
+    int real_wide;
     int real;                  /* real samples in the last window */
     double paused_at;          /* when the pause started (0: playing) */
     bool animations;
@@ -609,6 +610,7 @@ void vis_view(BareVec2 size) {
     if (shown) {
         vis_feed_set_time(V.feed, pos);
         V.real = vis_feed_window(V.feed, pos, V.samples, VIS_FFT_N);
+        V.real_wide = V.opt.style == VIS_STYLE_PHONK ? vis_feed_window(V.feed, pos, V.wide, VIS_WIDE_N) : 0;
         if (V.full_after < 0 && V.seek_at > 0 && V.real == VIS_FFT_N) V.full_after = t - V.seek_at;
         int nbands = vis_draw_bands(&V.opt, size);
         vis_analyse(&V.an, V.real > 0 ? V.samples : NULL, VIS_RATE, nbands, dt, &V.opt, !paused, &V.audio);
@@ -629,7 +631,7 @@ void vis_view(BareVec2 size) {
         VisFrame f = {
             .audio = &V.audio, .opt = &V.opt, .size = size, .scale = bare_pixel_scale(), .time = t, .dt = dt,
             .idle = idle, .cover = &V.colours, .cover_image = V.cover, .animations = V.animations,
-            .paused = paused, .title = P.title, .artist = song ? song->artist : NULL, .position = P.dur > 0 ? pos : -1,
+            .wide = V.real_wide > 0 && !paused ? V.wide : NULL, .paused = paused, .title = P.title, .artist = song ? song->artist : NULL, .position = P.dur > 0 ? pos : -1,
         };
         if (song) {
             queue_title(song, title, sizeof title);

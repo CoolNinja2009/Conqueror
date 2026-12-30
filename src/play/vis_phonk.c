@@ -6,8 +6,8 @@
  * are the lines of GLYPHS.
  *
  * Each frame:
- *   1. The CPU makes the outline: 96 radii from the top to the bottom. The kick is about 30 degrees from the top, so
- *      it makes two ears. The other half is the mirror image. Three older outlines are the echoes.
+ *   1. The CPU makes four outlines: 96 radii from the top to the bottom, each from a window of the sound (vis_ring).
+ *      The other half is the mirror image.
  *   2. vis_field.glsl gives the distance to the four outlines (a small canvas, the right half only).
  *   3. vis_phonk.glsl draws all parts into an RGBA16F canvas.
  *   4. vis_zoom.glsl blurs to the centre on a kick.
@@ -23,9 +23,7 @@
 #include "vis_shaders.h"
 
 #define PI_F 3.14159265f
-#define N 96                 /* the radii of the half outline */
-#define PAST 32              /* the older outlines that are kept */
-#define PAST_DT (1.0f / 120.0f)
+#define N VIS_RING_N         /* the radii of the half outline */
 #define MAX_W 2560
 #define MAX_H 1440
 #define GLYPH_PX 64          /* one character in the glyph canvas; 8 columns, 5 rows */
@@ -115,13 +113,15 @@ typedef enum Back {
 /* The pictures in the disc. */
 typedef enum Disc { DISC_NONE, DISC_ARCS, DISC_CLAWS, DISC_MEDALS, DISC_THORNS, DISC_SWIRL, DISC_RINGS } Disc;
 
-/* How the sound moves the outline: up to four peaks on each side. u is 0 at the top and 1 at the bottom. */
+/* The outline is the spectrum of the bass around the disc: lo is at the top and hi at the bottom, and the other half is
+ * the mirror image. So the note decides where the ears are, and a note that slides moves them. The range decides the
+ * kind of the shape: a high lo gives one horn, a wide range gives long narrow ears, a small range gives wide ears. */
 typedef struct Shape {
-    struct { float u, width, gain; } peak[4];
-    float base;     /* how much the spectrum moves the rest of the outline */
-    float gap;      /* the width of the dip at the top, 0 for none */
+    float lo, hi;   /* Hz */
+    float turns;    /* the range comes this many times on each half, each second time backwards */
+    float gain;
+    bool flip;      /* the lows at the bottom */
     float low;      /* how far the shape goes below the disc: the song time goes down */
-    float swell;                    /* the whole shape grows by this on a kick */
 } Shape;
 
 typedef enum ShapeId {
@@ -130,19 +130,19 @@ typedef enum ShapeId {
 } ShapeId;
 
 static const Shape SHAPES[SHAPE_COUNT] = {
-    [SHAPE_CAT]     = { { { 0.165f, 0.085f, 1.00f } }, 0.50f, 0.13f, 0 },
-    [SHAPE_BUNNY]   = { { { 0.095f, 0.044f, 1.25f } }, 0.38f, 0.075f, 0 },
-    [SHAPE_HORN]    = { { { 0.000f, 0.050f, 1.20f } }, 0.40f, 0, 0 },
-    [SHAPE_BAT]     = { { { 0.330f, 0.075f, 1.15f }, { 0.13f, 0.035f, 0.30f } }, 0.30f, 0.10f, 0 },
-    [SHAPE_BULL]    = { { { 0.240f, 0.050f, 1.15f } }, 0.38f, 0.10f, 0 },
-    [SHAPE_STAR]    = { { { 0.000f, 0.045f, 0.62f }, { 0.27f, 0.05f, 0.85f }, { 0.54f, 0.05f, 0.62f }, { 0.80f, 0.05f, 0.62f } }, 0.20f, 0, 0.5f },
-    [SHAPE_DEMON]   = { { { 0.150f, 0.050f, 1.05f }, { 0.46f, 0.04f, 0.35f }, { 0.86f, 0.05f, 0.62f } }, 0.28f, 0.12f, 0.6f },
-    [SHAPE_FLIP]    = { { { 0.855f, 0.070f, 0.85f } }, 0.34f, 0, 0.8f },
-    [SHAPE_PLANET]  = { { { 0.500f, 0.060f, 1.00f } }, 0.22f, 0, 0 },
-    [SHAPE_CROWN]   = { { { 0.000f, 0.030f, 0.80f }, { 0.115f, 0.030f, 1.00f }, { 0.23f, 0.030f, 0.70f } }, 0.34f, 0, 0 },
-    [SHAPE_DIAMOND] = { { { 0.000f, 0.065f, 0.90f }, { 0.50f, 0.06f, 0.75f }, { 1.00f, 0.065f, 0.62f } }, 0.18f, 0, 0.5f },
-    [SHAPE_HEART]   = { { { 0.252f, 0.100f, 0.90f } }, 0.10f, 0.15f, 0, 0.45f },
-    [SHAPE_RING]    = { { { 0, 0, 0 } }, 0.60f, 0.10f, 0 },
+    [SHAPE_CAT]     = { 30, 128, 1, 1.00f },
+    [SHAPE_BUNNY]   = { 30, 262, 1, 1.20f },
+    [SHAPE_HORN]    = { 48, 264, 1, 1.20f },
+    [SHAPE_BAT]     = { 18, 112, 1, 1.05f },
+    [SHAPE_BULL]    = { 26, 128, 1, 1.05f },
+    [SHAPE_STAR]    = { 36, 150, 3, 0.80f, .low = 0.5f },
+    [SHAPE_DEMON]   = { 34, 140, 2, 0.95f, .low = 0.6f },
+    [SHAPE_FLIP]    = { 30, 200, 1, 0.90f, .flip = true, .low = 0.8f },
+    [SHAPE_PLANET]  = { 4, 104, 1, 0.95f },
+    [SHAPE_CROWN]   = { 45, 480, 1, 1.10f },
+    [SHAPE_DIAMOND] = { 46, 130, 2, 0.80f, .low = 0.5f },
+    [SHAPE_HEART]   = { 28, 140, 1, 1.00f },
+    [SHAPE_RING]    = { 30, 480, 1, 1.00f },
 };
 
 typedef struct Look {
@@ -155,8 +155,6 @@ typedef struct Look {
     float line;                     /* the half width of the outline (units) */
     float glow_k;
     float smoke, liquid;
-    float echo, echo_w;             /* the strength and the width of the echoes */
-    float echo_gap;                 /* seconds between two echoes */
     float sparks, dust, text, inner;
     float stars;                    /* the throwing stars at the sides */
     float dim;                      /* 1: dark letters with a light that runs over them, and no outline in a quiet part */
@@ -181,15 +179,15 @@ typedef struct Look {
 #define CREAM   TONE(1.00f, 0.74f, 0.36f, 1.00f, 0.95f, 0.82f)
 
 /* What the videos have in common. A preset starts from one of these, and the later values of its row replace them. */
-#define FLUID  .amp = 1.35f, .line = 0.012f, .glow_k = 1.0f, .smoke = 0.95f, .liquid = 1.0f, .echo = 0.75f, .echo_w = 0.020f, .echo_gap = 0.040f, \
+#define FLUID  .amp = 1.35f, .line = 0.012f, .glow_k = 1.0f, .smoke = 0.95f, .liquid = 1.0f, \
                .sparks = 0.55f, .punch = 0.40f, .blur = 0.16f, .dark = 0.10f, .light = 0.75f, .bloom = 1.0f
-#define FLOOD  .amp = 1.55f, .line = 0.028f, .glow_k = 1.9f, .smoke = 1.0f, .liquid = 0.9f, .echo = 0.85f, .echo_w = 0.045f, .echo_gap = 0.045f, \
+#define FLOOD  .amp = 1.55f, .line = 0.028f, .glow_k = 1.9f, .smoke = 1.0f, .liquid = 0.9f, \
                .sparks = 0.40f, .punch = 0.55f, .blur = 0.36f, .dark = 0.12f, .light = 1.05f, .bloom = 1.6f
-#define SHARP  .amp = 1.60f, .line = 0.032f, .glow_k = 1.1f, .echo = 1.0f, .echo_w = 0.028f, .echo_gap = 0.050f, \
+#define SHARP  .amp = 1.60f, .line = 0.032f, .glow_k = 1.1f, \
                .sparks = 1.6f, .punch = 0.34f, .blur = 0.08f, .dark = 0.14f, .light = 0.80f, .bloom = 0.8f
-#define CALM   .shape = SHAPE_RING, .amp = 0.40f, .line = 0.010f, .glow_k = 0.8f, .smoke = 1.1f, .liquid = 1.0f, .echo = 0.20f, .echo_w = 0.018f, \
-               .echo_gap = 0.050f, .sparks = 0.35f, .punch = 0.32f, .blur = 0.09f, .dark = 0.16f, .light = 1.20f, .bloom = 1.0f
-#define STAGE  .amp = 1.15f, .line = 0.018f, .glow_k = 0.8f, .echo = 0.55f, .echo_w = 0.028f, .echo_gap = 0.045f, \
+#define CALM   .shape = SHAPE_RING, .amp = 0.40f, .line = 0.010f, .glow_k = 0.8f, .smoke = 1.1f, .liquid = 1.0f, \
+               .sparks = 0.35f, .punch = 0.32f, .blur = 0.09f, .dark = 0.16f, .light = 1.20f, .bloom = 1.0f
+#define STAGE  .amp = 1.15f, .line = 0.018f, .glow_k = 0.8f, \
                .sparks = 0.45f, .dust = 0.6f, .punch = 0.28f, .blur = 0.12f, .dark = 0.24f, .light = 1.00f, .bloom = 0.8f
 
 #ifdef __clang__
@@ -202,9 +200,9 @@ static const Look LOOKS[] = {
     [VIS_PHONK_NEON]      = { .glow = { 1.00f, 0.10f, 0.20f }, .core = { 1, 1, 1 }, .back = { 0.85f, 0.10f, 0.14f }, SHARP, .kind = BACK_SKULLS,
                               .amp = 1.75f, .smoke = 0.3f },
     [VIS_PHONK_GRIN]      = { .glow = { 0.18f, 1.00f, 0.12f }, .core = { 0.80f, 1.00f, 0.30f }, .back = { 1.00f, 0.02f, 0.03f }, STAGE,
-                              .kind = BACK_FACE, .shape = SHAPE_HEART, .disc = DISC_RINGS, .dim = 1, .amp = 1.0f, .line = 0.088f, .liquid = 0, .echo = 0.25f, .dust = 0, .sparks = 0.35f,
+                              .kind = BACK_FACE, .shape = SHAPE_HEART, .disc = DISC_RINGS, .dim = 1, .amp = 1.0f, .line = 0.088f, .liquid = 0, .dust = 0, .sparks = 0.35f,
                               .punch = 0.11f, .blur = 0.20f, .dark = 0.08f, .light = 1.0f, .bloom = 1.1f },
-    [VIS_PHONK_TEXT]      = { .glow = { 0.95f, 0.95f, 1.00f }, .core = { 1, 1, 1 }, .back = { 1, 1, 1 }, STAGE, .kind = BACK_COVER, .text = 1,
+    [VIS_PHONK_TEXT]      = { .glow = { 0.95f, 0.95f, 1.00f }, .core = { 1, 1, 1 }, .back = { 1, 1, 1 }, STAGE, .kind = BACK_COVER, .text = 1, .glow_k = 0.35f, .line = 0.012f, .bloom = 0.5f,
                               .sparks = 0.9f, .dark = 0.10f, .blur = 0.20f },
     [VIS_PHONK_HALO]      = { RED, CALM, .kind = BACK_NONE, .liquid = 0.45f },
     [VIS_PHONK_CHROME]    = { .glow = { 1.00f, 0.52f, 0.22f }, .core = { 1.00f, 0.94f, 0.86f }, .back = { 0.80f, 0.42f, 0.20f }, STAGE,
@@ -311,10 +309,9 @@ static struct {
     char letters[8];           /* the letters in the emblem canvas */
 
     bool started;
-    float past[PAST][N];       /* the older outlines, one for each PAST_DT */
-    int past_at;
-    double past_time;
-    float ear, punch, room, dark, travel;
+    float ring[VIS_RING_WINDOWS][N], radius[VIS_RING_WINDOWS][N];   /* the outlines: smoothed values, and radii */
+    float loud, level;         /* the loudest note of the last seconds, and the strength of the note now */
+    float snap, punch, room, dark, travel;
     float roll, roll_v, tilt_x, tilt_vx, tilt_y, tilt_vy, shift[2], shift_v[2];
     int beats;
     double beat_at[4];         /* the last four beats: the guard against fast flashes */
@@ -535,61 +532,46 @@ static int ring_text(const VisFrame *f, float out[64]) {
 
 /* ---- the outline ----------------------------------------------------------------------------------------------- */
 
-static float level_at(const VisAudio *au, float t) {
-    float x = clamp01(t) * (float)(au->nbands - 1);
-    int i = (int)x;
-    if (i >= au->nbands - 1) return au->level[au->nbands - 1];
-    return au->level[i] + (au->level[i + 1] - au->level[i]) * (x - (float)i);
-}
-
-/* The ears fall in a straight line to 0 in about 0.18 s, and the light falls more slowly (measured in the videos). */
-static float ear_of(float kick) {
-    float e = kick > 0.001f ? 1.0f + 0.555f * logf(kick) : 0;
-    return e <= 0 ? 0 : e * e * (1.6f - 0.6f * e);
-}
-
-/* The radii of this frame. u is 0 at the top and 1 at the bottom. The kick moves the peaks
- * of the shape (30 degrees for the ears of a cat), and the spectrum moves the rest: the highs are at the bottom. */
-static void outline(const VisFrame *f, const Look *k, float out[N]) {
-    float raw[N];
-    const VisAudio *au = f->audio;
-    float t = (float)fmod(f->time, 3600.0);
+/* The four outlines of this frame (one for each window of vis_ring), as radii from the top to the bottom. R.level is the
+ * strength of the strongest note against the loudest of the last seconds. The outline follows a hit in one frame and
+ * falls more slowly, so it does not go to a plain disc between two notes. */
+static void outline(const VisFrame *f, const Look *k, float dt) {
     const Shape *shape = &SHAPES[k->shape];
-    float kick = R.ear;
-    for (int i = 0; i < N; i++) {
-        float u = (float)i / (N - 1), v = 0;
-        if (f->idle) {
-            v = 0.05f + 0.045f * sinf(u * 9.0f + t * 0.8f) * sinf(u * 4.0f - t * 0.5f);
-        } else if (au && au->nbands > 1) {
-            float l = level_at(au, 0.045f + fmaxf(u - 0.14f, 0) * 0.72f);
-            v = powf(l, 1.9f);
-            float ear = 0, tall = 0;
-            for (int j = 0; j < 4 && shape->peak[j].gain > 0; j++) {
-                float e = expf(-powf((u - shape->peak[j].u) / shape->peak[j].width, 2));
-                if (e * shape->peak[j].gain > tall) ear = e, tall = e * shape->peak[j].gain;
+    float t = (float)fmod(f->time, 3600.0), top = 0;
+    static float raw[VIS_RING_WINDOWS][N];
+    bool sound = f->wide && !f->idle;
+    if (sound) vis_ring(f->wide, shape->lo, shape->hi, raw);
+    for (int i = 0; sound && i < N; i++) top = fmaxf(top, raw[0][i]);
+    if (top > R.loud) R.loud = fmaxf(R.loud + (top - R.loud) * (1.0f - expf(-dt / 0.06f)), top * 0.85f);
+    else R.loud *= expf(-dt / 12.0f);
+    /* A quiet note is lifted (0.05 becomes 0.17, and 1 stays 1), so the ears stay up in a quiet part. The shape keeps
+     * its form, because all points get the same factor. Below 1% of full scale there is no lift: silence is a disc. */
+    float ref = fmaxf(R.loud, 0.01f), part = fminf(top / ref, 1.0f);
+    ref *= powf(fmaxf(part, 0.02f), 0.4f);
+    float up = 1.0f - expf(-dt / 0.008f), down = 1.0f - expf(-dt / 0.140f);
+    for (int w = 0; w < VIS_RING_WINDOWS; w++)
+        for (int i = 0; i < N; i++) {
+            float to = 0;
+            if (sound) {
+                float x = (shape->flip ? (float)(N - 1 - i) : (float)i) * shape->turns / (N - 1);
+                x = fabsf(x - 2.0f * floorf(x * 0.5f + 0.5f)) * (N - 1);
+                int a = (int)x;
+                if (a > N - 2) a = N - 2;
+                to = fminf((raw[w][a] + (raw[w][a + 1] - raw[w][a]) * (x - (float)a)) / ref, 1.25f);
             }
-            v = v * shape->base * (1.0f - 0.55f * smoothstepf(0.45f, 1.0f, u)) * (1 - ear) * (0.22f + 1.0f * kick) + tall * kick * 1.12f + shape->swell * kick * (1 - 0.5f * ear);
-            if (shape->gap > 0) v *= 0.42f + 0.58f * smoothstepf(0.0f, shape->gap, u);   /* the gap between the two ears */
+            float *v = &R.ring[w][i];
+            *v += (to - *v) * (to > *v ? up : down);
         }
-        raw[i] = v;
-    }
-    for (int i = 0; i < N; i++) {   /* a round tip, not a needle */
-        static const float w[4] = { 0.24f, 0.20f, 0.12f, 0.06f };
-        float v = 0;
-        for (int j = -3; j <= 3; j++) {
-            int m = i + j;
-            if (m < 0) m = -m;
-            if (m > N - 1) m = 2 * (N - 1) - m;
-            v += w[j < 0 ? -j : j] * raw[m];
+    float level = 0;
+    for (int i = 0; i < N; i++) level = fmaxf(level, R.ring[0][i]);
+    R.level = fminf(level, 1.0f);
+    for (int w = 0; w < VIS_RING_WINDOWS; w++)
+        for (int i = 0; i < N; i++) {   /* a round tip, not a needle */
+            float a = R.ring[w][i > 0 ? i - 1 : 1], b = R.ring[w][i < N - 1 ? i + 1 : N - 2];
+            float v = 0.5f * R.ring[w][i] + 0.25f * (a + b), u = (float)i / (N - 1);
+            if (f->idle) v += 0.05f + 0.045f * sinf(u * 9.0f + t * 0.8f) * sinf(u * 4.0f - t * 0.5f);
+            R.radius[w][i] = 1.0f + 0.68f * k->amp * shape->gain * v;
         }
-        out[i] = 1.0f + k->amp * v;
-    }
-}
-
-static const float *past(float seconds) {
-    int back = (int)(seconds / PAST_DT + 0.5f);
-    if (back > PAST - 1) back = PAST - 1;
-    return R.past[(R.past_at - back + PAST * 2) % PAST];
 }
 
 /* ---- the colours ----------------------------------------------------------------------------------------------- */
@@ -695,32 +677,15 @@ void vis_phonk_draw(const VisFrame *f) {
     if (!f->idle && !f->paused) judge_speed(f->dt);
     bool moves = f->opt->phonk_camera && f->animations && !f->idle;
 
-    /* 1. the outline and its past (one for each 1/120 s, so the echoes are the same at each frame rate) */
-    float ear = au ? ear_of(au->kick) : 0;
-    R.ear += (ear - R.ear) * (ear > R.ear ? 1.0f - expf(-dt / 0.045f) : 1.0f);
-    float now[N];
-    outline(f, k, now);
-    if (!R.started) {
-        R.started = true;
-        for (int i = 0; i < PAST; i++) memcpy(R.past[i], now, sizeof now);
-        R.past_time = 0;
-        R.room = R.dark = k->dark;
-    }
-    float last[N];
-    memcpy(last, R.past[R.past_at], sizeof last);
-    R.past_time += dt;
-    int steps = (int)(R.past_time / PAST_DT);
-    R.past_time -= steps * PAST_DT;
-    if (steps > PAST) steps = PAST;
-    for (int s = 1; s <= steps; s++) {
-        float a = (float)s / (float)steps;
-        R.past_at = (R.past_at + 1) % PAST;
-        for (int i = 0; i < N; i++) R.past[R.past_at][i] = last[i] + (now[i] - last[i]) * a;
-    }
+    /* 1. the outline */
+    if (!R.started) R.started = true, R.room = R.dark = k->dark;
+    outline(f, k, dt);
 
-    /* 2. the kick: up in two or three frames of 60, down in about 0.12 s (measured in the videos) */
-    float hit = R.ear;
-    R.punch += (hit - R.punch) * (1.0f - expf(-dt / (hit > R.punch ? 0.012f : 0.045f)));
+    /* 2. the punch follows the note and stays while the note is held. The snap is only the start of a hit. */
+    float snap = au ? au->kick : 0;
+    R.snap += (snap - R.snap) * (1.0f - expf(-dt / 0.012f));
+    float punch = fminf(1.0f, 0.75f * R.level + 0.35f * R.snap);
+    R.punch += (punch - R.punch) * (1.0f - expf(-dt / (punch > R.punch ? 0.020f : 0.080f)));
 
     /* The light of the room rises with the kick and falls more slowly. Four or more kicks in 1.2 s would flash the full
      * window more than three times a second, so then the light stays up. */
@@ -739,8 +704,8 @@ void vis_phonk_draw(const VisFrame *f) {
     bool fast = R.beats >= 4 && f->time - R.beat_at[R.beats & 3] < 1.2 && f->time >= R.beat_at[R.beats & 3];
     float dark = !f->animations ? 0.55f : fast ? fmaxf(k->dark, 0.62f) : k->dark;
     R.dark += (dark - R.dark) * (1.0f - expf(-dt / 0.15f));
-    float room = f->idle ? 0.30f : R.dark + (k->light - R.dark) * clamp01(2.7f * (au ? au->kick : 0));   /* full light for 0.1 s, then it falls */
-    R.room += (room - R.room) * (1.0f - expf(-dt / (f->idle ? 0.17f : room > R.room ? 0.036f : 0.014f)));
+    float room = f->idle ? 0.30f : R.dark + (k->light - R.dark) * clamp01(1.5f * R.level);
+    R.room += (room - R.room) * (1.0f - expf(-dt / (f->idle ? 0.17f : room > R.room ? 0.036f : 0.110f)));
 
     spring(&R.roll, &R.roll_v, 190, 11, dt);
     spring(&R.tilt_x, &R.tilt_vx, 34, 3.4f, dt);
@@ -786,12 +751,8 @@ void vis_phonk_draw(const VisFrame *f) {
     float zoom = moves ? 1.0f + 1.25f * k->punch * R.punch : 1.0f + 0.05f * R.punch;
     FieldParams fp;
     fp.ext[0] = 3.4f, fp.ext[1] = 3.4f, fp.ext[2] = fp.ext[3] = 0;
-    const float *echo[3] = { past(k->echo_gap), past(k->echo_gap * 2), past(k->echo_gap * 3) };
-    for (int i = 0; i < N; i++) {
-        fp.rad[i][0] = now[i];
-        for (int e = 0; e < 3; e++)   /* an echo is outside the outline, and more so at the ears */
-            fp.rad[i][e + 1] = 1.0f + (fmaxf(echo[e][i], now[i]) - 1.0f) * (1.13f + 0.13f * (float)e);
-    }
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < VIS_RING_WINDOWS; j++) fp.rad[i][j] = R.radius[j][i];
     bare_pass(.target = R.dist, .shader = R.field, BARE_PARAMS(fp));
 
     /* 5. the picture */
@@ -807,7 +768,7 @@ void vis_phonk_draw(const VisFrame *f) {
     SET(glow, glow[0], glow[1], glow[2], k->glow_k * (f->idle ? 0.6f : 1.0f));
     SET(core, core[0], core[1], core[2], k->line);
     SET(back, back[0], back[1], back[2], (float)kind);
-    SET(mix1, f->opt->phonk_smoke ? k->smoke : 0, k->liquid, k->echo, k->echo_w);
+    SET(mix1, f->opt->phonk_smoke ? k->smoke : 0, k->liquid, 0, 0);
     SET(mix2, k->sparks, k->text, (float)k->disc, k->inner);
     SET(extra, k->dust, k->stars, k->dim, 0);
     SET(back2, back2[0], back2[1], back2[2], 0);
@@ -852,7 +813,7 @@ void vis_phonk_draw(const VisFrame *f) {
     uint32_t hsh = R.frame * 2654435761u;
     float nx = (float)(hsh & 63u), ny = (float)((hsh >> 6) & 63u);
     BareImage src = R.scene;
-    float blur = k->blur * R.punch;
+    float blur = k->blur * (0.25f * R.punch + 0.75f * R.snap);
     float mx = -R.shift_v[0] * unit / (float)w / 40.0f, my = R.shift_v[1] * unit / (float)h / 40.0f;   /* the shutter is open for 1/40 s */
     if (moves && (blur > 0.004f || mx * mx + my * my > 1e-6f)) {
         ZoomParams z = { { blur, 0.35f, 0.5f, 0.5f + (h < w ? 0.42f : 0.04f) * unit / (float)h }, { (float)w, (float)h, nx, ny }, { mx, my, 0, 0 } };

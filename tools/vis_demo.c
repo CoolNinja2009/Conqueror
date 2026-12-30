@@ -81,7 +81,7 @@ int main(int argc, char **argv) {
 
     static VisAnalyser an;
     static VisAudio audio;
-    static float samples[VIS_FFT_N];
+    static float samples[VIS_FFT_N], wide[VIS_WIDE_N];
     vis_analyser_reset(&an);
     while (bare_frame()) {
         double t = at + bare_time();
@@ -94,6 +94,7 @@ int main(int argc, char **argv) {
         bare_stack(.width = BARE_GROW, .height = BARE_GROW, .a11y = { .role = BARE_ROLE_IMAGE, .label = "Visualizer" }) {
             VisFrame f = { .audio = &audio, .opt = &opt, .size = size, .scale = bare_pixel_scale(), .time = t, .dt = dt,
                            .idle = idle, .cover = &cover, .cover_image = cover_image, .animations = true };
+            f.wide = !idle && vis_feed_window(feed, t, wide, VIS_WIDE_N) > 0 ? wide : NULL;
             f.title = title, f.artist = artist, f.position = t;
             if (opt.style == VIS_STYLE_PARTICLES) vis_particles_draw(&f);
             else if (opt.style == VIS_STYLE_PHONK) vis_phonk_draw(&f);

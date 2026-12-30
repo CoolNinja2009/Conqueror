@@ -643,8 +643,8 @@ The values come from 624 frames of one Short, with 16.8 ms between two frames.
 | Part | In the video | In the style |
 | --- | --- | --- |
 | Outline | The left half mirrors the right half. | The same, 96 radii |
-| Kick | Two peaks at about 30 degrees from the top | The same place |
-| Outline on a kick | Up in 2 to 3 frames, back in about 0.2 s | The same times |
+| Ears | The spectrum of the bass around the disc: the note decides the place | The same (`vis_ring`) |
+| Outline on a kick | Up in 2 to 3 frames. It stays while the bass stays, then falls in about 0.33 s | The same times |
 | Camera | Up to 1.4 to 1.5 times the size, with a blur from the centre | A value for each look |
 | Room light | Up in about 50 ms, back with a time constant of 150 ms | The same times |
 
