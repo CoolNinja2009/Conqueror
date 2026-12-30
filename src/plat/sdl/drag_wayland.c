@@ -86,6 +86,9 @@ static void capabilities(void *u, struct wl_seat *seat, uint32_t caps) {
     if ((caps & WL_SEAT_CAPABILITY_POINTER) && !S.pointer) {
         S.pointer = wl_seat_get_pointer(seat);
         wl_pointer_add_listener(S.pointer, &pointer_events, NULL);
+    } else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && S.pointer) {       /* the mouse is away: the next one needs a new pointer */
+        wl_pointer_destroy(S.pointer);
+        S.pointer = NULL;
     }
 }
 static const struct wl_seat_listener seat_events = { .capabilities = capabilities };

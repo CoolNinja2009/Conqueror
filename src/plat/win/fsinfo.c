@@ -45,6 +45,7 @@ _Static_assert(sizeof(DirHead) == PLAT_DIR_HEAD, "the head of a folder buffer");
 
 bool plat_dir_read_ids(PlatFile *dir, void *buf, uint32_t size, bool restart) {
     if (!dir) { SetLastError(ERROR_INVALID_HANDLE); return false; }
+    /* The root of a volume has no "." item, so an empty one gives "not found" for its first item. */
     DirHead *head = buf;
     void *data = (char *)buf + sizeof *head;
     size -= sizeof *head;
@@ -52,9 +53,12 @@ bool plat_dir_read_ids(PlatFile *dir, void *buf, uint32_t size, bool restart) {
         head->extended = 1;
         if (GetFileInformationByHandleEx(dir->h, FileIdExtdDirectoryRestartInfo, data, size)) return true;
         DWORD e = GetLastError();
+        if (e == ERROR_FILE_NOT_FOUND) SetLastError(ERROR_NO_MORE_FILES);
         if (e != ERROR_INVALID_PARAMETER && e != ERROR_NOT_SUPPORTED && e != ERROR_INVALID_FUNCTION && e != ERROR_INVALID_LEVEL) return false;
         head->extended = 0;
-        return GetFileInformationByHandleEx(dir->h, FileIdBothDirectoryRestartInfo, data, size) != 0;
+        if (GetFileInformationByHandleEx(dir->h, FileIdBothDirectoryRestartInfo, data, size)) return true;
+        if (GetLastError() == ERROR_FILE_NOT_FOUND) SetLastError(ERROR_NO_MORE_FILES);
+        return false;
     }
     return GetFileInformationByHandleEx(dir->h, head->extended ? FileIdExtdDirectoryInfo : FileIdBothDirectoryInfo, data, size) != 0;
 }

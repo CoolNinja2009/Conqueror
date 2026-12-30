@@ -329,7 +329,7 @@ static void add_item(PlatWatch *w, const char *rel, const char *name, PlatWatchA
     if (action == PLAT_WATCH_MODIFIED && w->item_n) {
         Item *last = &w->item[w->item_n - 1];
         size_t r = strlen(rel);
-        if (last->action == action && !strncmp(last->name, rel, r) && !strcmp(last->name + (r ? r + 1 : 0), name)) return;
+        if (last->action == action && !strncmp(last->name, rel, r) && (!r || last->name[r] == '/') && !strcmp(last->name + (r ? r + 1 : 0), name)) return;
     }
     w->bytes += n * 2 + 12;                                 /* the size of a record of Windows */
     if (w->bytes > w->limit) { w->overflow = true; return; }

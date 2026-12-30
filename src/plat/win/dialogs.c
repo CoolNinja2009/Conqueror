@@ -117,7 +117,9 @@ static LSTATUS save_spot(int i, const wchar_t *saved) {
 }
 
 static LSTATUS restore_spot(int i, const wchar_t *saved) {
-    wchar_t key[300], from[330];
+    wchar_t key[300], from[330], server[MAX_PATH * 3];
+    spot_key(key, 300, i, true);
+    if (read_text(key, NULL, server, MAX_PATH * 3) && !is_ours(server)) return ERROR_SUCCESS;   /* a later choice for another program: it stays */
     spot_key(key, 300, i, false);
     swprintf(from, 330, L"%ls\\%d", saved, i);
     LSTATUS st = RegDeleteTreeW(HKEY_CURRENT_USER, key);

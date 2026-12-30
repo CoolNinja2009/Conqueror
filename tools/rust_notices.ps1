@@ -1,7 +1,7 @@
 <#
 rust_notices.ps1: writes the license notices of the Rust crates in a program (ConquerorRemote.exe) to one text file.
 
-    tools\rust_notices.ps1 -Manifest remote\Cargo.toml -Out <file> [-Cargo <cargo.exe>] [-Program <name>]
+    tools\rust_notices.ps1 -Manifest remote\Cargo.toml -Out <file> [-Cargo <cargo.exe>] [-Program <name>] [-Features <names>]
 
 The list comes from "cargo tree": the normal dependencies for the Windows target, so build tools and test crates
 are not in it. For each crate, the file has its name, version and license, then the text of its license files
@@ -9,10 +9,12 @@ are not in it. For each crate, the file has its name, version and license, then 
 Cargo.lock changes, and the installer puts the file in licenses\.
 #>
 param([Parameter(Mandatory)][string]$Manifest, [Parameter(Mandatory)][string]$Out, [string]$Cargo = 'cargo',
-    [string]$Program = 'ConquerorRemote.exe')
+    [string]$Program = 'ConquerorRemote.exe', [string]$Features = '')
 # exit codes are checked below: 'Stop' would make Windows PowerShell treat cargo's progress on stderr as a failure
 
-$tree = & $Cargo tree --manifest-path $Manifest --locked -e normal --target x86_64-pc-windows-msvc --prefix none `
+# a feature of the crate can add crates (the feature write of disk/ adds chacha20)
+$more = @(); if ($Features) { $more = '--features', $Features }
+$tree = & $Cargo tree --manifest-path $Manifest --locked @more -e normal --target x86_64-pc-windows-msvc --prefix none `
     --format '{p}' 2>$null
 if ($LASTEXITCODE) { throw 'cargo tree failed' }
 $wanted = @{}
@@ -21,7 +23,7 @@ foreach ($line in $tree) {
     if ($line -match '^(\S+) v(\S+)(\s|$)' -and $line -notmatch '\((?!\*\))[A-Za-z]:\\') { $wanted["$($Matches[1]) $($Matches[2])"] = $true }
 }
 
-$meta = (& $Cargo metadata --manifest-path $Manifest --locked --format-version 1 2>$null) -join "`n" | ConvertFrom-Json
+$meta = (& $Cargo metadata --manifest-path $Manifest --locked @more --format-version 1 2>$null) -join "`n" | ConvertFrom-Json
 if ($LASTEXITCODE) { throw 'cargo metadata failed' }
 
 $sb = New-Object System.Text.StringBuilder

@@ -163,11 +163,32 @@ uint64_t px_volume_id(uint64_t dev, const char *path, int fd) {
     return id;
 }
 
-int px_rename_new(const char *from, const char *to) {
 #ifndef RENAME_NOREPLACE
 #define RENAME_NOREPLACE 1
 #endif
+/* A file system that ignores the case (FAT, exFAT) says that "Photo" is there when "photo" gets this name. Two names of one item in one
+ * folder are this case, so the item gets the new name through a temporary one. EEXIST: it is a different item. */
+static int rename_case(const char *from, const char *to) {
+    static unsigned count;
+    char temp[PATH_MAX];
+    struct stat a, b;
+    const char *x = strrchr(from, '/'), *y = strrchr(to, '/');
+    const size_t n = x ? (size_t)(x - from) + 1 : 0;
+    if (n != (y ? (size_t)(y - to) + 1 : 0) || strncmp(from, to, n) || !strcmp(from, to)) return EEXIST;
+    if (lstat(from, &a) || lstat(to, &b) || a.st_dev != b.st_dev || a.st_ino != b.st_ino || (!S_ISDIR(a.st_mode) && a.st_nlink != 1)) return EEXIST;
+    if (snprintf(temp, sizeof temp, "%.*s.conqueror-%ld-%u.tmp", (int)n, from, (long)getpid(), __atomic_fetch_add(&count, 1, __ATOMIC_RELAXED)) >= (int)sizeof temp) return ENAMETOOLONG;
+    if (!lstat(temp, &b)) return EEXIST;
+    if (rename(from, temp)) return errno;
+    if (syscall(SYS_renameat2, AT_FDCWD, temp, AT_FDCWD, to, RENAME_NOREPLACE) == 0) return 0;
+    int e = errno;
+    if (e == EINVAL || e == ENOSYS || e == ENOTSUP) e = !lstat(to, &b) ? EEXIST : rename(temp, to) ? errno : 0;
+    if (e && rename(temp, from)) return errno;
+    return e;
+}
+
+int px_rename_new(const char *from, const char *to) {
     if (syscall(SYS_renameat2, AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE) == 0) return 0;
+    if (errno == EEXIST) return rename_case(from, to);
     if (errno != EINVAL && errno != ENOSYS && errno != ENOTSUP) return errno;
     /* The file system does not know the flag (some network and FUSE file systems). For a file, link makes the new name
      * only when it is free. */
@@ -179,8 +200,7 @@ int px_rename_new(const char *from, const char *to) {
         unlink(to);
         return e;
     }
-    if (!S_ISDIR(a.st_mode) && errno == EEXIST) return EEXIST;
-    if (lstat(to, &b) == 0) return EEXIST;
+    if ((!S_ISDIR(a.st_mode) && errno == EEXIST) || lstat(to, &b) == 0) return rename_case(from, to);
     return rename(from, to) ? errno : 0;
 }
 

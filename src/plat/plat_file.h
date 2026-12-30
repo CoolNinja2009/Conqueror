@@ -155,11 +155,11 @@ bool plat_move(const PlatChar *from, const PlatChar *to, uint32_t flags);
  * replacement no longer exists after success. Returns PLAT_ERR_SUCCESS or the error. On failure the target does
  * not change. PLAT_ERR_INVALID_FUNCTION or PLAT_ERR_NOT_SUPPORTED: the volume cannot do this. */
 PlatErr plat_replace_file(const PlatChar *target, const PlatChar *replacement);
-/* Makes a folder and the missing folders above it (SHCreateDirectoryExW). Returns PLAT_ERR_SUCCESS, or the error
+/* Makes a folder and the missing folders above it (SHCreateDirectoryExW, and for a long path CreateDirectoryW). Returns PLAT_ERR_SUCCESS, or the error
  * (PLAT_ERR_ALREADY_EXISTS when it is there). */
 PlatErr plat_make_dirs(const PlatChar *path);
-/* Deletes a folder and all its items without a dialog and without the Recycle Bin (SHFileOperationW FO_DELETE,
- * FOF_NO_UI). An item that is open in another program stays. */
+/* Deletes a folder and all its items without a dialog and without the Recycle Bin. A link or a junction goes, and
+ * what it points to stays. An item that is open in another program stays. */
 void plat_delete_tree_quiet(const PlatChar *path);
 /* The full path (no disk access). Returns the length, 0 on failure. */
 int  plat_full_path(const PlatChar *path, PlatChar *out, int cap);

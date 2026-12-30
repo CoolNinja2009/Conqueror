@@ -121,7 +121,7 @@ static bool known_folder(wchar_t *path, size_t cap) {
     wmemcpy(head, path, 38);
     head[38] = 0;
     bool ok = SUCCEEDED(IIDFromString(head, &g)) && SUCCEEDED(SHGetKnownFolderPath(&g, KF_FLAG_DONT_VERIFY, NULL, &base)) &&
-              swprintf_s(full, 1024, L"%ls%ls", base, path + 38) > 0 && wcslen(full) < cap;
+              wcslen(base) + wcslen(path + 38) < 1024 && swprintf_s(full, 1024, L"%ls%ls", base, path + 38) > 0 && wcslen(full) < cap;
     if (ok) wcscpy_s(path, cap, full);
     CoTaskMemFree(base);
     return ok;
@@ -259,9 +259,9 @@ static bool is_file(const char *path, void *user) {
     wchar_t *w = w_dup_u8(path), full[MAX_PATH * 4];
     DWORD a = INVALID_FILE_ATTRIBUTES;
     if (w && w[0] && w[1] == L':') a = GetFileAttributesW(w);
-    else if (w && !wcspbrk(w, L"\\/:") && GetSystemDirectoryW(full, MAX_PATH)) {   /* "rundll32.exe": only from the system folder, never from the search path */
+    else if (w && wcslen(w) < MAX_PATH && !wcspbrk(w, L"\\/:") && GetSystemDirectoryW(full, MAX_PATH)) {   /* "rundll32.exe": only from the system folder, never from the search path */
         wcscat_s(full, MAX_PATH * 4, L"\\");
-        if (!wcscat_s(full, MAX_PATH * 4, w)) a = GetFileAttributesW(full);
+        if (!wcscat_s(full, MAX_PATH * 4, w)) a = GetFileAttributesW(full);   /* w is short: a longer one would end the program here */
     }
     free(w);
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);

@@ -29,8 +29,8 @@ static inline bool plat_equal_ci(const wchar_t *a, int an, const wchar_t *b, int
 /* Two paths or names of files by the rule of the file system: Windows ignores the case, other systems do not. Do not
  * use these for extensions, search text or sort order: those ignore the case on all systems. */
 #ifdef _WIN32
-static inline int  plat_path_cmp(const wchar_t *a, const wchar_t *b) { return _wcsicmp(a, b); }
-static inline int  plat_path_ncmp(const wchar_t *a, const wchar_t *b, size_t n) { return _wcsnicmp(a, b, n); }
+int plat_path_cmp(const wchar_t *a, const wchar_t *b);                /* not _wcsicmp: it knows the case of A to Z only */
+int plat_path_ncmp(const wchar_t *a, const wchar_t *b, size_t n);
 static inline bool plat_path_equal(const wchar_t *a, int an, const wchar_t *b, int bn) { return plat_cmp_ci(a, an, b, bn) == 0; }
 #else
 static inline int  plat_path_cmp(const wchar_t *a, const wchar_t *b) { return wcscmp(a, b); }

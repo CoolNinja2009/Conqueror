@@ -642,6 +642,14 @@ struct PlatDir {
     PlatChar name[NAME_MAX + 2];
 };
 
+/* A pattern has only * and ?. For fnmatch a "[" starts a list of characters, so each one becomes "[[]". */
+static char *pattern_of(const char *s) {
+    char *out = malloc(strlen(s) * 3 + 1), *o = out;
+    for (; out && *s; s++) { if (*s == '[') { memcpy(o, "[[]", 3); o += 3; } else *o++ = *s; }
+    if (out) *o = 0;
+    return out;
+}
+
 PlatDir *plat_dir_open(const PlatChar *path, uint32_t flags) {
     PxPath p;
     if (!px_path(&p, path)) return NULL;
@@ -650,7 +658,8 @@ PlatDir *plat_dir_open(const PlatChar *path, uint32_t flags) {
     const char *dir = p.s;
     if (flags & PLAT_DIR_PATTERN) {
         char *s = strrchr(p.s, '/');
-        d->pattern = strdup(s ? s + 1 : p.s);
+        d->pattern = pattern_of(s ? s + 1 : p.s);
+        if (!d->pattern) { px_path_free(&p); free(d); px_fail(PLAT_ERR_NOT_ENOUGH_MEMORY); return NULL; }
         if (s) s[s == p.s] = 0;       /* "/x" is in "/" */
         else dir = ".";
         if (!strcmp(d->pattern, "*.*")) d->pattern[1] = 0;

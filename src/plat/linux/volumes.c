@@ -114,7 +114,7 @@ static bool shown(const LxMount *m, int n, int i) {
 /* A mount whose server or program is gone does not answer: a call for it can wait for hours, and it must not stop the list of
  * the other drives. So a thread asks each mount, and the list waits one second at most. A mount that did not answer is not in
  * the list until its thread comes back. */
-typedef struct Probe { char path[PATH_MAX]; dev_t dev; bool done; } Probe;
+typedef struct Probe { char path[PATH_MAX]; dev_t dev; bool done, late; int waits; } Probe;      /* late: it did not answer in time */
 static pthread_mutex_t probe_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t probe_done = PTHREAD_COND_INITIALIZER;
 static Probe *probes[32];
@@ -134,33 +134,35 @@ static void *probe_run(void *arg) {
 
 static bool answers(const LxMount *m) {
     int slot = -1;
-    bool ok = false;
+    Probe *p = NULL;
     struct timespec end;
     clock_gettime(CLOCK_REALTIME, &end);
     end.tv_sec += 1;
     pthread_mutex_lock(&probe_lock);
     for (int i = 0; i < 32; i++) {
-        if (probes[i] && probes[i]->done) { free(probes[i]); probes[i] = NULL; }
+        if (probes[i] && probes[i]->done && !probes[i]->waits) { free(probes[i]); probes[i] = NULL; }
         if (!probes[i]) slot = i;
-        else if (probes[i]->dev == m->dev) { pthread_mutex_unlock(&probe_lock); return false; }
+        else if (probes[i]->dev == m->dev) p = probes[i];      /* another list asks it now */
     }
-    Probe *p = slot >= 0 ? calloc(1, sizeof *p) : NULL;
     pthread_t t;
     pthread_attr_t a;
-    if (p) {
+    if (!p && slot >= 0 && (p = calloc(1, sizeof *p)) != NULL) {
         snprintf(p->path, sizeof p->path, "%s", m->path);
         p->dev = m->dev;
         pthread_attr_init(&a);
         pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
         pthread_attr_setstacksize(&a, 128 << 10);
-        if (pthread_create(&t, &a, probe_run, p)) free(p);
-        else {
-            probes[slot] = p;
-            while (!p->done && pthread_cond_timedwait(&probe_done, &probe_lock, &end) == 0) {}
-            ok = p->done;
-        }
+        if (pthread_create(&t, &a, probe_run, p)) { free(p); p = NULL; }
+        else probes[slot] = p;
         pthread_attr_destroy(&a);
     }
+    if (p && !p->late) {
+        p->waits++;
+        while (!p->done && pthread_cond_timedwait(&probe_done, &probe_lock, &end) == 0) {}
+        p->waits--;
+        if (!p->done) p->late = true;
+    }
+    const bool ok = p && p->done;
     pthread_mutex_unlock(&probe_lock);
     return ok;
 }

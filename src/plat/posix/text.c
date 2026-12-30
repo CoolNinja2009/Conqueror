@@ -159,7 +159,7 @@ static iconv_t open_page(uint32_t cp, bool to_page) {
     else if (cp == 54936) snprintf(name, sizeof name, "GB18030");
     else if (cp == 20866) snprintf(name, sizeof name, "KOI8-R");
     else if (cp == 21866) snprintf(name, sizeof name, "KOI8-U");
-    else if (cp == 949) snprintf(name, sizeof name, "EUC-KR");
+    else if (cp == 949) snprintf(name, sizeof name, "CP949");       /* EUC-KR has not all its characters */
     else if (cp == 950) snprintf(name, sizeof name, "BIG5");
     else snprintf(name, sizeof name, "CP%u", cp);
     return to_page ? iconv_open(name, wide) : iconv_open(wide, name);
@@ -185,17 +185,21 @@ int plat_cp_to_utf16(uint32_t cp, const char *s, int len, wchar_t *out, int cap)
     while (n && ok) {
         wchar_t buf[256];
         char *b = (char *)buf;
-        size_t room = sizeof buf;
+        const size_t kept = 4 * sizeof *buf;                 /* room for a character that iconv keeps for a mark after it */
+        size_t room = sizeof buf - kept;
         size_t r = iconv(c, &in, &n, &b, &room);
+        const int err = r == (size_t)-1 ? errno : 0;
+        room += kept;
+        if (!n || err == EILSEQ) iconv(c, NULL, NULL, &b, &room);
         int k = (int)((sizeof buf - room) / sizeof *buf);
         if (!count) {
             if (o + k > cap) { px_fail(PLAT_ERR_INSUFFICIENT_BUFFER); ok = false; break; }
             wmemcpy(out + o, buf, (size_t)k);
         }
         o += k;
-        if (r == (size_t)-1 && errno != E2BIG) {
+        if (err && err != E2BIG) {
             /* The bytes that Windows-1252 and the others leave open are control characters there. */
-            if (errno == EILSEQ && cp >= 1250 && cp <= 1258 && (unsigned char)*in >= 0x80 && (unsigned char)*in < 0xA0) {
+            if (err == EILSEQ && cp >= 1250 && cp <= 1258 && (unsigned char)*in >= 0x80 && (unsigned char)*in < 0xA0) {
                 if (!count) { if (o >= cap) { ok = false; break; } out[o] = (wchar_t)(unsigned char)*in; }
                 o++; in++; n--;
                 continue;

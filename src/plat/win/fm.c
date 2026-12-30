@@ -131,11 +131,12 @@ static void tell_shell(void) { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, 
 
 /* True when the command of the key starts a ConquerorOpen.exe: a set from before whose saved copy is gone (for
  * example, an older uninstaller deleted it in an update). That value is not an earlier value to put back. */
-static bool command_is_ours(HKEY hive, const wchar_t *key) {
+static bool command_is_ours(HKEY hive, const wchar_t *key, bool *there) {
     wchar_t v[1100];
     DWORD size = sizeof v;
-    if (RegGetValueW(hive, key, NULL, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, NULL, v, &size) != ERROR_SUCCESS)
-        return false;
+    LSTATUS st = RegGetValueW(hive, key, NULL, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, NULL, v, &size);
+    if (there) *there = st != ERROR_FILE_NOT_FOUND;   /* also a value that is too long for us */
+    if (st != ERROR_SUCCESS) return false;
     _wcslwr_s(v, 1100);
     return wcsstr(v, L"conqueroropen.exe") != NULL;
 }
@@ -151,7 +152,7 @@ PlatErr plat_fm_set(PlatFmScope scope, const PlatChar *launcher) {
         for (int k = 0; k < KEY_COUNT && st == ERROR_SUCCESS; k++) {
             wchar_t key[400], as[16], made[400];
             classes_key(key, 400, fm_keys[k]);
-            bool ours = command_is_ours(hive, key);
+            bool ours = command_is_ours(hive, key, NULL);
             swprintf(as, 16, L"k%d.default", k);
             st = ours ? RegSetValueExW(saved, as, 0, REG_NONE, NULL, 0) : save_value(saved, hive, key, NULL, as);
             swprintf(as, 16, L"k%d.delegate", k);
@@ -221,6 +222,8 @@ PlatErr plat_fm_undo(PlatFmScope scope) {
     for (int k = 0; k < KEY_COUNT; k++) {
         wchar_t key[400], as[16], made[400] = L"";
         classes_key(key, 400, fm_keys[k]);
+        bool there;
+        if (!command_is_ours(hive, key, &there) && there) continue;   /* a later choice for another file manager: it stays */
         swprintf(as, 16, L"k%d.default", k);
         st = restore_value(saved, hive, key, NULL, as);
         if (st != ERROR_SUCCESS && first == ERROR_SUCCESS) first = st;

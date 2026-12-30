@@ -168,7 +168,7 @@ static void unescape(char *s) {
 static bool read_app(const char *file, LxApp *a) {
     FILE *f = fopen(file, "re");
     char line[4096], lang[16] = "", key[64];
-    bool in = false, named = false, app = false;
+    bool in = false, named = false, app = false, deleted = false;
     if (!f) return false;
     memset(a, 0, sizeof *a);
     snprintf(a->file, sizeof a->file, "%s", file);
@@ -189,7 +189,7 @@ static bool read_app(const char *file, LxApp *a) {
         else if (!strncmp(line, "Path=", 5)) snprintf(a->dir, sizeof a->dir, "%.255s", line + 5);
         else if (!strcmp(line, "Terminal=true")) a->terminal = true;
         else if (!strcmp(line, "NoDisplay=true")) a->hidden = true;
-        else if (!strcmp(line, "Hidden=true")) app = false, a->exec[0] = 0;
+        else if (!strcmp(line, "Hidden=true")) deleted = true;
         else if (!strcmp(line, "Type=Application")) app = true;
         else if (!strncmp(line, "TryExec=", 8)) {
             char found[PATH_MAX];
@@ -197,27 +197,35 @@ static bool read_app(const char *file, LxApp *a) {
         }
     }
     fclose(f);
-    return app && a->exec[0];
+    return app && !deleted && a->exec[0];
 }
 
-typedef struct FindApp { const char *id; LxApp *out; } FindApp;
+/* The first file with the name counts, also when it only says that the application is deleted. */
+typedef struct FindApp { const char *id; LxApp *out; bool found; } FindApp;
+static bool app_at(const char *file, FindApp *q) {
+    if (access(file, R_OK)) return false;
+    q->found = read_app(file, q->out);
+    snprintf(q->out->id, sizeof q->out->id, "%s", q->id);
+    return true;
+}
 static bool app_in(const char *dir, void *user) {
     FindApp *q = user;
     char p[PATH_MAX];
     snprintf(p, sizeof p, "%s/applications/%s", dir, q->id);
-    if (access(p, R_OK) == 0) { if (read_app(p, q->out)) { snprintf(q->out->id, sizeof q->out->id, "%s", q->id); return true; } return false; }
+    if (app_at(p, q)) return true;
     /* "kde4-dolphin.desktop" can be kde4/dolphin.desktop */
     for (char *s = strrchr(p, '/') + 1; (s = strchr(s, '-')) != NULL; ) {
         *s = '/';
-        if (access(p, R_OK) == 0 && read_app(p, q->out)) { snprintf(q->out->id, sizeof q->out->id, "%s", q->id); return true; }
+        if (app_at(p, q)) return true;
         *s++ = '-';
     }
     return false;
 }
 bool lx_app_read(const char *id, LxApp *out) {
     if (id[0] == '/') return read_app(id, out);
-    FindApp q = { id, out };
-    return each_data_dir(app_in, &q);
+    FindApp q = { id, out, false };
+    each_data_dir(app_in, &q);
+    return q.found;
 }
 
 typedef struct Ids { char (*id)[200]; int n, cap; const char *mime; char (*no)[200]; int no_n; } Ids;

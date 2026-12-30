@@ -32,7 +32,7 @@ if [ "$ONLY" = remote ]; then        # musl: the target has its own C library an
         # shellcheck disable=SC2086
         cargo build --release --locked --quiet --bin "$exe" $features --manifest-path "$src/$crate/Cargo.toml" --target-dir "$work/cargo/$crate" --target x86_64-unknown-linux-musl
         strip -o "$top/tools/$exe-$arch$LIBC" "$work/cargo/$crate/x86_64-unknown-linux-musl/release/$exe"
-        python3 "$src/tools/linux/rust_notices.py" "$src/$crate/Cargo.toml" x86_64-unknown-linux-musl "$top/tools/$exe-$arch$LIBC.txt"
+        python3 "$src/tools/linux/rust_notices.py" "$src/$crate/Cargo.toml" x86_64-unknown-linux-musl "$top/tools/$exe-$arch$LIBC.txt" ${features:+write}
         file "$top/tools/$exe-$arch$LIBC"
     done
     exit
@@ -68,7 +68,9 @@ done
 cp -r "$work/build/bin/licenses/." "$work/stage/licenses/"
 for p in remote/ConquerorRemote disk/ConquerorDisk; do
     notices="$work/stage/licenses/Rust crates (${p#*/}).txt"
-    if [ -n "$LIBC" ]; then cp "$top/tools/${p#*/}-$arch$LIBC.txt" "$notices"; else python3 "$src/tools/linux/rust_notices.py" "$src/${p%/*}/Cargo.toml" "$arch-unknown-linux-gnu" "$notices"; fi
+    # the package has ConquerorDiskWrite too, and its feature adds crates to the list of the disk programs
+    from=${p#*/}; features=; [ "$from" = ConquerorDisk ] && from=ConquerorDiskWrite features=write
+    if [ -n "$LIBC" ]; then cp "$top/tools/$from-$arch$LIBC.txt" "$notices"; else python3 "$src/tools/linux/rust_notices.py" "$src/${p%/*}/Cargo.toml" "$arch-unknown-linux-gnu" "$notices" $features; fi
 done
 mkdir -p "$work/stage/licenses/7-Zip"
 for d in "$top/deps/sevenzip-src" "$work/build/_deps/sevenzip-src"; do [ -d "$d" ] && cp "$d"/DOC/License.txt "$d"/DOC/copying.txt "$d"/DOC/unRarLicense.txt "$work/stage/licenses/7-Zip/" && break; done

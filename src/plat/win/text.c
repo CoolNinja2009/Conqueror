@@ -64,6 +64,25 @@ int plat_cmp_ci(const wchar_t *a, int an, const wchar_t *b, int bn) {
     return r == CSTR_LESS_THAN ? -1 : r == CSTR_GREATER_THAN ? 1 : r == CSTR_EQUAL ? 0 : (a < b ? -1 : 1);
 }
 
+/* One character without its case. A to Z become small, as in _wcsicmp, so the order of such names stays the same. */
+static wchar_t fold(wchar_t c) {
+    if (c < 128) return c >= L'A' && c <= L'Z' ? c + 32 : c;
+    wchar_t up = (wchar_t)(ULONG_PTR)CharUpperW((LPWSTR)(ULONG_PTR)c);
+    return up < 128 ? c : up;
+}
+
+int plat_path_ncmp(const wchar_t *a, const wchar_t *b, size_t n) {
+    for (; n; a++, b++, n--) {
+        if (*a != *b) {
+            wchar_t x = fold(*a), y = fold(*b);
+            if (x != y) return x < y ? -1 : 1;
+        } else if (!*a) break;
+    }
+    return 0;
+}
+
+int plat_path_cmp(const wchar_t *a, const wchar_t *b) { return plat_path_ncmp(a, b, SIZE_MAX); }
+
 void plat_lower(wchar_t *s, int n) {
     if (s && n < 0) n = (int)wcslen(s);
     if (!s || n <= 0) return;

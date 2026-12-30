@@ -376,7 +376,9 @@ bool plat_shell_clip_text(const PlatChar *text) {
     wchar_t *w = GlobalLock(mem);
     memcpy(w, text, chars * sizeof(wchar_t));
     GlobalUnlock(mem);
-    if (OpenClipboard(NULL)) {
+    bool open = false;
+    for (int tries = 0; tries < 10 && !(open = OpenClipboard(NULL) != 0); tries++) Sleep(10);   /* another program may hold it for a moment */
+    if (open) {
         EmptyClipboard();
         bool ok = SetClipboardData(CF_UNICODETEXT, mem) != NULL;
         if (!ok) GlobalFree(mem);

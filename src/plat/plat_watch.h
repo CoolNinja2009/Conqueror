@@ -2,8 +2,10 @@
  *
  * A PlatWatch can be waited for (plat_sync.h): it is ready when a change came. After each change, call
  * plat_watch_next to watch for the next one. Two kinds:
- *   - plat_watch_start only tells that something changed (Windows: FindFirstChangeNotificationW).
- *   - plat_watch_items_start also tells which items changed (Windows: ReadDirectoryChangesW). */
+ *   - plat_watch_start only tells that something changed.
+ *   - plat_watch_items_start also tells which items changed (Windows: ReadDirectoryChangesW).
+ * Windows: a watch does not block a rename or a delete of the folder or of a folder above it. It is ready then, and its result is
+ * PLAT_WATCH_OVERFLOW. It becomes ready again after about 100 ms, and it stopped when no folder is at its path for about 300 ms. */
 #ifndef CONQUEROR_PLAT_WATCH_H
 #define CONQUEROR_PLAT_WATCH_H
 

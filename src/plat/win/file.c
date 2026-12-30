@@ -454,19 +454,91 @@ PlatErr plat_replace_file(const PlatChar *target, const PlatChar *replacement) {
     return (PlatErr)err;
 }
 
-PlatErr plat_make_dirs(const PlatChar *path) { return (PlatErr)SHCreateDirectoryExW(NULL, path, NULL); }
+/* The path in the form for long paths ("\\?\..."), in a new buffer of PLAT_LONG_PATH_MAX characters. NULL and the last error on failure. */
+static wchar_t *long_form(const wchar_t *path) {
+    wchar_t *out = malloc(PLAT_LONG_PATH_MAX * sizeof *out);
+    if (!out) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
+    DWORD n = 0;
+    if (!wcsncmp(path, L"\\\\?\\", 4)) {
+        n = (DWORD)wcslen(path);
+        if (n < PLAT_LONG_PATH_MAX) wmemcpy(out, path, n + 1);
+    } else {
+        n = GetFullPathNameW(path, PLAT_LONG_PATH_MAX - 8, out + 8, NULL);
+        if (n && n < PLAT_LONG_PATH_MAX - 8) {
+            bool unc = out[8] == L'\\' && out[9] == L'\\';
+            const wchar_t *head = unc ? L"\\\\?\\UNC\\" : L"\\\\?\\";
+            size_t h = wcslen(head), skip = unc ? 2 : 0;
+            wmemmove(out + h, out + 8 + skip, n - skip + 1);
+            wmemcpy(out, head, h);
+        } else if (n) n = PLAT_LONG_PATH_MAX;
+    }
+    if (n && n < PLAT_LONG_PATH_MAX) return out;
+    if (n) SetLastError(ERROR_FILENAME_EXCED_RANGE);
+    free(out);
+    return NULL;
+}
 
+PlatErr plat_make_dirs(const PlatChar *path) {
+    PlatErr e = (PlatErr)SHCreateDirectoryExW(NULL, path, NULL);
+    if (e != ERROR_FILENAME_EXCED_RANGE) return e;
+    /* The Shell takes 247 characters at most, also in the long form. */
+    wchar_t *p = long_form(path);
+    if (!p) return (PlatErr)GetLastError();
+    e = CreateDirectoryW(p, NULL) ? ERROR_SUCCESS : GetLastError();
+    if (e == ERROR_PATH_NOT_FOUND) {
+        for (wchar_t *s = p + 4; (s = wcschr(s, L'\\')) != NULL; s++) {
+            *s = 0;
+            CreateDirectoryW(p, NULL);   /* the last call tells if this worked */
+            *s = L'\\';
+        }
+        e = CreateDirectoryW(p, NULL) ? ERROR_SUCCESS : GetLastError();
+        if (e == ERROR_ALREADY_EXISTS && p[wcslen(p) - 1] == L'\\') e = ERROR_SUCCESS;   /* made by the loop */
+    }
+    free(p);
+    return e;
+}
+
+static void delete_one(const wchar_t *p, DWORD attrs) {
+    if (attrs & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(p, attrs & ~FILE_ATTRIBUTE_READONLY);
+    if (attrs & FILE_ATTRIBUTE_DIRECTORY) RemoveDirectoryW(p);
+    else DeleteFileW(p);
+}
+
+/* p (n characters) has room for PLAT_LONG_PATH_MAX. A link or a junction goes, and what it points to stays. */
+static void delete_tree(wchar_t *p, size_t n, int depth) {
+    WIN32_FIND_DATAW fd;
+    if (n + 3 > PLAT_LONG_PATH_MAX || depth > 1000) return;
+    wmemcpy(p + n, L"\\*", 3);
+    HANDLE h = FindFirstFileExW(p, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, 0);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            size_t k = wcslen(fd.cFileName);
+            if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..") || n + k + 2 > PLAT_LONG_PATH_MAX) continue;
+            wmemcpy(p + n + 1, fd.cFileName, k + 1);
+            bool link = (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(fd.dwReserved0);
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !link) delete_tree(p, n + 1 + k, depth + 1);
+            delete_one(p, fd.dwFileAttributes);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    p[n] = 0;
+}
+
+/* Not SHFileOperationW: it does not take the long form of a path, and it needs almost a second. */
 void plat_delete_tree_quiet(const PlatChar *path) {
-    size_t n = wcslen(path);
-    wchar_t *from = calloc(n + 2, sizeof *from);   /* double NUL */
-    if (!from) return;
-    wmemcpy(from, path, n);
-    SHFILEOPSTRUCTW op = { 0 };
-    op.wFunc = FO_DELETE;
-    op.pFrom = from;
-    op.fFlags = FOF_NO_UI;
-    SHFileOperationW(&op);
-    free(from);
+    wchar_t *p = path && path[0] ? long_form(path) : NULL;
+    if (!p) return;
+    size_t n = wcslen(p);
+    while (n > 4 && p[n - 1] == L'\\') p[--n] = 0;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(p, &fd);   /* also the tag of a link */
+    if (h != INVALID_HANDLE_VALUE) {
+        FindClose(h);
+        bool link = (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(fd.dwReserved0);
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !link) delete_tree(p, n, 0);
+        delete_one(p, fd.dwFileAttributes);
+    }
+    free(p);
 }
 
 int plat_full_path(const PlatChar *path, PlatChar *out, int cap) {
@@ -510,13 +582,20 @@ PlatDir *plat_dir_open(const PlatChar *path, uint32_t flags) {
                             FindExSearchNameMatch, NULL, (flags & PLAT_DIR_LARGE_FETCH) ? FIND_FIRST_EX_LARGE_FETCH : 0);
     DWORD err = GetLastError();
     free(pattern);
-    if (d->h == INVALID_HANDLE_VALUE) { free(d); SetLastError(err); return NULL; }
+    if (d->h == INVALID_HANDLE_VALUE) {
+        /* An empty volume: its root has no "." item. A folder that is not there gives ERROR_PATH_NOT_FOUND. */
+        if (err == ERROR_FILE_NOT_FOUND && !(flags & PLAT_DIR_PATTERN)) return d;
+        free(d);
+        SetLastError(err);
+        return NULL;
+    }
     d->have = true;
     return d;
 }
 
 bool plat_dir_next(PlatDir *d, PlatDirEntry *out) {
     if (!d) { SetLastError(ERROR_INVALID_HANDLE); return false; }
+    if (d->h == INVALID_HANDLE_VALUE) { SetLastError(ERROR_NO_MORE_FILES); return false; }
     if (!d->have && !FindNextFileW(d->h, &d->fd)) return false;
     d->have = false;
     WIN32_FIND_DATAW *f = &d->fd;
@@ -533,7 +612,7 @@ bool plat_dir_next(PlatDir *d, PlatDirEntry *out) {
 
 void plat_dir_close(PlatDir *d) {
     if (!d) return;
-    FindClose(d->h);
+    if (d->h != INVALID_HANDLE_VALUE) FindClose(d->h);
     free(d);
 }
 

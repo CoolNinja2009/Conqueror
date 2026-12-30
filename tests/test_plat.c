@@ -357,6 +357,100 @@ static bool saw_actions(PlatWatch *w, const wchar_t *name1, PlatWatchAction a1, 
     return seen1 && seen2;
 }
 
+/* Long paths, names in both cases, read-only files and a junction. */
+static void long_trees(void) {
+#ifdef _WIN32
+    CHECK(plat_path_cmp(L"C:\\\u00c9t\u00e9", L"c:\\\u00e9T\u00c9") == 0);
+    CHECK(plat_path_cmp(L"a", L"\u00e9") < 0 && plat_path_cmp(L"\u00c9", L"a") > 0);
+    CHECK(plat_path_cmp(L"a_b", L"aBb") < 0);                /* the order of _wcsicmp */
+    CHECK(plat_path_ncmp(L"\u0416a", L"\u0436b", 1) == 0 && plat_path_ncmp(L"\u0416a", L"\u0436b", 2) < 0);
+    static wchar_t top[2000], deep[4000], file[4000], keep[2000];
+    fx(top, L"long tree");
+    fx(keep, L"long keep");
+    CHECK(plat_make_dirs(keep) == 0);
+    _snwprintf(deep, 4000, L"\\\\?\\%ls", top);
+    for (int i = 0; i < 6; i++) wcscat(deep, L"\\a folder with a long name that has fifty-six characters x");
+    CHECK(wcslen(deep) > 300);
+    CHECK(plat_make_dirs(deep + 4) == 0);                    /* the usual form and the long form */
+    CHECK(plat_attrs(deep) != PLAT_ATTR_INVALID);
+    CHECK(plat_make_dirs(deep) == PLAT_ERR_ALREADY_EXISTS);
+    wcscat(wcscpy(file, deep), L"\\read only.txt");
+    CHECK(write_file(file, "x"));
+    CHECK(plat_set_attrs(file, PLAT_ATTR_READONLY));
+    _snwprintf(file, 4000, L"\\\\?\\%ls\\dot.", top);
+    CHECK(plat_make_dir(file));
+    _snwprintf(file, 4000, L"%ls\\kept.txt", keep);
+    CHECK(write_file(file, "x"));
+    wchar_t cmd[4000];
+    _snwprintf(cmd, 4000, L"cmd /c mklink /J \"%ls\\link\" \"%ls\" >nul", top, keep);
+    _wsystem(cmd);
+    plat_delete_tree_quiet(top);
+    CHECK(plat_attrs(top) == PLAT_ATTR_INVALID);
+    CHECK(plat_attrs(file) != PLAT_ATTR_INVALID);            /* a link is not followed */
+    _snwprintf(cmd, 4000, L"\\\\?\\%ls", keep);
+    plat_delete_tree_quiet(cmd);                             /* the long form of a short path */
+    CHECK(plat_attrs(keep) == PLAT_ATTR_INVALID);
+#endif
+}
+
+/* A watch lets other programs rename the folder above it, and it stops when its folder went away. */
+static void watch_parent_rename(void) {
+#ifdef _WIN32
+    wchar_t top[600], sub[600], moved[600], p[600];
+    fx(top, L"watched parent");
+    fx(sub, L"watched parent\\sub");
+    fx(moved, L"watched parent 2");
+    CHECK(plat_make_dir(top) && plat_make_dir(sub));
+    for (int items = 0; items < 2; items++) {
+        uint32_t what = PLAT_WATCH_FILE_NAME | PLAT_WATCH_DIR_NAME | PLAT_WATCH_SIZE;
+        PlatWatch *w = items ? plat_watch_items_start(sub, false, what, 64 * 1024) : plat_watch_start(sub, false, what);
+        CHECK(w != NULL);
+    if (!w) return;
+        plat_sleep(200);
+        fx(p, L"watched parent\\sub\\a.txt");
+        CHECK(write_file(p, "a"));                         /* a change ends the oplock; the watch asks for it again */
+        CHECK(plat_wait(w, 5000));
+        CHECK(plat_watch_next(w));
+        plat_sleep(200);
+        while (plat_wait(w, 0)) CHECK(plat_watch_next(w));
+        CHECK(plat_move(top, moved, 0));
+        bool alive = true;
+        for (int i = 0; i < 20 && alive && plat_wait(w, 5000); i++) {
+            CHECK(plat_watch_result(w) != PLAT_WATCH_ITEMS);
+            alive = plat_watch_next(w);
+        }
+        CHECK(!alive);
+        plat_watch_close(w);
+        CHECK(plat_move(moved, top, 0));
+        CHECK(plat_delete_file(p));
+    }
+    /* the folder comes back at once: the watch goes on */
+    PlatWatch *w = plat_watch_items_start(sub, false, PLAT_WATCH_FILE_NAME, 64 * 1024);
+    CHECK(w != NULL);
+    if (!w) return;
+    plat_sleep(200);
+    CHECK(plat_move(top, moved, 0) && plat_move(moved, top, 0));
+    plat_sleep(400);
+    CHECK(plat_wait(w, 5000));
+    CHECK(plat_watch_result(w) == PLAT_WATCH_OVERFLOW);
+    CHECK(plat_watch_next(w));
+    CHECK(write_file(p, "a"));
+    CHECK(plat_wait(w, 5000));
+    CHECK(plat_watch_result(w) == PLAT_WATCH_ITEMS);
+    CHECK(plat_watch_next(w));
+    CHECK(plat_delete_file(p));
+    CHECK(plat_remove_dir(sub) && plat_remove_dir(top));      /* the folder goes at once, not when the watch closes */
+    plat_watch_close(w);
+    /* many watches: some have no guard, and all close well */
+    wchar_t all[600];
+    PlatWatch *many[80];
+    fx(all, L"watched many");
+    CHECK(plat_make_dir(all));
+    for (int i = 0; i < 80; i++) CHECK((many[i] = plat_watch_start(all, false, PLAT_WATCH_FILE_NAME)) != NULL);
+    for (int i = 0; i < 80; i++) plat_watch_close(many[i]);
+#endif
+}
+
 static void watch_actions(void) {
     wchar_t dir[PLAT_LONG_PATH_MAX], p[PLAT_LONG_PATH_MAX], q[PLAT_LONG_PATH_MAX];
     fx(dir, L"watched actions");
@@ -630,6 +724,8 @@ int main(void) {
     RUN(denied_folder);
     RUN(watcher);
     RUN(watch_actions);
+    RUN(watch_parent_rename);
+    RUN(long_trees);
     RUN(zone_identifier);
     RUN(replace_file);
     RUN(sha256);

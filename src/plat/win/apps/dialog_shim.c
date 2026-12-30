@@ -172,6 +172,7 @@ struct Shim {
     IShellItem **picked;       /* the selection during Show, and the result after it */
     int n_picked;
     bool have_result;
+    bool native;               /* the last Show was the Windows dialog: only that one has the values of the user */
 };
 
 static Shim *of(void *p) { return ((Slot *)p)->self; }
@@ -257,14 +258,17 @@ static HRESULT STDMETHODCALLTYPE sh_qi(void *p, REFIID iid, void **out) {
 
 /* ---- the events of the app -------------------------------------------------------------------------------------- */
 
-/* Calls the sinks. The app can call Unadvise in an event, so each sink is held. */
+/* Calls the sinks. The app can call Unadvise in an event, so each sink is held, and the next one can move to its place.
+ * left_ ends the loop when an app removes and adds its sink in each event. */
 #define EACH_SINK(code)                                                                                              \
-    for (int i_ = 0; i_ < s->n_sinks; i_++) {                                                                        \
+    for (int i_ = 0, left_ = s->n_sinks; i_ < s->n_sinks && left_-- > 0; i_++) {                                     \
+        DWORD cookie_ = s->sinks[i_].cookie;                                                                         \
         IFileDialogEvents *ev = s->sinks[i_].ev;                                                                     \
         IFileDialogControlEvents *ce = s->sinks[i_].ctl;                                                             \
         IFileDialogEvents_AddRef(ev);                                                                                \
         if (ce) IFileDialogControlEvents_AddRef(ce);                                                                 \
         code;                                                                                                        \
+        if (i_ >= s->n_sinks || s->sinks[i_].cookie != cookie_) i_--;                                                \
         if (ce) IFileDialogControlEvents_Release(ce);                                                                \
         IFileDialogEvents_Release(ev);                                                                               \
     }
@@ -530,10 +534,10 @@ static End handle(Shim *s, const JsonNode *m, bool *ready, HWND off) {
 }
 
 /* Handles the window messages of the thread. False: WM_QUIT came (it goes back to the queue at the end). */
-static bool pump(int *quit) {
+static bool pump(bool *quit, int *quit_code) {
     MSG m;
     while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
-        if (m.message == WM_QUIT) { *quit = (int)m.wParam; return false; }
+        if (m.message == WM_QUIT) { *quit = true; *quit_code = (int)m.wParam; return false; }
         TranslateMessage(&m);
         DispatchMessageW(&m);
     }
@@ -554,6 +558,7 @@ static bool picker_exe(wchar_t *out, DWORD cap) {
 /* Shows the Windows dialog on purpose: the helper of Conqueror must not catch it (dialog_catch.c). */
 static HRESULT show_windows(Shim *s, HWND hwnd) {
     wchar_t name[80];
+    s->native = true;
     leave_name(name, 80, GetCurrentThreadId());
     HANDLE ev = CreateEventW(NULL, TRUE, FALSE, name);
     HRESULT hr = IFileDialog_Show(s->real, hwnd);
@@ -570,7 +575,7 @@ static bool usable(Shim *s) {
     return true;
 }
 
-static End run_picker(Shim *s, HWND off, int *quit) {
+static End run_picker(Shim *s, HWND off, bool *quit, int *quit_code) {
     PickerProc pp = { 0 };
     wchar_t exe[MAX_PATH * 2];
     ULONGLONG t0 = GetTickCount64();
@@ -583,6 +588,7 @@ static End run_picker(Shim *s, HWND off, int *quit) {
     ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     bool ready = false, pending = false;
     ULONGLONG ended = 0;
+    __try {   /* a fault in an event of the app goes through here: no read may stay open on this stack, and the picker must go */
     if (s->pipe && ov.hEvent && send_open(s)) {
         end = END_NONE;
         while (end == END_NONE) {
@@ -619,13 +625,15 @@ static End run_picker(Shim *s, HWND off, int *quit) {
                     json_free(m);
                 }
             } else if (w == WAIT_OBJECT_0 + 1) {
-                if (!pump(quit)) end = END_CLOSE;
+                if (!pump(quit, quit_code)) end = END_CLOSE;
                 else if (s->closing) end = END_CLOSE;
                 else if (s->dirty) send_state(s);   /* the app changed something in a timer of its own */
             } else if (w == WAIT_FAILED) end = END_BROKEN;
             if (end == END_NONE && w != WAIT_OBJECT_0 && picker_ended(&pp, &ended)) { trace("picker ended"); end = END_BROKEN; }
         }
     }
+    } __finally {
+    if (AbnormalTermination()) end = END_BROKEN;
     if (pending) {
         DWORD got;
         CancelIoEx(s->pipe, &ov);
@@ -639,6 +647,7 @@ static End run_picker(Shim *s, HWND off, int *quit) {
         if (end == END_BROKEN && !ready) TerminateProcess(pp.pi.hProcess, 3);   /* it did not show: do not let it show later */
         CloseHandle(pp.pi.hThread);
         CloseHandle(pp.pi.hProcess);
+    }
     }
     return end;
 }
@@ -659,7 +668,7 @@ static HRESULT STDMETHODCALLTYPE sh_show(void *p, HWND hwnd) {
     }
     s->have_result = false;
     if (!usable(s)) return show_windows(s, hwnd);
-    if (s->foreign) { trace("windows: foreign"); return IFileDialog_Show(s->real, hwnd); }   /* the helper catches this one */
+    if (s->foreign) { trace("windows: foreign"); s->native = true; return IFileDialog_Show(s->real, hwnd); }   /* the helper catches this one */
     InterlockedIncrement(&s->refs);   /* the app can release us in an event */
     HWND top = hwnd ? hwnd : GetActiveWindow();
     if (top) top = GetAncestor(top, GA_ROOT);
@@ -667,12 +676,14 @@ static HRESULT STDMETHODCALLTYPE sh_show(void *p, HWND hwnd) {
     s->owner = top;
     s->showing = true;
     s->closing = false;
+    s->native = false;
     drop_picked(s);
     if (off) EnableWindow(off, FALSE);
-    int quit = -1;
+    bool quit = false;
+    int quit_code = 0;
     End end = END_BROKEN;
     __try {
-        end = run_picker(s, off, &quit);
+        end = run_picker(s, off, &quit, &quit_code);
     } __except (fault_filter(GetExceptionCode())) {
         trace("fault 0x%08lx", (unsigned long)GetExceptionCode());
         end = END_BROKEN;
@@ -682,11 +693,11 @@ static HRESULT STDMETHODCALLTYPE sh_show(void *p, HWND hwnd) {
     if (end != END_BROKEN) focus_owner(s);
     HRESULT hr;
     if (end == END_OK) hr = S_OK;
-    else if (end == END_CLOSE && quit == -1) hr = s->close_hr;
+    else if (end == END_CLOSE && !quit) hr = s->close_hr;
     else hr = HRESULT_FROM_WIN32(ERROR_CANCELLED);
     if (hr != S_OK) { drop_picked(s); s->have_result = false; }
     trace("end %d hr 0x%08lx", (int)end, (unsigned long)hr);
-    if (quit != -1) PostQuitMessage(quit);
+    if (quit) PostQuitMessage(quit_code);
     wchar_t exe[MAX_PATH * 2];
     if (GetModuleFileNameW(NULL, exe, MAX_PATH * 2)) app_result(exe, end == END_BROKEN);
     if (end == END_BROKEN) {
@@ -778,7 +789,7 @@ static HRESULT STDMETHODCALLTYPE sh_set_options(void *p, FILEOPENDIALOGOPTIONS o
 static HRESULT STDMETHODCALLTYPE sh_get_options(void *p, FILEOPENDIALOGOPTIONS *o) {
     Shim *s = of(p);
     if (!o) return E_POINTER;
-    if (!s->options_known) return IFileDialog_GetOptions(s->real, o);
+    if (!s->options_known || s->native) return IFileDialog_GetOptions(s->real, o);
     *o = s->options;
     return S_OK;
 }
@@ -1049,6 +1060,8 @@ static HRESULT STDMETHODCALLTYPE sc_text(void *p, DWORD id, LPCWSTR t) {
         if (c) { change; CHANGED(s); }                                                                                \
         return S_OK;                                                                                                  \
     } while (0)
+/* After the Windows dialog, the values of the controls are in that one. */
+#define C_NATIVE(call) do { Shim *s = of(p); if (s->native) return call; } while (0)
 static CtlItem *item_find(Ctl *c, DWORD item) {
     for (int i = 0; c && i < c->n_items; i++) if (c->items[i].id == item) return &c->items[i];
     return NULL;
@@ -1057,6 +1070,7 @@ static HRESULT STDMETHODCALLTYPE sc_set_label(void *p, DWORD id, LPCWSTR l) {
     C_SET(IFileDialogCustomize_SetControlLabel(s->real_custom, id, l), set_w(&c->label, l));
 }
 static HRESULT STDMETHODCALLTYPE sc_get_state(void *p, DWORD id, CDCONTROLSTATEF *st) {
+    C_NATIVE(IFileDialogCustomize_GetControlState(s->real_custom, id, st));
     Ctl *c = ctl_find(of(p), id);
     if (!st) return E_POINTER;
     if (!c) return E_INVALIDARG;
@@ -1067,6 +1081,7 @@ static HRESULT STDMETHODCALLTYPE sc_set_state(void *p, DWORD id, CDCONTROLSTATEF
     C_SET(IFileDialogCustomize_SetControlState(s->real_custom, id, st), c->state = (DWORD)st);
 }
 static HRESULT STDMETHODCALLTYPE sc_get_text(void *p, DWORD id, WCHAR **t) {
+    C_NATIVE(IFileDialogCustomize_GetEditBoxText(s->real_custom, id, t));
     Ctl *c = ctl_find(of(p), id);
     return c && c->kind == CTL_EDIT ? co_str(c->text, t) : E_INVALIDARG;
 }
@@ -1074,6 +1089,7 @@ static HRESULT STDMETHODCALLTYPE sc_set_text(void *p, DWORD id, LPCWSTR t) {
     C_SET(IFileDialogCustomize_SetEditBoxText(s->real_custom, id, t), set_w(&c->text, t));
 }
 static HRESULT STDMETHODCALLTYPE sc_get_check(void *p, DWORD id, BOOL *on) {
+    C_NATIVE(IFileDialogCustomize_GetCheckButtonState(s->real_custom, id, on));
     Ctl *c = ctl_find(of(p), id);
     if (!on) return E_POINTER;
     if (!c || c->kind != CTL_CHECK) return E_INVALIDARG;
@@ -1109,6 +1125,7 @@ static HRESULT STDMETHODCALLTYPE sc_remove_all(void *p, DWORD id) {
     C_SET(IFileDialogCustomize_RemoveAllControlItems(s->real_custom, id), ctl_free_items(c); c->selected = (DWORD)-1);
 }
 static HRESULT STDMETHODCALLTYPE sc_get_item_state(void *p, DWORD id, DWORD item, CDCONTROLSTATEF *st) {
+    C_NATIVE(IFileDialogCustomize_GetControlItemState(s->real_custom, id, item, st));
     CtlItem *i = item_find(ctl_find(of(p), id), item);
     if (!st) return E_POINTER;
     if (!i) return E_INVALIDARG;
@@ -1120,6 +1137,7 @@ static HRESULT STDMETHODCALLTYPE sc_set_item_state(void *p, DWORD id, DWORD item
           CtlItem *i = item_find(c, item); if (i) i->state = (DWORD)st);
 }
 static HRESULT STDMETHODCALLTYPE sc_get_selected(void *p, DWORD id, DWORD *item) {
+    C_NATIVE(IFileDialogCustomize_GetSelectedControlItem(s->real_custom, id, item));
     Ctl *c = ctl_find(of(p), id);
     if (!item) return E_POINTER;
     if (!c) return E_INVALIDARG;

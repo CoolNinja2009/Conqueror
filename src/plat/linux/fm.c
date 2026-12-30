@@ -294,7 +294,7 @@ bool plat_fm_take_select(const PlatChar *folder, PlatChar *name, int cap) {
     bool ok = false;
     if (s) {
         *s = 0;
-        ok = (!strcmp(t, d) || (!t[0] && !strcmp(d, "/"))) && unlink(f) == 0 && px_wide_into(name, cap, s + 2) > 0;
+        ok = (!strcmp(t, d) || (!t[0] && !strcmp(d, "/"))) && unlink(f) == 0 && px_wide_into(name, cap, s + 2 + strspn(s + 2, "/")) > 0;      /* "///name": the folder is "/" */
     }
     free(t);
     free(d);

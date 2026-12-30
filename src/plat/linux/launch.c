@@ -36,7 +36,7 @@ bool plat_launch_install_command(PlatTool tool, PlatChar *out, int cap) {
     const char *root = px_find_program("sudo", prog, sizeof prog) ? "sudo " : px_find_program("doas", prog, sizeof prog) ? "doas " : NULL;
     for (size_t i = 0; root && i < sizeof P / sizeof P[0]; i++) {
         if (!px_find_program(P[i].prog, prog, sizeof prog)) continue;
-        int n = swprintf(out, (size_t)cap, L"/bin/sh -c \"echo '%s%s %s'; %s%s %s; r=$?; echo 'Press Enter to close this window.'; read x; exit $r\"",
+        int n = swprintf(out, (size_t)cap, L"/bin/sh -c \"echo '%hs%hs %hs'; %hs%hs %hs; r=$?; echo 'Press Enter to close this window.'; read x; exit $r\"",
                          root, P[i].line, name[tool], root, P[i].line, name[tool]);
         return n > 0;
     }
