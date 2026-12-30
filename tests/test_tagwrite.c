@@ -78,9 +78,11 @@ TEST(files_that_stay) {
     plat_set_attrs(a, PLAT_ATTR_NORMAL);
     CHECK(tagwrite_file(j, text, TAG_TITLE, &t) != TAGW_OK);
     CHECK(tagwrite_file(j, gone, TAG_TITLE, &t) == TAGW_FAILED);
+#ifdef _WIN32   /* on Linux, an open file does not stop a write */
     PlatFile *lock = plat_file_open(a, PLAT_OPEN_READ);   /* another program holds it */
     CHECK(tagwrite_file(j, a, TAG_TITLE, &t) == TAGW_FAILED);
     plat_file_close(lock);
+#endif
     PlatStat st;
     CHECK(plat_stat(a, &st) && st.size == 417 * 40);
 }
@@ -97,10 +99,12 @@ TEST(a_change_that_fails_keeps_the_undo) {
     CHECK(tagwrite_begin(j) && tagwrite_file(j, a, TAG_TITLE, &t) == TAGW_OK && tagwrite_undo_count(j) == 1);
     plat_set_attrs(b, PLAT_ATTR_READONLY);
     CHECK(tagwrite_begin(j) && tagwrite_file(j, b, TAG_TITLE, &u) == TAGW_FAILED);
-    PlatFile *lock = plat_file_open(b, PLAT_OPEN_READ);
     plat_set_attrs(b, PLAT_ATTR_NORMAL);
+#ifdef _WIN32
+    PlatFile *lock = plat_file_open(b, PLAT_OPEN_READ);
     CHECK(tagwrite_file(j, b, TAG_TITLE, &u) == TAGW_FAILED);   /* open in another program: after the old values are on the disk */
     plat_file_close(lock);
+#endif
     CHECK(tagwrite_undo_count(j) == 1 && plat_attrs(n) == PLAT_ATTR_INVALID);
     /* the program ended before the lines of its first song were in the journal: they are not lost */
     PlatFile *f = plat_file_open(n, PLAT_OPEN_WRITE | PLAT_CREATE_ALWAYS);

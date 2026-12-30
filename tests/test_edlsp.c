@@ -80,7 +80,9 @@ TEST(frames) {
 #define RG(a, b, c, d) "'range':{'start':{'line':" #a ",'character':" #b "},'end':{'line':" #c ",'character':" #d "}}"
 
 TEST(edits) {
+    /* test-text: off */
     JsonNode *j = J("[{" RG(1,0,1,3) ",'newText':'TWO'},{" RG(0,3,1,0) ",'newText':' '},{" RG(0,0,0,0) ",'newText':'a'},{" RG(0,0,0,0) ",'newText':'b\\r\\n'}]");
+    /* test-text: on */
     EdLspEdit *e;
     int n = edlsp_edits(j, &e);
     CHECK(n == 4 && !strcmp(e[0].text, "a") && !strcmp(e[1].text, "b\n") && !strcmp(e[2].text, " "));
@@ -136,7 +138,9 @@ TEST(many_edits) {
 
 TEST(completion_items) {
     JsonNode *j = J("{'isIncomplete':true,'items':[{'label':'zeta','kind':3},{'label':' alpha','sortText':'a','filterText':'al','insertText':'f(${1:int a}, $2)$0','insertTextFormat':2,"
+    /* test-text: off */
                     "'textEdit':{'insert':{'start':{'line':1,'character':2},'end':{'line':1,'character':4}},'replace':{},'newText':'g(${1|x,y|})'},'detail':'a\\nb'},{'label':''},{'x':1}]}");
+    /* test-text: on */
     EdLspItem *v;
     bool inc;
     int n = edlsp_items(j, &v, 10, &inc);
@@ -192,7 +196,9 @@ TEST(notes_and_hover) {
     free(path);
     json_free(j);
     char h[200];
+    /* test-text: off */
     j = J("{'contents':{'kind':'markdown','value':'```go\\nfunc F()\\n```\\n\\n---\\n\\n\\n# Head\\n**Bold** `code` a\\\\_b [link](http://x) *it*'}}");
+    /* test-text: on */
     edlsp_hover(j, h, sizeof h);
     CHECK(!strcmp(h, "func F()\n\nHead\nBold code a_b link *it*"));
     json_free(j);

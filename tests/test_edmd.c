@@ -54,19 +54,25 @@ TEST(blocks) {
     CHECK_MD("```c\nint *a;\n\n# b\n```\nx\n\n    y\n      z\n\nw", "C0:int *a;\n\n# b / T0:x / C0:y\n  z / T0:w");
     CHECK_MD("- a\n\n  ```\n  b\n   c\n  ```\n", "I0:a / C1:b\n c");
     CHECK_MD("```\nnever ends", "C0:never ends");
+    /* test-text: off */
     CHECK_MD("|a|b\n|-|:-:|\n| *c* | d\\|e | f |\n\nx | y", "R0:a|b / R0:_c'|d|e / T0:x | y");
+    /* test-text: on */
     CHECK_MD("<!-- a -->\n<div align=\"x\">\n\n<b>b</b>", "T0:b");
 }
 
 TEST(text) {
     CHECK_MD("a *b* **c** ***d*** ~~e~~ `f*g*` _h_ i_j_k", "T0:a _b' *c' *_d' ~e' `f*g*' _h' i_j_k");
     CHECK_MD("**a *b* c**", "T0:*a '*_b'* c'");
+    /* test-text: off */
     CHECK_MD("2 * 3 * 4 and *open and \\*no\\*", "T0:2 * 3 * 4 and *open and *no*");
+    /* test-text: on */
     CHECK_MD("[a](b.md \"t\") [c](<d e>) [f][g] [G] [x]\n\n[g]: http://h/ 'i'", "T0:a->b.md c->d e f->http://h/ G->http://h/ [x]");
     CHECK_MD("![p](q.png) ![](r.png)", "T0:!p->q.png !picture->r.png");
     CHECK_MD("see https://a.b/c_(d), <https://e.f> <g@h.i>.", "T0:see https://a.b/c_(d)->https://a.b/c_(d), https://e.f->https://e.f g@h.i->mailto:g@h.i.");
     CHECK_MD("a &lt; b &amp; &#65;&#x42; &nope; c<br>d", "T0:a < b & AB &nope; c\nd");
+    /* test-text: off */
     CHECK_MD("one  \ntwo\\\nthree\nfour", "T0:one\ntwo\nthree four");
+    /* test-text: on */
     CHECK_MD("``a ` b`` and ` lone", "T0:`a ` b' and ` lone");
 }
 

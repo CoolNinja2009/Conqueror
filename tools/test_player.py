@@ -125,8 +125,8 @@ def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     build = os.path.abspath(sys.argv[1])
-    programs = os.path.join(build, 'bin', 'Release')
-    bare, app = os.path.join(programs, 'bare.exe'), os.path.join(programs, 'ConquerorPlayer.exe')
+    programs, end = (os.path.join(build, 'bin', 'Release'), '.exe') if os.name == 'nt' else (os.path.join(build, 'bin'), '')
+    bare, app = os.path.join(programs, 'bare' + end), os.path.join(programs, 'ConquerorPlayer' + end)
     scripts = [os.path.abspath(s) for s in sys.argv[2:]] or sorted(glob.glob(os.path.join(HERE, '..', 'tests', 'bare_player', '*.test')))
     shots = os.path.join(build, 'bare-player')
     os.makedirs(shots, exist_ok=True)

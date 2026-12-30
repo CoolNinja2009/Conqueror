@@ -25,7 +25,8 @@ def program(build, name, must=True):
 def media(ffmpeg, folder):
     def make(*args):
         subprocess.run([ffmpeg, '-y', '-v', 'error', *args], cwd=folder, check=True)
-    code = ['-c:v', 'libopenh264', '-b:v', '3000k', '-g', '25', '-pix_fmt', 'yuv420p', '-c:a', 'aac']
+    listed = subprocess.run([ffmpeg, '-hide_banner', '-encoders'], capture_output=True, text=True).stdout
+    code = ['-c:v', 'libopenh264' if 'libopenh264' in listed else 'libx264', '-b:v', '3000k', '-g', '25', '-pix_fmt', 'yuv420p', '-c:a', 'aac']
     make('-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=25:d=8', '-f', 'lavfi', '-i', "aevalsrc='0.5*sin(440*2*PI*t)*lt(mod(t,1),0.5)':d=8", *code, 'first.mp4')
     make('-f', 'lavfi', '-i', 'mandelbrot=s=640x360:r=25', '-f', 'lavfi', '-i', 'sine=300:d=5', '-t', '5', *code, 'second.mp4')
     make('-f', 'lavfi', '-i', "aevalsrc='0.4*sin(220*2*PI*t)*(0.5+0.5*sin(2*PI*t/3))':d=6", 'song.wav')

@@ -35,6 +35,8 @@ def main():
     build = sys.argv[1]
     bare, app = program(build, 'bare'), program(build, 'Conqueror')
     scripts = [os.path.abspath(s) for s in sys.argv[2:]] or sorted(glob.glob(os.path.join(HERE, '..', 'tests', 'bare', '*.test')))
+    if os.name != 'nt':                 # a script with the line "# Windows only" tests a screen that other systems do not have
+        scripts = [s for s in scripts if '# Windows only' not in open(s, encoding='utf-8').read().splitlines()]
     env = {k: v for k, v in os.environ.items() if not k.startswith('CONQUEROR_STATE')}
 
     def run(script):

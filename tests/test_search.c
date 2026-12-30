@@ -461,7 +461,7 @@ TEST(content_regex_and_its_errors) {
     s = wait_done(l);
     CHECK(s.count == 1 && find(l, &s, "crlf.txt", "") >= 0);
     fs_release(l);
-    l = grep("lines;\\r", true, false);   /* a search for \r itself */
+    l = grep("lines;\\r", true, false);   /* a regex for \r itself */
     s = wait_done(l);
     CHECK(s.count == 1 && find(l, &s, "crlf.txt", "") >= 0);
     fs_release(l);

@@ -138,6 +138,13 @@ void plat_clip_handoff_free(PlatClipHandoff *h) { if (h) { plat_clip_data_releas
 /* ---- what Conqueror puts on the clipboard ---- */
 
 static PlatAtomic seq = 1;
+/* A hidden test (plat_test_run) has no display, and so no clipboard of SDL. Its files are here, and the clipboard of the user stays as it is. */
+static PlatClipData *test_files;
+static void test_put(PlatClipData *d) {
+    plat_clip_data_release(test_files);
+    test_files = d;
+    plat_atomic_inc(&seq);
+}
 static bool SDLCALL seen(void *user, SDL_Event *e) {
     (void)user;
     if (e->type == SDL_EVENT_CLIPBOARD_UPDATE) plat_atomic_inc(&seq);
@@ -169,6 +176,11 @@ bool plat_clip_put_files(const PlatChar *const *paths, int count, bool cut, void
     static const char *mimes[] = { GNOME, KDE, URIS, "text/plain;charset=utf-8", "text/plain" };
     (void)owner;
     PlatClipData *d = from_paths(paths, count);
+    if (d && plat_test_run()) {
+        d->effect = cut ? PLAT_CLIP_EFFECT_MOVE : PLAT_CLIP_EFFECT_COPY;
+        test_put(d);
+        return true;
+    }
     Offer *o = d ? calloc(1, sizeof *o) : NULL;
     if (!o) { plat_clip_data_release(d); return px_fail(PLAT_ERR_NOT_ENOUGH_MEMORY); }
     o->cut = cut;
@@ -199,6 +211,7 @@ static char *read_format(const char *mime, size_t *n) {
 }
 
 PlatClipData *plat_clip_get(void) {
+    if (plat_test_run() && test_files) { test_files->refs++; return test_files; }
     PlatClipData *d = sd_data();
     size_t n;
     if (!d) return NULL;
@@ -224,7 +237,7 @@ int plat_clip_get_files(PlatChar ***out, uint32_t *effect, void *owner) {
 
 /* The data of an X11 clipboard ends with its owner. A clipboard manager keeps text; files stay only while Conqueror runs. */
 void plat_clip_flush(void) {}
-bool plat_clip_has_files(void) { return has(GNOME) || has(URIS); }
+bool plat_clip_has_files(void) { return plat_test_run() ? test_files != NULL : has(GNOME) || has(URIS); }
 bool plat_clip_has_text(void) { return SDL_HasClipboardText(); }
 bool plat_clip_has_image(void) { return has("image/png") || has("image/bmp") || has("image/jpeg"); }
 
@@ -256,7 +269,9 @@ void *plat_clip_encode_png(void *bitmap, uint32_t *count) { (void)bitmap; *count
 uint32_t plat_clip_seq(void) { watch(); return (uint32_t)plat_atomic_get(&seq); }
 void plat_clip_moved(uint32_t s, void *owner) {
     (void)owner;
-    if (s == plat_clip_seq()) SDL_ClearClipboardData();
+    if (s != plat_clip_seq()) return;
+    if (plat_test_run()) test_put(NULL);
+    else SDL_ClearClipboardData();
 }
 
 /* The block of files: a count and the strings. */

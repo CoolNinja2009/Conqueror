@@ -27,8 +27,10 @@ TEST(patterns) {
     CHECK(!edconfig_match("[!ab].c", "b.c"));
     CHECK(edconfig_match("[!ab].c", "x.c"));
     CHECK(edconfig_match("[a.c", "[a.c"));
+    /* test-text: off */
     CHECK(edconfig_match("\\*.c", "*.c"));
     CHECK(!edconfig_match("\\*.c", "a.c"));
+    /* test-text: on */
     CHECK(!edconfig_match("*a*a*a*a*a*a*a*a*a*a*a*b", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));   /* it ends */
 }
 

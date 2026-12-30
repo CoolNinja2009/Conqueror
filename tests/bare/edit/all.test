@@ -29,7 +29,7 @@ click button "Music"
 expect list-item "Music song.wav"
 key escape
 wait 60
-expect text "Reading the keyframes: 0%" gone
+expect text "Reading the keyframes: 0%" absent
 wait 60
 shot "all-preview.png"
 key shortcut+e

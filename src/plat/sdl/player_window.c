@@ -178,7 +178,7 @@ bool plat_playwin_attach(const PlatPlayHooks *hooks) {
     H = hooks;
     W = sd_window();
     if (W) SDL_SetEventFilter(filter, NULL);
-    return W != NULL;
+    return W != NULL || plat_test_run();   /* a hidden test has no window */
 }
 void     plat_playwin_destroy(void) { SDL_SetEventFilter(NULL, NULL); W = NULL; }
 intptr_t plat_playwin_video_id(void) { return 0; }
@@ -187,7 +187,7 @@ void     plat_playwin_disable_video_children(void) {}
 void     plat_playwin_square_corners(bool square) { (void)square; }
 void     plat_playwin_set_direct(bool on) { (void)on; }
 void     plat_playwin_set_pip(bool on) { pip = on; }
-bool     plat_playwin_ready(void) { return W != NULL; }
+bool     plat_playwin_ready(void) { return W != NULL || plat_test_run(); }
 
 /* The rectangles have pixels. SDL counts in points in Wayland. */
 static PlatPlayRect pixels(SDL_Rect r) {
@@ -196,7 +196,7 @@ static PlatPlayRect pixels(SDL_Rect r) {
 }
 bool plat_playwin_rect(PlatPlayRect *r) {
     SDL_Rect a = { 0, 0, 0, 0 };
-    if (!W) return false;
+    if (!W) { *r = pixels(a); return plat_test_run(); }
     SDL_GetWindowPosition(W, &a.x, &a.y);
     SDL_GetWindowSize(W, &a.w, &a.h);
     *r = pixels(a);
@@ -232,8 +232,11 @@ void plat_playwin_keep_awake(bool on) {
     if (on) SDL_DisableScreenSaver();
     else SDL_EnableScreenSaver();
 }
-bool plat_playwin_mouse_inside(void) { return W && SDL_GetMouseFocus() == W; }
-bool plat_playwin_shown(void) { return W && !(SDL_GetWindowFlags(W) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED)); }
+bool plat_playwin_mouse_inside(void) { return W ? SDL_GetMouseFocus() == W : plat_test_run(); }
+bool plat_playwin_shown(void) {
+    if (!W) return plat_test_run();
+    return !(SDL_GetWindowFlags(W) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED));
+}
 
 /* ---- other system calls of the player ---- */
 

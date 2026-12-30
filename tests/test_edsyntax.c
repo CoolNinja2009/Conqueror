@@ -363,14 +363,24 @@ TEST(large_text_in_parts) {
      * up to two times that while other programs share the processor), and the call after it ends that work (about
      * 5 ms, and up to 9 ms). These two calls have limits of their own. All other calls end within 2 ms of the
      * budget. */
-    int over = 0;
+    int over = 0, allowed = 0;
+    double other = 0;
     for (int i = 0; ran && i < calls; i++)
-        if (i != slow && i != slow + 1 && ran[i] > 4 + 2) over++;
+        if (i != slow && i != slow + 1) {
+            if (ran[i] > 4 + 2) over++;
+            if (ran[i] > other) other = ran[i];
+        }
+#ifndef _WIN32
+    /* In a virtual PC, the time of a thread on Linux also counts the pauses that the host makes: a plain loop of 4 ms
+     * was over 6 ms in up to 9 of 80 rounds. A callback that does not stop the work makes most calls long, or one
+     * call very long. */
+    allowed = calls / 6;
+#endif
     double after = ran && slow + 1 < calls ? ran[slow + 1] : 0;
     printf("  %zu bytes, %d lines: %d calls, the slowest %.2f ms (call %d, %.2f ms on the wall clock), the next "
            "%.2f ms, %d other calls over the budget\n", d.len, d.lines, calls, ran ? ran[slow] : 0.0, slow, worst_wall,
            after, over);
-    CHECK(ran && !more && calls > 1 && over == 0 && ran[slow] < 50.0 && after < 20.0);
+    CHECK(ran && !more && calls > 1 && over <= allowed && other < 20.0 && ran[slow] < 50.0 && after < 20.0);
     free(ran);
     CHECK(tok_at(s, &d, d.lines / 2, 0) == ED_TOK_TYPE);
     QueryPerformanceCounter(&a);

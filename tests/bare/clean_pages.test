@@ -1,4 +1,5 @@
 # The pages Windows, Apps and Startup of Clean, with made-up lists. No button changes the PC.
+# Windows only
 key shortcut+l
 key shortcut+a
 type ":clean apps"

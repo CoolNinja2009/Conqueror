@@ -92,6 +92,15 @@ All commands of a script are in `../Bare/docs/TESTING.md`. These points are spec
 - `CONQUEROR_APPEARANCE=normal`, `nexus` or `theme-ink` selects the look. `--gpu` also draws the shaders.
 - `bare time <Conqueror.exe>` measures the start.
 
+The scripts also run on Linux, without a display (`test_hidden.py`, `test_editor.py`, `test_player.py`, `test_video_editor.py`):
+
+1. Build Conqueror. Its build folder also has `bare/bare`.
+2. Make a link to it next to the program: `ln -s ../bare/bare <build folder>/bin/bare`.
+3. Run the scripts one after the other. A slow computer that does other work gives false failures.
+
+A script with the line `# Windows only` does not run on Linux. `bare` drives the app without a window, so test the window itself with
+`tools/linux/x11_session.sh`. A build in `/dev/shm` goes away when your last session ends (`RemoveIPC` of systemd): keep one session open.
+
 ### The pages of Clean
 
 The pages Windows, Apps and Startup show made-up lists in a hidden test, and with `CONQUEROR_PC_SAMPLE=1` in a build with developer tools.

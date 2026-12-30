@@ -6,7 +6,7 @@ Each case has its own folder with made-up files and its own state folder. A case
 (docs/notes/testing.md), and then a check of the files on the disk. "kill" ends the app in the middle of its script, as a crash does.
 --shots copies the pictures of the scripts to a folder. --keep leaves the folders of the cases that failed.
 """
-import os, shutil, struct, subprocess, sys, tempfile, time
+import os, shutil, signal, struct, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -21,6 +21,17 @@ def program(build, name):
             if os.path.isfile(p):
                 return os.path.abspath(p)
     sys.exit(f'{name} is not in {build}. Build the target Conqueror first.')
+
+
+def kill_tree(pid):
+    """Linux: kills a process and all that it started. r.kill() alone lets the app live."""
+    found = subprocess.run(['pgrep', '-P', str(pid)], capture_output=True, text=True).stdout.split()
+    for child in found:
+        kill_tree(int(child))
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
 class Case:
@@ -63,7 +74,8 @@ class Case:
         env = {k: v for k, v in os.environ.items() if not k.startswith('CONQUEROR_STATE')}
         env.update(CONQUEROR_STATE_DIR=self.state, **self.env)
         cmd = [program(self.build, 'bare'), 'test', program(self.build, 'Conqueror'), p, '--timeout', '55', '--size', '1200x800', '--', self.dir]
-        r = subprocess.Popen(cmd, cwd=self.root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        r = subprocess.Popen(cmd, cwd=self.root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             start_new_session=os.name != 'nt')
         if kill:
             end = time.time() + 40
             while time.time() < end and r.poll() is None and not kill():
@@ -72,6 +84,8 @@ class Case:
                 raise AssertionError('the app ended before the kill:\n' + r.stdout.read().decode('utf-8', 'replace'))
             if os.name == 'nt':
                 subprocess.run(['taskkill', '/F', '/T', '/PID', str(r.pid)], capture_output=True)
+            else:
+                kill_tree(r.pid)
             r.kill()
         text = r.communicate()[0].decode('utf-8', 'replace')
         self.log.append(text)

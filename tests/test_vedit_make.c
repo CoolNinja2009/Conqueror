@@ -48,7 +48,7 @@ static bool export(const VeditList *l, VeditOptions o, wchar_t *out) {
     char err[400] = "";
     out[0] = 0;
     o.folder = outdir;
-    if (o.encode) o.force = VEDIT_ENC_OPENH264;
+    if (o.encode) o.force = caps.libopenh264 ? VEDIT_ENC_OPENH264 : VEDIT_ENC_X264;
     VeditPlan *p = vedit_plan_new();
     bool ok = vedit_plan_build(l, &o, &caps, ffmpeg, p, err, (int)sizeof err);
     if (!ok) printf("  plan: %s\n", err);
@@ -507,7 +507,7 @@ int main(int argc, char **argv) {
         { "reverse", p_reverse }, { "keep", p_keep }, { "project", p_project } };
     if (!vedit_tools(ffmpeg, ffprobe, VEDIT_PATH)) { printf("skipped: no ffmpeg\n"); return 77; }
     CHECK(vedit_caps(ffmpeg, &caps) && caps.no_filter == 0 && !caps.no_mp3);
-    if (!caps.libopenh264) { printf("skipped: no libopenh264\n"); return 77; }
+    if (!caps.libopenh264 && !caps.libx264) { printf("skipped: no H.264 encoder\n"); return 77; }
     wchar_t name[60];
     _snwprintf(name, 60, L"vedit_make_%hs", argc > 1 ? argv[1] : "all");
     fx_begin(name);

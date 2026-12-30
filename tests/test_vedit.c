@@ -2295,7 +2295,9 @@ TEST(t_plan_keep) {   /* chapters and subtitles stay in a copy */
     VeditPlan *p = build(l, false, VEDIT_BALANCED, 0, &caps, folder, NULL, err, true);
     join_step(&p->steps[0], got, sizeof got);
     CHECK(has_text(got, "-map 0:s? -map_chapters 1") && !has_text(got, " -sn") && has_text(got, "-f ffmetadata -i"));
+    /* test-text: off */
     CHECK(p->ntexts == 1 && has_text(p->texts[0].text, "START=0\nEND=1000000\ntitle=One \\= 1\\; \\#\n") &&
+    /* test-text: on */
           has_text(p->texts[0].text, "START=1000000\nEND=6000000\ntitle=Two\n"));
     vedit_plan_free(p);
     free(p);
@@ -2366,6 +2368,7 @@ TEST(t_project) {
     CHECK(!vedit_project_parse("conqueror-video-edit 1\nclip video=0 in=0 out=5\n", NULL, NULL, &y, err, sizeof err) && has_text(err, "damaged"));
     CHECK(!vedit_project_parse("conqueror-video-edit 1\nvideo path=a\nlogo from=0 to=5 file=7\n", NULL, NULL, &y, err, sizeof err));
     CHECK(!vedit_project_parse("conqueror-video-edit 1\nvideo path=a\nclip video=9 in=0 out=5\n", NULL, NULL, &y, err, sizeof err));
+#ifdef _WIN32   /* Linux has no paths of servers */
     /* A path of another server is not opened: only a server that the user knows, or the one of the project. */
     const char *evil = "conqueror-video-edit 1\nvideo path=\\\\evil\\s\\x.mp4\nclip video=0 in=0 out=5\n";
     r = vedit_project_parse(evil, L"C:\\p\\a.cqedit", L"|nas|", &y, err, sizeof err);
@@ -2375,6 +2378,7 @@ TEST(t_project) {
     vedit_list_free(r);
     wchar_t srv[64];
     CHECK(vedit_server_of(L"\\\\nas\\s\\x", srv, 64) && !wcscmp(srv, L"nas") && !vedit_server_of(L"\\\\?\\C:\\x", srv, 64) && !vedit_server_of(L"C:\\x", srv, 64));
+#endif
     CHECK(vedit_server_known(L"|a|NAS|", L"nas") && !vedit_server_known(L"|nas2|", L"nas") && !vedit_server_known(L"|xnas|", L"nas") && !vedit_server_known(L"", L"nas") && !vedit_server_known(NULL, L"nas"));
     for (size_t n = strlen(text); n > 0; n--) {
         text[n - 1] = 0;
