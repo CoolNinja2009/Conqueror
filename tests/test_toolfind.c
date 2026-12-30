@@ -3,11 +3,21 @@
 
 #include <stdlib.h>
 
+#include "plat/plat_base.h"
 #include "runout.h"
 #include "toolfind.h"
 
 #define NAME L"cq-no-such-tool"
-#define EXE NAME L".exe"
+#define EXE NAME PLAT_EXE
+#ifdef _WIN32
+#define HOME_VARIABLE L"LOCALAPPDATA"
+#define HOME_DIR L"local\\Microsoft\\WinGet\\Links"
+#define MORE_PATH L";C:\\"
+#else
+#define HOME_VARIABLE L"HOME"
+#define HOME_DIR L"local\\.local\\bin"
+#define MORE_PATH L":/"
+#endif
 
 static bool finds(const wchar_t *program, const wchar_t *want) {
     wchar_t out[1024] = L"", full[1024], base[1024] = L"";
@@ -20,20 +30,20 @@ static bool finds(const wchar_t *program, const wchar_t *want) {
 }
 
 TEST(order) {
-    static const wchar_t *const dirs[] = { L"app", L"app\\tools", L"app\\player", L"local", L"local\\Microsoft", L"local\\Microsoft\\WinGet", L"local\\Microsoft\\WinGet\\Links", L"path", L"own" };
+    static const wchar_t *const dirs[] = { L"app", L"app\\tools", L"app\\player", L"local", L"local\\Microsoft", L"local\\Microsoft\\WinGet", L"local\\.local", HOME_DIR, L"path", L"own" };
     wchar_t local[1024], path[2200], own[1024];
-    for (int i = 0; i < 9; i++) fx_dir(dirs[i]);
+    for (int i = 0; i < (int)(sizeof dirs / sizeof *dirs); i++) fx_dir(dirs[i]);
     fx_path(local, L"local");
     fx_path(path, L"path");
     fx_path(own, L"own\\" EXE);
-    wcscat(path, L";C:\\");
-    SetEnvironmentVariableW(L"LOCALAPPDATA", local);
+    wcscat(path, MORE_PATH);
+    SetEnvironmentVariableW(HOME_VARIABLE, local);
     SetEnvironmentVariableW(L"PATH", path);
     CHECK(finds(L"app\\Conqueror.exe", NULL));
     fx_file(L"path\\" EXE, "x");
     CHECK(finds(L"app\\Conqueror.exe", L"path\\" EXE));
-    fx_file(L"local\\Microsoft\\WinGet\\Links\\" EXE, "x");
-    CHECK(finds(NULL, L"local\\Microsoft\\WinGet\\Links\\" EXE));
+    fx_file(HOME_DIR L"\\" EXE, "x");
+    CHECK(finds(NULL, HOME_DIR L"\\" EXE));
     fx_file(L"app\\" EXE, "x");
     CHECK(finds(L"app\\Conqueror.exe", L"app\\" EXE));
     CHECK(finds(L"app\\player\\ConquerorPlayer.exe", L"app\\" EXE));
