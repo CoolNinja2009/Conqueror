@@ -94,9 +94,8 @@ All commands of a script are in `../Bare/docs/TESTING.md`. These points are spec
 
 The scripts also run on Linux, without a display (`test_hidden.py`, `test_editor.py`, `test_player.py`, `test_video_editor.py`):
 
-1. Build Conqueror. Its build folder also has `bare/bare`.
-2. Make a link to it next to the program: `ln -s ../bare/bare <build folder>/bin/bare`.
-3. Run the scripts one after the other. A slow computer that does other work gives false failures.
+1. Build Conqueror. The build also puts `bare` into `<build folder>/bin`.
+2. Run the scripts one after the other. A slow computer that does other work gives false failures.
 
 A script with the line `# Windows only` does not run on Linux. `bare` drives the app without a window, so test the window itself with
 `tools/linux/x11_session.sh`. A build in `/dev/shm` goes away when your last session ends (`RemoveIPC` of systemd): keep one session open.

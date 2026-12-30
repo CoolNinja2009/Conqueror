@@ -1,5 +1,5 @@
 # open: Music
-# file: player-log.txt matches \A\w+ \w{16} o \d+ \d+ n \d+ 0\n\w+ \w{16} o \d+ \d+ p \d+ \w{16}\n\w+ \w{16} h \d+ \d+ q \d+ \w{16}\n\Z
+# file: player-log.txt matches \A\w+ \w{16} o \d+ \d+ n \d+ 0\n\w+ \w{16} o \d+ \d+ p \d+ [1-9a-f]\w{0,15}\n\w+ \w{16} h \d+ \d+ q \d+ [1-9a-f]\w{0,15}\n\Z
 # The first song in order, the next one with the button, one by hand, and the end of the player.
 click button "Queue"
 expect list-item "Glass Garden, Mira Vale"

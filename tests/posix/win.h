@@ -347,6 +347,18 @@ WX BOOL SetEnvironmentVariableW(LPCWSTR name, LPCWSTR value) {
     free(v);
     return ok;
 }
+
+/* As in the C library of Microsoft, no value removes the variable. */
+WX int _putenv_s(const char *name, const char *value) { return *value ? setenv(name, value, 1) : unsetenv(name); }
+
+WX int _putenv(const char *text) {
+    const char *eq = strchr(text, '=');
+    char name[128];
+    if (!eq || eq == text || (size_t)(eq - text) >= sizeof name) return -1;
+    memcpy(name, text, (size_t)(eq - text));
+    name[eq - text] = 0;
+    return _putenv_s(name, eq + 1);
+}
 WX int _wputenv(const wchar_t *pair) {   /* "NAME=value", or "NAME=" to remove it */
     wchar_t name[256];
     const wchar_t *eq = wcschr(pair, L'=');

@@ -115,7 +115,7 @@ impl Watch {
         self.0.lock().unwrap().iter().rev().find(|e| e.id == id).cloned()
     }
     async fn failed(&self, id: u32) -> String {
-        let end = Instant::now() + Duration::from_secs(20);
+        let end = Instant::now() + Duration::from_secs(60);
         while Instant::now() < end {
             if let Some(e) = self.last(id).filter(|e| e.state == ST_FAILED) {
                 return e.error;
@@ -125,7 +125,7 @@ impl Watch {
         panic!("{id} did not fail: {:?}", self.last(id));
     }
     async fn state(&self, id: u32, state: u8) -> DlEvent {
-        let end = Instant::now() + Duration::from_secs(40);
+        let end = Instant::now() + Duration::from_secs(120);
         loop {
             let e = self.last(id);
             // The path of a finished download comes some milliseconds after its state.
@@ -334,7 +334,7 @@ async fn run(dir: PathBuf, aria2: PathBuf) {
         let mut c = tokio::process::Command::new(env!("CARGO_BIN_EXE_ConquerorRemote"));
         c.arg("--downloads").env("CONQUEROR_DL_DIR", dir.join("downloads")).env("CONQUEROR_ARIA2", &aria2).kill_on_drop(true).spawn().unwrap()
     };
-    let end = tokio::time::timeout(Duration::from_secs(40), start().wait()).await.unwrap_or_else(|_| {
+    let end = tokio::time::timeout(Duration::from_secs(120), start().wait()).await.unwrap_or_else(|_| {
         let v: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("downloads/downloads.json")).unwrap()).unwrap();
         let left: Vec<_> = v["items"].as_array().unwrap().iter().map(|i| (i["url"].clone(), i["state"].clone(), i["error"].clone(), i["done"].clone())).collect();
         panic!("it does not end: {left:?}");

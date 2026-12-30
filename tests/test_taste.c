@@ -94,7 +94,7 @@ static double unit(uint64_t *s) { return (double)(rnd(s) >> 11) / 90071992547409
 #define EACH 20       /* songs of the shuffle on one day */
 
 /* The early skips of a listener with secret likes. Each day: some songs by hand, then 20 songs of a new smart shuffle. */
-static int listen(uint64_t seed, bool learn) {
+static int listen_to(uint64_t seed, bool learn) {
     static ShuffleSong s[SONGS];
     static char artist[SONGS][16];
     static double wants[SONGS], last[SONGS];
@@ -145,7 +145,7 @@ static int listen(uint64_t seed, bool learn) {
 TEST(a_made_listener) {
     int was = 0, now = 0;
     for (uint64_t seed = 1; seed <= 5; seed++) {
-        int a = listen(seed, false), b = listen(seed, true);
+        int a = listen_to(seed, false), b = listen_to(seed, true);
         printf("  listener %d: %d early skips of %d with the old rules, %d with the new ones\n", (int)seed, a, DAYS * EACH, b);
         was += a, now += b;
     }

@@ -270,6 +270,12 @@ def main():
             return r.returncode, log
 
     bad = 0
+    # The names from the sound need the fingerprints of ffmpeg. The one of Arch Linux makes none.
+    sound = [s for s in scripts if '# sound: yes' in open(s, encoding='utf-8').read()]
+    if sound and 'Muxer chromaprint' not in subprocess.run([ffmpeg or find_ffmpeg(build), '-hide_banner', '-h', 'muxer=chromaprint'], capture_output=True, text=True).stdout:
+        for s in sound:
+            print('left out ' + os.path.basename(s) + ': this ffmpeg has no chromaprint')
+            scripts.remove(s)
     with ThreadPoolExecutor(4) as pool:
         for script, (code, text) in zip(scripts, pool.map(run, scripts)):
             print(('passed  ' if code == 0 else 'FAILED  ') + os.path.basename(script))

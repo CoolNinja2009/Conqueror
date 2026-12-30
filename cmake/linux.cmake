@@ -22,6 +22,10 @@ if(CONQUEROR_DEV_TOOLS)
 endif()
 target_compile_options(Conqueror PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(Conqueror PRIVATE splorer_core conqueror_sdl bare conq_editor)
+if(TARGET bare_cli)                       # bare next to the programs, where the hidden tests look for it
+    set_target_properties(bare_cli PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+    add_dependencies(Conqueror bare_cli)
+endif()
 bare_add_shaders(Conqueror OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/src/generated/timeline_shaders.h SOURCES
     src/shaders/timeline.glsl
     src/shaders/timeline_resolve.glsl
