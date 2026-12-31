@@ -139,7 +139,7 @@ void mediaget_get(MediaInfo *out);
 void mediaget_quit(void);
 ```
 
-- [ ] **Step 1:** Write the tests with a local server and small packages:
+- [x] **Step 1:** Write the tests with a local server and small packages:
   - `fresh`: both folders appear, `package.txt` has the SHA-256, no `.new` or `.old` stays.
   - `current`: a correct `package.txt` causes no request.
   - `adopt`: correct files without `package.txt` cause no request, and `package.txt` appears.
@@ -151,10 +151,10 @@ void mediaget_quit(void);
   - `two`: two processes at once cause one download, and both end with `MEDIA_READY`.
   - `steps`: a stop after each step of the exchange. The next start always ends with one complete folder.
   - `from_file`: a correct file is used, and a wrong one gives `MEDIA_BAD_FILE`.
-- [ ] **Step 2:** Run them. They fail at the link.
-- [ ] **Step 3:** Write `mediaget.c` as section 5 of the design. The lock is a file in the state folder that is open without share, as the `.part` of `update.c`.
-- [ ] **Step 4:** Run them until they pass, then ten times more. No run fails.
-- [ ] **Step 5:** Commit.
+- [x] **Step 2:** Run them. They fail at the link.
+- [x] **Step 3:** Write `mediaget.c` as section 5 of the design. The lock is a file in the state folder that is open without share, as the `.part` of `update.c`.
+- [x] **Step 4:** Run them until they pass, then ten times more. No run fails.
+- [x] **Step 5:** Commit.
 
 ### Task 5: the app
 

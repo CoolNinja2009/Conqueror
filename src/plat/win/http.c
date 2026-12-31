@@ -2,6 +2,8 @@
  * for a few small answers for each song, so a kept connection gives nothing. */
 #include "win.h"
 
+#include <initguid.h>
+#include <netlistmgr.h>
 #include <stdlib.h>
 #include <string.h>
 #include <winhttp.h>
@@ -193,4 +195,16 @@ bool plat_http_stream(const char *url, const char *user_agent, uint32_t timeout_
     http_close(&h);
     if (err) SetLastError(err);
     return !err;
+}
+
+bool plat_http_metered(void) {
+    HRESULT com = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    INetworkCostManager *m = NULL;
+    DWORD cost = 0;
+    bool yes = SUCCEEDED(CoCreateInstance(&CLSID_NetworkListManager, NULL, CLSCTX_ALL, &IID_INetworkCostManager, (void **)&m)) &&
+               SUCCEEDED(m->lpVtbl->GetCost(m, &cost, NULL)) &&
+               (cost & (NLM_CONNECTION_COST_FIXED | NLM_CONNECTION_COST_VARIABLE | NLM_CONNECTION_COST_OVERDATALIMIT | NLM_CONNECTION_COST_ROAMING));
+    if (m) m->lpVtbl->Release(m);
+    if (SUCCEEDED(com)) CoUninitialize();
+    return yes;
 }

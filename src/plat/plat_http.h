@@ -43,4 +43,7 @@ typedef struct PlatHttpHead {
 bool plat_http_stream(const char *url, const char *user_agent, uint32_t timeout_ms, uint64_t from, const char *etag,
                       bool (*take)(void *user, const void *bytes, uint32_t n), void *user, PlatAtomic *cancel, PlatHttpHead *head);
 
+/* The connection to the internet costs money for the data, or has a limit (Windows only). False when the system does not know it. */
+bool plat_http_metered(void);
+
 #endif
