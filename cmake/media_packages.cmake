@@ -18,6 +18,7 @@ endfunction()
 macro(conqueror_media_package name version)
     cmake_parse_arguments(MP "" "URL;SIZE;SHA256" "FILES" ${ARGN})
     set(MEDIA_FILES_${name} "${MP_FILES}")
+    math(EXPR MEDIA_MB_${name} "(${MP_SIZE} + 524288) / 1048576")      # for the texts of setup
     set(mp_rows "")
     set(mp_left ${MP_FILES})
     set(mp_n 0)

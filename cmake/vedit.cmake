@@ -65,8 +65,8 @@ set_tests_properties(vedit_export PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 # BtbN FFmpeg-Builds (the download page of ffmpeg.org links to it). CMake fetches one fixed dated release, checked
 # against the SHA-256 in the release's checksums.sha256, and copies the two programs and their DLLs unchanged to
 # the folder ffmpeg next to Conqueror.exe (docs/plans/m33-small-setup.md). It is the "shared" build: both programs use
-# the same DLLs, so it needs 168 MB and not 268 MB. Each start is about 3 ms slower, measured on 2026-12-31. The installer ships them with the license file of the zip and third_party/ffmpeg/SOURCE.txt.
-# Conqueror never downloads a program at run time. When no ffmpeg is there, fs_find_tool looks for one on PATH.
+# the same DLLs, so it needs 168 MB and not 268 MB. Each start is about 3 ms slower, measured on 2026-12-31. The portable ZIP ships them with the license file of the zip and third_party/ffmpeg/SOURCE.txt.
+# An installed Conqueror downloads its ffmpeg (src/mediaget.h, cmake/media_packages.cmake). When no ffmpeg is there, fs_find_tool looks for one on PATH.
 # To update: take a new lgpl-shared zip and its line in checksums.sha256 from https://github.com/BtbN/FFmpeg-Builds/releases
 # (a dated autobuild tag, never "latest"). Then update the cache folder name, THIRD_PARTIES.md and SOURCE.txt.
 # SPLORER_FFMPEG_DIR names another folder with bin/ffmpeg.exe, bin/ffprobe.exe, their DLLs (none for a static build) and LICENSE.txt.

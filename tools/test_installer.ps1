@@ -2,8 +2,8 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tools\test_installer.ps1 -Setup <newer setup.exe> [-Older <older setup.exe>]
 #
-# Installs silently into a unique temp folder, checks the app files (including rg.exe, ffmpeg.exe, ffprobe.exe and
-# their licenses), the
+# Installs silently into a unique temp folder, checks the app files (including rg.exe and the licenses of ffmpeg, but
+# no ffmpeg and no libmpv), the
 # HKCU Uninstall key and the Start menu shortcut, then checks that an update and uninstall preserve a
 # user-created file. With -Older, it also installs the older setup into its own test folder, puts a user file
 # there, installs the newer setup over it, and checks DisplayVersion, the user file, and that files only the
@@ -61,7 +61,7 @@ function Wait-Gone([string]$uninstallerPath) {
 
 "Installing $Setup silently into $app"
 # NSIS wants /D last and unquoted, so the arguments go as one string.
-$p = Start-AndWait $Setup "/S /D=$app"
+$p = Start-AndWait $Setup "/S /NOMEDIA /D=$app"
 Check 'setup exits 0' ($p.ExitCode -eq 0)
 Check 'Conqueror.exe is installed' (Test-Path -LiteralPath (Join-Path $app 'Conqueror.exe'))
 Check 'ConquerorVLC.exe is installed' (Test-Path -LiteralPath (Join-Path $app 'ConquerorVLC.exe'))
@@ -72,12 +72,10 @@ Check 'ripgrep licenses are installed (licenses\ripgrep)' (Test-Path -LiteralPat
 Check 'ripgrep COPYING is installed' (Test-Path -LiteralPath (Join-Path $app 'licenses\ripgrep\COPYING'))
 Check 'ripgrep LICENSE-MIT is installed' (Test-Path -LiteralPath (Join-Path $app 'licenses\ripgrep\LICENSE-MIT'))
 Check 'ripgrep UNLICENSE is installed' (Test-Path -LiteralPath (Join-Path $app 'licenses\ripgrep\UNLICENSE'))
-Check 'ffmpeg.exe is installed' (Test-Path -LiteralPath (Join-Path $app 'ffmpeg\ffmpeg.exe'))
-Check 'ffprobe.exe is installed' (Test-Path -LiteralPath (Join-Path $app 'ffmpeg\ffprobe.exe'))
-Check 'ffplay.exe is not installed' (-not (Test-Path -LiteralPath (Join-Path $app 'ffmpeg\ffplay.exe')))
-Check 'the DLLs of ffmpeg are in its folder only' ((Test-Path -Path (Join-Path $app 'ffmpeg\avcodec-*.dll')) -and -not (Test-Path -Path (Join-Path $app 'avcodec-*.dll')))
-& (Join-Path $app 'ffmpeg\ffmpeg.exe') -v error -version | Out-Null
-Check 'ffmpeg.exe starts' ($LASTEXITCODE -eq 0)
+# setup has no media tools: Conqueror downloads them (tools/test_media.py). /NOMEDIA stops that, so this test needs no server
+foreach ($name in 'ffmpeg.exe', 'ffprobe.exe', 'libmpv-2.dll', 'ffmpeg', 'mpv') {
+    Check "setup installs no $name" (-not (Test-Path -LiteralPath (Join-Path $app $name)))
+}
 Check 'ffmpeg licenses are installed (licenses\ffmpeg)' (Test-Path -LiteralPath (Join-Path $app 'licenses\ffmpeg') -PathType Container)
 Check 'ffmpeg LICENSE.txt is installed' (Test-Path -LiteralPath (Join-Path $app 'licenses\ffmpeg\LICENSE.txt'))
 Check 'ffmpeg COPYING.GPLv3 is installed' (Test-Path -LiteralPath (Join-Path $app 'licenses\ffmpeg\COPYING.GPLv3'))
@@ -87,7 +85,6 @@ Check 'ffmpeg notice of libaom is installed (licenses\ffmpeg\notices\libaom.txt)
 Check 'uninstaller is installed' (Test-Path -LiteralPath $uninstaller)
 # Conqueror Player is on by default (when the build had libmpv): next to the app, not in a folder of its own
 if (Test-Path -LiteralPath (Join-Path $app 'ConquerorPlayer.exe')) {
-    Check 'libmpv-2.dll is in the folder mpv only' ((Test-Path -LiteralPath (Join-Path $app 'mpv\libmpv-2.dll')) -and -not (Test-Path -LiteralPath (Join-Path $app 'libmpv-2.dll')))
     Check "mpv's license is installed" (Test-Path -LiteralPath (Join-Path $app 'licenses\mpv\LICENSE.GPL'))
 } else { "     (no Conqueror Player in this installer)" }
 Check 'no staging folder is left (player)' (-not (Test-Path -LiteralPath (Join-Path $app 'player')))
@@ -130,7 +127,7 @@ if (Test-Path -LiteralPath $uninstaller) {
         Check 'a program has the dialog DLL loaded' ((Test-Path -LiteralPath $ready) -and (Get-Content -LiteralPath $ready) -ne '0')
 
         'Updating the test installation silently'
-        $p = Start-AndWait $Setup "/S /D=$app"
+        $p = Start-AndWait $Setup "/S /NOMEDIA /D=$app"
         Check 'update exits 0' ($p.ExitCode -eq 0)
         Check 'update moves the loaded dialog DLL' (Test-Path -LiteralPath ($dll.FullName -replace '\.dll$', '.old1.dll'))
         Check 'update writes the dialog DLL again' (Test-Path -LiteralPath $dll.FullName)
@@ -194,7 +191,7 @@ if ($Older) {
     [IO.File]::WriteAllText($userFileOlder, $contentsOlder)
 
     "Updating the older installation with $Setup silently"
-    $p = Start-AndWait $Setup "/S /D=$appOlder"
+    $p = Start-AndWait $Setup "/S /NOMEDIA /D=$appOlder"
     Check 'newer setup over the older install exits 0' ($p.ExitCode -eq 0)
     if (Test-Path $uninstKey) {
         $entry = Get-ItemProperty $uninstKey
@@ -205,6 +202,13 @@ if ($Older) {
     }
     Check 'upgrade preserves the user file' ((Test-Path -LiteralPath $userFileOlder) -and
         [IO.File]::ReadAllText($userFileOlder) -eq $contentsOlder)
+
+    # the media tools of the older version stay in use until the download is complete
+    foreach ($pair in @('ffmpeg.exe', 'ffmpeg'), @('ffprobe.exe', 'ffmpeg'), @('libmpv-2.dll', 'mpv')) {
+        if ($olderInventory -contains $pair[0]) {
+            Check "$($pair[0]) of the older version is in the folder $($pair[1])" (Test-Path -LiteralPath (Join-Path $appOlder "$($pair[1])\$($pair[0])"))
+        }
+    }
 
     $stale = @($olderInventory | Where-Object { $newerInventory -notcontains $_ })
     $leftover = @($stale | Where-Object { Test-Path -LiteralPath (Join-Path $appOlder $_) })

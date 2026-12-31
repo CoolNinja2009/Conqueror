@@ -63,9 +63,9 @@ build of BtbN FFmpeg-Builds at a fixed release and checks its SHA-256 (see `cmak
 ## Conqueror Player
 
 The build copies `libmpv-2.dll` from `SPLORER_LIBMPV_DIR` (default `../libmpv`, the build of shinchiro) into the folder `mpv`. Without
-the file, the player is not installed.
+the file, the portable ZIP and the build folder can't play videos. An installed copy downloads it.
 
-In a Git worktree, the folders next to the checkout are not there. Give their paths, or the setup program has no player and no cleaner,
+In a Git worktree, the folders next to the checkout are not there. Give their paths, or the portable ZIP has no libmpv and the setup program no cleaner,
 and no error tells you: `-DBARE_DIR=<path> -DSPLORER_LIBMPV_DIR=<path> -DSPLORER_RAVAGER_DIR=<path>`. The build folder keeps them.
 
 ## VLC
@@ -100,8 +100,12 @@ At its end, `tools\make_portable.ps1` makes `Conqueror-<version>-portable.zip` f
 - `-Build <build folder>` uses a different build folder.
 - The installer includes ripgrep. `-Rg <path to rg.exe>` includes a different one. Its licence files must be next
   to it, as in the release zip of ripgrep. `-DSPLORER_SHIP_RG=OFF` leaves ripgrep out.
-- The installer also includes the folder `ffmpeg` with `licenses\ffmpeg`.
-- With ffmpeg and libmpv, the setup program is approximately 120 MB.
+- Setup has no ffmpeg and no libmpv, only their licenses. An installed Conqueror downloads them (`docs/plans/m33-small-setup.md`).
+  `cmake/media_packages.cmake` has the packages, and `docs/notes/ci.md` tells how to make a new one.
+- The portable ZIP has both in the folders `ffmpeg` and `mpv`, because a portable copy downloads nothing.
+- The setup program must be smaller than 40 MB (`tools/ci/check_setup.ps1`).
+- To test the download with the real packages, put them into `<build folder>\media` and run `python tools\test_media.py <build folder>`.
+  `python tools\test_setup_media.py` tests what setup and the uninstaller do with them.
 
 ### What setup does
 
@@ -130,8 +134,8 @@ At its end, `tools\make_portable.ps1` makes `Conqueror-<version>-portable.zip` f
 | Start menu shortcut | On |
 | Desktop shortcut | Off |
 
-- **Conqueror Player** puts `ConquerorPlayer.exe` next to `Conqueror.exe` and `libmpv-2.dll` into the folder `mpv`, with the licence of
-  mpv and where its source is. Without this option, Play uses mpv or VLC if one is there, or else a sheet offers
+- **Conqueror Player** puts `ConquerorPlayer.exe` next to `Conqueror.exe`, with the licence of mpv and where its source is.
+  Conqueror then downloads `libmpv-2.dll` into the folder `mpv`. Without this option, Play uses mpv or VLC if one is there, or else a sheet offers
   an install.
 - **Audio files.** If you selected another app for an audio type in Windows, setup offers to open Default apps.
 - **goz.** Setup puts `gozd.exe` in `goz\` and runs `gozd install`. This asks for an administrator, copies the

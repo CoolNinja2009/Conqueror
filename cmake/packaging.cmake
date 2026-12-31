@@ -67,12 +67,16 @@ if(splorer_rg)
 endif()
 
 # ffmpeg for the video editor (splorer_ffmpeg_dir, set in cmake/vedit.cmake: the fetched LGPL build or
-# SPLORER_FFMPEG_DIR). ffmpeg.exe, ffprobe.exe and their DLLs go to the folder ffmpeg, unchanged. The license file of the zip
+# SPLORER_FFMPEG_DIR). Setup has no ffmpeg: Conqueror downloads it (src/mediaget.h). The portable ZIP gets ffmpeg.exe,
+# ffprobe.exe and their DLLs in the folder ffmpeg (media-files.txt, tools/make_portable.ps1). The license file of the zip
 # (LGPL 3), the GPL 3 text that the LGPL 3 refers to and SOURCE.txt (where the source is) go to licenses/ffmpeg.
 # NOTICES.md and the notices folder (the license notices of the libraries in the bundled build, see
 # docs/plans/m13-export.md, section 2.9) also go to licenses/ffmpeg. ffplay.exe is not installed.
+set(conqueror_media_files "")
 if(splorer_ffmpeg_dir)
-    install(PROGRAMS ${splorer_ffmpeg_files} DESTINATION ffmpeg COMPONENT app)
+    foreach(file ${splorer_ffmpeg_files})
+        string(APPEND conqueror_media_files "ffmpeg|${file}\n")
+    endforeach()
     install(FILES "${splorer_ffmpeg_dir}/LICENSE.txt" ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ffmpeg/COPYING.GPLv3
                   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ffmpeg/SOURCE.txt
                   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ffmpeg/NOTICES.md
@@ -160,24 +164,26 @@ if(SPLORER_VLC_RUNTIME)
     install(DIRECTORY ${CMAKE_BINARY_DIR}/bin/vlc/ DESTINATION vlc COMPONENT app)
 endif()
 
-# Conqueror Player (src/play) with libmpv (GPL-2.0-or-later), when SPLORER_LIBMPV_DIR has one. Staged in a
-# player folder that the wizard's "Conqueror Player" option (on by default) installs next to Conqueror.exe;
+# Conqueror Player (src/play). Setup has no libmpv (GPL-2.0-or-later): Conqueror downloads it. The portable ZIP gets it from
+# SPLORER_LIBMPV_DIR (media-files.txt). Staged in a player folder that the wizard's "Conqueror Player" option (on by default) installs next to Conqueror.exe;
 # without it, Play uses mpv or VLC if there's one, else Windows' default player (ui_getplayer.c).
-if(EXISTS "${SPLORER_LIBMPV_DIR}/libmpv-2.dll")
-    install(TARGETS ConquerorPlayer RUNTIME DESTINATION player COMPONENT app)
-    install(FILES "${SPLORER_LIBMPV_DIR}/libmpv-2.dll" DESTINATION player/mpv COMPONENT app)
-    if(conqueror_vis_pictures)
-        install(FILES ${conqueror_vis_pictures} DESTINATION player/visualizer COMPONENT app)
-    endif()
-    install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpv/LICENSE.GPL ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpv/Copyright
+install(TARGETS ConquerorPlayer RUNTIME DESTINATION player COMPONENT app)
+if(conqueror_vis_pictures)
+    install(FILES ${conqueror_vis_pictures} DESTINATION player/visualizer COMPONENT app)
+endif()
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpv/LICENSE.GPL ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpv/Copyright
                   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpv/SOURCE.txt
             DESTINATION player/licenses/mpv COMPONENT app)
-    set(splorer_nsis_player "!define SPLORER_PLAYER
+set(splorer_nsis_player "!define SPLORER_PLAYER
+!define MEDIA_MB_FFMPEG ${MEDIA_MB_ffmpeg}
+!define MEDIA_MB_MPV ${MEDIA_MB_mpv}
 ")
+if(EXISTS "${SPLORER_LIBMPV_DIR}/libmpv-2.dll")
+    string(APPEND conqueror_media_files "mpv|${SPLORER_LIBMPV_DIR}/libmpv-2.dll\n")
 else()
-    message(STATUS "No libmpv-2.dll in SPLORER_LIBMPV_DIR: the installer has no Conqueror Player")
-    set(splorer_nsis_player "")
+    message(STATUS "No libmpv-2.dll in SPLORER_LIBMPV_DIR: the portable ZIP can't play videos")
 endif()
+file(WRITE "${CMAKE_BINARY_DIR}/media-files.txt" "${conqueror_media_files}")
 
 # goz (MIT, https://github.com/mustafaahci/goz), the NTFS index service: the wizard's "Fast search service (goz)"
 # option, off by default, runs "gozd install" with an administrator prompt (cmake/NSIS.template.in). The release

@@ -173,11 +173,11 @@ void mediaget_quit(void);
 **Files:** `cmake/NSIS.template.in`, `cmake/packaging.cmake`, `tools/make_portable.ps1`, `tools/ci/check_setup.ps1`, `tools/test_installer.ps1`, `tools/test_setup_update.py`,
 `docs/notes/ci.md`, `docs/notes/build.md`
 
-- [ ] **Step 1:** Extend `test_installer.ps1`: install without a server (Conqueror starts, no media tool), install with a local server, an update from the 1.0.5
+- [x] **Step 1:** Extend `test_installer.ps1`: install without a server (Conqueror starts, no media tool), install with a local server, an update from the 1.0.5
   setup without a server (`ffmpeg\ffmpeg.exe` and `mpv\libmpv-2.dll` are there), an update without a request, full uninstall (no `ffmpeg`, `mpv`, `.new`, `.old`).
-- [ ] **Step 2:** Run it. The new cases fail.
-- [ ] **Step 3:** Setup leaves out the two folders. Before the old uninstaller runs, setup moves the three old files to the new folders. At its end, setup starts
+- [x] **Step 2:** Run it. The new cases fail.
+- [x] **Step 3:** Setup leaves out the two folders. Before the old uninstaller runs, setup moves the three old files to the new folders. At its end, setup starts
   `Conqueror.exe --get-media` and does not wait. The page of the options tells about the download and its size.
-- [ ] **Step 4:** The portable ZIP gets the two folders from the build.
-- [ ] **Step 5:** `check_setup.ps1`: setup has no media tool and is smaller than 40 MB. The portable ZIP has all of them.
-- [ ] **Step 6:** Run all checks, then all of `ctest`. Commit. **Ask the owner** before a push or a release.
+- [x] **Step 4:** The portable ZIP gets the two folders from the build.
+- [x] **Step 5:** `check_setup.ps1`: setup has no media tool and is smaller than 40 MB. The portable ZIP has all of them.
+- [x] **Step 6:** Run all checks, then all of `ctest`. Commit. **Ask the owner** before a push or a release.

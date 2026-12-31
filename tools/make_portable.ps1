@@ -31,11 +31,16 @@ Get-ChildItem -LiteralPath $stage -Force | Where-Object { $_.Name -notin 'goz', 
 $player = Join-Path $stage 'player'
 if (Test-Path -LiteralPath $player) {
     Get-ChildItem -LiteralPath $player -File | Copy-Item -Destination $app
-    foreach ($name in 'mpv', 'visualizer') {     # a build can be without pictures
-        $folder = Join-Path $player $name
-        if (Test-Path -LiteralPath $folder) { Copy-Item -LiteralPath $folder -Destination $app -Recurse }
-    }
+    $folder = Join-Path $player 'visualizer'     # a build can be without pictures
+    if (Test-Path -LiteralPath $folder) { Copy-Item -LiteralPath $folder -Destination $app -Recurse }
     Get-ChildItem -LiteralPath (Join-Path $player 'licenses') | Copy-Item -Destination (Join-Path $app 'licenses') -Recurse
+}
+# Setup has no ffmpeg and no libmpv, because Conqueror downloads them. A portable copy downloads nothing, so the ZIP has them (cmake/packaging.cmake).
+foreach ($line in Get-Content -LiteralPath (Join-Path $Build 'media-files.txt') -Encoding UTF8 | Where-Object { $_ }) {
+    $name, $file = $line -split '\|', 2
+    $folder = Join-Path $app $name
+    $null = New-Item -ItemType Directory -Path $folder -Force
+    Copy-Item -LiteralPath $file -Destination $folder
 }
 # The text of portable_set in src/portable.c
 [IO.File]::WriteAllText((Join-Path $app 'Conqueror.portable'), "Conqueror keeps its state in the folder ConquerorData next to this file.`r`n")

@@ -338,11 +338,89 @@ FunctionEnd
 !insertmacro GOZ_SERVICE_INSTALLED ""
 !insertmacro GOZ_SERVICE_INSTALLED "un."
 
+; media: begin
+; ffmpeg and libmpv are not in this setup. Conqueror downloads them into the folders ffmpeg and mpv (src/mediaget.h). An update leaves both
+; folders as they are, so an old tool works until the new one is complete. tools/test_setup_media.py tests this part.
+!macro MEDIA_MOVE dir file
+  ${If} ${FileExists} "$INSTDIR\${file}"
+  ${AndIfNot} ${FileExists} "$INSTDIR\${dir}\${file}"
+    CreateDirectory "$INSTDIR\${dir}"
+    Rename "$INSTDIR\${file}" "$INSTDIR\${dir}\${file}"
+  ${EndIf}
+!macroend
+; 1.0.6 and older have the tools next to Conqueror.exe, and their uninstaller deletes them there
+!macro MEDIA_KEEP
+  !insertmacro MEDIA_MOVE ffmpeg ffmpeg.exe
+  !insertmacro MEDIA_MOVE ffmpeg ffprobe.exe
+  !insertmacro MEDIA_MOVE mpv libmpv-2.dll
+  ClearErrors
+!macroend
+; Removes what a download put into one folder: the names in its package.txt (the first line is a SHA-256). Files of the user stay.
+!macro MEDIA_REMOVE_FOLDER dir
+  ClearErrors
+  FileOpen $0 "$INSTDIR\${dir}\package.txt" r
+  ${IfNot} ${Errors}
+    FileRead $0 $1
+    ${Do}
+      ClearErrors
+      FileRead $0 $1
+      ${If} ${Errors}
+        ${ExitDo}
+      ${EndIf}
+      StrCpy $2 0          ; up to the end of the line. A name with a path or a wildcard is not ours.
+      ${Do}
+        StrCpy $3 $1 1 $2
+        ${If} $3 == ""
+        ${OrIf} $3 == "$\r"
+        ${OrIf} $3 == "$\n"
+          StrCpy $1 $1 $2
+          ${ExitDo}
+        ${EndIf}
+        ${If} $3 == "\"
+        ${OrIf} $3 == "/"
+        ${OrIf} $3 == ":"
+        ${OrIf} $3 == "*"
+        ${OrIf} $3 == "?"
+          StrCpy $1 ""
+          ${ExitDo}
+        ${EndIf}
+        IntOp $2 $2 + 1
+      ${Loop}
+      ${If} $1 != ""
+        Delete "$INSTDIR\${dir}\$1"
+      ${EndIf}
+    ${Loop}
+    FileClose $0
+    Delete "$INSTDIR\${dir}\package.txt"
+    RMDir /r "$INSTDIR\${dir}\licenses"
+  ${EndIf}
+  RMDir "$INSTDIR\${dir}"
+  ClearErrors
+!macroend
+!macro MEDIA_REMOVE name
+  !if "${name}" == "mpv"
+    Delete "$INSTDIR\mpv\libmpv-2.dll"       ; from 1.0.6 or older: no package.txt
+  !else
+    Delete "$INSTDIR\ffmpeg\ffmpeg.exe"
+    Delete "$INSTDIR\ffmpeg\ffprobe.exe"
+  !endif
+  !insertmacro MEDIA_REMOVE_FOLDER "${name}"
+  !insertmacro MEDIA_REMOVE_FOLDER "${name}.old"
+  RMDir /r "$INSTDIR\${name}.new"            ; only Conqueror makes it, for one download
+!macroend
+!macro MEDIA_REMOVE_ALL
+  !insertmacro MEDIA_REMOVE ffmpeg
+  !insertmacro MEDIA_REMOVE mpv
+  Delete "$LOCALAPPDATA\${APP}\media\*.7z"
+  Delete "$LOCALAPPDATA\${APP}\media\*.7z.part"
+  Delete "$LOCALAPPDATA\${APP}\media\media.lock"
+  RMDir "$LOCALAPPDATA\${APP}\media"
+!macroend
+; media: end
+
 !macro REMOVE_BUNDLED_PLAYER
   Delete "$INSTDIR\ConquerorPlayer.exe"
   Delete "$INSTDIR\libmpv-2.dll"          ; 1.0.6 and older
-  Delete "$INSTDIR\mpv\libmpv-2.dll"
-  RMDir "$INSTDIR\mpv"                    ; only when the user has no own mpv in it
   Delete "$INSTDIR\licenses\mpv\LICENSE.GPL"
   Delete "$INSTDIR\licenses\mpv\Copyright"
   Delete "$INSTDIR\licenses\mpv\SOURCE.txt"
@@ -528,6 +606,7 @@ Section "${APP}" SecApp
   !insertmacro END_HELPER ConquerorRemote.exe
   !insertmacro FREE_DLL "ConquerorDialog-${RELEASE}"
   !insertmacro FREE_DLL "ConquerorDialog32-${RELEASE}"
+  !insertmacro MEDIA_KEEP
   ${If} ${FileExists} "$INSTDIR\${UNINSTALLER}"
     ExecWait '"$INSTDIR\${UNINSTALLER}" /S /UPDATE _?=$INSTDIR'
   ${EndIf}
@@ -681,8 +760,6 @@ FunctionEnd
 Section "Conqueror Player" SecPlayer
   SetOutPath "$INSTDIR"
   File "${INST_DIR}\player\ConquerorPlayer.exe"
-  SetOutPath "$INSTDIR\mpv"
-  File "${INST_DIR}\player\mpv\libmpv-2.dll"
   SetOutPath "$INSTDIR\licenses\mpv"
   File /r "${INST_DIR}\player\licenses\mpv\*.*"
   SetOutPath "$INSTDIR"
@@ -845,11 +922,27 @@ Section /o "Desktop shortcut" SecDesktop
   CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0 SW_SHOWNORMAL "" "${APP} file manager"
 SectionEnd
 
+; The last section: the player is there now, if the user wants it. /NOMEDIA leaves the download to the first start of Conqueror.
+Section "-Video tools"
+!ifdef SPLORER_PLAYER
+  ${IfNot} ${SectionIsSelected} ${SecPlayer}
+    !insertmacro MEDIA_REMOVE mpv
+  ${EndIf}
+!endif
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/NOMEDIA" $1
+  ${If} ${Errors}
+    Exec '"$INSTDIR\${APP_EXE}" --get-media'
+  ${EndIf}
+  ClearErrors
+SectionEnd
+
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecApp} "The app, the runtime it needs and its license notices."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecApp} "The app, the runtime it needs and its license notices. After setup, ${APP} downloads ffmpeg (${MEDIA_MB_FFMPEG} MB) for thumbnails and the video editor."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecFolders} "Folders on the desktop and in other apps, and Win+E, open in ${APP}. File Explorer keeps the Control Panel and the Recycle Bin. To turn it off, use Settings > Startup in ${APP}."
 !ifdef SPLORER_PLAYER
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecPlayer} "Play videos in ${APP}'s own player, which uses mpv. It has previews on the seek bar and on video tiles, Up next, picture in picture and every mpv option. Without it, videos open in mpv or VLC if you have one, or in the Windows player."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecPlayer} "Play videos in ${APP}'s own player, which uses mpv. It has previews on the seek bar and on video tiles, Up next, picture in picture and every mpv option. Without it, videos open in mpv or VLC if you have one, or in the Windows player. After setup, ${APP} downloads mpv (${MEDIA_MB_MPV} MB)."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecAudio} "Open MP3, FLAC, WAV, Ogg, M4A and other audio files in ${PLAYER_APP}, with its visualizer. Needs ${PLAYER_APP}. If you chose another app for a type, setup offers to open Default apps."
 !endif
 !ifdef SPLORER_GOZ
@@ -948,8 +1041,9 @@ Section "Uninstall"
   !insertmacro REMOVE_BUNDLED_PLAYER
   !insertmacro ARC_FORGET
   !insertmacro AUD_FORGET
-  ${If} $R5 != 1   ; an update keeps the choice of the user
+  ${If} $R5 != 1   ; an update keeps the choice of the user, and the video tools
     !insertmacro LINKS_FORGET
+    !insertmacro MEDIA_REMOVE_ALL
   ${EndIf}
 
   ; an open app can still have a dialog DLL loaded: then the file goes at the next start of Windows

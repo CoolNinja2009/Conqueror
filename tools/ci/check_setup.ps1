@@ -15,9 +15,12 @@ $ErrorActionPreference = 'Stop'
 if (-not $Release) { $Release = $Version }
 $need = 'Conqueror.exe', 'ConquerorAdmin.exe', 'ConquerorArc.exe', 'ConquerorDisk.exe', 'ConquerorDoc.exe', 'ConquerorInstant.exe',
     'ConquerorOpen.exe', 'ConquerorPlayer.exe', 'ConquerorRemote.exe', 'ConquerorSeeds.exe', 'ConquerorVLC.exe',
-    "ConquerorDialog-$Release.dll", "ConquerorDialog32-$Release.dll", '7z.dll', 'ffmpeg.exe', 'ffprobe.exe', 'avcodec-62.dll', 'libmpv-2.dll',
+    "ConquerorDialog-$Release.dll", "ConquerorDialog32-$Release.dll", '7z.dll',
     'pdfium.dll', 'ravager.exe', 'rg.exe', 'vcruntime140.dll'
 $never = @('ConquerorContext.exe', 'ffplay.exe')
+# An installed Conqueror downloads these, and the portable ZIP has them
+$media = 'ffmpeg.exe', 'ffprobe.exe', 'avcodec-62.dll', 'libmpv-2.dll'
+if ($Portable) { $need += $media } else { $never += $media }
 $writers = 'ConquerorDiskWrite.exe', 'partmove.exe', 'ssdclone.exe'
 if ($DiskWrites) { $need += $writers } else { $never += $writers }
 # These programs have the version data of src/version.rc.in
@@ -73,8 +76,11 @@ $faults = @()
 $got = "$((Get-Item -LiteralPath $Setup).VersionInfo.ProductVersion)".Trim()
 if ($got -ne $Version) { $faults += "The setup program has the version '$got'" }
 
+$size = (Get-Item -LiteralPath $Setup).Length / 1MB
+if ($size -ge 40) { $faults += "The setup program has $([math]::Round($size, 1)) MB. The limit is 40 MB." }
+
 $app = Join-Path ([IO.Path]::GetTempPath()) "Conqueror-check-$([guid]::NewGuid())"
-$p = Start-AndWait $Setup "/S /D=$app"
+$p = Start-AndWait $Setup "/S /NOMEDIA /D=$app"       # without the download, which would add files during the check
 if ($p.ExitCode) { throw "Setup ended with $($p.ExitCode)" }
 try {
     $faults += @(Find-Fault $app)

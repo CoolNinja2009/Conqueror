@@ -785,7 +785,7 @@ Security:
 - Paths go to the programs as full paths through `win_arg_append`, so a file name can not become an option. The
   list file escapes `'`.
 - The tools come from `CONQUEROR_FFMPEG`, the folder of Conqueror.exe, or an absolute folder on PATH
-  (`fs_find_tool`). The program never downloads a tool at run time. The build checks the SHA-256 of the pinned zip.
+  (`fs_find_tool`). An installed copy downloads them (`docs/plans/m33-small-setup.md`). The build checks the SHA-256 of the pinned zip.
 - The child gets three handles only (`plat_launch_helper`).
 
 Other:
