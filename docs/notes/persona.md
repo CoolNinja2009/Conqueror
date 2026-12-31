@@ -21,8 +21,11 @@ this feature adds none.
 
 - The names, sizes and dates of files. It does not read the contents of a file.
 - The profile folder of the user and each fixed drive.
+- The times when a file came to this disk, changed and was last opened.
+- The names in the list of recent files of the system, with their times.
+- The names of the programs that the user started, with the time of the last start (UserAssist of Explorer, Windows only).
 - The names of the Start menu shortcuts and of the folders in Program Files. On Linux, the names of the applications in the menu.
-- The subjects and the trailers of the commits of the user (by `user.email`), for a maximum of 60 repositories and
+- The subjects and the trailers of the commits of the user (by `user.email`), for a maximum of 400 repositories and
   300 commits in each.
 - The totals of the watch history.
 
@@ -30,17 +33,42 @@ The scan does not read these folders: Windows, Program Files, AppData, the profi
 dependency folders (`node_modules`), folders of programs (one `.exe` and three `.dll` files) and game libraries. It
 counts the last three.
 
+These files are not the work of the user, and the scan does not read them:
+
+- A clone: a repository with commits, but without a commit of the user. The user made no commit with `user.email`, and
+  the reflog has no commit.
+- A second work tree and a submodule (`.git` is a file).
+- A build folder (`CMakeCache.txt`, `_deps`), the folders of MSYS2 and most folders with a dot.
+- The parts of a program that is directly in the profile or at the root of a drive. FL Studio can be there. A folder is
+  a part when it came in the same ten minutes as three other folders.
+
+## Work, not quantity
+
+The number of files tells little. A sample pack has 10,000 files, and a person with 20 songs has 20. Thus the scan also
+counts days:
+
+- **Days with changes.** For each file group, the number of different days in the last year on which a file came or
+  changed. A pack that came in one download is one day. The time is the later one of "created" and "changed", because an
+  unpacked file keeps its old time of change.
+- **Days with openings.** The same for the last opening. A backup or an indexer opens a large part of the disk in one day.
+  A day with more than 1% of all files (and more than 500) does not count. The list of recent files always counts.
+- **Programs.** A program that the user started in the last 60 days has the value 1, in the last year 0.6. A program that
+  is only installed has 0.25. Without data about starts (Linux), each installed program has 1.
+- **Projects.** A repository of the user, or a folder with a build file and code from more than one day.
+- **Days with code and days with commits.**
+
 The saved profile (`persona.raw` in the settings) has counts only. It has no file name and no commit subject.
 
 ## The first scan
 
 The first scan starts only when the user selects "Start the scan" in the sheet. The reason is that the scan reads the
 names of all files of the user. After a first scan, a scan that is older than seven days starts again by itself with
-background priority.
+background priority. The same occurs after an update that changed the tables, because the old profile does not load.
 
 ## The network
 
-- Inputs: three values for each file group (count, share of the files, share of the bytes), one for each name word,
+- Inputs: five values for each file group (count, share of the files, share of the bytes, days with changes, days with
+  openings), one for each name word,
   one for each commit word, one for each program and one for each scalar.
 - Layers: inputs, 192, 96, two values for each title. ReLU.
 - The first value of a title is its share (softmax). The shares divide 100% between all titles, so a second hobby
@@ -60,7 +88,12 @@ No data set of real disks with a known title exists. `dataset.py` makes one from
 2. It adds the files, name words, programs and commits that each title has, in proportion to the amount.
    Some persons give neutral names to their files, and some do not have a secondary kind of file.
 3. It adds the files that all persons have, files of programs that a scan reads by accident, and noise.
-4. It removes some signals, and it makes some profiles as partial scans.
+4. It adds piles to 45% of the persons: the files, words and programs of one to three other titles, with a few days of
+   use. The labels do not change. Thus the network learns that a sample library and an installed program make no title.
+5. It removes some signals, and it makes some profiles as partial scans.
+
+For a person who makes things, the days follow the amount, and the number of files is almost random. For a person who
+keeps things (`KEEPERS` in `spec.py`: collectors, hoarders, photographers), the number of files is the evidence.
 
 The label is the weight of each title. A person with little of the hobby on the disk becomes partly "Casual user".
 A second label is 1 for each title that applies to the person. In some profiles one title has 4 to 40 times more

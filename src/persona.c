@@ -19,7 +19,7 @@ enum {
     N_WORDS = countof(pt_words),
     N_CWORDS = countof(pt_cwords),
     N_APPS = countof(pt_apps),
-    N_INPUTS = 3 * PG_COUNT + N_WORDS + N_CWORDS + N_APPS + PS_COUNT,
+    N_INPUTS = 5 * PG_COUNT + N_WORDS + N_CWORDS + N_APPS + PS_COUNT,
 };
 
 /* The weights must be for these tables. */
@@ -58,17 +58,29 @@ int persona_group_find(const char *label) {
 static const char *const scalar_ids[PS_COUNT] = {
     "files", "bytes", "dirs", "depth", "desktop", "downloads", "flat", "old", "recent", "dated", "repos", "commits", "own",
     "ai", "conv", "merge", "lazy", "subjlen", "night", "weekend", "watched", "watchdone", "games", "apps", "videomb",
-    "drives", "tests",
+    "drives", "tests", "projects", "codedays", "commitdays",
 };
 /* The order above is the order of SCALARS in spec.py: these fail the build when a scalar moves. */
 typedef char persona_scalar_first[PS_files == 0 && PS_repos == 10 && PS_watched == 20 ? 1 : -1];
-typedef char persona_scalar_last[PS_tests == PS_COUNT - 1 && PS_apps == 23 ? 1 : -1];
+typedef char persona_scalar_last[PS_commitdays == PS_COUNT - 1 && PS_apps == 23 && PS_tests == 26 ? 1 : -1];
 
 int persona_scalar_find(const char *id) {
     for (int i = 0; id && i < PS_COUNT; i++)
         if (!strcmp(scalar_ids[i], id)) return i;
     return -1;
 }
+
+enum { YEAR = 365 };
+struct PersonaDays {
+    unsigned char changed[PG_COUNT][YEAR], opened[PG_COUNT][YEAR];   /* 1: a file of the group on that day before the scan */
+    unsigned char hand[PG_COUNT][YEAR];                              /* the same from the list of recent files */
+    unsigned char code[YEAR], commit[YEAR];
+    double touched[YEAR];                                            /* the openings of all files on that day */
+    double app_age[N_APPS];                                          /* days since the last start, -1: none */
+};
+
+/* The day of an age, -1 when it is not in the last year. */
+static int day_of(double age) { return age >= 0 && age < YEAR ? (int)age : -1; }
 
 PersonaRaw *persona_raw_new(void) {
     PersonaRaw *r = calloc(1, sizeof *r);
@@ -79,13 +91,18 @@ PersonaRaw *persona_raw_new(void) {
     r->cw = calloc(N_CWORDS, sizeof(double));
     r->ap = calloc(N_APPS, sizeof(double));
     r->sc = calloc(PS_COUNT, sizeof(double));
-    if (!r->gc || !r->gb || !r->nw || !r->cw || !r->ap || !r->sc) { persona_raw_free(r); return NULL; }
+    r->ed = calloc(PG_COUNT, sizeof(double));
+    r->od = calloc(PG_COUNT, sizeof(double));
+    r->days = calloc(1, sizeof *r->days);
+    if (!r->gc || !r->gb || !r->nw || !r->cw || !r->ap || !r->sc || !r->ed || !r->od || !r->days) { persona_raw_free(r); return NULL; }
+    for (int i = 0; i < N_APPS; i++) r->days->app_age[i] = -1;
     return r;
 }
 
 void persona_raw_free(PersonaRaw *r) {
     if (!r) return;
     free(r->gc); free(r->gb); free(r->nw); free(r->cw); free(r->ap); free(r->sc);
+    free(r->ed); free(r->od); free(r->days);
     free(r);
 }
 
@@ -156,7 +173,7 @@ static bool count_words(const char *low, int len, const char *const *list, int n
     return episode;
 }
 
-static bool is_code_group(int g) {
+bool persona_is_code(int g) {
     switch (g) {
     case PG_c_cpp: case PG_csharp: case PG_java: case PG_python: case PG_js_ts: case PG_web: case PG_rust: case PG_go:
     case PG_shell: case PG_sql: case PG_lua: case PG_php_ruby: case PG_mobile: case PG_lowlevel: case PG_shader:
@@ -218,15 +235,21 @@ bool persona_is_dll(const char *name) {
     return !strcmp(ext_of(low, len), "dll");
 }
 
-void persona_add_file(PersonaRaw *r, const char *name, uint64_t bytes, double age_days, int depth, bool flat) {
-    char low[512];
-    int len = lower(low, sizeof low, name);
-    if (!len) return;
-    const char *ext = ext_of(low, len);
-    int stem_len = *ext ? (int)(ext - low) - 1 : len;
+/* The group of a file from its name in lower case. */
+static int group_of(const char *low, const char *ext) {
     int g;
     FIND_GROUP(pt_files, low, g);
     if (g < 0 && *ext) FIND_GROUP(pt_exts, ext, g);
+    return g;
+}
+
+int persona_add_file(PersonaRaw *r, const char *name, uint64_t bytes, double age_days, int depth, bool flat) {
+    char low[512];
+    int len = lower(low, sizeof low, name);
+    if (!len) return -1;
+    const char *ext = ext_of(low, len);
+    int stem_len = *ext ? (int)(ext - low) - 1 : len;
+    int g = group_of(low, ext);
     double mb = (double)bytes / 1048576.0;
     r->files += 1;
     r->mb += mb;
@@ -235,7 +258,7 @@ void persona_add_file(PersonaRaw *r, const char *name, uint64_t bytes, double ag
     if (age_days > 1826) r->old += 1;
     else if (age_days >= 0 && age_days < 30) r->recent += 1;
     if (g >= 0) { r->gc[g] += 1; r->gb[g] += mb; }
-    if (g >= 0 && is_code_group(g)) {
+    if (persona_is_code(g)) {
         r->code += 1;
         if (strstr(low, "test") || strstr(low, "spec")) r->tests += 1;
     }
@@ -250,15 +273,45 @@ void persona_add_file(PersonaRaw *r, const char *name, uint64_t bytes, double ag
     if (special < 0 && episode && (g == PG_video || g == PG_subtitle)) special = PG_episode;
     if (special >= 0) { r->gc[special] += 1; r->gb[special] += mb; }
     if (is_dup(stem, stem_len)) { r->gc[PG_dup] += 1; r->gb[PG_dup] += mb; }
+    return g;
+}
+
+void persona_add_use(PersonaRaw *r, int group, double changed_days, double opened_days) {
+    bool known = group >= 0 && group < PG_COUNT;
+    int c = day_of(changed_days), o = day_of(opened_days);
+    if (c >= 0 && known) {
+        r->days->changed[group][c] = 1;
+        if (persona_is_code(group)) r->days->code[c] = 1;
+    }
+    if (o >= 0) {
+        r->days->touched[o] += 1;
+        if (known) r->days->opened[group][o] = 1;
+    }
+}
+
+void persona_add_open(PersonaRaw *r, const char *name, double age_days) {
+    char low[512];
+    int len = lower(low, sizeof low, name), d = day_of(age_days);
+    int g = len ? group_of(low, ext_of(low, len)) : -1;
+    if (g >= 0 && d >= 0) r->days->hand[g][d] = 1;
+}
+
+bool persona_is_project_file(const char *name) {
+    char low[512];
+    int len = lower(low, sizeof low, name);
+    const char *ext = ext_of(low, len);
+    int g = group_of(low, ext);
+    if (!strcmp(low, ".gitignore")) return false;      /* also in folders of notes and settings */
+    return g == PG_build_meta || g == PG_ai_agent || !strcmp(ext, "sln") || !strcmp(ext, "csproj");
 }
 
 PersonaDirKind persona_dir_kind(const char *name, const char *parent) {
     static const char *const skip[] = {
-        "$recycle.bin", "$windows.~bt", "$windows.~ws", ".cache", ".git", ".hg", ".idea", ".npm", ".nuget", ".rustup",
-        ".svn", ".vs", ".vscode", "appdata", "cache", "caches", "config.msi", "msocache", "perflogs", "program files",
-        "program files (x86)", "programdata", "recovery", "system volume information", "temp", "tmp", "windows",
-        "windows.old", "windowsapps",
+        "$recycle.bin", "$windows.~bt", "$windows.~ws", "__macosx", "_deps", "appdata", "cache", "caches", "clang64", "clangarm64",
+        "cmakefiles", "config.msi", "mingw32", "mingw64", "msocache", "msys64", "perflogs", "program files", "program files (x86)",
+        "programdata", "recovery", "system volume information", "temp", "tmp", "ucrt64", "windows", "windows.old", "windowsapps",
     };
+    static const char *const dots[] = { ".config", ".github", ".obsidian", ".vim" };   /* the folders with a dot that a person fills */
     static const char *const games[] = { "epic games", "gog games", "riot games", "xboxgames" };
     char low[512], up[64];
     lower(low, sizeof low, name);
@@ -272,6 +325,7 @@ PersonaDirKind persona_dir_kind(const char *name, const char *parent) {
     }
     if (find_string(games, countof(games), low) >= 0) return PERSONA_DIR_GAMES;
     if (find_string(skip, countof(skip), low) >= 0) return PERSONA_DIR_SKIP;
+    if (low[0] == '.' && find_string(dots, countof(dots), low) < 0) return PERSONA_DIR_SKIP;
     return PERSONA_DIR_READ;
 }
 
@@ -292,13 +346,13 @@ void persona_add_dir(PersonaRaw *r, const char *name) {
 void persona_add_program_dir(PersonaRaw *r) { r->gc[PG_app_install] += 1; }
 void persona_add_game(PersonaRaw *r) { r->gc[PG_game_install] += 1; }
 void persona_add_repo(PersonaRaw *r) { r->sc[PS_repos] += 1; }
+void persona_add_project(PersonaRaw *r) { r->sc[PS_projects] += 1; }
 
-void persona_add_app(PersonaRaw *r, const char *name, bool shortcut) {
-    /* " visual studio code " : lower case, one space between the words, a space at each end */
-    char norm[300];
+/* " visual studio code " : lower case, one space between the words, a space at each end. Returns the length, 0 for no word. */
+static int app_words(char *norm, int cap, const char *name) {
     int n = 0;
     norm[n++] = ' ';
-    for (const char *s = name; s && *s && n + 2 < (int)sizeof norm; s++) {
+    for (const char *s = name; s && *s && n + 2 < cap; s++) {
         char c = (*s >= 'A' && *s <= 'Z') ? (char)(*s + 32) : *s;
         bool keep = is_word(c) || c == '.' || c == '+' || c == '-';
         if (keep) norm[n++] = c;
@@ -306,7 +360,46 @@ void persona_add_app(PersonaRaw *r, const char *name, bool shortcut) {
     }
     if (norm[n - 1] != ' ') norm[n++] = ' ';
     norm[n] = 0;
-    if (n < 3) return;
+    return n < 3 ? 0 : n;
+}
+
+/* Only the letters and digits of s: "Microsoft.VisualStudioCode" is "microsoftvisualstudiocode". Returns the length. */
+static int squeeze(char *out, int cap, const char *s) {
+    int n = 0;
+    for (; *s && n + 1 < cap; s++) {
+        char c = (*s >= 'A' && *s <= 'Z') ? (char)(*s + 32) : *s;
+        if (is_word(c)) out[n++] = c;
+    }
+    out[n] = 0;
+    return n;
+}
+
+void persona_use_app(PersonaRaw *r, const char *name, double age_days) {
+    static const char *const not_use[] = { "install", "setup", "unins", "keygen", "patch", "update" };
+    char norm[300], tight[300], file[300];
+    if (!name || age_days < 0) return;
+    lower(file, sizeof file, name);
+    for (int i = 0; i < countof(not_use); i++)
+        if (strstr(file, not_use[i])) return;
+    size_t len = strlen(file);
+    if (len > 4 && !strcmp(file + len - 4, ".exe")) file[len - 4] = 0;
+    if (!app_words(norm, sizeof norm, file)) return;
+    squeeze(tight, sizeof tight, file);
+    r->uses += 1;
+    for (int i = 0; i < N_APPS; i++) {
+        char pat[80], one[80];
+        snprintf(pat, sizeof pat, " %s ", pt_apps[i]);
+        bool same = strstr(norm, pat) != NULL;
+        /* an app ID has no spaces. A short name ("ida", "git") would be a part of other words */
+        if (!same && squeeze(one, sizeof one, pt_apps[i]) >= 7) same = strstr(tight, one) != NULL;
+        double *age = &r->days->app_age[i];
+        if (same && (*age < 0 || age_days < *age)) *age = age_days;
+    }
+}
+
+void persona_add_app(PersonaRaw *r, const char *name, bool shortcut) {
+    char norm[300];
+    if (!app_words(norm, sizeof norm, name)) return;
     if (shortcut) r->sc[PS_apps] += 1;
     for (int i = 0; i < N_APPS; i++) {
         if (r->ap[i]) continue;
@@ -360,13 +453,14 @@ static bool is_conventional(const char *low) {
     return *p == ':';
 }
 
-void persona_add_commit(PersonaRaw *r, const char *subject, const char *body, int hour, int weekday, bool own) {
+void persona_add_commit(PersonaRaw *r, const char *subject, const char *body, int hour, int weekday, bool own, double age_days) {
     if (!subject) return;
     r->commits_all += 1;
     if (!own) return;
     char low[400];
     int len = lower(low, sizeof low, subject);
     r->commits += 1;
+    if (day_of(age_days) >= 0) r->days->commit[day_of(age_days)] = 1;
     r->subj_chars += len;
     if (starts(low, "merge ")) r->merge += 1;
     if (ai_made(subject, body)) r->ai += 1;
@@ -389,6 +483,26 @@ void persona_set(PersonaRaw *r, const char *scalar, double value) {
 }
 
 void persona_finish(PersonaRaw *r) {
+    /* A backup or an indexer opens a large part of the disk on one day. */
+    const struct PersonaDays *d = r->days;
+    double many = r->files * 0.01 > 500 ? r->files * 0.01 : 500;
+    r->sc[PS_codedays] = r->sc[PS_commitdays] = 0;
+    for (int i = 0; i < YEAR; i++) {
+        r->sc[PS_codedays] += d->code[i];
+        r->sc[PS_commitdays] += d->commit[i];
+    }
+    for (int g = 0; g < PG_COUNT; g++) {
+        r->ed[g] = r->od[g] = 0;
+        for (int i = 0; i < YEAR; i++) {
+            r->ed[g] += d->changed[g][i];
+            r->od[g] += d->hand[g][i] || (d->opened[g][i] && d->touched[i] <= many);
+        }
+    }
+    for (int i = 0; i < N_APPS && r->uses > 0; i++) {
+        double age = d->app_age[i];
+        if (age >= 0 && age < YEAR) r->ap[i] = age <= 60 ? 1 : 0.6;
+        else if (r->ap[i]) r->ap[i] = 0.25;
+    }
     double files = r->files > 0 ? r->files : 1, commits = r->commits > 0 ? r->commits : 1;
     r->sc[PS_files] = r->files;
     r->sc[PS_bytes] = r->mb;
@@ -424,9 +538,11 @@ void persona_features(const PersonaRaw *r, float *x) {
     for (int g = 0; g < PG_COUNT; g++) x[o++] = unit(log1p(r->gc[g]) / 12.0);
     for (int g = 0; g < PG_COUNT; g++) x[o++] = (float)sqrt(unit(r->gc[g] / files));
     for (int g = 0; g < PG_COUNT; g++) x[o++] = (float)sqrt(unit(r->gb[g] / mb));
+    for (int g = 0; g < PG_COUNT; g++) x[o++] = unit(log1p(r->ed[g]) / 5.9);
+    for (int g = 0; g < PG_COUNT; g++) x[o++] = unit(log1p(r->od[g]) / 5.9);
     for (int w = 0; w < N_WORDS; w++) x[o++] = unit(log1p(r->nw[w]) / 9.0);
     for (int w = 0; w < N_CWORDS; w++) x[o++] = (float)sqrt(unit(r->cw[w] / commits));
-    for (int a = 0; a < N_APPS; a++) x[o++] = r->ap[a] ? 1.0f : 0.0f;
+    for (int a = 0; a < N_APPS; a++) x[o++] = unit(r->ap[a]);
     float *s = x + o;
     const double *sc = r->sc;
     for (int i = 0; i < PS_COUNT; i++) s[i] = unit(sc[i]);   /* the ratios: flat, old, recent, dated, own, ai, ... */
@@ -444,6 +560,9 @@ void persona_features(const PersonaRaw *r, float *x) {
     s[PS_apps] = unit(log1p(sc[PS_apps]) / 7.0);
     s[PS_videomb] = unit(log10(1.0 + sc[PS_videomb]) / 4.0);
     s[PS_drives] = unit(sc[PS_drives] / 8.0);
+    s[PS_projects] = unit(log1p(sc[PS_projects]) / 5.0);
+    s[PS_codedays] = unit(log1p(sc[PS_codedays]) / 5.9);
+    s[PS_commitdays] = unit(log1p(sc[PS_commitdays]) / 5.9);
 }
 
 /* out = w * in * scale + bias, then ReLU when relu. w has rows of n_in weights. */
@@ -516,6 +635,15 @@ int persona_evidence(const PersonaRaw *r, int title, char lines[][112], int max)
         else snprintf(lines[n++], 112, "%s %s", num, pt_group_labels[t->groups[i]]);
         shown++;
     }
+    /* how much the user works with these files: the group with the most days, of the three most typical groups */
+    if (n < max) {
+        int g = -1;
+        for (int i = 0; i < 3 && t->groups[i] >= 0; i++)
+            if (r->ed[t->groups[i]] >= 1 && (g < 0 || r->ed[t->groups[i]] > r->ed[g])) g = t->groups[i];
+        if (g >= 0)
+            snprintf(lines[n++], 112, "New or changed %s on %.0f %s of the last year", pt_group_labels[g], r->ed[g],
+                     r->ed[g] == 1 ? "day" : "days");
+    }
     /* the three words of the title that are in the most names */
     if (n < max) {
         int top[3] = { -1, -1, -1 };
@@ -535,7 +663,7 @@ int persona_evidence(const PersonaRaw *r, int title, char lines[][112], int max)
     if (n < max) {
         int k = 0, shown = 0;
         for (const short *a = t->apps; *a >= 0 && shown < 4 && k < 80; a++) {
-            if (!r->ap[*a]) continue;
+            if (r->ap[*a] < 0.5) continue;          /* installed, but not used in the last year */
             k += snprintf(lines[n] + k, (size_t)(112 - k), "%s%s", shown ? ", " : "Programs: ", pt_app_names[*a]);
             shown++;
         }
@@ -609,6 +737,8 @@ char *persona_raw_save(const PersonaRaw *r) {
     put_array(&b, "cw", r->cw, N_CWORDS);
     put_array(&b, "ap", r->ap, N_APPS);
     put_array(&b, "sc", r->sc, PS_COUNT);
+    put_array(&b, "ed", r->ed, PG_COUNT);
+    put_array(&b, "od", r->od, PG_COUNT);
     return b.s;
 }
 
@@ -619,6 +749,7 @@ bool persona_raw_load(PersonaRaw *r, const char *text) {
     struct { const char *key; double *v; int n; } arrays[] = {
         { "gc", r->gc, PG_COUNT }, { "gb", r->gb, PG_COUNT }, { "nw", r->nw, N_WORDS },
         { "cw", r->cw, N_CWORDS }, { "ap", r->ap, N_APPS },   { "sc", r->sc, PS_COUNT },
+        { "ed", r->ed, PG_COUNT }, { "od", r->od, PG_COUNT },
     };
     for (int a = 0; a < countof(arrays); a++) memset(arrays[a].v, 0, sizeof(double) * (size_t)arrays[a].n);
     const char *line = strchr(text, '\n');

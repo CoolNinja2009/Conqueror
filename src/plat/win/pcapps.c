@@ -127,7 +127,10 @@ static bool known_folder(wchar_t *path, size_t cap) {
     return ok;
 }
 
-static void read_used(PcApp *a, int n) {
+typedef void (*UsedFn)(void *user, char *path, bool link, int64_t when);
+
+/* Each start in UserAssist. path can change; a shortcut has no ".lnk". */
+static void each_used(UsedFn fn, void *user) {
     static const wchar_t *const lists[] = { L"{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}", L"{F4E57C4B-2036-45F0-A9AB-443BCFE33D9F}" };
     for (int l = 0; l < 2; l++) {
         wchar_t key[200], name[1024], path[1200];
@@ -148,13 +151,34 @@ static void read_used(PcApp *a, int n) {
             size_t ln = leaf ? strlen(++leaf) : 0;
             bool link = l == 1 && ln > 4 && !_stricmp(leaf + ln - 4, ".lnk");
             if (link) leaf[ln - 4] = 0;    /* a shortcut has the name of its app */
-            for (int j = 0; j < n; j++)
-                if (when > a[j].last_used && (link ? !_stricmp(leaf, a[j].name) : pc_app_owns(&a[j], u))) a[j].last_used = when;
+            fn(user, u, link, when);
             free(u);
         }
         RegCloseKey(k);
     }
 }
+
+typedef struct UsedApps { PcApp *a; int n; } UsedApps;
+
+static void used_app(void *user, char *path, bool link, int64_t when) {
+    UsedApps *t = user;
+    const char *leaf = strrchr(path, '\\');
+    for (int j = 0; j < t->n; j++)
+        if (when > t->a[j].last_used && (link ? !_stricmp(leaf + 1, t->a[j].name) : pc_app_owns(&t->a[j], path))) t->a[j].last_used = when;
+}
+
+static void read_used(PcApp *a, int n) { each_used(used_app, &(UsedApps){ a, n }); }
+
+typedef struct UsedNames { void (*each)(void *user, const char *name, int64_t when); void *user; } UsedNames;
+
+static void used_name(void *user, char *path, bool link, int64_t when) {
+    UsedNames *t = user;
+    const char *leaf = strrchr(path, '\\');
+    (void)link;
+    t->each(t->user, leaf ? leaf + 1 : path, when);
+}
+
+void plat_pc_app_uses(void (*each)(void *user, const char *name, int64_t when), void *user) { each_used(used_name, &(UsedNames){ each, user }); }
 
 PcApp *plat_pc_apps(int *n_out) {
     PcApp *v = NULL;

@@ -27,5 +27,8 @@ PcStart *plat_pc_starts(int *n);
 uint32_t plat_pc_start_set(const PcStart *s, bool on);
 
 PcDisk *plat_pc_disks(int *n);
+/* The programs that this user started from Explorer, the taskbar or the Start menu: the name of the shortcut (without .lnk), the .exe or the app ID,
+ * and the time of the last start in seconds since 1970. Call it on a worker. */
+void plat_pc_app_uses(void (*each)(void *user, const char *name, int64_t when), void *user);
 
 #endif
