@@ -1883,6 +1883,33 @@ static bool is_file(const wchar_t *p) {
     return a != PLAT_ATTR_INVALID && !(a & PLAT_ATTR_DIRECTORY);
 }
 
+bool fs_tool_beside(const wchar_t *dir, const wchar_t *name, wchar_t *out, int cap) {
+    bool media = !wcscmp(name, L"ffmpeg" PLAT_EXE) || !wcscmp(name, L"ffprobe" PLAT_EXE);
+    return (media && path_join(out, cap, dir, L"ffmpeg" PLAT_SEPW) && wcslen(out) + wcslen(name) < (size_t)cap && is_file(wcscat(out, name))) ||
+           (path_join(out, cap, dir, name) && is_file(out));
+}
+
+void fs_tools_on_path(void) {
+    enum { PATH_CAP = 32767 };      /* the limit of Windows for one variable */
+    wchar_t exe[PLAT_PATH_MAX], dir[PLAT_PATH_MAX], tools[PLAT_PATH_MAX];
+    int n = plat_exe_path(exe, countof(exe));
+    if (n <= 0 || n >= countof(exe) || !path_parent(exe, dir, countof(dir)) || !path_join(tools, countof(tools), dir, L"ffmpeg")) return;
+    uint32_t a = plat_attrs(tools);
+    if (a == PLAT_ATTR_INVALID || !(a & PLAT_ATTR_DIRECTORY)) return;
+    wchar_t *path = malloc(sizeof(wchar_t) * PATH_CAP);
+    n = path ? plat_env_get(L"PATH", path, PATH_CAP) : 0;
+    if (path && n >= 0 && (size_t)n + wcslen(tools) + 2 < PATH_CAP) {
+        if (n <= 0) path[0] = 0;
+        size_t t = wcslen(tools), len = wcslen(path);
+        bool there = len >= t && !wcscmp(path + len - t, tools);        /* a new window gets the PATH of this one */
+        if (!there) {
+            if (len) wcscat(path, PLAT_PATH_LIST);
+            plat_env_set(L"PATH", wcscat(path, tools));
+        }
+    }
+    free(path);
+}
+
 bool fs_find_tool(const wchar_t *setting, const wchar_t *name, wchar_t *out, int cap) {
     wchar_t p[32768];
     if (cap < 1) return false;
@@ -1891,9 +1918,9 @@ bool fs_find_tool(const wchar_t *setting, const wchar_t *name, wchar_t *out, int
     n = plat_exe_path(p, countof(p));
     if (n && n < countof(p)) {
         wchar_t *slash = wcsrchr(p, PLAT_SEP);
-        if (slash && (size_t)(slash - p) + 1 + wcslen(name) < countof(p)) {
-            wcscpy(slash + 1, name);
-            if (wcslen(p) < (size_t)cap && is_file(p)) { wcscpy(out, p); return true; }
+        if (slash) {
+            *slash = 0;
+            if (fs_tool_beside(p, name, out, cap)) return true;
         }
     }
     enum { PATH_CAP = 32768 };

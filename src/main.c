@@ -1223,6 +1223,7 @@ int main(void) {
     if (picker_active()) saving = false;
     portable_apply();               /* portable mode: the state folder next to the program, before Bare and db_open */
     test_state();
+    fs_tools_on_path();
     bare_window_cpu(ui_theme_starts_on_processor());     /* then there is no GPU device to make */
     bare_window_low_power(!app_fast_gpu());
     bare_prepare();                 /* the GPU device is made on a thread while the setup below runs */

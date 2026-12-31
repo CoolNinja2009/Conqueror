@@ -1,8 +1,8 @@
 # Notices of the bundled ffmpeg
 
-Conqueror ships `ffmpeg.exe` and `ffprobe.exe` from the BtbN FFmpeg-Builds release
-`ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-8.1` (tag `autobuild-2026-11-30-12-45`). The programs are unchanged.
-The build of these programs links the libraries below statically into the two programs. Each library keeps its own
+Conqueror ships `ffmpeg.exe`, `ffprobe.exe` and their DLLs from the BtbN FFmpeg-Builds release
+`ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1` (tag `autobuild-2026-11-30-12-45`). The files are unchanged.
+The libraries of FFmpeg are DLLs. The build links the other libraries below statically into these DLLs. Each library keeps its own
 license.
 
 The files of this folder:

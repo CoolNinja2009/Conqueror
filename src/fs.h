@@ -153,6 +153,11 @@ bool fs_is_content(const FsListing *l);   /* made by fs_content_search: rows car
  * current folder). */
 bool fs_find_rg(wchar_t *out, int cap);
 bool fs_find_tool(const wchar_t *setting, const wchar_t *name, wchar_t *out, int cap);
+/* The part of fs_find_tool for the folder of the program. ffmpeg and ffprobe come from its folder ffmpeg first (docs/plans/m33-small-setup.md). */
+bool fs_tool_beside(const wchar_t *dir, const wchar_t *name, wchar_t *out, int cap);
+/* Adds the folder ffmpeg to the end of PATH of this process, so "ffmpeg -i clip.mp4" works in the address bar and the terminal pane.
+ * An ffmpeg that the user installed stays first there. */
+void fs_tools_on_path(void);
 
 typedef struct FsSearchProgress {
     int folders;            /* folders read so far */

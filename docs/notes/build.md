@@ -51,12 +51,12 @@ The build puts `rg.exe` next to `Conqueror.exe`. `-DSPLORER_SHIP_RG=OFF` leaves 
 
 The video editor (`:edit`) runs `ffmpeg.exe` and `ffprobe.exe`. The first configure downloads one LGPL ffmpeg
 build of BtbN FFmpeg-Builds at a fixed release and checks its SHA-256 (see `cmake/vedit.cmake`). The zip is
-171 MB, and it is approximately 390 MB when extracted.
+82 MB, and it is approximately 200 MB when extracted.
 
-- The files stay in `.deps\ffmpeg-n8.1.3-lgpl` (`SPLORER_DEPS_CACHE`), which all build folders share.
-- The build copies the two programs (approximately 128 MB each) next to `Conqueror.exe`.
-- `-DSPLORER_FFMPEG_DIR=<folder>` uses a different build. The folder has `bin\ffmpeg.exe`, `bin\ffprobe.exe` and
-  `LICENSE.txt`.
+- The files stay in `.deps\ffmpeg-n8.1.3-lgpl-shared` (`SPLORER_DEPS_CACHE`), which all build folders share.
+- The build copies the two programs and their DLLs (approximately 168 MB) to the folder `ffmpeg` next to `Conqueror.exe`.
+- `-DSPLORER_FFMPEG_DIR=<folder>` uses a different build. The folder has `bin\ffmpeg.exe`, `bin\ffprobe.exe`,
+  their DLLs and `LICENSE.txt`.
 - `-DSPLORER_SHIP_FFMPEG=OFF` downloads nothing and ships no ffmpeg.
 - Without the bundled programs, Conqueror uses `CONQUEROR_FFMPEG`, or else an ffmpeg on PATH.
 
@@ -100,7 +100,7 @@ At its end, `tools\make_portable.ps1` makes `Conqueror-<version>-portable.zip` f
 - `-Build <build folder>` uses a different build folder.
 - The installer includes ripgrep. `-Rg <path to rg.exe>` includes a different one. Its licence files must be next
   to it, as in the release zip of ripgrep. `-DSPLORER_SHIP_RG=OFF` leaves ripgrep out.
-- The installer also includes `ffmpeg.exe` and `ffprobe.exe` with `licenses\ffmpeg`.
+- The installer also includes the folder `ffmpeg` with `licenses\ffmpeg`.
 - With ffmpeg and libmpv, the setup program is approximately 120 MB.
 
 ### What setup does

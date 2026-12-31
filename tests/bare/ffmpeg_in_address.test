@@ -1,0 +1,6 @@
+# Windows only
+# The ffmpeg of Conqueror is a program for the address bar too (fs_tools_on_path). A PC with an own ffmpeg on PATH passes in each case.
+key shortcut+l
+key shortcut+a
+type "ffprob"
+expect text "ffprobe"

@@ -66,8 +66,8 @@ The next question was which program downloads the media tools:
 - The file `package.txt` in each folder has the SHA-256 of its package. When it is equal to the list, nothing is downloaded.
 - One new function finds a media tool, for all callers: `fs_find_tool` for ffmpeg and ffprobe, `vis_find_ffmpeg`, `mpvlib_load` and `player_find_mpv`.
   The order is: the variable (`CONQUEROR_FFMPEG` and so on), the package folder, the folder of the program (old layout), then `PATH` as today.
-- `ffmpeg -i clip.mp4` in the address bar and in the terminal pane must work as before. Today the address bar searches the folder of `Conqueror.exe`
-  (`plat_search_path` in `addr.c`). So Conqueror adds `<app>\ffmpeg` to the end of its own `PATH` at the start. Its child processes get it too.
+- `ffmpeg -i clip.mp4` in the address bar and in the terminal pane works also on a PC without an own ffmpeg. The address bar looks only in `PATH`, so this
+  did not work before. Conqueror adds `<app>\ffmpeg` to the end of its own `PATH` at the start. Its child processes get it too, and an own ffmpeg stays first.
 - The portable ZIP has the same two folders, complete. The build puts them there. A portable copy never downloads media tools.
 - The build folder of a developer has the same layout, from the same packages or from `SPLORER_FFMPEG_DIR` and `SPLORER_LIBMPV_DIR`.
 

@@ -241,6 +241,26 @@ TEST(each_sort_order_follows_the_full_rule) {
     }
 }
 
+/* The media tools are in the folder ffmpeg next to the program. A build from before has them next to the program itself. */
+TEST(media_tools_come_from_their_folder_first) {
+    static const wchar_t tool[] = L"ffprobe" PLAT_EXE, other[] = L"rg" PLAT_EXE;
+    wchar_t dir[MAX_PATH * 2], in[MAX_PATH * 2], beside[MAX_PATH * 2], out[MAX_PATH * 2];
+    fx_dir(L"tools");
+    fx_dir(L"tools\\ffmpeg");
+    fx_path(dir, L"tools");
+    fx_path(in, L"tools\\ffmpeg\\ffprobe" PLAT_EXE);
+    fx_path(beside, L"tools\\ffprobe" PLAT_EXE);
+    CHECK(!fs_tool_beside(dir, tool, out, countof(out)));
+    fx_file(L"tools\\ffmpeg\\ffprobe" PLAT_EXE, "1");
+    fx_file(L"tools\\ffmpeg\\rg" PLAT_EXE, "1");
+    fx_file(L"tools\\ffprobe" PLAT_EXE, "1");
+    CHECK(fs_tool_beside(dir, tool, out, countof(out)) && !wcscmp(out, in));
+    CHECK(!fs_tool_beside(dir, other, out, countof(out)));      /* only the media tools use the folder */
+    CHECK(!fs_tool_beside(dir, tool, out, 5));                  /* no place for the path */
+    DeleteFileW(in);
+    CHECK(fs_tool_beside(dir, tool, out, countof(out)) && !wcscmp(out, beside));
+}
+
 int main(void) {
     SetConsoleOutputCP(CP_UTF8);
     fx_begin(L"fs");
@@ -269,6 +289,7 @@ int main(void) {
 #endif
     RUN(sort_by_type_with_long_extensions);
     RUN(each_sort_order_follows_the_full_rule);
+    RUN(media_tools_come_from_their_folder_first);
     fx_end();
     return TEST_EXIT();
 }

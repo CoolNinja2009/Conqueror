@@ -15,7 +15,7 @@ $ErrorActionPreference = 'Stop'
 if (-not $Release) { $Release = $Version }
 $need = 'Conqueror.exe', 'ConquerorAdmin.exe', 'ConquerorArc.exe', 'ConquerorDisk.exe', 'ConquerorDoc.exe', 'ConquerorInstant.exe',
     'ConquerorOpen.exe', 'ConquerorPlayer.exe', 'ConquerorRemote.exe', 'ConquerorSeeds.exe', 'ConquerorVLC.exe',
-    "ConquerorDialog-$Release.dll", "ConquerorDialog32-$Release.dll", '7z.dll', 'ffmpeg.exe', 'ffprobe.exe', 'libmpv-2.dll',
+    "ConquerorDialog-$Release.dll", "ConquerorDialog32-$Release.dll", '7z.dll', 'ffmpeg.exe', 'ffprobe.exe', 'avcodec-62.dll', 'libmpv-2.dll',
     'pdfium.dll', 'ravager.exe', 'rg.exe', 'vcruntime140.dll'
 $never = @('ConquerorContext.exe', 'ffplay.exe')
 $writers = 'ConquerorDiskWrite.exe', 'partmove.exe', 'ssdclone.exe'
@@ -46,6 +46,7 @@ if ($Portable) {
         $faults += @(Find-Fault $app)
         # Programs that Conqueror starts must be in its own folder
         foreach ($name in @($need) + 'Conqueror.portable') {
+            if ($name -in 'ffmpeg.exe', 'ffprobe.exe', 'avcodec-62.dll') { $name = "ffmpeg\$name" }
             if (-not (Test-Path -LiteralPath (Join-Path $app $name) -PathType Leaf)) { $faults += "$name is not next to Conqueror.exe" }
         }
         foreach ($name in 'ConquerorData', 'goz', 'player') { if (Test-Path -LiteralPath (Join-Path $app $name)) { $faults += "The folder $name must not be in the ZIP" } }

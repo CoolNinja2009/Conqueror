@@ -553,6 +553,18 @@ static bool try_dir(const wchar_t *dir, size_t len, wchar_t *out, int cap) {
     return is_file(out);
 }
 
+/* The folder of a program: its folder ffmpeg first, as fs_tool_beside does. */
+static bool try_app(const wchar_t *dir, size_t len, wchar_t *out, int cap) {
+    static const wchar_t sub[] = PLAT_SEPW L"ffmpeg";
+    wchar_t *in = malloc(sizeof(wchar_t) * len + sizeof sub);
+    if (!in) return false;
+    wmemcpy(in, dir, len);
+    wcscpy(in + len, sub);
+    bool found = try_dir(in, len + wcslen(sub), out, cap);
+    free(in);
+    return found || try_dir(dir, len, out, cap);
+}
+
 static bool same_name(const wchar_t *a, size_t n, const wchar_t *b) {
     if (wcslen(b) != n) return false;
     for (size_t i = 0; i < n; i++)
@@ -575,11 +587,11 @@ bool vis_find_ffmpeg(wchar_t *out, int cap) {
         wchar_t *slash = n > 0 && n < PATH_CAP ? wcsrchr(p, PLAT_SEP) : NULL;
         if (slash) {
             size_t dir_len = (size_t)(slash - p);
-            found = try_dir(p, dir_len, out, cap);
-            if (!found) {   /* the installed layout: <app>\player\ConquerorPlayer.exe and <app>\ffmpeg.exe */
+            found = try_app(p, dir_len, out, cap);
+            if (!found) {   /* the installed layout: <app>\player\ConquerorPlayer.exe and <app>\ffmpeg */
                 *slash = 0;
                 wchar_t *up = wcsrchr(p, PLAT_SEP);
-                if (up && same_name(up + 1, wcslen(up + 1), L"player")) found = try_dir(p, (size_t)(up - p), out, cap);
+                if (up && same_name(up + 1, wcslen(up + 1), L"player")) found = try_app(p, (size_t)(up - p), out, cap);
             }
         }
     }

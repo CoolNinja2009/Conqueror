@@ -125,8 +125,8 @@ def option(name, default=None):
 
 
 def find_ffmpeg(build):
-    for p in (os.path.join(build, 'bin', 'Release', 'ffmpeg.exe'), shutil.which('ffmpeg'),
-              os.path.expandvars(r'%LOCALAPPDATA%\Programs\Conqueror\ffmpeg.exe')):
+    for p in (os.path.join(build, 'bin', 'Release', 'ffmpeg', 'ffmpeg.exe'), os.path.join(build, 'bin', 'Release', 'ffmpeg.exe'), shutil.which('ffmpeg'),
+              os.path.expandvars(r'%LOCALAPPDATA%\Programs\Conqueror\ffmpeg\ffmpeg.exe')):
         if p and os.path.isfile(p):
             return p
     sys.exit('ffmpeg is not here. Give it with --ffmpeg.')

@@ -70,7 +70,7 @@ void        vis_feed_free(VisFeed *f);
 /* The ffmpeg source: mono s16le at rate from the stream stream_index of file (-1: the first audio stream). file is
  * an absolute path of a local file. False when no ffmpeg is found or there is no memory. */
 bool vis_ffmpeg_source(const wchar_t *file, int stream_index, int rate, VisSource *out);
-/* ffmpeg.exe: CONQUEROR_FFMPEG, the folder of this program, its parent when that folder has the name "player",
+/* ffmpeg.exe: CONQUEROR_FFMPEG, the folder ffmpeg next to this program, the folder of this program, the same for its parent when that folder has the name "player",
  * then the absolute folders of PATH. Never the current folder. */
 bool vis_arg_append(wchar_t *cmd, int cap, int *n, const wchar_t *arg);   /* one argument of a command line. n: its length */
 bool vis_find_ffmpeg(wchar_t *out, int cap);

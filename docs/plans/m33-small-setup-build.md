@@ -21,6 +21,8 @@ its SHA-256. `mediaget.c` compares the folders with the table, downloads, checks
 - A portable copy never downloads. The portable ZIP is complete.
 - The request has only the version in the User-Agent.
 - No Windows call outside `src/plat/`. UI text follows `docs/notes/product-voice.md`.
+- Each release of Conqueror increases the version number, also when only one program changed (the owner, 2026-12-31). All our programs get this number.
+  A media package has the version of its tool. Its tag starts with `media-` and never changes the version of Conqueror.
 - A push, a public package and a release each need a yes from the owner.
 
 ## Measured on 2026-12-31 (step 1 of the design)
@@ -56,17 +58,20 @@ A difference of 3 ms is not visible. The work continues.
 **Interfaces:**
 - Produces: `<app>\ffmpeg\ffmpeg.exe`. `fs_find_tool` and `vis_find_ffmpeg` look there after the variable and before the folder of the program.
 
-- [ ] **Step 1:** Add a test for the order. Blank files `ffmpeg\ffprobe.exe` and `ffprobe.exe` are next to the test program. `fs_find_tool` gives the first.
+- [x] **Step 1:** Add a test for the order. Blank files `ffmpeg\ffprobe.exe` and `ffprobe.exe` are next to the test program. `fs_find_tool` gives the first.
   After its removal, it gives the second. A different name (`rg.exe`) in the folder `ffmpeg` is not found.
-- [ ] **Step 2:** Run it. It fails, because the folder is not read.
-- [ ] **Step 3:** Change `fs_find_tool` and `vis_find_ffmpeg`. Only the names `ffmpeg` and `ffprobe` use the folder.
-- [ ] **Step 4:** At the start of `main.c`, add `<app>\ffmpeg` to the end of `PATH`, only when the folder is there and `PATH` does not have it.
-- [ ] **Step 5:** Fetch `ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1.zip`, SHA-256
+- [x] **Step 2:** Run it. It fails, because the folder is not read.
+- [x] **Step 3:** Change `fs_find_tool` and `vis_find_ffmpeg`. Only the names `ffmpeg` and `ffprobe` use the folder.
+- [x] **Step 4:** At the start of `main.c`, add `<app>\ffmpeg` to the end of `PATH`, only when the folder is there and `PATH` does not have it.
+- [x] **Step 5:** Fetch `ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1.zip`, SHA-256
   `ee25bbe9f737686b2184ff119cada3f3db3371e73d9a5839c63feaee84537d4e`, into the cache folder `ffmpeg-n8.1.3-lgpl-shared`. Copy and install `ffmpeg.exe`, `ffprobe.exe`
   and `bin/*.dll` to `ffmpeg`. Never install `ffplay.exe`.
-- [ ] **Step 6:** Correct the checks and the documents. LGPL: the text about static links in `NOTICES.md` now describes the DLLs.
-- [ ] **Step 7:** Build. Run `fs`, `media`, `vis_ffmpeg`, `vedit`, `vedit_cut`, `vedit_export` and `source_paths`. All pass, and none is skipped.
-- [ ] **Step 8:** Commit.
+- [x] **Step 6:** Correct the checks and the documents. LGPL: the text about static links in `NOTICES.md` now describes the DLLs.
+- [x] **Step 7:** Build. Run `fs`, `media`, `vis_ffmpeg`, `vedit`, `vedit_cut`, `vedit_export` and `source_paths`. All pass, and none is skipped.
+- [x] **Step 8:** Commit.
+
+**Result, 2026-12-31:** the setup program has 114 MB (1.0.6: 145 MB). The portable ZIP has 144 MB (1.0.5: 191 MB). All tests of step 7 passed with a `PATH` without a
+different ffmpeg, and the hidden tests of the app, the player and the editor too. `tools/test_installer.ps1` did not run: it changes the real installation of the PC.
 
 ### Task 2: libmpv in its own folder
 

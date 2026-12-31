@@ -63,12 +63,13 @@ set_tests_properties(vedit_export PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 
 # The bundled ffmpeg (docs/plans/m13-video-edit.md, section 2.8): ffmpeg.exe and ffprobe.exe of an LGPL build by
 # BtbN FFmpeg-Builds (the download page of ffmpeg.org links to it). CMake fetches one fixed dated release, checked
-# against the SHA-256 in the release's checksums.sha256, and copies the two programs unchanged next to
-# Conqueror.exe. The installer ships them with the license file of the zip and third_party/ffmpeg/SOURCE.txt.
-# Conqueror never downloads a program at run time. When no ffmpeg is next to it, fs_find_tool looks for one on PATH.
-# To update: take a new lgpl zip and its line in checksums.sha256 from https://github.com/BtbN/FFmpeg-Builds/releases
+# against the SHA-256 in the release's checksums.sha256, and copies the two programs and their DLLs unchanged to
+# the folder ffmpeg next to Conqueror.exe (docs/plans/m33-small-setup.md). It is the "shared" build: both programs use
+# the same DLLs, so it needs 168 MB and not 268 MB. Each start is about 3 ms slower, measured on 2026-12-31. The installer ships them with the license file of the zip and third_party/ffmpeg/SOURCE.txt.
+# Conqueror never downloads a program at run time. When no ffmpeg is there, fs_find_tool looks for one on PATH.
+# To update: take a new lgpl-shared zip and its line in checksums.sha256 from https://github.com/BtbN/FFmpeg-Builds/releases
 # (a dated autobuild tag, never "latest"). Then update the cache folder name, THIRD_PARTIES.md and SOURCE.txt.
-# SPLORER_FFMPEG_DIR names another folder with bin/ffmpeg.exe, bin/ffprobe.exe and LICENSE.txt.
+# SPLORER_FFMPEG_DIR names another folder with bin/ffmpeg.exe, bin/ffprobe.exe, their DLLs (none for a static build) and LICENSE.txt.
 # SPLORER_SHIP_FFMPEG=OFF leaves ffmpeg out (no download).
 option(SPLORER_SHIP_FFMPEG "Fetch the LGPL ffmpeg build and ship it with Conqueror" ON)
 set(SPLORER_FFMPEG_DIR "" CACHE PATH "Folder with ffmpeg.exe, ffprobe.exe and their license file (empty: the fetched build)")
@@ -76,10 +77,10 @@ set(splorer_ffmpeg_dir "")
 if(SPLORER_FFMPEG_DIR)
     set(splorer_ffmpeg_dir "${SPLORER_FFMPEG_DIR}")
 elseif(SPLORER_SHIP_FFMPEG AND WIN32)
-    # One shared copy for all build folders (the 7-Zip pattern in CMakeLists.txt): the zip is 171 MB. Remove the
+    # One shared copy for all build folders (the 7-Zip pattern in CMakeLists.txt): the zip is 82 MB. Remove the
     # cache folder to download it again.
     set(SPLORER_DEPS_CACHE "${CMAKE_SOURCE_DIR}/.deps" CACHE PATH "Shared download and build cache for 7-Zip")
-    set(ffmpeg_cache "${SPLORER_DEPS_CACHE}/ffmpeg-n8.1.3-lgpl")
+    set(ffmpeg_cache "${SPLORER_DEPS_CACHE}/ffmpeg-n8.1.3-lgpl-shared")
     if(EXISTS "${ffmpeg_cache}/bin/ffmpeg.exe")
         set(FETCHCONTENT_SOURCE_DIR_FFMPEG_BUILD "${ffmpeg_cache}" CACHE PATH "ffmpeg build (the shared cache)" FORCE)
     elseif(FETCHCONTENT_SOURCE_DIR_FFMPEG_BUILD STREQUAL ffmpeg_cache)
@@ -87,8 +88,8 @@ elseif(SPLORER_SHIP_FFMPEG AND WIN32)
     endif()
     FetchContent_Declare(ffmpeg_build
         SOURCE_DIR "${ffmpeg_cache}"
-        URL https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-8.1.zip
-        URL_HASH SHA256=a38f0e8a61686838186ac51e7b81afe3e23a5950b5e9346b38114689da8e02bc
+        URL https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1.zip
+        URL_HASH SHA256=ee25bbe9f737686b2184ff119cada3f3db3371e73d9a5839c63feaee84537d4e
         DOWNLOAD_EXTRACT_TIMESTAMP ON
         SOURCE_SUBDIR no-cmake-build)
     FetchContent_MakeAvailable(ffmpeg_build)
@@ -101,8 +102,10 @@ if(splorer_ffmpeg_dir)
                                 "FFmpeg-Builds zip, or -DSPLORER_SHIP_FFMPEG=OFF.")
         endif()
     endforeach()
+    file(GLOB splorer_ffmpeg_files "${splorer_ffmpeg_dir}/bin/*.dll")
+    list(APPEND splorer_ffmpeg_files "${splorer_ffmpeg_dir}/bin/ffmpeg.exe" "${splorer_ffmpeg_dir}/bin/ffprobe.exe")
     add_custom_command(TARGET Conqueror POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${splorer_ffmpeg_dir}/bin/ffmpeg.exe"
-                "${splorer_ffmpeg_dir}/bin/ffprobe.exe" $<TARGET_FILE_DIR:Conqueror>
+        COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:Conqueror>/ffmpeg
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${splorer_ffmpeg_files} $<TARGET_FILE_DIR:Conqueror>/ffmpeg
         VERBATIM)
 endif()

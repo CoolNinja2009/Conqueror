@@ -38,7 +38,7 @@ def main():
         sys.exit(__doc__)
     build = os.path.abspath(sys.argv[1])
     bare, app = program(build, 'bare'), program(build, 'Conqueror')
-    ffmpeg = os.environ.get('CONQUEROR_FFMPEG') or program(build, 'ffmpeg', False)
+    ffmpeg = os.environ.get('CONQUEROR_FFMPEG') or program(build, 'ffmpeg/ffmpeg', False) or program(build, 'ffmpeg', False)
     if not ffmpeg:
         print('There is no ffmpeg. Set CONQUEROR_FFMPEG.')
         return 77
