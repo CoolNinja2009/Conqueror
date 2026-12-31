@@ -22,7 +22,13 @@ $uninstKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Conquero
 $appKey = 'HKCU:\Software\Conqueror'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Conqueror.lnk'
 $desktopShortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Conqueror.lnk'
-$root = Join-Path $env:TEMP "Conqueror-setup-test-$([guid]::NewGuid())"
+# The long path of the temp folder. On a runner, TEMP has a short name (RUNNER~1), and Get-ChildItem gives long ones.
+$probe = Join-Path $env:TEMP "Conqueror-probe-$([guid]::NewGuid())"
+[IO.File]::WriteAllText($probe, '')
+$temp = (Get-ChildItem -LiteralPath $probe -File).DirectoryName
+if ($temp -match '~\d') { $temp = (Get-ChildItem -LiteralPath $env:TEMP -File | Where-Object { $probe.EndsWith($_.Name) }).DirectoryName }
+Remove-Item -LiteralPath $probe
+$root = Join-Path $temp "Conqueror-setup-test-$([guid]::NewGuid())"
 $app = Join-Path $root 'app'
 $uninstaller = Join-Path $app 'Uninstall Conqueror.exe'
 
@@ -173,7 +179,7 @@ if ($Older) {
         (Test-Path -LiteralPath $shortcut) -or (Test-Path -LiteralPath $desktopShortcut)) {
         throw 'Conqueror installation entries still exist before the older-setup upgrade test.'
     }
-    $rootOlder = Join-Path $env:TEMP "Conqueror-upgrade-test-$([guid]::NewGuid())"
+    $rootOlder = Join-Path $temp "Conqueror-upgrade-test-$([guid]::NewGuid())"
     $appOlder = Join-Path $rootOlder 'app'
     $uninstallerOlder = Join-Path $appOlder 'Uninstall Conqueror.exe'
 
@@ -211,6 +217,8 @@ if ($Older) {
         }
     }
 
+    # a wrong list would skip checks without a word
+    Check 'the lists of files are right' ($olderInventory -contains 'Conqueror.exe' -and $newerInventory -contains 'Conqueror.exe')
     $stale = @($olderInventory | Where-Object { $newerInventory -notcontains $_ })
     $leftover = @($stale | Where-Object { Test-Path -LiteralPath (Join-Path $appOlder $_) })
     if ($leftover.Count -gt 0) {
