@@ -19,6 +19,7 @@ can start a build or a release. The owner decided this on 2026-12-27: a push or 
 | macOS | `macos.yml` | By hand, Release | The core tests on Apple silicon and Intel. With `app`: the app and its disk image |
 | Release | `release.yml` | By hand | Builds, tests, makes the draft release and publishes it |
 | Publish | `publish.yml` | By hand, Release with `publish` | Publishes a draft, after a check of its files and of the tests of its commit |
+| Media | `media.yml` | By hand, only for a new version of ffmpeg or libmpv | Makes the draft of one media package and prints its entry for `cmake/media_packages.cmake` |
 | Version bump | `version-bump.yml` | After a release is published, by hand | Writes the next version into `CMakeLists.txt` on `master` |
 
 GitHub shows the button of a workflow only after its file is on the default branch, `master`.
@@ -79,6 +80,21 @@ on the runner, compares the version of each program, looks for the disk writers,
 
 `tools/make_portable.ps1` makes `Conqueror-<version>-portable.zip` from the same staged files, without goz and with the file
 `Conqueror.portable`. `check_setup.ps1 -Portable` checks it. Publish stops when a draft has no setup program or no portable ZIP.
+
+## The media packages
+
+An installed Conqueror downloads ffmpeg and libmpv from their own releases, `media-ffmpeg-<version>` and `media-mpv-<version>`. A release of
+Conqueror does not make or upload them again. `cmake/media_packages.cmake` has the address, the size and the SHA-256 of each package. Release stops
+when a package is not online or has a different size (`tools/ci/check_media.py`).
+
+For a new version of a tool:
+
+1. Change its source in `cmake/vedit.cmake` (ffmpeg) or `.github/pins.env` (libmpv), and its texts in `third_party/`.
+2. Start the workflow Media with the name and the version of the package. A version has small letters, digits, dots and hyphens.
+3. Publish the draft. Do not mark it as the latest release.
+4. Put the entry that the workflow prints into `cmake/media_packages.cmake`.
+
+Do not change or delete a public package. Older versions of Conqueror download it. The updater ignores these releases, because their tags are not versions.
 
 ## Secrets and settings
 

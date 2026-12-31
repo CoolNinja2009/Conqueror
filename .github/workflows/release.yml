@@ -81,6 +81,9 @@ jobs:
           if cut -f2 "$RUNNER_TEMP/tags" | grep -qxF "refs/tags/v$release"; then fail "v$release is released already."; fi
           { echo "version=$version"; echo "release=$release"; echo "previous=$previous"; } >> "$GITHUB_OUTPUT"
           echo "Version $release. The release before it: ${previous:-none}." >> "$GITHUB_STEP_SUMMARY"
+      # An installed copy downloads them. A setup program that names a missing package gives no video tools.
+      - name: The media packages are online
+        run: python3 tools/ci/check_media.py
   tests:
     name: Tests
     needs: version

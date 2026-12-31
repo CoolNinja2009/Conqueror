@@ -110,14 +110,14 @@ typedef struct MediaPackage {
 extern const MediaPackage media_packages[2];
 ```
 
-- [ ] **Step 1:** Test in `tools/ci/test_tools.py`: two runs of `make_media_package.py` on the same folder give the same file names and the same SHA-256 for each
+- [x] **Step 1:** Test in `tools/ci/test_tools.py`: two runs of `make_media_package.py` on the same folder give the same file names and the same SHA-256 for each
   file. A folder with `ffplay.exe` gives a fault.
-- [ ] **Step 2:** Write `make_media_package.py <name> <folder> <out>`: a `.7z` (LZMA2, dictionary 64 MB) and the text for `media_packages.cmake`.
-- [ ] **Step 3:** Write the workflow **Media**: by hand, input `name`. It makes the package from the fixed sources, and makes a draft with the tag
+- [x] **Step 2:** Write `make_media_package.py <name> <folder> <out>`: a `.7z` (LZMA2, dictionary 64 MB) and the text for `media_packages.cmake`.
+- [x] **Step 3:** Write the workflow **Media**: by hand, input `name`. It makes the package from the fixed sources, and makes a draft with the tag
   `media-<name>-<version>` and `--latest=false`. It stops when the tag is already there.
-- [ ] **Step 4:** Release gets a job that reads each address of the table and compares the SHA-256. It stops before the build when one is wrong.
-- [ ] **Step 5:** Add a test to `tests/test_update.c`: a list that has a `media-ffmpeg-n8.1.3` release gives the same result as a list without it.
-- [ ] **Step 6:** Commit. **Ask the owner** before the first public package.
+- [x] **Step 4:** Release gets a job that reads each address of the table and compares the SHA-256. It stops before the build when one is wrong.
+- [x] **Step 5:** Add a test to `tests/test_update.c`: a list that has a `media-ffmpeg-n8.1.3` release gives the same result as a list without it.
+- [x] **Step 6:** Commit. **Ask the owner** before the first public package.
 
 ### Task 4: the download
 

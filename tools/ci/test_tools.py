@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""The tests of tools/version.py, run_tests.py and release_notes.py: python tools/ci/test_tools.py"""
+"""The tests of tools/version.py, tools/make_media_package.py, run_tests.py, check_media.py and release_notes.py: python tools/ci/test_tools.py"""
 import contextlib
+import hashlib
 import io
 import sys
 import tempfile
@@ -9,6 +10,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
+import check_media  # noqa: E402
+import make_media_package  # noqa: E402
 import release_notes  # noqa: E402
 import run_tests  # noqa: E402
 import version  # noqa: E402
@@ -118,6 +121,55 @@ class Notes(unittest.TestCase):
         self.assertIn("| `Conqueror-1.0.0-beta-setup.exe` | Windows", got)
         self.assertIn("This is a test release", got)
         self.assertIn("programs show 1.0.0.", got)
+
+
+class MediaPackage(unittest.TestCase):
+    def folder(self, d, *names):
+        folder = Path(d, "in")
+        folder.mkdir()
+        for name in names:
+            Path(folder, name).write_bytes(name.encode() * 5000)
+        return folder
+
+    @unittest.skipUnless(make_media_package.packer(), "no 7-Zip on this computer")
+    def test_two_runs_give_the_same_package(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = self.folder(d, "ffmpeg.exe", "ffprobe.exe", "avcodec-62.dll")
+            first = make_media_package.make("ffmpeg", "n8", folder, Path(d, "a"))
+            Path(folder, "ffmpeg.exe").touch()              # a new time changes nothing
+            second = make_media_package.make("ffmpeg", "n8", folder, Path(d, "b"))
+            self.assertEqual(first, second)
+            package = Path(d, "a", "ffmpeg-n8.7z")
+            self.assertIn(hashlib.sha256(package.read_bytes()).hexdigest(), first)
+            read = check_media.packages(first)[0]
+            self.assertEqual(read["url"], "https://github.com/CoolNinja2009/Conqueror/releases/download/media-ffmpeg-n8/ffmpeg-n8.7z")
+            self.assertEqual(read["size"], package.stat().st_size)
+            self.assertEqual(sorted(read["files"]), ["avcodec-62.dll", "ffmpeg.exe", "ffprobe.exe"])
+            self.assertEqual(read["files"]["ffmpeg.exe"], hashlib.sha256(b"ffmpeg.exe" * 5000).hexdigest())
+
+    def test_a_folder_with_a_wrong_file_is_refused(self):
+        for more in ("ffplay.exe", "readme.txt"):
+            with tempfile.TemporaryDirectory() as d, self.assertRaisesRegex(SystemExit, more):
+                make_media_package.make("ffmpeg", "n8", self.folder(d, "ffmpeg.exe", "ffprobe.exe", more), Path(d, "a"))
+        with tempfile.TemporaryDirectory() as d, self.assertRaisesRegex(SystemExit, "ffprobe.exe"):
+            make_media_package.make("ffmpeg", "n8", self.folder(d, "ffmpeg.exe"), Path(d, "a"))
+
+    def test_the_list_of_the_repository(self):
+        found = check_media.packages((HERE.parent.parent / "cmake" / "media_packages.cmake").read_text("utf-8"))
+        self.assertEqual([p["name"] for p in found], ["ffmpeg", "mpv"])
+        for p in found:
+            self.assertIn(f"/media-{p['name']}-{p['version']}/", p["url"])
+            self.assertTrue(p["files"])
+
+    def test_a_package_that_changed_is_found(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d, "x.7z")
+            f.write_bytes(b"abc")
+            good = {"name": "x", "url": f.as_uri(), "size": 3, "sha256": hashlib.sha256(b"abc").hexdigest()}
+            self.assertIsNone(check_media.fault(good))
+            self.assertIn("SHA-256", check_media.fault({**good, "sha256": "0" * 64}))
+            self.assertIn("bytes", check_media.fault({**good, "size": 4}))
+            self.assertIn("not online", check_media.fault({**good, "url": Path(d, "none.7z").as_uri()}))
 
 
 if __name__ == "__main__":

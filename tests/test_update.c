@@ -49,6 +49,11 @@ static void releases(void) {
     CHECK(release_of("[{", "1.0.0", &r) == -1);
     CHECK(release_of("[1,null,{\"tag_name\":5},{\"tag_name\":\"v2.0.0\",\"assets\":7}]", "1.0.0", &r) == 1);
     CHECK(!r.setup[0] && !r.sums[0] && !r.page[0]);
+    /* a media package is not a version of Conqueror (docs/plans/m33-small-setup.md) */
+    #define MEDIA "{\"tag_name\":\"media-ffmpeg-n9.1.3\",\"html_url\":\"" ROOT "releases/tag/media-ffmpeg-n9.1.3\",\"draft\":false,\"prerelease\":false,\"assets\":[]}"
+    CHECK(release_of("[" MEDIA "," REL("1.0.1", "false", "false", FILES) "," MEDIA "]", "1.0.0", &r) == 1);
+    CHECK(!strcmp(r.version, "1.0.1") && r.setup[0]);
+    CHECK(release_of("[" MEDIA "]", "1.0.0", &r) == 0);
 }
 
 /* A file from another place is never taken. */

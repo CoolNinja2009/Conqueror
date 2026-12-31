@@ -1,0 +1,68 @@
+# Makes one media package (docs/plans/m33-small-setup.md): ffmpeg or libmpv, which an installed Conqueror downloads one time for each version.
+# It uses the sources of cmake/vedit.cmake and .github/pins.env, and leaves a draft. The owner publishes the draft, then puts the printed
+# entry into cmake/media_packages.cmake. Run it only for a new version of a tool. A public package never changes.
+name: Media
+run-name: Media package ${{ inputs.name }} ${{ inputs.version }}
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: The package
+        type: choice
+        options: [ffmpeg, mpv]
+      version:
+        description: "Its version, for the tag: n8.1.3-1018 or 20261208"
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: media
+  cancel-in-progress: false
+jobs:
+  package:
+    name: Package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write          # the draft
+    env:
+      NAME: ${{ inputs.name }}
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag is free
+        run: |
+          [[ "$VERSION" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || { echo "::error::A version has small letters, digits, dots and hyphens."; exit 1; }
+          if gh release view "media-$NAME-$VERSION" > /dev/null 2>&1; then
+            echo "::error::media-$NAME-$VERSION is there already. A package never changes: use a new version."; exit 1
+          fi
+      - name: Get the fixed source
+        run: |
+          mkdir "$RUNNER_TEMP/all" "$RUNNER_TEMP/in"
+          if [ "$NAME" = ffmpeg ]; then
+            url=$(sed -nE 's|^ *URL (https://github.com/BtbN/[^ ]+)$|\1|p' cmake/vedit.cmake)
+            sha=$(grep -A1 -F "$url" cmake/vedit.cmake | sed -nE 's|^ *URL_HASH SHA256=([0-9a-f]{64})$|\1|p')
+          else
+            url=$(sed -nE 's|^LIBMPV_URL=||p' .github/pins.env)
+            sha=$(sed -nE 's|^LIBMPV_SHA256=||p' .github/pins.env)
+          fi
+          [ -n "$url" ] && [ -n "$sha" ] || { echo "::error::The source has no address or no SHA-256."; exit 1; }
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/source" "$url"
+          echo "$sha  $RUNNER_TEMP/source" | sha256sum -c
+          7z x -bso0 -bsp0 "-o$RUNNER_TEMP/all" "$RUNNER_TEMP/source"
+          if [ "$NAME" = ffmpeg ]; then
+            find "$RUNNER_TEMP/all" -path '*/bin/*' \( -name '*.dll' -o -name ffmpeg.exe -o -name ffprobe.exe \) -exec cp {} "$RUNNER_TEMP/in" \;
+          else
+            find "$RUNNER_TEMP/all" -name libmpv-2.dll -exec cp {} "$RUNNER_TEMP/in" \;
+          fi
+      - name: Make the package and the draft
+        run: |
+          python3 tools/make_media_package.py "$NAME" "$VERSION" "$RUNNER_TEMP/in" "$RUNNER_TEMP/out" > "$RUNNER_TEMP/entry"
+          notes="$NAME $VERSION for Conqueror. Conqueror downloads this file by itself. You do not need it for a normal installation. The licenses and the addresses of the source code are in the file."
+          gh release create "media-$NAME-$VERSION" "$RUNNER_TEMP/out/"*.7z --draft --latest=false --target "$GITHUB_SHA" --title "Media package: $NAME $VERSION" --notes "$notes"
+          { echo "Publish the draft, not as the latest release. Then put this entry into cmake/media_packages.cmake:"; echo '```'; cat "$RUNNER_TEMP/entry"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
