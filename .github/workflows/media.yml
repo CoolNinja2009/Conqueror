@@ -51,7 +51,7 @@ jobs:
             url=$(sed -nE 's|^LIBMPV_URL=||p' .github/pins.env)
             sha=$(sed -nE 's|^LIBMPV_SHA256=||p' .github/pins.env)
           fi
-          [ -n "$url" ] && [ -n "$sha" ] || { echo "::error::The source has no address or no SHA-256."; exit 1; }
+          if [ -z "$url" ] || [ -z "$sha" ]; then echo "::error::The source has no address or no SHA-256."; exit 1; fi
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/source" "$url"
           echo "$sha  $RUNNER_TEMP/source" | sha256sum -c
           7z x -bso0 -bsp0 "-o$RUNNER_TEMP/all" "$RUNNER_TEMP/source"
