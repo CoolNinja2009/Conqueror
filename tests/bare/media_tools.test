@@ -1,0 +1,10 @@
+# Windows only
+# env: CONQUEROR_MEDIA_SAMPLE=no-answer
+# The row "Video tools" of About after a download that failed. tools/test_media.py has the real download.
+key shortcut+l
+key shortcut+a
+type ":about"
+key enter
+expect text "Couldn't get ffmpeg from GitHub. Check your internet connection."
+expect button "Try again"
+expect text "Use a file"

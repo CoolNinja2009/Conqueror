@@ -7,11 +7,12 @@
 #include "app.h"
 #include "plat/plat_ui.h"
 #include "db.h"
+#include "mediatools.h"
 
 #include <stdio.h>
 #include <string.h>
 
-typedef enum Stage { CLOSED, OFFER, INSTALLING, DONE, FAILED } Stage;
+typedef enum Stage { CLOSED, COMING, OFFER, INSTALLING, DONE, FAILED } Stage;
 
 static struct {
     Stage stage;
@@ -34,7 +35,10 @@ bool ui_getplayer_open(void) { return G.stage != CLOSED && !G.hidden; }
 
 void ui_getplayer_offer(const wchar_t *video) {
     if (!plat_ui_shell_open(L"open", video, NULL, NULL, false)) app_toast("No app on this PC can play this video.");
-    if (offer_off() || G.stage == INSTALLING) return;   /* one install at a time */
+    if (G.stage == INSTALLING) return;                  /* one install at a time */
+    char wait[300];
+    if (media_tools_waiting(true, wait, sizeof wait)) { G.stage = COMING; return; }       /* Conqueror's own player gets its library */
+    if (offer_off()) return;
     G.stage = OFFER;
     G.never = false;
 }
@@ -120,8 +124,14 @@ static void offer_view(void) {
 }
 
 static void status_view(void) {
-    char head[96], body[256];
-    if (G.stage == INSTALLING) {
+    char head[96], body[400];
+    bool done = G.stage == DONE;
+    if (G.stage == COMING) {
+        bool wait = media_tools_waiting(true, body, sizeof body);
+        done = !wait;
+        snprintf(head, sizeof head, wait ? "The player isn't ready yet" : "The player is ready");
+        if (!wait) snprintf(body, sizeof body, "Videos now open in Conqueror Player.");
+    } else if (G.stage == INSTALLING) {
         snprintf(head, sizeof head, "Installing %s", name_of(G.kind));
         snprintf(body, sizeof body, W_INSTALLER " is installing %s in its own window. Answer any questions there. "
                  "Conqueror starts to use %s when it's done.", name_of(G.kind), name_of(G.kind));
@@ -134,7 +144,7 @@ static void status_view(void) {
                  (unsigned long)G.exit_code);
     }
     bare_row(.gap = 10, .align = BARE_CENTER) {
-        ui_icon(G.stage == DONE ? IC_CHECK : IC_DOWNLOAD, 18, L.accent);
+        ui_icon(done ? IC_CHECK : IC_DOWNLOAD, 18, L.accent);
         bare_text(head, .font = app.font, .size = 17, .weight = BARE_SEMIBOLD, .color = L.text, .shadow = L.text_shadow);
     }
     para(body, L.muted);

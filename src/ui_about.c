@@ -2,10 +2,14 @@
 #include "ui_about.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "app.h"
 #include "db.h"
+#include "mediatools.h"
+#include "posters.h"
+#include "fs.h"
 #include "plat/plat.h"
 #include "plat/plat_launch.h"
 #include "plat/plat_session.h"
@@ -18,6 +22,7 @@
 #define CONQUEROR_UPDATE_REPO ""
 #endif
 #define DAY (20 * 3600)             /* "once a day", also for a PC that starts a little earlier each morning */
+#define MEDIA_FIRST 2.0             /* the same for the video tools, which a user can need soon */
 #define FIRST 20.0                  /* seconds after the start: the start itself needs the PC */
 
 static struct {
@@ -30,22 +35,6 @@ static struct {
 
 static int64_t now_unix(void) { return (int64_t)(plat_time_now() / 10000000u) - 11644473600ll; }
 static bool automatic(void) { return A.own && db_get_bool("update.auto", true); }
-
-static bool installed_here(void) {
-#ifdef _WIN32
-    wchar_t exe[PLAT_PATH_MAX], dir[PLAT_PATH_MAX];
-    if (portable_on() || !plat_reg_string(PLAT_REG_USER, L"Software\\Conqueror", L"InstallLocation", false, dir, countof(dir))) return false;
-    if (plat_exe_path(exe, countof(exe)) <= 0) return false;
-    size_t n = wcslen(dir);
-    while (n && dir[n - 1] == PLAT_SEP) dir[--n] = 0;
-    wchar_t *name = wcsrchr(exe, PLAT_SEP);
-    if (!name) return false;
-    *name = 0;
-    return n && !plat_path_cmp(exe, dir);
-#else
-    return false;                   /* the package manager of the system updates it */
-#endif
-}
 
 /* Setup can't replace a program that runs: another window of Conqueror, or the player. */
 static bool other_runs(void) {
@@ -68,11 +57,26 @@ void ui_update_init(void) {
     if (plat_env_get(L"CONQUEROR_UPDATE_ROOT", w, countof(w)) > 0) u8_from_w(root, sizeof root, w, -1), c.root = root;
 #endif
     update_init(&c);
-    A.own = installed_here();
+    A.own = media_tools_installed();
     A.next = FIRST;
 #ifdef CONQUEROR_DEV_TOOLS
     if (plat_env_get(L"CONQUEROR_UPDATE_TEST", w, countof(w)) > 0) update_start(true);     /* tools/test_update.py: only the download */
 #endif
+}
+
+void ui_media_frame(void) {
+    static int stage;               /* 0: before the first look */
+    if (!media_tools_here()) return;
+    if (!stage) {
+        if (bare_time() < MEDIA_FIRST) { bare_wake_in((float)(MEDIA_FIRST - bare_time()) + 0.1f); return; }
+        stage = 1;
+        media_tools_start(false);
+    }
+    if (media_tools_arrived()) {
+        fs_tools_on_path();
+        posters_new_tools();
+        bare_wake();
+    }
 }
 
 void ui_update_check(void) {
@@ -221,6 +225,26 @@ void ui_about_page(void) {
 #else
             ui_settings_action(BARE_ID("about_own"), "Update automatically", "The software center of your system installs updates.", NULL);
 #endif
+        }
+        }
+    }
+
+    if (media_tools_here()) {
+        char text[200];
+        bool file;
+        const char *button = media_tools_text(text, sizeof text, &file);
+        ui_settings_heading("Video tools");
+        UI_SETTINGS_CARD() {
+        if (ui_settings_action(BARE_ID("about_media"), "ffmpeg and libmpv", text, button)) media_tools_start(true);
+        if (file) {
+            ui_settings_divider();
+            if (ui_settings_action(BARE_ID("about_media_file"), "Use a file", "Download the packages on a different PC, and choose one here.", "Choose")) {
+                wchar_t **v;
+                int n = shell_pick_files(NULL, L"Choose a package", &v);
+                if (n > 0) media_tools_use_file(v[0]);
+                for (int i = 0; i < n; i++) free(v[i]);
+                if (n > 0) free(v);
+            }
         }
         }
     }

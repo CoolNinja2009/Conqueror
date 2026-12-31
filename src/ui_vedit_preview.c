@@ -50,7 +50,6 @@ typedef struct Deck {
 #define DECK { .lock = PLAT_LOCK_INIT, .cv = PLAT_COND_INIT, .speed = 1.0, .volume = 1.0, .failed_gen = -1, .pos_path_gen = -1, \
                .pos_seek_gen = -1 }
 static Deck decks[VPREV_DECKS] = { DECK, DECK, DECK };
-static int lib;                 /* libmpv: 0 not tried, 1 loaded, -1 not there (the UI thread only) */
 
 static mpv_handle *make_mpv(const char *vf, bool sound_only) {
     mpv_handle *h = M.mpv_create();
@@ -259,8 +258,7 @@ static unsigned worker(void *arg) {
 }
 
 bool vprev_ready(void) {
-    if (!lib) lib = mpvlib_load(NULL) ? 1 : -1;
-    if (lib < 0) return false;
+    if (!mpvlib_load(NULL)) return false;
     Deck *P = &decks[VPREV_A];
     plat_lock_shared(&P->lock);
     bool dead = P->dead;

@@ -12,6 +12,7 @@ typedef enum PosterState { POSTER_WAIT, POSTER_READY, POSTER_NONE } PosterState;
 void posters_start(void (*wake)(void));
 void posters_frame(void);
 void posters_clear(void);
+void posters_new_tools(void);       /* ffmpeg is there now: files without a picture get another try */
 void posters_stop(void);
 /* The picture of a video or of a file of pics.h. POSTER_READY: its path is in out. POSTER_NONE: there is no picture. Ask again in each
  * frame while it waits. */

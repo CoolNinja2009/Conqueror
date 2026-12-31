@@ -115,16 +115,26 @@ static LRESULT CALLBACK spare_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(w, m, wp, lp);
 }
 
+static bool make_window(void) {
+    WNDCLASSW wc = { .lpfnWndProc = spare_proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = CLASS_NAME };
+    if (RegisterClassW(&wc)) S.window = CreateWindowExW(WS_EX_TOOLWINDOW, CLASS_NAME, L"", WS_POPUP, 0, 0, 0, 0, NULL, NULL, wc.hInstance, NULL);
+    return S.window != NULL;
+}
+
+bool plat_spare_told_to_quit(void) {        /* its title stays empty, so no start gives it a command line */
+    MSG m;
+    if (!S.window) make_window();
+    while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    return S.quit;
+}
+
 bool plat_spare_claim(void) {
     wchar_t key[24], name[64];
     if (!make_key(key)) return false;
     swprintf(name, ARRAYSIZE(name), L"Local\\ConquerorSpare-%ls", key);
     S.mutex = CreateMutexW(NULL, FALSE, name);
     if (S.mutex && GetLastError() != ERROR_ALREADY_EXISTS) {
-        WNDCLASSW wc = { .lpfnWndProc = spare_proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = CLASS_NAME };
-        if (RegisterClassW(&wc))
-            S.window = CreateWindowExW(WS_EX_TOOLWINDOW, CLASS_NAME, L"", WS_POPUP, 0, 0, 0, 0, NULL, NULL, wc.hInstance, NULL);
-        if (S.window) return true;
+        if (make_window()) return true;
     }
     if (S.mutex) CloseHandle(S.mutex);
     S.mutex = NULL;

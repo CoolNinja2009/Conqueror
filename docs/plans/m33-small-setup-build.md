@@ -161,12 +161,12 @@ void mediaget_quit(void);
 **Files:** `src/main.c` (`--get-media`, the start after the first frame), `src/ui_about.c`, `src/ui_getplayer.c`, `src/ui_vedit.c`, `src/posters.c`, `src/play/play.c`,
 `docs/notes/about-wording.md`, `tests/bare/media_tools.test`, the feature list and the map in `CLAUDE.md`.
 
-- [ ] **Step 1:** Write the words into `about-wording.md`: one text and one button for each `MediaState`, and the row "Video tools" with "Use a file".
-- [ ] **Step 2:** Write `media_tools.test`: the row shows each state from a sample variable (only with `CONQUEROR_DEV_TOOLS`).
-- [ ] **Step 3:** `--get-media` runs without a window and ends with 0 for `MEDIA_READY`, else 1. A portable copy ends with 0 and does nothing.
-- [ ] **Step 4:** After `MEDIA_READY`, `posters.c`, `mpvlib_load` and the editor look for their tools again, without a restart.
-- [ ] **Step 5:** The player, the "no player" sheet and the editor show the progress when their tool is not there.
-- [ ] **Step 6:** Run the hidden tests of the app, the player and the editor. Commit.
+- [x] **Step 1:** Write the words into `about-wording.md`: one text and one button for each `MediaState`, and the row "Video tools" with "Use a file".
+- [x] **Step 2:** Write `media_tools.test`: the row shows each state from a sample variable (only with `CONQUEROR_DEV_TOOLS`).
+- [x] **Step 3:** `--get-media` runs without a window and ends with 0 for `MEDIA_READY`, else 1. A portable copy ends with 0 and does nothing.
+- [x] **Step 4:** After `MEDIA_READY`, `posters.c`, `mpvlib_load` and the editor look for their tools again, without a restart.
+- [x] **Step 5:** The player, the "no player" sheet and the editor show the progress when their tool is not there.
+- [x] **Step 6:** Run the hidden tests of the app, the player and the editor. Commit.
 
 ### Task 6: setup and release
 

@@ -46,11 +46,14 @@ def main():
             own = env
             for line in open(script, encoding='utf-8'):
                 if line.startswith('# state: '):             # "name=text": a file in the state folder of this script
-                    own = dict(env, CONQUEROR_STATE_DIR=os.path.join(root, 'state'))
+                    own = dict(own, CONQUEROR_STATE_DIR=os.path.join(root, 'state'))
                     os.makedirs(own['CONQUEROR_STATE_DIR'], exist_ok=True)
                     name, _, text = line[9:].strip().partition('=')
                     with open(os.path.join(root, 'state', name), 'w') as f:
                         f.write(text)
+                if line.startswith('# env: '):               # "NAME=text": a variable for this script
+                    name, _, text = line[7:].strip().partition('=')
+                    own = dict(own, **{name: text})
                 if line.startswith('# file: '):              # one more file for this script
                     open(os.path.join(folder, line[8:].strip()), 'w').close()
             r = subprocess.run([bare, 'test', app, script, '--timeout', '60', '--', folder], cwd=build, env=own, capture_output=True,

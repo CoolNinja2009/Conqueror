@@ -1361,7 +1361,7 @@ static struct {
     uint64_t id;           /* the tile being rested on */
     double since, last;    /* when the rest began; when a tile was last scrubbed */
     bool open;             /* the preview mpv has a file */
-    int lib;               /* libmpv: 0 not tried, 1 loaded, -1 missing */
+    bool lib;              /* libmpv is loaded */
 } scrub;
 
 /* The frame under the mouse on a hovered video's picture (rect: the picture), or 0. */
@@ -1372,8 +1372,8 @@ static BareImage scrub_frame(Tab *t, const FsEntry *e, BareRect rect, float *fra
     if (scrub.id != e->id) { scrub.id = e->id; scrub.since = now; }
     scrub.last = now;
     if (now - scrub.since < SCRUB_AFTER) { bare_wake_in((float)(SCRUB_AFTER - (now - scrub.since)) + 0.02f); return 0; }
-    if (!scrub.lib) scrub.lib = mpvlib_load(NULL) ? 1 : -1;
-    if (scrub.lib < 0) return 0;
+    if (!mpvlib_load(NULL)) return 0;
+    scrub.lib = true;
     char p[ADDR_MAX * 3];
     entry_u8_path(t, e, p, sizeof p);
     thumbs_open(p);
@@ -1460,7 +1460,7 @@ static NexusSnippet *snippet_for(Tab *t, const FsEntry *e) {
 
 void ui_files_quit(void) {
     if (snippet_loader) edload_stop(snippet_loader);
-    if (scrub.lib > 0) thumbs_close();
+    if (scrub.lib) thumbs_close();
 }
 
 /* One button on a poster: icon and label on a dark pill, the accent on hover. True when clicked. */

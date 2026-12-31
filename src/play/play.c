@@ -19,6 +19,7 @@
 
 #include "bare.h"
 #include "mpvlib.h"
+#include "../mediatools.h"
 #include "opts.h"
 #include "picture.h"
 #include "artjob.h"
@@ -513,6 +514,39 @@ static BareFont load_system_font(const wchar_t *file) {
     return bare_font_load(u8s);
 }
 
+static bool open_window(void) {
+    return bare_window_with(.width = 960, .height = 540, .title = "Conqueror Player", .frameless = true,
+                            .min_width = 240, .min_height = 135, .no_snapshot = true);
+}
+
+/* Setup does not bring libmpv: Conqueror downloads it. A player that starts before that shows the progress, and then plays. False: the user
+ * closed the window. */
+static bool wait_for_library(bool *window) {
+    char text[300];
+    if (!open_window()) return true;
+    *window = true;
+    bare_background(BARE_RGBA(0, 0, 0, 255));
+    media_tools_start(false);
+    while (bare_frame()) {
+        if (mpvlib_load(NULL)) { media_tools_quit(); return true; }     /* the worker wakes the window after each change */
+        if (bare_key_pressed(BARE_KEY_ESCAPE)) break;
+        if (!media_tools_waiting(true, text, sizeof text)) snprintf(text, sizeof text, "Conqueror gets its video tools now.");
+        bare_stack(.id = BARE_ID("wait"), .width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .padding = 32) {
+            bare_column(.gap = 16, .align = BARE_CENTER) {
+                bare_text(text, .size = 14, .color = BARE_WHITE);
+                bare_row(.id = BARE_ID("wait_close"), .pad = { 8, 16, 8, 16 }, .radius = 6, .color = BARE_RGBA(255, 255, 255, 36),
+                         .a11y = { .role = BARE_ROLE_BUTTON, .label = "Close" }) {
+                    if (bare_this().clicked) bare_window_close();
+                    bare_text("Close", .size = 13, .color = BARE_WHITE, .nowrap = true);
+                }
+            }
+        }
+    }
+    media_tools_quit();
+    bare_quit();
+    return false;
+}
+
 int main(int argc, char **argv) {
     plat_playwin_dpi_aware();
     if (argc == 4 && !strcmp(argv[1], "--render-visualizer")) return vis_export_worker(argv[2], argv[3]);
@@ -520,6 +554,11 @@ int main(int argc, char **argv) {
     P.cache = -1;
     P.ab_a = P.ab_b = -1;
     P.chapter = -1;
+    bool window = false;
+    if (!mpvlib_load(NULL)) {
+        media_tools_init(bare_wake);
+        if (media_tools_here() && !wait_for_library(&window)) return 0;
+    }
     if (!mpvlib_load(NULL)) {
 #ifdef _WIN32
         plat_playwin_warn(L"A part of the player is missing. Install Conqueror again with its player.");
@@ -528,8 +567,7 @@ int main(int argc, char **argv) {
 #endif
         return 2;
     }
-    if (!bare_window_with(.width = 960, .height = 540, .title = "Conqueror Player", .frameless = true,
-                          .min_width = 240, .min_height = 135, .no_snapshot = true)) {
+    if (!window && !open_window()) {
 #ifdef __linux__
         plat_window_failed("Conqueror Player");
 #endif

@@ -246,6 +246,7 @@ add_library(splorer_core STATIC
     src/recheck.c
     src/explorerkeep.c
     src/update.c
+    src/mediatools.c
     src/libname.c
     src/libgroup.c
     src/library.c
@@ -755,6 +756,8 @@ if(WIN32)
     include(cmake/media_packages.cmake)
     target_sources(splorer_core PRIVATE src/mediaget.c "${CMAKE_BINARY_DIR}/generated/mediapack_table.c")
     target_include_directories(splorer_core PRIVATE src)
+    target_link_libraries(ConquerorPlayer PRIVATE splorer_core)     # a player without its library shows the download
+    set_source_files_properties(src/mediatools.c PROPERTIES COMPILE_DEFINITIONS "CONQUEROR_VERSION=\"${CONQUEROR_RELEASE}\"")
     conqueror_media_same(ffmpeg ${splorer_ffmpeg_files})
     if(EXISTS "${SPLORER_LIBMPV_DIR}/libmpv-2.dll")
         conqueror_media_same(mpv "${SPLORER_LIBMPV_DIR}/libmpv-2.dll")

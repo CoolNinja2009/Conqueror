@@ -24,6 +24,10 @@ void plat_spare_start(void);
 /* Ends the waiting spares of this program file (an update, the end of the setting). */
 void plat_spare_quit(void);
 
+/* For a process without a window that works on its own (--get-media). True: setup or plat_spare_quit wants it to end, as a waiting spare.
+ * The first call makes the hidden window, so call it often and always on the same thread. */
+bool plat_spare_told_to_quit(void);
+
 /* The time (plat_time_now) at which the start that the spare got began, or 0. */
 uint64_t plat_spare_began(void);
 

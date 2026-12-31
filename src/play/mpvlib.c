@@ -54,11 +54,20 @@ static bool load_dir(const wchar_t *dir) {
     return M.mpv_client_api_version() >= MPV_MAKE_VERSION(2, 0);
 }
 
-/* The default folders are tried one time only. Each later call gives the first result, so M is written one time
+/* The default folders are tried until the file is there, and then one time only. Each later call gives the first result, so M is written one time
  * while the threads of thumbs.c and the video editor preview use it. Call it on the UI thread. */
 bool mpvlib_load(const wchar_t *dir) {
-    static int first;   /* 0: not tried, 1: loaded, -1: not there */
+    static int first;   /* 0: not tried or no file yet, 1: loaded, -1: not usable */
     if (dir) return load_dir(dir);
+#ifdef _WIN32
+    if (!first) {       /* a download can bring the file later (mediaget.h) */
+        wchar_t exe[PLAT_PATH_MAX * 2], dll[PLAT_PATH_MAX * 2];
+        wchar_t *slash = plat_exe_path(exe, PLAT_PATH_MAX * 2) > 0 ? wcsrchr(exe, PLAT_SEP) : NULL;
+        if (!slash) return false;
+        *slash = 0;
+        if (!mpvlib_find(exe, dll, PLAT_PATH_MAX * 2)) return false;
+    }
+#endif
     if (!first) first = load_dir(NULL) ? 1 : -1;
     return first > 0;
 }

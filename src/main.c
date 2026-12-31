@@ -44,6 +44,7 @@
 #include "ui_plugins.h"
 #include "portable.h"
 #include "ui_about.h"
+#include "mediatools.h"
 #include "ui_theme.h"
 #include "ui_nexus.h"
 #include "cardfacts.h"
@@ -1212,6 +1213,7 @@ int main(void) {
         if (args && n == 3 && !wcscmp(args[1], L"--check-theme")) return ui_theme_check_file(args[2]);
         if (args && n == 2 && !wcscmp(args[1], L"--version")) { puts("Conqueror " CONQUEROR_VERSION); return 0; }
         if (args && n == 2 && !wcscmp(args[1], L"--spare-quit")) { plat_spare_quit(); return 0; }   /* setup, before it replaces files */
+        if (args && n == 2 && !wcscmp(args[1], L"--get-media")) return media_tools_run();      /* setup, at its end */
         spare = args && n == 2 && !wcscmp(args[1], L"--spare");
 #ifdef __linux__
         if (args && n == 2 && !wcscmp(args[1], L"--file-manager-service")) return plat_fm_service();
@@ -1295,6 +1297,7 @@ int main(void) {
         ui_profiles_init();             /* before the network, which waits for the panel of the first start */
         ui_rules_init();                /* the rules load 1 second after the first frame */
         ui_update_init();
+        media_tools_init(app_wake);     /* ffmpeg and libmpv of an installed copy */
         ui_plugins_init();              /* the plugin folder, after the commands of Conqueror (plugin ids can't take them) */
         ui_coder_init();                /* picker starts this on demand for the preview */
         ui_vedit_init();                /* the video editor (no thread until an edit opens) */
@@ -1383,7 +1386,7 @@ int main(void) {
         whole_frame(NULL);
         place_frame();
         next_spare(frame_no == 1);
-        if (!picker_active()) ui_update_frame();
+        if (!picker_active()) { ui_update_frame(); ui_media_frame(); }
         ui_dnd_after_frame();
         ui_tabdock_after_frame();   /* a tab dragged out of the window: the system's drag loop */
         if (tab_arrival_event) {
@@ -1401,6 +1404,7 @@ int main(void) {
     if (!picker_active()) place_save();
     bool ready = !picker_active() && app_fast_start();   /* a process for the next start, also after a very short run */
     plat_window_hide();             /* the window goes at once: the quit steps below can wait for threads and helpers */
+    media_tools_quit();             /* before setup: it replaces the archive program that unpacks them */
     if (!picker_active() && ui_update_at_quit()) ready = false;
     if (ready) plat_spare_start();
     ui_xfer_quit();                 /* a copy stops, without a partial file */

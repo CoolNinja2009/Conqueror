@@ -21,3 +21,25 @@ The page has three cards: the app, Updates and Project. The rules of `product-vo
 | Project | `Source code` · `Found a bug?` · `Licenses` |
 
 "New version" is the word for a release that is newer. "Update" is the word for the change of this copy. The page does not say "upgrade" or "patch".
+
+## Video tools
+
+The card "Video tools" is only in a copy that setup installed (Windows). It has one row, "ffmpeg and libmpv". The code is `src/mediatools.c`.
+
+| State | Text |
+|---|---|
+| Check | `Looking for the video tools…` |
+| Download | `Downloading ffmpeg: 12 MB of 40 MB` |
+| Unpack | `Unpacking libmpv…` |
+| Ready | `Ready. They make thumbnails, play videos and export edits.` |
+| Metered connection | `Your connection has a data limit. ffmpeg needs a download of 39 MB.` · button `Download` |
+| Old one in use | `A new ffmpeg is ready. Conqueror uses it from the next start.` |
+| No answer | `Couldn't get ffmpeg from GitHub. Check your internet connection.` · button `Try again` |
+| Wrong SHA-256 | `The download was damaged, so it was deleted.` · button `Try again` |
+| Wrong own file | `This file isn't a package for this version of Conqueror.` · button `Try again` |
+| No space | `There isn't enough space for libmpv on this drive.` · button `Try again` |
+| No write permission | `Conqueror can't write to its own folder.` · button `Try again` |
+| After a failure, second row | `Use a file` · `Download the packages on a different PC, and choose one here.` · button `Choose` |
+
+The video editor, the player and the "no player" sheet show the same text after `Conqueror gets its video tools now.` After a failure they show
+`The video tools are missing.` before it, and `See Settings > About.` after it. The titles of the sheet are `The player isn't ready yet` and `The player is ready`.

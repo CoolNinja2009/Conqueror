@@ -274,6 +274,13 @@ bool posters_failed(const wchar_t *path, uint64_t size, uint64_t mtime) {
     return failed;
 }
 
+void posters_new_tools(void) {
+    plat_lock(&P.lock);
+    P.tried = false;
+    for (int i = 0; i < POSTER_CACHE; i++) if (!P.recent[i].ready) P.recent[i] = (PosterResult){ 0 };
+    plat_unlock(&P.lock);
+}
+
 PosterState posters_get(const wchar_t *path, uint64_t size, uint64_t mtime, uint32_t attrs, wchar_t *out, int cap) {
     if (!P.folder[0] || !path[0] || wcslen(path) >= POSTER_PATH ||
         (attrs & (PLAT_ATTR_OFFLINE | PLAT_ATTR_RECALL_ON_OPEN | PLAT_ATTR_RECALL_ON_DATA_ACCESS))) return POSTER_NONE;

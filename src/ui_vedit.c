@@ -18,6 +18,7 @@
 #include "ui_vedit.h"
 #include "ui_commands.h"
 #include "db.h"
+#include "mediatools.h"
 #include "play/thumbs.h"
 
 #include <math.h>
@@ -284,7 +285,11 @@ static int kind_of(const wchar_t *path) {
 bool ve_edit_start(const wchar_t *path) {
     if (!ve_video_ok(path)) return false;
     wchar_t ffmpeg[VEDIT_PATH], ffprobe[VEDIT_PATH];
-    if (!vedit_tools(ffmpeg, ffprobe, VEDIT_PATH)) { app_toast("%s", T_NO_FFMPEG); return false; }
+    if (!vedit_tools(ffmpeg, ffprobe, VEDIT_PATH)) {
+        char wait[300];
+        app_toast("%s", media_tools_waiting(false, wait, sizeof wait) ? wait : T_NO_FFMPEG);
+        return false;
+    }
     int kind = kind_of(path);
     if (kind != GET_PROJECT) kind = GET_VIDEO;
     ve_edit_free();
@@ -1641,7 +1646,10 @@ static void preview_area(void) {
         if (r.w > 0) V.pv_width = r.w < 700 ? 640 : 960;
         if (hold == HOLD_GONE) center_text(T_CHANGED);   /* Replace removed the file */
         else if (hold == HOLD_REPLACE) {}                /* Replace holds the file: no frame */
-        else if (!vprev_ready()) center_text(T_NO_LIBMPV);
+        else if (!vprev_ready()) {
+            char wait[300];
+            center_text(media_tools_waiting(true, wait, sizeof wait) ? wait : T_NO_LIBMPV);
+        }
         else if (failed) center_text("Couldn't read this video.");
         else if (r.w > 0 && r.h > 0 && m.n > 0) {
             int cw, ch;
