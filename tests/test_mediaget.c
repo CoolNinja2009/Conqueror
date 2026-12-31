@@ -446,6 +446,86 @@ TEST(from_file) {
     CHECK(there(L"web\\ffmpeg.7z"));
 }
 
+/* The end of Conqueror or an update can come while the worker unpacks. The download is right, so it stays. */
+static volatile LONG at_step;
+static void hold(int step) { if (step == 1 && !at_step) { at_step = 1; Sleep(400); } }
+
+TEST(a_stop_keeps_the_download) {
+    clear();
+    old_tools();
+    at_step = 0;
+    mediaget_test_step = hold;
+    setup();
+    mediaget_start(false);
+    for (DWORD t = GetTickCount(); !at_step && GetTickCount() - t < WAIT_MS; Sleep(1)) {}
+    mediaget_quit();
+    mediaget_test_step = NULL;
+    CHECK(there(L"state\\media\\ffmpeg-2.7z"));
+    CHECK(old_complete());
+    requests();
+    CHECK(run(false).state == MEDIA_READY);
+    CHECK(requests() == 1);                         /* only libmpv */
+    CHECK(new_tools());
+    CHECK(tidy());
+}
+
+/* A virus scanner can stop ConquerorArc. The download is right: no second download, and a text that tells the cause. */
+TEST(no_program_to_unpack) {
+    clear();
+    wchar_t exe[MAX_PATH], away[MAX_PATH + 8];
+    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    wcscpy(wcsrchr(exe, L'\\') + 1, L"ConquerorArc.exe");
+    swprintf(away, MAX_PATH + 8, L"%ls.away", exe);
+    CHECK(MoveFileW(exe, away));
+    MediaInfo i = run(false);
+    CHECK(MoveFileW(away, exe));
+    CHECK(i.state == MEDIA_NOT_UNPACKED);
+    CHECK(there(L"state\\media\\ffmpeg-2.7z"));
+    CHECK(!there(L"app\\ffmpeg.new"));
+    requests();
+    CHECK(run(false).state == MEDIA_READY);
+    CHECK(requests() == 1);
+}
+
+/* A power loss can leave a file with the right name and the wrong bytes. "Check again" finds and repairs it. */
+TEST(check_again) {
+    clear();
+    CHECK(run(false).state == MEDIA_READY);
+    fx_file(L"app\\ffmpeg\\avcodec-62.dll", "damaged");
+    requests();
+    CHECK(run(false).state == MEDIA_READY);          /* a usual start reads no file */
+    CHECK(requests() == 0);
+    wchar_t p[MAX_PATH * 2];
+    fx_path(p, L"app\\ffmpeg\\ffmpeg.exe");
+    HANDLE h = CreateFileW(p, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(run(true).state == MEDIA_IN_USE);
+    CloseHandle(h);
+    CHECK(requests() == 1);
+    CHECK(run(false).state == MEDIA_READY);          /* the next start changes the folders */
+    CHECK(requests() == 0);
+    CHECK(new_tools());
+    CHECK(tidy());
+    CHECK(run(true).state == MEDIA_READY);
+    CHECK(requests() == 0);
+}
+
+/* One package waits for the next start and the other one fails: the failure is what the user must know. */
+TEST(a_failure_is_not_hidden) {
+    clear();
+    old_tools();
+    wchar_t p[MAX_PATH * 2], web[MAX_PATH * 2], away[MAX_PATH * 2];
+    fx_path(p, L"app\\ffmpeg\\ffmpeg.exe");
+    fx_path(web, L"web\\mpv.7z");
+    fx_path(away, L"web\\mpv.away");
+    CHECK(MoveFileW(web, away));
+    HANDLE h = CreateFileW(p, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    MediaInfo i = run(false);
+    CloseHandle(h);
+    CHECK(MoveFileW(away, web));
+    CHECK(i.state == MEDIA_NO_ANSWER);
+    CHECK(i.name && !strcmp(i.name, "mpv"));
+}
+
 static int stop_at;
 static void stop(int step) { if (step == stop_at) TerminateProcess(GetCurrentProcess(), 50); }
 
@@ -495,6 +575,10 @@ int main(void) {
     RUN(two);
     RUN(steps);
     RUN(from_file);
+    RUN(a_stop_keeps_the_download);
+    RUN(no_program_to_unpack);
+    RUN(check_again);
+    RUN(a_failure_is_not_hidden);
     fx_end();
     return TEST_EXIT();
 }

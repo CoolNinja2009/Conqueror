@@ -25,6 +25,7 @@ typedef enum MediaState {
     MEDIA_BAD_FILE,             /* not the right SHA-256. The download is gone */
     MEDIA_NO_SPACE,
     MEDIA_NO_RIGHTS,            /* this user cannot write next to Conqueror.exe */
+    MEDIA_NOT_UNPACKED,         /* ConquerorArc did not run or a new file is gone, as after a virus scanner. The download stays */
 } MediaState;
 
 typedef struct MediaInfo {
@@ -44,7 +45,8 @@ typedef struct MediaConfig {
 } MediaConfig;
 
 void mediaget_init(const MediaConfig *c);
-/* Checks the packages and gets what is missing. asked: the user wants it, also on a metered connection. A call during a run does nothing. */
+/* Checks the packages and gets what is missing. asked: the user wants it, also on a metered connection, and then it
+ * reads all files that are there and replaces a damaged package. A call during a run does nothing. */
 void mediaget_start(bool asked);
 void mediaget_use_file(const wchar_t *path);     /* the same with a package that the user has */
 void mediaget_get(MediaInfo *out);

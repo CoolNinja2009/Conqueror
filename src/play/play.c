@@ -528,9 +528,10 @@ static bool wait_for_library(bool *window) {
     bare_background(BARE_RGBA(0, 0, 0, 255));
     media_tools_start(false);
     while (bare_frame()) {
+        bool more = media_tools_waiting(true, text, sizeof text);       /* before the load: the end can come between the two */
         if (mpvlib_load(NULL)) { media_tools_quit(); return true; }     /* the worker wakes the window after each change */
         if (bare_key_pressed(BARE_KEY_ESCAPE)) break;
-        if (!media_tools_waiting(true, text, sizeof text)) snprintf(text, sizeof text, "Conqueror gets its video tools now.");
+        if (!more) snprintf(text, sizeof text, "The player can't use its video tools. In Conqueror, open Settings > About and choose Check again.");
         bare_stack(.id = BARE_ID("wait"), .width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .padding = 32) {
             bare_column(.gap = 16, .align = BARE_CENTER) {
                 bare_text(text, .size = 14, .color = BARE_WHITE);

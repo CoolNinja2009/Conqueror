@@ -85,10 +85,17 @@ with tempfile.TemporaryDirectory(prefix='conqueror-media-', ignore_cleanup_error
     slow = 0.008
     check(script(player, ['expect button "Close"', 'shot "player-wait.png"', 'expect button "Close" #wait_close gone', 'shot "player-ready.png"']), 'the player shows the download, and then its own window')
     slow = 0
+    dll = os.path.join(app, 'mpv', 'libmpv-2.dll')
+    os.replace(dll, dll + '.good')
+    with open(dll, 'wb') as f:
+        f.write(b'damaged')
+    check(script(player, ['expect text "The player can\'t use its video tools. In Conqueror, open Settings > About and choose Check again."', 'expect button "Close"']),
+          'a damaged libmpv: the player tells what to do')
+    os.replace(dll + '.good', dll)
     code, seconds = get()
     check(code == 0 and tools(), f'the download ({seconds:.1f} s)')
     check(get()[0] == 0 and not asked, 'a second run asks for nothing')
-    check(script(exe, about + ['wait 3', 'expect text "Ready. They make thumbnails, play videos and export edits."', 'shot "about.png"'], files), 'About tells that the tools are there')
+    check(script(exe, about + ['wait 3', 'expect text "Ready. They make thumbnails, play videos and export edits."', 'expect button "Check again"', 'shot "about.png"'], files), 'About tells that the tools are there')
     for name in ('player-wait.png', 'player-ready.png', 'about.png'):
         for at in glob.glob(os.path.join(root, '**', name), recursive=True):
             shutil.copy(at, BUILD)

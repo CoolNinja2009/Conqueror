@@ -20,6 +20,7 @@ const char *media_tools_text(char *out, int cap, bool *file);
 /* "Conqueror gets its video tools now. Downloading ..." while they are not all there. False: they are, or this copy has no download.
  * player: only what Conqueror Player needs, so also false when setup did not install it. */
 bool media_tools_waiting(bool player, char *out, int cap);
+bool media_tools_failed(void);              /* the last run ended without all tools, and only the user can start the next one */
 int media_tools_run(void);                  /* --get-media: 0 when all tools are there, also for a copy without a download */
 
 #endif

@@ -36,9 +36,9 @@ bool ui_getplayer_open(void) { return G.stage != CLOSED && !G.hidden; }
 void ui_getplayer_offer(const wchar_t *video) {
     if (!plat_ui_shell_open(L"open", video, NULL, NULL, false)) app_toast("No app on this PC can play this video.");
     if (G.stage == INSTALLING) return;                  /* one install at a time */
-    char wait[300];
-    if (media_tools_waiting(true, wait, sizeof wait)) { G.stage = COMING; return; }       /* Conqueror's own player gets its library */
     if (offer_off()) return;
+    char wait[300];
+    if (media_tools_waiting(true, wait, sizeof wait) && !media_tools_failed()) { G.stage = COMING; return; }     /* Conqueror's own player gets its library */
     G.stage = OFFER;
     G.never = false;
 }

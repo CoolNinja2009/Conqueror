@@ -37,8 +37,8 @@ if (Test-Path -LiteralPath $player) {
 }
 # Setup has no ffmpeg and no libmpv, because Conqueror downloads them. A portable copy downloads nothing, so the ZIP has them (cmake/packaging.cmake).
 foreach ($line in Get-Content -LiteralPath (Join-Path $Build 'media-files.txt') -Encoding UTF8 | Where-Object { $_ }) {
-    $name, $file = $line -split '\|', 2
-    $folder = Join-Path $app $name
+    $tool, $file = $line -split '\|', 2
+    $folder = Join-Path $app $tool
     $null = New-Item -ItemType Directory -Path $folder -Force
     Copy-Item -LiteralPath $file -Destination $folder
 }

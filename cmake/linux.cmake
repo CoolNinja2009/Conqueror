@@ -32,7 +32,7 @@ bare_add_shaders(Conqueror OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/src/generated/time
     src/shaders/storage.glsl
 )
 
-add_executable(ConquerorPlayer src/play/play.c src/play/ui.c src/play/mpvlib.c src/play/thumbs.c src/play/opts.c src/play/picture.c)
+add_executable(ConquerorPlayer src/play/play.c src/play/ui.c src/play/mpvlib.c src/play/thumbs.c src/play/opts.c src/play/picture.c src/mediatools.c)
 target_compile_options(ConquerorPlayer PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(ConquerorPlayer PRIVATE conqueror_sdl bare)
 include(cmake/vis.cmake)

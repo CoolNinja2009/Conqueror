@@ -131,6 +131,19 @@ static bool marker_lists(const char *text, const char *name) {
     return false;
 }
 
+/* The unpacked bytes go to the disk before the list of names. Without this, a power loss could leave a list that says "complete" and empty files. */
+static bool flush_files(const wchar_t *dir, const MediaPackage *p) {
+    for (int i = 0; i < p->count; i++) {
+        Path path;
+        path_of(path, dir, p->files[i].name, L"");
+        PlatFile *f = plat_file_open(path, PLAT_OPEN_READ | PLAT_OPEN_WRITE | PLAT_SHARE_READ);
+        bool ok = f && plat_file_flush(f);
+        if (f) plat_file_close(f);
+        if (!ok) return false;
+    }
+    return true;
+}
+
 /* dir is this package, complete. */
 static bool is_current(const wchar_t *dir, const MediaPackage *p) {
     char text[2048], sum[65];
@@ -263,9 +276,13 @@ static MediaState unpack(const MediaPackage *p, const wchar_t *file, const wchar
     if (j) arc_free(j);
     if (end.status == ARC_DISK_FULL) return MEDIA_NO_SPACE;
     if (end.status == ARC_IO || end.status == ARC_PARTIAL) return MEDIA_NO_RIGHTS;
-    if (end.status != ARC_OK) return MEDIA_BAD_FILE;
+    if (stopped()) return MEDIA_NO_ANSWER;
+    if (end.status == ARC_BROKEN || end.status == ARC_NOT_ARCHIVE) return MEDIA_BAD_FILE;
+    if (end.status != ARC_OK) return MEDIA_NOT_UNPACKED;
     step(2);
-    if (!right_files(dest, p)) return MEDIA_BAD_FILE;
+    if (!has_files(dest, p)) return MEDIA_NOT_UNPACKED;         /* a virus scanner took one */
+    if (!right_files(dest, p)) return stopped() ? MEDIA_NO_ANSWER : MEDIA_BAD_FILE;
+    if (!flush_files(dest, p)) return MEDIA_NOT_UNPACKED;
     return marker_write(dest, p) ? MEDIA_READY : MEDIA_NO_SPACE;
 }
 
@@ -293,9 +310,10 @@ static MediaState get_one(const MediaPackage *p, const wchar_t *own) {
     Folders f;
     if (!folders(p, &f)) return MEDIA_NO_RIGHTS;
     recover(p, &f);
-    if (is_current(f.dir, p)) return MEDIA_READY;
-    if (right_files(f.dir, p) && marker_write(f.dir, p)) return MEDIA_READY;      /* setup or an older version put them there */
     if (is_current(f.fresh, p)) return exchange(p, &f);                          /* a program used the old one the last time */
+    if (is_current(f.dir, p) && (!G.asked || right_files(f.dir, p))) return MEDIA_READY;     /* the user asked: also the bytes */
+    if (right_files(f.dir, p) && marker_write(f.dir, p)) return MEDIA_READY;      /* setup or an older version put them there */
+    if (stopped()) return MEDIA_NO_ANSWER;
 
     if (!plat_make_dir(f.fresh)) return disk_full(plat_last_error()) ? MEDIA_NO_SPACE : MEDIA_NO_RIGHTS;
     MediaState end = MEDIA_READY;
@@ -371,7 +389,7 @@ static MediaState all(const char **name) {
         MediaState s = get_one(p, k < 0 ? G.file : NULL);
         if (stopped()) return MEDIA_NO_ANSWER;
         if (s == MEDIA_READY) continue;
-        if (end == MEDIA_READY) { end = s; *name = p->name; }
+        if (end == MEDIA_READY || (end == MEDIA_IN_USE && s != MEDIA_IN_USE)) { end = s; *name = p->name; }   /* a failure is more important than a wait */
         if (s != MEDIA_IN_USE && s != MEDIA_BAD_FILE) break;        /* the next package would have the same problem */
     }
     if (end == MEDIA_READY) clear_downloads();
@@ -380,7 +398,7 @@ static MediaState all(const char **name) {
 
 static unsigned work(void *arg) {
     (void)arg;
-    if (!G.file[0] && all_settled()) { set_state(MEDIA_READY, NULL); return 0; }
+    if (!G.file[0] && !G.asked && all_settled()) { set_state(MEDIA_READY, NULL); return 0; }
     plat_thread_priority(NULL, PLAT_PRIORITY_BACKGROUND_BEGIN);
     Path path;
     PlatFile *one = NULL;

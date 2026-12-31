@@ -771,8 +771,6 @@ if(WIN32)
 endif()
 if(WIN32)
     target_link_libraries(ConquerorPlayer PRIVATE splorer_core)     # a player without its library shows the download
-else()
-    target_sources(ConquerorPlayer PRIVATE src/mediatools.c)
 endif()
 # The fast copy engine, which only Windows has. The test compares it with the engine of the shell.
 if(WIN32)

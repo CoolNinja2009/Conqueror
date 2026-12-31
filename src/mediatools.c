@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifdef _WIN32
+
 #include "db.h"
 #include "mediaget.h"
 #include "plat/plat.h"
@@ -11,8 +13,6 @@
 #include "plat/plat_spare.h"
 #include "portable.h"
 #include "util.h"
-
-#ifdef _WIN32
 
 static bool own;
 static MediaPackage list[MEDIA_PACKAGES];
@@ -62,7 +62,7 @@ static void state(MediaInfo *i) {
         { L"checking", { MEDIA_CHECKING } }, { L"loading", { MEDIA_LOADING, "ffmpeg", 12u << 20, 40u << 20 } }, { L"unpacking", { MEDIA_UNPACKING, "mpv" } },
         { L"ready", { MEDIA_READY } }, { L"metered", { MEDIA_METERED, "ffmpeg" } }, { L"in-use", { MEDIA_IN_USE, "ffmpeg" } },
         { L"no-answer", { MEDIA_NO_ANSWER, "ffmpeg" } }, { L"bad-file", { MEDIA_BAD_FILE, "ffmpeg" } }, { L"wrong-file", { MEDIA_BAD_FILE } },
-        { L"no-space", { MEDIA_NO_SPACE, "mpv" } }, { L"no-rights", { MEDIA_NO_RIGHTS, "ffmpeg" } },
+        { L"no-space", { MEDIA_NO_SPACE, "mpv" } }, { L"no-rights", { MEDIA_NO_RIGHTS, "ffmpeg" } }, { L"not-unpacked", { MEDIA_NOT_UNPACKED, "ffmpeg" } },
     };
     for (int k = 0; sample[0] && k < countof(made); k++) if (!wcscmp(made[k].word, sample)) { *i = made[k].info; return; }
 #endif
@@ -90,6 +90,7 @@ bool media_tools_arrived(void) {
     return now;
 }
 
+static bool failure(MediaState s) { return s >= MEDIA_METERED && s != MEDIA_IN_USE; }
 static const char *tool(const char *name) { return name && !strcmp(name, "mpv") ? "libmpv" : "ffmpeg"; }
 
 static const MediaPackage *package(const char *name) {
@@ -102,7 +103,7 @@ const char *media_tools_text(char *out, int cap, bool *file) {
     char a[32], b[32];
     size_t n = (size_t)cap;
     state(&i);
-    *file = i.state >= MEDIA_METERED && i.state != MEDIA_IN_USE;
+    *file = failure(i.state);
     switch (i.state) {
     case MEDIA_LOADING:
         fmt_size(a, sizeof a, i.done);
@@ -110,7 +111,7 @@ const char *media_tools_text(char *out, int cap, bool *file) {
         snprintf(out, n, "Downloading %s: %s of %s", tool(i.name), a, b);
         return NULL;
     case MEDIA_UNPACKING: snprintf(out, n, "Unpacking %s\xE2\x80\xA6", tool(i.name)); return NULL;
-    case MEDIA_READY: snprintf(out, n, "Ready. They make thumbnails, play videos and export edits."); return NULL;
+    case MEDIA_READY: snprintf(out, n, "Ready. They make thumbnails, play videos and export edits."); return "Check again";
     case MEDIA_METERED: {
         const MediaPackage *p = package(i.name);
         fmt_size(a, sizeof a, p ? p->size : 0);
@@ -124,6 +125,7 @@ const char *media_tools_text(char *out, int cap, bool *file) {
         return "Try again";
     case MEDIA_NO_SPACE: snprintf(out, n, "There isn't enough space for %s on this drive.", tool(i.name)); return "Try again";
     case MEDIA_NO_RIGHTS: snprintf(out, n, "Conqueror can't write to its own folder."); return "Try again";
+    case MEDIA_NOT_UNPACKED: snprintf(out, n, "Couldn't unpack %s. An antivirus program can cause this.", tool(i.name)); return "Try again";
     default: snprintf(out, n, "Looking for the video tools\xE2\x80\xA6"); return NULL;
     }
 }
@@ -144,6 +146,12 @@ bool media_tools_waiting(bool player, char *out, int cap) {
     bool stopped = media_tools_text(text, sizeof text, &file) != NULL;
     snprintf(out, (size_t)cap, stopped ? "The video tools are missing. %s See Settings > About." : "Conqueror gets its video tools now. %s", text);
     return true;
+}
+
+bool media_tools_failed(void) {
+    MediaInfo i;
+    state(&i);
+    return media_tools_here() && failure(i.state);
 }
 
 int media_tools_run(void) {
@@ -171,6 +179,7 @@ void media_tools_quit(void) {}
 bool media_tools_arrived(void) { return false; }
 const char *media_tools_text(char *out, int cap, bool *file) { if (cap > 0) out[0] = 0; *file = false; return NULL; }
 bool media_tools_waiting(bool player, char *out, int cap) { (void)player; (void)out; (void)cap; return false; }
+bool media_tools_failed(void) { return false; }
 int media_tools_run(void) { return 0; }
 
 #endif
