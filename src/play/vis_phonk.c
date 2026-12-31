@@ -25,8 +25,8 @@
 
 #define PI_F 3.14159265f
 #define N VIS_RING_N         /* the radii of the half outline */
-#define MAX_W 2560
-#define MAX_H 1440
+#define MAX_LONG 2560        /* the sides of the canvas, also for a tall window */
+#define MAX_SHORT 1440
 #define GLYPH_PX 64          /* one character in the glyph canvas; 8 columns, 5 rows */
 #define EMBLEM_PX 320
 #define RING_CHARS 56
@@ -287,7 +287,7 @@ void vis_phonk_swatch(int look, float glow[3], float back[3]) {
 }
 
 /* With "a different preset for each song", the preset comes from the names of the song, so a song keeps its preset. */
-static int look_of(const VisFrame *f) {
+int vis_phonk_look(const VisFrame *f) {
     int look = (int)f->opt->phonk_look;
     if (f->opt->phonk_change && ((f->title && *f->title) || (f->artist && *f->artist))) {
         uint32_t x = 2166136261u;
@@ -309,7 +309,11 @@ int vis_phonk_place_of(int look) {
     }
 }
 
-int vis_phonk_place(const VisFrame *f) { return vis_phonk_place_of(look_of(f)); }
+float vis_phonk_zoom(const VisOpts *o) {
+    return o->phonk_size == VIS_PHSIZE_LARGEST ? 1.6f : o->phonk_size == VIS_PHSIZE_LARGE ? 1.3f : 1.0f;
+}
+
+int vis_phonk_place(const VisFrame *f) { return vis_phonk_place_of(vis_phonk_look(f)); }
 
 /* ---- the state ------------------------------------------------------------------------------------------------- */
 
@@ -623,7 +627,7 @@ static bool prepare(const VisFrame *f, int *w, int *h) {
     if (R.failed) return false;
     float pw = f->size.x * (f->scale > 0 ? f->scale : 1), ph = f->size.y * (f->scale > 0 ? f->scale : 1);
     if (pw < 2 || ph < 2) return false;
-    float k = fminf(1.0f, fminf(MAX_W / pw, MAX_H / ph));
+    float k = fminf(1.0f, fminf(MAX_LONG / fmaxf(pw, ph), MAX_SHORT / fminf(pw, ph)));
     if (R.quality <= 0) R.quality = 1;
     k *= R.quality;
     *w = (int)(pw * k + 0.5f), *h = (int)(ph * k + 0.5f);
@@ -683,11 +687,11 @@ void vis_phonk_draw(const VisFrame *f) {
         vis_ascii_draw(&g);
         return;
     }
-    const Look *k = &LOOKS[look_of(f)];
+    const Look *k = &LOOKS[vis_phonk_look(f)];
     const Shape *shape = &SHAPES[k->shape];
     const VisAudio *au = f->idle ? NULL : f->audio;
     float dt = f->dt < 0 ? 0 : f->dt > 0.1f ? 0.1f : f->dt;
-    if (!f->idle && !f->paused) judge_speed(f->dt);
+    if (!f->offline && !f->idle && !f->paused) judge_speed(f->dt);
     bool moves = f->opt->phonk_camera && f->animations && !f->idle;
 
     /* 1. the outline */
@@ -804,7 +808,8 @@ void vis_phonk_draw(const VisFrame *f) {
     else if (face) {
         float picture = fs.x / fs.y, window = (float)w / (float)h;
         float part = fmaxf(fminf(picture / window, 1.0f), 0.62f);   /* the part of its height that shows */
-        SET(face, part * window / picture, part, 0, 0);
+        VisPhonkPlace at = f->opt->phonk_place;
+        SET(face, part * window / picture, part, vis_phonk_zoom(f->opt), at == VIS_PHPLACE_HIGHER ? 0.09f : at == VIS_PHPLACE_LOWER ? -0.09f : 0);
     }
     int chars = k->text > 0 ? ring_text(f, p.ring) : 0;
     SET(field, fp.ext[0], fp.ext[1], (float)h / unit, (float)fmod(f->time * 0.035, 1.0));

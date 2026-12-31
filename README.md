@@ -202,6 +202,10 @@ Open a group to see what is in it. [features.md](docs/notes/features.md) has the
 - A library (`:library`) of the films, series and music in the folders that you choose.
 - Play in mpv, VLC or Conqueror Player, which has an audio visualiser. Conqueror Player needs `libmpv-2.dll`. The
   others need an installed player.
+- To save a local song as an MP4, choose a style in Conqueror Player under Options > Visualizer.
+  Right-click the visualiser, choose Export, then choose the video quality (or Vertical, for a phone) and a new file name.
+  Keep the player open until the export ends. The video includes the full song and the visualiser settings you chose.
+  The player uses GPU encoding when available. The progress display shows which encoder is running.
 - Cover art for songs.
 - Games (`:games`) shows your installed games, their size, their mods and saved games, and the play time. You can add
   a game by hand. Covers come from the Steam store, and a switch in Settings stops that.

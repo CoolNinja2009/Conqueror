@@ -24,6 +24,8 @@ typedef enum VisPlace {   /* the backgrounds that can be a picture */
 
 /* Call it for each frame. The picture for a window of this size (pixels), or 0. *wait: it loads now. */
 BareImage   vis_face_picture(VisPlace place, float width, float height, bool *wait);
+/* The paths in order of preference. Up to two shapes each for the user's picture and the built-in one. */
+int         vis_face_paths(VisPlace place, bool wide, const char *paths[4]);
 /* The same for one file that is not saved (vis_demo). */
 BareImage   vis_face_load(const char *path, float height, bool *wait);
 /* False: the file is not a picture, or the choice cannot be saved. */
@@ -37,5 +39,8 @@ typedef enum VisBuiltIn { VIS_BUILT_NONE, VIS_BUILT_ON, VIS_BUILT_OFF } VisBuilt
 /* The state of the built-in picture when the user has no own picture for this place. */
 VisBuiltIn  vis_face_built(VisPlace place);
 void        vis_face_use_built(VisPlace place);
+
+/* Removes only the tall or only the wide picture of a face. */
+void        vis_face_remove_one(VisPlace place);
 
 #endif

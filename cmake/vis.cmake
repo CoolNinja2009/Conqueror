@@ -60,9 +60,9 @@ target_sources(ConquerorPlayer PRIVATE src/play/vis.c src/play/vis_ui.c src/play
 target_link_libraries(ConquerorPlayer PRIVATE conq_vis conq_vis_draw)
 
 # The built-in pictures of the Phonk style, in the folder "visualizer" next to the player (vis_face.c). A picture that is
-# not there is left out: the statue belongs to another owner, so Git does not have it (.gitignore).
+# not there is left out.
 set(conqueror_vis_pictures "")
-foreach(name statue-tall statue-wide figure skull-wall skull-pile)
+foreach(name face figure skull-wall skull-pile)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/res/visualizer/${name}.jpg")
         list(APPEND conqueror_vis_pictures "${CMAKE_CURRENT_SOURCE_DIR}/res/visualizer/${name}.jpg")
     endif()

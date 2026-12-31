@@ -19,12 +19,13 @@
 #include "thumbs.h"
 #include "ui.h"
 #include "vis.h"
+#include "vis_export.h"
 #include "../plat/plat_text.h"
 #include "../plat/plat_time.h"
 
 #define HIDE_AFTER 2.2
 
-typedef enum Menu { MENU_NONE, MENU_AUDIO, MENU_SUBS, MENU_SPEED, MENU_CONTEXT, MENU_ITEM, MENU_QUEUE, MENU_SORT, MENU_MODE, MENU_SHUFFLE } Menu;
+typedef enum Menu { MENU_NONE, MENU_AUDIO, MENU_SUBS, MENU_SPEED, MENU_CONTEXT, MENU_ITEM, MENU_QUEUE, MENU_SORT, MENU_MODE, MENU_SHUFFLE, MENU_EXPORT } Menu;
 
 static struct {
     Menu menu;
@@ -136,6 +137,11 @@ static void context_menu(void) {
     if (kit_menu_row(BARE_ID("cx_pause"), P.pause ? "Play" : "Pause", "Space", false)) { mpv_cmd("cycle", "pause", NULL); U.menu = MENU_NONE; }
     if (kit_menu_row(BARE_ID("cx_full"), "Full screen", "F", P.fullscreen)) { mpv_cmd("cycle", "fullscreen", NULL); U.menu = MENU_NONE; }
     if (kit_menu_row(BARE_ID("cx_pip"), "Picture in picture", "Alt+P", P.pip)) { win_pip(!P.pip); U.menu = MENU_NONE; }
+    if (vis_export_busy()) {
+        if (kit_menu_row(BARE_ID("cx_cancel_export"), "Cancel export", "", false)) { vis_export_cancel(); U.menu = MENU_NONE; }
+    } else if (vis_audio_only() && kit_menu_row(BARE_ID("cx_export"), "Export", ">", false)) {
+        sub_menu(vis_export_open() ? MENU_EXPORT : MENU_NONE);
+    }
     kit_separator();
     if (kit_menu_row(BARE_ID("cx_audio"), "Audio", ">", false)) U.menu = MENU_AUDIO;
     if (kit_menu_row(BARE_ID("cx_subs"), "Subtitles", ">", false)) U.menu = MENU_SUBS;
@@ -200,7 +206,7 @@ static void menu_panel(BareVec2 size) {
         outside = bare_this().clicked || right;
     }
     if (outside || bare_key_pressed(BARE_KEY_ESCAPE)) { U.menu = MENU_NONE; U.right_again = right ? 4 : 0; bare_wake(); return; }
-    bool at_mouse = U.menu == MENU_CONTEXT || U.menu == MENU_ITEM || U.menu == MENU_QUEUE || U.menu == MENU_SORT || U.menu == MENU_MODE || U.menu == MENU_SHUFFLE;
+    bool at_mouse = U.menu == MENU_CONTEXT || U.menu == MENU_ITEM || U.menu == MENU_QUEUE || U.menu == MENU_SORT || U.menu == MENU_MODE || U.menu == MENU_SHUFFLE || U.menu == MENU_EXPORT;
     float w = at_mouse ? 250.0f : 280.0f;
     float x, y;
     if (at_mouse) {
@@ -216,7 +222,7 @@ static void menu_panel(BareVec2 size) {
                 .border = 1, .border_color = BARE_RGBA(255, 255, 255, 18), .shadow = SHADOW,
                 .a11y = { .role = BARE_ROLE_MENU, .label = U.menu == MENU_AUDIO ? "Audio" : U.menu == MENU_SUBS ? "Subtitles" :
                                                            U.menu == MENU_SPEED ? "Speed" : U.menu == MENU_SHUFFLE ? "Shuffle" : U.menu == MENU_QUEUE ? "Queue options" : U.menu == MENU_SORT ? "Sort by" : U.menu == MENU_MODE ? "This queue is" : U.menu == MENU_ITEM ? "Item" :
-                                                           "Player" }) {
+                                                           U.menu == MENU_EXPORT ? "Export" : "Player" }) {
         MARK();
         if (bare_this().rect.h > 0 && U.menu_h != bare_this().rect.h) { U.menu_h = bare_this().rect.h; bare_wake(); }
         switch (U.menu) {
@@ -237,6 +243,7 @@ static void menu_panel(BareVec2 size) {
         case MENU_MODE: if (side_mode_menu()) U.menu = MENU_NONE; break;
         case MENU_QUEUE: if (side_queue_menu()) U.menu = MENU_NONE; break;
         case MENU_CONTEXT: context_menu(); break;
+        case MENU_EXPORT: if (vis_export_menu()) U.menu = MENU_NONE; break;
         default: break;
         }
     }
@@ -595,6 +602,7 @@ static void centre(BareVec2 size, bool show) {
              .press = { .scale = 0.92f }, .opacity = show || P.pause ? 1 : BARE_ZERO, .cursor = BARE_CURSOR_HAND, .animate = FADE,
              .shadow = SHADOW, .a11y = { .role = BARE_ROLE_BUTTON, .label = replay ? "Play again" : "Play" }) {
         MARK();
+        if (bare_this().right_clicked) open_menu(MENU_CONTEXT);
         if (bare_this().clicked) {
             if (replay) mpv_cmd("seek", "0", "absolute");
             mpv_set_flag("pause", false);
@@ -793,6 +801,7 @@ void ui_frame(void) {
     bare_stack(.id = BARE_ID("root"), .width = BARE_GROW, .height = BARE_GROW, .window_drag = P.pip,
                .image = vis_active() || P.idle || no_picture() ? 0 : picture_image((int)(size.x * bare_pixel_scale() + 0.5f), (int)(size.y * bare_pixel_scale() + 0.5f))) {
         vis_view(size);   /* the visualiser of an audio-only file: below all controls */
+        vis_export_frame(U.menu == MENU_EXPORT);
         if (P.pip) {
             pip_controls(size, show);
         } else {

@@ -1,0 +1,5 @@
+# open: Shows/Tidewater/Season 1/Tidewater S01E01 The Ferry.mkv
+# state: player-visualiser.conf=style=phonk
+right-click #big
+expect menu "Player"
+expect menu-item "Export" absent

@@ -32,6 +32,7 @@
 #include "ui.h"
 #include "../textfonts.h"
 #include "vis.h"
+#include "vis_export.h"
 #include "../plat/plat.h"
 #include "../plat/plat_font.h"
 #include "../plat/plat_player_window.h"
@@ -513,9 +514,8 @@ static BareFont load_system_font(const wchar_t *file) {
 }
 
 int main(int argc, char **argv) {
-    (void)argc;
-    (void)argv;
     plat_playwin_dpi_aware();
+    if (argc == 4 && !strcmp(argv[1], "--render-visualizer")) return vis_export_worker(argv[2], argv[3]);
     P.pos = -1;
     P.cache = -1;
     P.ab_a = P.ab_b = -1;
@@ -557,6 +557,7 @@ int main(int argc, char **argv) {
         sound_frame();
         ui_frame();
     }
+    vis_export_cancel();
     tagjob_stop();
     artjob_stop();
     lyricjob_stop();

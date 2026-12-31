@@ -53,6 +53,12 @@ static const Row ROWS[] = {
     { "phonk-camera", "Camera moves", PHONK_ONLY, { { "On", "yes" }, { "Off", "no" } } },
 };
 
+/* These two show below the picture of a face. */
+static const Row PICTURE_ROWS[] = {
+    { "phonk-picture-size", "Picture size", PHONK_ONLY, { { "Normal", "normal" }, { "Large", "large" }, { "Largest", "largest" } } },
+    { "phonk-picture-place", "Picture position", PHONK_ONLY, { { "Higher", "higher" }, { "Middle", "middle" }, { "Lower", "lower" } } },
+};
+
 /* A chip that shows the value but cannot change it. */
 static void disabled_chip(const char *label, bool on) {
     bare_row(.pad = { 4, 10, 4, 10 }, .radius = 8, .color = on ? BARE_RGBA(72, 160, 255, 70) : BARE_RGBA(255, 255, 255, 8),
@@ -89,10 +95,10 @@ static void row(int index, const Row *r) {
 
 /* The presets of the Phonk style: a grid of buttons. The ring on a button has the colours of its preset. */
 #define PER_LINE 4
-static void presets(const VisOpts *o) {
 #define X(id, key, label) { label, key },
-    static const Choice LOOK[] = { VIS_LOOKS(X) };
+static const Choice LOOK[] = { VIS_LOOKS(X) };
 #undef X
+static void presets(const VisOpts *o) {
     const int n = (int)(sizeof LOOK / sizeof LOOK[0]);
     bare_column(.width = BARE_GROW, .gap = 4, .pad = { 0, 14, 4, 2 }) {
         bare_text("Preset", .size = 12, .color = DIM);
@@ -122,6 +128,7 @@ static void presets(const VisOpts *o) {
                 }
             }
         }
+        if (o->phonk_change) bare_text(bare_fmt("This song uses %s.", LOOK[vis_look_now()].label), .size = 11, .color = DIM);
         if (o->phonk_change) bare_text("Each song has its own preset now. Turn this off below to use the preset that you select.", .size = 11, .color = DIM);
     }
 }
@@ -130,7 +137,7 @@ static void presets(const VisOpts *o) {
 static void face_row(VisPlace place) {
     bool face = place == VIS_PLACE_FACE;
     const char *f = bare_file_chosen(BARE_ID("vis_face"));
-    if (f && f[0]) kit_say(vis_face_choose(place, f) ? "Background picture changed." : "Couldn't use this file. Choose a JPG or PNG picture.");
+    if (f && f[0]) kit_say(vis_face_choose(place, f) ? "Background picture changed." : "Couldn't use this file. Choose a JPG, PNG or WebP picture.");
     const char *tall = vis_face_name(place), *wide = face ? vis_face_name(VIS_PLACE_FACE_WIDE) : "";
     VisBuiltIn built = vis_face_built(place);
     bare_column(.width = BARE_GROW, .gap = 4, .pad = { 0, 14, 4, 2 }, .a11y = { .role = BARE_ROLE_GROUP, .label = "Background picture" }) {
@@ -140,13 +147,17 @@ static void face_row(VisPlace place) {
         if (!*tall && !*wide && built == VIS_BUILT_ON) bare_text("Built-in picture", .size = 12, .color = BARE_WHITE);
         bare_row(.gap = 6) {
             if (opts_chip(BARE_ID("vis_face_choose"), "Choose a picture\xE2\x80\xA6", false, BARE_ROLE_BUTTON))
-                bare_file_dialog(BARE_ID("vis_face"), BARE_FILE_OPEN, "Pictures:jpg;jpeg;png;bmp", NULL);
-            if ((*tall || *wide || built == VIS_BUILT_ON) && opts_chip(BARE_ID("vis_face_remove"), "Remove", false, BARE_ROLE_BUTTON)) vis_face_remove(place);
+                bare_file_dialog(BARE_ID("vis_face"), BARE_FILE_OPEN, "Pictures:jpg;jpeg;png;webp;bmp", NULL);
+            if (*tall && *wide) {
+                if (opts_chip(BARE_ID("vis_face_tall"), "Remove tall", false, BARE_ROLE_BUTTON)) vis_face_remove_one(VIS_PLACE_FACE);
+                if (opts_chip(BARE_ID("vis_face_wide"), "Remove wide", false, BARE_ROLE_BUTTON)) vis_face_remove_one(VIS_PLACE_FACE_WIDE);
+            } else if ((*tall || *wide || built == VIS_BUILT_ON) && opts_chip(BARE_ID("vis_face_remove"), "Remove", false, BARE_ROLE_BUTTON)) vis_face_remove(place);
             else if (!*tall && !*wide && built == VIS_BUILT_OFF && opts_chip(BARE_ID("vis_face_built"), "Use built-in", false, BARE_ROLE_BUTTON)) vis_face_use_built(place);
         }
         if (place != VIS_PLACE_FIGURE)
-            bare_text(face ? "A tall picture shows in a tall window, and a wide one in a wide window." : "The picture shows in a tall window.", .size = 11, .color = DIM);
+            bare_text(face ? "A tall picture shows in a tall window, and a wide one in a wide window. One picture alone shows in both." : "The picture shows in a tall window.", .size = 11, .color = DIM);
     }
+    for (int i = 0; face && i < (int)(sizeof PICTURE_ROWS / sizeof PICTURE_ROWS[0]); i++) row(40 + i, &PICTURE_ROWS[i]);
 }
 
 void vis_options_tab(void) {
@@ -162,8 +173,8 @@ void vis_options_tab(void) {
         if (!vis_phonk_available())
             bare_text("Phonk isn't available on this PC.", .size = 12, .color = BARE_RGBA(255, 196, 60, 255));
         row(0, &STYLE);
-        if (o->style == VIS_STYLE_PHONK && vis_phonk_place_of((int)o->phonk_look) != VIS_PLACE_NONE)
-            face_row((VisPlace)vis_phonk_place_of((int)o->phonk_look));
+        VisPlace place = o->style == VIS_STYLE_PHONK ? (VisPlace)vis_phonk_place_of(vis_look_now()) : VIS_PLACE_NONE;
+        if (place != VIS_PLACE_NONE) face_row(place);
         if (o->style == VIS_STYLE_PHONK) presets(o);
         if (o->style != VIS_STYLE_OFF) {
             for (int i = 0; i < (int)(sizeof ROWS / sizeof ROWS[0]); i++) {

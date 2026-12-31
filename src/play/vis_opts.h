@@ -36,6 +36,9 @@ typedef enum VisPhonkColour {
 } VisPhonkColour;
 typedef enum VisPhonkCentre { VIS_PHCEN_LETTERS, VIS_PHCEN_COVER, VIS_PHCEN_NONE } VisPhonkCentre;
 
+typedef enum VisPhonkSize { VIS_PHSIZE_NORMAL, VIS_PHSIZE_LARGE, VIS_PHSIZE_LARGEST } VisPhonkSize;
+typedef enum VisPhonkPlace { VIS_PHPLACE_MIDDLE, VIS_PHPLACE_HIGHER, VIS_PHPLACE_LOWER } VisPhonkPlace;
+
 typedef struct VisOpts {
     VisStyle style;
     VisSensitivity sensitivity;
@@ -56,6 +59,8 @@ typedef struct VisOpts {
     VisPhonkLook phonk_look;
     VisPhonkColour phonk_colour;
     VisPhonkCentre phonk_centre;        /* what is in the middle: the first letters of the artist, the cover, nothing */
+    VisPhonkSize phonk_size;            /* the size and the place of the picture of a face */
+    VisPhonkPlace phonk_place;
     int phonk_change;                   /* each song has its own preset, from its name */
     bool phonk_timer;                   /* the time of the song below the shape */
     bool phonk_smoke;

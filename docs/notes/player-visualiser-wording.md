@@ -34,6 +34,7 @@ A status line shows under the help line only when it applies.
 | The source is not a local file (a network stream, an archive, an EDL), or ffmpeg cannot read it | The visualizer can't follow this source. |
 | The device cannot make the canvases or the shaders of the style Particles (the picture uses the ASCII style with no glow) | Particles isn't available on this PC. |
 | The same for the style Phonk | Phonk isn't available on this PC. |
+| "A different preset for each song" is on (below the presets, first line) | This song uses `<preset>`. |
 | "A different preset for each song" is on (below the presets) | Each song has its own preset now. Turn this off below to use the preset that you select. |
 
 ### The options
@@ -60,6 +61,8 @@ The file is `player-visualiser.conf` in the state folder of the player (`%LOCALA
 | `particles-bass` | `normal`, `low`, `high` | Bass sensitivity | Low, Normal, High |
 | `particles-shake` | `yes`, `no` | Camera shake | On, Off |
 | `phonk-look` | The 52 values of `src/play/vis_looks.h` | Preset | The 52 labels of `src/play/vis_looks.h`, four in a row |
+| `phonk-picture-size` | `normal`, `large`, `largest` | Picture size | Normal, Large, Largest (only for a face) |
+| `phonk-picture-place` | `middle`, `higher`, `lower` | Picture position | Higher, Middle, Lower (only for a face) |
 | `phonk-change` | `no`, `yes` | A different preset for each song | On, Off |
 | `phonk-colour` | `look`, `cover`, `gold`, `red`, `green`, `blue`, `violet`, `white` | Color | From the preset, Cover art, Gold, Red, Green, Blue, Violet, White |
 | `phonk-centre` | `letters`, `cover`, `none` | Center | Initials, Cover art, Nothing |

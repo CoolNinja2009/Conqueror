@@ -8,6 +8,7 @@
 #include "opts.h"
 #include "plat_file.h"
 #include "plat_proc.h"
+#include "plat_quick.h"
 #include "plat_text.h"
 
 enum { PATH = 1024, MAX_FILE = 96 * 1024 * 1024 };
@@ -19,7 +20,7 @@ static struct {
 } F;
 
 static const char *const KEY[VIS_PLACE_COUNT] = { "tall=", "wide=", "figure=", "skulls=", "pile=" };
-static const wchar_t *const FILES[VIS_PLACE_COUNT] = { L"statue-tall.jpg", L"statue-wide.jpg", L"figure.jpg", L"skull-wall.jpg", L"skull-pile.jpg" };
+static const wchar_t *const FILES[VIS_PLACE_COUNT] = { L"face.jpg", L"face.jpg", L"figure.jpg", L"skull-wall.jpg", L"skull-pile.jpg" };
 static const char NO_PICTURE[] = "-";
 
 /* CONQUEROR_VIS_PICTURES names a different folder (tools/test_player.py). */
@@ -76,7 +77,7 @@ static bool save(void) {
     return fclose(f) == 0 && ok;
 }
 
-/* The shape of a picture: 1 wide, 0 tall, -1 not a picture that Bare reads by itself. */
+/* The shape of a picture: 1 wide, 0 tall, -1 not a picture. The system reads what Bare cannot (WebP, HEIC). */
 static int shape(const char *path) {
     wchar_t w[PLAT_PATH_MAX];
     if (plat_utf8_to_utf16(path, -1, w, PLAT_PATH_MAX) <= 0) return -1;
@@ -99,6 +100,8 @@ static int shape(const char *path) {
     }
     free(bytes);
     fclose(f);
+    int sw = 0, sh = 0;
+    if (out < 0 && size > 0 && size <= MAX_FILE && plat_image_size(w, &sw, &sh) && sw > 0 && sh > 0) out = sw > sh;
     return out;
 }
 
@@ -129,6 +132,13 @@ void vis_face_remove(VisPlace place) {
     save();
 }
 
+void vis_face_remove_one(VisPlace place) {
+    load();
+    if (place < 0 || !own(place)) return;
+    F.path[place][0] = 0;
+    save();
+}
+
 void vis_face_use_built(VisPlace place) {
     load();
     if (place < 0 || own_place(place)) return;
@@ -150,21 +160,30 @@ const char *vis_face_name(VisPlace place) {
     return name;
 }
 
-BareImage vis_face_picture(VisPlace place, float width, float height, bool *wait) {
+int vis_face_paths(VisPlace place, bool wide, const char *paths[4]) {
     load();
-    *wait = false;
+    int n = 0;
     if (place < 0) return 0;
-    if (place > VIS_PLACE_FIGURE && width > height) return 0;   /* the drawn wall is better at the sides */
+    if (place > VIS_PLACE_FIGURE && wide) return 0;   /* the drawn wall is better at the sides */
     if (!strcmp(F.path[place], NO_PICTURE)) return 0;
     /* The pictures of the user come first. When their files are gone, the built-in ones show. */
     for (int built = own_place(place) ? 0 : 1; built < 2; built++) {
-        int at = place == VIS_PLACE_FACE ? width > height : (int)place;
+        int at = place == VIS_PLACE_FACE ? wide : (int)place;
         for (int i = 0; i < (place == VIS_PLACE_FACE ? 2 : 1); i++, at = !at) {
             const char *path = built ? F.built[at] : own(at) ? F.path[at] : "";
-            if (!path[0]) continue;
-            BareImage image = vis_face_load(path, height, wait);
-            if (image || *wait) return image;
+            if (path[0]) paths[n++] = path;
         }
+    }
+    return n;
+}
+
+BareImage vis_face_picture(VisPlace place, float width, float height, bool *wait) {
+    const char *paths[4];
+    int n = vis_face_paths(place, width > height, paths);
+    *wait = false;
+    for (int i = 0; i < n; i++) {
+        BareImage image = vis_face_load(paths[i], height, wait);
+        if (image || *wait) return image;
     }
     return 0;
 }

@@ -97,7 +97,7 @@ int main(int argc, char **argv) {
             VisFrame f = { .audio = &audio, .opt = &opt, .size = size, .scale = bare_pixel_scale(), .time = t, .dt = dt,
                            .idle = idle, .cover = &cover, .cover_image = cover_image, .animations = true };
             f.wide = !idle && vis_feed_window(feed, t, wide, VIS_WIDE_N) > 0 ? wide : NULL;
-            if (face_file) f.face = vis_face_load(face_file, size.y * f.scale, &f.face_wait);
+            if (face_file) f.face = vis_face_load(face_file, size.y * f.scale * vis_phonk_zoom(&opt), &f.face_wait);
             f.title = title, f.artist = artist, f.position = t;
             if (opt.style == VIS_STYLE_PARTICLES) vis_particles_draw(&f);
             else if (opt.style == VIS_STYLE_PHONK) vis_phonk_draw(&f);

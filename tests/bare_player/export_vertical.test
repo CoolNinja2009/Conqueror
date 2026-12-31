@@ -1,0 +1,15 @@
+# open: Pulse ü.wav
+# size: 1000x900
+# export: yes
+# video: 1080x1920
+# state: player-visualiser.conf=style=phonk|phonk-look=grin|phonk-colour=green|phonk-centre=none|phonk-timer=no|phonk-camera=no|idle=no
+expect image "Visualizer"
+right-click #big
+click menu-item "Export"
+expect menu-item "Vertical"
+answer-dialog "{state}/Green ü"
+click menu-item "Vertical"
+expect text "Preparing MP4" gone
+expect text "Loading the style"
+expect text "Loading the style" gone
+expect text "Video exported."

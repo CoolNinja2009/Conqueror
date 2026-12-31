@@ -1,0 +1,26 @@
+# open: Music
+# args: --playlist-start=0
+# size: 1000x900
+# webp: yes
+# state: player-visualiser.conf=style=phonk|phonk-look=grin
+# state: visualizer-face.txt=wide=C:/not here/wide.png
+# file: visualizer-face.txt has stone.webp
+# file: player-visualiser.conf has phonk-picture-size=large
+expect image "Visualizer"
+click #settings
+click tab "Visualizer"
+answer-dialog "{state}/stone.webp"
+click button "Choose a picture…"
+expect text "stone.webp"
+expect text "wide.png"
+click button "Remove wide"
+expect text "wide.png" count 0
+expect text "stone.webp"
+expect button "Remove"
+click radio "Large" in #vis_row[40]
+expect radio "Large" checked
+click radio "Higher"
+expect radio "Higher" checked
+shot "visualizer_webp.png"
+click radio "Neon"
+expect text "Picture size" count 0

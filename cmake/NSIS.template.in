@@ -345,6 +345,7 @@ FunctionEnd
   Delete "$INSTDIR\licenses\mpv\Copyright"
   Delete "$INSTDIR\licenses\mpv\SOURCE.txt"
   RMDir "$INSTDIR\licenses\mpv"
+  Delete "$INSTDIR\visualizer\face.jpg"
   Delete "$INSTDIR\visualizer\statue-tall.jpg"
   Delete "$INSTDIR\visualizer\statue-wide.jpg"
   Delete "$INSTDIR\visualizer\figure.jpg"

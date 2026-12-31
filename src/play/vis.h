@@ -20,6 +20,8 @@ void vis_seeked(void);               /* MPV_EVENT_SEEK and MPV_EVENT_PLAYBACK_RE
 void vis_message(int argc, const char **argv);
 
 bool vis_active(void);               /* the visualiser shows (and the window is in direct mode) */
+bool vis_audio_only(void);
+int  vis_look_now(void);              /* the Phonk preset that shows, also when each song has its own */
 void vis_cover_changed(const char *path);   /* the user changed the cover of this song */
 bool vis_cover_generated(void);     /* the cover in the visualiser is drawn from the names */
 /* The visualiser, the full size of the window. Call it first in the root stack, below all controls. */

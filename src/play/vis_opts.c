@@ -33,6 +33,8 @@ static const char *const PHLOOK[] = { VIS_LOOKS(X) NULL };
 #undef X
 static const char *const NOYES[] = { "no", "yes", NULL };
 static const char *const PHCOL[] = { "look", "cover", "gold", "red", "green", "blue", "violet", "white", NULL };
+static const char *const PHSIZE[] = { "normal", "large", "largest", NULL };
+static const char *const PHPLACE[] = { "middle", "higher", "lower", NULL };
 static const char *const PHCEN[] = { "letters", "cover", "none", NULL };
 
 typedef struct Key {
@@ -64,6 +66,8 @@ static const Key KEYS[] = {
     E("phonk-look", PHLOOK, phonk_look),
     E("phonk-colour", PHCOL, phonk_colour),
     E("phonk-centre", PHCEN, phonk_centre),
+    E("phonk-picture-size", PHSIZE, phonk_size),
+    E("phonk-picture-place", PHPLACE, phonk_place),
     E("phonk-change", NOYES, phonk_change),
     B("phonk-timer", phonk_timer),
     B("phonk-smoke", phonk_smoke),

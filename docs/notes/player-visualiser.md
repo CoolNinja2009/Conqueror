@@ -16,6 +16,36 @@ The core is the static library `conq_vis` (`cmake/vis.cmake`). It has three part
 The test `vis` needs no ffmpeg. The test `vis_ffmpeg` uses the ffmpeg that `vis_find_ffmpeg` finds, and it is
 skipped (exit code 77) when there is no ffmpeg.
 
+## Export a song
+
+1. Open a local song in Conqueror Player.
+2. Choose a style and its settings in Options > Visualizer (Ctrl+,).
+3. Right-click the visualiser and choose Export. Check the song and the preset.
+4. Choose 720p at 30 fps, 1080p at 30 or 60 fps, or 1440p at 60 fps.
+   Vertical is 1080 by 1920 at 60 fps, for a phone. It uses the picture for a tall window.
+5. Choose a new file name. Keep the player open until the export ends.
+
+The MP4 has H.264 video and AAC sound. It starts at the start of the selected audio track at normal speed.
+The player controls, the queue, the volume and the equalizer have no effect on the video.
+Export keeps the settings at the time the menu opens. A later change applies to the next export.
+For Phonk, the menu shows the actual preset even when each song has its own preset.
+
+The player tests GPU encoding at the chosen resolution, frame rate and bitrate. It uses the first working
+H.264 encoder in this order — NVIDIA NVENC, Intel Quick Sync, AMD AMF, Direct3D 12, Media Foundation
+hardware and VAAPI. The progress display names the encoder. If none works, the player uses the CPU.
+If the hardware encoder fails during export, the player discards the partial video and retries once on the
+CPU from the start with the same settings.
+
+Measured on a 6 s synthetic clip (`Phonk · Neon`, 360 frames, NVIDIA GeForce RTX 5070, driver 621.14, two runs each in opposite orders):
+- 1080p at 60 fps: CPU (`libopenh264`) avg 7.45 s (7.57 s, 7.32 s), NVENC (`h264_nvenc`) avg 3.61 s (3.62 s, 3.61 s) — 2.06× faster.
+- 1440p at 60 fps: CPU (`libopenh264`) avg 12.69 s (11.93 s, 13.44 s), NVENC (`h264_nvenc`) avg 4.97 s (5.02 s, 4.91 s) — 2.55× faster.
+
+`vis_export.c` starts a hidden copy of the player with two private file handles. The request holds the song, the stream,
+the settings, the cover pixels and the background paths. The helper reads it, empties it and reports progress there.
+It waits for the samples of each frame, including the wide window of Phonk. The end of the samples decides the last frame.
+The helper sends the picture from Bare to ffmpeg. The encoder writes to the second handle in the destination folder.
+The player renames that file only after success, without replacement. Cancel export and a close of the player cancel the job.
+
 ## The samples
 
 ### The method
@@ -638,14 +668,16 @@ template, code, picture or font. The skulls, the face, the liquid and the letter
 
 ### The background pictures
 
-The videos show pictures behind the disc: an anime statue, a dark figure and two walls of skulls. A drawing cannot look the
+The videos show pictures behind the disc: a stone face, a dark figure and two walls of skulls. A drawing cannot look the
 same, so these presets show a picture. The built-in pictures are in `res/visualizer`, and the build puts them into the folder
-`visualizer` next to the player. The user can choose a different picture: Settings > Visualizer > Background picture. Remove takes
+`visualizer` next to the player. The user can choose a different picture: Settings > Visualizer > Background picture. WebP works too.
+Two pictures of a face (tall and wide) each have their own Remove. "Picture size" and "Picture position" move the picture of a
+face behind the disc, so its eyes can show (`phonk-picture-size`, `phonk-picture-place`). Remove takes
 the picture of the user away, and the built-in one shows again. A second Remove gives the drawing. "Use built-in" takes it back.
 
 | Key in `visualizer-face.txt` | Built-in file | Presets | Window |
 |---|---|---|---|
-| `tall`, `wide` | `statue-tall.jpg`, `statue-wide.jpg` | Grin, Blue grin, Toxic grin, Deep grin, Red grin | The shape of the picture decides. If one is empty, the other one shows |
+| `tall`, `wide` | `face.jpg` for both | Grin, Blue grin, Toxic grin, Deep grin, Red grin | The shape of the picture decides. If one is empty, the other one shows |
 | `figure` | `figure.jpg` | Shadow, Ronin, Inferno, Spirit | All |
 | `skulls` | `skull-wall.jpg` | The presets with `BACK_SKULLS` | Tall only. The drawn wall is better at the sides of a wide window |
 | `pile` | `skull-pile.jpg` | The presets with `BACK_BONES` | Tall only |
@@ -655,8 +687,9 @@ the picture of the user away, and the built-in one shows again. A second Remove 
   the height. Thus the picture agrees with the disc in each window.
 - The file is in the state folder and has only the paths. The value `-` means: no picture, show the drawing. The player does not copy or change the pictures.
 - Without a picture, or when the file is gone, the drawing of `vis_skull.glsl` shows.
-- The owner of Conqueror made the figure and the two skull pictures. The statue is art of another owner, so `.gitignore` leaves it out.
-  Copy the two statue files into `res/visualizer` before a build. A build without them, also each build on GitHub, has the drawn face.
+- The owner of Conqueror made the figure and the two skull pictures. The owner also supplied `face.jpg`. It is cut so that
+  the eyes are above the disc and the grin is below it at the size Normal. It replaced a statue that is art of another owner. `.gitignore`
+  keeps the statue files out.
 
 ### Measured values
 

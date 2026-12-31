@@ -18,14 +18,15 @@
 #include "ui.h"
 #include "vis.h"
 #include "vis_draw.h"
+#include "vis_export.h"
 #include "vis_dsp.h"
 #include "store.h"
 #include "vis_face.h"
 #include "vis_feed.h"
 #include "../plat/plat.h"
 
-#define FILE_CAP 4096          /* characters of a media path */
-#define COVER_MAX 512          /* the long side of the cover picture */
+#define FILE_CAP VIS_FILE_CAP
+#define COVER_MAX VIS_COVER_MAX
 #define IDLE_AFTER 1.0         /* seconds of pause before the idle animation */
 #define ONLINE_AFTER 0.3       /* seconds after a load before the cover art search reads the tags */
 
@@ -43,6 +44,8 @@ static struct {
     int feed_id;               /* the load_id of the file in the feed */
     int64_t feed_aid;          /* the audio track in the feed */
     bool feed_local;           /* the feed has a local file */
+    PlatChar file[FILE_CAP];
+    int stream;
 
     VisClock clock;
     VisAnalyser an;
@@ -56,6 +59,8 @@ static struct {
 
     int cover_id, cover_tries; /* for which load, and how many times screenshot-raw was tried */
     BareImage cover;
+    unsigned char *rgba;
+    int width, height;
     VisCoverColours colours;
     bool cover_failed;         /* no picture from mpv: bare_picture of the file */
     int online_id;             /* the load_id of the last cover art search (covers.h) */
@@ -205,13 +210,13 @@ static void open_feed(void) {
     V.feed_id = V.load_id;
     V.feed_aid = selected_audio();
     V.feed_local = false;
-    PlatChar *file = malloc(sizeof(PlatChar) * FILE_CAP);
+    PlatChar *file = V.file;
     char *path = M.mpv_get_property_string(P.mpv, "path");
     char *ext = M.mpv_get_property_string(P.mpv, "current-tracks/audio/external-filename");
     int64_t index = -1;
     bool ok = false;
-    if (file && ext && ext[0]) ok = local_file(ext, file, FILE_CAP);   /* an external audio file: its first stream */
-    else if (file && path) {
+    if (ext && ext[0]) ok = local_file(ext, file, FILE_CAP);   /* an external audio file: its first stream */
+    else if (path) {
         ok = local_file(path, file, FILE_CAP);
         if (M.mpv_get_property(P.mpv, "current-tracks/audio/ff-index", MPV_FORMAT_INT64, &index) < 0) index = -1;
     }
@@ -220,12 +225,12 @@ static void open_feed(void) {
         vis_feed_set_time(V.feed, V.clock.valid ? V.clock.pos : fmax(mpv_position(), 0));
         vis_feed_open(V.feed, src);
         V.feed_local = true;
+        V.stream = (int)index;
     } else {
         vis_feed_open(V.feed, (VisSource){ 0 });
     }
     if (path) M.mpv_free(path);
     if (ext) M.mpv_free(ext);
-    free(file);
 }
 
 static void on_ffmpeg(void *user, uint32_t pid) {
@@ -240,6 +245,8 @@ static void on_ffmpeg(void *user, uint32_t pid) {
 
 static void free_cover(void) {
     if (V.cover) bare_image_free(V.cover);
+    free(V.rgba);
+    V.rgba = NULL;
     V.cover = 0;
     memset(&V.colours, 0, sizeof V.colours);
     V.cover_failed = false;
@@ -277,7 +284,9 @@ static bool set_cover(const unsigned char *src, int64_t w, int64_t h, int64_t st
             free_cover();
             V.cover = bare_image_from_pixels(nw, nh, rgba);
             vis_cover_colours(rgba, nw, nh, &V.colours);
-            free(rgba);
+            V.rgba = rgba;
+            V.width = nw;
+            V.height = nh;
             ok = true;
         }
     }
@@ -494,6 +503,44 @@ void vis_seeked(void) {
 }
 
 bool vis_active(void) { return V.active; }
+bool vis_audio_only(void) { return V.audio_only && !P.idle; }
+
+int vis_look_now(void) {
+    char title[300];
+    const PlistItem *song = queue_now();
+    VisFrame f = { .opt = &V.opt, .title = P.title };
+    if (song) {
+        queue_title(song, title, sizeof title);
+        f.title = title;
+        f.artist = song->artist;
+    }
+    return vis_phonk_look(&f);
+}
+
+bool vis_export_snapshot(VisExport *job) {
+    if (!V.active || !V.feed_local || V.feed_id != V.load_id || V.feed_aid < 0 || V.feed_aid != selected_audio()) return false;
+    job->opt = V.opt;
+    job->animations = V.animations;
+    job->duration = P.dur;
+    job->stream = V.stream;
+    wcscpy(job->file, V.file);
+    const PlistItem *song = queue_now();
+    if (song) {
+        queue_title(song, job->title, 300);
+        snprintf(job->artist, sizeof job->artist, "%s", song->artist);
+    } else snprintf(job->title, sizeof job->title, "%s", P.title);
+    if (V.opt.style == VIS_STYLE_PHONK) {
+        VisFrame f = { .opt = &V.opt, .title = job->title, .artist = song ? song->artist : NULL };
+        job->opt.phonk_look = (VisPhonkLook)vis_phonk_look(&f);
+        job->opt.phonk_change = false;
+    }
+    if (V.rgba && V.cover_id == V.load_id) {
+        job->width = V.width;
+        job->height = V.height;
+        memcpy(job->rgba, V.rgba, (size_t)V.width * (size_t)V.height * 4);
+    }
+    return true;
+}
 
 /* ---- statistics ------------------------------------------------------------------------------------------------ */
 
@@ -645,7 +692,8 @@ void vis_view(BareVec2 size) {
             vis_particles_draw(&f);
         } else if (V.opt.style == VIS_STYLE_PHONK) {
             if (!f.cover_image && V.cover_failed && P.path[0]) f.cover_image = bare_picture(P.path, .poster = true);
-            f.face = vis_face_picture((VisPlace)vis_phonk_place(&f), size.x * f.scale, size.y * f.scale, &f.face_wait);
+            float k = f.scale * vis_phonk_zoom(&V.opt);
+            f.face = vis_face_picture((VisPlace)vis_phonk_place(&f), size.x * k, size.y * k, &f.face_wait);
             vis_phonk_draw(&f);
         } else {
             vis_ascii_draw(&f);

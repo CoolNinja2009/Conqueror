@@ -46,6 +46,7 @@ target_sources(ConquerorPlayer PRIVATE
     src/play/store.c
     src/play/tagjob.c
     src/play/tagread.c
+    src/play/vis_export.c
 )
 target_link_libraries(ConquerorPlayer PRIVATE conq_play)
 target_sources(Conqueror PRIVATE src/covergen_ui.c)

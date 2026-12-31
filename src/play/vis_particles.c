@@ -24,8 +24,8 @@
 
 #define PI_F 3.14159265f
 #define RING_N 128           /* values around the ring: 64 bands for each half */
-#define MAX_W 2560
-#define MAX_H 1440
+#define MAX_LONG 2560        /* the sides of the canvas, also for a tall window */
+#define MAX_SHORT 1440
 #define NEAR 0.5f            /* the particle field along z, in world units */
 #define FAR 16.0f
 
@@ -183,7 +183,7 @@ static bool prepare(const VisFrame *f, int *w, int *h) {
     if (R.failed) return false;
     float pw = f->size.x * (f->scale > 0 ? f->scale : 1), ph = f->size.y * (f->scale > 0 ? f->scale : 1);
     if (pw < 2 || ph < 2) return false;
-    float k = fminf(1.0f, fminf(MAX_W / pw, MAX_H / ph));   /* a larger window uses a scale */
+    float k = fminf(1.0f, fminf(MAX_LONG / fmaxf(pw, ph), MAX_SHORT / fminf(pw, ph)));   /* a larger window uses a scale */
     *w = (int)(pw * k + 0.5f), *h = (int)(ph * k + 0.5f);
     if (*w < 2 || *h < 2) return false;
     if (!make_shaders() || !make_canvases(*w, *h)) {

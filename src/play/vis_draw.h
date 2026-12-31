@@ -28,6 +28,7 @@ typedef struct VisFrame {
     const char *title, *artist;       /* the names of the song for the Phonk style; NULL or "": not known */
     double position;                  /* the time in the song (seconds), less than 0: not known */
     bool paused;                      /* mpv does not play: the particles stop (not in the idle animation) */
+    bool offline;                     /* fixed frame rate, independent of the speed of the GPU */
 } VisFrame;
 
 /* The number of bands that the chosen style needs for this size (vis_analyse). */
@@ -46,7 +47,9 @@ void vis_phonk_draw(const VisFrame *f);
 bool vis_phonk_available(void);
 void vis_phonk_swatch(int look, float glow[3], float back[3]);   /* the colours of a preset, 0 to 1 */
 int  vis_phonk_place(const VisFrame *f);   /* the background that a picture can replace now (VisPlace) */
+int  vis_phonk_look(const VisFrame *f);    /* also resolves the preset for each song */
 int  vis_phonk_place_of(int look);
+float vis_phonk_zoom(const VisOpts *o);    /* how much larger the picture of a face is (phonk-picture-size) */
 void vis_phonk_free(void);
 /* False when no font has the glyphs of this character set with one advance (Blocks and Dots). Needs the window. */
 bool vis_ascii_chars_available(VisChars chars);

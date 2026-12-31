@@ -1,14 +1,14 @@
 """Runs scripts of "bare test" on Conqueror Player. No window and no sound is on the desktop.
 
-    python tools/test_player.py <build folder> [script.test ...] [--keep <folder>] [--ffmpeg <ffmpeg.exe>]
+    python tools/test_player.py <build folder> [script.test ...] [--keep <folder>] [--ffmpeg <ffmpeg.exe>] [--expect-encoder h264_nvenc]
 
 Without scripts, all of tests/bare_player/ run, at the same time. Made-up songs, videos and subtitles are made once with ffmpeg. The first
 line of a script tells what the player opens: "# open: Music" (a path below the media folder), or "# open:" for nothing. "# args: ..." adds
-options of mpv. "# sound: yes" gives the player a key for the false AcoustID. "# youtube: yes" lets tests/ytdlp_stub.c answer in the place of yt-dlp (UPLOADS below). "# pictures: yes" gives the visualiser two built-in pictures; without it, there are none. "# state: <name>=<text>" puts a file into the state folder ("|" is a line break, "{many}" is 3,000 songs). Pictures of "shot" go to
-<build folder>/bare-player.
+options of mpv. "# sound: yes" gives the player a key for the false AcoustID. "# youtube: yes" lets tests/ytdlp_stub.c answer in the place of yt-dlp (UPLOADS below). "# pictures: yes" gives the visualiser two built-in pictures; without it, there are none. "# webp: yes" puts the tall picture stone.webp into the state folder. "# state: <name>=<text>" puts a file into the state folder ("|" is a line break, "{many}" is 3,000 songs). Pictures of "shot" go to
+<build folder>/bare-player. "# export: yes" adds a 0.5-second tone and checks the exported MP4 on Windows. "# video: 1080x1920" also checks its size, at 60 frames a second.
 """
 import os, re, shutil, subprocess, sys, tempfile, glob
-import http.server, json, threading, urllib.parse
+import base64, http.server, json, threading, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -200,6 +200,7 @@ def make_media(root, ffmpeg):
 
 def main():
     keep, ffmpeg = option('--keep'), option('--ffmpeg')
+    expect_encoder = option('--expect-encoder')
     sys.stdout.reconfigure(errors='replace')      # a log file can't show every name
     if len(sys.argv) < 2:
         sys.exit(__doc__)
@@ -228,6 +229,8 @@ def main():
                 if line.startswith('# ') and ':' in line:
                     key, value = line[2:].split(':', 1)
                     head.setdefault(key.strip(), []).append(value.strip())
+        if 'export' in head and os.name != 'nt' and not (os.getenv('DISPLAY') or os.getenv('WAYLAND_DISPLAY')):
+            return 0, 'note: the export renderer needs a display'
         with tempfile.TemporaryDirectory(prefix='run-', dir=top, ignore_cleanup_errors=True) as root:
             state, files = os.path.join(root, 'state'), os.path.join(root, 'media')
             os.makedirs(state)
@@ -248,9 +251,17 @@ def main():
             env['CONQUEROR_VIS_PICTURES'] = os.path.join(root, 'pictures')
             if 'pictures' in head:
                 os.makedirs(env['CONQUEROR_VIS_PICTURES'])
-                for name, source in (('statue-wide.jpg', 'video.jpg'), ('figure.jpg', 'album.jpg')):
+                for name, source in (('face.jpg', 'video.jpg'), ('figure.jpg', 'album.jpg')):
                     shutil.copy(os.path.join(media, source), os.path.join(env['CONQUEROR_VIS_PICTURES'], name))
             env.pop('CONQUEROR_ACOUSTID_KEY', None)
+            if 'export' in head:
+                encoder = ffmpeg or find_ffmpeg(build)
+                env['CONQUEROR_FFMPEG'] = encoder
+                subprocess.run([encoder, '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=64:duration=0.5',
+                                '-af', 'tremolo=f=4:d=0.95', os.path.join(files, 'Pulse ü.wav')], check=True)
+            if 'webp' in head:
+                with open(os.path.join(state, 'stone.webp'), 'wb') as f:
+                    f.write(base64.b64decode('UklGRh4AAABXRUJQVlA4TBEAAAAvCMADAAdQqKKUu/+BiOh/AAA='))      # 9 x 16 pixels, blue
             if 'sound' in head:
                 env.update(CONQUEROR_ACOUSTID_KEY='testkey', CONQUEROR_FFMPEG=ffmpeg or find_ffmpeg(build))
             if 'youtube' in head:
@@ -266,6 +277,29 @@ def main():
             r = subprocess.run([bare, 'test', app, own, '--timeout', '50', '--size', head.get('size', ['1100x700'])[0], '--', *args, '--', *opened], cwd=shots, env=env,
                                capture_output=True, text=True, encoding='utf-8', errors='replace')
             log = r.stdout + r.stderr
+            if 'export' in head and not r.returncode:
+                movie = os.path.join(state, 'Green ü.mp4')
+                if expect_encoder:
+                    probe = os.path.join(os.path.dirname(encoder), 'ffprobe' + end)
+                    tag = subprocess.run([probe, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream_tags=encoder',
+                                          '-of', 'default=nw=1:nk=1', movie], capture_output=True, text=True)
+                    if tag.returncode or expect_encoder not in tag.stdout.split():
+                        return 1, log + f'\nExpected {expect_encoder}, got {tag.stdout.strip()}. {tag.stderr}'
+                # Require both streams. Check the color after a change in the Visualizer tab.
+                check = subprocess.run([encoder, '-v', 'error', '-xerror', '-i', movie, '-map', '0:a', '-f', 'null', '-',
+                                        '-map', '0:v', '-vf', 'scale=64:36', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], capture_output=True)
+                rgb = check.stdout
+                if 'video' in head:
+                    probe = os.path.join(os.path.dirname(encoder), 'ffprobe' + end)
+                    size = subprocess.run([probe, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height',
+                                           '-of', 'csv=p=0:s=x', movie], capture_output=True, text=True).stdout.strip()
+                    if size != head['video'][0]:
+                        return 1, log + f"\nExpected a video of {head['video'][0]}, got {size}."
+                frames = 30 if 'video' in head else 15       # 0.5 seconds at 60 or 30 frames a second
+                if check.returncode or len(rgb) != frames * 64 * 36 * 3 or sum(rgb[1::3]) <= max(sum(rgb[0::3]), sum(rgb[2::3])):
+                    return 1, log + '\nExpected green frames and sound. ' + check.stderr.decode(errors='replace')
+                if glob.glob(os.path.join(state, '*.part')) or os.path.exists(os.path.join(state, 'Canceled.mp4')):
+                    return 1, log + '\nAn incomplete video remains.'
             for want in head.get('file', []) if r.returncode == 0 else []:      # "# file: player-queue.m3u8 has Low Tide", or "matches" and a pattern
                 name, how, words = re.split(' (has|matches) ', want, maxsplit=1)
                 p = os.path.join(state, name.replace('{media}', files))

@@ -1,0 +1,45 @@
+# open: Pulse ü.wav
+# size: 1000x900
+# export: yes
+# state: player-visualiser.conf=style=phonk|phonk-look=neon|idle=no
+# state: Keep.mp4=Keep this file
+# file: Keep.mp4 has Keep this file
+expect image "Visualizer"
+click #settings
+click tab "Visualizer"
+click radio "Shadow"
+expect radio "Shadow" checked
+scroll #vis_tab to 12
+click radio "Green" in #vis_row[17]
+click radio "Nothing" in #vis_row[18]
+click radio "Off" in #vis_row[19]
+click radio "Off" in #vis_row[20]
+click radio "Off" in #vis_row[21]
+click #opt_close
+right-click #big
+click menu-item "Export"
+expect text "Phonk  ·  Shadow"
+expect menu-item "1080p" count 2
+expect menu-item "1440p"
+shot "export_quality.png"
+answer-dialog cancel
+click menu-item "720p"
+right-click #big
+click menu-item "Export"
+answer-dialog "{state}/Keep.mp4"
+click menu-item "720p"
+expect text "That file already exists. Choose a new name."
+right-click #big
+click menu-item "Export"
+answer-dialog "{state}/Canceled.mp4"
+click menu-item "1440p"
+click button "Cancel export"
+expect text "Export canceled."
+right-click #big
+click menu-item "Export"
+answer-dialog "{state}/Green ü"
+click menu-item "720p"
+expect text "Preparing MP4" gone
+expect text "Loading the style"
+expect text "Loading the style" gone
+expect text "Video exported."
