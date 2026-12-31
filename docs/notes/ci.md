@@ -77,6 +77,7 @@ version replaces the files of the draft and keeps the notes. It never changes a 
 The setup program and the portable ZIP always come from a build with `CONQUEROR_DEV_TOOLS=OFF`. Without `disk_writes`, `tools/make_installer.ps1` must have its
 switch `-DiskWrites`, which the branch `windows-rest` adds. The workflow stops when the switch is not there. It also installs the setup program
 on the runner, compares the version of each program, looks for the disk writers, and removes it again (`tools/ci/check_setup.ps1`).
+Then it installs the release before this one, updates it, downloads the media packages from GitHub and removes all (`tools/test_installer.ps1`).
 
 `tools/make_portable.ps1` makes `Conqueror-<version>-portable.zip` from the same staged files, without goz and with the file
 `Conqueror.portable`. `check_setup.ps1 -Portable` checks it. Publish stops when a draft has no setup program or no portable ZIP.

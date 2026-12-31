@@ -1,6 +1,6 @@
 # test_installer.ps1: smoke-tests a Conqueror setup exe, then removes it again.
 #
-#   powershell -ExecutionPolicy Bypass -File tools\test_installer.ps1 -Setup <newer setup.exe> [-Older <older setup.exe>]
+#   powershell -ExecutionPolicy Bypass -File tools\test_installer.ps1 -Setup <newer setup.exe> [-Older <older setup.exe>] [-Media]
 #
 # Installs silently into a unique temp folder, checks the app files (including rg.exe and the licenses of ffmpeg, but
 # no ffmpeg and no libmpv), the
@@ -9,10 +9,11 @@
 # there, installs the newer setup over it, and checks DisplayVersion, the user file, and that files only the
 # older install shipped are gone (the newer setup runs the older uninstaller first). Refuses to run while
 # HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Conqueror exists, so a real install is never
-# touched. Exits 0 when every hard check passes.
+# touched. -Media (with -Older) then downloads ffmpeg and libmpv from GitHub, as setup does at its end. Exits 0 when every hard check passes.
 param(
     [Parameter(Mandatory = $true)][string]$Setup,
-    [string]$Older = ''
+    [string]$Older = '',
+    [switch]$Media
 )
 
 $ErrorActionPreference = 'Stop'
@@ -177,7 +178,7 @@ if ($Older) {
     $uninstallerOlder = Join-Path $appOlder 'Uninstall Conqueror.exe'
 
     "Installing older setup $Older silently into $appOlder"
-    $p = Start-AndWait $Older "/S /D=$appOlder"
+    $p = Start-AndWait $Older "/S /NOMEDIA /D=$appOlder"
     Check 'older setup exits 0' ($p.ExitCode -eq 0)
     $olderInventory = @()
     if (Test-Path -LiteralPath $appOlder) {
@@ -219,6 +220,19 @@ if ($Older) {
         Check "files only the older install shipped are gone ($($stale.Count) checked)" $true
     }
 
+    if ($Media) {
+        'Downloading the media packages'
+        $p = Start-AndWait (Join-Path $appOlder 'Conqueror.exe') '--get-media'
+        Check 'the download exits 0' ($p.ExitCode -eq 0)
+        foreach ($file in 'ffmpeg\ffmpeg.exe', 'ffmpeg\ffprobe.exe', 'ffmpeg\package.txt', 'mpv\libmpv-2.dll', 'mpv\package.txt') {
+            Check "$file is there after the download" (Test-Path -LiteralPath (Join-Path $appOlder $file))
+        }
+        $told = "$(& (Join-Path $appOlder 'ffmpeg\ffmpeg.exe') -version | Select-Object -First 1)"
+        Check "ffmpeg runs ($told)" ($told -like 'ffmpeg version*')
+        $left = @(Get-ChildItem -LiteralPath $appOlder -Directory | Where-Object { $_.Name -match '\.(new|old)$' })
+        Check 'the download leaves no folder .new or .old' ($left.Count -eq 0)
+    }
+
     if (Test-Path -LiteralPath $uninstallerOlder) {
         "Uninstalling the upgraded test installation silently"
         $p = Start-AndWait $uninstallerOlder '/S'
@@ -228,6 +242,8 @@ if ($Older) {
         Check 'after the upgrade, ripgrep licenses are gone' (-not (Test-Path -LiteralPath (Join-Path $appOlder 'licenses\ripgrep')))
         Check 'after the upgrade, ffmpeg.exe is gone' (-not (Test-Path -LiteralPath (Join-Path $appOlder 'ffmpeg\ffmpeg.exe')))
         Check 'after the upgrade, ffprobe.exe is gone' (-not (Test-Path -LiteralPath (Join-Path $appOlder 'ffmpeg\ffprobe.exe')))
+        Check 'after the upgrade, the folders ffmpeg and mpv are gone' (-not (Test-Path -LiteralPath (Join-Path $appOlder 'ffmpeg')) -and
+            -not (Test-Path -LiteralPath (Join-Path $appOlder 'mpv')))
         Check 'after the upgrade, ffmpeg licenses are gone' (-not (Test-Path -LiteralPath (Join-Path $appOlder 'licenses\ffmpeg')))
         Check 'after the upgrade, Uninstall key is gone' (-not (Test-Path $uninstKey))
         Check 'after the upgrade, user file is preserved' ((Test-Path -LiteralPath $userFileOlder) -and
