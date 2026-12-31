@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "db.h"
+#include "play/mpvlib.h"
 #include "player.h"
 #include "util.h"
 #include "watch.h"
@@ -61,8 +62,7 @@ bool player_find_mpv(wchar_t *out, int cap) {
 #endif
         wchar_t dll[PLAT_PATH_MAX * 2];
         if (path_join(out, cap, dir, L"ConquerorPlayer" PLAT_EXE) && is_file(out) &&
-            ((path_join(dll, countof(dll), dir, L"libmpv-2.dll") && is_file(dll)) ||
-             (path_join(dll, countof(dll), dir, L"mpv" PLAT_SEPW L"libmpv-2.dll") && is_file(dll))))
+            mpvlib_find(dir, dll, countof(dll)))
             return true;
         static const wchar_t *const beside[] = { L"mpv" PLAT_EXE, L"mpv" PLAT_SEPW L"mpv" PLAT_EXE };
         for (int i = 0; i < countof(beside); i++)

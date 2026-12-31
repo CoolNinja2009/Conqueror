@@ -81,13 +81,13 @@ different ffmpeg, and the hidden tests of the app, the player and the editor too
 **Interfaces:**
 - Produces: `<app>\mpv\libmpv-2.dll`. `mpvlib_load(NULL)` looks in `<app>\mpv`, then in the folder of the program.
 
-- [ ] **Step 1:** Add `tests/test_mpvlib_place.c`: `mpvlib_find(const wchar_t *app, wchar_t *out, int cap)` gives `mpv\libmpv-2.dll` before `libmpv-2.dll`, and
+- [x] **Step 1:** Add `tests/test_mpvlib_place.c`: `mpvlib_find(const wchar_t *app, wchar_t *out, int cap)` gives `mpv\libmpv-2.dll` before `libmpv-2.dll`, and
   false without both.
-- [ ] **Step 2:** Run it. It fails: `mpvlib_find` is not there.
-- [ ] **Step 3:** Write `mpvlib_find` and use it in `load_dir` and `player_find_mpv`.
-- [ ] **Step 4:** Change the build, setup, the portable ZIP and the checks to the new folder.
-- [ ] **Step 5:** Run `python tools/test_player.py <build>` and `python tools/test_video_editor.py <build>`. Both pass.
-- [ ] **Step 6:** Commit. After this task, a release is possible.
+- [x] **Step 2:** Run it. It fails: `mpvlib_find` is not there.
+- [x] **Step 3:** Write `mpvlib_find` and use it in `load_dir` and `player_find_mpv`.
+- [x] **Step 4:** Change the build, setup, the portable ZIP and the checks to the new folder.
+- [x] **Step 5:** Run `python tools/test_player.py <build>` and `python tools/test_video_editor.py <build>`. Both pass.
+- [x] **Step 6:** Commit. After this task, a release is possible.
 
 ### Task 3: the packages and their table
 

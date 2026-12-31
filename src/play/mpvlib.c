@@ -14,28 +14,32 @@ MpvLib M;
 #define LIBMPV L"libmpv.so.2"
 #endif
 
+static bool lib_in(const wchar_t *dir, const wchar_t *sub, wchar_t *out, int cap) {
+    int n = _snwprintf(out, (size_t)cap, L"%ls%ls" PLAT_SEPW LIBMPV, dir, sub);
+    if (n < 0 || n >= cap) return false;
+    uint32_t a = plat_attrs(out);
+    return a != PLAT_ATTR_INVALID && !(a & PLAT_ATTR_DIRECTORY);
+}
+
+bool mpvlib_find(const wchar_t *app, wchar_t *out, int cap) {
+    return lib_in(app, PLAT_SEPW L"mpv", out, cap) || lib_in(app, L"", out, cap);
+}
+
 static PlatLib *try_dir(const wchar_t *dir) {
     wchar_t dll[PLAT_PATH_MAX * 2];
-    if (_snwprintf(dll, PLAT_PATH_MAX * 2, L"%ls" PLAT_SEPW LIBMPV, dir) < 0) return NULL;
-    if (plat_attrs(dll) == PLAT_ATTR_INVALID) return NULL;
-    return plat_lib_open(dll, PLAT_LIB_DLL_DIR | PLAT_LIB_DEFAULT);
+    return mpvlib_find(dir, dll, PLAT_PATH_MAX * 2) ? plat_lib_open(dll, PLAT_LIB_DLL_DIR | PLAT_LIB_DEFAULT) : NULL;
 }
 
 static bool load_dir(const wchar_t *dir) {
     PlatLib *lib = NULL;
     if (dir) lib = try_dir(dir);
     else {
-        wchar_t exe[PLAT_PATH_MAX * 2], here[PLAT_PATH_MAX * 2 + 8];
+        wchar_t exe[PLAT_PATH_MAX * 2];
         if (!plat_exe_path(exe, PLAT_PATH_MAX * 2)) return false;
         wchar_t *slash = wcsrchr(exe, PLAT_SEP);
         if (!slash) return false;
         *slash = 0;
         lib = try_dir(exe);
-        if (!lib) {
-            _snwprintf(here, PLAT_PATH_MAX * 2 + 8, L"%ls" PLAT_SEPW L"mpv", exe);
-            here[PLAT_PATH_MAX * 2 + 7] = 0;
-            lib = try_dir(here);
-        }
 #ifndef _WIN32
         if (!lib) lib = plat_lib_open(LIBMPV, 0);
 #endif

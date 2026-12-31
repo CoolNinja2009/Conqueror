@@ -45,8 +45,10 @@ struct mpv_render_param;
 typedef struct MpvLib { MPVLIB_FUNCS(MPVLIB_DECLARE) MPVLIB_RENDER_FUNCS(MPVLIB_DECLARE) } MpvLib;
 extern MpvLib M;
 
-/* Loads libmpv from dir (NULL: next to this exe, then its mpv folder, then the libraries of the system except on Windows).
+/* Loads libmpv from dir (NULL: the folder mpv next to this exe, then next to this exe, then the libraries of the system except on Windows).
  * False if it isn't there or too old. */
 bool mpvlib_load(const wchar_t *dir);
+/* The file of libmpv for a program in the folder app: app/mpv first, then app (the layout of 1.0.6 and older). */
+bool mpvlib_find(const wchar_t *app, wchar_t *out, int cap);
 
 #endif

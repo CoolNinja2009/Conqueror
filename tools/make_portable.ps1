@@ -31,8 +31,10 @@ Get-ChildItem -LiteralPath $stage -Force | Where-Object { $_.Name -notin 'goz', 
 $player = Join-Path $stage 'player'
 if (Test-Path -LiteralPath $player) {
     Get-ChildItem -LiteralPath $player -File | Copy-Item -Destination $app
-    $pictures = Join-Path $player 'visualizer'   # a build can be without them
-    if (Test-Path -LiteralPath $pictures) { Copy-Item -LiteralPath $pictures -Destination $app -Recurse }
+    foreach ($name in 'mpv', 'visualizer') {     # a build can be without pictures
+        $folder = Join-Path $player $name
+        if (Test-Path -LiteralPath $folder) { Copy-Item -LiteralPath $folder -Destination $app -Recurse }
+    }
     Get-ChildItem -LiteralPath (Join-Path $player 'licenses') | Copy-Item -Destination (Join-Path $app 'licenses') -Recurse
 }
 # The text of portable_set in src/portable.c

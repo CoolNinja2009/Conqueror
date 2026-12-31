@@ -132,7 +132,7 @@ Conqueror's minimal JSON reader copies UTF-8 runs through `MultiByteToWideChar` 
   unofficial third-party builds except first-party CI builds. It lists shinchiro's git builds at
   <https://github.com/shinchiro/mpv-winbuild-cmake/releases>, zhongfly's builds, and GitHub CI.
 - Conqueror Player ships libmpv from shinchiro's `mpv-dev-x86_64-20261208-git-afd386480c` build; the files needed
-  to run it are `ConquerorPlayer.exe` and `libmpv-2.dll` next to it (`src/play` loads the DLL at run time). The
+  to run it are `ConquerorPlayer.exe` and `mpv\libmpv-2.dll` next to it (`src/play` loads the DLL at run time). The
   compile-time header is `third_party/mpv/client.h` (mpv's ISC-licensed client API header).
 - License: mpv is GPL-2.0-or-later by default (or LGPL-2.1-or-later for builds configured that way); this
   shinchiro build is GPLv2-or-later. `third_party/mpv/LICENSE.GPL`, `Copyright` and `SOURCE.txt` ship with the

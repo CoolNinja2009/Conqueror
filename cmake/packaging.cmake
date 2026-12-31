@@ -165,7 +165,7 @@ endif()
 # without it, Play uses mpv or VLC if there's one, else Windows' default player (ui_getplayer.c).
 if(EXISTS "${SPLORER_LIBMPV_DIR}/libmpv-2.dll")
     install(TARGETS ConquerorPlayer RUNTIME DESTINATION player COMPONENT app)
-    install(FILES "${SPLORER_LIBMPV_DIR}/libmpv-2.dll" DESTINATION player COMPONENT app)
+    install(FILES "${SPLORER_LIBMPV_DIR}/libmpv-2.dll" DESTINATION player/mpv COMPONENT app)
     if(conqueror_vis_pictures)
         install(FILES ${conqueror_vis_pictures} DESTINATION player/visualizer COMPONENT app)
     endif()

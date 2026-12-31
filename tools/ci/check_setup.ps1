@@ -47,6 +47,7 @@ if ($Portable) {
         # Programs that Conqueror starts must be in its own folder
         foreach ($name in @($need) + 'Conqueror.portable') {
             if ($name -in 'ffmpeg.exe', 'ffprobe.exe', 'avcodec-62.dll') { $name = "ffmpeg\$name" }
+            if ($name -eq 'libmpv-2.dll') { $name = "mpv\$name" }
             if (-not (Test-Path -LiteralPath (Join-Path $app $name) -PathType Leaf)) { $faults += "$name is not next to Conqueror.exe" }
         }
         foreach ($name in 'ConquerorData', 'goz', 'player') { if (Test-Path -LiteralPath (Join-Path $app $name)) { $faults += "The folder $name must not be in the ZIP" } }

@@ -261,6 +261,7 @@ add_library(splorer_core STATIC
     src/posters.c
     src/pics.c
     src/player.c
+    src/play/mpvlib.c
     src/openwith.c
     src/rules.c
     src/rules_engine.c
@@ -447,7 +448,6 @@ set(conqueror_ui_sources
     src/ui_coder_find.c
     src/ui_hex.c
     src/ui_bigtext.c
-    src/play/mpvlib.c
     src/play/thumbs.c
 )
 if(NOT WIN32)
@@ -519,9 +519,9 @@ else()
     target_link_options(Conqueror PRIVATE -mwindows)
 endif()
 
-# Conqueror Player (src/play): libmpv with controls drawn by Bare. It loads libmpv-2.dll at run time from next to
+# Conqueror Player (src/play): libmpv with controls drawn by Bare. It loads libmpv-2.dll at run time from the folder mpv next to
 # itself, so it builds without it; SPLORER_LIBMPV_DIR (a folder with libmpv-2.dll, such as shinchiro's
-# mpv-dev-x86_64 build) is copied next to it, and the installer ships it.
+# mpv-dev-x86_64 build) is copied to that folder, and the installer ships it.
 add_executable(ConquerorPlayer WIN32 src/play/play.c src/play/ui.c src/play/mpvlib.c src/play/thumbs.c src/play/opts.c src/play/picture.c src/app.rc)
 target_compile_options(ConquerorPlayer PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(ConquerorPlayer PRIVATE conqueror_plat bare)
@@ -560,7 +560,8 @@ add_dependencies(Conqueror ConquerorPlayer)
 set(SPLORER_LIBMPV_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../libmpv" CACHE PATH "Folder with libmpv-2.dll to ship with the player")
 if(EXISTS "${SPLORER_LIBMPV_DIR}/libmpv-2.dll")
     add_custom_command(TARGET ConquerorPlayer POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SPLORER_LIBMPV_DIR}/libmpv-2.dll" $<TARGET_FILE_DIR:ConquerorPlayer>
+        COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:ConquerorPlayer>/mpv
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SPLORER_LIBMPV_DIR}/libmpv-2.dll" $<TARGET_FILE_DIR:ConquerorPlayer>/mpv/libmpv-2.dll
         VERBATIM)
 endif()
 # The visualiser of the player for audio-only files (src/play/vis_*.c) and its tests.
@@ -743,7 +744,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name nameindex instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player openwith plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edrecover edwords edlsp edconfig edmd edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run winclean pcapps nexus_art cardfacts facts pics pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles sidebar setfind viewrule disks disks_job disks_queue disks_doc disks_read disks_hist disks_release explorerkeep copy_jobs disk_images disk_write disk_found pc_start compress wipe disk_tasks disk_trial netboot shutjobs image_remote clone_trial disk_pools disk_newpc xferstat dlopts update)
+foreach(name nameindex instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player mpvlib_place openwith plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edrecover edwords edlsp edconfig edmd edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run winclean pcapps nexus_art cardfacts facts pics pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles sidebar setfind viewrule disks disks_job disks_queue disks_doc disks_read disks_hist disks_release explorerkeep copy_jobs disk_images disk_write disk_found pc_start compress wipe disk_tasks disk_trial netboot shutjobs image_remote clone_trial disk_pools disk_newpc xferstat dlopts update)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)

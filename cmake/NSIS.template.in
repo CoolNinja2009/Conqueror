@@ -340,7 +340,9 @@ FunctionEnd
 
 !macro REMOVE_BUNDLED_PLAYER
   Delete "$INSTDIR\ConquerorPlayer.exe"
-  Delete "$INSTDIR\libmpv-2.dll"
+  Delete "$INSTDIR\libmpv-2.dll"          ; 1.0.6 and older
+  Delete "$INSTDIR\mpv\libmpv-2.dll"
+  RMDir "$INSTDIR\mpv"                    ; only when the user has no own mpv in it
   Delete "$INSTDIR\licenses\mpv\LICENSE.GPL"
   Delete "$INSTDIR\licenses\mpv\Copyright"
   Delete "$INSTDIR\licenses\mpv\SOURCE.txt"
@@ -679,7 +681,8 @@ FunctionEnd
 Section "Conqueror Player" SecPlayer
   SetOutPath "$INSTDIR"
   File "${INST_DIR}\player\ConquerorPlayer.exe"
-  File "${INST_DIR}\player\libmpv-2.dll"
+  SetOutPath "$INSTDIR\mpv"
+  File "${INST_DIR}\player\mpv\libmpv-2.dll"
   SetOutPath "$INSTDIR\licenses\mpv"
   File /r "${INST_DIR}\player\licenses\mpv\*.*"
   SetOutPath "$INSTDIR"

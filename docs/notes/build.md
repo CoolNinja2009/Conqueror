@@ -62,7 +62,7 @@ build of BtbN FFmpeg-Builds at a fixed release and checks its SHA-256 (see `cmak
 
 ## Conqueror Player
 
-The build copies `libmpv-2.dll` from `SPLORER_LIBMPV_DIR` (default `../libmpv`, the build of shinchiro). Without
+The build copies `libmpv-2.dll` from `SPLORER_LIBMPV_DIR` (default `../libmpv`, the build of shinchiro) into the folder `mpv`. Without
 the file, the player is not installed.
 
 In a Git worktree, the folders next to the checkout are not there. Give their paths, or the setup program has no player and no cleaner,
@@ -130,7 +130,7 @@ At its end, `tools\make_portable.ps1` makes `Conqueror-<version>-portable.zip` f
 | Start menu shortcut | On |
 | Desktop shortcut | Off |
 
-- **Conqueror Player** puts `ConquerorPlayer.exe` and `libmpv-2.dll` next to `Conqueror.exe`, with the licence of
+- **Conqueror Player** puts `ConquerorPlayer.exe` next to `Conqueror.exe` and `libmpv-2.dll` into the folder `mpv`, with the licence of
   mpv and where its source is. Without this option, Play uses mpv or VLC if one is there, or else a sheet offers
   an install.
 - **Audio files.** If you selected another app for an audio type in Windows, setup offers to open Default apps.

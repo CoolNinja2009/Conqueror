@@ -87,7 +87,7 @@ Check 'ffmpeg notice of libaom is installed (licenses\ffmpeg\notices\libaom.txt)
 Check 'uninstaller is installed' (Test-Path -LiteralPath $uninstaller)
 # Conqueror Player is on by default (when the build had libmpv): next to the app, not in a folder of its own
 if (Test-Path -LiteralPath (Join-Path $app 'ConquerorPlayer.exe')) {
-    Check 'libmpv-2.dll is next to ConquerorPlayer.exe' (Test-Path -LiteralPath (Join-Path $app 'libmpv-2.dll'))
+    Check 'libmpv-2.dll is in the folder mpv only' ((Test-Path -LiteralPath (Join-Path $app 'mpv\libmpv-2.dll')) -and -not (Test-Path -LiteralPath (Join-Path $app 'libmpv-2.dll')))
     Check "mpv's license is installed" (Test-Path -LiteralPath (Join-Path $app 'licenses\mpv\LICENSE.GPL'))
 } else { "     (no Conqueror Player in this installer)" }
 Check 'no staging folder is left (player)' (-not (Test-Path -LiteralPath (Join-Path $app 'player')))
@@ -156,6 +156,7 @@ if (Test-Path -LiteralPath $uninstaller) {
     Check 'ffmpeg.exe is gone' (-not (Test-Path -LiteralPath (Join-Path $app 'ffmpeg\ffmpeg.exe')))
     Check 'ffprobe.exe is gone' (-not (Test-Path -LiteralPath (Join-Path $app 'ffmpeg\ffprobe.exe')))
     Check 'the folder ffmpeg is gone' (-not (Test-Path -LiteralPath (Join-Path $app 'ffmpeg')))
+    Check 'the folder mpv is gone' (-not (Test-Path -LiteralPath (Join-Path $app 'mpv')))
     Check 'ffmpeg licenses are gone' (-not (Test-Path -LiteralPath (Join-Path $app 'licenses\ffmpeg')))
     Check 'user file is preserved' ((Test-Path -LiteralPath $userFile) -and [IO.File]::ReadAllText($userFile) -eq $contents)
     Check 'HKCU Uninstall key is gone' (-not (Test-Path $uninstKey))
