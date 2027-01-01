@@ -10,9 +10,11 @@
 #include "kit.h"
 #include "plist.h"
 #include "vis.h"
+#include "vis_custom.h"
 #include "vis_draw.h"
 #include "vis_face.h"
 #include "vis_feed.h"
+#include "vis_list.h"
 #include "../runout.h"
 #include "../plat/plat.h"
 #include "../plat/plat_launch.h"
@@ -75,7 +77,8 @@ bool vis_export_open(void) {
     free(E.job);
     E.job = calloc(1, sizeof *E.job);
     if (!E.job || !vis_export_snapshot(E.job)) {
-        kit_say("Couldn't read the song. Open a local audio file and try again.");
+        if (vis_options()->style == VIS_STYLE_CUSTOM && vis_list_error()[0]) kit_say("This visualizer has an error. Choose a different one.");
+        else kit_say("Couldn't read the song. Open a local audio file and try again.");
         return false;
     }
     return true;
@@ -96,6 +99,7 @@ bool vis_export_menu(void) {
     if (!j || E.choosing) return true;
     char style[80];
     if (j->opt.style == VIS_STYLE_PHONK) snprintf(style, sizeof style, "Phonk  \xC2\xB7  %s", looks[j->opt.phonk_look]);
+    else if (j->opt.style == VIS_STYLE_CUSTOM) snprintf(style, sizeof style, "Custom  \xC2\xB7  %s", j->script_name);
     else snprintf(style, sizeof style, "%s", j->opt.style == VIS_STYLE_PARTICLES ? "Particles" : "ASCII spectrum");
     bare_column(.width = BARE_GROW, .padding = 10, .gap = 5) {
         kit_heading("EXPORT MP4");
@@ -365,6 +369,15 @@ static int render(const VisExport *j, VisFeed *feed, PlatFile *status, Encoder *
         f.cover_image = bare_image_from_pixels(j->width, j->height, j->rgba);
         vis_cover_colours(j->rgba, j->width, j->height, &colours);
     }
+    bool custom = j->opt.style == VIS_STYLE_CUSTOM;
+    if (custom) {
+        char why[256];
+        f.script = vis_script_new(j->script, (size_t)j->script_len, j->script_file, why, sizeof why);
+        if (!f.script) return 3;
+        vis_script_set_values(f.script, j->script_values);
+        f.samples = samples;
+        f.duration = j->duration;
+    }
     int result = 3, progress = 0;
     int64_t frame = 0;
     uint64_t deadline = plat_ticks_ms() + 30000;
@@ -396,13 +409,15 @@ static int render(const VisExport *j, VisFeed *feed, PlatFile *status, Encoder *
             f.wide = wide;
         }
         f.time = f.position = t;
-        vis_analyse(&analyser, samples, VIS_RATE, vis_draw_bands(&j->opt, f.size), f.dt, &j->opt, true, &audio);
+        vis_analyse(&analyser, samples, VIS_RATE, custom ? vis_script_bands(f.script) : vis_draw_bands(&j->opt, f.size), f.dt, &j->opt, true, &audio);
+        bool drawn = true;
         bare_stack(.width = BARE_GROW, .height = BARE_GROW, .clip = true) {
-            if (j->opt.style == VIS_STYLE_PHONK) vis_phonk_draw(&f);
+            if (custom) drawn = vis_custom_draw(&f);
+            else if (j->opt.style == VIS_STYLE_PHONK) vis_phonk_draw(&f);
             else if (j->opt.style == VIS_STYLE_PARTICLES) vis_particles_draw(&f);
             else vis_ascii_draw(&f);
         }
-        if (!vis_phonk_available() || !vis_particles_available()) break;
+        if (!drawn || !vis_custom_available() || !vis_phonk_available() || !vis_particles_available()) break;
         enc->sent = false;
         if (!frame && !bare_window_frames(send_frame, enc)) break;
         frame++;
@@ -417,6 +432,7 @@ static int render(const VisExport *j, VisFeed *feed, PlatFile *status, Encoder *
     }
     bare_window_frames(NULL, NULL);
     if (f.cover_image) bare_image_free(f.cover_image);
+    vis_script_free(f.script);
     vis_draw_free();
     return result;
 }
@@ -427,7 +443,8 @@ int vis_export_worker(const char *input, const char *output) {
     static VisExport j;
     if (!request || !file || !plat_file_read_all(request, &j, sizeof j) ||
         (unsigned)j.quality >= QUALITY_COUNT || (unsigned)j.opt.style >= VIS_STYLE_OFF ||
-        (unsigned)j.width > VIS_COVER_MAX || (unsigned)j.height > VIS_COVER_MAX) return 2;
+        j.script_len < 0 || j.script_len > VIS_SCRIPT_MAX || (unsigned)j.width > VIS_COVER_MAX || (unsigned)j.height > VIS_COVER_MAX) return 2;
+    j.script[VIS_SCRIPT_MAX] = j.script_file[sizeof j.script_file - 1] = j.script_values[sizeof j.script_values - 1] = 0;
     if (!plat_file_seek(request, 0, PLAT_SEEK_SET, NULL) || !plat_file_truncate(request)) return 2;
     /* Bare's test and capture scripts belong to the parent window only. */
     const char *vars[] = { "BARE_TEST", "BARE_CAPTURE", "BARE_RECORD", "BARE_EVENTS" };

@@ -9,6 +9,7 @@
  *     demo-idle=yes      the idle animation (as on pause)
  *     cover=<rrggbb>,<rrggbb>   the two cover colours (for the colour "Cover art")
  *     title=<text>, artist=<text>   the names for the style Phonk
+ *     script=<file.cqvis>       a visualiser of the user (vis_script.h); set:<id>=<value> changes one of its settings
  *     cover-image=<file>        a picture for the disc of the style Particles (PNG, JPEG, ...)
  *
  * The clock is Bare's: the time of the file is at + bare_time(). Each frame waits (vis_feed_wait) until the samples
@@ -20,6 +21,7 @@
 #include <string.h>
 
 #include "bare.h"
+#include "vis_custom.h"
 #include "vis_draw.h"
 #include "vis_face.h"
 #include "vis_dsp.h"
@@ -47,7 +49,8 @@ int main(int argc, char **argv) {
     int width = 960, height = 540;
     bool idle = false;
     VisCoverColours cover = { 0 };
-    const char *cover_file = NULL, *face_file = NULL, *title = "Night Drive", *artist = "Dark Phonk";
+    const char *cover_file = NULL, *face_file = NULL, *script_file = NULL, *title = "Night Drive", *artist = "Dark Phonk";
+    char values[VIS_SCRIPT_VALUES] = "";
     for (int i = 2; i < argc; i++) {
         char key[64];
         const char *eq = strchr(argv[i], '=');
@@ -62,6 +65,8 @@ int main(int argc, char **argv) {
             cover.found = hex_colour(value, cover.primary) && comma && hex_colour(comma + 1, cover.secondary);
         } else if (!strcmp(key, "cover-image")) cover_file = value;
         else if (!strcmp(key, "face")) face_file = value;
+        else if (!strcmp(key, "script")) script_file = value, opt.style = VIS_STYLE_CUSTOM;
+        else if (!strncmp(key, "set:", 4)) snprintf(values + strlen(values), sizeof values - strlen(values), "%s\n", argv[i] + 4);
         else if (!strcmp(key, "title")) title = value;
         else if (!strcmp(key, "artist")) artist = value;
         else if (!vis_opts_set(&opt, key, value)) fprintf(stderr, "vis_demo: unknown option: %s\n", argv[i]);
@@ -81,6 +86,16 @@ int main(int argc, char **argv) {
     vis_feed_set_time(feed, at);
     vis_feed_open(feed, src);
 
+    VisScript *script = NULL;
+    if (script_file) {
+        static char text[VIS_SCRIPT_MAX + 1], why[512];
+        FILE *in = fopen(script_file, "rb");
+        size_t n = in ? fread(text, 1, sizeof text, in) : 0;
+        if (in) fclose(in);
+        script = vis_script_new(text, n, script_file, why, sizeof why);
+        if (!script) { fprintf(stderr, "vis_demo: %s\n", why); bare_quit(); return 1; }
+        vis_script_set_values(script, values);
+    }
     static VisAnalyser an;
     static VisAudio audio;
     static float samples[VIS_FFT_N], wide[VIS_WIDE_N];
@@ -92,14 +107,17 @@ int main(int argc, char **argv) {
         vis_feed_set_time(feed, t);
         vis_feed_wait(feed, t, 5000);
         int real = vis_feed_window(feed, t, samples, VIS_FFT_N);
-        vis_analyse(&an, real > 0 ? samples : NULL, VIS_RATE, vis_draw_bands(&opt, size), dt, &opt, !idle, &audio);
+        vis_analyse(&an, real > 0 ? samples : NULL, VIS_RATE, script ? vis_script_bands(script) : vis_draw_bands(&opt, size), dt, &opt, !idle, &audio);
         bare_stack(.width = BARE_GROW, .height = BARE_GROW, .a11y = { .role = BARE_ROLE_IMAGE, .label = "Visualizer" }) {
             VisFrame f = { .audio = &audio, .opt = &opt, .size = size, .scale = bare_pixel_scale(), .time = t, .dt = dt,
                            .idle = idle, .cover = &cover, .cover_image = cover_image, .animations = true };
             f.wide = !idle && vis_feed_window(feed, t, wide, VIS_WIDE_N) > 0 ? wide : NULL;
             if (face_file) f.face = vis_face_load(face_file, size.y * f.scale * vis_phonk_zoom(&opt), &f.face_wait);
             f.title = title, f.artist = artist, f.position = t;
-            if (opt.style == VIS_STYLE_PARTICLES) vis_particles_draw(&f);
+            f.samples = real > 0 ? samples : NULL, f.script = script, f.duration = 200;
+            if (opt.style == VIS_STYLE_CUSTOM) {
+                if (!vis_custom_draw(&f)) { fprintf(stderr, "vis_demo: %s\n", script ? vis_script_error(script) : "no script"); break; }
+            } else if (opt.style == VIS_STYLE_PARTICLES) vis_particles_draw(&f);
             else if (opt.style == VIS_STYLE_PHONK) vis_phonk_draw(&f);
             else vis_ascii_draw(&f);
         }
@@ -107,6 +125,7 @@ int main(int argc, char **argv) {
     }
     vis_feed_free(feed);
     if (cover_image) bare_image_free(cover_image);
+    vis_script_free(script);
     vis_draw_free();
     bare_quit();
     return 0;

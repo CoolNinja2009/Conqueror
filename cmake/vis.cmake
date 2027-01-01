@@ -18,6 +18,33 @@ if(NOT MSVC)
 endif()
 add_dependencies(conq_vis check_plat)
 
+# conq_vis_script: the visualisers of other people (docs/plans/m34-visualizer-framework.md). No Bare code.
+add_library(conq_vis_script STATIC src/play/vis_script.c)
+target_compile_options(conq_vis_script PRIVATE ${SPLORER_WARNINGS})
+target_link_libraries(conq_vis_script PUBLIC conq_vis lua54)
+add_executable(test_vis_script tests/test_vis_script.c)
+target_compile_options(test_vis_script PRIVATE ${SPLORER_WARNINGS})
+target_compile_definitions(test_vis_script PRIVATE "VISUALIZERS=\"${CMAKE_CURRENT_SOURCE_DIR}/visualizers\"")
+target_link_libraries(test_vis_script PRIVATE conq_vis_script)
+add_test(NAME vis_script COMMAND test_vis_script)
+set_tests_properties(vis_script PROPERTIES TIMEOUT 120)
+
+# The built-in visualisers go into the program, as the themes (cmake/themes.cmake).
+file(GLOB CONQUEROR_VISUALIZERS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/visualizers/*.cqvis")
+list(SORT CONQUEROR_VISUALIZERS)
+set(_out "/* Made by cmake/vis.cmake from visualizers/. */\n")
+set(_list "")
+foreach(_file IN LISTS CONQUEROR_VISUALIZERS)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_file}")
+    get_filename_component(_name "${_file}" NAME_WE)
+    file(READ "${_file}" _hex HEX)
+    string(REGEX REPLACE "(..)" "0x\\1," _bytes "${_hex}")
+    string(APPEND _out "static const char visualizer_${_name}[] = { ${_bytes} 0 };\n")
+    string(APPEND _list "    { \"${_name}\", visualizer_${_name}, sizeof visualizer_${_name} - 1 },\n")
+endforeach()
+string(APPEND _out "static const struct { const char *id, *text; size_t len; } builtin_visualizers[] = {\n${_list}};\n")
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/generated/visualizers_builtin.h" CONTENT "${_out}")
+
 add_executable(test_vis tests/test_vis.c)
 target_compile_options(test_vis PRIVATE ${SPLORER_WARNINGS})
 target_link_libraries(test_vis PRIVATE conq_vis)
@@ -37,9 +64,10 @@ add_library(conq_vis_draw STATIC
     src/play/vis_particles.c
     src/play/vis_phonk.c
     src/play/vis_face_load.c
+    src/play/vis_custom.c
 )
 target_compile_options(conq_vis_draw PRIVATE ${SPLORER_WARNINGS})
-target_link_libraries(conq_vis_draw PUBLIC conq_vis bare)
+target_link_libraries(conq_vis_draw PUBLIC conq_vis conq_vis_script bare)
 bare_add_shaders(conq_vis_draw OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/src/play/generated/vis_shaders.h SOURCES
     src/play/shaders/vis_glow.glsl
     src/play/shaders/vis_bg.glsl
@@ -53,10 +81,13 @@ bare_add_shaders(conq_vis_draw OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/src/play/gener
     src/play/shaders/vis_field.glsl
     src/play/shaders/vis_phonk.glsl
     src/play/shaders/vis_zoom.glsl
+    src/play/shaders/vis_shape.glsl
+    src/play/shaders/vis_trail.glsl
 )
 
 # The controller (vis.c) and the tab (vis_ui.c) are parts of the player.
-target_sources(ConquerorPlayer PRIVATE src/play/vis.c src/play/vis_ui.c src/play/vis_face.c)
+target_sources(ConquerorPlayer PRIVATE src/play/vis.c src/play/vis_ui.c src/play/vis_face.c src/play/vis_list.c)
+target_include_directories(ConquerorPlayer PRIVATE "${CMAKE_BINARY_DIR}/generated")
 target_link_libraries(ConquerorPlayer PRIVATE conq_vis conq_vis_draw)
 
 # The built-in pictures of the Phonk style, in the folder "visualizer" next to the player (vis_face.c). A picture that is

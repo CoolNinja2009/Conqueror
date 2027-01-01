@@ -4,7 +4,7 @@
 
 Without scripts, all of tests/bare_player/ run, at the same time. Made-up songs, videos and subtitles are made once with ffmpeg. The first
 line of a script tells what the player opens: "# open: Music" (a path below the media folder), or "# open:" for nothing. "# args: ..." adds
-options of mpv. "# sound: yes" gives the player a key for the false AcoustID. "# youtube: yes" lets tests/ytdlp_stub.c answer in the place of yt-dlp (UPLOADS below). "# pictures: yes" gives the visualiser two built-in pictures; without it, there are none. "# webp: yes" puts the tall picture stone.webp into the state folder. "# state: <name>=<text>" puts a file into the state folder ("|" is a line break, "{many}" is 3,000 songs). Pictures of "shot" go to
+options of mpv. "# sound: yes" gives the player a key for the false AcoustID. "# youtube: yes" lets tests/ytdlp_stub.c answer in the place of yt-dlp (UPLOADS below). "# pictures: yes" gives the visualiser two built-in pictures; without it, there are none. "# webp: yes" puts the tall picture stone.webp into the state folder. "# state: <name>=<text>" puts a file into the state folder ("|" is a line break, "{many}" is 3,000 songs). "# later: <file> has <words> => <other file>=<text>" writes a file when the player saved these words. Pictures of "shot" go to
 <build folder>/bare-player. "# export: yes" adds a 0.5-second tone and checks the exported MP4 on Windows. "# video: 1080x1920" also checks its size, at 60 frames a second.
 """
 import os, re, shutil, subprocess, sys, tempfile, glob
@@ -198,6 +198,19 @@ def make_media(root, ffmpeg):
                 sys.exit('ffmpeg: ' + r.stderr)
 
 
+def write_later(state, rule, done):
+    """An author saves a file while the player runs: "<file> has <words> => <other file>=<text>"."""
+    when, then = rule.split(' => ', 1)
+    name, words = when.split(' has ', 1)
+    target, text = then.split('=', 1)
+    while not done.wait(0.05):
+        p = os.path.join(state, name)
+        if os.path.isfile(p) and words in open(p, encoding='utf-8', errors='replace').read():
+            with open(os.path.join(state, target), 'w', encoding='utf-8') as f:
+                f.write(text.replace('|', '\n'))
+            return
+
+
 def main():
     keep, ffmpeg = option('--keep'), option('--ffmpeg')
     expect_encoder = option('--expect-encoder')
@@ -239,6 +252,7 @@ def main():
                 f.write('style=off\n')             # it moves all the time
             for s in head.get('state', []):
                 name, text = s.split('=', 1)
+                os.makedirs(os.path.dirname(os.path.join(state, name)), exist_ok=True)
                 with open(os.path.join(state, name), 'w', encoding='utf-8') as f:
                     f.write(text.replace('{many}', '|'.join(['{media}/Loose/Unknown Song.mp3'] * 3000)).replace('|', '\n').replace('{media}', files).replace('{events}', '\n'.join(f'{i + 1:x} {i % 9 + 1:016x} s 100 100 e {i % 24} 0' for i in range(200))))
             env = {**os.environ, 'CONQUEROR_STATE_DIR': state, 'MPV_HOME': os.path.join(root, 'mpv'), 'CONQUEROR_WEB_SERVER': '' if 'offline' in head else f'http://127.0.0.1:{server.server_port}'}
@@ -274,8 +288,12 @@ def main():
                 f.write(text)
             args = ['--ao=null', '--mute=yes', '--media-controls=no', '--pause', *' '.join(head.get('args', [])).split()]
             opened = [os.path.join(files, p) for p in head.get('open', []) if p]
+            done = threading.Event()
+            for s in head.get('later', []):
+                threading.Thread(target=write_later, args=(state, s, done), daemon=True).start()
             r = subprocess.run([bare, 'test', app, own, '--timeout', '50', '--size', head.get('size', ['1100x700'])[0], '--', *args, '--', *opened], cwd=shots, env=env,
                                capture_output=True, text=True, encoding='utf-8', errors='replace')
+            done.set()
             log = r.stdout + r.stderr
             if 'export' in head and not r.returncode:
                 movie = os.path.join(state, 'Green ü.mp4')

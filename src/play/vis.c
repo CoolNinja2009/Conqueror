@@ -21,8 +21,10 @@
 #include "vis_export.h"
 #include "vis_dsp.h"
 #include "store.h"
+#include "vis_custom.h"
 #include "vis_face.h"
 #include "vis_feed.h"
+#include "vis_list.h"
 #include "../plat/plat.h"
 
 #define FILE_CAP VIS_FILE_CAP
@@ -534,6 +536,11 @@ bool vis_export_snapshot(VisExport *job) {
         job->opt.phonk_look = (VisPhonkLook)vis_phonk_look(&f);
         job->opt.phonk_change = false;
     }
+    if (V.opt.style == VIS_STYLE_CUSTOM) {
+        job->script_len = (int)vis_list_copy(job->script, job->script_file, sizeof job->script_file, job->script_values);
+        snprintf(job->script_name, sizeof job->script_name, "%s", vis_list_name());
+        if (!job->script_len) return false;
+    }
     if (V.rgba && V.cover_id == V.load_id) {
         job->width = V.width;
         job->height = V.height;
@@ -606,8 +613,21 @@ void vis_shutdown(void) {
     V.feed = NULL;
     free_cover();
     vis_draw_free();
+    vis_list_free();
     if (V.stats) fclose(V.stats);
     V.stats = NULL;
+}
+
+/* Why the visualiser of the user does not show, or why its new version does not. */
+static void custom_message(BareVec2 size) {
+    const char *why = vis_list_error();
+    if (!why[0]) return;
+    float w = size.x - 48 < 620 ? size.x - 48 : 620;
+    if (w < 80) return;
+    bare_column(.position = BARE_ABSOLUTE, .x = (size.x - w) / 2, .y = 56, .width = w, .pad = { 10, 14, 10, 14 }, .gap = 3, .radius = 10, .color = BARE_RGBA(22, 22, 28, 235), .passthrough = true) {
+        bare_text("This visualizer has an error", .size = 13, .weight = BARE_SEMIBOLD, .color = BARE_RGBA(255, 196, 60, 255));
+        bare_text(why, .size = 12.5f, .color = BARE_WHITE, .max_lines = 4, .ellipsis = true);
+    }
 }
 
 /* The size of the picture changes after the track list of the new file, or it stays (the same size, or no video). */
@@ -640,7 +660,9 @@ void vis_view(BareVec2 size) {
         V.animations = plat_playwin_animations();
         V.animations_at = t + 1.0;
     }
-    bool shown = plat_playwin_shown();
+    bool shown = plat_playwin_shown(), custom = V.opt.style == VIS_STYLE_CUSTOM;
+    if (custom) vis_list_step();
+    VisScript *script = custom ? vis_list_script() : NULL;
     vis_feed_pause(V.feed, !shown);
     if (V.load_id > 0 && (!V.feed_open || V.feed_id != V.load_id || V.feed_aid != selected_audio())) open_feed();
     cover_step();
@@ -660,7 +682,7 @@ void vis_view(BareVec2 size) {
         V.real = vis_feed_window(V.feed, pos, V.samples, VIS_FFT_N);
         V.real_wide = V.opt.style == VIS_STYLE_PHONK ? vis_feed_window(V.feed, pos, V.wide, VIS_WIDE_N) : 0;
         if (V.full_after < 0 && V.seek_at > 0 && V.real == VIS_FFT_N) V.full_after = t - V.seek_at;
-        int nbands = vis_draw_bands(&V.opt, size);
+        int nbands = script ? vis_script_bands(script) : vis_draw_bands(&V.opt, size);
         vis_analyse(&V.an, V.real > 0 ? V.samples : NULL, VIS_RATE, nbands, dt, &V.opt, !paused, &V.audio);
     }
     double ana = ms_since(t0);
@@ -674,12 +696,13 @@ void vis_view(BareVec2 size) {
     t0 = plat_perf_counter();
     bare_stack(.position = BARE_ABSOLUTE, .x = 0, .y = 0, .width = size.x, .height = size.y, .passthrough = true,
                .clip = true, .a11y = { .role = BARE_ROLE_IMAGE, .label = "Visualizer" }) {
-        const PlistItem *song = V.opt.style == VIS_STYLE_PHONK ? queue_now() : NULL;
+        const PlistItem *song = V.opt.style == VIS_STYLE_PHONK || custom ? queue_now() : NULL;
         char title[300];
         VisFrame f = {
             .audio = &V.audio, .opt = &V.opt, .size = size, .scale = bare_pixel_scale(), .time = t, .dt = dt,
             .idle = idle, .cover = &V.colours, .cover_image = V.cover, .animations = V.animations,
             .wide = V.real_wide > 0 && !paused ? V.wide : NULL, .paused = paused, .title = P.title, .artist = song ? song->artist : NULL, .position = P.dur > 0 ? pos : -1,
+            .duration = P.dur > 0 ? P.dur : 0, .samples = V.real > 0 && !paused ? V.samples : NULL, .script = script,
         };
         if (song) {
             queue_title(song, title, sizeof title);
@@ -695,10 +718,14 @@ void vis_view(BareVec2 size) {
             float k = f.scale * vis_phonk_zoom(&V.opt);
             f.face = vis_face_picture((VisPlace)vis_phonk_place(&f), size.x * k, size.y * k, &f.face_wait);
             vis_phonk_draw(&f);
+        } else if (custom) {
+            if (!f.cover_image && V.cover_failed && P.path[0]) f.cover_image = bare_picture(P.path, .poster = true);
+            vis_custom_draw(&f);
         } else {
             vis_ascii_draw(&f);
         }
     }
+    if (custom && shown) custom_message(size);
     double draw = ms_since(t0);
 
     /* 4. frames only while the picture moves and the window shows */

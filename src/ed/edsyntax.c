@@ -30,7 +30,7 @@ static const EdLang langs[] = {
     { "Rust", "rust", NULL, ".rs.", "//", "()[]{}\"\"" },
     { "Bash", "bash", NULL, ".sh.bash.", "#", "()[]{}\"\"''" },
     { "YAML", "yaml", NULL, ".yml.yaml.", "#", "[]{}\"\"''" },
-    { "Lua", "lua", NULL, ".lua.", "--", "()[]{}\"\"''" },
+    { "Lua", "lua", NULL, ".lua.cqvis.", "--", "()[]{}\"\"''" },
 };
 #define LANG_COUNT ((int)(sizeof langs / sizeof langs[0]))
 

@@ -15,7 +15,7 @@
 /* Each enum option is an int in VisOpts. */
 typedef char vis_enum_is_int[sizeof(VisStyle) == sizeof(int) ? 1 : -1];
 
-static const char *const STYLE[] = { "ascii", "particles", "phonk", "off", NULL };
+static const char *const STYLE[] = { "ascii", "particles", "phonk", "custom", "off", NULL };
 static const char *const SENS[] = { "auto", "low", "normal", "high", NULL };
 static const char *const YESNO[] = { "yes", "no", NULL };
 static const char *const LAYOUT[] = { "symmetric", "linear", "ring", NULL };

@@ -9,7 +9,9 @@
 #include "opts.h"
 #include "vis.h"
 #include "vis_draw.h"
+#include "vis_custom.h"
 #include "vis_face.h"
+#include "vis_list.h"
 #include "kit.h"
 
 #define DIM BARE_RGBA(255, 255, 255, 165)
@@ -24,7 +26,7 @@ typedef struct Row {
     Choice choices[8];   /* in the order of the tab; ends with a NULL label */
 } Row;
 
-static const Row STYLE = { "style", "Style", ALL, { { "ASCII spectrum", "ascii" }, { "Particles", "particles" }, { "Phonk", "phonk" }, { "Off", "off" } } };
+static const Row STYLE = { "style", "Style", ALL, { { "ASCII spectrum", "ascii" }, { "Particles", "particles" }, { "Phonk", "phonk" }, { "Custom", "custom" }, { "Off", "off" } } };
 
 static const Row ROWS[] = {
     { "sensitivity", "Sensitivity", ALL, { { "Auto", "auto" }, { "Low", "low" }, { "Normal", "normal" }, { "High", "high" } } },
@@ -172,7 +174,10 @@ void vis_options_tab(void) {
             bare_text("Particles isn't available on this PC.", .size = 12, .color = BARE_RGBA(255, 196, 60, 255));
         if (!vis_phonk_available())
             bare_text("Phonk isn't available on this PC.", .size = 12, .color = BARE_RGBA(255, 196, 60, 255));
+        if (!vis_custom_available())
+            bare_text("Custom isn't available on this PC.", .size = 12, .color = BARE_RGBA(255, 196, 60, 255));
         row(0, &STYLE);
+        if (o->style == VIS_STYLE_CUSTOM) vis_list_rows();
         VisPlace place = o->style == VIS_STYLE_PHONK ? (VisPlace)vis_phonk_place_of(vis_look_now()) : VIS_PLACE_NONE;
         if (place != VIS_PLACE_NONE) face_row(place);
         if (o->style == VIS_STYLE_PHONK) presets(o);

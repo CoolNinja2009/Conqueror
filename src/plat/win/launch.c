@@ -14,6 +14,15 @@ bool plat_launch_open(const PlatChar *path, const PlatChar *dir) {
     return ShellExecuteExW(&sei) != 0;
 }
 
+bool plat_launch_edit(const PlatChar *path) {
+    if (plat_launch_open(path, NULL)) return true;
+    WCHAR args[PLAT_PATH_MAX + 2];
+    if (_snwprintf_s(args, PLAT_PATH_MAX + 2, _TRUNCATE, L"\"%ls\"", path) < 0) return false;
+    SHELLEXECUTEINFOW sei = { .cbSize = sizeof sei, .fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI, .lpFile = L"notepad.exe", .lpParameters = args,
+                              .nShow = SW_SHOWNORMAL };
+    return ShellExecuteExW(&sei) != 0;
+}
+
 bool plat_power_off(void) {
     HANDLE t;
     TOKEN_PRIVILEGES p = { .PrivilegeCount = 1 };

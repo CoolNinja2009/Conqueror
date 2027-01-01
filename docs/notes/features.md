@@ -706,10 +706,14 @@ The source is in `src/play/`. [build.md](build.md#conqueror-player) tells how th
 
 ### Visualiser
 
-A file without video shows an ASCII spectrum or 3D Particles (a ring and particles) that move with the sound, in
+A file without video shows an ASCII spectrum, 3D Particles (a ring and particles), a Phonk preset or a custom visualiser. They move with the sound, in
 step with mpv. The visualiser reads the samples through the bundled ffmpeg. For a network stream, an archive
 entry and an EDL, it shows an idle animation. The *Visualiser* tab of Ctrl+comma sets the style and options.
 [player-visualiser.md](player-visualiser.md) has the technical detail.
+
+The style Custom runs visualisers that anybody can make. One is a `.cqvis` file: a small Lua program that gets the sound and draws shapes, without
+access to files or the internet. Five are built-in. The player copies one for the user to change, and shows each change when the file is saved.
+Own settings of a file show in the tab, and an export has the visualiser too. The guide is [docs/visualizer-sdk](../visualizer-sdk/README.md).
 
 ### Frames on video tiles
 

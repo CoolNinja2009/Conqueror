@@ -34,6 +34,7 @@
 #include "../textfonts.h"
 #include "vis.h"
 #include "vis_export.h"
+#include "vis_list.h"
 #include "../plat/plat.h"
 #include "../plat/plat_font.h"
 #include "../plat/plat_player_window.h"
@@ -551,6 +552,10 @@ static bool wait_for_library(bool *window) {
 int main(int argc, char **argv) {
     plat_playwin_dpi_aware();
     if (argc == 4 && !strcmp(argv[1], "--render-visualizer")) return vis_export_worker(argv[2], argv[3]);
+    if (argc == 3 && !strcmp(argv[1], "--check-visualizer")) {   /* for an author: the result goes to standard output */
+        wchar_t file[PLAT_PATH_MAX];
+        return plat_utf8_to_utf16(argv[2], -1, file, PLAT_PATH_MAX) > 0 ? vis_list_check(file) : 2;
+    }
     P.pos = -1;
     P.cache = -1;
     P.ab_a = P.ab_b = -1;

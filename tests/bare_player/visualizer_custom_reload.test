@@ -1,0 +1,18 @@
+# open: Music
+# args: --playlist-start=0
+# size: 1000x900
+# state: player-visualiser.conf=style=custom
+# state: visualizers/rings.cqvis=visualizer { api = 1, name = "Rings", author = "Ann", settings = { { id = "wide", label = "Width", type = "number", min = 1, max = 9, default = 4 } } }|function draw()|  background("#101020")|  ring(width / 2, height / 2, 300, setting.wide * 4, "#40FF80")|end
+# later: player-visualizers.conf has use=rings.cqvis => visualizers/rings.cqvis=visualizer { api = 1, name = "Rings", author = "Ann", settings = { { id = "wide", label = "Width", type = "number", min = 1, max = 9, default = 4 } } }|function draw()|  background("#101020")|  ring(width / 2, height / 2, 300, setting.wide * 4, "#40FF80")|  circl(1, 2, 3)|end
+# later: player-visualiser.conf has sensitivity=low => visualizers/rings.cqvis=visualizer { api = 1, name = "Better rings", author = "Ann", settings = { { id = "wide", label = "Width", type = "number", min = 1, max = 9, default = 4 } } }|function draw()|  background("#101020")|  ring(width / 2, height / 2, 300, setting.wide * 4, "#40FF80")|end
+expect image "Visualizer"
+click #settings
+click tab "Visualizer"
+click radio "Rings"
+expect text "This visualizer has an error"
+expect text "rings.cqvis:5: attempt to call a nil value (global 'circl')" count 2
+shot "visualizer_custom_error.png"
+click radio "Low"
+expect text "This visualizer has an error" gone
+expect radio "Better rings" checked
+expect slider "Width"

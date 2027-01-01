@@ -3,6 +3,7 @@
 #define PLAY_VIS_EXPORT_H
 
 #include "vis_opts.h"
+#include "vis_script.h"
 
 enum { VIS_COVER_MAX = 512, VIS_FILE_CAP = 4096 };
 typedef struct VisExport {
@@ -12,6 +13,8 @@ typedef struct VisExport {
     double duration;
     bool animations, cpu_only;
     char title[512], artist[1024], backgrounds[4][1024];
+    char script[VIS_SCRIPT_MAX + 1], script_file[400], script_name[64], script_values[VIS_SCRIPT_VALUES];   /* the style Custom */
+    int script_len;
     int width, height;
     unsigned char rgba[VIS_COVER_MAX * VIS_COVER_MAX * 4];
 } VisExport;
